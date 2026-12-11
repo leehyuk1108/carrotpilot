@@ -106,9 +106,9 @@ SCENE_LIFT_NAV = 42.0   # while navigating the scene also rises, so the ego clea
 NAV_FADE_S = 0.5
 
 # the coming turn while navigating: a dark pill at the top centre, over the road scene, so the turn, the scene and the
-# arrival card under it make one centred column between the speed and the music. Left part: TMAP's icon, the
-# distance, a hairline, the road over the maneuver, the progress to the turn along the bottom. Right part (a darker
-# segment, only when there is one): the turn after it. The alert banner moves under the pill while it shows.
+# arrival card under it make one centred column between the speed and the music: TMAP's icon, the distance, a
+# hairline, the road over the maneuver, the progress to the turn along the bottom. The turn after it, when there is
+# one, hangs under the pill's left end in a small darker tab. The alert banner moves under them while they show.
 TBT_W = 640.0   # as wide as the road scene (880 x SCENE_SCALE, rounded down)
 TBT_H = 90.0
 TBT_Y = 12.0
@@ -121,10 +121,16 @@ TBT_ICON = 62.0
 TBT_VALUE_SIZE, TBT_UNIT_SIZE = 46.0, 21.0
 TBT_ROAD_SIZE, TBT_LABEL_SIZE = 25.0, 19.0
 TBT_BAR_H = 3.0
-TBT_NEXT_W = 150.0
-NEXT_TURN_ICON = 30.0
-NEXT_TURN_LABEL_SIZE, NEXT_TURN_SIZE, NEXT_TURN_UNIT_SIZE = 17.0, 25.0, 16.0
-ALERT_NAV_SHIFT = TBT_Y + TBT_H + 10.0 - 82.0   # layout 2's banner (top 82) moved to 10 px under the pill
+NEXT_TAB_X = TBT_R                  # from the pill's left edge, past its rounded corner
+NEXT_TAB_W, NEXT_TAB_H, NEXT_TAB_R = 170.0, 38.0, 14.0   # the part showing under the pill
+NEXT_TURN_ICON = 26.0
+NEXT_TURN_LABEL_SIZE, NEXT_TURN_SIZE, NEXT_TURN_UNIT_SIZE = 16.0, 23.0, 15.0
+
+
+def alert_nav_shift(has_next: bool) -> float:
+  """How far layout 2's alert banner (top ALERT_TOP_Y 82) moves down while navigating: to 10 px under the pill, or
+  under the next-turn tab when there is one."""
+  return TBT_Y + TBT_H + (NEXT_TAB_H if has_next else 0.0) + 10.0 - 82.0
 
 # the arrival card at the bottom centre while navigating: "도착 5:47 (30분) | 19.9 km" and, when the navigation sends
 # one, the route's traffic bar under it (the Navdy HUD's: free green, slow orange, jammed red, the stretch behind

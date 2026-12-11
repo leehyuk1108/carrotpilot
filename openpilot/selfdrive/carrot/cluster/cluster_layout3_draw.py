@@ -228,7 +228,8 @@ class Layout3DrawMixin:
   def _l3_alert(self, state: ClusterUiState, view: L3.Layout3View) -> None:
     """Layout 2's alert banner over the far road, centred on the panel; under the turn pill while navigating."""
     rl.rl_push_matrix()
-    rl.rl_translatef(0.0, L3.ALERT_NAV_SHIFT * L3.nav_ease(view.nav), 0.0)
+    has_next = view.guidance is not None and L2.next_turn(view.guidance) is not None
+    rl.rl_translatef(0.0, L3.alert_nav_shift(has_next) * L3.nav_ease(view.nav), 0.0)
     try:
       self._l2_alert(state, L2.layout2_palette(True))
     finally:
@@ -294,19 +295,15 @@ class Layout3DrawMixin:
     after = L2.next_turn(guidance)
     w, h, r = L3.TBT_W, L3.TBT_H, L3.TBT_R
     x0, y0 = L3.DESIGN_W * 0.5 - w * 0.5, _oy(L3.TBT_Y)
-    main_w = w - (L3.TBT_NEXT_W if after is not None else 0.0)
+    main_w = w
     fill, line = L3.with_alpha(L3.CARD_FILL, a), L3.with_alpha(L3.CARD_LINE, a)
-    if after is None:
-      self._l2_rounded(x0, y0, w, h, r, fill=fill, line=line, line_width=1.5)
-    else:
-      # the darker right segment under it all, the main part over it (its rounded right end hidden under a square
-      # strip of the segment's fill), a hairline between, the outline over everything
-      seg = L3.with_alpha(L3.CARD_FOOT_FILL, a)
-      self._l2_rounded(x0, y0, w, h, r, fill=seg)
-      self._l2_rounded(x0, y0, main_w + r, h, r, fill=fill)
-      self._l2_rect(x0 + main_w, y0, r, h, seg)
-      self._l2_rect(x0 + main_w, y0 + 1.0, 1.0, h - 2.0, line)
-      self._l2_rounded(x0, y0, w, h, r, line=line, line_width=1.5)
+    if after is not None:
+      # the next-turn tab first, its top tucked under the pill so only its rounded bottom shows below it
+      tx, ty = x0 + L3.NEXT_TAB_X, y0 + h - L3.NEXT_TAB_R
+      th = L3.NEXT_TAB_H + L3.NEXT_TAB_R
+      self._l2_rounded(tx, ty, L3.NEXT_TAB_W, th, L3.NEXT_TAB_R, fill=L3.with_alpha(L3.CARD_FOOT_FILL, a), line=line,
+                       line_width=1.5)
+    self._l2_rounded(x0, y0, w, h, r, fill=fill, line=line, line_width=1.5)
 
     cy = y0 + h * 0.5
     white, muted = L3.with_alpha(L3.WHITE, a), L3.with_alpha(L3.TEXT_MUTED, a)
@@ -339,20 +336,20 @@ class Layout3DrawMixin:
     if after is None:
       return
     code, gap = after
-    sx = x0 + main_w
-    seg_cx = sx + L3.TBT_NEXT_W * 0.5
-    self._l3_text("다음", seg_cx, cy - 19.0, L3.NEXT_TURN_LABEL_SIZE, muted, "regular")
+    ncy = y0 + h + L3.NEXT_TAB_H * 0.5
     value, unit = L2.format_turn_distance(gap, self.is_metric)
     side = L3.NEXT_TURN_ICON
+    lw = self._l3_measure("다음", L3.NEXT_TURN_LABEL_SIZE, "regular")[0]
     vw = self._l3_measure(value, L3.NEXT_TURN_SIZE, "semibold")[0]
     uw = self._l3_measure(unit, L3.NEXT_TURN_UNIT_SIZE, "regular")[0]
-    x = seg_cx - (side + 6.0 + vw + 3.0 + uw) * 0.5
-    if not self._l2_tbt(code, x + side * 0.5, cy + 12.0, side, pal, small=True, alpha=a):
-      self._l2_turn_arrow(L2.turn_icon(L2.TBT_COARSE.get(code, 0)), x + side * 0.5, cy + 12.0, 0.74 * side / 98.0,
+    x = x0 + L3.NEXT_TAB_X + (L3.NEXT_TAB_W - (lw + 10.0 + side + 6.0 + vw + 3.0 + uw)) * 0.5
+    x += self._l3_text("다음", x, ncy, L3.NEXT_TURN_LABEL_SIZE, muted, "regular", anchor="left") + 10.0
+    if not self._l2_tbt(code, x + side * 0.5, ncy, side, pal, small=True, alpha=a):
+      self._l2_turn_arrow(L2.turn_icon(L2.TBT_COARSE.get(code, 0)), x + side * 0.5, ncy, 0.74 * side / 98.0,
                           L3.with_alpha(pal.fg, a))
     x += side + 6.0
-    x += self._l3_text(value, x, cy + 12.0, L3.NEXT_TURN_SIZE, white, "semibold", anchor="left") + 3.0
-    self._l3_text(unit, x, cy + 15.0, L3.NEXT_TURN_UNIT_SIZE, muted, "regular", anchor="left")
+    x += self._l3_text(value, x, ncy, L3.NEXT_TURN_SIZE, white, "semibold", anchor="left") + 3.0
+    self._l3_text(unit, x, ncy + 3.0, L3.NEXT_TURN_UNIT_SIZE, muted, "regular", anchor="left")
 
   def _l3_route(self, state: ClusterUiState, view: L3.Layout3View) -> None:
     """The arrival card at the bottom centre while navigating: "도착 5:47 (30분) | 19.9 km" over the route's traffic

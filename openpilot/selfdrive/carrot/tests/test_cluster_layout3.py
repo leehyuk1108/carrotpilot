@@ -190,11 +190,14 @@ def test_turn_pill_sits_at_the_top_centre():
   # clear of the speed-camera column, the status row and the music
   assert L3.CAM_CX + 76.0 <= left
   assert right + 100.0 <= L3.MUSIC_CX - L3.MUSIC_W * 0.5
-  assert L3.TBT_Y >= 8.0 and L3.TBT_NEXT_W < L3.TBT_W * 0.3
+  assert L3.TBT_Y >= 8.0
   assert L3.CARD_FILL[3] == 255 and L3.CARD_FOOT_FILL[3] == 255
-  assert sum(L3.CARD_FOOT_FILL[:3]) < sum(L3.CARD_FILL[:3]), "the next-turn segment darker than the main part"
-  # layout 2's alert banner moves to 10 px under the pill while navigating
-  assert L2.ALERT_TOP_Y + L3.ALERT_NAV_SHIFT == L3.TBT_Y + L3.TBT_H + 10.0
+  # the next turn hangs under the pill's left end, past its rounded corner, in a darker tab
+  assert L3.NEXT_TAB_X >= L3.TBT_R and L3.NEXT_TAB_W < L3.TBT_W * 0.35
+  assert sum(L3.CARD_FOOT_FILL[:3]) < sum(L3.CARD_FILL[:3]), "the next-turn tab darker than the pill"
+  # layout 2's alert banner moves to 10 px under the pill, or under the tab, while navigating
+  assert L2.ALERT_TOP_Y + L3.alert_nav_shift(False) == L3.TBT_Y + L3.TBT_H + 10.0
+  assert L2.ALERT_TOP_Y + L3.alert_nav_shift(True) == L3.TBT_Y + L3.TBT_H + L3.NEXT_TAB_H + 10.0
 
 
 def test_scene_rises_while_the_turn_card_fades_in():
@@ -480,13 +483,13 @@ def test_layout3_draws_every_section(renderer_class):
     icon_x = int(x0 + L3.TBT_PAD)
     assert ink((icon_x, cy - 30, icon_x + int(L3.TBT_ICON), cy + 26)) > 150, "the turn icon"
     assert ink((icon_x + int(L3.TBT_ICON) + 8, cy - 26, icon_x + int(L3.TBT_ICON) + 120, cy + 22)) > 120, "the distance"
-    seg_x = int(x1 - L3.TBT_NEXT_W)
-    assert ink((seg_x - 200, cy - 28, seg_x - 20, cy + 26)) > 80, "the road over the maneuver"
-    assert ink((seg_x + 10, cy - 4, x1 - 10, cy + 26)) > 60, "the turn after it"
-    # the pill stands apart from the background: its fill is lighter than BG, its next-turn segment darker
+    assert ink((x0 + 250, cy - 28, x0 + 450, cy + 26)) > 80, "the road over the maneuver"
+    tab = (int(x0 + L3.NEXT_TAB_X), y1, int(x0 + L3.NEXT_TAB_X + L3.NEXT_TAB_W), int(y1 + L3.NEXT_TAB_H))
+    assert ink((tab[0] + 8, tab[1] + 4, tab[2] - 8, tab[3] - 4)) > 60, "the turn after it, in the tab under the pill"
+    # the pill stands apart from the background: its fill is lighter than BG, the tab under it darker than the pill
     card = image.getpixel((x0 + 40, y0 + 8))
-    seg_px = image.getpixel((x1 - 20, y1 - 12))
-    assert sum(card) > sum(bg) + 25 and sum(seg_px) < sum(card)
+    tab_px = image.getpixel((tab[0] + 6, tab[3] - 12))
+    assert sum(card) > sum(bg) + 25 and sum(tab_px) < sum(card) and sum(tab_px) > sum(bg)
     # the arrival card at the bottom centre: its text, and the traffic bar with green, orange and red sections
     route_x0 = int(L3.ROUTE_CX - L3.ROUTE_W * 0.5)
     text_cy = int(L3.ROUTE_TEXT_CY + L3.CONTENT_Y)
