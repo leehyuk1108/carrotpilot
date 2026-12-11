@@ -3,6 +3,16 @@
   "about": "Carrot Web > Tools > Update lists these notes for the commits a device has not pulled yet (server/services/update_notes.py). One entry per change, written for drivers: commits = hash prefixes (7+ chars), ko = Korean (shown in Korean), en = English (optional). Add an entry when you push; a commit that changes only this file is not listed.",
   "notes": [
     {
+      "commits": ["18b3f347"],
+      "ko": "외장 계기판 화면 모드 3의 오픈파일럿 경고(이벤트) 배너를 바꿨습니다. 글자와 아이콘이 커져 잘 읽히고, 테두리와 아이콘 원이 계단 없이 매끈하게 보입니다. 위치와 색(주의 노랑·위험 빨강·안내 청록)은 그대로입니다.",
+      "en": "The openpilot alert (event) banner on external HUD screen mode 3 has larger text and icon that read well, and its outline and icon circle are drawn smooth instead of stepped. Its place and colours (caution amber, danger red, info teal) are unchanged."
+    },
+    {
+      "commits": ["c54dd4ca"],
+      "ko": "외장 계기판 화면 모드 3에서 앞차 위에 나오던 거리 글자(예: 21.8 m)를 없앴습니다. 앞차는 파란색으로 그대로 보입니다. 모드 2는 그대로 나옵니다.",
+      "en": "External HUD screen mode 3 no longer shows the distance (for example 21.8 m) over the lead car; the lead stays blue. Mode 2 keeps it."
+    },
+    {
       "commits": ["ecd30e28"],
       "ko": "외장 계기판 화면 모드 2·3에서 내 차 주변 도로가 검게 비어 보이던 것을 고쳤습니다. 이제 내 차 아래까지 도로색으로 채워지고, 멀리 끝과 화면 양옆에서만 흐려집니다. 모드 3 아래쪽 초록 인게이지 띠는 도로 위에 보입니다.",
       "en": "In external HUD screen modes 2 and 3 the road around our car no longer shows black: it is road-coloured right down under the car and fades only at the far end and the scene's sides. Mode 3's green engage wash lies over the road at the bottom."
