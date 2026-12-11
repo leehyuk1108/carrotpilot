@@ -148,6 +148,8 @@ def test_outside_temperature_reads_like_layout_2s_status_row():
 
 def test_clock_sits_in_the_top_right_corner_over_the_music_column():
   assert L3.CLOCK_RIGHT == L3.MUSIC_CX + L3.MUSIC_W * 0.5 == L3.DESIGN_W - 90.0
+  clock_bottom = L3.CLOCK_CY + L3.CLOCK_SIZE * 0.5
+  assert L3.COVER_Y - clock_bottom >= 20.0, "room between the clock and the album cover under it"
 
 
 def test_ambient_curtain_grows_holds_and_fades():

@@ -82,7 +82,7 @@ THERMO_GAP = 8.0                           # between the thermometer and the tem
 # music: right 90, width 360, centred on the stage's middle
 MUSIC_CX = DESIGN_W - 90.0 - 180.0
 MUSIC_W = 360.0
-COVER = 214.0
+COVER = 180.0   # the design's 214 left the cover's top ~10 px under the top-right clock; 180 leaves ~30
 TITLE_SIZE, ARTIST_SIZE = 40.0, 28.0
 MUSIC_H = COVER + 14.0 + TITLE_SIZE * 1.15 + 6.0 + ARTIST_SIZE * 1.15
 COVER_Y = DESIGN_H * 0.5 - MUSIC_H * 0.5
