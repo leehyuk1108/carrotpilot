@@ -3,6 +3,11 @@
   "about": "Carrot Web > Tools > Update lists these notes for the commits a device has not pulled yet (server/services/update_notes.py). One entry per change, written for drivers: commits = hash prefixes (7+ chars), ko = Korean (shown in Korean), en = English (optional). Add an entry when you push; a commit that changes only this file is not listed.",
   "notes": [
     {
+      "commits": ["35cd2105"],
+      "ko": "외장 모니터(TURZX)가 쓰는 메모리를 줄였습니다. 내비 한글 글꼴이 켤 때 한글 1만 1천여 자를 전부 올리던 것을, 화면에 처음 나오는 글자만 그때그때 더하도록 바꿨습니다. Pretendard 글꼴도 실제로 쓰는 굵기만 처음 쓸 때 올립니다. 보이는 화면은 그대로입니다.",
+      "en": "The external HUD (TURZX) uses less memory. The navigation Korean font no longer loads all 11,000+ Hangul syllables at start; it adds each one when it first appears on screen. Pretendard weights also load only when first used. What the HUD shows is unchanged."
+    },
+    {
       "commits": ["065d0589"],
       "ko": "C3·C3X new ui 화면에도 앞차 오른쪽 위에 상대속도가 나옵니다. 앞차가 더 빨라 멀어지면(+) 밝은 초록색, 내 차가 더 빨라 가까워지면(-) 주황을 거쳐 빨간색이 되며, 20km/h 차이에서 가장 진합니다. 거리는 지금처럼 앞차 아래 숫자로 봅니다. C4와 같은 당근웹 설정 › 화면 표시 › 정보 표시 › '앞차 상대속도·거리 표시'로 끄고 켭니다. 화면 표시만 바뀌고 운전 제어는 그대로입니다.",
       "en": "The C3/C3X new ui now also shows the lead's relative speed at its top-right. Pulling away (+) turns a brighter green and closing in (-) turns amber then red, strongest at a 20 km/h difference. Distance stays in the numbers under the lead. Toggle it with the same Carrot Web setting as on C4 (Display › On-screen Info › 'Lead relative speed and distance'). Display only; driving control is unchanged."
