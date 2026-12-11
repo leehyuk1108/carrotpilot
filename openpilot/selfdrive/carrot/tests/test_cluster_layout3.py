@@ -148,6 +148,28 @@ def test_outside_temperature_reads_like_layout_2s_status_row():
   assert L3.outside_temp_text(base_state(vehicle_info=HudVehicleInfo(outside_temp_c=-0.04))) == "0.0°C", "no minus zero"
 
 
+def test_fuel_reads_like_layout_2_and_colours_like_the_navdy_gauge():
+  assert L3.fuel_percent(base_state(vehicle_info=None, fuel_gauge=None)) is None
+  assert L3.fuel_percent(base_state(vehicle_info=HudVehicleInfo(fuel_percent=55.0), fuel_gauge=0.1)) == 55.0
+  assert L3.fuel_percent(base_state(vehicle_info=None, fuel_gauge=0.42)) == pytest.approx(42.0), "fuelGauge fallback"
+  assert L3.fuel_percent(base_state(vehicle_info=HudVehicleInfo(fuel_percent=float("nan")), fuel_gauge=None)) is None
+  assert L3.fuel_percent(base_state(vehicle_info=HudVehicleInfo(fuel_percent=104.0))) == 100.0
+  assert L3.fuel_ring_color(55.0) == L3.WHITE
+  assert L3.fuel_ring_color(20.0) == L3.CAUTION_FILL, "yellow at 20 % and under"
+  assert L3.fuel_ring_color(10.0) == L3.CAUTION_FILL
+  assert L3.fuel_ring_color(9.9) == L3.DANGER, "red under 10 %"
+
+
+def test_fuel_pump_asset_is_the_symbols_pump_on_a_square():
+  from PIL import Image
+  path = Path(L3.__file__).resolve().parent / "assets" / "images" / "fuelpump_circle_pump.png"
+  image = Image.open(path)
+  assert image.mode == "RGBA" and image.width == image.height
+  left, top, right, bottom = image.getbbox()
+  inner = image.width * 0.5 * (1.0 - 0.163)
+  assert left > image.width * 0.5 - inner and right < image.width * 0.5 + inner, "the pump only, no ring"
+
+
 def test_clock_sits_in_the_top_right_corner_over_the_music_column():
   assert L3.CLOCK_RIGHT == L3.MUSIC_CX + L3.MUSIC_W * 0.5 == L3.DESIGN_W - 90.0
   clock_bottom = L3.CLOCK_CY + L3.CLOCK_SIZE * 0.5
@@ -364,7 +386,7 @@ def test_layout3_draws_every_section(renderer_class):
     assert g > r + 40, ("the green engage wash along the bottom", (r, g, b))
 
     # a quiet frame (no blind-spot wash on the right): the clock in the top right corner, the temperature beside it
-    quiet = base_state(phone_media=music, vehicle_info=HudVehicleInfo(outside_temp_c=-3.5))
+    quiet = base_state(phone_media=music, vehicle_info=HudVehicleInfo(outside_temp_c=-3.5, fuel_percent=55.0))
     for _ in range(30):
       clock[0] += 0.05
       renderer.render_to_png_bytes(quiet)
@@ -373,6 +395,18 @@ def test_layout3_draws_every_section(renderer_class):
     assert ink((1500, 30, 1700, 75)) > 60, "the outside temperature left of the clock"
     assert ink((1836, 0, 1920, 120)) == 0, "nothing right of the music column's edge"
     assert ink((700, 20, 1300, 80)) == 0, "the top centre is empty now"
+    assert ink((1480, 30, 1570, 85)) > 60, "the fuel ring left of the temperature"
+
+    def coloured(box, test):
+      x0, y0, x1, y1 = box
+      return sum(1 for y in range(y0, y1) for x in range(x0, x1) if test(image.getpixel((x, y))))
+    ring_box = (1480, 30, 1570, 85)
+    assert coloured(ring_box, lambda p: p[0] > 200 and p[1] > 150 and p[2] < 90) == 0, "no yellow at 55 %"
+    for fuel, test, what in ((15.0, lambda p: p[0] > 200 and p[1] > 150 and p[2] < 90, "yellow at 15 %"),
+                             (6.0, lambda p: p[0] > 200 and p[1] < 110 and p[2] < 110, "red at 6 %")):
+      low = replace(quiet, vehicle_info=HudVehicleInfo(outside_temp_c=-3.5, fuel_percent=fuel))
+      image = Image.open(io.BytesIO(renderer.render_to_png_bytes(low))).convert("RGB")
+      assert coloured(ring_box, test) > 5, what
     renderer.render_to_png_bytes(replace(state, alert=ClusterAlert(text1="핸들을 잡아주세요", status=2, size=1)))
     assert renderer._ambient_step_errors_logged == set()
 

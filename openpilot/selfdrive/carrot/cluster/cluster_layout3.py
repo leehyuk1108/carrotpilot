@@ -5,8 +5,8 @@ follow-distance pills. Next to it, while a safety sign is ahead, that sign drawn
 a speed camera or section enforcement as its limit, a bus lane, signal camera or parking camera as a red-ringed
 enforcement sign, a speed bump, school zone or accident spot as a yellow warning triangle, a tunnel or rest area
 as a blue sign; the distance to it under it and what it is under that. The speed turns red above a sign's limit.
-A 12-hour clock in the top right corner with the car's outside temperature beside it, the phone's music (cover,
-title, artist) on the right. Openpilot engaged lights a green
+A 12-hour clock in the top right corner with the car's outside temperature and fuel ring beside it, the phone's
+music (cover, title, artist) on the right. Openpilot engaged lights a green
 wash along the bottom, a blind spot an orange "horizon" wash on its side, and the turn signal (or a lane change) an "ambient" curtain along the top
 half on its side, white. Signalling into an occupied blind spot turns both red and pulses them every 1.3 s.
 
@@ -78,6 +78,14 @@ TEMP_SIZE = 28.0                           # the outside temperature, left of th
 TEMP_GAP = 26.0                            # between the temperature and the clock
 THERMO_SCALE = TEMP_SIZE / 20.0            # layout 2's thermometer is drawn for its 20 px status text
 THERMO_GAP = 8.0                           # between the thermometer and the temperature
+# fuel, left of the temperature: SF Symbol fuelpump.circle whose ring fills clockwise from 12 o'clock with the level,
+# over a dim track, as the Navdy HUD's fuel gauge does; the ring turns yellow at 20 % and red under 10 %
+FUEL_D = 38.0                              # the ring's outside diameter
+FUEL_RING_W = FUEL_D * 0.5 * 0.163         # the symbol's own ring stroke (tools/split_fuelpump_circle.py measures it)
+FUEL_GAP = 24.0                            # between the ring and the thermometer (or the clock)
+FUEL_TRACK: Color = (255, 255, 255, 82)    # 32 % white
+FUEL_LOW_PERCENT = 20.0                    # at or under: yellow
+FUEL_VERY_LOW_PERCENT = 10.0               # under: red
 
 # music: right 90, width 360, centred in the space under the top-right clock (equal room above and below)
 MUSIC_CX = DESIGN_W - 90.0 - 180.0
@@ -296,6 +304,25 @@ def outside_temp_text(state: ClusterUiState) -> str | None:
     return None
   value = round(temp, 1)
   return f"{0.0 if value == 0 else value:.1f}°C"
+
+
+def fuel_percent(state: ClusterUiState) -> float | None:
+  """The fuel level 0-100 (layout 2's status row source: carState vehicleCare, else fuelGauge); None when unknown."""
+  info = state.vehicle_info
+  fuel = None if info is None else info.fuel_percent
+  if fuel is None and state.fuel_gauge is not None:
+    fuel = state.fuel_gauge * 100.0
+  if fuel is None or not math.isfinite(fuel):
+    return None
+  return max(0.0, min(100.0, fuel))
+
+
+def fuel_ring_color(percent: float) -> Color:
+  if percent < FUEL_VERY_LOW_PERCENT:
+    return DANGER
+  if percent <= FUEL_LOW_PERCENT:
+    return CAUTION_FILL
+  return WHITE
 
 
 def music(state: ClusterUiState) -> tuple[str, str] | None:
