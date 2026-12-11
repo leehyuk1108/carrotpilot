@@ -32,7 +32,9 @@ L2_EM_TO_RAYLIB = (1950 + 494) / 2048
 ASCII_CODEPOINTS = frozenset(range(0x20, 0x7F))
 TAIL_LIGHT = (255, 59, 59, 255)
 EGO_TAIL_LIGHT = (255, 90, 90, 255)
-EGO_PAINT = (255, 255, 255, 255)   # the ego sprite is already in the HUD's colours: drawn untinted
+EGO_PAINT = (255, 255, 255, 255)   # the ego sprite is lit for the scene already: drawn untinted
+EGO_LAMP_SPILL = 0.16              # how much red the ego's lit tail lamps throw on the road at night
+EGO_POOL = (62, 72, 88, 255)       # the lit road around the ego at night (see _l2_ego_pool)
 HEAD_LIGHT = (244, 247, 251, 255)
 WHEEL = (11, 14, 18, 255)
 GLASS_BOTTOM = (5, 7, 10)
@@ -434,6 +436,10 @@ class Layout2DrawMixin:
         return _with_alpha(pal.road, L2.road_alpha(p[1], top, bottom) * L2.side_fade(p[0]))
       self._l2_strip([s.left for s in surface], [s.right for s in surface],
                      [road_color(s.left) for s in surface], [road_color(s.right) for s in surface])
+    sprites = self.__dict__.get("_l2_sprites_now")
+    ego_frames = sprites[0].get(L2.EGO_SPRITE_KIND) if sprites else None
+    if ego_frames and self._layout2_is_dark():
+      self._l2_ego_pool(ego_frames)
 
     def draw_segments(segments, base_color, opacity):
       for seg in segments:
@@ -472,11 +478,34 @@ class Layout2DrawMixin:
         self._l2_car(box, body, pal.car_top, pal, oncoming=car.oncoming, opacity=opacity)
     ego = L2.car_box(0.0, L2.EGO_DEPTH)
     self._l2_car_decals(ego, pal)
-    sprites = self.__dict__.get("_l2_sprites_now")
-    if sprites and L2.EGO_SPRITE_KIND in sprites[0]:
+    if ego_frames:
+      self._l2_ego_ground(ego_frames)
       self._l2_sprite(0.0, L2.EGO_DEPTH, EGO_PAINT, 1.0, lamps=True, kind=L2.EGO_SPRITE_KIND)
     elif not self._l2_sprite(0.0, L2.EGO_DEPTH, pal.ego, 1.0, lamps=True):
       self._l2_car(ego, pal.ego, pal.ego_top, pal, lights=EGO_TAIL_LIGHT)
+
+  def _l2_ego_pool(self, frames) -> None:
+    """At night the road is near black (~7 % grey) and darkest by us, so a lit car picture floats on it and no
+    shadow shows. As a car render in a cluster stands on its own patch of road, the road around the ego is lit a
+    little: a soft pool under the lanes, darkest grey at the car and fading out over about a car width around it."""
+    w = L2.sprite_rect(frames[(0, 0)], 0.0, L2.EGO_DEPTH)[2]
+    gx, gy = L2.project_depth(0.0, L2.EGO_DEPTH)
+    for rx, ry, a in ((1.45, 0.55, 0.6), (0.95, 0.34, 0.7)):
+      self._l2_ellipse_gradient(gx, gy - w * 0.12, w * rx, w * ry, _with_alpha(EGO_POOL, a), _with_alpha(EGO_POOL, 0.0),
+                                48)
+
+  def _l2_ego_ground(self, frames) -> None:
+    """Where the ego picture stands on the road: a dark contact shadow under its tyres and, at night, the red its
+    lit tail lamps throw on the road behind it."""
+    frame = frames[(0, 0)]
+    w = L2.sprite_rect(frame, 0.0, L2.EGO_DEPTH)[2]
+    gx, gy = L2.project_depth(0.0, L2.EGO_DEPTH)
+    shadow = (0, 0, 0, 255)
+    self._l2_ellipse_gradient(gx, gy - 2.0, w * 0.52, max(6.0, w * 0.07), _with_alpha(shadow, 0.8),
+                              _with_alpha(shadow, 0.0), 40)
+    if self._layout2_is_dark():
+      self._l2_ellipse_gradient(gx, gy + w * 0.05, w * 0.62, w * 0.11, _with_alpha(TAIL_LIGHT, EGO_LAMP_SPILL),
+                                _with_alpha(TAIL_LIGHT, 0.0), 40)
 
   def _l2_lead_label(self, state: ClusterUiState, pal: L2.Layout2Palette) -> None:
     view = self._l2_view
@@ -636,8 +665,13 @@ class Layout2DrawMixin:
           if lamp is None:
             continue
           sx, sy = w / frame.width, h / frame.height
+          glow = kind == L2.EGO_SPRITE_KIND  # the ego picture's lamps are lit: added on, bloom and all
+          if glow:
+            rl.begin_blend_mode(rl.BlendMode.BLEND_ADDITIVE)
           rl.draw_texture_pro(lamp, rl.Rectangle(0.0, 0.0, lw, lh), rl.Rectangle(x + lx * sx, y + ly * sy, lw * sx, lh * sy),
                               rl.Vector2(0.0, 0.0), 0.0, rl.Color(r, g, b, int(round(a * 0.85))))
+          if glow:
+            rl.end_blend_mode()
         else:
           src = rl.Rectangle(0.0, 0.0, float(frame.width), float(frame.height))
           rl.draw_texture_pro(body, src, rl.Rectangle(x, y, w, h), rl.Vector2(0.0, 0.0), 0.0,

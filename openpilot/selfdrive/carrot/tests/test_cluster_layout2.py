@@ -853,33 +853,34 @@ def test_the_ego_is_the_traverse_standing_on_its_ground_point():
   assert x + w * 0.5 == pytest.approx(gx) and y + frame.anchor_y * h / frame.height == pytest.approx(gy)
 
 
-def test_the_ego_is_drawn_like_the_navdy_cars_with_its_two_tail_lamps_as_a_mask():
+def test_the_ego_is_lit_for_the_night_scene_with_its_two_tail_lamps_as_a_glowing_mask():
   import numpy as np
   from PIL import Image
   frame = L2.load_ego_meta()[(0, 0)]
-  body = np.asarray(Image.open(L2.SPRITE_DIR / f"{L2.EGO_SPRITE_NAME}.png").convert("RGBA")).astype(int)
+  body = np.asarray(Image.open(L2.SPRITE_DIR / f"{L2.EGO_SPRITE_NAME}.png").convert("RGBA")).astype(float)
   lamp = np.asarray(Image.open(L2.SPRITE_DIR / f"{L2.EGO_SPRITE_NAME}_lamp.png").convert("RGBA")).astype(int)
   assert lamp.shape == body.shape == (frame.height, frame.width, 4)
-  # the body is on the Navdy ego's low contrast greys: a light grey (not white) body, no black, cool
-  solid = body[..., 3] == 255
-  rgb = body[..., :3][solid]
-  assert rgb.max() <= 228 and rgb.sum(1).min() >= 3 * 20
-  top = rgb[rgb.sum(1) > 540]
-  assert len(top) > 0 and (top[:, 2] >= top[:, 0]).mean() > 0.9, "the grey is cool (blue >= red)"
-  # the roof is pressed to the scene's squashed length: the rear window starts in the top quarter
-  band = body[:, frame.width * 2 // 5:frame.width * 3 // 5]
-  dark = [y for y in range(frame.height) if (band[y, :, 3] == 255).all() and band[y, :, :3].mean() < 90]
-  assert dark and dark[0] < frame.height * 0.25
+  # lit from above: the roof is brighter than the shaded lower rear face, which is not lit like a studio picture
+  h = frame.height
+
+  def mean_lum(y0, y1):
+    rows = body[int(h * y0):int(h * y1), frame.width // 4:frame.width * 3 // 4]
+    solid = rows[..., 3] == 255
+    return rows[..., :3][solid].mean()
+  assert mean_lum(0.04, 0.2) > mean_lum(0.6, 0.78) * 1.2
   # the mask is white, and lit at the two tail lamps only: left and right, in the middle band, not at the bumper
   lit = lamp[..., 3] > 128
-  assert (lamp[..., :3][lit] == 255).all()
+  assert (lamp[..., :3][lamp[..., 3] > 0] == 255).all()
   ys, xs = np.nonzero(lit)
   assert (xs < frame.width * 0.3).sum() > 100 and (xs > frame.width * 0.7).sum() > 100
   assert ((xs > frame.width * 0.35) & (xs < frame.width * 0.65)).sum() == 0
   assert frame.height * 0.35 < ys.min() and ys.max() < frame.height * 0.7
+  # with a soft bloom around them: a faint glow just outside the lit pixels
+  glow = (lamp[..., 3] > 8) & (lamp[..., 3] < 100)
+  assert glow.sum() > lit.sum() * 0.3
 
 
-def test_the_ego_lamps_are_drawn_with_the_tail_light_red():
+def test_the_ego_lamps_are_added_on_in_the_tail_light_red():
   import cluster_layout2_draw as D
   calls = []
 
@@ -890,16 +891,42 @@ def test_the_ego_lamps_are_drawn_with_the_tail_light_red():
   hud._l2_sprites_now = ({L2.EGO_SPRITE_KIND: L2.load_ego_meta()},
                          {L2.EGO_SPRITE_NAME: (Tex(), Tex(), (10.0, 20.0, 30.0, 8.0))})
   fake = types.SimpleNamespace(Rectangle=lambda *a: a, Vector2=lambda *a: a, Color=lambda *a: a,
+                               BlendMode=types.SimpleNamespace(BLEND_ADDITIVE="add"),
+                               begin_blend_mode=lambda mode: calls.append(("blend", mode)),
+                               end_blend_mode=lambda: calls.append(("blend", None)),
                                draw_texture_pro=lambda tex, src, dst, origin, rot, color: calls.append((src, color)))
   real = D.rl
   D.rl = fake
   try:
     assert D.Layout2DrawMixin._l2_sprite(hud, 0.0, L2.EGO_DEPTH, D.EGO_PAINT, 1.0, lamps=True,
-                                           kind=L2.EGO_SPRITE_KIND)
+                                         kind=L2.EGO_SPRITE_KIND)
   finally:
     D.rl = real
-  assert [c[1] for c in calls] == [(255, 255, 255, 255), (*D.TAIL_LIGHT[:3], 217)]
-  assert calls[1][0] == (0.0, 0.0, 30.0, 8.0)
+  assert calls[0][1] == (255, 255, 255, 255)
+  assert calls[1:] == [("blend", "add"), ((0.0, 0.0, 30.0, 8.0), (*D.TAIL_LIGHT[:3], 217)), ("blend", None)]
+
+
+def test_the_ego_stands_on_a_lit_patch_of_road_with_its_shadow_and_at_night_its_lamps_red():
+  import cluster_layout2_draw as D
+  frames = L2.load_ego_meta()
+  gx, gy = L2.project_depth(0.0, L2.EGO_DEPTH)
+  w = L2.sprite_rect(frames[(0, 0)], 0.0, L2.EGO_DEPTH)[2]
+  ellipses = []
+  for dark in (True, False):
+    ellipses.clear()
+    hud = types.SimpleNamespace(_layout2_is_dark=lambda dark=dark: dark,
+                                _l2_ellipse_gradient=lambda cx, cy, rx, ry, inner, outer, seg: ellipses.append(
+                                  (cx, cy, rx, ry, inner, outer)))
+    D.Layout2DrawMixin._l2_ego_pool(hud, frames)
+    pool = list(ellipses)
+    # the pool: lighter road grey, centred on us and wider than the car, fading to nothing
+    assert len(pool) == 2 and all(e[0] == gx and e[2] > w * 0.9 and e[5][3] == 0 for e in pool)
+    assert all(e[4][:3] == D.EGO_POOL[:3] and e[4][3] > 100 for e in pool)
+    ellipses.clear()
+    D.Layout2DrawMixin._l2_ego_ground(hud, frames)
+    shadow, *spill = ellipses
+    assert shadow[4][:3] == (0, 0, 0) and abs(shadow[1] - gy) < 4 and shadow[2] == pytest.approx(w * 0.52)
+    assert [e[4][:3] for e in spill] == ([D.TAIL_LIGHT[:3]] if dark else [])
 
 
 def test_the_live_hud_reads_camera_objects_from_the_raw_can_socket_only_on_a_gm():

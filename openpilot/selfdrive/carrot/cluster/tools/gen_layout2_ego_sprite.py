@@ -9,14 +9,11 @@ The anchor is the bottom centre of the car (the tyres on the ground), which the 
 A picture without transparency is keyed out from its corner colour (a plain studio background). Only the largest
 opaque piece is kept, so a generator's corner mark or a stray speck does not widen the frame.
 
-The picture is then drawn over in the cluster's own style, like the Navdy cars around it (--raw keeps it as it is):
-- the roof is pressed to ROOF_SQUASH of its height: the scene draws every car with its length squashed (0.3), so
-  from the ego's 28 degrees a roof shows as a thin strip, not as the wide one of a picture taken from higher up;
-- small detail is smoothed away to the Navdy renders' softness at the size it is drawn (the outline stays sharp);
-- the brightness is put on the Navdy ego's low contrast greys: a light grey body, mid grey glass, dark grey trim;
-- the light falls from above, and the two tail lamps are cut out into ego_traverse_lamp.png, a white mask the scene
-  tints with the same tail-light red as every other car. Other red bits (reflectors, the high stop lamp) stay a dim
-  red in the body.
+The picture is then lit for the cluster's night scene, as a car render in a dark cluster is (--raw keeps it as is):
+a studio picture is lit from the front, so its rear face glares like a sticker on the dark road. The roof keeps its
+light, the rear face is shaded down to the bumper with the night's cool tint, and the two tail lamps are cut out into
+ego_traverse_lamp.png, a white mask with a soft bloom that the scene adds on in tail-light red, so they glow as lit
+lamps. Other red bits (reflectors, the high stop lamp) stay in the body. The detail and the angle are kept.
 
   python3 openpilot/selfdrive/carrot/cluster/tools/gen_layout2_ego_sprite.py <picture.png> [--width-m 2.2]
 (needs Pillow, numpy and scipy)
@@ -47,12 +44,10 @@ def with_alpha(image: Image.Image, tolerance: float) -> Image.Image:
   return Image.fromarray(out, "RGBA")
 
 
-# brightness (0..1) -> HUD colour, the Navdy ego's greys: tyres, trim, glass, shaded body, lit body
-TONE = ((0.00, (26, 29, 35)), (0.18, (56, 61, 70)), (0.35, (82, 89, 99)), (0.60, (140, 147, 157)),
-        (0.85, (190, 196, 204)), (1.00, (212, 217, 224)))
-TOP_LIGHT = 0.12     # the bottom row is this much darker than the roof, as if lit from above
-ROOF_SQUASH = 0.5    # the roof's height kept (see the module notes)
-DRAWN_PX_PER_M = 68  # about how big the scene draws the ego (520 / 6.1 px/m at scale 0.8)
+ROOF_LIGHT = 1.0        # the roof faces the sky: it keeps the picture's light
+FACE_LIGHT = (0.90, 0.62)  # the rear face, shaded from under the spoiler down to the bumper
+SHADE_TINT = np.array([0.94, 0.97, 1.03], np.float32)  # the night's cool ambient where it is shaded most
+LAMP_BLOOM = (5.0, 0.55)   # the lamp glow: blur radius in px and its strength
 
 
 def roof_rows(pixels: np.ndarray) -> int:
@@ -68,41 +63,36 @@ def roof_rows(pixels: np.ndarray) -> int:
 
 
 def hud_style(car: Image.Image) -> tuple[Image.Image, Image.Image]:
-  """(body, lamp mask): the scaled car redrawn in the cluster's style, and its two tail lamps as a white mask."""
-  pixels = np.asarray(car)
-  roof = roof_rows(pixels)
-  if roof:
-    top = Image.fromarray(pixels[:roof]).convert("RGBa").resize((car.width, max(1, round(roof * ROOF_SQUASH))),
-                                                                Image.Resampling.LANCZOS).convert("RGBA")
-    pixels = np.concatenate([np.asarray(top), pixels[roof:]])
-  pixels = pixels.astype(np.float32)
+  """(body, lamp mask): the scaled car lit for the night scene, and its two tail lamps as a white glowing mask."""
+  pixels = np.asarray(car).astype(np.float32)
   alpha = pixels[..., 3]
   h, w = alpha.shape
-  # smooth away what is smaller than the drawn car shows: down to its drawn size, a median there, and back up
-  small = (max(1, round(w * DRAWN_PX_PER_M / PPM)), max(1, round(h * DRAWN_PX_PER_M / PPM)))
-  rgb = Image.fromarray(pixels[..., :3].astype(np.uint8)).resize(small, Image.Resampling.BOX)
-  rgb = rgb.filter(ImageFilter.MedianFilter(3)).resize((w, h), Image.Resampling.BICUBIC)
-  flat = np.asarray(rgb.filter(ImageFilter.GaussianBlur(0.5))).astype(np.float32)
+  flat = np.asarray(Image.fromarray(pixels[..., :3].astype(np.uint8)).filter(ImageFilter.MedianFilter(3)))
+  flat = flat.astype(np.float32)
   r, g, b = flat[..., 0], flat[..., 1], flat[..., 2]
-  lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0
   red = np.clip((r - np.maximum(g, b)) / 255.0, 0.0, 1.0)
 
   labels, count = ndimage.label((red > 0.18) & (alpha > 128))
-  lamp = np.zeros_like(lum)
+  lamp = np.zeros((h, w), np.float32)
   if count:
     sizes = ndimage.sum(np.ones_like(labels), labels, range(1, count + 1))
     lamps = ndimage.binary_dilation(np.isin(labels, 1 + np.argsort(sizes)[::-1][:2]), iterations=1)
     lit = np.clip((red - 0.10) / 0.35, 0.0, 1.0) * np.clip((r / 255.0 - 0.25) / 0.5, 0.0, 1.0)
-    lamp = ndimage.gaussian_filter(np.where(lamps, lit, 0.0), 0.8)
+    core = ndimage.gaussian_filter(np.where(lamps, lit, 0.0), 0.6)
+    radius, strength = LAMP_BLOOM
+    bloom = ndimage.gaussian_filter(core, radius)
+    lamp = np.maximum(core, np.clip(bloom / max(bloom.max(), 1e-6), 0.0, 1.0) * strength)
 
-  stops = np.array([t for t, _ in TONE])
-  colours = np.array([c for _, c in TONE], np.float32)
-  tone = np.stack([np.interp(lum, stops, colours[:, c]) for c in range(3)], axis=2)
-  reddish = np.clip((red - 0.08) / 0.3, 0.0, 1.0)[..., None]
-  tone = tone * (1.0 - reddish) + np.stack([r * 0.5, g * 0.25, b * 0.25], axis=2) * reddish
-  tone *= 1.0 - TOP_LIGHT * np.linspace(0.0, 1.0, h)[:, None, None]
+  # the light: the roof keeps it, the rear face is shaded from under the spoiler down to the bumper
+  roof = roof_rows(pixels)
+  y = np.arange(h, dtype=np.float32)
+  face = FACE_LIGHT[0] + (FACE_LIGHT[1] - FACE_LIGHT[0]) * np.clip((y - roof) / max(1, h - roof), 0.0, 1.0)
+  edge = np.clip((y - (roof - 6)) / 12.0, 0.0, 1.0)  # a soft turn from the roof to the face
+  light = ROOF_LIGHT * (1.0 - edge) + face * edge
+  shade = ((1.0 - light) / (1.0 - FACE_LIGHT[1]))[:, None, None]
+  lit_rgb = flat * light[:, None, None] * (1.0 + (SHADE_TINT - 1.0) * shade)
 
-  body = Image.fromarray(np.dstack([np.clip(tone, 0, 255), alpha]).astype(np.uint8), "RGBA")
+  body = Image.fromarray(np.dstack([np.clip(lit_rgb, 0, 255), alpha]).astype(np.uint8), "RGBA")
   mask = np.clip(lamp * 255.0, 0, 255).astype(np.uint8)
   white = np.full(mask.shape + (3,), 255, np.uint8)
   return body, Image.fromarray(np.dstack([white, mask]), "RGBA")
