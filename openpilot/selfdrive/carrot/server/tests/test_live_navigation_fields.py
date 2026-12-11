@@ -40,8 +40,11 @@ def test_actual_web_startup_subscribes_to_exposed_navigation_services():
   tree = ast.parse(path.read_text())
   call = next(node for node in ast.walk(tree) if isinstance(node, ast.Call)
               and isinstance(node.func, ast.Name) and node.func.id == 'RealtimeBroker')
-  config = {arg.arg: ast.literal_eval(arg.value) for arg in call.keywords
-            if arg.arg in ('include_optional', 'exclude_services')}
+  # The startup call may name module-level tuples instead of spelling them out.
+  constants = {target.id: node.value for node in tree.body if isinstance(node, ast.Assign)
+               for target in node.targets if isinstance(target, ast.Name)}
+  config = {arg.arg: ast.literal_eval(constants.get(arg.value.id) if isinstance(arg.value, ast.Name) else arg.value)
+            for arg in call.keywords if arg.arg in ('include_optional', 'exclude_services')}
   subscribed = build_service_list(include_optional=config['include_optional'], exclude=config['exclude_services'])
   exposed = select_live_services({'services': {name: {} for name in ['carrotMan', 'navInstructionCarrot', 'navRoute']}})
   assert set(exposed) <= set(subscribed)
