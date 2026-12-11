@@ -72,17 +72,21 @@ CAPTION_CY = 96.0 + 140.0 + 10.0 + 54.0 + 21.0         # under the distance, on 
 CAPTION_SIZE = 22.0
 
 CLOCK_CY = 26.0 + 21.0
-CLOCK_SIZE = 42.0
-CLOCK_RIGHT = DESIGN_W - 90.0              # the music column's right edge, as the speed column sits 90 from the left
-TEMP_SIZE = 28.0                           # the outside temperature, left of the clock
-TEMP_GAP = 26.0                            # between the temperature and the clock
-THERMO_SCALE = TEMP_SIZE / 20.0            # layout 2's thermometer is drawn for its 20 px status text
-THERMO_GAP = 8.0                           # between the thermometer and the temperature
-# fuel, left of the temperature: SF Symbol fuelpump.circle whose ring fills clockwise from 12 o'clock with the level,
-# over a dim track, as the Navdy HUD's fuel gauge does; the ring turns yellow at 20 % and red under 10 %
-FUEL_D = 38.0                              # the ring's outside diameter
+# the top-right status row, one style for all three: fuel | outside temperature | clock, right-aligned to the music
+# column's edge (90 from the panel edge, as the speed column sits 90 from the left). Same text size and colour, the
+# same icon height and tint (both SF Symbols), thin dividers between them.
+CLOCK_RIGHT = DESIGN_W - 90.0
+STATUS_SIZE = 32.0                         # every text in the row
+STATUS_ICON_H = 26.0                       # the thermometer's height, the fuel ring's diameter
+STATUS_ICON_GAP = 8.0                      # icon to its value
+STATUS_GAP = 18.0                          # either side of a divider
+STATUS_DIVIDER_W, STATUS_DIVIDER_H = 2.0, 22.0
+STATUS_DIVIDER: Color = (255, 255, 255, 46)
+STATUS_ICON: Color = TEXT_MUTED
+# fuel: SF Symbol fuelpump.circle whose ring fills clockwise from 12 o'clock with the level, over a dim track, as the
+# Navdy HUD's fuel gauge does; the ring (and the percentage) turn yellow at 20 % and red under 10 %
+FUEL_D = STATUS_ICON_H
 FUEL_RING_W = FUEL_D * 0.5 * 0.163         # the symbol's own ring stroke (tools/split_fuelpump_circle.py measures it)
-FUEL_GAP = 24.0                            # between the ring and the thermometer (or the clock)
 FUEL_TRACK: Color = (255, 255, 255, 82)    # 32 % white
 FUEL_LOW_PERCENT = 20.0                    # at or under: yellow
 FUEL_VERY_LOW_PERCENT = 10.0               # under: red
@@ -93,7 +97,7 @@ MUSIC_W = 360.0
 COVER = 180.0   # the design's 214 left the cover's top ~10 px under the top-right clock; 180 leaves ~30
 TITLE_SIZE, ARTIST_SIZE = 40.0, 28.0
 MUSIC_H = COVER + 14.0 + TITLE_SIZE * 1.15 + 6.0 + ARTIST_SIZE * 1.15
-MUSIC_CY = (CLOCK_CY + CLOCK_SIZE * 0.5 + DESIGN_H) * 0.5
+MUSIC_CY = (CLOCK_CY + STATUS_SIZE * 0.5 + DESIGN_H) * 0.5
 COVER_Y = MUSIC_CY - MUSIC_H * 0.5
 TITLE_CY = COVER_Y + COVER + 14.0 + TITLE_SIZE * 1.15 * 0.5
 ARTIST_CY = COVER_Y + COVER + 14.0 + TITLE_SIZE * 1.15 + 6.0 + ARTIST_SIZE * 1.15 * 0.5
@@ -315,6 +319,10 @@ def fuel_percent(state: ClusterUiState) -> float | None:
   if fuel is None or not math.isfinite(fuel):
     return None
   return max(0.0, min(100.0, fuel))
+
+
+def fuel_text(percent: float) -> str:
+  return f"{int(math.floor(percent + 0.5))}%"
 
 
 def fuel_ring_color(percent: float) -> Color:

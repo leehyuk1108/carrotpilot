@@ -128,7 +128,7 @@ def test_layout_matches_the_design_rhythm():
   # left group: top 96, rows 140 / 10+54 / 18+6 / 6+16 / 14+13 (design px), centred on the stage's middle
   assert L3.SPEED_CY == 166.0 and L3.CRUISE_CY == 273.0 and L3.BAR_Y == 318.0 and L3.PILL_Y == 360.0
   assert L3.CONTENT_Y == 9.0, "the 462 px design sits in the middle of the 480 px panel"
-  above = L3.COVER_Y - (L3.CLOCK_CY + L3.CLOCK_SIZE * 0.5)
+  above = L3.COVER_Y - (L3.CLOCK_CY + L3.STATUS_SIZE * 0.5)
   below = L3.DESIGN_H - (L3.COVER_Y + L3.MUSIC_H)
   assert abs(above - below) < 1e-6, "music block centred in the space under the clock"
 
@@ -158,6 +158,7 @@ def test_fuel_reads_like_layout_2_and_colours_like_the_navdy_gauge():
   assert L3.fuel_ring_color(20.0) == L3.CAUTION_FILL, "yellow at 20 % and under"
   assert L3.fuel_ring_color(10.0) == L3.CAUTION_FILL
   assert L3.fuel_ring_color(9.9) == L3.DANGER, "red under 10 %"
+  assert L3.fuel_text(54.5) == "55%" and L3.fuel_text(100.0) == "100%"
 
 
 def test_fuel_pump_asset_is_the_symbols_pump_on_a_square():
@@ -172,7 +173,7 @@ def test_fuel_pump_asset_is_the_symbols_pump_on_a_square():
 
 def test_clock_sits_in_the_top_right_corner_over_the_music_column():
   assert L3.CLOCK_RIGHT == L3.MUSIC_CX + L3.MUSIC_W * 0.5 == L3.DESIGN_W - 90.0
-  clock_bottom = L3.CLOCK_CY + L3.CLOCK_SIZE * 0.5
+  clock_bottom = L3.CLOCK_CY + L3.STATUS_SIZE * 0.5
   assert L3.COVER_Y - clock_bottom >= 20.0, "room between the clock and the album cover under it"
 
 
@@ -392,15 +393,15 @@ def test_layout3_draws_every_section(renderer_class):
       renderer.render_to_png_bytes(quiet)
     image = Image.open(io.BytesIO(renderer.render_to_png_bytes(quiet))).convert("RGB")
     assert ink((1720, 30, 1832, 75)) > 80, "the clock in the top right corner"
-    assert ink((1500, 30, 1700, 75)) > 60, "the outside temperature left of the clock"
+    assert ink((1570, 35, 1712, 78)) > 60, "the outside temperature left of the clock"
     assert ink((1836, 0, 1920, 120)) == 0, "nothing right of the music column's edge"
     assert ink((700, 20, 1300, 80)) == 0, "the top centre is empty now"
-    assert ink((1480, 30, 1570, 85)) > 60, "the fuel ring left of the temperature"
+    assert ink((1400, 30, 1565, 82)) > 60, "the fuel ring and level left of the temperature"
 
     def coloured(box, test):
       x0, y0, x1, y1 = box
       return sum(1 for y in range(y0, y1) for x in range(x0, x1) if test(image.getpixel((x, y))))
-    ring_box = (1480, 30, 1570, 85)
+    ring_box = (1400, 30, 1565, 82)
     assert coloured(ring_box, lambda p: p[0] > 200 and p[1] > 150 and p[2] < 90) == 0, "no yellow at 55 %"
     for fuel, test, what in ((15.0, lambda p: p[0] > 200 and p[1] > 150 and p[2] < 90, "yellow at 15 %"),
                              (6.0, lambda p: p[0] > 200 and p[1] < 110 and p[2] < 110, "red at 6 %")):

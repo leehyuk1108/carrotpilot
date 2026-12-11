@@ -22,7 +22,7 @@ except ModuleNotFoundError:
   from openpilot.selfdrive.carrot.cluster.cluster_models import ClusterUiState
 
 WANTED_DIR = Path(__file__).resolve().parents[2] / "assets" / "fonts" / "wanted"
-FUEL_PUMP_PATH = Path(__file__).resolve().parent / "assets" / "images" / "fuelpump_circle_pump.png"
+ICON_DIR = Path(__file__).resolve().parent / "assets" / "images"
 # weight -> (file, has Hangul). SemiBold is the main UI's full font; the others are static cuts of Carrot Web's
 # variable font (fonts/wanted/make_static_cuts.py), the Latin-only ones with tabular digits.
 L3_FONT_FILES = {
@@ -102,12 +102,12 @@ class Layout3DrawMixin:
         rl.unload_texture(cover[1])
       except Exception:
         pass
-    pump = self.__dict__.pop("_l3_fuel_pump", None)
-    if pump is not None and pump[0] is not None:
-      try:
-        rl.unload_texture(pump[0])
-      except Exception:
-        pass
+    for texture in (self.__dict__.pop("_l3_icons", None) or {}).values():
+      if texture is not None:
+        try:
+          rl.unload_texture(texture)
+        except Exception:
+          pass
     self.__dict__.pop("_l3_anim", None)
 
   def _l3_measure(self, text: str, size: float, weight: str, spacing_em: float = 0.0) -> tuple[float, float]:
@@ -431,68 +431,77 @@ class Layout3DrawMixin:
     rl.draw_rectangle_rec(rl.Rectangle(cx - 44.0, base, 88.0, 5.0), rl.Color(*ink))
 
   def _l3_clock(self, state: ClusterUiState, view: L3.Layout3View) -> None:
-    """The clock in the top right corner; left of it the outside temperature (thermometer and value), then the fuel."""
+    """The top-right status row, right to left: the clock, the outside temperature, the fuel, dividers between."""
     cy = _oy(L3.CLOCK_CY)
     x = L3.CLOCK_RIGHT
-    x -= self._l3_text(L3.clock_text(self._l3_epoch()), x, cy, L3.CLOCK_SIZE, L3.WHITE, "regular", anchor="right",
-                       spacing_em=0.03)
-    gap = L3.TEMP_GAP
+    x -= self._l3_status_text(L3.clock_text(self._l3_epoch()), x, cy, L3.WHITE)
     temp = L3.outside_temp_text(state)
     if temp is not None:
-      x -= L3.TEMP_GAP
-      x -= self._l3_text(temp, x, cy, L3.TEMP_SIZE, L3.TEXT_MUTED, "regular", anchor="right")
-      half_icon = 6.0 * L3.THERMO_SCALE   # layout 2's thermometer is about 12 px wide at scale 1
-      x -= L3.THERMO_GAP + half_icon
-      rl.rl_push_matrix()
-      rl.rl_translatef(x, cy, 0.0)
-      rl.rl_scalef(L3.THERMO_SCALE, L3.THERMO_SCALE, 1.0)
-      try:
-        self._l2_thermo_icon(0.0, 0.0, L3.TEXT_MUTED)
-      finally:
-        rl.rl_pop_matrix()
-      x -= half_icon
-      gap = L3.FUEL_GAP
+      x = self._l3_status_divider(x, cy)
+      x -= self._l3_status_text(temp, x, cy, L3.WHITE) + L3.STATUS_ICON_GAP
+      thermo = self._l3_icon_texture("thermometer_medium.png")
+      if thermo is not None:
+        w = L3.STATUS_ICON_H * thermo.width / thermo.height
+        rl.draw_texture_pro(thermo, rl.Rectangle(0.0, 0.0, float(thermo.width), float(thermo.height)),
+                            rl.Rectangle(x - w, cy - L3.STATUS_ICON_H * 0.5, w, L3.STATUS_ICON_H), rl.Vector2(0.0, 0.0),
+                            0.0, rl.Color(*L3.STATUS_ICON))
+        x -= w
     fuel = L3.fuel_percent(state)
     if fuel is not None:
-      self._l3_fuel(x - gap - L3.FUEL_D * 0.5, cy, fuel)
+      x = self._l3_status_divider(x, cy)
+      level = L3.fuel_ring_color(fuel)
+      x -= self._l3_status_text(L3.fuel_text(fuel), x, cy, level) + L3.STATUS_ICON_GAP
+      self._l3_fuel(x - L3.FUEL_D * 0.5, cy, fuel)
+
+  def _l3_status_text(self, text: str, right: float, cy: float, color) -> float:
+    return self._l3_text(text, right, cy, L3.STATUS_SIZE, color, "regular", anchor="right", spacing_em=0.03)
+
+  def _l3_status_divider(self, x: float, cy: float) -> float:
+    """A thin vertical line STATUS_GAP left of x; returns the x STATUS_GAP left of it."""
+    x -= L3.STATUS_GAP + L3.STATUS_DIVIDER_W
+    rl.draw_rectangle_rec(rl.Rectangle(x, cy - L3.STATUS_DIVIDER_H * 0.5, L3.STATUS_DIVIDER_W, L3.STATUS_DIVIDER_H),
+                          rl.Color(*L3.STATUS_DIVIDER))
+    return x - L3.STATUS_GAP
 
   def _l3_fuel(self, cx: float, cy: float, percent: float) -> None:
     """fuelpump.circle with its ring as a progress bar: a dim full track, the level clockwise from 12 o'clock."""
     outer = L3.FUEL_D * 0.5
     inner = outer - L3.FUEL_RING_W
     centre = rl.Vector2(cx, cy)
-    rl.draw_ring(centre, inner, outer, 0.0, 360.0, 64, rl.Color(*L3.FUEL_TRACK))
+    rl.draw_ring(centre, inner, outer, 0.0, 360.0, 48, rl.Color(*L3.FUEL_TRACK))
     sweep = 360.0 * percent / 100.0
     if sweep > 0.0:
       colour = rl.Color(*L3.fuel_ring_color(percent))
-      rl.draw_ring(centre, inner, outer, -90.0, -90.0 + sweep, max(2, int(math.ceil(sweep / 5.0))), colour)
+      rl.draw_ring(centre, inner, outer, -90.0, -90.0 + sweep, max(2, int(math.ceil(sweep / 6.0))), colour)
       if sweep < 360.0:   # round ends, as the Navdy gauge's arc
         mid = (inner + outer) * 0.5
         for angle in (-90.0, -90.0 + sweep):
           a = math.radians(angle)
           rl.draw_circle_v(rl.Vector2(cx + mid * math.cos(a), cy + mid * math.sin(a)), L3.FUEL_RING_W * 0.5, colour)
-    pump = self._l3_fuel_pump_texture()
+    pump = self._l3_icon_texture("fuelpump_circle_pump.png")
     if pump is not None:
       rl.draw_texture_pro(pump, rl.Rectangle(0.0, 0.0, float(pump.width), float(pump.height)),
-                          rl.Rectangle(cx - outer, cy - outer, L3.FUEL_D, L3.FUEL_D), rl.Vector2(0.0, 0.0), 0.0, rl.WHITE)
+                          rl.Rectangle(cx - outer, cy - outer, L3.FUEL_D, L3.FUEL_D), rl.Vector2(0.0, 0.0), 0.0,
+                          rl.Color(*L3.STATUS_ICON))
 
-  def _l3_fuel_pump_texture(self):
-    """The pump inside fuelpump.circle (assets/images), loaded once; None (ring only) if it cannot be loaded."""
-    cached = self.__dict__.get("_l3_fuel_pump")
-    if cached is not None:
-      return cached[0]
+  def _l3_icon_texture(self, name: str):
+    """An SF Symbol PNG from assets/images, loaded once; None (drawn without it) if it cannot be loaded."""
+    icons = self.__dict__.setdefault("_l3_icons", {})
+    if name in icons:
+      return icons[name]
     texture = None
+    path = ICON_DIR / name
     try:
-      if FUEL_PUMP_PATH.exists():
-        texture = rl.load_texture(str(FUEL_PUMP_PATH))
+      if path.exists():
+        texture = rl.load_texture(str(path))
         if texture.id <= 0:
           texture = None
         else:
           rl.set_texture_filter(texture, rl.TextureFilter.TEXTURE_FILTER_BILINEAR)
     except Exception as exc:
-      print(f"layout 3 fuel pump icon load failed: {exc}")
+      print(f"layout 3 icon {name} load failed: {exc}")
       texture = None
-    self.__dict__["_l3_fuel_pump"] = (texture,)
+    icons[name] = texture
     return texture
 
   def _l3_epoch(self) -> float | None:
