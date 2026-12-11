@@ -176,24 +176,25 @@ def test_arrival_card_sits_at_the_bottom_centre_under_the_lifted_scene():
   assert L3.ROUTE_CX == L3.DESIGN_W * 0.5
   assert L3.ROUTE_W <= 420.0, "compact: the traffic bar only as long as the arrival line needs"
   assert L3.ROUTE_Y + L3.ROUTE_H <= L3.DESIGN_H - 4.0
-  assert L3.TBT_CARD_Y + L3.TBT_CARD_H + 20.0 <= L3.ROUTE_Y, "clear of the turn card above it"
+  assert L3.TBT_Y + L3.TBT_H + 150.0 <= L3.ROUTE_Y, "the scene between the turn pill and the arrival card"
   assert L3.ROUTE_CX + L3.ROUTE_W * 0.5 < L3.MUSIC_CX - L3.MUSIC_W * 0.5, "clear of the music column"
   assert L3.TRAFFIC_Y + L3.TRAFFIC_H <= L3.ROUTE_Y + L3.ROUTE_H - 8.0
   assert L3.scene_lift(0.0) == 0.0 and L3.scene_lift(1.0) == L3.SCENE_LIFT_NAV > 0.0
 
 
-def test_turn_card_sits_between_the_scene_and_the_music():
-  music_left = L3.MUSIC_CX - L3.MUSIC_W * 0.5
-  assert L3.TBT_CARD_X + L3.TBT_CARD_W + 25.0 <= music_left, "a gap before the music column"
-  # the scene stays centred on the panel (layout 2 draws it about x 960); the opaque card may cover its right edge
+def test_turn_pill_sits_at_the_top_centre():
+  # centred over the road scene (which stays centred on the panel), no wider than it
   assert L2.SCENE_CENTER_X == L3.DESIGN_W * 0.5
+  assert L3.TBT_W <= L2.SCENE_WIDTH * L3.SCENE_SCALE
+  left, right = L3.DESIGN_W * 0.5 - L3.TBT_W * 0.5, L3.DESIGN_W * 0.5 + L3.TBT_W * 0.5
+  # clear of the speed-camera column, the status row and the music
+  assert L3.CAM_CX + 76.0 <= left
+  assert right + 100.0 <= L3.MUSIC_CX - L3.MUSIC_W * 0.5
+  assert L3.TBT_Y >= 8.0 and L3.TBT_NEXT_W < L3.TBT_W * 0.3
   assert L3.CARD_FILL[3] == 255 and L3.CARD_FOOT_FILL[3] == 255
-  # level with the album cover's top, clear of the status row
-  assert L3.TBT_CARD_Y == L3.COVER_Y
-  assert L3.TBT_CARD_Y - (L3.CLOCK_CY + L3.STATUS_SIZE * 0.5) >= 30.0
-  assert L3.TBT_CARD_Y + L3.TBT_CARD_H <= L3.DESIGN_H - 60.0
-  # the rows stay inside their part of the card
-  assert L3.TBT_BAR_Y + L3.TBT_BAR_H <= L3.TBT_FOOT_Y - 10.0
+  assert sum(L3.CARD_FOOT_FILL[:3]) < sum(L3.CARD_FILL[:3]), "the next-turn segment darker than the main part"
+  # layout 2's alert banner moves to 10 px under the pill while navigating
+  assert L2.ALERT_TOP_Y + L3.ALERT_NAV_SHIFT == L3.TBT_Y + L3.TBT_H + 10.0
 
 
 def test_scene_rises_while_the_turn_card_fades_in():
@@ -462,8 +463,10 @@ def test_layout3_draws_every_section(renderer_class):
     # the middle: layout 2's road scene with the ego car at the bottom, centred on the panel
     assert ink((890, 330, 1030, 430)) > 300, "the ego car in the middle"
     assert abs(ink((850, 330, 960, 430)) - ink((960, 330, 1070, 430))) < 80, "the ego car centred on x 960"
-    assert ink((1100, 150, 1440, 400)) < 400, "no turn card without guidance"
-    # navigating: the scene slides left and the coming turn fades in at the middle's right; the music stays
+    pill = (int(L3.DESIGN_W * 0.5 - L3.TBT_W * 0.5), int(L3.TBT_Y + L3.CONTENT_Y),
+            int(L3.DESIGN_W * 0.5 + L3.TBT_W * 0.5), int(L3.TBT_Y + L3.TBT_H + L3.CONTENT_Y))
+    assert ink(pill) < 100, "no turn pill without guidance"
+    # navigating: the coming turn fades in at the top centre and the scene rises; the music stays
     guide = HudRouteGuidance(420, 1, "국제여객터미널", 19921, 1777, "navdy", turn_type=12, next_turn_type=13,
                              next_gap_m=150, traffic_total_m=25000,
                              traffic=((5000, "G"), (9000, "O"), (12500, "R"), (25000, "G")))
@@ -472,18 +475,18 @@ def test_layout3_draws_every_section(renderer_class):
       renderer.render_to_png_bytes(replace(quiet, route_guidance=guide))
     image = Image.open(io.BytesIO(renderer.render_to_png_bytes(replace(quiet, route_guidance=guide)))).convert("RGB")
     assert renderer._ambient_step_errors_logged == set()
-    y0 = int(L3.TBT_CARD_Y + L3.CONTENT_Y)
-    icon_y = int(L3.TBT_ICON_Y + L3.CONTENT_Y)
-    x0 = int(L3.TBT_CARD_X + L3.TBT_PAD)
-    assert ink((x0, icon_y, x0 + 88, icon_y + 88)) > 200, "the turn icon"
-    assert ink((x0 + 104, icon_y, x0 + 300, icon_y + 60)) > 150, "the distance"
-    assert ink((x0, int(L3.TBT_ROAD_CY + L3.CONTENT_Y) - 14, x0 + 296, int(L3.TBT_ROAD_CY + L3.CONTENT_Y) + 14)) > 60
-    foot = int(L3.TBT_FOOT_CY + L3.CONTENT_Y)
-    assert ink((x0, foot - 18, x0 + 296, foot + 18)) > 60, "the turn after it"
-    # the card stands apart from the background: its fill is lighter than BG, its footer darker than its top
-    card = image.getpixel((int(L3.TBT_CARD_X) + 8, y0 + 40))
-    foot_px = image.getpixel((int(L3.TBT_CARD_X) + 8, foot))
-    assert sum(card) > sum(bg) + 25 and sum(foot_px) < sum(card)
+    x0, y0, x1, y1 = pill
+    cy = (y0 + y1) // 2
+    icon_x = int(x0 + L3.TBT_PAD)
+    assert ink((icon_x, cy - 30, icon_x + int(L3.TBT_ICON), cy + 26)) > 150, "the turn icon"
+    assert ink((icon_x + int(L3.TBT_ICON) + 8, cy - 26, icon_x + int(L3.TBT_ICON) + 120, cy + 22)) > 120, "the distance"
+    seg_x = int(x1 - L3.TBT_NEXT_W)
+    assert ink((seg_x - 200, cy - 28, seg_x - 20, cy + 26)) > 80, "the road over the maneuver"
+    assert ink((seg_x + 10, cy - 4, x1 - 10, cy + 26)) > 60, "the turn after it"
+    # the pill stands apart from the background: its fill is lighter than BG, its next-turn segment darker
+    card = image.getpixel((x0 + 40, y0 + 8))
+    seg_px = image.getpixel((x1 - 20, y1 - 12))
+    assert sum(card) > sum(bg) + 25 and sum(seg_px) < sum(card)
     # the arrival card at the bottom centre: its text, and the traffic bar with green, orange and red sections
     route_x0 = int(L3.ROUTE_CX - L3.ROUTE_W * 0.5)
     text_cy = int(L3.ROUTE_TEXT_CY + L3.CONTENT_Y)

@@ -7,9 +7,9 @@ enforcement sign, a speed bump, school zone or accident spot as a yellow warning
 as a blue sign; the distance to it under it and what it is under that. The speed turns red above a sign's limit.
 In the middle, layout 2's road scene: the lanes, the path and the cars around (radar and camera), the ego at the
 bottom. Top right, one status row: fuel ring, outside temperature, 12-hour clock. Under it on the right, the
-phone's music (cover, title, artist). While navigating, the scene (centred on the panel) rises a little, a dark card
-with the coming turn (TMAP's icon, distance, road, progress; the turn after it in its footer) fades in at the middle's
-right and another with the arrival and the route's traffic bar at the bottom centre.
+phone's music (cover, title, artist). While navigating, a dark pill with the coming turn (TMAP's icon, distance, road,
+maneuver, progress; the turn after it on its right) fades in at the top centre, another card with the arrival and the
+route's traffic bar at the bottom centre, and the scene between them (centred on the panel) rises a little.
 Openpilot engaged lights a green wash along the bottom, a blind spot an orange "horizon" wash on its side, and the
 turn signal (or a lane change) an "ambient" curtain along the top half on its side, white. Signalling into an
 occupied blind spot turns both red and pulses them every 1.3 s.
@@ -105,25 +105,26 @@ SCENE_SCALE = 0.8
 SCENE_LIFT_NAV = 42.0   # while navigating the scene also rises, so the ego clears the arrival card under it
 NAV_FADE_S = 0.5
 
-# the coming turn in a dark card at the middle's right, between the scene and the music, its top level with the album
-# cover's. Top: TMAP's icon with the distance and the maneuver beside it, the road, the
-# progress to the turn. Footer (a darker band under a hairline, only when there is one): the turn after it.
-TBT_CARD_X = 1100.0
-TBT_CARD_W = 340.0
-TBT_CARD_R = 24.0
-TBT_PAD = 20.0
+# the coming turn while navigating: a dark pill at the top centre, over the road scene, so the turn, the scene and the
+# arrival card under it make one centred column between the speed and the music. Left part: TMAP's icon, the
+# distance, a hairline, the road over the maneuver, the progress to the turn along the bottom. Right part (a darker
+# segment, only when there is one): the turn after it. The alert banner moves under the pill while it shows.
+TBT_W = 640.0   # as wide as the road scene (880 x SCENE_SCALE, rounded down)
+TBT_H = 90.0
+TBT_Y = 12.0
+TBT_R = 24.0
+TBT_PAD = 18.0
 CARD_FILL: Color = (17, 20, 27, 255)
 CARD_FOOT_FILL: Color = (11, 13, 19, 255)
 CARD_LINE: Color = (255, 255, 255, 30)
-TBT_ICON = 88.0
-TBT_GAP = 16.0
-TBT_VALUE_SIZE, TBT_UNIT_SIZE, TBT_LABEL_SIZE, TBT_ROAD_SIZE = 54.0, 24.0, 24.0, 26.0
-TBT_BAR_H = 5.0
-TBT_MAIN_H = TBT_PAD + TBT_ICON + 12.0 + 30.0 + 12.0 + TBT_BAR_H + 18.0
-TBT_FOOT_H = 50.0
-TBT_CARD_H = TBT_MAIN_H + TBT_FOOT_H
-NEXT_TURN_ICON = 34.0
-NEXT_TURN_LABEL_SIZE, NEXT_TURN_SIZE, NEXT_TURN_UNIT_SIZE = 19.0, 28.0, 18.0
+TBT_ICON = 62.0
+TBT_VALUE_SIZE, TBT_UNIT_SIZE = 46.0, 21.0
+TBT_ROAD_SIZE, TBT_LABEL_SIZE = 25.0, 19.0
+TBT_BAR_H = 3.0
+TBT_NEXT_W = 150.0
+NEXT_TURN_ICON = 30.0
+NEXT_TURN_LABEL_SIZE, NEXT_TURN_SIZE, NEXT_TURN_UNIT_SIZE = 17.0, 25.0, 16.0
+ALERT_NAV_SHIFT = TBT_Y + TBT_H + 10.0 - 82.0   # layout 2's banner (top 82) moved to 10 px under the pill
 
 # the arrival card at the bottom centre while navigating: "도착 5:47 (30분) | 19.9 km" and, when the navigation sends
 # one, the route's traffic bar under it (the Navdy HUD's: free green, slow orange, jammed red, the stretch behind
@@ -146,14 +147,6 @@ TITLE_SIZE, ARTIST_SIZE = 40.0, 28.0
 MUSIC_H = COVER + 14.0 + TITLE_SIZE * 1.15 + 6.0 + ARTIST_SIZE * 1.15
 MUSIC_CY = (CLOCK_CY + STATUS_SIZE * 0.5 + DESIGN_H) * 0.5
 COVER_Y = MUSIC_CY - MUSIC_H * 0.5
-TBT_CARD_Y = COVER_Y   # level with the album cover's top
-TBT_ICON_Y = TBT_CARD_Y + TBT_PAD
-TBT_VALUE_CY = TBT_ICON_Y + 32.0
-TBT_LABEL_CY = TBT_ICON_Y + 70.0
-TBT_ROAD_CY = TBT_ICON_Y + TBT_ICON + 12.0 + 15.0
-TBT_BAR_Y = TBT_ROAD_CY + 15.0 + 12.0
-TBT_FOOT_Y = TBT_CARD_Y + TBT_MAIN_H
-TBT_FOOT_CY = TBT_FOOT_Y + TBT_FOOT_H * 0.5
 TITLE_CY = COVER_Y + COVER + 14.0 + TITLE_SIZE * 1.15 * 0.5
 ARTIST_CY = COVER_Y + COVER + 14.0 + TITLE_SIZE * 1.15 + 6.0 + ARTIST_SIZE * 1.15 * 0.5
 

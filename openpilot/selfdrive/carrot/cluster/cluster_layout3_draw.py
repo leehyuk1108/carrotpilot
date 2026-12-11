@@ -226,8 +226,13 @@ class Layout3DrawMixin:
       self.__dict__["_l3_drawing"] = False
 
   def _l3_alert(self, state: ClusterUiState, view: L3.Layout3View) -> None:
-    """Layout 2's alert banner over the far road, centred on the panel."""
-    self._l2_alert(state, L2.layout2_palette(True))
+    """Layout 2's alert banner over the far road, centred on the panel; under the turn pill while navigating."""
+    rl.rl_push_matrix()
+    rl.rl_translatef(0.0, L3.ALERT_NAV_SHIFT * L3.nav_ease(view.nav), 0.0)
+    try:
+      self._l2_alert(state, L2.layout2_palette(True))
+    finally:
+      rl.rl_pop_matrix()
 
   def _l3_scene(self, state: ClusterUiState, view: L3.Layout3View) -> None:
     """Layout 2's road scene (its frame is the panel's) at SCENE_SCALE about the panel's bottom centre, raised by
@@ -281,51 +286,73 @@ class Layout3DrawMixin:
     self._l2_rounded(x0, y0, w, h, r, line=L3.with_alpha(L3.CARD_LINE, a), line_width=1.5)
 
   def _l3_turn(self, state: ClusterUiState, view: L3.Layout3View) -> None:
-    """The coming turn in its dark card at the middle's right while navigating, fading with view.nav."""
+    """The coming turn in its dark pill at the top centre while navigating, fading with view.nav."""
     guidance, a = view.guidance, view.nav
     if guidance is None or a <= 0.0:
       return
     pal = L2.layout2_palette(True)
     after = L2.next_turn(guidance)
-    x0, w = L3.TBT_CARD_X, L3.TBT_CARD_W
-    self._l3_card(x0, _oy(L3.TBT_CARD_Y), w, L3.TBT_MAIN_H, L3.TBT_FOOT_H if after is not None else 0.0,
-                  L3.TBT_CARD_R, a)
-    left, right = x0 + L3.TBT_PAD, x0 + w - L3.TBT_PAD
+    w, h, r = L3.TBT_W, L3.TBT_H, L3.TBT_R
+    x0, y0 = L3.DESIGN_W * 0.5 - w * 0.5, _oy(L3.TBT_Y)
+    main_w = w - (L3.TBT_NEXT_W if after is not None else 0.0)
+    fill, line = L3.with_alpha(L3.CARD_FILL, a), L3.with_alpha(L3.CARD_LINE, a)
+    if after is None:
+      self._l2_rounded(x0, y0, w, h, r, fill=fill, line=line, line_width=1.5)
+    else:
+      # the darker right segment under it all, the main part over it (its rounded right end hidden under a square
+      # strip of the segment's fill), a hairline between, the outline over everything
+      seg = L3.with_alpha(L3.CARD_FOOT_FILL, a)
+      self._l2_rounded(x0, y0, w, h, r, fill=seg)
+      self._l2_rounded(x0, y0, main_w + r, h, r, fill=fill)
+      self._l2_rect(x0 + main_w, y0, r, h, seg)
+      self._l2_rect(x0 + main_w, y0 + 1.0, 1.0, h - 2.0, line)
+      self._l2_rounded(x0, y0, w, h, r, line=line, line_width=1.5)
+
+    cy = y0 + h * 0.5
     white, muted = L3.with_alpha(L3.WHITE, a), L3.with_alpha(L3.TEXT_MUTED, a)
-    self._l2_turn_icon(guidance, left + L3.TBT_ICON * 0.5, _oy(L3.TBT_ICON_Y + L3.TBT_ICON * 0.5), L3.TBT_ICON, pal,
-                       alpha=a)
-    tx = left + L3.TBT_ICON + L3.TBT_GAP
+    x = x0 + L3.TBT_PAD
+    self._l2_turn_icon(guidance, x + L3.TBT_ICON * 0.5, cy - 2.0, L3.TBT_ICON, pal, alpha=a)
+    x += L3.TBT_ICON + 12.0
     value, unit = L2.format_turn_distance(guidance.turn_distance_m, self.is_metric)
-    vw = self._l3_text(value, tx, _oy(L3.TBT_VALUE_CY), L3.TBT_VALUE_SIZE, white, "semibold", anchor="left",
-                       spacing_em=-0.01)
-    self._l3_text(unit, tx + vw + 5.0, _oy(L3.TBT_VALUE_CY + 8.0), L3.TBT_UNIT_SIZE, muted, "regular", anchor="left")
+    x += self._l3_text(value, x, cy - 2.0, L3.TBT_VALUE_SIZE, white, "semibold", anchor="left", spacing_em=-0.01) + 4.0
+    x += self._l3_text(unit, x, cy + 6.0, L3.TBT_UNIT_SIZE, muted, "regular", anchor="left") + 18.0
+    self._l2_rect(x, cy - 22.0, 1.0, 40.0, line)
+    x += 18.0
+    right = x0 + main_w - L3.TBT_PAD
+    road = guidance.main_text
     label = L2.turn_label(guidance.turn_info, guidance.turn_type)
-    if label:
-      self._l3_text(self._l3_ellipsize(label, L3.TBT_LABEL_SIZE, "regular", right - tx), tx, _oy(L3.TBT_LABEL_CY),
+    if road and label:
+      self._l3_text(self._l3_ellipsize(road, L3.TBT_ROAD_SIZE, "medium", right - x), x, cy - 14.0, L3.TBT_ROAD_SIZE,
+                    white, "medium", anchor="left")
+      self._l3_text(self._l3_ellipsize(label, L3.TBT_LABEL_SIZE, "regular", right - x), x, cy + 16.0,
                     L3.TBT_LABEL_SIZE, muted, "regular", anchor="left")
-    if guidance.main_text:
-      self._l3_text(self._l3_ellipsize(guidance.main_text, L3.TBT_ROAD_SIZE, "medium", right - left), left,
-                    _oy(L3.TBT_ROAD_CY), L3.TBT_ROAD_SIZE, white, "medium", anchor="left")
+    elif road or label:
+      self._l3_text(self._l3_ellipsize(road or label, L3.TBT_ROAD_SIZE, "medium", right - x), x, cy - 2.0,
+                    L3.TBT_ROAD_SIZE, white, "medium", anchor="left")
     progress = self._l2_view.turn_progress
     if progress is not None:
-      y, bar_w = _oy(L3.TBT_BAR_Y), right - left
-      self._l2_rounded(left, y, bar_w, L3.TBT_BAR_H, L3.TBT_BAR_H * 0.5, fill=L3.with_alpha(L3.TRACK, a))
-      fill = bar_w * max(0.0, min(1.0, progress))
-      if fill >= L3.TBT_BAR_H:
-        self._l2_rounded(left, y, fill, L3.TBT_BAR_H, L3.TBT_BAR_H * 0.5, fill=white)
+      bx, bw, by = x0 + r, main_w - 2 * r, y0 + h - 9.0
+      self._l2_rounded(bx, by, bw, L3.TBT_BAR_H, L3.TBT_BAR_H * 0.5, fill=L3.with_alpha(L3.TRACK, a))
+      done = bw * max(0.0, min(1.0, progress))
+      if done >= L3.TBT_BAR_H:
+        self._l2_rounded(bx, by, done, L3.TBT_BAR_H, L3.TBT_BAR_H * 0.5, fill=white)
     if after is None:
       return
     code, gap = after
-    cy = _oy(L3.TBT_FOOT_CY)
-    x = left + self._l3_text("다음", left, cy, L3.NEXT_TURN_LABEL_SIZE, muted, "regular", anchor="left") + 12.0
-    side = L3.NEXT_TURN_ICON
-    if not self._l2_tbt(code, x + side * 0.5, cy, side, pal, small=True, alpha=a):
-      self._l2_turn_arrow(L2.turn_icon(L2.TBT_COARSE.get(code, 0)), x + side * 0.5, cy, 0.74 * side / 98.0,
-                          L3.with_alpha(pal.fg, a))
-    x += side + 8.0
+    sx = x0 + main_w
+    seg_cx = sx + L3.TBT_NEXT_W * 0.5
+    self._l3_text("다음", seg_cx, cy - 19.0, L3.NEXT_TURN_LABEL_SIZE, muted, "regular")
     value, unit = L2.format_turn_distance(gap, self.is_metric)
-    x += self._l3_text(value, x, cy, L3.NEXT_TURN_SIZE, white, "semibold", anchor="left") + 3.0
-    self._l3_text(unit, x, cy + 3.0, L3.NEXT_TURN_UNIT_SIZE, muted, "regular", anchor="left")
+    side = L3.NEXT_TURN_ICON
+    vw = self._l3_measure(value, L3.NEXT_TURN_SIZE, "semibold")[0]
+    uw = self._l3_measure(unit, L3.NEXT_TURN_UNIT_SIZE, "regular")[0]
+    x = seg_cx - (side + 6.0 + vw + 3.0 + uw) * 0.5
+    if not self._l2_tbt(code, x + side * 0.5, cy + 12.0, side, pal, small=True, alpha=a):
+      self._l2_turn_arrow(L2.turn_icon(L2.TBT_COARSE.get(code, 0)), x + side * 0.5, cy + 12.0, 0.74 * side / 98.0,
+                          L3.with_alpha(pal.fg, a))
+    x += side + 6.0
+    x += self._l3_text(value, x, cy + 12.0, L3.NEXT_TURN_SIZE, white, "semibold", anchor="left") + 3.0
+    self._l3_text(unit, x, cy + 15.0, L3.NEXT_TURN_UNIT_SIZE, muted, "regular", anchor="left")
 
   def _l3_route(self, state: ClusterUiState, view: L3.Layout3View) -> None:
     """The arrival card at the bottom centre while navigating: "도착 5:47 (30분) | 19.9 km" over the route's traffic
