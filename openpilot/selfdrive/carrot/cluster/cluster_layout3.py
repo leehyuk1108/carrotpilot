@@ -130,14 +130,14 @@ NEXT_TURN_LABEL_SIZE, NEXT_TURN_SIZE, NEXT_TURN_UNIT_SIZE = 19.0, 28.0, 18.0
 # the arrival card at the bottom centre while navigating: "도착 5:47 (30분) | 19.9 km" and, when the navigation sends
 # one, the route's traffic bar under it (the Navdy HUD's: free green, slow orange, jammed red, the stretch behind
 # faded, the car as a dot)
-ROUTE_W = 620.0
+ROUTE_W = 400.0
 ROUTE_H = 64.0
 ROUTE_R = 18.0
 ROUTE_CX = DESIGN_W * 0.5
 ROUTE_Y = DESIGN_H - 8.0 - ROUTE_H
 ROUTE_LABEL_SIZE, ROUTE_VALUE_SIZE, ROUTE_UNIT_SIZE = 19.0, 25.0, 19.0
 ROUTE_TEXT_CY = ROUTE_Y + 23.0       # with the bar; centred without it
-TRAFFIC_X_PAD, TRAFFIC_H = 26.0, 6.0
+TRAFFIC_X_PAD, TRAFFIC_H = 22.0, 6.0
 TRAFFIC_Y = ROUTE_Y + ROUTE_H - 19.0
 
 # music: right 90, width 360, centred in the space under the top-right clock (equal room above and below)

@@ -174,6 +174,7 @@ def test_fuel_pump_asset_is_the_symbols_pump_on_a_square():
 
 def test_arrival_card_sits_at_the_bottom_centre_under_the_lifted_scene():
   assert L3.ROUTE_CX == L3.DESIGN_W * 0.5
+  assert L3.ROUTE_W <= 420.0, "compact: the traffic bar only as long as the arrival line needs"
   assert L3.ROUTE_Y + L3.ROUTE_H <= L3.DESIGN_H - 4.0
   assert L3.TBT_CARD_Y + L3.TBT_CARD_H + 20.0 <= L3.ROUTE_Y, "clear of the turn card above it"
   assert L3.ROUTE_CX + L3.ROUTE_W * 0.5 < L3.MUSIC_CX - L3.MUSIC_W * 0.5, "clear of the music column"
@@ -489,9 +490,9 @@ def test_layout3_draws_every_section(renderer_class):
     # the arrival card at the bottom centre: its text, and the traffic bar with green, orange and red sections
     route_x0 = int(L3.ROUTE_CX - L3.ROUTE_W * 0.5)
     text_cy = int(L3.ROUTE_TEXT_CY + L3.CONTENT_Y)
-    assert ink((route_x0 + 100, text_cy - 12, route_x0 + 520, text_cy + 12)) > 80, "the arrival line"
+    assert ink((route_x0 + 30, text_cy - 12, route_x0 + int(L3.ROUTE_W) - 30, text_cy + 12)) > 80, "the arrival line"
     bar_y = int(L3.TRAFFIC_Y + L3.TRAFFIC_H * 0.5 + L3.CONTENT_Y)
-    row = [image.getpixel((x, bar_y)) for x in range(route_x0 + 30, route_x0 + 590)]
+    row = [image.getpixel((x, bar_y)) for x in range(route_x0 + 24, route_x0 + int(L3.ROUTE_W) - 24)]
     assert any(p[1] > 150 and p[0] < 120 for p in row), "a free (green) stretch"
     assert any(p[0] > 200 and p[1] < 110 for p in row), "a jammed (red) stretch"
     assert any(p[0] > 200 and 120 < p[1] < 200 and p[2] < 100 for p in row), "a slow (orange) stretch"
