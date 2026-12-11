@@ -310,11 +310,11 @@ class Layout3DrawMixin:
     gap = 2.0
     x = cx - (big_w + gap + unit_w) * 0.5
     baseline = _oy(L3.CRUISE_CY) + (L3_ASCENT - 0.5) * 48.0 * L3_EM_TO_RAYLIB
-    white = L3.with_alpha(L3.WHITE, a)
+    white = L3.over_bg(L3.WHITE, a)
     x += self._l3_text_baseline(value, x, baseline, 48.0, white, "semibold_num", -0.025) + gap
     self._l3_text_baseline(unit, x, baseline, 34.0, white, "medium")
     if sign.caption:
-      self._l3_text(sign.caption, cx, _oy(L3.CAPTION_CY), L3.CAPTION_SIZE, L3.with_alpha(L3.TEXT_MUTED, a), "semibold")
+      self._l3_text(sign.caption, cx, _oy(L3.CAPTION_CY), L3.CAPTION_SIZE, L3.over_bg(L3.TEXT_MUTED, a), "semibold")
 
   @staticmethod
   def _l3_weight(text: str) -> str:
@@ -330,10 +330,10 @@ class Layout3DrawMixin:
 
   def _l3_round_sign(self, sign: L3.SafetySign, cx: float, cy: float, a: float) -> None:
     ring = L3.INFO_RING if sign.style == "info" else L3.SIGN_RING
-    rl.draw_circle_v(rl.Vector2(cx, cy), L3.SIGN_R, rl.Color(*L3.with_alpha(ring, a)))
+    rl.draw_circle_v(rl.Vector2(cx, cy), L3.SIGN_R, rl.Color(*L3.over_bg(ring, a)))
     inner = L3.SIGN_R - L3.SIGN_RING_W
-    rl.draw_circle_v(rl.Vector2(cx, cy), inner, rl.Color(*L3.with_alpha(L3.WHITE, a)))
-    ink = L3.with_alpha(L3.SIGN_TEXT, a)
+    rl.draw_circle_v(rl.Vector2(cx, cy), inner, rl.Color(*L3.over_bg(L3.WHITE, a)))
+    ink = L3.over_bg(L3.SIGN_TEXT, a)
     if sign.style == "limit":
       text = str(sign.limit)
       self._l3_text(text, cx, cy, L3.limit_font_size(text), ink, "bold", spacing_em=-0.05)
@@ -377,10 +377,10 @@ class Layout3DrawMixin:
       rl.draw_circle_v(rl.Vector2(x, y), radius, rl.Color(*color))
 
   def _l3_caution(self, sign: L3.SafetySign, cx: float, cy: float, a: float) -> None:
-    self._l3_round_triangle(cx, cy, 0.0, 9.0, L3.with_alpha(L3.SIGN_RING, a))
+    self._l3_round_triangle(cx, cy, 0.0, 9.0, L3.over_bg(L3.SIGN_RING, a))
     inset = 11.0
-    self._l3_round_triangle(cx, cy, inset, 4.0, L3.with_alpha(L3.CAUTION_FILL, a))
-    ink = L3.with_alpha(L3.SIGN_INK, a)
+    self._l3_round_triangle(cx, cy, inset, 4.0, L3.over_bg(L3.CAUTION_FILL, a))
+    ink = L3.over_bg(L3.SIGN_INK, a)
     if sign.icon == "bump":
       self._l3_bump_icon(cx, cy + 22.0, a)
     elif sign.icon == "signal_v":
@@ -397,11 +397,11 @@ class Layout3DrawMixin:
     """A video camera, as TMAP's enforcement signs: a body with two lenses and a lens hood to the right."""
     bw, bh = 26.0 * scale, 17.0 * scale
     x = cx - (bw + 8.0 * scale) * 0.5
-    self._l2_rounded(x, cy - bh * 0.5, bw, bh, 3.0 * scale, fill=L3.with_alpha(L3.SIGN_INK, a))
+    self._l2_rounded(x, cy - bh * 0.5, bw, bh, 3.0 * scale, fill=L3.over_bg(L3.SIGN_INK, a))
     hood = x + bw - 1.0
     self._l3_polygon(((hood, cy - 2.5 * scale), (hood + 9.0 * scale, cy - 8.0 * scale),
-                      (hood + 9.0 * scale, cy + 8.0 * scale), (hood, cy + 2.5 * scale)), L3.with_alpha(L3.SIGN_INK, a))
-    white = rl.Color(*L3.with_alpha(L3.WHITE, a))
+                      (hood + 9.0 * scale, cy + 8.0 * scale), (hood, cy + 2.5 * scale)), L3.over_bg(L3.SIGN_INK, a))
+    white = rl.Color(*L3.over_bg(L3.WHITE, a))
     for fx in (0.32, 0.68):
       rl.draw_circle_v(rl.Vector2(x + bw * fx, cy), 3.4 * scale, white)
 
@@ -409,15 +409,15 @@ class Layout3DrawMixin:
     """A traffic light: red, amber and green lamps in a dark housing."""
     long_, short = 84.0 * scale, 34.0 * scale
     w, h = (short, long_) if vertical else (long_, short)
-    self._l2_rounded(cx - w * 0.5, cy - h * 0.5, w, h, short * 0.5, fill=L3.with_alpha(L3.SIGN_INK, a))
+    self._l2_rounded(cx - w * 0.5, cy - h * 0.5, w, h, short * 0.5, fill=L3.over_bg(L3.SIGN_INK, a))
     for i, lamp in enumerate(L3.SIGNAL_LAMPS):
       offset = (i - 1) * long_ * 0.3
       pos = rl.Vector2(cx, cy + offset) if vertical else rl.Vector2(cx + offset, cy)
-      rl.draw_circle_v(pos, short * 0.31, rl.Color(*L3.with_alpha(lamp, a)))
+      rl.draw_circle_v(pos, short * 0.31, rl.Color(*L3.over_bg(lamp, a)))
 
   def _l3_bump_icon(self, cx: float, base: float, a: float) -> None:
     """A speed bump: a hump on the road line."""
-    ink = L3.with_alpha(L3.SIGN_INK, a)
+    ink = L3.over_bg(L3.SIGN_INK, a)
     rx, ry, n = 30.0, 22.0, 20
     arc = [(cx + rx * math.cos(math.pi * i / n), base - ry * math.sin(math.pi * i / n)) for i in range(n + 1)]
     self._l2_fan((cx, base), arc, ink, [ink] * len(arc))

@@ -90,6 +90,7 @@ PULSE_S = 1.3
 BSD_FADE_S = 0.24
 ENGAGE_FADE_S = 0.32
 SIGN_FADE_S = 0.2
+MAX_DT_S = 0.25          # one frame's step: real time at the HUD's 5-30 FPS, bounded across a stall
 SIGNAL_HOLD_S = 0.7      # bridges the gaps of a flashing turn-signal input
 MARQUEE_GAP = 64.0
 MARQUEE_SPEED = 56.0     # px/s
@@ -364,7 +365,7 @@ class Layout3Animator:
     return min(target, value + step) if target > value else max(target, value - step)
 
   def update(self, state: ClusterUiState, now: float, is_metric: bool = True) -> Layout3View:
-    dt = 0.0 if self._last is None else min(0.05, max(0.0, now - self._last))
+    dt = 0.0 if self._last is None else min(MAX_DT_S, max(0.0, now - self._last))
     self._last = now
 
     side = signal_side(state)
@@ -393,6 +394,14 @@ class Layout3Animator:
       self._sign = None
     return Layout3View(now, self._side, self._phase, left_col or right_col, pulse,
                        self._bsd[0], self._bsd[1], self._engage, self._sign, self._sign_alpha)
+
+
+def over_bg(color: Color, alpha: float) -> Color:
+  """color at alpha (times its own alpha) over BG, opaque. The sign module fades this way so its stacked layers (a
+  ring under a face, a triangle's rounded corners) never show through each other; only BG is ever behind it."""
+  a = max(0.0, min(1.0, alpha)) * color[3] / 255.0
+  return (round(BG[0] + (color[0] - BG[0]) * a), round(BG[1] + (color[1] - BG[1]) * a),
+          round(BG[2] + (color[2] - BG[2]) * a), 255)
 
 
 def with_alpha(color: Color, alpha: float) -> Color:

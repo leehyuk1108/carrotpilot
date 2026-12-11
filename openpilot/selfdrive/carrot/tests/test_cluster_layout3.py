@@ -231,6 +231,26 @@ def test_animator_fades_the_sign_out_with_its_last_value():
   assert view.sign is None and view.sign_alpha == 0.0
 
 
+def test_animations_keep_real_time_at_the_hud_frame_rate():
+  """At the default 10 FPS (0.1 s frames) the fades and the curtain run at the design's speed; a stall is bounded."""
+  anim = L3.Layout3Animator()
+  anim.update(base_state(), 0.0)
+  view = anim.update(sign_state(1, 300, 80), 0.1)
+  assert view.sign_alpha == pytest.approx(0.5)
+  view = anim.update(sign_state(1, 300, 80, left_signal=True), 0.2)
+  assert view.sign_alpha == 1.0
+  assert anim.update(sign_state(1, 300, 80, left_signal=True), 0.3).lane_phase == pytest.approx(0.164)
+  assert anim.update(sign_state(1, 300, 80, left_signal=True), 5.3).lane_phase == pytest.approx(0.164 + 0.82 * 0.25)
+
+
+def test_the_sign_fades_over_the_background_opaque():
+  assert L3.over_bg(L3.WHITE, 1.0) == L3.WHITE
+  assert L3.over_bg(L3.SIGN_RING, 0.0) == L3.BG
+  half = L3.over_bg(L3.WHITE, 0.5)
+  assert half[3] == 255 and half[:3] == tuple(round((b + 255) / 2) for b in L3.BG[:3])
+  assert L3.over_bg(L3.TEXT_MUTED, 1.0)[3] == 255 and L3.over_bg(L3.TEXT_MUTED, 1.0)[0] < 255
+
+
 def test_music_needs_a_title_or_artist():
   assert L3.music(base_state(phone_media=None)) is None
   assert L3.music(base_state(phone_media=PhoneMediaInfo(title=" ", artist=""))) is None
