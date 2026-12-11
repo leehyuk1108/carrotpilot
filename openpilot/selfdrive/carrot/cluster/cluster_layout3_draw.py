@@ -217,7 +217,8 @@ class Layout3DrawMixin:
     try:
       for name, fn in (("l3.engage", self._l3_engage), ("l3.bsd", self._l3_bsd), ("l3.scene", self._l3_scene),
                        ("l3.left", self._l3_left), ("l3.sign", self._l3_sign), ("l3.clock", self._l3_clock),
-                       ("l3.turn", self._l3_turn), ("l3.music", self._l3_music), ("l3.curtain", self._l3_curtain)):
+                       ("l3.turn", self._l3_turn), ("l3.route", self._l3_route), ("l3.music", self._l3_music),
+                       ("l3.curtain", self._l3_curtain)):
         self._draw_ambient_step(name, lambda fn=fn: fn(state, view))
       self._draw_ambient_step("l3.alert", lambda: self._l3_alert(state, view))
     finally:
@@ -239,7 +240,8 @@ class Layout3DrawMixin:
     pal = L2.layout2_palette(True)
     scale = L3.SCENE_SCALE
     rl.rl_push_matrix()
-    rl.rl_translatef(L3.scene_center_x(view.nav) - L2.SCENE_CENTER_X * scale, L3.PANEL_H * (1.0 - scale), 0.0)
+    rl.rl_translatef(L3.scene_center_x(view.nav) - L2.SCENE_CENTER_X * scale,
+                     L3.PANEL_H * (1.0 - scale) - L3.scene_lift(view.nav), 0.0)
     rl.rl_scalef(scale, scale, 1.0)
     try:
       self._l2_sprites_now = self._l2_vehicle_sprites()
@@ -268,23 +270,31 @@ class Layout3DrawMixin:
       self._l3_text(f"{scene.lead.forward_m:.1f} m", x, top - 22.0, 28.0, L3.with_alpha(L3.WHITE, fade), "semibold")
       return
 
+  def _l3_card(self, x0, y0, w, main_h, foot_h, r, a) -> None:
+    """A dark card: the footer's darker fill under it all, the top part over it (its rounded bottom hidden under a
+    square strip of the footer's fill), a hairline between, the outline over everything. foot_h 0: one fill."""
+    h = main_h + foot_h
+    if foot_h <= 0.0:
+      self._l2_rounded(x0, y0, w, h, r, fill=L3.with_alpha(L3.CARD_FILL, a), line=L3.with_alpha(L3.CARD_LINE, a),
+                       line_width=1.5)
+      return
+    foot = L3.with_alpha(L3.CARD_FOOT_FILL, a)
+    self._l2_rounded(x0, y0, w, h, r, fill=foot)
+    self._l2_rounded(x0, y0, w, main_h + r, r, fill=L3.with_alpha(L3.CARD_FILL, a))
+    self._l2_rect(x0, y0 + main_h, w, r, foot)
+    self._l2_rect(x0 + 1.0, y0 + main_h, w - 2.0, 1.0, L3.with_alpha(L3.CARD_LINE, a))
+    self._l2_rounded(x0, y0, w, h, r, line=L3.with_alpha(L3.CARD_LINE, a), line_width=1.5)
+
   def _l3_turn(self, state: ClusterUiState, view: L3.Layout3View) -> None:
     """The coming turn in its dark card at the middle's right while navigating, fading with view.nav."""
     guidance, a = view.guidance, view.nav
     if guidance is None or a <= 0.0:
       return
     pal = L2.layout2_palette(True)
-    x0, w, r = L3.TBT_CARD_X, L3.TBT_CARD_W, L3.TBT_CARD_R
-    y0, main_h, h = _oy(L3.TBT_CARD_Y), L3.TBT_MAIN_H, L3.TBT_CARD_H
-    # the card: the footer's darker fill under it all, the top part over it (its rounded bottom hidden under a square
-    # strip of the footer's fill), a hairline between, the outline over everything
-    foot = L3.with_alpha(L3.TBT_FOOT_FILL, a)
-    self._l2_rounded(x0, y0, w, h, r, fill=foot)
-    self._l2_rounded(x0, y0, w, main_h + r, r, fill=L3.with_alpha(L3.TBT_CARD_FILL, a))
-    self._l2_rect(x0, y0 + main_h, w, r, foot)
-    self._l2_rect(x0 + 1.0, y0 + main_h, w - 2.0, 1.0, L3.with_alpha(L3.TBT_CARD_LINE, a))
-    self._l2_rounded(x0, y0, w, h, r, line=L3.with_alpha(L3.TBT_CARD_LINE, a), line_width=1.5)
-
+    after = L2.next_turn(guidance)
+    x0, w = L3.TBT_CARD_X, L3.TBT_CARD_W
+    self._l3_card(x0, _oy(L3.TBT_CARD_Y), w, L3.TBT_MAIN_H, L3.TBT_FOOT_H if after is not None else 0.0,
+                  L3.TBT_CARD_R, a)
     left, right = x0 + L3.TBT_PAD, x0 + w - L3.TBT_PAD
     white, muted = L3.with_alpha(L3.WHITE, a), L3.with_alpha(L3.TEXT_MUTED, a)
     self._l2_turn_icon(guidance, left + L3.TBT_ICON * 0.5, _oy(L3.TBT_ICON_Y + L3.TBT_ICON * 0.5), L3.TBT_ICON, pal,
@@ -308,26 +318,52 @@ class Layout3DrawMixin:
       fill = bar_w * max(0.0, min(1.0, progress))
       if fill >= L3.TBT_BAR_H:
         self._l2_rounded(left, y, fill, L3.TBT_BAR_H, L3.TBT_BAR_H * 0.5, fill=white)
-
+    if after is None:
+      return
+    code, gap = after
     cy = _oy(L3.TBT_FOOT_CY)
-    x = left
-    after = L2.next_turn(guidance)
-    if after is not None:
-      code, gap = after
-      side = L3.NEXT_TURN_ICON
-      if not self._l2_tbt(code, x + side * 0.5, cy, side, pal, small=True, alpha=a):
-        self._l2_turn_arrow(L2.turn_icon(L2.TBT_COARSE.get(code, 0)), x + side * 0.5, cy, 0.74 * side / 98.0,
-                            L3.with_alpha(pal.fg, a))
-      x += side + 8.0
-      value, unit = L2.format_turn_distance(gap, self.is_metric)
-      x += self._l3_text(value, x, cy, L3.NEXT_TURN_SIZE, white, "semibold", anchor="left") + 3.0
-      x += self._l3_text(unit, x, cy + 3.0, L3.NEXT_TURN_UNIT_SIZE, muted, "regular", anchor="left") + 18.0
-    lines = L3.route_lines(guidance, self.is_metric)
-    room = right - x
-    for line in lines:
-      if self._l3_measure(line, L3.ROUTE_SIZE, "regular")[0] <= room:
-        self._l3_text(line, right, cy, L3.ROUTE_SIZE, muted, "regular", anchor="right")
-        break
+    x = left + self._l3_text("다음", left, cy, L3.NEXT_TURN_LABEL_SIZE, muted, "regular", anchor="left") + 12.0
+    side = L3.NEXT_TURN_ICON
+    if not self._l2_tbt(code, x + side * 0.5, cy, side, pal, small=True, alpha=a):
+      self._l2_turn_arrow(L2.turn_icon(L2.TBT_COARSE.get(code, 0)), x + side * 0.5, cy, 0.74 * side / 98.0,
+                          L3.with_alpha(pal.fg, a))
+    x += side + 8.0
+    value, unit = L2.format_turn_distance(gap, self.is_metric)
+    x += self._l3_text(value, x, cy, L3.NEXT_TURN_SIZE, white, "semibold", anchor="left") + 3.0
+    self._l3_text(unit, x, cy + 3.0, L3.NEXT_TURN_UNIT_SIZE, muted, "regular", anchor="left")
+
+  def _l3_route(self, state: ClusterUiState, view: L3.Layout3View) -> None:
+    """The arrival card at the bottom centre while navigating: "도착 5:47 (30분) | 19.9 km" over the route's traffic
+    bar, fading with view.nav."""
+    guidance, a = view.guidance, view.nav
+    if guidance is None or a <= 0.0:
+      return
+    x0, y0, w, h = L3.ROUTE_CX - L3.ROUTE_W * 0.5, _oy(L3.ROUTE_Y), L3.ROUTE_W, L3.ROUTE_H
+    self._l3_card(x0, y0, w, h, 0.0, L3.ROUTE_R, a)
+    bar = L2.traffic_bar(guidance)
+    cy = _oy(L3.ROUTE_TEXT_CY) if bar is not None else y0 + h * 0.5
+    if bar is not None:
+      self._l2_traffic_bar(bar, x0 + L3.TRAFFIC_X_PAD, _oy(L3.TRAFFIC_Y), w - 2 * L3.TRAFFIC_X_PAD, L3.TRAFFIC_H,
+                           L2.layout2_palette(True), alpha=a, ring=L3.CARD_FILL)
+    styles = {"label": (L3.ROUTE_LABEL_SIZE, "regular", L3.with_alpha(L3.TEXT_MUTED, a)),
+              "value": (L3.ROUTE_VALUE_SIZE, "semibold", L3.with_alpha(L3.WHITE, a)),
+              "unit": (L3.ROUTE_UNIT_SIZE, "regular", L3.with_alpha(L3.TEXT_MUTED, a))}
+    gaps = {("label", "value"): 7.0, ("value", "unit"): 4.0}
+    runs = []
+    for run in L2.route_strip_parts(guidance, self.is_metric):
+      widths = [self._l3_measure(text, styles[kind][0], styles[kind][1])[0] for text, kind in run]
+      steps = [gaps.get((p[1], q[1]), 5.0) for p, q in zip(run, run[1:], strict=False)] + [0.0]
+      runs.append((run, widths, steps, sum(widths) + sum(steps)))
+    between = 40.0
+    x = L3.ROUTE_CX - (sum(r[3] for r in runs) + between * (len(runs) - 1)) * 0.5
+    for i, (run, widths, steps, _total) in enumerate(runs):
+      if i:
+        self._l2_rect(x - between * 0.5, cy - 10.0, 1.0, 20.0, L3.with_alpha(L3.CARD_LINE, a * 2.0))
+      for (text, kind), tw, step in zip(run, widths, steps, strict=True):
+        size, weight, color = styles[kind]
+        self._l3_text(text, x, cy + (1.5 if kind != "value" else 0.0), size, color, weight, anchor="left")
+        x += tw + step
+      x += between
 
   def _l3_ellipsize(self, text: str, size: float, weight: str, max_width: float) -> str:
     if not text or self._l3_measure(text, size, weight)[0] <= max_width:

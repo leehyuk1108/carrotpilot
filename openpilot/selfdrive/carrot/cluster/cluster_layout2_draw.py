@@ -883,14 +883,16 @@ class Layout2DrawMixin:
         x += tw + step
       x += between
 
-  def _l2_traffic_bar(self, bar, x, y, w, h, pal: L2.Layout2Palette) -> None:
+  def _l2_traffic_bar(self, bar, x, y, w, h, pal: L2.Layout2Palette, alpha: float = 1.0, ring=None) -> None:
     """The route's traffic sections along a thin bar (free green, slow orange, jammed red), what is behind the car
-    faded, and the car as a dot where it is (the Navdy HUD's traffic bar)."""
+    faded, and the car as a dot where it is (the Navdy HUD's traffic bar). ring: the colour around the dot (the
+    background behind the bar)."""
     passed, sections = bar
-    colours = {"G": pal.traffic_free, "O": pal.traffic_slow, "R": pal.traffic_jam}
+    colours = {k: _with_alpha(c, alpha) for k, c in
+               (("G", pal.traffic_free), ("O", pal.traffic_slow), ("R", pal.traffic_jam))}
     r, cy = h / 2, y + h / 2
     car_x = x + passed * w
-    self._l2_pill(x, y, w, h, fill=pal.line)   # stretches the bar does not cover
+    self._l2_pill(x, y, w, h, fill=_with_alpha(pal.line, alpha))   # stretches the bar does not cover
 
     def piece(a, b, colour):
       a, b = max(a, x), min(b, x + w)
@@ -908,8 +910,8 @@ class Layout2DrawMixin:
       a, b, colour = x + start * w, x + end * w, colours[status]
       piece(a, min(b, car_x), _with_alpha(colour, 0.3))
       piece(max(a, car_x), b, colour)
-    rl.draw_circle_v(rl.Vector2(car_x, cy), h * 0.5 + 3.5, rl.Color(*pal.bg0[:3], 255))
-    rl.draw_circle_v(rl.Vector2(car_x, cy), h * 0.5 + 1.5, rl.Color(*pal.fg))
+    rl.draw_circle_v(rl.Vector2(car_x, cy), h * 0.5 + 3.5, rl.Color(*(ring or pal.bg0)[:3], int(round(255 * alpha))))
+    rl.draw_circle_v(rl.Vector2(car_x, cy), h * 0.5 + 1.5, rl.Color(*_with_alpha(pal.fg, alpha)))
 
   def _l2_vehicle_card(self, state: ClusterUiState, pal: L2.Layout2Palette, x0, y0, w, h) -> None:
     cx0, cy0, inner = x0 + 30.0, y0 + 28.0, w - 60.0

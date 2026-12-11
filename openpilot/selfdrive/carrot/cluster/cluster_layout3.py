@@ -7,8 +7,9 @@ enforcement sign, a speed bump, school zone or accident spot as a yellow warning
 as a blue sign; the distance to it under it and what it is under that. The speed turns red above a sign's limit.
 In the middle, layout 2's road scene: the lanes, the path and the cars around (radar and camera), the ego at the
 bottom. Top right, one status row: fuel ring, outside temperature, 12-hour clock. Under it on the right, the
-phone's music (cover, title, artist). While navigating, the scene slides left and a dark card with the coming turn
-(TMAP's icon, distance, road, progress; the turn after it and the arrival in its footer) fades in at the middle's right.
+phone's music (cover, title, artist). While navigating, the scene slides left and up, a dark card with the coming turn
+(TMAP's icon, distance, road, progress; the turn after it in its footer) fades in at the middle's right and another with
+the arrival and the route's traffic bar at the bottom centre.
 Openpilot engaged lights a green wash along the bottom, a blind spot an orange "horizon" wash on its side, and the
 turn signal (or a lane change) an "ambient" curtain along the top half on its side, white. Signalling into an
 occupied blind spot turns both red and pulses them every 1.3 s.
@@ -103,28 +104,41 @@ FUEL_VERY_LOW_PERCENT = 10.0               # under: red
 SCENE_SCALE = 0.8
 SCENE_X = 1030.0
 SCENE_X_NAV = 850.0
+SCENE_LIFT_NAV = 42.0   # while navigating the scene also rises, so the ego clears the arrival card under it
 NAV_FADE_S = 0.5
 
-# the coming turn in a dark card at the middle's right, between the scene and the music, vertically centred with the
-# music block. Top: TMAP's icon with the distance and the maneuver beside it, the road, the progress to the turn.
-# Footer (a darker band under a hairline): the turn after it on the left, the arrival on the right.
+# the coming turn in a dark card at the middle's right, between the scene and the music, its top level with the album
+# cover's. Top: TMAP's icon with the distance and the maneuver beside it, the road, the
+# progress to the turn. Footer (a darker band under a hairline, only when there is one): the turn after it.
 TBT_CARD_X = 1100.0
 TBT_CARD_W = 340.0
 TBT_CARD_R = 24.0
-TBT_PAD = 22.0
-TBT_CARD_FILL: Color = (17, 20, 27, 255)
-TBT_FOOT_FILL: Color = (11, 13, 19, 255)
-TBT_CARD_LINE: Color = (255, 255, 255, 30)
-TBT_ICON = 92.0
+TBT_PAD = 20.0
+CARD_FILL: Color = (17, 20, 27, 255)
+CARD_FOOT_FILL: Color = (11, 13, 19, 255)
+CARD_LINE: Color = (255, 255, 255, 30)
+TBT_ICON = 88.0
 TBT_GAP = 16.0
 TBT_VALUE_SIZE, TBT_UNIT_SIZE, TBT_LABEL_SIZE, TBT_ROAD_SIZE = 54.0, 24.0, 24.0, 26.0
 TBT_BAR_H = 5.0
-TBT_MAIN_H = TBT_PAD + TBT_ICON + 12.0 + 30.0 + 12.0 + TBT_BAR_H + 20.0
-TBT_FOOT_H = 52.0
+TBT_MAIN_H = TBT_PAD + TBT_ICON + 12.0 + 30.0 + 12.0 + TBT_BAR_H + 18.0
+TBT_FOOT_H = 50.0
 TBT_CARD_H = TBT_MAIN_H + TBT_FOOT_H
 NEXT_TURN_ICON = 34.0
-NEXT_TURN_SIZE, NEXT_TURN_UNIT_SIZE = 28.0, 18.0
-ROUTE_SIZE = 19.0
+NEXT_TURN_LABEL_SIZE, NEXT_TURN_SIZE, NEXT_TURN_UNIT_SIZE = 19.0, 28.0, 18.0
+
+# the arrival card at the bottom centre while navigating: "도착 5:47 (30분) | 19.9 km" and, when the navigation sends
+# one, the route's traffic bar under it (the Navdy HUD's: free green, slow orange, jammed red, the stretch behind
+# faded, the car as a dot)
+ROUTE_W = 620.0
+ROUTE_H = 64.0
+ROUTE_R = 18.0
+ROUTE_CX = DESIGN_W * 0.5
+ROUTE_Y = DESIGN_H - 8.0 - ROUTE_H
+ROUTE_LABEL_SIZE, ROUTE_VALUE_SIZE, ROUTE_UNIT_SIZE = 19.0, 25.0, 19.0
+ROUTE_TEXT_CY = ROUTE_Y + 23.0       # with the bar; centred without it
+TRAFFIC_X_PAD, TRAFFIC_H = 26.0, 6.0
+TRAFFIC_Y = ROUTE_Y + ROUTE_H - 19.0
 
 # music: right 90, width 360, centred in the space under the top-right clock (equal room above and below)
 MUSIC_CX = DESIGN_W - 90.0 - 180.0
@@ -134,10 +148,10 @@ TITLE_SIZE, ARTIST_SIZE = 40.0, 28.0
 MUSIC_H = COVER + 14.0 + TITLE_SIZE * 1.15 + 6.0 + ARTIST_SIZE * 1.15
 MUSIC_CY = (CLOCK_CY + STATUS_SIZE * 0.5 + DESIGN_H) * 0.5
 COVER_Y = MUSIC_CY - MUSIC_H * 0.5
-TBT_CARD_Y = MUSIC_CY - TBT_CARD_H * 0.5   # centred with the music block
+TBT_CARD_Y = COVER_Y   # level with the album cover's top
 TBT_ICON_Y = TBT_CARD_Y + TBT_PAD
-TBT_VALUE_CY = TBT_ICON_Y + 34.0
-TBT_LABEL_CY = TBT_ICON_Y + 74.0
+TBT_VALUE_CY = TBT_ICON_Y + 32.0
+TBT_LABEL_CY = TBT_ICON_Y + 70.0
 TBT_ROAD_CY = TBT_ICON_Y + TBT_ICON + 12.0 + 15.0
 TBT_BAR_Y = TBT_ROAD_CY + 15.0 + 12.0
 TBT_FOOT_Y = TBT_CARD_Y + TBT_MAIN_H
@@ -375,25 +389,19 @@ def fuel_ring_color(percent: float) -> Color:
   return WHITE
 
 
+def nav_ease(nav: float) -> float:
+  t = max(0.0, min(1.0, nav))
+  return t * t * (3.0 - 2.0 * t)
+
+
 def scene_center_x(nav: float) -> float:
   """Where the road scene's centre is drawn: eased from SCENE_X to SCENE_X_NAV as the turn card fades in."""
-  t = max(0.0, min(1.0, nav))
-  t = t * t * (3.0 - 2.0 * t)
-  return SCENE_X + (SCENE_X_NAV - SCENE_X) * t
+  return SCENE_X + (SCENE_X_NAV - SCENE_X) * nav_ease(nav)
 
 
-def route_lines(guidance, is_metric: bool = True, now_epoch_s: float | None = None) -> list[str]:
-  """The arrival line, fullest first ("도착 5:47 · 30분 · 19.9 km", then without the minutes, then the arrival alone);
-  the card shows the first that fits beside the turn after the coming one."""
-  arrival = f"도착 {L2.arrival_text(guidance.goal_time_s, now_epoch_s)}" if guidance.goal_time_s > 0 else ""
-  minutes = L2.remaining_minutes_text(guidance.goal_time_s) if guidance.goal_time_s > 0 else ""
-  distance = L2.format_goal_distance(guidance.goal_distance_m, is_metric) if guidance.goal_distance_m > 0 else ""
-  lines = []
-  for parts in ((arrival, minutes, distance), (arrival, distance), (arrival or distance,)):
-    line = " · ".join(p for p in parts if p)
-    if line and line not in lines:
-      lines.append(line)
-  return lines
+def scene_lift(nav: float) -> float:
+  """How far up the road scene is drawn while the arrival card shows under it."""
+  return SCENE_LIFT_NAV * nav_ease(nav)
 
 
 def music(state: ClusterUiState) -> tuple[str, str] | None:

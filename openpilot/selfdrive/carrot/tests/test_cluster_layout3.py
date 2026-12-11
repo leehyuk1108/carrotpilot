@@ -172,12 +172,13 @@ def test_fuel_pump_asset_is_the_symbols_pump_on_a_square():
   assert left > image.width * 0.5 - inner and right < image.width * 0.5 + inner, "the pump only, no ring"
 
 
-def test_route_lines_go_from_fullest_to_shortest():
-  g = HudRouteGuidance(420, 1, "국제여객터미널", 19921, 1777, "navdy")
-  assert L3.route_lines(g, now_epoch_s=0.0) == ["도착 9:29 · 30분 · 19.9 km", "도착 9:29 · 19.9 km", "도착 9:29"]
-  assert L3.route_lines(HudRouteGuidance(420, 1, "", 0, 1777), now_epoch_s=0.0) == ["도착 9:29 · 30분", "도착 9:29"]
-  assert L3.route_lines(HudRouteGuidance(420, 1, "", 19921, 0)) == ["19.9 km"]
-  assert L3.route_lines(HudRouteGuidance(420)) == []
+def test_arrival_card_sits_at_the_bottom_centre_under_the_lifted_scene():
+  assert L3.ROUTE_CX == L3.DESIGN_W * 0.5
+  assert L3.ROUTE_Y + L3.ROUTE_H <= L3.DESIGN_H - 4.0
+  assert L3.TBT_CARD_Y + L3.TBT_CARD_H + 20.0 <= L3.ROUTE_Y, "clear of the turn card above it"
+  assert L3.ROUTE_CX + L3.ROUTE_W * 0.5 < L3.MUSIC_CX - L3.MUSIC_W * 0.5, "clear of the music column"
+  assert L3.TRAFFIC_Y + L3.TRAFFIC_H <= L3.ROUTE_Y + L3.ROUTE_H - 8.0
+  assert L3.scene_lift(0.0) == 0.0 and L3.scene_lift(1.0) == L3.SCENE_LIFT_NAV > 0.0
 
 
 def test_turn_card_sits_between_the_scene_and_the_music():
@@ -187,10 +188,10 @@ def test_turn_card_sits_between_the_scene_and_the_music():
   # and covers the faded rest
   core_half = L2.SCENE_WIDTH * (0.5 - L2.SIDE_FADE_FRACTION) * L3.SCENE_SCALE
   assert L3.SCENE_X_NAV + core_half <= L3.TBT_CARD_X
-  assert L3.TBT_CARD_FILL[3] == 255 and L3.TBT_FOOT_FILL[3] == 255
-  # centred with the music block, clear of the status row and the bottom wash
-  assert abs((L3.TBT_CARD_Y + L3.TBT_CARD_H * 0.5) - L3.MUSIC_CY) < 0.01
-  assert L3.TBT_CARD_Y - (L3.CLOCK_CY + L3.STATUS_SIZE * 0.5) >= 40.0
+  assert L3.CARD_FILL[3] == 255 and L3.CARD_FOOT_FILL[3] == 255
+  # level with the album cover's top, clear of the status row
+  assert L3.TBT_CARD_Y == L3.COVER_Y
+  assert L3.TBT_CARD_Y - (L3.CLOCK_CY + L3.STATUS_SIZE * 0.5) >= 30.0
   assert L3.TBT_CARD_Y + L3.TBT_CARD_H <= L3.DESIGN_H - 60.0
   # the rows stay inside their part of the card
   assert L3.TBT_BAR_Y + L3.TBT_BAR_H <= L3.TBT_FOOT_Y - 10.0
@@ -466,7 +467,8 @@ def test_layout3_draws_every_section(renderer_class):
     assert ink((1100, 150, 1440, 400)) < 400, "no turn card without guidance"
     # navigating: the scene slides left and the coming turn fades in at the middle's right; the music stays
     guide = HudRouteGuidance(420, 1, "국제여객터미널", 19921, 1777, "navdy", turn_type=12, next_turn_type=13,
-                             next_gap_m=150)
+                             next_gap_m=150, traffic_total_m=25000,
+                             traffic=((5000, "G"), (9000, "O"), (12500, "R"), (25000, "G")))
     for _ in range(20):
       clock[0] += 0.05
       renderer.render_to_png_bytes(replace(quiet, route_guidance=guide))
@@ -475,17 +477,25 @@ def test_layout3_draws_every_section(renderer_class):
     y0 = int(L3.TBT_CARD_Y + L3.CONTENT_Y)
     icon_y = int(L3.TBT_ICON_Y + L3.CONTENT_Y)
     x0 = int(L3.TBT_CARD_X + L3.TBT_PAD)
-    assert ink((x0, icon_y, x0 + 92, icon_y + 92)) > 200, "the turn icon"
-    assert ink((x0 + 108, icon_y, x0 + 296, icon_y + 60)) > 150, "the distance"
+    assert ink((x0, icon_y, x0 + 88, icon_y + 88)) > 200, "the turn icon"
+    assert ink((x0 + 104, icon_y, x0 + 300, icon_y + 60)) > 150, "the distance"
     assert ink((x0, int(L3.TBT_ROAD_CY + L3.CONTENT_Y) - 14, x0 + 296, int(L3.TBT_ROAD_CY + L3.CONTENT_Y) + 14)) > 60
     foot = int(L3.TBT_FOOT_CY + L3.CONTENT_Y)
-    assert ink((x0, foot - 18, x0 + 110, foot + 18)) > 60, "the turn after it"
-    assert ink((x0 + 120, foot - 12, x0 + 296, foot + 12)) > 40, "the arrival"
+    assert ink((x0, foot - 18, x0 + 296, foot + 18)) > 60, "the turn after it"
     # the card stands apart from the background: its fill is lighter than BG, its footer darker than its top
     card = image.getpixel((int(L3.TBT_CARD_X) + 8, y0 + 40))
     foot_px = image.getpixel((int(L3.TBT_CARD_X) + 8, foot))
     assert sum(card) > sum(bg) + 25 and sum(foot_px) < sum(card)
-    assert ink((800, 330, 940, 430)) > 300, "the ego car slid left"
+    # the arrival card at the bottom centre: its text, and the traffic bar with green, orange and red sections
+    route_x0 = int(L3.ROUTE_CX - L3.ROUTE_W * 0.5)
+    text_cy = int(L3.ROUTE_TEXT_CY + L3.CONTENT_Y)
+    assert ink((route_x0 + 100, text_cy - 12, route_x0 + 520, text_cy + 12)) > 80, "the arrival line"
+    bar_y = int(L3.TRAFFIC_Y + L3.TRAFFIC_H * 0.5 + L3.CONTENT_Y)
+    row = [image.getpixel((x, bar_y)) for x in range(route_x0 + 30, route_x0 + 590)]
+    assert any(p[1] > 150 and p[0] < 120 for p in row), "a free (green) stretch"
+    assert any(p[0] > 200 and p[1] < 110 for p in row), "a jammed (red) stretch"
+    assert any(p[0] > 200 and 120 < p[1] < 200 and p[2] < 100 for p in row), "a slow (orange) stretch"
+    assert ink((790, 290, 930, 390)) > 300, "the ego car slid left and up"
     assert ink((1560, 140, 1740, 320)) > 300, "the music cover stays"
 
     def frame(kind, limit=None):
