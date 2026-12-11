@@ -442,6 +442,51 @@ def test_layout3_alert_banner_is_large_and_soft_edged(renderer_class):
 
 
 @pytest.mark.skipif(os.environ.get("CLUSTER_RENDER_TESTS") != "1", reason="needs a GL window; set CLUSTER_RENDER_TESTS=1")
+def test_layout3_frames_are_supersampled_for_smooth_edges(renderer_class, monkeypatch):
+  """User, 2026-12-12: anti-alias the whole screen. Layouts 2 and 3 draw at twice the panel's size and resolve down,
+  so the speed sign's ring (an aliased raylib circle) gets blended edge pixels, and nothing moves or changes size."""
+  import io
+  import cluster_renderer as CR
+  import numpy as np
+  from PIL import Image
+  state = sign_state(1, 300, 60)
+
+  def frame(factor):
+    monkeypatch.setattr(CR, "CLUSTER_LAYOUT2_SUPERSAMPLE", factor)
+    renderer = renderer_class()
+    renderer.set_display_layout(3)
+    clock = [0.0]
+    renderer._l2_now = lambda: clock[0]
+    try:
+      renderer.open(hidden=True)
+      assert renderer._frame_supersample() == factor
+      for _ in range(10):
+        clock[0] += 0.05
+        png = renderer.render_to_png_bytes(state)
+      assert renderer._render_scale == 1.0, "the scale goes back after the frame"
+    finally:
+      renderer.close()
+    return np.asarray(Image.open(io.BytesIO(png)).convert("RGB"), dtype=np.int16)
+
+  plain, smooth = frame(1), frame(2)
+  assert plain.shape == smooth.shape == (480, 1920, 3)
+  assert np.abs(plain - smooth).mean() < 2.0, "the same picture, only the edges differ"
+
+  def ring_edge(img):
+    """Pixels part way between the ring's red and the dark background, left of the scene."""
+    r, g, b = img[:, :700, 0], img[:, :700, 1], img[:, :700, 2]
+    return int(((r > 40) & (r < 180) & (g < 50) & (b < 90) & (r > 2 * g)).sum())
+  assert ring_edge(smooth) > 2 * ring_edge(plain) + 20, (ring_edge(plain), ring_edge(smooth))
+
+
+def test_only_layouts_2_and_3_are_supersampled(renderer_class):
+  renderer = renderer_class()
+  for layout, factor in ((1, 1), (2, 2), (3, 2)):
+    renderer.set_display_layout(layout)
+    assert renderer._frame_supersample() == factor, layout
+
+
+@pytest.mark.skipif(os.environ.get("CLUSTER_RENDER_TESTS") != "1", reason="needs a GL window; set CLUSTER_RENDER_TESTS=1")
 def test_layout3_draws_the_lead_without_its_distance(renderer_class):
   """The user does not want the lead's distance over it on this layout (2026-12-12); layout 2 keeps it."""
   lead = DetectedVehicle("L1", 23.8, 0.94, source="radarState", primary=True, absolute_speed_kph=33.6, radar_track_id=39)

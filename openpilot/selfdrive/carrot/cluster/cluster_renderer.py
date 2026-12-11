@@ -154,6 +154,10 @@ CAMERA_BACKGROUND_W = NAVI_LIVE_PANEL_X
 CAMERA_BACKGROUND_H = DESIGN_HEIGHT
 CAMERA_BACKGROUND_ALPHA = 220
 CAMERA_BACKGROUND_VIGNETTE_ALPHA = 32
+# Layouts 2 and 3 are drawn at this many times the panel's size and resolved down (each panel pixel the average of
+# 2x2 drawn ones: a 2:1 bilinear draw samples exactly between them), smoothing every curve, slanted line, glyph and
+# sprite edge; the frames have no multisampling of their own (user, 2026-12-12). The other screens draw at 1x.
+CLUSTER_LAYOUT2_SUPERSAMPLE = 2
 CLUSTER_ALERT_SIZE_SMALL = 1
 CLUSTER_ALERT_SIZE_MID = 2
 CLUSTER_ALERT_SIZE_FULL = 3
@@ -1167,6 +1171,8 @@ class ClusterUiRenderer(Layout3DrawMixin, Layout2DrawMixin):
         self._owns_korean_font = False
         self._korean_codepoints: frozenset[int] = frozenset()
         self._capture_target = None
+        self._supersample_target = None
+        self._render_scale = 1.0
         self._trip_report_target = None
         self._trip_report_cache_key: tuple[object, ...] | None = None
         self._trip_report_cache_valid = False
@@ -1532,6 +1538,9 @@ class ClusterUiRenderer(Layout3DrawMixin, Layout2DrawMixin):
         if self._capture_target is not None:
             rl.unload_render_texture(self._capture_target)
             self._capture_target = None
+        if getattr(self, "_supersample_target", None) is not None:
+            rl.unload_render_texture(self._supersample_target)
+            self._supersample_target = None
         if self._trip_report_target is not None:
             rl.unload_render_texture(self._trip_report_target)
             self._trip_report_target = None
@@ -2666,13 +2675,7 @@ class ClusterUiRenderer(Layout3DrawMixin, Layout2DrawMixin):
 
         self._prepare_trip_report_cache(state)
         profile_stage = self._profile_start()
-        target = self._get_capture_target()
-        self._profile_add("render_to_nv12.get_capture_target", profile_stage)
-
-        profile_stage = self._profile_start()
-        rl.begin_texture_mode(target)
-        self.render(state)
-        rl.end_texture_mode()
+        target = self._render_into_capture_target(state)
         self._profile_add("render_to_nv12.draw_to_target", profile_stage)
         self._flush_pending_stroked_text_textures()
 
@@ -2912,13 +2915,7 @@ class ClusterUiRenderer(Layout3DrawMixin, Layout2DrawMixin):
         self.open(hidden=self.hidden)
         self._prepare_trip_report_cache(state)
         profile_stage = self._profile_start()
-        target = self._get_capture_target()
-        self._profile_add("render_to_image.get_capture_target", profile_stage)
-
-        profile_stage = self._profile_start()
-        rl.begin_texture_mode(target)
-        self.render(state)
-        rl.end_texture_mode()
+        target = self._render_into_capture_target(state)
         self._profile_add("render_to_image.draw_to_target", profile_stage)
         self._flush_pending_stroked_text_textures()
 
@@ -2967,6 +2964,53 @@ class ClusterUiRenderer(Layout3DrawMixin, Layout2DrawMixin):
             self._profile_add("render_to_image.flip_vertical", profile_stage)
 
         return image
+
+    def _frame_supersample(self) -> int:
+        return CLUSTER_LAYOUT2_SUPERSAMPLE if self._layout2_active() else 1
+
+    def _render_into_capture_target(self, state: ClusterUiState):
+        """One frame in the capture target at the panel's size. Layouts 2 and 3 are drawn at CLUSTER_LAYOUT2_SUPERSAMPLE
+        times that size (their draw scale includes _render_scale) and resolved into it, for smooth edges."""
+        target = self._get_capture_target()
+        factor = self._frame_supersample()
+        if factor <= 1:
+            rl.begin_texture_mode(target)
+            self.render(state)
+            rl.end_texture_mode()
+            return target
+        profile_stage = self._profile_start()
+        big = self._get_supersample_target(factor)
+        self._render_scale = float(factor)
+        try:
+            rl.begin_texture_mode(big)
+            self.render(state)
+            rl.end_texture_mode()
+        finally:
+            self._render_scale = 1.0
+        self._profile_add("render.supersample_draw", profile_stage)
+        profile_stage = self._profile_start()
+        rl.begin_texture_mode(target)
+        rl.clear_background(rl.Color(0, 0, 0, 0))
+        # a render texture is stored bottom up: the negative height keeps the frame the way a direct draw leaves it
+        source = rl.Rectangle(0.0, 0.0, float(big.texture.width), -float(big.texture.height))
+        rl.begin_blend_mode(rl.BlendMode.BLEND_ALPHA_PREMULTIPLY)
+        rl.draw_texture_pro(big.texture, source, rl.Rectangle(0.0, 0.0, float(self.width), float(self.height)),
+                            rl.Vector2(0.0, 0.0), 0.0, rl_color(WHITE))
+        rl.end_blend_mode()
+        rl.end_texture_mode()
+        self._profile_add("render.supersample_resolve", profile_stage)
+        return target
+
+    def _get_supersample_target(self, factor: int):
+        width, height = self.width * factor, self.height * factor
+        current = getattr(self, "_supersample_target", None)
+        if current is not None and (current.texture.width, current.texture.height) == (width, height):
+            return current
+        if current is not None:
+            rl.unload_render_texture(current)
+        self._supersample_target = rl.load_render_texture(width, height)
+        rl.set_texture_filter(self._supersample_target.texture, rl.TextureFilter.TEXTURE_FILTER_BILINEAR)
+        return self._supersample_target
 
     def _get_capture_target(self):
         if self._capture_target is None:

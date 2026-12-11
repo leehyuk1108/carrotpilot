@@ -285,6 +285,12 @@ class Layout2DrawMixin:
     # layout 3 is always dark and draws layout 2's road scene and turn icons
     return bool(self.__dict__.get("_l3_drawing")) or bool(self._current_theme().is_dark)
 
+  def _l2_design_scale(self) -> tuple[float, float]:
+    """Design px to target px: the panel's size over the design's, times the supersampling factor while a frame is
+    drawn supersampled (cluster_renderer CLUSTER_LAYOUT2_SUPERSAMPLE)."""
+    k = float(getattr(self, "_render_scale", 1.0) or 1.0)
+    return self.width * k / L2_DESIGN_WIDTH, self.height * k / L2_DESIGN_HEIGHT
+
   def _l2_now(self) -> float:
     return time.monotonic()
 
@@ -294,8 +300,7 @@ class Layout2DrawMixin:
       smoother = self.__dict__["_l2_smoother"] = L2.Layout2Smoother()
     self._l2_view = smoother.update(state, self._l2_now())
     pal = L2.layout2_palette(self._layout2_is_dark())
-    sx = self.width / L2_DESIGN_WIDTH
-    sy = self.height / L2_DESIGN_HEIGHT
+    sx, sy = self._l2_design_scale()
     rl.clear_background(rl.Color(*pal.bg0))
     self._l2_sprites_now = self._l2_vehicle_sprites()
     rl.rl_push_matrix()
@@ -892,7 +897,7 @@ class Layout2DrawMixin:
     stats_top = y0 + h - value - 34.0 - 12.0
     map_top = y0 + head_bottom * 0.7
     rect = rl.Rectangle(x0, map_top, w, stats_top - map_top)
-    sx, sy = self.width / L2_DESIGN_WIDTH, self.height / L2_DESIGN_HEIGHT
+    sx, sy = self._l2_design_scale()
     rl.begin_scissor_mode(int(round(x0 * sx)), int(round(map_top * sy)), int(round(w * sx)), int(round(rect.height * sy)))
     try:
       self._draw_navi_media(frame, rect, cover=True, align_x=0.5, align_y=0.85)

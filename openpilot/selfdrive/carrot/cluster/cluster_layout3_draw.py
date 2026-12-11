@@ -210,7 +210,8 @@ class Layout3DrawMixin:
       smoother = self.__dict__["_l2_smoother"] = L2.Layout2Smoother()
     self._l2_view = smoother.update(state, now)
     rl.clear_background(rl.Color(*L3.BG))
-    self._l3_scale = (self.width / L3.DESIGN_W, self.height / L3.PANEL_H)
+    k = float(getattr(self, "_render_scale", 1.0) or 1.0)   # supersampled frames: the target is k times the panel
+    self._l3_scale = (self.width * k / L3.DESIGN_W, self.height * k / L3.PANEL_H)
     self.__dict__["_l3_drawing"] = True
     rl.rl_push_matrix()
     rl.rl_scalef(self._l3_scale[0], self._l3_scale[1], 1.0)
