@@ -559,9 +559,10 @@ class ClusterUiState:
     egpu_active: bool = False
     external_compute_label: str = ''
     # carrotMan's next speed camera (xSpdLimit / xSpdDist / xSpdType) while one is ahead, for layout 3
-    speed_camera_kph: int | None = None
-    speed_camera_distance_m: int | None = None
-    speed_camera_type: int | None = None
+    # the safety sign ahead (carrot SDI type, distance, posted limit), display only (layout 3's sign)
+    safety_sign_type: int | None = None
+    safety_sign_distance_m: int | None = None
+    safety_sign_limit_kph: int | None = None
     external_nav_active: bool = False
     vehicle_navi_available: bool = False
     steering_output: float | None = None

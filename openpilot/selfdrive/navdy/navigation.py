@@ -366,6 +366,12 @@ class FeedbackTracker:
       camera = None
     revision = self.revisions['guidance']
     sdi = guidance.get('sdi')
+    # display only: the SDI slot's sign, whatever its kind (not part of the speed signature or any control input)
+    sign = None
+    if isinstance(sdi, dict) and type(sdi.get('type')) is int and 0 <= sdi['type'] <= 1000:
+      sign_distance = number(sdi.get('distanceMeters'), 1, 10000)
+      if sign_distance is not None:
+        sign = (sdi['type'], int(sign_distance))
     bump_distance = None
     bump_selected = isinstance(sdi, dict) and type(sdi.get('type')) is int and sdi['type'] == 22
     if bump_selected:
@@ -410,7 +416,8 @@ class FeedbackTracker:
                             secondary_sdi_distance_m=int(bump_distance or 0),
                             section_active=section is not None, section_session_id=section[0] if section else '',
                             section_speed_limit_kph=section[1] if section else 0,
-                            section_remaining_distance_m=section[2] if section else 0)
+                            section_remaining_distance_m=section[2] if section else 0,
+                            sign_type=sign[0] if sign else -1, sign_distance_m=sign[1] if sign else 0)
     current, upcoming = turn('primary'), turn('secondary')
     traffic_total, traffic_segments = route_traffic(guidance)
     route = NaviRouteControl(bool(guidance), revision,

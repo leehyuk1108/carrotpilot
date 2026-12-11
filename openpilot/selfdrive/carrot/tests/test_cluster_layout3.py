@@ -13,7 +13,7 @@ sys.path.insert(0, str(CARROT_DIR / "cluster"))
 import cluster_layout3 as L3
 from cluster_config import CLUSTER_DISPLAY_MODE_LAYOUT3, cluster_display_layout
 from cluster_models import ClusterAlert, PhoneMediaInfo, SimulatorInput
-from cluster_navi import speed_camera_ahead
+from cluster_navi import safety_sign_ahead
 from cluster_simulator import ClusterSimulator
 
 
@@ -21,7 +21,8 @@ def base_state(**changes):
   """A quiet frame: openpilot off, no signals, blind spots, camera or music unless the test sets them."""
   quiet = {"alert": None, "cruise_display_state": "off", "lfa_active": False, "left_signal": False,
            "right_signal": False, "left_blindspot": False, "right_blindspot": False, "lane_change": None,
-           "speed_camera_kph": None, "speed_camera_distance_m": None, "phone_media": None}
+           "safety_sign_type": None, "safety_sign_distance_m": None, "safety_sign_limit_kph": None,
+           "phone_media": None}
   quiet.update(changes)
   return replace(ClusterSimulator().update(SimulatorInput(), 0.05), **quiet)
 
@@ -31,14 +32,58 @@ def test_display_mode_3_is_layout_3():
   assert cluster_display_layout(3) == CLUSTER_DISPLAY_MODE_LAYOUT3
 
 
-def test_the_sign_shows_only_a_speed_camera_ahead():
-  assert L3.speed_camera(base_state(speed_limit_kph=60)) is None, "a road limit alone draws no sign (as the design)"
-  state = base_state(speed_kph=87, display_speed_kph=87, speed_camera_kph=80, speed_camera_distance_m=445)
-  assert L3.speed_camera(state) == L3.SpeedCamera(80, 445)
+def sign_state(kind, distance=445, limit=None, **changes):
+  return base_state(safety_sign_type=kind, safety_sign_distance_m=distance, safety_sign_limit_kph=limit, **changes)
+
+
+def test_a_speed_camera_shows_its_limit():
+  assert L3.safety_sign(base_state(speed_limit_kph=60)) is None, "a road limit alone draws no sign (as the design)"
+  state = sign_state(1, 445, 80, speed_kph=87, display_speed_kph=87)
+  assert L3.safety_sign(state) == L3.SafetySign(1, "limit", 445, 80, caption="과속단속")
   assert L3.overspeed(state)
   assert not L3.overspeed(replace(state, display_speed_kph=80.4, speed_kph=80.4))
-  assert L3.speed_camera(replace(state, speed_camera_distance_m=0)) is None
-  assert L3.speed_camera(state, is_metric=False) == L3.SpeedCamera(50, 445)
+  assert L3.safety_sign(replace(state, safety_sign_distance_m=0)) is None
+  assert L3.safety_sign(state, is_metric=False).limit == 50
+  # a camera kind without its limit: the camera alone, and nothing to be over
+  bare = sign_state(7, 300, None, speed_kph=87, display_speed_kph=87)
+  assert L3.safety_sign(bare) == L3.SafetySign(7, "enforce", 300, icon="camera", caption="이동식 단속")
+  assert not L3.overspeed(bare)
+
+
+def test_each_kind_gets_its_own_sign_like_the_navdy():
+  section = L3.safety_sign(sign_state(4, 3240, 100))
+  assert (section.style, section.limit, section.distance_m, section.caption) == ("limit", 100, 3240, "구간단속 중")
+  assert L3.safety_sign(sign_state(0, 200, 60)).caption == "신호·과속"
+  bus = L3.safety_sign(sign_state(9, 210))
+  assert (bus.style, bus.label, bus.icon, bus.caption, bus.limit) == ("enforce", "BUS", "camera", "버스전용차로", None)
+  assert L3.safety_sign(sign_state(6, 150)).icon == "signal"
+  bump = L3.safety_sign(sign_state(22, 85, 35))
+  assert (bump.style, bump.icon, bump.caption, bump.limit) == ("caution", "bump", "과속방지턱", None), \
+    "a bump's set speed is not a limit"
+  assert L3.safety_sign(sign_state(20, 300)).style == "caution"
+  assert L3.safety_sign(sign_state(24, 900)).style == "info"
+  assert L3.safety_sign(sign_state(14, 120)).style == "info"
+  for kind in (21, 55, 56, 58, 62, 999):
+    assert L3.safety_sign(sign_state(kind, 300)) is None, kind
+  assert not L3.overspeed(sign_state(9, 210, speed_kph=120, display_speed_kph=120))
+
+
+def test_every_listed_sign_is_well_formed():
+  assert not set(L3.LIMIT_SIGNS) & set(L3.SIGNS)
+  for kind, (style, label, icon, caption) in L3.SIGNS.items():
+    assert style in ("enforce", "info", "caution"), kind
+    assert icon in ("", "camera", "signal", "signal_v", "bump", "!"), kind
+    assert label or icon, ("a sign needs a label or a pictogram", kind)
+    assert len(label) <= 4 and len(caption) <= 9, kind
+
+
+def test_warning_triangle_geometry():
+  pts = L3.triangle_points(562.0, 175.0)
+  assert pts == ((562.0, 103.0), (638.0, 235.0), (486.0, 235.0))
+  inner = L3.triangle_points(562.0, 175.0, 11.0)
+  assert inner[0][1] > 103.0 and inner[1][0] < 638.0 and inner[1][1] == pytest.approx(224.0)
+  assert L3.triangle_width_at(562.0, 175.0, 90.0, 0.0) == 0.0
+  assert L3.triangle_width_at(562.0, 175.0, 235.0, 0.0) == pytest.approx(152.0)
 
 
 def test_camera_distance_and_sign_text_follow_the_design():
@@ -51,17 +96,23 @@ def test_camera_distance_and_sign_text_follow_the_design():
   assert L3.limit_font_size("100") == 50.0 and L3.limit_font_size("80") == 58.0
 
 
-def test_speed_camera_ahead_reads_carrot_man():
-  def man(limit, dist, kind):
-    return types.SimpleNamespace(xSpdLimit=limit, xSpdDist=dist, xSpdType=kind)
+def test_safety_sign_ahead_reads_carrot_man():
+  def man(limit, dist, kind, **sign):
+    return types.SimpleNamespace(xSpdLimit=limit, xSpdDist=dist, xSpdType=kind, **sign)
+  # the HUD's own fields win: any kind, the posted limit as published
+  assert safety_sign_ahead(man(0, 0, -1, sdiType=9, sdiDist=210, sdiSpeedLimit=0)) == (9, 210, None)
+  assert safety_sign_ahead(man(84, 445, 1, sdiType=1, sdiDist=445, sdiSpeedLimit=80), 1.05) == (1, 445, 80)
+  assert safety_sign_ahead(man(30, 96, 22, sdiType=22, sdiDist=96, sdiSpeedLimit=0)) == (22, 96, None)
+  assert safety_sign_ahead(man(0, 0, -1, sdiType=-1, sdiDist=0, sdiSpeedLimit=0)) == (None, None, None)
+  # a carrot_serv without them (sdiType -1, or no field at all): the camera xSpd* slows for
   # xSpdLimit is the target (posted limit x AutoNaviSpeedSafetyFactor): the sign shows the posted limit
-  assert speed_camera_ahead(man(84, 445, 1), 1.05) == (80, 445, 1)
-  assert speed_camera_ahead(man(80, 445, 1)) == (80, 445, 1)
-  assert speed_camera_ahead(man(30, 120, 22)) == (None, None, None), "a speed bump is not a camera"
-  assert speed_camera_ahead(man(0, 0, -1)) == (None, None, None)
-  assert speed_camera_ahead(man(100, 2400, 4)) == (100, 2400, 4), "section enforcement: the distance left"
-  assert speed_camera_ahead(None) == (None, None, None)
-  assert speed_camera_ahead(man(80, 445, 1), 7.0) == (80, 445, 1), "a nonsense factor is ignored"
+  assert safety_sign_ahead(man(84, 445, 1), 1.05) == (1, 445, 80)
+  assert safety_sign_ahead(man(80, 445, 1, sdiType=-1, sdiDist=0)) == (1, 445, 80)
+  assert safety_sign_ahead(man(30, 120, 22)) == (None, None, None), "a bump's set speed is not a limit"
+  assert safety_sign_ahead(man(0, 0, -1)) == (None, None, None)
+  assert safety_sign_ahead(man(100, 2400, 4)) == (4, 2400, 100), "section enforcement: the distance left"
+  assert safety_sign_ahead(None) == (None, None, None)
+  assert safety_sign_ahead(man(80, 445, 1), 7.0) == (1, 445, 80), "a nonsense factor is ignored"
 
 
 def test_gauge_and_gap_pills():
@@ -162,21 +213,22 @@ def test_animator_fades_bsd_and_engage_and_pulses_a_collision():
   assert view.engage == 1.0, "lateral only still counts as engaged"
 
 
-def test_animator_fades_the_camera_sign_out_with_its_last_value():
+def test_animator_fades_the_sign_out_with_its_last_value():
   anim = L3.Layout3Animator()
-  cam = base_state(speed_camera_kph=80, speed_camera_distance_m=120)
+  cam = sign_state(1, 120, 80)
+  shown = L3.SafetySign(1, "limit", 120, 80, caption="과속단속")
   t = 0.0
   for _ in range(6):
     t += 0.05
     view = anim.update(cam, t)
-  assert view.camera == L3.SpeedCamera(80, 120) and view.camera_alpha == 1.0
+  assert view.sign == shown and view.sign_alpha == 1.0
   t += 0.05
   view = anim.update(base_state(), t)
-  assert view.camera == L3.SpeedCamera(80, 120) and 0.0 < view.camera_alpha < 1.0
+  assert view.sign == shown and 0.0 < view.sign_alpha < 1.0
   for _ in range(4):
     t += 0.05
     view = anim.update(base_state(), t)
-  assert view.camera is None and view.camera_alpha == 0.0
+  assert view.sign is None and view.sign_alpha == 0.0
 
 
 def test_music_needs_a_title_or_artist():
@@ -241,7 +293,8 @@ def test_layout3_draws_every_section(renderer_class):
   from PIL import Image
   music = PhoneMediaInfo(title="밤하늘을 가로지르는 아주 긴 노래 제목입니다", artist="아이유 (IU)", is_playing=True)
   state = base_state(speed_kph=87, display_speed_kph=87, cruise_kph=100, cruise_display_state="engaged", lfa_active=True,
-                     cruise_gap=3, speed_camera_kph=80, speed_camera_distance_m=445, phone_media=music,
+                     cruise_gap=3, safety_sign_type=1, safety_sign_distance_m=445, safety_sign_limit_kph=80,
+                     phone_media=music,
                      left_signal=True, right_blindspot=True)
   renderer = renderer_class()
   renderer.set_display_layout(3)
@@ -273,6 +326,26 @@ def test_layout3_draws_every_section(renderer_class):
     r, g, b = image.getpixel((960, 476))
     assert g > r + 40, ("the green engage wash along the bottom", (r, g, b))
     renderer.render_to_png_bytes(replace(state, alert=ClusterAlert(text1="핸들을 잡아주세요", status=2, size=1)))
+    assert renderer._ambient_step_errors_logged == set()
+
+    def frame(kind, limit=None):
+      sign = replace(state, safety_sign_type=kind, safety_sign_distance_m=300, safety_sign_limit_kph=limit,
+                     left_signal=False, right_blindspot=False)
+      for _ in range(8):
+        clock[0] += 0.05
+        renderer.render_to_png_bytes(sign)
+      return Image.open(io.BytesIO(renderer.render_to_png_bytes(sign))).convert("RGB")
+
+    def count(img, test, box=(486, 95, 640, 245)):
+      return sum(1 for y in range(box[1], box[3], 2) for x in range(box[0], box[2], 2) if test(img.getpixel((x, y))))
+    yellow = count(frame(22), lambda p: p[0] > 220 and p[1] > 160 and p[2] < 60)
+    assert yellow > 400, ("a bump is a yellow warning triangle", yellow)
+    blue = count(frame(24), lambda p: p[2] > 200 and p[0] < 80)
+    assert blue > 150, ("a tunnel is a blue sign", blue)
+    bus = frame(9)
+    assert count(bus, lambda p: p[0] > 200 and p[1] < 60) > 150, "a bus lane camera has the red ring"
+    assert count(bus, lambda p: sum(p) < 90, (520, 150, 605, 200)) > 40, "and a dark label inside"
+    assert count(bus, lambda p: sum(p) > 300, (470, 315, 655, 345)) > 30, "the caption under the distance"
     assert renderer._ambient_step_errors_logged == set()
   finally:
     renderer.close()

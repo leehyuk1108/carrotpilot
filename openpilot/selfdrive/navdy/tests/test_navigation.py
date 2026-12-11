@@ -385,3 +385,29 @@ def test_malformed_lanes_never_break_the_guidance(field, bad):
   assert tracker.snapshot(10.1).current.turn_type == 12
   lane = tracker.lane(10.1)
   assert lane is None or lane.current is None
+
+
+def test_sdi_slot_is_a_display_sign_only():
+  """Any SDI kind in the guidance slot (a bus lane here) reaches the HUD's sign without becoming a camera or a bump,
+  and without bumping the speed sequence that re-applies speed control."""
+  tracker = FeedbackTracker()
+  value = packet()
+  value['cameraSpeedKph'] = 0
+  value['navigationFeedback']['guidance']['sdi'] = {'type': 9, 'distanceMeters': 210}
+  tracker.accept(value, 10, 10)
+  state = tracker.snapshot(10)
+  assert (state.speed.sign_type, state.speed.sign_distance_m) == (9, 210)
+  assert not state.speed.sdi_present and not state.speed.secondary_sdi_present
+  sequence = state.speed.sequence
+  value = packet(sequence=2)
+  value['cameraSpeedKph'] = 0
+  value['navigationFeedback']['guidance']['sdi'] = {'type': 9, 'distanceMeters': 150}
+  tracker.accept(value, 11, 11)
+  state = tracker.snapshot(11)
+  assert state.speed.sign_distance_m == 150 and state.speed.sequence == sequence
+  for n, bad in enumerate(({'type': 9}, {'type': 'x', 'distanceMeters': 5}, {'type': 9, 'distanceMeters': 0},
+                           {'type': -1, 'distanceMeters': 50}, {'type': True, 'distanceMeters': 50}, None), start=3):
+    value = packet(sequence=n)
+    value['navigationFeedback']['guidance']['sdi'] = bad
+    tracker.accept(value, 9 + n, 9 + n)
+    assert tracker.snapshot(9 + n).speed.sign_type == -1, bad

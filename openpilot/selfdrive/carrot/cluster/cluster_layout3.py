@@ -1,10 +1,12 @@
 """HUD layout 3 (ClusterHudDisplayMode 3): the "1920x462 Openpilot Custom Cluster v13.2" design, pure logic.
 
 Left: the speed, the set speed, a 0-200 speed bar (set-speed headroom, set-speed marker, speed-camera notch) and four
-follow-distance pills. Next to it, while a speed camera (or section enforcement) is ahead, its limit sign and the
-distance to it; the speed turns red above that limit. A 12-hour clock at the top, the phone's music (cover, title,
-artist) on the right. Openpilot engaged lights a green wash along the bottom, a blind
-spot an orange "horizon" wash on its side, and the turn signal (or a lane change) an "ambient" curtain along the top
+follow-distance pills. Next to it, while a safety sign is ahead, that sign drawn for its kind (as the Navdy HUD did):
+a speed camera or section enforcement as its limit, a bus lane, signal camera or parking camera as a red-ringed
+enforcement sign, a speed bump, school zone or accident spot as a yellow warning triangle, a tunnel or rest area
+as a blue sign; the distance to it under it and what it is under that. The speed turns red above a sign's limit.
+A 12-hour clock at the top, the phone's music (cover, title, artist) on the right. Openpilot engaged lights a green
+wash along the bottom, a blind spot an orange "horizon" wash on its side, and the turn signal (or a lane change) an "ambient" curtain along the top
 half on its side, white. Signalling into an occupied blind spot turns both red and pulses them every 1.3 s.
 
 The design is 1920x462; the panel is 1920x480. The washes run the full panel height and the curtain hugs the top edge,
@@ -60,6 +62,13 @@ GAUGE_MAX = 200.0
 # speed-camera module: left 486, width 152, the same two rows
 CAM_CX = 486.0 + 76.0
 SIGN_R, SIGN_RING_W = 61.0, 11.0
+INFO_RING: Color = (37, 99, 235, 255)      # #2563EB, a facility or traffic-information sign
+CAUTION_FILL: Color = (255, 196, 0, 255)   # the warning triangle's yellow
+SIGN_INK: Color = (10, 10, 12, 255)        # pictograms
+SIGNAL_LAMPS: tuple[Color, Color, Color] = ((239, 48, 84, 255), (250, 204, 21, 255), (34, 197, 94, 255))
+TRI_HALF_W, TRI_TOP, TRI_BOTTOM = 76.0, -72.0, 60.0   # the warning triangle around the sign's centre
+CAPTION_CY = 96.0 + 140.0 + 10.0 + 54.0 + 21.0         # under the distance, on the speed bar's row
+CAPTION_SIZE = 22.0
 
 CLOCK_CY = 26.0 + 21.0
 
@@ -80,7 +89,7 @@ CURTAIN_H = 80.0
 PULSE_S = 1.3
 BSD_FADE_S = 0.24
 ENGAGE_FADE_S = 0.32
-CAMERA_FADE_S = 0.2
+SIGN_FADE_S = 0.2
 SIGNAL_HOLD_S = 0.7      # bridges the gaps of a flashing turn-signal input
 MARQUEE_GAP = 64.0
 MARQUEE_SPEED = 56.0     # px/s
@@ -114,24 +123,123 @@ def cruise_on(state: ClusterUiState) -> bool:
 
 
 @dataclass(frozen=True, slots=True)
-class SpeedCamera:
-  limit: int
+class SafetySign:
+  """What the sign module draws. style: "limit" (red ring around the limit), "enforce" (red ring, a pictogram or a
+  camera over a label), "info" (the same, blue) or "caution" (a yellow triangle, a pictogram or "!" over a label).
+  icon: "camera", "signal" (a horizontal traffic light), "signal_v" (a vertical one), "bump", "!" or ""."""
+  kind: int
+  style: str
   distance_m: int
+  limit: int | None = None
+  label: str = ""
+  icon: str = ""
+  caption: str = ""
 
 
-def speed_camera(state: ClusterUiState, is_metric: bool = True) -> SpeedCamera | None:
-  """The speed camera ahead (its posted limit and distance), as carrotMan slows for it; None without one. The design
-  shows no sign for a plain road limit."""
-  limit = to_display(state.speed_camera_kph, is_metric)
-  distance = state.speed_camera_distance_m
-  if limit is None or distance is None or distance <= 0:
+# Carrot/TMAP SDI codes (carrot_serv's sdi map) -> (caption under the limit sign). The cameras and section enforcement.
+LIMIT_SIGNS: dict[int, str] = {
+  0: "신호·과속", 1: "과속단속", 2: "구간단속 시작", 3: "구간단속 끝", 4: "구간단속 중", 7: "이동식 단속",
+  8: "박스형 단속", 75: "후면 단속", 76: "후면 신호·과속",
+}
+_ACCIDENT = ("caution", "사고다발", "!", "")
+# the other kinds, as the Navdy HUD drew them: (style, label, icon, caption). Kinds not here have no sign.
+SIGNS: dict[int, tuple[str, str, str, str]] = {
+  5: ("enforce", "꼬리물기", "camera", ""),
+  6: ("enforce", "", "signal", "신호단속"),
+  9: ("enforce", "BUS", "camera", "버스전용차로"),
+  10: ("enforce", "가변차로", "camera", ""),
+  11: ("enforce", "갓길", "camera", "갓길단속"),
+  12: ("enforce", "끼어들기", "camera", ""),
+  13: ("info", "교통수집", "camera", ""),
+  14: ("info", "", "camera", "방범 CCTV"),
+  15: ("enforce", "과적", "camera", "과적단속"),
+  16: ("enforce", "적재불량", "camera", ""),
+  17: ("enforce", "P", "", "주차단속"),
+  18: ("caution", "일방통행", "!", ""),
+  19: ("caution", "철길", "!", "철길건널목"),
+  20: ("caution", "어린이", "!", "어린이보호구역"),
+  22: ("caution", "", "bump", "과속방지턱"),
+  23: ("info", "LPG", "", "LPG 충전소"),
+  24: ("info", "터널", "", ""),
+  25: ("info", "휴게소", "", ""),
+  26: ("info", "톨게이트", "", ""),
+  27: ("caution", "안개", "!", "안개주의"),
+  28: ("caution", "유해물질", "!", ""),
+  29: _ACCIDENT,
+  30: ("caution", "급커브", "!", ""),
+  31: ("caution", "급커브", "!", ""),
+  32: ("caution", "급경사", "!", ""),
+  33: ("caution", "야생동물", "!", ""),
+  34: ("caution", "시야불량", "!", ""),
+  35: ("caution", "시야불량", "!", ""),
+  36: ("caution", "시야불량", "!", ""),
+  37: ("caution", "", "signal_v", "신호위반다발"),
+  38: ("caution", "과속다발", "!", ""),
+  39: ("caution", "교통혼잡", "!", ""),
+  40: ("caution", "차로선택", "!", "방향별 차로"),
+  41: ("caution", "무단횡단", "!", ""),
+  **dict.fromkeys((42, 43, 44, 45, 46, 47, 59, 60, 61, 84), _ACCIDENT),
+  48: ("caution", "낙석", "!", "낙석주의"),
+  49: ("caution", "결빙", "!", "결빙주의"),
+  57: ("info", "LPG", "", "휴게소 LPG"),
+  63: ("info", "졸음쉼터", "", ""),
+  64: ("enforce", "노후경유", "camera", "노후경유차 단속"),
+  65: ("enforce", "터널차로", "camera", "터널 차로변경"),
+  66: ("caution", "교통약자", "!", "보호구역"),
+  68: ("caution", "교통약자", "!", "보호구역"),
+  70: ("caution", "교통약자", "!", "보호구역"),
+  77: ("caution", "홍수주의", "!", ""),
+  78: ("caution", "댐방류", "!", "댐 방류 주의"),
+  79: ("caution", "보행자", "!", "보행자 주의"),
+  81: ("caution", "홍수", "!", "홍수 심각"),
+  82: ("caution", "산사태", "!", "산사태 위험"),
+  83: ("caution", "침수주의", "!", ""),
+}
+
+
+def safety_sign(state: ClusterUiState, is_metric: bool = True) -> SafetySign | None:
+  """The sign ahead (carrotMan's sdiType/sdiDist/sdiSpeedLimit) drawn for its kind; None without one, for a kind
+  with no sign (an IC, a bridge, a school zone's end), or for a camera kind without its limit. The design shows no
+  sign for a plain road limit."""
+  kind, distance = state.safety_sign_type, state.safety_sign_distance_m
+  if kind is None or kind < 0 or distance is None or distance <= 0:
     return None
-  return SpeedCamera(limit, int(distance))
+  distance = int(distance)
+  if kind in LIMIT_SIGNS:
+    limit = to_display(state.safety_sign_limit_kph, is_metric)
+    if limit is None:
+      return SafetySign(kind, "enforce", distance, icon="camera", caption=LIMIT_SIGNS[kind])
+    return SafetySign(kind, "limit", distance, limit, caption=LIMIT_SIGNS[kind])
+  spec = SIGNS.get(kind)
+  if spec is None:
+    return None
+  style, label, icon, caption = spec
+  return SafetySign(kind, style, distance, label=label, icon=icon, caption=caption)
 
 
 def overspeed(state: ClusterUiState, is_metric: bool = True) -> bool:
-  camera = speed_camera(state, is_metric)
-  return camera is not None and display_speed(state, is_metric) > camera.limit
+  sign = safety_sign(state, is_metric)
+  return sign is not None and sign.limit is not None and display_speed(state, is_metric) > sign.limit
+
+
+def triangle_points(cx: float, cy: float, inset: float = 0.0) -> tuple[tuple[float, float], ...]:
+  """The warning triangle (apex up) around (cx, cy), shrunk by inset towards its incentre on every side."""
+  top, bottom, half = cy + TRI_TOP, cy + TRI_BOTTOM, TRI_HALF_W
+  pts = ((cx, top), (cx + half, bottom), (cx - half, bottom))
+  side = math.hypot(half, bottom - top)
+  r_in = (2.0 * half * (bottom - top) * 0.5) / ((2.0 * half + 2.0 * side) * 0.5)   # area / semiperimeter
+  ix = cx
+  iy = bottom - r_in
+  k = max(0.0, (r_in - inset) / r_in)
+  return tuple((ix + (x - ix) * k, iy + (y - iy) * k) for x, y in pts)
+
+
+def triangle_width_at(cx: float, cy: float, y: float, inset: float) -> float:
+  """The inner triangle's width at height y (0 above its apex)."""
+  (ax, ay), (bx, by), _ = triangle_points(cx, cy, inset)
+  if y <= ay:
+    return 0.0
+  return 2.0 * (bx - ax) * min(1.0, (y - ay) / (by - ay))
 
 
 def distance_text(distance_m: int, is_metric: bool = True) -> tuple[str, str]:
@@ -233,8 +341,8 @@ class Layout3View:
   bsd_left: float                  # wash opacities 0..1
   bsd_right: float
   engage: float
-  camera: SpeedCamera | None       # the sign to draw: the current camera, or the last one while it fades out
-  camera_alpha: float
+  sign: SafetySign | None          # the sign to draw: the current one, or the last one while it fades out
+  sign_alpha: float
 
 
 class Layout3Animator:
@@ -247,8 +355,8 @@ class Layout3Animator:
     self._phase = 0.0
     self._bsd = [0.0, 0.0]
     self._engage = 0.0
-    self._camera: SpeedCamera | None = None
-    self._camera_alpha = 0.0
+    self._sign: SafetySign | None = None
+    self._sign_alpha = 0.0
 
   @staticmethod
   def _fade(value: float, target: float, dt: float, seconds: float) -> float:
@@ -277,14 +385,14 @@ class Layout3Animator:
     for i, (active, col) in enumerate(((state.left_blindspot, left_col), (state.right_blindspot, right_col))):
       self._bsd[i] = pulse if col else self._fade(self._bsd[i], 1.0 if active else 0.0, dt, BSD_FADE_S)
     self._engage = self._fade(self._engage, 1.0 if engaged(state) else 0.0, dt, ENGAGE_FADE_S)
-    camera = speed_camera(state, is_metric)
-    if camera is not None:
-      self._camera = camera
-    self._camera_alpha = self._fade(self._camera_alpha, 1.0 if camera is not None else 0.0, dt, CAMERA_FADE_S)
-    if self._camera_alpha <= 0.0:
-      self._camera = None
+    sign = safety_sign(state, is_metric)
+    if sign is not None:
+      self._sign = sign
+    self._sign_alpha = self._fade(self._sign_alpha, 1.0 if sign is not None else 0.0, dt, SIGN_FADE_S)
+    if self._sign_alpha <= 0.0:
+      self._sign = None
     return Layout3View(now, self._side, self._phase, left_col or right_col, pulse,
-                       self._bsd[0], self._bsd[1], self._engage, self._camera, self._camera_alpha)
+                       self._bsd[0], self._bsd[1], self._engage, self._sign, self._sign_alpha)
 
 
 def with_alpha(color: Color, alpha: float) -> Color:

@@ -66,6 +66,12 @@ struct CarrotMan @0x81c2f05a394cf4af {
 	# debug text; display only, the external HUD's road pill. Empty when the app does not send them.
 	routeRoadName @47 : Text;
 	routeDestinationName @48 : Text;
+	# The safety sign ahead for the external HUD (display only; xSpd* stay the control inputs): its TMAP/Carrot SDI
+	# code (-1 none: a camera Carrot slows for, else the navigation's own SDI slot such as a bus lane or a bump), the
+	# distance to it (m) and its posted limit (km/h, 0 none).
+	sdiType @49 : Int32 = -1;
+	sdiDist @50 : Int32;
+	sdiSpeedLimit @51 : Int32;
 
 	# Log-only current-lane estimate (selfdrive/carrot/lane_index.py); never an input to control. 0 means unknown.
 	struct LaneEstimate {

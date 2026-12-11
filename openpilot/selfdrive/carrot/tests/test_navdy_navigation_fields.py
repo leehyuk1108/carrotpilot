@@ -48,6 +48,7 @@ def test_live_camera_and_bump_remain_separate(navigation_publication):
   cm, _ = apply(value, 10)
   assert (svc.nSdiPlusType, svc.nSdiPlusDist) == (22, 96)
   assert (cm.xSpdType, cm.xSpdDist, cm.xSpdLimit, cm.desiredSource) == (1, 112, 30, 'cam')
+  assert (cm.sdiType, cm.sdiDist, cm.sdiSpeedLimit) == (1, 112, 30), "the HUD's sign is the camera"
 
 
 def test_bump_only_has_correct_description(navigation_publication):
@@ -59,6 +60,50 @@ def test_bump_only_has_correct_description(navigation_publication):
   assert (cm.xSpdType, cm.xSpdDist, cm.xSpdLimit) == (22, 96, 35)
   assert cm.szSdiDescr == svc._get_sdi_descr(22)
   assert cm.szSdiDescr
+  assert (cm.sdiType, cm.sdiDist, cm.sdiSpeedLimit) == (22, 96, 0), "a bump's set speed is not a posted limit"
+
+
+def test_hud_sign_shows_a_bus_lane_without_touching_speed_control(navigation_publication):
+  svc, _, apply = navigation_publication
+  value = packet()
+  value['cameraSpeedKph'] = 0
+  value['navigationFeedback']['guidance']['sdi'] = {'type': 9, 'distanceMeters': 210}
+  cm, _ = apply(value, 10)
+  assert (cm.sdiType, cm.sdiDist, cm.sdiSpeedLimit) == (9, 210, 0)
+  assert svc.nSdiType == -1 and svc.nSdiPlusType == -1, "a bus lane is neither a camera nor a bump to Carrot"
+  assert (cm.xSpdType, cm.xSpdLimit, cm.desiredSource) == (-1, 0, 'road'), "only the road limit to follow"
+  # the guidance ending clears it
+  cm, _ = apply({'navigationFeedback': None, 'roadPreview': None}, 11)
+  assert (cm.sdiType, cm.sdiDist, cm.sdiSpeedLimit) == (-1, 0, 0)
+
+
+def test_display_sign_priority(services):
+  cls, _ = services
+  sign = cls._display_sign
+  s = SimpleNamespace(nSdiType=1, nSdiDist=300, nSdiSpeedLimit=80, carrot_navi_active=True,
+                      carrot_navi_control=SimpleNamespace(speed=SimpleNamespace(sign_type=9, sign_distance_m=150)),
+                      nSdiPlusType=22, nSdiPlusDist=90, nSdiPlusSpeedLimit=0)
+  assert sign(s) == (1, 300, 80), "the camera Carrot slows for"
+  assert sign(s, (100, 3000), True) == (4, 3000, 100), "the section when it is the cap"
+  assert sign(s, (100, 3000), False) == (1, 300, 80), "a camera that caps lower keeps the sign"
+  s.nSdiType = -1
+  assert sign(s, (100, 3000), False) == (4, 3000, 100), "the section when nothing else is ahead"
+  assert sign(s) == (9, 150, 0), "else the navigation's own SDI slot"
+  s.carrot_navi_active = False
+  assert sign(s) == (22, 90, 0), "else the bump behind"
+  s.nSdiPlusType = -1
+  assert sign(s) == (-1, 0, 0)
+  s.nSdiType, s.nSdiDist, s.nSdiSpeedLimit = 1, 10**9, 999
+  assert sign(s) == (1, 10**6, 300), "bounded"
+
+
+def test_hud_sign_schema_defaults_to_none():
+  from openpilot.cereal import custom
+  empty = custom.CarrotMan.new_message()
+  assert (empty.sdiType, empty.sdiDist, empty.sdiSpeedLimit) == (-1, 0, 0)
+  msg = custom.CarrotMan.new_message(sdiType=9, sdiDist=210, sdiSpeedLimit=0)
+  with custom.CarrotMan.from_bytes(msg.to_bytes()) as decoded:
+    assert (decoded.sdiType, decoded.sdiDist) == (9, 210)
 
 
 @pytest.mark.parametrize('clear', ['null', 'invalid', 'expired', 'disconnected'])

@@ -24,7 +24,7 @@ from cluster_models import (
     PhoneMediaInfo,
 )
 from cluster_layout2 import road_labels_from_carrot_man, route_guidance_from_carrot_man, vehicle_info_from_car_state
-from cluster_navi import fresh_carrot_navi, parse_carrot_navi, resolve_navi_speed_limit, speed_camera_ahead
+from cluster_navi import fresh_carrot_navi, parse_carrot_navi, resolve_navi_speed_limit, safety_sign_ahead
 from cluster_navi_source import NaviIpcMediaSource
 from cluster_phone_media import PhoneMediaReader, PHONE_MEDIA_DEFAULT_PATHS
 from cluster_route_replay import RouteLogParser, finite_float, frame_to_state, safe_get, safe_optional_float
@@ -450,7 +450,7 @@ class OpenpilotLiveSource:
             state.speed_limit_source,
             navi_live,
         )
-        speed_camera_kph, speed_camera_distance_m, speed_camera_type = speed_camera_ahead(
+        safety_sign_type, safety_sign_distance_m, safety_sign_limit_kph = safety_sign_ahead(
             carrot_man if self._service_alive("carrotMan") else None,
             self._speed_safety_factor(),
         )
@@ -491,9 +491,9 @@ class OpenpilotLiveSource:
             egpu_active=getattr(self, "_egpu_active", False),
             external_compute_label=getattr(self, '_external_compute_label', ''),
             external_nav_active=external_nav_active,
-            speed_camera_kph=speed_camera_kph,
-            speed_camera_distance_m=speed_camera_distance_m,
-            speed_camera_type=speed_camera_type,
+            safety_sign_type=safety_sign_type,
+            safety_sign_distance_m=safety_sign_distance_m,
+            safety_sign_limit_kph=safety_sign_limit_kph,
             vehicle_navi_available=vehicle_navi_available,
             speed_limit_kph=speed_limit_kph,
             speed_limit_source=speed_limit_source,

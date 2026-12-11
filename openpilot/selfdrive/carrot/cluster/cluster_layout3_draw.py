@@ -208,7 +208,7 @@ class Layout3DrawMixin:
     rl.rl_scalef(self._l3_scale[0], self._l3_scale[1], 1.0)
     try:
       for name, fn in (("l3.engage", self._l3_engage), ("l3.bsd", self._l3_bsd), ("l3.left", self._l3_left),
-                       ("l3.limit", self._l3_limit), ("l3.clock", self._l3_clock), ("l3.music", self._l3_music),
+                       ("l3.sign", self._l3_sign), ("l3.clock", self._l3_clock), ("l3.music", self._l3_music),
                        ("l3.curtain", self._l3_curtain)):
         self._draw_ambient_step(name, lambda fn=fn: fn(state, view))
       self._draw_ambient_step("l3.alert", lambda: self._l3_alert(state))
@@ -255,7 +255,7 @@ class Layout3DrawMixin:
   def _l3_left(self, state: ClusterUiState, view: L3.Layout3View) -> None:
     metric = bool(getattr(self, "is_metric", True))
     speed = L3.display_speed(state, metric)
-    camera = L3.speed_camera(state, metric)
+    sign = L3.safety_sign(state, metric)
     over = L3.overspeed(state, metric)
     self._l3_text(str(speed), L3.LEFT_CX, _oy(L3.SPEED_CY), 156.0, L3.OVERSPEED if over else L3.WHITE, "regular",
                   spacing_em=-0.04)
@@ -279,8 +279,8 @@ class Layout3DrawMixin:
       rl.draw_circle_sector(rl.Vector2(spd_x + body_w, y + r), r, -90.0, 90.0, 16, rl.Color(*head))
     if spd_x - x0 > 0.5:
       self._l2_pill(x0, y, max(h, spd_x - x0), h, fill=L3.OVERSPEED if over else L3.ACCENT)
-    if camera is not None:
-      lim_x = x0 + w * L3.gauge_fraction(camera.limit)
+    if sign is not None and sign.limit is not None:
+      lim_x = x0 + w * L3.gauge_fraction(sign.limit)
       rl.draw_rectangle_rec(rl.Rectangle(lim_x - 1.75, y + r - 7.0, 3.5, 14.0), rl.Color(*L3.DANGER))
     if cruise is not None:
       marker = L3.WHITE if on else L3.with_alpha(L3.WHITE, 0.24)
@@ -294,17 +294,17 @@ class Layout3DrawMixin:
     for (px, py, pw, ph), active in zip(L3.pill_rects(), L3.gap_pills(state), strict=True):
       self._l2_pill(px, _oy(py), pw, ph, fill=L3.ACCENT if active else L3.TRACK)
 
-  def _l3_limit(self, state: ClusterUiState, view: L3.Layout3View) -> None:
+  def _l3_sign(self, state: ClusterUiState, view: L3.Layout3View) -> None:
     metric = bool(getattr(self, "is_metric", True))
-    camera, a = view.camera, view.camera_alpha
-    if camera is None or a <= 0.0:
+    sign, a = view.sign, view.sign_alpha
+    if sign is None or a <= 0.0:
       return
     cx, cy = L3.CAM_CX, _oy(L3.SPEED_CY)
-    rl.draw_circle_v(rl.Vector2(cx, cy), L3.SIGN_R, rl.Color(*L3.with_alpha(L3.SIGN_RING, a)))
-    rl.draw_circle_v(rl.Vector2(cx, cy), L3.SIGN_R - L3.SIGN_RING_W, rl.Color(*L3.with_alpha(L3.WHITE, a)))
-    text = str(camera.limit)
-    self._l3_text(text, cx, cy, L3.limit_font_size(text), L3.with_alpha(L3.SIGN_TEXT, a), "bold", spacing_em=-0.05)
-    value, unit = L3.distance_text(camera.distance_m, metric)
+    if sign.style == "caution":
+      self._l3_caution(sign, cx, cy, a)
+    else:
+      self._l3_round_sign(sign, cx, cy, a)
+    value, unit = L3.distance_text(sign.distance_m, metric)
     big_w, _ = self._l3_measure(value, 48.0, "semibold_num", -0.025)
     unit_w, _ = self._l3_measure(unit, 34.0, "medium")
     gap = 2.0
@@ -313,6 +313,115 @@ class Layout3DrawMixin:
     white = L3.with_alpha(L3.WHITE, a)
     x += self._l3_text_baseline(value, x, baseline, 48.0, white, "semibold_num", -0.025) + gap
     self._l3_text_baseline(unit, x, baseline, 34.0, white, "medium")
+    if sign.caption:
+      self._l3_text(sign.caption, cx, _oy(L3.CAPTION_CY), L3.CAPTION_SIZE, L3.with_alpha(L3.TEXT_MUTED, a), "semibold")
+
+  @staticmethod
+  def _l3_weight(text: str) -> str:
+    return "bold" if all(ord(ch) < 0x80 for ch in text) else "semibold"
+
+  def _l3_fit_text(self, text: str, cx: float, cy: float, size: float, max_w: float, color) -> None:
+    """A label shrunk until it fits max_w."""
+    weight = self._l3_weight(text)
+    width, _ = self._l3_measure(text, size, weight, -0.02)
+    if width > max_w > 0.0:
+      size *= max_w / width
+    self._l3_text(text, cx, cy, size, color, weight, spacing_em=-0.02)
+
+  def _l3_round_sign(self, sign: L3.SafetySign, cx: float, cy: float, a: float) -> None:
+    ring = L3.INFO_RING if sign.style == "info" else L3.SIGN_RING
+    rl.draw_circle_v(rl.Vector2(cx, cy), L3.SIGN_R, rl.Color(*L3.with_alpha(ring, a)))
+    inner = L3.SIGN_R - L3.SIGN_RING_W
+    rl.draw_circle_v(rl.Vector2(cx, cy), inner, rl.Color(*L3.with_alpha(L3.WHITE, a)))
+    ink = L3.with_alpha(L3.SIGN_TEXT, a)
+    if sign.style == "limit":
+      text = str(sign.limit)
+      self._l3_text(text, cx, cy, L3.limit_font_size(text), ink, "bold", spacing_em=-0.05)
+      return
+    if not sign.label:   # a pictogram alone, large
+      if sign.icon == "signal":
+        self._l3_signal_icon(cx, cy, 0.92, a)
+      elif sign.icon == "camera":
+        self._l3_camera_icon(cx, cy, 1.9, a)
+      return
+    if sign.icon:        # a small pictogram over the label, as TMAP's enforcement signs
+      if sign.icon == "camera":
+        self._l3_camera_icon(cx, cy - 21.0, 1.0, a)
+      else:
+        self._l3_signal_icon(cx, cy - 21.0, 0.55, a)
+      size = 34.0 if len(sign.label) <= 3 and self._l3_weight(sign.label) == "bold" else 26.0
+      self._l3_fit_text(sign.label, cx, cy + 14.0, size, 2.0 * math.sqrt(inner ** 2 - 26.0 ** 2) - 8.0, ink)
+    else:                # a label alone ("P", "LPG", "터널")
+      size = 64.0 if len(sign.label) == 1 else 36.0 if len(sign.label) <= 3 else 28.0
+      self._l3_fit_text(sign.label, cx, cy, size, 2.0 * inner - 16.0, ink)
+
+  def _l3_polygon(self, points, color) -> None:
+    n = len(points)
+    center = (sum(p[0] for p in points) / n, sum(p[1] for p in points) / n)
+    self._l2_fan(center, list(points), color, [color] * n)
+
+  def _l3_round_triangle(self, cx: float, cy: float, inset: float, radius: float, color) -> None:
+    """The warning triangle shrunk by inset, its corners rounded by radius (the inner triangle grown by radius)."""
+    pts = L3.triangle_points(cx, cy, inset + radius)
+    self._l3_polygon(pts, color)
+    self._l2_begin(6)
+    for i in range(3):
+      (x1, y1), (x2, y2) = pts[i], pts[(i + 1) % 3]
+      length = math.hypot(x2 - x1, y2 - y1) or 1.0
+      nx, ny = (y2 - y1) / length, -(x2 - x1) / length   # outward for this winding (apex, right, left)
+      q1, q2 = (x1 + nx * radius, y1 + ny * radius), (x2 + nx * radius, y2 + ny * radius)
+      _emit_tri((x1, y1), (x2, y2), q2, color, color, color)
+      _emit_tri((x1, y1), q2, q1, color, color, color)
+    rl.rl_end()
+    for x, y in pts:
+      rl.draw_circle_v(rl.Vector2(x, y), radius, rl.Color(*color))
+
+  def _l3_caution(self, sign: L3.SafetySign, cx: float, cy: float, a: float) -> None:
+    self._l3_round_triangle(cx, cy, 0.0, 9.0, L3.with_alpha(L3.SIGN_RING, a))
+    inset = 11.0
+    self._l3_round_triangle(cx, cy, inset, 4.0, L3.with_alpha(L3.CAUTION_FILL, a))
+    ink = L3.with_alpha(L3.SIGN_INK, a)
+    if sign.icon == "bump":
+      self._l3_bump_icon(cx, cy + 22.0, a)
+    elif sign.icon == "signal_v":
+      self._l3_signal_icon(cx, cy + 12.0, 0.62, a, vertical=True)
+    elif sign.icon == "!":
+      top = cy - 22.0 if sign.label else cy - 14.0
+      self._l2_rounded(cx - 4.0, top - 16.0, 8.0, 26.0, 4.0, fill=ink)
+      rl.draw_circle_v(rl.Vector2(cx, top + 18.0), 4.5, rl.Color(*ink))
+    if sign.label:
+      y = cy + 30.0
+      self._l3_fit_text(sign.label, cx, y, 22.0, L3.triangle_width_at(cx, cy, y - 9.0, inset + 4.0) - 6.0, ink)
+
+  def _l3_camera_icon(self, cx: float, cy: float, scale: float, a: float) -> None:
+    """A video camera, as TMAP's enforcement signs: a body with two lenses and a lens hood to the right."""
+    bw, bh = 26.0 * scale, 17.0 * scale
+    x = cx - (bw + 8.0 * scale) * 0.5
+    self._l2_rounded(x, cy - bh * 0.5, bw, bh, 3.0 * scale, fill=L3.with_alpha(L3.SIGN_INK, a))
+    hood = x + bw - 1.0
+    self._l3_polygon(((hood, cy - 2.5 * scale), (hood + 9.0 * scale, cy - 8.0 * scale),
+                      (hood + 9.0 * scale, cy + 8.0 * scale), (hood, cy + 2.5 * scale)), L3.with_alpha(L3.SIGN_INK, a))
+    white = rl.Color(*L3.with_alpha(L3.WHITE, a))
+    for fx in (0.32, 0.68):
+      rl.draw_circle_v(rl.Vector2(x + bw * fx, cy), 3.4 * scale, white)
+
+  def _l3_signal_icon(self, cx: float, cy: float, scale: float, a: float, vertical: bool = False) -> None:
+    """A traffic light: red, amber and green lamps in a dark housing."""
+    long_, short = 84.0 * scale, 34.0 * scale
+    w, h = (short, long_) if vertical else (long_, short)
+    self._l2_rounded(cx - w * 0.5, cy - h * 0.5, w, h, short * 0.5, fill=L3.with_alpha(L3.SIGN_INK, a))
+    for i, lamp in enumerate(L3.SIGNAL_LAMPS):
+      offset = (i - 1) * long_ * 0.3
+      pos = rl.Vector2(cx, cy + offset) if vertical else rl.Vector2(cx + offset, cy)
+      rl.draw_circle_v(pos, short * 0.31, rl.Color(*L3.with_alpha(lamp, a)))
+
+  def _l3_bump_icon(self, cx: float, base: float, a: float) -> None:
+    """A speed bump: a hump on the road line."""
+    ink = L3.with_alpha(L3.SIGN_INK, a)
+    rx, ry, n = 30.0, 22.0, 20
+    arc = [(cx + rx * math.cos(math.pi * i / n), base - ry * math.sin(math.pi * i / n)) for i in range(n + 1)]
+    self._l2_fan((cx, base), arc, ink, [ink] * len(arc))
+    rl.draw_rectangle_rec(rl.Rectangle(cx - 44.0, base, 88.0, 5.0), rl.Color(*ink))
 
   def _l3_clock(self, state: ClusterUiState, view: L3.Layout3View) -> None:
     text = L3.clock_text(self._l3_epoch())

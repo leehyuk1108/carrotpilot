@@ -62,6 +62,10 @@ class NaviSpeedControl:
   section_session_id: str = ""
   # The navigation says the car has left the section (an explicit end, unlike suspended or absent).
   section_off_route: bool = False
+  # Display only (the external HUD's sign, never a control input): the navigation's own SDI slot as sent, any kind
+  # (bus lane, signal camera, school zone, bump, ...); -1 none.
+  sign_type: int = -1
+  sign_distance_m: int = 0
 
 
 @dataclass(frozen=True)

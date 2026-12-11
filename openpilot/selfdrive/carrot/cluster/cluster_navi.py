@@ -31,20 +31,26 @@ ROAD_LIMIT_STEP_KPH = 10
 SPEED_BUMP_SDI_TYPE = 22
 
 
-def speed_camera_ahead(carrot_man: Any, safety_factor: float = 1.0) -> tuple[int | None, int | None, int | None]:
-    """(posted limit km/h, distance m, carrot SDI type) of the speed camera carrotMan is slowing for, else Nones.
+def safety_sign_ahead(carrot_man: Any, safety_factor: float = 1.0) -> tuple[int | None, int | None, int | None]:
+    """(carrot SDI type, distance m, posted limit km/h or None) of the safety sign ahead, else Nones.
 
-    carrotMan's xSpdLimit is the target, the posted limit times AutoNaviSpeedSafetyFactor; this gives the sign's value
-    back. Speed bumps (type 22) are not cameras. Section enforcement in progress (type 4) gives the distance left."""
+    carrotMan's sdiType/sdiDist/sdiSpeedLimit are the HUD's sign, display only: any kind (cameras, section enforcement
+    with the distance left, bus lanes, bumps, school zones, ...). A carrot_serv that does not publish them leaves
+    sdiType -1; then the speed camera it slows for (xSpd*, whose limit is the posted one times
+    AutoNaviSpeedSafetyFactor, given back here), speed bumps (type 22, a set speed rather than a limit) left out."""
     if carrot_man is None:
         return None, None, None
+    kind, distance = _int(carrot_man, "sdiType", -1), _int(carrot_man, "sdiDist")
+    if kind >= 0 and distance > 0:
+        limit = _int(carrot_man, "sdiSpeedLimit")
+        return kind, distance, limit if 0 < limit <= 300 else None
     limit = _int(carrot_man, "xSpdLimit")
     distance = _int(carrot_man, "xSpdDist")
     kind = _int(carrot_man, "xSpdType", -1)
     if limit <= 0 or distance <= 0 or kind < 0 or kind == SPEED_BUMP_SDI_TYPE:
         return None, None, None
     factor = safety_factor if 0.5 <= safety_factor <= 1.5 else 1.0
-    return int(round(limit / factor)), distance, kind
+    return kind, distance, int(round(limit / factor))
 
 
 def resolve_navi_speed_limit(

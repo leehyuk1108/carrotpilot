@@ -1023,6 +1023,29 @@ class CarrotServ:
 
     return sdi_map.get(nSdiType, "")
 
+  def _display_sign(self, section=None, section_selected=False):
+    """The external HUD's sign, display only: the enforcement section Carrot holds when it is the cap or nothing else is
+    ahead, else Carrot's own SDI (the cameras it slows for, and every kind from its own navigation), else the
+    Navdy/phone navigation's SDI slot (bus lane, signal camera, school zone, ...), else the secondary SDI (a bump
+    behind a camera). section: (posted limit km/h, remaining m) or None.
+    (type, distance m, posted limit km/h); (-1, 0, 0) for none."""
+    def bounded(value, high):
+      try:
+        return max(0, min(int(value), high))
+      except (TypeError, ValueError):
+        return 0
+    own = self.nSdiType >= 0 and self.nSdiDist > 0
+    if section is not None and (section_selected or not own):
+      return 4, bounded(section[1], 10**6), bounded(section[0], 300)
+    if own:
+      return int(self.nSdiType), bounded(self.nSdiDist, 10**6), bounded(self.nSdiSpeedLimit, 300)
+    speed = getattr(getattr(self, 'carrot_navi_control', None), 'speed', None) if self.carrot_navi_active else None
+    if speed is not None and getattr(speed, 'sign_type', -1) >= 0 and getattr(speed, 'sign_distance_m', 0) > 0:
+      return int(speed.sign_type), bounded(speed.sign_distance_m, 10**6), 0
+    if self.nSdiPlusType >= 0 and self.nSdiPlusDist > 0:
+      return int(self.nSdiPlusType), bounded(self.nSdiPlusDist, 10**6), bounded(self.nSdiPlusSpeedLimit, 300)
+    return -1, 0, 0
+
   def _update_sdi(self):
     #sdiBlockType
     # 1: startOSEPS: 구간단속시작
@@ -2075,6 +2098,12 @@ class CarrotServ:
     msg.carrotMan.nTBTTurnType = turn_type if -1 <= turn_type < 2**31 else -1
     msg.carrotMan.nTBTTurnTypeNext = next_type if -1 <= next_type < 2**31 else -1
     msg.carrotMan.nTBTDistNext = max(0, min(int(self.nTBTDistNext), 2**31 - 1))
+    # display only (the external HUD's sign): which sign is ahead, how far, its posted limit
+    section = None
+    if section_speed < 250 and section_distance > 0:
+      factor = self.autoNaviSpeedSafetyFactor if 0.5 <= self.autoNaviSpeedSafetyFactor <= 1.5 else 1.0
+      section = (int(round(section_speed / factor)), int(section_distance))
+    msg.carrotMan.sdiType, msg.carrotMan.sdiDist, msg.carrotMan.sdiSpeedLimit = self._display_sign(section, section_selected)
     msg.carrotMan.xDistToTurn = int(self.xDistToTurn)
     msg.carrotMan.xTurnCountDown = int(left_tbt_sec)
     msg.carrotMan.atcType = self.atcType
