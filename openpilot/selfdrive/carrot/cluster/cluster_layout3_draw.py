@@ -226,22 +226,17 @@ class Layout3DrawMixin:
       self.__dict__["_l3_drawing"] = False
 
   def _l3_alert(self, state: ClusterUiState, view: L3.Layout3View) -> None:
-    """Layout 2's alert banner over the far road, moved with the scene."""
-    rl.rl_push_matrix()
-    rl.rl_translatef(L3.scene_center_x(view.nav) - L2.SCENE_CENTER_X, 0.0, 0.0)
-    try:
-      self._l2_alert(state, L2.layout2_palette(True))
-    finally:
-      rl.rl_pop_matrix()
+    """Layout 2's alert banner over the far road, centred on the panel."""
+    self._l2_alert(state, L2.layout2_palette(True))
 
   def _l3_scene(self, state: ClusterUiState, view: L3.Layout3View) -> None:
-    """Layout 2's road scene (its frame is the panel's) at SCENE_SCALE about the panel's bottom edge, centred at
-    scene_center_x, and the lead's distance over the lead."""
+    """Layout 2's road scene (its frame is the panel's) at SCENE_SCALE about the panel's bottom centre, raised by
+    scene_lift while navigating, and the lead's distance over the lead."""
     pal = L2.layout2_palette(True)
     scale = L3.SCENE_SCALE
     rl.rl_push_matrix()
-    rl.rl_translatef(L3.scene_center_x(view.nav) - L2.SCENE_CENTER_X * scale,
-                     L3.PANEL_H * (1.0 - scale) - L3.scene_lift(view.nav), 0.0)
+    rl.rl_translatef(L3.DESIGN_W * 0.5 - L2.SCENE_CENTER_X * scale, L3.PANEL_H * (1.0 - scale) - L3.scene_lift(view.nav),
+                     0.0)
     rl.rl_scalef(scale, scale, 1.0)
     try:
       self._l2_sprites_now = self._l2_vehicle_sprites()

@@ -7,9 +7,9 @@ enforcement sign, a speed bump, school zone or accident spot as a yellow warning
 as a blue sign; the distance to it under it and what it is under that. The speed turns red above a sign's limit.
 In the middle, layout 2's road scene: the lanes, the path and the cars around (radar and camera), the ego at the
 bottom. Top right, one status row: fuel ring, outside temperature, 12-hour clock. Under it on the right, the
-phone's music (cover, title, artist). While navigating, the scene slides left and up, a dark card with the coming turn
-(TMAP's icon, distance, road, progress; the turn after it in its footer) fades in at the middle's right and another with
-the arrival and the route's traffic bar at the bottom centre.
+phone's music (cover, title, artist). While navigating, the scene (centred on the panel) rises a little, a dark card
+with the coming turn (TMAP's icon, distance, road, progress; the turn after it in its footer) fades in at the middle's
+right and another with the arrival and the route's traffic bar at the bottom centre.
 Openpilot engaged lights a green wash along the bottom, a blind spot an orange "horizon" wash on its side, and the
 turn signal (or a lane change) an "ambient" curtain along the top half on its side, white. Signalling into an
 occupied blind spot turns both red and pulses them every 1.3 s.
@@ -98,12 +98,10 @@ FUEL_LOW_PERCENT = 20.0                    # at or under: yellow
 FUEL_VERY_LOW_PERCENT = 10.0               # under: red
 
 # the middle: layout 2's road scene (lanes, road edges, the path, radar and camera cars, the ego) at SCENE_SCALE of its
-# 1920x480 frame, which is the panel's, scaled about the panel's bottom edge. Without guidance it sits in the room
-# between the sign and the music; while navigating it slides left (NAV_FADE_S) and the coming turn fades in at the
-# middle's right, between the scene and the music. The alert banner follows the scene.
+# 1920x480 frame, which is the panel's, scaled about the panel's bottom centre so it stays centred on the panel (as do
+# the alert banner over it and the arrival card under it). While navigating the turn card fades in (NAV_FADE_S) at the
+# middle's right over the scene's right edge.
 SCENE_SCALE = 0.8
-SCENE_X = 1030.0
-SCENE_X_NAV = 850.0
 SCENE_LIFT_NAV = 42.0   # while navigating the scene also rises, so the ego clears the arrival card under it
 NAV_FADE_S = 0.5
 
@@ -392,11 +390,6 @@ def fuel_ring_color(percent: float) -> Color:
 def nav_ease(nav: float) -> float:
   t = max(0.0, min(1.0, nav))
   return t * t * (3.0 - 2.0 * t)
-
-
-def scene_center_x(nav: float) -> float:
-  """Where the road scene's centre is drawn: eased from SCENE_X to SCENE_X_NAV as the turn card fades in."""
-  return SCENE_X + (SCENE_X_NAV - SCENE_X) * nav_ease(nav)
 
 
 def scene_lift(nav: float) -> float:

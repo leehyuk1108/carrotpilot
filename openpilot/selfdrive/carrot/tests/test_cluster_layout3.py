@@ -185,10 +185,8 @@ def test_arrival_card_sits_at_the_bottom_centre_under_the_lifted_scene():
 def test_turn_card_sits_between_the_scene_and_the_music():
   music_left = L3.MUSIC_CX - L3.MUSIC_W * 0.5
   assert L3.TBT_CARD_X + L3.TBT_CARD_W + 25.0 <= music_left, "a gap before the music column"
-  # the scene's unfaded part (layout 2 fades its outer 16 % on each side) ends before the card; the card is opaque
-  # and covers the faded rest
-  core_half = L2.SCENE_WIDTH * (0.5 - L2.SIDE_FADE_FRACTION) * L3.SCENE_SCALE
-  assert L3.SCENE_X_NAV + core_half <= L3.TBT_CARD_X
+  # the scene stays centred on the panel (layout 2 draws it about x 960); the opaque card may cover its right edge
+  assert L2.SCENE_CENTER_X == L3.DESIGN_W * 0.5
   assert L3.CARD_FILL[3] == 255 and L3.CARD_FOOT_FILL[3] == 255
   # level with the album cover's top, clear of the status row
   assert L3.TBT_CARD_Y == L3.COVER_Y
@@ -198,10 +196,8 @@ def test_turn_card_sits_between_the_scene_and_the_music():
   assert L3.TBT_BAR_Y + L3.TBT_BAR_H <= L3.TBT_FOOT_Y - 10.0
 
 
-def test_scene_slides_over_while_the_turn_card_fades_in():
-  assert L3.scene_center_x(0.0) == L3.SCENE_X
-  assert L3.scene_center_x(1.0) == L3.SCENE_X_NAV
-  assert L3.SCENE_X_NAV < L3.scene_center_x(0.5) < L3.SCENE_X
+def test_scene_rises_while_the_turn_card_fades_in():
+  assert L3.scene_lift(0.0) == 0.0 < L3.scene_lift(0.5) < L3.scene_lift(1.0) == L3.SCENE_LIFT_NAV
   anim = L3.Layout3Animator()
   g = HudRouteGuidance(420, 1, "국제여객터미널", 19921, 1777, "navdy")
   idle = base_state()
@@ -463,8 +459,9 @@ def test_layout3_draws_every_section(renderer_class):
     renderer.render_to_png_bytes(replace(state, alert=ClusterAlert(text1="핸들을 잡아주세요", status=2, size=1)))
     assert renderer._ambient_step_errors_logged == set()
 
-    # the middle: layout 2's road scene with the ego car at the bottom, centred at SCENE_X
-    assert ink((960, 330, 1100, 430)) > 300, "the ego car in the middle"
+    # the middle: layout 2's road scene with the ego car at the bottom, centred on the panel
+    assert ink((890, 330, 1030, 430)) > 300, "the ego car in the middle"
+    assert abs(ink((850, 330, 960, 430)) - ink((960, 330, 1070, 430))) < 80, "the ego car centred on x 960"
     assert ink((1100, 150, 1440, 400)) < 400, "no turn card without guidance"
     # navigating: the scene slides left and the coming turn fades in at the middle's right; the music stays
     guide = HudRouteGuidance(420, 1, "국제여객터미널", 19921, 1777, "navdy", turn_type=12, next_turn_type=13,
@@ -496,7 +493,7 @@ def test_layout3_draws_every_section(renderer_class):
     assert any(p[1] > 150 and p[0] < 120 for p in row), "a free (green) stretch"
     assert any(p[0] > 200 and p[1] < 110 for p in row), "a jammed (red) stretch"
     assert any(p[0] > 200 and 120 < p[1] < 200 and p[2] < 100 for p in row), "a slow (orange) stretch"
-    assert ink((790, 290, 930, 390)) > 300, "the ego car slid left and up"
+    assert ink((890, 290, 1030, 390)) > 300, "the ego car still centred, raised"
     assert ink((1560, 140, 1740, 320)) > 300, "the music cover stays"
 
     def frame(kind, limit=None):
