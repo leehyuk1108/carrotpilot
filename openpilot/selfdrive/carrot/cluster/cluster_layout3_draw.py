@@ -424,8 +424,24 @@ class Layout3DrawMixin:
     rl.draw_rectangle_rec(rl.Rectangle(cx - 44.0, base, 88.0, 5.0), rl.Color(*ink))
 
   def _l3_clock(self, state: ClusterUiState, view: L3.Layout3View) -> None:
-    text = L3.clock_text(self._l3_epoch())
-    self._l3_text(text, L3.DESIGN_W * 0.5, _oy(L3.CLOCK_CY), 42.0, L3.WHITE, "regular", spacing_em=0.03)
+    """The clock in the top right corner, the outside temperature (thermometer and value) left of it."""
+    cy = _oy(L3.CLOCK_CY)
+    x = L3.CLOCK_RIGHT
+    x -= self._l3_text(L3.clock_text(self._l3_epoch()), x, cy, L3.CLOCK_SIZE, L3.WHITE, "regular", anchor="right",
+                       spacing_em=0.03)
+    temp = L3.outside_temp_text(state)
+    if temp is None:
+      return
+    x -= L3.TEMP_GAP
+    x -= self._l3_text(temp, x, cy, L3.TEMP_SIZE, L3.TEXT_MUTED, "regular", anchor="right")
+    half_icon = 6.0 * L3.THERMO_SCALE   # layout 2's thermometer is about 12 px wide at scale 1
+    rl.rl_push_matrix()
+    rl.rl_translatef(x - L3.THERMO_GAP - half_icon, cy, 0.0)
+    rl.rl_scalef(L3.THERMO_SCALE, L3.THERMO_SCALE, 1.0)
+    try:
+      self._l2_thermo_icon(0.0, 0.0, L3.TEXT_MUTED)
+    finally:
+      rl.rl_pop_matrix()
 
   def _l3_epoch(self) -> float | None:
     return None   # now (tests pin a time)

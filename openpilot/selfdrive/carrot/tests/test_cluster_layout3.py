@@ -12,7 +12,7 @@ sys.path.insert(0, str(CARROT_DIR / "cluster"))
 
 import cluster_layout3 as L3
 from cluster_config import CLUSTER_DISPLAY_MODE_LAYOUT3, cluster_display_layout
-from cluster_models import ClusterAlert, PhoneMediaInfo, SimulatorInput
+from cluster_models import ClusterAlert, HudVehicleInfo, PhoneMediaInfo, SimulatorInput
 from cluster_navi import safety_sign_ahead
 from cluster_simulator import ClusterSimulator
 
@@ -135,6 +135,19 @@ def test_clock_is_12_hour_kst_without_am_pm():
   assert L3.clock_text(0.0) == "9:00"           # 1970-01-01 09:00 KST
   assert L3.clock_text(3 * 3600 + 61) == "12:01"
   assert L3.clock_text(4 * 3600) == "1:00"
+
+
+def test_outside_temperature_reads_like_layout_2s_status_row():
+  assert L3.outside_temp_text(base_state(vehicle_info=None)) is None
+  assert L3.outside_temp_text(base_state(vehicle_info=HudVehicleInfo(fuel_percent=50.0))) is None
+  assert L3.outside_temp_text(base_state(vehicle_info=HudVehicleInfo(outside_temp_c=float("nan")))) is None
+  assert L3.outside_temp_text(base_state(vehicle_info=HudVehicleInfo(outside_temp_c=3.46))) == "3.5°C"
+  assert L3.outside_temp_text(base_state(vehicle_info=HudVehicleInfo(outside_temp_c=-12.0))) == "-12.0°C"
+  assert L3.outside_temp_text(base_state(vehicle_info=HudVehicleInfo(outside_temp_c=-0.04))) == "0.0°C", "no minus zero"
+
+
+def test_clock_sits_in_the_top_right_corner_over_the_music_column():
+  assert L3.CLOCK_RIGHT == L3.MUSIC_CX + L3.MUSIC_W * 0.5 == L3.DESIGN_W - 90.0
 
 
 def test_ambient_curtain_grows_holds_and_fades():
@@ -314,7 +327,7 @@ def test_layout3_draws_every_section(renderer_class):
   music = PhoneMediaInfo(title="밤하늘을 가로지르는 아주 긴 노래 제목입니다", artist="아이유 (IU)", is_playing=True)
   state = base_state(speed_kph=87, display_speed_kph=87, cruise_kph=100, cruise_display_state="engaged", lfa_active=True,
                      cruise_gap=3, safety_sign_type=1, safety_sign_distance_m=445, safety_sign_limit_kph=80,
-                     phone_media=music,
+                     phone_media=music, vehicle_info=HudVehicleInfo(outside_temp_c=-3.5),
                      left_signal=True, right_blindspot=True)
   renderer = renderer_class()
   renderer.set_display_layout(3)
@@ -345,6 +358,17 @@ def test_layout3_draws_every_section(renderer_class):
     assert r > 120 and b < 60, ("the orange blind-spot wash on the right", (r, g, b))
     r, g, b = image.getpixel((960, 476))
     assert g > r + 40, ("the green engage wash along the bottom", (r, g, b))
+
+    # a quiet frame (no blind-spot wash on the right): the clock in the top right corner, the temperature beside it
+    quiet = base_state(phone_media=music, vehicle_info=HudVehicleInfo(outside_temp_c=-3.5))
+    for _ in range(30):
+      clock[0] += 0.05
+      renderer.render_to_png_bytes(quiet)
+    image = Image.open(io.BytesIO(renderer.render_to_png_bytes(quiet))).convert("RGB")
+    assert ink((1720, 30, 1832, 75)) > 80, "the clock in the top right corner"
+    assert ink((1500, 30, 1700, 75)) > 60, "the outside temperature left of the clock"
+    assert ink((1836, 0, 1920, 120)) == 0, "nothing right of the music column's edge"
+    assert ink((700, 20, 1300, 80)) == 0, "the top centre is empty now"
     renderer.render_to_png_bytes(replace(state, alert=ClusterAlert(text1="핸들을 잡아주세요", status=2, size=1)))
     assert renderer._ambient_step_errors_logged == set()
 

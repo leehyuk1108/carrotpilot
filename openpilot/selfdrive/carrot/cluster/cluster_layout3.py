@@ -5,7 +5,8 @@ follow-distance pills. Next to it, while a safety sign is ahead, that sign drawn
 a speed camera or section enforcement as its limit, a bus lane, signal camera or parking camera as a red-ringed
 enforcement sign, a speed bump, school zone or accident spot as a yellow warning triangle, a tunnel or rest area
 as a blue sign; the distance to it under it and what it is under that. The speed turns red above a sign's limit.
-A 12-hour clock at the top, the phone's music (cover, title, artist) on the right. Openpilot engaged lights a green
+A 12-hour clock in the top right corner with the car's outside temperature beside it, the phone's music (cover,
+title, artist) on the right. Openpilot engaged lights a green
 wash along the bottom, a blind spot an orange "horizon" wash on its side, and the turn signal (or a lane change) an "ambient" curtain along the top
 half on its side, white. Signalling into an occupied blind spot turns both red and pulses them every 1.3 s.
 
@@ -71,6 +72,12 @@ CAPTION_CY = 96.0 + 140.0 + 10.0 + 54.0 + 21.0         # under the distance, on 
 CAPTION_SIZE = 22.0
 
 CLOCK_CY = 26.0 + 21.0
+CLOCK_SIZE = 42.0
+CLOCK_RIGHT = DESIGN_W - 90.0              # the music column's right edge, as the speed column sits 90 from the left
+TEMP_SIZE = 28.0                           # the outside temperature, left of the clock
+TEMP_GAP = 26.0                            # between the temperature and the clock
+THERMO_SCALE = TEMP_SIZE / 20.0            # layout 2's thermometer is drawn for its 20 px status text
+THERMO_GAP = 8.0                           # between the thermometer and the temperature
 
 # music: right 90, width 360, centred on the stage's middle
 MUSIC_CX = DESIGN_W - 90.0 - 180.0
@@ -278,6 +285,16 @@ def pill_rects() -> list[tuple[float, float, float, float]]:
 def clock_text(epoch_s: float | None = None) -> str:
   """12-hour, no AM/PM, Korea time: the cluster's own clock (now, or at epoch_s)."""
   return kst_clock_text_12h(now=epoch_s)
+
+
+def outside_temp_text(state: ClusterUiState) -> str | None:
+  """The car's outside temperature as layout 2's status row shows it ("3.5°C"); None when the car does not report it."""
+  info = state.vehicle_info
+  temp = None if info is None else info.outside_temp_c
+  if temp is None or not math.isfinite(temp):
+    return None
+  value = round(temp, 1)
+  return f"{0.0 if value == 0 else value:.1f}°C"
 
 
 def music(state: ClusterUiState) -> tuple[str, str] | None:

@@ -466,7 +466,7 @@ class OpenpilotLiveSource:
             else None
         )
         vehicle_navi_available = bool(safe_get(carrot_man, "vehicleNaviAvailable", False))
-        # Layout 2 only: the car's display readings and the next maneuver (both None when not reported).
+        # The car's display readings (layouts 2 and 3) and the next maneuver (layout 2); None when not reported.
         vehicle_info = vehicle_info_from_car_state(car_state) if self._service_alive("carState") else None
         route_guidance = route_guidance_from_carrot_man(carrot_man) if self._service_alive("carrotMan") else None
         road_labels = road_labels_from_carrot_man(carrot_man) if self._service_alive("carrotMan") else ()
