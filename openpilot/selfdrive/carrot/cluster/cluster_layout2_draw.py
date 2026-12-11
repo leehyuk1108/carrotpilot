@@ -128,7 +128,9 @@ class Layout2DrawMixin:
     entry = fonts.get(weight)
     if entry is not None and codepoints <= entry[0]:
       return entry[1]
-    if codepoints <= ASCII_CODEPOINTS and weight != "extralight" and weight in getattr(self, "_ambient_fonts", {}):
+    ready = getattr(self, "_ambient_font_ready", None)  # loads the Pretendard weight on first use
+    if codepoints <= ASCII_CODEPOINTS and weight != "extralight" and (
+        ready(weight) if ready is not None else weight in getattr(self, "_ambient_fonts", {})):
       return self._ambient_font(weight)
     path = FONT_DIR / L2_FONT_FILES.get(weight, L2_FONT_FILES["medium"])
     if not path.exists():

@@ -392,6 +392,9 @@ NAVI_MODE_MAP_W = 880.0
 NAVI_MODE_RIGHT_X = NAVI_MODE_MAP_X + NAVI_MODE_MAP_W
 NAVI_MODE_RIGHT_W = DESIGN_WIDTH - NAVI_MODE_RIGHT_X
 KOREAN_FONT_BASE_SIZE = 32
+# The navigation font starts with Latin, punctuation and jamo and adds Hangul syllables as they first appear:
+# all 11,172 syllables up front made an 8192x4096 glyph atlas (64-128 MB of GPU memory) on the comma.
+NAVI_FONT_MAX_CODEPOINTS = 1600
 SYSTEM_STATS_REFRESH_SECONDS = 1.0
 TEXT_MEASURE_CACHE_LIMIT = 1024
 STROKED_TEXT_TEXTURE_CACHE_LIMIT = 384
@@ -1161,6 +1164,7 @@ class ClusterUiRenderer(Layout2DrawMixin):
         self._owns_font = False
         self._korean_font = None
         self._owns_korean_font = False
+        self._korean_codepoints: frozenset[int] = frozenset()
         self._capture_target = None
         self._trip_report_target = None
         self._trip_report_cache_key: tuple[object, ...] | None = None
@@ -1256,6 +1260,7 @@ class ClusterUiRenderer(Layout2DrawMixin):
         self._profile_samples: list[tuple[str, float]] = []
         self._ambient_fonts: dict[str, object] = {}
         self._owned_ambient_fonts: set[str] = set()
+        self._ambient_font_attempted: set[str] = set()
         self._accel_text_width = 0.0
         self._ambient_accel_display = 0.0
         self._ambient_accel_updated_at: float | None = None
@@ -1485,7 +1490,10 @@ class ClusterUiRenderer(Layout2DrawMixin):
         profile_stage = self._profile_start()
         self._font = self._load_font()
         self._korean_font = self._load_korean_font()
-        self._load_ambient_fonts()
+        # Pretendard weights load on first use (_ambient_font): five 220 px atlases were 40+ MB of GPU memory.
+        self._ambient_fonts.clear()
+        self._owned_ambient_fonts.clear()
+        self._ambient_font_attempted.clear()
         self._profile_add("renderer.open.load_font", profile_stage)
         profile_stage = self._profile_start()
         self._load_vehicle_model()
@@ -1617,6 +1625,7 @@ class ClusterUiRenderer(Layout2DrawMixin):
         self._owns_font = False
         self._korean_font = None
         self._owns_korean_font = False
+        self._korean_codepoints: frozenset[int] = frozenset()
         if self._vehicle_model is not None:
             rl.unload_model(self._vehicle_model)
             self._vehicle_model = None
@@ -1812,6 +1821,7 @@ class ClusterUiRenderer(Layout2DrawMixin):
             rl.unload_font(self._ambient_fonts[name])
         self._ambient_fonts.clear()
         self._owned_ambient_fonts.clear()
+        self._ambient_font_attempted.clear()
         self._phone_media_unicode_codepoints = ()
         self._phone_media_art_hash = self._phone_media_art_failed_hash = ""
         self._phone_media_art_size = None
@@ -3102,8 +3112,8 @@ class ClusterUiRenderer(Layout2DrawMixin):
         self._owns_font = False
         return rl.get_font_default()
 
-    def _load_korean_font(self):
-        codepoints = self._navi_font_codepoints()
+    def _load_korean_font(self, codepoints=None):
+        codepoints = tuple(sorted(set(self._navi_font_codepoints() if codepoints is None else codepoints)))
         glyph_buffer = rl.ffi.new("int[]", codepoints)
         glyphs = rl.ffi.cast("int *", glyph_buffer)
         for candidate in self._font_candidates():
@@ -3116,6 +3126,7 @@ class ClusterUiRenderer(Layout2DrawMixin):
                 if font.texture.id > 0:
                     rl.set_texture_filter(font.texture, rl.TextureFilter.TEXTURE_FILTER_BILINEAR)
                     self._owns_korean_font = True
+                    self._korean_codepoints = frozenset(codepoints)
                     return font
             except Exception as exc:
                 rl.set_trace_log_level(rl.TraceLogLevel.LOG_WARNING)
@@ -3139,13 +3150,38 @@ class ClusterUiRenderer(Layout2DrawMixin):
     @staticmethod
     @lru_cache(maxsize=1)
     def _navi_font_codepoints() -> tuple[int, ...]:
+        """Always loaded: Latin, punctuation, the won sign and jamo. Hangul syllables come with the text (_korean_font_for)."""
         return (
             *range(0x20, 0x0250),
             *range(0x2000, 0x2070),
             0x20A9,
             *range(0x3131, 0x3190),
-            *range(0xAC00, 0xD7A4),
         )
+
+    def _korean_font_for(self, text: str):
+        """The navigation font holding every glyph of text; reloaded with the new glyphs when some are missing."""
+        wanted = {ord(char) for char in text if ord(char) >= 0x20 and not 0xD800 <= ord(char) <= 0xDFFF}
+        if wanted <= self._korean_codepoints:
+            return self._korean_font
+        codepoints = set(self._navi_font_codepoints()) | wanted
+        if len(self._korean_codepoints | codepoints) <= NAVI_FONT_MAX_CODEPOINTS:
+            codepoints |= self._korean_codepoints  # keep what is on screen; past the cap, restart from the base set
+        previous, previous_owned, previous_codepoints = self._korean_font, self._owns_korean_font, self._korean_codepoints
+        font = self._load_korean_font(codepoints)
+        if font is None:
+            # Keep the old glyphs (missing ones draw as '?') and do not retry this text every frame.
+            self._korean_font, self._owns_korean_font = previous, previous_owned
+            self._korean_codepoints = previous_codepoints | wanted
+            return previous
+        # Text already queued this frame still points at the old glyph texture: draw it before freeing that texture.
+        flush = getattr(rl, "rl_draw_render_batch_active", None)
+        if flush is not None:
+            flush()
+        if previous_owned and previous is not None:
+            rl.unload_font(previous)
+        self._korean_font = font
+        self._text_measure_cache.clear()
+        return font
 
     def _load_vehicle_model(self) -> None:
         if self._vehicle_model_load_attempted:
@@ -8009,7 +8045,7 @@ class ClusterUiRenderer(Layout2DrawMixin):
         if self._font is None:
             self._font = rl.get_font_default()
         if self._korean_font is not None and any(ord(char) > 0x7F for char in text):
-            return self._korean_font
+            return self._korean_font_for(text)
         return self._font
 
     def _draw_text_with_stroke(
@@ -8469,30 +8505,48 @@ class ClusterUiRenderer(Layout2DrawMixin):
                 self._append_ambient_diag(f"ambient section failed: {name}", exc)
                 self._ambient_step_errors_logged.add(name)
 
+    _AMBIENT_FONT_PATHS = {
+        "light": PRETENDARD_LIGHT_FONT_PATH,
+        "regular": PRETENDARD_REGULAR_FONT_PATH,
+        "medium": PRETENDARD_MEDIUM_FONT_PATH,
+        "semibold": PRETENDARD_SEMIBOLD_FONT_PATH,
+        "bold": PRETENDARD_BOLD_FONT_PATH,
+    }
+
     def _load_ambient_fonts(self) -> None:
+        """Every Pretendard weight at once (kept for tools and tests; the renderer loads them on first use)."""
         self._ambient_fonts.clear()
         self._owned_ambient_fonts.clear()
-        for name, path in (
-            ("light", PRETENDARD_LIGHT_FONT_PATH),
-            ("regular", PRETENDARD_REGULAR_FONT_PATH),
-            ("medium", PRETENDARD_MEDIUM_FONT_PATH),
-            ("semibold", PRETENDARD_SEMIBOLD_FONT_PATH),
-            ("bold", PRETENDARD_BOLD_FONT_PATH),
-        ):
-            if not path.exists():
-                continue
-            try:
-                font = rl.load_font_ex(str(path), 220, None, 0)
-                if font.texture.id <= 0:
-                    rl.unload_font(font)
-                    continue
-                self._ambient_fonts[name] = font
-                self._owned_ambient_fonts.add(name)
-                rl.set_texture_filter(font.texture, rl.TextureFilter.TEXTURE_FILTER_BILINEAR)
-            except Exception as exc:
-                print(f"Ambient font load failed for {path}: {exc}")
+        self._ambient_font_attempted.clear()
+        for name in self._AMBIENT_FONT_PATHS:
+            self._load_ambient_font(name)
+
+    def _load_ambient_font(self, name: str):
+        self.__dict__.setdefault("_ambient_font_attempted", set()).add(name)
+        path = self._AMBIENT_FONT_PATHS.get(name)
+        if path is None or not path.exists():
+            return None
+        try:
+            font = rl.load_font_ex(str(path), 220, None, 0)
+            if font.texture.id <= 0:
+                rl.unload_font(font)
+                return None
+            self._ambient_fonts[name] = font
+            self._owned_ambient_fonts.add(name)
+            rl.set_texture_filter(font.texture, rl.TextureFilter.TEXTURE_FILTER_BILINEAR)
+        except Exception as exc:
+            print(f"Ambient font load failed for {path}: {exc}")
+        return self._ambient_fonts.get(name)
+
+    def _ambient_font_ready(self, weight: str) -> bool:
+        """Load this Pretendard weight on its first use (only with a window, once per open)."""
+        attempted = self.__dict__.setdefault("_ambient_font_attempted", set())
+        if weight not in self._ambient_fonts and weight not in attempted and getattr(self, "_window_open", False):
+            self._load_ambient_font(weight)
+        return weight in self._ambient_fonts
 
     def _ambient_font(self, weight: str):
+        self._ambient_font_ready(weight)
         return self._ambient_fonts.get(weight) or self._font or rl.get_font_default()
 
     @staticmethod
