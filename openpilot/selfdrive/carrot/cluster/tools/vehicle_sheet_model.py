@@ -97,6 +97,34 @@ def _crop(sheet, row, column):
 # paint too, so the lamps are on the rear face only.
 REPAINT_LAMPS = {"car": {"centre": 0.42, "height": 0.05, "inner": 0.31}}
 LAMP_OFF = np.array([89.0, 46.0, 45.0])  # the views' own unlit lamp red
+# The pedestrian is one colour, its shirt's (user, 2026-12-12): trousers, head and hands are painted the shirt's grey,
+# keeping only the fine shading (folds, the outline of an arm) so it does not go flat. The shirt is read from the
+# behind view at this fraction of the height from the top.
+ONE_COLOUR = {"ped": (0.28, 0.45)}
+ONE_COLOUR_DETAIL = 0.5
+
+
+def _lum(im):
+  return im[..., :3].astype(float) @ np.array([0.299, 0.587, 0.114])
+
+
+def _one_colour(views, rows):
+  """Repaint every view the colour the behind view (views[0]) has between rows (fractions from the top), keeping the
+  views' fine shading."""
+  rear = views[0]
+  h = rear.shape[0]
+  band = rear[int(rows[0] * h):int(rows[1] * h)]
+  shirt = float(np.median(_lum(band)[band[..., 3] > 128]))
+  out = []
+  for im in views:
+    lum = _lum(im)
+    solid = (im[..., 3] > 128).astype(float)
+    local = ndi.gaussian_filter(lum * solid, 4.0) / np.maximum(ndi.gaussian_filter(solid, 4.0), 1e-6)
+    grey = np.clip(shirt + ONE_COLOUR_DETAIL * (lum - local), 0, 255)
+    new = im.copy()
+    new[..., :3] = grey[..., None].astype(np.uint8)
+    out.append(new)
+  return out
 
 
 def _red_mask(rgba):
@@ -167,6 +195,10 @@ class SheetModel:
     if repaint:
       rear = _level_lamps(rear, **repaint)
       side = np.clip(_paint_out(side, _red_mask(side)), 0, 255).astype(np.uint8)
+    top_view = _crop(sheet, row, "top") if use_top else None
+    if kind in ONE_COLOUR:
+      rear, side, *rest = _one_colour([rear, side] + ([top_view] if use_top else []), ONE_COLOUR[kind])
+      top_view = rest[0] if rest else None
     ppm = rear.shape[0] / height  # the behind and side views share a scale
     self.width, self.height, self.length = rear.shape[1] / ppm, height, side.shape[1] / ppm
     self.z_rear = -self.length / 2.0
@@ -179,7 +211,7 @@ class SheetModel:
     self.side = View(pad(side), self.z_rear - m, 1.0 / ppm, height + m, 1.0 / ppm)
     self.top = None
     if use_top:
-      top = _crop(sheet, row, "top")
+      top = top_view
       if repaint:
         top = np.clip(_paint_out(top, _red_mask(top)), 0, 255).astype(np.uint8)
       da, db = self.width / top.shape[1], self.length / top.shape[0]
