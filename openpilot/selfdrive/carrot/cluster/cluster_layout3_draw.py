@@ -217,18 +217,38 @@ class Layout3DrawMixin:
     try:
       for name, fn in (("l3.engage", self._l3_engage), ("l3.bsd", self._l3_bsd), ("l3.scene", self._l3_scene),
                        ("l3.left", self._l3_left), ("l3.sign", self._l3_sign), ("l3.clock", self._l3_clock),
-                       ("l3.right", self._l3_right), ("l3.curtain", self._l3_curtain)):
+                       ("l3.turn", self._l3_turn), ("l3.music", self._l3_music), ("l3.curtain", self._l3_curtain)):
         self._draw_ambient_step(name, lambda fn=fn: fn(state, view))
-      self._draw_ambient_step("l3.alert", lambda: self._l2_alert(state, L2.layout2_palette(True)))
+      self._draw_ambient_step("l3.alert", lambda: self._l3_alert(state, view))
     finally:
       rl.rl_pop_matrix()
       self.__dict__["_l3_drawing"] = False
 
+  def _l3_alert(self, state: ClusterUiState, view: L3.Layout3View) -> None:
+    """Layout 2's alert banner over the far road, moved with the scene."""
+    rl.rl_push_matrix()
+    rl.rl_translatef(L3.scene_center_x(view.nav) - L2.SCENE_CENTER_X, 0.0, 0.0)
+    try:
+      self._l2_alert(state, L2.layout2_palette(True))
+    finally:
+      rl.rl_pop_matrix()
+
   def _l3_scene(self, state: ClusterUiState, view: L3.Layout3View) -> None:
-    """Layout 2's road scene in the middle (its frame is the panel's), and the lead's distance over the lead."""
+    """Layout 2's road scene (its frame is the panel's) at SCENE_SCALE about the panel's bottom edge, centred at
+    scene_center_x, and the lead's distance over the lead."""
     pal = L2.layout2_palette(True)
-    self._l2_sprites_now = self._l2_vehicle_sprites()
-    self._l2_scene(state, pal)
+    scale = L3.SCENE_SCALE
+    rl.rl_push_matrix()
+    rl.rl_translatef(L3.scene_center_x(view.nav) - L2.SCENE_CENTER_X * scale, L3.PANEL_H * (1.0 - scale), 0.0)
+    rl.rl_scalef(scale, scale, 1.0)
+    try:
+      self._l2_sprites_now = self._l2_vehicle_sprites()
+      self._l2_scene(state, pal)
+      self._l3_lead_label()
+    finally:
+      rl.rl_pop_matrix()
+
+  def _l3_lead_label(self) -> None:
     scene = self._l2_view
     if scene.lead is None:
       return
@@ -245,76 +265,69 @@ class Layout3DrawMixin:
         top = L2.sprite_rect(frame, car.lateral_m, car.depth)[1] + 4.0
       else:
         top = ground - L2.car_box(car.lateral_m, car.depth, car.kind).height
-      self._l3_text(f"{scene.lead.forward_m:.1f} m", x, top - 20.0, 24.0, L3.with_alpha(L3.WHITE, fade), "semibold")
+      self._l3_text(f"{scene.lead.forward_m:.1f} m", x, top - 22.0, 28.0, L3.with_alpha(L3.WHITE, fade), "semibold")
       return
 
-  def _l3_right(self, state: ClusterUiState, view: L3.Layout3View) -> None:
-    """The music; while navigating, the coming turn over a small music row."""
-    guidance = state.route_guidance
-    if guidance is None or not L2.guidance_visible(guidance):
-      self._l3_music(state, view)
+  def _l3_turn(self, state: ClusterUiState, view: L3.Layout3View) -> None:
+    """The coming turn in its dark card at the middle's right while navigating, fading with view.nav."""
+    guidance, a = view.guidance, view.nav
+    if guidance is None or a <= 0.0:
       return
-    self._l3_turn(state, guidance)
-    self._l3_mini_music(state, view)
-
-  def _l3_turn(self, state: ClusterUiState, guidance) -> None:
     pal = L2.layout2_palette(True)
-    left = L3.MUSIC_CX - L3.MUSIC_W * 0.5
-    right = left + L3.MUSIC_W
-    self._l2_turn_icon(guidance, left + L3.TBT_ICON * 0.5, _oy(L3.TBT_TOP + L3.TBT_ICON * 0.5), L3.TBT_ICON, pal)
-    tx = left + L3.TBT_ICON + L3.TBT_TEXT_GAP
+    x0, w, r = L3.TBT_CARD_X, L3.TBT_CARD_W, L3.TBT_CARD_R
+    y0, main_h, h = _oy(L3.TBT_CARD_Y), L3.TBT_MAIN_H, L3.TBT_CARD_H
+    # the card: the footer's darker fill under it all, the top part over it (its rounded bottom hidden under a square
+    # strip of the footer's fill), a hairline between, the outline over everything
+    foot = L3.with_alpha(L3.TBT_FOOT_FILL, a)
+    self._l2_rounded(x0, y0, w, h, r, fill=foot)
+    self._l2_rounded(x0, y0, w, main_h + r, r, fill=L3.with_alpha(L3.TBT_CARD_FILL, a))
+    self._l2_rect(x0, y0 + main_h, w, r, foot)
+    self._l2_rect(x0 + 1.0, y0 + main_h, w - 2.0, 1.0, L3.with_alpha(L3.TBT_CARD_LINE, a))
+    self._l2_rounded(x0, y0, w, h, r, line=L3.with_alpha(L3.TBT_CARD_LINE, a), line_width=1.5)
+
+    left, right = x0 + L3.TBT_PAD, x0 + w - L3.TBT_PAD
+    white, muted = L3.with_alpha(L3.WHITE, a), L3.with_alpha(L3.TEXT_MUTED, a)
+    self._l2_turn_icon(guidance, left + L3.TBT_ICON * 0.5, _oy(L3.TBT_ICON_Y + L3.TBT_ICON * 0.5), L3.TBT_ICON, pal,
+                       alpha=a)
+    tx = left + L3.TBT_ICON + L3.TBT_GAP
     value, unit = L2.format_turn_distance(guidance.turn_distance_m, self.is_metric)
-    vw = self._l3_text(value, tx, _oy(L3.TBT_VALUE_CY), L3.TBT_VALUE_SIZE, L3.WHITE, "semibold", anchor="left",
+    vw = self._l3_text(value, tx, _oy(L3.TBT_VALUE_CY), L3.TBT_VALUE_SIZE, white, "semibold", anchor="left",
                        spacing_em=-0.01)
-    self._l3_text(unit, tx + vw + 6.0, _oy(L3.TBT_VALUE_CY + 8.0), L3.TBT_UNIT_SIZE, L3.TEXT_MUTED, "regular",
-                  anchor="left")
-    road = " · ".join(part for part in (guidance.main_text, L2.turn_label(guidance.turn_info, guidance.turn_type)) if part)
-    self._l3_text(self._l3_ellipsize(road, L3.TBT_ROAD_SIZE, "regular", right - tx), tx, _oy(L3.TBT_ROAD_CY),
-                  L3.TBT_ROAD_SIZE, L3.TEXT_MUTED, "regular", anchor="left")
+    self._l3_text(unit, tx + vw + 5.0, _oy(L3.TBT_VALUE_CY + 8.0), L3.TBT_UNIT_SIZE, muted, "regular", anchor="left")
+    label = L2.turn_label(guidance.turn_info, guidance.turn_type)
+    if label:
+      self._l3_text(self._l3_ellipsize(label, L3.TBT_LABEL_SIZE, "regular", right - tx), tx, _oy(L3.TBT_LABEL_CY),
+                    L3.TBT_LABEL_SIZE, muted, "regular", anchor="left")
+    if guidance.main_text:
+      self._l3_text(self._l3_ellipsize(guidance.main_text, L3.TBT_ROAD_SIZE, "medium", right - left), left,
+                    _oy(L3.TBT_ROAD_CY), L3.TBT_ROAD_SIZE, white, "medium", anchor="left")
     progress = self._l2_view.turn_progress
     if progress is not None:
-      w = right - tx
-      self._l2_rounded(tx, _oy(L3.TBT_BAR_Y), w, L3.TBT_BAR_H, L3.TBT_BAR_H * 0.5, fill=L3.TRACK)
-      fill = w * max(0.0, min(1.0, progress))
+      y, bar_w = _oy(L3.TBT_BAR_Y), right - left
+      self._l2_rounded(left, y, bar_w, L3.TBT_BAR_H, L3.TBT_BAR_H * 0.5, fill=L3.with_alpha(L3.TRACK, a))
+      fill = bar_w * max(0.0, min(1.0, progress))
       if fill >= L3.TBT_BAR_H:
-        self._l2_rounded(tx, _oy(L3.TBT_BAR_Y), fill, L3.TBT_BAR_H, L3.TBT_BAR_H * 0.5, fill=L3.WHITE)
+        self._l2_rounded(left, y, fill, L3.TBT_BAR_H, L3.TBT_BAR_H * 0.5, fill=white)
+
+    cy = _oy(L3.TBT_FOOT_CY)
+    x = left
     after = L2.next_turn(guidance)
     if after is not None:
       code, gap = after
-      cy = _oy(L3.NEXT_TURN_CY)
-      x = left + self._l3_text("다음", left, cy, L3.NEXT_TURN_LABEL_SIZE, L3.TEXT_MUTED, "regular", anchor="left") + 12.0
       side = L3.NEXT_TURN_ICON
-      if not self._l2_tbt(code, x + side * 0.5, cy, side, pal, small=True):
-        self._l2_turn_arrow(L2.turn_icon(L2.TBT_COARSE.get(code, 0)), x + side * 0.5, cy, 0.74 * side / 98.0, pal.fg)
-      x += side + 10.0
+      if not self._l2_tbt(code, x + side * 0.5, cy, side, pal, small=True, alpha=a):
+        self._l2_turn_arrow(L2.turn_icon(L2.TBT_COARSE.get(code, 0)), x + side * 0.5, cy, 0.74 * side / 98.0,
+                            L3.with_alpha(pal.fg, a))
+      x += side + 8.0
       value, unit = L2.format_turn_distance(gap, self.is_metric)
-      x += self._l3_text(value, x, cy, L3.NEXT_TURN_SIZE, L3.WHITE, "semibold", anchor="left") + 4.0
-      self._l3_text(unit, x, cy + 4.0, L3.NEXT_TURN_UNIT_SIZE, L3.TEXT_MUTED, "regular", anchor="left")
-    line = L3.route_line(guidance, self.is_metric)
-    if line:
-      self._l3_text(self._l3_ellipsize(line, L3.ROUTE_SIZE, "regular", L3.MUSIC_W), left, _oy(L3.ROUTE_CY),
-                    L3.ROUTE_SIZE, L3.TEXT_MUTED, "regular", anchor="left")
-
-  def _l3_mini_music(self, state: ClusterUiState, view: L3.Layout3View) -> None:
-    song = L3.music(state)
-    if song is None:
-      return
-    title, artist = song
-    left = L3.MUSIC_CX - L3.MUSIC_W * 0.5
-    x, y, size = left, _oy(L3.MINI_COVER_Y), L3.MINI_COVER
-    texture = self._l3_cover_texture(state.phone_media)
-    if texture is not None:
-      rl.draw_texture_pro(texture, rl.Rectangle(0, 0, texture.width, texture.height), rl.Rectangle(x, y, size, size),
-                          rl.Vector2(0, 0), 0.0, rl.WHITE)
-    else:
-      self._l3_placeholder_cover(x, y, size)
-    self._l2_rounded(x, y, size, size, 8.0, line=L3.COVER_LINE, line_width=1.0)
-    tx = x + size + L3.MINI_TEXT_GAP
-    box_w = left + L3.MUSIC_W - tx
-    self._l3_marquee(title, tx, y + size * 0.5 - 17.0, L3.MINI_TITLE_SIZE, L3.WHITE, "semibold", view.t,
-                     box_left=tx, box_w=box_w)
-    self._l3_marquee(artist, tx, y + size * 0.5 + 19.0, L3.MINI_ARTIST_SIZE, L3.TEXT_MUTED, "regular", view.t,
-                     box_left=tx, box_w=box_w)
+      x += self._l3_text(value, x, cy, L3.NEXT_TURN_SIZE, white, "semibold", anchor="left") + 3.0
+      x += self._l3_text(unit, x, cy + 3.0, L3.NEXT_TURN_UNIT_SIZE, muted, "regular", anchor="left") + 18.0
+    lines = L3.route_lines(guidance, self.is_metric)
+    room = right - x
+    for line in lines:
+      if self._l3_measure(line, L3.ROUTE_SIZE, "regular")[0] <= room:
+        self._l3_text(line, right, cy, L3.ROUTE_SIZE, muted, "regular", anchor="right")
+        break
 
   def _l3_ellipsize(self, text: str, size: float, weight: str, max_width: float) -> str:
     if not text or self._l3_measure(text, size, weight)[0] <= max_width:
@@ -636,33 +649,27 @@ class Layout3DrawMixin:
     rl.draw_rectangle_rec(rl.Rectangle(x + size * 0.44 + size * 0.055, y + size * 0.30, size * 0.12, size * 0.04),
                           rl.Color(226, 232, 240, 230))
 
-  def _l3_marquee(self, text: str, cx: float, cy: float, size: float, color, weight: str, t: float,
-                  box_left: float | None = None, box_w: float | None = None) -> None:
-    """A line centred on cx in the music column (or left-aligned in box_left..+box_w) that scrolls when too wide."""
+  def _l3_marquee(self, text: str, cx: float, cy: float, size: float, color, weight: str, t: float) -> None:
     if not text:
       return
     width, _ = self._l3_measure(text, size, weight)
-    box = L3.MUSIC_W if box_w is None else box_w
-    offset = L3.marquee(width, box, t)
+    offset = L3.marquee(width, L3.MUSIC_W, t)
     if offset is None:
-      if box_left is None:
-        self._l3_text(text, cx, cy, size, color, weight)
-      else:
-        self._l3_text(text, box_left, cy, size, color, weight, anchor="left")
+      self._l3_text(text, cx, cy, size, color, weight)
       return
-    left = cx - box * 0.5 if box_left is None else box_left
+    left = cx - L3.MUSIC_W * 0.5
     sx, sy = self._l3_scale
     line_h = size * 1.3
     rl.begin_scissor_mode(int(round(left * sx)), int(round((cy - line_h * 0.5) * sy)),
-                          int(round(box * sx)), int(round(line_h * sy)))
+                          int(round(L3.MUSIC_W * sx)), int(round(line_h * sy)))
     try:
       self._l3_text(text, left + offset, cy, size, color, weight, anchor="left")
       self._l3_text(text, left + offset + width + L3.MARQUEE_GAP, cy, size, color, weight, anchor="left")
       # the design's 7% fade at both ends of a scrolling line
-      fade = box * 0.07
+      fade = L3.MUSIC_W * 0.07
       bg = L3.BG
       self._l3_linear(left, cy - line_h * 0.5, fade, line_h, ((0.0, bg), (1.0, L3.with_alpha(bg, 0.0))), True)
-      self._l3_linear(left + box - fade, cy - line_h * 0.5, fade, line_h,
+      self._l3_linear(left + L3.MUSIC_W - fade, cy - line_h * 0.5, fade, line_h,
                       ((0.0, L3.with_alpha(bg, 0.0)), (1.0, bg)), True)
     finally:
       rl.end_scissor_mode()

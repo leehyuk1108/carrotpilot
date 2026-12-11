@@ -1010,7 +1010,8 @@ class Layout2DrawMixin:
           pass
     self.__dict__["_l2_tbt_textures"] = {}
 
-  def _l2_tbt(self, code: int, cx: float, cy: float, side: float, pal: L2.Layout2Palette, small: bool = False) -> bool:
+  def _l2_tbt(self, code: int, cx: float, cy: float, side: float, pal: L2.Layout2Palette, small: bool = False,
+              alpha: float = 1.0) -> bool:
     """TMAP code's icon, `side` square centred on (cx, cy), bare on the card; False when it cannot be loaded. The
     icons carry their own colours, made for each theme: the way to take in its text colour. Small: the turn-after
     set."""
@@ -1020,13 +1021,15 @@ class Layout2DrawMixin:
       return False
     rl.draw_texture_pro(texture, rl.Rectangle(0.0, 0.0, float(texture.width), float(texture.height)),
                         rl.Rectangle(cx - side / 2, cy - side / 2, side, side), rl.Vector2(0.0, 0.0), 0.0,
-                        rl.Color(255, 255, 255, 255))
+                        rl.Color(255, 255, 255, max(0, min(255, int(round(255 * alpha))))))
     return True
 
-  def _l2_turn_icon(self, guidance, cx: float, cy: float, side: float, pal: L2.Layout2Palette) -> None:
+  def _l2_turn_icon(self, guidance, cx: float, cy: float, side: float, pal: L2.Layout2Palette,
+                    alpha: float = 1.0) -> None:
     """The coming maneuver; the drawn arrows when its icon cannot be loaded."""
-    if not self._l2_tbt(L2.tbt_icon(guidance.turn_type, guidance.turn_info), cx, cy, side, pal):
-      self._l2_turn_arrow(L2.turn_icon(guidance.turn_info), cx, cy, 0.74 * side / 98.0, pal.fg)
+    if not self._l2_tbt(L2.tbt_icon(guidance.turn_type, guidance.turn_info), cx, cy, side, pal, alpha=alpha):
+      fg = (*pal.fg[:3], max(0, min(255, int(round(pal.fg[3] * alpha)))))
+      self._l2_turn_arrow(L2.turn_icon(guidance.turn_info), cx, cy, 0.74 * side / 98.0, fg)
 
   def _l2_next_turn(self, after: tuple[int, int], x: float, y: float, w: float, h: float,
                     pal: L2.Layout2Palette) -> None:

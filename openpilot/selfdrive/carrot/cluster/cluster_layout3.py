@@ -7,8 +7,8 @@ enforcement sign, a speed bump, school zone or accident spot as a yellow warning
 as a blue sign; the distance to it under it and what it is under that. The speed turns red above a sign's limit.
 In the middle, layout 2's road scene: the lanes, the path and the cars around (radar and camera), the ego at the
 bottom. Top right, one status row: fuel ring, outside temperature, 12-hour clock. Under it on the right, the
-phone's music (cover, title, artist); while navigating, the coming turn (TMAP's icon, distance, road, progress),
-the turn after it and the arrival line take that place and the music shrinks to a row at the bottom.
+phone's music (cover, title, artist). While navigating, the scene slides left and a dark card with the coming turn
+(TMAP's icon, distance, road, progress; the turn after it and the arrival in its footer) fades in at the middle's right.
 Openpilot engaged lights a green wash along the bottom, a blind spot an orange "horizon" wash on its side, and the
 turn signal (or a lane change) an "ambient" curtain along the top half on its side, white. Signalling into an
 occupied blind spot turns both red and pulses them every 1.3 s.
@@ -96,28 +96,35 @@ FUEL_TRACK: Color = (255, 255, 255, 82)    # 32 % white
 FUEL_LOW_PERCENT = 20.0                    # at or under: yellow
 FUEL_VERY_LOW_PERCENT = 10.0               # under: red
 
-# the middle: layout 2's road scene (lanes, road edges, the path, radar and camera cars, the ego) in its own 1920x480
-# frame, which is the panel's: 880 wide centred on the panel, fading out at both sides. The alert banner sits where
-# layout 2 has it, under the horizon over the far road.
+# the middle: layout 2's road scene (lanes, road edges, the path, radar and camera cars, the ego) at SCENE_SCALE of its
+# 1920x480 frame, which is the panel's, scaled about the panel's bottom edge. Without guidance it sits in the room
+# between the sign and the music; while navigating it slides left (NAV_FADE_S) and the coming turn fades in at the
+# middle's right, between the scene and the music. The alert banner follows the scene.
+SCENE_SCALE = 0.8
+SCENE_X = 1030.0
+SCENE_X_NAV = 850.0
+NAV_FADE_S = 0.5
 
-# navigation, while guiding: the right column shows the coming turn (TMAP's icon, the distance, the road and the
-# progress to it), the turn after it and the arrival line, over a small now-playing row
-TBT_TOP = 92.0
-TBT_ICON = 112.0
-TBT_TEXT_GAP = 18.0
-TBT_VALUE_SIZE, TBT_UNIT_SIZE, TBT_ROAD_SIZE = 56.0, 26.0, 24.0
-TBT_VALUE_CY = TBT_TOP + 34.0
-TBT_ROAD_CY = TBT_TOP + 84.0
-TBT_BAR_Y, TBT_BAR_H = TBT_TOP + 104.0, 5.0
-NEXT_TURN_CY = TBT_TOP + TBT_ICON + 36.0
-NEXT_TURN_ICON = 42.0
-NEXT_TURN_SIZE, NEXT_TURN_UNIT_SIZE, NEXT_TURN_LABEL_SIZE = 30.0, 20.0, 20.0
-ROUTE_CY = NEXT_TURN_CY + 46.0
-ROUTE_SIZE = 22.0
-MINI_COVER = 84.0
-MINI_COVER_Y = DESIGN_H - 40.0 - MINI_COVER
-MINI_TEXT_GAP = 16.0
-MINI_TITLE_SIZE, MINI_ARTIST_SIZE = 30.0, 24.0
+# the coming turn in a dark card at the middle's right, between the scene and the music, vertically centred with the
+# music block. Top: TMAP's icon with the distance and the maneuver beside it, the road, the progress to the turn.
+# Footer (a darker band under a hairline): the turn after it on the left, the arrival on the right.
+TBT_CARD_X = 1100.0
+TBT_CARD_W = 340.0
+TBT_CARD_R = 24.0
+TBT_PAD = 22.0
+TBT_CARD_FILL: Color = (17, 20, 27, 255)
+TBT_FOOT_FILL: Color = (11, 13, 19, 255)
+TBT_CARD_LINE: Color = (255, 255, 255, 30)
+TBT_ICON = 92.0
+TBT_GAP = 16.0
+TBT_VALUE_SIZE, TBT_UNIT_SIZE, TBT_LABEL_SIZE, TBT_ROAD_SIZE = 54.0, 24.0, 24.0, 26.0
+TBT_BAR_H = 5.0
+TBT_MAIN_H = TBT_PAD + TBT_ICON + 12.0 + 30.0 + 12.0 + TBT_BAR_H + 20.0
+TBT_FOOT_H = 52.0
+TBT_CARD_H = TBT_MAIN_H + TBT_FOOT_H
+NEXT_TURN_ICON = 34.0
+NEXT_TURN_SIZE, NEXT_TURN_UNIT_SIZE = 28.0, 18.0
+ROUTE_SIZE = 19.0
 
 # music: right 90, width 360, centred in the space under the top-right clock (equal room above and below)
 MUSIC_CX = DESIGN_W - 90.0 - 180.0
@@ -127,6 +134,14 @@ TITLE_SIZE, ARTIST_SIZE = 40.0, 28.0
 MUSIC_H = COVER + 14.0 + TITLE_SIZE * 1.15 + 6.0 + ARTIST_SIZE * 1.15
 MUSIC_CY = (CLOCK_CY + STATUS_SIZE * 0.5 + DESIGN_H) * 0.5
 COVER_Y = MUSIC_CY - MUSIC_H * 0.5
+TBT_CARD_Y = MUSIC_CY - TBT_CARD_H * 0.5   # centred with the music block
+TBT_ICON_Y = TBT_CARD_Y + TBT_PAD
+TBT_VALUE_CY = TBT_ICON_Y + 34.0
+TBT_LABEL_CY = TBT_ICON_Y + 74.0
+TBT_ROAD_CY = TBT_ICON_Y + TBT_ICON + 12.0 + 15.0
+TBT_BAR_Y = TBT_ROAD_CY + 15.0 + 12.0
+TBT_FOOT_Y = TBT_CARD_Y + TBT_MAIN_H
+TBT_FOOT_CY = TBT_FOOT_Y + TBT_FOOT_H * 0.5
 TITLE_CY = COVER_Y + COVER + 14.0 + TITLE_SIZE * 1.15 * 0.5
 ARTIST_CY = COVER_Y + COVER + 14.0 + TITLE_SIZE * 1.15 + 6.0 + ARTIST_SIZE * 1.15 * 0.5
 
@@ -360,15 +375,25 @@ def fuel_ring_color(percent: float) -> Color:
   return WHITE
 
 
-def route_line(guidance, is_metric: bool = True, now_epoch_s: float | None = None) -> str:
-  """"도착 5:47 · 30분 · 19.9 km" (the parts the navigation sends)."""
-  parts = []
-  if guidance.goal_time_s > 0:
-    parts.append(f"도착 {L2.arrival_text(guidance.goal_time_s, now_epoch_s)}")
-    parts.append(L2.remaining_minutes_text(guidance.goal_time_s))
-  if guidance.goal_distance_m > 0:
-    parts.append(L2.format_goal_distance(guidance.goal_distance_m, is_metric))
-  return " · ".join(parts)
+def scene_center_x(nav: float) -> float:
+  """Where the road scene's centre is drawn: eased from SCENE_X to SCENE_X_NAV as the turn card fades in."""
+  t = max(0.0, min(1.0, nav))
+  t = t * t * (3.0 - 2.0 * t)
+  return SCENE_X + (SCENE_X_NAV - SCENE_X) * t
+
+
+def route_lines(guidance, is_metric: bool = True, now_epoch_s: float | None = None) -> list[str]:
+  """The arrival line, fullest first ("도착 5:47 · 30분 · 19.9 km", then without the minutes, then the arrival alone);
+  the card shows the first that fits beside the turn after the coming one."""
+  arrival = f"도착 {L2.arrival_text(guidance.goal_time_s, now_epoch_s)}" if guidance.goal_time_s > 0 else ""
+  minutes = L2.remaining_minutes_text(guidance.goal_time_s) if guidance.goal_time_s > 0 else ""
+  distance = L2.format_goal_distance(guidance.goal_distance_m, is_metric) if guidance.goal_distance_m > 0 else ""
+  lines = []
+  for parts in ((arrival, minutes, distance), (arrival, distance), (arrival or distance,)):
+    line = " · ".join(p for p in parts if p)
+    if line and line not in lines:
+      lines.append(line)
+  return lines
 
 
 def music(state: ClusterUiState) -> tuple[str, str] | None:
@@ -435,6 +460,8 @@ class Layout3View:
   engage: float
   sign: SafetySign | None          # the sign to draw: the current one, or the last one while it fades out
   sign_alpha: float
+  guidance: object = None          # the turn to draw (HudRouteGuidance): the current one, or the last while it fades out
+  nav: float = 0.0                 # 0..1: the turn card's opacity and how far the scene has slid over for it
 
 
 class Layout3Animator:
@@ -449,6 +476,8 @@ class Layout3Animator:
     self._engage = 0.0
     self._sign: SafetySign | None = None
     self._sign_alpha = 0.0
+    self._guidance = None
+    self._nav = 0.0
 
   @staticmethod
   def _fade(value: float, target: float, dt: float, seconds: float) -> float:
@@ -483,8 +512,14 @@ class Layout3Animator:
     self._sign_alpha = self._fade(self._sign_alpha, 1.0 if sign is not None else 0.0, dt, SIGN_FADE_S)
     if self._sign_alpha <= 0.0:
       self._sign = None
+    guiding = L2.guidance_visible(state.route_guidance)
+    if guiding:
+      self._guidance = state.route_guidance
+    self._nav = self._fade(self._nav, 1.0 if guiding else 0.0, dt, NAV_FADE_S)
+    if self._nav <= 0.0:
+      self._guidance = None
     return Layout3View(now, self._side, self._phase, left_col or right_col, pulse,
-                       self._bsd[0], self._bsd[1], self._engage, self._sign, self._sign_alpha)
+                       self._bsd[0], self._bsd[1], self._engage, self._sign, self._sign_alpha, self._guidance, self._nav)
 
 
 def over_bg(color: Color, alpha: float) -> Color:
