@@ -34,7 +34,8 @@ TAIL_LIGHT = (255, 59, 59, 255)
 EGO_TAIL_LIGHT = (255, 90, 90, 255)
 EGO_PAINT = (255, 255, 255, 255)   # the ego sprite is lit for the scene already: drawn untinted
 EGO_LAMP_SPILL = 0.16              # how much red the ego's lit tail lamps throw on the road at night
-EGO_POOL = (62, 72, 88, 255)       # the lit road around the ego at night (see _l2_ego_pool)
+EGO_POOL = (70, 80, 96, 255)       # the lit road around the ego at night (see _l2_ego_pool)
+EGO_POOL_RINGS = ((1.6, 0.6, 0.55), (1.0, 0.38, 0.65))  # (x radius, y radius) in car widths, centre alpha
 HEAD_LIGHT = (244, 247, 251, 255)
 WHEEL = (11, 14, 18, 255)
 GLASS_BOTTOM = (5, 7, 10)
@@ -485,12 +486,12 @@ class Layout2DrawMixin:
       self._l2_car(ego, pal.ego, pal.ego_top, pal, lights=EGO_TAIL_LIGHT)
 
   def _l2_ego_pool(self, frames) -> None:
-    """At night the road is near black (~7 % grey) and darkest by us, so a lit car picture floats on it and no
-    shadow shows. As a car render in a cluster stands on its own patch of road, the road around the ego is lit a
-    little: a soft pool under the lanes, darkest grey at the car and fading out over about a car width around it."""
+    """At night a lit car picture floats on a near black road, where no shadow shows: the road is a dark asphalt grey
+    (DARK.road, raised from ~7 % for this) and the road around the ego is lit a little more, a soft pool under the
+    lanes fading out over about a car width around it, as a car render in a cluster stands on its own patch of road."""
     w = L2.sprite_rect(frames[(0, 0)], 0.0, L2.EGO_DEPTH)[2]
     gx, gy = L2.project_depth(0.0, L2.EGO_DEPTH)
-    for rx, ry, a in ((1.45, 0.55, 0.6), (0.95, 0.34, 0.7)):
+    for rx, ry, a in EGO_POOL_RINGS:
       self._l2_ellipse_gradient(gx, gy - w * 0.12, w * rx, w * ry, _with_alpha(EGO_POOL, a), _with_alpha(EGO_POOL, 0.0),
                                 48)
 

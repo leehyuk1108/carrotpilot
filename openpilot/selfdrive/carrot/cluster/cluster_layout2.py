@@ -71,7 +71,7 @@ DARK = Layout2Palette(
   line=_a(0xFFFFFF, .07), card=_a(0xFFFFFF, .035), card_line=_a(0xFFFFFF, .08), traffic_free=_a(0x30D158),
   traffic_slow=_a(0xFF9F0A), traffic_jam=_a(0xFF453A), pill=_a(0x07090D, .86),
   accent=_a(0x36D7BF), accent_soft=_a(0x7CF0DD), lead=_a(0x58A8FF), warn=_a(0xFFB547), bsm=_a(0xFF9858),
-  red=_a(0xFF4D4F), road=_a(0x141B25), lane=_a(0xC4D0DE, .62), car=_a(0x5F6B7B), car_top=_a(0x2A323D),
+  red=_a(0xFF4D4F), road=_a(0x2C3644), lane=_a(0xC4D0DE, .62), car=_a(0x5F6B7B), car_top=_a(0x2A323D),
   ego=_a(0xE9EEF3), ego_top=_a(0x9AA6B3), shadow_alpha=.55, body_bottom_alpha=.62, glass_bottom_alpha=.9,
   alert_bg=_a(0x111821, .94), alert_icon_text=_a(0x07090D),
 )
@@ -833,16 +833,21 @@ class SpriteFrame:
 # anchor is the ground under the rear centre, as for the Navdy frames. Without the files the Navdy car is drawn.
 EGO_SPRITE_NAME = "ego_traverse"
 EGO_SPRITE_KIND = "ego"
+# The Traverse at its true width (2.2 m with mirrors) fills the lane by us and reads as nearer than the road under it;
+# drawn a little smaller it sits in its lane like the cars ahead.
+EGO_SPRITE_SCALE = 0.88
 
 
 def load_ego_meta(directory: Path = SPRITE_DIR) -> dict[tuple[int, int], SpriteFrame]:
+  """The ego picture's frame, drawn at EGO_SPRITE_SCALE of its true size (its px per metre divided by it)."""
   with open(directory / "meta_ego.txt", encoding="utf-8") as f:
     for line in f:
       if not line.strip() or line.startswith("#"):
         continue
       w, h, ax, ay, ppm = line.split()
       elev, _ = sprite_angles(0.0, EGO_DEPTH)
-      return {(0, 0): SpriteFrame(EGO_SPRITE_NAME, elev, 0.0, int(w), int(h), float(ax), float(ay), float(ppm))}
+      return {(0, 0): SpriteFrame(EGO_SPRITE_NAME, elev, 0.0, int(w), int(h), float(ax), float(ay),
+                                  float(ppm) / EGO_SPRITE_SCALE)}
   raise ValueError("meta_ego.txt has no frame")
 
 

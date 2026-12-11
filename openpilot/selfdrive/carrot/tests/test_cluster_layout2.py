@@ -842,15 +842,18 @@ def test_the_ego_is_the_traverse_standing_on_its_ground_point():
   assert image.mode == "RGBA" and image.size == (frame.width, frame.height)
   # the anchor is the bottom centre (the tyres on the ground), the width the real car's mirror to mirror
   assert frame.anchor_x == frame.width * 0.5 and frame.height - 12 <= frame.anchor_y <= frame.height
-  assert 2.0 <= frame.width / frame.px_per_m <= 2.4
+  # the true width is the meta's px per metre; it is drawn at EGO_SPRITE_SCALE of it, a little smaller
+  true_ppm = frame.px_per_m * L2.EGO_SPRITE_SCALE
+  assert 2.0 <= frame.width / true_ppm <= 2.4 and 0.8 <= L2.EGO_SPRITE_SCALE < 1.0
   assert frame.elev_deg == pytest.approx(L2.sprite_angles(0.0, L2.EGO_DEPTH)[0])
   # transparent around the car, opaque at its middle
   assert image.getpixel((0, 0))[3] == 0 and image.getpixel((frame.width - 1, 0))[3] == 0
   assert image.getpixel((frame.width // 2, frame.height // 2))[3] == 255
-  # placed by the ego's ground point at the scene's scale (~85 px/m at the ego)
+  # placed by the ego's ground point at the scene's scale (~85 px/m at the ego), times EGO_SPRITE_SCALE
   x, y, w, h = L2.sprite_rect(frame, 0.0, L2.EGO_DEPTH)
   gx, gy = L2.project_depth(0.0, L2.EGO_DEPTH)
   assert x + w * 0.5 == pytest.approx(gx) and y + frame.anchor_y * h / frame.height == pytest.approx(gy)
+  assert w == pytest.approx(frame.width / true_ppm * L2.FOCAL / L2.EGO_DEPTH * L2.EGO_SPRITE_SCALE)
 
 
 def test_the_ego_is_lit_for_the_night_scene_with_its_two_tail_lamps_as_a_glowing_mask():
