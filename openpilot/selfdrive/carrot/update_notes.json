@@ -3,6 +3,16 @@
   "about": "Carrot Web > Tools > Update lists these notes for the commits a device has not pulled yet (server/services/update_notes.py). One entry per change, written for drivers: commits = hash prefixes (7+ chars), ko = Korean (shown in Korean), en = English (optional). Add an entry when you push; a commit that changes only this file is not listed.",
   "notes": [
     {
+      "commits": ["7b9421cf"],
+      "ko": "외장 모니터(TURZX)가 주행 중 화면 모드 3에서 뚝뚝 끊기고 깨지던 문제를 고쳤습니다. 화면 한 장을 여러 조각으로 나눠 보내던 것을 한 덩어리로 보냅니다. 모드 3·1처럼 화면에 빈 곳이 많으면 패널이 두 장에 한 장꼴로만 처리해 20초 넘게 밀렸다가 한꺼번에 비워졌습니다. 이제는 모드 1·2·3 모두 바로바로 표시됩니다. 모드 2는 전과 같습니다.",
+      "en": "The external HUD (TURZX) no longer stutters and breaks up in display mode 3 while driving. Each frame now goes to the panel as one piece instead of several slices. With mostly empty screens such as modes 3 and 1, the panel handled only about every second frame, fell more than 20 s behind and then flushed. Modes 1, 2 and 3 now all show each frame at once; mode 2 is unchanged."
+    },
+    {
+      "commits": ["a91f0380"],
+      "ko": "폰에서 재생 중인 곡 정보(제목·가수·재생 위치)를 폰 직결 블루투스 연결로도 받습니다. 지금까지는 티맵 브릿지가 와이파이로 보낼 때만 받았습니다. 받은 곡은 외부 HUD 모드 3 등 음악 정보를 쓰는 화면에 그대로 나옵니다. 블루투스로 앨범 표지까지 받으려면 폰 브릿지 앱도 새 버전이어야 합니다.",
+      "en": "The phone's now-playing track (title, artist, position) also arrives over the phone's direct Bluetooth link, not only when TMAP Bridge sends it over Wi-Fi. It shows wherever music info is used, such as external HUD mode 3. Album covers over Bluetooth also need the new phone bridge app."
+    },
+    {
       "commits": ["3e2a5229", "854333a7", "e549490f"],
       "ko": "외장 모니터(TURZX) 표시 모드 3이 새 '커스텀 클러스터' 화면이 됐습니다. 당근웹 설정 › 화면 표시 › 외부 HUD › '외부 HUD 표시 모드'를 3으로 고르면 됩니다. 왼쪽에 큰 속도·설정 속도·속도 막대·차간 4칸, 가운데 위에 시계, 오른쪽에 폰에서 받은 실제 앨범 표지·곡 제목·가수가 나옵니다(글꼴 Wanted Sans). 앞에 안전 표지가 있으면 속도 옆에 나브디처럼 종류에 맞는 표지판과 남은 거리가 나옵니다: 과속·신호과속·이동식·후면 카메라와 구간단속은 단속 속도(구간단속 중이면 남은 구간 거리), 버스전용차로·신호·갓길·끼어들기·주차 단속은 빨간 테두리 단속 표지, 과속방지턱·어린이보호구역·철길·사고다발·급커브 등은 노란 삼각형, 터널·휴게소·톨게이트·졸음쉼터는 파란 표지입니다. 단속 속도를 넘으면 속도 숫자가 빨개집니다. 인게이지 중에는 아래가 초록으로, 사각지대에 차가 있으면 그쪽 가장자리가 주황으로, 깜빡이를 켜면 위쪽 그 방향이 흰 빛으로 번지고, 차가 있는 쪽으로 깜빡이를 켜면 빨갛게 깜빡입니다. 표지판은 화면에만 쓰고 감속·속도 제어는 바뀌지 않습니다.",
       "en": "External HUD (TURZX) display mode 3 is now a new 'Custom cluster' screen: set Carrot Web Settings › Display › External HUD › 'External HUD Display Mode' to 3. It shows a large speed, the set speed, a speed bar and four follow-gap pills on the left, a clock at the top and the phone's real album cover, title and artist on the right (in Wanted Sans). When a safety sign is ahead, a sign for its kind and the distance to it appear next to the speed, as on the Navdy: speed cameras and section enforcement show their limit (the distance left during a section), bus-lane, red-light, shoulder, cut-in and parking enforcement a red-ringed sign, speed bumps, school zones, railway crossings, accident spots and sharp curves a yellow triangle, tunnels, rest areas, toll gates and drowsy-driver shelters a blue sign. The speed turns red above a camera's limit. The bottom glows green while engaged, the edge on a blind-spot car's side orange, and the turn signal sweeps a white glow along the top on its side, red and pulsing toward an occupied blind spot. The signs are display only; slowing and speed control are unchanged."
