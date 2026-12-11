@@ -853,6 +853,55 @@ def test_the_ego_is_the_traverse_standing_on_its_ground_point():
   assert x + w * 0.5 == pytest.approx(gx) and y + frame.anchor_y * h / frame.height == pytest.approx(gy)
 
 
+def test_the_ego_is_drawn_like_the_navdy_cars_with_its_two_tail_lamps_as_a_mask():
+  import numpy as np
+  from PIL import Image
+  frame = L2.load_ego_meta()[(0, 0)]
+  body = np.asarray(Image.open(L2.SPRITE_DIR / f"{L2.EGO_SPRITE_NAME}.png").convert("RGBA")).astype(int)
+  lamp = np.asarray(Image.open(L2.SPRITE_DIR / f"{L2.EGO_SPRITE_NAME}_lamp.png").convert("RGBA")).astype(int)
+  assert lamp.shape == body.shape == (frame.height, frame.width, 4)
+  # the body is on the Navdy ego's low contrast greys: a light grey (not white) body, no black, cool
+  solid = body[..., 3] == 255
+  rgb = body[..., :3][solid]
+  assert rgb.max() <= 228 and rgb.sum(1).min() >= 3 * 20
+  top = rgb[rgb.sum(1) > 540]
+  assert len(top) > 0 and (top[:, 2] >= top[:, 0]).mean() > 0.9, "the grey is cool (blue >= red)"
+  # the roof is pressed to the scene's squashed length: the rear window starts in the top quarter
+  band = body[:, frame.width * 2 // 5:frame.width * 3 // 5]
+  dark = [y for y in range(frame.height) if (band[y, :, 3] == 255).all() and band[y, :, :3].mean() < 90]
+  assert dark and dark[0] < frame.height * 0.25
+  # the mask is white, and lit at the two tail lamps only: left and right, in the middle band, not at the bumper
+  lit = lamp[..., 3] > 128
+  assert (lamp[..., :3][lit] == 255).all()
+  ys, xs = np.nonzero(lit)
+  assert (xs < frame.width * 0.3).sum() > 100 and (xs > frame.width * 0.7).sum() > 100
+  assert ((xs > frame.width * 0.35) & (xs < frame.width * 0.65)).sum() == 0
+  assert frame.height * 0.35 < ys.min() and ys.max() < frame.height * 0.7
+
+
+def test_the_ego_lamps_are_drawn_with_the_tail_light_red():
+  import cluster_layout2_draw as D
+  calls = []
+
+  class Tex:
+    id = 1
+
+  hud = types.SimpleNamespace()
+  hud._l2_sprites_now = ({L2.EGO_SPRITE_KIND: L2.load_ego_meta()},
+                         {L2.EGO_SPRITE_NAME: (Tex(), Tex(), (10.0, 20.0, 30.0, 8.0))})
+  fake = types.SimpleNamespace(Rectangle=lambda *a: a, Vector2=lambda *a: a, Color=lambda *a: a,
+                               draw_texture_pro=lambda tex, src, dst, origin, rot, color: calls.append((src, color)))
+  real = D.rl
+  D.rl = fake
+  try:
+    assert D.Layout2DrawMixin._l2_sprite(hud, 0.0, L2.EGO_DEPTH, D.EGO_PAINT, 1.0, lamps=True,
+                                           kind=L2.EGO_SPRITE_KIND)
+  finally:
+    D.rl = real
+  assert [c[1] for c in calls] == [(255, 255, 255, 255), (*D.TAIL_LIGHT[:3], 217)]
+  assert calls[1][0] == (0.0, 0.0, 30.0, 8.0)
+
+
 def test_the_live_hud_reads_camera_objects_from_the_raw_can_socket_only_on_a_gm():
   import cluster_gm_camera as G
   from cluster_route_replay import RouteLogParser

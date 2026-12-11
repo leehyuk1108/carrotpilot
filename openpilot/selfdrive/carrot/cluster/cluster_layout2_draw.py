@@ -32,7 +32,7 @@ L2_EM_TO_RAYLIB = (1950 + 494) / 2048
 ASCII_CODEPOINTS = frozenset(range(0x20, 0x7F))
 TAIL_LIGHT = (255, 59, 59, 255)
 EGO_TAIL_LIGHT = (255, 90, 90, 255)
-EGO_PAINT = (255, 255, 255, 255)   # the ego sprite is in full colour: drawn untinted
+EGO_PAINT = (255, 255, 255, 255)   # the ego sprite is already in the HUD's colours: drawn untinted
 HEAD_LIGHT = (244, 247, 251, 255)
 WHEEL = (11, 14, 18, 255)
 GLASS_BOTTOM = (5, 7, 10)
@@ -474,7 +474,7 @@ class Layout2DrawMixin:
     self._l2_car_decals(ego, pal)
     sprites = self.__dict__.get("_l2_sprites_now")
     if sprites and L2.EGO_SPRITE_KIND in sprites[0]:
-      self._l2_sprite(0.0, L2.EGO_DEPTH, EGO_PAINT, 1.0, lamps=False, kind=L2.EGO_SPRITE_KIND)
+      self._l2_sprite(0.0, L2.EGO_DEPTH, EGO_PAINT, 1.0, lamps=True, kind=L2.EGO_SPRITE_KIND)
     elif not self._l2_sprite(0.0, L2.EGO_DEPTH, pal.ego, 1.0, lamps=True):
       self._l2_car(ego, pal.ego, pal.ego_top, pal, lights=EGO_TAIL_LIGHT)
 
@@ -592,6 +592,11 @@ class Layout2DrawMixin:
       kinds[L2.EGO_SPRITE_KIND] = frames
     except Exception as exc:
       print(f"Layout 2 ego sprite unavailable, drawing the ego as a car: {exc}")
+    else:
+      try:
+        textures[L2.EGO_SPRITE_NAME] = (body, *_l2_lamp_texture(L2.SPRITE_DIR / f"{L2.EGO_SPRITE_NAME}_lamp.png"))
+      except Exception as exc:
+        print(f"Layout 2 ego lamps unavailable, drawing the ego without them: {exc}")
     self.__dict__["_l2_sprites"] = (kinds, textures)
     return self.__dict__["_l2_sprites"]
 

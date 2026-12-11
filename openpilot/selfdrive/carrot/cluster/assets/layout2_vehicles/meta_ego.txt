@@ -1,2 +1,2 @@
 # width height anchorX anchorY pxPerMetre  (the ego: a white 2023 Traverse Redline from behind)
-352 349 176.0 349.0 160.0
+352 297 176.0 297.0 160.0
