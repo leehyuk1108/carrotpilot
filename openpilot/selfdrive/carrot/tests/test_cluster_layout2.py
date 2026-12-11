@@ -650,7 +650,7 @@ def test_accel_bar_is_eased():
 
 
 def test_a_very_close_lead_is_placed_just_ahead_of_the_ego_not_inside_it():
-  ego = L2.car_box(0.0, L2.EGO_DEPTH)
+  ego = L2.car_box(0.0, L2.EGO_DEPTH, scale=L2.EGO_SPRITE_SCALE)
   close = L2.car_box(0.3, L2.car_depth(3.7, 0.3))
   assert close.ground_y < ego.ground_y - ego.height * 0.6, "most of the lead stays visible above the ego roof"
   assert L2.car_depth(3.7, 3.5) == L2.scene_depth(3.7), "a car beside us keeps its own place"
@@ -737,7 +737,10 @@ def test_a_sprite_stands_on_the_cars_ground_point_at_the_scene_scale():
   scale = L2.FOCAL / L2.scene_depth(23.8) / frame.px_per_m
   assert (x + frame.anchor_x * scale, y + frame.anchor_y * scale) == pytest.approx((gx, gy))
   assert w == pytest.approx(frame.width * scale) and h == pytest.approx(frame.height * scale)
-  assert 1.7 * L2.FOCAL / L2.scene_depth(23.8) < w < 2.6 * L2.FOCAL / L2.scene_depth(23.8), "about a car's width"
+  # about a car's width (with mirrors), drawn at VEHICLE_SCALE
+  k = L2.FOCAL / L2.scene_depth(23.8) * L2.VEHICLE_SCALE
+  assert 1.7 * k < w < 2.6 * k, "about a car's width"
+  assert 0.7 <= L2.VEHICLE_SCALE < L2.EGO_SPRITE_SCALE, "the others drawn smaller than the ego, a large SUV"
 
 
 def test_a_fading_car_coasts_at_its_own_speed_and_never_sideways():

@@ -484,7 +484,7 @@ class Layout2DrawMixin:
       paint = pal.lead if car.lead else L2.body_tone(car.key, self._layout2_is_dark())
       if not self._l2_sprite(car.lateral_m, car.depth, paint, opacity, lamps=not car.oncoming, kind=car.kind):
         self._l2_car(box, body, pal.car_top, pal, oncoming=car.oncoming, opacity=opacity)
-    ego = L2.car_box(0.0, L2.EGO_DEPTH)
+    ego = L2.car_box(0.0, L2.EGO_DEPTH, scale=L2.EGO_SPRITE_SCALE)
     self._l2_car_decals(ego, pal)
     if ego_frames:
       self._l2_ego_ground(ego_frames, lamps)

@@ -113,9 +113,9 @@ CAR_HEIGHT_M = 1.44
 EGO_DEPTH = Z_NEAR - 0.1
 STATIONARY_MPS = 2.0
 # A car closer than this in our own lane would be drawn inside the ego car (distance is compressed); it is placed
-# just ahead of the ego instead, partly behind its roof. Labels keep the real distance. 9 m (was 7) since the cars
-# are drawn at VEHICLE_SCALE: the lead's rear glass and roof still show over the ego roof as before (38 vs 42 px).
-NEAR_DRAW_FORWARD_M = 9.0
+# just ahead of the ego instead, partly behind its roof. Labels keep the real distance. 11 m (was 7) since the cars
+# are drawn smaller (VEHICLE_SCALE): the lead's rear glass and roof still show over the ego roof (34 px, was 42).
+NEAR_DRAW_FORWARD_M = 11.0
 NEAR_DRAW_LATERAL_M = 2.2
 TRACK_MAX_FORWARD_M = 90.0
 TRACK_MAX_LATERAL_M = 9.0
@@ -135,9 +135,10 @@ KIND_HOLD_S = 0.6              # a drawn object changes kind only once the camer
 RADAR_HOLD_S = 0.8
 # [width, height] in metres of each kind's sprite, for the shadow, the lead ring and the flat stand-in
 KIND_SIZE_M = {"car": (CAR_WIDTH_M, CAR_HEIGHT_M), "truck": (2.45, 3.3), "moto": (0.8, 1.75), "ped": (0.6, 1.75)}
-# Every road user is drawn at this fraction of its true size, as the ego (EGO_SPRITE_SCALE): at full size a sedan
-# beside us came out as big as our Traverse (user report 2026-12-12). Places on the road are not scaled.
-VEHICLE_SCALE = 0.88
+# The other road users are drawn at this fraction of their true size, smaller than the ego (EGO_SPRITE_SCALE 0.88):
+# at full size, and still at 0.88, a sedan beside us came out about as big as our Traverse, a large SUV (user reports
+# 2026-12-12). At 0.76 a sedan beside us is ~0.79 of the ego's width and height on screen. Places are not scaled.
+VEHICLE_SCALE = 0.76
 KIND_FAMILY = {"car": "vehicle", "truck": "vehicle", "moto": "moto", "ped": "ped"}
 LANE_DASH_PERIOD_M = 12.0
 LANE_DASH_LENGTH_M = 4.0
@@ -338,11 +339,13 @@ class CarBox:
   scale: float
 
 
-def car_box(lateral_m: float, depth: float, kind: str = "car") -> CarBox:
+def car_box(lateral_m: float, depth: float, kind: str = "car", scale: float | None = None) -> CarBox:
+  """A road user's box on screen, drawn at VEHICLE_SCALE (pass EGO_SPRITE_SCALE for the ego)."""
   k = FOCAL / depth
   x, y = project_depth(lateral_m, depth)
   width, height = KIND_SIZE_M.get(kind, KIND_SIZE_M["car"])
-  return CarBox(x, y, width * k * VEHICLE_SCALE, height * k * VEHICLE_SCALE, k)
+  s = VEHICLE_SCALE if scale is None else scale
+  return CarBox(x, y, width * k * s, height * k * s, k)
 
 
 def lead_one(state: ClusterUiState) -> DetectedVehicle | None:
@@ -956,7 +959,7 @@ EGO_SPRITE_NAME = "ego_traverse"
 EGO_SPRITE_KIND = "ego"
 # The Traverse at its true width (2.2 m with mirrors) fills the lane by us and reads as nearer than the road under it;
 # drawn a little smaller it sits in its lane like the cars ahead.
-EGO_SPRITE_SCALE = VEHICLE_SCALE
+EGO_SPRITE_SCALE = 0.88
 
 
 def load_ego_meta(directory: Path = SPRITE_DIR) -> dict[tuple[int, int], SpriteFrame]:
