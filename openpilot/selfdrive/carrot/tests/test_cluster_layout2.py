@@ -43,7 +43,7 @@ def test_lead_box_lands_where_the_design_draws_it():
   # Traverse snapshot: lead 23.8 m, yRel -0.94 (right of centre).
   box = L2.car_box(0.94, L2.scene_depth(23.8))
   assert (box.center_x, box.ground_y) == pytest.approx((996.6, 226.0), abs=0.1)
-  assert box.width == pytest.approx(L2.CAR_WIDTH_M * L2.FOCAL / L2.scene_depth(23.8))
+  assert box.width == pytest.approx(L2.CAR_WIDTH_M * L2.FOCAL / L2.scene_depth(23.8) * L2.VEHICLE_SCALE)
 
 
 def test_scene_draws_moving_tracks_and_the_lead_once():
