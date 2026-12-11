@@ -1,4 +1,5 @@
 """HUD layout 3 (ClusterHudDisplayMode 3): the custom cluster v13.2 design."""
+import math
 import os
 import sys
 import types
@@ -195,9 +196,9 @@ def test_turn_pill_sits_at_the_top_centre():
   # the next turn hangs under the pill's left end, past its rounded corner, in a darker tab
   assert L3.NEXT_TAB_X >= L3.TBT_R and L3.NEXT_TAB_W < L3.TBT_W * 0.35
   assert sum(L3.CARD_FOOT_FILL[:3]) < sum(L3.CARD_FILL[:3]), "the next-turn tab darker than the pill"
-  # layout 2's alert banner moves to 10 px under the pill, or under the tab, while navigating
-  assert L2.ALERT_TOP_Y + L3.alert_nav_shift(False) == L3.TBT_Y + L3.TBT_H + 10.0
-  assert L2.ALERT_TOP_Y + L3.alert_nav_shift(True) == L3.TBT_Y + L3.TBT_H + L3.NEXT_TAB_H + 10.0
+  # the alert banner moves to 10 px under the pill, or under the tab, while navigating
+  assert L3.ALERT_Y + L3.alert_nav_shift(False) == L3.TBT_Y + L3.TBT_H + 10.0
+  assert L3.ALERT_Y + L3.alert_nav_shift(True) == L3.TBT_Y + L3.TBT_H + L3.NEXT_TAB_H + 10.0
 
 
 def test_scene_rises_while_the_turn_card_fades_in():
@@ -396,6 +397,48 @@ def test_render_uses_layout3_for_display_mode_3(renderer_class):
   renderer.screen_mode = CLUSTER_SCREEN_MODE_DEBUG
   renderer.render(base_state())
   assert "layout3" not in calls, "the debug screens stay reachable"
+
+
+def test_soft_shape_contours_lie_evenly_apart_and_run_clockwise():
+  inner = L3.rounded_rect_contour(100.0, 50.0, 300.0, 80.0, 24.0, -1.0)
+  outer = L3.rounded_rect_contour(100.0, 50.0, 300.0, 80.0, 24.0, 2.0)
+  assert len(inner) == len(outer) == 4 * (L3.SOFT_SEGMENTS + 1)
+  assert all(abs(math.dist(a, b) - 3.0) < 1e-9 for a, b in zip(inner, outer, strict=True)), "3 px apart everywhere"
+  edge = L3.rounded_rect_contour(100.0, 50.0, 300.0, 80.0, 24.0)
+  assert min(p[0] for p in edge) == 100.0 and max(p[1] for p in edge) == 130.0
+  area = sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(edge, edge[1:] + edge[:1], strict=True))
+  assert area > 0.0, "clockwise on screen (y down)"
+  assert all(abs(math.dist(p, (0.0, 0.0)) - 5.0) < 1e-9 for p in L3.circle_contour(0.0, 0.0, 5.0))
+
+
+@pytest.mark.skipif(os.environ.get("CLUSTER_RENDER_TESTS") != "1", reason="needs a GL window; set CLUSTER_RENDER_TESTS=1")
+def test_layout3_alert_banner_is_large_and_soft_edged(renderer_class):
+  """The user found layout 2's banner small and its outline jagged on the panel (2026-12-12)."""
+  import io
+  from PIL import Image
+  state = base_state(alert=ClusterAlert("핸들을 잡아 주세요", "운전자 주시가 필요합니다", size=1, status=1))
+  renderer = renderer_class()
+  renderer.set_display_layout(3)
+  clock = [0.0]
+  renderer._l2_now = lambda: clock[0]
+  try:
+    renderer.open(hidden=True)
+    for _ in range(20):
+      clock[0] += 0.05
+      png = renderer.render_to_png_bytes(state)
+    assert renderer._ambient_step_errors_logged == set()
+  finally:
+    renderer.close()
+  image = Image.open(io.BytesIO(png)).convert("RGB")
+
+  def amber(p):
+    return p[0] > 180 and 120 < p[1] < 200 and p[2] < 110
+  rows = [y for y in range(40, 260) if any(amber(image.getpixel((x, y))) for x in range(600, 1320, 2))]
+  top, bottom = min(rows), max(rows)
+  assert bottom - top >= L3.ALERT_H[(False, True)] - 4, ("a tall banner for the larger text", top, bottom)
+  left = min(x for x in range(600, 960) if amber(image.getpixel((x, (top + bottom) // 2))))
+  corner = {image.getpixel((x, y)) for x in range(left, left + 20) for y in range(top, top + 20)}
+  assert len(corner) > 20, ("a soft corner blends the outline into the background and the fill", len(corner))
 
 
 @pytest.mark.skipif(os.environ.get("CLUSTER_RENDER_TESTS") != "1", reason="needs a GL window; set CLUSTER_RENDER_TESTS=1")

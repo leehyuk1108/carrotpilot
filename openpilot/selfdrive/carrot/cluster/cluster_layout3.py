@@ -127,10 +127,47 @@ NEXT_TURN_ICON = 26.0
 NEXT_TURN_LABEL_SIZE, NEXT_TURN_SIZE, NEXT_TURN_UNIT_SIZE = 16.0, 23.0, 15.0
 
 
+# The alert banner (an openpilot event), layout 3's own: larger than layout 2's (its 24 px title was hard to read on
+# the 9.2-inch panel) and drawn with soft edges, since the panel's frames have no multisampling and a 1.5 px rounded
+# outline and the icon's circle came out jagged (user, 2026-12-12). Its text is the layout's Wanted Sans.
+ALERT_Y = 82.0
+ALERT_TITLE_SIZE, ALERT_TITLE_SIZE_BIG, ALERT_TITLE_MIN = 36.0, 40.0, 28.0
+ALERT_DETAIL_SIZE = 25.0
+ALERT_ICON, ALERT_ICON_BIG = 48.0, 54.0
+ALERT_H = {(False, False): 74.0, (True, False): 80.0, (False, True): 106.0, (True, True): 114.0}  # (big, detail)
+ALERT_R = 24.0             # as round as the turn pill
+ALERT_PAD_L, ALERT_GAP, ALERT_PAD_R = 22.0, 18.0, 32.0
+ALERT_MIN_W = 360.0
+ALERT_MAX_TEXT_W = 760.0
+ALERT_LINE_W, ALERT_LINE_W_CRITICAL = 2.5, 3.0
+AA_PX = 1.0                # a soft edge: alpha ramps over this many pixels across it
+SOFT_SEGMENTS = 12         # per quarter circle
+
+
 def alert_nav_shift(has_next: bool) -> float:
-  """How far layout 2's alert banner (top ALERT_TOP_Y 82) moves down while navigating: to 10 px under the pill, or
-  under the next-turn tab when there is one."""
-  return TBT_Y + TBT_H + (NEXT_TAB_H if has_next else 0.0) + 10.0 - 82.0
+  """How far the alert banner (top ALERT_Y) moves down while navigating: to 10 px under the pill, or under the
+  next-turn tab when there is one."""
+  return TBT_Y + TBT_H + (NEXT_TAB_H if has_next else 0.0) + 10.0 - ALERT_Y
+
+
+def rounded_rect_contour(x: float, y: float, w: float, h: float, r: float, offset: float = 0.0,
+                         segments: int = SOFT_SEGMENTS) -> list[tuple[float, float]]:
+  """Points around a rounded rectangle, clockwise on screen from its left side, pushed out by offset (negative: in).
+  The corner arcs keep their centres, so contours at different offsets lie evenly apart and match point for point."""
+  r = max(0.0, min(r, w * 0.5, h * 0.5))
+  rr = max(0.0, r + offset)
+  out = []
+  for cx, cy, start in ((x + r, y + r, 180.0), (x + w - r, y + r, 270.0), (x + w - r, y + h - r, 0.0),
+                        (x + r, y + h - r, 90.0)):
+    for i in range(segments + 1):
+      angle = math.radians(start + 90.0 * i / segments)
+      out.append((cx + rr * math.cos(angle), cy + rr * math.sin(angle)))
+  return out
+
+
+def circle_contour(cx: float, cy: float, r: float, segments: int = 4 * SOFT_SEGMENTS) -> list[tuple[float, float]]:
+  return [(cx + r * math.cos(2.0 * math.pi * i / segments), cy + r * math.sin(2.0 * math.pi * i / segments))
+          for i in range(segments)]
 
 # the arrival card at the bottom centre while navigating: "도착 5:47 (30분) | 19.9 km" and, when the navigation sends
 # one, the route's traffic bar under it (the Navdy HUD's: free green, slow orange, jammed red, the stretch behind

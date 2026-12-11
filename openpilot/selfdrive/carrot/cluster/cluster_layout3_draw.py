@@ -227,14 +227,103 @@ class Layout3DrawMixin:
       self.__dict__["_l3_drawing"] = False
 
   def _l3_alert(self, state: ClusterUiState, view: L3.Layout3View) -> None:
-    """Layout 2's alert banner over the far road, centred on the panel; under the turn pill while navigating."""
+    """The alert banner over the far road, centred on the panel; under the turn pill while navigating."""
     rl.rl_push_matrix()
     has_next = view.guidance is not None and L2.next_turn(view.guidance) is not None
     rl.rl_translatef(0.0, L3.alert_nav_shift(has_next) * L3.nav_ease(view.nav), 0.0)
     try:
-      self._l2_alert(state, L2.layout2_palette(True))
+      self._l3_alert_banner(L2.layout2_palette(True))
     finally:
       rl.rl_pop_matrix()
+
+  def _l3_alert_banner(self, pal: L2.Layout2Palette) -> None:
+    """Layout 2's banner (icon, title, detail; teal, amber or red by status) at layout 3's size, in its Wanted Sans,
+    with soft edges (L3.ALERT_*)."""
+    scene = self._l2_view
+    alert, a = scene.alert, scene.alert_opacity
+    if alert is None or a <= 0.0:
+      return
+    title, detail = self._cluster_alert_text(alert)
+    if not title and detail:
+      title, detail = detail, ""
+    status = int(getattr(alert, "status", 0) or 0)
+    tone = pal.red if status >= 2 else (pal.warn if status == 1 else pal.accent)
+    big = int(getattr(alert, "size", 1) or 1) >= 2
+    title_size = L3.ALERT_TITLE_SIZE_BIG if big else L3.ALERT_TITLE_SIZE
+    while title_size > L3.ALERT_TITLE_MIN and self._l3_measure(title, title_size, "semibold")[0] > L3.ALERT_MAX_TEXT_W:
+      title_size -= 1.0
+    title = self._l3_fit(title, title_size, "semibold", L3.ALERT_MAX_TEXT_W)
+    detail = self._l3_fit(detail, L3.ALERT_DETAIL_SIZE, "regular", L3.ALERT_MAX_TEXT_W) if detail else ""
+    text_w = max(self._l3_measure(title, title_size, "semibold")[0],
+                 self._l3_measure(detail, L3.ALERT_DETAIL_SIZE, "regular")[0])
+    icon = L3.ALERT_ICON_BIG if big else L3.ALERT_ICON
+    w = max(L3.ALERT_MIN_W, L3.ALERT_PAD_L + icon + L3.ALERT_GAP + text_w + L3.ALERT_PAD_R)
+    h = L3.ALERT_H[(big, bool(detail))]
+    x0 = L3.DESIGN_W * 0.5 - w * 0.5
+    y0 = L3.ALERT_Y - 10.0 * (1.0 - a)  # settles down into place as it fades in
+    if status >= 2:
+      self._l2_ellipse_gradient(L3.DESIGN_W * 0.5, y0 + h * 0.5, w * 0.62, h * 1.1, L3.with_alpha(tone, 0.28 * a),
+                                L3.with_alpha(tone, 0.0), 48)
+    line_w = L3.ALERT_LINE_W_CRITICAL if status >= 2 else L3.ALERT_LINE_W
+    self._l3_soft_rounded(x0, y0, w, h, L3.ALERT_R, fill=L3.with_alpha(pal.alert_bg, a),
+                          line=L3.with_alpha(tone, (0.85 if status >= 1 else 0.6) * a), line_w=line_w)
+    cx, cy = x0 + L3.ALERT_PAD_L + icon * 0.5, y0 + h * 0.5
+    self._l3_soft_circle(cx, cy, icon * 0.5, L3.with_alpha(tone, a))
+    self._l3_text("!" if status >= 1 else "i", cx, cy, icon * 0.62, L3.with_alpha(pal.alert_icon_text, a), "bold")
+    tx = x0 + L3.ALERT_PAD_L + icon + L3.ALERT_GAP
+    if detail:
+      self._l3_text(title, tx, y0 + h * 0.36, title_size, L3.with_alpha(pal.fg, a), "semibold", anchor="left")
+      self._l3_text(detail, tx, y0 + h * 0.72, L3.ALERT_DETAIL_SIZE, L3.with_alpha(pal.fg2, a), "regular",
+                    anchor="left")
+    else:
+      self._l3_text(title, tx, cy, title_size, L3.with_alpha(pal.fg, a), "semibold", anchor="left")
+
+  def _l3_fit(self, text: str, size: float, weight: str, max_width: float) -> str:
+    """text, cut with … to fit max_width."""
+    if self._l3_measure(text, size, weight)[0] <= max_width:
+      return text
+    low, high = 0, len(text)
+    while low < high:
+      mid = (low + high + 1) // 2
+      if self._l3_measure(text[:mid] + "…", size, weight)[0] <= max_width:
+        low = mid
+      else:
+        high = mid - 1
+    return text[:low] + "…"
+
+  # --- soft-edged shapes (the panel's frames have no multisampling) -------------------------------------------------
+  def _l3_band(self, inner, outer, inner_color, outer_color) -> None:
+    """The ring between two closed contours of the same point count, coloured from inner to outer."""
+    n = min(len(inner), len(outer))
+    if n < 3:
+      return
+    self._l2_strip(list(inner[:n]) + [inner[0]], list(outer[:n]) + [outer[0]], [inner_color] * (n + 1),
+                   [outer_color] * (n + 1))
+
+  def _l3_soft_shape(self, contour, centre, fill=None, line=None, line_w: float = 0.0) -> None:
+    """A convex shape given by contour(offset) (points pushed out by offset px), its edges ramped over L3.AA_PX: the
+    fill to its edge, the line inside the edge line_w wide."""
+    half = L3.AA_PX * 0.5
+    if fill is not None and fill[3] > 0:
+      inside = contour(-half)
+      self._l2_fan(centre, inside, fill, [fill] * len(inside))
+      self._l3_band(inside, contour(half), fill, L3.with_alpha(fill, 0.0))
+    if line is not None and line[3] > 0 and line_w > 0.0:
+      clear = L3.with_alpha(line, 0.0)
+      if line_w > L3.AA_PX:
+        self._l3_band(contour(-line_w - half), contour(-line_w + half), clear, line)
+        self._l3_band(contour(-line_w + half), contour(-half), line, line)
+        self._l3_band(contour(-half), contour(half), line, clear)
+      else:
+        self._l3_band(contour(-line_w - half), contour(-line_w * 0.5), clear, line)
+        self._l3_band(contour(-line_w * 0.5), contour(half), line, clear)
+
+  def _l3_soft_rounded(self, x, y, w, h, r, fill=None, line=None, line_w: float = 0.0) -> None:
+    self._l3_soft_shape(lambda d: L3.rounded_rect_contour(x, y, w, h, r, d), (x + w * 0.5, y + h * 0.5), fill, line,
+                        line_w)
+
+  def _l3_soft_circle(self, cx, cy, r, fill) -> None:
+    self._l3_soft_shape(lambda d: L3.circle_contour(cx, cy, max(0.0, r + d)), (cx, cy), fill)
 
   def _l3_scene(self, state: ClusterUiState, view: L3.Layout3View) -> None:
     """Layout 2's road scene (its frame is the panel's) at SCENE_SCALE about the panel's bottom centre, raised by
