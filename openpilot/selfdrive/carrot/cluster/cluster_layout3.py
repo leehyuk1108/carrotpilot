@@ -5,10 +5,13 @@ follow-distance pills. Next to it, while a safety sign is ahead, that sign drawn
 a speed camera or section enforcement as its limit, a bus lane, signal camera or parking camera as a red-ringed
 enforcement sign, a speed bump, school zone or accident spot as a yellow warning triangle, a tunnel or rest area
 as a blue sign; the distance to it under it and what it is under that. The speed turns red above a sign's limit.
-A 12-hour clock in the top right corner with the car's outside temperature and fuel ring beside it, the phone's
-music (cover, title, artist) on the right. Openpilot engaged lights a green
-wash along the bottom, a blind spot an orange "horizon" wash on its side, and the turn signal (or a lane change) an "ambient" curtain along the top
-half on its side, white. Signalling into an occupied blind spot turns both red and pulses them every 1.3 s.
+In the middle, layout 2's road scene: the lanes, the path and the cars around (radar and camera), the ego at the
+bottom. Top right, one status row: fuel ring, outside temperature, 12-hour clock. Under it on the right, the
+phone's music (cover, title, artist); while navigating, the coming turn (TMAP's icon, distance, road, progress),
+the turn after it and the arrival line take that place and the music shrinks to a row at the bottom.
+Openpilot engaged lights a green wash along the bottom, a blind spot an orange "horizon" wash on its side, and the
+turn signal (or a lane change) an "ambient" curtain along the top half on its side, white. Signalling into an
+occupied blind spot turns both red and pulses them every 1.3 s.
 
 The design is 1920x462; the panel is 1920x480. The washes run the full panel height and the curtain hugs the top edge,
 the content keeps the design's own positions shifted down by CONTENT_Y so its 231 px centre line sits at the panel's.
@@ -21,9 +24,11 @@ import math
 from dataclasses import dataclass
 
 try:
+  import cluster_layout2 as L2
   from cluster_config import kst_clock_text_12h
   from cluster_models import ClusterUiState
 except ModuleNotFoundError:
+  from openpilot.selfdrive.carrot.cluster import cluster_layout2 as L2
   from openpilot.selfdrive.carrot.cluster.cluster_config import kst_clock_text_12h
   from openpilot.selfdrive.carrot.cluster.cluster_models import ClusterUiState
 
@@ -91,6 +96,29 @@ FUEL_TRACK: Color = (255, 255, 255, 82)    # 32 % white
 FUEL_LOW_PERCENT = 20.0                    # at or under: yellow
 FUEL_VERY_LOW_PERCENT = 10.0               # under: red
 
+# the middle: layout 2's road scene (lanes, road edges, the path, radar and camera cars, the ego) in its own 1920x480
+# frame, which is the panel's: 880 wide centred on the panel, fading out at both sides. The alert banner sits where
+# layout 2 has it, under the horizon over the far road.
+
+# navigation, while guiding: the right column shows the coming turn (TMAP's icon, the distance, the road and the
+# progress to it), the turn after it and the arrival line, over a small now-playing row
+TBT_TOP = 92.0
+TBT_ICON = 112.0
+TBT_TEXT_GAP = 18.0
+TBT_VALUE_SIZE, TBT_UNIT_SIZE, TBT_ROAD_SIZE = 56.0, 26.0, 24.0
+TBT_VALUE_CY = TBT_TOP + 34.0
+TBT_ROAD_CY = TBT_TOP + 84.0
+TBT_BAR_Y, TBT_BAR_H = TBT_TOP + 104.0, 5.0
+NEXT_TURN_CY = TBT_TOP + TBT_ICON + 36.0
+NEXT_TURN_ICON = 42.0
+NEXT_TURN_SIZE, NEXT_TURN_UNIT_SIZE, NEXT_TURN_LABEL_SIZE = 30.0, 20.0, 20.0
+ROUTE_CY = NEXT_TURN_CY + 46.0
+ROUTE_SIZE = 22.0
+MINI_COVER = 84.0
+MINI_COVER_Y = DESIGN_H - 40.0 - MINI_COVER
+MINI_TEXT_GAP = 16.0
+MINI_TITLE_SIZE, MINI_ARTIST_SIZE = 30.0, 24.0
+
 # music: right 90, width 360, centred in the space under the top-right clock (equal room above and below)
 MUSIC_CX = DESIGN_W - 90.0 - 180.0
 MUSIC_W = 360.0
@@ -102,7 +130,6 @@ COVER_Y = MUSIC_CY - MUSIC_H * 0.5
 TITLE_CY = COVER_Y + COVER + 14.0 + TITLE_SIZE * 1.15 * 0.5
 ARTIST_CY = COVER_Y + COVER + 14.0 + TITLE_SIZE * 1.15 + 6.0 + ARTIST_SIZE * 1.15 * 0.5
 
-ALERT_SHIFT_Y = PANEL_H * 0.5 - 82.0 - 27.0   # layout 2's banner (top 82, ~54 tall) centred on the panel
 BSD_W = 320.0
 ENGAGE_H = 76.0
 CURTAIN_H = 80.0
@@ -331,6 +358,17 @@ def fuel_ring_color(percent: float) -> Color:
   if percent <= FUEL_LOW_PERCENT:
     return CAUTION_FILL
   return WHITE
+
+
+def route_line(guidance, is_metric: bool = True, now_epoch_s: float | None = None) -> str:
+  """"도착 5:47 · 30분 · 19.9 km" (the parts the navigation sends)."""
+  parts = []
+  if guidance.goal_time_s > 0:
+    parts.append(f"도착 {L2.arrival_text(guidance.goal_time_s, now_epoch_s)}")
+    parts.append(L2.remaining_minutes_text(guidance.goal_time_s))
+  if guidance.goal_distance_m > 0:
+    parts.append(L2.format_goal_distance(guidance.goal_distance_m, is_metric))
+  return " · ".join(parts)
 
 
 def music(state: ClusterUiState) -> tuple[str, str] | None:

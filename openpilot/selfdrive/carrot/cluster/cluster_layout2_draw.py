@@ -270,7 +270,8 @@ class Layout2DrawMixin:
 
   # --- frame -------------------------------------------------------------------------------------------------------
   def _layout2_is_dark(self) -> bool:
-    return bool(self._current_theme().is_dark)
+    # layout 3 is always dark and draws layout 2's road scene and turn icons
+    return bool(self.__dict__.get("_l3_drawing")) or bool(self._current_theme().is_dark)
 
   def _l2_now(self) -> float:
     return time.monotonic()

@@ -12,7 +12,7 @@ sys.path.insert(0, str(CARROT_DIR / "cluster"))
 
 import cluster_layout3 as L3
 from cluster_config import CLUSTER_DISPLAY_MODE_LAYOUT3, cluster_display_layout
-from cluster_models import ClusterAlert, HudVehicleInfo, PhoneMediaInfo, SimulatorInput
+from cluster_models import ClusterAlert, HudRouteGuidance, HudVehicleInfo, PhoneMediaInfo, SimulatorInput
 from cluster_navi import safety_sign_ahead
 from cluster_simulator import ClusterSimulator
 
@@ -169,6 +169,21 @@ def test_fuel_pump_asset_is_the_symbols_pump_on_a_square():
   left, top, right, bottom = image.getbbox()
   inner = image.width * 0.5 * (1.0 - 0.163)
   assert left > image.width * 0.5 - inner and right < image.width * 0.5 + inner, "the pump only, no ring"
+
+
+def test_route_line_lists_the_parts_the_navigation_sends():
+  g = HudRouteGuidance(420, 1, "국제여객터미널", 19921, 1777, "navdy")
+  assert L3.route_line(g, now_epoch_s=0.0) == "도착 9:29 · 30분 · 19.9 km"
+  assert L3.route_line(HudRouteGuidance(420, 1, "", 0, 1777), now_epoch_s=0.0) == "도착 9:29 · 30분"
+  assert L3.route_line(HudRouteGuidance(420, 1, "", 19921, 0)) == "19.9 km"
+  assert L3.route_line(HudRouteGuidance(420)) == ""
+
+
+def test_navigation_block_fits_between_the_status_row_and_the_mini_music():
+  status_bottom = L3.CLOCK_CY + L3.STATUS_SIZE * 0.5
+  assert L3.TBT_TOP - status_bottom >= 20.0
+  assert L3.ROUTE_CY + L3.ROUTE_SIZE < L3.MINI_COVER_Y, "the arrival line clears the music row"
+  assert L3.MINI_COVER_Y + L3.MINI_COVER <= L3.DESIGN_H - 30.0
 
 
 def test_clock_sits_in_the_top_right_corner_over_the_music_column():
@@ -410,6 +425,23 @@ def test_layout3_draws_every_section(renderer_class):
       assert coloured(ring_box, test) > 5, what
     renderer.render_to_png_bytes(replace(state, alert=ClusterAlert(text1="핸들을 잡아주세요", status=2, size=1)))
     assert renderer._ambient_step_errors_logged == set()
+
+    # the middle: layout 2's road scene with the ego car at the bottom
+    assert ink((860, 300, 1060, 420)) > 300, "the ego car in the middle"
+    # navigating: the coming turn takes the right column, the music shrinks to a row at the bottom
+    guide = HudRouteGuidance(420, 1, "국제여객터미널", 19921, 1777, "navdy", turn_type=12, next_turn_type=13,
+                             next_gap_m=150)
+    for _ in range(10):
+      clock[0] += 0.05
+      renderer.render_to_png_bytes(replace(quiet, route_guidance=guide))
+    image = Image.open(io.BytesIO(renderer.render_to_png_bytes(replace(quiet, route_guidance=guide)))).convert("RGB")
+    assert renderer._ambient_step_errors_logged == set()
+    assert ink((1470, 100, 1585, 215)) > 200, "the turn icon"
+    assert ink((1600, 100, 1830, 165)) > 150, "the distance"
+    assert ink((1470, 230, 1700, 270)) > 60, "the turn after it"
+    assert ink((1470, 280, 1830, 312)) > 60, "the arrival line"
+    assert ink((1470, 345, 1556, 433)) > 300, "the small cover"
+    assert ink((1480, 120, 1820, 300)) > ink((1480, 345, 1820, 433)) * 0.3
 
     def frame(kind, limit=None):
       sign = replace(state, safety_sign_type=kind, safety_sign_distance_m=300, safety_sign_limit_kph=limit,
