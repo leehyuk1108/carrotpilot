@@ -128,7 +128,9 @@ def test_layout_matches_the_design_rhythm():
   # left group: top 96, rows 140 / 10+54 / 18+6 / 6+16 / 14+13 (design px), centred on the stage's middle
   assert L3.SPEED_CY == 166.0 and L3.CRUISE_CY == 273.0 and L3.BAR_Y == 318.0 and L3.PILL_Y == 360.0
   assert L3.CONTENT_Y == 9.0, "the 462 px design sits in the middle of the 480 px panel"
-  assert abs(L3.COVER_Y + L3.MUSIC_H * 0.5 - L3.DESIGN_H * 0.5) < 1e-6, "music block centred"
+  above = L3.COVER_Y - (L3.CLOCK_CY + L3.CLOCK_SIZE * 0.5)
+  below = L3.DESIGN_H - (L3.COVER_Y + L3.MUSIC_H)
+  assert abs(above - below) < 1e-6, "music block centred in the space under the clock"
 
 
 def test_clock_is_12_hour_kst_without_am_pm():
