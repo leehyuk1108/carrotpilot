@@ -13,7 +13,7 @@ sys.path.insert(0, str(CARROT_DIR / "cluster"))
 import cluster_layout2 as L2
 import cluster_layout3 as L3
 from cluster_config import CLUSTER_DISPLAY_MODE_LAYOUT3, cluster_display_layout
-from cluster_models import ClusterAlert, HudRouteGuidance, HudVehicleInfo, PhoneMediaInfo, SimulatorInput
+from cluster_models import ClusterAlert, DetectedVehicle, HudRouteGuidance, HudVehicleInfo, PhoneMediaInfo, SimulatorInput
 from cluster_navi import safety_sign_ahead
 from cluster_simulator import ClusterSimulator
 
@@ -396,6 +396,31 @@ def test_render_uses_layout3_for_display_mode_3(renderer_class):
   renderer.screen_mode = CLUSTER_SCREEN_MODE_DEBUG
   renderer.render(base_state())
   assert "layout3" not in calls, "the debug screens stay reachable"
+
+
+@pytest.mark.skipif(os.environ.get("CLUSTER_RENDER_TESTS") != "1", reason="needs a GL window; set CLUSTER_RENDER_TESTS=1")
+def test_layout3_draws_the_lead_without_its_distance(renderer_class):
+  """The user does not want the lead's distance over it on this layout (2026-12-12); layout 2 keeps it."""
+  lead = DetectedVehicle("L1", 23.8, 0.94, source="radarState", primary=True, absolute_speed_kph=33.6, radar_track_id=39)
+  state = base_state(speed_kph=40, display_speed_kph=40, detected_vehicles=(lead,))
+  renderer = renderer_class()
+  renderer.set_display_layout(3)
+  clock = [0.0]
+  renderer._l2_now = lambda: clock[0]
+  texts = []
+  draw_text = renderer._l3_text
+  renderer._l3_text = lambda text, *args, **kwargs: (texts.append(text), draw_text(text, *args, **kwargs))[1]
+  try:
+    renderer.open(hidden=True)
+    for _ in range(20):
+      clock[0] += 0.05
+      texts.clear()
+      renderer.render_to_png_bytes(state)
+    assert renderer._ambient_step_errors_logged == set()
+    assert renderer._l2_view.lead is not None and any(car.lead for car in renderer._l2_view.cars), "the lead is drawn"
+    assert texts and not any(str(t).endswith(" m") and "23" in str(t) for t in texts), texts
+  finally:
+    renderer.close()
 
 
 @pytest.mark.skipif(os.environ.get("CLUSTER_RENDER_TESTS") != "1", reason="needs a GL window; set CLUSTER_RENDER_TESTS=1")

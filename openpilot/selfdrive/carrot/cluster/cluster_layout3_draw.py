@@ -238,7 +238,7 @@ class Layout3DrawMixin:
 
   def _l3_scene(self, state: ClusterUiState, view: L3.Layout3View) -> None:
     """Layout 2's road scene (its frame is the panel's) at SCENE_SCALE about the panel's bottom centre, raised by
-    scene_lift while navigating, and the lead's distance over the lead."""
+    scene_lift while navigating. The lead is blue with no distance over it (user, 2026-12-12; layout 2 keeps it)."""
     pal = L2.layout2_palette(True)
     scale = L3.SCENE_SCALE
     rl.rl_push_matrix()
@@ -248,29 +248,8 @@ class Layout3DrawMixin:
     try:
       self._l2_sprites_now = self._l2_vehicle_sprites()
       self._l2_scene(state, pal)
-      self._l3_lead_label()
     finally:
       rl.rl_pop_matrix()
-
-  def _l3_lead_label(self) -> None:
-    scene = self._l2_view
-    if scene.lead is None:
-      return
-    for car in scene.cars:
-      if not car.lead:
-        continue
-      x, ground = L2.project_depth(car.lateral_m, car.depth)
-      fade = L2.side_fade(x) * car.opacity
-      if fade <= 0.0:
-        return
-      sprites = self._l2_sprites_now
-      if sprites:
-        frame = L2.nearest_frame(sprites[0].get(car.kind) or sprites[0]["car"], car.lateral_m, car.depth)
-        top = L2.sprite_rect(frame, car.lateral_m, car.depth)[1] + 4.0
-      else:
-        top = ground - L2.car_box(car.lateral_m, car.depth, car.kind).height
-      self._l3_text(f"{scene.lead.forward_m:.1f} m", x, top - 22.0, 28.0, L3.with_alpha(L3.WHITE, fade), "semibold")
-      return
 
   def _l3_card(self, x0, y0, w, main_h, foot_h, r, a) -> None:
     """A dark card: the footer's darker fill under it all, the top part over it (its rounded bottom hidden under a
