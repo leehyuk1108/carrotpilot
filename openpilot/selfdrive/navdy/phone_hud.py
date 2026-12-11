@@ -739,9 +739,14 @@ class PhoneHud:
   PhoneLink calls receive/outgoing/link_changed from its own thread, PhoneTransport calls ack from the bridge loop;
   one lock covers all of it. The clocks are read after taking the lock, so two callers can never make the monotonic
   clock look as if it ran backwards (that fails the model navigation for good, as on the HUD). time.monotonic()
-  stands in for the HUD's elapsedRealtime and the comma's NTP wall clock for the HUD's wall clock."""
-  def __init__(self, monotonic=time.monotonic, wall=time.time, token=secrets.token_hex):  # noqa: TID251 -- see above
+  stands in for the HUD's elapsedRealtime and the comma's NTP wall clock for the HUD's wall clock.
+
+  `media` (a PhoneMediaRelay, the bridge passes one) also gets every music frame, outside this lock, and its tick()
+  runs on PhoneLink's loop; without it the music only sets the ACK's playing flag, as before."""
+  def __init__(self, monotonic=time.monotonic, wall=time.time, token=secrets.token_hex,  # noqa: TID251 -- see above
+               media=None):
     self.lock = threading.Lock()
+    self.media = media
     self.monotonic = monotonic
     self.wall = wall
     self.guidance = GuidanceState()
@@ -756,6 +761,8 @@ class PhoneHud:
     return int(self.monotonic() * 1000), int(self.wall() * 1000)
 
   def link_changed(self, connected: bool):
+    if self.media is not None:
+      self.media.link_changed(connected)
     with self.lock:
       self.connected = connected
       # A new phone connection is a new epoch for the challenges and the model route, like the HUD's pump().
@@ -768,7 +775,16 @@ class PhoneHud:
       if not connected:
         self.music = MusicState()
 
+  def tick(self):
+    """PhoneLink's loop, about 10 times a second while the link is up: the media relay's writes."""
+    if self.media is not None:
+      self.media.tick()
+
   def receive(self, event):
+    if event.type == TYPE_MUSIC and self.media is not None:
+      payload = event.extensions.get(144)
+      if payload is not None:
+        self.media.accept(payload)
     with self.lock:
       now_ms, wall_ms = self._clocks()
       if event.type == TYPE_MUSIC:

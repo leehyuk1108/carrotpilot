@@ -38,6 +38,7 @@ from openpilot.selfdrive.navdy.sprite_overlap import settle_overlaps
 from openpilot.selfdrive.navdy.policy import link_policy, migrate_legacy_phone_direct, read_ambient_module
 from openpilot.selfdrive.navdy.phone_hud import PhoneHud
 from openpilot.selfdrive.navdy.phone_link import PhoneLink, PhoneTransport
+from openpilot.selfdrive.navdy.phone_media_relay import PhoneMediaRelay
 from openpilot.selfdrive.car.radar_display_alignment import read_alignment
 from openpilot.selfdrive.navdy.usb_health import RecoveryGuard, UsbHealth, recovery_messages
 from openpilot.selfdrive.navdy.usb_faults import UsbFaultRecorder
@@ -488,7 +489,8 @@ def run(*, feedback=FEEDBACK_PATH, status=STATUS_PATH, duration=None, bluetooth_
           bluetooth_only = policy == 'bluetooth_only'
           if policy == 'phone_direct' and phone_link is None:
             # Its thread logs through the recovery queue, which this loop drains: diagnostics stay single-threaded.
-            phone_link = PhoneLink(PhoneHud(), log=lambda kind, **fields: record_recovery(kind, transport='phone', **fields))
+            phone_link = PhoneLink(PhoneHud(media=PhoneMediaRelay()),
+                                   log=lambda kind, **fields: record_recovery(kind, transport='phone', **fields))
             phone_link.start()
           elif policy != 'phone_direct' and phone_link is not None:
             phone_link.close()

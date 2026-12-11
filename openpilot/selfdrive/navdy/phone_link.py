@@ -104,7 +104,7 @@ class PhoneLink:
   """Owns the RFCOMM socket to the phone on a background thread and feeds every received event to `hud`.
 
   `hud` is a PhoneHud: hud.receive(event) for each frame, hud.outgoing() for frames to send back (the model
-  navigation challenge), hud.link_changed(connected) on connect and drop."""
+  navigation challenge), hud.tick() on every pass of the loop, hud.link_changed(connected) on connect and drop."""
   def __init__(self, hud, *, config=CONFIG_PATH, command=subprocess.run, socket_factory=socket.socket,
                monotonic=time.monotonic, log=None):
     self.hud = hud
@@ -242,6 +242,7 @@ class PhoneLink:
     while not self.stop_event.is_set():
       now = self.monotonic()
       self._flush(conn)
+      self.hud.tick()
       if now - self.last_rx > SILENCE_LIMIT:
         raise TimeoutError('phone_link_silent')
       readable, _, _ = select.select([conn], [], [], 0.1)
