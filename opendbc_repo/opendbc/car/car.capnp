@@ -370,6 +370,14 @@ struct CarState {
 
   hazardLights @112 :Bool; # display-only BCM 0x140 byte2 bit7 hazard switch (Traverse); left/rightBlinker stay 0 during hazards
   brakeLightsValid @113 :Bool; # display-only: brakeLights is the car's own brake lamp (Traverse BCM 0x140 byte0 bit6, fresh)
+  exteriorLamps @117 :ExteriorLamps; # display-only Traverse BCM 0x140 lamps (the cluster's own car: tail lamps, beams)
+
+  struct ExteriorLamps {
+    valid @0 :Bool;         # false: unsupported car, no fresh 0x140, or CAN invalid
+    parkingLights @1 :Bool; # byte0 bit1 tail/parking lamps (likely; agrees with bus1 0x310 every second)
+    lowBeam @2 :Bool;       # byte0 bit4 (likely: on in 99.5 % of night driving, in the day only in rain and tunnels)
+    highBeam @3 :Bool;      # byte0 bit7 (confirmed: follows the camera's high-beam advice)
+  }
   autoHoldSession @111 :AutoHoldSession; # display-only hold timer and parking-brake hand-off (Traverse; Wayon tracker)
 
   struct AutoHoldSession {

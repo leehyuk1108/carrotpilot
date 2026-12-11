@@ -328,6 +328,11 @@ class Car:
         brake_lights = self.hazard_lights.brake_lights if can_ok else None
         CS.brakeLightsValid = brake_lights is not None
         CS.brakeLights = bool(brake_lights)
+        # Tail lamps and beams from the same frame (display only: the cluster's own car).
+        lamps = self.hazard_lights.exterior_lamps if can_ok else None
+        CS.exteriorLamps.valid = lamps is not None
+        if lamps is not None:
+          CS.exteriorLamps.parkingLights, CS.exteriorLamps.lowBeam, CS.exteriorLamps.highBeam = lamps
       except Exception:
         # Display-only field: never let it stop card. Log once, then stop decoding.
         cloudlog.exception("hazard lights decode failed; disabled for this card run")
@@ -335,6 +340,7 @@ class Car:
         CS.hazardLights = False
         CS.brakeLightsValid = False
         CS.brakeLights = False
+        CS.exteriorLamps.valid = False
     if self.blindspot_approach is not None:
       try:
         bsm_now_ns = can_list[-1][0] if REPLAY and can_list else lane_boottime_ns()
