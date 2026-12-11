@@ -215,7 +215,8 @@ class Layout3DrawMixin:
     rl.rl_push_matrix()
     rl.rl_scalef(self._l3_scale[0], self._l3_scale[1], 1.0)
     try:
-      for name, fn in (("l3.engage", self._l3_engage), ("l3.bsd", self._l3_bsd), ("l3.scene", self._l3_scene),
+      # the engage wash over the scene: the road is solid down to the bottom edge, where the wash lies on it
+      for name, fn in (("l3.bsd", self._l3_bsd), ("l3.scene", self._l3_scene), ("l3.engage", self._l3_engage),
                        ("l3.left", self._l3_left), ("l3.sign", self._l3_sign), ("l3.clock", self._l3_clock),
                        ("l3.turn", self._l3_turn), ("l3.route", self._l3_route), ("l3.music", self._l3_music),
                        ("l3.curtain", self._l3_curtain)):

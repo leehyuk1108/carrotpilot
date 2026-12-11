@@ -438,10 +438,13 @@ class Layout2DrawMixin:
     view = self._l2_view
     surface = L2.road_surface(view.left_edge, view.right_edge, view.path or state.model_path)
     if surface:
-      def road_color(p, fwd):
-        return _with_alpha(pal.road, L2.road_alpha(fwd) * L2.side_fade(p[0]))
-      self._l2_strip([s.left for s in surface], [s.right for s in surface],
-                     [road_color(s.left, s.forward_m) for s in surface], [road_color(s.right, s.forward_m) for s in surface])
+      columns = L2.side_fade_columns(surface)
+      colors = [[_with_alpha(pal.road, L2.road_alpha(s.forward_m) * L2.side_fade(p[0])) for p, s in zip(column, surface,
+                                                                                                         strict=True)]
+                for column in columns]
+      for j in range(len(columns) - 1):
+        if any(b[0] - a[0] > 0.01 for a, b in zip(columns[j], columns[j + 1], strict=True)):
+          self._l2_strip(columns[j], columns[j + 1], colors[j], colors[j + 1])
     sprites = self.__dict__.get("_l2_sprites_now")
     ego_frames = sprites[0].get(L2.EGO_SPRITE_KIND) if sprites else None
     lamps = self._l2_ego_lamp_levels(state, view)

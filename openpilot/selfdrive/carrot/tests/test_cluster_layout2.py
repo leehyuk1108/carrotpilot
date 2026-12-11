@@ -89,6 +89,13 @@ def test_road_lane_and_path_geometry():
   assert all(s.left[0] < s.right[0] for s in surface)
   fallback = L2.road_surface((), (), ())
   assert fallback and all(s.right[0] - s.left[0] > 0 for s in fallback), "no road edges: a band around the path"
+  near = L2.road_surface(straight(-9.0), straight(9.0), ())[0]
+  assert near.left[0] < L2.SCENE_LEFT and near.right[0] > L2.SCENE_LEFT + L2.SCENE_WIDTH, "wider than the scene"
+  row = [column[0] for column in L2.side_fade_columns([near])]
+  assert [p[0] for p in row] == sorted(p[0] for p in row) and len({p[1] for p in row}) == 1
+  assert max(L2.side_fade(p[0]) for p in row) > 0.999, "solid across the middle, not transparent"
+  for a, b in itertools.pairwise(row):  # side_fade is straight between neighbours: the drawn colour is exact
+    assert abs(L2.side_fade((a[0] + b[0]) / 2) - (L2.side_fade(a[0]) + L2.side_fade(b[0])) / 2) < 1e-9
   dashed = L2.lane_segments(straight(-1.5), "dashed")
   solid = L2.lane_segments(straight(-1.5), "solid")
   assert len(dashed) in (8, 9), "a 4 m dash every 12 m from -4.2 m to 92 m"
@@ -504,7 +511,10 @@ def test_layout2_draws_every_section_in_both_themes(renderer_class):
           named = ink((880, 440, 1040, 462))
           renderer.render_to_png_bytes(replace(state, road_labels=()))
           bare = Image.open(io.BytesIO(renderer.render_to_png_bytes(replace(state, road_labels=())))).convert("RGB")
-          assert named > ink((880, 440, 1040, 462), image=bare) + 30, "the road name in the bottom pill, none without"
+          # the pill sits on the road (solid to the bottom edge): count what changes when the name goes
+          changed = sum(1 for y in range(440, 462, 2) for x in range(880, 1040, 2)
+                        if sum(abs(a - b) for a, b in zip(image.getpixel((x, y)), bare.getpixel((x, y)), strict=True)) > 120)
+          assert named > 30 and changed > 30, ("the road name in the bottom pill, none without", named, changed)
         box = L2.car_box(0.94, L2.scene_depth(23.8))
         blue = sum(1 for y in range(int(box.ground_y - box.height), int(box.ground_y))
                    for x in range(int(box.center_x - box.width / 2), int(box.center_x + box.width / 2))

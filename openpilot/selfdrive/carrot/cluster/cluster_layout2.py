@@ -257,6 +257,24 @@ def road_surface(left_edge: tuple[ModelPathPoint, ...], right_edge: tuple[ModelP
   return out
 
 
+def side_fade_columns(samples: list[StripSample]) -> list[list[tuple[float, float]]]:
+  """The road surface's rows split where side_fade bends, as columns of points left to right. A strip's colour runs
+  straight between its vertices, so a row with a vertex only at each road edge took side_fade at the edges alone:
+  near the car, where the road is wider than the scene, both ends lie past its sides (fade 0) and the whole row went
+  transparent, a black road around the ego (user report 2026-12-12). With vertices at the fade's corners too, the
+  road is solid across and fades only at the scene's sides."""
+  right_x = SCENE_LEFT + SCENE_WIDTH
+  fade_w = SCENE_WIDTH * SIDE_FADE_FRACTION
+  corners = (SCENE_LEFT, SCENE_LEFT + fade_w, right_x - fade_w, right_x)
+  columns: list[list[tuple[float, float]]] = [[] for _ in range(len(corners) + 2)]
+  for sample in samples:
+    (left, y), (right, _y) = sample.left, sample.right
+    xs = [left, *(min(max(x, left), right) for x in corners), right]
+    for column, x in zip(columns, xs, strict=True):
+      column.append((x, y))
+  return columns
+
+
 def road_alpha(forward_m: float) -> float:
   """The road is solid out to FAR_FADE_FROM_M and fades out over its far end, at SCENE_FAR_M."""
   return far_fade(forward_m, SCENE_FAR_M)
