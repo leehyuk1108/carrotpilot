@@ -21,6 +21,7 @@ import cluster_gles_readback
 import cluster_h264_decoder
 from cluster_h264_decoder import TiciH264DecodedBuffer
 from cluster_h264_pipeline import (
+  DEFAULT_H264_SLICE_MAX_BYTES,
   H264PipelineInitializationError,
   H264UsbPipeline,
   NATIVE_ACCESS_UNIT_QUEUE_MAX,
@@ -291,6 +292,12 @@ def _new_h264_pipeline() -> H264UsbPipeline:
   )
 
 
+
+
+def test_native_h264_sends_one_slice_per_frame_by_default():
+  # The TURZX panel falls behind on the encoder's byte-capped slices for layouts 1 and 3 (its decode queue grew
+  # ~2 frames per 3 sent); with one slice per frame it keeps up in every layout.
+  assert DEFAULT_H264_SLICE_MAX_BYTES == 0
 
 
 def test_cluster_hud_mode_two_has_no_usb_product_mapping():
