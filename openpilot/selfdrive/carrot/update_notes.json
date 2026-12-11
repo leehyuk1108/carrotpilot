@@ -3,6 +3,11 @@
   "about": "Carrot Web > Tools > Update lists these notes for the commits a device has not pulled yet (server/services/update_notes.py). One entry per change, written for drivers: commits = hash prefixes (7+ chars), ko = Korean (shown in Korean), en = English (optional). Add an entry when you push; a commit that changes only this file is not listed.",
   "notes": [
     {
+      "commits": ["834231a5"],
+      "ko": "외장 모니터(TURZX) 화면 FPS를 당근웹에서 고를 수 있습니다. 당근웹 설정 › 화면 표시 › 외부 HUD › 화면·카메라 › '외부 HUD 화면 FPS'에서 5~30 사이로 정하고, 기본은 지금과 같은 10입니다. 높일수록 부드럽지만 콤마 CPU를 더 쓰고, 콤마가 바쁠 때는 설정보다 덜 나올 수 있습니다. 운전 제어보다 외장 모니터가 먼저 밀립니다. eGPU를 쓰는 동안에는 지금처럼 5로 묶입니다.",
+      "en": "The external HUD (TURZX) frame rate can now be set in Carrot Web: Settings › Display › External HUD › Screen & Camera › 'External HUD Screen FPS', 5-30, default 10 as before. Higher is smoother but uses more comma CPU, and a busy comma may deliver fewer frames than set; the HUD yields before driving control does. While the eGPU is in use it stays at 5."
+    },
+    {
       "commits": ["35cd2105"],
       "ko": "외장 모니터(TURZX)가 쓰는 메모리를 줄였습니다. 내비 한글 글꼴이 켤 때 한글 1만 1천여 자를 전부 올리던 것을, 화면에 처음 나오는 글자만 그때그때 더하도록 바꿨습니다. Pretendard 글꼴도 실제로 쓰는 굵기만 처음 쓸 때 올립니다. 보이는 화면은 그대로입니다.",
       "en": "The external HUD (TURZX) uses less memory. The navigation Korean font no longer loads all 11,000+ Hangul syllables at start; it adds each one when it first appears on screen. Pretendard weights also load only when first used. What the HUD shows is unchanged."
