@@ -602,6 +602,13 @@ class RouteReplayFrame:
     cutin_debug_text: str = "NEW CUTIN: waiting"
     recorded_cutin_active: bool = False
     recorded_cutin_sound: bool = False
+    brake_lights: bool | None = None
+    hazard_lights: bool = False
+    exterior_lamps: int | None = None
+    left_blindspot_state: str = "none"
+    right_blindspot_state: str = "none"
+    left_blindspot_kph: float = 0.0
+    right_blindspot_kph: float = 0.0
     trip_report: TripReportState | None = None
     cpu_usage_percent: float | None = None
     cpu_temp_c: float | None = None
@@ -1813,6 +1820,7 @@ class RouteLogParser:
             lane_change_continuation=lane_change_continuation,
             throttle=clamp(safe_float(car_state, "gas", 0.0), 0.0, 1.0),
             brake=clamp(safe_float(car_state, "brake", 0.0), 0.0, 1.0),
+            **car_lamps_and_blindspots(car_state),
             detected_vehicles=detected_vehicles,
             radar_points=radar_points,
             camera_objects=self.gm_camera.at(event_t) if self.car_brand == "gm" else (),
@@ -3795,6 +3803,13 @@ def frame_to_state(frame: RouteReplayFrame) -> ClusterUiState:
         right_road_edge_lateral_shift_m=right_road_edge_lateral_shift_m,
         throttle=frame.throttle,
         brake=frame.brake,
+        brake_lights=frame.brake_lights,
+        hazard_lights=frame.hazard_lights,
+        exterior_lamps=frame.exterior_lamps,
+        left_blindspot_state=frame.left_blindspot_state,
+        right_blindspot_state=frame.right_blindspot_state,
+        left_blindspot_kph=frame.left_blindspot_kph,
+        right_blindspot_kph=frame.right_blindspot_kph,
         model_path=frame.model_path,
         detected_vehicles=frame.detected_vehicles,
         radar_points=frame.radar_points,
@@ -4011,6 +4026,13 @@ def blend_frames(left: RouteReplayFrame, right: RouteReplayFrame, amount: float)
         lane_change_continuation=discrete.lane_change_continuation,
         throttle=lerp(left.throttle, right.throttle),
         brake=lerp(left.brake, right.brake),
+        brake_lights=discrete.brake_lights,
+        hazard_lights=discrete.hazard_lights,
+        exterior_lamps=discrete.exterior_lamps,
+        left_blindspot_state=discrete.left_blindspot_state,
+        right_blindspot_state=discrete.right_blindspot_state,
+        left_blindspot_kph=discrete.left_blindspot_kph,
+        right_blindspot_kph=discrete.right_blindspot_kph,
         detected_vehicles=discrete.detected_vehicles,
         radar_points=discrete.radar_points,
         camera_objects=discrete.camera_objects,
@@ -4591,6 +4613,35 @@ def list_max(values: Any) -> float:
         if parsed is not None:
             maximum = max(maximum, parsed)
     return maximum
+
+
+BLINDSPOT_STATES = ("none", "beside", "approaching", "receding", "leaving")
+
+
+def car_lamps_and_blindspots(car_state: Any) -> dict[str, Any]:
+    """The ego's lamps and the blind-spot zones' detail for layout 2/3, from carState's display-only fields:
+    brakeLights only when brakeLightsValid (else None), hazardLights, exteriorLamps when valid (0 off, 1 tail lamps,
+    2 low beam, 3 high beam, else None) and blindspotApproach per side when valid."""
+    out: dict[str, Any] = {
+        "brake_lights": bool(safe_get(car_state, "brakeLights", False))
+        if bool(safe_get(car_state, "brakeLightsValid", False)) else None,
+        "hazard_lights": bool(safe_get(car_state, "hazardLights", False)),
+        "exterior_lamps": None,
+    }
+    lamps = safe_get(car_state, "exteriorLamps")
+    if bool(safe_get(lamps, "valid", False)):
+        out["exterior_lamps"] = (3 if safe_get(lamps, "highBeam", False) else 2 if safe_get(lamps, "lowBeam", False)
+                                 else 1 if safe_get(lamps, "parkingLights", False) else 0)
+    approach = safe_get(car_state, "blindspotApproach")
+    valid = bool(safe_get(approach, "valid", False))
+    for name in ("left", "right"):
+        side = safe_get(approach, name) if valid else None
+        state = str(safe_get(side, "state", "none") or "none")
+        state = state if state in BLINDSPOT_STATES else "none"
+        kph = finite_float(safe_get(side, "approachKph", 0.0)) if side is not None else None
+        out[f"{name}_blindspot_state"] = state
+        out[f"{name}_blindspot_kph"] = float(kph or 0.0)
+    return out
 
 
 def car_state_corner_detections(car_state: Any) -> tuple[DetectedVehicle, ...]:

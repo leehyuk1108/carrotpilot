@@ -33,7 +33,15 @@ ASCII_CODEPOINTS = frozenset(range(0x20, 0x7F))
 TAIL_LIGHT = (255, 59, 59, 255)
 EGO_TAIL_LIGHT = (255, 90, 90, 255)
 EGO_PAINT = (255, 255, 255, 255)   # the ego sprite is lit for the scene already: drawn untinted
-EGO_LAMP_SPILL = 0.16              # how much red the ego's lit tail lamps throw on the road at night
+EGO_LAMP_SPILL = 0.16              # how much red the ego's brake-lit lamps throw on the road at night
+EGO_TAIL_LEVEL = 0.38              # the tail lamps alone (lights on, no brake), of the brake-lit glow
+EGO_LAMP_SPLIT = (0.35, 0.65)      # the ego picture's lamp mask: left lamp | high stop lamp | right lamp, of its width
+HEADLIGHT = (255, 246, 226, 255)
+# The beams on the road ahead at night: (reach m, half width m at the far end, peak alpha) for low and high beam. The
+# ego's roof hides the road out to ~18 m in this scene's squeezed depth, so the beams reach well past it.
+HEADLIGHT_BEAMS = {2: (52.0, 4.6, 0.12), 3: (92.0, 6.5, 0.15)}
+HEADLIGHT_ACROSS = 13  # samples across a beam: full in its middle third, a cosine to nothing at its sides
+HEADLIGHT_EDGE_M = 0.8  # and it dims out over this much inside the road's edges (it lights the road, not the dark)
 EGO_POOL = (70, 80, 96, 255)       # the lit road around the ego at night (see _l2_ego_pool)
 EGO_POOL_RINGS = ((1.6, 0.6, 0.55), (1.0, 0.38, 0.65))  # (x radius, y radius) in car widths, centre alpha
 HEAD_LIGHT = (244, 247, 251, 255)
@@ -430,17 +438,16 @@ class Layout2DrawMixin:
     view = self._l2_view
     surface = L2.road_surface(view.left_edge, view.right_edge, view.path or state.model_path)
     if surface:
-      top = min(s.left[1] for s in surface)
-      bottom = max(s.left[1] for s in surface)
-
-      def road_color(p):
-        return _with_alpha(pal.road, L2.road_alpha(p[1], top, bottom) * L2.side_fade(p[0]))
+      def road_color(p, fwd):
+        return _with_alpha(pal.road, L2.road_alpha(fwd) * L2.side_fade(p[0]))
       self._l2_strip([s.left for s in surface], [s.right for s in surface],
-                     [road_color(s.left) for s in surface], [road_color(s.right) for s in surface])
+                     [road_color(s.left, s.forward_m) for s in surface], [road_color(s.right, s.forward_m) for s in surface])
     sprites = self.__dict__.get("_l2_sprites_now")
     ego_frames = sprites[0].get(L2.EGO_SPRITE_KIND) if sprites else None
+    lamps = self._l2_ego_lamp_levels(state, view)
     if ego_frames and self._layout2_is_dark():
       self._l2_ego_pool(ego_frames)
+      self._l2_ego_beams(self._l2_exterior_lamps(state), view)
 
     def draw_segments(segments, base_color, opacity):
       for seg in segments:
@@ -480,8 +487,8 @@ class Layout2DrawMixin:
     ego = L2.car_box(0.0, L2.EGO_DEPTH)
     self._l2_car_decals(ego, pal)
     if ego_frames:
-      self._l2_ego_ground(ego_frames)
-      self._l2_sprite(0.0, L2.EGO_DEPTH, EGO_PAINT, 1.0, lamps=True, kind=L2.EGO_SPRITE_KIND)
+      self._l2_ego_ground(ego_frames, lamps)
+      self._l2_sprite(0.0, L2.EGO_DEPTH, EGO_PAINT, 1.0, lamps=True, kind=L2.EGO_SPRITE_KIND, levels=lamps)
     elif not self._l2_sprite(0.0, L2.EGO_DEPTH, pal.ego, 1.0, lamps=True):
       self._l2_car(ego, pal.ego, pal.ego_top, pal, lights=EGO_TAIL_LIGHT)
 
@@ -495,17 +502,76 @@ class Layout2DrawMixin:
       self._l2_ellipse_gradient(gx, gy - w * 0.12, w * rx, w * ry, _with_alpha(EGO_POOL, a), _with_alpha(EGO_POOL, 0.0),
                                 48)
 
-  def _l2_ego_ground(self, frames) -> None:
+  def _l2_exterior_lamps(self, state: ClusterUiState) -> int:
+    """0 off, 1 tail lamps, 2 low beam, 3 high beam: as the car reports them, else low beam when the theme is dark
+    (automatic headlamps; layout 3's always-dark scene does not count)."""
+    lamps = getattr(state, "exterior_lamps", None)
+    if lamps is not None:
+      return int(lamps)
+    return 2 if bool(self._current_theme().is_dark) else 0
+
+  def _l2_ego_lamp_levels(self, state: ClusterUiState, view) -> tuple[float, float, float]:
+    """The ego's left lamp, high stop lamp and right lamp, 0..1 of the brake-lit glow: the smoother's brake and
+    turn-signal levels (the red North American signal flashes the brake section), never below the tail lamps."""
+    tail = EGO_TAIL_LEVEL if self._l2_exterior_lamps(state) >= 1 else 0.0
+    left, stop, right = getattr(view, "ego_lamps", (0.0, 0.0, 0.0))
+    return max(tail, left), stop, max(tail, right)
+
+  def _l2_ego_beams(self, lamps: int, view=None) -> None:
+    """The headlamps' light on the road ahead at night: low beam a soft fan, high beam longer and wider. The beams
+    point where the car points (straight ahead in the scene), soft at their sides, fading out at their reach and
+    kept on the road between its edges when they are seen."""
+    beam = HEADLIGHT_BEAMS.get(min(int(lamps), 3))
+    if beam is None:
+      return
+    reach, spread, peak = beam
+    start = 1.5
+    fs = [start + (reach - start) * (i / 17.0) ** 1.3 for i in range(18)]
+    left_edge = view.left_edge if view is not None else ()
+    right_edge = view.right_edge if view is not None else ()
+
+    def alpha(f):
+      # brightest just past the ego's roof, out to nothing at the beam's reach, and never past the road's far fade
+      u = max(0.0, min(1.0, (f - start) / (0.32 * reach - start)))
+      t = max(0.0, min(1.0, (f - 0.32 * reach) / (0.68 * reach)))
+      return peak * u * u * (3.0 - 2.0 * u) * (1.0 - t) ** 1.3 * L2.road_alpha(f)
+
+    road = []  # the road's edges at each distance, None where they are not seen
+    for f in fs:
+      left, right = L2.lateral_at(left_edge, max(0.0, f)), L2.lateral_at(right_edge, max(0.0, f))
+      road.append((left, right) if left is not None and right is not None and right - left >= 2.0 else None)
+    peaks = [alpha(f) for f in fs]
+    depths = [L2.scene_depth(f) for f in fs]
+    widths = [1.0 + (spread - 1.0) * (f - start) / (reach - start) for f in fs]
+    rows, colors = [], []
+    for i in range(HEADLIGHT_ACROSS):
+      frac = -1.0 + 2.0 * i / (HEADLIGHT_ACROSS - 1)
+      across = 1.0 if abs(frac) <= 0.33 else 0.5 + 0.5 * math.cos(math.pi * (abs(frac) - 0.33) / 0.67)
+      row, cols = [], []
+      for k in range(len(fs)):
+        lat = frac * widths[k]
+        inside = 1.0
+        if road[k] is not None:
+          inside = max(0.0, min(1.0, min(lat - road[k][0], road[k][1] - lat) / HEADLIGHT_EDGE_M))
+        row.append(L2.project_depth(lat, depths[k]))
+        cols.append(_with_alpha(HEADLIGHT, peaks[k] * across * inside))
+      rows.append(row)
+      colors.append(cols)
+    for i in range(HEADLIGHT_ACROSS - 1):
+      self._l2_strip(rows[i], rows[i + 1], colors[i], colors[i + 1])
+
+  def _l2_ego_ground(self, frames, lamps=(1.0, 1.0, 1.0)) -> None:
     """Where the ego picture stands on the road: a dark contact shadow under its tyres and, at night, the red its
-    lit tail lamps throw on the road behind it."""
+    lit lamps throw on the road behind it (as bright as the brighter of the two)."""
     frame = frames[(0, 0)]
     w = L2.sprite_rect(frame, 0.0, L2.EGO_DEPTH)[2]
     gx, gy = L2.project_depth(0.0, L2.EGO_DEPTH)
     shadow = (0, 0, 0, 255)
     self._l2_ellipse_gradient(gx, gy - 2.0, w * 0.52, max(6.0, w * 0.07), _with_alpha(shadow, 0.8),
                               _with_alpha(shadow, 0.0), 40)
-    if self._layout2_is_dark():
-      self._l2_ellipse_gradient(gx, gy + w * 0.05, w * 0.62, w * 0.11, _with_alpha(TAIL_LIGHT, EGO_LAMP_SPILL),
+    spill = EGO_LAMP_SPILL * max(lamps[0], lamps[2])
+    if self._layout2_is_dark() and spill > 0.0:
+      self._l2_ellipse_gradient(gx, gy + w * 0.05, w * 0.62, w * 0.11, _with_alpha(TAIL_LIGHT, spill),
                                 _with_alpha(TAIL_LIGHT, 0.0), 40)
 
   def _l2_lead_label(self, state: ClusterUiState, pal: L2.Layout2Palette) -> None:
@@ -641,7 +707,8 @@ class Layout2DrawMixin:
     self._close_layout2_sprites()
     self._close_layout2_tbt()
 
-  def _l2_sprite(self, lateral_m: float, depth: float, paint, opacity: float, *, lamps: bool, kind: str = "car") -> bool:
+  def _l2_sprite(self, lateral_m: float, depth: float, paint, opacity: float, *, lamps: bool, kind: str = "car",
+                 levels: tuple[float, float, float] | None = None) -> bool:
     sprites = self.__dict__.get("_l2_sprites_now")
     if not sprites or opacity <= 0.0:
       return bool(sprites)
@@ -666,13 +733,23 @@ class Layout2DrawMixin:
           if lamp is None:
             continue
           sx, sy = w / frame.width, h / frame.height
-          glow = kind == L2.EGO_SPRITE_KIND  # the ego picture's lamps are lit: added on, bloom and all
-          if glow:
-            rl.begin_blend_mode(rl.BlendMode.BLEND_ADDITIVE)
-          rl.draw_texture_pro(lamp, rl.Rectangle(0.0, 0.0, lw, lh), rl.Rectangle(x + lx * sx, y + ly * sy, lw * sx, lh * sy),
-                              rl.Vector2(0.0, 0.0), 0.0, rl.Color(r, g, b, int(round(a * 0.85))))
-          if glow:
-            rl.end_blend_mode()
+          if kind != L2.EGO_SPRITE_KIND:
+            rl.draw_texture_pro(lamp, rl.Rectangle(0.0, 0.0, lw, lh), rl.Rectangle(x + lx * sx, y + ly * sy, lw * sx, lh * sy),
+                                rl.Vector2(0.0, 0.0), 0.0, rl.Color(r, g, b, int(round(a * 0.85))))
+            continue
+          # The ego picture's lamps glow: added on, bloom and all, each as bright as the car lights it (left lamp,
+          # high stop lamp, right lamp across the mask)
+          rl.begin_blend_mode(rl.BlendMode.BLEND_ADDITIVE)
+          cuts = (0.0, EGO_LAMP_SPLIT[0] * frame.width, EGO_LAMP_SPLIT[1] * frame.width, float(frame.width))
+          for i, level in enumerate(levels if levels is not None else (1.0, 1.0, 1.0)):
+            u0, u1 = max(lx, cuts[i]) - lx, min(lx + lw, cuts[i + 1]) - lx
+            alpha = int(round(a * 0.85 * max(0.0, min(1.0, level))))
+            if u1 <= u0 or alpha <= 0:
+              continue
+            rl.draw_texture_pro(lamp, rl.Rectangle(u0, 0.0, u1 - u0, lh),
+                                rl.Rectangle(x + (lx + u0) * sx, y + ly * sy, (u1 - u0) * sx, lh * sy),
+                                rl.Vector2(0.0, 0.0), 0.0, rl.Color(r, g, b, alpha))
+          rl.end_blend_mode()
         else:
           src = rl.Rectangle(0.0, 0.0, float(frame.width), float(frame.height))
           rl.draw_texture_pro(body, src, rl.Rectangle(x, y, w, h), rl.Vector2(0.0, 0.0), 0.0,

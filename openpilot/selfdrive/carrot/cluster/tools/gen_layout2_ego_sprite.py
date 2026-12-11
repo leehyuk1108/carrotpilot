@@ -11,9 +11,11 @@ opaque piece is kept, so a generator's corner mark or a stray speck does not wid
 
 The picture is then lit for the cluster's night scene, as a car render in a dark cluster is (--raw keeps it as is):
 a studio picture is lit from the front, so its rear face glares like a sticker on the dark road. The roof keeps its
-light, the rear face is shaded down to the bumper with the night's cool tint, and the two tail lamps are cut out into
-ego_traverse_lamp.png, a white mask with a soft bloom that the scene adds on in tail-light red, so they glow as lit
-lamps. Other red bits (reflectors, the high stop lamp) stay in the body. The detail and the angle are kept.
+light, the rear face is shaded down to the bumper with the night's cool tint. The two tail lamps and the high stop
+lamp (the red piece in the middle above them) are cut out into ego_traverse_lamp.png, a white mask with a soft bloom
+that the scene adds on in tail-light red as the car lights them (left and right lamps: tail, brake and the red North
+American turn signals; the middle one: brake only), and their lenses in the body are turned off (dark smoked red).
+The reflectors stay in the body. The detail and the angle are kept.
 
   python3 openpilot/selfdrive/carrot/cluster/tools/gen_layout2_ego_sprite.py <picture.png> [--width-m 2.2]
 (needs Pillow, numpy and scipy)
@@ -48,6 +50,7 @@ ROOF_LIGHT = 1.0        # the roof faces the sky: it keeps the picture's light
 FACE_LIGHT = (0.90, 0.62)  # the rear face, shaded from under the spoiler down to the bumper
 SHADE_TINT = np.array([0.94, 0.97, 1.03], np.float32)  # the night's cool ambient where it is shaded most
 LAMP_BLOOM = (5.0, 0.55)   # the lamp glow: blur radius in px and its strength
+LENS_OFF = np.array([0.30, 0.19, 0.21], np.float32)  # an unlit lamp lens: the lit red picture darkened to smoked red
 
 
 def roof_rows(pixels: np.ndarray) -> int:
@@ -72,13 +75,24 @@ def hud_style(car: Image.Image) -> tuple[Image.Image, Image.Image]:
   r, g, b = flat[..., 0], flat[..., 1], flat[..., 2]
   red = np.clip((r - np.maximum(g, b)) / 255.0, 0.0, 1.0)
 
-  labels, count = ndimage.label((red > 0.18) & (alpha > 128))
+  labels, count = ndimage.label((red > 0.12) & (alpha > 128))
   lamp = np.zeros((h, w), np.float32)
+  lens = np.zeros((h, w), bool)
   if count:
     sizes = ndimage.sum(np.ones_like(labels), labels, range(1, count + 1))
-    lamps = ndimage.binary_dilation(np.isin(labels, 1 + np.argsort(sizes)[::-1][:2]), iterations=1)
+    order = [1 + int(i) for i in np.argsort(sizes)[::-1]]
+    sides = ndimage.binary_dilation(np.isin(labels, order[:2]), iterations=1)
     lit = np.clip((red - 0.10) / 0.35, 0.0, 1.0) * np.clip((r / 255.0 - 0.25) / 0.5, 0.0, 1.0)
-    core = ndimage.gaussian_filter(np.where(lamps, lit, 0.0), 0.6)
+    core = ndimage.gaussian_filter(np.where(sides, lit, 0.0), 0.6)
+    lens = sides
+    top = np.nonzero(sides.any(axis=1))[0].min()
+    for label in order[2:]:
+      cy, cx = ndimage.center_of_mass(labels == label)
+      if w * 0.3 < cx < w * 0.7 and cy < top and sizes[label - 1] >= 12:
+        stop = ndimage.binary_dilation(labels == label, iterations=1)
+        core = np.maximum(core, ndimage.gaussian_filter(stop.astype(np.float32), 0.6))
+        lens = lens | stop
+        break
     radius, strength = LAMP_BLOOM
     bloom = ndimage.gaussian_filter(core, radius)
     lamp = np.maximum(core, np.clip(bloom / max(bloom.max(), 1e-6), 0.0, 1.0) * strength)
@@ -91,6 +105,9 @@ def hud_style(car: Image.Image) -> tuple[Image.Image, Image.Image]:
   light = ROOF_LIGHT * (1.0 - edge) + face * edge
   shade = ((1.0 - light) / (1.0 - FACE_LIGHT[1]))[:, None, None]
   lit_rgb = flat * light[:, None, None] * (1.0 + (SHADE_TINT - 1.0) * shade)
+  # the lamps' lenses turned off: the scene lights them
+  off = ndimage.gaussian_filter(ndimage.binary_dilation(lens, iterations=1).astype(np.float32), 0.8)[..., None]
+  lit_rgb = lit_rgb * (1.0 - off) + lit_rgb * LENS_OFF * off
 
   body = Image.fromarray(np.dstack([np.clip(lit_rgb, 0, 255), alpha]).astype(np.uint8), "RGBA")
   mask = np.clip(lamp * 255.0, 0, 255).astype(np.uint8)

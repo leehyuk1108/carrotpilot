@@ -583,6 +583,19 @@ class ClusterUiState:
     route_guidance: HudRouteGuidance | None = None
     # Layout 2's road pill: (label, name) pairs shown in turn, the road the car is on then the destination
     road_labels: tuple[tuple[str, str], ...] = ()
+    # The car's own lamps for layout 2/3's ego: the brake lamp as the car lights it (Traverse BCM 0x140; None when the
+    # car does not report it) and the hazard switch (left/right_signal stay off during hazards)
+    brake_lights: bool | None = None
+    hazard_lights: bool = False
+    # Tail lamps and beams as the car lights them (Traverse BCM 0x140): None when the car does not report them,
+    # else 0 off, 1 tail/parking lamps, 2 low beam, 3 high beam
+    exterior_lamps: int | None = None
+    # Blind-spot zones beyond lit/dark (GM 0x142): "none", "beside", "approaching", "receding" or "leaving", and the
+    # signed closing speed in km/h (+ = coming up from behind), 0 unless approaching or receding
+    left_blindspot_state: str = "none"
+    right_blindspot_state: str = "none"
+    left_blindspot_kph: float = 0.0
+    right_blindspot_kph: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)

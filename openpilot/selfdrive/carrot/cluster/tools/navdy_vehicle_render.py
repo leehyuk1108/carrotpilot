@@ -123,11 +123,25 @@ MODELS = {
   'ped': (ped_parts, ped_mat, (-0.5, 0.5, -0.2, 1.9), 1.75),
 }
 
-def render(kind, ppm=100, ss=3, elev=12.0, yaw=0.0, bounds=None):
+def render(kind, ppm=100, ss=3, elev=12.0, yaw=0.0, bounds=None, oblique=False, light=(-0.35, 0.90, -0.45),
+           ambient=(0.20, 0.62, 0.30), tone=(40.0, 185.0), contrast=1.0):
+  """oblique: the car is not turned on the spot but seen off to one side by a camera that looks straight ahead: the
+  picture plane stays upright and square to the car and the rays come in at elev (from above) and yaw (from the
+  side, + from the right), so its rear stays level and only its side and roof show slanted, as a car in the next
+  lane does from a forward camera. The picture plane passes through the model's origin.
+  light: the direction toward the light (x right, y up, z ahead of the car); ambient: (base, diffuse, sky) weights;
+  tone: (black level, range) of the grey out; contrast: the albedo's power (above 1 darkens glass, tyres, trim)."""
   parts, matf, b, H = MODELS[kind]
   if bounds: b = bounds
-  e = math.radians(elev); cy, sy_ = math.cos(math.radians(yaw)), math.sin(math.radians(yaw))
-  d = np.array([0, -math.sin(e), math.cos(e)]); u = np.array([0, math.cos(e), math.sin(e)]); r = np.array([1.0, 0, 0])
+  e = math.radians(elev)
+  if oblique:
+    tx, ty = math.tan(math.radians(yaw)), math.tan(e)
+    n = math.sqrt(tx*tx + ty*ty + 1.0)
+    d = np.array([tx/n, -ty/n, 1.0/n]); u = np.array([0, 1.0, 0]); r = np.array([1.0, 0, 0])
+    cy, sy_ = 1.0, 0.0
+  else:
+    cy, sy_ = math.cos(math.radians(yaw)), math.sin(math.radians(yaw))
+    d = np.array([0, -math.sin(e), math.cos(e)]); u = np.array([0, math.cos(e), math.sin(e)]); r = np.array([1.0, 0, 0])
   P = ppm*ss
   W, Hh = int((b[1]-b[0])*P), int((b[3]-b[2])*P)
   sx = b[0] + (np.arange(W)+0.5)/P; syv = b[3] - (np.arange(Hh)+0.5)/P
@@ -158,16 +172,17 @@ def render(kind, ppm=100, ss=3, elev=12.0, yaw=0.0, bounds=None):
   keys = [k for k in dd if k != 'shell']
   stack = np.stack([dd[k] for k in keys]); name = np.array(keys)[np.argmin(stack, axis=0)]
   alb, emi, glass, lamp = matf(name, lx, ly, lz, nx, ny, nz)
+  alb = alb ** contrast
   # world normal
   wx, wy, wz = cy*nx + sy_*nz, ny, -sy_*nx + cy*nz
-  Ld = np.array([-0.35, 0.90, -0.45]); Ld /= np.linalg.norm(Ld)
+  Ld = np.array(light, float); Ld /= np.linalg.norm(Ld)
   diff = np.maximum(wx*Ld[0]+wy*Ld[1]+wz*Ld[2], 0); hemi = 0.5+0.5*wy
   ao = 0.60 + 0.40*np.clip(ly/(0.75*H), 0, 1)
-  shade = alb*(0.20 + 0.62*diff + 0.30*hemi)*ao + emi
+  shade = alb*(ambient[0] + ambient[1]*diff + ambient[2]*hemi)*ao + emi
   V = -d; Hv = Ld+V; Hv /= np.linalg.norm(Hv)
   spec = np.maximum(wx*Hv[0]+wy*Hv[1]+wz*Hv[2], 0)
   shade += np.where(glass, 0.55*spec**40, 0.12*spec**24)
-  g = np.clip(40 + 185*np.clip(shade, 0, 1), 0, 240)
+  g = np.clip(tone[0] + tone[1]*np.clip(shade, 0, 1), 0, 240)
   img = np.zeros((Hh*W, 2)); img[idx, 0] = g; img[idx, 1] = 255
   lm = np.zeros(Hh*W); lm[idx[lamp]] = 255
   la = Image.fromarray(img[:, 1].reshape(Hh, W).astype(np.uint8))

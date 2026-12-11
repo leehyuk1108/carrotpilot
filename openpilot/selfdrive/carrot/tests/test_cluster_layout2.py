@@ -98,7 +98,10 @@ def test_road_lane_and_path_geometry():
   path = L2.path_ribbon(straight(0.0, 140.0))
   assert path[0].forward_m == pytest.approx(L2.PATH_NEAR_M) and path[-1].forward_m <= L2.PATH_FAR_M
   assert L2.path_alpha(L2.PATH_NEAR_M) == pytest.approx(0.55) and L2.path_alpha(L2.PATH_FAR_M) == pytest.approx(0.0)
-  assert L2.road_alpha(100.0, 100.0, 400.0) == 0.0 and L2.road_alpha(400.0, 100.0, 400.0) == pytest.approx(1.0)
+  # the road and its lines stay solid well ahead and fade out only over the far end
+  assert L2.road_alpha(L2.ROAD_NEAR_M) == 1.0 and L2.road_alpha(L2.FAR_FADE_FROM_M) == 1.0
+  assert 0.0 < L2.road_alpha(70.0) < 1.0 and L2.road_alpha(L2.SCENE_FAR_M) == pytest.approx(0.0)
+  assert L2.distance_fade(L2.FAR_FADE_FROM_M) == 1.0 and L2.distance_fade(L2.LINE_FADE_M) == pytest.approx(0.0)
 
 
 @pytest.mark.parametrize("meters, metric, expected", [
@@ -700,7 +703,7 @@ def test_the_smoother_integrates_the_distance_driven():
 
 def test_vehicle_sprites_are_the_navdy_car_at_this_scenes_angles():
   frames = L2.load_sprite_meta()
-  assert len(frames) == 4 * 13
+  assert len(frames) == 4 * 17
   for frame in frames.values():
     for suffix in ("", "_lamp"):
       assert (L2.SPRITE_DIR / f"{frame.name}{suffix}.png").is_file()
@@ -709,6 +712,22 @@ def test_vehicle_sprites_are_the_navdy_car_at_this_scenes_angles():
   assert ego.yaw_deg == 0 and ego.elev_deg == max(f.elev_deg for f in frames.values())
   left_far = L2.nearest_frame(frames, -3.5, L2.scene_depth(40.0))
   assert left_far.yaw_deg < 0 and left_far.elev_deg < ego.elev_deg
+  # a car in the next lane beside us is in reach of a frame, not clamped to a shallower angle
+  beside = L2.sprite_angles(-3.5, L2.scene_depth(0.5))[1]
+  assert min(f.yaw_deg for f in frames.values()) <= beside
+
+
+def test_a_car_off_to_one_side_is_seen_from_the_side_with_its_rear_level():
+  """The scene's camera looks straight ahead, so a car in the next lane is not turned: its rear (both tail lamps)
+  stays level however far to the side it is, and only its side shows."""
+  import numpy as np
+  from PIL import Image
+  for frame in L2.load_sprite_meta().values():
+    lamp = np.asarray(Image.open(L2.SPRITE_DIR / f"{frame.name}_lamp.png").convert("RGBA"))[..., 3] > 128
+    ys, xs = np.nonzero(lamp)
+    mid = (xs.min() + xs.max()) / 2.0
+    left, right = ys[xs < mid].mean(), ys[xs >= mid].mean()
+    assert abs(left - right) < 1.0, (frame.name, left, right)
 
 
 def test_a_sprite_stands_on_the_cars_ground_point_at_the_scene_scale():
@@ -823,7 +842,7 @@ def test_a_drawn_object_changes_kind_only_once_the_camera_keeps_the_new_class():
 def test_every_kind_has_sprites_at_the_same_angles():
   for kind in L2.SPRITE_KINDS:
     frames = L2.load_sprite_meta(kind=kind)
-    assert len(frames) == 4 * 13, kind
+    assert len(frames) == 4 * 17, kind
     for frame in frames.values():
       assert frame.name.startswith(f"{kind}_")
       for suffix in ("", "_lamp"):
@@ -871,13 +890,20 @@ def test_the_ego_is_lit_for_the_night_scene_with_its_two_tail_lamps_as_a_glowing
     solid = rows[..., 3] == 255
     return rows[..., :3][solid].mean()
   assert mean_lum(0.04, 0.2) > mean_lum(0.6, 0.78) * 1.2
-  # the mask is white, and lit at the two tail lamps only: left and right, in the middle band, not at the bumper
+  # the mask is white: the two tail lamps left and right in the middle band (not at the bumper), and the high stop
+  # lamp in the middle above them, at the top of the rear window (the scene splits the mask at EGO_LAMP_SPLIT)
+  import cluster_layout2_draw as D
   lit = lamp[..., 3] > 128
   assert (lamp[..., :3][lamp[..., 3] > 0] == 255).all()
   ys, xs = np.nonzero(lit)
+  lo, hi = (frame.width * f for f in D.EGO_LAMP_SPLIT)
+  side = (xs < lo) | (xs > hi)
   assert (xs < frame.width * 0.3).sum() > 100 and (xs > frame.width * 0.7).sum() > 100
-  assert ((xs > frame.width * 0.35) & (xs < frame.width * 0.65)).sum() == 0
-  assert frame.height * 0.35 < ys.min() and ys.max() < frame.height * 0.7
+  assert frame.height * 0.35 < ys[side].min() and ys[side].max() < frame.height * 0.7
+  assert 20 < (~side).sum() < 300 and ys[~side].max() < ys[side].min()
+  # the lenses are off in the body (the scene lights them as the car does): a dark smoked red, not a lit lamp
+  lens = body[..., :3][lit & ((np.arange(frame.width) < lo) | (np.arange(frame.width) > hi))[None, :]]
+  assert lens.mean() < 90 and lens[:, 0].mean() > lens[:, 1].mean() + 10
   # with a soft bloom around them: a faint glow just outside the lit pixels
   glow = (lamp[..., 3] > 8) & (lamp[..., 3] < 100)
   assert glow.sum() > lit.sum() * 0.3
@@ -903,10 +929,21 @@ def test_the_ego_lamps_are_added_on_in_the_tail_light_red():
   try:
     assert D.Layout2DrawMixin._l2_sprite(hud, 0.0, L2.EGO_DEPTH, D.EGO_PAINT, 1.0, lamps=True,
                                          kind=L2.EGO_SPRITE_KIND)
+    assert calls[0][1] == (255, 255, 255, 255)
+    assert calls[1:] == [("blend", "add"), ((0.0, 0.0, 30.0, 8.0), (*D.TAIL_LIGHT[:3], 217)), ("blend", None)]
+    # each lamp as bright as the car lights it: a mask across the width is cut at EGO_LAMP_SPLIT; a dark lamp is skipped
+    calls.clear()
+    width = L2.load_ego_meta()[(0, 0)].width
+    lo, hi = (width * f for f in D.EGO_LAMP_SPLIT)
+    hud._l2_sprites_now[1][L2.EGO_SPRITE_NAME] = (Tex(), Tex(), (100.0, 20.0, 160.0, 8.0))
+    D.Layout2DrawMixin._l2_sprite(hud, 0.0, L2.EGO_DEPTH, D.EGO_PAINT, 1.0, lamps=True, kind=L2.EGO_SPRITE_KIND,
+                                  levels=(1.0, 0.0, 0.38))
   finally:
     D.rl = real
-  assert calls[0][1] == (255, 255, 255, 255)
-  assert calls[1:] == [("blend", "add"), ((0.0, 0.0, 30.0, 8.0), (*D.TAIL_LIGHT[:3], 217)), ("blend", None)]
+  lamps = [c for c in calls[1:] if c[0] != "blend"]
+  assert [c[0] for c in lamps] == [(0.0, 0.0, pytest.approx(lo - 100.0), 8.0),
+                                   (pytest.approx(hi - 100.0), 0.0, pytest.approx(260.0 - hi), 8.0)]
+  assert [c[1][3] for c in lamps] == [217, round(255 * 0.85 * 0.38)]
 
 
 def test_the_ego_stands_on_a_lit_patch_of_road_with_its_shadow_and_at_night_its_lamps_red():
@@ -930,6 +967,79 @@ def test_the_ego_stands_on_a_lit_patch_of_road_with_its_shadow_and_at_night_its_
     shadow, *spill = ellipses
     assert shadow[4][:3] == (0, 0, 0) and abs(shadow[1] - gy) < 4 and shadow[2] == pytest.approx(w * 0.52)
     assert [e[4][:3] for e in spill] == ([D.TAIL_LIGHT[:3]] if dark else [])
+    # the red on the road follows the lamps: fainter with the tail lamps alone, none with every lamp off
+    for lamps, alpha in (((0.38, 0.0, 0.38), round(255 * D.EGO_LAMP_SPILL * 0.38)), ((0.0, 0.0, 0.0), None)):
+      ellipses.clear()
+      D.Layout2DrawMixin._l2_ego_ground(hud, frames, lamps)
+      assert [e[4][3] for e in ellipses[1:]] == ([alpha] if dark and alpha else [])
+
+
+def ego_lamps_over(states, start=100.0, dt=0.05):
+  sm = L2.Layout2Smoother()
+  return [sm.update(state, start + i * dt).ego_lamps for i, state in enumerate(states)]
+
+
+def test_the_ego_brake_lamps_follow_the_cars_own_lamp_or_else_the_pedal():
+  quiet = {"detected_vehicles": (), "radar_points": (), "camera_objects": ()}
+  lit = ego_lamps_over([base_state(brake_lights=True, brake=0.0, **quiet)] * 3)[-1]
+  assert lit == (1.0, 1.0, 1.0), "brake lamp lit (the pedal or openpilot braking): both lamps and the high stop lamp"
+  dark = ego_lamps_over([base_state(brake_lights=False, brake=0.4, **quiet)] * 3)[-1]
+  assert dark == (0.0, 0.0, 0.0), "the car's own lamp wins over the pedal"
+  pedal = ego_lamps_over([base_state(brake_lights=None, brake=0.4, **quiet)] * 3)[-1]
+  assert pedal == (1.0, 1.0, 1.0), "a car that does not report its lamp: the pedal"
+  assert ego_lamps_over([base_state(brake_lights=None, brake=0.0, **quiet)] * 3)[-1] == (0.0, 0.0, 0.0)
+
+
+def test_the_ego_turn_signal_flashes_its_red_lamp_whatever_the_brake_does():
+  quiet = {"detected_vehicles": (), "radar_points": (), "camera_objects": ()}
+  period, dt = L2.EGO_BLINK_PERIOD_S, 0.0625  # 12 frames a flash period, exact in binary
+  n = int(round(2 * period / dt)) + 1
+  left = ego_lamps_over([base_state(brake_lights=True, left_signal=True, right_signal=False, **quiet)] * n, dt=dt)
+  # the signalling side flashes from its first frame (lit half the period, dark the other half); the other lamp
+  # and the high stop lamp stay brake-lit
+  assert left[0] == (1.0, 1.0, 1.0)
+  assert [lamps[0] for lamps in left] == [1.0 if (i * dt) % period < period / 2 else 0.0 for i in range(n)]
+  assert all(lamps[1:] == (1.0, 1.0) for lamps in left)
+  hazard = ego_lamps_over([base_state(brake_lights=False, hazard_lights=True, left_signal=False, right_signal=False,
+                                      **quiet)] * n, dt=dt)
+  assert all(lamps[0] == lamps[2] and lamps[1] == 0.0 for lamps in hazard), "hazards: both sides flash together"
+  assert {lamps[0] for lamps in hazard} == {0.0, 1.0}
+
+
+def test_the_ego_lamp_levels_add_the_tail_lamps_and_headlamps_light_the_road_at_night():
+  import cluster_layout2_draw as D
+  view = L2.Layout2View(ego_lamps=(1.0, 0.0, 0.0))
+  for lamps, dark_theme, expected in ((None, True, 2), (None, False, 0), (0, True, 0), (1, False, 1), (3, False, 3)):
+    hud = types.SimpleNamespace(_current_theme=lambda dark=dark_theme: types.SimpleNamespace(is_dark=dark))
+    state = types.SimpleNamespace(exterior_lamps=lamps)
+    assert D.Layout2DrawMixin._l2_exterior_lamps(hud, state) == expected
+    hud._l2_exterior_lamps = lambda state, hud=hud: D.Layout2DrawMixin._l2_exterior_lamps(hud, state)
+    levels = D.Layout2DrawMixin._l2_ego_lamp_levels(hud, state, view)
+    tail = D.EGO_TAIL_LEVEL if expected >= 1 else 0.0
+    assert levels == (1.0, 0.0, tail), "a flashing or brake-lit lamp over the tail lamps; the stop lamp has no tail"
+
+  strips = []
+  hud = types.SimpleNamespace(_l2_strip=lambda lefts, rights, cl, cr: strips.append((lefts, rights, cl, cr)))
+  reach = {}
+  for lamps in (0, 1, 2, 3):
+    strips.clear()
+    D.Layout2DrawMixin._l2_ego_beams(hud, lamps)
+    if lamps < 2:
+      assert strips == [], "no beams without the headlamps"
+      continue
+    lit = [(p, c) for lefts, rights, cl, cr in strips for p, c in zip(lefts + rights, cl + cr, strict=True) if c[3] > 0]
+    assert lit and max(c[3] for _p, c in lit) <= round(255 * D.HEADLIGHT_BEAMS[lamps][2])
+    reach[lamps] = min(p[1] for p, _c in lit)
+  assert reach[3] < reach[2], "high beam reaches farther (higher up the screen)"
+  # kept on the road: nothing lit outside the road's edges
+  strips.clear()
+  view = L2.Layout2View(left_edge=straight(-2.0), right_edge=straight(2.0))
+  D.Layout2DrawMixin._l2_ego_beams(hud, 3, view)
+  for lefts, rights, cl, cr in strips:
+    for p, c in zip(lefts + rights, cl + cr, strict=True):
+      if c[3] > 0:
+        depth = L2.FOCAL * L2.CAMERA_HEIGHT_M / (p[1] - L2.HORIZON_Y)
+        assert abs((p[0] - L2.SCENE_CENTER_X) * depth / L2.FOCAL) < 2.0
 
 
 def test_the_live_hud_reads_camera_objects_from_the_raw_can_socket_only_on_a_gm():
@@ -1010,3 +1120,95 @@ def test_gm_radar_speed_is_corrected_from_the_line_of_sight():
   car = types.SimpleNamespace(trackId=5, dRel=40.0, yRel=0.3, vRel=-3.0, vLead=float("nan"), yvRel=0.0,
                               aRel=float("nan"), measured=True)
   assert live_track_to_radar_point(car, 0, 100.0, radial_range_rate=True).absolute_speed_kph == pytest.approx(89.2, abs=0.1)
+
+
+def side_car(view, side):
+  return [c for c in view.cars if (c.lateral_m < -1.6 if side == "left" else c.lateral_m > 1.6)]
+
+
+BSM_QUIET = {"detected_vehicles": (), "radar_points": (), "lanes": (), "left_road_edge_points": (),
+             "right_road_edge_points": ()}
+
+
+def test_a_lit_blind_spot_with_no_car_in_view_shows_one_beside_us_in_the_next_lane():
+  sm = L2.Layout2Smoother()
+  state = base_state(speed_kph=60.0, left_blindspot=True, left_blindspot_state="beside", camera_objects=(), **BSM_QUIET)
+  view = frames(sm, [state] * 20)
+  cars = side_car(view, "left")
+  assert len(cars) == 1 and cars[0].blindspot and cars[0].opacity > 0.9
+  # one lane width over (the lane lines' when seen, else the reported lane width), right beside us
+  assert cars[0].lateral_m == pytest.approx(-state.lane_width_m) and abs(cars[0].forward_m - L2.BSM_BESIDE_M) < 1.0
+  sm = L2.Layout2Smoother()
+  view = frames(sm, [replace(state, lanes=(lane(-1.7), lane(1.9)))] * 20)
+  assert side_car(view, "left")[0].lateral_m == pytest.approx(-1.7 - 3.6 / 2, abs=0.05)
+  assert side_car(view, "right") == []
+  # a car the camera already has in that lane is the zone's car: no second one
+  sm = L2.Layout2Smoother()
+  view = frames(sm, [base_state(speed_kph=60.0, right_blindspot=True, right_blindspot_state="beside",
+                                camera_objects=(cam(4, "car", 3.0, 3.5),), **BSM_QUIET)] * 20)
+  assert len(side_car(view, "right")) == 1
+
+
+def test_a_car_coming_up_from_behind_enters_from_behind_and_the_camera_takes_it_on():
+  sm = L2.Layout2Smoother()
+  behind = base_state(speed_kph=60.0, right_blindspot=True, right_blindspot_state="approaching",
+                      right_blindspot_kph=18.0, camera_objects=(), **BSM_QUIET)
+  first = frames(sm, [behind] * 2)
+  start = side_car(first, "right")[0]
+  assert start.forward_m < 0.0 and start.key.startswith("zR")
+  view = frames(sm, [behind] * 20, start=100.1)
+  moved = side_car(view, "right")[0]
+  assert moved.key == start.key and moved.forward_m > start.forward_m + 3.0, "it moves up at the closing speed"
+  # it overtakes: the camera sees it ahead on that side; the same car goes on, no second one pops up
+  ahead = replace(behind, right_blindspot=False, right_blindspot_state="none", right_blindspot_kph=0.0)
+  for i, forward in enumerate((4.0, 5.0, 6.0, 7.0, 8.0, 9.0)):
+    view = sm.update(replace(ahead, camera_objects=(cam(7, "car", forward, 3.4),)), 101.1 + i * 0.05)
+    cars = side_car(view, "right")
+    assert [c.key for c in cars] == [start.key] and cars[0].opacity > 0.9
+  assert cars[0].forward_m > 5.0
+
+
+def test_a_car_we_pass_is_carried_into_the_blind_spot_and_falls_behind():
+  sm = L2.Layout2Smoother()
+  base = base_state(speed_kph=80.0, **BSM_QUIET)
+  t = 100.0
+  for i in range(40):  # we pass it at 15 km/h: 0.2 m a frame
+    view = sm.update(replace(base, camera_objects=(cam(3, "car", 9.0 - 0.2 * i, -3.5),)), t)
+    t += 0.05
+  key = side_car(view, "left")[0].key
+  # the camera loses it beside us and the zone lights: it stays where it was, glowing, and falls back
+  passing = replace(base, camera_objects=(), left_blindspot=True, left_blindspot_state="receding", left_blindspot_kph=-15.0)
+  last = side_car(view, "left")[0].forward_m
+  assert 1.0 < last < 2.0
+  for _ in range(20):
+    view = sm.update(passing, t)
+    t += 0.05
+    cars = side_car(view, "left")
+    assert [c.key for c in cars] == [key] and cars[0].opacity > 0.9
+    assert cars[0].forward_m <= last + 0.05
+    last = cars[0].forward_m
+  assert cars[0].glow > 0.9 and last < -1.5
+  # the zone goes dark: it fades out going the way it went
+  dark = replace(passing, left_blindspot=False, left_blindspot_state="none", left_blindspot_kph=0.0)
+  for _ in range(30):
+    view = sm.update(dark, t)
+    t += 0.05
+  assert side_car(view, "left") == []
+
+
+def test_the_live_parser_reads_the_lamps_and_blind_spot_detail_from_car_state():
+  car = pytest.importorskip("openpilot.cereal").car
+  import cluster_route_replay as RR
+  cs = car.CarState.new_message()
+  assert RR.car_lamps_and_blindspots(cs.as_reader()) == {
+    "brake_lights": None, "hazard_lights": False, "exterior_lamps": None, "left_blindspot_state": "none",
+    "left_blindspot_kph": 0.0, "right_blindspot_state": "none", "right_blindspot_kph": 0.0}
+  cs.brakeLightsValid, cs.brakeLights, cs.hazardLights = True, True, True
+  cs.exteriorLamps.valid, cs.exteriorLamps.parkingLights, cs.exteriorLamps.lowBeam = True, True, True
+  cs.blindspotApproach.valid = True
+  cs.blindspotApproach.right.state, cs.blindspotApproach.right.approachKph = "approaching", 12.5
+  out = RR.car_lamps_and_blindspots(cs.as_reader())
+  assert out["brake_lights"] is True and out["hazard_lights"] is True and out["exterior_lamps"] == 2
+  assert (out["right_blindspot_state"], out["right_blindspot_kph"]) == ("approaching", 12.5)
+  cs.exteriorLamps.highBeam = True
+  assert RR.car_lamps_and_blindspots(cs.as_reader())["exterior_lamps"] == 3

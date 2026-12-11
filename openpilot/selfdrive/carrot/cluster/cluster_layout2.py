@@ -104,6 +104,9 @@ SCENE_FAR_M = 92.0
 PATH_FAR_M = 70.0
 PATH_NEAR_M = 1.5   # starts under the ego's rear, so it does not show between the ego's wheels
 LINE_FADE_M = 95.0
+# The road and its lines stay solid out to here and fade out only over the far end (SCENE_FAR_M, LINE_FADE_M); a
+# gradient over the whole length started fading a few car lengths ahead.
+FAR_FADE_FROM_M = 40.0
 SIDE_FADE_FRACTION = 0.16
 CAR_WIDTH_M = 1.86
 CAR_HEIGHT_M = 1.44
@@ -173,8 +176,14 @@ def side_fade(x: float) -> float:
   return min(1.0, edge / SIDE_FADE_FRACTION)
 
 
+def far_fade(forward_m: float, far_m: float) -> float:
+  """1 out to FAR_FADE_FROM_M, then a smoothstep down to 0 at far_m."""
+  t = max(0.0, min(1.0, (forward_m - FAR_FADE_FROM_M) / max(1.0, far_m - FAR_FADE_FROM_M)))
+  return 1.0 - t * t * (3.0 - 2.0 * t)
+
+
 def distance_fade(forward_m: float) -> float:
-  return max(0.0, min(1.0, 1.1 - forward_m / LINE_FADE_M))
+  return far_fade(forward_m, LINE_FADE_M)
 
 
 def lateral_at(points: tuple[ModelPathPoint, ...], forward_m: float, shift_m: float = 0.0) -> float | None:
@@ -242,11 +251,9 @@ def road_surface(left_edge: tuple[ModelPathPoint, ...], right_edge: tuple[ModelP
   return out
 
 
-def road_alpha(sample_y: float, top_y: float, bottom_y: float) -> float:
-  """The mock's vertical road gradient: transparent at the far end, 75 % at 45 % of the way down, opaque near."""
-  span = max(1.0, bottom_y - top_y)
-  t = max(0.0, min(1.0, (sample_y - top_y) / span))
-  return t / 0.45 * 0.75 if t < 0.45 else 0.75 + (t - 0.45) / 0.55 * 0.25
+def road_alpha(forward_m: float) -> float:
+  """The road is solid out to FAR_FADE_FROM_M and fades out over its far end, at SCENE_FAR_M."""
+  return far_fade(forward_m, SCENE_FAR_M)
 
 
 @dataclass(frozen=True, slots=True)
@@ -356,6 +363,7 @@ class CarCandidate:
   blindspot: bool = False
   kind: str = "car"
   confirmed: bool = True    # False: a radar track the camera does not cover, drawn after RADAR_HOLD_S
+  zone: bool = False        # a stand-in for a car the blind-spot zone reports
 
 
 def camera_kind_at(objects, forward_m: float, lateral_m: float) -> tuple[int, str] | None:
@@ -468,6 +476,21 @@ MOVING_SHOW_MPS = 2.5
 MOVING_HIDE_MPS = 1.2
 ONCOMING_MPS = 1.0
 GLOW_FADE_S = 0.35
+# The ego's lamps (layout 2/3's Traverse picture): left, high stop lamp, right, 0..1 of the brake-lit glow
+EGO_BLINK_PERIOD_S = 0.75   # the GM flasher, ~80 a minute; left/rightBlinker are the stalk, steady while it is on
+EGO_LAMP_FADE_S = 0.05      # LED lamps: on and off almost at once
+BRAKE_PEDAL_LIT = 0.02      # a car that does not report its brake lamp: lit when the pedal is pressed at all
+# A car in a blind-spot zone (GM 0x142 gives no distance, only lit and the closing speed): it is drawn in the next
+# lane, coming up from behind at its closing speed, beside us without one, and falling back when we pass it; a car
+# the radar or camera had there is carried into the zone and out of it again (see Layout2Smoother._bsm_candidates).
+BSM_BACK_M = -4.5           # a car coming up from behind enters here (below the scene's bottom edge)
+BSM_FRONT_M = 2.5           # the zone's front: by our front door
+BSM_BESIDE_M = 0.5          # a lit zone without a speed: right beside us
+BSM_BESIDE_TAU_S = 1.2
+BSM_COVER_FORWARD_M = 12.0  # a tracked car in that lane nearer than this is the zone's car: no stand-in
+BSM_TAKEOVER_FORWARD_M = 9.0  # a zone car and a tracked car this far apart are the same car
+BSM_TAKEOVER_LATERAL_M = 2.2
+BSM_LANE_M = 3.5            # the next lane's centre when no lane line is seen
 ACCEL_TAU_S = 0.2
 ALERT_FADE_IN_S = 0.18
 ALERT_FADE_OUT_S = 0.3
@@ -527,6 +550,7 @@ class SmoothCar:
   kind_since: float = 0.0
   born: float = 0.0        # when this track started; an unconfirmed one fades in only after RADAR_HOLD_S
   confirmed: bool = True
+  zone: bool = False       # has been a blind-spot stand-in: links to a tracked car across BSM_TAKEOVER_FORWARD_M
 
   @property
   def opacity(self) -> float:
@@ -582,6 +606,7 @@ class Layout2View:
   alert_opacity: float = 0.0
   travel_m: float = 0.0
   turn_progress: float | None = None
+  ego_lamps: tuple[float, float, float] = (0.0, 0.0, 0.0)  # left, high stop, right: 0 off .. 1 brake-lit
 
 
 def lane_keys(lanes) -> dict[str, tuple[tuple[ModelPathPoint, ...], str]]:
@@ -616,6 +641,11 @@ class Layout2Smoother:
     self.turn_key: tuple | None = None
     self.turn_start_m = 0.0
     self.turn_progress = 0.0
+    self.ego_lamps = [0.0, 0.0, 0.0]
+    self.blink_since: float | None = None
+    self.zone_forward: list[float | None] = [None, None]  # the blind-spot stand-in's place, left and right
+    self.zone_key = ["", ""]                               # its key: a new one for every car the zone reports
+    self.zone_count = 0
 
   def update(self, state: ClusterUiState, now: float) -> Layout2View:
     dt = 0.0 if self.last_t is None else now - self.last_t
@@ -625,6 +655,7 @@ class Layout2Smoother:
       self.cars.clear()
       self.alias.clear()
       self.alert = None
+      self.zone_forward = [None, None]
       dt = 0.0
     self.last_t = now
     self.now = now
@@ -639,11 +670,90 @@ class Layout2Smoother:
     lead = lead_one(state)
     if lead is not None:
       self.lead_radar = lead_is_radar(lead)
-    self._update_cars(car_candidates(state), dt, snap)
+    candidates = car_candidates(state)
+    self._update_cars(candidates + self._bsm_candidates(state, candidates, dt), dt, snap)
+    self._update_ego_lamps(state, dt, snap)
     self.accel += (float(state.accel_mps2 or 0.0) - self.accel) * (1.0 if snap else ease(dt, ACCEL_TAU_S))
     self._update_alert(getattr(state, "alert", None), dt, snap)
     self._update_turn(getattr(state, "route_guidance", None), dt, snap)
     return self._view()
+
+  def _update_ego_lamps(self, state: ClusterUiState, dt: float, snap: bool) -> None:
+    """The ego's lamps as the car lights them: brake from the car's own brake lamp (the pedal, or openpilot braking,
+    lights it), the red North American turn signals flashing on their side (both for the hazards) whatever the brake
+    does, and the high stop lamp with the brake only."""
+    brake_lights = getattr(state, "brake_lights", None)
+    brake = bool(brake_lights) if brake_lights is not None else float(state.brake or 0.0) > BRAKE_PEDAL_LIT
+    hazard = bool(getattr(state, "hazard_lights", False))
+    signals = (bool(state.left_signal) or hazard, bool(state.right_signal) or hazard)
+    if not any(signals):
+      self.blink_since = None
+    elif self.blink_since is None:
+      self.blink_since = self.now  # one flasher for both sides: the first flash is lit at once
+    flash = self.blink_since is not None and (self.now - self.blink_since) % EGO_BLINK_PERIOD_S < EGO_BLINK_PERIOD_S * 0.5
+    side = [1.0 if (flash if signal else brake) else 0.0 for signal in signals]
+    targets = (side[0], 1.0 if brake else 0.0, side[1])
+    for i, target in enumerate(targets):
+      self.ego_lamps[i] = target if snap else approach(self.ego_lamps[i], target, dt, EGO_LAMP_FADE_S)
+
+  def _next_lane_lateral(self, sign: float, lane_width_m: float) -> float:
+    """The next lane's centre on one side (-1 left, +1 right) by us, from the lane lines when they are seen."""
+    i = LINE_GRID_M.index(3.0)
+    left, right = self.lines.get("L1"), self.lines.get("R1")
+    width = lane_width_m if lane_width_m and 2.5 <= lane_width_m <= 5.0 else BSM_LANE_M
+    if left is not None and right is not None and left.present and right.present:
+      width = max(2.5, min(5.0, right.lateral[i] - left.lateral[i]))
+    line = left if sign < 0.0 else right
+    if line is not None and line.present:
+      return line.lateral[i] + sign * width * 0.5
+    return sign * width
+
+  def _bsm_candidates(self, state: ClusterUiState, candidates: list[CarCandidate], dt: float) -> list[CarCandidate]:
+    """A stand-in car for each lit blind-spot zone that no tracked car covers. It starts where a tracked car on that
+    side was last (we are passing it), else at BSM_BACK_M when it comes up from behind, else beside us; it moves at
+    the zone's closing speed. When a tracked car takes the place (it overtook us) or the zone goes dark, the stand-in
+    stops: the smoother coasts it on and a tracked car near it takes it over (BSM_TAKEOVER_*)."""
+    ego_mps = max(0.0, float(state.speed_kph or 0.0) / 3.6)
+    out = []
+    zones = ((state.left_blindspot, getattr(state, "left_blindspot_state", "none"),
+              float(getattr(state, "left_blindspot_kph", 0.0) or 0.0)),
+             (state.right_blindspot, getattr(state, "right_blindspot_state", "none"),
+              float(getattr(state, "right_blindspot_kph", 0.0) or 0.0)))
+    for index, (lit, zone_state, kph) in enumerate(zones):
+      sign = -1.0 if index == 0 else 1.0
+      covered = any(not c.zone and 1.6 < sign * c.lateral_m < 6.0 and -8.0 < c.forward_m < BSM_COVER_FORWARD_M
+                    for c in candidates)
+      if not lit or covered:
+        self.zone_forward[index] = None
+        continue
+      lateral = self._next_lane_lateral(sign, float(state.lane_width_m or 0.0))
+      speed = kph / 3.6 if zone_state in ("approaching", "receding") else 0.0
+      forward = self.zone_forward[index]
+      if forward is None:
+        self.zone_count += 1
+        self.zone_key[index] = f"z{'LR'[index]}{self.zone_count}"
+        passing = [car.forward for car in self.cars.values()
+                   if 1.6 < sign * car.lateral < 6.0 and -8.0 < car.forward < BSM_COVER_FORWARD_M and not car.lead]
+        if passing:
+          forward = min(passing, key=abs)
+        elif zone_state == "approaching":
+          forward = BSM_BACK_M
+        elif zone_state == "receding":
+          forward = BSM_FRONT_M
+        else:
+          forward = BSM_BESIDE_M
+      start = forward
+      if zone_state in ("approaching", "receding", "leaving"):
+        forward += speed * dt
+      else:
+        forward += (BSM_BESIDE_M - forward) * ease(dt, BSM_BESIDE_TAU_S)
+      # never past the zone's front by itself (a tracked car takes it on), nor behind where it enters
+      forward = max(BSM_BACK_M, min(max(BSM_FRONT_M, start), forward))
+      self.zone_forward[index] = forward
+      # shown whatever our speed (a car beside us at a light too): never slower than a moving car
+      ground = max(MOVING_SHOW_MPS * 1.5, ego_mps + speed)
+      out.append(CarCandidate(self.zone_key[index], forward, lateral, ground, blindspot=True, zone=True))
+    return out
 
   def _update_turn(self, guidance, dt: float, snap: bool) -> None:
     """How far along the way to the next maneuver we are, from the distance it had when it was first announced."""
@@ -706,7 +816,11 @@ class Layout2Smoother:
           if not c.lead and KIND_FAMILY.get(o.kind) != KIND_FAMILY.get(c.kind):
             continue  # a person never takes over a car's fading track
           dx, dy = abs(o.forward - c.forward_m), abs(o.lateral - c.lateral_m)
-          if dx < max(3.0, 0.12 * abs(c.forward_m)) and dy < 1.3 and (best is None or dx + dy < best[0]):
+          if c.zone or o.zone:  # a blind-spot stand-in and a tracked car: the zone has no distance, link wide
+            near = dx < BSM_TAKEOVER_FORWARD_M and dy < BSM_TAKEOVER_LATERAL_M
+          else:
+            near = dx < max(3.0, 0.12 * abs(c.forward_m)) and dy < 1.3
+          if near and (best is None or dx + dy < best[0]):
             best = (dx + dy, kk)
         if best is not None:
           k = best[1]
@@ -739,6 +853,7 @@ class Layout2Smoother:
           car.kind = car.kind_cand
       if c.confirmed or c.lead or now - car.born >= RADAR_HOLD_S:
         car.confirmed = True
+      car.zone = car.zone or c.zone
       car.lead, car.present, car.last_t, car.coast = c.lead, True, now, None
       car.hist = [h for h in (car.hist or []) if now - h[0] <= COAST_WINDOW_S] + [(now, c.forward_m)]
       self.cars[k] = car
@@ -798,13 +913,15 @@ class Layout2Smoother:
       alert_opacity=self.alert.opacity if self.alert is not None else 0.0,
       travel_m=self.travel_m,
       turn_progress=self.turn_progress if self.turn_key is not None else None,
+      ego_lamps=(self.ego_lamps[0], self.ego_lamps[1], self.ego_lamps[2]),
     )
 
 
 # --- vehicle sprites -----------------------------------------------------------------------------------------------
-# The Navdy HUD's car (its SDF renderer, tools/navdy_vehicle_render.py) rendered for this scene: 4 elevations x 13
-# yaws in assets/layout2_vehicles (tools/gen_layout2_vehicle_sprites.py). Grey, painted by the draw tint; the lamp
-# masks are tinted separately. Each frame is placed by the ground point under the car's rear centre.
+# The Navdy HUD's car (its SDF renderer, tools/navdy_vehicle_render.py) rendered for this scene: 4 elevations x 17
+# yaws in assets/layout2_vehicles (tools/gen_layout2_vehicle_sprites.py), seen from the side as a forward camera sees a
+# car off to one side (its rear level) and lit from above like the ego picture. Grey, painted by the draw tint; the
+# lamp masks are tinted separately. Each frame is placed by the ground point under the car's rear centre.
 # The same renderer's truck, motorcycle and pedestrian (meta_<kind>.txt, <kind>_e*_y*.png; a person stands on its
 # feet and has no lamps) are drawn for what the GM camera classifies (2026-12-01).
 SPRITE_KINDS = ("car", "truck", "moto", "ped")
