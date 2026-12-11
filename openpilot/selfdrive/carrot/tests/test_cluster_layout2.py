@@ -508,13 +508,13 @@ def test_layout2_draws_every_section_in_both_themes(renderer_class):
                    if (lambda p: p[2] > p[0] + 60)(image.getpixel((x, y))))
         assert blue > box.width * box.height * 0.15, "the lead is drawn blue where the road scene puts it"
         assert image.getpixel((960, 470)) != bg, "road surface reaches the bottom"
-    # display mode 3 with a live map: the map card is left out for now, the card draws as in mode 2
+    # a live map: the map card is left out for now (L2_MAP_CARD), the card draws the guidance or the vehicle
     from cluster_models import NaviDashboardState, NaviMediaFrame
 
     def no_map(*_args):
       raise AssertionError("map card drawn")
     renderer._l2_map_card = no_map
-    renderer.set_display_layout(CFG.CLUSTER_DISPLAY_MODE_LAYOUT2_MAP)
+    renderer.set_display_layout(CFG.CLUSTER_DISPLAY_MODE_LAYOUT2)
     map_frame = NaviMediaFrame(key="render:map_main", sequence=3, present=True, mime="image/rgba", width=2, height=2,
                                data=bytes(16))
     renderer.render_to_png_bytes(replace(navi, navi_dashboard=NaviDashboardState(connected=True, endpoint="test",

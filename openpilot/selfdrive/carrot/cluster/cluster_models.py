@@ -558,6 +558,10 @@ class ClusterUiState:
     network_connected: bool = False
     egpu_active: bool = False
     external_compute_label: str = ''
+    # carrotMan's next speed camera (xSpdLimit / xSpdDist / xSpdType) while one is ahead, for layout 3
+    speed_camera_kph: int | None = None
+    speed_camera_distance_m: int | None = None
+    speed_camera_type: int | None = None
     external_nav_active: bool = False
     vehicle_navi_available: bool = False
     steering_output: float | None = None

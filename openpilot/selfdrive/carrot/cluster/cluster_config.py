@@ -88,17 +88,17 @@ CLUSTER_SCREEN_MODE_NAVI = 6
 CLUSTER_SCREEN_MODE_PARAM = "ClusterHudScreenMode"
 # ClusterHudDisplayMode (same name and range as huni6 cluster_egpu): which external HUD layout to show. 0 off (the
 # panel stays dark, as with ignition off), 1 the current layout (default), 2 the 9.2-inch speed / road scene /
-# navigation-or-vehicle card layout (cluster_layout2.py); 3-6 are kept for later layouts and show layout 1 until
-# they exist.
+# navigation-or-vehicle card layout (cluster_layout2.py), 3 the "custom cluster v13.2" speed / speed camera / clock /
+# music layout (cluster_layout3.py); 4-6 are kept for later layouts and show layout 1 until they exist.
 CLUSTER_DISPLAY_MODE_PARAM = "ClusterHudDisplayMode"
 CLUSTER_DISPLAY_MODE_OFF = 0
 CLUSTER_DISPLAY_MODE_CURRENT = 1
 CLUSTER_DISPLAY_MODE_LAYOUT2 = 2
-CLUSTER_DISPLAY_MODE_LAYOUT2_MAP = 3  # layout 2 with the Carrot Navi map in its card while navigating
+CLUSTER_DISPLAY_MODE_LAYOUT3 = 3
 CLUSTER_DISPLAY_MODE_MAX = 6
 CLUSTER_DISPLAY_MODE_DEFAULT = CLUSTER_DISPLAY_MODE_CURRENT
 # Display modes that have their own layout so far; the others fall back to CLUSTER_DISPLAY_MODE_CURRENT.
-CLUSTER_DISPLAY_LAYOUTS = frozenset({CLUSTER_DISPLAY_MODE_CURRENT, CLUSTER_DISPLAY_MODE_LAYOUT2, CLUSTER_DISPLAY_MODE_LAYOUT2_MAP})
+CLUSTER_DISPLAY_LAYOUTS = frozenset({CLUSTER_DISPLAY_MODE_CURRENT, CLUSTER_DISPLAY_MODE_LAYOUT2, CLUSTER_DISPLAY_MODE_LAYOUT3})
 # ClusterHudVehicleSlot1..4: what each cell of layout 2's vehicle card shows (cluster_layout2.vehicle_card_cells).
 # The numbers are the carrot web options; all four at AUTO keep the card as the car reports it.
 CLUSTER_VEHICLE_SLOT_PARAMS = tuple(f"ClusterHudVehicleSlot{n}" for n in range(1, 5))

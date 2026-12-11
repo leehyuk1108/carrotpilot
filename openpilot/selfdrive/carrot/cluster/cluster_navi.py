@@ -28,6 +28,25 @@ MAX_ROAD_LIMIT_KPH = 200
 ROAD_LIMIT_STEP_KPH = 10
 
 
+SPEED_BUMP_SDI_TYPE = 22
+
+
+def speed_camera_ahead(carrot_man: Any, safety_factor: float = 1.0) -> tuple[int | None, int | None, int | None]:
+    """(posted limit km/h, distance m, carrot SDI type) of the speed camera carrotMan is slowing for, else Nones.
+
+    carrotMan's xSpdLimit is the target, the posted limit times AutoNaviSpeedSafetyFactor; this gives the sign's value
+    back. Speed bumps (type 22) are not cameras. Section enforcement in progress (type 4) gives the distance left."""
+    if carrot_man is None:
+        return None, None, None
+    limit = _int(carrot_man, "xSpdLimit")
+    distance = _int(carrot_man, "xSpdDist")
+    kind = _int(carrot_man, "xSpdType", -1)
+    if limit <= 0 or distance <= 0 or kind < 0 or kind == SPEED_BUMP_SDI_TYPE:
+        return None, None, None
+    factor = safety_factor if 0.5 <= safety_factor <= 1.5 else 1.0
+    return int(round(limit / factor)), distance, kind
+
+
 def resolve_navi_speed_limit(
     base_limit_kph: int | None,
     base_source: str | None,

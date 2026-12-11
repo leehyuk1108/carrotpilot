@@ -14,11 +14,9 @@ import pyray as rl
 
 try:
   import cluster_layout2 as L2
-  from cluster_config import CLUSTER_DISPLAY_MODE_LAYOUT2_MAP
   from cluster_models import ClusterUiState
 except ModuleNotFoundError:
   from openpilot.selfdrive.carrot.cluster import cluster_layout2 as L2
-  from openpilot.selfdrive.carrot.cluster.cluster_config import CLUSTER_DISPLAY_MODE_LAYOUT2_MAP
   from openpilot.selfdrive.carrot.cluster.cluster_models import ClusterUiState
 
 FONT_DIR = Path(__file__).resolve().parents[2] / "assets" / "fonts"
@@ -689,9 +687,8 @@ class Layout2DrawMixin:
       self._l2_card_frame(x0, y0, w, h, pal)
       self._l2_vehicle_card(state, pal, x0, y0, w, h)
       return
-    # display mode 3 put the map in the card; it is left out for now (L2_MAP_CARD), so 3 draws as 2
-    map_frame = self._l2_map_frame(state) \
-      if L2_MAP_CARD and getattr(self, "display_layout", None) == CLUSTER_DISPLAY_MODE_LAYOUT2_MAP else None
+    # the Carrot Navi map in the card: left out for now (L2_MAP_CARD); display mode 3 became layout 3 (2026-12-11)
+    map_frame = self._l2_map_frame(state) if L2_MAP_CARD else None
     if map_frame is not None:
       self._l2_card_frame(x0, y0, w, h, pal)
       self._l2_map_card(state, pal, x0, y0, w, h, map_frame)
@@ -1074,7 +1071,7 @@ class Layout2DrawMixin:
 
 L2_DESIGN_WIDTH = 1920.0
 L2_DESIGN_HEIGHT = 480.0
-L2_MAP_CARD = False       # display mode 3's map in the card: left out for now (2026-12-09), mode 3 draws as 2
+L2_MAP_CARD = False       # the Carrot Navi map in the card: left out for now (2026-12-09)
 L2_TBT_CARD_H = 120.0     # the turn card over the route card while navigating
 L2_TBT_TAB_W = 212.0      # the turn-after tab joined under its left end (kept clear when there is none);
 L2_TBT_TAB_H = 56.0       # about half the turn card, as TMAP's second panel is half its first

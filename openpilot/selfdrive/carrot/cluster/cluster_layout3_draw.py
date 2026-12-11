@@ -1,0 +1,453 @@
+"""Raylib drawing for HUD layout 3 (ClusterHudDisplayMode 3), mixed into ClusterUiRenderer next to layout 2.
+
+What to show and where lives in cluster_layout3.py; this file turns it into raylib calls. Gradients are quads with
+per-vertex colours on a grid of the design's gradient stops, emitted through layout 2's culling-safe triangles.
+"""
+from __future__ import annotations
+
+import math
+from pathlib import Path
+
+import pyray as rl
+
+try:
+  import cluster_layout2 as L2
+  import cluster_layout3 as L3
+  from cluster_layout2_draw import _emit_tri
+  from cluster_models import ClusterUiState
+except ModuleNotFoundError:
+  from openpilot.selfdrive.carrot.cluster import cluster_layout2 as L2
+  from openpilot.selfdrive.carrot.cluster import cluster_layout3 as L3
+  from openpilot.selfdrive.carrot.cluster.cluster_layout2_draw import _emit_tri
+  from openpilot.selfdrive.carrot.cluster.cluster_models import ClusterUiState
+
+WANTED_DIR = Path(__file__).resolve().parents[2] / "assets" / "fonts" / "wanted"
+# weight -> (file, has Hangul). SemiBold is the main UI's full font; the others are static cuts of Carrot Web's
+# variable font (fonts/wanted/make_static_cuts.py), the Latin-only ones with tabular digits.
+L3_FONT_FILES = {
+  "regular": ("WantedSans-Regular.ttf", True),
+  "medium": ("WantedSans-Medium.ttf", False),
+  "semibold": ("WantedSans-SemiBold.ttf", True),
+  "semibold_num": ("WantedSans-SemiBold-Tnum.ttf", False),
+  "bold": ("WantedSans-Bold.ttf", False),
+}
+L3_FONT_BASE = 80
+L3_FONT_BASE_BIG = 200    # the 156 px speed
+L3_BIG_SIZE = 90.0
+L3_FONT_MAX_CODEPOINTS = 1200
+# raylib sizes a font so ascent+descent fills the size; CSS sizes the em. Wanted Sans: (1950+494)/2048.
+L3_EM_TO_RAYLIB = (1950 + 494) / 2048
+L3_ASCENT = 1950 / (1950 + 494)
+LATIN = frozenset(range(0x20, 0x7F))
+
+
+def _oy(y: float) -> float:
+  """Design y (462 px stage) to panel y (480 px)."""
+  return y + L3.CONTENT_Y
+
+
+class Layout3DrawMixin:
+  # --- fonts -------------------------------------------------------------------------------------------------------
+  def _l3_font(self, weight: str, text: str, big: bool = False):
+    codepoints = {ord(ch) for ch in text if ord(ch) >= 0x20}
+    file_name, full = L3_FONT_FILES.get(weight, L3_FONT_FILES["regular"])
+    if not full and not codepoints <= LATIN:
+      weight = "semibold" if weight in ("semibold_num", "bold") else "regular"
+      file_name, full = L3_FONT_FILES[weight]
+    fonts = self.__dict__.setdefault("_l3_fonts", {})
+    key = (weight, big)
+    entry = fonts.get(key)
+    if entry is not None and codepoints <= entry[0]:
+      return entry[1]
+    path = WANTED_DIR / file_name
+    if not path.exists():
+      return self._l2_font("medium", text)
+    wanted = set(LATIN) | codepoints | set(L3.fixed_codepoints())
+    if entry is not None and len(entry[0]) + len(wanted) <= L3_FONT_MAX_CODEPOINTS:
+      wanted |= entry[0]
+    ordered = sorted(wanted)
+    try:
+      buffer = rl.ffi.new("int[]", ordered)
+      font = rl.load_font_ex(str(path), L3_FONT_BASE_BIG if big else L3_FONT_BASE,
+                             rl.ffi.cast("int *", buffer), len(ordered))
+      if font.texture.id <= 0:
+        rl.unload_font(font)
+        return self._l2_font("medium", text)
+      rl.set_texture_filter(font.texture, rl.TextureFilter.TEXTURE_FILTER_BILINEAR)
+    except Exception as exc:
+      print(f"Layout 3 font load failed for {file_name}: {exc}")
+      return self._l2_font("medium", text)
+    if entry is not None:
+      # Text already queued this frame still points at the old glyph texture: draw it before freeing that texture.
+      flush = getattr(rl, "rl_draw_render_batch_active", None)
+      if flush is not None:
+        flush()
+      rl.unload_font(entry[1])
+    fonts[key] = (frozenset(ordered), font)
+    self._text_measure_cache.clear()
+    return font
+
+  def _close_layout3_resources(self) -> None:
+    fonts = self.__dict__.get("_l3_fonts") or {}
+    for _codepoints, font in fonts.values():
+      try:
+        rl.unload_font(font)
+      except Exception:
+        pass
+    fonts.clear()
+    cover = self.__dict__.pop("_l3_cover", None)
+    if cover is not None and cover[1] is not None:
+      try:
+        rl.unload_texture(cover[1])
+      except Exception:
+        pass
+    self.__dict__.pop("_l3_anim", None)
+
+  def _l3_measure(self, text: str, size: float, weight: str, spacing_em: float = 0.0) -> tuple[float, float]:
+    if not text:
+      return 0.0, 0.0
+    big = size >= L3_BIG_SIZE
+    font = self._l3_font(weight, text, big)
+    return self._measure_text_with_font(font, text, size * L3_EM_TO_RAYLIB, spacing_em * size)
+
+  def _l3_text(self, text: str, x: float, cy: float, size: float, color, weight: str = "regular",
+               anchor: str = "center", spacing_em: float = 0.0) -> float:
+    """Text whose CSS line box is centred on cy (the raylib box is the content area, centred the same way)."""
+    if not text or color[3] <= 0:
+      return 0.0
+    big = size >= L3_BIG_SIZE
+    font = self._l3_font(weight, text, big)
+    draw_size = size * L3_EM_TO_RAYLIB
+    spacing = spacing_em * size
+    width, height = self._measure_text_with_font(font, text, draw_size, spacing)
+    draw_x = x - width * 0.5 if anchor == "center" else (x - width if anchor == "right" else x)
+    rl.draw_text_ex(font, text, rl.Vector2(draw_x, cy - height * 0.5), draw_size, spacing, rl.Color(*color))
+    return width
+
+  def _l3_text_baseline(self, text: str, x: float, baseline: float, size: float, color, weight: str,
+                        spacing_em: float = 0.0) -> float:
+    if not text:
+      return 0.0
+    draw_size = size * L3_EM_TO_RAYLIB
+    font = self._l3_font(weight, text, size >= L3_BIG_SIZE)
+    spacing = spacing_em * size
+    width, _ = self._measure_text_with_font(font, text, draw_size, spacing)
+    rl.draw_text_ex(font, text, rl.Vector2(x, baseline - draw_size * L3_ASCENT), draw_size, spacing, rl.Color(*color))
+    return width
+
+  # --- gradients ---------------------------------------------------------------------------------------------------
+  def _l3_grid(self, xs, ys, color_at) -> None:
+    """Quads over a grid of x and y positions, each corner coloured by color_at(x, y)."""
+    if len(xs) < 2 or len(ys) < 2:
+      return
+    colors = [[color_at(x, y) for x in xs] for y in ys]
+    if all(c[3] <= 0 for row in colors for c in row):
+      return
+    rl.rl_check_render_batch_limit((len(xs) - 1) * (len(ys) - 1) * 6)
+    rl.rl_begin(rl.RL_TRIANGLES)
+    for j in range(len(ys) - 1):
+      for i in range(len(xs) - 1):
+        p00, p10 = (xs[i], ys[j]), (xs[i + 1], ys[j])
+        p01, p11 = (xs[i], ys[j + 1]), (xs[i + 1], ys[j + 1])
+        c00, c10, c01, c11 = colors[j][i], colors[j][i + 1], colors[j + 1][i], colors[j + 1][i + 1]
+        _emit_tri(p00, p10, p11, c00, c10, c11)
+        _emit_tri(p00, p11, p01, c00, c11, c01)
+    rl.rl_end()
+
+  def _l3_linear(self, x, y, w, h, stops, horizontal: bool, reverse: bool = False, alpha: float = 1.0) -> None:
+    """A CSS linear-gradient over a box: horizontal runs left to right (right to left when reversed), vertical
+    top to bottom (bottom to top when reversed)."""
+    fracs = sorted({0.0, 1.0, *(f for f, _ in stops)})
+
+    def color(px, py):
+      f = (px - x) / w if horizontal else (py - y) / h
+      return L3.with_alpha(L3.stop_color(stops, 1.0 - f if reverse else f), alpha)
+
+    if horizontal:
+      xs = [x + (1.0 - f if reverse else f) * w for f in fracs]
+      self._l3_grid(sorted(xs), [y, y + h], color)
+    else:
+      ys = [y + (1.0 - f if reverse else f) * h for f in fracs]
+      self._l3_grid([x, x + w], sorted(ys), color)
+
+  def _l3_radial(self, cx, cy, rx, ry, stops, a0: float, a1: float, alpha: float = 1.0, segments: int = 40) -> None:
+    """A CSS radial-gradient ellipse (stops along the radius) over the angles a0..a1 (degrees, y down)."""
+    fracs = sorted({0.0, 1.0, *(f for f, _ in stops)})
+    angles = [math.radians(a0 + (a1 - a0) * i / segments) for i in range(segments + 1)]
+    rings = [[(cx + rx * f * math.cos(a), cy + ry * f * math.sin(a)) for a in angles] for f in fracs]
+    colors = [L3.with_alpha(L3.stop_color(stops, f), alpha) for f in fracs]
+    if all(c[3] <= 0 for c in colors):
+      return
+    rl.rl_check_render_batch_limit(len(fracs) * segments * 6)
+    rl.rl_begin(rl.RL_TRIANGLES)
+    for k in range(len(fracs) - 1):
+      inner, outer, ci, co = rings[k], rings[k + 1], colors[k], colors[k + 1]
+      for i in range(segments):
+        if fracs[k] == 0.0:
+          _emit_tri((cx, cy), outer[i], outer[i + 1], ci, co, co)
+        else:
+          _emit_tri(inner[i], outer[i], outer[i + 1], ci, co, co)
+          _emit_tri(inner[i], outer[i + 1], inner[i + 1], ci, co, ci)
+    rl.rl_end()
+
+  # --- frame -------------------------------------------------------------------------------------------------------
+  def _draw_layout3(self, state: ClusterUiState) -> None:
+    anim = self.__dict__.get("_l3_anim")
+    if anim is None:
+      anim = self.__dict__["_l3_anim"] = L3.Layout3Animator()
+    now = self._l2_now()
+    view = anim.update(state, now, bool(getattr(self, "is_metric", True)))
+    # layout 2's smoother fades the alert banner in and out; layout 3 shows the same banner
+    smoother = self.__dict__.get("_l2_smoother")
+    if smoother is None:
+      smoother = self.__dict__["_l2_smoother"] = L2.Layout2Smoother()
+    self._l2_view = smoother.update(state, now)
+    rl.clear_background(rl.Color(*L3.BG))
+    self._l3_scale = (self.width / L3.DESIGN_W, self.height / L3.PANEL_H)
+    rl.rl_push_matrix()
+    rl.rl_scalef(self._l3_scale[0], self._l3_scale[1], 1.0)
+    try:
+      for name, fn in (("l3.engage", self._l3_engage), ("l3.bsd", self._l3_bsd), ("l3.left", self._l3_left),
+                       ("l3.limit", self._l3_limit), ("l3.clock", self._l3_clock), ("l3.music", self._l3_music),
+                       ("l3.curtain", self._l3_curtain)):
+        self._draw_ambient_step(name, lambda fn=fn: fn(state, view))
+      self._draw_ambient_step("l3.alert", lambda: self._l3_alert(state))
+    finally:
+      rl.rl_pop_matrix()
+
+  def _l3_alert(self, state: ClusterUiState) -> None:
+    """Layout 2's alert banner, moved from under the clock to the empty middle of the panel."""
+    rl.rl_push_matrix()
+    rl.rl_translatef(0.0, L3.ALERT_SHIFT_Y, 0.0)
+    try:
+      self._l2_alert(state, L2.layout2_palette(True))
+    finally:
+      rl.rl_pop_matrix()
+
+  def _l3_engage(self, state: ClusterUiState, view: L3.Layout3View) -> None:
+    if view.engage <= 0.0:
+      return
+    bottom = L3.PANEL_H
+    top = bottom - L3.ENGAGE_H
+    self._l3_linear(0.0, top, L3.DESIGN_W, L3.ENGAGE_H, L3.ENGAGE_LINEAR, horizontal=False, reverse=True,
+                    alpha=view.engage)
+    self._l3_radial(L3.DESIGN_W * 0.5, bottom, *L3.ENGAGE_RADII, L3.ENGAGE_RADIAL, 180.0, 360.0, view.engage, 64)
+    self._l3_linear(0.0, bottom - 2.0, L3.DESIGN_W, 2.0, L3.ENGAGE_LINE, horizontal=True, alpha=view.engage)
+
+  def _l3_bsd(self, state: ClusterUiState, view: L3.Layout3View) -> None:
+    for side, opacity in (("left", view.bsd_left), ("right", view.bsd_right)):
+      if opacity <= 0.0:
+        continue
+      left = side == "left"
+      x = 0.0 if left else L3.DESIGN_W - L3.BSD_W
+      edge = 0.0 if left else L3.DESIGN_W
+      angles = (-90.0, 90.0) if left else (90.0, 270.0)
+      cy = L3.PANEL_H * 0.5
+      if view.collision and view.lane_side == side:
+        self._l3_radial(edge, cy, *L3.COLLISION_RADII, L3.COLLISION_RADIAL, *angles, opacity)
+        self._l3_linear(x, 0.0, L3.BSD_W, L3.PANEL_H, L3.COLLISION_LINEAR, horizontal=True, reverse=not left,
+                        alpha=opacity)
+      else:
+        self._l3_linear(x, 0.0, L3.BSD_W, L3.PANEL_H, L3.BSD_HORIZON_LINEAR, horizontal=True, reverse=not left,
+                        alpha=opacity)
+        self._l3_radial(edge, cy, *L3.BSD_HORIZON_RADII, L3.BSD_HORIZON_RADIAL, *angles, opacity)
+
+  def _l3_left(self, state: ClusterUiState, view: L3.Layout3View) -> None:
+    metric = bool(getattr(self, "is_metric", True))
+    speed = L3.display_speed(state, metric)
+    camera = L3.speed_camera(state, metric)
+    over = L3.overspeed(state, metric)
+    self._l3_text(str(speed), L3.LEFT_CX, _oy(L3.SPEED_CY), 156.0, L3.OVERSPEED if over else L3.WHITE, "regular",
+                  spacing_em=-0.04)
+
+    on = L3.cruise_on(state)
+    cruise = L3.to_display(state.cruise_kph, metric)
+    self._l3_text(str(cruise) if cruise is not None else "--", L3.LEFT_CX, _oy(L3.CRUISE_CY), 52.0,
+                  L3.ACCENT if on else L3.CRUISE_OFF, "medium", spacing_em=-0.02)
+
+    # 0..200 bar: track, set-speed headroom, speed fill, camera notch, set-speed marker
+    x0, w, y, h = L3.LEFT_X, L3.LEFT_W, _oy(L3.BAR_Y), L3.BAR_H
+    r = h * 0.5
+    self._l2_pill(x0, y, w, h, fill=L3.TRACK)
+    spd_x = x0 + w * L3.gauge_fraction(speed)
+    set_x = x0 + w * L3.gauge_fraction(cruise)
+    if on and cruise is not None and speed < cruise and set_x - spd_x > 0.5:
+      head = L3.with_alpha(L3.ACCENT, 0.30)
+      body_w = max(0.0, set_x - spd_x - r)
+      if body_w > 0.0:
+        rl.draw_rectangle_rec(rl.Rectangle(spd_x, y, body_w, h), rl.Color(*head))
+      rl.draw_circle_sector(rl.Vector2(spd_x + body_w, y + r), r, -90.0, 90.0, 16, rl.Color(*head))
+    if spd_x - x0 > 0.5:
+      self._l2_pill(x0, y, max(h, spd_x - x0), h, fill=L3.OVERSPEED if over else L3.ACCENT)
+    if camera is not None:
+      lim_x = x0 + w * L3.gauge_fraction(camera.limit)
+      rl.draw_rectangle_rec(rl.Rectangle(lim_x - 1.75, y + r - 7.0, 3.5, 14.0), rl.Color(*L3.DANGER))
+    if cruise is not None:
+      marker = L3.WHITE if on else L3.with_alpha(L3.WHITE, 0.24)
+      self._l2_rounded(set_x - 2.0, y + r - 7.0, 4.0, 14.0, 1.0, fill=marker)
+
+    ty = _oy(L3.TICK_Y) + 6.0
+    for value, fx, anchor in ((0, 0.0, "left"), (50, 0.25, "center"), (100, 0.5, "center"), (150, 0.75, "center"),
+                              (200, 1.0, "right")):
+      self._l3_text(str(value), x0 + w * fx, ty, 12.0, L3.TICK_TEXT, "medium", anchor=anchor)
+
+    for (px, py, pw, ph), active in zip(L3.pill_rects(), L3.gap_pills(state), strict=True):
+      self._l2_pill(px, _oy(py), pw, ph, fill=L3.ACCENT if active else L3.TRACK)
+
+  def _l3_limit(self, state: ClusterUiState, view: L3.Layout3View) -> None:
+    metric = bool(getattr(self, "is_metric", True))
+    camera, a = view.camera, view.camera_alpha
+    if camera is None or a <= 0.0:
+      return
+    cx, cy = L3.CAM_CX, _oy(L3.SPEED_CY)
+    rl.draw_circle_v(rl.Vector2(cx, cy), L3.SIGN_R, rl.Color(*L3.with_alpha(L3.SIGN_RING, a)))
+    rl.draw_circle_v(rl.Vector2(cx, cy), L3.SIGN_R - L3.SIGN_RING_W, rl.Color(*L3.with_alpha(L3.WHITE, a)))
+    text = str(camera.limit)
+    self._l3_text(text, cx, cy, L3.limit_font_size(text), L3.with_alpha(L3.SIGN_TEXT, a), "bold", spacing_em=-0.05)
+    value, unit = L3.distance_text(camera.distance_m, metric)
+    big_w, _ = self._l3_measure(value, 48.0, "semibold_num", -0.025)
+    unit_w, _ = self._l3_measure(unit, 34.0, "medium")
+    gap = 2.0
+    x = cx - (big_w + gap + unit_w) * 0.5
+    baseline = _oy(L3.CRUISE_CY) + (L3_ASCENT - 0.5) * 48.0 * L3_EM_TO_RAYLIB
+    white = L3.with_alpha(L3.WHITE, a)
+    x += self._l3_text_baseline(value, x, baseline, 48.0, white, "semibold_num", -0.025) + gap
+    self._l3_text_baseline(unit, x, baseline, 34.0, white, "medium")
+
+  def _l3_clock(self, state: ClusterUiState, view: L3.Layout3View) -> None:
+    text = L3.clock_text(self._l3_epoch())
+    self._l3_text(text, L3.DESIGN_W * 0.5, _oy(L3.CLOCK_CY), 42.0, L3.WHITE, "regular", spacing_em=0.03)
+
+  def _l3_epoch(self) -> float | None:
+    return None   # now (tests pin a time)
+
+  def _l3_music(self, state: ClusterUiState, view: L3.Layout3View) -> None:
+    song = L3.music(state)
+    if song is None:
+      return
+    title, artist = song
+    cx = L3.MUSIC_CX
+    x, y, size = cx - L3.COVER * 0.5, _oy(L3.COVER_Y), L3.COVER
+    for i, spread in enumerate((18.0, 12.0, 7.0, 3.0)):  # box-shadow: 0 14px 36px rgba(0,0,0,0.55)
+      self._l2_rounded(x - spread, y + 14.0 - spread, size + 2 * spread, size + 2 * spread, 16.0 + spread,
+                       fill=(0, 0, 0, 22 + 10 * i))
+    texture = self._l3_cover_texture(state.phone_media)
+    if texture is not None:
+      rl.draw_texture_pro(texture, rl.Rectangle(0, 0, texture.width, texture.height), rl.Rectangle(x, y, size, size),
+                          rl.Vector2(0, 0), 0.0, rl.WHITE)
+    else:
+      self._l3_placeholder_cover(x, y, size)
+    self._l2_rounded(x, y, size, size, 16.0, line=L3.COVER_LINE, line_width=1.0)
+    self._l3_marquee(title, cx, _oy(L3.TITLE_CY), L3.TITLE_SIZE, L3.WHITE, "semibold", view.t)
+    self._l3_marquee(artist, cx, _oy(L3.ARTIST_CY), L3.ARTIST_SIZE, L3.TEXT_MUTED, "regular", view.t)
+
+  def _l3_placeholder_cover(self, x, y, size) -> None:
+    top, bottom = (51, 65, 85, 255), (15, 23, 42, 255)   # #334155 -> #0F172A
+    self._l2_rounded(x, y, size, size, 16.0, fill=bottom)
+    self._l3_linear(x + 6.0, y + 6.0, size - 12.0, size - 12.0, ((0.0, top), (1.0, bottom)), horizontal=False)
+    self._l2_rounded(x + 16.0, y + 16.0, size - 32.0, size - 32.0, 18.0, line=(226, 232, 240, 56), line_width=2.2)
+    # a note: head and stem
+    rl.draw_circle_v(rl.Vector2(x + size * 0.44, y + size * 0.66), size * 0.07, rl.Color(226, 232, 240, 230))
+    rl.draw_rectangle_rec(rl.Rectangle(x + size * 0.44 + size * 0.055, y + size * 0.30, size * 0.03, size * 0.37),
+                          rl.Color(226, 232, 240, 230))
+    rl.draw_rectangle_rec(rl.Rectangle(x + size * 0.44 + size * 0.055, y + size * 0.30, size * 0.12, size * 0.04),
+                          rl.Color(226, 232, 240, 230))
+
+  def _l3_marquee(self, text: str, cx: float, cy: float, size: float, color, weight: str, t: float) -> None:
+    if not text:
+      return
+    width, _ = self._l3_measure(text, size, weight)
+    offset = L3.marquee(width, L3.MUSIC_W, t)
+    if offset is None:
+      self._l3_text(text, cx, cy, size, color, weight)
+      return
+    left = cx - L3.MUSIC_W * 0.5
+    sx, sy = self._l3_scale
+    line_h = size * 1.3
+    rl.begin_scissor_mode(int(round(left * sx)), int(round((cy - line_h * 0.5) * sy)),
+                          int(round(L3.MUSIC_W * sx)), int(round(line_h * sy)))
+    try:
+      self._l3_text(text, left + offset, cy, size, color, weight, anchor="left")
+      self._l3_text(text, left + offset + width + L3.MARQUEE_GAP, cy, size, color, weight, anchor="left")
+      # the design's 7% fade at both ends of a scrolling line
+      fade = L3.MUSIC_W * 0.07
+      bg = L3.BG
+      self._l3_linear(left, cy - line_h * 0.5, fade, line_h, ((0.0, bg), (1.0, L3.with_alpha(bg, 0.0))), True)
+      self._l3_linear(left + L3.MUSIC_W - fade, cy - line_h * 0.5, fade, line_h,
+                      ((0.0, L3.with_alpha(bg, 0.0)), (1.0, bg)), True)
+    finally:
+      rl.end_scissor_mode()
+
+  def _l3_cover_texture(self, media):
+    """The phone's album art at the cover's size with its 16 px corners, kept until the art changes."""
+    art = media.art_base64 if media is not None else ""
+    if not art:
+      return None
+    art_hash = media.art_hash or str(hash(art))
+    cached = self.__dict__.get("_l3_cover")
+    if cached is not None and cached[0] == art_hash:
+      return cached[1]
+    if cached is not None and cached[1] is not None:
+      flush = getattr(rl, "rl_draw_render_batch_active", None)
+      if flush is not None:
+        flush()
+      rl.unload_texture(cached[1])
+    texture = None
+    try:
+      from cluster_renderer import decode_phone_media_art_base64
+    except ModuleNotFoundError:
+      from openpilot.selfdrive.carrot.cluster.cluster_renderer import decode_phone_media_art_base64
+    image = None
+    try:
+      image, _error = self._load_phone_media_art_image(decode_phone_media_art_base64(art), media.art_mime)
+      if self._is_image_valid(image):
+        side = int(L3.COVER)
+        if image.width != side or image.height != side:
+          rl.image_resize(image, side, side)
+        self._apply_rounded_image_alpha(image, 16)
+        texture = rl.load_texture_from_image(image)
+        if not self._is_texture_valid(texture):
+          rl.unload_texture(texture)
+          texture = None
+        else:
+          rl.set_texture_filter(texture, rl.TextureFilter.TEXTURE_FILTER_BILINEAR)
+    except Exception as exc:
+      print(f"Layout 3 cover failed: {exc}")
+      texture = None
+    finally:
+      if image is not None and self._is_image_valid(image):
+        rl.unload_image(image)
+    self.__dict__["_l3_cover"] = (art_hash, texture)
+    return texture
+
+  def _l3_curtain(self, state: ClusterUiState, view: L3.Layout3View) -> None:
+    side = view.lane_side
+    if side is None:
+      return
+    left = side == "left"
+    if view.collision:
+      x0 = 0.0 if left else L3.DESIGN_W * 0.5
+      body, bar = L3.collision_bar_stops(view.pulse)
+      self._l3_linear(x0, 0.0, L3.DESIGN_W * 0.5, 76.0, body, horizontal=False)
+      rl.draw_rectangle_rec(rl.Rectangle(x0, 0.0, L3.DESIGN_W * 0.5, 6.0), rl.Color(*bar))
+      return
+    length, alpha = L3.ambient_span(view.lane_phase)
+    if length < 2.0 or alpha <= 0.005:
+      return
+    mid = L3.DESIGN_W * 0.5
+    x0 = mid - length if left else mid
+    body, edge = L3.curtain_stops(L3.LANE_CHANGE, alpha)
+    # while it grows, its leading tip feathers in over min(35%, 90 px); the centre end stays solid
+    feather = length * min(0.35, 90.0 / length) if length < 956.0 else 0.0
+    tip = x0 if left else x0 + length
+
+    def ramp(px: float) -> float:
+      if feather <= 0.0:
+        return 1.0
+      return max(0.0, min(1.0, abs(px - tip) / feather))
+
+    xs = sorted({x0, x0 + length, *([tip + feather if not left else tip + feather] if left else [tip - feather])})
+    xs = [px for px in xs if x0 - 1e-6 <= px <= x0 + length + 1e-6]
+    ys_body = sorted({0.0, *(f * L3.CURTAIN_H for f, _ in body)})
+    self._l3_grid(xs, ys_body, lambda px, py: L3.with_alpha(L3.stop_color(body, py / L3.CURTAIN_H), ramp(px)))
+    self._l3_grid(xs, [0.0, 4.0], lambda px, py: L3.with_alpha(L3.stop_color(edge, py / 4.0), ramp(px)))
