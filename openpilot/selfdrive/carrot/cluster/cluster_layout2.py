@@ -828,6 +828,24 @@ class SpriteFrame:
   px_per_m: float
 
 
+# The ego is the user's own car, a white 2023 Traverse Redline seen from behind, in full colour and drawn untinted:
+# ego_traverse.png with meta_ego.txt (width height anchorX anchorY pxPerMetre; tools/gen_layout2_ego_sprite.py). The
+# anchor is the ground under the rear centre, as for the Navdy frames. Without the files the Navdy car is drawn.
+EGO_SPRITE_NAME = "ego_traverse"
+EGO_SPRITE_KIND = "ego"
+
+
+def load_ego_meta(directory: Path = SPRITE_DIR) -> dict[tuple[int, int], SpriteFrame]:
+  with open(directory / "meta_ego.txt", encoding="utf-8") as f:
+    for line in f:
+      if not line.strip() or line.startswith("#"):
+        continue
+      w, h, ax, ay, ppm = line.split()
+      elev, _ = sprite_angles(0.0, EGO_DEPTH)
+      return {(0, 0): SpriteFrame(EGO_SPRITE_NAME, elev, 0.0, int(w), int(h), float(ax), float(ay), float(ppm))}
+  raise ValueError("meta_ego.txt has no frame")
+
+
 def load_sprite_meta(directory: Path = SPRITE_DIR, kind: str = "car") -> dict[tuple[int, int], SpriteFrame]:
   frames = {}
   with open(directory / ("meta.txt" if kind == "car" else f"meta_{kind}.txt"), encoding="utf-8") as f:

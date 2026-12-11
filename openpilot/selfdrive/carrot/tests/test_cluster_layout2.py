@@ -835,6 +835,24 @@ def test_every_kind_has_sprites_at_the_same_angles():
   assert L2.car_box(0.0, depth, "ped").width < 0.4 * L2.car_box(0.0, depth).width
 
 
+def test_the_ego_is_the_traverse_standing_on_its_ground_point():
+  from PIL import Image
+  frame = L2.load_ego_meta()[(0, 0)]
+  image = Image.open(L2.SPRITE_DIR / f"{L2.EGO_SPRITE_NAME}.png")
+  assert image.mode == "RGBA" and image.size == (frame.width, frame.height)
+  # the anchor is the bottom centre (the tyres on the ground), the width the real car's mirror to mirror
+  assert frame.anchor_x == frame.width * 0.5 and frame.height - 12 <= frame.anchor_y <= frame.height
+  assert 2.0 <= frame.width / frame.px_per_m <= 2.4
+  assert frame.elev_deg == pytest.approx(L2.sprite_angles(0.0, L2.EGO_DEPTH)[0])
+  # transparent around the car, opaque at its middle
+  assert image.getpixel((0, 0))[3] == 0 and image.getpixel((frame.width - 1, 0))[3] == 0
+  assert image.getpixel((frame.width // 2, frame.height // 2))[3] == 255
+  # placed by the ego's ground point at the scene's scale (~85 px/m at the ego)
+  x, y, w, h = L2.sprite_rect(frame, 0.0, L2.EGO_DEPTH)
+  gx, gy = L2.project_depth(0.0, L2.EGO_DEPTH)
+  assert x + w * 0.5 == pytest.approx(gx) and y + frame.anchor_y * h / frame.height == pytest.approx(gy)
+
+
 def test_the_live_hud_reads_camera_objects_from_the_raw_can_socket_only_on_a_gm():
   import cluster_gm_camera as G
   from cluster_route_replay import RouteLogParser
