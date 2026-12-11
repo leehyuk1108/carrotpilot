@@ -638,7 +638,7 @@ driving screen also shows adjacent-lane objects separately from control leads. M
 and other receivers retain their behavior. A marker does not mean braking-target selection
 or Toyota corner-radar support. See the [display conditions](radar.md).
 
-USB external HUD output is fixed at **10 FPS**; while the eGPU is active, rendering, encoding, and USB output switch to **5 FPS**. Changes to eGPU activity apply automatically; changing the H.264 encoder rate restarts the HUD. `ClusterNaviMapFps` remains a separate setting for Android map input.
+USB external HUD output runs at `ClusterHudFps` (External HUD Screen FPS, `5`-`30`, default `10`). Higher is smoother but uses more comma CPU: about a third of one core at 10 FPS, growing almost in proportion. The HUD runs at the lowest priority, so on a busy comma it may fall short of the setting, and it yields before driving control does. While the eGPU is active, rendering, encoding, and USB output switch to **5 FPS** regardless of this setting. Changes to the setting or to eGPU activity apply within a second; changing the H.264 encoder rate restarts the HUD. `ClusterNaviMapFps` remains a separate setting for Android map input.
 
 Onroad, the main UI uses CPU 6 and the external HUD uses CPU 7 with low-priority normal scheduling (nice 19). Offroad, both return to CPUs 0–3 so CPUs 4–7 can enter power save; always-on debug output follows the same rule. FPS selection, CPU selection, and realtime priority settings have been removed, and previously stored values are ignored. Actual refresh rates may fall below the output cap under load.
 

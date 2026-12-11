@@ -298,9 +298,16 @@ class ClusterClockVisibilityParamReader:
 
 
 class ClusterUsbFpsReader:
-    def __init__(self, normal_fps: float = 10.0, *, egpu_max_fps: float = 5.0) -> None:
+    """HUD frame rate, read each poll. With fps_param the Carrot Web setting ClusterHudFps (5-30) replaces normal_fps;
+    while the eGPU is active the rate stays at egpu_max_fps or below (it shares C4's USB link)."""
+    FPS_PARAM = "ClusterHudFps"
+    MIN_FPS = 5
+    MAX_FPS = 30
+
+    def __init__(self, normal_fps: float = 10.0, *, egpu_max_fps: float = 5.0, fps_param: bool = False) -> None:
         self.normal_fps = normal_fps
         self.egpu_max_fps = egpu_max_fps
+        self.fps_param = fps_param
         self._params = None
         try:
             from openpilot.common.params import Params
@@ -309,13 +316,25 @@ class ClusterUsbFpsReader:
         except Exception:
             pass
 
-    def read(self) -> float:
-        if self._params is None:
+    def _configured_fps(self) -> float:
+        if not self.fps_param or self._params is None:
             return self.normal_fps
         try:
-            return min(self.egpu_max_fps, self.normal_fps) if self._params.get_bool("UsbGpuActive") else self.normal_fps
+            value = int(self._params.get_int(self.FPS_PARAM))
         except Exception:
             return self.normal_fps
+        if value <= 0:
+            return self.normal_fps
+        return float(min(self.MAX_FPS, max(self.MIN_FPS, value)))
+
+    def read(self) -> float:
+        normal_fps = self._configured_fps()
+        if self._params is None:
+            return normal_fps
+        try:
+            return min(self.egpu_max_fps, normal_fps) if self._params.get_bool("UsbGpuActive") else normal_fps
+        except Exception:
+            return normal_fps
 
 
 class ClusterHudBrightnessParamReader:
@@ -2592,7 +2611,7 @@ def resolve_usb_output_rate(args: argparse.Namespace):
     usb_fps_reader = None
     usb_output_enabled = args.output in ("usb", "both")
     if TICI and args.input == "live" and usb_output_enabled:
-        usb_fps_reader = ClusterUsbFpsReader()
+        usb_fps_reader = ClusterUsbFpsReader(fps_param=True)
         target_fps = usb_fps_reader.read()
         fps_source = "fixed USB policy"
     elif usb_output_enabled and args.usb_codec == "h264" and not args.fps_from_cli:

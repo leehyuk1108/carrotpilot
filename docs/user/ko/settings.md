@@ -548,7 +548,7 @@ Jetson HUD에는 `jetSON` 아래에 Jetson 내부 센서의 최고 온도가 표
 | 경로 표시 | `ShowPathMode`, `ShowPathColor`, `ShowPathColorCruiseOff`, `ShowPathModeLane`, `ShowPathColorLane` | 레인리스·레인모드·크루즈 OFF 상태의 경로 모양과 색상 |
 | 밝기·주행화면 | `ShowCustomBrightness`, `ShowModelView`, `ShowCameraWithCluster` | 주행 중 밝기, 카메라·모델 표시 조합과 외부 HUD 연결 중 본체 카메라 표시 |
 | 외부 HUD·기본 | `ClusterHud`, `ClusterHudBrightness`, `ClusterHudOrientation`, `ClusterHudMirror`, `ClusterHudTheme`, `ClusterNaviMapTheme`, `ClusterNaviMapType`, `ClusterNaviMapFps`, `NavdyAmbientDarkOff` | TURZX 외부 HUD, 밝기, 화면 회전, 미러링과 지도 테마, 불빛 없는 어두운 길에서 Navdy 앰비언트 끄기 |
-| 외부 HUD·화면·카메라 | `ClusterHudDisplayMode`, `ClusterHudEncoder`, `ClusterHudScreenMode`, `ClusterHudPanelLayout`, `ClusterHudCameraViewMode` | 표시 모드(레이아웃), 인코더와 화면·카메라·좌우 패널 구성 |
+| 외부 HUD·화면·카메라 | `ClusterHudDisplayMode`, `ClusterHudEncoder`, `ClusterHudFps`, `ClusterHudScreenMode`, `ClusterHudPanelLayout`, `ClusterHudCameraViewMode` | 표시 모드(레이아웃), 인코더와 화면·카메라·좌우 패널 구성 |
 | 외부 HUD·차량 카드 | `ClusterHudVehicleSlot1`~`ClusterHudVehicleSlot4` | 표시 모드 2 오른쪽 차량 카드의 칸별 표시 값. 당근웹 이쁘니 모드의 차량 칸도 같은 값을 씁니다(5초마다 읽음) |
 | 외부 HUD·레이더 표시 | `ClusterHudRadarInfo`, `ClusterHudRadarDisplay`, `ClusterHudRadarSourceColor` | 외부 HUD의 레이더 정보와 색상 |
 | 외부 HUD·디버그 | `ClusterHudDebug` | 진단 정보 |
@@ -557,7 +557,7 @@ ARS 표시 스트림을 지원하는 RAV4 2022에서는 장치 기본 주행 화
 제어용 앞차 목록과 분리한 옆 차선 객체도 표시합니다. 1/2와 다른 수신기의 동작은 유지합니다.
 표시가 제동 대상 선택이나 Toyota 코너레이더 지원을 뜻하지는 않습니다. [표시 조건](radar.md)을 참고하세요.
 
-USB 외부 HUD 출력은 **10 FPS**로 고정되며, eGPU가 활성화되면 렌더링·인코딩·USB 출력 모두 **5 FPS**로 전환됩니다. eGPU 활성 상태가 바뀌면 자동 반영되며, H.264 인코더의 FPS 변경에는 HUD 재시작이 동반됩니다. Android 지도 입력의 `ClusterNaviMapFps`는 별도 설정입니다.
+USB 외부 HUD 출력 FPS는 `ClusterHudFps`(외부 HUD 화면 FPS, `5`~`30`, 기본 `10`)로 고릅니다. 높을수록 부드럽지만 콤마 CPU를 더 씁니다. 10 FPS에서 코어 하나의 약 3분의 1을 쓰고, FPS에 거의 비례해 늘어납니다. HUD는 가장 낮은 우선순위로 돌아서 콤마가 바쁠 때는 설정보다 덜 나올 수 있고, 운전 제어보다 먼저 밀립니다. eGPU가 활성화되면 이 값과 상관없이 렌더링·인코딩·USB 출력 모두 **5 FPS**로 전환됩니다. 설정과 eGPU 활성 상태가 바뀌면 1초 안에 자동 반영되며, H.264 인코더의 FPS 변경에는 HUD 재시작이 동반됩니다. Android 지도 입력의 `ClusterNaviMapFps`는 별도 설정입니다.
 
 Onroad에서는 본체 UI가 CPU 6번, 외부 HUD가 CPU 7번을 일반 스케줄링의 낮은 우선순위(nice 19)로 사용합니다. Offroad에서는 4~7번 코어 절전에 대응해 0~3번으로 복귀하며, 항상 켜짐 디버그 출력도 같은 복귀 규칙을 따릅니다. FPS·CPU 코어 선택과 실시간 우선순위 설정은 제거되어 이전 저장값은 적용되지 않습니다. 부하가 높으면 실제 갱신율은 출력 제한보다 낮아질 수 있습니다.
 

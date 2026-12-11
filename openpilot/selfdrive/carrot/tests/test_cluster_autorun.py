@@ -54,3 +54,18 @@ def test_usb_hot_unplug_is_recognized_through_wrapped_pipeline_errors(cluster_au
     assert cluster_autorun._is_usb_disconnect_error(exc)
 
   assert not cluster_autorun._is_usb_disconnect_error(RuntimeError("encoder failed"))
+
+
+def test_hud_fps_change_is_read_for_the_restart_check(cluster_autorun):
+  class FakeParams:
+    def __init__(self, value):
+      self.value = value
+
+    def get_int(self, key):
+      assert key == cluster_autorun.HUD_FPS_PARAM == "ClusterHudFps"
+      if isinstance(self.value, Exception):
+        raise self.value
+      return self.value
+
+  assert cluster_autorun._read_hud_fps(FakeParams(20)) == 20
+  assert cluster_autorun._read_hud_fps(FakeParams(RuntimeError("no params"))) is None
