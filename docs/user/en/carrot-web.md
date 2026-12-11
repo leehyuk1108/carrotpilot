@@ -186,7 +186,7 @@ A comma without a key can get **its own key** on this page and register to the M
 ## Tools page
 
 Tools contains management actions that can immediately change device or repository state. From the top: the driving model, the last drive's evaluation, Update, Shortcuts, Device, Settings backup, and the actions that can't be undone. Tap the status line under the title to open the notification (activity) panel.
-The power button (⏻) at the right of the title offers **Reboot** and **Power Off**. Your choice runs right away: openpilot shuts down cleanly, then the device restarts or turns off. Both are refused while openpilot is engaged. They are the same actions as the Reboot and Power Off buttons in **Settings → Device**.
+The power button (⏻) at the right of the title offers **Reboot** and **Power Off**. Your choice runs right away: openpilot shuts down cleanly, then the device restarts or turns off. Both are refused while openpilot is engaged. With the ignition on, the drive state is read again when you choose, and the action runs only once openpilot is confirmed disengaged (otherwise you see "Could not confirm openpilot is disengaged"). They are the same actions as the Reboot and Power Off buttons in **Settings → Device**.
 Manage `ONNX Lane and BSD Detection` in **Settings → Driving → Steering → ONNX Lane & BSD**, not through a Tools shortcut.
 
 ### Changing the driving model (internal model)
