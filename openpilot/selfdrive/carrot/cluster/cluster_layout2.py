@@ -113,8 +113,8 @@ CAR_HEIGHT_M = 1.44
 EGO_DEPTH = Z_NEAR - 0.1
 STATIONARY_MPS = 2.0
 # A car closer than this in our own lane would be drawn inside the ego car (distance is compressed); it is placed
-# just ahead of the ego instead, partly behind its roof. Labels keep the real distance. 11 m (was 7) since the cars
-# are drawn smaller (VEHICLE_SCALE): the lead's rear glass and roof still show over the ego roof (34 px, was 42).
+# just ahead of the ego instead, partly behind its roof. Labels keep the real distance. 11 m (was 7) since the
+# three-view sedan is low: its rear glass and roof still show over the ego roof (38 px; the old sedan at 7 m: 42).
 NEAR_DRAW_FORWARD_M = 11.0
 NEAR_DRAW_LATERAL_M = 2.2
 TRACK_MAX_FORWARD_M = 90.0
@@ -134,11 +134,12 @@ KIND_HOLD_S = 0.6              # a drawn object changes kind only once the camer
 # while every camera-confirmed car is still drawn at once (pretty mode's RADAR_HOLD_S is the same).
 RADAR_HOLD_S = 0.8
 # [width, height] in metres of each kind's sprite, for the shadow, the lead ring and the flat stand-in
-KIND_SIZE_M = {"car": (CAR_WIDTH_M, CAR_HEIGHT_M), "truck": (2.45, 3.3), "moto": (0.8, 1.75), "ped": (0.6, 1.75)}
-# The other road users are drawn at this fraction of their true size, smaller than the ego (EGO_SPRITE_SCALE 0.88):
-# at full size, and still at 0.88, a sedan beside us came out about as big as our Traverse, a large SUV (user reports
-# 2026-12-12). At 0.76 a sedan beside us is ~0.79 of the ego's width and height on screen. Places are not scaled.
-VEHICLE_SCALE = 0.76
+KIND_SIZE_M = {"car": (CAR_WIDTH_M, CAR_HEIGHT_M), "truck": (2.3, 2.8), "moto": (0.77, 1.7), "ped": (0.6, 1.75)}
+# The other road users are drawn at this fraction of their true size, the ego's own (EGO_SPRITE_SCALE). With the old
+# boxy Navdy sedan a car beside us came out as big as our Traverse at this scale, and too small at 0.76 (user reports
+# 2026-12-12); the three-view sedan is low like a real one: ~0.91 of the ego's width and ~0.78 of its height on screen
+# (a real sedan beside a Traverse: ~0.92 and ~0.80). Places on the road are not scaled.
+VEHICLE_SCALE = 0.88
 KIND_FAMILY = {"car": "vehicle", "truck": "vehicle", "moto": "moto", "ped": "ped"}
 LANE_DASH_PERIOD_M = 12.0
 LANE_DASH_LENGTH_M = 4.0
@@ -925,12 +926,13 @@ class Layout2Smoother:
 
 
 # --- vehicle sprites -----------------------------------------------------------------------------------------------
-# The Navdy HUD's car (its SDF renderer, tools/navdy_vehicle_render.py) rendered for this scene: 4 elevations x 17
-# yaws in assets/layout2_vehicles (tools/gen_layout2_vehicle_sprites.py), seen from the side as a forward camera sees a
-# car off to one side (its rear level) and lit from above like the ego picture. Grey, painted by the draw tint; the
-# lamp masks are tinted separately. Each frame is placed by the ground point under the car's rear centre.
-# The same renderer's truck, motorcycle and pedestrian (meta_<kind>.txt, <kind>_e*_y*.png; a person stands on its
-# feet and has no lamps) are drawn for what the GM camera classifies (2026-12-01).
+# A car, truck, motorcycle and pedestrian built from generated three-view sheets (tools/vehicle_sheet_model.py,
+# 2026-12-12; the Navdy HUD's simple shapes before) and rendered for this scene: 4 elevations x 17 yaws in
+# assets/layout2_vehicles (tools/gen_layout2_vehicle_sprites.py; meta.txt for the car, meta_<kind>.txt and
+# <kind>_e*_y*.png for the others), seen from the side as a forward camera sees a car off to one side (its rear level)
+# and lit from above like the ego picture. Grey, painted by the draw tint; the lamp masks are tinted separately. Each
+# frame is placed by the ground point under the rear centre (a person: under its middle; it has no lamps). What the GM
+# camera classifies picks the kind (2026-12-01).
 SPRITE_KINDS = ("car", "truck", "moto", "ped")
 SPRITE_DIR = Path(__file__).resolve().parent / "assets" / "layout2_vehicles"
 SPRITE_EYE_DROP_M = 3.2   # the camera height above a car's mid-height, for the viewing elevation
@@ -959,7 +961,7 @@ EGO_SPRITE_NAME = "ego_traverse"
 EGO_SPRITE_KIND = "ego"
 # The Traverse at its true width (2.2 m with mirrors) fills the lane by us and reads as nearer than the road under it;
 # drawn a little smaller it sits in its lane like the cars ahead.
-EGO_SPRITE_SCALE = 0.88
+EGO_SPRITE_SCALE = VEHICLE_SCALE
 
 
 def load_ego_meta(directory: Path = SPRITE_DIR) -> dict[tuple[int, int], SpriteFrame]:

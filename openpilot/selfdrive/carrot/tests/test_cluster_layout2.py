@@ -740,7 +740,15 @@ def test_a_sprite_stands_on_the_cars_ground_point_at_the_scene_scale():
   # about a car's width (with mirrors), drawn at VEHICLE_SCALE
   k = L2.FOCAL / L2.scene_depth(23.8) * L2.VEHICLE_SCALE
   assert 1.7 * k < w < 2.6 * k, "about a car's width"
-  assert 0.7 <= L2.VEHICLE_SCALE < L2.EGO_SPRITE_SCALE, "the others drawn smaller than the ego, a large SUV"
+  assert L2.VEHICLE_SCALE == L2.EGO_SPRITE_SCALE, "every road user at the ego's scale"
+
+
+def test_a_sedan_beside_us_is_lower_than_our_suv_and_a_little_narrower():
+  ego = L2.load_ego_meta()[(0, 0)]
+  _, _, ew, eh = L2.sprite_rect(ego, 0.0, L2.EGO_DEPTH)
+  car = L2.nearest_frame(L2.load_sprite_meta(), 0.0, L2.EGO_DEPTH)
+  _, _, w, h = L2.sprite_rect(car, 0.0, L2.EGO_DEPTH)
+  assert 0.85 < w / ew < 0.97 and 0.70 < h / eh < 0.85, (w / ew, h / eh)
 
 
 def test_a_fading_car_coasts_at_its_own_speed_and_never_sideways():
