@@ -8,9 +8,9 @@
       "en": "Fixed comma memory growing by about 47 MB an hour while parked or driven with openpilot off (it brought the low-memory alert on at the end of long drives)."
     },
     {
-      "commits": ["22319544"],
-      "ko": "지난 주행 추천 튜닝 분석이 시동 켜진 동안 메모리가 모자라면 기다리지 않고 바로 멈춥니다. 시동을 켜고 3분 뒤, 남은 메모리가 넉넉할 때만 시작하고, 멈춘 분석은 시동을 끈 뒤 다시 합니다.",
-      "en": "The last-drive tuning analysis now stops at once instead of waiting when the comma is short of memory with the ignition on. It starts three minutes after the ignition comes on, only with enough free memory, and an analysis put off runs again after the ignition goes off."
+      "commits": ["22319544", "297d3a9e"],
+      "ko": "지난 주행 추천 튜닝 분석이 시동 켜진 동안 메모리가 모자라면 기다리지 않고 바로 멈춥니다. 시동을 켜고 3분 뒤, 남은 메모리가 넉넉할 때만 시작하고, 멈춘 분석은 시동을 끄거나 다시 켜면 다시 합니다.",
+      "en": "The last-drive tuning analysis now stops at once instead of waiting when the comma is short of memory with the ignition on. It starts three minutes after the ignition comes on, only with enough free memory, and an analysis that stopped is tried again once the ignition goes off or comes on again."
     },
     {
       "commits": [
