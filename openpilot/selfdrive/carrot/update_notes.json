@@ -3,6 +3,16 @@
   "about": "Carrot Web > Tools > Update lists these notes for the commits a device has not pulled yet (server/services/update_notes.py). One entry per change, written for drivers: commits = hash prefixes (7+ chars), ko = Korean (shown in Korean), en = English (optional). Add an entry when you push; a commit that changes only this file is not listed.",
   "notes": [
     {
+      "commits": ["97885102"],
+      "ko": "오픈파일럿을 켜지 않고 세워 두거나 달릴 때 콤마 메모리가 시간당 약 47 MB씩 늘던 문제를 고쳤습니다(긴 주행 끝에 '메모리 부족' 경고가 뜨던 원인).",
+      "en": "Fixed comma memory growing by about 47 MB an hour while parked or driven with openpilot off (it brought the low-memory alert on at the end of long drives)."
+    },
+    {
+      "commits": ["22319544"],
+      "ko": "지난 주행 추천 튜닝 분석이 시동 켜진 동안 메모리가 모자라면 기다리지 않고 바로 멈춥니다. 시동을 켜고 3분 뒤, 남은 메모리가 넉넉할 때만 시작하고, 멈춘 분석은 시동을 끈 뒤 다시 합니다.",
+      "en": "The last-drive tuning analysis now stops at once instead of waiting when the comma is short of memory with the ignition on. It starts three minutes after the ignition comes on, only with enough free memory, and an analysis put off runs again after the ignition goes off."
+    },
+    {
       "commits": [
         "cc078468"
       ],
