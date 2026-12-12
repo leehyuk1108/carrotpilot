@@ -4,6 +4,13 @@
   "notes": [
     {
       "commits": [
+        "cc078468"
+      ],
+      "ko": "외장 계기판 자동 밝기를 절반으로 낮췄습니다. 어두운 곳과 해 진 뒤 약 10%, 자정 넘어 5%이고, 맑은 낮은 그대로 100%입니다.",
+      "en": "The external HUD's automatic brightness is halved: about 10% in dark places and after sunset, 5% after midnight, and still 100% in daylight."
+    },
+    {
+      "commits": [
         "a4620e9c"
       ],
       "ko": "외장 계기판 밝기를 당근웹(외부 HUD > 외부 HUD 밝기)에서 바꿀 수 있습니다. 기본값 '자동'은 나브디 앰비언트 조명처럼 콤마 카메라로 본 주변 밝기를 따라갑니다: 낮 100%, 낮의 터널 20~25%, 해 진 뒤 약 20%, 자정 넘어 10~15%. 1~100%로 정하면 그 밝기로 고정됩니다.",
