@@ -172,3 +172,22 @@ def test_stop_start_motion_does_not_cancel_or_extend_test(ready):
     cs.vEgo = 0. if tick < 30 else 10.
     cs.standstill = cs.vEgo == 0
     assert controller.update(cs, cc, at) == (at < now + test.DURATION)
+
+
+def test_status_writes_leave_no_cycles_for_a_process_without_gc(tmp_path):
+  # card runs with gc disabled: anything a status write leaves in a reference cycle stays for the whole drive
+  import gc
+  controller = test.FcwWarningTest(tmp_path)
+  cs, cc = states()
+  now = warm(controller, cs, cc)
+  enabled = gc.isenabled()
+  gc.disable()
+  try:
+    gc.collect()
+    for tick in range(100):                        # 10 s at 10 Hz: a status write every 0.2 s
+      controller.update(cs, cc, now + tick * .1)
+    assert gc.collect() == 0
+  finally:
+    if enabled:
+      gc.enable()
+  assert test.current_status(tmp_path, now + 99 * .1)["ready"]

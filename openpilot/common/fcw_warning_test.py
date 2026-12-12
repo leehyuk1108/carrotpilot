@@ -29,7 +29,10 @@ def write_json(path, value):
   fd, temporary = tempfile.mkstemp(dir=path.parent, prefix=".fcw-")
   try:
     with os.fdopen(fd, "w") as stream:
-      json.dump(value, stream, allow_nan=False)
+      # json.dumps, not json.dump: json.dump encodes through nested closures that reference each other, and card
+      # (gc disabled, config_realtime_process) kept every one of them: 47 MB an hour at the 5 Hz status while
+      # openpilot is off (Traverse, 2026-12-12). json.dumps encodes in C without that cycle.
+      stream.write(json.dumps(value, allow_nan=False))
     os.replace(temporary, path)
   finally:
     if os.path.exists(temporary):
