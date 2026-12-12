@@ -703,6 +703,29 @@ def rl_color(color: tuple[int, int, int] | tuple[int, int, int, int], alpha: int
     return _cached_rl_color(int(r), int(g), int(b), int(a))
 
 
+def load_color_render_texture(width: int, height: int):
+    """A render texture with a colour attachment only. raylib's LoadRenderTexture also attaches a depth renderbuffer,
+    and nothing here depth-tests (no 3D mode: the world is projected by hand): on the comma those buffers were 22 MB
+    of the HUD's GPU memory, 14 MB of it behind the 3840x960 supersample target (2026-12-12). raylib's own target if
+    this framebuffer is not complete."""
+    width, height = int(width), int(height)
+    rgba = rl.PixelFormat.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8
+    framebuffer = rl.rl_load_framebuffer()
+    if framebuffer <= 0:
+        return rl.load_render_texture(width, height)
+    rl.rl_enable_framebuffer(framebuffer)
+    texture_id = rl.rl_load_texture(rl.ffi.NULL, width, height, rgba, 1)
+    rl.rl_framebuffer_attach(framebuffer, texture_id, rl.RL_ATTACHMENT_COLOR_CHANNEL0, rl.RL_ATTACHMENT_TEXTURE2D, 0)
+    complete = texture_id > 0 and rl.rl_framebuffer_complete(framebuffer)
+    rl.rl_disable_framebuffer()
+    if not complete:
+        if texture_id > 0:
+            rl.rl_unload_texture(texture_id)
+        rl.rl_unload_framebuffer(framebuffer)
+        return rl.load_render_texture(width, height)
+    return rl.RenderTexture(framebuffer, rl.Texture(texture_id, width, height, 1, rgba), rl.Texture(0, width, height, 1, 0))
+
+
 def radar_point_distance_label(point: RadarPointMarker, is_metric: bool = True) -> str:
     if point.absolute_speed_kph is not None and abs(point.absolute_speed_kph) <= RADAR_STATIC_OBJECT_SPEED_KPH:
         return ""
@@ -1880,7 +1903,7 @@ class ClusterUiRenderer(Layout3DrawMixin, Layout2DrawMixin):
         target_width = int(round(TRIP_REPORT_PANEL_W))
         target_height = int(round(TRIP_REPORT_PANEL_H))
         if self._trip_report_target is None:
-            self._trip_report_target = rl.load_render_texture(target_width, target_height)
+            self._trip_report_target = load_color_render_texture(target_width, target_height)
             rl.set_texture_filter(
                 self._trip_report_target.texture,
                 rl.TextureFilter.TEXTURE_FILTER_BILINEAR,
@@ -3024,14 +3047,14 @@ class ClusterUiRenderer(Layout3DrawMixin, Layout2DrawMixin):
             return current
         if current is not None:
             rl.unload_render_texture(current)
-        self._supersample_target = rl.load_render_texture(width, height)
+        self._supersample_target = load_color_render_texture(width, height)
         rl.set_texture_filter(self._supersample_target.texture, rl.TextureFilter.TEXTURE_FILTER_BILINEAR)
         return self._supersample_target
 
     def _get_capture_target(self):
         if self._capture_target is None:
             profile_stage = self._profile_start()
-            self._capture_target = rl.load_render_texture(self.width, self.height)
+            self._capture_target = load_color_render_texture(self.width, self.height)
             self._profile_add("render_target.alloc_capture", profile_stage)
             profile_stage = self._profile_start()
             rl.set_texture_filter(self._capture_target.texture, rl.TextureFilter.TEXTURE_FILTER_BILINEAR)
@@ -3048,7 +3071,7 @@ class ClusterUiRenderer(Layout3DrawMixin, Layout2DrawMixin):
             self._portrait_upload_target_size = None
         if self._portrait_upload_target is None:
             profile_stage = self._profile_start()
-            self._portrait_upload_target = rl.load_render_texture(target_width, target_height)
+            self._portrait_upload_target = load_color_render_texture(target_width, target_height)
             self._portrait_upload_target_size = target_size
             self._profile_add("render_target.alloc_portrait_upload", profile_stage)
             profile_stage = self._profile_start()
@@ -3076,7 +3099,7 @@ class ClusterUiRenderer(Layout3DrawMixin, Layout2DrawMixin):
             current_size = None
         if current is None:
             profile_stage = self._profile_start()
-            current = rl.load_render_texture(target_size[0], target_size[1])
+            current = load_color_render_texture(target_size[0], target_size[1])
             self._profile_add(f"render_target.alloc_nv12_{plane}", profile_stage)
             profile_stage = self._profile_start()
             rl.set_texture_filter(current.texture, rl.TextureFilter.TEXTURE_FILTER_POINT)

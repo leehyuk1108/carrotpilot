@@ -938,8 +938,11 @@ def test_the_ego_lamps_are_added_on_in_the_tail_light_red():
     id = 1
 
   hud = types.SimpleNamespace()
+  # body and lamp are places in the kind's atlas texture: every source rectangle starts there
+  body, lamp = D.SpriteImage(Tex(), 40.0, 16.0), D.SpriteImage(Tex(), 400.0, 24.0)
   hud._l2_sprites_now = ({L2.EGO_SPRITE_KIND: L2.load_ego_meta()},
-                         {L2.EGO_SPRITE_NAME: (Tex(), Tex(), (10.0, 20.0, 30.0, 8.0))})
+                         {L2.EGO_SPRITE_NAME: (body, lamp, (10.0, 20.0, 30.0, 8.0))})
+  frame = L2.load_ego_meta()[(0, 0)]
   fake = types.SimpleNamespace(Rectangle=lambda *a: a, Vector2=lambda *a: a, Color=lambda *a: a,
                                BlendMode=types.SimpleNamespace(BLEND_ADDITIVE="add"),
                                begin_blend_mode=lambda mode: calls.append(("blend", mode)),
@@ -950,21 +953,127 @@ def test_the_ego_lamps_are_added_on_in_the_tail_light_red():
   try:
     assert D.Layout2DrawMixin._l2_sprite(hud, 0.0, L2.EGO_DEPTH, D.EGO_PAINT, 1.0, lamps=True,
                                          kind=L2.EGO_SPRITE_KIND)
-    assert calls[0][1] == (255, 255, 255, 255)
-    assert calls[1:] == [("blend", "add"), ((0.0, 0.0, 30.0, 8.0), (*D.TAIL_LIGHT[:3], 217)), ("blend", None)]
+    assert calls[0] == ((40.0, 16.0, float(frame.width), float(frame.height)), (255, 255, 255, 255))
+    assert calls[1:] == [("blend", "add"), ((400.0, 24.0, 30.0, 8.0), (*D.TAIL_LIGHT[:3], 217)), ("blend", None)]
     # each lamp as bright as the car lights it: a mask across the width is cut at EGO_LAMP_SPLIT; a dark lamp is skipped
     calls.clear()
     width = L2.load_ego_meta()[(0, 0)].width
     lo, hi = (width * f for f in D.EGO_LAMP_SPLIT)
-    hud._l2_sprites_now[1][L2.EGO_SPRITE_NAME] = (Tex(), Tex(), (100.0, 20.0, 160.0, 8.0))
+    hud._l2_sprites_now[1][L2.EGO_SPRITE_NAME] = (body, lamp, (100.0, 20.0, 160.0, 8.0))
     D.Layout2DrawMixin._l2_sprite(hud, 0.0, L2.EGO_DEPTH, D.EGO_PAINT, 1.0, lamps=True, kind=L2.EGO_SPRITE_KIND,
                                   levels=(1.0, 0.0, 0.38))
   finally:
     D.rl = real
   lamps = [c for c in calls[1:] if c[0] != "blend"]
-  assert [c[0] for c in lamps] == [(0.0, 0.0, pytest.approx(lo - 100.0), 8.0),
-                                   (pytest.approx(hi - 100.0), 0.0, pytest.approx(260.0 - hi), 8.0)]
+  assert [c[0] for c in lamps] == [(400.0, 24.0, pytest.approx(lo - 100.0), 8.0),
+                                   (pytest.approx(400.0 + hi - 100.0), 24.0, pytest.approx(260.0 - hi), 8.0)]
   assert [c[1][3] for c in lamps] == [217, round(255 * 0.85 * 0.38)]
+
+
+def _sprite_sizes():
+  """{kind: [(width, height)]} of every body and lamp picture as the atlas gets them (lamps cut to their lit box)."""
+  import numpy as np
+  from PIL import Image
+  sizes = {}
+  for kind in (*L2.SPRITE_KINDS, L2.EGO_SPRITE_KIND):
+    names = [L2.EGO_SPRITE_NAME] if kind == L2.EGO_SPRITE_KIND else [f.name for f in L2.load_sprite_meta(kind=kind).values()]
+    out = []
+    for name in names:
+      out.append(Image.open(L2.SPRITE_DIR / f"{name}.png").size)
+      alpha = np.asarray(Image.open(L2.SPRITE_DIR / f"{name}_lamp.png").convert("RGBA"))[..., 3]
+      ys, xs = np.nonzero(alpha)
+      if len(xs):
+        out.append((int(xs.max() - xs.min() + 1), int(ys.max() - ys.min() + 1)))
+    sizes[kind] = out
+  return sizes
+
+
+@pytest.mark.parametrize("case", ["real", "mixed"])
+def test_the_sprite_atlas_gives_every_picture_an_aligned_cell_with_a_clear_margin(case):
+  """Mip levels up to log2(align) of a picture must never take in its neighbour: each starts on a multiple of align
+  with align px clear to its right and below, and the atlas itself is a multiple of align."""
+  import random
+  import cluster_layout2_draw as D
+  align = D.SPRITE_ATLAS_ALIGN
+  if case == "real":
+    groups = list(_sprite_sizes().values())
+  else:
+    rng = random.Random(7)
+    groups = [[(rng.randint(1, 300), rng.randint(1, 300)) for _ in range(rng.randint(1, 140))] for _ in range(12)]
+  for sizes in groups:
+    width, height, places = D.sprite_atlas_layout(sizes)
+    assert width % align == 0 and height % align == 0 and max(width, height) <= D.SPRITE_ATLAS_MAX_SIDE
+    boxes = []
+    for (w, h), (x, y) in zip(sizes, places, strict=True):
+      assert x % align == 0 and y % align == 0
+      assert x + w + align <= width and y + h + align <= height
+      boxes.append((x, y, x + w + align, y + h + align))
+    for i, a in enumerate(boxes):
+      for b in boxes[i + 1:]:
+        assert a[2] <= b[0] or b[2] <= a[0] or a[3] <= b[1] or b[3] <= a[1], (a, b)
+  # and it is tight: the real pictures fill most of each atlas (one texture per kind instead of 546 is the point)
+  if case == "real":
+    for sizes in groups:
+      width, height, _ = D.sprite_atlas_layout(sizes)
+      assert sum(w * h for w, h in sizes) / (width * height) > 0.6
+
+
+def test_a_sprite_atlas_too_big_for_one_texture_says_so():
+  import cluster_layout2_draw as D
+  with pytest.raises(RuntimeError, match="do not fit"):
+    D.sprite_atlas_layout([(3000, 3000)] * 4, max_side=4096)
+
+
+@pytest.mark.skipif(os.environ.get("CLUSTER_RENDER_TESTS") != "1", reason="needs a GL window; set CLUSTER_RENDER_TESTS=1")
+def test_vehicle_sprites_are_one_atlas_per_kind_holding_every_picture_byte_for_byte(renderer_class):
+  """The atlas copies each picture exactly (the colour under transparent pixels too, which bilinear filtering at a
+  silhouette's edge reads) and leaves its margin clear; and the render targets carry no depth buffer."""
+  import numpy as np
+  import pyray as rl
+  def pixels(image):
+    data = np.frombuffer(rl.ffi.buffer(image.data, image.width * image.height * 4), np.uint8)
+    out = data.reshape(image.height, image.width, 4).copy()
+    rl.unload_image(image)
+    return out
+  def png(path):
+    image = rl.load_image(str(path))
+    rl.image_format(rl.ffi.addressof(image), rl.PixelFormat.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8)
+    return image
+  import cluster_layout2_draw as D
+  renderer = renderer_class()
+  try:
+    renderer.open(hidden=True)
+    kinds, textures = renderer._l2_vehicle_sprites()
+    assert set(kinds) == {*L2.SPRITE_KINDS, L2.EGO_SPRITE_KIND}
+    atlases = {}
+    for body, lamp, _box in textures.values():
+      assert isinstance(body, D.SpriteImage)
+      atlases.setdefault(body.texture.id, body.texture)
+      if lamp is not None:
+        assert lamp.texture.id == body.texture.id
+    assert len(atlases) == len(kinds)
+    read = {tid: pixels(rl.load_image_from_texture(tex)) for tid, tex in atlases.items()}
+    align = D.SPRITE_ATLAS_ALIGN
+    for name, (body, lamp, box) in textures.items():
+      atlas = read[body.texture.id]
+      want = pixels(png(L2.SPRITE_DIR / f"{name}.png"))
+      x, y = int(body.x), int(body.y)
+      h, w = want.shape[:2]
+      assert np.array_equal(atlas[y:y + h, x:x + w], want), name
+      assert not atlas[y:y + h + align, x + w:x + w + align].any() and not atlas[y + h:y + h + align, x:x + w].any()
+      lamp_want = pixels(png(L2.SPRITE_DIR / f"{name}_lamp.png"))
+      if lamp is None:
+        assert not lamp_want[..., 3].any() and box == (0.0, 0.0, 0.0, 0.0), name
+        continue
+      lx, ly, lw, lh = (int(v) for v in box)
+      cut = lamp_want[ly:ly + lh, lx:lx + lw]
+      assert cut[..., 3].any() and cut[..., 3].sum() == lamp_want[..., 3].sum(), name  # the box holds all its light
+      assert np.array_equal(atlas[int(lamp.y):int(lamp.y) + lh, int(lamp.x):int(lamp.x) + lw], cut), name
+    for target in (renderer._get_supersample_target(2), renderer._get_capture_target(),
+                   renderer._get_portrait_upload_target()):
+      assert target.id > 0 and target.texture.id > 0 and target.depth.id == 0
+  finally:
+    renderer.close()
 
 
 def test_the_ego_stands_on_a_lit_patch_of_road_with_its_shadow_and_at_night_its_lamps_red():

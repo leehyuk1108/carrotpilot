@@ -9,7 +9,9 @@ from __future__ import annotations
 import math
 import time
 from pathlib import Path
+from typing import NamedTuple
 
+import numpy as np
 import pyray as rl
 
 try:
@@ -49,6 +51,8 @@ WHEEL = (11, 14, 18, 255)
 GLASS_BOTTOM = (5, 7, 10)
 LIMIT_TEXT = (17, 17, 17, 255)
 WHITE4 = (255, 255, 255, 255)
+SPRITE_ATLAS_ALIGN = 8       # each picture's place and clear margin in its kind's atlas (see sprite_atlas_layout)
+SPRITE_ATLAS_MAX_SIDE = 4096
 
 # The raw cffi rlgl calls: pyray's Python wrappers cost ~1 us per call, and a frame emits ~5k vertices.
 _RL_RAW = getattr(rl, "rl", None)
@@ -663,50 +667,48 @@ class Layout2DrawMixin:
 
   # --- vehicle sprites (the Navdy HUD's car) ---------------------------------------------------------------------
   def _l2_vehicle_sprites(self):
-    """({kind: frames}, {name: (body texture, lamp texture or None, lamp box in the frame)}); None when the car's
-    cannot be loaded (the flat 2D car is drawn). A truck, motorcycle or pedestrian that fails to load is drawn as the
-    car. Lamp masks are cut to their lit box: most of a frame has no lamp (and a person none at all)."""
+    """({kind: frames}, {name: (body, lamp or None, lamp box in the frame)}); None when the car's cannot be loaded
+    (the flat 2D car is drawn). Body and lamp are SpriteImage places in one atlas texture per kind (_l2_sprite_atlas).
+    A truck, motorcycle or pedestrian that fails to load is drawn as the car. Lamp masks are cut to their lit box:
+    most of a frame has no lamp (and a person none at all)."""
     sprites = self.__dict__.get("_l2_sprites")
     if sprites is not None or self.__dict__.get("_l2_sprites_failed"):
       return sprites
+    atlases = self.__dict__.setdefault("_l2_sprite_atlases", [])
     textures, kinds = {}, {}
     for kind in L2.SPRITE_KINDS:
-      loaded = {}
       try:
         frames = L2.load_sprite_meta(kind=kind)
-        for frame in frames.values():
-          body = _l2_sprite_texture(rl.load_texture(str(L2.SPRITE_DIR / f"{frame.name}.png")), f"{frame.name}.png")
-          loaded[frame.name] = (body, None, (0.0, 0.0, 0.0, 0.0))
-          loaded[frame.name] = (body, *_l2_lamp_texture(L2.SPRITE_DIR / f"{frame.name}_lamp.png"))
+        loaded, atlas = _l2_sprite_atlas([frame.name for frame in frames.values()])
       except Exception as exc:
-        _unload_sprite_textures(loaded.values())
         if kind == "car":
           print(f"Layout 2 vehicle sprites unavailable, drawing flat cars: {exc}")
-          _unload_sprite_textures(textures.values())
+          self._close_layout2_sprites()
           self.__dict__["_l2_sprites_failed"] = True
           return None
         print(f"Layout 2 {kind} sprites unavailable, drawing it as a car: {exc}")
         continue
+      atlases.append(atlas)
       textures.update(loaded)
       kinds[kind] = frames
     try:
       frames = L2.load_ego_meta()
-      body = _l2_sprite_texture(rl.load_texture(str(L2.SPRITE_DIR / f"{L2.EGO_SPRITE_NAME}.png")), "ego sprite")
-      textures[L2.EGO_SPRITE_NAME] = (body, None, (0.0, 0.0, 0.0, 0.0))
-      kinds[L2.EGO_SPRITE_KIND] = frames
+      loaded, atlas = _l2_sprite_atlas([L2.EGO_SPRITE_NAME], lamps_required=False)
     except Exception as exc:
       print(f"Layout 2 ego sprite unavailable, drawing the ego as a car: {exc}")
     else:
-      try:
-        textures[L2.EGO_SPRITE_NAME] = (body, *_l2_lamp_texture(L2.SPRITE_DIR / f"{L2.EGO_SPRITE_NAME}_lamp.png"))
-      except Exception as exc:
-        print(f"Layout 2 ego lamps unavailable, drawing the ego without them: {exc}")
+      atlases.append(atlas)
+      textures.update(loaded)
+      kinds[L2.EGO_SPRITE_KIND] = frames
     self.__dict__["_l2_sprites"] = (kinds, textures)
     return self.__dict__["_l2_sprites"]
 
   def _close_layout2_sprites(self) -> None:
-    sprites = self.__dict__.get("_l2_sprites")
-    _unload_sprite_textures(sprites[1].values() if sprites else ())
+    for texture in self.__dict__.pop("_l2_sprite_atlases", None) or ():
+      try:
+        rl.unload_texture(texture)
+      except Exception:
+        pass
     self.__dict__["_l2_sprites"] = None
     self.__dict__["_l2_sprites_failed"] = False
 
@@ -742,7 +744,8 @@ class Layout2DrawMixin:
             continue
           sx, sy = w / frame.width, h / frame.height
           if kind != L2.EGO_SPRITE_KIND:
-            rl.draw_texture_pro(lamp, rl.Rectangle(0.0, 0.0, lw, lh), rl.Rectangle(x + lx * sx, y + ly * sy, lw * sx, lh * sy),
+            rl.draw_texture_pro(lamp.texture, rl.Rectangle(lamp.x, lamp.y, lw, lh),
+                                rl.Rectangle(x + lx * sx, y + ly * sy, lw * sx, lh * sy),
                                 rl.Vector2(0.0, 0.0), 0.0, rl.Color(r, g, b, int(round(a * 0.85))))
             continue
           # The ego picture's lamps glow: added on, bloom and all, each as bright as the car lights it (left lamp,
@@ -754,13 +757,13 @@ class Layout2DrawMixin:
             alpha = int(round(a * 0.85 * max(0.0, min(1.0, level))))
             if u1 <= u0 or alpha <= 0:
               continue
-            rl.draw_texture_pro(lamp, rl.Rectangle(u0, 0.0, u1 - u0, lh),
+            rl.draw_texture_pro(lamp.texture, rl.Rectangle(lamp.x + u0, lamp.y, u1 - u0, lh),
                                 rl.Rectangle(x + (lx + u0) * sx, y + ly * sy, (u1 - u0) * sx, lh * sy),
                                 rl.Vector2(0.0, 0.0), 0.0, rl.Color(r, g, b, alpha))
           rl.end_blend_mode()
         else:
-          src = rl.Rectangle(0.0, 0.0, float(frame.width), float(frame.height))
-          rl.draw_texture_pro(body, src, rl.Rectangle(x, y, w, h), rl.Vector2(0.0, 0.0), 0.0,
+          src = rl.Rectangle(body.x, body.y, float(frame.width), float(frame.height))
+          rl.draw_texture_pro(body.texture, src, rl.Rectangle(x, y, w, h), rl.Vector2(0.0, 0.0), 0.0,
                               rl.Color(paint[0], paint[1], paint[2], a))
     return True
 
@@ -1239,28 +1242,94 @@ def _l2_sprite_texture(texture, name: str):
   return texture
 
 
-def _l2_lamp_texture(path: Path):
-  """(texture or None, (x, y, w, h) of the lit box in the frame): the lamp mask cut to its lit pixels."""
+class SpriteImage(NamedTuple):
+  """Where a picture starts in its kind's atlas texture."""
+  texture: object
+  x: float
+  y: float
+
+
+def sprite_atlas_layout(sizes, align: int = SPRITE_ATLAS_ALIGN, max_side: int = SPRITE_ATLAS_MAX_SIDE):
+  """(width, height, [(x, y)] in the order of sizes) packing pictures of these (width, height) on shelves, tallest
+  first. Every picture starts on a multiple of align with at least align clear to its right and below: the box filter
+  of mip level k averages 2^k x 2^k aligned blocks, so levels up to log2(align) never mix a neighbour in, and the
+  bilinear taps at a picture's edge stay in its own clear margin. The narrowest area within max_side wins."""
+  def up(v) -> int:
+    return -(-int(math.ceil(v)) // align) * align
+  cells = [(up(w) + align, up(h) + align) for w, h in sizes]
+  order = sorted(range(len(cells)), key=lambda i: (-cells[i][1], -cells[i][0]))
+  best = None
+  for width in range(max(cw for cw, _ in cells), max_side + 1, align):
+    x = y = shelf = 0
+    places = [(0, 0)] * len(cells)
+    for i in order:
+      cw, ch = cells[i]
+      if x + cw > width:
+        y, x, shelf = y + shelf, 0, 0
+      places[i] = (x, y)
+      x, shelf = x + cw, max(shelf, ch)
+    height = y + shelf
+    if height <= max_side and (best is None or width * height < best[0] * best[1]):
+      best = (width, height, places)
+  if best is None:
+    raise RuntimeError(f"{len(sizes)} pictures do not fit a {max_side} px atlas")
+  return best
+
+
+def _l2_rgba_image(path: Path):
   image = rl.load_image(str(path))
+  if image.width <= 0 or image.height <= 0 or image.data == rl.ffi.NULL:
+    raise RuntimeError(f"{path.name} did not load")
+  if image.format != rl.PixelFormat.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8:
+    rl.image_format(rl.ffi.addressof(image), rl.PixelFormat.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8)
+  return image
+
+
+def _l2_pixels(image) -> np.ndarray:
+  return np.frombuffer(rl.ffi.buffer(image.data, image.width * image.height * 4), np.uint8).reshape(
+    image.height, image.width, 4)
+
+
+def _l2_sprite_atlas(names, *, lamps_required: bool = True):
+  """({name: (body, lamp or None, (x, y, w, h) of the lit box in the frame)}, texture): the named frames and their
+  lamp masks (cut to their lit pixels) in one mipmapped texture, laid out by sprite_atlas_layout and copied in byte
+  for byte (the colour under transparent pixels too, which bilinear filtering at a silhouette's edge reads).
+  One texture per kind, not one per picture: this GPU allocates every mip level of a texture on its own, each
+  rounded up to a power of two below 256 KB, so the 546 pictures took 129 MB where their pixels are 38 MB (comma 4,
+  2026-12-12), the most of the HUD's GPU memory; a 2048 px texture with its mips takes 1.4x its pixels."""
+  images, boxes = {}, {}
   try:
-    if image.width <= 0 or image.height <= 0:
-      raise RuntimeError(f"{path.name} did not load")
-    box = rl.get_image_alpha_border(image, 0.0)
-    if box.width < 1.0 or box.height < 1.0:
-      return None, (0.0, 0.0, 0.0, 0.0)
-    rl.image_crop(rl.ffi.addressof(image), box)
-    texture = rl.load_texture_from_image(image)
-  finally:
-    rl.unload_image(image)
-  return _l2_sprite_texture(texture, path.name), (float(box.x), float(box.y), float(box.width), float(box.height))
-
-
-def _unload_sprite_textures(entries) -> None:
-  for body, lamp, _box in entries:
-    for texture in (body, lamp):
-      if texture is None:
-        continue
+    for name in names:
+      images[(name, False)] = _l2_rgba_image(L2.SPRITE_DIR / f"{name}.png")
+      boxes[name] = (0.0, 0.0, 0.0, 0.0)
       try:
-        rl.unload_texture(texture)
-      except Exception:
-        pass
+        lamp = _l2_rgba_image(L2.SPRITE_DIR / f"{name}_lamp.png")
+      except Exception as exc:
+        if lamps_required:
+          raise
+        print(f"Layout 2 {name} lamps unavailable, drawing it without them: {exc}")
+        continue
+      images[(name, True)] = lamp
+      box = rl.get_image_alpha_border(lamp, 0.0)
+      if box.width < 1.0 or box.height < 1.0:
+        rl.unload_image(images.pop((name, True)))
+        continue
+      rl.image_crop(rl.ffi.addressof(lamp), box)
+      boxes[name] = (float(box.x), float(box.y), float(box.width), float(box.height))
+    keys = list(images)
+    width, height, places = sprite_atlas_layout([(images[k].width, images[k].height) for k in keys])
+    atlas = rl.gen_image_color(width, height, rl.Color(0, 0, 0, 0))
+    try:
+      pixels = _l2_pixels(atlas)
+      for key, (x, y) in zip(keys, places, strict=True):
+        image = images[key]
+        pixels[y:y + image.height, x:x + image.width] = _l2_pixels(image)
+      texture = rl.load_texture_from_image(atlas)
+    finally:
+      rl.unload_image(atlas)
+  finally:
+    for image in images.values():
+      rl.unload_image(image)
+  texture = _l2_sprite_texture(texture, f"{names[0]} atlas")
+  where = {key: SpriteImage(texture, float(x), float(y)) for key, (x, y) in zip(keys, places, strict=True)}
+  return {name: (where[(name, False)], where.get((name, True)), boxes[name]) for name in names}, texture
