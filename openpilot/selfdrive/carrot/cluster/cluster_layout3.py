@@ -83,7 +83,8 @@ CLOCK_CY = 26.0 + 21.0
 # the shift light, as on our Navdy (RpmShiftRenderer, 2026-09): five blocks at the top centre, dark under 4000 rpm;
 # from 4000 the two outer blocks orange, from 4500 the four outer, from 5000 all five with the middle red, from 5500
 # all red and blinking. It is seldom lit, so it takes the top centre (user, 2026-12-12): on the clock's row, or under
-# the turn pill (and its next-turn tab) while navigating, the alert banner then moving under it. While lit the dark
+# the turn pill (and its next-turn tab) while navigating. An alert banner wins that spot: the light fades out while
+# one shows (it read as part of the banner, and pushing the banner down hid the ego: user). While lit the dark
 # blocks show as faint slots, so the stage reads as a count. A stage drops only SHIFT_HYSTERESIS_RPM under its
 # threshold, so an rpm sitting on one does not flicker it, and once the rpm falls under 4000 (an upshift) the last
 # stage holds SHIFT_HOLD_S and fades over SHIFT_FADE_S. The Navdy blinked every 0.16 s; the HUD draws 10 frames a
@@ -130,7 +131,7 @@ NAV_FADE_S = 0.5
 # the coming turn while navigating: a dark pill at the top centre, over the road scene, so the turn, the scene and the
 # arrival card under it make one centred column between the speed and the music: TMAP's icon, the distance, a
 # hairline, the road over the maneuver, the progress to the turn along the bottom. The turn after it, when there is
-# one, hangs under the pill's left end in a small darker tab. The alert banner moves under them while they show.
+# one, hangs under the pill's middle in a small darker tab. The alert banner moves under them while they show.
 # The pill is as wide as what it says (it was the scene's full width, mostly empty: user, 2026-12-12): the distance
 # gets a fixed slot (the widest "888 m" or "88.8 km") so the pill does not twitch as it counts down, the road column
 # fits the longer of the road and the maneuver, and a road longer than TBT_TEXT_MAX_W scrolls like the song title.
@@ -149,7 +150,6 @@ TBT_ICON = 62.0
 TBT_VALUE_SIZE, TBT_UNIT_SIZE = 46.0, 21.0
 TBT_ROAD_SIZE, TBT_LABEL_SIZE = 25.0, 19.0
 TBT_BAR_H = 3.0
-NEXT_TAB_X = TBT_R                  # from the pill's left edge, past its rounded corner
 # about 1.3x the first cut, which read too small on the panel (user, 2026-12-12)
 NEXT_TAB_W, NEXT_TAB_H, NEXT_TAB_R = 214.0, 50.0, 16.0   # the part showing under the pill
 NEXT_TURN_ICON = 34.0
@@ -435,14 +435,6 @@ def shift_blocks(cy: float = SHIFT_CY) -> list[tuple[float, float, float, float]
   width = (SHIFT_W - (SHIFT_BLOCKS - 1) * SHIFT_GAP) / SHIFT_BLOCKS
   x0 = DESIGN_W * 0.5 - SHIFT_W * 0.5
   return [(x0 + i * (width + SHIFT_GAP), cy - SHIFT_H * 0.5, width, SHIFT_H) for i in range(SHIFT_BLOCKS)]
-
-
-def alert_shift(nav: float, has_next: bool, shift_alpha: float) -> float:
-  """How far the alert banner moves down: under the turn pill while navigating (alert_nav_shift) and, while the
-  shift light shows there, under it too."""
-  down = alert_nav_shift(has_next) * nav_ease(nav)
-  clear = shift_cy(nav, has_next) + SHIFT_H * 0.5 + CONTENT_Y + SHIFT_NAV_GAP - (ALERT_Y + down)  # panel px
-  return down + max(0.0, clear) * max(0.0, min(1.0, shift_alpha))
 
 
 def gauge_fraction(value: float | int | None) -> float:

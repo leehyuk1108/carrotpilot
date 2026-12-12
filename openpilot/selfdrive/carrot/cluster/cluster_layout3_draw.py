@@ -229,11 +229,10 @@ class Layout3DrawMixin:
       self.__dict__["_l3_drawing"] = False
 
   def _l3_alert(self, state: ClusterUiState, view: L3.Layout3View) -> None:
-    """The alert banner over the far road, centred on the panel; under the turn pill while navigating, and under the
-    shift light while that shows there."""
+    """The alert banner over the far road, centred on the panel; under the turn pill while navigating."""
     rl.rl_push_matrix()
     has_next = view.guidance is not None and L2.next_turn(view.guidance) is not None
-    rl.rl_translatef(0.0, L3.alert_shift(view.nav, has_next, view.shift_alpha if view.shift > 0 else 0.0), 0.0)
+    rl.rl_translatef(0.0, L3.alert_nav_shift(has_next) * L3.nav_ease(view.nav), 0.0)
     try:
       self._l3_alert_banner(L2.layout2_palette(True))
     finally:
@@ -405,7 +404,7 @@ class Layout3DrawMixin:
     fill, line = L3.with_alpha(L3.CARD_FILL, a), L3.with_alpha(L3.CARD_LINE, a)
     if after is not None:
       # the next-turn tab first, its top tucked under the pill so only its rounded bottom shows below it
-      tx, ty = x0 + L3.NEXT_TAB_X, y0 + h - L3.NEXT_TAB_R
+      tx, ty = L3.DESIGN_W * 0.5 - L3.NEXT_TAB_W * 0.5, y0 + h - L3.NEXT_TAB_R  # under the pill's middle
       th = L3.NEXT_TAB_H + L3.NEXT_TAB_R
       self._l2_rounded(tx, ty, L3.NEXT_TAB_W, th, L3.NEXT_TAB_R, fill=L3.with_alpha(L3.CARD_FOOT_FILL, a), line=line,
                        line_width=1.5)
@@ -454,7 +453,7 @@ class Layout3DrawMixin:
     lw = self._l3_measure("다음", L3.NEXT_TURN_LABEL_SIZE, "regular")[0]
     vw = self._l3_measure(value, L3.NEXT_TURN_SIZE, "semibold")[0]
     uw = self._l3_measure(unit, L3.NEXT_TURN_UNIT_SIZE, "regular")[0]
-    x = x0 + L3.NEXT_TAB_X + (L3.NEXT_TAB_W - (lw + 10.0 + side + 6.0 + vw + 3.0 + uw)) * 0.5
+    x = L3.DESIGN_W * 0.5 - (lw + 10.0 + side + 6.0 + vw + 3.0 + uw) * 0.5
     x += self._l3_text("다음", x, ncy, L3.NEXT_TURN_LABEL_SIZE, muted, "regular", anchor="left") + 10.0
     if not self._l2_tbt(code, x + side * 0.5, ncy, side, pal, small=True, alpha=a):
       self._l2_turn_arrow(L2.turn_icon(L2.TBT_COARSE.get(code, 0)), x + side * 0.5, ncy, 0.74 * side / 98.0,
@@ -538,13 +537,16 @@ class Layout3DrawMixin:
 
   def _l3_shift(self, state: ClusterUiState, view: L3.Layout3View) -> None:
     """The shift light at the top centre (under the turn pill while navigating), over the curtain: lit blocks in their
-    colour, the dark ones as faint slots (L3.shift_colors), fading out after the rpm drops."""
-    if view.shift <= 0 or view.shift_alpha <= 0.0:
+    colour, the dark ones as faint slots (L3.shift_colors), fading out after the rpm drops. An alert banner takes its
+    place: the light fades as the banner fades in."""
+    scene = self._l2_view
+    alpha = view.shift_alpha * (1.0 - (scene.alert_opacity if scene.alert is not None else 0.0))
+    if view.shift <= 0 or alpha <= 0.0:
       return
     has_next = view.guidance is not None and L2.next_turn(view.guidance) is not None
     blocks = L3.shift_blocks(L3.shift_cy(view.nav, has_next))
     for color, (x, y, w, h) in zip(L3.shift_colors(view.shift, view.t), blocks, strict=True):
-      self._l2_rounded(x, _oy(y), w, h, L3.SHIFT_R, fill=L3.with_alpha(color or L3.SHIFT_SLOT, view.shift_alpha))
+      self._l2_rounded(x, _oy(y), w, h, L3.SHIFT_R, fill=L3.with_alpha(color or L3.SHIFT_SLOT, alpha))
 
   def _l3_left(self, state: ClusterUiState, view: L3.Layout3View) -> None:
     metric = bool(getattr(self, "is_metric", True))

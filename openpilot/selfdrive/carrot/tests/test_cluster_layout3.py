@@ -193,8 +193,8 @@ def test_turn_pill_sits_at_the_top_centre():
   assert right + 100.0 <= L3.MUSIC_CX - L3.MUSIC_W * 0.5
   assert L3.TBT_Y >= 8.0
   assert L3.CARD_FILL[3] == 255 and L3.CARD_FOOT_FILL[3] == 255
-  # the next turn hangs under the pill's left end, past its rounded corner, in a darker tab
-  assert L3.NEXT_TAB_X >= L3.TBT_R and L3.NEXT_TAB_X + L3.NEXT_TAB_W + L3.TBT_R <= L3.TBT_MIN_W
+  # the next turn hangs under the pill's middle (user, 2026-12-12), clear of its rounded corners, in a darker tab
+  assert L3.NEXT_TAB_W + 2 * L3.TBT_R <= L3.TBT_MIN_W
   assert L3.TBT_MIN_W < L3.TBT_MAX_W and L3.TBT_TEXT_MIN_W < L3.TBT_TEXT_MAX_W
   assert sum(L3.CARD_FOOT_FILL[:3]) < sum(L3.CARD_FILL[:3]), "the next-turn tab darker than the pill"
   # the alert banner (placed in panel px) moves to 10 px under the pill (design px, CONTENT_Y lower on the panel),
@@ -271,11 +271,8 @@ def test_shift_light_sits_at_the_top_centre_and_under_the_turn_pill():
   for has_next in (False, True):
     top = L3.shift_cy(1.0, has_next) - L3.SHIFT_H * 0.5
     assert math.isclose(top, L3.TBT_Y + L3.TBT_H + (L3.NEXT_TAB_H if has_next else 0.0) + L3.SHIFT_NAV_GAP)
-    # the alert banner moves under it only while it shows
-    assert L3.alert_shift(1.0, has_next, 0.0) == L3.alert_nav_shift(has_next)
-    alert_top = L3.ALERT_Y + L3.alert_shift(1.0, has_next, 1.0)  # panel px
-    assert math.isclose(alert_top, top + L3.CONTENT_Y + L3.SHIFT_H + L3.SHIFT_NAV_GAP)
-  assert L3.alert_shift(0.0, False, 1.0) == 0.0, "without navigation the alert stays put"
+    # an alert banner takes the same spot (the light hides while it shows)
+    assert math.isclose(L3.ALERT_Y + L3.alert_nav_shift(has_next), top + L3.CONTENT_Y)
 
 
 def test_scene_rises_while_the_turn_card_fades_in():
@@ -694,9 +691,10 @@ def test_layout3_draws_the_shift_light_from_the_engine_rpm(renderer_class):
 
 
 @pytest.mark.skipif(os.environ.get("CLUSTER_RENDER_TESTS") != "1", reason="needs a GL window; set CLUSTER_RENDER_TESTS=1")
-def test_layout3_alert_keeps_its_gap_under_the_turn_pill_and_the_shift_light(renderer_class):
-  """The banner is placed in panel px, the pill and the light in design px shifted by CONTENT_Y: measured on the frame,
-  a clear 10 px gap stays above the banner (it was 1 px before 2026-12-12)."""
+def test_layout3_alert_keeps_its_gap_under_the_turn_pill_and_hides_the_shift_light(renderer_class):
+  """The banner is placed in panel px, the pill in design px shifted by CONTENT_Y: measured on the frame, a clear 10 px
+  gap stays above the banner (it was 1 px before 2026-12-12). The shift light, which shares that spot, hides while a
+  banner shows (stacked on it, it read as part of the banner: user, 2026-12-12)."""
   import io
   from PIL import Image
   guide = HudRouteGuidance(130, 2, "국제대로", 38900, 2820, "navdy", turn_type=13)
@@ -706,12 +704,12 @@ def test_layout3_alert_keeps_its_gap_under_the_turn_pill_and_the_shift_light(ren
   clock = [0.0]
   renderer._l2_now = lambda: clock[0]
 
-  def frame(rpm):
-    renderer.__dict__.pop("_l3_anim", None)
+  def frame(rpm, with_alert=True):
     image = None
     for _ in range(25):
       clock[0] += 0.05
-      state = base_state(route_guidance=guide, alert=alert, vehicle_info=HudVehicleInfo(engine_rpm=rpm))
+      state = base_state(route_guidance=guide, alert=alert if with_alert else None,
+                         vehicle_info=HudVehicleInfo(engine_rpm=rpm))
       image = Image.open(io.BytesIO(renderer.render_to_png_bytes(state))).convert("RGB")
     return image
 
@@ -724,12 +722,20 @@ def test_layout3_alert_keeps_its_gap_under_the_turn_pill_and_the_shift_light(ren
       y += 1
     return y - upper_bottom
 
+  def lit(image):
+    blocks = L3.shift_blocks(L3.shift_cy(1.0, False))
+    return [any(sum(abs(a - b) for a, b in zip(image.getpixel((int(x + w * 0.5), int(y + h * 0.5 + L3.CONTENT_Y))),
+                                               colour[:3], strict=True)) < 40 for colour in (L3.SHIFT_ORANGE, L3.SHIFT_RED))
+            for x, y, w, h in blocks]
+
   try:
     renderer.open(hidden=True)
     pill_bottom = L3.TBT_Y + L3.TBT_H + L3.CONTENT_Y
     assert gap_above_banner(frame(700.0), pill_bottom) >= 8.0
-    light_bottom = L3.shift_cy(1.0, False) + L3.SHIFT_H * 0.5 + L3.CONTENT_Y
-    assert gap_above_banner(frame(5200.0), light_bottom) >= 8.0
+    assert all(lit(frame(5200.0, with_alert=False))), "the light shows under the pill without a banner"
+    with_banner = frame(5200.0)
+    assert not any(lit(with_banner)), "hidden while the banner shows"
+    assert gap_above_banner(with_banner, pill_bottom) >= 8.0, "the banner stays in its place"
     assert renderer._ambient_step_errors_logged == set()
   finally:
     renderer.close()
@@ -823,7 +829,8 @@ def test_layout3_draws_every_section(renderer_class):
     assert ink((icon_x, cy - 30, icon_x + int(L3.TBT_ICON), cy + 26)) > 150, "the turn icon"
     assert ink((icon_x + int(L3.TBT_ICON) + 8, cy - 26, icon_x + int(L3.TBT_ICON) + 120, cy + 22)) > 120, "the distance"
     assert ink((x0 + 250, cy - 28, x0 + 450, cy + 26)) > 80, "the road over the maneuver"
-    tab = (int(x0 + L3.NEXT_TAB_X), y1, int(x0 + L3.NEXT_TAB_X + L3.NEXT_TAB_W), int(y1 + L3.NEXT_TAB_H))
+    tab = (int(L3.DESIGN_W * 0.5 - L3.NEXT_TAB_W * 0.5), y1, int(L3.DESIGN_W * 0.5 + L3.NEXT_TAB_W * 0.5),
+           int(y1 + L3.NEXT_TAB_H))
     assert ink((tab[0] + 8, tab[1] + 4, tab[2] - 8, tab[3] - 4)) > 60, "the turn after it, in the tab under the pill"
     # the pill stands apart from the background: its fill is lighter than BG, the tab under it darker than the pill
     card = image.getpixel((x0 + 40, y0 + 8))
