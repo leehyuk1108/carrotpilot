@@ -111,7 +111,7 @@ window.CarrotTranslations.register("ko", {
     tuning_advice_confirm_apply: "{change}(으)로 바꿀까요? 바로 적용되며, 다음 주행에서 결과를 다시 확인합니다.",
     tuning_advice_applied: "{change} 저장했습니다.",
     tuning_advice_onroad_note: "값 변경은 시동을 끄고 주차한 상태에서만 됩니다.",
-    tuning_advice_waiting_note: "시동을 끄고 1분 뒤에 자동으로 분석합니다. 시동을 끄면 콤마도 꺼지는 차는 다음 시동 1분 뒤에 분석합니다.",
+    tuning_advice_waiting_note: "시동을 끄고 1분 뒤에 자동으로 분석합니다. 시동을 끄면 콤마도 꺼지는 차는 다음 시동 3분 뒤, 메모리가 넉넉할 때 분석합니다.",
     tuning_advice_error_note: "분석 실패: {error}",
     tuning_advice_interrupted_note: "분석이 중단됐습니다. 다시 분석을 누르면 다시 돌립니다.",
     tuning_advice_parked_note: "P단에서 정차 중이라 쉬지 않고 분석합니다. 출발하면 주행에 영향이 없게 천천히 이어 갑니다.",

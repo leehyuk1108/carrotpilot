@@ -27,7 +27,10 @@ from ..services.params import HAS_PARAMS, Params, get_param_values
 LOOP_INTERVAL = 2.0
 AUTO_CHECK_INTERVAL = 30.0      # looking for a new drive
 PARKED_BEFORE_START = 60.0      # seconds offroad before a new drive is analysed on its own
-ONROAD_BEFORE_START = 60.0      # seconds after the ignition comes on (boot and model start settle first)
+ONROAD_BEFORE_START = 180.0     # seconds after the ignition comes on: the models and the HUD take their memory first
+# With the ignition on a run starts only with room for all it holds above the line where it stops itself: started a
+# minute in, before the models had loaded, one held 146 MB through 8 minutes of lowMemory (Traverse, 2026-12-12 15:44).
+ONROAD_START_MIN_AVAILABLE_MB = runner.GENTLE_MIN_AVAILABLE_MB + runner.RUN_PEAK_MB
 RUN_TIMEOUT = 60 * 60
 TUNED_PARAMS = tuple(sorted({c[0] for c in CANDIDATES} | {"LateralTorqueCustom", "LatJerkMax"}))
 LOG_NAME = "tuning_advice.log"
@@ -185,9 +188,9 @@ async def api_run(_request: web.Request) -> web.Response:
 
 
 def tick(params: Any | None, now: float) -> None:
-  """One pass of the loop: a minute after the ignition goes off or on, analyse the newest finished drive if it has no
-  advice yet (one automatic run per drive; the card's button runs it again). A run is never stopped for the ignition,
-  only after an hour."""
+  """One pass of the loop: a minute after the ignition goes off (three after it comes on, with enough free memory),
+  analyse the newest finished drive if it has no advice yet (one automatic run per drive; the card's button runs it
+  again). A run is never stopped for the ignition, only after an hour."""
   onroad = _bool(params, "IsOnroad")
   if onroad != JOB.last_onroad:
     JOB.last_onroad = onroad
@@ -211,6 +214,10 @@ def tick(params: Any | None, now: float) -> None:
   JOB.next_check = now + AUTO_CHECK_INTERVAL
   target = _target_route(onroad)
   if needs_run(read_result(), target) and JOB.auto_tried != target:
+    if onroad:
+      mem = runner.mem_available_mb()
+      if mem is not None and mem < ONROAD_START_MIN_AVAILABLE_MB:
+        return                     # not now: looked at again every AUTO_CHECK_INTERVAL, and it runs once parked
     JOB.auto_tried = target
     JOB.start()
 

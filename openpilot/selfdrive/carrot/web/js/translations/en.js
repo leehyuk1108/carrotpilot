@@ -111,7 +111,7 @@ window.CarrotTranslations.register("en", {
     tuning_advice_confirm_apply: "Change {change}? It takes effect right away; check it on the next drive.",
     tuning_advice_applied: "Saved {change}.",
     tuning_advice_onroad_note: "Changes can be applied only while parked with the ignition off.",
-    tuning_advice_waiting_note: "Runs a minute after the ignition goes off, or a minute after it comes on if the comma powers off with the car.",
+    tuning_advice_waiting_note: "Runs a minute after the ignition goes off, or three minutes after it comes on (with enough free memory) if the comma powers off with the car.",
     tuning_advice_error_note: "Analysis failed: {error}",
     tuning_advice_interrupted_note: "The analysis stopped. Analyse again runs it again.",
     tuning_advice_parked_note: "In P at a standstill it runs at full pace; once you drive off it carries on slowly so the drive is not affected.",

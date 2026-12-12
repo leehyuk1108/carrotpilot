@@ -237,3 +237,25 @@ def test_apply_refuses_when_the_state_cannot_be_read(feature, advice, monkeypatc
   monkeypatch.setattr(feature.params, "get", lambda key: None)
   assert apply({"name": "LateralAccelLimit", "value": 40})[0] == 409
   assert advice.writes == []
+
+
+def test_with_the_ignition_on_a_run_waits_for_free_memory(feature, monkeypatch):
+  route(feature, "00000252--3d51466b37")
+  route(feature, "00000253--121bd0b631")
+  feature.flags["IsOnroad"] = True
+  mem = [F.ONROAD_START_MIN_AVAILABLE_MB - 1]
+  monkeypatch.setattr(runner, "mem_available_mb", lambda: mem[0])
+  F.tick(feature.params, 0.0)
+  F.tick(feature.params, F.ONROAD_BEFORE_START)
+  assert feature.starts == []                      # the models and the HUD left too little: not now
+  mem[0] = F.ONROAD_START_MIN_AVAILABLE_MB
+  F.tick(feature.params, F.ONROAD_BEFORE_START + F.AUTO_CHECK_INTERVAL)
+  assert feature.starts == [1]                     # looked at again, and enough now
+
+
+def test_parked_runs_do_not_look_at_memory(feature, monkeypatch):
+  route(feature, "00000253--121bd0b631")
+  monkeypatch.setattr(runner, "mem_available_mb", lambda: 10.0)
+  F.tick(feature.params, 1000.0)
+  F.tick(feature.params, 1000.0 + F.PARKED_BEFORE_START)
+  assert feature.starts == [1]                     # ignition off: the runner never waits or stops for memory

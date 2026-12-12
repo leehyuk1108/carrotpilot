@@ -252,9 +252,9 @@ The **Tools → Tuning from the last drive card** shows a steering-tuning sugges
 
 - **When it runs:** it picks the latest drive with more than 3 minutes of steering above 8 km/h (short moves such as parking are skipped), always at the lowest CPU and disk priority.
   - **Permanent power:** a minute after the ignition goes off the comma analyses the drive on its own (usually 2–3 minutes).
-  - **The comma powers off with the car:** a minute after the next ignition it analyses the previous drive (never the one being recorded). Open Carrot web during that drive to see the result.
+  - **The comma powers off with the car:** three minutes after the next ignition, with at least 800 MB free (checked again every 30 seconds), it analyses the previous drive (never the one being recorded). Open Carrot web during that drive to see the result.
   - Switching the ignition on does not stop it. **In P at a standstill** it runs at full pace; once you drive off it carries on, resting as long as it worked after every step (usually 5–6 minutes in all) so the drive is not affected.
-  - With the ignition on it waits while free memory is under 600 MB (about 860 MB is typical while driving; the low-memory alert comes at about 360 MB) or the CPU/GPU is at 75 °C or more, and puts the analysis off to the next ignition if it has to wait more than 10 minutes.
+  - With the ignition on it stops at once and gives its memory back when free memory falls under 600 MB (the low-memory alert comes at about 360 MB): waiting would hold the logs it has read (up to about 150 MB) and bring the alert on. While the CPU/GPU is at 75 °C or more it waits to cool down, and puts the analysis off if it has to wait more than 10 minutes. An analysis put off runs again after the ignition goes off.
   - While it runs, the card shows the percentage and a progress bar, e.g. `37% done · reading the logs (8/22 segments)` (updated every 3 seconds). The steps are: finding the last drive → reading the logs → replaying the same curves.
   - **Analyse again** on the card reruns it at any time.
 - **Model intent vs actual:** how closely the two lines of debug plot 6 (green = the lateral accel the controller requested, yellow = the measured one) agreed.

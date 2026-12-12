@@ -65,7 +65,7 @@ const FALLBACK_STRINGS = {
   confirm_apply: "Change {change}? It takes effect right away; check it on the next drive.",
   applied: "Saved {change}.",
   onroad_note: "Changes can be applied only while parked with the ignition off.",
-  waiting_note: "Runs a minute after the ignition goes off, or a minute after it comes on if the comma powers off with the car.",
+  waiting_note: "Runs a minute after the ignition goes off, or three minutes after it comes on (with enough free memory) if the comma powers off with the car.",
   error_note: "Analysis failed: {error}",
   interrupted_note: "The analysis stopped. Analyse again runs it again.",
   parked_note: "In P at a standstill it runs at full pace; once you drive off it carries on slowly so the drive is not affected.",

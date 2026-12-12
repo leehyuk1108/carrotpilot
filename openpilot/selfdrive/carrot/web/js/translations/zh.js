@@ -111,7 +111,7 @@ window.CarrotTranslations.register("zh", {
     tuning_advice_confirm_apply: "修改为 {change}？立即生效，下次行驶后再确认。",
     tuning_advice_applied: "已保存 {change}。",
     tuning_advice_onroad_note: "仅在熄火停车时可修改数值。",
-    tuning_advice_waiting_note: "熄火 1 分钟后自动分析；若 comma 随熄火断电，则在下次点火 1 分钟后分析。",
+    tuning_advice_waiting_note: "熄火 1 分钟后自动分析；若 comma 随熄火断电，则在下次点火 3 分钟后、内存充足时分析。",
     tuning_advice_error_note: "分析失败：{error}",
     tuning_advice_interrupted_note: "分析已中断，点击重新分析可再次运行。",
     tuning_advice_parked_note: "P 挡停车中，全速分析；起步后会放慢继续，不影响行驶。",

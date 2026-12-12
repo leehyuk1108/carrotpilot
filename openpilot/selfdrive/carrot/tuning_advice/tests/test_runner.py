@@ -64,12 +64,21 @@ def test_parked_in_p_and_ignition_off_keep_full_pace(tmp_path):
   assert clock.slept == [2.0] and status(tmp_path)["drive_state"] == "offroad"
 
 
-def test_ignition_on_waits_while_memory_or_temperature_is_tight(tmp_path):
-  job, clock, _ = make_job(tmp_path, [(500, 50.0), (2000, 80.0), (2000, 50.0)], state=R.PARKED)
+def test_ignition_on_waits_while_the_comma_is_hot(tmp_path):
+  job, clock, _ = make_job(tmp_path, [(2000, 80.0), (2000, 80.0), (2000, 50.0)], state=R.PARKED)
   job.update(step="reading", progress=30)
   job.checkpoint()
   assert clock.slept == [R.GENTLE_WAIT_S, R.GENTLE_WAIT_S]
   assert status(tmp_path)["step"] == "reading" and status(tmp_path)["progress"] == 30   # back to its step after waiting
+
+
+@pytest.mark.parametrize("state", [R.PARKED, R.DRIVING])
+def test_ignition_on_stops_at_once_when_memory_is_tight(tmp_path, state):
+  # waiting would keep what the run has read while the comma is short of memory (lowMemory, 2026-12-12)
+  job, clock, _ = make_job(tmp_path, [(R.GENTLE_MIN_AVAILABLE_MB - 1, 50.0), (2000, 50.0)], state=state)
+  with pytest.raises(InterruptedError, match="busy"):
+    job.checkpoint()
+  assert R.GENTLE_WAIT_S not in clock.slept
 
 
 def test_ignition_off_does_not_wait_for_memory(tmp_path):
@@ -78,8 +87,8 @@ def test_ignition_off_does_not_wait_for_memory(tmp_path):
   assert clock.slept == []
 
 
-def test_gives_up_when_it_stays_tight(tmp_path):
-  job, clock, _ = make_job(tmp_path, [(500, 50.0)])
+def test_gives_up_when_it_stays_hot(tmp_path):
+  job, clock, _ = make_job(tmp_path, [(2000, 80.0)])
   with pytest.raises(InterruptedError, match="busy"):
     job.checkpoint()
   assert clock.t > R.GENTLE_GIVE_UP_S
@@ -177,9 +186,12 @@ def test_a_stale_or_invalid_park_message_is_not_parked(monkeypatch):
 
 
 def test_memory_for_the_next_step_is_checked_before_it_is_taken(tmp_path):
-  job, clock, _ = make_job(tmp_path, [(700, 50.0), (900, 50.0)], state=R.PARKED)
-  job.checkpoint(need_mb=250)                      # 700 < 600 + 250: wait, then 900 >= 850
-  assert clock.slept == [R.GENTLE_WAIT_S]
+  job, clock, _ = make_job(tmp_path, [(900, 50.0)], state=R.PARKED)
+  job.checkpoint(need_mb=250)                      # 900 >= 600 + 250: goes on
+  assert clock.slept == []
+  job, clock, _ = make_job(tmp_path, [(700, 50.0)], state=R.PARKED)
+  with pytest.raises(InterruptedError, match="busy"):
+    job.checkpoint(need_mb=250)                    # 700 < 600 + 250: stops before taking it
 
 
 def test_checks_are_spaced_but_the_rest_matches_the_work(tmp_path):

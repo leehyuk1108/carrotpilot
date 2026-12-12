@@ -6,9 +6,9 @@ Always at the lowest CPU and I/O priority, and it never stops because the igniti
 replay windows it looks at the car and sets its pace.
 - ignition off, or on with the gear in P at a standstill: full pace;
 - driving: it rests as long as it worked after every step (half of one little core at most).
-With the ignition on it also waits while free memory or the CPU/GPU temperature is tight and gives up after 10 minutes
-of waiting. Started with the ignition on (a comma that powers off with the car is never parked long enough), it
-analyses the drive before the one being recorded.
+With the ignition on it stops at once when free memory is tight (waiting would hold what it has read), and waits
+while the CPU/GPU temperature is tight, giving up after 10 minutes. Started with the ignition on (a comma that powers
+off with the car is never parked long enough), it analyses the drive before the one being recorded.
 """
 from __future__ import annotations
 
@@ -32,6 +32,7 @@ MIN_ROUTE_LAT_SECONDS = 180.0
 # ran at 76 % (p50, about 860 MB free), 81 % at most (about 690 MB free); this run peaks at about 190 MB (comma 4,
 # 2026-11-24). Below 600 MB free it waits, which leaves that peak plus a margin above the alert.
 GENTLE_MIN_AVAILABLE_MB = 600
+RUN_PEAK_MB = 200                # what a run holds at most (146 MB PSS measured on the Traverse comma 4, 2026-12-12)
 GENTLE_MAX_TEMP_C = 75.0
 GENTLE_REST_RATIO = 1.0          # rest as long as the work since the last check took
 GENTLE_MAX_REST_S = 30.0
@@ -176,8 +177,9 @@ class Job:
 
   def checkpoint(self, need_mb: float = 0.0) -> None:
     """Called every few hundred ms of work: set the pace for where the car is (driving: rest as long as the work since
-    the last check took), wait while memory or temperature is tight (ignition on), and raise InterruptedError("busy")
-    after 10 minutes of waiting. need_mb: memory the next step will take, checked before it is allocated."""
+    the last check took). With the ignition on, raise InterruptedError("busy") at once when free memory is tight, and
+    wait while the comma is hot (giving up the same way after 10 minutes). need_mb: memory the next step will take,
+    checked before it is allocated."""
     if need_mb <= 0 and self.clock() - self.last_mark < CHECK_MIN_INTERVAL_S and "drive_state" in self.status:
       return
     state = self._state()
@@ -189,8 +191,11 @@ class Job:
     step = self.status.get("step")
     while state != OFFROAD:
       mem, temp = self.read_resources()
-      tight = (mem is not None and mem < GENTLE_MIN_AVAILABLE_MB + need_mb) or (temp is not None and temp >= GENTLE_MAX_TEMP_C)
-      if not tight:
+      if mem is not None and mem < GENTLE_MIN_AVAILABLE_MB + need_mb:
+        # Waiting would keep everything this run has read (about 150 MB on the comma 4) while the rest of the comma is
+        # short of memory: the Traverse raised lowMemory for 8 minutes that way (2026-12-12 15:44). Stop and give it back.
+        raise InterruptedError("busy")
+      if temp is None or temp < GENTLE_MAX_TEMP_C:
         break
       if waiting_since is None:
         waiting_since = self.clock()
