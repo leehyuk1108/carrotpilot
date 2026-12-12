@@ -3,6 +3,13 @@
   "about": "Carrot Web > Tools > Update lists these notes for the commits a device has not pulled yet (server/services/update_notes.py). One entry per change, written for drivers: commits = hash prefixes (7+ chars), ko = Korean (shown in Korean), en = English (optional). Add an entry when you push; a commit that changes only this file is not listed.",
   "notes": [
     {
+      "commits": [
+        "a4620e9c"
+      ],
+      "ko": "외장 계기판 밝기를 당근웹(외부 HUD > 외부 HUD 밝기)에서 바꿀 수 있습니다. 기본값 '자동'은 나브디 앰비언트 조명처럼 콤마 카메라로 본 주변 밝기를 따라갑니다: 낮 100%, 낮의 터널 20~25%, 해 진 뒤 약 20%, 자정 넘어 10~15%. 1~100%로 정하면 그 밝기로 고정됩니다.",
+      "en": "The external HUD brightness can be set in Carrot Web (External HUD > External HUD Brightness). The default, Automatic, follows the surroundings as the comma camera sees them, like the Navdy ambient light: 100% by day, 20-25% in a daylight tunnel, about 20% after sunset and 10-15% after midnight. 1-100% fixes that brightness."
+    },
+    {
       "commits": ["979ba582"],
       "ko": "외장 계기판 화면이 쓰는 GPU 메모리를 약 222 MB에서 122 MB로 절반 가까이 줄였습니다. 모드 2·3의 차·트럭·오토바이·사람 그림을 종류별로 한 장에 모아 올리고, 쓰지 않던 깊이 버퍼를 뺐습니다. 그만큼 콤마 메모리에 여유가 생깁니다. 화면은 그대로입니다.",
       "en": "The external HUD screen now uses about 122 MB of GPU memory instead of 222 MB. Modes 2 and 3 load the car, truck, motorcycle and pedestrian pictures as one texture per kind, and the unused depth buffers are gone, leaving the comma more free memory. The screen looks the same."
