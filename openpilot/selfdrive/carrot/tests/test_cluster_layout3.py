@@ -553,6 +553,48 @@ def test_layout3_frames_are_supersampled_for_smooth_edges(renderer_class, monkey
   assert ring_edge(smooth) > 2 * ring_edge(plain) + 20, (ring_edge(plain), ring_edge(smooth))
 
 
+@pytest.mark.skipif(os.environ.get("CLUSTER_RENDER_TESTS") != "1", reason="needs a GL window; set CLUSTER_RENDER_TESTS=1")
+@pytest.mark.parametrize("layout", [2, 3])
+@pytest.mark.parametrize("factor", [1, 2])
+def test_layouts_2_and_3_reach_the_panel_as_drawn_in_the_day_theme(renderer_class, monkeypatch, layout, factor):
+  """User, 2026-12-12 noon drive: grey haze behind the album art and around the ego car and road. The frame's alpha
+  was left under 255 where translucent glows and shadows were drawn, and the portrait upload (the frame the encoder
+  gets) draws it over the theme's background, the day theme's white. The frame must be opaque, so the panel shows
+  the picture exactly as drawn."""
+  import io
+  import cluster_renderer as CR
+  import numpy as np
+  from PIL import Image
+  monkeypatch.setattr(CR, "CLUSTER_LAYOUT2_SUPERSAMPLE", factor)
+  guide = HudRouteGuidance(130, 2, "국제대로", 38900, 2820, "navdy", turn_type=13)
+  renderer = renderer_class(theme_mode="light")
+  renderer.set_display_layout(layout)
+  assert not renderer._current_theme().is_dark
+  clock = [0.0]
+  renderer._l2_now = lambda: clock[0]
+  try:
+    renderer.open(hidden=True)
+    state = None
+    for _ in range(15):
+      clock[0] += 0.1
+      state = base_state(route_guidance=guide)
+      renderer.render_to_png_bytes(state)
+    image = renderer._render_to_image(state)
+    try:
+      alpha = np.frombuffer(CR.rl.ffi.buffer(image.data, image.width * image.height * 4), np.uint8)[3::4].copy()
+    finally:
+      CR.rl.unload_image(image)
+    plain = np.asarray(Image.open(io.BytesIO(renderer.render_to_png_bytes(state))).convert("RGB"), dtype=np.int16)
+    panel = Image.open(io.BytesIO(renderer.render_to_png_bytes(state, portrait_upload=True))).convert("RGB")
+  finally:
+    renderer.close()
+  assert alpha.min() == 255, f"{(alpha < 255).mean() * 100:.1f} % of the frame is not opaque"
+  # the portrait frame turned back to landscape, either way round
+  turned = [np.asarray(panel.rotate(angle, expand=True), dtype=np.int16) for angle in (90, -90)]
+  diff = min(np.abs(t - plain).sum(-1).max() for t in turned)
+  assert diff <= 6, f"the panel's frame differs from the drawn one by up to {diff}"
+
+
 def test_only_layouts_2_and_3_are_supersampled(renderer_class):
   renderer = renderer_class()
   for layout, factor in ((1, 1), (2, 2), (3, 2)):

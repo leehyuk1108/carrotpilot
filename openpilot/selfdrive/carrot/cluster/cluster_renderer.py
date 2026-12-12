@@ -2976,6 +2976,8 @@ class ClusterUiRenderer(Layout3DrawMixin, Layout2DrawMixin):
         if factor <= 1:
             rl.begin_texture_mode(target)
             self.render(state)
+            if self._layout2_active():
+                self._make_frame_opaque()
             rl.end_texture_mode()
             return target
         profile_stage = self._profile_start()
@@ -2990,16 +2992,30 @@ class ClusterUiRenderer(Layout3DrawMixin, Layout2DrawMixin):
         self._profile_add("render.supersample_draw", profile_stage)
         profile_stage = self._profile_start()
         rl.begin_texture_mode(target)
-        rl.clear_background(rl.Color(0, 0, 0, 0))
+        rl.clear_background(rl.Color(0, 0, 0, 255))
         # a render texture is stored bottom up: the negative height keeps the frame the way a direct draw leaves it
         source = rl.Rectangle(0.0, 0.0, float(big.texture.width), -float(big.texture.height))
-        rl.begin_blend_mode(rl.BlendMode.BLEND_ALPHA_PREMULTIPLY)
+        # the colour is copied as drawn and the alpha stays the clear's 255 (_make_frame_opaque says why)
+        rl.rl_set_blend_factors_separate(rl.RL_ONE, rl.RL_ZERO, rl.RL_ZERO, rl.RL_ONE, rl.RL_FUNC_ADD, rl.RL_FUNC_ADD)
+        rl.begin_blend_mode(rl.BlendMode.BLEND_CUSTOM_SEPARATE)
         rl.draw_texture_pro(big.texture, source, rl.Rectangle(0.0, 0.0, float(self.width), float(self.height)),
                             rl.Vector2(0.0, 0.0), 0.0, rl_color(WHITE))
         rl.end_blend_mode()
         rl.end_texture_mode()
         self._profile_add("render.supersample_resolve", profile_stage)
         return target
+
+    def _make_frame_opaque(self) -> None:
+        """Layouts 2 and 3 paint their own opaque background first, so the colour they leave is the final picture, but
+        alpha blending also lowers the target's alpha wherever something translucent is drawn (glows, shadows, the
+        road's fade: down to about 110). The portrait upload then draws the frame over the theme's background, so in
+        the day (light) theme its white showed through there as grey haze around the album art, the ego car and the
+        road (user, 2026-12-12 noon drive). Sets the alpha of the target being drawn to 255, keeping its colour; the
+        supersampled resolve does the same by itself."""
+        rl.rl_set_blend_factors_separate(rl.RL_ZERO, rl.RL_ONE, rl.RL_ONE, rl.RL_ZERO, rl.RL_FUNC_ADD, rl.RL_FUNC_ADD)
+        rl.begin_blend_mode(rl.BlendMode.BLEND_CUSTOM_SEPARATE)
+        rl.draw_rectangle(0, 0, int(self.width), int(self.height), rl_color(WHITE))
+        rl.end_blend_mode()
 
     def _get_supersample_target(self, factor: int):
         width, height = self.width * factor, self.height * factor
