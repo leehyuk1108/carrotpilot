@@ -3,6 +3,21 @@
   "about": "Carrot Web > Tools > Update lists these notes for the commits a device has not pulled yet (server/services/update_notes.py). One entry per change, written for drivers: commits = hash prefixes (7+ chars), ko = Korean (shown in Korean), en = English (optional). Add an entry when you push; a commit that changes only this file is not listed.",
   "notes": [
     {
+      "commits": ["9bb9e63f", "8cbc6ccd", "f3c84180"],
+      "ko": "외장 계기판 화면 모드 3에 나브디의 변속 알림등을 넣었습니다. 평소에는 안 보이다가 엔진 회전수가 4,000 rpm을 넘으면 화면 위 가운데(내비 안내 중엔 회전 안내 아래)에 다섯 칸이 켜집니다. 4,000은 바깥 두 칸 주황, 4,500은 네 칸, 5,000은 가운데 빨강, 5,500 이상은 전부 빨강으로 깜빡입니다. 기준 근처에서 깜빡거리지 않게 150 rpm 아래로 떨어져야 한 단계 내려가고, 변속 뒤 0.3초 남았다가 흐려집니다. 경고 문구가 뜨면 그 자리를 경고에 내주고 숨습니다. GM 차는 엔진 회전수를 이제 콤마가 읽습니다.",
+      "en": "External HUD screen mode 3 now has our Navdy's shift light. It stays hidden until the engine passes 4,000 rpm, then five blocks light at the top centre (under the turn guidance while navigating): the outer two orange at 4,000, four at 4,500, a red middle at 5,000, all red and blinking from 5,500. A stage drops only 150 rpm under its threshold so it does not flicker, and after a shift it stays 0.3 s and fades. An alert banner takes its place while it shows. GM cars now report engine rpm to openpilot."
+    },
+    {
+      "commits": ["8cbc6ccd", "f3c84180"],
+      "ko": "외장 계기판 화면 모드 3의 회전 안내 아래 '다음' 칸을 약 1.3배 키우고 안내 가운데 아래로 옮겼습니다. 내비 안내 중 경고 문구가 회전 안내에 거의 붙어 나오던 것도 10 px 띄웠습니다.",
+      "en": "On external HUD screen mode 3 the 'next' tab under the turn guidance is about 1.3x larger and sits under its middle. While navigating, the alert banner no longer nearly touches the turn guidance; it keeps a 10 px gap."
+    },
+    {
+      "commits": ["2a6a9450"],
+      "ko": "외장 계기판 화면 모드 3의 회전 안내 카드가 글자 길이에 맞게 줄어듭니다(쓸데없이 길던 빈칸 제거). 도로 이름이 길면 노래 제목처럼 옆으로 흘러갑니다. '우회전 / 우회전'처럼 같은 말이 두 번 나오던 것도 고쳤습니다.",
+      "en": "The turn guidance card on external HUD screen mode 3 now fits its text instead of staying wide, a long road name scrolls sideways like the song title, and a repeated word (such as 'right turn / right turn') shows once."
+    },
+    {
       "commits": ["1161fb95"],
       "ko": "외장 계기판 화면 모드 2·3 전체를 두 배 크기로 그린 뒤 줄여 내보내도록 바꿨습니다. 제한속도 표지 원, 도로 가장자리, 차 그림, 글자 테두리의 계단(자글자글함)이 사라지고 매끈하게 보입니다. 위치·크기·색은 그대로입니다. 콤마 부담은 프레임당 약 2 ms 늘고 CPU 사용은 그대로입니다.",
       "en": "External HUD screen modes 2 and 3 are now drawn at twice the size and scaled down, so the speed-limit sign ring, road edges, car pictures and text outlines look smooth instead of stepped. Placement, sizes and colours are unchanged. The comma spends about 2 ms more per frame, with the same CPU use."
