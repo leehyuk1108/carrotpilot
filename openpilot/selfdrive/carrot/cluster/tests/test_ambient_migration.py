@@ -140,8 +140,8 @@ def test_automatic_brightness_is_the_theme_until_the_camera_settles(theme, theme
     assert value == theme_brightness, 'camerad reads daylight for its first seconds even at night'
 
 
-@pytest.mark.parametrize('exposure,expected', [(0.5, 100), (1.0, 100), (4.8, 50), (11.0, 20), (12.0, 20), (18.0, 15),
-                                               (30.0, 10)])
+@pytest.mark.parametrize('exposure,expected', [(0.5, 100), (1.0, 100), (2.4, 50), (4.8, 25), (11.0, 10), (12.0, 10),
+                                               (18.0, 5), (30.0, 5)])
 def test_automatic_brightness_follows_the_road_camera_like_the_ambient_light(exposure, expected):
     resolve, camera_brightness = _brightness_functions()
     for theme in ('light', 'dark'):

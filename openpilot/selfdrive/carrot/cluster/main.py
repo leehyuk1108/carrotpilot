@@ -107,10 +107,11 @@ FPS_PARAM_POLL_SECONDS = 1.0
 BRIGHTNESS_PARAM_POLL_SECONDS = 0.1
 # Automatic brightness (ClusterHudBrightness 0): brightness % = K / wide road camera exposure %, within MIN-MAX, in
 # steps of STEP. The comma 4 in the Traverse read 0.4-1 % exposure by day, 10-12 % in daylight tunnels and 8-30 % at
-# night (median 12 after sunset, 17-19 after midnight; navdy/ambient_direct.py). K = 240 keeps the dark theme's 20 % at
-# that median: 100 % by day, 20-25 % in a daylight tunnel, 10-15 % late at night.
-HUD_CAMERA_BRIGHTNESS_K = 240.0
-HUD_CAMERA_BRIGHTNESS_MIN = 10
+# night (median 12 after sunset, 17-19 after midnight; navdy/ambient_direct.py). K = 120: 100 % in daylight, about 10 %
+# at that median and in a daylight tunnel, 5 % late at night. (K = 240, the dark theme's 20 % at the median, was too
+# bright in a dim car park on 2026-12-12.)
+HUD_CAMERA_BRIGHTNESS_K = 120.0
+HUD_CAMERA_BRIGHTNESS_MIN = 5
 HUD_CAMERA_BRIGHTNESS_MAX = 100
 HUD_CAMERA_BRIGHTNESS_STEP = 5
 SCREEN_MODE_PARAM_POLL_SECONDS = 1.0
