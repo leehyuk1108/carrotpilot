@@ -4,13 +4,8 @@
   "notes": [
     {
       "commits": ["9bb9e63f", "8cbc6ccd", "f3c84180"],
-      "ko": "외장 계기판 화면 모드 3에 나브디의 변속 알림등을 넣었습니다. 평소에는 안 보이다가 엔진 회전수가 4,000 rpm을 넘으면 화면 위 가운데(내비 안내 중엔 회전 안내 아래)에 다섯 칸이 켜집니다. 4,000은 바깥 두 칸 주황, 4,500은 네 칸, 5,000은 가운데 빨강, 5,500 이상은 전부 빨강으로 깜빡입니다. 기준 근처에서 깜빡거리지 않게 150 rpm 아래로 떨어져야 한 단계 내려가고, 변속 뒤 0.3초 남았다가 흐려집니다. 경고 문구가 뜨면 그 자리를 경고에 내주고 숨습니다. GM 차는 엔진 회전수를 이제 콤마가 읽습니다.",
-      "en": "External HUD screen mode 3 now has our Navdy's shift light. It stays hidden until the engine passes 4,000 rpm, then five blocks light at the top centre (under the turn guidance while navigating): the outer two orange at 4,000, four at 4,500, a red middle at 5,000, all red and blinking from 5,500. A stage drops only 150 rpm under its threshold so it does not flicker, and after a shift it stays 0.3 s and fades. An alert banner takes its place while it shows. GM cars now report engine rpm to openpilot."
-    },
-    {
-      "commits": ["8cbc6ccd", "f3c84180"],
-      "ko": "외장 계기판 화면 모드 3의 회전 안내 아래 '다음' 칸을 약 1.3배 키우고 안내 가운데 아래로 옮겼습니다. 내비 안내 중 경고 문구가 회전 안내에 거의 붙어 나오던 것도 10 px 띄웠습니다.",
-      "en": "On external HUD screen mode 3 the 'next' tab under the turn guidance is about 1.3x larger and sits under its middle. While navigating, the alert banner no longer nearly touches the turn guidance; it keeps a 10 px gap."
+      "ko": "외장 계기판 화면 모드 3에 나브디의 변속 알림등을 넣었습니다. 평소에는 안 보이다가 엔진 회전수가 4,000 rpm을 넘으면 화면 위 가운데(내비 안내 중엔 회전 안내 아래)에 다섯 칸이 켜집니다. 4,000은 바깥 두 칸 주황, 4,500은 네 칸, 5,000은 가운데 빨강, 5,500 이상은 전부 빨강으로 깜빡입니다. 기준 근처에서 깜빡거리지 않게 150 rpm 아래로 떨어져야 한 단계 내려가고, 변속 뒤 0.3초 남았다가 흐려집니다. 경고 문구가 뜨면 그 자리를 경고에 내주고 숨습니다. GM 차는 엔진 회전수를 이제 콤마가 읽습니다. 함께, 회전 안내 아래 '다음' 칸을 약 1.3배 키워 안내 가운데 아래로 옮겼고, 내비 안내 중 경고 문구가 회전 안내에 거의 붙어 나오던 것도 10 px 띄웠습니다.",
+      "en": "External HUD screen mode 3 now has our Navdy's shift light. It stays hidden until the engine passes 4,000 rpm, then five blocks light at the top centre (under the turn guidance while navigating): the outer two orange at 4,000, four at 4,500, a red middle at 5,000, all red and blinking from 5,500. A stage drops only 150 rpm under its threshold so it does not flicker, and after a shift it stays 0.3 s and fades. An alert banner takes its place while it shows. GM cars now report engine rpm to openpilot. Also, the 'next' tab under the turn guidance is about 1.3x larger and sits under its middle, and while navigating the alert banner keeps a 10 px gap under the turn guidance instead of nearly touching it."
     },
     {
       "commits": ["2a6a9450"],
