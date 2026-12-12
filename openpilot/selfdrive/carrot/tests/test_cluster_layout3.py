@@ -213,6 +213,34 @@ def test_a_maneuver_only_main_text_is_not_a_road():
   assert L2.turn_road_and_label(ten) == ("", L2.turn_label(1, 17)), "any maneuver wording is no road"
 
 
+def test_shift_light_follows_our_navdys_stages():
+  """Our Navdy's RpmShiftRenderer (2026-09): outer blocks orange from 4000, four from 4500, the middle red from 5000,
+  all red blinking from 5500 (user, 2026-12-12)."""
+  O, R = L3.SHIFT_ORANGE, L3.SHIFT_RED
+  dark = (None,) * 5
+  for rpm in (None, float("nan"), 0.0, 700.0, 3999.0):
+    assert L3.shift_light(rpm, 0.0) == dark, rpm
+  assert L3.shift_light(4000.0, 0.0) == L3.shift_light(4499.0, 0.0) == (O, None, None, None, O)
+  assert L3.shift_light(4500.0, 0.0) == L3.shift_light(4999.0, 0.0) == (O, O, None, O, O)
+  assert L3.shift_light(5000.0, 0.0) == L3.shift_light(5499.0, 0.0) == (O, O, R, O, O)
+  assert L3.shift_light(5500.0, 0.05) == (R,) * 5
+  assert L3.shift_light(5500.0, 0.25) == dark, "blinks"
+  assert L3.shift_light(6800.0, 0.45) == (R,) * 5
+  # at the HUD's 10 frames a second the blink is two frames on, two off
+  frames = [L3.shift_light(6000.0, 100.0 + k * 0.1 + 0.01)[0] is not None for k in range(8)]
+  assert frames == [True, True, False, False] * 2, frames
+
+
+def test_shift_light_spans_the_speed_column_on_the_clocks_row():
+  blocks = L3.shift_blocks()
+  assert len(blocks) == 5
+  assert blocks[0][0] == L3.LEFT_X and math.isclose(blocks[-1][0] + blocks[-1][2], L3.LEFT_X + L3.LEFT_W)
+  for (x, _y, w, h), (nx, *_rest) in zip(blocks, blocks[1:], strict=False):
+    assert math.isclose(nx - (x + w), L3.SHIFT_GAP) and h == L3.SHIFT_H
+  assert all(math.isclose(y + h * 0.5, L3.CLOCK_CY) for _, y, _, h in blocks)
+  assert blocks[0][1] + L3.SHIFT_H < L3.SPEED_CY - 156.0 * 0.5, "clear of the speed digits"
+
+
 def test_scene_rises_while_the_turn_card_fades_in():
   assert L3.scene_lift(0.0) == 0.0 < L3.scene_lift(0.5) < L3.scene_lift(1.0) == L3.SCENE_LIFT_NAV
   anim = L3.Layout3Animator()
@@ -579,6 +607,42 @@ def test_layout3_turn_pill_fits_its_text_and_scrolls_a_long_road(renderer_class)
       return sum(1 for y in range(box[1], box[3]) for x in range(box[0], box[2])
                  if sum(abs(a - b) for a, b in zip(image.getpixel((x, y)), bg, strict=True)) > 60)
     assert ink(second, (x1 + 3, cy - 16, x1 + 120, cy + 16)) == 0, "nothing of it spills out of the pill"
+    assert renderer._ambient_step_errors_logged == set()
+  finally:
+    renderer.close()
+
+
+@pytest.mark.skipif(os.environ.get("CLUSTER_RENDER_TESTS") != "1", reason="needs a GL window; set CLUSTER_RENDER_TESTS=1")
+def test_layout3_draws_the_shift_light_from_the_engine_rpm(renderer_class):
+  import io
+  from PIL import Image
+  renderer = renderer_class()
+  renderer.set_display_layout(3)
+  clock = [0.0]
+  renderer._l2_now = lambda: clock[0]
+
+  def frame(rpm):
+    image = None
+    for _ in range(3):
+      clock[0] += 0.05
+      state = base_state(speed_kph=62, display_speed_kph=62, vehicle_info=HudVehicleInfo(engine_rpm=rpm))
+      image = Image.open(io.BytesIO(renderer.render_to_png_bytes(state))).convert("RGB")
+    return image
+
+  def colour_at(image, block):
+    x, y, w, h = L3.shift_blocks()[block]
+    return image.getpixel((int(x + w * 0.5), int(y + h * 0.5 + L3.CONTENT_Y)))
+
+  def near(pixel, colour):
+    return sum(abs(a - b) for a, b in zip(pixel, colour[:3], strict=True)) < 40
+
+  try:
+    renderer.open(hidden=True)
+    idle = frame(700.0)
+    assert not any(near(colour_at(idle, i), L3.SHIFT_ORANGE) or near(colour_at(idle, i), L3.SHIFT_RED) for i in range(5))
+    high = frame(5200.0)
+    assert near(colour_at(high, 0), L3.SHIFT_ORANGE) and near(colour_at(high, 4), L3.SHIFT_ORANGE)
+    assert near(colour_at(high, 1), L3.SHIFT_ORANGE) and near(colour_at(high, 2), L3.SHIFT_RED)
     assert renderer._ambient_step_errors_logged == set()
   finally:
     renderer.close()

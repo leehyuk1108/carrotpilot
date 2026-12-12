@@ -6,7 +6,8 @@ a speed camera or section enforcement as its limit, a bus lane, signal camera or
 enforcement sign, a speed bump, school zone or accident spot as a yellow warning triangle, a tunnel or rest area
 as a blue sign; the distance to it under it and what it is under that. The speed turns red above a sign's limit.
 In the middle, layout 2's road scene: the lanes, the path and the cars around (radar and camera), the ego at the
-bottom. Top right, one status row: fuel ring, outside temperature, 12-hour clock. Under it on the right, the
+bottom. Top left, on the clock's row, our Navdy's shift light (five blocks lighting orange then red with the engine rpm).
+Top right, one status row: fuel ring, outside temperature, 12-hour clock. Under it on the right, the
 phone's music (cover, title, artist). While navigating, a dark pill with the coming turn (TMAP's icon, distance, road,
 maneuver, progress; the turn after it on its right) fades in at the top centre, another card with the arrival and the
 route's traffic bar at the bottom centre, and the scene between them (centred on the panel) rises a little.
@@ -78,6 +79,18 @@ CAPTION_CY = 96.0 + 140.0 + 10.0 + 54.0 + 21.0         # under the distance, on 
 CAPTION_SIZE = 22.0
 
 CLOCK_CY = 26.0 + 21.0
+
+# the shift light, as on our Navdy (RpmShiftRenderer, 2026-09): five blocks across the speed column on the clock's row,
+# dark under 4000 rpm; from 4000 the two outer blocks orange, from 4500 the four outer, from 5000 all five with the
+# middle red, from 5500 all red and blinking. The Navdy blinked every 0.16 s; the HUD draws 10 frames a second, so
+# 0.2 s keeps the on and off frames even.
+SHIFT_RPMS = (4000.0, 4500.0, 5000.0, 5500.0)
+SHIFT_ORANGE: Color = (255, 159, 10, 255)  # #FF9F0A, the Navdy's
+SHIFT_RED: Color = (255, 59, 48, 255)      # #FF3B30
+SHIFT_BLOCKS = 5
+SHIFT_H, SHIFT_GAP, SHIFT_R = 13.0, 10.0, 3.0   # the follow-gap pills' height and gap
+SHIFT_CY = CLOCK_CY
+SHIFT_BLINK_S = 0.2
 # the top-right status row, one style for all three: fuel | outside temperature | clock, right-aligned to the music
 # column's edge (90 from the panel edge, as the speed column sits 90 from the left). Same text size and colour, the
 # same icon height and tint (both SF Symbols), thin dividers between them.
@@ -373,6 +386,26 @@ def distance_text(distance_m: int, is_metric: bool = True) -> tuple[str, str]:
 
 def limit_font_size(text: str) -> float:
   return 50.0 if len(text) >= 3 else 58.0
+
+
+def shift_light(rpm: float | None, t: float) -> tuple[Color | None, ...]:
+  """The shift light's five block colours, outside in (None: dark). An unknown or low rpm leaves it all dark."""
+  dark = (None,) * SHIFT_BLOCKS
+  if rpm is None or not math.isfinite(rpm) or rpm < SHIFT_RPMS[0]:
+    return dark
+  if rpm >= SHIFT_RPMS[3]:
+    return (SHIFT_RED,) * SHIFT_BLOCKS if int(t / SHIFT_BLINK_S) % 2 == 0 else dark
+  if rpm >= SHIFT_RPMS[2]:
+    return SHIFT_ORANGE, SHIFT_ORANGE, SHIFT_RED, SHIFT_ORANGE, SHIFT_ORANGE
+  if rpm >= SHIFT_RPMS[1]:
+    return SHIFT_ORANGE, SHIFT_ORANGE, None, SHIFT_ORANGE, SHIFT_ORANGE
+  return SHIFT_ORANGE, None, None, None, SHIFT_ORANGE
+
+
+def shift_blocks() -> list[tuple[float, float, float, float]]:
+  """The five blocks (x, y, w, h) across the speed column, design px."""
+  width = (LEFT_W - (SHIFT_BLOCKS - 1) * SHIFT_GAP) / SHIFT_BLOCKS
+  return [(LEFT_X + i * (width + SHIFT_GAP), SHIFT_CY - SHIFT_H * 0.5, width, SHIFT_H) for i in range(SHIFT_BLOCKS)]
 
 
 def gauge_fraction(value: float | int | None) -> float:

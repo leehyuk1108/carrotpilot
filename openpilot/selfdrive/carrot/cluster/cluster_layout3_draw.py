@@ -219,8 +219,8 @@ class Layout3DrawMixin:
     try:
       # the engage wash over the scene: the road is solid down to the bottom edge, where the wash lies on it
       for name, fn in (("l3.bsd", self._l3_bsd), ("l3.scene", self._l3_scene), ("l3.engage", self._l3_engage),
-                       ("l3.left", self._l3_left), ("l3.sign", self._l3_sign), ("l3.clock", self._l3_clock),
-                       ("l3.turn", self._l3_turn), ("l3.route", self._l3_route), ("l3.music", self._l3_music),
+                       ("l3.left", self._l3_left), ("l3.shift", self._l3_shift), ("l3.sign", self._l3_sign),
+                       ("l3.clock", self._l3_clock), ("l3.turn", self._l3_turn), ("l3.route", self._l3_route), ("l3.music", self._l3_music),
                        ("l3.curtain", self._l3_curtain)):
         self._draw_ambient_step(name, lambda fn=fn: fn(state, view))
       self._draw_ambient_step("l3.alert", lambda: self._l3_alert(state, view))
@@ -534,6 +534,14 @@ class Layout3DrawMixin:
         self._l3_linear(x, 0.0, L3.BSD_W, L3.PANEL_H, L3.BSD_HORIZON_LINEAR, horizontal=True, reverse=not left,
                         alpha=opacity)
         self._l3_radial(edge, cy, *L3.BSD_HORIZON_RADII, L3.BSD_HORIZON_RADIAL, *angles, opacity)
+
+  def _l3_shift(self, state: ClusterUiState, view: L3.Layout3View) -> None:
+    """The shift light over the speed: five blocks lighting with the engine rpm (L3.shift_light)."""
+    info = state.vehicle_info
+    colors = L3.shift_light(getattr(info, "engine_rpm", None) if info is not None else None, view.t)
+    for color, (x, y, w, h) in zip(colors, L3.shift_blocks(), strict=True):
+      if color is not None:
+        self._l2_rounded(x, _oy(y), w, h, L3.SHIFT_R, fill=color)
 
   def _l3_left(self, state: ClusterUiState, view: L3.Layout3View) -> None:
     metric = bool(getattr(self, "is_metric", True))

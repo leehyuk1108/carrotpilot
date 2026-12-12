@@ -353,6 +353,8 @@ class CarState(CarStateBase):
     ret.parkingBrake = pt_cp.vl["BCMGeneralPlatformStatus"]["ParkBrakeSwActive"] == 1
 
     ret.cruiseState.available = pt_cp.vl["ECMEngineStatus"]["CruiseMainOn"] != 0
+    # display only (the cluster HUD's shift light); 0xC9 bytes 1-2, 0.25 rpm/bit: the Traverse idles near 700
+    ret.engineRpm = pt_cp.vl["ECMEngineStatus"]["EngineRPM"]
     self.cruiseMain_on =  ret.cruiseState.available
     ret.espDisabled = pt_cp.vl["ESPStatus"]["TractionControlOn"] != 1
     ret.accFaulted = (pt_cp.vl["AcceleratorPedal2"]["CruiseState"] == AccState.FAULTED or
