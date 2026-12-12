@@ -84,9 +84,13 @@ def _exposure_ok(exposure) -> bool:
 
 
 class CameraBrightness:
-  """Zone 1 automatic brightness from the road camera's exposure (see CAMERA_BRIGHTNESS_K)."""
+  """Zone 1 automatic brightness from the road camera's exposure (see CAMERA_BRIGHTNESS_K). The 9.2" cluster HUD uses
+  the same filter with its own curve: brightness = k / exposure %, within low-high, in steps of `step`, moving once
+  the curve is `hysteresis` away from the value."""
 
-  def __init__(self):
+  def __init__(self, *, k: float = CAMERA_BRIGHTNESS_K, low: int = 1, high: int = DAY_BRIGHTNESS,
+               hysteresis: float = CAMERA_HYSTERESIS, step: int = 1):
+    self.k, self.low, self.high, self.hysteresis, self.step = float(k), int(low), int(high), float(hysteresis), int(step)
     self.level = None        # filtered log of the exposure %
     self.filtered_at = None  # monotonic seconds of the last exposure in the filter
     self.sample_at = None    # monotonic seconds of the last fresh exposure, warm-up included
@@ -96,7 +100,7 @@ class CameraBrightness:
     self.value_at = None     # monotonic seconds the camera last set or confirmed the value
 
   def update(self, exposure, now: float, frame=None) -> int | None:
-    """Zone 1 % from the camera, `exposure` being its exposure % and `frame` its frame id (None: no fresh camera).
+    """Zone 1 % (or the HUD's %) from the camera, `exposure` being its exposure % and `frame` its frame id (None: no fresh camera).
     None when there is no camera value: before the first one, while a new camera session settles (a camerad start:
     its frame ids begin again near 0, so they go back or advance too little for the time; or a gap over CAMERA_GAP_S),
     and CAMERA_HOLD_S after the last one."""
@@ -120,9 +124,9 @@ class CameraBrightness:
         else:
           self.level += (1.0 - math.exp(-max(0.0, now - self.filtered_at) / CAMERA_FILTER_S)) * (level - self.level)
         self.filtered_at = now
-        raw = min(max(CAMERA_BRIGHTNESS_K / math.exp(self.level), 1.0), float(DAY_BRIGHTNESS))
-        if fresh or self.value is None or abs(raw - self.value) >= CAMERA_HYSTERESIS:
-          self.value = int(min(max(round(raw), 1), DAY_BRIGHTNESS))
+        raw = min(max(self.k / math.exp(self.level), float(self.low)), float(self.high))
+        if fresh or self.value is None or abs(raw - self.value) >= self.hysteresis:
+          self.value = int(min(max(round(raw / self.step) * self.step, self.low), self.high))
         self.value_at = now
         return self.value
     if self.value is not None and self.value_at is not None and 0 <= now - self.value_at <= CAMERA_HOLD_S:

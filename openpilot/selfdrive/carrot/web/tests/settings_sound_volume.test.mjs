@@ -33,6 +33,21 @@ test("only general volume -1 uses the translated Automatic label", () => {
   }
 });
 
+test("a declared auto_value shows Automatic, every other value its number", () => {
+  const brightness = catalog.params.find((item) => item.name === "ClusterHudBrightness");
+  assert.equal(brightness.auto_value, 0);
+  for (const [language, label] of Object.entries({ ko: "자동", en: "Automatic", zh: "自动" })) {
+    context.LANG = language;
+    assert.equal(context.formatSettingDisplayValue(brightness, 0), label);
+    assert.equal(context.formatSettingDisplayValue({ name: brightness.name }, "0"), label);
+    for (const value of [5, 60, 100]) {
+      assert.equal(context.formatSettingDisplayValue(brightness, value), `${value}%`);
+    }
+    assert.equal(context.formatSettingDisplayValue({ name: "ShowCustomBrightness" }, 0), "0%");
+  }
+  context.LANG = "ko";
+});
+
 test("manual input and reload retain -1, without granting engage an auto mode", () => {
   context.p = volume;
   context.name = volume.name;

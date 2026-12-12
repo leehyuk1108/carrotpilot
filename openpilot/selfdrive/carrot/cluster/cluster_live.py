@@ -592,43 +592,20 @@ class OpenpilotLiveSource:
         self._profile_add("source.live.status_text", profile_stage)
         return text
 
-    def screen_brightness_percent(self) -> int | None:
-        camera_brightness = self._camera_brightness_percent()
-        if camera_brightness is not None:
-            return camera_brightness
-
-        if not self._service_alive("deviceState"):
-            return None
-        try:
-            if not bool(self.sm["deviceState"].started):
-                return 0
-        except Exception:
-            return None
-        try:
-            value = float(self.sm["deviceState"].screenBrightnessPercent)
-        except Exception:
-            return None
-        if not math.isfinite(value):
-            return None
-        return int(round(clamp(value, 0.0, 100.0)))
-
-    def _camera_brightness_percent(self) -> int | None:
+    def wide_camera_exposure(self) -> tuple[float | None, int | None]:
+        """(exposure %, frame id) of the wide road camera while its state is alive, else (None, None): the input of
+        the automatic HUD brightness, as of the Navdy ambient light (navdy.bridge.road_camera)."""
         if not self._service_alive("wideRoadCameraState") or not self._service_valid("wideRoadCameraState"):
-            return None
+            return None, None
         try:
-            exposure = float(self.sm["wideRoadCameraState"].exposureValPercent)
+            state = self.sm["wideRoadCameraState"]
+            exposure = float(state.exposureValPercent)
+            frame = state.frameId
         except Exception:
-            return None
+            return None, None
         if not math.isfinite(exposure):
-            return None
-
-        lightness = clamp(100.0 - exposure, 0.0, 100.0)
-        if lightness <= 8.0:
-            normalized = lightness / 903.3
-        else:
-            normalized = ((lightness + 16.0) / 116.0) ** 3.0
-        brightness = 30.0 + clamp(normalized, 0.0, 1.0) * 70.0
-        return int(round(clamp(brightness, 0.0, 100.0)))
+            return None, None
+        return exposure, int(frame) if isinstance(frame, int) and not isinstance(frame, bool) else None
 
     def close(self) -> None:
         if self._carrot_navi_media is not None:

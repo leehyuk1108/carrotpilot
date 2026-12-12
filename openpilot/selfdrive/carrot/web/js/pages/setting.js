@@ -848,6 +848,11 @@ function formatSettingDisplayValue(p, value) {
   if (p?.name === "SoundVolumeAdjust" && Number(value) === -1) {
     return getUIText("automatic", "Automatic");
   }
+  // A parameter can name the value that means "automatic" with "auto_value" in carrot_settings.json.
+  const autoValue = findSettingItemByName(String(p?.name || "").trim())?.item?.auto_value;
+  if (autoValue !== undefined && String(value ?? "").trim() !== "" && Number(value) === Number(autoValue)) {
+    return getUIText("automatic", "Automatic");
+  }
   if (String(p?.name || "") === "SoundLanguageSetting") {
     return getSoundLanguageSettingOptionLabel(value);
   }

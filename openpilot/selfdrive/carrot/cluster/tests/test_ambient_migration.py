@@ -95,16 +95,81 @@ def test_ambient_section_failure_does_not_skip_subsequent_sections(monkeypatch):
     renderer.close()
 
 
-@pytest.mark.parametrize('manual', [0, 1, 60, 100])
-@pytest.mark.parametrize('auto', [False, True])
-@pytest.mark.parametrize('theme,expected', [('light', 60), ('dark', 20)])
-def test_brightness_is_theme_only_even_with_manual_and_live_input(manual, auto, theme, expected):
+def _brightness_functions():
+    from openpilot.selfdrive.navdy.ambient_direct import CameraBrightness
     tree = ast.parse((CLUSTER / 'main.py').read_text())
-    fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'resolved_usb_brightness')
-    scope = {'OpenpilotLiveSource': OpenpilotLiveSource, 'cluster_theme_brightness_percent': cluster_theme_brightness_percent}
-    exec(compile(ast.Module(body=[fn], type_ignores=[]), 'brightness', 'exec'), scope)
-    live = SimpleNamespace(screen_brightness_percent=lambda: pytest.fail('live brightness must not be read'))
-    assert scope['resolved_usb_brightness'](manual, live, auto_enabled=auto, theme_mode=theme) == expected
+    names = {'resolved_usb_brightness', 'cluster_camera_brightness'}
+    body = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in names]
+    body += [n for n in tree.body if isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Name)
+             and n.targets[0].id.startswith('HUD_CAMERA_BRIGHTNESS_')]
+    scope = {'OpenpilotLiveSource': OpenpilotLiveSource, 'CameraBrightness': CameraBrightness,
+             'cluster_theme_brightness_percent': cluster_theme_brightness_percent, 'time': SimpleNamespace(
+                 monotonic=lambda: pytest.fail('tests pass the time'))}
+    exec(compile(ast.Module(body=body, type_ignores=[]), 'brightness', 'exec'), scope)
+    return scope['resolved_usb_brightness'], scope['cluster_camera_brightness']
+
+
+def _camera(exposure, frame=0):
+    return SimpleNamespace(wide_camera_exposure=lambda: (exposure, frame))
+
+
+def _run(resolve, camera, setting, live, theme, start, seconds, step=0.1):
+    now, value = start, None
+    while now < start + seconds - 1e-9:
+        value = resolve(setting, live, auto_enabled=True, theme_mode=theme, camera=camera, now=now)
+        now = round(now + step, 6)
+    return value, now
+
+
+@pytest.mark.parametrize('manual', [1, 5, 60, 100])
+@pytest.mark.parametrize('theme', ['light', 'dark'])
+def test_a_set_brightness_is_kept_whatever_the_camera_or_theme(manual, theme):
+    resolve, camera_brightness = _brightness_functions()
+    assert resolve(manual, None, auto_enabled=False, theme_mode=theme) == manual
+    value, _ = _run(resolve, camera_brightness(), manual, _camera(30.0), theme, 0.0, 8.0)
+    assert value == manual
+
+
+@pytest.mark.parametrize('theme,theme_brightness', [('light', 60), ('dark', 20)])
+def test_automatic_brightness_is_the_theme_until_the_camera_settles(theme, theme_brightness):
+    resolve, camera_brightness = _brightness_functions()
+    assert resolve(0, None, auto_enabled=True, theme_mode=theme) == theme_brightness
+    assert resolve(0, _camera(None, None), auto_enabled=True, theme_mode=theme, camera=camera_brightness(),
+                   now=0.0) == theme_brightness
+    value, _ = _run(resolve, camera_brightness(), 0, _camera(1.0), theme, 0.0, 4.9)
+    assert value == theme_brightness, 'camerad reads daylight for its first seconds even at night'
+
+
+@pytest.mark.parametrize('exposure,expected', [(0.5, 100), (1.0, 100), (4.8, 50), (11.0, 20), (12.0, 20), (18.0, 15),
+                                               (30.0, 10)])
+def test_automatic_brightness_follows_the_road_camera_like_the_ambient_light(exposure, expected):
+    resolve, camera_brightness = _brightness_functions()
+    for theme in ('light', 'dark'):
+        value, _ = _run(resolve, camera_brightness(), 0, _camera(exposure), theme, 0.0, 6.0)
+        assert value == expected, (theme, exposure, value)
+
+
+def test_automatic_brightness_is_ready_when_picked_and_falls_back_when_the_camera_stops():
+    resolve, camera_brightness = _brightness_functions()
+    camera = camera_brightness()
+    _, now = _run(resolve, camera, 40, _camera(1.0), 'dark', 0.0, 6.0)   # set to 40 %, the camera still followed
+    assert resolve(0, _camera(1.0), auto_enabled=True, theme_mode='dark', camera=camera, now=now) == 100
+    value, now = _run(resolve, camera, 0, _camera(None, None), 'dark', now, 9.5)
+    assert value == 100, 'a camera that stops keeps its last value for 10 s'
+    value, _ = _run(resolve, camera, 0, _camera(None, None), 'dark', now, 1.0)
+    assert value == 20
+
+
+def test_live_source_reads_the_wide_camera_only_while_it_is_alive():
+    state = SimpleNamespace(exposureValPercent=12.5, frameId=40)
+    def source(alive=True, valid=True, camera=state):
+        return SimpleNamespace(sm={'wideRoadCameraState': camera}, _service_alive=lambda name: alive,
+                               _service_valid=lambda name: valid)
+    read = OpenpilotLiveSource.wide_camera_exposure
+    assert read(source()) == (12.5, 40)
+    assert read(source(alive=False)) == (None, None)
+    assert read(source(valid=False)) == (None, None)
+    assert read(source(camera=SimpleNamespace(exposureValPercent=float('nan'), frameId=1))) == (None, None)
 
 
 def test_native_cleanup_adapter_has_not_been_replaced():

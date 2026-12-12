@@ -1,6 +1,5 @@
 """Package migration contracts without device I/O or native graphics imports."""
 import ast
-import asyncio
 import hashlib
 import io
 import json
@@ -146,51 +145,24 @@ def test_compact_detail_is_uncached_and_after_alerts():
     'self._hud_renderer.draw_jetlink_status(self._content_rect, alert_to_render)')
 
 
-def test_legacy_brightness_is_hidden_without_mutating_catalog_or_value(monkeypatch):
+def test_hud_brightness_is_listed_and_written_like_any_setting(monkeypatch):
+  # 2026-12-12: the panel follows ClusterHudBrightness again (0 = theme automatic, 1-100 fixed), so Carrot Web shows
+  # and writes it like any other setting.
   from copy import deepcopy
   from openpilot.selfdrive.carrot.server.services import params, settings
-  item = {'name': 'ClusterHudBrightness', 'default': 80, 'min': 0, 'max': 100}
+  assert 'ClusterHudBrightness' not in params.READ_ONLY_PARAMS
+  item = {'name': 'ClusterHudBrightness', 'default': 0, 'min': 0, 'max': 100}
   groups = {'HUD': [item, {'name': 'ClusterHudTheme'}]}
   categories = [{'groups': [{'id': 'HUD', 'sections': [{'items': ['ClusterHudBrightness', 'ClusterHudTheme']}]}]}]
   original = deepcopy((groups, categories))
   view, counts, menu, hidden = settings.filter_settings_catalog_for_brand(
     groups, [{'group': 'HUD', 'count': 2}], categories, '', hidden_settings=params.READ_ONLY_PARAMS)
-  assert hidden == {'ClusterHudBrightness'}
-  assert [entry['name'] for entry in view['HUD']] == ['ClusterHudTheme']
-  assert counts[0]['count'] == 1
-  assert menu[0]['groups'][0]['sections'][0]['items'] == ['ClusterHudTheme']
+  assert not hidden
+  assert [entry['name'] for entry in view['HUD']] == ['ClusterHudBrightness', 'ClusterHudTheme']
+  assert counts[0]['count'] == 2
+  assert menu[0]['groups'][0]['sections'][0]['items'] == ['ClusterHudBrightness', 'ClusterHudTheme']
   assert (groups, categories) == original
   monkeypatch.setattr(params, 'HAS_PARAMS', False)
-  monkeypatch.setattr(params, '_mem_store', {'ClusterHudBrightness': '80'})
-  with pytest.raises(ValueError, match='cluster theme'):
-    params.set_param_value('ClusterHudBrightness', 100, item)
+  monkeypatch.setattr(params, '_mem_store', {'ClusterHudBrightness': '0'})
+  params.set_param_value('ClusterHudBrightness', 80, item)
   assert params._mem_store['ClusterHudBrightness'] == '80'
-
-
-def test_brightness_restore_preview_never_offers_a_write(monkeypatch):
-  from openpilot.selfdrive.carrot.server.services import params
-  monkeypatch.setattr(params, 'HAS_PARAMS', True)
-  monkeypatch.setattr(params, 'Params', lambda: NS())
-  monkeypatch.setattr(params, 'ParamKeyType', NS())
-  monkeypatch.setattr(params, '_catalog_definitions', lambda: {})
-  preview = params.preview_param_restore_values({'ClusterHudBrightness': 100})
-  assert preview['summary']['skipped'] == 1
-  assert preview['entries'][0]['apply'] is False
-  write = Mock(side_effect=AssertionError('Legacy value must be preserved'))
-  monkeypatch.setattr(params, 'set_param_value', write)
-  params.restore_param_values_from_backup({'ClusterHudBrightness': 100})
-  write.assert_not_called()
-
-
-def test_brightness_http_write_is_forbidden_before_any_parameter_io():
-  from aiohttp import web
-  from openpilot.selfdrive.carrot.server.services.params import INTERNAL_SESSION_PARAMS, READ_ONLY_PARAMS
-  source = ROOT / 'openpilot/selfdrive/carrot/server/features/params.py'
-  tree = ast.parse(source.read_text())
-  method = next(n for n in tree.body if isinstance(n, ast.AsyncFunctionDef) and n.name == 'api_param_set')
-  scope = {'web': web, 'INTERNAL_SESSION_PARAMS': INTERNAL_SESSION_PARAMS, 'READ_ONLY_PARAMS': READ_ONLY_PARAMS}
-  exec(compile(ast.Module(body=[method], type_ignores=[]), str(source), 'exec'), scope)
-  async def body():
-    return {'name': 'ClusterHudBrightness', 'value': 100}
-  response = asyncio.run(scope['api_param_set'](NS(json=body)))
-  assert response.status == 403

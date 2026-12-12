@@ -89,8 +89,10 @@ comma cameras -> QCOM image warp -> Jetlink USB -> Jetson TensorRT
 - The original Korean font, title scrolling, cover decoding, BSM fade, icons,
   and 12-hour KST clock are reused. The Jetson derives display time from comma;
   it does not set either machine's system clock.
-- Theme is still selected on comma. Dark = 20%, light = 60%; automatic theme
-  uses comma's KST clock. The old manual brightness setting remains ignored.
+- Theme is still selected on comma; automatic theme uses comma's KST clock.
+  Brightness follows `ClusterHudBrightness` like on comma: `0` automatic from
+  the relayed `wideRoadCameraState` exposure (dark 20% / light 60% while the
+  camera has no value), `1`-`100` fixed.
 - JPEG output (encoding setting 1) at 10 FPS is the initial host configuration.
   It does not attempt to use comma's Qualcomm hardware H264 encoder on Jetson.
 - Route video/navigation debug image streaming is not ported. Direct CAN

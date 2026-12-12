@@ -463,7 +463,7 @@ def put_typed(params: "Params", key: str, value: Any, p: Optional[Dict[str, Any]
 
 
 INTERNAL_SESSION_PARAMS = frozenset({"DriverMonitoringSessionDisabled", "JetsonLegacyUpdatePending", fcw_warning_test.KEY})
-READ_ONLY_PARAMS = frozenset({"ClusterHudBrightness"})
+READ_ONLY_PARAMS: frozenset[str] = frozenset()
 BACKUP_EXCLUDED_PARAMS = frozenset({"DriverMonitoringEnabled"})
 
 
@@ -503,7 +503,7 @@ def set_param_value(name: str, value: Any, p: Optional[Dict[str, Any]] = None) -
   value = validate_vehicle_spec(name, value)
   validate_navigation_choice(name, value)
   if name in READ_ONLY_PARAMS:
-    raise ValueError(f"{name} is controlled by the cluster theme")
+    raise ValueError(f"{name} is read-only")
   if name in INTERNAL_SESSION_PARAMS:
     raise ValueError(f"{name} is controlled internally")
   if not HAS_PARAMS:
@@ -1491,7 +1491,7 @@ def preview_param_restore_values(values: Dict[str, Any], selected_keys: Optional
 
     if key in READ_ONLY_PARAMS:
       status = "skipped"
-      reason = "controlled by the cluster theme"
+      reason = "read-only"
       can_apply = False
     elif key in INTERNAL_SESSION_PARAMS:
       status = "invalid"

@@ -496,6 +496,7 @@ def test_external_hud_brightness_and_orientation_use_catalog_controls(settings, 
   by_name = {p["name"]: p for p in params}
   brightness = by_name["ClusterHudBrightness"]
   assert (brightness["min"], brightness["max"], brightness["default"]) == (0, 100, 0)
+  assert (brightness["auto_value"], brightness["unit"], brightness["display_unit"]) == (0, 5, "percent")
   assert "live_update" not in brightness
 
   orientation = by_name["ClusterHudOrientation"]

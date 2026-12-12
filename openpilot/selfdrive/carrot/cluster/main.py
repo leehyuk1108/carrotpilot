@@ -92,6 +92,7 @@ from cluster_usb_pipeline import AsyncJpegUsbPipeline
 from cluster_wifi_display import create_display
 from cluster_wifi_protocol import load_config as load_wifi_config
 from openpilot.common.display_scheduling import DisplayScheduler
+from openpilot.selfdrive.navdy.ambient_direct import CameraBrightness
 from openpilot.selfdrive.controls.lib.cutin_alert import CutinAlertCandidate, CutinAlertTracker
 
 DEFAULT_FPS = 0.0
@@ -104,6 +105,14 @@ DISPLAY_PREF_PARAM_POLL_SECONDS = 1.0
 CLOCK_VISIBILITY_PARAM_POLL_SECONDS = 1.0
 FPS_PARAM_POLL_SECONDS = 1.0
 BRIGHTNESS_PARAM_POLL_SECONDS = 0.1
+# Automatic brightness (ClusterHudBrightness 0): brightness % = K / wide road camera exposure %, within MIN-MAX, in
+# steps of STEP. The comma 4 in the Traverse read 0.4-1 % exposure by day, 10-12 % in daylight tunnels and 8-30 % at
+# night (median 12 after sunset, 17-19 after midnight; navdy/ambient_direct.py). K = 240 keeps the dark theme's 20 % at
+# that median: 100 % by day, 20-25 % in a daylight tunnel, 10-15 % late at night.
+HUD_CAMERA_BRIGHTNESS_K = 240.0
+HUD_CAMERA_BRIGHTNESS_MIN = 10
+HUD_CAMERA_BRIGHTNESS_MAX = 100
+HUD_CAMERA_BRIGHTNESS_STEP = 5
 SCREEN_MODE_PARAM_POLL_SECONDS = 1.0
 DISPLAY_LAYOUT_PARAM_POLL_SECONDS = 0.5
 CAMERA_VIEW_PARAM_POLL_SECONDS = 1.0
@@ -667,15 +676,40 @@ def route_overlay_for_mode(
     return replace(overlay, panel_visible=True)
 
 
+def cluster_camera_brightness() -> CameraBrightness:
+    """The automatic TURZX brightness's filter: the Navdy ambient light's (wide road camera exposure filtered in log
+    over 2 s, 5 s camera warm-up, 10 s hold) with the HUD's curve, see HUD_CAMERA_BRIGHTNESS_K."""
+    return CameraBrightness(
+        k=HUD_CAMERA_BRIGHTNESS_K,
+        low=HUD_CAMERA_BRIGHTNESS_MIN,
+        high=HUD_CAMERA_BRIGHTNESS_MAX,
+        hysteresis=HUD_CAMERA_BRIGHTNESS_STEP,
+        step=HUD_CAMERA_BRIGHTNESS_STEP,
+    )
+
+
 def resolved_usb_brightness(
     setting: int,
     live_source: OpenpilotLiveSource | None,
     *,
     auto_enabled: bool,
     theme_mode: str = "auto",
+    camera: CameraBrightness | None = None,
+    now: float | None = None,
 ) -> int:
-    # Ambient panels follow the theme, including the KST automatic schedule.
-    # Retain the legacy call arguments without applying manual/device brightness.
+    """The TURZX brightness: ClusterHudBrightness (or --usb-brightness) 1-100 as set in Carrot Web; 0 is automatic,
+    from the wide road camera like the Navdy ambient light (`camera`, fed every call so it is ready when 0 is picked),
+    and from the theme (dark 20%, light 60%, with ClusterHudTheme's KST schedule) while the camera has no value."""
+    camera_brightness = None
+    if camera is not None:
+        read = getattr(live_source, "wide_camera_exposure", None)
+        exposure, frame = read() if callable(read) else (None, None)
+        camera_brightness = camera.update(exposure, time.monotonic() if now is None else now, frame)
+    setting = int(setting)
+    if setting > 0:
+        return min(100, setting)
+    if camera_brightness is not None:
+        return camera_brightness
     return cluster_theme_brightness_percent(theme_mode)
 
 
@@ -818,6 +852,7 @@ def run_demo(
         auto_enabled=usb_brightness_auto_enabled,
         theme_mode=active_theme_mode,
     )
+    usb_camera_brightness = cluster_camera_brightness()
     if output_mode in ("usb", "both"):
         usb_display = create_display(
             brightness=initial_usb_brightness,
@@ -1710,8 +1745,11 @@ def run_demo(
                     live_source,
                     auto_enabled=usb_brightness_auto_enabled,
                     theme_mode=renderer.theme_mode,
+                    camera=usb_camera_brightness,
                 )
-                usb_display.set_brightness(next_usb_brightness)
+                if usb_display.set_brightness(next_usb_brightness) and active_brightness_setting == 0:
+                    exposure = usb_camera_brightness.exposure()
+                    print(f"TURZX auto brightness {next_usb_brightness}% (camera exposure {exposure}%)", flush=True)
                 next_orientation = usb_orientation_param_reader.read()
                 if next_orientation in (0, 2) and next_orientation != active_orientation:
                     if h264_pipeline is not None and hud_mode_watch is not None:
