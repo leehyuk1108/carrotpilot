@@ -23,6 +23,7 @@ def feature(monkeypatch, tmp_path):
   monkeypatch.setattr(F, "CARROT_STATE_DIR", str(state))
   monkeypatch.setattr(F, "REALDATA", str(logs))
   monkeypatch.setattr(F, "get_param_values", lambda names, defaults: {"LateralAccelLimit": 35})
+  monkeypatch.setattr(runner, "mem_available_mb", lambda: 2000.0)   # a comma with room (no /proc/meminfo on a Mac)
   flags = {"IsOnroad": False}
   params = SimpleNamespace(get_bool=lambda key: flags.get(key, False), get=lambda key: flags.get(key, False))
   monkeypatch.setattr(F, "_params", lambda: params)
@@ -248,8 +249,11 @@ def test_with_the_ignition_on_a_run_waits_for_free_memory(feature, monkeypatch):
   F.tick(feature.params, 0.0)
   F.tick(feature.params, F.ONROAD_BEFORE_START)
   assert feature.starts == []                      # the models and the HUD left too little: not now
-  mem[0] = F.ONROAD_START_MIN_AVAILABLE_MB
+  mem[0] = None
   F.tick(feature.params, F.ONROAD_BEFORE_START + F.AUTO_CHECK_INTERVAL)
+  assert feature.starts == []                      # unknown is not enough
+  mem[0] = F.ONROAD_START_MIN_AVAILABLE_MB
+  F.tick(feature.params, F.ONROAD_BEFORE_START + 2 * F.AUTO_CHECK_INTERVAL)
   assert feature.starts == [1]                     # looked at again, and enough now
 
 

@@ -76,9 +76,23 @@ def test_ignition_on_waits_while_the_comma_is_hot(tmp_path):
 def test_ignition_on_stops_at_once_when_memory_is_tight(tmp_path, state):
   # waiting would keep what the run has read while the comma is short of memory (lowMemory, 2026-12-12)
   job, clock, _ = make_job(tmp_path, [(R.GENTLE_MIN_AVAILABLE_MB - 1, 50.0), (2000, 50.0)], state=state)
+  clock.t += 20.0                                  # 20 s of work: driving would rest that long first
   with pytest.raises(InterruptedError, match="busy"):
     job.checkpoint()
-  assert R.GENTLE_WAIT_S not in clock.slept
+  assert clock.slept == []                         # stops before resting or waiting
+
+
+def test_driving_reads_the_ignition_again_after_resting(tmp_path):
+  # the ignition goes off during the rest: offroad does not look at memory, so a short reading must not stop it
+  job, clock, where = make_job(tmp_path, [(2000, 50.0), (R.GENTLE_MIN_AVAILABLE_MB - 1, 50.0)])
+  real_sleep = clock.sleep
+  def sleep_and_park(s):
+    real_sleep(s)
+    where[0] = R.OFFROAD
+  job.sleep = sleep_and_park
+  clock.t += 5.0
+  job.checkpoint()                                 # no busy
+  assert clock.slept == [5.0] and status(tmp_path)["drive_state"] == "offroad"
 
 
 def test_ignition_off_does_not_wait_for_memory(tmp_path):

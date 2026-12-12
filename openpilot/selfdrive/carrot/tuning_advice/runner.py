@@ -184,17 +184,16 @@ class Job:
       return
     state = self._state()
     if state == DRIVING:
+      self._stop_if_short(self.read_resources()[0], need_mb)   # before the rest: else it holds its memory up to 30 s more
       worked = self.clock() - self.last_mark
       if worked > 0:
         self.sleep(min(worked * GENTLE_REST_RATIO, GENTLE_MAX_REST_S))
+        state = self._state()        # the ignition may have gone off while it rested
     waiting_since = None
     step = self.status.get("step")
     while state != OFFROAD:
       mem, temp = self.read_resources()
-      if mem is not None and mem < GENTLE_MIN_AVAILABLE_MB + need_mb:
-        # Waiting would keep everything this run has read (about 150 MB on the comma 4) while the rest of the comma is
-        # short of memory: the Traverse raised lowMemory for 8 minutes that way (2026-12-12 15:44). Stop and give it back.
-        raise InterruptedError("busy")
+      self._stop_if_short(mem, need_mb)
       if temp is None or temp < GENTLE_MAX_TEMP_C:
         break
       if waiting_since is None:
@@ -207,6 +206,13 @@ class Job:
     if waiting_since is not None:
       self.update(step=step)
     self.last_mark = self.clock()
+
+  @staticmethod
+  def _stop_if_short(mem: float | None, need_mb: float) -> None:
+    # Waiting would keep everything this run has read (about 150 MB on the comma 4) while the rest of the comma is short
+    # of memory: the Traverse raised lowMemory for 8 minutes that way (2026-12-12 15:44). Stop and give it back.
+    if mem is not None and mem < GENTLE_MIN_AVAILABLE_MB + need_mb:
+      raise InterruptedError("busy")
 
   def _state(self) -> str:
     try:

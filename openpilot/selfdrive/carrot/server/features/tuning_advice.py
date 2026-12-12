@@ -216,8 +216,8 @@ def tick(params: Any | None, now: float) -> None:
   if needs_run(read_result(), target) and JOB.auto_tried != target:
     if onroad:
       mem = runner.mem_available_mb()
-      if mem is not None and mem < ONROAD_START_MIN_AVAILABLE_MB:
-        return                     # not now: looked at again every AUTO_CHECK_INTERVAL, and it runs once parked
+      if mem is None or mem < ONROAD_START_MIN_AVAILABLE_MB:
+        return                     # not now (or unknown): looked at again every AUTO_CHECK_INTERVAL, and it runs once parked
     JOB.auto_tried = target
     JOB.start()
 
