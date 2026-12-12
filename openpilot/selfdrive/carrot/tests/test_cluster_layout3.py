@@ -197,9 +197,10 @@ def test_turn_pill_sits_at_the_top_centre():
   assert L3.NEXT_TAB_X >= L3.TBT_R and L3.NEXT_TAB_X + L3.NEXT_TAB_W + L3.TBT_R <= L3.TBT_MIN_W
   assert L3.TBT_MIN_W < L3.TBT_MAX_W and L3.TBT_TEXT_MIN_W < L3.TBT_TEXT_MAX_W
   assert sum(L3.CARD_FOOT_FILL[:3]) < sum(L3.CARD_FILL[:3]), "the next-turn tab darker than the pill"
-  # the alert banner moves to 10 px under the pill, or under the tab, while navigating
-  assert L3.ALERT_Y + L3.alert_nav_shift(False) == L3.TBT_Y + L3.TBT_H + 10.0
-  assert L3.ALERT_Y + L3.alert_nav_shift(True) == L3.TBT_Y + L3.TBT_H + L3.NEXT_TAB_H + 10.0
+  # the alert banner (placed in panel px) moves to 10 px under the pill (design px, CONTENT_Y lower on the panel),
+  # or under the tab, while navigating
+  assert L3.ALERT_Y + L3.alert_nav_shift(False) == L3.TBT_Y + L3.TBT_H + L3.CONTENT_Y + 10.0
+  assert L3.ALERT_Y + L3.alert_nav_shift(True) == L3.TBT_Y + L3.TBT_H + L3.NEXT_TAB_H + L3.CONTENT_Y + 10.0
 
 
 def test_a_maneuver_only_main_text_is_not_a_road():
@@ -219,7 +220,7 @@ def test_shift_light_follows_our_navdys_stages():
   O, R = L3.SHIFT_ORANGE, L3.SHIFT_RED
   dark = (None,) * 5
   for rpm in (None, float("nan"), 0.0, 700.0, 3999.0):
-    assert L3.shift_light(rpm, 0.0) == dark, rpm
+    assert L3.shift_stage(rpm) == 0 and L3.shift_light(rpm, 0.0) == dark, rpm
   assert L3.shift_light(4000.0, 0.0) == L3.shift_light(4499.0, 0.0) == (O, None, None, None, O)
   assert L3.shift_light(4500.0, 0.0) == L3.shift_light(4999.0, 0.0) == (O, O, None, O, O)
   assert L3.shift_light(5000.0, 0.0) == L3.shift_light(5499.0, 0.0) == (O, O, R, O, O)
@@ -231,14 +232,50 @@ def test_shift_light_follows_our_navdys_stages():
   assert frames == [True, True, False, False] * 2, frames
 
 
-def test_shift_light_spans_the_speed_column_on_the_clocks_row():
+def test_shift_light_steps_down_only_well_under_a_threshold():
+  """An rpm sitting on a threshold must not flicker the light: a stage drops 150 rpm under its threshold."""
+  assert L3.shift_stage(4600.0, 0) == 2
+  assert L3.shift_stage(4400.0, 2) == 2 and L3.shift_stage(4349.0, 2) == 1
+  assert L3.shift_stage(3900.0, 1) == 1 and L3.shift_stage(3849.0, 1) == 0
+  assert L3.shift_stage(5600.0, 1) == 4, "rising is immediate"
+  assert L3.shift_stage(3000.0, 4) == 0, "an upshift drops straight to dark"
+  assert L3.shift_stage(None, 3) == 0
+
+
+def test_shift_light_holds_then_fades_after_an_upshift():
+  anim = L3.Layout3Animator()
+
+  def view(rpm, now):
+    return anim.update(base_state(vehicle_info=HudVehicleInfo(engine_rpm=rpm)), now)
+  assert view(700.0, 0.0).shift == 0
+  v = view(5200.0, 0.1)
+  assert v.shift == 3 and v.shift_alpha == 1.0
+  for now in (0.2, 0.3, 0.38):  # the rpm fell to 3000 at 0.2: the last lit stage holds 0.3 s from its last frame
+    v = view(3000.0, now)
+    assert v.shift == 3 and v.shift_alpha == 1.0, now
+  v = view(3000.0, 0.55)
+  assert v.shift == 3 and 0.0 < v.shift_alpha < 1.0
+  v = view(3000.0, 0.8)
+  assert v.shift == 0 and v.shift_alpha == 0.0
+
+
+def test_shift_light_sits_at_the_top_centre_and_under_the_turn_pill():
   blocks = L3.shift_blocks()
   assert len(blocks) == 5
-  assert blocks[0][0] == L3.LEFT_X and math.isclose(blocks[-1][0] + blocks[-1][2], L3.LEFT_X + L3.LEFT_W)
+  left, right = blocks[0][0], blocks[-1][0] + blocks[-1][2]
+  assert math.isclose(left + right, L3.DESIGN_W) and math.isclose(right - left, L3.SHIFT_W)
   for (x, _y, w, h), (nx, *_rest) in zip(blocks, blocks[1:], strict=False):
     assert math.isclose(nx - (x + w), L3.SHIFT_GAP) and h == L3.SHIFT_H
-  assert all(math.isclose(y + h * 0.5, L3.CLOCK_CY) for _, y, _, h in blocks)
-  assert blocks[0][1] + L3.SHIFT_H < L3.SPEED_CY - 156.0 * 0.5, "clear of the speed digits"
+  assert all(math.isclose(y + h * 0.5, L3.CLOCK_CY) for _, y, _, h in blocks), "on the clock's row"
+  assert L3.shift_cy(0.0, False) + L3.SHIFT_H * 0.5 + L3.CONTENT_Y + 10.0 <= L3.ALERT_Y, "clear of the alert banner"
+  for has_next in (False, True):
+    top = L3.shift_cy(1.0, has_next) - L3.SHIFT_H * 0.5
+    assert math.isclose(top, L3.TBT_Y + L3.TBT_H + (L3.NEXT_TAB_H if has_next else 0.0) + L3.SHIFT_NAV_GAP)
+    # the alert banner moves under it only while it shows
+    assert L3.alert_shift(1.0, has_next, 0.0) == L3.alert_nav_shift(has_next)
+    alert_top = L3.ALERT_Y + L3.alert_shift(1.0, has_next, 1.0)  # panel px
+    assert math.isclose(alert_top, top + L3.CONTENT_Y + L3.SHIFT_H + L3.SHIFT_NAV_GAP)
+  assert L3.alert_shift(0.0, False, 1.0) == 0.0, "without navigation the alert stays put"
 
 
 def test_scene_rises_while_the_turn_card_fades_in():
@@ -621,9 +658,9 @@ def test_layout3_draws_the_shift_light_from_the_engine_rpm(renderer_class):
   clock = [0.0]
   renderer._l2_now = lambda: clock[0]
 
-  def frame(rpm):
+  def frame(rpm, frames=3):
     image = None
-    for _ in range(3):
+    for _ in range(frames):
       clock[0] += 0.05
       state = base_state(speed_kph=62, display_speed_kph=62, vehicle_info=HudVehicleInfo(engine_rpm=rpm))
       image = Image.open(io.BytesIO(renderer.render_to_png_bytes(state))).convert("RGB")
@@ -636,13 +673,63 @@ def test_layout3_draws_the_shift_light_from_the_engine_rpm(renderer_class):
   def near(pixel, colour):
     return sum(abs(a - b) for a, b in zip(pixel, colour[:3], strict=True)) < 40
 
+  bg = L3.BG[:3]
   try:
     renderer.open(hidden=True)
     idle = frame(700.0)
-    assert not any(near(colour_at(idle, i), L3.SHIFT_ORANGE) or near(colour_at(idle, i), L3.SHIFT_RED) for i in range(5))
+    assert all(near(colour_at(idle, i), bg) for i in range(5)), "dark at idle, not even the slots"
+    low = frame(4200.0)
+    assert near(colour_at(low, 0), L3.SHIFT_ORANGE) and near(colour_at(low, 4), L3.SHIFT_ORANGE)
+    slot = colour_at(low, 2)
+    assert not near(slot, L3.SHIFT_ORANGE) and 8 < sum(slot) - sum(bg) < 120, ("a faint slot", slot)
     high = frame(5200.0)
-    assert near(colour_at(high, 0), L3.SHIFT_ORANGE) and near(colour_at(high, 4), L3.SHIFT_ORANGE)
     assert near(colour_at(high, 1), L3.SHIFT_ORANGE) and near(colour_at(high, 2), L3.SHIFT_RED)
+    after = frame(3000.0, frames=4)  # 0.2 s after the drop: still held
+    assert near(colour_at(after, 2), L3.SHIFT_RED)
+    gone = frame(3000.0, frames=12)
+    assert all(near(colour_at(gone, i), bg) for i in range(5)), "faded out"
+    assert renderer._ambient_step_errors_logged == set()
+  finally:
+    renderer.close()
+
+
+@pytest.mark.skipif(os.environ.get("CLUSTER_RENDER_TESTS") != "1", reason="needs a GL window; set CLUSTER_RENDER_TESTS=1")
+def test_layout3_alert_keeps_its_gap_under_the_turn_pill_and_the_shift_light(renderer_class):
+  """The banner is placed in panel px, the pill and the light in design px shifted by CONTENT_Y: measured on the frame,
+  a clear 10 px gap stays above the banner (it was 1 px before 2026-12-12)."""
+  import io
+  from PIL import Image
+  guide = HudRouteGuidance(130, 2, "국제대로", 38900, 2820, "navdy", turn_type=13)
+  alert = ClusterAlert("핸들을 잡아 주세요", "운전자 주시가 필요합니다", size=1, status=1)
+  renderer = renderer_class()
+  renderer.set_display_layout(3)
+  clock = [0.0]
+  renderer._l2_now = lambda: clock[0]
+
+  def frame(rpm):
+    renderer.__dict__.pop("_l3_anim", None)
+    image = None
+    for _ in range(25):
+      clock[0] += 0.05
+      state = base_state(route_guidance=guide, alert=alert, vehicle_info=HudVehicleInfo(engine_rpm=rpm))
+      image = Image.open(io.BytesIO(renderer.render_to_png_bytes(state))).convert("RGB")
+    return image
+
+  def gap_above_banner(image, upper_bottom):
+    """Rows of plain background between upper_bottom (panel y) and the banner's outline, down the panel's centre."""
+    x = int(L3.DESIGN_W * 0.5 + 120)
+    bg = L3.BG[:3]
+    y = int(upper_bottom) + 2
+    while y < 300 and sum(abs(a - b) for a, b in zip(image.getpixel((x, y)), bg, strict=True)) < 120:
+      y += 1
+    return y - upper_bottom
+
+  try:
+    renderer.open(hidden=True)
+    pill_bottom = L3.TBT_Y + L3.TBT_H + L3.CONTENT_Y
+    assert gap_above_banner(frame(700.0), pill_bottom) >= 8.0
+    light_bottom = L3.shift_cy(1.0, False) + L3.SHIFT_H * 0.5 + L3.CONTENT_Y
+    assert gap_above_banner(frame(5200.0), light_bottom) >= 8.0
     assert renderer._ambient_step_errors_logged == set()
   finally:
     renderer.close()

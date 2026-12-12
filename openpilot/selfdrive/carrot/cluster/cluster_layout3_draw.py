@@ -219,9 +219,9 @@ class Layout3DrawMixin:
     try:
       # the engage wash over the scene: the road is solid down to the bottom edge, where the wash lies on it
       for name, fn in (("l3.bsd", self._l3_bsd), ("l3.scene", self._l3_scene), ("l3.engage", self._l3_engage),
-                       ("l3.left", self._l3_left), ("l3.shift", self._l3_shift), ("l3.sign", self._l3_sign),
-                       ("l3.clock", self._l3_clock), ("l3.turn", self._l3_turn), ("l3.route", self._l3_route), ("l3.music", self._l3_music),
-                       ("l3.curtain", self._l3_curtain)):
+                       ("l3.left", self._l3_left), ("l3.sign", self._l3_sign), ("l3.clock", self._l3_clock),
+                       ("l3.turn", self._l3_turn), ("l3.route", self._l3_route), ("l3.music", self._l3_music),
+                       ("l3.curtain", self._l3_curtain), ("l3.shift", self._l3_shift)):
         self._draw_ambient_step(name, lambda fn=fn: fn(state, view))
       self._draw_ambient_step("l3.alert", lambda: self._l3_alert(state, view))
     finally:
@@ -229,10 +229,11 @@ class Layout3DrawMixin:
       self.__dict__["_l3_drawing"] = False
 
   def _l3_alert(self, state: ClusterUiState, view: L3.Layout3View) -> None:
-    """The alert banner over the far road, centred on the panel; under the turn pill while navigating."""
+    """The alert banner over the far road, centred on the panel; under the turn pill while navigating, and under the
+    shift light while that shows there."""
     rl.rl_push_matrix()
     has_next = view.guidance is not None and L2.next_turn(view.guidance) is not None
-    rl.rl_translatef(0.0, L3.alert_nav_shift(has_next) * L3.nav_ease(view.nav), 0.0)
+    rl.rl_translatef(0.0, L3.alert_shift(view.nav, has_next, view.shift_alpha if view.shift > 0 else 0.0), 0.0)
     try:
       self._l3_alert_banner(L2.layout2_palette(True))
     finally:
@@ -460,7 +461,7 @@ class Layout3DrawMixin:
                           L3.with_alpha(pal.fg, a))
     x += side + 6.0
     x += self._l3_text(value, x, ncy, L3.NEXT_TURN_SIZE, white, "semibold", anchor="left") + 3.0
-    self._l3_text(unit, x, ncy + 3.0, L3.NEXT_TURN_UNIT_SIZE, muted, "regular", anchor="left")
+    self._l3_text(unit, x, ncy + 4.0, L3.NEXT_TURN_UNIT_SIZE, muted, "regular", anchor="left")
 
   def _l3_route(self, state: ClusterUiState, view: L3.Layout3View) -> None:
     """The arrival card at the bottom centre while navigating: "도착 5:47 (30분) | 19.9 km" over the route's traffic
@@ -536,12 +537,14 @@ class Layout3DrawMixin:
         self._l3_radial(edge, cy, *L3.BSD_HORIZON_RADII, L3.BSD_HORIZON_RADIAL, *angles, opacity)
 
   def _l3_shift(self, state: ClusterUiState, view: L3.Layout3View) -> None:
-    """The shift light over the speed: five blocks lighting with the engine rpm (L3.shift_light)."""
-    info = state.vehicle_info
-    colors = L3.shift_light(getattr(info, "engine_rpm", None) if info is not None else None, view.t)
-    for color, (x, y, w, h) in zip(colors, L3.shift_blocks(), strict=True):
-      if color is not None:
-        self._l2_rounded(x, _oy(y), w, h, L3.SHIFT_R, fill=color)
+    """The shift light at the top centre (under the turn pill while navigating), over the curtain: lit blocks in their
+    colour, the dark ones as faint slots (L3.shift_colors), fading out after the rpm drops."""
+    if view.shift <= 0 or view.shift_alpha <= 0.0:
+      return
+    has_next = view.guidance is not None and L2.next_turn(view.guidance) is not None
+    blocks = L3.shift_blocks(L3.shift_cy(view.nav, has_next))
+    for color, (x, y, w, h) in zip(L3.shift_colors(view.shift, view.t), blocks, strict=True):
+      self._l2_rounded(x, _oy(y), w, h, L3.SHIFT_R, fill=L3.with_alpha(color or L3.SHIFT_SLOT, view.shift_alpha))
 
   def _l3_left(self, state: ClusterUiState, view: L3.Layout3View) -> None:
     metric = bool(getattr(self, "is_metric", True))

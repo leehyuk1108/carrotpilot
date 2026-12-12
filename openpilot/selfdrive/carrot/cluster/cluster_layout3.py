@@ -6,7 +6,7 @@ a speed camera or section enforcement as its limit, a bus lane, signal camera or
 enforcement sign, a speed bump, school zone or accident spot as a yellow warning triangle, a tunnel or rest area
 as a blue sign; the distance to it under it and what it is under that. The speed turns red above a sign's limit.
 In the middle, layout 2's road scene: the lanes, the path and the cars around (radar and camera), the ego at the
-bottom. Top left, on the clock's row, our Navdy's shift light (five blocks lighting orange then red with the engine rpm).
+bottom. At the top centre, only at a high engine rpm, our Navdy's shift light (five blocks, orange then red).
 Top right, one status row: fuel ring, outside temperature, 12-hour clock. Under it on the right, the
 phone's music (cover, title, artist). While navigating, a dark pill with the coming turn (TMAP's icon, distance, road,
 maneuver, progress; the turn after it on its right) fades in at the top centre, another card with the arrival and the
@@ -80,16 +80,25 @@ CAPTION_SIZE = 22.0
 
 CLOCK_CY = 26.0 + 21.0
 
-# the shift light, as on our Navdy (RpmShiftRenderer, 2026-09): five blocks across the speed column on the clock's row,
-# dark under 4000 rpm; from 4000 the two outer blocks orange, from 4500 the four outer, from 5000 all five with the
-# middle red, from 5500 all red and blinking. The Navdy blinked every 0.16 s; the HUD draws 10 frames a second, so
-# 0.2 s keeps the on and off frames even.
+# the shift light, as on our Navdy (RpmShiftRenderer, 2026-09): five blocks at the top centre, dark under 4000 rpm;
+# from 4000 the two outer blocks orange, from 4500 the four outer, from 5000 all five with the middle red, from 5500
+# all red and blinking. It is seldom lit, so it takes the top centre (user, 2026-12-12): on the clock's row, or under
+# the turn pill (and its next-turn tab) while navigating, the alert banner then moving under it. While lit the dark
+# blocks show as faint slots, so the stage reads as a count. A stage drops only SHIFT_HYSTERESIS_RPM under its
+# threshold, so an rpm sitting on one does not flicker it, and once the rpm falls under 4000 (an upshift) the last
+# stage holds SHIFT_HOLD_S and fades over SHIFT_FADE_S. The Navdy blinked every 0.16 s; the HUD draws 10 frames a
+# second, so 0.2 s keeps the on and off frames even.
 SHIFT_RPMS = (4000.0, 4500.0, 5000.0, 5500.0)
+SHIFT_HYSTERESIS_RPM = 150.0
+SHIFT_HOLD_S, SHIFT_FADE_S = 0.3, 0.25
 SHIFT_ORANGE: Color = (255, 159, 10, 255)  # #FF9F0A, the Navdy's
 SHIFT_RED: Color = (255, 59, 48, 255)      # #FF3B30
+SHIFT_SLOT: Color = (255, 255, 255, 28)    # a dark block while the light is lit
 SHIFT_BLOCKS = 5
-SHIFT_H, SHIFT_GAP, SHIFT_R = 13.0, 10.0, 3.0   # the follow-gap pills' height and gap
+SHIFT_W = 360.0                            # the speed column's width
+SHIFT_H, SHIFT_GAP, SHIFT_R = 13.0, 10.0, 3.0   # the follow-gap pills' height and gap (22 px read too heavy: user)
 SHIFT_CY = CLOCK_CY
+SHIFT_NAV_GAP = 10.0                       # under the turn pill or its tab
 SHIFT_BLINK_S = 0.2
 # the top-right status row, one style for all three: fuel | outside temperature | clock, right-aligned to the music
 # column's edge (90 from the panel edge, as the speed column sits 90 from the left). Same text size and colour, the
@@ -141,9 +150,10 @@ TBT_VALUE_SIZE, TBT_UNIT_SIZE = 46.0, 21.0
 TBT_ROAD_SIZE, TBT_LABEL_SIZE = 25.0, 19.0
 TBT_BAR_H = 3.0
 NEXT_TAB_X = TBT_R                  # from the pill's left edge, past its rounded corner
-NEXT_TAB_W, NEXT_TAB_H, NEXT_TAB_R = 170.0, 38.0, 14.0   # the part showing under the pill
-NEXT_TURN_ICON = 26.0
-NEXT_TURN_LABEL_SIZE, NEXT_TURN_SIZE, NEXT_TURN_UNIT_SIZE = 16.0, 23.0, 15.0
+# about 1.3x the first cut, which read too small on the panel (user, 2026-12-12)
+NEXT_TAB_W, NEXT_TAB_H, NEXT_TAB_R = 214.0, 50.0, 16.0   # the part showing under the pill
+NEXT_TURN_ICON = 34.0
+NEXT_TURN_LABEL_SIZE, NEXT_TURN_SIZE, NEXT_TURN_UNIT_SIZE = 20.0, 30.0, 19.0
 
 
 # The alert banner (an openpilot event), layout 3's own: larger than layout 2's (its 24 px title was hard to read on
@@ -165,8 +175,9 @@ SOFT_SEGMENTS = 12         # per quarter circle
 
 def alert_nav_shift(has_next: bool) -> float:
   """How far the alert banner (top ALERT_Y) moves down while navigating: to 10 px under the pill, or under the
-  next-turn tab when there is one."""
-  return TBT_Y + TBT_H + (NEXT_TAB_H if has_next else 0.0) + 10.0 - ALERT_Y
+  next-turn tab when there is one. The banner is placed in panel px (ALERT_Y is its top on the panel) while the pill
+  is in design px shifted down by CONTENT_Y, so the pill's bottom is CONTENT_Y lower on the panel than its design y."""
+  return TBT_Y + TBT_H + (NEXT_TAB_H if has_next else 0.0) + CONTENT_Y + 10.0 - ALERT_Y
 
 
 def rounded_rect_contour(x: float, y: float, w: float, h: float, r: float, offset: float = 0.0,
@@ -388,24 +399,50 @@ def limit_font_size(text: str) -> float:
   return 50.0 if len(text) >= 3 else 58.0
 
 
+def shift_stage(rpm: float | None, held: int = 0) -> int:
+  """0 (dark) to 4 (blinking): how many of SHIFT_RPMS the rpm has reached. A stage held from the last frame stays
+  until the rpm is SHIFT_HYSTERESIS_RPM under its threshold."""
+  if rpm is None or not math.isfinite(rpm):
+    return 0
+  reached = sum(rpm >= limit for limit in SHIFT_RPMS)
+  stage = max(0, min(int(held), len(SHIFT_RPMS)))
+  while stage > reached and rpm < SHIFT_RPMS[stage - 1] - SHIFT_HYSTERESIS_RPM:
+    stage -= 1
+  return max(stage, reached)
+
+
+def shift_colors(stage: int, t: float) -> tuple[Color | None, ...]:
+  """The five block colours, left to right (None: a dark block)."""
+  O, R = SHIFT_ORANGE, SHIFT_RED
+  if stage >= 4:
+    return (R,) * SHIFT_BLOCKS if int(t / SHIFT_BLINK_S) % 2 == 0 else (None,) * SHIFT_BLOCKS
+  return ((None,) * SHIFT_BLOCKS, (O, None, None, None, O), (O, O, None, O, O), (O, O, R, O, O))[max(0, stage)]
+
+
 def shift_light(rpm: float | None, t: float) -> tuple[Color | None, ...]:
-  """The shift light's five block colours, outside in (None: dark). An unknown or low rpm leaves it all dark."""
-  dark = (None,) * SHIFT_BLOCKS
-  if rpm is None or not math.isfinite(rpm) or rpm < SHIFT_RPMS[0]:
-    return dark
-  if rpm >= SHIFT_RPMS[3]:
-    return (SHIFT_RED,) * SHIFT_BLOCKS if int(t / SHIFT_BLINK_S) % 2 == 0 else dark
-  if rpm >= SHIFT_RPMS[2]:
-    return SHIFT_ORANGE, SHIFT_ORANGE, SHIFT_RED, SHIFT_ORANGE, SHIFT_ORANGE
-  if rpm >= SHIFT_RPMS[1]:
-    return SHIFT_ORANGE, SHIFT_ORANGE, None, SHIFT_ORANGE, SHIFT_ORANGE
-  return SHIFT_ORANGE, None, None, None, SHIFT_ORANGE
+  """The colours for an rpm on its own, without the held stage (shift_stage from dark)."""
+  return shift_colors(shift_stage(rpm), t)
 
 
-def shift_blocks() -> list[tuple[float, float, float, float]]:
-  """The five blocks (x, y, w, h) across the speed column, design px."""
-  width = (LEFT_W - (SHIFT_BLOCKS - 1) * SHIFT_GAP) / SHIFT_BLOCKS
-  return [(LEFT_X + i * (width + SHIFT_GAP), SHIFT_CY - SHIFT_H * 0.5, width, SHIFT_H) for i in range(SHIFT_BLOCKS)]
+def shift_cy(nav: float, has_next: bool) -> float:
+  """The light's centre line, design px: the clock's row, sliding under the turn pill (or its tab) with nav."""
+  under = TBT_Y + TBT_H + (NEXT_TAB_H if has_next else 0.0) + SHIFT_NAV_GAP + SHIFT_H * 0.5
+  return SHIFT_CY + (under - SHIFT_CY) * nav_ease(nav)
+
+
+def shift_blocks(cy: float = SHIFT_CY) -> list[tuple[float, float, float, float]]:
+  """The five blocks (x, y, w, h) centred on the panel, design px."""
+  width = (SHIFT_W - (SHIFT_BLOCKS - 1) * SHIFT_GAP) / SHIFT_BLOCKS
+  x0 = DESIGN_W * 0.5 - SHIFT_W * 0.5
+  return [(x0 + i * (width + SHIFT_GAP), cy - SHIFT_H * 0.5, width, SHIFT_H) for i in range(SHIFT_BLOCKS)]
+
+
+def alert_shift(nav: float, has_next: bool, shift_alpha: float) -> float:
+  """How far the alert banner moves down: under the turn pill while navigating (alert_nav_shift) and, while the
+  shift light shows there, under it too."""
+  down = alert_nav_shift(has_next) * nav_ease(nav)
+  clear = shift_cy(nav, has_next) + SHIFT_H * 0.5 + CONTENT_Y + SHIFT_NAV_GAP - (ALERT_Y + down)  # panel px
+  return down + max(0.0, clear) * max(0.0, min(1.0, shift_alpha))
 
 
 def gauge_fraction(value: float | int | None) -> float:
@@ -538,6 +575,8 @@ class Layout3View:
   sign_alpha: float
   guidance: object = None          # the turn to draw (HudRouteGuidance): the current one, or the last while it fades out
   nav: float = 0.0                 # 0..1: the turn card's opacity and how far the scene has slid over for it
+  shift: int = 0                   # the shift light's stage to draw (shift_stage), held while it fades out
+  shift_alpha: float = 0.0
 
 
 class Layout3Animator:
@@ -554,6 +593,10 @@ class Layout3Animator:
     self._sign_alpha = 0.0
     self._guidance = None
     self._nav = 0.0
+    self._shift_stage = 0
+    self._shift_shown = 0
+    self._shift_seen = -1e9
+    self._shift_alpha = 0.0
 
   @staticmethod
   def _fade(value: float, target: float, dt: float, seconds: float) -> float:
@@ -594,8 +637,17 @@ class Layout3Animator:
     self._nav = self._fade(self._nav, 1.0 if guiding else 0.0, dt, NAV_FADE_S)
     if self._nav <= 0.0:
       self._guidance = None
+    info = state.vehicle_info
+    self._shift_stage = shift_stage(getattr(info, "engine_rpm", None) if info is not None else None, self._shift_stage)
+    if self._shift_stage > 0:
+      self._shift_shown, self._shift_seen, self._shift_alpha = self._shift_stage, now, 1.0
+    elif now - self._shift_seen > SHIFT_HOLD_S:
+      self._shift_alpha = self._fade(self._shift_alpha, 0.0, dt, SHIFT_FADE_S)
+      if self._shift_alpha <= 0.0:
+        self._shift_shown = 0
     return Layout3View(now, self._side, self._phase, left_col or right_col, pulse,
-                       self._bsd[0], self._bsd[1], self._engage, self._sign, self._sign_alpha, self._guidance, self._nav)
+                       self._bsd[0], self._bsd[1], self._engage, self._sign, self._sign_alpha, self._guidance, self._nav,
+                       self._shift_shown, self._shift_alpha)
 
 
 def over_bg(color: Color, alpha: float) -> Color:
