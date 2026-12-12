@@ -109,7 +109,13 @@ NAV_FADE_S = 0.5
 # arrival card under it make one centred column between the speed and the music: TMAP's icon, the distance, a
 # hairline, the road over the maneuver, the progress to the turn along the bottom. The turn after it, when there is
 # one, hangs under the pill's left end in a small darker tab. The alert banner moves under them while they show.
-TBT_W = 640.0   # as wide as the road scene (880 x SCENE_SCALE, rounded down)
+# The pill is as wide as what it says (it was the scene's full width, mostly empty: user, 2026-12-12): the distance
+# gets a fixed slot (the widest "888 m" or "88.8 km") so the pill does not twitch as it counts down, the road column
+# fits the longer of the road and the maneuver, and a road longer than TBT_TEXT_MAX_W scrolls like the song title.
+TBT_MAX_W = 640.0   # never wider than the road scene (880 x SCENE_SCALE, rounded down)
+TBT_MIN_W = 300.0
+TBT_TEXT_MIN_W, TBT_TEXT_MAX_W = 90.0, 300.0
+TBT_RESIZE_S = 0.25  # a new road or m <-> km eases the width over about this long
 TBT_H = 90.0
 TBT_Y = 12.0
 TBT_R = 24.0

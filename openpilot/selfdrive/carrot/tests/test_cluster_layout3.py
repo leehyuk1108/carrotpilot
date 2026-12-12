@@ -186,19 +186,31 @@ def test_arrival_card_sits_at_the_bottom_centre_under_the_lifted_scene():
 def test_turn_pill_sits_at_the_top_centre():
   # centred over the road scene (which stays centred on the panel), no wider than it
   assert L2.SCENE_CENTER_X == L3.DESIGN_W * 0.5
-  assert L3.TBT_W <= L2.SCENE_WIDTH * L3.SCENE_SCALE
-  left, right = L3.DESIGN_W * 0.5 - L3.TBT_W * 0.5, L3.DESIGN_W * 0.5 + L3.TBT_W * 0.5
+  assert L3.TBT_MAX_W <= L2.SCENE_WIDTH * L3.SCENE_SCALE
+  left, right = L3.DESIGN_W * 0.5 - L3.TBT_MAX_W * 0.5, L3.DESIGN_W * 0.5 + L3.TBT_MAX_W * 0.5
   # clear of the speed-camera column, the status row and the music
   assert L3.CAM_CX + 76.0 <= left
   assert right + 100.0 <= L3.MUSIC_CX - L3.MUSIC_W * 0.5
   assert L3.TBT_Y >= 8.0
   assert L3.CARD_FILL[3] == 255 and L3.CARD_FOOT_FILL[3] == 255
   # the next turn hangs under the pill's left end, past its rounded corner, in a darker tab
-  assert L3.NEXT_TAB_X >= L3.TBT_R and L3.NEXT_TAB_W < L3.TBT_W * 0.35
+  assert L3.NEXT_TAB_X >= L3.TBT_R and L3.NEXT_TAB_X + L3.NEXT_TAB_W + L3.TBT_R <= L3.TBT_MIN_W
+  assert L3.TBT_MIN_W < L3.TBT_MAX_W and L3.TBT_TEXT_MIN_W < L3.TBT_TEXT_MAX_W
   assert sum(L3.CARD_FOOT_FILL[:3]) < sum(L3.CARD_FILL[:3]), "the next-turn tab darker than the pill"
   # the alert banner moves to 10 px under the pill, or under the tab, while navigating
   assert L3.ALERT_Y + L3.alert_nav_shift(False) == L3.TBT_Y + L3.TBT_H + 10.0
   assert L3.ALERT_Y + L3.alert_nav_shift(True) == L3.TBT_Y + L3.TBT_H + L3.NEXT_TAB_H + 10.0
+
+
+def test_a_maneuver_only_main_text_is_not_a_road():
+  """TMAP sends a turn with no road name as the maneuver alone: it showed twice, "우회전 / 우회전" (user, 2026-12-12)."""
+  near = HudRouteGuidance(20, 2, "우회전", 1466, 327, "navdy", turn_type=13)
+  assert L2.turn_road_and_label(near) == ("", "우회전")
+  assert L2.turn_road_and_label(replace(near, main_text=" 우 회전 ")) == ("", "우회전")
+  assert L2.turn_road_and_label(replace(near, main_text="")) == ("", "우회전")
+  assert L2.turn_road_and_label(replace(near, main_text="  국제대로 ")) == ("국제대로", "우회전")
+  ten = HudRouteGuidance(300, 1, "10시 방향 좌회전", turn_type=17)
+  assert L2.turn_road_and_label(ten) == ("", L2.turn_label(1, 17)), "any maneuver wording is no road"
 
 
 def test_scene_rises_while_the_turn_card_fades_in():
@@ -512,6 +524,67 @@ def test_layout3_draws_the_lead_without_its_distance(renderer_class):
 
 
 @pytest.mark.skipif(os.environ.get("CLUSTER_RENDER_TESTS") != "1", reason="needs a GL window; set CLUSTER_RENDER_TESTS=1")
+def test_layout3_turn_pill_fits_its_text_and_scrolls_a_long_road(renderer_class):
+  """The pill was the scene's full width, mostly empty (user, 2026-12-12): it fits what it says, a maneuver with no road
+  shows once, and a road too long for the column scrolls inside the pill like the song title."""
+  import io
+  from PIL import Image
+  near = HudRouteGuidance(20, 2, "우회전", 1466, 327, "navdy", turn_type=13)
+  road = replace(near, turn_distance_m=130, main_text="국제대로")
+  mid = replace(road, main_text="청라커낼로329번길")
+  long_road = replace(road, main_text="서울외곽순환고속도로 판교 방향 일산 방면 연결로")
+  renderer = renderer_class()
+  renderer.set_display_layout(3)
+  clock = [0.0]
+  renderer._l2_now = lambda: clock[0]
+  texts = []
+  draw_text = renderer._l3_text
+  renderer._l3_text = lambda text, *args, **kwargs: (texts.append(text), draw_text(text, *args, **kwargs))[1]
+
+  def show(guidance, seconds):
+    image = None
+    for _ in range(int(round(seconds / 0.05))):
+      clock[0] += 0.05
+      texts.clear()
+      image = Image.open(io.BytesIO(renderer.render_to_png_bytes(base_state(route_guidance=guidance)))).convert("RGB")
+    return image
+
+  try:
+    renderer.open(hidden=True)
+    w_near, w_road, w_mid, w_long = (renderer._l3_turn_target_w(g) for g in (near, road, mid, long_road))
+    assert L3.TBT_MIN_W <= w_near <= w_road < w_mid < w_long <= L3.TBT_MAX_W, (w_near, w_road, w_mid, w_long)
+    assert w_road <= L3.TBT_MAX_W - 150.0, "a short road makes a much narrower pill than the scene"
+    assert {renderer._l3_turn_target_w(replace(road, turn_distance_m=d)) for d in (990, 500, 130, 90, 10)} == {w_road}, \
+      "counting down never resizes the pill"
+
+    show(near, 1.0)
+    assert texts.count("우회전") == 1, texts
+    assert renderer.__dict__["_l3_turn_width"][0] == w_near
+    show(road, 1.0)
+    assert texts.count("국제대로") == 1 and texts.count("우회전") == 1, texts
+    assert renderer.__dict__["_l3_turn_width"][0] == w_road, "the width eases to the new road within a second"
+
+    bg = L3.BG[:3]
+    cy = int(L3.TBT_Y + L3.CONTENT_Y + L3.TBT_H * 0.5 - 14.0)
+    x1 = int(L3.DESIGN_W * 0.5 + w_long * 0.5)
+    column = (int(x1 - L3.TBT_PAD - L3.TBT_TEXT_MAX_W), cy - 14, int(x1 - L3.TBT_PAD), cy + 14)
+    first = show(long_road, 2.5)
+    assert texts.count(long_road.main_text) == 2, "scrolling: the line and its follow-on copy"
+    second = show(long_road, 1.0)
+    moved = sum(1 for y in range(column[1], column[3]) for x in range(column[0], column[2])
+                if sum(abs(a - b) for a, b in zip(first.getpixel((x, y)), second.getpixel((x, y)), strict=True)) > 90)
+    assert moved > 200, ("the long road scrolls", moved)
+
+    def ink(image, box):
+      return sum(1 for y in range(box[1], box[3]) for x in range(box[0], box[2])
+                 if sum(abs(a - b) for a, b in zip(image.getpixel((x, y)), bg, strict=True)) > 60)
+    assert ink(second, (x1 + 3, cy - 16, x1 + 120, cy + 16)) == 0, "nothing of it spills out of the pill"
+    assert renderer._ambient_step_errors_logged == set()
+  finally:
+    renderer.close()
+
+
+@pytest.mark.skipif(os.environ.get("CLUSTER_RENDER_TESTS") != "1", reason="needs a GL window; set CLUSTER_RENDER_TESTS=1")
 def test_layout3_draws_every_section(renderer_class):
   """Real raylib frames (Mac/Linux desktop): no section fails; speed, sign, music, curtain and washes show up."""
   import io
@@ -579,8 +652,8 @@ def test_layout3_draws_every_section(renderer_class):
     # the middle: layout 2's road scene with the ego car at the bottom, centred on the panel
     assert ink((890, 330, 1030, 430)) > 300, "the ego car in the middle"
     assert abs(ink((850, 330, 960, 430)) - ink((960, 330, 1070, 430))) < 80, "the ego car centred on x 960"
-    pill = (int(L3.DESIGN_W * 0.5 - L3.TBT_W * 0.5), int(L3.TBT_Y + L3.CONTENT_Y),
-            int(L3.DESIGN_W * 0.5 + L3.TBT_W * 0.5), int(L3.TBT_Y + L3.TBT_H + L3.CONTENT_Y))
+    pill = (int(L3.DESIGN_W * 0.5 - L3.TBT_MAX_W * 0.5), int(L3.TBT_Y + L3.CONTENT_Y),
+            int(L3.DESIGN_W * 0.5 + L3.TBT_MAX_W * 0.5), int(L3.TBT_Y + L3.TBT_H + L3.CONTENT_Y))
     assert ink(pill) < 100, "no turn pill without guidance"
     # navigating: the coming turn fades in at the top centre and the scene rises; the music stays
     guide = HudRouteGuidance(420, 1, "국제여객터미널", 19921, 1777, "navdy", turn_type=12, next_turn_type=13,
@@ -591,6 +664,8 @@ def test_layout3_draws_every_section(renderer_class):
       renderer.render_to_png_bytes(replace(quiet, route_guidance=guide))
     image = Image.open(io.BytesIO(renderer.render_to_png_bytes(replace(quiet, route_guidance=guide)))).convert("RGB")
     assert renderer._ambient_step_errors_logged == set()
+    pill_w = renderer._l3_turn_target_w(guide)
+    pill = (int(L3.DESIGN_W * 0.5 - pill_w * 0.5), pill[1], int(L3.DESIGN_W * 0.5 + pill_w * 0.5), pill[3])
     x0, y0, x1, y1 = pill
     cy = (y0 + y1) // 2
     icon_x = int(x0 + L3.TBT_PAD)

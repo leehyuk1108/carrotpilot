@@ -1159,6 +1159,24 @@ def turn_label(turn_info: int, turn_type: int = -1) -> str:
   return TBT_LABELS[code] if code in TBT_LABELS else TURN_LABELS.get(turn_info, "직진")
 
 
+def _no_spaces(text: str) -> str:
+  return "".join(text.split())
+
+
+MANEUVER_TEXTS = frozenset(_no_spaces(label) for label in (*TURN_LABELS.values(), *TBT_LABELS.values())
+                           if "{" not in label)
+
+
+def turn_road_and_label(guidance) -> tuple[str, str]:
+  """The road name and the maneuver for a turn card. TMAP sends a turn with no road name as the maneuver alone
+  ("우회전"), which showed it twice ("우회전 / 우회전", user 2026-12-12): such a main text is no road and is dropped."""
+  road = " ".join(str(guidance.main_text or "").split())
+  label = turn_label(guidance.turn_info, guidance.turn_type)
+  if road and (_no_spaces(road) == _no_spaces(label) or _no_spaces(road) in MANEUVER_TEXTS):
+    road = ""
+  return road, label
+
+
 def format_turn_distance(distance_m: int, is_metric: bool = True) -> tuple[str, str]:
   """1013 m -> ("1.0", "km"); 350 m -> ("350", "m"); imperial: miles from 0.1 mi up, feet below."""
   distance_m = max(0, int(distance_m))

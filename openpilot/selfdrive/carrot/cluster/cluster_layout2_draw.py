@@ -919,7 +919,7 @@ class Layout2DrawMixin:
     tx = cx0 + box + 18.0
     vw = self._l2_text(distance, tx, cy0 + box * 0.3, box * 0.56, pal.fg, "semibold", spacing=-1.0)
     self._l2_text(unit, tx + vw + 4.0, cy0 + box * 0.3 + box * 0.56 * 0.18, box * 0.56 * 0.45, pal.fg2, "medium")
-    road = " · ".join(part for part in (g.main_text, L2.turn_label(g.turn_info, g.turn_type)) if part)
+    road = " · ".join(part for part in L2.turn_road_and_label(g) if part)
     road_size = max(13.0, box * 0.22)
     self._l2_text(self._l2_ellipsize(road, road_size, "medium", x0 + w - 18.0 - tx), tx, cy0 + box * 0.84, road_size, pal.fg2, "medium")
 
@@ -965,7 +965,7 @@ class Layout2DrawMixin:
     tx, cy0 = x0 + 14.0 + side + 14.0, y0 + 18.0
     vw = self._l2_text(value, tx, cy0 + 20.0, 50.0, pal.fg, "semibold", spacing=-1.0)
     self._l2_text(unit, tx + vw + 4.0, cy0 + 28.0, 22.0, pal.fg2, "medium")
-    road = " · ".join(part for part in (g.main_text, L2.turn_label(g.turn_info, g.turn_type)) if part)
+    road = " · ".join(part for part in L2.turn_road_and_label(g) if part)
     self._l2_text(self._l2_ellipsize(road, 21.0, "medium", x0 + w - 22.0 - tx), tx, cy0 + 60.0, 21.0, pal.fg2, "medium")
     self._l2_bar(tx, cy0 + 79.0, x0 + w - 22.0 - tx, 5.0, self._l2_view.turn_progress, pal.line, pal.accent)
 

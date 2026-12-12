@@ -108,7 +108,8 @@ class Layout3DrawMixin:
           rl.unload_texture(texture)
         except Exception:
           pass
-    self.__dict__.pop("_l3_anim", None)
+    for key in ("_l3_anim", "_l3_turn_width", "_l3_road_scroll"):
+      self.__dict__.pop(key, None)
 
   def _l3_measure(self, text: str, size: float, weight: str, spacing_em: float = 0.0) -> tuple[float, float]:
     if not text:
@@ -356,14 +357,48 @@ class Layout3DrawMixin:
     self._l2_rect(x0 + 1.0, y0 + main_h, w - 2.0, 1.0, L3.with_alpha(L3.CARD_LINE, a))
     self._l2_rounded(x0, y0, w, h, r, line=L3.with_alpha(L3.CARD_LINE, a), line_width=1.5)
 
+  def _l3_turn_distance_slot(self, unit: str) -> float:
+    """The distance's fixed width in the pill: the widest value in that unit, so counting down never resizes it."""
+    widest = {"m": "888", "km": "88.8", "ft": "880", "mi": "88.8"}.get(unit, "888")
+    return (self._l3_measure(widest, L3.TBT_VALUE_SIZE, "semibold")[0] + 4.0
+            + self._l3_measure(unit, L3.TBT_UNIT_SIZE, "regular")[0])
+
+  def _l3_turn_target_w(self, guidance) -> float:
+    """The pill's width for this turn: icon, distance slot, hairline and the road column, padded (L3.TBT_MAX_W)."""
+    road, label = L2.turn_road_and_label(guidance)
+    _, unit = L2.format_turn_distance(guidance.turn_distance_m, self.is_metric)
+    if road:
+      text = max(self._l3_measure(road, L3.TBT_ROAD_SIZE, "medium")[0],
+                 self._l3_measure(label, L3.TBT_LABEL_SIZE, "regular")[0])
+    else:
+      text = self._l3_measure(label, L3.TBT_ROAD_SIZE, "medium")[0]
+    column = max(L3.TBT_TEXT_MIN_W, min(L3.TBT_TEXT_MAX_W, text))
+    w = 2 * L3.TBT_PAD + L3.TBT_ICON + 12.0 + self._l3_turn_distance_slot(unit) + 18.0 + 1.0 + 18.0 + column
+    return max(L3.TBT_MIN_W, min(L3.TBT_MAX_W, w))
+
+  def _l3_turn_w(self, guidance, t: float) -> float:
+    """The pill's width now: the target, eased over L3.TBT_RESIZE_S when the road or the unit changes."""
+    target = self._l3_turn_target_w(guidance)
+    prev = self.__dict__.get("_l3_turn_width")
+    w = target
+    if prev is not None:
+      k = 1.0 - math.exp(-max(0.0, t - prev[1]) * 3.0 / L3.TBT_RESIZE_S)
+      w = prev[0] + (target - prev[0]) * k
+      if abs(target - w) < 0.5:
+        w = target
+    self.__dict__["_l3_turn_width"] = (w, t)
+    return w
+
   def _l3_turn(self, state: ClusterUiState, view: L3.Layout3View) -> None:
     """The coming turn in its dark pill at the top centre while navigating, fading with view.nav."""
     guidance, a = view.guidance, view.nav
     if guidance is None or a <= 0.0:
+      self.__dict__.pop("_l3_turn_width", None)
+      self.__dict__.pop("_l3_road_scroll", None)
       return
     pal = L2.layout2_palette(True)
     after = L2.next_turn(guidance)
-    w, h, r = L3.TBT_W, L3.TBT_H, L3.TBT_R
+    w, h, r = self._l3_turn_w(guidance, view.t), L3.TBT_H, L3.TBT_R
     x0, y0 = L3.DESIGN_W * 0.5 - w * 0.5, _oy(L3.TBT_Y)
     main_w = w
     fill, line = L3.with_alpha(L3.CARD_FILL, a), L3.with_alpha(L3.CARD_LINE, a)
@@ -381,20 +416,26 @@ class Layout3DrawMixin:
     self._l2_turn_icon(guidance, x + L3.TBT_ICON * 0.5, cy - 2.0, L3.TBT_ICON, pal, alpha=a)
     x += L3.TBT_ICON + 12.0
     value, unit = L2.format_turn_distance(guidance.turn_distance_m, self.is_metric)
+    slot_end = x + self._l3_turn_distance_slot(unit)
     x += self._l3_text(value, x, cy - 2.0, L3.TBT_VALUE_SIZE, white, "semibold", anchor="left", spacing_em=-0.01) + 4.0
-    x += self._l3_text(unit, x, cy + 6.0, L3.TBT_UNIT_SIZE, muted, "regular", anchor="left") + 18.0
+    self._l3_text(unit, x, cy + 6.0, L3.TBT_UNIT_SIZE, muted, "regular", anchor="left")
+    x = slot_end + 18.0
     self._l2_rect(x, cy - 22.0, 1.0, 40.0, line)
-    x += 18.0
-    right = x0 + main_w - L3.TBT_PAD
-    road = guidance.main_text
-    label = L2.turn_label(guidance.turn_info, guidance.turn_type)
-    if road and label:
-      self._l3_text(self._l3_ellipsize(road, L3.TBT_ROAD_SIZE, "medium", right - x), x, cy - 14.0, L3.TBT_ROAD_SIZE,
-                    white, "medium", anchor="left")
-      self._l3_text(self._l3_ellipsize(label, L3.TBT_LABEL_SIZE, "regular", right - x), x, cy + 16.0,
+    x += 19.0
+    box = max(1.0, x0 + main_w - L3.TBT_PAD - x)
+    road, label = L2.turn_road_and_label(guidance)
+    if road:
+      # a road too long for its column scrolls like the song title, from its start each time the road changes
+      scroll = self.__dict__.get("_l3_road_scroll")
+      if scroll is None or scroll[0] != road:
+        scroll = self.__dict__["_l3_road_scroll"] = (road, view.t)
+      self._l3_marquee(road, x, cy - 14.0, L3.TBT_ROAD_SIZE, white, "medium", view.t - scroll[1], box_w=box,
+                       fade_color=fill, align="left")
+      self._l3_text(self._l3_ellipsize(label, L3.TBT_LABEL_SIZE, "regular", box), x, cy + 16.0,
                     L3.TBT_LABEL_SIZE, muted, "regular", anchor="left")
-    elif road or label:
-      self._l3_text(self._l3_ellipsize(road or label, L3.TBT_ROAD_SIZE, "medium", right - x), x, cy - 2.0,
+    else:
+      self.__dict__.pop("_l3_road_scroll", None)
+      self._l3_text(self._l3_ellipsize(label, L3.TBT_ROAD_SIZE, "medium", box), x, cy - 2.0,
                     L3.TBT_ROAD_SIZE, white, "medium", anchor="left")
     progress = self._l2_view.turn_progress
     if progress is not None:
@@ -774,27 +815,30 @@ class Layout3DrawMixin:
     rl.draw_rectangle_rec(rl.Rectangle(x + size * 0.44 + size * 0.055, y + size * 0.30, size * 0.12, size * 0.04),
                           rl.Color(226, 232, 240, 230))
 
-  def _l3_marquee(self, text: str, cx: float, cy: float, size: float, color, weight: str, t: float) -> None:
+  def _l3_marquee(self, text: str, x: float, cy: float, size: float, color, weight: str, t: float, *,
+                  box_w: float = L3.MUSIC_W, fade_color=L3.BG, align: str = "center") -> None:
+    """A line in a box box_w wide, centred on x (align "center") or starting at x ("left"); wider than the box it
+    scrolls (L3.marquee), clipped to the box with fade_color fading its ends."""
     if not text:
       return
     width, _ = self._l3_measure(text, size, weight)
-    offset = L3.marquee(width, L3.MUSIC_W, t)
+    offset = L3.marquee(width, box_w, t)
+    left = x - box_w * 0.5 if align == "center" else x
     if offset is None:
-      self._l3_text(text, cx, cy, size, color, weight)
+      self._l3_text(text, x, cy, size, color, weight, anchor="center" if align == "center" else "left")
       return
-    left = cx - L3.MUSIC_W * 0.5
     sx, sy = self._l3_scale
     line_h = size * 1.3
     rl.begin_scissor_mode(int(round(left * sx)), int(round((cy - line_h * 0.5) * sy)),
-                          int(round(L3.MUSIC_W * sx)), int(round(line_h * sy)))
+                          int(round(box_w * sx)), int(round(line_h * sy)))
     try:
       self._l3_text(text, left + offset, cy, size, color, weight, anchor="left")
       self._l3_text(text, left + offset + width + L3.MARQUEE_GAP, cy, size, color, weight, anchor="left")
       # the design's 7% fade at both ends of a scrolling line
-      fade = L3.MUSIC_W * 0.07
-      bg = L3.BG
+      fade = box_w * 0.07
+      bg = fade_color
       self._l3_linear(left, cy - line_h * 0.5, fade, line_h, ((0.0, bg), (1.0, L3.with_alpha(bg, 0.0))), True)
-      self._l3_linear(left + L3.MUSIC_W - fade, cy - line_h * 0.5, fade, line_h,
+      self._l3_linear(left + box_w - fade, cy - line_h * 0.5, fade, line_h,
                       ((0.0, L3.with_alpha(bg, 0.0)), (1.0, bg)), True)
     finally:
       rl.end_scissor_mode()
