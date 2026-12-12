@@ -3,6 +3,11 @@
   "about": "Carrot Web > Tools > Update lists these notes for the commits a device has not pulled yet (server/services/update_notes.py). One entry per change, written for drivers: commits = hash prefixes (7+ chars), ko = Korean (shown in Korean), en = English (optional). Add an entry when you push; a commit that changes only this file is not listed.",
   "notes": [
     {
+      "commits": ["979ba582"],
+      "ko": "외장 계기판 화면이 쓰는 GPU 메모리를 약 222 MB에서 122 MB로 절반 가까이 줄였습니다. 모드 2·3의 차·트럭·오토바이·사람 그림을 종류별로 한 장에 모아 올리고, 쓰지 않던 깊이 버퍼를 뺐습니다. 그만큼 콤마 메모리에 여유가 생깁니다. 화면은 그대로입니다.",
+      "en": "The external HUD screen now uses about 122 MB of GPU memory instead of 222 MB. Modes 2 and 3 load the car, truck, motorcycle and pedestrian pictures as one texture per kind, and the unused depth buffers are gone, leaving the comma more free memory. The screen looks the same."
+    },
+    {
       "commits": ["ca6d0954"],
       "ko": "외장 계기판 화면 모드 2·3이 낮(밝은 테마, 06~18시)에 앨범 커버 뒤, 내 차 주변, 도로 양옆이 회색으로 번져 보이던 문제를 고쳤습니다. 그린 화면이 패널로 갈 때 밝은 배경이 비쳐 섞이던 것이 원인이었습니다. 이제 패널에 그린 그대로 나옵니다. 색과 위치는 바뀌지 않습니다.",
       "en": "External HUD screen modes 2 and 3 no longer show grey haze behind the album art, around the ego car and along the road in the day (light theme, 06:00 to 18:00). The light background was showing through on the way to the panel; the panel now shows the frame exactly as drawn. Colours and placement are unchanged."
