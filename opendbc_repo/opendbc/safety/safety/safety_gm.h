@@ -709,12 +709,13 @@ static safety_config gm_init(uint16_t param) {
   gm_bolt_acc_pedal = GET_FLAG(param, GM_PARAM_BOLT_ACC_PEDAL) && (gm_hw == GM_CAM) && gm_pedal_long && enable_gas_interceptor &&
                       !gm_has_acc && !gm_cc_long && !gm_cam_long && !GET_FLAG(param, GM_PARAM_HW_CAM_LONG_BIT) && !gm_sdgm &&
                       !gm_force_ascm;
-  // Bolt No-ACC with pedal: the same pedal-long camera-harness layout, its own bit, and never with the ACC path's bit
+  // Bolt No-ACC with pedal: the same pedal-long camera-harness layout, its own bit, and never with the ACC path's bit.
+  // The raw ASCM harness bits are checked, not gm_ascm_int: a mixed param clears gm_ascm_int instead of refusing.
   const uint16_t GM_PARAM_BOLT_CC_PEDAL = 16384;
   gm_bolt_cc_pedal = GET_FLAG(param, GM_PARAM_BOLT_CC_PEDAL) && !GET_FLAG(param, GM_PARAM_BOLT_ACC_PEDAL) &&
                      (gm_hw == GM_CAM) && gm_pedal_long && enable_gas_interceptor && !gm_has_acc && !gm_cc_long &&
                      !gm_cam_long && !GET_FLAG(param, GM_PARAM_HW_CAM_LONG_BIT) && !gm_sdgm && !gm_force_ascm &&
-                     !gm_ascm_int;
+                     !GET_FLAG(param, GM_PARAM_HW_ASCM_INT) && !GET_FLAG(param, GM_PARAM_ASCM_INT_C9_BRAKE);
   gm_spoof_reset(&gm_paddle_spoof);
   gm_spoof_reset(&gm_prndl2_spoof);
   gm_spoof_internal_tx = false;

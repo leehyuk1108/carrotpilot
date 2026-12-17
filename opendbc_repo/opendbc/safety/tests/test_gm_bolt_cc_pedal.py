@@ -38,9 +38,25 @@ def spoof_active(lib):
   (BOLT_CC_PEDAL | int(GMSafetyFlags.HW_SDGM), False),
   (BOLT_CC_PEDAL | int(GMSafetyFlags.HW_ASCM_LONG), False),
   (BOLT_CC_PEDAL | int(GMSafetyFlags.HW_ASCM_INT), False),
+  (BOLT_CC_PEDAL | int(GMSafetyFlags.ASCM_INT_C9_BRAKE), False),
 ])
 def test_path_needs_every_bit(native, param, active):
   assert spoof_active(use(native, param)) == active
+
+
+def test_path_isolated_over_every_param(native):
+  """Only the Bolt No-ACC pedal bits plus BOLT_CC_PEDAL, with nothing else but NO_CAMERA, EV, MANUAL_AUTO_HOLD or bit
+  15, turn the paddle on this path (ALLOW_DEBUG build, where the camera-long bit counts too). The Bolt ACC pedal path
+  spoofs the paddle too; it is told apart by keeping the ECM cruise status (0x3D1) from the camera."""
+  # bit 15 is unused by the GM panda, which ignores it as the Bolt ACC pedal path's own isolation test does
+  harmless = int(GMSafetyFlags.NO_CAMERA | GMSafetyFlags.EV | GMSafetyFlags.MANUAL_AUTO_HOLD) | (1 << 15)
+
+  def this_path(param):
+    lib = use(native, param)
+    return spoof_active(lib) and fwd(lib, 0x3D1, 0) == 2
+
+  mismatches = [param for param in range(1 << 16) if this_path(param) != ((param & ~harmless) == BOLT_CC_PEDAL)]
+  assert mismatches == []
 
 
 def test_both_bits_is_the_acc_path_only(native):
