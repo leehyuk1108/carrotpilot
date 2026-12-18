@@ -71,7 +71,7 @@ globalThis.CarrotIntroI18n = {
     logsNext: "알겠어요",
 
     outTitle: "준비됐어요",
-    outSub: "이 차에서 효과 없는 설정은\n설정 화면에서 회색으로 접혀 있어요.\n궁금한 점은 언제든 당근서버에 물어보세요.",
+    outSub: "이 차에서 효과 없는 설정은\n설정 화면에서 회색으로 접혀 있어요.\n궁금한 점은 언제든 브랜치 관리자에게 물어보세요.",
     start: "시작하기",
     previewDone: "미리보기 닫기",
 
@@ -129,7 +129,7 @@ globalThis.CarrotIntroI18n = {
     logsNext: "Got it",
 
     outTitle: "You're all set",
-    outSub: "Settings with no effect on this car\nare greyed out and folded in Settings.\nQuestions? Just ask on the Carrot server.",
+    outSub: "Settings with no effect on this car\nare greyed out and folded in Settings.\nQuestions? Just ask the branch maintainer.",
     start: "Start",
     previewDone: "Close preview",
 
@@ -187,7 +187,7 @@ globalThis.CarrotIntroI18n = {
     logsNext: "知道了",
 
     outTitle: "准备就绪",
-    outSub: "对这辆车无效的设置\n在设置页面中显示为灰色并折叠。\n有任何疑问欢迎在当根服务器提问。",
+    outSub: "对这辆车无效的设置\n在设置页面中显示为灰色并折叠。\n有任何疑问欢迎随时询问分支维护者。",
     start: "开始",
     previewDone: "关闭预览",
 
