@@ -130,14 +130,16 @@ def runtime_profile_requested() -> bool:
         return False
 BRIGHTNESS_PARAM_POLL_SECONDS = 0.1
 # Automatic brightness (ClusterHudBrightness 0): brightness % = K / wide road camera exposure %, within MIN-MAX, in
-# steps of STEP. The comma 4 in the Traverse read 0.4-1 % exposure by day, 10-12 % in daylight tunnels and 8-30 % at
-# night (median 12 after sunset, 17-19 after midnight; navdy/ambient_direct.py). K = 120: 100 % in daylight, about 10 %
-# at that median and in a daylight tunnel, 5 % late at night. (K = 240, the dark theme's 20 % at the median, was too
-# bright in a dim car park on 2026-12-12.)
-HUD_CAMERA_BRIGHTNESS_K = 120.0
-HUD_CAMERA_BRIGHTNESS_MIN = 5
+# steps of STEP (of 1 below FINE_BELOW). The comma 4 in the Traverse read 0.4-1 % exposure by day, 10-12 % in daylight
+# tunnels and 8-30 % at night (median 12 after sunset, 17-19 after midnight; navdy/ambient_direct.py), 21-37 % (median
+# 30) on an unlit motorway at 22:00 on 2026-12-18. K = 90: 100 % in daylight, about 8 % at the sunset median and in a
+# daylight tunnel, 5 % late at night, 3 % on that motorway, where the driver set 3 % by hand because the automatic 5 %
+# (K = 120, floor 5) was too bright. (K = 240 was too bright in a dim car park on 2026-12-12.)
+HUD_CAMERA_BRIGHTNESS_K = 90.0
+HUD_CAMERA_BRIGHTNESS_MIN = 2
 HUD_CAMERA_BRIGHTNESS_MAX = 100
 HUD_CAMERA_BRIGHTNESS_STEP = 5
+HUD_CAMERA_BRIGHTNESS_FINE_BELOW = 10
 SCREEN_MODE_PARAM_POLL_SECONDS = 1.0
 DISPLAY_LAYOUT_PARAM_POLL_SECONDS = 0.5
 CAMERA_VIEW_PARAM_POLL_SECONDS = 1.0
@@ -736,6 +738,7 @@ def cluster_camera_brightness() -> CameraBrightness:
         high=HUD_CAMERA_BRIGHTNESS_MAX,
         hysteresis=HUD_CAMERA_BRIGHTNESS_STEP,
         step=HUD_CAMERA_BRIGHTNESS_STEP,
+        fine_below=HUD_CAMERA_BRIGHTNESS_FINE_BELOW,
     )
 
 

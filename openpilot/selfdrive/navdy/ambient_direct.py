@@ -94,14 +94,19 @@ def _exposure_ok(exposure) -> bool:
   return isinstance(exposure, (int, float)) and not isinstance(exposure, bool) and math.isfinite(exposure) and exposure >= 0
 
 
+FINE_HYSTERESIS = 0.75   # under a 1 % step: from 4 % the curve settles on 3 % at 3.25, not only at 3.0
+
+
 class CameraBrightness:
   """Zone 1 automatic brightness from the road camera's exposure (see CAMERA_BRIGHTNESS_K). The 9.2" cluster HUD uses
   the same filter with its own curve: brightness = k / exposure %, within low-high, in steps of `step`, moving once
-  the curve is `hysteresis` away from the value."""
+  the curve is `hysteresis` away from the value; below `fine_below` % the step is 1 and the hysteresis
+  FINE_HYSTERESIS, so a dim night can sit at 2-4 % and settles on the nearest step from either side."""
 
   def __init__(self, *, k: float = CAMERA_BRIGHTNESS_K, low: int = 1, high: int = DAY_BRIGHTNESS,
-               hysteresis: float = CAMERA_HYSTERESIS, step: int = 1):
+               hysteresis: float = CAMERA_HYSTERESIS, step: int = 1, fine_below: int = 0):
     self.k, self.low, self.high, self.hysteresis, self.step = float(k), int(low), int(high), float(hysteresis), int(step)
+    self.fine_below = int(fine_below)
     self.level = None        # filtered log of the exposure %
     self.filtered_at = None  # monotonic seconds of the last exposure in the filter
     self.sample_at = None    # monotonic seconds of the last fresh exposure, warm-up included
@@ -136,8 +141,10 @@ class CameraBrightness:
           self.level += (1.0 - math.exp(-max(0.0, now - self.filtered_at) / CAMERA_FILTER_S)) * (level - self.level)
         self.filtered_at = now
         raw = min(max(self.k / math.exp(self.level), float(self.low)), float(self.high))
-        if fresh or self.value is None or abs(raw - self.value) >= self.hysteresis:
-          self.value = int(min(max(round(raw / self.step) * self.step, self.low), self.high))
+        fine = self.value is not None and min(raw, self.value) < self.fine_below
+        if fresh or self.value is None or abs(raw - self.value) >= (FINE_HYSTERESIS if fine else self.hysteresis):
+          step = 1 if raw < self.fine_below else self.step
+          self.value = int(min(max(round(raw / step) * step, self.low), self.high))
         self.value_at = now
         return self.value
     if self.value is not None and self.value_at is not None and 0 <= now - self.value_at <= CAMERA_HOLD_S:

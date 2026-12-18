@@ -140,8 +140,8 @@ def test_automatic_brightness_is_the_theme_until_the_camera_settles(theme, theme
     assert value == theme_brightness, 'camerad reads daylight for its first seconds even at night'
 
 
-@pytest.mark.parametrize('exposure,expected', [(0.5, 100), (1.0, 100), (2.4, 50), (4.8, 25), (11.0, 10), (12.0, 10),
-                                               (18.0, 5), (30.0, 5)])
+@pytest.mark.parametrize('exposure,expected', [(0.5, 100), (1.0, 90), (2.4, 40), (4.8, 20), (11.0, 8), (13.0, 7),
+                                               (18.0, 5), (24.0, 4), (30.0, 3), (60.0, 2)])
 def test_automatic_brightness_follows_the_road_camera_like_the_ambient_light(exposure, expected):
     resolve, camera_brightness = _brightness_functions()
     for theme in ('light', 'dark'):
@@ -152,8 +152,8 @@ def test_automatic_brightness_follows_the_road_camera_like_the_ambient_light(exp
 def test_automatic_brightness_is_ready_when_picked_and_falls_back_when_the_camera_stops():
     resolve, camera_brightness = _brightness_functions()
     camera = camera_brightness()
-    _, now = _run(resolve, camera, 40, _camera(1.0), 'dark', 0.0, 6.0)   # set to 40 %, the camera still followed
-    assert resolve(0, _camera(1.0), auto_enabled=True, theme_mode='dark', camera=camera, now=now) == 100
+    _, now = _run(resolve, camera, 40, _camera(0.5), 'dark', 0.0, 6.0)   # set to 40 %, the camera still followed
+    assert resolve(0, _camera(0.5), auto_enabled=True, theme_mode='dark', camera=camera, now=now) == 100
     value, now = _run(resolve, camera, 0, _camera(None, None), 'dark', now, 9.5)
     assert value == 100, 'a camera that stops keeps its last value for 10 s'
     value, _ = _run(resolve, camera, 0, _camera(None, None), 'dark', now, 1.0)

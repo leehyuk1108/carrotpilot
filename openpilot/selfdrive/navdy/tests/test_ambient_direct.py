@@ -168,20 +168,34 @@ def test_camera_brightness_follows_the_hud_fit():
 
 
 def test_camera_brightness_takes_the_cluster_hud_curve_in_steps():
-  # The 9.2" HUD's automatic brightness: 120 / exposure %, within 5-100, in steps of 5 (carrot/cluster/main.py).
+  # The 9.2" HUD's automatic brightness: 90 / exposure %, within 2-100, in steps of 5, of 1 below 10 (carrot/cluster/main.py).
   def hud():
-    return CameraBrightness(k=120.0, low=5, high=100, hysteresis=5, step=5)
-  for exposure, percent in ((0.0, 100), (1.0, 100), (1.2, 100), (1.5, 80), (2.4, 50), (4.8, 25), (8.0, 15), (12.0, 10),
-                            (18.0, 5), (24.0, 5), (60.0, 5)):
+    return CameraBrightness(k=90.0, low=2, high=100, hysteresis=5, step=5, fine_below=10)
+  for exposure, percent in ((0.0, 100), (1.0, 90), (1.5, 60), (2.4, 40), (4.8, 20), (8.0, 10), (11.0, 8), (13.0, 7),
+                            (18.0, 5), (24.0, 4), (30.0, 3), (45.0, 2), (60.0, 2)):
     value, _ = feed(hud(), [(6, exposure)], 0.0)
     assert value == percent, (exposure, value)
   camera = hud()
-  value, now = feed(camera, [(6, 12.0)], 0.0)
+  value, now = feed(camera, [(6, 9.0)], 0.0)
   assert value == 10
-  value, now = feed(camera, [(10, 9.0)], now)    # 13.3 %: within the hysteresis of 10
+  value, now = feed(camera, [(10, 7.2)], now)    # 12.5 %: within the hysteresis of 10
   assert value == 10
-  value, now = feed(camera, [(10, 7.5)], now)    # 16 %: a step up
+  value, now = feed(camera, [(10, 5.6)], now)    # 16 %: a step up
   assert value == 15
+
+
+def test_camera_brightness_settles_on_the_nearest_fine_step_at_night():
+  # An unlit motorway at 22:00 on 2026-12-18 read 21-37 % (median 30): the driver wanted 3 %, not the old floor of 5 %.
+  camera = CameraBrightness(k=90.0, low=2, high=100, hysteresis=5, step=5, fine_below=10)
+  value, now = feed(camera, [(6, 9.0), (10, 30.0)], 0.0)
+  assert value == 3, 'coming down from 10 % it reaches 3 %, not 4 %'
+  for exposure in (26.0, 35.0, 38.0):            # 3.5 %, 2.6 %, 2.4 %: inside the 0.75 hysteresis of 3
+    value, now = feed(camera, [(10, exposure)], now)
+    assert value == 3, exposure
+  value, now = feed(camera, [(10, 23.0)], now)   # 3.9 %
+  assert value == 4
+  value, now = feed(camera, [(10, 42.0)], now)   # 2.1 %
+  assert value == 2
 
 
 def test_camera_brightness_skips_the_exposure_settling_after_a_start():
