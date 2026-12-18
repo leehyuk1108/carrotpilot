@@ -168,7 +168,8 @@ class FrequencyTracker:
 class SubMaster:
   def __init__(self, services: List[str], poll: Optional[Union[str, List[str]]] = None,
                ignore_alive: Optional[List[str]] = None, ignore_avg_freq: Optional[List[str]] = None,
-               ignore_valid: Optional[List[str]] = None, addr: str = "127.0.0.1", frequency: Optional[float] = None):
+               ignore_valid: Optional[List[str]] = None, addr: str = "127.0.0.1", frequency: Optional[float] = None,
+               frequency_ranges: dict[str, tuple[float, float]] | None = None):
     self.frame = -1
     self.services = services
     self.seen = {s: False for s in services}
@@ -204,6 +205,14 @@ class SubMaster:
     self.ignore_alive = [] if ignore_alive is None else ignore_alive
     self.ignore_valid = [] if ignore_valid is None else ignore_valid
 
+    # A subscriber may know its source's real cadence better than the shared
+    # service table (e.g. one car's radar clock). The override replaces that
+    # service's frequency_range for this SubMaster only; alive timing is unchanged.
+    self.frequency_ranges = {} if frequency_ranges is None else dict(frequency_ranges)
+    assert set(self.frequency_ranges) <= set(services), "Frequency ranges must name subscribed services"
+    for s, (min_freq, max_freq) in self.frequency_ranges.items():
+      assert 0. < min_freq <= SERVICE_LIST[s].frequency <= max_freq, f"Invalid frequency range for {s}"
+
     self.simulation = bool(int(os.getenv("SIMULATION", "0")))
 
     # Multiple independently phased poll services can wake the loop at their
@@ -233,7 +242,7 @@ class SubMaster:
         (max(SERVICE_LIST[p].frequency for p in polled_services)
          if multiple_poll_services and s in self.non_polled_services
          else None),
-        SERVICE_LIST[s].frequency_range,
+        self.frequency_ranges.get(s, SERVICE_LIST[s].frequency_range),
       )
 
   def __getitem__(self, s: str) -> capnp.lib.capnp._DynamicStructReader:

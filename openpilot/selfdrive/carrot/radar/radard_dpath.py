@@ -55,6 +55,23 @@ def empty_lead() -> dict[str, Any]:
   return EMPTY_LEAD.copy()
 
 
+# GM's front radar sends its 0x460-0x47F scan block at ~13.6 Hz, and can stretch
+# its own scan period to ~10.8 Hz (1 s windows near 9 Hz) for many seconds with no
+# lost scan: the block counter stays continuous and every other CAN message keeps
+# its rate (Traverse 0000031c--1000c9821c--32, 2026-12-18, 93 km/h, 5-6 targets).
+# The shared 14-25 Hz liveTracks range floors that at 11.2 Hz, which marked
+# radarState invalid and soft-disabled with a process communication error.
+# A 10 Hz floor (8 Hz after SubMaster's 0.8 margin) keeps that slow scan valid;
+# a stopped radar still fails the 0.5 s alive check.
+GM_LIVE_TRACKS_FREQUENCY_RANGE = (10., 25.)
+
+
+def live_tracks_frequency_ranges(CP: car.CarParams) -> dict[str, tuple[float, float]]:
+  if CP.brand == "gm":
+    return {"liveTracks": GM_LIVE_TRACKS_FREQUENCY_RANGE}
+  return {}
+
+
 def corner_radar_enabled(CP: car.CarParams, enable_corner_radar: int) -> bool:
   return (
     CP.brand == "hyundai"
@@ -193,6 +210,7 @@ def main() -> None:
     poll=poll,
     ignore_alive=["livePose"],
     ignore_valid=["livePose"],
+    frequency_ranges=live_tracks_frequency_ranges(CP),
   )
   pm = messaging.PubMaster(["radarState"])
   radar = DPathRadarD(CP)

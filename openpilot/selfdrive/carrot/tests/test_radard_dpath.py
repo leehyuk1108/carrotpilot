@@ -88,9 +88,12 @@ def _load_polling_functions():
 
   path = Path(__file__).parents[1] / 'radar/radard_dpath.py'
   tree = ast.parse(path.read_text(encoding='utf8'))
-  names = {'bosch_radar_tracks_active', 'main'}
-  nodes = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in names]
-  assert {n.name for n in nodes} == names
+  names = {'bosch_radar_tracks_active', 'live_tracks_frequency_ranges', 'main'}
+  constants = {'GM_LIVE_TRACKS_FREQUENCY_RANGE'}
+  nodes = [n for n in tree.body if (isinstance(n, ast.FunctionDef) and n.name in names) or
+           (isinstance(n, ast.Assign) and {getattr(t, 'id', None) for t in n.targets} <= constants)]
+  assert {n.name for n in nodes if isinstance(n, ast.FunctionDef)} == names
+  assert sum(isinstance(n, ast.Assign) for n in nodes) == len(constants)
   module = ModuleType('radard_polling_under_test')
   module.__dict__.update(
     car=car, time=time, HyundaiExtFlags=HyundaiExtFlags,
@@ -141,11 +144,12 @@ class _FakeSubMaster:
   class Stop(Exception):
     pass
 
-  def __init__(self, services, poll=None, ignore_alive=None, ignore_valid=None):
+  def __init__(self, services, poll=None, ignore_alive=None, ignore_valid=None, frequency_ranges=None):
     self.services = services
     self.poll = poll
     self.ignore_alive = ignore_alive
     self.ignore_valid = ignore_valid
+    self.frequency_ranges = frequency_ranges
     self.script: list[dict] = []
     self.updated: dict = {}
     self.data = {s: object() for s in services}
@@ -177,8 +181,8 @@ def _run_main(monkeypatch, cp, mode, script):
   """Run the real radard main() loop against fakes and return (submaster, radar)."""
   made = {}
 
-  def make_sm(services, poll=None, ignore_alive=None, ignore_valid=None):
-    sm = _FakeSubMaster(services, poll, ignore_alive, ignore_valid)
+  def make_sm(services, poll=None, ignore_alive=None, ignore_valid=None, frequency_ranges=None):
+    sm = _FakeSubMaster(services, poll, ignore_alive, ignore_valid, frequency_ranges)
     sm.script = list(script)
     made["sm"] = sm
     return sm
@@ -224,6 +228,90 @@ def test_bosch_radar_tracks_also_polls_live_tracks(monkeypatch, mode: int) -> No
 def test_non_bosch_cars_keep_the_single_model_poll(monkeypatch, cp, mode: int) -> None:
   sm, _ = _run_main(monkeypatch, cp, mode, [])
   assert sm.poll == "modelV2"
+
+
+def test_gm_lowers_only_the_live_tracks_frequency_floor(monkeypatch) -> None:
+  sm, _ = _run_main(monkeypatch, _cp(brand="gm", ext_flags=0), 1, [])
+  assert sm.frequency_ranges == {"liveTracks": (10., 25.)}
+  assert sm.poll == "modelV2"
+
+
+@pytest.mark.parametrize(
+  "cp",
+  (
+    _cp(),
+    _cp(ext_flags=0),
+    _cp(brand="toyota", ext_flags=0),
+    _cp(brand="volkswagen", ext_flags=0),
+  ),
+)
+def test_other_brands_keep_the_shared_live_tracks_range(monkeypatch, cp) -> None:
+  sm, _ = _run_main(monkeypatch, cp, 1, [])
+  assert sm.frequency_ranges == {}
+
+
+def _frequency_tracker_class():
+  # The real SubMaster tracker, loaded without the device-only msgq import.
+  import ast
+  from pathlib import Path
+  from types import ModuleType
+  from typing import Optional
+  from openpilot.common.utils import MovingAverage
+
+  path = Path(__file__).parents[3] / 'cereal/messaging/__init__.py'
+  tree = ast.parse(path.read_text(encoding='utf8'))
+  nodes = [n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'FrequencyTracker']
+  assert len(nodes) == 1
+  module = ModuleType('frequency_tracker_under_test')
+  module.__dict__.update(MovingAverage=MovingAverage, Optional=Optional)
+  exec(compile(ast.Module(body=nodes, type_ignores=[]), str(path), 'exec'), module.__dict__)
+  return module.FrequencyTracker
+
+
+def _radard_sees_cadence(frequency_range, phases):
+  """Feed a radar cadence through radard's liveTracks tracker as its SubMaster sees it.
+
+  radard wakes on modelV2 (20 Hz) and reads the conflated liveTracks socket, so a
+  scan is recorded at the first model wake after it. Returns validity per wake.
+  """
+  tracker = _frequency_tracker_class()(20., 20., False, None, frequency_range)
+  scans, t = [], 0.0
+  for duration, hz in phases:
+    end = t + duration
+    while t < end:
+      scans.append(t)
+      t += 1.0 / hz
+  valid, i = [], 0
+  for k in range(1, int(scans[-1] * 20) + 1):
+    wake = k / 20
+    new = False
+    while i < len(scans) and scans[i] <= wake:
+      i += 1
+      new = True
+    if new:
+      tracker.record_recv_time(wake)
+      valid.append(tracker.valid)
+  # The first receipt has no interval yet, so the tracker starts invalid.
+  return valid[1:]
+
+
+# 2026-12-18 Traverse: 13.6 Hz, then the radar itself stretched its scan to ~10.8 Hz
+# for ~15 s with 1 s windows near 9 Hz (no scan lost, every other CAN id unchanged).
+GM_SLOW_SCAN = ((20., 13.6), (4., 10.5), (3., 9.0), (8., 10.8), (10., 13.6))
+
+
+def test_gm_radar_slow_scan_failed_the_shared_floor() -> None:
+  assert not all(_radard_sees_cadence((14., 25.), GM_SLOW_SCAN))
+
+
+def test_gm_radar_slow_scan_stays_valid_with_the_gm_floor() -> None:
+  assert all(_radard_sees_cadence(radard_dpath.GM_LIVE_TRACKS_FREQUENCY_RANGE, GM_SLOW_SCAN))
+
+
+def test_gm_floor_still_rejects_a_radar_that_stays_too_slow() -> None:
+  valid = _radard_sees_cadence(radard_dpath.GM_LIVE_TRACKS_FREQUENCY_RANGE, ((20., 13.6), (30., 6.0)))
+  assert all(valid[:200])
+  assert not valid[-1]
 
 
 def test_live_tracks_only_wake_does_not_touch_radar_state(monkeypatch) -> None:

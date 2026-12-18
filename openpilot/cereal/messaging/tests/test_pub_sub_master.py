@@ -1,3 +1,4 @@
+import pytest
 import random
 import time
 from typing import Sized, cast
@@ -122,6 +123,22 @@ class TestSubMaster:
     )
     assert tracker.min_freq == 14. * .8
     assert tracker.max_freq == 20. * 1.2
+
+  def test_frequency_range_override(self):
+    sm = messaging.SubMaster(["modelV2", "liveTracks"], poll="modelV2",
+                             frequency_ranges={"liveTracks": (10., 25.)})
+    assert sm.freq_tracker["liveTracks"].min_freq == 10. * .8
+    assert sm.freq_tracker["liveTracks"].max_freq == 20. * 1.2
+    # services without an override keep the shared table
+    assert sm.freq_tracker["modelV2"].min_freq == 20. * .8
+
+    default = messaging.SubMaster(["modelV2", "liveTracks"], poll="modelV2")
+    assert default.freq_tracker["liveTracks"].min_freq == 14. * .8
+
+    with pytest.raises(AssertionError):
+      messaging.SubMaster(["modelV2"], poll="modelV2", frequency_ranges={"liveTracks": (10., 25.)})
+    with pytest.raises(AssertionError):
+      messaging.SubMaster(["modelV2", "liveTracks"], poll="modelV2", frequency_ranges={"liveTracks": (21., 25.)})
 
   def test_alive(self):
     pass
