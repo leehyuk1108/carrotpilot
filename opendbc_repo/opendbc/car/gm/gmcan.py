@@ -292,24 +292,17 @@ def create_lka_icon_command(bus, active, critical, steer):
     dat = b"\x00\x00\x00"
   return CanData(0x104c006c, dat, bus)
 
-def create_regen_paddle_command(packer, bus):
-  values = {
-    "RegenPaddle": 0x20, #이 값은 패들의 강도일 가능성이 있음.
-  }
-  return packer.make_can_msg("EBCMRegenPaddle", bus, values)
-
-
 # ---- Bolt ACC with pedal in StarPilot mode (BoltPedalLongMode 2), StarPilot 2589caad gmcan.py, same bytes on the wire ----
 ACC_CRUISE_STATE_ADAPTIVE = 2
 
 
-def create_prndl2_command(packer, bus, press_regen_paddle, CP):
-  """0x1F5 as StarPilot sends it while spoofing the regen paddle (gmcan.py create_prndl2_command): gen2 Bolt reports
-  PRNDL2 5 with ManualMode 1 while pressed and 6 ("L") otherwise. StarPilot's DBC names Byte0/1 (0x0C) and Byte2/4/7
+def create_prndl2_command(packer, bus, press_regen_paddle, CP, paddle_gear=5):
+  """0x1F5 as StarPilot sends it while spoofing the regen paddle (gmcan.py create_prndl2_command /
+  create_bolt_regen_gear): a 2022-23 Bolt reports PRNDL2 5 with ManualMode 1 while pressed, a 2017-21 one 7
+  (paddle_gear, bolt_cc_paddle.py), and both 6 ("L") otherwise. StarPilot's DBC names Byte0/1 (0x0C) and Byte2/4/7
   (0); this DBC does not, so those bytes are written directly. The panda resends it right after the stock frame."""
-  # Only the gen2 ACC Bolt calls this; StarPilot's gen1 value (7 while pressed) has no carrot platform.
   values = {
-    "PRNDL2": 5 if press_regen_paddle else 6,
+    "PRNDL2": paddle_gear if press_regen_paddle else 6,
     "ManualMode": 1 if press_regen_paddle else 0,
     "TransmissionState": 1,
   }
@@ -322,7 +315,7 @@ def create_prndl2_command(packer, bus, press_regen_paddle, CP):
 
 def create_regen_paddle_press_command(packer, bus, press_regen_paddle):
   """0xBD with StarPilot's press value (gmcan.py create_regen_paddle_command): RegenPaddle 2 pressed, 0 released, other
-  bytes 0. The Bolt No-ACC keeps create_regen_paddle_command above."""
+  bytes 0. Both Bolt pedal paths (ACC and No-ACC) send this one."""
   return packer.make_can_msg("EBCMRegenPaddle", bus, {"RegenPaddle": 2 if press_regen_paddle else 0})
 
 

@@ -68,8 +68,17 @@ static void gm_ascm_int_pscm_expire(void) {
 // BOLT_2022_PEDAL + PANDA_PADDLE_SCHED path (firestar5683/StarPilot 2589caad gm.h).
 static bool gm_bolt_acc_pedal = false;
 
+// Bolt No-ACC with a comma pedal (CHEVROLET_BOLT_CC + pedal long, bit BOLT_CC_PEDAL): the same paddle and PRNDL2 spoof as
+// the Bolt ACC with pedal, and nothing else of that path. Without the bit the No-ACC pedal path is unchanged, with no
+// regen paddle at all.
+static bool gm_bolt_cc_pedal = false;
+
+static bool gm_paddle_spoof_path(void) {
+  return gm_bolt_acc_pedal || gm_bolt_cc_pedal;
+}
+
 // The EBCM sends the regen paddle (0xBD) and the ECM the PRNDL2 (0x1F5) on the powertrain bus themselves, so a host
-// frame sent on its own timing alternates with the stock one and the regen request stutters on/off. For this car the
+// frame sent on its own timing alternates with the stock one and the regen request stutters on/off. For these cars the
 // host frames are buffered instead, and the panda sends the latest one right after each stock frame, through the tx
 // hook again so a stale apply frame cannot leave once controls are off. A feed older than 100 ms is not sent.
 #define GM_SPOOF_FEED_STALE_US 100000U
@@ -299,7 +308,7 @@ static void gm_rx_hook(const CANPacket_t *to_push) {
 
     if (addr == 0xBD) {
       regen_braking = (GET_BYTE(to_push, 0) >> 4) != 0U;
-      if (gm_bolt_acc_pedal && (GET_LEN(to_push) == 7)) {
+      if (gm_paddle_spoof_path() && (GET_LEN(to_push) == 7)) {
         if (regen_braking) {
           // The driver is pulling the real paddle: give it back. Drop both feeds so a buffered release (allowed even
           // without controls) cannot cover the driver's regen after each stock frame (not in StarPilot).
@@ -311,7 +320,7 @@ static void gm_rx_hook(const CANPacket_t *to_push) {
       }
     }
 
-    if (gm_bolt_acc_pedal && (addr == 0x1F5) && (GET_LEN(to_push) == 8) && !regen_braking) {
+    if (gm_paddle_spoof_path() && (addr == 0x1F5) && (GET_LEN(to_push) == 8) && !regen_braking) {
       gm_spoof_send_after_stock(&gm_prndl2_spoof, 0x1F5, 8);
     }
 
@@ -460,8 +469,9 @@ static bool gm_tx_hook(const CANPacket_t *to_send) {
     }
   }
 
-  // REGEN PADDLE / PRNDL2 (Bolt ACC with pedal): an apply needs controls; host frames are only buffered (see above)
-  if (gm_bolt_acc_pedal && ((addr == 0xBD) || (addr == 0x1F5))) {
+  // REGEN PADDLE / PRNDL2 (Bolt ACC with pedal, Bolt No-ACC with pedal): an apply needs controls; host frames are only
+  // buffered (see above). PRNDL2 5 (2022-23) and 7 (2017-21) are the paddle gears.
+  if (gm_paddle_spoof_path() && ((addr == 0xBD) || (addr == 0x1F5))) {
     const int len = (addr == 0xBD) ? 7 : 8;
     bool apply;
     if (addr == 0xBD) {
@@ -624,6 +634,11 @@ static safety_config gm_init(uint16_t param) {
                                                          {0x315, 0, 5}, {0xBD, 0, 7}, {0x1F5, 0, 8},  // pt bus
                                                          {0x1E1, 2, 7}, {0x184, 2, 8}};  // camera bus
 
+  // Bolt No-ACC with pedal: GM_CAM_TX_MSGS plus the regen paddle and PRNDL2, which only reach the car through the
+  // stock-synced spoof (gm_paddle_spoof_path)
+  static const CanMsg GM_CAM_BOLT_CC_PEDAL_TX_MSGS[] = {{0x180, 0, 4}, {0x200, 0, 6}, {0x1E1, 0, 7},
+                                                        {0xBD, 0, 7}, {0x1F5, 0, 8},  // pt bus
+                                                        {0x1E1, 2, 7}, {0x184, 2, 8}};  // camera bus
 
   // Malibu ASCM harness with the stock ACC: openpilot's LKAS, PSCMStatus toward the ASCM and CANCEL toward the ASCM
   static const CanMsg GM_ASCM_INT_TX_MSGS[] = {{0x180, 0, 4},  // pt bus
@@ -694,6 +709,13 @@ static safety_config gm_init(uint16_t param) {
   gm_bolt_acc_pedal = GET_FLAG(param, GM_PARAM_BOLT_ACC_PEDAL) && (gm_hw == GM_CAM) && gm_pedal_long && enable_gas_interceptor &&
                       !gm_has_acc && !gm_cc_long && !gm_cam_long && !GET_FLAG(param, GM_PARAM_HW_CAM_LONG_BIT) && !gm_sdgm &&
                       !gm_force_ascm;
+  // Bolt No-ACC with pedal: the same pedal-long camera-harness layout, its own bit, and never with the ACC path's bit.
+  // The raw ASCM harness bits are checked, not gm_ascm_int: a mixed param clears gm_ascm_int instead of refusing.
+  const uint16_t GM_PARAM_BOLT_CC_PEDAL = 16384;
+  gm_bolt_cc_pedal = GET_FLAG(param, GM_PARAM_BOLT_CC_PEDAL) && !GET_FLAG(param, GM_PARAM_BOLT_ACC_PEDAL) &&
+                     (gm_hw == GM_CAM) && gm_pedal_long && enable_gas_interceptor && !gm_has_acc && !gm_cc_long &&
+                     !gm_cam_long && !GET_FLAG(param, GM_PARAM_HW_CAM_LONG_BIT) && !gm_sdgm && !gm_force_ascm &&
+                     !GET_FLAG(param, GM_PARAM_HW_ASCM_INT) && !GET_FLAG(param, GM_PARAM_ASCM_INT_C9_BRAKE);
   gm_spoof_reset(&gm_paddle_spoof);
   gm_spoof_reset(&gm_prndl2_spoof);
   gm_spoof_internal_tx = false;
@@ -719,6 +741,9 @@ static safety_config gm_init(uint16_t param) {
     } else if (gm_bolt_acc_pedal) {
       ret = BUILD_SAFETY_CFG(gm_rx_checks, GM_CAM_BOLT_ACC_PEDAL_TX_MSGS);
       print("GM CAM Bolt ACC pedal\n");
+    } else if (gm_bolt_cc_pedal) {
+      ret = BUILD_SAFETY_CFG(gm_rx_checks, GM_CAM_BOLT_CC_PEDAL_TX_MSGS);
+      print("GM CAM Bolt CC pedal\n");
     } else if (gm_ascm_int) {
       ret = BUILD_SAFETY_CFG(gm_rx_checks, GM_ASCM_INT_TX_MSGS);
       print("GM CAM ASCM intercept\n");

@@ -9,6 +9,7 @@ from opendbc.car import Bus, get_safety_config, get_friction, structs
 from opendbc.car.common.basedir import BASEDIR
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.gm import bolt_acc_pedal
+from opendbc.car.gm.bolt_cc_paddle import is_bolt_cc_gen1
 from opendbc.car.gm.carcontroller import CarController
 from opendbc.car.gm.carstate import CarState
 from opendbc.car.gm.radar_interface import RadarInterface, RADAR_HEADER_MSG, LAST_RADAR_MSG
@@ -518,6 +519,12 @@ class CarInterface(CarInterfaceBase):
         ret.longitudinalTuning.kiV = [0.07, 0.07]
         ret.longitudinalTuning.kf = 0.25
         ret.stoppingDecelRate = 0.8
+        if candidate == CAR.CHEVROLET_BOLT_CC and is_bolt_cc_gen1(fingerprint) and \
+           not ret.safetyConfigs[0].safetyParam & GMSafetyFlags.HW_CAM_LONG.value:
+          # The regen paddle as StarPilot's 2017-21 Bolt No-ACC pedal path drives it (bolt_cc_paddle.py). Only on a
+          # 2017-21 car, whose paddle gear is 7 (a 2022-23 one uses 5 and is left as it was), and not with the alpha
+          # long toggle on, whose camera-long bit makes the panda take another path.
+          ret.safetyConfigs[0].safetyParam |= GMSafetyFlags.BOLT_CC_PEDAL.value
       else:  # Pedal used for SNG, ACC for longitudinal control otherwise
         ret.safetyConfigs[0].safetyParam |= GMSafetyFlags.HW_CAM_LONG.value
         ret.startingState = True
