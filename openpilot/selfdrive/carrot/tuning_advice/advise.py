@@ -62,10 +62,11 @@ SETTING_DEFAULTS = {   # carrot_settings.json defaults
   "CustomSR": 0, "SteerRatioRate": 100, "SteerActuatorDelay": 30,
   "CustomSteerMax": 0,   # never suggested, but it changes the replay's torque scale, so a change mid-drive must be seen
   "TraverseCurveSmooth": 1,   # never suggested; switches the Traverse controller's fast-curve changes (latcontrol_torque)
+  "TraverseLowSpeedSmooth": 0,   # never suggested; the same changes in the Traverse's tight turns below 30 km/h
 }
 # settings that change the replay only on these cars: a change of one of them mid-drive on another car is not a reason
 # to cut the analysed part
-CAR_ONLY_SETTINGS = {"TraverseCurveSmooth": ("CHEVROLET_TRAVERSE",)}
+CAR_ONLY_SETTINGS = {"TraverseCurveSmooth": ("CHEVROLET_TRAVERSE",), "TraverseLowSpeedSmooth": ("CHEVROLET_TRAVERSE",)}
 
 
 def tracked_settings(fingerprint: str) -> set[str]:
@@ -78,7 +79,7 @@ def drive_settings(tuning: dict[str, str]) -> dict[str, int]:
 
 
 def car_settings(tuning: dict[str, str], fingerprint: str) -> dict[str, int]:
-  """drive_settings without the ones that do nothing on this car (TraverseCurveSmooth off the Traverse)."""
+  """drive_settings without the ones that do nothing on this car (the Traverse switches off the Traverse)."""
   keep = tracked_settings(fingerprint)
   return {k: v for k, v in drive_settings(tuning).items() if k in keep}
 

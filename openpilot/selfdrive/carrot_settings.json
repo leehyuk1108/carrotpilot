@@ -219,7 +219,8 @@
                     "LateralTorqueKf",
                     "LateralTorqueKd",
                     "LatTorqueLimitPFilter",
-                    "TraverseCurveSmooth"
+                    "TraverseCurveSmooth",
+                    "TraverseLowSpeedSmooth"
                   ]
                 },
                 {
@@ -1462,6 +1463,25 @@
       "min": 0,
       "max": 1,
       "default": 1,
+      "unit": 1,
+      "control": "toggle",
+      "risk": "high"
+    },
+    {
+      "group": "조향토크",
+      "name": "TraverseLowSpeedSmooth",
+      "title": "저속 급회전 핸들 출렁임 줄이기(꺼짐, 트래버스)",
+      "descr": "트래버스가 NNFF로 시속 30km 아래 급회전(교차로 회전·유턴처럼 핸들을 크게 감는 곳)을 돌 때 조향 토크를 최대로 잡았다 놓았다 하며 핸들이 15~45° 풀렸다 감기는 현상을 줄입니다(2026-12-18). 이 속도에서 핸들을 크게 감고 버티는 데 조향 모터 힘이 거의 다 들어, 차가 요청보다 조금만 더 돌아도 오차 보정과 마찰 보정이 함께 뒤집혀 토크가 빠지는 것이 원인입니다. 켜면 고속 커브 핸들 출렁임 줄이기와 같은 방식(오차 보정 비중 절반, 마찰 보정 입력을 1초에 걸쳐 따라가기)을 회전 요청이 거의 그대로일 때만 씁니다. 회전을 시작하거나 풀 때(요청이 초당 0.5 m/s² 넘게 바뀔 때), 시속 35km 이상(30~35km는 서서히), 완만한 회전(횡가속도 0.5 m/s² 미만)은 켜든 끄든 같습니다. 고속 커브 설정과 따로 켜고 끕니다. 기록 재생에서 토크를 놓았다 다시 잡는 일이 12번에서 2번으로 줄었지만, 회전을 빠져나올 때 핸들이 아주 조금 늦게 풀릴 수 있습니다. 실차 검증 전입니다. 주행 중에 바꾸면 약 1초 안에 전환을 시작해 1초에 걸쳐 서서히 넘어갑니다.",
+      "egroup": "LAT_TQ",
+      "etitle": "Calm the Wheel in Slow Tight Turns (off, Traverse)",
+      "edescr": "Reduces the take-and-let-go of the steering torque, which winds the wheel back and forth 15-45 deg, when a Traverse on NNFF takes tight turns below 30 km/h, such as intersections and U-turns where the wheel is turned far (2026-12-18). Holding the wheel far turned at that speed takes nearly all of the steering motor's strength, so when the car turns slightly more than asked, the error response and the friction input flip together and the torque drops. On: the same method as Calm the Wheel in Fast Curves (half weight for the error response, the friction input follows the error over 1 s), only while the turn request holds nearly steady. Turning in or out (the request changing faster than 0.5 m/s² per second), 35 km/h and above (fading over 30-35 km/h) and gentle turns (lateral accel under 0.5 m/s²) are the same on or off. Switched apart from the fast-curve setting. In log replays the take-and-let-go fell from 12 times to 2, but the wheel may unwind a little later out of the turn. Not yet checked in the car. Changed while driving, the switch starts within about a second and fades over 1 s.",
+      "cgroup": "转向",
+      "ctitle": "低速急弯方向盘晃动抑制（关，Traverse）",
+      "cdescr": "Traverse 用 NNFF 以 30km/h 以下通过急弯（路口转弯、掉头等方向盘打得很大的地方）时，减少转向扭矩忽满忽松、方向盘来回转动 15~45° 的现象（2026-12-18）。在这种速度下把方向盘打大并保持几乎要用尽转向电机的力量，车辆只要比请求多转一点，误差响应和摩擦输入就会一起反转，扭矩随之下降。开启后，只在转弯请求基本不变时使用与高速弯道方向盘晃动抑制相同的方法（误差响应权重减半，摩擦输入在 1 秒内跟随误差）。开始转弯或回正时（请求每秒变化超过 0.5 m/s²）、35km/h 以上（30~35km/h 逐渐过渡）以及缓弯（横向加速度低于 0.5 m/s²）两种设置相同。与高速弯道设置分开开关。日志回放中扭矩忽满忽松从 12 次减到 2 次，但出弯时方向盘可能稍晚回正。尚未实车验证。行驶中更改时约 1 秒内开始切换，并在 1 秒内逐渐过渡。",
+      "hidden_brands": ["body", "chrysler", "ford", "honda", "hyundai", "mazda", "nissan", "psa", "rivian", "subaru", "tesla", "toyota", "volkswagen"],
+      "min": 0,
+      "max": 1,
+      "default": 0,
       "unit": 1,
       "control": "toggle",
       "risk": "high"

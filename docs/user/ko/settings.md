@@ -243,7 +243,7 @@ Carrot Web 설정 화면에서는 다음 기능을 사용할 수 있습니다.
 | 조향감 | `SteerActuatorDelay`, `LatSmoothSec`, `LatSuspendAngleDeg`, `CustomSR`, `SteerRatioRate`, `LateralAccelLimit`, `LatJerkMax` | 조향 시점, 평활화, 일시중지 각도, 조향비, 횡가속도·횡저크 상한 |
 | [차로 변경](lane-change.md)·자동 턴 | `LaneChangeNeedTorque`, `LaneChangeDelay`, `LaneChangeBsd`, `LaneChangeBsmAbort`, `TraversePassNudge`, `LaneChangeFastCarWarn`, `LaneLineCheck`, `BlinkerLatchedTurn`, `LaneChangeLeverWait`, `AutoTurnControl`, `AutoTurnControlSpeedTurn`, `AutoTurnControlTurnEnd`, `AutoTurnMapChange` | 차로 변경 진입 조건, OBD 연결과 내비의 고속도로·도시고속도로·자동차전용도로 확인이 필요한 트래버스 반자동 추월·복귀, 뒤 빠른 차 경고와 ATC 동작 |
 | 레인모드 | `LatMpcPathCost`, `LatMpcMotionCost`, `LatMpcAccelCost`, `LatMpcJerkCost`, `LatMpcSteeringRateCost`, `LatMpcInputOffset`, `UseLaneLineSpeed`, `UseLaneLineCurveSpeed`, `AdjustLaneOffset` | 레인모드 MPC 가중치와 차선 사용 조건 |
-| 고급 토크·토크 계수 | `ChevroletSteerFF`, `LateralTorqueCustom`, `LateralTorqueAccelFactor`, `LateralTorqueFriction`, `LateralTorqueKpV`, `LateralTorqueKiV`, `LateralTorqueKf`, `LateralTorqueKd`, `LatTorqueLimitPFilter`, `TraverseCurveSmooth` | 커스텀 토크 제어 계수 |
+| 고급 토크·토크 계수 | `ChevroletSteerFF`, `LateralTorqueCustom`, `LateralTorqueAccelFactor`, `LateralTorqueFriction`, `LateralTorqueKpV`, `LateralTorqueKiV`, `LateralTorqueKf`, `LateralTorqueKd`, `LatTorqueLimitPFilter`, `TraverseCurveSmooth`, `TraverseLowSpeedSmooth` | 커스텀 토크 제어 계수 |
 | 고급 토크·검색 전용 | `NNFF` | 토크 조향의 신경망 피드포워드 옵션 |
 | 고급 토크·조향 제한 | `CustomSteerMax`, `CustomSteerDeltaUp`, `CustomSteerDeltaDown`, `CustomSteerDeltaUpLC`, `CustomSteerDeltaDownLC` | 최대 조향 토크와 토크 변화율 제한 |
 
@@ -430,6 +430,13 @@ GM 차량의 `CustomSteerMax`는 300을 넘겨도 300으로 제한됩니다. 트
 - 트래버스가 NNFF로 달릴 때만 읽고, 다른 차에서는 저장해도 아무것도 바뀌지 않습니다. 메뉴는 GM 차량에서 보입니다(차종을 아직 모를 때는 다른 차에서도 보일 수 있습니다).
 - 켜짐으로 저장돼 있을 때만 켜집니다(당근웹 표시와 같음). 설정 파일을 잠깐 읽지 못하면 직전 상태를 그대로 둡니다(주행 중 파일이 사라지면 당근웹은 꺼짐으로 보여도 직전 상태가 유지됩니다). 튜닝 추천은 주행 중에 바꾼 경우 바꾼 뒤(또는 앞) 구간만 이 설정 그대로 재생합니다.
 - 주행 중에 바꾸면 약 1초 안에 전환을 시작해 1초에 걸쳐 서서히 넘어갑니다. 전환 전에 쌓인 조향 보정(적분)은 남아서 잠깐은 처음부터 끈 주행과 다를 수 있습니다. 실차 검증 전입니다.
+
+`TraverseLowSpeedSmooth`(고급 토크 › 토크 계수, 저속 급회전 핸들 출렁임 줄이기, 기본 꺼짐, 2026-12-18)는 트래버스가 NNFF로 시속 30km 아래 급회전(교차로 회전·유턴처럼 핸들을 크게 감는 곳)을 손 놓고 돌 때, 조향 토크를 최대로 잡았다 놓았다 하며 핸들이 0.8초 간격으로 15~45° 풀렸다 감기는 현상을 줄입니다. 이 속도에서 핸들을 200°쯤 감고 버티는 데 조향 모터 힘 3Nm 중 2.7~3.0Nm가 들어, 차가 요청보다 0.05~0.15 m/s²만 더 돌아도 오차 보정과 마찰 보정 입력이 함께 뒤집혀 토크가 0.2~0.5로 빠지는 것이 원인이었습니다(12/18 12:38 트래버스 주행).
+- 켜면: `TraverseCurveSmooth`와 같은 방식(큰 횡가속 오차 보정 비중 절반, 마찰 보정 입력은 오차를 1초에 걸쳐 따라가기)을 시속 30km 아래에서 씁니다(30~35km에서 서서히 빠짐). 회전 요청이 거의 그대로일 때만 쓰고, 요청이 초당 0.5 m/s² 넘게 바뀌면(회전을 시작하거나 풀 때) 줄여서 1.0을 넘으면 쓰지 않습니다.
+- 끄면: 지금과 똑같은 계산입니다. 시속 35km 이상, 직선, 완만한 회전(원하는 횡가속도 0.5 m/s² 미만), 요청이 빠르게 바뀌는 동안은 켜든 끄든 같습니다. `TraverseCurveSmooth`와 따로 켜고 끕니다.
+- 기록 재생(맥): 12/17~18 손 놓은 30km 미만 급회전 35곳(190초)에 실제 핸들·요청을 그대로 넣으면, 토크를 최대에서 놓았다 다시 잡는 일이 12번(실제 11번)에서 2번으로 줄었습니다. 회전을 풀 때 토크가 평균 0.03 더 남아 핸들이 아주 조금 늦게 풀립니다(요청과 상관없이 늘 쓰면 0.08). 차 반응 모델 재생은 이 현상을 재현하지 못해 효과 확인에는 못 썼고, 경로가 끈 때보다 최대 20cm 더 안쪽·39cm 더 바깥으로 간 장면이 있었습니다.
+- 같이 살펴본 다른 방법: 토크 한도 P 거르기(`LatTorqueLimitPFilter`)를 더하거나 토크 감소 속도를 15로 늦추면 경로가 더 크게 벗어났고, 오차 보정 섞기를 아예 빼면 1~1.5m 벗어났습니다.
+- 트래버스가 NNFF로 달릴 때만 읽습니다. 저장값 읽기와 주행 중 전환(1초에 걸쳐 서서히)은 `TraverseCurveSmooth`와 같습니다. 실차 검증 전입니다.
 
 #### 운전자 개입 후 조향 복구
 

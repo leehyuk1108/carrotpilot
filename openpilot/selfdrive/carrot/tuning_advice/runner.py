@@ -454,7 +454,7 @@ def analyse(root: str, state_dir: str, route: str | None, drive_state, exclude_c
     if settings_note and settings_note["used"] != "before":
       # the replay builds its controller from drive.params: give it the values the analysed part ran with
       drive.params = dict(drive.params, **{c["name"]: str(tuning[c["name"]]).encode() for c in changes})
-  # a setting that does nothing on this car (TraverseCurveSmooth off the Traverse) never enters the result or a
+  # a setting that does nothing on this car (the Traverse switches off the Traverse) never enters the result or a
   # drive-to-drive comparison
   settings = advise.car_settings(tuning, drive.car_fingerprint)
   segs = [(s.a, extract.C) for s in drive.segments]

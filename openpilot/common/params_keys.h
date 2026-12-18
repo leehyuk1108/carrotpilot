@@ -430,6 +430,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"LateralTorqueKd", {PERSISTENT, INT, "0"}},
     {"LatTorqueLimitPFilter", {PERSISTENT, INT, "0"}},
     {"TraverseCurveSmooth", {PERSISTENT, BOOL, "1"}},
+    {"TraverseLowSpeedSmooth", {PERSISTENT, BOOL, "0"}},
 
     {"CustomSteerMax", {PERSISTENT, INT, "0"}},
     {"CustomSteerDeltaUp", {PERSISTENT, INT, "0"}},
