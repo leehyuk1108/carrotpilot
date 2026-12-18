@@ -49,6 +49,7 @@ import {
 import { renderFingerprintSummary } from "./fingerprint/fingerprint_summary.js";
 import { collectApplyFailures, collectRestoredValues, selectProfileApplyValues } from "./profiles/apply_plan.js";
 import { getSettingRiskLevel, renderSettingRiskBadge } from "./risk.js";
+import { evaluateSettingInactive, settingInactiveDependencies } from "./inactive.js";
 import { highlightSearchText } from "./search/highlight.js";
 import { filterSettingSearchEntries, isProfileSearchScope, normalizeSearchScope } from "./search/entries.js";
 import { renderSettingSearchResults } from "./search/results.js";
@@ -141,6 +142,7 @@ export function installSettingsRuntimeFacade(target = globalThis, options = {}) 
     }),
     fingerprint: Object.freeze({ renderSummary: renderFingerprintSummary }),
     risk: Object.freeze({ level: getSettingRiskLevel, renderBadge: renderSettingRiskBadge }),
+    inactive: Object.freeze({ evaluate: evaluateSettingInactive, dependencies: settingInactiveDependencies }),
     popular: Object.freeze({
       normalizeNumeric: normalizePopularNumericValue,
       isInRange: isPopularValueInRange,

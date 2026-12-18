@@ -152,6 +152,18 @@ Carrot Web 설정 화면에서는 다음 기능을 사용할 수 있습니다.
 
 검증된 게시 설명은 현재 설정 코드의 기본값·범위·선택지를 기준으로 작성됩니다. 화면의 짧은 설명과 상세 설명이 다르면 현재 브랜치의 설정 코드와 함께 문제를 확인하세요.
 
+### 지금 효과 없는 설정
+
+차종이나 다른 설정값 때문에 바꿔도 달라지는 것이 없는 설정은 회색으로 바뀌고 값을 바꿀 수 없습니다.
+제목 옆에 **효과 없음**이 붙고, 제목 아래에 이유가 한 줄로 나옵니다.
+
+- 그룹 목록에서는 이런 설정을 카드 맨 아래 **지금 효과 없는 설정 N개** 줄로 접어 둡니다. 누르면 펼쳐집니다.
+- 검색 결과·즐겨찾기·상세 화면에서는 접지 않고 제자리에서 회색으로 보여 줍니다. 설정 프로필은 나중에 적용할 값을 담으므로 회색으로 바꾸지 않습니다.
+- 차종 조건은 콤마가 **마지막으로 시동을 걸었을 때**의 차량 정보(CarParams)로 판단합니다. 차를 바꿨거나 아직 시동을 건 적이 없으면 차종 조건으로는 회색이 되지 않습니다.
+- 다른 설정으로 정해지는 조건은 바로 반영됩니다. 예를 들어 NNFF를 끄면 NNFF 때문에 쓰이지 않던 토크 계수가 곧바로 다시 켜져 원래 자리로 돌아옵니다. 반대로 효과가 없어진 설정은 그 자리에서 회색으로만 바뀌고, 그룹을 다시 열 때 접힌 줄로 들어갑니다.
+- 확실한 경우만 회색으로 바꿉니다. 판단할 정보가 없으면 그대로 바꿀 수 있게 둡니다.
+- 규칙은 `carrot_settings.json`의 `inactive_when`(설정별 조건)과 `setting_conditions`(여러 설정이 함께 쓰는 조건)에 있습니다.
+
 ## 숫자와 기본값 읽는 법
 
 `carrot_settings.json`의 각 항목에는 다음 정보가 들어 있습니다.
@@ -187,7 +199,7 @@ Carrot Web 설정 화면에서는 다음 기능을 사용할 수 있습니다.
 
 ## 전체 설정 지도
 
-현재 `carrot_settings.json`에는 **225개 파라미터**가 있습니다. 운전자 감시 예외 설정과 `NNFF` 2개는 검색으로만 표시되며, 나머지는 아래 메뉴에 표시됩니다.
+현재 `carrot_settings.json`에는 **225개 파라미터**가 있습니다. 운전자 감시 예외 설정 1개는 검색으로만 표시되며, 나머지는 아래 메뉴에 표시됩니다(`NNFF`는 2026-12-18부터 고급 토크 › 토크 계수 메뉴에 바로 보입니다).
 
 | 대분류 | 항목 수 | 중분류 |
 |---|---:|---|
@@ -234,7 +246,7 @@ Carrot Web 설정 화면에서는 다음 기능을 사용할 수 있습니다.
 `WIP-FR`의 `NavigationSetSpeed`를 켜면 SET 인게이지에 유효한 내비 제한속도 +10km/h(30 제한은 +5)와 현재속도 중 큰 값을 사용하는 [내비 기반 초기 설정속도](buttons-presets.md#button-modes)가 적용됩니다. 기본값은 꺼짐이며, 변경은 약 0.1초 내 반영되어 다음 SET 진입부터 적용됩니다. 내비가 없거나 오래된 경우, 순정 ACC 및 이미 인게이지된 상태의 버튼 동작은 기존과 같습니다.
 
 <a id="vehicle-steering"></a>
-### 차량 조향 — 상위 50개 + ONNX 상세 6개 + 검색 전용 1개
+### 차량 조향 — 상위 51개 + ONNX 상세 6개
 
 | 세부 구역 | 파라미터 | 용도 |
 |---|---|---|
@@ -243,8 +255,7 @@ Carrot Web 설정 화면에서는 다음 기능을 사용할 수 있습니다.
 | 조향감 | `SteerActuatorDelay`, `LatSmoothSec`, `LatSuspendAngleDeg`, `CustomSR`, `SteerRatioRate`, `LateralAccelLimit`, `LatJerkMax` | 조향 시점, 평활화, 일시중지 각도, 조향비, 횡가속도·횡저크 상한 |
 | [차로 변경](lane-change.md)·자동 턴 | `LaneChangeNeedTorque`, `LaneChangeDelay`, `LaneChangeBsd`, `LaneChangeBsmAbort`, `TraversePassNudge`, `LaneChangeFastCarWarn`, `LaneLineCheck`, `BlinkerLatchedTurn`, `LaneChangeLeverWait`, `AutoTurnControl`, `AutoTurnControlSpeedTurn`, `AutoTurnControlTurnEnd`, `AutoTurnMapChange` | 차로 변경 진입 조건, OBD 연결과 내비의 고속도로·도시고속도로·자동차전용도로 확인이 필요한 트래버스 반자동 추월·복귀, 뒤 빠른 차 경고와 ATC 동작 |
 | 레인모드 | `LatMpcPathCost`, `LatMpcMotionCost`, `LatMpcAccelCost`, `LatMpcJerkCost`, `LatMpcSteeringRateCost`, `LatMpcInputOffset`, `UseLaneLineSpeed`, `UseLaneLineCurveSpeed`, `AdjustLaneOffset` | 레인모드 MPC 가중치와 차선 사용 조건 |
-| 고급 토크·토크 계수 | `ChevroletSteerFF`, `LateralTorqueCustom`, `LateralTorqueAccelFactor`, `LateralTorqueFriction`, `LateralTorqueKpV`, `LateralTorqueKiV`, `LateralTorqueKf`, `LateralTorqueKd`, `LatTorqueLimitPFilter`, `TraverseCurveSmooth`, `TraverseLowSpeedSmooth` | 커스텀 토크 제어 계수 |
-| 고급 토크·검색 전용 | `NNFF` | 토크 조향의 신경망 피드포워드 옵션 |
+| 고급 토크·토크 계수 | `NNFF`, `ChevroletSteerFF`, `LateralTorqueCustom`, `LateralTorqueAccelFactor`, `LateralTorqueFriction`, `LateralTorqueKpV`, `LateralTorqueKiV`, `LateralTorqueKf`, `LateralTorqueKd`, `LatTorqueLimitPFilter`, `TraverseCurveSmooth`, `TraverseLowSpeedSmooth` | NNFF(토크 조향의 신경망 피드포워드)와 커스텀 토크 제어 계수 |
 | 고급 토크·조향 제한 | `CustomSteerMax`, `CustomSteerDeltaUp`, `CustomSteerDeltaDown`, `CustomSteerDeltaUpLC`, `CustomSteerDeltaDownLC` | 최대 조향 토크와 토크 변화율 제한 |
 
 `ONNX 차선·BSD 인식`(`ShareData`)은 장치에서 차선 종류를 계산하는 설정입니다. 시각 BSD는 상세 화면의 별도 `OnnxBsdEnabled` 설정으로 켜야 하며 기본값은 꺼짐입니다. 켜면 모델이 추정한 차로 폭이 2m 이상인 설정된 좌우 영역을 번갈아 검사하고 속도나 차로 변경 방향은 실행 조건으로 사용하지 않습니다. BSD 모델은 사각지대 위협, 근접 차량 없음, 멀거나 뒤쪽에 있는 차량을 구분합니다. `OnnxBsdEnabled`가 꺼지면 BSD ONNX 네트워크를 언로드하지만 차선 인식은 계속됩니다. 차선 인식과 스냅샷을 위해 비전 서비스와 카메라 구독은 유지되며 차량 자체 BSD에는 영향이 없습니다. 상세 화면은 기능 토글을 맨 위에 유지하고, 바로 아래의 분리된 카드에 BSD 감지영역 편집기를 표시합니다. 좌우 선택, 영상 갱신, 점 되돌리기, 점 초기화와 영역 저장만 기본 화면에 두며, 영상 왼쪽 위의 사각형 점 목록은 `1(좌)`, `1(우)` 형식으로 표시됩니다. 선택된 점이 없을 때 빈 화면을 누르면 별도 모드 없이 점이 추가되고, 확대·화면 이동·영역 전체 이동 없이 선택된 점만 이동합니다. 4개 편집 버튼 바로 아래의 좌우 2열 버튼으로 도로·와이드 카메라 영상을 팝업에서 확인합니다. 실행 상태·좌우 신뢰도·처리 성능과 6개 상세 설정은 우측 아래의 **고급 설정 펼치기/접기** 텍스트로 봅니다. 편집기는 마지막 카메라 영상 한 장을 보관하고, 영상이 없으면 흐린 기본 주행 예시 화면을 표시합니다. 영역 저장은 현재 세션에서 실제 카메라 영상을 받은 뒤에만 가능합니다. BSD는 기본값이 꺼짐이며 저장한 설정은 서비스 재시작 후에도 유지됩니다. 필요한 OpenCV는 업데이트에 포함되어 정상 시작 시 자동 준비됩니다. ShareData가 켜져 있어도 서비스는 onroad 초기화와 모델·CAN·Panda 준비가 완료되어 주행 준비 상태가 0.5초 유지된 뒤 시작합니다. 실제 크루즈 활성화는 필요하지 않습니다. Offroad에서는 종료하고 다음 onroad에서도 다시 기다립니다. [동작 조건과 세부값](lane-change.md#sharedata--onnx-차선bsd-인식)을 참고하세요.

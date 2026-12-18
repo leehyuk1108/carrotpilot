@@ -278,6 +278,96 @@ def current_vehicle_spec_defaults(params=None) -> dict:
   return {}
 
 
+def _nnff_facts(car_name: str, eps_firmware: str) -> dict:
+  """Whether the NNFF toggle can change this car's steering (opendbc.car.interfaces decides it the same way).
+
+  nnff_model: a model, or the car's substitute, exists, as get_params() looks it up with NNFF on.
+  comma_nn_first: the car steers with comma's own neural feedforward whatever the toggle says.
+  """
+  facts: dict = {}
+  try:
+    from opendbc.car import interfaces
+  except Exception:
+    return facts
+  try:
+    facts["nnff_model"] = interfaces.get_nn_model_path(car_name, eps_firmware, allow_substitute=True) is not None
+  except Exception:
+    pass
+  try:
+    with open(interfaces.NEURAL_PARAMS_PATH, encoding="utf-8") as f:
+      comma_nn = car_name in json.load(f)
+    facts["comma_nn_first"] = comma_nn and car_name not in interfaces.NNFF_OVER_COMMA_NN
+  except Exception:
+    pass
+  return facts
+
+
+def vehicle_facts_from_car_params(cp) -> dict:
+  """Facts about the car the comma last started with, for the settings' inactive_when rules.
+
+  A fact that cannot be read is left out, so a rule that needs it stays unknown and the setting stays usable.
+  """
+  facts: dict = {}
+  car_name = _param_text(getattr(cp, "carFingerprint", "")).upper()
+  brand = _param_text(getattr(cp, "brand", "")).lower()
+  if not car_name:
+    return facts
+  facts["car"] = car_name
+  if brand:
+    facts["brand"] = brand
+  try:
+    steer = str(cp.steerControlType)
+    facts["steer_control"] = "angle" if steer == "angle" else "torque"
+    # The lateral controller controlsd built at that start (it is rebuilt from these CarParams every start).
+    facts["lateral"] = "angle" if steer == "angle" else str(cp.lateralTuning.which())
+  except Exception:
+    pass
+  for fact, field in (("op_long", "openpilotLongitudinalControl"), ("pcm_cruise", "pcmCruise"),
+                      ("radar_unavailable", "radarUnavailable")):
+    try:
+      facts[fact] = bool(getattr(cp, field))
+    except Exception:
+      pass
+  try:
+    facts["flags"] = int(cp.flags)
+  except Exception:
+    pass
+  try:
+    # The same text the car interface matches models with (str() of the bytes, as interfaces.py does)
+    eps_firmware = str(next((fw.fwVersion for fw in cp.carFw if fw.ecu == "eps"), ""))
+  except Exception:
+    eps_firmware = ""
+  facts.update(_nnff_facts(car_name, eps_firmware))
+  return facts
+
+
+_vehicle_facts_cache: dict = {"raw": None, "facts": {}}
+
+
+def current_vehicle_facts(params=None) -> dict:
+  if params is None:
+    from .params import HAS_PARAMS, Params
+    if not HAS_PARAMS or Params is None:
+      return {}
+    params = Params()
+  try:
+    raw = params.get("CarParamsPersistent")
+  except Exception:
+    raw = None
+  if not raw:
+    return {}
+  if raw == _vehicle_facts_cache["raw"]:
+    return dict(_vehicle_facts_cache["facts"])
+  try:
+    from openpilot.cereal import car
+    with car.CarParams.from_bytes(raw) as cp:
+      facts = vehicle_facts_from_car_params(cp)
+  except Exception:
+    return {}
+  _vehicle_facts_cache.update({"raw": raw, "facts": facts})
+  return dict(facts)
+
+
 def with_vehicle_spec_defaults(cache_parts: tuple, defaults: dict) -> tuple:
   data, groups, by_name, groups_list = cache_parts
   changed = {

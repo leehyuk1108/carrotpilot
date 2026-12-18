@@ -1,0 +1,153 @@
+/* Settings that change nothing right now (inactive_when in carrot_settings.json):
+   greyed out, with the reason under the title. The value cannot be changed. */
+
+.page--setting :is(#settingScreenItems, #settingInlineSearchResults) .setting.setting--inactive .setting-title-row .title,
+.page--setting :is(#settingScreenItems, #settingInlineSearchResults) .setting.setting--inactive .setting-row-value,
+.page--setting :is(#settingScreenItems, #settingInlineSearchResults) .setting.setting--inactive .ctrl {
+  opacity: 0.42;
+}
+
+.page--setting :is(#settingScreenItems, #settingInlineSearchResults) .setting.setting--inactive .ctrl :is(button, input):disabled,
+.page--setting :is(#settingScreenItems, #settingInlineSearchResults) .setting.setting--inactive .c-switch {
+  cursor: not-allowed;
+}
+
+.page--setting :is(#settingScreenItems, #settingInlineSearchResults) .setting-inactive-badge {
+  flex: 0 0 auto;
+  min-height: 0;
+  padding: 1px 7px;
+  border: 0;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--set-ink3, #8a8f98) 18%, transparent);
+  color: var(--set-ink2, inherit);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.page--setting :is(#settingScreenItems, #settingInlineSearchResults) .setting-inactive-note {
+  margin-top: 3px;
+  color: var(--set-ink3, inherit);
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: normal;
+}
+
+/* The list keeps rows short: two lines of reason, the rest in the sheet and the detail screen. */
+.page--setting :is(#settingScreenItems, #settingInlineSearchResults) .setting.setting--row .setting-inactive-note {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.setting-sheet__inactive {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--set-ink3, #8a8f98) 14%, transparent);
+  color: var(--set-ink2, inherit);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.setting-sheet.is-inactive .setting-sheet__control,
+.setting-sheet.is-inactive .setting-sheet__ruler {
+  opacity: 0.42;
+  pointer-events: none;
+}
+
+.setting-sheet.is-inactive .setting-sheet__reset:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+/* A group's rows with no effect are folded at the end of their card. */
+.page--setting #settingScreenItems .setting-inactive-fold {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+.page--setting #settingScreenItems .setting-inactive-fold__summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 46px;
+  padding: 10px 18px;
+  color: var(--set-ink2, inherit);
+  font-size: 13px;
+  font-weight: 650;
+  list-style: none;
+  cursor: pointer;
+  background-image: linear-gradient(var(--set-line), var(--set-line));
+  background-position: 18px 0;
+  background-size: calc(100% - 36px) 1px;
+  background-repeat: no-repeat;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.page--setting #settingScreenItems .setting-inactive-fold__summary::-webkit-details-marker {
+  display: none;
+}
+
+.page--setting #settingScreenItems .setting-inactive-fold__summary::after {
+  content: "";
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  margin-left: auto;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: translateY(-2px) rotate(45deg);
+  transition: transform 0.18s ease;
+}
+
+.page--setting #settingScreenItems .setting-inactive-fold[open] > .setting-inactive-fold__summary::after {
+  transform: translateY(2px) rotate(-135deg);
+}
+
+/* every row of the card is folded: no hairline above the fold */
+.page--setting #settingScreenItems .setting-inactive-fold:first-child > .setting-inactive-fold__summary {
+  background-image: none;
+}
+
+.page--setting #settingScreenItems .setting-inactive-fold__summary:focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: -2px;
+}
+
+/* the first folded row gets the hairline the summary would otherwise share */
+.page--setting #settingScreenItems .setting-inactive-fold__body > .setting.setting--row:first-child {
+  background-image: linear-gradient(var(--set-line), var(--set-line));
+  background-position: 18px 0;
+  background-size: calc(100% - 36px) 1px;
+  background-repeat: no-repeat;
+}
+
+/* a list without cards: the fold is its own card */
+.page--setting #settingScreenItems #items > .setting-inactive-fold {
+  margin-top: 12px;
+  border-radius: var(--set-radius);
+  background: var(--set-card);
+  box-shadow: var(--set-shadow);
+  overflow: hidden;
+}
+
+.page--setting #settingScreenItems .setting-items--changed-only .setting-inactive-fold:not(:has(.setting.is-changed)) {
+  display: none;
+}
+
+@media (min-width: 1100px) {
+  .page--setting #settingScreenItems .setting-inactive-fold__body {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .page--setting #settingScreenItems .setting-inactive-fold__body > .setting.setting--row {
+    background-image: linear-gradient(var(--set-line), var(--set-line));
+    background-position: 18px 0;
+    background-size: calc(100% - 36px) 1px;
+    background-repeat: no-repeat;
+  }
+}

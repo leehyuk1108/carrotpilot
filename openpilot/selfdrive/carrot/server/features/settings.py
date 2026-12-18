@@ -16,7 +16,13 @@ from ..services.popular_values import read_popular_values_memory, schedule_popul
 from ..services.setting_favorites import read_setting_favorites
 from ..services.setting_profiles import read_setting_profiles
 from ..services.setting_unit_index import read_setting_unit_index, update_setting_unit_index
-from ..services.settings import current_vehicle_brand, filter_settings_catalog_for_brand, get_settings_cached, settings_cache
+from ..services.settings import (
+  current_vehicle_brand,
+  current_vehicle_facts,
+  filter_settings_catalog_for_brand,
+  get_settings_cached,
+  settings_cache,
+)
 from ..services.ssh_keys import get_ssh_key_status
 
 
@@ -35,6 +41,9 @@ def _settings_catalog_payload(cache_parts: tuple | None = None, vehicle_brand: s
     "groups": groups_list,
     "items_by_group": dict(groups),
     "categories": categories,
+    # inactive_when rules (see web/src/features/settings/inactive.js): named conditions and the car they test
+    "setting_conditions": data.get("setting_conditions") or {},
+    "vehicle": current_vehicle_facts(),
     "unit_cycle": UNIT_CYCLE,
     "has_params": HAS_PARAMS,
     "has_param_type": bool(ParamKeyType is not None and hasattr(Params(), "get_type")) if HAS_PARAMS else False,

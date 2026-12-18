@@ -270,13 +270,195 @@ function getSettingGroupParamNames(group) {
     const entries = CURRENT_SETTING_DETAIL
       ? getSettingDetailEntries(group, CURRENT_SETTING_DETAIL)
       : getSettingItemEntriesForGroup(group);
-    return entries.map((entry) => entry.item.name);
+    return withSettingInactiveDependencies(entries.map((entry) => entry.item.name));
   }
-  if (isSettingFavoritesGroup(group)) return getValidSettingFavoriteNames();
+  if (isSettingFavoritesGroup(group)) return withSettingInactiveDependencies(getValidSettingFavoriteNames());
   const profile = getSettingProfileByGroup(group);
   if (profile) return getProfileSettingEntries(profile).map((entry) => entry.item.name).filter(Boolean);
   const list = SETTINGS?.items_by_group?.[group] || [];
-  return list.map((item) => item.name).filter(Boolean);
+  return withSettingInactiveDependencies(list.map((item) => item.name).filter(Boolean));
+}
+
+// inactive_when (carrot_settings.json): a setting this car or another saved value makes pointless is greyed out with
+// the reason and cannot be changed. Profiles hold values to apply later, so they are never greyed out.
+function getSettingInactiveContext() {
+  return {
+    vehicle: SETTINGS?.vehicle || null,
+    conditions: SETTINGS?.setting_conditions || {},
+    language: LANG,
+    getValue: (name) => {
+      const peeked = settingValueRepository.peekValues?.([name]);
+      return peeked?.complete ? peeked.values[name] : undefined;
+    },
+  };
+}
+
+function withSettingInactiveDependencies(names) {
+  const conditions = SETTINGS?.setting_conditions || {};
+  const extra = new Set();
+  names.forEach((name) => {
+    const item = findSettingItemByName(name)?.item;
+    if (!item?.inactive_when) return;
+    carrotSettingsRuntime.inactive.dependencies(item, conditions).forEach((dep) => {
+      if (!names.includes(dep)) extra.add(dep);
+    });
+  });
+  return extra.size ? [...names, ...extra] : names;
+}
+
+function getSettingInactiveState(item) {
+  if (!item?.inactive_when) return null;
+  return carrotSettingsRuntime.inactive.evaluate(item, getSettingInactiveContext());
+}
+
+function applySettingInactiveState(row, item = null) {
+  if (!row) return;
+  const resolvedItem = item || findSettingItemByName(row.dataset.settingName || "")?.item;
+  const profileRow = Boolean(getSettingProfileByGroup(CURRENT_GROUP));
+  const state = profileRow ? null : getSettingInactiveState(resolvedItem);
+  const reason = state ? (state.reason || getUIText("setting_inactive_reason_default", "This setting has no effect right now.")) : "";
+  const inactive = Boolean(state);
+  const wasInactive = row.classList.contains("setting--inactive");
+  if (!inactive && !wasInactive) return;
+  row.classList.toggle("setting--inactive", inactive);
+  if (inactive) {
+    row.dataset.inactiveReason = reason;
+    row.setAttribute("aria-disabled", "true");
+  } else {
+    delete row.dataset.inactiveReason;
+    row.removeAttribute("aria-disabled");
+  }
+  // The row's control may be in the value sheet while it is open.
+  const sheetRoot = settingSheetState?.row === row ? settingSheetState.sheet : null;
+  const controls = [
+    ...row.querySelectorAll(".ctrl button, .ctrl input, .setting-actions button"),
+    ...(sheetRoot ? sheetRoot.querySelectorAll(".ctrl button, .ctrl input") : []),
+  ];
+  controls.forEach((node) => {
+    if (inactive) {
+      if (!node.disabled) node.dataset.inactiveDisabled = "1";
+      node.disabled = true;
+    } else if (node.dataset.inactiveDisabled === "1") {
+      node.disabled = false;
+      delete node.dataset.inactiveDisabled;
+    }
+  });
+  const titleRow = row.querySelector(".setting-title-row");
+  let badge = row.querySelector(".setting-inactive-badge");
+  if (inactive && titleRow && !badge) {
+    badge = document.createElement("span");
+    badge.className = "chip chip--compact setting-inactive-badge";
+    badge.textContent = getUIText("setting_inactive_badge", "No effect");
+    const favoriteMark = titleRow.querySelector(".setting-favorite-mark");
+    titleRow.insertBefore(badge, favoriteMark || null);
+  } else if (!inactive && badge) {
+    badge.remove();
+  }
+  let note = row.querySelector(".setting-inactive-note");
+  if (inactive) {
+    if (!note) {
+      note = document.createElement("div");
+      note.className = "setting-inactive-note";
+      const copy = row.querySelector(".setting-copy");
+      if (copy) copy.appendChild(note);
+    }
+    if (note) note.textContent = reason;
+  } else if (note) {
+    note.remove();
+  }
+  if (sheetRoot) syncSettingSheetInactive(row);
+  if (!inactive) unfoldSettingInactiveRow(row);
+}
+
+function syncSettingInactiveRows(root = document) {
+  root.querySelectorAll(".setting[data-setting-name]").forEach((row) => applySettingInactiveState(row));
+}
+
+function syncSettingSheetInactive(row) {
+  const state = settingSheetState;
+  if (!state || state.row !== row) return;
+  const reason = row.dataset.inactiveReason || "";
+  state.sheet.classList.toggle("is-inactive", Boolean(reason));
+  let note = state.sheet.querySelector(".setting-sheet__inactive");
+  if (reason) {
+    if (!note) {
+      note = document.createElement("p");
+      note.className = "setting-sheet__inactive";
+      note.setAttribute("role", "note");
+      state.sheet.querySelector(".setting-sheet__control")?.before(note);
+    }
+    note.textContent = reason;
+  } else if (note) {
+    note.remove();
+  }
+  if (state.reset) state.reset.disabled = Boolean(reason);
+}
+
+// In a group's list the rows with no effect collect, folded, at the end of their card. A row that turns useful
+// again (another value changed) moves straight back to its place; one that turns useless stays where it is, greyed,
+// so nothing moves under the finger, and joins the fold the next time the list is drawn.
+// Search results, favorites, detail screens and profiles keep every row in place.
+const settingInactiveFoldOpen = new Set();
+
+function foldSettingInactiveRows(itemsBox, group) {
+  const containers = [];
+  itemsBox.querySelectorAll(".setting.setting--inactive[data-setting-name]").forEach((row) => {
+    const container = row.parentElement;
+    if (container && !row.closest(".setting-inactive-fold") && !containers.includes(container)) containers.push(container);
+  });
+  containers.forEach((container, index) => {
+    const rows = [...container.children].filter((node) => node.classList?.contains("setting--inactive"));
+    if (!rows.length) return;
+    const key = `${group}:${container.closest(".setting-section-block")?.dataset.settingSectionId || index}`;
+    const fold = document.createElement("details");
+    fold.className = "setting-inactive-fold";
+    fold.open = settingInactiveFoldOpen.has(key);
+    const summary = document.createElement("summary");
+    summary.className = "setting-inactive-fold__summary";
+    const body = document.createElement("div");
+    body.className = "setting-inactive-fold__body";
+    fold.append(summary, body);
+    fold.addEventListener("toggle", () => {
+      if (fold.open) settingInactiveFoldOpen.add(key);
+      else settingInactiveFoldOpen.delete(key);
+      scheduleSettingOverflowSync(fold);
+    });
+    rows.forEach((row) => body.appendChild(row));
+    container.appendChild(fold);
+    updateSettingInactiveFold(fold);
+  });
+}
+
+function updateSettingInactiveFold(fold) {
+  const count = fold.querySelectorAll(".setting-inactive-fold__body > .setting").length;
+  if (!count) {
+    fold.remove();
+    return;
+  }
+  const summary = fold.querySelector(".setting-inactive-fold__summary");
+  if (summary) {
+    summary.textContent = getUIText("setting_inactive_fold", "{count} settings with no effect right now", { count });
+  }
+}
+
+function settingRowOrderOf(node) {
+  if (!node || node.classList?.contains("setting-inactive-fold")) return null;
+  const row = node.matches?.(".setting[data-setting-order]") ? node : node.querySelector?.(".setting[data-setting-order]");
+  return row ? Number(row.dataset.settingOrder) : null;
+}
+
+function unfoldSettingInactiveRow(row) {
+  const fold = row.parentElement?.classList.contains("setting-inactive-fold__body") ? row.parentElement.parentElement : null;
+  const container = fold?.parentElement;
+  if (!container) return;
+  const order = Number(row.dataset.settingOrder);
+  const next = [...container.children].find((node) => {
+    const nodeOrder = settingRowOrderOf(node);
+    return nodeOrder !== null && nodeOrder > order;
+  });
+  row.classList.remove("ui-stagger-item");   // a moved node replays its entry animation; show it at once
+  container.insertBefore(row, next || fold);
+  updateSettingInactiveFold(fold);
 }
 
 function cacheSettingValue(name, value, group = null) {
@@ -287,6 +469,8 @@ function applyRestoredSettingValuesToRenderedItems(values, options = {}) {
   if (!values || typeof values !== "object") return false;
   const animate = options.animate !== false;
   let updated = false;
+  // A value read here may be what decides another row (NNFF and the values it makes unused).
+  syncSettingInactiveRows();
   document.querySelectorAll(".setting[data-setting-name]").forEach((row) => {
     const name = row.dataset.settingName;
     if (!name || !(name in values)) return;
@@ -1232,7 +1416,11 @@ function openSettingSheet(options) {
   };
   const valueNode = ctrl.querySelector(".val");
   const current = valueNode?.dataset.rawValue ?? item.default;
-  if (!ruler.hidden && typeof commitValue === "function") bindSettingSheetRuler(settingSheetState, valueNode, commitValue);
+  const inactive = row.classList.contains("setting--inactive");
+  if (!inactive && !ruler.hidden && typeof commitValue === "function") {
+    bindSettingSheetRuler(settingSheetState, valueNode, commitValue);
+  }
+  syncSettingSheetInactive(row);
   syncSettingSheet(row, current);
   void backdrop.offsetWidth;
   backdrop.classList.add("is-open");
@@ -2699,6 +2887,9 @@ function focusSettingItem(name, behavior = "smooth") {
   }
   if (!target) return false;
 
+  const fold = target.closest(".setting-inactive-fold");
+  if (fold && !fold.open) fold.open = true;
+
   const section = target.closest(".setting-profile-section");
   if (section?.classList.contains("is-collapsed")) {
     section.classList.remove("is-collapsed");
@@ -3333,6 +3524,7 @@ async function renderItems(group, options = {}) {
     if (animateItems) el.style.setProperty("--i", String(index));
     el.dataset.settingName = name;
     el.dataset.settingGroup = originGroup;
+    el.dataset.settingOrder = String(index);
     if (detailMode && p.detail_parent) {
       el.dataset.detailParent = p.detail_parent;
       el.dataset.detailSection = p.detail_section || "";
@@ -3551,6 +3743,7 @@ async function renderItems(group, options = {}) {
     const cur = (name in values) ? values[name] : p.default;
     syncSettingControlState(el, cur);
     val.dataset.committedValue = String(cur);
+    applySettingInactiveState(el, p);
 
     function normalizeSettingValue(raw) {
       const text = String(raw).trim();
@@ -3636,6 +3829,12 @@ async function renderItems(group, options = {}) {
     }
 
     async function commitSettingValue(next, commitOptions = {}) {
+      // Every way of writing a value (sheet, reset, popular value, history undo, keyboard) ends here.
+      if (el.classList?.contains("setting--inactive")) {
+        syncSettingControlState(el, val.dataset.committedValue ?? p.default);
+        showAppToast(el.dataset.inactiveReason || getUIText("setting_inactive_reason_default", "This setting has no effect right now."));
+        return;
+      }
       try {
         if (name === "FcwWarningTest" && profile) {
           throw new Error("FCW test is a live diagnostic, not a saved profile setting.");
@@ -3656,6 +3855,8 @@ async function renderItems(group, options = {}) {
         if (!profile) {
           cacheSettingValue(name, next, group);
           if (originGroup !== group) cacheSettingValue(name, next, originGroup);
+          // This value may decide whether other rows matter (NNFF, a master switch).
+          if (typeof syncSettingInactiveRows === "function") syncSettingInactiveRows();
           refreshSettingHistory();
           if (typeof scheduleSettingGroupDecor === "function") scheduleSettingGroupDecor();
         }
@@ -3897,6 +4098,9 @@ async function renderItems(group, options = {}) {
     }
   });
 
+  if (!detailMode && !profile && !isSettingFavoritesGroup(group) && group !== SETTING_INLINE_SEARCH_GROUP) {
+    foldSettingInactiveRows(itemsBox, group);
+  }
   itemsBox.dataset.renderedGroup = group;
   if (detailMode) itemsBox.dataset.renderedDetail = detailName;
   if (itemsBox.id === "items") syncSettingItemsSubtitle(itemsBox);

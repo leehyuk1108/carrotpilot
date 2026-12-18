@@ -1,5 +1,171 @@
 {
   "apilot": 20220111,
+  "setting_conditions": {
+    "angle_steering": {
+      "vehicle": "steer_control",
+      "eq": "angle"
+    },
+    "chevrolet": {
+      "vehicle": "car",
+      "prefix": "CHEVROLET_"
+    },
+    "chevrolet_steer_ff_choice": {
+      "all": [
+        {
+          "ref": "chevrolet"
+        },
+        {
+          "param": "ChevroletSteerFF",
+          "in": [
+            1,
+            2,
+            3
+          ]
+        }
+      ]
+    },
+    "nnff_steering": {
+      "all": [
+        {
+          "not": {
+            "ref": "angle_steering"
+          }
+        },
+        {
+          "any": [
+            {
+              "all": [
+                {
+                  "ref": "chevrolet"
+                },
+                {
+                  "param": "ChevroletSteerFF",
+                  "in": [
+                    1,
+                    2
+                  ]
+                }
+              ]
+            },
+            {
+              "all": [
+                {
+                  "not": {
+                    "ref": "chevrolet_steer_ff_choice"
+                  }
+                },
+                {
+                  "param": "NNFF",
+                  "eq": 1
+                },
+                {
+                  "vehicle": "nnff_model",
+                  "eq": true
+                },
+                {
+                  "vehicle": "comma_nn_first",
+                  "eq": false
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "pid_steering_fixed": {
+      "all": [
+        {
+          "vehicle": "lateral",
+          "eq": "pid"
+        },
+        {
+          "param": "NNFF",
+          "eq": 0
+        },
+        {
+          "not": {
+            "ref": "chevrolet_steer_ff_choice"
+          }
+        },
+        {
+          "vehicle": "car",
+          "not_in": [
+            "CHEVROLET_VOLT",
+            "CADILLAC_CT6_ACC"
+          ]
+        }
+      ]
+    },
+    "pid_steering": {
+      "any": [
+        {
+          "ref": "pid_steering_fixed"
+        },
+        {
+          "all": [
+            {
+              "vehicle": "lateral",
+              "eq": "pid"
+            },
+            {
+              "param": "NNFF",
+              "eq": 0
+            },
+            {
+              "not": {
+                "ref": "chevrolet_steer_ff_choice"
+              }
+            },
+            {
+              "vehicle": "car",
+              "in": [
+                "CHEVROLET_VOLT",
+                "CADILLAC_CT6_ACC"
+              ]
+            },
+            {
+              "param": "LateralTorqueCustom",
+              "eq": 0
+            }
+          ]
+        }
+      ]
+    },
+    "no_torque_steering": {
+      "any": [
+        {
+          "ref": "angle_steering"
+        },
+        {
+          "ref": "pid_steering"
+        }
+      ]
+    },
+    "custom_torque_off": {
+      "param": "LateralTorqueCustom",
+      "le": 0
+    },
+    "traverse_op_long": {
+      "all": [
+        {
+          "vehicle": "car",
+          "eq": "CHEVROLET_TRAVERSE"
+        },
+        {
+          "vehicle": "op_long",
+          "eq": true
+        }
+      ]
+    },
+    "no_op_long": {
+      "vehicle": "op_long",
+      "eq": false
+    },
+    "not_hyundai": {
+      "vehicle": "brand",
+      "ne": "hyundai"
+    }
+  },
   "menu": [
     {
       "id": "DRIVING",
@@ -867,7 +1033,18 @@
       "max": 1,
       "default": 0,
       "unit": 1,
-      "control": "toggle"
+      "control": "toggle",
+      "inactive_when": [
+        {
+          "when": {
+            "param": "ObdControl",
+            "eq": 0
+          },
+          "ko": "OBD 제어(ObdControl)가 꺼져 있습니다.",
+          "en": "OBD control (ObdControl) is off.",
+          "zh": "OBD 控制（ObdControl）已关闭。"
+        }
+      ]
     },
     {
       "group": "OBD제어",
@@ -899,7 +1076,18 @@
       "max": 1,
       "default": 0,
       "unit": 1,
-      "control": "toggle"
+      "control": "toggle",
+      "inactive_when": [
+        {
+          "when": {
+            "param": "ObdControl",
+            "eq": 0
+          },
+          "ko": "OBD 제어(ObdControl)가 꺼져 있습니다.",
+          "en": "OBD control (ObdControl) is off.",
+          "zh": "OBD 控制（ObdControl）已关闭。"
+        }
+      ]
     },
     {
       "group": "OBD제어",
@@ -931,7 +1119,18 @@
       "max": 1,
       "default": 0,
       "unit": 1,
-      "control": "toggle"
+      "control": "toggle",
+      "inactive_when": [
+        {
+          "when": {
+            "param": "ObdControl",
+            "eq": 0
+          },
+          "ko": "OBD 제어(ObdControl)가 꺼져 있습니다.",
+          "en": "OBD control (ObdControl) is off.",
+          "zh": "OBD 控制（ObdControl）已关闭。"
+        }
+      ]
     },
     {
       "group": "OBD제어",
@@ -963,7 +1162,18 @@
       "max": 1,
       "default": 0,
       "unit": 1,
-      "control": "toggle"
+      "control": "toggle",
+      "inactive_when": [
+        {
+          "when": {
+            "param": "ObdControl",
+            "eq": 0
+          },
+          "ko": "OBD 제어(ObdControl)가 꺼져 있습니다.",
+          "en": "OBD control (ObdControl) is off.",
+          "zh": "OBD 控制（ObdControl）已关闭。"
+        }
+      ]
     },
     {
       "group": "OBD제어",
@@ -995,7 +1205,18 @@
       "max": 1,
       "default": 0,
       "unit": 1,
-      "control": "toggle"
+      "control": "toggle",
+      "inactive_when": [
+        {
+          "when": {
+            "param": "ObdControl",
+            "eq": 0
+          },
+          "ko": "OBD 제어(ObdControl)가 꺼져 있습니다.",
+          "en": "OBD control (ObdControl) is off.",
+          "zh": "OBD 控制（ObdControl）已关闭。"
+        }
+      ]
     },
     {
       "group": "OBD제어",
@@ -1027,7 +1248,18 @@
       "max": 1,
       "default": 0,
       "unit": 1,
-      "control": "toggle"
+      "control": "toggle",
+      "inactive_when": [
+        {
+          "when": {
+            "param": "ObdControl",
+            "eq": 0
+          },
+          "ko": "OBD 제어(ObdControl)가 꺼져 있습니다.",
+          "en": "OBD control (ObdControl) is off.",
+          "zh": "OBD 控制（ObdControl）已关闭。"
+        }
+      ]
     },
     {
       "group": "OBD제어",
@@ -1059,7 +1291,18 @@
       "max": 1,
       "default": 0,
       "unit": 1,
-      "control": "toggle"
+      "control": "toggle",
+      "inactive_when": [
+        {
+          "when": {
+            "param": "ObdControl",
+            "eq": 0
+          },
+          "ko": "OBD 제어(ObdControl)가 꺼져 있습니다.",
+          "en": "OBD control (ObdControl) is off.",
+          "zh": "OBD 控制（ObdControl）已关闭。"
+        }
+      ]
     },
     {
       "group": "OBD제어",
@@ -1091,7 +1334,18 @@
       "max": 1,
       "default": 0,
       "unit": 1,
-      "control": "toggle"
+      "control": "toggle",
+      "inactive_when": [
+        {
+          "when": {
+            "param": "ObdControl",
+            "eq": 0
+          },
+          "ko": "OBD 제어(ObdControl)가 꺼져 있습니다.",
+          "en": "OBD control (ObdControl) is off.",
+          "zh": "OBD 控制（ObdControl）已关闭。"
+        }
+      ]
     },
     {
       "group": "OBD제어",
@@ -1124,7 +1378,18 @@
       "default": 0,
       "unit": 1,
       "control": "select",
-      "options": {"ko": ["0 끔", "1 비트 0x01", "2 비트 0x02", "3 비트 0x04", "4 비트 0x08", "5 비트 0x10", "6 비트 0x20", "7 비트 0x40", "8 비트 0x80", "9 전체 (하이빔+상단 브레이크등+후진등)"], "en": ["0 Off", "1 Bit 0x01", "2 Bit 0x02", "3 Bit 0x04", "4 Bit 0x08", "5 Bit 0x10", "6 Bit 0x20", "7 Bit 0x40", "8 Bit 0x80", "9 All (high beam + upper brake + reverse)"], "zh": ["0 关闭", "1 位 0x01", "2 位 0x02", "3 位 0x04", "4 位 0x08", "5 位 0x10", "6 位 0x20", "7 位 0x40", "8 位 0x80", "9 全部（远光灯+高位刹车灯+倒车灯）"]}
+      "options": {"ko": ["0 끔", "1 비트 0x01", "2 비트 0x02", "3 비트 0x04", "4 비트 0x08", "5 비트 0x10", "6 비트 0x20", "7 비트 0x40", "8 비트 0x80", "9 전체 (하이빔+상단 브레이크등+후진등)"], "en": ["0 Off", "1 Bit 0x01", "2 Bit 0x02", "3 Bit 0x04", "4 Bit 0x08", "5 Bit 0x10", "6 Bit 0x20", "7 Bit 0x40", "8 Bit 0x80", "9 All (high beam + upper brake + reverse)"], "zh": ["0 关闭", "1 位 0x01", "2 位 0x02", "3 位 0x04", "4 位 0x08", "5 位 0x10", "6 位 0x20", "7 位 0x40", "8 位 0x80", "9 全部（远光灯+高位刹车灯+倒车灯）"]},
+      "inactive_when": [
+        {
+          "when": {
+            "param": "ObdControl",
+            "eq": 0
+          },
+          "ko": "OBD 제어(ObdControl)가 꺼져 있습니다.",
+          "en": "OBD control (ObdControl) is off.",
+          "zh": "OBD 控制（ObdControl）已关闭。"
+        }
+      ]
     },
     {
       "group": "사운드",
@@ -1209,7 +1474,18 @@
       "max": 1,
       "default": 1,
       "unit": 1,
-      "control": "toggle"
+      "control": "toggle",
+      "inactive_when": [
+        {
+          "when": {
+            "vehicle": "car",
+            "ne": "CHEVROLET_TRAVERSE"
+          },
+          "ko": "순정 카메라가 차선 곡률을 알려 주는 트래버스에서만 쓰입니다.",
+          "en": "Used only on the Traverse, whose camera reports the lane curvature.",
+          "zh": "仅用于原厂摄像头提供车道曲率的 Traverse。"
+        }
+      ]
     },
     {
       "group": "조향일반",
@@ -1226,7 +1502,18 @@
       "max": 200,
       "default": 135,
       "unit": 5,
-      "display_unit": "distanceCm"
+      "display_unit": "distanceCm",
+      "inactive_when": [
+        {
+          "when": {
+            "param": "ClampEnable",
+            "eq": 0
+          },
+          "ko": "최소 거리 유지(ClampEnable)가 꺼져 있습니다.",
+          "en": "Minimum distance keeping (ClampEnable) is off.",
+          "zh": "最小距离保持（ClampEnable）已关闭。"
+        }
+      ]
     },
     {
       "group": "조향일반",
@@ -1243,7 +1530,18 @@
       "max": 180,
       "default": 115,
       "unit": 5,
-      "display_unit": "distanceCm"
+      "display_unit": "distanceCm",
+      "inactive_when": [
+        {
+          "when": {
+            "param": "ClampEnable",
+            "eq": 0
+          },
+          "ko": "최소 거리 유지(ClampEnable)가 꺼져 있습니다.",
+          "en": "Minimum distance keeping (ClampEnable) is off.",
+          "zh": "最小距离保持（ClampEnable）已关闭。"
+        }
+      ]
     },
     {
       "group": "조향일반",
@@ -1260,7 +1558,18 @@
       "max": 20,
       "default": 10,
       "unit": 1,
-      "risk": "high"
+      "risk": "high",
+      "inactive_when": [
+        {
+          "when": {
+            "param": "ClampEnable",
+            "eq": 0
+          },
+          "ko": "최소 거리 유지(ClampEnable)가 꺼져 있습니다.",
+          "en": "Minimum distance keeping (ClampEnable) is off.",
+          "zh": "最小距离保持（ClampEnable）已关闭。"
+        }
+      ]
     },
     {
       "group": "조향일반",
@@ -1277,7 +1586,27 @@
       "max": 1,
       "default": 1,
       "unit": 1,
-      "control": "toggle"
+      "control": "toggle",
+      "inactive_when": [
+        {
+          "when": {
+            "param": "ClampEnable",
+            "eq": 0
+          },
+          "ko": "최소 거리 유지(ClampEnable)가 꺼져 있습니다.",
+          "en": "Minimum distance keeping (ClampEnable) is off.",
+          "zh": "最小距离保持（ClampEnable）已关闭。"
+        },
+        {
+          "when": {
+            "param": "ClampSteerGain",
+            "eq": 0
+          },
+          "ko": "보정 세기(ClampSteerGain)가 0이라 경고할 보정이 없습니다.",
+          "en": "The correction strength (ClampSteerGain) is 0, so there is no correction to warn about.",
+          "zh": "修正强度（ClampSteerGain）为 0，没有需要提醒的修正。"
+        }
+      ]
     },
     {
       "group": "조향토크",
@@ -1296,7 +1625,24 @@
       "unit": 1,
       "control": "toggle",
       "risk": "high",
-      "search_only": true
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "angle_steering"
+          },
+          "ko": "이 차는 조향각으로 조향해서 토크 조향 설정을 쓰지 않습니다.",
+          "en": "This car steers by angle, so torque steering settings are not used.",
+          "zh": "此车按转角转向，不使用扭矩转向设置。"
+        },
+        {
+          "when": {
+            "ref": "chevrolet_steer_ff_choice"
+          },
+          "ko": "쉐보레 조향 앞먹임 선택이 1~3이라 그 선택이 먼저 적용되고, 이 토글은 쓰이지 않습니다.",
+          "en": "The Chevrolet steering feedforward choice is 1-3, which comes first, so this toggle is not used.",
+          "zh": "雪佛兰转向前馈选择为 1~3，优先生效，此开关不会使用。"
+        }
+      ]
     },
     {
       "group": "조향토크",
@@ -1316,7 +1662,27 @@
       "unit": 1,
       "control": "select",
       "options": {"ko": ["0 기본", "1 트블 NNFF", "2 볼트 NNFF", "3 볼트 선형"], "en": ["0 Default", "1 Trailblazer NNFF", "2 Volt NNFF", "3 Volt linear"], "zh": ["0 默认", "1 Trailblazer NNFF", "2 Volt NNFF", "3 Volt 线性"]},
-      "risk": "high"
+      "risk": "high",
+      "inactive_when": [
+        {
+          "when": {
+            "not": {
+              "ref": "chevrolet"
+            }
+          },
+          "ko": "쉐보레(CHEVROLET_) 차종에서만 쓰입니다.",
+          "en": "Used only on Chevrolet (CHEVROLET_) platforms.",
+          "zh": "仅用于雪佛兰（CHEVROLET_）平台。"
+        },
+        {
+          "when": {
+            "ref": "angle_steering"
+          },
+          "ko": "이 차는 조향각으로 조향해서 토크 조향 설정을 쓰지 않습니다.",
+          "en": "This car steers by angle, so torque steering settings are not used.",
+          "zh": "此车按转角转向，不使用扭矩转向设置。"
+        }
+      ]
     },
     {
       "group": "조향토크",
@@ -1332,7 +1698,25 @@
       "min": 0,
       "max": 1,
       "default": 1,
-      "unit": 1
+      "unit": 1,
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "angle_steering"
+          },
+          "ko": "이 차는 조향각으로 조향해서 토크 조향 설정을 쓰지 않습니다.",
+          "en": "This car steers by angle, so torque steering settings are not used.",
+          "zh": "此车按转角转向，不使用扭矩转向设置。"
+        },
+        {
+          "when": {
+            "ref": "pid_steering_fixed"
+          },
+          "ko": "이 차는 PID 조향을 써서 토크 계수를 쓰지 않습니다.",
+          "en": "This car uses PID steering, so torque values are not used.",
+          "zh": "此车使用 PID 转向，不使用扭矩参数。"
+        }
+      ]
     },
     {
       "group": "조향토크",
@@ -1348,7 +1732,33 @@
       "min": 1000,
       "max": 6000,
       "default": 2500,
-      "unit": 100
+      "unit": 100,
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "no_torque_steering"
+          },
+          "ko": "이 차는 지금 설정으로 토크 조향 제어를 쓰지 않습니다(조향각 또는 PID 조향).",
+          "en": "With the current settings this car does not use torque steering control (angle or PID steering).",
+          "zh": "按当前设置，此车不使用扭矩转向控制（转角或 PID 转向）。"
+        },
+        {
+          "when": {
+            "ref": "custom_torque_off"
+          },
+          "ko": "토크 계수 직접 입력(LateralTorqueCustom)이 꺼져 있어 이 값은 쓰이지 않습니다.",
+          "en": "Custom torque values (LateralTorqueCustom) are off, so this value is not used.",
+          "zh": "自定义扭矩值（LateralTorqueCustom）已关闭，此值不会使用。"
+        },
+        {
+          "when": {
+            "ref": "nnff_steering"
+          },
+          "ko": "NNFF로 조향할 때는 신경망이 조향 힘을 계산해서 이 값은 쓰이지 않습니다.",
+          "en": "When steering with NNFF the neural network works out the steering force, so this value is not used.",
+          "zh": "用 NNFF 转向时由神经网络计算转向力，此值不会使用。"
+        }
+      ]
     },
     {
       "group": "조향토크",
@@ -1364,7 +1774,40 @@
       "min": 0,
       "max": 1000,
       "default": 100,
-      "unit": 10
+      "unit": 10,
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "no_torque_steering"
+          },
+          "ko": "이 차는 지금 설정으로 토크 조향 제어를 쓰지 않습니다(조향각 또는 PID 조향).",
+          "en": "With the current settings this car does not use torque steering control (angle or PID steering).",
+          "zh": "按当前设置，此车不使用扭矩转向控制（转角或 PID 转向）。"
+        },
+        {
+          "when": {
+            "ref": "custom_torque_off"
+          },
+          "ko": "토크 계수 직접 입력(LateralTorqueCustom)이 꺼져 있어 이 값은 쓰이지 않습니다.",
+          "en": "Custom torque values (LateralTorqueCustom) are off, so this value is not used.",
+          "zh": "自定义扭矩值（LateralTorqueCustom）已关闭，此值不会使用。"
+        },
+        {
+          "when": {
+            "all": [
+              {
+                "ref": "chevrolet"
+              },
+              {
+                "ref": "nnff_steering"
+              }
+            ]
+          },
+          "ko": "쉐보레가 NNFF로 달릴 때는 마찰 보정을 쓰지 않아 이 값은 쓰이지 않습니다.",
+          "en": "A Chevrolet running NNFF uses no friction term, so this value is not used.",
+          "zh": "雪佛兰以 NNFF 行驶时不使用摩擦补偿，此值不会使用。"
+        }
+      ]
     },
     {
       "group": "조향토크",
@@ -1380,7 +1823,25 @@
       "min": 0,
       "max": 200,
       "default": 100,
-      "unit": 1
+      "unit": 1,
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "no_torque_steering"
+          },
+          "ko": "이 차는 지금 설정으로 토크 조향 제어를 쓰지 않습니다(조향각 또는 PID 조향).",
+          "en": "With the current settings this car does not use torque steering control (angle or PID steering).",
+          "zh": "按当前设置，此车不使用扭矩转向控制（转角或 PID 转向）。"
+        },
+        {
+          "when": {
+            "ref": "custom_torque_off"
+          },
+          "ko": "토크 계수 직접 입력(LateralTorqueCustom)이 꺼져 있어 이 값은 쓰이지 않습니다.",
+          "en": "Custom torque values (LateralTorqueCustom) are off, so this value is not used.",
+          "zh": "自定义扭矩值（LateralTorqueCustom）已关闭，此值不会使用。"
+        }
+      ]
     },
     {
       "group": "조향토크",
@@ -1396,7 +1857,25 @@
       "min": 0,
       "max": 200,
       "default": 10,
-      "unit": 1
+      "unit": 1,
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "no_torque_steering"
+          },
+          "ko": "이 차는 지금 설정으로 토크 조향 제어를 쓰지 않습니다(조향각 또는 PID 조향).",
+          "en": "With the current settings this car does not use torque steering control (angle or PID steering).",
+          "zh": "按当前设置，此车不使用扭矩转向控制（转角或 PID 转向）。"
+        },
+        {
+          "when": {
+            "ref": "custom_torque_off"
+          },
+          "ko": "토크 계수 직접 입력(LateralTorqueCustom)이 꺼져 있어 이 값은 쓰이지 않습니다.",
+          "en": "Custom torque values (LateralTorqueCustom) are off, so this value is not used.",
+          "zh": "自定义扭矩值（LateralTorqueCustom）已关闭，此值不会使用。"
+        }
+      ]
     },
     {
       "group": "조향토크",
@@ -1412,7 +1891,25 @@
       "min": 0,
       "max": 200,
       "default": 100,
-      "unit": 1
+      "unit": 1,
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "no_torque_steering"
+          },
+          "ko": "이 차는 지금 설정으로 토크 조향 제어를 쓰지 않습니다(조향각 또는 PID 조향).",
+          "en": "With the current settings this car does not use torque steering control (angle or PID steering).",
+          "zh": "按当前设置，此车不使用扭矩转向控制（转角或 PID 转向）。"
+        },
+        {
+          "when": {
+            "ref": "custom_torque_off"
+          },
+          "ko": "토크 계수 직접 입력(LateralTorqueCustom)이 꺼져 있어 이 값은 쓰이지 않습니다.",
+          "en": "Custom torque values (LateralTorqueCustom) are off, so this value is not used.",
+          "zh": "自定义扭矩值（LateralTorqueCustom）已关闭，此值不会使用。"
+        }
+      ]
     },
     {
       "group": "조향토크",
@@ -1428,7 +1925,17 @@
       "min": 0,
       "max": 10000,
       "default": 0,
-      "unit": 10
+      "unit": 10,
+      "inactive_when": [
+        {
+          "when": {
+            "always": true
+          },
+          "ko": "토크 조향 제어가 D항에 오차 변화율을 넘기지 않아 이 값은 어떤 차에서도 효과가 없습니다.",
+          "en": "Torque steering control never passes an error rate to the D term, so this value has no effect on any car.",
+          "zh": "扭矩转向控制不向 D 项传入误差变化率，此值对任何车辆都无效。"
+        }
+      ]
     },
     {
       "group": "조향토크",
@@ -1446,7 +1953,26 @@
       "max": 60,
       "default": 0,
       "unit": 5,
-      "risk": "high"
+      "risk": "high",
+      "inactive_when": [
+        {
+          "when": {
+            "not": {
+              "all": [
+                {
+                  "ref": "chevrolet"
+                },
+                {
+                  "ref": "nnff_steering"
+                }
+              ]
+            }
+          },
+          "ko": "쉐보레가 NNFF로 달릴 때만 쓰입니다.",
+          "en": "Used only when a Chevrolet runs NNFF.",
+          "zh": "仅在雪佛兰以 NNFF 行驶时使用。"
+        }
+      ]
     },
     {
       "group": "조향토크",
@@ -1465,7 +1991,28 @@
       "default": 1,
       "unit": 1,
       "control": "toggle",
-      "risk": "high"
+      "risk": "high",
+      "inactive_when": [
+        {
+          "when": {
+            "vehicle": "car",
+            "ne": "CHEVROLET_TRAVERSE"
+          },
+          "ko": "트래버스에서만 쓰입니다.",
+          "en": "Used only on the Traverse.",
+          "zh": "仅用于 Traverse。"
+        },
+        {
+          "when": {
+            "not": {
+              "ref": "nnff_steering"
+            }
+          },
+          "ko": "트래버스가 NNFF로 달릴 때만 쓰입니다. 지금 설정으로는 NNFF를 쓰지 않습니다.",
+          "en": "Used only when the Traverse runs NNFF, which the current settings do not.",
+          "zh": "仅在 Traverse 以 NNFF 行驶时使用，当前设置不使用 NNFF。"
+        }
+      ]
     },
     {
       "group": "조향토크",
@@ -1484,7 +2031,28 @@
       "default": 0,
       "unit": 1,
       "control": "toggle",
-      "risk": "high"
+      "risk": "high",
+      "inactive_when": [
+        {
+          "when": {
+            "vehicle": "car",
+            "ne": "CHEVROLET_TRAVERSE"
+          },
+          "ko": "트래버스에서만 쓰입니다.",
+          "en": "Used only on the Traverse.",
+          "zh": "仅用于 Traverse。"
+        },
+        {
+          "when": {
+            "not": {
+              "ref": "nnff_steering"
+            }
+          },
+          "ko": "트래버스가 NNFF로 달릴 때만 쓰입니다. 지금 설정으로는 NNFF를 쓰지 않습니다.",
+          "en": "Used only when the Traverse runs NNFF, which the current settings do not.",
+          "zh": "仅在 Traverse 以 NNFF 行驶时使用，当前设置不使用 NNFF。"
+        }
+      ]
     },
     {
       "group": "레인모드",
@@ -1596,7 +2164,39 @@
       "min": 0,
       "max": 30000,
       "default": 0,
-      "unit": 1
+      "unit": 1,
+      "inactive_when": [
+        {
+          "when": {
+            "vehicle": "brand",
+            "not_in": [
+              "gm",
+              "hyundai",
+              "toyota",
+              "honda"
+            ]
+          },
+          "ko": "GM·현대·토요타·혼다 차에서만 쓰입니다.",
+          "en": "Used only on GM, Hyundai, Toyota and Honda cars.",
+          "zh": "仅用于 GM、现代、丰田和本田车型。"
+        },
+        {
+          "when": {
+            "all": [
+              {
+                "vehicle": "brand",
+                "eq": "hyundai"
+              },
+              {
+                "ref": "angle_steering"
+              }
+            ]
+          },
+          "ko": "이 차는 조향각으로 조향해서 토크 값을 쓰지 않습니다.",
+          "en": "This car steers by angle, so torque values are not used.",
+          "zh": "此车以转角控制转向，不使用扭矩值。"
+        }
+      ]
     },
     {
       "group": "조향토크",
@@ -1612,7 +2212,39 @@
       "min": 0,
       "max": 50,
       "default": 0,
-      "unit": 1
+      "unit": 1,
+      "inactive_when": [
+        {
+          "when": {
+            "vehicle": "brand",
+            "not_in": [
+              "gm",
+              "hyundai",
+              "toyota",
+              "honda"
+            ]
+          },
+          "ko": "GM·현대·토요타·혼다 차에서만 쓰입니다.",
+          "en": "Used only on GM, Hyundai, Toyota and Honda cars.",
+          "zh": "仅用于 GM、现代、丰田和本田车型。"
+        },
+        {
+          "when": {
+            "all": [
+              {
+                "vehicle": "brand",
+                "eq": "hyundai"
+              },
+              {
+                "ref": "angle_steering"
+              }
+            ]
+          },
+          "ko": "이 차는 조향각으로 조향해서 토크 값을 쓰지 않습니다.",
+          "en": "This car steers by angle, so torque values are not used.",
+          "zh": "此车以转角控制转向，不使用扭矩值。"
+        }
+      ]
     },
     {
       "group": "조향토크",
@@ -1628,7 +2260,39 @@
       "min": 0,
       "max": 50,
       "default": 0,
-      "unit": 1
+      "unit": 1,
+      "inactive_when": [
+        {
+          "when": {
+            "vehicle": "brand",
+            "not_in": [
+              "gm",
+              "hyundai",
+              "toyota",
+              "honda"
+            ]
+          },
+          "ko": "GM·현대·토요타·혼다 차에서만 쓰입니다.",
+          "en": "Used only on GM, Hyundai, Toyota and Honda cars.",
+          "zh": "仅用于 GM、现代、丰田和本田车型。"
+        },
+        {
+          "when": {
+            "all": [
+              {
+                "vehicle": "brand",
+                "eq": "hyundai"
+              },
+              {
+                "ref": "angle_steering"
+              }
+            ]
+          },
+          "ko": "이 차는 조향각으로 조향해서 토크 값을 쓰지 않습니다.",
+          "en": "This car steers by angle, so torque values are not used.",
+          "zh": "此车以转角控制转向，不使用扭矩值。"
+        }
+      ]
     },
     {
       "group": "조향토크",
@@ -1644,7 +2308,25 @@
       "min": 0,
       "max": 50,
       "default": 0,
-      "unit": 1
+      "unit": 1,
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "not_hyundai"
+          },
+          "ko": "현대·기아 차에서만 쓰입니다.",
+          "en": "Used only on Hyundai and Kia cars.",
+          "zh": "仅用于现代和起亚车型。"
+        },
+        {
+          "when": {
+            "ref": "angle_steering"
+          },
+          "ko": "이 차는 조향각으로 조향해서 토크 값을 쓰지 않습니다.",
+          "en": "This car steers by angle, so torque values are not used.",
+          "zh": "此车以转角控制转向，不使用扭矩值。"
+        }
+      ]
     },
     {
       "group": "조향토크",
@@ -1660,7 +2342,25 @@
       "min": 0,
       "max": 50,
       "default": 0,
-      "unit": 1
+      "unit": 1,
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "not_hyundai"
+          },
+          "ko": "현대·기아 차에서만 쓰입니다.",
+          "en": "Used only on Hyundai and Kia cars.",
+          "zh": "仅用于现代和起亚车型。"
+        },
+        {
+          "when": {
+            "ref": "angle_steering"
+          },
+          "ko": "이 차는 조향각으로 조향해서 토크 값을 쓰지 않습니다.",
+          "en": "This car steers by angle, so torque values are not used.",
+          "zh": "此车以转角控制转向，不使用扭矩值。"
+        }
+      ]
     },
     {
       "group": "조향튜닝",
@@ -1775,7 +2475,25 @@
       "min": -1,
       "max": 200,
       "default": -1,
-      "unit": 10
+      "unit": 10,
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "not_hyundai"
+          },
+          "ko": "현대·기아 차에서만 쓰입니다.",
+          "en": "Used only on Hyundai and Kia cars.",
+          "zh": "仅用于现代和起亚车型。"
+        },
+        {
+          "when": {
+            "ref": "no_op_long"
+          },
+          "ko": "이 차는 오픈파일럿이 가감속을 맡지 않습니다(지난 시동 기준).",
+          "en": "openpilot does not control this car's speed (as of the last start).",
+          "zh": "openpilot 不控制此车的加减速（以上次启动为准）。"
+        }
+      ]
     },
     {
       "group": "크루즈",
@@ -1791,7 +2509,25 @@
       "min": -1,
       "max": 200,
       "default": -1,
-      "unit": 10
+      "unit": 10,
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "not_hyundai"
+          },
+          "ko": "현대·기아 차에서만 쓰입니다.",
+          "en": "Used only on Hyundai and Kia cars.",
+          "zh": "仅用于现代和起亚车型。"
+        },
+        {
+          "when": {
+            "ref": "no_op_long"
+          },
+          "ko": "이 차는 오픈파일럿이 가감속을 맡지 않습니다(지난 시동 기준).",
+          "en": "openpilot does not control this car's speed (as of the last start).",
+          "zh": "openpilot 不控制此车的加减速（以上次启动为准）。"
+        }
+      ]
     },
     {
       "group": "조향튜닝",
@@ -1824,7 +2560,18 @@
       "max": 200,
       "default": 100,
       "unit": 1,
-      "display_unit": "percent"
+      "display_unit": "percent",
+      "inactive_when": [
+        {
+          "when": {
+            "param": "CustomSR",
+            "gt": 10
+          },
+          "ko": "조향비를 직접 정해 두어(CustomSR) 이 배율은 쓰이지 않습니다.",
+          "en": "A fixed steer ratio (CustomSR) is set, so this scale is not used.",
+          "zh": "已设置固定转向比（CustomSR），因此不使用此倍率。"
+        }
+      ]
     },
     {
       "group": "조향튜닝",
@@ -2077,7 +2824,17 @@
       "min": 0,
       "max": 200,
       "default": 100,
-      "unit": 5
+      "unit": 5,
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "no_op_long"
+          },
+          "ko": "이 차는 오픈파일럿이 가감속을 맡지 않습니다(지난 시동 기준).",
+          "en": "openpilot does not control this car's speed (as of the last start).",
+          "zh": "openpilot 不控制此车的加减速（以上次启动为准）。"
+        }
+      ]
     },
     {
       "group": "주행튜닝",
@@ -2097,7 +2854,17 @@
       "min": 0,
       "max": 200,
       "default": 100,
-      "unit": 5
+      "unit": 5,
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "no_op_long"
+          },
+          "ko": "이 차는 오픈파일럿이 가감속을 맡지 않습니다(지난 시동 기준).",
+          "en": "openpilot does not control this car's speed (as of the last start).",
+          "zh": "openpilot 不控制此车的加减速（以上次启动为准）。"
+        }
+      ]
     },
     {
       "group": "주행튜닝",
@@ -2117,7 +2884,17 @@
       "min": 0,
       "max": 2000,
       "default": 0,
-      "unit": 1
+      "unit": 1,
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "no_op_long"
+          },
+          "ko": "이 차는 오픈파일럿이 가감속을 맡지 않습니다(지난 시동 기준).",
+          "en": "openpilot does not control this car's speed (as of the last start).",
+          "zh": "openpilot 不控制此车的加减速（以上次启动为准）。"
+        }
+      ]
     },
     {
       "group": "주행튜닝",
@@ -2265,7 +3042,26 @@
       "default": 0,
       "unit": 1,
       "control": "toggle",
-      "risk": "high"
+      "risk": "high",
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "no_op_long"
+          },
+          "ko": "이 차는 오픈파일럿이 가감속을 맡지 않습니다(지난 시동 기준).",
+          "en": "openpilot does not control this car's speed (as of the last start).",
+          "zh": "openpilot 不控制此车的加减速（以上次启动为准）。"
+        },
+        {
+          "when": {
+            "vehicle": "pcm_cruise",
+            "eq": true
+          },
+          "ko": "이 차는 순정 크루즈가 설정 속도를 정합니다(지난 시동 기준).",
+          "en": "This car's own cruise control sets the speed (as of the last start).",
+          "zh": "此车由原厂巡航设定速度（以上次启动为准）。"
+        }
+      ]
     },
     {
       "group": "버튼설정",
@@ -2313,7 +3109,17 @@
       "min": 1,
       "max": 20,
       "default": 0,
-      "unit": 1
+      "unit": 1,
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "not_hyundai"
+          },
+          "ko": "현대·기아 차에서만 쓰입니다.",
+          "en": "Used only on Hyundai and Kia cars.",
+          "zh": "仅用于现代和起亚车型。"
+        }
+      ]
     },
     {
       "group": "버튼설정",
@@ -2329,7 +3135,17 @@
       "min": 1,
       "max": 200,
       "default": 0,
-      "unit": 1
+      "unit": 1,
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "not_hyundai"
+          },
+          "ko": "현대·기아 차에서만 쓰입니다.",
+          "en": "Used only on Hyundai and Kia cars.",
+          "zh": "仅用于现代和起亚车型。"
+        }
+      ]
     },
     {
       "group": "버튼설정",
@@ -2345,7 +3161,17 @@
       "min": 1,
       "max": 20,
       "default": 0,
-      "unit": 1
+      "unit": 1,
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "not_hyundai"
+          },
+          "ko": "현대·기아 차에서만 쓰입니다.",
+          "en": "Used only on Hyundai and Kia cars.",
+          "zh": "仅用于现代和起亚车型。"
+        }
+      ]
     },
     {
       "group": "버튼설정",
@@ -2412,7 +3238,18 @@
       "max": 160,
       "default": 10,
       "unit": 10,
-      "display_unit": "speedKph"
+      "display_unit": "speedKph",
+      "inactive_when": [
+        {
+          "when": {
+            "param": "CruiseButtonMode",
+            "ne": 3
+          },
+          "ko": "크루즈 버튼 모드(CruiseButtonMode)가 3일 때만 쓰입니다.",
+          "en": "Used only when CruiseButtonMode is 3.",
+          "zh": "仅在 CruiseButtonMode 为 3 时使用。"
+        }
+      ]
     },
     {
       "group": "버튼설정",
@@ -2429,7 +3266,18 @@
       "max": 160,
       "default": 10,
       "unit": 10,
-      "display_unit": "speedKph"
+      "display_unit": "speedKph",
+      "inactive_when": [
+        {
+          "when": {
+            "param": "CruiseButtonMode",
+            "ne": 3
+          },
+          "ko": "크루즈 버튼 모드(CruiseButtonMode)가 3일 때만 쓰입니다.",
+          "en": "Used only when CruiseButtonMode is 3.",
+          "zh": "仅在 CruiseButtonMode 为 3 时使用。"
+        }
+      ]
     },
     {
       "group": "버튼설정",
@@ -2446,7 +3294,18 @@
       "max": 160,
       "default": 10,
       "unit": 10,
-      "display_unit": "speedKph"
+      "display_unit": "speedKph",
+      "inactive_when": [
+        {
+          "when": {
+            "param": "CruiseButtonMode",
+            "ne": 3
+          },
+          "ko": "크루즈 버튼 모드(CruiseButtonMode)가 3일 때만 쓰입니다.",
+          "en": "Used only when CruiseButtonMode is 3.",
+          "zh": "仅在 CruiseButtonMode 为 3 时使用。"
+        }
+      ]
     },
     {
       "group": "버튼설정",
@@ -2463,7 +3322,18 @@
       "max": 160,
       "default": 10,
       "unit": 10,
-      "display_unit": "speedKph"
+      "display_unit": "speedKph",
+      "inactive_when": [
+        {
+          "when": {
+            "param": "CruiseButtonMode",
+            "ne": 3
+          },
+          "ko": "크루즈 버튼 모드(CruiseButtonMode)가 3일 때만 쓰입니다.",
+          "en": "Used only when CruiseButtonMode is 3.",
+          "zh": "仅在 CruiseButtonMode 为 3 时使用。"
+        }
+      ]
     },
     {
       "group": "버튼설정",
@@ -2480,7 +3350,18 @@
       "max": 160,
       "default": 10,
       "unit": 10,
-      "display_unit": "speedKph"
+      "display_unit": "speedKph",
+      "inactive_when": [
+        {
+          "when": {
+            "param": "CruiseButtonMode",
+            "ne": 3
+          },
+          "ko": "크루즈 버튼 모드(CruiseButtonMode)가 3일 때만 쓰입니다.",
+          "en": "Used only when CruiseButtonMode is 3.",
+          "zh": "仅在 CruiseButtonMode 为 3 时使用。"
+        }
+      ]
     },
     {
       "group": "버튼설정",
@@ -2496,7 +3377,17 @@
       "min": 0,
       "max": 3,
       "default": 1,
-      "unit": 1
+      "unit": 1,
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "not_hyundai"
+          },
+          "ko": "현대·기아 차에서만 쓰입니다.",
+          "en": "Used only on Hyundai and Kia cars.",
+          "zh": "仅用于现代和起亚车型。"
+        }
+      ]
     },
     {
       "group": "주행튜닝",
@@ -2512,7 +3403,17 @@
       "min": 0,
       "max": 40,
       "default": 12,
-      "unit": 1
+      "unit": 1,
+      "inactive_when": [
+        {
+          "when": {
+            "always": true
+          },
+          "ko": "지금 코드에서 쓰이지 않습니다(GM 자동 크루즈 켜기가 꺼져 있음).",
+          "en": "The current code does not use it (GM auto cruise engage is off).",
+          "zh": "当前代码不使用（GM 自动开启巡航已关闭）。"
+        }
+      ]
     },
     {
       "group": "주행튜닝",
@@ -2528,7 +3429,28 @@
       "min": 0,
       "max": 40,
       "default": 6,
-      "unit": 1
+      "unit": 1,
+      "inactive_when": [
+        {
+          "when": {
+            "not": {
+              "ref": "traverse_op_long"
+            }
+          },
+          "ko": "오픈파일럿이 가감속하는 트래버스에서만 쓰입니다.",
+          "en": "Used only on the Traverse under openpilot longitudinal control.",
+          "zh": "仅用于由 openpilot 控制加减速的 Traverse。"
+        },
+        {
+          "when": {
+            "param": "AutoEngage",
+            "ne": 2
+          },
+          "ko": "오토인게이지가 2(자동 재출발)일 때만 쓰입니다.",
+          "en": "Used only when AutoEngage is 2 (auto resume).",
+          "zh": "仅在 AutoEngage 为 2（自动重新起步）时使用。"
+        }
+      ]
     },
     {
       "group": "가속설정",
@@ -2544,7 +3466,28 @@
       "min": 0,
       "max": 1346,
       "default": 1346,
-      "unit": 10
+      "unit": 10,
+      "inactive_when": [
+        {
+          "when": {
+            "not": {
+              "ref": "traverse_op_long"
+            }
+          },
+          "ko": "오픈파일럿이 가감속하는 트래버스에서만 쓰입니다.",
+          "en": "Used only on the Traverse under openpilot longitudinal control.",
+          "zh": "仅用于由 openpilot 控制加减速的 Traverse。"
+        },
+        {
+          "when": {
+            "param": "AutoEngage",
+            "ne": 2
+          },
+          "ko": "오토인게이지가 2(자동 재출발)일 때만 쓰입니다.",
+          "en": "Used only when AutoEngage is 2 (auto resume).",
+          "zh": "仅在 AutoEngage 为 2（自动重新起步）时使用。"
+        }
+      ]
     },
     {
       "group": "오토크루즈",
@@ -2560,7 +3503,17 @@
       "min": 0,
       "max": 3,
       "default": 0,
-      "unit": 1
+      "unit": 1,
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "traverse_op_long"
+          },
+          "ko": "오픈파일럿이 가감속하는 트래버스는 크루즈를 스스로 켜지 않습니다.",
+          "en": "The Traverse under openpilot longitudinal control never turns cruise on by itself.",
+          "zh": "由 openpilot 控制加减速的 Traverse 不会自行开启巡航。"
+        }
+      ]
     },
     {
       "group": "오토크루즈",
@@ -2674,7 +3627,25 @@
       "min": 0,
       "max": 2,
       "default": 0,
-      "unit": 1
+      "unit": 1,
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "not_hyundai"
+          },
+          "ko": "현대·기아 차에서만 쓰입니다.",
+          "en": "Used only on Hyundai and Kia cars.",
+          "zh": "仅用于现代和起亚车型。"
+        },
+        {
+          "when": {
+            "ref": "no_op_long"
+          },
+          "ko": "이 차는 오픈파일럿이 가감속을 맡지 않습니다(지난 시동 기준).",
+          "en": "openpilot does not control this car's speed (as of the last start).",
+          "zh": "openpilot 不控制此车的加减速（以上次启动为准）。"
+        }
+      ]
     },
     {
       "group": "시작",
@@ -2740,7 +3711,28 @@
       "default": 0,
       "unit": 1,
       "control": "select",
-      "options": {"ko": ["0 사용 안 함", "1 자동 끄기"], "en": ["0 Off", "1 Auto off"], "zh": ["0 关闭", "1 自动关闭"]}
+      "options": {"ko": ["0 사용 안 함", "1 자동 끄기"], "en": ["0 Off", "1 Auto off"], "zh": ["0 关闭", "1 自动关闭"]},
+      "inactive_when": [
+        {
+          "when": {
+            "not": {
+              "ref": "traverse_op_long"
+            }
+          },
+          "ko": "오픈파일럿이 가감속하는 트래버스에서만 쓰입니다.",
+          "en": "Used only on the Traverse under openpilot longitudinal control.",
+          "zh": "仅用于由 openpilot 控制加减速的 Traverse。"
+        },
+        {
+          "when": {
+            "vehicle": "pcm_cruise",
+            "eq": true
+          },
+          "ko": "이 차는 순정 크루즈가 설정 속도를 정합니다(지난 시동 기준).",
+          "en": "This car's own cruise control sets the speed (as of the last start).",
+          "zh": "此车由原厂巡航设定速度（以上次启动为准）。"
+        }
+      ]
     },
     {
       "group": "시작",
@@ -2758,7 +3750,18 @@
       "default": 1,
       "unit": 1,
       "control": "select",
-      "options": {"ko": ["1 혼합(차 ACC + 출발 페달)", "2 StarPilot(전체 페달)"], "en": ["1 Hybrid (car ACC + start pedal)", "2 StarPilot (full pedal)"], "zh": ["1 混合（车辆 ACC + 起步踏板）", "2 StarPilot（全踏板）"]}
+      "options": {"ko": ["1 혼합(차 ACC + 출발 페달)", "2 StarPilot(전체 페달)"], "en": ["1 Hybrid (car ACC + start pedal)", "2 StarPilot (full pedal)"], "zh": ["1 混合（车辆 ACC + 起步踏板）", "2 StarPilot（全踏板）"]},
+      "inactive_when": [
+        {
+          "when": {
+            "vehicle": "car",
+            "ne": "CHEVROLET_BOLT_ACC_PEDAL"
+          },
+          "ko": "볼트 ACC 페달 차(CHEVROLET_BOLT_ACC_PEDAL)에서만 쓰입니다.",
+          "en": "Used only on the Bolt ACC with pedal (CHEVROLET_BOLT_ACC_PEDAL).",
+          "zh": "仅用于带踏板的 Bolt ACC（CHEVROLET_BOLT_ACC_PEDAL）。"
+        }
+      ]
     },
     {
       "group": "시작",
@@ -2914,7 +3917,19 @@
           "从提示音警告开始",
           "从第一次警告开始"
         ]
-      }
+      },
+      "inactive_when": [
+        {
+          "when": {
+            "not": {
+              "ref": "traverse_op_long"
+            }
+          },
+          "ko": "오픈파일럿이 가감속하는 트래버스에서만 쓰입니다.",
+          "en": "Used only on the Traverse under openpilot longitudinal control.",
+          "zh": "仅用于由 openpilot 控制加减速的 Traverse。"
+        }
+      ]
     },
     {
       "group": "시작",
@@ -3029,7 +4044,18 @@
       "max": 100,
       "default": 0,
       "unit": 10,
-      "display_unit": "percent"
+      "display_unit": "percent",
+      "inactive_when": [
+        {
+          "when": {
+            "param": "AutoSpeedUptoRoadSpeedLimit",
+            "eq": 0
+          },
+          "ko": "도로 제한속도까지 자동 가속(AutoSpeedUptoRoadSpeedLimit)이 0이라 쓰이지 않습니다.",
+          "en": "Auto speed up to the road limit (AutoSpeedUptoRoadSpeedLimit) is 0, so this is not used.",
+          "zh": "自动加速至道路限速（AutoSpeedUptoRoadSpeedLimit）为 0，因此不使用。"
+        }
+      ]
     },
     {
       "group": "크루즈",
@@ -3229,7 +4255,17 @@
       "min": 0,
       "max": 1,
       "default": 0,
-      "unit": 1
+      "unit": 1,
+      "inactive_when": [
+        {
+          "when": {
+            "always": true
+          },
+          "ko": "지금 코드에서 이 값을 읽는 곳이 없습니다.",
+          "en": "Nothing in the current code reads this value.",
+          "zh": "当前代码中没有读取此值的地方。"
+        }
+      ]
     },
     {
       "group": "화면패스",
@@ -3449,7 +4485,17 @@
       "max": 1,
       "default": 0,
       "unit": 1,
-      "control": "toggle"
+      "control": "toggle",
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "not_hyundai"
+          },
+          "ko": "현대·기아 CAN-FD 차의 깜빡이 레버 신호로만 동작합니다.",
+          "en": "Works only from the turn-signal lever signal of Hyundai and Kia CAN-FD cars.",
+          "zh": "仅根据现代和起亚 CAN-FD 车型的转向灯拨杆信号工作。"
+        }
+      ]
     },
     {
       "group": "조향일반",
@@ -3517,7 +4563,45 @@
       "default": 0,
       "unit": 1,
       "control": "toggle",
-      "risk": "high"
+      "risk": "high",
+      "inactive_when": [
+        {
+          "when": {
+            "vehicle": "car",
+            "ne": "CHEVROLET_TRAVERSE"
+          },
+          "ko": "트래버스에서만 쓰입니다.",
+          "en": "Used only on the Traverse.",
+          "zh": "仅用于 Traverse。"
+        },
+        {
+          "when": {
+            "param": "ObdControl",
+            "eq": 0
+          },
+          "ko": "OBD 제어(ObdControl)가 꺼져 있습니다.",
+          "en": "OBD control (ObdControl) is off.",
+          "zh": "OBD 控制（ObdControl）已关闭。"
+        },
+        {
+          "when": {
+            "param": "ObdTurnSignalHold",
+            "eq": 0
+          },
+          "ko": "OBD 깜빡이 유지(ObdTurnSignalHold)가 꺼져 있습니다.",
+          "en": "OBD turn signal hold (ObdTurnSignalHold) is off.",
+          "zh": "OBD 转向灯保持（ObdTurnSignalHold）已关闭。"
+        },
+        {
+          "when": {
+            "param": "LaneChangeBsmAbort",
+            "eq": 0
+          },
+          "ko": "BSM 차로 변경 취소(LaneChangeBsmAbort)가 꺼져 있습니다.",
+          "en": "BSM lane change abort (LaneChangeBsmAbort) is off.",
+          "zh": "BSM 变道取消（LaneChangeBsmAbort）已关闭。"
+        }
+      ]
     },
     {
       "group": "조향일반",
@@ -3571,7 +4655,18 @@
       "default": 0,
       "unit": 1,
       "control": "toggle",
-      "risk": "high"
+      "risk": "high",
+      "inactive_when": [
+        {
+          "when": {
+            "param": "ShareData",
+            "eq": 0
+          },
+          "ko": "데이터 공유(ShareData)가 꺼져 있어 ONNX 분석이 돌지 않습니다.",
+          "en": "Data sharing (ShareData) is off, so the ONNX analysis does not run.",
+          "zh": "数据共享（ShareData）已关闭，ONNX 分析不会运行。"
+        }
+      ]
     },
     {
       "group": "조향일반",
@@ -3591,7 +4686,18 @@
       "default": 25,
       "unit": 1,
       "display_unit": "percent",
-      "risk": "medium"
+      "risk": "medium",
+      "inactive_when": [
+        {
+          "when": {
+            "param": "ShareData",
+            "eq": 0
+          },
+          "ko": "데이터 공유(ShareData)가 꺼져 있어 ONNX 분석이 돌지 않습니다.",
+          "en": "Data sharing (ShareData) is off, so the ONNX analysis does not run.",
+          "zh": "数据共享（ShareData）已关闭，ONNX 分析不会运行。"
+        }
+      ]
     },
     {
       "group": "조향일반",
@@ -3611,7 +4717,18 @@
       "default": 400,
       "unit": 50,
       "display_unit": "timeMs",
-      "risk": "medium"
+      "risk": "medium",
+      "inactive_when": [
+        {
+          "when": {
+            "param": "ShareData",
+            "eq": 0
+          },
+          "ko": "데이터 공유(ShareData)가 꺼져 있어 ONNX 분석이 돌지 않습니다.",
+          "en": "Data sharing (ShareData) is off, so the ONNX analysis does not run.",
+          "zh": "数据共享（ShareData）已关闭，ONNX 分析不会运行。"
+        }
+      ]
     },
     {
       "group": "조향일반",
@@ -3631,7 +4748,27 @@
       "default": 94,
       "unit": 1,
       "display_unit": "percent",
-      "risk": "medium"
+      "risk": "medium",
+      "inactive_when": [
+        {
+          "when": {
+            "param": "ShareData",
+            "eq": 0
+          },
+          "ko": "데이터 공유(ShareData)가 꺼져 있어 ONNX 분석이 돌지 않습니다.",
+          "en": "Data sharing (ShareData) is off, so the ONNX analysis does not run.",
+          "zh": "数据共享（ShareData）已关闭，ONNX 分析不会运行。"
+        },
+        {
+          "when": {
+            "param": "OnnxBsdEnabled",
+            "eq": 0
+          },
+          "ko": "ONNX 사각지대 감지(OnnxBsdEnabled)가 꺼져 있습니다.",
+          "en": "ONNX blind spot detection (OnnxBsdEnabled) is off.",
+          "zh": "ONNX 盲区检测（OnnxBsdEnabled）已关闭。"
+        }
+      ]
     },
     {
       "group": "조향일반",
@@ -3651,7 +4788,27 @@
       "default": 200,
       "unit": 100,
       "display_unit": "timeMs",
-      "risk": "medium"
+      "risk": "medium",
+      "inactive_when": [
+        {
+          "when": {
+            "param": "ShareData",
+            "eq": 0
+          },
+          "ko": "데이터 공유(ShareData)가 꺼져 있어 ONNX 분석이 돌지 않습니다.",
+          "en": "Data sharing (ShareData) is off, so the ONNX analysis does not run.",
+          "zh": "数据共享（ShareData）已关闭，ONNX 分析不会运行。"
+        },
+        {
+          "when": {
+            "param": "OnnxBsdEnabled",
+            "eq": 0
+          },
+          "ko": "ONNX 사각지대 감지(OnnxBsdEnabled)가 꺼져 있습니다.",
+          "en": "ONNX blind spot detection (OnnxBsdEnabled) is off.",
+          "zh": "ONNX 盲区检测（OnnxBsdEnabled）已关闭。"
+        }
+      ]
     },
     {
       "group": "조향일반",
@@ -3671,7 +4828,27 @@
       "default": 250,
       "unit": 50,
       "display_unit": "timeMs",
-      "risk": "medium"
+      "risk": "medium",
+      "inactive_when": [
+        {
+          "when": {
+            "param": "ShareData",
+            "eq": 0
+          },
+          "ko": "데이터 공유(ShareData)가 꺼져 있어 ONNX 분석이 돌지 않습니다.",
+          "en": "Data sharing (ShareData) is off, so the ONNX analysis does not run.",
+          "zh": "数据共享（ShareData）已关闭，ONNX 分析不会运行。"
+        },
+        {
+          "when": {
+            "param": "OnnxBsdEnabled",
+            "eq": 0
+          },
+          "ko": "ONNX 사각지대 감지(OnnxBsdEnabled)가 꺼져 있습니다.",
+          "en": "ONNX blind spot detection (OnnxBsdEnabled) is off.",
+          "zh": "ONNX 盲区检测（OnnxBsdEnabled）已关闭。"
+        }
+      ]
     },
     {
       "group": "조향일반",
@@ -3703,7 +4880,17 @@
       "min": 0,
       "max": 3,
       "default": 0,
-      "unit": 1
+      "unit": 1,
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "not_hyundai"
+          },
+          "ko": "현대·기아 차에서만 쓰입니다.",
+          "en": "Used only on Hyundai and Kia cars.",
+          "zh": "仅用于现代和起亚车型。"
+        }
+      ]
     },
     {
       "group": "시작",
@@ -3719,7 +4906,25 @@
       "min": 80,
       "max": 100,
       "default": 89,
-      "unit": 1
+      "unit": 1,
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "not_hyundai"
+          },
+          "ko": "현대·기아 차에서만 쓰입니다.",
+          "en": "Used only on Hyundai and Kia cars.",
+          "zh": "仅用于现代和起亚车型。"
+        },
+        {
+          "when": {
+            "ref": "angle_steering"
+          },
+          "ko": "이 차는 조향각으로 조향해서 토크 값을 쓰지 않습니다.",
+          "en": "This car steers by angle, so torque values are not used.",
+          "zh": "此车以转角控制转向，不使用扭矩值。"
+        }
+      ]
     },
     {
       "group": "시작",
@@ -3751,7 +4956,17 @@
       "min": 0,
       "max": 1,
       "default": 0,
-      "unit": 1
+      "unit": 1,
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "not_hyundai"
+          },
+          "ko": "현대·기아 차에서만 쓰입니다.",
+          "en": "Used only on Hyundai and Kia cars.",
+          "zh": "仅用于现代和起亚车型。"
+        }
+      ]
     },
     {
       "group": "시작",
@@ -3785,7 +5000,17 @@
       "min": 0,
       "max": 1,
       "default": 0,
-      "unit": 1
+      "unit": 1,
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "not_hyundai"
+          },
+          "ko": "현대·기아 차에서만 쓰입니다.",
+          "en": "Used only on Hyundai and Kia cars.",
+          "zh": "仅用于现代和起亚车型。"
+        }
+      ]
     },
     {
       "group": "시작",
@@ -3803,7 +5028,17 @@
       "default": 0,
       "unit": 1,
       "control": "toggle",
-      "risk": "high"
+      "risk": "high",
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "not_hyundai"
+          },
+          "ko": "현대·기아 차에서만 쓰입니다.",
+          "en": "Used only on Hyundai and Kia cars.",
+          "zh": "仅用于现代和起亚车型。"
+        }
+      ]
     },
     {
       "group": "시작",
@@ -3819,7 +5054,25 @@
       "min": -1,
       "max": 128,
       "default": 0,
-      "unit": 1
+      "unit": 1,
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "not_hyundai"
+          },
+          "ko": "현대·기아 차에서만 쓰입니다.",
+          "en": "Used only on Hyundai and Kia cars.",
+          "zh": "仅用于现代和起亚车型。"
+        },
+        {
+          "when": {
+            "ref": "no_op_long"
+          },
+          "ko": "이 차는 오픈파일럿이 가감속을 맡지 않습니다(지난 시동 기준).",
+          "en": "openpilot does not control this car's speed (as of the last start).",
+          "zh": "openpilot 不控制此车的加减速（以上次启动为准）。"
+        }
+      ]
     },
     {
       "group": "레이더설정",
@@ -3835,7 +5088,17 @@
       "min": -2,
       "max": 3,
       "default": 0,
-      "unit": 1
+      "unit": 1,
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "not_hyundai"
+          },
+          "ko": "현대·기아 차에서만 쓰입니다.",
+          "en": "Used only on Hyundai and Kia cars.",
+          "zh": "仅用于现代和起亚车型。"
+        }
+      ]
     },
     {
       "group": "레이더설정",
@@ -3874,7 +5137,17 @@
       "min": 0,
       "max": 2,
       "default": 0,
-      "unit": 1
+      "unit": 1,
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "not_hyundai"
+          },
+          "ko": "현대·기아 차에서만 쓰입니다.",
+          "en": "Used only on Hyundai and Kia cars.",
+          "zh": "仅用于现代和起亚车型。"
+        }
+      ]
     },
     {
       "group": "시작",
@@ -3976,7 +5249,17 @@
         "ko": ["2단계", "3단계", "4단계"],
         "en": ["2 levels", "3 levels", "4 levels"],
         "zh": ["2级", "3级", "4级"]
-      }
+      },
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "no_op_long"
+          },
+          "ko": "이 차는 오픈파일럿이 가감속을 맡지 않습니다(지난 시동 기준).",
+          "en": "openpilot does not control this car's speed (as of the last start).",
+          "zh": "openpilot 不控制此车的加减速（以上次启动为准）。"
+        }
+      ]
     },
     {
       "group": "차량간격",
@@ -4407,7 +5690,26 @@
       "default": 0,
       "unit": 1,
       "control": "select",
-      "options": {"ko": ["0 끔", "1 켬"], "en": ["0 Off", "1 On"], "zh": ["0 关闭", "1 开启"]}
+      "options": {"ko": ["0 끔", "1 켬"], "en": ["0 Off", "1 On"], "zh": ["0 关闭", "1 开启"]},
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "no_op_long"
+          },
+          "ko": "이 차는 오픈파일럿이 가감속을 맡지 않습니다(지난 시동 기준).",
+          "en": "openpilot does not control this car's speed (as of the last start).",
+          "zh": "openpilot 不控制此车的加减速（以上次启动为准）。"
+        },
+        {
+          "when": {
+            "vehicle": "radar_unavailable",
+            "eq": true
+          },
+          "ko": "이 차는 레이더를 쓰지 않습니다(지난 시동 기준).",
+          "en": "This car runs without radar (as of the last start).",
+          "zh": "此车不使用雷达（以上次启动为准）。"
+        }
+      ]
     },
     {
       "group": "차량간격",
@@ -4453,7 +5755,26 @@
           "0 关闭",
           "1 开启"
         ]
-      }
+      },
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "no_op_long"
+          },
+          "ko": "이 차는 오픈파일럿이 가감속을 맡지 않습니다(지난 시동 기준).",
+          "en": "openpilot does not control this car's speed (as of the last start).",
+          "zh": "openpilot 不控制此车的加减速（以上次启动为准）。"
+        },
+        {
+          "when": {
+            "vehicle": "radar_unavailable",
+            "eq": true
+          },
+          "ko": "이 차는 레이더를 쓰지 않습니다(지난 시동 기준).",
+          "en": "This car runs without radar (as of the last start).",
+          "zh": "此车不使用雷达（以上次启动为准）。"
+        }
+      ]
     },
     {
       "group": "감속제어",
@@ -4486,7 +5807,17 @@
       "min": -100,
       "max": -1,
       "default": -50,
-      "unit": 1
+      "unit": 1,
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "no_op_long"
+          },
+          "ko": "이 차는 오픈파일럿이 가감속을 맡지 않습니다(지난 시동 기준).",
+          "en": "openpilot does not control this car's speed (as of the last start).",
+          "zh": "openpilot 不控制此车的加减速（以上次启动为准）。"
+        }
+      ]
     },
     {
       "group": "주행튜닝",
@@ -4503,7 +5834,35 @@
       "min": 0,
       "max": 100,
       "default": 30,
-      "unit": 5
+      "unit": 5,
+      "inactive_when": [
+        {
+          "when": {
+            "any": [
+              {
+                "ref": "no_op_long"
+              },
+              {
+                "vehicle": "car",
+                "not_in": [
+                  "BUICK_BABYENCLAVE",
+                  "CADILLAC_XT4",
+                  "CHEVROLET_EQUINOX",
+                  "CHEVROLET_MALIBU",
+                  "CHEVROLET_MALIBU_ASCM",
+                  "CHEVROLET_SILVERADO",
+                  "CHEVROLET_TRAILBLAZER",
+                  "CHEVROLET_TRAVERSE",
+                  "CHEVROLET_TRAX"
+                ]
+              }
+            ]
+          },
+          "ko": "오픈파일럿이 가감속하는 GM 엔진차(실버라도·이쿼녹스·트레일블레이저·트랙스·XT4·트래버스·엔클레이브·말리부)에서만 쓰입니다.",
+          "en": "Used only on GM engine cars under openpilot longitudinal control (Silverado, Equinox, Trailblazer, Trax, XT4, Traverse, Enclave, Malibu).",
+          "zh": "仅用于由 openpilot 控制加减速的 GM 燃油车（Silverado、Equinox、Trailblazer、Trax、XT4、Traverse、Enclave、Malibu）。"
+        }
+      ]
     },
     {
       "group": "주행튜닝",
@@ -4520,7 +5879,44 @@
       "min": 1,
       "max": 20,
       "default": 4,
-      "unit": 1
+      "unit": 1,
+      "inactive_when": [
+        {
+          "when": {
+            "any": [
+              {
+                "ref": "no_op_long"
+              },
+              {
+                "vehicle": "car",
+                "not_in": [
+                  "BUICK_BABYENCLAVE",
+                  "CADILLAC_XT4",
+                  "CHEVROLET_EQUINOX",
+                  "CHEVROLET_MALIBU",
+                  "CHEVROLET_MALIBU_ASCM",
+                  "CHEVROLET_SILVERADO",
+                  "CHEVROLET_TRAILBLAZER",
+                  "CHEVROLET_TRAVERSE",
+                  "CHEVROLET_TRAX"
+                ]
+              }
+            ]
+          },
+          "ko": "오픈파일럿이 가감속하는 GM 엔진차(실버라도·이쿼녹스·트레일블레이저·트랙스·XT4·트래버스·엔클레이브·말리부)에서만 쓰입니다.",
+          "en": "Used only on GM engine cars under openpilot longitudinal control (Silverado, Equinox, Trailblazer, Trax, XT4, Traverse, Enclave, Malibu).",
+          "zh": "仅用于由 openpilot 控制加减速的 GM 燃油车（Silverado、Equinox、Trailblazer、Trax、XT4、Traverse、Enclave、Malibu）。"
+        },
+        {
+          "when": {
+            "param": "StopBrakeEase",
+            "eq": 0
+          },
+          "ko": "정차 브레이크 완화(StopBrakeEase)가 0이라 쓰이지 않습니다.",
+          "en": "Stop brake easing (StopBrakeEase) is 0, so this is not used.",
+          "zh": "停车制动缓和（StopBrakeEase）为 0，因此不使用。"
+        }
+      ]
     },
     {
       "group": "주행튜닝",
@@ -4537,7 +5933,44 @@
       "min": 0,
       "max": 300,
       "default": 48,
-      "unit": 4
+      "unit": 4,
+      "inactive_when": [
+        {
+          "when": {
+            "any": [
+              {
+                "ref": "no_op_long"
+              },
+              {
+                "vehicle": "car",
+                "not_in": [
+                  "BUICK_BABYENCLAVE",
+                  "CADILLAC_XT4",
+                  "CHEVROLET_EQUINOX",
+                  "CHEVROLET_MALIBU",
+                  "CHEVROLET_MALIBU_ASCM",
+                  "CHEVROLET_SILVERADO",
+                  "CHEVROLET_TRAILBLAZER",
+                  "CHEVROLET_TRAVERSE",
+                  "CHEVROLET_TRAX"
+                ]
+              }
+            ]
+          },
+          "ko": "오픈파일럿이 가감속하는 GM 엔진차(실버라도·이쿼녹스·트레일블레이저·트랙스·XT4·트래버스·엔클레이브·말리부)에서만 쓰입니다.",
+          "en": "Used only on GM engine cars under openpilot longitudinal control (Silverado, Equinox, Trailblazer, Trax, XT4, Traverse, Enclave, Malibu).",
+          "zh": "仅用于由 openpilot 控制加减速的 GM 燃油车（Silverado、Equinox、Trailblazer、Trax、XT4、Traverse、Enclave、Malibu）。"
+        },
+        {
+          "when": {
+            "param": "StopBrakeEase",
+            "eq": 0
+          },
+          "ko": "정차 브레이크 완화(StopBrakeEase)가 0이라 쓰이지 않습니다.",
+          "en": "Stop brake easing (StopBrakeEase) is 0, so this is not used.",
+          "zh": "停车制动缓和（StopBrakeEase）为 0，因此不使用。"
+        }
+      ]
     },
     {
       "group": "주행튜닝",
@@ -4554,7 +5987,35 @@
       "min": 0,
       "max": 300,
       "default": 100,
-      "unit": 10
+      "unit": 10,
+      "inactive_when": [
+        {
+          "when": {
+            "any": [
+              {
+                "ref": "no_op_long"
+              },
+              {
+                "vehicle": "car",
+                "not_in": [
+                  "BUICK_BABYENCLAVE",
+                  "CADILLAC_XT4",
+                  "CHEVROLET_EQUINOX",
+                  "CHEVROLET_MALIBU",
+                  "CHEVROLET_MALIBU_ASCM",
+                  "CHEVROLET_SILVERADO",
+                  "CHEVROLET_TRAILBLAZER",
+                  "CHEVROLET_TRAVERSE",
+                  "CHEVROLET_TRAX"
+                ]
+              }
+            ]
+          },
+          "ko": "오픈파일럿이 가감속하는 GM 엔진차(실버라도·이쿼녹스·트레일블레이저·트랙스·XT4·트래버스·엔클레이브·말리부)에서만 쓰입니다.",
+          "en": "Used only on GM engine cars under openpilot longitudinal control (Silverado, Equinox, Trailblazer, Trax, XT4, Traverse, Enclave, Malibu).",
+          "zh": "仅用于由 openpilot 控制加减速的 GM 燃油车（Silverado、Equinox、Trailblazer、Trax、XT4、Traverse、Enclave、Malibu）。"
+        }
+      ]
     },
     {
       "group": "주행튜닝",
@@ -4573,7 +6034,19 @@
       "default": 0,
       "unit": 1,
       "control": "select",
-      "options": {"ko": ["0 끔", "1 켬"], "en": ["0 Off", "1 On"], "zh": ["0 关闭", "1 开启"]}
+      "options": {"ko": ["0 끔", "1 켬"], "en": ["0 Off", "1 On"], "zh": ["0 关闭", "1 开启"]},
+      "inactive_when": [
+        {
+          "when": {
+            "not": {
+              "ref": "traverse_op_long"
+            }
+          },
+          "ko": "오픈파일럿이 가감속하는 트래버스에서만 쓰입니다.",
+          "en": "Used only on the Traverse under openpilot longitudinal control.",
+          "zh": "仅用于由 openpilot 控制加减速的 Traverse。"
+        }
+      ]
     },
     {
       "group": "주행튜닝",
@@ -4592,7 +6065,28 @@
       "default": 2,
       "unit": 1,
       "control": "select",
-      "options": {"ko": ["0 사용 안 함", "1 일찍 걸기", "2 일찍 걸기 + 예압"], "en": ["0 Off", "1 Brake earlier", "2 Brake earlier + prefill"], "zh": ["0 关闭", "1 提前制动", "2 提前制动 + 预压"]}
+      "options": {"ko": ["0 사용 안 함", "1 일찍 걸기", "2 일찍 걸기 + 예압"], "en": ["0 Off", "1 Brake earlier", "2 Brake earlier + prefill"], "zh": ["0 关闭", "1 提前制动", "2 提前制动 + 预压"]},
+      "inactive_when": [
+        {
+          "when": {
+            "any": [
+              {
+                "ref": "no_op_long"
+              },
+              {
+                "vehicle": "car",
+                "not_in": [
+                  "CHEVROLET_BOLT_EUV",
+                  "CHEVROLET_BOLT_ACC_PEDAL"
+                ]
+              }
+            ]
+          },
+          "ko": "카메라 종제어로 달리는 볼트 EUV에서만 쓰입니다.",
+          "en": "Used only on the Bolt EUV under camera longitudinal control.",
+          "zh": "仅用于摄像头纵向控制的 Bolt EUV。"
+        }
+      ]
     },
     {
       "group": "주행튜닝",
@@ -4609,7 +6103,19 @@
       "min": 0,
       "max": 60,
       "default": 18,
-      "unit": 2
+      "unit": 2,
+      "inactive_when": [
+        {
+          "when": {
+            "not": {
+              "ref": "traverse_op_long"
+            }
+          },
+          "ko": "오픈파일럿이 가감속하는 트래버스에서만 쓰입니다.",
+          "en": "Used only on the Traverse under openpilot longitudinal control.",
+          "zh": "仅用于由 openpilot 控制加减速的 Traverse。"
+        }
+      ]
     },
     {
       "group": "가속설정",
@@ -4894,7 +6400,17 @@
           "摄像头和减速带按路径"
         ]
       },
-      "risk": "high"
+      "risk": "high",
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "not_hyundai"
+          },
+          "ko": "현대·기아 차에서만 쓰입니다.",
+          "en": "Used only on Hyundai and Kia cars.",
+          "zh": "仅用于现代和起亚车型。"
+        }
+      ]
     },
     {
       "group": "감속제어",
@@ -4912,7 +6428,17 @@
       "default": 0,
       "unit": 1,
       "control": "toggle",
-      "risk": "high"
+      "risk": "high",
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "not_hyundai"
+          },
+          "ko": "현대·기아 차에서만 쓰입니다.",
+          "en": "Used only on Hyundai and Kia cars.",
+          "zh": "仅用于现代和起亚车型。"
+        }
+      ]
     },
     {
       "group": "감속제어",
@@ -4930,7 +6456,17 @@
       "default": 0,
       "unit": 1,
       "control": "toggle",
-      "risk": "high"
+      "risk": "high",
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "not_hyundai"
+          },
+          "ko": "현대·기아 차에서만 쓰입니다.",
+          "en": "Used only on Hyundai and Kia cars.",
+          "zh": "仅用于现代和起亚车型。"
+        }
+      ]
     },
     {
       "group": "감속제어",
@@ -4950,7 +6486,26 @@
       "control": "toggle",
       "risk": "high",
       "detail_parent": "VehicleNaviDecelCancel",
-      "detail_section": "camera"
+      "detail_section": "camera",
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "not_hyundai"
+          },
+          "ko": "현대·기아 차에서만 쓰입니다.",
+          "en": "Used only on Hyundai and Kia cars.",
+          "zh": "仅用于现代和起亚车型。"
+        },
+        {
+          "when": {
+            "param": "VehicleNaviDecelCancel",
+            "eq": 0
+          },
+          "ko": "차량 내비 감속 취소(VehicleNaviDecelCancel)가 꺼져 있습니다.",
+          "en": "Vehicle navigation decel cancel (VehicleNaviDecelCancel) is off.",
+          "zh": "车辆导航减速取消（VehicleNaviDecelCancel）已关闭。"
+        }
+      ]
     },
     {
       "group": "감속제어",
@@ -4970,7 +6525,26 @@
       "control": "toggle",
       "risk": "high",
       "detail_parent": "VehicleNaviDecelCancel",
-      "detail_section": "camera"
+      "detail_section": "camera",
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "not_hyundai"
+          },
+          "ko": "현대·기아 차에서만 쓰입니다.",
+          "en": "Used only on Hyundai and Kia cars.",
+          "zh": "仅用于现代和起亚车型。"
+        },
+        {
+          "when": {
+            "param": "VehicleNaviDecelCancel",
+            "eq": 0
+          },
+          "ko": "차량 내비 감속 취소(VehicleNaviDecelCancel)가 꺼져 있습니다.",
+          "en": "Vehicle navigation decel cancel (VehicleNaviDecelCancel) is off.",
+          "zh": "车辆导航减速取消（VehicleNaviDecelCancel）已关闭。"
+        }
+      ]
     },
     {
       "group": "감속제어",
@@ -4990,7 +6564,26 @@
       "control": "toggle",
       "risk": "high",
       "detail_parent": "VehicleNaviDecelCancel",
-      "detail_section": "bump"
+      "detail_section": "bump",
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "not_hyundai"
+          },
+          "ko": "현대·기아 차에서만 쓰입니다.",
+          "en": "Used only on Hyundai and Kia cars.",
+          "zh": "仅用于现代和起亚车型。"
+        },
+        {
+          "when": {
+            "param": "VehicleNaviDecelCancel",
+            "eq": 0
+          },
+          "ko": "차량 내비 감속 취소(VehicleNaviDecelCancel)가 꺼져 있습니다.",
+          "en": "Vehicle navigation decel cancel (VehicleNaviDecelCancel) is off.",
+          "zh": "车辆导航减速取消（VehicleNaviDecelCancel）已关闭。"
+        }
+      ]
     },
     {
       "group": "감속제어",
@@ -5010,7 +6603,26 @@
       "control": "toggle",
       "risk": "high",
       "detail_parent": "VehicleNaviDecelCancel",
-      "detail_section": "camera"
+      "detail_section": "camera",
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "not_hyundai"
+          },
+          "ko": "현대·기아 차에서만 쓰입니다.",
+          "en": "Used only on Hyundai and Kia cars.",
+          "zh": "仅用于现代和起亚车型。"
+        },
+        {
+          "when": {
+            "param": "VehicleNaviDecelCancel",
+            "eq": 0
+          },
+          "ko": "차량 내비 감속 취소(VehicleNaviDecelCancel)가 꺼져 있습니다.",
+          "en": "Vehicle navigation decel cancel (VehicleNaviDecelCancel) is off.",
+          "zh": "车辆导航减速取消（VehicleNaviDecelCancel）已关闭。"
+        }
+      ]
     },
     {
       "group": "감속제어",
@@ -5030,7 +6642,26 @@
       "control": "toggle",
       "risk": "high",
       "detail_parent": "VehicleNaviDecelCancel",
-      "detail_section": "camera"
+      "detail_section": "camera",
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "not_hyundai"
+          },
+          "ko": "현대·기아 차에서만 쓰입니다.",
+          "en": "Used only on Hyundai and Kia cars.",
+          "zh": "仅用于现代和起亚车型。"
+        },
+        {
+          "when": {
+            "param": "VehicleNaviDecelCancel",
+            "eq": 0
+          },
+          "ko": "차량 내비 감속 취소(VehicleNaviDecelCancel)가 꺼져 있습니다.",
+          "en": "Vehicle navigation decel cancel (VehicleNaviDecelCancel) is off.",
+          "zh": "车辆导航减速取消（VehicleNaviDecelCancel）已关闭。"
+        }
+      ]
     },
     {
       "group": "감속제어",
@@ -5048,7 +6679,17 @@
       "default": 0,
       "unit": 1,
       "control": "toggle",
-      "risk": "high"
+      "risk": "high",
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "not_hyundai"
+          },
+          "ko": "현대·기아 차에서만 쓰입니다.",
+          "en": "Used only on Hyundai and Kia cars.",
+          "zh": "仅用于现代和起亚车型。"
+        }
+      ]
     },
     {
       "group": "감속제어",
@@ -5085,7 +6726,17 @@
           "加速踏板忽略减速",
           "加速时暂停"
         ]
-      }
+      },
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "not_hyundai"
+          },
+          "ko": "현대·기아 차에서만 쓰입니다.",
+          "en": "Used only on Hyundai and Kia cars.",
+          "zh": "仅用于现代和起亚车型。"
+        }
+      ]
     },
     {
       "group": "감속제어",
@@ -5101,7 +6752,17 @@
       "min": 10,
       "max": 200,
       "default": 60,
-      "unit": 1
+      "unit": 1,
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "not_hyundai"
+          },
+          "ko": "현대·기아 차에서만 쓰입니다.",
+          "en": "Used only on Hyundai and Kia cars.",
+          "zh": "仅用于现代和起亚车型。"
+        }
+      ]
     },
     {
       "group": "감속제어",
