@@ -205,6 +205,7 @@ class AmbientScene:
     self.current_rgb = [WHITE, WHITE]
     self.fade_from = [0, 0]
     self.fade_from_rgb = [WHITE, WHITE]
+    self.fade_to_rgb = [WHITE, WHITE]
     self.target = [0, 0]
     self.target_rgb = [WHITE, WHITE]
     self.fade_started = 0
@@ -806,7 +807,11 @@ class AmbientScene:
     self.timers.cancel('fade')
     self._drop_pending_frames()
     self.fade_from = list(self.current)
-    self.fade_from_rgb = list(self.current_rgb)
+    # A dark zone has no color: one lighting up starts in its target color and one going dark keeps its own. The HUD
+    # mixed the colors anyway, so the overspeed red from the dark-off (whose color is white) lit up and went out through
+    # a pinkish white that looked white at night (2026-12-18).
+    self.fade_from_rgb = [target_rgb[z] if self.current[z] <= 0 else self.current_rgb[z] for z in range(2)]
+    self.fade_to_rgb = [self.fade_from_rgb[z] if target[z] <= 0 else target_rgb[z] for z in range(2)]
     self.target, self.target_rgb = target, target_rgb
     self.fade_started = self.now
     self.fade_ms = max(0, int(duration))
@@ -831,7 +836,9 @@ class AmbientScene:
       return math.floor(start + (end - start) * eased + 0.5)   # Math.round
 
     zones = [mix(self.fade_from[i], self.target[i]) for i in range(2)]
-    colors = [tuple(mix(self.fade_from_rgb[z][c], self.target_rgb[z][c]) for c in range(3)) for z in range(2)]
+    colors = [tuple(mix(self.fade_from_rgb[z][c], self.fade_to_rgb[z][c]) for c in range(3)) for z in range(2)]
+    if progress >= 1.0:
+      colors = list(self.target_rgb)   # a zone that went dark takes its target color unseen, so the fade counts as there
     self._apply_frame(zones, colors, progress >= 1.0)
     if progress < 1.0:
       self.timers.post('fade', self.now, FRAME_STEP_MS)

@@ -229,6 +229,40 @@ def test_the_quiet_switch_blocks_the_overspeed_warning():
   assert not rig.sent and not rig.scene.overspeed
 
 
+def seen_colors(rig):
+  """Zone 1 colors the module shows since the mark: the color at every brightness packet that lights zone 1."""
+  color, shown = None, []
+  for packet in rig.sent:
+    if is_color(packet):
+      color = tuple(packet[5:8])
+    elif is_brightness(packet) and packet[4] and packet[5] > 0 and color not in shown[-1:]:
+      shown.append(color)
+  return shown
+
+
+def test_the_overspeed_red_lights_up_and_goes_out_red_from_the_dark_off():
+  # 2026-12-18 night: the dark-off (white, both zones off) mixed into the warning's red over the fade, so the light came
+  # on and went out through a pinkish white that looked white and glaring at 1 %.
+  rig = driving(brightness=1)
+  dark = {**DRIVE, 'ambientOverride': off_override(rig.wall() / 1000)}
+  rig.feed(dark, brightness=1)
+  rig.run(1500, dark, brightness=1)
+  assert rig.sent[-1] == OFF
+  rig.mark()
+  rig.run(6000, dark, brightness=1, speed=110, limit=100)
+  assert rig.scene.overspeed and seen_colors(rig) == [RED], seen_colors(rig)
+  rig.run(5000, dark, brightness=1, speed=95, limit=100)
+  assert not rig.scene.overspeed and rig.sent[-1] == OFF
+  assert seen_colors(rig) == [RED], 'and it goes out red'
+  rig.mark()
+  rig.run(10000, dark, brightness=1, speed=95, limit=100)
+  assert not rig.sent, 'dark again: nothing more goes out'
+  rig.mark()
+  rig.feed({**DRIVE, 'ambientOverride': {'mode': 'auto'}}, brightness=30)
+  rig.run(1200, DRIVE, brightness=30)
+  assert seen_colors(rig) == [tuple(ORANGE)], 'the release fades in orange, not from white'
+
+
 def test_exit_courtesy_comes_back_when_the_quiet_switch_releases_at_ignition_off():
   rig = driving()
   quiet = quiet_override(rig.wall() / 1000)
