@@ -90,6 +90,11 @@ NNFF_ERROR_BLEND_SCALE_CARS = {"CHEVROLET_TRAVERSE": 0.5}
 NNFF_FRICTION_ERROR_TAU_CARS = {"CHEVROLET_TRAVERSE": 1.0}  # s
 NNFF_FRICTION_LP_ACCEL_BP = [0.5, 1.0]  # m/s^2 of desired lateral accel: none of the low-pass below, all of it above
 NNFF_HIGH_SPEED_BP = [45. / 3.6, 55. / 3.6]  # m/s: stock below, the car's change above, linear in between
+# Both Traverse changes above sit behind TraverseCurveSmooth (carrot web, Advanced torque, default on; user request
+# 2026-12-18 so the 12/17 steering stays one switch away). Read at 1 Hz like the other torque settings; a switch fades
+# over 1 s. Off is the stock computation (full blend, friction input = the error itself), as before these changes.
+CURVE_SMOOTH_PARAM = "TraverseCurveSmooth"
+CURVE_SMOOTH_FADE_FRAMES = 100  # 1 s at 100 Hz; counted in whole updates so on and off are exactly 1 and 0
 
 def get_low_speed_factor(v_ego, nn_table):
   # FrogPilot's NNFF (and twilsonco's original) uses the smaller NN low-speed table.
@@ -211,6 +216,13 @@ class LatControlTorque(LatControl):
     # Traverse: 1 s low-pass on the friction input's error from 55 km/h (see NNFF_FRICTION_ERROR_TAU_CARS)
     self.friction_error_tau = float(NNFF_FRICTION_ERROR_TAU_CARS.get(CP.carFingerprint, 0.0)) if CI.use_nnff else 0.0
     self.friction_error_lp = None
+    # TraverseCurveSmooth: share of both changes in use (1 on, 0 off, one CURVE_SMOOTH_FADE_FRAMES-th per update between)
+    self.curve_smooth_car = self.error_blend_scale != 1.0 or self.friction_error_tau > 0.0
+    self.params = Params()
+    self.curve_smooth_on = True
+    self.curve_smooth_on = self.read_curve_smooth()
+    self.curve_smooth_frames = CURVE_SMOOTH_FADE_FRAMES if self.curve_smooth_on else 0
+    self.curve_smooth_share = self.curve_smooth_frames / CURVE_SMOOTH_FADE_FRAMES
     pid_class = FrogPilotWindupPID if self.nnff_frogpilot_parity else PIDController
     self.pid = pid_class(self.torque_params.kp, self.torque_params.ki,
                          k_f=self.torque_params.kf, pos_limit=self.steer_max, neg_limit=-self.steer_max)
@@ -220,7 +232,6 @@ class LatControlTorque(LatControl):
 
     # carrot
     self.frame = 0
-    self.params = Params()
     self.lateralTorqueCustom = self.params.get_int("LateralTorqueCustom")
     self.read_torque_limit_p_filter()
     self.latAccelFactor_default = self.torque_params.latAccelFactor
@@ -301,6 +312,19 @@ class LatControlTorque(LatControl):
     self.torque_params.latAccelOffset = latAccelOffset
     self.torque_params.friction = friction
 
+  def read_curve_smooth(self) -> bool:
+    """TraverseCurveSmooth, read only on the cars with a change to switch. Only an explicit off (False, 0, "0") turns
+    it off: missing (also in a Params stand-in without defaults, e.g. the tuning simulator on a drive from before the
+    setting, which gives None, or 1/0 as ints) or unreadable is the default, on. A failed read keeps the last value,
+    so a flaky read never flips it."""
+    if not self.curve_smooth_car:
+      return False
+    try:
+      value = self.params.get(CURVE_SMOOTH_PARAM, return_default=True)
+    except Exception:
+      return self.curve_smooth_on
+    return value is None or str(value).strip().lower() not in ("0", "false")
+
   def read_torque_limit_p_filter(self):
     """LatTorqueLimitPFilter (0.01 s, 0 = off, at most 0.6 s) for the FrogPilot-parity PID; other cars keep their
     PID untouched. Params.get casts in Python (a corrupt value becomes the default); get_int's native std::stoi would
@@ -320,6 +344,10 @@ class LatControlTorque(LatControl):
     self.frame += 1
     if self.frame % 100 == 0:
       self.read_torque_limit_p_filter()
+      self.curve_smooth_on = self.read_curve_smooth()
+    step = 1 if self.curve_smooth_on else -1
+    self.curve_smooth_frames = min(max(self.curve_smooth_frames + step, 0), CURVE_SMOOTH_FADE_FRAMES)
+    self.curve_smooth_share = self.curve_smooth_frames / CURVE_SMOOTH_FADE_FRAMES
     if self.frame % 10 == 0:
       lateralTorqueCustom = self.params.get_int("LateralTorqueCustom")
       if lateralTorqueCustom > 0:
@@ -434,8 +462,10 @@ class LatControlTorque(LatControl):
         torque_from_measurement = self.torque_from_nn(nnff_measurement_input)
 
         pid_log.error = float(torque_from_setpoint - torque_from_measurement)
+        # TraverseCurveSmooth off (share 0): scale 1.0, the stock blend
+        blend_scale = 1.0 + self.curve_smooth_share * (self.error_blend_scale - 1.0)
         error_blend_factor = get_error_blend_factor(desired_lateral_accel, CS.vEgo, self.low_speed_error_blend,
-                                                    self.error_blend_scale)
+                                                    blend_scale)
         if error_blend_factor > 0.0:  # blend in stronger error response when in high lat accel
           nnff_error_input = [CS.vEgo, setpoint - measurement, lateral_jerk_setpoint - lateral_jerk_measurement, 0.0]
           torque_from_error = self.torque_from_nn(nnff_error_input)
@@ -452,8 +482,11 @@ class LatControlTorque(LatControl):
             self.friction_error_lp = error
           self.friction_error_lp += (error - self.friction_error_lp) * DT_CTRL / (self.friction_error_tau + DT_CTRL)
           slow_share = float(np.interp(CS.vEgo, NNFF_HIGH_SPEED_BP, [0.0, 1.0])) * \
-                       float(np.interp(abs(desired_lateral_accel), NNFF_FRICTION_LP_ACCEL_BP, [0.0, 1.0]))
-          friction_error = (1.0 - slow_share) * error + slow_share * self.friction_error_lp
+                       float(np.interp(abs(desired_lateral_accel), NNFF_FRICTION_LP_ACCEL_BP, [0.0, 1.0])) * \
+                       self.curve_smooth_share
+          # TraverseCurveSmooth off: the error itself; the low-pass keeps running so switching on mid-curve is smooth
+          if slow_share > 0.0:
+            friction_error = (1.0 - slow_share) * error + slow_share * self.friction_error_lp
         friction_input = self.lat_accel_friction_factor * friction_error + self.lat_jerk_friction_factor * lookahead_lateral_jerk
         nn_input = [CS.vEgo, desired_lateral_accel, friction_input, roll] \
                    + past_lateral_accels_desired + future_planned_lateral_accels \

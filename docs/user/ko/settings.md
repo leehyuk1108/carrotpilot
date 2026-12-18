@@ -243,7 +243,7 @@ Carrot Web 설정 화면에서는 다음 기능을 사용할 수 있습니다.
 | 조향감 | `SteerActuatorDelay`, `LatSmoothSec`, `LatSuspendAngleDeg`, `CustomSR`, `SteerRatioRate`, `LateralAccelLimit`, `LatJerkMax` | 조향 시점, 평활화, 일시중지 각도, 조향비, 횡가속도·횡저크 상한 |
 | [차로 변경](lane-change.md)·자동 턴 | `LaneChangeNeedTorque`, `LaneChangeDelay`, `LaneChangeBsd`, `LaneChangeBsmAbort`, `TraversePassNudge`, `LaneChangeFastCarWarn`, `LaneLineCheck`, `BlinkerLatchedTurn`, `LaneChangeLeverWait`, `AutoTurnControl`, `AutoTurnControlSpeedTurn`, `AutoTurnControlTurnEnd`, `AutoTurnMapChange` | 차로 변경 진입 조건, OBD 연결과 내비의 고속도로·도시고속도로·자동차전용도로 확인이 필요한 트래버스 반자동 추월·복귀, 뒤 빠른 차 경고와 ATC 동작 |
 | 레인모드 | `LatMpcPathCost`, `LatMpcMotionCost`, `LatMpcAccelCost`, `LatMpcJerkCost`, `LatMpcSteeringRateCost`, `LatMpcInputOffset`, `UseLaneLineSpeed`, `UseLaneLineCurveSpeed`, `AdjustLaneOffset` | 레인모드 MPC 가중치와 차선 사용 조건 |
-| 고급 토크·토크 계수 | `ChevroletSteerFF`, `LateralTorqueCustom`, `LateralTorqueAccelFactor`, `LateralTorqueFriction`, `LateralTorqueKpV`, `LateralTorqueKiV`, `LateralTorqueKf`, `LateralTorqueKd`, `LatTorqueLimitPFilter` | 커스텀 토크 제어 계수 |
+| 고급 토크·토크 계수 | `ChevroletSteerFF`, `LateralTorqueCustom`, `LateralTorqueAccelFactor`, `LateralTorqueFriction`, `LateralTorqueKpV`, `LateralTorqueKiV`, `LateralTorqueKf`, `LateralTorqueKd`, `LatTorqueLimitPFilter`, `TraverseCurveSmooth` | 커스텀 토크 제어 계수 |
 | 고급 토크·검색 전용 | `NNFF` | 토크 조향의 신경망 피드포워드 옵션 |
 | 고급 토크·조향 제한 | `CustomSteerMax`, `CustomSteerDeltaUp`, `CustomSteerDeltaDown`, `CustomSteerDeltaUpLC`, `CustomSteerDeltaDownLC` | 최대 조향 토크와 토크 변화율 제한 |
 
@@ -421,6 +421,14 @@ GM 차량의 `CustomSteerMax`는 300을 넘겨도 300으로 제한됩니다. 트
 - 주행 중에 바꿔도 1초 안에 반영됩니다.
 
 이 설정을 만든 이유: 토크 한도 근처에서는 앞먹임이 0.9쯤을 맡고 P가 나머지 0.1~0.15를 채웁니다. 차가 목표를 따라잡아 오차가 0을 지나면 P가 +에서 -로 뒤집히며 0.5초 만에 토크를 0.3쯤 빼고, 다시 뒤처지면 한도로 돌아갑니다. 트래버스 rlog(2026-11-20~23)에서 한도의 토크 하락 129번 중 125번이 P 때문이었고, 운전자 토크 제한은 80번 중 6번이었습니다. 횡가속 제한(`LateralAccelLimit`)을 3.0 위로 올리면 앞먹임이 한도에 더 오래 붙어 이런 일이 늘어납니다. 기기와 같은 제어 코드에 로그로 맞춘 조향 반응을 붙인 시뮬레이션(커브·회전 47곳)에서 0.3~0.6초로 걸렀더니 한도의 토크 하락이 20~32% 줄었고 목표 추종과 커브 출구는 거의 같았습니다. P를 낮추거나 앞먹임·적분을 늘리는 방법은 효과가 없었습니다. 토크 한도(3Nm) 자체가 물리적 한계라 완전히 없어지지는 않으며, 실차로는 아직 확인하지 않았습니다.
+
+`TraverseCurveSmooth`(고급 토크 › 토크 계수, 고속 커브 핸들 출렁임 줄이기, 기본 켜짐, 2026-12-18)는 트래버스가 NNFF로 시속 55km 이상 큰 커브(램프 등)를 손 놓고 돌 때 핸들이 1초에 한 번꼴로 5~7° 감겼다 풀리는 출렁임을 줄입니다. 원인은 핸들이 걸렸다가 튀어 요청을 넘는 순간, 큰 커브의 오차 보정과 마찰 보정 입력이 0.2초 만에 반대로 뒤집혀 토크를 끊는 것이었습니다.
+- 켜면: 큰 횡가속 오차 보정 비중을 절반으로(시속 45~55km에서 서서히), 마찰 보정 입력은 오차를 1초에 걸쳐 따라가게 합니다(원하는 횡가속도 0.5~1.0 m/s²에서 서서히).
+- 끄면: 12/18 새벽 업데이트(a2d44993) 전과 똑같은 계산입니다. 토크 증가·감소(`CustomSteerDeltaUp`·`Down`) 등 다른 설정은 켜든 끄든 그대로 적용됩니다.
+- 시속 45km 이하, 직선, 완만한 커브(원하는 횡가속도 0.5 m/s² 미만)에서는 그 순간의 계산이 켜든 끄든 같습니다.
+- 기록 재생(맥, 그 주행에 맞춘 모의 차량): 요청을 넘는 출렁임이 0.30 → 0.07, 0.09 → 0.06, 0.26 → 0.11 m/s²로 줄었습니다. 그 대신 맞춘 장면에서 차가 최대 4.6cm 더 안쪽으로 갔고, 다른 커브에 맞춘 모의 차량으로는 한 커브에서 12~15cm 더 밀렸습니다. 출렁임이 없던 커브에서는 요청 대비 오차가 10~45% 늘었습니다.
+- 트래버스가 NNFF로 달릴 때만 읽고, 다른 차에서는 저장해도 아무것도 바뀌지 않습니다. 메뉴는 GM 차량에서만 보입니다.
+- 주행 중에도 1초 안에 반영되고, 바뀔 때는 1초에 걸쳐 서서히 넘어갑니다. 실차 검증 전입니다.
 
 #### 운전자 개입 후 조향 복구
 

@@ -326,7 +326,7 @@ With `NavigationSetSpeed` enabled, `WIP-FR` SET engagement uses the greater of c
 | Steering feel | `SteerActuatorDelay`, `LatSmoothSec`, `LatSuspendAngleDeg`, `CustomSR`, `SteerRatioRate`, `LateralAccelLimit`, `LatJerkMax` | Timing, smoothing, suspension angle, steering ratio, lateral acceleration and jerk limits |
 | [Lane change](lane-change.md) and automatic turn | `LaneChangeNeedTorque`, `LaneChangeDelay`, `LaneChangeBsd`, `LaneChangeBsmAbort`, `TraversePassNudge`, `LaneChangeFastCarWarn`, `LaneLineCheck`, `BlinkerLatchedTurn`, `LaneChangeLeverWait`, `AutoTurnControl`, `AutoTurnControlSpeedTurn`, `AutoTurnControlTurnEnd`, `AutoTurnMapChange` | Lane-change entry, Traverse semi-automatic overtaking and return with OBD connected on navigation-confirmed motorways, urban expressways and motor vehicle-only roads, fast-car-behind warnings and ATC |
 | Lane mode | `LatMpcPathCost`, `LatMpcMotionCost`, `LatMpcAccelCost`, `LatMpcJerkCost`, `LatMpcSteeringRateCost`, `LatMpcInputOffset`, `UseLaneLineSpeed`, `UseLaneLineCurveSpeed`, `AdjustLaneOffset` | Lane-mode MPC weights and lane-line conditions |
-| Advanced torque | `ChevroletSteerFF`, `LateralTorqueCustom`, `LateralTorqueAccelFactor`, `LateralTorqueFriction`, `LateralTorqueKpV`, `LateralTorqueKiV`, `LateralTorqueKf`, `LateralTorqueKd`, `LatTorqueLimitPFilter` | Custom torque-control gains |
+| Advanced torque | `ChevroletSteerFF`, `LateralTorqueCustom`, `LateralTorqueAccelFactor`, `LateralTorqueFriction`, `LateralTorqueKpV`, `LateralTorqueKiV`, `LateralTorqueKf`, `LateralTorqueKd`, `LatTorqueLimitPFilter`, `TraverseCurveSmooth` | Custom torque-control gains |
 | Advanced torque, search only | `NNFF` | Neural-network feedforward for torque steering |
 | Steering limits | `CustomSteerMax`, `CustomSteerDeltaUp`, `CustomSteerDeltaDown`, `CustomSteerDeltaUpLC`, `CustomSteerDeltaDownLC` | Maximum torque and torque-rate limits |
 
@@ -505,6 +505,14 @@ Why: in a 2026-11-21 Malibu ASCM harness log (85-94 km/h) the car weaved in its 
 - A change applies within a second, also while driving.
 
 Why: near the torque limit the feed-forward carries about 0.9 and P the last 0.1-0.15. When the car catches up and the error crosses zero, P flips from + to - and takes about 0.3 of torque away in 0.5 s, then the car falls behind and P pushes back to the limit. In Traverse rlogs (2026-11-20 to 23), P caused 125 of 129 torque drops at the limit and the driver torque limit 6 of 80. Raising `LateralAccelLimit` above 3.0 keeps the feed-forward at the limit longer, so this happens more. In a simulation running the device's control code against a steering response fitted to the logs (47 curves and turns), filtering with 0.3-0.6 s cut the torque drops at the limit by 20-32% with nearly the same tracking and curve exit; lowering P or adding feed-forward or integrator did not help. The torque limit (3 Nm) itself is a physical limit, so it does not disappear entirely, and it has not been checked in a real car yet.
+
+`TraverseCurveSmooth` (Advanced torque › Torque coefficients, Calm the Wheel in Fast Curves, default on, 2026-12-18) reduces the 5-7 deg wind-and-unwind of the wheel, about once a second, when a Traverse on NNFF takes big curves such as ramps above 55 km/h hands off. The cause: when the wheel sticks and then jumps past the request, the big-curve error response and the friction input flip within 0.2 s and cut the torque.
+- On: the high-lateral-accel error response gets half its weight (fading in over 45-55 km/h), and the friction input follows the error over 1 s (fading in over 0.5-1.0 m/s² of desired lateral accel).
+- Off: the same computation as before the 12/18 early-morning update (a2d44993). The torque rate (`CustomSteerDeltaUp`/`Down`) and every other setting apply either way.
+- Below 45 km/h, on straights and in gentle bends (desired lateral accel under 0.5 m/s²) the computation at that moment is the same on or off.
+- Log replay (Mac, plants fitted to that drive): the wobble beyond the request fell 0.30 → 0.07, 0.09 → 0.06 and 0.26 → 0.11 m/s². In exchange the car ran up to 4.6 cm further inward in the fitted scenes, and 12-15 cm further out in one curve with a plant fitted on other curves; in curves without wobble the error against the request grew 10-45%.
+- Read only when a Traverse runs NNFF; on other cars saving it changes nothing. The menu shows it on GM cars only.
+- Applies within a second, even while driving, and a switch fades over 1 s. Not yet checked in the car.
 
 #### Steering recovery after driver intervention
 
