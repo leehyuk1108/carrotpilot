@@ -23,6 +23,7 @@ globalThis.CarrotIntroI18n = {
     carTitle: "차량을 선택하세요",
     carBackToList: "목록으로",
     carEmpty: "지원 차량 목록을 불러오지 못했어요.",
+    carAuto: "목록에 없어요 · 자동 인식으로 둘게요",
 
     hdaTitle: "HDA 종류",
     hda1: "HDA1",
@@ -59,8 +60,18 @@ globalThis.CarrotIntroI18n = {
     ],
     legalAck: "확인했습니다",
 
+    /* 로그 보내는 법 — 메뉴 이름은 실제 화면 문구(translations)와 같게 */
+    logsTitle: "문제가 생기면 로그를 보내 주세요",
+    logsSteps: [
+      "주행 중에는 시각과 증상만 기억해 두고, 안전한 곳에 주차해요.",
+      "당근웹 위쪽 메뉴에서 <b>로그 › 대시캠</b>을 열어요.",
+      "오른쪽 위 메뉴에서 <b>최근 5개 전송</b>을 눌러요. 정확한 구간은 체크해서 <b>선택 전송</b>으로 보낼 수도 있어요.",
+      "<b>무엇이 문제였나요?</b> 칸에 증상을 한 줄 적고 보내면 끝이에요.",
+    ],
+    logsNext: "알겠어요",
+
     outTitle: "준비됐어요",
-    outSub: "궁금한 점은 언제든\n당근서버에 물어보세요.",
+    outSub: "이 차에서 효과 없는 설정은\n설정 화면에서 회색으로 접혀 있어요.\n궁금한 점은 언제든 당근서버에 물어보세요.",
     start: "시작하기",
     previewDone: "미리보기 닫기",
 
@@ -79,6 +90,7 @@ globalThis.CarrotIntroI18n = {
 
     carTitle: "Choose your car",
     carBackToList: "Back to list",
+    carAuto: "Not listed · let it detect the car",
     carEmpty: "Could not load the supported car list.",
 
     hdaTitle: "HDA generation",
@@ -107,8 +119,17 @@ globalThis.CarrotIntroI18n = {
     ],
     legalAck: "I understand",
 
+    logsTitle: "Something went wrong? Send the logs",
+    logsSteps: [
+      "While driving, just note the time and what happened, then park somewhere safe.",
+      "In Carrot Web, open <b>Logs › Dashcam</b> from the top menu.",
+      "In the top-right menu, tap <b>Upload recent 5</b>. To send an exact stretch, tick its segments and use <b>Upload selected</b>.",
+      "Write one line in <b>What went wrong?</b> and send. That's it.",
+    ],
+    logsNext: "Got it",
+
     outTitle: "You're all set",
-    outSub: "Questions? Just ask\non the Carrot server.",
+    outSub: "Settings with no effect on this car\nare greyed out and folded in Settings.\nQuestions? Just ask on the Carrot server.",
     start: "Start",
     previewDone: "Close preview",
 
@@ -128,6 +149,7 @@ globalThis.CarrotIntroI18n = {
     carTitle: "请选择车辆",
     carBackToList: "返回列表",
     carEmpty: "无法加载支持的车辆列表。",
+    carAuto: "列表里没有 · 交给自动识别",
 
     hdaTitle: "HDA 代次",
     hda1: "HDA1",
@@ -155,8 +177,17 @@ globalThis.CarrotIntroI18n = {
     ],
     legalAck: "我已知悉",
 
+    logsTitle: "遇到问题时请发送日志",
+    logsSteps: [
+      "行驶中只需记住时间和现象，然后在安全的地方停车。",
+      "在当根网页顶部菜单打开 <b>日志 › 行车记录</b>。",
+      "在右上角菜单点 <b>发送最近 5 个</b>。要发送准确的片段，可勾选后用 <b>发送所选</b>。",
+      "在 <b>出了什么问题？</b> 一栏写一句现象再发送即可。",
+    ],
+    logsNext: "知道了",
+
     outTitle: "准备就绪",
-    outSub: "有任何疑问\n欢迎在当根服务器提问。",
+    outSub: "对这辆车无效的设置\n在设置页面中显示为灰色并折叠。\n有任何疑问欢迎在当根服务器提问。",
     start: "开始",
     previewDone: "关闭预览",
 

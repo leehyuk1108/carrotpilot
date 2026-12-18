@@ -2,7 +2,7 @@
 
 /* 5단계 — 법적 고지
  *
- * 마지막 인사(step6_outro) 바로 앞. 복원 경로를 포함해 모든 사용자가 거친다 —
+ * 로그 보내는 법·마지막 인사 앞. 복원 경로를 포함해 모든 사용자가 거친다 —
  * 건너뛸 수 있으면 고지가 아니다.
  *
  * 다른 단계는 "선택 = 진행" 이지만 여기는 고를 게 없다.
@@ -30,7 +30,7 @@ CarrotIntro.register({
       <button class="intro-cta" type="button" data-ack>${t("legalAck")}</button>`;
 
     el.querySelector("[data-ack]").addEventListener("click", () => {
-      CarrotIntroShell.goTo("outro");
+      CarrotIntroShell.goTo(CarrotIntro.nextAfter("legal") || "outro");
     });
   },
 });

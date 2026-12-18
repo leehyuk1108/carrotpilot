@@ -2,7 +2,7 @@
 
 /* 4단계 — 주행제어 방식 (프리셋)
  *
- * 선택하면 서버가 param 7개를 한 번에 적용한다.
+ * 현대·기아·제네시스만 거친다(hkgOnly). 선택하면 서버가 param 7개를 한 번에 적용한다.
  * 값은 server/features/intro/presets.py 가 갖는다 — 여기서는 이름만 보낸다.
  *
  * ── 세 방식이 실제로 뭐가 다른가 (opendbc 코드 기준) ──
@@ -40,6 +40,11 @@ CarrotIntro.register({
   id: "control",
   file: "step4_control.js",
   flow: true,
+  /* 질문(하네스 위치)도 프리셋 값(HyundaiCameraSCC 등)도 현대·기아·제네시스 것이다.
+     다른 차에서 고르면 AutoEngage 2·AutoCruiseControl 1·SpeedFromPCM 2 가 써져
+     GM 의 자동 재출발·자동 크루즈·설정속도 표시까지 바뀐다. 서버도 막는다
+     (features/intro/presets.py: preset_allowed_for). */
+  hkgOnly: true,
 
   render(el) {
     const { t, ctx, br } = CarrotIntro;

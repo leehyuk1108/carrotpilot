@@ -572,8 +572,8 @@ function renderModels(maker) {
 function stripMaker(fullLine, maker) {
   const prefix = maker + " ";
   if (fullLine.startsWith(prefix)) return fullLine.slice(prefix.length).trim();
-  const sp = fullLine.split(" ");
-  if (sp.length >= 2) return sp.slice(1).join(" ").trim();
+  // Grouped under another maker (features/cars.py MAKER_ALIASES, e.g.
+  // "CT6-2019 Advanced ACC" under Cadillac): the whole name is the model.
   return fullLine.trim();
 }
 

@@ -23,7 +23,8 @@
  *   { "Hyundai": ["Hyundai Elantra 2017-18", ...], "Kia": [...], ... }
  * 제조사 = 이름의 첫 토큰. 연식이 범위인 항목("2023-2024")도 그대로 나온다.
  *
- * 현대·기아·제네시스면 3단계(HDA)로, 아니면 4단계(주행제어)로. */
+ * 현대·기아·제네시스면 HDA → 주행제어로, 아니면 둘 다 건너뛰고 법적 고지로
+ * (CarrotIntro.nextAfter). */
 
 /* 0단계에서 불러 미리 받아둔다. 사용자가 언어를 고르는 동안 끝나므로
    2단계 진입 때 목록이 뒤늦게 채워지며 튀지 않는다. */
@@ -70,14 +71,24 @@ CarrotIntro.register({
         return;
       }
 
+      /* 맨 끝 행은 고르지 않고 넘어가는 길이다. 목록에 없는 차, 어떤 항목인지
+         모르는 사람이 여기서 막히면 안 된다. CarSelected3 를 쓰지 않으니
+         시동 때 지문 인식이 차를 정하고, 현대 전용 단계(HDA·주행제어)도 건너뛴다. */
       list.innerHTML = names.map((mk) => `
         <button class="intro-opt" type="button" data-maker="${escapeHtml(mk)}">
           <span>${escapeHtml(mk)}</span>
           <span class="intro-list__count">${(makers[mk] || []).length}</span>
-        </button>`).join("");
+        </button>`).join("") + `
+        <button class="intro-opt intro-opt--auto" type="button" data-auto>
+          ${t("carAuto")}
+        </button>`;
 
       list.querySelectorAll("[data-maker]").forEach((opt) => {
         opt.addEventListener("click", () => drawModels(opt.dataset.maker));
+      });
+      list.querySelector("[data-auto]").addEventListener("click", (ev) => {
+        Object.assign(ctx, { car: "", maker: "", hda: null, preset: null });
+        CarrotIntroShell.pick(ev.currentTarget, CarrotIntro.nextAfter("car"));
       });
       list.scrollTop = 0;
     }
@@ -104,13 +115,16 @@ CarrotIntro.register({
           const full = opt.dataset.car;
           ctx.car = full;
           ctx.maker = mk;
-          if (!isHkg()) ctx.hda = null;   // 비HKG 는 CanfdHDA2 를 건드리지 않는다
+          if (!isHkg()) {
+            ctx.hda = null;     // 비HKG 는 CanfdHDA2 를 건드리지 않는다
+            ctx.preset = null;  // 현대를 골랐다가 돌아와 다른 차로 바꾸면 고른 프리셋도 버린다
+          }
 
           /* 정상 설치에서는 기존 공용 setParam/라벨 갱신을 그대로 쓰고,
              터미널 프리뷰에서는 같은 API 파사드가 장치 쓰기를 차단한다. */
           CarrotIntroApi.setCar(full, stripMaker(full, mk)).catch(() => {});
 
-          CarrotIntroShell.pick(opt, isHkg() ? "hda" : "control");
+          CarrotIntroShell.pick(opt, CarrotIntro.nextAfter("car"));
         });
       });
       list.scrollTop = 0;

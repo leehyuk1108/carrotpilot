@@ -204,6 +204,8 @@ The first-run presets currently start with these values:
 
 The ADAS preset enabling corner radar means that its harness can access such a configuration. It does not mean that every ADAS-equipped vehicle has validated corner-radar messages.
 
+These presets are for Hyundai, Kia and Genesis only. Choosing another maker in the first-run guide skips the HDA and driving-control steps, and the server does not apply a preset to another maker's car (from 2026-12-18).
+
 ## Verification order
 
 1. Confirm the vehicle, model year, trim, HDA generation, and exact harness location.

@@ -90,7 +90,7 @@
       "kind": "bundle",
       "source": "src/entries/intro.js",
       "path": "js/generated/intro.js",
-      "hash": "55a2e10651637ddc952418d3e5d2d45f38c626a711492824d3a38bc5f24e3664"
+      "hash": "a4c18408c5c852c941bcca5d3da32bf3b90218727c8e243c05ec906d84c6643d"
     },
     {
       "id": "design-tokens.styles",
@@ -160,7 +160,7 @@
       "kind": "bundle",
       "source": "src/entries/intro.css",
       "path": "css/generated/intro.css",
-      "hash": "2bab523e68f30faadee22c63ed8d6fad0703696194c4bcae8b4a66af6bf2104a"
+      "hash": "4e87f40ab37626a766a8f7cb3c75c9225e6919d3c22c17af86daccc26b027d92"
     },
     {
       "id": "vision.webgl2.worker",

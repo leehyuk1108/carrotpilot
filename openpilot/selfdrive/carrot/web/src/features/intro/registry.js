@@ -10,7 +10,9 @@
  *     id:      "car",                 고유 id. 이동은 전부 이 id 로 한다.
  *     file:    "step2_car.js",        (개발 표시용)
  *     flow:    true,                  본 흐름에 속하는가 (restore 는 false)
- *     hkgOnly: true,                  현대·기아·제네시스일 때만 (선택)
+ *     hkgOnly: true,                  현대·기아·제네시스일 때만 (선택). HDA·주행제어(하네스 프리셋)가
+ *                                     그렇다. 다른 브랜드에는 뜻이 없는 질문이고, 프리셋은 그 차의
+ *                                     AutoEngage·AutoCruiseControl·SpeedFromPCM 까지 바꾼다.
  *     render(el) -> cleanup?          el 은 .intro-col. 정리 함수를 반환할 수 있다.
  *   }
  *
@@ -66,6 +68,14 @@ globalThis.CarrotIntro = (() => {
   /* 진행 표시용 — 현재 조건에서 실제로 거치게 될 단계들 */
   const flow = () => steps.filter((s) => s.flow && (!s.hkgOnly || isHkg()));
 
+  /* 지금 조건에서 id 다음에 올 단계. 차를 고른 뒤 어디로 갈지를 단계마다
+     따로 적지 않고 flow() 하나로 정한다 — 현대가 아니면 HDA·주행제어를 건너뛴다. */
+  const nextAfter = (id) => {
+    const order = flow();
+    const at = order.findIndex((s) => s.id === id);
+    return at >= 0 && at + 1 < order.length ? order[at + 1].id : null;
+  };
+
   /* 문구 */
   const t = (key) => {
     const pack = CarrotIntroI18n[ctx.lang] || CarrotIntroI18n.ko;
@@ -86,7 +96,7 @@ globalThis.CarrotIntro = (() => {
     } catch (_) {}
   }
 
-  return { steps, register, get, flow, ctx, reset, isHkg, PRESET_NAMES, t, br, assetUrl, applyLang };
+  return { steps, register, get, flow, nextAfter, ctx, reset, isHkg, PRESET_NAMES, t, br, assetUrl, applyLang };
 })();
 
 /* ═══════════════════════════════════════════════════════════
@@ -148,6 +158,13 @@ globalThis.CarrotIntroIcons = {
     <path class="stroke" d="M60 24v42"/>
     <path class="stroke" d="M43 50l17 16 17-16"/>
     <path class="stroke" d="M26 80v10c0 3 3 6 6 6h56c3 0 6-3 6-6V80"/></svg>`,
+
+  /* 로그 보내기 — 받아 담는 "설정 불러오기" 와 반대 방향. 화살표가 올라가고
+     받침은 맥락(soft)이라 두 아이콘이 나란히 봐도 구분된다. */
+  logs: `<svg class="intro-icon" viewBox="0 0 120 120" aria-hidden="true">
+    <path class="stroke" d="M60 70V26"/>
+    <path class="stroke" d="M43 42l17-16 17 16"/>
+    <path class="soft" d="M26 80v10c0 3 3 6 6 6h56c3 0 6-3 6-6V80"/></svg>`,
 
   /* 법적 고지 — 문서 + 느낌표. 모서리 접힘은 문서 외곽선과 맞물린다.
      경고 삼각형을 쓰지 않은 이유: 삼각형은 "위험"이고 이건 "고지"다. */

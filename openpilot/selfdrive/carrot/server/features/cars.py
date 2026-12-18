@@ -7,6 +7,13 @@ from aiohttp import web
 
 
 SUPPORTED_CAR_GLOB = "/data/params/d/SupportedCars*"
+# car_docs names whose first word is not the maker. CarSelected3 must keep the
+# exact name (get_selected_car_platform matches doc.name), so only the group key
+# changes. Without this "CT6-2019" showed up as its own maker in the car list.
+MAKER_ALIASES = {
+  "CT6-2019": "Cadillac",
+}
+
 SUPPORTED_CAR_BRANDS = (
   "hyundai",
   "gm",
@@ -32,9 +39,8 @@ def load_supported_cars() -> Tuple[List[str], Dict[str, List[str]]]:
           parts = line.split(" ", 1)
           if len(parts) < 2:
             continue
-          maker, rest = parts[0], parts[1].strip()
-          full = f"{maker} {rest}"
-          makers.setdefault(maker, set()).add(full)
+          full = f"{parts[0]} {parts[1].strip()}"
+          makers.setdefault(MAKER_ALIASES.get(parts[0], parts[0]), set()).add(full)
     except Exception:
       continue
 
@@ -47,7 +53,7 @@ def load_supported_cars() -> Tuple[List[str], Dict[str, List[str]]]:
           parts = line.split(" ", 1)
           if len(parts) < 2:
             continue
-          maker = parts[0]
+          maker = MAKER_ALIASES.get(parts[0], parts[0])
           makers.setdefault(maker, set()).add(line)
     except Exception:
       continue

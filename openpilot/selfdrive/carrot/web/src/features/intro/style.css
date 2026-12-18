@@ -287,6 +287,19 @@
   border-bottom: 1px solid color-mix(in srgb, var(--md-outline-var) 18%, transparent);
 }
 .intro-opt--up::before { content: "←"; }
+
+/* 제조사 목록 끝의 "자동 인식으로 두기" — 선택지가 아니라 넘어가는 길이라
+   되돌아가기 행처럼 낮은 위계로, 위쪽에 구분선을 둔다. */
+.intro-list .intro-opt--auto {
+  justify-content: flex-start;
+  font-size: var(--intro-meta);
+  font-weight: 600;
+  color: color-mix(in srgb, var(--md-outline-var) 68%, transparent);
+  padding-top: var(--sp-sm);
+  margin-top: var(--sp-xs);
+  border-top: 1px solid color-mix(in srgb, var(--md-outline-var) 18%, transparent);
+}
+.intro-list .intro-opt--auto:hover { color: var(--md-primary); }
 .intro-opt--up:hover { color: var(--md-primary); }
 
 /* ── 법적 고지 본문 ──
@@ -310,6 +323,32 @@
   text-wrap: pretty;
 }
 
+/* ── 로그 보내는 법 ──
+   순서가 있는 짧은 안내라 번호를 단다. 글은 고지 본문과 같은 읽는 글 스타일. */
+.intro-howto {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-sm);
+  width: 100%;
+  margin: 0;
+  padding-inline-start: 1.4em;
+  max-height: min(46dvh, 360px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+/* 번호 목록이라 휴대폰 세로 화면에서도 왼쪽 정렬을 유지한다
+   (가운데 정렬이면 번호와 줄 시작이 어긋난다). */
+.intro-howto__item {
+  text-align: left;
+  max-width: none;
+  font-size: var(--intro-desc);
+  line-height: 1.6;
+  text-wrap: pretty;
+}
+.intro-howto li::marker {
+  color: var(--md-primary);
+  font-weight: 700;
+}
 /* 보조 수치는 행 이름보다 조용하되 읽히긴 해야 한다.
    행과 같은 색 계열을 쓰고 크기로만 위계를 만든다 (약 0.75×). */
 .intro-list__count {

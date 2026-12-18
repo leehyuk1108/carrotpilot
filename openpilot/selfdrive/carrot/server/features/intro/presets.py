@@ -24,6 +24,14 @@ Changing it makes the two presets identical — do not "tidy" it away.
 
 CanfdHDA2 is NOT part of a preset. It comes from the HDA step and is only
 written for Hyundai/Kia/Genesis; other brands keep whatever they had.
+
+The presets themselves are Hyundai/Kia/Genesis only too (2026-12-18). The
+question is where a Hyundai harness sits, and the values are not neutral on
+other brands: on a GM car AutoEngage 2 turns on the auto resume and the cruise
+main switch (gm/auto_resume.py, gm/carstate.py), AutoCruiseControl 1 the auto
+cruise engage (gm/carcontroller.py) and SpeedFromPCM 2 the set speed shown
+(car/cruise.py). The intro skips the step for other cars and the server
+refuses a preset once the car is known to be another brand.
 """
 from __future__ import annotations
 
@@ -65,6 +73,28 @@ PRESET_NAMES = tuple(PRESETS.keys())
 
 # Set from the HDA step, not from a preset. Hyundai/Kia/Genesis only.
 HDA_PARAM = "CanfdHDA2"
+
+# /api/cars maker keys (first word of the car_docs name) that take the presets.
+# opendbc files all three under brand "hyundai".
+HKG_MAKERS = ("Hyundai", "Kia", "Genesis")
+# CarSelected3's params_keys.h default: no car chosen.
+NO_SELECTED_CAR = ("", "MOCK")
+
+
+def preset_allowed_for(selected_car: str | None, brand: str | None) -> bool:
+  """Whether a preset may be applied to this car.
+
+  selected_car is CarSelected3 (the car_docs name the intro or the car picker
+  wrote, e.g. "Hyundai Sonata 2020"); it decides, because it forces the
+  fingerprint at the next start. Without one, brand is the last start's
+  CarParams brand. With neither the car is unknown and the old behaviour stays.
+  """
+  car = str(selected_car or "").strip()
+  if car and car.upper() not in NO_SELECTED_CAR:
+    return car.split()[0] in HKG_MAKERS
+  if brand:
+    return str(brand) == "hyundai"
+  return True
 
 
 def get_preset(name: str) -> Dict[str, int] | None:

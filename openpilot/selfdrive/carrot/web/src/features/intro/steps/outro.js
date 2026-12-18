@@ -3,7 +3,7 @@
 /* 6단계 — 마무리 (마지막)
  *
  * 여기서 실제 쓰기가 일어난다:
- *   1. apply_preset  — 서버가 param 7개 일괄 적용 (복원 경로에서는 건너뜀)
+ *   1. apply_preset  — 서버가 param 7개 일괄 적용 (복원 경로·현대가 아닌 차에서는 건너뜀)
  *   2. complete      — /data/carrot/state/intro.json 에 완료 기록
  *
  * 복원으로 온 경우(ctx.restored)에는 프리셋을 적용하지 않는다.
@@ -17,7 +17,7 @@ CarrotIntro.register({
   flow: true,
 
   render(el) {
-    const { t, br, ctx } = CarrotIntro;
+    const { t, br, ctx, isHkg } = CarrotIntro;
 
     el.innerHTML = `
       ${CarrotIntroIcons.chill}
@@ -31,7 +31,7 @@ CarrotIntro.register({
       cta.disabled = true;
 
       try {
-        if (ctx.preset && !ctx.restored) await CarrotIntroApi.applyPreset(ctx.preset);
+        if (ctx.preset && !ctx.restored && isHkg()) await CarrotIntroApi.applyPreset(ctx.preset);
         await CarrotIntroApi.complete(ctx.restored ? "restored_file" : "user_finished");
       } catch (err) {
         /* 완료 기록에 실패하면 다음 접속에 인트로가 또 뜬다.

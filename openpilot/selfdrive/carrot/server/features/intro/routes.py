@@ -21,7 +21,7 @@ from aiohttp import web
 
 from ...services.params import HAS_PARAMS, clamp_numeric, set_param_value
 from ...services.settings import get_settings_cached
-from .presets import PRESET_NAMES, get_preset
+from .presets import PRESET_NAMES, get_preset, preset_allowed_for
 from .state import (
   REASON_FINISHED,
   intro_bootstrap,
@@ -70,6 +70,25 @@ def _apply_preset_sync(name: str) -> Dict[str, Any]:
   return {"applied": applied, "failed": failed}
 
 
+def _preset_car() -> tuple[str, str]:
+  """CarSelected3 and the last start's brand, for preset_allowed_for. A value
+  that cannot be read is empty (unknown)."""
+  selected = ""
+  try:
+    from ...services.params import Params
+    raw = Params().get("CarSelected3")
+    selected = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else str(raw or "")
+  except Exception:
+    selected = ""
+  brand = ""
+  try:
+    from ...services.settings import current_vehicle_facts
+    brand = str((current_vehicle_facts() or {}).get("brand") or "")
+  except Exception:
+    brand = ""
+  return selected, brand
+
+
 async def api_state(_request: web.Request) -> web.Response:
   return web.json_response({"ok": True, **intro_bootstrap(), "state": read_intro_state()})
 
@@ -111,6 +130,16 @@ async def api_apply_preset(request: web.Request) -> web.Response:
     return web.json_response(
       {"ok": False, "error": f"unknown preset: {preset}", "known": list(PRESET_NAMES)},
       status=400,
+    )
+
+  selected, brand = await asyncio.to_thread(_preset_car)
+  if not preset_allowed_for(selected, brand):
+    # Hyundai/Kia/Genesis harness presets; on another brand they would change its
+    # AutoEngage/AutoCruiseControl/SpeedFromPCM (presets.py). An old cached intro
+    # script could still send one.
+    return web.json_response(
+      {"ok": False, "error": "presets are for Hyundai/Kia/Genesis only", "car": selected, "brand": brand},
+      status=409,
     )
 
   try:

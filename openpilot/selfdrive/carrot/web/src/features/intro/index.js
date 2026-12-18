@@ -7,5 +7,6 @@ import "./steps/car.js";
 import "./steps/hda.js";
 import "./steps/control.js";
 import "./steps/legal.js";
+import "./steps/logs.js";
 import "./steps/outro.js";
 import "./shell.js";

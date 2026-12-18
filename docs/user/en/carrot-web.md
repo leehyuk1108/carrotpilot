@@ -19,6 +19,19 @@ Select the white carrot icon on the device to show a large QR code for its curre
 
 Carrot Web is a local device-management interface. Do not expose it directly to the internet or give its address, a remote-support link, or terminal access to an untrusted person.
 
+### First-run guide
+
+On a freshly installed device, opening Carrot Web the first time shows a short guide. A device already in use (a car was chosen, a setting was changed, or a car was recognized) does not get it. Type `carrot web-intro` in `Terminal` to replay it as a preview; the preview saves nothing.
+
+1. **Language:** Korean, English or Chinese. `Import settings` restores a backup file right away.
+2. **Car:** choose the maker, then the model. The chosen car is used to recognize the car at the next start (`CarSelected3`). If it is not listed, or you are unsure, tap `Not listed · let it detect the car` at the bottom: nothing is written and the car is detected at start.
+3. **HDA generation and driving control:** only for Hyundai, Kia and Genesis. Driving control is a set of settings matched to where the harness is connected, applied at the end. The questions mean nothing on other makers, so they are skipped. The server also refuses that set for a car chosen as another maker (or recognized as one at the last start) (from 2026-12-18).
+4. **Legal notice**
+5. **Sending logs:** how to send logs when something goes wrong: `Logs › Dashcam`, `Upload recent 5` (or tick segments and `Upload selected`), and a line in `What went wrong?`. See [Sending dashcam logs for analysis](dashcam-log-sharing.md).
+6. **Ready:** finishing records completion on the device, so the guide does not come back.
+
+In the car list, the Cadillac CT6 (`CT6-2019 Advanced ACC`) used to show as a separate maker named `CT6-2019`. It is now under Cadillac. The car name itself is unchanged, so recognition is not affected.
+
 ## Pages at a glance
 
 A wide display (a PC, a tablet, an unfolded Fold, a phone held sideways) shows the left rail, and Settings shows the groups on the left and the items on the right. A portrait phone shows the floating bottom bar and one column. Below 1000 px (an unfolded Fold) the rail is narrower, the Tools notifications pull down from the top and Logs stacks each route card. On very wide screens the settings items and the Tools cards keep a readable width.
