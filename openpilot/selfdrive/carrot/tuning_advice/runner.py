@@ -446,7 +446,7 @@ def analyse(root: str, state_dir: str, route: str | None, drive_state, exclude_c
   settings_note = None
   if drive.wall_start is not None and drive.segments:
     end = drive.wall_start + 60.0 * (max(s.number for s in drive.segments) + 1)
-    changes = tuning_changes(state_dir, drive.wall_start, end, set(advise.drive_settings({})))
+    changes = tuning_changes(state_dir, drive.wall_start, end, advise.tracked_settings(drive.car_fingerprint))
 
     def lat_minutes(parts):
       return metrics.drive_metrics([(s.a, extract.C) for s in parts], 3.0, checkpoint=job.checkpoint)["lat_minutes"]

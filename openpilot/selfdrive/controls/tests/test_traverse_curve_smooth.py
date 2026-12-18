@@ -1,6 +1,7 @@
 """TraverseCurveSmooth (carrot web, default on, 2026-12-18): switches the Traverse's two fast-curve changes (half error
 blend from 55 km/h, 1 s friction-input low-pass) as one. Off must be the stock computation exactly; on the change
-as built; a switch fades over 1 s; other cars never read it."""
+as built; on only for a stored true (as carrot web shows it), a missing value or failed read keeps the last state;
+a switch fades over 1 s; other cars never read it."""
 import json
 import re
 from pathlib import Path
@@ -26,6 +27,8 @@ class Switch:
       self.reads += 1
       if isinstance(self.value, Exception):
         raise self.value
+      if self.value is None and k.get("return_default"):
+        return True      # as the native read: no value (or a failed open) becomes the registry default, "1"
       return self.value
     return self.real.get(key, *a, **k)
 
@@ -104,8 +107,8 @@ def test_off_is_stock_exactly(steer_ff, v_kph, desired):
   assert all(o[3] == 0.0 for o in off)
 
 
-@pytest.mark.parametrize("value", [True, 1, "1", None, "garbage"])
-def test_on_unless_explicitly_off(value):
+@pytest.mark.parametrize("value", [True, 1])
+def test_on_when_stored_on(value):
   angles = LONG[:120]
   _, _, on = run("CHEVROLET_TRAVERSE", 70, angles, [value] * len(angles))
   _, _, built = run("CHEVROLET_TRAVERSE", 70, angles, [True] * len(angles))
@@ -115,24 +118,32 @@ def test_on_unless_explicitly_off(value):
   assert max(abs(o[2] - r[2]) for o, r in zip(on, ref)) > 0.05   # on really differs from stock here
 
 
-@pytest.mark.parametrize("value", [False, 0, "0", "false"])
-def test_explicit_off_values(value):
+@pytest.mark.parametrize("value", [False, 0, "garbage", "1", 2, 1.5])   # the real BOOL read gives only True/False
+def test_any_other_stored_value_is_off(value):
   angles = LONG[:120]
   _, _, off = run("CHEVROLET_TRAVERSE", 70, angles, [value] * len(angles))
   assert [o[:3] for o in off] == [r[:3] for r in stock(70, angles)]
 
 
-def test_a_failed_read_keeps_the_last_value():
+@pytest.mark.parametrize("failure", [None, KeyError("TraverseCurveSmooth"), OSError("read")])
+@pytest.mark.parametrize("state", [False, True])
+def test_a_failed_read_keeps_the_last_value(failure, state):
+  """None is what the native read gives when it cannot open the file (Codex review: one EACCES flipped it on)."""
   n = len(LONG)
-  _, _, out = run("CHEVROLET_TRAVERSE", 70, LONG, [False] * 150 + [KeyError("TraverseCurveSmooth")] * (n - 150))
-  assert all(o[3] == 0.0 for o in out)                          # stays off through failing reads at 200 and 300
-  _, _, out = run("CHEVROLET_TRAVERSE", 70, LONG, [True] * 150 + [OSError("read")] * (n - 150))
-  assert all(o[3] == 1.0 for o in out)
+  # fails at the read of update 200 only, then all of them
+  for values in ([state] * 150 + [failure] * 60 + [state] * (n - 210), [state] * 150 + [failure] * (n - 150)):
+    _, _, out = run("CHEVROLET_TRAVERSE", 70, LONG, values)
+    assert all(o[3] == float(state) for o in out)
 
 
-def test_unreadable_at_start_is_on():
-  _, _, out = run("CHEVROLET_TRAVERSE", 70, LONG[:50], [KeyError("TraverseCurveSmooth")] * 50)
-  assert all(o[3] == 1.0 for o in out)
+@pytest.mark.parametrize("failure", [None, KeyError("TraverseCurveSmooth")])
+def test_no_value_at_start_is_off_until_one_is_read(failure):
+  n = len(LONG)
+  _, _, out = run("CHEVROLET_TRAVERSE", 70, LONG, [failure] * 150 + [True] * (n - 150))
+  s = [o[3] for o in out]
+  assert s[:199] == [0.0] * 199 and s[298:] == [1.0] * (n - 298)
+  ref = stock(70, LONG)
+  assert [o[:3] for o in out[:199]] == [r[:3] for r in ref[:199]]
 
 
 def shares_after_flip(out, start):

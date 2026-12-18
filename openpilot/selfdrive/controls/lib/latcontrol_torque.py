@@ -92,7 +92,8 @@ NNFF_FRICTION_LP_ACCEL_BP = [0.5, 1.0]  # m/s^2 of desired lateral accel: none o
 NNFF_HIGH_SPEED_BP = [45. / 3.6, 55. / 3.6]  # m/s: stock below, the car's change above, linear in between
 # Both Traverse changes above sit behind TraverseCurveSmooth (carrot web, Advanced torque, default on; user request
 # 2026-12-18 so the 12/17 steering stays one switch away). Read at 1 Hz like the other torque settings; a switch fades
-# over 1 s. Off is the stock computation (full blend, friction input = the error itself), as before these changes.
+# over 1 s. Off is the stock computation (full blend, friction input = the error itself), as before these changes; an
+# integrator built up before a switch still carries over.
 CURVE_SMOOTH_PARAM = "TraverseCurveSmooth"
 CURVE_SMOOTH_FADE_FRAMES = 100  # 1 s at 100 Hz; counted in whole updates so on and off are exactly 1 and 0
 
@@ -219,7 +220,7 @@ class LatControlTorque(LatControl):
     # TraverseCurveSmooth: share of both changes in use (1 on, 0 off, one CURVE_SMOOTH_FADE_FRAMES-th per update between)
     self.curve_smooth_car = self.error_blend_scale != 1.0 or self.friction_error_tau > 0.0
     self.params = Params()
-    self.curve_smooth_on = True
+    self.curve_smooth_on = False   # what carrot web shows for a missing value; the manager stores the default at start
     self.curve_smooth_on = self.read_curve_smooth()
     self.curve_smooth_frames = CURVE_SMOOTH_FADE_FRAMES if self.curve_smooth_on else 0
     self.curve_smooth_share = self.curve_smooth_frames / CURVE_SMOOTH_FADE_FRAMES
@@ -313,17 +314,21 @@ class LatControlTorque(LatControl):
     self.torque_params.friction = friction
 
   def read_curve_smooth(self) -> bool:
-    """TraverseCurveSmooth, read only on the cars with a change to switch. Only an explicit off (False, 0, "0") turns
-    it off: missing (also in a Params stand-in without defaults, e.g. the tuning simulator on a drive from before the
-    setting, which gives None, or 1/0 as ints) or unreadable is the default, on. A failed read keeps the last value,
-    so a flaky read never flips it."""
+    """TraverseCurveSmooth, read only on the cars with a change to switch. On exactly when carrot web shows it on: the
+    stored value reads true (True from the BOOL key, i.e. b"1"; 1 from the tuning simulator's stand-in Params). Any
+    other stored value is off. No value (never stored, or a read that failed: the native read gives empty for both)
+    and a read that raised keep the last one, so a flaky read never flips it; before the first value that is off, as
+    carrot web shows a missing value (the manager stores the default, on, at every start; a drive logged before the
+    setting existed ran without the change)."""
     if not self.curve_smooth_car:
       return False
     try:
-      value = self.params.get(CURVE_SMOOTH_PARAM, return_default=True)
+      value = self.params.get(CURVE_SMOOTH_PARAM)
     except Exception:
       return self.curve_smooth_on
-    return value is None or str(value).strip().lower() not in ("0", "false")
+    if value is None:
+      return self.curve_smooth_on
+    return value is True or (type(value) is int and value == 1)
 
   def read_torque_limit_p_filter(self):
     """LatTorqueLimitPFilter (0.01 s, 0 = off, at most 0.6 s) for the FrogPilot-parity PID; other cars keep their

@@ -19,6 +19,7 @@ def make(name, nnff=True, steer_ff=0):
   with OpenpilotPrefix():
     Params().put_bool("NNFF", nnff)
     Params().put_int("ChevroletSteerFF", steer_ff)
+    Params().put_bool("TraverseCurveSmooth", True)   # the manager stores its default (on) at every start
     CP = CarInterface.get_non_essential_params(name)
     CI = CarInterface(CP)
     lc = lt.LatControlTorque(CP.as_reader(), CI)

@@ -78,3 +78,13 @@ def test_steer_ratio_and_gm_torque_limits_follow_the_drive_settings():
   S.StandInParams.values = {}
   sim.torque_limits(gm)
   assert (gm.STEER_MAX, gm.STEER_DELTA_UP, gm.STEER_DELTA_DOWN) == (300, 10, 15)  # unset: the car's own
+
+
+@pytest.mark.parametrize("stored, on", [(b"1", True), (b"0", False), (None, False)])
+def test_the_replay_controller_follows_the_drives_traverse_curve_switch(monkeypatch, stored, on):
+  """The stand-in Params gives 1/0 (or None for a drive logged before the setting existed, which ran without it)."""
+  from openpilot.selfdrive.controls.lib.latcontrol_torque import LatControlTorque
+  monkeypatch.setattr(S.StandInParams, "values", {} if stored is None else {"TraverseCurveSmooth": stored})
+  lc = object.__new__(LatControlTorque)
+  lc.curve_smooth_car, lc.curve_smooth_on, lc.params = True, False, S.StandInParams()
+  assert lc.read_curve_smooth() is on

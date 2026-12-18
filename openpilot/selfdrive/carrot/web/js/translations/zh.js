@@ -150,6 +150,7 @@ window.CarrotTranslations.register("zh", {
     tuning_advice_name_LateralTorqueKiV: "转向 I",
     tuning_advice_name_LateralTorqueKpV: "转向 P",
     tuning_advice_name_LatTorqueLimitPFilter: "扭矩上限 P 滤波",
+    tuning_advice_name_TraverseCurveSmooth: "高速弯道方向盘晃动抑制",
     tuning_advice_off: "关",
     tuning_advice_stale_note: "此结果来自 {when} 的行驶，最新行驶尚未分析。",
     tuning_advice_rec_no_simulation_mismatch: "行驶中的转向请求包含仿真无法重现的部分（车道模式、最小距离修正），因此未比较。",

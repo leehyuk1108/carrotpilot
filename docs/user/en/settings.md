@@ -511,8 +511,9 @@ Why: near the torque limit the feed-forward carries about 0.9 and P the last 0.1
 - Off: the same computation as before the 12/18 early-morning update (a2d44993). The torque rate (`CustomSteerDeltaUp`/`Down`) and every other setting apply either way.
 - Below 45 km/h, on straights and in gentle bends (desired lateral accel under 0.5 m/s²) the computation at that moment is the same on or off.
 - Log replay (Mac, plants fitted to that drive): the wobble beyond the request fell 0.30 → 0.07, 0.09 → 0.06 and 0.26 → 0.11 m/s². In exchange the car ran up to 4.6 cm further inward in the fitted scenes, and 12-15 cm further out in one curve with a plant fitted on other curves; in curves without wobble the error against the request grew 10-45%.
-- Read only when a Traverse runs NNFF; on other cars saving it changes nothing. The menu shows it on GM cars only.
-- Applies within a second, even while driving, and a switch fades over 1 s. Not yet checked in the car.
+- Read only when a Traverse runs NNFF; on other cars saving it changes nothing. The menu shows it on GM cars (and may show it on others while the car is not yet identified).
+- It is on only when Carrot Web shows it on. If the setting file cannot be read for a moment, the last state stays. Switched while driving, tuning advice replays only the part after (or before) the switch, with that value.
+- Changed while driving, the switch starts within about a second and fades over 1 s; the steering correction built up before it (the integrator) carries over, so for a moment it can differ from having it off from the start. Not yet checked in the car.
 
 #### Steering recovery after driver intervention
 

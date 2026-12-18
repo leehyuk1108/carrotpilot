@@ -61,7 +61,16 @@ SETTING_DEFAULTS = {   # carrot_settings.json defaults
   "LateralAccelLimit": 30, "LatJerkMax": 50, "LatTorqueLimitPFilter": 0, "CustomSteerDeltaUp": 0, "CustomSteerDeltaDown": 0,
   "CustomSR": 0, "SteerRatioRate": 100, "SteerActuatorDelay": 30,
   "CustomSteerMax": 0,   # never suggested, but it changes the replay's torque scale, so a change mid-drive must be seen
+  "TraverseCurveSmooth": 1,   # never suggested; switches the Traverse controller's fast-curve changes (latcontrol_torque)
 }
+# settings that change the replay only on these cars: a change of one of them mid-drive on another car is not a reason
+# to cut the analysed part
+CAR_ONLY_SETTINGS = {"TraverseCurveSmooth": ("CHEVROLET_TRAVERSE",)}
+
+
+def tracked_settings(fingerprint: str) -> set[str]:
+  """Settings whose change mid-drive splits the analysis for this car."""
+  return {k for k in SETTING_DEFAULTS if fingerprint in CAR_ONLY_SETTINGS.get(k, (fingerprint,))}
 
 
 def drive_settings(tuning: dict[str, str]) -> dict[str, int]:
