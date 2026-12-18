@@ -760,6 +760,11 @@ class OpenpilotLiveSource:
                 out["battery_v"] = millivolts / 1000.0
         return out
 
+    def layout_ready(self) -> bool:
+        """Whether the driving layout has what it draws: the car (carState) and the road (modelV2). Both come a few
+        seconds after the ignition (cluster_screens.LAYOUT_WAIT_MAX_S)."""
+        return self._service_alive("carState") and self._service_alive("modelV2")
+
     def onroad_state(self) -> bool | None:
         if not self._service_alive("deviceState"):
             return None

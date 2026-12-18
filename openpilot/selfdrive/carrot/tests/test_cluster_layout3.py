@@ -1278,3 +1278,54 @@ def test_hold_sits_beside_the_speed_on_its_baseline(renderer_class):
   red = (parked[..., 0] > 200) & (parked[..., 1] < 90) & (parked[..., 2] < 90)
   assert red[:, 330:490].sum() > 200, "the parking-brake lamp is red"
   assert not (parked[:, 330:490].min(axis=2) > 150).any(), "no white or grey name under it"
+
+
+def test_the_driving_layout_is_drawn_once_under_a_settled_welcome(monkeypatch):
+  """Its first frame loads ~740 vehicle sprites and fonts (1.2 s on the comma 4). Drawn once under a settled welcome,
+  before the drawing of the welcome that covers it, so the dissolve into it when the car starts does not stop."""
+  import cluster_layout3_draw as D3
+  import cluster_screens as S
+  for name in ("rl_push_matrix", "rl_pop_matrix", "rl_scalef", "clear_background"):
+    monkeypatch.setattr(D3.rl, name, lambda *a, **k: None)
+  calls = []
+
+  class Draw(D3.Layout3DrawMixin):
+    width, height = 1920, 480
+
+    def _l2_now(self):
+      return 0.0
+
+    def _draw_ambient_step(self, name, fn):
+      fn()
+
+    def _draw_cluster_screen(self, state, screen, view):
+      calls.append("screen")
+
+  r = Draw()
+  r.__dict__["_l3_anim"] = types.SimpleNamespace(update=lambda *a: None)
+  r.__dict__["_l2_smoother"] = types.SimpleNamespace(update=lambda *a: None)
+  for step in ("bsd", "scene", "engage", "left", "hold", "pedals", "sign", "clock", "turn", "route", "music",
+               "curtain", "shift", "arrows", "nav_signal", "alert"):
+    setattr(r, f"_l3_{step}", lambda state, view, step=step: calls.append(step))
+
+  def frame(screen):
+    calls.clear()
+    r.__dict__["cluster_screen"] = screen
+    r._draw_layout3(base_state())
+    return list(calls)
+
+  rising = S.Screen(S.WELCOME, 1.0, None, t=S.LAYOUT_WARM_AFTER_S - 0.5)
+  settled = S.Screen(S.WELCOME, 1.0, None, t=S.LAYOUT_WARM_AFTER_S + 0.5)
+  assert frame(rising) == ["screen"], "nothing drawn under the welcome while it rises in"
+  first = frame(settled)
+  assert first[-1] == "screen" and first[:2] == ["bsd", "scene"] and len(first) == 17, "the layout, then the welcome"
+  assert frame(settled) == ["screen"], "once"
+  r2 = Draw()
+  r2.__dict__.update({k: r.__dict__[k] for k in ("_l3_anim", "_l2_smoother")})
+  for step in ("bsd", "scene", "engage", "left", "hold", "pedals", "sign", "clock", "turn", "route", "music",
+               "curtain", "shift", "arrows", "nav_signal", "alert"):
+    setattr(r2, f"_l3_{step}", lambda state, view: None)
+  r2.__dict__["cluster_screen"] = None
+  r2._draw_layout3(base_state())
+  assert r2.__dict__.get("_l3_warm"), "a layout already drawn needs no early drawing"
+

@@ -13,11 +13,13 @@ import pyray as rl
 try:
   import cluster_layout2 as L2
   import cluster_layout3 as L3
+  import cluster_screens as S
   from cluster_layout2_draw import _emit_tri, release_cluster_glyphs
   from cluster_models import ClusterUiState
 except ModuleNotFoundError:
   from openpilot.selfdrive.carrot.cluster import cluster_layout2 as L2
   from openpilot.selfdrive.carrot.cluster import cluster_layout3 as L3
+  from openpilot.selfdrive.carrot.cluster import cluster_screens as S
   from openpilot.selfdrive.carrot.cluster.cluster_layout2_draw import _emit_tri, release_cluster_glyphs
   from openpilot.selfdrive.carrot.cluster.cluster_models import ClusterUiState
 
@@ -223,26 +225,35 @@ class Layout3DrawMixin:
     screen = self.__dict__.get("cluster_screen")
     if screen is not None and (screen.alpha >= 1.0 or screen.under == "black"):
       try:
+        if not self.__dict__.get("_l3_warm") and S.layout_warm_due(screen):
+          # the driving layout's first frame loads its pictures (~740 vehicle sprite PNGs) and fonts, 1.2 s on the
+          # comma 4: draw it once now, under the settled welcome or summary that covers it, so the screen does not
+          # stop halfway through dissolving into the layout when the car starts
+          self._l3_layout_steps(state, view)
         self._draw_ambient_step("l3.screen", lambda: self._draw_cluster_screen(state, screen, view))
       finally:
         rl.rl_pop_matrix()
         self.__dict__["_l3_drawing"] = False
       return
     try:
-      # the engage wash over the scene: the road is solid down to the bottom edge, where the wash lies on it
-      for name, fn in (("l3.bsd", self._l3_bsd), ("l3.scene", self._l3_scene), ("l3.engage", self._l3_engage),
-                       ("l3.left", self._l3_left), ("l3.hold", self._l3_hold), ("l3.pedals", self._l3_pedals),
-                       ("l3.sign", self._l3_sign),
-                       ("l3.clock", self._l3_clock),
-                       ("l3.turn", self._l3_turn), ("l3.route", self._l3_route), ("l3.music", self._l3_music),
-                       ("l3.curtain", self._l3_curtain), ("l3.shift", self._l3_shift), ("l3.arrows", self._l3_arrows),
-                       ("l3.nav_signal", self._l3_nav_signal), ("l3.alert", self._l3_alert)):
-        self._draw_ambient_step(name, lambda fn=fn: fn(state, view))
+      self._l3_layout_steps(state, view)
       if screen is not None and screen.alpha > 0.0:
         self._draw_ambient_step("l3.screen", lambda: self._draw_cluster_screen(state, screen, view))
     finally:
       rl.rl_pop_matrix()
       self.__dict__["_l3_drawing"] = False
+
+  def _l3_layout_steps(self, state: ClusterUiState, view: L3.Layout3View) -> None:
+    # the engage wash over the scene: the road is solid down to the bottom edge, where the wash lies on it
+    for name, fn in (("l3.bsd", self._l3_bsd), ("l3.scene", self._l3_scene), ("l3.engage", self._l3_engage),
+                     ("l3.left", self._l3_left), ("l3.hold", self._l3_hold), ("l3.pedals", self._l3_pedals),
+                     ("l3.sign", self._l3_sign),
+                     ("l3.clock", self._l3_clock),
+                     ("l3.turn", self._l3_turn), ("l3.route", self._l3_route), ("l3.music", self._l3_music),
+                     ("l3.curtain", self._l3_curtain), ("l3.shift", self._l3_shift), ("l3.arrows", self._l3_arrows),
+                     ("l3.nav_signal", self._l3_nav_signal), ("l3.alert", self._l3_alert)):
+      self._draw_ambient_step(name, lambda fn=fn: fn(state, view))
+    self.__dict__["_l3_warm"] = True
 
   def _l3_alert(self, state: ClusterUiState, view: L3.Layout3View) -> None:
     """The alert banner over the far road, centred on the panel; under the turn pill while navigating."""

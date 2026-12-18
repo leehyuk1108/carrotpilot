@@ -56,6 +56,15 @@ WAKE_DARK_S = 0.4           # a HUD woken offroad for a screen keeps its panel d
 WAKE_FADE_S = 1.6           # then brings the backlight up over this long, as the screen comes in
 SLEEP_FADE_S = 0.8          # and takes it down over this long once the screen has gone (BLANK), before turning off
 WELCOME_QUIET_S = 180.0     # no welcome for a door opened this soon after a drive (getting out is not arriving)
+# Starting the car, the welcome (or summary) stays, as it was, until the driving layout has the car's and the road's
+# data, and only then eases into it. It used to leave at once: on the Traverse (2026-12-18) carState came 1.6 s and
+# modelV2 6.1 s after deviceState.started, so the welcome dissolved into an empty, dark layout that sat there for ~5 s
+# before the drive view filled in ("어두워지다가 멈췄다가 좀 있다가"). The wait has a ceiling for a car or model
+# that never comes up.
+LAYOUT_WAIT_MAX_S = 12.0
+# The driving layout's first frame loads its pictures and fonts (1.2 s on the comma 4, cluster_layout3_draw): it is
+# drawn once under a welcome or summary that has settled (its rise in and the panel's wake fade done) and covers it.
+LAYOUT_WARM_AFTER_S = 3.0
 LAYOUT, BLACK = "layout", "black"   # what a screen fades over
 BLANK = "blank"
 
@@ -650,6 +659,7 @@ class Frame:
   trip: object = None              # cluster_models.TripReportState while onroad
   preview: int = 0
   hold: tuple[str, float] | None = None
+  layout_ready: bool = True        # onroad: the driving layout has its data (carState and modelV2)
 
 
 def _clamp01(x: float) -> float:
@@ -717,6 +727,12 @@ class Screen:
   t: float = 99.0                  # s since it came (99: long settled)
   leave: float = 0.0               # 0..1 into its going
   under: str = LAYOUT              # what it fades over: the driving layout, or black
+
+
+def layout_warm_due(screen: Screen | None) -> bool:
+  """Whether `screen` hides the driving layout fully and stands still, so a long frame drawing it underneath shows."""
+  return (screen is not None and screen.kind in (WELCOME, SUMMARY) and screen.alpha >= 1.0 and screen.leave == 0.0
+          and screen.t >= LAYOUT_WARM_AFTER_S)
 
 
 class ScreenDirector:
@@ -889,6 +905,11 @@ class ScreenDirector:
       data = self._summary or sample_summary(f.epoch_s)
     elif kind == PARK:
       data = self._park_data(f) or sample_park(f.epoch_s)
+
+    # starting the car: an offroad screen stays, with its last data, until the driving layout can show something
+    if (kind is None and f.onroad and not f.layout_ready and self._shown in (WELCOME, SUMMARY)
+        and self._leave_at is None and f.now - self._drive_now0 < LAYOUT_WAIT_MAX_S):
+      kind, data, preview = self._shown, self._data, self._preview
 
     # a screen comes over what was on the panel (the driving layout, or black when the output just turned on for it),
     # stays while it is wanted, and when another or none is wanted it leaves (to the layout onroad, to black offroad,

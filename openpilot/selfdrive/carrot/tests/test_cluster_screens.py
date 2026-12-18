@@ -311,3 +311,66 @@ def test_idle_clock_lines_up_with_the_figures_and_keeps_the_song_name_clear_of_t
   paused song's name stops before the figures' hairline."""
   assert S.IDLE_CLOCK_SIZE > S.FIG_VALUE
   assert S.LEFT_X < S.IDLE_NAME_RIGHT < S.FIGS_RIGHT - S.FIGS_W
+
+
+def test_starting_the_car_keeps_the_welcome_until_the_driving_layout_has_its_data(tmp_path):
+  """carState 1.6 s and modelV2 6.1 s after the ignition (Traverse, 2026-12-18): the welcome stays as it was (its last
+  offroad data, fully shown) until both are there, then eases into the layout as before."""
+  d, c = director(tmp_path), Clock()
+  hold = (S.WELCOME, c.epoch + 45.0)
+  run(d, c, 3.0, onroad=False, hold=hold, door_open=True, outside_c=-2.0, fuel_percent=60.0)
+  before = d.update(c.frame(0.1, onroad=False, hold=hold, door_open=True, outside_c=-2.0, fuel_percent=60.0))
+  for _ in range(60):   # 6 s with the car on and the layout not ready: no fuel or temperature yet onroad
+    held = d.update(c.frame(0.1, onroad=True, park=True, hold=hold, layout_ready=False))
+    assert held.kind == S.WELCOME and held.leave == 0.0 and held.alpha == pytest.approx(1.0)
+    assert held.data == before.data
+  first = run(d, c, 0.2, onroad=True, park=True, hold=hold, layout_ready=True)
+  assert first.kind == S.WELCOME and first.under == S.LAYOUT and 0.0 < first.leave < 0.2
+  assert run(d, c, S.LEAVE_SLOW_S, onroad=True, park=True, hold=hold, layout_ready=True) is None
+
+
+def test_the_wait_for_the_driving_layout_has_a_ceiling(tmp_path):
+  d, c = director(tmp_path), Clock()
+  hold = (S.WELCOME, c.epoch + 45.0)
+  run(d, c, 3.0, onroad=False, hold=hold, door_open=True)
+  held = run(d, c, S.LAYOUT_WAIT_MAX_S - 0.2, onroad=True, hold=hold, layout_ready=False)
+  assert held.kind == S.WELCOME and held.leave == 0.0
+  going = run(d, c, 0.5, onroad=True, hold=hold, layout_ready=False)
+  assert going.kind == S.WELCOME and going.leave > 0.0
+  assert run(d, c, S.LEAVE_SLOW_S, onroad=True, hold=hold, layout_ready=False) is None
+
+
+def test_the_summary_also_waits_and_nothing_is_brought_back(tmp_path):
+  d, c = director(tmp_path), Clock()
+  run(d, c, 1.0, onroad=True)
+  d._trip = trip()
+  run(d, c, 2.0, onroad=False)          # the drive ends: the summary
+  assert run(d, c, 0.1, onroad=True, layout_ready=False).kind == S.SUMMARY      # restarted within its minute
+  assert run(d, c, 0.2, onroad=True, layout_ready=True).leave > 0.0
+  # a HUD that starts onroad shows the layout from the start, ready or not
+  d2, c2 = director(tmp_path), Clock()
+  assert run(d2, c2, 3.0, onroad=True, layout_ready=False) is None
+  # a screen already leaving offroad is not held back onto the panel
+  d3, c3 = director(tmp_path), Clock()
+  hold = (S.WELCOME, c3.epoch + 45.0)
+  run(d3, c3, 3.0, onroad=False, hold=hold)
+  run(d3, c3, 0.2, onroad=False, hold=None)
+  going = run(d3, c3, 0.1, onroad=True, layout_ready=False)
+  assert going.kind == S.WELCOME and going.leave > 0.0
+
+
+def test_the_driving_layout_is_drawn_ahead_only_under_a_settled_covering_screen():
+  """The layout's first frame loads its pictures (1.2 s on the comma 4): drawn early only under a welcome or summary
+  that covers it and stands still, never under black, a park screen, a rising or a leaving screen."""
+  due = S.layout_warm_due
+  settled = S.LAYOUT_WARM_AFTER_S
+  assert due(S.Screen(S.WELCOME, 1.0, None, t=settled))
+  assert due(S.Screen(S.SUMMARY, 1.0, None, t=99.0))
+  assert not due(None)
+  assert not due(S.Screen(S.WELCOME, 1.0, None, t=settled - 0.1))      # still rising in, the panel still waking
+  assert not due(S.Screen(S.WELCOME, 0.9, None, t=99.0))               # the layout would show through
+  assert not due(S.Screen(S.WELCOME, 1.0, None, t=99.0, leave=0.1))    # going: a long frame would stop it halfway
+  assert not due(S.Screen(S.BLANK, 1.0, None, t=99.0))                 # black draws nothing over the layout
+  assert not due(S.Screen(S.PARK, 1.0, None, t=99.0))                  # comes over a layout already drawn
+  assert settled >= S.WAKE_DARK_S + S.WAKE_FADE_S and settled >= S.SCREEN_BG_IN_S and settled >= S.ITEM_IN_S + 0.3
+
