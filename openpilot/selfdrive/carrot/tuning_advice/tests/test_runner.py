@@ -358,3 +358,21 @@ def test_the_traverse_curve_switch_mid_drive_splits_only_traverse_drives(tmp_pat
   assert str(after["TraverseCurveSmooth"]).encode() == b"0"      # what analyse() gives the replay's stand-in Params
   assert advise.drive_settings({"TraverseCurveSmooth": "0"})["TraverseCurveSmooth"] == 0
   assert advise.drive_settings({})["TraverseCurveSmooth"] == 1
+
+
+def test_a_restored_true_false_switch_replays_as_1_0_and_other_cars_drop_it():
+  """Codex review round 2: a backup restore logs true/false; another car's results never carry the setting."""
+  from types import SimpleNamespace
+  from openpilot.selfdrive.carrot.tuning_advice import advise
+  start = 1795490331.0
+  drive = SimpleNamespace(wall_start=start, segments=[SimpleNamespace(number=n) for n in range(10)])
+  for nxt, want in ((True, "1"), (False, "0")):
+    changes = [{"name": "TraverseCurveSmooth", "prev": not nxt, "next": nxt, "at": start + 200}]
+    _, after, _ = R.settled_part(drive, {"TraverseCurveSmooth": "0" if nxt else "1"}, changes, lambda parts: len(parts))
+    assert after["TraverseCurveSmooth"] == want
+  assert advise.as_int({"TraverseCurveSmooth": "inf"}, "TraverseCurveSmooth", 1) == 1
+  assert "TraverseCurveSmooth" not in advise.car_settings({"TraverseCurveSmooth": "0"}, "CHEVROLET_BOLT_EUV")
+  assert advise.car_settings({"TraverseCurveSmooth": "0"}, "CHEVROLET_TRAVERSE")["TraverseCurveSmooth"] == 0
+  bolt = [{"route": r, "settings": advise.car_settings({"TraverseCurveSmooth": v}, "CHEVROLET_BOLT_EUV"), "metrics": {}}
+          for r, v in (("a", "1"), ("b", "0"))]
+  assert advise.change_review(bolt[1], bolt[:1]) is None          # nothing else differs: no comparison over it

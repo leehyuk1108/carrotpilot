@@ -52,7 +52,7 @@ MAX_SAT_RISE_PP = 1.0
 def as_int(values: dict, key: str, default: int) -> int:
   try:
     return int(float(values.get(key, default)))
-  except (TypeError, ValueError):
+  except (TypeError, ValueError, OverflowError):
     return default
 
 
@@ -75,6 +75,12 @@ def tracked_settings(fingerprint: str) -> set[str]:
 
 def drive_settings(tuning: dict[str, str]) -> dict[str, int]:
   return {key: as_int(tuning, key, default) for key, default in SETTING_DEFAULTS.items()}
+
+
+def car_settings(tuning: dict[str, str], fingerprint: str) -> dict[str, int]:
+  """drive_settings without the ones that do nothing on this car (TraverseCurveSmooth off the Traverse)."""
+  keep = tracked_settings(fingerprint)
+  return {k: v for k, v in drive_settings(tuning).items() if k in keep}
 
 
 def lal_value(setting: int) -> float:

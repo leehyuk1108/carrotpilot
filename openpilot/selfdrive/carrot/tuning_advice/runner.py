@@ -413,7 +413,7 @@ def settled_part(drive, tuning: dict, changes: list[dict], minutes) -> tuple[lis
           continue
       else:
         set_at[c["name"]] = c["at"]
-    after[c["name"]] = str(nxt)
+    after[c["name"]] = str(int(nxt) if isinstance(nxt, bool) else nxt)   # a restored backup logs true/false
   last, first = changes[-1]["at"], changes[0]["at"]
   late = [s for s in drive.segments if drive.wall_start + 60.0 * s.number >= last]
   early = [s for s in drive.segments if drive.wall_start + 60.0 * (s.number + 1) <= first]
@@ -454,7 +454,9 @@ def analyse(root: str, state_dir: str, route: str | None, drive_state, exclude_c
     if settings_note and settings_note["used"] != "before":
       # the replay builds its controller from drive.params: give it the values the analysed part ran with
       drive.params = dict(drive.params, **{c["name"]: str(tuning[c["name"]]).encode() for c in changes})
-  settings = advise.drive_settings(tuning)
+  # a setting that does nothing on this car (TraverseCurveSmooth off the Traverse) never enters the result or a
+  # drive-to-drive comparison
+  settings = advise.car_settings(tuning, drive.car_fingerprint)
   segs = [(s.a, extract.C) for s in drive.segments]
   m = metrics.drive_metrics(segs, advise.lal_value(settings["LateralAccelLimit"]), checkpoint=job.checkpoint,
                             steer_delay=settings["SteerActuatorDelay"] / 100.0)
