@@ -8,6 +8,7 @@ import re
 from pathlib import Path
 from types import SimpleNamespace as NS
 
+import numpy as np
 import pytest
 
 from openpilot.selfdrive.controls.lib import latcontrol_torque as lt
@@ -57,7 +58,7 @@ def build(curve=True, low=False, name="CHEVROLET_TRAVERSE", nnff=True, steer_ff=
 
 
 def run(lc, CP, v_kph, angles, desired, values=None, high_bp=None):
-  """Per update: (torque, pid_log.error, friction input, low share). desired: one value or one per update (m/s^2);
+  """Per update: (torque, pid_log.error, friction input, switch fade, this update's low share). desired: one value or one per update (m/s^2);
   values[k]: the low switch's stored value from update k on (read only at the 1 Hz reads)."""
   from openpilot.cereal import car, log
   from opendbc.car.vehicle_model import VehicleModel
@@ -81,7 +82,7 @@ def run(lc, CP, v_kph, angles, desired, values=None, high_bp=None):
       CS = car.CarState.new_message(vEgo=v, steeringAngleDeg=ang)
       torque, _, pid_log = lc.update(True, CS, VM, params, False, d / v ** 2, NS(angularVelocity=[], orientationNED=[]),
                                      False, model_data=model)
-      out.append((torque, pid_log.error, calls[-1][2] if calls else None, lc.low_smooth_share))
+      out.append((torque, pid_log.error, calls[-1][2] if calls else None, lc.low_smooth_share, lc.low_share))
     return out
   finally:
     lt.NNFF_HIGH_SPEED_BP = saved_bp
@@ -204,3 +205,76 @@ def test_never_read_where_nothing_switches(name, nnff, steer_ff):
     if lc.frame % 100 == 0:
       lc.low_smooth_on = lc.read_low_speed_smooth()
   assert sw.reads == {}
+
+
+# written out here (not read from the module) so a changed table or time constant fails
+LOW_KPH = (30.0, 35.0)
+RATE_BP = (0.5, 1.0)
+RATE_A = 0.01 / (0.1 + 0.01)   # one 100 Hz step of the 0.1 s request-rate low-pass
+
+
+def expected_share(v_kph, rate):
+  return float(np.interp(v_kph, LOW_KPH, [1.0, 0.0])) * float(np.interp(abs(rate), RATE_BP, [1.0, 0.0]))
+
+
+@pytest.mark.parametrize("stored, on", [(True, True), (False, False), (None, False)])
+def test_built_with_the_stored_value(monkeypatch, stored, on):
+  """The first read happens when the controller is built (a stored on starts in full, like TraverseCurveSmooth)."""
+  real = lt.Params
+
+  class WithStored:   # the native key list of a device overlay run may not have the new key yet
+    def __init__(self):
+      self.p = real()
+
+    def get(self, key, *a, **k):
+      return stored if key == lt.LOW_SPEED_SMOOTH_PARAM else self.p.get(key, *a, **k)
+
+    def __getattr__(self, name):
+      return getattr(self.p, name)
+  monkeypatch.setattr(lt, "Params", WithStored)
+  lc, _, CI = make("CHEVROLET_TRAVERSE", True, 0)
+  if not CI.use_nnff:
+    pytest.skip("no NNFF model for CHEVROLET_TRAVERSE in this build")
+  assert lc.low_smooth_on is on
+  assert (lc.low_smooth_share, lc.low_smooth_frames) == ((1.0, lt.CURVE_SMOOTH_FADE_FRAMES) if on else (0.0, 0))
+
+
+@pytest.mark.parametrize("v_kph", [20, 30, 31.25, 32.5, 34, 35, 40])
+@pytest.mark.parametrize("rate", [0.0, 0.25, 0.5, 0.75, -0.9, 1.0, 1.5])
+def test_the_share_is_speed_times_request_rate(v_kph, rate):
+  """rate in m/s^3, held for 2 s (the low-pass long settled); the request stays in the accel fade's full part.
+  (CarState.vEgo is a float32, so the controller's request is off by ~1e-7 relative.)"""
+  n = 200
+  start = 1.5 if rate >= 0 else 3.5
+  out = series(v_kph, LONG[:n], [start + rate * k * 0.01 for k in range(n)], low=True)
+  assert out[-1][4] == pytest.approx(expected_share(v_kph, rate), abs=1e-6)
+
+
+@pytest.mark.parametrize("j", [1, 3, 5, 7, 10, 30])
+def test_the_request_rate_low_pass_takes_a_tenth_of_a_second(j):
+  """A steady 2.5 m/s^2, then a 2 m/s^3 ramp: after j ramp updates the gate reads 2 * (1 - (1 - a)^j)."""
+  n = 50 + j
+  desired = [2.5 if k < 50 else 2.5 + 2.0 * (k - 49) * 0.01 for k in range(n)]
+  out = series(20, LONG[:n], desired, low=True)
+  assert out[49][4] == pytest.approx(1.0)
+  assert out[-1][4] == pytest.approx(expected_share(20, 2.0 * (1.0 - (1.0 - RATE_A) ** j)), abs=1e-6)
+
+
+def test_the_change_itself_fades_with_the_switch():
+  """Not just the share: the blended error and the friction input are linear in it, so while fading they sit at that
+  share between the off and the fully-on run (the friction low-pass runs the same in all three)."""
+  angles = (LONG * 2)[:600]
+  values = [False] * 150 + [True] * 200 + [False] * (len(angles) - 350)
+  fade = series(20, angles, 2.5, low=False, values=values)
+  off = series(20, angles, 2.5, low=False)
+  on = series(20, angles, 2.5, low=True)
+  checked = 0
+  for f, a, b in zip(fade, off, on):
+    s = f[4]
+    if 0.0 < s < 1.0:
+      for i, rel in ((1, 1e-6), (2, 1e-9)):   # pid_log.error is a float32 log field
+        assert f[i] == pytest.approx((1.0 - s) * a[i] + s * b[i], rel=rel, abs=1e-12)
+      checked += 1
+  assert checked == 198
+  assert max(abs(b[2] - a[2]) for a, b in zip(off[200:300], on[200:300])) > 1e-3   # there is a change to fade
+  assert max(abs(b[1] - a[1]) for a, b in zip(off[200:300], on[200:300])) > 1e-4

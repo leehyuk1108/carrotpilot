@@ -263,6 +263,7 @@ class LatControlTorque(LatControl):
     self.low_smooth_share = self.low_smooth_frames / CURVE_SMOOTH_FADE_FRAMES
     self.desired_accel_prev = None
     self.desired_accel_rate = 0.0
+    self.low_share = 0.0   # this update's share of the low-speed change (speed x request rate x switch fade)
     pid_class = FrogPilotWindupPID if self.nnff_frogpilot_parity else PIDController
     self.pid = pid_class(self.torque_params.kp, self.torque_params.ki,
                          k_f=self.torque_params.kf, pos_limit=self.steer_max, neg_limit=-self.steer_max)
@@ -455,10 +456,12 @@ class LatControlTorque(LatControl):
         self.desired_accel_rate = 0.0
       self.desired_accel_prev = desired_lateral_accel if math.isfinite(desired_lateral_accel) else None
       low_share = 0.0
+      self.low_share = 0.0
       if self.low_smooth_share > 0.0:
         low_share = float(np.interp(CS.vEgo, NNFF_LOW_SPEED_SMOOTH_BP, [1.0, 0.0])) * self.low_smooth_share
         if NNFF_LOW_SPEED_SMOOTH_RATE_BP is not None:
           low_share *= float(np.interp(abs(self.desired_accel_rate), NNFF_LOW_SPEED_SMOOTH_RATE_BP, [1.0, 0.0]))
+        self.low_share = low_share
 
       # desired rate is the desired rate of change in the setpoint, not the absolute desired curvature
       # desired_lateral_jerk = desired_curvature_rate * CS.vEgo ** 2
