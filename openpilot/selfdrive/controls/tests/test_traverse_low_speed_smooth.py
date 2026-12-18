@@ -268,13 +268,31 @@ def test_the_change_itself_fades_with_the_switch():
   fade = series(20, angles, 2.5, low=False, values=values)
   off = series(20, angles, 2.5, low=False)
   on = series(20, angles, 2.5, low=True)
-  checked = 0
-  for f, a, b in zip(fade, off, on):
-    s = f[4]
-    if 0.0 < s < 1.0:
-      for i, rel in ((1, 1e-6), (2, 1e-9)):   # pid_log.error is a float32 log field
-        assert f[i] == pytest.approx((1.0 - s) * a[i] + s * b[i], rel=rel, abs=1e-12)
-      checked += 1
-  assert checked == 198
+  # the share from the frame number alone (read at 200 and 400, 100 frames each way; 20 km/h, steady request)
+  want = [0.0] * len(angles)
+  for k in range(199, 298):
+    want[k] = (k - 198) / 100
+  for k in range(298, 399):
+    want[k] = 1.0
+  for k in range(399, 498):
+    want[k] = (498 - k) / 100
+  assert [f[4] for f in fade] == pytest.approx(want, abs=1e-12)
+  for k, (f, a, b) in enumerate(zip(fade, off, on)):
+    s = want[k]
+    for i, rel in ((1, 1e-6), (2, 1e-9)):   # pid_log.error is a float32 log field
+      assert f[i] == pytest.approx((1.0 - s) * a[i] + s * b[i], rel=rel, abs=1e-12), (k, i)
   assert max(abs(b[2] - a[2]) for a, b in zip(off[200:300], on[200:300])) > 1e-3   # there is a change to fade
   assert max(abs(b[1] - a[1]) for a, b in zip(off[200:300], on[200:300])) > 1e-4
+
+
+def test_the_test_share_reads_zero_while_inactive():
+  lc, CP = build(curve=True, low=True)
+  from openpilot.cereal import car, log
+  from opendbc.car.vehicle_model import VehicleModel
+  run(lc, CP, 20, LONG[:50], 2.5)
+  assert lc.low_share == pytest.approx(1.0)
+  CS = car.CarState.new_message(vEgo=20 / 3.6, steeringAngleDeg=LONG[0])
+  lc.update(False, CS, VehicleModel(CP.as_reader()), log.LiveParametersData.new_message(), False, 0.0,
+            NS(angularVelocity=[], orientationNED=[]), False,
+            model_data=NS(orientation=NS(x=[0.0] * 33, y=[0.0] * 33), acceleration=NS(y=[2.5] * 33)))
+  assert lc.low_share == 0.0

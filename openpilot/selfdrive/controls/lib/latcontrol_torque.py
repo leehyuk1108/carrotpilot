@@ -425,6 +425,7 @@ class LatControlTorque(LatControl):
       self.friction_error_lp = None
       self.desired_accel_prev = None
       self.desired_accel_rate = 0.0
+      self.low_share = 0.0
     else:
       angle_steers_des = math.degrees(VM.get_steer_from_curvature(-desired_curvature, CS.vEgo, params.roll))
       angle_steers_des += params.angleOffsetDeg
