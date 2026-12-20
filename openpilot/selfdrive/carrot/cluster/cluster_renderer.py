@@ -22,6 +22,7 @@ from openpilot.common.transformations.orientation import rot_from_euler
 from openpilot.selfdrive.carrot.deceleration_source import navigation_status_presentation
 from openpilot.selfdrive.carrot.signal_display import SignalDisplayReader, project_box
 
+import cluster_fastray
 from cluster_gles_dmabuf import DirectNv12DmabufError, create_tici_nv12_dmabuf_pool
 from cluster_gles_readback import DirectNv12ReadbackError, create_tici_direct_readback
 from cluster_display import (
@@ -1501,6 +1502,8 @@ class ClusterUiRenderer(ScreensDrawMixin, Layout3DrawMixin, Layout2DrawMixin):
             return
         profile_total = self._profile_start()
         self.hidden = hidden
+        # The same raylib calls without pyray's per-call argument walk (cluster_fastray), in this process only.
+        cluster_fastray.install(rl)
         rl.set_trace_log_level(rl.TraceLogLevel.LOG_WARNING)
         flags = 0
         if hidden:
