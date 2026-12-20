@@ -188,6 +188,7 @@ struct OnroadEvent @0xc4fa6047f024e718 {
     lowSpeedLaneDeparture @149;  # carrot: below the minimum steering speed, hands off and close to a lane line (selfdrived low_speed_lane_alert), warning with sound
     compileNowActive @150;  # carrot: Compile now (Carrot Web) stopped the driving models while the internal model compiles in P (system/manager/parked.py), silent
     compileNowRestarting @151;  # carrot: after compile now the driving model is back but its history is still filling (InternalModelSwitching), silent
+    sleepWarning @152;  # commaai fa789752b sleepWarning (@106 there): eyes closed 10 s with the head still, engaged or not
   }
 }
 
@@ -2335,6 +2336,13 @@ struct DriverMonitoringState {
     pose @5 :Pose;
     wheeltouchFallbackPercent @6 :Int8;
     uncertainOffroadAlertPercent @7 :Int8;
+    alwaysOnSleep @8 :AlwaysOnSleep;
+
+    struct AlwaysOnSleep {
+      warning @0 :Bool;
+      validCount @1 :UInt32;
+      cooldownCount @2 :UInt32;
+    }
 
     struct DistractedTypes {
       pose @0: Bool;
