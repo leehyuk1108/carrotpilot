@@ -20,6 +20,78 @@ function disable_automatic_git_maintenance {
 
 disable_automatic_git_maintenance
 
+# Boot milestones, seconds since the kernel started, one line each in /tmp/carrot_boot_marks (2026-12-21). Reading
+# /proc/uptime costs no process, so the marks stay in for comparing boot changes on the device.
+CARROT_BOOT_MARKS="${CARROT_BOOT_MARKS:-/tmp/carrot_boot_marks}"
+function boot_mark {
+  local up rest
+  read -r up rest < /proc/uptime 2>/dev/null || return 0
+  echo "$up $*" >> "$CARROT_BOOT_MARKS" 2>/dev/null || true
+}
+
+# Two boot checks give the same answer until something they depend on changes (2026-12-21, comma 4 on AGNOS 19.8:
+# launcher start to manager took 37 s):
+# - the bundled Python packages, one python3 start per package: 5-8 s;
+# - a full SCons pass with nothing to build: 18 s (SConscripts 9.6 s, dependency checks 7.8 s).
+# On AGNOS each check that passes in full is remembered under a fingerprint of its inputs and skipped while the
+# fingerprint matches. A changed input, a failed or interrupted check and Rebuild All (it removes the SCons cache,
+# which holds the build stamp) all run the full check again.
+CARROT_BOOT_CACHE="${CARROT_BOOT_CACHE:-/data/carrot_boot_cache}"
+
+function fingerprint_of {
+  # The sha256 of "$@"'s output, or nothing when it fails.
+  local out
+  out="$( set -o pipefail; "$@" | sha256sum )" || return 1
+  echo "${out%% *}"
+}
+
+function runtime_dependencies_inputs {
+  echo "runtime-dependencies-v1"
+  cat /VERSION || return 1
+  readlink -f "$(command -v python3)" || return 1
+  # The checks themselves: changing a package or version re-runs them.
+  declare -f bootstrap_runtime_dependencies ensure_python_package install_runtime_python_package || return 1
+  # Installed packages: names, and when each distribution was installed.
+  ls -A "$PYDEPS" || return 1
+  find "$PYDEPS" -maxdepth 1 \( -name '*.dist-info' -o -name '*.egg-info' \) -printf '%f %T@\n' | sort || return 1
+  ls -l "$DIR/third_party/wheels" || return 1
+}
+
+function build_inputs {
+  # What decides what SCons builds (SConstruct and the SConscripts read nothing else): the commit, uncommitted edits
+  # by content, untracked file names, the OS image (compiler, system headers and libraries), bundled packages, the
+  # environment the build reads, and the SCons state file, which every build or clean rewrites.
+  (
+    set -o pipefail
+    cd "$DIR" || exit 1
+    echo "build-v1"
+    git rev-parse HEAD || exit 1
+    git status --porcelain=v1 --untracked-files=normal || exit 1
+    git diff HEAD --binary --no-ext-diff | sha256sum || exit 1
+    cat /VERSION || exit 1
+    uname -r || exit 1
+    ls -A "$PYDEPS" || exit 1
+    env | grep -E '^(PATH|PYTHONPATH|SCONS_CACHE_DIR|BUILD_USB_GPU_MODEL|BIG_INTO_SMALL|RELEASE|CERT|DEBUG|ENABLE_SPI|FINAL_PROVISIONING)=' | sort
+    stat -c '%n %s %Y' .sconsign.dblite openpilot/common/params_pyx.so openpilot/system/loggerd/loggerd \
+      openpilot/system/loggerd/encoderd openpilot/system/camerad/camerad 2>&1
+  )
+}
+
+function stamp_matches {
+  # stamp_matches <stamp file> <inputs function>
+  local fp
+  [ -f /AGNOS ] || return 1
+  fp="$(fingerprint_of "$2")" || return 1
+  [ -n "$fp" ] && [ "$(cat "$1" 2>/dev/null)" = "$fp" ]
+}
+
+function write_stamp {
+  local fp
+  [ -f /AGNOS ] || return 0
+  fp="$(fingerprint_of "$2")" || { rm -f "$1"; return 0; }
+  mkdir -p "$(dirname "$1")" && printf '%s' "$fp" > "$1.tmp" && mv -f "$1.tmp" "$1" || rm -f "$1" "$1.tmp"
+}
+
 function cleanup_stale_git_lfs_hooks {
   # Some deployed checkouts still contain hooks installed by git-lfs even
   # though the executable is no longer part of the device image. Those hooks
@@ -109,6 +181,7 @@ function ensure_python_package {
   fi
 
   echo "Optional Python package ${package_name} is unavailable; continuing without it."
+  CARROT_OPTIONAL_DEPENDENCY_MISSING=1
   return 0
 }
 
@@ -165,6 +238,20 @@ function bootstrap_runtime_dependencies {
   fi
 
   ensure_python_package shapely shapely 0
+}
+
+DEPENDENCY_STAMP="$CARROT_BOOT_CACHE/runtime_dependencies.sha256"
+
+function bootstrap_runtime_dependencies_once {
+  if stamp_matches "$DEPENDENCY_STAMP" runtime_dependencies_inputs; then
+    echo "Python packages unchanged since their last full check; check skipped."
+    return 0
+  fi
+  rm -f "$DEPENDENCY_STAMP"
+  CARROT_OPTIONAL_DEPENDENCY_MISSING=0
+  bootstrap_runtime_dependencies || return 1
+  # An optional package that is still missing keeps being retried every boot, as before.
+  [ "$CARROT_OPTIONAL_DEPENDENCY_MISSING" = "1" ] || write_stamp "$DEPENDENCY_STAMP" runtime_dependencies_inputs
 }
 
 function show_agnos_update_failure {
@@ -583,6 +670,7 @@ function dim_cluster_hud_early {
 }
 
 function launch {
+  boot_mark "launch"
   dim_cluster_hud_early
   # Protect the checkout throughout bootstrap, SCons and manager initialization.
   # The manager releases this inherited flock after init; background web/recovery
@@ -670,7 +758,8 @@ function launch {
   # AGNOS must be current before installing its matching offline wheels. SCons
   # imports native dependency modules while building Params, so bootstrap them
   # before the first SCons invocation.
-  if ! run_startup_command bootstrap_runtime_dependencies; then
+  boot_mark "dependencies"
+  if ! run_startup_command bootstrap_runtime_dependencies_once; then
     show_startup_failure "Runtime dependency installation failed"
   fi
 
@@ -687,6 +776,7 @@ function launch {
   fi
 
   # Build Params before any long-running carrot service imports it.
+  boot_mark "params build"
   if ! run_startup_command bash "$DIR/scripts/ensure_params_build.sh"; then
     echo "Params registry build failed, not starting openpilot."
     show_startup_failure "Params registry build failed"
@@ -725,11 +815,19 @@ function launch {
 
   # start manager
   cd openpilot/system/manager
-  if [ "$FORCE_REBUILD" = "1" ] || [ ! -f $DIR/prebuilt ]; then
+  BUILD_STAMP="$SCONS_CACHE/carrot_build_inputs.sha256"
+  boot_mark "build"
+  if [ "$FORCE_REBUILD" != "1" ] && [ ! -f $DIR/prebuilt ] && [ -z "$BIG_MODEL_SHA" ] && \
+     stamp_matches "$BUILD_STAMP" build_inputs; then
+    # The eGPU model step of build.py is never skipped: with an eGPU attached BIG_MODEL_SHA is set.
+    echo "Sources, OS and build outputs unchanged since the last successful build; SCons skipped."
+  elif [ "$FORCE_REBUILD" = "1" ] || [ ! -f $DIR/prebuilt ]; then
+    rm -f "$BUILD_STAMP"
     if ! run_startup_command ./build.py; then
       echo "openpilot build failed, not starting manager."
       show_startup_failure "openpilot build failed"
     fi
+    write_stamp "$BUILD_STAMP" build_inputs
     if [ "$FORCE_REBUILD" = "1" ]; then
       mkdir -p "$DIR/openpilot/selfdrive/modeld/models"
       echo -n "$MODEL_BUILD_STAMP_VALUE" > "$DIR/openpilot/selfdrive/modeld/models/.build_stamp"
@@ -744,6 +842,7 @@ function launch {
     show_startup_failure "Native Params do not match this checkout"
   fi
   start_big_model_update
+  boot_mark "manager"
   if ! run_startup_command start_manager; then
     show_startup_failure "Manager failed to start"
   fi
