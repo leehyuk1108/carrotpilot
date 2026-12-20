@@ -1,4 +1,5 @@
 import hashlib
+from collections import deque
 import errno
 import base64
 import json
@@ -337,6 +338,7 @@ class CarrotMan:
     self.route_preview_display_target = 0.0
     self.route_preview_logged = 0.0
     self.route_preview_map = RouteSpeedMap()   # its number changes when a different curve binds (accelerator floor)
+    self.route_preview_points_logged = deque(maxlen=8)   # curve numbers whose preview points were logged lately
     self.carrot_curve_speed_params()
 
     self.is_running = True
@@ -1477,8 +1479,11 @@ class CarrotMan:
       self.route_preview_map.clear()
       return self.route_preview_curve_speed.speed
     result = preview = None
+    v_kph = math.nan
     if sm.alive['carState'] and sm.valid['carState']:
       CS = sm['carState']
+      ratio = CS.vCluRatio if 0.5 < CS.vCluRatio <= 1.2 else 1.0
+      v_kph = CS.vEgo * 3.6 / ratio
       guard = self.route_preview_guard
       preview = guard.update(serv.navdy_navigation.route_preview(now), CS.vEgo, now)
       result = self.route_preview_map.update(preview, now, guard.odometer, CS.vEgo, CS.aEgo, self.autoCurveSpeedFactor,
@@ -1490,6 +1495,18 @@ class CarrotMan:
     speed = self.route_preview_curve_speed.update(result, now)
     if result is not None and abs(abs(speed) - result.approach_kph) < 1e-3:
       self.route_preview_display_target = result.curve_kph
+    number = self.route_preview_map.number
+    if (preview is not None and result is not None and number not in self.route_preview_points_logged
+        and abs(speed) < v_kph - 2.0 and result.approach_kph < v_kph - 2.0):
+      # The shape in view when a curve first slows the car (this curve itself, not a limit before it still releasing),
+      # once per curve (the last 8 kept, so two curves taking turns are not logged again): on 2026-12-20 corners at
+      # motorway junctions came out 50-70 km/h where the car drove straight through, and the points were not logged
+      # to tell why. About 1.3 kB for 81 points.
+      self.route_preview_points_logged.append(number)
+      cloudlog.event("navdy_route_preview_points", corner=number, curve=round(result.curve_kph, 1),
+                     approach=round(result.approach_kph, 1), applied=round(abs(speed), 1),
+                     distance=round(result.distance, 1), age=round(preview.age, 2), v_kph=round(v_kph, 1),
+                     points=[[round(east, 1), round(north, 1)] for east, north in preview.points])
     if now - self.route_preview_logged >= 1.0 and (preview is not None or abs(speed) < 250):
       self.route_preview_logged = now
       cloudlog.event("navdy_route_preview", points=len(preview.points) if preview else 0,
