@@ -38,6 +38,32 @@ STRAIGHT_SKIP_M = 6.0          # ... except next to the curve, where a sample in
 # curves next to each other.)
 CURVE_CHORD_M = 40.0
 ARC_REACHES = 2.5
+# Where the route goes from one map link to the next at a junction (main line to ramp), the two links can be drawn a
+# lane or two apart: on a straight road the polyline steps to the side with two vertices turning opposite ways a short
+# chord apart. In the 2026-12-20 Naver captures the step was 6-9 m over 25-35 m, the car drove straight on (GPS heading
+# within 5 degrees over the step and 30 m either side), and as vertices on a circle the step made a 60-90 km/h curve at
+# 100 km/h. Such a pair is straight road, when:
+JOG_M = 6.0                         # the polyline stays within this of one vertex at the chord's middle (those came
+                                    # within 5.1 m),
+JOG_MAX_TURN = math.radians(25.0)   # neither turns more than this (those turned at most 22 degrees),
+JOG_CHORD_M = 40.0                  # the chord is at most this (those were 10-40 m),
+JOG_JOIN_R = 500.0                  # the lines it joins go on straight: as one corner, no sharper than this (those
+                                    # turned 0-6 degrees, 1,000 m or more),
+JOG_MAX_NET = math.radians(8.0)     # nor turn more than this together (those 0-7.6 degrees; a short curve drawn with
+                                    # one vertex off it turned 10 in review 2026-12-21 P1-2),
+JOG_OVERSHOOT = math.radians(5.0)   # the 5 m samples turn with the chords: their heading stays within this of the
+                                    # chords' (the phone samples the map's polyline, so a step drawn with two vertices
+                                    # has straight samples between them; those stayed within 4.3 but for one view at
+                                    # 9.4. An S of two 23 degree arcs simplified to two vertices goes 7-11 outside,
+                                    # review 2026-12-21 P1-1; one of two 15 degree arcs 4-6 and can pass),
+JOG_SIDE_R = 260.0                  # and the road on either side is straight: the next vertex turns no more than the
+JOG_SIDE_M = 100.0                  # chord to the step over this, or is this far. Of the 30 places with step-shaped
+# pairs in the day's views, where the car drove straight through (GPS heading within 5 degrees) the link joins had
+# their next vertices at 279 m or more that way; in real curves (9-34 degrees: a ramp curve drawn with a step at its
+# start, loops) they were at 233 m or less, as was the gentle curve right after the 17:33 step (kept), and an 80 m
+# radius S drawn every 5 m has them at 114-140 m (review 2026-12-21): those keep their corners. Neither does a pair
+# next to road the window does not show yet (_unseen).
+UNSEEN_MIN_WINDOW_M = 390.0   # a shorter window ends where the route does: nothing lies past its end to wait for
 CURVE_EXIT_M = 15.0
 MIN_POINTS = 7
 # The age is end to end (comma clock minus the phone's observation time) but the phone's matched position itself
@@ -150,14 +176,32 @@ def vertices(points):
   return out
 
 
-def _straight(points, along, s0, s1, a, b):
-  """Whether the samples between s0 and s1 m along the preview (at least two) lie within STRAIGHT_M of line a-b."""
-  inside = [p for p, s in zip(points, along) if s0 - 1e-6 <= s <= s1 + 1e-6]
-  if len(inside) < 2:
-    return False
+def _vertex_line(points, along, v0, v1, skip0, skip1):
+  """v0's and v1's points if the samples from skip0 after v0 to skip1 before v1 (at least two) lie within STRAIGHT_M of
+  the line through them, else None."""
+  a, b = v0[0], v1[0]
+  inside = [p for p, s in zip(points, along) if v0[1] + skip0 - 1e-6 <= s <= v1[1] - skip1 + 1e-6]
   dx, dy = b[0] - a[0], b[1] - a[1]
   length = math.hypot(dx, dy)
-  return length > 1e-6 and all(abs((p[0] - a[0]) * dy - (p[1] - a[1]) * dx) / length <= STRAIGHT_M for p in inside)
+  if len(inside) < 2 or length < 1e-6:
+    return None
+  if any(abs((p[0] - a[0]) * dy - (p[1] - a[1]) * dx) / length > STRAIGHT_M for p in inside):
+    return None
+  return a, b
+
+
+def _sample_line(points, along, s0, s1):
+  """The first and last of the samples between s0 and s1 m along the preview (at least two) if all of them lie within
+  STRAIGHT_M of the line through those two, else None."""
+  inside = [p for p, s in zip(points, along) if s0 - 1e-6 <= s <= s1 + 1e-6]
+  if len(inside) < 2:
+    return None
+  a, b = inside[0], inside[-1]
+  dx, dy = b[0] - a[0], b[1] - a[1]
+  length = math.hypot(dx, dy)
+  if length < 1e-6 or any(abs((p[0] - a[0]) * dy - (p[1] - a[1]) * dx) / length > STRAIGHT_M for p in inside):
+    return None
+  return a, b
 
 
 def _tangent_radius(vertex, a, c, point, half):
@@ -194,14 +238,24 @@ def _merged(points, along, verts, singles, groups):
     # whose outer chords are not the straights the curve is tangent to.
     if turn_at.get(first - 1, 0.0) * total > 0 or turn_at.get(last + 1, 0.0) * total > 0:
       continue
-    a, c = verts[first - 1][0], verts[last + 1][0]
     # The outer chords must be straights the curve is tangent to. The simplification can also draw the start of an
     # arc into a chord (at the window's edges: the car already in the curve, or the window ending in it; or a straight
-    # and the arc's first metres together): then the samples along it are not on one line.
-    if (not _straight(points, along, verts[first - 1][1], verts[first][1] - STRAIGHT_SKIP_M, a, verts[first][0])
-        or not _straight(points, along, verts[last][1] + STRAIGHT_SKIP_M, verts[last + 1][1], verts[last][0], c)):
+    # and the arc's first metres together): then the samples along it are not on one line. A vertex is the sample
+    # nearest a corner, up to half a sample interval off it, so the line from a corner's vertex before the curve can
+    # miss the straight by a metre though the road there is straight (a ramp curve after a link join's step merged in
+    # a third of the views, review 2026-12-21 P1-3): then the line through the samples clear of both corners. The
+    # vertices' line first: where it holds, the curve keeps the radius it had (a chord of 15-20 m between two curves
+    # has too few samples clear of both, and its vertices' line gives the radius closer, third round P1-1).
+    before = (_vertex_line(points, along, verts[first - 1], verts[first], 0.0, STRAIGHT_SKIP_M)
+              or _sample_line(points, along, verts[first - 1][1] + (STRAIGHT_SKIP_M if first > 1 else 0.0),
+                              verts[first][1] - STRAIGHT_SKIP_M))
+    after = (_vertex_line(points, along, verts[last], verts[last + 1], STRAIGHT_SKIP_M, 0.0)
+             or _sample_line(points, along, verts[last][1] + STRAIGHT_SKIP_M,
+                             verts[last + 1][1] - (STRAIGHT_SKIP_M if last + 2 < len(verts) else 0.0)))
+    if before is None or after is None:
       continue
-    vertex = _meet(a, verts[first][0], verts[last][0], c)   # where the outer lines meet
+    a, c = before[0], after[1]
+    vertex = _meet(a, before[1], after[0], c)   # where the outer lines meet
     if vertex is None:
       continue
     # The median: a vertex rebuilt where two chords meet sits a little outside a densely drawn arc, a sample kept
@@ -219,11 +273,130 @@ def _merged(points, along, verts, singles, groups):
   return out
 
 
-def corners(points, tolerance=MAP_TOLERANCE_M):
-  """The preview's corners (single vertices, then merged runs)."""
+def _corner_radius(s1, s2, turn, tolerance):
+  """Vertices on a circle of radius R with chords s1, s2 turn by about (s1 + s2) / 2R; a drivable arc must also stay
+  within the tolerance of the corner itself."""
+  half = abs(turn) / 2.0
+  return min((s1 + s2) / 4.0 / math.sin(half), tolerance / (1.0 - math.cos(half)))
+
+
+def _straight_side(verts, k, toward):
+  """Whether the road at verts[k], next to the step vertex verts[toward], is straight (JOG_SIDE_R, JOG_SIDE_M). The
+  window's start counts when the step is CURVE_CHORD_M or more from it (nearer, the map takes the view as partial);
+  its end when the step is JOG_SIDE_M or more from it."""
+  chord = math.dist(verts[k][0], verts[toward][0])
+  if k == 0:
+    return chord >= CURVE_CHORD_M
+  if chord >= JOG_SIDE_M:
+    return True
+  if k == len(verts) - 1:
+    return False
+  turn = abs(_turn(verts[k - 1][0], verts[k][0], verts[k + 1][0]))
+  return turn < MIN_TURN or chord / turn >= JOG_SIDE_R
+
+
+def _step_shape(a, b, c, d, tolerance):
+  """Whether b, c are a step to the side between the lines a-b and c-d (JOG_M, JOG_MAX_TURN, JOG_CHORD_M, JOG_JOIN_R)."""
+  t1, t2 = _turn(a, b, c), _turn(b, c, d)
+  if not (t1 * t2 < 0 and max(abs(t1), abs(t2)) <= JOG_MAX_TURN and math.dist(b, c) <= JOG_CHORD_M):
+    return False
+  middle = ((b[0] + c[0]) / 2.0, (b[1] + c[1]) / 2.0)
+  if _segment_distance(b, a, middle) > JOG_M or _segment_distance(c, middle, d) > JOG_M:
+    return False
+  turn = t1 + t2
+  if abs(turn) > JOG_MAX_NET:
+    return False
+  if abs(turn) < MIN_TURN:
+    return True
+  half_chord = math.dist(b, c) / 2.0
+  return _corner_radius(math.dist(a, b) + half_chord, half_chord + math.dist(c, d), turn, tolerance) >= JOG_JOIN_R
+
+
+def _heading(a, b):
+  return math.atan2(b[0] - a[0], b[1] - a[1])
+
+
+def _drawn_sharp(points, along, verts, j, k, reach=15.0):
+  """Whether the samples from reach before verts[j] to reach after verts[k] head within JOG_OVERSHOOT of the headings
+  of the chords from verts[j - 1] to verts[k + 1]: corners drawn as corners, not an arc the simplification cut short."""
+  h0 = _heading(verts[j - 1][0], verts[j][0])
+  chords = [(_heading(verts[i][0], verts[i + 1][0]) - h0 + math.pi) % (2.0 * math.pi) - math.pi for i in range(j - 1, k + 1)]
+  lo, hi = min(chords) - JOG_OVERSHOOT, max(chords) + JOG_OVERSHOOT
+  s0, s1 = max(verts[j - 1][1], verts[j][1] - reach), min(verts[k + 1][1], verts[k][1] + reach)
+  for i in range(len(points) - 1):
+    if along[i] >= s0 - 1e-6 and along[i + 1] <= s1 + 1e-6:
+      heading = (_heading(points[i], points[i + 1]) - h0 + math.pi) % (2.0 * math.pi) - math.pi
+      if not lo <= heading <= hi:
+        return False
+  return True
+
+
+def _steps(points, along, verts, tolerance):
+  """The vertex indices j where verts[j], verts[j + 1] are a step to the side on a straight road, from the window's
+  start; a vertex belongs to one step at most."""
+  out, j = [], 1
+  while j + 2 < len(verts):
+    if (_step_shape(verts[j - 1][0], verts[j][0], verts[j + 1][0], verts[j + 2][0], tolerance)
+        and _straight_side(verts, j - 1, j) and _straight_side(verts, j + 2, j + 1)
+        and _drawn_sharp(points, along, verts, j, j + 1)):
+      out.append(j)
+      j += 2
+    else:
+      j += 1
+  return out
+
+
+def _unseen(points, along, verts, tolerance):
+  """The index of the first vertex of what may be a step whose other side lies past the window's end, or None: a step
+  less than JOG_SIDE_M from the end, or the last vertex alone within JOG_CHORD_M of it (the step's other vertex not in
+  view), on straight road before, drawn sharp. As corners they are tight (12/20 16:50:59: 70 km/h 350 m ahead) or, if
+  the step is taken as straight, a curve the next view shows there would have straight votes to outvote (review
+  2026-12-21 P2-1). So that view leaves them out, and the road map does not vote from the vertex before them on. Not
+  when the window ends where the route does (UNSEEN_MIN_WINDOW_M): its last turn would wait till the car is on it."""
+  if verts[-1][1] < UNSEEN_MIN_WINDOW_M:
+    return None
+  last = len(verts) - 2
+  j = last - 1
+  if j >= 1 and (_step_shape(verts[j - 1][0], verts[j][0], verts[j + 1][0], verts[j + 2][0], tolerance)
+                 and _straight_side(verts, j - 1, j) and not _straight_side(verts, j + 2, j + 1)
+                 and _drawn_sharp(points, along, verts, j, j + 1)):
+    return j
+  if (last >= 1 and math.dist(verts[last][0], verts[last + 1][0]) <= JOG_CHORD_M and _straight_side(verts, last - 1, last)
+      and abs(_turn(verts[last - 1][0], verts[last][0], verts[last + 1][0])) <= JOG_MAX_TURN
+      and _drawn_sharp(points, along, verts, last, last)):
+    return last
+  return None
+
+
+def _corners(points, tolerance=MAP_TOLERANCE_M, steps=True):
+  """corners(), and how far along the window the road map may take this view as seeing well (math.inf: to its end)."""
   verts = vertices(points)
+  skip, seen_m = set(), math.inf
+  if steps:
+    along = [0.0]
+    for a, b in zip(points, points[1:]):
+      along.append(along[-1] + math.dist(a, b))
+    skip = {k for j in _steps(points, along, verts, tolerance) for k in (j, j + 1)}
+    unseen = _unseen(points, along, verts, tolerance)
+    if unseen is not None:
+      skip.update(range(unseen, len(verts) - 1))
+      seen_m = verts[unseen - 1][1]
+  return _corners_of(points, verts, skip, tolerance), seen_m
+
+
+def corners(points, tolerance=MAP_TOLERANCE_M, steps=True):
+  """The preview's corners (single vertices, then merged runs). A step to the side on a straight road (JOG_M) has
+  none: the road map then takes it as straight, which a view of it cut by the window's start cannot tighten (12/20
+  16:51:12, 19:08:17). steps=False keeps a step's two vertices as corners (the frozen-window check: they move with
+  the car like any feature)."""
+  return _corners(points, tolerance, steps)[0]
+
+
+def _corners_of(points, verts, skip, tolerance):
   singles = []
   for j in range(1, len(verts) - 1):
+    if j in skip:
+      continue
     a, b, c = verts[j - 1][0], verts[j][0], verts[j + 1][0]
     s1, s2 = math.dist(a, b), math.dist(b, c)
     if s1 < 1e-6 or s2 < 1e-6:
@@ -240,9 +413,7 @@ def corners(points, tolerance=MAP_TOLERANCE_M):
     if abs(turn) >= REVERSAL_TURN:
       radius, reach_in, reach_out = 0.0, 0.0, 0.0
     else:
-      # Vertices on a circle of radius R with chords s1, s2 turn by about (s1 + s2) / 2R; a drivable arc must also
-      # stay within the tolerance of the corner itself.
-      radius = min((s1 + s2) / 4.0 / math.sin(half), tolerance / (1.0 - math.cos(half)))
+      radius = _corner_radius(s1, s2, turn, tolerance)
       tangent = radius * math.tan(half)
       reach_in, reach_out = min(s1 / 2.0, tangent), min(s2 / 2.0, tangent)
     vertex = verts[j][1]
@@ -360,7 +531,7 @@ class FrozenPreviewGuard:
         self.points, self.same_since_m = preview.points, self.odometer
       self.frozen = (self.key is not None and preview.points is not self.points and
                      self.odometer - self.same_since_m >= self.FROZEN_AFTER_M and
-                     any(abs(c.turn) >= self.CLEAR_TURN for c in corners(preview.points)))
+                     any(abs(c.turn) >= self.CLEAR_TURN for c in corners(preview.points, steps=False)))
       self.key = preview.key
     return None if self.frozen else preview
 
@@ -388,9 +559,9 @@ class RouteSpeedMap:
   Each preview simplifies a window that has moved, so a curve's estimate changes from preview to preview, worst where
   the window's start or end cuts into it, and the last metres of a curve the car is in can drop out. A cell takes the
   speed of every corner whose stretch overlaps it (a U-turn's zero-length one too). Road a preview sees well (more
-  than NEAR_M ahead of the car and EDGE_M before the window's end) is a vote: the cell's speed is the lower median of
-  its last GOOD_VIEWS good views (a curve, or straight), so one view estimating it too tight or too gentle does not
-  decide (reviews 5 V2, 6 W1). Partial views only tighten, and only where no good view has seen it or the good
+  than NEAR_M ahead of the car, EDGE_M before the window's end, and not where the end may cut a step: _unseen) is a
+  vote: the cell's speed is the lower median of its last GOOD_VIEWS good views (a curve, or straight), so one view
+  estimating it too tight or too gentle does not decide (reviews 5 V2, 6 W1). Partial views only tighten, and only where no good view has seen it or the good
   views see a curve, never road they see straight. The speed for now is the tightest distance-adjusted one over the
   road ahead, until the car is past it, and while a curve binds the car does not speed up past the higher of its
   speed and the lowest speed it had (HOLD_MARGIN_KPH more) since that curve bound.
@@ -520,13 +691,15 @@ class RouteSpeedMap:
       length += math.dist(a, b)
     step = self.MAP_STEP_M
 
+    found, seen_m = _corners(preview.points)
+
     def good(index):
       s = index * step - origin
-      return s - v_ego * preview.age >= self.NEAR_M and s <= length - self.EDGE_M
+      return s - v_ego * preview.age >= self.NEAR_M and s <= min(length - self.EDGE_M, seen_m)
 
     first, last = int(math.ceil(origin / step)), int(math.floor((origin + length) / step))
     tightest = {}
-    for corner in corners(preview.points):
+    for corner in found:
       speed = max(floor_ms, math.sqrt(budget * corner.radius))
       curve = (origin + corner.curve_start_m, origin + corner.curve_end_m)
       lo = int(math.ceil((origin + corner.start_m - step / 2) / step))
