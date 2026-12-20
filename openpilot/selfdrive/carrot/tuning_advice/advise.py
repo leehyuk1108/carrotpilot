@@ -59,7 +59,7 @@ def as_int(values: dict, key: str, default: int) -> int:
 SETTING_DEFAULTS = {   # carrot_settings.json defaults
   "LateralTorqueCustom": 0, "LateralTorqueKpV": 100, "LateralTorqueKiV": 10, "LateralTorqueKf": 100, "LateralTorqueKd": 0,
   "LateralAccelLimit": 30, "LatJerkMax": 50, "LatTorqueLimitPFilter": 0, "CustomSteerDeltaUp": 0, "CustomSteerDeltaDown": 0,
-  "CustomSR": 0, "SteerRatioRate": 100, "SteerActuatorDelay": 30,
+  "CustomSR": 0, "SteerRatioRate": 80, "SteerActuatorDelay": 30,
   "CustomSteerMax": 0,   # never suggested, but it changes the replay's torque scale, so a change mid-drive must be seen
   "TraverseCurveSmooth": 1,   # never suggested; switches the Traverse controller's fast-curve changes (latcontrol_torque)
   "TraverseLowSpeedSmooth": 0,   # never suggested; the same changes in the Traverse's tight turns below 30 km/h

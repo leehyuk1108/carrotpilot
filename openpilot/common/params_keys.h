@@ -471,7 +471,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"ActivateCruiseAfterBrake", {CLEAR_ON_MANAGER_START, INT, "0"}},
 
     {"CustomSR", {PERSISTENT, INT, "0"}},
-    {"SteerRatioRate", {PERSISTENT, INT, "100"}},
+    {"SteerRatioRate", {PERSISTENT, INT, "80"}},
     {"VehicleMass", {PERSISTENT, INT, "0"}},
     {"VehicleCenterToFrontRatio", {PERSISTENT, FLOAT, "0"}},
 
