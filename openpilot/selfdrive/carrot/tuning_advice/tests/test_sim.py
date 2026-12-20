@@ -97,3 +97,12 @@ def test_the_replay_controller_follows_the_drives_traverse_low_speed_switch(monk
   lc = object.__new__(LatControlTorque)
   lc.curve_smooth_car, lc.low_smooth_on, lc.params = True, False, S.StandInParams()
   assert lc.read_low_speed_smooth() is on
+
+
+@pytest.mark.parametrize("stored, on", [(b"1", True), (b"0", False), (None, False)])
+def test_the_replay_controller_follows_the_drives_turn_exit_switch(monkeypatch, stored, on):
+  from openpilot.selfdrive.controls.lib.latcontrol_torque import LatControlTorque
+  monkeypatch.setattr(S.StandInParams, "values", {} if stored is None else {"TraverseTurnExitDamp": stored})
+  lc = object.__new__(LatControlTorque)
+  lc.turn_exit_car, lc.turn_exit_on, lc.params = True, False, S.StandInParams()
+  assert lc.read_turn_exit_damp() is on

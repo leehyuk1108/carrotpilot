@@ -115,6 +115,40 @@ NNFF_LOW_SPEED_SMOOTH_BP = [30. / 3.6, 35. / 3.6]  # m/s: the change below, stoc
 # m/s^3 of |desired lateral accel rate| (0.1 s low-pass): all of the change below, none above (turning in and out)
 NNFF_LOW_SPEED_SMOOTH_RATE_BP = [0.5, 1.0]
 DESIRED_ACCEL_RATE_TAU = 0.1  # s, low-pass of the desired lateral accel's rate of change
+# Traverse turn exits with CustomSteerDelta 20/25 (2026-12-21, user request): letting go of an intersection turn below
+# 40 km/h, P pushes the wheel back toward centre at up to full torque, the wheel spins back at 250-490 deg/s and the
+# opposite torque comes 0.2-0.8 late, so it swings 40-80 deg past centre (316-32b, 12/17-20: 9 of 49 hands-off turn
+# exits went more than 20 deg past, one of them asked by the model). TraverseTurnExitDamp (carrot web, default off):
+# while the wheel turns toward centre, or away from the target angle, faster than TURN_EXIT_DAMP_RATE, the command
+# loses TURN_EXIT_DAMP_K per deg/s above it, against the turning; all of it below 30 km/h, none from 40. Turning in
+# toward a target still ahead of the wheel (and every turn slower than the rate) is untouched, so the 20/25 turn-in
+# stays. Stateless: the switch fades over 1 s like the other Traverse switches. Mac replay of the 41 turn exits and 29
+# turn entries (the logged wheel as the base, only the command change run through a fitted EPS + wheel model, the repo
+# controller and the GM torque limits): the 8 logged >20 deg overshoots 51 -> 39 deg on average (84 deg one, which the
+# model asked for, unchanged), mean overshoot 12.3 -> 9.2 deg, the turn-in lag the same (10.75 deg), the unwind 0.85 deg
+# later; 10/15 instead gives 34 deg on the 8 but 0.7 deg more turn-in lag. 0.002 did slightly better on the fitted
+# model but next to nothing with a 30% livelier wheel (0.0015 there: 51 -> 45); 0.003 made it worse. Replay only.
+TURN_EXIT_DAMP_PARAM = "TraverseTurnExitDamp"
+TURN_EXIT_DAMP_CARS = ("CHEVROLET_TRAVERSE",)
+TURN_EXIT_DAMP_K = 0.0015      # command (of the +-1 range) per deg/s of wheel rate above TURN_EXIT_DAMP_RATE
+TURN_EXIT_DAMP_RATE = 100.0    # deg/s
+TURN_EXIT_DAMP_BP = [30. / 3.6, 40. / 3.6]  # m/s: all of it below, none above, linear in between
+
+
+def turn_exit_damp(v_ego: float, angle: float, rate: float, angle_des: float, angle_offset: float) -> float:
+  """Command to take off for TraverseTurnExitDamp (left positive like the command; 0 when it does not apply).
+  angle and angle_des are the measured and target wheel angles (deg, both with the angle offset in), rate deg/s."""
+  fade = float(np.interp(v_ego, TURN_EXIT_DAMP_BP, [1.0, 0.0]))
+  if fade <= 0.0 or not (math.isfinite(rate) and math.isfinite(angle) and math.isfinite(angle_des)):
+    return 0.0
+  if abs(rate) <= TURN_EXIT_DAMP_RATE:
+    return 0.0
+  toward_centre = rate * (angle - angle_offset) < 0.0
+  past_target = rate * (angle - angle_des) > 0.0
+  if not (toward_centre or past_target):
+    return 0.0
+  return fade * TURN_EXIT_DAMP_K * math.copysign(abs(rate) - TURN_EXIT_DAMP_RATE, rate)
+
 
 def read_switch(params, key: str, last: bool, car: bool) -> bool:
   """A Traverse curve switch (see LatControlTorque.read_curve_smooth): never read where it switches nothing."""
@@ -264,6 +298,12 @@ class LatControlTorque(LatControl):
     self.desired_accel_prev = None
     self.desired_accel_rate = 0.0
     self.low_share = 0.0   # this update's share of the low-speed change (speed x request rate x switch fade)
+    # TraverseTurnExitDamp: wheel-rate damping out of slow turns (see TURN_EXIT_DAMP_RATE), its own 1 s fade
+    self.turn_exit_car = CP.carFingerprint in TURN_EXIT_DAMP_CARS
+    self.turn_exit_on = False
+    self.turn_exit_on = self.read_turn_exit_damp()
+    self.turn_exit_frames = CURVE_SMOOTH_FADE_FRAMES if self.turn_exit_on else 0
+    self.turn_exit_share = self.turn_exit_frames / CURVE_SMOOTH_FADE_FRAMES
     pid_class = FrogPilotWindupPID if self.nnff_frogpilot_parity else PIDController
     self.pid = pid_class(self.torque_params.kp, self.torque_params.ki,
                          k_f=self.torque_params.kf, pos_limit=self.steer_max, neg_limit=-self.steer_max)
@@ -367,6 +407,11 @@ class LatControlTorque(LatControl):
     a missing value off, which is also its default)."""
     return read_switch(self.params, LOW_SPEED_SMOOTH_PARAM, self.low_smooth_on, self.curve_smooth_car)
 
+  def read_turn_exit_damp(self) -> bool:
+    """TraverseTurnExitDamp, read the same way as TraverseCurveSmooth (off before the first value; carrot web shows a
+    missing value off, which is also its default); never read on other cars."""
+    return read_switch(self.params, TURN_EXIT_DAMP_PARAM, self.turn_exit_on, self.turn_exit_car)
+
   def read_torque_limit_p_filter(self):
     """LatTorqueLimitPFilter (0.01 s, 0 = off, at most 0.6 s) for the FrogPilot-parity PID; other cars keep their
     PID untouched. Params.get casts in Python (a corrupt value becomes the default); get_int's native std::stoi would
@@ -388,12 +433,16 @@ class LatControlTorque(LatControl):
       self.read_torque_limit_p_filter()
       self.curve_smooth_on = self.read_curve_smooth()
       self.low_smooth_on = self.read_low_speed_smooth()
+      self.turn_exit_on = self.read_turn_exit_damp()
     step = 1 if self.curve_smooth_on else -1
     self.curve_smooth_frames = min(max(self.curve_smooth_frames + step, 0), CURVE_SMOOTH_FADE_FRAMES)
     self.curve_smooth_share = self.curve_smooth_frames / CURVE_SMOOTH_FADE_FRAMES
     step = 1 if self.low_smooth_on else -1
     self.low_smooth_frames = min(max(self.low_smooth_frames + step, 0), CURVE_SMOOTH_FADE_FRAMES)
     self.low_smooth_share = self.low_smooth_frames / CURVE_SMOOTH_FADE_FRAMES
+    step = 1 if self.turn_exit_on else -1
+    self.turn_exit_frames = min(max(self.turn_exit_frames + step, 0), CURVE_SMOOTH_FADE_FRAMES)
+    self.turn_exit_share = self.turn_exit_frames / CURVE_SMOOTH_FADE_FRAMES
     if self.frame % 10 == 0:
       lateralTorqueCustom = self.params.get_int("LateralTorqueCustom")
       if lateralTorqueCustom > 0:
@@ -418,6 +467,7 @@ class LatControlTorque(LatControl):
     nn_log = None
     if not active:
       output_torque = 0.0
+      steer = 0.0
       pid_log.active = False
       angle_steers_des = float(CS.steeringAngleDeg)
       if isinstance(self.pid, FrogPilotWindupPID):
@@ -599,7 +649,11 @@ class LatControlTorque(LatControl):
       pid_log.i = float(self.pid.i)
       pid_log.d = float(self.pid.d)
       pid_log.f = float(self.pid.f)
-      pid_log.output = float(-output_torque)
+      steer = -output_torque
+      if self.turn_exit_share > 0.0:   # left positive from here on, like the steering angle and its rate
+        damp = turn_exit_damp(CS.vEgo, CS.steeringAngleDeg, CS.steeringRateDeg, angle_steers_des, params.angleOffsetDeg)
+        steer = float(np.clip(steer - self.turn_exit_share * damp, -self.steer_max, self.steer_max))
+      pid_log.output = float(steer)   # output - (p + i + d + f) is the damping's share
       pid_log.actualLateralAccel = float(actual_lateral_accel)
       pid_log.desiredLateralAccel = float(desired_lateral_accel)
       pid_log.saturated = bool(self._check_saturation(self.steer_max - abs(output_torque) < 1e-3, CS, steer_limited_by_controls, curvature_limited))
@@ -607,4 +661,4 @@ class LatControlTorque(LatControl):
       #  pid_log.nnLog = nn_log
 
     # TODO left is positive in this convention
-    return -output_torque,angle_steers_des, pid_log
+    return steer, angle_steers_des, pid_log

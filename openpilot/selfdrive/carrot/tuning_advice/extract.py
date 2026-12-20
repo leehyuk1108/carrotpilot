@@ -22,7 +22,7 @@ TUNING_PARAMS = ("LateralTorqueCustom", "LateralTorqueKpV", "LateralTorqueKiV", 
                  "LateralTorqueFriction", "LateralTorqueAccelFactor", "LateralAccelLimit", "LatJerkMax",
                  "LatTorqueLimitPFilter", "ChevroletSteerFF", "NNFF", "NNFFLite", "SteerActuatorDelay", "CustomSR",
                  "SteerRatioRate", "CustomSteerDeltaUp", "CustomSteerDeltaDown", "CustomSteerMax", "TraverseCurveSmooth",
-                 "TraverseLowSpeedSmooth")
+                 "TraverseLowSpeedSmooth", "TraverseTurnExitDamp")
 SEGMENT_RE = re.compile(r"^([0-9a-f]{8}--[0-9a-f]{10})--(\d+)$")
 LAT_MIN_SPEED = 8 / 3.6
 
