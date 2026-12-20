@@ -85,6 +85,19 @@ def build_door_parsers():
   return [CANParser(dbc, [(message, float('nan'))], bus) for dbc, message, buses in specs for bus in buses]
 
 
+def door_addresses(parsers):
+  """Every address the door parsers read (CANParser.addresses), or None to keep every frame: a parser that does not
+  say. A frame at another address changes none of the door samples updated_door_state reads (vl_all), so dropping
+  those before building the frame tuples gives the same door state for a third of the work."""
+  addresses = set()
+  for parser in parsers:
+    known = getattr(parser, 'addresses', None)
+    if not isinstance(known, (set, frozenset)):
+      return None
+    addresses |= known
+  return frozenset(addresses)
+
+
 def updated_door_state(parsers, frames):
   result = None
   for _, group in groupby(sorted(frames, key=lambda event: event[0]), key=lambda event: event[0]):
@@ -172,6 +185,7 @@ class DoorMonitor:
     sm = messaging.SubMaster(['deviceState', 'pandaStates', 'carState'])
     can = messaging.sub_sock('can', conflate=False)
     parsers = []
+    wanted = None   # door_addresses(parsers): None keeps every frame
     checked = -10.0
     while not self.stop.wait(0.1):
       try:
@@ -186,6 +200,7 @@ class DoorMonitor:
               self.gm = cp.brand == 'gm'
           if self.gm and not parsers:
             parsers = build_door_parsers()
+            wanted = door_addresses(parsers)
         sm.update(0)
         now = time.monotonic()
 
@@ -210,7 +225,11 @@ class DoorMonitor:
             del newest[:-PARSE_EVENTS]
           age = time.monotonic() - event.logMonoTime / 1e9
           if self.gm and state is False and event.valid and 0 <= age < 1.0:
-            frames.append((event.logMonoTime, [(m.address, bytes(m.dat), m.src) for m in event.can]))
+            if wanted is None:
+              frames.append((event.logMonoTime, [(m.address, bytes(m.dat), m.src) for m in event.can]))
+            else:
+              frames.append((event.logMonoTime, [(m.address, bytes(m.dat), m.src) for m in event.can
+                                                 if m.address in wanted]))
         if frames and parsers:
           value = updated_door_state(parsers, frames)
           if value is not None:
