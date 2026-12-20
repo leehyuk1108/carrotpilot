@@ -159,11 +159,14 @@
         ${stepButtons(item.name, canDown, canUp, disabled, {
           down: text("setting_beginner_curve_down", "Further outside"),
           up: text("setting_beginner_curve_up", "Further inside"),
-        }, `<output class="sb-dial__value${step ? " is-changed" : ""}" aria-live="polite">${signed(step)}</output>`)}
+        }, `<div class="sb-dial__mid" aria-live="polite">
+          <output class="sb-dial__value${step ? " is-changed" : ""}">${signed(step)}</output>
+          <span class="sb-dial__rate${step ? " is-changed" : ""}">${escapeHtml(text("setting_beginner_curve_rate", "SR rate {rate}%", { rate: Math.round(rate) }))}</span>
+        </div>`)}
       </div>
       ${scaleHtml(step, model.CURVE_MIN_STEP, model.CURVE_MAX_STEP,
         text("setting_beginner_curve_outside", "Outside"), text("setting_beginner_curve_inside", "Inside"))}
-      <p class="sb-row__meta">${escapeHtml(text("setting_beginner_curve_meta", "{rate}% of the learned steer ratio · 0 is the default", { rate: Math.round(rate) }))}</p>
+      <p class="sb-row__meta">${escapeHtml(text("setting_beginner_curve_meta", "0 is the default ({base}%) · each step is {step}%", { base: model.CURVE_BASE_RATE, step: model.CURVE_STEP_RATE }))}</p>
       ${fixedNote}`;
     return rowShell(item, inner, { extraClass: fixed === null ? "" : "is-overridden" });
   }

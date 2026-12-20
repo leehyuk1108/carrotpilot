@@ -137,6 +137,10 @@ test("every beginner label exists in all three languages", () => {
   const all = (lang) => Object.keys(packs[lang]).filter((key) => key.startsWith("setting_beginner_") || key.startsWith("setting_mode_")).sort();
   assert.deepEqual(all("en"), all("ko"));
   assert.deepEqual(all("zh"), all("ko"));
+  // Every fixed label the page script asks for, too (the per-item ones are built from names above).
+  const page = readFileSync(resolve(here, "../js/pages/setting_beginner.js"), "utf8");
+  for (const match of page.matchAll(/text\("((?:setting_beginner|setting_mode)_[a-z_]+)"/g)) keys.push(match[1]);
+  assert.ok(keys.includes("setting_beginner_curve_rate"));
   for (const lang of ["ko", "en", "zh"]) {
     for (const key of keys) assert.ok(packs[lang][key], `${lang}: ${key}`);
   }

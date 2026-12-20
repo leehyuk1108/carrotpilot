@@ -185,6 +185,31 @@
   color: var(--set-accent);
 }
 
+/* curve hug: the SR rate in % right under the step number */
+.page--setting .sb-dial__mid {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 112px;
+}
+
+.page--setting .sb-dial__rate {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--set-fill);
+  color: var(--set-ink);
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.3;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.page--setting .sb-dial__rate.is-changed {
+  color: var(--set-accent);
+}
+
 .page--setting .sb-scale {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
