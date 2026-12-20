@@ -110,6 +110,11 @@ def test_publish_judges_through_the_method_only():
   assigned = [t for n in ast.walk(publish) if isinstance(n, ast.Assign) for t in n.targets
               if isinstance(t, ast.Attribute) and t.attr == 'steer_limited_by_safety']
   assert not assigned
+  # Called on every publish: a statement of publish's own body, not under an `if` (an `if selfdriveState.active`
+  # around it would bring the lateral-only freeze back), and no return before it.
+  top = [i for i, s in enumerate(publish.body) if isinstance(s, ast.Expr) and s.value is calls[0]]
+  assert len(top) == 1
+  assert not any(isinstance(n, ast.Return) for s in publish.body[:top[0]] for n in ast.walk(s))
 
 
 def _lateral_only_drive(judge, stale, cut=0.0, frames=60):
