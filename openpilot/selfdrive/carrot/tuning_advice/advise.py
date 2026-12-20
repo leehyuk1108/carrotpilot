@@ -63,17 +63,21 @@ SETTING_DEFAULTS = {   # carrot_settings.json defaults
   "CustomSteerMax": 0,   # never suggested, but it changes the replay's torque scale, so a change mid-drive must be seen
   "TraverseCurveSmooth": 1,   # never suggested; switches the Traverse controller's fast-curve changes (latcontrol_torque)
   "TraverseLowSpeedSmooth": 0,   # never suggested; the same changes in the Traverse's tight turns below 30 km/h
-  "TraverseTurnExitDamp": 0,   # never suggested; wheel-rate damping out of the Traverse's slow turns
+  "TurnExitDamp": 0,   # never suggested; wheel-rate damping out of slow turns (every GM car)
 }
 # settings that change the replay only on these cars: a change of one of them mid-drive on another car is not a reason
 # to cut the analysed part
-CAR_ONLY_SETTINGS = {"TraverseCurveSmooth": ("CHEVROLET_TRAVERSE",), "TraverseLowSpeedSmooth": ("CHEVROLET_TRAVERSE",),
-                     "TraverseTurnExitDamp": ("CHEVROLET_TRAVERSE",)}
+CAR_ONLY_SETTINGS = {"TraverseCurveSmooth": ("CHEVROLET_TRAVERSE",), "TraverseLowSpeedSmooth": ("CHEVROLET_TRAVERSE",)}
+# the same for a whole brand, by fingerprint prefix (every GM fingerprint starts with one of these; the controls test
+# checks it against opendbc's GM car list)
+GM_FINGERPRINT_PREFIXES = ("CHEVROLET_", "GMC_", "BUICK_", "CADILLAC_", "HOLDEN_")
+BRAND_ONLY_SETTINGS = {"TurnExitDamp": GM_FINGERPRINT_PREFIXES}
 
 
 def tracked_settings(fingerprint: str) -> set[str]:
   """Settings whose change mid-drive splits the analysis for this car."""
-  return {k for k in SETTING_DEFAULTS if fingerprint in CAR_ONLY_SETTINGS.get(k, (fingerprint,))}
+  return {k for k in SETTING_DEFAULTS if fingerprint in CAR_ONLY_SETTINGS.get(k, (fingerprint,))
+          and fingerprint.startswith(BRAND_ONLY_SETTINGS.get(k, ("",)))}
 
 
 def drive_settings(tuning: dict[str, str]) -> dict[str, int]:
@@ -81,7 +85,8 @@ def drive_settings(tuning: dict[str, str]) -> dict[str, int]:
 
 
 def car_settings(tuning: dict[str, str], fingerprint: str) -> dict[str, int]:
-  """drive_settings without the ones that do nothing on this car (the Traverse switches off the Traverse)."""
+  """drive_settings without the ones that do nothing on this car (the Traverse switches off the Traverse, the GM
+  ones off GM cars)."""
   keep = tracked_settings(fingerprint)
   return {k: v for k, v in drive_settings(tuning).items() if k in keep}
 

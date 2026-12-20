@@ -348,8 +348,7 @@ def test_the_traverse_curve_switch_mid_drive_splits_only_traverse_drives(tmp_pat
     _json.dumps({"ts": start + 200, "name": "TraverseCurveSmooth", "prev": True, "next": 0}) + "\n")
   assert "TraverseCurveSmooth" in advise.tracked_settings("CHEVROLET_TRAVERSE")
   assert "TraverseCurveSmooth" not in advise.tracked_settings("CHEVROLET_BOLT_EUV")
-  assert advise.tracked_settings("CHEVROLET_BOLT_EUV") | {"TraverseCurveSmooth", "TraverseLowSpeedSmooth",
-                                                       "TraverseTurnExitDamp"} == \
+  assert advise.tracked_settings("CHEVROLET_BOLT_EUV") | {"TraverseCurveSmooth", "TraverseLowSpeedSmooth"} == \
     set(advise.SETTING_DEFAULTS)
   assert R.tuning_changes(str(tmp_path), start, start + 600, advise.tracked_settings("CHEVROLET_BOLT_EUV")) == []
   changes = R.tuning_changes(str(tmp_path), start, start + 600, advise.tracked_settings("CHEVROLET_TRAVERSE"))
@@ -401,18 +400,21 @@ def test_the_traverse_low_speed_switch_is_tracked_on_the_traverse_only(tmp_path)
   assert advise.car_settings({"TraverseLowSpeedSmooth": "1"}, "CHEVROLET_TRAVERSE")["TraverseLowSpeedSmooth"] == 1
 
 
-def test_the_traverse_turn_exit_switch_is_tracked_on_the_traverse_only(tmp_path):
-  """TraverseTurnExitDamp (default off) splits the analysis like the other Traverse switches, on the Traverse only."""
+def test_the_turn_exit_switch_is_tracked_on_gm_cars_only(tmp_path):
+  """TurnExitDamp (default off, every GM car) splits the analysis like the Traverse switches, on GM cars only."""
   import json as _json
   from openpilot.selfdrive.carrot.tuning_advice import advise
   start = 1795490331.0
   (tmp_path / R.PARAM_CHANGES_NAME).write_text(
-    _json.dumps({"ts": start + 200, "name": "TraverseTurnExitDamp", "prev": False, "next": 1}) + "\n")
-  assert "TraverseTurnExitDamp" in advise.tracked_settings("CHEVROLET_TRAVERSE")
-  assert "TraverseTurnExitDamp" not in advise.tracked_settings("CHEVROLET_BOLT_EUV")
-  assert R.tuning_changes(str(tmp_path), start, start + 600, advise.tracked_settings("CHEVROLET_BOLT_EUV")) == []
-  changes = R.tuning_changes(str(tmp_path), start, start + 600, advise.tracked_settings("CHEVROLET_TRAVERSE"))
-  assert [c["name"] for c in changes] == ["TraverseTurnExitDamp"]
-  assert advise.drive_settings({})["TraverseTurnExitDamp"] == 0
-  assert "TraverseTurnExitDamp" not in advise.car_settings({"TraverseTurnExitDamp": "1"}, "CHEVROLET_BOLT_EUV")
-  assert advise.car_settings({"TraverseTurnExitDamp": "1"}, "CHEVROLET_TRAVERSE")["TraverseTurnExitDamp"] == 1
+    _json.dumps({"ts": start + 200, "name": "TurnExitDamp", "prev": False, "next": 1}) + "\n")
+  for gm in ("CHEVROLET_TRAVERSE", "CHEVROLET_BOLT_EUV", "CHEVROLET_MALIBU_ASCM", "GMC_YUKON", "CADILLAC_XT4",
+             "BUICK_LACROSSE", "HOLDEN_ASTRA"):
+    assert "TurnExitDamp" in advise.tracked_settings(gm)
+    changes = R.tuning_changes(str(tmp_path), start, start + 600, advise.tracked_settings(gm))
+    assert [c["name"] for c in changes] == ["TurnExitDamp"]
+    assert advise.car_settings({"TurnExitDamp": "1"}, gm)["TurnExitDamp"] == 1
+  for other in ("HYUNDAI_IONIQ_5", "KIA_EV6", "TOYOTA_RAV4", ""):
+    assert "TurnExitDamp" not in advise.tracked_settings(other)
+    assert R.tuning_changes(str(tmp_path), start, start + 600, advise.tracked_settings(other)) == []
+    assert "TurnExitDamp" not in advise.car_settings({"TurnExitDamp": "1"}, other)
+  assert advise.drive_settings({})["TurnExitDamp"] == 0

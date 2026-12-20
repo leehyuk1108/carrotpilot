@@ -152,7 +152,7 @@ window.CarrotTranslations.register("ko", {
     tuning_advice_name_LatTorqueLimitPFilter: "토크 한도 P 걸러내기",
     tuning_advice_name_TraverseCurveSmooth: "고속 커브 핸들 출렁임 줄이기",
     tuning_advice_name_TraverseLowSpeedSmooth: "저속 급회전 핸들 출렁임 줄이기",
-    tuning_advice_name_TraverseTurnExitDamp: "저속 회전 끝 핸들 넘침 줄이기",
+    tuning_advice_name_TurnExitDamp: "저속 회전 끝 핸들 넘침 줄이기",
     tuning_advice_off: "끔",
     tuning_advice_stale_note: "이 결과는 {when} 주행 것입니다. 최신 주행은 아직 분석하지 않았습니다.",
     tuning_advice_rec_no_simulation_mismatch: "차선 모드나 최소거리 보정처럼 시뮬이 재현하지 못하는 조향 요구가 섞여 있어 비교하지 않았습니다.",

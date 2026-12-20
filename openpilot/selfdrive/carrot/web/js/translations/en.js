@@ -152,7 +152,7 @@ window.CarrotTranslations.register("en", {
     tuning_advice_name_LatTorqueLimitPFilter: "Torque-limit P filter",
     tuning_advice_name_TraverseCurveSmooth: "Calm the wheel in fast curves",
     tuning_advice_name_TraverseLowSpeedSmooth: "Calm the wheel in slow tight turns",
-    tuning_advice_name_TraverseTurnExitDamp: "Less wheel overshoot out of slow turns",
+    tuning_advice_name_TurnExitDamp: "Less wheel overshoot out of slow turns",
     tuning_advice_off: "off",
     tuning_advice_stale_note: "This result is from the {when} drive; the newest drive is not analysed yet.",
     tuning_advice_rec_no_simulation_mismatch: "The drive's steering requests include something the replay does not reproduce (lane mode, the minimum-distance clamp), so nothing was compared.",

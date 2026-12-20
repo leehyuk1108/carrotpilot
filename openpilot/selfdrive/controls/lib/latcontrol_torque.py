@@ -118,22 +118,29 @@ DESIRED_ACCEL_RATE_TAU = 0.1  # s, low-pass of the desired lateral accel's rate 
 # Traverse turn exits with CustomSteerDelta 20/25 (2026-12-21, user request): letting go of an intersection turn below
 # 40 km/h, P pushes the wheel back toward centre at up to full torque, the wheel spins back at 250-490 deg/s and the
 # opposite torque comes 0.2-0.8 late, so it swings 40-80 deg past centre (316-32b, 12/17-20: 9 of 49 hands-off turn
-# exits went more than 20 deg past, one of them asked by the model). TraverseTurnExitDamp (carrot web, default off):
+# exits went more than 20 deg past, one of them asked by the model). TurnExitDamp (carrot web, default off, every GM car):
 # while the wheel turns faster than TURN_EXIT_DAMP_RATE toward centre, or past the target angle, the command loses
 # TURN_EXIT_DAMP_K per deg/s above that rate, against the turning; all of it below 30 km/h, none from 40. The share
 # ramps over TURN_EXIT_DAMP_EDGE deg past centre and past the target, so it never jumps with the angle; toward centre it
 # is dropped while the target lies more than TURN_EXIT_DAMP_NEXT_TURN deg beyond centre (letting go into the next turn
 # the other way) and once the wheel is TURN_EXIT_DAMP_TURN_IN deg past centre with the target as far ahead (a turn in
 # from near centre). Turning in toward a target still ahead, every turn slower than the rate and a wheel the driver
-# holds (steeringPressed; back over 0.3 s after) are untouched, so the 20/25 turn-in stays. Stateless: the switch fades over 1 s like the other
-# Traverse switches. Mac replay of the 41 turn exits and 29 turn entries (the logged wheel as the base, only the command
+# holds (steeringPressed; back over 0.3 s after) are untouched, so the 20/25 turn-in stays. Stateless: the switch fades
+# over 1 s like the Traverse switches. Mac replay of the 41 turn exits and 29 turn entries (the logged wheel as the base, only the command
 # change run through a fitted EPS + wheel model, the repo controller and the GM torque limits): the 8 logged >20 deg
 # overshoots 51 -> 40 deg on average (84 deg one, which the model asked for, unchanged), mean overshoot 12.3 -> 9.3 deg,
 # the turn-in lag the same (10.75 deg), the unwind 0.7 deg later; 10/15 instead gives 34 deg on the 8 but 0.7 deg more
 # turn-in lag. Past the target alone did nothing (the toward-centre share does the work). 0.002 did slightly better on
 # the fitted model but worse with a 30% livelier wheel (0.0015 there: 51 -> 43); 0.003 made it worse. Replay only.
-TURN_EXIT_DAMP_PARAM = "TraverseTurnExitDamp"
-TURN_EXIT_DAMP_CARS = ("CHEVROLET_TRAVERSE",)
+# Every GM car since 2026-12-21 (user request; their torque is the same 300 = 3 Nm scale and the EPS answers the same,
+# 3.0 Nm per unit after 50 ms on the Malibu as on the Traverse). In the friends' logs the others do not swing past like
+# this: the Malibu ASCM (51 min below 40 km/h at 10/15) let go faster than 100 deg/s 31 times and stopped at the target
+# every time (0.4 deg past on average; its big swings were S-bends the model asked for), and the replay of its 20 turn
+# exits and 12 entries (its own fitted wheel, half the Traverse's response to torque) came out the same on and off, at
+# 10/15 and at 20/25, the unwind 0.07 deg later. The Bolts had 6 min below 40 km/h (6 fast unwinds, one 12 deg past
+# the target), too little to fit or replay; the Trailblazer none.
+TURN_EXIT_DAMP_PARAM = "TurnExitDamp"
+TURN_EXIT_DAMP_BRANDS = ("gm",)
 TURN_EXIT_DAMP_K = 0.0015      # command (of the +-1 range) per deg/s of wheel rate above TURN_EXIT_DAMP_RATE
 TURN_EXIT_DAMP_RATE = 100.0    # deg/s
 TURN_EXIT_DAMP_EDGE = 10.0     # deg: the share ramps out over this past centre, and in over this past the target
@@ -145,7 +152,7 @@ TURN_EXIT_DAMP_BP = [30. / 3.6, float(np.float32(40. / 3.6))]
 
 
 def turn_exit_damp(v_ego: float, angle: float, rate: float, angle_des: float, angle_offset: float) -> float:
-  """Command to take off for TraverseTurnExitDamp (left positive like the command; 0 when it does not apply).
+  """Command to take off for TurnExitDamp (left positive like the command; 0 when it does not apply).
   angle and angle_des are the measured and target wheel angles (deg, both with the angle offset in), rate deg/s.
   Continuous in all of them; its product with rate is never negative (it only ever works against the turning)."""
   fade = float(np.interp(v_ego, TURN_EXIT_DAMP_BP, [1.0, 0.0]))
@@ -168,7 +175,8 @@ def turn_exit_damp(v_ego: float, angle: float, rate: float, angle_des: float, an
 
 
 def read_switch(params, key: str, last: bool, car: bool) -> bool:
-  """A Traverse curve switch (see LatControlTorque.read_curve_smooth): never read where it switches nothing."""
+  """A controller switch like TraverseCurveSmooth (see LatControlTorque.read_curve_smooth): never read where it
+  switches nothing."""
   if not car:
     return False
   try:
@@ -315,8 +323,8 @@ class LatControlTorque(LatControl):
     self.desired_accel_prev = None
     self.desired_accel_rate = 0.0
     self.low_share = 0.0   # this update's share of the low-speed change (speed x request rate x switch fade)
-    # TraverseTurnExitDamp: wheel-rate damping out of slow turns (see TURN_EXIT_DAMP_RATE), its own 1 s fade
-    self.turn_exit_car = CP.carFingerprint in TURN_EXIT_DAMP_CARS
+    # TurnExitDamp: wheel-rate damping out of slow turns (see TURN_EXIT_DAMP_RATE), its own 1 s fade; GM cars only
+    self.turn_exit_car = CP.brand in TURN_EXIT_DAMP_BRANDS
     self.turn_exit_on = False
     self.turn_exit_on = self.read_turn_exit_damp()
     self.turn_exit_frames = CURVE_SMOOTH_FADE_FRAMES if self.turn_exit_on else 0
@@ -426,8 +434,8 @@ class LatControlTorque(LatControl):
     return read_switch(self.params, LOW_SPEED_SMOOTH_PARAM, self.low_smooth_on, self.curve_smooth_car)
 
   def read_turn_exit_damp(self) -> bool:
-    """TraverseTurnExitDamp, read the same way as TraverseCurveSmooth (off before the first value; carrot web shows a
-    missing value off, which is also its default); never read on other cars."""
+    """TurnExitDamp, read the same way as TraverseCurveSmooth (off before the first value; carrot web shows a
+    missing value off, which is also its default); never read on other brands."""
     return read_switch(self.params, TURN_EXIT_DAMP_PARAM, self.turn_exit_on, self.turn_exit_car)
 
   def read_torque_limit_p_filter(self):

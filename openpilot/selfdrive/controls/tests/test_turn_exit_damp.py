@@ -1,8 +1,8 @@
-"""TraverseTurnExitDamp (carrot web, default off, 2026-12-21): below 40 km/h, while the Traverse's wheel turns toward
-centre or away from the target angle faster than 100 deg/s, the command loses 0.0015 per deg/s above that, against the
+"""TurnExitDamp (carrot web, default off, 2026-12-21, every GM car): below 40 km/h, while the wheel turns toward centre
+or away from the target angle faster than 100 deg/s, the command loses 0.0015 per deg/s above that, against the
 turning. Off must be the current computation exactly; on, it must change nothing while turning in toward a target still
-ahead, below the rate, from 40 km/h, or with lateral control inactive; read like the other Traverse switches (stored
-true only, a failed read keeps the last state, 1 s fade); other cars never read it."""
+ahead, below the rate, from 40 km/h, or with lateral control inactive; read like the Traverse switches (stored true
+only, a failed read keeps the last state, 1 s fade); the same on every GM car; other brands never read it."""
 import json
 import math
 import re
@@ -57,8 +57,8 @@ def run(lc, CP, v_kph, path, values=None, active=True, offset=0.0, pressed=False
   return out
 
 
-def series(v_kph, path, on=False, **kw):
-  lc, CP = build(on)
+def series(v_kph, path, on=False, name="CHEVROLET_TRAVERSE", **kw):
+  lc, CP = build(on, name)
   return run(lc, CP, v_kph, path, **kw)
 
 
@@ -74,15 +74,15 @@ def logged(o):
 
 def test_registered_off_by_default():
   keys = (ROOT / "common/params_keys.h").read_text()
-  assert re.search(r'\{"TraverseTurnExitDamp", \{PERSISTENT, BOOL, "0"\}\}', keys)
+  assert re.search(r'\{"TurnExitDamp", \{PERSISTENT, BOOL, "0"\}\}', keys)
   catalog = json.loads((ROOT / "selfdrive/carrot_settings.json").read_text())
-  item = next(p for p in catalog["params"] if p["name"] == "TraverseTurnExitDamp")
+  item = next(p for p in catalog["params"] if p["name"] == "TurnExitDamp")
   assert (item["default"], item["min"], item["max"], item["control"], item["egroup"]) == (0, 0, 1, "toggle", "LAT_TQ")
   assert "gm" not in item["hidden_brands"]
-  assert item["inactive_when"][0]["when"] == {"vehicle": "car", "ne": "CHEVROLET_TRAVERSE"}
+  assert item["inactive_when"][0]["when"] == {"vehicle": "brand", "ne": "gm"}
   menu = json.dumps({k: v for k, v in catalog.items() if k != "params"}, ensure_ascii=False)
-  assert '"TraverseLowSpeedSmooth", "TraverseTurnExitDamp"' in menu.replace("\n", "")   # listed next to the others
-  assert lt.TURN_EXIT_DAMP_PARAM == "TraverseTurnExitDamp"
+  assert '"TraverseLowSpeedSmooth", "TurnExitDamp"' in menu.replace("\n", "")   # listed next to the others
+  assert lt.TURN_EXIT_DAMP_PARAM == "TurnExitDamp" and lt.TURN_EXIT_DAMP_BRANDS == ("gm",)
 
 
 @pytest.mark.parametrize("v, ang, rate, des, off, expect", [
@@ -130,7 +130,7 @@ def test_off_is_the_current_computation_exactly(v_kph, rate):
   path = unwind(rate=rate) if rate < 0 else unwind(start=-150.0, rate=rate)
   off = series(v_kph, path, on=False)
   # the current computation: the switch never existed (its reads fail, so it stays off from the start)
-  ref = series(v_kph, path, on=KeyError("TraverseTurnExitDamp"))
+  ref = series(v_kph, path, on=KeyError("TurnExitDamp"))
   assert same(off, ref) and all(o[3] == 0.0 for o in off)
   assert all(logged(o) for o in off)
 
@@ -216,7 +216,7 @@ def test_any_other_stored_value_is_off(value):
   assert same(series(20, path, on=value, values=[value] * 150), series(20, path, on=False))
 
 
-@pytest.mark.parametrize("failure", [None, KeyError("TraverseTurnExitDamp"), OSError("read")])
+@pytest.mark.parametrize("failure", [None, KeyError("TurnExitDamp"), OSError("read")])
 @pytest.mark.parametrize("state", [False, True])
 def test_a_failed_read_keeps_the_last_value(failure, state):
   path = (unwind(n=150) * 2)[:300]
@@ -224,14 +224,53 @@ def test_a_failed_read_keeps_the_last_value(failure, state):
     assert all(o[3] == float(state) for o in series(20, path, on=state, values=values))
 
 
-@pytest.mark.parametrize("name", ["CHEVROLET_TRAILBLAZER", "CHEVROLET_BOLT_EUV", "CHEVROLET_VOLT", "CHEVROLET_MALIBU"])
-def test_never_read_on_other_cars(name):
+def have(name):
   from opendbc.car.car_helpers import interfaces
   if name not in interfaces:
     pytest.skip(f"{name} not in this build")
-  lc, CP, _ = make(name, True, 0)
+
+
+@pytest.mark.parametrize("name", ["CHEVROLET_MALIBU_ASCM", "CHEVROLET_BOLT_EUV", "CHEVROLET_BOLT_ACC_PEDAL",
+                                  "CHEVROLET_TRAILBLAZER", "CHEVROLET_MALIBU", "CHEVROLET_VOLT", "GMC_ACADIA"])
+def test_the_same_on_every_gm_car(name):
+  """Since 2026-12-21 (user request) every GM car: the same term off the command, off still the current computation."""
+  have(name)
+  path = unwind(fade=15)
+  on, off = series(20, path, on=True, name=name), series(20, path, on=False, name=name)
+  assert same(off, series(20, path, on=KeyError("TurnExitDamp"), name=name))
+  v = float(np.float32(20 / 3.6))
+  pushed = 0
+  for (ang, rate, _), o, f in zip(path, on, off):
+    assert o[2] == f[2] and o[4] == f[4] and logged(o)
+    want = min(max(f[0] - lt.turn_exit_damp(v, float(np.float32(ang)), rate, f[4], 0.0), -1.0), 1.0)
+    assert o[0] == pytest.approx(want, abs=1e-12)
+    pushed += o[0] != f[0]
+  assert pushed > 20
+
+
+def test_every_gm_fingerprint_is_a_gm_car_to_the_advice():
+  """The last-drive advice tells GM cars by fingerprint prefix; every GM car opendbc knows must match one."""
+  from opendbc.car.gm.values import CAR
+  from openpilot.selfdrive.carrot.tuning_advice import advise
+  assert all(str(c).startswith(advise.GM_FINGERPRINT_PREFIXES) for c in CAR)
+  assert all("TurnExitDamp" in advise.tracked_settings(str(c)) for c in CAR)
+
+
+@pytest.mark.parametrize("brand", ["hyundai", "toyota", "honda", "volkswagen", ""])
+def test_never_read_on_other_brands(brand):
+  """Only CarParams.brand decides; the other brands' interfaces do not build on the Mac (generated DBCs, native Params),
+  so a GM car's CarParams with another brand stands in for them."""
+  from openpilot.common.params import Params
+  from openpilot.common.prefix import OpenpilotPrefix
+  from opendbc.car.car_helpers import interfaces
+  CarInterface = interfaces["CHEVROLET_TRAVERSE"]
+  with OpenpilotPrefix():
+    Params().put_bool("TraverseCurveSmooth", True)
+    CP = CarInterface.get_non_essential_params("CHEVROLET_TRAVERSE")
+    CP.brand = brand
+    lc = lt.LatControlTorque(CP.as_reader(), CarInterface(CP))
   assert not lc.turn_exit_car and not lc.turn_exit_on and lc.turn_exit_share == 0.0
-  lc.params = Stand(lc.params, {lt.TURN_EXIT_DAMP_PARAM: AssertionError("read on a car it does not apply to")})
+  lc.params = Stand(lc.params, {lt.TURN_EXIT_DAMP_PARAM: AssertionError("read on a brand it does not apply to")})
   out = run(lc, CP, 15, unwind(n=250))
   assert all(o[3] == 0.0 and logged(o) for o in out)
   assert lc.params.reads.get(lt.TURN_EXIT_DAMP_PARAM, 0) == 0
