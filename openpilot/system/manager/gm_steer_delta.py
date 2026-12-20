@@ -1,27 +1,35 @@
-"""One-time move of the GM 33 Hz cars' steering torque rate to 20/25 (user request 2026-12-21).
+"""One-time clear of the old GM 33 Hz steering torque rate 10/15 (user request 2026-12-21).
 
-The Traverse has run CustomSteerDeltaUp/Down 20/25 since 2026-12-17 and the user is very happy with the stronger
-steering (torque changes twice as fast; in curves below 45 km/h the share of commands held at the rate limit fell from
-42-77% to 15-36%). At 10/15 the friends' cars hit that limit as often: the Malibu ASCM in 59% of its curve commands
-below 45 km/h (143 segments), the two Bolt EUVs in 55% (36 segments). A Mac replay of the Malibu's 20 slow turn exits
-and 12 entries at 20/25: it follows the target 0.6 deg closer turning in, but goes a little further past the target
-letting go (0.9 deg more on average, 3 exits instead of 1 more than 10 deg). Not checked in those cars.
-So with this update every car with the Traverse's command timing
-(FROGPILOT_STEER_TIMING_CAR) moves to 20/25 once: a stored 0 (the car's own value) or the old 10 up / 15 down becomes
-20 / 25, each key on its own. A value the driver chose otherwise is kept, and so is anything set after the move,
-10/15 included (GmSteerDelta2025Applied stays set). Both stay inside the panda's GM limits (+20 per command within
-its 200 per 250 ms check, -25), which the car controller clips to anyway.
+Since 2026-12-21 the GM cars on the Traverse's command timing (opendbc FROGPILOT_STEER_TIMING_CAR) step their steering
+torque by +20/-25 per command by default (opendbc gm/values.py has the numbers behind it); before, +10/-15. A
+CustomSteerDeltaUp/Down of 0 means the car's own steps, so those cars take 20/25 with the update by themselves. Several
+of them store the old steps explicitly (the friends' Malibu and both Bolt EUVs log CustomSteerDeltaUp 10 and Down 15),
+which would keep them at 10/15. So once, when the last start's CarParamsPersistent is one of those cars, a stored
+exactly 10 up or 15 down is cleared to 0, each key on its own. Clearing to 0 rather than writing 20/25 keeps the
+device safe to move: on any other car 0 is that car's own steps.
 
-Runs from manager_init before any process starts, so the drive's initData already carries the new values. The car is
-known from the last start's CarParamsPersistent; without one (a fresh install, a damaged value) it waits for the next
-start. Other brands and the 25 Hz GM cars (+5/-7 of their own) are left alone and do not set the flag, so a device
-that later drives a 33 Hz GM car still gets the move.
+Other values the driver chose (20/25 on the Traverse, 12/18, ...) are kept, and so is anything set after the clear,
+10/15 included, while GmSteerDelta1015Cleared stays set. carrot web keeps the flag out of backups and restores
+(INTERNAL_SESSION_PARAMS); an older version that does not know the key deletes it at its manager start, so going back
+to one and updating again clears an explicit 10/15 once more.
+
+Runs from manager_init after the param defaults are stored and before any process starts, so the drive's initData
+carries the new values. Other brands, the 25 Hz GM cars (+5/-7 of their own) and an unknown car (no
+CarParamsPersistent yet: a fresh install, a damaged value) do not set the flag, so a later start on a 33 Hz GM car
+still clears. A key that cannot be read, or a write that does not read back, leaves the flag unset to try again at the
+next start. Never raises: the boot must not stop here.
 """
-from openpilot.common.swaglog import cloudlog
 
-APPLIED_PARAM = "GmSteerDelta2025Applied"
-# (key, the 33 Hz cars' own value that a stored 0 also means, the new value)
-MOVES = (("CustomSteerDeltaUp", 10, 20), ("CustomSteerDeltaDown", 15, 25))
+FLAG_PARAM = "GmSteerDelta1015Cleared"
+OLD_STEPS = (("CustomSteerDeltaUp", 10), ("CustomSteerDeltaDown", 15))
+
+
+def _log(event: str, **kw) -> None:
+  try:
+    from openpilot.common.swaglog import cloudlog
+    cloudlog.event(event, **kw)
+  except Exception:
+    pass
 
 
 def gm_timing_car(params) -> bool | None:
@@ -38,27 +46,48 @@ def gm_timing_car(params) -> bool | None:
       brand, fingerprint = str(cp.brand), str(cp.carFingerprint)
   except Exception:
     return None
+  if not brand or not fingerprint:
+    return None
   if brand != "gm":
     return False
   from opendbc.car.gm.values import FROGPILOT_STEER_TIMING_CAR
   return fingerprint in {str(c) for c in FROGPILOT_STEER_TIMING_CAR}
 
 
-def apply_gm_steer_delta_update(params) -> dict[str, int]:
-  """Move a 33 Hz GM car's default torque rate to 20/25 once. Returns the keys written and their new values."""
-  if params.get_bool(APPLIED_PARAM):
+def _read(params, key):
+  try:
+    value = params.get(key)
+  except Exception:
+    return None
+  return value if type(value) is int else None
+
+
+def clear_old_gm_steer_delta(params) -> dict[str, int]:
+  """Clear a stored old 10/15 to 0 once on a 33 Hz GM car. Returns the keys cleared (and read back as 0)."""
+  try:
+    if params.get_bool(FLAG_PARAM) or gm_timing_car(params) is not True:
+      return {}
+    cleared, settled = {}, True
+    for key, old in OLD_STEPS:
+      value = _read(params, key)
+      if value is None:
+        settled = False
+        continue
+      if value != old:
+        continue
+      try:
+        params.put_int(key, 0)
+      except Exception:
+        pass
+      if _read(params, key) == 0:
+        cleared[key] = 0
+      else:
+        settled = False
+    if settled:
+      params.put_bool(FLAG_PARAM, True)
+      settled = params.get_bool(FLAG_PARAM)
+    _log("gm_steer_delta_1015_cleared", cleared=sorted(cleared), settled=settled)
+    return cleared
+  except Exception:
+    _log("gm_steer_delta_1015_failed")
     return {}
-  if gm_timing_car(params) is not True:
-    return {}
-  written = {}
-  for key, old, new in MOVES:
-    try:
-      value = params.get(key)
-    except Exception:
-      value = None
-    if type(value) is int and value in (0, old):
-      params.put_int(key, new)
-      written[key] = new
-  params.put_bool(APPLIED_PARAM, True)
-  cloudlog.event("gm_steer_delta_update", written=written)
-  return written

@@ -462,7 +462,10 @@ def put_typed(params: "Params", key: str, value: Any, p: Optional[Dict[str, Any]
     params.put(key, str(value))
 
 
-INTERNAL_SESSION_PARAMS = frozenset({"DriverMonitoringSessionDisabled", "JetsonLegacyUpdatePending", fcw_warning_test.KEY})
+# GmSteerDelta1015Cleared: the device has cleared a stored old GM 10/15 once (system/manager/gm_steer_delta.py); a backup
+# from another time or device must not undo or skip that.
+INTERNAL_SESSION_PARAMS = frozenset({"DriverMonitoringSessionDisabled", "JetsonLegacyUpdatePending", fcw_warning_test.KEY,
+                                     "GmSteerDelta1015Cleared"})
 READ_ONLY_PARAMS: frozenset[str] = frozenset()
 # ObdLampTest / ObdLightShow / ObdReverseLamp / ObdHighBeamLamp / ObdHazardLamp: lamp tricks chosen on the spot; a restored backup must
 # not light a lamp (now or on the next drive).

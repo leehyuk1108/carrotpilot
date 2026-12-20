@@ -417,4 +417,4 @@ def test_the_turn_exit_switch_is_tracked_on_gm_cars_only(tmp_path):
     assert "TurnExitDamp" not in advise.tracked_settings(other)
     assert R.tuning_changes(str(tmp_path), start, start + 600, advise.tracked_settings(other)) == []
     assert "TurnExitDamp" not in advise.car_settings({"TurnExitDamp": "1"}, other)
-  assert advise.drive_settings({})["TurnExitDamp"] == 1
+  assert advise.drive_settings({})["TurnExitDamp"] == 0   # missing: a drive from before the switch, which ran without it

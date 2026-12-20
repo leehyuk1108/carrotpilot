@@ -225,11 +225,11 @@ def steer_view(params):
 
 
 def test_steers_like_the_traverse(runtime):
-  # user request 2026-11-19: same steering as the Traverse (33 Hz, +10/-15) and the other GM cars' limits
+  # user request 2026-11-19: same steering as the Traverse (33 Hz, +20/-25 since 2026-12-21) and the other GM cars' limits
   traverse = runtime.interface.CarInterface.get_params(CAR.CHEVROLET_TRAVERSE, gen_empty_fingerprint(), [], False, True, False)
   params = CarControllerParams(malibu_cp(runtime))
   assert steer_view(params) == steer_view(CarControllerParams(traverse))
-  assert (params.STEER_STEP, params.STEER_DELTA_UP, params.STEER_DELTA_DOWN) == (3, 10, 15)
+  assert (params.STEER_STEP, params.STEER_DELTA_UP, params.STEER_DELTA_DOWN) == (3, 20, 25)
 
 
 @pytest.mark.parametrize("custom", [{}, {"CustomSteerDeltaUp": 99, "CustomSteerDeltaDown": 99},
@@ -259,7 +259,7 @@ def test_the_other_malibus_are_unchanged(runtime):
   assert premier.openpilotLongitudinalControl and not premier.pcmCruise and not premier.radarUnavailable
   # their layouts are unchanged; since 2026-11-19 (user request) they steer at the Traverse's timing like this car
   for params in (CarControllerParams(premier), CarControllerParams(NS(carFingerprint=CAR.CHEVROLET_MALIBU_CC))):
-    assert (params.STEER_STEP, params.STEER_DELTA_UP, params.STEER_DELTA_DOWN) == (3, 10, 15)
+    assert (params.STEER_STEP, params.STEER_DELTA_UP, params.STEER_DELTA_DOWN) == (3, 20, 25)
 
   fingerprint = gen_empty_fingerprint()
   fingerprint[0] = dict(FINGERPRINTS[CAR.CHEVROLET_MALIBU_CC][0])

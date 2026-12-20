@@ -436,8 +436,8 @@ class LatControlTorque(LatControl):
     return read_switch(self.params, LOW_SPEED_SMOOTH_PARAM, self.low_smooth_on, self.curve_smooth_car)
 
   def read_turn_exit_damp(self) -> bool:
-    """TurnExitDamp, read the same way as TraverseCurveSmooth (off before the first value; carrot web shows a
-    missing value off, which is also its default); never read on other brands."""
+    """TurnExitDamp, read the same way as TraverseCurveSmooth: off until a value is read (manager stores the default,
+    on, at every start before the controls start); never read on other brands."""
     return read_switch(self.params, TURN_EXIT_DAMP_PARAM, self.turn_exit_on, self.turn_exit_car)
 
   def read_torque_limit_p_filter(self):

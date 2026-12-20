@@ -13,7 +13,11 @@ from opendbc.car.gm.tests.test_display_speed import MemoryParams, runtime, build
 
 
 def traverse_params():
-  return CarControllerParams(NS(carFingerprint=CAR.CHEVROLET_TRAVERSE))
+  """With a driver's CustomSteerDeltaUp/Down 10/15 (the 33 Hz cars' own steps until 2026-12-21; +20/-25 since, which
+  already release at the panda's rate)."""
+  p = CarControllerParams(NS(carFingerprint=CAR.CHEVROLET_TRAVERSE))
+  p.STEER_DELTA_UP, p.STEER_DELTA_DOWN = 10, 15
+  return p
 
 
 def test_release_uses_the_panda_rate_only_while_the_driver_overrides(runtime):

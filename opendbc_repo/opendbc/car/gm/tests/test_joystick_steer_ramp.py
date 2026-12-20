@@ -1,4 +1,6 @@
-"""Joystick (DJI RC 2 remote control) mode steers with the fastest ramps the panda accepts; normal driving is unchanged."""
+"""Joystick (DJI RC 2 remote control) mode steers with the fastest ramps the panda accepts whatever the driver's
+CustomSteerDeltaUp/Down; normal driving is unchanged. Since 2026-12-21 the 33 Hz cars' own steps are those ramps too, so
+the difference shows with a driver's lower setting (the old 10/15 here)."""
 from types import SimpleNamespace as NS
 
 import pytest
@@ -15,13 +17,22 @@ def test_traverse_joystick_ramps_are_the_panda_maximum(runtime):
   fast = runtime.controller.JoystickSteerRamp(p)
   assert (fast.STEER_DELTA_UP, fast.STEER_DELTA_DOWN) == (20, 25)  # (12, 25) before the 2026-12-17 real-time limit 200
   assert (fast.STEER_MAX, fast.STEER_STEP) == (p.STEER_MAX, p.STEER_STEP)
+  p.STEER_DELTA_UP, p.STEER_DELTA_DOWN = 10, 15   # a driver's lower setting
+  assert (runtime.controller.JoystickSteerRamp(p).STEER_DELTA_UP, runtime.controller.JoystickSteerRamp(p).STEER_DELTA_DOWN) == (20, 25)
   assert (p.STEER_DELTA_UP, p.STEER_DELTA_DOWN) == (10, 15)  # the normal params are left alone
   assert ramp_commands(fast, 300) * p.STEER_STEP * DT_CTRL == pytest.approx(0.45)
   assert ramp_commands(fast, 0, start=300) * p.STEER_STEP * DT_CTRL == pytest.approx(0.36)
 
 
-def trace(runtime, monkeypatch, joystick, candidate=CAR.CHEVROLET_TRAVERSE):
-  monkeypatch.setattr(runtime.controller, "Params", MemoryParams)
+class OldStepsParams(MemoryParams):
+  """The driver's CustomSteerDeltaUp/Down 10/15 (the 33 Hz cars' own steps until 2026-12-21)."""
+  def __init__(self, *args):
+    super().__init__(*args)
+    self.values.update({"CustomSteerDeltaUp": 10, "CustomSteerDeltaDown": 15})
+
+
+def trace(runtime, monkeypatch, joystick, candidate=CAR.CHEVROLET_TRAVERSE, params=OldStepsParams):
+  monkeypatch.setattr(runtime.controller, "Params", params)
   controller = runtime.controller.CarController(DBC[candidate], build_cp(runtime, candidate, alpha=False))
   assert controller.joystick_mode is False
   controller.joystick_mode = joystick

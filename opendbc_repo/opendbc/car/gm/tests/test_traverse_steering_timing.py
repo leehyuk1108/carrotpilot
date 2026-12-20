@@ -28,13 +28,16 @@ def test_frogpilot_timing_cars_are_traverse_trailblazer_trax_and_bolt_cc():
 def test_bolt_euv_with_acc_takes_the_bolt_timing():
   # the Bolt EUV with the factory ACC is the Bolt ACC with pedal's car (user request 2026-11-28); it was 25 Hz +5/-7
   p = CarControllerParams(NS(carFingerprint=CAR.CHEVROLET_BOLT_EUV))
-  assert (p.STEER_STEP, p.STEER_DELTA_UP, p.STEER_DELTA_DOWN) == (3, 10, 15)
+  assert (p.STEER_STEP, p.STEER_DELTA_UP, p.STEER_DELTA_DOWN) == (3, 20, 25)   # +10/-15 until 2026-12-21
 
 
 @pytest.mark.parametrize("candidate", sorted(FROGPILOT_STEER_TIMING_CAR))
 def test_traverse_trailblazer_trax_use_upstream_frogpilot_command_timing(candidate):
   p = CarControllerParams(NS(carFingerprint=candidate))
-  assert (p.STEER_STEP, p.STEER_DELTA_UP, p.STEER_DELTA_DOWN, p.STEER_MAX) == (3, 10, 15, 300)
+  # FrogPilot's ~33 Hz; the steps are the panda's per-command limits +20/-25 since 2026-12-21 (+10/-15 before, user
+  # request: the Traverse has run CustomSteerDeltaUp/Down 20/25 since 2026-12-17)
+  assert (p.STEER_STEP, p.STEER_DELTA_UP, p.STEER_DELTA_DOWN, p.STEER_MAX) == (3, 20, 25, 300)
+  assert p.STEER_DELTA_UP == p.max_custom_steer_delta_up() == p.PANDA_MAX_RATE_UP and p.STEER_DELTA_DOWN == p.PANDA_MAX_RATE_DOWN
 
 
 @pytest.mark.parametrize("candidate", [c for c in CAR if c not in FROGPILOT_STEER_TIMING_CAR])
@@ -45,9 +48,10 @@ def test_other_gm_cars_keep_existing_timing(candidate):
 
 def test_traverse_full_torque_ramp_time():
   p = CarControllerParams(NS(carFingerprint=CAR.CHEVROLET_TRAVERSE))
-  assert ramp_commands(p, 300) * p.STEER_STEP * DT_CTRL == pytest.approx(0.9)
-  assert ramp_commands(p, 0, start=300) * p.STEER_STEP * DT_CTRL == pytest.approx(0.6)
-  assert ramp_commands(p, -300, start=300) * p.STEER_STEP * DT_CTRL == pytest.approx(1.5)
+  # 0.9, 0.6 and 1.5 s at +10/-15 (until 2026-12-21)
+  assert ramp_commands(p, 300) * p.STEER_STEP * DT_CTRL == pytest.approx(0.45)
+  assert ramp_commands(p, 0, start=300) * p.STEER_STEP * DT_CTRL == pytest.approx(0.36)
+  assert ramp_commands(p, -300, start=300) * p.STEER_STEP * DT_CTRL == pytest.approx(0.81)
 
 
 @pytest.mark.parametrize("custom,expected", [(0, 300), (250, 250), (300, 300), (400, 300), (1000, 300)])
@@ -72,10 +76,10 @@ def test_custom_steer_max_is_capped_at_eps_limit(runtime, monkeypatch, custom, e
 
 
 def test_bolt_cc_controller_sends_at_33hz_with_frogpilot_steps(runtime, monkeypatch):
-  """Real GM CarController on the Bolt No-ACC: a full request ramps +10 every 3 frames and stays in panda's rate limits."""
+  """Real GM CarController on the Bolt No-ACC: a full request ramps +20 every 3 frames and stays in panda's rate limits."""
   monkeypatch.setattr(runtime.controller, "Params", MemoryParams)
   controller = runtime.controller.CarController(DBC[CAR.CHEVROLET_BOLT_CC], build_cp(runtime, CAR.CHEVROLET_BOLT_CC, alpha=False))
-  assert (controller.params.STEER_STEP, controller.params.STEER_DELTA_UP, controller.params.STEER_DELTA_DOWN) == (3, 10, 15)
+  assert (controller.params.STEER_STEP, controller.params.STEER_DELTA_UP, controller.params.STEER_DELTA_DOWN) == (3, 20, 25)
   cc = structs.CarControl(enabled=True, latActive=True)
   state = controller_state()
   sent = []
@@ -85,9 +89,10 @@ def test_bolt_cc_controller_sends_at_33hz_with_frogpilot_steps(runtime, monkeypa
     sent.append(output.torqueOutputCan)
   changes = [b - a for a, b in zip(sent, sent[1:]) if b != a]
   assert max(sent) == 300
-  assert max(changes) <= 10 and min(changes) >= -15   # within panda's +20/-25 per message
-  # 0 -> 300 in 30 commands of 3 frames = 0.9 s (25 Hz +5 needed 2.4 s)
-  assert sent.index(300) <= 92
+  assert max(changes) <= 20 and min(changes) >= -25   # panda's +20/-25 per message
+  # 0 -> 300 in 15 commands of 3 frames, plus one held by the panda real-time guard at 200 (the panda's reference starts
+  # at 0 and 200 per 250 ms): frame 48, about 0.48 s (0.9 s at +10 until 2026-12-21; 25 Hz +5 needed 2.4 s)
+  assert sent.index(300) <= 48
 
 
 def test_custom_delta_ceilings_follow_the_command_rate():
@@ -161,8 +166,8 @@ def test_bolt_cc_custom_deltas_stay_inside_panda_limits(runtime, monkeypatch, up
   controller, messages = command_trace(runtime, monkeypatch, up, down)
   p = controller.params
   assert p.STEER_STEP == 3
-  assert p.STEER_DELTA_UP == (min(up, 20) if up else 10)  # 12 before the 2026-12-17 real-time limit of 200
-  assert p.STEER_DELTA_DOWN == (min(down, 25) if down else 15)
+  assert p.STEER_DELTA_UP == (min(up, 20) if up else 20)  # 12 before the 2026-12-17 real-time limit of 200; 0 was 10 until 12-21
+  assert p.STEER_DELTA_DOWN == (min(down, 25) if down else 25)
   assert max(t for _, t in messages) == 300 and min(t for _, t in messages) == -300
   assert violations_at_any_phase(messages) == {}
 
