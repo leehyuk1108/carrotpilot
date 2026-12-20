@@ -63,7 +63,7 @@ SETTING_DEFAULTS = {   # carrot_settings.json defaults
   "CustomSteerMax": 0,   # never suggested, but it changes the replay's torque scale, so a change mid-drive must be seen
   "TraverseCurveSmooth": 1,   # never suggested; switches the Traverse controller's fast-curve changes (latcontrol_torque)
   "TraverseLowSpeedSmooth": 0,   # never suggested; the same changes in the Traverse's tight turns below 30 km/h
-  "TurnExitDamp": 0,   # never suggested; wheel-rate damping out of slow turns (every GM car)
+  "TurnExitDamp": 1,   # never suggested; wheel-rate damping out of slow turns (GM cars, on by default)
 }
 # settings that change the replay only on these cars: a change of one of them mid-drive on another car is not a reason
 # to cut the analysed part

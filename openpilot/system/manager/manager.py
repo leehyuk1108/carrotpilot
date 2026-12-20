@@ -21,6 +21,7 @@ from openpilot.system.hardware import HARDWARE
 from openpilot.system.hardware.automatic_shutdown import try_automatic_shutdown
 from openpilot.system.wayon_shutdown_notice import notify_automatic_shutdown
 from openpilot.system.manager.camera_config import configure_wide_camera
+from openpilot.system.manager.gm_steer_delta import apply_gm_steer_delta_update
 from openpilot.selfdrive.monitoring.config import configure_monitoring
 from openpilot.system.manager.helpers import unblock_stdout, write_onroad_params, save_bootlog
 from openpilot.system.manager.process import ensure_running, start_forkserver, wait_forkserver
@@ -97,6 +98,11 @@ def manager_init() -> UpdateStatus:
 
   get_stopping_speed(params, blocking=True)
   configure_wide_camera(params)
+  # GM 33 Hz cars: the default steering torque rate moves to 20/25 once (2026-12-21); never stops the boot
+  try:
+    apply_gm_steer_delta_update(params)
+  except Exception:
+    cloudlog.exception("gm_steer_delta_update failed")
 
   # Create folders needed for msgq
   try:

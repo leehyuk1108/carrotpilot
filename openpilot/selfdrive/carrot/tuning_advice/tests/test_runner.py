@@ -401,7 +401,7 @@ def test_the_traverse_low_speed_switch_is_tracked_on_the_traverse_only(tmp_path)
 
 
 def test_the_turn_exit_switch_is_tracked_on_gm_cars_only(tmp_path):
-  """TurnExitDamp (default off, every GM car) splits the analysis like the Traverse switches, on GM cars only."""
+  """TurnExitDamp (default on, every GM car) splits the analysis like the Traverse switches, on GM cars only."""
   import json as _json
   from openpilot.selfdrive.carrot.tuning_advice import advise
   start = 1795490331.0
@@ -417,4 +417,4 @@ def test_the_turn_exit_switch_is_tracked_on_gm_cars_only(tmp_path):
     assert "TurnExitDamp" not in advise.tracked_settings(other)
     assert R.tuning_changes(str(tmp_path), start, start + 600, advise.tracked_settings(other)) == []
     assert "TurnExitDamp" not in advise.car_settings({"TurnExitDamp": "1"}, other)
-  assert advise.drive_settings({})["TurnExitDamp"] == 0
+  assert advise.drive_settings({})["TurnExitDamp"] == 1

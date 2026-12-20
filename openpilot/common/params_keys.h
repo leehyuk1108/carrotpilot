@@ -431,11 +431,12 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"LatTorqueLimitPFilter", {PERSISTENT, INT, "0"}},
     {"TraverseCurveSmooth", {PERSISTENT, BOOL, "1"}},
     {"TraverseLowSpeedSmooth", {PERSISTENT, BOOL, "0"}},
-    {"TurnExitDamp", {PERSISTENT, BOOL, "0"}},
+    {"TurnExitDamp", {PERSISTENT, BOOL, "1"}},
 
     {"CustomSteerMax", {PERSISTENT, INT, "0"}},
     {"CustomSteerDeltaUp", {PERSISTENT, INT, "0"}},
     {"CustomSteerDeltaDown", {PERSISTENT, INT, "0"}},
+    {"GmSteerDelta2025Applied", {PERSISTENT, BOOL, "0"}},  // one-time 20/25 move (system/manager/gm_steer_delta.py)
     {"CustomSteerDeltaUpLC", {PERSISTENT, INT, "0"}},
     {"CustomSteerDeltaDownLC", {PERSISTENT, INT, "0"}},
 

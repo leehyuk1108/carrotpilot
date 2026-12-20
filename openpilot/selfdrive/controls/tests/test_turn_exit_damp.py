@@ -1,4 +1,4 @@
-"""TurnExitDamp (carrot web, default off, 2026-12-21, every GM car): below 40 km/h, while the wheel turns toward centre
+"""TurnExitDamp (carrot web, default on, 2026-12-21, every GM car): below 40 km/h, while the wheel turns toward centre
 or away from the target angle faster than 100 deg/s, the command loses 0.0015 per deg/s above that, against the
 turning. Off must be the current computation exactly; on, it must change nothing while turning in toward a target still
 ahead, below the rate, from 40 km/h, or with lateral control inactive; read like the Traverse switches (stored true
@@ -72,12 +72,12 @@ def logged(o):
   return o[1] == pytest.approx(o[0], rel=1e-6, abs=1e-7)
 
 
-def test_registered_off_by_default():
+def test_registered_on_by_default():
   keys = (ROOT / "common/params_keys.h").read_text()
-  assert re.search(r'\{"TurnExitDamp", \{PERSISTENT, BOOL, "0"\}\}', keys)
+  assert re.search(r'\{"TurnExitDamp", \{PERSISTENT, BOOL, "1"\}\}', keys)  # on by default (user request 12/21)
   catalog = json.loads((ROOT / "selfdrive/carrot_settings.json").read_text())
   item = next(p for p in catalog["params"] if p["name"] == "TurnExitDamp")
-  assert (item["default"], item["min"], item["max"], item["control"], item["egroup"]) == (0, 0, 1, "toggle", "LAT_TQ")
+  assert (item["default"], item["min"], item["max"], item["control"], item["egroup"]) == (1, 0, 1, "toggle", "LAT_TQ")
   assert "gm" not in item["hidden_brands"]
   assert [w["when"] for w in item["inactive_when"]] == [{"vehicle": "brand", "ne": "gm"}, {"ref": "no_torque_steering"}]
   menu = json.dumps({k: v for k, v in catalog.items() if k != "params"}, ensure_ascii=False)

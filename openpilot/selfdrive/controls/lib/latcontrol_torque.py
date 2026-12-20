@@ -118,7 +118,7 @@ DESIRED_ACCEL_RATE_TAU = 0.1  # s, low-pass of the desired lateral accel's rate 
 # Traverse turn exits with CustomSteerDelta 20/25 (2026-12-21, user request): letting go of an intersection turn below
 # 40 km/h, P pushes the wheel back toward centre at up to full torque, the wheel spins back at 250-490 deg/s and the
 # opposite torque comes 0.2-0.8 late, so it swings 40-80 deg past centre (316-32b, 12/17-20: 9 of 49 hands-off turn
-# exits went more than 20 deg past, one of them asked by the model). TurnExitDamp (carrot web, default off, every GM car):
+# exits went more than 20 deg past, one of them asked by the model). TurnExitDamp (carrot web, default on since 2026-12-21, every GM car):
 # while the wheel turns faster than TURN_EXIT_DAMP_RATE toward centre, or past the target angle, the command loses
 # TURN_EXIT_DAMP_K per deg/s above that rate, against the turning; all of it below 30 km/h, none from 40. The share
 # ramps over TURN_EXIT_DAMP_EDGE deg past centre and past the target, so it never jumps with the angle; toward centre it
