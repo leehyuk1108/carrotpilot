@@ -79,7 +79,7 @@ def test_registered_off_by_default():
   item = next(p for p in catalog["params"] if p["name"] == "TurnExitDamp")
   assert (item["default"], item["min"], item["max"], item["control"], item["egroup"]) == (0, 0, 1, "toggle", "LAT_TQ")
   assert "gm" not in item["hidden_brands"]
-  assert item["inactive_when"][0]["when"] == {"vehicle": "brand", "ne": "gm"}
+  assert [w["when"] for w in item["inactive_when"]] == [{"vehicle": "brand", "ne": "gm"}, {"ref": "no_torque_steering"}]
   menu = json.dumps({k: v for k, v in catalog.items() if k != "params"}, ensure_ascii=False)
   assert '"TraverseLowSpeedSmooth", "TurnExitDamp"' in menu.replace("\n", "")   # listed next to the others
   assert lt.TURN_EXIT_DAMP_PARAM == "TurnExitDamp" and lt.TURN_EXIT_DAMP_BRANDS == ("gm",)

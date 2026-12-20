@@ -132,7 +132,9 @@ DESIRED_ACCEL_RATE_TAU = 0.1  # s, low-pass of the desired lateral accel's rate 
 # the turn-in lag the same (10.75 deg), the unwind 0.7 deg later; 10/15 instead gives 34 deg on the 8 but 0.7 deg more
 # turn-in lag. Past the target alone did nothing (the toward-centre share does the work). 0.002 did slightly better on
 # the fitted model but worse with a 30% livelier wheel (0.0015 there: 51 -> 43); 0.003 made it worse. Replay only.
-# Every GM car since 2026-12-21 (user request; their torque is the same 300 = 3 Nm scale and the EPS answers the same,
+# Every GM car on this torque controller since 2026-12-21 (user request; the GM cars that come up on LatControlPID, the
+# Volt, CT6 ACC and Escalade ESV with NNFF and the custom torque settings off, do not run it and carrot web greys it
+# out there; the GM torque is the same 300 = 3 Nm scale and the EPS answers the same,
 # 3.0 Nm per unit after 50 ms on the Malibu as on the Traverse). In the friends' logs the others do not swing past like
 # this: the Malibu ASCM (51 min below 40 km/h at 10/15) let go faster than 100 deg/s 31 times and stopped at the target
 # every time (0.4 deg past on average; its big swings were S-bends the model asked for), and the replay of its 20 turn

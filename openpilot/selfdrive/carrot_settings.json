@@ -2083,6 +2083,14 @@
           "ko": "GM 차에서만 쓰입니다.",
           "en": "Used only on GM cars.",
           "zh": "仅用于 GM 车型。"
+        },
+        {
+          "when": {
+            "ref": "no_torque_steering"
+          },
+          "ko": "이 차는 지금 설정으로 토크 조향 제어를 쓰지 않습니다(조향각 또는 PID 조향).",
+          "en": "With the current settings this car does not use torque steering control (angle or PID steering).",
+          "zh": "按当前设置，此车不使用扭矩转向控制（转角或 PID 转向）。"
         }
       ]
     },
