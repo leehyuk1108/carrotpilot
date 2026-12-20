@@ -4,7 +4,7 @@ from collections.abc import Callable
 import pyray as rl
 
 from openpilot.selfdrive.ui.offroad_presentation import TripSummary
-from openpilot.system.ui.lib.application import FontWeight, MousePos, gui_app
+from openpilot.system.ui.lib.application import FontWeight, MousePos, TextAlignment, TextAlignmentVertical, gui_app
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.label import UnifiedLabel
@@ -18,8 +18,8 @@ class MiciWelcomeLayout(Widget):
 
     def label(text, size, color=rl.WHITE):
       return UnifiedLabel(text, font_size=size, font_weight=FontWeight.DISPLAY, text_color=color,
-                          alignment=rl.GuiTextAlignment.TEXT_ALIGN_CENTER,
-                          alignment_vertical=rl.GuiTextAlignmentVertical.TEXT_ALIGN_MIDDLE, wrap_text=False)
+                          alignment=TextAlignment.CENTER,
+                          alignment_vertical=TextAlignmentVertical.MIDDLE, wrap_text=False)
 
     self._greeting = label("안녕하세요!", 72)
     self._message = label("안전한 주행 되세요", 40, rl.GRAY)
