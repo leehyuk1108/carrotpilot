@@ -260,6 +260,7 @@ class CarrotServ:
     self.gas_override_speed = 0
     self.gas_pressed_state = False
     self.speed_event_gas_pressed = False
+    self.gas_floor_vision = False   # the floor was taken by a new press while the vision curve set the target
     self.source_last = "none"
     self.route_preview_curve = 0
     self.school_zone_gas_override_started_at = None
@@ -2159,13 +2160,26 @@ class CarrotServ:
         self.gas_override_speed = 0
 
     if CS is not None:
+      floor_before, source_before = self.gas_override_speed, self.source_last
+      gas_rising = CS.gasPressed and not self.speed_event_gas_pressed
       desired_speed, source = self._apply_speed_source_gas_floor(
         CS, desired_speed, source, v_ego_kph, road_speed_limit_changed,
       )
+      # source_last is now this cycle's lowest source under the floor. The floor lifts the vision curve speed only
+      # when a new press took it while that speed set the target (as before); not when it was taken against a map
+      # curve or a limit, nor when a press held from then carries over to the vision speed.
+      if self.gas_override_speed <= 0 or self.source_last != "vturn":
+        self.gas_floor_vision = False
+      elif floor_before <= 0 or source_before != "vturn":
+        self.gas_floor_vision = gas_rising
       if source == "gas":
-        # Cameras and sections are never overridden by an accelerator floor, even
-        # when a lower curve or bump target owned the cap when the pedal was pressed.
-        hard = [item for item in speed_n_sources if item[1] in ("cam", "section", "police") and item[0] < 250]
+        # Cameras and sections are never overridden by an accelerator floor, even when a lower curve or bump target
+        # owned the cap when the pedal was pressed. Nor is the vision curve, but for the floor above: the camera sees
+        # the curve the car is about to drive. 2026-12-20 16:01: a 1 s press 65 m before a ramp the map gave 43 km/h
+        # held 54 through it while the vision speed fell to 45; the steering torque sat at its limit and the driver
+        # braked.
+        hard = [item for item in speed_n_sources if item[0] < 250 and (
+          item[1] in ("cam", "section", "police") or (item[1] == "vturn" and not self.gas_floor_vision))]
         if hard:
           hard_speed, hard_source = min(hard, key=lambda x: x[0])
           if hard_speed < desired_speed:

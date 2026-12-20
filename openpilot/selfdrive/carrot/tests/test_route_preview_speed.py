@@ -4,7 +4,7 @@ from types import SimpleNamespace as NS
 
 import pytest
 
-from collections import defaultdict
+from collections import defaultdict, deque
 
 from openpilot.selfdrive.carrot.curve_speed import (
   APPROACH_DECEL, NO_LIMIT_KPH, RELEASE_HOLD, RELEASE_RATE_KPH, RESPONSE_TIME,
@@ -1157,6 +1157,7 @@ def test_carrot_man_runs_only_in_navdy_route_modes_and_forgets_when_off(monkeypa
   man.route_preview_display_target = 0.0
   man.route_preview_logged = 0.0
   man.route_preview_map = RouteSpeedMap()
+  man.route_preview_points_logged = deque(maxlen=8)
   man.autoCurveSpeedFactor = 1.0
   events = []
   monkeypatch.setattr(carrot_man.cloudlog, 'event', lambda name, **kw: events.append((name, kw)))
@@ -1178,4 +1179,122 @@ def test_carrot_man_runs_only_in_navdy_route_modes_and_forgets_when_off(monkeypa
   # Switched back on with no preview: the old cap does not come back (review: mode 2 -> 0 -> 2).
   reader.route_preview = lambda now: None
   assert abs(run(True, 2)) == NO_LIMIT_KPH
-  assert events and events[0][0] == 'navdy_route_preview' and events[0][1]['points'] == 81
+  summary = [kw for name, kw in events if name == 'navdy_route_preview']   # (the curve's points are logged too)
+  assert summary and summary[0]['points'] == 81
+
+
+
+def _man(monkeypatch, v, preview):
+  from openpilot.selfdrive.carrot import carrot_man
+  man = object.__new__(carrot_man.CarrotMan)
+  man.route_preview_curve_speed = RoutePreviewCurveSpeed()
+  man.route_preview_guard = FrozenPreviewGuard()
+  man.route_preview_display_target = 0.0
+  man.route_preview_logged = 0.0
+  man.route_preview_map = RouteSpeedMap()
+  man.route_preview_points_logged = deque(maxlen=8)
+  man.autoCurveSpeedFactor = 1.0
+  reader = NS(route_preview=lambda now: preview)
+  man.carrot_serv = NS(accepts_navigation=lambda source: True, turnSpeedControlMode=2, navdy_navigation=reader,
+                       autoCurveSpeedLowerLimit=30)
+  events = []
+  monkeypatch.setattr(carrot_man.cloudlog, 'event', lambda name, **kw: events.append((name, kw)))
+  sm = type('SM', (dict,), {'alive': {'carState': True}, 'valid': {'carState': True}})(
+    {'carState': NS(vEgo=v, aEgo=0.0, vCluRatio=1.0)})
+  return man, sm, events, reader
+
+
+def _points(events):
+  return [kw for name, kw in events if name == 'navdy_route_preview_points']
+
+
+def test_carrot_man_logs_the_points_once_when_a_curve_first_slows_the_car(monkeypatch):
+  preview = RoutePreview(route(straight_m=0), 0.2, ('s', 1))
+  man, sm, events, _ = _man(monkeypatch, 25.0, preview)   # 90 km/h at a 100 m radius curve (about 50 km/h)
+  speed = man.carrot_route_preview_speed(sm)
+  assert abs(speed) == pytest.approx(kph(100), rel=0.02)   # the preview's own limit, as before
+  logged = _points(events)
+  assert len(logged) == 1 and logged[0]['corner'] == 1 and len(logged[0]['points']) == 81
+  assert logged[0]['points'][1] == [round(p, 1) for p in preview.points[1]]
+  assert logged[0]['applied'] == pytest.approx(abs(speed), abs=0.1) and logged[0]['v_kph'] == 90.0
+  sm['carState'] = NS(vEgo=20.0, aEgo=0.0, vCluRatio=1.0)
+  man.carrot_route_preview_speed(sm)
+  assert len(_points(events)) == 1   # same curve: once
+
+
+def test_carrot_man_logs_no_points_while_the_preview_does_not_slow_the_car(monkeypatch):
+  man, sm, events, _ = _man(monkeypatch, 13.0, RoutePreview(route(straight_m=0), 0.2, ('s', 1)))
+  man.carrot_route_preview_speed(sm)   # 47 km/h, the curve allows about 50
+  assert not _points(events)
+
+
+def test_carrot_man_does_not_log_two_curves_taking_turns_again(monkeypatch):
+  """Review: numbers 1 -> 2 -> 1 -> 2 logged each curve again."""
+  man, sm, events, _ = _man(monkeypatch, 25.0, RoutePreview(route(straight_m=0), 0.2, ('s', 1)))
+  real = man.route_preview_map
+
+  class Numbered:   # the real map, its curve number set from here
+    number = 0
+    update = staticmethod(real.update)
+    clear = staticmethod(real.clear)
+  man.route_preview_map = Numbered()
+  for number in (1, 2, 1, 2, 3, 1):
+    man.route_preview_map.number = number
+    man.carrot_route_preview_speed(sm)
+  assert [kw['corner'] for kw in _points(events)] == [1, 2, 3]
+
+
+def _step(serv, sm, pm, sent, gas, route_kph, vturn, curve=1, **extra):
+  from openpilot.cereal import car
+  sm['carState'] = car.CarState.new_message(vEgo=20., vCruise=120., gasPressed=gas)
+  serv.update_navi('', sm, pm, vturn, [], [], 300., 'gpsLocationExternal', route_preview_speed=route_kph,
+                   route_preview_curve=curve, **extra)
+  return sent['carrotMan'].carrotMan
+
+
+def test_an_accelerator_floor_does_not_lift_the_vision_curve_speed(monkeypatch):
+  """2026-12-20 16:01: a floor taken against the map's curve held 54 km/h into a ramp the camera saw at 45."""
+  from openpilot.selfdrive.carrot.tests.test_deceleration_candidates import make_serv
+  serv, sm, pm, sent = make_serv(monkeypatch, TurnSpeedControlMode=2, AutoCurveSpeedLowerLimit=30)
+  assert _step(serv, sm, pm, sent, False, 45.0, 250.).desiredSource == 'route'
+  _step(serv, sm, pm, sent, True, 45.0, 250.)
+  msg = _step(serv, sm, pm, sent, False, 44.0, 250.)
+  assert msg.desiredSource == 'gas' and msg.desiredSpeed == 72         # the driver's floor over the map's curve
+  msg = _step(serv, sm, pm, sent, False, 43.0, 55.)
+  assert msg.desiredSource == 'vturn' and msg.desiredSpeed == 55       # the camera's curve is not lifted
+  msg = _step(serv, sm, pm, sent, False, 43.0, 90.)
+  assert msg.desiredSource == 'gas' and msg.desiredSpeed == 72         # the floor is still there for the map
+
+  # A floor a new press took against the vision speed itself keeps lifting it, as before.
+  serv, sm, pm, sent = make_serv(monkeypatch, TurnSpeedControlMode=2, AutoCurveSpeedLowerLimit=30)
+  assert _step(serv, sm, pm, sent, False, 250.0, 50.).desiredSource == 'vturn'
+  _step(serv, sm, pm, sent, True, 250.0, 50.)
+  msg = _step(serv, sm, pm, sent, False, 250.0, 45.)
+  assert msg.desiredSource == 'gas' and msg.desiredSpeed == 72
+
+
+def test_a_press_held_from_a_map_curve_into_the_vision_curve_does_not_lift_it(monkeypatch):
+  """Review: pressed against the map's 60, held while the vision speed fell under it; the floor taken again then
+  (one cycle after the source changed) must not count as a press against the vision speed."""
+  from openpilot.selfdrive.carrot.tests.test_deceleration_candidates import make_serv
+  serv, sm, pm, sent = make_serv(monkeypatch, TurnSpeedControlMode=2, AutoCurveSpeedLowerLimit=30)
+  assert _step(serv, sm, pm, sent, False, 60.0, 95.).desiredSource == 'route'
+  assert _step(serv, sm, pm, sent, True, 60.0, 95.).desiredSource == 'gas'
+  out = [_step(serv, sm, pm, sent, True, 60.0, v) for v in (62., 59., 58., 58.)]
+  out += [_step(serv, sm, pm, sent, False, 60.0, v) for v in (56., 55.)]
+  assert [(m.desiredSource, m.desiredSpeed) for m in out] == [('vturn', 62), ('vturn', 59), ('vturn', 58), ('vturn', 58),
+                                                             ('vturn', 56), ('vturn', 55)]
+
+
+@pytest.mark.parametrize('kind,source', [(1, 'cam'), (4, 'section'), (100, 'police')])
+def test_an_enforcement_limit_does_not_release_a_lower_vision_curve(monkeypatch, kind, source):
+  """Review: route 60 < vision 62 < camera 65 < floor 72 published the camera's 65."""
+  from openpilot.selfdrive.carrot.tests.test_deceleration_candidates import external_event, make_serv
+  serv, sm, pm, sent = make_serv(monkeypatch, TurnSpeedControlMode=2, AutoCurveSpeedLowerLimit=30)
+  _step(serv, sm, pm, sent, False, 60.0, 95.)
+  _step(serv, sm, pm, sent, True, 60.0, 95.)
+  assert _step(serv, sm, pm, sent, False, 60.0, 62.).desiredSpeed == 62
+  external_event(serv, kind, 65., 5.)
+  msg = _step(serv, sm, pm, sent, False, 60.0, 62.)
+  assert source in [c.source for c in msg.decelerationCandidates]
+  assert (msg.desiredSource, msg.desiredSpeed) == ('vturn', 62)
