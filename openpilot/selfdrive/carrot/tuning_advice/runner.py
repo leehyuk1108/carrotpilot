@@ -19,7 +19,8 @@ import sys
 import time
 import traceback
 
-VERSION = 3          # 2: settings changed during the drive from the settings history; 3: every tuning value and learned SR/delay
+VERSION = 4          # 2: settings changed during the drive from the settings history; 3: every tuning value and learned SR/delay;
+                     # 4: the GM 33 Hz cars' own steps became 20/25 (2026-12-21): an advice against the old 10/15 must not be applied
 STATE_DIR = os.environ.get("CARROT_STATE_DIR", "/data/carrot/state")
 RESULT_NAME = "tuning_advice.json"
 STATUS_NAME = "tuning_advice_status.json"
@@ -271,6 +272,7 @@ def simulate(drive, settings: dict, job: Job):
   info["parity"] = bool(getattr(lac0, "nnff_frogpilot_parity", False))
   torque_limits = simulator.car_torque_limits()
   info["torque_defaults"] = {key: default for key, (default, _top) in torque_limits.items()}
+  info["steps"] = list(simulator.steps_in_effect())
   cands = advise.candidate_list(settings, p_filter, torque_limits)
   lal, jerk = advise.lal_value(settings["LateralAccelLimit"]), advise.jerk_value(settings["LatJerkMax"])
   t0 = time.time()
@@ -481,10 +483,12 @@ def analyse(root: str, state_dir: str, route: str | None, drive_state, exclude_c
   history = read_json(history_path, [])
   if not isinstance(history, list):
     history = []
+  if sim_info.get("steps"):
+    result["steps"] = sim_info["steps"]   # the torque steps the drive ran with (the car's own ones changed on 2026-12-21)
   result["change_review"] = advise.change_review(result, history)
   history = [h for h in history if isinstance(h, dict) and h.get("route") != route]
   history.append({"route": route, "drive_start": drive.wall_start, "settings": settings, "metrics": m,
-                  "analyzed_at": result["analyzed_at"]})
+                  "analyzed_at": result["analyzed_at"], **({"steps": result["steps"]} if "steps" in result else {})})
   write_json(history_path, _finite(history[-HISTORY_LIMIT:]))
   write_json(os.path.join(state_dir, RESULT_NAME), _finite(result))
   job.update(state="done", step="done", progress=100, route=route, seconds=round(time.time() - job.started, 1),

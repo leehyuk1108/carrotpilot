@@ -26,9 +26,6 @@ class FakeParams:
       raise value
     return value
 
-  def get_bool(self, key):
-    return self.values.get(key) is True
-
   def put_int(self, key, value):
     assert type(value) is int
     self.writes.append((key, value))
@@ -37,10 +34,6 @@ class FakeParams:
     if key not in self.stuck:
       self.values[key] = value
 
-  def put_bool(self, key, value):
-    self.writes.append((key, bool(value)))
-    if key not in self.stuck:
-      self.values[key] = bool(value)
 
 
 def car_params(brand, fingerprint):
@@ -49,7 +42,7 @@ def car_params(brand, fingerprint):
 
 def stored(fingerprint="CHEVROLET_MALIBU_ASCM", brand="gm", up=10, down=15, **kw):
   extra = {k: v for k, v in kw.items() if k not in ("fail_put", "stuck")}
-  return FakeParams({"CarParamsPersistent": car_params(brand, fingerprint), UP: up, DOWN: down, FLAG: False, **extra},
+  return FakeParams({"CarParamsPersistent": car_params(brand, fingerprint), UP: up, DOWN: down, FLAG: 0, **extra},
                     kw.get("fail_put", ()), kw.get("stuck", ()))
 
 
@@ -61,7 +54,7 @@ def manager_init_source():
 
 def test_registered_and_run_once_per_boot_before_the_processes():
   keys = (ROOT / "common/params_keys.h").read_text()
-  assert re.search(r'\{"GmSteerDelta1015Cleared", \{PERSISTENT, BOOL, "0"\}\}', keys)
+  assert re.search(r'\{"GmSteerDelta1015Cleared", \{PERSISTENT, INT, "0"\}\}', keys)
   body = manager_init_source()
   # after the defaults are stored (an unset rate reads 0, not None) and inside manager_init's own guard
   assert body.index("params.put(k, default_value)") < body.index("clear_old_gm_steer_delta(params)")
@@ -82,7 +75,7 @@ def test_carrot_web_keeps_the_flag_out_of_backups_and_restores():
 def test_the_33_hz_gm_cars_clear_the_old_10_15_once(fingerprint):
   p = stored(fingerprint)
   assert g.clear_old_gm_steer_delta(p) == {UP: 0, DOWN: 0}
-  assert (p.values[UP], p.values[DOWN], p.values[FLAG]) == (0, 0, True)
+  assert (p.values[UP], p.values[DOWN], p.values[FLAG]) == (0, 0, 3)
   # the driver sets 10/15 again afterwards: kept
   p.values.update({UP: 10, DOWN: 15})
   p.writes.clear()
@@ -101,7 +94,7 @@ def test_the_33_hz_gm_cars_clear_the_old_10_15_once(fingerprint):
 def test_only_exactly_the_old_steps_clear(up, down, want):
   p = stored(up=up, down=down)
   assert g.clear_old_gm_steer_delta(p) == want
-  assert p.values[FLAG] is True
+  assert p.values[FLAG] == 3
   assert (p.values[UP], p.values[DOWN]) == (want.get(UP, up), want.get(DOWN, down))
   assert [w for w in p.writes if w[0] != FLAG] == [(k, 0) for k in (UP, DOWN) if k in want]
 
@@ -126,7 +119,7 @@ def test_an_unknown_car_waits_for_the_next_start(cp):
 
 
 def test_already_cleared_does_nothing():
-  p = stored(**{FLAG: True})
+  p = stored(**{FLAG: 3})
   assert g.clear_old_gm_steer_delta(p) == {} and p.writes == []
 
 
@@ -134,9 +127,9 @@ def test_already_cleared_does_nothing():
 def test_an_unreadable_key_leaves_it_and_tries_again(bad):
   p = stored(up=bad)
   assert g.clear_old_gm_steer_delta(p) == {DOWN: 0}
-  assert p.values[FLAG] is False and p.values[UP] is bad
+  assert p.values[FLAG] == 2 and p.values[UP] is bad
   p.values[UP] = 10   # readable at the next start
-  assert g.clear_old_gm_steer_delta(p) == {UP: 0} and p.values[FLAG] is True
+  assert g.clear_old_gm_steer_delta(p) == {UP: 0} and p.values[FLAG] == 3
 
 
 @pytest.mark.parametrize("how", ["fail_put", "stuck"])
@@ -144,31 +137,57 @@ def test_a_write_that_does_not_read_back_leaves_the_flag_unset(how):
   """Codex review 2026-12-21: Params drops a write error, so the value is read back before the flag goes on."""
   p = stored(**{how: (UP,)})
   assert g.clear_old_gm_steer_delta(p) == {DOWN: 0}
-  assert (p.values[UP], p.values[DOWN], p.values[FLAG]) == (10, 0, False)
+  assert (p.values[UP], p.values[DOWN], p.values[FLAG]) == (10, 0, 2)
   setattr(p, how, set())
-  assert g.clear_old_gm_steer_delta(p) == {UP: 0} and p.values[FLAG] is True
+  assert g.clear_old_gm_steer_delta(p) == {UP: 0} and p.values[FLAG] == 3
+
+
+def test_a_key_settled_once_is_left_alone_while_the_other_waits():
+  """Codex review 2 (2026-12-21): Down cleared, Up's write failed; the driver puts Down back to 15 before the retry."""
+  p = stored(fail_put=(UP,))
+  assert g.clear_old_gm_steer_delta(p) == {DOWN: 0}
+  p.fail_put.clear()
+  p.values[DOWN] = 15
+  assert g.clear_old_gm_steer_delta(p) == {UP: 0}
+  assert (p.values[UP], p.values[DOWN], p.values[FLAG]) == (0, 15, 3)
+
+
+@pytest.mark.parametrize("record", [None, OSError("read"), True])
+def test_an_unreadable_record_clears_nothing(record):
+  """Codex review 2: manager stores the record's default 0 first, so an unreadable one is not a fresh device."""
+  p = stored(**{FLAG: record})
+  assert g.clear_old_gm_steer_delta(p) == {} and p.writes == []
 
 
 def test_a_flag_that_does_not_stick_is_harmless():
   p = stored(stuck=(FLAG,))
   assert g.clear_old_gm_steer_delta(p) == {UP: 0, DOWN: 0}
-  assert p.values[FLAG] is False
+  assert p.values[FLAG] == 0
   p.writes.clear()
   assert g.clear_old_gm_steer_delta(p) == {} and [w for w in p.writes if w[0] != FLAG] == []   # 0/0 stays 0/0
 
 
 def test_never_raises(monkeypatch):
   class Broken(FakeParams):
-    def get_bool(self, key):
+    def get(self, key):
       raise RuntimeError("params")
   assert g.clear_old_gm_steer_delta(Broken({})) == {}
+
+  class BrokenWrite(FakeParams):
+    def put_int(self, key, value):
+      if key == FLAG:
+        raise RuntimeError("params")
+      super().put_int(key, value)
+  q = stored()
+  q.__class__ = BrokenWrite
+  assert g.clear_old_gm_steer_delta(q) == {}   # the record failed: reported as nothing settled, tried again next start
 
   def boom(*a, **k):
     raise OSError("log ipc")
   import openpilot.common.swaglog as swaglog
   monkeypatch.setattr(swaglog.cloudlog, "event", boom)
   p = stored()
-  assert g.clear_old_gm_steer_delta(p) == {UP: 0, DOWN: 0} and p.values[FLAG] is True
+  assert g.clear_old_gm_steer_delta(p) == {UP: 0, DOWN: 0} and p.values[FLAG] == 3
 
 
 def test_cleared_cars_take_20_25_and_other_cars_their_own_steps():

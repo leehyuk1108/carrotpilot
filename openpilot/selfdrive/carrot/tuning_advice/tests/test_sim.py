@@ -106,3 +106,24 @@ def test_the_replay_controller_follows_the_drives_turn_exit_switch(monkeypatch, 
   lc = object.__new__(LatControlTorque)
   lc.turn_exit_car, lc.turn_exit_on, lc.params = True, False, S.StandInParams()
   assert lc.read_turn_exit_damp() is on
+
+
+@pytest.mark.parametrize("fingerprint, marked, own, suggest", [
+  ("CHEVROLET_MALIBU_ASCM", False, (10, 15), False),   # a drive from before 2026-12-21: replayed with the steps it ran with
+  ("CHEVROLET_MALIBU_ASCM", True, (20, 25), True),
+  ("CHEVROLET_TRAVERSE", False, (10, 15), False),
+  ("CHEVROLET_EQUINOX", False, (5, 7), True),         # a 25 Hz car never changed
+])
+def test_old_gm_drives_replay_their_own_steps_and_advise_no_steps(fingerprint, marked, own, suggest):
+  """Codex review 2 (2026-12-21): the 33 Hz cars' own steps became 20/25. A drive from before (no GM_STEPS_MARK in its
+  params) ran 10/15 with a stored 0, and a step advised against that would move the other way from today's 20/25."""
+  from openpilot.cereal import car
+  sim = object.__new__(S.Simulator)
+  sim.CP = car.CarParams.new_message(brand="gm", carFingerprint=fingerprint)
+  sim.base_params = {"CustomSteerDeltaUp": b"0", "CustomSteerDeltaDown": b"0", **({S.GM_STEPS_MARK: b"3"} if marked else {})}
+  from opendbc.car.gm.values import FROGPILOT_STEER_TIMING_CAR
+  sim.old_steps = S.GM_STEPS_MARK not in sim.base_params and sim.CP.carFingerprint in FROGPILOT_STEER_TIMING_CAR
+  assert sim.steps_in_effect() == own
+  assert bool(sim.car_torque_limits()) is suggest
+  sim.base_params = dict(sim.base_params, CustomSteerDeltaUp=b"12")   # a driver's own value counts as before
+  assert sim.steps_in_effect()[0] == 12

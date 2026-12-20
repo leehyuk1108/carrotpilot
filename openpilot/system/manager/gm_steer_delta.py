@@ -9,19 +9,22 @@ exactly 10 up or 15 down is cleared to 0, each key on its own. Clearing to 0 rat
 device safe to move: on any other car 0 is that car's own steps.
 
 Other values the driver chose (20/25 on the Traverse, 12/18, ...) are kept, and so is anything set after the clear,
-10/15 included, while GmSteerDelta1015Cleared stays set. carrot web keeps the flag out of backups and restores
+10/15 included. GmSteerDelta1015Cleared records it per key (bit 1 Up, bit 2 Down), so a key settled once is never
+looked at again even when the other one has to wait. carrot web keeps the flag out of backups and restores
 (INTERNAL_SESSION_PARAMS); an older version that does not know the key deletes it at its manager start, so going back
 to one and updating again clears an explicit 10/15 once more.
 
 Runs from manager_init after the param defaults are stored and before any process starts, so the drive's initData
 carries the new values. Other brands, the 25 Hz GM cars (+5/-7 of their own) and an unknown car (no
 CarParamsPersistent yet: a fresh install, a damaged value) do not set the flag, so a later start on a 33 Hz GM car
-still clears. A key that cannot be read, or a write that does not read back, leaves the flag unset to try again at the
-next start. Never raises: the boot must not stop here.
+still clears. A key that cannot be read, or a write that does not read back, leaves its bit unset to try again at the
+next start; so does a record that cannot be read (manager has stored its default 0 before this runs, so None is a read
+failure, not a fresh device). Never raises: the boot must not stop here.
 """
 
-FLAG_PARAM = "GmSteerDelta1015Cleared"
-OLD_STEPS = (("CustomSteerDeltaUp", 10), ("CustomSteerDeltaDown", 15))
+FLAG_PARAM = "GmSteerDelta1015Cleared"   # INT bits: 1 CustomSteerDeltaUp settled, 2 CustomSteerDeltaDown settled
+OLD_STEPS = (("CustomSteerDeltaUp", 10, 1), ("CustomSteerDeltaDown", 15, 2))
+ALL_SETTLED = 3
 
 
 def _log(event: str, **kw) -> None:
@@ -63,30 +66,30 @@ def _read(params, key):
 
 
 def clear_old_gm_steer_delta(params) -> dict[str, int]:
-  """Clear a stored old 10/15 to 0 once on a 33 Hz GM car. Returns the keys cleared (and read back as 0)."""
+  """Clear a stored old 10/15 to 0 once per key on a 33 Hz GM car. Returns the keys cleared (and read back as 0)."""
   try:
-    if params.get_bool(FLAG_PARAM) or gm_timing_car(params) is not True:
+    settled = _read(params, FLAG_PARAM)
+    if settled is None or settled & ALL_SETTLED == ALL_SETTLED or gm_timing_car(params) is not True:
       return {}
-    cleared, settled = {}, True
-    for key, old in OLD_STEPS:
+    cleared, before = {}, settled
+    for key, old, bit in OLD_STEPS:
+      if settled & bit:
+        continue
       value = _read(params, key)
       if value is None:
-        settled = False
         continue
-      if value != old:
-        continue
-      try:
-        params.put_int(key, 0)
-      except Exception:
-        pass
-      if _read(params, key) == 0:
+      if value == old:
+        try:
+          params.put_int(key, 0)
+        except Exception:
+          pass
+        if _read(params, key) != 0:
+          continue
         cleared[key] = 0
-      else:
-        settled = False
-    if settled:
-      params.put_bool(FLAG_PARAM, True)
-      settled = params.get_bool(FLAG_PARAM)
-    _log("gm_steer_delta_1015_cleared", cleared=sorted(cleared), settled=settled)
+      settled |= bit
+    if settled != before:
+      params.put_int(FLAG_PARAM, settled)
+    _log("gm_steer_delta_1015_cleared", cleared=sorted(cleared), settled=settled, stored=_read(params, FLAG_PARAM))
     return cleared
   except Exception:
     _log("gm_steer_delta_1015_failed")

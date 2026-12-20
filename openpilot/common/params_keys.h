@@ -436,7 +436,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"CustomSteerMax", {PERSISTENT, INT, "0"}},
     {"CustomSteerDeltaUp", {PERSISTENT, INT, "0"}},
     {"CustomSteerDeltaDown", {PERSISTENT, INT, "0"}},
-    {"GmSteerDelta1015Cleared", {PERSISTENT, BOOL, "0"}},  // one-time clear of the old GM 10/15 (system/manager/gm_steer_delta.py)
+    {"GmSteerDelta1015Cleared", {PERSISTENT, INT, "0"}},  // one-time clear of the old GM 10/15, bits per key (system/manager/gm_steer_delta.py)
     {"CustomSteerDeltaUpLC", {PERSISTENT, INT, "0"}},
     {"CustomSteerDeltaDownLC", {PERSISTENT, INT, "0"}},
 

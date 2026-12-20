@@ -234,6 +234,10 @@ def change_review(current: dict, history: list[dict]) -> dict | None:
     diff = [k for k in cur if k in ps and ps.get(k) != cur.get(k)]
     if (cur.get("LateralTorqueCustom") or 0) <= 0 and (ps.get("LateralTorqueCustom") or 0) <= 0:
       diff = [k for k in diff if k not in CUSTOM_ONLY]   # stored P and I do nothing with custom torque off
+    # the torque steps in effect changed with the same stored setting (the GM 33 Hz cars' own steps, 2026-12-21)
+    sa, sb = prev.get("steps"), current.get("steps")
+    if sa and sb and len(sa) == len(sb) == len(DELTA_KEYS):
+      diff += [k for k, x, y in zip(DELTA_KEYS, sa, sb, strict=True) if x != y and k not in diff]
     if len(diff) == 0:
       continue
     if len(diff) > 1:
@@ -268,8 +272,11 @@ def change_review(current: dict, history: list[dict]) -> dict | None:
       verdict = "better"
     elif enough and worse >= 2 and better == 0 and not missing:
       verdict = "worse"
-    return {"route": prev.get("route"), "changed": [key], "comparable": True, "param": key, "before": ps.get(key),
-            "after": cur.get(key), "rows": rows, "better": better, "worse": worse, "verdict": verdict, "enough_data": enough,
+    before_v, after_v = ps.get(key), cur.get(key)
+    if key in DELTA_KEYS and sa and sb and len(sa) == len(sb) == len(DELTA_KEYS):
+      before_v, after_v = sa[DELTA_KEYS.index(key)], sb[DELTA_KEYS.index(key)]   # in effect: a stored 0 is the car's own
+    return {"route": prev.get("route"), "changed": [key], "comparable": True, "param": key, "before": before_v,
+            "after": after_v, "rows": rows, "better": better, "worse": worse, "verdict": verdict, "enough_data": enough,
             "missing_keys": missing}
   return None
 
