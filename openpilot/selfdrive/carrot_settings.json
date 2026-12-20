@@ -6150,6 +6150,47 @@
       "unit": 1
     },
     {
+      "group": "가속설정",
+      "name": "ExperimentalAutospeed",
+      "title": "실험 모드: 오픈파일럿 1.0 가감속(0)",
+      "descr": "실험 모드(E2E 가감속)에서 모델이 내는 가속도에 오픈파일럿 1.0의 두 가지를 더합니다.\n1) 앞 6초 경로의 옆 가속도가 2.8m/s² 이상이면 모델 가속도를 최대 0.5m/s²까지 천천히 낮춰 커브 전에 미리 조금 줄입니다.\n2) 경로상 앞이 비어 있으면(10초 평균 속도가 지금보다 빠름) 표준 성향은 +0.15m/s²와 가속의 10%, 공격 성향은 +0.3m/s²와 20%를 더합니다. 편안·더 편안 성향은 더하지 않고, 커브 감속 중이거나 계획이 느려지면 바로 뺍니다.\n앞차·설정 속도로 정한 MPC 값과 둘 중 작은 값을 쓰는 것은 그대로라, MPC가 허용하는 것보다 더 가속하지 않습니다. 브레이크는 모델에 맡깁니다.\n실험 모드가 꺼져 있을 때(일반 크루즈)는 아무것도 바뀌지 않습니다.\n0: 끔(기존 실험 모드). 1: 켬.",
+      "egroup": "ACCEL",
+      "etitle": "Experimental mode: openpilot 1.0 speed control (0)",
+      "edescr": "In Experimental mode (end-to-end longitudinal) adds two parts of openpilot 1.0 to the model's acceleration.\n1) When the path's lateral acceleration within the next 6 s reaches 2.8 m/s², the model's acceleration is eased by up to 0.5 m/s² so the car slows a little before the curve.\n2) While the plan shows a clear road (its 10 s average speed is above the current speed), the standard personality adds +0.15 m/s² and 10% of the acceleration, the aggressive one +0.3 m/s² and 20%. Relaxed personalities add nothing, and it drops at once while slowing for a curve or when the plan slows down.\nThe smaller of this and the MPC's value (leads, set speed) is still used, so it never accelerates past what the MPC allows. Braking is left to the model.\nNothing changes with Experimental mode off (normal cruise).\n0: Off (existing Experimental mode). 1: On.",
+      "cgroup": "加速设置",
+      "ctitle": "实验模式：openpilot 1.0 加减速 (0)",
+      "cdescr": "在实验模式（端到端纵向）下，在模型给出的加速度上加入 openpilot 1.0 的两项。\n1) 未来 6 秒路径的横向加速度达到 2.8 m/s² 时，把模型加速度最多缓慢降低 0.5 m/s²，在弯道前提前稍微减速。\n2) 路径显示前方空旷（10 秒平均速度高于当前速度）时，标准风格加 +0.15 m/s² 和加速度的 10%，激进风格加 +0.3 m/s² 和 20%。舒适风格不加，弯道减速中或计划变慢时立即取消。\n仍与由前车、设定速度决定的 MPC 值取较小者，因此不会超过 MPC 允许的加速。制动交给模型。\n关闭实验模式（普通巡航）时没有任何变化。\n0：关闭（原实验模式）。1：开启。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "select",
+      "options": {
+        "ko": [
+          "0 끔",
+          "1 켬"
+        ],
+        "en": [
+          "0 Off",
+          "1 On"
+        ],
+        "zh": [
+          "0 关闭",
+          "1 开启"
+        ]
+      },
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "no_op_long"
+          },
+          "ko": "이 차는 오픈파일럿이 가감속을 맡지 않습니다(지난 시동 기준).",
+          "en": "openpilot does not control this car's speed (as of the last start).",
+          "zh": "openpilot 不控制此车的加减速（以上次启动为准）。"
+        }
+      ]
+    },
+    {
       "group": "감속제어",
       "name": "SignalAssistMode",
       "title": "신호보조 모드 (시험)",

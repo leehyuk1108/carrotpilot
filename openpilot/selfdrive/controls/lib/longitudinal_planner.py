@@ -36,6 +36,7 @@ from openpilot.selfdrive.controls.lib.longitudinal_preview import (
   rate_limit_preview,
 )
 from openpilot.selfdrive.controls.lib.turn_accel import get_future_curvature, limit_accel_in_turns
+from openpilot.selfdrive.controls.lib.autospeed import AUTOSPEED_PARAM, Autospeed
 from openpilot.selfdrive.car.cruise import V_CRUISE_MAX, V_CRUISE_UNSET
 from openpilot.common.swaglog import cloudlog
 from openpilot.common.params import Params
@@ -118,6 +119,8 @@ class LongitudinalPlanner:
     self.lead2_predecel_cap = PredecelCap(dt)
     self.lead2_predecel_supported = lead2_predecel_supported(CP)
     self.lead2_predecel_enabled = False
+    self.autospeed_enabled = False
+    self.autospeed = Autospeed(self.dt)
     self.lead2_predecel_previous = None
     self.lead2_predecel_live = False
     self.lead2_predecel_cut = 0.0
@@ -173,6 +176,7 @@ class LongitudinalPlanner:
       self.coasting_percent = coasting_percent(self.params.get_int('CruiseCoastingPercent'))
       self.lead2_predecel_enabled = self.lead2_predecel_supported and self.params.get_int(LEAD2_PREDECEL_PARAM) > 0
       self.cutin_early_enabled = self.cutin_early_supported and self.params.get_int(CUTIN_EARLY_PARAM) > 0
+      self.autospeed_enabled = self.params.get_int(AUTOSPEED_PARAM) > 0
     self.mpc.mode = 'blended' if sm['selfdriveState'].experimentalMode else 'acc'
 
     if len(sm['carControl'].orientationNED) == 3:
@@ -391,6 +395,12 @@ class LongitudinalPlanner:
       carrot.myDrivingMode,
     ) if preview_enabled else output_a_target_base
     output_a_target_e2e = sm['modelV2'].action.desiredAcceleration
+    if self.autospeed_enabled and self.mpc.mode == 'blended' and not reset_state:
+      # openpilot 1.0 Autospeed on the model's part only; the min with the MPC below stays (autospeed.py)
+      output_a_target_e2e = self.autospeed.update(sm['modelV2'], sm['liveParameters'].roll, sm['selfdriveState'].personality,
+                                                  sm['carState'].vEgo, output_a_target_e2e)
+    else:
+      self.autospeed.reset()
     output_should_stop_e2e = sm['modelV2'].action.shouldStop
     output_v_target_now_e2e = sm['modelV2'].action.desiredVelocity
 

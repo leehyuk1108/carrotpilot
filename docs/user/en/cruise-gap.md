@@ -77,6 +77,15 @@ Acceleration spikes shorter than about 0.5 seconds do not release Safe. A change
 
 Manually changing the stored `MyDrivingMode` suspends automatic selection until the planner restarts. The displayed actual mode can differ from the stored choice during automatic operation.
 
+### `ExperimentalAutospeed` · Experimental mode: openpilot 1.0 speed control (default off)
+
+Acts only in Experimental mode (end-to-end longitudinal). It adds two parts of openpilot 1.0 to the model's acceleration, and the smaller of that and the MPC's value (leads, set speed) is still used, so it never accelerates past what the MPC allows; braking is left to the model.
+
+- **Slowing before curves:** when the path's lateral acceleration within the next 6 s (`speed × yaw rate − gravity × road roll`) reaches 2.8 m/s², the model's acceleration is eased down by up to 0.5 m/s², at 0.5 m/s² per second.
+- **Extra acceleration on a clear road:** while the plan's 10 s average speed is above the current speed, the standard personality adds +0.15 m/s² and 10% of the acceleration, the aggressive one +0.3 m/s² and 20%. Relaxed personalities add nothing. It drops at once while slowing for a curve or when the plan slows down, and returns over about 1 s once the road clears.
+
+Nothing changes in normal cruise without Experimental mode, or while cruise is off or the pedals set the speed. Checked by log replay on a Mac only, not yet in a real car.
+
 <a id="acceleration-table"></a>
 ## 2. Speed-based acceleration table
 
