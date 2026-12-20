@@ -505,7 +505,8 @@
                   "zh": "驾驶模式",
                   "params": [
                     "MyDrivingMode",
-                    "MyDrivingModeAuto"
+                    "MyDrivingModeAuto",
+                    "ExperimentalAutospeed"
                   ]
                 },
                 {
