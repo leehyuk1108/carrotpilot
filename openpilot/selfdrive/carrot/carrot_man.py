@@ -1497,10 +1497,11 @@ class CarrotMan:
       self.route_preview_display_target = result.curve_kph
     number = self.route_preview_map.number
     if (preview is not None and result is not None and number not in self.route_preview_points_logged
-        and abs(speed) < v_kph - 2.0):
-      # The shape in view when a curve first slows the car, once per curve (the last 8 kept, so two curves taking
-      # turns are not logged again): on 2026-12-20 corners at motorway junctions came out 50-70 km/h where the car
-      # drove straight through, and the points were not logged to tell why. About 1.3 kB for 81 points.
+        and abs(speed) < v_kph - 2.0 and result.approach_kph < v_kph - 2.0):
+      # The shape in view when a curve first slows the car (this curve itself, not a limit before it still releasing),
+      # once per curve (the last 8 kept, so two curves taking turns are not logged again): on 2026-12-20 corners at
+      # motorway junctions came out 50-70 km/h where the car drove straight through, and the points were not logged
+      # to tell why. About 1.3 kB for 81 points.
       self.route_preview_points_logged.append(number)
       cloudlog.event("navdy_route_preview_points", corner=number, curve=round(result.curve_kph, 1),
                      approach=round(result.approach_kph, 1), applied=round(abs(speed), 1),

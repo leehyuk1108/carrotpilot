@@ -1298,3 +1298,70 @@ def test_an_enforcement_limit_does_not_release_a_lower_vision_curve(monkeypatch,
   msg = _step(serv, sm, pm, sent, False, 60.0, 62.)
   assert source in [c.source for c in msg.decelerationCandidates]
   assert (msg.desiredSource, msg.desiredSpeed) == ('vturn', 62)
+
+
+def test_a_new_press_after_a_press_held_into_the_vision_curve_takes_the_floor_from_then(monkeypatch):
+  """Review 2 #3: held from the map's 60 into the vision curve, released, pressed again at 55: the floor starts from
+  the speed then (not the 72 left from the first press), and lifts the vision speed."""
+  from openpilot.selfdrive.carrot.tests.test_deceleration_candidates import make_serv
+  serv, sm, pm, sent = make_serv(monkeypatch, TurnSpeedControlMode=2, AutoCurveSpeedLowerLimit=30)
+  _step(serv, sm, pm, sent, False, 60.0, 95.)
+  _step(serv, sm, pm, sent, True, 60.0, 95.)
+  for vturn in (59., 58.):
+    _step(serv, sm, pm, sent, True, 60.0, vturn)
+  assert _step(serv, sm, pm, sent, False, 60.0, 56.).desiredSpeed == 56
+  sm_v = 66 / 3.6
+
+  def at(gas, vturn):
+    from openpilot.cereal import car
+    sm['carState'] = car.CarState.new_message(vEgo=sm_v, vCruise=120., gasPressed=gas)
+    serv.update_navi('', sm, pm, vturn, [], [], 300., 'gpsLocationExternal', route_preview_speed=60.0,
+                     route_preview_curve=1)
+    return sent['carrotMan'].carrotMan
+  msg = at(True, 55.)
+  assert (msg.desiredSource, msg.desiredSpeed) == ('gas', 66)
+  msg = at(False, 55.)
+  assert (msg.desiredSource, msg.desiredSpeed) == ('gas', 66)
+
+
+def test_a_press_on_the_cycle_the_source_turns_to_the_vision_curve_counts(monkeypatch):
+  from openpilot.selfdrive.carrot.tests.test_deceleration_candidates import make_serv
+  serv, sm, pm, sent = make_serv(monkeypatch, TurnSpeedControlMode=2, AutoCurveSpeedLowerLimit=30)
+  assert _step(serv, sm, pm, sent, False, 60.0, 95.).desiredSource == 'route'
+  assert _step(serv, sm, pm, sent, True, 60.0, 55.).desiredSource == 'gas'
+  msg = _step(serv, sm, pm, sent, False, 60.0, 50.)
+  assert (msg.desiredSource, msg.desiredSpeed) == ('gas', 72)
+
+
+def test_a_press_for_a_turn_does_not_lift_a_later_vision_curve(monkeypatch):
+  """Review 2 #4: pressed while the vision speed (50) was above the car (36): it was not holding the car."""
+  from openpilot.cereal import car
+  from openpilot.selfdrive.carrot.tests.test_deceleration_candidates import make_serv
+  serv, sm, pm, sent = make_serv(monkeypatch, TurnSpeedControlMode=2, AutoCurveSpeedLowerLimit=30)
+
+  def at(gas, vturn):
+    sm['carState'] = car.CarState.new_message(vEgo=36 / 3.6, vCruise=40., gasPressed=gas)
+    serv.update_navi('', sm, pm, vturn, [], [], 300., 'gpsLocationExternal', route_preview_speed=250.0,
+                     route_preview_curve=0)
+    return sent['carrotMan'].carrotMan
+  at(False, 50.)
+  at(True, 50.)
+  at(False, 50.)
+  assert not serv.gas_floor_vision
+  msg = at(False, 30.)
+  assert (msg.desiredSource, msg.desiredSpeed) == ('vturn', 30)
+
+
+def test_a_cycle_without_the_car_state_forgets_the_vision_floor(monkeypatch):
+  """Review 2 #5."""
+  from openpilot.selfdrive.carrot.tests.test_deceleration_candidates import make_serv
+  serv, sm, pm, sent = make_serv(monkeypatch, TurnSpeedControlMode=2, AutoCurveSpeedLowerLimit=30)
+  _step(serv, sm, pm, sent, False, 250.0, 56.)
+  _step(serv, sm, pm, sent, True, 250.0, 56.)
+  assert _step(serv, sm, pm, sent, False, 250.0, 50.).desiredSource == 'gas'
+  assert serv.gas_floor_vision
+  alive = sm.alive
+  sm.alive = {**alive, 'selfdriveState': False}
+  _step(serv, sm, pm, sent, False, 60.0, 250.)
+  sm.alive = alive
+  assert not serv.gas_floor_vision

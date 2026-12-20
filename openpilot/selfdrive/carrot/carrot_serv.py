@@ -2159,19 +2159,26 @@ class CarrotServ:
       if self.source_last == "route":
         self.gas_override_speed = 0
 
-    if CS is not None:
-      floor_before, source_before = self.gas_override_speed, self.source_last
+    if CS is None:
+      self.gas_floor_vision = False
+    else:
       gas_rising = CS.gasPressed and not self.speed_event_gas_pressed
+      lowest = (desired_speed, source)
       desired_speed, source = self._apply_speed_source_gas_floor(
         CS, desired_speed, source, v_ego_kph, road_speed_limit_changed,
       )
-      # source_last is now this cycle's lowest source under the floor. The floor lifts the vision curve speed only
-      # when a new press took it while that speed set the target (as before); not when it was taken against a map
-      # curve or a limit, nor when a press held from then carries over to the vision speed.
-      if self.gas_override_speed <= 0 or self.source_last != "vturn":
+      # source_last is now this cycle's lowest source under the floor. The floor lifts the vision curve speed only when
+      # a new press took it while that speed held the car (as before: the floor starts from the speed then, also over
+      # a floor left from a press held into the vision curve, or on the cycle the source turned to it); not when it was
+      # taken against a map curve, a limit or a turn, nor when a press held from then carries over to the vision speed.
+      vision = min((item[0] for item in speed_n_sources if item[1] == "vturn"), default=250.0)
+      if (gas_rising and self.source_last == "vturn" and vision < v_ego_kph and not CS.brakePressed
+          and CS.vEgo >= 0.1 and vision <= 150):
+        self.gas_override_speed = v_ego_kph
+        self.gas_floor_vision = True
+        desired_speed, source = (v_ego_kph, "gas") if lowest[0] < v_ego_kph else lowest
+      elif self.gas_override_speed <= 0 or self.source_last != "vturn":
         self.gas_floor_vision = False
-      elif floor_before <= 0 or source_before != "vturn":
-        self.gas_floor_vision = gas_rising
       if source == "gas":
         # Cameras and sections are never overridden by an accelerator floor, even when a lower curve or bump target
         # owned the cap when the pedal was pressed. Nor is the vision curve, but for the floor above: the camera sees
