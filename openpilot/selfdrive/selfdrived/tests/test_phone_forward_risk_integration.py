@@ -182,3 +182,16 @@ def test_warning_does_not_enable_disable_override_or_clear_lockout():
       events.add(m.EventName.phoneLeadClosing)
       assert warned.update(events) == baseline_result
       assert vars(warned) == vars(base)
+
+
+@pytest.mark.parametrize('level', ['none', 'one', 'two', 'three'])
+@pytest.mark.parametrize('warning', [False, True])
+def test_sleep_warning_only_without_an_ordinary_dm_alert(level, warning):
+  # commaai fa789752b: the always-on sleep alert yields to the ordinary DM alert levels.
+  m = load_events()
+  state, _, _ = controller(m, phone=False)
+  dm = state.sm['driverMonitoringState']
+  dm.alertLevel = level
+  dm.visionPolicyState.alwaysOnSleep.warning = warning
+  state.update_events()
+  assert (m.EventName.sleepWarning in state.events.names) == (warning and level == 'none')

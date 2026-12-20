@@ -323,8 +323,10 @@ class SelfdriveD:
       if self.sm['driverMonitoringState'].lockout or self.sm['driverMonitoringState'].alwaysOnLockout:
         self.events.add(EventName.tooDistracted)
       # Alerts
-      if self.sm.updated['driverMonitoringState'] and self.sm['driverMonitoringState'].visionPolicyState.alwaysOnSleep.warning and \
-         self.sm['driverMonitoringState'].alertLevel == AlertLevel.none:
+      # _has: reading an unset struct through a message builder would create it.
+      vision_state = self.sm['driverMonitoringState'].visionPolicyState
+      if self.sm.updated['driverMonitoringState'] and self.sm['driverMonitoringState'].alertLevel == AlertLevel.none and \
+         vision_state._has('alwaysOnSleep') and vision_state.alwaysOnSleep.warning:
         self.events.add(EventName.sleepWarning)
       vision_dm = self.sm['driverMonitoringState'].activePolicy == MonitoringPolicy.vision
       if self.sm['driverMonitoringState'].alertLevel == AlertLevel.one:
