@@ -23,7 +23,7 @@
  *   { "Hyundai": ["Hyundai Elantra 2017-18", ...], "Kia": [...], ... }
  * 제조사 = 이름의 첫 토큰. 연식이 범위인 항목("2023-2024")도 그대로 나온다.
  *
- * 현대·기아·제네시스면 HDA → 주행제어로, 아니면 둘 다 건너뛰고 법적 고지로
+ * 현대·기아·제네시스면 HDA → 주행제어로, 아니면 롱컨 켜기로
  * (CarrotIntro.nextAfter). */
 
 /* 0단계에서 불러 미리 받아둔다. 사용자가 언어를 고르는 동안 끝나므로
@@ -40,6 +40,7 @@ CarrotIntro.register({
   id: "car",
   file: "step2_car.js",
   flow: true,
+  skippable: true,
 
   render(el) {
     const { t, ctx, isHkg } = CarrotIntro;

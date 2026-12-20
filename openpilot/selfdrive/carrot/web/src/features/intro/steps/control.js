@@ -45,6 +45,7 @@ CarrotIntro.register({
      GM 의 자동 재출발·자동 크루즈·설정속도 표시까지 바뀐다. 서버도 막는다
      (features/intro/presets.py: preset_allowed_for). */
   hkgOnly: true,
+  skippable: true,
 
   render(el) {
     const { t, ctx, br } = CarrotIntro;
@@ -73,7 +74,7 @@ CarrotIntro.register({
         ctx.preset = opt.dataset.preset;
         /* 적용은 마지막 단계에서 한 번에 한다. 여기서 미리 쓰면
            사용자가 이전으로 돌아가 바꿨을 때 이전 값이 남는다. */
-        CarrotIntroShell.pick(opt, "legal");
+        CarrotIntroShell.pick(opt, CarrotIntro.nextAfter("control") || "legal");
       });
     });
   },

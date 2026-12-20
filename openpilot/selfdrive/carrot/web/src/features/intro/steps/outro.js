@@ -4,7 +4,9 @@
  *
  * 여기서 실제 쓰기가 일어난다:
  *   1. apply_preset  — 서버가 param 7개 일괄 적용 (복원 경로·현대가 아닌 차에서는 건너뜀)
- *   2. complete      — /data/carrot/state/intro.json 에 완료 기록
+ *   2. 기본 설정 단계 값 — 롱컨 켜기(현대가 아닌 차), 깜빡이 차로 변경, 설정 화면 모드.
+ *                       고르지 않았거나 건너뛴 값은 쓰지 않는다.
+ *   3. complete      — /data/carrot/state/intro.json 에 완료 기록
  *
  * 복원으로 온 경우(ctx.restored)에는 프리셋을 적용하지 않는다.
  * 백업이 이미 담고 있는 값을 프리셋으로 덮어쓰면 안 된다.
@@ -22,7 +24,8 @@ CarrotIntro.register({
     el.innerHTML = `
       ${CarrotIntroIcons.chill}
       <h2 class="intro-title">${t("outTitle")}</h2>
-      <p class="intro-lead">${ctx.restored ? t("rsDone") + "<br>" : ""}${br(t("outSub"))}</p>
+      <p class="intro-lead">${ctx.restored ? t("rsDone") + "<br>" : ""}${br(t("outSub"))}${
+        ctx.long !== null && !ctx.restored && !isHkg() ? "<br>" + t("outLongNote") : ""}</p>
       <button class="intro-cta" type="button" data-done>${t(ctx.preview ? "previewDone" : "start")}</button>`;
 
     const cta = el.querySelector("[data-done]");
@@ -31,7 +34,13 @@ CarrotIntro.register({
       cta.disabled = true;
 
       try {
-        if (ctx.preset && !ctx.restored && isHkg()) await CarrotIntroApi.applyPreset(ctx.preset);
+        if (!ctx.restored) {
+          if (ctx.preset && isHkg()) await CarrotIntroApi.applyPreset(ctx.preset);
+          /* 현대를 골랐다가 돌아와 다른 차로 바꾼 경우처럼 남은 값은 그 차에 맞을 때만 쓴다. */
+          if (ctx.long !== null && !isHkg()) await CarrotIntroApi.setLong(ctx.long);
+          if (ctx.laneChange !== null) await CarrotIntroApi.setLaneChange(ctx.laneChange);
+        }
+        if (ctx.settingsMode) await CarrotIntroApi.setSettingsMode(ctx.settingsMode);
         await CarrotIntroApi.complete(ctx.restored ? "restored_file" : "user_finished");
       } catch (err) {
         /* 완료 기록에 실패하면 다음 접속에 인트로가 또 뜬다.

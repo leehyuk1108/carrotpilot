@@ -13,6 +13,7 @@ from .web_capabilities import is_known_web_capability
 
 
 WEB_PRIMARY_PAGES = {"last", "carrot", "setting", "tools", "logs", "terminal"}
+WEB_SETTINGS_MODES = {"beginner", "expert"}
 WEB_LANGUAGES = {"", "en", "ko", "zh"}
 WEB_REPLAY_INSIGHTS_TABS = {"events", "graphs", "sensors", "advanced"}
 WEB_DRIVE_LAYOUT_MODES = {"split", "area_1", "area_2"}
@@ -419,6 +420,9 @@ WEB_SETTINGS_SPEC: List[_Field] = [
   _Field("auto_update_git_pull", "bool", False),
   _Field("auto_update_reboot", "enum", "off", choices=WEB_AUTO_UPDATE_REBOOT_MODES),
   _Field("start_page", "enum", "last", choices=WEB_PRIMARY_PAGES),
+  # Settings page view (2026-12-21): "beginner" shows only the handful of settings a new driver needs, "expert"
+  # every setting. Beginner is the default on every device, including ones set up before the mode existed.
+  _Field("settings_mode", "enum", "beginner", choices=WEB_SETTINGS_MODES),
   _Field("mini_hud_enabled", "bool", False),
   # Drive-page web sound state, persisted on the device so it survives browser
   # restarts and access-address (origin) changes. Hidden from the settings

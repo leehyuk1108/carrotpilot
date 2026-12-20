@@ -62,6 +62,7 @@ import {
   renderSettingsEmptyState,
   renderSettingsGroupList,
 } from "./dom_renderer.js";
+import * as beginnerSettings from "./beginner.js";
 import { createSettingsStore } from "./store.js";
 import { createSettingValueCache } from "./value_cache.js";
 import { installSettingsExtensionRegistry } from "./extensions/registry.js";
@@ -169,6 +170,8 @@ export function installSettingsRuntimeFacade(target = globalThis, options = {}) 
       renderGroupList: renderSettingsGroupList,
     }),
     values: createSettingValueCache(),
+    // Beginner mode: the curated rows and the curve-hug / gap number controls (beginner.js).
+    beginner: Object.freeze({ ...beginnerSettings }),
     extensions,
   });
   const installation = Object.freeze({ store, runtime });

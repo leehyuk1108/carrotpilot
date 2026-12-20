@@ -52,6 +52,32 @@ globalThis.CarrotIntroI18n = {
     p3: "순정",
     p3d: "가감속은 순정 SCC · 조향만",
 
+    /* 기본 설정 단계 (2026-12-21) — 건너뛰기, 롱컨 켜기(현대가 아닌 차), 깜빡이 차로 변경, 설정 화면 */
+    skipSetup: "기본 설정 건너뛰기",
+
+    longTitle: "가감속도 맡길까요?",
+    longSub: "차와 배선이 지원할 때만 켜져요.\n다음 시동부터 적용돼요.",
+    longOn: "켜기 · 롱컨",
+    longOnD: "오픈파일럿이 가감속까지 해요\n차에 따라 순정 긴급제동(AEB)이 꺼질 수 있어요",
+    longOff: "끄기 · 순정 크루즈",
+    longOffD: "가감속은 순정 크루즈 · 조향만",
+
+    lcTitle: "깜빡이를 켜면",
+    lcSub: "차로를 어떻게 바꿀까요?",
+    lcNow: "바로 넘어가기",
+    lcNowD: "옆 차로가 비어 있으면 바로",
+    lcNudge: "핸들을 밀면 넘어가기",
+    lcNudgeD: "그쪽으로 핸들을 살짝 밀어야 시작",
+    lcOff: "넘어가지 않기",
+    lcOffD: "차로는 직접 바꿔요",
+
+    modeTitle: "설정 화면",
+    modeSub: "설정 탭 위에서 언제든 바꿀 수 있어요.",
+    modeBeginner: "초보자 (추천)",
+    modeBeginnerD: "꼭 필요한 설정만 한 장에",
+    modeExpert: "고급자",
+    modeExpertD: "모든 설정을 그룹별로",
+
     legalTitle: "법적 고지",
     legalBody: [
       "대한민국 자동차관리법 개정안에 따라, 본 소프트웨어를 실제 차량에 장착하거나 주행에 사용하는 것은 법률에 위배될 수 있습니다.",
@@ -72,6 +98,7 @@ globalThis.CarrotIntroI18n = {
 
     outTitle: "준비됐어요",
     outSub: "이 차에서 효과 없는 설정은\n설정 화면에서 회색으로 접혀 있어요.\n궁금한 점은 언제든 브랜치 관리자에게 물어보세요.",
+    outLongNote: "롱컨 설정은 다음 시동부터 적용돼요.",
     start: "시작하기",
     previewDone: "미리보기 닫기",
 
@@ -111,6 +138,31 @@ globalThis.CarrotIntroI18n = {
     p3: "Stock",
     p3d: "Stock SCC drives accel · steering only",
 
+    skipSetup: "Skip basic setup",
+
+    longTitle: "Let it handle speed too?",
+    longSub: "Turns on only if the car and wiring support it.\nTakes effect from the next start.",
+    longOn: "On · openpilot long",
+    longOnD: "openpilot drives accel and braking\nOn some cars the stock AEB turns off",
+    longOff: "Off · stock cruise",
+    longOffD: "Stock cruise drives speed · steering only",
+
+    lcTitle: "With the turn signal on",
+    lcSub: "How should it change lanes?",
+    lcNow: "Change right away",
+    lcNowD: "As soon as the next lane is clear",
+    lcNudge: "Change on a nudge",
+    lcNudgeD: "Nudge the wheel that way to start",
+    lcOff: "Don't change lanes",
+    lcOffD: "You change lanes yourself",
+
+    modeTitle: "Settings view",
+    modeSub: "Switch any time at the top of Settings.",
+    modeBeginner: "Beginner (recommended)",
+    modeBeginnerD: "Just what you need, on one page",
+    modeExpert: "Expert",
+    modeExpertD: "Every setting, by group",
+
     legalTitle: "Legal notice",
     legalBody: [
       "Under the amended Motor Vehicle Management Act of the Republic of Korea, installing this software in an actual vehicle or using it while driving may violate the law.",
@@ -130,6 +182,7 @@ globalThis.CarrotIntroI18n = {
 
     outTitle: "You're all set",
     outSub: "Settings with no effect on this car\nare greyed out and folded in Settings.\nQuestions? Just ask the branch maintainer.",
+    outLongNote: "The long control choice applies from the next start.",
     start: "Start",
     previewDone: "Close preview",
 
@@ -169,6 +222,31 @@ globalThis.CarrotIntroI18n = {
     p3: "原厂",
     p3d: "加减速交给原厂 SCC · 仅转向",
 
+    skipSetup: "跳过基本设置",
+
+    longTitle: "也交给它加减速吗？",
+    longSub: "仅在车辆和线束支持时开启。\n下次启动起生效。",
+    longOn: "开启 · 纵向控制",
+    longOnD: "openpilot 负责加减速\n部分车型会关闭原厂紧急制动(AEB)",
+    longOff: "关闭 · 原厂巡航",
+    longOffD: "加减速交给原厂巡航 · 仅转向",
+
+    lcTitle: "打开转向灯时",
+    lcSub: "要怎样变道？",
+    lcNow: "立即变道",
+    lcNowD: "旁边车道空出就开始",
+    lcNudge: "推方向盘才变道",
+    lcNudgeD: "朝该方向轻推方向盘才开始",
+    lcOff: "不变道",
+    lcOffD: "自己变道",
+
+    modeTitle: "设置页面",
+    modeSub: "随时可在设置顶部切换。",
+    modeBeginner: "新手（推荐）",
+    modeBeginnerD: "只放必要的设置，一页看完",
+    modeExpert: "高级",
+    modeExpertD: "按分组显示全部设置",
+
     legalTitle: "法律声明",
     legalBody: [
       "根据大韩民国《汽车管理法》修正案，将本软件安装于实际车辆或用于行驶可能违反法律。",
@@ -188,6 +266,7 @@ globalThis.CarrotIntroI18n = {
 
     outTitle: "准备就绪",
     outSub: "对这辆车无效的设置\n在设置页面中显示为灰色并折叠。\n有任何疑问欢迎随时询问分支维护者。",
+    outLongNote: "纵向控制设置将在下次启动时生效。",
     start: "开始",
     previewDone: "关闭预览",
 

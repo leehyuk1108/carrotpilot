@@ -760,6 +760,8 @@ function renderGroups(options = {}) {
   mountSettingInlineSearch();
   if (restoreSearchFocus) settingInlineSearchView.focus();
   scheduleSettingOverflowSync(box);
+  // Beginner mode (setting_beginner.js) swaps the group list for its own page.
+  window.CarrotSettingBeginner?.sync?.();
 }
 
 function getSettingGroupLabel(group) {
@@ -1671,6 +1673,8 @@ function decorateSettingGroupList(box = document.getElementById("groupList")) {
 function syncSettingHomeSubtitle(total) {
   const tabBar = document.getElementById("settingTabBar");
   if (!tabBar) return;
+  // In beginner mode the beginner page writes this line (its own count).
+  if (window.CarrotSettingBeginner?.isBeginner?.() && document.getElementById("settingHomeSub")) return;
   let sub = document.getElementById("settingHomeSub");
   if (!sub) {
     sub = document.createElement("p");
@@ -2914,6 +2918,11 @@ function focusSettingItem(name, behavior = "smooth") {
 async function openSettingByName(name) {
   const key = String(name || "");
   if (!key) return false;
+  if (window.CarrotSettingBeginner?.isBeginner?.()) {
+    // A link to one setting (tuning advice) needs the full list: switch to expert mode and say so.
+    await window.CarrotSettingBeginner.setMode("expert");
+    showAppToast(getUIText("setting_beginner_jump_expert", "This setting is in expert mode, so the page switched to expert mode."));
+  }
   if (CURRENT_PAGE !== "setting" && typeof showPage === "function") showPage("setting", true);
   try {
     await loadSettings();

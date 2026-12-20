@@ -9,7 +9,7 @@ import vm from "node:vm";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const introDir = resolve(here, "../src/features/intro");
-const STEP_FILES = ["welcome", "restore", "car", "hda", "control", "legal", "logs", "outro"];
+const STEP_FILES = ["welcome", "restore", "car", "hda", "control", "long", "lanechange", "mode", "legal", "logs", "outro"];
 
 function loadIntro() {
   const context = vm.createContext({ navigator: { language: "ko-KR", languages: ["ko-KR"] }, console });
@@ -43,16 +43,20 @@ test("the entry file loads every step file the test knows", () => {
 test("Hyundai, Kia and Genesis go through the HDA and harness preset steps", () => {
   for (const maker of ["Hyundai", "Kia", "Genesis"]) {
     const { ids, intro } = flowFor(maker);
-    assert.deepEqual(ids, ["welcome", "car", "hda", "control", "legal", "logs", "outro"]);
+    assert.deepEqual(ids, ["welcome", "car", "hda", "control", "lanechange", "mode", "legal", "logs", "outro"]);
     assert.equal(intro.nextAfter("car"), "hda");
+    assert.equal(intro.nextAfter("hda"), "control");
+    assert.equal(intro.nextAfter("control"), "lanechange");
   }
 });
 
-test("other cars skip both Hyundai-only steps and go from the car to the legal notice", () => {
+test("other cars skip both Hyundai-only steps and are asked about long control instead", () => {
   for (const maker of ["Chevrolet", "Cadillac", "Toyota", ""]) {
     const { ids, intro } = flowFor(maker);
-    assert.deepEqual(ids, ["welcome", "car", "legal", "logs", "outro"]);
-    assert.equal(intro.nextAfter("car"), "legal");
+    assert.deepEqual(ids, ["welcome", "car", "long", "lanechange", "mode", "legal", "logs", "outro"]);
+    assert.equal(intro.nextAfter("car"), "long");
+    assert.equal(intro.nextAfter("long"), "lanechange");
+    assert.equal(intro.nextAfter("mode"), "legal");
     assert.equal(intro.nextAfter("legal"), "logs");
     assert.equal(intro.nextAfter("logs"), "outro");
     assert.equal(intro.nextAfter("outro"), null);
@@ -83,17 +87,20 @@ test("the log how-to names the menus exactly as the Logs page shows them", () =>
   }
 });
 
-async function finishOutro({ maker, preset, restored = false }) {
+async function finishOutro({ maker, preset = null, restored = false, long = null, laneChange = null, settingsMode = null }) {
   const ctx = loadIntro();
   const calls = [];
   let onClick = null;
   const cta = { disabled: false, addEventListener: (_type, fn) => { onClick = fn; } };
   ctx.CarrotIntroApi = {
     applyPreset: async (name) => { calls.push(["applyPreset", name]); return { ok: true }; },
+    setLong: async (on) => { calls.push(["setLong", on]); return { ok: true }; },
+    setLaneChange: async (value) => { calls.push(["setLaneChange", value]); return { ok: true }; },
+    setSettingsMode: async (mode) => { calls.push(["setSettingsMode", mode]); return { ok: true }; },
     complete: async (reason) => { calls.push(["complete", reason]); return { ok: true }; },
   };
   ctx.CarrotIntroShell = { finish: () => calls.push(["finish"]), error: (msg) => calls.push(["error", msg]) };
-  Object.assign(ctx.CarrotIntro.ctx, { maker, preset, restored });
+  Object.assign(ctx.CarrotIntro.ctx, { maker, preset, restored, long, laneChange, settingsMode });
   ctx.CarrotIntro.get("outro").render({ innerHTML: "", querySelector: () => cta });
   await onClick();
   return JSON.parse(JSON.stringify(calls));
@@ -107,4 +114,79 @@ test("finishing applies the chosen preset only on a Hyundai/Kia/Genesis car", as
     [["complete", "user_finished"], ["finish"]]);
   assert.deepEqual(await finishOutro({ maker: "Hyundai", preset: "stock", restored: true }),
     [["complete", "restored_file"], ["finish"]]);
+});
+
+test("finishing writes the basic setup answers, and nothing for a step that was skipped", async () => {
+  assert.deepEqual(await finishOutro({ maker: "Chevrolet", long: true, laneChange: 1, settingsMode: "expert" }),
+    [["setLong", true], ["setLaneChange", 1], ["setSettingsMode", "expert"], ["complete", "user_finished"], ["finish"]]);
+  // Skipped (null) answers are not written: the device keeps what it has.
+  assert.deepEqual(await finishOutro({ maker: "Chevrolet" }), [["complete", "user_finished"], ["finish"]]);
+  // "Off" is an answer, not a skip.
+  assert.deepEqual(await finishOutro({ maker: "Toyota", long: false, laneChange: -1 }),
+    [["setLong", false], ["setLaneChange", -1], ["complete", "user_finished"], ["finish"]]);
+  // Long control left over from going back and picking a Hyundai car is not written: its preset decides long.
+  assert.deepEqual(await finishOutro({ maker: "Hyundai", preset: "stock", long: true, laneChange: 0 }),
+    [["applyPreset", "stock"], ["setLaneChange", 0], ["complete", "user_finished"], ["finish"]]);
+  // A restored backup already holds the car settings; only the web view choice can still apply.
+  assert.deepEqual(await finishOutro({ maker: "Chevrolet", restored: true, long: true, laneChange: 1, settingsMode: "beginner" }),
+    [["setSettingsMode", "beginner"], ["complete", "restored_file"], ["finish"]]);
+});
+
+function fakeElement() {
+  const listeners = {};
+  const children = [];
+  return {
+    children, listeners, dataset: {}, classList: { add() {}, remove() {}, toggle() {} },
+    hidden: false, innerHTML: "", textContent: "",
+    appendChild(child) { children.push(child); return child; },
+    setAttribute() {}, addEventListener(type, fn) { listeners[type] = fn; },
+    querySelector() { return null; }, querySelectorAll() { return []; },
+    animate() { return { finished: Promise.resolve() }; }, remove() {},
+  };
+}
+
+function loadShell(maker) {
+  const ctx = loadIntro();
+  const made = [];
+  const deck = fakeElement();
+  ctx.document = {
+    getElementById: (id) => (id === "introDeck" ? Object.assign(deck, { hidden: true }) : fakeElement()),
+    createElement: () => { const el = fakeElement(); made.push(el); return el; },
+    addEventListener() {},
+    body: { dataset: {} },
+    documentElement: { lang: "ko" },
+  };
+  ctx.setTimeout = (fn) => fn();
+  vm.runInContext(readFileSync(resolve(introDir, "shell.js"), "utf8"), ctx, { filename: "shell.js" });
+  ctx.CarrotIntro.ctx.maker = maker;
+  return { ctx, made };
+}
+
+test("only the basic setup steps are skippable, and the skip target is always on the way", () => {
+  const { ctx } = loadShell("Chevrolet");
+  const skippable = ctx.CarrotIntro.flow().filter((s) => s.skippable).map((s) => s.id);
+  assert.deepEqual(Array.from(skippable), ["car", "long", "lanechange", "mode"]);
+  for (const id of ["welcome", "legal", "logs", "outro"]) assert.ok(!ctx.CarrotIntro.get(id).skippable, id);
+  assert.equal(ctx.CarrotIntro.SKIP_TARGET, "legal");
+  assert.equal(ctx.CarrotIntro.flow().some((s) => s.id === ctx.CarrotIntro.SKIP_TARGET), true);
+});
+
+test("the skip button is drawn on a basic setup step and goes to the legal notice", async () => {
+  const { ctx, made } = loadShell("Chevrolet");
+  // Draw the long-control step directly: the shell builds a pane, a column, a back button and the skip button.
+  ctx.CarrotIntro.get("welcome").render = (el) => { el.innerHTML = "<p>welcome</p>"; };
+  ctx.CarrotIntro.get("long").render = (el) => { el.innerHTML = "<p>long</p>"; };
+  ctx.CarrotIntro.get("legal").render = (el) => { el.innerHTML = "<p>legal</p>"; };
+  ctx.CarrotIntroShell.open({ preview: true });
+  ctx.CarrotIntroShell.goTo("long");
+  await new Promise((r) => setImmediate(r));
+  const skip = made.find((el) => el.className === "intro-ghost intro-skip");
+  assert.ok(skip, "skip button");
+  assert.equal(skip.textContent, ctx.CarrotIntroI18n.ko.skipSetup);
+  const before = made.length;
+  skip.listeners.click();
+  await new Promise((r) => setImmediate(r));
+  const panes = made.slice(before).filter((el) => el.className === "intro-pane");
+  assert.equal(panes.at(-1)?.dataset.introStep, "legal");
+  assert.equal(made.slice(before).some((el) => el.className === "intro-ghost intro-skip"), false, "no skip on legal");
 });

@@ -13,6 +13,11 @@
  *     hkgOnly: true,                  현대·기아·제네시스일 때만 (선택). HDA·주행제어(하네스 프리셋)가
  *                                     그렇다. 다른 브랜드에는 뜻이 없는 질문이고, 프리셋은 그 차의
  *                                     AutoEngage·AutoCruiseControl·SpeedFromPCM 까지 바꾼다.
+ *     nonHkg:  true,                  현대·기아·제네시스가 아닐 때만 (선택). 롱컨 켜기(AlphaLongitudinalEnabled)
+ *                                     가 그렇다 — 현대 쪽은 주행제어 프리셋이 롱컨을 정한다.
+ *     skippable: true,                기본 설정 단계 (선택). 셸이 아래에 "기본 설정 건너뛰기"를 붙이고,
+ *                                     누르면 법적 고지(SKIP_TARGET)로 간다. 건너뛴 단계의 값은 쓰지 않는다
+ *                                     (2026-12-21 사용자 요청).
  *     render(el) -> cleanup?          el 은 .intro-col. 정리 함수를 반환할 수 있다.
  *   }
  *
@@ -33,6 +38,9 @@ globalThis.CarrotIntro = (() => {
     maker: "",
     hda: null,     // 0 = HDA1, 1 = HDA2, null = 미선택/비HKG
     preset: null,  // "radar_long" | "camera_long" | "stock"
+    long: null,    // 롱컨 켜기 true/false, null = 안 고름 (현대가 아닌 차)
+    laneChange: null, // LaneChangeNeedTorque 0 | 1 | -1, null = 안 고름
+    settingsMode: null, // 설정 화면 "beginner" | "expert", null = 안 고름(기본 초보자 그대로)
     restored: false, // 백업 복원으로 들어왔나 (프리셋 적용을 건너뛴다)
   };
 
@@ -40,7 +48,7 @@ globalThis.CarrotIntro = (() => {
     Object.assign(ctx, {
       lang: detectCarrotIntroLang(),
       preview: false,
-      car: "", maker: "", hda: null, preset: null, restored: false,
+      car: "", maker: "", hda: null, preset: null, long: null, laneChange: null, settingsMode: null, restored: false,
     });
   }
 
@@ -66,7 +74,10 @@ globalThis.CarrotIntro = (() => {
   const get = (id) => steps.find((s) => s.id === id) || null;
 
   /* 진행 표시용 — 현재 조건에서 실제로 거치게 될 단계들 */
-  const flow = () => steps.filter((s) => s.flow && (!s.hkgOnly || isHkg()));
+  const flow = () => steps.filter((s) => s.flow && (!s.hkgOnly || isHkg()) && (!s.nonHkg || !isHkg()));
+
+  /* "기본 설정 건너뛰기"가 가는 곳. 법적 고지·로그 안내·마무리는 누구나 거친다. */
+  const SKIP_TARGET = "legal";
 
   /* 지금 조건에서 id 다음에 올 단계. 차를 고른 뒤 어디로 갈지를 단계마다
      따로 적지 않고 flow() 하나로 정한다 — 현대가 아니면 HDA·주행제어를 건너뛴다. */
@@ -96,7 +107,7 @@ globalThis.CarrotIntro = (() => {
     } catch (_) {}
   }
 
-  return { steps, register, get, flow, nextAfter, ctx, reset, isHkg, PRESET_NAMES, t, br, assetUrl, applyLang };
+  return { steps, register, get, flow, nextAfter, ctx, reset, isHkg, PRESET_NAMES, SKIP_TARGET, t, br, assetUrl, applyLang };
 })();
 
 /* ═══════════════════════════════════════════════════════════
@@ -147,6 +158,21 @@ globalThis.CarrotIntroIcons = {
     <path class="stroke" d="M46 80A14 14 0 0 1 74 80"/>
     <path class="stroke" d="M36 80A24 24 0 0 1 84 80"/>
     <rect class="stroke" x="44" y="82" width="32" height="24" rx="6"/></svg>`,
+
+  /* 차로 변경 — 원근으로 좁아지는 두 차로와, 왼쪽 차로에서 오른쪽 차로로 옮겨 가는 진행선.
+     가운데 점선(soft)은 끊어 그려 차로 경계로 읽힌다. */
+  lane: `<svg class="intro-icon" viewBox="0 0 120 120" aria-hidden="true">
+    <path class="soft" d="M24 100L36 24M96 100L84 24"/>
+    <path class="soft" d="M60 100v-14M60 74V60M60 48V34"/>
+    <path class="stroke" d="M42 98V82c0-12 34-14 34-28V34"/>
+    <path class="stroke" d="M64 46l12-12 12 12"/></svg>`,
+
+  /* 설정 화면 — 세 줄 슬라이더. 손잡이(원)는 선을 끊은 자리에 놓는다. */
+  mode: `<svg class="intro-icon" viewBox="0 0 120 120" aria-hidden="true">
+    <path class="soft" d="M26 38h12M54 38h40M26 60h36M78 60h16M26 82h20M62 82h32"/>
+    <circle class="stroke" cx="46" cy="38" r="8"/>
+    <circle class="stroke" cx="70" cy="60" r="8"/>
+    <circle class="stroke" cx="54" cy="82" r="8"/></svg>`,
 
   /* 마무리 — 확인. 스마일 대신 체크. */
   chill: `<svg class="intro-icon" viewBox="0 0 120 120" aria-hidden="true">

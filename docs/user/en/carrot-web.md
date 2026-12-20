@@ -26,9 +26,14 @@ On a freshly installed device, opening Carrot Web the first time shows a short g
 1. **Language:** Korean, English or Chinese. `Import settings` restores a backup file right away.
 2. **Car:** choose the maker, then the model. The chosen car is used to recognize the car at the next start (`CarSelected3`). If it is not listed, or you are unsure, tap `Not listed · let it detect the car` at the bottom: nothing is written and the car is detected at start.
 3. **HDA generation and driving control:** only for Hyundai, Kia and Genesis. Driving control is a set of settings matched to where the harness is connected, applied at the end. The questions mean nothing on other makers, so they are skipped. The server also refuses that set for a car chosen as another maker (or recognized as one at the last start) (from 2026-12-18).
-4. **Legal notice**
-5. **Sending logs:** how to send logs when something goes wrong: `Logs › Dashcam`, `Upload recent 5` (or tick segments and `Upload selected`), and a line in `What went wrong?`. See [Sending dashcam logs for analysis](dashcam-log-sharing.md).
-6. **Ready:** finishing records completion on the device, so the guide does not come back.
+4. **Let it handle speed too? (long control):** only for cars that are not Hyundai, Kia or Genesis, including a car left to detection (from 2026-12-21). `On · openpilot long` lets openpilot drive acceleration and braking (`AlphaLongitudinalEnabled` on); `Off · stock cruise` keeps steering only. It is applied at the end and takes effect from the next start. If the car and wiring do not support it, it switches itself off at start and the stock cruise stays in charge (on GM it is the value the Traverse, Bolt camera long and Malibu SASCM use). On some cars turning long control on disables the stock automatic emergency braking (AEB). The same toggle is under **Settings → Device** later.
+5. **With the turn signal on:** `Change right away` (as soon as the next lane is clear), `Change on a nudge` (nudge the wheel that way to start) or `Don't change lanes` (the signal never changes lanes) (`LaneChangeNeedTorque` `0`/`1`/`-1`). Applied at the end.
+6. **Settings view:** `Beginner (recommended)` or `Expert`. See [Beginner mode](#beginner-mode) below; switch any time at the top of Settings.
+7. **Legal notice**
+8. **Sending logs:** how to send logs when something goes wrong: `Logs › Dashcam`, `Upload recent 5` (or tick segments and `Upload selected`), and a line in `What went wrong?`. See [Sending dashcam logs for analysis](dashcam-log-sharing.md).
+9. **Ready:** finishing records completion on the device, so the guide does not come back.
+
+From the car to the settings view (steps 2–6) each screen has `Skip basic setup` at the bottom, which goes straight to the legal notice. A step passed without an answer writes nothing and the device keeps what it had; answers already given are applied (the car and HDA when picked, driving control, long control, lane change and the settings view at the end). `Back` returns to a step to answer it. After restoring a backup, the car values are not written (the backup's stay) and only the settings view choice applies.
 
 In the car list, the Cadillac CT6 (`CT6-2019 Advanced ACC`) used to show as a separate maker named `CT6-2019`. It is now under Cadillac. The car name itself is unchanged, so recognition is not affected.
 
@@ -157,6 +162,21 @@ Recorded replay may stop automatically when real driving begins.
 ## Settings page
 
 The large words `carrotpilot` and `Device` at the top of Settings are its two tabs; the bold, dark one is the current tab.
+
+### Beginner mode
+
+The top of the `carrotpilot` tab has a `Beginner` / `Expert · all settings` switch (from 2026-12-21). **Beginner is the default**, and an updated device also opens in beginner mode at first. The choice is saved on the device (web setting `settings_mode`), so every browser on that device sees the same view.
+
+- **Beginner:** one page of the settings a new driver needs instead of search and groups. The rows change the same settings as the expert page, so both always show the same values.
+  - **Curve hug** (steering): a single number. `0` is the default (live ratio `SteerRatioRate` 80%); each `+` adds 2% and holds the car further inside a curve, each `−` takes 2% away and holds it further outside. The range is `−5` (70%) to `+10` (100%, the learned ratio as it is). With a fixed steer ratio (`CustomSR` above 10) the row says this number does nothing, and `Use the learned ratio` sets `CustomSR` back to 0.
+  - **Lane change on the turn signal** (`At once` / `On a nudge` / `Off`) and **Always-on steering** (`AlwaysLateral`).
+  - **Following distance** (speed & gap): a single number. Each `+` moves all four gap-button steps (`TFollowGap1–4`) 0.1 s farther, each `−` 0.1 s closer. `0` is the default 1.10/1.20/1.40/1.60 s; the range is `−3` to `+5`. Below it are each step's time and the rough distance behind a car at 100 km/h (time × speed + stopping distance, with `SpeedTFFactor`). Steps tuned one by one on the expert page are flagged, and each press moves them together, keeping their spacing.
+  - **Drive mode**, **Curve slow-down** (`AutoCurveSpeedFactor`, 10% steps), **Stopping distance** (`StopDistanceCarrot`, 0.5 m steps), **Red light stop** (`TrafficLightDetectMode`), **Speed camera slow-down** (`AutoNaviSpeedCtrlMode`) and **Alert volume** (`SoundVolumeAdjust`, 10% steps, 0 is off).
+  - On a car whose speed openpilot does not drive (as of the last start), following distance, drive mode, stopping distance and red light stop are greyed out with the reason.
+- **Expert · all settings:** the settings page as before (the list below). A link that opens one setting, such as the last-drive tuning advice, switches to expert mode and says so.
+- On a wide screen beginner mode is one centred column instead of the groups and items columns.
+
+The expert page works like this:
 
 - The first screen has the search field, the `Changed settings` card, Favorites, and the group tiles, in that order.
   - Each group tile shows how many settings it holds and how many differ from their defaults (`38 settings · 17 changed`).

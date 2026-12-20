@@ -41,7 +41,7 @@
       "kind": "bundle",
       "source": "src/entries/settings.js",
       "path": "js/generated/settings.js",
-      "hash": "caa83bad14ade7a0f979df52f1846322f19c1849b408fd1ed3db5ffb98cfcb17"
+      "hash": "a88ba6be861ff88023dce04a24dbb6c787e851dc57d53184e16c35d65107a656"
     },
     {
       "id": "tools.runtime",
@@ -90,7 +90,7 @@
       "kind": "bundle",
       "source": "src/entries/intro.js",
       "path": "js/generated/intro.js",
-      "hash": "d807ca185281cccd24c98e546d0ad799f5ffc86d7b58b3115b1a4963c684da53"
+      "hash": "50ef33f74a431b38ea564a690f2eae0dfa0736521cc2ab5caaf0831672c70d35"
     },
     {
       "id": "design-tokens.styles",
@@ -125,7 +125,7 @@
       "kind": "bundle",
       "source": "src/entries/settings.css",
       "path": "css/generated/settings.css",
-      "hash": "34fa70f86ca6cf131840974a8cad2bb8f9313b84a5968e37cfa1becf98c7d5f0"
+      "hash": "3aef437b14cef70bf38bbee471a814efa13eb0ae0844dd04759d8fa579319751"
     },
     {
       "id": "tools.styles",

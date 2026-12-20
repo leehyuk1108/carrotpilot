@@ -5,7 +5,7 @@
  * 인트로가 백엔드를 부르는 유일한 자리. step 파일은 fetch 를 직접 하지 않는다.
  *
  *   POST /api/web_settings          features/web_settings.py   (언어)
- *   POST /api/param_set             features/params.py:56      (HDA)
+ *   POST /api/param_set             features/params.py:56      (HDA, 롱컨 켜기, 깜빡이 차로 변경)
  *   POST /api/params_restore        features/params.py:107     (백업 복원, multipart)
  *   POST /api/intro/apply_preset    features/intro/routes.py   (프리셋 일괄 적용)
  *   POST /api/intro/complete        features/intro/routes.py   (완료 기록)
@@ -59,6 +59,28 @@ globalThis.CarrotIntroApi = (() => {
     ? previewResult("apply_preset")
     : postJson("/api/intro/apply_preset", { preset });
 
+  /* 기본 설정 단계(2026-12-21)에서 고른 값. 마무리 단계가 한 번에 쓴다.
+     변경 기록에는 출처 "intro" 로 남는다(services/param_changes.py). */
+  const setParamValue = (name, value) => postJson("/api/param_set", { name, value, source: "intro" });
+
+  /* 롱컨 켜기 — 현대·기아·제네시스가 아닌 차만. 원격 화면은 이 값을 못 쓰지만
+     (remote_gate REMOTE_DENY_WRITE_PARAMS) 인트로 자체가 원격에서는 끝나지 않는다. */
+  const setLong = (on) => isPreview()
+    ? previewResult("set_long")
+    : setParamValue("AlphaLongitudinalEnabled", on ? 1 : 0);
+
+  const setLaneChange = (value) => isPreview()
+    ? previewResult("set_lane_change")
+    : setParamValue("LaneChangeNeedTorque", value);
+
+  /* 설정 화면 모드. tools.js 의 setWebSettingsByKeys 가 있으면 그걸 써서 열린 설정 탭도
+     같은 상태를 보게 한다(인트로는 tools.js 보다 먼저 로드되지만 부르는 건 마지막 단계다). */
+  function setSettingsMode(mode) {
+    if (isPreview()) return previewResult("set_settings_mode");
+    if (typeof setWebSettingsByKeys === "function") return setWebSettingsByKeys({ settings_mode: mode });
+    return postJson("/api/web_settings", { settings_mode: mode });
+  }
+
   const complete = (reason) => isPreview()
     ? previewResult("complete")
     : postJson("/api/intro/complete", { reason: reason || "user_finished" });
@@ -77,5 +99,5 @@ globalThis.CarrotIntroApi = (() => {
     return j;
   }
 
-  return { isPreview, setLanguage, setCar, setHda, applyPreset, complete, restoreFile };
+  return { isPreview, setLanguage, setCar, setHda, applyPreset, setLong, setLaneChange, setSettingsMode, complete, restoreFile };
 })();

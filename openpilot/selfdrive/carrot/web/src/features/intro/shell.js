@@ -98,6 +98,17 @@ globalThis.CarrotIntroShell = (() => {
       backHandler = result.onBack || null;
     }
 
+    /* 기본 설정 단계는 맨 아래에 건너뛰기 길을 둔다. 고르지 않고 지나가면 그 단계의 값은
+       쓰지 않는다(이미 고른 앞 단계 값은 그대로). 이전으로 돌아오면 다시 고를 수 있다. */
+    if (step.skippable && !CarrotIntro.ctx.restored) {
+      const skip = document.createElement("button");
+      skip.type = "button";
+      skip.className = "intro-ghost intro-skip";
+      skip.textContent = CarrotIntro.t("skipSetup");
+      skip.addEventListener("click", () => goTo(CarrotIntro.SKIP_TARGET));
+      col.appendChild(skip);
+    }
+
     /* 첫 화면에서는 돌아갈 데가 없다 */
     back.hidden = history.length === 0 && !backHandler;
 
