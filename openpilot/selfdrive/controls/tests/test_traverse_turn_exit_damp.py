@@ -38,7 +38,7 @@ def unwind(n=300, start=150.0, rate=-300.0, fade=60):
 
 def run(lc, CP, v_kph, path, values=None, active=True, offset=0.0, pressed=False):
   """Per update: (torque, pid_log.output, p + i + d + f, switch fade, target angle). path: (angle, rate, desired lat
-  accel) per update."""
+  accel) per update; pressed: one value or one per update."""
   from openpilot.cereal import car, log
   from opendbc.car.vehicle_model import VehicleModel
   VM = VehicleModel(CP.as_reader())
@@ -49,7 +49,8 @@ def run(lc, CP, v_kph, path, values=None, active=True, offset=0.0, pressed=False
     if values is not None:
       lc.params.values[lt.TURN_EXIT_DAMP_PARAM] = values[k]
     model = NS(orientation=NS(x=[0.0] * 33, y=[0.0] * 33), acceleration=NS(y=[d] * 33))
-    CS = car.CarState.new_message(vEgo=v, steeringAngleDeg=ang, steeringRateDeg=rate, steeringPressed=pressed)
+    CS = car.CarState.new_message(vEgo=v, steeringAngleDeg=ang, steeringRateDeg=rate,
+                                  steeringPressed=pressed[k] if isinstance(pressed, list) else pressed)
     torque, angle_des, pid_log = lc.update(active, CS, VM, params, False, d / v ** 2,
                                            NS(angularVelocity=[], orientationNED=[]), False, model_data=model)
     out.append((torque, pid_log.output, pid_log.p + pid_log.i + pid_log.d + pid_log.f, lc.turn_exit_share, angle_des))
@@ -101,7 +102,8 @@ def test_registered_off_by_default():
   (40 / 3.6, 100.0, -300.0, 0.0, 0.0, 0.0),      # none from 40 km/h
   (float(np.float32(40 / 3.6)), 100.0, -300.0, 0.0, 0.0, 0.0),   # 40 km/h as CarState holds it
   (5.0, 3.0, -300.0, 10.0, 5.0, -K * 200),       # toward centre measured from the angle offset (5 deg)
-  (5.0, 7.0, 300.0, 10.0, 5.0, K * 200 * 0.6),   # a small target 5 deg past centre, 2 deg past centre: partly
+  (5.0, 7.0, 300.0, 10.0, 5.0, 0.0),             # turning in from near centre toward a small target 3 deg ahead
+  (5.0, 6.0, 300.0, 5.5, 5.0, K * 200 * (0.9 * 0.975 + 0.05)),   # 1 deg past centre, 0.5 deg past a target at 0.5
   (5.0, 100.0, float("nan"), 0.0, 0.0, 0.0),
   (5.0, float("nan"), -300.0, 0.0, 0.0, 0.0),
   (5.0, 100.0, -300.0, float("inf"), 0.0, 0.0),
@@ -118,7 +120,7 @@ def test_the_term_is_continuous_and_only_against_the_turning(rate, off):
   for fixed in (-25.0, -2.0, 0.0, 4.0, 30.0):
     for terms in ([lt.turn_exit_damp(5.0, ang, rate, fixed, off) for ang in grid],
                   [lt.turn_exit_damp(5.0, fixed, rate, des, off) for des in grid]):
-      assert max(abs(np.diff(terms))) < 0.002
+      assert max(abs(np.diff(terms))) < 0.004   # v1 jumped 0.3-0.6 in one step
       assert all(t * rate >= 0.0 for t in terms)
 
 
@@ -171,6 +173,20 @@ def test_never_against_the_drivers_hands():
   """The driver unwinding the wheel by hand (steeringPressed) gets the current computation exactly."""
   path = unwind()
   assert same(series(15, path, on=True, pressed=True), series(15, path, on=False, pressed=True))
+
+
+def test_back_over_0_3_s_after_the_driver_lets_go():
+  path = unwind(fade=15)
+  pressed = [True] * 10 + [False] * 30 + [True] * 5 + [False] * 255
+  on, off = (series(20, path, on=v, pressed=pressed) for v in (True, False))
+  v = float(np.float32(20 / 3.6))
+  hands = 1.0
+  for k, ((ang, rate, _), o, f) in enumerate(zip(path, on, off)):
+    hands = 0.0 if pressed[k] else min(1.0, hands + 1 / lt.TURN_EXIT_DAMP_HANDS_FRAMES)
+    want = min(max(f[0] - hands * lt.turn_exit_damp(v, float(np.float32(ang)), rate, f[4], 0.0), -1.0), 1.0)
+    assert o[0] == pytest.approx(want, abs=1e-12)
+    if pressed[k]:
+      assert o[0] == f[0]
 
 
 def test_the_command_stays_within_the_limit():

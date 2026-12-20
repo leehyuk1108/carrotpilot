@@ -123,8 +123,9 @@ DESIRED_ACCEL_RATE_TAU = 0.1  # s, low-pass of the desired lateral accel's rate 
 # TURN_EXIT_DAMP_K per deg/s above that rate, against the turning; all of it below 30 km/h, none from 40. The share
 # ramps over TURN_EXIT_DAMP_EDGE deg past centre and past the target, so it never jumps with the angle; toward centre it
 # is dropped while the target lies more than TURN_EXIT_DAMP_NEXT_TURN deg beyond centre (letting go into the next turn
-# the other way). Turning in toward a target still ahead, every turn slower than the rate and a wheel the driver holds
-# (steeringPressed) are untouched, so the 20/25 turn-in stays. Stateless: the switch fades over 1 s like the other
+# the other way) and once the wheel is TURN_EXIT_DAMP_TURN_IN deg past centre with the target as far ahead (a turn in
+# from near centre). Turning in toward a target still ahead, every turn slower than the rate and a wheel the driver
+# holds (steeringPressed; back over 0.3 s after) are untouched, so the 20/25 turn-in stays. Stateless: the switch fades over 1 s like the other
 # Traverse switches. Mac replay of the 41 turn exits and 29 turn entries (the logged wheel as the base, only the command
 # change run through a fitted EPS + wheel model, the repo controller and the GM torque limits): the 8 logged >20 deg
 # overshoots 51 -> 40 deg on average (84 deg one, which the model asked for, unchanged), mean overshoot 12.3 -> 9.3 deg,
@@ -137,6 +138,8 @@ TURN_EXIT_DAMP_K = 0.0015      # command (of the +-1 range) per deg/s of wheel r
 TURN_EXIT_DAMP_RATE = 100.0    # deg/s
 TURN_EXIT_DAMP_EDGE = 10.0     # deg: the share ramps out over this past centre, and in over this past the target
 TURN_EXIT_DAMP_NEXT_TURN = 20.0  # deg: none toward centre once the target lies this far beyond it (linear from 0)
+TURN_EXIT_DAMP_TURN_IN = 2.0   # deg: none toward centre once the wheel is this far past it with the target this far ahead
+TURN_EXIT_DAMP_HANDS_FRAMES = 30  # updates (0.3 s) back after the driver lets go of the wheel (gone at once on a grab)
 # m/s: all of it below, none from 40 km/h (as CarState's float32 vEgo holds it), linear in between
 TURN_EXIT_DAMP_BP = [30. / 3.6, float(np.float32(40. / 3.6))]
 
@@ -154,8 +157,11 @@ def turn_exit_damp(v_ego: float, angle: float, rate: float, angle_des: float, an
   past_centre = s * (angle - angle_offset)     # < 0 heading for centre, > 0 past it
   ahead = s * (angle_des - angle)              # > 0 the target still ahead
   beyond = s * (angle_des - angle_offset)      # > 0 the target on the far side of centre
+  # past centre with the target still ahead is a turn in (from near centre), not an unwind that went past
+  turning_in = float(np.clip(past_centre / TURN_EXIT_DAMP_TURN_IN, 0.0, 1.0)) * \
+               float(np.clip(ahead / TURN_EXIT_DAMP_TURN_IN, 0.0, 1.0))
   toward_centre = float(np.clip(1.0 - past_centre / TURN_EXIT_DAMP_EDGE, 0.0, 1.0)) * \
-                  float(np.clip(1.0 - beyond / TURN_EXIT_DAMP_NEXT_TURN, 0.0, 1.0))
+                  float(np.clip(1.0 - beyond / TURN_EXIT_DAMP_NEXT_TURN, 0.0, 1.0)) * (1.0 - turning_in)
   past_target = float(np.clip(-ahead / TURN_EXIT_DAMP_EDGE, 0.0, 1.0))
   share = min(1.0, toward_centre + past_target)
   return fade * share * TURN_EXIT_DAMP_K * s * (abs(rate) - TURN_EXIT_DAMP_RATE)
@@ -315,6 +321,7 @@ class LatControlTorque(LatControl):
     self.turn_exit_on = self.read_turn_exit_damp()
     self.turn_exit_frames = CURVE_SMOOTH_FADE_FRAMES if self.turn_exit_on else 0
     self.turn_exit_share = self.turn_exit_frames / CURVE_SMOOTH_FADE_FRAMES
+    self.turn_exit_hands = 1.0   # 0 while the driver steers, back to 1 over TURN_EXIT_DAMP_HANDS_FRAMES after
     pid_class = FrogPilotWindupPID if self.nnff_frogpilot_parity else PIDController
     self.pid = pid_class(self.torque_params.kp, self.torque_params.ki,
                          k_f=self.torque_params.kf, pos_limit=self.steer_max, neg_limit=-self.steer_max)
@@ -454,6 +461,7 @@ class LatControlTorque(LatControl):
     step = 1 if self.turn_exit_on else -1
     self.turn_exit_frames = min(max(self.turn_exit_frames + step, 0), CURVE_SMOOTH_FADE_FRAMES)
     self.turn_exit_share = self.turn_exit_frames / CURVE_SMOOTH_FADE_FRAMES
+    self.turn_exit_hands = 0.0 if CS.steeringPressed else min(1.0, self.turn_exit_hands + 1.0 / TURN_EXIT_DAMP_HANDS_FRAMES)
     if self.frame % 10 == 0:
       lateralTorqueCustom = self.params.get_int("LateralTorqueCustom")
       if lateralTorqueCustom > 0:
@@ -661,10 +669,10 @@ class LatControlTorque(LatControl):
       pid_log.d = float(self.pid.d)
       pid_log.f = float(self.pid.f)
       steer = -output_torque
-      if self.turn_exit_share > 0.0 and not CS.steeringPressed:   # never against the driver's hands
-        # left positive from here on, like the steering angle and its rate
+      share = self.turn_exit_share * self.turn_exit_hands   # never against the driver's hands
+      if share > 0.0:   # left positive from here on, like the steering angle and its rate
         damp = turn_exit_damp(CS.vEgo, CS.steeringAngleDeg, CS.steeringRateDeg, angle_steers_des, params.angleOffsetDeg)
-        steer = float(np.clip(steer - self.turn_exit_share * damp, -self.steer_max, self.steer_max))
+        steer = float(np.clip(steer - share * damp, -self.steer_max, self.steer_max))
       pid_log.output = float(steer)   # output + (p + i + d + f) is the damping's share (when neither is clipped)
       pid_log.actualLateralAccel = float(actual_lateral_accel)
       pid_log.desiredLateralAccel = float(desired_lateral_accel)
