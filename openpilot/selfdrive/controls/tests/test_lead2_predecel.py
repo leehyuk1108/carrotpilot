@@ -801,8 +801,10 @@ def test_planner_reads_the_toggle_with_the_coasting_param():
   assert isinstance(update.body[1], ast.If)
   src = ast.unparse(update.body[1])
   assert 'coasting_param_time' in src and 'LEAD2_PREDECEL_PARAM' in src and 'lead2_predecel_supported' in src
-  # CutInEarlyBrake is read in the same block (cutin_early_brake.py); its toggle is off here
-  ns = {'LEAD2_PREDECEL_PARAM': l2.LEAD2_PREDECEL_PARAM, 'CUTIN_EARLY_PARAM': 'CutInEarlyBrake', 'coasting_percent': lambda v: v}
+  # CutInEarlyBrake and ExperimentalAutospeed are read in the same block (cutin_early_brake.py, autospeed.py); their
+  # toggles are off here
+  ns = {'LEAD2_PREDECEL_PARAM': l2.LEAD2_PREDECEL_PARAM, 'CUTIN_EARLY_PARAM': 'CutInEarlyBrake',
+        'AUTOSPEED_PARAM': 'ExperimentalAutospeed', 'coasting_percent': lambda v: v}
   for supported, stored, enabled in ((True, 1, True), (True, 0, False), (False, 1, False)):
     self = SimpleNamespace(coasting_param_time=1.0, lead2_predecel_supported=supported, cutin_early_supported=supported,
                            params=SimpleNamespace(get_int=lambda k, s=stored: s if k == l2.LEAD2_PREDECEL_PARAM else 0))

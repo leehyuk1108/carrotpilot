@@ -125,3 +125,20 @@ def test_autospeed_combines_curve_offset_then_boost():
   curvy = model(v=20., yaw_rate=.15, curve_from=1., plan_speed=25.)
   out = a.update(curvy, 0., P.aggressive, 20., .4)
   assert out == pytest.approx(.4 - .025)  # the curve gates the boost off
+
+
+def test_planner_reads_the_toggle_each_second():
+  tree = ast.parse((LIB / 'longitudinal_planner.py').read_text(encoding='utf-8'))
+  cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'LongitudinalPlanner')
+  update = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == 'update')
+  block = update.body[1]
+  assert isinstance(block, ast.If) and 'coasting_param_time' in ast.unparse(block.test)
+  ns = {'LEAD2_PREDECEL_PARAM': 'Lead2Predecel', 'CUTIN_EARLY_PARAM': 'CutInEarlyBrake', 'AUTOSPEED_PARAM': asp.AUTOSPEED_PARAM,
+        'coasting_percent': lambda v: v}
+  for stored, enabled in ((1, True), (0, False)):
+    reads = []
+    self = SimpleNamespace(coasting_param_time=1.0, lead2_predecel_supported=False, cutin_early_supported=False,
+                           params=SimpleNamespace(get_int=lambda k, s=stored, r=reads: r.append(k) or (s if k == asp.AUTOSPEED_PARAM else 0)))
+    exec(compile(ast.Module(body=[block], type_ignores=[]), 'planner', 'exec'), ns | {'self': self})
+    assert self.autospeed_enabled is enabled
+    assert asp.AUTOSPEED_PARAM in reads
