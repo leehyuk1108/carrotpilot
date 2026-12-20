@@ -30,12 +30,13 @@ def build(on=False, name="CHEVROLET_TRAVERSE"):
   return lc, CP
 
 
-def unwind(n=300, start=150.0, rate=-300.0):
-  """A left turn let go: the wheel from start deg toward centre (and past it) at rate deg/s, request fading out."""
-  return [(start + rate * k * 0.01, rate, max(0.0, 2.0 * (1 - k / 60))) for k in range(n)]
+def unwind(n=300, start=150.0, rate=-300.0, fade=60):
+  """A turn let go (start > 0: left): the wheel from start deg toward centre (and past it) at rate deg/s, the request
+  fading out over fade updates. Desired lateral accel > 0 is a right turn here (the controller takes -desired_curvature)."""
+  return [(start + rate * k * 0.01, rate, -math.copysign(max(0.0, 2.0 * (1 - k / fade)), start)) for k in range(n)]
 
 
-def run(lc, CP, v_kph, path, values=None, active=True, offset=0.0):
+def run(lc, CP, v_kph, path, values=None, active=True, offset=0.0, pressed=False):
   """Per update: (torque, pid_log.output, p + i + d + f, switch fade, target angle). path: (angle, rate, desired lat
   accel) per update."""
   from openpilot.cereal import car, log
@@ -48,7 +49,7 @@ def run(lc, CP, v_kph, path, values=None, active=True, offset=0.0):
     if values is not None:
       lc.params.values[lt.TURN_EXIT_DAMP_PARAM] = values[k]
     model = NS(orientation=NS(x=[0.0] * 33, y=[0.0] * 33), acceleration=NS(y=[d] * 33))
-    CS = car.CarState.new_message(vEgo=v, steeringAngleDeg=ang, steeringRateDeg=rate)
+    CS = car.CarState.new_message(vEgo=v, steeringAngleDeg=ang, steeringRateDeg=rate, steeringPressed=pressed)
     torque, angle_des, pid_log = lc.update(active, CS, VM, params, False, d / v ** 2,
                                            NS(angularVelocity=[], orientationNED=[]), False, model_data=model)
     out.append((torque, pid_log.output, pid_log.p + pid_log.i + pid_log.d + pid_log.f, lc.turn_exit_share, angle_des))
@@ -86,21 +87,39 @@ def test_registered_off_by_default():
 @pytest.mark.parametrize("v, ang, rate, des, off, expect", [
   (5.0, 100.0, -300.0, 0.0, 0.0, -K * 200),      # unwinding a left turn toward centre: push back left (negative)
   (5.0, -100.0, 300.0, 0.0, 0.0, K * 200),       # the same out of a right turn
-  (5.0, -30.0, -300.0, 0.0, 0.0, -K * 200),      # past centre, still moving away from the target (0 deg)
+  (5.0, 100.0, -300.0, 30.0, 0.0, -K * 200),     # the target lagging on the same side: still toward centre
+  (5.0, -30.0, -300.0, 0.0, 0.0, -K * 200),      # past centre and past the target (0 deg)
+  (5.0, -5.0, -300.0, 0.0, 0.0, -K * 200),       # 5 deg past both: the centre share half out, the target share half in
   (5.0, 30.0, 300.0, 100.0, 0.0, 0.0),           # turning in toward a target still ahead: untouched
-  (5.0, 30.0, 300.0, 20.0, 0.0, K * 200),        # turning past the target: damped
+  (5.0, 30.0, 300.0, 20.0, 0.0, K * 200),        # 10 deg past the target: all of it
+  (5.0, 30.0, 300.0, 25.0, 0.0, K * 100),        # 5 deg past the target: half
+  (5.0, 30.0, -300.0, -80.0, 0.0, 0.0),          # letting go into the next turn the other way (target 80 deg beyond)
+  (5.0, 30.0, -300.0, -10.0, 0.0, -K * 100),     # target 10 deg beyond centre: half of the centre share
   (5.0, 100.0, -99.0, 0.0, 0.0, 0.0),            # below the rate
   (5.0, 100.0, -100.0, 0.0, 0.0, 0.0),           # at the rate
   (35 / 3.6, 100.0, -300.0, 0.0, 0.0, -K * 200 * 0.5),   # half way through the 30-40 km/h fade
   (40 / 3.6, 100.0, -300.0, 0.0, 0.0, 0.0),      # none from 40 km/h
+  (float(np.float32(40 / 3.6)), 100.0, -300.0, 0.0, 0.0, 0.0),   # 40 km/h as CarState holds it
   (5.0, 3.0, -300.0, 10.0, 5.0, -K * 200),       # toward centre measured from the angle offset (5 deg)
-  (5.0, 7.0, 300.0, 10.0, 5.0, 0.0),             # right of centre but turning toward a target ahead (10 deg)
+  (5.0, 7.0, 300.0, 10.0, 5.0, K * 200 * 0.6),   # a small target 5 deg past centre, 2 deg past centre: partly
   (5.0, 100.0, float("nan"), 0.0, 0.0, 0.0),
   (5.0, float("nan"), -300.0, 0.0, 0.0, 0.0),
   (5.0, 100.0, -300.0, float("inf"), 0.0, 0.0),
 ])
 def test_the_damping_term(v, ang, rate, des, off, expect):
-  assert lt.turn_exit_damp(v, ang, rate, des, off) == pytest.approx(expect, abs=1e-12)
+  assert lt.turn_exit_damp(v, ang, rate, des, off) == pytest.approx(expect, rel=1e-6, abs=1e-12)
+
+
+@pytest.mark.parametrize("rate", [150.0, -490.0])
+@pytest.mark.parametrize("off", [0.0, 3.0])
+def test_the_term_is_continuous_and_only_against_the_turning(rate, off):
+  """Sweeping the wheel and the target through centre and past each other in 0.01 deg steps never jumps the term."""
+  grid = np.arange(-40.0, 40.0, 0.01)
+  for fixed in (-25.0, -2.0, 0.0, 4.0, 30.0):
+    for terms in ([lt.turn_exit_damp(5.0, ang, rate, fixed, off) for ang in grid],
+                  [lt.turn_exit_damp(5.0, fixed, rate, des, off) for des in grid]):
+      assert max(abs(np.diff(terms))) < 0.002
+      assert all(t * rate >= 0.0 for t in terms)
 
 
 @pytest.mark.parametrize("v_kph", [10, 20, 35, 50])
@@ -114,22 +133,26 @@ def test_off_is_the_current_computation_exactly(v_kph, rate):
   assert all(logged(o) for o in off)
 
 
-# 41, not 40: CarState.vEgo is a float32, and float32(40 / 3.6) sits just below the 40 km/h end of the fade
-@pytest.mark.parametrize("v_kph, rate", [(50, -300.0), (41, -300.0), (20, -80.0), (20, 80.0)])
+@pytest.mark.parametrize("v_kph, rate", [(50, -300.0), (40, -300.0), (20, -80.0), (20, 80.0)])
 def test_on_changes_nothing_from_40_kph_or_below_the_rate(v_kph, rate):
   path = unwind(rate=rate) if rate < 0 else unwind(start=-150.0, rate=rate)
   assert same(series(v_kph, path, on=True), series(v_kph, path, on=False))
 
 
-def test_on_changes_nothing_while_turning_in():
-  """Wheel turning left at 300 deg/s toward a left target still far ahead (2.5 m/s^2 at 15 km/h is ~400 deg)."""
-  path = [(k * 3.0, 300.0, 2.5) for k in range(100)]
-  assert same(series(15, path, on=True), series(15, path, on=False))
+@pytest.mark.parametrize("side", [1.0, -1.0])
+def test_on_changes_nothing_while_turning_in(side):
+  """The wheel turning in at 300 deg/s from 10 deg toward a target still ahead, the command not at its limit."""
+  path = [(side * (10.0 + k * 3.0), side * 300.0, -side * 0.35) for k in range(8)]
+  on, off = series(20, path, on=True), series(20, path, on=False)
+  assert same(on, off)
+  assert all(side * (o[4] - ang) > 0 for o, (ang, _, _) in zip(on, path))   # the target is ahead of the wheel throughout
+  assert any(abs(o[0]) < 0.9 for o in on)                                    # not passed only by the limit clip
+  assert all(lt.turn_exit_damp(20 / 3.6, ang, r, o[4], 0.0) == 0.0 for o, (ang, r, _) in zip(on, path))
 
 
-@pytest.mark.parametrize("v_kph", [10, 20, 29, 35])
+@pytest.mark.parametrize("v_kph", [10, 15, 20, 29, 35])
 def test_on_takes_the_term_off_the_command_unwinding(v_kph):
-  path = unwind()
+  path = unwind(fade=15)   # the request gone before the wheel is back: P pushes it toward centre, as out of a real turn
   on, off = series(v_kph, path, on=True), series(v_kph, path, on=False)
   v = float(np.float32(v_kph / 3.6))     # as the controller reads CarState (float32 fields)
   fade = min(max((40 - v_kph) / 10, 0.0), 1.0)
@@ -144,16 +167,23 @@ def test_on_takes_the_term_off_the_command_unwinding(v_kph):
   assert pushed > 20
 
 
+def test_never_against_the_drivers_hands():
+  """The driver unwinding the wheel by hand (steeringPressed) gets the current computation exactly."""
+  path = unwind()
+  assert same(series(15, path, on=True, pressed=True), series(15, path, on=False, pressed=True))
+
+
 def test_the_command_stays_within_the_limit():
   path = unwind(rate=-900.0)
   for o in series(10, path, on=True):
     assert -1.0 <= o[0] <= 1.0
 
 
-def test_inactive_returns_zero():
+@pytest.mark.parametrize("on", [True, False])
+def test_inactive_returns_zero(on):
   path = unwind()
-  for o in series(15, path, on=True, active=False):
-    assert o[0] == 0.0
+  for o in series(15, path, on=on, active=False):
+    assert o[0] == 0.0 and math.copysign(1.0, o[0]) == -1.0   # -0.0, bit for bit as before
 
 
 def test_switching_on_and_off_fades_over_one_second():
