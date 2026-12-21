@@ -319,9 +319,32 @@ def test_jetson_check_uses_pinned_usb_first(monkeypatch):
   assert calls == ['169.254.77.1', '169.254.77.1']
 
 
-def request(peer='192.168.0.2', host='192.168.0.10:7000', **headers):
+def request(peer='192.168.0.2', host='192.168.0.10:7000', local='192.168.0.10', port=7000, **headers):
   return SimpleNamespace(remote=peer, host=host, scheme='http', headers=headers,
-    transport=SimpleNamespace(get_extra_info=lambda key: ('192.168.0.10', 7000)))
+    transport=SimpleNamespace(get_extra_info=lambda key: (local, port)))
+
+
+@pytest.mark.parametrize('peer,local,host', [
+  ('100.99.1.2', '100.77.8.9', '100.77.8.9:7000'),
+  ('fd7a:115c:a1e0::2', 'fd7a:115c:a1e0::1', '[fd7a:115c:a1e0::1]:7000'),
+])
+def test_jetson_requires_direct_tailnet_socket(monkeypatch, peer, local, host):
+  net = {'tailscale0': [SimpleNamespace(address=local)]}
+  monkeypatch.setattr(api.psutil, 'net_if_addrs', lambda: net)
+  args = dict(peer=peer, local=local, host=host, Origin='http://' + host)
+  req = request(**args)
+  assert api.validate_request(req, mutate=True, jetson=True)
+  with pytest.raises(web.HTTPForbidden):
+    asyncio.run(api.get_status(req))
+  for change in ({'peer': '8.8.8.8'}, {'peer': '192.168.0.2'}, {'peer': '127.0.0.1'}, {'port': 7001},
+                 {'host': host[:-1] + '1', 'Origin': 'http://' + host[:-1] + '1'}, {'host': 'evil.test'},
+                 {'Origin': None}, {'Origin': 'http://evil.test'}, {'Sec-Fetch-Site': 'cross-site'},
+                 {'Forwarded': 'for=127.0.0.1'}, {'X-Forwarded-Proto': 'https'}, {'Via': 'proxy'}, {'X-Real-IP': peer}):
+    with pytest.raises(web.HTTPForbidden):
+      api.validate_request(request(**{**args, **change}), mutate=True, jetson=True)
+  net['wwan0'] = net.pop('tailscale0')
+  with pytest.raises(web.HTTPForbidden):
+    api.validate_request(req, jetson=True)
 
 
 @pytest.mark.parametrize('req', [request(peer='100.79.53.117'), request(peer='8.8.8.8'),
@@ -507,7 +530,8 @@ def test_jetson_api_and_cached_login_expiry(monkeypatch):
   asyncio.run(scenario())
 
 
-def test_jetson_model_queue_requires_confirmed_local_hash_without_helper(monkeypatch, tmp_path):
+@pytest.mark.parametrize('tailnet', [False, True])
+def test_jetson_model_queue_requires_confirmed_hash_without_helper(monkeypatch, tmp_path, tailnet):
   async def scenario():
     calls = []
 
@@ -521,6 +545,8 @@ def test_jetson_model_queue_requires_confirmed_local_hash_without_helper(monkeyp
     app = web.Application()
     api.register(app)
     app[api.STATE_KEY].runner = runner
+    if tailnet:
+      monkeypatch.setattr(api, '_direct_tailnet', lambda *args: True)
     async with TestClient(TestServer(app)) as client:
       initial = await (await client.get('/api/jetson')).json()
       models = initial['selection']['models']
@@ -541,5 +567,38 @@ def test_jetson_model_queue_requires_confirmed_local_hash_without_helper(monkeyp
       response = await client.post(path, headers=headers, json={**body, 'sha': None})
       assert response.status == 202 and (await response.json())['selection']['pending'] is None
       assert not jm.read('requested') and calls == ['jetson-status']
+
+  asyncio.run(scenario())
+
+
+def test_tailnet_limits_shared_support_endpoint_to_jetson(monkeypatch):
+  async def scenario():
+    calls = []
+
+    async def runner(name, body):
+      calls.append(name)
+      return {'ok': True}
+
+    app = web.Application()
+    api.register(app)
+    state = app[api.STATE_KEY] = api.SupportState(runner)
+    state.operation = {'state': 'done', 'action': 'add-key', 'result': {'private': 'LAN only'}}
+    monkeypatch.setattr(api, '_direct_tailnet', lambda *args: True)
+    async with TestClient(TestServer(app)) as client:
+      value = await (await client.get('/api/jetson')).json()
+      assert value['operation'] == {'state': 'idle'}
+      assert value['csrf'] == state.jetson_csrf != state.csrf
+      path = '/api/remote_support'
+      headers = {'Origin': str(client.make_url('/')).rstrip('/'), 'X-HL-CSRF': value['csrf']}
+      body = {'confirmed': True, 'action': 'jetson-check'}
+      for name in ('install', 'login', 'switch-account', 'network-on', 'network-off', 'key-preview', 'add-key', 'remove-key'):
+        assert (await client.post(path, headers=headers, json={**body, 'action': name})).status == 403
+      assert (await client.post(path, headers={**headers, 'X-HL-CSRF': state.csrf}, json=body)).status == 403
+      for operation in (body, {'confirmed': True, 'action': 'jetson-settings', 'settings': {'ClusterHud': 1}}):
+        assert (await client.post(path, headers=headers, json=operation)).status == 202
+        await state.task
+      assert calls == ['jetson-status', 'jetson-check', 'jetson-settings']
+      monkeypatch.setattr(api, '_direct_tailnet', lambda *args: False)
+      assert (await client.post(path, headers=headers, json=body)).status == 403
 
   asyncio.run(scenario())
