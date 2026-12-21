@@ -22,6 +22,5 @@ systemd-tmpfiles --create /etc/tmpfiles.d/hl-cluster.conf
 echo 'SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="1cbe", ATTR{idProduct}=="0092", GROUP="plugdev", MODE="0660", TAG+="systemd", ENV{SYSTEMD_WANTS}+="hl-cluster.service"' > /etc/udev/rules.d/73-hl-cluster.rules
 systemctl daemon-reload
 udevadm control --reload-rules
-if lsusb -d 1cbe:0092 >/dev/null; then
-  systemctl restart hl-cluster
-fi
+systemctl enable hl-cluster.service
+systemctl restart hl-cluster.service

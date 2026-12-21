@@ -13,6 +13,7 @@ import build_host_bundle as bundle
 
 def test_navdy_display_dependencies_are_exported_without_c4_ui(tmp_path):
   files = ['openpilot/__init__.py', 'openpilot/selfdrive/navdy/display.py',
+           'openpilot/selfdrive/car/outside_air_temp.py', 'openpilot/selfdrive/car/stock_lane_markings.py',
            'openpilot/selfdrive/navdy/deceleration.py',
            'openpilot/selfdrive/carrot/deceleration_source.py',
            'openpilot/selfdrive/carrot/deceleration_display.py']

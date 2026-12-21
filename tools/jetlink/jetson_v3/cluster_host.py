@@ -107,6 +107,8 @@ def start(cluster):
   gate = cluster.ClusterHudOutputGateParamReader()
   connected = False
   previous_door = None
+  waiting = False
+  product = cluster.product_id_for_hud_mode(1)
   while True:
     data = current()
     if not data or params.get_int('ClusterHud') != 1:
@@ -115,6 +117,13 @@ def start(cluster):
     if not connected:
       event('comma_data')
       connected = True
+    # A late USB panel must still get its full welcome window.
+    if cluster.find_supported_usb_product(product) is None:
+      if not waiting:
+        event('waiting_for_turzx')
+        waiting = True
+      time.sleep(.2)
+      continue
     onroad = params.get_bool('IsOnroad')
     door = data.get('door')
     first = not (RUN / 'boot-seen').exists()
@@ -127,7 +136,7 @@ def start(cluster):
         screens.write_hold(screens.WELCOME, time.time() + screens.WELCOME_S)  # noqa: TID251
     if door is not None:
       previous_door = door
-    if gate.allowed() and cluster.find_supported_usb_product(cluster.product_id_for_hud_mode(1)) is not None:
+    if gate.allowed():
       break
     time.sleep(.12)
 
