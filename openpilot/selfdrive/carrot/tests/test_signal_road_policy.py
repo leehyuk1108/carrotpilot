@@ -69,9 +69,9 @@ def make_planner(monkeypatch):
   return p, ns
 
 
-def update(p, sm, t=100., red=False):
+def update(p, sm, t=100., red=False, signals_off=False):
   ctx = dict(now=t, enabled=True, valid=True, drive=True)
-  return p.update(sm, 85., 'acc', signal_context=ctx, start_context=ctx,
+  return p.update(sm, 85., 'acc', signal_context=ctx, start_context=ctx, signals_off=signals_off,
     signal_observation=observation(t) if red else None,
     start_observation=start_observation(t) if red else None,
     prepare_observation=observation(t) if red else None,
@@ -150,3 +150,31 @@ def test_highway_cancels_already_active_preparation(monkeypatch):
   update(p, sm, 101.3, red=True)
   assert not p.prepare_control_active and not p.prepare_decision.active
   assert p.xState.name == 'e2eCruise' and not p.events.events
+
+
+def test_e2e_turns_the_signal_logic_off_as_on_a_highway(monkeypatch):
+  # E2E longitudinal control leaves traffic lights to the model (Codex review 2026-12-21)
+  p, _ = make_planner(monkeypatch); sm = SM(8)
+  sm['modelV2'].velocity.x = [21.02] + [2.039] * 32
+  for i in range(20): update(p, sm, 100.+i*.05, red=True, signals_off=True)
+  assert not p.signal_detection_suspended   # still the road's, as published for the screens and the pass advisory
+  assert p.trafficState.value == 0 and p.xState.name == 'e2eCruise' and p.stop_dist == 1000.
+  assert not p.signal_decision.hold and not p.start_decision.hold and not p.prepare_control_active
+  assert not p.events.events
+  # back to ACC on the same road: the red is acted on again
+  for i in range(20): update(p, sm, 101.+i*.05, red=True)
+  assert p.trafficState.value == 1 and p.xState.name == 'e2eStop'
+
+
+def test_e2e_leaves_no_red_veto_for_acc(monkeypatch):
+  # Codex review 2026-12-21: a veto taken at a red, the model driving off without green, then Experimental mode off
+  # while moving asked ACC to stop at once
+  p, _ = make_planner(monkeypatch); sm = SM(8, speed=0.)
+  for i in range(6): update(p, sm, 100.+i*.1, red=True)
+  assert p.start_decision.hold
+  update(p, sm, 100.7, signals_off=True)
+  assert not p.start_decision.hold and not p.signal_decision.hold and p.xState.name == 'e2eCruise'
+  sm['carState'].vEgo = 6.
+  for i in range(10): update(p, sm, 100.8+i*.05, signals_off=True)
+  update(p, sm, 101.4)
+  assert not p.start_decision.hold and p.xState.name == 'e2eCruise' and p.stop_dist == 1000.

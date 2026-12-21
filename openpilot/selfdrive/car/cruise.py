@@ -5,6 +5,7 @@ import numpy as np
 from openpilot.cereal import car
 from openpilot.common.constants import CV
 from openpilot.selfdrive.carrot.carrot_man_input import get_carrot_man
+from openpilot.selfdrive.carrot.deceleration_source import speed_camera_kph
 from openpilot.selfdrive.carrot.cruise_gap import cruise_gap_levels, next_gap_personality, supported_gap_levels
 from openpilot.selfdrive.carrot.bluetooth.model import BLUETOOTH_CANCEL, CommandReader, REMOTE_BUTTONS, WEB_RUNTIME, \
   WEB_SPEED_ACTIONS
@@ -317,7 +318,6 @@ class VCruiseCarrot:
     self.autoCruiseControl_cancel_timer = 0
     self.AutoSpeedUptoRoadSpeedLimit = 0.0
     self.autoGasCancelSpeed = 30
-    self.e2e_long_enabled = False
     self.e2e_long = False
 
     self.useLaneLineSpeed = self.params.get_int("UseLaneLineSpeed")
@@ -441,7 +441,6 @@ class VCruiseCarrot:
       self.applyModelSpeed = self.params.get_float("ApplyModelSpeed") * 0.01
       self.autoSpeedUptoRoadSpeedLimit = self.params.get_float("AutoSpeedUptoRoadSpeedLimit") * 0.01
       self.autoRoadSpeedAdjust = self.params.get_float("AutoRoadSpeedAdjust") * 0.01
-      self.e2e_long_enabled = self.params.get_int("ExperimentalAutospeed") > 0
 
       useLaneLineSpeed = self.params.get_int("UseLaneLineSpeed") * unit_factor
       if self.useLaneLineSpeed != useLaneLineSpeed:
@@ -479,7 +478,8 @@ class VCruiseCarrot:
       self.nRoadLimitSpeed = carrot_man.nRoadLimitSpeed
       if getattr(carrot_man, 'externalNavigationActive', False) and getattr(carrot_man, 'roadLimitSpeedValid', False):
         self._set_speed_road_limit = self.nRoadLimitSpeed
-      self.desiredSpeed = carrot_man.desiredSpeed
+      # E2E: the only slowdown the planner keeps is a speed camera's, so it alone may auto-engage (Codex review 2026-12-21)
+      self.desiredSpeed = speed_camera_kph(carrot_man) if getattr(self, 'e2e_long', False) else carrot_man.desiredSpeed
       self.carrot_cmd_index = carrot_man.carrotCmdIndex
       self.carrot_cmd = carrot_man.carrotCmd
       self.carrot_arg = carrot_man.carrotArg
@@ -509,8 +509,9 @@ class VCruiseCarrot:
     CC = sm['carControl']
     # the web set-speed buttons trust carControl.enabled only while it is current (SubMaster keeps the last one)
     self._web_cc_ok = bool(sm.alive.get('carControl', False) and sm.valid.get('carControl', False))
-    # E2E 가감속 제어 in the driver's experimental mode, as the planner decides it (longitudinal_planner.py)
-    self.e2e_long = getattr(self, 'e2e_long_enabled', False) and sm['selfdriveState'].experimentalMode
+    # E2E 가감속 제어, as the planner applies it (longitudinalPlan.e2eLong), so the two never disagree while the
+    # toggle changes (Codex review 2026-12-21: each read it on its own clock)
+    self.e2e_long = bool(sm.alive['longitudinalPlan'] and getattr(sm['longitudinalPlan'], 'e2eLong', False))
     self._update_carrot_man(sm)
     if sm.alive['longitudinalPlan']:
       lp = sm['longitudinalPlan']
@@ -1082,6 +1083,12 @@ class VCruiseCarrot:
     return v_cruise_kph
 
   def _auto_speed_up(self, v_cruise_kph):
+    if getattr(self, 'e2e_long', False):   # helpers built without __init__ in the tests
+      # E2E longitudinal control (2026-12-21, the owner): the model drives and the set speed is the driver's alone,
+      # never raised or lowered by the model speed or the road limit, by a carrot SPEED UP command neither. The road
+      # limit seen now is not a change when E2E ends.
+      self.nRoadLimitSpeed_last = self.nRoadLimitSpeed
+      return v_cruise_kph
     # Zero denotes missing navigation data, never a zero-speed target.
     if self.nRoadLimitSpeed <= 0:
       return v_cruise_kph
@@ -1285,11 +1292,6 @@ class VCruiseCarrot:
     elif self._brake_pressed_count > 0:
       self._pause_auto_speed_up = True
 
-    if getattr(self, 'e2e_long', False):   # helpers built without __init__ in the tests
-      # The model drives (2026-12-21, the owner): the set speed is the driver's alone, never raised or lowered by
-      # the model speed or the road limit. The road limit seen now is not a change when E2E turns off.
-      self.nRoadLimitSpeed_last = self.nRoadLimitSpeed
-      return v_cruise_kph
     return self._auto_speed_up(v_cruise_kph)
 
   def _prepare_brake_gas(self, CS, CC):

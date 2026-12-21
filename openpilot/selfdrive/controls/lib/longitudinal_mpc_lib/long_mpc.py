@@ -100,9 +100,16 @@ def get_T_FOLLOW(personality=log.LongitudinalPersonality.standard):
   else:
     raise NotImplementedError("Longitudinal personality not supported")
 
+def get_T_FOLLOW_1p0(personality=log.LongitudinalPersonality.standard):
+  """openpilot 1.0's following time (release 5df3948e): aggressive 1.25 s, every other personality 1.45 s."""
+  return 1.25 if personality == log.LongitudinalPersonality.aggressive else 1.45
+
+
 class StockLeadSpacing:
-  """openpilot's own spacing for the E2E structure's lead-only MPC, in place of Carrot's planner: none of the gap,
+  """openpilot 1.0's spacing for the E2E structure's lead-only MPC, in place of Carrot's planner: none of the gap,
   braking, stop distance, jerk or lead response settings (2026-12-21, the owner hands all but speed cameras to the model).
+  Carrot's own following time is still asked for each cycle, unused, so its smoothing state is current when ACC takes over
+  again (Codex review 2026-12-21: a frozen ramp gave a shorter gap on the first ACC cycles).
   """
   comfort_brake = COMFORT_BRAKE
   stop_distance = STOP_DISTANCE
@@ -110,12 +117,14 @@ class StockLeadSpacing:
   leadAccelResponse = 0
   lane_change_active = False
 
-  def __init__(self, personality=log.LongitudinalPersonality.standard):
+  def __init__(self, carrot=None, personality=log.LongitudinalPersonality.standard):
+    self.carrot = carrot
     self.jerk_factor = get_jerk_factor(personality)
 
-  @staticmethod
-  def get_T_FOLLOW(personality=log.LongitudinalPersonality.standard, v_ego=0.0, a_ego=0.0):
-    return get_T_FOLLOW(personality)
+  def get_T_FOLLOW(self, personality=log.LongitudinalPersonality.standard, v_ego=0.0, a_ego=0.0):
+    if self.carrot is not None:
+      self.carrot.get_T_FOLLOW(personality, v_ego, a_ego)
+    return get_T_FOLLOW_1p0(personality)
 
 
 def get_stopped_equivalence_factor(v_lead):
@@ -362,6 +371,8 @@ class LongitudinalMpc:
         prev_accel_constraint, a_change_cost_starting, a_change_cost_factor,
       )
       applied_jerk_cost_factor = float(np.clip(jerk_cost_factor, 0.0, 1.0))
+      if self.mode == 'lead':
+        a_change_cost *= jerk_factor   # openpilot 1.0 scales the change cost with the personality too (E2E only)
       cost_weights = [X_EGO_OBSTACLE_COST, X_EGO_COST, V_EGO_COST, A_EGO_COST,
                       a_change_cost, jerk_factor * applied_jerk_cost_factor * J_EGO_COST]
       constraint_cost_weights = [LIMIT_COST, LIMIT_COST, LIMIT_COST, DANGER_ZONE_COST]

@@ -79,6 +79,7 @@ class CarrotPlanner:
     self.prepare_decision = None
     self.prepare_control_active = False
     self.signal_detection_suspended = False
+    self.signal_logic_suspended = False
     self.signal_observation_color = 0
     self.signal_green_active = False
     self.params = Params()
@@ -462,13 +463,19 @@ class CarrotPlanner:
       self.myDrivingMode = self.drivingModeDetector.get_mode(self.myDrivingModeAuto)
 
   def update(self, sm, v_cruise_kph, mode, *, signal_observation=None, signal_context=None,
-             start_observation=None, start_context=None, prepare_observation=None, prepare_context=None):
+             start_observation=None, start_context=None, prepare_observation=None, prepare_context=None,
+             signals_off=False):
     from openpilot.selfdrive.carrot.signal_road_policy import signal_detection_suspended
-    suspended = signal_detection_suspended(sm)
-    if suspended != self.signal_detection_suspended:
+    road_suspended = signal_detection_suspended(sm)
+    # signals_off: E2E longitudinal control leaves traffic lights to the model, so the signal logic runs as on a
+    # motorway (no red stop, start hold or stop preparation, and none kept for when ACC returns). The published
+    # signalDetectionSuspended stays the road's.
+    suspended = road_suspended or signals_off
+    if suspended != self.signal_logic_suspended:
       self.vFilter = MyMovingAverage(10)
       self.stopSignCount = self.startSignCount = 0
-    self.signal_detection_suspended = suspended
+    self.signal_detection_suspended = road_suspended
+    self.signal_logic_suspended = suspended
     if suspended and sm['carState'].softHoldActive == 0 and self.user_stop_distance < 0:
       if self.xState in (XState.e2eStop, XState.e2eStopped, XState.e2ePrepare, XState.e2eStopPrepare):
         self.xState = XState.e2eCruise

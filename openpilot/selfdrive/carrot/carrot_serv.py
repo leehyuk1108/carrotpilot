@@ -2075,9 +2075,20 @@ class CarrotServ:
     section_selected = section_speed < 250 and section_speed <= sdi_speed
     if section_selected:
       self.active_carrot = 4
-    sdi_source = ("cam" if camera_holding else "bump" if self.xSpdType == 22 else "section" if self.xSpdType == 4 else
-                  "police" if self.xSpdType == 100 else
-                  "waze" if self.xSpdType == 101 else "cam")
+    # Named from the SDI this frame's sdi_speed was computed from, not a newer one the receiver thread just wrote
+    # (Codex review 2026-12-21: a bump's speed could go out as a camera, or a camera's as a bump).
+    sdi_source = ("cam" if camera_holding else "bump" if spd_type == 22 else "section" if spd_type == 4 else
+                  "police" if spd_type == 100 else
+                  "waze" if spd_type == 101 else "cam")
+    # A camera not passed yet, merged into sdi_speed under a lower next item (a bump 22 m on, its hold 10 m short of
+    # the camera): published on its own too, since E2E longitudinal control keeps only speed cameras (Codex review
+    # 2026-12-21). Control (speed_n_sources) is unchanged.
+    if rear_camera_speed <= camera_pass_speed:
+      hidden_camera_speed, hidden_camera_remaining = rear_camera_speed, rear_camera_remaining
+    else:
+      hidden_camera_speed, hidden_camera_remaining = camera_pass_speed, camera_pass_remaining_m
+    hidden_camera = (hidden_camera_speed < 250 and sdi_source != "cam" and
+                     hidden_camera_speed >= sdi_speed)
     speed_n_sources = [
       (atc_desired, "atc"),
       (atc_desired_next, "atc2"),
@@ -2148,8 +2159,12 @@ class CarrotServ:
       display_distances['section'] = section_distance
     if CS is not None:
       display_distances.update(hda=CS.speedLimitDistance, hda_bump=CS.speedBumpDistance)
+    if hidden_camera:
+      display_targets["cam"] = hidden_camera_speed
+      display_distances["cam"] = hidden_camera_remaining
     display_candidates = deceleration_candidates(
-      speed_n_sources + ([(turn_desire_speed, "turn")] if turn_desire_speed < 250 else []),
+      speed_n_sources + ([(turn_desire_speed, "turn")] if turn_desire_speed < 250 else []) +
+      ([(hidden_camera_speed, "cam")] if hidden_camera else []),
       display_targets, display_distances)
 
     desired_speed, source = min(speed_n_sources, key=lambda x: x[0])

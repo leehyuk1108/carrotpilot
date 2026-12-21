@@ -9,6 +9,7 @@ from openpilot.selfdrive.carrot.deceleration_source import (
   deceleration_source_presentation,
   external_navigation_connected,
   navigation_status_presentation,
+  speed_camera_pick,
 )
 # from openpilot.selfdrive.ui.mici.onroad.torque_bar import TorqueBar # 아이콘에 토크 적용: 토크바 미사용
 from openpilot.selfdrive.ui.mici.onroad import blend_colors
@@ -79,8 +80,12 @@ class SetSpeedOverride:
     desired_speed = None
     desired_source = ""
     try:
-      desired_speed = float(sm['carrotMan'].desiredSpeed)
-      desired_source = str(sm['carrotMan'].desiredSource or "")
+      if getattr(sm['longitudinalPlan'], 'e2eLong', False):
+        # E2E longitudinal control: only a speed camera lowers the set speed, the model handles the rest
+        desired_speed, desired_source = speed_camera_pick(sm['carrotMan'])
+      else:
+        desired_speed = float(sm['carrotMan'].desiredSpeed)
+        desired_source = str(sm['carrotMan'].desiredSource or "")
     except Exception:
       desired_speed = None
       desired_source = ""

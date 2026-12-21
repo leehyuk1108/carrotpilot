@@ -2,7 +2,7 @@ import time
 import pyray as rl
 from dataclasses import dataclass
 from openpilot.common.constants import CV
-from openpilot.selfdrive.carrot.deceleration_source import deceleration_source_presentation
+from openpilot.selfdrive.carrot.deceleration_source import deceleration_source_presentation, speed_camera_pick
 from openpilot.selfdrive.ui.onroad.exp_button import ExpButton
 from openpilot.selfdrive.ui.onroad.jetlink_badge import draw_jetlink_badge, draw_jetlink_detail
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
@@ -117,8 +117,12 @@ class SetSpeedOverride:
     desired_speed = None
     desired_source = ""
     try:
-      desired_speed = float(sm['carrotMan'].desiredSpeed)
-      desired_source = str(sm['carrotMan'].desiredSource or "")
+      if getattr(sm['longitudinalPlan'], 'e2eLong', False):
+        # E2E longitudinal control: only a speed camera lowers the set speed, the model handles the rest
+        desired_speed, desired_source = speed_camera_pick(sm['carrotMan'])
+      else:
+        desired_speed = float(sm['carrotMan'].desiredSpeed)
+        desired_source = str(sm['carrotMan'].desiredSource or "")
     except Exception:
       desired_speed = None
       desired_source = ""

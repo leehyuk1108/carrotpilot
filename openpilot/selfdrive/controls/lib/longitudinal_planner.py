@@ -206,18 +206,19 @@ class LongitudinalPlanner:
     v_ego = sm['carState'].vEgo
     v_cruise_kph = min(sm['carState'].vCruise, V_CRUISE_MAX)
 
-    self.v_cruise_kph = carrot.update(sm, v_cruise_kph, self.mpc.mode)
-    self.mpc.mode = carrot.mode
     # E2E 가감속 제어 (ExperimentalAutospeed in the driver's experimental mode): openpilot 1.0's structure, and the
-    # model drives (2026-12-21, the owner): the driver's set speed, speed cameras and the radar lead MPC at openpilot's
-    # own spacing are its only limits. None of Carrot's traffic stops and start hold, map, curve, turn, bump and road
+    # model drives (2026-12-21, the owner): the driver's set speed, speed cameras and the lead MPC at openpilot 1.0's
+    # spacing are its only limits. None of Carrot's traffic stops and start hold, map, curve, turn, bump and road
     # limit caps, eco cruise or cut-in braking; Carrot's e2ePrepare blend without the driver's mode keeps its path.
     e2e_1p0_prev = self.e2e_1p0
     self.e2e_1p0 = self.autospeed_enabled and sm['selfdriveState'].experimentalMode
+    # Carrot's traffic light logic is off as on a motorway, so no red-light hold, start veto or stop preparation is
+    # published (GM's resume and pedal tap read them) or left over for ACC when E2E ends (Codex review 2026-12-21).
+    self.v_cruise_kph = carrot.update(sm, v_cruise_kph, self.mpc.mode, signals_off=self.e2e_1p0)
+    self.mpc.mode = carrot.mode
     if self.e2e_1p0:
       self.mpc.mode = 'lead'
-      carrot_man = get_carrot_man(sm)
-      self.v_cruise_kph = min(v_cruise_kph, speed_camera_kph(carrot_man.decelerationCandidates if carrot_man else ()))
+      self.v_cruise_kph = min(v_cruise_kph, speed_camera_kph(get_carrot_man(sm)))
       if not e2e_1p0_prev:
         self.a_cruise = float(self.output_a_target)
     v_cruise = self.v_cruise_kph * CV.KPH_TO_MS
@@ -325,7 +326,7 @@ class LongitudinalPlanner:
     )
     self.mpc.set_accel_limits(accel_limits_turns[0], accel_limits_turns[1])
     self.mpc.set_cur_state(self.v_desired_filter.x, mpc_init_a)
-    spacing = StockLeadSpacing(sm['selfdriveState'].personality) if self.e2e_1p0 else carrot
+    spacing = StockLeadSpacing(carrot, sm['selfdriveState'].personality) if self.e2e_1p0 else carrot
     self.mpc.update(
       spacing, reset_state, sm['radarState'], v_cruise, x, v, a, j,
       personality=sm['selfdriveState'].personality,
@@ -516,7 +517,7 @@ class LongitudinalPlanner:
     jTargetNow and the MPC's next start follow only on frames where it did."""
     cs = sm['carState']
     self.lead2_predecel_cut = 0.0
-    self.lead2_predecel_live = (self.lead2_predecel_enabled and not reset_state and not cs.gasPressed
+    self.lead2_predecel_live = (self.lead2_predecel_enabled and not self.e2e_1p0 and not reset_state and not cs.gasPressed
                                 and not cs.brakePressed and not cs.standstill and math.isfinite(cs.vEgo))
     if not self.lead2_predecel_live:
       self.lead2_predecel.reset()
@@ -556,7 +557,7 @@ class LongitudinalPlanner:
     # through a pedal press too
     signal = bool(cs.leftBlinker or cs.rightBlinker or carrot.lane_change_active)
     now = time.monotonic() if now is None else now
-    self.cutin_early_live = (self.cutin_early_enabled and not reset_state and not cs.gasPressed
+    self.cutin_early_live = (self.cutin_early_enabled and not self.e2e_1p0 and not reset_state and not cs.gasPressed
                              and not cs.brakePressed and not cs.standstill and math.isfinite(cs.vEgo))
     if not self.cutin_early_live:
       self.cutin_early.reset()

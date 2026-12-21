@@ -158,10 +158,13 @@ test("E2E longitudinal control greys out the ACC-only settings only while Experi
     "TFollowGap2", "TFollowGap3", "TFollowGap4", "SpeedTFFactor", "DynamicTFollowLC", "TFollowDecelBoost", "MyDrivingMode",
     "MyDrivingModeAuto", "AutoCurveSpeedFactor", "AutoCurveSpeedLowerLimit", "TurnSpeedControlMode", "MapTurnSpeedFactor",
     "AutoNaviSpeedBumpTime", "AutoNaviSpeedBumpSpeed", "AutoNaviSpeedBumpEndDistance", "AutoRoadSpeedAdjust",
-    "AutoSpeedUptoRoadSpeedLimit", "ApplyModelSpeed", "TrafficLightDetectMode"];
+    "AutoSpeedUptoRoadSpeedLimit", "ApplyModelSpeed", "TrafficLightDetectMode",
+    // Codex review 2026-12-21: turn slowing, the signal assist and Hyundai's carrot cruise turn braking
+    "AutoTurnControlSpeedTurn", "AutoTurnControlTurnEnd", "SignalAssistMode"];
+  const hyundaiOnly = ["CarrotCruiseAtcDecel"];   // greyed out on a GM already, for that reason first
   const marked = catalog.params.filter((item) => (item.inactive_when || []).some((rule) => rule.when?.ref === "e2e_long_1p0"))
     .map((item) => item.name);
-  assert.deepEqual(marked.sort(), [...e2eOnly].sort());
+  assert.deepEqual(marked.sort(), [...e2eOnly, ...hyundaiOnly].sort());
   const vehicle = { car: "CHEVROLET_TRAVERSE", brand: "gm", op_long: true, radar_unavailable: false };
   const state = (values) => context(values, vehicle, conditions);
   e2eOnly.forEach((name) => {

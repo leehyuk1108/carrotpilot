@@ -233,6 +233,6 @@ def test_e2e_shows_only_speed_cameras():
   assert e2e_pick([('section', 80., 80., 500.)], 80, 'section', 80).state.phase == 'complete'
   # a camera the set speed is already under waits, never shows as slowing
   assert e2e_pick([('cam', 120., 110., 900.)], 120, 'cam', 100).state.phase == 'complete'
-  # the pedals override, but an accelerator floor Carrot took for a curve does not lift a camera
-  assert e2e_pick([('cam', 72., 60., 300.)], 72, 'gas', 72).state.phase == 'decelerating'
+  # the pedals and the driver's accelerator floor override, as in ACC (the planner lifts the camera to that floor)
+  assert e2e_pick([('hda', 63., 60., 300.)], 84, 'gas', 84).state.phase == 'waiting'
   assert e2e_pick([('cam', 72., 60., 300.)], 72, 'cam', 72, gasPressed=True, brakePressed=False).state.phase == 'waiting'

@@ -2136,3 +2136,35 @@ def test_e2e_leaves_the_set_speed_to_the_driver(e2e):
   helper.autoRoadSpeedAdjust, helper.nRoadLimitSpeed, helper.nRoadLimitSpeed_last = 1.0, 60, 80   # the road limit drops
   assert helper._update_cruise_state(CS, CC, 90) == (90 if e2e else 60)
   assert helper.nRoadLimitSpeed_last == 60   # seen either way: turning E2E off later is no road limit change
+
+
+def test_e2e_follows_the_planner_and_auto_engages_only_for_a_speed_camera():
+  # Codex review 2026-12-21: E2E is read from the plan (no toggle read of its own), and a bump the planner ignores
+  # must not auto-engage the cruise
+  helper = VCruiseCarrot.__new__(VCruiseCarrot)
+  helper.e2e_long = True
+  cands = [SimpleNamespace(source='bump', speedKph=35., targetKph=35., distanceM=10.)]
+  nav = SimpleNamespace(nRoadLimitSpeed=80, externalNavigationActive=True, roadLimitSpeedValid=True, desiredSpeed=35,
+                        desiredSource='bump', decelerationCandidates=cands, carrotCmdIndex=0, carrotCmd='', carrotArg='')
+  sm = {'carrotMan': nav}
+  import openpilot.selfdrive.car.cruise as cruise_module
+  get = cruise_module.get_carrot_man
+  cruise_module.get_carrot_man = lambda sm: sm['carrotMan']
+  try:
+    helper._update_carrot_man(sm)
+    assert helper.desiredSpeed == 250.
+    cands.append(SimpleNamespace(source='cam', speedKph=60.7, targetKph=60., distanceM=200.))
+    helper._update_carrot_man(sm)
+    assert helper.desiredSpeed == 60.
+    helper.e2e_long = False
+    helper._update_carrot_man(sm)
+    assert helper.desiredSpeed == 35
+  finally:
+    cruise_module.get_carrot_man = get
+
+
+def test_e2e_carrot_speed_up_command_leaves_the_set_speed():
+  helper, CS, CC = make_pedal_speed_helper(0, 70, True)
+  helper.e2e_long = True
+  helper.applyModelSpeed, helper.model_v_kph = -1.0, 40.0
+  assert helper._auto_speed_up(90) == 90

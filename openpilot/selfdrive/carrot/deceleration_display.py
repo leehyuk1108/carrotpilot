@@ -71,8 +71,7 @@ def deceleration_pick(car, selfdrive, control, plan, carrot) -> DecelerationPick
     return None
 
   selected_source = _source(getattr(carrot, 'desiredSource', ''))
-  # An accelerator floor never lifts a camera, so in E2E only the pedals themselves override.
-  overridden = getattr(car, 'gasPressed', False) or getattr(car, 'brakePressed', False) or (selected_source == 'gas' and not e2e)
+  overridden = getattr(car, 'gasPressed', False) or getattr(car, 'brakePressed', False) or selected_source == 'gas'
 
   def is_applied(candidate):
     source, cap, _, _ = candidate

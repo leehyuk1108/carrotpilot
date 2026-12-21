@@ -440,7 +440,8 @@ class Controls:
     hudControl = CC.hudControl
 
     hudControl.activeCarrot = self.sm['carrotMan'].activeCarrot
-    hudControl.atcDistance = self.sm['carrotMan'].xDistToTurn
+    # E2E longitudinal control leaves turns to the model: no turn distance for Hyundai's carrot cruise turn braking
+    hudControl.atcDistance = 0 if getattr(self.sm['longitudinalPlan'], 'e2eLong', False) else self.sm['carrotMan'].xDistToTurn
 
     # VW MEB(ID.4/ID.5) 계기판 내비 표시용 - ID.4 선택 시 자동 (토글 없음).
     # carrot_serv의 SDI/ATC/커브 데이터를 hudControl로 전달하고, VW carcontroller가

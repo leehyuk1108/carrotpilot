@@ -55,11 +55,34 @@ SPEED_CAMERA_SOURCES = frozenset(("cam", "section", "police", "waze", "hda", "hd
 NO_SPEED_CAMERA_KPH = 250.0
 
 
-def speed_camera_kph(candidates) -> float:
-  """The lowest control cap among a carrotMan's speed camera candidates, or NO_SPEED_CAMERA_KPH."""
-  speeds = [float(c.speedKph) for c in candidates or ()
-            if str(c.source) in SPEED_CAMERA_SOURCES and math.isfinite(c.speedKph) and 0 < c.speedKph < NO_SPEED_CAMERA_KPH]
-  return min(speeds, default=NO_SPEED_CAMERA_KPH)
+def _plain_source(value) -> str:
+  source = str(value or '').strip().lower()
+  for suffix in (':n', ':v', ':c'):
+    source = source.removesuffix(suffix)
+  return source
+
+
+def speed_camera_pick(carrot_man) -> tuple[float, str]:
+  """E2E longitudinal control's set speed cap from a carrotMan and its source: the lowest speed camera candidate, in
+  whole km/h as Carrot publishes desiredSpeed, or (NO_SPEED_CAMERA_KPH, ''). The driver's accelerator floor
+  (desiredSource 'gas') lifts what it lifts in ACC: Carrot already keeps it under the cameras, sections and police it
+  never overrides."""
+  if carrot_man is None:
+    return NO_SPEED_CAMERA_KPH, ''
+  cameras = [(float(c.speedKph), _plain_source(c.source)) for c in carrot_man.decelerationCandidates or ()
+             if _plain_source(c.source) in SPEED_CAMERA_SOURCES and math.isfinite(c.speedKph) and 0 < c.speedKph < NO_SPEED_CAMERA_KPH]
+  if not cameras:
+    return NO_SPEED_CAMERA_KPH, ''
+  speed, source = min(cameras)
+  cap = float(int(speed))
+  floor = float(carrot_man.desiredSpeed)
+  if _plain_source(carrot_man.desiredSource) == 'gas' and math.isfinite(floor) and cap < floor < NO_SPEED_CAMERA_KPH:
+    return floor, 'gas'
+  return cap, source
+
+
+def speed_camera_kph(carrot_man) -> float:
+  return speed_camera_pick(carrot_man)[0]
 
 
 def is_vehicle_navigation_source(source: str | None) -> bool:
