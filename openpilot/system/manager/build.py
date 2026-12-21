@@ -4,6 +4,7 @@ import selectors
 import subprocess
 import sys
 import time
+from collections import deque
 from pathlib import Path
 
 # NOTE: Do NOT import anything here that needs be built (e.g. params)
@@ -21,6 +22,11 @@ CACHE_DIR = Path(os.environ.get("SCONS_CACHE_DIR") or ("/data/scons_cache" if AG
 
 TOTAL_SCONS_NODES = 2705
 MAX_BUILD_PROGRESS = 100
+# The build screen shows only the time left (2026-12-21, user: no compiler lines). It is estimated from the progress
+# made over the last minute and sent as "eta:<seconds>" ("eta:?" while too early to tell); the spinner words it.
+ETA_WINDOW_S = 60.0
+ETA_MIN_SPAN_S = 8.0
+ETA_SEND_INTERVAL_S = 3.0
 USBGPU_BUILD_ATTEMPTS = 6
 USBGPU_BUILD_RETRY_INTERVAL = 2.0
 USBGPU_READINESS_ATTEMPTS = 6
@@ -227,6 +233,28 @@ def build_usbgpu_model(spinner: Spinner) -> bool:
   write_big_model_status(model_cache_dir(), "error", detail="compile failed; using internal model", **status_values)
   return False
 
+class BuildEta:
+  """Seconds left in the SCons pass, from the progress rate over the last ETA_WINDOW_S."""
+
+  def __init__(self) -> None:
+    self._samples: deque[tuple[float, float]] = deque()
+
+  def update(self, progress: float, now: float) -> float | None:
+    self._samples.append((now, progress))
+    # keep exactly one sample older than the window, so the span is about a minute once the build is that old
+    while len(self._samples) > 2 and now - self._samples[1][0] >= ETA_WINDOW_S:
+      self._samples.popleft()
+    t0, p0 = self._samples[0]
+    span = now - t0
+    if span < ETA_MIN_SPAN_S or progress <= p0:
+      return None
+    return max(0.0, (MAX_BUILD_PROGRESS - progress) * span / (progress - p0))
+
+
+def eta_message(seconds: float | None) -> str:
+  return "eta:?" if seconds is None else f"eta:{seconds:.0f}"
+
+
 def build(spinner: Spinner, dirty: bool = False, minimal: bool = False) -> None:
   env = os.environ.copy()
   env['SCONS_PROGRESS'] = "1"
@@ -246,6 +274,9 @@ def build(spinner: Spinner, dirty: bool = False, minimal: bool = False) -> None:
   compile_output: list[bytes] = []
   for n in (nproc, nproc/2, 1):
     compile_output.clear()
+    eta = BuildEta()
+    spinner.update(eta_message(None))
+    eta_sent_at = time.monotonic()
     scons: subprocess.Popen = subprocess.Popen(["scons", f"-j{int(n)}", "--cache-populate", *extra_args], cwd=BASEDIR, env=env,
                                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     assert scons.stdout is not None
@@ -261,12 +292,17 @@ def build(spinner: Spinner, dirty: bool = False, minimal: bool = False) -> None:
         prefix = b'progress: '
         if line.startswith(prefix):
           i = int(line[len(prefix):])
-          spinner.update_progress(MAX_BUILD_PROGRESS * min(1., i / TOTAL_SCONS_NODES), 100.)
+          progress = MAX_BUILD_PROGRESS * min(1., i / TOTAL_SCONS_NODES)
+          spinner.update_progress(progress, 100.)
+          now = time.monotonic()
+          seconds_left = eta.update(progress, now)
+          if now - eta_sent_at >= ETA_SEND_INTERVAL_S:
+            spinner.update(eta_message(seconds_left))
+            eta_sent_at = now
         elif len(line):
+          # compiler lines go to the log only; the screen shows the time left
           compile_output.append(line)
-          line_text = line.decode('utf8', 'replace')
-          print(line_text)
-          spinner.update(line_text)
+          print(line.decode('utf8', 'replace'))
       except Exception:
         pass
 
