@@ -24,7 +24,7 @@ from openpilot.common.gps import get_gps_location_service
 from openpilot.selfdrive.carrot.gps_sources import GPSSources
 from openpilot.selfdrive.carrot.pass_conditions import ROAD_MAX_NS
 from openpilot.selfdrive.carrot.carrot_navi_control import CarrotNaviControl, parse_carrot_navi_control
-from openpilot.selfdrive.carrot.deceleration_source import deceleration_candidates
+from openpilot.selfdrive.carrot.deceleration_source import deceleration_candidates, e2e_speed_camera_cap
 from openpilot.selfdrive.navdy.navigation import NavigationReader
 from openpilot.selfdrive.navdy.policy import read_navigation_pair
 from openpilot.selfdrive.carrot.lane_index import LaneIndexEstimator, fill_lane_estimate
@@ -787,6 +787,13 @@ class CarrotServ:
     if capped < desired_speed:
       return capped, capped_source
     return desired_speed, source
+
+  @staticmethod
+  def _e2e_long(sm) -> bool:
+    try:
+      return bool(sm.alive['longitudinalPlan'] and sm['longitudinalPlan'].e2eLong)
+    except (AttributeError, KeyError, TypeError):
+      return False
 
   def _apply_speed_source_gas_floor(self, CS, desired_speed, source, v_ego_kph, road_speed_limit_changed):
     speed_event_gas_rising = CS.gasPressed and not self.speed_event_gas_pressed
@@ -2133,7 +2140,7 @@ class CarrotServ:
         display_targets['atc2'] = atc_speed_next
     if legacy_sdi_active or camera_holding:
       display_targets[sdi_source] = (rear_camera_speed if rear_camera_holding else
-                                     camera_pass_speed if camera_pass_holding else self.xSpdLimit)
+                                     camera_pass_speed if camera_pass_holding else spd_limit)
     if section_speed < 250:
       display_targets['section'] = section_speed
     if vehicle_speed_camera_active:
@@ -2154,20 +2161,25 @@ class CarrotServ:
       display_targets['route'] = max(route_preview_target, self.autoCurveSpeedLowerLimit)
     display_distances = {'atc': self.xDistToTurn, 'atc2': self.xDistToTurnNext,
                          sdi_source: (rear_camera_remaining if rear_camera_holding else
-                                      camera_pass_remaining_m if camera_pass_holding else max(0.0, self.xSpdDist))}
+                                      camera_pass_remaining_m if camera_pass_holding else max(0.0, spd_dist))}
     if section_speed < 250:
       display_distances['section'] = section_distance
     if CS is not None:
       display_distances.update(hda=CS.speedLimitDistance, hda_bump=CS.speedBumpDistance)
-    if hidden_camera:
+    # Only while E2E drives (the badge shows the camera it slows for); ACC's badge and Navdy stay as they were
+    # (Codex review 2026-12-21).
+    hidden_camera_shown = hidden_camera and self._e2e_long(sm)
+    if hidden_camera_shown:
       display_targets["cam"] = hidden_camera_speed
       display_distances["cam"] = hidden_camera_remaining
     display_candidates = deceleration_candidates(
       speed_n_sources + ([(turn_desire_speed, "turn")] if turn_desire_speed < 250 else []) +
-      ([(hidden_camera_speed, "cam")] if hidden_camera else []),
+      ([(hidden_camera_speed, "cam")] if hidden_camera_shown else []),
       display_targets, display_distances)
+    e2e_cameras = speed_n_sources + ([(hidden_camera_speed, "cam")] if hidden_camera else [])
 
     desired_speed, source = min(speed_n_sources, key=lambda x: x[0])
+    lowest_source = source   # what an accelerator floor this frame is taken against
 
     # The route preview stays the winning source across consecutive corners; an accelerator floor taken in one corner
     # must not carry into the next, as it would not for the vision curve (which goes to no limit between corners).
@@ -2176,6 +2188,7 @@ class CarrotServ:
       if self.source_last == "route":
         self.gas_override_speed = 0
 
+    e2e_floor = None
     if CS is None:
       self.gas_floor_vision = False
     else:
@@ -2184,6 +2197,8 @@ class CarrotServ:
       desired_speed, source = self._apply_speed_source_gas_floor(
         CS, desired_speed, source, v_ego_kph, road_speed_limit_changed,
       )
+      if source == "gas":
+        e2e_floor = desired_speed
       # source_last is now this cycle's lowest source under the floor. The floor lifts the vision curve speed only when
       # a new press took it while that speed held the car (as before: the floor starts from the speed then, also over
       # a floor left from a press held into the vision curve, or on the cycle the source turned to it); not when it was
@@ -2282,6 +2297,8 @@ class CarrotServ:
     msg.carrotMan.desiredSpeed = int(desired_speed)
     msg.carrotMan.desiredSource = source
     msg.carrotMan.decelerationCandidates = display_candidates
+    msg.carrotMan.speedCameraKph, msg.carrotMan.speedCameraSource = e2e_speed_camera_cap(
+      e2e_cameras, e2e_floor, lowest_source)
     self._publish_lane_estimate(msg.carrotMan, CS, navdy_selected)
     vehicle_navi_active, vehicle_navi_speed, vehicle_navi_section_active = self._vehicle_navigation_display(CS)
     msg.carrotMan.vehicleNaviActive = vehicle_navi_active

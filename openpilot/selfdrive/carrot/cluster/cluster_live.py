@@ -51,7 +51,7 @@ if OPENPILOT_ROOT is not None:
 
 from openpilot.selfdrive.carrot.carrot_man_input import CARROT_MAN_TIMEOUT
 from openpilot.selfdrive.carrot.deceleration_source import (
-    DECELERATION_SOURCE_LABELS, deceleration_source_presentation, external_navigation_connected,
+    DECELERATION_SOURCE_LABELS, deceleration_source_presentation, external_navigation_connected, speed_camera_pick,
 )
 
 LIVE_NAV_ROUTE_MAX_POINTS = 4096
@@ -553,11 +553,18 @@ class OpenpilotLiveSource:
                 cruise_override_color_mode = 1
             else:
                 desired_speed = safe_optional_float(carrot_man, "desiredSpeed")
+                shown_source = desired_source
+                if bool(safe_get(longitudinal_plan, "e2eLong", False)):
+                    # E2E: only a speed camera lowers the set speed, as the HUDs show (Codex review 2026-12-21)
+                    try:
+                        desired_speed, shown_source = speed_camera_pick(carrot_man)
+                    except (AttributeError, TypeError, ValueError):
+                        desired_speed, shown_source = None, ""
                 if desired_speed is not None and 0.0 < desired_speed < 200.0 and desired_speed < state.cruise_kph:
                     cruise_override_kph = desired_speed
-                    cruise_override_label, cruise_override_color_mode = deceleration_source_presentation(desired_source)
+                    cruise_override_label, cruise_override_color_mode = deceleration_source_presentation(shown_source)
                     if state.cruise_display_state == "engaged" and cruise_target is not None and 0 < cruise_target < state.cruise_kph:
-                        cruise_deceleration = self._applied_deceleration(car_state, cruise_target, desired_speed, desired_source, now)
+                        cruise_deceleration = self._applied_deceleration(car_state, cruise_target, desired_speed, shown_source, now)
 
         if cruise_deceleration is None:
             self._deceleration_match = None

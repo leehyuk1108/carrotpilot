@@ -304,12 +304,14 @@ class _State:
       self.plan = {
         "source": _enum_name(lp.longitudinalPlanSource), "xState": int(lp.xState), "traffic": int(lp.trafficState),
         "cruiseTarget": _f(lp.cruiseTarget), "lead2Cut": _f(getattr(lp, "lead2PredecelCut", 0.0)),
-        "cutInCut": _f(getattr(lp, "cutInEarlyCut", 0.0)),
+        "cutInCut": _f(getattr(lp, "cutInEarlyCut", 0.0)), "e2eLong": bool(getattr(lp, "e2eLong", False)),
       }
     elif which == "carrotMan":
       cm = ev.carrotMan
       self.carrot = {
         "desiredSpeed": _f(cm.desiredSpeed), "desiredSource": _text(cm.desiredSource, 16),
+        "speedCameraKph": _f(getattr(cm, "speedCameraKph", 0.0)),
+        "speedCameraSource": _text(getattr(cm, "speedCameraSource", ""), 16),
         "candidates": [(_text(c.source, 16), _f(c.speedKph), _f(c.targetKph), _f(c.distanceM, -1.0))
                        for c in list(getattr(cm, "decelerationCandidates", []))[:16]],
       }
@@ -368,8 +370,9 @@ def _decel_reason(st: _State) -> dict[str, Any]:
     carrot = st.carrot
     pick = deceleration_pick(
       NS(vCruise=car.get("vCruise", 0.0), gasPressed=False, brakePressed=False),
-      NS(enabled=True), NS(longActive=True), NS(cruiseTarget=plan.get("cruiseTarget", 0.0)),
+      NS(enabled=True), NS(longActive=True), NS(cruiseTarget=plan.get("cruiseTarget", 0.0), e2eLong=plan.get("e2eLong", False)),
       NS(desiredSpeed=carrot["desiredSpeed"], desiredSource=carrot["desiredSource"],
+         speedCameraKph=carrot.get("speedCameraKph", 0.0), speedCameraSource=carrot.get("speedCameraSource", ""),
          decelerationCandidates=[NS(source=a, speedKph=b, targetKph=c, distanceM=d) for a, b, c, d in carrot["candidates"]]))
     if pick is not None and pick.state.phase in ("decelerating", "complete"):
       code = DECEL_CODES.get(DECELERATION_SOURCE_LABELS.get(pick.state.source, ""), 0)

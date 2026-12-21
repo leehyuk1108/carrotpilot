@@ -668,7 +668,7 @@ def planner_hook():
 def make_planner(need=-0.6, **kw):
   coasting = SimpleNamespace(resets=0)
   coasting.reset = lambda: setattr(coasting, 'resets', coasting.resets + 1)
-  base = dict(lead2_predecel_enabled=True, mpc=SimpleNamespace(mode='acc'), output_should_stop=False, dt=DT,
+  base = dict(lead2_predecel_enabled=True, e2e_1p0=False, mpc=SimpleNamespace(mode='acc'), output_should_stop=False, dt=DT,
               lead2_predecel=FakeDecision(need), lead2_predecel_cap=l2.PredecelCap(DT), lead2_predecel_previous=None,
               lead2_predecel_live=False, lead2_predecel_cut=0.0,
               output_a_target=0.4, output_v_target_now=V + 0.5, output_j_target_now=0.5, a_desired=0.4,

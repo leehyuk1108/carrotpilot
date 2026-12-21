@@ -213,13 +213,14 @@ def test_absent_state_has_zero_code():
   assert badge_code(None, None, None, None, None) == 0
 
 
-def e2e_pick(candidates, desired, desired_source, cruise_target, selected=100, **car_extra):
+def e2e_pick(candidates, desired, desired_source, cruise_target, selected=100, camera=(0., ''), **car_extra):
   from openpilot.selfdrive.carrot.deceleration_display import deceleration_pick
   cand = [NS(source=s, speedKph=cap, targetKph=final, distanceM=dist) for s, cap, final, dist in candidates]
   return deceleration_pick(car(vCruise=selected, gasPressed=False, brakePressed=False) if not car_extra else
                            car(vCruise=selected, **car_extra),
                            selfdrive(), NS(latActive=True, longActive=True), NS(cruiseTarget=cruise_target, e2eLong=True),
-                           NS(desiredSpeed=desired, desiredSource=desired_source, decelerationCandidates=cand))
+                           NS(desiredSpeed=desired, desiredSource=desired_source, decelerationCandidates=cand,
+                              speedCameraKph=camera[0], speedCameraSource=camera[1]))
 
 
 def test_e2e_shows_only_speed_cameras():
@@ -233,6 +234,9 @@ def test_e2e_shows_only_speed_cameras():
   assert e2e_pick([('section', 80., 80., 500.)], 80, 'section', 80).state.phase == 'complete'
   # a camera the set speed is already under waits, never shows as slowing
   assert e2e_pick([('cam', 120., 110., 900.)], 120, 'cam', 100).state.phase == 'complete'
-  # the pedals and the driver's accelerator floor override, as in ACC (the planner lifts the camera to that floor)
-  assert e2e_pick([('hda', 63., 60., 300.)], 84, 'gas', 84).state.phase == 'waiting'
+  # the pedals, and an accelerator floor that lifted the camera itself, override
+  assert e2e_pick([('hda', 63., 60., 300.)], 84, 'gas', 84, camera=(84., 'gas')).state.phase == 'waiting'
+  # ACC's floor taken against a bump the planner ignores does not: the camera cap is applied (Codex review 2026-12-21)
+  pick = e2e_pick([('bump', 38.9, 30., 22.), ('cam', 63., 60., 10.)], 54, 'gas', 63, camera=(63., 'cam'))
+  assert pick.state.source == 'cam' and pick.state.phase == 'decelerating'
   assert e2e_pick([('cam', 72., 60., 300.)], 72, 'cam', 72, gasPressed=True, brakePressed=False).state.phase == 'waiting'

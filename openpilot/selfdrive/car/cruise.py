@@ -318,6 +318,7 @@ class VCruiseCarrot:
     self.autoCruiseControl_cancel_timer = 0
     self.AutoSpeedUptoRoadSpeedLimit = 0.0
     self.autoGasCancelSpeed = 30
+    self.e2e_long_enabled = False
     self.e2e_long = False
 
     self.useLaneLineSpeed = self.params.get_int("UseLaneLineSpeed")
@@ -441,6 +442,7 @@ class VCruiseCarrot:
       self.applyModelSpeed = self.params.get_float("ApplyModelSpeed") * 0.01
       self.autoSpeedUptoRoadSpeedLimit = self.params.get_float("AutoSpeedUptoRoadSpeedLimit") * 0.01
       self.autoRoadSpeedAdjust = self.params.get_float("AutoRoadSpeedAdjust") * 0.01
+      self.e2e_long_enabled = self.params.get_int("ExperimentalAutospeed") > 0
 
       useLaneLineSpeed = self.params.get_int("UseLaneLineSpeed") * unit_factor
       if self.useLaneLineSpeed != useLaneLineSpeed:
@@ -509,9 +511,11 @@ class VCruiseCarrot:
     CC = sm['carControl']
     # the web set-speed buttons trust carControl.enabled only while it is current (SubMaster keeps the last one)
     self._web_cc_ok = bool(sm.alive.get('carControl', False) and sm.valid.get('carControl', False))
-    # E2E 가감속 제어, as the planner applies it (longitudinalPlan.e2eLong), so the two never disagree while the
-    # toggle changes (Codex review 2026-12-21: each read it on its own clock)
-    self.e2e_long = bool(sm.alive['longitudinalPlan'] and getattr(sm['longitudinalPlan'], 'e2eLong', False))
+    # E2E 가감속 제어 as the planner applies it (longitudinalPlan.e2eLong), or as it is about to: the 100 Hz driver's
+    # mode with the toggle, before the 20 Hz plan catches up or while it is missing. Either one keeps the set speed the
+    # driver's (Codex review 2026-12-21: one ACC frame on a stale plan set 90 -> 40 for good).
+    plan_e2e = bool(sm.alive['longitudinalPlan'] and getattr(sm['longitudinalPlan'], 'e2eLong', False))
+    self.e2e_long = plan_e2e or bool(getattr(self, 'e2e_long_enabled', False) and sm['selfdriveState'].experimentalMode)
     self._update_carrot_man(sm)
     if sm.alive['longitudinalPlan']:
       lp = sm['longitudinalPlan']

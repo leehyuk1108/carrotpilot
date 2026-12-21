@@ -178,3 +178,38 @@ def test_e2e_leaves_no_red_veto_for_acc(monkeypatch):
   for i in range(10): update(p, sm, 100.8+i*.05, signals_off=True)
   update(p, sm, 101.4)
   assert not p.start_decision.hold and p.xState.name == 'e2eCruise' and p.stop_dist == 1000.
+
+
+def test_e2e_handed_back_at_a_red_keeps_the_stop_until_the_guard_has_seen_it(monkeypatch):
+  # Codex review 2026-12-21: experimental mode turned off at a standstill before a red asked ACC to start for 150 ms
+  p, _ = make_planner(monkeypatch); sm = SM(8, speed=0.)
+  sm['modelV2'].velocity.x = [0.] * 33
+  for i in range(20): update(p, sm, 100.+i*.05, red=True, signals_off=True)
+  assert p.xState.name == 'e2eCruise' and not p.start_decision.hold
+  for i in range(30):
+    update(p, sm, 101.+i*.05, red=True)
+    assert p.xState.name == 'e2eStopped' and p.stop_dist == 0., i
+  assert p.start_decision.hold
+
+
+def test_e2e_handed_back_with_nothing_to_stop_for_lets_acc_go_after_half_a_second(monkeypatch):
+  p, _ = make_planner(monkeypatch); sm = SM(8, speed=0.)
+  sm['modelV2'].velocity.x = [21.] + [20.] * 32
+  for i in range(5): update(p, sm, 100.+i*.05, signals_off=True)
+  states = []
+  for i in range(14):
+    update(p, sm, 101.+i*.05)
+    states.append(p.xState.name)
+  assert states[:9] == ['e2eStopped'] * 9 and states[-1] == 'e2eCruise' and p.stop_dist == 1000.
+
+
+def test_e2e_handed_back_while_moving_or_on_the_gas_holds_nothing(monkeypatch):
+  p, _ = make_planner(monkeypatch); sm = SM(8, speed=10.)
+  sm['modelV2'].velocity.x = [21.] + [20.] * 32
+  update(p, sm, 100., signals_off=True); update(p, sm, 100.05)
+  assert p.xState.name != 'e2eStopped' and p.signals_resume_count == 0
+  sm = SM(8, speed=0.); sm['modelV2'].velocity.x = [21.] + [20.] * 32
+  update(p, sm, 101., signals_off=True)
+  sm['carState'].gasPressed = True
+  update(p, sm, 101.05)
+  assert p.xState.name == 'e2eCruise' and p.signals_resume_count == 0

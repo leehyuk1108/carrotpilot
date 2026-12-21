@@ -579,7 +579,7 @@ def hooks(*names):
 def make_planner(need=-0.6, **kw):
   coasting = SimpleNamespace(resets=0)
   coasting.reset = lambda: setattr(coasting, 'resets', coasting.resets + 1)
-  base = {'cutin_early_enabled': True, 'mpc': SimpleNamespace(mode='acc'), 'output_should_stop': False, 'dt': DT,
+  base = {'cutin_early_enabled': True, 'e2e_1p0': False, 'mpc': SimpleNamespace(mode='acc'), 'output_should_stop': False, 'dt': DT,
               'cutin_early': FakeDecision(need), 'cutin_early_cap': l2.PredecelCap(DT), 'cutin_early_previous': None,
               'cutin_early_live': False, 'cutin_early_cut': 0.0,
               'output_a_target': 0.4, 'output_v_target_now': 14.5, 'output_j_target_now': 0.5, 'a_desired': 0.4,

@@ -75,6 +75,11 @@ struct CarrotMan @0x81c2f05a394cf4af {
 	# Original monotonic time of a positive current-link highway/expressway report
 	# from the selected navigation source. Zero for ordinary, expired or unknown roads.
 	currentHighwayMonoTime @52 : UInt64;
+	# E2E longitudinal control's set speed cap (km/h, whole): the lowest speed camera, section, police, Waze or school
+	# zone, lifted only by an accelerator floor that camera's own control mode allows (source 'gas'). 250 none; 0 not
+	# published (logs before 2026-12-21).
+	speedCameraKph @53 : Float32;
+	speedCameraSource @54 : Text;
 
 	# Log-only current-lane estimate (selfdrive/carrot/lane_index.py); never an input to control. 0 means unknown.
 	struct LaneEstimate {

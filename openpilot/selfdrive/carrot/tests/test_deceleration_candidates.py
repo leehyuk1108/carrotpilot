@@ -446,3 +446,72 @@ def test_turn_accelerator_floor_never_lifts_a_vehicle_school_zone(monkeypatch):
   sm['carState'] = cs
   result = publish_turn(serv, sm, pm, sent, at=0.2, vturn=50.)
   assert (result.desiredSource, result.desiredSpeed) == ('school', 30)
+
+
+def e2e(sm, on=True):
+  sm.alive = dict(sm.alive, longitudinalPlan=on)
+  sm['longitudinalPlan'] = NS(e2eLong=on)
+
+
+def test_e2e_camera_cap_is_published_for_cameras_only(monkeypatch):
+  # Codex review 2026-12-21: the E2E cap comes from Carrot, which knows what each accelerator floor was taken against
+  serv, sm, pm, sent = make_serv(monkeypatch)
+  result = publish(serv, sm, pm, sent)
+  assert (result.speedCameraKph, result.speedCameraSource) == (250., '')
+  external_event(serv, 1, 80., 500.)
+  result = publish(serv, sm, pm, sent)
+  assert result.speedCameraSource == 'cam'
+  assert result.speedCameraKph == float(int(serv.calculate_current_speed(500, 80, 2, 1)))
+  external_event(serv, 22, 30., 200.)   # a bump is the model's
+  result = publish(serv, sm, pm, sent)
+  assert (result.speedCameraKph, result.speedCameraSource) == (250., '') and result.desiredSource == 'bump'
+
+
+def hidden_camera_serv(monkeypatch):
+  # a camera 10 m on, its hold merged under a bump 22 m on (the app moved on to the bump a few metres short of it)
+  serv, sm, pm, sent = make_serv(monkeypatch)
+  monkeypatch.setattr(serv, '_camera_pass_speed', lambda *_a: (63., 10., 1.))
+  external_event(serv, 22, 30., 22.)
+  sm['carState'].vEgo = 84 / 3.6
+  return serv, sm, pm, sent
+
+
+def test_hidden_camera_is_a_badge_only_while_e2e_drives_but_always_the_e2e_cap(monkeypatch):
+  serv, sm, pm, sent = hidden_camera_serv(monkeypatch)
+  result = publish(serv, sm, pm, sent)
+  # ACC: as before 2026-12-21 (Codex review: a camera candidate changed ACC's badge and Navdy code)
+  assert 'cam' not in [c.source for c in result.decelerationCandidates] and result.desiredSource == 'bump'
+  assert (result.speedCameraKph, result.speedCameraSource) == (63., 'cam')
+  e2e(sm)
+  result = publish(serv, sm, pm, sent)
+  cam = [c for c in result.decelerationCandidates if c.source == 'cam']
+  assert len(cam) == 1 and cam[0].speedKph == 63. and cam[0].distanceM == 10.
+  assert (result.speedCameraKph, result.speedCameraSource) == (63., 'cam')
+
+
+def test_a_floor_taken_against_a_bump_never_lifts_the_camera(monkeypatch):
+  # Codex review 2026-12-21: a press against the bump lifted the camera 63 -> 84 with 7 m still to go
+  serv, sm, pm, sent = hidden_camera_serv(monkeypatch)
+  e2e(sm)
+  cs = sm['carState']
+  for gas in (False, True, False):
+    cs.gasPressed = gas
+    result = publish(serv, sm, pm, sent)
+  assert result.desiredSource == 'gas' and result.desiredSpeed == 84   # ACC's own floor, as before
+  assert (result.speedCameraKph, result.speedCameraSource) == (63., 'cam')
+
+
+@pytest.mark.parametrize('mode,expected', [(1, None), (2, 'gas')])
+def test_the_cars_camera_is_lifted_only_by_its_own_mode_two_floor(monkeypatch, mode, expected):
+  serv, sm, pm, sent = make_serv(monkeypatch, VehicleSpeedCameraControlMode=mode)
+  e2e(sm)
+  cs = sm['carState']
+  cs.vehicleNaviActive = cs.vehicleNaviAvailable = True
+  cs.speedLimit, cs.speedLimitDistance, cs.vEgo = 60, 120, 84 / 3.6
+  for gas in (False, True, False):
+    cs.gasPressed = gas
+    result = publish(serv, sm, pm, sent)
+  if expected:
+    assert (result.speedCameraKph, result.speedCameraSource) == (84., 'gas')
+  else:
+    assert result.speedCameraSource == 'hda' and result.speedCameraKph < 84.

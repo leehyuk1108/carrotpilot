@@ -196,8 +196,9 @@ def candidate(source, kph):
   return SimpleNamespace(source=source, speedKph=kph, targetKph=0., distanceM=-1.)
 
 
-def nav(candidates, desired=55., source='vturn'):
-  return SimpleNamespace(decelerationCandidates=candidates, desiredSpeed=desired, desiredSource=source)
+def nav(candidates, desired=55., source='vturn', camera=(0., '')):
+  return SimpleNamespace(decelerationCandidates=candidates, desiredSpeed=desired, desiredSource=source,
+                         speedCameraKph=camera[0], speedCameraSource=camera[1])
 
 
 @pytest.mark.parametrize('carrot_man,expected', [
@@ -212,9 +213,13 @@ def nav(candidates, desired=55., source='vturn'):
   (nav([candidate('cam', float('nan')), candidate('cam', 0.), candidate('cam', 250.)]), 100.),
   # whole km/h, as Carrot's own desiredSpeed (Codex review 2026-12-21: 79.77 kept the -2.0 camera floor off)
   (nav([candidate('cam', 79.774734)]), 79.),
-  # the driver's accelerator floor lifts a camera it lifts in ACC (Carrot keeps it under cameras it never lifts)
-  (nav([candidate('hda', 63.)], 84., 'gas'), 84.),
-  (nav([candidate('cam', 72.)], 60., 'gas'), 72.),
+  # the cap Carrot publishes (2026-12-21) wins over the candidates: only it knows what an accelerator floor was taken
+  # against, so ACC's floor over a curve or bump lifts nothing here (Codex review 2026-12-21)
+  (nav([candidate('hda', 63.), candidate('vturn', 40.)], 84., 'gas'), 63.),
+  (nav([candidate('hda', 63.)], 84., 'gas', camera=(84., 'gas')), 84.),
+  (nav([candidate('bump', 38.9)], 84., 'gas', camera=(63., 'cam')), 63.),
+  (nav([candidate('cam', 50.)], 50., 'cam', camera=(63.6, 'cam')), 63.),
+  (nav([candidate('cam', 50.)], 50., 'cam', camera=(250., '')), 100.),
   (nav([], 84., 'gas'), 100.)])
 def test_e2e_set_speed_is_the_drivers_capped_only_by_speed_cameras(carrot_man, expected):
   state = SimpleNamespace(autospeed_enabled=True, e2e_1p0=False, mpc=SimpleNamespace(mode='blended'),

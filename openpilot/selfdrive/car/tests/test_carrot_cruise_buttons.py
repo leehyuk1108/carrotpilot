@@ -2168,3 +2168,29 @@ def test_e2e_carrot_speed_up_command_leaves_the_set_speed():
   helper.e2e_long = True
   helper.applyModelSpeed, helper.model_v_kph = -1.0, 40.0
   assert helper._auto_speed_up(90) == 90
+
+
+@pytest.mark.parametrize('plan_alive,plan_e2e,toggle,experimental,expected', [
+  (True, True, False, False, True),     # the planner applies it
+  (True, False, True, True, True),      # the driver turned experimental mode on; the 20 Hz plan has not caught up
+  (False, False, True, True, True),     # no plan at all
+  (True, False, True, False, False),
+  (True, False, False, True, False)])
+def test_e2e_is_the_plans_or_the_drivers_mode_with_the_toggle(plan_alive, plan_e2e, toggle, experimental, expected):
+  # Codex review 2026-12-21: one ACC frame on a stale plan set the speed 90 -> 40 for good
+  import ast
+  import inspect
+  import openpilot.selfdrive.car.cruise as cruise_module
+  src = inspect.getsource(cruise_module.VCruiseCarrot)
+  tree = ast.parse(src)
+  stmts = [n for n in ast.walk(tree) if isinstance(n, ast.Assign) and ast.unparse(n.targets[0]) in ('plan_e2e', 'self.e2e_long')
+           and ('plan_e2e' in ast.unparse(n.value) or 'longitudinalPlan' in ast.unparse(n.value))]
+  assert len(stmts) == 2
+  helper = SimpleNamespace(e2e_long_enabled=toggle)
+  data = {'longitudinalPlan': SimpleNamespace(e2eLong=plan_e2e), 'selfdriveState': SimpleNamespace(experimentalMode=experimental)}
+
+  class SM(dict):
+    alive = {'longitudinalPlan': plan_alive}
+  ns = {'self': helper, 'sm': SM(data)}
+  exec(compile(ast.Module(body=stmts, type_ignores=[]), 'cruise', 'exec'), ns)
+  assert helper.e2e_long is expected

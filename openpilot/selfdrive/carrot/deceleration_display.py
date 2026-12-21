@@ -2,7 +2,7 @@
 import math
 from typing import NamedTuple
 
-from openpilot.selfdrive.carrot.deceleration_source import DECELERATION_SOURCE_LABELS, SPEED_CAMERA_SOURCES
+from openpilot.selfdrive.carrot.deceleration_source import DECELERATION_SOURCE_LABELS, SPEED_CAMERA_SOURCES, speed_camera_pick
 
 
 class DecelerationState(NamedTuple):
@@ -71,7 +71,10 @@ def deceleration_pick(car, selfdrive, control, plan, carrot) -> DecelerationPick
     return None
 
   selected_source = _source(getattr(carrot, 'desiredSource', ''))
-  overridden = getattr(car, 'gasPressed', False) or getattr(car, 'brakePressed', False) or selected_source == 'gas'
+  # In E2E an accelerator floor overrides only when it lifted the camera cap itself, not ACC's floor over a curve or
+  # bump the planner ignores (Codex review 2026-12-21: a camera cap applied showed as waiting).
+  floored = speed_camera_pick(carrot)[1] == 'gas' if e2e else selected_source == 'gas'
+  overridden = getattr(car, 'gasPressed', False) or getattr(car, 'brakePressed', False) or floored
 
   def is_applied(candidate):
     source, cap, _, _ = candidate

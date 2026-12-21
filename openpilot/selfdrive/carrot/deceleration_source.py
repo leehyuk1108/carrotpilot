@@ -62,23 +62,39 @@ def _plain_source(value) -> str:
   return source
 
 
-def speed_camera_pick(carrot_man) -> tuple[float, str]:
-  """E2E longitudinal control's set speed cap from a carrotMan and its source: the lowest speed camera candidate, in
-  whole km/h as Carrot publishes desiredSpeed, or (NO_SPEED_CAMERA_KPH, ''). The driver's accelerator floor
-  (desiredSource 'gas') lifts what it lifts in ACC: Carrot already keeps it under the cameras, sections and police it
-  never overrides."""
-  if carrot_man is None:
-    return NO_SPEED_CAMERA_KPH, ''
-  cameras = [(float(c.speedKph), _plain_source(c.source)) for c in carrot_man.decelerationCandidates or ()
-             if _plain_source(c.source) in SPEED_CAMERA_SOURCES and math.isfinite(c.speedKph) and 0 < c.speedKph < NO_SPEED_CAMERA_KPH]
+# A camera the driver's accelerator floor may lift, by its own rule in _apply_speed_source_gas_floor (the car's camera,
+# section and school zone in VehicleSpeedCameraControlMode 2, Waze always); never 'cam', 'section' or 'police'.
+GAS_LIFTABLE_CAMERA_SOURCES = frozenset(("hda", "hda_section", "school", "waze"))
+
+
+def e2e_speed_camera_cap(cameras, floor=None, floor_taken_from='') -> tuple[float, str]:
+  """The E2E cap Carrot publishes (carrotMan.speedCameraKph/Source): the lowest of (speed, source) cameras in whole
+  km/h, or (NO_SPEED_CAMERA_KPH, ''). floor: this frame's accelerator floor (km/h) and the source it was taken against;
+  it lifts that camera only when that camera is the lowest and its rule allows it, and never another camera (Codex
+  review 2026-12-21: a floor taken against a curve or bump lifted a camera)."""
+  cameras = [(float(s), _plain_source(src)) for s, src in cameras
+             if _plain_source(src) in SPEED_CAMERA_SOURCES and math.isfinite(s) and 0 < s < NO_SPEED_CAMERA_KPH]
   if not cameras:
     return NO_SPEED_CAMERA_KPH, ''
   speed, source = min(cameras)
-  cap = float(int(speed))
-  floor = float(carrot_man.desiredSpeed)
-  if _plain_source(carrot_man.desiredSource) == 'gas' and math.isfinite(floor) and cap < floor < NO_SPEED_CAMERA_KPH:
-    return floor, 'gas'
-  return cap, source
+  if (floor is not None and math.isfinite(floor) and speed < floor < NO_SPEED_CAMERA_KPH
+      and _plain_source(floor_taken_from) == source and source in GAS_LIFTABLE_CAMERA_SOURCES):
+    speed, source = min([(float(floor), 'gas')] + [c for c in cameras if c[1] != source])
+  return float(int(speed)), source
+
+
+def speed_camera_pick(carrot_man) -> tuple[float, str]:
+  """E2E longitudinal control's set speed cap from a carrotMan and its source ('gas' when the driver's accelerator
+  floor lifted a camera that allows it), or (NO_SPEED_CAMERA_KPH, ''). Logs from before the published cap: the
+  lowest camera candidate, no floor."""
+  if carrot_man is None:
+    return NO_SPEED_CAMERA_KPH, ''
+  published = float(getattr(carrot_man, 'speedCameraKph', 0.0) or 0.0)
+  if math.isfinite(published) and published > 0:
+    if published >= NO_SPEED_CAMERA_KPH:
+      return NO_SPEED_CAMERA_KPH, ''
+    return float(int(published)), _plain_source(getattr(carrot_man, 'speedCameraSource', '')) or 'cam'
+  return e2e_speed_camera_cap([(c.speedKph, c.source) for c in carrot_man.decelerationCandidates or ()])
 
 
 def speed_camera_kph(carrot_man) -> float:
