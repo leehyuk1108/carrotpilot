@@ -17,7 +17,7 @@ import json
 import math
 import os
 import time
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 
 try:
   from cluster_config import kst_time_tuple
@@ -570,14 +570,36 @@ def read_hold(path: str = HOLD_PATH, now: float | None = None) -> tuple[str, flo
   return (kind, until) if until > (time.time() if now is None else now) else None
 
 
-def write_hold(kind: str, until: float, path: str = HOLD_PATH) -> None:
+def write_hold(kind: str, until: float, path: str = HOLD_PATH, summary: SummaryData | None = None) -> None:
   try:
     tmp = f"{path}.tmp"
+    hold: dict[str, object] = {"kind": kind, "until": round(until, 1)}
+    if summary is not None:
+      hold["summary"] = asdict(summary)
     with open(tmp, "w", encoding="utf-8") as f:
-      f.write(json.dumps({"kind": kind, "until": round(until, 1)}))
+      f.write(json.dumps(hold))
     os.replace(tmp, path)
   except Exception as exc:
     print(f"cluster screens: hold write failed: {exc}")
+
+
+def read_hold_summary(path: str, now: float) -> tuple[SummaryData, float] | None:
+  """The summary a summary hold carries, and the hold's end (epoch), while it is valid."""
+  try:
+    with open(path, encoding="utf-8") as f:
+      data = json.load(f)
+    until = float(data["until"])
+    if data["kind"] != SUMMARY or until <= now:
+      return None
+    fields = dict(data["summary"])
+    cards = tuple(Card(**{**card, "bar_color": tuple(card["bar_color"]),
+                          "used": None if card.get("used") is None else tuple(card["used"])})
+                  for card in fields.pop("cards"))
+    if len(cards) != 4:
+      return None
+    return SummaryData(**fields, cards=cards), until
+  except Exception:
+    return None
 
 
 def read_door(path: str = DOOR_PATH) -> bool | None:
@@ -772,9 +794,20 @@ class ScreenDirector:
     self._blank_until = -1e9
     self._quiet_path = QUIET_PATH if hold_path == HOLD_PATH else None
 
-  def _hold(self, kind: str, until_epoch: float) -> None:
+  def _hold(self, kind: str, until_epoch: float, summary: SummaryData | None = None) -> None:
     if self._hold_path:
-      write_hold(kind, until_epoch, self._hold_path)
+      write_hold(kind, until_epoch, self._hold_path, summary)
+
+  def _resume_summary(self, f: Frame) -> None:
+    # A run that starts offroad inside a summary hold replaces one that stopped while showing the summary, which only
+    # that run's memory held. 2026-12-21 13:21, route 0000032c: the video encoder hung as the car parked and took down
+    # every encoder session, the HUD's too; the HUD restarted 7 s later and the panel stayed dark until the hold ended.
+    if not self._hold_path or f.hold is None or f.hold[0] != SUMMARY:
+      return
+    resumed = read_hold_summary(self._hold_path, f.epoch_s)
+    if resumed is not None:
+      self._summary, until = resumed
+      self._summary_until = f.now + (until - f.epoch_s)
 
   # -- the drive ------------------------------------------------------------------------------------------------------
   def _start_drive(self, f: Frame) -> None:
@@ -822,7 +855,7 @@ class ScreenDirector:
       cards=(used_card(litres, fuel_after), economy_card(kml), range_card(fuel_after, self.snapshot.economy() or kml),
              harsh_card(int(getattr(trip, "hard_brake_count", 0) or 0), int(getattr(trip, "hard_corner_count", 0) or 0))))
     self._summary_until = f.now + SUMMARY_S
-    self._hold(SUMMARY, f.epoch_s + SUMMARY_S)
+    self._hold(SUMMARY, f.epoch_s + SUMMARY_S, self._summary)
 
   def _track_onroad(self, f: Frame, dt: float) -> None:
     litres = self._fuel.update(f.fuel_counter)
@@ -878,6 +911,8 @@ class ScreenDirector:
     if self._onroad is None:
       if f.onroad:
         self._start_drive(f)
+      else:
+        self._resume_summary(f)
     elif f.onroad and not self._onroad:
       self._start_drive(f)
     elif not f.onroad and self._onroad:

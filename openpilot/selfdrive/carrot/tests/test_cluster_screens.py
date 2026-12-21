@@ -374,3 +374,36 @@ def test_the_driving_layout_is_drawn_ahead_only_under_a_settled_covering_screen(
   assert not due(S.Screen(S.PARK, 1.0, None, t=99.0))                  # comes over a layout already drawn
   assert settled >= S.WAKE_DARK_S + S.WAKE_FADE_S and settled >= S.SCREEN_BG_IN_S and settled >= S.ITEM_IN_S + 0.3
 
+
+
+def test_a_restarted_hud_shows_the_rest_of_the_summary(tmp_path):
+  # 2026-12-21 13:21: the encoder hung as the car parked, every encoder session died and the HUD restarted 7 s later
+  # with an empty memory, so the panel stayed dark for the rest of the summary hold.
+  hold_path = str(tmp_path / "hold.json")
+  d, c = director(tmp_path), Clock()
+  run(d, c, 1.0, onroad=True, speed_mps=12.0, trip=trip())
+  assert d.update(c.frame(0.1, onroad=False)).kind == S.SUMMARY
+  before = run(d, c, 7.0, onroad=False).data
+  hold = S.read_hold(hold_path, c.epoch)
+  assert hold[0] == S.SUMMARY
+
+  restarted = director(tmp_path)
+  shown = restarted.update(c.frame(0.1, onroad=False, hold=hold))
+  assert shown.kind == S.SUMMARY and shown.under == S.BLACK
+  assert shown.data == before, "the same numbers and cards"
+  assert run(restarted, c, hold[1] - c.epoch - 0.3, onroad=False, hold=hold).kind == S.SUMMARY
+  assert run(restarted, c, 0.5, onroad=False, hold=None).leave > 0.0, "it leaves when the original summary would have"
+
+
+def test_no_summary_without_a_valid_summary_hold(tmp_path):
+  hold_path = str(tmp_path / "hold.json")
+  S.write_hold("drive", 2_000_000_000.0, hold_path)
+  assert S.read_hold_summary(hold_path, 1_000.0) is None
+  d, c = director(tmp_path), Clock()
+  run(d, c, 1.0, onroad=True, speed_mps=12.0, trip=trip())
+  d.update(c.frame(0.1, onroad=False))
+  assert S.read_hold_summary(hold_path, c.epoch) is not None
+  assert S.read_hold_summary(hold_path, c.epoch + S.SUMMARY_S + 1.0) is None
+  # a run started with a welcome hold, or none, does not bring the summary back
+  assert director(tmp_path).update(c.frame(0.1, onroad=False, hold=(S.WELCOME, c.epoch + 30.0))).kind == S.WELCOME
+  assert director(tmp_path).update(c.frame(0.1, onroad=False)) is None
