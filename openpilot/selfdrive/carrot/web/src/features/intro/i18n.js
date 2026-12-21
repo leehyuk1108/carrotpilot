@@ -132,7 +132,7 @@ globalThis.CarrotIntroI18n = {
     getCopyFailed: "복사가 안 됐어요. 이 주소를 길게 눌러 복사하세요.\n<b>{url}</b>",
     getOnPhone: "이 화면을 폰으로 보고 있다면 <b>링크 열기</b>를 누르세요.",
     btLoading: "콤마 블루투스 상태를 읽는 중…",
-    btRemote: "원격 접속에서는 블루투스를 다룰 수 없어요.\n차 안에서 콤마와 같은 와이파이로 당근웹을 열어 주세요.",
+    btRemote: "원격 접속에서는 블루투스를 다룰 수 없어요.\n차 안에서 콤마와 같은 와이파이로 웹설정을 열어 주세요.",
     btError: "블루투스 상태를 못 읽었어요: {msg}",
     btUnavailable: "이 콤마에서 블루투스를 찾지 못했어요.\n도구 › 블루투스에서 상태를 확인해 주세요.",
     btMoving: "차가 움직이는 중이에요. 세운 뒤에 할 수 있어요.",
@@ -233,9 +233,9 @@ globalThis.CarrotIntroI18n = {
 
     logsTitle: "문제가 생기면 로그를 보내 주세요",
     logsPages: [
-      { title: "운전 중에는 기억만 해요", body: "언제(몇 시 몇 분), 어디서, 무슨 일이 있었는지만 기억해 두세요. 운전 중에는 당근웹을 만지지 마세요." },
+      { title: "운전 중에는 기억만 해요", body: "언제(몇 시 몇 분), 어디서, 무슨 일이 있었는지만 기억해 두세요. 운전 중에는 웹설정을 만지지 마세요." },
       { title: "차를 세우고 인터넷을 확인해요", body: "안전한 곳에 세운 뒤, 콤마가 와이파이나 폰 핫스팟에 연결돼 있는지 확인하세요. 인터넷이 있어야 보낼 수 있어요." },
-      { title: "로그 › 대시캠을 열어요", body: "당근웹 아래쪽 메뉴에서 <b>로그</b>를 누르고, 위쪽에서 <b>대시캠</b>을 고르세요. 넓은 화면에서는 메뉴가 왼쪽에 있어요." },
+      { title: "로그 › 대시캠을 열어요", body: "웹설정 아래쪽 메뉴에서 <b>로그</b>를 누르고, 위쪽에서 <b>대시캠</b>을 고르세요. 넓은 화면에서는 메뉴가 왼쪽에 있어요." },
       { title: "≡ 메뉴에서 최근 5개 전송", body: "오른쪽 위 <b>≡</b>(로그 메뉴)를 누르고 <b>최근 5개 전송</b>을 고르세요. 다음 창에서는 <b>기본: qcamera + rlog</b>를 누르면 돼요. 방금 있었던 일이면 이것 하나로 충분하고, 방금 끝난 구간은 1분쯤 지나야 목록에 나와요." },
       { title: "시각을 알면 그 구간만 골라도 돼요", body: "주행 카드를 펼치면 1분짜리 구간이 시각과 함께 나와요. 그 시각 구간과 바로 앞뒤 구간을 체크하고 <b>선택 전송</b>을 누르세요." },
       { title: "무엇이 문제였는지 적어요", body: "전송 창의 <b>무엇이 문제였나요?</b>에서 종류를 누르고, 언제·어디서·무슨 일이었는지 한 줄로 적은 뒤 <b>전송</b>을 누르세요. 적은 내용은 로그와 함께 브랜치 관리자에게 가요." },
@@ -384,7 +384,7 @@ globalThis.CarrotIntroI18n = {
     naviLaterD: "Change it later under Navigation Input in expert settings",
     naviGuideTitle: "Connect navigation over Bluetooth",
     naviPages: [
-      { title: "Install the apps on the phone", body: "Scan the QR below with the phone's camera, or tap <b>Open link</b>, to go straight to <b>CarrotPilot navigation · Bluetooth</b> in the app drawer. Install <b>Wayon Navdy Bridge</b> (required) and <b>Tmap</b> or <b>Naver Map</b>. If the same app came from the Play Store, remove it first. The phone needs Android 12 or later." },
+      { title: "Install the apps on the phone", body: "Scan the QR below with the phone's camera, or tap <b>Open link</b>, to go straight to <b>HL파일럿 내비 · 블루투스</b> (Bluetooth navigation) in the app drawer. Install <b>Wayon Navdy Bridge</b> (required) and <b>Tmap</b> or <b>Naver Map</b>. If the same app came from the Play Store, remove it first. The phone needs Android 12 or later." },
       { title: "Allow the bridge app's permission", body: "In the phone's <b>Settings › Apps › Wayon Navdy Bridge › Permissions</b>, set <b>Nearby devices</b> to <b>Allow</b>; without it the bridge cannot reach the comma. On a Samsung phone also set <b>Battery</b> to <b>Unrestricted</b> for it and for Tmap or Naver Map." },
       { title: "Connect the phone to the comma over Bluetooth", body: "Keep the phone near the comma with Bluetooth on. Tap <b>Allow</b> below and the comma shows up on the phone for two minutes. Tap the comma's name in the phone's <b>Settings › Connections › Bluetooth</b>; when both show the same number, tap <b>Pair</b> on the phone and <b>Confirm</b> here." },
       { title: "Check the navigation link", body: "The navigation input is now Bluetooth. Open <b>Tmap</b> or <b>Naver Map</b> on the phone; the bridge app wakes up and reaches the comma in a few seconds." },
@@ -404,7 +404,7 @@ globalThis.CarrotIntroI18n = {
     getCopyFailed: "Couldn't copy. Long-press this address to copy it.\n<b>{url}</b>",
     getOnPhone: "Viewing this on the phone? Tap <b>Open link</b>.",
     btLoading: "Reading the comma's Bluetooth…",
-    btRemote: "Bluetooth can't be handled over remote access.\nOpen Carrot Web in the car, on the same Wi-Fi as the comma.",
+    btRemote: "Bluetooth can't be handled over remote access.\nOpen the web settings in the car, on the same Wi-Fi as the comma.",
     btError: "Couldn't read Bluetooth: {msg}",
     btUnavailable: "No Bluetooth was found on this comma.\nCheck it under Tools › Bluetooth.",
     btMoving: "The car is moving. This works once it's parked.",
@@ -526,9 +526,9 @@ globalThis.CarrotIntroI18n = {
 
     logsTitle: "Something went wrong? Send the logs",
     logsPages: [
-      { title: "While driving, just remember", body: "Remember when (to the minute), where and what happened. Don't touch Carrot Web while driving." },
+      { title: "While driving, just remember", body: "Remember when (to the minute), where and what happened. Don't touch the web settings while driving." },
       { title: "Park and check the internet", body: "Stop somewhere safe and make sure the comma is on Wi-Fi or a phone hotspot. Logs need the internet to go out." },
-      { title: "Open Logs › Dashcam", body: "Tap <b>Logs</b> in Carrot Web's bottom bar, then <b>Dashcam</b> at the top. On a wide screen the bar is on the left." },
+      { title: "Open Logs › Dashcam", body: "Tap <b>Logs</b> in the web settings' bottom bar, then <b>Dashcam</b> at the top. On a wide screen the bar is on the left." },
       { title: "Upload recent 5 from the ≡ menu", body: "Tap <b>≡</b> (log menu) at the top right and choose <b>Upload recent 5</b>. On the next screen tap <b>Default: qcamera + rlog</b>. For something that just happened that's all you need; a segment that just ended shows up after about a minute." },
       { title: "Know the time? Pick just those", body: "Open the drive card to see its one-minute segments with their times. Tick the one at that time and the ones right before and after it, then tap <b>Upload selected</b>." },
       { title: "Say what went wrong", body: "In the upload window's <b>What went wrong?</b>, tap the kind and write one line on when, where and what happened, then tap <b>Send</b>. What you write goes with the logs to the branch maintainer." },
@@ -697,7 +697,7 @@ globalThis.CarrotIntroI18n = {
     getCopyFailed: "复制失败。长按这个地址复制。\n<b>{url}</b>",
     getOnPhone: "如果正在用手机看这个页面，点 <b>打开链接</b>。",
     btLoading: "正在读取 comma 的蓝牙状态…",
-    btRemote: "远程访问时无法操作蓝牙。\n请在车内用与 comma 相同的 Wi-Fi 打开 Carrot Web。",
+    btRemote: "远程访问时无法操作蓝牙。\n请在车内用与 comma 相同的 Wi-Fi 打开网页设置。",
     btError: "读取蓝牙状态失败：{msg}",
     btUnavailable: "这台 comma 上没有找到蓝牙。\n请到 工具 › Bluetooth 查看。",
     btMoving: "车辆正在行驶，停车后才能操作。",
@@ -795,9 +795,9 @@ globalThis.CarrotIntroI18n = {
 
     logsTitle: "遇到问题时请发送日志",
     logsPages: [
-      { title: "开车时只要记住", body: "记住什么时候（几点几分）、在哪里、发生了什么。开车时不要操作 Carrot Web。" },
+      { title: "开车时只要记住", body: "记住什么时候（几点几分）、在哪里、发生了什么。开车时不要操作网页设置。" },
       { title: "停车并确认网络", body: "停到安全的地方，确认 comma 已连上 Wi-Fi 或手机热点。没有网络就无法发送。" },
-      { title: "打开 日志 › 行车记录", body: "在 Carrot Web 底部菜单点 <b>日志</b>，再在上方选 <b>行车记录</b>。宽屏时菜单在左侧。" },
+      { title: "打开 日志 › 行车记录", body: "在网页设置底部菜单点 <b>日志</b>，再在上方选 <b>行车记录</b>。宽屏时菜单在左侧。" },
       { title: "在 ≡ 菜单中发送最近 5 个", body: "点右上角 <b>≡</b>（日志菜单），选择 <b>发送最近 5 个</b>。下一个窗口点 <b>默认：qcamera + rlog</b>。刚发生的问题这样就够了；刚结束的片段约一分钟后才出现在列表中。" },
       { title: "知道时间就只选那几段", body: "展开行程卡片，会按时间列出每段一分钟的片段。勾选那个时间的片段和它前后各一段，然后点 <b>发送所选</b>。" },
       { title: "写下出了什么问题", body: "在发送窗口的 <b>出了什么问题？</b> 中点选类型，用一句话写下时间、地点和发生了什么，然后点 <b>发送</b>。写的内容会和日志一起发给分支维护者。" },
