@@ -164,6 +164,18 @@
     "not_hyundai": {
       "vehicle": "brand",
       "ne": "hyundai"
+    },
+    "e2e_long_1p0": {
+      "all": [
+        {
+          "param": "ExperimentalAutospeed",
+          "eq": 1
+        },
+        {
+          "param": "ExperimentalMode",
+          "eq": 1
+        }
+      ]
     }
   },
   "menu": [
@@ -2499,7 +2511,17 @@
       "max": 10,
       "default": 0,
       "unit": 1,
-      "display_unit": "percent"
+      "display_unit": "percent",
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "e2e_long_1p0"
+          },
+          "ko": "E2E 가감속 제어가 켜져 있고 실험 모드로 달리고 있어 이 값은 쓰이지 않습니다(실험 모드를 끄면 다시 쓰입니다).",
+          "en": "E2E longitudinal control is on and Experimental mode is in use, so this value is not used (it is used again with Experimental mode off).",
+          "zh": "E2E 纵向控制已开启且正在使用实验模式，此值不被使用（关闭实验模式后恢复使用）。"
+        }
+      ]
     },
     {
       "group": "크루즈",
@@ -2698,7 +2720,17 @@
       "min": 1,
       "max": 250,
       "default": 160,
-      "unit": 5
+      "unit": 5,
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "e2e_long_1p0"
+          },
+          "ko": "E2E 가감속 제어가 켜져 있고 실험 모드로 달리고 있어 이 값은 쓰이지 않습니다(실험 모드를 끄면 다시 쓰입니다).",
+          "en": "E2E longitudinal control is on and Experimental mode is in use, so this value is not used (it is used again with Experimental mode off).",
+          "zh": "E2E 纵向控制已开启且正在使用实验模式，此值不被使用（关闭实验模式后恢复使用）。"
+        }
+      ]
     },
     {
       "group": "가속설정",
@@ -2714,7 +2746,17 @@
       "min": 1,
       "max": 250,
       "default": 160,
-      "unit": 5
+      "unit": 5,
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "e2e_long_1p0"
+          },
+          "ko": "E2E 가감속 제어가 켜져 있고 실험 모드로 달리고 있어 이 값은 쓰이지 않습니다(실험 모드를 끄면 다시 쓰입니다).",
+          "en": "E2E longitudinal control is on and Experimental mode is in use, so this value is not used (it is used again with Experimental mode off).",
+          "zh": "E2E 纵向控制已开启且正在使用实验模式，此值不被使用（关闭实验模式后恢复使用）。"
+        }
+      ]
     },
     {
       "group": "가속설정",
@@ -2730,7 +2772,17 @@
       "min": 1,
       "max": 250,
       "default": 120,
-      "unit": 5
+      "unit": 5,
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "e2e_long_1p0"
+          },
+          "ko": "E2E 가감속 제어가 켜져 있고 실험 모드로 달리고 있어 이 값은 쓰이지 않습니다(실험 모드를 끄면 다시 쓰입니다).",
+          "en": "E2E longitudinal control is on and Experimental mode is in use, so this value is not used (it is used again with Experimental mode off).",
+          "zh": "E2E 纵向控制已开启且正在使用实验模式，此值不被使用（关闭实验模式后恢复使用）。"
+        }
+      ]
     },
     {
       "group": "가속설정",
@@ -2746,7 +2798,17 @@
       "min": 1,
       "max": 250,
       "default": 100,
-      "unit": 5
+      "unit": 5,
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "e2e_long_1p0"
+          },
+          "ko": "E2E 가감속 제어가 켜져 있고 실험 모드로 달리고 있어 이 값은 쓰이지 않습니다(실험 모드를 끄면 다시 쓰입니다).",
+          "en": "E2E longitudinal control is on and Experimental mode is in use, so this value is not used (it is used again with Experimental mode off).",
+          "zh": "E2E 纵向控制已开启且正在使用实验模式，此值不被使用（关闭实验模式后恢复使用）。"
+        }
+      ]
     },
     {
       "group": "가속설정",
@@ -2762,7 +2824,17 @@
       "min": 1,
       "max": 250,
       "default": 80,
-      "unit": 5
+      "unit": 5,
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "e2e_long_1p0"
+          },
+          "ko": "E2E 가감속 제어가 켜져 있고 실험 모드로 달리고 있어 이 값은 쓰이지 않습니다(실험 모드를 끄면 다시 쓰입니다).",
+          "en": "E2E longitudinal control is on and Experimental mode is in use, so this value is not used (it is used again with Experimental mode off).",
+          "zh": "E2E 纵向控制已开启且正在使用实验模式，此值不被使用（关闭实验模式后恢复使用）。"
+        }
+      ]
     },
     {
       "group": "가속설정",
@@ -2778,7 +2850,17 @@
       "min": 1,
       "max": 250,
       "default": 70,
-      "unit": 5
+      "unit": 5,
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "e2e_long_1p0"
+          },
+          "ko": "E2E 가감속 제어가 켜져 있고 실험 모드로 달리고 있어 이 값은 쓰이지 않습니다(실험 모드를 끄면 다시 쓰입니다).",
+          "en": "E2E longitudinal control is on and Experimental mode is in use, so this value is not used (it is used again with Experimental mode off).",
+          "zh": "E2E 纵向控制已开启且正在使用实验模式，此值不被使用（关闭实验模式后恢复使用）。"
+        }
+      ]
     },
     {
       "group": "가속설정",
@@ -2794,7 +2876,17 @@
       "min": 1,
       "max": 250,
       "default": 60,
-      "unit": 5
+      "unit": 5,
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "e2e_long_1p0"
+          },
+          "ko": "E2E 가감속 제어가 켜져 있고 실험 모드로 달리고 있어 이 값은 쓰이지 않습니다(실험 모드를 끄면 다시 쓰입니다).",
+          "en": "E2E longitudinal control is on and Experimental mode is in use, so this value is not used (it is used again with Experimental mode off).",
+          "zh": "E2E 纵向控制已开启且正在使用实验模式，此值不被使用（关闭实验模式后恢复使用）。"
+        }
+      ]
     },
     {
       "group": "주행튜닝",
@@ -5406,7 +5498,17 @@
           "4 快速跟随",
           "5 最大跟随（测试）"
         ]
-      }
+      },
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "e2e_long_1p0"
+          },
+          "ko": "E2E 가감속 제어가 켜져 있고 실험 모드로 달리고 있어 이 값은 쓰이지 않습니다(실험 모드를 끄면 다시 쓰입니다).",
+          "en": "E2E longitudinal control is on and Experimental mode is in use, so this value is not used (it is used again with Experimental mode off).",
+          "zh": "E2E 纵向控制已开启且正在使用实验模式，此值不被使用（关闭实验模式后恢复使用）。"
+        }
+      ]
     },
     {
       "group": "차량간격",
@@ -5452,7 +5554,17 @@
           "4 快速跟随",
           "5 最大跟随（测试）"
         ]
-      }
+      },
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "e2e_long_1p0"
+          },
+          "ko": "E2E 가감속 제어가 켜져 있고 실험 모드로 달리고 있어 이 값은 쓰이지 않습니다(실험 모드를 끄면 다시 쓰입니다).",
+          "en": "E2E longitudinal control is on and Experimental mode is in use, so this value is not used (it is used again with Experimental mode off).",
+          "zh": "E2E 纵向控制已开启且正在使用实验模式，此值不被使用（关闭实验模式后恢复使用）。"
+        }
+      ]
     },
     {
       "group": "차량간격",
@@ -5498,7 +5610,17 @@
           "4 快速跟随",
           "5 最大跟随（测试）"
         ]
-      }
+      },
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "e2e_long_1p0"
+          },
+          "ko": "E2E 가감속 제어가 켜져 있고 실험 모드로 달리고 있어 이 값은 쓰이지 않습니다(실험 모드를 끄면 다시 쓰입니다).",
+          "en": "E2E longitudinal control is on and Experimental mode is in use, so this value is not used (it is used again with Experimental mode off).",
+          "zh": "E2E 纵向控制已开启且正在使用实验模式，此值不被使用（关闭实验模式后恢复使用）。"
+        }
+      ]
     },
     {
       "group": "차량간격",
@@ -5544,7 +5666,17 @@
           "4 快速跟随",
           "5 最大跟随（测试）"
         ]
-      }
+      },
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "e2e_long_1p0"
+          },
+          "ko": "E2E 가감속 제어가 켜져 있고 실험 모드로 달리고 있어 이 값은 쓰이지 않습니다(실험 모드를 끄면 다시 쓰입니다).",
+          "en": "E2E longitudinal control is on and Experimental mode is in use, so this value is not used (it is used again with Experimental mode off).",
+          "zh": "E2E 纵向控制已开启且正在使用实验模式，此值不被使用（关闭实验模式后恢复使用）。"
+        }
+      ]
     },
     {
       "group": "차량간격",
@@ -5590,7 +5722,17 @@
           "4 快速跟随",
           "5 最大跟随（测试）"
         ]
-      }
+      },
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "e2e_long_1p0"
+          },
+          "ko": "E2E 가감속 제어가 켜져 있고 실험 모드로 달리고 있어 이 값은 쓰이지 않습니다(실험 모드를 끄면 다시 쓰입니다).",
+          "en": "E2E longitudinal control is on and Experimental mode is in use, so this value is not used (it is used again with Experimental mode off).",
+          "zh": "E2E 纵向控制已开启且正在使用实验模式，此值不被使用（关闭实验模式后恢复使用）。"
+        }
+      ]
     },
     {
       "group": "차량간격",
@@ -5748,6 +5890,14 @@
           "ko": "이 차는 레이더를 쓰지 않습니다(지난 시동 기준).",
           "en": "This car runs without radar (as of the last start).",
           "zh": "此车不使用雷达（以上次启动为准）。"
+        },
+        {
+          "when": {
+            "ref": "e2e_long_1p0"
+          },
+          "ko": "E2E 가감속 제어가 켜져 있고 실험 모드로 달리고 있어 이 값은 쓰이지 않습니다(실험 모드를 끄면 다시 쓰입니다).",
+          "en": "E2E longitudinal control is on and Experimental mode is in use, so this value is not used (it is used again with Experimental mode off).",
+          "zh": "E2E 纵向控制已开启且正在使用实验模式，此值不被使用（关闭实验模式后恢复使用）。"
         }
       ]
     },
@@ -5813,6 +5963,14 @@
           "ko": "이 차는 레이더를 쓰지 않습니다(지난 시동 기준).",
           "en": "This car runs without radar (as of the last start).",
           "zh": "此车不使用雷达（以上次启动为准）。"
+        },
+        {
+          "when": {
+            "ref": "e2e_long_1p0"
+          },
+          "ko": "E2E 가감속 제어가 켜져 있고 실험 모드로 달리고 있어 이 값은 쓰이지 않습니다(실험 모드를 끄면 다시 쓰입니다).",
+          "en": "E2E longitudinal control is on and Experimental mode is in use, so this value is not used (it is used again with Experimental mode off).",
+          "zh": "E2E 纵向控制已开启且正在使用实验模式，此值不被使用（关闭实验模式后恢复使用）。"
         }
       ]
     },
@@ -6192,14 +6350,14 @@
     {
       "group": "가속설정",
       "name": "ExperimentalAutospeed",
-      "title": "실험 모드: 오픈파일럿 1.0 가감속(0)",
-      "descr": "운전자가 실험 모드(E2E 가감속)를 켰을 때 가감속을 오픈파일럿 1.0 방식으로 정합니다. 세 값을 따로 계산해 가장 작은 값을 씁니다.\n1) 앞차: 앞차만 보는 MPC 값(차간 거리 설정은 그대로).\n2) 설정 속도: 설정 속도로 천천히 따라가는 값. 운전자가 설정 속도를 낮추면 최대 0.5m/s²로 줄이고, 당근이 과속 카메라·지도 커브·신호 정지로 낮추면 예전처럼 최대 2.0m/s²까지 줄입니다.\n3) 모델: 모델 가속도 + 커브 앞 감속(앞 6초 옆 가속도 2.8m/s² 이상이면 최대 0.5m/s² 낮춤) + 앞이 빌 때 가속 보강(표준 +0.15m/s²·10%, 공격 +0.3m/s²·20%, 편안 성향은 없음).\n앞차나 설정 속도가 이유가 아니면 모델 값을 그대로 씁니다. 일반 크루즈용 가속표·커브 가속 제한·앞차 미리보기·신호 정지 준비·코스팅은 쓰지 않고, 빨간불 출발 대기와 끼어들기 예비 감속은 그대로입니다.\n실험 모드가 꺼져 있을 때(일반 크루즈)는 아무것도 바뀌지 않습니다.\n0: 끔(기존 실험 모드). 1: 켬.",
+      "title": "E2E 가감속 제어(0)",
+      "descr": "켜면 실험 모드(E2E 가감속)로 달릴 때 가감속을 오픈파일럿 1.0 방식으로 정합니다. 세 값을 따로 계산해 가장 작은 값을 씁니다.\n1) 앞차: 앞차만 보는 MPC 값(차간 거리 설정은 그대로).\n2) 설정 속도: 설정 속도로 천천히 따라가는 값. 운전자가 설정 속도를 낮추면 최대 0.5m/s²로 줄이고, 당근이 과속 카메라·지도 커브·신호 정지로 낮추면 예전처럼 최대 2.0m/s²까지 줄입니다.\n3) 모델: 모델 가속도 + 커브 앞 감속(앞 6초 옆 가속도 2.8m/s² 이상이면 최대 0.5m/s² 낮춤) + 앞이 빌 때 가속 보강(표준 +0.15m/s²·10%, 공격 +0.3m/s²·20%, 편안 성향은 없음).\n앞차나 설정 속도가 이유가 아니면 모델 값을 그대로 씁니다. 빨간불 출발 대기와 끼어들기 예비 감속은 그대로입니다.\n켜 두고 실험 모드로 달리는 동안 쓰이지 않는 설정(가속도설정 0~6, 크루즈 코스팅 여유, 추종응답성 5개, 앞의 앞차 감속 미리 대비, 가까운 끼어들기 미리 감속)은 당근웹에서 회색으로 잠깁니다. 실험 모드를 끄면(일반 크루즈) 아무것도 바뀌지 않고 그 설정들도 다시 쓰입니다.\n0: 끔(기존 실험 모드). 1: 켬.",
       "egroup": "ACCEL",
-      "etitle": "Experimental mode: openpilot 1.0 speed control (0)",
-      "edescr": "When the driver turns on Experimental mode (end-to-end longitudinal), speed is set the way openpilot 1.0 does: three values are worked out separately and the lowest one is used.\n1) Leads: an MPC that looks only at the leads (following distance setting unchanged).\n2) Set speed: eases toward the set speed. When the driver lowers it, it slows by at most 0.5 m/s²; when Carrot lowers it for a speed camera, map curve or traffic stop, by up to 2.0 m/s² as before.\n3) Model: the model's acceleration + slowing before curves (eased by up to 0.5 m/s² when the lateral acceleration within 6 s reaches 2.8 m/s²) + extra acceleration on a clear road (standard +0.15 m/s² and 10%, aggressive +0.3 m/s² and 20%, none for relaxed).\nUnless a lead or the set speed is the reason, the model's value is used as is. The normal-cruise acceleration table, turn limit, lead preview, traffic-stop preparation and coasting are not used; the red-light start hold and cut-in pre-deceleration still work.\nNothing changes with Experimental mode off (normal cruise).\n0: Off (existing Experimental mode). 1: On.",
+      "etitle": "E2E longitudinal control (0)",
+      "edescr": "When on, speed in Experimental mode (end-to-end longitudinal) is set the way openpilot 1.0 does: three values are worked out separately and the lowest one is used.\n1) Leads: an MPC that looks only at the leads (following distance setting unchanged).\n2) Set speed: eases toward the set speed. When the driver lowers it, it slows by at most 0.5 m/s²; when Carrot lowers it for a speed camera, map curve or traffic stop, by up to 2.0 m/s² as before.\n3) Model: the model's acceleration + slowing before curves (eased by up to 0.5 m/s² when the lateral acceleration within 6 s reaches 2.8 m/s²) + extra acceleration on a clear road (standard +0.15 m/s² and 10%, aggressive +0.3 m/s² and 20%, none for relaxed).\nUnless a lead or the set speed is the reason, the model's value is used as is. The red-light start hold and cut-in pre-deceleration still work.\nWhile it is on and Experimental mode is in use, the settings it does not use (acceleration settings 0-6, cruise coasting margin, the five lead response settings, lead-of-lead pre-deceleration, early cut-in braking) are greyed out in Carrot Web. With Experimental mode off (normal cruise) nothing changes and those settings apply again.\n0: Off (existing Experimental mode). 1: On.",
       "cgroup": "加速设置",
-      "ctitle": "实验模式：openpilot 1.0 加减速 (0)",
-      "cdescr": "驾驶员开启实验模式（端到端纵向）时，按 openpilot 1.0 的方式决定加减速：分别计算三个值，取最小者。\n1) 前车：只看前车的 MPC（跟车距离设置不变）。\n2) 设定速度：缓慢跟随设定速度。驾驶员调低设定速度时最多以 0.5 m/s² 减速；Carrot 因测速摄像头、地图弯道或红灯停车而调低时，与以前一样最多 2.0 m/s²。\n3) 模型：模型加速度 + 弯道前减速（6 秒内横向加速度达到 2.8 m/s² 时最多降低 0.5 m/s²）+ 前方空旷时的加速增强（标准 +0.15 m/s² 和 10%，激进 +0.3 m/s² 和 20%，舒适风格不加）。\n除非是前车或设定速度的原因，否则直接使用模型的值。不使用普通巡航的加速表、弯道加速限制、前车预判、红灯停车准备和滑行；红灯起步保持和加塞预减速照常工作。\n关闭实验模式（普通巡航）时没有任何变化。\n0：关闭（原实验模式）。1：开启。",
+      "ctitle": "E2E 纵向控制 (0)",
+      "cdescr": "开启后，在实验模式（端到端纵向）下按 openpilot 1.0 的方式决定加减速：分别计算三个值，取最小者。\n1) 前车：只看前车的 MPC（跟车距离设置不变）。\n2) 设定速度：缓慢跟随设定速度。驾驶员调低设定速度时最多以 0.5 m/s² 减速；Carrot 因测速摄像头、地图弯道或红灯停车而调低时，与以前一样最多 2.0 m/s²。\n3) 模型：模型加速度 + 弯道前减速（6 秒内横向加速度达到 2.8 m/s² 时最多降低 0.5 m/s²）+ 前方空旷时的加速增强（标准 +0.15 m/s² 和 10%，激进 +0.3 m/s² 和 20%，舒适风格不加）。\n除非是前车或设定速度的原因，否则直接使用模型的值。红灯起步保持和加塞预减速照常工作。\n开启且使用实验模式时，不再使用的设置（加速度设置 0~6、巡航滑行余量、5 项跟车响应、前前车减速预判、近距离加塞提前减速）在 Carrot Web 中会变灰锁定。关闭实验模式（普通巡航）时没有任何变化，这些设置也恢复使用。\n0：关闭（原实验模式）。1：开启。",
       "min": 0,
       "max": 1,
       "default": 0,

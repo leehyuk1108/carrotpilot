@@ -586,7 +586,7 @@ While external navigation is connected, deceleration, countdowns, and navigation
 
 | Section | Parameters | Purpose |
 |---|---|---|
-| [Driving mode](cruise-gap.md#driving-mode) | `MyDrivingMode`, `MyDrivingModeAuto`, `ExperimentalAutospeed` | Eco, safe, normal, high-speed modes and automatic selection, openpilot 1.0 speed control in Experimental mode (lowest of leads, set speed and model; default off) |
+| [Driving mode](cruise-gap.md#driving-mode) | `MyDrivingMode`, `MyDrivingModeAuto`, `ExperimentalAutospeed` | Eco, safe, normal, high-speed modes and automatic selection, E2E longitudinal control: openpilot 1.0 speed control in Experimental mode (lowest of leads, set speed and model; unused settings greyed out; default off) |
 | [Speed-based acceleration](cruise-gap.md#acceleration-table) | `CruiseMaxVals0` through `CruiseMaxVals6` | Maximum acceleration tendency by speed band |
 | [Stopping and restarting](cruise-gap.md#stop-resume) | `StopDistanceCarrot`, `StoppingAccel`, `StopBrakeEase`, `StopBrakeEaseSpeed`, `StopBrakeSettleTime`, `StopCreepBrake`, `BoltLowSpeedBrake`, `TraversePedalTap`, `VEgoStopping`, `AChangeCostStarting`, `ResumeDelay`, `AccelForce` | Stop position, stop entry, easing the brake off before the stop, restart behavior, the Bolt low-speed early braking, the Traverse pedal tap out of the stop hold, and the Traverse auto resume (Auto Engage 2) RES interval and pull-away force |
 | [Longitudinal tuning](cruise-gap.md#longitudinal-tuning) | `LongTuningKpV`, `LongTuningKiV`, `LongTuningKf`, `LongActuatorDelay`, `TraverseCoastBrake` | Hyundai/Kia/Genesis fix/hide `100/0/100`; Toyota/Lexus fix/hide `0/0/100`; VW MEB, including ID.4, applies saved gains; Traverse: no friction brake for weak braking (off by default) |

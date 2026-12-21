@@ -90,6 +90,10 @@ const VEHICLE_FACTS = new Set([
   "comma_nn_first",
 ]);
 const OPS = ["eq", "ne", "in", "not_in", "lt", "le", "gt", "ge", "prefix", "not_prefix"];
+// Device toggles outside the catalogue a rule may read (params_bulk reads any param). Each must also be readable over
+// remote access (services/remote_filters.py REMOTE_EXTRA_READ_PARAMS), or remotely the rule could never decide.
+const DEVICE_PARAMS = new Set(["ExperimentalMode"]);
+const remoteFilters = readFileSync(resolve(here, "../../server/services/remote_filters.py"), "utf8");
 
 function checkCondition(condition, where) {
   assert.ok(condition && typeof condition === "object" && !Array.isArray(condition), `${where}: condition object`);
@@ -111,7 +115,9 @@ function checkCondition(condition, where) {
   }
   const ops = OPS.filter((op) => op in condition);
   assert.equal(ops.length, 1, `${where}: exactly one comparison`);
-  if ("param" in condition) assert.ok(names.has(condition.param), `${where}: unknown setting ${condition.param}`);
+  if ("param" in condition) {
+    assert.ok(names.has(condition.param) || DEVICE_PARAMS.has(condition.param), `${where}: unknown setting ${condition.param}`);
+  }
   else assert.ok(VEHICLE_FACTS.has(condition.vehicle), `${where}: unknown vehicle fact ${condition.vehicle}`);
 }
 
@@ -135,4 +141,35 @@ test("every named condition and inactive_when rule in carrot_settings.json is we
 test("NNFF is listed in its menu, not only found by search", () => {
   const nnff = catalog.params.find((item) => item.name === "NNFF");
   assert.notEqual(nnff.search_only, true);
+});
+
+test("device toggles a rule reads stay readable over remote access", () => {
+  DEVICE_PARAMS.forEach((name) => assert.ok(remoteFilters.includes(`"${name}"`), `${name} is not remotely readable`));
+});
+
+// E2E longitudinal control (ExperimentalAutospeed, the openpilot 1.0 planner) leaves the ACC-only settings unused, but
+// only while Experimental mode is on: in normal cruise they still apply, so they must stay usable then.
+test("E2E longitudinal control greys out the ACC-only settings only while Experimental mode is on", () => {
+  const e2eOnly = ["CruiseMaxVals0", "CruiseMaxVals1", "CruiseMaxVals2", "CruiseMaxVals3", "CruiseMaxVals4",
+    "CruiseMaxVals5", "CruiseMaxVals6", "CruiseCoastingPercent", "LeadAccelResponse", "LeadAccelResponseTF1",
+    "LeadAccelResponseTF2", "LeadAccelResponseTF3", "LeadAccelResponseTF4", "Lead2Predecel", "CutInEarlyBrake"];
+  const marked = catalog.params.filter((item) => (item.inactive_when || []).some((rule) => rule.when?.ref === "e2e_long_1p0"))
+    .map((item) => item.name);
+  assert.deepEqual(marked.sort(), [...e2eOnly].sort());
+  const vehicle = { car: "CHEVROLET_TRAVERSE", brand: "gm", op_long: true, radar_unavailable: false };
+  const state = (values) => context(values, vehicle, conditions);
+  e2eOnly.forEach((name) => {
+    const item = catalog.params.find((entry) => entry.name === name);
+    const on = evaluateSettingInactive(item, state({ ExperimentalAutospeed: 1, ExperimentalMode: true }));
+    assert.ok(on && on.reason.includes("E2E"), `${name} should be greyed out`);
+    assert.equal(evaluateSettingInactive(item, state({ ExperimentalAutospeed: 1, ExperimentalMode: false })), null, name);
+    assert.equal(evaluateSettingInactive(item, state({ ExperimentalAutospeed: 0, ExperimentalMode: true })), null, name);
+    // a value the page could not read never disables a setting
+    assert.equal(evaluateSettingInactive(item, state({ ExperimentalAutospeed: 1 })), null, name);
+    assert.deepEqual(settingInactiveDependencies(item, conditions).filter((dep) => dep.startsWith("Experimental")).sort(),
+      ["ExperimentalAutospeed", "ExperimentalMode"]);
+  });
+  const toggle = catalog.params.find((item) => item.name === "ExperimentalAutospeed");
+  assert.equal(toggle.title, "E2E 가감속 제어(0)");
+  assert.ok(!/실험 모드:/.test(toggle.title) && !/Experimental mode:/.test(toggle.etitle));
 });
