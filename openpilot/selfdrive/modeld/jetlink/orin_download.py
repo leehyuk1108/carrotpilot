@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 from jetlink.registry.lfs import LFS_ENDPOINTS, Pointer, lfs_resolve
 
 CACHE = Path('/data/media/0/models/hl-jetlink-v3')
+MIRROR_PEER = Path('/data/hl-jetson/v3/mirror-peer.json')
 INDEX = 'https://raw.githubusercontent.com/ssikssik/ssikssik-jetson/25132c858564ec0ea91409ad7f0582acbb7db1d4/models.json'
 CHUNK = 1 << 20
 BEHAVIOR = '8850f52401a6a70d0e4666dc0f2040d25fb1c331c87971bd7d659569406b9061'
@@ -149,6 +150,16 @@ def tailnet_ip(host):
               return addr
     except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):
       continue
+  # On devices with a root-only Tailscale socket, enrollment can save the
+  # exact peer from the local node map. Never elevate the model process.
+  try:
+    peer = json.loads(MIRROR_PEER.read_text())
+    if isinstance(peer, dict) and peer.get('host') == host and isinstance(peer.get('ipv4'), str):
+      address = ipaddress.IPv4Address(peer['ipv4'])
+      if address in ipaddress.ip_network('100.64.0.0/10'):
+        return str(address)
+  except (OSError, ValueError):
+    pass
   return None
 
 

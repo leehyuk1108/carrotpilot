@@ -220,6 +220,24 @@ def test_mirror_download_and_hash(tmp_path, monkeypatch):
       dl.mirror_origin(bad)
 
 
+def test_root_only_tailnet_uses_matching_enrolled_peer(tmp_path, monkeypatch):
+  def denied(*args, **kwargs):
+    raise PermissionError()
+
+  monkeypatch.setattr(subprocess, 'check_output', denied)
+  peer = tmp_path / 'peer.json'
+  monkeypatch.setattr(dl, 'MIRROR_PEER', peer)
+  name = 'my-server.example.ts.net'
+  assert dl.tailnet_ip(name) is None
+  for value in ['invalid', 'null', '[]', '{"host":"my-server.example.ts.net","ipv4":123}',
+                json.dumps({'host': name, 'ipv4': '127.0.0.1'}), json.dumps({'host': name, 'ipv4': '100.128.1.2'})]:
+    peer.write_text(value)
+    assert dl.tailnet_ip(name) is None
+  peer.write_text(json.dumps({'host': name, 'ipv4': '100.90.0.2'}))
+  assert dl.tailnet_ip(name) == '100.90.0.2'
+  assert dl.tailnet_ip(name + '.fake') is None
+
+
 def test_no_magic_dns_matches_only_exact_host_and_private_peer(monkeypatch):
   peers = {'wrong': {'DNSName': 'my-server.example.ts.net.fake.', 'TailscaleIPs': ['100.90.0.1']},
            'right': {'DNSName': 'my-server.example.ts.net.', 'TailscaleIPs': ['10.0.0.1', '100.90.0.2']}}
