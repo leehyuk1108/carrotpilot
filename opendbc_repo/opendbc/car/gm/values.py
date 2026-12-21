@@ -66,12 +66,21 @@ class CarControllerParams:
     self.BRAKE_LOOKUP_V = [self.MAX_BRAKE, 0.]
 
     if CP.carFingerprint in FROGPILOT_STEER_TIMING_CAR:
-      # Same LKA command timing as upstream openpilot and FrogPilot GM: ~33 Hz, +10/-15 per command.
+      # Same LKA command timing as upstream openpilot and FrogPilot GM: ~33 Hz (FrogPilot steps +10/-15 per command).
       # At 25 Hz a +5 ramp needs 2.4 s for 0->300 (2.0 s with CustomSteerDeltaUp 6), which kept
       # large-curve requests rate limited long enough for the torque loop to wind and unwind the wheel.
+      # Steps +20/-25 since 2026-12-21 (user request; +10/-15 before), the panda's per-command limits and, at this
+      # rate, exactly its 200 per 250 ms check (max_custom_steer_delta_up). The Traverse has run CustomSteerDeltaUp/Down
+      # 20/25 since 2026-12-17: torque changes twice as fast and in curves below 45 km/h the share of commands held at
+      # the rate limit fell from 42-77% to 15-36%, and the user is very happy with the stronger steering. At +10/-15
+      # the friends' cars held as many: the Malibu ASCM 59% (143 segments), the two Bolt EUVs 55% (36 segments). A Mac
+      # replay of the Malibu's slow turns (20 exits, 12 entries): 0.6 deg closer to the target turning in, 0.9 deg more
+      # past it on average letting go (3 exits more than 10 deg past instead of 1). Not checked in the other cars.
+      # A stored CustomSteerDeltaUp/Down of exactly the old 10/15 is cleared to 0 once on these cars
+      # (openpilot system/manager/gm_steer_delta.py), so it takes these steps too.
       self.STEER_STEP = 3
-      self.STEER_DELTA_UP = 10
-      self.STEER_DELTA_DOWN = 15
+      self.STEER_DELTA_UP = 20
+      self.STEER_DELTA_DOWN = 25
 
   # Panda GM torque limits (safety_gm.h GM_STEERING_LIMITS); a CustomSteerDelta* setting is clipped to stay inside them.
   PANDA_MAX_STEER = 300

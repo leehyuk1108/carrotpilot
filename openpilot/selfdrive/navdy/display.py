@@ -8,6 +8,7 @@ All speed fields ending in Kph are km/h regardless of the vehicle's UI units.
 """
 from __future__ import annotations
 
+from array import array
 from itertools import islice
 import math
 from typing import Any
@@ -78,9 +79,54 @@ def set_speed_kph(car_state: Any, car_control: Any = None) -> float:
 ORIGIN_JITTER_M = 0.001
 
 
+# The road drawing asks for the same modelV2 lines at every lane, vehicle and path sample: ~200 times a payload, and
+# the phone direct loop builds two payloads every 200 ms. Converting the samples each time was ~87% of the bridge's
+# main loop on a comma 4 (2026-12-21, 32 ms of every tick). The result depends only on the sample values, so it is
+# kept per line, keyed by their exact doubles (signed zero and NaN included); samples that are not plain numbers
+# are converted without the cache.
+#
+# Reading a capnp list is itself most of that cost, and one drawn line passes the same path lists for each of its
+# samples: the last few capnp lists (never Python lists, which a caller may change) are also found by identity. They
+# are kept referenced while listed, so their ids cannot be reused by other lists.
+_MODEL_POINTS_CACHE: dict[tuple[bytes, bytes], list[tuple[float, float]]] = {}
+_MODEL_POINTS_CACHE_LINES = 64
+_RECENT_READERS: list[tuple[Any, Any, list[tuple[float, float]]]] = []
+_RECENT_READERS_KEPT = 8
+_CAPNP_LIST_READER = "_DynamicListReader"
+
+
 def _model_points(x_values: Any, y_values: Any) -> list[tuple[float, float]]:
+  readers = type(x_values).__name__ == _CAPNP_LIST_READER and type(y_values).__name__ == _CAPNP_LIST_READER
+  if readers:
+    for x_seen, y_seen, points in _RECENT_READERS:
+      if x_seen is x_values and y_seen is y_values:
+        return list(points)
+  points = _model_points_by_value(x_values, y_values)
+  if readers:
+    if len(_RECENT_READERS) >= _RECENT_READERS_KEPT:
+      del _RECENT_READERS[0]
+    _RECENT_READERS.append((x_values, y_values, points))
+  return list(points)   # a fresh list as before; the cached one is never handed out
+
+
+def _model_points_by_value(x_values: Any, y_values: Any) -> list[tuple[float, float]]:
+  xs, ys = _items(x_values, MAX_MODEL_SAMPLES), _items(y_values, MAX_MODEL_SAMPLES)
+  try:
+    key = (array("d", xs).tobytes(), array("d", ys).tobytes())
+  except (TypeError, ValueError, OverflowError):
+    return _convert_model_points(xs, ys)
+  points = _MODEL_POINTS_CACHE.get(key)
+  if points is None:
+    points = _convert_model_points(xs, ys)
+    if len(_MODEL_POINTS_CACHE) >= _MODEL_POINTS_CACHE_LINES:
+      _MODEL_POINTS_CACHE.clear()
+    _MODEL_POINTS_CACHE[key] = points
+  return points
+
+
+def _convert_model_points(xs: list, ys: list) -> list[tuple[float, float]]:
   points = []
-  for raw_x, raw_y in zip(_items(x_values, MAX_MODEL_SAMPLES), _items(y_values, MAX_MODEL_SAMPLES), strict=False):
+  for raw_x, raw_y in zip(xs, ys, strict=False):
     x, y = finite_float(raw_x, math.nan), finite_float(raw_y, math.nan)
     if not points and -ORIGIN_JITTER_M <= x < 0.0:
       # The first sample is the car itself. Some models (the RDF internal model, 2026-11-15 drive) give it as

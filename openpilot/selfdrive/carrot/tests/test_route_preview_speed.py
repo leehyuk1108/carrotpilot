@@ -4,7 +4,7 @@ from types import SimpleNamespace as NS
 
 import pytest
 
-from collections import defaultdict
+from collections import defaultdict, deque
 
 from openpilot.selfdrive.carrot.curve_speed import (
   APPROACH_DECEL, NO_LIMIT_KPH, RELEASE_HOLD, RELEASE_RATE_KPH, RESPONSE_TIME,
@@ -194,6 +194,268 @@ def test_small_map_zigzags_and_kinks_are_not_curves():
   assert preview_curve_speed(tuple(points), 0.0, 20.0).approach_kph == NO_LIMIT_KPH   # review R1 artefact
   kink = [(0, -100), (0, 150), (300 * math.sin(math.radians(5)), 150 + 300 * math.cos(math.radians(5)))]
   assert preview_curve_speed(resample(kink, start=100), 0.0, 20.0, 0.8, 30).approach_kph == NO_LIMIT_KPH
+
+
+# Windows the comma would have had on 2026-12-20, from Naver captures of the route at four junctions: the map's
+# vertices behind the 5 m points (0.1 m), the car's speed, and in the comment the radius the car drove (GPS heading).
+LINK_JOINS = {
+  'jinju_jc': ([(0.0, 0.0), (-293.8, 99.0), (-328.2, 105.0), (-380.3, 122.5)], 26.6),   # straight, R 2400 m
+  'honam': ([(0.0, 0.0), (-18.9, 57.0), (-64.9, 251.6), (-68.1, 271.3), (-65.9, 306.2), (-75.8, 390.6)], 28.7),   # R 1200 m
+  'yeongdong_far': ([(0.0, 0.0), (-3.8, 94.9), (-45.6, 290.5), (-62.0, 315.6), (-86.7, 386.3)], 25.3),   # R 660 m
+  'yeongdong_near': ([(0.0, 0.0), (-28.0, 127.0), (-44.2, 152.1), (-61.4, 204.3), (-93.4, 283.0), (-140.0, 371.5)], 21.2),
+}
+
+
+def no_join(monkeypatch):
+  """Without telling steps from curves (as at 7c505148)."""
+  monkeypatch.setattr(route_preview_speed, '_steps', lambda points, along, verts, tolerance: [])
+  monkeypatch.setattr(route_preview_speed, '_unseen', lambda points, along, verts, tolerance: None)
+
+
+@pytest.mark.parametrize('name', sorted(LINK_JOINS))
+def test_a_step_to_the_side_where_the_route_changes_link_is_not_a_curve(monkeypatch, name):
+  """2026-12-20: at four junctions the route's polyline stepped 6-9 m to the side between two links while the car drove
+  straight on; as vertices on a circle that was a 60-90 km/h curve at 100 km/h."""
+  vertices, v = LINK_JOINS[name]
+  points = resample(vertices)
+  assert preview_curve_speed(points, 0.0, v, 0.6, 30).curve_kph >= 150.0
+  no_join(monkeypatch)
+  assert preview_curve_speed(points, 0.0, v, 0.6, 30).curve_kph < 115.0
+
+
+@pytest.mark.parametrize('step', [6.0, 9.0, 12.0])
+def test_a_step_on_a_straight_is_not_a_curve(step):
+  points = resample([(0.0, 0.0), (0.0, 200.0), (step, 230.0), (step, 600.0)])
+  assert preview_curve_speed(points, 0.0, 28.0, 0.6, 30).approach_kph == NO_LIMIT_KPH
+
+
+# A ramp curve drawn with a step at its start (12/20 14:20, GPS radius 157 m), a loop ramp with one (19:23, 111 m),
+# an S that moves 15 m sideways in 30 m, and a sharp S over a short chord.
+CURVES_WITH_A_STEP = [
+  [(0.0, 0.0), (-18.8, -82.9), (-28.1, -100.5), (-44.5, -147.7), (-61.0, -172.8), (-103.0, -215.5), (-229.2, -305.3)],
+  [(0.0, 0.0), (33.6, -49.6), (45.5, -82.4), (42.9, -102.2), (45.6, -152.0), (44.0, -166.9), (35.5, -190.4),
+   (23.1, -212.1), (8.1, -232.1), (-19.4, -253.4), (-56.1, -269.3), (-75.6, -273.7), (-125.5, -277.1)],
+  [(0.0, 0.0), (0.0, 200.0), (15.0, 230.0), (15.0, 600.0)],
+  [(0.0, 0.0), (0.0, 200.0), (11.0, 217.0), (11.0, 600.0)],
+]
+
+
+@pytest.mark.parametrize('index', range(len(CURVES_WITH_A_STEP)))
+def test_a_curve_drawn_with_a_step_and_a_real_s_keep_their_speed(monkeypatch, index):
+  points = resample(CURVES_WITH_A_STEP[index])
+  joined = preview_curve_speed(points, 0.0, 20.0, 0.6, 30)
+  assert joined.curve_kph < 100.0
+  no_join(monkeypatch)
+  assert joined == preview_curve_speed(points, 0.0, 20.0, 0.6, 30)
+
+
+def legs(lengths, turns):
+  """A polyline from north: straight legs, turning by `turns` degrees (right positive) between them."""
+  x = y = h = 0.0
+  path = [(x, y)]
+  for length, turn in zip(lengths, [0] + turns, strict=True):
+    h += math.radians(turn)
+    x, y = x + length * math.sin(h), y + length * math.cos(h)
+    path.append((x, y))
+  return split(path)
+
+
+def s_road():
+  """450 m north, an 80 m radius S (23 degrees right, then left, drawn every 7th of the arc), 500 m north."""
+  x = y = h = 0.0
+  path = [(0.0, -450.0), (x, y)]
+  for sign in (1, -1):
+    for _ in range(7):
+      nh = h + math.radians(sign * 23) / 7
+      x += sign * 80 * (math.cos(h) - math.cos(nh))
+      y += sign * 80 * (math.sin(nh) - math.sin(h))
+      h = nh
+      path.append((x, y))
+  return split(path + [(x, y + 500)])
+
+
+def ramp(straight):
+  """A 9 m step to the right over 25 m, 60 m of straight, then a 55 m radius ramp curve of 35 degrees drawn as one
+  chord."""
+  h = math.radians(35)
+  x, y = 9 + 55 * (1 - math.cos(h)), 55 * math.sin(h)
+  return split([(0, -straight), (0, -85), (9, -60), (9, 0), (x, y), (x + 500 * math.sin(h), y + 500 * math.cos(h))])
+
+
+def ramp_1420_moved():
+  """The 14:20 ramp of CURVES_WITH_A_STEP with its second vertex 2 m away: the step and the ramp curve's next vertex
+  turn almost alike."""
+  vertices = list(CURVES_WITH_A_STEP[0])
+  vertices[1] = (-16.8, -83.4)
+  return vertices
+
+
+# Review 2026-12-21 (Codex): road a step check could take for a step, each as one window (start m, car m/s).
+REVIEW_WINDOWS = {
+  's_road': (s_road(), 261.0, 30.0),
+  'step_before_a_ramp': (ramp(150), 0.0, 25.0),
+  'ramp_1420_moved': (ramp_1420_moved(), 0.0, 25.0),
+  'zigzag': (legs([80, 25, 15, 25, 255], [16, -18, 14, -23]), 0.0, 25.0),
+  'long_zigzag': (legs([100, 35, 25, 35, 35, 170], [10, -13, 16, -16, 11]), 0.0, 25.0),
+  'loop_from_inside': (CURVES_WITH_A_STEP[1], 83.0, 25.0),
+}
+
+
+@pytest.mark.parametrize('name', sorted(REVIEW_WINDOWS))
+def test_an_s_a_zigzag_and_curves_next_to_a_step_keep_their_speed(monkeypatch, name):
+  """Review 2026-12-21 P1-1..P1-4, P2-1: a real S's vertices next to the pair turn too much for straight road, a
+  ramp curve after a step keeps its own corner, and so do zigzags and a loop seen from inside."""
+  vertices, start, v = REVIEW_WINDOWS[name]
+  points = resample(vertices, start=start)
+  joined = preview_curve_speed(points, 0.0, v, 0.6, 30)
+  no_join(monkeypatch)
+  assert joined == preview_curve_speed(points, 0.0, v, 0.6, 30)
+
+
+@pytest.mark.parametrize('step', [6.0, 9.0])
+def test_driving_past_a_step_on_a_straight_never_slows(monkeypatch, step):
+  """From coming into view at the window's end (its other side not yet seen: no vote) to the car passing it (the
+  window's start cuts it: a partial view, which the road map's straight votes outvote)."""
+  vertices = split([(0.0, 0.0), (0.0, 700.0), (step, 730.0), (step, 1500.0)])
+  assert all(applied == NO_LIMIT_KPH for _, applied, _, _ in drive(vertices, 760, v=30.0, sensitivity=0.6))
+  no_join(monkeypatch)
+  assert min(applied for _, applied, _, _ in drive(vertices, 760, v=30.0, sensitivity=0.6)) < 90.0
+
+
+@pytest.mark.parametrize('name,until,v', [('s_road', 450, 30.0), ('curve_after_a_step', 1320, 30.0), ('arc', 800, 30.0)])
+def test_the_car_enters_curves_next_to_steps_as_fast_as_before(monkeypatch, name, until, v):
+  """Review 2026-12-21: through the views of a curve coming into view, the step check moves the speed the car enters
+  it with (the planner's measured response, sensitivity 60 %, floor 30) by less than 1 km/h. curve_after_a_step: a
+  25 degree vertex 50 m after a step, out of view while the step comes into it (P2-1). A ramp right after a step: the
+  step's corners no longer slow the car before it, so it is held to the same ramp without the step (below)."""
+  vertices = {'s_road': s_road(),
+              'curve_after_a_step': legs([1320, 30, 50, 200], [18, -18, 25]),
+              'arc': polygon_curve(150, 20, straight=800, turn_deg=60)}[name]
+
+  def entry():
+    runs = drive_car(vertices, until + 2, v0=v, set_kph=v * 3.6, sensitivity=0.6, floor_kph=30)
+    return next(speed for odometer, speed, _, _ in runs if odometer >= until) * 3.6
+
+  joined = entry()
+  no_join(monkeypatch)
+  assert abs(joined - entry()) < 1.0
+
+
+def s_of_two_arcs(radius, turn_deg=23):
+  """450 m north, then two arcs of `radius` turning turn_deg right and back, each drawn with 7 vertices, 500 m on."""
+  x = y = h = 0.0
+  path = [(0.0, -450.0), (x, y)]
+  for sign in (1, -1):
+    for _ in range(7):
+      nh = h + math.radians(sign * turn_deg) / 7
+      x += sign * radius * (math.cos(h) - math.cos(nh))
+      y += sign * radius * (math.sin(nh) - math.sin(h))
+      h = nh
+      path.append((x, y))
+  return split(path + [(x, y + 500)])
+
+
+def short_curve_one_vertex_off():
+  """A 157 m radius curve of 11 degrees drawn with 7 m chords after 450 m straight, its first inner vertex 3 m out."""
+  path = polygon_curve(157, 7, straight=450, turn_deg=11)
+  a = 2 * math.asin(7 / 314)
+  path[2] = (path[2][0] - 3 * math.cos(a), path[2][1] + 3 * math.sin(a))
+  return split(path)
+
+
+def entry_kph(vertices, at, v, sensitivity=0.6):
+  runs = drive_car(vertices, at + 5, v0=v, set_kph=v * 3.6, sensitivity=sensitivity, floor_kph=30)
+  return next(speed for odometer, speed, _, _ in runs if odometer >= at) * 3.6
+
+
+# Review 2026-12-21, second round: real curves a step check could miss (path, where the curve starts, car m/s).
+REVIEW2_CURVES = {
+  's_40m': (s_of_two_arcs(40), 450.0, 30.0),
+  's_50m': (s_of_two_arcs(50), 450.0, 30.0),
+  's_60m': (s_of_two_arcs(60), 450.0, 30.0),
+  's_50m_at_90': (s_of_two_arcs(50), 450.0, 25.0),
+  'short_curve_one_vertex_off': (short_curve_one_vertex_off(), 450.0, 30.0),
+}
+
+
+@pytest.mark.parametrize('name', sorted(REVIEW2_CURVES))
+def test_an_s_simplified_to_two_vertices_and_a_short_curve_are_entered_as_before(monkeypatch, name):
+  """Review 2026-12-21 P1-1, P1-2: an S of two 23 degree arcs simplified to two opposite vertices has samples turning
+  past the chords (JOG_OVERSHOOT), also while its far side is out of view; a short curve with one vertex off turns 10
+  degrees on (JOG_MAX_NET). Both slow the car as without the step check."""
+  vertices, at, v = REVIEW2_CURVES[name]
+  checked = entry_kph(vertices, at, v)
+  no_join(monkeypatch)
+  assert checked == pytest.approx(entry_kph(vertices, at, v), abs=0.01)
+
+
+def test_a_ramp_after_a_step_is_entered_as_without_the_step_check(monkeypatch):
+  """Review 2026-12-21 P1-3: 100 km/h to a ramp curve 60 m after a link join's step that comes into view at the window's
+  end: the view that waits for the step's far side does not keep the car from slowing for the ramp (66 instead of
+  52 km/h then; the step's corners, kept, slow the car a little before the ramp too)."""
+  vertices, at = ramp(845), 845 + math.hypot(25, 9) - 25
+  checked = entry_kph(vertices, at, 28.0)
+  no_join(monkeypatch)
+  assert checked < entry_kph(vertices, at, 28.0) + 2.5
+
+
+def test_a_ramp_after_a_step_is_entered_as_the_same_ramp_without_it():
+  """Whether the window starts the step's samples just before or after its corner, the ramp after it keeps its radius:
+  the lines it is tangent to are the samples', not the corner vertex's (a vertex can be half a sample off the corner)."""
+  h = math.radians(35)
+  x, y = 9 + 55 * (1 - math.cos(h)), 55 * math.sin(h)
+  diffs = []
+  for straight in (425, 440, 455, 470):
+    with_step = entry_kph(ramp(straight), straight + math.hypot(25, 9) - 25, 28.0)
+    without = entry_kph(split([(9, -straight), (9, 0), (x, y), (x + 500 * math.sin(h), y + 500 * math.cos(h))]), straight, 28.0)
+    diffs.append(with_step - without)
+  assert sum(diffs) / len(diffs) < 2.0 and max(diffs) < 5.0
+
+
+def test_a_ramp_after_a_corner_keeps_its_radius_in_every_view():
+  """The ramp curve (55 m radius, 35 degrees drawn with two vertices) 60 m after a step's corner: every view from 300 m
+  to NEAR_M before it has it under 100 m (as one corner of 148 m, at 69 instead of 49 km/h, in two of three views
+  before). Not counted: a window starting on the step itself, off the straight the ramp comes from."""
+  vertices = ramp(845)
+  ramp_start = 845 + math.hypot(25, 9) - 25
+  for odometer in [*range(545, 760, 7), *range(787, 806, 3)]:
+    radii = [c.radius for c in corners(resample(vertices, start=odometer)) if c.vertex_m > ramp_start - odometer - 5]
+    assert radii and min(radii) < 100.0, (odometer, radii)
+
+
+def test_a_curve_after_a_short_straight_keeps_its_merged_radius():
+  """Review 2026-12-21, third round P1-1: a 54 m radius curve drawn as one chord 20 m after another curve, no step
+  near: in the views where the corners' vertices show the straight between, they merge into its circle as before,
+  though the 20 m chord has too few samples clear of both corners for a line of its own."""
+  vertices = legs([395, 35, 20, 30, 500], [-10, -10, 16, 16])
+  merged = 0   # 13 of these 22 views before
+  for odometer in range(270, 336, 3):
+    radii = [c.radius for c in corners(resample(vertices, start=odometer)) if c.turn < 0]
+    merged += min(radii) < 60.0
+    assert min(radii) < 60.0 or min(radii) > 85.0, (odometer, radii)
+  assert merged >= 13
+
+
+def test_the_last_turn_before_the_route_ends_is_not_waited_for(monkeypatch):
+  """Review 2026-12-21 risk 1: a window shorter than the preview ends where the route does, so its last vertex near
+  the end is a turn, not a step whose far side is out of view."""
+  vertices = legs([450, 30], [24])
+  checked = entry_kph(vertices, 450.0, 28.0)
+  no_join(monkeypatch)
+  assert checked < entry_kph(vertices, 450.0, 28.0) + 1.5
+
+
+def test_a_frozen_window_with_a_step_is_still_rejected():
+  """Review 2026-12-21 P2-2: the frozen-window check sees a step's corners (they move with the car like any feature)."""
+  guard, t = FrozenPreviewGuard(), 0.0
+  points = resample(legs([100, 30, 45, 25, 25, 175], [16, -16, 9, 9, 9]))
+  accepted = []
+  for k in range(4):
+    for _ in range(20):
+      t += 0.05
+      repeated = tuple(tuple(point) for point in points)   # the phone sends the same coordinates anew each second
+      accepted.append((k, guard.update(RoutePreview(repeated, 0.1, ('s', k)), 25.0, t) is not None))
+  assert all(ok for k, ok in accepted if k == 0) and not any(ok for k, ok in accepted if k >= 1)
 
 
 def test_distance_relaxes_approach_reaching_the_curve_speed_the_route_response_time_before_it():
@@ -512,7 +774,7 @@ def arc_points(start, heading, radius, turn_deg, right=True):
   return points, h
 
 
-def drive_car(vertices, until, speed_at=None, v0=0.0, set_kph=NO_LIMIT_KPH, delay=0.3):
+def drive_car(vertices, until, speed_at=None, v0=0.0, set_kph=NO_LIMIT_KPH, delay=0.3, sensitivity=0.8, floor_kph=5):
   """drive() with the car's speed changing: speed_at(odometer) in m/s, or, without it, the longitudinal planner's
   response to the applied speed as measured on the 2026-12-09 drive (000002ce segments 9-11, fitted within 0.3 m/s):
   0.2/s times the error to the target as acceleration, reached with a 1.5 s lag, between -1.2 and +0.6 m/s2.
@@ -530,7 +792,7 @@ def drive_car(vertices, until, speed_at=None, v0=0.0, set_kph=NO_LIMIT_KPH, dela
     if observation is not None and delay + t - observation[1] <= 2.5:
       preview = RoutePreview(observation[0], delay + t - observation[1], ('s', observation[2]), t - observation[1],
                              ('r', 1))
-    result = speed_map.update(preview, t, odometer, v, a, 0.8, 5, 1.0)
+    result = speed_map.update(preview, t, odometer, v, a, sensitivity, floor_kph, 1.0)
     applied = abs(limiter.update(result, t))
     out.append((odometer, v, applied, result))
     if speed_at is None:
@@ -1157,6 +1419,7 @@ def test_carrot_man_runs_only_in_navdy_route_modes_and_forgets_when_off(monkeypa
   man.route_preview_display_target = 0.0
   man.route_preview_logged = 0.0
   man.route_preview_map = RouteSpeedMap()
+  man.route_preview_points_logged = deque(maxlen=8)
   man.autoCurveSpeedFactor = 1.0
   events = []
   monkeypatch.setattr(carrot_man.cloudlog, 'event', lambda name, **kw: events.append((name, kw)))
@@ -1178,4 +1441,189 @@ def test_carrot_man_runs_only_in_navdy_route_modes_and_forgets_when_off(monkeypa
   # Switched back on with no preview: the old cap does not come back (review: mode 2 -> 0 -> 2).
   reader.route_preview = lambda now: None
   assert abs(run(True, 2)) == NO_LIMIT_KPH
-  assert events and events[0][0] == 'navdy_route_preview' and events[0][1]['points'] == 81
+  summary = [kw for name, kw in events if name == 'navdy_route_preview']   # (the curve's points are logged too)
+  assert summary and summary[0]['points'] == 81
+
+
+
+def _man(monkeypatch, v, preview):
+  from openpilot.selfdrive.carrot import carrot_man
+  man = object.__new__(carrot_man.CarrotMan)
+  man.route_preview_curve_speed = RoutePreviewCurveSpeed()
+  man.route_preview_guard = FrozenPreviewGuard()
+  man.route_preview_display_target = 0.0
+  man.route_preview_logged = 0.0
+  man.route_preview_map = RouteSpeedMap()
+  man.route_preview_points_logged = deque(maxlen=8)
+  man.autoCurveSpeedFactor = 1.0
+  reader = NS(route_preview=lambda now: preview)
+  man.carrot_serv = NS(accepts_navigation=lambda source: True, turnSpeedControlMode=2, navdy_navigation=reader,
+                       autoCurveSpeedLowerLimit=30)
+  events = []
+  monkeypatch.setattr(carrot_man.cloudlog, 'event', lambda name, **kw: events.append((name, kw)))
+  sm = type('SM', (dict,), {'alive': {'carState': True}, 'valid': {'carState': True}})(
+    {'carState': NS(vEgo=v, aEgo=0.0, vCluRatio=1.0)})
+  return man, sm, events, reader
+
+
+def _points(events):
+  return [kw for name, kw in events if name == 'navdy_route_preview_points']
+
+
+def test_carrot_man_logs_the_points_once_when_a_curve_first_slows_the_car(monkeypatch):
+  preview = RoutePreview(route(straight_m=0), 0.2, ('s', 1))
+  man, sm, events, _ = _man(monkeypatch, 25.0, preview)   # 90 km/h at a 100 m radius curve (about 50 km/h)
+  speed = man.carrot_route_preview_speed(sm)
+  assert abs(speed) == pytest.approx(kph(100), rel=0.02)   # the preview's own limit, as before
+  logged = _points(events)
+  assert len(logged) == 1 and logged[0]['corner'] == 1 and len(logged[0]['points']) == 81
+  assert logged[0]['points'][1] == [round(p, 1) for p in preview.points[1]]
+  assert logged[0]['applied'] == pytest.approx(abs(speed), abs=0.1) and logged[0]['v_kph'] == 90.0
+  sm['carState'] = NS(vEgo=20.0, aEgo=0.0, vCluRatio=1.0)
+  man.carrot_route_preview_speed(sm)
+  assert len(_points(events)) == 1   # same curve: once
+
+
+def test_carrot_man_logs_no_points_while_the_preview_does_not_slow_the_car(monkeypatch):
+  man, sm, events, _ = _man(monkeypatch, 13.0, RoutePreview(route(straight_m=0), 0.2, ('s', 1)))
+  man.carrot_route_preview_speed(sm)   # 47 km/h, the curve allows about 50
+  assert not _points(events)
+
+
+def test_carrot_man_does_not_log_two_curves_taking_turns_again(monkeypatch):
+  """Review: numbers 1 -> 2 -> 1 -> 2 logged each curve again."""
+  man, sm, events, _ = _man(monkeypatch, 25.0, RoutePreview(route(straight_m=0), 0.2, ('s', 1)))
+  real = man.route_preview_map
+
+  class Numbered:   # the real map, its curve number set from here
+    number = 0
+    update = staticmethod(real.update)
+    clear = staticmethod(real.clear)
+  man.route_preview_map = Numbered()
+  for number in (1, 2, 1, 2, 3, 1):
+    man.route_preview_map.number = number
+    man.carrot_route_preview_speed(sm)
+  assert [kw['corner'] for kw in _points(events)] == [1, 2, 3]
+
+
+def _step(serv, sm, pm, sent, gas, route_kph, vturn, curve=1, **extra):
+  from openpilot.cereal import car
+  sm['carState'] = car.CarState.new_message(vEgo=20., vCruise=120., gasPressed=gas)
+  serv.update_navi('', sm, pm, vturn, [], [], 300., 'gpsLocationExternal', route_preview_speed=route_kph,
+                   route_preview_curve=curve, **extra)
+  return sent['carrotMan'].carrotMan
+
+
+def test_an_accelerator_floor_does_not_lift_the_vision_curve_speed(monkeypatch):
+  """2026-12-20 16:01: a floor taken against the map's curve held 54 km/h into a ramp the camera saw at 45."""
+  from openpilot.selfdrive.carrot.tests.test_deceleration_candidates import make_serv
+  serv, sm, pm, sent = make_serv(monkeypatch, TurnSpeedControlMode=2, AutoCurveSpeedLowerLimit=30)
+  assert _step(serv, sm, pm, sent, False, 45.0, 250.).desiredSource == 'route'
+  _step(serv, sm, pm, sent, True, 45.0, 250.)
+  msg = _step(serv, sm, pm, sent, False, 44.0, 250.)
+  assert msg.desiredSource == 'gas' and msg.desiredSpeed == 72         # the driver's floor over the map's curve
+  msg = _step(serv, sm, pm, sent, False, 43.0, 55.)
+  assert msg.desiredSource == 'vturn' and msg.desiredSpeed == 55       # the camera's curve is not lifted
+  msg = _step(serv, sm, pm, sent, False, 43.0, 90.)
+  assert msg.desiredSource == 'gas' and msg.desiredSpeed == 72         # the floor is still there for the map
+
+  # A floor a new press took against the vision speed itself keeps lifting it, as before.
+  serv, sm, pm, sent = make_serv(monkeypatch, TurnSpeedControlMode=2, AutoCurveSpeedLowerLimit=30)
+  assert _step(serv, sm, pm, sent, False, 250.0, 50.).desiredSource == 'vturn'
+  _step(serv, sm, pm, sent, True, 250.0, 50.)
+  msg = _step(serv, sm, pm, sent, False, 250.0, 45.)
+  assert msg.desiredSource == 'gas' and msg.desiredSpeed == 72
+
+
+def test_a_press_held_from_a_map_curve_into_the_vision_curve_does_not_lift_it(monkeypatch):
+  """Review: pressed against the map's 60, held while the vision speed fell under it; the floor taken again then
+  (one cycle after the source changed) must not count as a press against the vision speed."""
+  from openpilot.selfdrive.carrot.tests.test_deceleration_candidates import make_serv
+  serv, sm, pm, sent = make_serv(monkeypatch, TurnSpeedControlMode=2, AutoCurveSpeedLowerLimit=30)
+  assert _step(serv, sm, pm, sent, False, 60.0, 95.).desiredSource == 'route'
+  assert _step(serv, sm, pm, sent, True, 60.0, 95.).desiredSource == 'gas'
+  out = [_step(serv, sm, pm, sent, True, 60.0, v) for v in (62., 59., 58., 58.)]
+  out += [_step(serv, sm, pm, sent, False, 60.0, v) for v in (56., 55.)]
+  assert [(m.desiredSource, m.desiredSpeed) for m in out] == [('vturn', 62), ('vturn', 59), ('vturn', 58), ('vturn', 58),
+                                                             ('vturn', 56), ('vturn', 55)]
+
+
+@pytest.mark.parametrize('kind,source', [(1, 'cam'), (4, 'section'), (100, 'police')])
+def test_an_enforcement_limit_does_not_release_a_lower_vision_curve(monkeypatch, kind, source):
+  """Review: route 60 < vision 62 < camera 65 < floor 72 published the camera's 65."""
+  from openpilot.selfdrive.carrot.tests.test_deceleration_candidates import external_event, make_serv
+  serv, sm, pm, sent = make_serv(monkeypatch, TurnSpeedControlMode=2, AutoCurveSpeedLowerLimit=30)
+  _step(serv, sm, pm, sent, False, 60.0, 95.)
+  _step(serv, sm, pm, sent, True, 60.0, 95.)
+  assert _step(serv, sm, pm, sent, False, 60.0, 62.).desiredSpeed == 62
+  external_event(serv, kind, 65., 5.)
+  msg = _step(serv, sm, pm, sent, False, 60.0, 62.)
+  assert source in [c.source for c in msg.decelerationCandidates]
+  assert (msg.desiredSource, msg.desiredSpeed) == ('vturn', 62)
+
+
+def test_a_new_press_after_a_press_held_into_the_vision_curve_takes_the_floor_from_then(monkeypatch):
+  """Review 2 #3: held from the map's 60 into the vision curve, released, pressed again at 55: the floor starts from
+  the speed then (not the 72 left from the first press), and lifts the vision speed."""
+  from openpilot.selfdrive.carrot.tests.test_deceleration_candidates import make_serv
+  serv, sm, pm, sent = make_serv(monkeypatch, TurnSpeedControlMode=2, AutoCurveSpeedLowerLimit=30)
+  _step(serv, sm, pm, sent, False, 60.0, 95.)
+  _step(serv, sm, pm, sent, True, 60.0, 95.)
+  for vturn in (59., 58.):
+    _step(serv, sm, pm, sent, True, 60.0, vturn)
+  assert _step(serv, sm, pm, sent, False, 60.0, 56.).desiredSpeed == 56
+  sm_v = 66 / 3.6
+
+  def at(gas, vturn):
+    from openpilot.cereal import car
+    sm['carState'] = car.CarState.new_message(vEgo=sm_v, vCruise=120., gasPressed=gas)
+    serv.update_navi('', sm, pm, vturn, [], [], 300., 'gpsLocationExternal', route_preview_speed=60.0,
+                     route_preview_curve=1)
+    return sent['carrotMan'].carrotMan
+  msg = at(True, 55.)
+  assert (msg.desiredSource, msg.desiredSpeed) == ('gas', 66)
+  msg = at(False, 55.)
+  assert (msg.desiredSource, msg.desiredSpeed) == ('gas', 66)
+
+
+def test_a_press_on_the_cycle_the_source_turns_to_the_vision_curve_counts(monkeypatch):
+  from openpilot.selfdrive.carrot.tests.test_deceleration_candidates import make_serv
+  serv, sm, pm, sent = make_serv(monkeypatch, TurnSpeedControlMode=2, AutoCurveSpeedLowerLimit=30)
+  assert _step(serv, sm, pm, sent, False, 60.0, 95.).desiredSource == 'route'
+  assert _step(serv, sm, pm, sent, True, 60.0, 55.).desiredSource == 'gas'
+  msg = _step(serv, sm, pm, sent, False, 60.0, 50.)
+  assert (msg.desiredSource, msg.desiredSpeed) == ('gas', 72)
+
+
+def test_a_press_for_a_turn_does_not_lift_a_later_vision_curve(monkeypatch):
+  """Review 2 #4: pressed while the vision speed (50) was above the car (36): it was not holding the car."""
+  from openpilot.cereal import car
+  from openpilot.selfdrive.carrot.tests.test_deceleration_candidates import make_serv
+  serv, sm, pm, sent = make_serv(monkeypatch, TurnSpeedControlMode=2, AutoCurveSpeedLowerLimit=30)
+
+  def at(gas, vturn):
+    sm['carState'] = car.CarState.new_message(vEgo=36 / 3.6, vCruise=40., gasPressed=gas)
+    serv.update_navi('', sm, pm, vturn, [], [], 300., 'gpsLocationExternal', route_preview_speed=250.0,
+                     route_preview_curve=0)
+    return sent['carrotMan'].carrotMan
+  at(False, 50.)
+  at(True, 50.)
+  at(False, 50.)
+  assert not serv.gas_floor_vision
+  msg = at(False, 30.)
+  assert (msg.desiredSource, msg.desiredSpeed) == ('vturn', 30)
+
+
+def test_a_cycle_without_the_car_state_forgets_the_vision_floor(monkeypatch):
+  """Review 2 #5."""
+  from openpilot.selfdrive.carrot.tests.test_deceleration_candidates import make_serv
+  serv, sm, pm, sent = make_serv(monkeypatch, TurnSpeedControlMode=2, AutoCurveSpeedLowerLimit=30)
+  _step(serv, sm, pm, sent, False, 250.0, 56.)
+  _step(serv, sm, pm, sent, True, 250.0, 56.)
+  assert _step(serv, sm, pm, sent, False, 250.0, 50.).desiredSource == 'gas'
+  assert serv.gas_floor_vision
+  alive = sm.alive
+  sm.alive = {**alive, 'selfdriveState': False}
+  _step(serv, sm, pm, sent, False, 60.0, 250.)
+  sm.alive = alive
+  assert not serv.gas_floor_vision

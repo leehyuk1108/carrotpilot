@@ -398,3 +398,23 @@ def test_the_traverse_low_speed_switch_is_tracked_on_the_traverse_only(tmp_path)
   assert advise.drive_settings({})["TraverseLowSpeedSmooth"] == 0
   assert "TraverseLowSpeedSmooth" not in advise.car_settings({"TraverseLowSpeedSmooth": "1"}, "CHEVROLET_BOLT_EUV")
   assert advise.car_settings({"TraverseLowSpeedSmooth": "1"}, "CHEVROLET_TRAVERSE")["TraverseLowSpeedSmooth"] == 1
+
+
+def test_the_turn_exit_switch_is_tracked_on_gm_cars_only(tmp_path):
+  """TurnExitDamp (default on, every GM car) splits the analysis like the Traverse switches, on GM cars only."""
+  import json as _json
+  from openpilot.selfdrive.carrot.tuning_advice import advise
+  start = 1795490331.0
+  (tmp_path / R.PARAM_CHANGES_NAME).write_text(
+    _json.dumps({"ts": start + 200, "name": "TurnExitDamp", "prev": False, "next": 1}) + "\n")
+  for gm in ("CHEVROLET_TRAVERSE", "CHEVROLET_BOLT_EUV", "CHEVROLET_MALIBU_ASCM", "GMC_YUKON", "CADILLAC_XT4",
+             "BUICK_LACROSSE", "HOLDEN_ASTRA"):
+    assert "TurnExitDamp" in advise.tracked_settings(gm)
+    changes = R.tuning_changes(str(tmp_path), start, start + 600, advise.tracked_settings(gm))
+    assert [c["name"] for c in changes] == ["TurnExitDamp"]
+    assert advise.car_settings({"TurnExitDamp": "1"}, gm)["TurnExitDamp"] == 1
+  for other in ("HYUNDAI_IONIQ_5", "KIA_EV6", "TOYOTA_RAV4", ""):
+    assert "TurnExitDamp" not in advise.tracked_settings(other)
+    assert R.tuning_changes(str(tmp_path), start, start + 600, advise.tracked_settings(other)) == []
+    assert "TurnExitDamp" not in advise.car_settings({"TurnExitDamp": "1"}, other)
+  assert advise.drive_settings({})["TurnExitDamp"] == 0   # missing: a drive from before the switch, which ran without it

@@ -5,6 +5,8 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
+from collections import deque
 from types import SimpleNamespace
 import unittest  # noqa: TID251 -- preserve contributed process-lifetime cleanup fixtures
 from unittest.mock import patch  # noqa: TID251
@@ -26,10 +28,12 @@ class CacheExclusionTests(unittest.TestCase):
       (self.cache / name).write_text(name)
     self.env = dict(os.environ, PYTHONPATH=str(ROOT))
     tree = ast.parse((ROOT / 'openpilot/system/manager/build.py').read_text())
-    names = {'prunable_cache_files', 'prune_cache', 'is_cache_lock_failure', 'build'}
-    body = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in names]
+    names = {'prunable_cache_files', 'prune_cache', 'is_cache_lock_failure', 'build', 'BuildEta', 'eta_message'}
+    body = [n for n in tree.body if (isinstance(n, (ast.FunctionDef, ast.ClassDef)) and n.name in names) or
+            (isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id.startswith('ETA_') for t in n.targets))]
     self.ns = {'Path': Path, 'Spinner': object, 'acquire_cache_lock': acquire_cache_lock,
-               'MAX_CACHE_SIZE': 0, 'os': os, 'BASEDIR': str(ROOT), 'AGNOS': False, 'CACHE_DIR': self.cache}
+               'MAX_CACHE_SIZE': 0, 'os': os, 'BASEDIR': str(ROOT), 'AGNOS': False, 'CACHE_DIR': self.cache,
+               'time': time, 'deque': deque, 'MAX_BUILD_PROGRESS': 100, 'TOTAL_SCONS_NODES': 2705}
     exec(compile(ast.Module(body=body, type_ignores=[]), '<cache>', 'exec'), self.ns)
 
   def holder(self, code=None):

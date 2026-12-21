@@ -1,5 +1,5 @@
 /* ═══════════════════════════════════════════════════════════
-   CarrotPilot 첫 안내 (인트로)
+   HLPilot 첫 안내 (인트로)
 
    2026-12-21 다시 그림 — 사용자: "튜토리얼 디자인 싹 다 갈아엎어. 지금 당근웹의 생김새와 맞도록.
    깔끔하면서 이쁘게". 예전의 "테두리 없이 타이포로만" 무대(가운데 정렬·비네트)를 버리고,
@@ -254,8 +254,41 @@
   animation: intro-rise 560ms var(--ease-emphasized) both, intro-float 5.5s ease-in-out 1.2s infinite;
 }
 @keyframes intro-float { 50% { transform: translateY(-6px); } }
+/* HLPilot 글자 로고(2026-12-21 이름 변경). 흰 글자 그림을 마스크로 써서 글자색이
+   화면 테마를 따른다(밝은 화면에서 흰 글자가 묻히지 않게). 가로로 긴 그림이라
+   폭을 따로 잡고(높이는 폭의 약 0.27), 떠다니는 움직임은 뺀다: 글자는 가만히 있는 게 깔끔하다. */
+.intro-logo.intro-logo--wordmark {
+  width: clamp(200px, 60vw, 300px);
+  margin-top: clamp(var(--sp-xl), 9vh, 80px);
+  animation: none;
+}
+.intro-pane.is-first .intro-col > .intro-logo--wordmark { animation: intro-rise 560ms var(--ease-emphasized) both; }
+.intro-wordmark {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1008 / 273;
+  background: var(--md-on-surface);
+  -webkit-mask: var(--intro-wordmark) center / contain no-repeat;
+  mask: var(--intro-wordmark) center / contain no-repeat;
+}
+/* 로고가 주인공이고, 여러 나라 인사말은 그 아래 보조로 */
+.intro-logo--wordmark ~ .intro-cycler { height: calc(var(--intro-hero) * 1.15); margin: var(--sp-sm) 0 var(--sp-md); }
+.intro-logo--wordmark ~ .intro-cycler .intro-cyc {
+  font-size: calc(var(--intro-hero) * 0.62);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--md-on-surface-var);
+}
+/* 첫 화면 맨 아래 출처 한 줄: HL파일럿이 당근파일럿 포크임을 밝힌다 */
+.intro-fork {
+  margin: var(--sp-sm) 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--c-ink3, var(--md-outline-var));
+  text-align: center;
+}
 
-.intro-cycler { position: relative; height: calc(var(--intro-hero) * 1.45); margin-bottom: var(--sp-sm); }
+.intro-cycler { position: relative; width: 100%; height: calc(var(--intro-hero) * 1.45); margin-bottom: var(--sp-sm); }
 .intro-cyc {
   position: absolute;
   inset: 0;
@@ -736,6 +769,8 @@
   .intro-page__visual > .im { zoom: 0.86; }
   .intro-pane[data-intro-step="welcome"] .intro-col { display: flex; width: min(100%, 520px); }
   .intro-pane[data-intro-step="welcome"] .intro-logo { width: 72px; margin-top: 0; }
+  .intro-pane[data-intro-step="welcome"] .intro-logo--wordmark { width: 160px; }
+  .intro-logo--wordmark ~ .intro-cycler { height: calc(var(--intro-hero) * 0.9); margin: var(--sp-xs) 0; }
   .intro-cycler { height: calc(var(--intro-hero) * 1.2); margin: 0; }
 }
 

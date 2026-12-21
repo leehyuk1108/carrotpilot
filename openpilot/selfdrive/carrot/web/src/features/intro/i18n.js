@@ -16,6 +16,7 @@
 globalThis.CarrotIntroI18n = {
   ko: {
     restore: "기존 설정 불러오기",
+    fork_note: "HL파일럿은 당근파일럿(carrotpilot)에서 갈라져 나온 포크입니다",
     back: "이전",
     preview: "미리보기 · 저장되지 않음",
     previewClose: "닫기",
@@ -293,6 +294,7 @@ globalThis.CarrotIntroI18n = {
 
   en: {
     restore: "Restore my settings",
+    fork_note: "HLPilot is a fork of carrotpilot",
     back: "Back",
     preview: "Preview · Not saved",
     previewClose: "Close",
@@ -315,7 +317,7 @@ globalThis.CarrotIntroI18n = {
     p1d: "On ADAS or radar · corner radar too",
 
     p2: "Camera long",
-    p2d: "On the camera only · CarrotPilot drives accel",
+    p2d: "On the camera only · HLPilot drives accel",
 
     p3: "Stock",
     p3d: "Stock SCC drives accel · steering only",
@@ -580,6 +582,7 @@ globalThis.CarrotIntroI18n = {
 
   zh: {
     restore: "导入已有设置",
+    fork_note: "HLPilot 是 carrotpilot 的分支",
     back: "返回",
     preview: "预览 · 不保存",
     previewClose: "关闭",

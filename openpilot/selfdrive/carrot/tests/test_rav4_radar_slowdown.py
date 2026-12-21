@@ -120,6 +120,7 @@ def planner_input(brand, cap=80., curvature=0., risk=None, gas=False, inactive=F
   planner = NS(CP=NS(brand=brand, openpilotLongitudinalControl=True),
                mpc=NS(set_accel_limits=capture, set_cur_state=stop), coasting_param_time=0., dt=DT_MDL,
                a_desired=0., reset_decel_timer=0, output_should_stop=False,
+               e2e_1p0=False, autospeed_enabled=False, output_a_target=0.,
                v_desired_filter=NS(update=lambda value: value), parse_model=lambda _: (0., 0., 0., 0., 1.),
                update_lead_tracks=lambda _: (0, 0), vCluRatio=1.)
   with pytest.raises(StopBeforeSolver):

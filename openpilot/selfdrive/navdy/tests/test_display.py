@@ -314,6 +314,19 @@ class TestDisplay:
     assert road['navPathLeft'] != list(HIDDEN_BAND) and len(road['navPathLeft']) >= 4
     assert road['navLaneLeft'] and len(road['navVehicles']) == 1
 
+  def test_model_points_cache_matches_a_fresh_conversion(self):
+    from openpilot.selfdrive.navdy import display
+    xs, ys = [0., 5., 10., 20.], [-0., .1, .3, .6]
+    first = _model_points(xs, ys)
+    again = _model_points(list(xs), list(ys))
+    assert again == first == display._convert_model_points(xs, ys)
+    assert again is not first                          # each caller gets its own list
+    again.append((99., 9.))
+    assert _model_points(xs, ys) == first
+    assert math.copysign(1., _model_points(xs, ys)[0][1]) == -1.    # -0.0 is not served the cached 0.0
+    assert math.copysign(1., _model_points(xs, [0.] + ys[1:])[0][1]) == 1.
+    assert _model_points(["0", "5", "10"], ["0", "0", "1"]) == [(0., 0.), (5., 0.), (10., 1.)]   # no cache: as before
+
   @pytest.mark.parametrize("xs", [[-.002, 5., 10.], [-.0005, 0., 10.], [-1e-10, -2e-10, 10.]])
   def test_first_sample_noise_rule_stays_narrow(self, xs):
     ys = [0., 0., .2]

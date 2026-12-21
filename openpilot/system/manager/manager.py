@@ -97,6 +97,12 @@ def manager_init() -> UpdateStatus:
 
   get_stopping_speed(params, blocking=True)
   configure_wide_camera(params)
+  # GM 33 Hz cars step +20/-25 by default since 2026-12-21: a stored old 10/15 is cleared to 0 once. Never stops the boot.
+  try:
+    from openpilot.system.manager.gm_steer_delta import clear_old_gm_steer_delta
+    clear_old_gm_steer_delta(params)
+  except Exception:
+    pass
 
   # Create folders needed for msgq
   try:

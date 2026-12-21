@@ -53,6 +53,17 @@ A forward-attention evidence score of at least 0.9 for two seconds resets monito
 
 Healthy camera data with a missing face or uncertain model can still select the stock internal interaction fallback. Mode 0 retains stock timing; mode 1 uses the same interaction timing as unavailable-camera mode 1: 15/30/45 or 30/60/90 seconds.
 
+## Sleep warning (openpilot 1.0, no setting)
+
+The driver camera model is openpilot 1.0's Super Leicht 2, with the sleep probability threshold of 0.5 tuned for it (0.75 for the previous model).
+
+With monitoring on and the camera in use, engaged or not, a full-screen "졸음 감지 · 주의하세요" (sleep detected, pay attention) alert with a prompt sound appears once all of this holds for 10 s:
+
+- the sleep probability is above 0.5, the phone probability at most 0.1, and the head has moved within 15° over the last 5 s;
+- the car is above 10 km/h, a face is detected and the model is confident.
+
+It shows at most 3 times a drive, 60 s apart. An ordinary DM alert (levels 1 to 3) takes precedence. It only alerts: awareness time, lockout and forced deceleration are unchanged. A change of engagement, low speed, a lost face or a missing camera sample restarts the 10 s count.
+
 ## When camera monitoring is unavailable
 
 Missing hardware, faults, malformed output or interrupted data automatically select interaction monitoring. This does not identify the physical fault, and no installation setting is required. Two seconds of healthy camera data restore camera monitoring without resetting monitoring progress merely because its source changed.

@@ -229,6 +229,8 @@ class DriverMonitoring2(DriverMonitoring):
       self.grace_started = -math.inf
 
   def run_without_camera(self, response, enabled, lowspeed, wrong_gear):
+    # No camera sample: a sleep stretch has to start over once the camera is back.
+    self.always_on_sleep_filter.reset()
     self.face_detected = False
     self.driver_distracted = False
     self.is_model_uncertain = True

@@ -2,15 +2,15 @@
 
 [한국어](../ko/carrot-web.md)
 
-Carrot Web is a local web interface for viewing and managing carrotpilot from a phone, tablet, or PC connected to the same network as the device. It provides driving status, settings, logs, updates, and diagnostic tools.
+Carrot Web is a local web interface for viewing and managing HLPilot from a phone, tablet, or PC connected to the same network as the device. It provides driving status, settings, logs, updates, and diagnostic tools.
 
 > [!WARNING]
 > Do not operate Carrot Web while driving. Change settings, select logs, enter terminal commands, and run tools only after parking safely.
 
 ## Connecting
 
-1. Connect the carrotpilot device and your browser device to the same Wi-Fi network or hotspot.
-2. Find the carrotpilot device IP address.
+1. Connect the HLPilot device and your browser device to the same Wi-Fi network or hotspot.
+2. Find the HLPilot device IP address.
 3. Open `http://device-IP:7000` in the browser.
 
 Example: `http://192.168.0.25:7000`
@@ -47,7 +47,7 @@ A wide display (a PC, a tablet, an unfolded Fold, a phone held sideways) shows t
 | Page | Main purpose |
 |---|---|
 | Drive | Live road video, HUD and driving data, screen-recording control, and recorded-log replay |
-| Settings | carrotpilot and device settings, search, favorites, profiles, and change history |
+| Settings | HLPilot and device settings, search, favorites, profiles, and change history |
 | Tools | Vehicle and language selection, web layout, Git management, backup/restore, and system actions |
 | Logs | Dashcam routes, playback, analysis and upload, plus screen-recording playback and download |
 | Terminal | Device terminal and time-limited remote-support sessions |
@@ -164,11 +164,11 @@ Recorded replay may stop automatically when real driving begins.
 
 ## Settings page
 
-The large words `carrotpilot` and `Device` at the top of Settings are its two tabs; the bold, dark one is the current tab.
+The large words `HLPilot` and `Device` at the top of Settings are its two tabs; the bold, dark one is the current tab.
 
 ### Beginner mode
 
-The top of the `carrotpilot` tab has a `Beginner` / `Expert · all settings` switch (from 2026-12-21). **Beginner is the default**, and an updated device also opens in beginner mode at first. The choice is saved on the device (web setting `settings_mode`), so every browser on that device sees the same view.
+The top of the `HLPilot` tab has a `Beginner` / `Expert · all settings` switch (from 2026-12-21). **Beginner is the default**, and an updated device also opens in beginner mode at first. The choice is saved on the device (web setting `settings_mode`), so every browser on that device sees the same view.
 
 - **Beginner:** one page of the settings a new driver needs instead of search and groups. The rows change the same settings as the expert page, so both always show the same values.
   - **Curve hug** (steering): a single number. `0` is the default (live ratio `SteerRatioRate` 80%); each `+` adds 2% and holds the car further inside a curve, each `−` takes 2% away and holds it further outside. The range is `−5` (70%) to `+10` (100%, the learned ratio as it is). The current rate shows right under the big number, as in `SR rate 82%`. With a fixed steer ratio (`CustomSR` above 10) the row says this number does nothing, and `Use the learned ratio` sets `CustomSR` back to 0.
@@ -350,7 +350,7 @@ The **Tools → Tuning from the last drive card** shows a steering-tuning sugges
 - **Reading the card:** the one line at the top is what to do: `Keep your current settings`, or `Change one value: Lateral accel limit 35 → 40 (3.5 → 4.0 m/s²)`.
   - Below it, **Settings checked** lists each setting on one row: its name, its key (e.g. `LateralTorqueKiV`), the value the drive used, **Keep/Change** and a short reason (`Changing it makes no difference`, …). Values are the numbers you type in the settings page; the brackets give their meaning (e.g. `70 (0.70)`).
   - Tap a row to jump to that setting in the settings page. With a suggested change, **Change it in settings** takes you there, or press **Apply**.
-- **Suggestion:** the comma replays the drive's own curves (simulation) with one value changed by one step at a time: the lateral accel limit (`LateralAccelLimit` ±0.5), the lateral jerk limit (`LatJerkMax` ±1.0), steering I (`LateralTorqueKiV` ±0.20), steering Kf (`LateralTorqueKf` ±0.10), the torque-limit P filter (off ↔ 0.3 s) and the GM torque rise and fall rates (`CustomSteerDeltaUp` ±2, `CustomSteerDeltaDown` ±3). The torque rates start from 0 (the car's own: 10 up, 15 down on the Traverse) and stay inside what the panda allows (12 up, 25 down on the Traverse). Steering I, P, Kf and Kd are only looked at with `Custom torque tuning` (`LateralTorqueCustom`) on.
+- **Suggestion:** the comma replays the drive's own curves (simulation) with one value changed by one step at a time: the lateral accel limit (`LateralAccelLimit` ±0.5), the lateral jerk limit (`LatJerkMax` ±1.0), steering I (`LateralTorqueKiV` ±0.20), steering Kf (`LateralTorqueKf` ±0.10), the torque-limit P filter (off ↔ 0.3 s) and the GM torque rise and fall rates (`CustomSteerDeltaUp` ±2, `CustomSteerDeltaDown` ±3). The torque rates start from 0 (the car's own: 20 up, 25 down on the 33 Hz GM cars like the Traverse since 2026-12-21, 10/15 before) and stay inside what the panda allows (20 up, 25 down; 12 up before 2026-12-17). A drive a 33 Hz GM car made before 2026-12-21 is replayed with the 10/15 it ran with and gets no torque rate advice (a raise against 10/15 would be a cut from today's 20/25). This update drops earlier advice results and analyses afresh. Steering I, P, Kf and Kd are only looked at with `Custom torque tuning` (`LateralTorqueCustom`) on.
   - The car's response is a model fitted to that drive. The same setting replayed with that response changed by 10 % is the noise; only differences larger than that count.
   - A change is suggested only if it helps in most curves (60 % or more) and hardly any get worse, cuts the error by more than 8 % or the drift to the outside by more than 3 cm, and adds no jitter, straight-line error, torque let-go at the limit or time at the limit. Otherwise it says **Keep the current values**.
   - Steering P is shown for reference only (the simulation once judged P differently from the real car, so P is decided from real drives). Steering Kd too: Kd reacts to sensor noise, and the replay has none.

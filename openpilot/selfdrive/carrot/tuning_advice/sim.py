@@ -30,6 +30,12 @@ LA_GRID = np.arange(-4.5, 4.5001, 0.02)
 LA_BINS = np.arange(-4.5, 4.51, 0.25)
 
 
+# In every drive's params since 2026-12-21 (openpilot system/manager/gm_steer_delta.py). Before that the GM 33 Hz cars
+# stepped +10/-15 by default; now +20/-25.
+GM_STEPS_MARK = "GmSteerDelta1015Cleared"
+OLD_33HZ_STEPS = (10, 15)
+
+
 class StandInParams:
   """Read-only Params for the simulator: initData values plus the setting under test; writes are dropped."""
   values: dict[str, bytes] = {}
@@ -213,6 +219,9 @@ class Simulator:
     })
     self.base_params = dict(params)
     self.curve = curve
+    from opendbc.car.gm.values import FROGPILOT_STEER_TIMING_CAR
+    # a drive from before the 33 Hz cars' own steps became 20/25: replay it with the steps it ran with
+    self.old_steps = GM_STEPS_MARK not in params and self.CP.carFingerprint in FROGPILOT_STEER_TIMING_CAR
 
   def controller(self, overrides: dict[str, int]):
     from opendbc.car.gm.values import CarControllerParams
@@ -224,7 +233,20 @@ class Simulator:
     lac = LatControlTorque(self.CP, ci)
     lac.params = StandInParams()
     lac.read_torque_limit_p_filter()
-    return lac, self.torque_limits(CarControllerParams(self.CP))
+    return lac, self.torque_limits(self.own_steps(CarControllerParams(self.CP)))
+
+  def own_steps(self, gm):
+    """The car's own torque steps as the drive had them (+10/-15 on a 33 Hz GM car before 2026-12-21)."""
+    if self.old_steps:
+      gm.STEER_DELTA_UP, gm.STEER_DELTA_DOWN = OLD_33HZ_STEPS
+    return gm
+
+  def steps_in_effect(self) -> tuple[int, int]:
+    """(up, down) the drive's car controller stepped by, its CustomSteerDelta* settings included."""
+    from opendbc.car.gm.values import CarControllerParams
+    StandInParams.values = self.base_params
+    gm = self.torque_limits(self.own_steps(CarControllerParams(self.CP)))
+    return int(gm.STEER_DELTA_UP), int(gm.STEER_DELTA_DOWN)
 
   def torque_limits(self, gm):
     """The GM car controller's CustomSteerMax / CustomSteerDeltaUp / CustomSteerDeltaDown, clipped as it does."""
@@ -240,8 +262,11 @@ class Simulator:
 
   def car_torque_limits(self) -> dict[str, tuple[int, int]]:
     """{setting: (the car's own value, the most a setting may give)} for the GM torque rate limits, before any
-    CustomSteerDelta* setting (a 0 setting keeps the car's own)."""
+    CustomSteerDelta* setting (a 0 setting keeps the car's own). None for a 33 Hz GM drive from before 2026-12-21: a value
+    advised against its +10/-15 would move the other way from today's +20/-25."""
     from opendbc.car.gm.values import CarControllerParams
+    if self.old_steps:
+      return {}
     gm = CarControllerParams(self.CP)
     return {"CustomSteerDeltaUp": (int(gm.STEER_DELTA_UP), int(gm.max_custom_steer_delta_up())),
             "CustomSteerDeltaDown": (int(gm.STEER_DELTA_DOWN), int(gm.PANDA_MAX_RATE_DOWN))}

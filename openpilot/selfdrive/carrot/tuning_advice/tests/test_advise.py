@@ -163,3 +163,17 @@ def test_a_review_against_an_older_format_is_not_judged():
   r = A.change_review(new, [old])
   assert r["param"] == "LateralTorqueKpV" and r["better"] >= 2 and r["verdict"] == "unclear"
   assert "LateralTorqueKf" in r["missing_keys"] and "CustomSteerMax" in r["missing_keys"]
+
+
+def test_change_review_sees_the_steps_change_under_the_same_setting():
+  """Codex review 2 (2026-12-21): a stored 0 meant +10/-15 before the update and +20/-25 after it; with TurnExitDamp
+  switched on at the same time, the two drives differ in more than one thing."""
+  before = {"route": "a", "settings": dict(SETTINGS, TurnExitDamp=0), "steps": [10, 15], "metrics": {"lat_minutes": 10}}
+  after = {"route": "b", "settings": dict(SETTINGS, TurnExitDamp=1), "steps": [20, 25], "metrics": {"lat_minutes": 10}}
+  r = A.change_review(after, [before])
+  assert r["comparable"] is False and set(r["changed"]) == {"TurnExitDamp", "CustomSteerDeltaUp", "CustomSteerDeltaDown"}
+  # the steps alone: the step settings are the one thing that changed for the car
+  r = A.change_review(dict(after, settings=dict(SETTINGS, TurnExitDamp=0), steps=[20, 15]), [before])
+  assert r["comparable"] is True and r["changed"] == ["CustomSteerDeltaUp"] and (r["before"], r["after"]) == (10, 20)
+  # an older history entry without steps: compared on the settings as before
+  assert A.change_review(after, [{k: v for k, v in before.items() if k != "steps"}])["changed"] == ["TurnExitDamp"]

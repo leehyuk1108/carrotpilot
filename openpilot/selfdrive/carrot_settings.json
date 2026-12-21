@@ -164,6 +164,18 @@
     "not_hyundai": {
       "vehicle": "brand",
       "ne": "hyundai"
+    },
+    "e2e_long_1p0": {
+      "all": [
+        {
+          "param": "ExperimentalAutospeed",
+          "eq": 1
+        },
+        {
+          "param": "ExperimentalMode",
+          "eq": 1
+        }
+      ]
     }
   },
   "menu": [
@@ -386,7 +398,8 @@
                     "LateralTorqueKd",
                     "LatTorqueLimitPFilter",
                     "TraverseCurveSmooth",
-                    "TraverseLowSpeedSmooth"
+                    "TraverseLowSpeedSmooth",
+                    "TurnExitDamp"
                   ]
                 },
                 {
@@ -505,7 +518,8 @@
                   "zh": "驾驶模式",
                   "params": [
                     "MyDrivingMode",
-                    "MyDrivingModeAuto"
+                    "MyDrivingModeAuto",
+                    "ExperimentalAutospeed"
                   ]
                 },
                 {
@@ -2055,6 +2069,44 @@
       ]
     },
     {
+      "group": "조향토크",
+      "name": "TurnExitDamp",
+      "title": "저속 회전 끝 핸들 넘침 줄이기(켜짐, GM)",
+      "descr": "시속 40km 아래에서 교차로 회전을 끝내고 핸들을 풀 때 핸들이 중앙을 지나 반대쪽으로 크게 넘어가는 현상을 줄입니다(2026-12-21, GM 전 차종). 트래버스는 조향 토크 변화 한도를 20/25로 올린 뒤 핸들을 감는 힘은 좋아졌지만, 회전을 풀 때도 토크가 빨리 붙어 핸들이 초당 250~490°로 돌아오고 반대 토크가 0.2~0.8초 늦게 붙어 40~80°까지 넘어갔습니다(12/17~20 손 놓은 회전 끝 49번 중 9번). 켜면 핸들이 중앙 쪽으로, 또는 목표각을 지나쳐 초당 100°보다 빨리 돌 때만 그 넘는 속도에 비례해(초당 1°마다 토크 0.15%) 반대 방향으로 잡아 줍니다. 중앙과 목표각 근처 10°에서는 서서히 늘고 줄어 갑자기 바뀌지 않습니다. 핸들을 감아 들어가는 동안(목표각이 아직 앞에 있을 때), 천천히 도는 동안, 운전자가 핸들을 잡고 있을 때(놓으면 0.3초에 걸쳐 돌아옴), 반대 방향 다음 회전으로 바로 이어질 때(목표각이 중앙 너머 20° 넘게)는 켜든 끄든 같아서 회전 진입의 힘은 그대로입니다. 시속 30km 아래에서 다 쓰고 30~40km에서 줄여 40km부터는 쓰지 않습니다. 기록 재생에서 트래버스의 크게 넘친 8장면이 평균 51°에서 40°로 줄었지만(없어지지는 않음), 회전을 빠져나올 때 핸들이 조금(평균 1°쯤) 늦게 풀립니다. 다른 GM 차: 말리부 기록(시속 40km 아래 51분)에서는 핸들이 빠르게 풀려도 매번 목표각에서 멈춰 이런 넘침이 없었고, 재생에서도 켜든 끄든 거의 같았습니다(10/15와 20/25 모두). 볼트는 저속 기록이 6분뿐이라 확인하지 못했습니다. 실차 검증 전입니다. 주행 중에 바꾸면 약 1초 안에 전환을 시작해 1초에 걸쳐 서서히 넘어갑니다.",
+      "egroup": "LAT_TQ",
+      "etitle": "Less Wheel Overshoot out of Slow Turns (on, GM)",
+      "edescr": "Reduces the wheel swinging far past centre when letting go of an intersection turn below 40 km/h (2026-12-21, every GM car). On the Traverse, with the steering torque rate limits at 20/25 the wheel turns in with more strength, but the torque also comes on fast when letting go, so the wheel spins back at 250-490 deg/s and the opposite torque comes 0.2-0.8 s late, swinging 40-80 deg past (9 of 49 hands-off turn exits, 12/17-20). On: only while the wheel turns toward centre, or past the target angle, faster than 100 deg/s, it is held back in proportion to the speed above that (0.15% torque per deg/s). Near centre and the target it grows and shrinks over 10 deg, never jumping. Turning in toward a target still ahead, turning slowly, the driver holding the wheel (back over 0.3 s after letting go) and letting go straight into the next turn the other way (target more than 20 deg beyond centre) are the same on or off, so the turn-in keeps its strength. All of it below 30 km/h, less over 30-40 km/h, none from 40. In log replays the Traverse's 8 largest overshoots fell from 51 to 40 deg on average (smaller, not gone), but the wheel unwinds slightly later out of the turn (about 1 deg on average). Other GM cars: in the Malibu's logs (51 min below 40 km/h) the wheel stopped at the target every time it let go fast, so it does not swing past like this, and the replay came out about the same on or off (at 10/15 and at 20/25). The Bolts had only 6 min below 40 km/h, too little to check. Not yet checked in the car. Changed while driving, the switch starts within about a second and fades over 1 s.",
+      "cgroup": "转向",
+      "ctitle": "低速出弯方向盘回正过冲抑制（开，GM）",
+      "cdescr": "在 40km/h 以下结束路口转弯、方向盘回正时，减少方向盘越过中位向反方向大幅多转的现象（2026-12-21，所有 GM 车型）。Traverse 把转向扭矩变化上限调到 20/25 后打方向更有力，但回正时扭矩也上得快，方向盘以每秒 250~490° 转回，反向扭矩晚 0.2~0.8 秒，最多越过 40~80°（12/17~20 放手出弯 49 次中 9 次）。开启后，只在方向盘朝中位方向或越过目标角、转速超过每秒 100° 时，按超出的转速（每 1°/s 扭矩 0.15%）反向拉住。在中位和目标角附近 10° 内逐渐增减，不会突变。向目标角打方向（目标角仍在前方）、慢速转动、驾驶员握着方向盘（松手后 0.3 秒内逐渐恢复）、以及直接接反方向下一个弯（目标角越过中位 20° 以上）时两种设置相同，入弯力度不变。30km/h 以下全部使用，30~40km/h 逐渐减弱，40km/h 起不使用。日志回放中 Traverse 的 8 次大幅过冲平均从 51° 减到 40°（减小但未消失），但出弯时方向盘回正稍晚（平均约 1°）。其他 GM 车型：Malibu 日志（40km/h 以下 51 分钟）中方向盘快速回正时每次都停在目标角，没有这种过冲，回放中开关结果也几乎相同（10/15 和 20/25 都是）。Bolt 低速日志只有 6 分钟，无法确认。尚未实车验证。行驶中更改时约 1 秒内开始切换，并在 1 秒内逐渐过渡。",
+      "hidden_brands": ["body", "chrysler", "ford", "honda", "hyundai", "mazda", "nissan", "psa", "rivian", "subaru", "tesla", "toyota", "volkswagen"],
+      "min": 0,
+      "max": 1,
+      "default": 1,
+      "unit": 1,
+      "control": "toggle",
+      "risk": "high",
+      "inactive_when": [
+        {
+          "when": {
+            "vehicle": "brand",
+            "ne": "gm"
+          },
+          "ko": "GM 차에서만 쓰입니다.",
+          "en": "Used only on GM cars.",
+          "zh": "仅用于 GM 车型。"
+        },
+        {
+          "when": {
+            "ref": "no_torque_steering"
+          },
+          "ko": "이 차는 지금 설정으로 토크 조향 제어를 쓰지 않습니다(조향각 또는 PID 조향).",
+          "en": "With the current settings this car does not use torque steering control (angle or PID steering).",
+          "zh": "按当前设置，此车不使用扭矩转向控制（转角或 PID 转向）。"
+        }
+      ]
+    },
+    {
       "group": "레인모드",
       "name": "LatMpcPathCost",
       "title": "*LATMPC.PathCost(200)",
@@ -2202,13 +2254,13 @@
       "group": "조향토크",
       "name": "CustomSteerDeltaUp",
       "title": "_CustomSteerDeltaUp(0)",
-      "descr": "조향 힘을 얼마나 빨리 키울지 정합니다(명령 한 번에 늘릴 수 있는 양). 올리면 핸들을 더 빨리 감고, 내리면 천천히 감습니다. 0이면 차 기본값입니다. 현대·기아·제네시스, 토요타, 혼다, GM에서만 쓰이고, GM은 안전장치 한도에 맞게 잘립니다(최대 20). 현대 계열이 아니면 주행 중 0으로 되돌린 값은 다음 주행부터 적용됩니다.",
+      "descr": "조향 힘을 얼마나 빨리 키울지 정합니다(명령 한 번에 늘릴 수 있는 양). 올리면 핸들을 더 빨리 감고, 내리면 천천히 감습니다. 0이면 차 기본값입니다. 현대·기아·제네시스, 토요타, 혼다, GM에서만 쓰이고, GM은 안전장치 한도에 맞게 잘립니다(최대 20). 현대 계열이 아니면 주행 중 0으로 되돌린 값은 다음 주행부터 적용됩니다. 트래버스와 같은 33 Hz GM 차(트래버스·말리부·볼트·트레일블레이저 등)의 차 기본값은 2026-12-21부터 20입니다(그전 10). 옛 기본값 10을 저장해 둔 차는 업데이트 뒤 첫 부팅 때 한 번 0으로 바뀌고, 그 뒤에 다시 넣은 값은 그대로 둡니다.",
       "egroup": "LAT_TQ",
       "etitle": "_CustomSteerDeltaUp(0)",
-      "edescr": "Sets how fast steering force may rise (the most it can grow per command). Higher winds the wheel in faster; lower, slower. 0 = the car's default. Used only on Hyundai/Kia/Genesis, Toyota, Honda and GM; on GM it is cut to the safety limit (at most 20). Except on Hyundai-group cars, setting it back to 0 while driving takes effect from the next drive.",
+      "edescr": "Sets how fast steering force may rise (the most it can grow per command). Higher winds the wheel in faster; lower, slower. 0 = the car's default. Used only on Hyundai/Kia/Genesis, Toyota, Honda and GM; on GM it is cut to the safety limit (at most 20). Except on Hyundai-group cars, setting it back to 0 while driving takes effect from the next drive. On the GM cars with the Traverse's 33 Hz timing (Traverse, Malibu, Bolt, Trailblazer and others) the car's default is 20 since 2026-12-21 (10 before). A stored old default of 10 is cleared to 0 once at the first boot after the update; a value set again after that is kept.",
       "cgroup": "转向",
       "ctitle": "自定义转向增大斜率(0)",
-      "cdescr": "设定转向力增大的速度（每条指令最多能增加多少）。数值越高方向盘打得越快，越低越慢。0 表示用车辆默认值。只在现代/起亚/捷尼赛思、丰田、本田、GM 上使用；GM 会按安全限制截断（最多 20）。除现代系外，行驶中改回 0 要到下次行车才生效。",
+      "cdescr": "设定转向力增大的速度（每条指令最多能增加多少）。数值越高方向盘打得越快，越低越慢。0 表示用车辆默认值。只在现代/起亚/捷尼赛思、丰田、本田、GM 上使用；GM 会按安全限制截断（最多 20）。除现代系外，行驶中改回 0 要到下次行车才生效。与 Traverse 相同 33 Hz 时序的 GM 车型（Traverse、Malibu、Bolt、Trailblazer 等）自 2026-12-21 起车辆默认值为 20（之前为 10）。保存了旧默认值 10 的车辆会在更新后首次启动时一次性改为 0，之后再设的值保持不变。",
       "min": 0,
       "max": 50,
       "default": 0,
@@ -2250,13 +2302,13 @@
       "group": "조향토크",
       "name": "CustomSteerDeltaDown",
       "title": "_CustomSteerDeltaDown(0)",
-      "descr": "조향 힘을 얼마나 빨리 줄일지 정합니다(명령 한 번에 줄일 수 있는 양). 올리면 핸들을 더 빨리 풀고, 내리면 천천히 풉니다. 0이면 차 기본값입니다. 현대·기아·제네시스, 토요타, 혼다, GM에서만 쓰이고, GM은 최대 25까지만 씁니다. 현대 계열이 아니면 주행 중 0으로 되돌린 값은 다음 주행부터 적용됩니다.",
+      "descr": "조향 힘을 얼마나 빨리 줄일지 정합니다(명령 한 번에 줄일 수 있는 양). 올리면 핸들을 더 빨리 풀고, 내리면 천천히 풉니다. 0이면 차 기본값입니다. 현대·기아·제네시스, 토요타, 혼다, GM에서만 쓰이고, GM은 최대 25까지만 씁니다. 현대 계열이 아니면 주행 중 0으로 되돌린 값은 다음 주행부터 적용됩니다. 트래버스와 같은 33 Hz GM 차(트래버스·말리부·볼트·트레일블레이저 등)의 차 기본값은 2026-12-21부터 25입니다(그전 15). 옛 기본값 15를 저장해 둔 차는 업데이트 뒤 첫 부팅 때 한 번 0으로 바뀌고, 그 뒤에 다시 넣은 값은 그대로 둡니다.",
       "egroup": "LAT_TQ",
       "etitle": "_CustomSteerDeltaDown(0)",
-      "edescr": "Sets how fast steering force may fall (the most it can drop per command). Higher releases the wheel faster; lower, slower. 0 = the car's default. Used only on Hyundai/Kia/Genesis, Toyota, Honda and GM; GM uses at most 25. Except on Hyundai-group cars, setting it back to 0 while driving takes effect from the next drive.",
+      "edescr": "Sets how fast steering force may fall (the most it can drop per command). Higher releases the wheel faster; lower, slower. 0 = the car's default. Used only on Hyundai/Kia/Genesis, Toyota, Honda and GM; GM uses at most 25. Except on Hyundai-group cars, setting it back to 0 while driving takes effect from the next drive. On the GM cars with the Traverse's 33 Hz timing (Traverse, Malibu, Bolt, Trailblazer and others) the car's default is 25 since 2026-12-21 (15 before). A stored old default of 15 is cleared to 0 once at the first boot after the update; a value set again after that is kept.",
       "cgroup": "转向",
       "ctitle": "自定义转向减小斜率(0)",
-      "cdescr": "设定转向力减小的速度（每条指令最多能减少多少）。数值越高方向盘松得越快，越低越慢。0 表示用车辆默认值。只在现代/起亚/捷尼赛思、丰田、本田、GM 上使用；GM 最多只用到 25。除现代系外，行驶中改回 0 要到下次行车才生效。",
+      "cdescr": "设定转向力减小的速度（每条指令最多能减少多少）。数值越高方向盘松得越快，越低越慢。0 表示用车辆默认值。只在现代/起亚/捷尼赛思、丰田、本田、GM 上使用；GM 最多只用到 25。除现代系外，行驶中改回 0 要到下次行车才生效。与 Traverse 相同 33 Hz 时序的 GM 车型（Traverse、Malibu、Bolt、Trailblazer 等）自 2026-12-21 起车辆默认值为 25（之前为 15）。保存了旧默认值 15 的车辆会在更新后首次启动时一次性改为 0，之后再设的值保持不变。",
       "min": 0,
       "max": 50,
       "default": 0,
@@ -2459,7 +2511,17 @@
       "max": 10,
       "default": 0,
       "unit": 1,
-      "display_unit": "percent"
+      "display_unit": "percent",
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "e2e_long_1p0"
+          },
+          "ko": "E2E 가감속 제어가 켜져 있고 실험 모드로 달리고 있어 이 값은 쓰이지 않습니다(실험 모드를 끄면 다시 쓰입니다).",
+          "en": "E2E longitudinal control is on and Experimental mode is in use, so this value is not used (it is used again with Experimental mode off).",
+          "zh": "E2E 纵向控制已开启且正在使用实验模式，此值不被使用（关闭实验模式后恢复使用）。"
+        }
+      ]
     },
     {
       "group": "크루즈",
@@ -2658,7 +2720,17 @@
       "min": 1,
       "max": 250,
       "default": 160,
-      "unit": 5
+      "unit": 5,
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "e2e_long_1p0"
+          },
+          "ko": "E2E 가감속 제어가 켜져 있고 실험 모드로 달리고 있어 이 값은 쓰이지 않습니다(실험 모드를 끄면 다시 쓰입니다).",
+          "en": "E2E longitudinal control is on and Experimental mode is in use, so this value is not used (it is used again with Experimental mode off).",
+          "zh": "E2E 纵向控制已开启且正在使用实验模式，此值不被使用（关闭实验模式后恢复使用）。"
+        }
+      ]
     },
     {
       "group": "가속설정",
@@ -2674,7 +2746,17 @@
       "min": 1,
       "max": 250,
       "default": 160,
-      "unit": 5
+      "unit": 5,
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "e2e_long_1p0"
+          },
+          "ko": "E2E 가감속 제어가 켜져 있고 실험 모드로 달리고 있어 이 값은 쓰이지 않습니다(실험 모드를 끄면 다시 쓰입니다).",
+          "en": "E2E longitudinal control is on and Experimental mode is in use, so this value is not used (it is used again with Experimental mode off).",
+          "zh": "E2E 纵向控制已开启且正在使用实验模式，此值不被使用（关闭实验模式后恢复使用）。"
+        }
+      ]
     },
     {
       "group": "가속설정",
@@ -2690,7 +2772,17 @@
       "min": 1,
       "max": 250,
       "default": 120,
-      "unit": 5
+      "unit": 5,
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "e2e_long_1p0"
+          },
+          "ko": "E2E 가감속 제어가 켜져 있고 실험 모드로 달리고 있어 이 값은 쓰이지 않습니다(실험 모드를 끄면 다시 쓰입니다).",
+          "en": "E2E longitudinal control is on and Experimental mode is in use, so this value is not used (it is used again with Experimental mode off).",
+          "zh": "E2E 纵向控制已开启且正在使用实验模式，此值不被使用（关闭实验模式后恢复使用）。"
+        }
+      ]
     },
     {
       "group": "가속설정",
@@ -2706,7 +2798,17 @@
       "min": 1,
       "max": 250,
       "default": 100,
-      "unit": 5
+      "unit": 5,
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "e2e_long_1p0"
+          },
+          "ko": "E2E 가감속 제어가 켜져 있고 실험 모드로 달리고 있어 이 값은 쓰이지 않습니다(실험 모드를 끄면 다시 쓰입니다).",
+          "en": "E2E longitudinal control is on and Experimental mode is in use, so this value is not used (it is used again with Experimental mode off).",
+          "zh": "E2E 纵向控制已开启且正在使用实验模式，此值不被使用（关闭实验模式后恢复使用）。"
+        }
+      ]
     },
     {
       "group": "가속설정",
@@ -2722,7 +2824,17 @@
       "min": 1,
       "max": 250,
       "default": 80,
-      "unit": 5
+      "unit": 5,
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "e2e_long_1p0"
+          },
+          "ko": "E2E 가감속 제어가 켜져 있고 실험 모드로 달리고 있어 이 값은 쓰이지 않습니다(실험 모드를 끄면 다시 쓰입니다).",
+          "en": "E2E longitudinal control is on and Experimental mode is in use, so this value is not used (it is used again with Experimental mode off).",
+          "zh": "E2E 纵向控制已开启且正在使用实验模式，此值不被使用（关闭实验模式后恢复使用）。"
+        }
+      ]
     },
     {
       "group": "가속설정",
@@ -2738,7 +2850,17 @@
       "min": 1,
       "max": 250,
       "default": 70,
-      "unit": 5
+      "unit": 5,
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "e2e_long_1p0"
+          },
+          "ko": "E2E 가감속 제어가 켜져 있고 실험 모드로 달리고 있어 이 값은 쓰이지 않습니다(실험 모드를 끄면 다시 쓰입니다).",
+          "en": "E2E longitudinal control is on and Experimental mode is in use, so this value is not used (it is used again with Experimental mode off).",
+          "zh": "E2E 纵向控制已开启且正在使用实验模式，此值不被使用（关闭实验模式后恢复使用）。"
+        }
+      ]
     },
     {
       "group": "가속설정",
@@ -2754,7 +2876,17 @@
       "min": 1,
       "max": 250,
       "default": 60,
-      "unit": 5
+      "unit": 5,
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "e2e_long_1p0"
+          },
+          "ko": "E2E 가감속 제어가 켜져 있고 실험 모드로 달리고 있어 이 값은 쓰이지 않습니다(실험 모드를 끄면 다시 쓰입니다).",
+          "en": "E2E longitudinal control is on and Experimental mode is in use, so this value is not used (it is used again with Experimental mode off).",
+          "zh": "E2E 纵向控制已开启且正在使用实验模式，此值不被使用（关闭实验模式后恢复使用）。"
+        }
+      ]
     },
     {
       "group": "주행튜닝",
@@ -5366,7 +5498,17 @@
           "4 快速跟随",
           "5 最大跟随（测试）"
         ]
-      }
+      },
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "e2e_long_1p0"
+          },
+          "ko": "E2E 가감속 제어가 켜져 있고 실험 모드로 달리고 있어 이 값은 쓰이지 않습니다(실험 모드를 끄면 다시 쓰입니다).",
+          "en": "E2E longitudinal control is on and Experimental mode is in use, so this value is not used (it is used again with Experimental mode off).",
+          "zh": "E2E 纵向控制已开启且正在使用实验模式，此值不被使用（关闭实验模式后恢复使用）。"
+        }
+      ]
     },
     {
       "group": "차량간격",
@@ -5412,7 +5554,17 @@
           "4 快速跟随",
           "5 最大跟随（测试）"
         ]
-      }
+      },
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "e2e_long_1p0"
+          },
+          "ko": "E2E 가감속 제어가 켜져 있고 실험 모드로 달리고 있어 이 값은 쓰이지 않습니다(실험 모드를 끄면 다시 쓰입니다).",
+          "en": "E2E longitudinal control is on and Experimental mode is in use, so this value is not used (it is used again with Experimental mode off).",
+          "zh": "E2E 纵向控制已开启且正在使用实验模式，此值不被使用（关闭实验模式后恢复使用）。"
+        }
+      ]
     },
     {
       "group": "차량간격",
@@ -5458,7 +5610,17 @@
           "4 快速跟随",
           "5 最大跟随（测试）"
         ]
-      }
+      },
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "e2e_long_1p0"
+          },
+          "ko": "E2E 가감속 제어가 켜져 있고 실험 모드로 달리고 있어 이 값은 쓰이지 않습니다(실험 모드를 끄면 다시 쓰입니다).",
+          "en": "E2E longitudinal control is on and Experimental mode is in use, so this value is not used (it is used again with Experimental mode off).",
+          "zh": "E2E 纵向控制已开启且正在使用实验模式，此值不被使用（关闭实验模式后恢复使用）。"
+        }
+      ]
     },
     {
       "group": "차량간격",
@@ -5504,7 +5666,17 @@
           "4 快速跟随",
           "5 最大跟随（测试）"
         ]
-      }
+      },
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "e2e_long_1p0"
+          },
+          "ko": "E2E 가감속 제어가 켜져 있고 실험 모드로 달리고 있어 이 값은 쓰이지 않습니다(실험 모드를 끄면 다시 쓰입니다).",
+          "en": "E2E longitudinal control is on and Experimental mode is in use, so this value is not used (it is used again with Experimental mode off).",
+          "zh": "E2E 纵向控制已开启且正在使用实验模式，此值不被使用（关闭实验模式后恢复使用）。"
+        }
+      ]
     },
     {
       "group": "차량간격",
@@ -5550,7 +5722,17 @@
           "4 快速跟随",
           "5 最大跟随（测试）"
         ]
-      }
+      },
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "e2e_long_1p0"
+          },
+          "ko": "E2E 가감속 제어가 켜져 있고 실험 모드로 달리고 있어 이 값은 쓰이지 않습니다(실험 모드를 끄면 다시 쓰입니다).",
+          "en": "E2E longitudinal control is on and Experimental mode is in use, so this value is not used (it is used again with Experimental mode off).",
+          "zh": "E2E 纵向控制已开启且正在使用实验模式，此值不被使用（关闭实验模式后恢复使用）。"
+        }
+      ]
     },
     {
       "group": "차량간격",
@@ -5708,6 +5890,14 @@
           "ko": "이 차는 레이더를 쓰지 않습니다(지난 시동 기준).",
           "en": "This car runs without radar (as of the last start).",
           "zh": "此车不使用雷达（以上次启动为准）。"
+        },
+        {
+          "when": {
+            "ref": "e2e_long_1p0"
+          },
+          "ko": "E2E 가감속 제어가 켜져 있고 실험 모드로 달리고 있어 이 값은 쓰이지 않습니다(실험 모드를 끄면 다시 쓰입니다).",
+          "en": "E2E longitudinal control is on and Experimental mode is in use, so this value is not used (it is used again with Experimental mode off).",
+          "zh": "E2E 纵向控制已开启且正在使用实验模式，此值不被使用（关闭实验模式后恢复使用）。"
         }
       ]
     },
@@ -5773,6 +5963,14 @@
           "ko": "이 차는 레이더를 쓰지 않습니다(지난 시동 기준).",
           "en": "This car runs without radar (as of the last start).",
           "zh": "此车不使用雷达（以上次启动为准）。"
+        },
+        {
+          "when": {
+            "ref": "e2e_long_1p0"
+          },
+          "ko": "E2E 가감속 제어가 켜져 있고 실험 모드로 달리고 있어 이 값은 쓰이지 않습니다(실험 모드를 끄면 다시 쓰입니다).",
+          "en": "E2E longitudinal control is on and Experimental mode is in use, so this value is not used (it is used again with Experimental mode off).",
+          "zh": "E2E 纵向控制已开启且正在使用实验模式，此值不被使用（关闭实验模式后恢复使用）。"
         }
       ]
     },
@@ -6148,6 +6346,47 @@
       "max": 2,
       "default": 0,
       "unit": 1
+    },
+    {
+      "group": "가속설정",
+      "name": "ExperimentalAutospeed",
+      "title": "E2E 가감속 제어(0)",
+      "descr": "켜면 실험 모드(E2E 가감속)로 달릴 때 가감속을 오픈파일럿 1.0 방식으로 정합니다. 세 값을 따로 계산해 가장 작은 값을 씁니다.\n1) 앞차: 앞차만 보는 MPC 값(차간 거리 설정은 그대로).\n2) 설정 속도: 설정 속도로 천천히 따라가는 값. 운전자가 설정 속도를 낮추면 최대 0.5m/s²로 줄이고, 당근이 과속 카메라·지도 커브·신호 정지로 낮추면 예전처럼 최대 2.0m/s²까지 줄입니다.\n3) 모델: 모델 가속도 + 커브 앞 감속(앞 6초 옆 가속도 2.8m/s² 이상이면 최대 0.5m/s² 낮춤) + 앞이 빌 때 가속 보강(표준 +0.15m/s²·10%, 공격 +0.3m/s²·20%, 편안 성향은 없음).\n앞차나 설정 속도가 이유가 아니면 모델 값을 그대로 씁니다. 빨간불 출발 대기와 끼어들기 예비 감속은 그대로입니다.\n켜 두고 실험 모드로 달리는 동안 쓰이지 않는 설정(가속도설정 0~6, 크루즈 코스팅 여유, 추종응답성 5개, 앞의 앞차 감속 미리 대비, 가까운 끼어들기 미리 감속)은 당근웹에서 회색으로 잠깁니다. 실험 모드를 끄면(일반 크루즈) 아무것도 바뀌지 않고 그 설정들도 다시 쓰입니다.\n0: 끔(기존 실험 모드). 1: 켬.",
+      "egroup": "ACCEL",
+      "etitle": "E2E longitudinal control (0)",
+      "edescr": "When on, speed in Experimental mode (end-to-end longitudinal) is set the way openpilot 1.0 does: three values are worked out separately and the lowest one is used.\n1) Leads: an MPC that looks only at the leads (following distance setting unchanged).\n2) Set speed: eases toward the set speed. When the driver lowers it, it slows by at most 0.5 m/s²; when Carrot lowers it for a speed camera, map curve or traffic stop, by up to 2.0 m/s² as before.\n3) Model: the model's acceleration + slowing before curves (eased by up to 0.5 m/s² when the lateral acceleration within 6 s reaches 2.8 m/s²) + extra acceleration on a clear road (standard +0.15 m/s² and 10%, aggressive +0.3 m/s² and 20%, none for relaxed).\nUnless a lead or the set speed is the reason, the model's value is used as is. The red-light start hold and cut-in pre-deceleration still work.\nWhile it is on and Experimental mode is in use, the settings it does not use (acceleration settings 0-6, cruise coasting margin, the five lead response settings, lead-of-lead pre-deceleration, early cut-in braking) are greyed out in Carrot Web. With Experimental mode off (normal cruise) nothing changes and those settings apply again.\n0: Off (existing Experimental mode). 1: On.",
+      "cgroup": "加速设置",
+      "ctitle": "E2E 纵向控制 (0)",
+      "cdescr": "开启后，在实验模式（端到端纵向）下按 openpilot 1.0 的方式决定加减速：分别计算三个值，取最小者。\n1) 前车：只看前车的 MPC（跟车距离设置不变）。\n2) 设定速度：缓慢跟随设定速度。驾驶员调低设定速度时最多以 0.5 m/s² 减速；Carrot 因测速摄像头、地图弯道或红灯停车而调低时，与以前一样最多 2.0 m/s²。\n3) 模型：模型加速度 + 弯道前减速（6 秒内横向加速度达到 2.8 m/s² 时最多降低 0.5 m/s²）+ 前方空旷时的加速增强（标准 +0.15 m/s² 和 10%，激进 +0.3 m/s² 和 20%，舒适风格不加）。\n除非是前车或设定速度的原因，否则直接使用模型的值。红灯起步保持和加塞预减速照常工作。\n开启且使用实验模式时，不再使用的设置（加速度设置 0~6、巡航滑行余量、5 项跟车响应、前前车减速预判、近距离加塞提前减速）在 Carrot Web 中会变灰锁定。关闭实验模式（普通巡航）时没有任何变化，这些设置也恢复使用。\n0：关闭（原实验模式）。1：开启。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "select",
+      "options": {
+        "ko": [
+          "0 끔",
+          "1 켬"
+        ],
+        "en": [
+          "0 Off",
+          "1 On"
+        ],
+        "zh": [
+          "0 关闭",
+          "1 开启"
+        ]
+      },
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "no_op_long"
+          },
+          "ko": "이 차는 오픈파일럿이 가감속을 맡지 않습니다(지난 시동 기준).",
+          "en": "openpilot does not control this car's speed (as of the last start).",
+          "zh": "openpilot 不控制此车的加减速（以上次启动为准）。"
+        }
+      ]
     },
     {
       "group": "감속제어",

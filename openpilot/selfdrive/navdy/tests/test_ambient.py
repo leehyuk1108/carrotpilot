@@ -1,9 +1,11 @@
 from types import SimpleNamespace as NS
 
+import random
+
 import pytest
 
 from openpilot.selfdrive.navdy.ambient import (
-  DoorMonitor, build_door_parsers, led_gamma, read_override, road_state, updated_door_state,
+  DoorMonitor, build_door_parsers, door_addresses, led_gamma, read_override, road_state, updated_door_state,
 )
 
 
@@ -72,6 +74,36 @@ def test_quiet_cached_open_cannot_override_new_close_on_another_bus():
   bcm = CANPacker('gm_global_a_powertrain_generated')
   assert updated_door_state(parsers, [(1, [modern.make_can_msg('Door_Open_Switch_Status_LS', 1, {'DrDoorOpenSwAct': 1})])])
   assert updated_door_state(parsers, [(2, [bcm.make_can_msg('BCMDoorBeltStatus', 0, {'FrontLeftDoor': 0})])]) is False
+
+
+def test_door_address_filter_keeps_the_door_state():
+  """The offroad drain keeps only door_addresses' frames: on real DBCs that never changes the door state."""
+  from opendbc.can.packer import CANPacker
+  wanted = door_addresses(build_door_parsers())
+  assert wanted and all(type(address) is int for address in wanted)
+  packers = [(CANPacker('gm_global_a_lowspeed_1818125'), 'Door_Open_Switch_Status_LS', 'DrDoorOpenSwAct'),
+             (CANPacker('gm_global_a_lowspeed'), 'DriverDoorStatus', 'DriverDoorOpened'),
+             (CANPacker('gm_global_a_powertrain_generated'), 'BCMDoorBeltStatus', 'FrontLeftDoor')]
+  rng = random.Random(7)
+  others = [0x1E9, 0x3E9, 0x1F5, 0x135, 0x140, 0x17D]
+  for _ in range(150):
+    frames = []
+    for t in range(rng.randrange(1, 5)):
+      group = []
+      for _ in range(rng.randrange(0, 6)):
+        if rng.random() < 0.4:
+          packer, message, signal = rng.choice(packers)
+          group.append(packer.make_can_msg(message, rng.choice([0, 1, 128, 130]), {signal: rng.randrange(2)}))
+        else:
+          group.append((rng.choice(others), bytes(rng.randrange(256) for _ in range(8)), rng.choice([0, 1, 128])))
+      frames.append((1000 + t, group))
+    kept = [(t, [frame for frame in group if frame[0] in wanted]) for t, group in frames]
+    assert updated_door_state(build_door_parsers(), frames) == updated_door_state(build_door_parsers(), kept)
+
+
+def test_door_addresses_unknown_parser_keeps_every_frame():
+  assert door_addresses([NS(addresses={1, 2}), NS()]) is None
+  assert door_addresses([NS(addresses={1}), NS(addresses=frozenset({3}))]) == {1, 3}
 
 
 def test_unwatched_bus_cannot_change_door():

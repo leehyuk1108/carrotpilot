@@ -77,6 +77,27 @@ Acceleration spikes shorter than about 0.5 seconds do not release Safe. A change
 
 Manually changing the stored `MyDrivingMode` suspends automatic selection until the planner restarts. The displayed actual mode can differ from the stored choice during automatic operation.
 
+<a id="e2e-long-control"></a>
+### `ExperimentalAutospeed` · E2E longitudinal control (default off)
+
+Acts only when the driver turns on Experimental mode (end-to-end longitudinal). It then sets speed the way openpilot 1.0 does: three values are worked out separately and the lowest one is used.
+
+- **Leads:** the acceleration from an MPC that looks only at the leads. The following distance setting (`tFollow`) applies as before. The set speed and traffic stops are not part of this MPC.
+- **Set speed:** an acceleration that eases toward the set speed. When the driver lowers the set speed it slows by at most 0.5 m/s². When Carrot lowers it for a speed camera, a map curve or a traffic stop, it slows by up to 2.0 m/s² as before.
+- **Model:** the model's acceleration with two parts of openpilot 1.0 added.
+  - Slowing before curves: when the path's lateral acceleration within the next 6 s (`speed × yaw rate − gravity × road roll`) reaches 2.8 m/s², the model's acceleration is eased down by up to 0.5 m/s², at 0.5 m/s² per second.
+  - Extra acceleration on a clear road: while the plan's 10 s average speed is above the current speed, the standard personality adds +0.15 m/s² and 10% of the acceleration, the aggressive one +0.3 m/s² and 20%. Relaxed personalities add nothing. It drops at once while slowing for a curve or when the plan slows down, and returns over about 1 s once the road clears.
+
+Unless a lead or the set speed is the reason, the model's value is used as is. The old Experimental mode tracked the model's trajectory inside the MPC, so the MPC sometimes cut the model's acceleration even with no lead.
+
+This structure does not use the normal-cruise drive mode acceleration table, the turn acceleration limit, lead preview, the lead-of-lead response, early cut-in braking, traffic-stop preparation or coasting. The red-light start hold and the cut-in pre-deceleration still work.
+
+While it is on and Experimental mode is in use, the settings it does not use are greyed out in Carrot Web with the reason: acceleration settings 0-6 (`CruiseMaxVals0`-`CruiseMaxVals6`), cruise coasting margin (`CruiseCoastingPercent`), the five lead response settings (`LeadAccelResponse`, `LeadAccelResponseTF1`-`TF4`), lead-of-lead pre-deceleration (`Lead2Predecel`) and early cut-in braking (`CutInEarlyBrake`). With Experimental mode off, normal cruise uses them again, so they unlock. Right after Experimental mode is switched in the car, Carrot Web may need to be reopened to show it.
+
+With the toggle off, and when Carrot briefly hands over to end-to-end without Experimental mode (e2ePrepare), it works as before. Nothing changes in normal cruise, while cruise is off, or while the pedals set the speed.
+
+What was checked: 194 minutes of recorded driving (a lead 91% of the time) were replayed on the device with Experimental mode forced on. The replay is open loop, so the car moves as recorded. The model's value was used as is in 80% of frames, up from 33% with the old Experimental mode (91% from 26% with no lead). Frames more than 0.1 m/s² below the model fell from 52% to 13%, and leads cause most of the rest (88%). In the stock openpilot longitudinal scenarios (worst case: the model does not see the lead), the standard and relaxed personalities pass. With the aggressive personality, a 3 m/s² hard brake stops 0.3 m short of the lead, just under the 0.4 m bar; the old Experimental mode and normal cruise touch the lead in the same scenario. Not yet checked in a real car.
+
 <a id="acceleration-table"></a>
 ## 2. Speed-based acceleration table
 
@@ -94,7 +115,7 @@ Manually changing the stored `MyDrivingMode` suspends automatic selection until 
 
 All range from 1 to 250 in steps of 5, so one step is 0.05 m/s². With the table above, 50 km/h interpolates to about 1.10 m/s². Driving-mode multipliers make that about 0.99 Eco, 0.88 Safe, 1.10 Normal, or 1.32 m/s² High.
 
-This is a ceiling, not the final command. Curve limits, the vehicle interface, safety limits, or a lower desired speed can take priority. The experimental blended planner uses a separate acceleration range; stock-SCC vehicles may see little or no direct effect.
+This is a ceiling, not the final command. Curve limits, the vehicle interface, safety limits, or a lower desired speed can take priority. With [E2E longitudinal control](#e2e-long-control) on in Experimental mode the table is not used and is greyed out in Carrot Web. The experimental blended planner uses a separate acceleration range; stock-SCC vehicles may see little or no direct effect.
 
 Tune the speed band containing the symptom instead of changing the whole table. Large jumps between adjacent points can produce an abrupt change in acceleration feel while crossing a speed band.
 

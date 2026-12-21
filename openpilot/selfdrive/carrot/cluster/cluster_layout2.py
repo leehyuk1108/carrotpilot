@@ -545,9 +545,32 @@ def approach(value: float, target: float, dt: float, seconds: float) -> float:
 
 
 def line_on_grid(points: tuple[ModelPathPoint, ...]) -> list[float] | None:
+  """[lateral_at(points, x) for x in LINE_GRID_M], walked once. lateral_at takes the first point at or past x; for a
+  rising x that point never moves back (whatever order the points are in), so the walk goes on from the last one
+  instead of starting over at every grid distance (~4% of a comma 4 HUD frame, 2026-12-21). Same arithmetic."""
   if not points:
     return None
-  return [lateral_at(points, x) for x in LINE_GRID_M]
+  fs = [p.forward_m for p in points]
+  ls = [p.lateral_m for p in points]
+  n = len(fs)
+  first_f = fs[0]
+  first, last = ls[0] + 0.0, ls[-1] + 0.0   # lateral_at adds its shift, 0.0 here (which turns -0.0 into 0.0)
+  out = []
+  j = 1
+  for x in LINE_GRID_M:
+    if x <= first_f:
+      out.append(first)
+      continue
+    while j < n and not fs[j] >= x:
+      j += 1
+    if j >= n:
+      out.append(last)
+      continue
+    a_f, a_l = fs[j - 1], ls[j - 1]
+    span = fs[j] - a_f
+    t = 0.0 if span <= 1e-6 else (x - a_f) / span
+    out.append(a_l + (ls[j] - a_l) * t + 0.0)
+  return out
 
 
 def grid_points(lateral: list[float]) -> tuple[ModelPathPoint, ...]:
@@ -879,6 +902,8 @@ class Layout2Smoother:
     self.turn_progress += (target - self.turn_progress) * (1.0 if snap else ease(dt, 0.3))
 
   def _update_lines(self, targets, dt: float, snap: bool) -> None:
+    i5 = LINE_GRID_M.index(LINE_SNAP_AT_M)
+    eases = None   # each grid distance's easing this frame: the same for every line, worked out once
     for key, (points, style) in targets.items():
       grid = line_on_grid(points)
       line = self.lines.get(key)
@@ -886,15 +911,17 @@ class Layout2Smoother:
         if line is not None:
           line.present = False
         continue
-      i5 = LINE_GRID_M.index(LINE_SNAP_AT_M)
       if line is None or not line.present and line.opacity <= 0.0 or abs(grid[i5] - line.lateral[i5]) > LINE_SNAP_M:
         # New, fully faded, or a different line taking this place (a lane change): start from the new line.
         fresh = SmoothLine(grid, 1.0 if snap else (line.opacity if line is not None and line.present else 0.0), style)
         self.lines[key] = fresh
         continue
-      for i, x in enumerate(LINE_GRID_M):
-        tau = LINE_TAU_NEAR_S + (LINE_TAU_FAR_S - LINE_TAU_NEAR_S) * min(1.0, max(0.0, x) / LINE_TAU_FAR_AT_M)
-        line.lateral[i] += (grid[i] - line.lateral[i]) * ease(dt, tau)
+      if eases is None:
+        eases = [ease(dt, LINE_TAU_NEAR_S + (LINE_TAU_FAR_S - LINE_TAU_NEAR_S) * min(1.0, max(0.0, x) / LINE_TAU_FAR_AT_M))
+                 for x in LINE_GRID_M]
+      lateral = line.lateral
+      for i, e in enumerate(eases):
+        lateral[i] += (grid[i] - lateral[i]) * e
       line.style, line.present = style, True
     for key, line in list(self.lines.items()):
       if key not in targets:

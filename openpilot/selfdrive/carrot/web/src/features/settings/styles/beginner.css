@@ -1,4 +1,4 @@
-/* Beginner mode (2026-12-21, js/pages/setting_beginner.js). The CarrotPilot tab gets a beginner / expert switch;
+/* Beginner mode (2026-12-21, js/pages/setting_beginner.js). The HLPilot tab gets a beginner / expert switch;
    beginner replaces the search and the group tiles with one page of cards in the same calm style as list_v2:
    a big number between − and + for curve hug and gap, segmented choices, a switch and small steppers.
    Loaded after list_v2 so the hide rules below win over its display rules. */

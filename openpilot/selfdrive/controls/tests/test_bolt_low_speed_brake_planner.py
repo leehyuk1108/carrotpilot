@@ -77,8 +77,11 @@ def planner_step():
                 and n.test.attr == 'bolt_camera_long')
   hook = update.body[i_hook]
   assert calls_method(update.body[i_hook - 1], 'apply_signal_start_guard')
-  assert [ast.unparse(n).split(' = ')[0] for n in update.body[i_hook + 1:]] == ['self.lead2_predecel_previous',
-                                                                              'self.cutin_early_previous']
+  tail = update.body[i_hook + 1:]
+  assert [ast.unparse(n).split(' = ')[0] for n in tail[:2]] == ['self.lead2_predecel_previous', 'self.cutin_early_previous']
+  # the openpilot 1.0 structure (ExperimentalAutospeed) then only integrates that final output into its own state
+  assert len(tail) == 3 and isinstance(tail[2], ast.If) and ast.unparse(tail[2].test) == 'self.e2e_1p0'
+  assert [ast.unparse(t.targets[0]) for t in tail[2].body] == ['self.v_desired_filter.x', 'self.a_desired']
   file = str(LIB / 'longitudinal_planner.py')
   plan_code = compile(ast.Module(body=[update.body[lo]], type_ignores=[]), file, 'exec')
   hook_code = compile(ast.Module(body=[hook], type_ignores=[]), file, 'exec')

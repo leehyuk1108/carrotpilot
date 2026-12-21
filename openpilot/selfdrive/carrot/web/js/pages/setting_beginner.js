@@ -2,7 +2,7 @@
 
 // Beginner mode on the settings page (user request 2026-12-21).
 //
-// The CarrotPilot tab shows a switch between beginner and expert. Beginner (the default, a device-wide web setting
+// The HLPilot tab shows a switch between beginner and expert. Beginner (the default, a device-wide web setting
 // "settings_mode") hides the group list and the search and shows one page of the settings a new driver needs:
 // curve hug and gap as a single number each, plus a few plain rows. Expert is the page as it always was.
 // The rows write the same Params as the expert page (setParam), so both views always agree.
@@ -352,7 +352,7 @@
     const mode = next === "expert" ? "expert" : "beginner";
     if (mode === settingsMode()) return;
     if (mode === "beginner") {
-      // The beginner page is the home of the CarrotPilot tab: leave any open group.
+      // The beginner page is the home of the HLPilot tab: leave any open group.
       CURRENT_GROUP = null;
       CURRENT_SETTING_DETAIL = null;
     }

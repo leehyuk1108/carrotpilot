@@ -431,10 +431,12 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"LatTorqueLimitPFilter", {PERSISTENT, INT, "0"}},
     {"TraverseCurveSmooth", {PERSISTENT, BOOL, "1"}},
     {"TraverseLowSpeedSmooth", {PERSISTENT, BOOL, "0"}},
+    {"TurnExitDamp", {PERSISTENT, BOOL, "1"}},
 
     {"CustomSteerMax", {PERSISTENT, INT, "0"}},
     {"CustomSteerDeltaUp", {PERSISTENT, INT, "0"}},
     {"CustomSteerDeltaDown", {PERSISTENT, INT, "0"}},
+    {"GmSteerDelta1015Cleared", {PERSISTENT, INT, "0"}},  // one-time clear of the old GM 10/15, bits per key (system/manager/gm_steer_delta.py)
     {"CustomSteerDeltaUpLC", {PERSISTENT, INT, "0"}},
     {"CustomSteerDeltaDownLC", {PERSISTENT, INT, "0"}},
 
@@ -452,6 +454,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"BoltPedalLongMode", {PERSISTENT, INT, "1"}},
     {"BoltLowSpeedBrake", {PERSISTENT, INT, "2"}},
     {"Lead2Predecel", {PERSISTENT, INT, "0"}},
+    {"ExperimentalAutospeed", {PERSISTENT, INT, "0"}},
     {"CutInEarlyBrake", {PERSISTENT, INT, "0"}},
     {"CarrotVisionEnabled", {PERSISTENT, BOOL, "0"}},
     {"Rc2RemoteControl", {CLEAR_ON_MANAGER_START, BOOL, "0"}},
