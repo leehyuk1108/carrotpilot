@@ -2122,3 +2122,17 @@ def test_a_reader_built_without_the_web_journal_changes_nothing():
   helper, CS, CC = make_remote_helper(None, enabled=True)
   assert not hasattr(helper, 'web_speed_commands')   # helpers built field by field (older tests, a card mid-update)
   assert helper._update_cruise_buttons(CS, CC, 80) == 80
+
+
+@pytest.mark.parametrize('e2e', [False, True])
+def test_e2e_leaves_the_set_speed_to_the_driver(e2e):
+  # E2E longitudinal control in Experimental mode (2026-12-21): the set speed never follows the model speed or the road limit
+  helper, CS, CC = make_pedal_speed_helper(0, 70, True)
+  helper.e2e_long = e2e
+  helper._pause_auto_speed_up = False
+  helper.applyModelSpeed, helper.model_v_kph = -1.0, 40.0             # lower the set speed to the model's speed
+  assert helper._update_cruise_state(CS, CC, 90) == (90 if e2e else 40)
+  helper.applyModelSpeed = 0
+  helper.autoRoadSpeedAdjust, helper.nRoadLimitSpeed, helper.nRoadLimitSpeed_last = 1.0, 60, 80   # the road limit drops
+  assert helper._update_cruise_state(CS, CC, 90) == (90 if e2e else 60)
+  assert helper.nRoadLimitSpeed_last == 60   # seen either way: turning E2E off later is no road limit change

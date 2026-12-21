@@ -49,6 +49,19 @@ def deceleration_candidates(speed_n_sources, targets, distances=None):
   return candidates
 
 
+# Enforcement only: fixed, section, mobile and Waze/police cameras, the car's own camera and section, and school zones.
+# The E2E structure leaves every other cap (curves, turns, bumps, road limits) to the model (2026-12-21, the owner).
+SPEED_CAMERA_SOURCES = frozenset(("cam", "section", "police", "waze", "hda", "hda_section", "school"))
+NO_SPEED_CAMERA_KPH = 250.0
+
+
+def speed_camera_kph(candidates) -> float:
+  """The lowest control cap among a carrotMan's speed camera candidates, or NO_SPEED_CAMERA_KPH."""
+  speeds = [float(c.speedKph) for c in candidates or ()
+            if str(c.source) in SPEED_CAMERA_SOURCES and math.isfinite(c.speedKph) and 0 < c.speedKph < NO_SPEED_CAMERA_KPH]
+  return min(speeds, default=NO_SPEED_CAMERA_KPH)
+
+
 def is_vehicle_navigation_source(source: str | None) -> bool:
   normalized = str(source or "").strip().lower()
   return normalized in VEHICLE_NAVI_SOURCES or normalized in ("cam:v", "bump:v", "school:v")

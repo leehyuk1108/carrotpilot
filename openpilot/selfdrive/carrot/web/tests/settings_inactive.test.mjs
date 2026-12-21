@@ -152,7 +152,13 @@ test("device toggles a rule reads stay readable over remote access", () => {
 test("E2E longitudinal control greys out the ACC-only settings only while Experimental mode is on", () => {
   const e2eOnly = ["CruiseMaxVals0", "CruiseMaxVals1", "CruiseMaxVals2", "CruiseMaxVals3", "CruiseMaxVals4",
     "CruiseMaxVals5", "CruiseMaxVals6", "CruiseCoastingPercent", "LeadAccelResponse", "LeadAccelResponseTF1",
-    "LeadAccelResponseTF2", "LeadAccelResponseTF3", "LeadAccelResponseTF4", "Lead2Predecel", "CutInEarlyBrake"];
+    "LeadAccelResponseTF2", "LeadAccelResponseTF3", "LeadAccelResponseTF4", "Lead2Predecel", "CutInEarlyBrake",
+    // 2026-12-21: the model drives, so Carrot's spacing, traffic stops, map/curve/bump/road caps and set speed changes go too
+    "CruiseEcoControl", "StopDistanceCarrot", "AChangeCostStarting", "TrafficStopDistanceAdjust", "TFollowGap1",
+    "TFollowGap2", "TFollowGap3", "TFollowGap4", "SpeedTFFactor", "DynamicTFollowLC", "TFollowDecelBoost", "MyDrivingMode",
+    "MyDrivingModeAuto", "AutoCurveSpeedFactor", "AutoCurveSpeedLowerLimit", "TurnSpeedControlMode", "MapTurnSpeedFactor",
+    "AutoNaviSpeedBumpTime", "AutoNaviSpeedBumpSpeed", "AutoNaviSpeedBumpEndDistance", "AutoRoadSpeedAdjust",
+    "AutoSpeedUptoRoadSpeedLimit", "ApplyModelSpeed", "TrafficLightDetectMode"];
   const marked = catalog.params.filter((item) => (item.inactive_when || []).some((rule) => rule.when?.ref === "e2e_long_1p0"))
     .map((item) => item.name);
   assert.deepEqual(marked.sort(), [...e2eOnly].sort());

@@ -100,6 +100,24 @@ def get_T_FOLLOW(personality=log.LongitudinalPersonality.standard):
   else:
     raise NotImplementedError("Longitudinal personality not supported")
 
+class StockLeadSpacing:
+  """openpilot's own spacing for the E2E structure's lead-only MPC, in place of Carrot's planner: none of the gap,
+  braking, stop distance, jerk or lead response settings (2026-12-21, the owner hands all but speed cameras to the model).
+  """
+  comfort_brake = COMFORT_BRAKE
+  stop_distance = STOP_DISTANCE
+  aChangeCostStarting = 0.0   # openpilot: no change cost when starting from a reset or a standstill
+  leadAccelResponse = 0
+  lane_change_active = False
+
+  def __init__(self, personality=log.LongitudinalPersonality.standard):
+    self.jerk_factor = get_jerk_factor(personality)
+
+  @staticmethod
+  def get_T_FOLLOW(personality=log.LongitudinalPersonality.standard, v_ego=0.0, a_ego=0.0):
+    return get_T_FOLLOW(personality)
+
+
 def get_stopped_equivalence_factor(v_lead):
   return (v_lead**2) / (2 * COMFORT_BRAKE)
 

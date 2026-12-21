@@ -152,21 +152,76 @@ def update_nodes():
   (True, True, 'blended', 'lead', True),      # driver's experimental mode with the toggle
   (False, True, 'blended', 'blended', False),  # toggle off: blended as before
   (True, False, 'blended', 'blended', False),  # Carrot's own e2ePrepare blend without experimental mode
-  (True, True, 'acc', 'acc', False),           # Carrot start hold forces acc
+  (True, True, 'acc', 'lead', True),          # Carrot's start hold no longer takes the car from the model (2026-12-21)
   (True, False, 'acc', 'acc', False)])
 def test_1p0_structure_only_in_the_drivers_experimental_mode(enabled, experimental, carrot_mode, expected_mode, structure):
-  body = update_nodes()
-  lo = next(i for i, n in enumerate(body) if isinstance(n, ast.Assign) and ast.unparse(n.targets[0]) == 'e2e_1p0_prev')
-  code = compile(ast.Module(body=body[lo:lo + 3], type_ignores=[]), 'planner', 'exec')
+  code = structure_block()
   state = SimpleNamespace(autospeed_enabled=enabled, e2e_1p0=False, mpc=SimpleNamespace(mode=carrot_mode),
-                          output_a_target=.3, a_cruise=-1.)
-  exec(code, {'self': state, 'sm': {'selfdriveState': SimpleNamespace(experimentalMode=experimental)}})
+                          output_a_target=.3, a_cruise=-1., v_cruise_kph=90.)
+  exec(code, structure_ns(state, experimental))
   assert state.mpc.mode == expected_mode and state.e2e_1p0 is structure
   # entering the structure restarts the set speed ramp from the last output, not a stale value
   assert state.a_cruise == (.3 if structure else -1.)
   state.output_a_target, state.mpc.mode = -.2, carrot_mode
-  exec(code, {'self': state, 'sm': {'selfdriveState': SimpleNamespace(experimentalMode=experimental)}})
+  exec(code, structure_ns(state, experimental))
   assert state.a_cruise == (.3 if structure else -1.)
+
+
+def structure_block():
+  body = update_nodes()
+  lo = next(i for i, n in enumerate(body) if isinstance(n, ast.Assign) and ast.unparse(n.targets[0]) == 'e2e_1p0_prev')
+  return compile(ast.Module(body=body[lo:lo + 3], type_ignores=[]), 'planner', 'exec')
+
+
+def structure_ns(state, experimental=True, carrot_man=None, set_kph=100.):
+  from openpilot.selfdrive.carrot.deceleration_source import speed_camera_kph
+  return {'self': state, 'sm': {'selfdriveState': SimpleNamespace(experimentalMode=experimental)}, 'v_cruise_kph': set_kph,
+          'get_carrot_man': lambda sm: carrot_man, 'speed_camera_kph': speed_camera_kph}
+
+
+def candidate(source, kph):
+  return SimpleNamespace(source=source, speedKph=kph, targetKph=0., distanceM=-1.)
+
+
+@pytest.mark.parametrize('candidates,expected', [
+  ([], 100.),
+  ([candidate('vturn', 40.), candidate('route', 45.), candidate('road', 50.), candidate('bump', 30.),
+    candidate('atc', 35.), candidate('hda_bump', 30.), candidate('turn', 25.)], 100.),   # left to the model
+  ([candidate('cam', 72.), candidate('vturn', 40.)], 72.),
+  ([candidate('section', 84.), candidate('hda', 95.), candidate('school', 30.)], 30.),
+  ([candidate('police', 60.), candidate('waze', 66.), candidate('hda_section', 80.)], 60.),
+  ([candidate('cam', 140.)], 100.),          # a camera above the driver's set speed never raises it
+  ([candidate('cam', float('nan')), candidate('cam', 0.), candidate('cam', 250.)], 100.)])
+def test_e2e_set_speed_is_the_drivers_capped_only_by_speed_cameras(candidates, expected):
+  state = SimpleNamespace(autospeed_enabled=True, e2e_1p0=False, mpc=SimpleNamespace(mode='blended'),
+                          output_a_target=0., a_cruise=0., v_cruise_kph=55.)   # 55: what Carrot's caps made of it
+  exec(structure_block(), structure_ns(state, carrot_man=SimpleNamespace(decelerationCandidates=candidates)))
+  assert state.v_cruise_kph == pytest.approx(expected)
+  # navigation lost: the driver's set speed
+  state.v_cruise_kph = 55.
+  exec(structure_block(), structure_ns(state, carrot_man=None))
+  assert state.v_cruise_kph == pytest.approx(100.)
+
+
+def test_e2e_keeps_carrots_caps_out_of_the_lead_mpc_and_the_output():
+  src = (LIB / 'longitudinal_planner.py').read_text(encoding='utf-8')
+  # the lead-only MPC gets openpilot's own spacing, not Carrot's gap, braking, stop distance or jerk settings
+  assert "spacing = StockLeadSpacing(sm['selfdriveState'].personality) if self.e2e_1p0 else carrot" in src
+  assert 'spacing, reset_state, sm[\'radarState\'], v_cruise' in src
+  assert 'jerk_factor=spacing.jerk_factor' in src and 'a_change_cost_starting=spacing.aChangeCostStarting' in src
+  # no cut-in ceiling on the MPC, and Carrot's red-light start hold never vetoes the model's departure
+  assert 'if not reset_state and not sm[\'carState\'].gasPressed and not self.e2e_1p0' in src
+  assert 'if not self.e2e_1p0:   # the model decides when to go\n      self.apply_signal_start_guard(carrot)' in src
+
+
+def test_stock_lead_spacing_is_openpilots():
+  from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib import long_mpc as lm
+  for personality, tf, jerk in ((P.aggressive, 1.25, .5), (P.standard, 1.45, 1.), (P.relaxed, 1.75, 1.),
+                                (P.moreRelaxed, 2., 1.)):
+    s = lm.StockLeadSpacing(personality)
+    assert s.get_T_FOLLOW(personality, 30., -1.) == tf and s.jerk_factor == jerk
+    assert (s.comfort_brake, s.stop_distance, s.aChangeCostStarting, s.leadAccelResponse) == (2.5, 6., 0., 0)
+    assert s.lane_change_active is False
 
 
 def selection():

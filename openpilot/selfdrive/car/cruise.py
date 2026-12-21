@@ -317,6 +317,8 @@ class VCruiseCarrot:
     self.autoCruiseControl_cancel_timer = 0
     self.AutoSpeedUptoRoadSpeedLimit = 0.0
     self.autoGasCancelSpeed = 30
+    self.e2e_long_enabled = False
+    self.e2e_long = False
 
     self.useLaneLineSpeed = self.params.get_int("UseLaneLineSpeed")
     self.useLaneLineSpeedApply = self.useLaneLineSpeed
@@ -439,6 +441,7 @@ class VCruiseCarrot:
       self.applyModelSpeed = self.params.get_float("ApplyModelSpeed") * 0.01
       self.autoSpeedUptoRoadSpeedLimit = self.params.get_float("AutoSpeedUptoRoadSpeedLimit") * 0.01
       self.autoRoadSpeedAdjust = self.params.get_float("AutoRoadSpeedAdjust") * 0.01
+      self.e2e_long_enabled = self.params.get_int("ExperimentalAutospeed") > 0
 
       useLaneLineSpeed = self.params.get_int("UseLaneLineSpeed") * unit_factor
       if self.useLaneLineSpeed != useLaneLineSpeed:
@@ -506,6 +509,8 @@ class VCruiseCarrot:
     CC = sm['carControl']
     # the web set-speed buttons trust carControl.enabled only while it is current (SubMaster keeps the last one)
     self._web_cc_ok = bool(sm.alive.get('carControl', False) and sm.valid.get('carControl', False))
+    # E2E 가감속 제어 in the driver's experimental mode, as the planner decides it (longitudinal_planner.py)
+    self.e2e_long = getattr(self, 'e2e_long_enabled', False) and sm['selfdriveState'].experimentalMode
     self._update_carrot_man(sm)
     if sm.alive['longitudinalPlan']:
       lp = sm['longitudinalPlan']
@@ -1280,6 +1285,11 @@ class VCruiseCarrot:
     elif self._brake_pressed_count > 0:
       self._pause_auto_speed_up = True
 
+    if getattr(self, 'e2e_long', False):   # helpers built without __init__ in the tests
+      # The model drives (2026-12-21, the owner): the set speed is the driver's alone, never raised or lowered by
+      # the model speed or the road limit. The road limit seen now is not a change when E2E turns off.
+      self.nRoadLimitSpeed_last = self.nRoadLimitSpeed
+      return v_cruise_kph
     return self._auto_speed_up(v_cruise_kph)
 
   def _prepare_brake_gas(self, CS, CC):
