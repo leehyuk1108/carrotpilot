@@ -39,6 +39,7 @@ globalThis.CarrotIntro = (() => {
   const ctx = {
     lang: detectCarrotIntroLang(),
     preview: false, // 터미널에서 연 실제 흐름의 dry-run. 장치/브라우저 상태를 쓰지 않는다.
+    tour: false,    // 업데이트 뒤 한 번 보여 주는 안내(state.py TOUR_VERSION). 미리보기와 같이 아무것도 쓰지 않는다.
     essential: false, // 처음 설치한 기기가 이 설정을 기다린다(주행 막힘) — 주행에 꼭 필요한 단계만 거친다
     car: "",
     maker: "",
@@ -63,6 +64,7 @@ globalThis.CarrotIntro = (() => {
     Object.assign(ctx, {
       lang: detectCarrotIntroLang(),
       preview: false,
+      tour: false,
       essential: false,
       car: "", maker: "", hda: null, preset: null, long: null, laneChange: null, settingsMode: null,
       monitor: null, navi: null, naviWritten: false, naviSourceBefore: null, naviLater: false, logsCoach: false, rebooting: false, device: "", hw: null, restored: false,
@@ -129,6 +131,12 @@ globalThis.CarrotIntro = (() => {
   /* 문구 */
   const t = (key) => {
     const pack = CarrotIntroI18n[ctx.lang] || CarrotIntroI18n.ko;
+    /* 업데이트 안내에서는 "미리보기" 문구 대신 같은 이름 + Tour 문구가 있으면 그것을 쓴다. */
+    if (ctx.tour) {
+      const tourKey = `${key}Tour`;
+      if (pack[tourKey] != null) return pack[tourKey];
+      if (CarrotIntroI18n.ko[tourKey] != null) return CarrotIntroI18n.ko[tourKey];
+    }
     return pack[key] != null ? pack[key] : (CarrotIntroI18n.ko[key] || key);
   };
   const br = (s) => String(s).replace(/\n/g, "<br>");

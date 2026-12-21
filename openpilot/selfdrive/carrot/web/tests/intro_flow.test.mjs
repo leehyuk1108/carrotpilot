@@ -846,3 +846,52 @@ test("the trimmed flow ends with where the rest lives, without the old name", ()
   }
   assert.match(readFileSync(resolve(introDir, "steps/outro.js"), "utf8"), /if \(ctx\.essential\) notes\.push\(t\("outEssentialNote"\)\)/);
 });
+
+test("the update tour reads its own wording in every language, without the old name", () => {
+  const intro = loadIntro();
+  intro.CarrotIntro.ctx.lang = "ko";
+  assert.match(intro.CarrotIntro.t("preview"), /미리보기/);
+  intro.CarrotIntro.ctx.tour = true;
+  assert.match(intro.CarrotIntro.t("preview"), /업데이트 안내/);
+  assert.equal(intro.CarrotIntro.t("previewDone"), "시작하기");
+  assert.equal(intro.CarrotIntro.t("previewClose"), "닫기");   // no Tour wording: the usual one
+  for (const lang of ["ko", "en", "zh"]) {
+    for (const key of ["previewTour", "btPreviewTour", "lnkPreviewTour", "previewDoneTour"]) {
+      const text = intro.CarrotIntroI18n[lang][key];
+      assert.ok(text, `${lang}.${key}`);
+      assert.doesNotMatch(text, /당근|Carrot|carrot/, `${lang}.${key}`);
+    }
+  }
+  intro.CarrotIntro.reset();
+  assert.equal(intro.CarrotIntro.ctx.tour, false);
+});
+
+test("the update tour writes nothing but the mark that it was seen", async () => {
+  const calls = [];
+  const context = vm.createContext({
+    navigator: { language: "ko-KR", languages: ["ko-KR"] }, console,
+    fetch: async (url, init) => { calls.push([url, init?.method]); return { ok: true, json: async () => ({ ok: true }) }; },
+  });
+  context.globalThis = context;
+  for (const file of ["i18n.js", "registry.js", "api.js"]) {
+    vm.runInContext(readFileSync(resolve(introDir, file), "utf8"), context, { filename: file });
+  }
+  context.CarrotIntro.ctx.tour = true;
+  context.CarrotIntro.ctx.preview = true;
+  const api = context.CarrotIntroApi;
+  for (const write of [() => api.setLong(true), () => api.setLaneChange(1), () => api.applyPreset("radar_long"),
+    () => api.setHda(1), () => api.complete(), () => api.reboot(), () => api.setNaviSource(2)]) {
+    assert.equal((await write()).preview, true);
+  }
+  assert.deepEqual(calls, []);
+  await api.markTourSeen();
+  assert.deepEqual(calls, [["/api/intro/tour_seen", "POST"]]);
+});
+
+test("the page gate opens the tour, and closing it marks it seen and enters the app", () => {
+  const shell = readFileSync(resolve(introDir, "shell.js"), "utf8");
+  assert.match(shell, /CarrotIntro\.ctx\.preview = preview === true \|\| CarrotIntro\.ctx\.tour;/);
+  assert.match(shell, /if \(wasTour\) \{[\s\S]*?markTourSeen[\s\S]*?bootstrapWebStartPage\?\.\("intro"\)/);
+  const nav = readFileSync(resolve(here, "../js/shared/ui/navigation.js"), "utf8");
+  assert.match(nav, /CarrotIntroShell\.open\(\{ tour: window\.__CARROT_BOOTSTRAP__\?\.intro\?\.tour === true \}\)/);
+});

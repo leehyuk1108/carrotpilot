@@ -132,11 +132,11 @@ def _build_bootstrap_payload(remote: bool = False) -> dict:  # noqa: DICT_OK - s
     intro = intro_bootstrap()
   except Exception:  # noqa: BROAD_EXCEPT_OK - intro failure must not block index delivery
     # Never let the intro decision keep the page from loading.
-    intro = {"shouldShow": False, "setupRequired": False, "reason": "bootstrap_error"}
+    intro = {"shouldShow": False, "setupRequired": False, "tour": False, "reason": "bootstrap_error"}
     try:
       if setup_required():
         # A device waiting on its first setup can only be finished from here.
-        intro = {"shouldShow": True, "setupRequired": True, "reason": "setup_required"}
+        intro = {"shouldShow": True, "setupRequired": True, "tour": False, "reason": "setup_required"}
     except Exception:  # noqa: BROAD_EXCEPT_OK - same as above
       pass
 

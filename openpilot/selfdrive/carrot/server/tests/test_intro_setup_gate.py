@@ -61,7 +61,7 @@ def test_a_waiting_device_always_gets_the_trimmed_intro(state):
   FakeParams.store = {"HLPilotSetupRequired": True, "CarSelected3": "CHEVROLET_TRAVERSE"}
   boot = state.intro_bootstrap()
   # Even with a car already picked (looks onboarded): only finishing the setup lets the device drive.
-  assert boot == {"shouldShow": True, "setupRequired": True, "reason": "setup_required"}
+  assert boot == {"shouldShow": True, "setupRequired": True, "tour": False, "reason": "setup_required"}
   assert not (Path(state.CARROT_INTRO_STATE_PATH)).exists()
 
 
@@ -82,12 +82,54 @@ def test_a_completed_intro_with_the_flag_left_over_clears_it(state):
 
 
 def test_devices_that_are_not_waiting_keep_the_old_behaviour(state):
+  # A device in use is still never put through the real intro; it gets the read-only update tour instead.
   FakeParams.store = {"CarSelected3": "CHEVROLET_TRAVERSE"}
-  assert state.intro_bootstrap() == {"shouldShow": False, "setupRequired": False, "reason": "car_already_selected"}
+  assert state.intro_bootstrap() == {"shouldShow": True, "setupRequired": False, "tour": True, "reason": "updated"}
+  assert json.loads(Path(state.CARROT_INTRO_STATE_PATH).read_text())["reason"] == state.REASON_EXISTING
 
   Path(state.CARROT_INTRO_STATE_PATH).unlink()
   FakeParams.store = {"CarSelected3": "MOCK"}
-  assert state.intro_bootstrap() == {"shouldShow": True, "setupRequired": False, "reason": "fresh_install"}
+  assert state.intro_bootstrap() == {"shouldShow": True, "setupRequired": False, "tour": False, "reason": "fresh_install"}
+
+
+def test_an_updated_device_sees_the_tour_once(state):
+  FakeParams.store = {"CarSelected3": "CHEVROLET_TRAVERSE"}
+  assert state.intro_bootstrap()["tour"] is True
+  assert state.intro_bootstrap()["tour"] is True          # still due until the tour is closed
+  state.mark_tour_seen()
+  assert state.intro_bootstrap() == {"shouldShow": False, "setupRequired": False, "tour": False,
+                                     "reason": state.REASON_EXISTING}
+  saved = json.loads(Path(state.CARROT_INTRO_STATE_PATH).read_text())
+  assert saved["completed"] is True and saved["tourSeen"] == state.TOUR_VERSION
+
+
+def test_an_intro_finished_on_an_older_build_gets_the_tour(state):
+  Path(state.CARROT_INTRO_STATE_PATH).write_text(json.dumps({"completed": True, "reason": "user_finished"}))
+  assert state.intro_bootstrap()["tour"] is True
+
+
+def test_finishing_the_real_intro_counts_as_seeing_the_tour(state):
+  for reason in (state.REASON_FINISHED, state.REASON_RESTORED, state.REASON_SKIPPED):
+    Path(state.CARROT_INTRO_STATE_PATH).unlink(missing_ok=True)
+    state.mark_completed(reason)
+    assert state.intro_bootstrap()["shouldShow"] is False, reason
+
+
+def test_a_newer_tour_shows_again(state, monkeypatch):
+  FakeParams.store = {"CarSelected3": "CHEVROLET_TRAVERSE"}
+  state.intro_bootstrap()
+  state.mark_tour_seen()
+  assert state.intro_bootstrap()["shouldShow"] is False
+  monkeypatch.setattr(state, "TOUR_VERSION", state.TOUR_VERSION + 1)
+  assert state.intro_bootstrap()["tour"] is True
+
+
+def test_the_tour_never_replaces_the_first_install_setup(state):
+  FakeParams.store = {"HLPilotSetupRequired": True}
+  state.mark_tour_seen()
+  boot = state.intro_bootstrap()
+  assert boot["setupRequired"] is True and boot["tour"] is False
+  assert FakeParams.store["HLPilotSetupRequired"] is True
 
 
 def test_a_setting_never_written_is_not_a_changed_setting(state):

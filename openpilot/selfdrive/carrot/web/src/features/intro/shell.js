@@ -203,14 +203,17 @@ globalThis.CarrotIntroShell = (() => {
   }
 
   /* ── 개막 / 폐막 ──────────────────────────────────────── */
-  function open({ preview = false } = {}) {
+  function open({ preview = false, tour = false } = {}) {
     if (!deck.hidden) return false;
 
     deck.hidden = false;
     document.body.dataset.introOpen = "1";
 
     CarrotIntro.reset();
-    CarrotIntro.ctx.preview = preview === true;
+    /* 업데이트 안내는 이미 쓰던 기기에 보여 주는 둘러보기다. 고른 값을 쓰면 맞춰 둔 설정을
+       덮으므로 미리보기와 똑같이 아무것도 쓰지 않는다(api.js isPreview). */
+    CarrotIntro.ctx.tour = tour === true;
+    CarrotIntro.ctx.preview = preview === true || CarrotIntro.ctx.tour;
     /* 처음 설치한 기기가 이 설정을 기다리면(주행이 막혀 있다) 주행에 꼭 필요한 단계만 묻는다. */
     try {
       CarrotIntro.ctx.essential = !CarrotIntro.ctx.preview && globalThis.__CARROT_BOOTSTRAP__?.intro?.setupRequired === true;
@@ -249,6 +252,7 @@ globalThis.CarrotIntroShell = (() => {
     if (closing || deck.hidden) return;
     closing = true;
     const wasPreview = CarrotIntro.ctx.preview === true;
+    const wasTour = CarrotIntro.ctx.tour === true;
     /* 로그 단계에서 "같이 해 보기"를 골랐으면 안내가 닫힌 뒤 실제 로그 화면에서 이어 간다(coach_logs.js).
        재부팅을 눌렀으면 다시 열릴 때로 미룬다. 미리보기는 마지막 전송을 가로채는 연습판으로. */
     const coach = CarrotIntro.ctx.logsCoach === true ? (CarrotIntro.ctx.rebooting ? "later" : "now") : "";
@@ -267,7 +271,17 @@ globalThis.CarrotIntroShell = (() => {
         if (previewDocumentLang) document.documentElement.lang = previewDocumentLang;
         previewDocumentLang = null;
         CarrotIntro.reset();
-        if (coach) globalThis.CarrotLogsCoach?.start({ preview: true });
+        if (wasTour) {
+          /* 페이지를 열 때 게이트가 띄운 안내다: 봤다고 남기고 앱의 첫 페이지로 들어간다. */
+          globalThis.CarrotIntroApi?.markTourSeen?.().catch((err) => console.error("[intro] tour mark failed", err));
+          try {
+            window.bootstrapWebStartPage?.("intro");
+          } catch (err) {
+            console.error("[intro] bootstrapWebStartPage failed", err);
+          }
+        }
+        /* 업데이트 안내에서 "같이 해 보기"를 골랐으면 실제 로그 보내기를 따라 한다(보낼지는 사용자가 누른다). */
+        if (coach) globalThis.CarrotLogsCoach?.start(wasTour ? {} : { preview: true });
         return;
       }
       /* 인트로가 끝나고 나서야 앱의 첫 페이지를 띄운다.

@@ -2,6 +2,7 @@
 
   GET  /api/intro/state          is the intro due? (also exposed via bootstrap)
   POST /api/intro/complete       record completion
+  POST /api/intro/tour_seen      the update tour was closed (state.py TOUR_VERSION)
   POST /api/intro/apply_preset   apply one driving-control preset in one shot
   POST /api/intro/reset          clear the flag (debug / "show intro again")
   GET  /api/intro/hardware       C4 or C3, and whether a TURZX outside monitor is on the USB bus
@@ -29,6 +30,7 @@ from .state import (
   REASON_FINISHED,
   intro_bootstrap,
   mark_completed,
+  mark_tour_seen,
   read_intro_state,
 )
 
@@ -109,6 +111,10 @@ async def api_complete(request: web.Request) -> web.Response:
   return web.json_response({"ok": True, "state": mark_completed(reason)})
 
 
+async def api_tour_seen(_request: web.Request) -> web.Response:
+  return web.json_response({"ok": True, "state": await asyncio.to_thread(mark_tour_seen)})
+
+
 async def api_reset(_request: web.Request) -> web.Response:
   """Clear the flag so the intro runs again. Used by the settings entry point
   and while developing — without it a device can only ever see the intro once."""
@@ -186,6 +192,7 @@ async def api_apply_cluster(_request: web.Request) -> web.Response:
 def register(app: web.Application) -> None:
   app.router.add_get("/api/intro/state", api_state)
   app.router.add_post("/api/intro/complete", api_complete)
+  app.router.add_post("/api/intro/tour_seen", api_tour_seen)
   app.router.add_post("/api/intro/reset", api_reset)
   app.router.add_post("/api/intro/apply_preset", api_apply_preset)
   app.router.add_get("/api/intro/hardware", api_hardware)

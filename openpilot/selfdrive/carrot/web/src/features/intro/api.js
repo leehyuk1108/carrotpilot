@@ -9,6 +9,7 @@
  *   POST /api/params_restore        features/params.py:107     (백업 복원, multipart)
  *   POST /api/intro/apply_preset    features/intro/routes.py   (프리셋 일괄 적용)
  *   POST /api/intro/complete        features/intro/routes.py   (완료 기록)
+ *   POST /api/intro/tour_seen       features/intro/routes.py   (업데이트 안내를 닫음 — 미리보기여도 쓴다)
  *   GET  /api/intro/hardware        features/intro/hardware.py (C4/C3, 외장 모니터 찾기 — 읽기만)
  *   POST /api/intro/apply_cluster   features/intro/hardware.py (외장 모니터를 커스텀 클러스터로)
  *   GET  /api/bluetooth             features/bluetooth.py      (폰 짝짓기·내비 연결 상태 — 읽기만)
@@ -155,6 +156,10 @@ globalThis.CarrotIntroApi = (() => {
     ? previewResult("complete")
     : postJson("/api/intro/complete", { reason: reason || "user_finished" });
 
+  /* 업데이트 안내(미리보기 흐름)를 닫았다. 설정은 안 건드리고 "봤다"만 남기므로
+     미리보기여도 실제로 보낸다. 실패하면 다음에 한 번 더 뜰 뿐이다. */
+  const markTourSeen = () => postJson("/api/intro/tour_seen", {});
+
   /* 백업 파일 복원: multipart.
      QR 경로(/api/params_restore_preview + _json)는 인트로에서 쓰지 않는다 —
      파일 하나로 충분하고 카메라 권한·스캔 UI 는 인트로 첫 화면이 감당할
@@ -171,5 +176,5 @@ globalThis.CarrotIntroApi = (() => {
 
   return { isPreview, setLanguage, setCar, setHda, applyPreset, setLong, setLaneChange, setSettingsMode,
     hardware, applyCluster, setNaviBluetooth, bluetooth, bluetoothAction, readNaviSource, setNaviSource, reboot, complete,
-    restoreFile };
+    markTourSeen, restoreFile };
 })();
