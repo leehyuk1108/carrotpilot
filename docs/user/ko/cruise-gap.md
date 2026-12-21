@@ -101,7 +101,7 @@ Carrot Web의 **기본값** 버튼과 전체 설정 초기화는 `carrot_setting
 
 켜 두고 실험 모드로 달리는 동안 쓰이지 않는 설정은 웹설정에서 회색으로 잠기고 이유가 함께 나옵니다. 가속도설정 0~6(`CruiseMaxVals0`~`CruiseMaxVals6`), 크루즈 코스팅 여유(`CruiseCoastingPercent`), 크루즈 연비 제어(`CruiseEcoControl`), 추종응답성 5개(`LeadAccelResponse`, `LeadAccelResponseTF1`~`TF4`), 앞의 앞차 감속 미리 대비(`Lead2Predecel`), 가까운 끼어들기 미리 감속(`CutInEarlyBrake`), 차간 시간 4개(`TFollowGap1`~`TFollowGap4`), 속도별 TF 배율(`SpeedTFFactor`), 차선 변경 반응(`DynamicTFollowLC`), 감속 시 차간 여유(`TFollowDecelBoost`), 정지 거리(`StopDistanceCarrot`), `AChangeCostStarting`, 신호 정지 거리 보정(`TrafficStopDistanceAdjust`), 신호감지 기능(`TrafficLightDetectMode`), 드라이브 모드와 자동 전환(`MyDrivingMode`, `MyDrivingModeAuto`), 커브 속도 조절 비율·최저 속도(`AutoCurveSpeedFactor`, `AutoCurveSpeedLowerLimit`), 턴 속도 제어 방법·경로 턴 속도 비율(`TurnSpeedControlMode`, `MapTurnSpeedFactor`), 과속방지턱 3개(`AutoNaviSpeedBumpTime`, `AutoNaviSpeedBumpSpeed`, `AutoNaviSpeedBumpEndDistance`), 설정 속도 자동 변경 3개(`AutoRoadSpeedAdjust`, `AutoSpeedUptoRoadSpeedLimit`, `ApplyModelSpeed`), 자동 턴 감속 속도·시간(`AutoTurnControlSpeedTurn`, `AutoTurnControlTurnEnd`), 신호보조 모드(`SignalAssistMode`), 현대·기아 크루즈 회전 감속(`CarrotCruiseAtcDecel`)입니다. 실험 모드를 끄면 일반 크루즈가 다시 이 값들을 쓰므로 잠금도 풀립니다. 실험 모드를 차에서 바꾼 직후에는 웹설정 화면을 새로 열어야 반영될 수 있습니다.
 
-정차 중에 실험 모드를 끄면 0.5초 동안 정차를 유지합니다. 그동안 일반 크루즈의 신호보조가 아직 빨간불인지 다시 확인합니다. 빨간불이면 계속 서 있고, 아니면 일반 크루즈로 넘어갑니다.
+실험 모드로 달리는 동안에도 거의 멈춰 있을 때(초속 1 m 이하)는 일반 크루즈의 신호 판단이 신호등을 지켜보기만 합니다. 차를 세우거나 알림·소리를 내지는 않습니다. 그래서 빨간불에 서 있다가 실험 모드를 끄면, 일반 크루즈가 처음부터 빨간불을 알고 정차를 유지합니다. 모델이 신호 없이 출발해 그보다 빨라지면 지켜본 것은 지웁니다.
 
 토글이 꺼져 있을 때, 그리고 실험 모드가 아닌데 잠깐 E2E로 넘길 때(e2ePrepare)는 예전 방식 그대로입니다. 일반 크루즈, 크루즈가 꺼졌을 때, 페달로 속도를 정할 때도 바뀌는 것이 없습니다.
 

@@ -21,6 +21,10 @@ from openpilot.selfdrive.selfdrived.events import Events
 EventName = log.OnroadEvent.EventName
 LaneChangeState = log.LaneChangeState
 
+# E2E: the signal logic watches at or below this speed (m/s); see CarrotPlanner.update
+E2E_SIGNAL_WATCH_SPEED = 1.0
+
+
 class XState(Enum):
   lead = 0
   cruise = 1
@@ -80,8 +84,7 @@ class CarrotPlanner:
     self.prepare_control_active = False
     self.signal_detection_suspended = False
     self.signal_logic_suspended = False
-    self.signals_off = False
-    self.signals_resume_count = 0
+    self.e2e_signal_watch = False
     self.signal_observation_color = 0
     self.signal_green_active = False
     self.params = Params()
@@ -470,22 +473,18 @@ class CarrotPlanner:
              signals_off=False):
     from openpilot.selfdrive.carrot.signal_road_policy import signal_detection_suspended
     road_suspended = signal_detection_suspended(sm)
-    # signals_off: E2E longitudinal control leaves traffic lights to the model, so the signal logic runs as on a
-    # motorway (no red stop, start hold or stop preparation, and none kept for when ACC returns). The published
-    # signalDetectionSuspended stays the road's.
-    suspended = road_suspended or signals_off
+    # signals_off: E2E longitudinal control leaves traffic lights to the model. The signal logic only watches while the
+    # car is (nearly) stopped, so ACC finds a red already confirmed when E2E ends at a standstill (Codex review
+    # 2026-12-21: with nothing seen, ACC asked to start for 150 ms and GM's resume let go of the brake); the planner
+    # publishes and applies none of it while E2E drives, and no event sounds. Above E2E_SIGNAL_WATCH_SPEED it runs as on
+    # a motorway: a red the model drove off from without a green is not kept for ACC. The published
+    # signalDetectionSuspended stays the road's. No stop preparation: it brakes on the approach.
+    self.e2e_signal_watch = (signals_off and not road_suspended and
+                             abs(sm['carState'].vEgo) <= E2E_SIGNAL_WATCH_SPEED)
+    suspended = road_suspended or (signals_off and not self.e2e_signal_watch)
     if suspended != self.signal_logic_suspended:
       self.vFilter = MyMovingAverage(10)
       self.stopSignCount = self.startSignCount = 0
-    # E2E handed back at a standstill: the start guard and signal assist observed nothing while it drove, and need
-    # 150 ms or more to confirm a red still showing. Hold the stop 0.5 s for them, as the model was holding it
-    # (Codex review 2026-12-21: ACC asked to start for 150 ms at a red, and GM's pedal tap pressed 4 times).
-    if self.signals_off and not signals_off and not road_suspended and (
-        getattr(sm['carState'], 'standstill', False) or sm['carState'].vEgo < 0.1):
-      self.signals_resume_count = 0.5 / DT_MDL
-    elif signals_off or road_suspended:
-      self.signals_resume_count = 0
-    self.signals_off = signals_off
     self.signal_detection_suspended = road_suspended
     self.signal_logic_suspended = suspended
     if suspended and sm['carState'].softHoldActive == 0 and self.user_stop_distance < 0:
@@ -629,17 +628,7 @@ class CarrotPlanner:
     if carstate.gasPressed or carstate.brakePressed:
       self.user_stop_distance = -1
 
-    resume_hold = self.signals_resume_count > 0 and not (carstate.gasPressed or carstate.brakePressed)
-    if self.signals_resume_count > 0:
-      self.signals_resume_count = 0 if (carstate.gasPressed or carstate.brakePressed) else self.signals_resume_count - 1
-      if self.signals_resume_count <= 0 and not (signal_hold or start_hold) and self.soft_hold_active == 0:
-        # nothing confirmed a red: ACC's own state machine takes the stop from here (a lead, a red the model sees, or
-        # its set speed), not a stop left waiting for a green that may never be seen
-        resume_hold = False
-        self.signals_resume_count = 0
-        self.xState = XState.e2eCruise
-        self.stopping_count = 0
-    if signal_hold or start_hold or resume_hold:
+    if signal_hold or start_hold:
       # Keep the stop even if a lead appears/moves. Radar obstacles remain in MPC.
       # Unknown retains this override; only a confirmed transition can remove it.
       self.xState = XState.e2eStopped
@@ -714,8 +703,6 @@ class CarrotPlanner:
 
     if self.trafficState in [TrafficState.off, TrafficState.green] or self.xState not in [XState.e2eStop, XState.e2eStopped]:
       stop_model_x = 1000.0
-    if resume_hold:
-      stop_model_x = 0.0   # the stop the model was holding, as an obstacle at the car (not only a zero set speed)
 
     if self.user_stop_distance >= 0 and not start_hold:
       if suspended:
@@ -724,7 +711,7 @@ class CarrotPlanner:
       self.actual_stop_distance = self.user_stop_distance
       self.xState = XState.e2eStop if self.user_stop_distance > 0 else XState.e2eStopped
 
-    if start_hold or resume_hold:
+    if start_hold:
       mode = 'acc'  # The blended path otherwise ignores the traffic-stop obstacle.
     elif mode == 'acc':
       mode = 'blended' if self.xState in [XState.e2ePrepare] else 'acc'
@@ -788,7 +775,8 @@ class CarrotPlanner:
       context = prepare_context or {'now': time.monotonic(), 'enabled': False, 'valid': False, 'drive': False}
       self.prepare_decision = self.stop_prepare.update(
         context['now'], prepare_observation,
-        enabled=context['enabled'] and not suspended and self.myDrivingMode != DrivingMode.High and self.trafficLightDetectMode != 0,
+        enabled=(context['enabled'] and not suspended and not signals_off and self.myDrivingMode != DrivingMode.High
+                 and self.trafficLightDetectMode != 0),
         valid=context['valid'], drive=context['drive'],
         speed=v_ego, gas=carstate.gasPressed, brake=carstate.brakePressed,
         lead=prepare_lead_blocked(radarstate),
@@ -805,5 +793,7 @@ class CarrotPlanner:
       if self._prepare_runtime is not None:
         self._prepare_runtime.record_prepare(self.prepare_decision)
     #return v_cruise, stop_dist, mode
+    if signals_off:
+      self.events = Events()   # watching only: no traffic light alert or sound while E2E drives
 
     return v_cruise_kph

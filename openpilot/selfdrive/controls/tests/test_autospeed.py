@@ -189,7 +189,8 @@ class FakeCarrot:
 def structure_ns(state, experimental=True, carrot_man=None, set_kph=100., carrot=None):
   from openpilot.selfdrive.carrot.deceleration_source import speed_camera_kph
   return {'self': state, 'sm': {'selfdriveState': SimpleNamespace(experimentalMode=experimental)}, 'v_cruise_kph': set_kph,
-          'carrot': carrot or FakeCarrot(), 'get_carrot_man': lambda sm: carrot_man, 'speed_camera_kph': speed_camera_kph}
+          'carrot': carrot or FakeCarrot(), 'get_carrot_man': lambda sm: carrot_man, 'speed_camera_kph': speed_camera_kph,
+          'E2E_HANDOVER_FRAMES': 20}
 
 
 def candidate(source, kph):
@@ -352,3 +353,54 @@ def test_1p0_survives_a_nan_set_speed_and_nan_candidates():
   assert ns['output_a_target'] == pytest.approx(.4) and state.mpc.source == 'e2e'
   state, ns = run_selection(mpc=float('nan'), e2e=float('nan'), v_cruise=float('nan'), a_cruise=float('nan'), prev=float('nan'))
   assert np.isfinite(ns['output_a_target'])
+
+
+def test_e2e_publishes_none_of_carrots_traffic_light_logic():
+  src = (LIB / 'longitudinal_planner.py').read_text(encoding='utf-8')
+  # Carrot only watches the lights while E2E drives (Codex review 2026-12-21): GM's resume and pedal tap, the cruise's
+  # traffic sign engage and the HUDs see none of it
+  assert "longitudinalPlan.signalAssistAction = (0 if e2e else" in src
+  assert "longitudinalPlan.trafficState = 0 if e2e else carrot.trafficState.value" in src
+  assert "longitudinalPlan.xState = (2 if e2e and carrot.xState.name in E2E_MASKED_X_STATES else" in src
+  from openpilot.selfdrive.carrot.carrot_functions import XState
+  assert XState.e2eCruise.value == 2
+
+
+def handover_planner(frames=20, a=.8):
+  from openpilot.selfdrive.controls.lib import longitudinal_planner as lp
+  return lp, SimpleNamespace(e2e_handover_frames=frames, output_should_stop=False, output_v_target_now=.7, output_a_target=a)
+
+
+@pytest.mark.parametrize('x_state,v,gas,held', [('e2eStopped', 0., False, True), ('e2eStopped', .5, False, False),
+                                               ('e2eStopped', 0., True, False), ('e2eCruise', 0., False, False),
+                                               ('lead', 0., False, False)])
+def test_acc_keeps_carrots_stop_while_the_mpc_settles_after_e2e(x_state, v, gas, held):
+  # Codex review 2026-12-21: three cycles of shouldStop False and +1.0 m/s^2 after E2E ended at a standstill
+  lp, state = handover_planner()
+  sm = {'carState': SimpleNamespace(vEgo=v, gasPressed=gas)}
+  carrot = SimpleNamespace(xState=SimpleNamespace(name=x_state))
+  lp.LongitudinalPlanner.apply_e2e_handover_stop(state, sm, carrot)
+  assert state.output_should_stop is held
+  assert (state.output_v_target_now, state.output_a_target) == ((0., 0.) if held else (.7, .8))
+  assert state.e2e_handover_frames == (19 if held else 0)
+
+
+def test_the_handover_stop_lasts_one_second_at_most():
+  lp, state = handover_planner(frames=1)
+  sm = {'carState': SimpleNamespace(vEgo=0., gasPressed=False)}
+  carrot = SimpleNamespace(xState=SimpleNamespace(name='e2eStopped'))
+  lp.LongitudinalPlanner.apply_e2e_handover_stop(state, sm, carrot)
+  assert state.output_should_stop and state.e2e_handover_frames == 0
+  state.output_should_stop = False
+  lp.LongitudinalPlanner.apply_e2e_handover_stop(state, sm, carrot)
+  assert not state.output_should_stop
+  assert lp.E2E_HANDOVER_FRAMES == 20
+
+
+def test_leaving_e2e_starts_the_handover():
+  state = SimpleNamespace(autospeed_enabled=True, e2e_1p0=True, mpc=SimpleNamespace(mode='lead'),
+                          output_a_target=0., a_cruise=0., v_cruise_kph=90., e2e_handover_frames=0)
+  exec(structure_block(), structure_ns(state, experimental=False))
+  assert state.e2e_1p0 is False and state.e2e_handover_frames == 20
+  exec(structure_block(), structure_ns(state, experimental=False))
+  assert state.e2e_handover_frames == 20   # set on the change only; apply_e2e_handover_stop counts it down

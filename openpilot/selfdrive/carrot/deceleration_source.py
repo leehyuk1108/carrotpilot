@@ -69,17 +69,18 @@ GAS_LIFTABLE_CAMERA_SOURCES = frozenset(("hda", "hda_section", "school", "waze")
 
 def e2e_speed_camera_cap(cameras, floor=None, floor_taken_from='') -> tuple[float, str]:
   """The E2E cap Carrot publishes (carrotMan.speedCameraKph/Source): the lowest of (speed, source) cameras in whole
-  km/h, or (NO_SPEED_CAMERA_KPH, ''). floor: this frame's accelerator floor (km/h) and the source it was taken against;
-  it lifts that camera only when that camera is the lowest and its rule allows it, and never another camera (Codex
-  review 2026-12-21: a floor taken against a curve or bump lifted a camera)."""
+  km/h, or (NO_SPEED_CAMERA_KPH, ''). floor: this frame's accelerator floor (km/h) and the source it was taken against.
+  Taken against a camera its rule lets the pedal release, it lifts that kind as ACC does (a stock school zone warning
+  is both 'school' and 'hda'), never 'cam', 'section' or 'police'; taken against a curve or a bump it lifts no camera
+  (Codex review 2026-12-21)."""
   cameras = [(float(s), _plain_source(src)) for s, src in cameras
              if _plain_source(src) in SPEED_CAMERA_SOURCES and math.isfinite(s) and 0 < s < NO_SPEED_CAMERA_KPH]
   if not cameras:
     return NO_SPEED_CAMERA_KPH, ''
   speed, source = min(cameras)
   if (floor is not None and math.isfinite(floor) and speed < floor < NO_SPEED_CAMERA_KPH
-      and _plain_source(floor_taken_from) == source and source in GAS_LIFTABLE_CAMERA_SOURCES):
-    speed, source = min([(float(floor), 'gas')] + [c for c in cameras if c[1] != source])
+      and _plain_source(floor_taken_from) in GAS_LIFTABLE_CAMERA_SOURCES):
+    speed, source = min([(float(floor), 'gas')] + [c for c in cameras if c[1] not in GAS_LIFTABLE_CAMERA_SOURCES])
   return float(int(speed)), source
 
 

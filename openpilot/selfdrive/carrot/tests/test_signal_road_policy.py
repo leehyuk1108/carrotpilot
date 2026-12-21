@@ -166,50 +166,48 @@ def test_e2e_turns_the_signal_logic_off_as_on_a_highway(monkeypatch):
   assert p.trafficState.value == 1 and p.xState.name == 'e2eStop'
 
 
-def test_e2e_leaves_no_red_veto_for_acc(monkeypatch):
+def test_e2e_leaves_no_red_veto_for_acc_once_the_model_drove_off(monkeypatch):
   # Codex review 2026-12-21: a veto taken at a red, the model driving off without green, then Experimental mode off
   # while moving asked ACC to stop at once
   p, _ = make_planner(monkeypatch); sm = SM(8, speed=0.)
   for i in range(6): update(p, sm, 100.+i*.1, red=True)
   assert p.start_decision.hold
   update(p, sm, 100.7, signals_off=True)
-  assert not p.start_decision.hold and not p.signal_decision.hold and p.xState.name == 'e2eCruise'
+  assert p.start_decision.hold and not p.events.events   # still stopped: watched, and kept for ACC
   sm['carState'].vEgo = 6.
   for i in range(10): update(p, sm, 100.8+i*.05, signals_off=True)
+  assert not p.start_decision.hold and p.xState.name == 'e2eCruise'
   update(p, sm, 101.4)
   assert not p.start_decision.hold and p.xState.name == 'e2eCruise' and p.stop_dist == 1000.
 
 
-def test_e2e_handed_back_at_a_red_keeps_the_stop_until_the_guard_has_seen_it(monkeypatch):
-  # Codex review 2026-12-21: experimental mode turned off at a standstill before a red asked ACC to start for 150 ms
+def test_e2e_watches_a_red_while_stopped_so_acc_holds_from_its_first_frame(monkeypatch):
+  # Codex review 2026-12-21: with nothing watched, ACC asked to start for 150 ms at a red and GM's resume let go of the
+  # brake when the lead moved
   p, _ = make_planner(monkeypatch); sm = SM(8, speed=0.)
   sm['modelV2'].velocity.x = [0.] * 33
-  for i in range(20): update(p, sm, 100.+i*.05, red=True, signals_off=True)
-  assert p.xState.name == 'e2eCruise' and not p.start_decision.hold
-  for i in range(30):
-    update(p, sm, 101.+i*.05, red=True)
-    assert p.xState.name == 'e2eStopped' and p.stop_dist == 0., i
-  assert p.start_decision.hold
+  for i in range(10):
+    update(p, sm, 100.+i*.05, red=True, signals_off=True)
+    assert not p.events.events   # no alert or sound while E2E drives
+  assert p.start_decision.hold and p.e2e_signal_watch
+  update(p, sm, 100.5, red=True)
+  assert p.start_decision.hold and p.xState.name == 'e2eStopped' and p.stop_dist == 0.
 
 
-def test_e2e_handed_back_with_nothing_to_stop_for_lets_acc_go_after_half_a_second(monkeypatch):
-  p, _ = make_planner(monkeypatch); sm = SM(8, speed=0.)
-  sm['modelV2'].velocity.x = [21.] + [20.] * 32
-  for i in range(5): update(p, sm, 100.+i*.05, signals_off=True)
-  states = []
-  for i in range(14):
-    update(p, sm, 101.+i*.05)
-    states.append(p.xState.name)
-  assert states[:9] == ['e2eStopped'] * 9 and states[-1] == 'e2eCruise' and p.stop_dist == 1000.
+def test_e2e_watches_only_near_a_standstill(monkeypatch):
+  p, _ = make_planner(monkeypatch); sm = SM(8, speed=1.0)
+  update(p, sm, 100., signals_off=True)
+  assert p.e2e_signal_watch and not p.signal_logic_suspended
+  sm['carState'].vEgo = 1.2
+  update(p, sm, 100.05, signals_off=True)
+  assert not p.e2e_signal_watch and p.signal_logic_suspended
+  p, _ = make_planner(monkeypatch); sm = SM(0, speed=0.)   # a motorway stays the road's
+  update(p, sm, 100., signals_off=True)
+  assert not p.e2e_signal_watch and p.signal_logic_suspended
 
 
-def test_e2e_handed_back_while_moving_or_on_the_gas_holds_nothing(monkeypatch):
-  p, _ = make_planner(monkeypatch); sm = SM(8, speed=10.)
-  sm['modelV2'].velocity.x = [21.] + [20.] * 32
-  update(p, sm, 100., signals_off=True); update(p, sm, 100.05)
-  assert p.xState.name != 'e2eStopped' and p.signals_resume_count == 0
-  sm = SM(8, speed=0.); sm['modelV2'].velocity.x = [21.] + [20.] * 32
-  update(p, sm, 101., signals_off=True)
-  sm['carState'].gasPressed = True
-  update(p, sm, 101.05)
-  assert p.xState.name == 'e2eCruise' and p.signals_resume_count == 0
+def test_e2e_never_prepares_a_traffic_stop(monkeypatch):
+  # stop preparation brakes on the approach, so it stays off while E2E drives, also below the watch speed
+  p, _ = make_planner(monkeypatch); sm = SM(8, speed=1., distance=12.)
+  for i in range(25): update(p, sm, 100.+i*.05, red=True, signals_off=True)
+  assert not p.prepare_control_active and not p.prepare_decision.active

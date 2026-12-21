@@ -47,6 +47,11 @@ from openpilot.selfdrive.carrot.signal_stop_prepare import PrepareAccel
 from openpilot.selfdrive.controls.lib.cruise_coasting import CruiseCoastingPlan, coasting_percent, no_coasting_lead
 
 
+# E2E handover: how long ACC keeps Carrot's stop while the MPC settles (apply_e2e_handover_stop)
+E2E_HANDOVER_FRAMES = int(1.0 / DT_MDL)
+# Carrot's stop states, published as e2eCruise while E2E drives (Carrot only watches the lights then)
+E2E_MASKED_X_STATES = ('e2eStop', 'e2eStopped', 'e2ePrepare', 'e2eStopPrepare')
+
 LON_MPC_STEP = 0.2  # first step is 0.2s
 A_CRUISE_MIN = -2.0 #-1.2
 A_CRUISE_MAX_VALS = [1.6, 1.2, 0.8, 0.6]
@@ -106,6 +111,7 @@ class LongitudinalPlanner:
     self.output_j_target_now = 0.0
     self.output_should_stop = False
     self.e2e_1p0 = False
+    self.e2e_handover_frames = 0
     self.a_cruise = 0.0
     self._signal_prepare_accel = PrepareAccel()
     self._signal_prepare_time = None
@@ -212,9 +218,11 @@ class LongitudinalPlanner:
     # limit caps, eco cruise or cut-in braking; Carrot's e2ePrepare blend without the driver's mode keeps its path.
     e2e_1p0_prev = self.e2e_1p0
     self.e2e_1p0 = self.autospeed_enabled and sm['selfdriveState'].experimentalMode
-    # Carrot's traffic light logic is off as on a motorway, so no red-light hold, start veto or stop preparation is
-    # published (GM's resume and pedal tap read them) or left over for ACC when E2E ends (Codex review 2026-12-21).
+    # Carrot's traffic light logic only watches while E2E drives (see CarrotPlanner.update): nothing of it is applied
+    # or published (GM's resume and pedal tap read signalAssistAction), and ACC takes it over as it stands.
     self.v_cruise_kph = carrot.update(sm, v_cruise_kph, self.mpc.mode, signals_off=self.e2e_1p0)
+    if e2e_1p0_prev and not self.e2e_1p0:
+      self.e2e_handover_frames = E2E_HANDOVER_FRAMES
     self.mpc.mode = carrot.mode
     if self.e2e_1p0:
       self.mpc.mode = 'lead'
@@ -490,6 +498,7 @@ class LongitudinalPlanner:
     self.apply_signal_stop_prepare(sm, carrot, reset_state)
     if not self.e2e_1p0:   # the model decides when to go
       self.apply_signal_start_guard(carrot)
+      self.apply_e2e_handover_stop(sm, carrot)
     if self.bolt_camera_long:
       if self.bolt_low_speed_brake_count % 20 == 0:
         self.bolt_low_speed_brake = read_low_speed_brake_mode(self.params)
@@ -616,6 +625,21 @@ class LongitudinalPlanner:
       self.output_v_target_now = 0.0
       self.output_a_target = min(self.output_a_target, 0.0)
 
+  def apply_e2e_handover_stop(self, sm, carrot):
+    # E2E handed back at a standstill with Carrot's ACC holding the stop (a red seen while the car stood): the MPC
+    # restarts from the lead-only plan and asked to start for three cycles before it settled (Codex review
+    # 2026-12-21). Hold it as the start guard does while Carrot keeps the stop, for 1 s at most.
+    if self.e2e_handover_frames <= 0:
+      return
+    self.e2e_handover_frames -= 1
+    cs = sm['carState']
+    if carrot.xState.name != 'e2eStopped' or cs.gasPressed or abs(cs.vEgo) > 0.3:
+      self.e2e_handover_frames = 0
+      return
+    self.output_should_stop = True
+    self.output_v_target_now = 0.0
+    self.output_a_target = min(self.output_a_target, 0.0)
+
   def update_coasting(self, sm, carrot, v_cruise_kph, v_cruise, reset_state,
                       force_slow_decel, coasting_turn_blocked, cutin_predecel_limit):
     self.coasting_target = 0.0
@@ -709,11 +733,16 @@ class LongitudinalPlanner:
     longitudinalPlan.allowBrake = True
     longitudinalPlan.allowThrottle = bool(self.allow_throttle)
 
-    longitudinalPlan.xState = carrot.xState.value
-    longitudinalPlan.trafficState = carrot.trafficState.value
+    # E2E: Carrot's traffic light logic only watches, so none of it goes out (GM's resume and pedal tap, the cruise's
+    # traffic sign engage and the HUDs read these)
+    e2e = self.e2e_1p0
+    longitudinalPlan.xState = (2 if e2e and carrot.xState.name in E2E_MASKED_X_STATES else  # e2eCruise
+                               carrot.xState.value)
+    longitudinalPlan.trafficState = 0 if e2e else carrot.trafficState.value
     longitudinalPlan.signalDetectionSuspended = carrot.signal_detection_suspended
-    longitudinalPlan.signalObservationColor = carrot.signal_observation_color
-    longitudinalPlan.signalAssistAction = (1 if carrot.start_decision and carrot.start_decision.hold else
+    longitudinalPlan.signalObservationColor = 0 if e2e else carrot.signal_observation_color
+    longitudinalPlan.signalAssistAction = (0 if e2e else
+                                          1 if carrot.start_decision and carrot.start_decision.hold else
                                           2 if carrot.prepare_control_active else
                                           3 if carrot.signal_green_active else 0)
     longitudinalPlan.cruiseTarget = self.v_cruise_kph
