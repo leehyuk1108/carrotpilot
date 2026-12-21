@@ -154,11 +154,28 @@ def test_tools_show_v3_engine_without_treating_it_as_a_driving_model(feature, mo
   choice = dict(compatible=True, loaded=sha, active=None, pending=None, failed=None, ready=None, stage='waiting')
   monkeypatch.setattr(feature.jetson_models, 'web_status', lambda: choice)
   result = json.loads(asyncio.run(feature.api_status(None)).body)
+  assert result['jetson_connected'] is True
   assert result['jetson']['loaded'] == feature.jetson_models.MODELS[sha]['name']
   assert result['jetson']['active'] is None and result['jetlink']['model'] == ''
   assert not result['jetlink']['fresh']
   choice['compatible'] = False
   assert 'jetson' not in json.loads(asyncio.run(feature.api_status(None)).body)
+
+
+@pytest.mark.parametrize('attached', [True, False])
+def test_tools_use_connected_hardware_instead_of_egpu_history(feature, monkeypatch, attached):
+  monkeypatch.setattr(feature, 'build_status_payload', lambda: {'ok': True, 'available': not attached})
+  monkeypatch.setattr(feature, 'usbgpu_present', lambda: attached)
+  snapshot = {'health': {'label': 'jetSON'}, 'fresh': False, 'state': 'ready', 'transport': 'usb', 'protocol': 2}
+  monkeypatch.setattr(feature, 'jetlink_web_status', lambda: snapshot)
+  result = json.loads(asyncio.run(feature.api_status(None)).body)
+  assert result['egpu_connected'] is attached
+  assert not result['jetson_connected']
+  snapshot['fresh'] = True
+  result = json.loads(asyncio.run(feature.api_status(None)).body)
+  assert result['jetson_connected'] and 'jetson' not in result
+  snapshot['health']['label'] = 'MAC'
+  assert not json.loads(asyncio.run(feature.api_status(None)).body)['jetson_connected']
 
 
 def test_api_does_not_invent_a_jetlink_card_without_a_peer(feature, monkeypatch):

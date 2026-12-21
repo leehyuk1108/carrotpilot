@@ -10,10 +10,11 @@ let jetsonChoiceRevision = 0;
 
 function renderJetsonPanel() {
   return `<section id="jetsonPanel" class="remote-support" aria-label="Jetson 상태 및 설정">
-    <div class="remote-support__heading"><h3>Jetson</h3><span id="jetsonBadge" role="status">확인 중</span></div>
+    <div class="remote-support__heading"><h4>젯슨 주행 모델</h4><span id="jetsonBadge" role="status">확인 중</span></div>
+    <p id="jetsonError" class="remote-support__error" role="alert"></p>
+    <p id="jetsonLegacy" hidden>기존 젯슨은 현재 주행 모델을 유지합니다. 모델 예약은 USB V3 젯슨에서 지원합니다.</p>
     <form id="jetsonPicker" class="remote-support__form">
-      <label for="jetsonChoice">젯슨 주행 모델</label>
-      <select id="jetsonChoice" class="input-text device-select" disabled></select>
+      <select id="jetsonChoice" aria-label="젯슨 주행 모델" class="input-text device-select" disabled></select>
       <div id="jetsonChoiceInfo"></div>
       <div class="remote-support__actions">
         <button type="submit" class="smallBtn btn--filled" id="jetsonSchedule" disabled>선택 예약</button>
@@ -28,38 +29,56 @@ function renderJetsonPanel() {
       <div id="jetsonChoiceStatus" role="status"></div>
       <div id="jetsonChoiceError" class="remote-support__error" role="alert"></div>
     </form>
-    <div class="remote-support__heading"><h3>연결 정보</h3></div>
-    <dl class="remote-support__details">
-      <div><dt>주행 추론</dt><dd id="jetsonInference">-</dd></div>
-      <div><dt>연결 모델</dt><dd id="jetsonModel">-</dd></div>
-      <div><dt>기기</dt><dd id="jetsonDevice">-</dd></div>
-      <div><dt>TensorRT</dt><dd id="jetsonRuntime">-</dd></div>
-      <div><dt>온도</dt><dd id="jetsonTemp">-</dd></div>
-      <div><dt>IP</dt><dd id="jetsonIps">-</dd></div>
-      <div><dt>모델 통신</dt><dd id="jetsonTransport">-</dd></div>
-      <div><dt>외장 HUD</dt><dd id="jetsonHud">-</dd></div>
-      <div><dt>USB 관리</dt><dd id="jetsonUsb">-</dd></div>
-      <div><dt>SSH</dt><dd id="jetsonSsh">-</dd></div>
-    </dl>
-    <p id="jetsonDetail" class="remote-support__message" role="status"></p>
-    <p id="jetsonError" class="remote-support__error" role="alert"></p>
-    <div class="remote-support__actions"><button type="button" class="smallBtn" id="jetsonCheck" disabled>SSH 연결 확인</button></div>
-    <div class="remote-support__heading"><h3>설정</h3></div>
-    <form id="jetsonSettings" class="remote-support__form">
-      <label for="jetsonDisplay">외장 계기판</label>
-      <select id="jetsonDisplay" class="input-text device-select"><option value="0">끄기</option><option value="1">TURZX 9.2인치</option><option value="2">TURZX 12.3인치</option></select>
-      <label for="jetsonTheme">계기판 테마</label>
-      <select id="jetsonTheme" class="input-text device-select"><option value="0">자동</option><option value="1">다크</option><option value="2">라이트</option></select>
-      <label class="remote-support__checkbox"><input type="checkbox" id="jetsonUsbEnabled">기존 젯슨 USB 관리 · 다음 재부팅 적용</label>
-      <div class="remote-support__actions"><button type="submit" class="smallBtn btn--filled" id="jetsonApply" disabled>설정 적용</button></div>
-    </form>
-    <p id="jetsonOperation" class="remote-support__message" role="status" aria-live="polite"></p>
+    <details class="jetson-details">
+      <summary>연결 정보 및 설정</summary>
+      <dl class="remote-support__details">
+        <div><dt>주행 추론</dt><dd id="jetsonInference">-</dd></div>
+        <div><dt>연결 모델</dt><dd id="jetsonModel">-</dd></div>
+        <div><dt>기기</dt><dd id="jetsonDevice">-</dd></div>
+        <div><dt>TensorRT</dt><dd id="jetsonRuntime">-</dd></div>
+        <div><dt>온도</dt><dd id="jetsonTemp">-</dd></div>
+        <div><dt>IP</dt><dd id="jetsonIps">-</dd></div>
+        <div><dt>모델 통신</dt><dd id="jetsonTransport">-</dd></div>
+        <div><dt>외장 HUD</dt><dd id="jetsonHud">-</dd></div>
+        <div><dt>USB 관리</dt><dd id="jetsonUsb">-</dd></div>
+        <div><dt>SSH</dt><dd id="jetsonSsh">-</dd></div>
+      </dl>
+      <p id="jetsonDetail" class="remote-support__message" role="status"></p>
+      <div class="remote-support__actions"><button type="button" class="smallBtn" id="jetsonCheck" disabled>SSH 연결 확인</button></div>
+      <div class="remote-support__heading"><h4>설정</h4></div>
+      <form id="jetsonSettings" class="remote-support__form">
+        <label for="jetsonDisplay">외장 계기판</label>
+        <select id="jetsonDisplay" class="input-text device-select"><option value="0">끄기</option><option value="1">TURZX 9.2인치</option><option value="2">TURZX 12.3인치</option></select>
+        <label for="jetsonTheme">계기판 테마</label>
+        <select id="jetsonTheme" class="input-text device-select"><option value="0">자동</option><option value="1">다크</option><option value="2">라이트</option></select>
+        <label class="remote-support__checkbox"><input type="checkbox" id="jetsonUsbEnabled">기존 젯슨 USB 관리 · 다음 재부팅 적용</label>
+        <div class="remote-support__actions"><button type="submit" class="smallBtn btn--filled" id="jetsonApply" disabled>설정 적용</button></div>
+      </form>
+      <p id="jetsonOperation" class="remote-support__message" role="status" aria-live="polite"></p>
+    </details>
   </section>`;
 }
 
 function jetsonPanelActive() {
-  return CURRENT_PAGE === "setting" && CURRENT_SETTING_TAB === "device" && CURRENT_DEVICE_GROUP === "Jetson"
-    && !document.hidden && Boolean(document.getElementById("jetsonPanel"));
+  return CURRENT_PAGE === "tools" && !document.hidden && document.getElementById("jetsonModelPanel")?.hidden === false
+    && Boolean(document.getElementById("jetsonPanel"));
+}
+
+// Called by the Tools status poll and by tab changes. Keep unsaved choices across refreshes.
+function syncJetsonPanel(visible, compatible) {
+  const host = document.getElementById("jetsonModelPanel");
+  if (!visible || CURRENT_PAGE !== "tools" || document.hidden) {
+    clearTimeout(jetsonPanelTimer);
+    jetsonPanelTimer = null;
+    return;
+  }
+  if (!host.querySelector("#jetsonPanel")) {
+    host.innerHTML = renderJetsonPanel();
+    bindJetsonPanel(host);
+  }
+  document.getElementById("jetsonPicker").hidden = !compatible;
+  document.getElementById("jetsonLegacy").hidden = compatible;
+  if (!jetsonPanelLoading && !jetsonPanelTimer) refreshJetsonPanel();
 }
 
 function updateJetsonPanel(value) {
@@ -91,7 +110,7 @@ function updateJetsonPanel(value) {
     ? (value.usb_internet ? "V3 · 인터넷 공유 중" : "V3 등록됨 · 인터넷 공유 미확인") : originalUsb);
   remoteText("jetsonSsh", value.ssh?.connected ? `마지막 확인: ${value.ssh.transport} · ${value.ssh.hostname}` : value.ssh ? "연결 실패" : value.paired ? "등록됨 · 미확인" : "최초 등록 필요");
   remoteText("jetsonDetail", waiting && link.style !== "error" ? "젯슨이 연결되어 주행 모델 선택을 기다리고 있습니다." : link.detail || health.reason || " ");
-  remoteText("jetsonError", value.operation?.state === "error" ? value.operation.error : " ");
+  document.getElementById("jetsonError").textContent = value.operation?.state === "error" ? value.operation.error : "";
   if (!jetsonPanelDirty && !busy) {
     document.getElementById("jetsonDisplay").value = String(value.settings?.ClusterHud ?? 0);
     document.getElementById("jetsonTheme").value = String(value.settings?.ClusterHudTheme ?? 0);
@@ -107,6 +126,7 @@ function updateJetsonPanel(value) {
 
 async function refreshJetsonPanel() {
   if (jetsonPanelTimer) clearTimeout(jetsonPanelTimer);
+  jetsonPanelTimer = null;
   if (!jetsonPanelActive() || jetsonPanelLoading) return;
   jetsonPanelLoading = true;
   const revision = jetsonChoiceRevision;
@@ -195,7 +215,7 @@ function updateJetsonChoice(value) {
   }
   if (!jetsonChoiceDirty) picker.value = s.pending || s.failed || s.approved || "";
   const row = s.models.find((m) => m.sha === picker.value);
-  const busy = jetsonChoiceBusy || value.operation?.state === "running" || !value.supported;
+  const busy = jetsonChoiceBusy || value.operation?.state === "running" || !value.supported || !s.compatible;
   picker.disabled = busy;
   submit.disabled = busy || !row || picker.value === s.pending;
   submit.textContent = row && s.failed === row.sha ? "다시 시도" : s.pending ? "예약 변경" : "선택 예약";
@@ -231,7 +251,7 @@ function updateJetsonChoice(value) {
 }
 
 async function submitJetsonChoice(sha) {
-  if (jetsonChoiceBusy || !jetsonPanelState?.supported || !jetsonPanelActive()) return;
+  if (jetsonChoiceBusy || !jetsonPanelState?.supported || !jetsonPanelState.selection?.compatible || !jetsonPanelActive()) return;
   const s = jetsonPanelState.selection;
   const name = jetsonName(s, sha);
   if (sha !== null && !name) return;

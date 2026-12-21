@@ -318,65 +318,62 @@
           </div>
         </header>
 
-        <section id="jetsonTools" class="model-library" hidden>
-          <div class="model-library__summary"><strong></strong><p></p></div>
-          <button type="button" class="btn"></button>
-        </section>
-        <section id="externalModelLibrary" class="model-library" hidden></section>
-        <dialog id="modelLibraryDialog" class="model-library-dialog" aria-labelledby="modelLibraryTitle">
-          <div class="model-library-dialog__heading">
-            <h2 id="modelLibraryTitle"></h2>
-            <button id="btnCloseModelLibrary" class="btn" type="button"></button>
+        <section id="drivingModels" class="driving-models" aria-labelledby="drivingModelsTitle">
+          <h3 id="drivingModelsTitle">Driving model</h3>
+          <div id="drivingModelTabs" class="driving-models__tabs" role="group" aria-labelledby="drivingModelsTitle" hidden>
+            <button id="tabInternalModel" type="button" aria-controls="internalModelPanel" aria-pressed="true">Internal model</button>
+            <button id="tabJetsonModel" type="button" aria-controls="jetsonModelPanel" aria-pressed="false" hidden>Jetson</button>
+            <button id="tabEgpuModel" type="button" aria-controls="egpuModelPanel" aria-pressed="false" hidden>eGPU</button>
           </div>
-          <div id="modelLibraryEditor"></div>
-          <section id="jetsonToolsDialog" class="model-library" hidden>
-            <div class="model-library__summary"><strong></strong><p></p></div>
-            <button type="button" class="btn"></button>
-          </section>
-          <section id="egpuModelCard" class="egpu-model-card" hidden aria-live="polite">
-            <div class="egpu-model-card__icon" aria-hidden="true">HB</div>
-            <div class="egpu-model-card__body">
-              <div class="egpu-model-card__heading">
-                <strong id="egpuModelTitle">eGPU big model</strong>
-                <span id="egpuModelState" class="egpu-model-card__state">Checking</span>
+          <div id="internalModelPanel">
+            <section id="internalModelCard" class="egpu-model-card internal-model-card" hidden aria-live="polite">
+              <div class="egpu-model-card__icon internal-model-card__icon" aria-hidden="true">AI</div>
+              <div class="egpu-model-card__body">
+                <div class="internal-model-card__top">
+                  <div class="internal-model-card__main">
+                    <strong id="internalModelTitle" class="internal-model-card__kick">Driving model</strong>
+                    <div id="internalModelName" class="internal-model-card__name"></div>
+                    <span id="internalModelState" class="egpu-model-card__state internal-model-card__meta">Checking</span>
+                  </div>
+                  <label class="internal-model-card__change">
+                    <span id="internalModelChangeLabel">Change</span>
+                    <select id="internalModelSelect" class="internal-model-card__select" aria-label="Driving model"></select>
+                  </label>
+                </div>
+                <p id="internalModelDetail" class="egpu-model-card__detail"></p>
+                <div id="internalModelProgress" class="egpu-model-card__progress" hidden>
+                  <div class="egpu-model-card__track"><span id="internalModelProgressBar"></span></div>
+                </div>
+                <div class="egpu-model-card__footer internal-model-card__footer">
+                  <button id="btnInternalModelCompileNow" class="btn egpu-model-card__action" type="button" hidden>Compile now</button>
+                  <button id="btnInternalModelApply" class="btn egpu-model-card__action" type="button" disabled>Apply</button>
+                </div>
+                <span id="internalModelAmount" class="egpu-model-card__amount"></span>
               </div>
-              <p id="egpuModelDetail" class="egpu-model-card__detail"></p>
-              <p id="egpuModelRecovery" class="egpu-model-card__detail" hidden></p>
-              <div id="egpuModelProgress" class="egpu-model-card__progress" hidden>
-                <div class="egpu-model-card__track"><span id="egpuModelProgressBar"></span></div>
+            </section>
+          </div>
+          <div id="jetsonModelPanel" hidden></div>
+          <div id="egpuModelPanel" hidden>
+            <div id="modelLibraryEditor"></div>
+            <section id="egpuModelCard" class="egpu-model-card" hidden aria-live="polite">
+              <div class="egpu-model-card__icon" aria-hidden="true">HB</div>
+              <div class="egpu-model-card__body">
+                <div class="egpu-model-card__heading">
+                  <strong id="egpuModelTitle">eGPU big model</strong>
+                  <span id="egpuModelState" class="egpu-model-card__state">Checking</span>
+                </div>
+                <p id="egpuModelDetail" class="egpu-model-card__detail"></p>
+                <p id="egpuModelRecovery" class="egpu-model-card__detail" hidden></p>
+                <div id="egpuModelProgress" class="egpu-model-card__progress" hidden>
+                  <div class="egpu-model-card__track"><span id="egpuModelProgressBar"></span></div>
+                </div>
+                <div class="egpu-model-card__footer">
+                  <span id="egpuModelAmount" class="egpu-model-card__amount"></span>
+                  <a id="egpuModelDiagnostics" class="btn egpu-model-card__action" href="/api/egpu/model/diagnostics" download hidden>Download diagnostics</a>
+                  <button id="btnEgpuCompileRestart" class="btn egpu-model-card__action" type="button" hidden>Restart &amp; compile</button>
+                </div>
               </div>
-              <div class="egpu-model-card__footer">
-                <span id="egpuModelAmount" class="egpu-model-card__amount"></span>
-                <a id="egpuModelDiagnostics" class="btn egpu-model-card__action" href="/api/egpu/model/diagnostics" download hidden>Download diagnostics</a>
-                <button id="btnEgpuCompileRestart" class="btn egpu-model-card__action" type="button" hidden>Restart &amp; compile</button>
-              </div>
-            </div>
-          </section>
-        </dialog>
-
-        <section id="internalModelCard" class="egpu-model-card internal-model-card" hidden aria-live="polite">
-          <div class="egpu-model-card__icon internal-model-card__icon" aria-hidden="true">AI</div>
-          <div class="egpu-model-card__body">
-            <div class="internal-model-card__top">
-              <div class="internal-model-card__main">
-                <strong id="internalModelTitle" class="internal-model-card__kick">Driving model</strong>
-                <div id="internalModelName" class="internal-model-card__name"></div>
-                <span id="internalModelState" class="egpu-model-card__state internal-model-card__meta">Checking</span>
-              </div>
-              <label class="internal-model-card__change">
-                <span id="internalModelChangeLabel">Change</span>
-                <select id="internalModelSelect" class="internal-model-card__select" aria-label="Driving model"></select>
-              </label>
-            </div>
-            <p id="internalModelDetail" class="egpu-model-card__detail"></p>
-            <div id="internalModelProgress" class="egpu-model-card__progress" hidden>
-              <div class="egpu-model-card__track"><span id="internalModelProgressBar"></span></div>
-            </div>
-            <div class="egpu-model-card__footer internal-model-card__footer">
-              <button id="btnInternalModelCompileNow" class="btn egpu-model-card__action" type="button" hidden>Compile now</button>
-              <button id="btnInternalModelApply" class="btn egpu-model-card__action" type="button" disabled>Apply</button>
-            </div>
-            <span id="internalModelAmount" class="egpu-model-card__amount"></span>
+            </section>
           </div>
         </section>
 

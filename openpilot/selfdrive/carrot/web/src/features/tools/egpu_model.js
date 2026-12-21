@@ -1,5 +1,5 @@
 "use strict";
-import { renderJetsonTools, renderLibrary } from "./model_library.js";
+import { renderModelTabs, renderLibrary } from "./model_library.js";
 
 const POLL_INTERVAL_MS = 2000;
 let pollTimer = null;
@@ -155,8 +155,8 @@ function hostModelTitle(host) {
 
 function render(status = lastStatus) {
   renderStatus(status);
-  renderJetsonTools(status?.jetson);
-  renderLibrary(status?.library);
+  renderModelTabs(status);
+  if (status?.egpu_connected) renderLibrary(status.library);
 }
 
 function renderStatus(status) {
@@ -269,7 +269,7 @@ async function refresh() {
   try {
     render(await getJson("/api/egpu/model"));
   } catch (_error) {
-    if (lastStatus?.jetlink) render({ ...lastStatus, jetson: null, jetlink: {
+    if (lastStatus) render({ ...lastStatus, jetson: null, jetson_connected: false, egpu_connected: false, jetlink: lastStatus.jetlink && {
       ...lastStatus.jetlink, severity: "unknown", addresses: [], temp_c: null, reason: "", fresh: false,
     } });
   } finally {
@@ -279,7 +279,6 @@ async function refresh() {
 }
 
 async function requestCompileRestart() {
-  document.getElementById("modelLibraryDialog")?.close();
   if (!await appConfirm(t("restart_confirm"), { title: t("restart") })) return;
   const button = document.getElementById("btnEgpuCompileRestart");
   restartPending = true;
@@ -302,7 +301,6 @@ async function requestCompileRestart() {
 }
 
 async function requestVerification() {
-  document.getElementById("modelLibraryDialog")?.close();
   const sha256 = lastStatus?.sha256;
   if (!await appConfirm(t("retry_confirm"), { title: t("retry_verification") })) return;
   const button = document.getElementById("btnEgpuRetryVerification");

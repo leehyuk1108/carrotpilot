@@ -10,7 +10,7 @@ let userChoice = null; // picked in the select but not applied yet; otherwise th
 let requestingCompileNow = false;
 
 const FALLBACK_STRINGS = {
-  title: "Driving model",
+  title: "Internal model",
   stock: "Stock model",
   recommended: "recommended",
   experimental: "experimental",

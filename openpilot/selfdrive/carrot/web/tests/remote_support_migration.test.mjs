@@ -22,12 +22,12 @@ test("device support panels load before their binders without restoring retired 
 function panelContext() {
   const elements = new Map();
   const element = (id) => {
-    if (!elements.has(id)) elements.set(id, { textContent: "", disabled: false, dataset: {}, removeAttribute() {} });
+    if (!elements.has(id)) elements.set(id, { textContent: "", disabled: false, hidden: false, dataset: {}, removeAttribute() {} });
     return elements.get(id);
   };
   const context = vm.createContext({
     URL, document: { hidden: false, addEventListener() {}, getElementById: element, querySelectorAll: () => [] },
-    CURRENT_PAGE: "setting", CURRENT_SETTING_TAB: "device", CURRENT_DEVICE_GROUP: "Jetson",
+    CURRENT_PAGE: "tools",
     clearTimeout() {}, setTimeout() {},
   });
   for (const name of ["remote_support", "jetson"]) vm.runInContext(read(`js/pages/${name}.js`), context);
@@ -60,6 +60,10 @@ test("Jetson panel clears stale health and disables unpaired management", () => 
 
 test("late panel responses do not modify the next view", () => {
   const { context, element } = panelContext();
+  element("jetsonModelPanel").hidden = true;
+  context.updateJetsonPanel({ jetlink: { badge: "jetSON ERROR" } });
+  assert.equal(element("jetsonBadge").textContent, "");
+  element("jetsonModelPanel").hidden = false;
   context.CURRENT_PAGE = "drive";
   context.updateJetsonPanel({ jetlink: { badge: "jetSON ERROR" } });
   assert.equal(element("jetsonBadge").textContent, "");

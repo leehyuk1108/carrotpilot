@@ -1,10 +1,7 @@
 ﻿"use strict";
 const EN = {
-  title: "eGPU driving model", internal: "eGPU inactive",
-  help: "This choice applies only to the eGPU after a reboot. Select Jetson models separately in Settings → Device → Jetson. Reboot while parked with the ignition off and internet available for the first download.",
-  jetson: "Jetson driving model", jetson_open: "Select on Jetson", usb: "USB V3 connected", resident: "Loaded",
-  active: "In use", ready: "Ready", waiting: "Select a model", pending: "Queued", failed: "Preparation failed", preparing: "Preparing",
-  change: "Change model", close: "Close", pending_apply: "Apply after restart",
+  heading: "Driving model", builtin: "Internal model", external: "External model",
+  help: "Reboot comma while parked with the ignition off to apply your choice. The first download needs internet access.",
   current: "This boot", next: "Next boot", saved: "Saved. Reboot comma to apply.", select: "Select model",
   noo: "Navigation input", no_noo: "No navigation input", shared: "Only N16 in this eGPU list uses navigation route inputs.",
 };
@@ -22,76 +19,56 @@ async function action(kind, model) {
     return false;
   }
 }
-async function openJetsonModels() {
-  document.getElementById("modelLibraryDialog")?.close();
-  history.pushState({ page: "setting", tab: "device", screen: "items", deviceGroup: "Jetson" }, "");
-  showPage("setting", false);
-  await restoreSettingDeviceTab("items", "Jetson");
-}
 
-export function renderJetsonTools(choice) {
-  for (const id of ["jetsonTools", "jetsonToolsDialog"]) {
-    const row = document.getElementById(id);
-    if (!row) continue;
-    row.hidden = !choice;
-    if (!choice) continue;
-    const parts = [t("usb")];
-    if (choice.active) parts.push(t("active") + " · " + choice.active);
-    else if (choice.ready) parts.push(t("ready") + " · " + choice.ready);
-    else if (choice.loaded) parts.push(choice.loaded + " " + t("resident"));
-    if (choice.failed) parts.push(t("failed") + " · " + choice.failed);
-    else if (choice.pending) parts.push(t("pending") + " · " + choice.pending);
-    else if (!choice.ready && !choice.active) parts.push(t(choice.stage === "waiting" ? "waiting" : "preparing"));
-    row.querySelector("strong").textContent = t("jetson");
-    row.querySelector("p").textContent = [parts[0], parts.slice(1).join(" · ")].join("\n");
-    const button = row.querySelector("button");
-    button.textContent = t("jetson_open");
-    button.onclick = openJetsonModels;
+// Tabs select an editor only. A status update must never apply a model or steal the user's tab.
+export function renderModelTabs(status) {
+  const group = document.getElementById("drivingModelTabs");
+  if (!group) return;
+  const internal = document.getElementById("tabInternalModel");
+  const jetson = document.getElementById("tabJetsonModel");
+  const egpu = document.getElementById("tabEgpuModel");
+  const hasJetson = status?.jetson_connected === true;
+  const hasEgpu = status?.egpu_connected === true;
+  document.getElementById("drivingModelsTitle").textContent = t("heading");
+  internal.textContent = t("builtin");
+  jetson.textContent = t("external") + " · Jetson";
+  egpu.textContent = t("external") + " · eGPU";
+  jetson.hidden = !hasJetson;
+  egpu.hidden = !hasEgpu;
+  group.hidden = !hasJetson && !hasEgpu;
+
+  const tabs = [["internal", internal], ["jetson", jetson], ["egpu", egpu]];
+  function show(id) {
+    for (const [key, button] of tabs) {
+      const active = key === id;
+      button.ariaPressed = String(active);
+      document.getElementById(key + "ModelPanel").hidden = !active;
+    }
+    globalThis.syncJetsonPanel?.(id === "jetson", Boolean(status?.jetson));
   }
+  for (const [key, button] of tabs) {
+    button.onclick = () => {
+      if (button.hidden) return;
+      group.dataset.choice = key;
+      show(key);
+    };
+  }
+  const choice = group.dataset.choice;
+  if ((choice === "jetson" && !hasJetson) || (choice === "egpu" && !hasEgpu)) delete group.dataset.choice;
+  show(group.dataset.choice || (hasJetson ? "jetson" : hasEgpu ? "egpu" : "internal"));
 }
 
 export function renderLibrary(library, force = false) {
-  if (!library?.models) return;
-  const root = document.getElementById("externalModelLibrary");
-  if (!root) return;
-  root.hidden = false;
-  const dialog = document.getElementById("modelLibraryDialog");
   const editor = document.getElementById("modelLibraryEditor");
-  // Keep the submitted choice stable until its response arrives.
+  if (!editor || !library?.models) return;
   if (!force && editor.querySelector("select")?.disabled) return;
   const effective = library.models.find(m => m.id === library.effective);
-  const selected = library.models.find(m => m.id === library.selected);
   const effectiveName = effective?.name || library.effective_name || library.effective;
-  if (!root.querySelector("button")) {
-    const summary = text("div", "");
-    summary.className = "model-library__summary";
-    summary.append(text("strong", ""), text("p", ""));
-    const button = text("button", "");
-    button.id = "btnChangeModel";
-    button.type = "button";
-    button.className = "btn";
-    button.setAttribute("aria-haspopup", "dialog");
-    button.setAttribute("aria-controls", "modelLibraryDialog");
-    button.addEventListener("click", () => dialog.showModal());
-    root.append(summary, button);
-    document.getElementById("btnCloseModelLibrary").addEventListener("click", () => dialog.close());
-  }
-  root.querySelector("strong").textContent = "eGPU · " + (selected?.name || library.selected);
-  const card = document.getElementById("egpuModelCard");
-  const state = card && !card.hidden ? document.getElementById("egpuModelState").textContent : t("internal");
-  const amount = card && !card.hidden ? document.getElementById("egpuModelAmount").textContent : "";
-  root.querySelector("p").textContent = library.reboot_required
-    ? `${t("pending_apply")} · ${t("current")} ${effectiveName} · ${state}`
-    : [state, amount].filter(Boolean).join(" · ");
-  root.dataset.state = card?.dataset.state || "";
-  root.querySelector("button").textContent = t("change");
-  document.getElementById("modelLibraryTitle").textContent = t("title");
-  document.getElementById("btnCloseModelLibrary").textContent = t("close");
   const signature = JSON.stringify([library.models, library.selected, library.effective,
-    library.effective_name, library.effective_noo, library.reboot_required, t("title")]);
+    library.effective_name, library.effective_noo, library.reboot_required, t("heading")]);
   if (!force && editor.dataset.signature === signature) return;
   editor.dataset.signature = signature;
-  editor.replaceChildren(text("p", t("help")));
+  editor.replaceChildren();
   editor.append(text("p", `${t("current")} ${effectiveName} · ${t((effective?.noo ?? library.effective_noo) ? "noo" : "no_noo")}`));
   const label = text("label", t("next"));
   const select = document.createElement("select");
@@ -108,6 +85,6 @@ export function renderLibrary(library, force = false) {
     if (!await action("select", select.value)) renderLibrary(library, true);
     select.disabled = false;
   });
-  editor.append(label, text("p", t("shared")));
+  editor.append(label, text("p", t("help")), text("p", t("shared")));
   if (library.reboot_required) editor.append(text("p", t("saved")));
 }

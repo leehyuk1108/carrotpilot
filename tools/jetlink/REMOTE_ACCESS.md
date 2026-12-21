@@ -131,7 +131,7 @@ sharing alone does not authorize SSH. Replacing/removing GitHub SSH keys through
 the existing Developer or native SSH screen also replaces this shared key store;
 verify support access afterwards. Never paste a private key or an auth key here.
 
-For Settings -> Device -> Jetson, open Carrot Web on the trusted LAN or directly
+For Tools -> Driving model -> External model · Jetson, open Carrot Web on the trusted LAN or directly
 at the comma's Tailscale IP on port 7000. A peer allowed to reach that port by
 the tailnet policy can view Jetson status, queue or cancel a V3 model, check
 the paired SSH connection and save Jetson settings. Limit access to trusted
