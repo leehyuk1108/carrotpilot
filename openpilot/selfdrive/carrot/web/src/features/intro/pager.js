@@ -9,7 +9,9 @@
  *     pages: [{ title, body, visual, after,   HTML (문구는 i18n, 그림은 step 이 그린다). after 는 글 아래(범례 등)
  *               nextLabel,                    이 장의 버튼 글(없으면 "다음 n/N", 마지막 장은 doneLabel)
  *               live(slot, ctl) {},           실제로 해 보는 장: slot 에 진짜 상태를 그리고, 정리 함수를 돌려준다
- *               gate, skipLabel,              gate 면 ctl.ready() 전까지 버튼이 잠기고, skipLabel 로 넘어갈 수 있다
+ *               gate,                         ctl.ready() 전까지 아래 버튼을 잠근다
+ *               skipLabel, skip() {},         아래에 옅은 버튼을 하나 더 둔다. skip 이 없으면 다음 장으로, 있으면 그걸 부른다
+ *                                             (블루투스의 "나중에 할게요"는 안내 자체를 빠져나간다). gate 장에서 해내면 숨긴다
  *               noCta }],                     아래 버튼 없이 live 가 고르기를 직접 그린다
  *     doneLabel: "알겠어요",              마지막 장의 버튼
  *     onDone() {},                         마지막 장에서 누르면
@@ -59,18 +61,21 @@ globalThis.CarrotIntroPager = {
         <div class="intro-page__dots" aria-hidden="true">${
           pages.map((_, i) => `<i class="${i === at ? "is-on" : ""}"></i>`).join("")}</div>
         ${page.noCta ? "" : `<button class="intro-cta" type="button" data-pager-next ${page.gate ? "disabled" : ""}>${label}</button>`}
-        ${page.gate && page.skipLabel ? `<button class="intro-ghost" type="button" data-pager-skip>${page.skipLabel}</button>` : ""}`;
+        ${page.skipLabel ? `<button class="intro-ghost" type="button" data-pager-skip>${page.skipLabel}</button>` : ""}`;
       const cta = host.querySelector("[data-pager-next]");
       cta?.addEventListener("click", advance);
       const skip = host.querySelector("[data-pager-skip]");
-      skip?.addEventListener("click", advance);
+      skip?.addEventListener("click", () => {
+        if (!alive) return;
+        if (typeof page.skip === "function") page.skip(); else advance();
+      });
       if (page.live) {
         const drawnAt = at;
         const ctl = {
           ready(on = true) {
             if (!alive || at !== drawnAt) return;
             if (cta) cta.disabled = !on;
-            if (skip) skip.hidden = on;   // 해냈으면 "넘어갈게요"는 필요 없다
+            if (skip) skip.hidden = on;   // 해냈으면 "나중에"는 필요 없다
           },
           next() { if (alive && at === drawnAt) advance(); },
         };

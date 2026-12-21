@@ -5,7 +5,7 @@
  * 처음 보는 사람이 "어디를 누르라는 건지"를 글이 아니라 그림으로 찾게 한다. 누를 곳은 .im-hot(주황 테두리).
  * 글자는 실제 화면 문구와 같아야 한다 — 로그 화면은 translations 의 logs·logs_dashcam·logs_menu·
  * recent_log_upload·upload_recent_logs·upload_selected·upload_reason_*·upload_send·upload_complete_count.
- * 문구는 i18n.js 의 mk* 에 언어별로 둔다. 블루투스 짝짓기는 그림 대신 실제 상태로 한다(bt_live.js).
+ * 문구는 i18n.js 의 mk* 에 언어별로 둔다. 블루투스의 앱 받기·연결은 그림 대신 실제로 한다(bt_live.js).
  * 색은 앱 토큰만 쓴다(style.css .im*). */
 
 globalThis.CarrotIntroMocks = (() => {
@@ -95,14 +95,6 @@ globalThis.CarrotIntroMocks = (() => {
   const LOGS = [memo, internet, tabs, menu, segments, reason, done];
 
   /* ── 블루투스 내비 ── */
-  function apps() {
-    return `<div class="im im-phone">
-      <div class="im-card-head">${esc(t("mkAppsCat"))}</div>
-      <span class="im-app im-hot"><i class="im-app__icon is-bt">${BT}</i><b>Wayon Navdy Bridge</b><em>${esc(t("mkRequired"))}</em></span>
-      <span class="im-app"><i class="im-app__icon is-nav"></i><b>${esc(t("mkTmap"))}</b></span>
-      <span class="im-app"><i class="im-app__icon is-nav"></i><b>${esc(t("mkNaver"))}</b></span>
-    </div>`;
-  }
 
   function permission() {
     return `<div class="im im-phone">
@@ -122,7 +114,7 @@ globalThis.CarrotIntroMocks = (() => {
   }
 
   /* 짝짓기·연결 확인은 그림이 아니라 실제 상태로 한다(bt_live.js). */
-  const NAVI = [apps, permission, guidance];
+  const NAVI = [permission, guidance];
 
   return {
     logs: (index) => (LOGS[index] ? LOGS[index]() : ""),

@@ -148,15 +148,15 @@ test("every guide page has a picture, and every page a step draws exists", () =>
     ctx.CarrotIntro.ctx.lang = lang;
     const pack = ctx.CarrotIntroI18n[lang];
     assert.equal(ctx.CarrotIntroMocks.count.logs, pack.logsPages.length);
-    // Bluetooth pages 3 and 4 are done for real (bt_live.js); the others keep a picture.
-    assert.equal(ctx.CarrotIntroMocks.count.navi, 3);
+    // Bluetooth pages 1, 3 and 4 are done for real (bt_live.js); the permission and reboot pages keep a picture.
+    assert.equal(ctx.CarrotIntroMocks.count.navi, 2);
     for (let i = 0; i < pack.logsPages.length; i += 1) assert.match(ctx.CarrotIntroMocks.logs(i), /class="im/);
     for (let i = 0; i < ctx.CarrotIntroMocks.count.navi; i += 1) assert.match(ctx.CarrotIntroMocks.navi(i), /class="im/);
   }
 });
 
 async function finishOutro({ maker, preset = null, restored = false, long = null, laneChange = null, settingsMode = null,
-  monitor = null, navi = null, reboot = false, rebootFails = false, logsCoach = false, naviWritten = false }) {
+  monitor = null, navi = null, reboot = false, rebootFails = false, logsCoach = false, naviWritten = false, naviLater = false }) {
   const ctx = loadIntro();
   const calls = [];
   const clicks = {};
@@ -176,7 +176,7 @@ async function finishOutro({ maker, preset = null, restored = false, long = null
   if (rebootFails) ctx.CarrotIntroApi.reboot = async () => { calls.push(["reboot"]); throw new Error("engaged"); };
   ctx.console = { error() {} };
   Object.assign(ctx.CarrotIntro.ctx, { maker, preset, restored, long, laneChange, settingsMode, monitor, navi, logsCoach,
-    naviWritten });
+    naviWritten, naviLater });
   const el = { innerHTML: "", querySelector: (sel) => buttons[sel] };
   ctx.CarrotIntro.get("outro").render(el);
   assert.equal(el.innerHTML.includes("data-done-reboot"), "reboot" in clicks, "reboot button drawn iff wired");
@@ -452,14 +452,19 @@ test("the Bluetooth guide pairs and links for real, and only lets the user on on
   const result = ctx.CarrotIntro.get("navi").render({ innerHTML: "", querySelector: () => host });
   const { pages } = mounts[0].opts;
   assert.equal(pages.length, 5);
+  assert.equal(pages[0].live, ctx.CarrotIntroBt.install, "the apps come from a QR or a link");
   assert.equal(pages[2].live, ctx.CarrotIntroBt.pairing);
   assert.equal(pages[3].live, ctx.CarrotIntroBt.link);
   for (const page of [pages[2], pages[3]]) {
     assert.equal(page.gate, true, "Next waits for the real thing");
-    assert.ok(page.skipLabel, "but a way on is offered");
     assert.equal(page.visual, undefined);
   }
-  assert.ok(pages[0].visual && pages[1].visual && pages[4].visual);
+  for (const page of pages.slice(0, 4)) {
+    assert.equal(page.skipLabel, ctx.CarrotIntro.t("naviLaterBtn"), "every page until it works offers Later");
+    assert.equal(typeof page.skip, "function");
+  }
+  assert.equal(pages[4].skipLabel, undefined);
+  assert.ok(pages[1].visual && pages[4].visual);
   // Leaving the step stops the polling and closes the find-me window (pager.destroy → live cleanup).
   result.cleanup();
   assert.equal(mounts[0].destroyed, 1);
@@ -481,6 +486,64 @@ test("turning back to 'Not now' puts the navigation input back the way it was", 
     assert.equal(ctx.CarrotIntro.ctx.navi, null);
     assert.equal(ctx.CarrotIntro.ctx.naviWritten, false);
   }
+});
+
+test("Later leaves the Bluetooth guide from any page, writes nothing and puts a changed input back", () => {
+  for (const [written, before, expected] of [[false, null, []], [true, 0, [["setNaviSource", 0]]], [true, 2, []]]) {
+    const ctx = loadIntro();
+    const mounts = spyPager(ctx);
+    const calls = [];
+    ctx.CarrotIntroApi = { setNaviSource: async (v) => { calls.push(["setNaviSource", v]); } };
+    ctx.CarrotIntroShell = { goTo: (id) => calls.push(["goTo", id]) };
+    Object.assign(ctx.CarrotIntro.ctx, { maker: "Chevrolet", navi: "bt", naviWritten: written, naviSourceBefore: before });
+    const host = optionHost("navi");
+    ctx.CarrotIntro.get("navi").render({ innerHTML: "", querySelector: () => host });
+    mounts[0].opts.pages[written ? 3 : 0].skip();
+    assert.deepEqual(JSON.parse(JSON.stringify(calls)), [...expected, ["goTo", "mode"]], `written=${written} before=${before}`);
+    assert.equal(ctx.CarrotIntro.ctx.navi, null, "the end writes no navigation input");
+    assert.equal(ctx.CarrotIntro.ctx.naviLater, true);
+    assert.equal(mounts[0].destroyed, 1, "polling stops");
+  }
+});
+
+test("the install page links to the Bluetooth apps in the app drawer and copies the link", async () => {
+  const ctx = loadIntro();
+  assert.equal(ctx.CarrotIntroBt.APPS_URL, "https://apps.hyuklee.cc/#carrot-navi-bt");
+  let copyClick = null;
+  const note = { innerHTML: "" };
+  const copyBtn = { textContent: "", addEventListener: (_t, fn) => { copyClick = fn; } };
+  const slot = { innerHTML: "", querySelector: (sel) => (sel === "[data-get-copy]" ? copyBtn : sel === "[data-get-note]" ? note : null) };
+  ctx.navigator = { clipboard: { writeText: async (text) => { ctx.copied = text; } } };
+  ctx.isSecureContext = true;
+  ctx.setTimeout = () => 1;
+  ctx.clearTimeout = () => {};
+  const stop = ctx.CarrotIntroBt.install(slot);
+  assert.match(slot.innerHTML, /href="https:\/\/apps\.hyuklee\.cc\/#carrot-navi-bt"[^>]*target="_blank"/);
+  assert.ok(slot.innerHTML.includes(ctx.CarrotIntro.t("getCopy")));
+  assert.ok(slot.innerHTML.includes(ctx.CarrotIntro.t("getNoQr")), "no QR library in node: the address is still there");
+  await copyClick();
+  assert.equal(ctx.copied, ctx.CarrotIntroBt.APPS_URL);
+  assert.equal(copyBtn.textContent, ctx.CarrotIntro.t("getCopied"));
+  assert.equal(note.innerHTML, ctx.CarrotIntro.t("getCopiedNote"));
+  stop();
+});
+
+test("the QR on the install page encodes the app drawer link", () => {
+  const ctx = loadIntro();
+  vm.runInContext(readFileSync(resolve(here, "../js/vendor/qrcode-generator.js"), "utf8"), ctx);
+  const slot = { innerHTML: "", querySelector: () => null };
+  ctx.CarrotIntroBt.install(slot);
+  assert.match(slot.innerHTML, /class="intro-get__qr"[^>]*><svg/);
+  assert.ok(slot.innerHTML.includes(ctx.CarrotIntro.t("getScan")));
+});
+
+test("after Later the last screen says how to set Bluetooth navigation up afterwards, and writes nothing", async () => {
+  const later = await finishOutro({ maker: "Chevrolet", naviLater: true });
+  assert.ok(later.html.includes(later.t("outNaviLaterNote")));
+  assert.equal(later.offered, false, "no reboot needed");
+  assert.deepEqual(later.calls, [["complete", "user_finished"], ["finish"]]);
+  const plain = await finishOutro({ maker: "Chevrolet" });
+  assert.ok(!plain.html.includes(plain.t("outNaviLaterNote")));
 });
 
 function liveSlot() {
@@ -563,10 +626,11 @@ test("the pager locks a live page's Next until it reports success, and stops it 
     },
   };
   let cleaned = 0;
+  let skipped = 0;
   let ctl = null;
   const pager = ctx.CarrotIntroPager.mount(host, {
     pages: [{ title: "a", body: "b", live: (_slot, c) => { ctl = c; return () => { cleaned += 1; }; }, gate: true, skipLabel: "skip" },
-      { title: "c", body: "d" }],
+      { title: "c", body: "d", skipLabel: "later", skip: () => { skipped += 1; } }],
     doneLabel: "done",
     onDone() {},
   });
@@ -575,6 +639,11 @@ test("the pager locks a live page's Next until it reports success, and stops it 
   assert.equal(made["data-pager-next"].disabled, false);
   made["data-pager-skip"].click();
   assert.equal(cleaned, 1, "moving on stops the live page");
+  assert.equal(pager.index, 1);
+  assert.ok(made["data-pager-skip"], "a page that is not gated can still offer its own way out");
+  made["data-pager-skip"].click();
+  assert.equal(skipped, 1, "a page's own skip runs instead of turning the page");
+  assert.equal(pager.index, 1);
   pager.onBack();
   pager.destroy();
   assert.equal(cleaned, 2);
@@ -722,4 +791,22 @@ test("pairing a new phone closes the find-me window it opened and keeps saying i
   stop();
   assert.deepEqual(JSON.parse(JSON.stringify(calls)), [["visible", { enabled: true }], ["visible", { enabled: false }]],
     "opened once, closed once on success, nothing more on leaving");
+});
+
+test("when copying is refused the install page shows the whole link to copy by hand", async () => {
+  const ctx = loadIntro();
+  let copyClick = null;
+  const note = { innerHTML: "" };
+  const copyBtn = { textContent: "", addEventListener: (_t, fn) => { copyClick = fn; } };
+  const slot = { innerHTML: "", querySelector: (sel) => (sel === "[data-get-copy]" ? copyBtn : sel === "[data-get-note]" ? note : null) };
+  // Carrot Web is plain http on the car's Wi-Fi: no clipboard API, and here the old copy command fails too.
+  ctx.navigator = {};
+  ctx.document = { createElement: () => ({ style: {}, setAttribute() {}, select() {}, remove() {} }),
+    body: { appendChild() {} }, execCommand: () => false };
+  ctx.setTimeout = () => 1;
+  ctx.clearTimeout = () => {};
+  ctx.CarrotIntroBt.install(slot);
+  await copyClick();
+  assert.equal(copyBtn.textContent, ctx.CarrotIntro.t("getCopy"));
+  assert.ok(note.innerHTML.includes("https://apps.hyuklee.cc/#carrot-navi-bt"));
 });

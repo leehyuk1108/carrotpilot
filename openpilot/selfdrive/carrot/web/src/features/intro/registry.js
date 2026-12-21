@@ -47,6 +47,7 @@ globalThis.CarrotIntro = (() => {
     navi: null,    // "bt" = 내비 입력을 블루투스로, null = 그대로
     naviWritten: false,     // 연결 확인 장이 내비 입력을 이미 블루투스로 바꿨나 (미리보기는 안 바꾼다)
     naviSourceBefore: null, // 바꾸기 전 내비 입력 — "지금은 안 할게요"로 돌아서면 되돌린다
+    naviLater: false,       // 블루투스를 "나중에"로 넘겼다 — 마무리에서 나중에 하는 법을 알려 준다
     logsCoach: false, // 로그 단계에서 "같이 해 보기" — 안내를 마친 뒤 실제 로그 화면에서 따라 하기(coach_logs.js)
     rebooting: false, // 마무리에서 "저장하고 재부팅"을 눌렀다 — 따라 하기를 다시 열릴 때로 미룬다
     device: "",    // "c4" | "c3" | "" (모름) — /api/intro/hardware
@@ -59,7 +60,7 @@ globalThis.CarrotIntro = (() => {
       lang: detectCarrotIntroLang(),
       preview: false,
       car: "", maker: "", hda: null, preset: null, long: null, laneChange: null, settingsMode: null,
-      monitor: null, navi: null, naviWritten: false, naviSourceBefore: null, logsCoach: false, rebooting: false, device: "", hw: null, restored: false,
+      monitor: null, navi: null, naviWritten: false, naviSourceBefore: null, naviLater: false, logsCoach: false, rebooting: false, device: "", hw: null, restored: false,
     });
     hardwareRun = null;
   }

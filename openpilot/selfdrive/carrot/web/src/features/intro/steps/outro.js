@@ -26,6 +26,7 @@ CarrotIntro.register({
       if (ctx.long !== null && !isHkg()) notes.push(t("outLongNote"));
       if (ctx.monitor === true) notes.push(t("outMonitorNote"));
       if (ctx.navi === "bt") notes.push(t(ctx.naviWritten ? "outNaviLinkedNote" : "outNaviNote"));
+      else if (ctx.naviLater) notes.push(t("outNaviLaterNote"));
     }
     if (ctx.logsCoach) notes.push(t("outLogsNote"));
     /* 미리보기는 아무것도 저장하지 않으니 "저장하고 재부팅"을 보여 주지 않는다. */

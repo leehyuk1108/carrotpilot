@@ -5,6 +5,10 @@
  * 내비 안내의 3·4장. 그림이 아니라 콤마의 실제 상태(GET /api/bluetooth, 도구 › 블루투스와 같은 API)를
  * 1초마다 읽어 지금 할 일 하나만 보여 준다.
  *
+ *   앱 받기 1장. 앱서랍의 "당근파일럿 내비 · 블루투스" 칸(APPS_URL)을 QR·링크 열기·링크 복사로 준다
+ *           (같은 날 사용자: "링크 통해서 설치할 수 있게, QR로 띄우던가 링크 복사할 수 있게").
+ *           QR 은 index.html 이 이미 싣는 qrcode-generator(전역 qrcode)로 그린다. 당근웹은 http 라
+ *           navigator.clipboard 가 없을 때가 많아 textarea 복사로 넘어간다.
  *   짝짓기  블루투스 켜기 → 찾기 허용(2분) → 폰에 뜬 6자리 확인 → 새 폰이 짝지어진 목록에 생기면 성공.
  *           이미 짝지은 폰이 있으면 바로 성공이고, "다른 폰 추가"로 하나 더 할 수 있다.
  *           장을 떠나면 우리가 켠 찾기 허용을 끈다(도구 › 블루투스 창을 닫을 때와 같다).
@@ -19,6 +23,7 @@
 globalThis.CarrotIntroBt = (() => {
   const POLL_MS = 1000;
   const SLOW_LINK_S = 40;
+  const APPS_URL = "https://apps.hyuklee.cc/#carrot-navi-bt";   // 앱서랍 카테고리 id (navdy/share/apps-site/catalog.json)
   const NAVDY_PHONE_UUID = "1992b7d7-c9b9-4f4f-aa7f-9fe33d95851e";   // features/tools/bluetooth.js 와 같은 값
 
   const isPhone = (d) => d.phone ?? d.icon === "phone";
@@ -310,5 +315,65 @@ globalThis.CarrotIntroBt = (() => {
     return () => poll.stop();
   }
 
-  return { pairView, linkView, pairing, link, SLOW_LINK_S };
+  function qrSvg(text) {
+    if (typeof qrcode !== "function") return "";
+    try {
+      const qr = qrcode(0, "M");
+      qr.addData(text, "Byte");
+      qr.make();
+      return qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
+    } catch (err) {
+      console.error("[intro] QR failed", err);
+      return "";
+    }
+  }
+
+  /* 복사됐는지 돌려준다 — 보안 연결이 아니면 clipboard API 가 없어 textarea 로 한다. */
+  async function copyText(text) {
+    if (navigator.clipboard && globalThis.isSecureContext) {
+      try { await navigator.clipboard.writeText(text); return true; } catch { /* 아래로 */ }
+    }
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.cssText = "position:fixed;top:-9999px;opacity:0";
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try { ok = document.execCommand("copy"); } catch { ok = false; }
+    ta.remove();
+    return ok;
+  }
+
+  /* 앱 받기 장: QR 과 링크. 아무것도 쓰지 않으니 미리보기에서도 그대로 쓴다. */
+  function install(slot) {
+    const { t } = CarrotIntro;
+    const qr = qrSvg(APPS_URL);
+    slot.innerHTML = `
+      <div class="intro-get${qr ? "" : " is-noqr"}">
+        ${qr ? `<div class="intro-get__qr" role="img" aria-label="${esc(t("getQrAlt"))}">${qr}</div>` : ""}
+        <div class="intro-get__side">
+          <p class="intro-live__msg">${t(qr ? "getScan" : "getNoQr")}</p>
+          <code class="intro-get__url">${esc(APPS_URL.split("/")[2])}</code>
+          <div class="intro-live__row">
+            <a class="intro-live__btn" href="${APPS_URL}" target="_blank" rel="noopener" data-get-open>${t("getOpen")}</a>
+            <button class="intro-live__btn intro-live__btn--ghost" type="button" data-get-copy>${t("getCopy")}</button>
+          </div>
+          <p class="intro-live__hint" data-get-note>${t("getOnPhone")}</p>
+        </div>
+      </div>`;
+    const copy = slot.querySelector("[data-get-copy]");
+    const note = slot.querySelector("[data-get-note]");
+    let timer = null;
+    copy?.addEventListener("click", async () => {
+      const ok = await copyText(APPS_URL);
+      copy.textContent = t(ok ? "getCopied" : "getCopy");
+      if (note) note.innerHTML = ok ? t("getCopiedNote") : CarrotIntro.br(t("getCopyFailed").replace("{url}", esc(APPS_URL)));
+      clearTimeout(timer);
+      if (ok) timer = setTimeout(() => { copy.textContent = t("getCopy"); }, 2500);
+    });
+    return () => clearTimeout(timer);
+  }
+
+  return { pairView, linkView, pairing, link, install, copyText, APPS_URL, SLOW_LINK_S };
 })();
