@@ -2,7 +2,7 @@
 import pyray as rl
 
 from openpilot.selfdrive.carrot.carrot_man_input import get_carrot_man
-from openpilot.selfdrive.carrot.deceleration_display import DecelerationState, deceleration_state
+from openpilot.selfdrive.carrot.deceleration_display import DecelerationState, badge_pick
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 
 
@@ -10,9 +10,12 @@ def selected_deceleration(sm, started_frame: int) -> DecelerationState | None:
   def fresh(service):
     return sm.valid[service] and sm.alive[service] and sm.recv_frame[service] > 0 and sm.recv_frame[service] >= started_frame
 
-  if not all(fresh(service) for service in ('carState', 'selfdriveState', 'carrotMan', 'carControl', 'longitudinalPlan')):
+  if not all(fresh(service) for service in ('carState', 'selfdriveState', 'carControl', 'longitudinalPlan')):
     return None
-  return deceleration_state(sm['carState'], sm['selfdriveState'], sm['carControl'], sm['longitudinalPlan'], get_carrot_man(sm))
+  # without a fresh carrotMan only the E2E badge can show (deceleration_display.badge_pick)
+  carrot = get_carrot_man(sm) if fresh('carrotMan') else None
+  pick = badge_pick(sm['carState'], sm['selfdriveState'], sm['carControl'], sm['longitudinalPlan'], carrot)
+  return pick.state if pick is not None else None
 
 
 class DecelerationBadge:

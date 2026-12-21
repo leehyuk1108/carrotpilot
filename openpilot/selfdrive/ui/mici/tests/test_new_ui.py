@@ -585,3 +585,56 @@ def test_bsm_uses_original_fade_in_and_out(scene, monkeypatch):
   for _ in range(19):
     bsm.update()
   assert not bsm.detected
+
+
+def test_e2e_badge_takes_the_badge_place_while_e2e_drives_with_nothing_to_show(scene):
+  # 2026-12-21 (the owner): a white E2E badge where the camera or curve badge goes
+  s = scene
+  s.hud._set_speed_changed_time = -10
+  assert s.badge.selected_deceleration(s.sm, 100) is None
+  s.sm['longitudinalPlan'].e2eLong = True
+  assert s.badge.selected_deceleration(s.sm, 100) == ('E2E', 'e2e', 'e2e')
+  s.calls.clear()
+  s.renderer.draw(s.rect, s.hud)
+  assert texts(s) == ['E2E']
+  box = next(call for call in s.calls if call[0] == 'draw_rectangle_rounded')
+  assert box[1] == s.module.rl.Rectangle(136, 162, 76, 26) and tuple(box[-1]) == s.badge.DecelerationBadge.WHITE
+  s.now[0] += 0.3   # plain white, never blinking
+  s.calls.clear()
+  s.renderer.draw(s.rect, s.hud)
+  assert tuple(next(call for call in s.calls if call[0] == 'draw_rectangle_rounded')[-1]) == s.badge.DecelerationBadge.WHITE
+
+
+def test_a_speed_camera_badge_wins_over_the_e2e_badge(scene):
+  s = scene
+  set_deceleration(s, source='cam', cap=60., final=60., selected=100.)
+  s.sm['longitudinalPlan'].e2eLong = True
+  s.sm['carrotMan'].speedCameraKph, s.sm['carrotMan'].speedCameraSource = 60., 'cam'
+  assert s.badge.selected_deceleration(s.sm, 100).label == 'CAM'
+  s.sm['carrotMan'].decelerationCandidates = [NS(source='vturn', speedKph=40., targetKph=40.)]   # the model's
+  s.sm['carrotMan'].speedCameraKph, s.sm['carrotMan'].speedCameraSource = 250., ''
+  assert s.badge.selected_deceleration(s.sm, 100) == ('E2E', 'e2e', 'e2e')
+
+
+@pytest.mark.parametrize('change', ['not_e2e', 'gas_override', 'disengaged', 'stale_plan'])
+def test_no_e2e_badge_unless_e2e_is_in_control(scene, change):
+  s = scene
+  s.sm['longitudinalPlan'].e2eLong = True
+  if change == 'not_e2e':
+    s.sm['longitudinalPlan'].e2eLong = False
+  elif change == 'gas_override':
+    s.sm['carControl'].longActive = False
+  elif change == 'disengaged':
+    s.sm['selfdriveState'].enabled = False
+  else:
+    s.sm.alive['longitudinalPlan'] = False
+  assert s.badge.selected_deceleration(s.sm, 100) is None
+
+
+def test_e2e_badge_without_a_fresh_carrot_man(scene):
+  s = scene
+  s.sm['longitudinalPlan'].e2eLong = True
+  s.sm.alive['carrotMan'] = False
+  assert s.badge.selected_deceleration(s.sm, 100) == ('E2E', 'e2e', 'e2e')
+  s.sm['longitudinalPlan'].e2eLong = False
+  assert s.badge.selected_deceleration(s.sm, 100) is None

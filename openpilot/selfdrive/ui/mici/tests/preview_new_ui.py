@@ -12,7 +12,7 @@ import pyray as rl
 def main():
   cases = ('set-speed', 'steady', 'disengaged', 'bsd', 'critical', 'parking', 'hold', 'three-digits', 'lateral-only',
            'cam-active', 'cam-dim', 'cam-idle', 'route-active', 'route-idle',
-           'turn-active', 'section-active', 'cap-max', 'cap-warning', 'cap-timer',
+           'turn-active', 'section-active', 'e2e-idle', 'e2e-cam', 'cap-max', 'cap-warning', 'cap-timer',
            'bsm-left', 'bsm-right', 'bsm-both', 'bsm-max', 'bsm-critical', 'bsm-timer',
            'bsm-fade-in', 'bsm-fade-out', 'bsm-cleared', 'bsm-stale',
            'dm-face', 'dm-yaw', 'dm-warning', 'dm-phone', 'dm-stale')
@@ -98,7 +98,7 @@ def main():
       hud._set_speed_changed_time = rl.get_time() if case in ('set-speed', 'three-digits', 'cap-max', 'bsm-max') else -10
       car.leftBlindspot = case == 'bsd' or case.startswith('bsm-') and case != 'bsm-right'
       car.rightBlindspot = case == 'bsd' or case.startswith('bsm-') and case != 'bsm-left'
-      cap = case.startswith(('cam-', 'cap-', 'bsm-')) or case in ('turn-active', 'section-active')
+      cap = case.startswith(('cam-', 'cap-', 'bsm-')) or case in ('turn-active', 'section-active', 'e2e-cam')
       sm['carrotMan'].desiredSpeed = 60 if cap else 250
       sm['carrotMan'].desiredSource = 'atc' if case == 'turn-active' else 'section' if case == 'section-active' else 'cam'
       sm['longitudinalPlan'].cruiseTarget = 60 if cap else 100
@@ -111,6 +111,11 @@ def main():
       cm = sm['carrotMan']
       cm.decelerationCandidates = [NS(source=cm.desiredSource, speedKph=cm.desiredSpeed,
                                       targetKph=45 if cm.desiredSource == 'route' else 50, distanceM=200)]
+      # E2E longitudinal control: the published camera cap, and the white E2E badge when nothing slows the car
+      sm['longitudinalPlan'].e2eLong = case.startswith('e2e-')
+      cm.speedCameraKph, cm.speedCameraSource = (60., 'cam') if case == 'e2e-cam' else (250., '')
+      if case == 'e2e-idle':
+        cm.decelerationCandidates = []
       frames = 1 if case == 'bsm-fade-in' else 41 if case in ('bsm-fade-out', 'bsm-stale') else 60 if case == 'bsm-cleared' else 40
       for frame in range(frames):
         if frame >= 40:

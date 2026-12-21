@@ -30,9 +30,29 @@ class DecelerationPick(NamedTuple):
   target_kph: float   # where this slowdown ends (the curve/camera speed), else its current cap
 
 
+# The comma screens' badge while E2E longitudinal control drives and nothing slows the car: a white "E2E" in the place a
+# camera or curve badge takes (2026-12-21, the owner). Phase 'e2e' is neither waiting, slowing nor done: plain white.
+E2E_BADGE = DecelerationState('E2E', 'e2e', 'e2e')
+
+
+def e2e_driving(selfdrive, control, plan) -> bool:
+  """E2E longitudinal control is engaged and in control (not overridden by the accelerator)."""
+  return bool(getattr(selfdrive, 'enabled', False) and getattr(control, 'longActive', False)
+              and getattr(plan, 'e2eLong', False))
+
+
 def deceleration_state(car, selfdrive, control, plan, carrot) -> DecelerationState | None:
   pick = deceleration_pick(car, selfdrive, control, plan, carrot)
   return pick.state if pick is not None else None
+
+
+def badge_pick(car, selfdrive, control, plan, carrot) -> DecelerationPick | None:
+  """deceleration_pick for the comma screens' badge (C4, C3 NewUi): the E2E badge when E2E drives and there is no
+  slowdown to show. carrot may be None (no fresh carrotMan): then only the E2E badge can show."""
+  pick = deceleration_pick(car, selfdrive, control, plan, carrot) if carrot is not None else None
+  if pick is None and e2e_driving(selfdrive, control, plan):
+    return DecelerationPick(E2E_BADGE, 0.0)
+  return pick
 
 
 def deceleration_pick(car, selfdrive, control, plan, carrot) -> DecelerationPick | None:

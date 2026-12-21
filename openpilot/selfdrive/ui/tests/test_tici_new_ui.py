@@ -965,3 +965,29 @@ def test_new_ui_1_is_prepared_offroad_and_only_drawn_once_ready(nui):
   assert "self._drawing_nui = True" in render_nui
   render = [ast.unparse(n) for n in _function(tree, "_render", "AugmentedRoadView").body]
   assert "self._drawing_nui = False" in render  # warm-up frames draw the Carrot screen with its own camera zoom
+
+
+def test_hud_e2e_badge_when_e2e_drives_with_no_slowdown(nui):
+  # 2026-12-21 (the owner): a white E2E badge where the camera or curve badge goes
+  hud = nui.m["hud"].NuiHud(nui.params)
+  sm = make_sm()
+  sm['longitudinalPlan'].e2eLong = True
+  hud.update(sm, STARTED, s.STATUS_ENGAGED, True, 100.0)
+  assert hud.deceleration.state == ('E2E', 'e2e', 'e2e')
+  hud.draw(nui.rect)
+  assert "E2E" in texts(nui.calls)
+  assert s.decel_badge_color('e2e', 'e2e', 0.3) == s.DECEL_WHITE   # plain white, never blinking
+  # a speed camera the cap applies to wins
+  sm = decel_sm('cam', 60, 'cam', 60, 60, 300)
+  sm['longitudinalPlan'].e2eLong = True
+  sm['carrotMan'].speedCameraKph, sm['carrotMan'].speedCameraSource = 60., 'cam'
+  hud.update(sm, STARTED, s.STATUS_ENGAGED, True, 101.0)
+  assert hud.deceleration.state.source == 'cam'
+  # not in E2E, or the accelerator overriding it: none
+  sm = make_sm()
+  hud.update(sm, STARTED, s.STATUS_ENGAGED, True, 102.0)
+  assert hud.deceleration is None
+  sm['longitudinalPlan'].e2eLong = True
+  sm['carControl'].longActive = False
+  hud.update(sm, STARTED, s.STATUS_ENGAGED, True, 103.0)
+  assert hud.deceleration is None

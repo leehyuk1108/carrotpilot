@@ -5,7 +5,7 @@ import pyray as rl
 
 from openpilot.cereal import car, log
 from openpilot.selfdrive.carrot.carrot_man_input import get_carrot_man
-from openpilot.selfdrive.carrot.deceleration_display import DecelerationPick, deceleration_pick
+from openpilot.selfdrive.carrot.deceleration_display import DecelerationPick, badge_pick
 from openpilot.selfdrive.ui.onroad.v10_nui import draw as d
 from openpilot.selfdrive.ui.onroad.v10_nui import state as s
 from openpilot.system.ui.lib.application import FontWeight, gui_app
@@ -26,7 +26,7 @@ DECEL_BADGE_HEIGHT = 52       # same row and height as the NAV badge, centred ov
 DECEL_BADGE_MIN_WIDTH = 112
 DECEL_BADGE_PAD = 24
 DECEL_BADGE_FONT = 30
-DECEL_SERVICES = ('carState', 'selfdriveState', 'carrotMan', 'carControl', 'longitudinalPlan')
+DECEL_SERVICES = ('carState', 'selfdriveState', 'carControl', 'longitudinalPlan')   # and carrotMan for a slowdown
 TURN_SIGNAL_ICON_SIZE = 72
 TURN_SIGNAL_GAP = 28
 WARNING_ICON_SIZE = 76
@@ -204,10 +204,12 @@ class NuiHud:
     verdict plus its target, display only."""
     self._now = now
     pick = None
-    if self.enabled and all(sm.valid[n] and sm.alive[n] and 0 < sm.recv_frame[n] and sm.recv_frame[n] >= started_frame
-                            for n in DECEL_SERVICES):
-      pick = deceleration_pick(sm['carState'], sm['selfdriveState'], sm['carControl'], sm['longitudinalPlan'],
-                               get_carrot_man(sm))
+    def fresh(n):
+      return sm.valid[n] and sm.alive[n] and 0 < sm.recv_frame[n] and sm.recv_frame[n] >= started_frame
+    if self.enabled and all(fresh(n) for n in DECEL_SERVICES):
+      # a white E2E badge while E2E longitudinal control drives with no slowdown to show (2026-12-21)
+      pick = badge_pick(sm['carState'], sm['selfdriveState'], sm['carControl'], sm['longitudinalPlan'],
+                        get_carrot_man(sm) if fresh('carrotMan') else None)
     self.deceleration = pick
     key = (pick.state.source, pick.state.phase) if pick is not None else None
     if key != self._decel_key or now < self._decel_since:
