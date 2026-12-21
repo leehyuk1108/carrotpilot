@@ -182,6 +182,8 @@ globalThis.CarrotIntroShell = (() => {
 
     CarrotIntro.reset();
     CarrotIntro.ctx.preview = preview === true;
+    /* 기기 종류·외장 모니터를 미리 읽어 둔다 — C4 화면 안내를 보일지와 모니터 단계가 쓴다. */
+    CarrotIntro.hardware();
     if (CarrotIntro.ctx.preview) {
       previewDocumentLang = document.documentElement.lang || "";
       document.body.dataset.introPreview = "1";

@@ -15,6 +15,8 @@
  *                                     AutoEngage·AutoCruiseControl·SpeedFromPCM 까지 바꾼다.
  *     nonHkg:  true,                  현대·기아·제네시스가 아닐 때만 (선택). 롱컨 켜기(AlphaLongitudinalEnabled)
  *                                     가 그렇다 — 현대 쪽은 주행제어 프리셋이 롱컨을 정한다.
+ *     c4Only:  true,                  콤마 4 화면 안내 (선택). 기기가 C3 로 확인되면 건너뛴다. 기기를 모르면
+ *                                     (맥 미리보기 등) 보여 준다 — 기본 기기가 C4 다.
  *     skippable: true,                기본 설정 단계 (선택). 셸이 아래에 "기본 설정 건너뛰기"를 붙이고,
  *                                     누르면 법적 고지(SKIP_TARGET)로 간다. 건너뛴 단계의 값은 쓰지 않는다
  *                                     (2026-12-21 사용자 요청).
@@ -41,6 +43,10 @@ globalThis.CarrotIntro = (() => {
     long: null,    // 롱컨 켜기 true/false, null = 안 고름 (현대가 아닌 차)
     laneChange: null, // LaneChangeNeedTorque 0 | 1 | -1, null = 안 고름
     settingsMode: null, // 설정 화면 "beginner" | "expert", null = 안 고름(기본 초보자 그대로)
+    monitor: null, // 외장 모니터를 커스텀 클러스터로 켤까 true/false, null = 안 고름·못 찾음
+    navi: null,    // "bt" = 내비 입력을 블루투스로, null = 그대로
+    device: "",    // "c4" | "c3" | "" (모름) — /api/intro/hardware
+    hw: null,      // 마지막 하드웨어 확인 결과 { device, monitor: { found, model, supported } }
     restored: false, // 백업 복원으로 들어왔나 (프리셋 적용을 건너뛴다)
   };
 
@@ -48,8 +54,30 @@ globalThis.CarrotIntro = (() => {
     Object.assign(ctx, {
       lang: detectCarrotIntroLang(),
       preview: false,
-      car: "", maker: "", hda: null, preset: null, long: null, laneChange: null, settingsMode: null, restored: false,
+      car: "", maker: "", hda: null, preset: null, long: null, laneChange: null, settingsMode: null,
+      monitor: null, navi: null, device: "", hw: null, restored: false,
     });
+    hardwareRun = null;
+  }
+
+  /* 하드웨어 확인 — 인트로를 열 때 한 번 시작해 두고, 외장 모니터 단계가 기다린다.
+     refresh 면 다시 읽는다(모니터를 방금 꽂은 경우). 읽기만 하므로 미리보기에서도 부른다.
+     실패하면 기기를 모르는 것으로 둔다(C4 안내를 보여 주고 모니터는 "못 찾음"). */
+  let hardwareRun = null;
+  function hardware(refresh = false) {
+    if (hardwareRun && !refresh) return hardwareRun;
+    hardwareRun = Promise.resolve()
+      .then(() => CarrotIntroApi.hardware())
+      .then((r) => {
+        ctx.hw = { device: String(r?.device || ""), monitor: r?.monitor || { found: false, model: "", supported: false } };
+        ctx.device = ctx.hw.device;
+        return ctx.hw;
+      })
+      .catch(() => {
+        ctx.hw = { device: ctx.device, monitor: { found: false, model: "", supported: false }, error: true };
+        return ctx.hw;
+      });
+    return hardwareRun;
   }
 
   /* 현대·기아·제네시스 판정.
@@ -74,7 +102,8 @@ globalThis.CarrotIntro = (() => {
   const get = (id) => steps.find((s) => s.id === id) || null;
 
   /* 진행 표시용 — 현재 조건에서 실제로 거치게 될 단계들 */
-  const flow = () => steps.filter((s) => s.flow && (!s.hkgOnly || isHkg()) && (!s.nonHkg || !isHkg()));
+  const flow = () => steps.filter((s) => s.flow && (!s.hkgOnly || isHkg()) && (!s.nonHkg || !isHkg())
+    && (!s.c4Only || ctx.device !== "c3"));
 
   /* "기본 설정 건너뛰기"가 가는 곳. 법적 고지·로그 안내·마무리는 누구나 거친다. */
   const SKIP_TARGET = "legal";
@@ -107,7 +136,7 @@ globalThis.CarrotIntro = (() => {
     } catch (_) {}
   }
 
-  return { steps, register, get, flow, nextAfter, ctx, reset, isHkg, PRESET_NAMES, SKIP_TARGET, t, br, assetUrl, applyLang };
+  return { steps, register, get, flow, nextAfter, ctx, reset, hardware, isHkg, PRESET_NAMES, SKIP_TARGET, t, br, assetUrl, applyLang };
 })();
 
 /* ═══════════════════════════════════════════════════════════
@@ -173,6 +202,19 @@ globalThis.CarrotIntroIcons = {
     <circle class="stroke" cx="46" cy="38" r="8"/>
     <circle class="stroke" cx="70" cy="60" r="8"/>
     <circle class="stroke" cx="54" cy="82" r="8"/></svg>`,
+
+  /* 외장 모니터 — 받침 위의 가로로 긴 화면. 화면 안 두 줄은 계기판 글자(soft). */
+  monitor: `<svg class="intro-icon" viewBox="0 0 120 120" aria-hidden="true">
+    <rect class="stroke" x="18" y="36" width="84" height="40" rx="6"/>
+    <path class="soft" d="M32 50h20M32 62h12M70 56h18"/>
+    <path class="stroke" d="M60 76v12M44 92h32"/></svg>`,
+
+  /* 블루투스 내비 — 폰(왼쪽)에서 콤마(오른쪽)로 가는 전파 두 줄. */
+  navi: `<svg class="intro-icon" viewBox="0 0 120 120" aria-hidden="true">
+    <rect class="stroke" x="22" y="30" width="30" height="56" rx="6"/>
+    <path class="soft" d="M32 76h10"/>
+    <path class="stroke" d="M66 48a16 16 0 0 1 0 24M76 40a28 28 0 0 1 0 40"/>
+    <path class="stroke" d="M92 52v16"/></svg>`,
 
   /* 마무리 — 확인. 스마일 대신 체크. */
   chill: `<svg class="intro-icon" viewBox="0 0 120 120" aria-hidden="true">

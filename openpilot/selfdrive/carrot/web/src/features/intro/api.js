@@ -9,6 +9,8 @@
  *   POST /api/params_restore        features/params.py:107     (백업 복원, multipart)
  *   POST /api/intro/apply_preset    features/intro/routes.py   (프리셋 일괄 적용)
  *   POST /api/intro/complete        features/intro/routes.py   (완료 기록)
+ *   GET  /api/intro/hardware        features/intro/hardware.py (C4/C3, 외장 모니터 찾기 — 읽기만)
+ *   POST /api/intro/apply_cluster   features/intro/hardware.py (외장 모니터를 커스텀 클러스터로)
  *
  * 차량 목록과 차량 선택은 여기 없다. step2_car.js 가 기존 웹의
  * ensureCarsLoaded() / setParam() / applyCurrentCarLabel() 을 그대로 쓴다 —
@@ -81,6 +83,29 @@ globalThis.CarrotIntroApi = (() => {
     return postJson("/api/web_settings", { settings_mode: mode });
   }
 
+  /* 기기 종류와 외장 모니터. 읽기만 하므로 미리보기에서도 진짜로 묻는다. */
+  async function hardware() {
+    const r = await fetch("/api/intro/hardware", { cache: "no-store" });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || j.ok === false) throw new Error(j.error || `HTTP ${r.status}`);
+    return j;
+  }
+
+  /* 외장 모니터 — ClusterHud 1, 표시 모드 3(커스텀 클러스터), 밝기 자동, 20 FPS. 값은 서버(hardware.py)에만 둔다. */
+  const applyCluster = () => isPreview()
+    ? previewResult("apply_cluster")
+    : postJson("/api/intro/apply_cluster", {});
+
+  /* 내비 입력 블루투스(CarrotNaviSource 2). 네트워크에서 바꾸면 재부팅해야 적용된다(서버가 그 값을 거부하지 않는다). */
+  const setNaviBluetooth = () => isPreview()
+    ? previewResult("set_navi_bluetooth")
+    : setParamValue("CarrotNaviSource", 2);
+
+  /* 마무리의 "저장하고 재부팅". 서버가 인게이지 중이면 거절하고, DoReboot 로 manager 가 정리한 뒤 재부팅한다. */
+  const reboot = () => isPreview()
+    ? previewResult("reboot")
+    : postJson("/api/reboot", {});
+
   const complete = (reason) => isPreview()
     ? previewResult("complete")
     : postJson("/api/intro/complete", { reason: reason || "user_finished" });
@@ -99,5 +124,6 @@ globalThis.CarrotIntroApi = (() => {
     return j;
   }
 
-  return { isPreview, setLanguage, setCar, setHda, applyPreset, setLong, setLaneChange, setSettingsMode, complete, restoreFile };
+  return { isPreview, setLanguage, setCar, setHda, applyPreset, setLong, setLaneChange, setSettingsMode,
+    hardware, applyCluster, setNaviBluetooth, reboot, complete, restoreFile };
 })();

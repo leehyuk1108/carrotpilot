@@ -52,6 +52,7 @@ REMOTE_ROUTES: dict[tuple[str, str], str] = {
   ("GET", "/api/cars"): READ,
   ("GET", "/api/calibration_status"): READ,
   ("GET", "/api/intro/state"): READ,
+  ("GET", "/api/intro/hardware"): READ,
   ("GET", "/api/carrot_navi/capabilities"): READ,
   # Status reads the remote page polls: process and model names only, no side effects.
   ("GET", "/api/vision_test/status"): READ,
