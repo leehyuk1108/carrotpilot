@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import math
 import pyray as rl
 import select
 import sys
@@ -11,33 +12,36 @@ from openpilot.system.ui.text import wrap_text
 from openpilot.system.ui.widgets import Widget
 
 # Constants
+# HLPilot look (2026-12-21): the wordmark sits where AGNOS draws its boot logo (screen centre, 46.6 % of the width,
+# like /usr/comma/bg.png scaled to the screen), with a thin line under it. The line flows while we wait and fills
+# as the progress bar when the build reports progress, so there is no separate spinner ring any more.
+WORDMARK = "img_hlpilot_wordmark.png"
+WORDMARK_ASPECT = 1008 / 273  # width / height of the wordmark image
+WORDMARK_WIDTH_RATIO = 0.466
+FLOW_PERIOD_S = 1.6  # one sweep left and back
+FLOW_SEGMENT_RATIO = 0.32
 if gui_app.big_ui():
-  PROGRESS_BAR_WIDTH = 1000
-  PROGRESS_BAR_HEIGHT = 20
-  TEXTURE_SIZE = 360
-  WRAPPED_SPACING = 50
-  CENTERED_SPACING = 150
+  LINE_HEIGHT_PX = 16  # 4 px on comma 4 scaled to this width, so it lines up with the boot logo's track
+  LINE_GAP = 56
+  WRAPPED_SPACING = 40
   MARGIN_H = 100
   FONT_SIZE = 96
   LINE_HEIGHT = 104
-  IP_FONT_SIZE = 72
+  IP_FONT_SIZE = 52
   IP_TOP_MARGIN = 36
   STATUS_FONT_SIZE = 48
-  STATUS_LINE_MARGIN = 14
+  STATUS_LINE_MARGIN = 28
 else:
-  PROGRESS_BAR_WIDTH = 268
-  PROGRESS_BAR_HEIGHT = 10
-  TEXTURE_SIZE = 140
+  LINE_HEIGHT_PX = 4
+  LINE_GAP = 14
   WRAPPED_SPACING = 10
-  CENTERED_SPACING = 20
   MARGIN_H = 20
   FONT_SIZE = 28
   LINE_HEIGHT = 32
-  IP_FONT_SIZE = 36
+  IP_FONT_SIZE = 24
   IP_TOP_MARGIN = 12
-  STATUS_FONT_SIZE = 28
-  STATUS_LINE_MARGIN = 4
-DEGREES_PER_SECOND = 360.0  # one full rotation per second
+  STATUS_FONT_SIZE = 24
+  STATUS_LINE_MARGIN = 8
 RECOVERY_PORT = 6999
 DARKGRAY = (55, 55, 55, 255)
 
@@ -68,14 +72,15 @@ def fit_single_line(text: str, font: rl.Font, font_size: float, max_width: float
 class Spinner(Widget):
   def __init__(self):
     super().__init__()
-    self._comma_texture = gui_app.texture("img_spinner_comma.png", TEXTURE_SIZE, TEXTURE_SIZE)
-    self._spinner_texture = gui_app.texture("img_spinner_track.png", TEXTURE_SIZE, TEXTURE_SIZE, alpha_premultiply=True)
-    self._rotation = 0.0
+    self._word_w = round(gui_app.width * WORDMARK_WIDTH_RATIO)
+    self._word_h = round(self._word_w / WORDMARK_ASPECT)
+    self._wordmark = gui_app.texture(WORDMARK, self._word_w, self._word_h)
+    self._t = 0.0
     self._progress: int | None = None
     self._status_line = ""
     self._wrapped_lines: list[str] = []
     start_ip_monitor()
-    
+
   def set_text(self, text: str) -> None:
     text = text.strip()
     if text.isdigit():
@@ -87,7 +92,7 @@ class Spinner(Widget):
         self._wrapped_lines = wrap_text(text, FONT_SIZE, gui_app.width - MARGIN_H)
 
   def _render(self, rect: rl.Rectangle):
-    # Recovery IP label at top-center.
+    # Recovery IP label at top-center, small and grey so the wordmark leads.
     ip_label = label_with_port(RECOVERY_PORT)
     ip_font = gui_app.font(FontWeight.PRETENDARD)
     ip_scaled_size = IP_FONT_SIZE * FONT_SCALE
@@ -95,52 +100,49 @@ class Spinner(Widget):
     ip_x = rect.x + rect.width / 2.0 - ip_size.x / 2.0
     draw_text_ex = getattr(rl, "_orig_draw_text_ex", rl.draw_text_ex)
     draw_text_ex(ip_font, ip_label, rl.Vector2(round(ip_x), rect.y + IP_TOP_MARGIN),
-                 ip_scaled_size, 0.0, rl.Color(230, 230, 230, 235))
+                 ip_scaled_size, 0.0, rl.Color(150, 150, 150, 230))
+
+    # The wordmark stays at the centre, where the boot logo was, unless wrapped text below would not fit.
+    word_w, word_h = self._word_w, self._word_h
+    center_x = rect.width / 2.0
+    word_y = (rect.height - word_h) / 2.0
+    line_y = word_y + word_h + LINE_GAP
     if self._wrapped_lines:
-      # Calculate total height required for spinner and text
-      spacing = WRAPPED_SPACING
-      total_height = TEXTURE_SIZE + spacing + len(self._wrapped_lines) * LINE_HEIGHT
-      center_y = (rect.height - total_height) / 2.0 + TEXTURE_SIZE / 2.0
-    else:
-      # Center spinner vertically
-      spacing = CENTERED_SPACING
-      center_y = rect.height / 2.0
-    y_pos = center_y + TEXTURE_SIZE / 2.0 + spacing
+      below = LINE_GAP + LINE_HEIGHT_PX + WRAPPED_SPACING + len(self._wrapped_lines) * LINE_HEIGHT
+      if word_y + word_h + below > rect.height - MARGIN_H / 2:
+        word_y = max((rect.height - (word_h + below)) / 2.0, IP_TOP_MARGIN + ip_size.y)
+        line_y = word_y + word_h + LINE_GAP
 
-    center = rl.Vector2(rect.width / 2.0, center_y)
-    spinner_origin = rl.Vector2(TEXTURE_SIZE / 2.0, TEXTURE_SIZE / 2.0)
-    comma_position = rl.Vector2(center.x - TEXTURE_SIZE / 2.0, center.y - TEXTURE_SIZE / 2.0)
+    rl.draw_texture_v(self._wordmark, rl.Vector2(round(center_x - word_w / 2.0), round(word_y)), rl.WHITE)
 
-    delta_time = rl.get_frame_time()
-    self._rotation = (self._rotation + DEGREES_PER_SECOND * delta_time) % 360.0
-
-    # Draw rotating spinner and static comma logo
-    rl.draw_texture_pro(self._spinner_texture, rl.Rectangle(0, 0, TEXTURE_SIZE, TEXTURE_SIZE),
-                        rl.Rectangle(center.x, center.y, TEXTURE_SIZE, TEXTURE_SIZE),
-                        spinner_origin, self._rotation, rl.WHITE)
-    rl.draw_texture_v(self._comma_texture, comma_position, rl.WHITE)
-
-    # Display the progress bar or text based on user input
+    line = rl.Rectangle(round(center_x - word_w / 2.0), round(line_y), word_w, LINE_HEIGHT_PX)
+    rl.draw_rectangle_rounded(line, 1, 10, DARKGRAY)
     if self._progress is not None:
-      bar = rl.Rectangle(center.x - PROGRESS_BAR_WIDTH / 2.0, y_pos, PROGRESS_BAR_WIDTH, PROGRESS_BAR_HEIGHT)
-      rl.draw_rectangle_rounded(bar, 1, 10, DARKGRAY)
+      # The same line is the progress bar.
+      fill = rl.Rectangle(line.x, line.y, line.width * self._progress / 100.0, line.height)
+      if fill.width > 0:
+        rl.draw_rectangle_rounded(fill, 1, 10, rl.WHITE)
+    else:
+      self._t = (self._t + rl.get_frame_time()) % FLOW_PERIOD_S
+      seg_w = line.width * FLOW_SEGMENT_RATIO
+      phase = (1.0 - math.cos(2.0 * math.pi * self._t / FLOW_PERIOD_S)) / 2.0  # eases at both ends
+      seg = rl.Rectangle(line.x + (line.width - seg_w) * phase, line.y, seg_w, line.height)
+      rl.draw_rectangle_rounded(seg, 1, 10, rl.WHITE)
 
-      bar.width *= self._progress / 100.0
-      rl.draw_rectangle_rounded(bar, 1, 10, rl.WHITE)
-
+    text_y = line_y + LINE_HEIGHT_PX
+    if self._progress is not None:
       if self._status_line:
         status_font = gui_app.font(FontWeight.PRETENDARD)
         status_scaled_size = STATUS_FONT_SIZE * FONT_SCALE
         status_line = fit_single_line(self._status_line, status_font, status_scaled_size, gui_app.width - MARGIN_H)
         status_size = rl.measure_text_ex(status_font, status_line, status_scaled_size, 0.0)
-        status_y = y_pos - STATUS_LINE_MARGIN - status_size.y
-        draw_text_ex = getattr(rl, "_orig_draw_text_ex", rl.draw_text_ex)
-        draw_text_ex(status_font, status_line, rl.Vector2(round(center.x - status_size.x / 2), status_y),
+        draw_text_ex(status_font, status_line, rl.Vector2(round(center_x - status_size.x / 2), text_y + STATUS_LINE_MARGIN),
                      status_scaled_size, 0.0, rl.LIGHTGRAY)
     elif self._wrapped_lines:
-      for i, line in enumerate(self._wrapped_lines):
-        text_size = measure_text_cached(gui_app.font(), line, FONT_SIZE)
-        rl.draw_text_ex(gui_app.font(), line, rl.Vector2(center.x - text_size.x / 2, y_pos + i * LINE_HEIGHT),
+      for i, text_line in enumerate(self._wrapped_lines):
+        text_size = measure_text_cached(gui_app.font(), text_line, FONT_SIZE)
+        rl.draw_text_ex(gui_app.font(), text_line,
+                        rl.Vector2(center_x - text_size.x / 2, text_y + WRAPPED_SPACING + i * LINE_HEIGHT),
                         FONT_SIZE, 0.0, rl.WHITE)
 
 

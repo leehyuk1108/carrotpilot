@@ -176,7 +176,16 @@
 /* 아래 화면 크기별 .intro-logo 폭은 정사각 그림 기준이라, 가로로 긴 글자 로고는
    선택자를 한 단계 높여 따로 잡는다(높이는 폭의 약 0.27). */
 .intro-logo.intro-logo--wordmark {
-  width: clamp(180px, 46vw, 300px);
+  width: clamp(240px, 68vw, 400px);
+  filter: none;   /* 주황 빛번짐은 당근 그림용이었다. 글자 로고는 맨 글자로 */
+}
+/* 로고가 주인공이고, 여러 나라 인사말은 그 아래 보조로 */
+.intro-logo--wordmark ~ .intro-cycler { height: calc(var(--intro-display) * 0.95); }
+.intro-logo--wordmark ~ .intro-cycler .intro-cyc {
+  font-size: calc(var(--intro-display) * 0.6);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--md-on-surface-var);
 }
 .intro-wordmark {
   display: block;
