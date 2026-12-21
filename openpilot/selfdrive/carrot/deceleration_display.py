@@ -2,7 +2,7 @@
 import math
 from typing import NamedTuple
 
-from openpilot.selfdrive.carrot.deceleration_source import DECELERATION_SOURCE_LABELS
+from openpilot.selfdrive.carrot.deceleration_source import DECELERATION_SOURCE_LABELS, SPEED_CAMERA_SOURCES
 
 
 class DecelerationState(NamedTuple):
@@ -62,14 +62,22 @@ def deceleration_pick(car, selfdrive, control, plan, carrot) -> DecelerationPick
     distance = _number(getattr(candidate, 'distanceM', -1))
     distance = distance if math.isfinite(distance) and distance >= 0 else math.inf
     candidates.append((source, cap, final, distance))
+  # E2E longitudinal control: only speed cameras lower the planner's set speed (cruiseTarget); the model handles the
+  # rest, so those are not slowdowns of this car (longitudinal_planner.py, 2026-12-21).
+  e2e = bool(getattr(plan, 'e2eLong', False))
+  if e2e:
+    candidates = [candidate for candidate in candidates if candidate[0] in SPEED_CAMERA_SOURCES]
   if not candidates:
     return None
 
   selected_source = _source(getattr(carrot, 'desiredSource', ''))
-  overridden = getattr(car, 'gasPressed', False) or getattr(car, 'brakePressed', False) or selected_source == 'gas'
+  # An accelerator floor never lifts a camera, so in E2E only the pedals themselves override.
+  overridden = getattr(car, 'gasPressed', False) or getattr(car, 'brakePressed', False) or (selected_source == 'gas' and not e2e)
 
   def is_applied(candidate):
     source, cap, _, _ = candidate
+    if e2e:
+      return not overridden and cap < selected and abs(applied_target - cap) <= 1.0
     return (not overridden and source == selected_source and desired < selected and
             abs(cap - desired) < 1.01 and abs(applied_target - desired) <= 1.0)
 
@@ -89,7 +97,7 @@ def deceleration_pick(car, selfdrive, control, plan, carrot) -> DecelerationPick
   applied = is_applied(candidate)
   phase = 'waiting'
   # Match the published integer cap used by the planner, never actual speed.
-  if not overridden and final > 0 and (selected <= final or (applied and desired <= final + 0.1)):
+  if not overridden and final > 0 and (selected <= final or (applied and (cap if e2e else desired) <= final + 0.1)):
     phase = 'complete'
   elif applied:
     phase = 'decelerating'

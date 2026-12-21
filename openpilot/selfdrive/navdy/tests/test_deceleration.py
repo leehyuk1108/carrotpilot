@@ -211,3 +211,28 @@ def test_bridge_missed_tick_is_not_a_badge_clear(monkeypatch):
 
 def test_absent_state_has_zero_code():
   assert badge_code(None, None, None, None, None) == 0
+
+
+def e2e_pick(candidates, desired, desired_source, cruise_target, selected=100, **car_extra):
+  from openpilot.selfdrive.carrot.deceleration_display import deceleration_pick
+  cand = [NS(source=s, speedKph=cap, targetKph=final, distanceM=dist) for s, cap, final, dist in candidates]
+  return deceleration_pick(car(vCruise=selected, gasPressed=False, brakePressed=False) if not car_extra else
+                           car(vCruise=selected, **car_extra),
+                           selfdrive(), NS(latActive=True, longActive=True), NS(cruiseTarget=cruise_target, e2eLong=True),
+                           NS(desiredSpeed=desired, desiredSource=desired_source, decelerationCandidates=cand))
+
+
+def test_e2e_shows_only_speed_cameras():
+  # E2E longitudinal control (2026-12-21): the planner lowers the set speed only for cameras, the model does the rest
+  vturn_road_bump = [('vturn', 40., 40., -1.), ('road', 60., 60., -1.), ('bump', 30., 30., 80.), ('atc', 35., 35., 90.)]
+  assert e2e_pick(vturn_road_bump, 30, 'bump', 100) is None
+  # a camera behind a lower curve is still the one applied, though Carrot's own pick is the curve
+  pick = e2e_pick(vturn_road_bump + [('cam', 72., 60., 300.)], 30, 'bump', 72)
+  assert pick.state.source == 'cam' and pick.state.phase == 'decelerating' and pick.target_kph == 60.
+  # reached the camera's speed
+  assert e2e_pick([('section', 80., 80., 500.)], 80, 'section', 80).state.phase == 'complete'
+  # a camera the set speed is already under waits, never shows as slowing
+  assert e2e_pick([('cam', 120., 110., 900.)], 120, 'cam', 100).state.phase == 'complete'
+  # the pedals override, but an accelerator floor Carrot took for a curve does not lift a camera
+  assert e2e_pick([('cam', 72., 60., 300.)], 72, 'gas', 72).state.phase == 'decelerating'
+  assert e2e_pick([('cam', 72., 60., 300.)], 72, 'cam', 72, gasPressed=True, brakePressed=False).state.phase == 'waiting'

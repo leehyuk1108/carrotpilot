@@ -716,6 +716,7 @@ class LongitudinalPlanner:
                                           2 if carrot.prepare_control_active else
                                           3 if carrot.signal_green_active else 0)
     longitudinalPlan.cruiseTarget = self.v_cruise_kph
+    longitudinalPlan.e2eLong = bool(self.e2e_1p0)
     longitudinalPlan.cruiseCoastingTarget = self.coasting_target
     longitudinalPlan.cruiseCoastingPercent = self.coasting_percent
     longitudinalPlan.lead2PredecelCut = float(self.lead2_predecel_cut)
