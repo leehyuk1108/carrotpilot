@@ -5,7 +5,7 @@
  *
  * 내비 입력 블루투스(CarrotNaviSource 2): Navdy 없이 콤마가 폰의 브리지 앱(com.wayon.navdybridge)에
  * 블루투스로 붙어 티맵·네이버 안내를 받는다. 다섯 장을 같이 한다:
- *   1. 폰 앱 — 앱서랍(apps.hyuklee.cc) "당근파일럿 내비 · 블루투스": Wayon Navdy Bridge(필수) + 블루투스판 티맵/네이버.
+ *   1. 폰 앱 — 앱서랍(apps.hyuklee.cc) "HL파일럿 내비 · 블루투스": Wayon Navdy Bridge(필수) + 블루투스판 티맵/네이버.
  *      QR·링크 열기·링크 복사로 그 칸에 바로 보낸다(bt_live.js install)
  *   2. 브리지 앱 권한 "근처 기기" 허용(안 하면 콤마에 못 붙음), 삼성은 배터리 제한 없음
  *   3. 진짜 짝짓기 — 이 화면에서 찾기 허용을 열고, 폰에 뜬 6자리를 여기서 확인한다(bt_live.js pairing)

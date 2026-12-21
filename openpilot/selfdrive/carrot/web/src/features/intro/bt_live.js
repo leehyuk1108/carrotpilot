@@ -5,7 +5,7 @@
  * 내비 안내의 3·4장. 그림이 아니라 콤마의 실제 상태(GET /api/bluetooth, 도구 › 블루투스와 같은 API)를
  * 1초마다 읽어 지금 할 일 하나만 보여 준다.
  *
- *   앱 받기 1장. 앱서랍의 "당근파일럿 내비 · 블루투스" 칸(APPS_URL)을 QR·링크 열기·링크 복사로 준다
+ *   앱 받기 1장. 앱서랍의 "HL파일럿 내비 · 블루투스" 칸(APPS_URL)을 QR·링크 열기·링크 복사로 준다
  *           (같은 날 사용자: "링크 통해서 설치할 수 있게, QR로 띄우던가 링크 복사할 수 있게").
  *           QR 은 index.html 이 이미 싣는 qrcode-generator(전역 qrcode)로 그린다. 당근웹은 http 라
  *           navigator.clipboard 가 없을 때가 많아 textarea 복사로 넘어간다.
