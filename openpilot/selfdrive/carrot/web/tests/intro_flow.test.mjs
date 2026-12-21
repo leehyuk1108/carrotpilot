@@ -249,7 +249,7 @@ function fakeElement() {
   const children = [];
   return {
     children, listeners, dataset: {}, classList: { add() {}, remove() {}, toggle() {} },
-    hidden: false, innerHTML: "", textContent: "",
+    hidden: false, innerHTML: "", textContent: "", style: { setProperty() {} },
     appendChild(child) { children.push(child); return child; },
     setAttribute() {}, addEventListener(type, fn) { listeners[type] = fn; },
     querySelector() { return null; }, querySelectorAll() { return []; },
@@ -292,15 +292,16 @@ test("the skip button is drawn on a basic setup step and goes to the legal notic
   ctx.CarrotIntroShell.open({ preview: true });
   ctx.CarrotIntroShell.goTo("long");
   await new Promise((r) => setImmediate(r));
-  const skip = made.find((el) => el.className === "intro-ghost intro-skip");
+  const skip = made.find((el) => el.className === "intro-bar__skip intro-skip");
   assert.ok(skip, "skip button");
-  assert.equal(skip.textContent, ctx.CarrotIntroI18n.ko.skipSetup);
+  assert.equal(skip.textContent, ctx.CarrotIntroI18n.ko.skipSetupShort);
+  assert.equal(skip.title, ctx.CarrotIntroI18n.ko.skipSetup, "the full meaning stays on the button");
   const before = made.length;
   skip.listeners.click();
   await new Promise((r) => setImmediate(r));
   const panes = made.slice(before).filter((el) => el.className === "intro-pane");
   assert.equal(panes.at(-1)?.dataset.introStep, "legal");
-  assert.equal(made.slice(before).some((el) => el.className === "intro-ghost intro-skip"), false, "no skip on legal");
+  assert.equal(made.slice(before).some((el) => el.className === "intro-bar__skip intro-skip"), false, "no skip on legal");
 });
 
 async function renderMonitor(hardware) {

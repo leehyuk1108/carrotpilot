@@ -40,6 +40,8 @@ globalThis.CarrotIntroShell = (() => {
   const BACK_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
     stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
     <path d="M15 18l-6-6 6-6"/></svg>`;
+  const CLOSE_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+    stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>`;
 
   let currentId = "welcome";
   let history = [];        // 방문한 step id 스택 (현재 것은 안 들어있다)
@@ -62,32 +64,70 @@ globalThis.CarrotIntroShell = (() => {
     p.className = "intro-pane";
     p.dataset.introStep = currentId;
 
+    /* 위 막대: 이전 · 진행 막대 · 건너뛰기(기본 설정 단계) · 닫기(미리보기). 판이 스크롤해도 붙어 있다. */
+    const bar = document.createElement("div");
+    bar.className = "intro-bar";
+    p.appendChild(bar);
+
+    const back = document.createElement("button");
+    back.type = "button";
+    back.className = "intro-back";
+    back.setAttribute("aria-label", CarrotIntro.t("back"));
+    back.innerHTML = `${BACK_ICON}<span>${CarrotIntro.t("back")}</span>`;
+    back.addEventListener("click", goBack);
+    bar.appendChild(back);
+
+    /* 진행 막대 — 본 흐름에서 몇 번째인지. 첫 화면과 흐름 밖(설정 불러오기)은 비운다. */
+    const progress = document.createElement("div");
+    progress.className = "intro-progress";
+    const order = CarrotIntro.flow().map((s) => s.id);
+    const at = order.indexOf(currentId);
+    if (at > 0 && order.length > 1) {
+      const pct = Math.round((at / (order.length - 1)) * 100);
+      progress.style.setProperty("--intro-progress", `${pct}%`);
+      progress.setAttribute("role", "progressbar");
+      progress.setAttribute("aria-valuemin", "0");
+      progress.setAttribute("aria-valuemax", "100");
+      progress.setAttribute("aria-valuenow", String(pct));
+    } else {
+      progress.hidden = true;
+    }
+    bar.appendChild(progress);
+
+    /* 기본 설정 단계는 건너뛰기 길을 둔다. 고르지 않고 지나가면 그 단계의 값은
+       쓰지 않는다(이미 고른 앞 단계 값은 그대로). 이전으로 돌아오면 다시 고를 수 있다. */
+    if (step.skippable && !CarrotIntro.ctx.restored) {
+      const skip = document.createElement("button");
+      skip.type = "button";
+      skip.className = "intro-bar__skip intro-skip";
+      skip.textContent = CarrotIntro.t("skipSetupShort");
+      skip.title = CarrotIntro.t("skipSetup");
+      skip.setAttribute("aria-label", CarrotIntro.t("skipSetup"));
+      skip.addEventListener("click", () => goTo(CarrotIntro.SKIP_TARGET));
+      bar.appendChild(skip);
+    }
+
+    if (CarrotIntro.ctx.preview) {
+      const close = document.createElement("button");
+      close.type = "button";
+      close.className = "intro-close";
+      close.setAttribute("aria-label", CarrotIntro.t("previewClose"));
+      close.title = CarrotIntro.t("previewClose");
+      close.innerHTML = CLOSE_ICON;
+      close.addEventListener("click", finish);
+      bar.appendChild(close);
+
+      const note = document.createElement("div");
+      note.className = "intro-preview-note";
+      note.textContent = CarrotIntro.t("preview");
+      p.appendChild(note);
+    }
+
     const col = document.createElement("div");
     col.className = "intro-col";
     /* 중국어는 word-break 규칙이 달라 lang 을 심는다 (intro.css 참조) */
     if (CarrotIntro.ctx.lang === "zh") col.setAttribute("lang", "zh");
     p.appendChild(col);
-
-    const back = document.createElement("button");
-    back.type = "button";
-    back.className = "intro-back";
-    back.innerHTML = `${BACK_ICON}<span>${CarrotIntro.t("back")}</span>`;
-    back.addEventListener("click", goBack);
-    p.appendChild(back);
-
-    if (CarrotIntro.ctx.preview) {
-      const note = document.createElement("div");
-      note.className = "intro-preview-note";
-      note.textContent = CarrotIntro.t("preview");
-      p.appendChild(note);
-
-      const close = document.createElement("button");
-      close.type = "button";
-      close.className = "intro-close";
-      close.textContent = CarrotIntro.t("previewClose");
-      close.addEventListener("click", finish);
-      p.appendChild(close);
-    }
 
     const result = step.render(col) || null;
     /* render 는 cleanup 함수만 반환하거나, { cleanup, onBack } 을 반환할 수 있다 */
@@ -96,17 +136,6 @@ globalThis.CarrotIntroShell = (() => {
     } else if (result && typeof result === "object") {
       cleanup = result.cleanup || null;
       backHandler = result.onBack || null;
-    }
-
-    /* 기본 설정 단계는 맨 아래에 건너뛰기 길을 둔다. 고르지 않고 지나가면 그 단계의 값은
-       쓰지 않는다(이미 고른 앞 단계 값은 그대로). 이전으로 돌아오면 다시 고를 수 있다. */
-    if (step.skippable && !CarrotIntro.ctx.restored) {
-      const skip = document.createElement("button");
-      skip.type = "button";
-      skip.className = "intro-ghost intro-skip";
-      skip.textContent = CarrotIntro.t("skipSetup");
-      skip.addEventListener("click", () => goTo(CarrotIntro.SKIP_TARGET));
-      col.appendChild(skip);
     }
 
     /* 첫 화면에서는 돌아갈 데가 없다 */

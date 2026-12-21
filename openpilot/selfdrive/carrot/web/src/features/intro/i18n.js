@@ -54,6 +54,7 @@ globalThis.CarrotIntroI18n = {
 
     /* 기본 설정 단계 (2026-12-21) — 건너뛰기, 롱컨 켜기(현대가 아닌 차), 깜빡이 차로 변경, 설정 화면 */
     skipSetup: "기본 설정 건너뛰기",
+    skipSetupShort: "건너뛰기",
 
     longTitle: "가감속도 맡길까요?",
     longSub: "차와 배선이 지원할 때만 켜져요.\n다음 시동부터 적용돼요.",
@@ -320,6 +321,7 @@ globalThis.CarrotIntroI18n = {
     p3d: "Stock SCC drives accel · steering only",
 
     skipSetup: "Skip basic setup",
+    skipSetupShort: "Skip",
 
     longTitle: "Let it handle speed too?",
     longSub: "Turns on only if the car and wiring support it.\nTakes effect from the next start.",
@@ -606,6 +608,7 @@ globalThis.CarrotIntroI18n = {
     p3d: "加减速交给原厂 SCC · 仅转向",
 
     skipSetup: "跳过基本设置",
+    skipSetupShort: "跳过",
 
     longTitle: "也交给它加减速吗？",
     longSub: "仅在车辆和线束支持时开启。\n下次启动起生效。",
