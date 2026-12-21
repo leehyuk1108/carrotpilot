@@ -1,6 +1,6 @@
 ﻿import assert from 'node:assert/strict';
 import test from 'node:test';
-import { renderLibrary } from '../src/features/tools/model_library.js';
+import { renderJetsonTools, renderLibrary } from '../src/features/tools/model_library.js';
 class Element {
   constructor(tag) { this.tag = tag; this.children = []; this.dataset = {}; this.events = {}; }
   append(...children) { this.children.push(...children); }
@@ -11,6 +11,32 @@ class Element {
   addEventListener(name, callback) { this.events[name] = callback; }
   querySelector(tag) { return this.children.find(e => e.tag === tag) || this.children.map(e => e.querySelector?.(tag)).find(Boolean); }
 }
+test('USB Jetson shortcuts open the same device screen and clear on disconnect', async t => {
+  const keys = ['document', 'history', 'showPage', 'restoreSettingDeviceTab'];
+  const old = Object.fromEntries(keys.map(k => [k, globalThis[k]]));
+  t.after(() => Object.assign(globalThis, old));
+  const { elements } = setupDocument();
+  const nav = [];
+  globalThis.history = { pushState: state => nav.push(state.deviceGroup) };
+  globalThis.showPage = page => nav.push(page);
+  globalThis.restoreSettingDeviceTab = (screen, group) => nav.push(screen, group);
+  const rows = ['jetsonTools', 'jetsonToolsDialog'].map(id => {
+    const row = new Element('section');
+    row.append(new Element('strong'), new Element('p'), new Element('button'));
+    elements.set(id, row);
+    return row;
+  });
+  renderJetsonTools({ stage: 'waiting', loaded: 'N16 Nav' });
+  for (const row of rows) {
+    assert.equal(row.hidden, false);
+    assert.match(row.querySelector('p').textContent, /N16 Nav.*Select a model/);
+    assert.doesNotMatch(row.querySelector('p').textContent, /In use/);
+  }
+  await rows[1].querySelector('button').onclick();
+  assert.deepEqual(nav, ['Jetson', 'setting', 'items', 'Jetson']);
+  renderJetsonTools(null);
+  assert.ok(rows.every(row => row.hidden));
+});
 function setupDocument() {
   const elements = new Map();
   for (const id of ['externalModelLibrary', 'modelLibraryDialog', 'modelLibraryEditor',
@@ -36,7 +62,7 @@ test('model choice distinguishes current/pending/NOO and preserves in-flight cho
   assert.match(select.children[0].textContent, /Navigation input/);
   assert.match(select.children[1].textContent, /No navigation input/);
   assert.match(root.querySelector('p').textContent, /This boot N16/);
-  assert.equal(root.querySelector('strong').textContent, 'Flip Flop');
+  assert.equal(root.querySelector('strong').textContent, 'eGPU · Flip Flop');
   assert.equal(root.querySelector('select'), undefined);
   assert.equal(root.querySelector('button').textContent, 'Change model');
   assert.equal(root.children.length, 2);

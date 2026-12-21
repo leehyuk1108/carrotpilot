@@ -1,5 +1,5 @@
 "use strict";
-import { renderLibrary } from "./model_library.js";
+import { renderJetsonTools, renderLibrary } from "./model_library.js";
 
 const POLL_INTERVAL_MS = 2000;
 let pollTimer = null;
@@ -155,6 +155,7 @@ function hostModelTitle(host) {
 
 function render(status = lastStatus) {
   renderStatus(status);
+  renderJetsonTools(status?.jetson);
   renderLibrary(status?.library);
 }
 
@@ -162,7 +163,7 @@ function renderStatus(status) {
   const card = document.getElementById("egpuModelCard");
   if (!card) return;
   lastStatus = status;
-  if (!status?.available && !status?.jetlink) {
+  if (!status?.available && (!status?.jetlink || (status.jetson && status.jetlink.severity === "unknown"))) {
     card.hidden = true;
     return;
   }
@@ -206,7 +207,7 @@ function renderStatus(status) {
     detailEl.after(hostEl);
   }
   const host = status.jetlink;
-  hostEl.hidden = !host;
+  hostEl.hidden = !host || Boolean(status.jetson && host.severity === "unknown");
   const usbBlocked = String(host?.reason || "").includes("[adb-handoff:");
   if (host) {
     const severity = ["ok", "warning", "error", "unknown"].includes(host.severity) ? host.severity : "unknown";
@@ -268,7 +269,7 @@ async function refresh() {
   try {
     render(await getJson("/api/egpu/model"));
   } catch (_error) {
-    if (lastStatus?.jetlink) render({ ...lastStatus, jetlink: {
+    if (lastStatus?.jetlink) render({ ...lastStatus, jetson: null, jetlink: {
       ...lastStatus.jetlink, severity: "unknown", addresses: [], temp_c: null, reason: "", fresh: false,
     } });
   } finally {

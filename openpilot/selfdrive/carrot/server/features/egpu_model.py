@@ -5,6 +5,7 @@ from contextlib import suppress
 from typing import Any
 
 from aiohttp import web
+from openpilot.common import jetson_models
 from openpilot.common.jetlink_status import web_status as jetlink_web_status
 from openpilot.common.egpu_recovery_status import read_status as read_egpu_recovery
 
@@ -119,7 +120,16 @@ async def api_status(_request: web.Request) -> web.Response:
     host = {**host, 'model': snapshot.get('model', '') if current else '',
             'sha256': snapshot.get('sha256', '') if current else ''}
   from openpilot.selfdrive.modeld.model_library import status
-  return web.json_response({**build_status_payload(), 'jetlink': host, 'library': await asyncio.to_thread(status)})
+  result = {**build_status_payload(), 'jetlink': host, 'library': await asyncio.to_thread(status)}
+  if host and snapshot.get('fresh') and snapshot.get('transport') == 'usb' and snapshot.get('protocol') == 3:
+    choice = jetson_models.web_status()
+    if choice['compatible']:
+      # The Tools page only needs display names. Keep pairing details,
+      # addresses and actions on the local Jetson page.
+      result['jetson'] = {key: jetson_models.MODELS.get(choice[key], {}).get('name')
+                          for key in ('loaded', 'pending', 'ready', 'active', 'failed')}
+      result['jetson']['stage'] = choice['stage']
+  return web.json_response(result)
 
 
 async def api_diagnostics(_request: web.Request) -> web.Response:

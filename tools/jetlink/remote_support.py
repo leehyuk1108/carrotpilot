@@ -313,8 +313,12 @@ def jetson_status():
   internet = management.read_json(Path('/dev/shm/hl-jetson-internet.json'), {}) if v3 else {}
   sharing = (isinstance(internet, dict) and internet.get('state') == 'connected'
              and isinstance(internet.get('updated'), (float, int)) and 0 <= time.monotonic() - internet['updated'] < 50)
+  usb_peer = None
+  if sharing and any((v3_usb.directory(management.STATE, board) / 'internet.enabled').is_file() for board in v3_usb.BOARDS):
+    with contextlib.suppress(ValueError, TypeError):
+      usb_peer = v3_usb.net.peer_address(internet.get('peer'))
   return {'supported': supported(), 'jetlink': web_status(), 'settings': settings,
-          'v3_paired': v3, 'usb_internet': sharing,
+          'v3_paired': v3, 'usb_internet': sharing, 'usb_peer': usb_peer,
           'usb': {key: usb.get(key) for key in ('state', 'interface', 'address', 'peer')}, 'paired': paired}
 
 

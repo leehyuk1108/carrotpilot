@@ -144,6 +144,23 @@ def test_api_reports_current_jetlink_model_not_a_fixed_name(feature, monkeypatch
   assert 'model' not in health
 
 
+def test_tools_show_v3_engine_without_treating_it_as_a_driving_model(feature, monkeypatch):
+  monkeypatch.setattr(feature, 'build_status_payload', lambda: {'ok': True, 'available': False})
+  monkeypatch.setattr(feature, 'jetlink_web_status', lambda: {
+    'health': {'label': 'jetSON', 'severity': 'unknown', 'fresh': False}, 'fresh': True,
+    'state': 'loading', 'transport': 'usb', 'protocol': 3,
+  })
+  sha = next(iter(feature.jetson_models.MODELS))
+  choice = dict(compatible=True, loaded=sha, active=None, pending=None, failed=None, ready=None, stage='waiting')
+  monkeypatch.setattr(feature.jetson_models, 'web_status', lambda: choice)
+  result = json.loads(asyncio.run(feature.api_status(None)).body)
+  assert result['jetson']['loaded'] == feature.jetson_models.MODELS[sha]['name']
+  assert result['jetson']['active'] is None and result['jetlink']['model'] == ''
+  assert not result['jetlink']['fresh']
+  choice['compatible'] = False
+  assert 'jetson' not in json.loads(asyncio.run(feature.api_status(None)).body)
+
+
 def test_api_does_not_invent_a_jetlink_card_without_a_peer(feature, monkeypatch):
   monkeypatch.setattr(feature, 'build_status_payload', lambda: {'ok': True, 'available': False})
   monkeypatch.setattr(feature, 'jetlink_web_status', lambda: {'health': None})

@@ -308,6 +308,18 @@ def test_streamed_file_is_atomic_and_rechecked(monkeypatch, failure):
     assert orin_download.model_file(row, check, lambda *a: None).read_bytes() == raw
 
 
+def test_web_reports_resident_engine_without_claiming_inference(monkeypatch):
+  sha = NAV[0].sha256
+  link = {'state': 'loading', 'transport': 'usb', 'peer': dict(PEER, loaded=sha), 'preparation': {'stage': 'waiting'}}
+  monkeypatch.setattr(choices.jetlink_status, '_snapshot', lambda: (0, {}, link, {}))
+  s = choices.web_status()
+  assert s['compatible'] and s['loaded'] == sha and s['ready'] is None and s['active'] is None
+  link['preparation']['stage'] = 'build'
+  assert choices.web_status()['loaded'] is None
+  link['state'] = 'retrying'
+  assert not choices.web_status()['compatible']
+
+
 def test_web_distinguishes_approval_from_active_and_clears_stale(monkeypatch):
   sha = NAV[0].sha256
   status = {'transport': 'usb', 'state': 'ready', 'peer': PEER, 'sha256': sha, 'timings': [20012]}

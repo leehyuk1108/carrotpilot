@@ -69,21 +69,28 @@ function updateJetsonPanel(value) {
   const health = link.health || {};
   const busy = value.operation?.state === "running";
   updateJetsonChoice(value);
-  remoteText("jetsonBadge", link.badge || (link.fresh ? "연결 대기" : "현재 데이터 없음"));
+  const choice = value.selection;
+  const connected = choice?.compatible && link.fresh && link.transport === "usb";
+  const waiting = connected && choice.stage === "waiting" && !choice.pending && !choice.approved && !choice.failed;
+  remoteText("jetsonBadge", connected && link.style !== "error" && health.severity !== "warning"
+    ? "USB V3 연결됨" : link.badge || (link.fresh ? "연결 대기" : "현재 데이터 없음"));
   const active = value.selection?.compatible ? value.selection.active : link.active;
   remoteText("jetsonInference", active ? "Jetson 추론 사용 중" : "Jetson 추론 미사용");
-  remoteText("jetsonModel", value.selection?.compatible ? jetsonName(value.selection, value.selection.ready) : link.model);
+  remoteText("jetsonModel", choice?.compatible ? (jetsonName(choice, choice.ready)
+    || (choice.loaded && jetsonName(choice, choice.loaded) + " · 로드됨") || "선택 대기") : link.model);
   remoteText("jetsonDevice", link.device);
   remoteText("jetsonRuntime", link.runtime);
   remoteText("jetsonTemp", health.fresh && Number.isFinite(health.temp_c) ? `${health.temp_c.toFixed(1)} °C` : "현재 데이터 없음");
-  remoteText("jetsonIps", health.fresh ? (health.addresses || []).join(", ") : "현재 데이터 없음");
+  const ips = health.fresh ? (health.addresses || []).join(", ") : "";
+  remoteText("jetsonIps", connected && value.usb_internet && value.usb_peer ? value.usb_peer + " · USB 관리"
+    : ips || (connected ? "USB 직접 연결" : "현재 데이터 없음"));
   remoteText("jetsonTransport", link.transport ? `${link.transport.toUpperCase()} · 프로토콜 ${link.protocol ?? "-"}` : "-");
   remoteText("jetsonHud", link.hud_connected === true ? "연결됨" : link.hud_connected === false ? "미연결" : "미확인");
   const originalUsb = value.usb?.state === "configured" ? `${value.usb.address} → ${value.usb.peer}` : value.usb?.state || "미설정";
   remoteText("jetsonUsb", value.v3_paired && (value.selection?.compatible || !link.fresh || !link.device)
     ? (value.usb_internet ? "V3 · 인터넷 공유 중" : "V3 등록됨 · 인터넷 공유 미확인") : originalUsb);
   remoteText("jetsonSsh", value.ssh?.connected ? `마지막 확인: ${value.ssh.transport} · ${value.ssh.hostname}` : value.ssh ? "연결 실패" : value.paired ? "등록됨 · 미확인" : "최초 등록 필요");
-  remoteText("jetsonDetail", link.detail || health.reason || " ");
+  remoteText("jetsonDetail", waiting && link.style !== "error" ? "젯슨이 연결되어 주행 모델 선택을 기다리고 있습니다." : link.detail || health.reason || " ");
   remoteText("jetsonError", value.operation?.state === "error" ? value.operation.error : " ");
   if (!jetsonPanelDirty && !busy) {
     document.getElementById("jetsonDisplay").value = String(value.settings?.ClusterHud ?? 0);
@@ -212,6 +219,10 @@ function updateJetsonChoice(value) {
   const percent = Number.isFinite(s.fraction) ? " " + Math.round(s.fraction * 100) + "%" : "";
   let status = "시동을 끄거나 P단에서 제어를 해제하고 5초 이상 정차하면 준비합니다.";
   if (!s.compatible) status = "기존 젯슨은 현재 설정을 유지합니다. 예약은 씩씩 JetLink V3 호환 젯슨 연결 시에만 적용됩니다.";
+  else if (s.stage === "waiting" && !s.pending && !s.approved) {
+    const resident = jetsonName(s, s.loaded);
+    status = (resident ? resident + " 엔진이 젯슨에 로드돼 있습니다. " : "") + "주행에 사용할 모델을 고르고 ‘선택 예약’을 누르세요.";
+  }
   else if (phases[s.stage]) status = phases[s.stage] + " 중" + percent + " · 전원과 USB 연결을 유지하세요.";
   else if (s.ready && !s.pending && !s.active) status = "준비 완료 · 실제 추론을 시작하면 위에 모델 이름이 표시됩니다.";
   else if (s.active && !s.pending) status = "현재 " + jetsonName(s, s.active) + " 모델로 추론하고 있습니다.";
