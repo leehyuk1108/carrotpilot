@@ -19,7 +19,9 @@ CarrotIntro.register({
     const CYCLE_MS = 1800;
 
     el.innerHTML = `
-      <img class="intro-logo" src="${assetUrl("img_spinner_comma.png")}" alt="HLPilot" />
+      <div class="intro-logo intro-logo--wordmark" role="img" aria-label="HLPilot">
+        <span class="intro-wordmark" style="--intro-wordmark: url('${assetUrl("img_hlpilot_wordmark.png")}')"></span>
+      </div>
 
       <div class="intro-cycler" aria-hidden="true">
         ${CarrotIntroLangs.map(([code, , greeting]) =>

@@ -171,6 +171,21 @@
   animation: intro-rise 720ms var(--ease-emphasized) 120ms both,
              intro-float 5.5s ease-in-out 1.4s infinite;
 }
+/* HLPilot 글자 로고: 흰 글자 그림을 마스크로 써서 글자색이 화면 테마를 따른다
+   (밝은 화면에서 흰 글자가 묻히지 않게). 그림자는 바깥 .intro-logo 의 filter 가 맡는다. */
+/* 아래 화면 크기별 .intro-logo 폭은 정사각 그림 기준이라, 가로로 긴 글자 로고는
+   선택자를 한 단계 높여 따로 잡는다(높이는 폭의 약 0.27). */
+.intro-logo.intro-logo--wordmark {
+  width: clamp(180px, 46vw, 300px);
+}
+.intro-wordmark {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1008 / 273;
+  background: var(--md-on-surface);
+  -webkit-mask: var(--intro-wordmark) center / contain no-repeat;
+  mask: var(--intro-wordmark) center / contain no-repeat;
+}
 @keyframes intro-float {
   0%, 100% { transform: translateY(0); }
   50%      { transform: translateY(-8px); }

@@ -83,7 +83,8 @@ globalThis.CarrotIntro = (() => {
   };
   const br = (s) => String(s).replace(/\n/g, "<br>");
 
-  /* 로고는 selfdrive/assets/img_spinner_comma.png 다.
+  /* 로고는 selfdrive/assets/img_hlpilot_wordmark.png 다(부팅 스피너의
+     img_spinner_comma.png 와 같은 HLPilot 글자).
      config.SOUND_ASSETS_DIR 가 그 디렉터리를 가리키고 static.py 가
      /sound-assets/ 로 서빙하므로 신규 라우트가 필요 없다. */
   const assetUrl = (name) => `/sound-assets/${name}`;
