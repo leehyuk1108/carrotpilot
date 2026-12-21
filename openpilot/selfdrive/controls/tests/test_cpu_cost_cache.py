@@ -22,9 +22,12 @@ class Solver:
 def cost_method(lateral):
   folder = 'lateral' if lateral else 'longitudinal'
   path = Path(__file__).parents[1] / f'lib/{folder}_mpc_lib/{"lat" if lateral else "long"}_mpc.py'
-  cls = next(n for n in ast.parse(path.read_text()).body if isinstance(n, ast.ClassDef))
   name = 'set_weights' if lateral else 'set_cost_weights'
-  method = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == name)
+  # the MPC class, wherever it is in the file (long_mpc.py has StockLeadSpacing before it since 2026-12-21)
+  methods = [m for n in ast.parse(path.read_text()).body if isinstance(n, ast.ClassDef)
+             for m in n.body if isinstance(m, ast.FunctionDef) and m.name == name]
+  assert len(methods) == 1
+  method = methods[0]
   times = np.array([10 * (i / 12)**2 for i in range(13)])
   ns = {'np': np, 'math': math, 'struct': struct, 'N': 32 if lateral else 12, 'COST_E_DIM': 3 if lateral else 5,
         'A_CHANGE_FACTORS': tuple(np.interp(t, [0., 1., 2.], [1., 1., 0.]) for t in times[:12])}

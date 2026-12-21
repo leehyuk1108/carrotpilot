@@ -21,10 +21,6 @@ from openpilot.selfdrive.selfdrived.events import Events
 EventName = log.OnroadEvent.EventName
 LaneChangeState = log.LaneChangeState
 
-# E2E: the signal logic watches at or below this speed (m/s); see CarrotPlanner.update
-E2E_SIGNAL_WATCH_SPEED = 1.0
-
-
 class XState(Enum):
   lead = 0
   cruise = 1
@@ -62,6 +58,9 @@ class TrafficState(Enum):
 A_CRUISE_MAX_BP_CARROT = [0., 10 * CV.KPH_TO_MS, 40 * CV.KPH_TO_MS, 60 * CV.KPH_TO_MS, 80 * CV.KPH_TO_MS, 110 * CV.KPH_TO_MS, 140 * CV.KPH_TO_MS]
 
 class CarrotPlanner:
+  # E2E: the signal logic watches at or below this speed (m/s); see update()
+  E2E_SIGNAL_WATCH_SPEED = 1.0
+
   def __init__(self, signal_assist=None, start_guard=None, stop_prepare=None):
     # SignalAssistMode defaults OFF; injected helpers support offline comparison.
     self.signal_assist = signal_assist
@@ -480,7 +479,7 @@ class CarrotPlanner:
     # a motorway: a red the model drove off from without a green is not kept for ACC. The published
     # signalDetectionSuspended stays the road's. No stop preparation: it brakes on the approach.
     self.e2e_signal_watch = (signals_off and not road_suspended and
-                             abs(sm['carState'].vEgo) <= E2E_SIGNAL_WATCH_SPEED)
+                             abs(sm['carState'].vEgo) <= self.E2E_SIGNAL_WATCH_SPEED)
     suspended = road_suspended or (signals_off and not self.e2e_signal_watch)
     if suspended != self.signal_logic_suspended:
       self.vFilter = MyMovingAverage(10)
