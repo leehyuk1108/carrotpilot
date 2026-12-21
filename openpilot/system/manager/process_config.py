@@ -29,6 +29,13 @@ def remote_camera(started, params, CP):
   return (wayon_camera_requested(started, params, CP) and not params.get_bool("IsDriverViewEnabled")
           and managed_processes["camerad"].proc is None)
 
+def camera_handed_over(started, params, CP):
+  # The parked camera (wayon_camerad) serves the driver and wide streams under the same "camerad" name. A reader
+  # started while it is still shutting down attaches to those streams and keeps waiting on them after it exits, so it
+  # never sees camerad's frames. 2026-12-21 13:12, ignition on 31 s after boot: dmonitoringmodeld sent no driverStateV2
+  # and encoderd recorded no video for the whole drive. Camera readers start with camerad, once the parked one is gone.
+  return managed_processes["wayon_camerad"].proc is None
+
 class CameraProcess(NativeProcess):
   def start(self):
     # Params may change between predicates; recheck ownership at actual launch.
@@ -250,15 +257,16 @@ procs = [
   DaemonProcess("manage_athenad", "openpilot.system.athena.manage_athenad", "AthenadPid"),
 
   NativeProcess("loggerd", "openpilot/system/loggerd", ["./loggerd"], logging),
-  NativeProcess("encoderd", "openpilot/system/loggerd", ["./encoderd"], only_onroad),
+  NativeProcess("encoderd", "openpilot/system/loggerd", ["./encoderd"], and_(only_onroad, camera_handed_over)),
   # Preserve generic multi-camera WebRTC for notCar users. Carrot Vision on a
   # real device is road-only and independently enabled by CarrotVisionEnabled.
-  NativeProcess("stream_encoderd", "openpilot/system/loggerd", ["./encoderd", "--stream"], notcar),
+  NativeProcess("stream_encoderd", "openpilot/system/loggerd", ["./encoderd", "--stream"], and_(notcar, camera_handed_over)),
   NativeProcess("wayon_encoderd", "openpilot/system/loggerd",
                 ["/usr/bin/env", "STREAM_BITRATE=1500000", "./encoderd", "--wayon-panorama"], wayon_panorama_requested, sigkill=True),
   # Prewarm the hardware encoder with the rest of the onroad stack. The
   # encoder process stays idle until CarrotVisionActive is set by a session.
-  NativeProcess("carrot_vision_encoderd", "openpilot/system/loggerd", ["./encoderd", "--carrot-vision-road"], and_(iscar, enable_webrtc)),
+  NativeProcess("carrot_vision_encoderd", "openpilot/system/loggerd", ["./encoderd", "--carrot-vision-road"],
+                and_(iscar, enable_webrtc, camera_handed_over)),
   PythonProcess("logmessaged", "openpilot.system.logmessaged", always_run),
 
   # Separate ownership keeps the onroad wide-camera preference untouched.
@@ -273,13 +281,14 @@ procs = [
   PythonProcess("timed", "openpilot.system.timed", always_run, enabled=not PC),
 
   # spawn: started again mid-drive after compile now (system/manager/parked.py restart_spawns)
-  PythonProcess("modeld", "openpilot.selfdrive.modeld.modeld", only_onroad, spawn=restart_spawns),
+  PythonProcess("modeld", "openpilot.selfdrive.modeld.modeld", and_(only_onroad, camera_handed_over), spawn=restart_spawns),
   PythonProcess("signalcolord", "openpilot.selfdrive.modeld.signal_color_shadow", signal_color_observer, spawn=True),
   PythonProcess("jetlinkd", "openpilot.selfdrive.modeld.jetlink.daemon", always_run, enabled=TICI, restart_if_crash=True),
   # downloads and compiles the internal driving model selected in carrot web: with the car off, or parked in P with the
   # ignition on (system/manager/parked.py), where it yields the GPU, CPU and memory to the driving processes
   PythonProcess("internal_model_manager", "openpilot.selfdrive.modeld.internal_model_manager", offroad_or_parked, enabled=TICI, spawn=True),
-  PythonProcess("dmonitoringmodeld", "openpilot.selfdrive.modeld.dmonitoringmodeld", enable_dm_model, enabled=(WEBCAM or not PC),
+  PythonProcess("dmonitoringmodeld", "openpilot.selfdrive.modeld.dmonitoringmodeld", and_(enable_dm_model, camera_handed_over),
+                enabled=(WEBCAM or not PC),
                 spawn=restart_spawns),
   PythonProcess("sensord", "openpilot.system.sensord.sensord", or_(only_onroad, wayon_impact_ready), enabled=not PC),
   PythonProcess("ui", "openpilot.selfdrive.ui.ui", always_run, restart_if_crash=True),

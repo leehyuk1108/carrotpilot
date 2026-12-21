@@ -138,6 +138,43 @@ def test_camera_handover_waits_for_previous_owner_without_changing_params():
   assert params.values == {"IsOffroad": True, "IsDriverViewEnabled": True}
 
 
+CAMERA_READERS = ("encoderd", "stream_encoderd", "carrot_vision_encoderd", "modeld", "dmonitoringmodeld")
+
+
+def test_camera_readers_wait_for_the_parked_camera_to_exit():
+  # 2026-12-21 13:12: ignition came on 31 s after boot while the parked camera (driver and wide streams only) was
+  # stopping. encoderd and dmonitoringmodeld started in that same manager loop, attached to its streams and waited
+  # on them for the whole drive: no video and no driverStateV2. Every camera reader must start with camerad instead.
+  tree = ast.parse((Path(__file__).parent / "manager/process_config.py").read_text())
+  functions = [node for node in tree.body if isinstance(node, ast.FunctionDef)
+               and node.name in ("camera_handed_over", "normal_camera", "driverview", "and_")]
+  owners = {name: SimpleNamespace(proc=None) for name in ("camerad", "wayon_camerad")}
+  scope = {"Params": Params, "car": SimpleNamespace(CarParams=object), "managed_processes": owners,
+           "only_onroad": lambda started, params, CP: started, "notcar": lambda started, params, CP: started,
+           "iscar": lambda started, params, CP: started, "enable_webrtc": lambda started, params, CP: True,
+           "enable_dm_model": lambda started, params, CP: started or params.get_bool("IsDriverViewEnabled")}
+  exec(compile(ast.Module(body=functions, type_ignores=[]), "camera_predicates", "exec"), scope)
+  registrations = next(node.value for node in tree.body if isinstance(node, ast.Assign)
+                       and any(isinstance(target, ast.Name) and target.id == "procs" for target in node.targets))
+  predicates = {}
+  for call in registrations.elts:
+    if isinstance(call, ast.Call) and call.args[0].value in CAMERA_READERS:
+      predicate = call.args[3] if call.func.id == "NativeProcess" else call.args[2]
+      predicates[call.args[0].value] = eval(compile(ast.Expression(predicate), "predicate", "eval"), scope)
+  assert set(predicates) == set(CAMERA_READERS)
+
+  params = Params(IsOffroad=False)
+  owners["wayon_camerad"].proc = object()   # ignition on, the parked camera still stopping
+  assert not scope["normal_camera"](True, params, None)
+  assert [name for name, run in predicates.items() if run(True, params, None)] == []
+  owners["wayon_camerad"].proc = None       # it exited: camerad and every reader start in the same loop
+  assert scope["normal_camera"](True, params, None)
+  assert [name for name, run in predicates.items() if run(True, params, None)] == list(CAMERA_READERS)
+  assert not predicates["dmonitoringmodeld"](False, params, None)
+  params.values["IsDriverViewEnabled"] = True
+  assert predicates["dmonitoringmodeld"](False, params, None)
+
+
 @pytest.fixture
 def manager_lifecycle(monkeypatch):
   state = SimpleNamespace(now=100.0, children=[], signals=[], reports=[], joins=[], request={"mode": "panorama"})
