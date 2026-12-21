@@ -1,5 +1,5 @@
 /* ═══════════════════════════════════════════════════════════
-   CarrotPilot 인트로
+   HLPilot 인트로
 
    전제: tokens.css / base.css / components.css 가 먼저 로드됨.
    토큰(색·간격·모션·타입)은 전부 레포 것을 소비하고 재정의하지 않는다.
@@ -377,6 +377,13 @@
   -webkit-tap-highlight-color: transparent;
 }
 .intro-ghost:hover { color: var(--md-primary); }
+/* 첫 화면 맨 아래 출처 한 줄: HL파일럿이 당근파일럿 포크임을 밝힌다 */
+.intro-fork {
+  margin: 0;
+  font-size: calc(var(--intro-ghost) * 0.85);
+  color: color-mix(in srgb, var(--md-outline-var) 90%, transparent);
+  text-align: center;
+}
 .intro-ghost:focus-visible {
   outline: 2px solid var(--md-primary);
   outline-offset: 4px;

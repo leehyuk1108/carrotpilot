@@ -48,8 +48,8 @@ function page(title, body, status = 200) {
   });
 }
 
-const LANDING_HTML = ["당근파일럿 원격 접속",
-  "<h1>당근파일럿 원격 접속</h1><p>기기 주소는 <code>https://&lt;동글아이디&gt;.hyuklee.cc</code> 또는 <code>hyuklee.cc/&lt;동글아이디&gt;</code>입니다.</p><p>원격 접속은 기기와 같은 망에서 당근웹을 열고 설정 › 기기 › 원격 접속에서 켭니다.</p>"];
+const LANDING_HTML = ["HL파일럿 원격 접속",
+  "<h1>HL파일럿 원격 접속</h1><p>기기 주소는 <code>https://&lt;동글아이디&gt;.hyuklee.cc</code> 또는 <code>hyuklee.cc/&lt;동글아이디&gt;</code>입니다.</p><p>원격 접속은 기기와 같은 망에서 당근웹을 열고 설정 › 기기 › 원격 접속에서 켭니다.</p>"];
 const NOT_FOUND_HTML = ["찾을 수 없음", "<h1>등록된 기기가 없습니다</h1><p>주소의 동글아이디를 확인하세요. 기기에서 원격 접속을 켜야 이 주소가 생깁니다.</p>"];
 
 function hex(buf) {

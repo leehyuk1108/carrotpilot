@@ -5,7 +5,7 @@
 > [!NOTE]
 > This is the canonical English user guide maintained with the `carrot-wip` code. When user-visible behavior changes, update this document together with the related code and tests.
 
-Use **Carrot Web** to view and change all carrotpilot-specific settings. The device settings screen remains useful for Wi-Fi, device information, standard openpilot toggles, and software updates. Parameters defined by `carrot_settings.json` belong in the **Settings** screen in Carrot Web.
+Use **Carrot Web** to view and change all HLPilot-specific settings. The device settings screen remains useful for Wi-Fi, device information, standard openpilot toggles, and software updates. Parameters defined by `carrot_settings.json` belong in the **Settings** screen in Carrot Web.
 
 An accelerometer-detected suspected horizontal impact of at least 1.5g displays a warning and a ten-second cancellation notice. Without a touch, it saves `OpenpilotEnabledToggle` OFF and reboots into Dashcam mode, preventing control until manually enabled again. See [detection, cancellation, recovery, and recording interruption](dashcam-log-sharing.md#automatic-dashcam-mode-after-a-suspected-impact).
 
@@ -473,7 +473,7 @@ Leaving the coast for braking now fades in instead of stepping (2026-11-25, the 
 - Replaying 8 recent Traverse drives (123 switches): the brake rise in one command at the switch went from a median 21 to 4 (0.04 m/s²), for 0.04 m/s less braking per switch (at most 3 cm). Not yet checked in the car.
 
 The car choice `Chevrolet Malibu ASCM Harness 2017-19` (CHEVROLET_MALIBU_ASCM) is for a Malibu whose harness sits in the ASCM (adaptive cruise module) connector, putting the comma between the ASCM and the car. Cars with a SASCM added pick it too. It ports StarPilot's same car (CHEVROLET_MALIBU_ASCM, StarPilotHQ/StarPilot stable 8589b73f).
-- It is not detected automatically. Its CAN is the same as `Chevrolet Malibu Premier 2017`, so choose it in the CarrotPilot web car list and reboot. The panda safety code changed, so the panda firmware is reflashed on the reboot after the update.
+- It is not detected automatically. Its CAN is the same as `Chevrolet Malibu Premier 2017`, so choose it in the Carrot Web car list and reboot. The panda safety code changed, so the panda firmware is reflashed on the reboot after the update.
 - By default the ASCM stays alive and keeps the stock ACC (speed control and radar); openpilot only steers. The panda forwards both sides like a camera harness, blocking only the ASCM's steering command (0x180), which openpilot replaces. openpilot engages with the stock ACC (from 5 km/h) and steers from about 11 km/h (7 mph).
 - A car with a SASCM can also run openpilot longitudinal control (2026-11-21, StarPilot's same option ported). Once a drive after the update has seen the SASCM message (0x2FF) on the powertrain bus, the alpha longitudinal (`AlphaLongitudinalEnabled`) toggle shows under the device's Settings › Developer; turned on, it applies from the next drive start. Without 0x2FF or with the toggle off the car runs the stock ACC as before.
   - With it, openpilot sends gas/regen (0x2CB), the friction brake (0x315, which the SASCM relays to the EBCM) and the ACC dashboard status (0x370) on the powertrain bus, and the panda stops forwarding the ASCM's own three. The ASCM stays alive and keeps running the radar, so openpilot sends nothing on the radar bus (bus 1).

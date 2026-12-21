@@ -1,7 +1,7 @@
-# carrotpilot WIP-FR
+# HLPilot (HL파일럿) · WIP-FR
 
-쉐보레 트래버스(GM SDGM)에 comma 4를 달고 매일 타면서 기능을 더해 온 개인 브랜치입니다.
-당근파일럿 [`carrot-wip`](https://github.com/ajouatom/openpilot)을 바탕으로 하고, 2026-10-16에 그 최신 위로 옮긴 뒤 약 930개 커밋을 더했습니다.
+HL파일럿은 쉐보레 트래버스(GM SDGM)에 comma 4를 달고 매일 타면서 기능을 더해 온 비공식 쉐보레·GM 중심 오픈파일럿입니다.
+**당근파일럿(carrotpilot) [`carrot-wip`](https://github.com/ajouatom/openpilot)에서 갈라져 나온 포크**이고, 2026-10-16에 그 최신 위로 옮긴 뒤 약 930개 커밋을 더했습니다. 2026-12-21에 이름을 당근파일럿에서 HL파일럿으로 바꿨습니다(저장소 주소·브랜치 이름은 그대로).
 대부분 트래버스를 기준으로 만들었고, 일부는 볼트·말리부·트레일블레이저 같은 다른 GM 차에도 들어갑니다.
 
 <p align="center"><img src="docs/readme/cluster-mode3.webp" alt="외장 모니터 모드 3 커스텀 계기판 주행 화면" width="100%"></p>
@@ -371,7 +371,7 @@ OBD 포트에 꽂은 블루투스 ELM327 동글로 차의 등을 직접 켜고 �
 
 ## 출처와 라이선스
 
-- comma.ai와 openpilot 기여자들의 [openpilot](https://github.com/commaai/openpilot)(MIT License)과, 그 위에 만든 [carrotpilot](https://github.com/ajouatom/openpilot)을 바탕으로 합니다.
+- HL파일럿은 comma.ai와 openpilot 기여자들의 [openpilot](https://github.com/commaai/openpilot)(MIT License) 위에 만든 [당근파일럿(carrotpilot)](https://github.com/ajouatom/openpilot)의 포크입니다. 두 프로젝트의 저작권·라이선스 표시는 그대로 둡니다. 코드 안의 `carrot` 이름(설정 이름, 당근웹 등)도 당근파일럿에서 온 것이라 그대로 씁니다.
 - 일부 화면·소리·제어 로직은 Wayon/sunnypilot, FrogPilot, StarPilot을 참고하거나 가져왔습니다. 사각지대 차 그림의 라이선스는 [docs/third_party/sunnypilot-bsm-license.md](docs/third_party/sunnypilot-bsm-license.md)에 있습니다.
 - 자세한 내용은 [LICENSE](LICENSE)와 각 구성 요소의 라이선스 표시를 확인하세요.
-- "openpilot"과 comma 하드웨어 이름은 해당 권리자의 것입니다. 이 브랜치는 comma.ai나 carrotpilot 원작자와 제휴하거나 그들의 보증을 받지 않습니다.
+- "openpilot"과 comma 하드웨어 이름은 해당 권리자의 것입니다. HL파일럿은 comma.ai나 당근파일럿(carrotpilot) 원작자와 제휴하거나 그들의 보증을 받지 않습니다.

@@ -19,7 +19,7 @@ CarrotIntro.register({
     const CYCLE_MS = 1800;
 
     el.innerHTML = `
-      <img class="intro-logo" src="${assetUrl("img_spinner_comma.png")}" alt="CarrotPilot" />
+      <img class="intro-logo" src="${assetUrl("img_spinner_comma.png")}" alt="HLPilot" />
 
       <div class="intro-cycler" aria-hidden="true">
         ${CarrotIntroLangs.map(([code, , greeting]) =>
@@ -34,7 +34,9 @@ CarrotIntro.register({
           </button>`).join("")}
       </div>
 
-      <button class="intro-ghost" type="button" data-restore>${t("restore")}</button>`;
+      <button class="intro-ghost" type="button" data-restore>${t("restore")}</button>
+
+      <p class="intro-fork">${t("fork_note")}</p>`;
 
     /* 차량 목록을 미리 받아둔다. 사용자가 언어를 고르는 동안 끝나므로
        2단계 진입 때 목록이 뒤늦게 채워지며 튀는 일이 없다. */

@@ -33,7 +33,7 @@ async function loadList(){try{const r=await fetch('/api/v1/announcements',{cache
 
 export function notifyPage() {
   const body = `<main>
-<h1>당근파일럿 공지 알림</h1>
+<h1>HL파일럿 공지 알림</h1>
 <p class="muted">운영자가 공지를 올리면 이 폰으로 알림이 옵니다. 업데이트 알림은 보내지 않습니다.</p>
 <section class="card" id="iosBox" hidden><h2>아이폰은 먼저 홈 화면에 추가하세요</h2>
 <ol><li>Safari 아래쪽 <b>공유</b> 버튼을 누릅니다.</li><li><b>홈 화면에 추가</b>를 누릅니다.</li><li>홈 화면에 생긴 <b>당근 공지</b> 아이콘으로 이 페이지를 다시 열고 아래 버튼을 누릅니다.</li></ol>
@@ -84,7 +84,7 @@ export const SERVICE_WORKER = `self.addEventListener('install',()=>self.skipWait
 self.addEventListener('activate',(e)=>e.waitUntil(self.clients.claim()));
 self.addEventListener('push',(event)=>{event.waitUntil((async()=>{let a=null;
 try{const r=await fetch('/api/v1/announcements/latest',{cache:'no-store'});if(r.ok)a=await r.json()}catch(e){}
-const title=(a&&a.title)||'당근파일럿 공지';const body=(a&&a.body)||'새 공지가 있습니다.';
+const title=(a&&a.title)||'HL파일럿 공지';const body=(a&&a.body)||'새 공지가 있습니다.';
 await self.registration.showNotification(title,{body,icon:'/icon-192.png',badge:'/icon-192.png',tag:a&&a.id?'ann-'+a.id:'ann',data:{url:'/notify'}})})())});
 self.addEventListener('notificationclick',(event)=>{event.notification.close();event.waitUntil((async()=>{
 const all=await self.clients.matchAll({type:'window',includeUncontrolled:true});for(const c of all){if(new URL(c.url).pathname==='/notify'){return c.focus()}}
@@ -92,7 +92,7 @@ return self.clients.openWindow('/notify')})())});
 `;
 
 export const MANIFEST = JSON.stringify({
-  name: "당근파일럿 공지",
+  name: "HL파일럿 공지",
   short_name: "당근 공지",
   start_url: "/notify",
   scope: "/",

@@ -2,15 +2,15 @@
 
 [한국어](../ko/carrot-web.md)
 
-Carrot Web is a local web interface for viewing and managing carrotpilot from a phone, tablet, or PC connected to the same network as the device. It provides driving status, settings, logs, updates, and diagnostic tools.
+Carrot Web is a local web interface for viewing and managing HLPilot from a phone, tablet, or PC connected to the same network as the device. It provides driving status, settings, logs, updates, and diagnostic tools.
 
 > [!WARNING]
 > Do not operate Carrot Web while driving. Change settings, select logs, enter terminal commands, and run tools only after parking safely.
 
 ## Connecting
 
-1. Connect the carrotpilot device and your browser device to the same Wi-Fi network or hotspot.
-2. Find the carrotpilot device IP address.
+1. Connect the HLPilot device and your browser device to the same Wi-Fi network or hotspot.
+2. Find the HLPilot device IP address.
 3. Open `http://device-IP:7000` in the browser.
 
 Example: `http://192.168.0.25:7000`
@@ -39,7 +39,7 @@ A wide display (a PC, a tablet, an unfolded Fold, a phone held sideways) shows t
 | Page | Main purpose |
 |---|---|
 | Drive | Live road video, HUD and driving data, screen-recording control, and recorded-log replay |
-| Settings | carrotpilot and device settings, search, favorites, profiles, and change history |
+| Settings | HLPilot and device settings, search, favorites, profiles, and change history |
 | Tools | Vehicle and language selection, web layout, Git management, backup/restore, and system actions |
 | Logs | Dashcam routes, playback, analysis and upload, plus screen-recording playback and download |
 | Terminal | Device terminal and time-limited remote-support sessions |
@@ -156,7 +156,7 @@ Recorded replay may stop automatically when real driving begins.
 
 ## Settings page
 
-The large words `carrotpilot` and `Device` at the top of Settings are its two tabs; the bold, dark one is the current tab.
+The large words `HLPilot` and `Device` at the top of Settings are its two tabs; the bold, dark one is the current tab.
 
 - The first screen has the search field, the `Changed settings` card, Favorites, and the group tiles, in that order.
   - Each group tile shows how many settings it holds and how many differ from their defaults (`38 settings · 17 changed`).
