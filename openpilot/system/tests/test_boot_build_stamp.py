@@ -43,7 +43,7 @@ def test_web_doc_and_note_updates_keep_the_build_stamp(tmp_path):
   _git(repo, "init", "-q")
   for path in ("openpilot/common/params.cc", "openpilot/selfdrive/carrot/web/js/app.js",
                "openpilot/selfdrive/carrot/server/app.py", "openpilot/selfdrive/carrot/update_notes.json",
-               "openpilot/tools/carrot_remote/worker/index.js", "docs/user/ko/guide.md", "README.md",
+               "openpilot/tools/carrot_remote/worker/index.js", "docs/user/ko/guide.md",
                "openpilot/selfdrive/modeld/SConscript"):
     _write(repo, path, "v1\n")
   _commit(repo, "base")
@@ -51,7 +51,7 @@ def test_web_doc_and_note_updates_keep_the_build_stamp(tmp_path):
 
   for path in ("openpilot/selfdrive/carrot/web/js/app.js", "openpilot/selfdrive/carrot/server/app.py",
                "openpilot/selfdrive/carrot/update_notes.json", "openpilot/tools/carrot_remote/worker/index.js",
-               "docs/user/ko/guide.md", "README.md"):
+               "docs/user/ko/guide.md"):
     _write(repo, path, "v2\n")
   _write(repo, "openpilot/selfdrive/carrot/web/js/new.js", "untracked\n")
   assert _fingerprint(repo) == base   # uncommitted
@@ -76,8 +76,29 @@ def test_build_sources_still_change_the_stamp(tmp_path):
   _write(repo, "openpilot/common/new.h", "x\n")
   assert _fingerprint(repo) != committed      # a new untracked file among the sources
   (repo / "openpilot/common/new.h").unlink()
-  _write(repo, "openpilot/selfdrive/modeld/notes.txt", "x\n")
-  assert _fingerprint(repo) != committed      # only .md files are ignored outside the listed folders
+  _write(repo, "tinygrad_repo/README.md", "x\n")
+  assert _fingerprint(repo) != committed      # Markdown outside the listed folders counts: modeld depends on tinygrad_repo
+
+
+def test_a_new_file_in_an_untracked_folder_changes_the_stamp(tmp_path):
+  # Codex review 2026-12-21: with untracked folders listed by name only, a second source in one went unnoticed.
+  repo = tmp_path
+  _git(repo, "init", "-q")
+  _write(repo, "opendbc_repo/opendbc/dbc/generator/SConscript", "v1\n")
+  _commit(repo, "base")
+  _write(repo, "opendbc_repo/opendbc/dbc/generator/newdir/a.dbc", "a\n")
+  first = _fingerprint(repo)
+  _write(repo, "opendbc_repo/opendbc/dbc/generator/newdir/b.dbc", "b\n")
+  assert _fingerprint(repo) != first
+
+
+def test_the_build_stamp_is_written_after_the_model_stamps():
+  # Codex review 2026-12-21: .build_stamp is an untracked file the stamp counts; written after the stamp, the next boot
+  # never matched.
+  source = _launch_source()
+  start = source.index('if ! run_startup_command ./build.py; then')
+  block = source[start:source.index('params_check.py', start)]
+  assert block.index('.build_stamp"') < block.index('write_stamp "$BUILD_STAMP" build_inputs')
 
 
 def test_build_inputs_use_the_filtered_sources():

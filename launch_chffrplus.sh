@@ -57,23 +57,25 @@ function runtime_dependencies_inputs {
   ls -l "$DIR/third_party/wheels" || return 1
 }
 
-# Paths no SConstruct or SConscript reads: the web settings app and its server, the remote worker, docs, Markdown and
-# the update notes. Most updates touch only these, and keying the stamp on the commit made each of them pay a full
-# SCons pass at the next boot with nothing to build (2026-12-21 13:12, a web-only update: 14 s behind the build screen).
+# Paths no SConstruct or SConscript reads: the web settings app and its server, the remote worker, docs and the update
+# notes. Many updates touch only these, and keying the stamp on the commit made each of them pay a full SCons pass at
+# the next boot with nothing to build (2026-12-21 13:12, a web-only update: 14 s behind the build screen). Markdown
+# elsewhere stays in: modeld's SConscript depends on every file of tinygrad_repo.
 BUILD_IGNORED_PATHS=(
   ':(exclude)openpilot/selfdrive/carrot/web'
   ':(exclude)openpilot/selfdrive/carrot/server'
   ':(exclude)openpilot/selfdrive/carrot/update_notes.json'
   ':(exclude)openpilot/tools/carrot_remote'
   ':(exclude)docs'
-  ':(exclude,glob)**/*.md'
 )
 
 function build_sources {
   # Every other tracked file by content (index entries, so submodule commits too), uncommitted edits to them by
-  # content and untracked names among them. Run in the checkout, with pipefail.
+  # content, and the name of every untracked file among them (all, not just its folder: a new source in an untracked
+  # folder must count). Untracked contents are not read: 320 MB of build outputs on a comma 4. Run in the checkout,
+  # with pipefail.
   git ls-files -s -- . "${BUILD_IGNORED_PATHS[@]}" | sha256sum || return 1
-  git status --porcelain=v1 --untracked-files=normal -- . "${BUILD_IGNORED_PATHS[@]}" || return 1
+  git status --porcelain=v1 --untracked-files=all -- . "${BUILD_IGNORED_PATHS[@]}" | sha256sum || return 1
   git diff HEAD --binary --no-ext-diff -- . "${BUILD_IGNORED_PATHS[@]}" | sha256sum || return 1
 }
 
@@ -880,7 +882,6 @@ function launch {
       echo "openpilot build failed, not starting manager."
       show_startup_failure "openpilot build failed"
     fi
-    write_stamp "$BUILD_STAMP" build_inputs
     if [ "$FORCE_REBUILD" = "1" ]; then
       mkdir -p "$DIR/openpilot/selfdrive/modeld/models"
       echo -n "$MODEL_BUILD_STAMP_VALUE" > "$DIR/openpilot/selfdrive/modeld/models/.build_stamp"
@@ -888,6 +889,8 @@ function launch {
         echo -n "$BIG_MODEL_SHA" > "$DIR/openpilot/selfdrive/modeld/models/.big_model_build_stamp"
       fi
     fi
+    # Last: the model stamps above are untracked files the build stamp counts.
+    write_stamp "$BUILD_STAMP" build_inputs
   fi
   # Never start driving services if a rebuild left the Params registry stale.
   if ! run_startup_command python3 "$DIR/openpilot/system/manager/params_check.py"; then

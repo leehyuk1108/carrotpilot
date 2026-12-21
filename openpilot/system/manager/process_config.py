@@ -368,3 +368,22 @@ procs = [
 ]
 
 managed_processes = {p.name: p for p in procs}
+
+
+def start_after_camera_handover(process):
+  # ensure_running decides every process before it starts any, so the parked camera can be started in the same loop
+  # in which a reader was decided on (driver view turned on between their predicates). Recheck at launch, as
+  # CameraProcess does for the two cameras.
+  start = process.start
+
+  def start_when_handed_over():
+    if managed_processes["wayon_camerad"].proc is None:
+      start()
+
+  process.start = start_when_handed_over
+  return process
+
+
+for _name in ("encoderd", "stream_encoderd", "carrot_vision_encoderd", "modeld", "dmonitoringmodeld"):
+  if _name in managed_processes:
+    start_after_camera_handover(managed_processes[_name])
