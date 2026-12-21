@@ -253,6 +253,56 @@ def test_cache_retries_one_interruption(monkeypatch):
   assert len(attempts) == 2 and mirror.JOBS['example'][1]['state'] == 'ready'
 
 
+def test_old_exports_do_not_fetch_new_files_by_the_same_name(monkeypatch):
+  monkeypatch.setattr(dl, '_open', lambda *_: pytest.fail('no index lookup required'))
+  for sha, revision in dl.ARCHIVED_EXPORTS.items():
+    url = next(dl.sources({'sha': sha}, lambda: None))
+    assert url.endswith('/resolve/' + revision + '/big_driving_supercombo.onnx')
+    assert '/main/' not in url
+  assert len(dl.ARCHIVED_EXPORTS) == 2
+
+
+def test_preload_existing_first_and_continue_after_failure(tmp_path, monkeypatch):
+  rows = {s: {'name': s, 'sha': s, 'size': 1, 'nav': False} for s in ('missing', 'fresh', 'cached')}
+  monkeypatch.setattr(mirror.source, 'CACHE', tmp_path)
+  monkeypatch.setattr(mirror, 'JOBS', {})
+  monkeypatch.setattr(mirror, 'MODELS', rows)
+  (tmp_path / 'cached.onnx').write_bytes(b'x')
+  attempts = []
+
+  def download(row, check, report):
+    attempts.append(row['sha'])
+    if row['sha'] == 'missing':
+      raise TimeoutError()
+    (tmp_path / (row['sha'] + '.onnx')).write_bytes(b'x')
+
+  class Immediate:
+    @staticmethod
+    def submit(fn, row):
+      pending.append((fn, row))
+
+  pending = []
+
+  def tick(seconds):
+    if pending:
+      fn, row = pending.pop()
+      fn(row)
+
+  monkeypatch.setattr(mirror, 'POOL', Immediate)
+  monkeypatch.setattr(mirror.source, 'model_file', download)
+  monkeypatch.setattr(mirror.time, 'sleep', tick)
+  mirror.preload_pass()
+  assert attempts == ['cached', 'missing', 'missing', 'missing', 'fresh']
+  assert [r['state'] for r in mirror.inventory()] == ['failed', 'ready', 'ready']
+  assert '/models/missing.onnx' not in mirror.model_page()
+  mirror.preload_pass()
+  assert len(attempts) == 5
+  (tmp_path / 'fresh.onnx').unlink()
+  assert mirror.inventory()[1]['state'] == 'pending'
+  mirror.preload_pass()
+  assert len(attempts) == 6 and attempts[-1] == 'fresh'
+
+
 def test_private_server_only_serves_allowlist(tmp_path, monkeypatch):
   payload = b'unit-test payload'
   sha = hashlib.sha256(payload).hexdigest()
@@ -273,6 +323,9 @@ def test_private_server_only_serves_allowlist(tmp_path, monkeypatch):
           urllib.request.urlopen(origin + path, timeout=2)
         assert exc.value.code == 404
       path = origin + '/models/' + sha + '.onnx'
+      with urllib.request.urlopen(origin + '/inventory.json', timeout=2) as response:
+        assert json.load(response) == [{**row, 'state': 'pending'}]
+      assert mirror.JOBS == {}
       for _ in range(25):
         with urllib.request.urlopen(path + '.status', timeout=2) as response:
           if json.load(response)['state'] == 'ready':
@@ -280,6 +333,10 @@ def test_private_server_only_serves_allowlist(tmp_path, monkeypatch):
         time.sleep(.02)
       with urllib.request.urlopen(path, timeout=2) as response:
         assert response.read() == payload
+      with urllib.request.urlopen(origin + '/models', timeout=2) as response:
+        assert '/models/' + sha + '.onnx' in response.read().decode()
+      with urllib.request.urlopen(origin + '/health', timeout=2) as response:
+        assert json.load(response)['verified'] == 1
     finally:
       server.shutdown()
       thread.join(timeout=2)

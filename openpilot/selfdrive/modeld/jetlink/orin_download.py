@@ -22,6 +22,14 @@ INDEX = 'https://raw.githubusercontent.com/ssikssik/ssikssik-jetson/25132c858564
 CHUNK = 1 << 20
 BEHAVIOR = '8850f52401a6a70d0e4666dc0f2040d25fb1c331c87971bd7d659569406b9061'
 BEHAVIOR_SOURCE = 'ef60867c007aae2da342f84fb5689e2801a1ff9affacecb32acd9f0a89614332'
+# The exporter reused the same filenames for Fairy Tale 2 and Flip Flop.
+# These two catalog entries refer to the earlier, byte-distinct revisions.
+ARCHIVED_EXPORTS = {
+  '1855f69bc25badbae458dc557b1887bb14499eb04bfd1f2d8636a48af7cb3ed0':
+    'ac1f560fccb72c74bbe643507d7e06c012da5ae9/2e54b310-8aec-4921-940d-050e97d73506/24576',
+  '1cfd2c45353d876b5b257b24d77537de58ab90a44ae595f15b1f64b6ea3fd770':
+    '8dbc57a6480111bd58487ecc248e30d50fb2f8dd/1365126a-e71e-4778-be00-8ab92dc82c09/12864',
+}
 
 
 class _HttpsOnly(urllib.request.HTTPRedirectHandler):
@@ -38,6 +46,9 @@ def _open(url, timeout=12):
 def sources(row, check):
   # Keep upstream download links out of the UI, persisted state and logs.
   check()
+  if archive := ARCHIVED_EXPORTS.get(row['sha']):
+    yield f'https://huggingface.co/commaai/openpilot_driving_models/resolve/{archive}/big_driving_supercombo.onnx'
+    check()
   with _open(INDEX) as response:
     entries = json.loads(response.read(256 * 1024))
   item = next((v for v in entries if v.get('sha') == row['sha'] and v.get('size') == row['size']), None)
