@@ -52,6 +52,7 @@ import {
 const LOGS_TAB_SELECTOR = "[data-logs-tab]";
 const LOGS_MENU_SORT = "sort";
 const LOGS_MENU_UPLOAD = "upload_recent";
+const LOGS_MENU_COACH = "coach";
 const LOGS_RECENT_UPLOAD_LIMITS = Object.freeze([2, 5, 10]);
 
 let logsActiveTab = "dashcam";
@@ -138,6 +139,11 @@ function logsMenuChoices() {
       label: getUIText("upload_recent_logs", "Upload recent {count}", { count }),
       value: `${LOGS_MENU_UPLOAD}:${count}`,
     })),
+    // Step-by-step guide over this very page (intro/coach_logs.js), for anyone who skipped it in the first-run intro.
+    ...(globalThis.CarrotLogsCoach ? [{
+      label: getUIText("logs_coach_start", "Walk me through sending logs"),
+      value: LOGS_MENU_COACH,
+    }] : []),
   ];
 }
 
@@ -145,6 +151,7 @@ async function runLogsMenuAction(selected) {
   const [action, argument] = String(selected || "").split(":");
   if (action === LOGS_MENU_SORT) await setDashcamSort(argument === "desc" ? "desc" : "asc");
   else if (action === LOGS_MENU_UPLOAD) await uploadRecentDashcamSegments(Number(argument) || 0);
+  else if (action === LOGS_MENU_COACH) globalThis.CarrotLogsCoach?.start();
 }
 
 async function openLogsMenu() {

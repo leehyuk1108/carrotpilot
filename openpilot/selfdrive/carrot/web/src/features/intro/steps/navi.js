@@ -1,17 +1,19 @@
 "use strict";
 
-/* 기본 설정 — 폰 내비를 블루투스로 (2026-12-21 사용자 요청: "블루투스로 내비 연결하는 법")
+/* 기본 설정 — 폰 내비를 블루투스로 (2026-12-21 사용자 요청: "블루투스로 내비 연결하는 법",
+ * 같은 날 "한 파트 한 파트씩 같이 해 가면서 진짜로 연결해 보게끔")
  *
  * 내비 입력 블루투스(CarrotNaviSource 2): Navdy 없이 콤마가 폰의 브리지 앱(com.wayon.navdybridge)에
- * 블루투스로 붙어 티맵·네이버 안내를 받는다. 필요한 것:
+ * 블루투스로 붙어 티맵·네이버 안내를 받는다. 다섯 장을 같이 한다:
  *   1. 폰 앱 — 앱서랍(apps.hyuklee.cc) "당근파일럿 내비 · 블루투스": Wayon Navdy Bridge(필수) + 블루투스판 티맵/네이버
  *   2. 브리지 앱 권한 "근처 기기" 허용(안 하면 콤마에 못 붙음), 삼성은 배터리 제한 없음
- *   3. 폰과 콤마 페어링 한 번 — 당근웹 도구 › 블루투스 › 휴대폰 추가 › 찾기 허용(features/tools/bluetooth.js)
- *   4. 내비 입력을 블루투스로 — 네트워크에서 바꾸면 재부팅해야 적용(carrot_settings.json CarrotNaviSource)
- * 4번만 여기서 쓸 수 있고(마무리 단계), 1~3은 폰과 도구 화면에서 할 일이라 장마다 그림으로 보여 준다.
+ *   3. 진짜 짝짓기 — 이 화면에서 찾기 허용을 열고, 폰에 뜬 6자리를 여기서 확인한다(bt_live.js pairing)
+ *   4. 진짜 연결 — 내비 입력을 그 자리에서 블루투스로 바꾸고, 브리지가 폰에 붙는 것을 본다(bt_live.js link)
+ *   5. 길안내는 재부팅 뒤 — 마무리의 "저장하고 재부팅"(carrot_serv 가 다시 떠야 안내를 받는다)
+ * 3·4장은 해내야 "다음"이 열린다. 못 하겠으면 "나중에 할게요"로 넘어갈 수 있다(내비 입력은 블루투스로 둔다 —
+ * 도구 › 블루투스에서 이어서 짝지으면 된다).
  *
- * "블루투스로 받기"를 고르면 안내 장으로 넘어가고, 마지막 장에서 다음 단계로 간다.
- * "지금은 안 할게요"는 아무것도 쓰지 않는다. */
+ * "지금은 안 할게요"는 아무것도 쓰지 않는다. 4장이 이미 내비 입력을 바꿨다면 원래 값으로 되돌린다. */
 
 CarrotIntro.register({
   id: "navi",
@@ -26,8 +28,22 @@ CarrotIntro.register({
     let pager = null;
     const next = () => CarrotIntro.nextAfter("navi") || "legal";
 
-    function choose() {
+    function closePager() {
+      pager?.destroy();
       pager = null;
+    }
+
+    /* 연결 확인 장이 바꾼 내비 입력을 되돌린다. 실패해도 막지 않는다 — 고급자 설정에서 바꿀 수 있다. */
+    function undoNaviWrite() {
+      if (!ctx.naviWritten) return;
+      const before = ctx.naviSourceBefore;
+      ctx.naviWritten = false;
+      if (before === null || before === 2) return;
+      CarrotIntroApi.setNaviSource(before).catch((err) => console.error("[intro] navi source restore failed", err));
+    }
+
+    function choose() {
+      closePager();
       const OPTIONS = [["bt", "naviBt", "naviBtD"], ["later", "naviLater", "naviLaterD"]];
       host.innerHTML = `
         ${CarrotIntroIcons.navi}
@@ -48,6 +64,7 @@ CarrotIntro.register({
             guide();
           } else {
             ctx.navi = null;
+            undoNaviWrite();
             CarrotIntroShell.pick(opt, next());
           }
         });
@@ -55,8 +72,16 @@ CarrotIntro.register({
     }
 
     function guide() {
+      closePager();
       host.innerHTML = `<h2 class="intro-title intro-title--guide">${t("naviGuideTitle")}</h2><div data-navi-pages></div>`;
-      const pages = t("naviPages").map((page, index) => ({ ...page, visual: CarrotIntroMocks.navi(index) }));
+      const text = t("naviPages");
+      const pages = [
+        { ...text[0], visual: CarrotIntroMocks.navi(0), nextLabel: t("naviInstalled") },
+        { ...text[1], visual: CarrotIntroMocks.navi(1), nextLabel: t("naviAllowed") },
+        { ...text[2], live: CarrotIntroBt.pairing, gate: true, skipLabel: t("naviSkipStep") },
+        { ...text[3], live: CarrotIntroBt.link, gate: true, skipLabel: t("naviSkipStep") },
+        { ...text[4], visual: CarrotIntroMocks.navi(2) },
+      ];
       pager = CarrotIntroPager.mount(host.querySelector("[data-navi-pages]"), {
         pages,
         doneLabel: t("naviDone"),
@@ -66,6 +91,7 @@ CarrotIntro.register({
 
     if (ctx.navi === "bt") guide(); else choose();
     return {
+      cleanup: closePager,
       /* 안내 장 안에서는 앞 장으로, 첫 장이면 고르기 화면으로 돌아간다. */
       onBack() {
         if (!pager) return false;

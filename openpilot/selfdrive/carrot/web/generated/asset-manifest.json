@@ -55,7 +55,7 @@
       "kind": "bundle",
       "source": "src/entries/logs.js",
       "path": "js/generated/logs.js",
-      "hash": "a21481959a822fd46480804c35a97c9b0d337c968b5077a3c1b43c9914754392"
+      "hash": "f6189086ce4dc9e6f4ff61795bf32da8b1745d84a04ddddc13f5b6c0dc436923"
     },
     {
       "id": "terminal.runtime",
@@ -90,7 +90,7 @@
       "kind": "bundle",
       "source": "src/entries/intro.js",
       "path": "js/generated/intro.js",
-      "hash": "1c7ba1947f2e71a724f7ab897682e7720ebe7364f5f47b597545a70393ddef6e"
+      "hash": "1af7ae901eb5090d405db1aa06bd2168fb24c45efe51d8c890282ccc3abf25cb"
     },
     {
       "id": "design-tokens.styles",
@@ -160,7 +160,7 @@
       "kind": "bundle",
       "source": "src/entries/intro.css",
       "path": "css/generated/intro.css",
-      "hash": "ead81a6f6f13dc6d79c76f72791ef5653786a87d7138083e157103ae1ebab1b2"
+      "hash": "c3bca0f7df609c71425589a342a837d8d4da57616798afb2c6d78ec8982df6ab"
     },
     {
       "id": "vision.webgl2.worker",

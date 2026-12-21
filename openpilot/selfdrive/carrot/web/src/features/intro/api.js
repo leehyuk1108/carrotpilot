@@ -11,6 +11,9 @@
  *   POST /api/intro/complete        features/intro/routes.py   (완료 기록)
  *   GET  /api/intro/hardware        features/intro/hardware.py (C4/C3, 외장 모니터 찾기 — 읽기만)
  *   POST /api/intro/apply_cluster   features/intro/hardware.py (외장 모니터를 커스텀 클러스터로)
+ *   GET  /api/bluetooth             features/bluetooth.py      (폰 짝짓기·내비 연결 상태 — 읽기만)
+ *   POST /api/bluetooth/{op}        features/bluetooth.py      (radio·visible·answer·cancel — 블루투스 따라 하기)
+ *   GET  /api/params_bulk           features/params.py         (내비 입력의 원래 값)
  *
  * 차량 목록과 차량 선택은 여기 없다. step2_car.js 가 기존 웹의
  * ensureCarsLoaded() / setParam() / applyCurrentCarLabel() 을 그대로 쓴다 —
@@ -101,6 +104,48 @@ globalThis.CarrotIntroApi = (() => {
     ? previewResult("set_navi_bluetooth")
     : setParamValue("CarrotNaviSource", 2);
 
+  /* 블루투스 따라 하기(2026-12-21, 사용자: "진짜로 연결해보게끔"). 상태는 도구 › 블루투스와 같은 API 를 읽는다.
+     읽기는 미리보기에서도 진짜로 하고, 바꾸는 요청(켜기·찾기 허용·확인)은 미리보기에서 보내지 않는다. */
+  async function bluetooth() {
+    const r = await fetch("/api/bluetooth", { cache: "no-store" });
+    if (!r.ok) {
+      const text = await r.text().catch(() => "");
+      const error = new Error(text || `HTTP ${r.status}`);
+      error.status = r.status;
+      throw error;
+    }
+    return r.json();
+  }
+
+  async function bluetoothAction(operation, data) {
+    if (isPreview()) return { ok: true, preview: true, action: `bluetooth_${operation}` };
+    const r = await fetch(`/api/bluetooth/${operation}`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data || {}),
+    });
+    if (!r.ok) {
+      const text = await r.text().catch(() => "");
+      const error = new Error(text || `HTTP ${r.status}`);
+      error.status = r.status;
+      throw error;
+    }
+    return r.json().catch(() => ({}));
+  }
+
+  /* 연결 확인 단계는 내비 입력을 그 자리에서 블루투스로 바꾼다 — 브리지가 바로 폰에 붙어 진짜 연결을 볼 수 있다
+     (길안내는 재부팅 뒤, navdy/policy.py restartPending). 나중에 "지금은 안 할게요"로 돌아서면 원래 값으로 되돌린다. */
+  async function readNaviSource() {
+    const r = await fetch("/api/params_bulk?names=CarrotNaviSource", { cache: "no-store" });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || j.ok === false) throw new Error(j.error || `HTTP ${r.status}`);
+    const raw = (j.values || j)?.CarrotNaviSource;
+    const value = Number(raw);
+    return Number.isFinite(value) ? value : 0;
+  }
+
+  const setNaviSource = (value) => isPreview()
+    ? previewResult("set_navi_source")
+    : setParamValue("CarrotNaviSource", value);
+
   /* 마무리의 "저장하고 재부팅". 서버가 인게이지 중이면 거절하고, DoReboot 로 manager 가 정리한 뒤 재부팅한다. */
   const reboot = () => isPreview()
     ? previewResult("reboot")
@@ -125,5 +170,6 @@ globalThis.CarrotIntroApi = (() => {
   }
 
   return { isPreview, setLanguage, setCar, setHda, applyPreset, setLong, setLaneChange, setSettingsMode,
-    hardware, applyCluster, setNaviBluetooth, reboot, complete, restoreFile };
+    hardware, applyCluster, setNaviBluetooth, bluetooth, bluetoothAction, readNaviSource, setNaviSource, reboot, complete,
+    restoreFile };
 })();

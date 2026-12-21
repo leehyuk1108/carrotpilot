@@ -590,11 +590,6 @@
 .im-set { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 8px; border-radius: 8px; background: var(--md-surface-cont-h); }
 .im-set b { font-size: 12px; }
 .im-set em { font-style: normal; font-size: 12px; color: var(--md-outline-var); padding: 2px 6px; }
-.im-code { text-align: center; font-size: 20px; font-weight: 800; letter-spacing: 0.08em; font-variant-numeric: tabular-nums; }
-.im-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; width: 100%; }
-.im-phone--half { width: auto; min-width: 0; padding: 8px; gap: 6px; }
-.im-phone--half .im-card-head { font-size: 11px; }
-.im-phone--half .im-set b, .im-phone--half .im-set em { font-size: 11px; }
 .im-turn { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-radius: 14px; background: #000; color: #fff; }
 .im-turn__arrow { display: inline-grid; place-items: center; width: 40px; height: 40px; border-radius: 10px; background: #2f6fe4; }
 .im-turn__arrow svg { width: 26px; height: 26px; stroke-width: 2.6; }
@@ -903,7 +898,7 @@
   .intro-page__after { max-height: min(44dvh, 260px); }
   [data-logs-pages], [data-navi-pages], [data-screen-pages] { gap: var(--sp-sm); }
   .intro-page__visual { min-height: 0; max-height: 58dvh; padding: var(--sp-sm); }
-  .intro-page__visual > :is(.im, .im-pair) { zoom: 0.86; }
+  .intro-page__visual > .im { zoom: 0.86; }
 
   /* 선택·목록 단계는 제목부터 선택지까지 같은 왼쪽 축을 사용한다.
      시작/완료 단계는 기존의 중앙 정렬을 유지한다. */
@@ -1020,9 +1015,214 @@
   .intro-lead { line-height: 1.35; }
   .intro-list { max-height: min(68dvh, 240px); gap: var(--sp-xs); }
   .intro-legal { max-height: min(60dvh, 210px); gap: var(--sp-xs); }
-  .intro-page__visual > :is(.im, .im-pair) { zoom: 0.72; }
+  .intro-page__visual > .im { zoom: 0.72; }
   .intro-page__after { max-height: 48dvh; }
 }
+
+/* ── 실제로 해 보는 장 (2026-12-21) — 블루투스 짝짓기·연결, 로그 고르기 ──
+   그림 자리에 콤마의 진짜 상태를 그린다(bt_live.js). 지금 할 일 하나만, 크게. */
+.intro-live {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-sm);
+  min-height: 96px;
+  padding: var(--sp-md);
+  border-radius: 18px;
+  background: var(--md-surface-cont);
+  border: 1px solid var(--md-stroke-soft, color-mix(in srgb, var(--md-outline-var) 16%, transparent));
+}
+.intro-page:has([data-logs-try]) .intro-live { padding: var(--sp-sm) 0 0; background: none; border: 0; }
+.intro-live .intro-opts { width: 100%; }
+.intro-live__msg {
+  margin: 0;
+  font-size: var(--intro-desc);
+  line-height: 1.55;
+  color: var(--md-on-surface);
+}
+.intro-live__msg b { font-weight: 800; }
+.intro-live__msg.is-warn { color: var(--md-error, #e5484d); font-weight: 600; }
+.intro-live__hint, .intro-live__sub {
+  margin: 0;
+  font-size: var(--intro-desc);
+  line-height: 1.5;
+  color: var(--md-outline-var);
+}
+.intro-live__hint b { color: var(--md-on-surface); }
+.intro-live__sub { font-variant-numeric: tabular-nums; }
+.intro-live__big {
+  margin: 0;
+  font-size: var(--intro-meta);
+  font-weight: 700;
+  line-height: 1.45;
+  color: var(--md-on-surface);
+}
+.intro-live__big b { display: inline-block; margin-top: 2px; font-size: 1.22em; color: var(--md-primary); letter-spacing: 0.01em; }
+.intro-live__ok {
+  margin: 0;
+  font-size: var(--intro-option-sm);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--md-primary);
+}
+.intro-live__ok::before { content: "✓ "; }
+.intro-live__btn {
+  appearance: none;
+  border: 0;
+  min-height: var(--control-min-height);
+  padding: 0.55em 1.3em;
+  border-radius: 999px;
+  font-family: inherit;
+  font-size: var(--intro-meta);
+  font-weight: 800;
+  color: var(--md-on-primary);
+  background: var(--md-primary);
+  cursor: pointer;
+  transition: opacity var(--motion-base) var(--ease-standard);
+  -webkit-tap-highlight-color: transparent;
+}
+.intro-live__btn:hover { opacity: 0.85; }
+.intro-live__btn:disabled { opacity: 0.4; cursor: default; }
+.intro-live__btn:focus-visible { outline: 2px solid var(--md-primary); outline-offset: 3px; }
+.intro-live__row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-md); }
+.intro-live__code {
+  font-size: clamp(34px, 9vw, 48px);
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  font-variant-numeric: tabular-nums;
+  color: var(--md-on-surface);
+}
+.intro-live__input {
+  width: min(100%, 220px);
+  min-height: var(--control-min-height);
+  padding: 0 0.8em;
+  border-radius: 12px;
+  border: 1px solid var(--md-outline-var);
+  background: var(--md-surface);
+  color: var(--md-on-surface);
+  font: inherit;
+  font-size: var(--intro-meta);
+  letter-spacing: 0.1em;
+}
+.intro-live__find { display: grid; grid-template-columns: auto 1fr; align-items: center; column-gap: var(--sp-md); }
+.intro-live__find > :not(.intro-live__pulse) { grid-column: 2; }
+.intro-live__pulse {
+  grid-row: 1 / span 2;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--md-primary);
+  box-shadow: 0 0 0 0 color-mix(in srgb, var(--md-primary) 55%, transparent);
+  animation: intro-live-pulse 1.6s ease-out infinite;
+}
+@keyframes intro-live-pulse { to { box-shadow: 0 0 0 16px transparent; } }
+.intro-live__list { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; }
+.intro-live__list li { font-size: var(--intro-desc); color: var(--md-on-surface); font-weight: 600; }
+.intro-live__list li.is-ok::before { content: "✓ "; color: var(--md-primary); }
+.intro-live__list--tips li { font-weight: 500; color: var(--md-outline-var); }
+.intro-live__list--tips li::before { content: "· "; }
+.intro-live__list--tips b { color: var(--md-on-surface); }
+.intro-live .intro-ghost { padding: 0; }
+[data-pager-skip] { margin-top: calc(var(--sp-sm) * -1); }
+/* 판은 스크롤하지 않으니(.intro-pane) 길어지는 실제 상태 칸은 안에서 스크롤한다(팁 목록 등). */
+.intro-live { max-height: 46dvh; overflow-y: auto; overscroll-behavior: contain; }
+@media (orientation: landscape) and (max-height: 820px) {
+  /* 낮은 가로 화면: 왼쪽에 할 일 설명, 오른쪽에 콤마의 실제 상태. */
+  .intro-page.is-live { grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); grid-template-rows: auto 1fr; }
+  .intro-page.is-live > .intro-page__title,
+  .intro-page.is-live > .intro-page__body { grid-column: 1; }
+  .intro-page.is-live > .intro-live { grid-column: 2; grid-row: 1 / -1; align-self: start; max-height: 58dvh; }
+  .intro-live { flex-flow: row wrap; align-items: center; column-gap: var(--sp-md); padding: var(--sp-sm) var(--sp-md); row-gap: 6px; min-height: 0; }
+  /* 숫자와 확인·취소는 한 줄에 — 낮은 화면에서 버튼이 칸 아래로 숨지 않게 */
+  .intro-live > :not(.intro-live__code, .intro-live__row, .intro-live__input) { flex-basis: 100%; }
+  .intro-live > .intro-live__btn, .intro-live > .intro-ghost { flex-basis: auto; }
+  .intro-live__code { font-size: 32px; }
+}
+
+/* ── 로그 보내기 따라 하기 (coach_logs.js) ──
+   실제 로그 화면 위. 앱 창(--z-modal 170)·토스트(200) 위, 인트로(220) 아래.
+   레이어는 누르기를 그대로 통과시키고 말풍선만 받는다. */
+.intro-coach {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--z-overlay) - 10);
+  pointer-events: none;
+}
+.intro-coach__ring {
+  position: fixed;
+  border-radius: 14px;
+  outline: 3px solid var(--md-primary);
+  outline-offset: 0;
+  transition: left 180ms var(--ease-standard), top 180ms var(--ease-standard),
+              width 180ms var(--ease-standard), height 180ms var(--ease-standard);
+  animation: intro-coach-ring 1.5s ease-in-out infinite;
+}
+.intro-coach__ring.is-dim { box-shadow: 0 0 0 200vmax rgba(0, 0, 0, 0.42); }
+@keyframes intro-coach-ring { 50% { outline-offset: 4px; } }
+.intro-coach__bubble {
+  position: fixed;
+  left: 50%;
+  bottom: calc(max(var(--sp-lg), env(safe-area-inset-bottom, 0px)) + 76px);
+  transform: translateX(-50%);
+  width: min(calc(100vw - 24px), 440px);
+  padding: var(--sp-md);
+  border-radius: 18px;
+  background: var(--md-surface-cont-h, var(--md-surface-cont));
+  color: var(--md-on-surface);
+  border: 1px solid color-mix(in srgb, var(--md-primary) 40%, transparent);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+  pointer-events: auto;
+  animation: intro-coach-in 240ms var(--ease-standard) both;
+}
+.intro-coach__bubble.is-top { bottom: auto; top: max(var(--sp-md), env(safe-area-inset-top, 0px)); }
+@keyframes intro-coach-in { from { opacity: 0; transform: translate(-50%, 8px); } }
+.intro-coach__head { display: flex; align-items: center; gap: var(--sp-sm); }
+.intro-coach__count {
+  flex: none;
+  min-width: 2.6em;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 800;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  color: var(--md-on-primary);
+  background: var(--md-primary);
+}
+.intro-coach__count:empty { display: none; }
+.intro-coach__title { flex: 1; font-size: 13px; font-weight: 700; color: var(--md-outline-var); }
+.intro-coach__stop {
+  appearance: none;
+  border: 0;
+  background: none;
+  min-height: 32px;
+  padding: 0 4px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--md-outline-var);
+  cursor: pointer;
+}
+.intro-coach__stop:hover { color: var(--md-primary); }
+.intro-coach__text { margin: var(--sp-xs) 0 0; font-size: 16px; line-height: 1.55; }
+.intro-coach__text b { color: var(--md-primary); font-weight: 800; }
+.intro-coach__text small { display: block; margin-top: 4px; font-size: 13px; color: var(--md-outline-var); }
+.intro-coach__actions:empty { display: none; }
+.intro-coach__actions { display: flex; justify-content: flex-end; margin-top: var(--sp-sm); }
+.intro-coach__btn {
+  appearance: none;
+  border: 0;
+  min-height: 40px;
+  padding: 0 1.4em;
+  border-radius: 999px;
+  font: inherit;
+  font-weight: 800;
+  color: var(--md-on-primary);
+  background: var(--md-primary);
+  cursor: pointer;
+}
+.intro-coach[data-step="nav"] .intro-coach__bubble:not(.is-top),
+.intro-coach[data-step="result"] .intro-coach__bubble:not(.is-top) { bottom: calc(max(var(--sp-lg), env(safe-area-inset-bottom, 0px)) + 96px); }
 
 @media (prefers-reduced-motion: reduce) {
   .intro-curtain.is-opening,
@@ -1033,6 +1233,9 @@
   .intro-cyc.is-on,
   .intro-page,
   .intro-lead--wait,
+  .intro-live__pulse,
+  .intro-coach__ring,
+  .intro-coach__bubble,
   .im-hot {
     animation-duration: 1ms !important;
     animation-delay: 0ms !important;

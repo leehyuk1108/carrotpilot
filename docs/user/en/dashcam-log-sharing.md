@@ -37,9 +37,11 @@ Note as much of the following as possible:
 2. Open `http://device-IP:7000` in a browser.
 3. Open `Logs > Dashcam`.
 4. From the top-right Logs menu, select `Upload recent 5 logs`.
-5. Review the file count and upload size, then confirm.
+5. For the files, choose `Default: qcamera + rlog`. Review the file count and upload size, then confirm.
 6. When it finishes, verify that the successful count equals the total and select `Copy`.
 7. Send the copied result with the symptom details to the designated support specialist.
+
+First time? Tap `Walk me through sending logs` in the Logs menu (from 2026-12-21). A bubble and a ring on the real page point at each step above, one at a time (practise with `Upload recent 2` and write ‘practice’ as the reason).
 
 Recent-log upload selects the newest completed segments regardless of the visible sort order. `Recent 5` is recommended for a typical one-time event because it usually includes useful context before and after it.
 

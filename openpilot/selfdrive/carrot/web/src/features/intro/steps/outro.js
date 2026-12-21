@@ -25,8 +25,9 @@ CarrotIntro.register({
     if (!ctx.restored) {
       if (ctx.long !== null && !isHkg()) notes.push(t("outLongNote"));
       if (ctx.monitor === true) notes.push(t("outMonitorNote"));
-      if (ctx.navi === "bt") notes.push(t("outNaviNote"));
+      if (ctx.navi === "bt") notes.push(t(ctx.naviWritten ? "outNaviLinkedNote" : "outNaviNote"));
     }
+    if (ctx.logsCoach) notes.push(t("outLogsNote"));
     /* 미리보기는 아무것도 저장하지 않으니 "저장하고 재부팅"을 보여 주지 않는다. */
     const rebootOffer = !ctx.preview && !ctx.restored && ctx.navi === "bt";
 
@@ -69,6 +70,7 @@ CarrotIntro.register({
       if (reboot) {
         try {
           await CarrotIntroApi.reboot();
+          ctx.rebooting = true;   // 로그 따라 하기는 다시 열릴 때로 미룬다(shell.js finish)
         } catch (err) {
           /* 설정과 완료 기록은 이미 썼다. 재부팅만 거절됐으면(인게이지 중 등) 알리고 재부팅 버튼을 거둔다.
              "시작하기"로 들어가 나중에 재부팅하면 된다. */

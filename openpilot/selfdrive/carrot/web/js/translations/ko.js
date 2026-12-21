@@ -1743,6 +1743,7 @@ window.CarrotTranslations.register("ko", {
     logs_sort: "정렬",
     recent_log_upload: "최근 로그 전송",
     upload_recent_logs: "최근 {count}개 전송",
+    logs_coach_start: "로그 보내기 따라 하기",
     no_completed_logs: "전송할 완료 로그가 없습니다.",
     show_segments: "세그먼트 보기",
     collapse: "접기",

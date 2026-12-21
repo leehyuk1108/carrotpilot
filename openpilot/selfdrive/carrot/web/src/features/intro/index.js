@@ -3,6 +3,8 @@ import "./registry.js";
 import "./api.js";
 import "./pager.js";
 import "./mocks.js";
+import "./bt_live.js";
+import "./coach_logs.js";
 import "./steps/welcome.js";
 import "./steps/restore.js";
 import "./steps/car.js";

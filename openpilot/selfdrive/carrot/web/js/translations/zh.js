@@ -1676,6 +1676,7 @@ window.CarrotTranslations.register("zh", {
     logs_sort: "排序",
     recent_log_upload: "发送最近日志",
     upload_recent_logs: "发送最近 {count} 个",
+    logs_coach_start: "跟着做一遍发送日志",
     no_completed_logs: "没有可发送的已完成日志。",
     show_segments: "显示片段",
     collapse: "收起",

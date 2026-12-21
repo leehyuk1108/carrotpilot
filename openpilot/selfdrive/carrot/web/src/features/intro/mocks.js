@@ -4,8 +4,8 @@
  *
  * 처음 보는 사람이 "어디를 누르라는 건지"를 글이 아니라 그림으로 찾게 한다. 누를 곳은 .im-hot(주황 테두리).
  * 글자는 실제 화면 문구와 같아야 한다 — 로그 화면은 translations 의 logs·logs_dashcam·logs_menu·
- * recent_log_upload·upload_recent_logs·upload_selected·upload_reason_*·upload_send·upload_complete_count,
- * 블루투스는 features/tools/bluetooth.js 의 addPhone·allow. 문구는 i18n.js 의 mk* 에 언어별로 둔다.
+ * recent_log_upload·upload_recent_logs·upload_selected·upload_reason_*·upload_send·upload_complete_count.
+ * 문구는 i18n.js 의 mk* 에 언어별로 둔다. 블루투스 짝짓기는 그림 대신 실제 상태로 한다(bt_live.js).
  * 색은 앱 토큰만 쓴다(style.css .im*). */
 
 globalThis.CarrotIntroMocks = (() => {
@@ -112,22 +112,6 @@ globalThis.CarrotIntroMocks = (() => {
     </div>`;
   }
 
-  function pairing() {
-    return `<div class="im-pair">
-      <div class="im im-phone im-phone--half">
-        <div class="im-card-head">${esc(t("mkWebBt"))}</div>
-        <span class="im-set"><b>${esc(t("mkAddPhone"))}</b><em class="im-hot">${esc(t("mkAllowFind"))}</em></span>
-        <span class="im-code">482 913</span>
-        <span class="im-button im-hot">${esc(t("mkConfirm"))}</span>
-      </div>
-      <div class="im im-phone im-phone--half">
-        <div class="im-card-head">${esc(t("mkPhoneBt"))}</div>
-        <span class="im-set im-hot"><b>comma-1a2b3c</b></span>
-        <span class="im-code">482 913</span>
-        <span class="im-button im-hot">${esc(t("mkPair"))}</span>
-      </div>
-    </div>`;
-  }
 
   function guidance() {
     return `<div class="im im-turn">
@@ -137,7 +121,8 @@ globalThis.CarrotIntroMocks = (() => {
     </div>`;
   }
 
-  const NAVI = [apps, permission, pairing, guidance];
+  /* 짝짓기·연결 확인은 그림이 아니라 실제 상태로 한다(bt_live.js). */
+  const NAVI = [apps, permission, guidance];
 
   return {
     logs: (index) => (LOGS[index] ? LOGS[index]() : ""),

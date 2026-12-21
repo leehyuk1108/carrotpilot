@@ -214,6 +214,9 @@ globalThis.CarrotIntroShell = (() => {
     if (closing || deck.hidden) return;
     closing = true;
     const wasPreview = CarrotIntro.ctx.preview === true;
+    /* 로그 단계에서 "같이 해 보기"를 골랐으면 안내가 닫힌 뒤 실제 로그 화면에서 이어 간다(coach_logs.js).
+       재부팅을 눌렀으면 다시 열릴 때로 미룬다. 미리보기는 마지막 전송을 가로채는 연습판으로. */
+    const coach = CarrotIntro.ctx.logsCoach === true ? (CarrotIntro.ctx.rebooting ? "later" : "now") : "";
     if (cleanup) { cleanup(); cleanup = null; }
     curtain.className = "intro-curtain is-closing";
     setTimeout(() => {
@@ -229,6 +232,7 @@ globalThis.CarrotIntroShell = (() => {
         if (previewDocumentLang) document.documentElement.lang = previewDocumentLang;
         previewDocumentLang = null;
         CarrotIntro.reset();
+        if (coach) globalThis.CarrotLogsCoach?.start({ preview: true });
         return;
       }
       /* 인트로가 끝나고 나서야 앱의 첫 페이지를 띄운다.
@@ -238,6 +242,8 @@ globalThis.CarrotIntroShell = (() => {
       } catch (err) {
         console.error("[intro] bootstrapWebStartPage failed", err);
       }
+      if (coach === "now") globalThis.CarrotLogsCoach?.start();
+      else if (coach === "later") globalThis.CarrotLogsCoach?.queue();
     }, CURTAIN_MS);
   }
 

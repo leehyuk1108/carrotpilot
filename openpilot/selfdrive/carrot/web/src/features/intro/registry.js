@@ -45,6 +45,10 @@ globalThis.CarrotIntro = (() => {
     settingsMode: null, // 설정 화면 "beginner" | "expert", null = 안 고름(기본 초보자 그대로)
     monitor: null, // 외장 모니터를 커스텀 클러스터로 켤까 true/false, null = 안 고름·못 찾음
     navi: null,    // "bt" = 내비 입력을 블루투스로, null = 그대로
+    naviWritten: false,     // 연결 확인 장이 내비 입력을 이미 블루투스로 바꿨나 (미리보기는 안 바꾼다)
+    naviSourceBefore: null, // 바꾸기 전 내비 입력 — "지금은 안 할게요"로 돌아서면 되돌린다
+    logsCoach: false, // 로그 단계에서 "같이 해 보기" — 안내를 마친 뒤 실제 로그 화면에서 따라 하기(coach_logs.js)
+    rebooting: false, // 마무리에서 "저장하고 재부팅"을 눌렀다 — 따라 하기를 다시 열릴 때로 미룬다
     device: "",    // "c4" | "c3" | "" (모름) — /api/intro/hardware
     hw: null,      // 마지막 하드웨어 확인 결과 { device, monitor: { found, model, supported } }
     restored: false, // 백업 복원으로 들어왔나 (프리셋 적용을 건너뛴다)
@@ -55,7 +59,7 @@ globalThis.CarrotIntro = (() => {
       lang: detectCarrotIntroLang(),
       preview: false,
       car: "", maker: "", hda: null, preset: null, long: null, laneChange: null, settingsMode: null,
-      monitor: null, navi: null, device: "", hw: null, restored: false,
+      monitor: null, navi: null, naviWritten: false, naviSourceBefore: null, logsCoach: false, rebooting: false, device: "", hw: null, restored: false,
     });
     hardwareRun = null;
   }

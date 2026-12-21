@@ -1745,6 +1745,7 @@ window.CarrotTranslations.register("en", {
     logs_sort: "Sort",
     recent_log_upload: "Upload recent logs",
     upload_recent_logs: "Upload recent {count}",
+    logs_coach_start: "Walk me through sending logs",
     no_completed_logs: "No completed logs available.",
     show_segments: "Show segments",
     collapse: "Collapse",
