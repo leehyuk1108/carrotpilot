@@ -51,7 +51,8 @@ def test_real_keys_and_ssh_options_are_independent(tmp_path, monkeypatch, board)
   assert usb.pair(tmp_path, board, receipt) == ADDR
   assert old.read_text() == '{}'
   peer, cmd = usb.connect(tmp_path, board)
-  assert peer == ADDR and calls[-1] == [*cmd, 'id -un']
+  assert peer == ADDR and calls[-1] == ['ssh', '-n', *cmd[1:], 'id -un']
+  assert '-n' not in cmd
   for arg in ['StrictHostKeyChecking=yes', 'IdentitiesOnly=yes', 'ForwardAgent=no', 'BatchMode=yes', '2222', 'owner@' + ADDR]:
     assert arg in cmd
   options = subprocess.check_output([cmd[0], '-G', *cmd[1:]], text=True, stderr=subprocess.DEVNULL)

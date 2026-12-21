@@ -94,7 +94,9 @@ def locate(folder, user, usb, peers, pin=None):
     try:
       direct(usb, host)
       cmd = command(folder, user, host, pin=pin)
-      if management.run([*cmd, 'id -un'], timeout=6).strip() == user:
+      # Only the probe detaches stdin. The following command may need the
+      # original pipe for a file upload or a remote script.
+      if management.run([cmd[0], '-n', *cmd[1:], 'id -un'], timeout=6).strip() == user:
         return host, cmd
     except (RuntimeError, ValueError, OSError, subprocess.SubprocessError):
       continue
