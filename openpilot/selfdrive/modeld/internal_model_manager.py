@@ -570,6 +570,11 @@ class Manager:
 
 
 def main() -> None:
+  try:
+    if im.apply_default_once():
+      print(f"internal_model_manager: selected {im.DEFAULT_ID} for rollout {im.DEFAULT_ROLLOUT}", flush=True)
+  except Exception as e:   # the stock model or the earlier selection stays
+    print(f"internal_model_manager: default model rollout failed: {e}", flush=True)
   manager = Manager(read_state)
 
   def stop(_signum, _frame):

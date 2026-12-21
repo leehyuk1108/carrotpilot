@@ -247,19 +247,22 @@ Manage `ONNX Lane and BSD Detection` in **Settings → Driving → Steering → 
 ### Changing the driving model (internal model)
 
 The **Tools → Driving model card** selects the driving model that runs on the comma's own GPU.
-The default is `CD210` (comma's official model). The list contains only models whose inputs and outputs
+The model built into the comma is `CD210` (comma's official model). From the 21 December 2026 update, `Scarab` is
+selected once by itself the first time the comma is parked after updating (ignition off, or in P). It drives on the
+previous model until the download and the compile finish; a model picked after that stays.
+The list contains only models whose inputs and outputs
 this comma can run: the stock layout (with a 24- or 32-frame history) and the layout upstream uses since
 September 2026 (the history kept inside the model).
 
 - Available now
   - `CD210 = WMI V12` (default): comma's official model. Its weights are identical to sunnypilot's `WMI V12`
     (upstream exported the same weights again).
-  - `Scarab (openpilot 1.0)` (experimental): the small model comma shipped in openpilot 1.0 (15 December 2026,
+  - `Scarab (openpilot 1.0)` (recommended, experimental): the small model comma shipped in openpilot 1.0 (15 December 2026,
     commaai/openpilot `5df3948e`). It is distilled from the big Springbok model (the eGPU one) to run on the comma's
     own GPU, keeps its 32-frame history inside the model (the newer layout) and has its own steering and
-    acceleration output (action). It downloads from comma's Hugging Face storage with a pinned hash. It has not been
-    driven on this fork yet. It is not used on a start where a Jetson or an eGPU model drives.
-  - `RDF` (recommended, experimental): an unmerged model comma tested in August 2026.
+    acceleration output (action). It downloads from comma's Hugging Face storage with a pinned hash. It has been
+    driven on this fork since 19 December 2026. It is not used on a start where a Jetson or an eGPU model drives.
+  - `RDF` (experimental): an unmerged model comma tested in August 2026.
   - `WMI V11` (experimental): sunnypilot's `WMI V11`, which reverted V10, so its weights equal `WMI V9`. Its vision
     is the stock one; only the policy (path and speed planning) differs. In sunnypilot V9 and V11 differ only in
     lateral smoothing (0.1 s → 0 s); carrot uses the `LatSmoothSec` setting for it instead.

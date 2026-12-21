@@ -1780,3 +1780,35 @@ def test_stopping_waits_for_the_compiler_once_in_all(monkeypatch):
   for _ in range(3):   # signal handler, cleanup, finally
     m.kill_child()
   assert child.waits == [0.5, 0.0, 0.0]
+
+
+def test_the_default_rollout_selects_scarab_once_and_keeps_a_later_pick():
+  scarab = im.find(im.DEFAULT_ID)
+  assert scarab is not None and not scarab.stock and scarab.recommended
+  assert [m.id for m in im.CATALOG if m.recommended] == [im.DEFAULT_ID]
+  im.write_request(im.stock_model(), now=1.0)   # picked the stock model before this version
+  assert im.apply_default_once(now=2.0) is True
+  assert im.requested_model() is scarab and im.request_token() == 2000
+  assert im.apply_default_once(now=3.0) is False
+  im.write_request(RDF, now=4.0)                # a pick after the rollout stays
+  assert im.apply_default_once(now=5.0) is False
+  assert im.requested_model() is RDF and im.request_token() == 4000
+
+
+def test_the_default_rollout_on_a_new_device_and_on_one_already_on_scarab():
+  assert im.apply_default_once(now=1.0) is True  # no selection yet
+  assert im.requested_model().id == im.DEFAULT_ID
+  im.rollout_path().unlink()
+  token = im.request_token()
+  assert im.apply_default_once(now=2.0) is False  # already selected: the same request, no new token
+  assert im.request_token() == token
+  assert im.read_json(im.rollout_path())["rollout"] == im.DEFAULT_ROLLOUT
+
+
+def test_the_default_rollout_retries_a_model_blocked_under_an_earlier_selection():
+  scarab = im.find(im.DEFAULT_ID)
+  im.write_json(im.runtime_path(), {"sha256": scarab.sha256, "pending": True, "unhealthy_starts": 2})
+  im.write_request(RDF, now=1.0)
+  assert im.apply_default_once(now=2.0) is True
+  runtime = im.read_json(im.runtime_path())
+  assert runtime["pending"] is False and runtime["unhealthy_starts"] == 0

@@ -82,14 +82,14 @@ CATALOG: tuple[InternalModel, ...] = (
     sha256="586696c9557db8523c1bf47d21e6dcb6bfd7a6076eab39e550dbaa21cf80840c",
     url="https://huggingface.co/buckets/commaai/openpilot-lfs/resolve/sha256/586696c9557db8523c1bf47d21e6dcb6bfd7a6076eab39e550dbaa21cf80840c",
     checkpoint="22843c35-4236-4971-bc3b-934fb0cddfc2/40960/b387361f-2abe-4fd3-b341-2f920dcd4aea/1",
-    experimental=True,
+    recommended=True, experimental=True,
   ),
   InternalModel(
     id="RDF", name="RDF", size=96_618_974,
     sha256="d0caa7d771cf9b905fca9db471d3413eed1b8b0611413f84c0da964e5992126e",
     url="https://raw.githubusercontent.com/happymaj11r/openpilot-models/main/models/RDF/driving_supercombo.onnx",
     checkpoint="5c5d862b-d4dd-4087-aa8b-232ff9ac943f/100/1c13f8c7-a35d-4796-880a-902f600130db/400",
-    recommended=True, experimental=True,
+    experimental=True,
   ),
   # sunnypilot "WMI V11": the wmi_driving branch after reverting V10, i.e. the V9 policy (upstream 8950897d,
   # never merged) with the stock vision. Upstream published it only as a separate opset-17 policy.
@@ -183,6 +183,13 @@ def contract_kind(metadata: dict[str, Any]) -> str:
   return "state" if "new_img" in (metadata.get("input_shapes") or {}) else "queue"
 
 
+# Every device gets DEFAULT_ID selected once, at the first parked start of a version that names DEFAULT_ROLLOUT, over
+# any earlier selection (2026-12-21, the owner asked for Scarab on every device that updates). A later pick in the web
+# settings stays; a new rollout name selects again.
+DEFAULT_ID = "SCARAB"
+DEFAULT_ROLLOUT = "scarab-20261221"
+
+
 def find(model_id: Any) -> InternalModel | None:
   return next((m for m in CATALOG if m.id == model_id), None)
 
@@ -231,6 +238,10 @@ def status_path() -> Path:
 
 def runtime_path() -> Path:
   return base_dir() / "runtime.json"
+
+
+def rollout_path() -> Path:
+  return base_dir() / "default_rollout.json"
 
 
 def read_json(path: Path) -> dict[str, Any]:
@@ -536,3 +547,16 @@ def reset_runtime_block(model: InternalModel) -> None:
   if runtime.get("sha256") == model.sha256 and (runtime.get("pending") or runtime.get("unhealthy_starts")):
     runtime.update({"pending": False, "unhealthy_starts": 0})
     write_json(runtime_path(), runtime)
+
+
+def apply_default_once(now: float | None = None) -> bool:
+  """Select DEFAULT_ID unless this device already had DEFAULT_ROLLOUT. True when that changed the selection."""
+  if read_json(rollout_path()).get("rollout") == DEFAULT_ROLLOUT:
+    return False
+  model = find(DEFAULT_ID)
+  changed = model is not None and read_json(request_path()).get("id") != model.id
+  if changed:
+    reset_runtime_block(model)
+    write_request(model, now)
+  write_json(rollout_path(), {"rollout": DEFAULT_ROLLOUT, "changed": changed})
+  return changed
