@@ -165,7 +165,7 @@
   padding: 12px 14px;
   border: 1px solid var(--md-outline-var);
   border-radius: 14px;
-  background: var(--md-surface-container);
+  background: var(--md-surface-cont);
 }
 .model-library[hidden] { display: none; }
 .model-library__summary { min-width: 0; overflow-wrap: anywhere; }
@@ -181,10 +181,24 @@
   padding: 18px;
   border: 1px solid var(--md-outline-var);
   border-radius: 18px;
-  background: var(--md-surface-container);
+  background: var(--md-surface-cont);
   color: var(--md-on-surface);
 }
 .model-library-dialog::backdrop { background: #0009; }
+#jetsonTools .model-library__summary p, #jetsonToolsDialog .model-library__summary p {
+  white-space: pre-line;
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+#jetsonToolsDialog {
+  margin: 16px 0 0;
+  padding: 12px;
+  background: var(--md-surface);
+  flex-wrap: wrap;
+}
+#jetsonToolsDialog .model-library__summary { flex: 1 1 145px; }
+#jetsonToolsDialog > .btn { margin-inline-start: auto; }
+#jetsonTools .btn, #jetsonToolsDialog .btn { padding-inline: 14px; }
 .model-library-dialog__heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .model-library-dialog h2 { margin: 0; font-size: 18px; }
 .model-library-dialog p { font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }

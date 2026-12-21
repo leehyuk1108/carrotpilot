@@ -214,7 +214,7 @@ window.CarrotTranslations.register("ko", {
     egpu_model_blocked_missing: "모델이 차단됐지만 진단 기록이 없거나 식별값이 맞지 않습니다. 진단 보고서를 보내 주세요. 자동 해제는 지원하지 않습니다.",
     model_library_title: "eGPU 주행 모델",
     model_library_internal: "eGPU 미사용",
-    model_library_help: "이 설정은 eGPU에만 적용됩니다. 젯슨 모델은 설정 → 기기 → Jetson에서 따로 선택하세요. eGPU 모델은 주차 후 시동을 끄고 콤마를 재부팅하면 적용됩니다. 첫 다운로드에는 인터넷이 필요합니다.",
+    model_library_help: "이 설정은 eGPU에만 적용됩니다. 젯슨 모델은 설정 → 디바이스 → Jetson에서 따로 선택하세요. eGPU 모델은 주차 후 시동을 끄고 콤마를 재부팅하면 적용됩니다. 첫 다운로드에는 인터넷이 필요합니다.",
     model_library_change: "모델 변경",
     model_library_close: "닫기",
     model_library_pending_apply: "재부팅 후 적용",

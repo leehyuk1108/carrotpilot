@@ -33,5 +33,6 @@
 #jetsonChoiceInfo, #jetsonChoiceStatus { color: var(--md-on-surface-var); overflow-wrap: anywhere; }
 #jetsonProgress { width: 100%; height: 8px; accent-color: var(--md-primary); }
 #jetsonActive { font-weight: 600; }
+#jetsonPicker [hidden] { display: none !important; }
 .remote-support__checkbox { display: flex; align-items: center; gap: 10px; min-height: 44px; }
 .remote-support__checkbox input { width: 20px; height: 20px; flex-shrink: 0; }

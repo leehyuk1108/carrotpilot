@@ -27,7 +27,6 @@ async function openJetsonModels() {
   history.pushState({ page: "setting", tab: "device", screen: "items", deviceGroup: "Jetson" }, "");
   showPage("setting", false);
   await restoreSettingDeviceTab("items", "Jetson");
-  document.getElementById("jetsonPanel")?.scrollIntoView({ block: "start" });
 }
 
 export function renderJetsonTools(choice) {
@@ -44,7 +43,7 @@ export function renderJetsonTools(choice) {
     else if (choice.pending) parts.push(t("pending") + " · " + choice.pending);
     else if (!choice.ready && !choice.active) parts.push(t(choice.stage === "waiting" ? "waiting" : "preparing"));
     row.querySelector("strong").textContent = t("jetson");
-    row.querySelector("p").textContent = parts.join(" · ");
+    row.querySelector("p").textContent = [parts[0], parts.slice(1).join(" · ")].join("\n");
     const button = row.querySelector("button");
     button.textContent = t("jetson_open");
     button.onclick = openJetsonModels;
