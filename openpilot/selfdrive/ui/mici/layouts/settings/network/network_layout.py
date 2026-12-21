@@ -98,6 +98,9 @@ class NetworkLayoutMici(NavScroller):
     self._apn_btn.set_visible(show_cell_settings)
     self._cellular_metered_btn.set_visible(show_cell_settings)
 
+  def open_wifi(self):
+    gui_app.push_widget(self._wifi_ui)
+
   def show_event(self):
     super().show_event()
     self._wifi_manager.set_active(True)

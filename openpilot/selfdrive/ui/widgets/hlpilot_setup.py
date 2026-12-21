@@ -13,12 +13,15 @@ version packed them all in at once and read cramped).
 Shared by the comma 4 and comma 3 layouts; drawn on the comma 4's 536x240 grid
 and scaled, like CarrotWebDialog.
 
-A tap opens the device settings (Wi-Fi). Holding the screen for 5 s lets the
+Without Wi-Fi the QR's place holds the SF Symbols `wifi` glyph (selfdrive/assets/
+icons/sf_wifi.png, exported as is, 2026-12-21), breathing softly. A tap goes
+straight to the Wi-Fi connection list. Holding the screen for 5 s lets the
 device drive without the web setup: a way out when the web cannot be reached
 at all, never shown as text.
 
 User-facing text never says "당근" (2026-12-21): the product is HLPilot.
 """
+import math
 import time
 from collections.abc import Callable
 
@@ -28,7 +31,7 @@ from openpilot.selfdrive.ui.carrot_web import CarrotWebAddressWatcher, fit_singl
 from openpilot.selfdrive.ui.ui_state import device, ui_state
 from openpilot.selfdrive.ui.widgets.qr_code import QRCodeTexture
 from openpilot.system.manager.hlpilot_setup import SETUP_REQUIRED_PARAM, setup_required
-from openpilot.system.ui.lib.application import FontWeight, MousePos, TextAlignment, font_fallback, gui_app
+from openpilot.system.ui.lib.application import FontWeight, MousePos, font_fallback, gui_app
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.label import gui_label
@@ -52,17 +55,19 @@ SLIDES_ONLINE = (
 )
 SLIDES_OFFLINE = (
   ("먼저 콤마를", "와이파이에 연결해요"),
-  ("화면을 누르면", "와이파이 설정이 열려요"),
+  ("와이파이 아이콘을 누르면", "연결 화면이 열려요"),
   ("설정을 마치면", "바로 주행할 수 있어요"),
 )
-NO_WIFI = "와이파이 없음"
+WIFI_ICON = "icons/sf_wifi.png"   # SF Symbols "wifi", white on transparent, margins trimmed
+WIFI_ICON_W = 136                 # grid px, centred where the QR would be (no box around it)
+BREATH_S = 2.4
 
 WHITE = rl.Color(255, 255, 255, 255)
 SLIDE_COLOR = (215, 215, 215)
 BODY_COLOR = rl.Color(175, 175, 175, 255)
 DOT_ON = rl.Color(225, 225, 225, 255)
 DOT_OFF = rl.Color(70, 70, 70, 255)
-BOX_COLOR = rl.Color(38, 38, 38, 255)
+ICON_COLOR = (235, 235, 235)
 HOLD_COLOR = rl.Color(90, 90, 90, 255)
 
 
@@ -119,9 +124,11 @@ class SetupFlag:
 
 
 class HLPilotSetupWindow(Widget):
-  def __init__(self, on_open_settings: Callable[[], None] | None = None):
+  def __init__(self, on_open_wifi: Callable[[], None] | None = None):
     super().__init__()
-    self._on_open_settings = on_open_settings
+    self._on_open_wifi = on_open_wifi
+    self._wifi_icon = None
+    self._wifi_icon_w = 0
     self._address = CarrotWebAddressWatcher(ui_state.params_memory)
     self._qr = QRCodeTexture()
     self._flag = SetupFlag(ui_state.params)
@@ -183,8 +190,8 @@ class HLPilotSetupWindow(Widget):
     self._hold_started = None
     if self._escaped or held:
       return
-    if self._on_open_settings is not None:
-      self._on_open_settings()
+    if self._on_open_wifi is not None:
+      self._on_open_wifi()
 
   def slides(self) -> tuple:
     return SLIDES_ONLINE if self.url is not None else SLIDES_OFFLINE
@@ -206,9 +213,11 @@ class HLPilotSetupWindow(Widget):
       self._slides_t0 = now
 
     qr_rect = r(8, 8, 224, 224)
-    if not (online and self._qr.render(qr_rect)):
-      rl.draw_rectangle_rounded(qr_rect, 0.04, 8, BOX_COLOR)
-      gui_label(qr_rect, NO_WIFI, int(24 * scale), BODY_COLOR, alignment=TextAlignment.CENTER)
+    if online:
+      self._qr.render(qr_rect)
+    else:
+      # Centred in the whole space left of the text, so the gaps on both sides match.
+      self._draw_wifi_icon(r(0, 8, 256, 224), scale, now)
 
     text_x, text_w = 258, 262
     max_w = text_w * scale
@@ -235,6 +244,18 @@ class HLPilotSetupWindow(Widget):
     if progress > 0:
       bar = r(0, 236, 536, 4)
       rl.draw_rectangle_rec(rl.Rectangle(bar.x, bar.y, bar.width * progress, bar.height), HOLD_COLOR)
+
+  def _draw_wifi_icon(self, box: rl.Rectangle, scale: float, now: float):
+    width = round(WIFI_ICON_W * scale)
+    if self._wifi_icon is None or self._wifi_icon_w != width:
+      self._wifi_icon = gui_app.texture(WIFI_ICON, width, width)
+      self._wifi_icon_w = width
+    icon = self._wifi_icon
+    # A slow breath, so the button reads as something to press. Never fully dim.
+    k = 0.5 - 0.5 * math.cos(2 * math.pi * ((now - self._slides_t0) % BREATH_S) / BREATH_S)
+    alpha = int(255 * (0.55 + 0.45 * k))
+    pos = rl.Vector2(box.x + (box.width - icon.width) / 2, box.y + (box.height - icon.height) / 2)
+    rl.draw_texture_v(icon, pos, rl.Color(*ICON_COLOR, alpha))
 
   def __del__(self):
     self._qr.destroy()

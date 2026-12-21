@@ -42,7 +42,7 @@ def test_the_address_slide_shows_the_device_address():
 
 def test_no_carrot_wording_on_the_screen():
   # 2026-12-21: the product is HLPilot; the screen never says 당근.
-  text = [hs.TITLE, hs.NO_WIFI] + [l for s in hs.SLIDES_ONLINE + hs.SLIDES_OFFLINE for l in s if isinstance(l, str)]
+  text = [hs.TITLE] + [l for s in hs.SLIDES_ONLINE + hs.SLIDES_OFFLINE for l in s if isinstance(l, str)]
   assert not any("당근" in t for t in text)
 
 

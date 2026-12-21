@@ -26,6 +26,7 @@ class SettingsLayout(NavScroller):
     toggles_btn.set_click_callback(lambda: gui_app.push_widget(toggles_panel))
 
     network_panel = NetworkLayoutMici()
+    self._network_panel = network_panel
     network_btn = SettingsBigButton("network", "", gui_app.texture("icons_mici/settings/network/wifi_strength_full.png", 76, 56))
     network_btn.set_click_callback(lambda: gui_app.push_widget(network_panel))
 
@@ -59,3 +60,8 @@ class SettingsLayout(NavScroller):
     ])
 
     self._font_medium = gui_app.font(FontWeight.MEDIUM)
+
+  def open_wifi(self):
+    """Straight to the Wi-Fi list, over the network page (the first-install setup screen's Wi-Fi button)."""
+    gui_app.push_widget(self._network_panel)
+    self._network_panel.open_wifi()

@@ -78,7 +78,7 @@ class MiciMainLayout(Scroller):
       gui_app.push_widget(self._onboarding_window)
 
     # First install: the Carrot Web QR stays up until the essential setup is done there (system/manager/hlpilot_setup.py)
-    self._setup_gate = HLPilotSetupGate(HLPilotSetupWindow(on_open_settings=self._open_settings_from_setup), self)
+    self._setup_gate = HLPilotSetupGate(HLPilotSetupWindow(on_open_wifi=self._open_wifi_from_setup), self)
 
     # carrot_man
     self._last_carrot_cmd_idx = -1
@@ -131,10 +131,10 @@ class MiciMainLayout(Scroller):
 
     return self._sync_screen_record_state(screen_record)
 
-  def _open_settings_from_setup(self):
-    # Wi-Fi lives in the settings. The setup screen comes back once they are closed.
+  def _open_wifi_from_setup(self):
+    # Straight to the Wi-Fi list. The setup screen comes back once it and the network page are closed.
     gui_app.pop_widget()
-    gui_app.push_widget(self._settings_layout)
+    self._settings_layout.open_wifi()
 
   def _setup_callbacks(self):
     self._home_layout.set_callbacks(on_settings=lambda: gui_app.push_widget(self._settings_layout))

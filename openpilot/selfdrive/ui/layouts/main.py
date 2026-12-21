@@ -48,7 +48,7 @@ class MainLayout(Widget):
     if not self._onboarding_window.completed:
       gui_app.push_widget(self._onboarding_window)
     # First install: the Carrot Web QR stays up until the essential setup is done there (system/manager/hlpilot_setup.py)
-    self._setup_gate = HLPilotSetupGate(HLPilotSetupWindow(on_open_settings=self._open_settings_from_setup), self)
+    self._setup_gate = HLPilotSetupGate(HLPilotSetupWindow(on_open_wifi=self._open_wifi_from_setup), self)
     # carrot_man
     self._last_carrot_cmd_idx = -1
     self._screen_record_param = TimedSnapshotCache(
@@ -161,8 +161,8 @@ class MainLayout(Widget):
     self._set_current_layout(MainState.SETTINGS)
     self._sidebar.set_visible(False)
 
-  def _open_settings_from_setup(self):
-    # Wi-Fi lives in the network settings. The setup screen comes back once they are closed.
+  def _open_wifi_from_setup(self):
+    # The network panel is the Wi-Fi list. The setup screen comes back once the settings are closed.
     gui_app.pop_widget()
     self.open_settings(PanelType.NETWORK)
 
