@@ -90,7 +90,9 @@ def command(folder, user, host, *, pin=None):
 
 
 def locate(folder, user, usb, peers, pin=None):
-  for host in peers:
+  # During ACC boot, a canceled DHCP request can leave a stale peer alongside the
+  # Jetson's point-to-point profile. Keep the same direct route and pinned-key checks.
+  for host in sorted(peers, key=lambda ip: ip != '192.168.60.2'):
     try:
       direct(usb, host)
       cmd = command(folder, user, host, pin=pin)

@@ -12,7 +12,7 @@ import cluster_link as link
 
 class Settings:
   def __init__(self, host=1, active=1, layout=3):
-    self.settings = dict(ClusterHudOutput=host, ClusterHud=active, ClusterHudDisplayMode=layout)
+    self.settings = {'ClusterHudOutput': host, 'ClusterHud': active, 'ClusterHudDisplayMode': layout}
 
   def get_int(self, key):
     return self.settings[key]

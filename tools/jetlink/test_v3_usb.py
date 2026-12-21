@@ -359,3 +359,32 @@ def test_private_server_only_serves_allowlist(tmp_path, monkeypatch):
     finally:
       server.shutdown()
       thread.join(timeout=2)
+
+
+@pytest.mark.parametrize('fast', [False, True])
+def test_v3_acc_profile_only_activates_requested_device(fast):
+  calls = []
+  def command(*args):
+    calls.append(args)
+    return 'profile (12345678-1234-1234-1234-123456789abc) added.'
+  assert host.activate('enx123', fast, command) == '12345678-1234-1234-1234-123456789abc'
+  add = calls[1]
+  assert 'connection.uuid' not in add
+  assert add[:5] == ('nmcli', 'connection', 'add', 'save', 'no')
+  assert 'match.driver' not in add
+  assert add[add.index('connection.autoconnect')+1] == 'no'
+  assert add[add.index('ipv4.never-default')+1] == 'yes'
+  assert add[add.index('ipv4.method')+1] == ('manual' if fast else 'auto')
+  assert ('192.168.60.2/24' in add) == fast
+  assert calls[-1][-2:] == ('ifname', 'enx123')
+
+
+def test_acc_uses_verified_static_address_before_a_stale_lease(monkeypatch, tmp_path):
+  checked = []
+  monkeypatch.setattr(usb, 'direct', lambda _, addr: checked.append(addr))
+  monkeypatch.setattr(usb.management, 'run', lambda cmd, timeout: 'paired' if 'paired@192.168.60.2' in cmd else 'wrong')
+  host_ip, cmd = usb.locate(tmp_path, 'paired', USB, ['192.168.60.99', '192.168.60.2'])
+  assert host_ip == '192.168.60.2' and checked == [host_ip]
+  assert 'StrictHostKeyChecking=yes' in cmd
+  with pytest.raises(ConnectionError):
+    usb.locate(tmp_path, 'paired', USB, ['192.168.60.99'])

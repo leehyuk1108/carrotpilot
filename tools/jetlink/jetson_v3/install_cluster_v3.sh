@@ -11,6 +11,10 @@ test -f "$root/openpilot/selfdrive/navdy/ambient_scene.py"
 test -f "$root/tools/jetlink/xorg_auth.py"
 test -f /opt/hl-jetson-usb/sshd_config
 id jetlink >/dev/null
+# The paired USB host service reads this opt-in on its next boot.
+if cmp -s "$units/host.py" /opt/hl-jetson-usb/host.py; then
+  touch /opt/hl-jetson-usb/acc-usb
+fi
 install -m644 "$units/hl-cluster.service" "$units/hl-cluster-xorg.service" /etc/systemd/system/
 echo 'd /run/hl-cluster 0700 jetlink jetlink -' > /etc/tmpfiles.d/hl-cluster.conf
 systemd-tmpfiles --create /etc/tmpfiles.d/hl-cluster.conf

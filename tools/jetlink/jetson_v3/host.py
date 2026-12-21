@@ -61,7 +61,7 @@ def network(value, command=run, net=NET):
   dns = [str(ipaddress.IPv4Address(x)) for x in value['dns']]
   current = link(command, net)
   if not current or not current[1]:
-    raise ValueError('USB DHCP lease required')
+    raise ValueError('USB IPv4 address required')
   name, addr = current
   route = json.loads(command('ip', '-j', '-4', 'route', 'get', GATEWAY))
   if len(route) != 1 or route[0].get('dev') != name or route[0].get('prefsrc') != addr or 'gateway' in route[0]:
@@ -92,29 +92,49 @@ def listener(name, address):
     raise
 
 
+def activate(name, fast, command=run):
+  # The comma gadget is a point-to-point NCM link. Only the verified interface may use this
+  # transient profile. Never autoconnect on another Ethernet device or change a saved profile.
+  command('nmcli', 'device', 'set', name, 'managed', 'yes')
+  method = ['manual', 'ipv4.addresses', '192.168.60.2/24'] if fast else ['auto']
+  # NetworkManager allocates the UUID and rejects changing it during connection add.
+  result = command('nmcli', 'connection', 'add', 'save', 'no', 'type', 'ethernet', 'ifname', name, 'con-name', PROFILE,
+                   'connection.autoconnect', 'no', 'ipv4.method', *method, 'ipv4.never-default', 'yes', 'ipv6.method', 'disabled')
+  match = re.search(r'\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b', result, re.IGNORECASE)
+  if not match:
+    raise ValueError('No transient USB profile ID')
+  profile = match[0]
+  try:
+    command('nmcli', '--wait', '5', 'connection', 'up', 'uuid', profile, 'ifname', name)
+  except subprocess.SubprocessError:
+    command('nmcli', 'connection', 'delete', 'uuid', profile)
+    raise
+  return profile
+
+
 def serve():
   children = []
   next_dhcp, next_probe = 0., 0.
+  temporary = None
+  fast = (ROOT / 'acc-usb').is_file()
   while True:
     try:
       active = link()
+      if temporary and (not active or temporary[0] != active[0]):
+        _, previous = temporary
+        temporary = None
+        run('nmcli', 'connection', 'delete', 'uuid', previous)
       if not active:
-        time.sleep(2)
+        time.sleep(.2 if fast else 2)
+        next_dhcp = next_probe = 0.
         continue
       name, addr = active
       if not addr:
         if time.monotonic() >= next_dhcp:
-          next_dhcp = time.monotonic() + 30
-          # Usual case is automatic DHCP. If absent, activate a transient profile for this USB interface.
-          run('nmcli', 'device', 'set', name, 'managed', 'yes')
-          uid = run('nmcli', '-g', 'UUID', 'connection', 'show').splitlines()
-          profile = 'ab1d2f50-b860-4b8b-9df0-042cfeed9831'
-          if profile not in uid:
-            run('nmcli', 'connection', 'add', 'save', 'no', 'type', 'ethernet', 'ifname', '*', 'con-name', PROFILE,
-                'connection.uuid', profile, 'connection.autoconnect', 'no', 'match.driver', 'cdc_ncm',
-                'ipv4.method', 'auto', 'ipv4.never-default', 'yes', 'ipv6.method', 'disabled')
-          run('nmcli', '--wait', '12', 'connection', 'up', 'uuid', profile, 'ifname', name)
-        time.sleep(2)
+          next_dhcp = time.monotonic() + 10
+          if not temporary and list(interfaces()) == [name]:
+            temporary = name, activate(name, fast)
+        time.sleep(.1 if fast else .5)
         continue
       with listener(name, addr) as server:
         while link() == active:
@@ -138,7 +158,7 @@ def serve():
                                              stdin=conn, stdout=conn, start_new_session=True))
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
       print('USB SSH waiting:', exc, file=sys.stderr, flush=True)
-      time.sleep(4)
+      time.sleep(.4 if fast else 4)
 
 
 if __name__ == '__main__':
