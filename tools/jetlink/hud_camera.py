@@ -111,6 +111,8 @@ class CameraPublisher:
 
 
 class RemoteRoadCamera:
+  display_frame = None  # No raw sensor frame is attached to a JPEG preview.
+
   def __init__(self):
     self.is_wide = False
     self.texture = None

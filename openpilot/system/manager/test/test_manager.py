@@ -99,6 +99,16 @@ class TestManager:
     params.put("ClusterHud", "1")
     assert process.should_run(False, params, CP)
 
+  def test_only_selected_cluster_runs(self):
+    params = Params()
+    cp = car.CarParams.new_message()
+    for active, output in ((0, 1), (1, 1), (0, 0), (1, 0)):
+      params.put_int("ClusterHud", active)
+      params.put_int("ClusterHudOutput", output)
+      for started in (True, False):
+        assert managed_processes["carrot_cluster"].should_run(started, params, cp) == (active and not output)
+        assert managed_processes["jetson_cluster"].should_run(started, params, cp) == (active and output)
+
   def test_cluster_hud_allows_carrot_vision_processes(self):
     CP = car.CarParams.new_message()
     CP.notCar = False

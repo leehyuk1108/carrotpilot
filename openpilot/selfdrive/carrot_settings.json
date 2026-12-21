@@ -751,6 +751,7 @@
               "zh": "基本",
               "params": [
                 "ClusterHud",
+                "ClusterHudOutput",
                 "ClusterHudBrightness",
                 "ClusterHudOrientation",
                 "ClusterHudMirror",
@@ -7504,17 +7505,48 @@
       "group": "외부 HUD",
       "name": "ClusterHud",
       "title": "외부 HUD 활성화(0)",
-      "descr": "본체에 USB로 연결한 TURZX 9.2인치 화면이나 등록된 ESP32-S3 Wi-Fi 화면에 주행 정보를 띄웁니다.\n0: 끄기\n1: TURZX 9.2인치\n시동이 꺼지면 화면도 꺼집니다('외부 HUD 디버깅'을 1 이상으로 하면 계속 켜짐). Jetson에 연결한 HUD는 이 설정과 상관없이 켜집니다. 1로 켜 두는 동안에는 당근웹 내비 지도 영상 전송을 쓸 수 없습니다.",
+      "descr": "선택한 출력 기기에 USB로 연결한 TURZX 9.2인치 화면이나 등록된 ESP32-S3 Wi-Fi 화면에 주행 정보를 띄웁니다.\n0: 끄기\n1: TURZX 9.2인치\n시동이 꺼지면 화면도 꺼집니다('외부 HUD 디버깅'을 1 이상으로 하면 계속 켜짐). 이 설정은 콤마와 젯슨에 공통으로 적용됩니다. 1로 켜 두는 동안에는 당근웹 내비 지도 영상 전송을 쓸 수 없습니다.",
       "egroup": "CLUSTER HUD",
       "etitle": "External HUD Display(0)",
-      "edescr": "Shows driving info on a TURZX 9.2-inch screen connected to the device by USB, or on a registered ESP32-S3 Wi-Fi screen.\n0: Off\n1: TURZX 9.2 inch\nThe screen turns off with the ignition (set External HUD Debug to 1 or more to keep it on). A HUD connected to the Jetson starts regardless of this setting. While this is 1, the Carrot Web navigation map stream is unavailable.",
+      "edescr": "Shows driving info on a TURZX 9.2-inch screen connected to the device by USB, or on a registered ESP32-S3 Wi-Fi screen.\n0: Off\n1: TURZX 9.2 inch\nThe screen turns off with the ignition (set External HUD Debug to 1 or more to keep it on). This switch applies to both display hosts. While this is 1, the Carrot Web navigation map stream is unavailable.",
       "cgroup": "外部 HUD",
       "ctitle": "外部 HUD 显示(0)",
-      "cdescr": "在通过 USB 连接到主机的 TURZX 9.2 英寸屏幕，或已注册的 ESP32-S3 Wi-Fi 屏幕上显示行车信息。\n0：关闭\n1：TURZX 9.2 英寸\n熄火后屏幕也会关闭（把“外部 HUD 调试”设为 1 以上可保持常亮）。连接到 Jetson 的 HUD 不受此设置影响。设为 1 期间无法使用 Carrot 网页导航地图视频传输。",
+      "cdescr": "在通过 USB 连接到主机的 TURZX 9.2 英寸屏幕，或已注册的 ESP32-S3 Wi-Fi 屏幕上显示行车信息。\n0：关闭\n1：TURZX 9.2 英寸\n熄火后屏幕也会关闭（把“外部 HUD 调试”设为 1 以上可保持常亮）。此设置对两个设备均生效。设为 1 期间无法使用 Carrot 网页导航地图视频传输。",
       "min": 0,
       "max": 1,
       "default": 0,
       "unit": 1
+    },
+    {
+      "group": "외부 HUD",
+      "name": "ClusterHudOutput",
+      "title": "화면 출력 기기(0)",
+      "descr": "화면을 그려서 TURZX 9.2인치로 보낼 기기를 고릅니다. 모니터 USB를 선택한 기기에 꽂으세요. 젯슨은 USB로 페어링된 V3와 WIP-FR 계기판 서비스가 필요합니다. 주행 모델과 별개로 동작하며 설정은 두 기기가 공유합니다. 주차 중에 바꾸세요.",
+      "egroup": "CLUSTER HUD",
+      "etitle": "Display host(0)",
+      "edescr": "Connect the TURZX 9.2-inch USB cable to the selected renderer. Jetson requires a paired V3 USB connection and the WIP-FR cluster service. Both hosts share display settings independently of the driving model. Switch while parked.",
+      "cgroup": "外部 HUD",
+      "ctitle": "屏幕输出设备(0)",
+      "cdescr": "请将 9.2 英寸 TURZX 的 USB 线插到所选设备。Jetson 需要配对的 V3 USB 连接及 WIP-FR 仪表服务。两台设备共用显示设置，与驾驶模型无关。请停车后切换。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "select",
+      "options": {
+        "ko": [
+          "콤마",
+          "젯슨"
+        ],
+        "en": [
+          "comma",
+          "Jetson"
+        ],
+        "zh": [
+          "comma",
+          "Jetson"
+        ]
+      }
     },
     {
       "group": "외부 HUD",
@@ -7607,13 +7639,13 @@
       "group": "외부 HUD",
       "name": "ClusterHudEncoder",
       "title": "외부 HUD 인코더(0)",
-      "descr": "외부 HUD(TURZX)로 화면을 보낼 때 쓰는 압축 방식입니다.\n0: 자동(하드웨어 H264 → 소프트웨어 H264 → JPEG 순서로 되는 것을 씀)\n1: JPEG\n2: 하드웨어 H264\n3: 소프트웨어 H264(ffmpeg/libx264)\n바꾸면 HUD가 잠깐 다시 시작됩니다. 등록된 S3 Wi-Fi 화면은 이 값과 상관없이 JPEG를 씁니다.",
+      "descr": "외부 HUD(TURZX)로 화면을 보낼 때 쓰는 압축 방식입니다.\n0: 자동(하드웨어 H264 → 소프트웨어 H264 → JPEG 순서로 되는 것을 씀)\n1: JPEG\n2: 하드웨어 H264\n3: 소프트웨어 H264(ffmpeg/libx264)\n젯슨은 하드웨어 H264 대신 소프트웨어 H264를 쓰며 자동은 JPEG로 시작합니다. 바꾸면 HUD가 잠깐 다시 시작됩니다. 등록된 S3 Wi-Fi 화면은 이 값과 상관없이 JPEG를 씁니다.",
       "egroup": "CLUSTER HUD",
       "etitle": "External HUD Encoder(0)",
-      "edescr": "Compression used to send the picture to the external HUD (TURZX).\n0: Auto (uses the first that works: hardware H264 → software H264 → JPEG)\n1: JPEG\n2: Hardware H264\n3: Software H264 (ffmpeg/libx264)\nThe HUD restarts briefly when this changes. A registered S3 Wi-Fi screen always uses JPEG regardless of this setting.",
+      "edescr": "Compression used to send the picture to the external HUD (TURZX).\n0: Auto (uses the first that works: hardware H264 → software H264 → JPEG)\n1: JPEG\n2: Hardware H264\n3: Software H264 (ffmpeg/libx264)\nJetson uses software H264 for both H264 modes and JPEG for Auto. The HUD restarts briefly when this changes. A registered S3 Wi-Fi screen always uses JPEG regardless of this setting.",
       "cgroup": "外部 HUD",
       "ctitle": "外部 HUD 编码器(0)",
-      "cdescr": "向外部 HUD（TURZX）发送画面时使用的压缩方式。\n0：自动（按硬件 H264 → 软件 H264 → JPEG 的顺序使用可用的方式）\n1：JPEG\n2：硬件 H264\n3：软件 H264（ffmpeg/libx264）\n更改后 HUD 会短暂重启。已注册的 S3 Wi-Fi 屏幕不受此设置影响，始终使用 JPEG。",
+      "cdescr": "向外部 HUD（TURZX）发送画面时使用的压缩方式。\n0：自动（按硬件 H264 → 软件 H264 → JPEG 的顺序使用可用的方式）\n1：JPEG\n2：硬件 H264\n3：软件 H264（ffmpeg/libx264）\nJetson 自动模式使用 JPEG，两种 H264 模式均使用软件编码。更改后 HUD 会短暂重启。已注册的 S3 Wi-Fi 屏幕不受此设置影响，始终使用 JPEG。",
       "min": 0,
       "max": 3,
       "default": 0,

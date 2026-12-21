@@ -589,14 +589,16 @@ Bosch MRRevo14F 수신을 지원하는 버전에서 Bosch MRRevo14F 후보 차�
 
 화면 표시에는 36개 항목이 있습니다. 외부 HUD 항목은 별도 하드웨어의 화면 구성과 출력 방식을 조정합니다.
 
-`ClusterHud`(외부 HUD 활성화)는 **본체 USB에 직접 연결한 HUD 또는 등록된 ESP32-S3 Wi-Fi HUD**를 켜고 끄는 설정입니다. Jetson에 연결한 HUD는 이 값이 `0`이어도 자동 실행되며, 기본적으로 시동 OFF 시 화면을 끕니다. 시동 OFF에도 표시하려면 기존 `ClusterHudDebug`의 항상 켜기를 사용합니다. 밝기·화면 구성 설정은 Jetson HUD에도 적용됩니다.
+`ClusterHud`(외부 HUD 활성화)를 켠 뒤 **화면 표시 → 외부 HUD → 기본 → 화면 출력 기기**(`ClusterHudOutput`)에서 콤마(`0`, 기본) 또는 젯슨(`1`)을 고릅니다. 주차한 상태에서 바꾸고 TURZX 9.2인치 USB 케이블을 선택한 기기에 연결합니다. ESP32-S3 Wi-Fi 화면은 콤마 출력을 씁니다.
+
+젯슨을 선택하면 USB로 페어링된 V3 젯슨의 WIP-FR 계기판 서비스가 화면을 그리고 출력합니다. 주행 모델 선택은 그대로 유지됩니다. 외부 HUD의 표시 모드, 밝기, 회전, 테마, 차량 정보, 카메라와 FPS는 두 기기에서 공유합니다. 젯슨의 자동 인코더는 JPEG이며 H264 모드는 두 가지 모두 소프트웨어 인코딩을 씁니다. 커스텀 클러스터(`ClusterHudDisplayMode` 값 `3`)는 ACC 부팅 후 시동이 꺼져 있으면 기존 환영 화면을, 주행 데이터가 들어오면 주행 화면을 보여 줍니다. 전원이 끊기면 표시가 종료됩니다. USB가 끊기면 콤마로 자동 전환하지 않습니다. 기존 V2 젯슨의 독립 HUD는 이 설정을 사용하지 않습니다.
 
 S3 Wi-Fi 출력은 TURZX 9.2인치와 전원 공급 허브를 사용하며, C4와 S3가 같은 2.4GHz 네트워크에 연결되어야 합니다. [초기 등록 안내](../../../tools/esp32s3_display/README.md)에 따라 USB 자동 등록 또는 폰 설정 페이지의 등록 파일 가져오기를 한 번 진행하세요. 등록된 S3는 재부팅과 IP 변경 후 자동으로 다시 연결됩니다. 이 경로는 `ClusterHudEncoder` 선택과 무관하게 JPEG 품질 50·목표 15 FPS를 기본으로 사용하며, eGPU 활성 시 최대 10 FPS를 허용합니다(직접 USB는 기존 5 FPS). 실제 속도는 화면 내용과 무선 상태에 따라 달라지며, C4 차량 실측은 별도입니다. 등록 파일을 제거하고 HUD를 재시작하면 직접 USB 출력으로 돌아갑니다.
 
 S3 N16R8 보드 선택·배선·펌웨어 설치·폰/C4 등록은 [NAS 설치 설명서](https://upload.shind0.synology.me/models/carrot-s3/index.html)에서 진행할 수 있습니다. 펌웨어 ZIP도 같은 페이지에서 제공합니다. S3 1.1.0은 소등 응답 확인과 재시도를 추가했으며, 기존 등록을 보존하여 업데이트합니다.
 
 
-Jetson HUD에는 `jetSON` 아래에 Jetson 내부 센서의 최고 온도가 표시됩니다. 전체 내비게이션·그래프 화면에서는 우측 상단에 표시하며, 온도 정보가 3초 이상 갱신되지 않으면 `--°C`로 바뀝니다. 각 센서의 장치 설정 온도 한계보다 5°C 낮은 지점부터 상단에 온도 높음 경고, 한계 도달 시 과열 경고를 표시합니다. 예를 들어 성능 제한 온도가 99°C인 장치는 94°C부터 사전 경고합니다. 경고가 나타나면 팬과 통풍 상태를 확인하세요. 차량 운전 경고가 우선 표시되며, 이 온도 표시는 본체 온도·메모리 통계와 구분됩니다. 이 기능은 업데이트된 Jetson HUD 소프트웨어가 필요합니다.
+V2 Jetson HUD에는 `jetSON` 아래에 Jetson 내부 센서의 최고 온도가 표시됩니다. 전체 내비게이션·그래프 화면에서는 우측 상단에 표시하며, 온도 정보가 3초 이상 갱신되지 않으면 `--°C`로 바뀝니다. 각 센서의 장치 설정 온도 한계보다 5°C 낮은 지점부터 상단에 온도 높음 경고, 한계 도달 시 과열 경고를 표시합니다. 예를 들어 성능 제한 온도가 99°C인 장치는 94°C부터 사전 경고합니다. 경고가 나타나면 팬과 통풍 상태를 확인하세요. 차량 운전 경고가 우선 표시되며, 이 온도 표시는 본체 온도·메모리 통계와 구분됩니다. 이 기능은 업데이트된 Jetson HUD 소프트웨어가 필요합니다.
 
 `CarrotVisionEnabled`를 켜면 외부 HUD와 웹 카메라뷰를 함께 사용할 수 있습니다. 동시 영상 사용 시 기기 부하가 증가할 수 있습니다. 사용 방법은 [웹당근 안내](carrot-web.md)를 참고하세요.
 
@@ -607,7 +609,7 @@ Jetson HUD에는 `jetSON` 아래에 Jetson 내부 센서의 최고 온도가 표
 | 정보 표시 | `NewUiLeadInfo`, `ShowDebugUI`, `ShowTpms`, `ShowDateTime`, `ShowPathEnd`, `ShowDeviceState`, `ShowLaneInfo`, `ShowRadarInfo`, `ShowRouteInfo`, `ShowPlotMode` | 주행 화면의 디버그, 타이어, 시간, 차선, 레이더와 경로 정보, C4 new ui 앞차 상대속도·거리 |
 | 경로 표시 | `ShowPathMode`, `ShowPathColor`, `ShowPathColorCruiseOff`, `ShowPathModeLane`, `ShowPathColorLane` | 레인리스·레인모드·크루즈 OFF 상태의 경로 모양과 색상 |
 | 밝기·주행화면 | `ShowCustomBrightness`, `ShowModelView`, `ShowCameraWithCluster` | 주행 중 밝기, 카메라·모델 표시 조합과 외부 HUD 연결 중 본체 카메라 표시 |
-| 외부 HUD·기본 | `ClusterHud`, `ClusterHudBrightness`, `ClusterHudOrientation`, `ClusterHudMirror`, `ClusterHudTheme`, `ClusterNaviMapTheme`, `ClusterNaviMapType`, `ClusterNaviMapFps`, `NavdyAmbientDarkOff` | TURZX 외부 HUD, 밝기, 화면 회전, 미러링과 지도 테마, 불빛 없는 어두운 길에서 Navdy 앰비언트 끄기 |
+| 외부 HUD·기본 | `ClusterHud`, `ClusterHudOutput`, `ClusterHudBrightness`, `ClusterHudOrientation`, `ClusterHudMirror`, `ClusterHudTheme`, `ClusterNaviMapTheme`, `ClusterNaviMapType`, `ClusterNaviMapFps`, `NavdyAmbientDarkOff` | TURZX 외부 HUD, 밝기, 화면 회전, 미러링과 지도 테마, 불빛 없는 어두운 길에서 Navdy 앰비언트 끄기 |
 | 외부 HUD·화면·카메라 | `ClusterHudDisplayMode`, `ClusterScreenPreview`, `ClusterHudEncoder`, `ClusterHudFps`, `ClusterHudScreenMode`, `ClusterHudPanelLayout`, `ClusterHudCameraViewMode` | 표시 모드(레이아웃), 인코더와 화면·카메라·좌우 패널 구성 |
 | 외부 HUD·차량 카드 | `ClusterHudVehicleSlot1`~`ClusterHudVehicleSlot4` | 표시 모드 2 오른쪽 차량 카드의 칸별 표시 값. 당근웹 이쁘니 모드의 차량 칸도 같은 값을 씁니다(5초마다 읽음) |
 | 외부 HUD·레이더 표시 | `ClusterHudRadarInfo`, `ClusterHudRadarDisplay`, `ClusterHudRadarSourceColor` | 외부 HUD의 레이더 정보와 색상 |

@@ -136,9 +136,14 @@ def main():
     while not (settings.get_int('ClusterHud') == 1 and
                (settings.get_bool('IsOnroad') or settings.get_int('ClusterHudDebug') >= 1)):
       time.sleep(.2)
+  cluster, display_metrics = configure(DisplayParams)
+  run_legacy(cluster, display_metrics)
+
+
+def configure(params_type):
   from openpilot.cereal import log
   params_module = types.ModuleType('openpilot.common.params')
-  params_module.Params = DisplayParams
+  params_module.Params = params_type
   sys.modules[params_module.__name__] = params_module
   messaging = types.ModuleType('openpilot.cereal.messaging')
   messaging.SubMaster = RemoteSubMaster
@@ -193,8 +198,13 @@ def main():
     def read(self):
       return self.receiver.decode(read_snapshot())
   cluster_live.PhoneMediaReader = RemotePhoneMediaReader
-  vehicle_stats = VehicleSystemStats()
   import main as cluster
+  return cluster, display_metrics
+
+
+def run_legacy(cluster, display_metrics):
+  from hud_stats import VehicleSystemStats, VehicleNetworkAddress
+  vehicle_stats = VehicleSystemStats()
   from hud_health import HealthRenderer
   cluster.ClusterUiRenderer = HealthRenderer
   if '--help' not in sys.argv:

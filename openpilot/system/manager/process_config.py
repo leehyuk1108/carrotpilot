@@ -250,8 +250,18 @@ def c3x_lite(started: bool, params: Params, CP: car.CarParams) -> bool:
 
 
 
+def jetson_display_selected(params):
+  try:
+    return params.get_int("ClusterHudOutput") == 1
+  except Exception:
+    # Older native Params builds know only the direct USB output.
+    return False
+
 def enable_cluster_hud(started, params, CP: car.CarParams) -> bool:
-  return cluster_hud_active(params)
+  return cluster_hud_active(params) and not jetson_display_selected(params)
+
+def enable_jetson_cluster(started, params, CP: car.CarParams) -> bool:
+  return cluster_hud_active(params) and jetson_display_selected(params)
 
 procs = [
   DaemonProcess("manage_athenad", "openpilot.system.athena.manage_athenad", "AthenadPid"),
@@ -357,6 +367,8 @@ procs = [
   # in the kernel and stop it for good (2026-12-16, comma-7dfede6f), so this starts like the other mid-drive daemons.
   PythonProcess("carrot_cluster", "openpilot.selfdrive.carrot.cluster_autorun", enable_cluster_hud, restart_if_crash=True,
                 spawn=True),
+
+  PythonProcess("jetson_cluster", "openpilot.selfdrive.carrot.jetson_cluster", enable_jetson_cluster, restart_if_crash=True, spawn=True),
 
   #Xiaoge data broadcaster (conditional on ShareData param)
   # Starts after onroad readiness, when manager already has live IPC mappings.

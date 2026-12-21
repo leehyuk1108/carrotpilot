@@ -1,0 +1,144 @@
+"""Run the installed WIP-FR cluster unmodified on the Jetson GPU and its local USB panel."""
+from pathlib import Path
+import sys
+import time
+
+from cluster_link import PACKET, RUN, hud
+import hud as bridge
+
+hud.HUD_PACKET = PACKET
+CONNECTED = RUN / 'connected'
+STORE = Path('/var/lib/hl-cluster/screens.json')
+
+
+def event(message):
+  print(f'WIP-FR {time.clock_gettime(time.CLOCK_BOOTTIME):.3f} {message}', flush=True)
+
+
+def current():
+  record = hud.read_snapshot()
+  return record[1] if record else {}
+
+
+class Params(bridge.DisplayParams):
+  def get(self, key, *args, **kwargs):
+    if key == 'ClusterHud':
+      data = current().get('params', {})
+      import base64
+      return b'1' if all(base64.b64decode(data.get(k, '')) == b'1' for k in (key, 'ClusterHudOutput')) else b'0'
+    return super().get(key, *args, **kwargs)
+
+  def put_bool_nonblocking(self, key, value):
+    if key == 'ClusterHudConnected':
+      if value:
+        CONNECTED.touch()
+      else:
+        CONNECTED.unlink(missing_ok=True)
+
+
+def configure():
+  cluster, _ = bridge.configure(Params)
+  import cluster_screens as screens
+  import cluster_usb_display as usb
+  from openpilot.common import usbgpu_bus_lock as bus
+  bus.USBGPU_BUS_LOCK_PATH = str(RUN / 'usb.lock')
+  usb._usbgpu_reset_protected = lambda: True
+  cluster.usbgpu_startup_expected = lambda: False
+  cluster.read_door = lambda: current().get('door')
+
+  class Inputs(cluster.ClusterScreenInputs):
+    def __init__(self):
+      super().__init__()
+      snapshot = screens.load_snapshot(STORE) if STORE.exists() else screens.Snapshot.from_json(current().get('saved', {}))
+      self.director = screens.ScreenDirector(snapshot=snapshot, save=lambda data: screens.save_snapshot(data, STORE))
+
+    def _offroad_values(self, now):
+      return current().get('readings', {})
+
+  class Gate(cluster.ClusterHudOutputGateParamReader):
+    def allowed(self):
+      return bool(current()) and super().allowed()
+
+  class Rate(cluster.ClusterUsbFpsReader):
+    def read(self):
+      return self._configured_fps()
+
+  class LocalDisplay(usb.TuringUsbDisplay):
+    announced = False
+
+    def ready(self):
+      if not self.announced and self.brightness > 0 and not self._frame_error_count:
+        event('first_lit_transfer')
+        self.announced = True
+
+    def send_jpeg(self, frame):
+      super().send_jpeg(frame)
+      self.ready()
+
+    def send_h264_chunk(self, *args, **kwargs):
+      super().send_h264_chunk(*args, **kwargs)
+      self.ready()
+
+  cluster.create_display = LocalDisplay
+  cluster.ClusterScreenInputs = Inputs
+  cluster.ClusterHudOutputGateParamReader = Gate
+  resolve = cluster.resolve_usb_output_rate
+
+  def rate(args):
+    target = Rate(fps_param=True)
+    fps = target.read()
+    return fps, 'ClusterHudFps', target, int(fps), True
+
+  cluster.resolve_usb_output_rate = lambda args: rate(args) if args.output == 'usb' else resolve(args)
+  return cluster
+
+
+def arguments(encoder, fps):
+  # The comma native H264 backend uses Qualcomm hardware. Use libx264 for an explicit H264 request here.
+  codec = (['--usb-codec', 'h264', '--usb-h264-backend', 'ffmpeg', '--usb-h264-ffmpeg-encoder', 'libx264']
+           if encoder in (2, 3) else ['--usb-codec', 'jpeg', '--usb-jpeg-quality', '85'])
+  return [__file__, '--input', 'live', '--output', 'usb', '--cluster-hud-mode', '1', '--cluster-hud-encoder', str(encoder),
+          '--fps', str(fps), '--usb-display-fps', str(fps), *codec]
+
+
+def start(cluster):
+  import cluster_screens as screens
+  params = Params()
+  gate = cluster.ClusterHudOutputGateParamReader()
+  connected = False
+  previous_door = None
+  while True:
+    data = current()
+    if not data or params.get_int('ClusterHud') != 1:
+      time.sleep(.1)
+      continue
+    if not connected:
+      event('comma_data')
+      connected = True
+    onroad = params.get_bool('IsOnroad')
+    door = data.get('door')
+    first = not (RUN / 'boot-seen').exists()
+    if first:
+      (RUN / 'boot-seen').touch()
+    if first or (door is True and previous_door is False):
+      hold = screens.read_hold()
+      if (not onroad and params.get_int('ClusterHudDisplayMode') == 3 and not screens.read_quiet()
+          and (hold is None or hold[0] == screens.WELCOME)):
+        screens.write_hold(screens.WELCOME, time.time() + screens.WELCOME_S)  # noqa: TID251
+    if door is not None:
+      previous_door = door
+    if gate.allowed() and cluster.find_supported_usb_product(cluster.product_id_for_hud_mode(1)) is not None:
+      break
+    time.sleep(.12)
+
+  sys.argv = arguments(params.get_int('ClusterHudEncoder'), params.get_int('ClusterHudFps') or 10)
+  event('render_start')
+  try:
+    cluster.main(exit_on_error=False)
+  finally:
+    CONNECTED.unlink(missing_ok=True)
+
+
+if __name__ == '__main__':
+  event('start')
+  start(configure())

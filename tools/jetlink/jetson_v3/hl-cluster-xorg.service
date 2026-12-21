@@ -1,0 +1,12 @@
+[Unit]
+Description=WIP-FR local graphics on the Jetson USB display host
+After=local-fs.target nvpmodel.service
+PartOf=hl-cluster.service
+
+[Service]
+RuntimeDirectory=carrot-jetlink-xorg
+RuntimeDirectoryMode=0755
+ExecStartPre=/usr/bin/python3 -IB /opt/hl-cluster/tools/jetlink/xorg_auth.py jetlink
+ExecStart=/usr/lib/xorg/Xorg :1 -config /etc/X11/xorg.conf -auth /run/carrot-jetlink-xorg/Xauthority -nolisten tcp -noreset -novtswitch vt3
+Restart=on-failure
+RestartSec=3
