@@ -54,3 +54,34 @@ def test_handshake_does_not_report_an_unplugged_panel(monkeypatch, tmp_path, sta
   link.receive(BytesIO(link.SIZE.pack(0)), output)
   assert output.getvalue() == str(status).encode()
   assert not link.PACKET.exists()
+
+
+def test_only_the_comma_gadget_qualifies(tmp_path):
+  import acc_role
+  role = tmp_path / 'role'
+  device = tmp_path / '2-2'
+  device.mkdir()
+  role.write_text('device')
+  (device / 'idVendor').write_text('1209')
+  (device / 'idProduct').write_text('0001')
+  assert not acc_role.comma_attached(role, tmp_path)
+  role.write_text('host')
+  assert acc_role.comma_attached(role, tmp_path)
+  (device / 'idProduct').write_text('0002')
+  assert not acc_role.comma_attached(role, tmp_path)
+
+
+@pytest.mark.parametrize('after,expected', [(0, []), (3, ['host']), (100, ['host', 'auto'])])
+def test_acc_usb_host_falls_back_to_pc_after_one_window(after, expected):
+  from contextlib import nullcontext
+  from types import SimpleNamespace
+  import acc_role
+  actions = []
+  ticks = []
+  policy = SimpleNamespace(validate_platform=lambda: None, policy_lock=nullcontext, wait_ready=lambda: None,
+                           SysfsPolicy=lambda _: None, assert_inference_stopped=lambda: None,
+                           apply_policy=lambda io, mode: actions.append(mode))
+  driver = SimpleNamespace(select_host=lambda: actions.append('host'))
+  acc_role.prefer_comma(policy, driver, lambda: len(ticks) >= after, lambda: len(ticks) / 10, ticks.append)
+  assert actions == expected
+  assert len(ticks) <= 80
