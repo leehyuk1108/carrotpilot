@@ -1,0 +1,29 @@
+[Unit]
+Description=HL NX ACC welcome for TURZX 9.2
+After=local-fs.target
+ConditionPathExists=/opt/hl-welcome/welcome.jpg
+
+[Service]
+Type=simple
+User=jetlink
+SupplementaryGroups=plugdev
+RuntimeDirectory=hl-welcome
+RuntimeDirectoryMode=0700
+StateDirectory=hl-welcome
+StateDirectoryMode=0700
+RuntimeDirectoryPreserve=restart
+WorkingDirectory=/run/hl-welcome
+Environment=PYTHONPATH=/opt/hl-welcome:/opt/carrot-jetlink/current
+Environment=TZ=Asia/Seoul
+ExecStart=/opt/carrot-jetlink/venv/bin/python3 -Bs /opt/hl-welcome/welcome.py serve
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+TimeoutStopSec=5
+
+[Install]
+WantedBy=multi-user.target
