@@ -57,17 +57,35 @@ function runtime_dependencies_inputs {
   ls -l "$DIR/third_party/wheels" || return 1
 }
 
+# Paths no SConstruct or SConscript reads: the web settings app and its server, the remote worker, docs, Markdown and
+# the update notes. Most updates touch only these, and keying the stamp on the commit made each of them pay a full
+# SCons pass at the next boot with nothing to build (2026-12-21 13:12, a web-only update: 14 s behind the build screen).
+BUILD_IGNORED_PATHS=(
+  ':(exclude)openpilot/selfdrive/carrot/web'
+  ':(exclude)openpilot/selfdrive/carrot/server'
+  ':(exclude)openpilot/selfdrive/carrot/update_notes.json'
+  ':(exclude)openpilot/tools/carrot_remote'
+  ':(exclude)docs'
+  ':(exclude,glob)**/*.md'
+)
+
+function build_sources {
+  # Every other tracked file by content (index entries, so submodule commits too), uncommitted edits to them by
+  # content and untracked names among them. Run in the checkout, with pipefail.
+  git ls-files -s -- . "${BUILD_IGNORED_PATHS[@]}" | sha256sum || return 1
+  git status --porcelain=v1 --untracked-files=normal -- . "${BUILD_IGNORED_PATHS[@]}" || return 1
+  git diff HEAD --binary --no-ext-diff -- . "${BUILD_IGNORED_PATHS[@]}" | sha256sum || return 1
+}
+
 function build_inputs {
-  # What decides what SCons builds (SConstruct and the SConscripts read nothing else): the commit, uncommitted edits
-  # by content, untracked file names, the OS image (compiler, system headers and libraries), bundled packages, the
-  # environment the build reads, and the SCons state file, which every build or clean rewrites.
+  # What decides what SCons builds (SConstruct and the SConscripts read nothing else): the sources it can read, the
+  # OS image (compiler, system headers and libraries), bundled packages, the environment the build reads, and the
+  # SCons state file, which every build or clean rewrites.
   (
     set -o pipefail
     cd "$DIR" || exit 1
-    echo "build-v1"
-    git rev-parse HEAD || exit 1
-    git status --porcelain=v1 --untracked-files=normal || exit 1
-    git diff HEAD --binary --no-ext-diff | sha256sum || exit 1
+    echo "build-v2"
+    build_sources || exit 1
     cat /VERSION || exit 1
     uname -r || exit 1
     ls -A "$PYDEPS" || exit 1
