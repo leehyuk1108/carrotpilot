@@ -86,7 +86,7 @@ def planner_section():
   update = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == 'update')
   lo = next(i for i, n in enumerate(update.body) if isinstance(n, ast.Assign)
             and ast.unparse(n.targets[0]) == 'output_a_target_e2e')
-  assert isinstance(update.body[lo + 1], ast.If) and 'autospeed_enabled' in ast.unparse(update.body[lo + 1].test)
+  assert isinstance(update.body[lo + 1], ast.If) and 'e2e_1p0' in ast.unparse(update.body[lo + 1].test)
   assert ast.unparse(update.body[lo + 2].targets[0]) == 'output_should_stop_e2e'
   return compile(ast.Module(body=update.body[lo:lo + 2], type_ignores=[]), str(LIB / 'longitudinal_planner.py'), 'exec')
 
@@ -103,16 +103,14 @@ class Recorder:
     self.resets += 1
 
 
-@pytest.mark.parametrize('enabled,mode,reset_state,applied', [
-  (False, 'acc', False, False), (False, 'blended', False, False), (True, 'acc', False, False),
-  (True, 'blended', True, False), (True, 'blended', False, True)])
-def test_planner_applies_it_only_in_blended_with_the_toggle(enabled, mode, reset_state, applied):
+@pytest.mark.parametrize('e2e_1p0,reset_state,applied', [(False, False, False), (True, True, False), (True, False, True)])
+def test_planner_applies_it_only_in_the_1p0_structure(e2e_1p0, reset_state, applied):
   rec = Recorder()
   m = model()
   m.action = SimpleNamespace(desiredAcceleration=.7)
   sm = {'modelV2': m, 'liveParameters': SimpleNamespace(roll=.01), 'selfdriveState': SimpleNamespace(personality=P.standard),
         'carState': SimpleNamespace(vEgo=12.)}
-  state = SimpleNamespace(autospeed_enabled=enabled, mpc=SimpleNamespace(mode=mode), autospeed=rec)
+  state = SimpleNamespace(e2e_1p0=e2e_1p0, autospeed=rec)
   ns = {'self': state, 'sm': sm, 'reset_state': reset_state}
   exec(planner_section(), ns)
   assert ns['output_a_target_e2e'] == (42. if applied else .7)
@@ -142,3 +140,104 @@ def test_planner_reads_the_toggle_each_second():
     exec(compile(ast.Module(body=[block], type_ignores=[]), 'planner', 'exec'), ns | {'self': self})
     assert self.autospeed_enabled is enabled
     assert asp.AUTOSPEED_PARAM in reads
+
+
+def update_nodes():
+  tree = ast.parse((LIB / 'longitudinal_planner.py').read_text(encoding='utf-8'))
+  cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'LongitudinalPlanner')
+  return next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == 'update').body
+
+
+@pytest.mark.parametrize('enabled,experimental,carrot_mode,expected_mode,structure', [
+  (True, True, 'blended', 'lead', True),      # driver's experimental mode with the toggle
+  (False, True, 'blended', 'blended', False),  # toggle off: blended as before
+  (True, False, 'blended', 'blended', False),  # Carrot's own e2ePrepare blend without experimental mode
+  (True, True, 'acc', 'acc', False),           # Carrot start hold forces acc
+  (True, False, 'acc', 'acc', False)])
+def test_1p0_structure_only_in_the_drivers_experimental_mode(enabled, experimental, carrot_mode, expected_mode, structure):
+  body = update_nodes()
+  lo = next(i for i, n in enumerate(body) if isinstance(n, ast.Assign) and ast.unparse(n.targets[0]) == 'e2e_1p0_prev')
+  code = compile(ast.Module(body=body[lo:lo + 3], type_ignores=[]), 'planner', 'exec')
+  state = SimpleNamespace(autospeed_enabled=enabled, e2e_1p0=False, mpc=SimpleNamespace(mode=carrot_mode),
+                          output_a_target=.3, a_cruise=-1.)
+  exec(code, {'self': state, 'sm': {'selfdriveState': SimpleNamespace(experimentalMode=experimental)}})
+  assert state.mpc.mode == expected_mode and state.e2e_1p0 is structure
+  # entering the structure restarts the set speed ramp from the last output, not a stale value
+  assert state.a_cruise == (.3 if structure else -1.)
+  state.output_a_target, state.mpc.mode = -.2, carrot_mode
+  exec(code, {'self': state, 'sm': {'selfdriveState': SimpleNamespace(experimentalMode=experimental)}})
+  assert state.a_cruise == (.3 if structure else -1.)
+
+
+def selection():
+  body = update_nodes()
+  node = next(n for n in body if isinstance(n, ast.If) and ast.unparse(n.test) == "self.mpc.mode == 'acc'"
+              and n.orelse and isinstance(n.orelse[0], ast.If) and ast.unparse(n.orelse[0].test) == 'self.e2e_1p0')
+  return compile(ast.Module(body=[node], type_ignores=[]), 'planner', 'exec')
+
+
+def run_selection(mpc=1., e2e=1., stop_mpc=False, stop_e2e=False, v_ego=20., v_cruise=30., set_kph=108., carrot_kph=108.,
+                  a_cruise=0., prev=0., force=False):
+  from openpilot.selfdrive.controls.lib import longitudinal_planner as lp
+  state = SimpleNamespace(e2e_1p0=True, mpc=SimpleNamespace(mode='lead', source='lead0'), a_cruise=a_cruise,
+                          v_cruise_kph=carrot_kph, v_desired_filter=SimpleNamespace(x=v_ego), dt=.05)
+  ns = {n: getattr(lp, n) for n in ('np', 'math', 'get_cruise_accel', 'should_stop_1p0', 'A_CRUISE_MIN_E2E', 'A_FORCE_DECEL_MIN',
+                                     'A_CRUISE_MIN', 'ACCEL_MIN', 'ACCEL_MAX')}
+  ns |= {'self': state, 'output_a_target_mpc': mpc, 'output_should_stop_mpc': stop_mpc, 'output_v_target_mpc': v_ego + mpc * .3,
+         'output_a_target_e2e': e2e, 'output_should_stop_e2e': stop_e2e, 'output_v_target_now_e2e': v_ego + e2e * .3,
+         'force_slow_decel': force, 'v_cruise_kph': set_kph, 'v_cruise': v_cruise, 'v_ego': v_ego, 'action_t': .3,
+         'a_target_prev': prev}
+  exec(selection(), ns)
+  return state, ns
+
+
+def test_get_cruise_accel_is_openpilot_1p0():
+  from openpilot.selfdrive.controls.lib.longitudinal_planner import get_cruise_accel, ACCEL_MAX
+  j20 = np.interp(20., [0., 10., 25., 40.], [1.6, 1.2, .8, .6])
+  assert get_cruise_accel(30., 20., 0., 0., .05) == pytest.approx(j20 * .05)    # rises at the jerk limit
+  assert get_cruise_accel(50., 20., ACCEL_MAX, ACCEL_MAX, .05) == pytest.approx(ACCEL_MAX)  # capped
+  assert get_cruise_accel(10., 20., -.5, -.5, .05) == pytest.approx(-.5)        # floor
+  assert get_cruise_accel(10., 20., 0., -1.5, .05) == pytest.approx(-.5)        # follows a lower output down to the floor
+  assert get_cruise_accel(20.2, 20., -1., -1., .05) == pytest.approx(-1. + j20 * .05)
+
+
+@pytest.mark.parametrize('mpc,e2e,a_cruise,source', [(-.4, .8, 1., 'lead0'), (1., .3, 1., 'e2e'), (1., 1.2, .0, 'cruise')])
+def test_1p0_takes_the_lowest_candidate(mpc, e2e, a_cruise, source):
+  state, ns = run_selection(mpc=mpc, e2e=e2e, a_cruise=a_cruise, prev=a_cruise)
+  lowest = min(mpc, e2e, state.a_cruise)
+  assert ns['output_a_target'] == pytest.approx(lowest) and state.mpc.source == source
+  assert ns['output_v_target_now'] == pytest.approx(20. + lowest * .3)
+
+
+def test_1p0_should_stop_from_any_candidate_and_clip():
+  assert run_selection(stop_e2e=True)[0].output_should_stop
+  assert run_selection(stop_mpc=True)[0].output_should_stop
+  assert not run_selection()[0].output_should_stop
+  _, ns = run_selection(mpc=-9.)
+  from openpilot.selfdrive.controls.lib.longitudinal_planner import ACCEL_MIN
+  assert ns['output_a_target'] == ACCEL_MIN
+
+
+@pytest.mark.parametrize('carrot_kph,force,floor', [(108., False, -.5), (60., False, -2.), (108., True, -1.2)])
+def test_1p0_set_speed_floor(carrot_kph, force, floor):
+  # the driver's own set speed eases at -0.5 like openpilot 1.0; Carrot's camera/map/traffic limits and forceDecel brake harder
+  state, _ = run_selection(mpc=1., e2e=1., v_ego=40., v_cruise=0. if force else carrot_kph / 3.6, carrot_kph=carrot_kph,
+                           force=force, a_cruise=-.4, prev=-3.)
+  assert state.a_cruise == pytest.approx(floor)
+
+
+def test_boost_is_off_for_a_plan_without_times():
+  # a position with x but no t (simulator model) must not raise and must not boost
+  ab = asp.AccelBoost(.05)
+  plan = SimpleNamespace(position=SimpleNamespace(x=[0., 10., 300.], t=[]))
+  for _ in range(40):
+    assert ab.update(P.aggressive, plan, 10., .5, 0.) == pytest.approx(.5)
+
+
+def test_1p0_survives_a_nan_set_speed_and_nan_candidates():
+  state, ns = run_selection(v_cruise=float('nan'), a_cruise=float('nan'), prev=.2)
+  assert np.isfinite(state.a_cruise) and np.isfinite(ns['output_a_target'])
+  state, ns = run_selection(mpc=float('nan'), e2e=.4, a_cruise=1., prev=1.)
+  assert ns['output_a_target'] == pytest.approx(.4) and state.mpc.source == 'e2e'
+  state, ns = run_selection(mpc=float('nan'), e2e=float('nan'), v_cruise=float('nan'), a_cruise=float('nan'), prev=float('nan'))
+  assert np.isfinite(ns['output_a_target'])

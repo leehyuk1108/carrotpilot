@@ -67,7 +67,8 @@ class AccelBoost:
     bias, gain = get_accel_boost(personality)
     pos = model.position
     # m/s the plan's average speed over the next 10 s (distance / time) runs ahead of the current speed
-    plan_ahead = pos.x[-1] / pos.t[-1] - max(v_ego, 1.0) if len(pos.x) and pos.t[-1] > 0 else PLAN_GATE[0]
+    plan_ahead = pos.x[-1] / pos.t[-1] - max(v_ego, 1.0) if len(pos.x) and len(pos.t) == len(pos.x) and pos.t[-1] > 0 \
+      else PLAN_GATE[0]
     self.plan_ahead_filter.update(plan_ahead)
     # clear road ahead, none while slowing for a curve
     gate = float(np.interp(self.plan_ahead_filter.x, PLAN_GATE, [0.0, 1.0])) if curve_offset == 0.0 else 0.0

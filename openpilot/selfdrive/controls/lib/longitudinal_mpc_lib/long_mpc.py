@@ -339,7 +339,7 @@ class LongitudinalMpc:
                   a_change_cost_factor=1.0,
                   jerk_cost_factor=1.0):
     #jerk_factor = get_jerk_factor(personality)
-    if self.mode == 'acc':
+    if self.mode in ('acc', 'lead'):
       a_change_cost = get_a_change_cost(
         prev_accel_constraint, a_change_cost_starting, a_change_cost_factor,
       )
@@ -354,7 +354,7 @@ class LongitudinalMpc:
     else:
       raise NotImplementedError(f'Planner mode {self.mode} not recognized in planner cost set')
     self.a_change_cost = float(a_change_cost)
-    self.jerk_cost_factor = float(applied_jerk_cost_factor if self.mode == 'acc' else 1.0)
+    self.jerk_cost_factor = float(applied_jerk_cost_factor if self.mode in ('acc', 'lead') else 1.0)
     self.set_cost_weights(cost_weights, constraint_cost_weights)
 
   def update_predicted_danger_margin(self, lead, lead_obstacle, t_follow, comfort_brake, stop_distance):
@@ -437,7 +437,7 @@ class LongitudinalMpc:
       desired_follow_distance(v_ego, lead_v_1, comfort_brake, stop_distance, t_follow),
     ])
 
-    if mode == 'blended':
+    if mode in ('blended', 'lead'):
       stop_x = 1000.0
     else:
       v_cruise, stop_x, mode = carrot.v_cruise, carrot.stop_dist, carrot.mode
@@ -500,6 +500,15 @@ class LongitudinalMpc:
       #safe_distance = lead_0_obstacle[0] - get_safe_obstacle_distance(v_ego, comfort_brake, stop_distance)
       self.lead_danger_factor = LEAD_DANGER_FACTOR
       self.params[:,5] = self.lead_danger_factor
+
+    elif mode == 'lead':
+      # openpilot 1.0 structure (Autospeed): leads only. Set speed and the model are separate
+      # candidates in the planner, so no cruise or traffic-stop obstacle here.
+      self.lead_danger_factor = LEAD_DANGER_FACTOR
+      self.params[:,5] = self.lead_danger_factor
+      x_obstacles = np.column_stack([lead_0_obstacle, lead_1_obstacle])
+      self.source = SOURCES[np.argmin(x_obstacles[0])]
+      x[:], v[:], a[:], j[:] = 0.0, 0.0, 0.0, 0.0
 
     elif mode == 'blended':
       self.params[:,5] = 1.0
@@ -648,7 +657,7 @@ class LongitudinalMpc:
         self.time_qp_solution += trial_times[1]
         self.time_linearization += trial_times[2]
         self.time_integrator += trial_times[3]
-    if mode == 'acc':
+    if mode in ('acc', 'lead'):
       self.update_predicted_danger_margin(radarstate.leadOne, lead_0_obstacle, t_follow, comfort_brake, stop_distance)
 
     if (np.any(lead_xv_0[FCW_IDXS,0] - self.x_sol[FCW_IDXS,0] < CRASH_DISTANCE) and

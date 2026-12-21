@@ -153,3 +153,18 @@ def test_recorded_roadside_returns_cannot_brake_without_selected_leads(target):
   expected, _ = run_update(selected_status=False)
   np.testing.assert_array_equal(actual.params, expected.params)
   assert actual.source == expected.source == 'cruise'
+
+
+def test_lead_mode_keeps_only_the_lead_obstacles():
+  # openpilot 1.0 structure (ExperimentalAutospeed): set speed and model are planner candidates,
+  # so the 'lead' MPC carries no cruise or traffic-stop obstacle and no model reference.
+  lead, times = run_update(mode="lead", stop_x=5.)
+  acc, _ = run_update(mode="acc", stop_x=5.)
+  far, _ = run_update(mode="lead", stop_x=1000.)
+  np.testing.assert_array_equal(lead.params, far.params)
+  assert np.all(lead.params[:,2] >= acc.params[:,2]) and np.any(lead.params[:,2] > acc.params[:,2])
+  assert lead.source == "lead0"
+  np.testing.assert_array_equal(lead.params[:,5], np.full(13, .8))
+  np.testing.assert_array_equal(lead.yref[:,1:4], np.zeros((13, 3)))
+  assert lead.weight_calls == acc.weight_calls
+  assert lead.predicted_danger_margin == acc.predicted_danger_margin

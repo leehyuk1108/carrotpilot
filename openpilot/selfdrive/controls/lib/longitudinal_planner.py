@@ -51,6 +51,12 @@ A_CRUISE_MIN = -2.0 #-1.2
 A_CRUISE_MAX_VALS = [1.6, 1.2, 0.8, 0.6]
 A_CRUISE_MAX_BP = [0., 10.0, 25., 40.]
 CONTROL_N_T_IDX = ModelConstants.T_IDXS[:CONTROL_N]
+# openpilot 1.0 structure (ExperimentalAutospeed in experimental mode): the set speed is
+# its own candidate with this ramp instead of an obstacle inside the MPC.
+A_CRUISE_MIN_E2E = -0.5
+A_FORCE_DECEL_MIN = -1.2
+J_CRUISE_BP = [0., 10.0, 25., 40.]
+J_CRUISE_VALS = [1.6, 1.2, 0.8, 0.6]
 ALLOW_THROTTLE_THRESHOLD = 0.5
 MIN_ALLOW_THROTTLE_SPEED = 2.5
 RESET_DECEL_RAMP_TIME = 2.0
@@ -58,6 +64,16 @@ RESET_DECEL_RAMP_TIME = 2.0
 
 def get_max_accel(v_ego):
   return np.interp(v_ego, A_CRUISE_MAX_BP, A_CRUISE_MAX_VALS)
+
+def get_cruise_accel(v_cruise, v_ego, a_cruise_prev, a_target_prev, dt, a_min=A_CRUISE_MIN_E2E):
+  target_accel = np.clip(v_cruise - v_ego, a_min, ACCEL_MAX)
+  j_cruise = np.interp(v_ego, J_CRUISE_BP, J_CRUISE_VALS)
+  return float(np.clip(target_accel, min(a_cruise_prev, a_target_prev) - j_cruise * dt, a_cruise_prev + j_cruise * dt))
+
+
+def should_stop_1p0(v_ego, a_target):
+  return bool(v_ego < 0.3 and a_target < 0.1)
+
 
 def get_coast_accel(pitch):
   return np.sin(pitch) * -5.65 - 0.3  # fitted from data using xx/projects/allow_throttle/compute_coast_accel.py
@@ -88,6 +104,8 @@ class LongitudinalPlanner:
     self.output_v_target_now = 0.0
     self.output_j_target_now = 0.0
     self.output_should_stop = False
+    self.e2e_1p0 = False
+    self.a_cruise = 0.0
     self._signal_prepare_accel = PrepareAccel()
     self._signal_prepare_time = None
     self._signal_prepare_previous = None
@@ -189,6 +207,14 @@ class LongitudinalPlanner:
 
     self.v_cruise_kph = carrot.update(sm, v_cruise_kph, self.mpc.mode)
     self.mpc.mode = carrot.mode
+    # openpilot 1.0 structure only in the driver's experimental mode. Carrot's own e2ePrepare
+    # blend and its start hold (which switches back to 'acc') keep their existing paths.
+    e2e_1p0_prev = self.e2e_1p0
+    self.e2e_1p0 = self.autospeed_enabled and sm['selfdriveState'].experimentalMode and self.mpc.mode == 'blended'
+    if self.e2e_1p0:
+      self.mpc.mode = 'lead'
+      if not e2e_1p0_prev:
+        self.a_cruise = float(self.output_a_target)
     v_cruise = self.v_cruise_kph * CV.KPH_TO_MS
 
     vCluRatio = sm['carState'].vCluRatio
@@ -234,6 +260,9 @@ class LongitudinalPlanner:
 
       self.reset_decel_timer = int(RESET_DECEL_RAMP_TIME / self.dt)
       self.reset_decel_start_a = self.a_desired
+      self.a_cruise = float(np.clip(sm['carState'].aEgo, ACCEL_MIN, ACCEL_MAX))
+      if self.e2e_1p0:
+        self.output_a_target = self.a_cruise
 
     elif self.reset_decel_timer > 0:
       ramp_steps = max(1, int(RESET_DECEL_RAMP_TIME / self.dt))
@@ -267,11 +296,14 @@ class LongitudinalPlanner:
       if not reset_state and not sm['carState'].gasPressed
       else None
     )
+    # The 1.0 structure starts the lead MPC from the last output, as openpilot 1.0 does.
+    mpc_init_a = float(self.output_a_target) if self.e2e_1p0 else self.a_desired
+    a_target_prev = float(self.output_a_target)
     # clip limits, cannot init MPC outside of bounds
-    accel_limits_turns[0] = min(accel_limits_turns[0], self.a_desired + 0.05)
+    accel_limits_turns[0] = min(accel_limits_turns[0], mpc_init_a + 0.05)
     accel_limits_turns[1] = apply_cutin_predecel_accel_limit(
       accel_limits_turns[1],
-      self.a_desired,
+      mpc_init_a,
       cutin_predecel_limit,
     )
 
@@ -287,7 +319,7 @@ class LongitudinalPlanner:
       and not self.output_should_stop
     )
     self.mpc.set_accel_limits(accel_limits_turns[0], accel_limits_turns[1])
-    self.mpc.set_cur_state(self.v_desired_filter.x, self.a_desired)
+    self.mpc.set_cur_state(self.v_desired_filter.x, mpc_init_a)
     self.mpc.update(
       carrot, reset_state, sm['radarState'], v_cruise, x, v, a, j,
       personality=sm['selfdriveState'].personality,
@@ -330,7 +362,8 @@ class LongitudinalPlanner:
     # Interpolate 0.05 seconds and save as starting point for next iteration
     a_prev = self.a_desired
     self.a_desired = float(np.interp(self.dt, CONTROL_N_T_IDX, self.a_desired_trajectory))
-    self.v_desired_filter.x = self.v_desired_filter.x + self.dt * (self.a_desired + a_prev) / 2.0
+    if not self.e2e_1p0:
+      self.v_desired_filter.x = self.v_desired_filter.x + self.dt * (self.a_desired + a_prev) / 2.0
 
     longitudinalActuatorDelay = self.fixed_long_actuator_delay
     if longitudinalActuatorDelay is None:
@@ -395,8 +428,8 @@ class LongitudinalPlanner:
       carrot.myDrivingMode,
     ) if preview_enabled else output_a_target_base
     output_a_target_e2e = sm['modelV2'].action.desiredAcceleration
-    if self.autospeed_enabled and self.mpc.mode == 'blended' and not reset_state:
-      # openpilot 1.0 Autospeed on the model's part only; the min with the MPC below stays (autospeed.py)
+    if self.e2e_1p0 and not reset_state:
+      # openpilot 1.0 Autospeed: curve speed and accel boost on the model's candidate (autospeed.py)
       output_a_target_e2e = self.autospeed.update(sm['modelV2'], sm['liveParameters'].roll, sm['selfdriveState'].personality,
                                                   sm['carState'].vEgo, output_a_target_e2e)
     else:
@@ -408,6 +441,27 @@ class LongitudinalPlanner:
       output_a_target = output_a_target_mpc
       output_v_target_now = output_v_target_mpc
       self.output_should_stop = output_should_stop_mpc
+    elif self.e2e_1p0:
+      # openpilot 1.0: the lowest of lead MPC, set speed ramp and model (+Autospeed) wins.
+      a_cruise_min = A_CRUISE_MIN_E2E
+      if force_slow_decel:
+        a_cruise_min = A_FORCE_DECEL_MIN
+      elif self.v_cruise_kph < v_cruise_kph - 0.5:
+        # Carrot lowered the set speed (speed camera, map curve, traffic stop): keep the braking it was tuned with.
+        a_cruise_min = A_CRUISE_MIN
+      # A NaN set speed or output must not stick in the ramp, and a NaN candidate must never win the min.
+      a_prev_ok = a_target_prev if math.isfinite(a_target_prev) else 0.0
+      a_cruise_prev = self.a_cruise if math.isfinite(self.a_cruise) else a_prev_ok
+      v_cruise_target = v_cruise if math.isfinite(v_cruise) else self.v_desired_filter.x
+      self.a_cruise = get_cruise_accel(v_cruise_target, self.v_desired_filter.x, a_cruise_prev, a_prev_ok, self.dt, a_cruise_min)
+      candidates = [c for c in (
+        (output_a_target_mpc, self.mpc.source, output_should_stop_mpc, output_v_target_mpc),
+        (self.a_cruise, 'cruise', should_stop_1p0(v_ego, self.a_cruise), v_ego + self.a_cruise * action_t),
+        (output_a_target_e2e, 'e2e', output_should_stop_e2e, output_v_target_now_e2e),
+      ) if math.isfinite(c[0])] or [(A_CRUISE_MIN_E2E, 'cruise', False, v_ego)]
+      output_a_target, self.mpc.source, _, output_v_target_now = min(candidates, key=lambda c: c[0])
+      output_a_target = float(np.clip(output_a_target, ACCEL_MIN, ACCEL_MAX))
+      self.output_should_stop = any(c[2] for c in candidates)
     else:
       output_a_target = min(output_a_target_mpc, output_a_target_e2e)
       output_v_target_now = min(output_v_target_mpc, output_v_target_now_e2e)
@@ -445,6 +499,9 @@ class LongitudinalPlanner:
           self.output_a_target = min(self.output_a_target, early)
     self.lead2_predecel_previous = float(self.output_a_target) if self.lead2_predecel_live else None
     self.cutin_early_previous = float(self.output_a_target) if self.cutin_early_live else None
+    if self.e2e_1p0:
+      self.v_desired_filter.x = self.v_desired_filter.x + self.dt * (self.output_a_target + a_target_prev) / 2.0
+      self.a_desired = float(self.output_a_target)
 
   def apply_lead2_predecel(self, sm, carrot, reset_state, force_slow_decel, now=None):
     """Cap the final target when the car ahead of the lead brakes (lead2_predecel.py). After the plan, like the signal
