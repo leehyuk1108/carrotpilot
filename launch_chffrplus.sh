@@ -263,6 +263,40 @@ function show_agnos_update_failure {
   python3 "$DIR/openpilot/system/ui/text.py" "$message" || true
 }
 
+# HLPilot boot logo (2026-12-21): AGNOS magic.py draws /usr/comma/bg.png from the read-only root before openpilot
+# starts. Put ours there (same wordmark and place as the start screen) and keep comma's once in /data/hlpilot.
+# An AGNOS update brings comma's back for one boot; the next start puts ours again. Never blocks startup.
+# To get comma's back: touch /data/hlpilot/keep-comma-logo, then copy /data/hlpilot/bg.comma.png over it the same way.
+function apply_hlpilot_boot_logo {
+  local logo="$DIR/openpilot/selfdrive/assets/hlpilot_boot_bg.png"
+  local target="/usr/comma/bg.png"
+  local was_ro=0
+
+  [ -f "$logo" ] && [ -f "$target" ] || return 0
+  [ -f /data/hlpilot/keep-comma-logo ] && return 0
+  cmp -s "$logo" "$target" && return 0
+
+  mkdir -p /data/hlpilot || return 0
+  [ -f /data/hlpilot/bg.comma.png ] || cp "$target" /data/hlpilot/bg.comma.png || return 0
+
+  [ "$(findmnt -n -o OPTIONS / | cut -d, -f1)" = "ro" ] && was_ro=1
+  if [ "$was_ro" = "1" ] && ! sudo mount -o rw,remount /; then
+    echo "HLPilot boot logo: could not remount / read-write"
+    return 0
+  fi
+  if sudo cp "$logo" "$target.new" && sudo chmod 644 "$target.new" && sudo mv -f "$target.new" "$target"; then
+    sync
+    echo "HLPilot boot logo installed"
+  else
+    sudo rm -f "$target.new"
+    echo "HLPilot boot logo: copy failed"
+  fi
+  if [ "$was_ro" = "1" ]; then
+    sudo mount -o ro,remount / || echo "HLPilot boot logo: / stayed read-write until reboot"
+  fi
+  return 0
+}
+
 function agnos_init {
   # TODO: move this to agnos
   sudo rm -f /data/etc/NetworkManager/system-connections/*.nmmeta
@@ -329,6 +363,7 @@ function agnos_init {
     return 1
   else
     rm -f "$AGNOS_UPDATE_CONFIRMATION_FILE"
+    apply_hlpilot_boot_logo || true
   fi
 }
 
