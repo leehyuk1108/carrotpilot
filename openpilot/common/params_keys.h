@@ -175,6 +175,9 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"SearchInput", {PERSISTENT, INT}},
 
     {"CarSelected3", {PERSISTENT, STRING, "MOCK"}},
+    // Fresh install: offroad until the essential setup on Carrot Web is done (system/manager/hlpilot_setup.py).
+    // No default on purpose: unset = not decided yet.
+    {"HLPilotSetupRequired", {PERSISTENT, BOOL}},
     {"SupportedCars", {PERSISTENT, STRING}},
     {"SupportedCars_gm", {PERSISTENT, STRING}},
     {"SupportedCars_toyota", {PERSISTENT, STRING}},

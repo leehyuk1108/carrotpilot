@@ -11,6 +11,7 @@ from openpilot.selfdrive.ui.mici.onroad.augmented_road_view import AugmentedRoad
 from openpilot.selfdrive.ui.ui_state import device, ui_state
 from openpilot.selfdrive.ui.widgets.carrot_web_dialog import CarrotWebDialog
 from openpilot.selfdrive.ui.mici.layouts.onboarding import OnboardingWindow
+from openpilot.selfdrive.ui.widgets.hlpilot_setup import HLPilotSetupGate, HLPilotSetupWindow
 from openpilot.system.ui.widgets import Widget
 from openpilot.system.ui.widgets.scroller import Scroller
 from openpilot.system.ui.lib.application import gui_app
@@ -76,6 +77,9 @@ class MiciMainLayout(Scroller):
     if not self._onboarding_window.completed:
       gui_app.push_widget(self._onboarding_window)
 
+    # First install: the Carrot Web QR stays up until the essential setup is done there (system/manager/hlpilot_setup.py)
+    self._setup_gate = HLPilotSetupGate(HLPilotSetupWindow(on_open_settings=self._open_settings_from_setup), self)
+
     # carrot_man
     self._last_carrot_cmd_idx = -1
 
@@ -126,6 +130,11 @@ class MiciMainLayout(Scroller):
       gui_app.toggle_recording()
 
     return self._sync_screen_record_state(screen_record)
+
+  def _open_settings_from_setup(self):
+    # Wi-Fi lives in the settings. The setup screen comes back once they are closed.
+    gui_app.pop_widget()
+    gui_app.push_widget(self._settings_layout)
 
   def _setup_callbacks(self):
     self._home_layout.set_callbacks(on_settings=lambda: gui_app.push_widget(self._settings_layout))
@@ -229,6 +238,8 @@ class MiciMainLayout(Scroller):
     if not self._setup or gui_app.widget_in_stack(self._onboarding_window):
       return
 
+    self._setup_gate.update()
+
     if ui_state.started != self._prev_onroad:
       self._prev_onroad = ui_state.started
 
@@ -285,8 +296,8 @@ class MiciMainLayout(Scroller):
     self._prev_standstill = CS.standstill
 
   def _on_interactive_timeout(self):
-    # Don't pop if onboarding
-    if gui_app.widget_in_stack(self._onboarding_window):
+    # Don't pop if onboarding or the first-install setup screen is up
+    if gui_app.widget_in_stack(self._onboarding_window) or self._setup_gate.showing():
       return
 
     if ui_state.started:

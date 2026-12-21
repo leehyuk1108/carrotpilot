@@ -320,6 +320,8 @@ def hardware_thread(end_event, hw_queue) -> None:
     startup_conditions["no_excessive_actuation"] = params.get("Offroad_ExcessiveActuation") is None
     startup_conditions["not_uninstalling"] = not params.get_bool("DoUninstall")
     startup_conditions["accepted_terms"] = params.get("HasAcceptedTerms") == terms_version
+    # Fresh install: offroad until the essential setup is done on Carrot Web (system/manager/hlpilot_setup.py)
+    startup_conditions["hlpilot_setup_done"] = not params.get_bool("HLPilotSetupRequired")
 
     # with 2% left, we killall, otherwise the phone will take a long time to boot
     startup_conditions["free_space"] = msg.deviceState.freeSpacePercent > 2

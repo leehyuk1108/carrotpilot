@@ -21,7 +21,7 @@ from ..services.remote_filters import filter_web_settings
 from ..services.static_assets import fingerprint_static_asset
 from ..services.web_capabilities import resolve_web_capabilities, web_capability_client_spec
 from ..services.web_settings import read_web_settings, web_settings_client_spec
-from .intro.state import intro_bootstrap
+from .intro.state import intro_bootstrap, setup_required
 
 
 _LANGUAGES_JSON_PATH = os.path.join(
@@ -132,7 +132,13 @@ def _build_bootstrap_payload(remote: bool = False) -> dict:  # noqa: DICT_OK - s
     intro = intro_bootstrap()
   except Exception:  # noqa: BROAD_EXCEPT_OK - intro failure must not block index delivery
     # Never let the intro decision keep the page from loading.
-    intro = {"shouldShow": False, "reason": "bootstrap_error"}
+    intro = {"shouldShow": False, "setupRequired": False, "reason": "bootstrap_error"}
+    try:
+      if setup_required():
+        # A device waiting on its first setup can only be finished from here.
+        intro = {"shouldShow": True, "setupRequired": True, "reason": "setup_required"}
+    except Exception:  # noqa: BROAD_EXCEPT_OK - same as above
+      pass
 
   web_settings = read_web_settings()
   shown_settings = filter_web_settings(web_settings) if remote else web_settings

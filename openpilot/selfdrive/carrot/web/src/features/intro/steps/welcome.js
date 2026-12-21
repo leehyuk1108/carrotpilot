@@ -13,6 +13,7 @@ CarrotIntro.register({
   id: "welcome",
   file: "step0_welcome.js",
   flow: true,
+  essential: true,
 
   render(el) {
     const { t, ctx, assetUrl } = CarrotIntro;

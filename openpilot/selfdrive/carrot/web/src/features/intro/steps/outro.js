@@ -18,6 +18,7 @@ CarrotIntro.register({
   id: "outro",
   file: "step6_outro.js",
   flow: true,
+  essential: true,
 
   render(el) {
     const { t, br, ctx, isHkg } = CarrotIntro;
@@ -29,6 +30,7 @@ CarrotIntro.register({
       else if (ctx.naviLater) notes.push(t("outNaviLaterNote"));
     }
     if (ctx.logsCoach) notes.push(t("outLogsNote"));
+    if (ctx.essential) notes.push(t("outEssentialNote"));
     /* 미리보기는 아무것도 저장하지 않으니 "저장하고 재부팅"을 보여 주지 않는다. */
     const rebootOffer = !ctx.preview && !ctx.restored && ctx.navi === "bt";
 

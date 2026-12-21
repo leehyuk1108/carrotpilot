@@ -17,6 +17,9 @@
  *                                     가 그렇다 — 현대 쪽은 주행제어 프리셋이 롱컨을 정한다.
  *     c4Only:  true,                  콤마 4 화면 안내 (선택). 기기가 C3 로 확인되면 건너뛴다. 기기를 모르면
  *                                     (맥 미리보기 등) 보여 준다 — 기본 기기가 C4 다.
+ *     essential: true,                주행에 꼭 필요한 단계 (선택). 처음 설치한 기기가 설정을 기다릴 때(ctx.essential,
+ *                                     system/manager/hlpilot_setup.py)는 이 단계만 거친다. 블루투스 내비·외장 모니터·
+ *                                     설정 화면 모드·C4 화면·로그 안내는 나중에 설정에서 한다(2026-12-21 사용자 요청).
  *     skippable: true,                기본 설정 단계 (선택). 셸이 아래에 "기본 설정 건너뛰기"를 붙이고,
  *                                     누르면 법적 고지(SKIP_TARGET)로 간다. 건너뛴 단계의 값은 쓰지 않는다
  *                                     (2026-12-21 사용자 요청).
@@ -36,6 +39,7 @@ globalThis.CarrotIntro = (() => {
   const ctx = {
     lang: detectCarrotIntroLang(),
     preview: false, // 터미널에서 연 실제 흐름의 dry-run. 장치/브라우저 상태를 쓰지 않는다.
+    essential: false, // 처음 설치한 기기가 이 설정을 기다린다(주행 막힘) — 주행에 꼭 필요한 단계만 거친다
     car: "",
     maker: "",
     hda: null,     // 0 = HDA1, 1 = HDA2, null = 미선택/비HKG
@@ -59,6 +63,7 @@ globalThis.CarrotIntro = (() => {
     Object.assign(ctx, {
       lang: detectCarrotIntroLang(),
       preview: false,
+      essential: false,
       car: "", maker: "", hda: null, preset: null, long: null, laneChange: null, settingsMode: null,
       monitor: null, navi: null, naviWritten: false, naviSourceBefore: null, naviLater: false, logsCoach: false, rebooting: false, device: "", hw: null, restored: false,
     });
@@ -108,7 +113,7 @@ globalThis.CarrotIntro = (() => {
 
   /* 진행 표시용 — 현재 조건에서 실제로 거치게 될 단계들 */
   const flow = () => steps.filter((s) => s.flow && (!s.hkgOnly || isHkg()) && (!s.nonHkg || !isHkg())
-    && (!s.c4Only || ctx.device !== "c3"));
+    && (!s.c4Only || ctx.device !== "c3") && (!ctx.essential || s.essential));
 
   /* "기본 설정 건너뛰기"가 가는 곳. 법적 고지·로그 안내·마무리는 누구나 거친다. */
   const SKIP_TARGET = "legal";

@@ -18,6 +18,7 @@ CarrotIntro.register({
   id: "long",
   file: "step_long.js",
   flow: true,
+  essential: true,
   nonHkg: true,
   skippable: true,
 

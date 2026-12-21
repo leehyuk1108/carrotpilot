@@ -40,6 +40,7 @@ CarrotIntro.register({
   id: "control",
   file: "step4_control.js",
   flow: true,
+  essential: true,
   /* 질문(하네스 위치)도 프리셋 값(HyundaiCameraSCC 등)도 현대·기아·제네시스 것이다.
      다른 차에서 고르면 AutoEngage 2·AutoCruiseControl 1·SpeedFromPCM 2 가 써져
      GM 의 자동 재출발·자동 크루즈·설정속도 표시까지 바뀐다. 서버도 막는다

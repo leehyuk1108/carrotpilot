@@ -89,6 +89,16 @@ def manager_init() -> UpdateStatus:
 
   configure_monitoring(params)
 
+  # Fresh install: stay offroad until the essential setup is done on Carrot Web. Decided once, and before the
+  # defaults below are written, since those would hide a first boot. Never stops the boot.
+  try:
+    from openpilot.system.hardware import PC
+    from openpilot.system.manager.hlpilot_setup import decide_setup_gate
+    if not PC:
+      decide_setup_gate(params)
+  except Exception:
+    cloudlog.exception("hlpilot setup gate failed")
+
   # set unset params to their default value
   for k in params.all_keys():
     default_value = params.get_default_value(k)

@@ -82,6 +82,42 @@ REASON_EXISTING = "existing_install"   # written by the upgrade guard, not the u
 # this value until the user picks a real car.
 CAR_SELECTED_UNSET = "MOCK"
 
+# Fresh-install gate (system/manager/hlpilot_setup.py): while set, the device stays
+# offroad and shows a QR to this web app. Finishing the intro clears it.
+SETUP_REQUIRED_PARAM = "HLPilotSetupRequired"
+
+
+def _params():
+  if not HAS_PARAMS or Params is None:
+    return None
+  try:
+    return Params()
+  except Exception:
+    return None
+
+
+def setup_required() -> bool:
+  params = _params()
+  if params is None:
+    return False
+  try:
+    return bool(params.get_bool(SETUP_REQUIRED_PARAM))
+  except Exception:
+    return False
+
+
+def clear_setup_required() -> bool:
+  """Let the device drive. Returns False only when the write failed."""
+  params = _params()
+  if params is None:
+    return True
+  try:
+    if params.get_bool(SETUP_REQUIRED_PARAM):
+      params.put_bool(SETUP_REQUIRED_PARAM, False)
+    return True
+  except Exception:
+    return False
+
 
 def _read_raw() -> Dict[str, Any]:
   try:
@@ -149,7 +185,10 @@ def _settings_touched(params: "Params") -> str:
       default = params.get_default_value(name)
       if default is None:
         continue                      # no default -> nothing to compare
-      if _text(params.get(name)) != _text(default):
+      value = params.get(name)
+      if value is None:
+        continue                      # never written: manager has not run yet on a first boot
+      if _text(value) != _text(default):
         return name
     except Exception:
       continue                        # unknown key on this build — skip it
@@ -225,6 +264,9 @@ def mark_completed(reason: str = REASON_FINISHED) -> Dict[str, Any]:
     # A failed write means the intro shows again next time. Annoying, but the
     # caller must not be blocked from entering the app over it.
     pass
+  # Finished (or restored from a backup): the essential setup is done, so the
+  # device may go onroad. Done even when the file write failed.
+  clear_setup_required()
   return data
 
 
@@ -236,14 +278,26 @@ def intro_bootstrap() -> Dict[str, Any]:
   intro takes over.
 
   Side effect: the first time this runs on a device that was already in use,
-  it records completion so the scan never runs again."""
+  it records completion so the scan never runs again.
+
+  setupRequired: a first install the device is waiting on (it stays offroad
+  and shows a QR here). The intro then asks only what driving needs."""
   state = read_intro_state()
+  if setup_required():
+    if state["completed"]:
+      # The intro was finished but clearing the flag failed then: finish that now.
+      clear_setup_required()
+      return {"shouldShow": False, "setupRequired": False, "reason": state["reason"] or "already_completed"}
+    # The onboarded guard must not run here: a setting changed on the device
+    # would otherwise skip the setup the device is waiting on.
+    return {"shouldShow": True, "setupRequired": True, "reason": "setup_required"}
+
   if state["completed"]:
-    return {"shouldShow": False, "reason": state["reason"] or "already_completed"}
+    return {"shouldShow": False, "setupRequired": False, "reason": state["reason"] or "already_completed"}
 
   existing = _looks_already_onboarded()
   if existing:
     mark_completed(REASON_EXISTING)
-    return {"shouldShow": False, "reason": existing}
+    return {"shouldShow": False, "setupRequired": False, "reason": existing}
 
-  return {"shouldShow": True, "reason": "fresh_install"}
+  return {"shouldShow": True, "setupRequired": False, "reason": "fresh_install"}

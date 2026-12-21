@@ -17,6 +17,7 @@ CarrotIntro.register({
   id: "hda",
   file: "step3_hda.js",
   flow: true,
+  essential: true,
   hkgOnly: true,
   skippable: true,
 

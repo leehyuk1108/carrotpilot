@@ -16,6 +16,7 @@ CarrotIntro.register({
   id: "legal",
   file: "step5_legal.js",
   flow: true,
+  essential: true,
 
   render(el) {
     const { t } = CarrotIntro;

@@ -211,6 +211,12 @@ globalThis.CarrotIntroShell = (() => {
 
     CarrotIntro.reset();
     CarrotIntro.ctx.preview = preview === true;
+    /* 처음 설치한 기기가 이 설정을 기다리면(주행이 막혀 있다) 주행에 꼭 필요한 단계만 묻는다. */
+    try {
+      CarrotIntro.ctx.essential = !CarrotIntro.ctx.preview && globalThis.__CARROT_BOOTSTRAP__?.intro?.setupRequired === true;
+    } catch (_) {
+      CarrotIntro.ctx.essential = false;
+    }
     /* 기기 종류·외장 모니터를 미리 읽어 둔다 — C4 화면 안내를 보일지와 모니터 단계가 쓴다. */
     CarrotIntro.hardware();
     if (CarrotIntro.ctx.preview) {

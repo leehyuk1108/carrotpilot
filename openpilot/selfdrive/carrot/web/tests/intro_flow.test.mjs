@@ -811,3 +811,38 @@ test("when copying is refused the install page shows the whole link to copy by h
   assert.equal(copyBtn.textContent, ctx.CarrotIntro.t("getCopy"));
   assert.ok(note.innerHTML.includes("https://apps.hyuklee.cc/#carrot-navi-bt"));
 });
+
+test("a device waiting on its first setup is asked only what driving needs", () => {
+  const cases = [
+    ["Hyundai", ["welcome", "car", "hda", "control", "lanechange", "legal", "outro"]],
+    ["Chevrolet", ["welcome", "car", "long", "lanechange", "legal", "outro"]],
+  ];
+  for (const [maker, expected] of cases) {
+    const ctx = loadIntro();
+    const intro = ctx.CarrotIntro;
+    intro.ctx.maker = maker;
+    intro.ctx.device = "c4";
+    intro.ctx.essential = true;
+    // No Bluetooth navigation, external monitor, settings mode, screen guide or log how-to.
+    assert.deepEqual(Array.from(intro.flow(), (s) => s.id), expected);
+    assert.equal(intro.nextAfter("lanechange"), "legal");
+    assert.equal(intro.nextAfter("legal"), "outro");
+    intro.reset();
+    assert.equal(intro.ctx.essential, false);
+  }
+});
+
+test("only the server's setupRequired trims the flow, and never in a preview", () => {
+  const shell = readFileSync(resolve(introDir, "shell.js"), "utf8");
+  assert.match(shell, /ctx\.essential = !CarrotIntro\.ctx\.preview && globalThis\.__CARROT_BOOTSTRAP__\?\.intro\?\.setupRequired === true/);
+});
+
+test("the trimmed flow ends with where the rest lives, without the old name", () => {
+  const ctx = loadIntro();
+  for (const lang of ["ko", "en", "zh"]) {
+    const note = ctx.CarrotIntroI18n[lang].outEssentialNote;
+    assert.ok(note && note.length > 10, lang);
+    assert.ok(!note.includes("당근") && !/carrot/i.test(note), lang);
+  }
+  assert.match(readFileSync(resolve(introDir, "steps/outro.js"), "utf8"), /if \(ctx\.essential\) notes\.push\(t\("outEssentialNote"\)\)/);
+});

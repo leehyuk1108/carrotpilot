@@ -11,6 +11,7 @@ from openpilot.selfdrive.ui.ui_state import device, ui_state, NEW_UI_WAYON
 from openpilot.selfdrive.ui.widgets.carrot_web_dialog import CarrotWebDialog
 from openpilot.system.ui.widgets import Widget
 from openpilot.selfdrive.ui.layouts.onboarding import OnboardingWindow
+from openpilot.selfdrive.ui.widgets.hlpilot_setup import HLPilotSetupGate, HLPilotSetupWindow
 
 
 SIDEBAR_AUTO_HIDE_S = 10.0  # NewUi 1: a sidebar opened onroad closes itself after this long without a touch on it
@@ -46,6 +47,8 @@ class MainLayout(Widget):
     self._onboarding_window = OnboardingWindow()
     if not self._onboarding_window.completed:
       gui_app.push_widget(self._onboarding_window)
+    # First install: the Carrot Web QR stays up until the essential setup is done there (system/manager/hlpilot_setup.py)
+    self._setup_gate = HLPilotSetupGate(HLPilotSetupWindow(on_open_settings=self._open_settings_from_setup), self)
     # carrot_man
     self._last_carrot_cmd_idx = -1
     self._screen_record_param = TimedSnapshotCache(
@@ -102,6 +105,7 @@ class MainLayout(Widget):
 
   def _render(self, _):
     self._handle_onroad_transition()
+    self._setup_gate.update(blocked=self._current_mode == MainState.SETTINGS)
     if ui_state.started:
       cluster_hud_connected = ui_state.params.get_bool("ClusterHudConnected")
       self._layouts[MainState.ONROAD].set_cluster_hud_connected(
@@ -156,6 +160,11 @@ class MainLayout(Widget):
     self._layouts[MainState.SETTINGS].set_current_panel(panel_type)
     self._set_current_layout(MainState.SETTINGS)
     self._sidebar.set_visible(False)
+
+  def _open_settings_from_setup(self):
+    # Wi-Fi lives in the network settings. The setup screen comes back once they are closed.
+    gui_app.pop_widget()
+    self.open_settings(PanelType.NETWORK)
 
   def _on_settings_clicked(self):
     self.open_settings(PanelType.DEVICE)

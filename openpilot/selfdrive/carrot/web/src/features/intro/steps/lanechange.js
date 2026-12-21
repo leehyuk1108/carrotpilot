@@ -13,6 +13,7 @@ CarrotIntro.register({
   id: "lanechange",
   file: "step_lanechange.js",
   flow: true,
+  essential: true,
   skippable: true,
 
   render(el) {

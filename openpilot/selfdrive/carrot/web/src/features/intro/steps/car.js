@@ -40,6 +40,7 @@ CarrotIntro.register({
   id: "car",
   file: "step2_car.js",
   flow: true,
+  essential: true,
   skippable: true,
 
   render(el) {
