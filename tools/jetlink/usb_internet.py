@@ -247,8 +247,33 @@ def publish(state, **details):
   temporary.replace(STATUS)
 
 
+def enabled(state):
+  return (state / 'usb-internet.enabled').is_file() or any(
+    (state / 'v3' / board / 'internet.enabled').is_file() for board in ('nx', 'nano'))
+
+
+def routing_peer(state, usb, peers, ssh, paired):
+  try:
+    from . import v3_usb
+  except ImportError:
+    import v3_usb
+  for board in v3_usb.BOARDS:
+    if (state / 'v3' / board / 'internet.enabled').is_file():
+      try:
+        return v3_usb.connect(state, board, (usb, peers))
+      except ConnectionError:
+        continue
+  if (state / 'usb-internet.enabled').is_file():
+    paired(state)
+    for host in peers:
+      if authenticated(host, ssh):
+        return host, None
+  raise ValueError('No paired Jetson on USB')
+
+
 def daemon():
   from manage_jetson import paired_config, ssh
+  from v3_usb import peer_network
   def stop(*_):
     raise SystemExit(0)
   signal.signal(signal.SIGTERM, stop)
@@ -259,18 +284,19 @@ def daemon():
     try:
       while True:
         try:
-          if not (STATE / 'usb-internet.enabled').is_file():
-            raise ValueError('USB Internet sharing is disabled')
-          paired_config(STATE)
+          if not enabled(STATE):
+            return
           usb, peers = cable()
           wan, dns = uplink(usb)
-          peer = next((host for host in peers if authenticated(host, ssh)), None)
-          if peer is None:
-            raise ValueError('No paired Jetson on USB')
+          peer, cmd = routing_peer(STATE, usb, peers, ssh, paired_config)
           router.apply(usb, wan, peer, dns)
-          result = ssh(STATE, peer, ['sudo', '-n', '/usr/bin/python3', REMOTE, 'peer',
-                                    '--gateway', GATEWAY, '--dns', *dns, '--epoch', str(int(time.time()))], timeout=55)
-          publish('connected', peer=peer, usb=usb, uplink=wan, peer_configuration=json.loads(result))
+          if cmd is not None:
+            configuration = peer_network(cmd, dns)
+          else:
+            result = ssh(STATE, peer, ['sudo', '-n', '/usr/bin/python3', REMOTE, 'peer',
+                                      '--gateway', GATEWAY, '--dns', *dns, '--epoch', str(int(time.time()))], timeout=55)
+            configuration = json.loads(result)
+          publish('connected', peer=peer, usb=usb, uplink=wan, peer_configuration=configuration)
         except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
           router.close()
           publish('waiting', reason=str(error)[-600:])
@@ -288,7 +314,7 @@ def authenticated(host, ssh):
 
 
 def start_service():
-  if not (STATE / 'usb-internet.enabled').is_file():
+  if not enabled(STATE):
     return
   source = Path(__file__).with_name('hl-jetson-internet.service')
   target = Path('/run/systemd/system/hl-jetson-internet.service')

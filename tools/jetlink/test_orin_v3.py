@@ -31,6 +31,7 @@ manager_allows_setup = choices.parked
 def isolated(tmp_path, monkeypatch):
   monkeypatch.setattr(choices, 'ROOT', tmp_path / 'choice')
   monkeypatch.setattr(orin_download, 'CACHE', tmp_path / 'cache')
+  monkeypatch.setattr(orin_download, 'mirror_url', lambda: None)
   monkeypatch.setattr(choices, 'parked', lambda: True)
   monkeypatch.setattr(orin_download, '_open', lambda *_: pytest.fail('unexpected network access'))
 
@@ -257,7 +258,7 @@ def test_usb_upload_and_confirm_once(monkeypatch, tmp_path, delayed):
     first = [Message(P.Msg.ENGINE_RESP, 1, 0, memoryview(b'{"state":"loading"}'))]
     monkeypatch.setattr(server, 'recv', lambda timeout=None: first.pop() if first else server.reply)
   choices.schedule(server.spec.sha256)
-  monkeypatch.setattr(orin_download, 'model_file', lambda *args: small)
+  monkeypatch.setattr(orin_download, 'model_file', lambda *args, **kwargs: small)
   prepare(server)
   assert len(server.requests) == 1 and server.chunks == [(0, b'1234'), (4, b'567')]
   assert choices.read('approved')['sha'] == server.spec.sha256
@@ -268,10 +269,18 @@ def test_changed_upload_size_is_rejected_before_first_chunk(monkeypatch, tmp_pat
   small.write_bytes(b'wrong')
   server = Jetson(NAV[4], missing=True)
   choices.schedule(server.spec.sha256)
-  monkeypatch.setattr(orin_download, 'model_file', lambda *args: small)
+  monkeypatch.setattr(orin_download, 'model_file', lambda *args, **kwargs: small)
   with pytest.raises(LinkError, match='size changed'):
     prepare(server)
   assert not server.chunks and not choices.read('approved') and 'fetch' not in server.requests[0]
+
+
+def test_enrolled_mirror_prevents_jetson_from_fetching_the_same_model(monkeypatch):
+  server = Jetson(NAV[0])
+  choices.schedule(server.spec.sha256)
+  monkeypatch.setattr(orin_download, 'mirror_url', lambda: 'https://host.example.ts.net:18771')
+  prepare(server)
+  assert 'fetch' not in server.requests[0]
 
 
 @pytest.mark.parametrize('failure', ['', 'size', 'hash', 'short', 'stop'])

@@ -1,7 +1,9 @@
 [Unit]
 Description=USB Internet sharing for the SSH-paired Jetson
 After=network.target
-ConditionPathExists=/data/hl-jetson/usb-internet.enabled
+ConditionPathExists=|/data/hl-jetson/usb-internet.enabled
+ConditionPathExists=|/data/hl-jetson/v3/nx/internet.enabled
+ConditionPathExists=|/data/hl-jetson/v3/nano/internet.enabled
 
 [Service]
 Type=simple

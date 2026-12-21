@@ -65,6 +65,20 @@ test("late panel responses do not modify the next view", () => {
   assert.equal(element("jetsonBadge").textContent, "");
 });
 
+test("USB V3 enrollment stays separate from legacy USB management and clears stale Internet status", () => {
+  const { context, element } = panelContext();
+  const state = { supported: true, paired: true, v3_paired: true, usb_internet: true, jetlink: {},
+    settings: { usb_management: false }, ssh: { connected: true, transport: "USB V3", hostname: "orin" } };
+  context.updateJetsonPanel(state);
+  assert.match(element("jetsonUsb").textContent, /인터넷 공유 중/);
+  assert.match(element("jetsonSsh").textContent, /USB V3.*orin/);
+  assert.equal(element("jetsonCheck").disabled, false);
+  assert.equal(element("jetsonUsbEnabled").checked, false);
+  context.updateJetsonPanel({ ...state, usb_internet: false, ssh: { connected: false } });
+  assert.doesNotMatch(element("jetsonUsb").textContent, /공유 중/);
+  assert.doesNotMatch(element("jetsonSsh").textContent, /orin/);
+});
+
 test("Jetson selector keeps an unsaved pick across polling, distinguishes ready from active and cancels without a URL", async () => {
   const { context, element } = panelContext();
   const picker = element("jetsonChoice");

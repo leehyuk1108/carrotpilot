@@ -474,6 +474,14 @@ def main():
           while host_attached():
             try:
               if arbitration is not None:
+                # During first install a Jetson has SSH but no bulk reader yet. A
+                # failed HELLO would unbind the entire gadget and break SSH/DHCP.
+                if not tcp_seen and Path('/dev/shm/hl-jetson-v3-install.json').exists():
+                  from v3_usb import installing
+                  if installing():
+                    publish('connecting', peer=None, preparation={'stage': 'usb-install', 'message': 'USB SSH setup'})
+                    time.sleep(1.)
+                    continue
                 transport, SESSION_MODE = arbitration.accept(timeout=1.)
                 if transport is owner and usb_probes >= limit:
                   usb_probes = 0

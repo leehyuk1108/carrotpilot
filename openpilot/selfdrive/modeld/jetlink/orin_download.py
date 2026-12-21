@@ -1,17 +1,21 @@
 """Parked-only, content-addressed ONNX delivery for a USB Jetson missing an engine."""
+from contextlib import contextmanager
 import hashlib
+import http.client
+import ipaddress
 import json
 import os
 from pathlib import Path
 import re
 import shutil
+import socket
+import subprocess
 import tempfile
 import time
 import urllib.request
 from urllib.parse import urlsplit
 
 from jetlink.registry.lfs import LFS_ENDPOINTS, Pointer, lfs_resolve
-from openpilot.selfdrive.modeld.jetlink.mac import PreparationDeferred
 
 CACHE = Path('/data/media/0/models/hl-jetlink-v3')
 INDEX = 'https://raw.githubusercontent.com/ssikssik/ssikssik-jetson/25132c858564ec0ea91409ad7f0582acbb7db1d4/models.json'
@@ -80,10 +84,10 @@ def _bind_behavior(path):
                  + b'ssikssik-pilot: behavior_cond fixed at the upstream default 1.0 for Jetlink.'.ljust(186))
 
 
-def _fetch(url, row, path, check, report):
+def _fetch(url, row, path, check, report, opener=None):
   digest = hashlib.sha256()
   deadline = time.monotonic() + 1800
-  with _open(url) as response, path.open('wb') as stream:
+  with (opener or _open)(url) as response, path.open('wb') as stream:
     while True:
       check()
       if time.monotonic() >= deadline:
@@ -108,7 +112,82 @@ def _fetch(url, row, path, check, report):
     raise ValueError('Jetson model checksum mismatch')
 
 
-def model_file(row, check, report):
+def mirror_origin(value):
+  if not isinstance(value, str) or not re.fullmatch(r'https://[a-z0-9-]+\.[a-z0-9-]+\.ts\.net:18771', value):
+    raise ValueError('Expected a private Tailscale HTTPS origin')
+  return value
+
+
+def mirror_url():
+  try:
+    return mirror_origin(Path('/data/hl-jetson/v3/mirror').read_text().strip())
+  except (OSError, ValueError):
+    return None
+
+
+def tailnet_ip(host):
+  # WIP-FR starts its own Tailscale client with --accept-dns=false. Use
+  # the local peer map when available without changing the system resolver.
+  for cmd in (['/data/hl-comma-remote/bin/tailscale', '--socket=/run/hl-comma-tailscale/tailscaled.sock'], ['tailscale']):
+    try:
+      state = json.loads(subprocess.check_output([*cmd, 'status', '--json'], timeout=3, stderr=subprocess.DEVNULL))
+      for peer in (state.get('Peer') or {}).values():
+        if peer.get('DNSName', '').rstrip('.').lower() == host:
+          for addr in peer.get('TailscaleIPs', []):
+            if ipaddress.ip_address(addr) in ipaddress.ip_network('100.64.0.0/10'):
+              return addr
+    except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):
+      continue
+  return None
+
+
+def mirror_opener(origin):
+  host = urlsplit(origin).hostname
+  address = tailnet_ip(host)
+  if not address:
+    return _open
+
+  @contextmanager
+  def download(url):
+    parsed = urlsplit(url)
+    if parsed.hostname != host or parsed.port != 18771 or parsed.scheme != 'https':
+      raise ValueError('Unexpected mirror origin')
+    # Only the TCP destination is selected here. Keep the original DNS name
+    # for HTTPS Host, TLS SNI and normal system certificate validation.
+    conn = http.client.HTTPSConnection(host, 18771, timeout=12)
+    conn._create_connection = lambda _addr, *a, **kw: socket.create_connection((address, 18771), *a, **kw)
+    try:
+      conn.request('GET', parsed.path, headers={'Connection': 'close'})
+      with conn.getresponse() as response:
+        if response.status != 200:
+          raise OSError('Mirror unavailable')
+        yield response
+    finally:
+      conn.close()
+  return download
+
+
+def from_mirror(origin, row, path, check, report):
+  url = mirror_origin(origin) + '/models/' + row['sha'] + '.onnx'
+  opener = mirror_opener(origin)
+  end = time.monotonic() + 1800
+  while time.monotonic() < end:
+    check()
+    with opener(url + '.status') as response:
+      status = json.loads(response.read(4096))
+    if not isinstance(status, dict):
+      raise ValueError('Unexpected mirror response')
+    if status.get('state') == 'ready':
+      _fetch(url, row, path, check, report, opener=opener)
+      return
+    if status.get('state') not in ('queued', 'downloading'):
+      raise ValueError('Model unavailable on mirror')
+    report('mirror', status.get('fraction'))
+    time.sleep(1)
+  raise TimeoutError('Mirror did not prepare the selected model')
+
+
+def model_file(row, check, report, *, mirror=None):
   check()
   CACHE.mkdir(parents=True, exist_ok=True)
   target = CACHE / (row['sha'] + '.onnx')
@@ -120,6 +199,15 @@ def model_file(row, check, report):
   try:
     with tempfile.TemporaryDirectory(dir=CACHE) as d:
       path = Path(d) / 'model.part'
+      if mirror:
+        try:
+          from_mirror(mirror, row, path, check, report)
+        except (OSError, ValueError, http.client.HTTPException):
+          check()
+        else:
+          check()
+          os.replace(path, target)
+          return target
       for url in sources(row, check):
         check()
         try:
@@ -129,7 +217,7 @@ def model_file(row, check, report):
         check()
         os.replace(path, target)
         return target
-  except PreparationDeferred:
+  except RuntimeError:
     raise
   except Exception:
     raise RuntimeError('Jetson model source unavailable') from None

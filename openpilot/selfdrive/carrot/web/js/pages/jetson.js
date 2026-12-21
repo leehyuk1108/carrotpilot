@@ -50,7 +50,7 @@ function renderJetsonPanel() {
       <select id="jetsonDisplay" class="input-text device-select"><option value="0">끄기</option><option value="1">TURZX 9.2인치</option><option value="2">TURZX 12.3인치</option></select>
       <label for="jetsonTheme">계기판 테마</label>
       <select id="jetsonTheme" class="input-text device-select"><option value="0">자동</option><option value="1">다크</option><option value="2">라이트</option></select>
-      <label class="remote-support__checkbox"><input type="checkbox" id="jetsonUsbEnabled">USB 관리 연결 · 다음 재부팅 적용</label>
+      <label class="remote-support__checkbox"><input type="checkbox" id="jetsonUsbEnabled">기존 젯슨 USB 관리 · 다음 재부팅 적용</label>
       <div class="remote-support__actions"><button type="submit" class="smallBtn btn--filled" id="jetsonApply" disabled>설정 적용</button></div>
     </form>
     <p id="jetsonOperation" class="remote-support__message" role="status" aria-live="polite"></p>
@@ -79,7 +79,9 @@ function updateJetsonPanel(value) {
   remoteText("jetsonIps", health.fresh ? (health.addresses || []).join(", ") : "현재 데이터 없음");
   remoteText("jetsonTransport", link.transport ? `${link.transport.toUpperCase()} · 프로토콜 ${link.protocol ?? "-"}` : "-");
   remoteText("jetsonHud", link.hud_connected === true ? "연결됨" : link.hud_connected === false ? "미연결" : "미확인");
-  remoteText("jetsonUsb", value.usb?.state === "configured" ? `${value.usb.address} → ${value.usb.peer}` : value.usb?.state || "미설정");
+  const originalUsb = value.usb?.state === "configured" ? `${value.usb.address} → ${value.usb.peer}` : value.usb?.state || "미설정";
+  remoteText("jetsonUsb", value.v3_paired && (value.selection?.compatible || !link.fresh || !link.device)
+    ? (value.usb_internet ? "V3 · 인터넷 공유 중" : "V3 등록됨 · 인터넷 공유 미확인") : originalUsb);
   remoteText("jetsonSsh", value.ssh?.connected ? `마지막 확인: ${value.ssh.transport} · ${value.ssh.hostname}` : value.ssh ? "연결 실패" : value.paired ? "등록됨 · 미확인" : "최초 등록 필요");
   remoteText("jetsonDetail", link.detail || health.reason || " ");
   remoteText("jetsonError", value.operation?.state === "error" ? value.operation.error : " ");
@@ -201,7 +203,7 @@ function updateJetsonChoice(value) {
   const link = value.jetlink || {};
   const gpu = Number.isFinite(s.gpu_ms) ? " · GPU " + s.gpu_ms.toFixed(1) + " ms" : "";
   remoteText("jetsonActive", s.active ? jetsonName(s, s.active) + gpu : !s.compatible && link.active ? link.model : "사용 안 함");
-  const phases = { download: "다운로드", verify: "파일 검증", upload: "USB 전송", patch: "변환", parse: "모델 분석",
+  const phases = { mirror: "서버컴에서 모델 준비", download: "다운로드", verify: "파일 검증", upload: "USB 전송", patch: "변환", parse: "모델 분석",
     build: "TensorRT 엔진 생성", load: "모델 불러오기", warmup: "예열 검사" };
   const progress = document.getElementById("jetsonProgress");
   progress.hidden = !phases[s.stage];

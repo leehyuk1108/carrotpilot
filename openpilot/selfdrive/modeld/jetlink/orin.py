@@ -129,7 +129,7 @@ def prepare_orin(client, peer, connected, progress):
 
   def report(phase, fraction=None, message=''):
     nonlocal stage, last_update, last_fraction
-    stage = phase if phase in ('download', 'verify', 'upload', 'patch', 'parse', 'build', 'load', 'warmup') else 'build'
+    stage = phase if phase in ('mirror', 'download', 'verify', 'upload', 'patch', 'parse', 'build', 'load', 'warmup') else 'build'
     if not isinstance(fraction, (float, int)) or not math.isfinite(fraction) or not 0 <= fraction <= 1:
       fraction = None
     last_fraction, last_update = fraction, time.monotonic()
@@ -138,7 +138,9 @@ def prepare_orin(client, peer, connected, progress):
   original = client.t
   client.orin_v3 = True
   client._last_map = None
-  fetch = peer.get('loaded') != sha and row['name'] not in LOCAL_EXPORTS
+  from openpilot.selfdrive.modeld.jetlink.orin_download import mirror_url, model_file
+  mirror = mirror_url()
+  fetch = not mirror and peer.get('loaded') != sha and row['name'] not in LOCAL_EXPORTS
   client.t = OrinPreparation(original, check, fetch)
   try:
     check()
@@ -151,10 +153,9 @@ def prepare_orin(client, peer, connected, progress):
         raise PreparationDeferred('Jetson cache missing, park before installation') from None
       if client._engine_state.get('sha256') not in (None, sha):
         raise LinkError('Jetson requested a different model') from None
-      from openpilot.selfdrive.modeld.jetlink.orin_download import model_file
       check()
       report('verify')
-      path = model_file(row, check, report)
+      path = model_file(row, check, report, mirror=mirror)
       check()
       report('upload', 0.)
       # ENGINE_REQ already owns the upload slot. Do not send a second
