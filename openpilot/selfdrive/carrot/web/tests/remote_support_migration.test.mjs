@@ -64,3 +64,47 @@ test("late panel responses do not modify the next view", () => {
   context.updateJetsonPanel({ jetlink: { badge: "jetSON ERROR" } });
   assert.equal(element("jetsonBadge").textContent, "");
 });
+
+test("Jetson selector keeps an unsaved pick across polling, distinguishes ready from active and cancels without a URL", async () => {
+  const { context, element } = panelContext();
+  const picker = element("jetsonChoice");
+  picker.options = [true];
+  const selection = { models: [{ sha: "a", name: "N16 Nav", size: 810000000, nav: true },
+    { sha: "b", name: "Springbok", size: 766000000, nav: false }], approved: "a", compatible: true, ready: "a" };
+  const state = { supported: true, csrf: "test", selection, jetlink: { active: true, model: "old" } };
+  context.updateJetsonPanel(state);
+  assert.equal(picker.value, "a");
+  assert.equal(element("jetsonReady").textContent, "N16 Nav");
+  assert.equal(element("jetsonActive").textContent, "사용 안 함");
+  let finishPoll;
+  context.getJson = () => new Promise((resolve) => { finishPoll = resolve; });
+  context.bindJetsonPanel({ querySelector: (key) => element(key.slice(1)) });
+  picker.value = "b";
+  picker.onchange();
+  context.updateJetsonPanel({ ...state, selection: { ...selection, active: "a", gpu_ms: 19 } });
+  assert.equal(picker.value, "b");
+  assert.match(element("jetsonActive").textContent, /N16 Nav .*19.0 ms/);
+  assert.match(element("jetsonChoiceInfo").textContent, /766 MB/);
+  const sent = [];
+  context.appConfirm = async () => true;
+  context.requestJson = async (path, options) => {
+    assert.equal(path, "/api/remote_support");
+    assert.equal(options.headers["X-HL-CSRF"], "test");
+    const body = JSON.parse(options.body);
+    sent.push(body);
+    return { selection: { ...selection, pending: body.sha } };
+  };
+  await context.submitJetsonChoice("b");
+  finishPoll(state);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(element("jetsonPending").textContent, "Springbok");
+  assert.equal(element("jetsonCancel").hidden, false);
+  await context.submitJetsonChoice(null);
+  assert.equal(element("jetsonCancel").hidden, true);
+  assert.deepEqual(sent, ["b", null].map((sha) => ({ action: "jetson-model", confirmed: true, sha })));
+  context.getJson = async () => { throw new Error("offline"); };
+  await context.refreshJetsonPanel();
+  for (const id of ["jetsonReady", "jetsonActive", "jetsonPending", "jetsonChoiceStatus"]) {
+    assert.equal(element(id).textContent, "현재 데이터 없음");
+  }
+});

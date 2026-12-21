@@ -12,8 +12,9 @@ import numpy as np
 
 from openpilot.selfdrive.modeld.jetlink import VENDOR  # noqa: F401
 from openpilot.common.jetlink_status import badge  # noqa: F401
+from openpilot.common import jetson_models
 from jetlink.spec import ModelSpec
-from openpilot.selfdrive.modeld.jetlink.contracts import DEFAULT_SPEC, validate_model_spec
+from openpilot.selfdrive.modeld.jetlink.contracts import DEFAULT_SPEC, contract_id, validate_model_spec
 
 SPEC = DEFAULT_SPEC
 SOCKET = '/dev/shm/carrot-jetlink.sock'
@@ -142,7 +143,14 @@ class Client:
     try:
       self.sock.connect(path)
       hello = json.loads(receive(self.sock, time.monotonic() + timeout))
-      self.spec = validate_model_spec(ModelSpec.from_dict(hello['spec']))
+      self.orin_v3 = hello.get('orin_v3') is True
+      if self.orin_v3 and not jetson_models.compatible(hello.get('peer')):
+        raise ValueError('Missing V3 Orin capability')
+      self.spec = validate_model_spec(ModelSpec.from_dict(hello['spec']), orin_v3=self.orin_v3)
+      if self.orin_v3:
+        approved = jetson_models.read('approved') or {}
+        if approved.get('sha') != self.spec.sha256 or approved.get('contract') != contract_id(self.spec):
+          raise ValueError('Jetson did not return the approved model')
     except Exception:
       self.sock.close()
       raise

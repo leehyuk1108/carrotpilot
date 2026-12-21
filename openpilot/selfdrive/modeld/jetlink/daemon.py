@@ -23,7 +23,8 @@ from openpilot.selfdrive.modeld.jetlink.contracts import model_name
 from openpilot.selfdrive.modeld.jetlink.selection import ModelChanged, check_loaded
 from openpilot.selfdrive.modeld.jetlink.startup import (CAPABILITY as BOOT_UPDATE_CAPABILITY, CONNECTION_GRACE,
                                                        RuntimeHandoff, initial_connection_wait, wait_for_boot_update)
-from jetlink.client import JetlinkClient
+from openpilot.common import jetson_models
+from openpilot.selfdrive.modeld.jetlink.orin import OrinClient as JetlinkClient, needs_switch, prepare_orin, usb_hello, wait_for_choice
 from jetlink.transport.base import LinkError, LinkTimeout
 from jetlink.transport.ffs import FfsTransport
 
@@ -149,6 +150,11 @@ def publish(status, spec=None, **extra):
 
 
 class CarrotTransport(FfsTransport):
+  def send_json(self, msg_type, seq, obj, flags=0):
+    if TRANSPORT_MODE in ('usb', 'auto'):
+      obj = usb_hello(self.protocol_version, msg_type, obj)
+    super().send_json(msg_type, seq, obj, flags)
+
   def _configured(self):
     deadline = getattr(self, '_probe_deadline', None)
     if deadline is not None and time.monotonic() >= deadline:
@@ -231,6 +237,7 @@ def _serve_local(listener, client, peer, publisher, phase, wifi=None):
   spec = client.spec
   requested = True
   follows_app = peer.get('protocol') == 3 and may_provision(peer, session_mode())
+  orin_v3 = getattr(client, 'orin_v3', False) is True
   while host_attached():
     if follows_app and requested and params.get_bool('IsOffroad') and not params.get_bool('IsOnroad'):
       # The App's Use Model must not compete with our old ENGINE_REQ.
@@ -239,6 +246,10 @@ def _serve_local(listener, client, peer, publisher, phase, wifi=None):
       check_loaded(client, fresh_peer)
       requested = False
     if time.monotonic() - last_status >= 1:
+      # No modeld socket is serving frames here. A live client first
+      # returns to the internal model in park and closes its socket.
+      if orin_v3 and needs_switch():
+        raise PreparationDeferred('Preparing the requested Jetson model')
       update_affinity()
       publish('ready', spec=spec, peer=peer, telemetry=client.last_state, telemetry_updated=telemetry_updated)
       last_status = time.monotonic()
@@ -264,7 +275,7 @@ def _serve_local(listener, client, peer, publisher, phase, wifi=None):
           if result.to_dict() != spec.to_dict():
             raise ModelChanged('Jetlink model contract changed before local inference')
           requested = True
-        send(connection, json.dumps({'spec': spec.to_dict(), 'peer': peer}).encode())
+        send(connection, json.dumps({'spec': spec.to_dict(), 'peer': peer, 'orin_v3': orin_v3}).encode())
         while host_attached():
           loop_started, cpu_started = time.monotonic(), time.thread_time()
           if time.monotonic() - last_status >= 1:
@@ -272,6 +283,7 @@ def _serve_local(listener, client, peer, publisher, phase, wifi=None):
             if publisher is not None:
               params.put_bool_nonblocking('ClusterHudConnected', bool((client.last_state or {}).get('carrot_hud_connected')))
             publish('ready', spec=spec, peer=peer, timings=list(client.last_timings),
+                    switch_pending=orin_v3 and needs_switch(),
                     telemetry=client.last_state, telemetry_updated=telemetry_updated,
                     navigation_tail=getattr(publisher, 'tail_stats', {}))
             last_status = time.monotonic()
@@ -299,7 +311,7 @@ def _serve_local(listener, client, peer, publisher, phase, wifi=None):
           started = time.monotonic()
           seq = client.infer_begin(images, packed, frame, reset=bool(reset), want_state=(frame % 20 == 0))
           sent = time.monotonic()
-          if peer.get('carrot_host') == 'jetson':
+          if orin_v3 or peer.get('carrot_host') == 'jetson':
             phase.sent(source_sof)
           phase_done = time.monotonic()
           if peer.get(NAVI_CAPABILITY):
@@ -526,15 +538,20 @@ def main():
             publish('loading', peer=current_peer, preparation={'stage': stage, 'fraction': fraction, 'message': str(message)[:160]})
             last_progress = time.monotonic()
 
-        peer = wait_for_selection(client, peer, progress)
-        prepare(client, peer, lambda current=params: current.get_bool('IsOffroad') and not current.get_bool('IsOnroad'),
-                host_attached, progress, mode=session_mode())
+        if jetson_models.compatible(peer, session_mode()):
+          peer = wait_for_choice(client, peer, host_attached, progress)
+          prepare_orin(client, peer, host_attached, progress)
+        else:
+          peer = wait_for_selection(client, peer, progress)
+          prepare(client, peer, lambda current=params: current.get_bool('IsOffroad') and not current.get_bool('IsOnroad'),
+                  host_attached, progress, mode=session_mode())
         spec = client.spec
         if spec is None:
           raise ValueError('Jetlink preparation completed without a model spec')
         # Warm independently of camera/modeld; every real session resets state.
-        for frame in range(10):
-          client.infer(np.zeros(spec.warped_shape, np.uint8), np.zeros(spec.packed_nelem, np.float32), frame, reset=True)
+        if getattr(client, 'orin_v3', False) is not True:
+          for frame in range(10):
+            client.infer(np.zeros(spec.warped_shape, np.uint8), np.zeros(spec.packed_nelem, np.float32), frame, reset=True)
         log.info('Jetlink ready: %s', peer)
         ready_once = True
         runtime_handoff_started = None

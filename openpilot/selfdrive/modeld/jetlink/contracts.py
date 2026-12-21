@@ -1,13 +1,43 @@
 """Validate remote driving graphs before allocating IPC or parsing their outputs."""
+from dataclasses import replace
+import hashlib
 import json
 import math
 from pathlib import Path
 import re
 
 from jetlink.spec import ModelSpec
+from openpilot.common.jetson_models import MODELS
 
 DEFAULT_SPEC = ModelSpec.from_dict(json.loads(Path(__file__).with_name('cinque_v2.json').read_text()))
 N16_SPEC = ModelSpec.from_dict(json.loads(Path(__file__).with_name('n16.json').read_text()))
+LS2_SPEC = ModelSpec.from_dict(json.loads(Path(__file__).with_name('ls2nav.json').read_text()))
+
+
+def _navigation_specs():
+  # ssikssik-pilot 35df95efd, rust/crates/jetlink/src/jetson_pick.rs.
+  specs = {}
+  for sha, row in MODELS.items():
+    if not row['nav']:
+      continue
+    base = LS2_SPEC if row['name'].startswith('LS2 Nav') else N16_SPEC
+    if row['name'] == 'N16 KR T6w5 (v9)':
+      base = replace(base, output_shapes={**base.output_shapes, 'outputs': (1, 18597)},
+                     output_slices={**base.output_slices, 'noo_aux': slice(18580, 18597)})
+    specs[sha] = replace(base, sha256=sha, nbytes=row['size'])
+  return specs
+
+
+NAV_SPECS = _navigation_specs()
+
+
+def contract_id(spec):
+  return hashlib.sha256(json.dumps(spec.to_dict(), sort_keys=True).encode()).hexdigest()
+
+
+def navigation_spec(spec):
+  sha = getattr(spec, 'sha256', None)
+  return isinstance(sha, str) and sha in NAV_SPECS and spec == NAV_SPECS[sha]
 
 # Widths consumed by Carrot's parser, message publisher and action calculation.
 OUTPUT_WIDTHS = {
@@ -29,13 +59,17 @@ def slice_range(spec, at):
   return start, stop
 
 
-def validate_model_spec(spec):
+def validate_model_spec(spec, *, orin_v3=False):
   if not isinstance(spec.sha256, str) or re.fullmatch('[0-9a-f]{64}', spec.sha256) is None:
     raise ValueError('Invalid Jetlink model SHA256')
   if type(spec.nbytes) is not int or not 0 < spec.nbytes <= 4 << 30:
     raise ValueError('Invalid Jetlink model size')
   if type(spec.frame_skip) is not int or spec.frame_skip != 4:
     raise ValueError('Unsupported Jetlink model context stride')
+  if orin_v3:
+    row = MODELS.get(spec.sha256)
+    if row is None or row['size'] != spec.nbytes or row['nav'] != navigation_spec(spec):
+      raise ValueError('Unexpected Orin V3 model or navigation contract')
   for shapes in (spec.input_shapes, spec.output_shapes):
     for shape in shapes.values():
       if not shape or any(type(n) is not int or n <= 0 for n in shape) or math.prod(shape) > 32 << 20:
@@ -48,7 +82,7 @@ def validate_model_spec(spec):
     scalar_names = {'new_img', 'desire', 'traffic_convention', 'action_t'}
     nav = set(spec.input_shapes) & {'nav_map', 'navigation'}
     if nav:
-      if spec != N16_SPEC:
+      if spec != N16_SPEC and not (orin_v3 and navigation_spec(spec)):
         raise ValueError('Unsupported Jetlink N16 navigation contract')
       scalar_names |= nav
     states = set(spec.input_shapes) - scalar_names
@@ -91,6 +125,8 @@ def validate_model_spec(spec):
 def model_name(spec):
   if spec.sha256 == N16_SPEC.sha256:
     return 'N16 Nav (96244b1f)'
+  if spec.sha256 != DEFAULT_SPEC.sha256 and spec.sha256 in MODELS:
+    return MODELS[spec.sha256]['name']
   return 'Cinque v2' if spec.sha256 == DEFAULT_SPEC.sha256 else f'App model {spec.sha256[:12]}'
 
 

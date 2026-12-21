@@ -11,12 +11,13 @@ import time
 from urllib.parse import urlsplit
 
 from aiohttp import web
+from openpilot.common import jetson_models
 
 ROOT = Path(__file__).resolve().parents[5]
 HELPER = ROOT / 'tools/jetlink/remote_support.py'
 NETWORKS = tuple(ipaddress.ip_network(value) for value in ('127.0.0.0/8', '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'))
 ACTIONS = {'install', 'login', 'switch-account', 'network-on', 'network-off',
-           'key-preview', 'add-key', 'remove-key', 'jetson-check', 'jetson-settings'}
+           'key-preview', 'add-key', 'remove-key', 'jetson-check', 'jetson-settings', 'jetson-model'}
 STATE_KEY = 'hl_remote_support'
 
 
@@ -121,7 +122,8 @@ async def get_jetson(request):
   try:
     async with state.status_lock:
       value = await state.runner('jetson-status', {})
-    return response({**value, 'csrf': state.csrf, 'operation': state.operation, 'ssh': state.jetson})
+    return response({**value, 'csrf': state.csrf, 'operation': state.operation, 'ssh': state.jetson,
+                     'selection': jetson_models.web_status()})
   except Exception as error:
     return response({'ok': False, 'error': str(error)}, 503)
 
@@ -154,6 +156,18 @@ async def action(request):
       return response({'ok': False, 'error': str(error)}, 400)
   if body.pop('confirmed', False) is not True:
     raise web.HTTPBadRequest(text='Explicit confirmation is required.')
+  if name == 'jetson-model':
+    # Only the unprivileged queue is writable here. No sudo, URLs or USB operations.
+    if set(body) != {'sha'}:
+      raise web.HTTPBadRequest(text='Expected a Jetson model hash or null.')
+    try:
+      async with state.status_lock:
+        await asyncio.to_thread(jetson_models.schedule, body['sha'])
+      return response({'ok': True, 'selection': jetson_models.web_status()}, 202)
+    except ValueError:
+      raise web.HTTPBadRequest(text='Unknown Jetson model.') from None
+    except OSError:
+      return response({'ok': False, 'error': '젯슨 모델 선택을 저장할 수 없습니다.'}, 503)
   state.operation = {'state': 'running', 'action': name}
   state.task = asyncio.create_task(state.run(name, body))
   return response({'ok': True, 'operation': state.operation}, 202)

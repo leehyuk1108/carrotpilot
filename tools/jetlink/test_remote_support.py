@@ -505,3 +505,41 @@ def test_jetson_api_and_cached_login_expiry(monkeypatch):
       value = await (await client.get('/api/remote_support')).json()
       assert not value['network'].get('auth_url')
   asyncio.run(scenario())
+
+
+def test_jetson_model_queue_requires_confirmed_local_hash_without_helper(monkeypatch, tmp_path):
+  async def scenario():
+    calls = []
+
+    async def runner(name, body):
+      calls.append(name)
+      return {'ok': True, 'supported': True, 'jetlink': {}}
+
+    jm = api.jetson_models
+    monkeypatch.setattr(jm, 'ROOT', tmp_path)
+    monkeypatch.setattr(jm.jetlink_status, '_snapshot', lambda: (0, {}, {}, {}))
+    app = web.Application()
+    api.register(app)
+    app[api.STATE_KEY].runner = runner
+    async with TestClient(TestServer(app)) as client:
+      initial = await (await client.get('/api/jetson')).json()
+      models = initial['selection']['models']
+      assert len(models) == 43
+      assert all(set(m) == {'name', 'size', 'sha', 'nav'} for m in models)
+      origin = str(client.make_url('/')).rstrip('/')
+      headers = {'Origin': origin, 'X-HL-CSRF': initial['csrf']}
+      body = {'action': 'jetson-model', 'sha': models[3]['sha'], 'confirmed': True}
+      path = '/api/remote_support'
+      for change in ({'Origin': 'https://example.org'}, {'X-HL-CSRF': 'invalid'}):
+        assert (await client.post(path, headers={**headers, **change}, json=body)).status == 403
+      for change in ({'confirmed': False}, {'sha': '../../file'}, {'sha': []}, {'url': 'https://example.org'}):
+        assert (await client.post(path, headers=headers, json={**body, **change})).status == 400
+      assert not jm.read('requested')
+      response = await client.post(path, headers=headers, json=body)
+      assert response.status == 202 and (await response.json())['selection']['pending'] == models[3]['sha']
+      assert jm.read('requested')['sha'] == models[3]['sha'] and jm.read('approved') is None
+      response = await client.post(path, headers=headers, json={**body, 'sha': None})
+      assert response.status == 202 and (await response.json())['selection']['pending'] is None
+      assert not jm.read('requested') and calls == ['jetson-status']
+
+  asyncio.run(scenario())
