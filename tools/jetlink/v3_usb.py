@@ -324,8 +324,8 @@ def main():
     print('USB wiring saved on both:', args.action, '· power the Jetson off, change the cables, then restart both devices.')
     return
   if args.action == 'wiring-install':
-    if not offroad():
-      raise ValueError('Turn ignition off for installation, and keep the Jetson powered')
+    if not stopped():  # A Jetson on ACC power is only there with the ignition on.
+      raise ValueError('Hold in P with openpilot disengaged, or turn ignition off, for installation. Keep the Jetson powered.')
     install_wiring(state, args.board)
     print('Both cable directions are installed and confirmed. The direction did not change.')
     return
