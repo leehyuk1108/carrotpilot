@@ -183,6 +183,10 @@ class Inputs:
     """콤마가 깜빡이는 쪽과 지금 켜진 순간인지."""
     return self.turn.read()
 
+  def armed(self):
+    """콤마가 곧 운전자의 깜빡이를 이어받는가."""
+    return self.turn.armed
+
   def onroad(self):
     """시동이 켜져 있나. 아직 모르면 None."""
     return bool(self.sm['deviceState'].started) if self.sm.recv_frame['deviceState'] > 0 else None
@@ -204,8 +208,8 @@ class Inputs:
 
 
 async def rest(inputs, lamps, seconds, clock, sleep):
-  """고리가 한 번 쉬는 동안. 깜빡이는 중이면 등이 바뀌자마자 깬다."""
-  if not lamps[0]:
+  """고리가 한 번 쉬는 동안. 깜빡이는 중이거나 곧 이어받을 참이면 등이 바뀌자마자 깬다."""
+  if not lamps[0] and not inputs.armed():
     return await sleep(seconds)
   end = clock() + seconds
   while clock() < end:
@@ -259,6 +263,8 @@ async def drive(board, inputs, wanted, log, clock=time.monotonic, sleep=asyncio.
 
 
 async def run():
+  from openpilot.selfdrive.carrot.obd_control import raise_priority
+  raise_priority()   # 순서를 기다리느라 계기판이 바깥 등보다 늦지 않게
   from openpilot.common.params import Params
   from openpilot.common.swaglog import cloudlog
   from openpilot.selfdrive.carrot.b1_can import Board
