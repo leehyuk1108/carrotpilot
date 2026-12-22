@@ -109,7 +109,9 @@ class Rig:
                              now=lambda: self.t, lit_path=self.lit_path, address_path=self.address_path,
                              status_path=str(tmp_path / "status.json"), turn_path=self.turn_path,
                              beam_path=str(tmp_path / "beam"), show_path=self.show_path,
-                             rev_blink_path=str(tmp_path / "rev_blink"), hb_lamp_path=str(tmp_path / "hb_lamp"))
+                             rev_blink_path=str(tmp_path / "rev_blink"), hb_lamp_path=str(tmp_path / "hb_lamp"),
+                             body_path=str(tmp_path / "body"), body_result_path=str(tmp_path / "body_result"))
+    self.body_path, self.body_result_path = str(tmp_path / "body"), str(tmp_path / "body_result")
     self.hb_lamp_path = str(tmp_path / "hb_lamp")
     self.beam_path = str(tmp_path / "beam")
     self.rev_blink_path = str(tmp_path / "rev_blink")
@@ -141,6 +143,12 @@ class Rig:
   @property
   def turn_held(self):
     return os.path.exists(self.turn_path)
+
+  def ask_body(self, command, ident="a", wait=12.0):
+    oc._write_file(self.body_path, json.dumps({"id": ident, "command": command, "until": self.t + wait}))
+
+  def body_answer(self):
+    return json.load(open(self.body_result_path)) if os.path.isfile(self.body_result_path) else None
 
   def step(self, dt=1.0, md=None, cs=None):
     self.t += dt
@@ -431,7 +439,7 @@ def test_link_sets_up_the_bcm_and_sends_nothing_else():
   assert sock.out[0] == "ATZ" and "ATSH241" in sock.out and "ATCRA641" in sock.out
   assert all(c.startswith("AT") for c in sock.out)
   for bad in ("AE15FFFFFFFFFF", "AE1BFFFFFFFF", "AE02F0F0FDFD00", "AE210000FFFF", "ATSH7E0", "3E00", "14FFFFFF", "ATMA",
-              "AE7420200", "AE742020", "AE10FFFFFFFFFF", "AE22FFFFFFFF", "AE5DFFFFFFFFFF", "AE49FFFFFFFFFF",
+              "AE7420200", "AE742020", "AE10FFFF000000", "AE3BFFFFFFFFFF", "AE4CFFFFFFFFFF", "AE22FFFFFFFF", "AE5DFFFFFFFFFF", "AE49FFFFFFFFFF",
               "ae1bffffffffff", "AE1BFFFFFFFFFF\rAE15FF"):
     with pytest.raises(ValueError):
       link.cmd(bad)
@@ -3687,3 +3695,224 @@ def test_manager_check_survives_params_without_the_new_keys(tmp_path):
   r.ctl.params = Old(IsOnroad=True, ObdPocketLight=True)
   r.steps(3)
   assert oc.POCKET_ON in r.sent   # the other lamps keep working
+
+
+# --- windows, sunroof, horn (the phone app, through b1_remote) ------------------------------------------------------------
+WINDOW, WINDOW_OFF = "AE3B0F02020202", "AE3B0000000000"
+HORN, HORN_OFF = "AE10FFFFFFFFFF", "AE100000000000"
+
+
+def body_rig(tmp_path, **params):
+  r = Rig(tmp_path, IsOnroad=True, **(params or {"ObdPocketLight": True}))
+  r.steps(3)
+  roof = oc.ROOF_READ
+  for link in r.links:
+    cmd = link.cmd
+    link.cmd = lambda text, wait=2.0, cmd=cmd: cmd(text, wait) and (["6290E005"] if text == roof else ["7E"])
+  r.sent.clear()
+  return r
+
+
+def run_body(r, seconds, dt=0.05, cs=None, md=None):
+  for _ in range(int(seconds / dt)):
+    r.step(dt, md, cs)
+
+
+def test_a_window_is_held_and_let_go_with_the_pocket_lamps_kept(tmp_path):
+  r = body_rig(tmp_path)
+  r.ask_body("WINDOW_CLOSE")
+  r.step(.05)
+  assert r.sent.count(WINDOW) == 1 and r.body_answer() == {"id": "a", "state": "sending", "roof": None}
+  assert open(r.show_path).read().strip() == ADDR                       # a crash from here on ends in AE 00
+  run_body(r, 6.3)
+  assert WINDOW_OFF not in r.sent and oc.END_CONTROL not in r.sent and oc.POCKET_OFF not in r.sent
+  assert r.sent.count(oc.TESTER_PRESENT) >= 3
+  run_body(r, 1)
+  tail = r.sent[r.sent.index(WINDOW_OFF):]
+  assert tail[:3] == [WINDOW_OFF, oc.ROOF_READ, oc.END_CONTROL] and oc.POCKET_ON in tail[3:]   # the lamps are lit again
+  assert r.body_answer() == {"id": "a", "state": "ok", "roof": 5} and not os.path.exists(r.show_path)
+  run_body(r, 15)
+  assert r.sent.count(WINDOW) == 1 and r.sent.count(oc.END_CONTROL) == 1
+
+
+def test_the_horn_is_short(tmp_path):
+  r = body_rig(tmp_path)
+  r.ask_body("PANIC")
+  r.step(.05)
+  start = r.t
+  while HORN_OFF not in r.sent:
+    r.step(.05)
+  assert HORN in r.sent and .5 < r.t - start < .8
+
+
+@pytest.mark.parametrize("answer, state", [("refused", "refused"), ("none", "unknown"), ("bus", "unknown")])
+def test_an_answer_other_than_yes_is_not_sent_again(tmp_path, answer, state):
+  r = body_rig(tmp_path)
+  r.answers[WINDOW] = answer
+  r.ask_body("WINDOW_CLOSE")
+  run_body(r, 3)
+  assert r.sent.count(WINDOW) == 1 and r.body_answer()["state"] == state and oc.END_CONTROL in r.sent
+
+
+def test_a_pending_answer_counts_as_taken(tmp_path):
+  r = body_rig(tmp_path)
+  r.answers[WINDOW] = "busy"
+  r.ask_body("WINDOW_CLOSE")
+  run_body(r, 8)
+  assert r.sent.count(WINDOW) == 1 and WINDOW_OFF in r.sent and r.body_answer()["state"] == "ok"
+
+
+def test_late_unknown_or_old_requests_send_nothing(tmp_path):
+  r = body_rig(tmp_path)
+  r.ask_body("WINDOW_CLOSE", wait=-.1)
+  run_body(r, 2)
+  r.ask_body("AE15FFFFFFFFFF", "b")
+  run_body(r, 2)
+  oc._write_file(r.body_path, "{")
+  run_body(r, 2)
+  assert not any(s[2:4] in ("3B", "15") for s in r.sent) and r.body_answer() is None
+  r.ask_body("WINDOW_CLOSE", "c")
+  again = oc.ObdControl(r.params, connect=r._connect, model=r._brand, now=lambda: r.t, lit_path=r.lit_path,
+                        address_path=r.address_path, status_path=str(tmp_path / "status2.json"), turn_path=r.turn_path,
+                        show_path=r.show_path, body_path=r.body_path, body_result_path=r.body_result_path)
+  for _ in range(20):                                                   # asked before a restart: it may have gone out
+    r.t += .1
+    again.step(None, None)
+  assert WINDOW not in r.sent
+
+
+def test_a_lost_link_says_unknown_and_ends_in_ae00(tmp_path):
+  r = body_rig(tmp_path)
+  r.ask_body("PANIC")
+  r.raise_always.add(HORN_OFF)
+  run_body(r, 1)
+  assert r.body_answer()["state"] == "unknown" and os.path.exists(r.show_path)
+  n = len(r.sent)
+  run_body(r, 4)
+  assert oc.END_CONTROL in r.sent[n:] and r.sent.count(HORN) == 1 and not os.path.exists(r.show_path)
+
+
+def test_an_end_the_bcm_refuses_becomes_ae00(tmp_path):
+  r = body_rig(tmp_path)
+  r.answers[HORN_OFF] = "refused"
+  r.ask_body("PANIC")
+  run_body(r, 3)
+  assert r.sent.count(HORN_OFF) == oc.TURN_END_FORCE_TRIES and oc.END_CONTROL in r.sent and r.body_answer()["state"] == "ok"
+
+
+def test_ignition_off_does_not_stop_a_window_half_way(tmp_path):
+  r = body_rig(tmp_path)
+  r.ask_body("WINDOW_CLOSE")
+  run_body(r, 2)
+  r.params.v["IsOnroad"] = False
+  run_body(r, 4)
+  assert oc.END_CONTROL not in r.sent and oc.POCKET_OFF not in r.sent
+  run_body(r, 6)
+  assert r.sent.index(WINDOW_OFF) < r.sent.index(oc.POCKET_OFF) and r.body_answer()["state"] == "ok"
+  assert not r.lit and not os.path.exists(r.show_path) and r.links[-1].closed
+
+
+def test_stop_lets_it_go(tmp_path):
+  r = body_rig(tmp_path)
+  r.ask_body("PANIC")
+  r.step(.05)
+  r.ctl.stop()
+  assert r.sent[-1] == oc.END_CONTROL and not os.path.exists(r.show_path) and r.body_answer()["state"] == "unknown"
+  assert json.load(open(tmp_path / "status.json"))["stopped"] is True
+
+
+def test_sunroof_position_only_reads(tmp_path):
+  r = body_rig(tmp_path)
+  r.ask_body("ROOF")
+  r.step(.05)
+  assert r.sent == [oc.ROOF_READ] and r.body_answer() == {"id": "a", "state": "ok", "roof": 5}
+
+
+def test_body_frames_are_the_three_outputs_and_their_mask_0():
+  assert {f[2:4] for f in oc.BODY_FRAMES} == {"3B", "4C", "10"} and len(oc.BODY_FRAMES) == 9
+
+
+def hold_rig(tmp_path):
+  r = body_rig(tmp_path, ObdPocketLight=True, ObdTurnSignalHold=True)
+  run_body(r, 2, md=model(), cs=car())
+  r.sent.clear()
+  return r
+
+
+def test_a_window_waits_for_a_lane_change_flash(tmp_path):
+  r = hold_rig(tmp_path)
+  run_body(r, 2, md=model("laneChangeLeft"), cs=car())
+  assert oc.TURN_ON["left"] in r.sent
+  r.ask_body("WINDOW_CLOSE")
+  run_body(r, 3, md=model("laneChangeLeft"), cs=car())
+  assert WINDOW not in r.sent
+  run_body(r, 3, md=model(), cs=car())
+  assert r.sent.count(WINDOW) == 1
+
+
+@pytest.mark.parametrize("pocket", [True, False])
+def test_a_lane_change_flashes_on_while_a_window_moves(tmp_path, pocket):
+  r = hold_rig(tmp_path)
+  r.params.v["ObdPocketLight"] = pocket
+  run_body(r, 2, md=model(), cs=car())
+  r.sent.clear()
+  r.ask_body("WINDOW_CLOSE")
+  run_body(r, 1, md=model(), cs=car())
+  run_body(r, 3, md=model("laneChangeLeft"), cs=car())
+  assert r.sent.count(WINDOW) == 1 and r.sent.count(oc.TURN_ON["left"]) >= 3
+  run_body(r, 2, md=model(), cs=car())
+  assert oc.TURN_RELEASE in r.sent and oc.END_CONTROL not in r.sent       # the end of the change does not stop the window
+  run_body(r, 4, md=model(), cs=car())
+  assert r.sent.index(WINDOW_OFF) < r.sent.index(oc.END_CONTROL) and r.body_answer()["state"] == "ok"
+  assert not r.turn_held and not os.path.exists(r.show_path)
+
+
+def test_a_window_that_ends_during_a_flash_is_let_go_then_and_ae00_waits(tmp_path):
+  r = hold_rig(tmp_path)
+  r.ask_body("WINDOW_CLOSE")
+  run_body(r, 5, md=model(), cs=car())
+  run_body(r, 4, md=model("laneChangeLeft"), cs=car())
+  assert WINDOW_OFF in r.sent and oc.END_CONTROL not in r.sent
+  run_body(r, 3, md=model(), cs=car())
+  assert oc.END_CONTROL in r.sent and r.body_answer()["state"] == "ok"
+
+
+def test_the_web_hazards_do_not_keep_the_horn_waiting(tmp_path):
+  r = body_rig(tmp_path, ObdPocketLight=True, ObdTurnButtons=True, ObdHazardLamp=True)
+  run_body(r, 2, md=model(), cs=car())
+  assert oc.TURN_ON["hazard"] in r.sent
+  r.ask_body("PANIC")
+  run_body(r, 4, md=model(), cs=car())
+  assert r.sent.count(HORN) == 1 and HORN_OFF in r.sent and r.body_answer()["state"] == "ok"
+
+
+def test_b1_remote_and_this_process_understand_each_other(tmp_path, monkeypatch):
+  import asyncio
+  from openpilot.selfdrive.carrot import b1_remote as b1
+  r = body_rig(tmp_path)
+  r.ctl.now = time.monotonic
+  r.ctl.next_params = r.ctl.next_refresh = r.ctl.next_tester = 0.0
+  for name, path in (("LAMPS", "status.json"), ("LAMPS_ASK", "body"), ("LAMPS_ANSWER", "body_result")):
+    monkeypatch.setattr(b1, name, str(tmp_path / path))
+  stop = threading.Event()
+
+  def loop():
+    while not stop.is_set():
+      r.ctl.step()
+      time.sleep(.05)
+  t = threading.Thread(target=loop)
+  t.start()
+  try:
+    time.sleep(1.2)
+    assert b1.lamps_state() == "linked"
+    remote = b1.Remote(lambda s: None, cloud=object(), dongle=None, home=tmp_path)
+    remote.onroad = True
+    assert asyncio.run(remote.outcome("PANIC")) == ("done", "경적을 울렸습니다")
+    assert r.sent.count(HORN) == 1 and HORN_OFF in r.sent and remote.car.dongle["sunroof"] == 5
+    r.answers[WINDOW] = "refused"
+    assert asyncio.run(remote.outcome("WINDOW_CLOSE"))[0] == "failed" and r.sent.count(WINDOW) == 1
+  finally:
+    stop.set()
+    t.join()
+  r.ctl.stop()
+  assert b1.lamps_state() is None

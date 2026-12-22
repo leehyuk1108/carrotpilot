@@ -18,6 +18,9 @@
   behind in the dark); with ObdReverseButton a Carrot web press flashes them five times fast.
 - light show (ObdLightShow, turns itself off when done): about 19 s of the mapped lamps switched one by one (SHOW_TIMELINE),
   in P at a standstill only, then AE 00 hands every lamp back.
+- windows, sunroof and horn for the phone app: while this process has the link, b1_remote asks here (BODY_PATH) instead
+  of opening its own. One frame, held for its time, let go with its own mask 0 so the lamps stay lit; AE 00 follows at
+  the next moment no lamp flashes. One request is sent at most once, and never after its deadline.
 
 ObdControl (on by default) is the master switch: off, every job above counts as off (the settings keep their values),
 what is lit is handed back, and the dongle is let go so a phone or a Mac can use it.
@@ -55,6 +58,7 @@ import socket
 import time
 
 from openpilot.common.swaglog import cloudlog
+from openpilot.selfdrive.carrot.b1_remote import MOVES
 from openpilot.selfdrive.carrot.pass_conditions import OBD_STATUS, current_highway
 
 BCM_TX, BCM_RX = 0x241, 0x641
@@ -162,8 +166,11 @@ SHOW_START_WAIT_S = 15.0      # a show asked for and not started this long after
 SHOW_INPUT_MAX_AGE_S = 0.15   # carState older than this stops the show (100 Hz; a loop with a request takes ~0.22 s and
                               # reads the newest message at its start): no new lamp lights on a P read before a shift
 SHOW_FRAMES = tuple(dict.fromkeys(f for _, f in SHOW_TIMELINE))
+ROOF_READ = "2290E01"         # sunroof position (6290E0xx, 00 closed): a read, nothing moves
+BODY_FRAMES = tuple(dict.fromkeys(g for f, _, _ in MOVES.values() for g in (f, _off(f))))
 REQUESTS = tuple(dict.fromkeys((POCKET_ON, POCKET_OFF, END_CONTROL, TESTER_PRESENT, *TURN_FRAMES, *TEST_FRAMES,
-                                *BEAM_FRAMES, *HOLD_FRAMES, TURN_RELEASE, REVERSE_ON, REVERSE_OFF, *SHOW_FRAMES)))
+                                *BEAM_FRAMES, *HOLD_FRAMES, TURN_RELEASE, REVERSE_ON, REVERSE_OFF, *SHOW_FRAMES,
+                                ROOF_READ, *BODY_FRAMES)))
 # Adapter settings only; none of them puts a frame on the bus. ATRV reads the supply voltage (keeps the link busy).
 INIT = ("ATE0", "ATL0", "ATS0", "ATH0", "ATSP6", "ATCAF1", "ATST19", "ATAT1", f"ATSH{BCM_TX:03X}", f"ATCRA{BCM_RX:03X}")
 AT_COMMANDS = ("ATZ", *INIT, "ATRV")
@@ -222,6 +229,8 @@ STATUS_PATH = OBD_STATUS
 BEAM_PATH = "/dev/shm/obd-high-beam"   # carrot_server writes time.monotonic() of a high-beam button press here
 REV_BLINK_PATH = "/dev/shm/obd-reverse-blink"   # the same for a reverse blink button press
 HB_LAMP_PATH = "/dev/shm/obd-high-beam-lamp"   # carrot_server writes the time of every switch-on of the held high beam
+BODY_PATH = "/dev/shm/obd-body"                 # b1_remote: {"id", "command", "until"} (time.monotonic)
+BODY_RESULT_PATH = "/dev/shm/obd-body-result"   # answered here: {"id", "state", "roof"}, "sending" before the frame goes
 SHOW_PATH = STATE_DIR + "/light_show"   # outputs beyond CPID 02 and the pocket lamps may be lit (the light show, the
                                         # reverse lamps): the hand-back is AE 00, not a mask
 
@@ -584,7 +593,8 @@ class LaneChangeHold:
 class ObdControl:
   def __init__(self, params, connect=None, model=None, now=time.monotonic,
                lit_path=LIT_PATH, address_path=ADDRESS_PATH, status_path=STATUS_PATH, turn_path=TURN_PATH,
-               beam_path=BEAM_PATH, show_path=SHOW_PATH, rev_blink_path=REV_BLINK_PATH, hb_lamp_path=HB_LAMP_PATH):
+               beam_path=BEAM_PATH, show_path=SHOW_PATH, rev_blink_path=REV_BLINK_PATH, hb_lamp_path=HB_LAMP_PATH,
+               body_path=BODY_PATH, body_result_path=BODY_RESULT_PATH):
     self.params = params
     # The registered dongle over the transport it answered on at registration (classic RFCOMM or BLE).
     self.connect = connect or (lambda addr: dongle_connect(addr, saved_transport(self.address_path, addr)))
@@ -598,6 +608,7 @@ class ObdControl:
     self.show_path = show_path
     self.rev_blink_path = rev_blink_path
     self.hb_lamp_path = hb_lamp_path
+    self.body_path, self.body_result_path = body_path, body_result_path
     self.link = None
     self.lit_addr = _read_marker(self.lit_path)   # set when a crash or a reboot left lamps lit: the dongle they were lit through
     self.lit = self.lit_addr is not None
@@ -660,6 +671,12 @@ class ObdControl:
     self.rev_next = 0.0         # next reverse-lamp ON (the refresh, or a refused ON's retry)
     self.rev_off_next = 0.0     # next try of an unconfirmed reverse-lamp hand-back
     self.rev_fails = 0
+    self.body_ask = None        # a window, sunroof, horn or sunroof-position request not started yet
+    self.body = None            # the one held now: its id, mask-0 frame, end time and failed ends
+    self.body_report = None     # (id, state) of one that is over and not answered yet
+    self.body_addr = None       # its frame went out through this dongle and no AE 00 was confirmed since
+    self.body_next = 0.0        # next try of an unconfirmed end
+    self.body_seen = (self._read_body() or {}).get("id")   # asked before this start: it may have gone out already
     self.show_on = False        # a light show is asked for (setting on, onroad, GM)
     self.show_wanted = False
     # A show played (or cut short by a crash, the marker says) counts as the ask used up until the setting reads off:
@@ -723,7 +740,8 @@ class ObdControl:
   def _owed(self):
     """Addresses of the dongles that still owe a confirmed release, a turn lamp first."""
     out = []
-    for a, o in ((self.turn_addr, self.turn_held), (self.rev_addr, self.rev_lit), (self.lit_addr, self.lit)):
+    for a, o in ((self.turn_addr, self.turn_held), (self.body_addr, True), (self.rev_addr, self.rev_lit),
+                 (self.lit_addr, self.lit)):
       if o and a and a not in out:
         out.append(a)
     return out
@@ -847,7 +865,7 @@ class ObdControl:
 
   def _keep_link(self):
     """The turn-signal hold keeps the link for the whole drive: a connect takes seconds."""
-    return self.turn_on or self.turn_held or self.turn_lit or self.show_active or self.rev_lit
+    return self.turn_on or self.turn_held or self.turn_lit or self.show_active or self.rev_lit or bool(self.body_addr)
 
   def _fail(self, t, msg):
     if msg != self.error:
@@ -861,13 +879,14 @@ class ObdControl:
     self.beam_left, self.beam_press = 0, None
     self.rev_blink_left, self.rev_blink_lit, self.rev_press, self.rev_blink_fails = 0, False, None, 0
     self.rev_next = 0.0
+    self._body_over("unknown")   # its AE 00 (body_addr) goes out once the link is back
     if self.hb_waiting and not self.hb_lit:
       self._hb_cancel("link lost before it lit")
     self.hb_lit = False
     self.error = msg
     self.state = "connecting"
     self._close()
-    lamp_may_be_held = self.turn_lit or self.turn_held or self.rev_lit
+    lamp_may_be_held = self.turn_lit or self.turn_held or self.rev_lit or self.body_addr
     self.next_connect = t + (TURN_RECONNECT_S if lamp_may_be_held and self.onroad else RETRY_S)
 
   def _open(self, t):
@@ -885,7 +904,7 @@ class ObdControl:
     try:
       self.revision = address_revision(self.address_path)
       self.saved_addr = saved_address(self.address_path) if self.link_lock else None
-      if self.lit or self.turn_held or self.rev_lit:
+      if self.lit or self.turn_held or self.rev_lit or self.body_addr:
         owed = self._owed()
         if not owed:
           self.state, self.error = "retry", "lit marker names no dongle"
@@ -917,11 +936,11 @@ class ObdControl:
     # night_sent: the steady frame (night mode, the held high beam, a lamp test) confirmed and still the one wanted; a
     # hand-back (the lever, hazards, a setting off) clears it before its release goes out
     return bool((self.lit and want) or self.night_sent or (self.rev_lit and self.rev_on)
-                or (self.turn_lit and self.turn_side is not None))
+                or (self.turn_lit and self.turn_side is not None) or self.body is not None)
 
   def _bcm_owed(self):
     """Anything at all may still be lit by us (held, or being handed back): TesterPresent's clock keeps running."""
-    return bool(self.lit or self.rev_lit or self.night_sent or self.hb_lit or self.turn_lit or self.turn_held)
+    return bool(self.lit or self.rev_lit or self.night_sent or self.hb_lit or self.turn_lit or self.turn_held or self.body_addr)
 
   def _request(self, payload, wait=2.0):
     if self.stopping and self.stop_by is not None:
@@ -959,6 +978,7 @@ class ObdControl:
       self.revb_on or self.hz_on or self.tb_on
     self._poll_beam(t)
     self._poll_rev(t)
+    self._poll_body()
     if not self.show_on:
       self.show_asked = None
     elif not self.show_active:
@@ -1008,7 +1028,7 @@ class ObdControl:
     test = test_on if test_on and self._test_ok(cs) else 0
     driver = driver_signal(cs)
     hb = self.hb_on and not driver and not self.hb_gave_up   # the lever and the hazards get CPID 02 back, as night mode
-    owed = self.lit or self.turn_held or self.turn_lit or self.rev_lit
+    owed = self.lit or self.turn_held or self.turn_lit or self.rev_lit or bool(self.body_addr)
     if want or onroad:
       self.release_deadline = None   # onroad the dongle is awake: keep trying for as long as it takes
     elif owed and self.release_deadline is None:
@@ -1050,7 +1070,7 @@ class ObdControl:
                                                                      # lights on them
       if not hold_on:
         self.hold.reset()
-      if not (want or turn_on or self.lit or self.turn_held or self.turn_lit or self.rev_lit):
+      if not (want or turn_on or self.lit or self.turn_held or self.turn_lit or self.rev_lit or self.body_addr):
         self.state = "idle"
         self._close()
         return self._publish()
@@ -1067,11 +1087,14 @@ class ObdControl:
       # nor while the turn lamps are to go back (the car or the lamp test turned off, a hand-back owed): that goes first.
       rev_first = self.rev_waited and not driver and self._turn_keeps(side, night, test, hb) and self._rev_due(t)
       self.rev_waited = False
-      if rev_first:
+      body_first = self.body is not None and t >= self.body["until"]   # a horn must not sound on for a lamp's edge
+      if body_first:
+        self._body_off(t)
+      elif rev_first:
         self._reverse(t, self._recovering(), idle=False, free=True)
-        if self.stop_requested:
-          return self._publish()
-      if not (rev_first and self.requests > n0 and (self.turn_session or self.turn_lit)):
+      if self.stop_requested:
+        return self._publish()
+      if not ((rev_first or body_first) and self.requests > n0 and (self.turn_session or self.turn_lit)):
         self._turn(t, side, night, driver, test, hb)
       if self.stop_requested:
         return self._publish()
@@ -1090,6 +1113,8 @@ class ObdControl:
       foreign = self.lit and self.lit_addr != self.saved_addr   # pocket lamps lit through a dongle not the saved one
       # The reverse lamps go back even during a high-beam flash (between its edges); an ON (or its resend) waits for a
       # step with nothing else sent and no flash; a reverse blink edge for a step with nothing else sent.
+      if self.link is not None and self.requests == n0 and not flashing and not recovering:
+        self._body_step(t)
       if self.link is not None and not rev_first:
         if not (lean and self.requests > n0):
           self._reverse(t, recovering, idle=self.requests == n0 and not beam_flashing, free=self.requests == n0)
@@ -1100,7 +1125,7 @@ class ObdControl:
       if self.link is not None and not flashing and not (lean and self.requests > n0) and t >= self.busy_until \
           and t >= self.next_refresh:
         if not want or foreign:
-          if self.lit:
+          if self.lit and self.body is None:   # its AE 00 would stop a window half-way: a few seconds later
             self._release(t, split=lean)
         elif recovering or not self._may_light():
           pass   # _drop_foreign_link reconnects to the saved dongle
@@ -1181,7 +1206,7 @@ class ObdControl:
       if cs is not None and str(getattr(cs, "gearShifter", "")) not in ("", "park"):
         self._show_over("only in P at a standstill")
         return False
-      if driver_signal(cs) or not parked(cs) or not self._may_light():
+      if driver_signal(cs) or not parked(cs) or not self._may_light() or self.body_addr:
         return False   # carState missing, lever or hazards on, still rolling: wait (dropped after SHOW_START_WAIT_S)
       if self.turn_held or self.turn_session or self.turn_lit or self.test_sent or self.rev_lit:
         # Night mode, a high-beam flash, the lamp test, a hand-back kept back for the pocket lamps or one owed from
@@ -1559,7 +1584,8 @@ class ObdControl:
       return
     pocket_on = self.lit and self.state == "on" and bool(self.inputs and self.inputs[0]) and not self.stopping
     # Lamp-test bits always go back with AE 00 (whether the mask alone hands an output back is not checked in the car).
-    keep_pocket = pocket_on and not full and not self.test_sent
+    # (a window or the sunroof still moving keeps it back as well: AE 00 would stop it half-way)
+    keep_pocket = (pocket_on or self.body is not None) and not full and not self.test_sent
     if force or self.turn_end_fails >= TURN_END_FORCE_TRIES:
       st = "forced"   # the hand-back keeps failing (refused or the link drops on it): end device control instead
     else:
@@ -1603,8 +1629,9 @@ class ObdControl:
   def _turn_done(self, t):
     """After a confirmed AE 00 (or a release that ends a hold): the markers go."""
     # (reverse lamps still lit, through another dongle: their AE 00 mark stays)
-    if (self.rev_lit or _set_marker(self.show_path, None)) and (not self.turn_held or self._mark_turn(None)):
-      self.show_owed = self.rev_lit
+    others = self.rev_lit or bool(self.body_addr)
+    if (others or _set_marker(self.show_path, None)) and (not self.turn_held or self._mark_turn(None)):
+      self.show_owed = others
       self.turn_lit = self.flash_lit = self.night_sent = self.beam_lit = self.hb_lit = False
       self.turn_end_fails = self.turn_release_fails = 0
       self.error = ""
@@ -1623,8 +1650,11 @@ class ObdControl:
     if self.rev_lit and here == self.rev_addr:
       self.rev_lit, self.rev_next = False, t
       self.rev_blink_lit = False
-    if self.show_owed and not self.show_active and not self.rev_lit and _read_marker(self.show_path) in (here, None) \
-        and _set_marker(self.show_path, None):
+    if self.body_addr is not None and here == self.body_addr:
+      self._body_over("unknown")   # the driver's signal needed AE 00 while it moved: it may have stopped half-way
+      self.body_addr = None
+    if self.show_owed and not self.show_active and not self.rev_lit and not self.body_addr \
+        and _read_marker(self.show_path) in (here, None) and _set_marker(self.show_path, None):
       self.show_owed = False
 
   # --- reverse lamps ---------------------------------------------------------------------------------------------------
@@ -1728,6 +1758,10 @@ class ObdControl:
       self.error, self.rev_off_next = f"BCM answer to end of control (reverse lamps): {st}", t + TURN_END_RETRY_S
       return
     cloudlog.info("obd_control: reverse lamps handed back")
+    self._all_handed_back(t)
+
+  def _all_handed_back(self, t):
+    """An AE 00 sent for one output was confirmed: the lamps we still want went too and are lit again."""
     self.bcm_owed = self.full_owed = False
     self.test_sent = 0
     self._end_control_done(t)
@@ -1743,6 +1777,101 @@ class ObdControl:
     """Take back an end-of-control mark written for reverse lamps that never went out."""
     if not self.show_active and _set_marker(self.show_path, None):
       self.show_owed = False
+
+  # --- windows, sunroof, horn (the phone app) ----------------------------------------------------------------------------
+  def _read_body(self):
+    try:
+      with open(self.body_path) as f:
+        m = json.load(f)
+      return {"id": str(m["id"]), "command": str(m["command"]), "until": float(m["until"])}
+    except (OSError, ValueError, KeyError, TypeError):
+      return None
+
+  def _poll_body(self):
+    if self.body_ask is not None and self.now() >= self.body_ask["until"]:
+      self.body_ask = None   # too late: b1_remote says it was not sent
+    m = self._read_body()
+    if m is None or m["id"] == self.body_seen:
+      return
+    self.body_seen = m["id"]
+    if m["command"] == "ROOF" or m["command"] in MOVES:
+      self.body_ask = m
+
+  def _body_answer(self, ident, state, roof=None):
+    try:
+      tmp = self.body_result_path + ".tmp"
+      with open(tmp, "w") as f:
+        json.dump({"id": ident, "state": state, "roof": roof}, f)
+      os.replace(tmp, self.body_result_path)
+      return True
+    except OSError:
+      return False
+
+  def _body_over(self, state):
+    """The held one ended without its own confirmed end: answered at once, with no sunroof position."""
+    if self.body is not None:
+      self.body_report = (self.body["id"], state)
+      self.body = None
+    if self.body_report is not None:
+      self._body_answer(*self.body_report)
+      self.body_report = None
+
+  def _body_off(self, t):
+    """Its time is up: the mask-0 frame (the BCM answered EE to it for all three CPIDs, 12/12), AE 00 when that fails."""
+    end = self.body["fails"] >= TURN_END_FORCE_TRIES
+    st = self._request(END_CONTROL if end else self.body["off"], TURN_WAIT_S)
+    if st != "ok":
+      self.body["fails"] += 1
+      self.body["until"] = t + TURN_RETRY_S
+      return
+    self.body_report, self.body = (self.body["id"], "ok"), None
+    if end:
+      self._all_handed_back(t)
+
+  def _body_step(self, t):
+    """One request of a window, the sunroof or the horn, in a step nothing else used and no lamp flashes in: the answer
+    with the sunroof position, the AE 00 owed, or the start of the next one."""
+    if self.body is not None:
+      return
+    if self.body_report is not None:
+      ident, state = self.body_report
+      self._body_answer(ident, state, self._roof())
+      self.body_report = None
+    elif self.body_addr is not None:
+      if t < self.body_next or self.link.address != self.body_addr:
+        return
+      if self._request(END_CONTROL, TURN_WAIT_S) == "ok":
+        self._all_handed_back(t)
+      else:
+        self.body_next = t + TURN_END_RETRY_S
+    elif self.body_ask is not None and self._may_light():
+      ask, self.body_ask = self.body_ask, None
+      if ask["command"] == "ROOF":
+        self.body_report = (ask["id"], "ok")
+        self._body_step(t)
+        return
+      frame, hold, _ = MOVES[ask["command"]]
+      fresh = not self.show_owed
+      if not _set_marker(self.show_path, self.link.address):   # on disk before the frame: a crash ends in AE 00
+        return
+      self.show_owed = True
+      if self.now() >= ask["until"] or not self._body_answer(ask["id"], "sending"):
+        if fresh:
+          self._unmark_show()   # nothing went out: no AE 00 owed for it
+        return
+      self.body_addr = self.link.address   # sent: it may have taken even without a confirmation
+      self.body = {"id": ask["id"], "off": _off(frame), "until": float("inf"), "fails": 0}
+      st = self._request(frame, TURN_WAIT_S)
+      cloudlog.info(f"obd_control: {ask['command']}: {st}")
+      if st in ("ok", "busy"):   # busy: 7F AE 78, taken and answered later
+        self.body["until"] = self.now() + hold
+      else:
+        self._body_over("refused" if st == "refused" else "unknown")
+
+  def _roof(self):
+    self.requests += 1
+    m = re.search(r"6290E0([0-9A-F]{2})", "".join(self.link.cmd(ROOF_READ)).replace(" ", "").upper())
+    return int(m[1], 16) if m else None
 
   # --- pocket lamps ----------------------------------------------------------------------------------------------------
   def _release(self, t, wait=2.0, split=False):
@@ -1811,16 +1940,17 @@ class ObdControl:
           self._turn_end(self.now(), wait=1.0, force=self.show_owed)
         if self.lit:
           self._release(self.now(), wait=1.0)
-        if self.rev_lit and self._request(END_CONTROL, 1.0) == "ok":
+        if (self.rev_lit or self.body_addr) and self._request(END_CONTROL, 1.0) == "ok":
           self._end_control_done(self.now())
       except (OSError, ValueError):
         pass
+    self._body_over("unknown")
     self._close()
     self._publish()   # connected: false, so the web button says the dongle is gone instead of taking presses
 
   def _publish(self):
     connected = self.link is not None and self.link.connected()
-    status = {"state": self.state, "lit": self.lit, "connected": connected, "error": self.error,
+    status = {"stopped": self.stopping, "state": self.state, "lit": self.lit, "connected": connected, "error": self.error,
               "dongle": self.link.address if self.link is not None else self.saved_addr,
               "pass_ready": self._pass_ready(connected),
               "turn": self.turn_side, "flash": bool(self.turn_side and self.flash_lit), "night": self.turn_night,
@@ -1905,7 +2035,7 @@ def run(ctl, loop_s=LOOP_S, fast_s=FAST_LOOP_S, make_sm=_make_sm):
         break
       # fast while a turn-lamp session lasts too: its end (AE 00) must not wait a slow loop after the settings went off
       time.sleep(SHOW_LOOP_S if ctl.show_active or ctl.blinking else
-                 fast_s if (ctl.turn_on or ctl.turn_lit or ctl.turn_session) else loop_s)
+                 fast_s if (ctl.turn_on or ctl.turn_lit or ctl.turn_session or ctl.body_addr) else loop_s)
   except Stop:
     pass
   finally:
