@@ -12,6 +12,7 @@ from websocket import ABNF, WebSocketException, WebSocketTimeoutException, creat
 
 from openpilot.system.wayon_identity import DEFAULT_CONFIG_PATH, ensure_wayon_identity
 from openpilot.system.wayon_ambient_delivery import AMBIENT_NOTIFY_MESSAGE, notify_ambient_command
+from openpilot.selfdrive.carrot import b1_remote
 
 
 USER_AGENT = "wayon-device-relay/1.0"
@@ -188,6 +189,12 @@ class RelayChannel:
             raise WebSocketException("invalid Wayon SSH authorization")
         elif self.kind == "ssh" and command == AMBIENT_NOTIFY_MESSAGE:
           notify_ambient_command()
+        elif self.kind == "ssh" and command.startswith(b1_remote.PREFIX):
+          # A phone app command for the car. b1_alerts asks the server for permission before doing anything, so one that
+          # cannot be handed over here is reported to the phone as never sent.
+          order = b1_remote.decode(command)
+          if order is None or not b1_remote.hand_over(*order):
+            print("Wayon relay ssh: vehicle command not handed over", flush=True)
         elif command == "wayon-peer-open":
           self.open_local(websocket)
         elif command == "wayon-peer-close":

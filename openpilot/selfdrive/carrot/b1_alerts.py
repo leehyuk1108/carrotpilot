@@ -10,7 +10,8 @@
 (2026-12-22 20:11 주행 기록에서 확인).
 
 보드(펌웨어 tx13 이상)는 이 두 가지를 정해진 신호로만 만들고, 여기서 소식이 끊기면 표시를 스스로 끈다. 조향·가감속에는 쓰지 않는다.
-보드 키(/data/carrot-b1/key)가 있는 GM 차에서 주행 중에만 돈다. 같은 콤마의 b1 명령이 보드를 쓰려 하면(want 파일) 비켜 준다.
+진동과 깜빡이는 주행 중에만 한다. 세워 둔 동안에는 같은 연결로 휴대폰 앱의 차량 명령을 하고 차 상태를 올린다(b1_remote).
+보드 키(/data/carrot-b1/key)가 있는 GM 차에서만 돈다. 같은 콤마의 b1 명령이 보드를 쓰려 하면(want 파일) 비켜 준다.
 """
 import asyncio
 import fcntl
@@ -28,6 +29,7 @@ REARM_S = 2.0        # 이탈·옆 차가 이만큼 사라졌다 다시 나타�
 SAME_ALERT_S = 3.0   # 같은 알림이 깜빡이듯 다시 뜨면 한 번으로 친다
 SAME_CAUSE_S = 1.5   # 방향 진동 뒤 이 안에 같은 까닭의 화면 알림이 뜨면 또 울리지 않는다
 CONNECT_S, PAUSE_S, WANT_S = 75, 60, 20   # 보드가 안 보이면 이만큼 찾고 쉰다(계속 훑으면 다른 블루투스에 방해된다)
+PARKED_CONNECT_S, PARKED_PAUSE_S = 25, 300   # 세워 둔 동안. 폰 거리 재기를 방해하지 않게 짧게 찾고, 명령이 오면 바로 다시 찾는다
 # 방향이 있는 화면 알림. 왼쪽·오른쪽 어느 쪽인지 알 수 있으면 그쪽만 울린다.
 LANE_ALERTS = {'ldw', 'lowSpeedLaneDeparture'}
 SIDE_ALERTS = LANE_ALERTS | {'laneChangeBlocked', 'laneChangeFastCar', 'laneChangeBsmAbort'}
@@ -141,7 +143,11 @@ class Inputs:
   def __init__(self):
     from openpilot.cereal import messaging
     from openpilot.selfdrive.carrot.cluster.cluster_obd_turn import ObdTurnReader
-    self.sm, self.turn = messaging.SubMaster(['selfdriveState', 'carState', 'driverAssistance', 'modelV2']), ObdTurnReader()
+    self.sm, self.turn = messaging.SubMaster(['selfdriveState', 'carState', 'driverAssistance', 'modelV2', 'deviceState']), ObdTurnReader()
+
+  def onroad(self):
+    """시동이 켜져 있나. 아직 모르면 None."""
+    return bool(self.sm['deviceState'].started) if self.sm.recv_frame['deviceState'] > 0 else None
 
   def read(self):
     self.sm.update(0)
@@ -159,12 +165,16 @@ class Inputs:
     ), side, lit
 
 
-async def drive(board, inputs, wanted, log, clock=time.monotonic, sleep=asyncio.sleep):
-  """붙어 있는 동안 도는 고리. b1 명령이 보드를 원하거나 너무 오래 못 붙으면 끝난다(까닭을 돌려준다)."""
+async def drive(board, inputs, wanted, log, clock=time.monotonic, sleep=asyncio.sleep, remote=None):
+  """붙어 있는 동안 도는 고리. b1 명령이 보드를 원하거나 너무 오래 못 붙으면 끝난다(까닭을 돌려준다).
+  remote가 있고 세워 둔 동안에는 천천히 돌며 연결만 지킨다. 앱 명령을 하는 중에는 끝까지 연결을 놓지 않는다."""
   rules, signal, lost, ready, tick = SeatRules(), SignalSender(), clock(), False, 0
   while True:
     t = clock()
     values, side, lit = inputs.read()
+    if remote:
+      remote.set_onroad(inputs.onroad())
+    parked = remote is not None and remote.onroad is False
     seat = rules.update(t, **values)            # 못 붙은 동안의 일은 지나간 것으로 친다. 붙자마자 몰아 울리지 않는다
     if board.state == 'connected':
       lost = t
@@ -182,40 +192,74 @@ async def drive(board, inputs, wanted, log, clock=time.monotonic, sleep=asyncio.
         except Exception as e:   # 끊김은 Board가 다시 붙인다. 놓친 진동은 다시 보내지 않는다
           log(f'b1_alerts: 못 보냄 {type(e).__name__}')
           signal = SignalSender()
-    elif t - lost > CONNECT_S:
+    elif t - lost > (PARKED_CONNECT_S if parked else CONNECT_S) and not (remote and remote.busy):
       return 'not found'
     else:
       signal = SignalSender()
     tick += 1
-    if tick % 10 == 0 and wanted():
+    if (parked or tick % 10 == 0) and wanted() and not (remote and remote.busy):
       return 'wanted'
-    await sleep(0.05)
+    await sleep(0.5 if parked else 0.05)
 
 
 async def run():
   from openpilot.common.swaglog import cloudlog
   from openpilot.selfdrive.carrot.b1_can import Board
+  from openpilot.selfdrive.carrot.b1_remote import Remote
   log, inputs, lock = cloudlog.info, Inputs(), Lock()
   key = bytes.fromhex((HOME / 'key').read_text().strip())
-  while True:
-    if lock.wanted() or not lock.take():
-      await asyncio.sleep(1)
-      continue
-    why, task = '', None
-    try:
-      board = Board(key, on_reply=lambda op, code, text: log(f'b1_alerts: {text}') if text.startswith('[live]') else None,
-                    on_status=lambda s: setattr(board, 'firmware', s.firmware), on_state=lambda s: log(f'b1_alerts: {s}'), stream=False)
-      board.firmware = None
-      task = asyncio.create_task(board.run())
-      why = await drive(board, inputs, lock.wanted, log)
-    finally:
-      if task:
-        task.cancel()
-        with suppress(asyncio.CancelledError, Exception):
-          await task
-      lock.free()
-    log(f'b1_alerts: 쉼 ({why})')
-    await asyncio.sleep(3 if why == 'wanted' else PAUSE_S)
+  remote = Remote(log)
+  server = await remote.serve()
+  watch = asyncio.create_task(remote.watch())
+  try:
+    while True:
+      if lock.wanted() or not lock.take():
+        await asyncio.sleep(1)
+        continue
+      await hold(key, inputs, lock, log, remote, Board)
+  finally:
+    server.close()
+    watch.cancel()
+
+
+async def hold(key, inputs, lock, log, remote, make):
+  """보드에 한 번 붙어 있다가, 까닭에 따라 쉰다."""
+  why, task = '', None
+
+  def state(s):
+    log(f'b1_alerts: {s}')
+    if s != 'connected':
+      remote.lost()
+
+  def status(s):
+    board.firmware = s.firmware
+    remote.status(s)
+
+  def reply(op, code, text):
+    remote.reply(op, code, text)
+    if text.startswith('[live]'):
+      log(f'b1_alerts: {text}')
+
+  try:
+    board = make(key, on_frames=remote.frames, on_reply=reply, on_status=status, on_state=state, stream=False)
+    board.firmware = None
+    remote.attach(board)
+    remote.kick.clear()
+    task = asyncio.create_task(board.run())
+    why = await drive(board, inputs, lock.wanted, log, remote=remote)
+  finally:
+    remote.attach(None)
+    if task:
+      task.cancel()
+      with suppress(asyncio.CancelledError, Exception):
+        await task
+    lock.free()
+  log(f'b1_alerts: 쉼 ({why})')
+  if why == 'wanted':
+    await asyncio.sleep(3)
+    return
+  with suppress(asyncio.TimeoutError, TimeoutError):
+    await asyncio.wait_for(remote.kick.wait(), PARKED_PAUSE_S if remote.onroad is False else PAUSE_S)
 
 
 def main():

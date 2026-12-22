@@ -173,3 +173,29 @@ def test_lock_yields_to_the_b1_command(tmp_path):
 @pytest.mark.parametrize('name, ok', [('tx13-20261222', True), ('tx20', True), ('tx12-20261222', False), ('ble3-20261222', False), ('', False), (None, False)])
 def test_firmware(name, ok):
   assert b1.new_enough(name) is ok
+
+
+class Remote:
+  """b1_remote 대신: 세워 둔 차와 앱 명령."""
+  def __init__(self, busy_until, clock):
+    self.onroad, self.until, self.clock = None, busy_until, clock
+
+  def set_onroad(self, value):
+    self.onroad = value
+
+  @property
+  def busy(self):
+    return self.clock.t < self.until
+
+
+@pytest.mark.parametrize('state, busy_until, why, ends', [
+  ('connected', 0, 'wanted', 3), ('connected', 10, 'wanted', 10),            # 앱 명령을 하는 동안에는 b1 명령에 비켜 주지 않는다
+  ('connecting', 0, 'not found', b1.PARKED_CONNECT_S), ('connecting', 40, 'not found', 40)])
+def test_parked_loop_only_keeps_the_link(state, busy_until, why, ends):
+  clock = Clock()
+  board = Board(state=state)
+  script = Script(clock, [])
+  script.onroad = lambda: False
+  wanted = lambda: state == 'connected' and clock.t >= 3  # noqa: E731
+  got = asyncio.run(b1.drive(board, script, wanted, lambda s: None, clock, clock.sleep, Remote(busy_until, clock)))
+  assert got == why and ends <= clock.t <= ends + 1.5 and not board.sent

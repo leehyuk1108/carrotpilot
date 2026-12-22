@@ -26,6 +26,21 @@ def test_ambient_notification_and_reconnect_wake_uploader(monkeypatch):
   assert len(wakes) == 2
 
 
+def test_vehicle_command_goes_to_the_board_owner_once_and_only_on_the_ssh_channel(monkeypatch):
+  order = {"id": "00000000-0000-4000-8000-000000000001", "command": "DOOR_LOCK"}
+  text = "wayon-vehicle-command-v1." + base64.urlsafe_b64encode(json.dumps(order).encode()).decode().rstrip("=")
+  given = []
+  monkeypatch.setattr(relay.b1_remote, "hand_over", lambda *a: given.append(a) or False)   # nobody there: carry on
+  for kind in ("ssh", "live"):
+    websocket = FakeWebSocket([
+      (ABNF.OPCODE_TEXT, text.encode()),
+      (ABNF.OPCODE_TEXT, b"wayon-vehicle-command-v1.broken"),
+      (ABNF.OPCODE_CLOSE, b""),
+    ])
+    relay.RelayChannel(kind, "https://wayon.test", "token").relay_connected(websocket)
+  assert given == [("DOOR_LOCK", order["id"])]
+
+
 class FakeWebSocket:
   def __init__(self, events):
     self.events = deque(events)

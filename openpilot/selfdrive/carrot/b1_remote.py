@@ -1,0 +1,753 @@
+"""휴대폰 앱(My Traverse Next)과 폰 근접 잠금이 시키는 차량 명령을 콤마에서 하고, 차 상태를 Wayon 클라우드에 올린다.
+
+- 잠금·해제·원격시동: Carrot-B1 보드(저속 CAN). 창문·썬루프·경적: OBD 동글. 시동이 켜져 있으면 동글을 쥐고 있는 obd_control에 시킨다.
+- 상태: 보드가 기억하는 저속 CAN 값. 썬루프와 고장코드만 동글로 읽는다. 모르는 값은 올리지 않는다.
+- 클라우드 명령은 서버가 20초 안에만 허락한다("running"). 허락을 못 받으면 차에 아무것도 보내지 않는다. 그래서 늦게 온 명령은 실행되지 않는다.
+- 한 명령은 한 번만 보낸다. 결과를 모르면 모른다고 하고 다시 보내지 않는다.
+
+b1_alerts가 보드 연결을 쥐고 이 모듈을 부른다. 형식은 앱과 클라우드의 CONTRACT(2026-12-22)와 같다.
+"""
+import asyncio
+import base64
+import json
+import os
+import re
+import socket
+import time
+import uuid
+from contextlib import suppress
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+HOME = Path('/data/carrot-b1')
+SOCKET = '/dev/shm/b1-command.sock'
+LAMPS, LAMPS_ASK, LAMPS_ANSWER = '/dev/shm/obd-control.json', '/dev/shm/obd-body', '/dev/shm/obd-body-result'   # obd_control과 주고받는 곳
+LOCK_STATUS = '/data/wayon_cloud/door_lock_status.json'   # wayon_impact가 고속 CAN 0x130에서 읽어 둔 잠금 상태
+PREFIX = 'wayon-vehicle-command-v1.'
+STREAM, CAR = 0x01, 0x30
+KST = timezone(timedelta(hours=9))
+# 이름: 보드 명령, 보드 답의 이름, 끝난 뒤 할 말
+CAR_COMMANDS = {'DOOR_LOCK': (1, 'LOCK', '차 문을 잠갔습니다'), 'DOOR_UNLOCK': (2, 'UNLOCK', '차 문 잠금을 풀었습니다'),
+                'VEHICLE_START': (3, 'RSON', '원격시동을 걸었습니다'), 'VEHICLE_STOP': (4, 'RSOFF', '원격시동을 껐습니다')}
+MOVES = {   # 차체 모듈에 보내는 값, 붙잡는 시간, 끝난 뒤 할 말. 창문·썬루프는 12/14·12/15에 이 차에서 확인한 값이다
+  'WINDOW_OPEN': ('AE3B0F01010101', 6.5, '창문을 열었습니다'), 'WINDOW_CLOSE': ('AE3B0F02020202', 6.5, '창문을 닫았습니다'),
+  'SUNROOF_OPEN': ('AE4C8888000000', 11, '썬루프를 열었습니다'), 'SUNROOF_CLOSE': ('AE4C4444000000', 11, '썬루프를 닫았습니다'),
+  'SUNROOF_TILT': ('AE4C2222000000', 11, '썬루프를 틸트했습니다'), 'PANIC': ('AE10FFFFFFFFFF', 0.6, '경적을 울렸습니다')}   # 경적은 12/12 출력 시험 15번
+WHY = {'not_in_park': '기어가 P가 아니라서 보내지 않았습니다', 'moving': '차가 움직여서 보내지 않았습니다',
+       'no_vehicle_signal': '차가 깨지 않아 보내지 않았습니다', 'no_power_signal': '전원 상태를 확인하지 못해 보내지 않았습니다',
+       'ignition_on': '차 전원이 켜져 있어 보내지 않았습니다', 'engine_running': '엔진이 이미 돌고 있어 보내지 않았습니다',
+       'send_failed': '보드가 신호를 내보내지 못했습니다'}
+REFUSED = {'cooldown': '앞 명령 뒤 3초가 지나지 않아 보내지 않았습니다', 'busy': '보드가 다른 명령을 보내는 중이라 보내지 않았습니다',
+           'board_busy': '보드가 업데이트 중이라 보내지 않았습니다'}
+WAKE_LIMIT_S = 55   # 자던 동글에 붙기까지. 서버는 90초 안에 결과가 없으면 '모름'으로 알린다
+# 이름: (ID, 자리, 배율, 더하기, 무효 표시). ID는 우선순위와 보낸 모듈을 뺀 29비트 가운데 부분이다. 맥 앱 CarStatus와 같은 자리.
+FIELDS = {
+  'power': (0x242000, 0x3, 1, 0, 0), 'engine': (0x2CA000, 1 << 54, 1, 0, 0), 'gear': (0x2CA000, 0xF00, 1, 0, 1 << 55),
+  'fuel': (0x800000, 0xFF << 32, 100 / 255, 0, 1 << 40), 'range': (0x448000, 0x1FFFF, 1 / 64, 0, 1 << 17),
+  'volts': (0x248000, 0xFF << 32, 0.1, 3, 1 << 48), 'odometer': (0x6C0000, 0xFFFFFFFF << 8, 1 / 64, 0, 1),
+  'oil': (0x2D0000, 0xFF << 24, 100 / 255, 0, 0), 'remote': (0x390000, 0x1, 1, 0, 0),
+  'lock': (0x414000, 0x38000, 1, 0, 0), 'driver_only': (0x414000, 0x6000, 1, 0, 0),
+  'hood': (0x728000, 0x3, 1, 0, 4), 'trunk': (0x6AA000, 0x1, 1, 0, 0),
+  'doorFrontLeft': (0x630000, 0x1, 1, 0, 0), 'doorFrontRight': (0x2F6000, 0x1, 1, 0, 0),
+  'doorRearLeft': (0x2F8000, 0x1, 1, 0, 0), 'doorRearRight': (0x2FA000, 0x1, 1, 0, 0),
+  'windowFrontLeft': (0x64A000, 0x700, 1, 0, 0), 'windowFrontRight': (0x64A000, 0x7, 1, 0, 0),
+  'windowRearLeft': (0x64A000, 0x3800, 1, 0, 0), 'windowRearRight': (0x64A000, 0x38, 1, 0, 0),
+  'frontLeftKpa': (0x3D4000, 0xFF << 24, 4, 0, 1 << 40), 'rearLeftKpa': (0x3D4000, 0xFF << 16, 4, 0, 1 << 40),
+  'frontRightKpa': (0x3D4000, 0xFF << 8, 4, 0, 1 << 40), 'rearRightKpa': (0x3D4000, 0xFF, 4, 0, 1 << 40)}
+IDS = {f[0] for f in FIELDS.values()}
+TANK_L = 82.1   # 이 차 연료 탱크. 멀티팩이 차에서 읽어 준 값(12/22)
+DOORS = ('doorFrontLeft', 'doorFrontRight', 'doorRearLeft', 'doorRearRight')
+
+
+class NotSent(Exception):
+  """차에 아무것도 보내지 않았거나 차가 거절했다. 글은 그대로 사람에게 보인다."""
+
+
+class Unknown(Exception):
+  """보냈지만 차가 했는지 모른다."""
+
+
+def reason(text, reasons):
+  words = set(text.replace('=', ' ').split())
+  return next((why for key, why in reasons.items() if key in words), None)
+
+
+class CarState:
+  """저속 CAN의 마지막 값과 받은 때. 보드가 다시 켜지면 기억을 잃으므로 콤마에도 남긴다."""
+
+  def __init__(self, path=None):
+    self.path, self.seen, self.dongle = path, {}, {}
+    with suppress(OSError, ValueError, TypeError, AttributeError):
+      d = json.loads(Path(path).read_text())
+      self.seen = {int(k): (float(t), bytes.fromhex(x)) for k, (t, x) in d['seen'].items() if int(k) in IDS}
+      self.dongle = dict(d['dongle'])
+
+  def save(self):
+    if self.path:
+      tmp = Path(f'{self.path}.tmp')
+      tmp.write_text(json.dumps({'seen': {k: (round(t, 1), x.hex()) for k, (t, x) in self.seen.items()}, 'dongle': self.dongle}))
+      os.replace(tmp, self.path)
+
+  @staticmethod
+  def usable(ident, data):
+    """차가 막 깨거나 꺼진 동안 빈 값으로 오는 것은 버리고 앞 값을 지킨다."""
+    if ident == 0x630000:
+      return bool(data[0] & 0x80)
+    if ident in (0x448000, 0x6C0000, 0x3D4000):
+      return any(data)
+    return ident != 0x248000 or data[2] != 0
+
+  def take(self, frames, snapshot, now, uptime):
+    """uptime: 지금 보드가 켜진 지 몇 초인지. 전체 읽기 값은 그것으로 받은 때를 셈한다."""
+    for f in frames:
+      ident = f.address & 0x03FFFF00
+      if not f.extended or f.remote:
+        continue
+      at = now
+      if snapshot:
+        if uptime is None:
+          continue
+        at = min(now, now - uptime + f.board_ms / 1000)
+      if ident in IDS and len(f.data) and self.usable(ident, f.data) and (ident not in self.seen or at >= self.seen[ident][0]):
+        self.seen[ident] = at, bytes(f.data)
+
+  def note_lock(self, path):
+    """저속 쪽 잠금 신호는 잠그거나 풀 때만 온다. 그보다 새로운 고속 CAN 기록이 있으면 그것을 쓴다."""
+    with suppress(OSError, ValueError, KeyError, TypeError, AttributeError):
+      m = json.loads(Path(path).read_text())
+      at = datetime.fromisoformat(m['observedAt']).timestamp()
+      if isinstance(m['locked'], bool) and at > self.seen.get(0x414000, (0,))[0] + 2:
+        self.seen[0x414000] = at, bytes.fromhex('00010000' if m['locked'] else '00008000')
+
+  def value(self, name):
+    ident, mask, scale, offset, bad = FIELDS[name]
+    if ident not in self.seen:
+      return None
+    raw = int.from_bytes(self.seen[ident][1], 'big')
+    return None if raw & bad else ((raw & mask) >> (mask & -mask).bit_length() - 1) * scale + offset
+
+  def flag(self, name):
+    v = self.value(name)
+    return None if v is None else v != 0
+
+  def data(self, asleep):
+    """앱에 보낼 상태. 모르는 값은 키를 넣지 않는다."""
+    v, out = self.value, {}
+    number = lambda x, n=0: None if x is None else round(x, n) if n else round(x)  # noqa: E731
+    known = lambda d: {k: x for k, x in d.items() if x is not None and x != {}}  # noqa: E731
+    is_open = lambda x: None if x is None else {'active': bool(x)}  # noqa: E731
+    fuel, power, lock, both = v('fuel'), v('power'), v('lock'), v('driver_only')
+    doors = {2: (0, '잠김'), 1: (2, '운전석만 잠금 해제') if both == 2 else (1, '잠금 해제')}.get(lock)
+    tires = {k: number(x) for k in ('frontLeftKpa', 'frontRightKpa', 'rearLeftKpa', 'rearRightKpa') if (x := v(k))}
+    closures = {k: is_open(v(k)) for k in ('hood', 'trunk', *DOORS, 'windowFrontLeft', 'windowFrontRight', 'windowRearLeft', 'windowRearRight')}
+    closures['doors'] = doors and {'raw': doors[0], 'active': doors[0] != 0, 'label': doors[1]}
+    closures['sunroof'] = is_open(self.dongle.get('sunroof'))
+    faults = self.dongle.get('faults')
+    details = {
+      'schemaVersion': 'carrot-b1-v1',
+      'fuel': known({'levelPercent': number(fuel, 1), 'levelLiters': None if fuel is None else round(fuel * TANK_L / 100, 1),
+                     'capacityLiters': None if fuel is None else TANK_L, 'rangeKm': number(v('range'))}),
+      'battery12v': known({'voltageV': number(v('volts'), 1)}), 'tires': tires, 'closures': known(closures),
+      'vehicleState': known({'engineRunning': None if power is None else power != 0 and bool(v('engine')) or bool(v('remote')),
+                             'power': None if power is None else ('off', 'acc', 'on', 'crank')[int(power)],
+                             'inPark': None if v('gear') is None else v('gear') == 1}),
+      'maintenance': known({'oilLifePercent': number(v('oil'))}),
+      'remoteStart': known({'active': self.flag('remote')}),
+      'diagnostics': None if faults is None else {'reportedCount': len(faults), 'failedCount': sum(x['fail'] for x in faults), 'records': faults},
+    }
+    last = max((t for t, _ in self.seen.values()), default=None)
+    out = {'battery': details['battery12v'].get('voltageV'), 'fuel': details['fuel'].get('levelLiters'),
+           'mileage': None if v('odometer') is None else f"{int(v('odometer')):,}", 'oil': details['maintenance'].get('oilLifePercent'),
+           'range': details['fuel'].get('rangeKm')}
+    out = {k: str(x) for k, x in out.items() if x is not None}
+    return {'source': 'carrot-b1', 'asleep': asleep, **out, 'details': known(details),
+            **({'last_update': datetime.fromtimestamp(last, KST).strftime('%Y-%m-%d %H:%M:%S')} if last else {})}
+
+  def observed(self):
+    return max((t for t, _ in self.seen.values()), default=None)
+
+
+SYSTEMS = {'P': '파워트레인', 'C': '섀시', 'B': '차체', 'U': '차량 통신'}
+
+
+def fault(code, status):
+  name = f"{'PCBU'[code >> 14]}{code & 0x3FFF:04X}"
+  return {'displayCode': name, 'category': SYSTEMS[name[0]], 'description': f'{SYSTEMS[name[0]]} 계통 고장코드', 'fail': int(bool(status & 2))}
+
+
+class Dongle:
+  """OBD 동글 한 번 쓰고 놓기. 정해 둔 명령만 나간다. 부르는 쪽이 스레드에서 돌린다."""
+  SETUP = ('ATZ', 'ATE0', 'ATL0', 'ATS0', 'ATH0', 'ATSP6', 'ATCAF1', 'ATAT0', 'ATST32', 'ATSH241', 'ATCRA641')
+  ROOF, RELEASE, HOLD = '2290E01', '20', '3E'
+  FAULTS = ('ATCRA', 'ATH1', 'ATCAF0', 'ATCF540', 'ATCM7E0', 'ATSH101', 'ATSTFF', 'FE03A98112000000')   # 모든 모듈에 고장코드를 묻는다(읽기)
+  SLOW = 'ATSTFF'                                   # 차체 모듈이 받아들일 때까지 넉넉히 기다린다
+  ALLOWED = {*SETUP, *FAULTS, ROOF, RELEASE, HOLD, SLOW, *(m[0] for m in MOVES.values())}
+
+  def __init__(self, port, sleep=time.sleep, clock=time.monotonic):
+    self.port, self.sleep, self.clock = port, sleep, clock
+    if 'ELM' not in self.ask('ATZ', 4).upper():
+      raise OSError('ELM327이 아님')
+    for c in self.SETUP[1:]:
+      if 'OK' not in self.ask(c):
+        raise OSError(f'동글이 {c}를 거절함')
+
+  @classmethod
+  def open(cls):
+    from openpilot.selfdrive.carrot import obd_control as obd
+    address = obd.saved_address(obd.ADDRESS_PATH)
+    if not address:
+      raise NotSent('등록된 OBD 동글이 없어 보내지 않았습니다')
+    lease = obd.dongle_lock(obd.ADDRESS_PATH, exclusive=False)
+    try:
+      if obd.saved_transport(obd.ADDRESS_PATH, address) == 'ble':
+        from openpilot.selfdrive.carrot import obd_ble
+        port = obd_ble.gatt_serial(address)
+      else:
+        port = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_STREAM, socket.BTPROTO_RFCOMM)
+        try:
+          port.settimeout(8)
+          port.connect((address, obd.RFCOMM_CHANNEL))
+        except BaseException:
+          port.close()
+          raise
+      try:
+        self = cls(port)
+      except BaseException:
+        port.close()
+        raise
+    except BaseException:
+      lease.close()
+      raise
+    self.lease = lease
+    return self
+
+  def close(self):
+    with suppress(OSError):
+      self.port.close()
+    if lease := getattr(self, 'lease', None):
+      lease.close()
+
+  def ask(self, text, wait=2.5):
+    if text not in self.ALLOWED:
+      raise ValueError(f'정해 두지 않은 명령 {text}')
+    self.port.settimeout(.05)
+    with suppress(TimeoutError, BlockingIOError):
+      while self.port.recv(4096):   # 앞 명령의 늦은 답
+        pass
+    self.port.sendall(f'{text}\r'.encode())
+    got, end = b'', self.clock() + wait
+    while b'>' not in got:
+      if self.clock() >= end:
+        raise OSError(f'동글이 {text}에 답하지 않음')
+      try:
+        part = self.port.recv(4096)
+      except TimeoutError:
+        continue
+      if not part:
+        raise OSError('동글 연결이 끊김')
+      got += part
+    return got.decode(errors='replace').replace('>', '').replace('\n', '\r').strip()
+
+  def release(self):
+    return '60' in self.ask(self.RELEASE)
+
+  def roof(self):
+    """썬루프 상태(0 닫힘). 자던 차체 모듈은 첫 요청에 오류를 내고 깨어난 뒤 답한다."""
+    for _ in range(4):
+      if m := re.search(r'6290E0([0-9A-F]{2})', re.sub(r'\s', '', self.ask(self.ROOF)).upper()):
+        return int(m[1], 16)
+      self.sleep(.4)
+    return None
+
+  def faults(self):
+    """저속·고속 모듈이 돌려준 고장코드. 아무도 답하지 않으면 None."""
+    try:
+      for c in self.FAULTS[:-1]:
+        self.ask(c)
+      text = self.ask(self.FAULTS[-1], 8)
+    finally:
+      with suppress(OSError):
+        for c in self.SETUP[1:]:
+          self.ask(c)
+    out, answered = {}, False
+    for line in text.split('\r'):
+      m = re.fullmatch(r'5[45][0-9A-F]81([0-9A-F]{4})[0-9A-F]{2}([0-9A-F]{2})[0-9A-F]*', re.sub(r'\s', '', line).upper())
+      if m:
+        answered = True
+        if code := int(m[1], 16):
+          x = fault(code, int(m[2], 16))
+          if x['displayCode'] not in out or x['fail']:
+            out[x['displayCode']] = x
+    return sorted(out.values(), key=lambda x: (-x['fail'], x['displayCode'])) if answered else None
+
+  def move(self, command):
+    """창문·썬루프·경적 하나. 차체 모듈이 받아들인 뒤 정한 시간만 붙잡고 놓는다. 썬루프 상태를 돌려준다."""
+    frame, hold, _ = MOVES[command]
+    if self.roof() is None:
+      raise NotSent('차체 모듈이 답하지 않아 보내지 않았습니다')
+    self.ask(self.RELEASE)
+    self.ask(self.SLOW)
+    try:
+      reply = re.sub(r'[^0-9A-F]', '', self.ask(frame, 4).upper())
+    except OSError:
+      raise Unknown('차체 모듈의 답을 받지 못했습니다. 움직였는지 차를 직접 보세요') from None
+    if f'EE{frame[2:4]}' not in reply:
+      last = reply.rpartition('7FAE')
+      if last[1] and not last[2].startswith('78'):
+        raise NotSent('차체 모듈이 거절해 움직이지 않았습니다')
+      if not last[1]:
+        raise Unknown('차체 모듈의 답을 알 수 없습니다. 움직였는지 차를 직접 보세요')
+    try:
+      end = self.clock() + hold
+      while (left := end - self.clock()) > 0:
+        self.sleep(min(2, left))
+        if self.clock() < end:
+          self.ask(self.HOLD)
+      self.ask(self.RELEASE)
+      return self.roof()
+    except OSError:
+      raise Unknown('차가 받아들였지만 끝까지 보지 못했습니다. 차를 직접 보세요') from None
+
+
+class Cloud:
+  def __init__(self):
+    self.config = None
+
+  def post(self, path, body):
+    """(HTTP 상태, 내용). 스레드에서 돌린다."""
+    import requests
+    from openpilot.system.wayon_identity import ensure_wayon_identity
+    self.config = self.config or ensure_wayon_identity()
+    if not self.config:
+      raise OSError('wayon key가 없음')
+    r = requests.post(self.config['endpoint'] + path, json=body, timeout=(4, 6), allow_redirects=False,
+                      headers={'Authorization': f"Bearer {self.config['token']}", 'User-Agent': 'wayon-vehicle/1.0'})
+    if r.status_code == 401:
+      self.config = None   # 키가 바뀌었으면 다음에 새로 읽는다
+    return r.status_code
+
+
+class Remote:
+  """명령과 상태 올리기. 보드 연결은 b1_alerts가 쥐고 attach()로 알려 준다.
+  보드와 동글은 따로 잠근다. 앱이 동글로 상태를 새로 읽는 동안에도 문은 바로 열리고 잠긴다."""
+
+  def __init__(self, log, cloud=None, dongle=Dongle.open, home=HOME, clock=time.time, sleep=asyncio.sleep):
+    self.log, self.cloud, self.open_dongle, self.clock, self.sleep = log, cloud or Cloud(), dongle, clock, sleep
+    self.car = CarState(home / 'car.json')
+    self.board, self.uptime, self.uptime_at, self.rate, self.onroad = None, None, 0., 0, None
+    self.tasks, self.replies, self.kick = set(), asyncio.Queue(), asyncio.Event()
+    self.board_lock, self.dongle_lock = asyncio.Lock(), asyncio.Lock()
+    self.sent, self.sent_at, self.streaming, self.poll_at, self.look = None, 0., None, 0., False
+
+  # ── 보드 쪽에서 불린다 ──
+  def attach(self, board):
+    self.board, self.streaming, self.uptime = board, None, None
+
+  def frames(self, frames, snapshot):
+    now = self.clock()
+    self.car.take(frames, snapshot, now, None if self.uptime is None else self.uptime + now - self.uptime_at)
+
+  def status(self, status):
+    self.uptime, self.uptime_at, self.rate = status.uptime, self.clock(), status.rate
+
+  def reply(self, op, code, text):
+    if op == CAR:
+      self.replies.put_nowait((code, text))
+
+  def lost(self):
+    self.streaming = None
+    if self.board_lock.locked():
+      self.replies.put_nowait((None, ''))
+
+  @property
+  def busy(self):
+    return bool(self.tasks)
+
+  def asleep(self):
+    """보드가 방금 '차 신호가 하나도 안 온다'고 한 때만 참. 모르면 자는 것으로 치지 않는다."""
+    return self.connected() and self.clock() - self.uptime_at < 10 and self.rate == 0
+
+  def connected(self):
+    return self.board is not None and self.board.state == 'connected' and self.uptime is not None
+
+  # ── 명령 ──
+  async def ack(self, ident, status, message=''):
+    return await asyncio.to_thread(self.cloud.post, '/api/vehicle/ack', {'id': ident, 'status': status, 'message': message})
+
+  def begin(self, work):
+    self.kick.set()
+    task = asyncio.create_task(work)
+    self.tasks.add(task)
+    task.add_done_callback(self.tasks.discard)
+    return task
+
+  async def ordered(self, command, ident):
+    """앱에서 온 명령: 서버 허락 → 실행 → 새 상태 → 결과."""
+    try:
+      allowed = await self.ack(ident, 'running')
+    except Exception as e:
+      self.log(f'b1_remote: {command} 허락을 받지 못해 하지 않음 ({type(e).__name__})')
+      return
+    if allowed != 200:
+      self.log(f'b1_remote: {command} 서버가 허락하지 않음 ({allowed})')
+      return
+    status, message = await self.outcome(command)
+    with suppress(Exception):
+      await self.upload(force=True)   # 앱이 결과를 보고 바로 새 상태를 읽는다
+    for wait in (1, 2, 4, 0):
+      with suppress(Exception):
+        if await self.ack(ident, status, message) < 500:
+          return
+      await self.sleep(wait)
+
+  async def outcome(self, command):
+    """한 번 해 보고 (done | failed | unknown, 사람에게 보일 글)."""
+    try:
+      status, message = 'done', await self.execute(command)
+    except NotSent as e:
+      status, message = 'failed', str(e)
+    except Unknown as e:
+      status, message = 'unknown', str(e)
+    except Exception as e:
+      self.log(f'b1_remote: {command} {type(e).__name__}: {e}')
+      status, message = 'unknown', '콤마에서 오류가 나 결과를 모릅니다. 차 상태를 확인하세요'
+    self.log(f'b1_remote: {command} {status} · {message}')
+    return status, message
+
+  async def execute(self, command):
+    if command == 'REFRESH':
+      return await self.refresh()
+    if command in CAR_COMMANDS:
+      if command == 'VEHICLE_START':
+        await self.start_check()
+      message = await self.drive_board(command)
+      await self.sleep(.4)   # 차체 제어기가 새 상태를 알리는 시간
+      return message
+    if command in MOVES:
+      if self.dongle_lock.locked():
+        await self.sleep(5)   # 상태를 새로 읽는 중이면 끝나기를 잠깐 기다린다
+      if self.dongle_lock.locked():
+        raise NotSent('OBD 동글을 쓰는 중이라 보내지 않았습니다')
+      async with self.dongle_lock:
+        dongle = await self.reach_dongle()
+        roof = await (self.ask_lamps(command) if dongle is None else self.move(dongle, command))
+      if roof is not None:
+        self.car.dongle['sunroof'] = roof
+      return MOVES[command][2]
+    raise NotSent('이 콤마가 모르는 명령이라 보내지 않았습니다')
+
+  async def start_check(self):
+    """P·정차·전원 꺼짐은 보드가 그 자리에서 다시 확인한다. 여기서는 보드가 모르는 것만 본다."""
+    if self.onroad is not False:
+      raise NotSent('주행 중에는 원격 시동을 걸 수 없습니다')
+    await self.wait_board()
+    if self.streaming is not True:   # 막 붙었으면 그동안 바뀐 문·후드부터 받는다
+      await self.stream(True)
+      await self.sleep(1.5)
+    hood, doors = self.car.flag('hood'), [self.car.flag(d) for d in DOORS]
+    if hood is None or None in doors:
+      raise NotSent('후드와 문 상태를 확인하지 못해 시동을 걸지 않았습니다')
+    if hood:
+      raise NotSent('후드가 열려 있어 시동을 걸지 않았습니다')
+    if any(doors):
+      raise NotSent('문이 열려 있어 시동을 걸지 않았습니다')
+
+  async def wait_board(self, seconds=20):
+    self.kick.set()
+    for _ in range(int(seconds * 5)):
+      if self.connected():
+        return
+      await self.sleep(.2)
+    raise NotSent('콤마가 보드에 붙지 못해 보내지 않았습니다')
+
+  async def text(self, seconds, sent):
+    """보드의 답 한 줄. 끊기거나 늦으면, 요청을 보낸 뒤인지에 따라 '보내지 않음'이나 '모름'으로 끝낸다."""
+    try:
+      code, text = await asyncio.wait_for(self.replies.get(), seconds)
+    except (asyncio.TimeoutError, TimeoutError):
+      code, text = None, ''
+    if code is None:
+      raise Unknown('보드 응답이 끊겨 결과를 모릅니다. 차 상태를 확인하세요') if sent else NotSent('보드가 답하지 않아 보내지 않았습니다')
+    if code == 4:
+      raise NotSent('보드 펌웨어가 이 기능을 몰라 보내지 않았습니다')
+    return text
+
+  async def drive_board(self, command):
+    """문·시동 명령 하나. 자는 차는 보드가 깨운다(20초쯤 걸릴 수 있다). 다른 기기가 시킨 명령의 답은 지나친다."""
+    if self.board_lock.locked():
+      raise NotSent('다른 명령을 하는 중이라 보내지 않았습니다')
+    async with self.board_lock:
+      await self.wait_board()
+      return await self.request(command)
+
+  async def request(self, command):
+    code, tag, done = CAR_COMMANDS[command]
+    while not self.replies.empty():
+      self.replies.get_nowait()
+    if command != 'VEHICLE_STOP':
+      try:
+        await self.board.send(CAR, b'\x80')
+      except Exception:
+        raise NotSent('보드와 연결이 끊겨 보내지 않았습니다') from None
+      while 'ARMED' not in await self.text(5, sent=False):
+        pass
+    try:
+      await self.board.send(CAR, bytes([code]))
+    except Exception:
+      raise Unknown('보드와 연결이 끊겨 결과를 모릅니다. 차 상태를 확인하세요') from None
+    end = time.monotonic() + 45
+    while f'] {tag} ' not in (text := await self.text(max(.01, end - time.monotonic()), sent=True)):
+      pass
+    if f'] {tag} OK ' in text:
+      return done
+    if f'] {tag} REFUSED' in text:
+      raise NotSent(reason(text, WHY | REFUSED) or '보드가 거절해 보내지 않았습니다')
+    if f'] {tag} ABORTED' in text and (why := reason(text, WHY)):   # 이 까닭들은 요청을 내보내기 전에만 나온다
+      raise NotSent(why)
+    if f'] {tag} NO_REACTION' in text:
+      if command == 'VEHICLE_START':
+        raise Unknown('요청은 전달됐지만 시동이 걸렸다는 신호가 없습니다. 차를 확인하세요. 원격시동을 두 번 쓰면 차에서 시동을 한 번 켰다 꺼야 다시 됩니다')
+      if command == 'VEHICLE_STOP' and self.car.flag('remote') is False:
+        return '원격시동이 꺼져 있습니다'
+      if self.car.value('lock') == {'DOOR_LOCK': 2, 'DOOR_UNLOCK': 1}.get(command, -1):
+        return '차가 요청을 받았고, 문은 이미 ' + ('잠겨 있습니다' if command == 'DOOR_LOCK' else '풀려 있습니다')
+      raise Unknown('요청은 전달됐지만 차가 응답하지 않았습니다. 차 상태를 확인하세요')
+    raise Unknown('차가 받았다는 신호가 없습니다. 차 상태를 확인하세요')
+
+  async def move(self, dongle, command):
+    try:
+      return await asyncio.to_thread(dongle.move, command)
+    except Unknown:
+      # 붙잡은 채 끊겼을 수 있다. 차체 모듈은 저절로 놓지 않으니(경적이면 계속 울린다) 다시 붙어 놓게 한다.
+      for _ in range(3):
+        await asyncio.to_thread(dongle.close)
+        await self.sleep(1)
+        with suppress(NotSent, OSError, ValueError):
+          dongle = await asyncio.to_thread(self.open_dongle)
+          if await asyncio.to_thread(dongle.release):
+            break
+      else:
+        leave_release()
+      raise
+    finally:
+      await asyncio.to_thread(dongle.close)
+
+  async def ask_lamps(self, command):
+    """동글을 쥔 obd_control에 하나를 시킨다. 그쪽은 기한이 지난 것을 보내지 않고, 내보내기 전에 'sending'을 먼저 적는다."""
+    ident, hold = uuid.uuid4().hex, MOVES[command][1] if command in MOVES else 0
+    until = time.monotonic() + (12 if hold else 3)
+    write_json(LAMPS_ASK, {'id': ident, 'command': command, 'until': until})
+    while True:
+      await self.sleep(.1)
+      answer = read_json(LAMPS_ANSWER)
+      state = answer.get('state') if answer.get('id') == ident else None
+      if state == 'ok':
+        return answer.get('roof')
+      if state == 'refused':
+        raise NotSent('차체 모듈이 거절해 움직이지 않았습니다')
+      if state == 'unknown' or state and time.monotonic() > until + hold + 15:
+        raise Unknown('끝까지 움직였는지 확인하지 못했습니다. 차를 직접 보세요')
+      if state is None and time.monotonic() > until + 1.5:
+        raise NotSent('조명 제어가 OBD 동글을 쓰는 중이라 보내지 않았습니다')
+
+  async def reach_dongle(self):
+    """동글에 붙는다. obd_control이 쥐고 있으면 None. 차가 오래 자면 동글도 자므로, 그때만 보드로 차를 깨우고 다시 붙는다."""
+    end = time.monotonic() + WAKE_LIMIT_S
+    while (lamps := lamps_state()) == 'trying' and time.monotonic() < end:
+      await self.sleep(.5)
+    if lamps:
+      return None
+    try:
+      return await asyncio.to_thread(self.open_dongle)
+    except (OSError, ValueError):
+      pass
+    self.kick.set()
+    if self.onroad is False and self.asleep():
+      # 깨우는 데는 원격시동 끄기 요청을 쓴다. 차 신호가 하나도 없으면 꺼질 시동도 없어서, 차가 깨기만 한다.
+      with suppress(NotSent, Unknown):
+        await self.drive_board('VEHICLE_STOP')
+    while time.monotonic() < end:
+      await self.sleep(2)
+      if lamps_state() == 'linked':
+        return None
+      with suppress(OSError, ValueError):
+        return await asyncio.to_thread(self.open_dongle)
+    raise NotSent('OBD 동글에 붙지 못해 보내지 않았습니다')
+
+  # ── 상태 ──
+  async def refresh(self):
+    """지금 읽을 수 있는 것을 새로 읽는다. 자는 차를 깨우지는 않는다."""
+    await self.wait_board()
+    await self.stream(True)
+    await self.sleep(1.5)
+    await self.read_dongle()
+    return '차가 자고 있어 마지막 값을 보여 줍니다' if self.asleep() else '차 상태를 새로 읽었습니다'
+
+  async def read_dongle(self):
+    if self.dongle_lock.locked():
+      return
+    async with self.dongle_lock:
+      lamps = lamps_state()
+      if lamps == 'linked':
+        with suppress(NotSent, Unknown, OSError):
+          if (roof := await self.ask_lamps('ROOF')) is not None:
+            self.car.dongle['sunroof'] = roof
+      if lamps:
+        return
+      try:
+        dongle = await asyncio.to_thread(self.open_dongle)
+      except (NotSent, OSError, ValueError):
+        return
+      try:
+        roof = await asyncio.to_thread(dongle.roof)
+        if roof is not None:
+          self.car.dongle['sunroof'] = roof
+          faults = await asyncio.to_thread(dongle.faults)
+          if faults is not None:
+            self.car.dongle['faults'] = faults
+      except OSError:
+        pass
+      finally:
+        await asyncio.to_thread(dongle.close)
+
+  async def stream(self, on):
+    """켜면 보드가 기억하는 전체 값과 실시간 CAN을 보낸다."""
+    self.streaming = on
+    await self.board.send(STREAM, bytes([on]))
+
+  async def upload(self, force=False):
+    self.car.note_lock(LOCK_STATUS)
+    now, observed = self.clock(), self.car.observed()
+    if observed is None:
+      return
+    data = self.car.data(self.asleep())
+    # 전압·주행 가능 거리·시각은 늘 조금씩 흔들린다. 그것만 바뀌면 천천히 올린다.
+    shape = json.dumps({**data, 'last_update': 0, 'battery': 0, 'range': 0, 'details': {k: x for k, x in data['details'].items() if k not in ('battery12v', 'fuel')}},
+                       sort_keys=True)
+    due = now - self.sent_at >= (30 if self.onroad else 4) if shape != self.sent else now - self.sent_at >= 300 and not data['asleep']
+    if not (force or due):
+      return
+    self.sent_at = now   # 실패해도 바로 되풀이하지 않는다
+    self.car.save()
+    body = {'observedAt': datetime.fromtimestamp(observed, timezone.utc).isoformat().replace('+00:00', 'Z'), 'data': data}
+    if await asyncio.to_thread(self.cloud.post, '/api/vehicle/status', body) == 200:
+      self.sent = shape
+
+  def set_onroad(self, onroad):
+    if onroad != self.onroad:
+      if onroad:
+        self.car.dongle.pop('sunroof', None)   # 달리는 동안 바뀔 수 있다. obd_control이 붙으면 1분마다 다시 읽는다
+      elif self.onroad is not None:
+        self.look = True                       # 시동을 막 껐다. 차가 깨어 있을 때 썬루프와 고장코드를 한 번 읽는다
+      self.onroad = onroad
+
+  async def watch(self):
+    """붙어 있는 동안 상태를 받고, 바뀌면 올린다. 달리는 중에는 1분에 한 번만 받아 진동·깜빡이에 자리를 비운다."""
+    while True:
+      await self.sleep(1)
+      try:
+        if self.connected():
+          now = self.clock()
+          if not self.onroad and self.streaming is not True:
+            await self.stream(True)
+          elif self.onroad and self.streaming is not False:
+            if self.streaming is None:
+              await self.stream(True)
+              await self.sleep(1)   # 기억된 값 전체가 오는 시간
+            await self.stream(False)
+            self.poll_at = now + 60
+            if lamps_state() == 'linked':
+              await self.read_dongle()
+          elif self.onroad and now >= self.poll_at:
+            self.streaming = None
+        if self.look and not self.onroad:
+          self.look = False
+          await self.sleep(8)   # obd_control이 동글을 놓는 시간
+          if not self.onroad:
+            await self.read_dongle()
+        await self.upload()
+      except Exception as e:
+        self.log(f'b1_remote: 상태 {type(e).__name__}')
+        await self.sleep(5)
+
+  # ── 같은 콤마의 다른 프로그램이 명령을 넣는 곳 ──
+  async def client(self, reader, writer):
+    """한 줄 JSON. {"command", "id", "cloud": true}는 릴레이가 넘긴 앱 명령, cloud가 없으면 이 콤마의 근접 잠금이며 잠금·해제만 받고 결과를 돌려준다."""
+    try:
+      line = await asyncio.wait_for(reader.readline(), 3)
+      m = json.loads(line)
+      command, cloud = m['command'], m.get('cloud') is True
+      if command not in (*CAR_COMMANDS, *MOVES, 'REFRESH') if cloud else command not in ('DOOR_LOCK', 'DOOR_UNLOCK'):
+        raise ValueError(command)
+      if len(self.tasks) >= 8:
+        raise ValueError('too many')
+      if cloud:
+        self.begin(self.ordered(command, str(m['id'])))
+        return
+      status, message = await self.begin(self.outcome(command))
+      writer.write((json.dumps({'status': status, 'message': message}, ensure_ascii=False) + '\n').encode())
+      await writer.drain()
+    except Exception as e:
+      self.log(f'b1_remote: 받지 않은 요청 {type(e).__name__}')
+    finally:
+      writer.close()
+
+  async def serve(self, path=SOCKET):
+    with suppress(FileNotFoundError):
+      os.unlink(path)
+    before = os.umask(0o177)   # 콤마 사용자만
+    try:
+      return await asyncio.start_unix_server(self.client, path, limit=4096)
+    finally:
+      os.umask(before)
+
+
+def read_json(path):
+  try:
+    value = json.loads(Path(path).read_text())
+    return value if isinstance(value, dict) else {}
+  except (OSError, ValueError):
+    return {}
+
+
+def write_json(path, value):
+  Path(path + '.tmp').write_text(json.dumps(value))
+  os.replace(path + '.tmp', path)
+
+
+def lamps_state():
+  """조명 제어(obd_control)가 동글을 쥐고 있으면 'linked', 돌면서 붙는 중이면 'trying', 안 돌면 None."""
+  s = read_json(LAMPS)
+  if s.get('stopped', True) or not 0 <= time.monotonic() - s.get('mono', 0) < 20:   # 동글에 붙는 동안에는 10초 넘게 소식이 없다
+    return None
+  return 'linked' if s.get('connected') else 'trying'
+
+
+def leave_release():
+  """끝내 놓지 못했다. obd_control의 표시 파일을 남기면 매니저가 그것을 띄워 동글에 붙는 대로 전부 놓게 한다."""
+  from openpilot.selfdrive.carrot import obd_control as obd
+  obd._set_marker(obd.SHOW_PATH, obd.saved_address(obd.ADDRESS_PATH))
+
+
+def decode(message):
+  """릴레이로 온 앱 명령 글을 (명령, 번호)로. 모양이 다르면 None."""
+  try:
+    text = message.removeprefix(PREFIX)
+    m = json.loads(base64.b64decode(text + '=' * (-len(text) % 4), altchars=b'-_', validate=True))
+    command, ident = m['command'], m['id']
+  except (ValueError, KeyError, TypeError):
+    return None
+  known = command in (*CAR_COMMANDS, *MOVES, 'REFRESH') if isinstance(command, str) else False
+  return (command, ident) if known and isinstance(ident, str) and re.fullmatch(r'[0-9A-Za-z-]{8,64}', ident) else None
+
+
+def hand_over(command, ident, path=SOCKET):
+  """릴레이가 앱 명령을 넘긴다. 받을 프로그램이 없으면 False(서버가 20초 뒤 '보내지 않음'으로 끝낸다)."""
+  try:
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+      s.settimeout(2)
+      s.connect(path)
+      s.sendall((json.dumps({'command': command, 'id': ident, 'cloud': True}) + '\n').encode())
+    return True
+  except OSError:
+    return False
