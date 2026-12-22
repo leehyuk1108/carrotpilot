@@ -212,51 +212,62 @@ def install_wiring(state, board, connect=connect, clock=time.monotonic, sleep=ti
     subprocess.run([*cmd, 'rm -rf -- ' + remote], capture_output=True, timeout=30)
   print('Installed. The Jetson restarts its SSH and model services now. Checking the new login...', flush=True)
   deadline = clock() + installed['undo_after_s'] - 30
-  failure = None
+  answer = None
   sleep(12)
   while clock() < deadline:
     try:
       _, cmd = connect(state, board, recover=True)
-      failure = as_root(cmd, LINK_MODE, 'confirm')
-      if failure['confirmed'] is True:
+      answer = as_root(cmd, LINK_MODE, 'confirm', installed['id'])  # Repeating it after a lost reply is harmless.
+      if answer['confirmed'] is True:
         return
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
-      failure = error
+      answer = error
     sleep(4)
-  raise RuntimeError(f'Not confirmed ({failure}). The Jetson restores its previous setup within a minute.')
+  print('An unconfirmed Jetson restores its previous setup by itself, at the latest when it starts again.', file=sys.stderr)
+  raise RuntimeError(f'No confirmation ({answer}). Check it with "status" in a minute, before anything else.')
 
 
 def set_wiring(state, board, direction):
   """Choose the direction of the next start on both devices. A live link does not change.
 
-  Returns False when only the comma could be changed back."""
+  A refused or failed change leaves both as they were. Returns False when only the comma could be changed back."""
   if not stopped():
     raise ValueError('Turn ignition off, or hold in P with openpilot disengaged, before changing the USB wiring')
-  net.host_link.stored()  # A custom mode is refused before the Jetson hears anything.
-  if direction == 'comma-host':
-    _, cmd = connect(state, board, recover=True)
+  host = net.host_link
+  before = host.stored() == host.MODE  # A custom mode is refused before the Jetson hears anything.
+  if direction == 'jetson-host':
+    save_wiring(False)
     try:
-      result = as_root(cmd, LINK_MODE, 'comma-host')
-      if result.get('ready') is not True or result.get('direction') != 'comma-host':
-        raise ValueError('The Jetson is not ready for the comma-host wiring: ' + '; '.join(result.get('problems', [])))
-      net.host_link.select(True)
-    except BaseException:
-      # A lost reply may still have changed the Jetson.
-      try:
-        as_root(cmd, LINK_MODE, 'jetson-host')
-      except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
-        print('The Jetson may have kept the new direction. Run jetson-host before the next start.', file=sys.stderr)
-      raise
-    return True
-  complete = True
+      _, cmd = connect(state, board, recover=True)
+      return as_root(cmd, LINK_MODE, 'jetson-host').get('direction') == 'jetson-host'
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+      print('Jetson not changed:', error, file=sys.stderr)
+      return False  # The comma can always go back alone.
+  _, cmd = connect(state, board, recover=True)
+  jetson_before = as_root(cmd, LINK_MODE, 'direction')['direction']
   try:
-    _, cmd = connect(state, board, recover=True)
-    complete = as_root(cmd, LINK_MODE, 'jetson-host').get('direction') == 'jetson-host'
-  except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
-    print('Jetson not changed:', error, file=sys.stderr)
-    complete = False
-  net.host_link.select(False)  # The comma can always go back alone.
-  return complete
+    result = as_root(cmd, LINK_MODE, 'comma-host')
+    if result.get('ready') is not True or result.get('direction') != 'comma-host':
+      raise ValueError('The Jetson is not ready for the comma-host wiring: ' + '; '.join(result.get('problems', [])))
+    save_wiring(True)
+  except BaseException:
+    try:
+      if jetson_before == 'jetson-host':  # A lost reply may still have changed it.
+        as_root(cmd, LINK_MODE, 'jetson-host')
+      save_wiring(before)
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+      print(f'The two devices may disagree now ({error}). Run jetson-host again before the next start.', file=sys.stderr)
+    raise
+  return True
+
+
+def save_wiring(comma_host):
+  """What the file says afterwards decides: a late error may come after the change itself."""
+  try:
+    net.host_link.select(comma_host)
+  except OSError:
+    if (net.host_link.stored() == net.host_link.MODE) != comma_host:
+      raise
 
 
 def display_on_jetson(params=Path('/data/params/d')):

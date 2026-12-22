@@ -14,6 +14,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 
 MODE = 'host'
 MODE_FILE = Path('/data/jetlink-transport')
@@ -26,16 +27,39 @@ DRIVERS = ('cdc_ncm', 'cdc_ether', 'rndis_host')
 SPEEDS = {'5000': 'super-speed', '10000': 'super-speed-plus', '480': 'high-speed', '12': 'full-speed', '1.5': 'low-speed'}
 SYS = Path('/sys')
 LOCK = Path('/run/hl-host-link.lock')
+LATCH = Path('/dev/shm/hl-jetlink-wiring')  # Gone after a reboot.
 
 Link = namedtuple('Link', 'interface index siblings device speed')
 
 
-def selected(path=None):
-  """The cable direction belongs to the car, not to one process, so only the file decides."""
+def selected(path=None, latch=None):
+  """The direction of this boot. A saved change waits for the next one: until then the old cable still works, and the
+  model link, SSH and Internet sharing must all keep using it. No environment variable takes part."""
+  if latch is None and path is None:
+    latch = LATCH  # A file named by the caller is only read.
   try:
-    return (MODE_FILE if path is None else Path(path)).read_text().strip() == MODE
+    if latch is not None:
+      return Path(latch).read_text().strip() == MODE
   except OSError:
-    return False
+    pass
+  try:
+    value = Path(MODE_FILE if path is None else path).read_text().strip()
+  except OSError:
+    value = ''
+  if latch is None:
+    return value == MODE
+  latch = Path(latch)
+  try:
+    with tempfile.NamedTemporaryFile('w', dir=latch.parent, delete=False) as stream:
+      stream.write((MODE if value == MODE else 'direct') + '\n')
+      os.fchmod(stream.fileno(), 0o644)
+    try:
+      os.link(stream.name, latch)  # Complete, and only once, whichever process comes first.
+    finally:
+      os.unlink(stream.name)
+    return latch.read_text().strip() == MODE
+  except OSError:
+    return value == MODE
 
 
 def _text(path):
@@ -114,7 +138,8 @@ def usable(link, command=run):
   own, address = {link.interface, *link.siblings}, []
   for row in json.loads(command(['ip', '-j', '-4', 'addr', 'show'])):
     for item in row.get('addr_info', []):
-      if ipaddress.ip_address(item['local']) not in NETWORK:
+      # A wider network that contains ours counts too.
+      if not ipaddress.ip_interface(f"{item['local']}/{item.get('prefixlen', 32)}").network.overlaps(NETWORK):
         continue
       if row.get('ifname') not in own:
         raise ValueError(f"{row.get('ifname')} already uses {NETWORK}")
@@ -188,7 +213,9 @@ def stored(path=None):
 
 
 def select(host, path=None):
-  """Persist the wiring. jetlinkd reads it at its next start."""
+  """Save the wiring for the next boot."""
+  if path is None:
+    selected()  # Pin this boot's direction first, in case nothing has asked for it yet.
   path = MODE_FILE if path is None else Path(path)
   stored(path)
   if host:
@@ -216,7 +243,8 @@ def main():
     configure()
     return
   link = find()
-  print(json.dumps({'selected': selected(), 'jetson': link and link._asdict(),
+  saved = _text(MODE_FILE) if MODE_FILE.exists() else 'auto'
+  print(json.dumps({'selected': selected(), 'next_boot': saved == MODE, 'jetson': link and link._asdict(),
                     'carrier': bool(link and present(link)), 'direct': bool(link and direct(link))}, indent=2))
 
 

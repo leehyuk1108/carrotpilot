@@ -87,20 +87,24 @@ def attached():
 
 
 def links(recover=False):
-  """Networks to look for the Jetson on. An explicit command also tries the direction that is not selected: right
-  after a change the old cable is still live, and after a wrong one the Jetson is wired the other way."""
+  """Networks to look for the Jetson on, one at a time. An explicit command goes on to the direction that is not in
+  use only when the first one had no Jetson to log in to: looking there configures an interface."""
   if not recover:
-    return [attached()]
-  found, failure = [], None
+    yield attached()
+    return
+  failure, found = None, False
   for present, network in ((lambda: True, cable), (host_link.find, host_link.cable)):
     try:
-      if present():
-        found.append(network())
+      if not present():
+        continue
+      link = network()
     except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
       failure = error
+      continue
+    found = True
+    yield link
   if not found:
     raise failure or ConnectionError('No Jetson on USB')
-  return found
 
 
 def mobile_candidates():

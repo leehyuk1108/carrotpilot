@@ -8,6 +8,7 @@
 "install" adds the choice, not the change. It undoes itself unless the comma logs in again through the restarted SSH
 service and confirms. SSH answers on both cable directions either way. No kernel, firmware, gadget or model file changes.
 """
+import contextlib
 import hashlib
 import json
 import os
@@ -19,10 +20,13 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 
 ROOT = Path('/opt/hl-jetson-usb')
 FLAG = ROOT / 'comma-host'
-BACKUP = ROOT / 'before-comma-host'
+BACKUP = ROOT / 'before-comma-host'  # Before the first installation: "uninstall" returns there.
+ATTEMPT = ROOT / 'before-last-install'  # Just before the latest one: a failed attempt returns there.
+UNCONFIRMED = ROOT / 'comma-host-unconfirmed'  # Survives a power cut. The next boot then restores before SSH starts.
 SYSTEMD = Path('/etc/systemd/system')
 SERVER, ROLE, SSH = 'jetlink-server.service', 'hl-usbc-role.service', 'hl-jetson-usb.service'
 SERVER_DROP = SYSTEMD / (SERVER + '.d') / 'zz-hl-comma-host.conf'
@@ -37,8 +41,10 @@ LISTEN = ['--listen', '--host', ADDRESS, '--port', PORT]
 # Gone after a reboot, exactly like the firewall rules and the sysctl that they describe.
 SAVED_NONLOCAL = Path('/run/hl-comma-host-nonlocal')
 PENDING = Path('/run/hl-comma-host-pending')
+CONFIRMED = Path('/run/hl-comma-host-confirmed')
 EXTRA = Path('/run/hl-comma-host.env')
 UNDO, UNDO_AFTER, SETTLED = 'hl-comma-host-undo', 240, 8
+BOOT_UNDO = SYSTEMD / 'hl-comma-host-recover.service'
 FILES = ('sshd_config', 'authorized_keys', 'host.py', 'network', 'link_mode.py')
 
 
@@ -170,6 +176,8 @@ def prepare(argv, listener=open_listener):
     listener()
   except Exception as error:
     print('Comma-host link unavailable, serving the gadget only:', error, file=sys.stderr, flush=True)
+    with contextlib.suppress(Exception):
+      close_listener()  # The server has not started yet.
     return
   EXTRA.write_text(f'HL_LISTEN="{" ".join(LISTEN)}"\n')
 
@@ -179,6 +187,21 @@ def server_drop(command):
   # systemd reads the file after ExecStartPre. An unset $HL_LISTEN adds no argument.
   return '\n'.join(['[Service]', f'EnvironmentFile=-{EXTRA}', f'ExecStartPre=-+{wrapper()} prepare {command}',
                     'ExecStart=', f'ExecStart={command} $HL_LISTEN', ''])
+
+
+def boot_undo():
+  return f"""[Unit]
+Description=Restore the USB wiring setup after an interrupted installation
+ConditionPathExists={UNCONFIRMED}
+DefaultDependencies=no
+After=local-fs.target
+Before={SSH} {ROLE} {SERVER}
+[Service]
+Type=oneshot
+ExecStart={wrapper()} recover
+[Install]
+WantedBy=multi-user.target
+"""
 
 
 def wrapper():
@@ -269,28 +292,29 @@ def policy_known():
     return False
 
 
-def back_up():
-  """The state before this installation, not before an older one that was already removed."""
-  for name in FILES:
-    if (ROOT / name).exists():
-      put(BACKUP / name, (ROOT / name).read_bytes(), (ROOT / name).stat().st_mode & 0o777)
+def tracked():
+  return {**{name: ROOT / name for name in FILES}, 'server-drop': SERVER_DROP, 'role-drop': ROLE_DROP, 'flag': FLAG}
+
+
+def snapshot(folder):
+  remove(folder / 'complete')
+  for name, path in tracked().items():
+    if path.exists():
+      put(folder / name, path.read_bytes(), path.stat().st_mode & 0o777)
     else:
-      remove(BACKUP / name)
-  put(BACKUP / 'complete', '')
+      remove(folder / name)
+  put(folder / 'complete', '')
 
 
-def restore():
-  """Back to the original files and commands. Safe to repeat, and after a partial installation."""
-  for path in (FLAG, SERVER_DROP, ROLE_DROP):
-    remove(path)
-  if (BACKUP / 'complete').exists():
-    for name in FILES:
-      if (BACKUP / name).exists():
-        put(ROOT / name, (BACKUP / name).read_bytes(), (BACKUP / name).stat().st_mode & 0o777)
-      else:
-        remove(ROOT / name)
-    remove(BACKUP / 'complete')
-  run('systemctl', 'daemon-reload')
+def restore(folder, keep=None):
+  """Every file as the snapshot has it, including the ones it did not have. Safe to repeat and to interrupt."""
+  if not (folder / 'complete').exists():
+    raise ValueError(f'No complete snapshot in {folder}')
+  for name, path in tracked().items():
+    if (folder / name).exists():
+      put(path, (folder / name).read_bytes(), (folder / name).stat().st_mode & 0o777)
+    elif path != keep:
+      remove(path)
 
 
 def later(seconds, *command, unit=None):
@@ -306,6 +330,8 @@ def restart():
 def install(folder):
   if not policy_known():
     raise ValueError('This Jetson has no validated USB-C role service')
+  if UNCONFIRMED.exists():
+    raise ValueError('The last installation is not confirmed yet. Wait until the Jetson has restored itself, or restart it.')
   server, usb_role = server_command(), role_command()
   files = ssh_files()
   files['host.py'] = files['network'] = (folder / 'host.py').read_text()
@@ -317,12 +343,18 @@ def install(folder):
   finally:
     remove(ROOT / 'sshd_config.check')
   if not installed():
-    back_up()
+    snapshot(BACKUP)
+  snapshot(ATTEMPT)
+  identity = uuid.uuid4().hex
   try:
-    ok('systemctl', 'stop', UNDO + '.timer')
     put(ROOT / 'link_mode.py', files['link_mode.py'], 0o755)
-    # Armed before anything that matters changes. Only a new login through the restarted service disarms it.
-    later(UNDO_AFTER, *wrapper().split(), 'uninstall', unit=UNDO)
+    # Both ways back are armed before anything that matters changes: a timer for this boot, a unit for the next one.
+    # Only a new login through the restarted SSH service disarms them.
+    put(BOOT_UNDO, boot_undo())
+    run('systemctl', 'daemon-reload')
+    run('systemctl', 'enable', BOOT_UNDO.name)
+    put(UNCONFIRMED, identity + '\n')
+    later(UNDO_AFTER, *wrapper().split(), 'undo', unit=UNDO)
     for name, text in files.items():
       put(ROOT / name, text, 0o755 if name in ('network', 'link_mode.py') else 0o644)
     put(SERVER_DROP, server_drop(server))
@@ -331,16 +363,19 @@ def install(folder):
     PENDING.write_text(str(time.monotonic()))
     restart()
   except BaseException:
-    restore()
+    recover()
     ok('systemctl', 'stop', UNDO + '.timer')
     raise
-  return {'installed': True, 'confirmed': False, 'undo_after_s': UNDO_AFTER, 'server': shlex.split(server)[1:], 'direction': direction()}
+  return {'installed': True, 'confirmed': False, 'id': identity, 'undo_after_s': UNDO_AFTER,
+          'server': shlex.split(server)[1:], 'direction': direction()}
 
 
-def confirm():
+def confirm(identity):
   """Called over SSH, so the login itself is the proof. It must be the restarted service that let us in."""
-  if not PENDING.exists():
-    raise ValueError('No installation is waiting')
+  if not UNCONFIRMED.exists() and CONFIRMED.exists() and CONFIRMED.read_text() == identity:
+    return {'confirmed': True, 'waiting': []}  # The first answer was lost.
+  if not UNCONFIRMED.exists() or not PENDING.exists() or UNCONFIRMED.read_text().strip() != identity:
+    raise ValueError('This installation is not waiting for a confirmation')
   since, now, waiting = float(PENDING.read_text()), time.monotonic(), []
   for unit in (SSH, SERVER):
     row = shown(unit, 'ActiveState', 'ActiveEnterTimestampMonotonic')
@@ -348,16 +383,49 @@ def confirm():
     if row['ActiveState'] != 'active' or not since < int(row['ActiveEnterTimestampMonotonic']) / 1e6 <= now - SETTLED:
       waiting.append(unit)
   if not waiting:
-    run('systemctl', 'stop', UNDO + '.timer')
+    CONFIRMED.write_text(identity)
+    remove(UNCONFIRMED)  # This is the confirmation. Both ways back do nothing without the file.
     PENDING.unlink()
+    ok('systemctl', 'stop', UNDO + '.timer')
   return {'confirmed': not waiting, 'waiting': waiting}
 
 
-def uninstall():
-  restore()
-  close_listener()
+def recover():
+  """Also runs early in the boot. The services may still start with the commands that systemd has already read, and
+  those need this tool: it goes only after systemd has read the restored ones."""
+  first = ROOT / 'link_mode.py' if not (ATTEMPT / 'link_mode.py').exists() else None
+  restore(ATTEMPT, keep=first)
+  reloaded = ok('systemctl', 'daemon-reload')
+  remove(UNCONFIRMED)
   PENDING.unlink(missing_ok=True)
-  EXTRA.unlink(missing_ok=True)
+  if first and reloaded:
+    remove(first)
+  return {'restored': True, 'direction': direction()}
+
+
+def undo():
+  """The timer of an unconfirmed installation."""
+  if not UNCONFIRMED.exists():
+    return {'restored': False}
+  result = recover()
+  restart()
+  return result
+
+
+def uninstall():
+  if FLAG.is_file():
+    raise ValueError('Go back to the direct wiring with jetson-host first: this is the only way in over the present one')
+  if installed():
+    restore(BACKUP)
+  ok('systemctl', 'disable', BOOT_UNDO.name)
+  for path in (UNCONFIRMED, BOOT_UNDO):
+    remove(path)
+  for path in (PENDING, CONFIRMED, EXTRA):
+    path.unlink(missing_ok=True)
+  run('systemctl', 'daemon-reload')
+  # Rules for a port that is still open stay until the reboot that also ends them.
+  if '--listen' not in server_argv():
+    close_listener()
   restart()
   ok('systemctl', 'stop', UNDO + '.timer')
   return {'installed': False}
@@ -367,25 +435,37 @@ def direction():
   return 'comma-host' if FLAG.is_file() else 'jetson-host'
 
 
+def server_argv():
+  """The arguments of the running server, or none."""
+  try:
+    server = shown(SERVER, 'ActiveState', 'MainPID')
+    if server['ActiveState'] == 'active' and int(server['MainPID']):
+      return Path('/proc', server['MainPID'], 'cmdline').read_text().rstrip('\0').split('\0')
+  except (OSError, ValueError, KeyError, RuntimeError):
+    pass
+  return []
+
+
+def starts_at_boot(unit):
+  row = shown(unit, 'UnitFileState', 'InactiveExitTimestampMonotonic')
+  # Something else starts a static unit. That it ran early in this boot is the evidence.
+  return row['UnitFileState'] == 'enabled' or (row['UnitFileState'] == 'static' and 0 < int(row['InactiveExitTimestampMonotonic']) < 180e6)
+
+
 def problems(probe):
   """Everything the next comma-host start depends on. Before the choice, the listener itself is tried, not assumed."""
   found = []
   if not installed():
     found.append('wiring-install has not finished')
-  if PENDING.exists():
+  if UNCONFIRMED.exists():
     found.append('the installation is not confirmed')
   if not policy_known():
     found.append('USB-C policy')
-  for unit in ('nv-l4t-usb-device-mode.service', ROLE, SSH, SERVER):
-    if not ok('systemctl', 'is-enabled', '--quiet', unit):
-      found.append(unit + ' does not start at boot')
   try:
-    server = shown(SERVER, 'ActiveState', 'MainPID')
-    if server['ActiveState'] != 'active':
+    found += [unit + ' does not start at boot' for unit in ('nv-l4t-usb-device-mode.service', ROLE, SSH, SERVER) if not starts_at_boot(unit)]
+    argv = server_argv()
+    if not argv or argv[0] != BINARY:
       raise ValueError('not running')
-    argv = Path('/proc', server['MainPID'], 'cmdline').read_text().rstrip('\0').split('\0')
-    if argv[0] != BINARY:
-      raise ValueError('unexpected program')
     never_sleeps(argv)
     if probe and '--listen' not in argv:
       try:
@@ -406,8 +486,12 @@ def main():
     raise SystemExit('Run as root')
   if action == 'install' and len(sys.argv) == 3:
     result = install(Path(sys.argv[2]))
-  elif action in ('uninstall', 'confirm'):
-    result = {'uninstall': uninstall, 'confirm': confirm}[action]()
+  elif action == 'confirm' and len(sys.argv) == 3:
+    result = confirm(sys.argv[2])
+  elif action in ('undo', 'recover', 'uninstall'):
+    result = {'undo': undo, 'recover': recover, 'uninstall': uninstall}[action]()
+  elif action == 'direction':
+    result = {'direction': direction()}
   elif action == 'jetson-host':
     remove(FLAG)  # First and unconditionally: the way back must not depend on any diagnosis.
     result = {'direction': direction()}
@@ -417,7 +501,7 @@ def main():
       put(FLAG, 'comma-host\n')
     result = {'direction': direction(), 'installed': installed(), 'ready': not found, 'problems': found}
   else:
-    raise SystemExit('Expected install FOLDER, confirm, uninstall, comma-host, jetson-host or status')
+    raise SystemExit('Expected install FOLDER, confirm ID, uninstall, comma-host, jetson-host, direction or status')
   print(json.dumps(result))
 
 

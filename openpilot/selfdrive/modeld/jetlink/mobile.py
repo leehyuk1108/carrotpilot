@@ -68,7 +68,7 @@ def transport_mode(environ=None, config_path=None):
   """
   environ = os.environ if environ is None else environ
   path = MODE_FILE if config_path is None else Path(config_path)
-  if host_link.selected(path):
+  if host_link.selected(config_path):
     return host_link.MODE  # Every process has to agree on the car's wiring, so no environment overrides it.
   if 'JETLINK_TRANSPORT' in environ:
     value = environ['JETLINK_TRANSPORT']
@@ -79,6 +79,8 @@ def transport_mode(environ=None, config_path=None):
       value = path.read_text().strip()
     except FileNotFoundError:
       value = 'auto'
+    if value == host_link.MODE:
+      value = 'auto'  # Saved for the next boot. Only "auto" can be changed to it.
   if value not in ('auto', 'usb', 'android', 'ios'):
     raise ValueError(f'Jetlink transport (JETLINK_TRANSPORT or {config_path or MODE_FILE}) must be auto, usb, android or ios, not {value!r}')
   return value

@@ -22,6 +22,16 @@ from jetlink.transport.tcp import TcpTransport
 link = comma.host_link
 
 
+@pytest.fixture(autouse=True)
+def boot(tmp_path, monkeypatch):
+  """Nothing has asked for this boot's direction yet, and nothing touches the real files."""
+  for module in (link, usb_internet.host_link):  # Services import it by path, the package by name.
+    monkeypatch.setattr(module, 'LATCH', tmp_path / 'boot-wiring')
+    monkeypatch.setattr(module, 'MODE_FILE', tmp_path / 'saved-wiring')
+  monkeypatch.setattr(daemon.sys.modules['openpilot.selfdrive.modeld.jetlink.mobile'], 'MODE_FILE', tmp_path / 'saved-wiring')
+  return tmp_path / 'boot-wiring'
+
+
 def nic(root, name, index, driver, usb, ids=('0955', '7020'), speed='5000', carrier='1', hub=('05e3', '0610')):
   """A network interface on a USB device behind a hub, laid out as sysfs does."""
   port = root / 'devices/usb3' / '3-1'
@@ -119,9 +129,10 @@ def test_configure_touches_only_the_verified_interfaces(tmp_path, nmcli):
 
 
 @pytest.mark.parametrize('up', [False, True])
-def test_a_network_that_is_already_in_use_is_refused_even_with_a_direct_route(tmp_path, up):
+@pytest.mark.parametrize('address', [('192.168.55.30', 24), ('192.168.54.2', 23)])
+def test_a_network_that_is_already_in_use_is_refused_even_with_a_direct_route(tmp_path, up, address):
   nic(tmp_path, 'usb2', 12, 'cdc_ncm', '3-1.1')
-  network = Network(others=[('wlan0', '192.168.55.30', 24)], up=up)
+  network = Network(others=[('wlan0', *address)], up=up)
   for action in (lambda: link.configure(network, tmp_path, tmp_path / 'lock'), lambda: link.cable(network, tmp_path)):
     with pytest.raises(ValueError, match='wlan0 already uses'):
       action()
@@ -185,6 +196,26 @@ def test_only_the_file_selects_the_wiring_and_custom_modes_survive(tmp_path):
     with pytest.raises(ValueError, match='custom mode'):
       link.select(wanted, path)
   assert path.read_text() == 'usb\n'
+
+
+@pytest.mark.parametrize('before,after', [(False, True), (True, False)])
+def test_a_saved_change_waits_for_the_next_boot(boot, before, after):
+  link.select(before)
+  boot.unlink()  # A new boot, in which nothing has asked yet.
+  link.select(after)
+  names = {False: 'auto', True: 'host'}
+  assert link.selected() == before and daemon.transport_mode({}) == names[before]
+  assert (link.stored() == 'host') == after
+  boot.unlink()
+  assert link.selected() == after and daemon.transport_mode({}) == names[after]
+  assert not [path for path in boot.parent.iterdir() if path.name.startswith('tmp')]
+
+
+def test_the_direction_still_works_without_a_place_to_keep_it(boot, monkeypatch):
+  monkeypatch.setattr(link, 'LATCH', boot.parent / 'missing' / 'wiring')
+  assert not link.selected()
+  link.MODE_FILE.write_text('host\n')
+  assert link.selected()
 
 
 # -- a real TCP session with the real daemon loop -------------------------------------------------
@@ -404,19 +435,26 @@ def test_explicit_commands_search_both_directions_but_services_do_not(monkeypatc
   monkeypatch.setattr(usb_internet.host_link, 'selected', lambda: now.selected)
   monkeypatch.setattr(usb_internet.host_link, 'find', lambda: object() if now.reverse else None)
   monkeypatch.setattr(usb_internet.host_link, 'cable', lambda: reverse if now.reverse else pytest.fail('nothing to configure'))
-  assert usb_internet.attached() == gadget and usb_internet.links() == usb_internet.links(True) == [gadget]
+  links = lambda recover=False: list(usb_internet.links(recover))  # noqa: E731
+  assert usb_internet.attached() == gadget and links() == links(True) == [gadget]
   now.gadget, now.reverse = False, True
-  for service in (usb_internet.attached, usb_internet.links):
+  for service in (usb_internet.attached, links):
     with pytest.raises(ValueError, match='no carrier'):
       service()  # A status check or a background service never configures a direction that is not selected.
-  assert usb_internet.links(True) == [reverse]
+  assert links(True) == [reverse]
   now.selected = True
   assert usb_internet.attached() == reverse
   now.gadget, now.reverse = True, False  # Chosen a moment ago: the old cable is still live.
-  assert usb_internet.links(True) == [gadget]
+  assert links(True) == [gadget]
   now.gadget = False
   with pytest.raises(ValueError, match='no carrier'):
-    usb_internet.links(True)
+    links(True)
+  now.gadget = now.reverse = True
+  assert links(True) == [gadget, reverse]
+  tried = []
+  monkeypatch.setattr(v3_usb, 'login', lambda state, board, usb, peers: tried.append(usb) or ('host', ['ssh']))
+  monkeypatch.setattr(usb_internet.host_link, 'cable', lambda: pytest.fail('the first cable already has the Jetson'))
+  assert v3_usb.connect('state', 'nx', recover=True) == ('host', ['ssh']) and tried == ['ncm0']
 
 
 def test_ssh_uses_the_comma_address_of_each_direction(tmp_path, monkeypatch):
@@ -451,8 +489,8 @@ def test_usb_internet_still_works_as_a_single_file(tmp_path):
 class Pair:
   """Both devices as set_wiring sees them."""
   def __init__(self, monkeypatch, tmp_path):
-    self.mode, self.jetson, self.ready, self.reachable, self.lose_reply, self.asked = tmp_path / 'mode', 'jetson-host', True, True, False, []
-    monkeypatch.setattr(v3_usb.net.host_link, 'MODE_FILE', self.mode)
+    self.mode, self.jetson, self.ready, self.reachable, self.lose_reply, self.asked = link.MODE_FILE, 'jetson-host', True, True, False, []
+    self.refuse = None
     monkeypatch.setattr(v3_usb, 'stopped', lambda: True)
     monkeypatch.setattr(v3_usb, 'connect', self.connect)
     monkeypatch.setattr(v3_usb, 'as_root', self.as_root)
@@ -465,7 +503,9 @@ class Pair:
 
   def as_root(self, cmd, tool, action):
     self.asked.append(action)
-    if action == 'jetson-host' or self.ready:
+    if action == self.refuse:
+      raise RuntimeError('sudo: a password is required')
+    if action == 'jetson-host' or (action == 'comma-host' and self.ready):
       self.jetson = action
     if self.lose_reply and action == 'comma-host':
       raise subprocess.TimeoutExpired(cmd, 60)
@@ -489,21 +529,47 @@ def test_both_devices_change_together_or_not_at_all(tmp_path, monkeypatch, capsy
     v3_usb.set_wiring(tmp_path, 'nx', 'comma-host')
   assert pair.both == ('auto', 'jetson-host') and pair.asked[-1] == 'jetson-host'
   pair.lose_reply = False
-  select = v3_usb.net.host_link.select
-
-  def full(host, path=None):
-    raise OSError('No space left on device')
-
-  monkeypatch.setattr(v3_usb.net.host_link, 'select', full)
-  with pytest.raises(OSError, match='No space'):
-    v3_usb.set_wiring(tmp_path, 'nx', 'comma-host')
-  assert pair.both == ('auto', 'jetson-host')
-  monkeypatch.setattr(v3_usb.net.host_link, 'select', select)
   pair.mode.write_text('ios\n')
   count = len(pair.asked)
   with pytest.raises(ValueError, match='custom mode'):
     v3_usb.set_wiring(tmp_path, 'nx', 'comma-host')
   assert len(pair.asked) == count, 'the Jetson hears nothing about a refused change'
+
+
+@pytest.mark.parametrize('changed', [False, True])
+@pytest.mark.parametrize('before', ['auto', 'host'])
+def test_a_file_error_leaves_both_devices_in_one_direction(tmp_path, monkeypatch, before, changed):
+  """Before the file changed, nothing happened. After it changed, the change counts although the disk complained."""
+  pair = Pair(monkeypatch, tmp_path)
+  names = {'auto': 'jetson-host', 'host': 'comma-host'}
+  if before == 'host':
+    v3_usb.set_wiring(tmp_path, 'nx', 'comma-host')
+  select, wanted = v3_usb.net.host_link.select, {'auto': 'host', 'host': 'auto'}[before]
+
+  def broken(host, path=None):
+    if changed or (host != (wanted == 'host')):
+      select(host)
+    raise OSError('No space left on device')
+
+  monkeypatch.setattr(v3_usb.net.host_link, 'select', broken)
+  if changed:
+    assert v3_usb.set_wiring(tmp_path, 'nx', names[wanted])
+    assert pair.both == (wanted, names[wanted])
+  else:
+    with pytest.raises(OSError, match='No space'):
+      v3_usb.set_wiring(tmp_path, 'nx', names[wanted])
+    assert pair.both == (before, names[before])
+
+
+def test_a_repeated_request_that_is_refused_keeps_the_working_wiring(tmp_path, monkeypatch):
+  pair = Pair(monkeypatch, tmp_path)
+  v3_usb.set_wiring(tmp_path, 'nx', 'comma-host')
+  pair.ready = False
+  with pytest.raises(ValueError, match='not running'):
+    v3_usb.set_wiring(tmp_path, 'nx', 'comma-host')
+  assert pair.both == ('host', 'comma-host')
+  pair.refuse = 'jetson-host'
+  assert v3_usb.set_wiring(tmp_path, 'nx', 'jetson-host') is False and pair.both == ('auto', 'comma-host')
 
 
 def test_the_comma_goes_back_alone_and_says_so(tmp_path, monkeypatch, capsys):
@@ -542,7 +608,12 @@ def test_installation_counts_only_after_a_second_login(tmp_path, monkeypatch, ca
 
   def as_root(cmd, tool, action, *args):
     actions.append((tool, action, *args))
-    return {'undo_after_s': 240} if action == 'install' else answers.pop(0)
+    if action == 'install':
+      return {'undo_after_s': 240, 'id': 'abc'}
+    answer = answers.pop(0)
+    if isinstance(answer, Exception):
+      raise answer
+    return answer
 
   def connect(state, board, recover):
     if 0 < clock[0] < 20:
@@ -551,15 +622,15 @@ def test_installation_counts_only_after_a_second_login(tmp_path, monkeypatch, ca
 
   monkeypatch.setattr(v3_usb, 'as_root', as_root)
   wait = {'connect': connect, 'clock': lambda: clock[0], 'sleep': lambda delay: clock.__setitem__(0, clock[0] + delay)}
-  answers += [{'confirmed': False, 'waiting': ['jetlink-server.service']}, {'confirmed': True}]
+  answers += [{'confirmed': False, 'waiting': ['jetlink-server.service']}, subprocess.TimeoutExpired('ssh', 60), {'confirmed': True}]
   v3_usb.install_wiring(tmp_path, 'nx', **wait)
   assert actions[:2] == [('/tmp/tmp.abc123/link_mode.py', 'install', '/tmp/tmp.abc123'), 'rm -rf -- /tmp/tmp.abc123']
-  assert [a[1] for a in actions[2:]] == ['confirm', 'confirm'] and not answers
+  assert [a[1:] for a in actions[2:]] == [('confirm', 'abc')] * 3 and not answers
   clock[0] = 0.
   answers += [{'confirmed': False, 'waiting': ['hl-jetson-usb.service']}] * 100
-  with pytest.raises(RuntimeError, match='restores its previous setup'):
+  with pytest.raises(RuntimeError, match='No confirmation'):
     v3_usb.install_wiring(tmp_path, 'nx', **wait)
-  assert clock[0] < 240
+  assert clock[0] < 240 and 'restores its previous setup' in capsys.readouterr().err
 
 
 @pytest.mark.parametrize('chosen', [False, True])
@@ -615,8 +686,10 @@ def runtime(tmp_path, monkeypatch):
   run = tmp_path / 'run'
   run.mkdir()
   (run / 'nonlocal').write_text('0\n')
-  for name, file in {'FLAG': 'flag', 'EXTRA': 'env', 'PENDING': 'pending', 'SAVED_NONLOCAL': 'saved', 'NONLOCAL': 'nonlocal'}.items():
+  for name, file in {'FLAG': 'flag', 'EXTRA': 'env', 'PENDING': 'pending', 'CONFIRMED': 'confirmed', 'SAVED_NONLOCAL': 'saved',
+                     'NONLOCAL': 'nonlocal'}.items():
     monkeypatch.setattr(link_mode, name, run / file)
+  monkeypatch.setattr(link_mode, 'unfirewall', lambda backend: None)
   return run
 
 
@@ -630,6 +703,8 @@ def test_the_server_listens_only_when_chosen_and_possible(runtime, flag, sleep_a
 
   def listener():
     tried.append(True)
+    link_mode.SAVED_NONLOCAL.write_text('0\n')
+    link_mode.NONLOCAL.write_text('1\n')
     if not works:
       raise OSError('Address already in use')
 
@@ -637,6 +712,7 @@ def test_the_server_listens_only_when_chosen_and_possible(runtime, flag, sleep_a
   assert link_mode.EXTRA.exists() == listens and (flag or not tried)
   if listens:
     assert link_mode.EXTRA.read_text() == 'HL_LISTEN="--listen --host 192.168.55.1 --port 5599"\n'
+  assert link_mode.NONLOCAL.read_text().strip() == ('1' if listens else '0'), 'a failed try leaves nothing behind'
 
 
 @pytest.mark.parametrize('flag,works,original', [(False, True, True), (True, True, False), (True, False, True)])
@@ -692,7 +768,6 @@ def test_only_the_commas_address_on_the_usb_bridge_reaches_the_port(monkeypatch,
 
 def test_the_listener_is_tried_and_can_be_undone(runtime, monkeypatch):
   monkeypatch.setattr(link_mode, 'firewall', lambda: 'iptables')
-  monkeypatch.setattr(link_mode, 'unfirewall', lambda backend: None)
   monkeypatch.setattr(link_mode, 'ADDRESS', '127.0.0.1')
   monkeypatch.setattr(link_mode.time, 'sleep', lambda delay: None)
   with socket.create_server(('127.0.0.1', 0)) as taken:
@@ -722,10 +797,12 @@ def jetson(tmp_path, runtime, monkeypatch):
   units[link_mode.ROLE].write_text(ROLE_UNIT)
   drops = {link_mode.SERVER: systemd / 'jetlink-server.service.d/zz-hl-comma-host.conf',
            link_mode.ROLE: systemd / 'hl-usbc-role.service.d/zz-hl-comma-host.conf'}
-  for name, value in {'ROOT': root, 'FLAG': root / 'comma-host', 'BACKUP': root / 'before', 'SERVER_DROP': drops[link_mode.SERVER],
+  for name, value in {'ROOT': root, 'FLAG': root / 'comma-host', 'BACKUP': root / 'before', 'ATTEMPT': root / 'attempt',
+                      'UNCONFIRMED': root / 'unconfirmed', 'BOOT_UNDO': systemd / 'recover.service', 'SERVER_DROP': drops[link_mode.SERVER],
                       'ROLE_DROP': drops[link_mode.ROLE], 'POLICY_SHA': hashlib.sha256(b'policy').hexdigest()}.items():
     monkeypatch.setattr(link_mode, name, value)
-  state = NS(root=root, units=units, drops=drops, calls=[], disabled=set(), active={}, fail=None, listener=[])
+  state = NS(root=root, units=units, drops=drops, calls=[], enabled={}, active={}, fail=None, listener=[],
+             argv=[link_mode.BINARY, '--usb', '--sleep-after', '0'])
 
   def run(*args, timeout=30):
     state.calls.append(args)
@@ -737,16 +814,18 @@ def jetson(tmp_path, runtime, monkeypatch):
         return f'FragmentPath={units[unit]}\nDropInPaths={drops[unit] if drops[unit].exists() else ""}'
       if 'MainPID' in args:
         return 'ActiveState=active\nMainPID=1'
+      if 'UnitFileState' in args:
+        file_state, first = state.enabled.get(unit, ('enabled', 0))
+        return f'UnitFileState={file_state}\nInactiveExitTimestampMonotonic={first}'
       return 'ActiveState=active\nActiveEnterTimestampMonotonic=' + str(int(state.active.get(unit, 0) * 1e6))
     return ''
 
   monkeypatch.setattr(link_mode, 'run', run)
-  monkeypatch.setattr(link_mode, 'ok', lambda *a: state.calls.append(a) or a[-1] not in state.disabled)
+  monkeypatch.setattr(link_mode, 'ok', lambda *a: state.calls.append(a) or not (state.fail and state.fail in a))
   monkeypatch.setattr(link_mode, 'open_listener', lambda attempts=20: state.listener.append('open'))
   monkeypatch.setattr(link_mode, 'close_listener', lambda: state.listener.append('close'))
   monkeypatch.setattr(link_mode.os, 'geteuid', lambda: 0)
-  argv = '\0'.join([link_mode.BINARY, '--usb', '--sleep-after', '0']) + '\0'
-  monkeypatch.setattr(link_mode, 'Path', lambda *a: NS(read_text=lambda: argv) if a[0] == '/proc' else Path(*a))
+  monkeypatch.setattr(link_mode, 'Path', lambda *a: NS(read_text=lambda: '\0'.join(state.argv) + '\0') if a[0] == '/proc' else Path(*a))
   return state
 
 
@@ -756,16 +835,27 @@ def invoke(monkeypatch, capsys, *args):
   return json.loads(capsys.readouterr().out)
 
 
-def contents(root):
-  return {path.name: (path.read_bytes(), path.stat().st_mode & 0o777) for path in root.iterdir() if path.is_file()}
+def contents(jetson):
+  files = [path for path in jetson.root.iterdir() if path.is_file()] + [drop for drop in jetson.drops.values() if drop.exists()]
+  return {str(path): (path.read_bytes(), path.stat().st_mode & 0o777) for path in files}
+
+
+def confirm(jetson, monkeypatch, capsys, identity):
+  """The second login, after both services restarted and stayed up."""
+  since = float(link_mode.PENDING.read_text())
+  jetson.active = {link_mode.SSH: since + 3, link_mode.SERVER: since + 3}
+  with monkeypatch.context() as later:
+    later.setattr(link_mode.time, 'monotonic', lambda: since + 15)
+    return invoke(later, capsys, 'confirm', identity)
 
 
 SOURCE = Path(link_mode.__file__).parent
 
 
 def test_install_keeps_the_original_commands_and_undoes_itself(jetson, monkeypatch, capsys):
-  before = contents(jetson.root)
+  before = contents(jetson)
   for _ in range(2):
+    jetson.calls.clear()
     result = invoke(monkeypatch, capsys, 'install', SOURCE)
     assert result['direction'] == 'jetson-host' and result['confirmed'] is False
     assert (jetson.root / 'sshd_config').read_text().count('AllowUsers owner@192.168.60.1 owner@192.168.55.100\n') == 1
@@ -776,40 +866,88 @@ def test_install_keeps_the_original_commands_and_undoes_itself(jetson, monkeypat
     assert f'ExecStartPre=-+/usr/bin/python3 -IB {jetson.root}/link_mode.py prepare {original}\n' in server
     assert link_mode.exec_start([ROLE_UNIT, jetson.drops[link_mode.ROLE].read_text()]) == \
       f'/usr/bin/python3 -IB {jetson.root}/link_mode.py role ' + link_mode.exec_start([ROLE_UNIT])
-  scheduled = [call for call in jetson.calls if call[0] == 'systemd-run']
-  assert [call[-1] for call in scheduled] == ['uninstall', link_mode.SERVER] * 2, 'the undo is armed before the restart'
-  assert all('--timer-property=AccuracySec=100ms' in call for call in scheduled)
-  assert not any(call[:2] == ('systemctl', 'restart') for call in jetson.calls), 'this SSH session must end first'
+    scheduled = [call for call in jetson.calls if call[0] == 'systemd-run']
+    assert [call[-1] for call in scheduled] == ['undo', link_mode.SERVER], 'the undo is armed before the restart'
+    assert all('--timer-property=AccuracySec=100ms' in call for call in scheduled)
+    assert ('systemctl', 'enable', 'recover.service') in jetson.calls and 'link_mode.py recover\n' in link_mode.BOOT_UNDO.read_text()
+    assert not any(call[:2] == ('systemctl', 'restart') for call in jetson.calls), 'this SSH session must end first'
+    with pytest.raises(ValueError, match='not confirmed yet'):
+      invoke(monkeypatch, capsys, 'install', SOURCE)
+    assert confirm(jetson, monkeypatch, capsys, result['id'])['confirmed']
   invoke(monkeypatch, capsys, 'uninstall')
-  assert contents(jetson.root) == before and not any(drop.exists() for drop in jetson.drops.values())
-  assert jetson.listener[-1] == 'close'
+  assert contents(jetson) == before and not link_mode.BOOT_UNDO.exists() and jetson.listener[-1] == 'close'
+
+
+@pytest.mark.parametrize('how', ['undo', 'recover'])
+@pytest.mark.parametrize('again', [False, True])
+def test_an_unconfirmed_installation_returns_to_the_state_just_before_it(jetson, monkeypatch, capsys, how, again):
+  """After four minutes, or at the next boot when the power went first. A working comma-host setup survives a retry."""
+  if again:
+    confirm(jetson, monkeypatch, capsys, invoke(monkeypatch, capsys, 'install', SOURCE)['id'])
+    invoke(monkeypatch, capsys, 'comma-host')
+  before = contents(jetson)
+  identity = invoke(monkeypatch, capsys, 'install', SOURCE)['id']
+  if how == 'recover':
+    link_mode.PENDING.unlink()  # /run is empty after a power cut.
+  jetson.calls.clear()
+  assert invoke(monkeypatch, capsys, how) == {'restored': True, 'direction': 'comma-host' if again else 'jetson-host'}
+  assert contents(jetson) == before
+  assert any('restart' in call for call in jetson.calls) == (how == 'undo')
+  with pytest.raises(ValueError, match='not waiting'):
+    invoke(monkeypatch, capsys, 'confirm', identity)
+  assert invoke(monkeypatch, capsys, 'undo') == {'restored': False}
+
+
+def test_commands_that_systemd_has_already_read_keep_their_tool(jetson, monkeypatch, capsys):
+  invoke(monkeypatch, capsys, 'install', SOURCE)
+  jetson.fail = 'daemon-reload'
+  invoke(monkeypatch, capsys, 'recover')
+  assert (jetson.root / 'link_mode.py').exists() and not link_mode.installed() and not link_mode.UNCONFIRMED.exists()
+  jetson.fail = None
+  confirm(jetson, monkeypatch, capsys, invoke(monkeypatch, capsys, 'install', SOURCE)['id'])
+
+
+def test_uninstall_keeps_the_only_way_in_and_the_rules_of_an_open_port(jetson, monkeypatch, capsys):
+  ready(jetson, monkeypatch, capsys)
+  invoke(monkeypatch, capsys, 'comma-host')
+  before = contents(jetson)
+  with pytest.raises(ValueError, match='jetson-host first'):
+    invoke(monkeypatch, capsys, 'uninstall')
+  assert contents(jetson) == before
+  invoke(monkeypatch, capsys, 'jetson-host')
+  jetson.argv, jetson.listener = [*jetson.argv, *link_mode.LISTEN], []
+  invoke(monkeypatch, capsys, 'uninstall')
+  assert not link_mode.installed() and not jetson.listener
 
 
 def test_a_later_installation_backs_up_the_later_state(jetson, monkeypatch, capsys):
-  invoke(monkeypatch, capsys, 'install', SOURCE)
+  ready(jetson, monkeypatch, capsys)
   invoke(monkeypatch, capsys, 'uninstall')
   (jetson.root / 'authorized_keys').write_text(KEYS + '# paired again\n')
   (jetson.root / 'host.py').write_text('newer host')
-  before = contents(jetson.root)
-  invoke(monkeypatch, capsys, 'install', SOURCE)
+  before = contents(jetson)
+  ready(jetson, monkeypatch, capsys)
   invoke(monkeypatch, capsys, 'uninstall')
-  assert contents(jetson.root) == before
+  assert contents(jetson) == before
 
 
 @pytest.mark.parametrize('enter,confirmed', [(None, False), (11., False), (3., True)])
 def test_only_services_that_restarted_and_stayed_up_confirm(jetson, monkeypatch, capsys, enter, confirmed):
-  invoke(monkeypatch, capsys, 'install', SOURCE)
+  identity = invoke(monkeypatch, capsys, 'install', SOURCE)['id']
   since = float(link_mode.PENDING.read_text())
   if enter is not None:
     jetson.active = {link_mode.SSH: since + 3, link_mode.SERVER: since + enter}
   monkeypatch.setattr(link_mode.time, 'monotonic', lambda: since + 15)
   assert 'the installation is not confirmed' in invoke(monkeypatch, capsys, 'comma-host')['problems']
   jetson.calls.clear()
-  assert invoke(monkeypatch, capsys, 'confirm')['confirmed'] is confirmed
-  assert (('systemctl', 'stop', link_mode.UNDO + '.timer') in jetson.calls) == confirmed == (not link_mode.PENDING.exists())
+  with pytest.raises(ValueError, match='not waiting'):
+    invoke(monkeypatch, capsys, 'confirm', 'another')
+  assert invoke(monkeypatch, capsys, 'confirm', identity)['confirmed'] is confirmed
+  assert (('systemctl', 'stop', link_mode.UNDO + '.timer') in jetson.calls) == confirmed == (not link_mode.UNCONFIRMED.exists())
+  assert invoke(monkeypatch, capsys, 'confirm', identity)['confirmed'] is confirmed, 'the first answer may get lost'
 
 
-@pytest.mark.parametrize('fault', ['sshd', 'keys', 'server', 'role', 'policy', '/usr/sbin/sshd', 'daemon-reload', 'restart'])
+@pytest.mark.parametrize('fault', ['sshd', 'keys', 'server', 'role', 'policy', '/usr/sbin/sshd', 'enable', 'undo', 'restart'])
 def test_failed_installations_change_nothing(jetson, monkeypatch, capsys, fault):
   if fault == 'sshd':
     (jetson.root / 'sshd_config').write_text('AllowUsers someone\n')
@@ -823,21 +961,21 @@ def test_failed_installations_change_nothing(jetson, monkeypatch, capsys, fault)
     (jetson.root / 'usbc_policy.py').write_text('other')
   else:
     jetson.fail = fault
-  before = contents(jetson.root)
+  before = contents(jetson)
   with pytest.raises((ValueError, RuntimeError)):
     invoke(monkeypatch, capsys, 'install', SOURCE)
-  assert contents(jetson.root) == before and not any(drop.exists() for drop in jetson.drops.values())
+  assert contents(jetson) == before
 
 
 def ready(jetson, monkeypatch, capsys):
-  invoke(monkeypatch, capsys, 'install', SOURCE)
-  link_mode.PENDING.unlink()
+  assert confirm(jetson, monkeypatch, capsys, invoke(monkeypatch, capsys, 'install', SOURCE)['id'])['confirmed']
 
 
 def test_the_way_back_needs_no_diagnosis(jetson, monkeypatch, capsys):
   ready(jetson, monkeypatch, capsys)
   assert invoke(monkeypatch, capsys, 'comma-host') == {'direction': 'comma-host', 'installed': True, 'ready': True, 'problems': []}
   assert jetson.listener == ['open', 'close'], 'the choice leaves the running direct link as it was'
+  assert invoke(monkeypatch, capsys, 'direction') == {'direction': 'comma-host'}
   assert invoke(monkeypatch, capsys, 'status')['ready'] and len(jetson.listener) == 2
   monkeypatch.setattr(link_mode, 'run', lambda *a, **kw: pytest.fail('no command may stand in the way'))
   assert invoke(monkeypatch, capsys, 'jetson-host') == {'direction': 'jetson-host'} and not link_mode.FLAG.exists()
@@ -854,9 +992,16 @@ def test_the_direction_needs_everything_the_next_start_needs(jetson, monkeypatch
   elif fault == 'policy':
     (jetson.root / 'usbc_policy.py').write_text('other')
   else:
-    jetson.disabled.add(fault)
+    jetson.enabled[fault] = ('enabled-runtime', 0)
   result = invoke(monkeypatch, capsys, 'comma-host')
   assert not result['ready'] and result['problems'] and result['direction'] == 'jetson-host' and not link_mode.FLAG.exists()
+
+
+@pytest.mark.parametrize('state,starts', [(('enabled', 0), True), (('static', 20_000_000), True), (('static', 0), False),
+                                          (('static', 900_000_000), False), (('enabled-runtime', 20_000_000), False), (('disabled', 1), False)])
+def test_a_service_counts_only_with_evidence_that_the_next_boot_starts_it(jetson, state, starts):
+  jetson.enabled['x.service'] = state
+  assert link_mode.starts_at_boot('x.service') == starts
 
 
 def test_jetson_ssh_and_routes_on_its_own_usb_network(tmp_path, monkeypatch):
