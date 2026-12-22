@@ -925,7 +925,7 @@ window.CarrotTranslations.register("ko", {
     drive_remote_beam_group: "하이빔",
     drive_remote_reverse_group: "리버스 하이빔",
     drive_remote_cruise_group: "크루즈 설정 속도 (5씩)",
-    drive_remote_empty: "OBD 동글 버튼(차로 변경·비상등·하이빔)이 모두 꺼져 있어요. 설정 › 외부 연결 기기 › OBD 동글에서 켜세요.",
+    drive_remote_empty: "OBD 동글 버튼(차로 변경·비상등·하이빔)이 모두 꺼져 있어요. 설정 › 외부 연결 기기에서 켜세요.",
     drive_remote_op_off: "꺼짐",
     drive_remote_op_both: "조향·속도 제어",
     drive_remote_op_lat: "조향만",

@@ -925,7 +925,7 @@ window.CarrotTranslations.register("en", {
     drive_remote_beam_group: "High beam",
     drive_remote_reverse_group: "Reverse high beam",
     drive_remote_cruise_group: "Cruise set speed (steps of 5)",
-    drive_remote_empty: "The OBD dongle buttons (lane change, hazards, high beam) are all off. Turn them on in Settings › Connected devices › OBD dongle.",
+    drive_remote_empty: "The OBD dongle buttons (lane change, hazards, high beam) are all off. Turn them on in Settings › Connected devices.",
     drive_remote_op_off: "Off",
     drive_remote_op_both: "Steering + speed",
     drive_remote_op_lat: "Steering only",

@@ -1,0 +1,61 @@
+/* The turn-signal test needs both connected devices, so its card shows the two of them joined by a line: what each one
+   lights, whether it is ready, and after a press whether it lit. The line turns green once both did. */
+.setting-group-card__body > .signal-test { scroll-margin: 90px 0 110px; padding: 16px 18px 15px; background: none; }   /* clear of the floating bar */
+.signal-test__pair { display: grid; grid-template-columns: minmax(0, 1fr) 26px minmax(0, 1fr); align-items: center; }
+.signal-test__tile {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 1px 10px;
+  align-items: center;
+  min-width: 0;
+  min-height: 92px;
+  padding: 12px 13px;
+  border-radius: 14px;
+  background: var(--set-fill);
+  transition: background-color 0.2s;
+}
+.signal-test__icon { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.signal-test__tile > .signal-test__icon { grid-row: 1 / span 2; color: var(--set-ink2); }
+.signal-test__name { font-size: 15px; font-weight: 650; letter-spacing: -0.025em; line-height: 1.3; }
+.signal-test__by { color: var(--set-ink3); font-size: 12px; line-height: 1.35; }
+.signal-test__state { grid-column: 1 / -1; min-height: 18px; margin-top: 5px; color: var(--set-ink2); font-size: 13px; font-weight: 600; line-height: 1.4; }
+.signal-test__link { height: 2px; background: var(--set-line); transition: background-color 0.2s; }
+
+.signal-test__tile[data-state="ok"] { background: color-mix(in srgb, var(--md-success) 15%, var(--set-card)); }
+.signal-test__tile[data-state="ok"] :is(.signal-test__icon, .signal-test__state) { color: var(--md-success); }
+.signal-test__tile[data-state="failed"] { background: color-mix(in srgb, var(--c-danger) 13%, var(--set-card)); }
+.signal-test__tile[data-state="failed"] :is(.signal-test__icon, .signal-test__state) { color: var(--c-danger); }
+.signal-test__pair.is-linked .signal-test__link { background: var(--md-success); }
+.signal-test__tile[data-state="running"] .signal-test__icon { animation: signal-test-wait 1.1s ease-in-out infinite; }
+@keyframes signal-test-wait { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .signal-test__tile[data-state="running"] .signal-test__icon { animation: none; } }
+
+.signal-test__sides { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
+.signal-test .signal-test__button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  height: 46px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--set-ink);
+  color: var(--set-card);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.signal-test__button .signal-test__icon { flex: 0 0 auto; width: 18px; height: 18px; stroke-width: 2; }
+.signal-test .signal-test__button:active { background: color-mix(in srgb, var(--set-ink) 82%, var(--set-card)); }
+.signal-test .signal-test__button:disabled { background: var(--set-fill); color: var(--set-ink3); cursor: default; }
+.signal-test .signal-test__button:focus-visible { outline: 2px solid var(--focus-ring-color, var(--set-accent)); outline-offset: 2px; }
+
+.signal-test__line { margin: 11px 0 0; color: var(--set-ink2); font-size: 13px; line-height: 1.5; }
+.signal-test__line[data-tone="good"] { color: var(--md-success); font-size: 14px; font-weight: 600; }
+.signal-test__line[data-tone="bad"] { color: var(--c-danger); }
+@media (min-width: 1100px) { .setting-group-card__body > .signal-test { grid-column: 1 / -1; } }

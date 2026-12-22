@@ -827,7 +827,7 @@ class Remote:
     try:
       line = await asyncio.wait_for(reader.readline(), 3)
       m = json.loads(line)
-      if 'ask' in m:   # 당근웹 설정 → 외부 연결 기기 → ESP32 보드. 차 문이나 시동은 여기로 받지 않는다
+      if 'ask' in m:   # 당근웹 설정 → 외부 연결 기기. 차 문이나 시동은 여기로 받지 않는다
         if m['ask'] == 'find':
           self.kick.set()
           answer = 'ok'
