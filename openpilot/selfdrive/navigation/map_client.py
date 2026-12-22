@@ -94,6 +94,14 @@ class MapInput:
       self.client = self.image = None
       self.retry_at = time.monotonic() + RETRY_SECONDS
 
+  def write_model_meta(self, meta, *, external_output: bool):
+    # Only label the prediction that consumed both inputs. Jetlink can fall back
+    # to the internal model during run(), after we prepared a complete map.
+    if external_output and self.status['nav_map_available'] and self.status['nav_tbt_available']:
+      command = self.navigation[0]
+      meta.navInputCommand = int(command[:-1].argmax())
+      meta.navInputDistance = float(command[-1]) * 100.
+
   def update(self, model, speed=0.):
     if not _supports(model):
       self.sm = self.client = self.image = None

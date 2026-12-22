@@ -32,13 +32,14 @@ def scene(monkeypatch):
   for name in ('draw_texture_pro', 'draw_texture_ex', 'draw_text_ex', 'draw_circle_gradient', 'draw_rectangle_rounded'):
     setattr(rl, name, lambda *args, name=name: calls.append((name, *args)))
   class SM(dict):
-    valid = dict.fromkeys(('carState', 'selfdriveState', 'carControl', 'carrotMan', 'longitudinalPlan'), True)
+    valid = dict.fromkeys(('carState', 'selfdriveState', 'carControl', 'carrotMan', 'longitudinalPlan', 'modelV2'), True)
     alive = valid.copy()
     recv_frame = dict.fromkeys(valid, 101)
     seen = valid.copy()
     recv_time = dict.fromkeys(valid, time.monotonic())
-  cs = NS(leftBlindspot=False, rightBlindspot=False, steeringAngleDeg=5, vCruise=100, gasPressed=False, brakePressed=False)
+  cs = NS(leftBlindspot=False, rightBlindspot=False, steeringAngleDeg=5, vCruise=100, gasPressed=False, brakePressed=False, standstill=False)
   sm = SM(carState=cs, carControl=NS(latActive=False, longActive=True), selfdriveState=NS(enabled=True),
+          modelV2=NS(meta=NS(navInputCommand=0, navInputDistance=10., laneChangeState='off', leverTurn=False, desireState=[0.] * 8)),
           carrotMan=NS(desiredSpeed=250, desiredSource='none'), longitudinalPlan=NS(cruiseTarget=100))
   ui = NS(started=True, started_frame=100, status='engaged', is_metric=True, sm=sm, new_ui=True)
   gui = NS(target_fps=20, texture=lambda name, w, h, **kw: NS(name=name, width=w, height=h, flip_x=kw.get('flip_x', False)))
@@ -230,6 +231,84 @@ def set_deceleration(s, source='cam', cap=100., final=80., selected=120.):
                          decelerationCandidates=[NS(source=source, speedKph=cap, targetKph=final)])
   s.sm['longitudinalPlan'].cruiseTarget = min(selected, int(cap))
   s.hud._set_speed_changed_time = -10
+
+
+def draw_noo(s, now):
+  s.now[0] = now
+  s.hud._set_speed_changed_time = -10
+  s.calls.clear()
+  s.renderer.draw(s.rect, s.hud)
+  boxes = [(c[1], tuple(c[-1])) for c in s.calls if c[0] == 'draw_rectangle_rounded']
+  return dict(zip(texts(s), boxes, strict=True))
+
+
+def test_noo_mirrors_the_speed_badge_and_works_with_lateral_only(scene):
+  s = scene
+  set_deceleration(s, source='route')
+  s.sm['carControl'].latActive = True
+  s.sm['modelV2'].meta.navInputCommand = 8
+  for now in (10., 10.7, 12.):
+    badges = draw_noo(s, now)
+    assert badges['ROUTE'][0] == (136, 162, 76, 26)
+    assert badges['NOO'] == ((264, 162, 76, 26), (32, 216, 106, 255))
+  s.sm['carControl'].longActive = False
+  s.sm['selfdriveState'].enabled = False
+  s.rect = s.module.rl.Rectangle(7, 9, 536, 240)
+  assert draw_noo(s, 13.) == {'NOO': ((331, 171, 76, 26), (32, 216, 106, 255))}
+
+
+@pytest.mark.parametrize('command,side', [(9, 2), (10, 2), (11, 2), (14, 1), (15, 1), (16, 1)])
+def test_noo_turn_blinks_orange_and_resets_immediately(scene, command, side):
+  s = scene
+  s.sm['carControl'].latActive = True
+  meta = s.sm['modelV2'].meta
+  meta.navInputCommand = command
+  meta.desireState[side] = .8
+  for now in (10., 10.59):
+    assert draw_noo(s, now)['NOO'][1] == (255, 149, 0, 255)
+  assert not draw_noo(s, 10.7)
+  assert draw_noo(s, 11.01)['NOO'][1] == (255, 149, 0, 255)
+  assert not draw_noo(s, 11.7)
+  meta.desireState[side] = 0.
+  assert draw_noo(s, 11.75)['NOO'][1] == (32, 216, 106, 255)
+  meta.desireState[side] = .8
+  assert draw_noo(s, 11.8)['NOO'][1] == (255, 149, 0, 255)
+
+
+@pytest.mark.parametrize('condition', ['straight', 'opposite', 'distant', 'lever', 'lane', 'lane_prediction', 'stopped', 'empty'])
+def test_noo_stays_green_without_a_matching_turn(scene, condition):
+  s = scene
+  s.sm['carControl'].latActive = True
+  meta = s.sm['modelV2'].meta
+  meta.navInputCommand = {'straight': 8, 'opposite': 10}.get(condition, 15)
+  meta.navInputDistance = 100. if condition == 'distant' else 10.
+  meta.leverTurn = condition == 'lever'
+  meta.laneChangeState = 'laneChangeStarting' if condition == 'lane' else 'off'
+  meta.desireState = [] if condition == 'empty' else [0., .2, 0., .7 if condition == 'lane_prediction' else 0., 0.]
+  s.cs.standstill = condition == 'stopped'
+  assert draw_noo(s, 10.)['NOO'][1] == (32, 216, 106, 255)
+
+
+@pytest.mark.parametrize('condition', ['inactive', 'disengaged', 'stale', 'invalid', 'old_session', 'offroad', 'warning', 'critical', 'timer'])
+def test_noo_drops_and_restarts_with_current_steering_prediction_and_alert_space(scene, condition):
+  s = scene
+  s.sm['carControl'].latActive = True
+  meta = s.sm['modelV2'].meta
+  meta.navInputCommand = 10
+  meta.desireState[2] = .8
+  assert draw_noo(s, 10.)['NOO'][1] == (255, 149, 0, 255)
+  assert not draw_noo(s, 10.7)
+  meta.navInputCommand = 0 if condition == 'inactive' else 10
+  s.sm['carControl'].latActive = condition != 'disengaged'
+  s.sm.alive['modelV2'] = condition != 'stale'
+  s.sm.valid['modelV2'] = condition != 'invalid'
+  s.sm.recv_frame['modelV2'] = 99 if condition == 'old_session' else 101
+  s.ui.started = condition != 'offroad'
+  s.hud._can_draw_top_icons = condition != 'warning'
+  s.hud._show_wheel_critical = condition == 'critical'
+  s.hud._status_timer_visible = condition == 'timer'
+  assert not draw_noo(s, 11.)
+  assert s.renderer._noo_badge._turn_since is None
 
 
 @pytest.mark.parametrize('actual', [0, 70, 95, 120])
