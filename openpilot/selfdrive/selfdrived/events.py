@@ -36,7 +36,8 @@ class Priority(IntEnum):
   LOW = 2
   MID = 3
   HIGH = 4
-  HIGHEST = 5
+  URGENT = 5   # brakeNoResponse: over every HIGH notice (speed, driver monitoring), under a collision warning
+  HIGHEST = 6
 
 
 # Event types
@@ -594,6 +595,18 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
       "Risk of Collision",
       AlertStatus.critical, AlertSize.full,
       Priority.HIGHEST, VisualAlert.fcw, AudibleAlert.stopStop, 2.),
+  },
+
+  # openpilot sends the friction brake and the car does not slow down (selfdrived brake_response_alert.py; user request
+  # 2026-12-22). Up until the driver takes over, the car slows as asked or stands: DT_CTRL, the module holds it itself.
+  # brakePressed, not fcw: it does not light the collision warning on the cluster itself. URGENT, not HIGHEST: a
+  # collision warning that is up (fcw, stockAeb) stays up, on the cluster too, and no lesser notice covers this one.
+  EventName.brakeNoResponse: {
+    ET.PERMANENT: Alert(
+      "브레이크 밟으세요",
+      "차가 제동에 반응하지 않아요",
+      AlertStatus.critical, AlertSize.full,
+      Priority.URGENT, VisualAlert.brakePressed, AudibleAlert.stopStop, DT_CTRL),
   },
 
   EventName.sleepWarning: {

@@ -139,7 +139,10 @@ def dm_warning_volume(alert, alert_type, volume):
 
   Event stage 1 is visual-only; stage 2 is the first sound and stage 3 is final.
   Other events (including navigation) reuse these sounds without DM's gain rule.
+  brakeNoResponse is shown over DM's final stage, so it keeps the same gain: the driver has to brake.
   """
+  if alert_type == 'brakeNoResponse/permanent' and alert == AudibleAlert.stopStop:
+    return MAX_VOLUME
   if alert_type in ('driverDistracted3/permanent', 'driverUnresponsive3/permanent') and alert == AudibleAlert.warningImmediate:
     return MAX_VOLUME
   if alert_type in ('driverDistracted2/permanent', 'driverUnresponsive2/permanent') and alert == AudibleAlert.promptDistracted:

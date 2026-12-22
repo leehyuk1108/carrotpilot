@@ -61,6 +61,11 @@ class TestSoundd:
     assert dm_warning_volume(alert, 'controlsMismatch/immediateDisable', volume) == volume
     assert dm_warning_volume(alert, 'driverDistracted1/permanent', volume) == volume
 
+  @pytest.mark.parametrize('volume', [0., 0.2, 0.9])
+  def test_brake_not_responding_is_always_loud(self, volume):
+    assert dm_warning_volume(AudibleAlert.stopStop, 'brakeNoResponse/permanent', volume) == 1.0
+    assert dm_warning_volume(AudibleAlert.stopStop, 'fcw/permanent', volume) == volume
+
   @pytest.mark.parametrize("check", ["overtakeLeftCheck/warning", "overtakeReturnCheck/warning"])
   def test_blindspot_prompt_interrupts_mirror_check_with_same_wav(self, check):
     soundd = Soundd.__new__(Soundd)
