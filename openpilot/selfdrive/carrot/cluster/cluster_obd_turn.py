@@ -20,8 +20,8 @@ OBD_STATUS_READ_S = 0.05      # the HUD draws ~10-30 frames a second: stat the f
 
 
 class ObdTurnReader:
-  def __init__(self, path: str = OBD_STATUS_PATH, mono=time.monotonic) -> None:
-    self.path, self.mono = path, mono
+  def __init__(self, path: str = OBD_STATUS_PATH, mono=time.monotonic, sides: tuple[str, ...] = ("left", "right")) -> None:
+    self.path, self.mono, self.sides = path, mono, sides   # b1_alerts also follows "hazard" (the web hazard button)
     self.next_read = 0.0
     self.mtime_ns: int | None = None
     self.side: str | None = None
@@ -46,7 +46,7 @@ class ObdTurnReader:
         with open(self.path) as f:
           status = json.load(f)
         side = status.get("turn")
-        self.side = side if side in ("left", "right") else None
+        self.side = side if side in self.sides else None
         self.lit = bool(status.get("flash"))
         self.stamp = float(status["mono"])
       except (OSError, ValueError, TypeError, AttributeError, KeyError):
