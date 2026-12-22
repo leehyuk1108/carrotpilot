@@ -1,0 +1,227 @@
+#!/usr/bin/env python3
+"""운전석 시트 진동과 계기판 깜빡이 표시를 Carrot-B1 보드에 시킨다 (차 주인 요청, 2026-12-22).
+
+시트 진동:
+- 콤마 화면에 알림이 새로 뜨면 양쪽이 울린다. 화면에 안 뜨는 것(가속 페달 덮어쓰기, 켜고 끄는 소리 등)은 세지 않는다.
+- 차선 이탈(driverAssistance, 저속 차선 알림)과, 옆 차가 감지되는데 그쪽 깜빡이가 켜진 때는 그쪽만 울린다.
+  같은 일로 뜨는 화면 알림(ldw, laneChangeBlocked 등)이 양쪽을 또 울리지 않는다.
+계기판 깜빡이: obd_control이 OBD 동글로 바깥 등만 깜빡이는 동안(차 스스로는 모른다) 같은 박자로 계기판 화살표를 켠다.
+차체 제어기의 깜빡이 상태(0x140)는 그대로라서 carState에는 나타나지 않고, 차로 변경 판단에 되돌아오지 않는다
+(2026-12-22 20:11 주행 기록에서 확인).
+
+보드(펌웨어 tx13 이상)는 이 두 가지를 정해진 신호로만 만들고, 여기서 소식이 끊기면 표시를 스스로 끈다. 조향·가감속에는 쓰지 않는다.
+보드 키(/data/carrot-b1/key)가 있는 GM 차에서 주행 중에만 돈다. 같은 콤마의 b1 명령이 보드를 쓰려 하면(want 파일) 비켜 준다.
+"""
+import asyncio
+import fcntl
+import os
+import re
+import time
+from contextlib import suppress
+from pathlib import Path
+
+HOME = Path('/data/carrot-b1')
+LEFT, RIGHT, BOTH = 1, 2, 3
+OP_SIGNAL, OP_SEAT, MIN_FIRMWARE = 0x32, 0x33, 13
+SIGNAL_TTL_MS, SIGNAL_REFRESH_S = 1200, 0.5
+REARM_S = 2.0        # 이탈·옆 차가 이만큼 사라졌다 다시 나타나야 새 일로 친다
+SAME_ALERT_S = 3.0   # 같은 알림이 깜빡이듯 다시 뜨면 한 번으로 친다
+SAME_CAUSE_S = 1.5   # 방향 진동 뒤 이 안에 같은 까닭의 화면 알림이 뜨면 또 울리지 않는다
+CONNECT_S, PAUSE_S, WANT_S = 75, 60, 20   # 보드가 안 보이면 이만큼 찾고 쉰다(계속 훑으면 다른 블루투스에 방해된다)
+# 방향이 있는 화면 알림. 왼쪽·오른쪽 어느 쪽인지 알 수 있으면 그쪽만 울린다.
+LANE_ALERTS = {'ldw', 'lowSpeedLaneDeparture'}
+SIDE_ALERTS = LANE_ALERTS | {'laneChangeBlocked', 'laneChangeFastCar', 'laneChangeBsmAbort'}
+
+
+class SeatRules:
+  """언제 어느 쪽을 울릴지. 시각과 값만 받는 계산이라 기록으로 그대로 되짚을 수 있다."""
+
+  def __init__(self):
+    self.seen = {}              # (까닭, 쪽) → 마지막으로 그랬던 때
+    self.alert, self.alert_at = '', {}
+    self.sided_at = -1e9
+
+  def _new(self, t, key, active):
+    """이제 막 시작됐는가."""
+    if not active:
+      return False
+    before, self.seen[key] = self.seen.get(key, -1e9), t
+    return t - before > REARM_S
+
+  def update(self, t, alert, shown, blink, near, depart, lane_side=0):
+    """alert 알림 이름(alertType), shown 화면에 뜨는가, blink·near·depart (왼쪽, 오른쪽), lane_side 저속 때 가까운 차선 쪽.
+    울릴 쪽을 돌려준다(0 없음)."""
+    side = 0
+    for n, bit in enumerate((LEFT, RIGHT)):
+      if self._new(t, ('near', bit), blink[n] and near[n]) | self._new(t, ('depart', bit), depart[n]):
+        side |= bit
+    if side:
+      self.sided_at = t
+    alert = alert if shown else ''
+    fresh = alert != self.alert and alert and t - self.alert_at.get(alert, -1e9) > SAME_ALERT_S
+    self.alert = alert
+    if alert:
+      self.alert_at[alert] = t
+    if side or not fresh:
+      return side
+    name = alert.split('/')[0]
+    if name in SIDE_ALERTS:
+      if t - self.sided_at <= SAME_CAUSE_S:
+        return 0
+      sides = [depart, (lane_side == LEFT, lane_side == RIGHT)] if name in LANE_ALERTS else [(blink[0] and near[0], blink[1] and near[1]), blink]
+      for left, right in sides:
+        if left != right:
+          self.sided_at = t
+          return LEFT if left else RIGHT
+    return BOTH
+
+
+class SignalSender:
+  """계기판 깜빡이: 바뀐 때 바로, 켜져 있는 동안은 유효 시간이 지나기 전에 다시 알린다. 보낼 것이 없으면 None."""
+
+  def __init__(self):
+    self.last, self.at = (0, False), -1e9
+
+  def update(self, t, side, lit):
+    side = {'left': LEFT, 'right': RIGHT}.get(side, 0)   # 웹 비상등(hazard)은 여기서 다루지 않는다
+    now = (side, bool(side and lit))
+    if now == self.last and not (now[0] and t - self.at >= SIGNAL_REFRESH_S):
+      return None
+    self.last, self.at = now, t
+    return bytes([now[0], now[1]]) + SIGNAL_TTL_MS.to_bytes(2, 'little')
+
+
+def near_line(model, limit=1.3):
+  """저속 차선 알림에는 방향이 없다. 모델이 본 두 차선 가운데 더 가까운 쪽."""
+  from openpilot.selfdrive.controls.lib.ldw import CAMERA_OFFSET
+  lines, probs = model.laneLines, model.laneLineProbs
+  if len(lines) < 3 or len(probs) < 3 or not len(lines[1].y) or not len(lines[2].y):
+    return 0
+  left = -(lines[1].y[0] + CAMERA_OFFSET) if probs[1] > .5 else 99
+  right = lines[2].y[0] + CAMERA_OFFSET if probs[2] > .5 else 99
+  return 0 if min(left, right) > limit or left == right else LEFT if left < right else RIGHT
+
+
+def new_enough(firmware):
+  m = re.match(r'tx(\d+)', firmware or '')
+  return bool(m) and int(m[1]) >= MIN_FIRMWARE
+
+
+class Lock:
+  """b1 명령과 같은 잠금 파일. 같은 콤마에서는 한 번에 하나만 보드에 붙는다."""
+
+  def __init__(self, home=HOME):
+    self.home, self.file = home, None
+
+  def take(self):
+    f = open(self.home / 'lock', 'w')
+    try:
+      fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+      f.close()
+      return False
+    self.file = f
+    return True
+
+  def free(self):
+    if self.file:
+      self.file.close()
+      self.file = None
+
+  def wanted(self, now=None):
+    try:
+      return 0 <= (now or time.time()) - os.stat(self.home / 'want').st_mtime < WANT_S
+    except OSError:
+      return False
+
+
+class Inputs:
+  """콤마 메시지에서 규칙에 넣을 값만 꺼낸다."""
+
+  def __init__(self):
+    from openpilot.cereal import messaging
+    from openpilot.selfdrive.carrot.cluster.cluster_obd_turn import ObdTurnReader
+    self.sm, self.turn = messaging.SubMaster(['selfdriveState', 'carState', 'driverAssistance', 'modelV2']), ObdTurnReader()
+
+  def read(self):
+    self.sm.update(0)
+    fresh = lambda name: self.sm.alive[name] and self.sm.recv_frame[name] > 0  # noqa: E731
+    ss, cs, da = self.sm['selfdriveState'], self.sm['carState'], self.sm['driverAssistance']
+    side, lit = self.turn.read()
+    car, state = fresh('carState'), fresh('selfdriveState')
+    alert = ss.alertType if state else ''
+    return dict(
+      alert=alert, shown=state and str(ss.alertSize) != 'none',
+      blink=(car and cs.leftBlinker or side == 'left', car and cs.rightBlinker or side == 'right'),
+      near=(car and cs.leftBlindspot, car and cs.rightBlindspot),
+      depart=(da.leftLaneDeparture, da.rightLaneDeparture) if fresh('driverAssistance') else (False, False),
+      lane_side=near_line(self.sm['modelV2']) if alert.startswith('lowSpeedLaneDeparture') and fresh('modelV2') else 0,
+    ), side, lit
+
+
+async def drive(board, inputs, wanted, log, clock=time.monotonic, sleep=asyncio.sleep):
+  """붙어 있는 동안 도는 고리. b1 명령이 보드를 원하거나 너무 오래 못 붙으면 끝난다(까닭을 돌려준다)."""
+  rules, signal, lost, ready, tick = SeatRules(), SignalSender(), clock(), False, 0
+  while True:
+    t = clock()
+    values, side, lit = inputs.read()
+    seat = rules.update(t, **values)            # 못 붙은 동안의 일은 지나간 것으로 친다. 붙자마자 몰아 울리지 않는다
+    if board.state == 'connected':
+      lost = t
+      if not ready and getattr(board, 'firmware', None) is not None:
+        ready = new_enough(board.firmware)
+        log(f"b1_alerts: 보드 {board.firmware} {'준비됨' if ready else '펌웨어가 낮아 쓰지 않음'}")
+        if not ready:
+          return 'old firmware'
+      if ready:
+        try:
+          if seat:
+            await board.send(OP_SEAT, bytes([seat]))
+          if (body := signal.update(t, side, lit)) is not None:
+            await board.send(OP_SIGNAL, body)
+        except Exception as e:   # 끊김은 Board가 다시 붙인다. 놓친 진동은 다시 보내지 않는다
+          log(f'b1_alerts: 못 보냄 {type(e).__name__}')
+          signal = SignalSender()
+    elif t - lost > CONNECT_S:
+      return 'not found'
+    else:
+      signal = SignalSender()
+    tick += 1
+    if tick % 10 == 0 and wanted():
+      return 'wanted'
+    await sleep(0.05)
+
+
+async def run():
+  from openpilot.common.swaglog import cloudlog
+  from openpilot.selfdrive.carrot.b1_can import Board
+  log, inputs, lock = cloudlog.info, Inputs(), Lock()
+  key = bytes.fromhex((HOME / 'key').read_text().strip())
+  while True:
+    if lock.wanted() or not lock.take():
+      await asyncio.sleep(1)
+      continue
+    why, task = '', None
+    try:
+      board = Board(key, on_reply=lambda op, code, text: log(f'b1_alerts: {text}') if text.startswith('[live]') else None,
+                    on_status=lambda s: setattr(board, 'firmware', s.firmware), on_state=lambda s: log(f'b1_alerts: {s}'), stream=False)
+      board.firmware = None
+      task = asyncio.create_task(board.run())
+      why = await drive(board, inputs, lock.wanted, log)
+    finally:
+      if task:
+        task.cancel()
+        with suppress(asyncio.CancelledError, Exception):
+          await task
+      lock.free()
+    log(f'b1_alerts: 쉼 ({why})')
+    await asyncio.sleep(3 if why == 'wanted' else PAUSE_S)
+
+
+def main():
+  with suppress(KeyboardInterrupt):
+    asyncio.run(run())
+
+
+if __name__ == '__main__':
+  main()
