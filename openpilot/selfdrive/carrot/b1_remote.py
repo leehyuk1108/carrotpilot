@@ -55,6 +55,7 @@ FIELDS = {
   'frontLeftKpa': (0x3D4000, 0xFF << 24, 4, 0, 1 << 40), 'rearLeftKpa': (0x3D4000, 0xFF << 16, 4, 0, 1 << 40),
   'frontRightKpa': (0x3D4000, 0xFF << 8, 4, 0, 1 << 40), 'rearRightKpa': (0x3D4000, 0xFF, 4, 0, 1 << 40)}
 IDS = {f[0] for f in FIELDS.values()}
+WINDOWS = ('windowFrontLeft', 'windowFrontRight', 'windowRearLeft', 'windowRearRight')
 TANK_L = 82.1   # 이 차 연료 탱크. 멀티팩이 차에서 읽어 준 값(12/22)
 DOORS = ('doorFrontLeft', 'doorFrontRight', 'doorRearLeft', 'doorRearRight')
 
@@ -119,9 +120,13 @@ class CarState:
       if isinstance(m['locked'], bool) and at > self.seen.get(0x414000, (0,))[0] + 2:
         self.seen[0x414000] = at, bytes.fromhex('00010000' if m['locked'] else '00008000')
 
+  def windows_stale(self):
+    """창문을 움직인 뒤 차가 아직 위치를 알리지 않았다. 자는 차는 저속 CAN이 조용해 알리지 않는다."""
+    return self.seen.get(0x64A000, (0,))[0] < self.dongle.get('windows_at', 0)
+
   def value(self, name):
     ident, mask, scale, offset, bad = FIELDS[name]
-    if ident not in self.seen:
+    if ident not in self.seen or name in WINDOWS and self.windows_stale():
       return None
     raw = int.from_bytes(self.seen[ident][1], 'big')
     return None if raw & bad else ((raw & mask) >> (mask & -mask).bit_length() - 1) * scale + offset
@@ -139,7 +144,7 @@ class CarState:
     fuel, power, lock, both = v('fuel'), v('power'), v('lock'), v('driver_only')
     doors = {2: (0, '잠김'), 1: (2, '운전석만 잠금 해제') if both == 2 else (1, '잠금 해제')}.get(lock)
     tires = {k: number(x) for k in ('frontLeftKpa', 'frontRightKpa', 'rearLeftKpa', 'rearRightKpa') if (x := v(k))}
-    closures = {k: is_open(v(k)) for k in ('hood', 'trunk', *DOORS, 'windowFrontLeft', 'windowFrontRight', 'windowRearLeft', 'windowRearRight')}
+    closures = {k: is_open(v(k)) for k in ('hood', 'trunk', *DOORS, *WINDOWS)}
     closures['doors'] = doors and {'raw': doors[0], 'active': doors[0] != 0, 'label': doors[1]}
     closures['sunroof'] = is_open(self.dongle.get('sunroof'))
     faults = self.dongle.get('faults')
@@ -337,7 +342,8 @@ class Remote:
     self.board, self.uptime, self.uptime_at, self.rate, self.onroad = None, None, 0., 0, None
     self.tasks, self.replies, self.kick = set(), asyncio.Queue(), asyncio.Event()
     self.board_lock, self.dongle_lock = asyncio.Lock(), asyncio.Lock()
-    self.sent, self.sent_at, self.streaming, self.poll_at, self.look = None, 0., None, 0., False
+    self.sent, self.sent_at, self.streaming, self.poll_at = None, 0., None, 0.
+    self.look, self.waking = 'faults' not in self.car.dongle, False   # 고장코드를 읽은 적이 없으면 켜지고 나서 한 번 읽는다
 
   # ── 보드 쪽에서 불린다 ──
   def attach(self, board):
@@ -397,8 +403,35 @@ class Remote:
     for wait in (1, 2, 4, 0):
       with suppress(Exception):
         if await self.ack(ident, status, message) < 500:
-          return
+          break
       await self.sleep(wait)
+    if command in MOVES and status != 'failed':
+      await self.look_again()
+
+  async def look_again(self):
+    """동글로 움직인 뒤, 결과를 알리고 나서 한다. 자는 차면 잠깐 깨워 창문 위치를 듣고, 아직 모르는 고장코드를 읽는다. 다른 명령이 오면 그쪽이 먼저다."""
+    for _ in range(12):
+      await self.sleep(1)
+      if len(self.tasks) > 1 or self.onroad is not False or not self.car.windows_stale():
+        break
+      if self.asleep() and self.clock() - (self.car.observed() or 0) > 10:
+        await self.wake()
+        break
+    if 'faults' not in self.car.dongle and len(self.tasks) <= 1 and self.onroad is False:
+      await self.read_dongle()
+
+  async def wake(self):
+    """차 신호가 하나도 없을 때만 부른다. 원격시동 끄기 요청은 꺼질 시동이 없으면 차를 깨우기만 한다."""
+    if self.board_lock.locked():
+      return
+    self.waking = True
+    try:
+      async with self.board_lock:
+        with suppress(NotSent, Unknown):
+          await self.request('VEHICLE_STOP')
+        await self.sleep(3.2)   # 보드는 앞 명령 뒤 3초 동안 다음 것을 받지 않는다
+    finally:
+      self.waking = False
 
   async def outcome(self, command):
     """한 번 해 보고 (done | failed | unknown, 사람에게 보일 글)."""
@@ -424,13 +457,23 @@ class Remote:
       await self.sleep(.4)   # 차체 제어기가 새 상태를 알리는 시간
       return message
     if command in MOVES:
-      if self.dongle_lock.locked():
-        await self.sleep(5)   # 상태를 새로 읽는 중이면 끝나기를 잠깐 기다린다
-      if self.dongle_lock.locked():
+      for _ in range(40):   # 상태나 고장코드를 읽는 중이면 끝나기를 기다린다(길어야 십몇 초)
+        if not self.dongle_lock.locked():
+          break
+        await self.sleep(.5)
+      else:
         raise NotSent('OBD 동글을 쓰는 중이라 보내지 않았습니다')
       async with self.dongle_lock:
         dongle = await self.reach_dongle()
-        roof = await (self.ask_lamps(command) if dongle is None else self.move(dongle, command))
+        begun = self.clock()
+        try:
+          roof = await (self.ask_lamps(command) if dongle is None else self.move(dongle, command))
+        except NotSent:
+          begun = 0
+          raise
+        finally:
+          if begun and command.startswith('WINDOW'):
+            self.car.dongle['windows_at'] = begun   # 이보다 새로운 위치가 올 때까지 창문은 모르는 것으로 둔다
       if roof is not None:
         self.car.dongle['sunroof'] = roof
       return MOVES[command][2]
@@ -474,7 +517,7 @@ class Remote:
 
   async def drive_board(self, command):
     """문·시동 명령 하나. 자는 차는 보드가 깨운다(20초쯤 걸릴 수 있다). 다른 기기가 시킨 명령의 답은 지나친다."""
-    if self.board_lock.locked():
+    if self.board_lock.locked() and not self.waking:
       raise NotSent('다른 명령을 하는 중이라 보내지 않았습니다')
     async with self.board_lock:
       await self.wait_board()
@@ -660,7 +703,7 @@ class Remote:
               await self.read_dongle()
           elif self.onroad and now >= self.poll_at:
             self.streaming = None
-        if self.look and not self.onroad:
+        if self.look and self.onroad is False:
           self.look = False
           await self.sleep(8)   # obd_control이 동글을 놓는 시간
           if not self.onroad:
