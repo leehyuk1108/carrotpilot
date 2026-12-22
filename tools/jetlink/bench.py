@@ -12,8 +12,13 @@ import time
 
 import numpy as np
 
-from openpilot.selfdrive.modeld.jetlink.host import host_link
-from openpilot.selfdrive.modeld.jetlink.link import Client, SPEC
+from openpilot.selfdrive.modeld.jetlink.link import STATUS, Client, SPEC
+
+
+def session():
+  """The link that is really in use. The saved wiring may already be the next start's."""
+  value = json.loads(STATUS.read_text())
+  return value['transport'], value['sha256']
 
 
 def main():
@@ -22,6 +27,9 @@ def main():
   p.add_argument('--rate', type=float, default=20)
   p.add_argument('--output', type=Path, required=True)
   args = p.parse_args()
+  if args.output.exists() or args.output.with_suffix('.npz').exists():
+    p.error(f'{args.output} already holds a measurement')
+  before = session()
   client = Client(timeout=3)
   spec = client.spec
   packed = np.zeros(spec.packed_nelem, np.float32)
@@ -39,9 +47,11 @@ def main():
       time.sleep(max(0, t0 + 1 / args.rate - time.monotonic()))
   finally:
     client.close()
+  if session() != before or before[1] != spec.sha256:
+    raise SystemExit('The link or the model changed during the measurement')
   a = np.array(durations)
   link = a - np.array(server)[:, 2] / 1000
-  record = dict(model=spec.sha256, wiring='comma-host' if host_link.selected() else 'jetson-host', frames=len(a), seconds=time.monotonic()-start,
+  record = dict(model=spec.sha256, transport=before[0], frames=len(a), seconds=time.monotonic()-start,
                 scope='C4 local IPC + USB round trip + Jetson inference; synthetic prewarped input; no camera warp',
                 mean_ms=float(a.mean()), p95_ms=float(np.percentile(a, 95)), p99_ms=float(np.percentile(a, 99)),
                 link_mean_ms=float(link.mean()), link_p95_ms=float(np.percentile(link, 95)),

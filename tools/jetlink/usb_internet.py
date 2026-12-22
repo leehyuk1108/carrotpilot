@@ -17,7 +17,10 @@ import time
 try:
   from . import host_link
 except ImportError:
-  import host_link
+  try:
+    import host_link
+  except ImportError:
+    host_link = None  # The protected V2 image installs this file alone for its "peer" action.
 
 STATE = Path('/data/hl-jetson')
 GADGET = Path('/sys/kernel/config/usb_gadget/jetlink')
@@ -43,12 +46,12 @@ def interface(value):
 
 def gateway_for(peer):
   """The comma's own address on the link that reaches this Jetson."""
-  return host_link.COMMA if peer == host_link.JETSON else GATEWAY
+  return host_link.COMMA if host_link and peer == host_link.JETSON else GATEWAY
 
 
 def peer_address(value):
   addr = ipaddress.ip_address(value)
-  if str(addr) == host_link.JETSON:
+  if host_link and str(addr) == host_link.JETSON:
     return host_link.JETSON
   if addr not in NETWORK or str(addr) in (str(NETWORK.network_address), str(NETWORK.broadcast_address), GATEWAY):
     raise ValueError('Not a mobile USB peer')
@@ -78,16 +81,26 @@ def cable(command=run, gadget=GADGET, net=Path('/sys/class/net')):
   return name, list(dict.fromkeys(peers))[:8]
 
 
-def attached(recover=False):
-  """The selected wiring's network. An explicit command may also reach a Jetson that is wired the other way."""
-  if host_link.selected():
-    return host_link.cable()
-  try:
-    return cable()
-  except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError):
-    if not recover or host_link.find() is None:
-      raise
-  return host_link.cable()
+def attached():
+  """The network of the selected wiring."""
+  return host_link.cable() if host_link and host_link.selected() else cable()
+
+
+def links(recover=False):
+  """Networks to look for the Jetson on. An explicit command also tries the direction that is not selected: right
+  after a change the old cable is still live, and after a wrong one the Jetson is wired the other way."""
+  if not recover:
+    return [attached()]
+  found, failure = [], None
+  for present, network in ((lambda: True, cable), (host_link.find, host_link.cable)):
+    try:
+      if present():
+        found.append(network())
+    except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
+      failure = error
+  if not found:
+    raise failure or ConnectionError('No Jetson on USB')
+  return found
 
 
 def mobile_candidates():

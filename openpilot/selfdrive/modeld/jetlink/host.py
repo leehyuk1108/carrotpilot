@@ -15,10 +15,17 @@ sys.path.insert(0, str(VENDOR.parents[1] / 'tools/jetlink'))
 import host_link
 
 
+SEND_TIMEOUT = 5.
+
+
 class HostTransport(TcpTransport):
   def __init__(self, sock, link):
     super().__init__(sock)
     self.link = link
+
+  def send(self, msg_type, seq, parts=(), flags=0, timeout=None):
+    # USB bulk fails at once when the Jetson loses power. TCP would keep a full buffer waiting for many minutes.
+    super().send(msg_type, seq, parts, flags, SEND_TIMEOUT if timeout is None else timeout)
 
   def send_json(self, msg_type, seq, obj, flags=0):
     # The same V3 capability markers as on the gadget. The server reads them on any transport.
@@ -30,7 +37,7 @@ class HostTransport(TcpTransport):
 
 
 class HostLink:
-  """One attachment of the Jetson. It outlives TCP sessions, and holds nothing that needs closing."""
+  """One attachment of the Jetson, found again for every session. It holds nothing that needs closing."""
   def __init__(self):
     self.link = host_link.find()
     if self.link is None:
@@ -48,7 +55,7 @@ class HostLink:
       link = host_link.prepare()
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
       raise LinkTimeout(f'Jetson USB network is not ready: {exc}') from exc
-    if link != self.link or not self.present():
+    if link[:2] != self.link[:2] or not self.present():
       raise LinkTimeout('Jetson USB network is still starting')
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
@@ -56,6 +63,8 @@ class HostLink:
       # The fixed source address keeps this off Wi-Fi and LTE even if the interface vanishes right now.
       sock.bind((host_link.COMMA, 0))
       sock.connect((host_link.JETSON, DEFAULT_PORT))
+      if not self.present():
+        raise OSError('the interface changed')
       return HostTransport(sock, link)
     except OSError as exc:
       sock.close()

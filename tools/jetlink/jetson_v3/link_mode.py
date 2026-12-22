@@ -1,27 +1,32 @@
 #!/usr/bin/python3 -IB
 """Jetson only. Let a V3 server also serve a comma that is the USB host.
 
-After "install" both cable directions work without another change:
-  jetson-host (default)  the server opens the comma's gadget, exactly as before
-  comma-host             the comma opens Jetson Linux's stock USB network and dials the server over TCP
-The direction only decides which one an ACC boot tries first. No kernel, firmware, gadget or model file changes.
+  jetson-host (default)  every service runs its original command, and the server opens the comma's gadget
+  comma-host             from the next start: dual-role USB-C at boot, and the server also listens on Jetson Linux's
+                         stock USB network, for the comma alone
+
+"install" adds the choice, not the change. It undoes itself unless the comma logs in again through the restarted SSH
+service and confirms. SSH answers on both cable directions either way. No kernel, firmware, gadget or model file changes.
 """
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import shlex
+import socket
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = Path('/opt/hl-jetson-usb')
 FLAG = ROOT / 'comma-host'
 BACKUP = ROOT / 'before-comma-host'
 SYSTEMD = Path('/etc/systemd/system')
-SERVER = 'jetlink-server.service'
+SERVER, ROLE, SSH = 'jetlink-server.service', 'hl-usbc-role.service', 'hl-jetson-usb.service'
 SERVER_DROP = SYSTEMD / (SERVER + '.d') / 'zz-hl-comma-host.conf'
-ROLE_DROP = SYSTEMD / 'hl-usbc-role.service.d/zz-hl-comma-host.conf'
+ROLE_DROP = SYSTEMD / (ROLE + '.d') / 'zz-hl-comma-host.conf'
 POLICY_SHA = '20e228319e787d85ffd6e86695bcaf76e270b96fd166024b685fc8b90721997f'
 BINARY = '/opt/jetlink/current/bin/jetlink-server'
 ADDRESS, PORT, BRIDGE = '192.168.55.1', '5599', 'l4tbr0'
@@ -29,6 +34,12 @@ COMMA, COMMA_HOST = '192.168.60.1', '192.168.55.100'
 COMMENT = 'hl-jetlink-usb-only'
 NONLOCAL = Path('/proc/sys/net/ipv4/ip_nonlocal_bind')
 LISTEN = ['--listen', '--host', ADDRESS, '--port', PORT]
+# Gone after a reboot, exactly like the firewall rules and the sysctl that they describe.
+SAVED_NONLOCAL = Path('/run/hl-comma-host-nonlocal')
+PENDING = Path('/run/hl-comma-host-pending')
+EXTRA = Path('/run/hl-comma-host.env')
+UNDO, UNDO_AFTER, SETTLED = 'hl-comma-host-undo', 240, 8
+FILES = ('sshd_config', 'authorized_keys', 'host.py', 'network', 'link_mode.py')
 
 
 def run(*args, timeout=30):
@@ -41,8 +52,12 @@ def run(*args, timeout=30):
 def ok(*args):
   try:
     return subprocess.run(args, capture_output=True, timeout=30).returncode == 0
-  except OSError:
+  except (OSError, subprocess.SubprocessError):
     return False
+
+
+def shown(unit, *names):
+  return dict(line.split('=', 1) for line in run('systemctl', 'show', unit, *(x for name in names for x in ('-p', name))).splitlines())
 
 
 def exec_start(texts):
@@ -58,48 +73,149 @@ def exec_start(texts):
         value = line.split('=', 1)[1].strip()
         commands = [*commands, value] if value else []
   if len(commands) != 1:
-    raise ValueError('Expected exactly one server command')
+    raise ValueError('Expected exactly one service command. Nothing was changed.')
   return commands[0]
 
 
+def original_command(unit, drop):
+  """What the unit runs without our drop-in."""
+  unit_files = shown(unit, 'FragmentPath', 'DropInPaths')
+  if not unit_files['FragmentPath']:
+    raise ValueError(f'{unit} is not installed. Nothing was changed.')
+  paths = [Path(unit_files['FragmentPath']), *map(Path, unit_files['DropInPaths'].split())]
+  return exec_start([path.read_text() for path in paths if path != drop])
+
+
 def server_command():
-  shown = dict(line.split('=', 1) for line in run('systemctl', 'show', SERVER, '-p', 'FragmentPath', '-p', 'DropInPaths').splitlines())
-  paths = [Path(shown['FragmentPath']), *map(Path, shown['DropInPaths'].split())]
-  value = exec_start([path.read_text() for path in paths if path != SERVER_DROP])
+  value = original_command(SERVER, SERVER_DROP)
   words = value.split()
   if words[0] != BINARY or '--usb' not in words or {'--listen', '--host', '--port', '--dial'} & set(words):
     raise ValueError('Unexpected server command. Nothing was changed.')
   return value
 
 
+def role_command():
+  value = original_command(ROLE, ROLE_DROP)
+  if not value.startswith('/'):  # A systemd prefix such as "-" or "+" would not survive the wrapper.
+    raise ValueError('Unexpected USB-C role command. Nothing was changed.')
+  return value
+
+
+def rules():
+  """Only the comma's fixed address on the USB bridge. Linux answers for an address on every interface."""
+  port = ['INPUT', '-d', ADDRESS + '/32', '-p', 'tcp', '--dport', PORT]
+  end = ['-m', 'comment', '--comment', COMMENT, '-j', 'DROP']
+  return [[*port, '!', '-i', BRIDGE, *end], ['INPUT', '!', '-s', COMMA_HOST + '/32', *port[1:], *end]]
+
+
+def unfirewall(backend):
+  for rule in rules():
+    for _ in range(20):
+      if not ok(backend, '-w', '3', '-C', *rule):
+        break
+      run(backend, '-w', '3', '-D', *rule)
+
+
 def firewall():
-  """Drop this port on every interface but the USB bridge: Linux answers for an address on all of them."""
-  rule = ['INPUT', '-p', 'tcp', '--dport', PORT, '!', '-i', BRIDGE, '-m', 'comment', '--comment', COMMENT, '-j', 'DROP']
   for backend in ('iptables', 'iptables-legacy'):
     if ok(backend, '-w', '3', '-S', 'INPUT'):
-      if not ok(backend, '-w', '3', '-C', *rule):
-        run(backend, '-w', '3', '-I', *rule)
-      if ok(backend, '-w', '3', '-C', *rule):
+      unfirewall(backend)  # Again at the top, ahead of any rule that accepts the port. The server does not run yet.
+      for chain, *rule in rules():
+        run(backend, '-w', '3', '-I', chain, '1', *rule)
+      if all(ok(backend, '-w', '3', '-C', *rule) for rule in rules()):
         return backend
   raise RuntimeError('No working IPv4 firewall')
 
 
-def serve(argv, prepare=firewall, execute=os.execv, nonlocal_bind=NONLOCAL):
-  """systemd's ExecStart. Any trouble here leaves the original USB host server, never a public listener."""
-  if not argv or argv[0] != BINARY:
-    raise SystemExit('Expected the installed server')
-  extra = []
+def open_listener(attempts=20):
+  """Make the server's own bind certain first: it exits, gadget and all, when that bind fails."""
+  firewall()
+  if not SAVED_NONLOCAL.exists():
+    SAVED_NONLOCAL.write_text(NONLOCAL.read_text())
+  NONLOCAL.write_text('1\n')  # The bridge gets its address after the server starts.
+  for attempt in range(attempts):
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+      probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+      try:
+        probe.bind((ADDRESS, int(PORT)))
+        probe.listen(1)
+        return
+      except OSError:
+        if attempt == attempts - 1:
+          raise
+    time.sleep(.5)
+
+
+def close_listener():
+  for backend in ('iptables', 'iptables-legacy'):
+    unfirewall(backend)
+  if SAVED_NONLOCAL.exists():
+    NONLOCAL.write_text(SAVED_NONLOCAL.read_text())
+    SAVED_NONLOCAL.unlink()
+
+
+def never_sleeps(argv):
+  # The sleep timer counts seconds without a gadget. Under a comma host there never is one.
+  if '--sleep-after' in argv and float(argv[argv.index('--sleep-after') + 1]) != 0:
+    raise ValueError('sleep-after needs the gadget')
+
+
+def prepare(argv, listener=open_listener):
+  """The server's ExecStartPre. Without the flag, and after any trouble, the server runs its original command."""
+  EXTRA.unlink(missing_ok=True)
+  if not FLAG.is_file():
+    return
   try:
-    # The sleep timer counts seconds without a gadget. Under a comma host there never is one.
-    if '--sleep-after' in argv and float(argv[argv.index('--sleep-after') + 1]) != 0:
-      raise ValueError('sleep-after needs the gadget')
-    prepare()
-    # The bridge gets its address later, and the server gives up when its first bind fails.
-    nonlocal_bind.write_text('1\n')
-    extra = LISTEN
+    never_sleeps(argv)
+    listener()
   except Exception as error:
     print('Comma-host link unavailable, serving the gadget only:', error, file=sys.stderr, flush=True)
-  execute(argv[0], [*argv, *extra])
+    return
+  EXTRA.write_text(f'HL_LISTEN="{" ".join(LISTEN)}"\n')
+
+
+def server_drop(command):
+  # "+" keeps root for the firewall whatever user and sandbox the server has, "-" keeps the server when this fails.
+  # systemd reads the file after ExecStartPre. An unset $HL_LISTEN adds no argument.
+  return '\n'.join(['[Service]', f'EnvironmentFile=-{EXTRA}', f'ExecStartPre=-+{wrapper()} prepare {command}',
+                    'ExecStart=', f'ExecStart={command} $HL_LISTEN', ''])
+
+
+def wrapper():
+  return '/usr/bin/python3 -IB ' + str(ROOT / 'link_mode.py')
+
+
+def dual_role():
+  sys.path.insert(0, str(ROOT))
+  import usbc_policy as policy
+  policy.validate_platform()
+  with policy.policy_lock():
+    io = policy.SysfsPolicy(policy.wait_ready())
+    policy.assert_inference_stopped()
+    # Dual role with the sink preference: any host, a hub's port included, makes this Jetson the device.
+    policy.apply_policy(io, 'auto')
+
+
+def role(argv, select=dual_role, execute=os.execv):
+  """The USB-C role service's ExecStart. The original command unless the flag is set and works."""
+  if not argv or not argv[0].startswith('/'):
+    raise SystemExit('Expected the installed role command')
+  if FLAG.is_file():
+    try:
+      select()
+      print('USB-C: dual role for a comma host', flush=True)
+      return
+    except Exception as error:
+      print('Dual role unavailable, using the original role:', error, file=sys.stderr, flush=True)
+  execute(argv[0], argv)
+
+
+def sync(folder):
+  descriptor = os.open(folder, os.O_RDONLY)
+  try:
+    os.fsync(descriptor)
+  finally:
+    os.close(descriptor)
 
 
 def put(path, data, mode=0o644):
@@ -113,6 +229,13 @@ def put(path, data, mode=0o644):
     stream.flush()
     os.fsync(stream.fileno())
   temporary.replace(path)
+  sync(path.parent)
+
+
+def remove(path):
+  if path.exists():
+    path.unlink()
+    sync(path.parent)
 
 
 def replaced(text, old, new):
@@ -135,79 +258,162 @@ def ssh_files():
           'authorized_keys': replaced(keys, f'from="{COMMA}"', f'from="{COMMA},{COMMA_HOST}"')}
 
 
+def installed():
+  return SERVER_DROP.is_file() and ROLE_DROP.is_file()
+
+
+def policy_known():
+  try:
+    return hashlib.sha256((ROOT / 'usbc_policy.py').read_bytes()).hexdigest() == POLICY_SHA
+  except OSError:
+    return False
+
+
+def back_up():
+  """The state before this installation, not before an older one that was already removed."""
+  for name in FILES:
+    if (ROOT / name).exists():
+      put(BACKUP / name, (ROOT / name).read_bytes(), (ROOT / name).stat().st_mode & 0o777)
+    else:
+      remove(BACKUP / name)
+  put(BACKUP / 'complete', '')
+
+
+def restore():
+  """Back to the original files and commands. Safe to repeat, and after a partial installation."""
+  for path in (FLAG, SERVER_DROP, ROLE_DROP):
+    remove(path)
+  if (BACKUP / 'complete').exists():
+    for name in FILES:
+      if (BACKUP / name).exists():
+        put(ROOT / name, (BACKUP / name).read_bytes(), (BACKUP / name).stat().st_mode & 0o777)
+      else:
+        remove(ROOT / name)
+    remove(BACKUP / 'complete')
+  run('systemctl', 'daemon-reload')
+
+
+def restart():
+  # Both restarts end this SSH session or the model link, so they run on their own after it.
+  run('systemd-run', '--collect', '--on-active=3', 'systemctl', 'restart', SSH, SERVER)
+
+
 def install(folder):
-  import hashlib
-  if hashlib.sha256((ROOT / 'usbc_policy.py').read_bytes()).hexdigest() != POLICY_SHA:
+  if not policy_known():
     raise ValueError('This Jetson has no validated USB-C role service')
-  original = server_command()
+  server, usb_role = server_command(), role_command()
   files = ssh_files()
   files['host.py'] = files['network'] = (folder / 'host.py').read_text()
-  files['acc_role.py'] = (folder / 'acc_role.py').read_text()
   files['link_mode.py'] = (folder / 'link_mode.py').read_text()
-  BACKUP.mkdir(mode=0o700, exist_ok=True)
-  for name in files:
-    if (ROOT / name).exists() and not (BACKUP / name).exists():
-      put(BACKUP / name, (ROOT / name).read_bytes(), (ROOT / name).stat().st_mode & 0o777)
   # sshd must accept the new file before the live one is replaced: SSH is the only way in over USB.
   put(ROOT / 'sshd_config.check', files['sshd_config'])
-  run('/usr/sbin/sshd', '-t', '-f', str(ROOT / 'sshd_config.check'))
-  (ROOT / 'sshd_config.check').unlink()
-  for name, text in files.items():
-    put(ROOT / name, text, 0o755 if name in ('network', 'link_mode.py') else 0o644)
-  put(SERVER_DROP, '[Service]\nExecStart=\nExecStart=/usr/bin/python3 -IB ' + str(ROOT / 'link_mode.py') + ' serve ' + original + '\n')
-  put(ROLE_DROP, '[Service]\nExecStart=\nExecStart=/usr/bin/python3 -IB ' + str(ROOT / 'acc_role.py') + '\n')
-  run('systemctl', 'daemon-reload')
-  # Both restarts end this SSH session or the model link, so they run on their own after it.
-  run('systemd-run', '--collect', '--on-active=3', 'systemctl', 'restart', 'hl-jetson-usb.service', SERVER)
-  print(json.dumps({'installed': True, 'server': shlex.split(original)[1:], 'direction': direction()}))
+  try:
+    run('/usr/sbin/sshd', '-t', '-f', str(ROOT / 'sshd_config.check'))
+  finally:
+    remove(ROOT / 'sshd_config.check')
+  if not installed():
+    back_up()
+  try:
+    ok('systemctl', 'stop', UNDO + '.timer')
+    put(ROOT / 'link_mode.py', files['link_mode.py'], 0o755)
+    # Armed before anything that matters changes. Only a new login through the restarted service disarms it.
+    run('systemd-run', '--collect', '--unit', UNDO, f'--on-active={UNDO_AFTER}', *wrapper().split(), 'uninstall')
+    for name, text in files.items():
+      put(ROOT / name, text, 0o755 if name in ('network', 'link_mode.py') else 0o644)
+    put(SERVER_DROP, server_drop(server))
+    put(ROLE_DROP, f'[Service]\nExecStart=\nExecStart={wrapper()} role {usb_role}\n')
+    run('systemctl', 'daemon-reload')
+    PENDING.write_text(str(time.monotonic()))
+    restart()
+  except BaseException:
+    restore()
+    ok('systemctl', 'stop', UNDO + '.timer')
+    raise
+  return {'installed': True, 'confirmed': False, 'undo_after_s': UNDO_AFTER, 'server': shlex.split(server)[1:], 'direction': direction()}
+
+
+def confirm():
+  """Called over SSH, so the login itself is the proof. It must be the restarted service that let us in."""
+  if not PENDING.exists():
+    raise ValueError('No installation is waiting')
+  since, now, waiting = float(PENDING.read_text()), time.monotonic(), []
+  for unit in (SSH, SERVER):
+    row = shown(unit, 'ActiveState', 'ActiveEnterTimestampMonotonic')
+    # A server that keeps failing is "active" for a moment after each restart.
+    if row['ActiveState'] != 'active' or not since < int(row['ActiveEnterTimestampMonotonic']) / 1e6 <= now - SETTLED:
+      waiting.append(unit)
+  if not waiting:
+    run('systemctl', 'stop', UNDO + '.timer')
+    PENDING.unlink()
+  return {'confirmed': not waiting, 'waiting': waiting}
 
 
 def uninstall():
-  for path in (SERVER_DROP, ROLE_DROP, FLAG):
-    path.unlink(missing_ok=True)
-  for name in ('sshd_config', 'authorized_keys', 'host.py', 'network'):
-    if (BACKUP / name).exists():
-      put(ROOT / name, (BACKUP / name).read_bytes(), (BACKUP / name).stat().st_mode & 0o777)
-  run('systemctl', 'daemon-reload')
-  run('systemd-run', '--collect', '--on-active=3', 'systemctl', 'restart', 'hl-jetson-usb.service', SERVER)
-  print(json.dumps({'installed': False}))
+  restore()
+  close_listener()
+  PENDING.unlink(missing_ok=True)
+  EXTRA.unlink(missing_ok=True)
+  restart()
+  ok('systemctl', 'stop', UNDO + '.timer')
+  return {'installed': False}
 
 
 def direction():
   return 'comma-host' if FLAG.is_file() else 'jetson-host'
 
 
-def status():
-  server = ''
-  if ok('systemctl', 'is-active', '--quiet', SERVER):
-    server = run('ss', '-Hltn', 'src', f'{ADDRESS}:{PORT}')
-  device = ok('systemctl', 'is-enabled', '--quiet', 'nv-l4t-usb-device-mode.service')
-  result = {'direction': direction(), 'listening': bool(server), 'usb_device_service': device,
-            'installed': SERVER_DROP.is_file() and ROLE_DROP.is_file()}
-  result['ready'] = result['listening'] and device and result['installed']
-  return result
+def problems(probe):
+  """Everything the next comma-host start depends on. Before the choice, the listener itself is tried, not assumed."""
+  found = []
+  if not installed():
+    found.append('wiring-install has not finished')
+  if PENDING.exists():
+    found.append('the installation is not confirmed')
+  if not policy_known():
+    found.append('USB-C policy')
+  for unit in ('nv-l4t-usb-device-mode.service', ROLE, SSH, SERVER):
+    if not ok('systemctl', 'is-enabled', '--quiet', unit):
+      found.append(unit + ' does not start at boot')
+  try:
+    server = shown(SERVER, 'ActiveState', 'MainPID')
+    if server['ActiveState'] != 'active':
+      raise ValueError('not running')
+    argv = Path('/proc', server['MainPID'], 'cmdline').read_text().rstrip('\0').split('\0')
+    if argv[0] != BINARY:
+      raise ValueError('unexpected program')
+    never_sleeps(argv)
+    if probe and '--listen' not in argv:
+      try:
+        open_listener(attempts=1)
+      finally:
+        close_listener()
+  except Exception as error:
+    found.append(f'model server: {error}')
+  return found
 
 
 def main():
   action = sys.argv[1] if len(sys.argv) > 1 else 'status'
-  if action == 'serve':
-    serve(sys.argv[2:])
+  if action in ('prepare', 'role'):
+    {'prepare': prepare, 'role': role}[action](sys.argv[2:])
     return
   if os.geteuid() != 0:
     raise SystemExit('Run as root')
   if action == 'install' and len(sys.argv) == 3:
-    install(Path(sys.argv[2]))
-  elif action == 'uninstall':
-    uninstall()
-  elif action in ('comma-host', 'jetson-host', 'status'):
-    result = status()
-    if action == 'comma-host' and result['ready']:
+    result = install(Path(sys.argv[2]))
+  elif action in ('uninstall', 'confirm'):
+    result = {'uninstall': uninstall, 'confirm': confirm}[action]()
+  elif action == 'jetson-host':
+    remove(FLAG)  # First and unconditionally: the way back must not depend on any diagnosis.
+    result = {'direction': direction()}
+  elif action in ('comma-host', 'status'):
+    found = problems(action == 'comma-host')
+    if action == 'comma-host' and not found:
       put(FLAG, 'comma-host\n')
-    elif action == 'jetson-host':
-      FLAG.unlink(missing_ok=True)
-    print(json.dumps({**result, 'direction': direction()}))
+    result = {'direction': direction(), 'installed': installed(), 'ready': not found, 'problems': found}
   else:
-    raise SystemExit('Expected install FOLDER, uninstall, comma-host, jetson-host or status')
+    raise SystemExit('Expected install FOLDER, confirm, uninstall, comma-host, jetson-host or status')
+  print(json.dumps(result))
 
 
 if __name__ == '__main__':

@@ -464,8 +464,7 @@ def main():
         gc.collect()
         if TRANSPORT_MODE == 'host':
           handshaking = True
-          if owner is None or not owner.present():
-            owner = HostLink()
+          owner = HostLink()  # The second network function may appear later, or another Jetson may.
           validate_speed(owner.speed, TRANSPORT_MODE)
           transport = owner.connect()
         elif owner is None:

@@ -6,6 +6,7 @@ Only that verified interface is configured: no default route, DHCP, DNS, listene
 """
 import argparse
 from collections import namedtuple
+import fcntl
 import ipaddress
 import json
 import os
@@ -24,14 +25,13 @@ USB_ID = ('0955', '7020')
 DRIVERS = ('cdc_ncm', 'cdc_ether', 'rndis_host')
 SPEEDS = {'5000': 'super-speed', '10000': 'super-speed-plus', '480': 'high-speed', '12': 'full-speed', '1.5': 'low-speed'}
 SYS = Path('/sys')
+LOCK = Path('/run/hl-host-link.lock')
 
 Link = namedtuple('Link', 'interface index siblings device speed')
 
 
-def selected(environ=None, path=None):
-  environ = os.environ if environ is None else environ
-  if 'JETLINK_TRANSPORT' in environ:
-    return environ['JETLINK_TRANSPORT'] == MODE
+def selected(path=None):
+  """The cable direction belongs to the car, not to one process, so only the file decides."""
   try:
     return (MODE_FILE if path is None else Path(path)).read_text().strip() == MODE
   except OSError:
@@ -109,43 +109,64 @@ def direct(link, command=run):
           and 'gateway' not in rows[0])
 
 
-def configure(command=run, sys_root=SYS):
-  """Root only. Give the verified interface its fixed address, and nothing else on the comma."""
-  link = find(sys_root)
-  if link is None:
-    raise ValueError('No single Jetson USB network device (0955:7020)')
-  own = {link.interface, *link.siblings}
+def usable(link, command=run):
+  """Already configured by us and reached directly. Raises when anything else on the comma uses this network."""
+  own, address = {link.interface, *link.siblings}, []
   for row in json.loads(command(['ip', '-j', '-4', 'addr', 'show'])):
     for item in row.get('addr_info', []):
-      if row.get('ifname') not in own and ipaddress.ip_address(item['local']) in NETWORK:
+      if ipaddress.ip_address(item['local']) not in NETWORK:
+        continue
+      if row.get('ifname') not in own:
         raise ValueError(f"{row.get('ifname')} already uses {NETWORK}")
-  for name in own:
-    # AGNOS leaves "usb*" to us but would run DHCP on an "enx..." name, with its own address and routes.
-    try:
-      command(['nmcli', 'device', 'set', name, 'managed', 'no'])
-    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
-      print('NetworkManager:', error, file=sys.stderr)
-    command(['ip', '-4', 'addr', 'flush', 'dev', name])
-  for name in link.siblings:
-    command(['ip', 'link', 'set', 'dev', name, 'down'])
-  command(['ip', 'addr', 'replace', COMMA + '/24', 'dev', link.interface])
-  command(['ip', 'link', 'set', 'dev', link.interface, 'up'])
-  if not direct(link, command):
-    raise ValueError('The Jetson is not on a direct route')
-  return link
+      address.append((row['ifname'], item['local'], item.get('prefixlen')))
+  return address == [(link.interface, COMMA, NETWORK.prefixlen)] and direct(link, command)
 
 
-def prepare(command=run, sys_root=SYS):
-  """Configure once per attachment. Safe to repeat: an already direct link is left alone."""
+def configure(command=run, sys_root=SYS, lock=LOCK):
+  """Root only. Give the verified interface its fixed address, and nothing else on the comma."""
+  with Path(lock).open('a') as stream:
+    fcntl.flock(stream, fcntl.LOCK_EX)  # The model link and Internet sharing may both be first.
+    link = find(sys_root)
+    if link is None:
+      raise ValueError('No single Jetson USB network device (0955:7020)')
+    if usable(link, command):
+      return link
+
+    def change(args, optional=False):
+      # ACC can switch the Jetson off between any two steps, and its interface name may then go to something else.
+      if find(sys_root) != link:
+        raise ValueError('The Jetson USB network changed')
+      try:
+        command(args)
+      except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+        if not optional:
+          raise
+        print(args[0], 'failed:', error, file=sys.stderr)
+
+    for name in (link.interface, *link.siblings):
+      # AGNOS leaves "usb*" to us but would run DHCP on an "enx..." name, with its own address and routes.
+      change(['nmcli', 'device', 'set', name, 'managed', 'no'], optional=True)
+      change(['ip', '-4', 'addr', 'flush', 'dev', name])
+    for name in link.siblings:
+      change(['ip', 'link', 'set', 'dev', name, 'down'])
+    change(['ip', 'addr', 'replace', f'{COMMA}/{NETWORK.prefixlen}', 'dev', link.interface])
+    change(['ip', 'link', 'set', 'dev', link.interface, 'up'])
+    if not usable(link, command):
+      raise ValueError('The Jetson is not on a direct route')
+    return link
+
+
+def prepare(command=run, sys_root=SYS, lock=LOCK):
+  """The current attachment, configured when it is not yet. Safe to repeat."""
   link = find(sys_root)
   if link is None:
     raise ValueError('No single Jetson USB network device (0955:7020)')
-  if not direct(link, command):
+  if not usable(link, command):
     if os.geteuid() == 0:
-      configure(command, sys_root)
+      configure(command, sys_root, lock)
     else:
       command(['sudo', '-n', '/usr/bin/python3', '-IB', str(Path(__file__).resolve()), 'configure'], timeout=20)
-    if not direct(link, command) or find(sys_root) != link:
+    if find(sys_root) != link or not usable(link, command):
       raise ValueError('The Jetson USB network is not ready')
   return link
 
@@ -158,21 +179,32 @@ def cable(command=run, sys_root=SYS):
   return link.interface, [JETSON]
 
 
+def stored(path=None):
+  path = MODE_FILE if path is None else Path(path)
+  value = path.read_text().strip() if path.exists() else 'auto'
+  if value not in ('auto', MODE):
+    raise ValueError(f'{path} holds the custom mode {value!r}. It was left as it is.')
+  return value
+
+
 def select(host, path=None):
   """Persist the wiring. jetlinkd reads it at its next start."""
   path = MODE_FILE if path is None else Path(path)
-  current = path.read_text().strip() if path.exists() else 'auto'
-  if current not in ('auto', MODE):
-    raise ValueError(f'{path} holds the custom mode {current!r}. It was left as it is.')
-  if not host:
+  stored(path)
+  if host:
+    temporary = path.with_name(path.name + '.tmp')
+    with temporary.open('w') as stream:
+      stream.write(MODE + '\n')
+      stream.flush()
+      os.fsync(stream.fileno())
+    temporary.replace(path)
+  else:
     path.unlink(missing_ok=True)
-    return
-  temporary = path.with_name(path.name + '.tmp')
-  with temporary.open('w') as stream:
-    stream.write(MODE + '\n')
-    stream.flush()
-    os.fsync(stream.fileno())
-  temporary.replace(path)
+  descriptor = os.open(path.parent, os.O_RDONLY)
+  try:
+    os.fsync(descriptor)
+  finally:
+    os.close(descriptor)
 
 
 def main():

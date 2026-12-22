@@ -20,7 +20,8 @@ except ImportError:
 
 BOARDS = ('nx', 'nano')
 PORT = '2222'
-WIRING_FILES = ('link_mode.py', 'host.py', 'acc_role.py')
+WIRING_FILES = ('link_mode.py', 'host.py')
+LINK_MODE = '/opt/hl-jetson-usb/link_mode.py'
 HOLD = Path('/dev/shm/hl-jetson-v3-install.json')
 PARKED = Path('/dev/shm/carrot_parked.json')
 
@@ -30,6 +31,16 @@ def offroad():
     data = management.read_json(PARKED)
     return (isinstance(data, dict) and data['allowed'] is True and data['started'] is False
             and data['ignition'] is False and 0 <= time.monotonic() - data['t'] < 2)
+  except (OSError, KeyError, TypeError, ValueError):
+    return False
+
+
+def stopped():
+  """Ignition off, or held in P and disengaged: a Jetson on ACC power is reachable only with the ignition on."""
+  try:
+    data = management.read_json(PARKED)
+    return offroad() or (isinstance(data, dict) and data['allowed'] is True and data['parked'] is True
+                         and 0 <= time.monotonic() - data['t'] < 2)
   except (OSError, KeyError, TypeError, ValueError):
     return False
 
@@ -109,7 +120,15 @@ def locate(folder, user, usb, peers, pin=None):
 
 
 def connect(state, board=None, cable=None, recover=False):
-  usb, peers = cable or net.attached(recover)
+  for link in [cable] if cable else net.links(recover):
+    try:
+      return login(state, board, *link)
+    except ConnectionError as error:
+      failure = error
+  raise failure
+
+
+def login(state, board, usb, peers):
   for name in (board,) if board else BOARDS:
     folder = directory(state, name)
     config = management.read_json(folder / 'config.json')
@@ -160,40 +179,91 @@ def peer_network(cmd, dns):
 
 
 def status(state):
-  host, cmd = connect(state, recover=True)
+  host, cmd = connect(state)
   name = management.run([*cmd, 'hostname']).strip()
   return {'connected': True, 'hostname': name, 'user': cmd[-1].split('@')[0], 'host': host,
           'transport': 'USB V3 · comma host' if host == net.host_link.JETSON else 'USB V3'}
 
 
-def install_wiring(cmd):
-  """Teach a paired Jetson both cable directions. Its default direction does not change."""
+def as_root(cmd, *args, timeout=60):
+  """One fixed tool with fixed arguments. A Jetson that asks for a password needs a terminal and its owner."""
+  result = subprocess.run([*cmd, 'sudo -n /usr/bin/python3 -IB ' + shlex.join(args)], text=True, capture_output=True, timeout=timeout)
+  if result.returncode:
+    raise RuntimeError('Jetson: ' + (result.stderr or result.stdout).strip()[-400:])
+  return json.loads(result.stdout)
+
+
+def install_wiring(state, board, connect=connect, clock=time.monotonic, sleep=time.sleep):
+  """Teach a paired Jetson both cable directions. Its direction does not change. Without the confirmation from a
+  second login through the restarted SSH service, the Jetson puts everything back by itself."""
+  _, cmd = connect(state, board, recover=True)
   folder = Path(__file__).with_name('jetson_v3')
   packed = io.BytesIO()
   with tarfile.open(fileobj=packed, mode='w') as bundle:
     for name in WIRING_FILES:
       bundle.add(folder / name, arcname=name)
-  script = 'd=$(mktemp -d) && tar -x -C "$d" && sudo -n /usr/bin/python3 -IB "$d/link_mode.py" install "$d"; r=$?; rm -rf -- "$d"; exit $r'
-  subprocess.run([*cmd, script], input=packed.getvalue(), check=True, timeout=120)
+  result = subprocess.run([*cmd, 'd=$(mktemp -d) && tar -x -C "$d" && echo "$d"'], input=packed.getvalue(), capture_output=True, timeout=60)
+  remote = result.stdout.decode().strip()
+  if result.returncode or not re.fullmatch(r'/tmp/tmp\.[A-Za-z0-9]+', remote):
+    raise RuntimeError('Copying to the Jetson failed. Nothing was changed.')
+  try:
+    installed = as_root(cmd, remote + '/link_mode.py', 'install', remote)
+  finally:
+    subprocess.run([*cmd, 'rm -rf -- ' + remote], capture_output=True, timeout=30)
+  print('Installed. The Jetson restarts its SSH and model services now. Checking the new login...', flush=True)
+  deadline = clock() + installed['undo_after_s'] - 30
+  failure = None
+  sleep(12)
+  while clock() < deadline:
+    try:
+      _, cmd = connect(state, board, recover=True)
+      failure = as_root(cmd, LINK_MODE, 'confirm')
+      if failure['confirmed'] is True:
+        return
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+      failure = error
+    sleep(4)
+  raise RuntimeError(f'Not confirmed ({failure}). The Jetson restores its previous setup within a minute.')
 
 
 def set_wiring(state, board, direction):
-  """Prepare the next start. Nothing on a live link changes, so the way back stays open until then."""
-  if not offroad():
-    raise ValueError('Turn ignition off before changing the USB wiring')
-  comma_host = direction == 'comma-host'
+  """Choose the direction of the next start on both devices. A live link does not change.
+
+  Returns False when only the comma could be changed back."""
+  if not stopped():
+    raise ValueError('Turn ignition off, or hold in P with openpilot disengaged, before changing the USB wiring')
+  net.host_link.stored()  # A custom mode is refused before the Jetson hears anything.
+  if direction == 'comma-host':
+    _, cmd = connect(state, board, recover=True)
+    try:
+      result = as_root(cmd, LINK_MODE, 'comma-host')
+      if result.get('ready') is not True or result.get('direction') != 'comma-host':
+        raise ValueError('The Jetson is not ready for the comma-host wiring: ' + '; '.join(result.get('problems', [])))
+      net.host_link.select(True)
+    except BaseException:
+      # A lost reply may still have changed the Jetson.
+      try:
+        as_root(cmd, LINK_MODE, 'jetson-host')
+      except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+        print('The Jetson may have kept the new direction. Run jetson-host before the next start.', file=sys.stderr)
+      raise
+    return True
+  complete = True
   try:
     _, cmd = connect(state, board, recover=True)
-    result = json.loads(management.run([*cmd, 'sudo -n /usr/bin/python3 -IB /opt/hl-jetson-usb/link_mode.py ' + direction], timeout=30))
-    if comma_host and result.get('ready') is not True:
-      raise ValueError('The Jetson is not ready for the comma-host wiring: ' + json.dumps(result))
-  except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
-    if comma_host:
-      raise
-    # The comma must be able to go back alone. A Jetson that still starts as the device stays reachable from
-    # here with the direct cable, so the same command then finishes the change.
-    print('Jetson not reached. The comma is back on the direct wiring. Repeat this with the Jetson connected.', file=sys.stderr)
-  net.host_link.select(comma_host)
+    complete = as_root(cmd, LINK_MODE, 'jetson-host').get('direction') == 'jetson-host'
+  except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+    print('Jetson not changed:', error, file=sys.stderr)
+    complete = False
+  net.host_link.select(False)  # The comma can always go back alone.
+  return complete
+
+
+def display_on_jetson(params=Path('/data/params/d')):
+  try:
+    return (params / 'ClusterHud').read_text().strip() == '1' and (params / 'ClusterHudOutput').read_text().strip() == '1'
+  except OSError:
+    return False
 
 
 def main():
@@ -235,17 +305,20 @@ def main():
     (folder / 'internet.enabled').unlink(missing_ok=True)
     return
   if args.action in ('comma-host', 'jetson-host'):
-    set_wiring(state, args.board, args.action)
-    if args.action == 'comma-host':
-      print('A display on the same hub belongs to the comma: keep "Display host" (ClusterHudOutput) on comma.')
-    print('USB wiring saved:', args.action, '· power the Jetson off, change the cables, then restart both devices.')
+    if not set_wiring(state, args.board, args.action):
+      print('Only the comma is back on the direct wiring. Connect the Jetson and run this again before you rely on it.', file=sys.stderr)
+      raise SystemExit(3)
+    if args.action == 'comma-host' and display_on_jetson():
+      print('The external display is set to the Jetson. If it moves to the hub, set "Display host" (ClusterHudOutput) to comma.')
+    print('USB wiring saved on both:', args.action, '· power the Jetson off, change the cables, then restart both devices.')
     return
-  host, cmd = connect(state, args.board, recover=True)
   if args.action == 'wiring-install':
     if not offroad():
-      raise ValueError('Turn ignition off for installation')
-    install_wiring(cmd)
+      raise ValueError('Turn ignition off for installation, and keep the Jetson powered')
+    install_wiring(state, args.board)
+    print('Both cable directions are installed and confirmed. The direction did not change.')
     return
+  host, cmd = connect(state, args.board, recover=args.action in ('shell', 'run'))
   if args.action == 'internet-on':
     (folder / 'internet.enabled').touch(mode=0o600)
     print('USB Internet sharing requested. The comma manager starts the routing service.')

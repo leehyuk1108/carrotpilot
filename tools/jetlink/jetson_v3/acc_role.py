@@ -5,7 +5,6 @@ import time
 
 ROLE = Path('/sys/class/usb_role/usb2-0-role-switch/role')
 DEVICES = Path('/sys/bus/usb/devices')
-COMMA_HOST = Path('/opt/hl-jetson-usb/comma-host')
 
 
 def comma_attached(role=ROLE, devices=DEVICES):
@@ -25,15 +24,11 @@ def comma_attached(role=ROLE, devices=DEVICES):
   return False
 
 
-def prefer_comma(policy, driver, attached=comma_attached, clock=time.monotonic, sleep=time.sleep, comma_host=False):
+def prefer_comma(policy, driver, attached=comma_attached, clock=time.monotonic, sleep=time.sleep):
   policy.validate_platform()
   with policy.policy_lock():
     io = policy.SysfsPolicy(policy.wait_ready())
     policy.assert_inference_stopped()
-    if comma_host:
-      # Dual role with the sink preference: any host, a hub's port included, makes this Jetson the device.
-      policy.apply_policy(io, 'auto')
-      return 'dual role for a comma host'
     if attached():
       return 'already connected'
     try:
@@ -53,4 +48,4 @@ if __name__ == '__main__':
   sys.path[:0] = ['/opt/hl-jetson-usb', '/opt/hl-cluster/tools/jetlink']
   import usbc_policy
   import usbc_host
-  print('ACC USB-C:', prefer_comma(usbc_policy, usbc_host, comma_host=COMMA_HOST.is_file()), flush=True)
+  print('ACC USB-C:', prefer_comma(usbc_policy, usbc_host), flush=True)
