@@ -9,9 +9,11 @@ import hashlib
 import hmac
 import os
 import struct
+import sys
 import time
 from contextlib import suppress
 from dataclasses import dataclass
+from pathlib import Path
 
 try:
   from Crypto.Cipher import AES
@@ -215,6 +217,16 @@ class Board:
           await self._call(adapter, 'org.bluez.Adapter1', 'StopDiscovery')
     return sorted(seen.values(), key=lambda d: -d['rssi'])
 
+  async def _quicken(self):
+    """붙기 전에 빠른 간격을 알린다(b1_link.py). 안 돼도 느리게는 붙으므로 그냥 간다."""
+    link = Path(__file__).with_name('b1_link.py')
+    if not self.found or not link.exists():
+      return
+    with suppress(OSError, asyncio.TimeoutError):
+      p = await asyncio.create_subprocess_exec('sudo', '-n', sys.executable, str(link), self.found,
+                                               stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+      await asyncio.wait_for(p.wait(), 4)
+
   async def _connect(self):
     for _ in range(8):
       adapter, device, chars = await self._find()
@@ -224,6 +236,7 @@ class Board:
         return device, chars
       device = device or await self._scan(adapter)
       if device:
+        await self._quicken()
         with suppress(Exception):
           await self._call(device, 'org.bluez.Device1', 'Connect', wait=20)
       await asyncio.sleep(.5)
