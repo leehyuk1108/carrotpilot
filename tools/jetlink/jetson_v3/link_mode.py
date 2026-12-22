@@ -9,6 +9,7 @@
 service and confirms. SSH answers on both cable directions either way. No kernel, firmware, gadget or model file changes.
 """
 import contextlib
+import fcntl
 import hashlib
 import json
 import os
@@ -42,6 +43,7 @@ LISTEN = ['--listen', '--host', ADDRESS, '--port', PORT]
 SAVED_NONLOCAL = Path('/run/hl-comma-host-nonlocal')
 PENDING = Path('/run/hl-comma-host-pending')
 CONFIRMED = Path('/run/hl-comma-host-confirmed')
+LOCK = Path('/run/hl-comma-host.lock')
 EXTRA = Path('/run/hl-comma-host.env')
 UNDO, UNDO_AFTER, SETTLED = 'hl-comma-host-undo', 240, 8
 BOOT_UNDO = SYSTEMD / 'hl-comma-host-recover.service'
@@ -293,7 +295,16 @@ def policy_known():
 
 
 def tracked():
-  return {**{name: ROOT / name for name in FILES}, 'server-drop': SERVER_DROP, 'role-drop': ROLE_DROP, 'flag': FLAG}
+  """In the order of restoring. The drop-ins call link_mode.py, so it goes last, whenever the power may fail."""
+  return {'server-drop': SERVER_DROP, 'role-drop': ROLE_DROP, 'flag': FLAG, **{name: ROOT / name for name in FILES}}
+
+
+def untouched():
+  return not SERVER_DROP.exists() and not ROLE_DROP.exists()
+
+
+def complete(folder):
+  return (folder / 'complete').exists()
 
 
 def snapshot(folder):
@@ -308,7 +319,7 @@ def snapshot(folder):
 
 def restore(folder, keep=None):
   """Every file as the snapshot has it, including the ones it did not have. Safe to repeat and to interrupt."""
-  if not (folder / 'complete').exists():
+  if not complete(folder):
     raise ValueError(f'No complete snapshot in {folder}')
   for name, path in tracked().items():
     if (folder / name).exists():
@@ -342,7 +353,7 @@ def install(folder):
     run('/usr/sbin/sshd', '-t', '-f', str(ROOT / 'sshd_config.check'))
   finally:
     remove(ROOT / 'sshd_config.check')
-  if not installed():
+  if not complete(BACKUP):
     snapshot(BACKUP)
   snapshot(ATTEMPT)
   identity = uuid.uuid4().hex
@@ -396,6 +407,8 @@ def recover():
   first = ROOT / 'link_mode.py' if not (ATTEMPT / 'link_mode.py').exists() else None
   restore(ATTEMPT, keep=first)
   reloaded = ok('systemctl', 'daemon-reload')
+  if untouched():
+    remove(BACKUP / 'complete')  # Nothing of ours is left, so a later installation starts from what it finds.
   remove(UNCONFIRMED)
   PENDING.unlink(missing_ok=True)
   if first and reloaded:
@@ -415,8 +428,9 @@ def undo():
 def uninstall():
   if FLAG.is_file():
     raise ValueError('Go back to the direct wiring with jetson-host first: this is the only way in over the present one')
-  if installed():
+  if complete(BACKUP):
     restore(BACKUP)
+    remove(BACKUP / 'complete')  # Until here an interrupted uninstall can be repeated.
   ok('systemctl', 'disable', BOOT_UNDO.name)
   for path in (UNCONFIRMED, BOOT_UNDO):
     remove(path)
@@ -477,6 +491,14 @@ def problems(probe):
   return found
 
 
+@contextlib.contextmanager
+def exclusive():
+  """A late confirmation and the undo timer must not both succeed."""
+  with LOCK.open('a') as stream:
+    fcntl.flock(stream, fcntl.LOCK_EX)
+    yield
+
+
 def main():
   action = sys.argv[1] if len(sys.argv) > 1 else 'status'
   if action in ('prepare', 'role'):
@@ -485,11 +507,14 @@ def main():
   if os.geteuid() != 0:
     raise SystemExit('Run as root')
   if action == 'install' and len(sys.argv) == 3:
-    result = install(Path(sys.argv[2]))
+    with exclusive():
+      result = install(Path(sys.argv[2]))
   elif action == 'confirm' and len(sys.argv) == 3:
-    result = confirm(sys.argv[2])
+    with exclusive():
+      result = confirm(sys.argv[2])
   elif action in ('undo', 'recover', 'uninstall'):
-    result = {'undo': undo, 'recover': recover, 'uninstall': uninstall}[action]()
+    with exclusive():
+      result = {'undo': undo, 'recover': recover, 'uninstall': uninstall}[action]()
   elif action == 'direction':
     result = {'direction': direction()}
   elif action == 'jetson-host':

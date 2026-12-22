@@ -686,7 +686,7 @@ def runtime(tmp_path, monkeypatch):
   run = tmp_path / 'run'
   run.mkdir()
   (run / 'nonlocal').write_text('0\n')
-  for name, file in {'FLAG': 'flag', 'EXTRA': 'env', 'PENDING': 'pending', 'CONFIRMED': 'confirmed', 'SAVED_NONLOCAL': 'saved',
+  for name, file in {'FLAG': 'flag', 'EXTRA': 'env', 'PENDING': 'pending', 'CONFIRMED': 'confirmed', 'LOCK': 'lock', 'SAVED_NONLOCAL': 'saved',
                      'NONLOCAL': 'nonlocal'}.items():
     monkeypatch.setattr(link_mode, name, run / file)
   monkeypatch.setattr(link_mode, 'unfirewall', lambda backend: None)
@@ -905,6 +905,83 @@ def test_commands_that_systemd_has_already_read_keep_their_tool(jetson, monkeypa
   assert (jetson.root / 'link_mode.py').exists() and not link_mode.installed() and not link_mode.UNCONFIRMED.exists()
   jetson.fail = None
   confirm(jetson, monkeypatch, capsys, invoke(monkeypatch, capsys, 'install', SOURCE)['id'])
+
+
+class Power:
+  """Cut after a number of changed files."""
+  def __init__(self, patch, limit):
+    self.limit, self.steps = limit, []
+    for name in ('put', 'remove'):
+      patch.setattr(link_mode, name, self.cut(getattr(link_mode, name)))
+
+  def cut(self, change):
+    def step(*args):
+      change(*args)
+      self.steps.append(args[0])
+      if len(self.steps) == self.limit:
+        raise KeyboardInterrupt
+    return step
+
+
+@pytest.mark.parametrize('action', ['uninstall', 'recover'])
+def test_power_may_fail_after_any_step_of_a_restore(jetson, monkeypatch, capsys, action):
+  before = contents(jetson)
+  for limit in range(1, 40):
+    if link_mode.untouched():
+      ready(jetson, monkeypatch, capsys)
+      if action == 'recover':
+        invoke(monkeypatch, capsys, 'uninstall')
+        invoke(monkeypatch, capsys, 'install', SOURCE)
+    with monkeypatch.context() as patch:
+      power = Power(patch, limit)
+      try:
+        invoke(patch, capsys, action)
+        break
+      except KeyboardInterrupt:
+        pass
+    assert link_mode.untouched() or (jetson.root / 'link_mode.py').exists(), power.steps[-1]
+    if action == 'uninstall' or link_mode.UNCONFIRMED.exists():
+      invoke(monkeypatch, capsys, action)  # Again, by hand or at the next boot.
+    assert link_mode.untouched()
+    (jetson.root / 'link_mode.py').unlink(missing_ok=True)  # Harmless without the drop-ins.
+    assert contents(jetson) == before
+  assert 5 < limit < 39 and contents(jetson) == before
+
+
+@pytest.mark.parametrize('first', ['confirm', 'undo'])
+def test_only_one_of_a_late_confirmation_and_the_undo_timer_wins(jetson, monkeypatch, capsys, first):
+  identity = invoke(monkeypatch, capsys, 'install', SOURCE)['id']
+  since = float(link_mode.PENDING.read_text())
+  jetson.active = {link_mode.SSH: since + 3, link_mode.SERVER: since + 3}
+  monkeypatch.setattr(link_mode.time, 'monotonic', lambda: since + 15)
+  results, inside, go = {}, threading.Event(), threading.Event()
+  remove = link_mode.remove
+
+  def slow(path):
+    if path == link_mode.UNCONFIRMED and not inside.is_set():
+      inside.set()
+      assert go.wait(5)
+    remove(path)
+
+  monkeypatch.setattr(link_mode, 'remove', slow)
+
+  def act(name):
+    try:
+      with link_mode.exclusive():
+        results[name] = link_mode.confirm(identity)['confirmed'] if name == 'confirm' else link_mode.undo()['restored']
+    except ValueError:
+      results[name] = False
+
+  threads = [threading.Thread(target=act, args=(name,)) for name in (first, 'undo' if first == 'confirm' else 'confirm')]
+  threads[0].start()
+  assert inside.wait(5)
+  threads[1].start()
+  threads[1].join(.1)
+  assert not results
+  go.set()
+  for thread in threads:
+    thread.join(5)
+  assert results == {'confirm': first == 'confirm', 'undo': first == 'undo'} and link_mode.installed() == (first == 'confirm')
 
 
 def test_uninstall_keeps_the_only_way_in_and_the_rules_of_an_open_port(jetson, monkeypatch, capsys):
