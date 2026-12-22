@@ -32,6 +32,8 @@ LEFT, RIGHT, BOTH = 1, 2, 3
 SIDES = {'left': LEFT, 'right': RIGHT, 'hazard': BOTH}   # obd_control이 알리는 이름. 비상등은 보드 tx15부터(앞 판은 받지 않는다)
 OP_SIGNAL, OP_SEAT, MIN_FIRMWARE = 0x32, 0x33, 13
 SIGNAL_TTL_MS, SIGNAL_REFRESH_S = 1200, 0.5
+LOOP_S, PARKED_LOOP_S = 0.05, 0.5
+FOLLOW_S = 0.005     # 콤마가 깜빡이를 켜는 동안 등이 바뀌는 때를 이만큼마다 본다. 늦으면 계기판이 바깥 등과 어긋나 보인다(12/23 차에서)
 REARM_S = 2.0        # 이탈·옆 차가 이만큼 사라졌다 다시 나타나야 새 일로 친다
 SAME_ALERT_S = 3.0   # 같은 알림이 깜빡이듯 다시 뜨면 한 번으로 친다
 SAME_CAUSE_S = 1.5   # 방향 진동 뒤 이 안에 같은 까닭의 화면 알림이 뜨면 또 울리지 않는다
@@ -175,7 +177,11 @@ class Inputs:
   def __init__(self):
     from openpilot.cereal import messaging
     from openpilot.selfdrive.carrot.cluster.cluster_obd_turn import ObdTurnReader
-    self.sm, self.turn = messaging.SubMaster(['selfdriveState', 'carState', 'driverAssistance', 'modelV2', 'deviceState']), ObdTurnReader(sides=tuple(SIDES))
+    self.sm, self.turn = messaging.SubMaster(['selfdriveState', 'carState', 'driverAssistance', 'modelV2', 'deviceState']), ObdTurnReader(sides=tuple(SIDES), read_s=0)
+
+  def lamps(self):
+    """콤마가 깜빡이는 쪽과 지금 켜진 순간인지."""
+    return self.turn.read()
 
   def onroad(self):
     """시동이 켜져 있나. 아직 모르면 None."""
@@ -185,7 +191,7 @@ class Inputs:
     self.sm.update(0)
     fresh = lambda name: self.sm.alive[name] and self.sm.recv_frame[name] > 0  # noqa: E731
     ss, cs, da = self.sm['selfdriveState'], self.sm['carState'], self.sm['driverAssistance']
-    side, lit = self.turn.read()
+    side, lit = self.lamps()
     car, state = fresh('carState'), fresh('selfdriveState')
     alert = ss.alertType if state else ''
     return dict(
@@ -195,6 +201,17 @@ class Inputs:
       depart=(da.leftLaneDeparture, da.rightLaneDeparture) if fresh('driverAssistance') else (False, False),
       lane_side=near_line(self.sm['modelV2']) if alert.startswith('lowSpeedLaneDeparture') and fresh('modelV2') else 0,
     ), side, lit
+
+
+async def rest(inputs, lamps, seconds, clock, sleep):
+  """고리가 한 번 쉬는 동안. 깜빡이는 중이면 등이 바뀌자마자 깬다."""
+  if not lamps[0]:
+    return await sleep(seconds)
+  end = clock() + seconds
+  while clock() < end:
+    await sleep(FOLLOW_S)
+    if inputs.lamps() != lamps:
+      return
 
 
 async def drive(board, inputs, wanted, log, clock=time.monotonic, sleep=asyncio.sleep, remote=None, seat_on=lambda: True):
@@ -238,7 +255,7 @@ async def drive(board, inputs, wanted, log, clock=time.monotonic, sleep=asyncio.
     tick += 1
     if (parked or tick % 10 == 0) and wanted() and not (remote and remote.busy):
       return 'wanted'
-    await sleep(0.5 if parked else 0.05)
+    await rest(inputs, (side, lit), PARKED_LOOP_S if parked else LOOP_S, clock, sleep)
 
 
 async def run():
