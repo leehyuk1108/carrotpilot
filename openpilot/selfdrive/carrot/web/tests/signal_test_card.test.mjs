@@ -4,7 +4,7 @@ import test from "node:test";
 
 import { signalTestTitle, signalTestView } from "../src/features/settings/signal_test.js";
 
-const obd = { supported: true, enabled: true, registered: { address: "02:00:00:00:00:09" }, state: "standby" };
+const obd = { supported: true, enabled: true, started: true, registered: { address: "02:00:00:00:00:09" }, state: "standby" };
 const board = { supported: true, registered: true, state: "connected", started: true };
 const both = { obd, board, obdLoaded: true, boardLoaded: true };
 const brief = (state) => { const v = signalTestView(state); return [v.outside, v.inside, v.line.key, v.enabled]; };
@@ -19,7 +19,11 @@ test("the buttons wait for both devices and the ignition, and say which one is m
   assert.deepEqual(brief({ ...both, board: noBoard }), ["ready", "unregistered", "needBoard", false]);
   assert.deepEqual(brief({ ...both, board: { ...board, state: "resting" } }), ["ready", "unavailable", "needBoard", false]);
   assert.deepEqual(brief({ ...both, obd: { ...obd, enabled: false } }), ["off", "ready", "needControl", false]);
+  assert.deepEqual(brief({ ...both, obd: { ...obd, started: false }, board: { ...board, started: false } }), ["waiting", "ready", "needIgnition", false]);
+  // the two panels poll apart: while only one has seen the ignition change, the buttons stay locked
+  assert.deepEqual(brief({ ...both, obd: { ...obd, started: false } }), ["waiting", "ready", "needIgnition", false]);
   assert.deepEqual(brief({ ...both, board: { ...board, started: false } }), ["ready", "ready", "needIgnition", false]);
+  assert.deepEqual(brief({ ...both, obd: { ...obd, started: false, enabled: false } }), ["off", "ready", "needControl", false]);
   assert.deepEqual(brief({ ...both, remote: true }), ["", "", "local", false]);
   assert.deepEqual(brief({ ...both, board: { ...board, supported: false } }), ["", "", "car", false]);
 });
@@ -46,7 +50,7 @@ test("every state, line and server error has its words in all three languages", 
     "cluster_offline", "cluster_old", "cluster_failed"];
   for (const error of errors.filter((e) => !e.startsWith("cluster_"))) assert.ok(server.includes(`"${error}"`), error);
   const keys = Object.keys(text.ko);
-  for (const key of [...errors, "ready", "loading", "unregistered", "off", "searching", "unavailable", "old", "running", "ok", "failed", "skipped",
+  for (const key of [...errors, "ready", "waiting", "loading", "unregistered", "off", "searching", "unavailable", "old", "running", "ok", "failed", "skipped",
     "hint", "needBoth", "needObd", "needBoard", "needControl", "needIgnition", "needWait", "local", "car", "testing", "linked"]) assert.ok(keys.includes(key), key);
   for (const language of ["en", "zh"]) assert.deepEqual(Object.keys(text[language]), keys);
   assert.equal(signalTestTitle("ko"), "깜빡이 연동 시험");

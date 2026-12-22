@@ -3,7 +3,7 @@
 const text = {
   ko: {
     title: "깜빡이 연동 시험", outside: "바깥 깜빡이", inside: "계기판", outsideBy: "OBD 동글", insideBy: "ESP32 보드", left: "왼쪽",
-    hazard: "비상등", right: "오른쪽", ready: "준비됨", loading: "확인 중", unregistered: "연결 필요", off: "제어 꺼짐", searching: "찾는 중",
+    hazard: "비상등", right: "오른쪽", ready: "준비됨", waiting: "시동을 켜면 연결돼요", loading: "확인 중", unregistered: "연결 필요", off: "제어 꺼짐", searching: "찾는 중",
     unavailable: "연결 안 됨", old: "펌웨어가 낮음", running: "켜는 중", ok: "성공", failed: "실패", skipped: "시험 안 함",
     hint: "누르면 바깥 깜빡이와 계기판이 같이 네 번 깜빡여요.", needBoth: "두 기기를 모두 연결하면 시험할 수 있어요.", needObd: "위에서 OBD 스캐너를 등록하면 시험할 수 있어요.",
     needBoard: "위에서 ESP32 보드를 연결하면 시험할 수 있어요.", needControl: "위의 'OBD 제어 켜기'를 켜면 시험할 수 있어요.",
@@ -19,7 +19,7 @@ const text = {
   },
   en: {
     title: "Turn signal link test", outside: "Exterior lamps", inside: "Cluster", outsideBy: "OBD dongle",
-    insideBy: "ESP32 board", left: "Left", hazard: "Hazards", right: "Right", ready: "Ready", loading: "Checking",
+    insideBy: "ESP32 board", left: "Left", hazard: "Hazards", right: "Right", ready: "Ready", waiting: "Connects when the ignition is on", loading: "Checking",
     unregistered: "Not connected", off: "Control off", searching: "Searching", unavailable: "No link",
     old: "Old firmware", running: "Flashing", ok: "Passed", failed: "Failed", skipped: "Not tested",
     hint: "Flashes the exterior lamps and the cluster together, four times.",
@@ -44,7 +44,7 @@ const text = {
   },
   zh: {
     title: "转向灯联动测试", outside: "车外转向灯", inside: "仪表", outsideBy: "OBD 适配器", insideBy: "ESP32 板", left: "左侧", hazard: "双闪",
-    right: "右侧", ready: "就绪", loading: "确认中", unregistered: "需要连接", off: "控制已关闭", searching: "正在查找", unavailable: "未连接",
+    right: "右侧", ready: "就绪", waiting: "启动车辆后会连接", loading: "确认中", unregistered: "需要连接", off: "控制已关闭", searching: "正在查找", unavailable: "未连接",
     old: "固件过旧", running: "正在点亮", ok: "成功", failed: "失败", skipped: "未测试", hint: "点按后车外转向灯和仪表会一起闪四次。",
     needBoth: "连接两个设备后即可测试。", needObd: "请先在上方注册 OBD 扫描仪。", needBoard: "请先在上方连接 ESP32 板。",
     needControl: "请先打开上方的“启用 OBD 控制”。", needIgnition: "启动车辆并挂入 P 挡后即可测试。", needWait: "正在确认设备状态。",
@@ -73,7 +73,10 @@ const LAMPS_FAILED = ["no_dongle", "lamps_failed"];
 function obdState(obd, loaded) {
   if (!obd) return loaded ? "unavailable" : "loading";
   if (!obd.registered) return "unregistered";
-  return obd.enabled ? "ready" : "off";   // the dongle connects on demand: a link that is down now is no reason to wait
+  if (!obd.enabled) return "off";
+  // with the ignition off the comma leaves the dongle alone, and it may be asleep: nothing is known to be ready yet.
+  // With it on the dongle connects on demand: a link that is down now is no reason to wait.
+  return obd.started ? "ready" : "waiting";
 }
 
 function boardState(board, loaded) {
@@ -96,7 +99,7 @@ export function signalTestView({ obd = null, board = null, obdLoaded = false, bo
   else if (outside === "unregistered" || outside === "unavailable") need = "needObd";
   else if (outside === "off") need = "needControl";
   else if (inside !== "ready") need = "needBoard";
-  else if (!board.started) need = "needIgnition";
+  else if (!board.started || outside === "waiting") need = "needIgnition";
   const enabled = !need;
   if (!result) return { ...idle(need || "hint"), enabled };
   const linked = result === "linked";
