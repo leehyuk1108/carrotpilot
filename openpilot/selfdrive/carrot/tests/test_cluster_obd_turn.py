@@ -13,6 +13,8 @@ from cluster_obd_turn import OBD_STATUS_MAX_AGE_S, OBD_STATUS_PATH, OBD_STATUS_R
 from cluster_simulator import ClusterSimulator
 from openpilot.selfdrive.carrot import obd_control as oc
 
+OBD_CONTROL_WRITES = oc.STATUS_PATH   # the real path: conftest.py moves it aside during a test
+
 
 class Clock:
   def __init__(self):
@@ -35,7 +37,7 @@ def reader(tmp_path):
 
 
 def test_the_hud_reads_obd_controls_own_status_file():
-  assert OBD_STATUS_PATH == oc.STATUS_PATH
+  assert OBD_STATUS_PATH == OBD_CONTROL_WRITES
 
 
 def test_a_flashing_side_and_its_phase_are_read(tmp_path):
