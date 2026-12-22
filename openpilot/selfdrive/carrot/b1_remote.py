@@ -4,6 +4,7 @@
 - 상태: 보드가 기억하는 저속 CAN 값. 배터리 충전량·건강도·온도는 콤마가 듣는 고속 CAN에서, 썬루프·고장코드·원격시동 남은 횟수는 동글로 읽는다. 모르는 값은 올리지 않는다.
 - 클라우드 명령은 서버가 20초 안에만 허락한다("running"). 허락을 못 받으면 차에 아무것도 보내지 않는다. 그래서 늦게 온 명령은 실행되지 않는다.
 - 한 명령은 한 번만 보낸다. 결과를 모르면 모른다고 하고 다시 보내지 않는다.
+- 문·잠금·시동이 바뀌면 바로 올리고, 언제 무엇이 바뀌었는지(활동 기록)를 서버가 받을 때까지 지니고 있는다.
 
 b1_alerts가 보드 연결을 쥐고 이 모듈을 부른다. 형식은 앱과 클라우드의 CONTRACT(2026-12-22)와 같다.
 """
@@ -24,13 +25,17 @@ SOCKET = '/dev/shm/b1-command.sock'
 LAMPS, LAMPS_ASK, LAMPS_ANSWER = '/dev/shm/obd-control.json', '/dev/shm/obd-body', '/dev/shm/obd-body-result'   # obd_control과 주고받는 곳
 LOCK_STATUS = '/data/wayon_cloud/door_lock_status.json'   # wayon_impact가 고속 CAN 0x130에서 읽어 둔 잠금 상태
 PREFIX = 'wayon-vehicle-command-v1.'
-STREAM, CAR = 0x01, 0x30
+STREAM, SNAPSHOT, CAR = 0x01, 0x02, 0x30
 TRIAL_S, TRIAL_LIT = 45, 3   # 깜빡이 연동 시험: 동글이 붙는 시간까지 기다리고, 네 번 가운데 세 번은 계기판에도 보내야 된 것으로 친다
 TRIAL_SIDES = {'left': 1, 'right': 2, 'hazard': 3}
 KST = timezone(timedelta(hours=9))
 # 이름: 보드 명령, 보드 답의 이름, 끝난 뒤 할 말
 CAR_COMMANDS = {'DOOR_LOCK': (1, 'LOCK', '차 문을 잠갔습니다'), 'DOOR_UNLOCK': (2, 'UNLOCK', '차 문 잠금을 풀었습니다'),
-                'VEHICLE_START': (3, 'RSON', '원격시동을 걸었습니다'), 'VEHICLE_STOP': (4, 'RSOFF', '원격시동을 껐습니다')}
+                'VEHICLE_START': (3, 'RSON', '원격시동을 걸었습니다'), 'VEHICLE_STOP': (4, 'RSOFF', '원격시동을 껐습니다'),
+                'TRUNK_OPEN': (6, 'TRUNK', '트렁크를 열었습니다'), 'TRUNK_CLOSE': (7, 'TRUNK_CLOSE', '트렁크를 닫고 있습니다')}
+# 명령이 바꾸는 것: 활동 기록에 누가 했는지 적는 데 쓴다
+CHANGES = {'DOOR_LOCK': ('lock', True), 'DOOR_UNLOCK': ('lock', False), 'VEHICLE_START': ('remote', True), 'VEHICLE_STOP': ('remote', False),
+           'TRUNK_OPEN': ('trunk', True), 'TRUNK_CLOSE': ('trunk', False), 'WINDOW_OPEN': ('windows', True), 'WINDOW_CLOSE': ('windows', False)}
 MOVES = {   # 차체 모듈에 보내는 값, 붙잡는 시간, 끝난 뒤 할 말. 창문·썬루프는 12/14·12/15에 이 차에서 확인한 값이다
   'WINDOW_OPEN': ('AE3B0F01010101', 6.5, '창문을 열었습니다'), 'WINDOW_CLOSE': ('AE3B0F02020202', 6.5, '창문을 닫았습니다'),
   'SUNROOF_OPEN': ('AE4C8888000000', 11, '썬루프를 열었습니다'), 'SUNROOF_CLOSE': ('AE4C4444000000', 11, '썬루프를 닫았습니다'),
@@ -41,6 +46,8 @@ WHY = {'not_in_park': '기어가 P가 아니라서 보내지 않았습니다', '
        'send_failed': '보드가 신호를 내보내지 못했습니다'}
 REFUSED = {'cooldown': '앞 명령 뒤 3초가 지나지 않아 보내지 않았습니다', 'busy': '보드가 다른 명령을 보내는 중이라 보내지 않았습니다',
            'board_busy': '보드가 업데이트 중이라 보내지 않았습니다'}
+DRIVE_READ_S = 10    # 시동이 켜진 동안 보드의 값을 한 번에 읽는 사이. 실시간으로 받지 않아 진동·깜빡이에 자리가 남는다
+FORCED_S = 3         # 잠긴 채 문이 열리고 이만큼 지나도 잠겨 있으면 알린다. 안에서 열면 그 사이에 잠금이 풀린다
 WAKE_LIMIT_S = 55   # 자던 동글에 붙기까지. 서버는 90초 안에 결과가 없으면 '모름'으로 알린다
 # 이름: (ID, 자리, 배율, 더하기, 무효 표시). ID는 우선순위와 보낸 모듈을 뺀 29비트 가운데 부분이다. 맥 앱 CarStatus와 같은 자리.
 FIELDS = {
@@ -57,10 +64,16 @@ FIELDS = {
   'frontLeftKpa': (0x3D4000, 0xFF << 24, 4, 0, 1 << 40), 'rearLeftKpa': (0x3D4000, 0xFF << 16, 4, 0, 1 << 40),
   'frontRightKpa': (0x3D4000, 0xFF << 8, 4, 0, 1 << 40), 'rearRightKpa': (0x3D4000, 0xFF, 4, 0, 1 << 40),
   # 바깥은 계기판에 나오는 보정값, 천장은 공조가 셈한 추정값이다. 세워 둔 동안에는 차가 깰 때마다 새로 온다
-  'outside': (0x424000, 0xFF00, 0.5, -40, 1 << 16), 'ceiling': (0x440000, 0xFF00, 0.5, -40, 0),
+  'outside': (0x424000, 0xFF00, 0.5, -40, 1 << 16), 'ceiling': (0x440000, 0xFF00, 0.5, -40, 0), 'cabin': (0x440000, 0xFF0000, 0.5, -40, 1 << 50),
+  # 공조. 바람은 송풍기 세기(%), 히터는 히터로 들어가는 물의 온도
+  'fan': (0x814000, 0xFF << 16, 100 / 255, 0, 0), 'rearFan': (0x814000, 0xFF, 100 / 255, 0, 0), 'ac': (0x814000, 1 << 29, 1, 0, 0),
+  'rearDefrost': (0x814000, 1 << 30, 1, 0, 0), 'heater': (0x6D4000, 0xFF, 1, -40, 1 << 20), 'wheelHeat': (0x720000, 0x6 << 32, 1, 0, 0),
+  # 시트: 버튼에 켜진 불(앞·뒤), 원격시동 때는 불이 꺼져 있어 공조가 스스로 정한 단계를 본다
+  'frontSeats': (0x722000, 0xFFFFFFFF, 1, 0, 0), 'rearSeats': (0x768000, 0xFFFFFFFF, 1, 0, 0), 'autoSeats': (0x42A000, 0xFFFF, 1, 0, 0),
   # 아래 셋은 콤마가 직접 듣는 고속 CAN이다. 배터리 센서 값이고, 차가 깨어 있을 때만 흐른다
   'charge': (0x4ED, 0xFFFF << 32, 0.01, 0, 0), 'batteryTemp': (0x4ED, 0xFF, 1, -40, 0), 'health': (0x4EF, 0xFF << 8, 100 / 255, 0, 0)}
 HIGH = {0x4ED: 7, 0x4EF: 4}   # 고속 CAN 신호와 길이
+BELTS, DOOR_BITS = 0x12A, {'doorRearLeft': (1, 1), 'doorFrontLeft': (1, 2), 'doorFrontRight': (1, 4), 'doorRearRight': (2, 0x80)}   # 고속 CAN의 문 네 짝(8바이트)
 IDS = {f[0] for f in FIELDS.values()}
 WINDOWS = ('windowFrontLeft', 'windowFrontRight', 'windowRearLeft', 'windowRearRight')
 TANK_L = 82.1   # 이 차 연료 탱크. 멀티팩이 차에서 읽어 준 값(12/22)
@@ -85,15 +98,18 @@ class CarState:
 
   def __init__(self, path=None):
     self.path, self.seen, self.dongle = path, {}, {}
+    self.known, self.events, self.asked, self.opened = {}, [], {}, None   # 마지막으로 안 상태, 아직 안 올린 활동, 우리가 시킨 것, 잠긴 채 열린 문
     with suppress(OSError, ValueError, TypeError, AttributeError):
       d = json.loads(Path(path).read_text())
-      self.seen = {int(k): (float(t), bytes.fromhex(x)) for k, (t, x) in d['seen'].items() if int(k) in IDS}
+      self.seen = {int(k): (float(t), bytes.fromhex(x)) for k, (t, x) in d['seen'].items() if int(k) in IDS and self.usable(int(k), bytes.fromhex(x))}
       self.dongle = dict(d['dongle'])
+      self.known, self.events = dict(d.get('known', {})), list(d.get('events', []))
 
   def save(self):
     if self.path:
       tmp = Path(f'{self.path}.tmp')
-      tmp.write_text(json.dumps({'seen': {k: (t, x.hex()) for k, (t, x) in self.seen.items()}, 'dongle': self.dongle}))
+      tmp.write_text(json.dumps({'seen': {k: (t, x.hex()) for k, (t, x) in self.seen.items()}, 'dongle': self.dongle,
+                                 'known': self.known, 'events': self.events}))
       os.replace(tmp, self.path)
 
   @staticmethod
@@ -103,7 +119,9 @@ class CarState:
       return bool(data[0] & 0x80)
     if ident in (0x448000, 0x6C0000, 0x3D4000):
       return any(data)
-    if ident in (0x424000, 0x440000):
+    if ident == 0x440000:   # 0x08은 재지 않는다는 표시. 시동이 꺼지면 공조가 셈을 멈추고 옛 값을 그대로 내보낸다
+      return len(data) == 7 and data[-2] != 0 and not data[0] & 0x08
+    if ident == 0x424000:
       return len(data) > 2 and data[-2] != 0
     if ident in HIGH:
       return len(data) == HIGH[ident] and (0 < data[2] if ident == 0x4EF else 0 < int.from_bytes(data[1:3], 'big') <= 10000 and 0 < data[6] < 0xFF)
@@ -125,8 +143,12 @@ class CarState:
 
   def hear(self, frames, now):
     """고속 CAN에서 들은 {ID: 값}."""
+    if len(belts := frames.get(BELTS, b'')) == 8:   # 시동이 켜진 동안 저속 쪽은 가끔만 읽으므로, 잠깐 열렸다 닫힌 문은 여기서 안다
+      for name, (byte, bit) in DOOR_BITS.items():
+        if self.flag(name) not in (None, is_open := bool(belts[byte] & bit)):
+          self.seen[FIELDS[name][0]] = now, bytes([0x80 | is_open])
     for ident, data in frames.items():
-      if self.usable(ident, data):
+      if ident in HIGH and self.usable(ident, data):
         self.seen[ident] = now, data
 
   def note_lock(self, path):
@@ -152,8 +174,78 @@ class CarState:
     v = self.value(name)
     return None if v is None else v != 0
 
-  def data(self, asleep):
-    """앱에 보낼 상태. 모르는 값은 키를 넣지 않는다."""
+  # ── 활동 기록 ──
+  def facts(self):
+    """켜짐·꺼짐으로 말할 수 있는 상태와 그것을 알려 준 신호. 잠금을 맨 앞에 둔다: 풀고 여는 것이 한꺼번에 와도 '잠긴 채 열림'으로 보지 않는다."""
+    power, engine, windows = self.value('power'), self.value('engine'), [self.flag(w) for w in WINDOWS]
+    return {'lock': ({2: True, 1: False}.get(self.value('lock')), 0x414000), 'remote': (self.flag('remote'), 0x390000),
+            'engine': (None if power is None or engine is None else power != 0 and engine != 0, 0x2CA000),
+            **{k: (self.flag(k), FIELDS[k][0]) for k in (*DOORS, 'trunk', 'hood')},
+            'windows': (None if None in windows else any(windows), 0x64A000)}
+
+  def add(self, kind, on, at, **more):
+    self.events = [*self.events, {'id': f'{round(at * 1000)}-{kind}', 'at': round(at * 1000), 'kind': kind, 'on': on, **more}][-100:]
+
+  def notice(self, now, parked):
+    """앞서 본 것과 달라진 것을 적고 그 이름들을 돌려준다. 처음 안 것은 바뀐 것이 아니다."""
+    changed = []
+    for kind, (on, ident) in self.facts().items():
+      if on is None or on == self.known.get(kind):
+        continue
+      first, self.known[kind] = kind not in self.known, on
+      if first:
+        continue
+      at, by = self.seen[ident][0], None
+      if kind in self.asked and self.asked[kind][0] == on and 0 <= now - self.asked[kind][1] < 60:
+        by = self.asked.pop(kind)[2]
+      self.add(kind, on, at, **({'by': by} if by else {}))
+      changed.append(kind)
+      if on and kind in (*DOORS, 'hood') and parked and self.known.get('lock') and not self.known.get('engine'):
+        self.opened = self.opened or (kind, at, now)
+    if self.opened and now - self.opened[2] >= FORCED_S:
+      (part, at, _), self.opened = self.opened, None
+      if self.known.get('lock') and parked:
+        self.add('forced', True, at, part=part)
+        changed.append('forced')
+    return changed
+
+  def climate(self, running, remote):
+    """공조. 시동이 꺼져 있으면 온도만 남긴다. 실내 온도는 공조가 도는 동안만 재므로 언제 잰 것인지 함께 준다."""
+    v, known = self.value, lambda d: {k: x for k, x in d.items() if x is not None and x != {}}
+    out = {'outsideC': v('outside'), 'cabinC': v('cabin'), 'ceilingC': v('ceiling')}
+    out = {k: None if x is None else round(x, 1) for k, x in out.items()}
+    if 0x440000 in self.seen:
+      out['cabinAt'] = round(self.seen[0x440000][0] * 1000)
+    fan = v('fan')
+    if running is None or fan is None:
+      return known(out)
+    out['on'] = bool(running and fan >= 1)
+    if not running:
+      return known(out)
+    outside, heater, ac = out['outsideC'], v('heater'), self.flag('ac')
+    # 히터를 켰다는 신호는 따로 없다. 바깥이 쌀쌀한데 바람이 나오면 난방, 그렇지 않고 에어컨이 돌면 냉방으로 본다
+    if out['on']:
+      out['mode'] = 'heat' if outside is not None and outside < 20 else 'cool' if ac else 'fan'
+    rear = v('rearFan')
+    out |= {'fanPercent': round(fan), 'rearFanPercent': None if rear is None else round(rear), 'ac': ac, 'rearDefrost': self.flag('rearDefrost'),
+            'wheelHeat': self.flag('wheelHeat'), 'heaterC': None if heater is None else round(heater), 'seats': known(self.seats(remote))}
+    return known(out)
+
+  def seats(self, remote):
+    lit = lambda mode, level: {'mode': 'vent' if mode & 1 else 'heat', 'level': (level & 0x1F).bit_count()} if level & 0x1F else {'level': 0}  # noqa: E731
+    front, rear, auto, out = self.value('frontSeats'), self.value('rearSeats'), self.value('autoSeats'), {}
+    for raw, names in ((front, ('frontLeft', 'frontRight')), (rear, ('rearLeft', 'rearRight'))):
+      if raw is not None:
+        b = int(raw).to_bytes(4, 'big')
+        out |= {names[0]: lit(b[0], b[2]), names[1]: lit(b[1], b[3])}
+    if remote and auto is not None:
+      a = int(auto)
+      for name, level, mode in (('frontLeft', a >> 11 & 7, a >> 6 & 3), ('frontRight', a >> 8 & 7, a >> 14 & 3)):
+        out[name] = {'mode': 'vent' if mode == 2 else 'heat', 'level': level} if level else {'level': 0}
+    return out
+
+  def data(self, asleep, live=False):
+    """앱에 보낼 상태. 모르는 값은 키를 넣지 않는다. live: 지금 보드에 붙어 있어, 바뀌면 바로 안다."""
     v, out = self.value, {}
     number = lambda x, n=0: None if x is None else round(x, n) if n else round(x)  # noqa: E731
     known = lambda d: {k: x for k, x in d.items() if x is not None and x != {}}  # noqa: E731
@@ -175,7 +267,7 @@ class CarState:
       'vehicleState': known({'engineRunning': None if power is None else power != 0 and bool(v('engine')) or bool(v('remote')),
                              'power': None if power is None else ('off', 'acc', 'on', 'crank')[int(power)],
                              'inPark': None if v('gear') is None else v('gear') == 1}),
-      'climate': known({'outsideC': number(v('outside'), 1), 'ceilingC': number(v('ceiling'), 1)}),
+      'climate': self.climate(None if power is None else power != 0 or bool(running), running),
       'maintenance': known({'oilLifePercent': number(v('oil'))}),
       'remoteStart': known({'active': running, 'remainingStarts': self.dongle.get('starts'),
                             'endsAt': round(ends_at * 1000) if running and ends_at else None}),
@@ -186,7 +278,7 @@ class CarState:
            'mileage': None if v('odometer') is None else f"{int(v('odometer')):,}", 'oil': details['maintenance'].get('oilLifePercent'),
            'range': details['fuel'].get('rangeKm'), 'battery_level': details['battery12v'].get('chargePercent')}
     out = {k: str(x) for k, x in out.items() if x is not None}
-    return {'source': 'carrot-b1', 'asleep': asleep, **out, 'details': known(details),
+    return {'source': 'carrot-b1', 'asleep': asleep, **({'live': True} if live else {}), **out, 'details': known(details),
             **({'last_update': datetime.fromtimestamp(last, KST).strftime('%Y-%m-%d %H:%M:%S')} if last else {})}
 
   def observed(self):
@@ -205,9 +297,9 @@ class HighSpeed:
     return self.pick(self.messaging.drain_sock_raw(self.sock), self.messaging.log_from_bytes)
 
   @staticmethod
-  def pick(packets, parse, marks=tuple(i.to_bytes(4, 'little') for i in HIGH)):
+  def pick(packets, parse, marks=tuple(i.to_bytes(4, 'little') for i in (*HIGH, BELTS))):
     return {c.address: bytes(c.dat) for raw in packets if any(m in raw for m in marks)
-            for c in parse(raw).can if c.src == 0 and c.address in HIGH}
+            for c in parse(raw).can if c.src == 0 and (c.address in HIGH or c.address == BELTS)}
 
 
 SYSTEMS = {'P': '파워트레인', 'C': '섀시', 'B': '차체', 'U': '차량 통신'}
@@ -391,6 +483,8 @@ class Remote:
     self.tasks, self.replies, self.kick = set(), asyncio.Queue(), asyncio.Event()
     self.board_lock, self.dongle_lock = asyncio.Lock(), asyncio.Lock()
     self.sent, self.sent_at, self.streaming, self.poll_at = None, 0., None, 0.
+    self.sent_quick, self.roof_at, self.linked_at, self.missed = None, 0., 0., False   # missed: 마지막 올리기가 안 됐다
+    self.calm = lambda: True   # b1_alerts가 넣는다. 깜빡이를 켜는 중이면 거짓
     self.look, self.waking = not {'faults', 'starts'} <= self.car.dongle.keys(), False   # 고장코드나 원격시동 횟수를 읽은 적이 없으면 켜지고 나서 한 번 읽는다
 
   # ── 보드 쪽에서 불린다 ──
@@ -440,6 +534,11 @@ class Remote:
     task.add_done_callback(self.tasks.discard)
     return task
 
+  def asks(self, command, who):
+    if command in CHANGES:
+      kind, on = CHANGES[command]
+      self.car.asked[kind] = on, self.clock(), who
+
   async def ordered(self, command, ident):
     """앱에서 온 명령: 서버 허락 → 실행 → 새 상태 → 결과."""
     if not self.phone():
@@ -454,7 +553,10 @@ class Remote:
     if allowed != 200:
       self.log(f'b1_remote: {command} 서버가 허락하지 않음 ({allowed})')
       return
+    self.asks(command, 'phone')
     status, message = await self.outcome(command)
+    if status == 'failed' and command in CHANGES:
+      self.car.asked.pop(CHANGES[command][0], None)
     with suppress(Exception):
       await self.upload(force=True)   # 앱이 결과를 보고 바로 새 상태를 읽는다
     for wait in (1, 2, 4, 0):
@@ -606,6 +708,10 @@ class Remote:
       raise NotSent(reason(text, WHY | REFUSED) or '보드가 거절해 보내지 않았습니다')
     if f'] {tag} ABORTED' in text and (why := reason(text, WHY)):   # 이 까닭들은 요청을 내보내기 전에만 나온다
       raise NotSent(why)
+    if 'was=' in text:   # 트렁크만. 이미 그 상태면 차가 거절하거나 가만히 있다
+      raise NotSent('트렁크가 이미 ' + ('열려 있습니다' if command == 'TRUNK_OPEN' else '닫혀 있습니다'))
+    if f'] {tag} DENIED' in text:
+      raise NotSent('트렁크가 거절해 움직이지 않았습니다')
     if f'] {tag} NO_REACTION' in text:
       if command == 'VEHICLE_START':
         raise Unknown('요청은 전달됐지만 시동이 걸렸다는 신호가 없습니다. 차를 확인하세요. 원격시동을 두 번 쓰면 차에서 시동을 한 번 켰다 꺼야 다시 됩니다')
@@ -721,28 +827,51 @@ class Remote:
     self.streaming = on
     await self.board.send(STREAM, bytes([on]))
 
+  def live(self):
+    """보드에 붙어 있나. 잠깐 끊긴 것은 붙어 있는 것으로 친다."""
+    if self.connected():
+      self.linked_at = self.clock()
+    return self.clock() - self.linked_at < 60
+
   async def upload(self, force=False):
     self.car.note_lock(LOCK_STATUS)
     now, observed = self.clock(), self.car.observed()
     if observed is None:
       return
-    data = self.car.data(self.asleep())
+    changed = self.car.notice(now, self.onroad is False)
+    if 'remote' in changed:
+      self.car.dongle.pop('ends_at', None)
+      if self.car.known['remote'] and not self.busy:   # 차 열쇠로 건 원격시동. 앱으로 건 것은 명령이 끝나고 읽는다
+        self.begin(self.read_dongle(faults=False))
+    data = self.car.data(self.asleep(), self.live())
     # 전압·주행 가능 거리·시각은 늘 조금씩 흔들린다. 그것만 바뀌면 천천히 올린다.
     details = {k: x for k, x in data['details'].items() if k != 'fuel'}
     details['battery12v'] = {k: x for k, x in details.get('battery12v', {}).items() if k != 'voltageV'}
+    details['climate'] = {k: x for k, x in details.get('climate', {}).items() if k != 'cabinAt'}
     shape = json.dumps({**data, 'last_update': 0, 'battery': 0, 'range': 0, 'details': details}, sort_keys=True)
-    due = now - self.sent_at >= (30 if self.onroad else 4) if shape != self.sent else now - self.sent_at >= 300 and not data['asleep']
-    if not (force or due):
+    # 사람이 바로 알고 싶은 것. 달리는 중에도 바뀌는 대로 올린다
+    quick = json.dumps([data['asleep'], data.get('live'), *(details.get(k) for k in ('closures', 'vehicleState', 'remoteStart')),
+                        {k: x for k, x in details['climate'].items() if k in ('on', 'mode', 'ac', 'rearDefrost', 'wheelHeat', 'seats')}], sort_keys=True)
+    gap = now - self.sent_at
+    due = gap >= 2 if quick != self.sent_quick or self.car.events else gap >= (15 if self.onroad else 4) if shape != self.sent else \
+      gap >= (20 if self.car.known.get('remote') else 300) and not data['asleep']
+    if not (force or due and (gap >= 15 or not self.missed)):   # 인터넷이 없으면 드물게 다시 해 본다
       return
-    self.sent_at = now   # 실패해도 바로 되풀이하지 않는다
+    self.sent_at, self.missed = now, True
     self.car.save()
-    body = {'observedAt': datetime.fromtimestamp(observed, timezone.utc).isoformat().replace('+00:00', 'Z'), 'data': data}
+    events = self.car.events[-40:]
+    body = {'observedAt': datetime.fromtimestamp(observed, timezone.utc).isoformat().replace('+00:00', 'Z'), 'data': data, **({'events': events} if events else {})}
     if await asyncio.to_thread(self.cloud.post, '/api/vehicle/status', body) == 200:
-      self.sent = shape
+      self.sent, self.sent_quick, self.missed = shape, quick, False
+      if events:
+        done = {e['id'] for e in events}
+        self.car.events = [e for e in self.car.events if e['id'] not in done]
+        self.car.save()
 
   def set_onroad(self, onroad):
     if onroad != self.onroad:
       if onroad:
+        self.roof_at = 0
         for k in ('sunroof', 'starts', 'ends_at'):   # 달리는 동안 바뀔 수 있다. 썬루프는 obd_control이 붙으면 1분마다, 나머지는 시동을 끈 뒤 다시 읽는다
           self.car.dongle.pop(k, None)
       elif self.onroad is not None:
@@ -750,7 +879,7 @@ class Remote:
       self.onroad = onroad
 
   async def watch(self):
-    """붙어 있는 동안 상태를 받고, 바뀌면 올린다. 달리는 중에는 1분에 한 번만 받아 진동·깜빡이에 자리를 비운다."""
+    """붙어 있는 동안 상태를 받고, 바뀌면 올린다. 시동이 켜진 동안에는 실시간으로 받지 않고 보드가 기억한 값만 가끔 읽어 진동·깜빡이에 자리를 비운다."""
     while True:
       await self.sleep(1)
       try:
@@ -764,16 +893,16 @@ class Remote:
           now = self.clock()
           if not self.onroad and self.streaming is not True:
             await self.stream(True)
-          elif self.onroad and self.streaming is not False:
-            if self.streaming is None:
-              await self.stream(True)
-              await self.sleep(1)   # 기억된 값 전체가 오는 시간
-            await self.stream(False)
-            self.poll_at = now + 60
-            if lamps_state() == 'linked':
+          elif self.onroad:
+            if self.streaming is not False:
+              await self.stream(False)
+              self.poll_at = 0
+            if now >= self.poll_at and self.calm():
+              self.poll_at = now + DRIVE_READ_S
+              await self.board.send(SNAPSHOT)
+            if now >= self.roof_at and lamps_state() == 'linked':
+              self.roof_at = now + 60
               await self.read_dongle()
-          elif self.onroad and now >= self.poll_at:
-            self.streaming = None
         if self.look and self.onroad is False:
           self.look = False
           await self.sleep(8)   # obd_control이 동글을 놓는 시간
@@ -844,6 +973,7 @@ class Remote:
       if cloud:
         self.begin(self.ordered(command, str(m['id'])))
         return
+      self.asks(command, 'near')
       status, message = await self.begin(self.outcome(command))
       writer.write((json.dumps({'status': status, 'message': message}, ensure_ascii=False) + '\n').encode())
       await writer.drain()

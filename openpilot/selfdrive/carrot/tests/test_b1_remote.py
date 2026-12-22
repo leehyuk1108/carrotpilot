@@ -69,14 +69,15 @@ def test_battery_sensor_values_from_the_high_speed_bus():
   assert c.data(True)['details']['battery12v']['chargePercent'] == 95 and c.value('batteryTemp') == 32 and c.value('health') > 70
 
 
-def test_outside_and_ceiling_temperature():
+def test_outside_and_cabin_temperature():
   assert 'climate' not in car().data(True)['details']
-  c = car(**{'0x424000': '045c7f', '0x440000': '08000000898645'})                  # 12/22 20:37 시동을 막 끈 때
-  assert c.data(True)['details']['climate'] == {'outsideC': 6.0, 'ceilingC': 27.0}
+  c = car(**{'0x424000': '045c7f', '0x440000': '10000000898645'})                  # 12/22 20:37 시동이 켜져 있을 때
+  same = {'outsideC': 6.0, 'cabinC': 28.5, 'ceilingC': 27.0, 'cabinAt': 1000_000}
+  assert c.data(True)['details']['climate'] == same
   c.take([frame(0x440000, '00000000000000'), frame(0x424000, '000000')], False, 2000, None)
-  assert c.data(True)['details']['climate'] == {'outsideC': 6.0, 'ceilingC': 27.0}   # 빈 값은 버린다
-  c.take([frame(0x440000, '08000000504a2d'), frame(0x424000, '043c3c')], False, 2000, None)
-  assert c.data(True)['details']['climate'] == {'outsideC': -10.0, 'ceilingC': -3.0}
+  assert c.data(True)['details']['climate'] == same                                # 빈 값은 버린다
+  c.take([frame(0x440000, '10000000504a2d'), frame(0x424000, '043c3c')], False, 2000, None)
+  assert c.data(True)['details']['climate'] == {'outsideC': -10.0, 'cabinC': 0.0, 'ceilingC': -3.0, 'cabinAt': 2000_000}
   assert car(**{'0x424000': '055c7f'}).data(True)['details'].get('climate') is None  # 무효 표시
 
 
@@ -89,6 +90,7 @@ def test_only_packets_with_battery_signals_are_opened():
   packets = [b'..' + (0x130).to_bytes(4, 'little') + b'..', b'..' + (0x4ED).to_bytes(4, 'little') + b'..']
   assert b1.HighSpeed.pick(packets, parse) == {0x4ED: b'y'} and opened == packets[1:]
   assert b1.HighSpeed.pick([], parse) == {}
+  assert len(b1.HighSpeed.pick([(0x12A).to_bytes(4, 'little')], lambda raw: NS(can=[NS(src=0, address=0x12A, dat=b'12345678')]))) == 1
 
 
 def test_remembered_values_keep_their_time(tmp_path):
@@ -248,7 +250,7 @@ class Board:
     self.says = {0x80: ['[tx] ARMED 15s'], **{b1.CAR_COMMANDS[k][0]: v for k, v in says.items()}}
 
   async def send(self, op, body=b''):
-    self.sent.append((op, body[0]))
+    self.sent.append((op, body[0] if body else None))
     if op == b1.CAR:
       for t in self.says.get(body[0], []):
         self.remote.lost() if t is None else self.remote.reply(op, 0, t)
@@ -456,12 +458,12 @@ def test_status_is_uploaded_when_it_changes(tmp_path):
     return len(r.cloud.posts) - n
   assert tick(0) == 1 and tick(10) == 0
   assert tick(10, **{'0x248000': '000070a6a6e100'}) == 0                            # 전압만 흔들리면 기다린다
-  assert tick(10, **{'0x414000': '00010000'}) == 1 and tick(1, **{'0x414000': '0000fb07'}) == 0 and tick(4) == 1
+  assert tick(10, **{'0x414000': '00010000'}) == 1 and tick(1, **{'0x414000': '0000fb07'}) == 0 and tick(1) == 1
   assert tick(301) == 1
   body = r.cloud.posts[-1][1]
   assert body['observedAt'].endswith('Z') and body['data']['battery'] == '14.2'
   r.set_onroad(True)
-  assert tick(10, **{'0x414000': '00010000'}) == 0 and tick(30) == 1                # 달리는 중에는 천천히
+  assert tick(10, **{'0x3d4000': '24243f3d433d'}) == 0 and tick(5) == 1             # 달리는 중에는 천천히
 
 
 # ── 넘겨주기 ──
@@ -471,7 +473,7 @@ def test_relay_text():
   for command in (*b1.CAR_COMMANDS, *b1.MOVES, 'REFRESH'):                          # 글 길이마다 끝맺음이 다르다
     for n in range(4):
       assert b1.decode(pack({'id': ident + 'a' * n, 'command': command})) == (command, ident + 'a' * n)
-  for bad in ({'id': ident, 'command': 'TRUNK_OPEN'}, {'id': 'a b', 'command': 'DOOR_LOCK'}, {'command': 'DOOR_LOCK'}, [], {'id': ident, 'command': ['DOOR_LOCK']}):
+  for bad in ({'id': ident, 'command': 'HOOD_OPEN'}, {'id': 'a b', 'command': 'DOOR_LOCK'}, {'command': 'DOOR_LOCK'}, [], {'id': ident, 'command': ['DOOR_LOCK']}):
     assert b1.decode(pack(bad)) is None
   assert b1.decode(b1.PREFIX + '***') is None
 
@@ -681,3 +683,192 @@ def test_hazards_need_newer_firmware(tmp_path, monkeypatch, firmware, side, answ
   r = make(tmp_path, onroad=True)
   r.board.firmware = firmware
   assert asyncio.run(r.cluster(side)) == answer
+
+
+# ── 공조 ──
+RUN = {'0x242000': '02', '0x2ca000': '40000000000100', '0x424000': '045b7b', '0x440000': '10000000756b3c', '0x814000': 'a0680000', '0x6d4000': '00007d',
+       '0x720000': '1e00000000', '0x722000': '0c092c3c', '0x768000': '0c003c00', '0x42a000': '0000'}
+
+
+def test_climate_while_the_engine_runs():
+  c = car(**RUN).data(False)['details']['climate']
+  assert (c['outsideC'], c['cabinC'], c['ceilingC'], c['cabinAt']) == (5.5, 18.5, 13.5, 1000_000)
+  assert (c['on'], c['mode'], c['fanPercent'], c['ac'], c['rearDefrost'], c['wheelHeat'], c['heaterC']) == (True, 'heat', 41, True, False, True, 85)
+  assert c['seats'] == {'frontLeft': {'mode': 'heat', 'level': 2}, 'frontRight': {'mode': 'vent', 'level': 3},
+                        'rearLeft': {'mode': 'heat', 'level': 3}, 'rearRight': {'level': 0}}
+  assert car(**RUN | {'0x424000': '04915b'}).data(False)['details']['climate']['mode'] == 'cool'      # 바깥 32.5°C, 에어컨 켜짐
+  assert car(**RUN | {'0x424000': '04915b', '0x814000': '00680000'}).data(False)['details']['climate']['mode'] == 'fan'
+  still = car(**RUN | {'0x814000': '20000000'}).data(False)['details']['climate']
+  assert still['on'] is False and 'mode' not in still and still['seats']['frontLeft']['level'] == 2
+
+
+def test_climate_of_a_remote_start():
+  c = car(**RUN | {'0x242000': '00', '0x390000': '03', '0x814000': '00680000', '0x720000': '0600000000', '0x722000': '00000000', '0x768000': '00000000', '0x42a000': '1840'})
+  d = c.data(False)['details']
+  assert d['climate']['on'] and d['climate']['wheelHeat'] and d['climate']['seats']['frontLeft'] == {'mode': 'heat', 'level': 3}
+  assert d['climate']['seats']['frontRight'] == {'level': 0} and d['vehicleState']['engineRunning']
+  for raw, left, right in (('0840', 1, 0), ('1040', 2, 0), ('5240', 2, 2), ('5b40', 3, 3), ('0000', 0, 0)):          # 12/22~12/23 이 차에서 나온 값
+    c.take([frame(0x42A000, raw)], False, 1000, None)
+    assert [c.seats(True)[k]['level'] for k in ('frontLeft', 'frontRight')] == [left, right]
+  c.take([frame(0x42A000, '1880')], False, 1000, None)
+  assert c.seats(True)['frontLeft'] == {'mode': 'vent', 'level': 3} and c.seats(False)['frontLeft'] == {'level': 0}
+
+
+def test_a_parked_car_keeps_only_the_last_measured_cabin(tmp_path):
+  c = car(**RUN)
+  c.take([frame(0x440000, '08000000837c40'), frame(0x242000, '00')], False, 2000, None)                              # 08: 재지 않고 옛 값을 내보내는 중
+  d = c.data(False)['details']['climate']
+  assert d == {'outsideC': 5.5, 'cabinC': 18.5, 'ceilingC': 13.5, 'cabinAt': 1000_000, 'on': False}
+  p = tmp_path / 'car.json'
+  p.write_text(json.dumps({'seen': {str(0x440000): (1000, '08000000837c40'), str(0x424000): (1000, '045b7b')}, 'dongle': {}}))
+  assert list(CarState(p).seen) == [0x424000]                                                                         # 앞 판이 남긴 무효 값
+
+
+# ── 활동 기록 ──
+def test_what_changed_is_noted_once(tmp_path):
+  c = car(**{'0x2ca000': '00000000000100'})
+  c.path = tmp_path / 'car.json'
+  put = lambda t, **x: c.take([frame(int(i, 16), d) for i, d in x.items()], False, t, None)  # noqa: E731
+  told = lambda: [(e['kind'], e['on'], e['at'], e.get('by')) for e in c.events]              # noqa: E731
+  assert c.notice(1000, True) == [] and not c.events                                                                  # 처음 안 것은 바뀐 것이 아니다
+  put(1010, **{'0x414000': '00010000'})
+  c.asked['lock'] = True, 1009, 'near'
+  assert c.notice(1010, True) == ['lock'] and c.notice(1011, True) == [] and told() == [('lock', True, 1010_000, 'near')]
+  put(1100, **{'0x414000': '0000fb07', '0x630000': '81'})
+  c.asked['lock'] = False, 1000, 'phone'                                                                              # 오래전에 시킨 것은 상관없다
+  assert c.notice(1100, True) == ['lock', 'doorFrontLeft'] and told()[1:] == [('lock', False, 1100_000, None), ('doorFrontLeft', True, 1100_000, None)]
+  put(1110, **{'0x630000': '80', '0x242000': '02', '0x2ca000': '40000000000100'})
+  assert c.notice(1110, False) == ['engine', 'doorFrontLeft']
+  c.save()
+  again = CarState(c.path)
+  assert again.events == c.events and again.known == c.known and again.notice(1111, False) == []
+  assert len({e['id'] for e in c.events}) == len(c.events) == 5
+
+
+@pytest.mark.parametrize('lock, parked, unlocks, tells', [
+  ('00010000', True, False, True), ('00010000', True, True, False), ('00010000', False, False, False), ('0000fb07', True, False, False)])
+def test_a_door_opened_while_locked(lock, parked, unlocks, tells):
+  c = car(**{'0x414000': lock, '0x2ca000': '00000000000100'})
+  c.notice(1000, parked)
+  c.take([frame(0x2F6000, '01')], False, 1010, None)
+  c.notice(1010, parked)
+  if unlocks:                                                                                                         # 안에서 열면 문이 열린 뒤에 잠금이 풀리기도 한다
+    c.take([frame(0x414000, '0000fb07')], False, 1011, None)
+  c.notice(1012, parked)
+  assert not [e for e in c.events if e['kind'] == 'forced']
+  c.notice(1014, parked)
+  c.notice(1020, parked)
+  assert [(e['part'], e['at']) for e in c.events if e['kind'] == 'forced'] == ([('doorFrontRight', 1010_000)] if tells else [])
+
+
+def test_doors_from_the_high_speed_bus():
+  c = car()
+  shut, right, rear = '0000000000000000', '0004000000000000', '0000800000000000'
+  hear = lambda x, t: c.hear({b1.BELTS: bytes.fromhex(x)}, t)  # noqa: E731
+  hear(shut, 1005)
+  assert c.seen[0x2F6000][0] == 1000                                                                                   # 같은 값이면 그대로 둔다
+  hear(right, 1010)
+  assert c.flag('doorFrontRight') and c.seen[0x2F6000][0] == 1010 and not c.flag('doorFrontLeft')
+  hear(rear, 1011)
+  assert c.flag('doorRearRight') and c.flag('doorFrontRight') is False
+  hear('ff', 1012)
+  assert CarState().hear({b1.BELTS: bytes.fromhex(right)}, 1) is None and b1.BELTS not in c.seen
+
+
+def test_events_stay_until_the_server_has_them(tmp_path):
+  r = make(tmp_path, **{'0x2ca000': '00000000000100'})
+  now = [1000.]
+  r.clock = lambda: now[0]
+  answer = [200]
+  post = r.cloud.post
+  r.cloud.post = lambda path, body: (post(path, body), answer[0])[1]
+
+  def tick(seconds, **change):
+    now[0] += seconds
+    r.status(NS(uptime=100, rate=50))
+    r.frames([frame(int(i, 16), d) for i, d in change.items()], False)
+    n = len(r.cloud.posts)
+    asyncio.run(r.upload())
+    return [b for _, b in r.cloud.posts[n:]]
+  assert 'events' not in tick(1)[0]
+  answer[0] = 503
+  assert [e['kind'] for e in tick(5, **{'0x414000': '00010000'})[0]['events']] == ['lock'] and len(r.car.events) == 1
+  assert tick(5) == []                                                                                                # 안 되면 15초 뒤에
+  answer[0] = 200
+  assert len(tick(11)[0]['events']) == 1 and r.car.events == [] and tick(3) == []
+
+
+def test_a_lock_is_told_at_once_even_while_driving(tmp_path):
+  r = make(tmp_path, onroad=True, **RUN)
+  now = [1000.]
+  r.clock = lambda: now[0]
+
+  def tick(seconds, **change):
+    now[0] += seconds
+    r.status(NS(uptime=100, rate=50))
+    r.frames([frame(int(i, 16), d) for i, d in change.items()], False)
+    n = len(r.cloud.posts)
+    asyncio.run(r.upload())
+    return len(r.cloud.posts) - n
+  assert tick(0) == 1
+  assert tick(2, **{'0x414000': '00010000'}) == 1                                                                     # 출발하며 잠김
+  assert tick(3, **{'0x424000': '045c7b'}) == 0 and tick(12) == 1                                                     # 온도는 15초마다
+
+
+@pytest.mark.parametrize('by_phone', [True, False])
+def test_time_left_is_read_for_any_remote_start(tmp_path, by_phone):
+  r = make(tmp_path, {'VEHICLE_START': ['[tx] RSON OK ']}, **{'0x2ca000': '00000000000100'})
+  r.car.dongle.update(starts=2, ends_at=5, faults=[])
+  reads = []
+
+  async def read(faults=True):
+    reads.append(faults)
+  r.read_dongle = read
+
+  async def go():
+    await r.upload()
+    r.frames([frame(0x390000, '03')], False)
+    if by_phone:
+      await r.begin(r.ordered('VEHICLE_START', 'x' * 12))
+    else:
+      await r.upload(force=True)
+    await asyncio.gather(*r.tasks)
+  asyncio.run(go())
+  assert reads == [False] and 'ends_at' not in r.car.dongle
+  assert [e.get('by') for _, b in r.cloud.posts for e in b.get('events', []) if e['kind'] == 'remote'] == ['phone' if by_phone else None]
+
+
+# ── 트렁크 ──
+@pytest.mark.parametrize('command, text, status, words', [
+  ('TRUNK_OPEN', '[tx] TRUNK OK req=ack bcm=yes bcm_ms=20 open_ms=190', 'done', '열었습니다'),
+  ('TRUNK_CLOSE', '[tx] TRUNK_CLOSE OK req=ack bcm=yes bcm_ms=20 close_ms=300', 'done', '닫고 있습니다'),
+  ('TRUNK_OPEN', '[tx] TRUNK DENIED req=ack bcm=no was=open', 'failed', '이미 열려'),
+  ('TRUNK_CLOSE', '[tx] TRUNK_CLOSE NO_REACTION req=ack bcm=no was=closed', 'failed', '이미 닫혀'),
+  ('TRUNK_OPEN', '[tx] TRUNK DENIED req=ack bcm=no nrc=22', 'failed', '거절해'),
+  ('TRUNK_OPEN', '[tx] TRUNK NO_REACTION req=ack bcm=no', 'unknown', '응답하지 않았습니다'),
+  ('TRUNK_OPEN', '[tx] TRUNK REFUSED unknown', 'failed', '보내지 않았습니다')])
+def test_trunk(tmp_path, command, text, status, words):
+  acks, sent = do(make(tmp_path, {command: [text]}), command)
+  assert acks[-1][0] == status and words in acks[-1][1] and sent == [0x80, b1.CAR_COMMANDS[command][0]]
+
+
+# ── 시동이 켜진 동안 읽기 ──
+def test_while_driving_the_board_is_read_in_one_go_and_never_during_a_blink(tmp_path, monkeypatch):
+  r = make(tmp_path, onroad=True)
+  now, naps, calm = [1000.], [0], [True]
+  r.clock, r.calm = lambda: now[0], lambda: calm[0]
+  monkeypatch.setattr(b1, 'lamps_state', lambda: None)
+
+  async def nap(s):
+    now[0] += s
+    naps[0] += 1
+    r.status(NS(uptime=100, rate=50))
+    if naps[0] == 41:
+      calm[0] = False
+    if naps[0] > 90:
+      raise asyncio.CancelledError
+  r.sleep = nap
+  with pytest.raises(asyncio.CancelledError):
+    asyncio.run(r.watch())
+  ops = [op for op, _ in r.board.sent]
+  assert r.board.sent[0] == (b1.STREAM, 0) and ops.count(b1.STREAM) == 1 and ops.count(b1.SNAPSHOT) == 4

@@ -232,6 +232,7 @@ async def drive(board, inputs, wanted, log, clock=time.monotonic, sleep=asyncio.
     values, side, lit = inputs.read()
     if remote:
       remote.set_onroad(inputs.onroad())
+      remote.calm = lambda: not inputs.lamps()[0] and not inputs.armed()   # 깜빡이를 켜는 동안에는 상태를 읽지 않는다
     parked = remote is not None and remote.onroad is False
     seat = rules.update(t, **values)            # 못 붙은 동안의 일은 지나간 것으로 친다. 붙자마자 몰아 울리지 않는다
     if board.state == 'connected':
