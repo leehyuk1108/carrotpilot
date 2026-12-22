@@ -3741,7 +3741,7 @@ async function renderItems(group, options = {}) {
       settingViewRuntime.mountLowCanBoard(currentItemContainer, LANG);   // the board first: the settings below need it
     }
     currentItemContainer.appendChild(el);
-    if (!detailMode && group === "OBD_MASTER" && name === "ObdControl") {
+    if (!detailMode && group === "OBD_DONGLE" && name === "ObdControl") {
       settingViewRuntime.mountObdDevices(currentItemContainer, LANG);
     }
     if (contextPanel) {

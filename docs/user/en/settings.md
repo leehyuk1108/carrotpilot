@@ -296,8 +296,7 @@ The current `carrot_settings.json` contains **225 parameters**. The driver-monit
 | Vehicle and hardware | 21 | Hyundai/Kia, CAN FD/HDA, radar, driver monitoring, vehicle assistance, device hardware |
 | Display | 36 | Information, path, brightness/on-road view, external HUD |
 | System | 15 | Recording/power, camera, driving model, network/map, sound, software |
-| OBD control | 8 | Interior lights, turn signals, high beam, reverse high beam (reverse lamps), light show, lamp test (GM only) |
-| Low-speed CAN | 2 | ESP32 board registration, seat vibration for comma alerts, phone app (GM only) |
+| Connected devices | 12 | **OBD dongle** (scanner registration, interior lights, turn signals, high beam, reverse high beam, light show, lamp test) and **ESP32 board (low-speed CAN)** (board registration, turn signal link test, seat vibration for comma alerts, phone app) (GM only) |
 
 ## Driving control
 
@@ -810,7 +809,16 @@ In this migration branch, `MaxTimeOffroadMin` supports up to `4320` minutes (thr
 
 Experimental DM switches to standard monitoring for 20 seconds only when moving traffic first appears after an absence. Additional vehicles do not extend it; experimental monitoring then resumes, with no empty-road bonus while traffic remains.
 
+## Connected devices
+
+Connects and sets up the two devices that join the comma over Bluetooth, in one place (OBD control and Low-speed CAN were merged on 2026-12-23). Shown on GM cars only.
+
+- **OBD dongle**: drives the exterior lamps and interior lights. Register the scanner at the top, then turn on features below it.
+- **ESP32 board (low-speed CAN)**: cluster turn arrows, seat vibration and the phone app. Connect the board at the top, then use the turn signal link test to see both devices work together.
+
 ## OBD control
+
+Found under **Settings → Connected devices → OBD dongle**.
 
 Settings that send commands to the car's body control module (BCM) through a Bluetooth OBD dongle in the OBD port (an ELM327 such as the iCarPro). The commands were found on the Traverse and, checked on six other Chevrolets on 2026-12-16, work on every GM car. For now it holds interior-light and turn-signal settings, the Carrot web high-beam flash button, reverse lamps kept on with a drive-screen button, a light show and a lamp test for finding the high beam, and the category is hidden on cars other than GM. All the settings share one dongle link.
 
@@ -828,7 +836,7 @@ The features that drive the turn lamps (keeping the turn signal on during lane c
 | Light show | `ObdLightShow` | About 20 s of the car's lamps switched on and off one by one, parked in P (plays once, then turns itself off) |
 | Lamp test | `ObdLampTest` | Light one bit at a time of the BCM command group that holds the high beam, upper brake lamp and reverse lamps (in P at a standstill only, back to 0 when the car is turned off) |
 
-- **Register an OBD scanner** (2026-12-15) — With a GM car's ignition on, shift to Park and disengage driving assistance. Enable Bluetooth on the comma and disconnect other OBD apps. In the local Carrot web interface, open **Settings → OBD Control → Device management → Find scanners**.
+- **Register an OBD scanner** (2026-12-15) — With a GM car's ignition on, shift to Park and disengage driving assistance. Enable Bluetooth on the comma and disconnect other OBD apps. In the local Carrot web interface, open **Settings → Connected devices → OBD dongle → Find scanners**.
   - After about eight seconds, check your adapter's address in the list of nearby Bluetooth devices (phones left out, named devices first); since 2026-12-16 the list is not filtered by name. Choose **Select → Register** even if only one appears. Registration connects to the adapter and checks only that it answers the ELM327 commands (`ELM` in the reset answer, `OK` to the ten protocol and address settings), so any adapter that takes them works whatever its name, over classic Bluetooth (RFCOMM channel 1) or BLE (GATT, from 2026-12-16). A listed device without a classic Class of Device is tried over BLE first, the rest over classic first, and the other way next if that fails. The way it answered is remembered for later connections, and Device management shows (BLE) after a BLE adapter's name. Over BLE it writes only to a serial-style service with a notify and a write characteristic (FFF0, FFE0, 18F0, the Vgate one and the like) or a vendor-specific one, never to a standard Bluetooth service such as a heart-rate monitor's. An adapter already connected to another device or app is not listed. Checked with an IOS-Vlink (BLE) on 2026-12-16 (the ELM327 check and voltage reads). If the adapter drops its answer to the service discovery on a first connection, it disconnects and connects once more. It checks the ELM327 adapter response and preserves the previous address if the check fails.
   - Existing registrations in `/data/obd_control/dongle_address` are preserved. **Standby** means a scanner is registered and no persistent link is currently needed. An OBD feature connects to the saved address when needed. **Reconnect** verifies the adapter and prompts an earlier retry.
   - To replace or **Forget** a scanner in use, switch off OBD control and wait for the connection to close. Registration is locked while control is being handed back to the car. Forgetting stops automatic connection until another scanner is registered.
@@ -918,21 +926,25 @@ The features that drive the turn lamps (keeping the turn signal on during lane c
 
 ## Low-speed CAN
 
-Connects a Carrot-B1 board (an ESP32 wired to the car's low-speed CAN) to the comma (2026-12-23). Shown on GM cars only; it does nothing on a car with no registered board. The low-speed CAN signals were confirmed on the Traverse. They have not been checked on other GM cars yet: register the board and try the **cluster arrow test** first.
+Found under **Settings → Connected devices → ESP32 board (low-speed CAN)**.
+
+Connects a Carrot-B1 board (an ESP32 wired to the car's low-speed CAN) to the comma (2026-12-23). Shown on GM cars only; it does nothing on a car with no registered board. The low-speed CAN signals were confirmed on the Traverse. They have not been checked on other GM cars yet: register the board and try the **turn signal link test** first.
 
 | Group | Parameter | Purpose |
 |---|---|---|
-| ESP32 board | (registration) | Find, connect and forget the board, see its link and firmware, test the cluster arrows |
+| ESP32 board | (registration) | Find, connect and forget the board, see its link and firmware, turn signal link test |
 | ESP32 board | `LowCanSeatAlerts` | Vibrate the driver's seat for comma alerts |
 | ESP32 board | `LowCanPhone` | Car status and door, start and window control from the phone app (My Traverse Next) |
 
-- **Connecting a board**: in the local Carrot web open **Settings → Low-speed CAN → ESP32 board → Find board**, then **Select → Connect**. Do it with the car parked; the ignition may be off.
+- **Connecting a board**: in the local Carrot web open **Settings → Connected devices → ESP32 board → Find board**, then **Select → Connect**. Do it with the car parked; the ignition may be off.
   - A new board must be connected within 3 minutes of powering on. For a board already registered to another device, open the comma registration window in the Carrot CAN Mac app and connect within 3 minutes.
   - The registration is saved only after the board answers with the new key. A comma registered earlier with CarrotCAN's `b1 enroll` needs nothing.
   - **Forget** stops seat vibration, cluster turn arrows and phone app control. The same board can be connected again without the window.
   - The board cannot be managed over remote access. Carrot web has no login on the local network, so there are no unlock or remote start buttons here.
 - **Cluster turn arrows**: while the comma flashes the exterior turn signals or hazards (lane changes, the Carrot web remote), the board flashes the cluster in step. The two belong together, so there is no separate switch. Left and right need board firmware tx13, hazards tx15.
-  - The **cluster arrow test** (left, right, hazards) works only with the ignition on and the car stopped. It flashes the cluster four times without the exterior lamps, and ends at once when the car moves or the comma starts a real signal.
+  - The **turn signal link test** (left, right, hazards) works only with the ignition on and the car in Park. The OBD dongle flashes the exterior lamps four times and the board flashes the cluster with them. OBD control must be on and both devices registered. Connecting the dongle first can take about 20 seconds.
+  - It reports **Linked** only when the body module answered the lamp commands and the board sent the cluster signal without a problem; otherwise it says which side failed and why. The comma cannot see the lamps themselves, so look at them too.
+  - Leaving Park, or using the lever or the hazards, ends the test at once and hands the lamps back to the car.
 - **Seat vibration for comma alerts (GM)** (`LowCanSeatAlerts`, `0/1`, default `1`): a new on-screen alert buzzes both sides once; leaving the lane, or signalling toward a side with a car beside you, buzzes that side only. Needs a vibrating driver's seat. Applies within about a second, no reboot.
 - **Phone app car status and control (GM)** (`LowCanPhone`, `0/1`, default `1`): off, commands from the app are not sent to the car (the app is told so) and no status is uploaded. Seat vibration, cluster turn arrows and the proximity lock keep working. Applies within about a second, no reboot.
 

@@ -649,29 +649,35 @@ def test_phone_switch_off_stops_the_status(tmp_path):
   assert r.streaming is False and r.board.sent == [(b1.STREAM, 0)] and not r.cloud.posts
 
 
-@pytest.mark.parametrize('onroad, still, side, says, answer', [
-  (True, True, 'left', None, 'ok'), (True, True, 'hazard', None, 'ok'), (True, True, 'left', '[live] SEAT left', 'ok'),
-  (True, True, 'left', '[live] SIGNAL skipped no_light_value', 'failed'), (True, True, 'hazard', '[live] REFUSED format', 'failed'),
-  (False, True, 'left', None, 'ignition'), (True, False, 'left', None, 'moving'), (True, True, 'up', None, 'invalid'), (True, True, None, None, 'invalid')])
-def test_cluster_test_from_the_settings_page(tmp_path, onroad, still, side, says, answer):
-  r = make(tmp_path, onroad=onroad)
-  r.still = still
+FOUR = [(3, True), (3, True), (3, False)] * 4 + [(0, False)]   # 켜진 동안에는 다시 알리기도 한다
+
+
+@pytest.mark.parametrize('side, shows, says, answer', [
+  ('hazard', FOUR, None, 'ok'), ('hazard', FOUR, '[live] SEAT left', 'ok'), ('hazard', FOUR[3:], None, 'ok'),
+  ('hazard', FOUR[6:], None, 'failed'), ('left', FOUR, None, 'failed'),                       # 한두 번만 나갔거나 다른 쪽
+  ('hazard', FOUR, '[live] SIGNAL skipped no_light_value', 'failed'), ('hazard', FOUR, '[live] PAUSED no_ack', 'failed'),
+  ('hazard', FOUR[:4], 'lost', 'offline'), ('hazard', [], None, 'failed'), ('up', [], None, 'invalid'), (None, [], None, 'invalid')])
+def test_what_the_cluster_side_of_the_test_answers(tmp_path, monkeypatch, side, shows, says, answer):
+  monkeypatch.setattr(b1, 'TRIAL_S', .05)
+  r = make(tmp_path, onroad=True)
 
   async def go():
-    if says:
-      asyncio.get_running_loop().call_later(.01, r.reply, b1.CAR, 0, says)
-    return await r.flash(side)
+    task = asyncio.create_task(r.cluster(side))
+    await asyncio.sleep(0)
+    for s in shows:
+      r.signalled(*s)
+    if says == 'lost':
+      r.lost()
+    elif says:
+      r.reply(b1.CAR, 0, says)
+    return await task
   assert asyncio.run(go()) == answer
-  assert r.trial == (side if answer == 'ok' else None) and r.replies.empty() and not r.board.sent
+  assert r.trial is None and r.replies.empty() and not r.board.sent   # 보내기는 b1_alerts가 한다
 
 
-def test_cluster_test_blinks_four_times_and_stops(tmp_path):
+@pytest.mark.parametrize('firmware, side, answer', [('tx13-20261222', 'hazard', 'old'), ('tx13-20261222', 'left', 'failed'), ('tx15-20261223', 'hazard', 'failed')])
+def test_hazards_need_newer_firmware(tmp_path, monkeypatch, firmware, side, answer):
+  monkeypatch.setattr(b1, 'TRIAL_S', .01)
   r = make(tmp_path, onroad=True)
-  r.still, r.trial = True, 'hazard'
-  seen = [r.blinking(50 + n / 20) for n in range(100)]
-  lit = [on for side, on in seen if side == 'hazard']
-  assert len(lit) == 64 and sum(b and not a for a, b in zip([False, *lit], lit, strict=False)) == 4 and seen[-1] == (None, False)
-  r.trial = 'left'
-  assert r.blinking(60) == ('left', True)
-  r.still = False                                    # 움직이기 시작하면 바로 끝
-  assert r.blinking(60.1) == (None, False) and r.trial is None
+  r.board.firmware = firmware
+  assert asyncio.run(r.cluster(side)) == answer
