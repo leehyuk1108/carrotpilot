@@ -3,6 +3,7 @@ import ast
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 from unittest.mock import Mock  # noqa: TID251 - use pytest with stdlib call assertions
@@ -16,11 +17,174 @@ def factories():
   tree = ast.parse(path.read_text(encoding='utf-8'))
   definition = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'PythonProcess')
   default, spawned = Mock(), Mock(return_value=(Mock(), None))
-  namespace = {'ManagerProcess': type('Base', (), {'proc': None, 'shutting_down': False}),
-               'Process': default, 'start_spawned': spawned, 'launcher': Mock(), 'cloudlog': Mock()}
+  namespace = {'ManagerProcess': type('Base', (), {'proc': None, 'shutting_down': False, 'avoid_fork': False}),
+               'exec_python': Mock(), 'Process': default, 'start_spawned': spawned, 'launcher': Mock(), 'cloudlog': Mock()}
   exec('import signal', namespace)
   exec(compile(ast.Module(body=[definition], type_ignores=[]), str(path), 'exec'), namespace)
   return namespace, default, spawned
+
+
+@pytest.fixture
+def supervision():
+  """ensure_running() and its fork window with a clock the test sets."""
+  path = Path(__file__).parents[1] / 'process.py'
+  tree = ast.parse(path.read_text(encoding='utf-8'))
+  body = [n for n in tree.body if (isinstance(n, ast.FunctionDef) and n.name in {'ensure_running', 'fork_window_over'})
+          or (isinstance(n, (ast.Assign, ast.AnnAssign)) and 'onroad' in ast.unparse(n).split('=')[0].lower())]
+  clock = Mock(return_value=100.0)
+  ns = {'time': Mock(monotonic=clock), 'flush_crash_reports': Mock(), 'cloudlog': Mock(), 'Params': object,
+        'ManagerProcess': object, 'ValuesView': list, 'car': Mock()}
+  exec(compile(ast.Module(body=body, type_ignores=[]), str(path), 'exec'), ns)
+  return ns, clock
+
+
+class FakeProcess:
+  """The parts of a ManagerProcess ensure_running() uses. starts records avoid_fork at each start."""
+  enabled = True
+
+  def __init__(self, name='worker', wanted=True, restart_if_crash=False):
+    self.name, self.wanted, self.restart_if_crash = name, wanted, restart_if_crash
+    self.proc, self.starts, self.avoid_fork = None, [], None
+
+  def should_run(self, *_):
+    return self.wanted
+
+  def start(self):
+    if self.proc is None:
+      self.proc = Mock(exitcode=None)
+      self.starts.append(self.avoid_fork)
+
+  def stop(self, block=True):
+    if not self.wanted or (self.proc is not None and self.proc.exitcode is not None):
+      self.proc = None
+
+  def restart(self):
+    self.proc = None
+    self.start()
+
+
+def test_the_manager_forks_only_offroad_and_in_the_burst_that_starts_a_drive(supervision):
+  ns, clock = supervision
+  window = ns['ONROAD_FORK_WINDOW_S']
+  always, onroad, late = FakeProcess('always'), FakeProcess('onroad', False), FakeProcess('late', False)
+  run = lambda started: ns['ensure_running']([always, onroad, late], started)   # noqa: E731
+  run(False)
+  assert always.starts == [False]
+  clock.return_value += 1000
+  always.proc.exitcode = 1                        # died with the car off: as before
+  run(False)
+  assert always.starts == [False, False]
+
+  onroad.wanted = True                            # the drive starts, long after boot: forks, as before
+  run(True)
+  assert onroad.starts == [False]
+  clock.return_value += window - 1
+  onroad.proc.exitcode = 1                        # died in the drive, even this early: no fork
+  run(True)
+  assert onroad.starts == [False, True]
+  clock.return_value += 2
+  late.wanted = True                              # wanted only later in the drive
+  run(True)
+  assert late.starts == [True]
+  always.proc.exitcode = -6                       # a process from before the drive died in it
+  run(True)
+  assert always.starts == [False, False, True]
+
+  onroad.wanted = late.wanted = False
+  run(False)
+  onroad.wanted = True
+  run(True)                                       # the next drive starts with forks again
+  assert onroad.starts == [False, True, False]
+
+
+@pytest.mark.parametrize('started', [False, True])
+def test_a_process_that_dies_between_the_two_checks_is_not_forked_in_a_drive(supervision, started):
+  ns, _ = supervision
+  process = FakeProcess(restart_if_crash=True)
+  ns['ensure_running']([process], started)
+  process.proc.is_alive.return_value = False      # exitcode was still None at the first check
+  ns['ensure_running']([process], started)
+  assert process.starts == [False, started]
+
+
+@pytest.mark.parametrize('spawn', [False, lambda: False])
+def test_avoid_fork_executes_a_process_that_would_fork(factories, spawn):
+  ns, default, spawned = factories
+  process = ns['PythonProcess']('modeld', 'worker.module', lambda *_: True, spawn=spawn)
+  process.avoid_fork = True
+  process.start()
+  process.start()
+  ns['exec_python'].assert_called_once_with('worker.module', 'modeld')
+  default.assert_not_called()
+  spawned.assert_not_called()
+
+
+def test_avoid_fork_leaves_a_process_that_spawns_as_it_was(factories):
+  ns, default, spawned = factories
+  process = ns['PythonProcess']('worker', 'worker.module', lambda *_: True, spawn=True)
+  process.avoid_fork = True
+  process.start()
+  check_started(ns, default, spawned, True)
+  ns['exec_python'].assert_not_called()
+
+
+@pytest.fixture
+def exec_process():
+  path = Path(__file__).parents[1] / 'process.py'
+  tree = ast.parse(path.read_text(encoding='utf-8'))
+  ns = {'os': os, 'subprocess': subprocess, 'cloudlog': Mock()}
+  body = [n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'ExecProcess']
+  exec(compile(ast.Module(body=body, type_ignores=[]), str(path), 'exec'), ns)
+  return ns['ExecProcess'], ns['cloudlog']
+
+
+@pytest.mark.skipif(os.name != 'posix', reason='POSIX signals')
+def test_exec_process_looks_like_a_forked_one(exec_process, tmp_path):
+  ExecProcess, _ = exec_process
+  # survives SIGPIPE as a child forked by Python does, has its name, an empty stdin and its own directory
+  (tmp_path / 'here').touch()
+  p = ExecProcess('loggerd', ['/bin/sh', '-c', 'kill -PIPE $$; [ "$MANAGER_DAEMON" = loggerd ] && ! read x && [ -f here ] && exit 7'],
+                  str(tmp_path))
+  p.join()
+  assert p.exitcode == 7 and not p.is_alive()
+
+  p = ExecProcess('loggerd', ['/bin/sleep', '30'])
+  assert p.is_alive() and p.exitcode is None and p.pid
+  p.join(0.01)                  # returns on a child that runs on
+  os.kill(p.pid, signal.SIGKILL)
+  p.join(5)
+  assert p.exitcode == -9
+
+
+def test_a_program_that_cannot_be_executed_reads_as_an_exit_and_does_not_raise(exec_process, tmp_path):
+  ExecProcess, cloudlog = exec_process
+  for args in ([str(tmp_path / 'missing')], None), (['/bin/ls'], str(tmp_path / 'missing')):
+    p = ExecProcess('loggerd', *args)
+    assert (p.pid, p.exitcode, p.is_alive()) == (None, 1, False)
+    p.join()
+  assert cloudlog.exception.call_count == 2
+
+
+@pytest.mark.skipif(os.name != 'posix', reason='POSIX signals')
+def test_signalling_a_child_reaped_elsewhere_does_not_raise():
+  path = Path(__file__).parents[1] / 'process.py'
+  tree = ast.parse(path.read_text(encoding='utf-8'))
+  cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'ManagerProcess')
+  method = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == 'signal')
+  ns = {'os': os, 'cloudlog': Mock()}
+  exec(compile(ast.Module(body=[method], type_ignores=[]), str(path), 'exec'), ns)
+  gone = subprocess.Popen([sys.executable, '-c', ''])
+  gone.wait()
+  ns['signal'](Mock(proc=Mock(pid=gone.pid, exitcode=None)), signal.SIGINT)
+
+
+def test_the_daemon_process_starts_without_forking_the_manager():
+  # Popen forks for a preexec_fn and uses vfork without one; process_group=0 is the same setpgrp()
+  tree = ast.parse((Path(__file__).parents[1] / 'process.py').read_text(encoding='utf-8'))
+  popens = [n for n in ast.walk(tree) if isinstance(n, ast.Call) and ast.unparse(n.func) == 'subprocess.Popen']
+  assert len(popens) == 2   # DaemonProcess and ExecProcess
+  assert all('preexec_fn' not in {k.arg for k in n.keywords} for n in popens)
+  assert any({k.arg: ast.unparse(k.value) for k in n.keywords}.get('process_group') == '0' for n in popens)
 
 
 def check_started(ns, default, spawned, spawn):
@@ -121,10 +285,35 @@ def test_real_crash_restart_and_supervisor_responsiveness(tmp_path, mode):
   assert data['pids'][0] != data['pids'][1]
   assert data['crash_exitcode'] != 0
   assert data['max_supervision_s'] < 2.0
-  assert data['fork_callbacks'] == (2 if mode == 'fork' else 0)
-  assert data['inherited_parent_state'] == [mode == 'fork'] * 2
+  # a process set to fork still does when the drive starts, but not when it is restarted after dying in the drive
+  assert data['fork_callbacks'] == (1 if mode == 'fork' else 0)
+  assert data['inherited_parent_state'] == [mode == 'fork', False]
   assert data['parents_are_server'] == [mode == 'forkserver'] * 2   # without start_forkserver: a fresh interpreter
   assert data['stopped']
+
+
+@pytest.mark.skipif(not hasattr(os, 'fork'), reason='fork comparison requires POSIX')
+def test_a_process_restarted_in_a_drive_does_not_depend_on_the_forkserver(tmp_path):
+  # qcomgpsd, 2026-12-22: this restart forked the manager, which never came back
+  data = run_probe(tmp_path, 'server_dies')
+  assert data['first'] == [True, data['me']] and data['second'] == [False, data['me']]
+  assert data['forks'] == [1, 1] and data['kept']
+  assert data['stop_code'] == 0 and data['gone']
+  assert [(r[0], r[2]) for r in data['reports']] == [('carrot_man', -9)]   # the crash, not the requested stop
+
+
+@pytest.mark.skipif(not hasattr(os, 'fork'), reason='fork comparison requires POSIX')
+def test_a_native_process_restarted_in_a_drive_is_executed_directly(tmp_path):
+  data = run_probe(tmp_path, 'native')
+  assert data['first'] == data['second'] == ['loggerd', data['me'], os.path.realpath(tmp_path)]
+  assert data['forks'] == [1, 1]
+  assert data['stop_code'] in (-2, 1) and data['gone']                     # ended by the stop's SIGINT
+  assert [(r[0], r[2]) for r in data['reports']] == [('loggerd', -9)]
+
+
+@pytest.mark.skipif(not hasattr(os, 'fork'), reason='fork comparison requires POSIX')
+def test_a_process_that_starts_late_in_a_drive_does_not_fork_the_manager(tmp_path):
+  assert run_probe(tmp_path, 'late') == {'fork_callbacks': 0, 'inherited': False, 'sigterm_exit': 1}
 
 
 def test_a_child_that_outlives_the_forkserver_is_killed_not_duplicated(tmp_path):

@@ -36,6 +36,27 @@ def stubborn_worker(directory, name):
     time.sleep(0.01)
 
 
+def native_launcher(cmdline, cwd, name):
+  # process.py's nativelauncher
+  os.environ['MANAGER_DAEMON'] = name
+  os.chdir(cwd)
+  os.execvp(cmdline[0], cmdline)
+
+
+NATIVE = """
+import json, os, sys, time
+with open(os.path.join(sys.argv[1], f'{os.getpid()}.json'), 'w') as f:
+  f.write(json.dumps([os.environ.get('MANAGER_DAEMON'), os.getppid(), os.getcwd()]))
+while True:
+  time.sleep(0.01)
+"""
+
+
+def exec_launcher(proc, name):
+  # what a child of the production exec_python() imports and calls
+  production(Path(__file__).parents[1] / 'process.py')[0]['exec_launcher'](proc, name)
+
+
 def _noop():
   pass
 
@@ -43,18 +64,20 @@ def _noop():
 def production(path):
   """process.py's supervision code and forkserver helpers, with device-only imports substituted."""
   tree = ast.parse(path.read_text(encoding='utf-8'))
-  names = {'ManagerProcess', 'PythonProcess', 'ensure_running', 'join_process', 'start_forkserver', 'wait_forkserver',
+  names = {'ManagerProcess', 'PythonProcess', 'NativeProcess', 'ExecProcess', 'exec_python', 'exec_launcher',
+           'fork_window_over', 'ensure_running', 'join_process', 'start_forkserver', 'wait_forkserver',
            'forkserver_usable', 'start_spawned', 'process_identity', '_forkserver_pid', '_kill_forkserver', '_start_bounded'}
   definitions = [n for n in tree.body if (isinstance(n, (ast.ClassDef, ast.FunctionDef)) and n.name in names) or
                  (isinstance(n, (ast.Assign, ast.AnnAssign)) and
-                  any(k in ast.unparse(n).split('=')[0].upper() for k in ('FORKSERVER', 'PROCFS')))]
+                  any(k in ast.unparse(n).split('=')[0].upper() for k in ('FORKSERVER', 'PROCFS', 'ONROAD')))]
   reports = []
-  namespace = {'__name__': __name__, 'launcher': worker, 'Params': object, '_noop': _noop,
+  namespace = {'__name__': Path(__file__).stem, 'launcher': worker, 'nativelauncher': native_launcher, 'BASEDIR': '/',
+               'Params': object, '_noop': _noop,
                'report_process_exit': lambda *args: reports.append(args), 'flush_crash_reports': lambda: None,
                'cloudlog': SimpleNamespace(info=lambda *_: None, error=lambda *_: None, exception=lambda *_: None),
                'car': SimpleNamespace(CarParams=object),
                'log': SimpleNamespace(ManagerState=SimpleNamespace(ProcessState=SimpleNamespace(new_message=SimpleNamespace)))}
-  exec('import os, signal, threading, time, multiprocessing, multiprocessing.forkserver, psutil\n'
+  exec('import os, signal, subprocess, sys, threading, time, multiprocessing, multiprocessing.forkserver, psutil\n'
        + 'from abc import ABC, abstractmethod\n'
        + 'from collections.abc import Callable, ValuesView\nfrom multiprocessing import Process, get_context', namespace)
   exec(compile(ast.Module(body=definitions, type_ignores=[]), str(path), 'exec'), namespace)
@@ -64,6 +87,7 @@ def production(path):
 def main(directory, mode):
   global PARENT_ONLY
   PARENT_ONLY = True
+  signal.signal(signal.SIGINT, signal.default_int_handler)   # a shell's background job starts, and its children too, ignoring it
   path = Path(__file__).parents[1] / 'process.py'
   namespace, reports = production(path)
   config = ast.parse(path.with_name('process_config.py').read_text(encoding='utf-8'))
@@ -72,11 +96,16 @@ def main(directory, mode):
   namespace['always_run'] = lambda *_: True
   process = eval(compile(ast.Expression(call), 'process_config.py', 'eval'), namespace)
   process.module = directory
-  if mode == 'fork':
+  os.environ['PYTHONPATH'] = os.pathsep.join([str(Path(__file__).parent), os.environ.get('PYTHONPATH', '')])
+  if mode in ('fork', 'late', 'server_dies'):
     process.spawn = False
     process.process_factory = multiprocessing.get_context('fork').Process
+  if mode == 'native':
+    namespace['Process'] = multiprocessing.get_context('fork').Process
+    process = namespace['NativeProcess']('loggerd', directory.lstrip('/'), [sys.executable, '-c', NATIVE, directory],
+                                         lambda *_: True)
   server = None
-  if mode in ('forkserver', 'orphan', 'stop_orphan', 'stuck'):
+  if mode in ('forkserver', 'orphan', 'stop_orphan', 'stuck', 'server_dies'):
     namespace['start_forkserver']([])
     assert namespace['wait_forkserver'](20), 'forkserver did not answer'
     server = namespace['_forkserver_pid']()
@@ -123,6 +152,36 @@ def main(directory, mode):
     return namespace['process_identity'](pid) is None
 
   try:
+    if mode in ('native', 'server_dies'):
+      # Forked when the drive starts; killed in the drive, it is executed again without a fork
+      supervise()
+      first = ready()
+      started_forks = len(forks)
+      os.kill(first.pid, signal.SIGKILL)
+      first.join(3)
+      supervise()
+      second = ready()
+      result = {'first': info(first), 'second': info(second), 'me': os.getpid(), 'forks': [started_forks, len(forks)]}
+      if mode == 'server_dies':   # unlike a forkserver child, it neither reads as exited nor is replaced
+        os.kill(server, signal.SIGKILL)
+        assert gone(server)
+        supervise()
+        result['kept'] = process.proc is second and second.is_alive()
+      time.sleep(0.2)
+      stop_code = process.stop()
+      print(json.dumps({**result, 'stop_code': stop_code, 'gone': gone(second.pid), 'reports': reports}))
+      return
+    if mode == 'late':
+      # No crash: a process whose condition turns true later in the drive must not fork either
+      supervise(not_run=['carrot_man'])                  # onroad starts
+      namespace['_onroad_since'] -= namespace['ONROAD_FORK_WINDOW_S'] + 0.1
+      supervise()
+      signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))   # the manager's; a forked child would have it too
+      child = ready()
+      os.kill(child.pid, signal.SIGTERM)
+      child.join(3)
+      print(json.dumps({'fork_callbacks': len(forks), 'inherited': info(child)[0], 'sigterm_exit': child.exitcode}))
+      return
     if mode == 'stop_orphan':
       # The forkserver dies while a stop waits for the child to exit (it ignores SIGINT): the wait ends with 255
       process.launcher = stubborn_worker

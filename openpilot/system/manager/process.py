@@ -6,6 +6,7 @@ import signal
 import threading
 import time
 import subprocess
+import sys
 import traceback
 from collections.abc import Callable, ValuesView
 from abc import ABC, abstractmethod
@@ -194,7 +195,71 @@ def start_spawned(name: str, target: Callable, args: tuple) -> tuple[Process, tu
   return proc, None
 
 
-def join_process(process: Process, timeout: float) -> None:
+# Forking the live manager once a drive is under way can leave it spinning in the kernel with no child: managerState
+# stops, cruise drops 5 s later and cannot be engaged again until a reboot. Seen with xiaoge_data and carrot_man
+# (docs/xiaoge_onroad_startup.md, docs/kona_manager_restart_20261014.md), the RC 2 switch, carrot_cluster (2026-12-16)
+# and qcomgpsd, which died when its modem dropped off USB (2026-12-22). The burst of forks that starts a drive has not
+# done it. So ensure_running() lets the manager fork only in that burst: a process that starts later in the drive, or
+# died in it, is executed directly instead (ExecProcess), unless its own spawn setting already avoids the fork.
+ONROAD_FORK_WINDOW_S = 5.0
+_onroad_since: float | None = None
+
+
+def fork_window_over(started: bool) -> bool:
+  """Whether a drive is under way and past its starting burst. Asked once per ensure_running()."""
+  global _onroad_since
+  if not started:
+    _onroad_since = None
+    return False
+  if _onroad_since is None:
+    _onroad_since = time.monotonic()
+  return time.monotonic() - _onroad_since > ONROAD_FORK_WINDOW_S
+
+
+class ExecProcess:
+  """A program the manager executes without forking itself (Popen uses vfork), with the parts of multiprocessing.Process
+  the manager uses. It is the manager's own child: unlike one from the forkserver, its exit code and its life do not
+  depend on another process."""
+  def __init__(self, name: str, args: list[str], cwd: str | None = None):
+    self.name = name
+    self._popen: subprocess.Popen | None = None
+    try:
+      # stdin and the signals (a Python parent ignores SIGPIPE) as a forked child has them. No preexec_fn: Popen would fork
+      self._popen = subprocess.Popen(args, cwd=cwd, env={**os.environ, 'MANAGER_DAEMON': name}, stdin=subprocess.DEVNULL,
+                                     restore_signals=False)
+    except OSError:
+      cloudlog.exception(f"could not execute {name}")   # e.g. no such file: reads as a child that exited at once
+
+  @property
+  def pid(self) -> int | None:
+    return self._popen.pid if self._popen is not None else None
+
+  @property
+  def exitcode(self) -> int | None:
+    return self._popen.poll() if self._popen is not None else 1
+
+  def is_alive(self) -> bool:
+    return self.exitcode is None
+
+  def join(self, timeout: float | None = None) -> None:
+    if self._popen is not None:
+      try:
+        self._popen.wait(timeout)
+      except subprocess.TimeoutExpired:
+        pass
+
+
+def exec_launcher(proc: str, name: str) -> None:
+  """launcher() in a fresh interpreter. A forked child has the manager's SIGTERM handler: exit through Python's cleanup."""
+  signal.signal(signal.SIGTERM, lambda signum, frame: sys.exit(1))
+  launcher(proc, name)
+
+
+def exec_python(module: str, name: str) -> ExecProcess:
+  return ExecProcess(name, [sys.executable, '-c', f"from {__name__} import exec_launcher; exec_launcher({module!r}, {name!r})"])
+
+
+def join_process(process: Process | ExecProcess, timeout: float) -> None:
   # Process().join(timeout) will hang due to a python 3 bug: https://bugs.python.org/issue28382
   # We have to poll the exitcode instead
   t = time.monotonic()
@@ -206,11 +271,12 @@ class ManagerProcess(ABC):
   daemon = False
   sigkill = False
   should_run: Callable[[bool, Params, car.CarParams], bool]
-  proc: Process | None = None
+  proc: Process | ExecProcess | None = None
   enabled = True
   name = ""
   shutting_down = False
   restart_if_crash = False
+  avoid_fork = False   # set by ensure_running() before each start
 
   @abstractmethod
   def prepare(self) -> None:
@@ -271,7 +337,10 @@ class ManagerProcess(ABC):
       return
 
     cloudlog.info(f"sending signal {sig} to {self.name}")
-    os.kill(self.proc.pid, sig)
+    try:
+      os.kill(self.proc.pid, sig)
+    except ProcessLookupError:
+      pass   # a forkserver child is reaped there before its exit code arrives here; this must not end the manager
 
   def get_process_state_msg(self):
     state = log.ManagerState.ProcessState.new_message()
@@ -307,8 +376,11 @@ class NativeProcess(ManagerProcess):
 
     cwd = os.path.join(BASEDIR, self.cwd)
     cloudlog.info(f"starting process {self.name}")
-    self.proc = Process(name=self.name, target=self.launcher, args=(self.cmdline, cwd, self.name))
-    self.proc.start()
+    if self.avoid_fork:
+      self.proc = ExecProcess(self.name, self.cmdline, cwd)
+    else:
+      self.proc = Process(name=self.name, target=self.launcher, args=(self.cmdline, cwd, self.name))
+      self.proc.start()
     self.shutting_down = False
 
 
@@ -320,8 +392,8 @@ class PythonProcess(ManagerProcess):
     self.enabled = enabled
     self.sigkill = sigkill
     self.launcher = launcher
-    # spawn: True/False, or a callable asked at each start that spawns when it returns True. Forking the live manager
-    # once the drive has started can leave it spinning in the kernel with no child (docs/kona_manager_restart_20261014.md)
+    # spawn: True/False, or a callable asked at each start that spawns when it returns True. A process that would fork is
+    # executed instead (exec_python) once ensure_running() says a drive is under way (ONROAD_FORK_WINDOW_S).
     # A spawned daemon is forked from the forkserver instead when it is up: a separate, idle interpreter that never runs
     # the manager's loop and preloads these daemons' modules once, so they share them (forkserver_preload.py; ~160 MB on
     # the comma 4). Otherwise it is a fresh interpreter (start_spawned).
@@ -354,6 +426,8 @@ class PythonProcess(ManagerProcess):
     self.server_child = None
     if self.spawn is True or (callable(self.spawn) and self.spawn()):
       self.proc, self.server_child = start_spawned(name, self.launcher, (self.module, self.name))
+    elif self.avoid_fork:
+      self.proc = exec_python(self.module, self.name)
     else:
       self.proc = self.process_factory(name=name, target=self.launcher, args=(self.module, self.name))
       self.proc.start()
@@ -422,7 +496,7 @@ class DaemonProcess(ManagerProcess):
                                stdin=open('/dev/null'),
                                stdout=open('/dev/null', 'w'),
                                stderr=open('/dev/null', 'w'),
-                               preexec_fn=os.setpgrp)
+                               process_group=0)   # not preexec_fn, which makes Popen fork the manager (ONROAD_FORK_WINDOW_S)
 
     self.params.put(self.param_name, proc.pid)
 
@@ -436,14 +510,18 @@ def ensure_running(procs: ValuesView[ManagerProcess], started: bool, params=None
   if not_run is None:
     not_run = []
 
+  late = fork_window_over(started)
   running = []
   for p in procs:
+    p.avoid_fork = late
     if p.proc is not None and p.proc.exitcode is not None:
+      p.avoid_fork = started   # what died in the drive is not forked again either, also early on
       p.stop(block=False)
 
     if p.enabled and p.name not in not_run and p.should_run(started, params, CP):
       if p.restart_if_crash and p.proc is not None and not p.proc.is_alive():
         cloudlog.error(f'Restarting {p.name} (exitcode {p.proc.exitcode})')
+        p.avoid_fork = started
         p.restart()
       running.append(p)
     else:
