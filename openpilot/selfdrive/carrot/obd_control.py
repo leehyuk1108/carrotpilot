@@ -57,6 +57,7 @@ import select
 import signal
 import socket
 import time
+from contextlib import suppress
 
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.carrot.b1_remote import MOVES
@@ -212,6 +213,14 @@ HAZARD_GAP_S = TESTER_GAP_S  # the web hazards: another lamp's request goes betw
 HAZARD_KEEP_S = 8.0         # ... but lamps already lit are resent this much later than REFRESH_S while the hazards flash:
                             # TesterPresent keeps them, and one resend between two edges held a flash lit 0.6 s instead of
                             # 0.4 s (12/23 in the car: the hazards stuttered, left and right, which wait, did not)
+TESTER_FLASH_S = 1.5        # while a lane change flashes left or right, TesterPresent waits this much longer than TESTER_S:
+                            # most holds are over by then, so nothing goes between their edges (12/23 on the road: lit
+                            # phases of 0.5-0.6 s among the 0.4 s ones). At most ~3.6 s apart; the BCM waited ~5 s
+# The driver's one-touch signal (three flashes) reads on for 2.25-2.28 s, and its last dark phase is over the moment it
+# reads off: that is when the held flash has to light. 12/23 on the road it came 0.1-0.45 s after that (dark 0.4-0.8 s
+# instead of 0.4 s), later when a pocket-lamp resend or TesterPresent was under way.
+ARM_TESTER_S = 1.2          # one TesterPresent this long into the lever's signal ...
+ARM_QUIET_S = (1.7, 2.6)    # ... and from here to here nothing else goes to the dongle: it is free for the first flash
 TURN_RETRY_S = 0.3          # an unconfirmed release during a hold goes out again this soon
 TURN_END_RETRY_S = 1.0      # an unconfirmed release ending a hold goes out again this often
 TURN_RECONNECT_S = 2.0      # link lost onroad while a turn lamp may be held: connect again this soon
@@ -514,6 +523,13 @@ def driver_signal(cs):
   return not lamps_known(cs) or bool(cs.leftBlinker or cs.rightBlinker or getattr(cs, "hazardLights", False))
 
 
+def lever_side(cs):
+  """The side the driver's lever flashes, None with the hazards on or when it is unknown."""
+  if not lamps_known(cs) or getattr(cs, "hazardLights", False) or bool(cs.leftBlinker) == bool(cs.rightBlinker):
+    return None
+  return "left" if cs.leftBlinker else "right"
+
+
 def parked(cs):
   """Fresh carState says P and stopped (the lamp test lights brake and reverse lamps: never while driving)."""
   return cs is not None and str(getattr(cs, "gearShifter", "")) == "park" and bool(getattr(cs, "standstill", False))
@@ -574,15 +590,18 @@ class LaneChangeHold:
 
   def reset(self):
     self.side, self.crossed, self.released, self.y_min, self.finishing = None, False, False, None, False
+    self.waiting = None   # the side to take over the moment the driver's lever, on for it now, goes off
     return None
 
   def update(self, md, cs):
+    self.waiting = None
     if md is None or cs is None:
       return None
     change = self._change(md)
     requested = str(md.meta.laneChangeBlinkerHold)
     side = requested if requested in ("left", "right") else change
     if driver_signal(cs):
+      self.waiting = side if side is not None and side == lever_side(cs) else None
       return None   # the BCM is flashing lamps for the driver (or the lamp frame is stale): leave them to it
     return side
 
@@ -730,6 +749,10 @@ class ObdControl:
     self.turn_gave_up = False   # the BCM kept refusing releases in this hold: no more lighting until it ends
     self.owed_next = 0   # which owed dongle to try next (they take turns while one cannot be reached)
     self.hold = LaneChangeHold()
+    self.armed = None        # the side a lane change will flash as soon as the driver's lever, on for it now, goes off
+    self.lever_was = None    # the side the lever flashes, and since when
+    self.lever_at = 0.0
+    self.turn_ready = False  # the turn marker is on disk for that, with nothing lit yet (turn_held stays False)
     self.pass_signal = 0
     self.pass_ack = 0
     self.pass_handoff = 0
@@ -763,8 +786,32 @@ class ObdControl:
   def _mark_turn(self, addr):
     ok = _set_marker(self.turn_path, addr)
     if ok:
-      self.turn_addr, self.turn_held = addr, addr is not None
+      self.turn_addr, self.turn_held, self.turn_ready = addr, addr is not None, False
     return ok
+
+  def _arm(self, t, cs, side):
+    """The driver's lever flashes the side a lane change will go on with. Everything the first flash needs is done while
+    the BCM still flashes: the marker is on disk (its fsync takes 5 ms or much longer), the loop and the cluster look
+    every few ms, and the dongle is kept free around the end of a one-touch signal (_quiet)."""
+    lever = lever_side(cs)
+    if lever != self.lever_was:
+      self.lever_was, self.lever_at = lever, t
+    self.armed = self.hold.waiting if self.hold_on and not self.hz_on else None
+    if self.armed and self.link is not None and self._may_light():
+      if not self.turn_held and not self.turn_ready:
+        self.turn_ready = _set_marker(self.turn_path, self.link.address)
+      if self.next_tester and self.next_tester < self.lever_at + ARM_QUIET_S[1] and t >= self.lever_at + ARM_TESTER_S:
+        self.next_tester = min(self.next_tester, t)   # now rather than in the quiet time
+    elif self.turn_ready and side is None:
+      self._unready()   # the lane change is off: nothing was lit
+
+  def _unready(self):
+    if self.turn_ready and (self.turn_held or _set_marker(self.turn_path, None)):
+      self.turn_ready = False
+
+  def _quiet(self, t):
+    """A one-touch signal is about to end and the held flash to start: a request sent now would make it late."""
+    return self.armed is not None and ARM_QUIET_S[0] <= t - self.lever_at < ARM_QUIET_S[1]
 
   def _owed(self):
     """Addresses of the dongles that still owe a confirmed release, a turn lamp first."""
@@ -1024,6 +1071,7 @@ class ObdControl:
         turn_on = hold_on or night_on or bool(test_on) or beam_on or self.rev_on or self.hb_on or self.revb_on or \
           self.hz_on or self.tb_on or self.check is not None
     side = self.hold.update(md, cs) if hold_on else self.hold.reset()
+    self._arm(t, cs, side)
     # the web hazard button flashes all four, over a lane-change hold; the driver's lever or the car's hazards (or a
     # stale lamp frame) give the lamps back to the BCM
     hazard = self.hz_on and not driver_signal(cs)
@@ -1139,6 +1187,7 @@ class ObdControl:
       # While turn lamps are held, carState is read between requests (the lever must not be missed): one per step.
       lean = self.turn_session or self.turn_lit
       want = self.inputs[0]
+      quiet = self._quiet(t)
       # The hazards flash for as long as they are on: a step with nothing sent and the next edge far enough off lets the
       # other lamps (pocket lamps, reverse) go out between the edges instead of waiting for an end that may never come.
       hazard_gap = (self.turn_side == "hazard" and self.requests == n0 and not self.beam_left and not self.beam_lit and
@@ -1151,17 +1200,18 @@ class ObdControl:
       foreign = self.lit and self.lit_addr != self.saved_addr   # pocket lamps lit through a dongle not the saved one
       # The reverse lamps go back even during a high-beam flash (between its edges); an ON (or its resend) waits for a
       # step with nothing else sent and no flash; a reverse blink edge for a step with nothing else sent.
-      if self.link is not None and self.requests == n0 and not flashing and not recovering:
+      if self.link is not None and self.requests == n0 and not flashing and not recovering and not quiet:
         self._body_step(t)
       if self.link is not None and not rev_first:
         if not (lean and self.requests > n0):
-          self._reverse(t, recovering, idle=self.requests == n0 and not beam_flashing, free=self.requests == n0)
+          self._reverse(t, recovering, idle=self.requests == n0 and not beam_flashing and not quiet, free=self.requests == n0)
         else:
           self.rev_waited = self._rev_due(t)
       if self.stop_requested:
         return self._publish()
-      keep = HAZARD_KEEP_S if self.turn_side is not None and want and self.state == "on" and self.next_refresh else 0.0
-      if self.link is not None and not flashing and not (lean and self.requests > n0) and t >= self.busy_until \
+      keep = HAZARD_KEEP_S if (self.turn_side is not None or self.armed) and want and self.state == "on" and \
+        self.next_refresh else 0.0
+      if self.link is not None and not flashing and not quiet and not (lean and self.requests > n0) and t >= self.busy_until \
           and t >= self.next_refresh + keep:
         if not want or foreign:
           if self.lit and self.body is None:   # its AE 00 would stop a window half-way: a few seconds later
@@ -1185,7 +1235,7 @@ class ObdControl:
         # the first one TESTER_S after device control began (the $AE starts the clock); a lamp that is between flashes,
         # or a resend that got no answer, does not start it over
         self.next_tester = t + TESTER_S
-      if self.link is not None and not (lean and self.requests > n0):
+      if self.link is not None and not quiet and not (lean and self.requests > n0):
         # Pocket lamps, night mode, the held high beam and the reverse lamps stay ours only with TesterPresent going.
         # During a lane-change flash it goes out in a lit phase, between edges (TESTER_GAP_S); during a fast high-beam
         # or reverse blink (a second or two; a reverse blink may have started in this very step) not at all.
@@ -1193,7 +1243,8 @@ class ObdControl:
         between = not flashing and not fast_blink or (
           not fast_blink and self.turn_side is not None and self.flash_lit
           and (self.turn_next - t >= TESTER_GAP_S or t >= self.next_tester + TESTER_LATE_S))
-        if held and between and t >= self.next_tester:
+        wait = TESTER_FLASH_S if self.turn_side in ("left", "right") and self.turn_session else 0.0
+        if held and between and t >= self.next_tester + wait:
           self.requests += 1
           self.link.cmd(TESTER_PRESENT)   # answer not checked: a missed one is caught by the next (the BCM waits ~5 s)
           self.next_tester = t + TESTER_S
@@ -1210,8 +1261,11 @@ class ObdControl:
 
   @property
   def hurry(self):
-    """TesterPresent is due in this lit phase: the sooner it goes, the surer it is over before the next edge."""
-    return self.turn_side is not None and self.flash_lit and 0 < self.next_tester <= self.now()
+    """The loop must not pause: the lever may go off any moment and the held flash start (armed), or TesterPresent is due in
+    this lit phase (the sooner it goes, the surer it is over before the next edge)."""
+    wait = TESTER_FLASH_S if self.turn_side in ("left", "right") else 0.0
+    return self.armed is not None or \
+      self.turn_side is not None and self.flash_lit and 0 < self.next_tester <= self.now() - wait
 
   def _recovering(self):
     """An owed turn hand-back (not just the AE 00 kept back for the pocket lamps): nothing new lights before it."""
@@ -1436,6 +1490,9 @@ class ObdControl:
     if test:
       hb = False   # the lamp test owns the middle pair
     hold = HIGH_BEAM_BIT if hb else 0
+    if side is None and not driver and self.flash_lit and self.turn_session and self.turn_side in ("left", "right") and \
+        self.hold_on and self.md_fresh and self.check is None and not self.turn_gave_up and t < self.turn_next:
+      return   # the lane change is over with the lamps lit: this last flash is as long as the others, then they go back
     beam_ok = side is None and not test and not driver and self.beam_on and self._may_light() and not self.turn_gave_up
     if self.beam_press is not None and beam_ok:
       if self._beam_started():
@@ -1528,13 +1585,15 @@ class ObdControl:
         self.turn_next = t + TURN_RETRY_S
       return
     if not self.turn_session:
+      ready = self.turn_ready or self.turn_held   # already on disk: written while the lever was on, or kept (bcm_owed)
       if not self._mark_turn(self.link.address):
         self.error = "could not record the turn marker"
         self.turn_next = t + TURN_END_RETRY_S
         return
       self.turn_session = True
       self.turn_next = t   # the marker sync takes time: the first ON goes next step, on inputs read after it
-      return
+      if not ready:
+        return
     _, _, hold_on, night_on, test_on, beam_on = self._read_inputs(t)   # settings and IsOnroad as of now before every ON
     checking = self.check is not None and self.check["side"] == side
     side_on = checking or (self.hz_on if side == "hazard" else hold_on)
@@ -1642,6 +1701,8 @@ class ObdControl:
     self.turn_session = False
     self.turn_side, self.turn_night, self.turn_test, self.turn_hb = None, False, 0, False
     self.beam_left = 0
+    if self._status and self._status["turn"]:
+      self._publish()   # as in _flash: the cluster goes dark with the lamps, not after the BCM's answer
     if self.turn_held and self.turn_addr != self.link.address:
       self.error = "turn marker names another dongle"
       self.turn_next = t + TURN_END_RETRY_S
@@ -2071,6 +2132,7 @@ class ObdControl:
           self._end_control_done(self.now())
       except (OSError, ValueError):
         pass
+    self._unready()
     self._body_over("unknown")
     self._close()
     self._publish()   # connected: false, so the web button says the dongle is gone instead of taking presses
@@ -2087,6 +2149,8 @@ class ObdControl:
               "turn_held": self.turn_held, "test_gave_up": self.test_gave_up, "night_gave_up": self.night_gave_up,
               "beam": bool(self.beam_left or self.beam_lit), "show": self.show_active, "reverse": self.rev_lit,
               "high_beam": bool(self.turn_hb and self.turn_lit and self.hb_lit), "reverse_blink": self._rev_blinking()}
+    if self.armed:
+      status["armed"] = self.armed   # b1_alerts looks as often as during a flash: the cluster's first one is on time too
     status["flash"] = bool(self.turn_side and (self.flash_lit if self.flash_edge is None else self.flash_edge))
     if self.pass_signal:
       status["pass_signal"] = self.pass_signal
@@ -2162,7 +2226,7 @@ def run(ctl, loop_s=LOOP_S, fast_s=FAST_LOOP_S, make_sm=_make_sm):
       if ctl.stop_requested:
         break
       # fast while a turn-lamp session lasts too: its end (AE 00) must not wait a slow loop after the settings went off
-      pause = (SHOW_LOOP_S if ctl.show_active or ctl.blinking or (ctl.turn_side is not None and ctl.hurry) else
+      pause = (SHOW_LOOP_S if ctl.show_active or ctl.blinking or ctl.hurry else
                fast_s if (ctl.turn_on or ctl.turn_lit or ctl.turn_session or ctl.body_addr) else loop_s)
       # a flash edge goes out when it is due, not up to a loop later: the rhythm stays even
       edge = ctl.turn_next - ctl.now() if ctl.turn_side is not None else 0.0
@@ -2179,7 +2243,15 @@ def run(ctl, loop_s=LOOP_S, fast_s=FAST_LOOP_S, make_sm=_make_sm):
         signal.signal(s, h)
 
 
+def raise_priority():
+  """A flash edge that waits for a processor is a late edge: 12/23 on the road this process had waited 177 s for one and
+  run 46 s. Below openpilot's realtime processes, above everything else; without the right to, as before."""
+  with suppress(OSError):
+    os.setpriority(os.PRIO_PROCESS, 0, -10)
+
+
 def main():
+  raise_priority()
   from openpilot.common.params import Params
   run(ObdControl(Params()))
 

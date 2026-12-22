@@ -27,8 +27,9 @@ class ObdTurnReader:
     self.next_read = 0.0
     self.mtime_ns: int | None = None
     self.side: str | None = None
-    self.lit = False
+    self.lit = self.soon = False
     self.stamp = -1e9
+    self.armed = False   # the dongle takes the driver's signal over any moment (obd_control's "armed")
     self.value: tuple[str | None, bool] = (None, False)
 
   def read(self) -> tuple[str | None, bool]:
@@ -40,7 +41,7 @@ class ObdTurnReader:
     try:
       mtime_ns = os.stat(self.path).st_mtime_ns
     except OSError:
-      self.mtime_ns, self.value = None, (None, False)
+      self.mtime_ns, self.value, self.armed = None, (None, False), False
       return self.value
     if mtime_ns != self.mtime_ns:
       self.mtime_ns = mtime_ns
@@ -50,10 +51,12 @@ class ObdTurnReader:
         side = status.get("turn")
         self.side = side if side in self.sides else None
         self.lit = bool(status.get("flash"))
+        self.soon = status.get("armed") in self.sides
         self.stamp = float(status["mono"])
       except (OSError, ValueError, TypeError, AttributeError, KeyError):
-        self.side, self.lit, self.stamp = None, False, -1e9
+        self.side, self.lit, self.soon, self.stamp = None, False, False, -1e9
     fresh = 0.0 <= now - self.stamp <= OBD_STATUS_MAX_AGE_S
+    self.armed = fresh and self.soon
     self.value = (self.side, self.lit) if fresh and self.side is not None else (None, False)
     return self.value
 

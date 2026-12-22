@@ -126,11 +126,14 @@ class Script:
     for start, end, change, t in self.steps:
       if start <= self.clock.t < end:
         v.update(change)
-        turn = t or turn
+        turn = t if t and t != 'armed' else turn
     return v, *turn
 
   def lamps(self):
     return self.read()[1:]
+
+  def armed(self):
+    return any(start <= self.clock.t < end and t == 'armed' for start, end, _, t in self.steps)
 
 
 def play(board, steps, until, **more):
@@ -165,6 +168,18 @@ def test_loop_follows_the_lamps_closely_only_while_they_flash():
   assert [b for _, b in sent][-1] == b'\0\0' and len(went) == len(edges)
   assert all(0 <= t - e <= b1.FOLLOW_S + 1e-6 for t, e in zip(went[1:], edges[1:]))
   assert {s for t, s in naps if t < 1.9 or t > 3.3} == {b1.LOOP_S} and b1.FOLLOW_S in {s for t, s in naps if 2.1 < t < 3.1}
+
+
+def test_loop_looks_closely_before_the_comma_takes_the_lever_over():
+  """운전자의 깜빡이가 꺼지는 순간 이어지는 첫 번째 불도 늦지 않게 계기판으로 간다."""
+  clock, sent = Clock(), []
+
+  class Timed(Board):
+    async def send(self, op, body):
+      sent.append((clock.t, bytes(body[:2])))
+  steps = [(1, 3.013, dict(blink=L), 'armed'), (3.013, 3.4, {}, ('left', True))]
+  asyncio.run(b1.drive(Timed(), Script(clock, steps), lambda: clock.t >= 4, lambda s: None, clock, clock.sleep))
+  assert sent[0][1] == b'\1\1' and 0 <= sent[0][0] - 3.013 <= b1.FOLLOW_S + b1.LOOP_S / 5
 
 
 def test_loop_with_an_old_board_sends_nothing():
