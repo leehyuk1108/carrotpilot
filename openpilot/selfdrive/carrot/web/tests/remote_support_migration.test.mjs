@@ -161,3 +161,31 @@ test("Jetson selector marks engines that switch at once and models whose source 
   assert.equal(element("jetsonSchedule").disabled, false);
   assert.match(element("jetsonChoiceInfo").textContent, /바로 전환/);
 });
+
+test("a model whose engine disappears behind the dialog is not scheduled", async () => {
+  const { context, element } = panelContext();
+  element("jetsonChoice").options = [true];
+  const models = [{ sha: "c", name: "LS2 Nav L10B", size: 793000000, nav: true, unavailable: true }];
+  const state = (cached) => ({ supported: true, csrf: "test", selection: { models, compatible: true, cached }, jetlink: {} });
+  context.updateJetsonPanel(state(["c"]));
+  let sent = 0;
+  context.requestJson = async () => { sent += 1; return { selection: state(["c"]).selection }; };
+  context.appConfirm = async () => { context.updateJetsonPanel(state([])); return true; };
+  await context.submitJetsonChoice("c");
+  assert.equal(sent, 0);
+  context.updateJetsonPanel(state(["c"]));
+  context.appConfirm = async () => true;
+  await context.submitJetsonChoice("c");
+  assert.equal(sent, 1);
+});
+
+test("a connected V3 Jetson with an old temperature is not shown as healthy", () => {
+  const { context, element } = panelContext();
+  element("jetsonChoice").options = [true];
+  const show = (badge) => context.updateJetsonPanel({ supported: true, selection: { models: [], compatible: true },
+    jetlink: { fresh: true, transport: "usb", protocol: 3, badge, health: { severity: "unknown" } } });
+  show("jetSON DATA?");
+  assert.equal(element("jetsonBadge").textContent, "jetSON DATA?");
+  show("jetSON 모델 준비 중");
+  assert.equal(element("jetsonBadge").textContent, "USB V3 연결됨");
+});

@@ -207,6 +207,8 @@ def install_wiring(state, board, connect=connect, clock=time.monotonic, sleep=ti
   if result.returncode or not re.fullmatch(r'/tmp/tmp\.[A-Za-z0-9]+', remote):
     raise RuntimeError('Copying to the Jetson failed. Nothing was changed.')
   try:
+    if not stopped():  # Copying takes a while. The next step restarts the model server.
+      raise ValueError('The car left P or openpilot engaged. Nothing was changed.')
     installed = as_root(cmd, remote + '/link_mode.py', 'install', remote)
   finally:
     subprocess.run([*cmd, 'rm -rf -- ' + remote], capture_output=True, timeout=30)

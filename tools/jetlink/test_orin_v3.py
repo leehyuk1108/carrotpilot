@@ -336,10 +336,11 @@ def test_web_lists_engines_held_by_the_connected_jetson(monkeypatch):
   sha, gone = NAV[0].sha256, next(k for k, m in choices.MODELS.items() if m['name'] == 'LS2 Nav L10B')
   link = {'transport': 'usb', 'state': 'ready', 'sha256': sha, 'peer': dict(PEER, cached_models=[gone, 'f' * 64, None])}
   monkeypatch.setattr(choices.jetlink_status, '_snapshot', lambda: (0, {}, link, {}))
-  assert choices.web_status()['cached'] == [gone, sha]
+  assert choices.web_status()['cached'] == [gone, sha] and choices.obtainable(gone)
   assert [m['name'] for m in choices.MODELS.values() if m.get('unavailable')] == ['N16 KR v5', 'LS2 Nav L10B']
   link['peer'] = dict(PEER, cached_models='broken')
   assert choices.web_status()['cached'] == [sha]
+  assert not choices.obtainable(gone) and choices.obtainable(sha)
   link['state'] = 'retrying'
   assert choices.web_status()['cached'] == []
 

@@ -97,6 +97,11 @@ def selection():
   return approved, request, None
 
 
+def obtainable(sha):
+  """False for a model whose upstream file is gone, unless the connected Jetson still has its engine."""
+  return not MODELS.get(sha, {}).get('unavailable') or sha in web_status()['cached']
+
+
 def web_status():
   approved, pending, failed = selection()
   _, _, link, model = jetlink_status._snapshot()

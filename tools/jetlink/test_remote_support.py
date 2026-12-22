@@ -567,6 +567,9 @@ def test_jetson_model_queue_requires_confirmed_hash_without_helper(monkeypatch, 
       assert jm.read('requested')['sha'] == models[3]['sha'] and jm.read('approved') is None
       response = await client.post(path, headers=headers, json={**body, 'sha': None})
       assert response.status == 202 and (await response.json())['selection']['pending'] is None
+      gone = next(m for m in models if m.get('unavailable'))
+      response = await client.post(path, headers=headers, json={**body, 'sha': gone['sha']})
+      assert response.status == 409 and '원본' in (await response.json())['error']
       assert not jm.read('requested') and calls == ['jetson-status']
 
   asyncio.run(scenario())

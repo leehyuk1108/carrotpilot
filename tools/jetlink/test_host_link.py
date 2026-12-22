@@ -603,6 +603,7 @@ def test_when_the_wiring_may_change(tmp_path, monkeypatch, state, wiring, instal
 
 def test_installation_counts_only_after_a_second_login(tmp_path, monkeypatch, capsys):
   clock, actions, answers = [0.], [], []
+  monkeypatch.setattr(v3_usb, 'stopped', lambda: True)
   monkeypatch.setattr(v3_usb.subprocess, 'run', lambda cmd, **kw: NS(returncode=0, stdout=b'/tmp/tmp.abc123\n') if 'mktemp' in cmd[-1] else
                       actions.append(cmd[-1]))
 
@@ -631,6 +632,12 @@ def test_installation_counts_only_after_a_second_login(tmp_path, monkeypatch, ca
   with pytest.raises(RuntimeError, match='No confirmation'):
     v3_usb.install_wiring(tmp_path, 'nx', **wait)
   assert clock[0] < 240 and 'restores its previous setup' in capsys.readouterr().err
+  # Driving off while the files are copied: nothing restarts, and the copy is removed.
+  del actions[:]
+  monkeypatch.setattr(v3_usb, 'stopped', lambda: False)
+  with pytest.raises(ValueError, match='left P'):
+    v3_usb.install_wiring(tmp_path, 'nx', **wait)
+  assert actions == ['rm -rf -- /tmp/tmp.abc123']
 
 
 @pytest.mark.parametrize('chosen', [False, True])

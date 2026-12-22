@@ -91,7 +91,7 @@ function updateJetsonPanel(value) {
   const choice = value.selection;
   const connected = choice?.compatible && link.fresh && ["usb", "host"].includes(link.transport);
   const waiting = connected && choice.stage === "waiting" && !choice.pending && !choice.approved && !choice.failed;
-  remoteText("jetsonBadge", connected && link.style !== "error" && health.severity !== "warning"
+  remoteText("jetsonBadge", connected && link.style !== "error" && health.severity !== "warning" && !/DATA\?$/.test(link.badge || "")
     ? (link.transport === "host" ? "USB V3 연결됨 · 콤마 호스트" : "USB V3 연결됨") : link.badge || (link.fresh ? "연결 대기" : "현재 데이터 없음"));
   const active = value.selection?.compatible ? value.selection.active : link.active;
   remoteText("jetsonInference", active ? "Jetson 추론 사용 중" : "Jetson 추론 미사용");
@@ -193,6 +193,10 @@ function jetsonName(selection, sha) {
   return selection.models.find((m) => m.sha === sha)?.name || "";
 }
 
+function jetsonSourceGone(selection, model) {
+  return Boolean(model?.unavailable) && !(selection.cached || []).includes(model.sha);
+}
+
 function updateJetsonChoice(value) {
   const s = value.selection;
   const picker = document.getElementById("jetsonChoice");
@@ -216,7 +220,7 @@ function updateJetsonChoice(value) {
   // Engines already on the Jetson switch in seconds. Others need a download and
   // a build, and an upstream file that is gone can only come from the Jetson.
   const cached = new Set(s.cached || []);
-  const gone = (m) => Boolean(m?.unavailable) && !cached.has(m.sha);
+  const gone = (m) => jetsonSourceGone(s, m);
   for (const option of picker.options) {
     const model = s.models.find((m) => m.sha === option.value);
     if (!model) continue;
@@ -278,6 +282,9 @@ async function submitJetsonChoice(sha) {
   updateJetsonChoice(jetsonPanelState);
   try {
     if (!await appConfirm(message, { title: "젯슨 주행 모델" }) || !jetsonPanelActive()) return;
+    // Polling goes on behind the dialog.
+    const now = jetsonPanelState.selection;
+    if (sha !== null && jetsonSourceGone(now, now?.models.find((m) => m.sha === sha))) return;
     const result = await requestJson("/api/remote_support", {
       method: "POST", headers: { "Content-Type": "application/json", "X-HL-CSRF": jetsonPanelState.csrf },
       body: JSON.stringify({ action: "jetson-model", confirmed: true, sha }),
