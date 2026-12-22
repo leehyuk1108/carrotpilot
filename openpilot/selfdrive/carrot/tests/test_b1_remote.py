@@ -626,3 +626,52 @@ def test_what_the_dongle_never_told_is_read_once_after_start(tmp_path, known, lo
   c.dongle.update(known)
   c.save()
   assert Remote(lambda s: None, Cloud(), None, tmp_path).look is look
+
+
+def test_phone_switch_off_sends_nothing_and_says_why(tmp_path):
+  r = make(tmp_path)
+  r.phone = lambda: False
+  asyncio.run(r.ordered('DOOR_UNLOCK', 'abcdefgh'))
+  assert not r.board.sent and [(s, '꺼져' in m) for s, m in r.cloud.acks()] == [('failed', True)]
+
+
+def test_phone_switch_off_stops_the_status(tmp_path):
+  r = make(tmp_path)
+  r.phone, r.streaming, turns = (lambda: False), True, []
+
+  async def sleep(s):
+    turns.append(s)
+    if len(turns) > 5:
+      raise asyncio.CancelledError
+  r.sleep = sleep
+  with pytest.raises(asyncio.CancelledError):
+    asyncio.run(r.watch())
+  assert r.streaming is False and r.board.sent == [(b1.STREAM, 0)] and not r.cloud.posts
+
+
+@pytest.mark.parametrize('onroad, still, side, says, answer', [
+  (True, True, 'left', None, 'ok'), (True, True, 'hazard', None, 'ok'), (True, True, 'left', '[live] SEAT left', 'ok'),
+  (True, True, 'left', '[live] SIGNAL skipped no_light_value', 'failed'), (True, True, 'hazard', '[live] REFUSED format', 'failed'),
+  (False, True, 'left', None, 'ignition'), (True, False, 'left', None, 'moving'), (True, True, 'up', None, 'invalid'), (True, True, None, None, 'invalid')])
+def test_cluster_test_from_the_settings_page(tmp_path, onroad, still, side, says, answer):
+  r = make(tmp_path, onroad=onroad)
+  r.still = still
+
+  async def go():
+    if says:
+      asyncio.get_running_loop().call_later(.01, r.reply, b1.CAR, 0, says)
+    return await r.flash(side)
+  assert asyncio.run(go()) == answer
+  assert r.trial == (side if answer == 'ok' else None) and r.replies.empty() and not r.board.sent
+
+
+def test_cluster_test_blinks_four_times_and_stops(tmp_path):
+  r = make(tmp_path, onroad=True)
+  r.still, r.trial = True, 'hazard'
+  seen = [r.blinking(50 + n / 20) for n in range(100)]
+  lit = [on for side, on in seen if side == 'hazard']
+  assert len(lit) == 64 and sum(b and not a for a, b in zip([False, *lit], lit, strict=False)) == 4 and seen[-1] == (None, False)
+  r.trial = 'left'
+  assert r.blinking(60) == ('left', True)
+  r.still = False                                    # 움직이기 시작하면 바로 끝
+  assert r.blinking(60.1) == (None, False) and r.trial is None

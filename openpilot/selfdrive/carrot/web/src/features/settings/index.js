@@ -1,3 +1,4 @@
+import { mountLowCanBoard } from "./lowcan_board.js";
 import { mountObdDevices } from "./obd_devices.js";
 import { createSettingsAuxLoaders, createSettingsSnapshotLoader } from "./api.js";
 import { createSettingsAuxState } from "./aux_state.js";
@@ -162,6 +163,7 @@ export function installSettingsRuntimeFacade(target = globalThis, options = {}) 
       sourceLabelKeys: CHANGE_SOURCE_LABEL_KEYS,
     }),
     view: Object.freeze({
+      mountLowCanBoard,
       mountObdDevices,
       appendItemSection: appendSettingsItemSection,
       createGroupPlan: createSettingsGroupRenderPlan,
