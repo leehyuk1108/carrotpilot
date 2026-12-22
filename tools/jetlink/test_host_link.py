@@ -668,6 +668,7 @@ Restart=always
 """
 SSHD = 'HostKey /opt/hl-jetson-usb/host_key\nAllowUsers owner@192.168.60.1\nPasswordAuthentication no\n'
 KEYS = 'restrict,pty,from="192.168.60.1" ssh-ed25519 AAAA\n'
+SPARE = 'restrict,pty,from="192.168.55.0/24" ssh-ed25519 BBBB mac\n'
 
 
 ROLE_UNIT = '[Service]\nType=oneshot\nExecStart=/usr/bin/python3 -IB /opt/hl-jetson-usb/usbc_policy.py boot\n'
@@ -995,6 +996,44 @@ def test_uninstall_keeps_the_only_way_in_and_the_rules_of_an_open_port(jetson, m
   jetson.argv, jetson.listener = [*jetson.argv, *link_mode.LISTEN], []
   invoke(monkeypatch, capsys, 'uninstall')
   assert not link_mode.installed() and not jetson.listener
+
+
+def test_the_comma_and_the_owners_computer_get_in_whichever_service_has_the_address(jetson, monkeypatch, capsys):
+  (jetson.root / 'recovery_config').write_text('HostKey x\nAllowUsers owner@192.168.55.0/24\n')
+  (jetson.root / 'recovery_keys').write_text(SPARE)
+  before = contents(jetson)
+  for _ in range(2):
+    ready(jetson, monkeypatch, capsys)
+    own, spare = ((jetson.root / name).read_text().splitlines() for name in ('authorized_keys', 'recovery_keys'))
+    assert sorted(own) == sorted([SPARE.strip(), KEYS.strip().replace('60.1"', '60.1,192.168.55.100"')])
+    assert spare == [SPARE.strip(), KEYS.strip().replace('60.1"', '55.100"')]
+  invoke(monkeypatch, capsys, 'uninstall')
+  assert contents(jetson) == before
+  for name, text in (('recovery_config', 'AllowUsers someone\n'), ('recovery_keys', 'ssh-ed25519 BBBB\n'), ('recovery_keys', '')):
+    good = (jetson.root / name).read_text()
+    (jetson.root / name).write_text(text)
+    with pytest.raises(ValueError, match='Nothing was changed'):
+      invoke(monkeypatch, capsys, 'install', SOURCE)
+    (jetson.root / name).write_text(good)
+  assert contents(jetson) == before
+
+
+def test_ssh_waits_quietly_while_another_service_has_the_address(monkeypatch, capsys):
+  sleeps = []
+
+  def sleep(delay):
+    sleeps.append(delay)
+    if len(sleeps) == 2:
+      raise KeyboardInterrupt
+
+  monkeypatch.setattr(host, 'active_link', lambda: ('l4tbr0', '192.168.55.1'))
+  with socket.create_server(('127.0.0.1', 0)) as taken:
+    port = taken.getsockname()[1]
+    monkeypatch.setattr(host, 'listener', lambda name, address: socket.create_server(('127.0.0.1', port)))
+    monkeypatch.setattr(host, 'time', NS(sleep=sleep, monotonic=time.monotonic, time=None))
+    with pytest.raises(KeyboardInterrupt):
+      host.serve()
+  assert sleeps == [4, 4] and not capsys.readouterr().err
 
 
 def test_a_later_installation_backs_up_the_later_state(jetson, monkeypatch, capsys):

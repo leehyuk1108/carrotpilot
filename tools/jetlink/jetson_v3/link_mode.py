@@ -47,7 +47,7 @@ LOCK = Path('/run/hl-comma-host.lock')
 EXTRA = Path('/run/hl-comma-host.env')
 UNDO, UNDO_AFTER, SETTLED = 'hl-comma-host-undo', 240, 8
 BOOT_UNDO = SYSTEMD / 'hl-comma-host-recover.service'
-FILES = ('sshd_config', 'authorized_keys', 'host.py', 'network', 'link_mode.py')
+FILES = ('sshd_config', 'authorized_keys', 'recovery_keys', 'host.py', 'network', 'link_mode.py')
 
 
 def run(*args, timeout=30):
@@ -272,6 +272,20 @@ def replaced(text, old, new):
   return text.replace(old, new)
 
 
+def shared_keys(own, spare):
+  """A maintenance SSH service for the owner's computer may hold the same address and port on NVIDIA's USB network.
+  Whichever of the two gets it, both the comma and that computer must be let in, each with its own key."""
+  def lines(text, source):
+    found = [line for line in text.splitlines() if line.strip()]
+    if not found or not all(re.fullmatch(r'restrict,pty,from="[0-9./,]+" ssh-ed25519 [A-Za-z0-9+/=]+( .*)?', line) for line in found):
+      raise ValueError(f'Unexpected {source}. Nothing was changed.')
+    return {line.split()[2]: line for line in found}
+
+  comma, computer = lines(own, 'authorized_keys'), lines(spare, 'recovery_keys')
+  both = {key: re.sub('from="[^"]+"', f'from="{COMMA_HOST}"', line) for key, line in comma.items() if key not in computer}
+  return ''.join(line + '\n' for line in {**computer, **comma}.values()), ''.join(line + '\n' for line in [*computer.values(), *both.values()])
+
+
 def ssh_files():
   config = (ROOT / 'sshd_config').read_text()
   match = re.search(r'^AllowUsers ([a-z_][a-z0-9_-]{0,30})@' + re.escape(COMMA) + r'\b', config, re.M)
@@ -279,8 +293,14 @@ def ssh_files():
     raise ValueError('Unexpected SSH configuration. Nothing was changed.')
   user = match[1]
   keys = (ROOT / 'authorized_keys').read_text()
-  return {'sshd_config': replaced(config, f'AllowUsers {user}@{COMMA}\n', f'AllowUsers {user}@{COMMA} {user}@{COMMA_HOST}\n'),
-          'authorized_keys': replaced(keys, f'from="{COMMA}"', f'from="{COMMA},{COMMA_HOST}"')}
+  files = {'sshd_config': replaced(config, f'AllowUsers {user}@{COMMA}\n', f'AllowUsers {user}@{COMMA} {user}@{COMMA_HOST}\n'),
+           'authorized_keys': replaced(keys, f'from="{COMMA}"', f'from="{COMMA},{COMMA_HOST}"')}
+  recovery = ROOT / 'recovery_config'
+  if recovery.exists():
+    if f'\nAllowUsers {user}@192.168.55.0/24\n' not in recovery.read_text():
+      raise ValueError('Unexpected maintenance SSH configuration. Nothing was changed.')
+    files['authorized_keys'], files['recovery_keys'] = shared_keys(files['authorized_keys'], (ROOT / 'recovery_keys').read_text())
+  return files
 
 
 def installed():

@@ -1,5 +1,6 @@
 #!/usr/bin/python3 -I
 """Jetson only. Serve key-only SSH on the comma's USB link, in either direction."""
+import errno
 import ipaddress
 import json
 import os
@@ -203,6 +204,9 @@ def serve():
             children.append(subprocess.Popen(['/usr/sbin/sshd', '-i', '-e', '-f', str(ROOT / 'sshd_config')],
                                              stdin=conn, stdout=conn, start_new_session=True))
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
+      if getattr(exc, 'errno', None) == errno.EADDRINUSE:
+        time.sleep(4)  # The maintenance service serves the same address, with the comma's key as well.
+        continue
       print('USB SSH waiting:', exc, file=sys.stderr, flush=True)
       time.sleep(.4 if fast else 4)
 
