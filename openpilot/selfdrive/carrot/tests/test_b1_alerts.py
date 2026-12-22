@@ -89,7 +89,8 @@ def test_cluster_arrow_follows_the_lamp_and_is_refreshed():
   assert s.update(1.3, 'left', True) is None and s.update(1.4, 'left', False) == b'\x01\x00\xb0\x04'
   assert s.update(1.95, 'left', False) == b'\x01\x00\xb0\x04'    # 유효 시간(1.2초) 전에 다시
   assert s.update(2, 'right', True)[:2] == b'\x02\x01' and s.update(2.1, None, False)[:2] == b'\0\0'
-  assert s.update(9, None, False) is None and s.update(10, 'hazard', True) is None
+  assert s.update(9, None, False) is None
+  assert s.update(10, 'hazard', True)[:2] == b'\x03\x01' and s.update(10.4, 'hazard', False)[:2] == b'\x03\0' and s.update(11, None, False)[:2] == b'\0\0'
 
 
 class Clock:

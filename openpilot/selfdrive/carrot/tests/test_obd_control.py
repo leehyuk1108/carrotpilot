@@ -3515,6 +3515,32 @@ def test_hazard_flashes_all_four_at_the_flasher_rhythm(tmp_path):
   assert st["turn"] == "hazard"
 
 
+@pytest.mark.parametrize("side", list(oc.SIDE_BITS))
+def test_every_flash_reaches_the_cluster_too(tmp_path, side):
+  """The owner's rule (AGENTS.md): the exterior lamps and the car's cluster always flash together."""
+  from openpilot.selfdrive.carrot.b1_alerts import SIDES, SignalSender
+  from openpilot.selfdrive.carrot.cluster.cluster_obd_turn import ObdTurnReader
+  r = hazard_rig(tmp_path) if side == "hazard" else Rig(tmp_path, IsOnroad=True, ObdTurnSignalHold=True)
+  md = model() if side == "hazard" else model("laneChange" + side.capitalize())
+  board, shown, seen, late = SignalSender(), (0, 0), [], 0
+  cluster = ObdTurnReader(r.ctl.status_path, mono=lambda: r.t, sides=tuple(SIDES))
+  r.step(1.0)
+  for n in range(100):
+    if n == 80:   # the end of the flash: both go out
+      r.params.v["ObdHazardLamp"], md = False, model()
+    r.step(0.05, md, car())
+    os.utime(r.ctl.status_path, ns=(n * 50_000_000,) * 2)   # the steps run faster than the file clock ticks
+    if (body := board.update(r.t, *cluster.read())) is not None:
+      shown = body[0], body[1]
+    lamps = [p for p in r.sent if p.startswith("AE02")]
+    lit = bool(lamps) and lamps[-1] == oc.TURN_ON[side]
+    # the status file is read at most every 0.05 s, so an edge may show one step (0.05 s) later, never more
+    late = 0 if bool(shown[1]) == lit else late + 1
+    assert late <= 1 and (not shown[1] or shown[0] == SIDES[side]), n
+    seen.append(shown)
+  assert sum(b[1] > a[1] for a, b in zip(seen, seen[1:])) >= 4 and seen[-1] == (0, 0)
+
+
 def test_hazard_needs_the_button_setting(tmp_path):
   r = hazard_rig(tmp_path, ObdTurnButtons=False)
   r.step(1.0)

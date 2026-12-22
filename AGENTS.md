@@ -1,3 +1,18 @@
+# 깜빡이 규칙: 바깥 등과 계기판은 한 세트 (차 주인 지시, 2026-12-22)
+
+**방향지시등이나 비상등을 깜빡이는 기능은 차 바깥 등과 차 계기판 표시가 늘 같이 켜지고 같이 꺼지게 만든다.**
+바깥 등만 되고 계기판은 안 뜨는 채로 끝내지 않는다. 왼쪽, 오른쪽, 비상등이 모두 그렇다.
+
+- 바깥 등은 `obd_control.py`가 OBD 동글로 직접 켠다. 차체 제어기는 이것을 모르므로 계기판은 저절로 뜨지 않는다.
+- 계기판은 `b1_alerts.py`가 맡는다. `obd_control`이 쓰는 `/dev/shm/obd-control.json`의 `turn`(`left`, `right`, `hazard`)과
+  `flash`(지금 켜짐)를 읽어, 같은 박자로 Carrot-B1 보드에 시킨다(명령 `0x32` → 저속 CAN `0x1020C040`).
+- 새 깜빡이 기능은 `obd_control`을 거치게 만든다. 그러면 계기판이 따라온다. `turn`에 새 이름을 쓰면 `b1_alerts.SIDES`에도 넣는다.
+  다른 길로 등을 켜야 하면 그 길에서도 같은 상태를 알려 계기판까지 잇는다.
+- 운전자가 레버나 차의 비상등을 쓰면 둘 다 바로 물러난다. 계기판만 켜서 등이 켜진 것처럼 보이게 하지도 않는다.
+- 시험: `test_obd_control.py`의 `test_every_flash_reaches_the_cluster_too`. 깜빡이를 더하거나 고치면 여기에도 넣는다.
+- 보드가 있는 차(`/data/carrot-b1/key`)에서만 계기판에 뜬다. 왼쪽·오른쪽은 보드 펌웨어 tx13, 비상등은 tx14부터다.
+- 앞 방향지시등을 계속 켜 두는 변태모드와 라이트쇼는 깜빡이가 아니므로 계기판에 띄우지 않는다.
+
 # Repository memory
 
 - On 2026-10-16, user reported live low-memory warning after keeping ignition on.
