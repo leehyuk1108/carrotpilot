@@ -778,6 +778,7 @@ def test_install_keeps_the_original_commands_and_undoes_itself(jetson, monkeypat
       f'/usr/bin/python3 -IB {jetson.root}/link_mode.py role ' + link_mode.exec_start([ROLE_UNIT])
   scheduled = [call for call in jetson.calls if call[0] == 'systemd-run']
   assert [call[-1] for call in scheduled] == ['uninstall', link_mode.SERVER] * 2, 'the undo is armed before the restart'
+  assert all('--timer-property=AccuracySec=100ms' in call for call in scheduled)
   assert not any(call[:2] == ('systemctl', 'restart') for call in jetson.calls), 'this SSH session must end first'
   invoke(monkeypatch, capsys, 'uninstall')
   assert contents(jetson.root) == before and not any(drop.exists() for drop in jetson.drops.values())

@@ -293,9 +293,14 @@ def restore():
   run('systemctl', 'daemon-reload')
 
 
+def later(seconds, *command, unit=None):
+  # A timer may be a whole minute late by default.
+  run('systemd-run', '--collect', *(['--unit', unit] if unit else []), f'--on-active={seconds}', '--timer-property=AccuracySec=100ms', *command)
+
+
 def restart():
   # Both restarts end this SSH session or the model link, so they run on their own after it.
-  run('systemd-run', '--collect', '--on-active=3', 'systemctl', 'restart', SSH, SERVER)
+  later(3, 'systemctl', 'restart', SSH, SERVER)
 
 
 def install(folder):
@@ -317,7 +322,7 @@ def install(folder):
     ok('systemctl', 'stop', UNDO + '.timer')
     put(ROOT / 'link_mode.py', files['link_mode.py'], 0o755)
     # Armed before anything that matters changes. Only a new login through the restarted service disarms it.
-    run('systemd-run', '--collect', '--unit', UNDO, f'--on-active={UNDO_AFTER}', *wrapper().split(), 'uninstall')
+    later(UNDO_AFTER, *wrapper().split(), 'uninstall', unit=UNDO)
     for name, text in files.items():
       put(ROOT / name, text, 0o755 if name in ('network', 'link_mode.py') else 0o644)
     put(SERVER_DROP, server_drop(server))
