@@ -196,6 +196,13 @@ def obd_control(started: bool, params: Params, CP: car.CarParams) -> bool:
                          params.get_int("ObdLampTest") > 0)
   return wanted or any(os.path.isfile(p) for p in (LIT_PATH, TURN_PATH, SHOW_PATH))
 
+def b1_alerts(started: bool, params: Params, CP: car.CarParams) -> bool:
+  # Seat vibration and cluster turn arrows through the Carrot-B1 board: only on the GM car this comma is paired for.
+  if not started or not os.path.isfile("/data/carrot-b1/key"):
+    return False
+  from openpilot.selfdrive.carrot.obd_control import is_gm
+  return is_gm(getattr(CP, "carFingerprint", ""))
+
 def always_run(started: bool, params: Params, CP: car.CarParams) -> bool:
   return True
 
@@ -352,6 +359,7 @@ procs = [
   PythonProcess("carrot_server", "openpilot.selfdrive.carrot.carrot_server", always_run, enabled=not CARROT_WEB_EXTERNAL),
   PythonProcess("carrot_bluetooth", "openpilot.selfdrive.carrot.bluetooth.daemon", always_run, enabled=TICI, restart_if_crash=True),
   PythonProcess("obd_control", "openpilot.selfdrive.carrot.obd_control", obd_control, enabled=TICI, restart_if_crash=True, spawn=True),
+  PythonProcess("b1_alerts", "openpilot.selfdrive.carrot.b1_alerts", b1_alerts, enabled=TICI, restart_if_crash=True),
   PythonProcess("cweb_push", "openpilot.selfdrive.carrot.cweb_push", always_run, enabled=not PC),
   # ClusterHud can be turned on from Carrot Web in the middle of a drive: forking the running manager then can hang
   # in the kernel and stop it for good (2026-12-16, comma-7dfede6f), so this starts like the other mid-drive daemons.
