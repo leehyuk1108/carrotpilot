@@ -138,3 +138,26 @@ test("Jetson selector keeps an unsaved pick across polling, distinguishes ready 
     assert.equal(element(id).textContent, "현재 데이터 없음");
   }
 });
+
+test("Jetson selector marks engines that switch at once and models whose source is gone", () => {
+  const { context, element } = panelContext();
+  const picker = element("jetsonChoice");
+  picker.options = ["", "a", "b", "c"].map((value) => ({ value, textContent: value, disabled: false }));
+  const models = [{ sha: "a", name: "N16 Nav", size: 810000000, nav: true }, { sha: "b", name: "Impala", size: 766000000, nav: false },
+    { sha: "c", name: "LS2 Nav L10B", size: 793000000, nav: true, unavailable: true }];
+  const selection = { models, compatible: true, cached: ["a"], failed: "c", failure: "download" };
+  context.updateJetsonPanel({ supported: true, selection, jetlink: {} });
+  assert.deepEqual(picker.options.map((o) => o.textContent), ["", "N16 Nav · 바로 전환", "Impala", "LS2 Nav L10B · 원본 없음"]);
+  assert.deepEqual(picker.options.map((o) => o.disabled), [false, false, false, true]);
+  assert.equal(element("jetsonSchedule").disabled, true);
+  assert.equal(element("jetsonCancel").hidden, false);
+  assert.match(element("jetsonChoiceStatus").textContent, /원본 서버가 .*다른 모델을 골라/);
+  context.updateJetsonPanel({ supported: true, selection: { ...selection, failed: "b" }, jetlink: {} });
+  assert.match(element("jetsonChoiceStatus").textContent, /Impala 준비 실패 · 다운로드 단계/);
+  assert.match(element("jetsonChoiceInfo").textContent, /처음 한 번 내려받고 변환/);
+  // An engine already on the Jetson needs no upstream file.
+  context.updateJetsonPanel({ supported: true, selection: { ...selection, cached: ["c"], failed: null, approved: "c" }, jetlink: {} });
+  assert.equal(picker.options[3].disabled, false);
+  assert.equal(element("jetsonSchedule").disabled, false);
+  assert.match(element("jetsonChoiceInfo").textContent, /바로 전환/);
+});

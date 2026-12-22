@@ -2,6 +2,8 @@
 
 Catalog from ssikssik/ssikssik-jetson@25132c858564ec0ea91409ad7f0582acbb7db1d4,
 models.json. Only identities are local. The browser cannot submit a URL or a path.
+"unavailable" rows: the upstream share link serves a web page instead of the
+model (2026-12-23). They still work on a Jetson that already has the engine.
 """
 from contextlib import contextmanager
 import json
@@ -107,9 +109,13 @@ def web_status():
   loaded = link['peer'].get('loaded') if isinstance(setup, dict) and setup.get('stage') == 'waiting' else ready
   if not isinstance(loaded, str) or loaded not in MODELS:
     loaded = None
+  held = link['peer'].get('cached_models') if v3 else None
+  cached = [sha for sha in (held if isinstance(held, list) else []) if isinstance(sha, str) and sha in MODELS]
+  if ready in MODELS and ready not in cached:
+    cached.append(ready)
   timing = link.get('timings')
   gpu_ms = timing[0] / 1000 if active and isinstance(timing, list) and timing and type(timing[0]) is int else None
   return {'models': list(MODELS.values()), 'compatible': v3, 'approved': (approved or {}).get('sha'),
           'pending': (pending or {}).get('sha'), 'failed': (failed or {}).get('sha'), 'failure': (failed or {}).get('stage'),
-          'loaded': loaded, 'ready': ready, 'active': active, 'gpu_ms': gpu_ms,
+          'loaded': loaded, 'ready': ready, 'active': active, 'gpu_ms': gpu_ms, 'cached': cached,
           'stage': (setup or {}).get('stage'), 'fraction': (setup or {}).get('fraction')}
