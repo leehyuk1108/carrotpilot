@@ -13,7 +13,8 @@
   bit 0x02); ObdHighBeamLamp (cleared on every on/off of the car) holds it lit, carried in every CPID 02 frame.
 - hazard button (ObdTurnButtons + ObdHazardLamp, cleared on every on/off of the car): a Carrot web press flashes all four
   turn lamps at the flasher's rhythm (CPID 02 0xF0) until pressed again; the driver's lever or the car's own hazards take
-  the lamps back while on, and it wins over a lane-change hold. The cluster shows no hazard telltale for it.
+  the lamps back while on, and it wins over a lane-change hold. The BCM does not know, so by itself the cluster shows no
+  telltale: b1_alerts shows it from this status file ("turn", "flash"). Lamps and cluster always go together (AGENTS.md).
 - reverse lamps (ObdReverseLamp, cleared on every on/off of the car): CPID 2A held lit in any gear, moving or not (to see
   behind in the dark); with ObdReverseButton a Carrot web press flashes them five times fast.
 - light show (ObdLightShow, turns itself off when done): about 19 s of the mapped lamps switched one by one (SHOW_TIMELINE),

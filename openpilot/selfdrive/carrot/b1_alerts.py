@@ -6,6 +6,7 @@
 - 차선 이탈(driverAssistance, 저속 차선 알림)과, 옆 차가 감지되는데 그쪽 깜빡이가 켜진 때는 그쪽만 울린다.
   같은 일로 뜨는 화면 알림(ldw, laneChangeBlocked 등)이 양쪽을 또 울리지 않는다.
 계기판 깜빡이: obd_control이 OBD 동글로 바깥 등만 깜빡이는 동안(차 스스로는 모른다) 같은 박자로 계기판 화살표를 켠다.
+바깥 등과 계기판은 늘 한 세트다(차 주인 규칙, AGENTS.md). 차로 변경, 웹 리모컨의 좌·우 단추와 비상등이 모두 이 길을 탄다.
 차체 제어기의 깜빡이 상태(0x140)는 그대로라서 carState에는 나타나지 않고, 차로 변경 판단에 되돌아오지 않는다
 (2026-12-22 20:11 주행 기록에서 확인).
 
@@ -23,6 +24,7 @@ from pathlib import Path
 
 HOME = Path('/data/carrot-b1')
 LEFT, RIGHT, BOTH = 1, 2, 3
+SIDES = {'left': LEFT, 'right': RIGHT, 'hazard': BOTH}   # obd_control이 알리는 이름. 비상등은 보드 tx14부터(tx13은 없음으로 친다)
 OP_SIGNAL, OP_SEAT, MIN_FIRMWARE = 0x32, 0x33, 13
 SIGNAL_TTL_MS, SIGNAL_REFRESH_S = 1200, 0.5
 REARM_S = 2.0        # 이탈·옆 차가 이만큼 사라졌다 다시 나타나야 새 일로 친다
@@ -85,7 +87,7 @@ class SignalSender:
     self.last, self.at = (0, False), -1e9
 
   def update(self, t, side, lit):
-    side = {'left': LEFT, 'right': RIGHT}.get(side, 0)   # 웹 비상등(hazard)은 여기서 다루지 않는다
+    side = SIDES.get(side, 0)
     now = (side, bool(side and lit))
     if now == self.last and not (now[0] and t - self.at >= SIGNAL_REFRESH_S):
       return None
@@ -143,7 +145,7 @@ class Inputs:
   def __init__(self):
     from openpilot.cereal import messaging
     from openpilot.selfdrive.carrot.cluster.cluster_obd_turn import ObdTurnReader
-    self.sm, self.turn = messaging.SubMaster(['selfdriveState', 'carState', 'driverAssistance', 'modelV2', 'deviceState']), ObdTurnReader()
+    self.sm, self.turn = messaging.SubMaster(['selfdriveState', 'carState', 'driverAssistance', 'modelV2', 'deviceState']), ObdTurnReader(sides=tuple(SIDES))
 
   def onroad(self):
     """시동이 켜져 있나. 아직 모르면 None."""
