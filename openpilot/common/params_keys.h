@@ -307,6 +307,8 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"ObdTurnButtons", {PERSISTENT, BOOL, "0"}},  // 당근웹 주행 화면 차로 변경(좌·우)·비상등 버튼 보이기 (트래버스, OBD 동글)
     {"ObdHazardLamp", {CLEAR_ON_OFFROAD_TRANSITION | CLEAR_ON_ONROAD_TRANSITION, BOOL, "0"}},  // 당근웹 비상등: OBD 동글로 네 방향지시등 깜빡임
     {"ObdReverseButton", {PERSISTENT, BOOL, "0"}},  // 당근웹 주행 화면 후진등 버튼 보이기  // 후진등 켜 두기: 기어 상관없이(OBD 동글, 트래버스)  // 라이트쇼: P단 정차 중 약 20초 등 순서 점등(OBD 동글, 트래버스), 끝나면 obd_control이 0으로   // 당근웹 주행 화면 하이빔 쏘기 버튼(OBD 동글, 트래버스): 누르면 하이빔 두 번 번쩍
+    {"LowCanSeatAlerts", {PERSISTENT, BOOL, "1"}},  // 콤마 알림을 운전석 시트 진동으로 (b1_alerts, Carrot-B1 보드)
+    {"LowCanPhone", {PERSISTENT, BOOL, "1"}},       // 휴대폰 앱의 차 상태·제어 (b1_remote, Carrot-B1 보드)
     {"CruiseButtonMode", {PERSISTENT, INT, "0"}},
     {"NavigationSetSpeed", {PERSISTENT, BOOL, "0"}},
     {"CancelButtonMode", {PERSISTENT, INT, "0"}},

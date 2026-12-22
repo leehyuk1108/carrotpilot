@@ -626,3 +626,40 @@ def test_what_the_dongle_never_told_is_read_once_after_start(tmp_path, known, lo
   c.dongle.update(known)
   c.save()
   assert Remote(lambda s: None, Cloud(), None, tmp_path).look is look
+
+
+def test_phone_switch_off_sends_nothing_and_says_why(tmp_path):
+  r = make(tmp_path)
+  r.phone = lambda: False
+  asyncio.run(r.ordered('DOOR_UNLOCK', 'abcdefgh'))
+  assert not r.board.sent and [(s, '꺼져' in m) for s, m in r.cloud.acks()] == [('failed', True)]
+
+
+def test_phone_switch_off_stops_the_status(tmp_path):
+  r = make(tmp_path)
+  r.phone, r.streaming, turns = (lambda: False), True, []
+
+  async def sleep(s):
+    turns.append(s)
+    if len(turns) > 5:
+      raise asyncio.CancelledError
+  r.sleep = sleep
+  with pytest.raises(asyncio.CancelledError):
+    asyncio.run(r.watch())
+  assert r.streaming is False and r.board.sent == [(b1.STREAM, 0)] and not r.cloud.posts
+
+
+@pytest.mark.parametrize('onroad, side, says, answer', [
+  (True, 'left', '[live] SEAT left', 'ok'), (True, 'all', '[live] SEAT both', 'ok'), (True, 'left', '[live] PAUSED bus_off', 'failed'),
+  (False, 'left', None, 'ignition'), (True, 'up', None, 'invalid'), (True, None, None, 'invalid')])
+def test_seat_test_from_the_settings_page(tmp_path, onroad, side, says, answer):
+  r = make(tmp_path, onroad=onroad)
+  sent = []
+
+  async def send(op, body=b''):
+    sent.append((op, body))
+    r.reply(b1.CAR, 0, '[live] SIGNAL skipped no_light_value')   # 다른 소식에 속지 않는다
+    r.reply(b1.CAR, 0, says)
+  r.board.send = send
+  assert asyncio.run(r.shake(side)) == answer
+  assert sent == ([(b1.SEAT, bytes([b1.SEAT_SIDES[side]]))] if says else []) and r.replies.empty()

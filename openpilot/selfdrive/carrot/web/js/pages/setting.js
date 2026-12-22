@@ -3737,6 +3737,9 @@ async function renderItems(group, options = {}) {
       el.appendChild(actions);
     }
 
+    if (!detailMode && group === "LOWCAN_BOARD" && name === "LowCanSeatAlerts") {
+      settingViewRuntime.mountLowCanBoard(currentItemContainer, LANG);   // the board first: the settings below need it
+    }
     currentItemContainer.appendChild(el);
     if (!detailMode && group === "OBD_MASTER" && name === "ObdControl") {
       settingViewRuntime.mountObdDevices(currentItemContainer, LANG);

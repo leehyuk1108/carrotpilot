@@ -982,6 +982,24 @@
           ]
         }
       ]
+    },
+    {
+      "id": "LOWCAN",
+      "ko": "로우캔",
+      "en": "Low-speed CAN",
+      "zh": "低速 CAN",
+      "groups": [
+        {
+          "id": "LOWCAN_BOARD",
+          "ko": "ESP32 보드",
+          "en": "ESP32 board",
+          "zh": "ESP32 板",
+          "params": [
+            "LowCanSeatAlerts",
+            "LowCanPhone"
+          ]
+        }
+      ]
     }
   ],
   "params": [
@@ -1404,6 +1422,70 @@
           "zh": "OBD 控制（ObdControl）已关闭。"
         }
       ]
+    },
+    {
+      "group": "로우캔",
+      "name": "LowCanSeatAlerts",
+      "title": "콤마 알림을 시트 진동으로 (GM)",
+      "descr": "콤마 알림이 뜨면 운전석 시트를 울립니다. 화면에 새 알림이 뜨면 양쪽이 한 번 울립니다. 차선을 벗어나거나, 옆 차가 감지되는데 그쪽 깜빡이를 켜면 그쪽만 울립니다. 등록한 ESP32 보드가 차의 저속 CAN으로 시트 진동 신호를 보냅니다. 운전석 시트 진동이 있는 GM 차에서만 울리고, 신호는 트래버스에서 확인했습니다. 다른 GM 차는 보드를 등록한 뒤 위의 진동 시험으로 먼저 확인하세요. 기본값은 켜짐이고, 재부팅 없이 약 1초 안에 적용됩니다.",
+      "egroup": "LOWCAN",
+      "etitle": "Seat vibration for comma alerts (GM)",
+      "edescr": "Vibrates the driver's seat for comma alerts. A new on-screen alert buzzes both sides once. Leaving the lane, or signalling toward a side where a car is detected, buzzes that side only. The registered ESP32 board sends the seat signal on the car's low-speed CAN. It needs a GM car with a vibrating driver's seat; the signal was confirmed on the Traverse. On another GM, register the board and try the seat test above first. On by default. Applies within about a second, no reboot.",
+      "cgroup": "低速CAN",
+      "ctitle": "用座椅震动提示 comma 警报（GM）",
+      "cdescr": "出现 comma 警报时震动驾驶座。屏幕出现新警报时两侧各震一次。偏离车道，或向有车的一侧打转向灯时，只震动该侧。已注册的 ESP32 板通过车辆的低速 CAN 发送座椅震动信号。仅适用于带驾驶座震动功能的 GM 车型，信号已在 Traverse 上确认。其他 GM 车型请先注册板子，再用上方的震动测试确认。默认开启，无需重启，约 1 秒内生效。",
+      "hidden_brands": [
+        "body",
+        "chrysler",
+        "ford",
+        "honda",
+        "hyundai",
+        "mazda",
+        "nissan",
+        "psa",
+        "rivian",
+        "subaru",
+        "tesla",
+        "toyota",
+        "volkswagen"
+      ],
+      "min": 0,
+      "max": 1,
+      "default": 1,
+      "unit": 1,
+      "control": "toggle"
+    },
+    {
+      "group": "로우캔",
+      "name": "LowCanPhone",
+      "title": "휴대폰 앱으로 차 상태·제어 (GM)",
+      "descr": "휴대폰 앱(My Traverse Next)이 이 콤마를 거쳐 차 상태를 보고 문 잠금, 원격시동, 창문 같은 명령을 보내게 합니다. 끄면 앱에서 온 명령을 차에 보내지 않고 차 상태도 올리지 않습니다. 시트 진동, 계기판 깜빡이, 폰을 들고 다가가면 문이 열리는 근접 잠금은 그대로 됩니다. 앱을 연결하지 않은 콤마에서는 아무 일도 하지 않습니다. 기본값은 켜짐이고, 재부팅 없이 약 1초 안에 적용됩니다.",
+      "egroup": "LOWCAN",
+      "etitle": "Phone app car status and control (GM)",
+      "edescr": "Lets the phone app (My Traverse Next) read the car's status and send commands such as door lock, remote start and windows through this comma. Off, commands from the app are not sent to the car and no status is uploaded. Seat vibration, cluster turn arrows and the proximity lock keep working. Does nothing on a comma with no app connected. On by default. Applies within about a second, no reboot.",
+      "cgroup": "低速CAN",
+      "ctitle": "手机应用查看和控制车辆（GM）",
+      "cdescr": "允许手机应用（My Traverse Next）通过此 comma 查看车辆状态，并发送车门锁、远程启动、车窗等指令。关闭后，不会向车辆发送应用的指令，也不会上传车辆状态。座椅震动、仪表转向指示和靠近解锁仍照常工作。未连接应用的 comma 不会有任何动作。默认开启，无需重启，约 1 秒内生效。",
+      "hidden_brands": [
+        "body",
+        "chrysler",
+        "ford",
+        "honda",
+        "hyundai",
+        "mazda",
+        "nissan",
+        "psa",
+        "rivian",
+        "subaru",
+        "tesla",
+        "toyota",
+        "volkswagen"
+      ],
+      "min": 0,
+      "max": 1,
+      "default": 1,
+      "unit": 1,
+      "control": "toggle"
     },
     {
       "group": "사운드",

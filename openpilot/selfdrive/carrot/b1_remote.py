@@ -24,7 +24,8 @@ SOCKET = '/dev/shm/b1-command.sock'
 LAMPS, LAMPS_ASK, LAMPS_ANSWER = '/dev/shm/obd-control.json', '/dev/shm/obd-body', '/dev/shm/obd-body-result'   # obd_control과 주고받는 곳
 LOCK_STATUS = '/data/wayon_cloud/door_lock_status.json'   # wayon_impact가 고속 CAN 0x130에서 읽어 둔 잠금 상태
 PREFIX = 'wayon-vehicle-command-v1.'
-STREAM, CAR = 0x01, 0x30
+STREAM, CAR, SEAT = 0x01, 0x30, 0x33
+SEAT_SIDES = {'left': 1, 'right': 2, 'all': 3}
 KST = timezone(timedelta(hours=9))
 # 이름: 보드 명령, 보드 답의 이름, 끝난 뒤 할 말
 CAR_COMMANDS = {'DOOR_LOCK': (1, 'LOCK', '차 문을 잠갔습니다'), 'DOOR_UNLOCK': (2, 'UNLOCK', '차 문 잠금을 풀었습니다'),
@@ -379,9 +380,11 @@ class Remote:
   """명령과 상태 올리기. 보드 연결은 b1_alerts가 쥐고 attach()로 알려 준다.
   보드와 동글은 따로 잠근다. 앱이 동글로 상태를 새로 읽는 동안에도 문은 바로 열리고 잠긴다."""
 
-  def __init__(self, log, cloud=None, dongle=Dongle.open, home=HOME, clock=time.time, sleep=asyncio.sleep, high=None):
+  def __init__(self, log, cloud=None, dongle=Dongle.open, home=HOME, clock=time.time, sleep=asyncio.sleep, high=None,
+               phone=lambda: True):
     self.log, self.cloud, self.open_dongle, self.clock, self.sleep, self.high = log, cloud or Cloud(), dongle, clock, sleep, high
     self.car = CarState(home / 'car.json')
+    self.phone, self.shaken = phone, None   # phone: 웹설정 '휴대폰 앱' 스위치
     self.board, self.uptime, self.uptime_at, self.rate, self.onroad = None, None, 0., 0, None
     self.tasks, self.replies, self.kick = set(), asyncio.Queue(), asyncio.Event()
     self.board_lock, self.dongle_lock = asyncio.Lock(), asyncio.Lock()
@@ -400,6 +403,10 @@ class Remote:
     self.uptime, self.uptime_at, self.rate = status.uptime, self.clock(), status.rate
 
   def reply(self, op, code, text):
+    if text.startswith('[live]'):   # 시트 진동·계기판 표시의 소식. 명령의 답이 아니다
+      if self.shaken and not self.shaken.done() and 'SIGNAL' not in text:
+        self.shaken.set_result(text)
+      return
     if op == CAR:
       self.replies.put_nowait((code, text))
 
@@ -432,6 +439,10 @@ class Remote:
 
   async def ordered(self, command, ident):
     """앱에서 온 명령: 서버 허락 → 실행 → 새 상태 → 결과."""
+    if not self.phone():
+      with suppress(Exception):
+        await self.ack(ident, 'failed', '콤마 웹설정의 로우캔에서 휴대폰 앱이 꺼져 있어 보내지 않았습니다')
+      return
     try:
       allowed = await self.ack(ident, 'running')
     except Exception as e:
@@ -742,6 +753,10 @@ class Remote:
       try:
         if self.high:
           self.car.hear(self.high.read(), self.clock())
+        if not self.phone():   # 꺼 두면 상태를 받지도 올리지도 않는다. 보드 연결은 시트 진동·계기판·근접 잠금이 쓴다
+          if self.streaming and self.connected():
+            await self.stream(False)
+          continue
         if self.connected():
           now = self.clock()
           if not self.onroad and self.streaming is not True:
@@ -766,12 +781,37 @@ class Remote:
         self.log(f'b1_remote: 상태 {type(e).__name__}')
         await self.sleep(5)
 
+  # ── 웹설정 화면이 묻는 것 ──
+  async def shake(self, side):
+    """시트 진동 시험. 보드가 내보냈다고 답해야 'ok'."""
+    if side not in SEAT_SIDES:
+      return 'invalid'
+    if not self.onroad:
+      return 'ignition'
+    if not self.connected():
+      return 'offline'
+    self.shaken = asyncio.get_running_loop().create_future()
+    try:
+      await self.board.send(SEAT, bytes([SEAT_SIDES[side]]))
+      return 'ok' if (await asyncio.wait_for(self.shaken, 3)).startswith('[live] SEAT') else 'failed'
+    except (asyncio.TimeoutError, TimeoutError, OSError):
+      return 'failed'
+
   # ── 같은 콤마의 다른 프로그램이 명령을 넣는 곳 ──
   async def client(self, reader, writer):
     """한 줄 JSON. {"command", "id", "cloud": true}는 릴레이가 넘긴 앱 명령, cloud가 없으면 이 콤마의 근접 잠금이며 잠금·해제만 받고 결과를 돌려준다."""
     try:
       line = await asyncio.wait_for(reader.readline(), 3)
       m = json.loads(line)
+      if 'ask' in m:   # 당근웹 설정 → 로우캔. 차 문이나 시동은 여기로 받지 않는다
+        if m['ask'] == 'find':
+          self.kick.set()
+          answer = 'ok'
+        else:
+          answer = await self.shake(m.get('side')) if m['ask'] == 'seat' else 'invalid'
+        writer.write((json.dumps({'answer': answer}) + '\n').encode())
+        await writer.drain()
+        return
       command, cloud = m['command'], m.get('cloud') is True
       if command not in (*CAR_COMMANDS, *MOVES, 'REFRESH') if cloud else command not in ('DOOR_LOCK', 'DOOR_UNLOCK'):
         raise ValueError(command)

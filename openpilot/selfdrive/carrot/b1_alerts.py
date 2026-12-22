@@ -12,19 +12,24 @@
 
 보드(펌웨어 tx13 이상)는 이 두 가지를 정해진 신호로만 만들고, 여기서 소식이 끊기면 표시를 스스로 끈다. 조향·가감속에는 쓰지 않는다.
 진동과 깜빡이는 주행 중에만 한다. 세워 둔 동안에는 같은 연결로 휴대폰 앱의 차량 명령을 하고 차 상태를 올린다(b1_remote).
-보드 키(/data/carrot-b1/key)가 있는 GM 차에서만 돈다. 같은 콤마의 b1 명령이 보드를 쓰려 하면(want 파일) 비켜 준다.
+보드 키(/data/carrot-b1/key)가 있는 GM 차에서만 돈다. 키는 당근웹 설정 → 로우캔에서 보드를 등록하면 생긴다(server/features/lowcan.py).
+같은 콤마의 b1 명령이나 그 등록 화면이 보드를 쓰려 하면(want 파일) 비켜 준다.
+설정: LowCanSeatAlerts(시트 진동), LowCanPhone(휴대폰 앱). 계기판 깜빡이를 따로 끄는 설정은 없다. 바깥 등과 한 세트이기 때문이다.
 """
 import asyncio
 import fcntl
+import json
 import os
 import re
 import time
 from contextlib import suppress
+from functools import partial
 from pathlib import Path
 
 HOME = Path('/data/carrot-b1')
+STATUS = '/dev/shm/b1-board.json'   # 당근웹 설정 화면이 읽는 연결 상태
 LEFT, RIGHT, BOTH = 1, 2, 3
-SIDES = {'left': LEFT, 'right': RIGHT, 'hazard': BOTH}   # obd_control이 알리는 이름. 비상등은 보드 tx14부터(tx13은 없음으로 친다)
+SIDES = {'left': LEFT, 'right': RIGHT, 'hazard': BOTH}   # obd_control이 알리는 이름. 비상등은 보드 tx15부터(앞 판은 받지 않는다)
 OP_SIGNAL, OP_SEAT, MIN_FIRMWARE = 0x32, 0x33, 13
 SIGNAL_TTL_MS, SIGNAL_REFRESH_S = 1200, 0.5
 REARM_S = 2.0        # 이탈·옆 차가 이만큼 사라졌다 다시 나타나야 새 일로 친다
@@ -111,6 +116,31 @@ def new_enough(firmware):
   return bool(m) and int(m[1]) >= MIN_FIRMWARE
 
 
+class Switch:
+  """웹설정 스위치. 1초마다 다시 읽는다. 아직 이 설정을 모르는 빌드(재부팅해 다시 빌드되기 전)에서는 켜짐으로 친다."""
+
+  def __init__(self, params, name, clock=time.monotonic):
+    self.params, self.name, self.clock, self.on, self.at = params, name, clock, True, -1e9
+
+  def __call__(self):
+    if self.clock() - self.at >= 1:
+      self.at = self.clock()
+      try:
+        self.on = bool(self.params.get_bool(self.name))
+      except Exception:
+        self.on = True
+    return self.on
+
+
+def tell(state, firmware=None, address=None, path=None):
+  """설정 화면에 보이는 연결 상태. 붙어 있거나 찾는 동안에는 1초쯤마다 다시 쓴다."""
+  path = path or STATUS
+  with suppress(OSError):
+    with open(path + '.tmp', 'w') as f:
+      json.dump({'mono': time.monotonic(), 'state': state, 'firmware': firmware, 'address': address}, f)
+    os.replace(path + '.tmp', path)
+
+
 class Lock:
   """b1 명령과 같은 잠금 파일. 같은 콤마에서는 한 번에 하나만 보드에 붙는다."""
 
@@ -167,12 +197,17 @@ class Inputs:
     ), side, lit
 
 
-async def drive(board, inputs, wanted, log, clock=time.monotonic, sleep=asyncio.sleep, remote=None):
+async def drive(board, inputs, wanted, log, clock=time.monotonic, sleep=asyncio.sleep, remote=None, seat_on=lambda: True):
   """붙어 있는 동안 도는 고리. b1 명령이 보드를 원하거나 너무 오래 못 붙으면 끝난다(까닭을 돌려준다).
   remote가 있고 세워 둔 동안에는 천천히 돌며 연결만 지킨다. 앱 명령을 하는 중에는 끝까지 연결을 놓지 않는다."""
-  rules, signal, lost, ready, tick = SeatRules(), SignalSender(), clock(), False, 0
+  rules, signal, lost, ready, tick, told, refused = SeatRules(), SignalSender(), clock(), False, 0, None, False
   while True:
     t = clock()
+    refused = board.state != 'connected' and (refused or board.state == 'wrong key')
+    state = 'connected' if ready and board.state == 'connected' else 'wrong key' if refused else 'searching'
+    if told is None or told[0] != state or t - told[1] >= 1:
+      told = state, t
+      tell(state, getattr(board, 'firmware', None), getattr(board, 'found', None))
     values, side, lit = inputs.read()
     if remote:
       remote.set_onroad(inputs.onroad())
@@ -187,7 +222,7 @@ async def drive(board, inputs, wanted, log, clock=time.monotonic, sleep=asyncio.
           return 'old firmware'
       if ready:
         try:
-          if seat:
+          if seat and seat_on():
             await board.send(OP_SEAT, bytes([seat]))
           if (body := signal.update(t, side, lit)) is not None:
             await board.send(OP_SIGNAL, body)
@@ -195,7 +230,7 @@ async def drive(board, inputs, wanted, log, clock=time.monotonic, sleep=asyncio.
           log(f'b1_alerts: 못 보냄 {type(e).__name__}')
           signal = SignalSender()
     elif t - lost > (PARKED_CONNECT_S if parked else CONNECT_S) and not (remote and remote.busy):
-      return 'not found'
+      return 'wrong key' if refused else 'not found'
     else:
       signal = SignalSender()
     tick += 1
@@ -205,12 +240,14 @@ async def drive(board, inputs, wanted, log, clock=time.monotonic, sleep=asyncio.
 
 
 async def run():
+  from openpilot.common.params import Params
   from openpilot.common.swaglog import cloudlog
   from openpilot.selfdrive.carrot.b1_can import Board
   from openpilot.selfdrive.carrot.b1_remote import HighSpeed, Remote
   log, inputs, lock = cloudlog.info, Inputs(), Lock()
-  key = bytes.fromhex((HOME / 'key').read_text().strip())
-  remote = Remote(log, high=HighSpeed())
+  key, params = bytes.fromhex((HOME / 'key').read_text().strip()), Params()
+  remote = Remote(log, high=HighSpeed(), phone=Switch(params, 'LowCanPhone'))
+  make = partial(Board, address=saved_address())
   server = await remote.serve()
   watch = asyncio.create_task(remote.watch())
   try:
@@ -218,13 +255,21 @@ async def run():
       if lock.wanted() or not lock.take():
         await asyncio.sleep(1)
         continue
-      await hold(key, inputs, lock, log, remote, Board)
+      await hold(key, inputs, lock, log, remote, make, Switch(params, 'LowCanSeatAlerts'))
   finally:
     server.close()
     watch.cancel()
 
 
-async def hold(key, inputs, lock, log, remote, make):
+def saved_address(home=HOME):
+  """웹에서 등록한 보드의 주소. 그 전에 등록한 콤마에는 없다(None: 보이는 보드에 붙는다)."""
+  try:
+    return json.loads((home / 'board.json').read_text())['address']
+  except (OSError, ValueError, KeyError, TypeError):
+    return None
+
+
+async def hold(key, inputs, lock, log, remote, make, seat_on=lambda: True):
   """보드에 한 번 붙어 있다가, 까닭에 따라 쉰다."""
   why, task = '', None
 
@@ -248,7 +293,7 @@ async def hold(key, inputs, lock, log, remote, make):
     remote.attach(board)
     remote.kick.clear()
     task = asyncio.create_task(board.run())
-    why = await drive(board, inputs, lock.wanted, log, remote=remote)
+    why = await drive(board, inputs, lock.wanted, log, remote=remote, seat_on=seat_on)
   finally:
     remote.attach(None)
     if task:
@@ -257,6 +302,7 @@ async def hold(key, inputs, lock, log, remote, make):
         await task
     lock.free()
   log(f'b1_alerts: 쉼 ({why})')
+  tell({'wanted': 'searching', 'not found': 'resting'}.get(why, why), board.firmware)
   if why == 'wanted':
     await asyncio.sleep(3)
     return
