@@ -452,7 +452,7 @@ class Remote:
     if any(doors):
       raise NotSent('문이 열려 있어 시동을 걸지 않았습니다')
 
-  async def wait_board(self, seconds=20):
+  async def wait_board(self, seconds=40):   # 끊긴 뒤 다시 붙는 데 30초 넘게 걸릴 때가 있다(12/22 23:04)
     self.kick.set()
     for _ in range(int(seconds * 5)):
       if self.connected():
@@ -577,7 +577,7 @@ class Remote:
   # ── 상태 ──
   async def refresh(self):
     """지금 읽을 수 있는 것을 새로 읽는다. 자는 차를 깨우지는 않는다."""
-    await self.wait_board()
+    await self.wait_board(20)
     await self.stream(True)
     await self.sleep(1.5)
     await self.read_dongle()
