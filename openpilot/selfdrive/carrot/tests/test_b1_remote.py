@@ -473,3 +473,21 @@ def test_socket(tmp_path, monkeypatch):
     assert not b1.hand_over('DOOR_LOCK', 'phone-0002', short + '/none')
   finally:
     shutil.rmtree(short)
+
+
+@pytest.mark.parametrize('back, status', [(35, 'done'), (60, 'failed')])
+def test_a_command_waits_for_a_slow_reconnect(tmp_path, back, status):
+  r = make(tmp_path, OK)
+  board, waited = r.board, [0.]
+  r.attach(None)
+
+  async def sleep(s):
+    waited[0] += s
+    if waited[0] >= back and r.board is None:
+      r.attach(board)
+      r.status(NS(uptime=100, rate=100))
+    await asyncio.sleep(0)
+  r.sleep = sleep
+  asyncio.run(r.ordered('DOOR_LOCK', 'x' * 12))
+  acks = r.cloud.acks()
+  assert acks[-1][0] == status and [b for op, b in board.sent if op == b1.CAR] == ([0x80, 1] if status == 'done' else [])
