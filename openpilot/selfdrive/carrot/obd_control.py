@@ -21,7 +21,7 @@
   in P at a standstill only, then AE 00 hands every lamp back.
 - windows, sunroof and horn for the phone app: while this process has the link, b1_remote asks here (BODY_PATH) instead
   of opening its own. One frame, held for its time, let go with its own mask 0 so the lamps stay lit; AE 00 follows at
-  the next moment no lamp flashes. One request is sent at most once, and never after its deadline.
+  the next moment no lamp flashes (in P with the pocket lamps lit: once those go off, or the car leaves P). One request is sent at most once, and never after its deadline.
 
 ObdControl (on by default) is the master switch: off, every job above counts as off (the settings keep their values),
 what is lit is handed back, and the dongle is let go so a phone or a Mac can use it.
@@ -209,6 +209,9 @@ TURN_WAIT_S = 1.0           # answer wait for a turn-lamp request (the BCM itsel
 HAZARD_GAP_S = TESTER_GAP_S  # the web hazards: another lamp's request goes between their edges this far or more from the
                             # next, as TesterPresent does (a lit phase's first free step has ~0.18 s left with a 0.17 s
                             # round trip): that edge comes at most ~0.05 s late, and nothing waits for the hazards to end
+HAZARD_KEEP_S = 8.0         # ... but lamps already lit are resent this much later than REFRESH_S while the hazards flash:
+                            # TesterPresent keeps them, and one resend between two edges held a flash lit 0.6 s instead of
+                            # 0.4 s (12/23 in the car: the hazards stuttered, left and right, which wait, did not)
 TURN_RETRY_S = 0.3          # an unconfirmed release during a hold goes out again this soon
 TURN_END_RETRY_S = 1.0      # an unconfirmed release ending a hold goes out again this often
 TURN_RECONNECT_S = 2.0      # link lost onroad while a turn lamp may be held: connect again this soon
@@ -697,6 +700,10 @@ class ObdControl:
     self.body = None            # the one held now: its id, mask-0 frame, end time and failed ends
     self.body_report = None     # (id, state) of one that is over and not answered yet
     self.body_addr = None       # its frame went out through this dongle and no AE 00 was confirmed since
+    self.body_free = False      # ... but its own mask-0 frame was: the AE 00 may wait for the pocket lamps (_body_waits)
+    self.in_park = False        # parked(carState) this step
+    self.lever = False          # the lever or the hazards are on for sure (carState fresh), not just unknown
+    self.turn_freed = False     # the turn lamps were handed back with the mask since the lever or the hazards came on
     self.body_next = 0.0        # next try of an unconfirmed end
     self.body_seen = (self._read_body() or {}).get("id")   # asked before this start: it may have gone out already
     self.show_on = False        # a light show is asked for (setting on, onroad, GM)
@@ -906,6 +913,7 @@ class ObdControl:
     self.rev_blink_left, self.rev_blink_lit, self.rev_press, self.rev_blink_fails = 0, False, None, 0
     self.rev_next = 0.0
     self._body_over("unknown")   # its AE 00 (body_addr) goes out once the link is back
+    self.body_free = False
     if self.hb_waiting and not self.hb_lit:
       self._hb_cancel("link lost before it lit")
     self.hb_lit = False
@@ -1108,6 +1116,8 @@ class ObdControl:
     try:
       n0 = self.requests
       self.md_fresh = md is not None
+      self.in_park, self.lever = parked(cs), lamps_known(cs) and driver_signal(cs)
+      self.turn_freed = self.turn_freed and self.lever
       if self._show(t, cs):
         return self._publish()   # the light show owns every lamp this step: no pocket refresh or keepalive in between
       # A reverse edge or hand-back that a turn-lamp request took the step from last time goes first now (a fast
@@ -1150,8 +1160,9 @@ class ObdControl:
           self.rev_waited = self._rev_due(t)
       if self.stop_requested:
         return self._publish()
+      keep = HAZARD_KEEP_S if self.turn_side is not None and want and self.state == "on" and self.next_refresh else 0.0
       if self.link is not None and not flashing and not (lean and self.requests > n0) and t >= self.busy_until \
-          and t >= self.next_refresh:
+          and t >= self.next_refresh + keep:
         if not want or foreign:
           if self.lit and self.body is None:   # its AE 00 would stop a window half-way: a few seconds later
             self._release(t, split=lean)
@@ -1197,6 +1208,11 @@ class ObdControl:
       self._fail(t, str(e))
     return self._publish()
 
+  @property
+  def hurry(self):
+    """TesterPresent is due in this lit phase: the sooner it goes, the surer it is over before the next edge."""
+    return self.turn_side is not None and self.flash_lit and 0 < self.next_tester <= self.now()
+
   def _recovering(self):
     """An owed turn hand-back (not just the AE 00 kept back for the pocket lamps): nothing new lights before it."""
     return self.turn_held and not self.turn_session and not (self.bcm_owed and not self.full_owed)
@@ -1234,9 +1250,9 @@ class ObdControl:
       if cs is not None and str(getattr(cs, "gearShifter", "")) not in ("", "park"):
         self._show_over("only in P at a standstill")
         return False
-      if driver_signal(cs) or not parked(cs) or not self._may_light() or self.body_addr:
+      if driver_signal(cs) or not parked(cs) or not self._may_light() or (self.body_addr and not self.body_free):
         return False   # carState missing, lever or hazards on, still rolling: wait (dropped after SHOW_START_WAIT_S)
-      if self.turn_held or self.turn_session or self.turn_lit or self.test_sent or self.rev_lit:
+      if self.turn_held or self.turn_session or self.turn_lit or self.test_sent or self.rev_lit or self.body_addr:
         # Night mode, a high-beam flash, the lamp test, a hand-back kept back for the pocket lamps or one owed from
         # before: all of it goes back with AE 00 first. The show starts on a later step, on fresh inputs.
         self.beam_left, self.beam_press = 0, None
@@ -1387,8 +1403,8 @@ class ObdControl:
     """Drive the turn lamps: flash `side` (one request per edge) with the other front lamp lit in night mode, or keep
     both front lamps (night mode) and / or the lamp-test bits lit; `hb` holds the high beam lit in every frame (not with
     the lamp test, which owns the middle pair; dark only in a high-beam blink's OFF); with none of them, hand back a lamp
-    that may still be held. `driver`: the lever or the hazards are on (or carState is unknown), so the hand-back ends device control
-    (AE 00) even with pocket lamps kept, rather than trust the mask-0 release alone."""
+    that may still be held. `driver`: the lever or the hazards are on (or carState is unknown), so the hand-back goes at
+    once: the mask-0 release with pocket lamps kept (see _turn_end), AE 00 without them or with carState unknown."""
     if self.beam_press is not None and t - self.beam_press >= BEAM_PRESS_MAX_AGE_S:
       self.beam_press = None   # checked first: also while an earlier hand-back is still owed
       cloudlog.info("obd_control: high beam press dropped (lever, hazards, lane change, lamp test, no carState or "
@@ -1399,13 +1415,14 @@ class ObdControl:
     if driver and not self.driver_was and (self.turn_session or self.turn_lit):
       self.turn_next = t   # the lever or the hazards came on: whatever is held goes back now, not at its retry time
     self.driver_was = driver
-    if self.turn_held and not self.turn_session and not (self.bcm_owed and not self.full_owed and not driver):
+    if self.turn_held and not self.turn_session and not (self.bcm_owed and not self.full_owed and
+                                                         (not driver or self.turn_freed)):
       # A hand-back owed from before (a crash, a failed end, a dropped link, an unconfirmed AE 00) comes before any new
-      # lighting; with the driver's lever or the hazards on, or an AE 00 already owed, it goes as far as AE 00.
+      # lighting; with carState unknown, or an AE 00 already owed, it goes as far as AE 00.
       # (Lamps handed back with the mask alone while pocket lamps stay lit do not block new lighting: bcm_owed.)
       self.turn_side, self.turn_night, self.turn_test, self.turn_hb = None, False, 0, False
       if t >= self.turn_next:
-        self._turn_end(t, full=driver or self.full_owed, force=self.show_owed)
+        self._turn_end(t, full=driver or self.full_owed, force=self.show_owed and not self._body_waits())
       return
     if side is None and self.hold.side is None and self.md_fresh and not driver:
       self.turn_gave_up = False   # the change itself is over, not just a lever, hazard or stale moment
@@ -1616,7 +1633,10 @@ class ObdControl:
     """Hand the turn lamps back to the BCM: the mask-0 release, then device control ends (AE 00, the documented full
     release). Only a confirmed AE 00 clears the marker. With pocket lamps lit, confirmed and still wanted (and not
     `full`), AE 00 waits: the confirmed mask-0 release is enough for now and the marker stays with bcm_owed, so AE 00
-    goes out when the driver's lever or the hazards come on, when the pocket lamps go off, or after a restart. Forced, or
+    goes out when the pocket lamps go off, or after a restart. The same goes for the driver's lever and the hazards: the
+    mask alone gives the turn lamps back (12/23 in the car: the hazards pressed 0.5 s after a flash that had ended with
+    the mask lit all four within 0.06 s, before any AE 00 could have reached the BCM), and AE 00 made the pocket lamps
+    blink at every lever after a lane change. A mask the BCM does not confirm is followed by AE 00 at once then. Forced, or
     after TURN_END_FORCE_TRIES failed hand-backs, AE 00 goes out at once. Whenever AE 00 goes out with pocket lamps on,
     they count as unconfirmed and are lit again after a fresh settings check."""
     self.turn_session = False
@@ -1626,10 +1646,12 @@ class ObdControl:
       self.error = "turn marker names another dongle"
       self.turn_next = t + TURN_END_RETRY_S
       return
-    pocket_on = self.lit and self.state == "on" and bool(self.inputs and self.inputs[0]) and not self.stopping
+    pocket_on = self._pocket_kept()
     # Lamp-test bits always go back with AE 00 (whether the mask alone hands an output back is not checked in the car).
     # (a window or the sunroof still moving keeps it back as well: AE 00 would stop it half-way)
-    keep_pocket = (pocket_on or self.body is not None) and not full and not self.test_sent
+    # (the lever with the high beam held as well: AE 00 as before, only the turn lamps were seen to come back)
+    lever = self.lever and not self.full_owed and not self.beam_lit and not self.hb_lit
+    keep_pocket = (pocket_on or self.body is not None) and (not full or lever) and not self.test_sent
     if force or self.turn_end_fails >= TURN_END_FORCE_TRIES:
       st = "forced"   # the hand-back keeps failing (refused or the link drops on it): end device control instead
     else:
@@ -1645,8 +1667,9 @@ class ObdControl:
         self.turn_release_fails = 0
         if keep_pocket:
           self.bcm_owed, self.turn_end_fails, self.error = True, 0, ""
+          self.turn_freed = self.lever
           return
-      elif keep_pocket and self.turn_end_fails + 1 < TURN_END_FORCE_TRIES:
+      elif keep_pocket and not self.lever and self.turn_end_fails + 1 < TURN_END_FORCE_TRIES:
         self._turn_failed(t, st)
         return
     if pocket_on:
@@ -1669,6 +1692,17 @@ class ObdControl:
     else:
       self.error = f"BCM answer to end of control: {end}"
       self.turn_next = t + TURN_END_RETRY_S
+
+  def _pocket_kept(self):
+    """The pocket lamps are lit, confirmed and still wanted: an AE 00 would make them blink."""
+    return self.lit and self.state == "on" and bool(self.inputs and self.inputs[0]) and not self.stopping
+
+  def _body_waits(self):
+    """The AE 00 after a window, the sunroof or the horn waits for the pocket lamps to go off: their own mask-0 frame was
+    confirmed. Only in P: that the mask alone gives these back too (the switches in the doors, the horn button) is known
+    from the turn lamps, not checked in the car, so driving off sends it."""
+    return self.body_addr is not None and self.body is None and self.body_free and self.in_park and self._pocket_kept() \
+      and not self.rev_lit and not self.full_owed
 
   def _turn_done(self, t):
     """After a confirmed AE 00 (or a release that ends a hold): the markers go."""
@@ -1696,7 +1730,7 @@ class ObdControl:
       self.rev_blink_lit = False
     if self.body_addr is not None and here == self.body_addr:
       self._body_over("unknown")   # the driver's signal needed AE 00 while it moved: it may have stopped half-way
-      self.body_addr = None
+      self.body_addr, self.body_free = None, False
     if self.show_owed and not self.show_active and not self.rev_lit and not self.body_addr \
         and _read_marker(self.show_path) in (here, None) and _set_marker(self.show_path, None):
       self.show_owed = False
@@ -1769,7 +1803,8 @@ class ObdControl:
       return
     want = self.rev_on and ok
     if want:
-      if t < self.rev_next or not idle:
+      if t < self.rev_next + (HAZARD_KEEP_S if self.turn_side is not None and self.rev_lit and not self.rev_fails else 0.0) \
+          or not idle:
         return   # lit and resent not long ago, a refused ON waiting for its retry, or this step is taken
       fresh = False
       if not self.rev_lit:
@@ -1916,6 +1951,7 @@ class ObdControl:
       self.body["until"] = t + TURN_RETRY_S
       return
     self.body_report, self.body = (self.body["id"], "ok"), None
+    self.body_free = not end
     if end:
       self._all_handed_back(t)
 
@@ -1928,7 +1964,7 @@ class ObdControl:
       ident, state = self.body_report
       self._body_answer(ident, state, self._roof())
       self.body_report = None
-    elif self.body_addr is not None:
+    elif self.body_addr is not None and not self._body_waits():
       if t < self.body_next or self.link.address != self.body_addr:
         return
       if self._request(END_CONTROL, TURN_WAIT_S) == "ok":
@@ -1950,7 +1986,7 @@ class ObdControl:
         if fresh:
           self._unmark_show()   # nothing went out: no AE 00 owed for it
         return
-      self.body_addr = self.link.address   # sent: it may have taken even without a confirmation
+      self.body_addr, self.body_free = self.link.address, False   # sent: it may have taken even without a confirmation
       self.body = {"id": ask["id"], "off": _off(frame), "until": float("inf"), "fails": 0}
       st = self._request(frame, TURN_WAIT_S)
       cloudlog.info(f"obd_control: {ask['command']}: {st}")
@@ -2126,7 +2162,7 @@ def run(ctl, loop_s=LOOP_S, fast_s=FAST_LOOP_S, make_sm=_make_sm):
       if ctl.stop_requested:
         break
       # fast while a turn-lamp session lasts too: its end (AE 00) must not wait a slow loop after the settings went off
-      pause = (SHOW_LOOP_S if ctl.show_active or ctl.blinking else
+      pause = (SHOW_LOOP_S if ctl.show_active or ctl.blinking or (ctl.turn_side is not None and ctl.hurry) else
                fast_s if (ctl.turn_on or ctl.turn_lit or ctl.turn_session or ctl.body_addr) else loop_s)
       # a flash edge goes out when it is due, not up to a loop later: the rhythm stays even
       edge = ctl.turn_next - ctl.now() if ctl.turn_side is not None else 0.0
