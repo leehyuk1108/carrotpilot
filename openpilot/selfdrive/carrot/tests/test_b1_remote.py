@@ -374,8 +374,8 @@ def test_a_horn_whose_link_drops_is_let_go(tmp_path, monkeypatch):
 
 def test_sleeping_dongle_wakes_the_car_only_when_no_signal_at_all(tmp_path):
   stop = {'VEHICLE_STOP': ['[tx] RSOFF NO_REACTION req=ack release=ack bcm=no']}
-  d, _ = dongle(AE3B0F02020202='EE3B')
-  acks, sent = do(make(tmp_path, stop, rate=0, dongles=[OSError(), OSError(), d]), 'WINDOW_CLOSE')
+  d, _ = dongle(AE4C4444000000='EE4C')
+  acks, sent = do(make(tmp_path, stop, rate=0, dongles=[OSError(), OSError(), d]), 'SUNROOF_CLOSE')
   assert acks[-1][0] == 'done' and sent == [4]
   d, _ = dongle(AE3B0F02020202='EE3B')                                             # 차가 깨어 있으면(원격시동 중일 수 있다) 끄기를 보내지 않는다
   acks, sent = do(make(tmp_path, stop, rate=300, dongles=[OSError(), d]), 'WINDOW_CLOSE')
@@ -491,3 +491,54 @@ def test_a_command_waits_for_a_slow_reconnect(tmp_path, back, status):
   asyncio.run(r.ordered('DOOR_LOCK', 'x' * 12))
   acks = r.cloud.acks()
   assert acks[-1][0] == status and [b for op, b in board.sent if op == b1.CAR] == ([0x80, 1] if status == 'done' else [])
+
+
+def test_windows_are_unknown_until_the_car_tells_again(tmp_path):
+  d, _ = dongle(AE3B0F01010101='EE3B')
+  r = make(tmp_path, dongles=[d])                                                   # 깨어 있는 차: 기다리면 차가 스스로 알린다
+  r.car.dongle['faults'] = []
+  acks, sent = do(r, 'WINDOW_OPEN')
+  shown = [b['data']['details']['closures'] for p, b in r.cloud.posts if p == 'status'][-1]
+  assert acks[-1][0] == 'done' and sent == [] and not set(shown) & set(b1.WINDOWS) and shown['doors'] and shown['sunroof'] == {'active': False}
+  r.frames([frame(0x64A000, '3636')], False)
+  assert all(r.car.data(False)['details']['closures'][k]['active'] for k in b1.WINDOWS)
+  r.car.save()
+  assert CarState(tmp_path / 'car.json').data(True)['details']['closures']['windowRearLeft'] == {'active': True}
+  d, _ = dongle(AE3B0F02020202='7FAE22')                                             # 차가 거절했으면 앞 값이 그대로 맞다
+  (tmp_path / 'b').mkdir()
+  r = make(tmp_path / 'b', dongles=[d])
+  assert do(r, 'WINDOW_CLOSE')[0][-1][0] == 'failed' and r.car.flag('windowFrontLeft') is False
+
+
+STOP = {'VEHICLE_STOP': ['[tx] RSOFF NO_REACTION req=ack release=ack bcm=no']}
+
+
+@pytest.mark.parametrize('rate, onroad, stale, wakes', [(0, False, 60, [4]), (300, False, 60, []), (0, True, 60, []), (0, None, 60, []), (0, False, 3, [])])
+def test_a_sleeping_car_is_woken_once_to_hear_the_windows(tmp_path, rate, onroad, stale, wakes):
+  d, _ = dongle(AE3B0F02020202='EE3B')
+  r = make(tmp_path, STOP, rate=rate, onroad=onroad, dongles=[d])
+  r.car.dongle['faults'], now = [], b1.time.time()
+  r.car.seen = {k: (now - stale, x) for k, (_, x) in r.car.seen.items()}
+  acks, sent = do(r, 'WINDOW_CLOSE')
+  assert acks[-1] == ('done', '창문을 닫았습니다') and sent == wakes
+  assert [p for p, _ in r.cloud.posts] == ['ack', 'status', 'ack']                    # 깨우기 전에 결과를 먼저 알린다
+
+
+def test_a_door_command_waits_for_the_wake_and_is_not_refused(tmp_path):
+  r = make(tmp_path, {**STOP, **OK}, rate=0)
+
+  async def both():
+    waking = asyncio.create_task(r.wake())
+    await asyncio.sleep(0)
+    assert r.waking and r.board_lock.locked()
+    await asyncio.gather(waking, r.ordered('DOOR_LOCK', 'x' * 12))
+  asyncio.run(both())
+  assert r.cloud.acks()[-1][0] == 'done' and [b for op, b in r.board.sent if op == b1.CAR] == [4, 0x80, 1] and not r.waking
+
+
+def test_unknown_faults_are_read_while_the_dongle_answers(tmp_path):
+  d, _ = dongle(AE4C4444000000='EE4C')
+  f, p = dongle(FE03A98112000000='5488100000000')
+  r = make(tmp_path, dongles=[d, f])
+  acks, sent = do(r, 'SUNROOF_CLOSE')
+  assert acks[-1][0] == 'done' and sent == [] and r.car.dongle['faults'] == [] and 'FE03A98112000000' in p.sent
