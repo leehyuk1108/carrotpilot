@@ -99,6 +99,16 @@ test("the display list opens with favorites and inserts category dividers", () =
   assert.deepEqual(display.slice(2, 4).map((entry) => entry.group), ["SPEED", "STEER"]);
 });
 
+test("a category that is one page of the same name shows no heading, but keeps the gap", () => {
+  const categories = [
+    { id: "EXTERNAL", ko: "외부 연결 기기", groups: [{ id: "EXTERNAL_DEVICES", ko: "외부 연결 기기", count: 1 }] },
+    { id: "DRIVING", ko: "주행 설정", groups: [{ id: "SPEED", ko: "속도", count: 1 }] },
+  ];
+  const display = createModel({ catalog: { ...CATALOG, categories } }).getGroupsForDisplay();
+  const labels = display.filter((entry) => entry.group.startsWith(SETTING_DERIVED_IDS.categoryDividerPrefix)).map((entry) => entry.label);
+  assert.deepEqual(labels, ["", "주행 설정"]);
+});
+
 test("profiles are appended behind their own divider", () => {
   const model = createModel();
   const display = model.getGroupsForDisplay();

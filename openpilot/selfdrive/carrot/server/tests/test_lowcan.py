@@ -59,7 +59,7 @@ def rig(tmp_path, monkeypatch):
   monkeypatch.setattr(api, "Board", world.board)
   monkeypatch.setattr(api, "ANSWER_S", 0.2)
   monkeypatch.setattr(bt, "RUNTIME", tmp_path)
-  world.params = {"CarName": api.oc.TRAVERSE.encode(), "IsOnroad": False, "IsEngaged": False}
+  world.params = {"CarName": api.oc.TRAVERSE.encode(), "IsOnroad": False, "IsEngaged": False, "ObdControl": True}
   world.home, world.tmp = b1.HOME, tmp_path
   return world
 
@@ -158,31 +158,65 @@ def test_state(rig, told, age, state):
   assert answer["state"] == state and answer["firmware"] == (None if state == "starting" else "tx15-20261223")
 
 
-@pytest.mark.parametrize("says, answer", [("ok", (200, {"ok": True})), ("ignition", (409, {"ok": False, "error": "ignition"})), ("moving", (409, {"ok": False, "error": "moving"})),
-                                          ("failed", (409, {"ok": False, "error": "failed"})), (None, (409, {"ok": False, "error": "offline"}))])
-def test_cluster_test_goes_to_the_program_that_holds_the_board(rig, monkeypatch, says, answer):
+OK = (200, {"ok": True})
+LAMPS = {"ok": "ok", "busy": "lamps_busy", "failed": "lamps_failed", "뭔가": "lamps_failed", "driver": "driver", "not_parked": "not_parked",
+         "no_dongle": "no_dongle", "ignition": "ignition", "obd_off": "obd_off"}
+
+
+@pytest.mark.parametrize("outside, inside, answer", [
+  ("ok", "ok", OK), ("ok", "failed", "cluster_failed"), ("ok", "old", "cluster_old"), ("ok", "offline", "cluster_offline"), ("ok", None, "cluster_offline"),
+  *((k, "ok", v) for k, v in LAMPS.items() if k != "ok"), (None, "ok", "lamps_failed")])
+def test_the_link_test_needs_both_the_lamps_and_the_cluster(rig, monkeypatch, tmp_path, outside, inside, answer):
   api.save_key(OLD)
+  rig.params["IsOnroad"] = True
   short = tempfile.mkdtemp(dir="/tmp")   # 유닉스 소켓 경로는 짧아야 한다
   monkeypatch.setattr(api, "SOCKET", short + "/s")
-  heard = []
+  monkeypatch.setattr(api, "LAMPS_S", 1.0)
+  for name in ("CHECK_PATH", "CHECK_RESULT_PATH", "ADDRESS_PATH"):
+    monkeypatch.setattr(api.oc, name, str(tmp_path / name))
+  (tmp_path / "ADDRESS_PATH").write_text(A + "\n")
+  heard, asked = [], []
 
   async def go():
     async def client(reader, writer):
       heard.append(json.loads(await reader.readline()))
-      writer.write((json.dumps({"answer": says}) + "\n").encode())
+      writer.write((json.dumps({"answer": inside}) + "\n").encode())
       writer.close()
-    server = await asyncio.start_unix_server(client, api.SOCKET) if says else None
+
+    async def dongle():   # obd_control 대신
+      while not (m := api.read_json(api.oc.CHECK_PATH, {})):
+        await asyncio.sleep(.02)
+      asked.append(m)
+      if outside:
+        api.atomic_json(api.oc.CHECK_RESULT_PATH, {"id": m["id"], "state": outside})
+    server = await asyncio.start_unix_server(client, api.SOCKET) if inside else None
+    lamps = asyncio.create_task(dongle())
     async with serve(rig) as c:
       r = await c.post(URL + "/signal", json={"side": "hazard", "command": "DOOR_UNLOCK"})
       got = r.status, await r.json()
+    lamps.cancel()
     if server:
       server.close()
     return got
   try:
-    assert asyncio.run(go()) == answer
+    assert asyncio.run(go()) == (answer if answer == OK else (409, {"ok": False, "error": answer}))
   finally:
     shutil.rmtree(short)
-  assert heard == ([{"ask": "signal", "side": "hazard"}] if says else [])   # 다른 것은 넘기지 않는다
+  assert heard == ([{"ask": "signal", "side": "hazard"}] if inside else [])   # 다른 것은 넘기지 않는다
+  assert asked[0]["side"] == "hazard" and api.oc.signal_check(api.oc.CHECK_PATH) is None   # 끝나면 부탁을 치운다
+
+
+@pytest.mark.parametrize("params, address, side, error", [
+  ({}, A, "left", "ignition"), ({"IsOnroad": True, "ObdControl": False}, A, "left", "obd_off"),
+  ({"IsOnroad": True}, None, "left", "obd_unregistered"), ({"IsOnroad": True}, A, "up", "invalid"), ({"IsOnroad": True}, A, None, "invalid")])
+def test_the_link_test_is_refused_before_anything_lights(rig, monkeypatch, tmp_path, params, address, side, error):
+  api.save_key(OLD)
+  rig.params.update(params)
+  for name in ("CHECK_PATH", "ADDRESS_PATH"):
+    monkeypatch.setattr(api.oc, name, str(tmp_path / name))
+  if address:
+    (tmp_path / "ADDRESS_PATH").write_text(address + "\n")
+  assert play(rig, ("signal", {"side": side}))[0] == (409, {"ok": False, "error": error}) and not (tmp_path / "CHECK_PATH").exists()
 
 
 def test_another_site_cannot_post(rig):

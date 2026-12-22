@@ -28,7 +28,7 @@ export function createSettingsGroupRenderPlan(options = {}) {
     const categoryDivider = isCategoryDivider(group, ids.categoryDividerPrefix || "");
     const divider = group === ids.profilesDivider || categoryDivider;
     const label = divider
-      ? String(entry?.label || profilesLabel)
+      ? String(entry?.label ?? profilesLabel)   // "" is a category that shows no heading of its own
       : String(getGroupLabel(group));
 
     if (group === ids.searchGroup) {

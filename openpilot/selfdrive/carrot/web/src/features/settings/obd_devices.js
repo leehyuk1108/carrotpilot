@@ -6,7 +6,7 @@ const text = {
     forget: "등록 해제", register: "등록", cancel: "취소", select: "선택",
     scanning: "주변 스캐너를 찾고 있어요…", checking: "동글 응답을 확인하고 있어요…", removing: "등록을 해제하고 있어요…",
     intro: "시동을 켜고 P에 둔 뒤, 내 차의 블루투스 OBD 동글을 찾아 등록하세요. ELM327 명령에 응답하는 블루투스 동글이면 이름과 상관없이, 클래식이든 BLE든 쓸 수 있어요.",
-    ready: "OBD 기능을 사용할 때 이 스캐너에 자동으로 연결해요.",
+    waiting: "시동을 켜면 연결돼요.", ready: "OBD 기능을 사용할 때 이 스캐너에 자동으로 연결해요.",
     off: "OBD 제어를 켜면 등록한 스캐너에 자동으로 연결해요.",
     inUse: "스캐너를 바꾸거나 해제하려면 위의 OBD 제어를 끄고 연결이 끝날 때까지 기다려 주세요.",
     stationary: "정차 후 주행 보조를 해제해야 기기를 관리할 수 있어요.",
@@ -30,7 +30,7 @@ const text = {
     forget: "Forget", register: "Register", cancel: "Cancel", select: "Select",
     scanning: "Searching nearby…", checking: "Checking scanner response…", removing: "Removing registration…",
     intro: "Turn the ignition on and shift to Park. Find your Bluetooth OBD adapter. Any Bluetooth adapter that answers ELM327 commands works, classic or BLE, whatever its name.",
-    ready: "Connects to this scanner automatically when an OBD feature needs it.",
+    waiting: "Connects when the ignition is on.", ready: "Connects to this scanner automatically when an OBD feature needs it.",
     off: "Turn on OBD control to enable automatic connection.",
     inUse: "To change or forget the scanner, switch off OBD control above and wait for it to disconnect.",
     stationary: "Stop and disengage driving assistance to manage devices.", car: "Only available on a recognized GM car.",
@@ -53,7 +53,7 @@ const text = {
     forget: "取消注册", register: "注册", cancel: "取消", select: "选择",
     scanning: "正在搜索附近的设备…", checking: "正在确认扫描仪响应…", removing: "正在取消注册…",
     intro: "启动车辆并挂入 P 挡，查找本车的蓝牙 OBD 适配器。只要是能响应 ELM327 指令的蓝牙适配器（经典蓝牙或 BLE），名称不限都可使用。",
-    ready: "使用 OBD 功能时会自动连接此扫描仪。", off: "打开 OBD 控制后会自动连接。",
+    waiting: "启动车辆后会连接。", ready: "使用 OBD 功能时会自动连接此扫描仪。", off: "打开 OBD 控制后会自动连接。",
     inUse: "若要更换或取消注册，请关闭上方的 OBD 控制并等待连接断开。",
     stationary: "停车并退出驾驶辅助后才能管理设备。", car: "仅适用于已识别的 GM 车型。",
     found: "附近的扫描仪", compare: "会列出附近所有蓝牙设备，注册时会确认 ELM327 响应。名称可能相同，请核对本车适配器地址。",
@@ -95,7 +95,7 @@ function node(tag, className, value) {
 // Rows in the Bluetooth sheet's 2026-11-27 design, set inside the settings card under the OBD switch: the device
 // name over "state · address", one plain note, quiet links for the rest, a pill on the right for the one thing the
 // row is for (ink when it is the next step, fill otherwise), red only for forgetting the scanner.
-export function mountObdDevices(parent, language) {
+export function mountObdDevices(parent, language, onStatus = () => {}) {
   const t = text[language] || text.en;
   const root = node("section", "obd-device");
   root.setAttribute("aria-label", t.title);
@@ -153,6 +153,7 @@ export function mountObdDevices(parent, language) {
   }
 
   function render() {
+    onStatus(status, loaded);
     panel.replaceChildren();
     if (!status) {
       row(null, loaded ? "offline" : "loading");
@@ -202,7 +203,7 @@ export function mountObdDevices(parent, language) {
       return;
     }
     const main = row(device, state, status.enabled ? pill("reconnect", () => submit("reconnect")) : null);
-    note(main, status.enabled ? "ready" : "off");
+    note(main, !status.enabled ? "off" : status.started ? "ready" : "waiting");
     const links = node("div", "obd-device__links");
     links.append(link("scanOther", () => submit("scan")), link("forget", () => {
       message("");

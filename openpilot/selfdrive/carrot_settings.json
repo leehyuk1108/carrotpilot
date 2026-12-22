@@ -911,93 +911,69 @@
       ]
     },
     {
-      "id": "OBD",
-      "ko": "OBD 제어",
-      "en": "OBD Control",
-      "zh": "OBD 控制",
+      "id": "EXTERNAL",
+      "ko": "외부 연결 기기",
+      "en": "Connected devices",
+      "zh": "外接设备",
       "groups": [
         {
-          "id": "OBD_MASTER",
-          "ko": "기기 관리",
-          "en": "Device management",
-          "zh": "设备管理",
-          "params": [
-            "ObdControl"
-          ]
-        },
-        {
-          "id": "OBD_LIGHT",
-          "ko": "실내 조명",
-          "en": "Interior Lights",
-          "zh": "车内灯光",
-          "params": [
-            "ObdPocketLight"
-          ]
-        },
-        {
-          "id": "OBD_SIGNAL",
-          "ko": "방향지시등",
-          "en": "Turn Signals",
-          "zh": "转向灯",
-          "params": [
-            "ObdTurnSignalHold",
-            "ObdNightMode",
-            "ObdTurnButtons"
-          ]
-        },
-        {
-          "id": "OBD_BEAM",
-          "ko": "하이빔",
-          "en": "High beam",
-          "zh": "远光灯",
-          "params": [
-            "ObdHighBeamButton"
-          ]
-        },
-        {
-          "id": "OBD_REVERSE",
-          "ko": "리버스 하이빔",
-          "en": "Reverse high beam",
-          "zh": "倒车远光",
-          "params": [
-            "ObdReverseLamp",
-            "ObdReverseButton"
-          ]
-        },
-        {
-          "id": "OBD_SHOW",
-          "ko": "라이트쇼",
-          "en": "Light show",
-          "zh": "灯光秀",
-          "params": [
-            "ObdLightShow"
-          ]
-        },
-        {
-          "id": "OBD_TEST",
-          "ko": "등 시험",
-          "en": "Lamp test",
-          "zh": "灯光测试",
-          "params": [
-            "ObdLampTest"
-          ]
-        }
-      ]
-    },
-    {
-      "id": "LOWCAN",
-      "ko": "로우캔",
-      "en": "Low-speed CAN",
-      "zh": "低速 CAN",
-      "groups": [
-        {
-          "id": "LOWCAN_BOARD",
-          "ko": "ESP32 보드",
-          "en": "ESP32 board",
-          "zh": "ESP32 板",
-          "params": [
-            "LowCanSeatAlerts",
-            "LowCanPhone"
+          "id": "EXTERNAL_DEVICES",
+          "ko": "외부 연결 기기",
+          "en": "Connected devices",
+          "zh": "外接设备",
+          "groups": [
+            {
+              "id": "EXTERNAL_CONNECT",
+              "ko": "기기 연결",
+              "en": "Devices",
+              "zh": "设备连接",
+              "params": [
+                "ObdControl"
+              ]
+            },
+            {
+              "id": "EXTERNAL_SIGNAL",
+              "ko": "방향지시등",
+              "en": "Turn signals",
+              "zh": "转向灯",
+              "params": [
+                "ObdTurnSignalHold",
+                "ObdNightMode",
+                "ObdTurnButtons"
+              ]
+            },
+            {
+              "id": "EXTERNAL_BEAM",
+              "ko": "하이빔·리버스 하이빔",
+              "en": "High beam and reverse high beam",
+              "zh": "远光灯·倒车远光",
+              "params": [
+                "ObdHighBeamButton",
+                "ObdReverseLamp",
+                "ObdReverseButton"
+              ]
+            },
+            {
+              "id": "EXTERNAL_COMMA",
+              "ko": "시트 진동·휴대폰 앱",
+              "en": "Seat vibration and phone app",
+              "zh": "座椅震动·手机应用",
+              "params": [
+                "LowCanSeatAlerts",
+                "LowCanPhone"
+              ]
+            },
+            {
+              "id": "EXTERNAL_LIGHT",
+              "ko": "실내 조명·라이트쇼·등 시험",
+              "en": "Interior lights, light show, lamp test",
+              "zh": "车内灯光·灯光秀·灯光测试",
+              "params": [
+                "ObdPocketLight",
+                "ObdLightShow",
+                "ObdLampTest"
+              ]
+            }
           ]
         }
       ]

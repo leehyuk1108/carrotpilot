@@ -20,9 +20,6 @@
   background: linear-gradient(var(--set-line), var(--set-line)) 18px 0 / calc(100% - 36px) 1px no-repeat;
   box-shadow: none;
 }
-/* the low-speed CAN board opens its card, so its hairline is under it */
-.setting-group-card__body > .obd-device--first { background-position: 18px 100%; }
-.obd-device--first .obd-device__group:first-child::before { display: none; }
 .setting-items--changed-only .obd-device { display: none; }
 .obd-device__panel { display: grid; min-width: 0; }
 
@@ -70,7 +67,6 @@
 @media (prefers-reduced-motion: reduce) { .obd-device__note.is-busy::before { animation: none; } }
 
 .obd-device__links { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 4px; }
-.obd-device__sides { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .obd-device .obd-device__link {
   padding: 2px 0;
   border: 0;
@@ -151,3 +147,9 @@
 .obd-device__notice { margin: -4px 0 0; padding: 0 18px 14px; color: var(--md-success); font-size: 14px; font-weight: 600; line-height: 1.45; }
 .obd-device__notice.is-error { color: var(--c-danger); font-size: 13px; font-weight: 400; }
 .obd-device__notice:empty { display: none; }
+
+/* wide cards have two columns: the switch and the signal test take the whole row, the two devices stand side by side */
+@media (min-width: 1100px) {
+  .page--setting #settingScreenItems .setting-group-card__body:has(> .obd-device) > .setting:first-child { grid-column: 1 / -1; }
+  .setting-group-card__body > .obd-device { align-content: start; }
+}

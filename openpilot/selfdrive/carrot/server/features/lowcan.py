@@ -1,4 +1,4 @@
-"""당근웹 설정 → 로우캔: Carrot-B1 보드(차의 저속 CAN에 물린 ESP32)를 이 콤마에 등록하고 상태를 보여 준다.
+"""당근웹 설정 → 외부 연결 기기: Carrot-B1 보드(차의 저속 CAN에 물린 ESP32)를 이 콤마에 등록하고 상태를 보여 준다.
 
 로컬 접속에서, GM 차에서만 바꿀 수 있다. 차 문이나 시동 명령은 여기에 두지 않는다. 당근웹은 로그인이 없어서 같은 와이파이의
 누구나 열 수 있기 때문이다. 같은 까닭으로 보드의 등록 창을 여는 명령도 두지 않는다(맥 앱 Carrot CAN에서 연다).
@@ -11,6 +11,7 @@ from contextlib import suppress
 import json
 import os
 import time
+import uuid
 
 from aiohttp import web
 
@@ -24,6 +25,8 @@ from . import bluetooth
 
 SCAN_S, RESULT_TTL, REGISTER_S, ANSWER_S = 8, 90, 80, 20   # 화면은 90초까지 기다린다
 FOUND = web.AppKey("lowcan_found", dict)
+TESTING = web.AppKey("lowcan_testing", asyncio.Lock)
+LAMPS_S = oc.CHECK_WAIT_S + oc.CHECK_MAX_S + 5   # 바깥 등의 답을 기다리는 시간
 
 
 class Rejected(Exception):
@@ -144,10 +147,10 @@ def forget():
   (b1.HOME / "board.json").unlink(missing_ok=True)
 
 
-async def ask(message):
+async def ask(message, wait=6):
   """b1_alerts에 부탁하고 한 단어 답을 받는다."""
   try:
-    async with asyncio.timeout(6):
+    async with asyncio.timeout(wait):
       reader, writer = await asyncio.open_unix_connection(SOCKET)
       try:
         writer.write((json.dumps(message) + "\n").encode())
@@ -157,6 +160,49 @@ async def ask(message):
         writer.close()
   except (OSError, TimeoutError, ValueError, KeyError, TypeError):
     return "offline"
+
+
+async def lamps(ident):
+  """obd_control이 바깥 등 시험을 어떻게 끝냈는지."""
+  until = time.monotonic() + LAMPS_S
+  while time.monotonic() < until:
+    told = read_json(oc.CHECK_RESULT_PATH, {})
+    if isinstance(told, dict) and told.get("id") == ident:
+      return told.get("state")
+    await asyncio.sleep(.1)
+  return "failed"
+
+
+async def signal_test(params, side):
+  """바깥 깜빡이(OBD 동글)와 계기판(보드)을 함께 켜 본다. 둘 다 됐으면 돌아오고, 아니면 어디가 안 됐는지 던진다."""
+  if side not in oc.SIDE_BITS:
+    raise Rejected("invalid")
+  if not params.get_bool("IsOnroad"):
+    raise Rejected("ignition")
+  if not oc.control_on(params):
+    raise Rejected("obd_off")
+  if oc.saved_address(oc.ADDRESS_PATH) is None:
+    raise Rejected("obd_unregistered")
+  ident = uuid.uuid4().hex
+  cluster = asyncio.create_task(ask({"ask": "signal", "side": side}, LAMPS_S + 6))
+  try:
+    await asyncio.sleep(.2)   # b1_alerts가 먼저 지켜보기 시작하게
+    atomic_json(oc.CHECK_PATH, {"id": ident, "side": side, "at": time.monotonic()})
+    outside = await lamps(ident)
+    if outside != "ok":
+      raise Rejected(outside if outside in ("ignition", "obd_off", "unsupported", "not_parked", "driver", "no_dongle") else
+                     "lamps_busy" if outside == "busy" else "lamps_failed")
+    try:
+      inside = await asyncio.wait_for(cluster, 5)
+    except (asyncio.TimeoutError, TimeoutError):
+      inside = "failed"
+    if inside != "ok":
+      raise Rejected("cluster_" + (inside if inside in ("offline", "old") else "failed"))
+  finally:
+    cluster.cancel()
+    for path in (oc.CHECK_PATH, oc.CHECK_RESULT_PATH):
+      with suppress(OSError):
+        os.unlink(path)
 
 
 async def mutate(request):
@@ -174,9 +220,14 @@ async def mutate(request):
     if operation in ("find", "signal"):
       if saved_key() is None:
         raise Rejected("changed")
-      answer = await ask({"ask": operation, "side": body.get("side")})
-      if answer != "ok":
-        raise Rejected(answer if answer in ("offline", "ignition", "moving", "failed", "invalid") else "failed")
+      if operation == "find":
+        if await ask({"ask": "find"}) != "ok":
+          raise Rejected("offline")
+        return response({"ok": True})
+      if app[TESTING].locked():
+        raise Rejected("lamps_busy")
+      async with app[TESTING]:
+        await signal_test(app["params"], body.get("side"))
       return response({"ok": True})
     if not ctx["stationary"]:
       raise Rejected("stationary")
@@ -213,5 +264,6 @@ async def mutate(request):
 
 def register(app):
   app[FOUND] = {}
+  app[TESTING] = asyncio.Lock()
   app.router.add_get("/api/lowcan/board", status)
   app.router.add_post("/api/lowcan/board/{operation:scan|register|forget|find|signal}", mutate)

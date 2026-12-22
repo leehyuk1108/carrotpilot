@@ -746,10 +746,21 @@ def test_every_catalogued_setting_has_a_menu_place(settings, params):
 
 
 @pytest.mark.parametrize("brand,shown", [("gm", True), ("hyundai", False), ("toyota", False)])
-def test_obd_control_category_only_where_its_settings_apply(settings, brand, shown):
+def test_connected_devices_category_only_where_its_settings_apply(settings, brand, shown):
   groups, by_name, groups_list = group_index(settings)
   categories = build_menu_categories(settings, by_name)
   _groups, _groups_list, filtered_categories, _hidden = filter_settings_catalog_for_brand(groups, groups_list, categories, brand)
-  ids = [category["id"] for category in filtered_categories]
-  assert ("OBD" in ids) == shown   # no empty "OBD 제어" heading off a GM
+  shown_groups = {category["id"]: [group["id"] for group in category["groups"]] for category in filtered_categories}
+  assert shown_groups.get("EXTERNAL") == (["EXTERNAL_DEVICES"] if shown else None)   # no empty heading off a GM
   assert all(category["groups"] for category in filtered_categories)
+
+
+def test_connected_devices_holds_every_obd_and_low_speed_can_setting(settings, params):
+  by_name = {p["name"]: p for p in params}
+  external = next(c for c in build_menu_categories(settings, by_name) if c["id"] == "EXTERNAL")
+  [page] = external["groups"]   # one page for both devices
+  assert page["ko"] == external["ko"]   # so the web list leaves the heading over its only row out
+  items = [name for section in page["sections"] for name in section["items"]]
+  assert items[0] == "ObdControl"   # the web page puts both device panels and the signal test under it
+  assert page["sections"][0]["items"] == ["ObdControl"]
+  assert sorted(items) == sorted(p["name"] for p in params if p["group"] in ("OBD제어", "로우캔"))

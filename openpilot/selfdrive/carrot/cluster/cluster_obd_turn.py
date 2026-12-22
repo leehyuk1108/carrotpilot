@@ -3,7 +3,7 @@
 obd_control drives the Traverse's turn lamps itself over Bluetooth (BCM CPID 02) to keep a lane change signalled after
 the lever is let go. Those flashes never reach carState (the BCM's own turn-signal state, 0x140, stays off), so the HUD
 reads them from obd_control's status file: the side it flashes ("turn") and whether it has the lamps lit this moment
-("flash"). The file is written atomically on every change, stamped with time.monotonic ("mono", one clock for every
+("flash", told just before the request goes out). The file is written atomically on every change, stamped with time.monotonic ("mono", one clock for every
 process on the device), so a flashing side rewrites it each edge; one not rewritten for OBD_STATUS_MAX_AGE_S
 (obd_control stopped, the file left from before) counts as no flash.
 """
@@ -20,8 +20,10 @@ OBD_STATUS_READ_S = 0.05      # the HUD draws ~10-30 frames a second: stat the f
 
 
 class ObdTurnReader:
-  def __init__(self, path: str = OBD_STATUS_PATH, mono=time.monotonic, sides: tuple[str, ...] = ("left", "right")) -> None:
+  def __init__(self, path: str = OBD_STATUS_PATH, mono=time.monotonic, sides: tuple[str, ...] = ("left", "right"),
+               read_s: float = OBD_STATUS_READ_S) -> None:
     self.path, self.mono, self.sides = path, mono, sides   # b1_alerts also follows "hazard" (the web hazard button)
+    self.read_s = read_s                                    # ... and looks as often as it asks
     self.next_read = 0.0
     self.mtime_ns: int | None = None
     self.side: str | None = None
@@ -34,7 +36,7 @@ class ObdTurnReader:
     now = self.mono()
     if now < self.next_read:
       return self.value
-    self.next_read = now + OBD_STATUS_READ_S
+    self.next_read = now + self.read_s
     try:
       mtime_ns = os.stat(self.path).st_mtime_ns
     except OSError:
