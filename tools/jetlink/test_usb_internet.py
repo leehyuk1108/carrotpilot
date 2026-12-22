@@ -172,6 +172,17 @@ def test_cleanup_and_idempotence(tmp_path):
   assert (tmp_path / 'wlan0/forwarding').read_text().strip() == '0'
 
 
+def test_a_replugged_interface_with_the_same_name_forwards_again(tmp_path):
+  fw, journal = prepare(tmp_path)
+  router = internet.Router(fw, tmp_path, journal)
+  router.apply('usb0', 'wlan0', '192.168.55.1', ['1.1.1.1'])
+  (tmp_path / 'usb0/forwarding').write_text('0\n')
+  router.apply('usb0', 'wlan0', '192.168.55.1', ['1.1.1.1'])
+  assert (tmp_path / 'usb0/forwarding').read_text().strip() == '1' and fw.hooks
+  router.close()
+  assert not fw.hooks and (tmp_path / 'wlan0/forwarding').read_text().strip() == '0'
+
+
 def test_crash_recovery_preserves_original_disabled_forwarding(tmp_path):
   fw, journal = prepare(tmp_path)
   router = internet.Router(fw, tmp_path, journal)

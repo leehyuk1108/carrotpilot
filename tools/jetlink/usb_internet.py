@@ -161,7 +161,8 @@ class Router:
 
   def apply(self, usb, wan, peer, dns):
     identity = (usb, wan, peer, tuple(dns))
-    if identity == self.current:
+    # A Jetson that returns before the next poll reuses the interface name, but its new interface does not forward.
+    if identity == self.current and (self.proc / interface(usb) / 'forwarding').read_text().strip() == '1':
       return
     self.close()
     for backend in ('iptables-legacy', 'iptables'):

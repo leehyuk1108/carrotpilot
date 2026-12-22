@@ -124,7 +124,7 @@ async def api_status(_request: web.Request) -> web.Response:
   # HardwareSeen survives unplugging. Probe the bridge even while modeld is offroad.
   library, egpu_connected = await asyncio.gather(asyncio.to_thread(status), asyncio.to_thread(usbgpu_present))
   jetson_connected = bool(host and host.get('label') == 'jetSON' and snapshot.get('fresh')
-                          and snapshot.get('transport') == 'usb' and snapshot.get('state') in ('loading', 'ready'))
+                          and snapshot.get('transport') in ('usb', 'host') and snapshot.get('state') in ('loading', 'ready'))
   result = {**build_status_payload(), 'jetlink': host, 'library': library,
             'egpu_connected': egpu_connected, 'jetson_connected': jetson_connected}
   if jetson_connected and snapshot.get('protocol') == 3:

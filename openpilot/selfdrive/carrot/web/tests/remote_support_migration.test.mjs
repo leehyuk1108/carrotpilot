@@ -69,6 +69,18 @@ test("late panel responses do not modify the next view", () => {
   assert.equal(element("jetsonBadge").textContent, "");
 });
 
+test("both USB wirings count as a connected V3 Jetson", () => {
+  for (const [transport, badge, line] of [["usb", /^USB V3 연결됨$/, /^USB · 프로토콜 3$/], ["host", /콤마 호스트/, /콤마 호스트.*프로토콜 3/], ["ios", /연결 대기/, /^IOS/]]) {
+    const { context, element } = panelContext();
+    element("jetsonChoice").options = [true];
+    context.updateJetsonPanel({ supported: true, selection: { models: [], compatible: true, stage: "waiting" },
+      jetlink: { fresh: true, transport, protocol: 3, health: {} } });
+    assert.match(element("jetsonBadge").textContent, badge);
+    assert.match(element("jetsonTransport").textContent, line);
+    assert.equal(/주행 모델 선택을 기다리고/.test(element("jetsonDetail").textContent), transport !== "ios");
+  }
+});
+
 test("USB V3 enrollment stays separate from legacy USB management and clears stale Internet status", () => {
   const { context, element } = panelContext();
   const state = { supported: true, paired: true, v3_paired: true, usb_internet: true, jetlink: {},

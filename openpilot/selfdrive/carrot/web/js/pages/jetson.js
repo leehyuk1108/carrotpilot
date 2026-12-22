@@ -89,10 +89,10 @@ function updateJetsonPanel(value) {
   const busy = value.operation?.state === "running";
   updateJetsonChoice(value);
   const choice = value.selection;
-  const connected = choice?.compatible && link.fresh && link.transport === "usb";
+  const connected = choice?.compatible && link.fresh && ["usb", "host"].includes(link.transport);
   const waiting = connected && choice.stage === "waiting" && !choice.pending && !choice.approved && !choice.failed;
   remoteText("jetsonBadge", connected && link.style !== "error" && health.severity !== "warning"
-    ? "USB V3 연결됨" : link.badge || (link.fresh ? "연결 대기" : "현재 데이터 없음"));
+    ? (link.transport === "host" ? "USB V3 연결됨 · 콤마 호스트" : "USB V3 연결됨") : link.badge || (link.fresh ? "연결 대기" : "현재 데이터 없음"));
   const active = value.selection?.compatible ? value.selection.active : link.active;
   remoteText("jetsonInference", active ? "Jetson 추론 사용 중" : "Jetson 추론 미사용");
   remoteText("jetsonModel", choice?.compatible ? (jetsonName(choice, choice.ready)
@@ -103,7 +103,7 @@ function updateJetsonPanel(value) {
   const ips = health.fresh ? (health.addresses || []).join(", ") : "";
   remoteText("jetsonIps", connected && value.usb_internet && value.usb_peer ? value.usb_peer + " · USB 관리"
     : ips || (connected ? "USB 직접 연결" : "현재 데이터 없음"));
-  remoteText("jetsonTransport", link.transport ? `${link.transport.toUpperCase()} · 프로토콜 ${link.protocol ?? "-"}` : "-");
+  remoteText("jetsonTransport", link.transport ? `${link.transport === "host" ? "USB (콤마 호스트)" : link.transport.toUpperCase()} · 프로토콜 ${link.protocol ?? "-"}` : "-");
   remoteText("jetsonHud", link.hud_connected === true ? "연결됨" : link.hud_connected === false ? "미연결" : "미확인");
   const originalUsb = value.usb?.state === "configured" ? `${value.usb.address} → ${value.usb.peer}` : value.usb?.state || "미설정";
   remoteText("jetsonUsb", value.v3_paired && (value.selection?.compatible || !link.fresh || !link.device)
