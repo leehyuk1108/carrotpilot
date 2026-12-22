@@ -649,17 +649,29 @@ def test_phone_switch_off_stops_the_status(tmp_path):
   assert r.streaming is False and r.board.sent == [(b1.STREAM, 0)] and not r.cloud.posts
 
 
-@pytest.mark.parametrize('onroad, side, says, answer', [
-  (True, 'left', '[live] SEAT left', 'ok'), (True, 'all', '[live] SEAT both', 'ok'), (True, 'left', '[live] PAUSED bus_off', 'failed'),
-  (False, 'left', None, 'ignition'), (True, 'up', None, 'invalid'), (True, None, None, 'invalid')])
-def test_seat_test_from_the_settings_page(tmp_path, onroad, side, says, answer):
+@pytest.mark.parametrize('onroad, still, side, says, answer', [
+  (True, True, 'left', None, 'ok'), (True, True, 'hazard', None, 'ok'), (True, True, 'left', '[live] SEAT left', 'ok'),
+  (True, True, 'left', '[live] SIGNAL skipped no_light_value', 'failed'), (True, True, 'hazard', '[live] REFUSED format', 'failed'),
+  (False, True, 'left', None, 'ignition'), (True, False, 'left', None, 'moving'), (True, True, 'up', None, 'invalid'), (True, True, None, None, 'invalid')])
+def test_cluster_test_from_the_settings_page(tmp_path, onroad, still, side, says, answer):
   r = make(tmp_path, onroad=onroad)
-  sent = []
+  r.still = still
 
-  async def send(op, body=b''):
-    sent.append((op, body))
-    r.reply(b1.CAR, 0, '[live] SIGNAL skipped no_light_value')   # 다른 소식에 속지 않는다
-    r.reply(b1.CAR, 0, says)
-  r.board.send = send
-  assert asyncio.run(r.shake(side)) == answer
-  assert sent == ([(b1.SEAT, bytes([b1.SEAT_SIDES[side]]))] if says else []) and r.replies.empty()
+  async def go():
+    if says:
+      asyncio.get_running_loop().call_later(.01, r.reply, b1.CAR, 0, says)
+    return await r.flash(side)
+  assert asyncio.run(go()) == answer
+  assert r.trial == (side if answer == 'ok' else None) and r.replies.empty() and not r.board.sent
+
+
+def test_cluster_test_blinks_four_times_and_stops(tmp_path):
+  r = make(tmp_path, onroad=True)
+  r.still, r.trial = True, 'hazard'
+  seen = [r.blinking(50 + n / 20) for n in range(100)]
+  lit = [on for side, on in seen if side == 'hazard']
+  assert len(lit) == 64 and sum(b and not a for a, b in zip([False, *lit], lit, strict=False)) == 4 and seen[-1] == (None, False)
+  r.trial = 'left'
+  assert r.blinking(60) == ('left', True)
+  r.still = False                                    # 움직이기 시작하면 바로 끝
+  assert r.blinking(60.1) == (None, False) and r.trial is None

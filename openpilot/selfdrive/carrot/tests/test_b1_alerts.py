@@ -180,10 +180,13 @@ def test_firmware(name, ok):
 class Remote:
   """b1_remote 대신: 세워 둔 차와 앱 명령."""
   def __init__(self, busy_until, clock):
-    self.onroad, self.until, self.clock = None, busy_until, clock
+    self.onroad, self.until, self.clock, self.test = None, busy_until, clock, (None, False)
 
   def set_onroad(self, value):
     self.onroad = value
+
+  def blinking(self, t):
+    return self.test
 
   @property
   def busy(self):
@@ -198,6 +201,7 @@ def test_parked_loop_only_keeps_the_link(state, busy_until, why, ends):
   board = Board(state=state)
   script = Script(clock, [])
   script.onroad = lambda: False
+  script.still = lambda: True
   wanted = lambda: state == 'connected' and clock.t >= 3  # noqa: E731
   got = asyncio.run(b1.drive(board, script, wanted, lambda s: None, clock, clock.sleep, Remote(busy_until, clock)))
   assert got == why and ends <= clock.t <= ends + 1.5 and not board.sent
@@ -243,3 +247,14 @@ def test_the_registered_board_address(tmp_path):
   assert b1.saved_address(tmp_path) is None
   (tmp_path / 'board.json').write_text('{"address": "02:00:00:00:00:01"}')
   assert b1.saved_address(tmp_path) == '02:00:00:00:00:01'
+
+
+def test_cluster_test_goes_out_and_yields_to_a_real_signal():
+  clock, board = Clock(), Board('tx15-20261223')
+  script = Script(clock, [(2, 4, {}, ('left', True))])
+  script.onroad = script.still = lambda: True
+  remote = Remote(0, clock)
+  remote.test = ('hazard', True)
+  asyncio.run(b1.drive(board, script, lambda: clock.t >= 3, lambda s: None, clock, clock.sleep, remote))
+  sides = [body[0] for op, body in board.sent if op == b1.OP_SIGNAL]
+  assert sides[0] == 3 and sides[-1] == 1 and sides == sorted(sides, reverse=True) and not [1 for op, _ in board.sent if op == b1.OP_SEAT]

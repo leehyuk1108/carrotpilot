@@ -181,6 +181,10 @@ class Inputs:
     """시동이 켜져 있나. 아직 모르면 None."""
     return bool(self.sm['deviceState'].started) if self.sm.recv_frame['deviceState'] > 0 else None
 
+  def still(self):
+    """차가 서 있나. 모르면 아니라고 한다."""
+    return bool(self.sm.alive['carState'] and self.sm.recv_frame['carState'] > 0 and self.sm['carState'].standstill)
+
   def read(self):
     self.sm.update(0)
     fresh = lambda name: self.sm.alive[name] and self.sm.recv_frame[name] > 0  # noqa: E731
@@ -211,6 +215,9 @@ async def drive(board, inputs, wanted, log, clock=time.monotonic, sleep=asyncio.
     values, side, lit = inputs.read()
     if remote:
       remote.set_onroad(inputs.onroad())
+      remote.still = inputs.still()
+      if not side:   # 콤마가 켠 진짜 깜빡이가 늘 먼저다
+        side, lit = remote.blinking(t)
     parked = remote is not None and remote.onroad is False
     seat = rules.update(t, **values)            # 못 붙은 동안의 일은 지나간 것으로 친다. 붙자마자 몰아 울리지 않는다
     if board.state == 'connected':

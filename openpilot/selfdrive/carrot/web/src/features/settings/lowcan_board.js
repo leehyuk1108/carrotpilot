@@ -1,5 +1,5 @@
 // The Carrot-B1 board (an ESP32 on the car's low-speed CAN) at the top of Settings → Low-speed CAN: find it, register
-// it to this comma, see its link and try the seat vibration. Same rows and pills as the OBD scanner (obd_devices.js).
+// it to this comma, see its link and flash the cluster arrows. Same rows and pills as the OBD scanner (obd_devices.js).
 // Door locks and remote start are left out on purpose: the local page has no login.
 const text = {
   ko: {
@@ -13,16 +13,16 @@ const text = {
     restingNote: "보드의 전원과 거리를 확인하세요. 몇 분마다 저절로 다시 찾아요.",
     wrong_keyNote: "보드가 이 콤마를 몰라요. 등록을 해제하고 다시 연결하세요.",
     old_firmwareNote: "보드 펌웨어를 tx13 이상으로 올려야 해요.",
-    seat: "시트 진동 시험", seatNote: "시동을 켠 상태에서 눌러 보세요.", left: "왼쪽", right: "오른쪽", all: "전체",
+    signal: "계기판 깜빡이 시험", signalNote: "시동을 켜고 세워 둔 채 눌러 보세요. 바깥 등 없이 계기판에서만 네 번 깜빡여요.", left: "왼쪽", right: "오른쪽", hazard: "비상등",
     stationary: "정차 후 주행 보조를 해제해야 보드를 관리할 수 있어요.",
     car: "GM 차에서만 사용할 수 있어요. 차량 인식 상태를 확인하세요.",
     found: "찾은 보드", empty: "보드를 찾지 못했어요. 전원이 들어왔는지, 콤마와 가까운지 확인하고 다시 찾으세요.",
     confirm: "이 보드를 연결할까요?", remove: "해제하면 시트 진동, 계기판 깜빡이, 휴대폰 앱 제어가 멈춰요. 해제할까요?",
     registered: "보드를 연결했어요.", oldRegistered: "연결했지만 펌웨어가 낮아 아직 쓸 수 없어요. tx13 이상으로 올리세요.",
-    forgotten: "등록을 해제했어요. 같은 보드는 언제든 다시 연결할 수 있어요.", finding: "보드를 다시 찾고 있어요.", shaken: "진동 신호를 보냈어요.",
+    forgotten: "등록을 해제했어요. 같은 보드는 언제든 다시 연결할 수 있어요.", finding: "보드를 다시 찾고 있어요.", flashed: "신호를 보냈어요. 계기판을 확인하세요.",
     closed: "다른 기기에 이미 등록된 보드예요. 맥 앱 Carrot CAN에서 '콤마 등록 창 열기'를 누르고 3분 안에 다시 연결하세요.",
     unreachable: "보드가 답하지 않아요. 보드를 껐다 켜고 3분 안에 다시 연결하세요.",
-    ignition: "시동을 켜고 다시 눌러 주세요.", failed: "보드가 진동 신호를 내보내지 못했어요.", offlineBoard: "보드가 연결된 뒤에 다시 눌러 주세요.",
+    ignition: "시동을 켜고 다시 눌러 주세요.", failed: "보드가 계기판 신호를 내보내지 못했어요. 비상등은 보드 펌웨어 tx15부터 돼요.", moving: "차를 세운 뒤 다시 눌러 주세요.", offlineBoard: "보드가 연결된 뒤에 다시 눌러 주세요.",
     expired: "검색 결과가 만료됐어요. 다시 찾으세요.", changed: "등록 정보가 바뀌었어요. 다시 확인하세요.",
     bluetooth: "당근웹 도구 → 블루투스에서 콤마의 블루투스를 켜고 다시 찾으세요.", busy: "다른 블루투스 작업이 끝나면 다시 시도하세요.",
     storage: "등록 정보를 저장하지 못했어요.", local: "콤마의 로컬 당근웹에서 관리할 수 있어요.", error: "연결을 확인하고 다시 시도하세요.",
@@ -38,15 +38,15 @@ const text = {
     restingNote: "Check the board's power and distance. It is searched for again every few minutes.",
     wrong_keyNote: "The board does not know this comma. Forget it and connect again.",
     old_firmwareNote: "The board needs firmware tx13 or later.",
-    seat: "Seat vibration test", seatNote: "Try it with the ignition on.", left: "Left", right: "Right", all: "Both",
+    signal: "Cluster arrow test", signalNote: "Try it with the ignition on and the car stopped. Only the cluster flashes, four times; the exterior lamps stay off.", left: "Left", right: "Right", hazard: "Hazards",
     stationary: "Stop and disengage driving assistance to manage the board.", car: "Only available on a recognized GM car.",
     found: "Boards found", empty: "No board found. Check that it has power and is near the comma, then search again.",
     confirm: "Connect this board?", remove: "This stops seat vibration, cluster turn arrows and phone app control. Forget the board?",
     registered: "Board connected.", oldRegistered: "Connected, but its firmware is too old to use. Update it to tx13 or later.",
-    forgotten: "Registration removed. The same board can be connected again any time.", finding: "Searching for the board again.", shaken: "Vibration signal sent.",
+    forgotten: "Registration removed. The same board can be connected again any time.", finding: "Searching for the board again.", flashed: "Signal sent. Check the cluster.",
     closed: "This board is already registered to another device. Open the comma registration window in the Carrot CAN Mac app and connect within 3 minutes.",
     unreachable: "The board did not answer. Power it off and on, then connect within 3 minutes.",
-    ignition: "Turn the ignition on and try again.", failed: "The board could not send the vibration signal.", offlineBoard: "Try again once the board is connected.",
+    ignition: "Turn the ignition on and try again.", failed: "The board could not send the cluster signal. Hazards need board firmware tx15.", moving: "Stop the car and try again.", offlineBoard: "Try again once the board is connected.",
     expired: "Results expired. Search again.", changed: "Registration changed. Check it again.",
     bluetooth: "Enable Bluetooth under Tools → Bluetooth and try again.", busy: "Bluetooth is busy. Try again shortly.",
     storage: "Could not save registration.", local: "Manage the board in the local Carrot web interface.", error: "Check your connection and try again.",
@@ -62,15 +62,15 @@ const text = {
     restingNote: "请检查板子的电源和距离。每隔几分钟会自动重新查找。",
     wrong_keyNote: "板子不认识此 comma。请取消注册后重新连接。",
     old_firmwareNote: "板子固件需为 tx13 或更高版本。",
-    seat: "座椅震动测试", seatNote: "请在车辆通电时尝试。", left: "左侧", right: "右侧", all: "两侧",
+    signal: "仪表转向指示测试", signalNote: "请在车辆通电并停稳时尝试。只有仪表闪四次，车外灯不亮。", left: "左侧", right: "右侧", hazard: "双闪",
     stationary: "停车并退出驾驶辅助后才能管理板子。", car: "仅适用于已识别的 GM 车型。",
     found: "找到的板子", empty: "未找到板子。请确认已通电并靠近 comma，然后重新查找。",
     confirm: "要连接此板子吗？", remove: "取消后，座椅震动、仪表转向指示和手机应用控制将停止。要取消注册吗？",
     registered: "已连接板子。", oldRegistered: "已连接，但固件过旧，暂时无法使用。请升级到 tx13 或更高版本。",
-    forgotten: "已取消注册。同一块板子可随时重新连接。", finding: "正在重新查找板子。", shaken: "已发送震动信号。",
+    forgotten: "已取消注册。同一块板子可随时重新连接。", finding: "正在重新查找板子。", flashed: "已发送信号，请查看仪表。",
     closed: "此板子已注册到其他设备。请在 Mac 应用 Carrot CAN 中打开 comma 注册窗口，并在 3 分钟内重新连接。",
     unreachable: "板子没有响应。请重新通电，并在 3 分钟内连接。",
-    ignition: "请先给车辆通电再试。", failed: "板子未能发送震动信号。", offlineBoard: "请在板子连接后再试。",
+    ignition: "请先给车辆通电再试。", failed: "板子未能发送仪表信号。双闪需要板子固件 tx15。", moving: "请停车后再试。", offlineBoard: "请在板子连接后再试。",
     expired: "结果已过期，请重新查找。", changed: "注册信息已变更，请重新确认。",
     bluetooth: "请在工具 → 蓝牙中打开蓝牙后重试。", busy: "蓝牙正忙，请稍后再试。",
     storage: "无法保存注册信息。", local: "请在本地 Carrot 网页管理板子。", error: "请检查连接并重试。",
@@ -211,10 +211,10 @@ export function mountLowCanBoard(parent, language) {
     }
     if (state === "connected") {
       const sides = node("div", "obd-device__sides");
-      for (const side of ["left", "right", "all"]) sides.append(pill(side, () => submit("seat", null, side)));
-      const seat = row(t.seat, "", []);
-      note(seat, "seatNote");
-      seat.append(sides);
+      for (const side of ["left", "right", "hazard"]) sides.append(pill(side, () => submit("signal", null, side)));
+      const signal = row(t.signal, "", []);
+      note(signal, "signalNote");
+      signal.append(sides);
     }
   }
 
@@ -260,7 +260,7 @@ export function mountLowCanBoard(parent, language) {
         candidates = result.devices;
         if (!candidates.length) message("empty");
       } else {
-        message({ register: result.old ? "oldRegistered" : "registered", forget: "forgotten", find: "finding", seat: "shaken" }[operation], !!result.old);
+        message({ register: result.old ? "oldRegistered" : "registered", forget: "forgotten", find: "finding", signal: "flashed" }[operation], !!result.old);
         if (operation === "register") status = { ...status, registered: true, state: "starting", firmware: result.firmware, address: device.address };
         if (operation === "forget") status = { ...status, registered: false, state: "unregistered", firmware: null, address: null };
       }

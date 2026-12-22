@@ -171,12 +171,12 @@ async def mutate(request):
     ctx = context(app["params"])
     if not ctx["supported"]:
       raise Rejected("unsupported")
-    if operation in ("find", "seat"):
+    if operation in ("find", "signal"):
       if saved_key() is None:
         raise Rejected("changed")
       answer = await ask({"ask": operation, "side": body.get("side")})
       if answer != "ok":
-        raise Rejected(answer if answer in ("offline", "ignition", "failed", "invalid") else "failed")
+        raise Rejected(answer if answer in ("offline", "ignition", "moving", "failed", "invalid") else "failed")
       return response({"ok": True})
     if not ctx["stationary"]:
       raise Rejected("stationary")
@@ -214,4 +214,4 @@ async def mutate(request):
 def register(app):
   app[FOUND] = {}
   app.router.add_get("/api/lowcan/board", status)
-  app.router.add_post("/api/lowcan/board/{operation:scan|register|forget|find|seat}", mutate)
+  app.router.add_post("/api/lowcan/board/{operation:scan|register|forget|find|signal}", mutate)

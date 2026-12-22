@@ -918,11 +918,11 @@ The features that drive the turn lamps (keeping the turn signal on during lane c
 
 ## Low-speed CAN
 
-Connects a Carrot-B1 board (an ESP32 wired to the car's low-speed CAN) to the comma (2026-12-23). Shown on GM cars only; it does nothing on a car with no registered board. The low-speed CAN signals were confirmed on the Traverse. On another GM, register the board and try the **seat vibration test** first.
+Connects a Carrot-B1 board (an ESP32 wired to the car's low-speed CAN) to the comma (2026-12-23). Shown on GM cars only; it does nothing on a car with no registered board. The low-speed CAN signals were confirmed on the Traverse. They have not been checked on other GM cars yet: register the board and try the **cluster arrow test** first.
 
 | Group | Parameter | Purpose |
 |---|---|---|
-| ESP32 board | (registration) | Find, connect and forget the board, see its link and firmware, test the seat vibration |
+| ESP32 board | (registration) | Find, connect and forget the board, see its link and firmware, test the cluster arrows |
 | ESP32 board | `LowCanSeatAlerts` | Vibrate the driver's seat for comma alerts |
 | ESP32 board | `LowCanPhone` | Car status and door, start and window control from the phone app (My Traverse Next) |
 
@@ -932,6 +932,7 @@ Connects a Carrot-B1 board (an ESP32 wired to the car's low-speed CAN) to the co
   - **Forget** stops seat vibration, cluster turn arrows and phone app control. The same board can be connected again without the window.
   - The board cannot be managed over remote access. Carrot web has no login on the local network, so there are no unlock or remote start buttons here.
 - **Cluster turn arrows**: while the comma flashes the exterior turn signals or hazards (lane changes, the Carrot web remote), the board flashes the cluster in step. The two belong together, so there is no separate switch. Left and right need board firmware tx13, hazards tx15.
+  - The **cluster arrow test** (left, right, hazards) works only with the ignition on and the car stopped. It flashes the cluster four times without the exterior lamps, and ends at once when the car moves or the comma starts a real signal.
 - **Seat vibration for comma alerts (GM)** (`LowCanSeatAlerts`, `0/1`, default `1`): a new on-screen alert buzzes both sides once; leaving the lane, or signalling toward a side with a car beside you, buzzes that side only. Needs a vibrating driver's seat. Applies within about a second, no reboot.
 - **Phone app car status and control (GM)** (`LowCanPhone`, `0/1`, default `1`): off, commands from the app are not sent to the car (the app is told so) and no status is uploaded. Seat vibration, cluster turn arrows and the proximity lock keep working. Applies within about a second, no reboot.
 

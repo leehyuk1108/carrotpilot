@@ -24,8 +24,8 @@ SOCKET = '/dev/shm/b1-command.sock'
 LAMPS, LAMPS_ASK, LAMPS_ANSWER = '/dev/shm/obd-control.json', '/dev/shm/obd-body', '/dev/shm/obd-body-result'   # obd_control과 주고받는 곳
 LOCK_STATUS = '/data/wayon_cloud/door_lock_status.json'   # wayon_impact가 고속 CAN 0x130에서 읽어 둔 잠금 상태
 PREFIX = 'wayon-vehicle-command-v1.'
-STREAM, CAR, SEAT = 0x01, 0x30, 0x33
-SEAT_SIDES = {'left': 1, 'right': 2, 'all': 3}
+STREAM, CAR = 0x01, 0x30
+TRIAL_S, TRIAL_BLINK_S = 3.2, 0.4   # 계기판 깜빡이 시험: 0.4초씩 켜고 꺼서 네 번
 KST = timezone(timedelta(hours=9))
 # 이름: 보드 명령, 보드 답의 이름, 끝난 뒤 할 말
 CAR_COMMANDS = {'DOOR_LOCK': (1, 'LOCK', '차 문을 잠갔습니다'), 'DOOR_UNLOCK': (2, 'UNLOCK', '차 문 잠금을 풀었습니다'),
@@ -384,7 +384,8 @@ class Remote:
                phone=lambda: True):
     self.log, self.cloud, self.open_dongle, self.clock, self.sleep, self.high = log, cloud or Cloud(), dongle, clock, sleep, high
     self.car = CarState(home / 'car.json')
-    self.phone, self.shaken = phone, None   # phone: 웹설정 '휴대폰 앱' 스위치
+    self.phone = phone   # 웹설정 '휴대폰 앱' 스위치
+    self.still, self.trial, self.trial_at, self.refusal = False, None, None, None   # 계기판 깜빡이 시험
     self.board, self.uptime, self.uptime_at, self.rate, self.onroad = None, None, 0., 0, None
     self.tasks, self.replies, self.kick = set(), asyncio.Queue(), asyncio.Event()
     self.board_lock, self.dongle_lock = asyncio.Lock(), asyncio.Lock()
@@ -404,8 +405,8 @@ class Remote:
 
   def reply(self, op, code, text):
     if text.startswith('[live]'):   # 시트 진동·계기판 표시의 소식. 명령의 답이 아니다
-      if self.shaken and not self.shaken.done() and 'SIGNAL' not in text:
-        self.shaken.set_result(text)
+      if self.refusal and not self.refusal.done() and 'SEAT' not in text:   # 계기판 표시는 못 내보낼 때만 말한다
+        self.refusal.set_result(text)
       return
     if op == CAR:
       self.replies.put_nowait((code, text))
@@ -782,20 +783,35 @@ class Remote:
         await self.sleep(5)
 
   # ── 웹설정 화면이 묻는 것 ──
-  async def shake(self, side):
-    """시트 진동 시험. 보드가 내보냈다고 답해야 'ok'."""
-    if side not in SEAT_SIDES:
+  def blinking(self, t):
+    """지금 시험할 (쪽, 켜짐). 없으면 (None, False). 보내기는 b1_alerts의 고리가 진짜 깜빡이와 같은 길로 한다."""
+    if self.trial is None:
+      return None, False
+    self.trial_at = self.trial_at if self.trial_at is not None else t
+    gone = t - self.trial_at
+    if gone >= TRIAL_S or not self.still or not self.onroad:   # 움직이기 시작하면 바로 끝낸다
+      self.trial = self.trial_at = None
+      return None, False
+    return self.trial, int(gone / TRIAL_BLINK_S) % 2 == 0
+
+  async def flash(self, side):
+    """계기판 깜빡이 시험. 바깥 등은 켜지 않으므로 서 있을 때만 한다. 보드가 못 보낸다고 하지 않으면 'ok'(보였는지는 사람이 본다)."""
+    if side not in ('left', 'right', 'hazard'):
       return 'invalid'
     if not self.onroad:
       return 'ignition'
+    if not self.still:
+      return 'moving'
     if not self.connected():
       return 'offline'
-    self.shaken = asyncio.get_running_loop().create_future()
+    self.refusal = asyncio.get_running_loop().create_future()
+    self.trial, self.trial_at = side, None
     try:
-      await self.board.send(SEAT, bytes([SEAT_SIDES[side]]))
-      return 'ok' if (await asyncio.wait_for(self.shaken, 3)).startswith('[live] SEAT') else 'failed'
-    except (asyncio.TimeoutError, TimeoutError, OSError):
+      await asyncio.wait_for(self.refusal, 1.5)
+      self.trial = None
       return 'failed'
+    except (asyncio.TimeoutError, TimeoutError):
+      return 'ok'
 
   # ── 같은 콤마의 다른 프로그램이 명령을 넣는 곳 ──
   async def client(self, reader, writer):
@@ -808,7 +824,7 @@ class Remote:
           self.kick.set()
           answer = 'ok'
         else:
-          answer = await self.shake(m.get('side')) if m['ask'] == 'seat' else 'invalid'
+          answer = await self.flash(m.get('side')) if m['ask'] == 'signal' else 'invalid'
         writer.write((json.dumps({'answer': answer}) + '\n').encode())
         await writer.drain()
         return

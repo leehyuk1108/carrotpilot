@@ -144,7 +144,7 @@ def test_not_on_other_brands_and_not_while_moving(rig):
   assert play(rig, ("forget", {}))[0][1]["error"] == "stationary" and api.saved_key() == OLD
   rig.params.update(IsOnroad=False, CarName=b"HYUNDAI_SONATA")
   assert play(rig, (None, None))[0][1]["state"] == "unsupported"
-  assert {a[1]["error"] for a in play(rig, ("scan", {}), ("forget", {}), ("seat", {"side": "left"}))} == {"unsupported"}
+  assert {a[1]["error"] for a in play(rig, ("scan", {}), ("forget", {}), ("signal", {"side": "left"}))} == {"unsupported"}
 
 
 @pytest.mark.parametrize("told, age, state", [
@@ -158,9 +158,9 @@ def test_state(rig, told, age, state):
   assert answer["state"] == state and answer["firmware"] == (None if state == "starting" else "tx15-20261223")
 
 
-@pytest.mark.parametrize("says, answer", [("ok", (200, {"ok": True})), ("ignition", (409, {"ok": False, "error": "ignition"})),
+@pytest.mark.parametrize("says, answer", [("ok", (200, {"ok": True})), ("ignition", (409, {"ok": False, "error": "ignition"})), ("moving", (409, {"ok": False, "error": "moving"})),
                                           ("failed", (409, {"ok": False, "error": "failed"})), (None, (409, {"ok": False, "error": "offline"}))])
-def test_seat_test_goes_to_the_program_that_holds_the_board(rig, monkeypatch, says, answer):
+def test_cluster_test_goes_to_the_program_that_holds_the_board(rig, monkeypatch, says, answer):
   api.save_key(OLD)
   short = tempfile.mkdtemp(dir="/tmp")   # 유닉스 소켓 경로는 짧아야 한다
   monkeypatch.setattr(api, "SOCKET", short + "/s")
@@ -173,7 +173,7 @@ def test_seat_test_goes_to_the_program_that_holds_the_board(rig, monkeypatch, sa
       writer.close()
     server = await asyncio.start_unix_server(client, api.SOCKET) if says else None
     async with serve(rig) as c:
-      r = await c.post(URL + "/seat", json={"side": "left", "command": "DOOR_UNLOCK"})
+      r = await c.post(URL + "/signal", json={"side": "hazard", "command": "DOOR_UNLOCK"})
       got = r.status, await r.json()
     if server:
       server.close()
@@ -182,7 +182,7 @@ def test_seat_test_goes_to_the_program_that_holds_the_board(rig, monkeypatch, sa
     assert asyncio.run(go()) == answer
   finally:
     shutil.rmtree(short)
-  assert heard == ([{"ask": "seat", "side": "left"}] if says else [])   # 다른 것은 넘기지 않는다
+  assert heard == ([{"ask": "signal", "side": "hazard"}] if says else [])   # 다른 것은 넘기지 않는다
 
 
 def test_another_site_cannot_post(rig):
