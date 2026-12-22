@@ -746,10 +746,20 @@ def test_every_catalogued_setting_has_a_menu_place(settings, params):
 
 
 @pytest.mark.parametrize("brand,shown", [("gm", True), ("hyundai", False), ("toyota", False)])
-def test_obd_control_category_only_where_its_settings_apply(settings, brand, shown):
+def test_connected_devices_category_only_where_its_settings_apply(settings, brand, shown):
   groups, by_name, groups_list = group_index(settings)
   categories = build_menu_categories(settings, by_name)
   _groups, _groups_list, filtered_categories, _hidden = filter_settings_catalog_for_brand(groups, groups_list, categories, brand)
-  ids = [category["id"] for category in filtered_categories]
-  assert ("OBD" in ids) == shown   # no empty "OBD 제어" heading off a GM
+  shown_groups = {category["id"]: [group["id"] for group in category["groups"]] for category in filtered_categories}
+  assert shown_groups.get("EXTERNAL") == (["OBD_DONGLE", "LOWCAN_BOARD"] if shown else None)   # no empty heading off a GM
   assert all(category["groups"] for category in filtered_categories)
+
+
+def test_connected_devices_holds_every_obd_and_low_speed_can_setting(settings, params):
+  by_name = {p["name"]: p for p in params}
+  external = next(c for c in build_menu_categories(settings, by_name) if c["id"] == "EXTERNAL")
+  items = {g["id"]: [name for section in g["sections"] for name in section["items"]] for g in external["groups"]}
+  assert items["OBD_DONGLE"][0] == "ObdControl"   # the web page puts the scanner panel right under it
+  assert items["LOWCAN_BOARD"][0] == "LowCanSeatAlerts"   # and the board panel above this one
+  assert sorted(items["OBD_DONGLE"]) == sorted(p["name"] for p in params if p["group"] == "OBD제어")
+  assert sorted(items["LOWCAN_BOARD"]) == sorted(p["name"] for p in params if p["group"] == "로우캔")

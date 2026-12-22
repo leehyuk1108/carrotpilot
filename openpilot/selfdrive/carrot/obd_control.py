@@ -232,6 +232,11 @@ REV_BLINK_PATH = "/dev/shm/obd-reverse-blink"   # the same for a reverse blink b
 HB_LAMP_PATH = "/dev/shm/obd-high-beam-lamp"   # carrot_server writes the time of every switch-on of the held high beam
 BODY_PATH = "/dev/shm/obd-body"                 # b1_remote: {"id", "command", "until"} (time.monotonic)
 BODY_RESULT_PATH = "/dev/shm/obd-body-result"   # answered here: {"id", "state", "roof"}, "sending" before the frame goes
+CHECK_PATH = "/dev/shm/obd-signal-check"         # carrot_server: {"id", "side", "at"} (time.monotonic), the settings page's
+CHECK_RESULT_PATH = "/dev/shm/obd-signal-check-result"   # turn-signal test; answered here: {"id", "state"}
+CHECK_FLASHES = 4             # one test flashes the side this often; the cluster follows through the status file
+CHECK_WAIT_S = 25.0           # a test that has not lit this long after the press is dropped (the dongle connects first)
+CHECK_MAX_S = 8.0             # ... and one that has not finished this long after its first flash
 SHOW_PATH = STATE_DIR + "/light_show"   # outputs beyond CPID 02 and the pocket lamps may be lit (the light show, the
                                         # reverse lamps): the hand-back is AE 00, not a mask
 
@@ -537,6 +542,17 @@ def lamp_test_bits(params):
   return LAMP_TEST_BITS[v] if 0 < v < len(LAMP_TEST_BITS) else 0
 
 
+def signal_check(path=CHECK_PATH, now=time.monotonic):
+  """The turn-signal test asked for on the settings page and still young enough to start, or None."""
+  try:
+    with open(path) as f:
+      m = json.load(f)
+    m = {"id": str(m["id"]), "side": str(m["side"]), "at": float(m["at"])}
+  except (OSError, ValueError, KeyError, TypeError):
+    return None
+  return m if m["side"] in SIDE_BITS and -BEAM_CLOCK_SLACK_S <= now() - m["at"] < CHECK_WAIT_S else None
+
+
 class LaneChangeHold:
   """The side whose turn lamps openpilot's lane change should keep flashing: 'left', 'right' or None.
 
@@ -595,7 +611,8 @@ class ObdControl:
   def __init__(self, params, connect=None, model=None, now=time.monotonic,
                lit_path=LIT_PATH, address_path=ADDRESS_PATH, status_path=STATUS_PATH, turn_path=TURN_PATH,
                beam_path=BEAM_PATH, show_path=SHOW_PATH, rev_blink_path=REV_BLINK_PATH, hb_lamp_path=HB_LAMP_PATH,
-               body_path=BODY_PATH, body_result_path=BODY_RESULT_PATH):
+               body_path=BODY_PATH, body_result_path=BODY_RESULT_PATH, check_path=CHECK_PATH,
+               check_result_path=CHECK_RESULT_PATH):
     self.params = params
     # The registered dongle over the transport it answered on at registration (classic RFCOMM or BLE).
     self.connect = connect or (lambda addr: dongle_connect(addr, saved_transport(self.address_path, addr)))
@@ -610,6 +627,9 @@ class ObdControl:
     self.rev_blink_path = rev_blink_path
     self.hb_lamp_path = hb_lamp_path
     self.body_path, self.body_result_path = body_path, body_result_path
+    self.check_path, self.check_result_path = check_path, check_result_path
+    self.check = None          # the settings page's turn-signal test: id, side, at, flashes sent / answered, first one's time
+    self.check_seen = None
     self.link = None
     self.lit_addr = _read_marker(self.lit_path)   # set when a crash or a reboot left lamps lit: the dongle they were lit through
     self.lit = self.lit_addr is not None
@@ -758,6 +778,7 @@ class ObdControl:
     onroad = self.params.get_bool("IsOnroad")
     if not onroad:
       self.is_gm = None
+      self._check_over("ignition")
       self.show_wanted = self.rev_wanted = self.hb_wanted = self.revb_wanted = self.hz_wanted = self.tb_wanted = False
       return False, False, False, False, 0, False
     if not control_on(self.params):
@@ -765,6 +786,7 @@ class ObdControl:
       # and manager stops the process, so the dongle is free for a phone or a Mac. The other settings keep their values.
       self.show_wanted = self.rev_wanted = self.hb_wanted = self.revb_wanted = self.hz_wanted = self.tb_wanted = False
       self._clear_hazard()   # switched off with the rest: switching the master back on must not light it again
+      self._check_over("obd_off")
       return False, True, False, False, 0, False
     pocket = self.params.get_bool("ObdPocketLight")
     turn = self.params.get_bool("ObdTurnSignalHold")
@@ -783,7 +805,7 @@ class ObdControl:
     if not show:
       self.show_block = False
     show = show and not self.show_block
-    if (pocket or turn or night or test or beam or show or rev or hbl or revb or tb) and self.is_gm is None:
+    if (pocket or turn or night or test or beam or show or rev or hbl or revb or tb or self.check) and self.is_gm is None:
       try:
         model = self.model()
       except Exception:
@@ -791,6 +813,8 @@ class ObdControl:
       if model:   # empty until card writes CarParams for this drive: ask again next time
         self.is_gm = is_gm(model)
     ok = bool(self.is_gm)
+    if self.is_gm is False:
+      self._check_over("unsupported")
     self.show_wanted = show and ok
     self.rev_wanted = rev and ok
     self.hb_wanted = hbl and ok
@@ -807,7 +831,7 @@ class ObdControl:
     self.rev_on = self.rev_wanted
     self.hb_on, self.revb_on, self.hz_on, self.tb_on = self.hb_wanted, self.revb_wanted, self.hz_wanted, self.tb_wanted
     self.turn_on = self.hold_on or self.night_on or bool(self.test_on) or self.beam_on or self.show_on or self.rev_on or \
-      self.hb_on or self.revb_on or self.hz_on or self.tb_on
+      self.hb_on or self.revb_on or self.hz_on or self.tb_on or self.check is not None
     if not self.night_on:
       self.night_gave_up = False
     if not self.hb_on:
@@ -972,11 +996,12 @@ class ObdControl:
     t = self.now()
     if self.hb_lit:
       self.hb_waiting = False   # it lit: from now on a lost link lights it again once back
+    self._poll_check(t)
     if self.inputs is None or t >= self.next_params or self.turn_lit or self.turn_session:
       self._read_inputs(t)   # every step while a turn lamp is in play: turning it off must not wait a second
     want, onroad, hold_on, night_on, test_on, beam_on = self.inputs
     turn_on = hold_on or night_on or bool(test_on) or beam_on or self.show_on or self.rev_on or self.hb_on or \
-      self.revb_on or self.hz_on or self.tb_on
+      self.revb_on or self.hz_on or self.tb_on or self.check is not None
     self._poll_beam(t)
     self._poll_rev(t)
     self._poll_body()
@@ -988,7 +1013,7 @@ class ObdControl:
       elif t - self.show_asked > SHOW_START_WAIT_S:
         self._show_over("not started in time (no dongle, or not in P at a standstill)")
         turn_on = hold_on or night_on or bool(test_on) or beam_on or self.rev_on or self.hb_on or self.revb_on or \
-          self.hz_on or self.tb_on
+          self.hz_on or self.tb_on or self.check is not None
     side = self.hold.update(md, cs) if hold_on else self.hold.reset()
     # the web hazard button flashes all four, over a lane-change hold; the driver's lever or the car's hazards (or a
     # stale lamp frame) give the lamps back to the BCM
@@ -1025,6 +1050,7 @@ class ObdControl:
       self.pass_signal, self.pass_ack = token, 0
     if hazard:
       side = "hazard"
+    side = self._check_side(t, side, cs)
     night = night_on and self._night_ok(cs)
     test = test_on if test_on and self._test_ok(cs) else 0
     driver = driver_signal(cs)
@@ -1066,7 +1092,7 @@ class ObdControl:
       self.turn_next = 0.0
       want, onroad, hold_on, night_on, test_on, beam_on = self._read_inputs(t)   # connecting can take seconds: the latest
       turn_on = hold_on or night_on or bool(test_on) or beam_on or self.show_on or self.rev_on or self.hb_on or \
-        self.revb_on or self.hz_on or self.tb_on   # state
+        self.revb_on or self.hz_on or self.tb_on or self.check is not None   # state
       side, night, driver, test, hb = None, False, True, 0, False   # inputs read before the connect: nothing new
                                                                      # lights on them
       if not hold_on:
@@ -1492,7 +1518,8 @@ class ObdControl:
       self.turn_next = t   # the marker sync takes time: the first ON goes next step, on inputs read after it
       return
     _, _, hold_on, night_on, test_on, beam_on = self._read_inputs(t)   # settings and IsOnroad as of now before every ON
-    side_on = self.hz_on if side == "hazard" else hold_on
+    checking = self.check is not None and self.check["side"] == side
+    side_on = checking or (self.hz_on if side == "hazard" else hold_on)
     if side is not None and not side_on or night and not night_on or test and test_on != test or hb and not self.hb_on:
       self.turn_side, self.turn_night, self.turn_test, self.turn_hb = None, False, 0, False
       if not (side_on and side is not None or night_on and night or test and test_on or hb and self.hb_on):
@@ -1510,6 +1537,10 @@ class ObdControl:
       st = self._request(turn_frame(base | SIDE_BITS[side], hold), TURN_WAIT_S)
       self.error = "" if st == "ok" else f"BCM answer to turn on: {st}"
       self.turn_ack_side, self.turn_ack_mono = (side, t) if st == "ok" else (None, 0.0)   # t: sent no earlier than this
+      if checking:
+        self.check["sent"] += 1
+        self.check["ok"] += st == "ok"
+        self.check["first"] = self.check["first"] or t
       if st == "ok":
         self.pass_ack = self.pass_signal
         self.beam_lit = False   # the flash frame leaves the middle pair to the BCM
@@ -1780,6 +1811,53 @@ class ObdControl:
       self.show_owed = False
 
   # --- windows, sunroof, horn (the phone app) ----------------------------------------------------------------------------
+  # --- the settings page's turn-signal test -----------------------------------------------------------------------------
+  def _poll_check(self, t):
+    m = signal_check(self.check_path, self.now)
+    if m is None or m["id"] == self.check_seen:
+      return
+    self.check_seen = m["id"]
+    self._check_over("busy")   # a newer press takes the place of one under way
+    self.check = dict(m, sent=0, ok=0, first=None)
+    self.next_params = 0.0     # the car, the master switch and the model as of now
+    self.next_connect = min(self.next_connect, t)   # somebody is waiting: not at the retry time
+
+  def _check_side(self, t, side, cs):
+    """The side to flash: a real one (lane change, web hazards) as it is, else the one under test. Only in P at a
+    standstill with the lever and the hazards off, CHECK_FLASHES times. The status file carries it like any other flash,
+    so the cluster (b1_alerts) goes with the lamps here too. Ends the test with what became of it."""
+    c = self.check
+    if c is None:
+      return side
+    if side is not None or self.show_active:
+      state = "busy"
+    elif c["sent"] >= CHECK_FLASHES and not self.flash_lit:
+      state = "ok" if c["ok"] >= CHECK_FLASHES - 1 else "failed"   # the last OFF was answered too
+    elif cs is not None and not parked(cs):
+      state = "not_parked"
+    elif lamps_known(cs) and driver_signal(cs):
+      state = "driver"
+    elif c["sent"] and (self.turn_gave_up or t - c["first"] > CHECK_MAX_S):
+      state = "failed"
+    elif not c["sent"] and t - c["at"] > CHECK_WAIT_S:
+      state = "no_dongle" if self.link is None else "failed"
+    else:
+      return c["side"] if not driver_signal(cs) else None   # (no carState yet: wait for it)
+    self._check_over(state)
+    return side
+
+  def _check_over(self, state):
+    if self.check is None:
+      return
+    c, self.check = self.check, None
+    cloudlog.info(f"obd_control: turn signal test {c['side']}: {state} ({c['ok']}/{c['sent']} flashes answered)")
+    try:
+      with open(self.check_result_path + ".tmp", "w") as f:
+        json.dump({"id": c["id"], "state": state}, f)
+      os.replace(self.check_result_path + ".tmp", self.check_result_path)
+    except OSError:
+      cloudlog.exception("obd_control: could not answer the turn signal test")
+
   def _read_body(self):
     try:
       with open(self.body_path) as f:

@@ -12,7 +12,7 @@
 
 보드(펌웨어 tx13 이상)는 이 두 가지를 정해진 신호로만 만들고, 여기서 소식이 끊기면 표시를 스스로 끈다. 조향·가감속에는 쓰지 않는다.
 진동과 깜빡이는 주행 중에만 한다. 세워 둔 동안에는 같은 연결로 휴대폰 앱의 차량 명령을 하고 차 상태를 올린다(b1_remote).
-보드 키(/data/carrot-b1/key)가 있는 GM 차에서만 돈다. 키는 당근웹 설정 → 로우캔에서 보드를 등록하면 생긴다(server/features/lowcan.py).
+보드 키(/data/carrot-b1/key)가 있는 GM 차에서만 돈다. 키는 당근웹 설정 → 외부 연결 기기에서 보드를 등록하면 생긴다(server/features/lowcan.py).
 같은 콤마의 b1 명령이나 그 등록 화면이 보드를 쓰려 하면(want 파일) 비켜 준다.
 설정: LowCanSeatAlerts(시트 진동), LowCanPhone(휴대폰 앱). 계기판 깜빡이를 따로 끄는 설정은 없다. 바깥 등과 한 세트이기 때문이다.
 """
@@ -181,10 +181,6 @@ class Inputs:
     """시동이 켜져 있나. 아직 모르면 None."""
     return bool(self.sm['deviceState'].started) if self.sm.recv_frame['deviceState'] > 0 else None
 
-  def still(self):
-    """차가 서 있나. 모르면 아니라고 한다."""
-    return bool(self.sm.alive['carState'] and self.sm.recv_frame['carState'] > 0 and self.sm['carState'].standstill)
-
   def read(self):
     self.sm.update(0)
     fresh = lambda name: self.sm.alive[name] and self.sm.recv_frame[name] > 0  # noqa: E731
@@ -215,9 +211,6 @@ async def drive(board, inputs, wanted, log, clock=time.monotonic, sleep=asyncio.
     values, side, lit = inputs.read()
     if remote:
       remote.set_onroad(inputs.onroad())
-      remote.still = inputs.still()
-      if not side:   # 콤마가 켠 진짜 깜빡이가 늘 먼저다
-        side, lit = remote.blinking(t)
     parked = remote is not None and remote.onroad is False
     seat = rules.update(t, **values)            # 못 붙은 동안의 일은 지나간 것으로 친다. 붙자마자 몰아 울리지 않는다
     if board.state == 'connected':
@@ -233,6 +226,8 @@ async def drive(board, inputs, wanted, log, clock=time.monotonic, sleep=asyncio.
             await board.send(OP_SEAT, bytes([seat]))
           if (body := signal.update(t, side, lit)) is not None:
             await board.send(OP_SIGNAL, body)
+            if remote:
+              remote.signalled(body[0], bool(body[1]))
         except Exception as e:   # 끊김은 Board가 다시 붙인다. 놓친 진동은 다시 보내지 않는다
           log(f'b1_alerts: 못 보냄 {type(e).__name__}')
           signal = SignalSender()

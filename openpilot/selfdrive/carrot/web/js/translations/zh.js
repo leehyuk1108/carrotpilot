@@ -855,7 +855,7 @@ window.CarrotTranslations.register("zh", {
     drive_remote_beam_group: "远光灯",
     drive_remote_reverse_group: "倒车远光",
     drive_remote_cruise_group: "巡航设定速度（每次 5）",
-    drive_remote_empty: "OBD 适配器按钮（变道、危险警示灯、远光）均已关闭。请在 设置 › OBD控制 中开启。",
+    drive_remote_empty: "OBD 适配器按钮（变道、危险警示灯、远光）均已关闭。请在 设置 › 外接设备 › OBD 适配器 中开启。",
     drive_remote_op_off: "关闭",
     drive_remote_op_both: "转向+车速控制",
     drive_remote_op_lat: "仅转向",
