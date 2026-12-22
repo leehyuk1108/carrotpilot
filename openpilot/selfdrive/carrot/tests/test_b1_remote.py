@@ -618,3 +618,11 @@ def test_battery_change_is_uploaded_but_voltage_noise_is_not(tmp_path):
     await r.upload()
     return first, same, status()
   assert asyncio.run(go()) == (1, 1, 2)
+
+
+@pytest.mark.parametrize('known, look', [({}, True), ({'faults': []}, True), ({'starts': 2}, True), ({'faults': [], 'starts': 2}, False)])
+def test_what_the_dongle_never_told_is_read_once_after_start(tmp_path, known, look):
+  c = CarState(tmp_path / 'car.json')
+  c.dongle.update(known)
+  c.save()
+  assert Remote(lambda s: None, Cloud(), None, tmp_path).look is look

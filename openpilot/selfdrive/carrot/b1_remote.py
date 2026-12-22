@@ -386,7 +386,7 @@ class Remote:
     self.tasks, self.replies, self.kick = set(), asyncio.Queue(), asyncio.Event()
     self.board_lock, self.dongle_lock = asyncio.Lock(), asyncio.Lock()
     self.sent, self.sent_at, self.streaming, self.poll_at = None, 0., None, 0.
-    self.look, self.waking = 'faults' not in self.car.dongle, False   # 고장코드를 읽은 적이 없으면 켜지고 나서 한 번 읽는다
+    self.look, self.waking = not {'faults', 'starts'} <= self.car.dongle.keys(), False   # 고장코드나 원격시동 횟수를 읽은 적이 없으면 켜지고 나서 한 번 읽는다
 
   # ── 보드 쪽에서 불린다 ──
   def attach(self, board):
