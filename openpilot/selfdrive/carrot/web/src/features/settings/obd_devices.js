@@ -95,7 +95,7 @@ function node(tag, className, value) {
 // Rows in the Bluetooth sheet's 2026-11-27 design, set inside the settings card under the OBD switch: the device
 // name over "state · address", one plain note, quiet links for the rest, a pill on the right for the one thing the
 // row is for (ink when it is the next step, fill otherwise), red only for forgetting the scanner.
-export function mountObdDevices(parent, language) {
+export function mountObdDevices(parent, language, onStatus = () => {}) {
   const t = text[language] || text.en;
   const root = node("section", "obd-device");
   root.setAttribute("aria-label", t.title);
@@ -153,6 +153,7 @@ export function mountObdDevices(parent, language) {
   }
 
   function render() {
+    onStatus(status, loaded);
     panel.replaceChildren();
     if (!status) {
       row(null, loaded ? "offline" : "loading");

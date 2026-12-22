@@ -153,3 +153,11 @@ test("item rows keep their origin group and are frozen", () => {
   assert.equal(Object.isFrozen(plan.rows[0]), true);
   assert.deepEqual(createSettingsItemLayoutPlan().rows, []);
 });
+
+test("a category without a heading stays blank instead of borrowing the profiles label", () => {
+  const ids = { categoryDividerPrefix: "__c__:", profilesDivider: "__p__" };
+  const { entries } = createSettingsGroupRenderPlan({
+    groups: [{ group: "__c__:EXTERNAL", label: "" }, { group: "__p__" }], ids, profilesLabel: "프로필",
+  });
+  assert.deepEqual(entries.map((entry) => entry.label), ["", "프로필"]);
+});

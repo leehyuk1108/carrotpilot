@@ -120,7 +120,9 @@ export function createSettingsDerivedModel(options = {}) {
       categories.forEach((category) => {
         displayGroups.push({
           group: SETTING_DERIVED_IDS.categoryDividerPrefix + (category.id || ""),
-          label: localizedSettingNodeLabel(category, language),
+          // a category that is one page of the same name needs no heading over its only row
+          label: category.groups?.length === 1 && localizedSettingNodeLabel(category.groups[0], language) === localizedSettingNodeLabel(category, language)
+            ? "" : localizedSettingNodeLabel(category, language),
           divider: true,
           virtual: true,
         });
