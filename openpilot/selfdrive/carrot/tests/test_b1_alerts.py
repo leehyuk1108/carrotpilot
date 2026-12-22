@@ -1,5 +1,6 @@
 """b1_alerts: 언제 어느 쪽 시트가 울리는지, 계기판 깜빡이를 언제 알리는지, 보드와의 고리."""
 import asyncio
+import json
 import os
 import time
 
@@ -179,10 +180,13 @@ def test_firmware(name, ok):
 class Remote:
   """b1_remote 대신: 세워 둔 차와 앱 명령."""
   def __init__(self, busy_until, clock):
-    self.onroad, self.until, self.clock = None, busy_until, clock
+    self.onroad, self.until, self.clock, self.test = None, busy_until, clock, (None, False)
 
   def set_onroad(self, value):
     self.onroad = value
+
+  def blinking(self, t):
+    return self.test
 
   @property
   def busy(self):
@@ -197,6 +201,60 @@ def test_parked_loop_only_keeps_the_link(state, busy_until, why, ends):
   board = Board(state=state)
   script = Script(clock, [])
   script.onroad = lambda: False
+  script.still = lambda: True
   wanted = lambda: state == 'connected' and clock.t >= 3  # noqa: E731
   got = asyncio.run(b1.drive(board, script, wanted, lambda s: None, clock, clock.sleep, Remote(busy_until, clock)))
   assert got == why and ends <= clock.t <= ends + 1.5 and not board.sent
+
+
+def test_seat_switch_does_not_stop_the_cluster_arrow():
+  b = Board()
+  play(b, [(1, 2, dict(depart=L), ('left', True))], 3, seat_on=lambda: False)
+  assert b.sent and {op for op, _ in b.sent} == {b1.OP_SIGNAL}
+
+
+def test_switch_is_on_until_the_build_knows_it():
+  clock = Clock()
+
+  class Params:
+    value = KeyError()
+
+    def get_bool(self, name):
+      if isinstance(self.value, Exception):
+        raise self.value
+      return self.value
+  p = Params()
+  s = b1.Switch(p, 'LowCanSeatAlerts', clock)
+  assert s() is True
+  p.value = False
+  assert s() is True          # 1초에 한 번만 읽는다
+  clock.t += 1.1
+  assert s() is False
+
+
+def test_link_state_is_told_for_the_settings_page(tmp_path, monkeypatch):
+  monkeypatch.setattr(b1, 'STATUS', str(tmp_path / 's.json'))
+  board = Board()
+  board.found = '02:00:00:00:00:01'
+  play(board, [], 3)
+  told = json.loads((tmp_path / 's.json').read_text())
+  assert told['state'] == 'connected' and told['address'] == board.found and told['firmware'].startswith('tx')
+  why, _, _ = play(Board(state='wrong key'), [], 1e9)
+  assert why == 'wrong key' and json.loads((tmp_path / 's.json').read_text())['state'] == 'wrong key'
+
+
+def test_the_registered_board_address(tmp_path):
+  assert b1.saved_address(tmp_path) is None
+  (tmp_path / 'board.json').write_text('{"address": "02:00:00:00:00:01"}')
+  assert b1.saved_address(tmp_path) == '02:00:00:00:00:01'
+
+
+def test_cluster_test_goes_out_and_yields_to_a_real_signal():
+  clock, board = Clock(), Board('tx15-20261223')
+  script = Script(clock, [(2, 4, {}, ('left', True))])
+  script.onroad = script.still = lambda: True
+  remote = Remote(0, clock)
+  remote.test = ('hazard', True)
+  asyncio.run(b1.drive(board, script, lambda: clock.t >= 3, lambda s: None, clock, clock.sleep, remote))
+  sides = [body[0] for op, body in board.sent if op == b1.OP_SIGNAL]
+  assert sides[0] == 3 and sides[-1] == 1 and sides == sorted(sides, reverse=True) and not [1 for op, _ in board.sent if op == b1.OP_SEAT]

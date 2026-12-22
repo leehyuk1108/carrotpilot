@@ -137,7 +137,8 @@ class Board:
   key는 enroll()이 돌려준 32바이트. 저장은 부르는 쪽이 한다(권한 0600).
   """
   def __init__(self, key, on_frames=lambda f, snapshot: None, on_status=lambda s: None, on_reply=lambda op, code, text: None,
-               on_ota=lambda state, offset: None, on_state=lambda s: None, stream=True):
+               on_ota=lambda state, offset: None, on_state=lambda s: None, stream=True, address=None):
+    self.address, self.found = address, None   # address를 주면 그 보드에만 붙는다. found는 지금 보이는 보드
     self.key, self.on_frames, self.on_status, self.on_reply, self.on_ota, self.on_state = key, on_frames, on_status, on_reply, on_ota, on_state
     self.state, self.last, self.stream, self.mtu = 'idle', 0., stream, 23
     self.session = self.input = None
@@ -154,16 +155,22 @@ class Board:
     msg = new_method_call(DBusAddress(path, bus_name='org.bluez', interface=interface), method, signature, body)
     return unwrap_msg(await asyncio.wait_for(self.router.send_and_get_reply(msg), wait))
 
-  async def _find(self):
+  async def _objects(self):
     objects, = await self._call('/', 'org.freedesktop.DBus.ObjectManager', 'GetManagedObjects')
-    plain = {p: {i: {k: v[1] for k, v in props.items()} for i, props in ifaces.items()} for p, ifaces in objects.items()}
+    return {p: {i: {k: v[1] for k, v in props.items()} for i, props in ifaces.items()} for p, ifaces in objects.items()}
+
+  async def _find(self):
+    plain = await self._objects()
     adapter = next((p for p, i in plain.items() if 'org.bluez.Adapter1' in i), None)
     if adapter and not plain[adapter]['org.bluez.Adapter1'].get('Powered', True):
       await self._call(adapter, 'org.freedesktop.DBus.Properties', 'Set', 'ssv', ('org.bluez.Adapter1', 'Powered', ('b', True)))
     device = next((p for p, i in plain.items() if SERVICE in i.get('org.bluez.Device1', {}).get('UUIDs', [])
+                   and self.address in (None, i['org.bluez.Device1'].get('Address'))
                    and (i['org.bluez.Device1'].get('Connected') or 'RSSI' in i['org.bluez.Device1'])), None)
     chars = {i['org.bluez.GattCharacteristic1']['UUID']: p for p, i in plain.items()
              if device and plain[device]['org.bluez.Device1'].get('ServicesResolved') and p.startswith(device + '/') and 'org.bluez.GattCharacteristic1' in i}
+    if device:
+      self.found = plain[device]['org.bluez.Device1'].get('Address')
     if RX in chars:
       self.mtu = plain[chars[RX]]['org.bluez.GattCharacteristic1'].get('MTU', 0)
     return adapter, device, chars
@@ -183,6 +190,30 @@ class Board:
     finally:
       with suppress(Exception):
         await self._call(adapter, 'org.bluez.Adapter1', 'StopDiscovery')
+
+  async def look(self, seconds=8):
+    """가까이 있는 보드를 모두 찾는다. [{'address', 'name', 'rssi'}], 신호가 센 것부터."""
+    from jeepney.io.asyncio import open_dbus_router
+    seen = {}
+    async with open_dbus_router('SYSTEM') as self.router:
+      adapter, _, _ = await self._find()
+      if adapter is None:
+        raise ConnectionError('블루투스 장치 없음')
+      with suppress(Exception):   # 다른 프로그램이 훑는 중이어도 그 결과를 같이 본다
+        await self._call(adapter, 'org.bluez.Adapter1', 'SetDiscoveryFilter', 'a{sv}', ({'UUIDs': ('as', [SERVICE]), 'Transport': ('s', 'le')},))
+        await self._call(adapter, 'org.bluez.Adapter1', 'StartDiscovery')
+      try:
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+          await asyncio.sleep(.5)
+          for i in (await self._objects()).values():
+            d = i.get('org.bluez.Device1', {})
+            if SERVICE in d.get('UUIDs', []) and 'RSSI' in d:
+              seen[d['Address']] = {'address': d['Address'], 'name': str(d.get('Name') or 'Carrot-B1')[:32], 'rssi': d['RSSI']}
+      finally:
+        with suppress(Exception):
+          await self._call(adapter, 'org.bluez.Adapter1', 'StopDiscovery')
+    return sorted(seen.values(), key=lambda d: -d['rssi'])
 
   async def _connect(self):
     for _ in range(8):

@@ -297,6 +297,7 @@ The current `carrot_settings.json` contains **225 parameters**. The driver-monit
 | Display | 36 | Information, path, brightness/on-road view, external HUD |
 | System | 15 | Recording/power, camera, driving model, network/map, sound, software |
 | OBD control | 8 | Interior lights, turn signals, high beam, reverse high beam (reverse lamps), light show, lamp test (GM only) |
+| Low-speed CAN | 2 | ESP32 board registration, seat vibration for comma alerts, phone app (GM only) |
 
 ## Driving control
 
@@ -873,7 +874,7 @@ The features that drive the turn lamps (keeping the turn signal on during lane c
   - It works in Carrot web opened through remote access (cloud) too (2026-12-16). A remote press can reach the car late, so the button sends its tap time on the comma's clock and a press that took over 1.5 s to arrive is dropped ("reached the car too late"). The tap time is worked out so that it is never later than the real one (the moment of the tap, even when the browser handles it late), so a late press never gets through. A page's earlier press that arrives after a later one is dropped.
   - The hazard button flashes all four turn lamps (`AE 02 F0 F0 00 00 00`) together at the car's flasher rhythm (about 0.4 s on, 0.35 s off), or stops them, with each press (`ObdHazardLamp`, cleared when the car is turned on or off). The button blinks red while the BCM answers. While the lever or the car's own hazards are on, the lamps go back to the car and flash again once they are off; the hazards win over a comma lane-change signal. Other lamp commands (pocket lamps off, reverse lamps on) still go out between the flashes.
   - Only this button switches the hazards on. A general settings write or a settings-backup restore never does, and turning the button setting or `ObdControl` off puts them out. On a slow connection an earlier press that arrives late is dropped, and an ON that took over 3 s to arrive is dropped too, so OFF never loses to ON. With no answer for 6 s, or none at all because the connection failed, the button stays shown as pressed, and the next press asks the other way. This setting alone keeps the dongle connected while driving, so the hazards come on at once (it lights nothing by itself).
-  - The lamp commands go to the BCM through the OBD dongle, so the cluster shows no turn-signal or hazard telltale by itself. On a car paired with a Carrot-B1 board the comma shows it on the cluster too, in step (2026-12-22; hazards from board firmware tx14). The car must be on and the dongle connected.
+  - The lamp commands go to the BCM through the OBD dongle, so the cluster shows no turn-signal or hazard telltale by itself. On a car paired with a Carrot-B1 board the comma shows it on the cluster too, in step (2026-12-22; hazards from board firmware tx15). The car must be on and the dongle connected.
   - Not checked yet: a button lane change in the car, whether the BCM takes the four-lamp frame and at what rhythm, and how often remote presses over a phone network arrive too late.
 - **High-beam buttons (GM)** (`ObdHighBeamButton`, `0/1`, default `0`, 2026-12-14): adds two buttons shaped like the high-beam telltale to the Carrot web drive screen's remote window. The left one keeps the high beams lit or puts them out with each press (`ObdHighBeamLamp`), and the `×5` one flashes them five times fast (about 0.1 s on, 0.1 s off).
   - It lights with `AE 02 00 00 02 02 00` (bit `0x02` of the CPID 02 middle pair, found to be the high beam with `ObdLampTest` 2 in the car on 12/14) and hands it back with `AE 02 00 00 00 00 00`. With night mode on, the front turn lamps go in the same frames (`AE 02 50 50 02 02 00` <-> `AE 02 50 50 00 00 00`). Once the high beams are no longer wanted (switched off, flashes over, car off) and no other lamp is held, device control ends (`AE 00`; held back while the pocket lamps are on, to keep them).
@@ -918,6 +919,26 @@ The features that drive the turn lamps (keeping the turn signal on during lane c
   - With night mode also on, the two front turn lamps and the test bit go out in one command (`AE 02 50 50 bb bb 00`). If the BCM refuses the bit three times in a row, it is not tried again until another number is picked (night mode stays lit), and `test_gave_up` in `/dev/shm/obd-control.json` on the comma and the log say so. The marker file before lighting (`/data/obd_control/turn_held`) and the confirmation at the end are the same as for the turn-signal hold.
   - It cannot be changed from Carrot Web opened through remote access (the cloud tunnel), and restoring a settings backup does not overwrite it (so a restored backup cannot light a lamp on the next drive). Carrot Web opened at the comma's IP (local or Tailscale) can change it.
   - Not yet checked: whether bytes 2-3 really are a select/light pair (if not, one bit alone may light nothing), and whether the high beam sits on a single bit.
+
+## Low-speed CAN
+
+Connects a Carrot-B1 board (an ESP32 wired to the car's low-speed CAN) to the comma (2026-12-23). Shown on GM cars only; it does nothing on a car with no registered board. The low-speed CAN signals were confirmed on the Traverse. They have not been checked on other GM cars yet: register the board and try the **cluster arrow test** first.
+
+| Group | Parameter | Purpose |
+|---|---|---|
+| ESP32 board | (registration) | Find, connect and forget the board, see its link and firmware, test the cluster arrows |
+| ESP32 board | `LowCanSeatAlerts` | Vibrate the driver's seat for comma alerts |
+| ESP32 board | `LowCanPhone` | Car status and door, start and window control from the phone app (My Traverse Next) |
+
+- **Connecting a board**: in the local Carrot web open **Settings → Low-speed CAN → ESP32 board → Find board**, then **Select → Connect**. Do it with the car parked; the ignition may be off.
+  - A new board must be connected within 3 minutes of powering on. For a board already registered to another device, open the comma registration window in the Carrot CAN Mac app and connect within 3 minutes.
+  - The registration is saved only after the board answers with the new key. A comma registered earlier with CarrotCAN's `b1 enroll` needs nothing.
+  - **Forget** stops seat vibration, cluster turn arrows and phone app control. The same board can be connected again without the window.
+  - The board cannot be managed over remote access. Carrot web has no login on the local network, so there are no unlock or remote start buttons here.
+- **Cluster turn arrows**: while the comma flashes the exterior turn signals or hazards (lane changes, the Carrot web remote), the board flashes the cluster in step. The two belong together, so there is no separate switch. Left and right need board firmware tx13, hazards tx15.
+  - The **cluster arrow test** (left, right, hazards) works only with the ignition on and the car stopped. It flashes the cluster four times without the exterior lamps, and ends at once when the car moves or the comma starts a real signal.
+- **Seat vibration for comma alerts (GM)** (`LowCanSeatAlerts`, `0/1`, default `1`): a new on-screen alert buzzes both sides once; leaving the lane, or signalling toward a side with a car beside you, buzzes that side only. Needs a vibrating driver's seat. Applies within about a second, no reboot.
+- **Phone app car status and control (GM)** (`LowCanPhone`, `0/1`, default `1`): off, commands from the app are not sent to the car (the app is told so) and no status is uploaded. Seat vibration, cluster turn arrows and the proximity lock keep working. Applies within about a second, no reboot.
 
 ## Signal Assistance Mode (Trial)
 
