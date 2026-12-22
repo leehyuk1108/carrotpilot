@@ -457,6 +457,20 @@ There is one vehicle-relative exception. During an E2E stop with no active `lead
 
 Adjust by 100 (1 m) at a time under comparable no-lead signal stops, because the automatic vehicle-relative correction can take priority when a stopped vehicle is present. If false signal detection is the problem, diagnose the mode/model decision instead of the distance offset.
 
+## Warning when the brakes do not respond (no setting, Traverse)
+
+When openpilot asks for braking and the car does not slow down as asked, a full-screen `브레이크 밟으세요 / 차가 제동에 반응하지 않아요` ("Press the brake / the car is not responding to braking") warning shows with a sound. It works only on the Chevrolet Traverse while openpilot controls the speed (from 2026-12-22).
+
+- Comes up: braking of 0.6 m/s² or more has been asked for over 0.6 s and the car's actual deceleration stays below 40% of it for 0.3 s. What a slope adds or takes away is left out.
+- Goes away: at once when the brake or gas pedal is pressed, the car stops or openpilot disengages; 0.5 s after the car slows as asked again.
+- It does not start below 5 km/h.
+- A forward collision warning that is already up stays up. It shows over lesser notices such as the high-speed one.
+- The sound is always at full volume whatever the volume setting is (as the final driver-monitoring warning).
+
+It only warns. It does not brake harder or stop the car another way, so press the brake as soon as it shows. No warning does not mean the brakes are fine.
+
+It was added because of a real event on the morning of 2026-12-22: closing on a car ahead at about 16 km/h, the car barely slowed for 4 s while the brake request grew, and its brake module kept answering "braking" with no fault. Replaying that log, the warning comes up 2.6 s before the driver braked. Over about 450 log segments (12/20 to 12/22 and older ones) it came up nowhere else. If it shows again, have the brake module checked at a workshop.
+
 ## Quick troubleshooting
 
 | Symptom | Check first |

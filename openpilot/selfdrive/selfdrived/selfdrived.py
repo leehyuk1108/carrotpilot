@@ -22,6 +22,7 @@ from openpilot.selfdrive.locationd.helpers import PoseCalibrator, Pose
 from openpilot.selfdrive.selfdrived.camera_config import get_camera_packets
 from openpilot.selfdrive.selfdrived.events import Events, ET, EmptyAlert
 from openpilot.selfdrive.selfdrived.always_lateral_notice import always_lateral_change
+from openpilot.selfdrive.selfdrived.brake_response_alert import BrakeResponseAlert
 from openpilot.selfdrive.selfdrived.fast_car_warning import FAST_CAR_DEFAULT_KPH, blind_spot_alerts, fast_car_side
 from openpilot.selfdrive.selfdrived.low_speed_lane_alert import LowSpeedLaneAlert, line_gaps
 from openpilot.selfdrive.selfdrived.pass_advisory import PassAdvisory
@@ -158,6 +159,9 @@ class SelfdriveD:
     self.radar_only_warning = RadarOnlyWarning(front_radar_distance_delay_s(self.CP))
     self.phone_forward_risk = PhoneForwardRisk()
     self.car_state_time_s = 0.0
+    # brake counts per m/s^2 and the delay were only checked on the Traverse
+    self.brake_response = BrakeResponseAlert() if self.CP.carFingerprint == "CHEVROLET_TRAVERSE" and \
+                                                  self.CP.openpilotLongitudinalControl else None
     self.pass_advisory = PassAdvisory() if self.CP.carFingerprint == "CHEVROLET_TRAVERSE" and HARDWARE.get_device_type() == "mici" else None
     self.dm_uncertain_alerted = False
     self.dm_disabled_prev = False
@@ -476,6 +480,22 @@ class SelfdriveD:
         model_age=now - self.sm.logMonoTime['modelV2'] * 1e-9,
         gaps=line_gaps(md.laneLines, md.laneLineProbs)):
       self.events.add(EventName.lowSpeedLaneDeparture)
+
+    # The friction brake is asked for and the car does not slow down: tell the driver to brake (user request 2026-12-22;
+    # brake_response_alert.py). Alert only.
+    if self.brake_response is not None:
+      cc = self.sm['carControl']
+      was_on = self.brake_response.on
+      brake = float(self.sm['carOutput'].actuatorsOutput.brake)
+      if self.brake_response.update(
+          now, controlling=bool(self.enabled and cc.longActive),
+          fresh=bool(CS.canValid and all(self.sm.alive[s] and self.sm.valid[s] for s in ('carOutput', 'carControl'))),
+          brake=brake, a_ego=float(CS.aEgo), v_ego=float(CS.vEgo), standstill=bool(CS.standstill),
+          pedal_pressed=bool(CS.brakePressed or CS.gasPressed),
+          pitch=float(cc.orientationNED[1]) if len(cc.orientationNED) > 1 else 0.0):
+        self.events.add(EventName.brakeNoResponse)
+        if not was_on:
+          cloudlog.event("brakeNoResponse", brake=brake, aEgo=float(CS.aEgo), vEgo=float(CS.vEgo), error=True)
 
     # Handle lane change
     if self.sm['modelV2'].meta.laneChangeState == LaneChangeState.preLaneChange:
