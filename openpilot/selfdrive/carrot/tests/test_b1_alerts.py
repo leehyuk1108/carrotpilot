@@ -129,6 +129,9 @@ class Script:
         turn = t or turn
     return v, *turn
 
+  def lamps(self):
+    return self.read()[1:]
+
 
 def play(board, steps, until, **more):
   clock = Clock()
@@ -142,6 +145,26 @@ def test_loop_sends_seat_and_arrow():
   why, _, _ = play(b, [(1, 2, dict(blink=L, near=L), None), (3, 3.4, {}, ('left', True)), (3.4, 3.8, {}, ('left', False))], 6)
   assert why == 'wanted' and b.sent[0] == (b1.OP_SEAT, bytes([LEFT]))
   assert [s[1][:2] for s in b.sent[1:]] == [b'\1\1', b'\1\0', b'\0\0'] and {s[0] for s in b.sent[1:]} == {b1.OP_SIGNAL}
+
+
+def test_loop_follows_the_lamps_closely_only_while_they_flash():
+  """바깥 등이 바뀐 뒤 몇 천분의 1초 안에 계기판으로 나간다. 깜빡이지 않는 동안에는 전처럼 느긋하게 돈다."""
+  clock, sent, naps = Clock(), [], []
+
+  class Timed(Board):
+    async def send(self, op, body):
+      sent.append((clock.t, bytes(body[:2])))
+
+  async def sleep(s):
+    naps.append((clock.t, s))
+    await clock.sleep(s)
+  edges = [2.013, 2.413, 2.763, 3.163]
+  steps = [(2, 2.013, {}, ('left', False)), (2.013, 2.413, {}, ('left', True)), (2.413, 2.763, {}, ('left', False)), (2.763, 3.163, {}, ('left', True))]
+  asyncio.run(b1.drive(Timed(), Script(clock, steps), lambda: clock.t >= 4, lambda s: None, clock, sleep))
+  went = [t for a, b in zip(sent, sent[1:]) for t in [b[0]] if a[1] != b[1]]
+  assert [b for _, b in sent][-1] == b'\0\0' and len(went) == len(edges)
+  assert all(0 <= t - e <= b1.FOLLOW_S + 1e-6 for t, e in zip(went[1:], edges[1:]))
+  assert {s for t, s in naps if t < 1.9 or t > 3.3} == {b1.LOOP_S} and b1.FOLLOW_S in {s for t, s in naps if 2.1 < t < 3.1}
 
 
 def test_loop_with_an_old_board_sends_nothing():

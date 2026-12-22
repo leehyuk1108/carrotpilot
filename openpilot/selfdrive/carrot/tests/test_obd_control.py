@@ -2317,7 +2317,7 @@ def test_run_keeps_the_fast_loop_while_a_turn_lamp_session_lasts(monkeypatch):
     turn_on = turn_lit = show_active = blinking = False
     turn_session = True
     stop_requested = False
-    link = None
+    link = turn_side = None
 
     def step(self, md, cs):
       if slept:
@@ -2865,7 +2865,7 @@ def test_run_hardly_pauses_while_a_show_plays(monkeypatch):
     turn_on = turn_lit = turn_session = blinking = False
     show_active = True
     stop_requested = False
-    link = None
+    link = turn_side = None
 
     def step(self, md, cs):
       if slept:
@@ -3147,7 +3147,7 @@ def test_run_hardly_pauses_while_a_blink_plays(monkeypatch):
     turn_on = turn_lit = turn_session = show_active = False
     blinking = True
     stop_requested = False
-    link = None
+    link = turn_side = None
 
     def step(self, md, cs):
       if slept:
@@ -3521,6 +3521,83 @@ def test_hazard_flashes_all_four_at_the_flasher_rhythm(tmp_path):
   assert r.turn_when_sent[0] == (oc.TURN_ON["hazard"], ADDR)   # marked before the first ON
   st = json.load(open(r.ctl.status_path))
   assert st["turn"] == "hazard"
+
+
+def status_at_each_request(r):
+  """What the status file (the cluster) said the moment each request went out."""
+  told = []
+  ask = FakeLink._request
+
+  def request(link, payload):
+    with open(r.ctl.status_path) as f:
+      s = json.load(f)
+    told.append((payload, s["turn"], s["flash"]))
+    return ask(link, payload)
+  return told, request
+
+
+@pytest.mark.parametrize("side", list(oc.SIDE_BITS))
+def test_the_cluster_is_told_of_an_edge_before_the_lamps_not_after_the_answer(tmp_path, monkeypatch, side):
+  r = Rig(tmp_path, IsOnroad=True)
+  r.req_s = 0.17
+  told, request = status_at_each_request(r)
+  monkeypatch.setattr(FakeLink, "_request", lambda link, payload: request(link, payload))
+  r.step(1.0)
+  r.ask_check(side)
+  run_for(r, 8.0, model(), car(gear="park", standstill=True))
+  ons = [t for t in told if t[0] == oc.TURN_ON[side]]
+  offs = [b for a, b in zip(told, told[1:]) if a[0] == oc.TURN_ON[side] and b[0].startswith("AE02")]
+  assert len(ons) == len(offs) == oc.CHECK_FLASHES and r.check_answer() == "ok"
+  assert all(t[1:] == (side, True) for t in ons) and all(t[1:] == (side, False) for t in offs)
+
+
+def test_an_off_the_bcm_refuses_reads_as_lit_again(tmp_path):
+  r = turn_rig(tmp_path)
+  r.step(1.0)
+  while not r.ctl.flash_lit:
+    r.step(0.05, model("laneChangeLeft"), car())
+  off = oc.turn_frame(0)
+  r.answers[off] = "7F AE 31"
+  n = len(r.sent)
+  while off not in r.sent[n:]:
+    r.step(0.05, model("laneChangeLeft"), car())
+  with open(r.ctl.status_path) as f:
+    assert json.load(f)["flash"] is True and r.ctl.flash_edge is None
+
+
+def test_a_dropped_link_leaves_no_edge_behind(tmp_path):
+  r = turn_rig(tmp_path)
+  r.step(1.0)
+  r.raise_on.add(oc.TURN_ON["left"])
+  for _ in range(6):
+    r.step(0.05, model("laneChangeLeft"), car())
+  assert r.ctl.flash_edge is None and r.ctl.link is None
+
+
+def test_run_sends_each_edge_when_it_is_due(monkeypatch):
+  """The loop looks every 0.05 s; an edge due sooner is not put off to the next look, and one overdue does not spin."""
+  slept, due = [], [0.40, 0.03, 0.0, -0.2]
+
+  class Ctl:
+    turn_on = turn_lit = turn_session = True
+    show_active = blinking = False
+    stop_requested = False
+    link, turn_side, turn_next = None, "left", 0.0
+
+    def now(self):
+      return 10.0
+
+    def step(self, md, cs):
+      if due:
+        self.turn_next = 10.0 + due.pop(0)
+      else:
+        self.stop_requested = True
+
+    def stop(self):
+      pass
+  monkeypatch.setattr(oc.time, "sleep", slept.append)
+  oc.run(Ctl(), loop_s=1.0, fast_s=0.05, make_sm=None)
+  assert slept == pytest.approx([0.05, 0.03, 0.05, 0.05])
 
 
 @pytest.mark.parametrize("check", [False, True])
