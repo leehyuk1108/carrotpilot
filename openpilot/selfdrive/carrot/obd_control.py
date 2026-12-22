@@ -213,14 +213,20 @@ HAZARD_GAP_S = TESTER_GAP_S  # the web hazards: another lamp's request goes betw
 HAZARD_KEEP_S = 8.0         # ... but lamps already lit are resent this much later than REFRESH_S while the hazards flash:
                             # TesterPresent keeps them, and one resend between two edges held a flash lit 0.6 s instead of
                             # 0.4 s (12/23 in the car: the hazards stuttered, left and right, which wait, did not)
-TESTER_FLASH_S = 1.5        # while a lane change flashes left or right, TesterPresent waits this much longer than TESTER_S:
+TESTER_FLASH_S = 1.2        # while a lane change flashes left or right, TesterPresent waits this much longer than TESTER_S:
                             # most holds are over by then, so nothing goes between their edges (12/23 on the road: lit
-                            # phases of 0.5-0.6 s among the 0.4 s ones). At most ~3.6 s apart; the BCM waited ~5 s
+                            # phases of 0.5-0.6 s among the 0.4 s ones). At most ~4.2 s apart (TESTER_LATE_S); the BCM waited ~5 s
 # The driver's one-touch signal (three flashes) reads on for 2.25-2.28 s, and its last dark phase is over the moment it
 # reads off: that is when the held flash has to light. 12/23 on the road it came 0.1-0.45 s after that (dark 0.4-0.8 s
 # instead of 0.4 s), later when a pocket-lamp resend or TesterPresent was under way.
-ARM_TESTER_S = 1.2          # one TesterPresent this long into the lever's signal ...
+ARM_TESTER_S = 1.4          # one TesterPresent this long into the lever's signal ...
 ARM_QUIET_S = (1.7, 2.6)    # ... and from here to here nothing else goes to the dongle: it is free for the first flash
+# A lever that was latched goes off anywhere in the beat, mostly while the lamps are dark (11 of 14 on the road): the held
+# flash waits for the stock flasher's next beat instead of lighting 0.1 s after the last flash.
+ONE_TOUCH_S = (2.2, 2.4)    # a signal this long was a one-touch one: over with its beat, whatever the beat's count says
+LEVER_BEAT_S = 0.75         # the stock flasher's beat, counted from the lever coming on (23 signals: 0.7504 s, 22 s long ones too)
+LEVER_BEAT_LATE_S = 0.15    # seen off this little into a beat (a one-touch signal: 0-0.03 s): the flash goes at once
+ARM_FREE_S = 0.2            # with the lever latched, other requests start only this early in a beat, over before the next
 TURN_RETRY_S = 0.3          # an unconfirmed release during a hold goes out again this soon
 TURN_END_RETRY_S = 1.0      # an unconfirmed release ending a hold goes out again this often
 TURN_RECONNECT_S = 2.0      # link lost onroad while a turn lamp may be held: connect again this soon
@@ -752,6 +758,11 @@ class ObdControl:
     self.armed = None        # the side a lane change will flash as soon as the driver's lever, on for it now, goes off
     self.lever_was = None    # the side the lever flashes, and since when
     self.lever_at = 0.0
+    self.lever_slack = 0.0   # ... give or take (the loop looks every 0.05 s, later after a request)
+    self.step_was = now()
+    self.lever_off = 0.0     # when the lever's signal was last seen going off
+    self.hold_note = None    # how the held flash under way kept its rhythm (_note_hold)
+    self.first_on = 0.0      # the held flash that follows it starts on the stock flasher's next beat, at this time
     self.turn_ready = False  # the turn marker is on disk for that, with nothing lit yet (turn_held stays False)
     self.pass_signal = 0
     self.pass_ack = 0
@@ -795,7 +806,12 @@ class ObdControl:
     every few ms, and the dongle is kept free around the end of a one-touch signal (_quiet)."""
     lever = lever_side(cs)
     if lever != self.lever_was:
-      self.lever_was, self.lever_at = lever, t
+      gap = min(t - self.step_was, 0.5)   # it changed at some time since the last look
+      self.first_on = self._lever_beat(t) if side is not None and side == self.lever_was else 0.0
+      if lever is None:
+        self.lever_off = t
+      self.lever_was, self.lever_at, self.lever_slack = lever, t - gap / 2, gap / 2
+    self.step_was = t
     self.armed = self.hold.waiting if self.hold_on and not self.hz_on else None
     if self.armed and self.link is not None and self._may_light():
       if not self.turn_held and not self.turn_ready:
@@ -805,13 +821,23 @@ class ObdControl:
     elif self.turn_ready and side is None:
       self._unready()   # the lane change is off: nothing was lit
 
+  def _lever_beat(self, t):
+    """When the held flash starts after the lever's signal, seen off now: at once (0) or on the stock flasher's next beat."""
+    on = t - self.lever_at
+    late = on % LEVER_BEAT_S
+    if ONE_TOUCH_S[0] - self.lever_slack <= on <= ONE_TOUCH_S[1] + self.lever_slack or late < LEVER_BEAT_LATE_S or \
+        late > LEVER_BEAT_S - 0.03:
+      return 0.0
+    return t + LEVER_BEAT_S - late
+
   def _unready(self):
     if self.turn_ready and (self.turn_held or _set_marker(self.turn_path, None)):
       self.turn_ready = False
 
   def _quiet(self, t):
-    """A one-touch signal is about to end and the held flash to start: a request sent now would make it late."""
-    return self.armed is not None and ARM_QUIET_S[0] <= t - self.lever_at < ARM_QUIET_S[1]
+    """The lever's signal may end and the held flash start: a request sent now would make it late."""
+    on = t - self.lever_at
+    return self.armed is not None and on >= ARM_QUIET_S[0] and (on < ARM_QUIET_S[1] or on % LEVER_BEAT_S >= ARM_FREE_S)
 
   def _owed(self):
     """Addresses of the dongles that still owe a confirmed release, a turn lamp first."""
@@ -1519,6 +1545,9 @@ class ObdControl:
       self.night_sent = False
       self.turn_next = t   # a new hold, a side change, night, test or the held beam on, off or changed, or the end goes
                            # out at once
+      if side is not None and not self.turn_session and self.first_on > t:
+        self.turn_next = self.first_on   # but for the lever's rhythm
+      self.first_on = 0.0
     steady = night or bool(test) or hb
     if side is None and steady and self.night_sent and t >= self.night_refresh:
       self.night_sent = False   # resend now and then, in case the BCM took the lamps back
@@ -1679,10 +1708,22 @@ class ObdControl:
     never twice the same. An OFF the BCM did not take reads as lit again after this step."""
     self.flash_edge = lit
     self._publish()
+    sent = self.now()
     try:
       return self._request(frame, TURN_WAIT_S)
     finally:
       self.flash_edge = None
+      if self.turn_side in ("left", "right") and self.check is None:
+        n = self.hold_note = self.hold_note or {"side": self.turn_side, "first": sent - self.lever_off, "late": 0.0, "slow": 0.0, "edges": 0}
+        n["late"], n["slow"] = max(n["late"], sent - self.turn_next), max(n["slow"], self.now() - sent)
+        n["edges"] += 1
+
+  def _note_hold(self):
+    """One line per held flash, to see on the road what a complaint about its rhythm was."""
+    n, self.hold_note = self.hold_note, None
+    if n:
+      cloudlog.info(f"obd_control: held {n['side']}: first flash {n['first']:.2f} s after the lever, edges up to {n['late']:.2f} s late, "
+                    f"slowest answer {n['slow']:.2f} s, {n['edges']} edges")
 
   def _night_done(self, t):
     self.night_sent, self.night_fails, self.error = True, 0, ""
@@ -1703,6 +1744,7 @@ class ObdControl:
     self.beam_left = 0
     if self._status and self._status["turn"]:
       self._publish()   # as in _flash: the cluster goes dark with the lamps, not after the BCM's answer
+    self._note_hold()
     if self.turn_held and self.turn_addr != self.link.address:
       self.error = "turn marker names another dongle"
       self.turn_next = t + TURN_END_RETRY_S

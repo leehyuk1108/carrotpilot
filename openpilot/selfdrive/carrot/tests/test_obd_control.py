@@ -726,7 +726,7 @@ def test_lever_on_the_whole_change_sends_nothing(tmp_path):
 def test_lever_going_off_mid_change_starts_flashing_at_once(tmp_path):
   r = turn_rig(tmp_path)
   r.step(1.0)
-  run_for(r, 2.0, model("laneChangeLeft"), car(left=True))
+  run_for(r, 2.25, model("laneChangeLeft"), car(left=True))
   assert r.turn_marker() == ADDR and not r.ctl.turn_held and oc.TURN_ON["left"] not in r.sent   # marked while the lever is on
   r.step(0.05, model("laneChangeLeft"), car())   # so the first ON goes in the very step that sees it go off
   assert r.sent[-1] == oc.TURN_ON["left"] and r.ctl.turn_held
@@ -3723,8 +3723,36 @@ def test_the_held_flash_follows_a_one_touch_signal_without_a_gap(tmp_path, monke
     assert all(0.39 <= x <= 0.45 for x in lit), (k, lit)
     if params:   # the pocket lamps stay ours: the BCM lets go ~5 s after the last TesterPresent
       testers = [t for t, p in out if p == oc.TESTER_PRESENT]
-      assert max(b - a for a, b in zip(testers, testers[1:])) <= 3.8, k
+      assert max(b - a for a, b in zip(testers, testers[1:])) <= 4.0, k
       assert r.lit and r.sent.count(oc.POCKET_ON) >= 2
+
+
+@pytest.mark.parametrize("params", [{}, {"ObdPocketLight": True}])
+def test_the_held_flash_keeps_the_beat_of_a_latched_lever(tmp_path, monkeypatch, params):
+  """The lever let go anywhere in the stock flasher's 0.75 s beat: the held flash goes on in that beat. 12/23 on the road
+  11 of 14 went off in the dark phase, where lighting at once shows as a 0.1 s gap."""
+  out = requests_with_times(monkeypatch)
+  for k in range(30):
+    (tmp_path / str(k)).mkdir()
+    r = turn_rig(tmp_path / str(k), params=params)
+    r.req_s = 0.17
+    r.step(1.0)
+    start, held = 4.0 + k * 0.0917, 4.5 + k * 0.05   # let go at every phase of two beats
+    begin, off = r.t + start, r.t + start + held
+    out.clear()
+    drive_like_the_car(r, start + held + 3.0, lambda t: model("laneChangeLeft" if t >= start + 0.1 else "none"),   # noqa: B023
+                       lambda t: car(left=start <= t < start + held))   # noqa: B023
+    ons = [t for t, p in out if p == oc.TURN_ON["left"]]
+    late = (off - begin) % oc.LEVER_BEAT_S
+    slack = 0.20   # the lever coming on may be seen that late: one request (ATRV, the pocket lamps' resend) was under way
+    beats = [abs((x - begin + 0.375) % oc.LEVER_BEAT_S - 0.375) for x in ons[:1]]
+    if oc.LEVER_BEAT_LATE_S + slack < late < oc.LEVER_BEAT_S - slack:
+      assert ons[0] >= off - 0.001 and beats[0] <= slack + 0.02, (k, late, beats)
+    assert 0 <= ons[0] - off <= oc.LEVER_BEAT_S, k
+    assert all(0.70 <= b - a <= 0.80 for a, b in zip(ons, ons[1:])), (k, ons)
+    if params:
+      testers = [t for t, p in out if p == oc.TESTER_PRESENT]
+      assert max(b - a for a, b in zip(testers, testers[1:])) <= 4.0, k
 
 
 def test_the_cluster_is_told_that_a_flash_is_about_to_follow_the_lever(tmp_path):
@@ -3741,6 +3769,20 @@ def test_the_cluster_is_told_that_a_flash_is_about_to_follow_the_lever(tmp_path)
   assert cluster.read() == (None, False) and not cluster.armed
   r.t += 3.0
   assert cluster.read() == (None, False) and not cluster.armed
+
+
+def test_every_hold_leaves_one_line_about_its_rhythm(tmp_path, monkeypatch):
+  lines = []
+  monkeypatch.setattr(oc.cloudlog, "info", lines.append)
+  r = turn_rig(tmp_path)
+  r.req_s = 0.17
+  r.step(1.0)
+  for _ in range(2):
+    run_for(r, oc.ONE_TOUCH_S[0] + 0.07, model("laneChangeRight"), car(right=True), dt=0.01)
+    drive_like_the_car(r, 2.0, lambda t: model("laneChangeRight"), lambda t: car())
+    let_go(r)
+  held = [x for x in lines if "held right" in x]
+  assert len(held) == 2 and all("first flash 0.00 s after the lever, edges up to 0.0" in x and "slowest answer 0.17 s" in x for x in held)
 
 
 def test_a_marker_written_for_a_change_that_never_came_is_cleared_on_exit(tmp_path):
