@@ -1,5 +1,6 @@
 """Comma-side, USB-only SSH to a JetLink V3 host. Keep protected V2 enrollment separate."""
 import argparse
+import io
 import json
 import os
 from pathlib import Path
@@ -7,6 +8,7 @@ import re
 import shlex
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 
@@ -18,6 +20,7 @@ except ImportError:
 
 BOARDS = ('nx', 'nano')
 PORT = '2222'
+WIRING_FILES = ('link_mode.py', 'host.py', 'acc_role.py')
 HOLD = Path('/dev/shm/hl-jetson-v3-install.json')
 PARKED = Path('/dev/shm/carrot_parked.json')
 
@@ -77,7 +80,7 @@ def direct(usb, host):
   net.interface(usb)
   net.peer_address(host)
   routes = json.loads(net.run(['ip', '-j', '-4', 'route', 'get', host]))
-  if (len(routes) != 1 or routes[0].get('dev') != usb or routes[0].get('prefsrc') != net.GATEWAY or 'gateway' in routes[0]):
+  if (len(routes) != 1 or routes[0].get('dev') != usb or routes[0].get('prefsrc') != net.gateway_for(host) or 'gateway' in routes[0]):
     raise ValueError('SSH requires the direct comma USB route')
 
 
@@ -85,7 +88,7 @@ def command(folder, user, host, *, pin=None):
   opts = management.ssh_options(folder)
   if pin is not None:
     opts[opts.index('UserKnownHostsFile=' + str(folder / 'known_hosts'))] = 'UserKnownHostsFile=' + str(pin)
-  return ['ssh', *opts, '-b', net.GATEWAY, '-p', PORT, '-o', 'PasswordAuthentication=no',
+  return ['ssh', *opts, '-b', net.gateway_for(host), '-p', PORT, '-o', 'PasswordAuthentication=no',
           '-o', 'KbdInteractiveAuthentication=no', '-o', 'PreferredAuthentications=publickey', user + '@' + net.peer_address(host)]
 
 
@@ -105,8 +108,8 @@ def locate(folder, user, usb, peers, pin=None):
   raise ConnectionError('No pinned Jetson V3 on the USB cable. Check auto mode, DHCP, power and host fingerprint.')
 
 
-def connect(state, board=None, cable=None):
-  usb, peers = cable or net.cable()
+def connect(state, board=None, cable=None, recover=False):
+  usb, peers = cable or net.attached(recover)
   for name in (board,) if board else BOARDS:
     folder = directory(state, name)
     config = management.read_json(folder / 'config.json')
@@ -148,23 +151,56 @@ def pair(state, board, receipt):
 
 def peer_network(cmd, dns):
   # Only a fixed, root-owned route helper has permission to run without a password.
+  gateway = net.gateway_for(cmd[-1].rpartition('@')[2])
   result = subprocess.run([*cmd, 'sudo -n /opt/hl-jetson-usb/network'], text=True, capture_output=True, timeout=55,
-                          input=json.dumps({'gateway': net.GATEWAY, 'dns': dns, 'epoch': int(time.time())}))  # noqa: TID251 - Unix clock
+                          input=json.dumps({'gateway': gateway, 'dns': dns, 'epoch': int(time.time())}))  # noqa: TID251 - Unix clock
   if result.returncode:
     raise RuntimeError('Jetson USB network setup failed')
   return json.loads(result.stdout)
 
 
 def status(state):
-  host, cmd = connect(state)
+  host, cmd = connect(state, recover=True)
   name = management.run([*cmd, 'hostname']).strip()
-  return {'connected': True, 'hostname': name, 'user': cmd[-1].split('@')[0], 'host': host, 'transport': 'USB V3'}
+  return {'connected': True, 'hostname': name, 'user': cmd[-1].split('@')[0], 'host': host,
+          'transport': 'USB V3 · comma host' if host == net.host_link.JETSON else 'USB V3'}
+
+
+def install_wiring(cmd):
+  """Teach a paired Jetson both cable directions. Its default direction does not change."""
+  folder = Path(__file__).with_name('jetson_v3')
+  packed = io.BytesIO()
+  with tarfile.open(fileobj=packed, mode='w') as bundle:
+    for name in WIRING_FILES:
+      bundle.add(folder / name, arcname=name)
+  script = 'd=$(mktemp -d) && tar -x -C "$d" && sudo -n /usr/bin/python3 -IB "$d/link_mode.py" install "$d"; r=$?; rm -rf -- "$d"; exit $r'
+  subprocess.run([*cmd, script], input=packed.getvalue(), check=True, timeout=120)
+
+
+def set_wiring(state, board, direction):
+  """Prepare the next start. Nothing on a live link changes, so the way back stays open until then."""
+  if not offroad():
+    raise ValueError('Turn ignition off before changing the USB wiring')
+  comma_host = direction == 'comma-host'
+  try:
+    _, cmd = connect(state, board, recover=True)
+    result = json.loads(management.run([*cmd, 'sudo -n /usr/bin/python3 -IB /opt/hl-jetson-usb/link_mode.py ' + direction], timeout=30))
+    if comma_host and result.get('ready') is not True:
+      raise ValueError('The Jetson is not ready for the comma-host wiring: ' + json.dumps(result))
+  except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+    if comma_host:
+      raise
+    # The comma must be able to go back alone. A Jetson that still starts as the device stays reachable from
+    # here with the direct cable, so the same command then finishes the change.
+    print('Jetson not reached. The comma is back on the direct wiring. Repeat this with the Jetson connected.', file=sys.stderr)
+  net.host_link.select(comma_host)
 
 
 def main():
   parser = argparse.ArgumentParser(description=__doc__)
   parser.add_argument('board', choices=BOARDS)
-  parser.add_argument('action', choices=['key', 'pair', 'shell', 'run', 'internet-on', 'internet-off', 'status', 'runtime', 'hold', 'resume', 'mirror'])
+  parser.add_argument('action', choices=['key', 'pair', 'shell', 'run', 'internet-on', 'internet-off', 'status', 'runtime', 'hold', 'resume', 'mirror',
+                                         'wiring-install', 'comma-host', 'jetson-host'])
   parser.add_argument('args', nargs=argparse.REMAINDER)
   args = parser.parse_args()
   state = management.STATE
@@ -198,7 +234,18 @@ def main():
   if args.action == 'internet-off':
     (folder / 'internet.enabled').unlink(missing_ok=True)
     return
-  host, cmd = connect(state, args.board)
+  if args.action in ('comma-host', 'jetson-host'):
+    set_wiring(state, args.board, args.action)
+    if args.action == 'comma-host':
+      print('A display on the same hub belongs to the comma: keep "Display host" (ClusterHudOutput) on comma.')
+    print('USB wiring saved:', args.action, '· power the Jetson off, change the cables, then restart both devices.')
+    return
+  host, cmd = connect(state, args.board, recover=True)
+  if args.action == 'wiring-install':
+    if not offroad():
+      raise ValueError('Turn ignition off for installation')
+    install_wiring(cmd)
+    return
   if args.action == 'internet-on':
     (folder / 'internet.enabled').touch(mode=0o600)
     print('USB Internet sharing requested. The comma manager starts the routing service.')

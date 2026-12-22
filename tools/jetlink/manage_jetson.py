@@ -409,9 +409,9 @@ def recover_n16_role(state, safe):
 
 def daemon():
   try:
-    from .usb_internet import enabled
+    from .usb_internet import enabled, host_link
   except ImportError:
-    from usb_internet import enabled
+    from usb_internet import enabled, host_link
   safe = Safety()
   stable_since = None
   completed_commit = None
@@ -428,7 +428,8 @@ def daemon():
       now = time.monotonic()
       stable_since = (now if stable_since is None else stable_since) if permitted else None
       stable_offroad = stable_since is not None and now - stable_since >= 30
-      if (stable_offroad and now >= n16_after and not (STATE / 'job.json').exists()
+      # With the comma as the chosen host, the reversed role that this recovery repairs is the working one.
+      if (stable_offroad and now >= n16_after and not host_link.selected() and not (STATE / 'job.json').exists()
           and (N16_SELECTION.exists() or N16_SELECTION.is_symlink())):
         n16_after = now + 30  # Bound failed/no-.55-route probes as well as dispatch.
         recover_n16_role(STATE, safe)

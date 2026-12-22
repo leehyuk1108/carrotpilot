@@ -18,7 +18,7 @@ MODELS = {m['sha']: m for m in json.loads(Path(__file__).with_suffix('.json').re
 
 
 def compatible(peer, mode='usb'):
-  if not isinstance(peer, dict) or mode != 'usb':
+  if not isinstance(peer, dict) or mode not in ('usb', 'host'):
     return False
   version = peer.get('ssikssik_n16', peer.get('ssik_n16'))
   return (type(version) is int and version == 1 and type(peer.get('protocol')) is int and peer['protocol'] == 3

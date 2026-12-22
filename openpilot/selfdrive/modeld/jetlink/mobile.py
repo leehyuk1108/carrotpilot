@@ -19,7 +19,8 @@ Android's explicit speed policy belongs to the daemon, not this transport.
 HELLO backend/device fields are peer assertions, not authenticated phone identity.
 For persistent manual setup, write usb, ios or android plus a newline to
 /data/jetlink-transport and reboot offroad. Missing configuration defaults to
-auto; existing files remain overrides. Auto uses bounded sequential discovery,
+auto; existing files remain overrides. "host" is the reverse wiring: a V3 Jetson
+is the comma's USB device and none of this module's gadget code runs (host.py). Auto uses bounded sequential discovery,
 not a claim that USB enumeration identifies a host; see AutoTransport below.
 """
 import ipaddress
@@ -68,8 +69,8 @@ def transport_mode(environ=None, config_path=None):
       value = (MODE_FILE if config_path is None else Path(config_path)).read_text().strip()
     except FileNotFoundError:
       value = 'auto'
-  if value not in ('auto', 'usb', 'android', 'ios'):
-    raise ValueError(f'Jetlink transport (JETLINK_TRANSPORT or {config_path or MODE_FILE}) must be auto, usb, android or ios, not {value!r}')
+  if value not in ('auto', 'usb', 'android', 'ios', 'host'):
+    raise ValueError(f'Jetlink transport (JETLINK_TRANSPORT or {config_path or MODE_FILE}) must be auto, host, usb, android or ios, not {value!r}')
   return value
 
 
@@ -99,6 +100,8 @@ def _root(script, *args):
 def setup_gadget(mode=None, *, management=False):
   """Run the existing plain setup for USB, or add NCM before ep0/UDC binding."""
   mode = transport_mode() if mode is None else transport_mode({'JETLINK_TRANSPORT': mode})
+  if mode == 'host':
+    raise MobileLinkError('The comma is the USB host in this mode and presents no gadget')
   if mode in ('auto', 'ios'):
     _root('setup_mobile.sh', 'gadget')
   else:

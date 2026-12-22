@@ -14,6 +14,11 @@ import signal
 import subprocess
 import time
 
+try:
+  from . import host_link
+except ImportError:
+  import host_link
+
 STATE = Path('/data/hl-jetson')
 GADGET = Path('/sys/kernel/config/usb_gadget/jetlink')
 NETWORK = ipaddress.ip_network('192.168.60.0/24')
@@ -36,8 +41,15 @@ def interface(value):
   return value
 
 
+def gateway_for(peer):
+  """The comma's own address on the link that reaches this Jetson."""
+  return host_link.COMMA if peer == host_link.JETSON else GATEWAY
+
+
 def peer_address(value):
   addr = ipaddress.ip_address(value)
+  if str(addr) == host_link.JETSON:
+    return host_link.JETSON
   if addr not in NETWORK or str(addr) in (str(NETWORK.network_address), str(NETWORK.broadcast_address), GATEWAY):
     raise ValueError('Not a mobile USB peer')
   return str(addr)
@@ -64,6 +76,18 @@ def cable(command=run, gadget=GADGET, net=Path('/sys/class/net')):
       except (ValueError, KeyError):
         continue
   return name, list(dict.fromkeys(peers))[:8]
+
+
+def attached(recover=False):
+  """The selected wiring's network. An explicit command may also reach a Jetson that is wired the other way."""
+  if host_link.selected():
+    return host_link.cable()
+  try:
+    return cable()
+  except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError):
+    if not recover or host_link.find() is None:
+      raise
+  return host_link.cable()
 
 
 def mobile_candidates():
@@ -286,7 +310,7 @@ def daemon():
         try:
           if not enabled(STATE):
             return
-          usb, peers = cable()
+          usb, peers = attached()
           wan, dns = uplink(usb)
           peer, cmd = routing_peer(STATE, usb, peers, ssh, paired_config)
           router.apply(usb, wan, peer, dns)
