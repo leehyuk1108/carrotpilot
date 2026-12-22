@@ -205,10 +205,10 @@ async def drive(board, inputs, wanted, log, clock=time.monotonic, sleep=asyncio.
 async def run():
   from openpilot.common.swaglog import cloudlog
   from openpilot.selfdrive.carrot.b1_can import Board
-  from openpilot.selfdrive.carrot.b1_remote import Remote
+  from openpilot.selfdrive.carrot.b1_remote import HighSpeed, Remote
   log, inputs, lock = cloudlog.info, Inputs(), Lock()
   key = bytes.fromhex((HOME / 'key').read_text().strip())
-  remote = Remote(log)
+  remote = Remote(log, high=HighSpeed())
   server = await remote.serve()
   watch = asyncio.create_task(remote.watch())
   try:

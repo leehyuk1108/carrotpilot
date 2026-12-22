@@ -54,6 +54,43 @@ def test_blank_values_while_waking_are_ignored():
   assert car(**{'0x448000': '00020000'}).data(False).get('range') is None       # 무효 표시
 
 
+def test_battery_sensor_values_from_the_high_speed_bus():
+  c = car()
+  h = lambda **x: c.hear({int(k[1:], 16): bytes.fromhex(v) for k, v in x.items()}, 2000)  # noqa: E731
+  assert c.data(True)['details']['battery12v'] == {'voltageV': 13.0} and 'battery_level' not in c.data(True)
+  h(x4ED='a02526105fff48', x4EF='00fdfeb9')                                       # 12/22 20:37 이 차의 값
+  assert c.data(True)['details']['battery12v'] == {'voltageV': 13.0, 'chargePercent': 95, 'healthPercent': 100, 'temperatureC': 32}
+  assert c.data(True)['battery_level'] == '95' and c.observed() == 1000           # 차 상태를 받은 때는 저속 CAN으로만 말한다
+  h(x4EF='00e7beb3')                                                              # 9/11 값. 그때 멀티팩은 75%라고 했다
+  assert c.data(True)['details']['battery12v']['healthPercent'] == 75
+  for bad in ('00000000000000', 'ffffffffffffff', 'a02526', 'a0252610ffff00'):
+    h(x4ED=bad)
+  h(x4EF='00000000')
+  assert c.data(True)['details']['battery12v']['chargePercent'] == 95 and c.value('batteryTemp') == 32 and c.value('health') > 70
+
+
+def test_outside_and_ceiling_temperature():
+  assert 'climate' not in car().data(True)['details']
+  c = car(**{'0x424000': '045c7f', '0x440000': '08000000898645'})                  # 12/22 20:37 시동을 막 끈 때
+  assert c.data(True)['details']['climate'] == {'outsideC': 6.0, 'ceilingC': 27.0}
+  c.take([frame(0x440000, '00000000000000'), frame(0x424000, '000000')], False, 2000, None)
+  assert c.data(True)['details']['climate'] == {'outsideC': 6.0, 'ceilingC': 27.0}   # 빈 값은 버린다
+  c.take([frame(0x440000, '08000000504a2d'), frame(0x424000, '043c3c')], False, 2000, None)
+  assert c.data(True)['details']['climate'] == {'outsideC': -10.0, 'ceilingC': -3.0}
+  assert car(**{'0x424000': '055c7f'}).data(True)['details'].get('climate') is None  # 무효 표시
+
+
+def test_only_packets_with_battery_signals_are_opened():
+  opened = []
+
+  def parse(raw):
+    opened.append(raw)
+    return NS(can=[NS(src=1, address=0x4ED, dat=b'x'), NS(src=0, address=0x4ED, dat=b'y'), NS(src=0, address=0x130, dat=b'z')])
+  packets = [b'..' + (0x130).to_bytes(4, 'little') + b'..', b'..' + (0x4ED).to_bytes(4, 'little') + b'..']
+  assert b1.HighSpeed.pick(packets, parse) == {0x4ED: b'y'} and opened == packets[1:]
+  assert b1.HighSpeed.pick([], parse) == {}
+
+
 def test_remembered_values_keep_their_time(tmp_path):
   c = CarState(tmp_path / 'car.json')
   c.take([frame(0x414000, '00010000', ms=50_000)], True, 1000, None)
@@ -63,7 +100,7 @@ def test_remembered_values_keep_their_time(tmp_path):
   c.take([frame(0x414000, '0000fb07')], False, 990, None)
   c.take([frame(0x414000, '00010000', ms=50_000)], True, 1000, 100)
   assert c.value('lock') == 1                                                     # 더 옛 값이 새 값을 덮지 않는다
-  c.dongle['sunroof'] = 0
+  c.seen[0x414000], c.dongle['sunroof'] = (990.0449, c.seen[0x414000][1]), 0
   c.save()
   again = CarState(tmp_path / 'car.json')
   assert again.seen == c.seen and again.dongle == {'sunroof': 0}
@@ -179,6 +216,12 @@ def test_faults():
   assert dongle(FE03A98112000000='NO DATA')[0].faults() is None
   assert dongle(FE03A98112000000='5488100000000')[0].faults() == []
   assert b1.fault(0x0171, 0x13)['displayCode'] == 'P0171' and b1.fault(0x0171, 0x13)['fail'] == 1
+
+
+def test_remote_starts_left():
+  assert dongle(**{'2290251': '62902502', '2285371': '6285370000'})[0].starts() == (2, 0)
+  assert dongle(**{'2290251': '62 90 25 01', '2285371': '62 85 37 00 54'})[0].starts() == (1, 840)      # 12/17 03:42 원격시동 1분 뒤
+  assert dongle(**{'2290251': 'NO DATA', '2285371': '7F2231'})[0].starts() == (None, None)
 
 
 # ── 명령 ──
@@ -542,3 +585,36 @@ def test_unknown_faults_are_read_while_the_dongle_answers(tmp_path):
   r = make(tmp_path, dongles=[d, f])
   acks, sent = do(r, 'SUNROOF_CLOSE')
   assert acks[-1][0] == 'done' and sent == [] and r.car.dongle['faults'] == [] and 'FE03A98112000000' in p.sent
+
+
+def test_remote_starts_left_are_read_after_a_remote_start(tmp_path):
+  d, p = dongle(**{'2290251': '62902501', '2285371': '6285370054'})
+  r = make(tmp_path, {'VEHICLE_START': ['[tx] RSON OK ']}, dongles=[d])
+  r.car.dongle.update(sunroof=0, faults=[])
+  acks, _ = do(r, 'VEHICLE_START')
+  r.car.take([frame(0x390000, '01')], False, r.clock(), None)
+  left = r.car.data(False)['details']['remoteStart']
+  assert acks[-1][0] == 'done' and left['remainingStarts'] == 1 and 'FE03A98112000000' not in p.sent    # 고장코드까지 묻지는 않는다
+  assert abs(left['endsAt'] / 1000 - r.clock() - 840) < 5
+  r.car.take([frame(0x390000, '00')], False, r.clock(), None)
+  assert r.car.data(False)['details']['remoteStart'] == {'active': False, 'remainingStarts': 1}         # 꺼졌으면 남은 시간은 없다
+  r.set_onroad(True)
+  assert r.car.data(False)['details']['remoteStart'] == {'active': False}                               # 시동을 켜면 횟수가 다시 찬다
+
+
+def test_battery_change_is_uploaded_but_voltage_noise_is_not(tmp_path):
+  async def go():
+    now = [5000.]
+    r = make(tmp_path)
+    r.clock = lambda: now[0]
+    status = lambda: len([1 for p, _ in r.cloud.posts if p == 'status'])  # noqa: E731
+    await r.upload()
+    first = status()
+    now[0] += 10
+    r.car.take([frame(0x248000, '000064a6a6e100'.replace('64', '65'))], False, now[0], None)
+    await r.upload()
+    same = status()
+    r.car.hear({0x4ED: bytes.fromhex('a02526105fff48')}, now[0])
+    await r.upload()
+    return first, same, status()
+  assert asyncio.run(go()) == (1, 1, 2)
