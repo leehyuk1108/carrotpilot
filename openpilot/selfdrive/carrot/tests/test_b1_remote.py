@@ -440,7 +440,7 @@ def test_refresh_reads_without_waking(tmp_path):
   r = make(tmp_path, rate=0, dongles=[d])
   acks, sent = do(r, 'REFRESH')
   assert acks[-1] == ('done', '차가 자고 있어 마지막 값을 보여 줍니다') and sent == [] and (b1.STREAM, 1) in r.board.sent
-  assert r.car.dongle == {'sunroof': 0, 'faults': []}
+  assert r.car.dongle.pop('read_at') > 0 and r.car.dongle == {'sunroof': 0, 'faults': []}
 
 
 def test_status_is_uploaded_when_it_changes(tmp_path):
@@ -873,3 +873,51 @@ def test_while_driving_the_board_is_read_in_one_go_and_never_during_a_blink(tmp_
     asyncio.run(r.watch())
   ops = [op for op, _ in r.board.sent]
   assert r.board.sent[0] == (b1.STREAM, 0) and ops.count(b1.STREAM) == 1 and ops.count(b1.SNAPSHOT) == 4
+
+
+# ── 보드 없이 OBD 동글만 있는 콤마 ──
+def alone(tmp_path, dongles=(), onroad=False, cloud=None):
+  r = make(tmp_path, dongles=dongles, onroad=onroad, cloud=cloud)
+  r.attach(None)
+  r.car.seen.clear()
+  r.alone = True
+  return r
+
+
+def orders(r, command):
+  asyncio.run(r.ordered(command, 'x' * 12))
+  return r.cloud.acks()[-1]
+
+
+def test_without_a_board_the_dongle_commands_still_work(tmp_path):
+  d, p = dongle(AE3B0F02020202='EE3B')
+  r = alone(tmp_path, [d])
+  assert orders(r, 'WINDOW_CLOSE') == ('done', '창문을 닫았습니다') and p.sent[-1] == 'close'
+  assert r.car.dongle['sunroof'] == 0 and r.car.dongle['read_at'] > 0
+
+
+@pytest.mark.parametrize('command', sorted(b1.CAR_COMMANDS))
+def test_without_a_board_the_rest_is_refused_at_once(tmp_path, command):
+  d, p = dongle()
+  r, before = alone(tmp_path, [d]), len(p.sent)
+  status, words = orders(r, command)
+  assert status == 'failed' and '로우캔 보드가 없어' in words and len(p.sent) == before
+
+
+def test_without_a_board_a_refresh_does_not_wait_for_one(tmp_path):
+  d, _ = dongle(**{'2290E01': '6290E003'})
+  r = alone(tmp_path, [d])
+  assert orders(r, 'REFRESH') == ('done', '차 상태를 새로 읽었습니다') and r.car.dongle['sunroof'] == 3
+  assert '마지막 값' in orders(alone(tmp_path), 'REFRESH')[1]                         # 동글이 답하지 않았다
+
+
+def test_without_a_board_the_status_is_what_the_dongle_told(tmp_path):
+  r = alone(tmp_path)
+  asyncio.run(r.upload())
+  assert not r.cloud.posts                                                         # 차를 본 적이 없으면 아무 말도 하지 않는다
+  r.car.dongle.update(sunroof=0, faults=[], read_at=1766400000)
+  asyncio.run(r.upload())
+  (path, body), = r.cloud.posts
+  assert path == 'status' and body['data']['details']['closures'] == {'sunroof': {'active': False}} and 'lockFolding' not in body['data']['details']
+  r.alone = False
+  assert r.car.observed() is None                                                  # 보드가 있는 콤마는 예전 그대로다

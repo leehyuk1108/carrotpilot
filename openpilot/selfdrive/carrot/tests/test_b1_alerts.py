@@ -3,6 +3,7 @@ import asyncio
 import json
 import os
 import time
+from types import SimpleNamespace as NS
 
 import pytest
 
@@ -300,3 +301,51 @@ def test_what_went_to_the_cluster_is_told():
   asyncio.run(b1.drive(board, script, lambda: clock.t >= 3, lambda s: None, clock, clock.sleep, remote))
   sent = [(body[0], bool(body[1])) for op, body in board.sent if op == b1.OP_SIGNAL]
   assert remote.shown == sent and sent[0] == (1, True) and sent[-1] == (0, False)
+
+
+# ── 이 콤마로 앱이 쓸 수 있는 길 ──
+class Settings(dict):
+  def get(self, name):
+    return super().get(name)
+
+  def get_bool(self, name):
+    return self[name]
+
+
+@pytest.mark.parametrize('board', [True, False])
+@pytest.mark.parametrize('dongle', [True, False])
+def test_links_tell_what_is_registered(tmp_path, monkeypatch, board, dongle):
+  from openpilot.selfdrive.carrot import obd_control as oc
+  monkeypatch.setattr(b1, 'HOME', tmp_path)
+  monkeypatch.setattr(oc, 'ADDRESS_PATH', str(tmp_path / 'dongle'))
+  monkeypatch.setattr(oc, '_gm_models', lambda: {'CHEVROLET_TRAVERSE', 'CHEVROLET_BOLT_EUV'})
+  if board:
+    (tmp_path / 'key').write_text('00' * 16)
+  if dongle:
+    (tmp_path / 'dongle').write_text('AA:BB:CC:DD:EE:FF')
+  on = Settings(CarName='CHEVROLET_TRAVERSE', LowCanPhone=True)
+  assert b1.links(on) == {'lowCan': board, 'obd': dongle} == b1.links(Settings(LowCanPhone=True)) == b1.links(Settings(CarName=b'CHEVROLET_BOLT_EUV', LowCanPhone=True))
+  assert b1.links(Settings(CarName='HYUNDAI_IONIQ_5', LowCanPhone=True)) == {'lowCan': False, 'obd': False}
+  assert b1.links(Settings(CarName='CHEVROLET_TRAVERSE', LowCanPhone=False)) == {'lowCan': False, 'obd': False}
+
+
+def test_a_broken_key_is_no_board(tmp_path):
+  assert b1.read_key(tmp_path) is None
+  for text in ('', 'xyz'):
+    (tmp_path / 'key').write_text(text)
+    assert b1.read_key(tmp_path) is None
+  (tmp_path / 'key').write_text('0a0b\n')
+  assert b1.read_key(tmp_path) == b'\n\x0b'
+
+
+def test_without_a_board_it_waits_until_one_is_registered(tmp_path, monkeypatch):
+  monkeypatch.setattr(b1, 'HOME', tmp_path)
+  told, turns = [], []
+
+  async def sleep(s):
+    turns.append(s)
+    if len(turns) == 3:
+      (tmp_path / 'key').write_text('0a0b')
+  inputs = NS(sm=NS(update=lambda t: None), onroad=lambda: len(turns) == 2)
+  asyncio.run(b1.without_board(NS(set_onroad=told.append), inputs, sleep))
+  assert told == [False, False, True]

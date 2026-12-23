@@ -6,6 +6,8 @@
 - 한 명령은 한 번만 보낸다. 결과를 모르면 모른다고 하고 다시 보내지 않는다.
 - 문·잠금·시동이 바뀌면 바로 올리고, 언제 무엇이 바뀌었는지(활동 기록)를 서버가 받을 때까지 지니고 있는다.
 
+- 보드 없이 OBD 동글만 있는 콤마에서도 돈다(alone). 그때는 창문·썬루프·경적과, 동글과 고속 CAN에서 읽히는 상태만 다룬다.
+
 b1_alerts가 보드 연결을 쥐고 이 모듈을 부른다. 형식은 앱과 클라우드의 CONTRACT(2026-12-22)와 같다.
 """
 import asyncio
@@ -108,6 +110,7 @@ class CarState:
 
   def __init__(self, path=None):
     self.path, self.seen, self.dongle = path, {}, {}
+    self.alone = False   # 보드가 없는 콤마. Remote가 정한다
     self.known, self.events, self.asked, self.opened = {}, [], {}, None   # 마지막으로 안 상태, 아직 안 올린 활동, 우리가 시킨 것, 잠긴 채 열린 문
     with suppress(OSError, ValueError, TypeError, AttributeError):
       d = json.loads(Path(path).read_text())
@@ -294,7 +297,10 @@ class CarState:
 
   def observed(self):
     """저속 CAN에서 마지막으로 받은 때. 차 상태는 거의 다 거기서 오므로 고속 CAN은 세지 않는다."""
-    return max((t for ident, (t, _) in self.seen.items() if ident not in HIGH), default=None)
+    times = [t for ident, (t, _) in self.seen.items() if ident not in HIGH]
+    if self.alone and (at := self.dongle.get('read_at')):   # 보드가 없으면 동글로 읽은 때가 차를 본 때다
+      times.append(at)
+    return max(times, default=None)
 
 
 class HighSpeed:
@@ -597,10 +603,11 @@ class Remote:
   보드와 동글은 따로 잠근다. 앱이 동글로 상태를 새로 읽는 동안에도 문은 바로 열리고 잠긴다."""
 
   def __init__(self, log, cloud=None, dongle=Dongle.open, home=HOME, clock=time.time, sleep=asyncio.sleep, high=None,
-               phone=lambda: True):
+               phone=lambda: True, alone=False):
     self.log, self.cloud, self.open_dongle, self.clock, self.sleep, self.high = log, cloud or Cloud(), dongle, clock, sleep, high
     self.car = CarState(home / 'car.json')
     self.phone = phone   # 웹설정 '휴대폰 앱' 스위치
+    self.alone = alone
     self.trial = None    # 깜빡이 연동 시험에서 지켜보는 것
     self.board, self.uptime, self.uptime_at, self.rate, self.onroad = None, None, 0., 0, None
     self.tasks, self.replies, self.kick = set(), asyncio.Queue(), asyncio.Event()
@@ -612,6 +619,15 @@ class Remote:
     self.mirrors.door = self.locked()
     self.calm = lambda: True   # b1_alerts가 넣는다. 깜빡이를 켜는 중이면 거짓
     self.look, self.waking = not {'faults', 'starts'} <= self.car.dongle.keys(), False   # 고장코드나 원격시동 횟수를 읽은 적이 없으면 켜지고 나서 한 번 읽는다
+
+  @property
+  def alone(self):
+    """이 콤마에 보드가 없고 OBD 동글만 있나."""
+    return self.car.alone
+
+  @alone.setter
+  def alone(self, value):
+    self.car.alone = value
 
   # ── 보드 쪽에서 불린다 ──
   def attach(self, board):
@@ -750,6 +766,8 @@ class Remote:
   async def execute(self, command):
     if command == 'REFRESH':
       return await self.refresh()
+    if self.alone and command not in MOVES:
+      raise NotSent('이 콤마에는 로우캔 보드가 없어 보내지 않았습니다')
     if command in FOLDING:
       self.mirrors.save(auto=FOLDING[command][0])
       return FOLDING[command][1]
@@ -778,7 +796,7 @@ class Remote:
           if begun and command.startswith('WINDOW'):
             self.car.dongle['windows_at'] = begun   # 이보다 새로운 위치가 올 때까지 창문은 모르는 것으로 둔다
       if roof is not None:
-        self.car.dongle['sunroof'] = roof
+        self.car.dongle.update(sunroof=roof, read_at=self.clock())
       return MOVES[command][2]
     raise NotSent('이 콤마가 모르는 명령이라 보내지 않았습니다')
 
@@ -965,6 +983,10 @@ class Remote:
   # ── 상태 ──
   async def refresh(self):
     """지금 읽을 수 있는 것을 새로 읽는다. 자는 차를 깨우지는 않는다."""
+    if self.alone:
+      before = self.car.dongle.get('read_at')
+      await self.read_dongle()
+      return '차 상태를 새로 읽었습니다' if self.car.dongle.get('read_at') != before else 'OBD 동글에 붙지 못해 마지막 값을 보여 줍니다'
     await self.wait_board(20)
     await self.stream(True)
     await self.sleep(1.5)
@@ -979,7 +1001,7 @@ class Remote:
       if lamps == 'linked':
         with suppress(NotSent, Unknown, OSError):
           if (roof := await self.ask_lamps('ROOF')) is not None:
-            self.car.dongle['sunroof'] = roof
+            self.car.dongle.update(sunroof=roof, read_at=self.clock())
       if lamps:
         return
       try:
@@ -989,7 +1011,7 @@ class Remote:
       try:
         roof = await asyncio.to_thread(dongle.roof)
         if roof is not None:
-          self.car.dongle['sunroof'] = roof
+          self.car.dongle.update(sunroof=roof, read_at=self.clock())
           starts, left = await asyncio.to_thread(dongle.starts)
           if starts is not None:
             self.car.dongle['starts'] = starts
@@ -1032,7 +1054,8 @@ class Remote:
       if self.car.known['remote'] and not self.busy:   # 차 열쇠로 건 원격시동. 앱으로 건 것은 명령이 끝나고 읽는다
         self.begin(self.read_dongle(faults=False))
     data = self.car.data(self.asleep(), self.live())
-    data['details']['lockFolding'] = {'enabled': self.mirrors.auto}
+    if not self.alone:
+      data['details']['lockFolding'] = {'enabled': self.mirrors.auto}
     # 전압·주행 가능 거리·시각은 늘 조금씩 흔들린다. 그것만 바뀌면 천천히 올린다.
     details = {k: x for k, x in data['details'].items() if k != 'fuel'}
     details['battery12v'] = {k: x for k, x in details.get('battery12v', {}).items() if k != 'voltageV'}
@@ -1094,6 +1117,9 @@ class Remote:
             if now >= self.roof_at and lamps_state() == 'linked':
               self.roof_at = now + 60
               await self.read_dongle()
+        elif self.alone and self.onroad and self.clock() >= self.roof_at and lamps_state() == 'linked':
+          self.roof_at = self.clock() + 60
+          await self.read_dongle()
         if self.look and self.onroad is False:
           self.look = False
           await self.sleep(8)   # obd_control이 동글을 놓는 시간

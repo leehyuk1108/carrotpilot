@@ -328,13 +328,16 @@ function registerContext(options = {}) {
   return ctx;
 }
 const UNSET = { ok: true, configured: false, reason: "missing", can_register: true, local_device_id: "a1b2c3d4e5f60718", csrf: "tok" };
+const WAITING = { ...UNSET, request: { status: "pending", requested_at: 1 } };
 
-test("a comma without a key file but with a DongleId shows its ID and the get-a-key button", () => {
+test("a comma without a key file but with a DongleId shows its ID and the request button", () => {
   const { context, element } = registerContext();
   context.updateWayonKeyPanel(UNSET);
   assert.equal(element("wayonRegisterBox").hidden, false);
   assert.equal(element("wayonKeyDeviceId").textContent, "a1b2c3d4e5f60718");
-  assert.match(element("wayonKeyError").textContent, /설정돼 있지 않습니다.*발급받을 수 있습니다/);
+  assert.match(element("wayonKeyError").textContent, /설정돼 있지 않습니다.*신청할 수 있습니다/);
+  assert.equal(element("wayonKeyRegister").textContent, "키 발급 신청");
+  assert.equal(element("wayonRequestNote").hidden, false);
   context.updateWayonKeyPanel({ ...UNSET, can_register: false, local_device_id: "" });
   assert.equal(element("wayonRegisterBox").hidden, true);
   assert.match(element("wayonKeyError").textContent, /DongleId/);
@@ -349,26 +352,62 @@ test("a comma that has a key does not offer to get another", async () => {
   assert.equal(element("wayonKeyCopy").disabled, false);
 });
 
-test("getting a key asks first, names this comma, sends the CSRF token and then reloads the status", async () => {
-  const { context, element, posted, asked } = registerContext();
+test("requesting a key asks first, names this comma and what is sent, then waits for approval", async () => {
+  const { context, element, posted, asked, timers } = registerContext();
   let statusCalls = 0;
   context.getJson = async () => {
     statusCalls += 1;
-    return statusCalls === 1 ? UNSET
+    return statusCalls === 1 ? UNSET : statusCalls < 4 ? WAITING
       : { ok: true, configured: true, device_id: "a1b2c3d4e5f60718", endpoint_host: "cloud.example.com", key_masked: "wayo…abcd", key_length: 70, csrf: "tok" };
   };
-  context.requestJson = async (url, options) => { posted.push({ url, options }); return { ok: true, device_id: "a1b2c3d4e5f60718" }; };
+  context.requestJson = async (url, options) => { posted.push({ url, options }); return { ok: true, pending: true, device_id: "a1b2c3d4e5f60718" }; };
   await context.refreshWayonKey();
+  element("wayonRequestNote").value = " 지인 볼트 ";
   await context.registerWayonDevice();
+  assert.match(asked[0].message, /관리자에게 기기 ID, 차종, 적은 이름/);
   assert.match(asked[0].message, /a1b2c3d4e5f60718/);
   assert.match(asked[0].message, /주행 기록, 위치, 사진/);
   assert.equal(posted[0].url, "/api/wayon_key/register");
   assert.equal(posted[0].options.headers["X-Carrot-CSRF"], "tok");
-  assert.deepEqual(JSON.parse(posted[0].options.body), { confirmed: true });
+  assert.deepEqual(JSON.parse(posted[0].options.body), { confirmed: true, note: "지인 볼트" });
   assert.equal(statusCalls, 2);
+  assert.equal(element("wayonKeyState").textContent, "승인 대기");
+  assert.match(element("wayonRequestText").textContent, /관리자가 승인하면/);
+  assert.equal(element("wayonRequestNote").hidden, true);
+  assert.equal(element("wayonKeyCopy").disabled, true);
+  assert.equal(timers.at(-1).ms, 15000);
+  await context.registerWayonDevice();                       // looking again needs no question
+  assert.equal(asked.length, 1);
+  assert.match(element("wayonKeyMessage").textContent, /아직 승인 전/);
+  await timers.at(-1).fn();                                  // the panel notices the approval by itself
+  assert.equal(statusCalls, 4);
   assert.equal(element("wayonKeyCopy").disabled, false);
   assert.equal(element("wayonRegisterBox").hidden, true);
-  assert.match(element("wayonKeyMessage").textContent, /발급받았습니다/);
+  assert.match(element("wayonKeyMessage").textContent, /승인되어 키가 들어왔습니다/);
+});
+
+test("waiting stops once the panel is gone and pauses while it is hidden", async () => {
+  const { context, element, timers, view } = registerContext();
+  let statusCalls = 0;
+  context.getJson = async () => { statusCalls += 1; return WAITING; };
+  context.updateWayonKeyPanel(WAITING);
+  view.panelShown = false;
+  await timers.at(-1).fn();
+  assert.equal(statusCalls, 0);
+  const again = timers.length;
+  view.panelShown = true;
+  element("wayonKeyPanel").isConnected = false;
+  await timers.at(-1).fn();
+  assert.equal(statusCalls, 0);
+  assert.equal(timers.length, again);
+});
+
+test("a denied request says so", () => {
+  const { context, element } = registerContext();
+  context.updateWayonKeyPanel({ ...UNSET, request: { status: "denied", requested_at: 1 } });
+  assert.equal(element("wayonKeyState").textContent, "거절됨");
+  assert.match(element("wayonRequestText").textContent, /거절했습니다/);
+  assert.equal(element("wayonKeyRegister").textContent, "승인됐는지 확인");
 });
 
 test("declining sends nothing", async () => {

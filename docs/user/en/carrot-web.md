@@ -219,18 +219,19 @@ See [Understanding Settings](settings.md) for ranges, units, and a safe tuning o
 - The page only opens when you reach the comma's own address, from the same Wi-Fi or your own Tailscale at `http://<comma address>:7000`. Requests carrying proxy headers (`Forwarded`, `X-Forwarded-*`, `Via`, `X-Real-IP`) are refused, and other sites cannot show Carrot Web inside their own page.
 - These checks only narrow who can reach the key page; they do not prove you are the owner. Anyone who can open Carrot Web from the same Wi-Fi or Tailscale can also read the same file through its terminal and tools. Do not put the comma on a Wi-Fi you do not trust, or share it with others on Tailscale.
 - Anyone holding the key can reach the cloud as this comma. Do not send it to others or paste it anywhere public.
-- If no key is reported, the comma has no `/data/wayon_cloud/config.json`. That file is not part of the git branch; a new comma gets its own key on this page as below.
+- If no key is reported, the comma has no `/data/wayon_cloud/config.json`. That file is not part of the git branch; a new comma asks for its own key on this page as below.
 
-#### Getting this comma's own key (another comma)
+#### Asking for this comma's own key (another comma)
 
-A comma without a key can get **its own key** on this page and register to the My Traverse cloud as a separate device; its drives, photos and locations stay apart from other commas.
+A comma without a key asks for **its own key** on this page. Once the administrator of the My Traverse cloud approves it, the comma is registered as a separate device and can be used from then on; commas that are already registered need nothing. Apart from that, its drives, photos and locations stay apart from other commas.
 
-1. Open `Settings → Device → My Traverse key` in the new comma's Carrot Web. Without a key it shows `이 기기 키 발급받기` (Get this device's key).
-2. Press it and confirm with `발급` (Get). The comma makes a key, proves to the cloud that it is this comma by signing with its comma device key, and registers.
-3. Copy the key with `키 복사` (Copy key) into that car's My Traverse app. The comma starts connecting by itself shortly after.
+1. Open `Settings → Device → My Traverse key` in the new comma's Carrot Web. Without a key it shows `키 발급 신청` (Request a key).
+2. Say whose comma it is (optional), press the button and confirm with `신청` (Request). The comma makes a key, proves to the cloud that it is this comma by signing with its comma device key, and leaves a request. The administrator sees the device ID, the car model and the name you gave.
+3. The page shows `승인 대기` (waiting for approval). The comma asks again by itself every minute (every ten minutes after the first day), so you can close the page. Once approved, the key arrives by itself; if refused, the page shows `거절됨` (denied).
+4. Copy the key with `키 복사` (Copy key) into that car's My Traverse app. The comma starts connecting by itself shortly after.
 
-- Only a comma registered with comma's servers (one with a device ID) can get a key, and only for its own ID.
-- To protect the cloud's usage (the D1 free tier), at most five devices register this way in any 24 hours and five in total; beyond that the page says to contact the administrator.
+- Only a comma registered with comma's servers (one with a device ID) can ask, and only for its own ID.
+- To protect the cloud's usage (the D1 free tier), at most 20 devices register this way in total; beyond that, or while too many requests are waiting, the page says to contact the administrator.
 - If the device ID is already registered with another key, the page says the key must be reissued.
 - If the reply is lost or writing the key file fails, press again on the same page; it finishes with the key it made first.
 - If an earlier attempt for another cloud or device ID is left (`/data/wayon_cloud/register.pending.json`), getting a key stops. Delete that file only if you are sure that attempt failed.

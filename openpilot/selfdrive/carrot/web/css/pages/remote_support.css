@@ -21,6 +21,7 @@
 /* The My Traverse key panel reuses these classes; its hidden label and field must stay hidden. */
 #wayonKeyPanel [hidden] { display: none !important; }
 .remote-support textarea { box-sizing: border-box; width: 100%; resize: vertical; min-height: 88px; max-height: 220px; border: 1px solid var(--md-stroke-soft); border-radius: 8px; background: var(--md-surface); color: var(--md-on-surface); padding: 12px; margin-bottom: 12px; font: 13px/1.5 monospace; overflow-wrap: anywhere; }
+.remote-support input[type="text"]:not([class]) { box-sizing: border-box; width: 100%; min-height: 44px; border: 1px solid var(--md-stroke-soft); border-radius: 8px; background: var(--md-surface); color: var(--md-on-surface); padding: 0 12px; margin-bottom: 12px; font: inherit; font-size: 15px; }
 .remote-support__keys { list-style: none; margin: 0 0 16px; padding: 0; }
 .remote-support__keys li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--md-stroke-soft); }
 .remote-support__keys code { min-width: 0; overflow-wrap: anywhere; font-size: 12px; }

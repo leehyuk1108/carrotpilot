@@ -12,7 +12,8 @@
 
 보드(펌웨어 tx13 이상)는 이 두 가지를 정해진 신호로만 만들고, 여기서 소식이 끊기면 표시를 스스로 끈다. 조향·가감속에는 쓰지 않는다.
 진동과 깜빡이는 주행 중에만 한다. 세워 둔 동안에는 같은 연결로 휴대폰 앱의 차량 명령을 하고 차 상태를 올린다(b1_remote).
-보드 키(/data/carrot-b1/key)가 있는 GM 차에서만 돈다. 키는 당근웹 설정 → 외부 연결 기기에서 보드를 등록하면 생긴다(server/features/lowcan.py).
+보드 키(/data/carrot-b1/key)가 있는 GM 차에서 돈다. 키는 당근웹 설정 → 외부 연결 기기에서 보드를 등록하면 생긴다(server/features/lowcan.py).
+보드 없이 OBD 동글과 wayon key만 있으면, 동글로 되는 앱 명령(창문·썬루프·경적)과 상태만 맡는다(without_board).
 같은 콤마의 b1 명령이나 그 등록 화면이 보드를 쓰려 하면(want 파일) 비켜 준다.
 설정: LowCanSeatAlerts(시트 진동), LowCanPhone(휴대폰 앱). 계기판 깜빡이를 따로 끄는 설정은 없다. 바깥 등과 한 세트이기 때문이다.
 """
@@ -132,6 +133,23 @@ class Switch:
       except Exception:
         self.on = True
     return self.on
+
+
+def read_key(home=None):
+  """등록한 보드의 키. 없으면 None."""
+  try:
+    return bytes.fromhex(((home or HOME) / 'key').read_text().strip()) or None
+  except (OSError, ValueError):
+    return None
+
+
+def links(params):
+  """이 콤마로 휴대폰 앱이 쓸 수 있는 길. 앱은 이것을 보고 되는 기능만 보인다. 등록했는지만 보고, 지금 붙어 있는지는 따지지 않는다."""
+  from openpilot.selfdrive.carrot.obd_control import ADDRESS_PATH, is_gm, saved_address
+  model = params.get('CarName')
+  model = model.decode('utf-8', 'replace') if isinstance(model, bytes) else model
+  usable = (not model or is_gm(model)) and Switch(params, 'LowCanPhone')()
+  return {'lowCan': usable and read_key() is not None, 'obd': usable and saved_address(ADDRESS_PATH) is not None}
 
 
 def tell(state, firmware=None, address=None, path=None):
@@ -277,20 +295,32 @@ async def run():
   from openpilot.selfdrive.carrot.b1_can import Board
   from openpilot.selfdrive.carrot.b1_remote import HighSpeed, Remote
   log, inputs, lock = cloudlog.info, Inputs(), Lock()
-  key, params = bytes.fromhex((HOME / 'key').read_text().strip()), Params()
-  remote = Remote(log, high=HighSpeed(), phone=Switch(params, 'LowCanPhone'))
-  make = partial(Board, address=saved_address())
+  params = Params()
+  remote = Remote(log, high=HighSpeed(), phone=Switch(params, 'LowCanPhone'), alone=read_key() is None)
   server = await remote.serve()
   watch = asyncio.create_task(remote.watch())
   try:
     while True:
+      key = read_key()
+      remote.alone = key is None
+      if key is None:
+        await without_board(remote, inputs)
+        continue
       if lock.wanted() or not lock.take():
         await asyncio.sleep(1)
         continue
-      await hold(key, inputs, lock, log, remote, make, Switch(params, 'LowCanSeatAlerts'))
+      await hold(key, inputs, lock, log, remote, partial(Board, address=saved_address()), Switch(params, 'LowCanSeatAlerts'))
   finally:
     server.close()
     watch.cancel()
+
+
+async def without_board(remote, inputs, sleep=asyncio.sleep):
+  """보드를 등록하지 않은 콤마. 시동이 켜졌는지만 알려 주면 나머지는 remote가 동글로 한다. 보드를 등록하면 끝난다."""
+  while read_key() is None:
+    inputs.sm.update(0)
+    remote.set_onroad(inputs.onroad())
+    await sleep(1)
 
 
 def saved_address(home=HOME):
@@ -325,7 +355,7 @@ async def hold(key, inputs, lock, log, remote, make, seat_on=lambda: True):
     remote.attach(board)
     remote.kick.clear()
     task = asyncio.create_task(board.run())
-    why = await drive(board, inputs, lock.wanted, log, remote=remote, seat_on=seat_on)
+    why = await drive(board, inputs, lambda: lock.wanted() or read_key() != key, log, remote=remote, seat_on=seat_on)
   finally:
     remote.attach(None)
     if task:
