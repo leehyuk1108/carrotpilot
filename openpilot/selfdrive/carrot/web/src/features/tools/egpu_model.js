@@ -156,7 +156,7 @@ function hostModelTitle(host) {
 function render(status = lastStatus) {
   renderStatus(status);
   renderModelTabs(status);
-  if (status?.egpu_connected) renderLibrary(status.library);
+  if (status?.egpu_connected || status?.available) renderLibrary(status.library);
 }
 
 function renderStatus(status) {

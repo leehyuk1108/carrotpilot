@@ -51,3 +51,16 @@ def test_publisher_does_not_replay_stale_or_duplicate_snapshots(tmp_path, monkey
   assert publisher.packet() is None
   publisher.path.write_bytes(p.HEADER.pack(9.99) + b'x' * (96 * 1024 + 1))
   assert publisher.packet() is None
+
+
+def test_drive_start_is_moved_to_the_clock_of_the_jetson(monkeypatch):
+  from openpilot.cereal import log
+  from tools.jetlink import hud  # noqa: TID251 - top-level JetLink tools
+  event = log.Event.new_message(deviceState={'started': True, 'startedMonoTime': int(4990e9)})
+  value = {'sent': 5000., 'valid': {'deviceState': True}, 'alive': {'deviceState': True}, 'received': {'deviceState': 5000.},
+           'mono': {'deviceState': int(5000e9)}, 'events': {'deviceState': base64.b64encode(event.to_bytes()).decode()}}
+  monkeypatch.setattr(hud, 'read_snapshot', lambda: (1500., value))  # The Jetson booted 3500 s after the comma.
+  sm = hud.RemoteSubMaster(['deviceState'])
+  sm.update()
+  assert sm['deviceState'].startedMonoTime == int(1490e9)
+  assert sm.logMonoTime['deviceState'] == int(1500e9)

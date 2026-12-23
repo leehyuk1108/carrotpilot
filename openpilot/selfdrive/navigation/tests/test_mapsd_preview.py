@@ -75,3 +75,57 @@ def test_renderer_diagnostics_use_post_render_context_without_changing_model_fra
   assert frames[0][3:] == (123 if valid else 0, 10_000_000_000)
   assert bool(any(frames[0][1])) == valid
   assert diagnostics[0]['context']['map_valid'] == valid
+
+
+def test_local_roads_that_miss_the_area_give_way_to_the_hosted_map(monkeypatch, tmp_path):
+  context = Context()
+  frames, used, closed, now = [], [], [], [10.]
+
+  class Done(Exception):
+    pass
+
+  def step():
+    now[0] += 1.
+    if now[0] > 14.:
+      raise Done
+
+  context.update = lambda timeout: None
+  messaging = NS(SubMaster=lambda _: context)
+  monkeypatch.setitem(sys.modules, 'openpilot.cereal.messaging', messaging)
+  monkeypatch.setattr(cereal, 'messaging', messaging, raising=False)
+  monkeypatch.setitem(sys.modules, 'openpilot.common.params', NS(Params=lambda: NS(
+    get_bool=lambda _: False, get_int=lambda _: 7, get=lambda _: '')))
+  monkeypatch.setitem(sys.modules, 'msgq.visionipc', NS(
+    VisionIpcServer=lambda _: NS(create_buffers_with_sizes=lambda *_: None, start_listener=lambda: None,
+                                send=lambda *args: frames.append(args[3])),
+    VisionStreamType=NS(VISION_STREAM_MAP=1)))
+  monkeypatch.setitem(sys.modules, 'openpilot.common.realtime', NS(Ratekeeper=lambda *_args, **_kw: NS(frame=1, keep_time=step)))
+  monkeypatch.setitem(sys.modules, 'openpilot.common.runtime_diagnostics', NS(RuntimeDiagnostics=lambda *_args, **_kw: NS(record=lambda **_: None)))
+  monkeypatch.setitem(sys.modules, 'openpilot.common.swaglog', NS(cloudlog=NS(event=lambda *_: None, warning=lambda *_: None)))
+  monkeypatch.setitem(sys.modules, 'openpilot.selfdrive.navigation.tiles', NS(RemoteTiles=lambda: None))
+  monkeypatch.setitem(sys.modules, 'openpilot.selfdrive.navigation.mapbox_tiles', NS(MapboxTiles=lambda _: None))
+  monkeypatch.setattr(mapsd, 'ParkedPosition', lambda: NS(held=False, update=lambda _: NS(longitude=127., latitude=37., speed=0., time=now[0])))
+  monkeypatch.setattr(mapsd, 'RouteTracker', lambda _: NS(update_pose=lambda *_: (127., 37., 0.)))
+  monkeypatch.setattr(mapsd, 'context_ready', lambda *_: True)
+  source = lambda name: NS(name=name, close=lambda: closed.append(name))  # noqa: E731
+  monkeypatch.setattr(mapsd, 'local_roads', lambda *_: source('local'))
+  monkeypatch.setattr(mapsd, 'PMTiles', lambda _: source('hosted'))
+
+  def renderer(archive):
+    def render(*_):
+      used.append(archive.name)
+      covered = archive.name == 'hosted'
+      return NS(valid=covered, complete=covered, image=np.full((256, 256), 128, np.uint8))
+    return NS(render=render)
+
+  monkeypatch.setattr(mapsd, 'MapRenderer', renderer)
+  monkeypatch.setattr(mapsd, 'jetlink_map_demand', lambda **_: False)
+  monkeypatch.setattr(mapsd, 'write_frame', lambda *_: None)
+  monkeypatch.setattr(mapsd, 'write_preview', lambda *_, **__: None)
+  monkeypatch.setattr(mapsd.time, 'monotonic', lambda: now[0])
+  monkeypatch.delattr(mapsd.os, 'sched_setaffinity', raising=False)
+  monkeypatch.delenv('MAPBOX_TOKEN', raising=False)
+  with pytest.raises(Done):
+    mapsd.main()
+  assert used[:2] == ['local', 'hosted'] and 'local' not in used[1:]
+  assert closed[0] == 'local' and not frames[0] and frames[1] and frames[-1]

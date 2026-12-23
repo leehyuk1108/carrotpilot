@@ -28,11 +28,15 @@ export function renderModelTabs(status) {
   const jetson = document.getElementById("tabJetsonModel");
   const egpu = document.getElementById("tabEgpuModel");
   const hasJetson = status?.jetson_connected === true;
-  const hasEgpu = status?.egpu_connected === true;
+  const connectedEgpu = status?.egpu_connected === true;
+  // The card also reports a phone or an eGPU that does not connect. Its tab stays, but does not open by itself.
+  const card = document.getElementById("egpuModelCard");
+  const hasEgpu = connectedEgpu || (!hasJetson && Boolean(card) && !card.hidden);
+  const host = !connectedEgpu && !status?.available ? status?.jetlink : null;
   document.getElementById("drivingModelsTitle").textContent = t("heading");
   internal.textContent = t("builtin");
   jetson.textContent = t("external") + " · Jetson";
-  egpu.textContent = t("external") + " · eGPU";
+  egpu.textContent = t("external") + " · " + (host?.label || "eGPU");
   jetson.hidden = !hasJetson;
   egpu.hidden = !hasEgpu;
   group.hidden = !hasJetson && !hasEgpu;
@@ -55,7 +59,7 @@ export function renderModelTabs(status) {
   }
   const choice = group.dataset.choice;
   if ((choice === "jetson" && !hasJetson) || (choice === "egpu" && !hasEgpu)) delete group.dataset.choice;
-  show(group.dataset.choice || (hasJetson ? "jetson" : hasEgpu ? "egpu" : "internal"));
+  show(group.dataset.choice || (hasJetson ? "jetson" : connectedEgpu || (hasEgpu && host?.fresh === true) ? "egpu" : "internal"));
 }
 
 export function renderLibrary(library, force = false) {
