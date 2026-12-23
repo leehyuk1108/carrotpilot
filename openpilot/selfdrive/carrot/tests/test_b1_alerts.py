@@ -87,12 +87,47 @@ def test_low_speed_side_is_the_nearer_line_the_model_sees():
 def test_cluster_arrow_follows_the_lamp_and_is_refreshed():
   s = SignalSender()
   assert s.update(0, None, False) is None
-  assert s.update(1, 'left', True) == b'\x01\x01\xb0\x04'
-  assert s.update(1.3, 'left', True) is None and s.update(1.4, 'left', False) == b'\x01\x00\xb0\x04'
-  assert s.update(1.95, 'left', False) == b'\x01\x00\xb0\x04'    # 유효 시간(1.2초) 전에 다시
-  assert s.update(2, 'right', True)[:2] == b'\x02\x01' and s.update(2.1, None, False)[:2] == b'\0\0'
-  assert s.update(9, None, False) is None
-  assert s.update(10, 'hazard', True)[:2] == b'\x03\x01' and s.update(10.4, 'hazard', False)[:2] == b'\x03\0' and s.update(11, None, False)[:2] == b'\0\0'
+  assert s.update(1, 'left', True) == (b1.OP_SIGNAL, b'\x01\x01\xb0\x04')
+  assert s.update(1.3, 'left', True) is None and s.update(1.4, 'left', False)[1] == b'\x01\x00\xb0\x04'
+  assert s.update(1.95, 'left', False)[1] == b'\x01\x00\xb0\x04'    # 유효 시간(1.2초) 전에 다시
+  assert s.update(2, 'right', True)[1][:2] == b'\x02\x01' and s.update(2.1, None, False)[1][:2] == b'\0\0'
+  assert s.update(9, None, False, take='left') is None   # 스스로 깜빡이지 못하는 보드에는 준비를 알리지 않는다
+  assert s.update(10, 'hazard', True, beat=10)[1][:2] == b'\x03\x01' and s.update(10.4, 'hazard', False, beat=10)[1][:2] == b'\x03\0'
+  assert s.update(11, None, False)[1][:2] == b'\0\0'
+
+
+def beat(message):
+  """보드가 읽는 그대로: (쪽, 준비, 유효 시간, 보낸 때, 바깥 등이 켜지는 때)"""
+  op, b = message
+  assert op == b1.OP_BEAT and len(b) == 12
+  return b[0], b[1], int.from_bytes(b[2:4], 'little'), int.from_bytes(b[4:8], 'little'), int.from_bytes(b[8:], 'little')
+
+
+def test_a_board_that_flashes_by_itself_is_told_the_rhythm_only():
+  s = SignalSender(beats=True)
+  assert s.update(0, None, False) is None
+  assert beat(s.update(1, None, False, take='left')) == (1, 1, 1200, 1000, 0)          # 곧 이어받는다
+  assert s.update(1.4, None, False, take='left') is None and beat(s.update(1.5, None, False, take='left'))[:2] == (1, 1)
+  assert beat(s.update(1.6, 'left', False, beat=1.61)) == (1, 0, 1200, 1600, 1610)
+  # 켜고 끄는 때마다 알리지 않는다. 유효 시간 안에 다시 알릴 뿐이다
+  told = [t for n in range(400) if (t := 1.605 + n / 100) and s.update(t, 'left', (t - 1.61) % .75 < .4, beat=1.61 + .75 * ((t - 1.26) // .75))]
+  assert len(told) == 7 and all(.5 <= b - a < .52 for a, b in zip(told, told[1:]))
+  # 바깥 등이 켜지는 때가 움직이면 바로 알린다
+  assert beat(s.update(told[-1] + .1, 'left', True, beat=1.61 + 750 + .05))[4] == 751660
+  assert beat(s.update(9, None, False)) == (0, 0, 1200, 9000, 0) and s.update(20, None, False) is None
+
+
+def test_a_lamp_out_of_its_rhythm_is_followed_edge_by_edge():
+  """바깥 등이 박자를 놓치면(명령 실패, 늦은 답) 보드가 혼자 깜빡이지 않게 켜고 끄는 때를 하나씩 알린다."""
+  s = SignalSender(beats=True)
+  assert beat(s.update(1, 'right', True, beat=1))[:2] == (2, 0)
+  assert s.update(1.4, 'right', True) == (b1.OP_SIGNAL, b'\2\1\xb0\x04') and s.update(1.6, 'right', False)[1][:2] == b'\2\0'
+  assert beat(s.update(2, 'right', True, beat=2))[4] == 2000 and beat(s.update(2.2, None, False))[0] == 0
+
+
+def test_the_boards_clock_numbers_wrap():
+  s = SignalSender(beats=True)
+  assert beat(s.update(2 ** 32 / 1000 + 5, 'left', True, beat=2 ** 32 / 1000 + 4))[3:] == (5000, 4000)
 
 
 class Clock:
@@ -138,6 +173,9 @@ class Script:
 
   def armed(self):
     return any(start <= self.clock.t < end and t == 'armed' for start, end, _, t in self.steps)
+
+  def rhythm(self):
+    return None, 'left' if self.armed() else None
 
 
 def play(board, steps, until, **more):
@@ -300,7 +338,31 @@ def test_what_went_to_the_cluster_is_told():
   remote = Remote(0, clock)
   asyncio.run(b1.drive(board, script, lambda: clock.t >= 3, lambda s: None, clock, clock.sleep, remote))
   sent = [(body[0], bool(body[1])) for op, body in board.sent if op == b1.OP_SIGNAL]
-  assert remote.shown == sent and sent[0] == (1, True) and sent[-1] == (0, False)
+  assert sent[0] == (1, True) and sent[-1] == (0, False) and remote.shown == [(1, True), (0, False)]
+
+
+def test_a_board_that_flashes_by_itself_hears_of_start_and_end_only():
+  """켜고 끄는 때마다 보내지 않아도, 깜빡이 연동 시험은 깜빡인 횟수를 그대로 듣는다."""
+  clock, board = Clock(), Board('tx24-20261224')
+  flashes = [(3 + n * .75, 3.4 + n * .75, {}, ('left', True)) for n in range(4)]
+  script = Script(clock, [(1, 3, dict(blink=L), 'armed'), (3, 6, {}, ('left', False)), *flashes])
+  script.rhythm = lambda: (3.0 if 3 <= clock.t < 6 else None, 'left' if clock.t < 3 and clock.t >= 1 else None)
+  script.onroad = lambda: True
+  remote = Remote(0, clock)
+  asyncio.run(b1.drive(board, script, lambda: clock.t >= 7, lambda s: None, clock, clock.sleep, remote))
+  went = [beat(m) for m in board.sent]
+  assert [k for n, k in enumerate(w[:2] for w in went) if not n or went[n - 1][:2] != k] == [(1, 1), (1, 0), (0, 0)]
+  assert len(went) <= 13 and all(w[4] == 3000 for w in went if w[:2] == (1, 0)) and went[-1][0] == 0
+  assert sum(lit for _, lit in remote.shown) == 4 and remote.shown[-1] == (0, False)
+
+
+def test_a_failed_beat_is_sent_again():
+  clock, board = Clock(), Board('tx24-20261224', fail=[True])
+  script = Script(clock, [(1, 1.4, {}, ('left', True))])
+  script.rhythm = lambda: (1.0, None)
+  asyncio.run(b1.drive(board, script, lambda: clock.t >= 1.3, lambda s: None, clock, clock.sleep))
+  kind, _, _, sent, on = beat(board.sent[0])
+  assert kind == 1 and on == 1000 and 1000 < sent <= 1000 + 1000 * (b1.LOOP_S + b1.FOLLOW_S) * 2
 
 
 # ── 이 콤마로 앱이 쓸 수 있는 길 ──

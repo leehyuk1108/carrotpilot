@@ -3,7 +3,8 @@
 obd_control drives the Traverse's turn lamps itself over Bluetooth (BCM CPID 02) to keep a lane change signalled after
 the lever is let go. Those flashes never reach carState (the BCM's own turn-signal state, 0x140, stays off), so the HUD
 reads them from obd_control's status file: the side it flashes ("turn") and whether it has the lamps lit this moment
-("flash", told just before the request goes out). The file is written atomically on every change, stamped with time.monotonic ("mono", one clock for every
+("flash", told just before the request goes out). "beat" is when the lamps of this flash, or the next one, go on: the
+Carrot-B1 board keeps the car's own cluster on that rhythm by itself (b1_alerts). The file is written atomically on every change, stamped with time.monotonic ("mono", one clock for every
 process on the device), so a flashing side rewrites it each edge; one not rewritten for OBD_STATUS_MAX_AGE_S
 (obd_control stopped, the file left from before) counts as no flash.
 """
@@ -16,6 +17,8 @@ from dataclasses import replace
 
 OBD_STATUS_PATH = "/dev/shm/obd-control.json"
 OBD_STATUS_MAX_AGE_S = 2.0    # a flash edge goes out every 0.35-0.4 s; a request waits up to 1 s for its answer
+OBD_FLASH_ON_S = 0.4          # obd_control's BLINK_ON_S
+OBD_EDGE_LATE_S = 0.35        # an edge this late: the lamps have left their rhythm (a request waits for its answer)
 OBD_STATUS_READ_S = 0.05      # the HUD draws ~10-30 frames a second: stat the file at most this often
 
 
@@ -30,6 +33,9 @@ class ObdTurnReader:
     self.lit = self.soon = False
     self.stamp = -1e9
     self.armed = False   # the dongle takes the driver's signal over any moment (obd_control's "armed")
+    self.take: str | None = None     # ... and is ready to: the side
+    self.beat: float | None = None   # when the lamps go on (time.monotonic), while they keep their rhythm
+    self.told: tuple[str | None, float | None] = (None, None)
     self.value: tuple[str | None, bool] = (None, False)
 
   def read(self) -> tuple[str | None, bool]:
@@ -41,7 +47,7 @@ class ObdTurnReader:
     try:
       mtime_ns = os.stat(self.path).st_mtime_ns
     except OSError:
-      self.mtime_ns, self.value, self.armed = None, (None, False), False
+      self.mtime_ns, self.value, self.armed, self.take, self.beat = None, (None, False), False, None, None
       return self.value
     if mtime_ns != self.mtime_ns:
       self.mtime_ns = mtime_ns
@@ -52,12 +58,17 @@ class ObdTurnReader:
         self.side = side if side in self.sides else None
         self.lit = bool(status.get("flash"))
         self.soon = status.get("armed") in self.sides
+        beat = status.get("beat")
+        self.told = (status["armed"] if self.soon and status.get("take") else None, None if beat is None else float(beat))
         self.stamp = float(status["mono"])
       except (OSError, ValueError, TypeError, AttributeError, KeyError):
-        self.side, self.lit, self.soon, self.stamp = None, False, False, -1e9
+        self.side, self.lit, self.soon, self.told, self.stamp = None, False, False, (None, None), -1e9
     fresh = 0.0 <= now - self.stamp <= OBD_STATUS_MAX_AGE_S
     self.armed = fresh and self.soon
+    self.take = self.told[0] if fresh else None
     self.value = (self.side, self.lit) if fresh and self.side is not None else (None, False)
+    beat = self.told[1] if self.value[0] else None
+    self.beat = beat if beat is not None and now <= beat + (OBD_FLASH_ON_S if self.lit else 0.0) + OBD_EDGE_LATE_S else None
     return self.value
 
 

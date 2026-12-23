@@ -6,6 +6,8 @@
 - 차선 이탈(driverAssistance, 저속 차선 알림)과, 옆 차가 감지되는데 그쪽 깜빡이가 켜진 때는 그쪽만 울린다.
   같은 일로 뜨는 화면 알림(ldw, laneChangeBlocked 등)이 양쪽을 또 울리지 않는다.
 계기판 깜빡이: obd_control이 OBD 동글로 바깥 등만 깜빡이는 동안(차 스스로는 모른다) 같은 박자로 계기판 화살표를 켠다.
+보드 tx24부터는 보드가 스스로 깜빡인다. 여기서는 준비(곧 운전자의 깜빡이를 이어받는다)·시작·끝과 바깥 등이 켜지는 때만 알린다.
+블루투스가 늦어도 박자가 흔들리지 않는다. 바깥 등이 박자를 놓치면(명령 실패, 늦은 답) 그동안은 앞 판처럼 켜고 끄는 때를 하나씩 알린다.
 바깥 등과 계기판은 늘 한 세트다(차 주인 규칙, AGENTS.md). 차로 변경, 웹 리모컨의 좌·우 단추와 비상등이 모두 이 길을 탄다.
 차체 제어기의 깜빡이 상태(0x140)는 그대로라서 carState에는 나타나지 않고, 차로 변경 판단에 되돌아오지 않는다
 (2026-12-22 20:11 주행 기록에서 확인).
@@ -32,8 +34,9 @@ HOME = Path('/data/carrot-b1')
 STATUS = '/dev/shm/b1-board.json'   # 당근웹 설정 화면이 읽는 연결 상태
 LEFT, RIGHT, BOTH = 1, 2, 3
 SIDES = {'left': LEFT, 'right': RIGHT, 'hazard': BOTH}   # obd_control이 알리는 이름. 비상등은 보드 tx15부터(앞 판은 받지 않는다)
-OP_SIGNAL, OP_SEAT, MIN_FIRMWARE = 0x32, 0x33, 13
+OP_SIGNAL, OP_SEAT, OP_BEAT, MIN_FIRMWARE, BEAT_FIRMWARE = 0x32, 0x33, 0x34, 13, 24
 SIGNAL_TTL_MS, SIGNAL_REFRESH_S = 1200, 0.5
+BEAT_S, BEAT_MOVED_S = 0.75, 0.02   # 바깥 등의 박자(obd_control의 BLINK_ON_S + BLINK_OFF_S). 이만큼 움직였으면 바로 다시 알린다
 LOOP_S, PARKED_LOOP_S = 0.05, 0.5
 FOLLOW_S = 0.005     # 콤마가 깜빡이를 켜는 동안 등이 바뀌는 때를 이만큼마다 본다. 늦으면 계기판이 바깥 등과 어긋나 보인다(12/23 차에서)
 REARM_S = 2.0        # 이탈·옆 차가 이만큼 사라졌다 다시 나타나야 새 일로 친다
@@ -90,18 +93,29 @@ class SeatRules:
 
 
 class SignalSender:
-  """계기판 깜빡이: 바뀐 때 바로, 켜져 있는 동안은 유효 시간이 지나기 전에 다시 알린다. 보낼 것이 없으면 None."""
+  """계기판 깜빡이: 바뀐 때 바로, 켜져 있는 동안은 유효 시간이 지나기 전에 다시 알린다. (명령, 내용)을 돌려주고, 보낼 것이 없으면 None.
+  beats: 보드가 스스로 깜빡인다(tx24부터). 그때는 쪽과 바깥 등이 켜지는 때만 알린다."""
 
-  def __init__(self):
-    self.last, self.at = (0, False), -1e9
+  def __init__(self, beats=False):
+    self.beats = beats
+    self.last, self.at, self.beat = (0, False), -1e9, 0.0
 
-  def update(self, t, side, lit):
+  def update(self, t, side, lit, beat=None, take=None):
+    """beat 바깥 등이 켜지는 때(박자를 놓쳤으면 None), take 곧 이어받을 쪽. 시각은 모두 time.monotonic."""
     side = SIDES.get(side, 0)
-    now = (side, bool(side and lit))
-    if now == self.last and not (now[0] and t - self.at >= SIGNAL_REFRESH_S):
+    if not self.beats or side and beat is None:
+      now, beat = (side, bool(side and lit)), None
+    else:
+      now = (side, 'beat') if side else (SIDES[take], 'take') if take else (0, False)
+    moved = abs((beat - self.beat + BEAT_S / 2) % BEAT_S - BEAT_S / 2) > BEAT_MOVED_S if now[1] == 'beat' else False
+    if now == self.last and not moved and not (now[0] and t - self.at >= SIGNAL_REFRESH_S):
       return None
-    self.last, self.at = now, t
-    return bytes([now[0], now[1]]) + SIGNAL_TTL_MS.to_bytes(2, 'little')
+    self.last, self.at, self.beat = now, t, beat or 0.0
+    ttl = SIGNAL_TTL_MS.to_bytes(2, 'little')
+    if not self.beats or now[1] in (True, False) and now[0]:
+      return OP_SIGNAL, bytes([now[0], now[1]]) + ttl
+    ms = lambda s: (int(s * 1000) & 0xffffffff).to_bytes(4, 'little')  # noqa: E731
+    return OP_BEAT, bytes([now[0], now[1] == 'take']) + ttl + ms(t) + ms(self.beat)
 
 
 def near_line(model, limit=1.3):
@@ -115,9 +129,9 @@ def near_line(model, limit=1.3):
   return 0 if min(left, right) > limit or left == right else LEFT if left < right else RIGHT
 
 
-def new_enough(firmware):
+def new_enough(firmware, least=MIN_FIRMWARE):
   m = re.match(r'tx(\d+)', firmware or '')
-  return bool(m) and int(m[1]) >= MIN_FIRMWARE
+  return bool(m) and int(m[1]) >= least
 
 
 class Switch:
@@ -206,6 +220,10 @@ class Inputs:
     """콤마가 곧 운전자의 깜빡이를 이어받는가."""
     return self.turn.armed
 
+  def rhythm(self):
+    """바깥 등이 켜지는 때와, 곧 이어받을 준비가 된 쪽."""
+    return self.turn.beat, self.turn.take
+
   def reversing(self):
     """기어가 R인가."""
     return bool(self.sm.alive['carState'] and self.sm.recv_frame['carState'] > 0 and str(self.sm['carState'].gearShifter) == 'reverse')
@@ -245,6 +263,7 @@ async def drive(board, inputs, wanted, log, clock=time.monotonic, sleep=asyncio.
   """붙어 있는 동안 도는 고리. b1 명령이 보드를 원하거나 너무 오래 못 붙으면 끝난다(까닭을 돌려준다).
   remote가 있고 세워 둔 동안에는 천천히 돌며 연결만 지킨다. 앱 명령을 하는 중에는 끝까지 연결을 놓지 않는다."""
   rules, signal, lost, ready, tick, told, refused, old = SeatRules(), SignalSender(), clock(), False, 0, None, False, False
+  shown = 0, False   # 계기판에 보이는 것(쪽, 켜진 순간)
   while True:
     t = clock()
     refused = board.state != 'connected' and (refused or board.state == 'wrong key')
@@ -274,17 +293,18 @@ async def drive(board, inputs, wanted, log, clock=time.monotonic, sleep=asyncio.
             await remote.follow_reverse(inputs.reversing())
           if seat and seat_on():
             await board.send(OP_SEAT, bytes([seat]))
-          if (body := signal.update(t, side, lit)) is not None:
-            await board.send(OP_SIGNAL, body)
-            if remote:
-              remote.signalled(body[0], bool(body[1]))
+          signal.beats = new_enough(board.firmware, BEAT_FIRMWARE)
+          if (message := signal.update(clock(), side, lit, *inputs.rhythm())) is not None:
+            await board.send(*message)
+          if shown != (shown := (SIDES.get(side, 0), bool(side and lit))) and remote:
+            remote.signalled(*shown)
         except Exception as e:   # 끊김은 Board가 다시 붙인다. 놓친 진동은 다시 보내지 않는다
           log(f'b1_alerts: 못 보냄 {type(e).__name__}')
-          signal = SignalSender()
+          signal, shown = SignalSender(), (0, False)
     elif t - lost > (PARKED_CONNECT_S if parked else CONNECT_S) and not (remote and remote.busy) and not (updater and updater.restarting):
       return 'wrong key' if refused else 'not found'
     else:
-      signal, old = SignalSender(), False
+      signal, old, shown = SignalSender(), False, (0, False)
       ready = ready and getattr(board, 'firmware', None) is not None   # 업데이트하고 다시 붙으면 이름부터 다시 듣는다
     tick += 1
     if (parked or tick % 10 == 0) and wanted() and not (remote and remote.busy):

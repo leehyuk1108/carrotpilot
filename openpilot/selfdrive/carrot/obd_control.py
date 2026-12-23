@@ -206,6 +206,8 @@ BUSY_BACKOFF_S = 30.0       # the BCM answered 7F AE 78 (busy) only: leave the p
 RELEASE_GIVE_UP_S = 600.0   # offroad, keep trying to turn the lamps off this long (the dongle sleeps once the car is off)
 BLINK_ON_S = 0.40           # stock Traverse flasher: lamp lit ~0.4 s per flash (0x106 phase bits over 30 drives)
 BLINK_OFF_S = 0.35          # ~80 flashes a minute; one request takes ~0.17 s over Bluetooth
+BLINK_CATCH_S = 0.2         # an edge up to this late does not move the ones after it: the Carrot-B1 board keeps the same beat
+BLINK_COMMIT_S = 0.08       # a hold that ends this shortly before a flash has that one too: the board could not be told in time
 TURN_WAIT_S = 1.0           # answer wait for a turn-lamp request (the BCM itself answers in ~30 ms)
 HAZARD_GAP_S = TESTER_GAP_S  # the web hazards: another lamp's request goes between their edges this far or more from the
                             # next, as TesterPresent does (a lit phase's first free step has ~0.18 s left with a 0.17 s
@@ -680,6 +682,9 @@ class ObdControl:
     self.turn_lit = False      # a turn-lamp frame went out and no release was confirmed since
     self.flash_lit = False     # the flashing side's lamps may be lit (a flash ON went out, no OFF confirmed since)
     self.flash_edge = None     # the phase of a flash edge whose request is on its way (_flash), else None
+    self.beat = None           # when the lamps of the flash under way (or the next one) go on; None: out of its rhythm
+    self.beat_new = False      # no flash of this side went out yet
+    self.last_flash = False    # the hold is over, but its next flash was too near to call off
     self.night_sent = False    # the steady frame (night mode and/or lamp test) was confirmed and nothing changed it since
     self.night_refresh = 0.0
     self.night_fails = 0
@@ -1511,6 +1516,13 @@ class ObdControl:
                                                       # change is over
     if not self._may_light():
       side, night, test, hb = None, False, 0, False
+    if side is None and not driver and not self.flash_lit and self.turn_session and self.turn_side in ("left", "right") and \
+        self.hold_on and self.md_fresh and self.check is None and not self.turn_gave_up and self._may_light() and \
+        self.beat is not None and not self.beat_new and (self.last_flash or 0 <= self.turn_next - t <= BLINK_COMMIT_S):
+      self.last_flash = True
+      if t < self.turn_next:
+        return
+      side = self.turn_side   # a whole flash, then the lamps go back: no arrow that only blinks up in the cluster
     if side is not None:
       test = 0   # the flash frames carry turn lamps (and the held high beam) only
     if test:
@@ -1548,6 +1560,7 @@ class ObdControl:
       if side is not None and not self.turn_session and self.first_on > t:
         self.turn_next = self.first_on   # but for the lever's rhythm
       self.first_on = 0.0
+      self.beat, self.beat_new, self.last_flash = self.turn_next, True, False
     steady = night or bool(test) or hb
     if side is None and steady and self.night_sent and t >= self.night_refresh:
       self.night_sent = False   # resend now and then, in case the BCM took the lamps back
@@ -1570,6 +1583,8 @@ class ObdControl:
       # Turn the flashing side off: in night mode only the other front lamp stays held. Lamp-test bits are not added
       # here: with the flash over they go out next step, after the settings check before every ON.
       off = base & ~SIDE_BITS[side] if side is not None else base
+      due = self._due(t)
+      self.beat = due + BLINK_OFF_S
       st = self._flash(False, turn_frame(off, hold))
       if st == "ok":
         self.flash_lit = self.beam_lit = False
@@ -1578,8 +1593,9 @@ class ObdControl:
         self.turn_release_fails = 0
         if side is None and not test:
           self._night_done(t)
-        self.turn_next = t + (BLINK_OFF_S if side is not None else 0.0)
+        self.turn_next = due + BLINK_OFF_S if side is not None else t
         return
+      self.beat = None
       self.turn_release_fails += 1
       self.error = f"BCM answer to turn release: {st}"
       if self.turn_release_fails >= TURN_END_FORCE_TRIES:
@@ -1640,6 +1656,8 @@ class ObdControl:
     self.turn_lit = True   # sent: it may have taken even without a confirmation, so a release follows either way
     if side is not None:
       self.flash_lit = True
+      self.beat = due = t if self.beat_new else self._due(t)   # the first flash starts the rhythm
+      self.beat_new = self.last_flash = False
       st = self._flash(True, turn_frame(base | SIDE_BITS[side], hold))
       self.error = "" if st == "ok" else f"BCM answer to turn on: {st}"
       self.turn_ack_side, self.turn_ack_mono = (side, t) if st == "ok" else (None, 0.0)   # t: sent no earlier than this
@@ -1647,11 +1665,13 @@ class ObdControl:
         self.check["sent"] += 1
         self.check["ok"] += st == "ok"
         self.check["first"] = self.check["first"] or t
-      if st == "ok":
+      if st != "ok":
+        self.beat = None   # the cluster shows what is known of the lamps then, not a rhythm they may not have
+      else:
         self.pass_ack = self.pass_signal
         self.beam_lit = False   # the flash frame leaves the middle pair to the BCM
         self.hb_lit = bool(hold)
-      self.turn_next = t + BLINK_ON_S
+      self.turn_next = due + BLINK_ON_S
       return
     if beam:
       if self.beam_left == BEAM_FLASHES and self.now() - self.beam_from >= BEAM_PRESS_MAX_AGE_S:
@@ -1701,6 +1721,10 @@ class ObdControl:
       if self.night_fails >= TURN_END_FORCE_TRIES:
         self.night_gave_up = True   # the BCM will not take it: leave night mode off until it is turned off and on
       self.turn_next = t + TURN_END_RETRY_S
+
+  def _due(self, t):
+    """When the edge that goes out now should have gone: a little late, the rhythm stays where it was."""
+    return self.turn_next if 0 <= t - self.turn_next < BLINK_CATCH_S else t
 
   def _flash(self, lit, frame):
     """One flash edge. The status file says so before the request goes out: the lamps change ~0.04 s after it, but the
@@ -2193,7 +2217,11 @@ class ObdControl:
               "high_beam": bool(self.turn_hb and self.turn_lit and self.hb_lit), "reverse_blink": self._rev_blinking()}
     if self.armed:
       status["armed"] = self.armed   # b1_alerts looks as often as during a flash: the cluster's first one is on time too
+      # ... and the board may go on by itself the moment the lever's signal ends: the dongle is there and ready for it
+      status["take"] = connected and (self.turn_ready or self.turn_held) and not self.turn_gave_up and self._may_light()
     status["flash"] = bool(self.turn_side and (self.flash_lit if self.flash_edge is None else self.flash_edge))
+    if self.turn_side and self.beat is not None:
+      status["beat"] = round(self.beat, 3)   # the board flashes the cluster by itself on this beat (b1_alerts)
     if self.pass_signal:
       status["pass_signal"] = self.pass_signal
       status["pass_ack"] = self.pass_ack if self.link is not None and not self.error and self.turn_side else 0

@@ -9,7 +9,7 @@ CARROT_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(CARROT_DIR / "cluster"))
 
 from cluster_models import SimulatorInput
-from cluster_obd_turn import OBD_STATUS_MAX_AGE_S, OBD_STATUS_PATH, OBD_STATUS_READ_S, ObdTurnReader, with_obd_turn
+from cluster_obd_turn import OBD_EDGE_LATE_S, OBD_FLASH_ON_S, OBD_STATUS_MAX_AGE_S, OBD_STATUS_PATH, OBD_STATUS_READ_S, ObdTurnReader, with_obd_turn
 from cluster_simulator import ClusterSimulator
 from openpilot.selfdrive.carrot import obd_control as oc
 
@@ -53,6 +53,41 @@ def test_a_flashing_side_and_its_phase_are_read(tmp_path):
   write(path, c, turn=None, flash=False)
   c.mono += OBD_STATUS_READ_S
   assert r.read() == (None, False)
+
+
+def test_the_rhythm_is_told_only_while_the_lamps_keep_it(tmp_path):
+  r, path, c = reader(tmp_path)
+  assert OBD_FLASH_ON_S == oc.BLINK_ON_S and OBD_EDGE_LATE_S == oc.BLINK_OFF_S   # by then the cluster's own flash is as good as over
+  look = lambda: (setattr(c, "mono", c.mono + OBD_STATUS_READ_S), r.read(), r.beat)[-1]  # noqa: E731
+  on = c.mono
+  write(path, c, turn="left", flash=True, beat=on)
+  assert look() == on
+  c.mono = on + OBD_FLASH_ON_S + OBD_EDGE_LATE_S - 0.06   # the OFF is a little late: still the same rhythm
+  assert look() == on
+  assert look() is None and look() is None                # the lamps are stuck in this flash (an answer does not come)
+  write(path, c, turn="left", flash=False, beat=c.mono + 0.35)
+  assert look() == c.mono + 0.35 - OBD_STATUS_READ_S
+  c.mono += 0.35 + OBD_EDGE_LATE_S
+  assert look() is None                                   # the next flash did not come
+  write(path, c, turn="left", flash=True)
+  assert look() is None and r.read() == ("left", True)    # an ON the BCM did not confirm
+  write(path, c, turn=None, flash=False, beat=c.mono)
+  assert look() is None
+
+
+def test_ready_to_take_the_lever_over(tmp_path):
+  r, path, c = reader(tmp_path)
+  write(path, c, turn=None, flash=False, armed="right", take=False)
+  c.mono += OBD_STATUS_READ_S
+  assert r.read() == (None, False) and r.armed and r.take is None   # the dongle is not there: nothing on by itself
+  write(path, c, turn=None, flash=False, armed="right", take=True)
+  c.mono += OBD_STATUS_READ_S
+  assert r.read() == (None, False) and r.armed and r.take == "right"
+  c.mono += OBD_STATUS_MAX_AGE_S + 0.1
+  assert r.read() == (None, False) and not r.armed and r.take is None
+  os.remove(path)
+  c.mono += OBD_STATUS_READ_S
+  assert r.read() == (None, False) and r.take is None and r.beat is None
 
 
 def test_a_status_left_from_a_stopped_obd_control_is_ignored(tmp_path):

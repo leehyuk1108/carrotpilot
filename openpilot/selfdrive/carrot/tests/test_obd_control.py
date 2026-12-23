@@ -3878,8 +3878,8 @@ def test_every_flash_reaches_the_cluster_too(tmp_path, side, check):
       r.params.v["ObdHazardLamp"], md = False, model()
     r.step(0.05, md, cs)
     os.utime(r.ctl.status_path, ns=(n * 50_000_000,) * 2)   # the steps run faster than the file clock ticks
-    if (body := board.update(r.t, *cluster.read())) is not None:
-      shown = body[0], body[1]
+    if (message := board.update(r.t, *cluster.read())) is not None:
+      shown = message[1][0], message[1][1]
     lamps = [p for p in r.sent if p.startswith("AE02")]
     lit = bool(lamps) and lamps[-1] == oc.TURN_ON[side]
     # the status file is read at most every 0.05 s, so an edge may show one step (0.05 s) later, never more
@@ -3888,6 +3888,123 @@ def test_every_flash_reaches_the_cluster_too(tmp_path, side, check):
     seen.append(shown)
   assert sum(b[1] > a[1] for a, b in zip(seen, seen[1:])) >= 4 and seen[-1] == (0, 0)
   assert not check or r.check_answer() == "ok"
+
+
+def beats(r):
+  """(side, when the lamps go on, lit now) as the status file tells it now."""
+  with open(r.ctl.status_path) as f:
+    st = json.load(f)
+  return st["turn"], st.get("beat"), st["flash"]
+
+
+def test_the_lamps_keep_one_beat_and_tell_it(tmp_path):
+  """The Carrot-B1 board flashes the cluster by itself on this beat, so an edge that goes out a little late must not push
+  the later ones back."""
+  r = turn_rig(tmp_path)
+  r.step(1.0)
+  md, cs, on = model("laneChangeLeft"), car(), []
+  for _ in range(900):
+    was = r.sent.count(oc.TURN_ON["left"])
+    r.step(0.013, md, cs)   # never on the dot: up to 13 ms late every time
+    if r.sent.count(oc.TURN_ON["left"]) > was:
+      on.append(r.t)
+      side, beat, lit = beats(r)
+      assert side == "left" and lit and 0 <= r.t - beat <= 0.014
+  assert len(on) >= 14 and all(abs(t - on[0] - k * 0.75) <= 0.014 for k, t in enumerate(on))
+
+
+def test_an_edge_far_too_late_starts_the_beat_anew(tmp_path):
+  r = turn_rig(tmp_path)
+  r.step(1.0)
+  md, cs = model("laneChangeLeft"), car()
+  while not r.ctl.flash_lit:
+    r.step(0.01, md, cs)
+  on = beats(r)[1]
+  r.step(0.40 + 0.25, md, cs)   # the OFF 0.25 s late
+  side, beat, lit = beats(r)
+  assert (side, lit) == ("left", False) and beat == pytest.approx(r.t + oc.BLINK_OFF_S, abs=0.002) and beat - on > 0.99
+  while not r.ctl.flash_lit:
+    r.step(0.01, md, cs)
+  assert beats(r)[1] == pytest.approx(beat, abs=0.002)
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_a_lamp_request_the_bcm_does_not_take_ends_the_beat(tmp_path, on):
+  """The cluster must not go on flashing by itself with lamps that may not."""
+  r = turn_rig(tmp_path)
+  r.step(1.0)
+  md, cs = model("laneChangeLeft"), car()
+  while not r.ctl.flash_lit:
+    r.step(0.01, md, cs)
+  assert beats(r)[1] is not None
+  if on:
+    while r.ctl.flash_lit:
+      r.step(0.01, md, cs)
+  request, r.ctl._request = r.ctl._request, lambda *_: "none"
+  for _ in range(45):
+    r.step(0.01, md, cs)
+  assert beats(r)[:2] == ("left", None)
+  r.ctl._request = request
+  for _ in range(150):
+    r.step(0.01, md, cs)
+  assert beats(r)[1] is not None and r.t - 0.75 <= beats(r)[1] <= r.t + 0.36
+
+
+@pytest.mark.parametrize("left_s, flashes", [(0.3, 0), (0.1, 0), (0.07, 1), (0.02, 1)])
+def test_a_hold_that_ends_right_before_a_flash_has_that_one_whole(tmp_path, left_s, flashes):
+  """The board flashes the cluster by itself: told of the end only as the next flash starts, it would show a mere blip."""
+  r = turn_rig(tmp_path)
+  r.step(1.0)
+  md, cs = model("laneChangeLeft"), car()
+  while not r.ctl.flash_lit:
+    r.step(0.01, md, cs)
+  while r.ctl.flash_lit or r.ctl.turn_next - r.t > left_s:
+    r.step(0.01, md, cs)
+  was, on = r.sent.count(oc.TURN_ON["left"]), r.ctl.turn_next
+  for _ in range(100):
+    r.step(0.01, model(), car())
+    if r.ctl.turn_side is None:
+      break
+  assert r.sent.count(oc.TURN_ON["left"]) - was == flashes and beats(r)[0] is None
+  assert r.t - on == pytest.approx(0.40, abs=0.021) if flashes else r.t < on
+  assert not r.ctl.last_flash and r.ctl.turn_side is None
+
+
+@pytest.mark.parametrize("cs", [car(right=True), car(hazard=True), None])
+def test_the_driver_never_waits_for_that_flash(tmp_path, cs):
+  r = turn_rig(tmp_path)
+  r.step(1.0)
+  md = model("laneChangeLeft")
+  while not r.ctl.flash_lit:
+    r.step(0.01, md, car())
+  while r.ctl.flash_lit or r.ctl.turn_next - r.t > 0.07:
+    r.step(0.01, md, car())
+  was = r.sent.count(oc.TURN_ON["left"])
+  r.step(0.01, model(), car())
+  assert r.ctl.last_flash
+  for _ in range(50):
+    r.step(0.01, model(), cs)
+  assert r.sent.count(oc.TURN_ON["left"]) == was and r.ctl.turn_side is None
+
+
+def test_the_board_may_go_on_by_itself_only_with_the_dongle_ready(tmp_path):
+  def told(r):
+    with open(r.ctl.status_path) as f:
+      st = json.load(f)
+    return st.get("armed"), st.get("take")
+  r = turn_rig(tmp_path)
+  r.step(1.0)
+  for _ in range(10):
+    r.step(0.05, model(hold="left"), car(left=True))
+  assert told(r) == ("left", True)
+  r.step(0.05, model(), car())
+  assert told(r) == (None, None)
+  for _ in range(4):
+    r.step(0.05, model(hold="left"), car(left=True))
+  r.ctl._close()
+  r.ctl.next_connect = 1e9
+  r.step(0.05, model(hold="left"), car(left=True))
+  assert told(r) == ("left", False)
 
 
 P = dict(gear="park", standstill=True)
