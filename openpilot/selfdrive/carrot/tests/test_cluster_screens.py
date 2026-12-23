@@ -448,3 +448,128 @@ def test_no_summary_without_a_valid_summary_hold(tmp_path):
   # a run started with a welcome hold, or none, does not bring the summary back
   assert director(tmp_path).update(c.frame(0.1, onroad=False, hold=(S.WELCOME, c.epoch + 30.0))).kind == S.WELCOME
   assert director(tmp_path).update(c.frame(0.1, onroad=False)) is None
+
+
+# --- a drive's start, over stops with the ignition off and HUD restarts (2026-12-24) ---------------------------------
+def leg(km, minutes, auto=100.0, top=90.0, brakes=1, moving=None):
+  moving = minutes * 60.0 if moving is None else moving
+  return SimpleNamespace(distance_m=km * 1000.0, duration_s=minutes * 60.0, moving_time_s=moving, auto_ratio_percent=auto,
+                         average_speed_kph=km / moving * 3600.0, max_speed_kph=top, hard_brake_count=brakes,
+                         hard_corner_count=0)
+
+
+def saving_director(tmp_path):
+  return S.ScreenDirector(snapshot=S.Snapshot(), save=lambda snap: None, hold_path=str(tmp_path / "hold.json"),
+                          drive_paths=(str(tmp_path / "live.json"), str(tmp_path / "kept.json")))
+
+
+def drive(d, c, seconds, legged, ignition, counter=None, **kw):
+  """`seconds` of driving in 1 s frames; the fuel counter goes up 500 a frame (17 mL)."""
+  out = None
+  for i in range(int(seconds)):
+    out = d.update(c.frame(1.0, onroad=True, ignition_s=ignition, trip=legged, speed_mps=12.0,
+                           fuel_counter=None if counter is None else (counter + i * 500) % S.FUEL_COUNTER_WRAP, **kw))
+  return out
+
+
+def summary_of(d, c):
+  d.update(c.frame(0.1, onroad=False))
+  return d._summary
+
+
+def test_a_long_stop_with_the_ignition_on_keeps_the_start(tmp_path):
+  d, c = saving_director(tmp_path), Clock()
+  start = c.epoch
+  drive(d, c, 60, leg(5.0, 10.0), c.now)
+  run(d, c, 3600.0, dt=2.0, onroad=True, park=True, ignition_s=100.0, trip=leg(5.0, 70.0))
+  assert summary_of(d, c).started_s == pytest.approx(start)
+
+
+def test_a_stop_with_the_ignition_off_goes_on_with_the_drive_for_30_minutes(tmp_path):
+  d, c = saving_director(tmp_path), Clock()
+  start = c.epoch
+  drive(d, c, 60, leg(30.0, 30.0, auto=100.0, top=110.0), c.now, counter=1000)
+  first = summary_of(d, c)
+  assert first.distance_km == 30.0 and first.avg_kph == pytest.approx(60.0)
+  run(d, c, 1500.0, dt=5.0, onroad=False)
+  drive(d, c, 60, leg(10.0, 30.0, auto=20.0, top=70.0, brakes=2), c.now, counter=50)   # the counter restarted too
+  both = summary_of(d, c)
+  assert both.started_s == pytest.approx(start) and both.ended_s == pytest.approx(c.epoch)
+  assert both.distance_km == pytest.approx(40.0) and both.op_percent == 80
+  assert both.duration_s == pytest.approx(3600.0, abs=2.0), "the ignition-off stop is not driving time"
+  assert both.avg_kph == pytest.approx(40.0) and both.max_kph == 110.0
+  assert both.cards[3].value == "3 · 0"
+  litres = 2 * 59 * 500 * S.FUEL_ML_PER_COUNT / 1000.0
+  assert both.cards[0].value == S.litres_text(litres)
+  assert [km for km, _ in d.snapshot.history] == [30.0, 10.0], "each part once in the range's economy"
+
+
+def test_a_longer_stop_or_an_earlier_start_that_went_nowhere_begins_a_new_drive(tmp_path):
+  d, c = saving_director(tmp_path), Clock()
+  drive(d, c, 60, leg(30.0, 30.0), c.now)
+  run(d, c, S.DRIVE_JOIN_S + 60.0, dt=5.0, onroad=False)
+  start = c.epoch
+  drive(d, c, 60, leg(10.0, 10.0), c.now)
+  later = summary_of(d, c)
+  assert later.started_s == pytest.approx(start) and later.distance_km == 10.0
+
+  d, c = saving_director(tmp_path), Clock()
+  c.epoch += 100_000.0
+  drive(d, c, 60, leg(0.0, 5.0), c.now)   # warmed up in the garage
+  run(d, c, 600.0, dt=5.0, onroad=False)
+  start = c.epoch
+  drive(d, c, 60, leg(10.0, 10.0), c.now)
+  assert summary_of(d, c).started_s == pytest.approx(start)
+
+
+def test_a_hud_that_restarts_on_the_way_goes_on_with_the_drive(tmp_path):
+  d, c = saving_director(tmp_path), Clock()
+  start, ignition = c.epoch, c.now
+  drive(d, c, 600, leg(20.0, 10.0), ignition)
+  c.now, c.epoch = c.now + 8.0, c.epoch + 8.0
+  restarted = saving_director(tmp_path)
+  drive(restarted, c, 600, leg(5.0, 10.0), ignition)
+  s = summary_of(restarted, c)
+  assert s.started_s == pytest.approx(start) and s.distance_km == pytest.approx(25.0)
+  assert s.duration_s == pytest.approx(1208.0, abs=4.0)
+
+
+def test_a_hud_turned_on_late_shows_the_ignitions_start(tmp_path):
+  # 00000094: ignition at 23:32:17, the HUD setting turned on at 23:35:31
+  d, c = saving_director(tmp_path), Clock()
+  ignition, start = c.now, c.epoch
+  c.now, c.epoch = c.now + 194.0, c.epoch + 194.0
+  drive(d, c, 600, leg(5.0, 10.0), ignition)
+  s = summary_of(d, c)
+  assert s.started_s == pytest.approx(start) and s.duration_s == pytest.approx(194.0 + 600.0, abs=2.0)
+
+
+def test_the_start_follows_a_clock_set_right_on_the_way(tmp_path):
+  d, c = saving_director(tmp_path), Clock()
+  ignition = c.now
+  drive(d, c, 60, leg(5.0, 10.0), ignition)
+  c.epoch += 86_400.0
+  drive(d, c, 60, leg(6.0, 11.0), ignition)
+  s = summary_of(d, c)
+  assert s.ended_s - s.started_s == pytest.approx(120.1, abs=1.0)
+
+
+def test_a_saved_drive_survives_a_reboot_and_bad_files_do_not_matter(tmp_path):
+  d, c = saving_director(tmp_path), Clock()
+  start = c.epoch
+  drive(d, c, 60, leg(30.0, 30.0), c.now)
+  summary_of(d, c)
+  (tmp_path / "live.json").unlink()   # /dev/shm is gone
+  c.now, c.epoch = 40.0, c.epoch + 300.0
+  rebooted = saving_director(tmp_path)
+  drive(rebooted, c, 60, leg(10.0, 10.0), 35.0)
+  assert summary_of(rebooted, c).started_s == pytest.approx(start)
+  for text in ("", "[]", '{"started_s": 1}', '{"saved_s": "x"}'):
+    (tmp_path / "live.json").write_text(text)
+    (tmp_path / "kept.json").write_text(text)
+    assert S.read_drive(rebooted._drive_paths, c.epoch) is None
+
+
+def test_only_the_real_hud_saves_its_drive(tmp_path):
+  assert S.ScreenDirector(snapshot=S.Snapshot())._drive_paths == (S.DRIVE_LIVE_PATH, S.DRIVE_PATH)
+  assert director(tmp_path)._drive_paths == ()

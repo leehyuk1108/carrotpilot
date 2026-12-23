@@ -813,6 +813,7 @@ class ClusterScreenInputs:
         self._preview = 0
         self._hold = None
         self._door = False
+        self._onroad = False
         self._offroad: OffroadReadings | None = None
         self._offroad_checked = -1e9
         self._can = None
@@ -857,7 +858,10 @@ class ClusterScreenInputs:
             self.director = ScreenDirector()
         now = time.monotonic()
         epoch = time.time()
-        onroad = live_source.onroad_state() is True
+        onroad = live_source.onroad_state()
+        if onroad is None:   # deviceState late: not the ignition going off, which would end the drive and start another
+            onroad = self._onroad
+        self._onroad = onroad
         if self.dark_until is not None:
             if self.dark_until < 0.0:
                 self.dark_until = now + WAKE_DARK_S
@@ -882,7 +886,7 @@ class ClusterScreenInputs:
             battery = car.get("battery_v", raw.get("battery_v"))
             fuel, outside, oil, soc = car.get("fuel_percent"), car.get("outside_c"), car.get("oil_percent"), car.get("soc_percent")
         frame = ScreenFrame(
-            now=now, epoch_s=epoch, onroad=onroad, park=bool(raw.get("park", False)),
+            now=now, epoch_s=epoch, onroad=onroad, ignition_s=raw.get("ignition_s"), park=bool(raw.get("park", False)),
             reverse=bool(raw.get("reverse", False)),
             door_open=bool(raw.get("door_open", False)) if onroad else self._door,
             speed_mps=float(raw.get("speed_mps", 0.0) or 0.0), fuel_counter=raw.get("fuel_counter"),

@@ -17,7 +17,7 @@ import json
 import math
 import os
 import time
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import asdict, dataclass, field, fields, replace
 
 try:
   from cluster_config import kst_time_tuple
@@ -35,6 +35,7 @@ PARK_AFTER_START_S = 180.0  # nor in the first 3 minutes after the ignition goes
 SUMMARY_S = 60.0            # the summary after the drive ends
 SUMMARY_MIN_DISTANCE_M = 300.0
 SUMMARY_MIN_DURATION_S = 60.0
+DRIVE_JOIN_S = 1800.0       # back on this soon after the ignition went off, the summary goes on with the same drive
 WELCOME_S = 45.0            # the welcome after a door opens offroad
 # transitions (2026-12-16, "자연스럽고 고급스럽게"): the backdrop eases in first, then each group of the screen rises a
 # little into place one after another; leaving, the content goes first and the backdrop follows. Times, not frames: the
@@ -505,6 +506,66 @@ class Snapshot:
                num("tankL") or TANK_L)
 
 
+@dataclass
+class DriveTotals:
+  """A drive so far. Kept in a file, so that a stop with the ignition off for under DRIVE_JOIN_S, or a HUD that
+  restarted on the way, goes on with the drive instead of starting it over (its start time was the last ignition's, or
+  the restart's)."""
+  started_s: float = 0.0        # epoch
+  saved_s: float = 0.0          # epoch of its last moment
+  distance_m: float = 0.0
+  auto_m: float = 0.0
+  duration_s: float = 0.0       # with the ignition on
+  moving_s: float = 0.0
+  max_kph: float = 0.0
+  hard_brakes: float = 0.0
+  hard_corners: float = 0.0
+  litres: float = 0.0
+  stopped_s: float = 0.0
+  idle_s: float = 0.0
+  idle_l: float = 0.0
+
+  def after(self, earlier: DriveTotals | None) -> DriveTotals:
+    """This part of a drive with the parts before it."""
+    if earlier is None:
+      return self
+    total = {f.name: getattr(self, f.name) + getattr(earlier, f.name) for f in fields(self)}
+    total.update(started_s=earlier.started_s, saved_s=self.saved_s, max_kph=max(self.max_kph, earlier.max_kph))
+    return DriveTotals(**total)
+
+
+DRIVE_LIVE_PATH = "/dev/shm/cluster_drive.json"   # renewed with the drive hold
+DRIVE_PATH = "/data/media/0/carrotlink_sidecar/cluster_drive.json"   # as the drive ends; survives a reboot
+
+
+def write_drive(totals: DriveTotals, path: str) -> None:
+  try:
+    tmp = f"{path}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+      f.write(json.dumps({key: round(value, 3) for key, value in asdict(totals).items()}))
+    os.replace(tmp, path)
+  except Exception as exc:
+    print(f"cluster screens: drive write failed: {exc}")
+
+
+def read_drive(paths: tuple[str, ...], now: float) -> DriveTotals | None:
+  """The newest saved drive this one goes on with: it moved, and ended (or was last saved) under DRIVE_JOIN_S ago."""
+  found = []
+  for path in paths:
+    try:
+      with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+      totals = DriveTotals(**{item.name: float(data[item.name]) for item in fields(DriveTotals)})
+      if all(math.isfinite(value) for value in asdict(totals).values()):
+        found.append(totals)
+    except Exception:
+      continue
+  last = max(found, key=lambda totals: totals.saved_s, default=None)
+  if last is None or last.distance_m < SUMMARY_MIN_DISTANCE_M or not 0.0 <= now - last.saved_s <= DRIVE_JOIN_S:
+    return None
+  return last
+
+
 SNAPSHOT_PATH = "/data/media/0/carrotlink_sidecar/cluster_screens.json"   # survives reboots; no secrets in it
 
 
@@ -672,6 +733,7 @@ class Frame:
   now: float                       # monotonic s
   epoch_s: float                   # wall clock
   onroad: bool
+  ignition_s: float | None = None  # monotonic s this onroad began (deviceState.startedMonoTime)
   park: bool = False               # gear P
   reverse: bool = False            # gear R
   door_open: bool = False
@@ -766,14 +828,19 @@ def layout_warm_due(screen: Screen | None) -> bool:
 class ScreenDirector:
   """Which screen to show, and its data, frame by frame."""
 
-  def __init__(self, snapshot: Snapshot | None = None, save=save_snapshot, hold_path: str | None = HOLD_PATH) -> None:
+  def __init__(self, snapshot: Snapshot | None = None, save=save_snapshot, hold_path: str | None = HOLD_PATH,
+               drive_paths: tuple[str, ...] | None = None) -> None:
     self.snapshot = snapshot if snapshot is not None else load_snapshot()
     self._save = save
     self._hold_path = hold_path
     self._onroad: bool | None = None
     self._fuel = FuelCounter()
     self._trip = None
-    self._drive_started: float | None = None     # epoch
+    self._drive_paths = drive_paths if drive_paths is not None else (
+      (DRIVE_LIVE_PATH, DRIVE_PATH) if hold_path == HOLD_PATH else ())   # the first while driving, all at its end
+    self._earlier: DriveTotals | None = None     # the parts of this drive before the last ignition, or HUD restart
+    self._ignition_s = 0.0                       # monotonic
+    self._unseen_s = 0.0                         # of this ignition, before the HUD ran
     self._drive_now0 = 0.0
     self._stopped_s = 0.0
     self._idle_s = 0.0
@@ -818,7 +885,14 @@ class ScreenDirector:
 
   # -- the drive ------------------------------------------------------------------------------------------------------
   def _start_drive(self, f: Frame) -> None:
-    self._drive_started, self._drive_now0 = f.epoch_s, f.now
+    self._drive_now0 = f.now
+    known = f.ignition_s is not None and 0.0 < f.ignition_s <= f.now
+    self._ignition_s = f.ignition_s if known else f.now
+    self._earlier = read_drive(self._drive_paths, f.epoch_s)
+    seen_until = f.epoch_s - (f.now - self._ignition_s)
+    if self._earlier is not None:   # a HUD that restarted: what came before it is in there
+      seen_until = max(seen_until, self._earlier.saved_s)
+    self._unseen_s = max(0.0, f.epoch_s - seen_until)
     self._fuel = FuelCounter()
     self._fuel.update(f.fuel_counter)
     self._trip = None
@@ -829,6 +903,25 @@ class ScreenDirector:
     self._summary_until = -1e9
     self._next_hold = 0.0
 
+  def _totals(self, f: Frame) -> DriveTotals:
+    trip = self._trip
+
+    def num(name: str) -> float:
+      return float(getattr(trip, name, 0.0) or 0.0)
+
+    idle_l = self._idle_total_l
+    if self._idle_l0 is not None:
+      idle_l += max(0.0, self._fuel.litres - self._idle_l0)
+    distance = num("distance_m")
+    part = DriveTotals(
+      # from the ignition, by the clock as it is now: it may have been set right on the way
+      started_s=f.epoch_s - (f.now - self._ignition_s), saved_s=f.epoch_s, distance_m=distance,
+      auto_m=distance * num("auto_ratio_percent") / 100.0, duration_s=num("duration_s") + self._unseen_s,
+      moving_s=num("moving_time_s"), max_kph=num("max_speed_kph"), hard_brakes=num("hard_brake_count"),
+      hard_corners=num("hard_corner_count"), litres=self._fuel.litres, stopped_s=self._stopped_s, idle_s=self._idle_s,
+      idle_l=idle_l)
+    return part.after(self._earlier)
+
   def _qualifies(self) -> bool:
     trip = self._trip
     return (float(getattr(trip, "distance_m", 0.0) or 0.0) >= SUMMARY_MIN_DISTANCE_M
@@ -836,10 +929,12 @@ class ScreenDirector:
 
   def _end_drive(self, f: Frame) -> None:
     trip = self._trip
-    if self._idle_l0 is not None:
-      self._idle_total_l += max(0.0, self._fuel.litres - self._idle_l0)
+    total = self._totals(f)
     self._idle_l0 = None
     self._park_since = self._park_epoch = None
+    if trip is not None:
+      for path in self._drive_paths:
+        write_drive(total, path)
     litres = self._fuel.litres if self._fuel.litres > 0.0 else None
     km = float(getattr(trip, "distance_m", 0.0) or 0.0) / 1000.0
     if km >= RANGE_MIN_DRIVE_KM and (litres or 0.0) >= RANGE_MIN_DRIVE_L:
@@ -850,18 +945,20 @@ class ScreenDirector:
     if trip is None or not self._qualifies():
       self._summary = None
       return
+    avg_kph = float(getattr(trip, "average_speed_kph", 0.0) or 0.0)
+    if self._earlier is not None and total.moving_s > 0.0:
+      avg_kph = total.distance_m / total.moving_s * 3.6
+    km = total.distance_m / 1000.0
+    litres = total.litres if total.litres > 0.0 else None
     kml = km / litres if litres is not None and litres >= ECONOMY_MIN_FUEL_L and km > 0.1 else None
     fuel_after = self.snapshot.fuel_percent
     self._summary = SummaryData(
-      distance_km=km,
-      op_percent=int(round(float(getattr(trip, "auto_ratio_percent", 0.0) or 0.0))),
-      started_s=self._drive_started, ended_s=f.epoch_s, duration_s=float(getattr(trip, "duration_s", 0.0) or 0.0),
-      avg_kph=float(getattr(trip, "average_speed_kph", 0.0) or 0.0),
-      max_kph=float(getattr(trip, "max_speed_kph", 0.0) or 0.0),
-      stopped_s=self._stopped_s, idle_s=self._idle_s, idle_l=self._idle_total_l,
+      distance_km=km, op_percent=int(round(total.auto_m / total.distance_m * 100.0)) if total.distance_m > 0.0 else 0,
+      started_s=total.started_s, ended_s=f.epoch_s, duration_s=total.duration_s, avg_kph=avg_kph, max_kph=total.max_kph,
+      stopped_s=total.stopped_s, idle_s=total.idle_s, idle_l=total.idle_l,
       cards=(used_card(litres, fuel_after, self.snapshot.tank_l), economy_card(kml),
              range_card(fuel_after, self.snapshot.economy() or kml, tank_l=self.snapshot.tank_l),
-             harsh_card(int(getattr(trip, "hard_brake_count", 0) or 0), int(getattr(trip, "hard_corner_count", 0) or 0))))
+             harsh_card(int(total.hard_brakes), int(total.hard_corners))))
     self._summary_until = f.now + SUMMARY_S
     self._hold(SUMMARY, f.epoch_s + SUMMARY_S, self._summary)
 
@@ -899,6 +996,9 @@ class ScreenDirector:
       self._next_hold = f.now + DRIVE_HOLD_RENEW_S
       if self._quiet_path:
         write_quiet(f.epoch_s + WELCOME_QUIET_S, self._quiet_path)
+      if self._trip is not None:
+        for path in self._drive_paths[:1]:
+          write_drive(self._totals(f), path)
       if self._qualifies():
         self._hold("drive", f.epoch_s + DRIVE_HOLD_S)
 

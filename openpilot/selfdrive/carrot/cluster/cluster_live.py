@@ -780,8 +780,13 @@ class OpenpilotLiveSource:
 
     def screen_inputs(self) -> dict:
         """Raw readings for cluster_screens.Frame that ClusterUiState does not carry: gear P or R, door, the fuel-used
-        counter, battery SOC (carState, onroad) and the panda's input voltage (peripheralState, also offroad)."""
+        counter, battery SOC (carState, onroad), when the ignition went on (deviceState) and the panda's input voltage (peripheralState,
+        also offroad)."""
         out: dict = {}
+        if self._service_alive("deviceState"):
+            started_ns = finite_float(safe_get(self._service_data("deviceState"), "startedMonoTime", 0)) or 0.0
+            if started_ns > 0.0:
+                out["ignition_s"] = started_ns / 1e9   # time.monotonic() in hardwared
         if self._service_alive("carState"):
             cs = self._service_data("carState")
             gear = str(safe_get(cs, "gearShifter", "") or "")
