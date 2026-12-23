@@ -6,6 +6,8 @@ from pathlib import Path
 import signal
 import subprocess
 import sys
+import time
+from collections.abc import Callable, ValuesView
 from unittest.mock import Mock  # noqa: TID251 - use pytest with stdlib call assertions
 
 import pytest
@@ -126,6 +128,95 @@ def test_avoid_fork_leaves_a_process_that_spawns_as_it_was(factories):
   process.start()
   check_started(ns, default, spawned, True)
   ns['exec_python'].assert_not_called()
+
+
+@pytest.fixture
+def stops(tmp_path):
+  """ManagerProcess with real child processes, and the functions that stop them for compile now."""
+  path = Path(__file__).parents[1] / 'process.py'
+  tree = ast.parse(path.read_text(encoding='utf-8'))
+  names = {'ManagerProcess', 'ExecProcess', 'join_process', 'ensure_running', 'finish_stops', 'fork_window_over'}
+  body = [n for n in tree.body if getattr(n, 'name', None) in names
+          or (isinstance(n, (ast.Assign, ast.AnnAssign)) and 'onroad' in ast.unparse(n).split('=')[0].lower())]
+  ns = {'ABC': object, 'abstractmethod': lambda f: f, 'Callable': Callable, 'ValuesView': ValuesView,
+        'Process': object, 'Params': object, 'car': Mock(), 'signal': signal, 'time': time, 'os': os, 'subprocess': subprocess,
+        'cloudlog': Mock(), 'flush_crash_reports': Mock(), 'report_process_exit': Mock()}
+  exec(compile(ast.Module(body=body, type_ignores=[]), str(path), 'exec'), ns)
+
+  class Child(ns['ManagerProcess']):
+    def __init__(self, name, script):
+      self.name, self.script, self.should_run = name, script, lambda *_: True
+
+    def start(self):
+      if self.shutting_down:
+        self.stop()
+      if self.proc is None:
+        self.up = tmp_path / f'{self.name}.up'
+        self.up.unlink(missing_ok=True)
+        self.proc = ns['ExecProcess'](self.name, [sys.executable, '-c', self.script, str(self.up)])
+        self.shutting_down = False
+
+  children = []
+  def child(name, script):
+    children.append(Child(name, script))
+    return children[-1]
+  yield ns, child
+  for c in children:
+    if c.proc is not None:
+      c.proc._popen.kill()
+      c.proc.join(5)
+
+
+STUBBORN = "import signal, sys, time; signal.signal(signal.SIGINT, signal.SIG_IGN); open(sys.argv[1], 'w'); time.sleep(60)"
+WILLING = "import sys, time\ntry:\n  open(sys.argv[1], 'w'); time.sleep(60)\nexcept KeyboardInterrupt:\n  sys.exit(0)"
+
+
+def loop_until(done, step=lambda: None, limit=20.0):
+  slowest, end = 0.0, time.monotonic() + limit
+  while not done():
+    assert time.monotonic() < end
+    t = time.monotonic()
+    step()
+    slowest = max(slowest, time.monotonic() - t)
+    time.sleep(0.05)
+  return slowest
+
+
+@pytest.mark.skipif(os.name != 'posix', reason='POSIX signals')
+def test_stop_soon_never_holds_up_the_manager_loop_and_kills_what_does_not_exit(stops):
+  ns, child = stops
+  stubborn, willing, kept = child('camerad', STUBBORN), child('loggerd', WILLING), child('ui', WILLING)
+  procs = [stubborn, willing, kept]
+  assert ns['ensure_running'](procs, True) == procs
+  loop_until(lambda: all(p.up.exists() for p in procs))
+  first = kept.proc
+  asked = time.monotonic()
+  run = lambda: ns['ensure_running'](procs, True, stop_soon=('camerad', 'loggerd'))   # noqa: E731
+  slowest = loop_until(lambda: stubborn.proc is None, run)
+  assert slowest < 1.0                              # the parked gate allows a loop 1.5 s (parked.MAX_LOOP_GAP_S)
+  assert 4.5 < time.monotonic() - asked < 10        # asked first, killed 5 s later
+  assert willing.proc is None and kept.proc is first and kept.proc.is_alive()
+  run()
+  assert stubborn.proc is None and not stubborn.shutting_down and stubborn.stop_deadline is None   # and stays off
+  ns['ensure_running'](procs, True)
+  assert stubborn.proc.is_alive() and willing.proc.is_alive() and kept.proc is first
+
+
+@pytest.mark.skipif(os.name != 'posix', reason='POSIX signals')
+def test_finish_stops_waits_for_all_of_them_five_seconds_in_total(stops):
+  ns, child = stops
+  procs = [child(f'worker{i}', STUBBORN) for i in range(3)]
+  ns['ensure_running'](procs, True)
+  loop_until(lambda: all(p.up.exists() for p in procs))
+  ns['ensure_running'](procs, True, stop_soon=[p.name for p in procs])
+  assert all(p.proc is not None and p.shutting_down for p in procs)
+  t = time.monotonic()
+  ns['finish_stops'](procs)                         # left P right after the start: nothing starts beside an old one
+  assert time.monotonic() - t < 10                  # not 5 s for each of the three
+  assert all(p.proc is None and not p.shutting_down and p.stop_deadline is None for p in procs)
+  t = time.monotonic()
+  ns['finish_stops'](procs)                         # the usual case, all gone long ago
+  assert time.monotonic() - t < 0.1
 
 
 @pytest.fixture

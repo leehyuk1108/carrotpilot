@@ -22,15 +22,24 @@ def test_event_is_a_silent_notice_that_blocks_engaging():
   assert events.contains(ET.NO_ENTRY) and events.contains(ET.PERMANENT)
 
 
-def test_selfdrived_raises_it_from_the_manager_state_once_a_second():
+def test_selfdrived_raises_it_from_the_manager_state():
   src = (Path(__file__).parents[1] / "selfdrived.py").read_text()
   assert "from openpilot.system.manager.parked import read_state as read_parked_state" in src
-  block = src[src.index("if self.sm.frame % int(1. / DT_CTRL) == 0:\n      state = read_parked_state()"):
+  block = src[src.index("if self.sm.frame % int(0.2 / DT_CTRL) == 0:\n      state = read_parked_state()"):
               src.index("self.events.add(EventName.compileNowActive)")]
   assert 'self.compile_now = bool(state and state.get("compile_now"))' in block
   assert "self.compile_now = False" in src
   after = src[src.index("self.events.add(EventName.compileNowActive)"):src.index("self.events.add(EventName.compileNowRestarting)")]
   assert "elif self.after_compile_now and self.internal_model_switching:" in after
+
+
+def test_cameras_stopped_for_the_compile_are_not_reported_as_broken():
+  src = (Path(__file__).parents[1] / "selfdrived.py").read_text()
+  block = src[src.index("cameras_stopped = "):src.index("self.events.add(EventName.cameraFrameRate)")]
+  assert block.startswith("cameras_stopped = self.compile_now or (self.after_compile_now and self.internal_model_switching)\n")
+  assert "if not SIMULATION and not self.rk.lagging and not cameras_stopped:" in block
+  # the flag that ends it also blocks engaging: a camera that stays dead is reported before anything can engage
+  assert set(EVENTS[EventName.internalModelSwitching]) >= {ET.NO_ENTRY}
 
 
 def test_the_state_it_reads(tmp_path):

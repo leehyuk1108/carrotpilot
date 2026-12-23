@@ -5,8 +5,8 @@ ignition on (manager: offroad_or_parked, system/manager/parked.py).
 With the ignition on the driving processes come first. The compiler runs off their cores at the lowest CPU and GPU
 priority, first in line for the out-of-memory killer, and stops when memory runs short, the model process starts
 dropping frames (or stops publishing), or the car leaves P. A compile stopped for lack of room waits for the next drive
-or the ignition off, unless Carrot Web asks to compile now: the manager then stops the driving and driver-monitoring
-models while the car stays in P (system/manager/parked.py), and the compile clears the request when it ends.
+or the ignition off, unless Carrot Web asks to compile now: the manager then stops the models, cameras, recording and
+displays while the car stays in P (system/manager/parked.py), and the compile clears the request when it ends.
 
 Nothing here touches the stock model. The compiled artifact is written next to the downloaded ONNX outside the
 git checkout and only becomes usable (compiled.json) after the compiler validated it; modeld decides at its next
@@ -49,7 +49,7 @@ PARKED_MAX_FRAME_DROP_RISE = 3.0
 PARKED_QCOM_PRIORITY = "15"   # lowest KGSL context priority: modeld (12) is dispatched first
 MAX_KILLED_RETRIES = 2
 CAR_OFF = {"allowed": True, "started": False, "ignition": False, "parked": False, "drive": None}
-COMPILE_NOW_MEMORY_WAIT_S = 20.0   # the stopped models take a moment to hand their memory back
+COMPILE_NOW_MEMORY_WAIT_S = 20.0   # what compile now stopped takes a moment to hand its memory back
 MODELD_DIR = Path(__file__).resolve().parent
 QCOM_FLAGS = {"DEV": "QCOM", "IMAGE": "1", "FLOAT16": "1", "NOLOCALS": "1", "JIT_BATCH_SIZE": "0", "OPENPILOT_HACKS": "1"}
 
@@ -411,14 +411,14 @@ class Manager:
             raise self.defer("modeld not publishing, so the compile could not be watched")
         mb = available_mb()
         while boost and (mb is None or mb < PARKED_COMPILE_START_MB) and time.monotonic() < deadline:
-          time.sleep(1.0)   # the stopped models hand their memory back
+          time.sleep(1.0)   # the stopped processes hand their memory back
           self.check_continue()
           mb = available_mb()
         self.check_continue()   # a stop may have landed while waiting above
         mb = available_mb()     # measured last, right before the compiler starts
         if mb is None or mb < PARKED_COMPILE_START_MB:
           have = "unknown" if mb is None else f"{mb:.0f}"
-          extra = " even with the driving models stopped" if boost else ""
+          extra = " even with everything it can do without stopped" if boost else ""
           raise self.defer(f"{have} MB available with the ignition on{extra}, the compile needs {PARKED_COMPILE_START_MB}",
                            "deferred_now" if boost else "deferred")
         env["QCOM_PRIORITY"] = PARKED_QCOM_PRIORITY

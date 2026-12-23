@@ -313,16 +313,20 @@ September 2026 (the history kept inside the model).
     (comma 4 with a Jetson and the external HUD) and 0.6-0.9 GB on comma 3X Bolt and Malibu cars, which cannot compile with
     the ignition on. The card then says the compile waits.
   - While the car stays in P the card then offers **Compile now** (from 2026-12-17, not with an eGPU). After a warning
-    it stops the driving and driver-monitoring models while it compiles, freeing their memory and the GPU (about 550 MB
-    together in drive logs). The comma screen says the driving model is compiling; meanwhile openpilot cannot engage and
-    no lanes are shown. When the compile ends both models start again with the new model; leaving P stops the compile
-    and starts them too. Until the restarted driving model has filled its history with its own outputs (about 10-20
-    seconds) the screen says it is starting again, and neither engaging nor Always Lateral works (the block of a live
-    model switch, so nothing steers along the path from before the stop). Parking in P again does not stop them by
-    itself; press the button again if needed. If even that leaves less than 1.25 GB, the card says so and the compile
-    needs the ignition off. The panda safety mode and the car control processes stay as they are (going fully offroad
-    would switch the harness relay and stop watching the gear). Applying a tuning recommendation checks P once more
-    against a state recorded after the press.
+    it stops everything that uses much memory or the GPU while it compiles: the driving and driver-monitoring models,
+    the traffic-light color check, cameras, dashcam recording, the external cluster, the phone navigation link, live
+    video for the web and the remote app link (from 2026-12-24; before, only the two models stopped, which left less
+    than 1.25 GB in 18 of 109 comma 3X drives. From the same logs every one of them now has over 1.4 GB). Car
+    communication and control, the comma screen, Carrot Web, the internet, Navdy and the small programs of 10-20 MB
+    each stay on. The comma screen says the driving model is compiling; meanwhile openpilot cannot engage, no road is
+    shown and the dashcam does not record. When the compile ends everything starts again with the new model; leaving P
+    stops the compile and starts everything too. Until the restarted driving model has filled its history with its own
+    outputs (about 30 seconds, an estimate not yet timed in a car) the screen says it is starting again, and neither
+    engaging nor Always Lateral works (the block of a live model switch, so nothing steers along the path from before
+    the stop). Parking in P again does not stop them by itself; press the button again if needed. If even that leaves
+    less than 1.25 GB, the card says so and the compile needs the ignition off. The panda safety mode and the car
+    control processes stay as they are (going fully offroad would switch the harness relay and stop watching the gear).
+    Applying a tuning recommendation checks P once more against a state recorded after the press.
   - Upstream published `WMI V11` only as a separate policy file, so the comma downloads that file (about 14 MB) and
     builds the model by replacing the policy weights in the stock model file. The stock file, the policy file and the
     result are all checked against pinned checksums. If an update changed the stock model file, it is not built and

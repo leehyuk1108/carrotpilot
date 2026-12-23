@@ -277,6 +277,7 @@ class ManagerProcess(ABC):
   shutting_down = False
   restart_if_crash = False
   avoid_fork = False   # set by ensure_running() before each start
+  stop_deadline: float | None = None   # stop_soon(): when it is killed instead
 
   @abstractmethod
   def prepare(self) -> None:
@@ -323,6 +324,22 @@ class ManagerProcess(ABC):
       self.proc = None
 
     return ret
+
+  def stop_soon(self) -> None:
+    """stop() for a manager loop that has to keep its pace: asks once, kills after 5 s, and never waits in between.
+    (A second stop(block=False) waits up to 5 s for the process to exit.)"""
+    if self.proc is None:
+      return
+    if self.proc.exitcode is not None:
+      self.stop()   # gone: nothing to wait for
+    elif not self.shutting_down or self.stop_deadline is None:
+      self.stop_deadline = time.monotonic() + 5
+      if not self.shutting_down:
+        self.stop(block=False)
+    elif time.monotonic() > self.stop_deadline:
+      self.signal(signal.SIGKILL)
+    if self.proc is None:
+      self.stop_deadline = None
 
   def signal(self, sig: int) -> None:
     if self.proc is None:
@@ -505,7 +522,8 @@ class DaemonProcess(ManagerProcess):
 
 
 def ensure_running(procs: ValuesView[ManagerProcess], started: bool, params=None, CP: car.CarParams=None,
-                   not_run: list[str] | None=None) -> list[ManagerProcess]:
+                   not_run: list[str] | None=None, stop_soon: tuple[str, ...]=()) -> list[ManagerProcess]:
+  """not_run: do not run these. stop_soon: nor these, stopped without ever waiting for one (ManagerProcess.stop_soon)."""
   flush_crash_reports()
   if not_run is None:
     not_run = []
@@ -513,6 +531,9 @@ def ensure_running(procs: ValuesView[ManagerProcess], started: bool, params=None
   late = fork_window_over(started)
   running = []
   for p in procs:
+    if p.name in stop_soon:
+      p.stop_soon()
+      continue
     p.avoid_fork = late
     if p.proc is not None and p.proc.exitcode is not None:
       p.avoid_fork = started   # what died in the drive is not forked again either, also early on
@@ -531,3 +552,15 @@ def ensure_running(procs: ValuesView[ManagerProcess], started: bool, params=None
     p.start()
 
   return running
+
+
+def finish_stops(procs: list[ManagerProcess]) -> None:
+  """Before processes stopped with stop_soon run again: wait for all of them first. A camera reader started while the
+  old camerad is still going away attaches to its streams and never sees the new one's (camera_handed_over)."""
+  for p in procs:
+    if p.proc is not None and p.shutting_down:
+      join_process(p.proc, max(0.0, (p.stop_deadline or 0.0) - time.monotonic()))   # 5 s for all: asked at once
+      if p.proc.exitcode is None:
+        p.signal(signal.SIGKILL)
+      p.stop()
+    p.stop_deadline = None

@@ -307,6 +307,7 @@ def main():
     usbgpu_delivery_badge=None, usbgpu_compiled=False, usbgpu_compile_pending=False, jetlink_badge=None, jetlink_detail=None,
     jetlink_detail_since=0.0, UIStatus=UIStatus, recording_audio=False, panda_type=None,
     add_offroad_transition_callback=lambda cb: None, is_onroad=lambda: True, update=lambda: None,
+    add_compile_now_callback=lambda cb: None, compile_now=False,
   )
   state_mod = ModuleType('openpilot.selfdrive.ui.ui_state')
   state_mod.ui_state = ui

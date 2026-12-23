@@ -1,6 +1,8 @@
 """In P with the ignition on (system/manager/parked.py): what lets offroad-only jobs run with the car on."""
+import ast
 import json
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 from openpilot.cereal import car
@@ -221,14 +223,38 @@ def test_compile_now_needs_no_egpu_and_marks_the_drive_for_spawned_restarts(tmp_
 
 
 def test_manager_blocks_control_before_it_stops_the_models():
-  from pathlib import Path
   src = (Path(parked.__file__).parent / "manager.py").read_text()
   loop = src[src.index("boost = compile_now.update("):src.index("ensure_running(managed_processes.values(), started")]
   assert "if boost:\n      # Before the models stop" in loop and "params.put_bool(BLOCK_PARAM, True)" in loop
-  assert loop.index("params.put_bool(BLOCK_PARAM, True)") < loop.index("not_run = [*not_run, *COMPILE_NOW_STOPS]")
+  assert "COMPILE_NOW_STOPS" not in loop[:loop.index("params.put_bool(BLOCK_PARAM, True)")]
+  call = src[src.index("ensure_running(managed_processes.values(), started"):].split("\n\n", 1)[0]
+  assert "stop_soon=COMPILE_NOW_STOPS if boost else ()" in call
+  assert loop.index("if not boost:\n        finish_stops(") > loop.index("if boost != compile_now_prev:")
   assert "put_bool(BLOCK_PARAM, False)" not in src   # only the restarted modeld clears it (modeld.LiveSwitch)
-  config = (Path(parked.__file__).parent / "process_config.py").read_text()
-  for name in parked.COMPILE_NOW_STOPS:
-    line = config[config.index(f'PythonProcess("{name}"'):].split("\n  PythonProcess", 1)[0]
-    assert "spawn=restart_spawns" in line, name
   assert parked.BLOCK_PARAM == "InternalModelSwitching"
+
+
+def config_calls():
+  """name -> (class, call) of every process in process_config.py."""
+  tree = ast.parse((Path(parked.__file__).parent / "process_config.py").read_text())
+  procs = next(n.value for n in tree.body if isinstance(n, ast.Assign) and ast.unparse(n.targets[0]) == "procs")
+  return {n.args[0].value: (n.func.id, n) for n in procs.elts}
+
+
+def test_what_compile_now_stops_exists_and_starts_again_without_forking_the_manager():
+  calls = config_calls()
+  for name in parked.COMPILE_NOW_STOPS:
+    kind, call = calls[name]
+    spawn = {k.arg: ast.unparse(k.value) for k in call.keywords}.get("spawn")
+    # a native one is executed directly (ManagerProcess.avoid_fork)
+    assert kind in ("NativeProcess", "CameraProcess") or (kind == "PythonProcess" and spawn in ("restart_spawns", "True")), name
+
+
+def test_compile_now_leaves_the_car_the_screen_and_the_compile_running():
+  keep = {"pandad", "card", "controlsd", "joystickd", "selfdrived", "hardwared", "ui", "carrot_server", "logmessaged",
+          "internal_model_manager", "modem", "manage_athenad", "navdy_bridge", "calibrationd"}
+  assert keep <= set(config_calls())
+  assert not keep & set(parked.COMPILE_NOW_STOPS)
+  # everything that maps the camera buffers goes with camerad, or their memory stays in use
+  assert {"camerad", "encoderd", "carrot_vision_encoderd", "modeld", "dmonitoringmodeld", "signalcolord", "carrot_cluster",
+          "xiaoge_data"} <= set(parked.COMPILE_NOW_STOPS)

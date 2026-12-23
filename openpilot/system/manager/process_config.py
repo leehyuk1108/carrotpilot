@@ -291,7 +291,7 @@ procs = [
   PythonProcess("micd", "openpilot.system.micd", iscar),
   PythonProcess("timed", "openpilot.system.timed", always_run, enabled=not PC),
 
-  # spawn: started again mid-drive after compile now (system/manager/parked.py restart_spawns)
+  # restart_spawns: started again mid-drive after compile now, from the forkserver (system/manager/parked.py)
   PythonProcess("modeld", "openpilot.selfdrive.modeld.modeld", and_(only_onroad, camera_handed_over), spawn=restart_spawns),
   PythonProcess("signalcolord", "openpilot.selfdrive.modeld.signal_color_shadow", signal_color_observer, spawn=True),
   PythonProcess("jetlinkd", "openpilot.selfdrive.modeld.jetlink.daemon", always_run, enabled=TICI, restart_if_crash=True),
@@ -342,7 +342,7 @@ procs = [
   # debug procs
   NativeProcess("bridge", "openpilot/cereal/messaging", ["./bridge"], notcar),
   PythonProcess("webrtcd", "openpilot.system.webrtc.webrtcd", notcar),
-  PythonProcess("carrot_webrtcd", "openpilot.system.webrtc.carrot_webrtcd", and_(iscar, enable_webrtc)),
+  PythonProcess("carrot_webrtcd", "openpilot.system.webrtc.carrot_webrtcd", and_(iscar, enable_webrtc), spawn=restart_spawns),
   PythonProcess("webjoystick", "openpilot.tools.bodyteleop.web", notcar, enabled=BODYTELEOP_AVAILABLE),
   PythonProcess("joystick", "openpilot.tools.joystick.joystick_control", and_(gamepad_joystick, iscar)),
   PythonProcess("rc2_joystick", "openpilot.tools.joystick.rc2_receiver", rc2_receiver, spawn=True),  # starts whenever the switch is flipped

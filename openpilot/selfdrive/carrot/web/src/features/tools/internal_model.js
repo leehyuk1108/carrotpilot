@@ -63,10 +63,10 @@ const FALLBACK_STRINGS = {
   confirm_stock_live: "Switch back to the stock driving model? It switches as soon as openpilot is disengaged.",
   applied: "Driving model selection saved.",
   compile_now: "Compile now",
-  compile_now_confirm: "Compile now? While it compiles (10-20 minutes) the driving and driver-monitoring models are off: openpilot cannot engage and the comma screen shows no lanes. Shifting out of P stops the compile and starts both models again; until they are ready (about 10-20 seconds) openpilot and Always Lateral stay off. When the compile ends the new model is used right away.",
-  compile_now_started: "Driving models stopped, compiling.",
-  compile_now_detail: "Compiling {name} with the driving and driver-monitoring models off (10-20 minutes); when it ends the new model is used right away. Shifting out of P stops it and starts both models again; openpilot and Always Lateral stay off until they are ready (about 10-20 seconds).",
-  failure_deferred_now: "Not enough memory even with the driving models off, so it cannot compile with the ignition on. On an always-on comma it compiles once the ignition is off.",
+  compile_now_confirm: "Compile now? To free memory, the driving models, cameras, dashcam recording, external cluster and phone navigation link are all off while it compiles (10-20 minutes): openpilot cannot engage and the comma screen shows no road. Shifting out of P stops the compile and starts everything again; until it is ready (about 30 seconds) openpilot and Always Lateral stay off. When the compile ends the new model is used right away.",
+  compile_now_started: "Everything not needed is stopped, compiling.",
+  compile_now_detail: "Compiling {name} with the driving models, cameras, recording, external cluster and phone navigation link off (10-20 minutes); when it ends everything starts again and the new model is used right away. Shifting out of P stops it and starts everything again; openpilot and Always Lateral stay off until it is ready (about 30 seconds).",
+  failure_deferred_now: "Not enough memory even with everything not needed off, so it cannot compile with the ignition on. On an always-on comma it compiles once the ignition is off.",
 };
 
 function t(key, values = {}) {

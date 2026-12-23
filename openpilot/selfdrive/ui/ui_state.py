@@ -15,6 +15,7 @@ from openpilot.selfdrive.modeld.big_model import model_cache_dir
 from openpilot.selfdrive.modeld.big_model_status import delivery_badge, read_big_model_status
 from openpilot.selfdrive.ui.carrot_param_cache import RealtimeUiParamSnapshot, TimedSnapshotCache, read_realtime_ui_params
 from openpilot.selfdrive.ui.lib.prime_state import PrimeState
+from openpilot.system.manager.parked import read_state as read_parked_state
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.system.hardware import HARDWARE, PC
 
@@ -120,6 +121,8 @@ class UIState:
     self.lead_info = bool(self._lead_info_param.refresh(time.monotonic()))
     self._record_audio_param: bool = realtime_params.record_audio
     self.started: bool = False
+    self.compile_now: bool = False
+    self._compile_now_update_time: float = 0.0
     self.ignition: bool = False
     self.recording_audio: bool = False
     self.panda_type: log.PandaState.PandaType = log.PandaState.PandaType.unknown
@@ -135,6 +138,7 @@ class UIState:
 
     # Callbacks
     self._offroad_transition_callbacks: list[Callable[[], None]] = []
+    self._compile_now_callbacks: list[Callable[[], None]] = []
     self._engaged_transition_callbacks: list[Callable[[], None]] = []
 
     # Brightness and UI options
@@ -157,6 +161,10 @@ class UIState:
   def add_offroad_transition_callback(self, callback: Callable[[], None]):
     self._offroad_transition_callbacks.append(callback)
 
+  def add_compile_now_callback(self, callback: Callable[[], None]):
+    """Called when a compile in P stops the cameras (compile_now)."""
+    self._compile_now_callbacks.append(callback)
+
   def add_engaged_transition_callback(self, callback: Callable[[], None]):
     self._engaged_transition_callbacks.append(callback)
 
@@ -176,9 +184,23 @@ class UIState:
     self._update_state()
     self._update_status()
     self._update_jetlink_status()
+    self._update_compile_now()
     if time.monotonic() - self._param_update_time > 5.0:
       self.update_params()
     device.update()
+
+  def _update_compile_now(self) -> None:
+    """Whether the manager stopped the cameras for a compile in P (system/manager/parked.py), read twice a second."""
+    now = time.monotonic()
+    if now - self._compile_now_update_time < 0.5:
+      return
+    self._compile_now_update_time = now
+    state = read_parked_state() if self.started else None
+    compile_now = bool(state and state.get("compile_now"))
+    if compile_now and not self.compile_now:
+      for callback in self._compile_now_callbacks:
+        callback()
+    self.compile_now = compile_now
 
   def _update_jetlink_status(self) -> None:
     now = time.monotonic()

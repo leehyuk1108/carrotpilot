@@ -12,9 +12,15 @@ Jobs may run when the car is off (not started and no ignition) or parked. With t
 too hot) they do not run.
 
 Compile now: when the driving model's compile waits for memory in P, Carrot Web may ask for it anyway
-(request_compile_now). While the car stays parked the manager then stops the driving and driver-monitoring models
-(COMPILE_NOW_STOPS) so the compile gets their memory and the GPU. Leaving P cancels the request and starts them again;
-so does the compile ending (the job clears the request).
+(request_compile_now). While the car stays parked the manager then stops everything that frees real memory or the GPU
+(COMPILE_NOW_STOPS): the models, the cameras, recording, the external cluster and the phone links. Leaving P cancels
+the request and starts them again; so does the compile ending (the job clears the request).
+
+Still running: what keeps the car's own messages going (pandad, card, controlsd, selfdrived: without them the GM ECM
+faults cruise and LKAS within a second), hardwared, the screen and Carrot Web that show the progress, and the internet.
+Also the small daemons, 10-20 MB each because they share the manager's memory: started again during a drive they could
+not be forked from it (process.py) and would take more than that for the rest of the drive. And navdy_bridge, about
+30 MB: the ambient-light module it drives can refuse to connect again for hours.
 
 Nothing may control the car from the stop until the restarted driving model has a fresh history: the last outputs
 would otherwise drive AlwaysLateral, or an engagement, with a stale path. Before stopping the models the manager sets
@@ -40,7 +46,12 @@ WEB_STALE_S = 0.8       # nor by Carrot Web before it writes a setting (the mana
 STATE_NAME = "carrot_parked.json"
 COMPILE_NOW_NAME = "carrot_compile_now.json"
 COMPILE_NOW_MAX_S = 45 * 60
-COMPILE_NOW_STOPS = ("modeld", "dmonitoringmodeld")
+COMPILE_NOW_STOPS = (
+  "modeld", "dmonitoringmodeld", "signalcolord",
+  "camerad", "encoderd", "stream_encoderd", "carrot_vision_encoderd", "carrot_webrtcd", "loggerd",
+  "wayon_camerad", "wayon_encoderd", "wayon_cloud", "wayon_impactd", "wayon_live", "wayon_relay",
+  "carrot_cluster", "carrot_man", "xiaoge_data",
+)
 BLOCK_PARAM = "InternalModelSwitching"
 EGPU_PARAMS = ("UsbGpuPresent", "UsbGpuActive", "UsbGpuLoading")  # modeld: an eGPU is attached, drives or loads
 
@@ -51,7 +62,7 @@ def egpu_in_use(params) -> bool:
 
 _allowed = False        # the manager's own latest decision (offroad_or_parked runs inside the manager)
 _drive: float | None = None   # when the ignition last came on: one drive, for jobs that wait for the next one
-_compile_now_drive: float | None = None  # the drive in which compile now last stopped the driving models
+_compile_now_drive: float | None = None  # the drive in which compile now last stopped COMPILE_NOW_STOPS
 
 
 def _shm(name: str) -> str:

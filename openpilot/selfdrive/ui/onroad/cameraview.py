@@ -133,6 +133,7 @@ class CameraView(Widget):
       rl.unload_image(temp_image)
 
     ui_state.add_offroad_transition_callback(self._offroad_transition)
+    ui_state.add_compile_now_callback(self._release_stream)
 
   def _offroad_transition(self):
     # Reconnect if not first time going onroad
@@ -175,6 +176,17 @@ class CameraView(Widget):
           rl.set_shader_value(self._filter_shader, loc, self._filter_value, rl.ShaderUniformDataType.SHADER_UNIFORM_FLOAT)
       self._applied_frame_filter = self._frame_filter
     return self._filter_shader, self._filter_texture1_loc
+
+  def _release_stream(self) -> None:
+    """Drop the connection with its mapped frames, also of a view that is not on screen: the memory of a stopped camerad
+    stays in use while they are mapped."""
+    self.frame = None
+    self.available_streams.clear()
+    self._clear_textures()
+    self._target_client = None
+    self._target_stream_type = None
+    self._switching = False
+    self.client = VisionIpcClient(self._name, self._stream_type, conflate=True)
 
   def _set_placeholder_color(self, color: rl.Color):
     """Set a placeholder color to be drawn when no frame is available."""
@@ -241,6 +253,11 @@ class CameraView(Widget):
     ])
 
   def _render(self, rect: rl.Rectangle):
+    if ui_state.compile_now:
+      # The cameras are off on purpose: do not connect again before the manager starts them.
+      self._draw_placeholder(rect)
+      return
+
     if self._switching:
       self._handle_switch()
 

@@ -134,8 +134,9 @@ Replaying 40 Traverse drives from 12/11 to 12/16 with these conditions gives 4 w
 ## During Carrot Web's Compile now (no setting)
 
 - When the driving model's compile waits for memory in P with the ignition on, Carrot Web's **Compile now** also stops the
-  driver-monitoring model together with the driving model while it compiles (from 2026-12-17). That happens only while
+  driver-monitoring model together with the driving model (from 2026-12-17) and the cameras (from 2026-12-24) while it
+  compiles. That happens only while
   the car stays in P, and openpilot cannot engage meanwhile, so nothing needs monitoring.
-- When the compile ends or the car leaves P both models start again. Until the restarted driving model is ready (about
-  10-20 seconds) engaging and Always Lateral are blocked, and engaging also waits for driver monitoring to be ready again.
+- When the compile ends or the car leaves P they all start again. Until the restarted driving model is ready (about
+  30 seconds) engaging and Always Lateral are blocked, and engaging also waits for driver monitoring to be ready again.
   The details are under the driving model in the [Carrot Web guide](carrot-web.md).

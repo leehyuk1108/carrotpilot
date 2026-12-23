@@ -237,9 +237,10 @@ class SelfdriveD:
     if fault_active():
       self.events.add(EventName.commIssue)
 
-    # Compile now (Carrot Web): the manager stopped the driving models for a compile in P (system/manager/parked.py).
-    # Its state file is read once a second (tmpfs); a missing or stale file reads as not compiling.
-    if self.sm.frame % int(1. / DT_CTRL) == 0:
+    # Compile now (Carrot Web): the manager stopped the models and cameras for a compile in P (system/manager/parked.py).
+    # Its state file (tmpfs) is read often enough to know before the stopped cameras count as dead (0.5 s); a missing or
+    # stale file reads as not compiling.
+    if self.sm.frame % int(0.2 / DT_CTRL) == 0:
       state = read_parked_state()
       self.compile_now = bool(state and state.get("compile_now"))
       self.after_compile_now = bool(state and state.get("after_compile_now"))
@@ -553,7 +554,10 @@ class SelfdriveD:
     if self.sm.recv_frame['managerState'] and (not_running - self.ignored_processes - dm_fallback_processes):
       self.events.add(EventName.processNotRunning)
     else:
-      if not SIMULATION and not self.rk.lagging:
+      # Compile now stops the cameras on purpose. Engaging stays blocked until the restarted driving model has seen a
+      # full history of their frames (internalModelSwitching).
+      cameras_stopped = self.compile_now or (self.after_compile_now and self.internal_model_switching)
+      if not SIMULATION and not self.rk.lagging and not cameras_stopped:
         if not self.sm.all_alive(self.camera_packets):
           self.events.add(EventName.cameraMalfunction)
         elif not self.sm.all_freq_ok(self.camera_packets):

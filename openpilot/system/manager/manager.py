@@ -23,7 +23,7 @@ from openpilot.system.wayon_shutdown_notice import notify_automatic_shutdown
 from openpilot.system.manager.camera_config import configure_wide_camera
 from openpilot.selfdrive.monitoring.config import configure_monitoring
 from openpilot.system.manager.helpers import unblock_stdout, write_onroad_params, save_bootlog
-from openpilot.system.manager.process import ensure_running, start_forkserver, wait_forkserver
+from openpilot.system.manager.process import ensure_running, finish_stops, start_forkserver, wait_forkserver
 from openpilot.system.manager.process_config import managed_processes, rc2_drive, controls_engaged
 from openpilot.system.manager.update_status import UpdateStatus
 from openpilot.system.manager.xiaoge_startup import XiaogeStartupGate
@@ -288,8 +288,8 @@ def manager_thread(update_status: UpdateStatus) -> None:
     # job starts and stops in the same loop as the gear change; the state file is rewritten every loop so its readers
     # stop on their own if this loop stalls (system/manager/parked.py).
     parked = parked_gate.update(started, sm, now)
-    # Compile now (Carrot Web): while parked, the driving and driver-monitoring models stop to make room for it. Not
-    # with an eGPU (parked.py).
+    # Compile now (Carrot Web): while parked, everything that frees real memory stops to make room for it. Not with an
+    # eGPU (parked.py).
     boost = compile_now.update(parked, track_drive(started, ignition, now), now, egpu=egpu_in_use(params))
     if boost:
       # Before the models stop: nothing engages or actuates until the restarted modeld has a fresh history and clears
@@ -300,14 +300,16 @@ def manager_thread(update_status: UpdateStatus) -> None:
       cloudlog.warning(f"parked with ignition on: {parked}")
       parked_prev = parked
     if boost != compile_now_prev:
-      cloudlog.warning(f"compile now, driving models {'stopped' if boost else 'back'}")
+      cloudlog.warning(f"compile now, {len(COMPILE_NOW_STOPS)} processes {'stopped' if boost else 'back'}")
+      if not boost:
+        finish_stops([managed_processes[name] for name in COMPILE_NOW_STOPS])
       compile_now_prev = boost
 
     xiaoge_ready = xiaoge_startup.update(started, sm, sm['carParams'], params.get_bool('ControlsReady'), now)
     not_run = ignore if xiaoge_ready else [*ignore, 'xiaoge_data']
-    if boost:
-      not_run = [*not_run, *COMPILE_NOW_STOPS]
-    ensure_running(managed_processes.values(), started, params=params, CP=sm['carParams'], not_run=not_run)
+    # Never waiting for one of them to exit: a loop over 1.5 s would end parked, and with it the compile (ParkedGate).
+    ensure_running(managed_processes.values(), started, params=params, CP=sm['carParams'], not_run=not_run,
+                   stop_soon=COMPILE_NOW_STOPS if boost else ())
 
     running = ' '.join("{}{}\u001b[0m".format("\u001b[32m" if p.proc.is_alive() else "\u001b[31m", p.name)
                        for p in managed_processes.values() if p.proc)
