@@ -1,7 +1,11 @@
 """b1_remote: 앱 명령이 언제 차에 가고 언제 안 가는지, 결과를 어떻게 말하는지, 차 상태를 어떻게 읽는지."""
 import asyncio
 import base64
+import http.server
 import json
+import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace as NS
 
 import pytest
@@ -291,7 +295,99 @@ def test_command_runs_once_after_permission(tmp_path):
   r = make(tmp_path, OK)
   acks, sent = do(r, 'DOOR_LOCK')
   assert acks == [('running', ''), ('done', '차 문을 잠갔습니다')] and sent == [0x80, 1]
-  assert [p for p, _ in r.cloud.posts] == ['ack', 'status', 'ack']                  # 새 상태가 먼저 올라가 있다
+  assert [p for p, _ in r.cloud.posts] == ['ack', 'ack', 'status']                  # 차가 움직였으면 폰이 기다리지 않게 결과부터
+
+
+def test_the_phone_hears_the_result_before_anything_slow(tmp_path):
+  """차가 반응한 뒤 결과를 알리기까지 쉬지 않는다. 상태를 새로 읽은 것(시동 걸기 전 확인)만 상태가 먼저다."""
+  r, did = make(tmp_path, OK), []
+  post, r.cloud.post = r.cloud.post, lambda path, body: (did.append(body.get('status', 'state')), post(path, body))[1]
+
+  async def rest(s):
+    did.append(s)
+  r.sleep = rest
+  do(r, 'DOOR_LOCK')
+  assert did == ['running', 'done', b1.SETTLE_S, 'state']
+  did.clear()
+  r.sleep = nap
+  do(r, 'REFRESH')
+  assert did == ['running', 'state', 'done']
+  did.clear()
+  do(r, 'LOCK_FOLDING_ON')
+  assert did == ['running', 'state', 'done']
+
+
+def test_the_state_still_goes_up_when_the_result_does_not(tmp_path):
+  r = make(tmp_path, OK)
+  post, r.cloud.post = r.cloud.post, lambda path, body: 503 if post(path, body) and body.get('status') == 'done' else 200
+  do(r, 'DOOR_LOCK')
+  assert [p for p, _ in r.cloud.posts] == ['ack'] * 5 + ['status']
+
+
+# ── 서버 연결 ──
+class Web:
+  """맥 안의 작은 서버. 연결마다 몇 번 물었는지 센다. drop: 이 번째 요청에서 답 없이 끊는다."""
+  def __init__(self, monkeypatch, code=200):
+    web, self.links, self.asked, self.drop, self.code = self, [], [], set(), code
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+      protocol_version = 'HTTP/1.1'
+
+      def setup(self):
+        super().setup()
+        web.links.append(0)
+        self.mine = len(web.links) - 1
+
+      def do_POST(self):
+        web.links[self.mine] += 1
+        web.asked.append((self.path, json.loads(self.rfile.read(int(self.headers['Content-Length']))), self.headers['Authorization']))
+        if len(web.asked) in web.drop:
+          self.close_connection = True
+          return
+        self.send_response(web.code)
+        self.send_header('Content-Length', '2')
+        self.end_headers()
+        self.wfile.write(b'{}')
+
+      def log_message(self, *a):
+        pass
+    self.server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    self.server.daemon_threads = True
+    threading.Thread(target=self.server.serve_forever, daemon=True).start()
+    self.told = []
+    monkeypatch.setitem(sys.modules, 'openpilot.system.wayon_identity', NS(ensure_wayon_identity=lambda: self.told.append(1) or {
+      'endpoint': f'http://127.0.0.1:{self.server.server_port}', 'token': 'test-only'}))
+
+
+def test_requests_in_a_row_share_a_connection(monkeypatch):
+  web, cloud = Web(monkeypatch), b1.Cloud()
+  assert [cloud.post('/a', {'n': n}) for n in range(5)] == [200] * 5
+  assert web.links == [5] and [b['n'] for _, b, _ in web.asked] == list(range(5)) and {k for *_, k in web.asked} == {'Bearer test-only'}
+  cloud.idle = [(s, at - cloud.REUSE_S) for s, at in cloud.idle]                    # 오래 쉰 연결은 믿지 않는다
+  assert cloud.post('/a', {}) == 200 and web.links == [5, 1] and len(cloud.idle) == 1
+
+
+def test_a_connection_the_server_just_closed_is_replaced(monkeypatch):
+  web, cloud = Web(monkeypatch), b1.Cloud()
+  cloud.post('/a', {'n': 0})
+  web.drop = {2}
+  assert cloud.post('/a', {'n': 1}) == 200 and web.links == [2, 1] and [b['n'] for _, b, _ in web.asked] == [0, 1, 1]
+  web.drop, cloud.idle = {4}, []                                                    # 새로 맺은 연결이 끊긴 것은 되풀이하지 않는다
+  with pytest.raises(OSError):
+    cloud.post('/a', {'n': 2})
+  assert len(web.asked) == 4 and not cloud.idle
+
+
+def test_requests_at_the_same_time_do_not_share(monkeypatch):
+  web, cloud = Web(monkeypatch), b1.Cloud()
+  with ThreadPoolExecutor(4) as pool:
+    assert list(pool.map(lambda n: cloud.post('/a', {'n': n}), range(40))) == [200] * 40
+  assert sorted(b['n'] for _, b, _ in web.asked) == list(range(40)) and len(web.links) <= 4 and len(cloud.idle) <= 4
+
+
+def test_a_changed_key_is_read_again(monkeypatch):
+  web, cloud = Web(monkeypatch, 401), b1.Cloud()
+  assert cloud.post('/a', {}) == 401 and cloud.post('/a', {}) == 401 and len(web.told) == 2
 
 
 @pytest.mark.parametrize('allow', [409, 404, 401, 503, OSError()])
@@ -566,7 +662,7 @@ def test_a_sleeping_car_is_woken_once_to_hear_the_windows(tmp_path, rate, onroad
   r.car.seen = {k: (now - stale, x) for k, (_, x) in r.car.seen.items()}
   acks, sent = do(r, 'WINDOW_CLOSE')
   assert acks[-1] == ('done', '창문을 닫았습니다') and sent == wakes
-  assert [p for p, _ in r.cloud.posts] == ['ack', 'status', 'ack']                    # 깨우기 전에 결과를 먼저 알린다
+  assert [p for p, _ in r.cloud.posts] == ['ack', 'ack', 'status']                    # 깨우기 전에 결과를 먼저 알린다
 
 
 def test_a_door_command_waits_for_the_wake_and_is_not_refused(tmp_path):

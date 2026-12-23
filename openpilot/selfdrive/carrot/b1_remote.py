@@ -60,6 +60,7 @@ HANDLE_OPENS_S = 5    # 누른 뒤 이 안에 풀리면 차가 스스로 연 것
 REAR_AGAIN_S = 0.3   # 후진하는 동안 값이 그대로여도 이만큼마다 다시 적는다. 외장 계기판은 1초 넘은 값을 버린다
 DRIVE_READ_S = 10    # 시동이 켜진 동안 보드의 값을 한 번에 읽는 사이. 실시간으로 받지 않아 진동·깜빡이에 자리가 남는다
 FORCED_S = 3         # 잠긴 채 문이 열리고 이만큼 지나도 잠겨 있으면 알린다. 안에서 열면 그 사이에 잠금이 풀린다
+SETTLE_S = 0.4       # 문·시동 명령 뒤 차체 제어기가 새 상태를 알리는 시간
 WAKE_LIMIT_S = 55   # 자던 동글에 붙기까지. 서버는 90초 안에 결과가 없으면 '모름'으로 알린다
 # 이름: (ID, 자리, 배율, 더하기, 무효 표시). ID는 우선순위와 보낸 모듈을 뺀 29비트 가운데 부분이다. 맥 앱 CarStatus와 같은 자리.
 FIELDS = {
@@ -581,21 +582,42 @@ class Dongle:
 
 
 class Cloud:
+  REUSE_S = 30   # 이보다 오래 쉰 연결은 중간에서 말없이 끊겼을 수 있어 새로 맺는다
+
   def __init__(self):
-    self.config = None
+    self.config, self.idle = None, []   # idle: 다 쓰고 쉬는 연결과 그때. 새로 맺으면 0.4초, 이어 쓰면 0.1초쯤 걸린다
 
   def post(self, path, body):
-    """(HTTP 상태, 내용). 스레드에서 돌린다."""
+    """HTTP 상태. 스레드에서 돌린다."""
     import requests
     from openpilot.system.wayon_identity import ensure_wayon_identity
     self.config = self.config or ensure_wayon_identity()
     if not self.config:
       raise OSError('wayon key가 없음')
-    r = requests.post(self.config['endpoint'] + path, json=body, timeout=(4, 6), allow_redirects=False,
-                      headers={'Authorization': f"Bearer {self.config['token']}", 'User-Agent': 'wayon-vehicle/1.0'})
-    if r.status_code == 401:
+    url, headers = self.config['endpoint'] + path, {'Authorization': f"Bearer {self.config['token']}", 'User-Agent': 'wayon-vehicle/1.0'}
+
+    def send(session):
+      r = session.post(url, json=body, timeout=(4, 6), allow_redirects=False, headers=headers)
+      self.idle.append((session, time.monotonic()))
+      return r.status_code
+
+    code = None
+    try:
+      session, at = self.idle.pop()
+    except IndexError:
+      pass
+    else:
+      if time.monotonic() - at < self.REUSE_S:
+        # 서버가 막 끊은 연결이면 새로 맺어 한 번 더 보낸다. 서버는 명령 하나를 두 번 허락하지 않고, 상태와 결과는 두 번 가도 같다.
+        with suppress(requests.ConnectionError):
+          code = send(session)
+      if code is None:
+        session.close()
+    if code is None:
+      code = send(requests.Session())
+    if code == 401:
       self.config = None   # 키가 바뀌었으면 다음에 새로 읽는다
-    return r.status_code
+    return code
 
 
 class Remote:
@@ -696,7 +718,7 @@ class Remote:
       self.car.asked[kind] = on, self.clock(), who
 
   async def ordered(self, command, ident):
-    """앱에서 온 명령: 서버 허락 → 실행 → 새 상태 → 결과."""
+    """앱에서 온 명령: 서버 허락 → 실행 → 결과 → 새 상태. 차가 움직이는 명령은 폰이 기다리지 않게 결과부터 알린다."""
     if not self.phone():
       with suppress(Exception):
         await self.ack(ident, 'failed', '콤마 웹설정의 외부 연결 기기에서 휴대폰 앱이 꺼져 있어 보내지 않았습니다')
@@ -713,13 +735,20 @@ class Remote:
     status, message = await self.outcome(command)
     if status == 'failed' and command in CHANGES:
       self.car.asked.pop(CHANGES[command][0], None)
-    with suppress(Exception):
-      await self.upload(force=True)   # 앱이 결과를 보고 바로 새 상태를 읽는다
+    moves = command in CAR_COMMANDS or command in MOVES
+    if not moves:
+      with suppress(Exception):
+        await self.upload(force=True)   # 앱은 결과를 보고 바로 새 상태를 읽는다. 시동 걸기 전 확인이 이것을 본다
     for wait in (1, 2, 4, 0):
       with suppress(Exception):
         if await self.ack(ident, status, message) < 500:
           break
       await self.sleep(wait)
+    if moves:
+      if status == 'done' and command in CAR_COMMANDS:
+        await self.sleep(SETTLE_S)
+      with suppress(Exception):
+        await self.upload(force=True)
     if command in MOVES and status != 'failed':
       await self.look_again()
     if command in ('VEHICLE_START', 'VEHICLE_STOP') and status != 'failed':
@@ -752,10 +781,12 @@ class Remote:
     finally:
       self.waking = False
 
-  async def outcome(self, command):
+  async def outcome(self, command, settle=0):
     """한 번 해 보고 (done | failed | unknown, 사람에게 보일 글)."""
     try:
       status, message = 'done', await self.execute(command)
+      if settle:
+        await self.sleep(settle)
     except NotSent as e:
       status, message = 'failed', str(e)
     except Unknown as e:
@@ -777,9 +808,7 @@ class Remote:
     if command in CAR_COMMANDS:
       if command == 'VEHICLE_START':
         await self.start_check()
-      message = await self.drive_board(command)
-      await self.sleep(.4)   # 차체 제어기가 새 상태를 알리는 시간
-      return message
+      return await self.drive_board(command)
     if command in MOVES:
       for _ in range(40):   # 상태나 고장코드를 읽는 중이면 끝나기를 기다린다(길어야 십몇 초)
         if not self.dongle_lock.locked():
@@ -1198,7 +1227,7 @@ class Remote:
         self.begin(self.ordered(command, str(m['id'])))
         return
       self.asks(command, 'near')
-      status, message = await self.begin(self.outcome(command))
+      status, message = await self.begin(self.outcome(command, SETTLE_S))
       writer.write((json.dumps({'status': status, 'message': message}, ensure_ascii=False) + '\n').encode())
       await writer.drain()
     except Exception as e:
