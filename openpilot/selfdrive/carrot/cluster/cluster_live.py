@@ -785,8 +785,11 @@ class OpenpilotLiveSource:
 
     def layout_ready(self) -> bool:
         """Whether the driving layout has what it draws: the car (carState) and the road (modelV2). Both come a few
-        seconds after the ignition (cluster_screens.LAYOUT_WAIT_MAX_S)."""
-        return self._service_alive("carState") and self._service_alive("modelV2")
+        seconds after the ignition (cluster_screens.LAYOUT_WAIT_MAX_S). In R the car is enough (cluster_reverse)."""
+        if not self._service_alive("carState"):
+            return False
+        gear = str(safe_get(self._service_data("carState"), "gearShifter", "") or "")
+        return gear == "reverse" or self._service_alive("modelV2")
 
     def onroad_state(self) -> bool | None:
         if not self._service_alive("deviceState"):

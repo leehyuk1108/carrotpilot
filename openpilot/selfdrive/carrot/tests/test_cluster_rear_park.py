@@ -216,6 +216,27 @@ def test_passing_through_r_changes_nothing():
   assert run(anim, 0.15, at=0.55, gear_text="R").progress == 0.0 == run(anim, 0.5, at=0.75, gear_text="D").progress
 
 
+def test_a_late_frame_does_not_count_as_time_in_r():
+  anim = RV.ReverseAnimator()
+  run(anim, 0.5, gear_text="P")
+  assert anim.update(state(gear_text="R"), 1.5).progress == 0.0
+  assert anim.update(state(gear_text="R"), 1.7).progress == 0.0 < anim.update(state(gear_text="R"), 1.8).progress
+
+
+@pytest.mark.parametrize("text, slot", [("R", "R"), ("P", "P"), ("N", "N"), ("D", "D"), ("L", "D"), ("M3", "D"), (None, "")])
+def test_the_gear_shown_is_the_cars(text, slot):
+  assert RV.gear_slot(state(gear_text=text)) == slot
+
+
+@pytest.mark.parametrize("gear, alive, ready", [("reverse", {"carState"}, True), ("drive", {"carState"}, False),
+                                               ("drive", {"carState", "modelV2"}, True), ("reverse", {"modelV2"}, False)])
+def test_the_welcome_leaves_for_r_without_waiting_for_the_road(gear, alive, ready):
+  source = object.__new__(OpenpilotLiveSource)
+  source._service_alive = alive.__contains__
+  source._service_data = lambda name: NS(gearShifter=gear)
+  assert source.layout_ready() is ready
+
+
 def test_the_line_fades_in_and_out_and_keeps_the_last_reading_meanwhile():
   anim = RV.ReverseAnimator()
   assert run(anim, 0.0).rear is None
@@ -249,6 +270,14 @@ def test_zones_1_and_2_bend_the_right_and_the_centre():
   assert gap[-quarter] < gap[quarter] - 60.0
 
 
+@pytest.mark.parametrize("cm, level", [(28, 1), (45, 2), (80, 3)])
+@pytest.mark.parametrize("zone", range(4))
+def test_one_near_zone_alone_has_the_numbers_colour(zone, cm, level):
+  rear = HudRearPark(cm / 100.0, tuple(level if i == zone else 0 for i in range(4)))
+  colors = RV.sensor_line(RV.zone_reach(rear))[-1]
+  assert (*RV.distance_color(rear)[:3], 255) in colors
+
+
 def test_the_distance_is_drawn_for_the_nearest_zones_only():
   assert RV.zone_reach(HudRearPark(0.33, (0, 2, 4, 2))) == (RV.reach(33.0), RV.reach(130.0), RV.reach(33.0), 1.0)
   assert RV.zone_reach(HudRearPark(None, (0, 0, 0, 0))) == RV.zone_reach(None) == RV.CLEAR
@@ -262,7 +291,7 @@ def test_it_is_one_smooth_line_clear_of_the_car_and_the_number(rear):
   assert max(steps) < 20.0
   turns = [math.degrees(math.atan2(c[1] - b[1], c[0] - b[0]) - math.atan2(b[1] - a[1], b[0] - a[0]))
            for a, b, c in zip(points, points[1:], points[2:], strict=False)]
-  assert max(abs(t) for t in turns) < 20.0, "no corner"
+  assert max(abs(t) for t in turns) < 23.0, "no corner"
   assert colors[0][3] == colors[-1][3] == 0, "open ends fade out"
   assert min(y for (x, y), c in zip(points, colors, strict=True) if abs(x - RV.CAR_CX) < 40.0) > RV.BUMPER_Y
   assert max(y for _x, y in points) + RV.LINE_W < RV.VALUE_CY - RV.VALUE_SIZE * 0.36

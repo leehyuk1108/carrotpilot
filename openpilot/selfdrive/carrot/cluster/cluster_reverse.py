@@ -80,6 +80,7 @@ LINE_NEAR, LINE_FAR = (68.0, 58.0), (178.0, 160.0)   # their x and y radius at 0
 REACH_POWER = 0.7                           # < 1: the last half metre gets more of the room
 LINE_FROM, LINE_TO = 176.0, 4.0             # degrees, 90 straight behind
 ZONE_DEG = 38.0                             # from one zone's middle to the next
+ZONE_HOLD = 0.15                            # of it, on each side of a middle, at the zone's own reach
 END_DEG = 22.0                              # the line fades out over this much at both ends
 LINE_POINTS = 44
 LINE_SMOOTH = 3                             # points to each side its reach is averaged over, twice: no corners
@@ -127,7 +128,7 @@ class ReverseAnimator:
   def __init__(self) -> None:
     self._last: float | None = None
     self._progress = 0.0
-    self._in_r = 0.0
+    self._r_since: float | None = None
     self._rear: HudRearPark | None = None
     self._rear_alpha = 0.0
     self._zones = CLEAR
@@ -136,8 +137,12 @@ class ReverseAnimator:
   def update(self, state: ClusterUiState, now: float) -> ReverseView:
     dt = 0.0 if self._last is None else min(L3.MAX_DT_S, max(0.0, now - self._last))
     self._last = now
-    self._in_r = self._in_r + dt if reversing(state) else 0.0
-    self._progress = L2.approach(self._progress, 1.0 if self._in_r >= REVERSE_AFTER_S else 0.0, dt, REVERSE_S)
+    if not reversing(state):
+      self._r_since = None
+    elif self._r_since is None:
+      self._r_since = now
+    shown = self._r_since is not None and now - self._r_since >= REVERSE_AFTER_S
+    self._progress = L2.approach(self._progress, 1.0 if shown else 0.0, dt, REVERSE_S)
     if state.rear_park is not None:
       self._rear = state.rear_park
     self._rear_alpha = L2.approach(self._rear_alpha, 1.0 if state.rear_park is not None else 0.0, dt, LINE_FADE_S)
@@ -156,6 +161,12 @@ class ReverseAnimator:
 
 def reversing(state: ClusterUiState) -> bool:
   return state.rear_park is not None or L2.gear_letter(state.gear_text) == "R"
+
+
+def gear_slot(state: ClusterUiState) -> str:
+  """The gear to light in GEARS: the car's own, also while this screen fades out after R."""
+  letter = L2.gear_letter(state.gear_text)
+  return letter if letter in ("", "P", "R", "N") else "D"
 
 
 def top_car(state: ClusterUiState) -> TopCar:
@@ -237,23 +248,25 @@ def _averaged(values: list[float], reach_n: int) -> list[float]:
 def sensor_line(zones: tuple[float, ...]) -> tuple[list[Point], list[Point], list[Point], list[Color]]:
   """The line around the car's rear from left to right: its points, their normals, the ways straight out from the car
   and the colours. Each zone's reach holds around its middle and eases into the next one's, so it is one smooth curve;
-  past the outer zones' middles it keeps theirs and fades out."""
+  past the outer zones' middles it keeps theirs and fades out. Smoothing the curve pulls a lone near zone outwards; its
+  colour stays that of the zone's own distance, the same as the number's."""
   first = 90.0 + ZONE_DEG * (len(zones) - 1) * 0.5
   turns = [LINE_FROM + (LINE_TO - LINE_FROM) * i / LINE_POINTS for i in range(LINE_POINTS + 1)]
   outs = []
   for turn in turns:
     at = max(0.0, min(len(zones) - 1.0, (first - turn) / ZONE_DEG))
     left = min(int(at), len(zones) - 2)
-    outs.append(zones[left] + (zones[left + 1] - zones[left]) * smoothstep(at - left))
-  outs = _averaged(_averaged(outs, LINE_SMOOTH), LINE_SMOOTH)
+    step = max(0.0, min(1.0, (at - left - ZONE_HOLD) / (1.0 - 2.0 * ZONE_HOLD)))
+    outs.append(zones[left] + (zones[left + 1] - zones[left]) * smoothstep(step))
+  smooth = _averaged(_averaged(outs, LINE_SMOOTH), LINE_SMOOTH)
   points, away, colors = [], [], []
-  for turn, out in zip(turns, outs, strict=True):
+  for turn, own, out in zip(turns, outs, smooth, strict=True):
     rx, ry = (n + (f - n) * out for n, f in zip(LINE_NEAR, LINE_FAR, strict=True))
     c, d = math.cos(math.radians(turn)), math.sin(math.radians(turn))
     points.append((CAR_CX + rx * c, LINE_CY + ry * d))
     away.append((c, d))
     end = max(0.0, min(1.0, (LINE_FROM - turn) / END_DEG, (turn - LINE_TO) / END_DEG))
-    colors.append(L3.with_alpha(line_color(out), smoothstep(end)))
+    colors.append(L3.with_alpha(line_color(min(own, out)), smoothstep(end)))
   return points, normals(points), away, colors
 
 

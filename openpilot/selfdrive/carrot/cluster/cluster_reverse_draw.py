@@ -31,7 +31,7 @@ class ReverseDrawMixin:
     self._rv_car(car, a)
     if view.rear is not None:
       self._rv_sensors(view, a * view.rear_alpha)
-    self._rv_gear(a)
+    self._rv_gear(RV.gear_slot(state), a)
     for i, text in enumerate(RV.warnings(state)):
       self._rv_warning(text, RV.WARN_CY + i * RV.WARN_STEP, a)
 
@@ -90,10 +90,10 @@ class ReverseDrawMixin:
     self._l3_text_baseline(side, x, base, RV.WHEEL_SIDE_SIZE, muted, "regular")
     self._l3_text_baseline(degrees, x + side_w + RV.WHEEL_TEXT_GAP, base, RV.WHEEL_DEG_SIZE, white, "semibold")
 
-  def _rv_gear(self, a: float) -> None:
+  def _rv_gear(self, current: str, a: float) -> None:
     for i, gear in enumerate(RV.GEARS):
       x = L3.LEFT_CX + (i - (len(RV.GEARS) - 1) * 0.5) * RV.GEAR_STEP
-      on = gear == "R"
+      on = gear == current
       if on:
         self._l3_soft_rounded(x - RV.GEAR_PILL_W * 0.5, RV.GEAR_CY - RV.GEAR_PILL_H * 0.5, RV.GEAR_PILL_W, RV.GEAR_PILL_H,
                               RV.GEAR_PILL_R, fill=L3.with_alpha(L3.WHITE, a))
