@@ -41,6 +41,14 @@ policy leaves /admin closed rather than open.
 Limits on the free plan: MAX_DEVICES (150) stays below the zone's 200 DNS records; registrations and redirects are
 the only Worker requests; the registry is one SQLite-backed Durable Object.
 
+## Banning a device (operator)
+
+The operator's dashboard (`dash.hyuklee.cc`, a separate Worker in the same account) reaches the registry through its own
+Durable Object binding: `/list` names the registered devices, `/ban` bans one or lifts the ban. Neither is a public route.
+A ban refuses registration (403 `device_banned`) and removes the device's CNAME, so its address stops working within a few
+minutes; the tunnel stays, and lifting the ban puts the record back without anything to do on the device. It does not
+touch the device itself.
+
 ## Resetting a device (operator)
 
 Needed when a dongle id was registered by someone else first, or a device lost `/data/carrot/remote/device_secret`

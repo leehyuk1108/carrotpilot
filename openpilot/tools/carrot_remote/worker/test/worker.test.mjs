@@ -22,6 +22,12 @@ function fakeCtx() {
         if (typeof k === "object") for (const [kk, vv] of Object.entries(k)) m.set(kk, structuredClone(vv));
         else m.set(k, structuredClone(v));
       },
+      async delete(k) {
+        return m.delete(k);
+      },
+      async list({ prefix = "" } = {}) {
+        return new Map([...m.keys()].filter((k) => k.startsWith(prefix)).sort().map((k) => [k, structuredClone(m.get(k))]));
+      },
     },
     blockConcurrencyWhile(fn) {
       const run = chain.then(fn, fn);
@@ -57,6 +63,7 @@ function fakeCf({ failAt, delayMs = 0 } = {}) {
     else if (method === "GET" && path === "/zones/zone/dns_records") step = "find_dns";
     else if (method === "POST" && path === "/zones/zone/dns_records") step = "create_dns";
     else if (method === "PATCH" && path.startsWith("/zones/zone/dns_records/")) step = "update_dns";
+    else if (method === "DELETE" && path.startsWith("/zones/zone/dns_records/")) step = "delete_dns";
     else if (method === "GET" && path.endsWith("/token")) step = "get_token";
     if (failAt && failAt === step) {
       failAt = null;
@@ -82,6 +89,11 @@ function fakeCf({ failAt, delayMs = 0 } = {}) {
         const r = state.dns.find((x) => x.id === path.split("/").pop());
         Object.assign(r, body);
         return ok(r);
+      }
+      case "delete_dns": {
+        const id = path.split("/").pop();
+        state.dns = state.dns.filter((x) => x.id !== id);
+        return ok({ id });
       }
       case "get_token":
         return ok(`token-for-${path.split("/")[4]}`);
@@ -291,4 +303,49 @@ test("sameHex compares exactly", () => {
   assert.equal(sameHex("ab", "ac"), false);
   assert.equal(sameHex("ab", "abc"), false);
   assert.equal(sameHex(undefined, "ab"), false);
+});
+
+const ask = async (s, path, body = {}) => (await s.reg.fetch(new Request(`https://registry${path}`, { method: "POST", body: JSON.stringify(body) }))).json();
+
+test("a ban closes the address and refuses registration; lifting it brings the same tunnel back", async () => {
+  const s = setup();
+  assert.equal((await reg(s)).status, 200);
+  const tunnel = s.cf.state.tunnels[0].id;
+  s.cf.state.dns.push({ id: "other", type: "TXT", name: `${DONGLE}.hyuklee.cc`, content: "kept" });
+  assert.deepEqual(await ask(s, "/ban", { dongle: DONGLE, banned: true, now: T0 + 1 }), { status: 200, body: { ok: true } });
+  assert.deepEqual(s.cf.state.dns.map((r) => r.id), ["other"], "only the record of this registration goes");
+  assert.equal(s.cf.state.tunnels.length, 1, "the tunnel stays");
+  assert.deepEqual(await ask(s, "/lookup", { dongle: DONGLE }), { ready: false });
+  assert.deepEqual(await ask(s, "/list"), { devices: [{ id: DONGLE, created: T0, ready: true }], bans: [DONGLE] });
+  const refused = await reg(s);
+  assert.equal(refused.status, 403);
+  assert.deepEqual(await refused.json(), { error: "device_banned" });
+
+  s.cf.state.dns = [];
+  assert.equal((await ask(s, "/ban", { dongle: DONGLE, banned: false, now: T0 + 2 })).status, 200);
+  assert.deepEqual(s.cf.state.dns.map((r) => r.content), [`${tunnel}.cfargotunnel.com`]);
+  assert.deepEqual(await ask(s, "/lookup", { dongle: DONGLE }), { ready: true });
+  assert.equal((await reg(s)).status, 200);
+});
+
+test("a device that never registered can be banned, and a failed Cloudflare call leaves it banned", async () => {
+  const s = setup();
+  assert.equal((await ask(s, "/ban", { dongle: DONGLE, banned: true, now: T0 })).status, 200);
+  assert.equal((await reg(s)).status, 403);
+  assert.deepEqual(s.cf.state.calls, []);
+  const f = setup({ cf: fakeCf({ failAt: "find_dns" }) });
+  f.ctx.m.set(`dev:${DONGLE}`, { state: "ready", tunnel_id: "tid1", created: T0 });
+  assert.deepEqual(await ask(f, "/ban", { dongle: DONGLE, banned: true, now: T0 }), { status: 502, body: { error: "address_failed", step: "find_dns" } });
+  assert.deepEqual((await ask(f, "/list")).bans, [DONGLE]);
+  for (const body of [{ dongle: "x", banned: true }, { dongle: DONGLE, banned: "yes" }]) assert.equal((await ask(s, "/ban", body)).status, 400);
+});
+
+test("the list and the ban are not public routes", async () => {
+  const s = setup();
+  for (const path of ["/list", "/ban", "/api/v1/ban", "/api/v1/list"]) {
+    for (const method of ["GET", "POST"]) {
+      const res = await handle(new Request(`https://hyuklee.cc${path}`, { method, ...(method === "POST" ? { body: "{}" } : {}) }), s.e, { registry: { lookup: async () => ({ ready: false }) } });
+      assert.ok([404, 405].includes(res.status), `${method} ${path}: ${res.status}`);
+    }
+  }
 });

@@ -137,6 +137,18 @@ async function ensureDns(api, env, tunnelId, hostname) {
   });
 }
 
+// Closes a device's address without touching its tunnel, so lifting the ban only has to put the record back.
+// Only the record this registration made is removed.
+async function dropDns(api, env, tunnelId, hostname) {
+  const zone = env.ZONE_ID;
+  const records = await api("find_dns", "GET", `/zones/${zone}/dns_records?name=${hostname}`);
+  for (const r of Array.isArray(records) ? records : []) {
+    if (r.type === "CNAME" && r.content === `${tunnelId}.cfargotunnel.com`) {
+      await api("delete_dns", "DELETE", `/zones/${zone}/dns_records/${r.id}`);
+    }
+  }
+}
+
 // All registry state, behind one Durable Object instance ("global"). Its storage calls are transactional and the
 // whole registration runs inside blockConcurrencyWhile, so requests are handled strictly one after another.
 export class Registry {
@@ -153,12 +165,46 @@ export class Registry {
     if (url.pathname === "/register") {
       return Response.json(await this.register(body.dongle, body.secretHash, body.ip, body.now));
     }
+    // Only the operator's dashboard Worker (dash.hyuklee.cc) reaches these two, through its own binding to this class.
+    if (url.pathname === "/list") return Response.json(await this.list());
+    if (url.pathname === "/ban") return Response.json(await this.ban(body.dongle, body.banned, body.now));
     return new Response("not found", { status: 404 });
   }
 
   async lookup(dongle) {
     const rec = await this.ctx.storage.get(`dev:${dongle}`);
-    return rec && rec.state === "ready" ? { ready: true } : { ready: false };
+    return { ready: !!rec && rec.state === "ready" && !(await this.ctx.storage.get(`ban:${dongle}`)) };
+  }
+
+  async list() {
+    const [devices, bans] = await Promise.all([this.ctx.storage.list({ prefix: "dev:" }), this.ctx.storage.list({ prefix: "ban:" })]);
+    return {
+      devices: [...devices].map(([key, rec]) => ({ id: key.slice(4), created: rec.created, ready: rec.state === "ready" })),
+      bans: [...bans.keys()].map((key) => key.slice(4)),
+    };
+  }
+
+  // The ban is written before the address is closed, so a failed Cloudflare call leaves the device banned and can be repeated.
+  async ban(dongle, banned, now) {
+    if (typeof dongle !== "string" || !DONGLE_RE.test(dongle) || typeof banned !== "boolean") return { status: 400, body: { error: "bad_request" } };
+    return this.ctx.blockConcurrencyWhile(async () => {
+      const storage = this.ctx.storage;
+      if (banned) await storage.put(`ban:${dongle}`, now);
+      else await storage.delete(`ban:${dongle}`);
+      const rec = await storage.get(`dev:${dongle}`);
+      if (!rec || !rec.tunnel_id) return { status: 200, body: { ok: true } };
+      const api = makeApi(this.env, this.fetchImpl);
+      const hostname = `${dongle}.${this.env.ZONE_NAME}`;
+      try {
+        if (banned) await dropDns(api, this.env, rec.tunnel_id, hostname);
+        else if (rec.state === "ready") await ensureDns(api, this.env, rec.tunnel_id, hostname);
+        return { status: 200, body: { ok: true } };
+      } catch (err) {
+        const step = err && err.step ? err.step : "internal";
+        console.log(`ban ${dongle} failed at ${step}: ${err && err.message}`);
+        return { status: 502, body: { error: "address_failed", step } };
+      }
+    });
   }
 
   async register(dongle, secretHash, ip, now) {
@@ -169,6 +215,7 @@ export class Registry {
     const env = this.env;
     const storage = this.ctx.storage;
     const key = `dev:${dongle}`;
+    if (await storage.get(`ban:${dongle}`)) return { status: 403, body: { error: "device_banned" } };
     let rec = await storage.get(key);
     if (rec) {
       if (!sameHex(rec.secret_sha256, secretHash)) return { status: 403, body: { error: "dongle_taken" } };
