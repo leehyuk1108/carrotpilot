@@ -12,6 +12,7 @@ const REMOTE_ACCESS_ERRORS = {
   password_required: "먼저 원격 비밀번호를 정하세요.",
   no_dongle_id: "이 기기의 동글아이디를 읽지 못했습니다.",
   dongle_taken: "이 동글아이디는 다른 기기로 이미 등록돼 있습니다. hyuklee.cc 관리자에게 초기화를 요청하세요.",
+  device_banned: "이 기기는 hyuklee.cc 관리자가 서버 사용을 막았습니다. 관리자에게 문의하세요.",
   busy_today: "오늘 새로 등록할 수 있는 기기 수를 넘었습니다. 내일 다시 켜 보세요.",
   busy_ip: "이 인터넷 주소에서 오늘 등록한 기기가 너무 많습니다. 내일 다시 켜 보세요.",
   full: "등록할 수 있는 기기 수가 다 찼습니다. hyuklee.cc 관리자에게 알려 주세요.",

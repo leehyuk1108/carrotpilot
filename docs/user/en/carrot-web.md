@@ -237,7 +237,7 @@ A comma without a key asks for **its own key** on this page. Once the administra
 - If an earlier attempt for another cloud or device ID is left (`/data/wayon_cloud/register.pending.json`), getting a key stops. Delete that file only if you are sure that attempt failed.
 - If a key file already exists (even an unreadable file or a link), the button is not shown and the file is never overwritten.
 - The new comma's key file holds only its own cloud address, key and device ID, with the original car's external vehicle-status feed switched off. Phone-proximity auto lock/unlock, GM remote start and door locks, and Traverse-only vehicle signals (fuel, odometer, door state) do not come with it.
-- There is no page yet to remove a registered comma from the cloud.
+- If the maintainer blocks a device, its key stops working and new requests are not approved ([What this comma tells the branch maintainer](#what-this-comma-tells-the-branch-maintainer)).
 
 ## Tools page
 
@@ -495,6 +495,17 @@ Terminal commands run immediately on the device and can have a much wider impact
 6. Select `Stop` as soon as support is complete.
 
 Use `Allow all` or an unlimited session only if you understand the risk and will monitor the entire session. Never post the link or PIN in a public channel.
+
+## What this comma tells the branch maintainer
+
+A comma running WIP-FR tells the branch maintainer's server (`https://dash.hyuklee.cc`) that it is installed, once it is online. The maintainer uses this to see which devices use their servers (the My Traverse cloud, remote access, log upload, clip sharing) and to stop a device that causes trouble from using them.
+
+- **When:** after the first install, when something it reports has changed (such as the version or the car), and otherwise once a day.
+- **What is sent:** the device ID (DongleId), device type, car model, the installed repository, branch and commit, the install date, and a signature showing it is this comma. The signature is a four-minute token made with the comma device key; the maintainer's server uses it only to ask comma's server for this comma's public key.
+- **What is not sent:** location, drives, video, VIN, Wi-Fi, accounts and setting values.
+- Driving and Carrot Web work the same when the server cannot be reached; the comma tries again later.
+- A device the maintainer has blocked cannot use its My Traverse key, remote access, log upload to the maintainer's server, or clip sharing. Driving functions and Carrot Web are not affected. When the block is lifted, the same key and address work again.
+- The code is in `openpilot/selfdrive/carrot/server/services/hello.py`.
 
 ## Connection and display troubleshooting
 

@@ -24,6 +24,7 @@ from .live_runtime.broker import RealtimeBroker
 from .services.auto_update import auto_update_loop
 from .services.git_status import git_status_loop
 from .services.heartbeat import heartbeat_loop
+from .services.hello import hello_context
 from .services.params import HAS_PARAMS, Params
 from .services.popular_values import start_popular_value_upload
 from .services.settings import get_settings_cached
@@ -248,6 +249,7 @@ def make_app() -> web.Application:
   )
   app.on_startup.append(on_startup)
   app.on_cleanup.append(on_cleanup)
+  app.cleanup_ctx.append(hello_context)
 
   features.register_all(app)
   remote_gate.register(app)
