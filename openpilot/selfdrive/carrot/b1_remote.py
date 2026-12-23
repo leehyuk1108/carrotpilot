@@ -23,6 +23,7 @@ from pathlib import Path
 HOME = Path('/data/carrot-b1')
 SOCKET = '/dev/shm/b1-command.sock'
 LAMPS, LAMPS_ASK, LAMPS_ANSWER = '/dev/shm/obd-control.json', '/dev/shm/obd-body', '/dev/shm/obd-body-result'   # obd_control과 주고받는 곳
+REAR, REAR_ID = '/dev/shm/b1-rear.json', 0x3A8000   # 후방 주차 센서. 외장 계기판(cluster_rear_park)이 읽는다
 LOCK_STATUS = '/data/wayon_cloud/door_lock_status.json'   # wayon_impact가 고속 CAN 0x130에서 읽어 둔 잠금 상태
 PREFIX = 'wayon-vehicle-command-v1.'
 STREAM, SNAPSHOT, CAR = 0x01, 0x02, 0x30
@@ -46,6 +47,7 @@ WHY = {'not_in_park': '기어가 P가 아니라서 보내지 않았습니다', '
        'send_failed': '보드가 신호를 내보내지 못했습니다'}
 REFUSED = {'cooldown': '앞 명령 뒤 3초가 지나지 않아 보내지 않았습니다', 'busy': '보드가 다른 명령을 보내는 중이라 보내지 않았습니다',
            'board_busy': '보드가 업데이트 중이라 보내지 않았습니다'}
+REAR_AGAIN_S = 0.3   # 후진하는 동안 값이 그대로여도 이만큼마다 다시 적는다. 외장 계기판은 1초 넘은 값을 버린다
 DRIVE_READ_S = 10    # 시동이 켜진 동안 보드의 값을 한 번에 읽는 사이. 실시간으로 받지 않아 진동·깜빡이에 자리가 남는다
 FORCED_S = 3         # 잠긴 채 문이 열리고 이만큼 지나도 잠겨 있으면 알린다. 안에서 열면 그 사이에 잠금이 풀린다
 WAKE_LIMIT_S = 55   # 자던 동글에 붙기까지. 서버는 90초 안에 결과가 없으면 '모름'으로 알린다
@@ -303,6 +305,36 @@ class HighSpeed:
             for c in parse(raw).can if c.src == 0 and (c.address in HIGH or c.address == BELTS)}
 
 
+class RearPark:
+  """후진하는 동안 저속 CAN의 후방 주차 센서 값을 외장 계기판에 넘긴다.
+
+  센서는 값이 바뀔 때만 보낸다. 그래서 보드에서 다른 신호라도 계속 오는 동안에만 마지막 값을 다시 적어, 끊기면 화면에서 사라지게 한다."""
+
+  def __init__(self, path=REAR, mono=time.monotonic):
+    self.path, self.mono = path, mono
+    self.clear()
+
+  def clear(self):
+    self.data, self.at, self.told = None, -1e9, (None, -1e9)   # at: 보드가 그 값을 받은 때(보드 시계 ms)
+    with suppress(OSError):
+      os.unlink(self.path)
+
+  def take(self, frames, snapshot):
+    for f in frames:
+      # 보드가 기억하던 값(전체 읽기)은 받은 때가 0.1초 단위라 그만큼 더 새로울 때만 쓴다. 오는 길에 빠진 값을 이것으로 메운다
+      if f.extended and not f.remote and f.address & 0x03FFFF00 == REAR_ID and len(f.data) == 4 and \
+         (not snapshot or f.board_ms > self.at + 100):
+        self.data, self.at = bytes(f.data), f.board_ms
+    now = self.mono()
+    if self.data is None or self.told[0] == self.data and now - self.told[1] < REAR_AGAIN_S:
+      return
+    self.told = self.data, now
+    with suppress(OSError):
+      tmp = f'{self.path}.tmp'
+      Path(tmp).write_text(json.dumps({'mono': now, 'data': self.data.hex()}))
+      os.replace(tmp, self.path)
+
+
 SYSTEMS = {'P': '파워트레인', 'C': '섀시', 'B': '차체', 'U': '차량 통신'}
 
 
@@ -485,6 +517,7 @@ class Remote:
     self.board_lock, self.dongle_lock = asyncio.Lock(), asyncio.Lock()
     self.sent, self.sent_at, self.streaming, self.poll_at = None, 0., None, 0.
     self.sent_quick, self.roof_at, self.linked_at, self.missed = None, 0., 0., False   # missed: 마지막 올리기가 안 됐다
+    self.reversing, self.rear = False, RearPark()
     self.calm = lambda: True   # b1_alerts가 넣는다. 깜빡이를 켜는 중이면 거짓
     self.look, self.waking = not {'faults', 'starts'} <= self.car.dongle.keys(), False   # 고장코드나 원격시동 횟수를 읽은 적이 없으면 켜지고 나서 한 번 읽는다
 
@@ -495,6 +528,8 @@ class Remote:
   def frames(self, frames, snapshot):
     now = self.clock()
     self.car.take(frames, snapshot, now, None if self.uptime is None else self.uptime + now - self.uptime_at)
+    if self.reversing:
+      self.rear.take(frames, snapshot)
 
   def status(self, status):
     self.uptime, self.uptime_at, self.rate = status.uptime, self.clock(), status.rate
@@ -509,6 +544,7 @@ class Remote:
 
   def lost(self):
     self.streaming = None
+    self.rear.clear()   # 다시 붙으면 보드가 지금 값을 준다. 옛 거리를 다시 보이지 않는다
     self.trial_over('offline')
     if self.board_lock.locked():
       self.replies.put_nowait((None, ''))
@@ -828,6 +864,14 @@ class Remote:
     self.streaming = on
     await self.board.send(STREAM, bytes([on]))
 
+  async def follow_reverse(self, reversing):
+    """R에 있는 동안만 실시간으로 받는다. R에서 나오면 watch가 1초 안에 다시 끈다. 휴대폰 앱 스위치와는 상관없다."""
+    if reversing != self.reversing:
+      self.reversing = reversing
+      self.rear.clear()
+    if reversing and self.streaming is not True:
+      await self.stream(True)
+
   def live(self):
     """보드에 붙어 있나. 잠깐 끊긴 것은 붙어 있는 것으로 친다."""
     if self.connected():
@@ -887,7 +931,7 @@ class Remote:
         if self.high:
           self.car.hear(self.high.read(), self.clock())
         if not self.phone():   # 꺼 두면 상태를 받지도 올리지도 않는다. 보드 연결은 시트 진동·계기판·근접 잠금이 쓴다
-          if self.streaming and self.connected():
+          if self.streaming and self.connected() and not self.reversing:
             await self.stream(False)
           continue
         if self.connected():
@@ -895,7 +939,7 @@ class Remote:
           if not self.onroad and self.streaming is not True:
             await self.stream(True)
           elif self.onroad:
-            if self.streaming is not False:
+            if self.streaming is not False and not self.reversing:
               await self.stream(False)
               self.poll_at = 0
             if now >= self.poll_at and self.calm():

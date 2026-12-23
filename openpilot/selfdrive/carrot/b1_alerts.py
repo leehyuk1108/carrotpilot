@@ -187,6 +187,10 @@ class Inputs:
     """콤마가 곧 운전자의 깜빡이를 이어받는가."""
     return self.turn.armed
 
+  def reversing(self):
+    """기어가 R인가."""
+    return bool(self.sm.alive['carState'] and self.sm.recv_frame['carState'] > 0 and str(self.sm['carState'].gearShifter) == 'reverse')
+
   def onroad(self):
     """시동이 켜져 있나. 아직 모르면 None."""
     return bool(self.sm['deviceState'].started) if self.sm.recv_frame['deviceState'] > 0 else None
@@ -244,6 +248,8 @@ async def drive(board, inputs, wanted, log, clock=time.monotonic, sleep=asyncio.
           return 'old firmware'
       if ready:
         try:
+          if remote:
+            await remote.follow_reverse(inputs.reversing())
           if seat and seat_on():
             await board.send(OP_SEAT, bytes([seat]))
           if (body := signal.update(t, side, lit)) is not None:

@@ -245,7 +245,7 @@ class Layout3DrawMixin:
 
   def _l3_layout_steps(self, state: ClusterUiState, view: L3.Layout3View) -> None:
     # the engage wash over the scene: the road is solid down to the bottom edge, where the wash lies on it
-    for name, fn in (("l3.bsd", self._l3_bsd), ("l3.scene", self._l3_scene), ("l3.engage", self._l3_engage),
+    for name, fn in (("l3.bsd", self._l3_bsd), ("l3.scene", self._l3_scene), ("l3.rear", self._l3_rear), ("l3.engage", self._l3_engage),
                      ("l3.left", self._l3_left), ("l3.hold", self._l3_hold), ("l3.pedals", self._l3_pedals),
                      ("l3.sign", self._l3_sign),
                      ("l3.clock", self._l3_clock),
@@ -357,6 +357,39 @@ class Layout3DrawMixin:
       self._l2_scene(state, pal)
     finally:
       rl.rl_pop_matrix()
+
+  def _l3_rear(self, state: ClusterUiState, view: L3.Layout3View) -> None:
+    """The rear parking sensors in R: rings on the ground behind the ego, the nearest distance over it."""
+    rear, a = view.rear, view.rear_alpha
+    if rear is None or a <= 0.0:
+      return
+    for start, end, level in L3.rear_sectors(rear, L3.REAR_ZONES_LEFT_TO_RIGHT):
+      for ring, (rx, ry) in enumerate(L3.REAR_RINGS, 1):
+        color = L3.REAR_COLORS[level - 1] if ring == level else L3.REAR_OFF
+        self._l3_arc(L3.REAR_CX, L3.REAR_CY, rx, ry, start, end, L3.REAR_RING_W, L3.with_alpha(color, a))
+    text = L3.rear_text(rear, bool(getattr(self, "is_metric", True)))
+    if text is None:
+      return
+    level = L3.rear_level(rear)
+    color = L3.with_alpha(L3.REAR_COLORS[level - 1] if level else L3.WHITE, a)
+    value_w = self._l3_measure(text[0], L3.REAR_VALUE_SIZE, "semibold_num", -0.02)[0]
+    unit_w = self._l3_measure(text[1], L3.REAR_UNIT_SIZE, "medium")[0]
+    x = L3.REAR_CX - (value_w + L3.REAR_UNIT_GAP + unit_w) * 0.5
+    base = L3.REAR_VALUE_CY + L3.REAR_VALUE_SIZE * 0.36
+    self._l3_text_baseline(text[0], x, base, L3.REAR_VALUE_SIZE, color, "semibold_num", spacing_em=-0.02)
+    self._l3_text_baseline(text[1], x + value_w + L3.REAR_UNIT_GAP, base, L3.REAR_UNIT_SIZE, color, "medium")
+
+  def _l3_arc(self, cx, cy, rx, ry, start: float, end: float, w: float, color) -> None:
+    """Part of an ellipse's outline, w wide at its sides and flatter below as the ground is, with soft edges."""
+    n = max(2, int(abs(end - start) / 3.0))
+    turns = [math.radians(start + (end - start) * i / n) for i in range(n + 1)]
+    half, soft, clear = w * 0.5, L3.AA_PX * 0.5, L3.with_alpha(color, 0.0)
+
+    def line(offset):
+      return [(cx + (rx + offset) * math.cos(t), cy + (ry + offset * ry / rx) * math.sin(t)) for t in turns]
+    edges = ((-half - soft, clear), (-half + soft, color), (half - soft, color), (half + soft, clear))
+    for (d0, c0), (d1, c1) in zip(edges, edges[1:], strict=False):
+      self._l2_strip(line(d0), line(d1), [c0] * (n + 1), [c1] * (n + 1))
 
   def _l3_card(self, x0, y0, w, main_h, foot_h, r, a) -> None:
     """A dark card: the footer's darker fill under it all, the top part over it (its rounded bottom hidden under a
