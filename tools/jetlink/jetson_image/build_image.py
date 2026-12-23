@@ -427,9 +427,10 @@ def build(base, bundle, work, version, level, workers):
   pinned = {'format': 1, 'version': version, 'manifest': hashlib.sha256(data).hexdigest()}
   jetson_disk.check_manifest(data, pinned)
   pinned.update(download=sum({row['packed_sha256']: row['packed_size'] for row in packed}.values()), smallest=jetson_disk.smallest_disk(manifest))
+  (out / 'jetson_image.new').write_text(json.dumps(pinned, indent=2) + '\n')  # Everything that may fail comes before the renames.
   final.parent.mkdir(exist_ok=True)
   folder.rename(final)
-  (out / 'jetson_image.json').write_text(json.dumps(pinned, indent=2) + '\n')
+  (out / 'jetson_image.new').replace(out / 'jetson_image.json')
   say('Pieces:', len(packed), 'raw', sum(row['size'] for row in packed) >> 20, 'MiB, packed', pinned['download'] >> 20, 'MiB')
   return pinned
 

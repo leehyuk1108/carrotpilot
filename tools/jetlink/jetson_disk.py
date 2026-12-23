@@ -224,12 +224,13 @@ class Device:
     if self.read(offset, len(data)) != data:
       raise DiskError('unreliable', f'at {offset}')
 
-  def write_tables(self, head, tail):
-    """The backup first, and the primary last, once the backup is really there."""
+  def write_tables(self, head, tail, ready=lambda: None):
+    """The backup first, and the primary last, once the backup is really there. "ready" runs right before the first write."""
     base = self.tail_offset()
     block = bytearray(self.read(base, self.size - base))
     start = self.size // layout.SECTOR * layout.SECTOR - len(tail) - base
     block[start:start + len(tail)] = tail
+    ready()
     self.write(base, block)
     self.flush()
     self.same(base, block)
@@ -480,15 +481,15 @@ class Job:
               raise DiskError('download')
             self.reason = 'server'
             self.publish('paused', force=True)
-            for _ in range(delay):
-              if self.stopping:
-                raise Cancelled
+            for _ in range(delay):  # Another download may still be running.
+              last_success += self.gate(online=True)
               self.sleep(1)
             delay = min(delay * 2, 30)
             continue
           running.pop(0)
-          self.reason, delay, last_success = None, 2, self.clock()
+          self.reason, delay = None, 2
           self.gate()
+          last_success = self.clock()
           self.store(pieces[index], raw)
           self.advance(pieces[index]['size'])
       finally:
@@ -650,7 +651,7 @@ def register(state, name, host_public, disk, table, version, owner=as_comma):
     comma = management.init_key(folder)
     receipt = {'format': 1, 'board': name, 'user': USER, 'comma': management.fingerprint(comma), 'host': host,
                'fingerprint': management.fingerprint(host)}
-    management.private_json(folder / 'disk.json', {**media(disk), 'model': disk['model'], 'table': table, 'version': version})
+    management.private_json(folder / 'disk.json', {'size': disk['size'], 'model': disk['model'], 'table': table, 'version': version})
     (folder / 'known_hosts').write_text(management.ALIAS + ' ' + host + '\n')
     (folder / 'known_hosts').chmod(0o600)
     (folder / 'internet.enabled').touch(mode=0o600)
@@ -664,10 +665,6 @@ def activate(state, name, receipt, owner=as_comma):
     management.private_json(v3_usb.directory(state, name) / 'config.json', receipt)
 
 
-def media(disk):
-  return {'size': disk['size'], 'serial': disk['serial'], 'wwid': disk.get('wwid', '')}
-
-
 def sweep(state, owner=as_comma):
   """What an attempt left that lost power before its disk could boot."""
   from tools.jetlink import v3_usb  # noqa: TID251
@@ -677,14 +674,14 @@ def sweep(state, owner=as_comma):
 
 
 def forget(state, disk, table, owner=as_comma):
-  """A finished disk was just erased, so its pairing is of no use any more. The partition table and the SSD have to be the same.
-  A copy of an SSD in the same enclosure still looks like the first one, so the keys only go to the end of the line. The last few stay."""
+  """A finished disk was just erased, so its pairing is of no use any more. A copy of that SSD has the same table, and it may still be in
+  a Jetson, so the keys only go to the end of the line. The last few stay."""
   from tools.jetlink import manage_jetson as management, v3_usb  # noqa: TID251
   with owner():
     for name in v3_usb.names(state):
       folder = v3_usb.directory(state, name)
       old = management.read_json(folder / 'disk.json') if name not in v3_usb.BOARDS else None
-      if old and old.get('table') == table and all(old.get(key) == value for key, value in media(disk).items()):
+      if old and (old.get('table'), old.get('size')) == (table, disk['size']):
         (folder / v3_usb.ERASED).touch(mode=0o600)
     erased = [folder for folder in (v3_usb.directory(state, name) for name in v3_usb.names(state)) if (folder / v3_usb.ERASED).exists()]
     for folder in erased[ERASED_KEPT:]:
@@ -706,6 +703,13 @@ def finish(job, path, state):
   comma, receipt = register(state, name, public, job.disk, table, manifest['version'])
   growing = layout.validate(manifest['partitions'])
   bootable = False
+
+  def ready():
+    nonlocal bootable
+    job.gate()
+    activate(state, name, receipt)  # From here on the disk may boot, so the registration stays.
+    bootable = True
+
   try:
     with mounted(device, path, growing['start'] * layout.SECTOR, manifest['root_size'], job.gate) as root:
       job.gate()
@@ -714,10 +718,7 @@ def finish(job, path, state):
     job.gate()
     job.begin('finish')
     head, tail = layout.build(manifest['partitions'], device.size, table, guids)
-    device.read(device.tail_offset(), layout.SECTOR * 8)  # It still answers. From here on the registration stays.
-    activate(state, name, receipt)
-    bootable = True
-    device.write_tables(head, tail)
+    device.write_tables(head, tail, ready)
   except BaseException:
     if not bootable:  # Otherwise the Jetson may start from this disk, and this comma has to know it.
       abandon(state, name)

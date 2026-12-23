@@ -59,7 +59,7 @@ REQUIRED = {AGENT, WIRING + '/host.py', WIRING + '/network', WIRING + '/link_mod
             *(SYSTEMD + unit for unit in (SSH, ROLE, SERVER)), *(SYSTEMD + 'multi-user.target.wants/' + unit for unit in (SSH, ROLE, SERVER)), CURRENT}
 # These act at a start of the Jetson, so only a start can prove them. The USB-C role is not even tried before: it would cut the cable.
 STARTS = re.compile(r'/opt/hl-jetson-usb/.*|/opt/hl-jetson/grow|'
-                    r'/etc/systemd/system/(multi-user\.target\.wants/.*|(hl-jetson-usb|hl-usbc-role|jetlink-server)\.service(\.d/.*)?)|'
+                    r'/etc/systemd/system/(multi-user\.target\.wants/.*|(hl-jetson-usb|hl-usbc-role|hl-grow|jetlink-server)\.service(\.d/.*)?)|'
                     + '|'.join(map(re.escape, SHARED)))
 # Restarted when one of these changes.
 RESTART = {SSH: (WIRING + '/host.py', WIRING + '/network', SYSTEMD + SSH),
@@ -343,7 +343,7 @@ def drill(files):
     model.put(path, 'new')
   for path in journal['links']:
     model.link(path, 'new')
-  model.put(UNCONFIRMED, json.dumps({'id': journal['id'], 'start': True, 'tried': True, 'units': []}))
+  model.put(UNCONFIRMED, json.dumps({'id': journal['id'], 'start': True, 'tried': 'drill', 'units': []}))
   boot(model)
   wrong = [path for path, (_, existed) in journal['trees'].items()
            if model.at(path + '/new').exists() or existed != model.at(path).exists() or existed and model.at(path + '/old').read_text() != path]
@@ -485,15 +485,19 @@ def reboot(*how):
     run('systemctl', 'reboot', '--force')
 
 
+def this_start(files):
+  return files.at('/proc/sys/kernel/random/boot_id').read_text().strip()
+
+
 def marker(files):
   """The unconfirmed update, or None. A marker that cannot be read still means that the old files must return."""
   if not files.at(UNCONFIRMED).exists():
     return None
   try:
     value = json.loads(files.at(UNCONFIRMED).read_bytes())
-    return {'id': str(value['id']), 'start': value['start'] is True, 'tried': value['tried'] is True, 'units': [str(unit) for unit in value['units']]}
+    return {'id': str(value['id']), 'start': value['start'] is True, 'tried': str(value['tried'] or ''), 'units': [str(unit) for unit in value['units']]}
   except (OSError, ValueError, KeyError, TypeError):
-    return {'id': '', 'start': False, 'tried': False, 'units': []}
+    return {'id': '', 'start': False, 'tried': '', 'units': []}
 
 
 def pending():
@@ -517,12 +521,16 @@ def discard(files):
   return {'staged': None}
 
 
+def room(files):
+  if shutil.disk_usage(files.root).free < ROOM:
+    raise ValueError('Not enough space')
+
+
 def apply(files, identity, wanted=lambda: True):
   if found := blockers(files):
     raise ValueError('Not possible on this Jetson now: ' + ', '.join(found))
   release = staged(files, identity)
-  if shutil.disk_usage(files.root).free < ROOM:
-    raise ValueError('Not enough space')
+  room(files)
   if not files.at(SERVER_ROOT + release['server_version']).exists() and SERVER_ROOT + release['server_version'] not in release['trees']:
     raise ValueError('The bundle needs a model server that is not here')
   different = differences(files, release)
@@ -546,7 +554,8 @@ def apply(files, identity, wanted=lambda: True):
     raise ValueError('The way back does not work')
   if not wanted():
     raise ValueError('Not wanted any more')
-  note = {'id': identity, 'start': False, 'tried': False, 'units': units}
+  room(files)  # Again, with the old files kept twice until a moment ago.
+  note = {'id': identity, 'start': False, 'tried': '', 'units': units}
   try:
     until = time.monotonic() + UNDO_AFTER
     later(UNDO_AFTER, '/usr/bin/python3', '-IB', RESCUE, 'undo', unit=UNDO)
@@ -589,7 +598,7 @@ def boot(files):
     return {'restored': False}
   if note['start'] and not note['tried']:
     with contextlib.suppress(OSError):  # Without the note there would be a second try, and a third.
-      files.put(UNCONFIRMED, json.dumps({**note, 'tried': True}))
+      files.put(UNCONFIRMED, json.dumps({**note, 'tried': this_start(files)}))
       return {'restored': False, 'trying': note['id']}
   for left in (2, 1, 0):
     try:
@@ -620,6 +629,8 @@ def confirm(files, identity):
     raise ValueError('This update is not waiting for a confirmation')
   if note['start'] and not note['tried']:
     return {'confirmed': False, 'waiting': ['reboot']}
+  if note['start'] and note['tried'] != this_start(files):  # A later start should have gone back and could not.
+    raise ValueError('The trial is over: the old version returns')
   row = (0., TRIAL_AFTER) if note['start'] else pending()
   if row is None:
     raise ValueError('This update is not waiting for a confirmation')

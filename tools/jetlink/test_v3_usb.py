@@ -87,6 +87,28 @@ def test_failed_login_does_not_write_pin(tmp_path, monkeypatch):
   assert not (usb.directory(tmp_path, BOARD) / 'known_hosts').exists()
 
 
+def test_a_login_proves_that_the_disk_is_alive(tmp_path, monkeypatch):
+  """A copy of this disk was erased, so its keys were at the end of the line."""
+  names = ['disk-00000001', 'disk-00000002']
+  for name in names:
+    folder = usb.directory(tmp_path, name)
+    folder.mkdir(parents=True)
+    (folder / 'config.json').write_text('{}')
+    (folder / 'known_hosts').write_text(usb.management.ALIAS + ' key')
+    (folder / usb.ERASED).touch()
+  alive = names[0]
+  monkeypatch.setattr(usb, 'identity', lambda config, name: ('user', 'key'))
+
+  def locate(folder, *_):
+    if folder.name != alive:
+      raise ConnectionError
+    return 'here'
+
+  monkeypatch.setattr(usb, 'locate', locate)
+  assert usb.login(tmp_path, None, USB, [ADDR]) == 'here'
+  assert usb.names(tmp_path)[2:] == tuple(names) and (usb.directory(tmp_path, names[1]) / usb.ERASED).exists()
+
+
 @pytest.mark.parametrize('row', [[], [{'dev': 'wlan0', 'prefsrc': host.GATEWAY}], [{'dev': USB, 'prefsrc': '10.0.0.1'}],
                                  [{'dev': USB, 'prefsrc': host.GATEWAY, 'gateway': '10.0.0.1'}]])
 def test_cannot_route_ssh_over_lan(monkeypatch, row):

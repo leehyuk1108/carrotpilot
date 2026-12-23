@@ -7,6 +7,7 @@ from pathlib import Path
 import random
 import re
 import struct
+import threading
 import time
 import types
 
@@ -427,6 +428,89 @@ def test_the_last_look_is_right_before_the_first_write(image, event):
   assert image.path.read_bytes() == before and image.source.halt
 
 
+@pytest.mark.parametrize('wait', [60, 1500, 3300])
+def test_a_drive_between_a_download_and_its_write_costs_no_patience(image, wait):
+  """Back home the first request may fail while the network comes up."""
+  now, off, failures = [0.], [True], []
+
+  def sleep(seconds):
+    now[0] += wait / 5
+    off[0] = now[0] > wait
+    time.sleep(.02)  # The download threads need a moment of real time.
+
+  job = image.job(safe=lambda: off[0], clock=lambda: now[0], sleep=sleep)
+  opener, store, stored = image.source.opener, job.store, []
+  names = [row['packed_sha256'] + '.zst' for row in image.manifest['pieces']]
+  late = set(names[4:]) - set(names[:4])  # The car starts when the fourth has arrived.
+  gate = job.gate
+
+  def look(online=False):
+    if len(stored) == 3 and not online and not failures:
+      off[0] = False
+      failures.append(1)
+    return gate(online)
+
+  @contextlib.contextmanager
+  def flaky(url):
+    if len(failures) == 1 and now[0] > wait:
+      failures.append(1)
+      raise OSError('no route')
+    with opener(url) as response:
+      if not failures and url.rsplit('/', 1)[1] in late:
+
+        def read(n):  # Still on the way when the car starts.
+          for _ in range(1000):
+            if image.source.halt:
+              return b'x'
+            time.sleep(.005)
+          pytest.fail('It went on')
+        yield types.SimpleNamespace(read=read)
+      else:
+        yield response
+
+  job.gate, job.store, image.source.opener = look, lambda piece, raw: (stored.append(1), store(piece, raw)), flaky
+  job.write()
+  assert len(failures) == 2 and image.content() == image.raw
+
+
+def test_the_wait_after_a_failure_also_stops_the_other_download(image):
+  """One download failed, the other still runs, and the network turns into mobile data meanwhile."""
+  link, halted, stuck, failed, waits = ['wifi'], [], threading.Event(), [], []
+  pieces = image.manifest['pieces']
+  opener = image.source.opener
+
+  @contextlib.contextmanager
+  def mixed(url):
+    if pieces[2]['packed_sha256'] in url and not failed:
+      assert stuck.wait(5)
+      failed.append(1)
+      raise OSError('reset')
+    with opener(url) as response:
+      if pieces[3]['packed_sha256'] in url and not stuck.is_set():
+        stuck.set()
+
+        def read(n):
+          for _ in range(1000):
+            if image.source.halt:
+              halted.append(link[0])
+              return b'x'
+            time.sleep(.005)
+          pytest.fail('It went on')
+        yield types.SimpleNamespace(read=read)
+      else:
+        yield response
+
+  def sleep(seconds):
+    waits.append(image.source.halt)
+    link[0] = 'wifi' if halted else 'mobile'
+    time.sleep(.01)
+
+  image.source.opener = mixed
+  job = image.job(link=lambda: link[0], sleep=sleep)
+  job.write()
+  assert halted == ['mobile'] and failed and waits[:2] == [False, True] and image.content() == image.raw
+
+
 def test_a_running_download_stops_with_the_permission(image):
   reads = []
 
@@ -650,33 +734,47 @@ def test_only_the_erased_disk_loses_its_pairing(prepared):
   disk.forget(state, {**INFO, 'size': 1 << 40}, table)
   assert v3_usb.names(state)[2] == names[2]
   # A copy that even has the same size, in the same enclosure, cannot be told apart. The keys only move to the end.
-  disk.forget(state, INFO, table)
+  disk.forget(state, {**INFO, 'serial': 'another enclosure'}, table)
   assert v3_usb.names(state)[2] == names[1] and names[2] in v3_usb.names(state)[3:] and (v3_usb.directory(state, names[2]) / 'config.json').is_file()
 
 
 def test_registrations_of_erased_disks_do_not_pile_up(prepared):
-  state, made = prepared.state, []
-  for index in range(7):
-    name = f'disk-{index:08x}'
-    disk.register(state, name, manage_jetson.init_key(prepared.root / f'k{index}'), INFO, f'table-{index}', '1')
-    disk.forget(state, INFO, f'table-{index}')
-    made.append(name)
-    for old, folder in enumerate(made):
-      if (state / 'v3' / folder).exists():
-        os.utime(state / 'v3' / folder, (old, old))
-  left = v3_usb.names(state)[2:]
-  assert left == tuple(reversed(made[-disk.ERASED_KEPT:]))
+  """The four that were erased last stay, in that order. A copy of one of them counts as erased again."""
+  state, now = prepared.state, [1e9]
+  names = {letter: f'disk-{index:08x}' for index, letter in enumerate('ABCDEFG')}
+  for letter, name in names.items():
+    disk.register(state, name, manage_jetson.init_key(prepared.root / letter), INFO, f'table-{letter}', '1')
+  for letter in 'ABCDAEF':
+    disk.forget(state, INFO, f'table-{letter}')
+    for path in (state / 'v3').glob('disk-*/' + v3_usb.ERASED):
+      if path.stat().st_mtime > 1.1e9:  # Now has a coarse clock.
+        now[0] += 1
+        os.utime(path, (now[0], now[0]))
+  assert v3_usb.names(state)[2:] == tuple(names[letter] for letter in 'GFEAD')
 
 
-def test_a_disk_that_leaves_before_the_table_keeps_no_registration(prepared):
+@pytest.mark.parametrize('how', ['lost', 'cancel', 'car'])
+def test_nothing_starts_after_a_problem_right_before_the_table(prepared, how):
   image, state = prepared.image, prepared.state
-  job = image.job()
+  off, now = [True], [0.]
+  job = image.job(safe=lambda: off[0], clock=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + 600))
   job.write()
-  read = job.device.read
-  job.device.read = lambda offset, length: read(offset, length) if offset < 40 * MIB else (_ for _ in ()).throw(disk.DiskError('lost'))
-  with pytest.raises(disk.DiskError, match='lost'):
+  real, before = job.device.read, None
+
+  def read(offset, length):
+    nonlocal before
+    if offset < 40 * MIB:
+      return real(offset, length)
+    before = image.path.read_bytes()
+    if how == 'lost':
+      raise disk.DiskError('lost')
+    off[0], job.stopping = how != 'car', how == 'cancel'
+    return real(offset, length)
+
+  job.device.read = read
+  with pytest.raises((disk.DiskError, disk.Cancelled)):
     disk.finish(job, 'x', state)
-  assert v3_usb.names(state) == v3_usb.BOARDS and layout.parse(image.path.read_bytes()[:MIB]) is None
+  assert v3_usb.names(state) == v3_usb.BOARDS and image.path.read_bytes() == before and layout.parse(before[:MIB]) is None
 
 
 @pytest.mark.parametrize('broken', ['read', 'different'])

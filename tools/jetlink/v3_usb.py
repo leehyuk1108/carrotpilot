@@ -1,5 +1,6 @@
 """Comma-side, USB-only SSH to a JetLink V3 host. Keep protected V2 enrollment separate."""
 import argparse
+import contextlib
 import io
 import json
 import os
@@ -58,8 +59,12 @@ ERASED = 'erased'  # jetson_disk.py wrote over this disk.
 
 def names(state):
   """Every Jetson that this comma may know: the two paired by hand, then the disks made here, the newest first and erased ones last."""
+  def order(path):
+    erased = (path / ERASED).exists()
+    return erased, -(path / ERASED if erased else path).stat().st_mtime, path.name
+
   disks = [path for path in (state / 'v3').glob('disk-*') if net.DISK.fullmatch(path.name) and path.is_dir() and not path.is_symlink()]
-  return (*BOARDS, *(path.name for path in sorted(disks, key=lambda path: ((path / ERASED).exists(), -path.stat().st_mtime, path.name))))
+  return (*BOARDS, *(path.name for path in sorted(disks, key=order)))
 
 
 def directory(state, board):
@@ -153,9 +158,12 @@ def login(state, board, usb, peers):
       continue
     usable = True
     try:
-      return locate(folder, user, usb, peers)
+      found = locate(folder, user, usb, peers)
     except ConnectionError:
       continue
+    with contextlib.suppress(OSError):
+      (folder / ERASED).unlink(missing_ok=True)  # It was a copy that was erased. This one is alive.
+    return found
   if broken and not usable:
     raise broken
   raise ConnectionError('No enrolled Jetson V3 on USB')

@@ -8,6 +8,7 @@ import shutil
 import sys
 import tarfile
 import types
+import uuid
 
 import pytest
 
@@ -54,10 +55,16 @@ class Jetson:
       monkeypatch.setattr(update, name, run_dir / name.lower())
     self.run_dir, self.inactive, self.drills = run_dir, set(), True
     self.dead = False
+    self.boots()
     monkeypatch.setattr(update, 'run', self.run)
     monkeypatch.setattr(update, 'ok', lambda *a: self.run(*a) is not None)
     monkeypatch.setattr(update.time, 'monotonic', lambda: self.now)
     monkeypatch.setattr(update.time, 'sleep', lambda _: None)
+
+  def boots(self):
+    path = self.root / 'proc/sys/kernel/random/boot_id'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f'{uuid.uuid4()}\n')
 
   def run(self, *args, timeout=None):
     self.calls.append(args)
@@ -79,6 +86,7 @@ class Jetson:
     for path in self.run_dir.iterdir():
       path.unlink()
     self.now = uptime
+    self.boots()
     note = self.root / update.UNCONFIRMED[1:]
     return update.boot(self.files) if note.exists() else None
 
@@ -291,6 +299,14 @@ def test_the_last_word_before_anything_changes(jetson, monkeypatch):
     patch.setattr(update.shutil, 'disk_usage', lambda _: types.SimpleNamespace(free=1 << 20, total=1 << 40))
     with pytest.raises(ValueError, match='space'):
       update.apply(jetson.files, waiting(jetson))
+  # It fills up while everything is prepared.
+  full = []
+  with monkeypatch.context() as patch:
+    patch.setattr(update.shutil, 'disk_usage', lambda _: types.SimpleNamespace(free=1 << (20 if full else 30), total=1 << 40))
+    with pytest.raises(ValueError, match='space'):
+      update.apply(jetson.files, waiting(jetson), lambda: not full.append(1))
+  assert full and {n: v for n, v in jetson.tree().items() if not n.startswith('opt/hl-jetson/incoming')} == before
+  assert not [call for call in jetson.calls if call[0] == 'systemd-run']
   monkeypatch.setattr(update, 'drill', lambda files: {})  # A program that does nothing and says that all is well.
   with pytest.raises(ValueError, match='way back'):
     update.apply(jetson.files, waiting(jetson))
@@ -372,7 +388,7 @@ def test_a_failing_repair_at_a_start_goes_on(jetson, monkeypatch, failure):
       patch.setattr(update, 'recover', lambda *_: (_ for _ in ()).throw(PowerCut))
       with pytest.raises(PowerCut):
         go(jetson, bundle(None))
-    assert update.marker(jetson.files) == {**update.marker(jetson.files), 'start': False, 'tried': False}
+    assert update.marker(jetson.files) == {**update.marker(jetson.files), 'start': False, 'tried': ''}
   else:
     go(jetson, bundle(None))
   if failure == 'note':  # The trial cannot be noted, so there is none.
@@ -407,6 +423,30 @@ def test_a_failing_repair_at_a_start_goes_on(jetson, monkeypatch, failure):
   monkeypatch.setattr(update.Files, 'put', real)
   assert jetson.start()['restored'] and jetson.start() is None
   assert {name: value for name, value in jetson.tree().items() if not name.startswith('opt/hl-jetson/incoming')} == before
+
+
+def test_every_file_is_proven_by_something():
+  """A new file in a bundle needs a start or the restart of a service. Only these two need neither."""
+  base = {'components': {}, 'server_version': release.SERVER['version']}
+  for path in {**release.base_files(), **release.base_links()}:
+    assert update.STARTS.fullmatch(path) or update.changed({path}, base) or path in (update.AGENT, '/etc/udev/rules.d/73-hl-cluster.rules'), path
+
+
+def test_a_later_start_is_never_confirmed(jetson, monkeypatch):
+  """The Jetson started once more before anybody confirmed, and the way back could not write. Then everything works again."""
+  finish(jetson, bundle())
+  before = jetson.tree()
+  program(monkeypatch)
+  result = go(jetson, bundle(None))
+  assert jetson.start()['trying'] == result['id']
+  with monkeypatch.context() as patch:
+    patch.setattr(update.Files, 'put', lambda *_, **kw: (_ for _ in ()).throw(OSError('no space')))
+    with pytest.raises(OSError, match='space'):
+      jetson.start()
+  assert update.marker(jetson.files)['start'] and update.marker(jetson.files)['tried']
+  with pytest.raises(ValueError, match='trial is over'):
+    update.confirm(jetson.files, result['id'])
+  assert update.again(jetson.files)['reboot'] and jetson.start()['restored'] and jetson.tree() == before
 
 
 @pytest.mark.parametrize('damage', [b'', b'{', b'[]', b'{"id": "x"}', b'{"since": 1}', b'\xff\xfe'])
