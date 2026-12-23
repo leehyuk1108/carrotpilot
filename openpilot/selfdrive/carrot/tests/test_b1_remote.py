@@ -81,6 +81,7 @@ def test_outside_and_cabin_temperature():
   c.take([frame(0x440000, '00000000000000'), frame(0x424000, '000000')], False, 2000, None)
   assert c.data(True)['details']['climate'] == same                                # 빈 값은 버린다
   c.take([frame(0x440000, '10000000504a2d'), frame(0x424000, '043c3c')], False, 2000, None)
+  c.settle_cabin(2010)
   assert c.data(True)['details']['climate'] == {'outsideC': -10.0, 'cabinC': -3.0, 'ceilingC': -3.0, 'cabinAt': 2000_000}
   assert car(**{'0x424000': '055c7f'}).data(True)['details'].get('climate') is None  # 무효 표시
 
@@ -813,12 +814,46 @@ def test_climate_of_a_remote_start():
 def test_a_parked_car_keeps_telling_its_cabin(tmp_path):
   c = car(**RUN)
   c.take([frame(0x440000, '08000000837c40'), frame(0x242000, '00')], False, 2000, None)                              # 08: 시동이 꺼진 뒤에도 차가 알려 주는 값
+  c.settle_cabin(2010)
   assert c.data(False)['details']['climate'] == {'outsideC': 5.5, 'cabinC': 22.0, 'ceilingC': 22.0, 'cabinAt': 2000_000, 'on': False}
   c.take([frame(0x440000, '08000000000000')], False, 3000, None)                                                     # 막 깰 때의 빈 값
   assert c.data(False)['details']['climate']['ceilingC'] == 22.0
   c.path = tmp_path / 'car.json'
   c.save()
   assert CarState(c.path).data(False)['details']['climate']['ceilingC'] == 22.0
+
+
+def test_the_wrong_cabin_value_of_a_car_that_just_woke_is_not_shown():
+  c = car(**{'0x440000': '08000000526f37'})
+  shown = lambda: c.data(False)['details']['climate']['ceilingC']  # noqa: E731
+  tell = lambda at, raw: c.take([frame(0x440000, raw)], False, at, None)  # noqa: E731
+  assert shown() == 15.5
+  for at, raw in ((1460, '08000000506633'), (1460.2, '08000000506633'), (1462, '08000000506d36')):                    # 12/23 15:51 이 차: 11.0, 11.0, 14.5
+    tell(at, raw)
+    assert shown() == 15.5
+  tell(1470, '08000000506d36')
+  assert shown() == 14.5 and c.data(False)['details']['climate']['cabinAt'] == 1470_000
+  tell(1472, '08000000526f37')                                                                                       # 깨어 있는 동안은 오는 대로
+  assert shown() == 15.5
+  tell(1500, '08000000506633')
+  c.settle_cabin(1509.9)
+  assert shown() == 15.5
+  c.settle_cabin(1510)                                                                                               # 그 뒤로 조용하면 마지막 값
+  assert shown() == 11.0 and c.cabin is None
+
+
+def test_a_cabin_value_that_dips_while_the_engine_starts_is_not_shown():
+  c, seen = car(**{'0x440000': '08000000526432'}), []
+  for at, raw in ((1002, '08000000525d2e'), (1003, '100000005e5f2e'), (1004, '100000005f6531'), (1012, '100000005f6431'), (1014, '100000005f6331')):   # 12/23 18:36 이 차
+    c.take([frame(0x440000, raw)], False, at, None)
+    seen.append(c.data(False)['details']['climate']['ceilingC'])
+  assert seen == [10.0, 10.0, 10.0, 10.0, 9.5]
+
+
+def test_a_cabin_value_read_later_from_the_board_is_believed_at_once():
+  c = car(**{'0x440000': '08000000526f37'})
+  c.take([frame(0x440000, '08000000506d36', ms=40_000)], True, 2000, 100)                                            # 보드가 60초 전에 받아 둔 값
+  assert c.data(False)['details']['climate'] == c.data(False)['details']['climate'] | {'ceilingC': 14.5, 'cabinAt': 1940_000}
 
 
 # ── 활동 기록 ──

@@ -60,6 +60,10 @@ HANDLE_OPENS_S = 5    # 누른 뒤 이 안에 풀리면 차가 스스로 연 것
 REAR_AGAIN_S = 0.3   # 후진하는 동안 값이 그대로여도 이만큼마다 다시 적는다. 외장 계기판은 1초 넘은 값을 버린다
 DRIVE_READ_S = 10    # 시동이 켜진 동안 보드의 값을 한 번에 읽는 사이. 실시간으로 받지 않아 진동·깜빡이에 자리가 남는다
 FORCED_S = 3         # 잠긴 채 문이 열리고 이만큼 지나도 잠겨 있으면 알린다. 안에서 열면 그 사이에 잠금이 풀린다
+CEILING = 0x440000
+CABIN_QUIET_S = 10   # 차가 막 깨면 첫 2~3초, 시동이 걸리면 7초쯤 실내 온도가 2~6도 틀리게 온다(12/22~23 기록). 이만큼 조용하다 온 값이나
+CABIN_JUMP = 3       # 갑자기 이만큼(0.5도 단위) 바뀐 값은
+CABIN_SETTLE_S = 10  # 이만큼 지난 뒤의 값부터 믿는다
 SETTLE_S = 0.4       # 문·시동 명령 뒤 차체 제어기가 새 상태를 알리는 시간
 WAKE_LIMIT_S = 55   # 자던 동글에 붙기까지. 서버는 90초 안에 결과가 없으면 '모름'으로 알린다
 # 이름: (ID, 자리, 배율, 더하기, 무효 표시). ID는 우선순위와 보낸 모듈을 뺀 29비트 가운데 부분이다. 맥 앱 CarStatus와 같은 자리.
@@ -112,6 +116,8 @@ class CarState:
   def __init__(self, path=None):
     self.path, self.seen, self.dongle = path, {}, {}
     self.alone = False   # 보드가 없는 콤마. Remote가 정한다
+    self.cabin = None         # 아직 믿지 않는 실내 온도: (믿을 때, 받은 때, 값)
+    self.cabin_heard = None   # 실내 온도를 마지막으로 들은 때
     self.known, self.events, self.asked, self.opened = {}, [], {}, None   # 마지막으로 안 상태, 아직 안 올린 활동, 우리가 시킨 것, 잠긴 채 열린 문
     with suppress(OSError, ValueError, TypeError, AttributeError):
       d = json.loads(Path(path).read_text())
@@ -153,7 +159,26 @@ class CarState:
           continue
         at = min(now, now - uptime + f.board_ms / 1000)
       if ident in IDS and len(f.data) and self.usable(ident, f.data) and (ident not in self.seen or at >= self.seen[ident][0]):
-        self.seen[ident] = at, bytes(f.data)
+        if ident == CEILING:
+          self.hear_cabin(at, bytes(f.data))
+        else:
+          self.seen[ident] = at, bytes(f.data)
+    self.settle_cabin(now)
+
+  def hear_cabin(self, at, data):
+    """막 깬 차가 보냈거나 갑자기 바뀐 실내 온도는 자리 잡을 때까지 들고만 있고, 그동안은 앞 값을 그대로 보인다."""
+    before, shown = self.seen.get(CEILING, (None, None))
+    heard, self.cabin_heard = self.cabin_heard or before, at
+    if self.cabin:
+      self.cabin = self.cabin[0], at, data
+    elif shown and (at - heard >= CABIN_QUIET_S or abs(data[-2] - shown[-2]) >= CABIN_JUMP):
+      self.cabin = at + CABIN_SETTLE_S, at, data
+    else:
+      self.seen[CEILING] = at, data
+
+  def settle_cabin(self, now):
+    if self.cabin and now >= self.cabin[0]:
+      self.seen[CEILING], self.cabin = self.cabin[1:], None
 
   def hear(self, frames, now):
     """고속 CAN에서 들은 {ID: 값}."""
@@ -1079,7 +1104,9 @@ class Remote:
 
   async def upload(self, force=False):
     self.car.note_lock(LOCK_STATUS)
-    now, observed = self.clock(), self.car.observed()
+    now = self.clock()
+    self.car.settle_cabin(now)   # 차가 곧 다시 조용해져도 마지막에 자리 잡은 값을 쓴다
+    observed = self.car.observed()
     if observed is None:
       return
     changed = self.car.notice(now, self.onroad is False)
