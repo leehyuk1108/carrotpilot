@@ -447,8 +447,8 @@ def test_explicit_commands_search_both_directions_but_services_do_not(tmp_path, 
   now.gadget, now.reverse = True, False  # Chosen a moment ago: the old cable is still live.
   assert links(True) == [gadget]
   now.gadget = False
-  with pytest.raises(ValueError, match='no carrier'):
-    links(True)
+  with pytest.raises(ConnectionError, match='No Jetson on USB .*no carrier'):
+    links(True)  # Every reason why there is no cable reads as "not connected".
   now.gadget = now.reverse = True
   assert links(True) == [gadget, reverse]
   tried = []
