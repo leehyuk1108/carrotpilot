@@ -392,12 +392,12 @@ function syncCarPickerChrome() {
   if (carPickerMode === "models" && carPickerMaker) {
     appCarPickerTitle.textContent = carPickerMaker;
     const arr = (CARS?.makers && CARS.makers[carPickerMaker]) ? CARS.makers[carPickerMaker] : [];
-    appCarPickerMeta.textContent = `${arr.length} ${getUIText("models", "Models")}`;
+    appCarPickerMeta.textContent = getUIText("car_model_count", "Models: {count}", { count: arr.length });
     appCarPickerClose.textContent = getUIText("back", "Back");
     return;
   }
   appCarPickerTitle.textContent = getUIText("car_select", "Car Select");
-  appCarPickerMeta.textContent = currentLabel;
+  appCarPickerMeta.textContent = currentLabel === "-" ? "" : currentLabel;
   appCarPickerClose.textContent = getUIText("cancel", "Cancel");
 }
 

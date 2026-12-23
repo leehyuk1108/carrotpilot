@@ -21,7 +21,7 @@
 
   const strings = {
     en: {
-      title: "Carrot Remote Terminal", pin: "PIN required", connect: "Connect", connecting: "Connecting...",
+      title: "HL Pilot Remote Terminal", pin: "PIN required", connect: "Connect", connecting: "Connecting...",
       connected: "connected", disconnected: "Disconnected", unavailable: "Session unavailable",
       approveEach: "Approve each · {seconds}s", allowAll: "Full control", viewOnly: "View only", hostAway: "Host is not viewing terminal",
       waiting: "Waiting for owner approval", approved: "Approved · sending to terminal", running: "Sent to terminal",
@@ -33,7 +33,7 @@
       hostActor: "Host", typing: "Typing",
     },
     ko: {
-      title: "Carrot 원격 터미널", pin: "PIN 필요", connect: "연결", connecting: "연결 중...",
+      title: "HL Pilot 원격 터미널", pin: "PIN 필요", connect: "연결", connecting: "연결 중...",
       connected: "연결됨", disconnected: "연결 끊김", unavailable: "사용할 수 없는 세션입니다",
       approveEach: "명령별 승인 · {seconds}초", allowAll: "전체 제어", viewOnly: "보기 전용", hostAway: "호스트가 터미널을 보고 있지 않습니다",
       waiting: "소유자 승인 대기 중", approved: "승인됨 · 터미널로 전송 중", running: "터미널로 전송됨",
@@ -45,7 +45,7 @@
       hostActor: "호스트", typing: "입력 중",
     },
     zh: {
-      title: "Carrot 远程终端", pin: "需要 PIN", connect: "连接", connecting: "正在连接...",
+      title: "HL Pilot 远程终端", pin: "需要 PIN", connect: "连接", connecting: "正在连接...",
       connected: "已连接", disconnected: "已断开", unavailable: "会话不可用",
       approveEach: "逐条批准 · {seconds}秒", allowAll: "完全控制", viewOnly: "仅查看", hostAway: "车主未查看终端",
       waiting: "等待车主批准", approved: "已批准 · 正在发送", running: "已发送到终端",

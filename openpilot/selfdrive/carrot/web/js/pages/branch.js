@@ -221,7 +221,7 @@ function isBranchGroupOpen(group) {
 }
 
 function branchCountLabel(count) {
-  return count === 1 ? "1 branch" : `${count} branches`;
+  return getUIText("branch_count", "Branches: {count}", { count });
 }
 
 async function loadBranchesAndShow() {
@@ -248,7 +248,7 @@ async function loadBranchesAndShow() {
     syncBranchRemoteContext(j);
     BRANCHES = normalizeBranchItems(j);
     CURRENT_BRANCH_NAME = (j.current_branch || "").trim();
-    appBranchPickerMeta.textContent = `${BRANCHES.length} branches`;
+    appBranchPickerMeta.textContent = branchCountLabel(BRANCHES.length);
 
     renderBranchList();
   } catch (e) {
@@ -286,7 +286,7 @@ function renderBranchList() {
 
     const title = document.createElement("span");
     title.className = "app-branch-picker__groupTitle";
-    title.textContent = group.title;
+    title.textContent = group.key === "local" ? getUIText("branch_group_local", "On this device") : group.title;
     head.appendChild(title);
 
     const count = document.createElement("span");
@@ -339,7 +339,7 @@ async function onSelectBranch(item) {
   const branch = String(item?.ref || item || "").trim();
   closeBranchPicker(true);
   if (!await appConfirm((UI_STRINGS[LANG].checkout_confirm || "Switch to this branch?") + `\n\n${branch}`, {
-    title: "git checkout",
+    title: getUIText("branch_select", "Select Branch"),
   })) return;
 
   try {

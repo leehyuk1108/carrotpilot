@@ -107,7 +107,7 @@
 .carrot-bt-dialog .bt-pill--ink:active { background: color-mix(in srgb, var(--bt-ink) 82%, var(--bt-card)); }
 .carrot-bt-dialog .bt-pill:disabled { opacity: 0.4; cursor: default; }
 .carrot-bt-dialog .bt-link {
-  padding: 2px 0; border: 0; background: none; color: var(--bt-ink2); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+  min-height: 36px; margin: -6px 0; padding: 8px 0; border: 0; background: none; color: var(--bt-ink2); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
 }
 .carrot-bt-dialog .bt-link--danger { color: var(--bt-danger); }
 .carrot-bt-dialog .bt-link:disabled { opacity: 0.45; cursor: default; }

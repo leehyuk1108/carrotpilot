@@ -38,7 +38,7 @@
   /* Wanted Sans everywhere (user request 2026-11-27; bundled in /assets/fonts), then the system face. */
   --font-sans: "Wanted Sans Variable", "Wanted Sans", -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo",
     "Pretendard Variable", "Pretendard", "Noto Sans KR", "Roboto", system-ui, sans-serif;
-  --font-mono: ui-monospace, "Roboto Mono", SFMono-Regular, Menlo, monospace;
+  --font-mono: ui-monospace, "Roboto Mono", SFMono-Regular, Menlo, "Wanted Sans Variable", "Wanted Sans", monospace; /* Korean in a code font falls back to the body font */
   --fs-headline: 24px;
   --fs-title-lg: 20px;
   --fs-title-md: 18px;

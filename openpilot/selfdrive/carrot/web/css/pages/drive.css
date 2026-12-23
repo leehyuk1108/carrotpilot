@@ -1022,11 +1022,11 @@ body[data-page="carrot"] #driveHudCard.driveHudCard--loading {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: 8px;
+  border-radius: 14px;
   border: 1px solid color-mix(in srgb, var(--md-outline-var) 58%, rgba(255, 255, 255, 0.16));
   background: color-mix(in srgb, var(--md-surface-cont-h) 82%, rgba(0, 0, 0, 0.52));
   color: rgba(255, 255, 255, 0.96);
-  font-family: var(--font-mono);
+  font-family: inherit;
   font-size: 12px;
   font-weight: 900;
   line-height: 1;
@@ -1071,8 +1071,6 @@ body[data-page="carrot"] #driveHudCard.driveHudCard--loading {
 /* the drive slot fills the screen (src/features/drive/core/fullscreen.js) */
 .carrot-stage__controlBtn--fullscreen {
   order: 5;
-  width: var(--carrot-stage-control-height);
-  min-width: var(--carrot-stage-control-height);
   padding: 0;
 }
 
@@ -1112,7 +1110,7 @@ body[data-page="carrot"] #driveHudCard.driveHudCard--loading {
   padding: 0 4px;
   color: var(--md-on-surface);
   font-size: 15px;
-  font-weight: 850;
+  font-weight: 600;
   line-height: 1.2;
 }
 
@@ -1122,7 +1120,7 @@ body[data-page="carrot"] #driveHudCard.driveHudCard--loading {
   padding: 2px 4px 0;
   color: var(--md-on-surface);
   font-size: 14px;
-  font-weight: 800;
+  font-weight: 600;
 }
 
 .web-sound-dialog__volume-head {
@@ -1133,13 +1131,13 @@ body[data-page="carrot"] #driveHudCard.driveHudCard--loading {
 }
 
 .web-sound-dialog__volume-head output {
-  color: var(--md-primary);
+  color: var(--md-on-surface);
   font-variant-numeric: tabular-nums;
 }
 
 .web-sound-dialog__volume-slider {
   width: 100%;
-  accent-color: var(--md-primary);
+  accent-color: var(--md-on-surface);
 }
 
 .web-sound-dialog__sample {
@@ -1148,7 +1146,7 @@ body[data-page="carrot"] #driveHudCard.driveHudCard--loading {
   padding: 2px 4px 0;
   color: var(--md-on-surface);
   font-size: 14px;
-  font-weight: 800;
+  font-weight: 600;
 }
 
 /* Keep the web-sound dialog body scrollbar space reserved too, so nothing shifts
@@ -1179,29 +1177,31 @@ body[data-page="carrot"] #driveHudCard.driveHudCard--loading {
   display: flex;
   align-items: center;
   justify-content: center;
-  border: 1px solid var(--popup-item-border);
-  border-radius: var(--popup-item-radius);
-  background: var(--popup-item-bg);
+  border: 0;
+  border-radius: 999px;
+  background: var(--c-fill);
   color: var(--md-on-surface);
+  font-family: inherit;
   font-size: 12.5px;
-  font-weight: 750;
-  line-height: 1.15;
+  font-weight: 500;
+  line-height: 1.2;
+  word-break: keep-all;
   text-align: center;
   cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .web-sound-dialog__sample-option:hover,
 .web-sound-dialog__sample-option:focus-visible {
-  border-color: color-mix(in srgb, var(--md-primary) 38%, var(--md-outline-var));
-  background: color-mix(in srgb, var(--popup-item-bg) 90%, var(--md-primary));
+  background: var(--c-fill-press);
   outline: none;
 }
 
 .web-sound-dialog__sample-option.is-current {
-  border-color: var(--popup-item-active-border);
-  background: var(--popup-item-active-bg);
-  color: var(--md-primary);
-  font-weight: 850;
+  background: var(--md-on-surface);
+  color: var(--md-surface-cont);
+  font-weight: 650;
 }
 
 .web-sound-dialog__sample-actions {
@@ -1218,13 +1218,16 @@ body[data-page="carrot"] #driveHudCard.driveHudCard--loading {
 }
 
 .web-sound-dialog__sample-play {
+  border: 0;
+  border-radius: 999px;
+  background: var(--c-fill-press);
   display: inline-flex;
   align-items: center;
   gap: 8px;
 }
 
 .web-sound-dialog__sample-play-icon {
-  color: var(--md-primary);
+  color: inherit;
   font-size: 12px;
 }
 

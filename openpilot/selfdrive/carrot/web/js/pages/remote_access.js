@@ -27,7 +27,7 @@ const REMOTE_ACCESS_ERRORS = {
 function renderRemoteAccessPanel() {
   return `<section id="remoteAccessPanel" class="remote-support" aria-label="원격 접속">
     <div class="remote-support__heading"><h3>원격 접속</h3><span id="remoteAccessState" role="status">확인 중</span></div>
-    <p class="remote-support__message">켜 두면 테일스케일이나 핫스팟 없이 어디서든 아래 주소로 이 기기의 당근웹을 열 수 있습니다. 원격으로 열면 원격 비밀번호를 물어보고, 설정 바꾸기·블랙박스 영상·로그 전송은 원격에서도 되고, 터미널·업데이트·재부팅·RC 원격제어처럼 위험한 기능과 당근비전 실시간·리플레이는 막힙니다. 설정은 주행 중에도 바뀌니 운전자가 모르는 변경이 없게 조심하세요.</p>
+    <p class="remote-support__message">켜 두면 테일스케일이나 핫스팟 없이 어디서든 아래 주소로 이 기기의 웹설정을 열 수 있습니다. 원격으로 열면 원격 비밀번호를 물어보고, 설정 바꾸기·블랙박스 영상·로그 전송은 원격에서도 되고, 터미널·업데이트·재부팅·RC 원격제어처럼 위험한 기능과 비전 실시간·리플레이는 막힙니다. 설정은 주행 중에도 바뀌니 운전자가 모르는 변경이 없게 조심하세요.</p>
     <dl class="remote-support__details">
       <div><dt>주소</dt><dd id="remoteAccessShortUrl">-</dd></div>
       <div><dt>로그인 중</dt><dd id="remoteAccessSessions">-</dd></div>
@@ -125,7 +125,7 @@ async function refreshRemoteAccess(generation = remoteAccessGeneration) {
       remoteAccessSetText("remoteAccessState", "원격으로 보는 중");
       const local = document.getElementById("remoteAccessLocal");
       if (local) local.hidden = true;
-      remoteAccessSetText("remoteAccessMessage", "원격 비밀번호와 켜고 끄기는 기기와 같은 망(와이파이·테일스케일)에서 연 당근웹에서만 바꿀 수 있습니다.");
+      remoteAccessSetText("remoteAccessMessage", "원격 비밀번호와 켜고 끄기는 기기와 같은 망(와이파이·테일스케일)에서 연 웹설정에서만 바꿀 수 있습니다.");
       return;
     }
     remoteAccessSetText("remoteAccessState", "확인 실패");

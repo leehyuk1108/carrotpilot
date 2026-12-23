@@ -705,13 +705,13 @@
 .tools-console-log__updateStat--add {
   border-color: color-mix(in srgb, #46d17f 36%, transparent);
   background: color-mix(in srgb, #46d17f 13%, transparent);
-  color: color-mix(in srgb, #68e49a 84%, var(--md-on-surface));
+  color: var(--md-success);
 }
 
 .tools-console-log__updateStat--delete {
   border-color: color-mix(in srgb, #ff7373 34%, transparent);
   background: color-mix(in srgb, #ff7373 12%, transparent);
-  color: color-mix(in srgb, #ff8a8a 82%, var(--md-on-surface));
+  color: var(--c-danger);
 }
 
 .tools-console-log__detailWrap {

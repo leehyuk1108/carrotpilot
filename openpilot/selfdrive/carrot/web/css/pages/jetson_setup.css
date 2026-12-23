@@ -1,10 +1,10 @@
 /* Tools › Jetson. The rows are the ordinary tools rows; only the opened panel is new. */
 #pageTools #jetsonSetup [hidden], #pageTools #jetsonSetup[hidden] { display: none !important; }
 #pageTools .jetson-setup__sub { white-space: normal; }
-#pageTools .tools-list > .jetson-setup__row.btn { padding-top: 14px; padding-bottom: 14px; }
+#pageTools #jetsonSetup .tools-list > .jetson-setup__row.btn { padding-top: 14px; padding-bottom: 14px; }
 #pageTools #jetsonUpdateAction { margin-left: 12px; }
-#pageTools .tools-list > .jetson-setup__row.btn[aria-expanded="true"]::after { transform: rotate(135deg); }
-#pageTools .tools-list > #btnJetsonUpdate[hidden] + .jetson-setup__row.btn { background-image: none; }
+#pageTools #jetsonSetup .tools-list > .jetson-setup__row.btn[aria-expanded="true"]::after { transform: rotate(135deg); }
+#pageTools #jetsonSetup .tools-list > #btnJetsonUpdate[hidden] + .jetson-setup__row.btn { background-image: none; }
 #pageTools .jetson-setup { display: grid; gap: 12px; justify-items: start; padding: 2px 18px 18px; color: var(--tl-ink2); font-size: 14px; line-height: 1.5; letter-spacing: -0.01em; }
 #pageTools .jetson-setup p { margin: 0; overflow-wrap: anywhere; }
 #pageTools .jetson-setup strong { color: var(--tl-ink); font-size: 15px; font-weight: 650; }

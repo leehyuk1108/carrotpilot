@@ -515,7 +515,7 @@ async def _remote_response_headers(request: web.Request, response: web.StreamRes
 
 LOGIN_PAGE = """<!doctype html><html lang="ko"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
-<title>당근웹 원격 로그인</title>
+<title>웹설정 원격 로그인</title>
 <style>
 :root{color-scheme:light dark;--bg:#f6f4f1;--fg:#1d1b19;--muted:#6b645d;--card:#fff;--line:#ddd6cf;--accent:#e8731c}
 @media (prefers-color-scheme:dark){:root{--bg:#141210;--fg:#f1ece6;--muted:#a49b92;--card:#1f1c19;--line:#38322c}}
@@ -528,7 +528,7 @@ input{font:inherit;padding:10px 12px;border:1px solid var(--line);border-radius:
 button{font:inherit;padding:10px;border:0;border-radius:10px;background:var(--accent);color:#fff;font-weight:600}
 #msg{min-height:1.2em;color:#d23c2c;font-size:.9rem}
 </style></head><body>
-<form id="f"><h1>당근웹 원격 접속</h1><p>기기에서 정한 원격 비밀번호를 넣으세요.</p>
+<form id="f"><h1>웹설정 원격 접속</h1><p>기기에서 정한 원격 비밀번호를 넣으세요.</p>
 <input id="pw" type="password" autocomplete="current-password" required minlength="8" maxlength="128" autofocus>
 <button type="submit">로그인</button><div id="msg" role="status"></div></form>
 <script>

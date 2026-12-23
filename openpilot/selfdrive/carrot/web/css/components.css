@@ -31,6 +31,8 @@
   min-width: 68px;
   white-space: nowrap;
   align-self: start;
+  border: 0;
+  border-radius: 999px;
 }
 
 .app-branch-picker__list {
@@ -58,16 +60,16 @@
   border: 0;
   background: transparent;
   color: var(--md-on-surface-var);
-  font-family: var(--font-mono);
+  font-family: inherit;
   font-size: 12px;
-  font-weight: 800;
+  font-weight: 700;
   text-align: left;
 }
 
 .app-branch-picker__groupIcon {
   flex: 0 0 auto;
   width: 16px;
-  color: var(--md-primary);
+  color: var(--md-on-surface-var);
   font-size: 11px;
   line-height: 1;
 }
@@ -97,7 +99,7 @@
   gap: var(--sp-sm);
 }
 
-.app-branch-picker__item {
+.app-branch-picker__list .app-branch-picker__item {
   width: 100%;
   margin-bottom: 0;
   display: flex;
@@ -122,6 +124,23 @@
   scrollbar-width: none;
 }
 
+/* Commit subjects in the change log wrap to two lines. Only branch names scroll sideways. */
+.app-dialog__choices .app-branch-picker__label {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.app-branch-picker__hash {
+  margin-right: 8px;
+  color: var(--md-on-surface-var);
+  font-family: var(--font-mono);
+  font-weight: 600;
+}
+
 .app-branch-picker__label::-webkit-scrollbar {
   display: none;
 }
@@ -130,18 +149,18 @@
   flex: 0 0 auto;
   padding: 4px 8px;
   border-radius: var(--r-round);
-  border: 1px solid color-mix(in srgb, var(--md-primary) 42%, transparent);
-  background: var(--md-primary-state-soft);
-  color: var(--md-primary);
+  border: 0;
+  background: color-mix(in srgb, var(--md-on-surface) 10%, transparent);
+  color: var(--md-on-surface-var);
   font-size: 11px;
-  font-weight: 800;
-  letter-spacing: 0.02em;
+  font-weight: 700;
+  letter-spacing: 0;
 }
 
-.app-branch-picker__item.is-current {
+.app-branch-picker__list .app-branch-picker__item.is-current {
   border-color: var(--popup-item-active-border);
   background: var(--popup-item-active-bg);
-  color: var(--md-primary);
+  color: var(--md-on-surface);
   font-weight: 800;
 }
 
@@ -153,7 +172,7 @@
   gap: 10px;
 }
 
-.app-car-picker__item {
+.app-car-picker__list .app-car-picker__item {
   font-family: var(--font-sans);
   font-size: var(--fs-body-md);
 }
@@ -646,7 +665,8 @@
     0 1px 0 rgba(0, 0, 0, 0.22),
     inset 0 1px 0 rgba(255, 255, 255, 0.05);
   box-sizing: border-box;
-  font-family: var(--font-mono);
+  font-family: inherit;
+  font-variant-numeric: tabular-nums;
   font-size: 13px;
   font-weight: 900;
   letter-spacing: 0;

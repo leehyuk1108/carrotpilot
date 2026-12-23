@@ -66,7 +66,7 @@ def validate_request(request, mutate=False, *, jetson=False):
   except (ValueError, TypeError, AttributeError):
     if jetson:
       raise web.HTTPForbidden(text='콤마의 로컬 IP 또는 Tailscale IP로 웹설정에 직접 접속해 주세요.') from None
-    raise web.HTTPForbidden(text='Remote setup requires the comma local IP on the same trusted network.') from None
+    raise web.HTTPForbidden(text='같은 와이파이에서 콤마의 로컬 IP로 연 웹설정에서만 할 수 있어요.') from None
 
 
 async def helper(action, body):
@@ -177,7 +177,7 @@ async def action(request):
   except (ValueError, TypeError, KeyError, AttributeError):
     raise web.HTTPBadRequest(text='Invalid operation.') from None
   if tailnet and name not in JETSON_ACTIONS:
-    raise web.HTTPForbidden(text='Remote setup requires the comma local IP on the same trusted network.')
+    raise web.HTTPForbidden(text='같은 와이파이에서 콤마의 로컬 IP로 연 웹설정에서만 할 수 있어요.')
   if state.task and not state.task.done():
     return response({'ok': False, 'error': 'Another remote-support operation is in progress.'}, 409)
   if name == 'key-preview':

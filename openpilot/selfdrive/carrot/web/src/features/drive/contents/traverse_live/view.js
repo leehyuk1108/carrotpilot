@@ -75,6 +75,13 @@ export const CSS = `
 .ctl-idle{position:absolute;left:50%;top:24%;transform:translate(-50%,-50%);text-align:center;color:#8a929a;
   font-size:calc(17 * var(--ctl-u));line-height:1.6;pointer-events:none;max-width:86%}
 .ctl-idle b{color:#eef1f4;font-weight:600}
+/* An upright phone: the clock goes under the close button, and the center notes go below the speed block. */
+.ctl-view.is-portrait .ctl-tl{left:calc(24 * var(--ctl-u))}
+.ctl-view.is-portrait .ctl-tr{right:calc(24 * var(--ctl-u));top:78px}
+.ctl-view.is-portrait .ctl-nav,.ctl-view.is-portrait .ctl-alert{top:calc(276 * var(--ctl-u));max-width:92%;box-sizing:border-box;
+  overflow:hidden;text-overflow:ellipsis}
+.ctl-view.is-portrait .ctl-caption{left:calc(24 * var(--ctl-u));bottom:calc(36 * var(--ctl-u))}
+.ctl-view.is-portrait .ctl-idle{top:34%}
 `;
 
 const TEXT = {
@@ -217,7 +224,9 @@ export function createTraverseLiveView(options = {}) {
     if (w === size.w && h === size.h) return false;
     size = { w, h };
     scene.resize(w, h, Math.min(target.devicePixelRatio || 1, 2));
-    view.style.setProperty('--ctl-u', `${(Math.min(h, w * 9 / 16) / 720).toFixed(4)}px`);
+    const portrait = h > w;
+    view.classList.toggle('is-portrait', portrait);
+    view.style.setProperty('--ctl-u', `${(portrait ? Math.min(w, 560) / 480 : Math.min(h, w * 9 / 16) / 720).toFixed(4)}px`);
     return true;
   }
   const resizeObserver = typeof target.ResizeObserver === 'function' ? new target.ResizeObserver(() => resize()) : null;

@@ -92,17 +92,16 @@
 
   /* ── Toast / Snackbar ──────────────────────────────────────────
      One surface design for every app toast (showAppToast → .app-toast).
-     Values match the carrot-web-push reference exactly (style.css
-     .toast / .toast-ic). The round icon carries the tone color; the
+     Dark in both themes, in the neutral grey of the raised surfaces. The round icon carries the tone color; the
      message text stays white so toasts differ only by glyph/color.
      Default tone == reference "info" (blue i). */
-  --toast-bg: #1b222c;                       /* reference --surface-higher */
+  --toast-bg: #2a2a29;                       /* dark theme --md-surface-cont-hh */
   --toast-fg: #fff;
-  --toast-border: rgba(120, 129, 145, 0.22);
+  --toast-border: rgba(255, 255, 255, 0.08);
   --toast-radius: 16px;
   --toast-shadow: 0 16px 42px rgba(0, 0, 0, 0.55);
   --toast-icon-size: 24px;
-  --toast-icon-fg: #0c0f14;
+  --toast-icon-fg: #111;
   --toast-icon-default: #6ea8ff;             /* same as info */
   --toast-icon-info: #6ea8ff;
   --toast-icon-success: #3fef7d;

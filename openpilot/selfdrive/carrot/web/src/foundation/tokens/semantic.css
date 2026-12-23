@@ -64,7 +64,7 @@
 
   --focus-ring-width: 2px;
   --focus-ring-offset: 2px;
-  --focus-ring-color: color-mix(in srgb, var(--md-primary) 80%, transparent);
+  --focus-ring-color: color-mix(in srgb, var(--md-on-surface) 55%, transparent);
 }
 
 /* Shared design tokens of the 2026-11-27 design: a fill for chips and secondary buttons, hairlines, the third text
@@ -74,7 +74,7 @@
   --c-fill-press: #2e2e2d;
   --c-line: rgba(255, 255, 255, 0.075);
   --c-ink3: #6a6a67;
-  --c-card-shadow: none;
+  --c-card-shadow: 0 0 0 0 transparent; /* a real shadow value: "none" would void every list that adds a ring to it */
   --c-bar: rgba(30, 30, 30, 0.86);
   --c-bar-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
   --c-knob-off: #8d8d89;
@@ -129,7 +129,7 @@ html[data-theme="light"]:is([data-page="setting"], [data-page="tools"], [data-pa
   --c-fill: #ececea;
   --c-fill-press: #e2e2df;
   --c-line: rgba(21, 21, 21, 0.08);
-  --c-ink3: #a5a5a1;
+  --c-ink3: #82827e;
   --c-card-shadow: 0 1px 2px rgba(21, 21, 21, 0.04), 0 6px 20px rgba(21, 21, 21, 0.035);
   --c-bar: rgba(255, 255, 255, 0.84);
   --c-bar-shadow: 0 10px 30px rgba(21, 21, 21, 0.10);
@@ -183,7 +183,7 @@ html[data-theme="light"]:is([data-page="setting"], [data-page="tools"], [data-pa
     --c-fill: #ececea;
     --c-fill-press: #e2e2df;
     --c-line: rgba(21, 21, 21, 0.08);
-    --c-ink3: #a5a5a1;
+    --c-ink3: #82827e;
     --c-card-shadow: 0 1px 2px rgba(21, 21, 21, 0.04), 0 6px 20px rgba(21, 21, 21, 0.035);
     --c-bar: rgba(255, 255, 255, 0.84);
     --c-bar-shadow: 0 10px 30px rgba(21, 21, 21, 0.10);

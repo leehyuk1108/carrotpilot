@@ -29,8 +29,8 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: var(--sp-lg) var(--sp-lg) var(--sp-md);
-  border: 1px solid var(--c-line);
-  border-radius: var(--r-lg);
+  border: 0;
+  border-radius: 22px;
   background: var(--c-sheet, var(--md-surface-cont));
   color: var(--md-on-surface);
   box-shadow: var(--shadow-4);
@@ -89,10 +89,10 @@
   min-width: 3.25rem;
   min-height: 36px;
   padding: 0 var(--sp-sm);
-  border: 1px solid var(--md-stroke-soft);
+  border: 0;
   border-radius: var(--r-round);
-  background: transparent;
-  color: var(--md-on-surface);
+  background: var(--c-fill);
+  color: var(--md-on-surface-var);
   font: inherit;
   font-size: var(--fs-label-md);
   font-variant-numeric: tabular-nums;
@@ -100,10 +100,9 @@
 }
 
 .clip-share__chip.is-on {
-  border-color: var(--md-primary);
-  background: var(--md-primary-state-soft);
-  color: var(--md-primary);
-  font-weight: 700;
+  background: var(--md-on-surface);
+  color: var(--md-surface-cont);
+  font-weight: 650;
 }
 
 .clip-share__chip:disabled {
@@ -182,9 +181,9 @@
   min-width: 0;
   box-sizing: border-box;
   padding: 10px var(--sp-md);
-  border: 1px solid var(--md-stroke-soft);
-  border-radius: var(--r-sm);
-  background: var(--md-surface-cont-l, transparent);
+  border: 0;
+  border-radius: 12px;
+  background: var(--c-fill);
   color: var(--md-on-surface);
   font: inherit;
   font-size: var(--fs-body-sm);
@@ -232,7 +231,7 @@
   flex-direction: column;
   gap: var(--sp-sm);
   padding: var(--sp-md);
-  border-radius: var(--r-md);
+  border-radius: 14px;
   background: var(--c-fill);
 }
 
@@ -303,8 +302,8 @@
   display: flex;
   flex-direction: column;
   gap: var(--sp-xs);
-  padding: var(--sp-sm);
-  border-radius: var(--r-sm);
+  padding: 12px 14px;
+  border-radius: 14px;
   background: var(--c-fill);
 }
 
@@ -339,8 +338,17 @@
   text-decoration: none;
 }
 
+.clip-share :is(.clip-share__shift, .clip-share__actions .btn, .clip-share__itemActions .btn, .clip-share__linkRow .btn) {
+  border-radius: 999px;
+}
+
 .clip-share__empty {
   margin: var(--sp-sm) 0 0;
   color: var(--md-on-surface-var);
   font-size: var(--fs-label-md);
+}
+
+/* The sheet's own fill is the item's background, so the buttons on it take the next step up. */
+.clip-share__itemActions .btn {
+  background: var(--c-fill-press);
 }

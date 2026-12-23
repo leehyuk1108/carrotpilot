@@ -6,7 +6,7 @@
 // docs/carrot_remote_access_20261129.md.
 
 const CARROT_REMOTE_ACCESS = Boolean(window.__CARROT_BOOTSTRAP__ && window.__CARROT_BOOTSTRAP__.remoteAccess);
-const CARROT_REMOTE_VISION_TEXT = "원격 접속에서는 당근비전 실시간 화면을 볼 수 없습니다. 기기와 같은 망(와이파이·테일스케일)에서 열어 주세요.";
+const CARROT_REMOTE_VISION_TEXT = "원격 접속에서는 비전 실시간 화면을 볼 수 없습니다. 기기와 같은 망(와이파이·테일스케일)에서 열어 주세요.";
 const CARROT_REMOTE_REPLAY_TEXT = "원격 접속에서는 주행 리플레이를 볼 수 없습니다. 기기와 같은 망(와이파이·테일스케일)에서 열어 주세요.";
 
 function carrotRemoteVisionBlocked() {
@@ -43,7 +43,7 @@ function carrotRemoteMountNotices() {
       "background:rgba(20,18,16,.9)", "box-shadow:0 6px 24px rgba(0,0,0,.25)",
     ].join(";");
     const text = document.createElement("span");
-    text.textContent = "당근비전 실시간 화면과 주행 리플레이만 원격에서 볼 수 없습니다.";
+    text.textContent = "비전 실시간 화면과 주행 리플레이만 원격에서 볼 수 없습니다.";
     const close = document.createElement("button");
     close.type = "button";
     close.textContent = "닫기";

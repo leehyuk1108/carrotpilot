@@ -43,13 +43,13 @@ _ASSET_RECOVERY_HTML: Final = """<!doctype html>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta http-equiv="refresh" content="1">
-  <title>Carrot Web</title>
+  <title>HL Pilot</title>
   <style>
     :root { color-scheme: dark; }
     body {
       align-items: center;
-      background: #0b1016;
-      color: #e8edf3;
+      background: #0b0b0b;
+      color: #f4f4f2;
       display: flex;
       font: 600 16px/1.5 system-ui, sans-serif;
       justify-content: center;
@@ -59,15 +59,15 @@ _ASSET_RECOVERY_HTML: Final = """<!doctype html>
     main { text-align: center; }
     i {
       animation: spin .8s linear infinite;
-      border: 3px solid #34404d;
+      border: 3px solid #333333;
       border-radius: 50%;
-      border-top-color: #ff9f5a;
+      border-top-color: #f4f4f2;
       display: block;
       height: 28px;
       margin: 0 auto 16px;
       width: 28px;
     }
-    small { color: #8d99a6; display: block; font-weight: 500; margin-top: 4px; }
+    small { color: #9a9a9a; display: block; font-weight: 500; margin-top: 4px; }
     @keyframes spin { to { transform: rotate(360deg); } }
     @media (prefers-reduced-motion: reduce) { i { animation: none; } }
   </style>
@@ -75,7 +75,7 @@ _ASSET_RECOVERY_HTML: Final = """<!doctype html>
 <body>
   <main role="status" aria-live="polite">
     <i aria-hidden="true"></i>
-    Carrot Web 업데이트 적용 중
+    웹설정 업데이트 적용 중
     <small>Applying update…</small>
   </main>
 </body>

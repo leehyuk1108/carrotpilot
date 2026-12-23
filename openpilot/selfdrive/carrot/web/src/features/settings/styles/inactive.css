@@ -34,12 +34,12 @@
   white-space: normal;
 }
 
-/* The list keeps rows short: two lines of reason, the rest in the sheet and the detail screen. */
+/* The list keeps rows short: three lines of reason, the rest in the sheet and the detail screen. */
 .page--setting :is(#settingScreenItems, #settingInlineSearchResults) .setting.setting--row .setting-inactive-note {
   display: -webkit-box;
   overflow: hidden;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 3;
 }
 
 .setting-sheet__inactive {

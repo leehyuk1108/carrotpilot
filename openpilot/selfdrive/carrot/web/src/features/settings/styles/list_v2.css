@@ -483,7 +483,7 @@
 .page--setting .setting-filter {
   display: flex;
   gap: 8px;
-  margin: 18px 0 4px;
+  margin: 18px 0 12px;
   padding: 0;
   border-radius: 0;
   background: none;
@@ -622,8 +622,8 @@
   display: -webkit-box;
   min-width: 0;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
   overflow: hidden;
   animation: none;
   transform: none;
@@ -647,6 +647,10 @@
 }
 
 .page--setting :is(#settingScreenItems, #settingInlineSearchResults) .setting-row-value__text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
   overflow: hidden;
   max-width: 100%;
   color: var(--set-ink);
@@ -654,8 +658,10 @@
   font-weight: 600;
   letter-spacing: -0.01em;
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  line-height: 1.3;
+  white-space: normal;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
 }
 
 .page--setting :is(#settingScreenItems, #settingInlineSearchResults) .setting-row-value__default {
@@ -1310,6 +1316,10 @@
   font-weight: 650;
 }
 
+.page-fab-layer--setting .setting-fab-action svg {
+  color: var(--md-on-surface-var);
+}
+
 /* the title row leaves room for the menu button */
 .page--setting:not(.setting-layout-split) #settingTabBar.setting-tabbar,
 .page--setting:not(.setting-layout-split) #itemsTitle .setting-title-back {
@@ -1655,6 +1665,24 @@
   border-radius: 13px;
   background: var(--set-fill);
   color: var(--set-ink);
+}
+
+.page--setting #deviceItems .remote-support input:is([type="text"], [type="password"]) {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  margin: 6px 0 12px;
+  padding: 0 14px;
+  box-sizing: border-box;
+  font: inherit;
+  font-size: 16px;
+}
+
+.page--setting #deviceItems .remote-support dd a {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--set-ink3);
+  text-underline-offset: 3px;
 }
 
 .page--setting #deviceItems .remote-support__keys li {

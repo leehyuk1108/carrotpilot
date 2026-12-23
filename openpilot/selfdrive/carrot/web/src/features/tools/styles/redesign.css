@@ -830,7 +830,7 @@
   color: var(--tl-accent);
 }
 
-#pageTools .git-pull-btn .git-pull-btn__badge:is([data-state="current"], [data-state="waiting"], [hidden]) {
+#pageTools .git-pull-btn .git-pull-btn__badge:is([data-state="current"], [data-state="waiting"], [data-state="error"], [hidden]) {
   display: none;
 }
 
@@ -1118,6 +1118,7 @@
 
 #pageTools .tools-command #sysCmdInput::placeholder {
   color: var(--tl-ink3);
+  font-family: var(--font-sans, inherit);
 }
 
 #pageTools .tools-command__run.btn {
@@ -1153,4 +1154,162 @@
   #pageTools .tools-scroll-stack > * {
     max-width: 880px;
   }
+}
+
+/* Web settings and Device info dialogs: the same ink chips, borderless cards and hairline rows as the pages. */
+.web-settings-dialog .web-settings-nav__item {
+  min-width: 0;
+  min-height: 36px;
+  padding: 8px 15px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--c-fill);
+  color: var(--md-on-surface-var);
+  font-weight: 650;
+}
+
+.web-settings-dialog .web-settings-nav__item:is(:hover, :focus-visible) {
+  background: var(--c-fill-press);
+  color: var(--md-on-surface);
+}
+
+.web-settings-dialog .web-settings-nav__item.is-active {
+  background: var(--md-on-surface);
+  color: var(--md-surface-cont);
+  font-weight: 650;
+}
+
+/* The selected chip already names the group. */
+.web-settings-dialog .web-settings-group__title {
+  display: none;
+}
+
+.web-settings-dialog .web-settings-group__body {
+  flex: 0 1 auto;
+  gap: 0;
+  padding-right: 0;
+  border-radius: 18px;
+}
+
+.web-settings-dialog :is(.web-settings-list, .web-upload-settings) {
+  gap: 0;
+}
+
+.web-settings-dialog :is(.web-settings-row, .web-settings-empty, .drive-layout-setting) {
+  border: 0;
+  border-radius: 0;
+  background: var(--c-fill);
+}
+
+.web-settings-dialog .web-settings-row {
+  padding: 13px 16px;
+}
+
+.web-settings-dialog :is(.web-settings-group__body, .web-settings-list, .web-upload-settings) > * + *,
+.web-settings-dialog .web-settings-group__body > * + :is(.web-settings-list, .web-upload-settings) > :first-child {
+  box-shadow: inset 0 1px 0 var(--c-line);
+}
+
+.web-settings-dialog .web-settings-row__title {
+  font-weight: 650;
+}
+
+.web-settings-dialog .web-settings-row__desc {
+  word-break: keep-all;
+}
+
+.web-settings-dialog :is(.web-settings-select, .web-settings-text) {
+  min-height: 38px;
+  border: 0;
+  border-radius: 12px;
+  background-color: var(--c-fill-press);
+  font-weight: 600;
+}
+
+.web-settings-dialog .web-upload-settings__actions {
+  padding: 12px 16px;
+  background: var(--c-fill);
+}
+
+.web-settings-dialog .web-upload-settings__actions .smallBtn {
+  border: 0;
+  border-radius: 999px;
+  background: var(--c-fill-press);
+}
+
+/* On a filled card the off switch needs a track of its own. */
+.web-settings-dialog .c-switch__input:not(:checked) + .c-switch__track {
+  background: color-mix(in srgb, var(--md-on-surface) 16%, transparent);
+}
+
+.tools-device-info {
+  --tools-device-info-radius: 18px;
+  --tools-device-info-row-padding: 10px 16px;
+  --tools-device-info-border: var(--c-line);
+  --tools-device-info-surface: var(--c-fill);
+  --tools-device-info-hero-surface: none;
+  --tools-device-info-mark-surface: var(--c-fill);
+  --tools-device-info-mark-color: var(--md-on-surface);
+}
+
+.tools-device-info :is(.tools-device-info__hero, .tools-device-info__list) {
+  border: 0;
+}
+
+.tools-device-info .tools-device-info__hero {
+  padding: 2px 4px;
+}
+
+.tools-device-info .tools-device-info__mark {
+  border-radius: 14px;
+  font-weight: 700;
+}
+
+.tools-device-info .tools-device-info__device,
+.tools-device-info .tools-device-info__value {
+  font-weight: 650;
+}
+
+.tools-device-info :is(.tools-device-info__summary, .tools-device-info__label, .tools-device-info__sectionTitle) {
+  font-weight: 600;
+}
+
+.tools-device-info .tools-device-info__section {
+  gap: 8px;
+}
+
+.tools-device-info .tools-device-info__copy {
+  border: 0;
+  border-radius: 999px;
+  background: var(--c-fill-press);
+  font-weight: 650;
+}
+
+/* The console keeps up to three commit subjects. They wrap instead of ending in "…". */
+.tools-console-log__updateMessage {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.web-settings-dialog .drive-layout-setting {
+  padding: 16px;
+}
+
+.web-settings-dialog :is(.drive-layout-segmented button, .drive-layout-reset, .drive-layout-content-swap, .drive-layout-content-selects select) {
+  border: 0;
+  border-radius: 12px;
+  background-color: var(--c-fill-press);
+  font-weight: 650;
+}
+
+.web-settings-dialog .drive-layout-segmented button[aria-pressed="true"] {
+  background: var(--md-on-surface);
+  color: var(--md-surface-cont);
+}
+
+.web-settings-dialog .drive-layout-preview {
+  border: 0;
+  border-radius: 14px;
 }

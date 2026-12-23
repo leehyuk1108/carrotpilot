@@ -288,7 +288,8 @@
         const file = SOUND_MAP[num]?.file;
         if (!file || seen.has(file)) return;
         seen.add(file);
-        entries.push({ alert: num, label: file.replace(/\.wav$/i, "") });
+        const name = file.replace(/\.wav$/i, "");
+        entries.push({ alert: num, label: getUIText(`web_sound_name_${name}`, name) });
       });
     return entries;
   }

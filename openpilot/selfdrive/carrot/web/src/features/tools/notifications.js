@@ -353,6 +353,37 @@ import { getToolCommandPreview, renderToolsMeta } from "./runtime.js";
     return action ? action.replace(/_/g, " ") : uiText("notice", "Notice");
   }
 
+  // The card names the button that was pressed. The log inside keeps the command itself.
+  const JOB_TITLE_KEYS = {
+    git_pull: "tools_git_pull",
+    git_sync: "tools_git_sync",
+    git_log: "tools_git_log",
+    git_reset: "tools_git_reset",
+    git_checkout: "tools_git_branch",
+    git_branch_list: "tools_git_branch",
+    git_remote_set: "git_remote_title",
+    git_remote_add: "git_add_remote_title",
+    git_reset_repo: "tools_git_reset_repo",
+    git_reset_repo_fetch: "tools_git_reset_repo",
+    git_reset_repo_checkout: "tools_git_reset_repo",
+    send_tmux_log: "tools_capture_tmux",
+    server_tmux_log: "tools_send_tmux",
+    delete_all_videos: "tools_delete_videos",
+    delete_all_logs: "tools_delete_logs",
+    rebuild_all: "tools_rebuild_all",
+    backup_settings: "tools_section_backup",
+    reboot: "tools_reboot",
+    reset_calib: "tools_reset_calib",
+    "qr backup": "qr_backup",
+    "qr restore": "qr_restore",
+    notice: "notice",
+  };
+
+  function jobTitle(job) {
+    const key = JOB_TITLE_KEYS[String(job?.action || "").trim()];
+    return key ? uiText(key, jobCommand(job)) : jobCommand(job);
+  }
+
   function jobFallbackMessage(job) {
     const status = String(job?.status || "");
     if (status === "running") {
@@ -576,7 +607,7 @@ import { getToolCommandPreview, renderToolsMeta } from "./runtime.js";
       ackId,
       source: status === "running" ? "current" : "history",
       text,
-      title: jobCommand(job),
+      title: jobTitle(job),
       summary,
       updateCard: updateText ? {
         label: updateText.label || "",

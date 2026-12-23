@@ -550,14 +550,14 @@ async function openToolsThemeDialog() {
 async function openToolsLanguageDialog() {
   const languages = getAvailableWebLanguages();
   const current = languages.find((item) => item.lang === LANG) || languages[0];
-  const currentLabel = current?.name || LANG.toUpperCase();
+  const currentLabel = current?.nativeName || LANG.toUpperCase();
   const selected = await openAppDialog({
     mode: "choice",
     title: getUIText("language", "Language"),
     message: `${getUIText("current_language", "Current language")}: ${currentLabel}`,
     choiceLayout: "list",
     choices: languages.map((item) => ({
-      label: item.name,
+      label: item.nativeName,
       value: item.lang,
       selected: item.lang === LANG,
     })),
@@ -1358,7 +1358,7 @@ function initToolsPage() {
   });
 
   bindOnce("btnGitSync", async () => {
-    if (!await appConfirm(UI_STRINGS[LANG].git_sync_confirm || "Run git sync?", { title: "git sync" })) return;
+    if (!await appConfirm(UI_STRINGS[LANG].git_sync_confirm || "Run git sync?", { title: getUIText("tools_git_sync", "Sync") })) return;
     try {
       await runTool("git_sync");
       await refreshGitPullStatus({ force: true });
@@ -1369,9 +1369,9 @@ function initToolsPage() {
 
   async function runGitResetMode(mode) {
     const safeMode = String(mode || "hard").trim().toLowerCase();
-    const title = `git reset --${safeMode}`;
+    const title = getUIText("tools_git_reset", "Undo changes");
     const message = UI_STRINGS[LANG].git_reset_confirm || "Run git reset?";
-    if (!await appConfirm(`${message}\n\nHEAD`, { title })) return;
+    if (!await appConfirm(`${message}\n\ngit reset --${safeMode} HEAD`, { title })) return;
     try {
       await runTool("git_reset", { mode: safeMode, target: "HEAD" });
     } catch (e) {
@@ -1382,13 +1382,13 @@ function initToolsPage() {
   bindOnce("btnGitReset", async () => {
     const mode = await openAppDialog({
       mode: "choice",
-      title: "git reset",
+      title: getUIText("tools_git_reset", "Undo changes"),
       message: getUIText("git_reset_head_prompt", "Select reset mode based on HEAD."),
       cancelLabel: UI_STRINGS[LANG].cancel || "Cancel",
       choices: [
-        { label: "reset hard", value: "hard", danger: true },
-        { label: "reset mixed", value: "mixed" },
-        { label: "reset soft", value: "soft" },
+        { label: getUIText("git_reset_mode_hard", "Discard everything (hard)"), value: "hard", danger: true },
+        { label: getUIText("git_reset_mode_mixed", "Keep the files, unstage them (mixed)"), value: "mixed" },
+        { label: getUIText("git_reset_mode_soft", "Keep the files and the index (soft)"), value: "soft" },
       ],
     });
     if (!mode) return;
@@ -1410,13 +1410,13 @@ function initToolsPage() {
       const commits = res.commits || [];
       const currentCommit = res.current_commit || "";
       if (!commits.length) {
-        toolsLogNotice("No commits found", { label: "git_log" });
+        toolsLogNotice(getUIText("git_log_empty", "No commits found"), { label: "git_log" });
         return;
       }
 
       const selected = await openAppDialog({
         mode: "choice",
-        title: "git log",
+        title: getUIText("tools_git_log", "Commits"),
         message: getUIText("git_log_checkout_prompt", "Select commit to checkout"),
         cancelLabel: UI_STRINGS[LANG].cancel || "Cancel",
         choices: commits.map(c => {
@@ -1425,7 +1425,7 @@ function initToolsPage() {
             ? ` <span class="app-branch-picker__badge">${getUIText("branch_current", "Current")}</span>`
             : "";
           return {
-            labelHtml: `<span class="app-branch-picker__label"><span style="color:#4caf50;font-weight:700;font-family:monospace;margin-right:8px;">${escapeHtml(c.hash)}</span>${escapeHtml(c.message)}</span>${badgeHtml}`,
+            labelHtml: `<span class="app-branch-picker__label"><span class="app-branch-picker__hash">${escapeHtml(c.hash)}</span>${escapeHtml(c.message)}</span>${badgeHtml}`,
             value: c.hash,
             className: isCurrent ? "is-current" : "",
           };
@@ -1434,7 +1434,7 @@ function initToolsPage() {
       if (!selected) return;
 
       const confirmMsg = `${getUIText("git_log_checkout_confirm", "Checkout this commit?")}\n\n${selected}`;
-      if (!await appConfirm(confirmMsg, { title: "git checkout" })) return;
+      if (!await appConfirm(confirmMsg, { title: getUIText("tools_git_log", "Commits") })) return;
 
       const resetRes = await postJson("/api/tools", { action: "git_reset", mode: "hard", target: selected });
       if (!resetRes.ok) throw new Error(resetRes.error || "Reset failed");
@@ -1551,7 +1551,7 @@ function initToolsPage() {
   });
 
   bindOnce("btnDeleteVideos", async () => {
-    if (!await appConfirm(UI_STRINGS[LANG].delete_videos_confirm || "Delete ALL videos?", { title: "delete videos" })) return;
+    if (!await appConfirm(UI_STRINGS[LANG].delete_videos_confirm || "Delete ALL videos?", { title: getUIText("tools_delete_videos", "Delete all videos") })) return;
     try {
       await runTool("delete_all_videos");
     } catch (e) {
@@ -1560,7 +1560,7 @@ function initToolsPage() {
   });
 
   bindOnce("btnDeleteLogs", async () => {
-    if (!await appConfirm(UI_STRINGS[LANG].delete_logs_confirm || "Delete ALL logs?", { title: "delete logs" })) return;
+    if (!await appConfirm(UI_STRINGS[LANG].delete_logs_confirm || "Delete ALL logs?", { title: getUIText("tools_delete_logs", "Delete all logs") })) return;
     try {
       await runTool("delete_all_logs");
     } catch (e) {
@@ -1569,7 +1569,7 @@ function initToolsPage() {
   });
 
   bindOnce("btnRebuildAll", async () => {
-    if (!await appConfirm(UI_STRINGS[LANG].rebuild_confirm || "Rebuild all?", { title: "Rebuild All" })) return;
+    if (!await appConfirm(UI_STRINGS[LANG].rebuild_confirm || "Rebuild all?", { title: getUIText("tools_rebuild_all", "Rebuild all") })) return;
     try {
       await runTool("rebuild_all");
     } catch (e) {

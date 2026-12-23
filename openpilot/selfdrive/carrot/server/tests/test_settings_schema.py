@@ -87,7 +87,7 @@ def test_new_ui_is_default_carrot_live_select_first_in_display(settings):
   assert (toggle["control"], toggle["min"], toggle["max"], toggle["default"]) == ("select", 0, 3, 1)
   assert all(toggle[key] == "new ui" for key in ("title", "etitle", "ctitle"))
   assert "C4" in toggle["descr"] and "재부팅 없이" in toggle["descr"] and "시계" in toggle["descr"] and "로봇" in toggle["descr"]
-  assert toggle["options"]["ko"] == ["0 당근", "1 new ui", "2 시계", "3 로봇"]
+  assert toggle["options"]["ko"] == ["0 기본", "1 new ui", "2 시계", "3 로봇"]
   assert all(len(toggle["options"][locale]) == 4 for locale in ("ko", "en", "zh"))
   # INT, not BOOL: a BOOL key would read a stored 2 as OFF.
   assert '{"NewUi", {PERSISTENT, INT, "1"}}' in PARAMS_KEYS_PATH.read_text(encoding="utf-8")

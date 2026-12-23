@@ -49,7 +49,7 @@
   const tr = (k, e) => ko ? k : e;
   document.documentElement.lang = ko ? "ko" : "en";
   const labels = {
-    title: tr("Carrot 내비게이션", "Carrot Navigation"),
+    title: tr("HL Pilot 내비게이션", "HL Pilot Navigation"),
     sourceLabel: tr("설정된 입력 소스", "Configured source"),
     sourceSettings: tr("입력 설정", "Source settings"), keySettings: tr("키 설정", "Key settings"),
     searchTitle: tr("목적지 검색", "Find a destination"), search: tr("검색", "Search"),

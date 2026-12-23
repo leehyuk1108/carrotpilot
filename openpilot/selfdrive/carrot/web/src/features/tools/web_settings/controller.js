@@ -134,8 +134,15 @@ function handleWebAutoUpdateStatus(status = {}) {
   const title = updateStatus === "reboot_blocked"
     ? webSettingsText("web_auto_update_reboot_blocked")
     : webSettingsText("web_auto_update_failed");
-  const detail = String(update.error || update.error_code || "").trim();
-  showAppToast(detail ? `${title}: ${detail}` : title, { tone: "error", duration: 8000 });
+  showAppToast(`${title}\n${autoUpdateReason(update)}`, { tone: "error", duration: 8000 });
+}
+
+// The device keeps git's own English output. Say what it means and where to go instead.
+function autoUpdateReason(update) {
+  const detail = String(update.error || "");
+  if (/fast-forward|diverg/i.test(detail)) return webSettingsText("web_auto_update_reason_diverged");
+  if (/resolve host|unable to access|could not read from remote|timed out|connection/i.test(detail)) return webSettingsText("web_auto_update_reason_network");
+  return webSettingsText("web_auto_update_reason_other");
 }
 
 window.openWebSettingsDialog = openWebSettingsDialog;

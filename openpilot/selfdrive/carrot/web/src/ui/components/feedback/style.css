@@ -20,6 +20,12 @@ body[data-page="terminal"] .app-toast-host {
   z-index: calc(var(--z-toast) - 2);
 }
 
+/* A toast must not cover the buttons at the bottom of an open dialog. */
+body.dialog-open .app-toast-host {
+  top: calc(16px + env(safe-area-inset-top, 0px));
+  bottom: auto;
+}
+
 .app-toast {
   display: flex;
   align-items: center;
@@ -61,6 +67,7 @@ body[data-page="terminal"] .app-toast-host {
   flex: 1;
   min-width: 0;
   white-space: pre-wrap;
+  word-break: keep-all;
   overflow-wrap: anywhere;
 }
 

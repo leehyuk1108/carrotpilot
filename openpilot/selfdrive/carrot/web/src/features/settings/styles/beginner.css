@@ -268,7 +268,9 @@
 
 .page--setting .sb-link {
   appearance: none;
-  padding: 4px 0;
+  min-height: 36px;
+  margin: -5px 0;
+  padding: 8px 0;
   border: 0;
   background: none;
   color: var(--set-accent);
@@ -300,7 +302,7 @@
 }
 
 .page--setting .sb-gap__level {
-  color: var(--set-ink3);
+  color: var(--set-ink2);
   font-size: 12px;
   font-weight: 600;
 }

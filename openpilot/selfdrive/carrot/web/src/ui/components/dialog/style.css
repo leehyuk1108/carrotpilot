@@ -88,7 +88,8 @@
   font-size: var(--fs-body-md);
   line-height: 1.55;
   white-space: pre-wrap;
-  word-break: break-word;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
@@ -407,6 +408,10 @@
   background: var(--popup-item-active-bg);
   color: var(--md-primary);
   font-weight: 850;
+}
+
+.app-dialog__choices--list .app-dialog__choiceBtn--action.btn--danger {
+  color: var(--c-danger);
 }
 
 /* Selected indicator — checkmark (branch picker uses a "현재" badge; the check

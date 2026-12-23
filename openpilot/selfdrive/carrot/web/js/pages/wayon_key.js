@@ -203,7 +203,7 @@ async function refreshWayonKey() {
 async function copyWayonKey() {
   wayonKeyText("wayonKeyError", " ");
   if (!wayonKeyState?.csrf) throw new Error("화면을 새로 고친 뒤 다시 시도해 주세요.");
-  if (wayonKeyFramed()) throw new Error("다른 화면 안에 열린 당근웹에서는 키를 복사할 수 없습니다.");
+  if (wayonKeyFramed()) throw new Error("다른 화면 안에 열린 웹설정에서는 키를 복사할 수 없습니다.");
   hideWayonKey();
   const generation = wayonKeyGeneration;
   const confirmed = await appConfirm("My Traverse 키를 클립보드에 복사합니다. 이 키가 있으면 콤마처럼 클라우드에 접속할 수 있으니 본인 기기에만 붙여 넣으세요. 복사할까요?", { title: "My Traverse 키 복사", confirmLabel: "복사" });
@@ -249,7 +249,7 @@ async function copyWayonKey() {
 async function registerWayonDevice() {
   wayonKeyText("wayonKeyError", " ");
   if (!wayonKeyState?.csrf) throw new Error("화면을 새로 고친 뒤 다시 시도해 주세요.");
-  if (wayonKeyFramed()) throw new Error("다른 화면 안에 열린 당근웹에서는 신청할 수 없습니다.");
+  if (wayonKeyFramed()) throw new Error("다른 화면 안에 열린 웹설정에서는 신청할 수 없습니다.");
   const device = wayonKeyState.local_device_id || "-";
   const generation = wayonKeyGeneration;
   const note = document.getElementById("wayonRequestNote")?.value?.trim() || "";

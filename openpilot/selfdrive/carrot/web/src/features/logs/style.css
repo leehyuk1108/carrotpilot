@@ -390,7 +390,7 @@
 }
 
 .dashcam-route-head:hover {
-  background: color-mix(in srgb, var(--md-primary) 7%, transparent);
+  background: color-mix(in srgb, var(--md-on-surface) 4%, transparent);
 }
 
 .dashcam-route-titleblock {
@@ -1151,7 +1151,7 @@
   border-radius: 8px;
 }
 
-@media (min-width: 900px) {
+@media (min-width: 1000px) {
   .logs-shell {
     --logs-content-inline: clamp(18px, 3vw, 34px);
     --logs-route-media-column: minmax(260px, 34%);

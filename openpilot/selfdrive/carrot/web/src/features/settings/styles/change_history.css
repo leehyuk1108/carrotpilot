@@ -24,9 +24,9 @@
 }
 
 .setting-history-detail__name {
-  color: color-mix(in srgb, var(--md-on-surface-var) 66%, transparent);
+  color: var(--md-on-surface-var);
   font-size: 12px;
-  font-weight: 780;
+  font-weight: 600;
   overflow-wrap: anywhere;
 }
 
@@ -36,18 +36,17 @@
   padding: 0 8px;
   border-radius: 999px;
   background: color-mix(in srgb, var(--md-on-surface-var) 8%, transparent);
-  color: color-mix(in srgb, var(--md-on-surface-var) 58%, transparent);
+  color: var(--md-on-surface-var);
   font-size: 10px;
-  font-weight: 820;
+  font-weight: 650;
   line-height: 20px;
 }
 
 .setting-history-detail__rows {
   display: grid;
   overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--md-outline-var) 32%, transparent);
-  border-radius: var(--r-md);
-  background: var(--md-surface-cont);
+  border-radius: 14px;
+  background: var(--c-fill);
 }
 
 .setting-history-detail__row {
@@ -56,7 +55,7 @@
   align-items: center;
   gap: 10px;
   padding: 9px 12px;
-  border-bottom: 1px solid color-mix(in srgb, var(--md-outline-var) 18%, transparent);
+  border-bottom: 1px solid var(--c-line);
 }
 
 .setting-history-detail__row:last-child {
@@ -83,7 +82,7 @@
 .setting-history-detail__param {
   color: var(--md-on-surface-var);
   font-size: 11px;
-  font-weight: 820;
+  font-weight: 650;
   overflow-wrap: anywhere;
 }
 
@@ -93,7 +92,7 @@
   gap: 6px;
   min-width: 0;
   font-size: var(--fs-label-sm);
-  font-weight: 850;
+  font-weight: 700;
   overflow-wrap: anywhere;
 }
 
@@ -105,13 +104,13 @@
 }
 
 .setting-history-detail__prev {
-  color: color-mix(in srgb, var(--md-on-surface-var) 52%, transparent);
+  color: var(--md-on-surface-var);
   text-decoration: line-through;
 }
 
 .setting-history-detail__arrow {
   flex: 0 0 auto;
-  color: color-mix(in srgb, var(--md-on-surface-var) 42%, transparent);
+  color: var(--md-on-surface-var);
 }
 
 .setting-history-detail__next {
@@ -128,9 +127,9 @@
 
 .setting-history-detail__time {
   white-space: nowrap;
-  color: color-mix(in srgb, var(--md-on-surface-var) 50%, transparent);
+  color: var(--md-on-surface-var);
   font-size: 11px;
-  font-weight: 760;
+  font-weight: 500;
 }
 
 .setting-history-detail__badge {
@@ -138,9 +137,9 @@
   padding: 0 6px;
   border-radius: 999px;
   background: color-mix(in srgb, var(--md-on-surface-var) 8%, transparent);
-  color: color-mix(in srgb, var(--md-on-surface-var) 56%, transparent);
+  color: var(--md-on-surface-var);
   font-size: 10px;
-  font-weight: 800;
+  font-weight: 650;
   line-height: 17px;
   white-space: nowrap;
 }
@@ -154,13 +153,13 @@
   flex: 0 0 auto;
   min-height: 28px;
   padding: 0 10px;
-  border: 1px solid color-mix(in srgb, var(--md-outline-var) 44%, transparent);
-  border-radius: var(--r-sm);
-  background: transparent;
+  border: 0;
+  border-radius: 999px;
+  background: var(--c-fill-press);
   color: var(--md-on-surface-var);
   font-family: inherit;
   font-size: 11px;
-  font-weight: 820;
+  font-weight: 650;
   line-height: 1;
   cursor: pointer;
   touch-action: manipulation;
@@ -169,8 +168,7 @@
 
 .setting-history-detail__undo:hover,
 .setting-history-detail__undo:focus-visible {
-  border-color: color-mix(in srgb, var(--md-outline-var) 64%, transparent);
-  background: color-mix(in srgb, var(--md-surface-cont-hh) 72%, transparent);
+  color: var(--md-on-surface);
 }
 
 .setting-history-detail__undo:active {
@@ -195,16 +193,16 @@
      character; the code is meant to be read aloud and matched. */
   font-family: var(--font-mono);
   font-size: var(--fs-title-lg);
-  font-weight: 850;
+  font-weight: 700;
   letter-spacing: 0.1em;
-  color: var(--md-primary);
+  color: var(--md-on-surface);
   user-select: all;
 }
 
 .setting-fingerprint__hint {
   color: var(--md-on-surface-var);
   font-size: var(--fs-label-sm);
-  font-weight: 780;
+  font-weight: 600;
 }
 
 .setting-fingerprint__status {
@@ -212,7 +210,7 @@
   padding: 0 10px;
   border-radius: 999px;
   font-size: 12px;
-  font-weight: 820;
+  font-weight: 650;
   line-height: 22px;
 }
 
@@ -227,16 +225,16 @@
 }
 
 .setting-fingerprint__save {
-  min-height: 30px;
-  margin-top: 2px;
-  padding: 0 14px;
-  border: 1px solid color-mix(in srgb, var(--md-outline-var) 50%, transparent);
+  min-height: 36px;
+  margin: 6px 0 4px;
+  padding: 0 16px;
+  border: 0;
   border-radius: 999px;
-  background: transparent;
-  color: var(--md-on-surface-var);
+  background: var(--c-fill);
+  color: var(--md-on-surface);
   font-family: inherit;
   font-size: 12px;
-  font-weight: 820;
+  font-weight: 650;
   cursor: pointer;
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
@@ -244,8 +242,7 @@
 
 .setting-fingerprint__save:hover,
 .setting-fingerprint__save:focus-visible {
-  border-color: color-mix(in srgb, var(--md-outline-var) 70%, transparent);
-  background: color-mix(in srgb, var(--md-surface-cont-hh) 72%, transparent);
+  background: var(--c-fill-press);
 }
 
 .setting-fingerprint__save:active {
@@ -258,25 +255,29 @@
 }
 
 .setting-fingerprint__note {
-  color: color-mix(in srgb, var(--md-on-surface-var) 52%, transparent);
+  color: var(--md-on-surface-var);
   font-size: 11px;
-  font-weight: 720;
+  font-weight: 500;
 }
 
 .setting-fingerprint-history__title {
   margin-bottom: 6px;
-  color: color-mix(in srgb, var(--md-on-surface-var) 66%, transparent);
+  color: var(--md-on-surface-var);
   font-size: 12px;
-  font-weight: 800;
+  font-weight: 650;
 }
 
 .setting-history-detail__empty {
   padding: 12px;
-  border: 1px solid color-mix(in srgb, var(--md-outline-var) 26%, transparent);
-  border-radius: var(--r-md);
-  background: var(--md-surface-cont);
-  color: color-mix(in srgb, var(--md-on-surface-var) 50%, transparent);
+  border-radius: 14px;
+  background: var(--c-fill);
+  color: var(--md-on-surface-var);
   font-size: var(--fs-label-sm);
-  font-weight: 760;
+  font-weight: 500;
   text-align: center;
+}
+
+/* The dialog names the list itself. */
+.setting-fingerprint-history .setting-history-detail__head {
+  display: none;
 }

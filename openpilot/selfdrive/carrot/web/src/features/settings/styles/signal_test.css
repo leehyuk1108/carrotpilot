@@ -17,7 +17,7 @@
 .signal-test__icon { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .signal-test__tile > .signal-test__icon { grid-row: 1 / span 2; color: var(--set-ink2); }
 .signal-test__name { font-size: 15px; font-weight: 650; letter-spacing: -0.025em; line-height: 1.3; }
-.signal-test__by { color: var(--set-ink3); font-size: 12px; line-height: 1.35; }
+.signal-test__by { color: var(--set-ink2); font-size: 12px; line-height: 1.35; }
 .signal-test__state { grid-column: 1 / -1; min-height: 18px; margin-top: 5px; color: var(--set-ink2); font-size: 13px; font-weight: 600; line-height: 1.4; }
 .signal-test__link { height: 2px; background: var(--set-line); transition: background-color 0.2s; }
 

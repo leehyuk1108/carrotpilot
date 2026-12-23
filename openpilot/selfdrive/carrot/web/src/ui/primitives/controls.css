@@ -74,7 +74,7 @@
 .c-close {
   --close-size: 32px;
   --close-icon: 16px;
-  --close-radius: 10px;
+  --close-radius: 999px;
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
@@ -82,9 +82,9 @@
   width: var(--close-size);
   height: var(--close-size);
   padding: 0;
-  border: 1px solid color-mix(in srgb, var(--md-outline-var) 40%, transparent);
+  border: 0;
   border-radius: var(--close-radius);
-  background: color-mix(in srgb, var(--md-surface-cont) 82%, #000);
+  background: var(--c-fill);
   color: var(--md-on-surface);
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
@@ -108,8 +108,7 @@
 }
 
 .c-close:hover {
-  background: color-mix(in srgb, var(--md-primary) 14%, var(--md-surface-cont));
-  border-color: color-mix(in srgb, var(--md-primary) 32%, var(--md-outline-var));
+  background: var(--c-fill-press);
   color: var(--md-on-surface);
 }
 
@@ -125,7 +124,7 @@
 .c-close--sm {
   --close-size: 26px;
   --close-icon: 14px;
-  --close-radius: 8px;
+  --close-radius: 999px;
 }
 
 /* 2026-11-27 design: borderless buttons on the shared fill; the filled button is ink. */
@@ -169,7 +168,7 @@
 
 .smallBtn {
   padding: var(--sp-sm) var(--sp-md);
-  border-radius: var(--control-radius);
+  border-radius: 999px;
   border: 1px solid transparent;
   background: var(--c-fill);
   color: var(--md-on-surface);
@@ -229,17 +228,17 @@
   flex: 1;
   min-width: 200px;
   padding: var(--sp-md) var(--sp-lg);
-  border-radius: var(--r-md);
-  border: 1px solid var(--md-outline-var);
-  background: var(--md-surface-cont);
+  border-radius: 14px;
+  border: 1px solid transparent;
+  background: var(--c-fill);
   color: var(--md-on-surface);
   font-size: var(--fs-body-md);
-  font-family: var(--font-mono);
+  font-family: inherit;
   box-sizing: border-box;
   outline: none;
   transition: border-color 0.15s;
 }
 
 .input-text:focus {
-  border-color: var(--md-primary);
+  border-color: var(--md-on-surface-var);
 }

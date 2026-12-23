@@ -16,7 +16,7 @@
 globalThis.CarrotIntroI18n = {
   ko: {
     restore: "기존 설정 불러오기",
-    fork_note: "HL파일럿은 당근파일럿(carrotpilot)에서 갈라져 나온 포크입니다",
+    fork_note: "HL파일럿은 carrotpilot에서 갈라져 나온 포크입니다",
     back: "이전",
     preview: "미리보기 · 저장되지 않음",
     previewTour: "업데이트 안내 · 둘러보기만 하고 설정은 그대로예요",
