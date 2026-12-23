@@ -197,6 +197,21 @@ def test_idle_fuel_in_p_and_the_rate(tmp_path):
   assert out.data.idle_lph == pytest.approx(10 * S.FUEL_ML_PER_COUNT * 3.6, rel=0.05)
 
 
+def test_range_and_used_fuel_follow_the_cars_own_tank(tmp_path):
+  d, c = director(tmp_path), Clock()
+  d.snapshot = S.Snapshot(history=[(100.0, 5.0)])
+  run(d, c, 5.0, onroad=True, fuel_percent=40.0, tank_l=50.0)
+  assert d.snapshot.tank_l == 50.0
+  assert S.Snapshot.from_json(d.snapshot.to_json()).tank_l == 50.0
+  assert d.update(c.frame(0.1, onroad=False, hold=(S.WELCOME, c.epoch + 45.0))) is not None
+  out = run(d, c, 1.0, onroad=False, hold=(S.WELCOME, c.epoch + 45.0))
+  assert out.data.cards[1].value == "400", "40 % of 50 L at 20 km/L"
+  assert S.used_card(5.0, 40.0, 50.0).used == pytest.approx((0.4, 0.5))
+  assert S.Snapshot.from_json({"fuelPercent": 40.0}).tank_l == S.TANK_L, "a file from before"
+  run(d, c, 1.0, onroad=True, fuel_percent=40.0)
+  assert d.snapshot.tank_l == S.TANK_L, "a car that does not say: the Traverse"
+
+
 def test_fuel_counter_wraps():
   f = S.FuelCounter()
   f.update(S.FUEL_COUNTER_WRAP - 10)

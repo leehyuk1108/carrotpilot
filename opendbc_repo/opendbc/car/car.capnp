@@ -348,6 +348,9 @@ struct CarState {
     systemVoltage @16 :Float32;
     generatorLoadValid @17 :Bool;   # ECM 0x3F9 byte7: generator (alternator) load, how hard it is charging
     generatorLoadPercent @18 :Float32;
+    fuelUsedValid @19 :Bool;        # fuelUsedCounter alone, on a car without an oil-life reading (Elantra; engineValid stays false)
+    fuelTankLiters @20 :Float32;    # what fuelLevel 1.0 holds; 0: not given (the Traverse: 82 L)
+    dieselEngine @21 :Bool;         # seen idling unthrottled at diesel rail pressure (Elantra); false: petrol or not known yet
   }
 
   # GM Malibu ASCM harness on openpilot longitudinal: the ASCM has marked its own speed and yaw rate for the radar invalid

@@ -21,6 +21,7 @@ from opendbc.car.carlog import carlog
 from opendbc.car.fw_versions import ObdCallback
 from opendbc.car.car_helpers import get_car
 from opendbc.car.gm.values import CAR as GM_CAR
+from opendbc.car.hyundai.values import CAR as HYUNDAI_CAR
 from opendbc.car.interfaces import CarInterfaceBase
 from openpilot.selfdrive.pandad import can_capnp_to_list, can_list_to_can_capnp
 from openpilot.selfdrive.car.alternative_experience import get_alternative_experience
@@ -30,10 +31,11 @@ from openpilot.selfdrive.car.cruise import VCruiseCarrot
 from openpilot.selfdrive.car.car_specific import MockCarState
 from openpilot.selfdrive.car.openpilot_toggle import CruiseMainOpenpilotToggle
 from openpilot.selfdrive.car.stock_lane_markings import TraverseStockLaneMarkings, UNKNOWN_LANES, lane_boottime_ns
-from openpilot.selfdrive.car.outside_air_temp import TraverseOutsideAirTemp
+from openpilot.selfdrive.car.outside_air_temp import ElantraOutsideAirTemp, TraverseOutsideAirTemp
 from openpilot.selfdrive.car.ambient_light import TraverseAmbientLight, TraverseCameraLights
 from openpilot.selfdrive.car.lane_context import TraverseLaneContext, clear_lane_context, fill_lane_context
-from openpilot.selfdrive.car.vehicle_care import MalibuVehicleCare, TraverseVehicleCare, clear_vehicle_care, fill_vehicle_care
+from openpilot.selfdrive.car.vehicle_care import RPM_KEY, ElantraVehicleCare, MalibuVehicleCare, TraverseVehicleCare, \
+  clear_vehicle_care, fill_vehicle_care
 from openpilot.selfdrive.car.blindspot_approach import TraverseBlindspotApproach, fill_blindspot_approach
 from openpilot.selfdrive.car.auto_hold_session import AutoHoldSessionTracker, fill_auto_hold_session
 from openpilot.selfdrive.car.hazard_lights import TraverseHazardLights
@@ -207,11 +209,13 @@ class Car:
     self.xiaoge_vision_result: XiaogeVisionResult | None = None
     self.stock_lane_markings = TraverseStockLaneMarkings() if self.CP.carFingerprint == GM_CAR.CHEVROLET_TRAVERSE else None
     self.outside_air_temp = TraverseOutsideAirTemp() if self.CP.carFingerprint in \
-      (GM_CAR.CHEVROLET_TRAVERSE, GM_CAR.CHEVROLET_MALIBU_ASCM) else None
+      (GM_CAR.CHEVROLET_TRAVERSE, GM_CAR.CHEVROLET_MALIBU_ASCM) else \
+      ElantraOutsideAirTemp() if self.CP.carFingerprint == HYUNDAI_CAR.HYUNDAI_ELANTRA else None
     self.ambient_light = TraverseAmbientLight() if self.CP.carFingerprint == GM_CAR.CHEVROLET_TRAVERSE else None
     self.camera_lights = TraverseCameraLights() if self.CP.carFingerprint == GM_CAR.CHEVROLET_TRAVERSE else None
     self.vehicle_care = TraverseVehicleCare() if self.CP.carFingerprint == GM_CAR.CHEVROLET_TRAVERSE else \
-      MalibuVehicleCare() if self.CP.carFingerprint == GM_CAR.CHEVROLET_MALIBU_ASCM else None
+      MalibuVehicleCare() if self.CP.carFingerprint == GM_CAR.CHEVROLET_MALIBU_ASCM else \
+      ElantraVehicleCare() if self.CP.carFingerprint == HYUNDAI_CAR.HYUNDAI_ELANTRA else None
     self.blindspot_approach = TraverseBlindspotApproach() if self.CP.carFingerprint == GM_CAR.CHEVROLET_TRAVERSE else None
     self.auto_hold_session = AutoHoldSessionTracker() if self.CP.carFingerprint == GM_CAR.CHEVROLET_TRAVERSE else None
     # Every GM: the four-byte 0x140 (Traverse, Bolt) carries the hazard switch and lamps; any other length (Malibu's three
@@ -323,6 +327,8 @@ class Car:
         care_now_ns = can_list[-1][0] if REPLAY and can_list else lane_boottime_ns()
         care_values = self.vehicle_care.update(can_list, care_now_ns)
         fill_vehicle_care(CS.vehicleCare, care_values, CS.canValid and not CS.canTimeout)
+        if RPM_KEY in care_values:   # the Elantra: Hyundai's carState does not read it
+          CS.engineRpm = care_values[RPM_KEY] if CS.canValid and not CS.canTimeout else 0.0
       except Exception:
         # Display/report-only field: never let it stop card. Log once, then stop decoding.
         cloudlog.exception("vehicle care decode failed; disabled for this card run")

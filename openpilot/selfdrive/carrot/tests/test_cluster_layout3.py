@@ -246,6 +246,16 @@ def test_shift_light_steps_down_only_well_under_a_threshold():
   assert L3.shift_stage(None, 3) == 0
 
 
+def test_shift_light_comes_on_earlier_for_a_diesel():
+  D = L3.SHIFT_RPMS_DIESEL
+  assert [L3.shift_stage(rpm, 0, D) for rpm in (2999.0, 3000.0, 3400.0, 3800.0, 4200.0)] == [0, 1, 2, 3, 4]
+  assert L3.shift_stage(2900.0, 1, D) == 1 and L3.shift_stage(2849.0, 1, D) == 0
+  for diesel, stage in ((True, 2), (False, 0)):
+    info = HudVehicleInfo(engine_rpm=3500.0, diesel=diesel)
+    view = L3.Layout3Animator().update(base_state(vehicle_info=info), 10.0)
+    assert view.shift == stage
+
+
 def test_shift_light_holds_then_fades_after_an_upshift():
   anim = L3.Layout3Animator()
 

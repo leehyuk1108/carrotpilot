@@ -1628,7 +1628,8 @@ def _field(obj, name: str, default=None):
 
 def vehicle_info_from_car_state(car_state) -> HudVehicleInfo | None:
   """carState display-only readings (Traverse: outsideAirTemp, vehicleCare fuel/oil/battery; Malibu: vehicleCare
-  system voltage, coolant, intake air and generator load; any car: fuelGauge, engineRpm)."""
+  system voltage, coolant, intake air and generator load; Elantra: outsideAirTemp, vehicleCare fuel/battery/coolant/
+  intake air/diesel; any car: fuelGauge, engineRpm)."""
   if car_state is None:
     return None
   outside = None
@@ -1660,7 +1661,8 @@ def vehicle_info_from_car_state(car_state) -> HudVehicleInfo | None:
   if rpm is not None and rpm <= 0.0:
     rpm = None
   info = HudVehicleInfo(outside_temp_c=outside, fuel_percent=fuel, oil_life_percent=oil, battery_voltage=battery,
-                        coolant_temp_c=coolant, engine_rpm=rpm, intake_temp_c=intake, generator_load_percent=generator)
+                        coolant_temp_c=coolant, engine_rpm=rpm, intake_temp_c=intake, generator_load_percent=generator,
+                        diesel=care is not None and bool(_field(care, "dieselEngine", False)))
   return None if info == HudVehicleInfo() else info
 
 

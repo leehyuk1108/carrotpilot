@@ -790,9 +790,12 @@ class OpenpilotLiveSource:
             out["speed_mps"] = finite_float(safe_get(cs, "vEgo", 0.0)) or 0.0
             care = safe_get(cs, "vehicleCare", None)
             if care is not None:
-                if bool(safe_get(care, "engineValid", False)):
+                if bool(safe_get(care, "engineValid", False)) or bool(safe_get(care, "fuelUsedValid", False)):
                     counter = safe_get(care, "fuelUsedCounter", None)
                     out["fuel_counter"] = int(counter) if counter is not None else None
+                tank = finite_float(safe_get(care, "fuelTankLiters", 0.0)) or 0.0
+                if tank > 0.0:
+                    out["tank_l"] = tank
                 if bool(safe_get(care, "batterySocValid", False)):
                     out["soc_percent"] = safe_optional_float(care, "batterySocPercent")
         if self._service_alive("peripheralState"):

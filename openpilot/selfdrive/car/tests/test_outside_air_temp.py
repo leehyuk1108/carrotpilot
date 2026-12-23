@@ -3,7 +3,7 @@ from types import SimpleNamespace as NS
 import pytest
 
 from openpilot.selfdrive.car.outside_air_temp import (
-  OAT_MAX_AGE_NS, TRAVERSE_OAT_ADDRESS, TRAVERSE_OAT_BUS,
+  OAT_MAX_AGE_NS, TRAVERSE_OAT_ADDRESS, TRAVERSE_OAT_BUS, ElantraOutsideAirTemp,
   TraverseOutsideAirTemp, decode_outside_air_temp, outside_air_temp_c,
 )
 
@@ -73,3 +73,13 @@ def test_capnp_field_round_trip():
   cs.outsideAirTemp.celsius = 14.5
   with structs.CarState.from_bytes(cs.to_bytes()) as copy:
     assert outside_air_temp_c(copy) == 14.5
+
+
+def test_elantra_reads_its_climate_control_at_1_hz():
+  oat, now = ElantraOutsideAirTemp(), 10_000_000_000
+  logged = (0x044, bytes.fromhex("00000061ff000000"), 0)   # 2026-12-23 23:32
+  assert oat.update([(now, [frame(110), (0x044, logged[1], 1)])], now) is None
+  assert oat.update([(now, [logged])], now) == 7.5
+  assert oat.update([(now + 1_000_000_000, [(0x044, bytes.fromhex("000000ffff000000"), 0)])], now + 3_000_000_000) == 7.5
+  assert oat.update([], now + 4_000_000_001) is None
+  assert TraverseOutsideAirTemp().update([(now, [logged])], now) is None

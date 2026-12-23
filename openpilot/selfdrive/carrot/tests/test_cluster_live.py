@@ -431,3 +431,18 @@ def test_traffic_signal_clears_on_source_loss_or_pause(decel_source):
   decel_source.sm.valid["carrotMan"] = True
   decel_source.sm.recv_time["carrotMan"] = 98.0
   assert decel_source._navigation_signal(cm, None, False, 100.03) is None
+
+
+def test_screen_inputs_take_the_elantras_summed_fuel_and_its_tank():
+  def inputs(**care):
+    source = object.__new__(OpenpilotLiveSource)
+    car_state = SimpleNamespace(gearShifter="park", doorOpen=False, vEgo=0.0, vehicleCare=SimpleNamespace(**care))
+    source.sm = SimpleNamespace(alive={"carState": True}, data={"carState": car_state})
+    source._service_data = lambda service: car_state
+    return source.screen_inputs()
+
+  elantra = inputs(engineValid=False, fuelUsedValid=True, fuelUsedCounter=321, fuelTankLiters=50.0)
+  assert elantra["fuel_counter"] == 321 and elantra["tank_l"] == 50.0 and elantra["park"]
+  traverse = inputs(engineValid=True, fuelUsedCounter=123, fuelTankLiters=0.0)
+  assert traverse["fuel_counter"] == 123 and "tank_l" not in traverse
+  assert "fuel_counter" not in inputs(engineValid=False, fuelUsedValid=False, fuelUsedCounter=0)

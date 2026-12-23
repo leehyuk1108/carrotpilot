@@ -1,6 +1,6 @@
-"""Receive-only Traverse and Malibu maintenance readings for display and per-trip fuel reports.
+"""Receive-only Traverse, Malibu and Elantra readings for display and per-trip fuel reports.
 
-The Malibu decoders and sources sit below the Traverse ones (MALIBU_SOURCES).
+The Malibu decoders and sources sit below the Traverse ones (MALIBU_SOURCES), then the Elantra's (ElantraVehicleCare).
 
 All frames are ones the comma already receives on bus0. Grades come from the Traverse CAN
 reverse-engineering record (2026-11-05/06, TRAVERSE_CAN_MAP.md sections 6 and 19-21):
@@ -25,6 +25,7 @@ BATTERY_KEY = "battery"
 BATTERY_SOC_KEY = "battery_soc"
 
 TANK_LITERS = 82.0  # domestic AWD Traverse
+TANK_KEY = "tank_liters"
 FUEL_ML_PER_COUNT = 0.0336
 FUEL_COUNTER_MODULO = 65536
 
@@ -123,6 +124,69 @@ MALIBU_SOURCES = {
 }
 
 
+# Hyundai Elantra AD (HYUNDAI_ELANTRA, 2016-2018), all on bus0 and little-endian; from one 1.6 diesel's 24 logged
+# segments (2026-12-23/24). Names are hyundai_kia_generic.dbc's except FCO (hyundai_2015_ccan.dbc).
+# - EMS20 0x200 bytes0-1 FCO: fuel used in the last 10 ms frame, 0.128 uL (not a running total): 0.67 L/h at a warm
+#   idle, 22 km/L at a steady 72 km/h, 0 on overrun. Summed here into the Traverse's counter units.
+# - CLU13 0x50C: distance to empty (km) and average economy (0.1 km/L). The fuel level field is always 0 on this car, so
+#   the level is DTE / economy over the tank: 40.3 and 31.1 % where the cluster answered 40 and 30.7 % over diagnostics.
+# - EMS11 0x316 engine speed, EMS12 0x329 coolant and EMS15 0x547 intake air (both equal to the OBD-II PIDs' values).
+# - EngFrzFrm12 0x557: OBD-II PIDs 0B (manifold kPa) and 23 (fuel rail kPa). The fingerprint is the same for the petrol
+#   cars, so a diesel is told by its idle: unthrottled (101-111 kPa) at 236-338 bar, where petrol idles near 30 kPa.
+FUEL_USED_KEY = "fuel_used"
+RPM_KEY = "rpm"
+DIESEL_KEY = "diesel"
+COOLANT_KEY = "coolant"
+INTAKE_KEY = "intake"
+
+ELANTRA_TANK_LITERS = 50.0
+ELANTRA_FCO_UL = 0.128
+ELANTRA_FCO_MAX_UL = 1000.0     # per 10 ms frame, 360 L/h: more is not fuel (0xFFFF is 8.4 mL)
+ELANTRA_ECONOMY_KML = (3.0, 50.0)
+DIESEL_IDLE_RPM = (500.0, 1100.0)
+DIESEL_IDLE_MIN_MAP_KPA = 85
+DIESEL_IDLE_MIN_RAIL_KPA = 18_000
+DIESEL_IDLE_FRAMES = 20         # 2 s at 10 Hz
+
+
+def _bits(data: bytes, start: int, size: int) -> int:
+  return (int.from_bytes(data, "little") >> start) & ((1 << size) - 1)
+
+
+def decode_elantra_fuel_level(data: bytes) -> float | None:
+  """Fraction of the tank from the trip computer; None without both values (economy reads 0 after its reset) or in
+  other units than km and km/L."""
+  if len(data) != 8 or _bits(data, 3, 2) != 0 or _bits(data, 34, 2) != 1:
+    return None
+  range_km, economy = _bits(data, 24, 10), _bits(data, 6, 10) * 0.1
+  if not ELANTRA_ECONOMY_KML[0] <= economy <= ELANTRA_ECONOMY_KML[1]:
+    return None
+  level = range_km / economy / ELANTRA_TANK_LITERS
+  return min(1.0, level) if level <= 1.2 else None
+
+
+def decode_elantra_rpm(data: bytes) -> float | None:
+  raw = _bits(data, 16, 16) if len(data) == 8 else 0xFFFF
+  return raw * 0.25 if raw < 0xFF00 else None
+
+
+def decode_elantra_temp(data: bytes, byte: int) -> float | None:
+  """raw * 0.75 - 48 C; 0 and 0xFF are not readings."""
+  return data[byte] * 0.75 - 48.0 if len(data) == 8 and 0 < data[byte] < 0xFF else None
+
+
+def decode_elantra_battery(data: bytes) -> tuple[float, float] | None:
+  """BAT11 0x549: (terminal voltage V, current A with + charging)."""
+  if len(data) != 8:
+    return None
+  voltage, current = _bits(data, 24, 14) * 0.001 + 6.0, _bits(data, 0, 16) * 0.01 - 327.0
+  return (voltage, current) if 6.0 < voltage <= 18.0 and abs(current) < 320.0 else None
+
+
+def decode_elantra_battery_soc(data: bytes) -> float | None:
+  return float(data[2]) if len(data) == 8 and 0 < data[2] <= 100 else None
+
+
 class VehicleCare:
   """Latest fresh decoded value per source, from one pass over each CAN batch."""
 
@@ -158,15 +222,72 @@ class MalibuVehicleCare(VehicleCare):
     super().__init__(MALIBU_SOURCES)
 
 
+ELANTRA_SOURCES = {
+  (0x50C, 0): ((FUEL_LEVEL_KEY, decode_elantra_fuel_level, 3_000_000_000),),  # 10 Hz
+  (0x316, 0): ((RPM_KEY, decode_elantra_rpm, 500_000_000),),  # 100 Hz
+  (0x329, 0): ((COOLANT_KEY, lambda data: decode_elantra_temp(data, 1), 3_000_000_000),),  # 100 Hz
+  (0x547, 0): ((INTAKE_KEY, lambda data: decode_elantra_temp(data, 2), 3_000_000_000),),  # 10 Hz
+  (0x549, 0): ((BATTERY_KEY, decode_elantra_battery, 2_000_000_000),  # 10 Hz
+               (BATTERY_SOC_KEY, decode_elantra_battery_soc, 3_000_000_000)),
+}
+
+
+class ElantraVehicleCare(VehicleCare):
+  """The per-frame fuel summed into a counter like the Traverse's, and the diesel told by how it idles."""
+
+  FUEL_ADDRESS, IDLE_ADDRESS = 0x200, 0x557
+
+  def __init__(self):
+    super().__init__(ELANTRA_SOURCES)
+    self._used_ul = 0.0
+    self._fuel_ns = -1
+    self._diesel_idle = 0
+    self._diesel = False
+
+  def update(self, can_packets, now_ns: int) -> dict:
+    values = super().update(can_packets, now_ns)
+    rpm = values.get(RPM_KEY)
+    for sample_ns, frames in can_packets:
+      if sample_ns > now_ns:
+        continue
+      for address, data, bus in frames:
+        if bus != 0:
+          continue
+        if address == self.FUEL_ADDRESS and len(data) == 6:
+          used = _bits(data, 0, 16) * ELANTRA_FCO_UL   # late frames count too: each is its own 10 ms of fuel
+          if used <= ELANTRA_FCO_MAX_UL:
+            self._used_ul += used
+            self._fuel_ns = max(self._fuel_ns, sample_ns)
+        elif address == self.IDLE_ADDRESS and len(data) == 8 and not self._diesel:
+          idling = rpm is not None and DIESEL_IDLE_RPM[0] <= rpm <= DIESEL_IDLE_RPM[1]
+          unthrottled = data[4] >= DIESEL_IDLE_MIN_MAP_KPA and _bits(data, 40, 16) * 10 >= DIESEL_IDLE_MIN_RAIL_KPA
+          self._diesel_idle = self._diesel_idle + 1 if idling and unthrottled else 0
+          self._diesel = self._diesel_idle >= DIESEL_IDLE_FRAMES
+    if self._fuel_ns >= 0 and now_ns - self._fuel_ns <= ENGINE_MAX_AGE_NS:
+      values[FUEL_USED_KEY] = int(self._used_ul / (FUEL_ML_PER_COUNT * 1000.0)) % FUEL_COUNTER_MODULO
+    coolant, intake = values.pop(COOLANT_KEY, None), values.pop(INTAKE_KEY, None)
+    if coolant is not None and intake is not None:
+      values[ENGINE_TEMP_KEY] = (coolant, intake)
+    values[DIESEL_KEY] = self._diesel
+    values[TANK_KEY] = ELANTRA_TANK_LITERS
+    return values
+
+
 def fill_vehicle_care(care, values: dict, can_ok: bool) -> None:
   """Write fresh values into carState.vehicleCare; every group is invalid without good CAN."""
   values = values if can_ok else {}
   fuel = values.get(FUEL_LEVEL_KEY)
   care.fuelLevelValid = fuel is not None
   care.fuelLevel = fuel if fuel is not None else 0.0
+  care.fuelTankLiters = float(values.get(TANK_KEY, 0.0))
   engine = values.get(ENGINE_KEY)
   care.engineValid = engine is not None
   care.fuelUsedCounter, care.oilLifePercent = engine if engine is not None else (0, 0.0)
+  used = values.get(FUEL_USED_KEY)
+  care.fuelUsedValid = used is not None
+  if used is not None:
+    care.fuelUsedCounter = used
+  care.dieselEngine = bool(values.get(DIESEL_KEY, False))
   odometer = values.get(ODOMETER_KEY)
   care.odometerValid = odometer is not None
   care.odometerKm = odometer if odometer is not None else 0.0
@@ -200,7 +321,7 @@ def vehicle_care_snapshot(car_state) -> dict | None:
   try:
     if care.fuelLevelValid:
       snapshot["fuelLevelPercent"] = round(float(care.fuelLevel) * 100.0, 1)
-      snapshot["fuelLiters"] = round(float(care.fuelLevel) * TANK_LITERS, 1)
+      snapshot["fuelLiters"] = round(float(care.fuelLevel) * (float(getattr(care, "fuelTankLiters", 0.0)) or TANK_LITERS), 1)
     if care.engineValid:
       snapshot["oilLifePercent"] = round(float(care.oilLifePercent))
     if care.odometerValid:

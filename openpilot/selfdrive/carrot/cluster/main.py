@@ -886,7 +886,7 @@ class ClusterScreenInputs:
             reverse=bool(raw.get("reverse", False)),
             door_open=bool(raw.get("door_open", False)) if onroad else self._door,
             speed_mps=float(raw.get("speed_mps", 0.0) or 0.0), fuel_counter=raw.get("fuel_counter"),
-            fuel_percent=fuel, outside_c=outside, oil_percent=oil, soc_percent=soc, battery_v=battery,
+            fuel_percent=fuel, tank_l=raw.get("tank_l"), outside_c=outside, oil_percent=oil, soc_percent=soc, battery_v=battery,
             tpms=state.tpms, trip=state.trip_report if onroad else None, preview=self._preview, hold=self._hold,
             layout_ready=bool(live_source.layout_ready()) if onroad and hasattr(live_source, "layout_ready") else True)
         try:

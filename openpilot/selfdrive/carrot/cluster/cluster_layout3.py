@@ -105,6 +105,7 @@ CLOCK_CY = 26.0 + 21.0
 # stage holds SHIFT_HOLD_S and fades over SHIFT_FADE_S. The Navdy blinked every 0.16 s; the HUD draws 10 frames a
 # second, so 0.2 s keeps the on and off frames even.
 SHIFT_RPMS = (4000.0, 4500.0, 5000.0, 5500.0)
+SHIFT_RPMS_DIESEL = (3000.0, 3400.0, 3800.0, 4200.0)   # power peaks at 4000 on the Elantra's 1.6 diesel
 SHIFT_HYSTERESIS_RPM = 150.0
 SHIFT_HOLD_S, SHIFT_FADE_S = 0.3, 0.25
 SHIFT_ORANGE: Color = (255, 159, 10, 255)  # #FF9F0A, the Navdy's
@@ -483,14 +484,14 @@ def limit_font_size(text: str) -> float:
   return 50.0 if len(text) >= 3 else 58.0
 
 
-def shift_stage(rpm: float | None, held: int = 0) -> int:
-  """0 (dark) to 4 (blinking): how many of SHIFT_RPMS the rpm has reached. A stage held from the last frame stays
-  until the rpm is SHIFT_HYSTERESIS_RPM under its threshold."""
+def shift_stage(rpm: float | None, held: int = 0, limits: tuple[float, ...] = SHIFT_RPMS) -> int:
+  """0 (dark) to 4 (blinking): how many of the limits (SHIFT_RPMS, or a diesel's) the rpm has reached. A stage held from the
+  last frame stays until the rpm is SHIFT_HYSTERESIS_RPM under its threshold."""
   if rpm is None or not math.isfinite(rpm):
     return 0
-  reached = sum(rpm >= limit for limit in SHIFT_RPMS)
-  stage = max(0, min(int(held), len(SHIFT_RPMS)))
-  while stage > reached and rpm < SHIFT_RPMS[stage - 1] - SHIFT_HYSTERESIS_RPM:
+  reached = sum(rpm >= limit for limit in limits)
+  stage = max(0, min(int(held), len(limits)))
+  while stage > reached and rpm < limits[stage - 1] - SHIFT_HYSTERESIS_RPM:
     stage -= 1
   return max(stage, reached)
 
@@ -816,7 +817,8 @@ class Layout3Animator:
     if self._hold_alpha <= 0.0:
       self._hold = None
     info = state.vehicle_info
-    self._shift_stage = shift_stage(getattr(info, "engine_rpm", None) if info is not None else None, self._shift_stage)
+    self._shift_stage = shift_stage(getattr(info, "engine_rpm", None), self._shift_stage,
+                                    SHIFT_RPMS_DIESEL if getattr(info, "diesel", False) else SHIFT_RPMS)
     if self._shift_stage > 0:
       self._shift_shown, self._shift_seen, self._shift_alpha = self._shift_stage, now, 1.0
     elif now - self._shift_seen > SHIFT_HOLD_S:

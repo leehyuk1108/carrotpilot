@@ -4,7 +4,8 @@ import pytest
 
 from openpilot.selfdrive.car.vehicle_care import (
   BATTERY_KEY, BATTERY_SOC_KEY, ENGINE_KEY, ENGINE_TEMP_KEY, FUEL_LEVEL_KEY, GENERATOR_KEY, ODOMETER_KEY,
-  SYSTEM_VOLTAGE_KEY, MalibuVehicleCare, TraverseVehicleCare, clear_vehicle_care, decode_battery, decode_battery_soc,
+  DIESEL_KEY, ELANTRA_TANK_LITERS, FUEL_COUNTER_MODULO, FUEL_ML_PER_COUNT, FUEL_USED_KEY, RPM_KEY,
+  SYSTEM_VOLTAGE_KEY, ElantraVehicleCare, MalibuVehicleCare, TraverseVehicleCare, clear_vehicle_care, decode_battery, decode_battery_soc,
   decode_engine, decode_engine_temps, decode_fuel_level, decode_generator_load, decode_odometer, decode_system_voltage,
   fill_vehicle_care, vehicle_care_snapshot,
 )
@@ -200,3 +201,89 @@ def test_traverse_reads_coolant_intake_and_generator_load_from_its_own_frames():
   assert values[ENGINE_TEMP_KEY] == (82.0, 23.0)
   assert values[GENERATOR_KEY] == 52.0
   assert values[ENGINE_KEY][1] == pytest.approx(218 * 100.0 / 255.0)
+
+
+# Real Hyundai Elantra AD 1.6 diesel frames (bus0): 00000094 segment 0, a warm idle in P (2026-12-23).
+ELANTRA_IDLE = {0x200: "0e0000000000", 0x316: "4511020d110f0000", 0x329: "4bb5819009200010", 0x50C: "001f00fb04000038",
+                0x547: "0000590000000000", 0x549: "5680421020205333", 0x557: "808080806ac70a00"}
+
+
+def elantra_batches(seconds, start_ns=1_000_000_000, **frames):
+  """100 Hz batches: FCO and rpm in each, the 10 Hz frames every tenth."""
+  data = {**ELANTRA_IDLE, **{int(k[1:], 16): v for k, v in frames.items()}}
+  for i in range(round(seconds * 100)):
+    now = start_ns + i * 10_000_000
+    yield now, [(now, [(a, bytes.fromhex(d), 0) for a, d in data.items() if d and (a in (0x200, 0x316) or i % 10 == 0)])]
+
+
+def run_elantra(care, seconds, **kwargs):
+  values = {}
+  for now, batch in elantra_batches(seconds, **kwargs):
+    values = care.update(batch, now)
+  return values
+
+
+def test_elantra_reads_its_logged_idle():
+  values = run_elantra(ElantraVehicleCare(), 60.0)
+  assert values[RPM_KEY] == 832.5
+  assert values[ENGINE_TEMP_KEY] == (87.75, 18.75)
+  voltage, current = values[BATTERY_KEY]
+  assert voltage == pytest.approx(14.208) and current == pytest.approx(1.54) and values[BATTERY_SOC_KEY] == 66.0
+  assert values[FUEL_LEVEL_KEY] == pytest.approx(251 / 12.4 / 50.0)
+  # 14 * 0.128 uL each 10 ms: 0.645 L/h
+  assert values[FUEL_USED_KEY] * FUEL_ML_PER_COUNT / 1000.0 * 60.0 == pytest.approx(0.645, abs=0.005)
+
+
+def test_elantra_fuel_sums_every_frame_once_and_goes_stale():
+  care, now = ElantraVehicleCare(), 5_000_000_000
+  frame = (0x200, bytes.fromhex("e80300000000"), 0)   # 128 uL
+  late = [(now - 30_000_000, [frame]), (now - 20_000_000, [frame, (0x200, bytes.fromhex("e80300000000"), 128)]),
+          (now, [frame, (0x200, bytes.fromhex("ffff00000000"), 0)])]
+  assert care.update(late, now)[FUEL_USED_KEY] == int(3 * 0.128 / FUEL_ML_PER_COUNT)
+  assert care.update([], now + 1_000_000_000)[FUEL_USED_KEY] == int(3 * 0.128 / FUEL_ML_PER_COUNT)
+  assert FUEL_USED_KEY not in care.update([], now + 3_000_000_000)
+  care._used_ul = FUEL_COUNTER_MODULO * FUEL_ML_PER_COUNT * 1000.0 + 100.0
+  assert care.update([(now, [frame])], now)[FUEL_USED_KEY] < 10, "it wraps like the Traverse's"
+
+
+@pytest.mark.parametrize("frame", ["000000fb04000038",   # economy just reset: 0
+                                   "080f00fb04000038",   # another economy unit
+                                   "001f00fb08000038",   # miles
+                                   "001f00ff07000038"])  # 2047 km on this economy: over a full tank
+def test_elantra_fuel_level_needs_a_sane_trip_computer(frame):
+  assert FUEL_LEVEL_KEY not in run_elantra(ElantraVehicleCare(), 0.5, x50C=frame)
+
+
+def test_elantra_tells_a_diesel_by_its_idle_and_keeps_it():
+  care = ElantraVehicleCare()
+  assert run_elantra(care, 1.8)[DIESEL_KEY] is False
+  assert run_elantra(care, 0.5, start_ns=2_800_000_000)[DIESEL_KEY] is True
+  assert run_elantra(care, 1.0, start_ns=3_300_000_000, x316="0000a01400000000", x557=None)[DIESEL_KEY] is True, "driving on"
+  petrol_idle = "8080808020900100"      # 32 kPa, 40 bar
+  petrol_open = "8080808064dc0500"      # 100 kPa at 150 bar
+  for frame in (petrol_idle, petrol_open):
+    assert run_elantra(ElantraVehicleCare(), 5.0, x557=frame)[DIESEL_KEY] is False
+  assert run_elantra(ElantraVehicleCare(), 5.0, x316="0000000000000000")[DIESEL_KEY] is False, "engine off"
+  assert run_elantra(ElantraVehicleCare(), 5.0, x316="0000983a00000000")[DIESEL_KEY] is False, "not idling (3750 rpm)"
+
+
+def test_elantra_fills_the_counter_without_an_oil_life():
+  car = pytest.importorskip("openpilot.cereal").car
+  cs = car.CarState.new_message()
+  cs.canValid = True
+  values = run_elantra(ElantraVehicleCare(), 3.0)
+  fill_vehicle_care(cs.vehicleCare, values, True)
+  care = cs.vehicleCare
+  assert care.fuelUsedValid and care.fuelUsedCounter == values[FUEL_USED_KEY] > 0
+  assert not care.engineValid, "engineValid also promises an oil life, which this car does not send"
+  assert care.dieselEngine and care.fuelTankLiters == ELANTRA_TANK_LITERS
+  snapshot = vehicle_care_snapshot(cs)
+  assert snapshot["fuelLiters"] == pytest.approx(20.2) and "oilLifePercent" not in snapshot
+  fill_vehicle_care(care, values, False)
+  assert not (care.fuelUsedValid or care.dieselEngine or care.fuelLevelValid) and care.fuelUsedCounter == 0
+
+
+def test_traverse_fill_is_unchanged_by_the_elantra_fields():
+  care = builder()
+  fill_vehicle_care(care, all_values(), True)
+  assert care.fuelUsedCounter == 1234 and not care.fuelUsedValid and not care.dieselEngine and care.fuelTankLiters == 0.0

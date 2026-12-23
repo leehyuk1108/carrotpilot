@@ -70,7 +70,7 @@ LAYOUT, BLACK = "layout", "black"   # what a screen fades over
 BLANK = "blank"
 
 # --- fuel ------------------------------------------------------------------------------------------------------------
-TANK_L = 82.0               # Traverse
+TANK_L = 82.0               # Traverse; another car says its own (vehicleCare.fuelTankLiters, Snapshot.tank_l)
 FUEL_ML_PER_COUNT = 0.0336  # 0x3F9 bytes 1-2 (vehicleCare.fuelUsedCounter)
 FUEL_COUNTER_WRAP = 65536
 FUEL_MAX_STEP = 2000        # a bigger jump between frames is a reset, not fuel
@@ -377,14 +377,14 @@ def fuel_card(percent: float | None) -> Card:
   return Card("연료", f"{int(math.floor(percent + 0.5))}", "%", percent / 100.0)
 
 
-def range_card(percent: float | None, kml: float | None, label: str = "남은 연료로") -> Card:
+def range_card(percent: float | None, kml: float | None, label: str = "남은 연료로", tank_l: float = TANK_L) -> Card:
   if percent is None or kml is None or kml <= 0:
     return Card(label, "—", empty=True)
-  km = percent / 100.0 * TANK_L * kml
+  km = percent / 100.0 * tank_l * kml
   return Card(label, f"{km:.0f}", "km", percent / 100.0)
 
 
-def tyre_card(tpms, fuel_percent: float | None, kml: float | None) -> Card:
+def tyre_card(tpms, fuel_percent: float | None, kml: float | None, tank_l: float = TANK_L) -> Card:
   """The lowest tyre in psi when the car sends pressures; the Traverse does not (carState.tpms stays 0), so it shows
   how far the fuel goes instead."""
   values = [getattr(tpms, k, None) for k in ("fl", "fr", "rl", "rr")] if tpms is not None else []
@@ -392,7 +392,7 @@ def tyre_card(tpms, fuel_percent: float | None, kml: float | None) -> Card:
   if len(values) == 4:
     low = min(values)
     return Card("타이어", f"{low:.0f}", "psi", min(1.0, low / 36.0), GREEN if low >= 30.0 else AMBER, hit=low < 30.0)
-  return range_card(fuel_percent, kml, "주행 가능")
+  return range_card(fuel_percent, kml, "주행 가능", tank_l)
 
 
 def battery_card(volts: float | None, soc: float | None) -> Card:
@@ -416,11 +416,11 @@ def economy_card(kml: float | None) -> Card:
   return Card("연비", f"{kml:.1f}", "km/L", min(1.0, kml / ECONOMY_BAR_KML), GREEN)
 
 
-def used_card(litres: float | None, fuel_after: float | None) -> Card:
+def used_card(litres: float | None, fuel_after: float | None, tank_l: float = TANK_L) -> Card:
   if litres is None:
     return Card("쓴 연료", "—", empty=True)
   after = (fuel_after or 0.0) / 100.0
-  used = min(1.0 - after, litres / TANK_L)
+  used = min(1.0 - after, litres / tank_l)
   return Card("쓴 연료", litres_text(litres), "L", after, used=(after, after + used) if fuel_after is not None else None)
 
 
@@ -430,8 +430,8 @@ def harsh_card(brakes: int, corners: int) -> Card:
 
 
 def welcome_cards(fuel: float | None, tpms, volts: float | None, soc: float | None, oil: float | None,
-                  kml: float | None) -> tuple[Card, Card, Card, Card]:
-  return (fuel_card(fuel), tyre_card(tpms, fuel, kml), battery_card(volts, soc), oil_card(oil))
+                  kml: float | None, tank_l: float = TANK_L) -> tuple[Card, Card, Card, Card]:
+  return (fuel_card(fuel), tyre_card(tpms, fuel, kml, tank_l), battery_card(volts, soc), oil_card(oil))
 
 
 def sample_welcome(epoch_s: float | None = None) -> WelcomeData:
@@ -476,6 +476,7 @@ class Snapshot:
   oil_percent: float | None = None
   soc_percent: float | None = None
   history: list[tuple[float, float]] = field(default_factory=list)   # (km, litres) of recent drives
+  tank_l: float = TANK_L
 
   def economy(self) -> float | None:
     km = sum(d for d, _ in self.history)
@@ -484,7 +485,8 @@ class Snapshot:
 
   def to_json(self) -> dict:
     return {"outsideC": self.outside_c, "fuelPercent": self.fuel_percent, "oilPercent": self.oil_percent,
-            "socPercent": self.soc_percent, "history": [[round(d, 3), round(f, 4)] for d, f in self.history]}
+            "socPercent": self.soc_percent, "history": [[round(d, 3), round(f, 4)] for d, f in self.history],
+            "tankL": self.tank_l}
 
   @classmethod
   def from_json(cls, data) -> Snapshot:
@@ -499,7 +501,8 @@ class Snapshot:
     for item in data.get("history") or []:
       if isinstance(item, (list, tuple)) and len(item) == 2 and all(isinstance(v, (int, float)) for v in item):
         history.append((float(item[0]), float(item[1])))
-    return cls(num("outsideC"), num("fuelPercent"), num("oilPercent"), num("socPercent"), history[-RANGE_HISTORY:])
+    return cls(num("outsideC"), num("fuelPercent"), num("oilPercent"), num("socPercent"), history[-RANGE_HISTORY:],
+               num("tankL") or TANK_L)
 
 
 SNAPSHOT_PATH = "/data/media/0/carrotlink_sidecar/cluster_screens.json"   # survives reboots; no secrets in it
@@ -675,6 +678,7 @@ class Frame:
   speed_mps: float = 0.0
   fuel_counter: int | None = None
   fuel_percent: float | None = None
+  tank_l: float | None = None      # litres of a full tank, when the car says (carState vehicleCare)
   outside_c: float | None = None
   oil_percent: float | None = None
   soc_percent: float | None = None
@@ -855,7 +859,8 @@ class ScreenDirector:
       avg_kph=float(getattr(trip, "average_speed_kph", 0.0) or 0.0),
       max_kph=float(getattr(trip, "max_speed_kph", 0.0) or 0.0),
       stopped_s=self._stopped_s, idle_s=self._idle_s, idle_l=self._idle_total_l,
-      cards=(used_card(litres, fuel_after), economy_card(kml), range_card(fuel_after, self.snapshot.economy() or kml),
+      cards=(used_card(litres, fuel_after, self.snapshot.tank_l), economy_card(kml),
+             range_card(fuel_after, self.snapshot.economy() or kml, tank_l=self.snapshot.tank_l),
              harsh_card(int(getattr(trip, "hard_brake_count", 0) or 0), int(getattr(trip, "hard_corner_count", 0) or 0))))
     self._summary_until = f.now + SUMMARY_S
     self._hold(SUMMARY, f.epoch_s + SUMMARY_S, self._summary)
@@ -867,6 +872,7 @@ class ScreenDirector:
     s = self.snapshot
     if f.fuel_percent is not None:
       s.fuel_percent = f.fuel_percent
+      s.tank_l = f.tank_l or TANK_L
     if f.outside_c is not None:
       s.outside_c = f.outside_c
     if f.soc_percent is not None:
@@ -1001,7 +1007,7 @@ class ScreenDirector:
       soc = f.soc_percent if f.soc_percent is not None else s.soc_percent
     if preview and fuel is None and outside is None and oil is None:
       return sample_welcome(f.epoch_s)
-    return WelcomeData(outside, welcome_cards(fuel, f.tpms, f.battery_v, soc, oil, s.economy()), f.epoch_s,
+    return WelcomeData(outside, welcome_cards(fuel, f.tpms, f.battery_v, soc, oil, s.economy(), s.tank_l), f.epoch_s,
                        f.door_open)
 
 

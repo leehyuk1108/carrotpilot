@@ -447,6 +447,7 @@ class HudVehicleInfo:
     engine_rpm: float | None = None
     intake_temp_c: float | None = None
     generator_load_percent: float | None = None
+    diesel: bool = False   # the engine revs lower: its own shift light thresholds
 
 
 @dataclass(frozen=True, slots=True)
