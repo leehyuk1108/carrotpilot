@@ -420,6 +420,8 @@ notice for physical validation limits of each installation path.
 ### Update
 
 - `Get update` (git pull): fetch and integrate new commits for the current branch. The right side shows how many commits are waiting (`New 3`), or `✓` when up to date. When an update is waiting, `What's in this update` below it lists what changes in plain language (Korean, or English where written). The notes come from `openpilot/selfdrive/carrot/update_notes.json` in the repository; commits without a note are listed by their subject under `N changes without a description`.
+  - The comma looks for a new update every 30 minutes (about 7 KB each time) and at once when you open Carrot Web (from 2026-12-24). It downloads only when there is one. A slow download gets up to 5 minutes; after a failure the next try waits 30 minutes, then 1 hour, 2 hours and so on, at most once a day. Opening Carrot Web tries again once 10 minutes have passed since the last failure.
+  - `Automatic update` uses the same check, so it can take about 30 minutes to pick up a new update. When the same update keeps failing it waits longer each time, from 5 minutes up to 6 hours.
 - `Sync` (git sync): synchronize with the remote branch; local work may be cleaned up.
 - `Change log` (git log): inspect commits and choose a commit or branch.
 - `Change branch`: choose a local or remote branch.

@@ -18,7 +18,8 @@ from .web_settings import read_web_settings
 # "git pull" tool (hard reset + pull). An optional reboot is armed only when
 # the pull actually changes HEAD, then waits for the configured condition.
 AUTO_UPDATE_POLL_INTERVAL = 60.0
-AUTO_UPDATE_COOLDOWN = 300.0       # min seconds between pulls
+AUTO_UPDATE_COOLDOWN = 300.0       # min seconds between pulls; doubles each time the same target fails
+AUTO_UPDATE_MAX_COOLDOWN = 21600.0
 AUTO_UPDATE_INITIAL_DELAY = 0.0
 AUTO_UPDATE_READY_DELAY = 10.0
 AUTO_REBOOT_POLL_INTERVAL = 0.1
@@ -36,6 +37,8 @@ AUTO_REBOOT_DISENGAGED = "disengaged"
 AUTO_REBOOT_MODES = {AUTO_REBOOT_OFF, AUTO_REBOOT_PARK, AUTO_REBOOT_DISENGAGED}
 
 _last_pull_at = float("-inf")
+_failed_target = ""
+_failed_pulls = 0
 
 
 async def _git(args: list[str], timeout: float) -> tuple[int, str]:
@@ -215,6 +218,18 @@ class ManagerMonitor:
       await asyncio.sleep(1.0)
 
 
+def _pull_cooldown(target_head: str) -> float:
+  # A pull that cannot succeed (diverged history, a broken checkout) fails the same way every time.
+  failures = _failed_pulls if target_head == _failed_target else 0
+  return min(AUTO_UPDATE_COOLDOWN * 2 ** max(0, min(failures, 10) - 1), AUTO_UPDATE_MAX_COOLDOWN)
+
+
+def _record_pull_result(target_head: str, updated: bool) -> None:
+  global _failed_target, _failed_pulls
+  _failed_pulls = 0 if updated else (_failed_pulls + 1 if target_head == _failed_target else 1)
+  _failed_target = "" if updated else target_head
+
+
 async def _attempt_update(monitor) -> tuple[bool, bool, str]:
   """Do not hold the checkout lock while waiting for manager initialization."""
   global _last_pull_at
@@ -222,7 +237,7 @@ async def _attempt_update(monitor) -> tuple[bool, bool, str]:
     return False, False, ""
   status = await get_git_status()
   behind, target_head = _verified_update_target(status)
-  if not behind or time.monotonic() - _last_pull_at < AUTO_UPDATE_COOLDOWN:
+  if not behind or time.monotonic() - _last_pull_at < _pull_cooldown(target_head):
     return False, False, ""
   try:
     with repo_lock():
@@ -237,14 +252,18 @@ async def _attempt_update(monitor) -> tuple[bool, bool, str]:
       rc, head = await _git(["rev-parse", "HEAD"], GIT_INFO_TIMEOUT)
       if rc or head != status.get("head") or not monitor.ready():
         return False, False, ""
-      rc, output, target_head = await run_locked_thread(prepare_git_pull, REPO_DIR)
+      rc, output, pull_head = await run_locked_thread(prepare_git_pull, REPO_DIR)
       if rc:
+        _last_pull_at = time.monotonic()
+        _record_pull_result(target_head, False)
         _record_error("pull_failed", output)
         return False, False, ""
       if not monitor.ready():
         return False, False, ""
       _last_pull_at = time.monotonic()
-      return await _run_git_pull(target_head)
+      result = await _run_git_pull(pull_head)
+      _record_pull_result(target_head, result[1])
+      return result
   except RepoBusyError as exc:
     # Contention is a retry condition, not an update failure/offroad alert.
     if read_auto_update_state().get("status") == "pulling":

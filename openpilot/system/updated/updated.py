@@ -62,8 +62,11 @@ class WaitTimeHelper:
     self.user_request = UserRequest.CHECK
     self.ready_event.set()
 
-  def sleep(self, t: float) -> None:
-    self.ready_event.wait(timeout=t)
+  def wait(self) -> int:
+    self.ready_event.wait()
+    self.ready_event.clear()
+    request, self.user_request = self.user_request, UserRequest.NONE
+    return request
 
 def write_time_to_param(params, param) -> None:
   t = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
@@ -169,6 +172,19 @@ def init_overlay() -> None:
   git_diff = run(["git", "diff", "--submodule=diff"], OVERLAY_MERGED)
   params.put("GitDiff", git_diff)
   cloudlog.info(f"git diff output:\n{git_diff}")
+
+
+def staged_update_ready() -> bool:
+  """A finished download that launch_chffrplus.sh will still install (same conditions), e.g. after a drive."""
+  if not OVERLAY_INIT.is_file() or not os.path.isfile(os.path.join(FINALIZED, ".overlay_consistent")):
+    return False
+  try:
+    if run(["find", os.path.join(BASEDIR, ".git"), "-newer", str(OVERLAY_INIT)]).strip():
+      return False
+    current, staged = (run(["git", "rev-parse", "HEAD"], path) for path in (BASEDIR, FINALIZED))
+    return current != staged
+  except (OSError, subprocess.CalledProcessError):
+    return False
 
 
 def finalize_update() -> None:
@@ -359,19 +375,13 @@ class Updater:
         remaining = max(HOURS_NO_CONNECTIVITY_MAX - dt_uptime_onroad, 1)
         set_offroad_alert("Offroad_ConnectivityNeededPrompt", True, extra_text=f"{remaining} hour{'' if remaining == 1 else 's'}.")
 
-  def check_for_update(self) -> None:
-    cloudlog.info("checking for updates")
-
+  def read_remote_branches(self) -> None:
+    """The only network access of a check. Asked from BASEDIR, so being offline leaves the overlay alone."""
     excluded_branches = ('release2', 'release2-staging')
 
-    try:
-      run(["git", "ls-remote", "origin", "HEAD"], OVERLAY_MERGED)
-      self._has_internet = True
-    except subprocess.CalledProcessError:
-      self._has_internet = False
-
-    setup_git_options(OVERLAY_MERGED)
-    output = run(["git", "ls-remote", "--heads"], OVERLAY_MERGED)
+    self._has_internet = False
+    output = run(["git", "ls-remote", "--heads"], BASEDIR)
+    self._has_internet = True
 
     self.branches = defaultdict(lambda: None)
     for line in output.split('\n'):
@@ -379,6 +389,10 @@ class Updater:
       x = re.fullmatch(ls_remotes_re, line.strip())
       if x is not None and x.group('branch_name') not in excluded_branches:
         self.branches[x.group('branch_name')] = x.group('commit_sha')
+
+  def check_for_update(self) -> None:
+    cloudlog.info("checking for updates")
+    setup_git_options(OVERLAY_MERGED)
 
     cur_branch = self.get_branch(OVERLAY_MERGED)
     cur_commit = self.get_commit_hash(OVERLAY_MERGED)
@@ -403,7 +417,8 @@ class Updater:
     run(["git", "config", "--replace-all", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"], OVERLAY_MERGED)
 
     branch = self.target_branch
-    git_fetch_output = run(["git", "fetch", "origin", branch], OVERLAY_MERGED)
+    # A stalled connection must end this attempt instead of hanging on it.
+    git_fetch_output = run(["git", "-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=60", "fetch", "origin", branch], OVERLAY_MERGED)
     cloudlog.info("git fetch success: %s", git_fetch_output)
 
     cloudlog.info("git reset in progress")
@@ -447,9 +462,14 @@ def main() -> None:
     if psutil.LINUX:
       proc.ionice(psutil.IOPRIO_CLASS_BE, value=7)
 
-    # Check if we just performed an update
-    if Path(os.path.join(STAGING_ROOT, "old_openpilot")).is_dir():
+    # Check if we just performed an update. It booted, so the old copy is not needed any more.
+    old_openpilot = os.path.join(STAGING_ROOT, "old_openpilot")
+    if os.path.isdir(old_openpilot):
       cloudlog.event("update installed")
+      try:
+        run(["sudo", "rm", "-rf", old_openpilot])
+      except subprocess.CalledProcessError:
+        cloudlog.exception("failed to remove the previous version")
 
     if not params.get("InstallDate"):
       t = datetime.datetime.now(datetime.UTC).replace(tzinfo=None)
@@ -459,46 +479,41 @@ def main() -> None:
     update_failed_count = 0 # TODO: Load from param?
     wait_helper = WaitTimeHelper()
 
-    # invalidate old finalized update
-    set_consistent_flag(False)
+    # Keep a finished download installable after a drive, since nothing downloads it again by itself.
+    if not staged_update_ready():
+      set_consistent_flag(False)
 
     # set initial state
     params.put("UpdaterState", "idle")
+    try:
+      updater.set_params(False, update_failed_count, None)
+    except Exception:
+      cloudlog.exception("uncaught updated exception while setting params, shouldn't happen")
 
-    # Run the update loop
-    first_run = True
+    # Upstream checks and downloads here by itself: every 90 minutes, and every 5 minutes for as long as something
+    # fails. Each round recreates the overlay, copies the whole checkout (850 MB) and may download a new AGNOS
+    # (490 MB). Carrot Web already finds and installs new versions, so only the buttons start this, once per press.
     while True:
-      wait_helper.ready_event.clear()
+      request = wait_helper.wait()
+      if request == UserRequest.NONE:
+        continue
 
-      # Attempt an update
       exception = None
+      overlay_used = False
+      update_failed_count += 1
       try:
-        # TODO: reuse overlay from previous updated instance if it looks clean
-        init_overlay()
-
-        # ensure we have some params written soon after startup
-        updater.set_params(False, update_failed_count, exception)
-
-        if not system_time_valid() or first_run:
-          first_run = False
-          wait_helper.sleep(60)
-          continue
-
-        update_failed_count += 1
-
-        # check for update
         params.put("UpdaterState", "checking...")
+        if not system_time_valid():
+          raise RuntimeError("the clock is not set yet, connect to the internet and try again")
+        updater.read_remote_branches()
+
+        # TODO: reuse overlay from previous updated instance if it looks clean
+        overlay_used = True
+        init_overlay()
         updater.check_for_update()
 
         # download update
-        last_fetch = params.get("UpdaterLastFetchTime")
-        timed_out = last_fetch is None or (datetime.datetime.now(datetime.UTC).replace(tzinfo=None) - last_fetch > datetime.timedelta(days=3))
-        user_requested_fetch = wait_helper.user_request == UserRequest.FETCH
-        if params.get_bool("NetworkMetered") and not timed_out and not user_requested_fetch:
-          cloudlog.info("skipping fetch, connection metered")
-        elif wait_helper.user_request == UserRequest.CHECK:
-          cloudlog.info("skipping fetch, only checking")
-        else:
+        if request == UserRequest.FETCH:
           updater.fetch_update()
           write_time_to_param(params, "UpdaterLastFetchTime")
         update_failed_count = 0
@@ -510,10 +525,10 @@ def main() -> None:
           returncode=e.returncode
         )
         exception = f"command failed: {e.cmd}\n{e.output}"
-        OVERLAY_INIT.unlink(missing_ok=True)
       except Exception as e:
         cloudlog.exception("uncaught updated exception, shouldn't happen")
         exception = str(e)
+      if exception is not None and overlay_used:
         OVERLAY_INIT.unlink(missing_ok=True)
 
       try:
@@ -522,10 +537,6 @@ def main() -> None:
         updater.set_params(update_successful, update_failed_count, exception)
       except Exception:
         cloudlog.exception("uncaught updated exception while setting params, shouldn't happen")
-
-      # infrequent attempts if we successfully updated recently
-      wait_helper.user_request = UserRequest.NONE
-      wait_helper.sleep(5*60 if update_failed_count > 0 else 1.5*60*60)
 
 
 if __name__ == "__main__":

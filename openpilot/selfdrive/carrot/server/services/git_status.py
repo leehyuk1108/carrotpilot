@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
+import re
 import time
 from typing import Any
 
@@ -11,24 +13,33 @@ from .update_notes import collect_update_notes
 
 
 REPO_DIR = "/data/openpilot"
-GIT_STATUS_TTL = 600.0
-GIT_STATUS_POLL_INTERVAL = 60.0
-FETCH_TIMEOUT = 25.0
+STAGED_UPDATE_MARKER = "/data/safe_staging/finalized/.overlay_consistent"
+
+# Every check costs about 7 KB even when nothing changed, all day long while the device is on. Opening the web page
+# checks at once (force), so the background check can be rare. The cache outlives it: the loop keeps it fresh.
+GIT_STATUS_POLL_INTERVAL = 1800.0
+GIT_STATUS_RETRY_DELAY = 60.0  # doubles up to the poll interval while the remote cannot be reached
+GIT_STATUS_TTL = 2 * GIT_STATUS_POLL_INTERVAL
+REMOTE_TIMEOUT = 25.0
 GIT_TIMEOUT = 8.0
 
+# Git cannot resume a download: whatever arrived before the timeout is thrown away and the next try starts over. So
+# give one download time to finish, give up early only when it stalls, and wait longer after each one that failed.
+FETCH_TIMEOUT = 300.0
+FETCH_STALL_ARGS = ["-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=30"]
+DOWNLOAD_RETRY_DELAY = 1800.0
+DOWNLOAD_RETRY_MAX_DELAY = 86400.0
+DOWNLOAD_PAGE_RETRY_DELAY = 600.0  # opening the web page may retry sooner, but not on every visit
+STATUS_WAIT = 25.0  # a page asking during a long download is told to wait instead of hanging
+
 _cache: dict[str, Any] | None = None
-_lock: asyncio.Lock | None = None
+_check: asyncio.Task | None = None
+_failed_downloads = 0
+_last_failed_download = float("-inf")
 
 
 def _now() -> float:
   return time.time()
-
-
-def _lock_for_loop() -> asyncio.Lock:
-  global _lock
-  if _lock is None:
-    _lock = asyncio.Lock()
-  return _lock
 
 
 def _error_state(message: str, **extra: Any) -> dict[str, Any]:
@@ -93,7 +104,63 @@ async def _resolve_tracking(branch: str) -> dict[str, str]:
   }
 
 
-async def _read_status() -> dict[str, Any]:
+def _staged_overlay_init() -> Path | None:
+  overlay_init = Path(REPO_DIR, ".overlay_init")
+  return overlay_init if Path(STAGED_UPDATE_MARKER).is_file() and overlay_init.is_file() else None
+
+
+async def _staged_update_waiting() -> bool:
+  """The software menu's download is ready to install at the next boot.
+
+  launch_chffrplus.sh skips that install when anything in .git is newer than .overlay_init (same test here), so a
+  fetch now would throw the finished download away.
+  """
+  overlay_init = _staged_overlay_init()
+  if overlay_init is None:
+    return False
+  try:
+    rc, newer = await run_process(["find", f"{REPO_DIR}/.git", "-newer", str(overlay_init), "-print", "-quit"], timeout=GIT_TIMEOUT)
+  except Exception:
+    return False
+  return rc == 0 and not newer
+
+
+def _download_wait(automatic: bool) -> float:
+  """Seconds until another download may start after failed ones."""
+  if not _failed_downloads:
+    return 0.0
+  delay = min(DOWNLOAD_RETRY_DELAY * 2 ** min(_failed_downloads - 1, 10), DOWNLOAD_RETRY_MAX_DELAY) if automatic else DOWNLOAD_PAGE_RETRY_DELAY
+  return max(0.0, _last_failed_download + delay - time.monotonic())
+
+
+async def _refresh_upstream(remote: str, remote_branch: str, automatic: bool) -> tuple[int, str]:
+  """Ask for the newest commit first and download only when it is not here yet."""
+  global _failed_downloads, _last_failed_download
+  ref = f"refs/heads/{remote_branch}"
+  tracking_ref = f"refs/remotes/{remote}/{remote_branch}"
+  rc, out = await _git(["ls-remote", remote, ref], timeout=REMOTE_TIMEOUT)
+  if rc != 0:
+    return rc, out
+  match = re.search(rf"^([0-9a-f]{{40,64}})\t{re.escape(ref)}$", out, re.MULTILINE)
+  if not match:
+    return 1, f"couldn't find remote ref {ref}"
+  if await _git_text(["rev-parse", "--verify", "--quiet", tracking_ref]) == match.group(1):
+    return 0, ""
+
+  wait = _download_wait(automatic)
+  if wait > 0:
+    return 1, f"A new version exists, but {_failed_downloads} download(s) did not finish; next try in {int(wait // 60) + 1} min"
+  rc, out = await _git([*FETCH_STALL_ARGS, "fetch", "--quiet", remote, f"+{ref}:{tracking_ref}"], timeout=FETCH_TIMEOUT)
+  if rc != 0:
+    _failed_downloads += 1
+    _last_failed_download = time.monotonic()
+    print(f"[git_status] download failed ({_failed_downloads} in a row): {out[:200]}", flush=True)
+  else:
+    _failed_downloads = 0
+  return rc, out
+
+
+async def _read_status(automatic: bool = False) -> dict[str, Any]:
   rc, inside = await _git(["rev-parse", "--is-inside-work-tree"])
   if rc != 0 or inside.lower() != "true":
     return _error_state("not a git repository")
@@ -110,9 +177,8 @@ async def _read_status() -> dict[str, Any]:
 
   fetch_rc = 0
   fetch_out = ""
-  if remote and remote_branch:
-    refspec = f"+refs/heads/{remote_branch}:refs/remotes/{remote}/{remote_branch}"
-    fetch_rc, fetch_out = await _git(["fetch", "--quiet", remote, refspec], timeout=FETCH_TIMEOUT)
+  if remote and remote_branch and not await _staged_update_waiting():
+    fetch_rc, fetch_out = await _refresh_upstream(remote, remote_branch, automatic)
 
   if not upstream:
     return {
@@ -163,20 +229,30 @@ async def _read_status() -> dict[str, Any]:
   }
 
 
-async def get_git_status(force: bool = False) -> dict[str, Any]:
+async def _run_check(automatic: bool) -> dict[str, Any]:
   global _cache
+  try:
+    with repo_lock():
+      _cache = await _read_status(automatic)
+  except RepoBusyError:
+    return {**_error_state("Build or another Git operation is running"), "state": "busy"}
+  return dict(_cache)
+
+
+async def get_git_status(force: bool = False, automatic: bool = False) -> dict[str, Any]:
+  """automatic: the background loop, which waits longer between downloads that failed."""
+  global _check
   if _cache and not force and (_now() - float(_cache.get("checked_at", 0))) < GIT_STATUS_TTL:
     return dict(_cache)
 
-  async with _lock_for_loop():
-    if _cache and not force and (_now() - float(_cache.get("checked_at", 0))) < GIT_STATUS_TTL:
-      return dict(_cache)
-    try:
-      with repo_lock():
-        _cache = await _read_status()
-    except RepoBusyError:
-      return {**_error_state("Build or another Git operation is running"), "state": "busy"}
-    return dict(_cache)
+  # Everyone asking at the same time shares one check, so page visits never stack downloads.
+  if _check is None or _check.done():
+    _check = asyncio.create_task(_run_check(automatic))
+  check = _check
+  done, _ = await asyncio.wait({check}, timeout=None if automatic else STATUS_WAIT)
+  if not done:
+    return {**_error_state("Downloading the new version"), "state": "busy"}
+  return dict(check.result())
 
 
 def clear_git_status_cache() -> None:
@@ -188,11 +264,20 @@ async def git_status_loop(interval: float = GIT_STATUS_POLL_INTERVAL, initial_de
   if initial_delay > 0:
     await asyncio.sleep(initial_delay)
 
+  failures = 0
   while True:
+    delay = interval
     try:
-      await get_git_status(force=True)
+      status = await get_git_status(force=True, automatic=True)
+      if status.get("state") == "busy":
+        delay = min(GIT_STATUS_RETRY_DELAY, interval)
+      elif status.get("state") == "fetch_error":
+        delay = min(GIT_STATUS_RETRY_DELAY * 2 ** min(failures, 10), interval)
+        failures += 1
+      else:
+        failures = 0
     except asyncio.CancelledError:
       raise
     except Exception as exc:
       print(f"[git_status] periodic check failed: {exc}")
-    await asyncio.sleep(interval)
+    await asyncio.sleep(delay)

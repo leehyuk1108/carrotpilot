@@ -788,7 +788,7 @@ The 16 system settings cover recording, power, cameras, the driving model, netwo
 | Network and map | `HotspotOnBoot`, `MapboxStyle` | Boot hotspot and map background style (neither currently changes anything) |
 | Remote controller | `Rc2RemoteControl` | Joystick mode driven by the sticks of a DJI RC 2 (test, closed areas only) |
 | Sound | `SoundLanguageSetting`, `SoundVolumeAdjust`, `SoundVolumeAdjustEngage`, `AutoNaviCountDownMode`, `FcwWarningTest` | Prompt language and volume, the spoken seconds countdown to turns and cameras, and the Traverse FCW warning test |
-| Software | `SoftwareMenu` | Off stops the offroad update checker and hides the Carrot Web software menu |
+| Software | `SoftwareMenu` | Shows the software menu in Carrot Web and runs the updater behind it and behind the comma screen's update button while the car is off (on by default). From 2026-12-24 the updater checks or downloads only when you press, once per press. Off hides the menu and the comma screen's button does nothing; `Get update` and automatic updates under Tools keep working |
 
 Check storage use for recording and network use, heat, and privacy before enabling live streaming.
 
