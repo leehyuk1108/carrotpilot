@@ -94,6 +94,13 @@ STOP_EASE_MIN_BRAKE = 30  # counts: never eased below this (1-5 km/h logs: about
 STOP_EASE_CANCEL_COMMANDS = 8  # 25 Hz commands (0.32 s, net) of a non-decelerating car end easing for that stop
 STOP_EASE_MIN_DECEL = -0.05  # m/s^2: weaker than this counts as not decelerating
 STOP_EASE_MAX_COMMANDS = 125  # 25 Hz commands (5 s): easing ends for a stop that takes longer
+# Easing off is gradual, and only as far as the car keeps slowing (user report 2026-12-23, Traverse
+# 0000033b--ac1f505ba2--1: 90 % easing cut the brake 59 -> 30 in one command at 1.5 km/h, the car rolled on at 1.1 km/h
+# for a second, and the brake then came back 30 -> 72 and stopped it with a thump). In 11 logged stops the same 30 counts
+# slowed the car by anything from 0 to 0.3 m/s^2, with no relation to the pitch, so aEgo decides how far it may go down.
+STOP_EASE_FALL = 3  # counts per command at least, or a quarter of the gap, as STOP_BRAKE_RISE
+STOP_EASE_WEAK_DECEL = -0.2  # m/s^2: slowing less than this, the brake is not eased any further in this stop, and ...
+STOP_EASE_GIVE_BACK = 2  # ... unless that is getting better, it comes back by this many counts per command
 # The wheel speed reads 0 below about 0.75 km/h, so standstill comes 0.4-0.5 s before the car really stops (user report
 # 2026-11-26 "a thump at the very end", rlog 00000260: the accelerometer kept decelerating 0.4-0.5 s after standstill,
 # then rocked back). Jumping to the hold at standstill braked those last centimetres harder (-0.23 -> -0.36 m/s^2).
@@ -218,6 +225,9 @@ class CarController(CarControllerBase):
     self.stop_ease_cancelled = False
     self.stop_ease_not_slowing = 0
     self.stop_ease_commands = 0
+    self.stop_ease_floor = STOP_EASE_MIN_BRAKE  # not eased below this; rises in a stop that slows too little
+    self.stop_ease_target = None  # what the last command was easing the brake down to, None when it was not easing
+    self.stop_ease_a_ego = 0.  # aEgo at the last eased command
     self.stop_ease_applied = False  # easing lowered the brake in this stop
     self.stop_ease_given_up = False  # easing ended for this stop because the car was not slowing or took too long
     self.stop_rolling = False  # this stop was seen rolling (not standstill) while stopping
@@ -367,8 +377,12 @@ class CarController(CarControllerBase):
     below STOP_EASE_MIN_BRAKE; at standstill the hold is back at once (nothing is eased or ramped there) and easing is
     over for that stop. A car that is not decelerating (aEgo above STOP_EASE_MIN_DECEL, counted leakily up to
     STOP_EASE_CANCEL_COMMANDS; a downhill, the creep) or a stop eased for longer than STOP_EASE_MAX_COMMANDS ends easing
-    until LongControl leaves stopping."""
+    until LongControl leaves stopping. The brake goes down by a quarter of the gap per command (at least STOP_EASE_FALL)
+    from what was sent. While the car slows by less than STOP_EASE_WEAK_DECEL it goes no further down, and comes back by
+    STOP_EASE_GIVE_BACK per command unless that is getting better (user report 2026-12-23)."""
+    ease_target, self.stop_ease_target = self.stop_ease_target, None  # any way out of easing below forgets it
     if not (self.smooth_stop and CC.longActive and stopping):
+      self.stop_ease_floor = STOP_EASE_MIN_BRAKE
       self.stop_ease_cancelled = False
       self.stop_ease_not_slowing = 0
       self.stop_ease_commands = 0
@@ -379,6 +393,7 @@ class CarController(CarControllerBase):
       # stopped once: no easing again in this stop, also when the wheel speed comes back above the standstill threshold
       # (Codex review R2: 52 -> 38 -> 52 around it)
       self.stop_ease_cancelled = True
+      self.stop_ease_target = ease_target  # the settle finishes what the last rolling command was easing down to
       return
     if self.stop_ease_cancelled or self.stop_ease_pct <= 0 or not (0. < CS.out.vEgo < self.stop_ease_speed) or \
        not (STOP_EASE_MIN_BRAKE < self.apply_brake <= STOP_SMOOTH_MAX_BRAKE):
@@ -395,9 +410,19 @@ class CarController(CarControllerBase):
       return
     closeness = (self.stop_ease_speed - CS.out.vEgo) / self.stop_ease_speed  # 0 at the start speed, 1 at the stop
     eased = self.apply_brake * (1. - self.stop_ease_pct / 100. * closeness)
-    eased = int(round(max(STOP_EASE_MIN_BRAKE, eased)))
+    if CS.out.aEgo > STOP_EASE_WEAK_DECEL:
+      worse = ease_target is not None and CS.out.aEgo >= self.stop_ease_a_ego
+      self.stop_ease_floor = max(self.stop_ease_floor, self.last_sent_brake) + (STOP_EASE_GIVE_BACK if worse else 0)
+    self.stop_ease_a_ego = CS.out.aEgo
+    self.stop_ease_target = int(round(min(max(self.stop_ease_floor, eased), self.apply_brake)))
+    # also when the weak deceleration above holds the brake where it is from the first command on: the stop settles
     self.stop_ease_applied = self.stop_ease_applied or eased < self.apply_brake
-    self.apply_brake = eased
+    self.apply_brake = self.fall_to(self.stop_ease_target, self.last_sent_brake)
+
+  @staticmethod
+  def fall_to(target, sent):
+    """The next brake on the way down from `sent` to `target`: a quarter of the gap, at least STOP_EASE_FALL."""
+    return int(round(max(target, sent - max(STOP_EASE_FALL, (sent - target) / 4.))))
 
   def creep_brake(self, CS, request):
     """Brake counts that make up for the engine's creep at low speed (STOP_CREEP_BP / STOP_CREEP_V at StopCreepBrake
@@ -424,7 +449,7 @@ class CarController(CarControllerBase):
       self.stop_keep_brake = 0
       return
     if CS.out.softHoldActive > 0:
-      self.stop_settle_brake = None
+      self.stop_settle_brake = self.stop_ease_target = None
       return
     if not CS.out.standstill:
       if self.stop_standstill_seen:
@@ -437,10 +462,17 @@ class CarController(CarControllerBase):
       return
     pitch = CC.orientationNED[1] if len(CC.orientationNED) > 1 else 0.
     request = self.apply_brake if self.stop_request_brake is None else self.stop_request_brake
+    # The real hold: at the first standstill vEgo can still be above NEAR_STOP_BRAKE_PHASE, when this command's target is
+    # only the stopping brake (Codex review 2026-12-23: the Malibu's brake, 42 against a request of 41, went to 200 at
+    # once). While controlsd resumes no hold is coming.
+    hold_floor = min(-100 * self.CP.stopAccel, self.params.MAX_BRAKE)
+    hold = self.apply_brake if CC.cruiseControl.resume else int(max(self.apply_brake, hold_floor))
     if request > STOP_SMOOTH_MAX_BRAKE or abs(pitch) > STOP_SETTLE_MAX_PITCH:
-      self.stop_settle_brake = None  # a strong stop request or a steep road: the hold now, also mid-settle
+      # a strong stop request or a steep road: the hold now, also mid-settle
+      self.stop_settle_brake = self.stop_ease_target = None
     elif not self.stop_standstill_seen and self.stop_rolling and self.stop_ease_pct > 0 and self.stop_ease_applied and \
-         not self.stop_ease_given_up and self.last_sent_brake < self.apply_brake:
+         not self.stop_ease_given_up and \
+         (self.last_sent_brake < hold or (self.stop_ease_target is not None and self.stop_ease_target < hold)):
       self.stop_settle_brake = self.stop_settle_start = max(self.last_sent_brake, STOP_EASE_MIN_BRAKE)
       self.stop_settle_left = self.stop_settle_commands
     if not self.stop_standstill_seen and self.stop_settle_brake is None and self.stop_rolling and \
@@ -452,18 +484,22 @@ class CarController(CarControllerBase):
     if self.stop_settle_brake is None:
       self.apply_brake = int(max(self.apply_brake, self.stop_keep_brake))
       return
-    if self.stop_settle_left > 0:
+    settling = self.stop_settle_left > 0
+    if settling:
       self.stop_settle_left -= 1
-    else:
+    # The wheels can stop reading before the easing is done: the car still rolls 0.4-0.5 s, so finish it. After the settle
+    # time a brake still above the hold goes down to that the same way.
+    down_to = hold if not settling else self.stop_ease_target
+    if down_to is not None and self.stop_settle_brake > down_to:
+      self.stop_settle_brake = self.stop_settle_start = self.fall_to(down_to, self.stop_settle_brake)
+      self.apply_brake = self.stop_settle_brake
+      return
+    if not settling:
       rise = STOP_BRAKE_RISE
-      hold_floor = min(-100 * self.CP.stopAccel, self.params.MAX_BRAKE)
       if hold_floor > STOP_SMOOTH_MAX_BRAKE:
-        # against the real hold, every command: the first standstill can come while vEgo is still above
-        # NEAR_STOP_BRAKE_PHASE, when this command's target is only the stopping brake (Codex review 2026-11-26 P1)
-        target = max(self.apply_brake, hold_floor)
-        rise = max(STOP_BRAKE_RISE, (target - self.stop_settle_start) / STOP_SETTLE_RISE_COMMANDS)
+        rise = max(STOP_BRAKE_RISE, (hold - self.stop_settle_start) / STOP_SETTLE_RISE_COMMANDS)
       self.stop_settle_brake += rise
-    if self.stop_settle_brake >= self.apply_brake:
+    if self.stop_settle_brake >= hold:
       self.stop_settle_brake = None  # at the hold
       return
     self.apply_brake = int(self.stop_settle_brake)

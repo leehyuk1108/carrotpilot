@@ -501,3 +501,161 @@ def test_a_stop_whose_easing_was_given_up_gets_the_hold_at_standstill(runtime, m
   given_up = brakes(d.run(-0.5, 0.32, state="stopping", v=0.2, a=0.0))
   assert given_up[-1] > given_up[0]  # easing ended, the brake is joining back up
   assert set(brakes(d.run(-0.5, 0.3, state="stopping", v=0.0))) == {50}
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Easing off gradually, and only while the car keeps slowing (user report 2026-12-23, Traverse 0000033b--ac1f505ba2--1)
+
+STRONG_EASE = dict(StopBrakeEase=90, StopBrakeEaseSpeed=4, StopCreepBrake=85, StopBrakeSettleTime=300)
+
+
+def steps(sent, seq):
+  return [b2 - b1 for b1, b2 in zip([sent] + seq, seq)]
+
+
+@pytest.mark.parametrize("accel,sent", [(-0.45, 59), (-0.55, 70)])
+def test_the_brake_is_let_go_gradually_on_entering_the_stop(runtime, monkeypatch, accel, sent):
+  """90 % easing cut the brake 59 -> 30 in the first stopping command at 1.5 km/h."""
+  d = _Drive(runtime, monkeypatch, build_cp(runtime, CAR.CHEVROLET_TRAVERSE, True), **STRONG_EASE)
+  before = brakes(d.run(accel, 1.0, v=0.42, a=-0.4))[-1]
+  assert abs(before - sent) <= 6
+  seq = brakes(d.run(-0.5, 0.6, state="stopping", v=0.40, a=-0.4))
+  assert seq == sorted(seq, reverse=True) and seq[-1] <= 35  # the setting is still reached
+  assert min(steps(before, seq)) >= -(before - 30) / 4 - 1  # a quarter of the gap at most
+  assert seq.index(seq[-1]) >= 5
+
+
+def test_a_car_that_slows_too_little_gets_brake_back_before_it_rolls_on(runtime, monkeypatch):
+  d = _Drive(runtime, monkeypatch, build_cp(runtime, CAR.CHEVROLET_TRAVERSE, True), **STRONG_EASE)
+  d.run(-0.45, 1.0, v=0.42, a=-0.4)
+  low = brakes(d.run(-0.5, 0.4, state="stopping", v=0.36, a=-0.3))[-1]
+  back = brakes(d.run(-0.5, 0.32, state="stopping", v=0.33, a=-0.12))  # slowing, but hardly
+  assert back == sorted(back) and set(steps(low, back)) == {2}  # gently, not one 30 -> 48 step
+  held = brakes(d.run(-0.5, 0.32, state="stopping", v=0.28, a=-0.3))  # it bites: no more, and none is let go again
+  assert set(held) == {back[-1]}
+
+
+def test_brake_that_is_beginning_to_work_is_not_added_to(runtime, monkeypatch):
+  d = _Drive(runtime, monkeypatch, build_cp(runtime, CAR.CHEVROLET_TRAVERSE, True), **STRONG_EASE)
+  d.run(-0.45, 1.0, v=0.42, a=-0.4)
+  d.run(-0.5, 0.4, state="stopping", v=0.36, a=-0.3)
+  back = brakes(d.run(-0.5, 0.2, state="stopping", v=0.33, a=-0.05))[-1]
+  seq = []
+  for a in (-0.08, -0.11, -0.14, -0.17):  # still weak, but better every command
+    seq += brakes(d.run(-0.5, 0.04, state="stopping", v=0.31, a=a))
+  assert set(seq) == {back}
+
+
+def test_easing_starts_over_in_the_next_stop(runtime, monkeypatch):
+  d = _Drive(runtime, monkeypatch, build_cp(runtime, CAR.CHEVROLET_TRAVERSE, True), **STRONG_EASE)
+  for _ in range(2):
+    d.run(-0.45, 1.0, v=0.42, a=-0.4)
+    assert brakes(d.run(-0.5, 0.6, state="stopping", v=0.36, a=-0.3))[-1] <= 32
+    assert brakes(d.run(-0.5, 0.24, state="stopping", v=0.33, a=-0.1))[-1] > 36
+    d.run(-0.5, 0.4, state="stopping", v=0.0)
+    d.run(0.4, 1.0, state="starting", v=0.5, a=0.5)
+
+
+@pytest.mark.parametrize("v", [0.21, 0.3])
+def test_easing_is_finished_when_the_wheels_stop_reading_first(runtime, monkeypatch, v):
+  """The wheel speed reads 0 below 0.75 km/h, 0.4-0.5 s before the car stops: a stop entered that late still ends on the
+  eased brake instead of on what was sent a command or two into easing (or, above the hold, on that for good)."""
+  d = _Drive(runtime, monkeypatch, build_cp(runtime, CAR.CHEVROLET_TRAVERSE, True), **STRONG_EASE)
+  before = brakes(d.run(-0.7, 1.0, v=v, a=-0.6))[-1]
+  first = brakes(d.run(-0.5, 0.04, state="stopping", v=v, a=-0.6))
+  stopped = brakes(d.run(-0.5, 1.0, state="stopping", v=0.0))
+  assert first[-1] > 55 and stopped == sorted(stopped, reverse=True)
+  assert stopped[-1] == 30 and stopped.index(30) * 0.04 <= 0.5
+  assert min(steps(before, first + stopped)) >= -20
+
+
+def test_without_easing_the_stop_is_unchanged(runtime, monkeypatch):
+  d = _Drive(runtime, monkeypatch, build_cp(runtime, CAR.CHEVROLET_TRAVERSE, True), **dict(STRONG_EASE, StopBrakeEase=0))
+  d.run(-0.9, 1.0, v=0.42, a=-0.4)
+  assert len(set(brakes(d.run(-0.5, 0.4, state="stopping", v=0.40, a=0.0)))) == 1  # the request at once, never raised
+
+
+def test_a_strong_request_while_easing_goes_on_at_once(runtime, monkeypatch):
+  d = _Drive(runtime, monkeypatch, build_cp(runtime, CAR.CHEVROLET_TRAVERSE, True), **STRONG_EASE)
+  d.run(-0.45, 1.0, v=0.42, a=-0.4)
+  assert brakes(d.run(-0.5, 0.4, state="stopping", v=0.40, a=-0.4))[-1] < 40
+  assert brakes(d.run(-1.5, 0.04, state="stopping", v=0.40, a=-0.4))[-1] >= 150
+
+
+def test_a_weak_but_improving_car_is_not_eased_any_further(runtime, monkeypatch):
+  """Codex review 2026-12-23: aEgo -0.07 ... -0.14, a little better every command, was eased 59 -> 30 all the same."""
+  d = _Drive(runtime, monkeypatch, build_cp(runtime, CAR.CHEVROLET_TRAVERSE, True), **STRONG_EASE)
+  sent = brakes(d.run(-0.45, 1.0, v=0.42, a=-0.07))[-1]
+  seq = []
+  for a in (-0.07, -0.08, -0.10, -0.12, -0.14, -0.16, -0.18):
+    seq += brakes(d.run(-0.5, 0.04, state="stopping", v=0.40, a=a))
+  assert set(seq) == {sent}
+
+
+def stop_while_easing(d, v=0.42, accel=-0.5):
+  d.run(-0.55, 1.0, v=v, a=-0.5)
+  return brakes(d.run(accel, 0.08, state="stopping", v=v, a=-0.5))[-1]  # easing, not done yet
+
+
+def test_a_hold_reached_while_rolling_is_not_let_go_at_standstill(runtime, monkeypatch):
+  """Codex review 2026-12-23: the Malibu's hold (200), reached near the stop after easing ended, was eased on to 33 at
+  standstill, down to the target from before."""
+  d = malibu_drive(runtime, monkeypatch, **EASE)
+  malibu_near_the_stop(d)
+  assert brakes(d.run(-0.5, 2.0, state="stopping", v=0.09, a=-0.3))[-1] == 200
+  assert set(brakes(d.run(-0.5, 2.0, state="stopping", v=0.0))) == {200}
+
+
+@pytest.mark.parametrize("between", ["reverse", "strong", "soft_hold", "steep"])
+def test_an_interrupted_easing_is_not_taken_up_again_at_standstill(runtime, monkeypatch, between):
+  d = _Drive(runtime, monkeypatch, build_cp(runtime, CAR.CHEVROLET_TRAVERSE, True), **STRONG_EASE)
+  assert stop_while_easing(d) > 45
+  if between == "reverse":
+    held = brakes(d.run(-0.5, 0.2, state="stopping", v=-0.12, standstill=False))[-1]
+  elif between == "strong":
+    held = min(brakes(d.run(-1.2, 0.2, state="stopping", v=0.3, a=-0.5))[-1], 80)
+  elif between == "soft_hold":
+    held = brakes(d.run(-0.5, 0.2, state="stopping", v=0.0, soft_hold=1))[-1]
+  else:
+    held = brakes(d.run(-0.5, 0.2, state="stopping", v=0.0, pitch=0.05))[-1]
+  assert held >= 50
+  assert min(brakes(d.run(-0.5, 2.0, state="stopping", v=0.0))) >= 50
+
+
+@pytest.mark.parametrize("settle", [0, 4, 12])
+def test_a_short_settle_time_does_not_drop_the_brake_in_one_step(runtime, monkeypatch, settle):
+  """Codex review 2026-12-23: with StopBrakeSettleTime 0 the brake fell 68 -> 40 when the settle ended mid-easing."""
+  d = _Drive(runtime, monkeypatch, build_cp(runtime, CAR.CHEVROLET_TRAVERSE, True),
+             **dict(STRONG_EASE, StopBrakeSettleTime=settle, StopCreepBrake=160))
+  before = brakes(d.run(-0.8, 1.0, v=0.22, a=-0.5))[-1]
+  seq = brakes(d.run(-0.4, 0.04, state="stopping", v=0.22, a=-0.5)) + brakes(d.run(-0.4, 1.5, state="stopping", v=0.0))
+  assert min(steps(before, seq)) >= -(before - 30) / 4 - 1
+  assert set(seq[-10:]) == {40}  # and the hold in the end
+
+
+def test_the_malibu_settles_when_the_wheels_stop_reading_above_the_near_stop_speed(runtime, monkeypatch):
+  """Codex review 2026-12-23: the brake given back while the car slowed too little (42) was above the stopping brake (41)
+  when standstill came with vEgo still over 0.1 m/s, so nothing settled and the next command was the hold, 200."""
+  d = malibu_drive(runtime, monkeypatch, **EASE)
+  d.run(-0.5, 1.0, v=0.42, a=-0.4)
+  d.run(-0.5, 0.6, state="stopping", v=0.36, a=-0.4)
+  before = brakes(d.run(-0.5, 0.4, state="stopping", v=0.22, a=-0.1))[-1]
+  assert before > 33
+  seq = brakes(d.run(-0.5, 0.04, state="stopping", v=0.17, standstill=True))
+  seq += brakes(d.run(-0.5, 2.0, state="stopping", v=0.05, standstill=True))
+  assert max(steps(before, seq)) <= 20
+  assert seq[-1] == 200
+  assert seq.index(200) * 0.04 >= 0.4
+
+
+@pytest.mark.parametrize("creep", [0, 85])
+@pytest.mark.parametrize("a_ego", [-0.12, -0.18])
+def test_the_malibu_settles_when_it_slows_too_little_to_be_eased_at_all(runtime, monkeypatch, a_ego, creep):
+  """Codex review 2026-12-23: weak from the first stopping command on, nothing was eased, so nothing settled: 62 -> 200."""
+  d = malibu_drive(runtime, monkeypatch, **dict(EASE, StopCreepBrake=creep))
+  d.run(-0.5, 1.0, v=0.35, a=-0.3)
+  before = brakes(d.run(-0.5, 0.2, state="stopping", v=0.3, a=a_ego))[-1]
+  assert before > 33
+  seq = brakes(d.run(-0.5, 2.0, state="stopping", v=0.0))
+  assert max(steps(before, seq)) <= 20
+  assert seq[-1] == 200 and seq.index(200) * 0.04 >= 0.4
