@@ -714,14 +714,15 @@ def test_climate_of_a_remote_start():
   assert c.seats(True)['frontLeft'] == {'mode': 'vent', 'level': 3} and c.seats(False)['frontLeft'] == {'level': 0}
 
 
-def test_a_parked_car_keeps_only_the_last_measured_cabin(tmp_path):
+def test_a_parked_car_keeps_telling_its_cabin(tmp_path):
   c = car(**RUN)
-  c.take([frame(0x440000, '08000000837c40'), frame(0x242000, '00')], False, 2000, None)                              # 08: 재지 않고 옛 값을 내보내는 중
-  d = c.data(False)['details']['climate']
-  assert d == {'outsideC': 5.5, 'cabinC': 18.5, 'ceilingC': 13.5, 'cabinAt': 1000_000, 'on': False}
-  p = tmp_path / 'car.json'
-  p.write_text(json.dumps({'seen': {str(0x440000): (1000, '08000000837c40'), str(0x424000): (1000, '045b7b')}, 'dongle': {}}))
-  assert list(CarState(p).seen) == [0x424000]                                                                         # 앞 판이 남긴 무효 값
+  c.take([frame(0x440000, '08000000837c40'), frame(0x242000, '00')], False, 2000, None)                              # 08: 시동이 꺼진 뒤에도 차가 알려 주는 값
+  assert c.data(False)['details']['climate'] == {'outsideC': 5.5, 'cabinC': 25.5, 'ceilingC': 22.0, 'cabinAt': 2000_000, 'on': False}
+  c.take([frame(0x440000, '08000000000000')], False, 3000, None)                                                     # 막 깰 때의 빈 값
+  assert c.data(False)['details']['climate']['ceilingC'] == 22.0
+  c.path = tmp_path / 'car.json'
+  c.save()
+  assert CarState(c.path).data(False)['details']['climate']['ceilingC'] == 22.0
 
 
 # ── 활동 기록 ──
