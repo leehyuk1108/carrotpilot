@@ -71,22 +71,23 @@ class OrinClient(JetlinkClient):
 
 
 class Downloads:
-  """How long to wait before downloading an approved model again. A new choice fails once and then waits for the driver;
-  a model the Jetson lost is asked for on every connection, and each attempt can cost its full size in mobile data."""
+  """How long to wait before a choice is downloaded again. A failed new choice waits for the driver, but a model the
+  Jetson lost, and one whose cable or park was cut short, is asked for on every connection, and each attempt can cost its
+  full size in mobile data. The first cut is free. Choosing again makes a new request, which does not wait."""
   FIRST, LONGEST = 300., 6 * 3600.
 
   def __init__(self):
     self.failed = {}
 
-  def wait(self, sha, now):
-    count, since = self.failed.get(sha, (0, 0.))
+  def wait(self, request, now):
+    count, since = self.failed.get(request, (0, 0.))
     return max(0., since + min(self.LONGEST, self.FIRST * 2 ** (count - 1)) - now) if count else 0.
 
-  def fail(self, sha, now):
-    self.failed[sha] = self.failed.get(sha, (0, 0.))[0] + 1, now
+  def fail(self, request, now, cut=False):
+    self.failed[request] = self.failed.get(request, (-1 if cut else 0, 0.))[0] + 1, now
 
-  def done(self, sha):
-    self.failed.pop(sha, None)
+  def done(self, request):
+    self.failed.pop(request, None)
 
 
 downloads = Downloads()
@@ -103,7 +104,8 @@ def wait_for_choice(client, peer, connected, progress):
     approved, pending, _ = choices.selection()
     held = peer.get('cached_models')
     known = [peer['loaded'], *(held if isinstance(held, list) else [])]
-    left = downloads.wait(approved['sha'], time.monotonic()) if approved and not pending and approved['sha'] not in known else 0.
+    target = pending or approved
+    left = downloads.wait(target['id'], time.monotonic()) if target and target['sha'] not in known else 0.
     if (approved and approved['sha'] == peer['loaded']) or ((pending or approved) and choices.parked() and not left):
       return peer
     progress('waiting', None, f'Download failed, trying again in {math.ceil(left / 60)} min' if left else
@@ -171,11 +173,13 @@ def prepare_orin(client, peer, connected, progress):
       try:
         path = model_file(row, check, report, mirror=mirror)
       except PreparationDeferred:
+        if stage in ('mirror', 'download'):
+          downloads.fail(target['id'], time.monotonic(), cut=True)
         raise
       except Exception:
-        downloads.fail(sha, time.monotonic())
+        downloads.fail(target['id'], time.monotonic())
         raise
-      downloads.done(sha)
+      downloads.done(target['id'])
       check()
       report('upload', 0.)
       # ENGINE_REQ already owns the upload slot. Do not send a second

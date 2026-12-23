@@ -1,12 +1,7 @@
 """Verified, offroad provisioning for compatible upstream Mac and phone apps."""
-import hashlib
-import os
 from pathlib import Path
 import re
-import shutil
-import tempfile
 import time
-import urllib.request
 
 from openpilot.common.jetlink_peer import may_provision
 from openpilot.selfdrive.modeld.jetlink.link import SPEC, validate_spec
@@ -15,7 +10,6 @@ from openpilot.selfdrive.modeld.jetlink.selection import ModelChanged, approved_
 from jetlink.client import EngineMissing
 from jetlink.transport.base import LinkTimeout
 
-MODEL_URL = 'https://upload.shind0.synology.me/models/carrot-jetlink-cinque-v2/big_driving_supercombo.onnx'
 CACHE = Path('/data/models/carrot-jetlink-mac')
 
 
@@ -31,52 +25,14 @@ def require_setup(offroad, connected):
 
 
 def model_file(offroad, connected, progress, cache=CACHE):
-  require_setup(offroad, connected)
-  deadline = time.monotonic() + 1800
-  cache.mkdir(parents=True, exist_ok=True)
-  target = cache / (SPEC.sha256 + '.onnx')
-  if target.is_file() and target.stat().st_size == SPEC.nbytes:
-    value = hashlib.sha256()
-    with target.open('rb') as stream:
-      for block in iter(lambda: stream.read(4 << 20), b''):
-        require_setup(offroad, connected)
-        value.update(block)
-        progress('verify', 0., 'Checking cached Jetlink model')
-    if value.hexdigest() == SPEC.sha256:
-      return target
-  if shutil.disk_usage(cache).free < SPEC.nbytes + (64 << 20):
-    raise OSError('Not enough free space for the Jetlink model')
-  fd, name = tempfile.mkstemp(dir=cache, prefix='download-', suffix='.part')
-  temporary = Path(name)
-  try:
-    progress('download', 0., 'Downloading Cinque v2 for Jetlink')
-    with os.fdopen(fd, 'wb') as output:
-      with urllib.request.urlopen(MODEL_URL, timeout=10) as response:
-        if response.geturl() != MODEL_URL:
-          raise ValueError('Unexpected Jetlink model download redirect')
-        count, value = 0, hashlib.sha256()
-        while True:
-          require_setup(offroad, connected)
-          if time.monotonic() >= deadline:
-            raise TimeoutError('Jetlink model download exceeded 30 minutes')
-          block = response.read(1 << 20)
-          if not block:
-            break
-          count += len(block)
-          if count > SPEC.nbytes:
-            raise ValueError('Oversized Jetlink model download')
-          output.write(block)
-          value.update(block)
-          progress('download', count / SPEC.nbytes, 'Downloading Cinque v2 for Jetlink')
-      if count != SPEC.nbytes or value.hexdigest() != SPEC.sha256:
-        raise ValueError('Jetlink model checksum/size mismatch')
-      require_setup(offroad, connected)
-      output.flush()
-      os.fsync(output.fileno())
-    os.replace(temporary, target)
-    return target
-  finally:
-    temporary.unlink(missing_ok=True)
+  """The default model, from the private mirror or from comma's own files."""
+  from openpilot.selfdrive.modeld.jetlink import orin_download
+
+  def report(stage, fraction=None):
+    progress(stage, fraction or 0., 'Checking cached Jetlink model' if stage == 'verify' else 'Downloading Cinque v2 for Jetlink')
+
+  return orin_download.model_file({'sha': SPEC.sha256, 'size': SPEC.nbytes}, lambda: require_setup(offroad, connected), report,
+                                  mirror=orin_download.mirror_url(), cache=cache)
 
 
 class PreparationTransport:

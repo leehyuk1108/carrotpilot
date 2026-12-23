@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 
 from openpilot.common.jetlink_peer import is_mac_peer, may_provision
-from openpilot.selfdrive.modeld.jetlink import link, mac
+from openpilot.selfdrive.modeld.jetlink import link, mac, orin_download
 from openpilot.selfdrive.modeld.jetlink import contracts
 from jetlink import protocol as P
 from jetlink.client import JetlinkClient
@@ -20,6 +20,7 @@ from jetlink.server.session import Session
 from jetlink.transport.tcp import TcpTransport
 from jetlink.transport.base import LinkError, LinkTimeout
 
+OFFICIAL = 'https://huggingface.co/buckets/commaai/openpilot-lfs/resolve/sha256/'
 PEER = {'protocol': 2, 'backend': 'ort', 'device': 'ane-Apple_M1_Pro'}
 
 
@@ -80,10 +81,11 @@ def model(monkeypatch):
   return body, spec
 
 
-def response(body, url=mac.MODEL_URL):
-  obj = io.BytesIO(body)
-  obj.geturl = lambda: url
-  return obj
+@pytest.fixture(autouse=True)
+def official_files(monkeypatch):
+  monkeypatch.setattr(orin_download, 'mirror_url', lambda: None)
+  monkeypatch.setattr(orin_download, 'lfs_resolve', lambda *a, **kw: None)
+  monkeypatch.setattr(orin_download.shutil, 'disk_usage', lambda _: SimpleNamespace(free=1 << 40))
 
 
 def test_download_cache_corruption_and_offline_reuse(tmp_path, monkeypatch, model):
@@ -91,28 +93,27 @@ def test_download_cache_corruption_and_offline_reuse(tmp_path, monkeypatch, mode
   calls = []
   def fetch(url, **kwargs):
     calls.append(url)
-    return response(body)
-  monkeypatch.setattr(mac.urllib.request, 'urlopen', fetch)
+    return io.BytesIO(body)
+  monkeypatch.setattr(orin_download, '_open', fetch)
   path = mac.model_file(lambda: True, lambda: True, lambda *a: None, tmp_path)
-  assert path.read_bytes() == body and calls == [mac.MODEL_URL]
-  monkeypatch.setattr(mac.urllib.request, 'urlopen', lambda *a, **kw: pytest.fail('cache should work offline'))
+  assert path.read_bytes() == body and calls == [OFFICIAL + spec.sha256]
+  monkeypatch.setattr(orin_download, '_open', lambda *a, **kw: pytest.fail('cache should work offline'))
   assert mac.model_file(lambda: True, lambda: True, lambda *a: None, tmp_path) == path
   path.write_bytes(b'x' * len(body))
-  monkeypatch.setattr(mac.urllib.request, 'urlopen', fetch)
+  monkeypatch.setattr(orin_download, '_open', fetch)
   assert mac.model_file(lambda: True, lambda: True, lambda *a: None, tmp_path).read_bytes() == body
 
 
-@pytest.mark.parametrize('failure', ['hash', 'short', 'oversize', 'redirect', 'ignition', 'disconnect'])
+@pytest.mark.parametrize('failure', ['hash', 'short', 'oversize', 'ignition', 'disconnect'])
 def test_bad_or_interrupted_download_never_installs(tmp_path, monkeypatch, model, failure):
   body, spec = model
   received = {'hash': b'x' * len(body), 'short': body[:-1], 'oversize': body + b'x'}.get(failure, body)
-  monkeypatch.setattr(mac.urllib.request, 'urlopen', lambda *a, **kw:
-                      response(received, 'https://example.invalid/model' if failure == 'redirect' else mac.MODEL_URL))
+  monkeypatch.setattr(orin_download, '_open', lambda *a, **kw: io.BytesIO(received))
   allowed = [True]
   def progress(stage, fraction, message):
     if fraction and failure in ('ignition', 'disconnect'):
       allowed[0] = False
-  with pytest.raises((ValueError, mac.PreparationDeferred)):
+  with pytest.raises(RuntimeError):
     mac.model_file(lambda: allowed[0] if failure == 'ignition' else True,
                    lambda: allowed[0] if failure == 'disconnect' else True, progress, tmp_path)
   assert not list(tmp_path.iterdir())
@@ -159,8 +160,8 @@ def test_real_wire_upload_ready_inference_and_cached_reconnect(tmp_path, monkeyp
     uploaded.extend(body)
   def fetch(url, **kw):
     downloads.append(url)
-    return response(body)
-  monkeypatch.setattr(mac.urllib.request, 'urlopen', fetch)
+    return io.BytesIO(body)
+  monkeypatch.setattr(orin_download, '_open', fetch)
   for attempt in range(1 if bad_spec else 2):
     a, b = socket.socketpair()
     client, remote = JetlinkClient(DesktopTransport(a)), DesktopTransport(b)
@@ -233,7 +234,7 @@ def test_real_wire_upload_ready_inference_and_cached_reconnect(tmp_path, monkeyp
       client.close()
       worker.join(4)
     assert not worker.is_alive() and not errors
-  assert downloads == ([mac.MODEL_URL] if peer_description['protocol'] == 2 else [])
+  assert downloads == ([OFFICIAL + link.SPEC.sha256] if peer_description['protocol'] == 2 else [])
 
 
 def test_setup_recv_polls_cancellation_and_restores_transport(monkeypatch):
