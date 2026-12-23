@@ -167,7 +167,9 @@ def reversing(state: ClusterUiState) -> bool:
 def gear_slot(state: ClusterUiState) -> str:
   """The gear to light in GEARS: the car's own, also while this screen fades out after R; none while it is unknown."""
   letter = L2.gear_letter(state.gear_text)
-  return letter if letter in ("P", "R", "N") else ("D" if letter in ("D", "S", "L", "M", "B", "E") else "")
+  if letter in ("", "U"):
+    return ""
+  return letter if letter in ("P", "R", "N") else "D"   # D, S, L, M, B, E or the step (1 to 8)
 
 
 def top_car(state: ClusterUiState) -> TopCar:

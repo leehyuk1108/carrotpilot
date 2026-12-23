@@ -232,7 +232,7 @@ def test_a_late_frame_changes_the_screen_only_by_the_time_after_the_wait():
   assert late == pytest.approx(0.04 / RV.REVERSE_S)
 
 
-@pytest.mark.parametrize("text, slot", [("R", "R"), ("P", "P"), ("N", "N"), ("D", "D"), ("L", "D"), ("M3", "D"), ("U", ""), (None, "")])
+@pytest.mark.parametrize("text, slot", [("R", "R"), ("P", "P"), ("N", "N"), ("D", "D"), ("L", "D"), ("M3", "D"), ("1", "D"), ("U", ""), (None, "")])
 def test_the_gear_shown_is_the_cars(text, slot):
   assert RV.gear_slot(state(gear_text=text)) == slot
 
