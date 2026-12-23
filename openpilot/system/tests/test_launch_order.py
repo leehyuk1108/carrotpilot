@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 
 import pytest
 
@@ -179,3 +180,51 @@ def test_agnos_update_ui_dispatch_uses_only_the_selected_device_ui() -> None:
 
   assert "tici_updater" not in imported_modules
   assert "mici_updater" not in imported_modules
+
+
+@pytest.mark.parametrize("installer", ["pip", "uv", "broken", "none"])
+def test_fresh_install_has_pyserial_before_the_agnos_update_ui(tmp_path: Path, installer: str) -> None:
+  """An empty pydeps on an OS without pyserial, however the checkout got there. Runs the real shell functions."""
+  bash = shutil.which("bash")
+  if bash is None:
+    pytest.skip("bash is unavailable")
+  source = (Path(BASEDIR) / "launch_chffrplus.sh").read_text(encoding="utf-8")
+  packages = source[source.index("function install_runtime_python_package {"):source.index("function bootstrap_runtime_dependencies {")]
+  agnos = source[source.index("function show_agnos_update_failure {"):source.index("function start_carrot_recovery {")]
+  for path in ("/VERSION", "/AGNOS", "/TICI", "/sys/firmware/devicetree/base/model", "/data/agnos-updater-ui.log",
+               "/data/agnos-update-confirmed"):
+    for text in (f" {path}", f'"{path}', f":-{path}"):
+      packages = packages.replace(text, text.replace(path, f"{tmp_path}{path}"))
+      agnos = agnos.replace(text, text.replace(path, f"{tmp_path}{path}"))
+  for name, text in (("VERSION", "19.8-carrot-bt1\n"), ("AGNOS", ""), ("sys/firmware/devicetree/base/model", "comma tizi")):
+    (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / name).write_text(text)
+  (tmp_path / "data").mkdir()
+  wheels = tmp_path / "third_party/wheels"
+  wheels.mkdir(parents=True)
+  shutil.copy(next((Path(BASEDIR) / "third_party/wheels").glob("pyserial-*.whl")), wheels)
+
+  harness = r"""
+DIR="$PWD"; PYDEPS="$DIR/pydeps"; export PYTHONPATH="$PYDEPS"; export AGNOS_VERSION=20.8-carrot-bt1
+mkdir -p "$PYDEPS"
+sudo() { :; }
+sleep() { :; }
+unpack() { "$REAL_PYTHON" -m zipfile -e third_party/wheels/pyserial-*.whl "$PYDEPS"; }
+uv() { test "$INSTALLER" = uv && unpack; }
+command() { if [ "$*" = "-v uv" ]; then test "$INSTALLER" = uv; else builtin command "$@"; fi; }
+python3() {
+  case "$*" in
+    "-m pip --version") test "$INSTALLER" = pip || test "$INSTALLER" = broken ;;
+    "-m pip install"*) test "$INSTALLER" = pip && unpack ;;
+    "-m ensurepip"*) return 1 ;;
+    "-c import jeepney") return 0 ;;
+    *--verify*) return 1 ;;
+    *updater.py*|*text.py*) "$REAL_PYTHON" -S -c 'import serial; print("ui has pyserial")' ;;
+    *) "$REAL_PYTHON" -S "$@" ;;
+  esac
+}
+""" + packages + agnos + "\nagnos_init\n"
+  env = {**os.environ, "REAL_PYTHON": sys.executable, "INSTALLER": installer}
+  result = subprocess.run([bash, "-c", harness], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=30)
+  assert result.stdout.count("ui has pyserial") == 4, result.stdout + result.stderr   # three tries, then the failure screen
+  assert ("used from its bundled wheel" in result.stdout) is (installer in ("broken", "none"))

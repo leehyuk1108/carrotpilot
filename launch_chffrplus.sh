@@ -317,6 +317,25 @@ function apply_hlpilot_boot_logo {
   return 0
 }
 
+# The updater UI and its failure screen import the hardware layer, which needs pyserial. A fresh install (setup URL or
+# a clone over SSH) has an empty pydeps, and an OS image such as 19.8-carrot-bt1 has no pyserial of its own; the full
+# package bootstrap only runs once the OS is current. The wheel is pure Python, so it also works straight from the
+# checkout when it cannot be installed (no installer, or a pydeps this user cannot write).
+function ensure_agnos_update_dependencies {
+  local wheel
+
+  ensure_python_package serial pyserial 1 && return 0
+  for wheel in "$DIR"/third_party/wheels/pyserial-*.whl; do
+    [ -f "$wheel" ] || continue
+    export PYTHONPATH="$wheel${PYTHONPATH:+:$PYTHONPATH}"
+    if python3 -c "import serial" > /dev/null 2>&1; then
+      echo "pyserial used from its bundled wheel."
+      return 0
+    fi
+  done
+  return 1
+}
+
 function agnos_init {
   # TODO: move this to agnos
   sudo rm -f /data/etc/NetworkManager/system-connections/*.nmmeta
@@ -333,6 +352,8 @@ function agnos_init {
 
   # Check if AGNOS update is required
   if [ "$(< /VERSION)" != "$AGNOS_VERSION" ]; then
+    # Not fatal here: a verified slot can still be activated without the UI, whose log names a missing package.
+    ensure_agnos_update_dependencies || true
     AGNOS_PY="$DIR/openpilot/system/hardware/tici/agnos.py"
     MANIFEST="$DIR/openpilot/system/hardware/tici/agnos.json"
     MODEL="$(tr -d '\000\r\n' 2>/dev/null < /sys/firmware/devicetree/base/model | tr '[:upper:]' '[:lower:]')"
