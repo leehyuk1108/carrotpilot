@@ -6,6 +6,7 @@ per-vertex colours on a grid of the design's gradient stops, emitted through lay
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 from pathlib import Path
 
 import pyray as rl
@@ -13,12 +14,14 @@ import pyray as rl
 try:
   import cluster_layout2 as L2
   import cluster_layout3 as L3
+  import cluster_reverse as RV
   import cluster_screens as S
   from cluster_layout2_draw import _emit_tri, release_cluster_glyphs
   from cluster_models import ClusterUiState
 except ModuleNotFoundError:
   from openpilot.selfdrive.carrot.cluster import cluster_layout2 as L2
   from openpilot.selfdrive.carrot.cluster import cluster_layout3 as L3
+  from openpilot.selfdrive.carrot.cluster import cluster_reverse as RV
   from openpilot.selfdrive.carrot.cluster import cluster_screens as S
   from openpilot.selfdrive.carrot.cluster.cluster_layout2_draw import _emit_tri, release_cluster_glyphs
   from openpilot.selfdrive.carrot.cluster.cluster_models import ClusterUiState
@@ -42,6 +45,12 @@ L3_FONT_MAX_CODEPOINTS = 1200
 L3_EM_TO_RAYLIB = (1950 + 494) / 2048
 L3_ASCENT = 1950 / (1950 + 494)
 LATIN = frozenset(range(0x20, 0x7F))
+# the engage wash over the scene: the road is solid down to the bottom edge, where the wash lies on it
+L3_STEPS = ("bsd", "scene", "engage", "left", "hold", "pedals", "sign", "clock", "turn", "route", "music", "curtain",
+            "shift", "arrows", "nav_signal", "alert")
+# in R (cluster_reverse) these stay and the rest gives way; the blind spots are lit beside the car there
+L3_SHARED_STEPS = ("hold", "clock", "curtain", "arrows", "alert")
+L3_DRIVING_STEPS = tuple(name for name in L3_STEPS if name not in L3_SHARED_STEPS)
 
 
 def _oy(y: float) -> float:
@@ -66,6 +75,8 @@ class Layout3DrawMixin:
     if not path.exists():
       return self._l2_font("medium", text)
     wanted = set(LATIN) | codepoints | set(L3.fixed_codepoints())
+    if full:
+      wanted |= RV.CODEPOINTS
     if entry is not None and len(entry[0]) + len(wanted) <= L3_FONT_MAX_CODEPOINTS:
       wanted |= entry[0]
     ordered = sorted(wanted)
@@ -111,7 +122,7 @@ class Layout3DrawMixin:
           rl.unload_texture(texture)
         except Exception:
           pass
-    for key in ("_l3_anim", "_l3_turn_width", "_l3_road_scroll"):
+    for key in ("_l3_anim", "_l3_turn_width", "_l3_road_scroll", "_rv_anim", "_rv_view", "_rv_pictures"):
       self.__dict__.pop(key, None)
     self._close_screen_resources()
 
@@ -209,6 +220,10 @@ class Layout3DrawMixin:
       anim = self.__dict__["_l3_anim"] = L3.Layout3Animator()
     now = self._l2_now()
     view = anim.update(state, now, bool(getattr(self, "is_metric", True)))
+    reverse = self.__dict__.get("_rv_anim")
+    if reverse is None:
+      reverse = self.__dict__["_rv_anim"] = RV.ReverseAnimator()
+    self._rv_view = reverse.update(state, now)
     # layout 2's smoother fades the alert banner in and out; layout 3 shows the same banner
     smoother = self.__dict__.get("_l2_smoother")
     if smoother is None:
@@ -244,16 +259,25 @@ class Layout3DrawMixin:
       self.__dict__["_l3_drawing"] = False
 
   def _l3_layout_steps(self, state: ClusterUiState, view: L3.Layout3View) -> None:
-    # the engage wash over the scene: the road is solid down to the bottom edge, where the wash lies on it
-    for name, fn in (("l3.bsd", self._l3_bsd), ("l3.scene", self._l3_scene), ("l3.rear", self._l3_rear), ("l3.engage", self._l3_engage),
-                     ("l3.left", self._l3_left), ("l3.hold", self._l3_hold), ("l3.pedals", self._l3_pedals),
-                     ("l3.sign", self._l3_sign),
-                     ("l3.clock", self._l3_clock),
-                     ("l3.turn", self._l3_turn), ("l3.route", self._l3_route), ("l3.music", self._l3_music),
-                     ("l3.curtain", self._l3_curtain), ("l3.shift", self._l3_shift), ("l3.arrows", self._l3_arrows),
-                     ("l3.nav_signal", self._l3_nav_signal), ("l3.alert", self._l3_alert)):
-      self._draw_ambient_step(name, lambda fn=fn: fn(state, view))
+    reverse = self.__dict__.get("_rv_view")
+    if reverse is not None and reverse.progress > 0.0:
+      self._l3_reverse_steps(state, view, reverse)
+      return
+    self._l3_steps(L3_STEPS, state, view)
     self.__dict__["_l3_warm"] = True
+
+  def _l3_steps(self, names, state: ClusterUiState, view: L3.Layout3View) -> None:
+    for name in names:
+      self._draw_ambient_step(f"l3.{name}", lambda name=name: getattr(self, f"_l3_{name}")(state, view))
+
+  def _l3_reverse_steps(self, state: ClusterUiState, view: L3.Layout3View, reverse: RV.ReverseView) -> None:
+    """The driving layout darkens out, then the reversing screen comes in; what both show stays throughout."""
+    view = replace(view, nav=view.nav * reverse.driving)   # the alert banner goes back up where the turn pill was
+    if reverse.driving > 0.0:
+      self._l3_steps(L3_DRIVING_STEPS, state, view)
+      self._l2_rect(0.0, 0.0, L3.DESIGN_W, L3.PANEL_H, L3.with_alpha(L3.BG, 1.0 - reverse.driving))
+    self._draw_ambient_step("l3.reverse", lambda: self._draw_reverse(state, reverse, view))
+    self._l3_steps(L3_SHARED_STEPS, state, view)
 
   def _l3_alert(self, state: ClusterUiState, view: L3.Layout3View) -> None:
     """The alert banner over the far road, centred on the panel; under the turn pill while navigating."""
@@ -357,39 +381,6 @@ class Layout3DrawMixin:
       self._l2_scene(state, pal)
     finally:
       rl.rl_pop_matrix()
-
-  def _l3_rear(self, state: ClusterUiState, view: L3.Layout3View) -> None:
-    """The rear parking sensors in R: rings on the ground behind the ego, the nearest distance over it."""
-    rear, a = view.rear, view.rear_alpha
-    if rear is None or a <= 0.0:
-      return
-    for start, end, level in L3.rear_sectors(rear):
-      for ring, (rx, ry) in enumerate(L3.REAR_RINGS, 1):
-        color = L3.REAR_COLORS[level - 1] if ring == level else L3.REAR_OFF
-        self._l3_arc(L3.REAR_CX, L3.REAR_CY, rx, ry, start, end, L3.REAR_RING_W, L3.with_alpha(color, a))
-    text = L3.rear_text(rear, bool(getattr(self, "is_metric", True)))
-    if text is None:
-      return
-    level = L3.rear_level(rear)
-    color = L3.with_alpha(L3.REAR_COLORS[level - 1] if level else L3.WHITE, a)
-    value_w = self._l3_measure(text[0], L3.REAR_VALUE_SIZE, "semibold_num", -0.02)[0]
-    unit_w = self._l3_measure(text[1], L3.REAR_UNIT_SIZE, "medium")[0]
-    x = L3.REAR_CX - (value_w + L3.REAR_UNIT_GAP + unit_w) * 0.5
-    base = L3.REAR_VALUE_CY + L3.REAR_VALUE_SIZE * 0.36
-    self._l3_text_baseline(text[0], x, base, L3.REAR_VALUE_SIZE, color, "semibold_num", spacing_em=-0.02)
-    self._l3_text_baseline(text[1], x + value_w + L3.REAR_UNIT_GAP, base, L3.REAR_UNIT_SIZE, color, "medium")
-
-  def _l3_arc(self, cx, cy, rx, ry, start: float, end: float, w: float, color) -> None:
-    """Part of an ellipse's outline, w wide at its sides and flatter below as the ground is, with soft edges."""
-    n = max(2, int(abs(end - start) / 3.0))
-    turns = [math.radians(start + (end - start) * i / n) for i in range(n + 1)]
-    half, soft, clear = w * 0.5, L3.AA_PX * 0.5, L3.with_alpha(color, 0.0)
-
-    def line(offset):
-      return [(cx + (rx + offset) * math.cos(t), cy + (ry + offset * ry / rx) * math.sin(t)) for t in turns]
-    edges = ((-half - soft, clear), (-half + soft, color), (half - soft, color), (half + soft, clear))
-    for (d0, c0), (d1, c1) in zip(edges, edges[1:], strict=False):
-      self._l2_strip(line(d0), line(d1), [c0] * (n + 1), [c1] * (n + 1))
 
   def _l3_card(self, x0, y0, w, main_h, foot_h, r, a) -> None:
     """A dark card: the footer's darker fill under it all, the top part over it (its rounded bottom hidden under a
@@ -654,13 +645,17 @@ class Layout3DrawMixin:
     self._l3_text_baseline(value, tx, baseline, size, L3.WHITE, "semibold_num")
     self._l3_text_baseline("s", tx + width + 3.0, baseline, 21.0, L3.TEXT_MUTED, "medium")
 
+  def _l3_speed(self, state: ClusterUiState) -> None:
+    metric = bool(getattr(self, "is_metric", True))
+    self._l3_text(str(L3.display_speed(state, metric)), L3.LEFT_CX, _oy(L3.SPEED_CY), 156.0,
+                  L3.OVERSPEED if L3.overspeed(state, metric) else L3.WHITE, "regular", spacing_em=-0.04)
+
   def _l3_left(self, state: ClusterUiState, view: L3.Layout3View) -> None:
     metric = bool(getattr(self, "is_metric", True))
     speed = L3.display_speed(state, metric)
     sign = L3.safety_sign(state, metric)
     over = L3.overspeed(state, metric)
-    self._l3_text(str(speed), L3.LEFT_CX, _oy(L3.SPEED_CY), 156.0, L3.OVERSPEED if over else L3.WHITE, "regular",
-                  spacing_em=-0.04)
+    self._l3_speed(state)
 
     on = L3.cruise_on(state)
     cruise = L3.to_display(state.cruise_kph, metric)

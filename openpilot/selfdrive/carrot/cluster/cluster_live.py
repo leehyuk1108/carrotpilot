@@ -381,7 +381,7 @@ class OpenpilotLiveSource:
             state = frame_to_state(frame)
             self._profile_add("source.live.frame_to_state", profile_stage)
 
-            self.last_state = self._with_rear_park(self._with_obd_turn(
+            self.last_state = self._with_reversing(self._with_obd_turn(
                 self._with_phone_media(self._with_live_hud_state(self._with_debug_state(state)))))
             self.frames += 1
             return self.last_state
@@ -404,15 +404,20 @@ class OpenpilotLiveSource:
             reader = self.__dict__["_obd_turn_reader"] = ObdTurnReader()
         return with_obd_turn(state, *reader.read())
 
-    def _with_rear_park(self, state: ClusterUiState) -> ClusterUiState:
-        """The rear parking sensors while in R. The gear comes from the car itself, so they go the moment it leaves R."""
-        rear = None
-        if self.parser.car_brand == "gm" and str(safe_get(self.sm["carState"], "gearShifter", "") or "") == "reverse":
-            reader = self.__dict__.get("_rear_park_reader")
-            if reader is None:
-                reader = self.__dict__["_rear_park_reader"] = RearParkReader()
-            rear = reader.read()
-        return state if state.rear_park is rear else replace(state, rear_park=rear)
+    def _with_reversing(self, state: ClusterUiState) -> ClusterUiState:
+        """What the reversing screen shows. The gear comes from the car itself, so it goes the moment the car leaves R."""
+        car_state = self.sm["carState"]
+        rear, door, brake = None, False, False
+        if str(safe_get(car_state, "gearShifter", "") or "") == "reverse":
+            door, brake = bool(safe_get(car_state, "doorOpen", False)), bool(safe_get(car_state, "parkingBrake", False))
+            if self.parser.car_brand == "gm":
+                reader = self.__dict__.get("_rear_park_reader")
+                if reader is None:
+                    reader = self.__dict__["_rear_park_reader"] = RearParkReader()
+                rear = reader.read()
+        if state.rear_park is rear and state.door_open is door and state.parking_brake is brake:
+            return state
+        return replace(state, rear_park=rear, door_open=door, parking_brake=brake)
 
     def _read_gm_camera_objects(self) -> None:
         """On a GM, what the front camera says each nearby object is (layout 2 draws people and motorcycles as such).

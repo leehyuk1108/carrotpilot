@@ -15,7 +15,7 @@ route's traffic bar at the bottom centre. The road and vehicles stay in place as
 Openpilot engaged lights a green wash along the bottom, a blind spot an orange "horizon" wash on its side, and the
 turn signal (or a lane change) an "ambient" curtain along the top half on its side, white. Signalling into an
 occupied blind spot turns both red and pulses them every 1.3 s. Green turn arrows above the road flash with the
-turn lamps (lever, hazards or OBD dongle).
+turn lamps (lever, hazards or OBD dongle). In R another screen takes this one's place (cluster_reverse.py).
 
 The design is 1920x462; the panel is 1920x480. The washes run the full panel height and the curtain hugs the top edge,
 the content keeps the design's own positions shifted down by CONTENT_Y so its 231 px centre line sits at the panel's.
@@ -30,11 +30,11 @@ from dataclasses import dataclass
 try:
   import cluster_layout2 as L2
   from cluster_config import kst_clock_text_12h
-  from cluster_models import ClusterUiState, HudRearPark
+  from cluster_models import ClusterUiState
 except ModuleNotFoundError:
   from openpilot.selfdrive.carrot.cluster import cluster_layout2 as L2
   from openpilot.selfdrive.carrot.cluster.cluster_config import kst_clock_text_12h
-  from openpilot.selfdrive.carrot.cluster.cluster_models import ClusterUiState, HudRearPark
+  from openpilot.selfdrive.carrot.cluster.cluster_models import ClusterUiState
 
 Color = tuple[int, int, int, int]
 
@@ -258,19 +258,6 @@ HOLD_TEXT = 34.0
 HOLD_BAR_H, HOLD_LINE_GAP = 5.0, 12.0     # the line's baseline sits 12 px above the bar
 HOLD_PARK_ICON_H = 44.0
 HOLD_PARK_RED: Color = SHIFT_RED         # the parking-brake lamp's red
-# The rear parking sensors, in R only: four rings on the ground behind the ego (the nearest one level 1), split into the
-# car's four zones, and the nearest object's distance over the ego. Each zone lights the one ring its object is at.
-# The car counts them from the right: with zones 1 and 2 lit its own cluster showed the centre and the right
-# (2026-12-23 13:03, reversing).
-REAR_ZONES_LEFT_TO_RIGHT = (3, 2, 1, 0)   # indices into HudRearPark.zones
-REAR_CX, REAR_CY = DESIGN_W * 0.5, 352.0
-REAR_RINGS = ((112.0, 54.0), (146.0, 71.0), (180.0, 88.0), (214.0, 105.0))   # level 1..4: x and y radius
-REAR_RING_W = 11.0
-REAR_FROM, REAR_TO, REAR_GAP = 158.0, 22.0, 3.0   # degrees, 90 straight behind; the gap between two zones
-REAR_FADE_S = 0.2
-REAR_COLORS: tuple[Color, ...] = (DANGER, SHIFT_ORANGE, CAUTION_FILL, WHITE)   # level 1..4
-REAR_OFF: Color = (255, 255, 255, 30)
-REAR_VALUE_CY, REAR_VALUE_SIZE, REAR_UNIT_SIZE, REAR_UNIT_GAP = 222.0, 78.0, 34.0, 8.0
 MAX_DT_S = 0.25          # use elapsed frame time, bounded across a stall
 SIGNAL_HOLD_S = 0.7      # bridges the gaps of a flashing turn-signal input
 MARQUEE_GAP = 64.0
@@ -735,8 +722,6 @@ class Layout3View:
   target_progress: float = 0.0
   hold: HoldBadge | None = None                # the auto hold beside the speed, the last one while it fades out
   hold_alpha: float = 0.0
-  rear: HudRearPark | None = None             # the rear parking sensors, the last reading while they fade out
-  rear_alpha: float = 0.0
 
 
 class Layout3Animator:
@@ -764,8 +749,6 @@ class Layout3Animator:
     self._target_progress = 0.0
     self._hold: HoldBadge | None = None
     self._hold_alpha = 0.0
-    self._rear: HudRearPark | None = None
-    self._rear_alpha = 0.0
 
   @staticmethod
   def _fade(value: float, target: float, dt: float, seconds: float) -> float:
@@ -832,11 +815,6 @@ class Layout3Animator:
     self._hold_alpha = self._fade(self._hold_alpha, 1.0 if hold is not None else 0.0, dt, HOLD_FADE_S)
     if self._hold_alpha <= 0.0:
       self._hold = None
-    if state.rear_park is not None:
-      self._rear = state.rear_park
-    self._rear_alpha = self._fade(self._rear_alpha, 1.0 if state.rear_park is not None else 0.0, dt, REAR_FADE_S)
-    if self._rear_alpha <= 0.0:
-      self._rear = None
     info = state.vehicle_info
     self._shift_stage = shift_stage(getattr(info, "engine_rpm", None) if info is not None else None, self._shift_stage)
     if self._shift_stage > 0:
@@ -848,28 +826,7 @@ class Layout3Animator:
     return Layout3View(now, self._side, self._phase, left_col or right_col, pulse,
                        self._bsd[0], self._bsd[1], self._engage, self._sign, self._sign_alpha, self._guidance, self._nav,
                        self._shift_shown, self._shift_alpha, self._flasher.update(state, now),
-                       self._target, self._target_progress, self._hold, self._hold_alpha,
-                       self._rear, self._rear_alpha)
-
-
-def rear_level(rear: HudRearPark) -> int:
-  """The nearest zone's level, 1..4; 0 with nothing behind."""
-  return min((z for z in rear.zones if z), default=0)
-
-
-def rear_sectors(rear: HudRearPark) -> list[tuple[float, float, int]]:
-  """(from, to in degrees, level) of each part of the rings, left to right on the screen."""
-  levels = [rear.zones[i] for i in REAR_ZONES_LEFT_TO_RIGHT]
-  step = (REAR_TO - REAR_FROM) / len(levels)
-  half = REAR_GAP * 0.5
-  return [(REAR_FROM + i * step - (half if i else 0.0), REAR_FROM + (i + 1) * step + (half if i + 1 < len(levels) else 0.0), level)
-          for i, level in enumerate(levels)]
-
-
-def rear_text(rear: HudRearPark, is_metric: bool = True) -> tuple[str, str] | None:
-  if rear.distance_m is None:
-    return None
-  return (str(round_half_up(rear.distance_m * 100.0)), "cm") if is_metric else (str(round_half_up(rear.distance_m / 0.0254)), "in")
+                       self._target, self._target_progress, self._hold, self._hold_alpha)
 
 
 def over_bg(color: Color, alpha: float) -> Color:

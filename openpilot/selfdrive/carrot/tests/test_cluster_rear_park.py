@@ -11,7 +11,7 @@ import pytest
 CARROT_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(CARROT_DIR / "cluster"))
 
-import cluster_layout3 as L3
+import cluster_reverse as RV
 from cluster_live import OpenpilotLiveSource
 from cluster_models import HudRearPark, SimulatorInput
 from cluster_rear_park import REAR_PARK_MAX_AGE_S, REAR_PARK_PATH, REAR_PARK_READ_S, RearParkReader, decode_rear_park
@@ -181,41 +181,159 @@ def state(**changes):
 def test_only_in_reverse_on_a_gm(brand, gear, shown):
   rear = HudRearPark(0.28, (1, 2, 0, 0))
   source = object.__new__(OpenpilotLiveSource)
-  source.parser, source.sm = NS(car_brand=brand), {"carState": NS(gearShifter=gear)}
+  source.parser, source.sm = NS(car_brand=brand), {"carState": NS(gearShifter=gear, doorOpen=True, parkingBrake=True)}
   source.__dict__["_rear_park_reader"] = NS(read=lambda: rear)
-  assert (source._with_rear_park(state()).rear_park is rear) is shown
-  assert source._with_rear_park(state(rear_park=rear)).rear_park is (rear if shown else None)
+  got = source._with_reversing(state())
+  assert (got.rear_park is rear) is shown
+  assert got.door_open is got.parking_brake is (gear == "reverse"), "on any car, but only in R"
+  assert source._with_reversing(state(rear_park=rear)).rear_park is (rear if shown else None)
 
 
-def test_it_fades_in_and_out_and_keeps_the_last_reading_meanwhile():
-  anim, rear = L3.Layout3Animator(), HudRearPark(0.5, (3, 2, 0, 0))
-  assert anim.update(state(), 0.0).rear is None
-  for i in range(1, 6):
-    v = anim.update(state(rear_park=rear), i * 0.05)
-  assert v.rear is rear and v.rear_alpha == 1.0
-  v = anim.update(state(), 0.35)
-  assert v.rear is rear and 0.0 < v.rear_alpha < 1.0
-  v = anim.update(state(), 0.6)
+REAR = HudRearPark(0.5, (3, 2, 0, 0))
+
+
+def run(anim, seconds, at=0.0, **changes):
+  now = state(gear_text="R", **changes) if changes.get("gear_text") is None else state(**changes)
+  for i in range(round(seconds / 0.05) + 1):
+    view = anim.update(now, at + i * 0.05)
+  return view
+
+
+def test_the_screen_follows_the_gear_and_swaps_without_both_at_full():
+  anim = RV.ReverseAnimator()
+  v = run(anim, 1.0, gear_text="D")
+  assert (v.progress, v.driving, v.alpha) == (0.0, 1.0, 0.0)
+  seen = [anim.update(state(gear_text="R"), 1.0 + i * 0.05) for i in range(1, 16)]
+  assert (seen[-1].progress, seen[-1].driving, seen[-1].alpha) == (1.0, 0.0, 1.0)
+  assert all(v.driving + v.alpha <= 1.0 for v in seen), "never one over the other at strength"
+  assert run(anim, 1.0, at=2.0, gear_text="D").progress == 0.0
+  assert RV.reversing(state(gear_text="D", rear_park=REAR)), "a reading only comes in R, before the gear's letter"
+
+
+def test_passing_through_r_changes_nothing():
+  anim = RV.ReverseAnimator()
+  run(anim, 0.5, gear_text="P")
+  assert run(anim, 0.15, at=0.55, gear_text="R").progress == 0.0 == run(anim, 0.5, at=0.75, gear_text="D").progress
+
+
+def test_the_line_fades_in_and_out_and_keeps_the_last_reading_meanwhile():
+  anim = RV.ReverseAnimator()
+  assert run(anim, 0.0).rear is None
+  v = run(anim, 0.6, at=0.05, rear_park=REAR)
+  assert v.rear is REAR and v.rear_alpha == 1.0 and v.zones == RV.zone_reach(REAR)
+  v = anim.update(state(gear_text="R"), 0.75)
+  assert v.rear is REAR and 0.0 < v.rear_alpha < 1.0
+  v = anim.update(state(gear_text="R"), 1.0)
   assert v.rear is None and v.rear_alpha == 0.0
 
 
-def test_zones_1_and_2_light_the_right_and_the_centre():
+def test_the_line_slides_to_a_new_reading():
+  anim = RV.ReverseAnimator()
+  start = run(anim, 1.0, rear_park=HudRearPark(1.5, (4, 4, 4, 4))).zones
+  near = HudRearPark(0.2, (1, 1, 1, 1))
+  mid = anim.update(state(gear_text="R", rear_park=near), 1.05).zones
+  assert all(RV.zone_reach(near)[i] < mid[i] < start[i] for i in range(4))
+  assert run(anim, 1.0, at=1.1, rear_park=near).zones == RV.zone_reach(near), "and arrives"
+
+
+def test_zones_1_and_2_bend_the_right_and_the_centre():
   # 2026-12-23 13:03 the car sent this while its own cluster showed the centre and the right
-  parts = L3.rear_sectors(decode_rear_park(bytes.fromhex("101b1100")))
-  assert [p[2] for p in parts] == [0, 0, 1, 1]
-  left_of = [math.cos(math.radians((a + b) / 2)) for a, b, _ in parts]
-  assert left_of == sorted(left_of) and left_of[0] < 0 < left_of[-1], "left to right on the screen"
-  assert parts[0][0] == L3.REAR_FROM and parts[-1][1] == L3.REAR_TO
-  assert all(a[1] > b[0] for a, b in zip(parts, parts[1:], strict=False)), "a gap between zones"
-  assert not any(p[2] for p in L3.rear_sectors(HudRearPark()))
+  rear = decode_rear_park(bytes.fromhex("101b1100"))
+  zones = RV.zone_reach(rear)
+  assert zones == (1.0, 1.0, RV.reach(27.0), RV.reach(27.0))
+  points, _normals, _away, colors = RV.sensor_line(zones)
+  assert [p[0] for p in points] == sorted(p[0] for p in points), "left to right on the screen"
+  quarter = len(points) // 4
+  assert colors[quarter][:3] == (255, 255, 255) and colors[-quarter][:3] == RV.L3.DANGER[:3]
+  gap = [math.hypot(x - RV.CAR_CX, y - RV.LINE_CY) for x, y in points]
+  assert gap[-quarter] < gap[quarter] - 60.0
+
+
+def test_the_distance_is_drawn_for_the_nearest_zones_only():
+  assert RV.zone_reach(HudRearPark(0.33, (0, 2, 4, 2))) == (RV.reach(33.0), RV.reach(130.0), RV.reach(33.0), 1.0)
+  assert RV.zone_reach(HudRearPark(None, (0, 0, 0, 0))) == RV.zone_reach(None) == RV.CLEAR
+
+
+@pytest.mark.parametrize("rear", [None, HudRearPark(1.77, (0, 4, 0, 0)), HudRearPark(0.19, (0, 1, 0, 1)),
+                                  HudRearPark(0.0, (1, 1, 1, 1)), HudRearPark(0.2, (1, 0, 0, 1))])
+def test_it_is_one_smooth_line_clear_of_the_car_and_the_number(rear):
+  points, _normals, away, colors = RV.sensor_line(RV.zone_reach(rear))
+  steps = [math.dist(a, b) for a, b in zip(points, points[1:], strict=False)]
+  assert max(steps) < 14.0
+  turns = [math.degrees(math.atan2(c[1] - b[1], c[0] - b[0]) - math.atan2(b[1] - a[1], b[0] - a[0]))
+           for a, b, c in zip(points, points[1:], points[2:], strict=False)]
+  assert max(abs(t) for t in turns) < 16.0, "no corner"
+  assert colors[0][3] == colors[-1][3] == 0, "open ends fade out"
+  assert min(y for (x, y), c in zip(points, colors, strict=True) if abs(x - RV.CAR_CX) < 40.0) > RV.BUMPER_Y
+  assert max(y for _x, y in points) + RV.LINE_W < RV.VALUE_CY - RV.VALUE_SIZE * 0.36
+  assert all(math.isclose(math.hypot(*n), 1.0) for n in away)
+
+
+def test_colours_go_from_white_to_red_and_match_the_number():
+  assert RV.line_color(RV.reach(20.0)) == RV.L3.DANGER and RV.line_color(RV.reach(45.0)) == RV.L3.SHIFT_ORANGE
+  assert RV.line_color(RV.reach(80.0)) == RV.L3.CAUTION_FILL and RV.line_color(1.0)[3] < 100, "faint with nothing there"
+  for cm in (20, 45, 80, 130):
+    assert RV.distance_color(HudRearPark(cm / 100.0))[:3] == RV.line_color(RV.reach(cm))[:3]
+  assert RV.distance_color(HudRearPark(1.95)) == RV.L3.WHITE
 
 
 def test_the_number():
-  assert L3.rear_text(HudRearPark(1.56)) == ("156", "cm") and L3.rear_text(HudRearPark(0.28)) == ("28", "cm")
-  assert L3.rear_text(HudRearPark(0.254), False) == ("10", "in") and L3.rear_text(HudRearPark()) is None
+  assert RV.distance_text(HudRearPark(1.56)) == ("156", "cm") and RV.distance_text(HudRearPark(0.28)) == ("28", "cm")
+  assert RV.distance_text(HudRearPark(0.254), False) == ("10", "in") and RV.distance_text(HudRearPark()) is None
 
 
-def test_the_rings_stay_on_the_panel_and_under_the_car():
-  bottom = L3.REAR_CY + L3.REAR_RINGS[-1][1] + L3.REAR_RING_W
-  assert bottom < L3.PANEL_H and L3.REAR_CY + L3.REAR_RINGS[0][1] - L3.REAR_RING_W > 372   # the ego's wheels
-  assert len(L3.REAR_RINGS) == len(L3.REAR_COLORS) == 4
+def test_the_rear_goes_where_the_wheel_points():
+  for car in (RV.TRAVERSE, RV.CAR):
+    left, right = RV.guide_lines(0.0, car)
+    assert all(math.isclose(x, left[0][0]) for x, _y in left) and math.isclose(left[0][0] + right[0][0], 2 * RV.CAR_CX)
+    assert math.isclose(left[0][1], RV.BUMPER_Y) and left[-1][1] > RV.BUMPER_Y + 100.0
+    turned_left, turned_right = RV.guide_lines(400.0, car), RV.guide_lines(-400.0, car)
+    assert turned_left[0][-1][0] < left[-1][0] - 20.0 and turned_right[1][-1][0] > right[-1][0] + 20.0
+    for a, b in zip(turned_left[0], turned_right[1], strict=True):
+      assert math.isclose(a[0] - RV.CAR_CX, RV.CAR_CX - b[0]) and math.isclose(a[1], b[1])
+
+
+def test_the_path_is_the_circle_the_car_drives():
+  car, scale = RV.TRAVERSE, RV.CAR_LEN / RV.TRAVERSE.length_m
+  radius = car.wheelbase_m / math.tan(math.radians(400.0 / car.steer_ratio))
+  centre = (RV.CAR_CX - radius * scale, RV.BUMPER_Y - car.rear_overhang_m * scale)
+  for line in RV.guide_lines(400.0, car):
+    away = [math.dist(p, centre) for p in line]
+    assert max(away) - min(away) < 1e-6
+
+
+def test_the_steering_readout():
+  assert RV.steering_text(2.0) == ("핸들 똑바로", "") == RV.steering_text(-4.0)
+  assert RV.steering_text(120.4) == ("왼쪽", "120°") and RV.steering_text(-430.0) == ("오른쪽", "430°")
+  assert run(RV.ReverseAnimator(), 0.1, steering_angle_deg=float("nan")).steer_deg is None
+  assert run(RV.ReverseAnimator(), 1.0, steering_angle_deg=9000.0).steer_deg == RV.STEER_MAX_DEG
+
+
+def test_warnings_only_when_on_and_their_glyphs_are_ready():
+  assert RV.warnings(state()) == []
+  assert RV.warnings(state(door_open=True, parking_brake=True)) == ["문 열림", "주차 브레이크"]
+  assert set(map(ord, "핸들 똑바로왼쪽오른쪽문 열림주차 브레이크°")) <= RV.CODEPOINTS
+
+
+def test_the_car_in_the_picture():
+  assert RV.top_car(state(ego_model="traverse")) is RV.TRAVERSE and RV.top_car(state(ego_model="generic")) is RV.CAR
+  images = CARROT_DIR / "cluster" / "assets" / "images"
+  assert all((images / name).is_file() for name in (RV.TRAVERSE.picture, RV.CAR.picture, "steeringwheel.png"))
+
+
+@pytest.mark.parametrize("left, right", [(1.0, 0.0), (0.0, 1.0), (1.0, 1.0), (0.0, 0.0)])
+def test_a_blind_spot_is_lit_beside_the_car_on_its_own_side(left, right):
+  pytest.importorskip("pyray")
+  import cluster_reverse_draw as RD
+  lit = []
+
+  class Draw(RD.ReverseDrawMixin):
+    def _l3_radial(self, cx, cy, rx, ry, stops, start, end, alpha, *_):
+      if stops is RV.SIDE_STOPS:
+        lit.append(cx + rx * math.cos(math.radians((start + end) / 2)) - RV.CAR_CX)
+
+    def __getattr__(self, name):
+      return lambda *a, **k: None
+
+  Draw()._draw_reverse(state(), RV.ReverseView(1.0, zones=RV.CLEAR), NS(bsd_left=left, bsd_right=right))
+  assert [x < 0 for x in lit] == [True] * int(left) + [False] * int(right) and all(abs(x) > 150.0 for x in lit)
