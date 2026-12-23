@@ -263,16 +263,22 @@ def test_usb_upload_and_confirm_once(monkeypatch, tmp_path, delayed):
   assert choices.read('approved')['sha'] == server.spec.sha256
 
 
-def test_lost_model_is_not_downloaded_on_every_connection(monkeypatch):
+@pytest.mark.parametrize('why', ['error', 'cable', 'new choice'])
+def test_model_is_not_downloaded_on_every_connection(monkeypatch, why):
   sha = NAV[0].sha256
   choices.schedule(sha)
-  prepare(Jetson(NAV[0]))
+  if why != 'new choice':
+    prepare(Jetson(NAV[0]))
   monkeypatch.setattr(orin, 'downloads', orin.Downloads())
-  now, tries, said = [1000.], [], []
+  now, tries, said, plugged = [1000.], [], [], [True]
 
-  def fail(*args, **kwargs):
+  def fail(row, check, report, **kwargs):
     tries.append(now[0])
-    raise OSError('no route')
+    report('download', .5)
+    if why == 'error':
+      raise OSError('no route')
+    plugged[0] = False
+    check()
 
   def sleep(seconds):
     now[0] += seconds
@@ -283,21 +289,26 @@ def test_lost_model_is_not_downloaded_on_every_connection(monkeypatch):
   monkeypatch.setattr(orin, 'time', NS(monotonic=lambda: now[0], sleep=sleep))
   client = NS(state=lambda: {'loaded': None})
   for _ in range(4):  # The daemon connects again after every failure.
+    plugged[0] = True
     peer = orin.wait_for_choice(client, PEER, lambda: True, lambda *a: said.append(a[2]))
-    with pytest.raises(OSError):
-      prepare(Jetson(NAV[0], missing=True), peer)
-  assert [round(b - a) for a, b in zip(tries, tries[1:], strict=False)] == [300, 600, 1200]
+    with pytest.raises(OSError if why == 'error' else mac.PreparationDeferred):
+      prepare(Jetson(NAV[0], missing=True), peer, lambda: plugged[0])
+  gaps = [round(b - a) for a, b in zip(tries, tries[1:], strict=False)]
+  assert gaps == ([300, 600, 1200] if why == 'error' else [0, 300, 600])
   assert said[0] == 'Download failed, trying again in 5 min'
   # Another Jetson that still has the file, and a new choice of the driver, do not wait.
   assert orin.wait_for_choice(client, {**PEER, 'cached_models': [sha]}, lambda: True, lambda *a: pytest.fail('waited'))
-  choices.schedule(NAV[1].sha256)
+  choices.schedule(sha)
   assert orin.wait_for_choice(client, PEER, lambda: True, lambda *a: pytest.fail('waited'))
-  assert orin.downloads.wait(sha, now[0]) == 2400
-  orin.downloads.done(sha)
-  assert not orin.downloads.wait(sha, now[0])
+
+
+def test_download_pause_is_bounded_and_forgotten():
+  downloads = orin.Downloads()
   for _ in range(40):
-    orin.downloads.fail(sha, 0.)
-  assert orin.downloads.wait(sha, 0.) == orin.Downloads.LONGEST
+    downloads.fail('a', 0.)
+  assert downloads.wait('a', 0.) == orin.Downloads.LONGEST and not downloads.wait('b', 0.)
+  downloads.done('a')
+  assert not downloads.wait('a', 0.)
 
 
 def test_changed_upload_size_is_rejected_before_first_chunk(monkeypatch, tmp_path):

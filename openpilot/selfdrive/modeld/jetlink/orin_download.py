@@ -193,17 +193,18 @@ def from_mirror(origin, row, path, check, report):
   raise TimeoutError('Mirror did not prepare the selected model')
 
 
-def model_file(row, check, report, *, mirror=None):
+def model_file(row, check, report, *, mirror=None, cache=None):
   check()
-  CACHE.mkdir(parents=True, exist_ok=True)
-  target = CACHE / (row['sha'] + '.onnx')
+  cache = cache or CACHE
+  cache.mkdir(parents=True, exist_ok=True)
+  target = cache / (row['sha'] + '.onnx')
   if _verified(target, row, check, report):
     return target
-  if shutil.disk_usage(CACHE).free < row['size'] + (512 << 20):
+  if shutil.disk_usage(cache).free < row['size'] + (512 << 20):
     raise OSError('Not enough free space for the Jetson model')
   report('download', 0.)
   try:
-    with tempfile.TemporaryDirectory(dir=CACHE) as d:
+    with tempfile.TemporaryDirectory(dir=cache) as d:
       path = Path(d) / 'model.part'
       if mirror:
         try:
