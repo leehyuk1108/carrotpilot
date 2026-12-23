@@ -7,11 +7,15 @@
 // on screen or onto the clipboard. While the key is shown, a short watch clears it as soon as the panel
 // stops being visible by any other route.
 //
-// A comma without any key file offers to get its own key: the server makes the key, proves to the cloud
-// with this comma's device key that it is this comma, registers it and writes the key file.
+// A comma without any key file offers to ask for its own key: the server makes the key, proves to the cloud
+// with this comma's device key that it is this comma and leaves a request. The owner of the cloud approves it;
+// the server notices and writes the key file, and this panel, if open, shows it.
 
 const WAYON_KEY_REVEAL_MS = 60000;
 const WAYON_KEY_WATCH_MS = 250;
+const WAYON_KEY_WAIT_MS = 15000;
+const WAYON_KEY_ARRIVED = "승인되어 키가 들어왔습니다. '키 복사'로 키를 복사해 이 차의 My Traverse 앱에 넣으세요.";
+let wayonKeyWaitTimer = null;
 let wayonKeyState = null;
 let wayonKeyHideTimer = null;
 let wayonKeyWatchTimer = null;
@@ -33,9 +37,11 @@ function renderWayonKeyPanel() {
     <label class="remote-support__field" for="wayonKeyReveal" id="wayonKeyRevealLabel" hidden>자동 복사가 안 되면 아래 칸을 길게 눌러 복사하세요. 60초 뒤 지워집니다.</label>
     <textarea id="wayonKeyReveal" rows="2" readonly spellcheck="false" autocapitalize="off" autocomplete="off" hidden></textarea>
     <div id="wayonRegisterBox" hidden>
-      <p class="remote-support__message">이 콤마 전용 My Traverse 키를 발급받아 이 콤마를 클라우드에 등록합니다. 받은 키는 이 차의 My Traverse 앱에 넣으면 됩니다.</p>
+      <p class="remote-support__message" id="wayonRequestText"></p>
+      <label class="remote-support__field" for="wayonRequestNote" id="wayonRequestNoteLabel">누구 콤마인가요? (관리자가 알아볼 이름)</label>
+      <input id="wayonRequestNote" type="text" maxlength="30" autocomplete="off" placeholder="예: 홍길동 볼트">
       <div class="remote-support__actions">
-        <button type="button" class="smallBtn btn--filled" id="wayonKeyRegister">이 기기 키 발급받기</button>
+        <button type="button" class="smallBtn btn--filled" id="wayonKeyRegister">키 발급 신청</button>
       </div>
     </div>
     <p id="wayonKeyMessage" class="remote-support__message" role="status" aria-live="polite"></p>
@@ -99,7 +105,8 @@ function wayonKeyFramed() {
 function updateWayonKeyPanel(value) {
   wayonKeyState = value;
   const configured = Boolean(value?.configured);
-  wayonKeyText("wayonKeyState", configured ? "설정됨" : "없음");
+  const asked = configured ? "" : value?.request?.status || "";
+  wayonKeyText("wayonKeyState", configured ? "설정됨" : { pending: "승인 대기", denied: "거절됨" }[asked] || "없음");
   wayonKeyText("wayonKeyDeviceId", configured ? value.device_id : "-");
   wayonKeyText("wayonKeyEndpoint", configured ? value.endpoint_host : "-");
   wayonKeyText("wayonKeyMasked", configured ? `${value.key_masked} (${value.key_length}자)` : "-");
@@ -110,11 +117,34 @@ function updateWayonKeyPanel(value) {
   const canRegister = !configured && Boolean(value?.can_register);
   const registerBox = document.getElementById("wayonRegisterBox");
   if (registerBox) registerBox.hidden = !canRegister;
+  wayonKeyText("wayonRequestText", {
+    pending: "신청했습니다. 관리자가 승인하면 이 콤마에 키가 저절로 들어옵니다. 이 화면을 닫아도 됩니다.",
+    denied: "관리자가 신청을 거절했습니다. 관리자에게 문의해 주세요.",
+  }[asked] || "이 콤마 전용 키를 신청합니다. 관리자가 승인하면 키가 저절로 들어오고, 그 키를 이 차의 My Traverse 앱에 넣으면 됩니다.");
+  ["wayonRequestNote", "wayonRequestNoteLabel"].forEach((id) => { const field = document.getElementById(id); if (field) field.hidden = Boolean(asked); });
+  const register = document.getElementById("wayonKeyRegister");
+  if (register) register.textContent = asked ? "승인됐는지 확인" : "키 발급 신청";
   if (!configured) wayonKeyText("wayonKeyDeviceId", value?.local_device_id || "-");
   let reason = configured ? " " : wayonKeyReasonText(value?.reason);
-  if (canRegister) reason += " 아래 버튼으로 이 기기 전용 키를 발급받을 수 있습니다.";
-  else if (!configured && value?.reason === "missing" && !value?.local_device_id) reason += " 기기 ID(DongleId)가 없어 키를 발급받을 수 없습니다.";
+  if (asked) reason = " ";
+  else if (canRegister) reason += " 아래에서 키를 신청할 수 있습니다.";
+  else if (!configured && value?.reason === "missing" && !value?.local_device_id) reason += " 기기 ID(DongleId)가 없어 키를 신청할 수 없습니다.";
   wayonKeyText("wayonKeyError", reason);
+  waitForWayonApproval(asked === "pending");
+}
+
+// While a request waits, look now and then whether the key has arrived. Stops once the panel is gone.
+function waitForWayonApproval(waiting) {
+  if (wayonKeyWaitTimer) clearTimeout(wayonKeyWaitTimer);
+  wayonKeyWaitTimer = waiting ? setTimeout(async () => {
+    wayonKeyWaitTimer = null;
+    const panel = document.getElementById("wayonKeyPanel");
+    if (!panel || panel.isConnected === false) return;
+    if (!wayonKeyPanelVisible()) { waitForWayonApproval(true); return; }
+    await refreshWayonKey();
+    if (wayonKeyState?.configured) wayonKeyText("wayonKeyMessage", WAYON_KEY_ARRIVED);
+    else if (!wayonKeyState) waitForWayonApproval(true);
+  }, WAYON_KEY_WAIT_MS) : null;
 }
 
 function wayonCanUseClipboardApi() {
@@ -219,24 +249,30 @@ async function copyWayonKey() {
 async function registerWayonDevice() {
   wayonKeyText("wayonKeyError", " ");
   if (!wayonKeyState?.csrf) throw new Error("화면을 새로 고친 뒤 다시 시도해 주세요.");
-  if (wayonKeyFramed()) throw new Error("다른 화면 안에 열린 당근웹에서는 등록할 수 없습니다.");
+  if (wayonKeyFramed()) throw new Error("다른 화면 안에 열린 당근웹에서는 신청할 수 없습니다.");
   const device = wayonKeyState.local_device_id || "-";
   const generation = wayonKeyGeneration;
-  const confirmed = await appConfirm(`이 콤마(기기 ID ${device}) 전용 My Traverse 키를 발급받아 클라우드에 등록합니다. 등록하면 이 콤마가 주행 기록, 위치, 사진을 My Traverse 클라우드에 올립니다. 발급받을까요?`, { title: "이 기기 키 발급", confirmLabel: "발급" });
-  if (!confirmed || !wayonKeyStillWanted(generation)) return;
+  const note = document.getElementById("wayonRequestNote")?.value?.trim() || "";
+  // A request that is already in only gets asked about again; nothing new is sent, so nothing to confirm.
+  if (!wayonKeyState.request) {
+    const confirmed = await appConfirm(`이 콤마(기기 ID ${device})의 My Traverse 키를 신청합니다. 관리자에게 기기 ID, 차종, 적은 이름이 보입니다. 승인되면 이 콤마가 주행 기록, 위치, 사진을 My Traverse 클라우드에 올립니다. 신청할까요?`, { title: "키 발급 신청", confirmLabel: "신청" });
+    if (!confirmed || !wayonKeyStillWanted(generation)) return;
+  }
   const button = document.getElementById("wayonKeyRegister");
   if (button) button.disabled = true;
+  let result = null;
   try {
-    await requestJson("/api/wayon_key/register", {
+    result = await requestJson("/api/wayon_key/register", {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-Carrot-CSRF": wayonKeyState.csrf },
-      body: JSON.stringify({ confirmed: true }),
+      body: JSON.stringify({ confirmed: true, note }),
     });
   } finally {
     if (button) button.disabled = false;
   }
-  wayonKeyText("wayonKeyMessage", "키를 발급받았습니다. 잠시 뒤 이 콤마가 클라우드에 접속합니다. '키 복사'로 키를 복사해 이 차의 My Traverse 앱에 넣으세요.");
+  const again = Boolean(wayonKeyState?.request);
   await refreshWayonKey();
+  wayonKeyText("wayonKeyMessage", !result?.pending ? WAYON_KEY_ARRIVED : again ? "아직 승인 전입니다." : " ");
 }
 
 function bindWayonKeyPanel(container) {

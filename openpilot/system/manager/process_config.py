@@ -200,9 +200,10 @@ def b1_alerts(started: bool, params: Params, CP: car.CarParams) -> bool:
   # The Carrot-B1 board, only on the GM car this comma is paired for. Onroad: seat vibration and cluster turn arrows.
   # Always: vehicle commands from the phone app and the car state it shows (b1_remote). Until carParams
   # arrive the key alone says which car this is, so turning the ignition on does not cut a command short.
-  if not os.path.isfile("/data/carrot-b1/key"):
+  # Without the board, a comma with an OBD dongle and a wayon key still does the app's windows, sunroof and horn.
+  from openpilot.selfdrive.carrot.obd_control import ADDRESS_PATH, is_gm
+  if not os.path.isfile("/data/carrot-b1/key") and not (os.path.isfile(ADDRESS_PATH) and wayon_ready(started, params, CP)):
     return False
-  from openpilot.selfdrive.carrot.obd_control import is_gm
   model = getattr(CP, "carFingerprint", "")
   return not model or is_gm(model)
 

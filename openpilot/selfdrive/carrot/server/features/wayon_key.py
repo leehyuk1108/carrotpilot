@@ -4,9 +4,11 @@ request from the comma's own address on the owner's network.
 The key lives in /data/wayon_cloud/config.json (outside git). The comma uses it to upload drives and
 photos to the My Traverse cloud, so it is never sent to the browser unless the user asks to copy it.
 
-A comma without a key gets its own: it makes a key, proves to the cloud that it is this comma (a short JWT
+A comma without a key asks for its own: it makes a key, proves to the cloud that it is this comma (a short JWT
 signed with its comma device key, naming the new key's hash, which the cloud checks with comma's device
-API) and registers its DongleId; only then it writes its config. The key is kept in a pending file first,
+API) and leaves a request. The owner of the cloud approves it on a dashboard. Until then this server asks again
+now and then with the same key; once approved the cloud registers the DongleId, and only then the comma writes
+its config, so the key works from that moment and nothing has to be pressed again. The key is kept in a pending file first,
 made durable before the cloud is contacted, so a retry after a lost reply or a failed write reuses the same
 key, which the cloud accepts again for the same device. Keys and proofs are never logged.
 """
@@ -22,6 +24,7 @@ import os
 import re
 import secrets
 import time
+from contextlib import suppress
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -60,6 +63,12 @@ PRIVATE_SUFFIXES = (".local", ".localhost", ".internal", ".lan", ".home.arpa", "
 CLOUD_TIMEOUT_S = 15.0
 CLOUD_MAX_REPLY = 4096
 ACTION_INTERVAL_S = 2.0
+NOTE_MAX = 30
+# How often to ask whether the request was approved: every minute on the first day, then slower.
+ASK_TICK_S = 60.0
+ASK_FIRST_S = 86400
+ASK_LATER_S = 600
+ASK_DENIED_S = 3600
 
 
 class CloudUnavailable(Exception):
@@ -140,6 +149,8 @@ async def get_status(request: web.Request) -> web.Response:
     local_id = dongle_id()
     body.update({"local_device_id": local_id,
                  "can_register": reason == "missing" and not config_slot_taken() and bool(local_id)})
+    if body["can_register"] and (asked := read_request(local_id)):
+      body["request"] = {"status": asked["status"], "requested_at": asked["requested_at"]}
   if config is not None:
     body.update({
       "device_id": config["device_id"],
@@ -321,6 +332,64 @@ def read_pending(endpoint: str, device: str) -> str | None:
   return data["token"]
 
 
+def read_request(device: str) -> dict | None:
+  """The request this comma left at the cloud and has not been given a key for: its status ("pending" or
+  "denied"), when it was made and when the cloud was last asked. None if there is none."""
+  try:
+    data = json.loads(pending_path().read_text(encoding="utf-8"))
+    asked = {"status": data["status"], "requested_at": float(data["requested_at"]), "asked_at": float(data["asked_at"])}
+  except (OSError, ValueError, TypeError, KeyError):
+    return None
+  return asked if asked["status"] in ("pending", "denied") and data.get("device_id") == device else None
+
+
+def keep_request(endpoint: str, device: str, token: str, status: str) -> None:
+  """Note the cloud's answer beside the pending key. Losing it only means the button has to be pressed again."""
+  now = time.time()
+  asked = read_request(device)
+  with suppress(OSError):
+    write_private_json(pending_path(), {"endpoint": endpoint, "device_id": device, "token": token, "status": status,
+                                        "requested_at": asked["requested_at"] if asked else now, "asked_at": now})
+
+
+def ask_due(asked: dict, now: float) -> bool:
+  since = now - asked["asked_at"]
+  every = ASK_DENIED_S if asked["status"] == "denied" else 0 if 0 <= now - asked["requested_at"] < ASK_FIRST_S else ASK_LATER_S
+  return since < 0 or since >= every
+
+
+async def follow_request(app: web.Application):
+  """While a request waits for approval, ask the cloud again now and then; the key file appears once it is approved."""
+  async def run():
+    while True:
+      await asyncio.sleep(ASK_TICK_S)
+      try:
+        asked = None if config_slot_taken() else read_request(dongle_id())
+        if asked and ask_due(asked, time.time()):
+          await register_once(app[STATE_KEY], {})
+      except Exception:
+        pass   # the next turn asks again; nothing about the key is logged
+  task = asyncio.create_task(run())
+  yield
+  task.cancel()
+  with suppress(asyncio.CancelledError):
+    await task
+
+
+def car_name() -> str:
+  """The car this comma drives, to help the owner of the cloud tell the requests apart."""
+  try:
+    from openpilot.common.params import Params
+    value = Params().get("CarName")
+  except Exception:
+    return ""
+  return (value.decode("utf-8", "replace") if isinstance(value, bytes) else str(value or "")).strip()[:40]
+
+
+def clean_note(value) -> str:
+  return " ".join("".join(c if c.isprintable() else " " for c in value).split())[:NOTE_MAX] if isinstance(value, str) else ""
+
+
 def register_file_lock():
   """A non-blocking lock shared with any other process that registers this comma; None if busy."""
   path = CONFIG_PATH.with_name(".register.lock")
@@ -383,6 +452,10 @@ async def register_device(request: web.Request) -> web.Response:
   state = request.app[STATE_KEY]
   if state["register_lock"].locked() or throttled(state, "last_register"):
     return failure("잠시 뒤 다시 시도해 주세요.", 429)
+  return await register_once(state, body)
+
+
+async def register_once(state: dict, body: dict) -> web.Response:
   async with state["register_lock"]:
     try:
       lock = register_file_lock()
@@ -437,7 +510,8 @@ async def register_locked(body: dict) -> web.Response:
     return failure("이 콤마의 comma 기기 키로 확인 서명을 만들지 못했습니다.", 409)
   try:
     status, reply = await cloud_post(f"{endpoint}/api/devices/self-register",
-                                     {"deviceId": device, "key": token, "requestId": request_id, "proof": proof})
+                                     {"deviceId": device, "key": token, "requestId": request_id, "proof": proof,
+                                      "approval": True, "note": clean_note(body.get("note")), "car": car_name()})
   except CloudUnavailable:
     return failure("클라우드에 연결하지 못했습니다. 잠시 뒤 다시 눌러 주세요.", 502)
   if status == 200 and reply.get("ok") is True and reply.get("deviceId") == device:
@@ -454,6 +528,12 @@ async def register_locked(body: dict) -> web.Response:
     drop_pending()
     return response({"ok": True, "device_id": device, "endpoint_host": urlsplit(endpoint).hostname})
   error = reply.get("error")
+  if status == 202 and error == "approval_pending":
+    keep_request(endpoint, device, token, "pending")
+    return response({"ok": True, "pending": True, "device_id": device})
+  if status == 403 and error == "request_denied":
+    keep_request(endpoint, device, token, "denied")
+    return failure("신청이 거절되었습니다. 관리자에게 문의해 주세요.", 403)
   if status == 409 and error == "device_already_registered":
     drop_pending()
     return failure("이 콤마는 이미 다른 키로 클라우드에 등록돼 있습니다. 키 재발급이 필요합니다.", 409)
@@ -471,6 +551,7 @@ async def register_locked(body: dict) -> web.Response:
 def register(app: web.Application) -> None:
   app[STATE_KEY] = {"csrf": secrets.token_urlsafe(32), "last_reveal": float("-inf"),
                     "last_register": float("-inf"), "register_lock": asyncio.Lock()}
+  app.cleanup_ctx.append(follow_request)
   app.router.add_get("/api/wayon_key", get_status)
   app.router.add_post("/api/wayon_key/reveal", reveal)
   app.router.add_post("/api/wayon_key/register", register_device)

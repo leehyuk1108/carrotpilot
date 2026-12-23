@@ -423,3 +423,81 @@ def test_the_cloud_address_is_the_fork_default_and_must_be_https(api, monkeypatc
 ])
 def test_clean_endpoint(api, value, expected):
   assert api.clean_endpoint(value) == expected
+
+
+# ── 신청하고 승인을 기다린다 ──
+PENDING, DENIED = (202, {"ok": False, "pending": True, "error": "approval_pending"}), (403, {"error": "request_denied"})
+
+
+def test_a_request_waits_and_the_key_arrives_by_itself_once_approved(api, monkeypatch, tmp_path):
+  monkeypatch.setattr(api, "ASK_TICK_S", 0.02)
+  monkeypatch.setattr(api, "car_name", lambda: "CHEVROLET_BOLT_EUV")
+  cloud = Cloud()
+  cloud.replies = [PENDING] * 3
+  app, path = make_app(api, monkeypatch, tmp_path, cloud)
+  async def body():
+    async with TestClient(TestServer(app)) as client:
+      headers = same_origin(client, await csrf(client))
+      r = await client.post("/api/wayon_key/register", json={"confirmed": True, "note": " 지인\n볼트 " + "가" * 40}, headers=headers)
+      first, waiting = (r.status, await r.json()), await (await client.get("/api/wayon_key")).json()
+      for _ in range(200):
+        if path.exists():
+          break
+        await asyncio.sleep(0.02)
+      return first, waiting, await (await client.get("/api/wayon_key")).json()
+  (status, reply), waiting, after = run(body())
+  assert status == 200 and reply == {"ok": True, "pending": True, "device_id": DONGLE}
+  assert waiting["configured"] is False and waiting["can_register"] is True and waiting["request"]["status"] == "pending"
+  sent = [payload for _, payload, _ in cloud.calls]
+  assert sent[0]["approval"] is True and sent[0]["car"] == "CHEVROLET_BOLT_EUV" and sent[0]["note"] == ("지인 볼트 " + "가" * 40)[:30]
+  assert len(sent) == 4 and len({p["key"] for p in sent}) == 1 and {p["note"] for p in sent[1:]} == {""}
+  assert after["configured"] is True and "request" not in after and json.loads(path.read_text())["token"] == sent[0]["key"]
+  assert not api.pending_path().exists() and sent[0]["key"] not in json.dumps([reply, waiting, after])
+
+
+def test_a_denied_request_says_so_and_may_still_be_approved_later(api, monkeypatch, tmp_path):
+  cloud = Cloud()
+  cloud.replies = [PENDING, DENIED]
+  app, path = make_app(api, monkeypatch, tmp_path, cloud)
+  async def body():
+    async with TestClient(TestServer(app)) as client:
+      headers = same_origin(client, await csrf(client))
+      a, b = await press(client, headers), await press(client, headers)
+      told = (await (await client.get("/api/wayon_key")).json())["request"]
+      return a, b, told, await press(client, headers)
+  a, b, told, c = run(body())
+  assert a[0] == 200 and b[0] == 403 and "거절" in b[1]["error"] and told["status"] == "denied"
+  assert c == (200, {"ok": True, "device_id": DONGLE, "endpoint_host": "cloud.example.com"}) and path.exists()
+
+
+def test_how_often_it_asks(api):
+  now = 1_000_000.0
+  asked = lambda status, requested, last: {"status": status, "requested_at": now - requested, "asked_at": now - last}  # noqa: E731
+  assert api.ask_due(asked("pending", 60, 60), now)
+  assert not api.ask_due(asked("pending", 2 * 86400, 60), now) and api.ask_due(asked("pending", 2 * 86400, 601), now)
+  assert not api.ask_due(asked("denied", 60, 60), now) and api.ask_due(asked("denied", 60, 3601), now)
+  assert api.ask_due(asked("denied", 60, -5), now)                  # 시계가 뒤로 갔다
+
+
+def test_nothing_is_asked_without_a_request(api, monkeypatch, tmp_path):
+  monkeypatch.setattr(api, "ASK_TICK_S", 0.01)
+  cloud = Cloud()
+  app, path = make_app(api, monkeypatch, tmp_path, cloud)
+  async def body(prepare):
+    prepare()
+    async with TestClient(TestServer(app)):
+      await asyncio.sleep(0.1)
+  def left_by_an_older_version():
+    api.write_private_json(api.pending_path(), {"endpoint": ENDPOINT, "device_id": DONGLE, "token": "wayon_" + "p" * 48})
+  run(body(left_by_an_older_version))
+  assert cloud.calls == [] and not path.exists()
+
+
+def test_a_request_of_another_comma_is_not_followed(api, monkeypatch, tmp_path):
+  make_app(api, monkeypatch, tmp_path, Cloud())
+  api.keep_request(ENDPOINT, DONGLE, "wayon_" + "p" * 48, "pending")
+  assert api.read_request(DONGLE)["status"] == "pending" and api.read_request("f" * 16) is None
+  assert stat.S_IMODE(api.pending_path().stat().st_mode) == 0o600
+  first = api.read_request(DONGLE)["requested_at"]
+  api.keep_request(ENDPOINT, DONGLE, "wayon_" + "p" * 48, "denied")
+  assert api.read_request(DONGLE)["requested_at"] == first

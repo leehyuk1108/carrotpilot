@@ -1140,6 +1140,16 @@ def vehicle_care_payload(sm, started, store=None):
     return None
 
 
+def vehicle_links_payload(params):
+  """Whether this comma has the low-speed CAN board and the OBD dongle: the phone app shows only what these can do.
+  None if that cannot be told now, and then the app keeps what it knew."""
+  try:
+    from openpilot.selfdrive.carrot.b1_alerts import links
+    return links(params)
+  except Exception:
+    return None
+
+
 def telemetry_payload(sm, params, device_id, started_override: bool | None = None, care_store=None):
   device_state = sm["deviceState"]
   device_fresh = sample_fresh(sm, "deviceState")
@@ -1202,6 +1212,7 @@ def telemetry_payload(sm, params, device_id, started_override: bool | None = Non
     "openpilot": openpilot,
     "cutInRisk": radar_cutin_payload(sm) if started else cutin_risk_stage(0.0),
     "vehicleCare": vehicle_care_payload(sm, started, care_store),
+    "vehicleLinks": vehicle_links_payload(params),
   }
 
 
