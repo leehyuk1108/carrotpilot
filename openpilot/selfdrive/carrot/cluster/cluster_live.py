@@ -61,6 +61,7 @@ LIVE_NAVI_IMAGE_MAX_DIMENSION = 2048
 ACCELERATION_DUE_TO_GRAVITY = 9.80665
 DEFAULT_MAX_LATERAL_ACCEL = 3.0
 DECELERATION_SKEW_S = 0.18  # independent planner and carrotMan updates can be a few cycles apart
+CAR_PARAMS_RETRY_S = 0.5
 SELFDRIVE_STATE_TIMEOUT_SECONDS = 5.0
 SELFDRIVE_UNRESPONSIVE_TIMEOUT_SECONDS = 10.0
 
@@ -205,6 +206,7 @@ class OpenpilotLiveSource:
         self._energy_gauge_label = "fuel"
         self._max_lateral_accel = DEFAULT_MAX_LATERAL_ACCEL
         self._next_debug_param_read_t = 0.0
+        self._next_car_params_read_t = 0.0
         self._custom_steer_ratio: float | None = None
         self._steer_actuator_delay_param_s: float | None = None
         self._cached_live_debug: LiveDebugInfo | None = None
@@ -262,6 +264,21 @@ class OpenpilotLiveSource:
                 self.parser.ego_model = ego_model(str(self.params.get("CarName") or ""))
         except Exception:
             pass
+
+    def _recover_car_params(self) -> None:
+        """Read the car from Params while its message has not been heard. card sends carParams once as it starts and
+        then every 50 s, and its start drops every reader until that reader's next read. A HUD already up for the
+        welcome is busy just then with the driving layout's first frame (3 s on the Traverse, 2026-12-23 18:36), so it
+        did not know the brand for the first 50 s: no parking sensors in R, no turn signals held over OBD. card writes
+        the same to Params before it sends any carState."""
+        now = time.monotonic()
+        if self.parser.car_brand or now < self._next_car_params_read_t:
+            return
+        self._next_car_params_read_t = now + CAR_PARAMS_RETRY_S
+        self._load_cached_car_params()
+        if self.parser.car_brand:
+            self._energy_gauge_label = self._resolve_energy_gauge_label()
+            self._max_lateral_accel = self._resolve_max_lateral_accel()
 
     def _load_cached_calibration(self) -> None:
         if self.params is None or self.log is None:
@@ -368,6 +385,7 @@ class OpenpilotLiveSource:
         if onroad_state is not None:
             self.parser.trip_report_tracker.set_onroad(onroad_state)
         if self._service_alive("carState"):
+            self._recover_car_params()
             profile_stage = self._profile_start()
             self._read_gm_camera_objects()
             self._profile_add("source.live.gm_camera_objects", profile_stage)

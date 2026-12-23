@@ -11,6 +11,7 @@ import pytest
 CARROT_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(CARROT_DIR / "cluster"))
 
+import cluster_live
 import cluster_reverse as RV
 from cluster_live import OpenpilotLiveSource
 from cluster_models import HudRearPark, SimulatorInput
@@ -187,6 +188,66 @@ def test_only_in_reverse_on_a_gm(brand, gear, shown):
   assert (got.rear_park is rear) is shown
   assert got.door_open is got.parking_brake is (gear == "reverse"), "on any car, but only in R"
   assert source._with_reversing(state(rear_park=rear)).rear_park is (rear if shown else None)
+
+
+class LateCar:
+  """A HUD that was up before the car was started and busy while card sent its one carParams (2026-12-23 18:36)."""
+
+  def __init__(self, monkeypatch, brand="gm"):
+    self.now, self.reads, self.saved = 100.0, [], None
+    monkeypatch.setattr(cluster_live.time, "monotonic", lambda: self.now)
+    source = self.source = object.__new__(OpenpilotLiveSource)
+    source.params = NS(get=self.get)
+    source.messaging = NS(log_from_bytes=lambda data, _kind: NS(brand=brand, carFingerprint="CHEVROLET_TRAVERSE", maxLateralAccel=2.0))
+    source.parser = cluster_live.live_route_parser()
+    source._next_car_params_read_t, source._energy_gauge_label, source._max_lateral_accel = 0.0, "fuel", 3.0
+    source.sm = {"carState": NS(gearShifter="reverse", doorOpen=False, parkingBrake=False)}
+    source.__dict__["_rear_park_reader"] = NS(read=lambda: REAR)
+
+  def get(self, key):
+    self.reads.append((self.now, key))
+    return self.saved if key == "CarParams" else None
+
+  def pass_time(self, seconds):
+    for _ in range(round(seconds * 20)):
+      self.now += 0.05
+      self.source._recover_car_params()
+    return self.source._with_reversing(state()).rear_park
+
+
+def test_the_sensors_show_when_the_hud_was_up_before_the_car_was_known(monkeypatch):
+  car = LateCar(monkeypatch)
+  assert car.pass_time(1.0) is None, "card has not written the car yet"
+  assert len({at for at, _key in car.reads}) <= 3, "not read on every frame"
+  car.saved = b"car"
+  assert car.pass_time(0.6) is REAR
+  assert car.source._max_lateral_accel == 2.0
+  before = len(car.reads)
+  car.pass_time(5.0)
+  assert len(car.reads) == before, "known, never read again"
+
+
+def test_another_car_is_recovered_too_but_has_no_sensors(monkeypatch):
+  car = LateCar(monkeypatch, "hyundai")
+  car.saved = b"car"
+  assert car.pass_time(0.6) is None and car.source.parser.car_brand == "hyundai"
+
+
+def test_update_recovers_the_car_before_it_builds_the_frame(monkeypatch):
+  car, order = LateCar(monkeypatch), []
+  source = car.source
+  source.services, source.timeout_ms, source.profile_enabled, source.frames = [], 0, False, 0
+  source.sm = NS(update=lambda _ms: None, alive={"carState": True}, updated={})
+  source._update_current_speed = lambda: None
+  source._recover_car_params = lambda: order.append("car")
+
+  def camera():
+    order.append("frame")
+    raise StopIteration
+  source._read_gm_camera_objects = camera
+  with pytest.raises(StopIteration):
+    source.update()
+  assert order == ["car", "frame"]
 
 
 REAR = HudRearPark(0.5, (3, 2, 0, 0))
