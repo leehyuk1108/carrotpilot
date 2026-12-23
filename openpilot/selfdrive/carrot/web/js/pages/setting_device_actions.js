@@ -4,7 +4,6 @@ function bindDeviceTabEvents(container) {
   if (container.querySelector("#remoteSupportPanel")) bindRemoteSupportPanel(container);
   if (container.querySelector("#remoteAccessPanel")) bindRemoteAccessPanel(container);
   if (container.querySelector("#wayonKeyPanel")) bindWayonKeyPanel(container);
-  if (container.querySelector("#jetsonPanel")) bindJetsonPanel(container);
   bindDeviceDisabledControls(container);
   bindDeviceToggleRows(container);
   bindDevicePersonality(container);

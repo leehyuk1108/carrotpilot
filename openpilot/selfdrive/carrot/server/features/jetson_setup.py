@@ -1,0 +1,150 @@
+"""Make a Jetson disk on the comma's USB port, and update a connected Jetson. The work runs in root services of its own."""
+import asyncio
+import contextlib
+import hmac
+import json
+from pathlib import Path
+import sys
+import time
+
+from aiohttp import web
+
+from .remote_support import ROOT, STATE_KEY, response, validate_request
+
+TOOLS = {'disk': ROOT / 'tools/jetlink/jetson_disk.py', 'update': ROOT / 'tools/jetlink/jetson_release.py'}
+STATUS = {'disk': Path('/dev/shm/hl-jetson-disk.json'), 'update': Path('/dev/shm/hl-jetson-update.json')}
+SEEN = Path('/dev/shm/hl-jetson-seen.json')
+STATE = Path('/data/hl-jetson')
+ACTIONS = {'disk-start': ('disk', 'start', {'disk', 'token', 'metered'}), 'disk-cancel': ('disk', 'cancel', set()),
+           'update-check': ('update', 'check', set()), 'update-start': ('update', 'start', set())}
+FRESH = 600
+LOCK_KEY = 'hl_jetson_setup_lock'
+
+
+class HelperError(Exception):
+  def __init__(self, code, message):
+    super().__init__(message)
+    self.code = code
+
+
+async def helper(tool, action, body=None):
+  process = await asyncio.create_subprocess_exec(
+    'sudo', '-n', sys.executable, '-B', str(TOOLS[tool]), action,
+    cwd=str(ROOT), env={'PATH': '/usr/local/venv/bin:/usr/bin:/bin:/usr/sbin:/sbin'},
+    stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+  try:
+    output, _ = await asyncio.wait_for(process.communicate(json.dumps(body or {}).encode()), timeout=160)
+  except (TimeoutError, asyncio.CancelledError):
+    with contextlib.suppress(ProcessLookupError):
+      process.kill()
+    await process.wait()
+    raise
+  try:
+    result = json.loads(output.splitlines()[-1])
+  except (ValueError, IndexError):
+    raise HelperError('unexpected', 'The Jetson tool failed') from None
+  if result.get('ok') is not True:
+    raise HelperError(result.get('code', 'unexpected'), result.get('error', ''))
+  return result
+
+
+def read(path):
+  try:
+    value = json.loads(path.read_text())
+    return value if isinstance(value, dict) else None
+  except (OSError, ValueError):
+    return None
+
+
+def job(tool, proc=Path('/proc')):
+  """The service's own report. A service that is gone cannot still be running."""
+  value = read(STATUS[tool])
+  if value and value.get('state') in ('running', 'paused'):
+    pid = value.get('pid')
+    # The first report comes from the starter. The service replaces it as soon as it runs.
+    if pid and not (proc / str(pid)).exists() and time.monotonic() - value.get('updated', 0) > 20:
+      return {**value, 'state': 'error', 'code': 'stopped'}
+  return value
+
+
+def paired(state=STATE):
+  return any((path / 'config.json').is_file() for path in (state / 'v3').glob('*'))
+
+
+def commit(root=ROOT):
+  """HEAD without a process: this is asked every few seconds."""
+  try:
+    folder = root / '.git'
+    if folder.is_file():
+      folder = Path(folder.read_text().split(':', 1)[1].strip())
+    head = (folder / 'HEAD').read_text().strip()
+    if not head.startswith('ref: '):
+      return head
+    path = folder / head[5:]
+    if path.is_file():
+      return path.read_text().strip()
+    for line in (folder / 'packed-refs').read_text().splitlines():
+      if line.endswith(' ' + head[5:]):
+        return line.split()[0]
+  except (OSError, IndexError):
+    pass
+  return None
+
+
+def seen():
+  """What the last look at the Jetson found. Old, or from before a comma update: the page asks again."""
+  value = read(SEEN)
+  if not value or 'jetson' not in value:
+    return None
+  age = time.monotonic() - value.get('time', 0)
+  jetson = value['jetson']
+  return {'needed': value.get('needed') is True, 'blockers': jetson.get('blockers', []), 'model': jetson.get('model'), 'commit': jetson.get('commit'),
+          'image': jetson.get('image'), 'fresh': 0 <= age < FRESH and value.get('for') == commit()}
+
+
+async def get_status(request):
+  tailnet = validate_request(request, jetson=True)
+  state = request.app[STATE_KEY]
+  disk = job('disk')
+  value = {'ok': True, 'csrf': state.jetson_csrf if tailnet else state.csrf, 'disk': disk, 'update': job('update'), 'paired': paired(), 'seen': seen()}
+  if request.query.get('look') == '1' and not (disk and disk.get('state') in ('running', 'paused')):
+    try:
+      async with request.app[LOCK_KEY]:
+        found = await helper('disk', 'status')
+      value['look'] = {key: found.get(key) for key in ('disks', 'car_off', 'network', 'image')}
+    except Exception as error:
+      value['look'] = {'error': str(error)[:300], 'code': getattr(error, 'code', 'unexpected')}
+  return response(value)
+
+
+async def action(request):
+  tailnet = validate_request(request, mutate=True, jetson=True)
+  state = request.app[STATE_KEY]
+  if not hmac.compare_digest(request.headers.get('X-HL-CSRF', ''), state.jetson_csrf if tailnet else state.csrf):
+    raise web.HTTPForbidden(text='Refresh this page before continuing.')
+  if request.content_type != 'application/json' or (request.content_length or 0) > 4096:
+    raise web.HTTPBadRequest(text='Expected a small JSON request.')
+  try:
+    body = json.loads(await request.content.read(4097))
+    tool, name, allowed = ACTIONS[body.pop('action')]
+    if body.pop('confirmed', False) is not True or set(body) - allowed:
+      raise ValueError('Explicit confirmation is required')
+  except (ValueError, TypeError, KeyError, AttributeError):
+    raise web.HTTPBadRequest(text='Invalid operation.') from None
+  if request.app[LOCK_KEY].locked() and name != 'cancel':
+    return response({'ok': False, 'code': 'running', 'error': 'Another Jetson operation is in progress.'}, 409)
+  try:
+    if name == 'cancel':
+      return response(await helper(tool, name, body))
+    async with request.app[LOCK_KEY]:
+      return response(await helper(tool, name, body))
+  except HelperError as error:
+    return response({'ok': False, 'code': error.code, 'error': str(error)[:300]}, 409)
+  except Exception as error:
+    return response({'ok': False, 'code': 'unexpected', 'error': str(error)[:300]}, 503)
+
+
+def register(app):
+  app[LOCK_KEY] = asyncio.Lock()
+  app.router.add_get('/api/jetson/setup', get_status)
+  app.router.add_post('/api/jetson/setup', action)

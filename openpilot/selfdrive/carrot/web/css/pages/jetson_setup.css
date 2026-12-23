@@ -1,0 +1,17 @@
+/* Tools › Jetson. The rows are the ordinary tools rows; only the opened panel is new. */
+#pageTools #jetsonSetup [hidden], #pageTools #jetsonSetup[hidden] { display: none !important; }
+#pageTools .jetson-setup__sub { white-space: normal; }
+#pageTools .tools-list > .jetson-setup__row.btn { padding-top: 14px; padding-bottom: 14px; }
+#pageTools #jetsonUpdateAction { margin-left: 12px; }
+#pageTools .tools-list > .jetson-setup__row.btn[aria-expanded="true"]::after { transform: rotate(135deg); }
+#pageTools .tools-list > #btnJetsonUpdate[hidden] + .jetson-setup__row.btn { background-image: none; }
+#pageTools .jetson-setup { display: grid; gap: 12px; justify-items: start; padding: 2px 18px 18px; color: var(--tl-ink2); font-size: 14px; line-height: 1.5; letter-spacing: -0.01em; }
+#pageTools .jetson-setup p { margin: 0; overflow-wrap: anywhere; }
+#pageTools .jetson-setup strong { color: var(--tl-ink); font-size: 15px; font-weight: 650; }
+#pageTools .jetson-setup .jetson-setup__title--error { color: var(--tl-danger); }
+#pageTools .jetson-setup__progress { width: 100%; height: 8px; accent-color: var(--md-primary); }
+#pageTools .jetson-setup__amount { font-variant-numeric: tabular-nums; }
+#pageTools .jetson-setup__steps { margin: 0; padding-left: 20px; }
+#pageTools .jetson-setup__steps li + li { margin-top: 4px; }
+#pageTools .jetson-setup__disk { display: grid; gap: 6px; justify-items: start; width: 100%; box-sizing: border-box; padding: 14px; border: 1px solid var(--tl-line); border-radius: 12px; }
+#pageTools .jetson-setup .btn { width: auto; min-height: 42px; margin-top: 4px; padding: 0 16px; }

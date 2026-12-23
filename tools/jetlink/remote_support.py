@@ -10,6 +10,7 @@ import platform
 import pwd
 import subprocess
 import sys
+import time
 import urllib.parse
 import urllib.request
 
@@ -280,6 +281,13 @@ def change_key(action, body):
 
 
 def jetson_check():
+  from tools.jetlink import v3_usb
+  if v3_usb.enrolled(management.STATE):
+    try:
+      return v3_usb.status(management.STATE)
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+      if not (management.STATE / 'config.json').is_file():
+        return {'connected': False, 'tried': ['USB V3']}
   config = management.paired_config(management.STATE)
   failures = []
   for host in management.candidates(config, management.STATE, management.discover()):
@@ -295,12 +303,22 @@ def jetson_check():
 
 def jetson_status():
   from openpilot.common.jetlink_status import web_status
+  from tools.jetlink import v3_usb
   p = params()
   settings = {name: p.get_int(name) for name in HUD_SETTINGS}
   settings['usb_management'] = (management.STATE / 'usb-management.enabled').exists()
   usb = management.read_json(Path('/dev/shm/hl-jetson-usb.json'), {})
-  paired = (management.STATE / 'config.json').is_file()
+  v3 = v3_usb.enrolled(management.STATE)
+  paired = (management.STATE / 'config.json').is_file() or v3
+  internet = management.read_json(Path('/dev/shm/hl-jetson-internet.json'), {}) if v3 else {}
+  sharing = (isinstance(internet, dict) and internet.get('state') == 'connected'
+             and isinstance(internet.get('updated'), (float, int)) and 0 <= time.monotonic() - internet['updated'] < 50)
+  usb_peer = None
+  if sharing and v3_usb.net.sharing_boards(management.STATE):
+    with contextlib.suppress(ValueError, TypeError):
+      usb_peer = v3_usb.net.peer_address(internet.get('peer'))
   return {'supported': supported(), 'jetlink': web_status(), 'settings': settings,
+          'v3_paired': v3, 'usb_internet': sharing, 'usb_peer': usb_peer,
           'usb': {key: usb.get(key) for key in ('state', 'interface', 'address', 'peer')}, 'paired': paired}
 
 

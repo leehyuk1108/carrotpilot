@@ -131,7 +131,15 @@ sharing alone does not authorize SSH. Replacing/removing GitHub SSH keys through
 the existing Developer or native SSH screen also replaces this shared key store;
 verify support access afterwards. Never paste a private key or an auth key here.
 
-Settings -> Device -> Jetson shows the same fresh status used by the native comma
+For Tools -> Driving model -> External model · Jetson, open Carrot Web on the trusted LAN or directly
+at the comma's Tailscale IP on port 7000. A peer allowed to reach that port by
+the tailnet policy can view Jetson status, queue or cancel a V3 model, check
+the paired SSH connection and save Jetson settings. Limit access to trusted
+devices. The server checks the local address on `tailscale0`, rejects forwarded
+requests and issues a separate CSRF token for these actions. Remote Support
+account changes and SSH key management still require the trusted LAN.
+
+The Jetson panel shows the same fresh status used by the native comma
 badge: READY, WAIT, ERROR and details, model identity, actual inference activity,
 temperature, LAN IPs, protocol/runtime, and reported physical HUD connectivity.
 READY means the model is prepared, not that driving inference is currently active.

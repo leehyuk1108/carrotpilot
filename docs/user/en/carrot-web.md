@@ -410,6 +410,31 @@ comma, so changing its SSID/password does not require removing the SD card.
 The existing P-gear summary display remains intentional. See the guide's preview
 notice for physical validation limits of each installation path.
 
+### Make a Jetson SSD
+
+Turns an SSD into a Jetson disk on the comma itself, without a computer. The same SSD works in a Jetson Orin NX and an Orin Nano 8GB. It is under **Tools → Jetson → Make a Jetson SSD**.
+
+1. Turn the car off and connect the comma to Wi-Fi. It downloads about 3.7 GB, and nothing over LTE. The SSD needs 32 GB or more.
+2. Unplug what is on the comma's USB port and plug in the USB enclosure with the SSD. Its name and size show up after a moment.
+3. Press **Make a Jetson SSD**, check the name of the SSD, then press **Erase and make**. **Everything on the SSD is erased and cannot be recovered.**
+4. The comma downloads and writes, reads everything back, and pairs the disk with itself. You can close the page.
+5. When it is done, put the SSD into the Jetson with its power off, turn the Jetson on and connect it to the comma by USB. No registration is needed. The first start grows the system to the whole SSD.
+
+- If the car is turned on or Wi-Fi drops, the job waits and continues. If the SSD was unplugged or the power was cut, start again with the same SSD: finished parts are skipped.
+- Until the job is complete the Jetson does not start from the SSD, so a half-written disk can never run.
+- For now only a comma that is registered with the private file server can make one. Any other comma says that it is not connected to the file server, and leaves the SSD alone.
+- A finished SSD belongs to the comma that made it. To use it with another comma, make it again there.
+- The Jetson board's own firmware (QSPI) is not changed. It has to be from JetPack 6 (L4T 36). An old developer kit may need NVIDIA's one-time update first.
+- If the SSD keeps appearing and disappearing, the comma's USB port may not supply enough power. Try a powered hub or an enclosure with its own power.
+
+### Jetson update
+
+With a paired Jetson, **Tools → Jetson** shows an update row. A comma update also brings the matching Jetson programs (model server, cluster display, USB link). When the Jetson runs different ones, the row says **A new version for the Jetson**.
+
+- **Get** sends them over USB and installs them. It takes a few minutes, during which the Jetson model and a display on the Jetson are off. The Jetson restarts once if it has to. It only works while parked, and not while the Jetson is preparing a driving model.
+- The update becomes permanent once the new programs run and the comma has logged in again. Otherwise, or after a power cut, the Jetson goes back to the previous version by itself.
+- Models stored on the Jetson, its pairing, operating system and firmware are not changed.
+
 ### Shortcuts
 
 - `Car Select`: choose the vehicle maker and model.

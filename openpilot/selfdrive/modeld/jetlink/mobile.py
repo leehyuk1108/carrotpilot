@@ -19,7 +19,9 @@ Android's explicit speed policy belongs to the daemon, not this transport.
 HELLO backend/device fields are peer assertions, not authenticated phone identity.
 For persistent manual setup, write usb, ios or android plus a newline to
 /data/jetlink-transport and reboot offroad. Missing configuration defaults to
-auto; existing files remain overrides. Auto uses bounded sequential discovery,
+auto; existing files remain overrides. "host", only from that file, is the reverse
+wiring: a V3 Jetson is the comma's USB device and none of this module's gadget
+code runs (host.py). Auto uses bounded sequential discovery,
 not a claim that USB enumeration identifies a host; see AutoTransport below.
 """
 import ipaddress
@@ -31,6 +33,7 @@ from pathlib import Path
 import re
 import socket
 import subprocess
+import sys
 import time
 
 from jetlink.transport.base import LinkTimeout
@@ -45,6 +48,9 @@ NETWORK = ipaddress.IPv4Network('192.168.60.0/24')
 PORT = 5599
 TOOLS = Path(__file__).resolve().parents[4] / 'tools/jetlink'
 MODE_FILE = Path('/data/jetlink-transport')
+sys.path.insert(0, str(TOOLS))
+import host_link
+
 log = logging.getLogger('carrot.jetlink')
 
 
@@ -61,13 +67,20 @@ def transport_mode(environ=None, config_path=None):
   a normal unprivileged daemon can listen; CAP_NET_RAW is not required.
   """
   environ = os.environ if environ is None else environ
+  path = MODE_FILE if config_path is None else Path(config_path)
+  if host_link.selected(config_path):
+    return host_link.MODE  # Every process has to agree on the car's wiring, so no environment overrides it.
   if 'JETLINK_TRANSPORT' in environ:
     value = environ['JETLINK_TRANSPORT']
+    if value == host_link.MODE:
+      raise ValueError(f'The comma-host wiring is selected only by {path}')
   else:
     try:
-      value = (MODE_FILE if config_path is None else Path(config_path)).read_text().strip()
+      value = path.read_text().strip()
     except FileNotFoundError:
       value = 'auto'
+    if value == host_link.MODE:
+      value = 'auto'  # Saved for the next boot. Only "auto" can be changed to it.
   if value not in ('auto', 'usb', 'android', 'ios'):
     raise ValueError(f'Jetlink transport (JETLINK_TRANSPORT or {config_path or MODE_FILE}) must be auto, usb, android or ios, not {value!r}')
   return value
@@ -99,6 +112,8 @@ def _root(script, *args):
 def setup_gadget(mode=None, *, management=False):
   """Run the existing plain setup for USB, or add NCM before ep0/UDC binding."""
   mode = transport_mode() if mode is None else transport_mode({'JETLINK_TRANSPORT': mode})
+  if mode == host_link.MODE:
+    raise MobileLinkError('The comma is the USB host in this mode and presents no gadget')
   if mode in ('auto', 'ios'):
     _root('setup_mobile.sh', 'gadget')
   else:

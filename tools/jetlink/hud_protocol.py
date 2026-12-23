@@ -22,7 +22,7 @@ SERVICES = ('carState', 'carParams', 'modelV2', 'radarState', 'liveTracks', 'lon
             'lateralPlan', 'controlsState', 'selfdriveState', 'carControl', 'carOutput', 'deviceState',
             'roadCameraState', 'cameraOdometry', 'liveCalibration', 'livePose', 'drivingModelData',
             'liveDelay', 'liveParameters', 'liveTorqueParameters', 'navInstruction', 'navInstructionCarrot',
-            'navRoute', 'carrotMan', 'carrotNavi', 'wideRoadCameraState')
+            'navRoute', 'carrotMan', 'carrotNavi', 'wideRoadCameraState', 'peripheralState')
 PARAMS = ('ClusterHud', 'ClusterHudDebug', 'ClusterHudBrightness', 'ClusterHudOrientation',
           'ClusterHudMirror', 'ClusterHudTheme', 'ClusterHudRadarInfo', 'ClusterHudRadarDisplay',
           'ClusterHudRadarSourceColor', 'ClusterHudCameraViewMode', 'ClusterHudPanelLayout',
@@ -42,7 +42,7 @@ class PhoneMediaEncoder:
     if media is None:
       self.art, self.key, self.offset = '', '', 0
       return None
-    now_ms = int((time.time() if wall_time is None else wall_time) * 1000)
+    now_ms = int((time.time() if wall_time is None else wall_time) * 1000)  # noqa: TID251 - phone wall time
     metadata = asdict(media)
     art = metadata.pop('art_base64')
     if len(art) > MAX_PHONE_ART_CHARS or not art.isascii():
@@ -120,7 +120,7 @@ class PhoneMediaReceiver:
     media = phone_media_from_mapping({**metadata, 'art_base64': self.art, 'art_hash': key})
     if media is None:
       return None
-    now_ms = int((time.time() if wall_time is None else wall_time) * 1000)
+    now_ms = int((time.time() if wall_time is None else wall_time) * 1000)  # noqa: TID251 - phone wall time
     return replace(media, received_at_ms=now_ms - int(age * 1000))
 
 
@@ -187,6 +187,10 @@ class Publisher:
 
 
 class SnapshotBuilder:
+  keys = PARAMS
+  limit = 96 * 1024
+  interval = .1
+
   def __init__(self):
     from openpilot.cereal import messaging
     from openpilot.common.params import Params
@@ -239,7 +243,7 @@ class SnapshotBuilder:
     now = time.monotonic()
     if now < self.next_send:
       return None
-    self.next_send = now + .1 if now - self.next_send > .2 else self.next_send + .1
+    self.next_send = now + self.interval if now - self.next_send > 2 * self.interval else self.next_send + self.interval
     self.sm.update(0)
     for name in SERVICES:
       if self.sm.updated[name]:
@@ -248,7 +252,7 @@ class SnapshotBuilder:
         self.cached[name] = base64.b64encode(event.to_bytes()).decode()
     if now >= self.next_params:
       self.settings = {}
-      for key in PARAMS:
+      for key in self.keys:
         try:
           value = self.params.get(key)
           if value is not None:
@@ -266,21 +270,25 @@ class SnapshotBuilder:
               'received': self.sm.recv_time, 'mono': self.sm.logMonoTime,
               'valid': self.sm.valid, 'alive': self.sm.alive, 'cameras': self.camera_previews()}
     record['phone_media'] = self.phone_encoder.encode(self.phone_media.read())
+    self.extend(record)
     data = json.dumps(record, separators=(',', ':')).encode()
-    if len(data) > 96 * 1024:
+    if len(data) > self.limit:
       record['cameras'] = {}
       data = json.dumps(record, separators=(',', ':')).encode()
-    if len(data) > 96 * 1024:
+    if len(data) > self.limit:
       record['events'] = {k:v for k,v in self.cached.items() if k != 'navRoute'}
       data = json.dumps(record, separators=(',', ':')).encode()
-    if len(data) > 96 * 1024:
+    if len(data) > self.limit:
       # Core vehicle state takes precedence over an optional artwork fragment.
       if record['phone_media'] is not None:
         record['phone_media'].pop('art', None)
       data = json.dumps(record, separators=(',', ':')).encode()
-    if len(data) > 96 * 1024:
+    if len(data) > self.limit:
       raise ValueError('HUD snapshot exceeds bounded USB allocation')
     return data
+
+  def extend(self, record):
+    pass
 
 
 _cached_snapshot = None

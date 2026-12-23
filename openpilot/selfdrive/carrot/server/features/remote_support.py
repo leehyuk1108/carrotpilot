@@ -1,4 +1,4 @@
-"""LAN-only, same-origin remote-support operations using a fixed sudo helper."""
+"""Same-origin LAN administration and Jetson controls over LAN or direct Tailscale."""
 import asyncio
 import contextlib
 import hmac
@@ -10,27 +10,50 @@ import sys
 import time
 from urllib.parse import urlsplit
 
+import psutil
 from aiohttp import web
+from openpilot.common import jetson_models
 
 ROOT = Path(__file__).resolve().parents[5]
 HELPER = ROOT / 'tools/jetlink/remote_support.py'
 NETWORKS = tuple(ipaddress.ip_network(value) for value in ('127.0.0.0/8', '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'))
+TAILNETS = (ipaddress.ip_network('100.64.0.0/10'), ipaddress.ip_network('fd7a:115c:a1e0::/48'))
+JETSON_ACTIONS = {'jetson-check', 'jetson-settings', 'jetson-model'}
 ACTIONS = {'install', 'login', 'switch-account', 'network-on', 'network-off',
-           'key-preview', 'add-key', 'remove-key', 'jetson-check', 'jetson-settings'}
+           'key-preview', 'add-key', 'remove-key'} | JETSON_ACTIONS
 STATE_KEY = 'hl_remote_support'
 
 
-def validate_request(request, mutate=False):
+def _direct_tailnet(peer, local, port):
+  # A cellular interface can use the same CGNAT range. Require our actual tunnel address.
+  if port != 7000 or not any(peer in net and local in net for net in TAILNETS):
+    return False
+  try:
+    return any(entry.address == str(local) for entry in psutil.net_if_addrs().get('tailscale0', ()))
+  except OSError:
+    return False
+
+
+def validate_request(request, mutate=False, *, jetson=False):
   try:
     peer = ipaddress.ip_address(request.remote)
-    local = ipaddress.ip_address(request.transport.get_extra_info('sockname')[0])
+    address, port = request.transport.get_extra_info('sockname')[:2]
+    local = ipaddress.ip_address(address)
     host = urlsplit('http://' + request.host)
     hostname = host.hostname
     if hostname == 'localhost' and local.is_loopback:
       target = local
     else:
       target = ipaddress.ip_address(hostname)
-    if target != local or not (peer == ipaddress.ip_address('::1') or any(peer in net for net in NETWORKS)):
+    if target != local:
+      raise ValueError('Host mismatch')
+    tailnet = jetson and _direct_tailnet(peer, local, port)
+    if tailnet:
+      if host.port != port or host.netloc != request.host or host.username is not None:
+        raise ValueError('Invalid Tailscale host')
+      if any(k.lower() in ('via', 'x-real-ip') or k.lower().startswith('x-forwarded-') for k in request.headers):
+        raise ValueError('Proxied request')
+    elif any(local in net for net in TAILNETS) or not (peer == ipaddress.ip_address('::1') or any(peer in net for net in NETWORKS)):
       raise ValueError('Not local')
     if request.headers.get('Sec-Fetch-Site', 'same-origin') not in ('same-origin', 'none'):
       raise ValueError('Cross-site request')
@@ -39,7 +62,10 @@ def validate_request(request, mutate=False):
     origin = request.headers.get('Origin')
     if (mutate or origin) and origin != f'{request.scheme}://{request.host}':
       raise ValueError('Origin mismatch')
+    return tailnet
   except (ValueError, TypeError, AttributeError):
+    if jetson:
+      raise web.HTTPForbidden(text='콤마의 로컬 IP 또는 Tailscale IP로 웹설정에 직접 접속해 주세요.') from None
     raise web.HTTPForbidden(text='Remote setup requires the comma local IP on the same trusted network.') from None
 
 
@@ -69,6 +95,7 @@ class SupportState:
   def __init__(self, runner=helper):
     self.runner = runner
     self.csrf = secrets.token_urlsafe(32)
+    self.jetson_csrf = secrets.token_urlsafe(32)
     self.task = None
     self.operation = {'state': 'idle'}
     self.login_url = ''
@@ -116,20 +143,24 @@ async def get_status(request):
 
 
 async def get_jetson(request):
-  validate_request(request)
+  tailnet = validate_request(request, jetson=True)
   state = request.app[STATE_KEY]
   try:
     async with state.status_lock:
       value = await state.runner('jetson-status', {})
-    return response({**value, 'csrf': state.csrf, 'operation': state.operation, 'ssh': state.jetson})
+    operation = state.operation
+    if tailnet and operation.get('action') not in JETSON_ACTIONS:
+      operation = {'state': 'running' if operation.get('state') == 'running' else 'idle'}
+    return response({**value, 'csrf': state.jetson_csrf if tailnet else state.csrf, 'operation': operation, 'ssh': state.jetson,
+                     'selection': jetson_models.web_status()})
   except Exception as error:
     return response({'ok': False, 'error': str(error)}, 503)
 
 
 async def action(request):
-  validate_request(request, mutate=True)
+  tailnet = validate_request(request, mutate=True, jetson=True)
   state = request.app[STATE_KEY]
-  if not hmac.compare_digest(request.headers.get('X-HL-CSRF', ''), state.csrf):
+  if not hmac.compare_digest(request.headers.get('X-HL-CSRF', ''), state.jetson_csrf if tailnet else state.csrf):
     raise web.HTTPForbidden(text='Refresh this page before continuing.')
   if request.content_type != 'application/json' or (request.content_length or 0) > 8192:
     raise web.HTTPBadRequest(text='Expected a small JSON request.')
@@ -145,6 +176,8 @@ async def action(request):
       raise ValueError('Unsupported action')
   except (ValueError, TypeError, KeyError, AttributeError):
     raise web.HTTPBadRequest(text='Invalid operation.') from None
+  if tailnet and name not in JETSON_ACTIONS:
+    raise web.HTTPForbidden(text='Remote setup requires the comma local IP on the same trusted network.')
   if state.task and not state.task.done():
     return response({'ok': False, 'error': 'Another remote-support operation is in progress.'}, 409)
   if name == 'key-preview':
@@ -154,6 +187,20 @@ async def action(request):
       return response({'ok': False, 'error': str(error)}, 400)
   if body.pop('confirmed', False) is not True:
     raise web.HTTPBadRequest(text='Explicit confirmation is required.')
+  if name == 'jetson-model':
+    # Only the unprivileged queue is writable here. No sudo, URLs or USB operations.
+    if set(body) != {'sha'}:
+      raise web.HTTPBadRequest(text='Expected a Jetson model hash or null.')
+    try:
+      if isinstance(body['sha'], str) and not jetson_models.obtainable(body['sha']):
+        return response({'ok': False, 'error': '원본 서버에 이 모델 파일이 없어 받을 수 없습니다.'}, 409)
+      async with state.status_lock:
+        await asyncio.to_thread(jetson_models.schedule, body['sha'])
+      return response({'ok': True, 'selection': jetson_models.web_status()}, 202)
+    except ValueError:
+      raise web.HTTPBadRequest(text='Unknown Jetson model.') from None
+    except OSError:
+      return response({'ok': False, 'error': '젯슨 모델 선택을 저장할 수 없습니다.'}, 503)
   state.operation = {'state': 'running', 'action': name}
   state.task = asyncio.create_task(state.run(name, body))
   return response({'ok': True, 'operation': state.operation}, 202)

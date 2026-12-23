@@ -75,3 +75,30 @@ def test_unplugged_optional_host_is_quiet_before_model_start_and_recovers_to_rea
   assert status.badge() == ('jetSON READY', 'ready')
   monkeypatch.setattr(status.time, 'monotonic', lambda: 24.)
   assert status.badge() == ('jetSON ERROR', 'error')
+
+
+V3 = {'protocol': 3, 'ssikssik_n16': 1, 'backend': 'trt', 'device': 'Orin-sm87', 'loaded': 'a'}
+
+
+@pytest.mark.parametrize(('temperature', 'expected', 'severity'), [
+  (63.9, ('jetSON', 'active'), 'ok'), (93.9, ('jetSON', 'active'), 'ok'), (94., ('jetSON HOT', 'loading'), 'warning'),
+  (99, ('jetSON ERROR', 'error'), 'error'), (0., ('jetSON DATA?', 'loading'), 'unknown'), (None, ('jetSON DATA?', 'loading'), 'unknown'),
+  (True, ('jetSON DATA?', 'loading'), 'unknown'), (float('nan'), ('jetSON DATA?', 'loading'), 'unknown'),
+])
+def test_v3_server_temperature_is_host_health(tmp_path, monkeypatch, temperature, expected, severity):
+  monkeypatch.setattr(status, 'LINK_STATUS', tmp_path / 'link')
+  monkeypatch.setattr(status, 'MODEL_STATUS', tmp_path / 'model')
+  monkeypatch.setattr(status.time, 'monotonic', lambda: 20.)
+  link = {'updated': 20., 'state': 'ready', 'transport': 'usb', 'peer': V3, 'telemetry_updated': 19.3,
+          'telemetry': {'temp_c': temperature, 'memory_temp_c': 62.7, 'power_w': 14.6}}
+  status.LINK_STATUS.write_text(json.dumps(link))
+  status.MODEL_STATUS.write_text(json.dumps({'updated': 20., 'active': True}))
+  assert status.badge() == expected
+  value = status.web_status()['health']
+  assert value['severity'] == severity and value['fresh'] == (severity != 'unknown')
+  assert value['temp_c'] == (temperature if severity != 'unknown' else None)
+  # Old samples and other servers' unnamed readings still cannot vouch for health.
+  status.LINK_STATUS.write_text(json.dumps({**link, 'telemetry_updated': 16.}))
+  assert status.badge() == ('jetSON DATA?', 'loading')
+  status.LINK_STATUS.write_text(json.dumps({**link, 'peer': {'carrot_host': 'jetson', 'protocol': 2}}))
+  assert status.badge() == ('jetSON DATA?', 'loading')

@@ -943,6 +943,8 @@ def main(demo=False):
       modelv2_send.modelV2.meta.laneChangeAvailableRight = DH.lane_change_available_right
       modelv2_send.modelV2.meta.laneChangeObstacleLeft = DH.lane_change_obstacle_left
       modelv2_send.modelV2.meta.laneChangeObstacleRight = DH.lane_change_obstacle_right
+      if model_output_valid and not prepare_only:
+        map_input.write_model_meta(modelv2_send.modelV2.meta, external_output=not internal_output)
 
       mt3 = time.perf_counter()
       drivingdata_send.drivingModelData.modelExecutionTime = mt3 - mt1

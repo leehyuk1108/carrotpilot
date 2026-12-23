@@ -12,6 +12,7 @@ import pyray as rl
 def main():
   cases = ('set-speed', 'steady', 'disengaged', 'bsd', 'critical', 'parking', 'hold', 'three-digits', 'lateral-only',
            'cam-active', 'cam-dim', 'cam-idle', 'route-active', 'route-idle',
+           'noo-active', 'noo-turn', 'noo-turn-dim',
            'turn-active', 'section-active', 'e2e-idle', 'e2e-cam', 'cap-max', 'cap-warning', 'cap-timer',
            'bsm-left', 'bsm-right', 'bsm-both', 'bsm-max', 'bsm-critical', 'bsm-timer',
            'bsm-fade-in', 'bsm-fade-out', 'bsm-cleared', 'bsm-stale',
@@ -25,7 +26,7 @@ def main():
 
   class SM(dict):
     valid = dict.fromkeys(('carState', 'selfdriveState', 'carControl', 'carrotMan', 'longitudinalPlan',
-                          'driverMonitoringState', 'driverStateV2'), True)
+                          'driverMonitoringState', 'driverStateV2', 'modelV2'), True)
     alive = valid.copy()
     recv_frame = dict.fromkeys(valid, 101)
     seen = valid.copy()
@@ -37,7 +38,7 @@ def main():
   dm = log.DriverMonitoringState.new_message(activePolicy='vision')
   dm.visionPolicyState.faceDetected = True
   dm.visionPolicyState.awarenessPercent = 100
-  car = NS(leftBlindspot=False, rightBlindspot=False, steeringAngleDeg=4, vCruise=100, gasPressed=False, brakePressed=False)
+  car = NS(leftBlindspot=False, rightBlindspot=False, steeringAngleDeg=4, vCruise=100, gasPressed=False, brakePressed=False, standstill=False)
   sm = SM(carState=car, carControl=NS(latActive=False, longActive=True), selfdriveState=NS(enabled=True, alertSize=log.SelfdriveState.AlertSize.none),
           controlsState=NS(lateralControlState=NS(which=lambda: 'torqueState')), carOutput=NS(actuatorsOutput=NS(torque=-.45)),
           carrotMan=NS(desiredSpeed=250, desiredSource='none'), longitudinalPlan=NS(cruiseTarget=100),
@@ -88,7 +89,13 @@ def main():
       sm.alive['carState'] = True
       ui.status = 'disengaged' if case in ('disengaged', 'lateral-only') else 'engaged'
       hud._engaged = case not in ('disengaged', 'lateral-only')
-      sm['carControl'].latActive = case == 'lateral-only' or case.endswith('active') or case.startswith('bsm-')
+      sm['carControl'].latActive = case == 'lateral-only' or case.endswith('active') or case.startswith(('bsm-', 'noo-'))
+      sm['modelV2'] = log.ModelDataV2.new_message()
+      if case.startswith('noo-'):
+        meta = sm['modelV2'].meta
+        meta.navInputCommand = 15 if case.startswith('noo-turn') else 8
+        meta.navInputDistance = 12.
+        meta.desireState = [.2, .8, 0., 0., 0., 0., 0., 0.]
       sm['selfdriveState'].enabled = hud._engaged
       sm['carControl'].longActive = hud._engaged and case != 'cam-idle'
       hud._status_timer_visible = case in ('parking', 'hold', 'cap-timer', 'bsm-timer')
@@ -98,7 +105,7 @@ def main():
       hud._set_speed_changed_time = rl.get_time() if case in ('set-speed', 'three-digits', 'cap-max', 'bsm-max') else -10
       car.leftBlindspot = case == 'bsd' or case.startswith('bsm-') and case != 'bsm-right'
       car.rightBlindspot = case == 'bsd' or case.startswith('bsm-') and case != 'bsm-left'
-      cap = case.startswith(('cam-', 'cap-', 'bsm-')) or case in ('turn-active', 'section-active', 'e2e-cam')
+      cap = case.startswith(('cam-', 'cap-', 'bsm-', 'noo-')) or case in ('turn-active', 'section-active', 'e2e-cam')
       sm['carrotMan'].desiredSpeed = 60 if cap else 250
       sm['carrotMan'].desiredSource = 'atc' if case == 'turn-active' else 'section' if case == 'section-active' else 'cam'
       sm['longitudinalPlan'].cruiseTarget = 60 if cap else 100
@@ -126,7 +133,7 @@ def main():
         sm.recv_time['carrotMan'] = time.monotonic()
         sm.logMonoTime = dict.fromkeys(sm.logMonoTime, 0 if case == 'dm-stale' else int(time.monotonic() * 1e9))
         sm['driverStateV2'].frameId += 1
-        preview_time[0] = 10.7 if case == 'cam-dim' and frame > 0 else 10.
+        preview_time[0] = 10.7 if case in ('cam-dim', 'noo-turn-dim') and frame > 0 else 10.
         rl.begin_drawing()
         rl.clear_background(rl.Color(22, 24, 26, 255))
         renderer.draw(rect, hud)

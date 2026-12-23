@@ -2,11 +2,13 @@
 """Carrot's shared CPU map renderer; model, Web and USB reuse the same image."""
 import os
 import time
+import zlib
 
 import numpy as np
 
 from openpilot.selfdrive.navigation.helpers import ParkedPosition
 from openpilot.selfdrive.navigation.jetlink_demand import jetlink_map_demand
+from openpilot.selfdrive.navigation.local_roads import local_roads
 from openpilot.selfdrive.navigation.pmtiles import PMTiles
 from openpilot.selfdrive.navigation.preview import diagnostic_provenance, write_preview, preview_fresh, WEB_DEMAND_PATH
 from openpilot.selfdrive.navigation.renderer import SIZE, MapRenderer, Position
@@ -91,7 +93,9 @@ def main():
         try:
           if ready and now >= retry_at:
             if renderer is None:
-              archive = MapboxTiles(mapbox_token) if mapbox_token else PMTiles(RemoteTiles())
+              archive = local_roads(gps.latitude, gps.longitude)
+              if archive is None:
+                archive = MapboxTiles(mapbox_token) if mapbox_token else PMTiles(RemoteTiles())
               archive_created = now
               renderer = MapRenderer(archive)
             pose = tracker.update_pose(gps.longitude, gps.latitude, gps.speed * (now - gps.time))
@@ -103,7 +107,7 @@ def main():
             reason = 'ready' if valid else 'route_position' if pose is None else 'tiles'
             if valid:
               image = result.image
-        except (OSError, ValueError, RuntimeError):
+        except (OSError, ValueError, RuntimeError, EOFError, zlib.error):
           cloudlog.warning('mapsd: map unavailable; retry in 30 seconds')
           if archive is not None:
             archive.close()

@@ -6,6 +6,7 @@ from types import SimpleNamespace as NS
 import numpy as np
 import pytest
 
+from openpilot.cereal import log
 from openpilot.selfdrive.modeld.jetlink.contracts import DEFAULT_SPEC, N16_SPEC
 from openpilot.selfdrive.navigation import map_client
 from openpilot.selfdrive.navigation.helpers import MAX_MANEUVERS
@@ -71,6 +72,30 @@ def test_upstream_stream_context_timestamps_and_pixel_scale(setup):
   assert result['navigation'][0, -1] == pytest.approx(1.17)
   assert context.updates == [0] and client.receives == [0]
   assert reader.status['nav_map_available'] and not reader.status['nav_input_not_yet_available']
+
+
+@pytest.mark.parametrize('backend', ['jetson', 'egpu'])
+def test_prediction_metadata_follows_actual_inputs_and_fallback(setup, backend):
+  clock, context, _, model, reader = setup
+  model.usbgpu = backend == 'egpu'
+
+  def prediction(external=True):
+    msg = log.ModelDataV2.new_message()
+    reader.write_model_meta(msg.meta, external_output=external)
+    with log.ModelDataV2.from_bytes(msg.to_bytes()) as decoded:
+      return decoded.meta.navInputCommand, decoded.meta.navInputDistance
+
+  assert prediction() == (0, 0.)
+  reader.update(model, 10.)
+  assert prediction() == (15, pytest.approx(117.))
+  assert prediction(external=False) == (0, 0.)  # fallback after preparing navigation
+  context['navInstructionCarrot'].allManeuvers = [NS(type='turn', modifier='right', distance=12.)]
+  reader.update(model, 10.)
+  assert prediction() == (10, pytest.approx(9.))
+  clock[0] += .4
+  reader.update(model)
+  assert reader.status['nav_tbt_available'] and not reader.status['nav_map_available']
+  assert prediction() == (0, 0.)
 
 
 @pytest.mark.parametrize('source,count,ready', [('navdy', 5627, True), ('navdy', 5646, True), ('navdy', 8192, True),

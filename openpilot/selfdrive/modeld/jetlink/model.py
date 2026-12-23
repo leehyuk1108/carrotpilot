@@ -1,4 +1,5 @@
 """Native camera warp and a guarded switch between local and Jetlink inference."""
+from contextlib import suppress
 import io
 import json
 import os
@@ -7,6 +8,7 @@ import time
 
 import numpy as np
 
+from openpilot.common import jetson_models
 from openpilot.selfdrive.modeld.jetlink.link import ClientConnection, SPEC, FAULT, FAULT_HOLD_SECONDS, state
 from openpilot.selfdrive.modeld.jetlink.prepare import WarpPreparation
 from openpilot.selfdrive.modeld.jetlink.contracts import model_name, parse_outputs
@@ -122,6 +124,8 @@ class JoiningModel:
     self.prev_desire = np.zeros(8, np.float32)
     self.frame = 0
     self.join_allowed = False
+    self.orin_v3 = False
+    self.orin_stopped = False
     self.next_join = 0.
     self.next_status = 0.
     self.nav_input_status = {}
@@ -142,7 +146,20 @@ class JoiningModel:
     self.join_allowed = may_join(now, {k: sm[k] for k in ('carState', 'selfdriveState', 'carControl')},
                                 {k: sm.valid[k] and sm.alive[k] for k in ('carState', 'selfdriveState', 'carControl')}, sm.recv_time)
     if now >= self.next_status:
-      self.ready = state().get('state') == 'ready'
+      link = state()
+      self.ready = link.get('state') == 'ready'
+      self.orin_v3 = (getattr(self.client, 'orin_v3', False) is True or
+                      jetson_models.compatible(link.get('peer'), link.get('transport')))
+      if self.orin_v3 and link.get('switch_pending') is True and jetson_models.parked():
+        self.ready = False
+        if self.client is not None and self._stopped(sm):
+          with suppress(OSError):
+            self.client.close()
+          self.client = None
+          if self.active:
+            self._reset_small()
+          self.active = False
+          self.small_runs = 0
       record = {'active': self.active, 'ready': self.ready, 'model': model_name(self.spec), 'sha256': self.spec.sha256,
                 'nav_model': 'nav_map' in self.spec.input_shapes,
                 'error': self.error, 'updated': now, **self.nav_input_status}
@@ -154,6 +171,16 @@ class JoiningModel:
         from openpilot.common.swaglog import cloudlog
         cloudlog.warning('Jetlink status unavailable; retaining inference and in-memory fault state')
       self.next_status = now + 1
+    self.orin_stopped = self.orin_v3 and self._stopped(sm)
+    if self.orin_v3:
+      self.join_allowed = self.orin_stopped
+
+  def _stopped(self, sm):
+    # may_join already checked all three message ages. A V3 model may
+    # never take over merely because the driver touched the steering wheel.
+    return (self.join_allowed and sm['carState'].standstill and abs(sm['carState'].vEgo) < .01
+            and not (sm['selfdriveState'].enabled or sm['selfdriveState'].active or sm['carControl'].enabled
+                     or sm['carControl'].latActive or sm['carControl'].longActive))
 
   def _reset_small(self):
     if hasattr(self.small, 'reset'):
@@ -202,6 +229,11 @@ class JoiningModel:
         if self.connection.future.done():
           self.client = self.connection.future.result()
           self.connection = None
+          if getattr(self.client, 'orin_v3', False) is True and not self.orin_stopped:
+            with suppress(OSError):
+              self.client.close()
+            self.client = None
+            raise ValueError('Orin V3 requires a stopped, disengaged vehicle')
           self.spec = self.client.spec
           self.packed = np.zeros(self.spec.packed_nelem, np.float32)
           self.views = {name: a.reshape(shape) for (name, shape), a in zip(

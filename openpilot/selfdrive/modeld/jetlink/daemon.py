@@ -20,10 +20,12 @@ from openpilot.selfdrive.modeld.jetlink.compat import ProtocolChoice
 from openpilot.selfdrive.modeld.jetlink.mobile import transport_mode, setup_gadget, MobileCable, AutoTransport, MobileLinkError
 from openpilot.selfdrive.modeld.jetlink.mobile import initialize_management, activate_management, deactivate_management
 from openpilot.selfdrive.modeld.jetlink.contracts import model_name
+from openpilot.selfdrive.modeld.jetlink.host import HostLink, host_link
 from openpilot.selfdrive.modeld.jetlink.selection import ModelChanged, check_loaded
 from openpilot.selfdrive.modeld.jetlink.startup import (CAPABILITY as BOOT_UPDATE_CAPABILITY, CONNECTION_GRACE,
                                                        RuntimeHandoff, initial_connection_wait, wait_for_boot_update)
-from jetlink.client import JetlinkClient
+from openpilot.common import jetson_models
+from openpilot.selfdrive.modeld.jetlink.orin import OrinClient as JetlinkClient, needs_switch, prepare_orin, usb_hello, wait_for_choice
 from jetlink.transport.base import LinkError, LinkTimeout
 from jetlink.transport.ffs import FfsTransport
 
@@ -33,6 +35,7 @@ DATA_ROLE = Path('/sys/class/usbpd/usbpd0/current_dr')
 TRANSPORT_MODE = 'usb'
 SESSION_MODE = 'usb'
 ACTIVE_UDC = None
+ACTIVE_HOST = None
 SESSION_DETACHED = False
 log = logging.getLogger('carrot.jetlink')
 sys.path.insert(0, str(VENDOR.parents[1] / 'tools/jetlink'))
@@ -105,6 +108,12 @@ def publish_hud(client, publisher):
 
 def host_attached():
   global SESSION_DETACHED
+  if TRANSPORT_MODE == 'host':
+    # The comma's own data role says nothing here: the display alone also makes it a host.
+    attached = host_link.find() is not None if ACTIVE_HOST is None else ACTIVE_HOST.present()
+    if not attached and ACTIVE_HOST is not None:
+      SESSION_DETACHED = True
+    return attached
   attached = _role_attached()
   if attached and ACTIVE_UDC is not None:
     try:
@@ -149,6 +158,11 @@ def publish(status, spec=None, **extra):
 
 
 class CarrotTransport(FfsTransport):
+  def send_json(self, msg_type, seq, obj, flags=0):
+    if TRANSPORT_MODE in ('usb', 'auto'):
+      obj = usb_hello(self.protocol_version, msg_type, obj)
+    super().send_json(msg_type, seq, obj, flags)
+
   def _configured(self):
     deadline = getattr(self, '_probe_deadline', None)
     if deadline is not None and time.monotonic() >= deadline:
@@ -231,6 +245,7 @@ def _serve_local(listener, client, peer, publisher, phase, wifi=None):
   spec = client.spec
   requested = True
   follows_app = peer.get('protocol') == 3 and may_provision(peer, session_mode())
+  orin_v3 = getattr(client, 'orin_v3', False) is True
   while host_attached():
     if follows_app and requested and params.get_bool('IsOffroad') and not params.get_bool('IsOnroad'):
       # The App's Use Model must not compete with our old ENGINE_REQ.
@@ -239,6 +254,10 @@ def _serve_local(listener, client, peer, publisher, phase, wifi=None):
       check_loaded(client, fresh_peer)
       requested = False
     if time.monotonic() - last_status >= 1:
+      # No modeld socket is serving frames here. A live client first
+      # returns to the internal model in park and closes its socket.
+      if orin_v3 and needs_switch():
+        raise PreparationDeferred('Preparing the requested Jetson model')
       update_affinity()
       publish('ready', spec=spec, peer=peer, telemetry=client.last_state, telemetry_updated=telemetry_updated)
       last_status = time.monotonic()
@@ -264,7 +283,7 @@ def _serve_local(listener, client, peer, publisher, phase, wifi=None):
           if result.to_dict() != spec.to_dict():
             raise ModelChanged('Jetlink model contract changed before local inference')
           requested = True
-        send(connection, json.dumps({'spec': spec.to_dict(), 'peer': peer}).encode())
+        send(connection, json.dumps({'spec': spec.to_dict(), 'peer': peer, 'orin_v3': orin_v3}).encode())
         while host_attached():
           loop_started, cpu_started = time.monotonic(), time.thread_time()
           if time.monotonic() - last_status >= 1:
@@ -272,6 +291,7 @@ def _serve_local(listener, client, peer, publisher, phase, wifi=None):
             if publisher is not None:
               params.put_bool_nonblocking('ClusterHudConnected', bool((client.last_state or {}).get('carrot_hud_connected')))
             publish('ready', spec=spec, peer=peer, timings=list(client.last_timings),
+                    switch_pending=orin_v3 and needs_switch(),
                     telemetry=client.last_state, telemetry_updated=telemetry_updated,
                     navigation_tail=getattr(publisher, 'tail_stats', {}))
             last_status = time.monotonic()
@@ -299,7 +319,7 @@ def _serve_local(listener, client, peer, publisher, phase, wifi=None):
           started = time.monotonic()
           seq = client.infer_begin(images, packed, frame, reset=bool(reset), want_state=(frame % 20 == 0))
           sent = time.monotonic()
-          if peer.get('carrot_host') == 'jetson':
+          if orin_v3 or peer.get('carrot_host') == 'jetson':
             phase.sent(source_sof)
           phase_done = time.monotonic()
           if peer.get(NAVI_CAPABILITY):
@@ -356,16 +376,18 @@ def _serve_local(listener, client, peer, publisher, phase, wifi=None):
 
 
 def main():
-  global TRANSPORT_MODE, SESSION_MODE, ACTIVE_UDC, SESSION_DETACHED
+  global TRANSPORT_MODE, SESSION_MODE, ACTIVE_UDC, ACTIVE_HOST, SESSION_DETACHED
   logging.basicConfig(level=logging.INFO)
   TRANSPORT_MODE = transport_mode()
   SESSION_MODE = TRANSPORT_MODE
-  ACTIVE_UDC, SESSION_DETACHED = None, False
+  ACTIVE_UDC, ACTIVE_HOST, SESSION_DETACHED = None, None, False
   protocol = ProtocolChoice()
   if TRANSPORT_MODE in ('ios', 'android'):
     if protocol.version != 3:
       raise ValueError('Phone Jetlink mode requires protocol 3')
     protocol.automatic = False
+  elif TRANSPORT_MODE == 'host':
+    protocol = ProtocolChoice('3')
   # Like modeld, do not let cyclic GC scan the manager's inherited object graph
   # while an inference reply is due. Collect between USB sessions instead.
   gc.disable()
@@ -378,7 +400,7 @@ def main():
   os.sched_setaffinity(0, set(range(min(4, os.cpu_count() or 1))))
   lock = open('/dev/shm/carrot-jetlink.lock', 'w')
   fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-  management_requested = initialize_management()
+  management_requested = TRANSPORT_MODE != 'host' and initialize_management()
   management_safe = management_safety() if management_requested and TRANSPORT_MODE == 'usb' else None
   Path(SOCKET).unlink(missing_ok=True)
   listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -416,9 +438,15 @@ def main():
         protocol = ProtocolChoice()
         if TRANSPORT_MODE in ('ios', 'android'):
           protocol.automatic = False
+        elif TRANSPORT_MODE == 'host':
+          protocol = ProtocolChoice('3')
+          # The Jetson's USB leaves the bus with its ACC power. The next drive is an ordinary cold start.
+          initial_connect_started, ready_once = None, False
         if cleanup_error:
           continue
         hint = {}
+        if TRANSPORT_MODE == 'host':
+          hint['preparation'] = {'stage': 'usb-host', 'message': 'Waiting for the Jetson on the powered USB 3 hub'}
         if TRANSPORT_MODE in ('auto', 'ios', 'android'):
           hint['preparation'] = {'stage': 'usb-role', 'message': 'Phone must host USB; use a powered USB 3 hub or adapter'}
         publish('waiting', peer=peer, **hint)
@@ -434,7 +462,12 @@ def main():
       try:
         publish('connecting', peer=peer, protocol=protocol.version)
         gc.collect()
-        if owner is None:
+        if TRANSPORT_MODE == 'host':
+          handshaking = True
+          owner = HostLink()  # The second network function may appear later, or another Jetson may.
+          validate_speed(owner.speed, TRANSPORT_MODE)
+          transport = owner.connect()
+        elif owner is None:
           # Optional iOS networking must not make existing bulk USB depend on
           # NCM, dnsmasq or a firewall backend. Cleanup is verified below first.
           management = TRANSPORT_MODE == 'usb' and management_allowed(management_safe, timeout=1.)
@@ -451,7 +484,8 @@ def main():
               log.warning('%s', AutoTransport.diagnostic)
         else:
           udc = owner.bound_udc
-        transport = owner
+        if TRANSPORT_MODE != 'host':
+          transport = owner
         if TRANSPORT_MODE == 'auto' and usb_mode is not None:
           SESSION_MODE = usb_mode
         elif TRANSPORT_MODE in ('auto', 'ios') and not mobile_unavailable:
@@ -462,6 +496,14 @@ def main():
           while host_attached():
             try:
               if arbitration is not None:
+                # During first install a Jetson has SSH but no bulk reader yet. A
+                # failed HELLO would unbind the entire gadget and break SSH/DHCP.
+                if not tcp_seen and Path('/dev/shm/hl-jetson-v3-install.json').exists():
+                  from v3_usb import installing
+                  if installing():
+                    publish('connecting', peer=None, preparation={'stage': 'usb-install', 'message': 'USB SSH setup'})
+                    time.sleep(1.)
+                    continue
                 transport, SESSION_MODE = arbitration.accept(timeout=1.)
                 if transport is owner and usb_probes >= limit:
                   usb_probes = 0
@@ -506,9 +548,14 @@ def main():
           SESSION_MODE = selected
           if transport is owner:
             usb_mode = selected
-        speed = (Path('/sys/class/udc') / udc / 'current_speed').read_text().strip()
-        validate_speed(speed, TRANSPORT_MODE, peer=peer, selected=session_mode())
-        ACTIVE_UDC = udc
+        if TRANSPORT_MODE == 'host':
+          if not jetson_models.compatible(peer, TRANSPORT_MODE):
+            raise ValueError('The comma-host wiring needs the V3 Jetson model server')
+          ACTIVE_HOST = owner
+        else:
+          speed = (Path('/sys/class/udc') / udc / 'current_speed').read_text().strip()
+          validate_speed(speed, TRANSPORT_MODE, peer=peer, selected=session_mode())
+          ACTIVE_UDC = udc
         if peer.get(WIFI_CAPABILITY) is True:
           wifi = WifiPublisher()
           # Provision before ensure_engine: a new host may need Internet to
@@ -526,15 +573,20 @@ def main():
             publish('loading', peer=current_peer, preparation={'stage': stage, 'fraction': fraction, 'message': str(message)[:160]})
             last_progress = time.monotonic()
 
-        peer = wait_for_selection(client, peer, progress)
-        prepare(client, peer, lambda current=params: current.get_bool('IsOffroad') and not current.get_bool('IsOnroad'),
-                host_attached, progress, mode=session_mode())
+        if jetson_models.compatible(peer, session_mode()):
+          peer = wait_for_choice(client, peer, host_attached, progress)
+          prepare_orin(client, peer, host_attached, progress)
+        else:
+          peer = wait_for_selection(client, peer, progress)
+          prepare(client, peer, lambda current=params: current.get_bool('IsOffroad') and not current.get_bool('IsOnroad'),
+                  host_attached, progress, mode=session_mode())
         spec = client.spec
         if spec is None:
           raise ValueError('Jetlink preparation completed without a model spec')
         # Warm independently of camera/modeld; every real session resets state.
-        for frame in range(10):
-          client.infer(np.zeros(spec.warped_shape, np.uint8), np.zeros(spec.packed_nelem, np.float32), frame, reset=True)
+        if getattr(client, 'orin_v3', False) is not True:
+          for frame in range(10):
+            client.infer(np.zeros(spec.warped_shape, np.uint8), np.zeros(spec.packed_nelem, np.float32), frame, reset=True)
         log.info('Jetlink ready: %s', peer)
         ready_once = True
         runtime_handoff_started = None
@@ -577,7 +629,7 @@ def main():
           log.exception('Jetlink connection failed')
           publish('retrying', peer=peer, error=str(exc)[:300])
       finally:
-        ACTIVE_UDC = None
+        ACTIVE_UDC = ACTIVE_HOST = None
         if client is not None and client.last_state is not None and 'carrot_hud_connected' in client.last_state:
           from openpilot.common.params import Params
           try:
@@ -587,7 +639,9 @@ def main():
         cleanup_error = close_resources(wifi, client) or cleanup_error
         if client is None and transport is not owner:
           cleanup_error = close_resources(transport) or cleanup_error
-        if TRANSPORT_MODE not in ('auto', 'ios'):
+        if TRANSPORT_MODE == 'host':
+          pass  # The network device outlives a TCP session. A new attachment gets a new owner.
+        elif TRANSPORT_MODE not in ('auto', 'ios'):
           if client is None:
             cleanup_error = close_resources(owner) or cleanup_error
           owner = None

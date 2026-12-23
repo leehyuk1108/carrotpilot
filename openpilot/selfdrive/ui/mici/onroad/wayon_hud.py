@@ -3,7 +3,7 @@ import pyray as rl
 
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.selfdrive.ui.mici.onroad.blind_spot_indicators import BlindSpotIndicators
-from openpilot.selfdrive.ui.mici.onroad.deceleration_badge import DecelerationBadge, selected_deceleration
+from openpilot.selfdrive.ui.mici.onroad.deceleration_badge import DecelerationBadge, NooBadge, selected_deceleration
 from openpilot.selfdrive.ui.mici.onroad.torque_bar import TorqueBar
 from openpilot.selfdrive.ui.ui_state import UIStatus, ui_state
 from openpilot.system.ui.lib.application import gui_app
@@ -15,6 +15,7 @@ class WayonHud:
   def __init__(self):
     self._torque_bar = TorqueBar()
     self._deceleration_badge = DecelerationBadge()
+    self._noo_badge = NooBadge()
     self._blind_spots = BlindSpotIndicators()
     self._wheel = gui_app.texture("icons_mici/wheel.png", 50, 50)
     self._critical_wheel = gui_app.texture("icons_mici/wheel_critical.png", 50, 50)
@@ -26,6 +27,7 @@ class WayonHud:
 
   def reset(self):
     self._deceleration_badge.reset()
+    self._noo_badge.reset()
     self._blind_spots.reset()
     self._speed_alpha.x = self._wheel_alpha.x = self._wheel_y.x = 0
     self._torque_bar._torque_filter.x = self._torque_bar._torque_line_alpha_filter.x = 0
@@ -67,10 +69,15 @@ class WayonHud:
     if self.drawing_top_icons():
       self._draw_set_speed(rect, hud)
 
-    deceleration = selected_deceleration(sm, ui_state.started_frame) if fresh and clear and not hud._show_wheel_critical else None
-    self._deceleration_badge.draw(rect, hud._font_semi_bold, deceleration, rl.get_time())
-
     car_state = sm["carState"]
+    badges_clear = bottom_clear and clear
+    now = rl.get_time()
+    deceleration = selected_deceleration(sm, ui_state.started_frame) if badges_clear else None
+    self._deceleration_badge.draw(rect, hud._font_semi_bold, deceleration, now)
+    show_noo = (badges_clear and lateral_active and sm.valid['modelV2'] and sm.alive['modelV2']
+                and sm.recv_frame['modelV2'] >= ui_state.started_frame and sm.recv_frame['modelV2'] > 0)
+    self._noo_badge.draw(rect, hud._font_semi_bold, sm['modelV2'].meta if show_noo else None, not car_state.standstill, now)
+
     critical = hud._show_wheel_critical
     if not critical and not hud._status_timer_visible:
       self._blind_spots.render(rect)

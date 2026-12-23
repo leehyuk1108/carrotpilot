@@ -1141,6 +1141,8 @@ struct ModelDataV2 {
     passSignalStartMonoTime @30 :UInt64; # advisory echoed while requesting its lamps
     passNudgeAccepted @31 :UInt64; # matching advisory after a new driver nudge or BCM signal takeover
     passNudgeCancelled @32 :UInt64; # retire the advisory, including its warning
+    navInputCommand @33 :UInt8; # Valhalla command used with a fresh map for this prediction, zero if inactive
+    navInputDistance @34 :Float32; # remaining meters for navInputCommand
     laneChangeBsmAbort @29 :LaneChangeDirection;  # carrot: the side desire_helper turned a lane change back from for its blind-spot signal (LaneChangeBsmAbort), for 3 s or until a new lane change or turn; none otherwise
 
     deprecated :group {

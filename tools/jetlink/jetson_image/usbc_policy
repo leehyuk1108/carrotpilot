@@ -1,0 +1,205 @@
+#!/usr/bin/env python3
+"""Bounded P3768 / L4T 36.4.7 FUSB301 policy; no role cycling or inference control."""
+
+import argparse
+from contextlib import contextmanager
+from dataclasses import dataclass
+import fcntl
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+
+
+DEVICE = Path("sys/bus/i2c/devices/1-0025")
+LABELS = {1: "SRC", 2: "SRC+ACC", 4: "SNK", 8: "SNK+ACC", 16: "DRP", 32: "DRP+ACC"}
+MODES = {"auto": 32, "pc": 4, "comma": 1}
+READY_TIMEOUT = 30.0
+SYSTEMCTL_TIMEOUT = 3.0
+LOCK = Path("/run/lock/carrot-jetlink-usbc-policy.lock")
+
+
+class PolicyError(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True)
+class Policy:
+    mode: int
+    try_sink: int
+
+    def describe(self):
+        return "fmode={}({}) fsw_trysnk={}".format(LABELS[self.mode], self.mode, self.try_sink)
+
+
+def validate_platform(root=Path("/")):
+    compatible = (root / "proc/device-tree/compatible").read_bytes().split(b"\0")
+    release = (root / "etc/nv_tegra_release").read_text()
+    # Match the upstream P3768 family gate, not just an Orin NX module name.
+    if not any(entry.startswith(b"nvidia,p3768-") for entry in compatible):
+        raise PolicyError("Unsupported carrier: P3768 compatibility is required")
+    if not re.match(r"# R36 \(release\), REVISION: 4\.7,", release):
+        raise PolicyError("Unsupported release: L4T 36.4.7 is required")
+
+
+def wait_ready(root=Path("/"), timeout=READY_TIMEOUT, clock=time.monotonic, sleep=time.sleep):
+    device = root / DEVICE
+    base = device / "fusb301"
+    required = (base / "fmode", base / "fsw_trysnk", device / "of_node/compatible", device / "driver")
+    deadline = clock() + timeout
+    while not all(path.exists() for path in required):
+        remaining = deadline - clock()
+        if remaining <= 0:
+            raise PolicyError("FUSB301 readiness timed out after {} seconds".format(timeout))
+        sleep(min(0.25, remaining))
+    if (device / "driver").resolve(strict=True).name != "fusb301":
+        raise PolicyError("Unsupported I2C driver at 1-0025")
+    if b"onsemi,fusb301" not in (device / "of_node/compatible").read_bytes().split(b"\0"):
+        raise PolicyError("Unsupported I2C controller at 1-0025")
+    return base
+
+
+class SysfsPolicy:
+    def __init__(self, base):
+        self.base = base
+
+    def read(self):
+        mode_text = (self.base / "fmode").read_text().strip()
+        try_text = (self.base / "fsw_trysnk").read_text().strip()
+        match = re.fullmatch(r"(SRC|SRC\+ACC|SNK|SNK\+ACC|DRP|DRP\+ACC)\((\d+)\)", mode_text)
+        if not match or int(match[2]) not in LABELS or LABELS[int(match[2])] != match[1]:
+            raise PolicyError("Unrecognized FUSB301 fmode readback")
+        if try_text not in ("0", "1"):
+            raise PolicyError("Unrecognized FUSB301 fsw_trysnk readback")
+        return Policy(int(match[2]), int(try_text))
+
+    def _write(self, attribute, value):
+        text = str(value) + "\n"
+        if (self.base / attribute).write_text(text) != len(text):
+            raise OSError("Short sysfs write: " + attribute)
+
+    def write_try_sink(self, value):
+        if value not in (0, 1):
+            raise PolicyError("Invalid Try.SNK policy")
+        self._write("fsw_trysnk", value)
+
+    def write_mode(self, value):
+        if value not in LABELS:
+            raise PolicyError("Invalid FUSB301 mode")
+        self._write("fmode", value)
+
+
+def assert_inference_stopped(run=subprocess.run, proc=Path("/proc")):
+    command = ["/usr/bin/systemctl", "show", "jetlink-server.service", "--no-pager",
+               "--property=LoadState,ActiveState,MainPID,ControlPID"]
+    try:
+        result = run(command, check=True, capture_output=True, text=True, timeout=SYSTEMCTL_TIMEOUT)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise PolicyError("Cannot verify Jetlink is stopped; refusing policy change") from error
+    fields = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+    if (fields.get("LoadState") != "loaded"
+            or fields.get("ActiveState") not in ("inactive", "failed")
+            or fields.get("MainPID") != "0" or fields.get("ControlPID") != "0"):
+        raise PolicyError("Jetlink must be loaded, stopped, and have no remaining service PID")
+    # Catch the known standalone server entrypoints without logging command lines.
+    for entry in proc.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            with (entry / "cmdline").open("rb") as stream:
+                args = stream.read(8192).split(b"\0")
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        if any(arg.endswith(b"/jetlink-server") or arg == b"server.py" or arg.endswith(b"/jetlink/server.py")
+               or arg == b"jetlink.server" for arg in args):
+            raise PolicyError("Standalone Jetlink server may be running (PID {})".format(entry.name))
+
+
+def restore_policy(io, old):
+    errors = []
+    # Disable Try.SNK before restoring fmode so detach cannot overwrite it.
+    for action, value in ((io.write_try_sink, 0), (io.write_mode, old.mode),
+                          (io.write_try_sink, old.try_sink)):
+        try:
+            action(value)
+        except (OSError, PolicyError) as error:
+            errors.append(str(error))
+    try:
+        restored = io.read() == old
+    except (OSError, PolicyError) as error:
+        errors.append(str(error))
+        restored = False
+    return restored, errors
+
+
+def apply_policy(io, mode="auto", parked_test=False, guard=assert_inference_stopped):
+    if mode not in MODES:
+        raise PolicyError("Unknown policy mode")
+    if mode != "auto" and not parked_test:
+        raise PolicyError("pc/comma modes require explicit --parked-test acknowledgement")
+    old = io.read()
+    target = Policy(MODES[mode], 0)
+    if old == target:
+        return False, old
+    guard()
+    try:
+        io.write_try_sink(0)
+        io.write_mode(target.mode)
+        actual = io.read()
+        if actual != target:
+            raise PolicyError("Policy readback mismatch: " + actual.describe())
+    except (OSError, PolicyError) as error:
+        restored, errors = restore_policy(io, old)
+        recovery = "old policy readback restored" if restored else "ROLLBACK UNVERIFIED"
+        if errors:
+            recovery += "; rollback errors: " + "; ".join(errors)
+        raise PolicyError("Policy change failed: {}; {}".format(error, recovery)) from error
+    return True, actual
+
+
+@contextmanager
+def policy_lock(path=LOCK):
+    fd = os.open(str(path), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise PolicyError("Another USB-C policy operation is running") from error
+        yield
+    finally:
+        os.close(fd)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--mode", choices=tuple(MODES), default="auto")
+    selection.add_argument("--status", action="store_true", help="read policy only; no writes")
+    parser.add_argument("--parked-test", action="store_true",
+                        help="confirm parked/disengaged, independent recovery access, and stopped inference")
+    args = parser.parse_args(argv)
+    if args.mode != "auto" and not args.parked_test:
+        parser.error("pc/comma modes require --parked-test")
+    if args.status and args.parked_test:
+        parser.error("--parked-test is not used with --status")
+    try:
+        validate_platform()
+        if args.status:
+            print(SysfsPolicy(wait_ready()).read().describe())
+            return 0
+        if os.geteuid() != 0:
+            raise PolicyError("Changing USB-C policy requires root")
+        with policy_lock():
+            changed, actual = apply_policy(SysfsPolicy(wait_ready()), args.mode, args.parked_test)
+        print("mode={} changed={} {}; USB role/link not verified".format(
+            args.mode, "yes" if changed else "no", actual.describe()))
+        return 0
+    except (OSError, PolicyError) as error:
+        print("USB-C policy: " + str(error), file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -408,6 +408,10 @@ def recover_n16_role(state, safe):
 
 
 def daemon():
+  try:
+    from .usb_internet import enabled, host_link
+  except ImportError:
+    from usb_internet import enabled, host_link
   safe = Safety()
   stable_since = None
   completed_commit = None
@@ -417,14 +421,15 @@ def daemon():
     try:
       # Only when the service is not running: starting it anyway spawned a root Python every 10 s (20-40 MB each,
       # three journal lines) on a comma 4 already near lowMemory (Traverse, 2026-12-13).
-      if (STATE / 'usb-internet.enabled').is_file() and not unit_active('hl-jetson-internet.service'):
+      if enabled(STATE) and not unit_active('hl-jetson-internet.service'):
         run(['sudo', '-n', '/usr/bin/python3', str(ROOT / 'tools/jetlink/usb_internet.py'), 'start-service'], timeout=20)
       config = read_json(STATE / 'config.json', {})
       permitted = safe()
       now = time.monotonic()
       stable_since = (now if stable_since is None else stable_since) if permitted else None
       stable_offroad = stable_since is not None and now - stable_since >= 30
-      if (stable_offroad and now >= n16_after and not (STATE / 'job.json').exists()
+      # With the comma as the chosen host, the reversed role that this recovery repairs is the working one.
+      if (stable_offroad and now >= n16_after and not host_link.selected() and not (STATE / 'job.json').exists()
           and (N16_SELECTION.exists() or N16_SELECTION.is_symlink())):
         n16_after = now + 30  # Bound failed/no-.55-route probes as well as dispatch.
         recover_n16_role(STATE, safe)

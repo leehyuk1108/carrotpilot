@@ -5,6 +5,7 @@ from contextlib import suppress
 from typing import Any
 
 from aiohttp import web
+from openpilot.common import jetson_models
 from openpilot.common.jetlink_status import web_status as jetlink_web_status
 from openpilot.common.egpu_recovery_status import read_status as read_egpu_recovery
 
@@ -12,6 +13,7 @@ from openpilot.selfdrive.modeld.big_model import active_manifest, active_model_c
 from openpilot.selfdrive.modeld.big_model_status import read_big_model_status, write_big_model_status
 from openpilot.selfdrive.modeld.egpu_worker_progress import current_failure, saved_failure
 from openpilot.selfdrive.modeld.egpu_rejection import rejection_status, request_retry
+from openpilot.selfdrive.modeld.helpers import usbgpu_present
 
 from ..services.params import HAS_PARAMS, Params
 
@@ -119,7 +121,20 @@ async def api_status(_request: web.Request) -> web.Response:
     host = {**host, 'model': snapshot.get('model', '') if current else '',
             'sha256': snapshot.get('sha256', '') if current else ''}
   from openpilot.selfdrive.modeld.model_library import status
-  return web.json_response({**build_status_payload(), 'jetlink': host, 'library': await asyncio.to_thread(status)})
+  # HardwareSeen survives unplugging. Probe the bridge even while modeld is offroad.
+  library, egpu_connected = await asyncio.gather(asyncio.to_thread(status), asyncio.to_thread(usbgpu_present))
+  jetson_connected = bool(host and host.get('label') == 'jetSON' and snapshot.get('fresh')
+                          and snapshot.get('transport') in ('usb', 'host') and snapshot.get('state') in ('loading', 'ready'))
+  result = {**build_status_payload(), 'jetlink': host, 'library': library,
+            'egpu_connected': egpu_connected, 'jetson_connected': jetson_connected}
+  if jetson_connected and snapshot.get('protocol') == 3:
+    choice = jetson_models.web_status()
+    if choice['compatible']:
+      # Pairing details and actions still require the protected Jetson endpoint.
+      result['jetson'] = {key: jetson_models.MODELS.get(choice[key], {}).get('name')
+                          for key in ('loaded', 'pending', 'ready', 'active', 'failed')}
+      result['jetson']['stage'] = choice['stage']
+  return web.json_response(result)
 
 
 async def api_diagnostics(_request: web.Request) -> web.Response:

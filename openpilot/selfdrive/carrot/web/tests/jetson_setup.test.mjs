@@ -1,0 +1,176 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import vm from "node:vm";
+
+const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+const repo = (path) => readFileSync(new URL(`../../../../../${path}`, import.meta.url), "utf8");
+
+function strings(language) {
+  const context = { window: { CarrotTranslations: { packs: {}, register(name, pack) { this.packs[name] = pack; } } } };
+  context.globalThis = context;
+  vm.runInNewContext(read(`js/translations/${language}.js`), context);
+  return context.window.CarrotTranslations.packs[language]?.strings || context.window.CarrotTranslations.packs[language];
+}
+
+function node() {
+  const element = { textContent: "", hidden: false, disabled: false, dataset: {}, children: [], attributes: {},
+    append(...items) { this.children.push(...items); }, replaceChildren(...items) { this.children = items; },
+    setAttribute(name, value) { this.attributes[name] = value; } };
+  element.all = () => [element, ...element.children.flatMap((child) => child.all())];
+  element.words = () => element.all().map((item) => item.textContent).filter(Boolean).join("\n");
+  return element;
+}
+
+function page({ replies = [], accept = true, language = "ko" } = {}) {
+  const words = strings(language);
+  const elements = new Map();
+  const element = (id) => { if (!elements.has(id)) elements.set(id, node()); return elements.get(id); };
+  const log = { posts: [], gets: [], timers: [], confirms: [] };
+  const context = vm.createContext({
+    CURRENT_PAGE: "tools", LANG: language, console,
+    window: { addEventListener() {} },
+    document: { hidden: false, addEventListener() {}, getElementById: element, createElement: () => node() },
+    getUIText: (key, fallback = "", vars = null) => Object.entries(vars || {}).reduce((out, [k, v]) => out.replaceAll(`{${k}}`, String(v)), words[key] ?? fallback),
+    setTimeout: (fn, ms) => { log.timers.push([fn, ms]); return log.timers.length; }, clearTimeout() {},
+    getJson: async (url) => { log.gets.push(url); const reply = replies.shift() ?? log.last; log.last = reply; if (reply instanceof Error) throw reply; return reply; },
+    requestJson: async (url, options) => { log.posts.push(JSON.parse(options.body)); if (log.refuse) throw log.refuse; return { ok: true }; },
+    appConfirm: async (message, options) => { log.confirms.push([message, options]); return accept; },
+  });
+  vm.runInContext(read("js/pages/jetson_setup.js"), context);
+  return { context, element, log, words, settle: async () => { for (let i = 0; i < 20; i++) await null; } };
+}
+
+const image = { version: "20261223", download: 6.1e9, smallest: 3e10 };
+const disk = { name: "sdg", vendor: "Samsung", model: "SSD 980", size: 1000204886016, speed: "5000", read_only: false, busy: false, token: "a".repeat(32),
+  contents: { table: "gpt", jetson: false, partitions: [{ name: "Photos", type: "x", size: 1e12 }] } };
+const look = { image, car_off: true, network: "wifi", disks: [disk] };
+const idle = { ok: true, csrf: "token", disk: null, update: null, paired: false, seen: null };
+
+test("the section sits in Tools with its own script and style", () => {
+  const html = read("index.html");
+  for (const part of ['id="jetsonSetup"', 'id="btnJetsonDisk"', 'id="btnJetsonUpdate"', '/js/pages/jetson_setup.js', '/css/pages/jetson_setup.css']) assert.ok(html.includes(part), part);
+  assert.ok(html.indexOf("/js/generated/tools.js") > html.indexOf("/js/pages/jetson_setup.js"));
+});
+
+test("every code the comma can report has words in every language", () => {
+  const codes = (file, name) => [...repo(file).matchAll(new RegExp(`${name}\\('([a-z-]+)'`, "g"))].map((m) => m[1].replaceAll("-", "_"));
+  const disks = [...codes("tools/jetlink/jetson_disk.py", "DiskError"), "busy", "open", "unexpected", "stopped"];
+  const updates = [...codes("tools/jetlink/jetson_release.py", "UpdateError"), "unexpected", "stopped"];
+  assert.ok(disks.length > 12 && updates.length > 8);
+  for (const language of ["ko", "en", "zh"]) {
+    const words = strings(language);
+    for (const code of disks) assert.ok(words[`jetson_disk_error_${code}`], `${language} disk ${code}`);
+    for (const code of updates) assert.ok(words[`jetson_update_error_${code}`], `${language} update ${code}`);
+    for (const stage of ["check", "resume", "write", "verify", "setup", "finish"]) assert.ok(words[`jetson_disk_stage_${stage}`]);
+    for (const reason of ["car", "offline", "mobile", "metered", "server"]) assert.ok(words[`jetson_disk_wait_${reason}`]);
+    for (const code of ["platform", "protected", "policy", "wiring", "wiring_unconfirmed", "unconfirmed"]) assert.ok(words[`jetson_update_blocked_${code}`]);
+  }
+  const used = [...read("js/pages/jetson_setup.js").matchAll(/(?:text|jetsonSetupText)\("([a-z_]+)"/g)].map((m) => `jetson_${m[1]}`);
+  const ko = strings("ko");
+  for (const key of used) assert.ok(ko[key], key);
+});
+
+test("a disk is only offered when the comma could really use it", () => {
+  const { context } = page({ replies: [idle] });
+  const reason = (entry, around) => context.jetsonDiskObstacle({ ...disk, ...entry }, { ...look, ...around });
+  assert.equal(reason({}, {}), "");
+  assert.equal(reason({}, { network: "metered" }), "");
+  assert.equal(reason({}, { image: null }), "image");
+  assert.equal(reason({}, { car_off: false }), "car");
+  assert.equal(reason({}, { network: "mobile" }), "mobile");
+  assert.equal(reason({}, { network: "none" }), "offline");
+  assert.equal(reason({ busy: true }, {}), "busy");
+  assert.equal(reason({ read_only: true }, {}), "read-only");
+  assert.equal(reason({ size: 1e10 }, {}), "small");
+  assert.equal(reason({ token: undefined, error: "open" }, {}), "open");
+});
+
+test("making a disk asks first, names it, and sends the exact disk that was shown", async () => {
+  const { context, element, log, settle } = page({ replies: [idle, { ...idle, look }] });
+  await settle();
+  context.toggleJetsonDisk();
+  await settle();
+  assert.equal(log.gets.at(-1), "/api/jetson/setup?look=1");
+  const panel = element("jetsonDiskPanel");
+  assert.match(panel.words(), /Samsung SSD 980 · 1\.0 TB/);
+  assert.match(panel.words(), /Photos/);
+  const button = panel.all().find((item) => item.textContent === "젯슨 SSD로 만들기");
+  assert.equal(button.disabled, false);
+  await button.onclick();
+  assert.match(log.confirms[0][0], /Samsung SSD 980\(1\.0 TB\).*지워지고 되돌릴 수 없어요/);
+  assert.match(log.confirms[0][0], /6\.1 GB/);
+  assert.deepEqual(log.posts, [{ action: "disk-start", confirmed: true, disk: "sdg", token: "a".repeat(32) }]);
+});
+
+test("nothing is sent when the owner says no, and a metered network is spelled out", async () => {
+  const no = page({ replies: [idle, { ...idle, look }], accept: false });
+  await no.settle();
+  no.context.toggleJetsonDisk();
+  await no.settle();
+  await no.context.startJetsonDisk(disk);
+  assert.deepEqual(no.log.posts, []);
+  const yes = page({ replies: [idle, { ...idle, look: { ...look, network: "metered" } }] });
+  await yes.settle();
+  yes.context.toggleJetsonDisk();
+  await yes.settle();
+  await yes.context.startJetsonDisk(disk);
+  assert.match(yes.log.confirms[0][0], /핫스팟/);
+  assert.equal(yes.log.posts[0].metered, true);
+});
+
+test("a running job shows its progress, is polled quickly, and never looks at the disk", async () => {
+  const job = { state: "running", stage: "write", done: 3e9, total: 12e9, rate: 1e7, disk: { vendor: "Samsung", model: "SSD 980", size: 1e12 }, updated: 5, pid: 9 };
+  const { context, element, log, settle } = page({ replies: [{ ...idle, disk: job }] });
+  await settle();
+  assert.match(element("jetsonDiskSub").textContent, /받아서 쓰는 중 · 25%/);
+  assert.equal(log.timers.at(-1)[1], 2000);
+  context.toggleJetsonDisk();
+  await settle();
+  assert.match(element("jetsonDiskPanel").words(), /3\.0 GB \/ 12\.0 GB · 10 MB\/s · 약 15분 남음/);
+  const paused = context.jetsonDiskView({ disk: { ...job, state: "paused", reason: "car" } }, null, null);
+  assert.equal(paused.title, "시동이 켜져 있어 기다리는 중");
+  assert.doesNotMatch(paused.amount, /남음|\/s/);
+});
+
+test("the end of a job tells what to do next, and a failure says why", async () => {
+  const { context, element, settle } = page({ replies: [{ ...idle, disk: { state: "done", stage: "finish", disk: { model: "SSD 980", size: 1e12 } }, look: { ...look, disks: [] } }] });
+  await settle();
+  context.toggleJetsonDisk();
+  await settle();
+  assert.match(element("jetsonDiskPanel").words(), /젯슨에 끼워 주세요/);
+  assert.equal(context.jetsonDiskView({ disk: { state: "error", code: "lost" } }, null, null).title, "SSD 연결이 끊겼어요. 케이블을 확인하고 다시 꽂아 주세요");
+  assert.match(context.jetsonDiskView({ disk: { state: "error", code: "unexpected", detail: "OSError: x" } }, null, null).title, /알 수 없는 문제가 생겼어요 \(OSError: x\)/);
+  assert.match(context.jetsonDiskView({ disk: { state: "error", code: "brand-new", detail: "why" } }, null, null).title, /알 수 없는 문제가 생겼어요 \(why\)/);
+});
+
+test("the update row checks once by itself and offers only a real difference", async () => {
+  const seen = { fresh: true, needed: true, blockers: [], model: "NVIDIA Jetson Orin NX Engineering Reference Developer Kit" };
+  const { context, element, log, settle } = page({ replies: [{ ...idle, paired: true }, { ...idle, paired: true, seen }] });
+  await settle();
+  assert.deepEqual(log.posts, [{ action: "update-check", confirmed: true }]);
+  assert.equal(element("btnJetsonUpdate").hidden, false);
+  assert.equal(element("jetsonUpdateLabel").textContent, "젯슨 새 버전이 있어요");
+  assert.equal(element("jetsonUpdateSub").textContent, "Jetson Orin NX");
+  assert.equal(element("jetsonUpdateAction").textContent, "받기");
+  await context.pressJetsonUpdate();
+  assert.equal(log.posts.at(-1).action, "update-start");
+  const view = (value, failure = null) => context.jetsonUpdateView({ ...idle, paired: true, ...value }, "", failure);
+  assert.equal(view({ seen: { ...seen, needed: false } }).kind, "current");
+  assert.equal(view({ seen: { ...seen, fresh: false } }).kind, "unknown");
+  assert.equal(view({ seen: { ...seen, blockers: ["wiring-unconfirmed"] } }).sub, "젯슨이 연결 방식을 확인하는 중이에요. 몇 분 뒤 다시 해 주세요");
+  assert.equal(view({ update: { state: "running", stage: "send" } }).kind, "job");
+  assert.equal(view({}, { code: "connection" }).sub, "젯슨이 연결되어 있지 않아요");
+  assert.equal(view({ update: { state: "error", code: "unconfirmed" } }).kind, "error");
+  assert.equal(view({ update: { state: "error", code: "unconfirmed" }, seen: { ...seen, needed: false } }).kind, "current");
+});
+
+test("without a paired Jetson only the disk row shows, and a refused page hides the section", async () => {
+  const plain = page({ replies: [idle] });
+  await plain.settle();
+  assert.equal(plain.element("btnJetsonUpdate").hidden, true);
+  assert.deepEqual(plain.log.posts, []);
+  const refused = page({ replies: [Object.assign(new Error("no"), { status: 403 })] });
+  await refused.settle();
+  assert.equal(refused.element("jetsonSetup").hidden, true);
+});

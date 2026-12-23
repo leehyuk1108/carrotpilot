@@ -1,0 +1,13 @@
+[Unit]
+Description=P3768 dual-role USB-C
+After=systemd-udev-trigger.service
+Before=nv-l4t-usb-device-mode.service jetlink-server.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -B /opt/hl-jetson-usb/usbc_policy.py --mode auto
+RemainAfterExit=yes
+TimeoutStartSec=60
+
+[Install]
+WantedBy=multi-user.target

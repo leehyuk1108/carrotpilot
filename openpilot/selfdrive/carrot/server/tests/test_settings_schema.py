@@ -548,8 +548,9 @@ def test_external_hud_brightness_and_orientation_use_catalog_controls(settings, 
   hud = next(group for group in display["groups"] if group["id"] == "DISP_HUD")
   basic = next(group for group in hud["groups"] if group["id"] == "HUD_BASIC")
   screen = next(group for group in hud["groups"] if group["id"] == "HUD_SCREEN")
-  assert basic["params"][:3] == [
+  assert basic["params"][:4] == [
     "ClusterHud",
+    "ClusterHudOutput",
     "ClusterHudBrightness",
     "ClusterHudOrientation",
   ]

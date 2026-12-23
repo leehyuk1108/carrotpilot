@@ -48,7 +48,7 @@
       "kind": "bundle",
       "source": "src/entries/tools.js",
       "path": "js/generated/tools.js",
-      "hash": "7a19d7f938e3d70bd4d2662b75df746869c5c8d8848dd7d3a240f747206cf8b7"
+      "hash": "788c70856d65a128d947a3e40d9e53278ed9af291337f4ec7eefd39ee2c1a21e"
     },
     {
       "id": "logs.runtime",
@@ -132,7 +132,7 @@
       "kind": "bundle",
       "source": "src/entries/tools.css",
       "path": "css/generated/tools.css",
-      "hash": "1ad64ade88d50041ed2e95dbb730e58ef2b8a1d6cb95fdb102603c7a663dee25"
+      "hash": "faf5eca7f9fdee4f4362a973f1f10cde497272d35a7dc652aabc937078fe968c"
     },
     {
       "id": "logs.styles",

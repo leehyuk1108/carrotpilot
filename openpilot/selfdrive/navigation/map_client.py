@@ -35,16 +35,15 @@ def _supports(model):
   if getattr(model, 'usbgpu', False):
     # A navigation model on the eGPU (N16 from the eGPU model catalog). Its worker already accepted the model's
     # navigation input contract (generic_model_runtime.model_metadata), so the views are that model's own inputs: the
-    # original N16 takes a byte map and 47 commands, the RL export a float map and (1, 47). The Jetson rule below
-    # stays as strict as it was (2026-12-02; before this the eGPU N16 got zeros).
+    # original N16 takes a byte map and 47 commands, the RL export a float map and (1, 47).
     return (getattr(views.get('nav_map'), 'shape', None) == MAP_SHAPE
             and getattr(views.get('navigation'), 'shape', None) in EGPU_NAVIGATION_SHAPES)
   if not getattr(model, 'active', False) or not all(
       getattr(views.get(name), 'shape', None) == shape
       for name, shape in (('nav_map', MAP_SHAPE), ('navigation', NAVIGATION_SHAPE))):
     return False
-  from openpilot.selfdrive.modeld.jetlink.contracts import N16_SPEC
-  return getattr(model, 'spec', None) == N16_SPEC
+  from openpilot.selfdrive.modeld.jetlink.contracts import navigation_spec
+  return navigation_spec(getattr(model, 'spec', None))
 
 
 class MapInput:
@@ -94,6 +93,14 @@ class MapInput:
       # Optional map IPC must never interrupt camera inference or its fallback.
       self.client = self.image = None
       self.retry_at = time.monotonic() + RETRY_SECONDS
+
+  def write_model_meta(self, meta, *, external_output: bool):
+    # Only label the prediction that consumed both inputs. Jetlink can fall back
+    # to the internal model during run(), after we prepared a complete map.
+    if external_output and self.status['nav_map_available'] and self.status['nav_tbt_available']:
+      command = self.navigation[0]
+      meta.navInputCommand = int(command[:-1].argmax())
+      meta.navInputDistance = float(command[-1]) * 100.
 
   def update(self, model, speed=0.):
     if not _supports(model):

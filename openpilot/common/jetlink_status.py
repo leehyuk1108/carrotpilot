@@ -10,6 +10,10 @@ from openpilot.common.jetlink_peer import classify_auto_peer, is_mac_peer, may_p
 LINK_STATUS = Path('/dev/shm/carrot-jetlink.json')
 MODEL_STATUS = Path('/dev/shm/carrot-jetlink-model.json')
 HOST_LABELS = {'jetson': 'jetSON', 'mac': 'MAC'}
+# Orin NX junction trip points read from its thermal zones: passive throttling
+# at 99 C, critical shutdown at 104.5 C. Same 5 C margin as the V2 host monitor.
+ORIN_THROTTLE_C = 99.
+ORIN_WARNING_C = ORIN_THROTTLE_C - 5
 
 
 def update_badge(value):
@@ -69,6 +73,20 @@ def _fresh_value(value, now):
   return {}
 
 
+def _v3_health(peer, telemetry):
+  """The V3 Orin server reports plain sensor values instead of carrot_health."""
+  if not (isinstance(peer, dict) and peer.get('protocol') == 3 and peer.get('ssikssik_n16', peer.get('ssik_n16')) == 1
+          and peer.get('backend') == 'trt' and 'orin' in str(peer.get('device', '')).lower()):
+    return None
+  temperature = telemetry.get('temp_c')
+  # The server sends 0.0 when no thermal zone could be read.
+  if type(temperature) not in (int, float) or not 0 < temperature <= 150:
+    return None
+  severity = 'error' if temperature >= ORIN_THROTTLE_C else 'warning' if temperature >= ORIN_WARNING_C else 'ok'
+  reason = '' if severity == 'ok' else f'Jetson {temperature:.1f}C / throttle {ORIN_THROTTLE_C:.1f}C'
+  return {'age_s': 0., 'severity': severity, 'reason': reason, 'temp_c': temperature}
+
+
 def diagnostics():
   """Only current telemetry can report health or an address; HELLO is identity."""
   return _diagnostics(*_snapshot())
@@ -104,7 +122,9 @@ def _diagnostics(now, saved, link, model):
     result.update(severity='error', reason=str(link.get('error') or 'Host connection unavailable')[:240])
     return result
   telemetry = link.get('telemetry') or {}
-  health = telemetry.get('carrot_health') if isinstance(telemetry, dict) else None
+  health = None
+  if isinstance(telemetry, dict):
+    health = telemetry['carrot_health'] if 'carrot_health' in telemetry else _v3_health(saved.get('peer'), telemetry)
   try:
     age = now - float(link['telemetry_updated']) + float(health['age_s'])
     if not 0 <= age < 3:

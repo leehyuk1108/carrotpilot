@@ -1,0 +1,884 @@
+"""The disk writer against ordinary files. Real USB disks, loop devices and mounts are tested on Linux separately."""
+import contextlib
+import hashlib
+import json
+import os
+from pathlib import Path
+import random
+import re
+import struct
+import threading
+import time
+import types
+
+import pytest
+
+from tools.jetlink import disk_layout as layout, jetson_disk as disk, manage_jetson, v3_usb  # noqa: TID251 - top-level JetLink tools
+
+zstandard = pytest.importorskip('zstandard')
+MIB = 1 << 20
+LINUX = '0fc63daf-8483-4772-8e79-3d69d8477de4'
+PARTITIONS = [
+  {'number': 1, 'name': 'APP', 'type': LINUX, 'guid': '11111111-1111-1111-1111-111111111111', 'start': 8192, 'end': layout.GROW},
+  {'number': 2, 'name': 'A_kernel', 'type': LINUX, 'guid': '22222222-2222-2222-2222-222222222222', 'start': 2048, 'end': 4095},
+  {'number': 10, 'name': 'esp', 'type': LINUX, 'guid': '33333333-3333-3333-3333-333333333333', 'start': 4096, 'end': 6143},
+]
+INFO = {'name': 'sdz', 'vendor': 'Test', 'model': 'SSD', 'serial': 'S1', 'usb': '1234:5678', 'size': 0, 'read_only': False, 'number': '0:0',
+        'wwid': '', 'port': '1-1', 'session': '1-2'}
+
+
+# ---- The partition table
+
+def test_table_survives_a_round_trip():
+  guids = {1: 'aaaaaaaa-0000-4000-8000-000000000001', 2: 'aaaaaaaa-0000-4000-8000-000000000002', 10: 'aaaaaaaa-0000-4000-8000-00000000000a'}
+  size = 512110190592
+  head, tail = layout.build(PARTITIONS, size, 'bbbbbbbb-0000-4000-8000-000000000001', guids)
+  found = layout.parse(head)
+  assert len(head) == layout.HEAD and len(tail) == layout.TAIL
+  assert found['guid'] == 'bbbbbbbb-0000-4000-8000-000000000001'
+  assert ({p['number']: (p['name'], p['guid'], p['start']) for p in found['partitions']}
+          == {p['number']: (p['name'], guids[p['number']], p['start']) for p in PARTITIONS})
+  app = next(p for p in found['partitions'] if p['number'] == 1)
+  assert app['end'] == layout.grown_end(size) and (app['end'] + 1) % layout.ALIGN == 0 and app['end'] <= size // 512 - 34
+  assert size // 512 - 34 - app['end'] < layout.ALIGN
+  # The backup is the same table, and its header points back.
+  assert tail[:layout.TABLE] == head[1024:1024 + layout.TABLE]
+  own, other = struct.unpack_from('<QQ', tail, layout.TABLE + 24)
+  assert (own, other) == (size // 512 - 1, 1) and struct.unpack_from('<Q', tail, layout.TABLE + 72)[0] == size // 512 - 33
+
+
+@pytest.mark.parametrize('change', [
+  lambda p: p[1].update(end=9000), lambda p: p[0].update(end=9000), lambda p: p[1].update(end=layout.GROW), lambda p: p[1].update(number=1),
+  lambda p: p[0].update(start=8193), lambda p: p[1].update(start=34), lambda p: p.append({**p[2], 'number': 11, 'start': 9000, 'end': 9001})])
+def test_impossible_layouts_are_refused(change):
+  parts = [dict(p) for p in PARTITIONS]
+  change(parts)
+  with pytest.raises(ValueError):
+    layout.validate(parts)
+
+
+def test_garbage_never_parses():
+  head, _ = layout.build(PARTITIONS, 1 << 34, LINUX, {1: LINUX, 2: LINUX, 10: LINUX})
+  assert layout.parse(b'') is None and layout.parse(bytes(MIB)) is None and layout.parse(random.Random(1).randbytes(MIB)) is None
+  for offset in (512 + 20, 1024 + 5, 512 + 40):
+    damaged = bytearray(head)
+    damaged[offset] ^= 1
+    assert layout.parse(bytes(damaged)) is None
+  assert layout.parse(head[:2000]) is None
+
+
+# ---- Which disks count
+
+def fake_disk(root, name, where, size=1 << 30, serial='S1', number='8:16'):
+  usb = root / 'devices' / where
+  block = usb / 'host0/target0/0:0:0:0/block' / name
+  (block / 'device').mkdir(parents=True)
+  (block / 'holders').mkdir()
+  (root / 'block').mkdir(exist_ok=True)
+  (root / 'block' / name).symlink_to(block)
+  for path, value in ((block / 'size', size // 512), (block / 'ro', 0), (block / 'dev', number), (block / 'device/vendor', 'Acme'),
+                      (block / 'device/model', 'Disk')):
+    path.write_text(f'{value}\n')
+  if '/usb' in '/' + where:
+    for key, value in (('idVendor', '152d'), ('idProduct', '0583'), ('serial', serial), ('speed', '5000'), ('busnum', '1'), ('devnum', '3')):
+      (usb / key).write_text(value + '\n')
+  return block
+
+
+def test_only_real_usb_disks_are_ever_seen(tmp_path):
+  for name in ('sda', 'sdb', 'sdf'):
+    fake_disk(tmp_path, name, f'platform/soc/1d84000.ufshc/{name}')
+  fake_disk(tmp_path, 'sdg', 'platform/a800000.dwc3/xhci-hcd.0/usb1/1-1')
+  fake_disk(tmp_path, 'nvme0n1', 'platform/x/usb1/1-2')
+  assert [d['name'] for d in disk.disks(tmp_path)] == ['sdg']
+  for name in ('sda', 'sdb', 'sdf', 'nvme0n1', '../sdg', 'sdg1', '', 'loop0'):
+    assert disk.describe(name, tmp_path) is None
+    with pytest.raises(disk.DiskError, match='not-usb'):
+      disk.choose(name, '', tmp_path)
+  assert disk.choose('sdg', '', tmp_path)['serial'] == 'S1'
+  next(tmp_path.rglob('devnum')).unlink()  # Without it another disk could pass for this one.
+  with pytest.raises(disk.DiskError, match='not-usb'):
+    disk.choose('sdg', '', tmp_path)
+
+
+def test_disk_in_use_or_write_protected(tmp_path):
+  block = fake_disk(tmp_path, 'sdg', 'soc/usb1/1-1')
+  mounts = tmp_path / 'mounts'
+  mounts.write_text('/dev/sdg1 /media ext4 rw 0 0\n')
+  assert disk.busy('sdg', mounts, tmp_path / 'none', tmp_path)
+  mounts.write_text('/dev/sdga1 /media ext4 rw 0 0\n')
+  assert not disk.busy('sdg', mounts, tmp_path / 'none', tmp_path)
+  (block / 'sdg1/holders').mkdir(parents=True)
+  (block / 'sdg1/holders/dm-0').mkdir()
+  assert disk.busy('sdg', mounts, tmp_path / 'none', tmp_path)
+  (block / 'ro').write_text('1\n')
+  with pytest.raises(disk.DiskError, match='read-only'):
+    disk.choose('sdg', '', tmp_path)
+
+
+def test_fingerprint_changes_with_the_disk_and_its_table():
+  one = disk.fingerprint(INFO, b'a')
+  others = [disk.fingerprint({**INFO, **change}, b'a')
+            for change in ({'serial': 'S2'}, {'size': 5}, {'wwid': 'x'}, {'session': '1-3'}, {'port': '1-2'}, {'number': '8:0'})]
+  assert len({one, *others, disk.fingerprint(INFO, b'b')}) == 8
+
+
+def test_plugging_in_again_asks_again(tmp_path):
+  """An enclosure can give two empty SSDs the same name, the same serial number and the same contents."""
+  block = fake_disk(tmp_path, 'sdg', 'soc/usb1/1-1')
+  usb = block.parents[4]
+  (usb / 'busnum').write_text('1\n')
+  (usb / 'devnum').write_text('4\n')
+  first = disk.describe('sdg', tmp_path)
+  (usb / 'devnum').write_text('5\n')
+  second = disk.describe('sdg', tmp_path)
+  assert first['serial'] == second['serial'] and disk.fingerprint(first, b'a') != disk.fingerprint(second, b'a')
+  delete = block / 'device/delete'
+  delete.write_text('')
+  disk.detach(first, tmp_path)
+  assert delete.read_text() == ''  # Another disk took its place.
+  disk.detach(second, tmp_path)
+  assert delete.read_text() == '1\n'
+
+
+# ---- Writing
+
+class Image:
+  """A small image with gaps, as the builder makes it."""
+
+  def __init__(self, tmp_path, pieces=9):
+    rand = random.Random(7)
+    self.root_size = 24 * MIB
+    self.files, rows, offset, start = {}, [], MIB, 8192 * 512
+    for _ in range(pieces):
+      extents, raw = [], b''
+      for length in (rand.randrange(1, 40) * 4096, rand.randrange(1, 40) * 4096):
+        extents.append([offset, length])
+        raw += rand.randbytes(length)
+        offset += length + rand.randrange(1, 9) * 4096
+      packed = zstandard.ZstdCompressor(3).compress(raw)
+      row = {'extents': extents, 'size': len(raw), 'sha256': hashlib.sha256(raw).hexdigest(), 'packed_size': len(packed),
+             'packed_sha256': hashlib.sha256(packed).hexdigest()}
+      self.files[row['packed_sha256'] + '.zst'] = packed
+      rows.append({**row, 'raw': raw})
+    assert offset < start + self.root_size
+    self.raw = [row.pop('raw') for row in rows]
+    manifest = {'format': 1, 'version': '1.0-test', 'root': 1, 'esp': 10, 'root_size': self.root_size, 'partitions': PARTITIONS, 'pieces': rows,
+                'root_guid_in': {}}
+    self.files['manifest.json'] = json.dumps(manifest).encode()
+    self.release = {'format': 1, 'version': '1.0-test', 'manifest': hashlib.sha256(self.files['manifest.json']).hexdigest()}
+    self.requests, self.fail = [], {}
+    self.source = disk.Source(self.release, 'https://x', self.open)
+    self.manifest = self.source.manifest()
+    self.path = tmp_path / 'disk'
+    self.path.write_bytes(random.Random(3).randbytes(48 * MIB))
+
+  @contextlib.contextmanager
+  def open(self, url):
+    name = url.rpartition('/')[2]
+    self.requests.append(name)
+    trouble = self.fail.get(name)
+    if trouble:
+      item = trouble.pop(0)
+      if isinstance(item, Exception):
+        raise item
+      if item is not None:
+        yield types.SimpleNamespace(read=lambda n, parts=[item]: parts.pop() if parts else b'')
+        return
+    parts = [self.files[name]]
+    yield types.SimpleNamespace(read=lambda n: parts.pop() if parts else b'')
+
+  def job(self, **kw):
+    device = disk.Device(self.path, writable=True)
+    log = []
+    job = disk.Job(INFO, device, self.source, self.manifest,
+                   **{'safe': lambda: True, 'link': lambda: 'wifi', 'publish': log.append, 'sleep': lambda s: None, **kw})
+    job.log = log
+    return job
+
+  def content(self):
+    data = self.path.read_bytes()
+    return [b''.join(data[o:o + n] for o, n in row['extents']) for row in self.manifest['pieces']]
+
+
+@pytest.fixture
+def image(tmp_path):
+  return Image(tmp_path)
+
+
+def test_writes_everything_and_the_table_is_not_there_yet(image):
+  job = image.job()
+  job.write()
+  job.verify()
+  assert image.content() == image.raw
+  data = image.path.read_bytes()
+  assert layout.parse(data[:MIB]) is None and data[:512 * 1024] == bytes(512 * 1024) and data[-MIB:] == bytes(MIB)
+  assert job.resumable()
+  assert job.log[-1]['stage'] == 'verify' and job.done == job.total
+
+
+def test_continues_after_an_interruption(image):
+  # The disk is lost in the middle of a write.
+  job, write, count = image.job(), disk.Device.write, [0]
+
+  def lost(offset, data):
+    count[0] += 1
+    if count[0] > 12:
+      raise disk.DiskError('lost')
+    write(job.device, offset, data)
+
+  job.device.write = lost
+  with pytest.raises(disk.DiskError, match='lost'):
+    job.write()
+  assert layout.parse(image.path.read_bytes()[:MIB]) is None
+  job.device.close()
+  done = [i for i, (a, b) in enumerate(zip(image.content(), image.raw, strict=True)) if a == b]
+  assert 2 <= len(done) < 9
+  image.requests.clear()
+  again = image.job()
+  again.write()
+  again.verify()
+  assert image.content() == image.raw
+  assert len(image.requests) == 9 - len(done)  # Only what was missing.
+
+
+def test_another_image_or_a_finished_disk_starts_from_the_beginning(image):
+  job = image.job()
+  job.write()
+  job.device.write(disk.MARKER_AT, bytes(4096))
+  job.device.close()
+  image.requests.clear()
+  image.job().write()
+  assert len(image.requests) == 9
+
+
+def test_damaged_download_is_never_written(image):
+  row = image.manifest['pieces'][4]
+  name = row['packed_sha256'] + '.zst'
+  good = image.files[name]
+  image.fail[name] = [good[:-1], bytes([good[0] ^ 1]) + good[1:], good + b'x', OSError('gone')]
+  job = image.job()
+  job.write()
+  job.verify()
+  assert image.content() == image.raw and image.requests.count(name) >= 5
+
+
+def test_no_network_ends_with_a_reason_and_keeps_the_progress(image):
+  now = [0.]
+  name = image.manifest['pieces'][5]['packed_sha256'] + '.zst'
+  image.fail[name] = [OSError('gone')] * 10000
+
+  def sleep(seconds):
+    now[0] += seconds
+
+  job = image.job(clock=lambda: now[0], sleep=sleep)
+  with pytest.raises(disk.DiskError, match='download'):
+    job.write()
+  assert now[0] > disk.OFFLINE_LIMIT and job.resumable()
+
+
+def test_nothing_is_erased_when_the_first_piece_never_comes(image):
+  now, before = [0.], image.path.read_bytes()
+  image.fail[image.manifest['pieces'][0]['packed_sha256'] + '.zst'] = [OSError('gone')] * 1000
+  job = image.job(clock=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + s))
+  with pytest.raises(disk.DiskError, match='download'):
+    job.write()
+  assert image.path.read_bytes() == before
+
+
+@pytest.mark.parametrize('event', ['car', 'cancel'])
+def test_nothing_is_erased_when_the_owner_drives_off_during_the_first_download(image, event):
+  now, before, state = [0.], image.path.read_bytes(), {'off': True}
+  job = image.job(safe=lambda: state['off'], clock=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + 60))
+  original = image.source.piece
+
+  def piece(row):
+    raw = original(row)
+    if event == 'car':
+      state['off'] = False
+    else:
+      job.stopping = True
+    return raw
+
+  job.source = types.SimpleNamespace(release=image.release, piece=piece)
+  with pytest.raises((disk.DiskError, disk.Cancelled)):
+    job.write()
+  assert image.path.read_bytes() == before
+
+
+def test_erased_tables_and_the_marker_are_one_write(image):
+  job = image.job()
+  writes = []
+  original = job.device.write
+  job.device.write = lambda offset, data: (writes.append((offset, len(data))), original(offset, data))
+  job.device.erase_tables(job.marker())
+  assert writes[0] == (0, MIB) and job.resumable()
+
+
+def test_waits_for_the_car_and_for_wifi(image):
+  """Every trouble, before the first byte and in the middle. One wait is one step further."""
+  trouble, step = [(False, 'wifi'), (True, 'mobile'), (True, 'metered'), (False, 'none'), (True, 'none'), (True, 'wifi')], [0]
+  seen, written = [], []
+
+  def sleep(_):
+    seen.append(image.source.halt)
+    step[0] = min(step[0] + 1, len(trouble) - 1)
+
+  job = image.job(safe=lambda: trouble[step[0]][0], link=lambda: trouble[step[0]][1], sleep=sleep)
+  store = job.store
+
+  def counted(piece, raw):
+    assert trouble[step[0]][0]  # Never while driving.
+    store(piece, raw)
+    written.append(1)
+    if len(written) == 4:
+      step[0] = 0
+
+  job.store = counted
+  job.write()
+  job.verify()
+  assert image.content() == image.raw and len(seen) >= 10 and any(seen) and not image.source.halt
+  assert {entry['reason'] for entry in job.log if entry['state'] == 'paused'} >= {'car', 'mobile', 'metered', 'offline'}
+  assert job.log[-1]['state'] == 'running' and job.log[-1]['reason'] is None
+
+
+def test_a_download_that_ends_after_driving_off_waits_for_the_disk(image, monkeypatch):
+  off, results = [True], []
+
+  class Pool:
+    """Downloads that end in order, and the owner drives off while this one is awaited."""
+
+    def __init__(self, *_):
+      pass
+
+    def __exit__(self, *_):
+      pass
+
+    def __enter__(self):
+      return self
+
+    def submit(self, call, *args):
+      def result(timeout):
+        results.append(1)
+        off[0] = len(results) % 2 == 0
+        return call(*args)
+      return types.SimpleNamespace(result=result, done=lambda: True, cancel=lambda: None)
+
+  monkeypatch.setattr(disk, 'ThreadPoolExecutor', Pool)
+  job = image.job(safe=lambda: off[0], sleep=lambda s: off.__setitem__(0, True))
+  store = job.store
+  job.store = lambda piece, raw: (off[0] or pytest.fail('Written while driving'), store(piece, raw))
+  job.write()
+  assert image.content() == image.raw and len(results) == 9
+
+
+@pytest.mark.parametrize('reason', ['car', 'mobile'])
+@pytest.mark.parametrize('first', [True, False])
+def test_a_long_drive_is_not_the_servers_fault(image, reason, first):
+  """The download that was running is asked for again right after the wait, however long that was."""
+  now, away, stopped = [0.], [False], []
+  name = image.manifest['pieces'][0 if first else 4]['packed_sha256'] + '.zst'
+  opener = image.source.opener
+
+  @contextlib.contextmanager
+  def slow(url):
+    with opener(url) as response:
+      if url.endswith(name) and not stopped:
+        away[0] = True
+
+        def read(n):
+          for _ in range(1000):
+            if image.source.halt:
+              stopped.append(1)
+              return b'x'
+            time.sleep(.01)
+          pytest.fail('It went on')
+        yield types.SimpleNamespace(read=read)
+      else:
+        yield response
+
+  def sleep(seconds):
+    now[0] += 60
+    while not stopped:  # The download thread needs a moment of real time.
+      time.sleep(.005)
+    if now[0] > 3000:
+      away[0] = False
+
+  image.source.opener = slow
+  job = image.job(safe=lambda: not (away[0] and reason == 'car'), link=lambda: 'mobile' if away[0] and reason == 'mobile' else 'wifi',
+                  clock=lambda: now[0], sleep=sleep)
+  job.write()
+  assert stopped == [1] and now[0] < 3200 and image.content() == image.raw
+
+
+@pytest.mark.parametrize('event', ['car', 'cancel'])
+def test_the_last_look_is_right_before_the_first_write(image, event):
+  now, before, off = [0.], image.path.read_bytes(), [True]
+  job = image.job(safe=lambda: off[0], clock=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + 600))
+  read = job.device.read
+
+  def slow(offset, length):
+    if (offset, length) == (0, layout.HEAD):  # Reading the old table takes a while on a slow bridge.
+      off[0], job.stopping = event != 'car', event == 'cancel'
+    return read(offset, length)
+
+  job.device.read = slow
+  with pytest.raises((disk.DiskError, disk.Cancelled)):
+    job.write()
+  assert image.path.read_bytes() == before and image.source.halt
+
+
+@pytest.mark.parametrize('wait', [60, 1500, 3300])
+def test_a_drive_between_a_download_and_its_write_costs_no_patience(image, wait):
+  """Back home the first request may fail while the network comes up."""
+  now, off, failures = [0.], [True], []
+
+  def sleep(seconds):
+    now[0] += wait / 5
+    off[0] = now[0] > wait
+    time.sleep(.02)  # The download threads need a moment of real time.
+
+  job = image.job(safe=lambda: off[0], clock=lambda: now[0], sleep=sleep)
+  opener, store, stored = image.source.opener, job.store, []
+  names = [row['packed_sha256'] + '.zst' for row in image.manifest['pieces']]
+  late = set(names[4:]) - set(names[:4])  # The car starts when the fourth has arrived.
+  gate = job.gate
+
+  def look(online=False):
+    if len(stored) == 3 and not online and not failures:
+      off[0] = False
+      failures.append(1)
+    return gate(online)
+
+  @contextlib.contextmanager
+  def flaky(url):
+    if len(failures) == 1 and now[0] > wait:
+      failures.append(1)
+      raise OSError('no route')
+    with opener(url) as response:
+      if not failures and url.rsplit('/', 1)[1] in late:
+
+        def read(n):  # Still on the way when the car starts.
+          for _ in range(1000):
+            if image.source.halt:
+              return b'x'
+            time.sleep(.005)
+          pytest.fail('It went on')
+        yield types.SimpleNamespace(read=read)
+      else:
+        yield response
+
+  job.gate, job.store, image.source.opener = look, lambda piece, raw: (stored.append(1), store(piece, raw)), flaky
+  job.write()
+  assert len(failures) == 2 and image.content() == image.raw
+
+
+def test_the_wait_after_a_failure_also_stops_the_other_download(image):
+  """One download failed, the other still runs, and the network turns into mobile data meanwhile."""
+  link, halted, stuck, failed, waits = ['wifi'], [], threading.Event(), [], []
+  pieces = image.manifest['pieces']
+  opener = image.source.opener
+
+  @contextlib.contextmanager
+  def mixed(url):
+    if pieces[2]['packed_sha256'] in url and not failed:
+      assert stuck.wait(5)
+      failed.append(1)
+      raise OSError('reset')
+    with opener(url) as response:
+      if pieces[3]['packed_sha256'] in url and not stuck.is_set():
+        stuck.set()
+
+        def read(n):
+          for _ in range(1000):
+            if image.source.halt:
+              halted.append(link[0])
+              return b'x'
+            time.sleep(.005)
+          pytest.fail('It went on')
+        yield types.SimpleNamespace(read=read)
+      else:
+        yield response
+
+  def sleep(seconds):
+    waits.append(image.source.halt)
+    link[0] = 'wifi' if halted else 'mobile'
+    time.sleep(.01)
+
+  image.source.opener = mixed
+  job = image.job(link=lambda: link[0], sleep=sleep)
+  job.write()
+  assert halted == ['mobile'] and failed and waits[:2] == [False, True] and image.content() == image.raw
+
+
+def test_a_running_download_stops_with_the_permission(image):
+  reads = []
+
+  def read(n):
+    reads.append(n)
+    image.source.halt = len(reads) == 2
+    return b'x' * 100
+
+  image.source.opener = lambda url: contextlib.nullcontext(types.SimpleNamespace(read=read))
+  with pytest.raises(OSError, match='Paused'):
+    image.source.piece(image.manifest['pieces'][0])
+  assert len(reads) == 2
+  with pytest.raises(disk.Paused):  # Still not allowed: no connection at all.
+    image.source.manifest()
+  assert len(reads) == 2
+
+
+def test_the_list_of_pieces_waits_for_the_network_too(image, monkeypatch):
+  now = [0.]
+  image.fail['manifest.json'] = [OSError('gone'), OSError('gone')]
+  job = image.job(clock=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + s))
+  job.manifest = None
+  with pytest.raises(disk.DiskError, match='small'):
+    job.prepare()
+  monkeypatch.setattr(disk, 'smallest_disk', lambda manifest: job.device.size)
+  job.prepare()
+  assert job.manifest == image.manifest and job.log[0]['stage'] == 'check'  # The page knows this process from its first moment.
+  image.fail['manifest.json'] = [OSError('gone')] * 1000
+  with pytest.raises(disk.DiskError, match='download'):
+    job.prepare()
+
+
+def test_tables_are_read_back(image):
+  """A bridge that only says that it wrote."""
+  guids = {1: LINUX, 2: LINUX, 10: LINUX}
+  for ignored in ('head', 'tail'):
+    for action in ('erase', 'write'):
+      image.path.write_bytes(b'\xff' * (48 * MIB))
+      device = disk.Device(image.path, writable=True)
+      original = device.write
+      device.write = lambda offset, data, original=original, ignored=ignored: None if (offset == 0) == (ignored == 'head') else original(offset, data)
+      with pytest.raises(disk.DiskError, match='unreliable'):
+        if action == 'erase':
+          device.erase_tables()
+        else:
+          device.write_tables(*layout.build(PARTITIONS, device.size, LINUX, guids))
+      device.close()
+      if (action, ignored) == ('write', 'tail'):  # Without its backup the primary never appears.
+        assert layout.parse(image.path.read_bytes()[:MIB]) is None
+
+
+def test_mobile_data_is_never_used(image):
+  now, before = [0.], image.path.read_bytes()
+  job = image.job(link=lambda: 'mobile', clock=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + 60))
+  image.requests.clear()
+  with pytest.raises(disk.DiskError, match='waited: mobile'):
+    job.write()
+  assert not image.requests and image.path.read_bytes() == before
+
+
+def test_cancel(image):
+  job = image.job()
+  original = job.store
+
+  def store(piece, raw):
+    original(piece, raw)
+    job.stopping = True
+
+  job.store = store
+  with pytest.raises(disk.Cancelled):
+    job.write()
+  assert layout.parse(image.path.read_bytes()[:MIB]) is None and job.resumable()
+
+
+def damage(image, index):
+  offset = image.manifest['pieces'][index]['extents'][0][0]
+  with image.path.open('r+b') as stream:
+    stream.seek(offset)
+    byte = stream.read(1)
+    stream.seek(offset)
+    stream.write(bytes([byte[0] ^ 255]))
+
+
+def test_a_wrong_piece_is_written_once_more(image):
+  job = image.job()
+  job.write()
+  damage(image, 3)
+  job.verify()
+  assert image.content() == image.raw
+
+
+def test_a_disk_that_does_not_keep_its_data_is_refused(image):
+  job = image.job()
+  job.write()
+  store = job.store
+
+  def forgetful(piece, raw):
+    store(piece, raw)
+    job.device.flush()
+    damage(image, 3)
+
+  damage(image, 3)
+  job.store = forgetful
+  with pytest.raises(disk.DiskError, match='unreliable'):
+    job.verify()
+
+
+@pytest.mark.parametrize('change', [
+  lambda m: m['pieces'][0]['extents'][0].__setitem__(0, 0), lambda m: m['pieces'][0]['extents'][0].__setitem__(0, 1 << 40),
+  lambda m: m['pieces'][1]['extents'][0].__setitem__(0, MIB), lambda m: m['pieces'][0]['extents'][0].__setitem__(1, 100),
+  lambda m: m.update(version='2.0-test'), lambda m: m.update(root=2), lambda m: m['pieces'][0].update(size=5)])
+def test_manifest_must_stay_inside_the_image(image, change):
+  value = json.loads(image.files['manifest.json'])
+  change(value)
+  data = json.dumps(value).encode()
+  with pytest.raises((disk.DiskError, ValueError)):
+    disk.check_manifest(data, {**image.release, 'manifest': hashlib.sha256(data).hexdigest()})
+  with pytest.raises(disk.DiskError, match='image'):
+    disk.check_manifest(data, image.release)
+
+
+def test_tables_reach_the_very_end_of_the_disk(image):
+  guids = {1: LINUX, 2: LINUX, 10: LINUX}
+  for extra in (0, 512, 4096, 5 * 512):  # USB bridges report odd sizes.
+    image.path.write_bytes(b'\xff' * (48 * MIB + extra))
+    device = disk.Device(image.path, writable=True)
+    device.erase_tables()
+    device.write_tables(*layout.build(PARTITIONS, device.size, LINUX, guids))
+    device.close()
+    data = image.path.read_bytes()
+    assert layout.parse(data[:MIB])['partitions'][0]['end'] == layout.grown_end(len(data))
+    assert data[-512:-504] == b'EFI PART'
+    assert data[MIB:MIB + 4096] == b'\xff' * 4096
+
+
+# ---- Identity
+
+class Mounted:
+  def __init__(self, root):
+    self.root = root
+
+  @contextlib.contextmanager
+  def __call__(self, device, path, offset, size, gate):
+    assert (offset, size) == (8192 * 512, 24 * MIB)
+    yield self.root
+    gate()
+
+
+@pytest.fixture
+def prepared(image, tmp_path, monkeypatch):
+  root, state = tmp_path / 'root', tmp_path / 'state'
+  (root / 'boot/extlinux').mkdir(parents=True)
+  (root / 'etc').mkdir()
+  (root / 'opt/hl-jetson-usb').mkdir(parents=True)
+  (root / 'boot/extlinux/extlinux.conf').write_text('root=PARTUUID=' + PARTITIONS[0]['guid'] + '\n')
+  (root / 'etc/fstab').write_text(f'PARTUUID={PARTITIONS[0]["guid"]} /\nPARTUUID={PARTITIONS[2]["guid"]} /boot/efi\n')
+  image.manifest['root_guid_in'] = {'boot/extlinux/extlinux.conf': 1, 'etc/fstab': 1}
+  monkeypatch.setattr(disk, 'mounted', Mounted(root))
+  monkeypatch.setattr(disk, 'WORK', tmp_path / 'work')
+  monkeypatch.setattr(disk, 'as_comma', contextlib.nullcontext)
+  for name in ('register', 'activate', 'sweep', 'forget', 'abandon'):
+    monkeypatch.setattr(getattr(disk, name), '__defaults__', (contextlib.nullcontext,))
+  monkeypatch.setattr(disk.os, 'chown', lambda *_: None)
+  return types.SimpleNamespace(image=image, root=root, state=state)
+
+
+def test_finished_disk_is_paired_with_this_comma(prepared):
+  image, root, state = prepared.image, prepared.root, prepared.state
+  job = image.job()
+  job.write()
+  job.verify()
+  name = disk.finish(job, 'x', state)
+  table = layout.parse(image.path.read_bytes()[:MIB])
+  guids = {p['number']: p['guid'] for p in table['partitions']}
+  assert not {p['guid'] for p in PARTITIONS} & set(guids.values())
+  assert guids[1] in (root / 'boot/extlinux/extlinux.conf').read_text()
+  fstab = (root / 'etc/fstab').read_text()
+  assert guids[1] in fstab and guids[10] in fstab
+  machine = root / 'etc/machine-id'
+  assert re.fullmatch('[0-9a-f]{32}\n', machine.read_text()) and machine.stat().st_mode & 0o777 == 0o444
+  folder = root / 'opt/hl-jetson-usb'
+  assert (folder / 'host_key').stat().st_mode & 0o777 == 0o600 and 'PRIVATE KEY' in (folder / 'host_key').read_text()
+  config = json.loads((state / 'v3' / name / 'config.json').read_text())
+  assert v3_usb.identity(config, name) == ('jetlink', config['host'])
+  derived = manage_jetson.run(['ssh-keygen', '-y', '-P', '', '-f', str(folder / 'host_key')])
+  assert manage_jetson.public_key(derived) == config['host']
+  allowed = (folder / 'authorized_keys').read_text()
+  assert allowed.startswith('restrict,pty,from="192.168.60.1,192.168.55.100" ssh-ed25519 ')
+  assert manage_jetson.public_key((state / 'v3' / name / 'id_ed25519.pub').read_text()) in allowed
+  assert v3_usb.enrolled(state) and v3_usb.names(state) == ('nx', 'nano', name) and v3_usb.net.sharing_boards(state) == [name]
+  assert not any('host_key' in str(p) for p in (state / 'v3').rglob('*'))
+
+
+def fresh_root(prepared):
+  for path in [*(prepared.root / 'opt/hl-jetson-usb').iterdir(), prepared.root / 'etc/machine-id']:
+    path.unlink(missing_ok=True)
+  for path in ('boot/extlinux/extlinux.conf', 'etc/fstab'):
+    (prepared.root / path).write_text(f'{PARTITIONS[0]["guid"]}\n{PARTITIONS[2]["guid"] if "fstab" in path else ""}')
+
+
+def test_only_the_erased_disk_loses_its_pairing(prepared):
+  """Two SSDs in one enclosure have the same name and serial number. Both must keep working."""
+  image, state = prepared.image, prepared.state
+  manual = v3_usb.directory(state, 'nx')
+  manual.mkdir(parents=True)
+  (manual / 'config.json').write_text('{}')
+  names, contents, blank = [], {}, image.path.read_bytes()
+  for which in ('first', 'second', 'first'):
+    image.path.write_bytes(contents.get(which, blank))
+    fresh_root(prepared)
+    job = image.job(erased=lambda table: disk.forget(state, INFO, table))
+    job.write()
+    names.append(disk.finish(job, 'x', state))
+    job.device.close()
+    contents[which] = image.path.read_bytes()
+  # The first disk was made again: its old keys are the last ones to be tried.
+  assert v3_usb.names(state) == ('nx', 'nano', names[2], names[1], names[0])
+  assert (manual / 'config.json').read_text() == '{}'
+  # A copy on another SSD has the same table. Erasing the copy leaves the first one alone.
+  table = layout.parse(contents['first'][:MIB])['guid']
+  disk.forget(state, {**INFO, 'size': 1 << 40}, table)
+  assert v3_usb.names(state)[2] == names[2]
+  # A copy that even has the same size, in the same enclosure, cannot be told apart. The keys only move to the end.
+  disk.forget(state, {**INFO, 'serial': 'another enclosure'}, table)
+  assert v3_usb.names(state)[2] == names[1] and names[2] in v3_usb.names(state)[3:] and (v3_usb.directory(state, names[2]) / 'config.json').is_file()
+
+
+def test_registrations_of_erased_disks_do_not_pile_up(prepared):
+  """The four that were erased last stay, in that order. A copy of one of them counts as erased again."""
+  state, now = prepared.state, [1e9]
+  names = {letter: f'disk-{index:08x}' for index, letter in enumerate('ABCDEFG')}
+  for letter, name in names.items():
+    disk.register(state, name, manage_jetson.init_key(prepared.root / letter), INFO, f'table-{letter}', '1')
+  for letter in 'ABCDAEF':
+    disk.forget(state, INFO, f'table-{letter}')
+    for path in (state / 'v3').glob('disk-*/' + v3_usb.ERASED):
+      if path.stat().st_mtime > 1.1e9:  # Now has a coarse clock.
+        now[0] += 1
+        os.utime(path, (now[0], now[0]))
+  assert v3_usb.names(state)[2:] == tuple(names[letter] for letter in 'GFEAD')
+
+
+@pytest.mark.parametrize('how', ['lost', 'cancel', 'car'])
+def test_nothing_starts_after_a_problem_right_before_the_table(prepared, how):
+  image, state = prepared.image, prepared.state
+  off, now = [True], [0.]
+  job = image.job(safe=lambda: off[0], clock=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + 600))
+  job.write()
+  real, before = job.device.read, None
+
+  def read(offset, length):
+    nonlocal before
+    if offset < 40 * MIB:
+      return real(offset, length)
+    before = image.path.read_bytes()
+    if how == 'lost':
+      raise disk.DiskError('lost')
+    off[0], job.stopping = how != 'car', how == 'cancel'
+    return real(offset, length)
+
+  job.device.read = read
+  with pytest.raises((disk.DiskError, disk.Cancelled)):
+    disk.finish(job, 'x', state)
+  assert v3_usb.names(state) == v3_usb.BOARDS and image.path.read_bytes() == before and layout.parse(before[:MIB]) is None
+
+
+@pytest.mark.parametrize('broken', ['read', 'different'])
+def test_a_disk_that_may_boot_stays_paired(prepared, broken):
+  image, state = prepared.image, prepared.state
+  job = image.job()
+  job.write()
+  original, written = job.device.write, []
+
+  def write(offset, data):
+    original(offset, data)
+    if offset == 0:
+      written.append(1)
+      if broken == 'read':
+        job.device.read = lambda *_: (_ for _ in ()).throw(disk.DiskError('lost'))
+      else:
+        job.device.read = lambda offset, length: b'\0' * length
+
+  job.device.write = write
+  with pytest.raises(disk.DiskError, match='lost' if broken == 'read' else 'unreliable'):
+    disk.finish(job, 'x', state)
+  assert written and layout.parse(image.path.read_bytes()[:MIB]) and v3_usb.enrolled(state)
+
+
+def test_a_power_cut_before_the_table_leaves_no_registration(prepared, monkeypatch):
+  """Nothing cleans up then. The next attempt does."""
+  image, state = prepared.image, prepared.state
+  job = image.job()
+  job.write()
+  monkeypatch.setattr(disk, 'personalize', lambda *_: (_ for _ in ()).throw(KeyboardInterrupt))
+  real = disk.abandon
+  monkeypatch.setattr(disk, 'abandon', lambda *_: None)
+  with pytest.raises(KeyboardInterrupt):
+    disk.finish(job, 'x', state)
+  left = v3_usb.names(state)[-1]
+  assert left.startswith('disk-') and not v3_usb.enrolled(state)
+  monkeypatch.setattr(disk, 'abandon', real)
+  disk.sweep(state)
+  assert v3_usb.names(state) == v3_usb.BOARDS
+
+
+@pytest.mark.parametrize('when', ['first', 'mounted'])
+def test_driving_off_before_the_setup_changes_nothing(prepared, monkeypatch, when):
+  image, state = prepared.image, prepared.state
+  now, off = [0.], [True]
+  job = image.job(safe=lambda: off[0], clock=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + 600))
+  job.write()
+  before = {p: p.read_bytes() for p in prepared.root.rglob('*') if p.is_file()}
+  mount = disk.mounted
+
+  @contextlib.contextmanager
+  def slow(*args):
+    with mount(*args) as root:
+      off[0] = when == 'first'
+      yield root
+      off[0] = False
+
+  off[0] = when != 'first'
+  monkeypatch.setattr(disk, 'mounted', slow)
+  with pytest.raises(disk.DiskError, match='waited'):
+    disk.finish(job, 'x', state)
+  assert before == {p: p.read_bytes() for p in prepared.root.rglob('*') if p.is_file()} and not v3_usb.enrolled(state)
+  assert layout.parse(image.path.read_bytes()[:MIB]) is None
+
+
+def test_a_failed_setup_leaves_no_table_and_no_pairing(prepared, monkeypatch):
+  image, state = prepared.image, prepared.state
+  job = image.job()
+  job.write()
+  (prepared.root / 'etc/fstab').write_text('nothing here\n')
+  with pytest.raises(disk.DiskError, match='image'):
+    disk.finish(job, 'x', state)
+  assert layout.parse(image.path.read_bytes()[:MIB]) is None and v3_usb.names(state) == v3_usb.BOARDS
+  assert not v3_usb.enrolled(state)
+
+
+def test_release_file_is_checked(tmp_path):
+  path = tmp_path / 'image.json'
+  assert disk.load_release(path) is None
+  for value in ({}, {'format': 2}, {'format': 1, 'version': '../x', 'manifest': 'a' * 64}, {'format': 1, 'version': '1.0-1', 'manifest': 'zz'}):
+    path.write_text(json.dumps(value))
+    assert disk.load_release(path) is None
+  path.write_text(json.dumps({'format': 1, 'version': '1.0-1', 'manifest': 'a' * 64}))
+  assert disk.load_release(path)['version'] == '1.0-1'
+
+
+@pytest.mark.parametrize('kind,metered,expected', [
+  ('wifi', 'no', 'wifi'), ('ethernet', 'no (guessed)', 'wifi'), ('gsm', 'no', 'mobile'), ('wifi', 'yes (guessed)', 'metered'), ('ppp', '', 'mobile')])
+def test_network_kind(kind, metered, expected):
+  def command(*args, **_):
+    return json.dumps([{'dev': 'x0'}]) if args[0] == 'ip' else kind if 'GENERAL.TYPE' in args else metered
+  assert disk.network(command) == expected
+
+
+def test_network_missing():
+  def command(*args, **_):
+    raise RuntimeError
+  assert disk.network(command) == 'none'
+
+
+def test_status_words_exist_for_every_code():
+  text = Path(disk.__file__).read_text()
+  import re
+  codes = set(re.findall(r"DiskError\('([a-z-]+)'", text)) | {'unexpected', 'stopped', 'busy', 'open'}
+  page = (Path(disk.__file__).parents[2] / 'openpilot/selfdrive/carrot/web/js/translations/ko.js').read_text()
+  missing = [code for code in codes if f'jetson_disk_error_{code.replace("-", "_")}' not in page]
+  assert not missing

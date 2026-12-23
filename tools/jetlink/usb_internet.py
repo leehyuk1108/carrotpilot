@@ -14,6 +14,14 @@ import signal
 import subprocess
 import time
 
+try:
+  from . import host_link
+except ImportError:
+  try:
+    import host_link
+  except ImportError:
+    host_link = None  # The protected V2 image installs this file alone for its "peer" action.
+
 STATE = Path('/data/hl-jetson')
 GADGET = Path('/sys/kernel/config/usb_gadget/jetlink')
 NETWORK = ipaddress.ip_network('192.168.60.0/24')
@@ -21,6 +29,7 @@ GATEWAY = '192.168.60.1'
 CHAIN = 'HL_JETSON_NET'
 STATUS = Path('/dev/shm/hl-jetson-internet.json')
 REMOTE = '/run/carrot-data/hl-network/usb_internet.py'
+DISK = re.compile('disk-[0-9a-f]{8}')  # The pairing of a Jetson disk that this comma made.
 
 
 def run(args, timeout=15):
@@ -36,8 +45,15 @@ def interface(value):
   return value
 
 
+def gateway_for(peer):
+  """The comma's own address on the link that reaches this Jetson."""
+  return host_link.COMMA if host_link and peer == host_link.JETSON else GATEWAY
+
+
 def peer_address(value):
   addr = ipaddress.ip_address(value)
+  if host_link and str(addr) == host_link.JETSON:
+    return host_link.JETSON
   if addr not in NETWORK or str(addr) in (str(NETWORK.network_address), str(NETWORK.broadcast_address), GATEWAY):
     raise ValueError('Not a mobile USB peer')
   return str(addr)
@@ -64,6 +80,32 @@ def cable(command=run, gadget=GADGET, net=Path('/sys/class/net')):
       except (ValueError, KeyError):
         continue
   return name, list(dict.fromkeys(peers))[:8]
+
+
+def attached():
+  """The network of the selected wiring."""
+  return host_link.cable() if host_link and host_link.selected() else cable()
+
+
+def links(recover=False):
+  """Networks to look for the Jetson on, one at a time. An explicit command goes on to the direction that is not in
+  use only when the first one had no Jetson to log in to: looking there configures an interface."""
+  if not recover:
+    yield attached()
+    return
+  failure, found = None, False
+  for present, network in ((lambda: True, cable), (host_link.find, host_link.cable)):
+    try:
+      if not present():
+        continue
+      link = network()
+    except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
+      failure = error
+      continue
+    found = True
+    yield link
+  if not found:
+    raise failure or ConnectionError('No Jetson on USB')
 
 
 def mobile_candidates():
@@ -137,7 +179,8 @@ class Router:
 
   def apply(self, usb, wan, peer, dns):
     identity = (usb, wan, peer, tuple(dns))
-    if identity == self.current:
+    # A Jetson that returns before the next poll reuses the interface name, but its new interface does not forward.
+    if identity == self.current and (self.proc / interface(usb) / 'forwarding').read_text().strip() == '1':
       return
     self.close()
     for backend in ('iptables-legacy', 'iptables'):
@@ -247,8 +290,36 @@ def publish(state, **details):
   temporary.replace(STATUS)
 
 
+def sharing_boards(state):
+  return [path.parent.name for path in sorted((state / 'v3').glob('*/internet.enabled'))
+          if path.is_file() and (path.parent.name in ('nx', 'nano') or DISK.fullmatch(path.parent.name))]
+
+
+def enabled(state):
+  return (state / 'usb-internet.enabled').is_file() or bool(sharing_boards(state))
+
+
+def routing_peer(state, usb, peers, ssh, paired):
+  try:
+    from . import v3_usb
+  except ImportError:
+    import v3_usb
+  for board in sharing_boards(state):
+    try:
+      return v3_usb.connect(state, board, (usb, peers))
+    except ConnectionError:
+      continue
+  if (state / 'usb-internet.enabled').is_file():
+    paired(state)
+    for host in peers:
+      if authenticated(host, ssh):
+        return host, None
+  raise ValueError('No paired Jetson on USB')
+
+
 def daemon():
   from manage_jetson import paired_config, ssh
+  from v3_usb import peer_network
   def stop(*_):
     raise SystemExit(0)
   signal.signal(signal.SIGTERM, stop)
@@ -259,18 +330,19 @@ def daemon():
     try:
       while True:
         try:
-          if not (STATE / 'usb-internet.enabled').is_file():
-            raise ValueError('USB Internet sharing is disabled')
-          paired_config(STATE)
-          usb, peers = cable()
+          if not enabled(STATE):
+            return
+          usb, peers = attached()
           wan, dns = uplink(usb)
-          peer = next((host for host in peers if authenticated(host, ssh)), None)
-          if peer is None:
-            raise ValueError('No paired Jetson on USB')
+          peer, cmd = routing_peer(STATE, usb, peers, ssh, paired_config)
           router.apply(usb, wan, peer, dns)
-          result = ssh(STATE, peer, ['sudo', '-n', '/usr/bin/python3', REMOTE, 'peer',
-                                    '--gateway', GATEWAY, '--dns', *dns, '--epoch', str(int(time.time()))], timeout=55)
-          publish('connected', peer=peer, usb=usb, uplink=wan, peer_configuration=json.loads(result))
+          if cmd is not None:
+            configuration = peer_network(cmd, dns)
+          else:
+            result = ssh(STATE, peer, ['sudo', '-n', '/usr/bin/python3', REMOTE, 'peer',
+                                      '--gateway', GATEWAY, '--dns', *dns, '--epoch', str(int(time.time()))], timeout=55)
+            configuration = json.loads(result)
+          publish('connected', peer=peer, usb=usb, uplink=wan, peer_configuration=configuration)
         except (OSError, ValueError, KeyError, RuntimeError, subprocess.SubprocessError) as error:
           router.close()
           publish('waiting', reason=str(error)[-600:])
@@ -288,7 +360,7 @@ def authenticated(host, ssh):
 
 
 def start_service():
-  if not (STATE / 'usb-internet.enabled').is_file():
+  if not enabled(STATE):
     return
   source = Path(__file__).with_name('hl-jetson-internet.service')
   target = Path('/run/systemd/system/hl-jetson-internet.service')

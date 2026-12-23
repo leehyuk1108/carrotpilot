@@ -1,0 +1,197 @@
+"""Negotiated ssikssik V3 over USB. Keep WIP-FR's full modeld IPC and legacy USB client."""
+import math
+import time
+
+import numpy as np
+
+from openpilot.common import jetson_models as choices
+from openpilot.selfdrive.modeld.jetlink.contracts import contract_id, validate_model_spec
+from openpilot.selfdrive.modeld.jetlink.mac import PreparationDeferred, PreparationTransport
+from openpilot.selfdrive.modeld.jetlink.selection import check_loaded
+from jetlink import protocol as P
+from jetlink.client import EngineMissing, JetlinkClient, _as_bytes
+from jetlink.transport.base import LinkError
+
+# ssikssik/ssikssik-pilot 35df95efd, jetlink_repo/jetlink/{client,protocol}.py
+NAV_MAP, REUSE_MAP = 1 << 4, 1 << 5
+# These exports need the comma-side resolver in jetson_pick.rs::server_fetch.
+LOCAL_EXPORTS = frozenset({'N16 KR T6w5 (v9)', 'LS2 Nav v2 A0', 'LS2 Nav L10B', 'Behavior Conditioning', 'ETCW Driving'})
+
+
+def usb_hello(version, msg_type, obj):
+  if version == 3 and msg_type == P.Msg.HELLO_REQ:
+    return {**obj, 'client': {**obj['client'], 'ssikssik_n16': 1, 'ssik_n16': 1}}
+  return obj
+
+
+class OrinPreparation(PreparationTransport):
+  def __init__(self, transport, check, fetch):
+    super().__init__(transport, check)
+    self.fetch = fetch
+
+  def send_json(self, msg_type, seq, obj):
+    if self.fetch and msg_type == P.Msg.ENGINE_REQ:
+      obj = {**obj, 'fetch': True}
+    return super().send_json(msg_type, seq, obj)
+
+
+class OrinClient(JetlinkClient):
+  orin_v3 = False
+  _last_map = None
+
+  def _dispatch(self, msg):
+    super()._dispatch(msg)
+    if self.orin_v3 and msg.msg_type == P.Msg.ENGINE_RESP and (self._engine_state or {}).get('state') == 'need_upload':
+      raise EngineMissing('Jetson requested a local model')
+
+  def _upload(self, onnx_path, nbytes, chunk):
+    if self.orin_v3:
+      if not 0 < chunk <= 4 << 20:
+        raise LinkError('Invalid Orin upload chunk size')
+      if onnx_path.stat().st_size != nbytes:
+        raise LinkError('Orin upload file size changed')
+    super()._upload(onnx_path, nbytes, chunk)
+
+  def infer_begin(self, warped, packed, frame_id=0, reset=False, want_state=False, deadline=None):
+    if not self.orin_v3 or self.spec is None or 'nav_map' not in self.spec.input_shapes:
+      return super().infer_begin(warped, packed, frame_id, reset, want_state, deadline)
+    if self.dead or self._protocol_version() != 3:
+      raise LinkError('V3 navigation session unavailable')
+    # IPC carries 12 scalars, float pixels and 47 guidance values. V3 carries
+    # 59 floats followed by an optional byte map. Always request real hidden
+    # outputs: WIP-FR's raw output consumers expect the complete graph.
+    images = _as_bytes(warped, self.spec.warped_nbytes, 'warped')
+    data = np.frombuffer(_as_bytes(packed, self.spec.packed_nbytes, 'packed'), np.float32)
+    pixels = data[12:-47]
+    if pixels.size != 65536 or not np.isfinite(data).all() or pixels.min() < 0 or pixels.max() > 255:
+      raise LinkError('Invalid Orin navigation input')
+    current = pixels.astype(np.uint8).tobytes()
+    reuse = not reset and current == self._last_map
+    flags = (P.Flag.RESET_QUEUES if reset else 0) | (P.Flag.WANT_STATE if want_state else 0) | P.Flag.WANT_HIDDEN
+    flags |= REUSE_MAP if reuse else NAV_MAP
+    parts = (P.pack_infer_req(frame_id, flags), images, data[:12].tobytes(), data[-47:].tobytes())
+    if not reuse:
+      parts += (current,)
+    seq = self._next_seq()
+    self._infer_started, self._infer_frame_id, self._infer_flags = time.monotonic(), frame_id, flags
+    try:
+      self.t.send(P.Msg.INFER_REQ, seq, parts, timeout=self.deadline if deadline is None else deadline)
+    except LinkError:
+      self.dead = True
+      raise
+    self._last_map = current
+    return seq
+
+
+def needs_switch():
+  return choices.selection()[1] is not None and choices.parked()
+
+
+def wait_for_choice(client, peer, connected, progress):
+  # Keep the USB session alive while waiting for a first choice, a retry,
+  # or a parked window. Never request an unrelated fallback engine.
+  while connected():
+    approved, pending, _ = choices.selection()
+    if (approved and approved['sha'] == peer['loaded']) or ((pending or approved) and choices.parked()):
+      return peer
+    progress('waiting', None, 'Waiting for a Jetson model selection or park')
+    time.sleep(1.)
+    state = client.state()
+    if isinstance(state, dict) and 'loaded' in state:
+      peer = {**peer, 'loaded': state['loaded']}
+  raise PreparationDeferred('Jetson disconnected')
+
+
+def prepare_orin(client, peer, connected, progress):
+  """Only a parked request may replace the last successfully warmed choice."""
+  approved, request, _ = choices.selection()
+  new = request is not None and choices.parked()
+  target = request if new else approved
+  if not target:
+    raise PreparationDeferred('Select a V3 Jetson model in web settings while parked')
+  sha = target['sha']
+  row = choices.MODELS[sha]
+  setup = new or peer.get('loaded') != sha
+  stage = 'load'
+  last_fraction = None
+  last_update = time.monotonic()
+
+  def check():
+    if not connected():
+      raise PreparationDeferred('Jetson disconnected')
+    if setup and not choices.parked():
+      raise PreparationDeferred('Waiting for park or ignition off')
+    if new and choices.read('requested') != request:
+      raise PreparationDeferred('Jetson request changed')
+    # Keep setup visible even when a long TensorRT step reports no new progress.
+    if time.monotonic() - last_update >= 1:
+      report(stage, last_fraction)
+
+  def report(phase, fraction=None, message=''):
+    nonlocal stage, last_update, last_fraction
+    stage = phase if phase in ('mirror', 'download', 'verify', 'upload', 'patch', 'parse', 'build', 'load', 'warmup') else 'build'
+    if not isinstance(fraction, (float, int)) or not math.isfinite(fraction) or not 0 <= fraction <= 1:
+      fraction = None
+    last_fraction, last_update = fraction, time.monotonic()
+    progress(stage, fraction, row['name'])
+
+  original = client.t
+  client.orin_v3 = True
+  client._last_map = None
+  from openpilot.selfdrive.modeld.jetlink.orin_download import mirror_url, model_file
+  mirror = mirror_url()
+  fetch = not mirror and peer.get('loaded') != sha and row['name'] not in LOCAL_EXPORTS
+  client.t = OrinPreparation(original, check, fetch)
+  try:
+    check()
+    report('load')
+    args = {'progress': report, 'build_timeout': 900 if setup else 30}
+    try:
+      spec = client.ensure_engine(sha, row['size'], **args)
+    except EngineMissing:
+      if not setup:
+        raise PreparationDeferred('Jetson cache missing, park before installation') from None
+      if client._engine_state.get('sha256') not in (None, sha):
+        raise LinkError('Jetson requested a different model') from None
+      check()
+      report('verify')
+      path = model_file(row, check, report, mirror=mirror)
+      check()
+      report('upload', 0.)
+      # ENGINE_REQ already owns the upload slot. Do not send a second
+      # request while the server is waiting for UPLOAD_CHUNK.
+      client._upload(path, row['size'], int(client._engine_state.get('chunk') or (4 << 20)))
+      report('build')
+      client._await_ready(900)
+      spec = client.spec = client._engine_spec(sha, 4, expected_nbytes=row['size'])
+    report('verify')
+    validate_model_spec(spec, orin_v3=True)
+    if spec.sha256 != sha:
+      raise ValueError('Orin returned another model')
+    fingerprint = contract_id(spec)
+    if not new and approved.get('contract') != fingerprint:
+      raise ValueError('Approved Orin model contract changed')
+    images = np.zeros(spec.warped_shape, np.uint8)
+    packed = np.zeros(spec.packed_nelem, np.float32)
+    for frame in range(10):
+      check()
+      report('warmup', frame / 10)
+      client.infer(images, packed, frame, reset=True)
+    state = client.state()
+    if not isinstance(state, dict) or state.get('loaded') != sha:
+      raise ValueError('Jetson did not confirm the warmed model')
+    check_loaded(client, state)
+    check()
+    if new and not choices.approve(request, fingerprint):
+      raise PreparationDeferred('Jetson request or park state changed')
+  except PreparationDeferred:
+    raise
+  except Exception:
+    if new:
+      check()
+      choices.save('failed', {**request, 'stage': stage})
+    raise
+  finally:
+    client.t = original
+    client.progress_cb = None
+    client._should_stop = lambda: False

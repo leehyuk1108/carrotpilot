@@ -681,14 +681,18 @@ In modes `EnableRadarTracks=1`–`3`, a confirmed departing front lead can recei
 
 Display contains 36 settings. External-HUD settings control the layout and output of separate display hardware.
 
-`ClusterHud` (External HUD Display) switches a **direct USB HUD or a registered ESP32-S3 Wi-Fi HUD** on or off. A HUD connected to Jetson starts automatically even when this value is `0`, and normally turns its display off with ignition. Use the existing always-on `ClusterHudDebug` modes to keep it visible offroad. Brightness and layout settings also apply to the Jetson HUD.
+Enable `ClusterHud`, then choose **Display → External HUD → Basic → Display host** (`ClusterHudOutput`). While parked, select comma (`0`, default) or Jetson (`1`) and connect the TURZX 9.2-inch USB cable to that device. Use comma for ESP32-S3 Wi-Fi displays.
+
+When one hub carries both the TURZX and the Jetson (the comma is the USB host), keep this on **comma**. That wiring is not a menu setting: change it while parked with the commands in the [comma-host wiring guide](../../jetlink_comma_host.md) (Korean).
+
+Jetson output requires the WIP-FR cluster service and a paired V3 USB connection. The Jetson renders the cluster locally. Both hosts share the layout, brightness, rotation, theme, vehicle fields, camera and FPS settings. Driving model selection stays independent. Auto on Jetson uses JPEG. Both H264 choices use software encoding. After ACC startup, the custom cluster (`ClusterHudDisplayMode` value `3`) shows the existing welcome while offroad and switches to driving information onroad. Removing power ends the display. A disconnected Jetson does not switch to comma automatically. The separate legacy V2 Jetson HUD retains its own behavior.
 
 S3 Wi-Fi output requires a TURZX 9.2-inch display, a powered hub, and C4/S3 on the same 2.4 GHz network. Follow the [initial registration instructions](../../../tools/esp32s3_display/README.md) to register once over USB or import the registration file from the phone setup page. A registered S3 reconnects after reboot or an IP change. This path defaults to JPEG quality 50 and a 15 FPS target regardless of `ClusterHudEncoder`, allowing up to 10 FPS while the eGPU is active (direct USB keeps its 5 FPS cap). Actual speed depends on image content and wireless conditions; C4 vehicle measurements remain separate. Remove the registration file and restart HUD to restore direct USB output.
 
 The [NAS installer and setup guide](https://upload.shind0.synology.me/models/carrot-s3/index.html) provides the N16R8 board checklist, wiring, browser firmware installation, phone/C4 registration and firmware ZIP. S3 1.1.0 confirms and retries shutdown; updating preserves existing registration.
 
 
-The Jetson HUD shows the highest internal sensor temperature below `jetSON`, or in the upper-right corner in full-screen navigation/graph modes. If temperature data has not refreshed for three seconds, it shows `--°C`. A top-strip temperature warning starts 5°C below each sensor's configured thermal limit; reaching that limit shows an overheating warning. For example, a device configured to throttle at 99°C warns from 94°C. Check the fan and ventilation when warned. Vehicle driving alerts take precedence, and Jetson temperature remains separate from device temperature/memory statistics. This feature requires updated Jetson HUD software.
+The V2 Jetson HUD shows the highest internal sensor temperature below `jetSON`, or in the upper-right corner in full-screen navigation/graph modes. If temperature data has not refreshed for three seconds, it shows `--°C`. A top-strip temperature warning starts 5°C below each sensor's configured thermal limit; reaching that limit shows an overheating warning. For example, a device configured to throttle at 99°C warns from 94°C. Check the fan and ventilation when warned. Vehicle driving alerts take precedence, and Jetson temperature remains separate from device temperature/memory statistics. This feature requires updated Jetson HUD software.
 
 With `CarrotVisionEnabled` on, the external HUD and web camera view can be used together. Simultaneous video use may increase device load. See the [Carrot Web guide](carrot-web.md).
 
@@ -699,7 +703,7 @@ With `CarrotVisionEnabled` on, the external HUD and web camera view can be used 
 | Information | `NewUiLeadInfo`, `ShowDebugUI`, `ShowTpms`, `ShowDateTime`, `ShowPathEnd`, `ShowDeviceState`, `ShowLaneInfo`, `ShowRadarInfo`, `ShowRouteInfo`, `ShowPlotMode` | Debug, tire, time, lane, radar, and route information, C4 new ui lead relative speed and distance |
 | Path | `ShowPathMode`, `ShowPathColor`, `ShowPathColorCruiseOff`, `ShowPathModeLane`, `ShowPathColorLane` | Path shape and color by driving state |
 | Brightness/on-road view | `ShowCustomBrightness`, `ShowModelView`, `ShowCameraWithCluster` | Brightness, camera/model composition, and the on-device camera while the external HUD is connected |
-| External HUD | `ClusterHud`, `ClusterHudBrightness`, `ClusterHudOrientation`, and related `ClusterHud*` settings, `NavdyAmbientDarkOff` | Supported TURZX HUD layout, live brightness, screen rotation, camera, radar, and encoder options; Navdy ambient off on unlit dark roads |
+| External HUD | `ClusterHud`, `ClusterHudOutput`, `ClusterHudBrightness`, `ClusterHudOrientation`, and related `ClusterHud*` settings, `NavdyAmbientDarkOff` | Supported TURZX HUD layout, live brightness, screen rotation, camera, radar, and encoder options; Navdy ambient off on unlit dark roads |
 
 For RAV4 2022 with the ARS display stream, `ShowRadarInfo=3` on the standard device
 driving screen also shows adjacent-lane objects separately from control leads. Modes 1/2

@@ -1,0 +1,30 @@
+[Unit]
+Description=WIP-FR Jetson USB cluster
+After=local-fs.target hl-cluster-xorg.service
+Wants=hl-cluster-xorg.service
+StartLimitIntervalSec=0
+
+[Service]
+User=jetlink
+SupplementaryGroups=plugdev video render
+StateDirectory=hl-cluster
+StateDirectoryMode=0700
+WorkingDirectory=/run/hl-cluster
+Environment=DISPLAY=:1 XAUTHORITY=/run/carrot-jetlink-xorg/Xauthority
+Environment=TZ=Asia/Seoul OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 LANG=C.UTF-8
+ExecStartPre=/usr/bin/touch /run/hl-cluster/active
+ExecStart=/opt/carrot-jetlink/venv/bin/python3 -Bsu /opt/hl-cluster/tools/jetlink/jetson_v3/cluster_host.py
+ExecStopPost=/usr/bin/rm -f /run/hl-cluster/connected /run/hl-cluster/active
+Nice=12
+Restart=always
+RestartSec=1
+TimeoutStopSec=5
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/run/hl-cluster /dev/shm
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target
