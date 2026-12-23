@@ -329,6 +329,32 @@ def test_starting_the_car_keeps_the_welcome_until_the_driving_layout_has_its_dat
   assert run(d, c, S.LEAVE_SLOW_S, onroad=True, park=True, hold=hold, layout_ready=True) is None
 
 
+def test_reversing_right_after_starting_does_not_wait_for_the_welcome(tmp_path):
+  d, c = director(tmp_path), Clock()
+  hold = (S.WELCOME, c.epoch + 45.0)
+  run(d, c, 3.0, onroad=False, hold=hold, door_open=True)
+  run(d, c, 1.0, onroad=True, park=True, hold=hold, layout_ready=False)
+  passing = run(d, c, 0.2, onroad=True, reverse=True, hold=hold, layout_ready=False)
+  assert passing.leave == 0.0, "from P to D the lever only passes through R"
+  held = run(d, c, 1.0, onroad=True, hold=hold, layout_ready=False)
+  assert held.kind == S.WELCOME and held.leave == 0.0
+  going = run(d, c, S.REVERSE_AFTER_S + 0.35, onroad=True, reverse=True, hold=hold, layout_ready=False)
+  assert going.under == S.LAYOUT and going.leave > 0.0
+  assert run(d, c, S.LEAVE_S + 0.1, onroad=True, reverse=True, hold=hold, layout_ready=False) is None
+
+
+def test_reversing_hurries_a_welcome_that_is_already_leaving(tmp_path):
+  d, c = director(tmp_path), Clock()
+  hold = (S.WELCOME, c.epoch + 45.0)
+  run(d, c, 3.0, onroad=False, hold=hold, door_open=True)
+  before = run(d, c, 0.3, onroad=True, park=True, hold=hold)
+  leaves = [d.update(c.frame(0.05, onroad=True, reverse=True, hold=hold)) for _ in range(20)]
+  leaves = [s.leave for s in leaves if s is not None]
+  assert 0.0 < before.leave < leaves[0] and leaves == sorted(leaves), "it never comes back"
+  assert max(b - a for a, b in zip(leaves, leaves[1:], strict=False)) < 0.11, "and never jumps"
+  assert len(leaves) < 16
+
+
 def test_the_wait_for_the_driving_layout_has_a_ceiling(tmp_path):
   d, c = director(tmp_path), Clock()
   hold = (S.WELCOME, c.epoch + 45.0)

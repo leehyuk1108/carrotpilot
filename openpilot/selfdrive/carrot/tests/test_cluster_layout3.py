@@ -1304,7 +1304,7 @@ def test_the_driving_layout_is_drawn_once_under_a_settled_welcome(monkeypatch):
   r = Draw()
   r.__dict__["_l3_anim"] = types.SimpleNamespace(update=lambda *a: None)
   r.__dict__["_l2_smoother"] = types.SimpleNamespace(update=lambda *a: None)
-  for step in ("bsd", "scene", "rear", "engage", "left", "hold", "pedals", "sign", "clock", "turn", "route", "music",
+  for step in ("bsd", "scene", "engage", "left", "hold", "pedals", "sign", "clock", "turn", "route", "music",
                "curtain", "shift", "arrows", "nav_signal", "alert"):
     setattr(r, f"_l3_{step}", lambda state, view, step=step: calls.append(step))
 
@@ -1318,11 +1318,11 @@ def test_the_driving_layout_is_drawn_once_under_a_settled_welcome(monkeypatch):
   settled = S.Screen(S.WELCOME, 1.0, None, t=S.LAYOUT_WARM_AFTER_S + 0.5)
   assert frame(rising) == ["screen"], "nothing drawn under the welcome while it rises in"
   first = frame(settled)
-  assert first[-1] == "screen" and first[:2] == ["bsd", "scene"] and len(first) == 18, "the layout, then the welcome"
+  assert first[-1] == "screen" and first[:2] == ["bsd", "scene"] and len(first) == 17, "the layout, then the welcome"
   assert frame(settled) == ["screen"], "once"
   r2 = Draw()
   r2.__dict__.update({k: r.__dict__[k] for k in ("_l3_anim", "_l2_smoother")})
-  for step in ("bsd", "scene", "rear", "engage", "left", "hold", "pedals", "sign", "clock", "turn", "route", "music",
+  for step in ("bsd", "scene", "engage", "left", "hold", "pedals", "sign", "clock", "turn", "route", "music",
                "curtain", "shift", "arrows", "nav_signal", "alert"):
     setattr(r2, f"_l3_{step}", lambda state, view: None)
   r2.__dict__["cluster_screen"] = None

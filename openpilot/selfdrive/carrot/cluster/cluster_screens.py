@@ -62,6 +62,7 @@ WELCOME_QUIET_S = 180.0     # no welcome for a door opened this soon after a dri
 # before the drive view filled in ("어두워지다가 멈췄다가 좀 있다가"). The wait has a ceiling for a car or model
 # that never comes up.
 LAYOUT_WAIT_MAX_S = 12.0
+REVERSE_AFTER_S = 0.25      # in R this long (cluster_reverse), a screen waits for nothing and leaves in LEAVE_S
 # The driving layout's first frame loads its pictures and fonts (1.2 s on the comma 4, cluster_layout3_draw): it is
 # drawn once under a welcome or summary that has settled (its rise in and the panel's wake fade done) and covers it.
 LAYOUT_WARM_AFTER_S = 3.0
@@ -669,6 +670,7 @@ class Frame:
   epoch_s: float                   # wall clock
   onroad: bool
   park: bool = False               # gear P
+  reverse: bool = False            # gear R
   door_open: bool = False
   speed_mps: float = 0.0
   fuel_counter: int | None = None
@@ -790,6 +792,7 @@ class ScreenDirector:
     self._leave_at: float | None = None
     self._leave_under = LAYOUT
     self._leave_s = LEAVE_S
+    self._reverse_since: float | None = None    # monotonic
     self._layout_at: float | None = None        # the last frame the driving layout was drawn
     self._blank_until = -1e9
     self._quiet_path = QUIET_PATH if hold_path == HOLD_PATH else None
@@ -921,6 +924,12 @@ class ScreenDirector:
     if f.onroad:
       self._track_onroad(f, dt)
 
+    if not (f.onroad and f.reverse):
+      self._reverse_since = None
+    elif self._reverse_since is None:
+      self._reverse_since = f.now
+    reversing = self._reverse_since is not None and f.now - self._reverse_since >= REVERSE_AFTER_S
+
     kind, data = None, None
     # the preview never covers the driving layout: offroad, or in P
     preview = f.preview in PREVIEW_SCREENS and (not f.onroad or f.park)
@@ -941,8 +950,9 @@ class ScreenDirector:
     elif kind == PARK:
       data = self._park_data(f) or sample_park(f.epoch_s)
 
-    # starting the car: an offroad screen stays, with its last data, until the driving layout can show something
-    if (kind is None and f.onroad and not f.layout_ready and self._shown in (WELCOME, SUMMARY)
+    # starting the car: an offroad screen stays, with its last data, until the driving layout can show something; the
+    # reversing screen can without the road
+    if (kind is None and f.onroad and not (f.layout_ready or reversing) and self._shown in (WELCOME, SUMMARY)
         and self._leave_at is None and f.now - self._drive_now0 < LAYOUT_WAIT_MAX_S):
       kind, data, preview = self._shown, self._data, self._preview
 
@@ -953,7 +963,10 @@ class ScreenDirector:
       if self._leave_at is None and kind != self._shown:
         self._leave_at = f.now
         self._leave_under = LAYOUT if f.onroad else BLACK
-        self._leave_s = LEAVE_SLOW_S if self._shown == WELCOME and f.onroad else LEAVE_S
+        self._leave_s = LEAVE_SLOW_S if self._shown == WELCOME and f.onroad and not reversing else LEAVE_S
+      if self._leave_at is not None and reversing and self._leave_s > LEAVE_S:   # already leaving: the rest quickly
+        self._leave_at = f.now - (f.now - self._leave_at) / self._leave_s * LEAVE_S
+        self._leave_s = LEAVE_S
       if self._leave_at is None:
         self._data, self._preview = data, preview
         t = f.now - self._enter_at
