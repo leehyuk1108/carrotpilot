@@ -119,8 +119,8 @@ class CarState:
       return bool(data[0] & 0x80)
     if ident in (0x448000, 0x6C0000, 0x3D4000):
       return any(data)
-    if ident == 0x440000:   # 0x08은 재지 않는다는 표시. 시동이 꺼지면 공조가 셈을 멈추고 옛 값을 그대로 내보낸다
-      return len(data) == 7 and data[-2] != 0 and not data[0] & 0x08
+    if ident == 0x440000:   # 시동이 꺼진 뒤(0x08)에도 차가 알려 주는 실내 온도를 그대로 쓴다(차 주인 지시, 12/23)
+      return len(data) == 7 and data[-2] != 0
     if ident == 0x424000:
       return len(data) > 2 and data[-2] != 0
     if ident in HIGH:
@@ -210,7 +210,7 @@ class CarState:
     return changed
 
   def climate(self, running, remote):
-    """공조. 시동이 꺼져 있으면 온도만 남긴다. 실내 온도는 공조가 도는 동안만 재므로 언제 잰 것인지 함께 준다."""
+    """공조. 시동이 꺼져 있으면 온도만 남긴다. 실내 온도는 차가 준 그대로이고, 언제 받았는지 함께 준다."""
     v, known = self.value, lambda d: {k: x for k, x in d.items() if x is not None and x != {}}
     out = {'outsideC': v('outside'), 'cabinC': v('cabin'), 'ceilingC': v('ceiling')}
     out = {k: None if x is None else round(x, 1) for k, x in out.items()}
