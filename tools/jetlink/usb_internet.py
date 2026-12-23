@@ -105,7 +105,7 @@ def links(recover=False):
     found = True
     yield link
   if not found:
-    raise failure or ConnectionError('No Jetson on USB')
+    raise ConnectionError(f'No Jetson on USB ({failure})' if failure else 'No Jetson on USB') from failure
 
 
 def mobile_candidates():
