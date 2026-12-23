@@ -48,6 +48,11 @@ WHY = {'not_in_park': '기어가 P가 아니라서 보내지 않았습니다', '
        'send_failed': '보드가 신호를 내보내지 못했습니다'}
 REFUSED = {'cooldown': '앞 명령 뒤 3초가 지나지 않아 보내지 않았습니다', 'busy': '보드가 다른 명령을 보내는 중이라 보내지 않았습니다',
            'board_busy': '보드가 업데이트 중이라 보내지 않았습니다'}
+FOLDING = {'LOCK_FOLDING_ON': (True, '이제 문을 잠그면 미러를 접고, 풀면 폅니다'),
+           'LOCK_FOLDING_OFF': (False, '이제 문을 잠가도 미러를 접지 않습니다')}   # 앱의 락폴딩 스위치. 차에는 아무것도 보내지 않는다
+OUTSIDE = (5, 6, 7)   # 문 명령의 끝 바이트: 열쇠 단추, 손잡이·자동 잠금, 원격. 차 안에서 잠근 것(0, 1)에는 접지 않는다
+FOLD_LATE_S = 20      # 이보다 오래된 잠금을 뒤늦게 알면 접지 않는다
+FOLD_TRY_S = 10       # 보드가 앞 명령(비상등 깜빡임)을 마칠 때까지 다시 해 보는 시간
 HANDLE_AGAIN_S = 1    # 뗐다는 신호를 놓쳤어도 이만큼 지나면 새로 누른 것으로 본다
 HANDLE_OPENS_S = 5    # 누른 뒤 이 안에 풀리면 차가 스스로 연 것이다(열쇠가 곁에 있을 때)
 REAR_AGAIN_S = 0.3   # 후진하는 동안 값이 그대로여도 이만큼마다 다시 적는다. 외장 계기판은 1초 넘은 값을 버린다
@@ -371,6 +376,55 @@ class Handle:
       os.replace(tmp, self.path)
 
 
+class Mirrors:
+  """락폴딩: 밖에서 문이 잠기면 미러를 접고, 풀리면 편다. 켜고 끄는 것은 앱에서 한다.
+
+  미러 위치를 알려 주는 신호가 없어 우리가 접어 둔 것만 기억한다. 접어 두었으면 스위치를 끈 뒤라도 풀릴 때 편다.
+  시동이 켜졌는데 아직 접혀 있으면 그때도 편다. 접힌 채 달리지 않게 하려는 것이다."""
+
+  def __init__(self, path=None):
+    self.path, self.auto, self.folded, self.door, self.want, self.tries = path, False, False, None, None, 0
+    d = read_json(path) if path else {}
+    self.auto, self.folded = d.get('auto') is True, d.get('folded') is True
+
+  def save(self, **change):
+    if any(getattr(self, k) != v for k, v in change.items()):
+      for k, v in change.items():
+        setattr(self, k, v)
+      if self.path:
+        with suppress(OSError):
+          write_json(str(self.path), {'auto': self.auto, 'folded': self.folded})
+
+  def take(self, frames, snapshot, age, onroad):
+    """age: 전체 읽기로 온 값이 몇 초 전 것인지 셈하는 함수. 할 일이 새로 생겼으면 참."""
+    todo = False
+    for f in frames:
+      if not f.extended or f.remote or f.address & 0x03FFFF00 != 0x414000 or len(f.data) != 4:
+        continue
+      state = {2: True, 1: False}.get(int.from_bytes(f.data, 'big') >> 15 & 7)
+      before, self.door = self.door, self.door if state is None else state
+      if state is None or before is None or state == before:   # 차가 깰 때마다 같은 상태를 다시 알린다
+        continue
+      late = snapshot and not 0 <= age(f) <= FOLD_LATE_S
+      if state and self.auto and onroad is False and f.data[3] in OUTSIDE and not late:
+        self.want = todo = True
+      elif not state and (self.folded or self.auto and f.data[3] in OUTSIDE):   # 차 안에서 풀 때는 우리가 접은 것만 편다
+        self.want, todo = False, True
+      elif not state:
+        self.want = None   # 아직 접지 않았는데 다시 열렸다
+    return todo
+
+  def driving(self, onroad):
+    """접힌 채 시동이 켜졌으면 참. 안 되면 시동 한 번에 세 번까지만 해 본다."""
+    if not onroad:
+      self.tries = 0
+    elif self.folded and self.want is None and self.tries < 3:
+      self.tries += 1
+      self.want = False
+      return True
+    return False
+
+
 SYSTEMS = {'P': '파워트레인', 'C': '섀시', 'B': '차체', 'U': '차량 통신'}
 
 
@@ -554,6 +608,8 @@ class Remote:
     self.sent, self.sent_at, self.streaming, self.poll_at = None, 0., None, 0.
     self.sent_quick, self.roof_at, self.linked_at, self.missed = None, 0., 0., False   # missed: 마지막 올리기가 안 됐다
     self.reversing, self.rear, self.handle = False, RearPark(), Handle()
+    self.mirrors, self.turning = Mirrors(home / 'mirrors.json'), False   # turning: 저절로 접거나 펴는 중. 사람이 시킨 명령은 이것을 기다렸다 한다
+    self.mirrors.door = self.locked()
     self.calm = lambda: True   # b1_alerts가 넣는다. 깜빡이를 켜는 중이면 거짓
     self.look, self.waking = not {'faults', 'starts'} <= self.car.dongle.keys(), False   # 고장코드나 원격시동 횟수를 읽은 적이 없으면 켜지고 나서 한 번 읽는다
 
@@ -565,8 +621,14 @@ class Remote:
     now, was_locked = self.clock(), self.locked()
     self.car.take(frames, snapshot, now, None if self.uptime is None else self.uptime + now - self.uptime_at)
     self.handle.take(frames, snapshot, was_locked, self.locked())
+    if self.mirrors.take(frames, snapshot, self.age, self.onroad) and not self.turning:
+      self.begin(self.turn_mirrors())
     if self.reversing:
       self.rear.take(frames, snapshot)
+
+  def age(self, frame):
+    """전체 읽기로 온 값이 몇 초 전 것인지. 모르면 아주 오래된 것으로 친다."""
+    return 1e9 if self.uptime is None else self.uptime + self.clock() - self.uptime_at - frame.board_ms / 1000
 
   def locked(self):
     return {2: True, 1: False}.get(self.car.value('lock'))
@@ -688,6 +750,9 @@ class Remote:
   async def execute(self, command):
     if command == 'REFRESH':
       return await self.refresh()
+    if command in FOLDING:
+      self.mirrors.save(auto=FOLDING[command][0])
+      return FOLDING[command][1]
     if command in CAR_COMMANDS:
       if command == 'VEHICLE_START':
         await self.start_check()
@@ -755,7 +820,7 @@ class Remote:
 
   async def drive_board(self, command):
     """문·시동 명령 하나. 자는 차는 보드가 깨운다(20초쯤 걸릴 수 있다). 다른 기기가 시킨 명령의 답은 지나친다."""
-    if self.board_lock.locked() and not self.waking:
+    if self.board_lock.locked() and not self.waking and not self.turning:
       raise NotSent('다른 명령을 하는 중이라 보내지 않았습니다')
     async with self.board_lock:
       await self.wait_board()
@@ -798,6 +863,44 @@ class Remote:
         return '차가 요청을 받았고, 문은 이미 ' + ('잠겨 있습니다' if command == 'DOOR_LOCK' else '풀려 있습니다')
       raise Unknown('요청은 전달됐지만 차가 응답하지 않았습니다. 차 상태를 확인하세요')
     raise Unknown('차가 받았다는 신호가 없습니다. 차 상태를 확인하세요')
+
+  async def turn_mirrors(self):
+    """문이 잠기거나 풀린 뒤. 보드는 비상등을 다 깜빡인 다음 미러를 받는다. 그사이 문이 다시 바뀌면 새 쪽만 한다."""
+    m, self.turning = self.mirrors, True
+    try:
+      while m.want is not None:
+        fold, m.want, end, text = m.want, None, self.clock() + FOLD_TRY_S, ''
+        try:
+          while m.want is None and self.clock() < end:
+            async with self.board_lock:
+              await self.wait_board(FOLD_TRY_S)
+              if m.want is not None:
+                break
+              text = await self.mirror(fold)
+            if 'REFUSED cooldown' not in text and 'REFUSED busy' not in text:
+              break
+            await self.sleep(.3)
+        except Exception as e:
+          text = str(e) if isinstance(e, (NotSent, Unknown)) else type(e).__name__
+        self.log(f"b1_remote: 미러 {'접기' if fold else '펴기'} · {text or '문이 다시 바뀌어 하지 않음'}")
+    finally:
+      self.turning = False
+
+  async def mirror(self, fold):
+    code, tag = (8, 'FOLD') if fold else (9, 'UNFOLD')
+    while not self.replies.empty():
+      self.replies.get_nowait()
+    await self.board.send(CAR, b'\x80')
+    while 'ARMED' not in await self.text(5, sent=False):
+      pass
+    if fold:
+      self.mirrors.save(folded=True)   # 결과를 못 들어도 접혔을 수 있다. 나중에 꼭 편다
+    await self.board.send(CAR, bytes([code]))
+    while f'] {tag} ' not in (text := await self.text(15, sent=True)):
+      pass
+    if not fold and f'] {tag} OK ' in text:
+      self.mirrors.save(folded=False)
+    return text
 
   async def move(self, dongle, command):
     try:
@@ -929,6 +1032,7 @@ class Remote:
       if self.car.known['remote'] and not self.busy:   # 차 열쇠로 건 원격시동. 앱으로 건 것은 명령이 끝나고 읽는다
         self.begin(self.read_dongle(faults=False))
     data = self.car.data(self.asleep(), self.live())
+    data['details']['lockFolding'] = {'enabled': self.mirrors.auto}
     # 전압·주행 가능 거리·시각은 늘 조금씩 흔들린다. 그것만 바뀌면 천천히 올린다.
     details = {k: x for k, x in data['details'].items() if k != 'fuel'}
     details['battery12v'] = {k: x for k, x in details.get('battery12v', {}).items() if k != 'voltageV'}
@@ -974,6 +1078,8 @@ class Remote:
           if self.streaming and self.connected() and not self.reversing:
             await self.stream(False)
           continue
+        if self.connected() and self.mirrors.driving(self.onroad) and not self.turning:
+          self.begin(self.turn_mirrors())
         if self.connected():
           now = self.clock()
           if not self.onroad and self.streaming is not True:
@@ -1051,7 +1157,7 @@ class Remote:
         await writer.drain()
         return
       command, cloud = m['command'], m.get('cloud') is True
-      if command not in (*CAR_COMMANDS, *MOVES, 'REFRESH') if cloud else command not in ('DOOR_LOCK', 'DOOR_UNLOCK'):
+      if command not in (*CAR_COMMANDS, *MOVES, *FOLDING, 'REFRESH') if cloud else command not in ('DOOR_LOCK', 'DOOR_UNLOCK'):
         raise ValueError(command)
       if len(self.tasks) >= 8:
         raise ValueError('too many')
@@ -1112,7 +1218,7 @@ def decode(message):
     command, ident = m['command'], m['id']
   except (ValueError, KeyError, TypeError):
     return None
-  known = command in (*CAR_COMMANDS, *MOVES, 'REFRESH') if isinstance(command, str) else False
+  known = command in (*CAR_COMMANDS, *MOVES, *FOLDING, 'REFRESH') if isinstance(command, str) else False
   return (command, ident) if known and isinstance(ident, str) and re.fullmatch(r'[0-9A-Za-z-]{8,64}', ident) else None
 
 
