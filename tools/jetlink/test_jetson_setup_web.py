@@ -1,0 +1,163 @@
+import asyncio
+import importlib
+import json
+from pathlib import Path
+import sys
+import time
+import types
+
+from aiohttp import web
+from aiohttp.test_utils import TestClient, TestServer
+import pytest
+
+# The package itself imports every feature, and some of those need native modules of the comma.
+PACKAGE = types.ModuleType('hl_jetson_setup_features')
+PACKAGE.__path__ = [str(Path(__file__).resolve().parents[2] / 'openpilot/selfdrive/carrot/server/features')]
+sys.modules[PACKAGE.__name__] = PACKAGE
+setup = importlib.import_module(PACKAGE.__name__ + '.jetson_setup')
+remote_support = importlib.import_module(PACKAGE.__name__ + '.remote_support')
+
+
+@pytest.fixture
+def paths(monkeypatch, tmp_path):
+  monkeypatch.setattr(setup, 'STATUS', {'disk': tmp_path / 'disk.json', 'update': tmp_path / 'update.json'})
+  monkeypatch.setattr(setup, 'SEEN', tmp_path / 'seen.json')
+  monkeypatch.setattr(setup, 'STATE', tmp_path / 'state')
+  (tmp_path / 'state').mkdir()
+  monkeypatch.setattr(setup, 'paired', lambda: True)
+  return tmp_path
+
+
+def serve(scenario, runner):
+  async def main():
+    app = web.Application()
+    remote_support.register(app)
+    setup.register(app)
+    async with TestClient(TestServer(app)) as client:
+      origin = str(client.make_url('/')).rstrip('/')
+      value = await (await client.get('/api/jetson/setup')).json()
+      await scenario(client, {'Origin': origin, 'X-HL-CSRF': value['csrf']}, value)
+  old = setup.helper
+  setup.helper = runner
+  try:
+    asyncio.run(main())
+  finally:
+    setup.helper = old
+
+
+def test_actions_need_origin_token_confirmation_and_only_known_fields(paths):
+  calls = []
+
+  async def runner(tool, action, body=None):
+    calls.append((tool, action, body))
+    return {'ok': True, 'started': True}
+
+  async def scenario(client, headers, value):
+    assert value['paired'] is True and value['disk'] is None and calls == []  # A plain look at the page starts nothing.
+    url, good = '/api/jetson/setup', {'action': 'disk-start', 'confirmed': True, 'disk': 'sdg', 'token': 'a' * 32}
+    assert (await client.post(url, json=good, headers={'Origin': headers['Origin']})).status == 403
+    assert (await client.post(url, json=good, headers={**headers, 'Origin': 'http://evil.test'})).status == 403
+    for bad in ({**good, 'confirmed': False}, {**good, 'action': 'shell'}, {**good, 'path': '/dev/sda'}, {'confirmed': True},
+                {'action': 'update-start', 'confirmed': True, 'disk': 'sdg'}):
+      assert (await client.post(url, json=bad, headers=headers)).status == 400, bad
+    assert calls == []
+    assert (await client.post(url, json=good, headers=headers)).status == 200
+    assert calls == [('disk', 'start', {'disk': 'sdg', 'token': 'a' * 32})]
+    for name, expected in (('update-check', ('update', 'check', {})), ('update-start', ('update', 'start', {})), ('disk-cancel', ('disk', 'cancel', {}))):
+      assert (await client.post(url, json={'action': name, 'confirmed': True}, headers=headers)).status == 200
+      assert calls[-1] == expected
+  serve(scenario, runner)
+
+
+def test_a_look_opens_no_disk_while_a_job_is_writing(paths):
+  calls = []
+
+  async def runner(tool, action, body=None):
+    calls.append(action)
+    return {'ok': True, 'disks': [], 'car_off': True, 'network': 'wifi', 'image': None, 'job': None, 'active': False}
+
+  async def scenario(client, headers, value):
+    value = await (await client.get('/api/jetson/setup?look=1')).json()
+    assert value['look'] == {'disks': [], 'car_off': True, 'network': 'wifi', 'image': None} and calls == ['status']
+    setup.STATUS['disk'].write_text(json.dumps({'state': 'running', 'stage': 'write', 'updated': time.monotonic()}))
+    value = await (await client.get('/api/jetson/setup?look=1')).json()
+    assert 'look' not in value and value['disk']['state'] == 'running' and calls == ['status']
+  serve(scenario, runner)
+
+
+def test_refusals_keep_their_code(paths):
+  async def runner(tool, action, body=None):
+    raise setup.HelperError('car', 'car')
+
+  async def scenario(client, headers, value):
+    reply = await client.post('/api/jetson/setup', json={'action': 'update-check', 'confirmed': True}, headers=headers)
+    assert reply.status == 409 and (await reply.json()) == {'ok': False, 'code': 'car', 'error': 'car'}
+    value = await (await client.get('/api/jetson/setup?look=1')).json()
+    assert value['ok'] is True and value['look']['code'] == 'car'
+  serve(scenario, runner)
+
+
+def test_a_second_operation_waits_its_turn_but_a_stop_always_passes(paths):
+  gate = asyncio.Event()
+
+  async def runner(tool, action, body=None):
+    if action == 'check':
+      await gate.wait()
+    return {'ok': True}
+
+  async def scenario(client, headers, value):
+    url = '/api/jetson/setup'
+    first = asyncio.create_task(client.post(url, json={'action': 'update-check', 'confirmed': True}, headers=headers))
+    await asyncio.sleep(.1)
+    second = await client.post(url, json={'action': 'update-start', 'confirmed': True}, headers=headers)
+    assert second.status == 409 and (await second.json())['code'] == 'running'
+    assert (await client.post(url, json={'action': 'disk-cancel', 'confirmed': True}, headers=headers)).status == 200
+    gate.set()
+    assert (await first).status == 200
+  serve(scenario, runner)
+
+
+def test_a_job_whose_process_is_gone_is_not_shown_as_running(paths):
+  path = setup.STATUS['disk']
+  value = {'state': 'running', 'stage': 'write', 'pid': 41, 'updated': time.monotonic() - 60}
+  path.write_text(json.dumps(value))
+  assert setup.job('disk', paths)['state'] == 'error' and setup.job('disk', paths)['code'] == 'stopped'
+  (paths / '41').mkdir()
+  assert setup.job('disk', paths)['state'] == 'running'
+  path.write_text(json.dumps({**value, 'pid': 42, 'updated': time.monotonic()}))
+  assert setup.job('disk', paths)['state'] == 'running'  # Only just written: the service is starting.
+  path.write_text('{')
+  assert setup.job('disk', paths) is None
+
+
+def test_an_answer_from_before_a_comma_update_is_not_fresh(paths, monkeypatch):
+  monkeypatch.setattr(setup, 'commit', lambda: 'b' * 40)
+  value = {'jetson': {'blockers': [], 'model': 'Orin NX'}, 'needed': True, 'for': 'b' * 40, 'time': time.monotonic()}
+  setup.SEEN.write_text(json.dumps(value))
+  assert setup.seen()['fresh'] and setup.seen()['needed']
+  for change in ({'for': 'a' * 40}, {'time': time.monotonic() - 700}, {'time': time.monotonic() + 500}):
+    setup.SEEN.write_text(json.dumps({**value, **change}))
+    assert not setup.seen()['fresh'], change
+  setup.SEEN.write_text('[]')
+  assert setup.seen() is None
+
+
+def test_commit_is_read_like_git_does(tmp_path):
+  import subprocess
+  root = Path(setup.ROOT)
+  assert setup.commit(root) == subprocess.run(['git', '-C', str(root), 'rev-parse', 'HEAD'], capture_output=True, text=True).stdout.strip() or \
+    (root / '.git').is_file()  # A linked worktree keeps its branches elsewhere. The comma has a plain checkout.
+  plain = tmp_path / 'plain'
+  subprocess.run(['git', 'init', '-q', '-b', 'main', str(plain)], check=True)
+  subprocess.run(['git', '-C', str(plain), '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'x'], check=True)
+  head = subprocess.run(['git', '-C', str(plain), 'rev-parse', 'HEAD'], capture_output=True, text=True, check=True).stdout.strip()
+  assert setup.commit(plain) == head
+  subprocess.run(['git', '-C', str(plain), 'pack-refs', '--all'], check=True)
+  assert setup.commit(plain) == head
+  subprocess.run(['git', '-C', str(plain), 'checkout', '-q', '--detach'], check=True)
+  assert setup.commit(plain) == head
+  assert setup.commit(tmp_path / 'nothing') is None
+
+
+def test_the_tools_that_run_as_root_exist():
+  assert all(path.is_file() for path in setup.TOOLS.values())

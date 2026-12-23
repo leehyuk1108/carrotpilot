@@ -187,6 +187,10 @@ class Request(BaseHTTPRequestHandler):
       return self.reply(200, (BASE / 'SHA256SUMS').read_text(), 'text/plain', head)
     if self.path == '/' + PACKAGE:
       return self.download(BASE / PACKAGE, head)
+    # The Jetson disk image in pieces, and the model server's package. The comma checks every byte against its own hashes.
+    match = re.fullmatch(r'/(image/[0-9][0-9a-z.-]{3,30}/(?:manifest\.json|[0-9a-f]{64}\.zst)|server/jetlink-server-[0-9A-Za-z.-]{3,60}\.tar\.gz)', self.path)
+    if match:
+      return self.download(BASE.parent / match[1], head)
     match = re.fullmatch(r'/models/([0-9a-f]{64})\.onnx(\.status)?', self.path)
     row = MODELS.get(match[1]) if match else None
     if not row:

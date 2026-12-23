@@ -146,6 +146,7 @@
   <link rel="stylesheet" href="/css/generated/terminal.css" />
   <link rel="stylesheet" href="/css/generated/settings.css" />
   <link rel="stylesheet" href="/css/pages/remote_support.css" />
+  <link rel="stylesheet" href="/css/pages/jetson_setup.css" />
   <link rel="stylesheet" href="/css/generated/tools.css" />
   <link rel="stylesheet" href="/css/pages/drive.css" />
   <link rel="stylesheet" href="/css/pages/carrot_navi.css" />
@@ -396,6 +397,26 @@
             <button id="btnGitSync" class="btn tools-row" type="button">git sync</button>
             <button id="btnGitLog" class="btn tools-row" type="button">git log</button>
             <button id="btnGitBranch" class="btn tools-row" type="button"><span id="btnGitBranchLabel">change branch</span><span id="toolsBranchValue" class="tools-row__value"></span></button>
+          </div>
+        </section>
+
+        <section id="jetsonSetup" class="tools-section" data-tools-section="jetson" aria-labelledby="jetsonSetupTitle" hidden>
+          <h3 id="jetsonSetupTitle" class="tools-section__title">Jetson</h3>
+          <div class="tools-card tools-list">
+            <button id="btnJetsonUpdate" class="btn tools-row tools-row--lead" type="button" hidden>
+              <span class="tools-row__main">
+                <span class="tools-row__head"><span id="jetsonUpdateLabel" class="tools-row__label">Jetson update</span></span>
+                <small id="jetsonUpdateSub" class="tools-row__sub jetson-setup__sub" role="status"></small>
+              </span>
+              <span id="jetsonUpdateAction" class="tools-row__pill" hidden></span>
+            </button>
+            <button id="btnJetsonDisk" class="btn tools-row jetson-setup__row" type="button" aria-expanded="false" aria-controls="jetsonDiskPanel">
+              <span class="tools-row__main">
+                <span id="jetsonDiskLabel" class="tools-row__label">Make a Jetson SSD</span>
+                <small id="jetsonDiskSub" class="tools-row__sub"></small>
+              </span>
+            </button>
+            <div id="jetsonDiskPanel" class="jetson-setup" hidden aria-live="polite"></div>
           </div>
         </section>
 
@@ -1161,6 +1182,7 @@
   <script src="/js/pages/remote_mode.js"></script>
   <script src="/js/pages/wayon_key.js"></script>
   <script src="/js/pages/jetson.js"></script>
+  <script src="/js/pages/jetson_setup.js"></script>
   <script src="/js/pages/setting_device_render.js"></script>
   <script src="/js/pages/setting_device_network.js"></script>
   <script src="/js/pages/setting_device_actions.js"></script>

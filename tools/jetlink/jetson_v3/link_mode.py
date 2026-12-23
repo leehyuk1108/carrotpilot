@@ -448,6 +448,8 @@ def undo():
 def uninstall():
   if FLAG.is_file():
     raise ValueError('Go back to the direct wiring with jetson-host first: this is the only way in over the present one')
+  if not complete(BACKUP) and not untouched():
+    raise ValueError('This disk was made with both cable directions. There is no earlier setup to return to.')
   if complete(BACKUP):
     restore(BACKUP)
     remove(BACKUP / 'complete')  # Until here an interrupted uninstall can be repeated.

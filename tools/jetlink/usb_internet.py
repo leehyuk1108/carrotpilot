@@ -29,6 +29,7 @@ GATEWAY = '192.168.60.1'
 CHAIN = 'HL_JETSON_NET'
 STATUS = Path('/dev/shm/hl-jetson-internet.json')
 REMOTE = '/run/carrot-data/hl-network/usb_internet.py'
+DISK = re.compile('disk-[0-9a-f]{8}')  # The pairing of a Jetson disk that this comma made.
 
 
 def run(args, timeout=15):
@@ -289,9 +290,13 @@ def publish(state, **details):
   temporary.replace(STATUS)
 
 
+def sharing_boards(state):
+  return [path.parent.name for path in sorted((state / 'v3').glob('*/internet.enabled'))
+          if path.is_file() and (path.parent.name in ('nx', 'nano') or DISK.fullmatch(path.parent.name))]
+
+
 def enabled(state):
-  return (state / 'usb-internet.enabled').is_file() or any(
-    (state / 'v3' / board / 'internet.enabled').is_file() for board in ('nx', 'nano'))
+  return (state / 'usb-internet.enabled').is_file() or bool(sharing_boards(state))
 
 
 def routing_peer(state, usb, peers, ssh, paired):
@@ -299,12 +304,11 @@ def routing_peer(state, usb, peers, ssh, paired):
     from . import v3_usb
   except ImportError:
     import v3_usb
-  for board in v3_usb.BOARDS:
-    if (state / 'v3' / board / 'internet.enabled').is_file():
-      try:
-        return v3_usb.connect(state, board, (usb, peers))
-      except ConnectionError:
-        continue
+  for board in sharing_boards(state):
+    try:
+      return v3_usb.connect(state, board, (usb, peers))
+    except ConnectionError:
+      continue
   if (state / 'usb-internet.enabled').is_file():
     paired(state)
     for host in peers:

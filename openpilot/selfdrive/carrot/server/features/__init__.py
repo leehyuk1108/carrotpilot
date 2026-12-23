@@ -9,6 +9,7 @@ from . import (
   egpu_model,
   internal_model,
   intro,
+  jetson_setup,
   lowcan,
   mapbox_tokens,
   navigation,
@@ -68,6 +69,7 @@ def register_all(app: web.Application) -> None:
   cars.register(app)
   phone_media.register(app)
   remote_support.register(app)
+  jetson_setup.register(app)
   wayon_key.register(app)
   system.register(app)
   terminal.register(app)

@@ -18,7 +18,7 @@ except ImportError:
   import manage_jetson as management
   import usb_internet as net
 
-BOARDS = ('nx', 'nano')
+BOARDS = ('nx', 'nano')  # Paired by hand. A disk made on this comma has a name of its own.
 PORT = '2222'
 WIRING_FILES = ('link_mode.py', 'host.py')
 LINK_MODE = '/opt/hl-jetson-usb/link_mode.py'
@@ -53,16 +53,22 @@ def installing():
     return False
 
 
+def names(state):
+  """Every Jetson that this comma may know: the two paired by hand, then the disks made here, the newest first."""
+  disks = [path for path in (state / 'v3').glob('disk-*') if net.DISK.fullmatch(path.name) and path.is_dir() and not path.is_symlink()]
+  return (*BOARDS, *(path.name for path in sorted(disks, key=lambda path: (-path.stat().st_mtime, path.name))))
+
+
 def directory(state, board):
-  if board not in BOARDS:
-    raise ValueError('Expected nx or nano')
+  if board not in BOARDS and not net.DISK.fullmatch(board):
+    raise ValueError('Expected nx, nano or a disk made on this comma')
   if (state / 'v3').is_symlink() or (state / 'v3' / board).is_symlink():
     raise ValueError('Unexpected V3 state symlink')
   return state / 'v3' / board
 
 
 def enrolled(state):
-  return any((directory(state, b) / 'config.json').is_file() for b in BOARDS)
+  return any((directory(state, b) / 'config.json').is_file() for b in names(state))
 
 
 def check_mode():
@@ -129,7 +135,7 @@ def connect(state, board=None, cable=None, recover=False):
 
 
 def login(state, board, usb, peers):
-  for name in (board,) if board else BOARDS:
+  for name in (board,) if board else names(state):
     folder = directory(state, name)
     config = management.read_json(folder / 'config.json')
     if config is None:
@@ -279,9 +285,15 @@ def display_on_jetson(params=Path('/data/params/d')):
     return False
 
 
+def board_name(value):
+  if value not in BOARDS and not net.DISK.fullmatch(value):
+    raise argparse.ArgumentTypeError('expected nx, nano or disk-xxxxxxxx')
+  return value
+
+
 def main():
   parser = argparse.ArgumentParser(description=__doc__)
-  parser.add_argument('board', choices=BOARDS)
+  parser.add_argument('board', type=board_name)
   parser.add_argument('action', choices=['key', 'pair', 'shell', 'run', 'internet-on', 'internet-off', 'status', 'runtime', 'hold', 'resume', 'mirror',
                                          'wiring-install', 'comma-host', 'jetson-host'])
   parser.add_argument('args', nargs=argparse.REMAINDER)

@@ -1,0 +1,836 @@
+"""Comma only, root. Turn a USB SSD into a ready Jetson disk while the car is off.
+
+The image is downloaded in pinned pieces and written as it arrives, so the comma never stores it. The partition table is
+the last thing written: a disk that was interrupted does not boot. Starting again keeps every piece that is already right.
+Only a disk behind a real USB device is ever opened, and one exclusive descriptor is used from the first byte to the last,
+so another disk that takes over the same name later cannot receive anything.
+"""
+import argparse
+import contextlib
+import fcntl
+import hashlib
+import http.client
+import json
+import mmap
+import os
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import re
+import signal
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+
+ROOT = Path(__file__).resolve().parents[2]
+if __package__ in (None, ''):  # sudo removes PYTHONPATH.
+  sys.path[:0] = [str(ROOT / 'pydeps'), str(ROOT)]
+
+from tools.jetlink import disk_layout as layout  # noqa: TID251 - top-level JetLink tools
+
+RELEASE = Path(__file__).with_name('jetson_image.json')
+STATE = Path('/data/hl-jetson')
+STATUS = Path('/dev/shm/hl-jetson-disk.json')
+LOCK = Path('/run/hl-jetson-disk.lock')
+WORK = Path('/run/hl-jetson-disk')
+UNIT = 'hl-jetson-disk'
+SYS = Path('/sys')
+MARKER_AT, MARKER = 512 * 1024, b'HL-JETSON-DISK\n'
+PIECE_MAX = 64 << 20
+PAGE = 4096
+WINDOW = 3  # Pieces in flight. Each needs its compressed and its raw size in memory.
+OFFLINE_LIMIT = 20 * 60
+PAUSE_LIMIT = 60 * 60
+TARGET = 'opt/hl-jetson-usb'
+USER = 'jetlink'
+
+
+class DiskError(Exception):
+  """A reason the owner can act on. The web page has the words for each code."""
+
+  def __init__(self, code, detail=''):
+    super().__init__(f'{code}: {detail}' if detail else code)
+    self.code, self.detail = code, str(detail)
+
+
+class Cancelled(Exception):
+  pass
+
+
+def text(path, default=''):
+  try:
+    return Path(path).read_text(errors='replace').strip()
+  except OSError:
+    return default
+
+
+def run(*args, timeout=60, **kw):
+  result = subprocess.run(args, capture_output=True, text=True, timeout=timeout, **kw)
+  if result.returncode:
+    raise RuntimeError(f'{args[0]} failed: {(result.stderr or result.stdout).strip()[-300:]}')
+  return result.stdout.strip()
+
+
+# ---- Finding the disk
+
+def usb_parent(name, sys_root=SYS):
+  """The USB device a SCSI disk hangs from, or None. The comma's own storage is on UFS and never passes."""
+  if not re.fullmatch('sd[a-z]{1,2}', name):
+    return None
+  path = (Path(sys_root) / 'block' / name).resolve()
+  if 'ufs' in str(path) or not re.search(r'/usb\d+/', str(path)):
+    return None
+  for parent in path.parents:
+    if (parent / 'idVendor').is_file():
+      return parent
+  return None
+
+
+def describe(name, sys_root=SYS):
+  usb = usb_parent(name, sys_root)
+  if usb is None:
+    return None
+  block = Path(sys_root) / 'block' / name
+  device = block / 'device'
+  try:
+    size = int(text(block / 'size', '0')) * layout.SECTOR
+  except ValueError:
+    size = 0
+  return {'name': name, 'vendor': text(device / 'vendor'), 'model': text(device / 'model') or text(usb / 'product'), 'size': size,
+          'serial': text(usb / 'serial'), 'usb': text(usb / 'idVendor') + ':' + text(usb / 'idProduct'), 'speed': text(usb / 'speed'),
+          'read_only': text(block / 'ro', '0') != '0', 'port': usb.name, 'number': text(block / 'dev')}
+
+
+def disks(sys_root=SYS):
+  try:
+    names = sorted(entry.name for entry in (Path(sys_root) / 'block').iterdir())
+  except OSError:
+    return []
+  return [disk for disk in (describe(name, sys_root) for name in names) if disk]
+
+
+def busy(name, mounts='/proc/mounts', swaps='/proc/swaps', sys_root=SYS):
+  used = [line.split()[0] for line in (text(mounts) + '\n' + text(swaps)).splitlines() if line.strip()]
+  if any(re.fullmatch(rf'/dev/{name}p?\d*', device) for device in used):
+    return True
+  block = Path(sys_root) / 'block' / name
+  return any(any(folder.iterdir()) for folder in [block / 'holders', *block.glob(name + '*/holders')] if folder.is_dir())
+
+
+def contents(head):
+  """What the owner is about to lose, as far as the partition table says."""
+  found = layout.parse(head)
+  if found:
+    names = [p['name'] for p in found['partitions']]
+    sector = found['sector']
+    return {'table': 'gpt', 'jetson': 'APP' in names and 'A_kernel' in names,
+            'partitions': [{'name': p['name'], 'type': p['type'], 'size': (p['end'] - p['start'] + 1) * sector} for p in found['partitions']]}
+  old = layout.mbr_partitions(head)
+  return {'table': 'mbr' if old else 'none', 'jetson': False,
+          'partitions': [{'name': '', 'type': p['type'], 'size': p['sectors'] * layout.SECTOR} for p in old]}
+
+
+def fingerprint(disk, head):
+  """Identifies the disk that the owner looked at. Another disk, or a repartitioned one, has another value."""
+  identity = json.dumps([disk[key] for key in ('vendor', 'model', 'serial', 'usb', 'size')])
+  return hashlib.sha256(identity.encode() + hashlib.sha256(head).digest()).hexdigest()[:32]
+
+
+# ---- Reading and writing
+
+class Device:
+  """Uncached I/O through one exclusive descriptor."""
+
+  def __init__(self, path, writable):
+    direct = getattr(os, 'O_DIRECT', 0)
+    try:
+      self.fd = os.open(path, (os.O_RDWR | os.O_EXCL if writable else os.O_RDONLY) | direct | os.O_CLOEXEC)
+    except OSError as error:
+      raise DiskError('busy' if error.errno == 16 else 'open', error) from None
+    self.buffer = mmap.mmap(-1, PIECE_MAX)  # Page aligned, as uncached I/O needs.
+    self.size = os.lseek(self.fd, 0, os.SEEK_END)
+
+  def close(self):
+    if self.fd is not None:
+      os.close(self.fd)
+      self.fd = None
+
+  def _transfer(self, call, offset, length, base=0):
+    if offset % PAGE or length % PAGE or base % PAGE or offset < 0 or offset + length > self.size or base + length > PIECE_MAX:
+      raise ValueError('Unaligned or out-of-range transfer')
+    view = memoryview(self.buffer)
+    done = 0
+    while done < length:
+      try:
+        count = call(self.fd, [view[base + done:base + min(length, done + (4 << 20))]], offset + done)
+      except OSError as error:
+        raise DiskError('lost', error) from None
+      if count <= 0 or count % PAGE:
+        raise DiskError('lost', 'short transfer')
+      done += count
+
+  def write(self, offset, data):
+    if not isinstance(data, memoryview):
+      data = memoryview(data)
+    for start in range(0, len(data), PIECE_MAX):
+      part = data[start:start + PIECE_MAX]
+      self.buffer[:len(part)] = part
+      self._transfer(os.pwritev, offset + start, len(part))
+
+  def read(self, offset, length):
+    if length > PIECE_MAX:
+      raise ValueError('Too large')
+    self._transfer(os.preadv, offset, length)
+    return self.buffer[:length]
+
+  def digest(self, extents):
+    value = hashlib.sha256()
+    for offset, length in extents:
+      while length:
+        part = min(length, PIECE_MAX)
+        self._transfer(os.preadv, offset, part)
+        value.update(memoryview(self.buffer)[:part])
+        offset, length = offset + part, length - part
+    return value.hexdigest()
+
+  def flush(self):
+    try:
+      os.fsync(self.fd)
+    except OSError as error:
+      raise DiskError('lost', error) from None
+
+  def tail_offset(self):
+    # The last page-aligned megabyte holds the whole backup table.
+    return (self.size - (1 << 20)) // PAGE * PAGE
+
+  def erase_tables(self):
+    self.write(0, bytes(layout.HEAD))
+    self.write(self.tail_offset(), bytes(self.size // PAGE * PAGE - self.tail_offset()))
+    self.flush()
+
+  def write_tables(self, head, tail):
+    """The backup first, the primary last: until then the disk is not a disk for the Jetson."""
+    start = self.size // layout.SECTOR * layout.SECTOR - len(tail)
+    base = self.tail_offset()
+    end = min(self.size // PAGE * PAGE, (start + len(tail) + PAGE - 1) // PAGE * PAGE)
+    if base <= start and start + len(tail) <= end:
+      block = bytearray(self.read(base, end - base))
+      block[start - base:start - base + len(tail)] = tail
+      self.write(base, block)
+      self.flush()
+    # A size that is not a multiple of a page has no reachable last sector here. The primary table alone still boots.
+    self.write(0, head)
+    self.flush()
+
+
+# ---- The image
+
+def load_release(path=RELEASE):
+  try:
+    value = json.loads(Path(path).read_text())
+  except (OSError, ValueError):
+    return None
+  if (value.get('format') != 1 or not re.fullmatch(r'[0-9][0-9a-z.-]{3,30}', str(value.get('version')))
+      or not re.fullmatch('[0-9a-f]{64}', str(value.get('manifest')))):
+    return None
+  return value
+
+
+def check_manifest(data, release):
+  if hashlib.sha256(data).hexdigest() != release['manifest']:
+    raise DiskError('image', 'manifest hash')
+  value = json.loads(data)
+  growing = layout.validate(value['partitions'])
+  if value['format'] != 1 or value['version'] != release['version'] or value['root'] != growing['number'] or value['root_size'] % PAGE:
+    raise DiskError('image', 'manifest')
+  start, end = layout.HEAD, growing['start'] * layout.SECTOR + value['root_size']
+  last = 0
+  for piece in value['pieces']:
+    if (not re.fullmatch('[0-9a-f]{64}', piece['sha256']) or not re.fullmatch('[0-9a-f]{64}', piece['packed_sha256'])
+        or not 0 < piece['size'] <= PIECE_MAX or not 0 < piece['packed_size'] <= PIECE_MAX * 2
+        or piece['size'] != sum(length for _, length in piece['extents'])):
+      raise DiskError('image', 'piece')
+    for offset, length in piece['extents']:
+      if offset % PAGE or length % PAGE or length <= 0 or offset < max(start, last) or offset + length > end:
+        raise DiskError('image', 'extent')
+      last = offset + length
+  return value
+
+
+def smallest_disk(manifest):
+  growing = layout.validate(manifest['partitions'])
+  return growing['start'] * layout.SECTOR + manifest['root_size'] + (2 << 30)
+
+
+class Source:
+  """The private mirror, with every byte checked against the hashes in this repository."""
+
+  def __init__(self, release, origin, opener):
+    self.release, self.origin, self.opener = release, origin, opener
+
+  def _get(self, name, limit):
+    with self.opener(f'{self.origin}/image/{self.release["version"]}/{name}') as response:
+      parts, size = [], 0
+      while block := response.read(1 << 20):
+        size += len(block)
+        if size > limit:
+          raise ValueError('Oversized reply')
+        parts.append(block)
+    return b''.join(parts)
+
+  def manifest(self):
+    return check_manifest(self._get('manifest.json', 32 << 20), self.release)
+
+  def piece(self, piece):
+    import zstandard
+    packed = self._get(piece['packed_sha256'] + '.zst', piece['packed_size'])
+    if len(packed) != piece['packed_size'] or hashlib.sha256(packed).hexdigest() != piece['packed_sha256']:
+      raise ValueError('Damaged piece')
+    raw = zstandard.ZstdDecompressor().decompress(packed, max_output_size=piece['size'])
+    if len(raw) != piece['size'] or hashlib.sha256(raw).hexdigest() != piece['sha256']:
+      raise ValueError('Damaged piece')
+    return raw
+
+
+NETWORK_ERRORS = (OSError, ValueError, http.client.HTTPException)
+
+
+# ---- Conditions
+
+def network(command=run):
+  """wifi, metered, mobile or none. Only the interface that really carries the Internet counts."""
+  try:
+    rows = json.loads(command('ip', '-j', '-4', 'route', 'get', '1.1.1.1', timeout=5))
+    device = rows[0]['dev']
+    kind = command('nmcli', '-g', 'GENERAL.TYPE', 'device', 'show', device, timeout=8)
+    metered = command('nmcli', '-g', 'GENERAL.METERED', 'device', 'show', device, timeout=8)
+  except (OSError, ValueError, KeyError, IndexError, RuntimeError, subprocess.SubprocessError):
+    return 'none'
+  if kind not in ('wifi', 'ethernet'):
+    return 'mobile'
+  return 'metered' if metered.startswith('yes') else 'wifi'
+
+
+def car_off():
+  from tools.jetlink import v3_usb  # noqa: TID251
+  return v3_usb.offroad()
+
+
+# ---- The job
+
+class Job:
+  def __init__(self, disk, device, source, manifest, *, safe=car_off, link=network, metered=False, publish=None,
+               clock=time.monotonic, sleep=time.sleep):
+    self.disk, self.device, self.source, self.manifest = disk, device, source, manifest
+    self.safe, self.link, self.metered = safe, link, metered
+    self.clock, self.sleep = clock, sleep
+    self.publish_to = publish or (lambda value: None)
+    self.stage, self.done, self.total, self.reason = 'check', 0, 0, None
+    self.rate, self.samples = None, []
+    self.stopping = False
+    self.last_publish = -1e9
+
+  # -- Progress
+
+  def begin(self, stage, total=0):
+    self.stage, self.done, self.total, self.samples, self.rate = stage, 0, total, [], None
+    self.publish(force=True)
+
+  def advance(self, size):
+    self.done += size
+    now = self.clock()
+    self.samples = [s for s in self.samples if now - s[0] < 20] + [(now, self.done)]
+    if len(self.samples) > 1 and now > self.samples[0][0]:
+      self.rate = (self.done - self.samples[0][1]) / (now - self.samples[0][0])
+    self.publish()
+
+  def publish(self, state='running', force=False, **extra):
+    now = self.clock()
+    if not force and now - self.last_publish < .5:
+      return
+    self.last_publish = now
+    self.publish_to({'state': state, 'stage': self.stage, 'done': self.done, 'total': self.total, 'rate': self.rate,
+                     'reason': self.reason, 'disk': {key: self.disk[key] for key in ('vendor', 'model', 'size')},
+                     'version': self.manifest['version'], **extra})
+
+  # -- Waiting for the conditions
+
+  def gate(self, online=False):
+    """Returns when writing is allowed. The disk stays consistent however long this takes."""
+    since = None
+    while True:
+      if self.stopping:
+        raise Cancelled
+      reason = None
+      if not self.safe():
+        reason = 'car'
+      elif online:
+        link = self.link()
+        if link == 'mobile' or (link == 'metered' and not self.metered):
+          reason = link
+        elif link == 'none':
+          reason = 'offline'
+      if reason is None:
+        if since is not None:
+          self.reason, self.samples, self.rate = None, [], None
+          self.publish(force=True)
+        return
+      now = self.clock()
+      since = now if since is None else since
+      if now - since > PAUSE_LIMIT:
+        raise DiskError('waited', reason)
+      self.reason = reason
+      self.publish('paused', force=True)
+      self.sleep(1)
+
+  # -- Pieces
+
+  def marker(self):
+    value = json.dumps({'version': self.manifest['version'], 'manifest': self.source.release['manifest']}).encode()
+    return (MARKER + struct.pack('<I', len(value)) + value).ljust(PAGE, b'\0')
+
+  def resumable(self):
+    return self.device.read(MARKER_AT, PAGE) == self.marker()
+
+  def kept(self):
+    """Pieces of an interrupted attempt that are already right. They were written in order, so a few wrong ones in a
+    row mean that the rest was never written. The early ones may differ because the setup had already mounted them."""
+    pieces, wrong, kept = self.manifest['pieces'], 0, set()
+    self.begin('resume', sum(p['size'] for p in pieces))
+    for index, piece in enumerate(pieces):
+      self.gate()
+      if self.device.digest(piece['extents']) == piece['sha256']:
+        kept.add(index)
+        wrong = 0
+      else:
+        wrong += 1
+        if wrong >= 12:
+          break
+      self.advance(piece['size'])
+    return kept
+
+  def store(self, piece, raw):
+    view, position = memoryview(raw), 0
+    for offset, length in piece['extents']:
+      self.device.write(offset, view[position:position + length])
+      position += length
+
+  def fetch_all(self, indexes):
+    """Download ahead with a few threads and write in order. A failed download waits and tries again."""
+    pieces = self.manifest['pieces']
+    queue, running, last_success, delay = list(indexes), [], self.clock(), 2
+    with ThreadPoolExecutor(2) as pool:
+      try:
+        while queue or running:
+          self.gate(online=True)
+          while queue and len(running) < WINDOW:
+            index = queue.pop(0)
+            running.append((index, pool.submit(self.source.piece, pieces[index])))
+          index, future = running[0]
+          try:
+            raw = future.result(timeout=1)
+          except TimeoutError:
+            if not future.done():
+              self.publish()
+              continue
+            raw = None
+          except NETWORK_ERRORS:
+            raw = None
+          if raw is None:  # Put everything back in order and wait for the network or the server.
+            for _, other in running:
+              other.cancel()
+            queue[:0] = [i for i, _ in running]
+            running = []
+            if self.clock() - last_success > OFFLINE_LIMIT:
+              raise DiskError('download')
+            self.reason = 'server'
+            self.publish('paused', force=True)
+            for _ in range(delay):
+              if self.stopping:
+                raise Cancelled
+              self.sleep(1)
+            delay = min(delay * 2, 30)
+            continue
+          running.pop(0)
+          self.reason, delay, last_success = None, 2, self.clock()
+          self.store(pieces[index], raw)
+          self.advance(pieces[index]['size'])
+      finally:
+        for _, future in running:
+          future.cancel()
+
+  def write(self):
+    pieces = self.manifest['pieces']
+    kept = set()
+    if self.resumable():
+      kept = self.kept()
+    self.gate(online=True)  # Nothing is erased before the download can really start.
+    first = next((i for i in range(len(pieces)) if i not in kept), None)
+    ready = None if first is None else self.first_piece(pieces[first])
+    self.device.erase_tables()
+    self.device.write(MARKER_AT, self.marker())
+    self.device.flush()
+    self.begin('write', sum(p['size'] for p in pieces))
+    self.done = sum(pieces[i]['size'] for i in kept)
+    if first is not None:
+      self.store(pieces[first], ready)
+      self.advance(pieces[first]['size'])
+    self.fetch_all([i for i in range(len(pieces)) if i not in kept and i != first])
+    self.device.flush()
+
+  def first_piece(self, piece):
+    started = self.clock()
+    while True:
+      self.gate(online=True)
+      try:
+        return self.source.piece(piece)
+      except NETWORK_ERRORS as error:
+        if self.clock() - started > 90:
+          raise DiskError('download', error) from None
+        self.sleep(3)
+
+  def verify(self):
+    pieces = self.manifest['pieces']
+    wrong = self.compare(range(len(pieces)))
+    if wrong:
+      self.begin('write', sum(pieces[i]['size'] for i in wrong))
+      self.fetch_all(wrong)
+      self.device.flush()
+      if self.compare(wrong):
+        raise DiskError('unreliable')
+
+  def compare(self, indexes):
+    pieces = self.manifest['pieces']
+    self.begin('verify', sum(pieces[i]['size'] for i in indexes))
+    wrong = []
+    for index in indexes:
+      self.gate()
+      if self.device.digest(pieces[index]['extents']) != pieces[index]['sha256']:
+        wrong.append(index)
+      self.advance(pieces[index]['size'])
+    return wrong
+
+
+# ---- This comma's identity on the new disk
+
+@contextlib.contextmanager
+def mounted(device_path, offset, size):
+  """The root filesystem alone, through a loop device. No partition table is needed or read."""
+  WORK.mkdir(mode=0o700, exist_ok=True)
+  folder = WORK / 'root'
+  folder.mkdir(exist_ok=True)
+  loop = run('losetup', '--find', '--show', '--offset', str(offset), '--sizelimit', str(size), device_path)
+  try:
+    run('mount', '-t', 'ext4', '-o', 'noatime,nodev,nosuid', loop, str(folder))
+    try:
+      yield folder
+      os.sync()
+    finally:
+      run('umount', str(folder), timeout=300)
+    checked = subprocess.run(['e2fsck', '-fn', loop], capture_output=True, text=True, timeout=900)
+    if checked.returncode:
+      raise DiskError('unreliable', 'filesystem check')
+  finally:
+    subprocess.run(['losetup', '-d', loop], capture_output=True, timeout=60)
+
+
+def put(path, data, mode=0o644):
+  if path.is_symlink():
+    raise ValueError('Unexpected symlink on the new disk')
+  path.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+  path.write_bytes(data if isinstance(data, bytes) else data.encode())
+  os.chown(path, 0, 0)
+  path.chmod(mode)
+
+
+def replace_once(path, old, new, count=1):
+  body = path.read_text()
+  if body.count(old) != count:
+    raise DiskError('image', 'expected identifiers')
+  put(path, body.replace(old, new), path.stat().st_mode & 0o777)
+
+
+def personalize(root, manifest, guids, name, host_key, comma_key, comma_fingerprint):
+  """Everything that differs between two disks made from one image. The image itself holds no key."""
+  start = {p['number']: p['guid'] for p in manifest['partitions']}
+  own = manifest['root']
+  for relative, count in manifest['root_guid_in'].items():
+    replace_once(root / relative, start[own], guids[own], count)
+  esp = manifest.get('esp')
+  if esp:
+    replace_once(root / 'etc/fstab', start[esp], guids[esp])
+  put(root / 'etc/machine-id', uuid.uuid4().hex + '\n', 0o444)
+  folder = root / TARGET
+  if (folder / 'host_key').exists():
+    raise DiskError('image', 'already has a key')
+  put(folder / 'host_key', host_key, 0o600)
+  put(folder / 'authorized_keys', f'restrict,pty,from="192.168.60.1,192.168.55.100" {comma_key}\n')
+  put(folder / 'identity', json.dumps({'board': name, 'user': USER, 'comma': comma_fingerprint}, sort_keys=True))
+
+
+def as_comma():
+  """The pairing must stay readable for the ordinary comma user."""
+  from tools.jetlink.remote_support import comma_identity  # noqa: TID251
+  return comma_identity()
+
+
+def new_host_key():
+  WORK.mkdir(mode=0o700, exist_ok=True)
+  with tempfile.TemporaryDirectory(dir=WORK) as folder:
+    path = Path(folder) / 'key'
+    run('ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-C', 'hl-jetson', '-f', str(path))
+    return path.read_bytes(), path.with_suffix('.pub').read_text()
+
+
+def register(state, name, host_public, disk, version, owner=as_comma):
+  """Pair in advance. The keys on the disk and here were made for each other, so nobody has to type anything later."""
+  from tools.jetlink import manage_jetson as management, v3_usb  # noqa: TID251
+  host = management.public_key(' '.join(host_public.split()[:2]))
+  with owner():
+    folder = v3_usb.directory(state, name)
+    comma = management.init_key(folder)
+    receipt = {'format': 1, 'board': name, 'user': USER, 'comma': management.fingerprint(comma), 'host': host,
+               'fingerprint': management.fingerprint(host)}
+    management.private_json(folder / 'disk.json', {'model': disk['model'], 'serial': disk['serial'], 'size': disk['size'], 'version': version})
+    (folder / 'known_hosts').write_text(management.ALIAS + ' ' + host + '\n')
+    (folder / 'known_hosts').chmod(0o600)
+    (folder / 'internet.enabled').touch(mode=0o600)
+    management.private_json(folder / 'config.json', receipt)
+  return comma, receipt['comma']
+
+
+def forget(state, disk, keep, owner=as_comma):
+  """The same SSD made again: its earlier pairing can never log in any more."""
+  from tools.jetlink import manage_jetson as management, v3_usb  # noqa: TID251
+  if not disk['serial']:
+    return
+  with owner():
+    for name in v3_usb.names(state):
+      folder = v3_usb.directory(state, name)
+      old = management.read_json(folder / 'disk.json') if name not in v3_usb.BOARDS else None
+      if name != keep and old and (old.get('serial'), old.get('model')) == (disk['serial'], disk['model']):
+        for path in sorted(folder.iterdir()):
+          path.unlink()
+        folder.rmdir()
+
+
+def finish(job, path, state):
+  """Identity, file system check, and only then the partition table."""
+  manifest, device = job.manifest, job.device
+  job.gate()
+  job.begin('setup')
+  name = 'disk-' + uuid.uuid4().hex[:8]
+  guids = {p['number']: str(uuid.uuid4()) for p in manifest['partitions']}
+  private, public = new_host_key()
+  comma, comma_fingerprint = register(state, name, public, job.disk, manifest['version'])
+  growing = layout.validate(manifest['partitions'])
+  try:
+    with mounted(path, growing['start'] * layout.SECTOR, manifest['root_size']) as root:
+      personalize(root, manifest, guids, name, private, comma, comma_fingerprint)
+    device.flush()
+    job.gate()
+    job.begin('finish')
+    device.write_tables(*layout.build(manifest['partitions'], device.size, str(uuid.uuid4()), guids))
+    found = layout.parse(device.read(0, layout.HEAD))
+    if not found or {p['number']: p['guid'] for p in found['partitions']} != guids:
+      raise DiskError('unreliable', 'partition table')
+  except BaseException:
+    abandon(state, name)
+    raise
+  forget(state, job.disk, name)
+  return name
+
+
+def abandon(state, name, owner=as_comma):
+  from tools.jetlink import v3_usb  # noqa: TID251
+  with contextlib.suppress(OSError), owner():
+    folder = v3_usb.directory(state, name)
+    for path in sorted(folder.iterdir()):
+      path.unlink()
+    folder.rmdir()
+
+
+def detach(name, sys_root=SYS):
+  """Let the drive finish and disappear, so that it can be unplugged."""
+  with contextlib.suppress(OSError):
+    (Path(sys_root) / 'block' / name / 'device/delete').write_text('1\n')
+
+
+# ---- Commands
+
+def save_status(value):
+  value = {**value, 'updated': time.monotonic(), 'pid': os.getpid()}
+  temporary = STATUS.with_suffix(f'.{os.getpid()}')
+  temporary.write_text(json.dumps(value))
+  temporary.chmod(0o644)
+  temporary.replace(STATUS)
+
+
+def source_for(release):
+  from openpilot.selfdrive.modeld.jetlink import orin_download as download
+  origin = download.mirror_url()
+  if origin is None:
+    raise DiskError('mirror')
+  return Source(release, origin, download.mirror_opener(origin))
+
+
+def look(sys_root=SYS):
+  """Every USB disk with what it holds. Opens them for reading only."""
+  found = []
+  for disk in disks(sys_root):
+    entry = {key: disk[key] for key in ('name', 'vendor', 'model', 'size', 'speed', 'read_only')}
+    try:
+      device = Device('/dev/' + disk['name'], writable=False)
+      try:
+        head = device.read(0, layout.HEAD)
+      finally:
+        device.close()
+      entry.update(contents=contents(head), token=fingerprint(disk, head), busy=busy(disk['name'], sys_root=sys_root))
+    except (DiskError, ValueError) as error:
+      entry.update(error=str(error))
+    found.append(entry)
+  return found
+
+
+def running():
+  result = subprocess.run(['systemctl', 'is-active', '--quiet', UNIT], capture_output=True, timeout=20)
+  return result.returncode == 0
+
+
+def status():
+  try:
+    job = json.loads(STATUS.read_text())
+  except (OSError, ValueError):
+    job = None
+  active = running()
+  if job and job.get('state') in ('running', 'paused') and not active:
+    job.update(state='error', code='stopped')
+  # A look at the disk would only disturb the writer.
+  release = load_release()
+  return {'job': job, 'active': active, 'disks': [] if active else look(), 'car_off': car_off(), 'network': network(),
+          'image': release and {'version': release['version'], 'download': release.get('download'), 'smallest': release.get('smallest')}}
+
+
+def choose(name, token, sys_root=SYS):
+  disk = describe(name, sys_root)
+  if disk is None:
+    raise DiskError('not-usb')
+  if disk['read_only']:
+    raise DiskError('read-only')
+  if busy(name, sys_root=sys_root):
+    raise DiskError('busy')
+  return disk
+
+
+def start(body):
+  name, token = str(body.get('disk')), str(body.get('token'))
+  if not re.fullmatch('sd[a-z]{1,2}', name) or not re.fullmatch('[0-9a-f]{32}', token):
+    raise DiskError('not-usb')
+  release = load_release()
+  if release is None:
+    raise DiskError('image', 'not released')
+  if running():
+    raise DiskError('running')
+  if not car_off():
+    raise DiskError('car')
+  disk = choose(name, token)
+  entry = next((d for d in look() if d['name'] == name), None)
+  if not entry or entry.get('token') != token:
+    raise DiskError('changed')
+  if release.get('smallest') and disk['size'] < release['smallest']:
+    raise DiskError('small')
+  save_status({'state': 'running', 'stage': 'check', 'done': 0, 'total': 0, 'disk': {k: disk[k] for k in ('vendor', 'model', 'size')},
+               'version': release['version']})
+  subprocess.run(['systemctl', 'reset-failed', UNIT], capture_output=True, timeout=20)
+  run('systemd-run', '--unit=' + UNIT, '--collect', '-p', 'Nice=10', '-p', 'CPUAffinity=0-3', '-p', 'TimeoutStopSec=120', '-p', 'KillMode=mixed',
+      '--working-directory=/', sys.executable, '-B', str(Path(__file__).resolve()), 'run', name, token, 'metered' if body.get('metered') is True else 'wifi')
+  return {'started': True}
+
+
+def cancel():
+  run('systemctl', 'stop', UNIT, timeout=150)
+  return {'stopped': True}
+
+
+def execute(name, token, metered):
+  """The transient service itself."""
+  job, device = None, None
+  with LOCK.open('a') as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    try:
+      release = load_release()
+      disk = choose(name, token)
+      path = '/dev/' + name
+      device = Device(path, writable=True)
+      if os.fstat(device.fd).st_rdev != os.makedev(*map(int, disk['number'].split(':'))):
+        raise DiskError('changed')
+      if fingerprint(disk, device.read(0, layout.HEAD)) != token:
+        raise DiskError('changed')
+      source = source_for(release)
+      try:
+        manifest = source.manifest()
+      except NETWORK_ERRORS as error:
+        raise DiskError('download', error) from None
+      if device.size < smallest_disk(manifest):
+        raise DiskError('small')
+      job = Job(disk, device, source, manifest, metered=metered, publish=save_status)
+
+      def stop(*_):
+        job.stopping = True
+      signal.signal(signal.SIGTERM, stop)
+      signal.signal(signal.SIGINT, stop)
+      job.write()
+      job.verify()
+      paired = finish(job, path, STATE)
+      device.close()
+      detach(name)
+      job.publish('done', force=True, paired=paired)
+    except Cancelled:
+      job.reason = None
+      job.publish('cancelled', force=True)
+    except Exception as error:
+      code = error.code if isinstance(error, DiskError) else 'unexpected'
+      detail = getattr(error, 'detail', None) or f'{type(error).__name__}: {error}'
+      base = {'disk': None, 'version': None, 'stage': 'check', 'done': 0, 'total': 0}
+      if job is not None:
+        base = {'disk': {k: job.disk[k] for k in ('vendor', 'model', 'size')}, 'version': job.manifest['version'], 'stage': job.stage,
+                'done': job.done, 'total': job.total}
+      save_status({**base, 'state': 'error', 'code': code, 'detail': detail[-300:]})
+      raise SystemExit(1) from error
+    finally:
+      if device is not None:
+        device.close()
+
+
+def main():
+  parser = argparse.ArgumentParser(description=__doc__)
+  parser.add_argument('action', choices=('status', 'start', 'cancel', 'run'))
+  parser.add_argument('args', nargs='*')
+  args = parser.parse_args()
+  if os.geteuid() != 0:
+    parser.error('Run as root')
+  if args.action == 'run':
+    if len(args.args) != 3:
+      parser.error('run needs DISK TOKEN NETWORK')
+    execute(args.args[0], args.args[1], args.args[2] == 'metered')
+    return
+  try:
+    if args.action == 'status':
+      result = status()
+    elif args.action == 'cancel':
+      result = cancel()
+    else:
+      result = start(json.loads(sys.stdin.read(4096) or '{}'))
+    print(json.dumps({'ok': True, **result}))
+  except DiskError as error:
+    print(json.dumps({'ok': False, 'code': error.code, 'error': str(error)}))
+    raise SystemExit(1) from None
+  except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+    print(json.dumps({'ok': False, 'code': 'unexpected', 'error': f'{type(error).__name__}: {error}'[-300:]}))
+    raise SystemExit(1) from None
+
+
+if __name__ == '__main__':
+  main()

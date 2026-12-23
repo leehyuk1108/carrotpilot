@@ -314,7 +314,7 @@ def jetson_status():
   sharing = (isinstance(internet, dict) and internet.get('state') == 'connected'
              and isinstance(internet.get('updated'), (float, int)) and 0 <= time.monotonic() - internet['updated'] < 50)
   usb_peer = None
-  if sharing and any((v3_usb.directory(management.STATE, board) / 'internet.enabled').is_file() for board in v3_usb.BOARDS):
+  if sharing and v3_usb.net.sharing_boards(management.STATE):
     with contextlib.suppress(ValueError, TypeError):
       usb_peer = v3_usb.net.peer_address(internet.get('peer'))
   return {'supported': supported(), 'jetlink': web_status(), 'settings': settings,

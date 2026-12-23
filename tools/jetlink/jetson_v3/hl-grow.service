@@ -1,0 +1,12 @@
+[Unit]
+Description=Use the whole disk after the first start
+After=local-fs.target
+Before=jetlink-server.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/hl-jetson/grow
+TimeoutStartSec=300
+
+[Install]
+WantedBy=multi-user.target
