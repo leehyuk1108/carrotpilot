@@ -53,10 +53,13 @@ def installing():
     return False
 
 
+ERASED = 'erased'  # jetson_disk.py wrote over this disk.
+
+
 def names(state):
-  """Every Jetson that this comma may know: the two paired by hand, then the disks made here, the newest first."""
+  """Every Jetson that this comma may know: the two paired by hand, then the disks made here, the newest first and erased ones last."""
   disks = [path for path in (state / 'v3').glob('disk-*') if net.DISK.fullmatch(path.name) and path.is_dir() and not path.is_symlink()]
-  return (*BOARDS, *(path.name for path in sorted(disks, key=lambda path: (-path.stat().st_mtime, path.name))))
+  return (*BOARDS, *(path.name for path in sorted(disks, key=lambda path: ((path / ERASED).exists(), -path.stat().st_mtime, path.name))))
 
 
 def directory(state, board):

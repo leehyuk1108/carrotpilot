@@ -16,6 +16,7 @@ import shlex
 import subprocess
 import sys
 import tarfile
+import threading
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -191,12 +192,27 @@ def compare(jetson, components, display):
   return {'different': different, 'needed': bool(needed) and not jetson.get('blockers')}
 
 
-def ask_staged(command, *args, timeout=60):
-  """The same program from the bundle that just arrived: one login, with nothing to send first."""
+def ask_staged(command, *args, permission, timeout=60):
+  """The same program from the bundle that just arrived: one login, with nothing to send first. It prepares everything, and then
+  it waits for a word: whoever drives off meanwhile keeps the programs that run."""
   path = update.INCOMING + '/f' + update.AGENT
   expected = hashlib.sha256((HERE / 'update.py').read_bytes()).hexdigest()
   line = f'echo "{expected}  {path}" | sudo -n sha256sum -c --status && sudo -n /usr/bin/python3 -IB {shlex.join([path, *args])}'
-  return answer(subprocess.run([*command[:1], '-n', *command[1:], line], capture_output=True, timeout=timeout))
+  with subprocess.Popen([*command, line], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
+    limit = threading.Timer(timeout, process.kill)
+    limit.start()
+    try:
+      word = b''
+      if process.stdout.readline().strip() == b'{"ready": true}':
+        if reason := permission():
+          process.stdin.close()  # The end of the line means no.
+          process.wait()
+          raise UpdateError(reason)
+        word = b'go\n'
+      output, error = process.communicate(word)
+    finally:
+      limit.cancel()
+  return answer(subprocess.CompletedProcess(command, process.returncode, output, error))
 
 
 def ask(command, *args, timeout=60, data=None):
@@ -325,7 +341,13 @@ def upgrade(state=STATE, publish=lambda **_: None, clock=time.monotonic, sleep=t
     with contextlib.suppress(UpdateError, OSError, ValueError, subprocess.SubprocessError):
       ask(command, 'discard')
     raise UpdateError(reason)
-  applied = ask_staged(command, 'apply', sent, timeout=240)
+  try:
+    applied = ask_staged(command, 'apply', sent, permission=refusal, timeout=240)
+  except UpdateError as error:
+    if error.code in ('car', 'preparing'):
+      with contextlib.suppress(UpdateError, OSError, ValueError, subprocess.SubprocessError):
+        ask(command, 'discard')
+    raise
   publish(stage='restart' if applied['reboot'] else 'confirm')
   deadline, found = clock() + applied['undo_after_s'] - 30, None
   sleep(12)

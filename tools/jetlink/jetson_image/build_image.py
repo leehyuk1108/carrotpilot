@@ -378,6 +378,10 @@ def say(*text):
 def build(base, bundle, work, version, level, workers):
   if not re.fullmatch(r'[0-9][0-9a-z.-]{3,30}', version):
     raise ValueError('Invalid version')
+  out = work / 'out'
+  final = out / 'image' / version  # Earlier versions stay: a comma may still be in the middle of one.
+  if final.exists():
+    raise ValueError('This version exists already')
   with base.open('rb') as stream:
     found = layout.parse(stream.read(layout.HEAD))
   rows = partitions(found['partitions'])
@@ -406,8 +410,7 @@ def build(base, bundle, work, version, level, workers):
   boot_end = -(-boot_end // 8) * 8 * layout.SECTOR
   extents = [[layout.HEAD, boot_end - layout.HEAD], *used_extents(free, count, start)]
   pieces = cut(extents)
-  out = work / 'out'
-  folder = out / 'image' / version  # Earlier versions stay: a comma may still be in the middle of one.
+  folder = out / 'unfinished'
   remove(folder)
   folder.mkdir(parents=True)
   sources = [(0, start, base), (start, start + size, filesystem)]
@@ -424,6 +427,8 @@ def build(base, bundle, work, version, level, workers):
   pinned = {'format': 1, 'version': version, 'manifest': hashlib.sha256(data).hexdigest()}
   jetson_disk.check_manifest(data, pinned)
   pinned.update(download=sum({row['packed_sha256']: row['packed_size'] for row in packed}.values()), smallest=jetson_disk.smallest_disk(manifest))
+  final.parent.mkdir(exist_ok=True)
+  folder.rename(final)
   (out / 'jetson_image.json').write_text(json.dumps(pinned, indent=2) + '\n')
   say('Pieces:', len(packed), 'raw', sum(row['size'] for row in packed) >> 20, 'MiB, packed', pinned['download'] >> 20, 'MiB')
   return pinned

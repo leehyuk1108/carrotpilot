@@ -41,6 +41,7 @@ MARKER_AT, MARKER = 512 * 1024, b'HL-JETSON-DISK\n'
 PIECE_MAX = 64 << 20
 PAGE = 4096
 WINDOW = 3  # Pieces in flight. Each needs its compressed and its raw size in memory.
+ERASED_KEPT = 4  # Registrations of erased disks
 OFFLINE_LIMIT = 20 * 60
 PAUSE_LIMIT = 60 * 60
 TARGET = 'opt/hl-jetson-usb'
@@ -224,16 +225,16 @@ class Device:
       raise DiskError('unreliable', f'at {offset}')
 
   def write_tables(self, head, tail):
-    """The backup first, the primary last: until then the disk is not a disk for the Jetson."""
+    """The backup first, and the primary last, once the backup is really there."""
     base = self.tail_offset()
     block = bytearray(self.read(base, self.size - base))
     start = self.size // layout.SECTOR * layout.SECTOR - len(tail) - base
     block[start:start + len(tail)] = tail
     self.write(base, block)
     self.flush()
+    self.same(base, block)
     self.write(0, head)
     self.flush()
-    self.same(base, block)
     self.same(0, head)
 
 
@@ -276,6 +277,10 @@ def smallest_disk(manifest):
   return growing['start'] * layout.SECTOR + manifest['root_size'] + (2 << 30)
 
 
+class Paused(OSError):
+  """A download that ended because of the car or the network, not because of the server."""
+
+
 class Source:
   """The private mirror, with every byte checked against the hashes in this repository."""
 
@@ -284,16 +289,20 @@ class Source:
     self.halt = False  # Set while the owner drives or the comma is on mobile data: running downloads end at once.
 
   def _get(self, name, limit):
+    if self.halt:
+      raise Paused('Paused')
     with self.opener(f'{self.origin}/image/{self.release["version"]}/{name}') as response:
       parts, size = [], 0
-      while block := response.read(1 << 18):
+      while True:
         if self.halt:
-          raise OSError('Paused')
+          raise Paused('Paused')
+        block = response.read(1 << 18)
+        if not block:
+          return b''.join(parts)
         size += len(block)
         if size > limit:
           raise ValueError('Oversized reply')
         parts.append(block)
-    return b''.join(parts)
 
   def manifest(self):
     return check_manifest(self._get('manifest.json', 32 << 20), self.release)
@@ -374,7 +383,7 @@ class Job:
   # -- Waiting for the conditions
 
   def gate(self, online=False):
-    """Returns when writing is allowed. The disk stays consistent however long this takes."""
+    """Returns when writing is allowed, with the seconds that it waited. The disk stays consistent however long this takes."""
     since = None
     while True:
       reason = None
@@ -386,14 +395,14 @@ class Job:
           reason = 'offline'
       if not self.safe():
         reason = 'car'
+      self.source.halt = reason is not None or self.stopping
       if self.stopping:
         raise Cancelled
-      self.source.halt = reason is not None
       if reason is None:
         if since is not None:
           self.reason, self.samples, self.rate = None, [], None
           self.publish(force=True)
-        return
+        return 0 if since is None else self.clock() - since
       now = self.clock()
       since = now if since is None else since
       if now - since > PAUSE_LIMIT:
@@ -434,6 +443,16 @@ class Job:
       self.device.write(offset, view[position:position + length])
       position += length
 
+  @staticmethod
+  def fetched(future):
+    """Whether this download has ended, and its data or the error."""
+    try:
+      return True, future.result(timeout=1)
+    except TimeoutError as error:
+      return future.done(), error
+    except NETWORK_ERRORS as error:
+      return True, error
+
   def fetch_all(self, indexes):
     """Download ahead with a few threads and write in order. A failed download waits and tries again."""
     pieces = self.manifest['pieces']
@@ -441,25 +460,22 @@ class Job:
     with ThreadPoolExecutor(2) as pool:
       try:
         while queue or running:
-          self.gate(online=True)
+          last_success += self.gate(online=True)  # Only the server's own trouble counts.
           while queue and len(running) < WINDOW:
             index = queue.pop(0)
             running.append((index, pool.submit(self.source.piece, pieces[index])))
           index, future = running[0]
-          try:
-            raw = future.result(timeout=1)
-          except TimeoutError:
-            if not future.done():
-              self.publish()
-              continue
-            raw = None
-          except NETWORK_ERRORS:
-            raw = None
-          if raw is None:  # Put everything back in order and wait for the network or the server.
+          ended, raw = self.fetched(future)
+          if not ended:
+            self.publish()
+            continue
+          if isinstance(raw, Exception):  # Put everything back in order and wait for the network or the server.
             for _, other in running:
               other.cancel()
             queue[:0] = [i for i, _ in running]
             running = []
+            if isinstance(raw, Paused):
+              continue
             if self.clock() - last_success > OFFLINE_LIMIT:
               raise DiskError('download')
             self.reason = 'server'
@@ -489,12 +505,14 @@ class Job:
     ready = None if first is None else self.patiently(lambda: self.source.piece(pieces[first]))
     self.gate(online=True)  # The first download may have taken a while.
     before = layout.parse(self.device.read(0, layout.HEAD))
+    self.gate()  # The last look before anything is lost.
     self.device.erase_tables(self.marker())
     if before:
       self.erased(before['guid'])
     self.begin('write', sum(p['size'] for p in pieces))
     self.done = sum(pieces[i]['size'] for i in kept)
     if first is not None:
+      self.gate()
       self.store(pieces[first], ready)
       self.advance(pieces[first]['size'])
     self.fetch_all([i for i in range(len(pieces)) if i not in kept and i != first])
@@ -509,14 +527,21 @@ class Job:
   def patiently(self, download):
     """Before anything is erased. A server that does not answer at all ends the job soon."""
     started = self.clock()
-    while True:
-      self.gate(online=True)
-      try:
-        return download()
-      except NETWORK_ERRORS as error:
-        if self.clock() - started > 90:
-          raise DiskError('download', error) from None
-        self.sleep(3)
+    with ThreadPoolExecutor(1) as pool:
+      while True:
+        started += self.gate(online=True)
+        future = pool.submit(download)
+        ended = False
+        while not ended:
+          ended, value = self.fetched(future)
+          if not ended:
+            started += self.gate(online=True)
+        if not isinstance(value, Exception):
+          return value
+        if not isinstance(value, Paused):
+          if self.clock() - started > 90:
+            raise DiskError('download', value) from None
+          self.sleep(3)
 
   def verify(self):
     pieces = self.manifest['pieces']
@@ -543,7 +568,7 @@ class Job:
 # ---- This comma's identity on the new disk
 
 @contextlib.contextmanager
-def mounted(device, device_path, offset, size):
+def mounted(device, device_path, offset, size, gate=lambda: None):
   """The root filesystem alone, through a loop device. No partition table is needed or read. The kernel does not give the
   name of an open disk to another one, and the first page has to be the one that this job wrote."""
   WORK.mkdir(mode=0o700, exist_ok=True)
@@ -560,6 +585,7 @@ def mounted(device, device_path, offset, size):
       os.sync()
     finally:
       run('umount', str(folder), timeout=300)
+    gate()  # The check takes a while.
     checked = subprocess.run(['e2fsck', '-fn', loop], capture_output=True, text=True, timeout=900)
     if checked.returncode:
       raise DiskError('unreliable', 'filesystem check')
@@ -651,17 +677,20 @@ def sweep(state, owner=as_comma):
 
 
 def forget(state, disk, table, owner=as_comma):
-  """A finished disk was just erased, so its pairing can never log in any more. The partition table has to be the same,
-  because one enclosure can give two SSDs the same name, and the SSD as well, because a copy has the same table."""
+  """A finished disk was just erased, so its pairing is of no use any more. The partition table and the SSD have to be the same.
+  A copy of an SSD in the same enclosure still looks like the first one, so the keys only go to the end of the line. The last few stay."""
   from tools.jetlink import manage_jetson as management, v3_usb  # noqa: TID251
   with owner():
     for name in v3_usb.names(state):
       folder = v3_usb.directory(state, name)
       old = management.read_json(folder / 'disk.json') if name not in v3_usb.BOARDS else None
       if old and old.get('table') == table and all(old.get(key) == value for key, value in media(disk).items()):
-        for path in sorted(folder.iterdir()):
-          path.unlink()
-        folder.rmdir()
+        (folder / v3_usb.ERASED).touch(mode=0o600)
+    erased = [folder for folder in (v3_usb.directory(state, name) for name in v3_usb.names(state)) if (folder / v3_usb.ERASED).exists()]
+    for folder in erased[ERASED_KEPT:]:
+      for path in sorted(folder.iterdir()):
+        path.unlink()
+      folder.rmdir()
 
 
 def finish(job, path, state):
@@ -678,13 +707,14 @@ def finish(job, path, state):
   growing = layout.validate(manifest['partitions'])
   bootable = False
   try:
-    with mounted(device, path, growing['start'] * layout.SECTOR, manifest['root_size']) as root:
+    with mounted(device, path, growing['start'] * layout.SECTOR, manifest['root_size'], job.gate) as root:
       job.gate()
       personalize(root, manifest, guids, name, private, comma, receipt['comma'])
     device.flush()
     job.gate()
     job.begin('finish')
     head, tail = layout.build(manifest['partitions'], device.size, table, guids)
+    device.read(device.tail_offset(), layout.SECTOR * 8)  # It still answers. From here on the registration stays.
     activate(state, name, receipt)
     bootable = True
     device.write_tables(head, tail)
@@ -769,7 +799,7 @@ def status():
 
 def choose(name, token, sys_root=SYS):
   disk = describe(name, sys_root)
-  if disk is None:
+  if disk is None or not re.fullmatch(r'\d+-\d+', disk['session']):
     raise DiskError('not-usb')
   if disk['read_only']:
     raise DiskError('read-only')

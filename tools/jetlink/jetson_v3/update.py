@@ -18,6 +18,7 @@ import json
 import os
 from pathlib import Path
 import re
+import select
 import shutil
 import socket
 import subprocess
@@ -45,7 +46,8 @@ LOCK = Path('/run/hl-jetson-update.lock')
 UNDO, UNDO_AFTER = 'hl-jetson-update-undo', 240
 TRIAL_AFTER = 300  # Seconds after the trial start.
 SETTLED = {SERVER: 20}  # The model server fails late: it first loads TensorRT.
-COMMA_HOST, LISTENER = WIRING + '/comma-host', '/run/hl-comma-host.env'  # link_mode.py writes the second when the listener is ready.
+COMMA_HOST, LISTEN = WIRING + '/comma-host', ('192.168.55.1', 5599)  # Where a comma as the USB host looks for the server.
+ROOM = 64 << 20  # Free space for the small files while everything is swapped.
 SHARED = (CLUSTER_TREE + '/tools/jetlink/usbc_host.py', CLUSTER_TREE + '/tools/jetlink/jetson_v3/acc_role.py')
 VERSION = r'[0-9][0-9A-Za-z.-]{2,60}'
 # What a bundle may write. The keys, the SSH settings and the comma-host choice live beside these files on purpose.
@@ -56,7 +58,8 @@ LINKS = re.compile(r'/etc/systemd/system/multi-user\.target\.wants/(hl-(jetson-u
 REQUIRED = {AGENT, WIRING + '/host.py', WIRING + '/network', WIRING + '/link_mode.py', '/etc/jetlink/server.env',
             *(SYSTEMD + unit for unit in (SSH, ROLE, SERVER)), *(SYSTEMD + 'multi-user.target.wants/' + unit for unit in (SSH, ROLE, SERVER)), CURRENT}
 # These act at a start of the Jetson, so only a start can prove them. The USB-C role is not even tried before: it would cut the cable.
-STARTS = re.compile(r'/opt/hl-jetson-usb/.*|/etc/systemd/system/(multi-user\.target\.wants/.*|(hl-jetson-usb|hl-usbc-role|jetlink-server)\.service(\.d/.*)?)|'
+STARTS = re.compile(r'/opt/hl-jetson-usb/.*|/opt/hl-jetson/grow|'
+                    r'/etc/systemd/system/(multi-user\.target\.wants/.*|(hl-jetson-usb|hl-usbc-role|jetlink-server)\.service(\.d/.*)?)|'
                     + '|'.join(map(re.escape, SHARED)))
 # Restarted when one of these changes.
 RESTART = {SSH: (WIRING + '/host.py', WIRING + '/network', SYSTEMD + SSH),
@@ -394,7 +397,7 @@ def differences(files, release):
       different.add(path)
     for shared in SHARED:
       row = content.get(shared.removeprefix(path + '/'))
-      if row and (not files.at(shared).is_file() or digest(files.at(shared)) != row[1]):
+      if row and (not files.at(shared).is_file() or digest(files.at(shared)) != row[1] or files.at(shared).stat().st_mode & 0o777 != row[0]):
         different.add(shared)
   return different
 
@@ -440,7 +443,7 @@ WantedBy=timers.target
 Description=Restore our programs after an unconfirmed update
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/python3 -IB {RESCUE} undo
+ExecStart=/usr/bin/python3 -IB {RESCUE} again
 Restart=on-failure
 RestartSec=10
 """}
@@ -514,10 +517,12 @@ def discard(files):
   return {'staged': None}
 
 
-def apply(files, identity):
+def apply(files, identity, wanted=lambda: True):
   if found := blockers(files):
     raise ValueError('Not possible on this Jetson now: ' + ', '.join(found))
   release = staged(files, identity)
+  if shutil.disk_usage(files.root).free < ROOM:
+    raise ValueError('Not enough space')
   if not files.at(SERVER_ROOT + release['server_version']).exists() and SERVER_ROOT + release['server_version'] not in release['trees']:
     raise ValueError('The bundle needs a model server that is not here')
   different = differences(files, release)
@@ -537,7 +542,10 @@ def apply(files, identity):
   run('systemctl', 'daemon-reload')
   run('systemctl', 'enable', BOOT_UNDO, TRIAL + '.timer')
   snapshot(files, release, identity)
-  run('/usr/bin/python3', '-IB', str(files.at(RESCUE)), 'drill')
+  if json.loads(run('/usr/bin/python3', '-IB', str(files.at(RESCUE)), 'drill')) != {'restored': identity}:
+    raise ValueError('The way back does not work')
+  if not wanted():
+    raise ValueError('Not wanted any more')
   note = {'id': identity, 'start': False, 'tried': False, 'units': units}
   try:
     until = time.monotonic() + UNDO_AFTER
@@ -565,6 +573,15 @@ def apply(files, identity):
   return {'applied': True, 'id': identity, 'undo_after_s': TRIAL_AFTER + 60 if start else UNDO_AFTER, 'restarted': units, 'reboot': start}
 
 
+def again(files):
+  """Five minutes after a start with an unconfirmed update: nobody confirmed the trial, or the repair failed. The programs that
+  act at a start may be running, so only another start brings the old ones back. It restores early, before they run."""
+  if marker(files) is None:
+    return {'restored': False}
+  reboot()
+  return {'restored': False, 'reboot': True}
+
+
 def boot(files):
   """Early in every start with an unconfirmed update. A complete one gets this one start, anything else goes back."""
   note = marker(files)
@@ -584,14 +601,13 @@ def boot(files):
 
 
 def listening(files):
-  """In the comma-host wiring the server has to wait for the comma at the address that link_mode.py gave it."""
+  """In the comma-host wiring the server has to wait where the comma looks for it. The comma sent this program."""
   try:
-    host, port = re.search(r'^HL_LISTEN="--listen --host ([0-9.]+) --port ([0-9]+)"$', files.at(LISTENER).read_text(), re.M).groups()
     rows = [line.split() for line in files.at('/proc/net/tcp').read_text().splitlines()[1:]]
-  except (OSError, AttributeError):
+  except OSError:
     return False
   # The kernel prints the address as one little-endian number.
-  places = {f'{int.from_bytes(socket.inet_aton(address), "little"):08X}:{int(port):04X}' for address in (host, '0.0.0.0')}
+  places = {f'{int.from_bytes(socket.inet_aton(address), "little"):08X}:{LISTEN[1]:04X}' for address in (LISTEN[0], '0.0.0.0')}
   return any(row[1] in places and row[3] == '0A' for row in rows)
 
 
@@ -655,10 +671,8 @@ def undo(files):
   note = marker(files)
   if note is None:
     return {'restored': False}
-  if note['start'] or note['tried']:
-    # The programs that act at a start are involved, so only another start brings the old ones back. It restores early, before
-    # they run. A restart that was asked for and never came does not get another chance to hang.
-    reboot(*([] if note['tried'] else ['--force']))
+  if note['start']:  # The restart was asked for and never came. It does not get another chance to hang.
+    reboot('--force')
     return {'restored': False, 'reboot': True}
   try:
     return recover(files, lambda: run('systemctl', 'restart', *(note['units'] or [SSH, SERVER, CLUSTER]), timeout=200))
@@ -699,6 +713,12 @@ def exclusive():
     yield
 
 
+def permission():
+  """The comma looks at the car once more, after everything that takes time."""
+  print(json.dumps({'ready': True}), flush=True)
+  return bool(select.select([sys.stdin], [], [], 30)[0]) and sys.stdin.readline().strip() == 'go'
+
+
 def main():
   action, files = sys.argv[1] if len(sys.argv) > 1 else 'status', Files()
   if os.geteuid() != 0:
@@ -710,14 +730,17 @@ def main():
       result = receive(files, sys.stdin.buffer)
   elif action == 'drill' and len(sys.argv) == 2:  # Asked by "apply", which holds the lock.
     result = drill(files)
-  elif action in ('apply', 'confirm') and len(sys.argv) == 3:
+  elif action == 'apply' and len(sys.argv) == 3:
     with exclusive():
-      result = {'apply': apply, 'confirm': confirm}[action](files, sys.argv[2])
-  elif action in ('discard', 'undo', 'boot') and len(sys.argv) == 2:
+      result = apply(files, sys.argv[2], permission)
+  elif action == 'confirm' and len(sys.argv) == 3:
     with exclusive():
-      result = {'discard': discard, 'undo': undo, 'boot': boot}[action](files)
+      result = confirm(files, sys.argv[2])
+  elif action in ('discard', 'undo', 'again', 'boot') and len(sys.argv) == 2:
+    with exclusive():
+      result = {'discard': discard, 'undo': undo, 'again': again, 'boot': boot}[action](files)
   else:
-    raise SystemExit('Expected status, stage, apply ID, discard, confirm ID, undo or boot')
+    raise SystemExit('Expected status, stage, apply ID, discard, confirm ID, undo, again or boot')
   print(json.dumps(result))
 
 
