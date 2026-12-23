@@ -170,6 +170,30 @@ class TestPowerMonitoring:
     confirmed_voltage(pm, mocker, voltage)
     assert pm.should_shutdown(False, True, 0., False) == expected
 
+  @pytest.mark.parametrize("setting, voltage, expected", [(11.8, 11799, True), (11.8, 11800, False), (12.4, 12300, True),
+                                                          (10.6, 10800, False), (10.6, 10599, True)])
+  def test_voltage_threshold_follows_the_setting(self, mocker, setting, voltage, expected):
+    self.params.put_int("MaxTimeOffroadMin", 4320)
+    self.params.put_float("LowVoltageShutdown", setting)
+    pm = PowerMonitoring()
+    confirmed_voltage(pm, mocker, voltage)
+    assert pm.should_shutdown(False, True, 0., False) == expected
+    assert not pm.should_shutdown(True, True, 0., False)     # ignition on
+    assert not pm.should_shutdown(False, False, 0., False)   # USB power
+
+  def test_voltage_setting_updates_without_restart(self, mocker):
+    self.params.put_int("MaxTimeOffroadMin", 4320)
+    pm = PowerMonitoring()
+    clock = confirmed_voltage(pm, mocker, 11700)
+    assert not pm.should_shutdown(False, True, 0., False)
+    self.params.put_float("LowVoltageShutdown", 12.0)
+    clock = confirmed_voltage(pm, mocker, 11700, start=clock.return_value + 0.5)
+    assert pm.should_shutdown(False, True, 0., False)
+    self.params.put_float("LowVoltageShutdown", 11.5)
+    clock.return_value += 0.5
+    pm.calculate(11700, False, True)
+    assert not pm.should_shutdown(False, True, 0., False)
+
   @pytest.mark.parametrize("elapsed", [0, 1, 59, 60, 299, 300, 3599])
   def test_only_ten_second_confirmation_not_old_startup_delays(self, mocker, elapsed):
     self.params.put_int("MaxTimeOffroadMin", 4320)

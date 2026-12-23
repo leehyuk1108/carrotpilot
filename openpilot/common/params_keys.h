@@ -448,6 +448,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"SpeedFromPCM", {PERSISTENT, INT, "2"}},
     {"AutoStopOff", {PERSISTENT, INT, "0"}},
     {"MaxTimeOffroadMin", {PERSISTENT, INT, "60"}},
+    {"LowVoltageShutdown", {PERSISTENT, FLOAT, "11.0"}},
     {"TeslaWakeOnCAN", {PERSISTENT, BOOL, "1"}},
 
     {"DisableDM", {PERSISTENT, INT, "0"}},  // retired; read only for one-time streaming migration

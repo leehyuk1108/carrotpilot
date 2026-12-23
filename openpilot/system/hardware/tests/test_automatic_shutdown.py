@@ -8,7 +8,8 @@ import pytest
 
 from openpilot.cereal import log
 from openpilot.common.logging_extra import SwagLogger
-from openpilot.system.hardware.automatic_shutdown import REQUEST_KEY, automatic_shutdown_reason, try_automatic_shutdown
+from openpilot.system.hardware.automatic_shutdown import (LOW_VOLTAGE_KEY, LOW_VOLTAGE_MAX_MV, LOW_VOLTAGE_MIN_MV, LOW_VOLTAGE_MV, REQUEST_KEY,
+                                                           automatic_shutdown_reason, low_voltage_mv, try_automatic_shutdown)
 
 PandaType = log.PandaState.PandaType
 HarnessStatus = log.PandaState.HarnessStatus
@@ -97,6 +98,45 @@ def test_final_raw_voltage_recovery_blocks_low_voltage_not_timeout(voltage):
   assert automatic_shutdown_reason(request("offroad_timeout"), sm, 100.) == "offroad_timeout"
 
 
+@pytest.mark.parametrize("stored,expected", [(11.0, 11000), (11.3, 11300), (12.4, 12400), (10.5, 10500), (12.5, 12500),
+                                             (5.0, LOW_VOLTAGE_MIN_MV), (24.0, LOW_VOLTAGE_MAX_MV), (0.0, LOW_VOLTAGE_MV),
+                                             (-1.0, LOW_VOLTAGE_MV), (float("nan"), LOW_VOLTAGE_MV), (float("inf"), LOW_VOLTAGE_MV)])
+def test_low_voltage_setting_stays_in_range(stored, expected):
+  params = Mock()
+  params.get_float.return_value = stored
+  assert low_voltage_mv(params) == expected
+  params.get_float.assert_called_once_with(LOW_VOLTAGE_KEY)
+
+
+def test_a_params_build_without_the_setting_keeps_the_default_protection():
+  params = Mock()
+  params.get_float.side_effect = KeyError(LOW_VOLTAGE_KEY)
+  assert low_voltage_mv(params) == LOW_VOLTAGE_MV == 11000
+
+
+@pytest.mark.parametrize("volts,setting,expected", [(11899, 11.9, "low_voltage"), (11900, 11.9, None), (10800, 10.7, None),
+                                                    (10699, 10.7, "low_voltage")])
+def test_the_final_check_uses_the_setting(volts, setting, expected):
+  sm, params, shutdown = Messages(), Mock(), Mock()
+  sm["peripheralState"].voltage = volts
+  params.get.return_value = request()
+  params.get_float.return_value = setting
+  assert try_automatic_shutdown(sm, params, shutdown, clock=lambda: 100.) == expected
+  assert shutdown.called == (expected is not None)
+
+
+def test_lowering_the_setting_during_the_notice_cancels_the_shutdown():
+  sm, params, shutdown = Messages(), Mock(), Mock()
+  sm["peripheralState"].voltage = 11800
+  params.get.return_value = request()
+  params.get_float.return_value = 12.0
+
+  def notify(*_):
+    params.get_float.return_value = 11.0
+  assert try_automatic_shutdown(sm, params, shutdown, clock=lambda: 100., notify=notify) is None
+  shutdown.assert_not_called()
+
+
 def test_usb_power_never_powers_off_automatically():
   """USB power (phone charger, laptop, bench): neither reason passes the final check (user request 2026-11-16)."""
   sm = Messages()
@@ -165,13 +205,17 @@ def test_actual_manager_loop_uses_cancellable_auto_path(mode):
   thread = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "manager_thread")
   sm, shutdown = Messages(), Mock()
   sm.data["carParams"] = NS()
+  sm.data["controlsState"] = NS(lateralControlState=NS(which=lambda: "torqueState"))
+  sm.alive.update(controlsState=False, carControl=False)
   sm.all_checks = lambda *_: False
+  sm["peripheralState"].voltage = 11400   # low only because the setting below is 11.5 V
   values = {REQUEST_KEY: request(), "DongleId": "isolated-test"}
   if mode == "manual_shutdown":
     values["DoShutdown"] = True
   if mode == "manual_reboot":
     values["DoReboot"] = True
   params = NS(get=lambda k: values.get(k), get_bool=lambda k: bool(values.get(k, False)),
+              get_float=lambda k: {LOW_VOLTAGE_KEY: 11.5}[k],
               put=lambda k, v: values.update({k: v}), put_bool=lambda k, v: values.update({k: v}))
   polls = []
 
@@ -191,6 +235,9 @@ def test_actual_manager_loop_uses_cancellable_auto_path(mode):
     "messaging": NS(SubMaster=lambda *a, **kw: sm, PubMaster=lambda *_: Mock(),
                     new_message=lambda *a, **kw: NS(managerState=NS())),
     "XiaogeStartupGate": lambda: NS(update=lambda *_: True),
+    "rc2_drive": Mock(), "controls_engaged": lambda *_: False, "ParkedGate": lambda: NS(update=lambda *_: False),
+    "CompileNow": lambda: NS(update=lambda *_, **__: False), "COMPILE_NOW_STOPS": (), "track_drive": Mock(),
+    "egpu_in_use": lambda *_: False, "publish_parked": Mock(),
     "write_onroad_params": Mock(), "clear_ignition_on_params": Mock(),
     "ensure_running": Mock(), "time": NS(monotonic=lambda: 100.),
     "datetime": datetime, "HARDWARE": NS(shutdown=shutdown),

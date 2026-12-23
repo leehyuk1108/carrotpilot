@@ -999,6 +999,7 @@ const SETTING_DISPLAY_UNIT_TYPES = Object.freeze({
   timeMin: "min",
   percent: "%",
   degree: "deg",
+  volt: "V",
 });
 
 

@@ -6,7 +6,18 @@ from openpilot.cereal import log
 
 REQUEST_KEY = "AutomaticShutdownRequest"
 MAX_SAMPLE_AGE_S = 1.5
-LOW_VOLTAGE_MV = 11000
+LOW_VOLTAGE_KEY = "LowVoltageShutdown"   # volts, set in the web settings
+LOW_VOLTAGE_MV = 11000                   # its default
+LOW_VOLTAGE_MIN_MV, LOW_VOLTAGE_MAX_MV = 10500, 12500
+
+
+def low_voltage_mv(params):
+  """The car battery voltage below which the comma powers itself off while the ignition is off."""
+  try:
+    mv = round(params.get_float(LOW_VOLTAGE_KEY) * 1000)
+  except Exception:
+    return LOW_VOLTAGE_MV   # a Params build without the key, or a damaged value: battery protection must go on
+  return min(max(mv, LOW_VOLTAGE_MIN_MV), LOW_VOLTAGE_MAX_MV) if mv > 0 else LOW_VOLTAGE_MV
 
 
 def message_is_fresh(sm, service, now):
@@ -15,7 +26,7 @@ def message_is_fresh(sm, service, now):
           0 <= now - sm.logMonoTime[service] / 1e9 <= MAX_SAMPLE_AGE_S)
 
 
-def automatic_shutdown_reason(request, sm, now):
+def automatic_shutdown_reason(request, sm, now, low_mv=LOW_VOLTAGE_MV):
   if not isinstance(request, dict) or request.get("reason") not in ("low_voltage", "offroad_timeout"):
     return None
   requested_at = request.get("monotonicTime")
@@ -36,19 +47,22 @@ def automatic_shutdown_reason(request, sm, now):
       return None
     peripheral = sm["peripheralState"]
     if (peripheral.pandaType == log.PandaState.PandaType.unknown or
-        not 0 < peripheral.voltage < LOW_VOLTAGE_MV):
+        not 0 < peripheral.voltage < low_mv):
       return None
   return request["reason"]
 
 
 def try_automatic_shutdown(sm, params, shutdown, clock=time.monotonic, notify=None):
-  reason = automatic_shutdown_reason(params.get(REQUEST_KEY), sm, clock())
+  def current_reason():
+    return automatic_shutdown_reason(params.get(REQUEST_KEY), sm, clock(), low_voltage_mv(params))
+
+  reason = current_reason()
   if reason is None:
     return None
   # Keep pandad/hardwared alive until this final drain and poweroff request.
   # Do not latch DoShutdown: a recovered voltage or new ignition must win.
   sm.update(0)
-  if automatic_shutdown_reason(params.get(REQUEST_KEY), sm, clock()) != reason:
+  if current_reason() != reason:
     return None
   if notify is not None:
     try:
@@ -59,7 +73,7 @@ def try_automatic_shutdown(sm, params, shutdown, clock=time.monotonic, notify=No
     # Network delivery can overlap ignition or voltage recovery. Drain again,
     # leaving all managed processes alive when automatic poweroff is cancelled.
     sm.update(0)
-    if automatic_shutdown_reason(params.get(REQUEST_KEY), sm, clock()) != reason:
+    if current_reason() != reason:
       return None
   shutdown()
   return reason

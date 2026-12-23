@@ -831,7 +831,8 @@
               "zh": "录制与电源",
               "params": [
                 "RecordRoadCam",
-                "MaxTimeOffroadMin"
+                "MaxTimeOffroadMin",
+                "LowVoltageShutdown"
               ]
             }
           ]
@@ -4035,18 +4036,36 @@
       "group": "시작",
       "name": "MaxTimeOffroadMin",
       "title": "자동전원OFF(분)",
-      "descr": "시동을 끈 뒤 이 시간이 지나면 콤마가 스스로 꺼집니다. 5분보다 짧게 정해도(0 포함) 최소 5분은 기다립니다. 차에 연결돼 있을 때만 동작하고 USB 전원(충전기·컴퓨터)에서는 꺼지지 않습니다. 켠 뒤 한 번도 시동을 걸지 않았다면 켜진 지 1시간이 지나야 꺼집니다. 차 배터리 전압이 낮으면 더 일찍 꺼질 수 있습니다.",
+      "descr": "시동을 끈 뒤 이 시간이 지나면 콤마가 스스로 꺼집니다. 5분보다 짧게 정해도(0 포함) 최소 5분은 기다립니다. 차에 연결돼 있을 때만 동작하고 USB 전원(충전기·컴퓨터)에서는 꺼지지 않습니다. 켠 뒤 한 번도 시동을 걸지 않았다면 켜진 지 1시간이 지나야 꺼집니다. 차 배터리 전압이 '저전압 종료 전압'보다 낮으면 더 일찍 꺼집니다.",
       "egroup": "START",
       "etitle": "PowerOffTime(min)",
-      "edescr": "The comma shuts itself off this long after the car is turned off. Values under 5 minutes (including 0) still wait at least 5 minutes. It only works when connected to a car; on USB power (charger or computer) it does not shut off. If the car was never started since power-up, it waits until the device has been on for 1 hour. A low car battery can make it shut off sooner.",
+      "edescr": "The comma shuts itself off this long after the car is turned off. Values under 5 minutes (including 0) still wait at least 5 minutes. It only works when connected to a car; on USB power (charger or computer) it does not shut off. If the car was never started since power-up, it waits until the device has been on for 1 hour. It shuts off sooner when the car battery falls below 'Low-voltage shutdown'.",
       "cgroup": "启动设置",
       "ctitle": "关机时间 (分钟)",
-      "cdescr": "车辆熄火后经过此时间，comma 会自动关机。设为少于 5 分钟（包括 0）时也至少等待 5 分钟。仅在连接车辆时有效，使用 USB 电源（充电器、电脑）时不会关机。开机后从未启动车辆时，需开机满 1 小时才会关机。车辆电瓶电压低时可能更早关机。",
+      "cdescr": "车辆熄火后经过此时间，comma 会自动关机。设为少于 5 分钟（包括 0）时也至少等待 5 分钟。仅在连接车辆时有效，使用 USB 电源（充电器、电脑）时不会关机。开机后从未启动车辆时，需开机满 1 小时才会关机。车辆电瓶电压低于“低电压关机电压”时会更早关机。",
       "min": 0,
       "max": 4320,
       "default": 60,
       "unit": 10,
       "display_unit": "timeMin"
+    },
+    {
+      "group": "시작",
+      "name": "LowVoltageShutdown",
+      "title": "저전압 종료 전압",
+      "descr": "시동이 꺼져 있을 때 차 배터리 전압이 이 값보다 낮은 상태가 10초 넘게 이어지면 콤마가 스스로 꺼집니다. 차에 연결돼 있을 때만 동작하고, 시동이 켜져 있으면 꺼지지 않습니다. 높게 둘수록 배터리를 더 남기고 일찍 꺼집니다. 12V 이상으로 두면 멀쩡한 배터리에서도 시동을 끄고 얼마 안 돼 꺼질 수 있습니다. 11V보다 낮게 두면 배터리가 방전돼 시동이 안 걸릴 수 있습니다. 바로 적용됩니다.",
+      "egroup": "START",
+      "etitle": "Low-voltage shutdown",
+      "edescr": "With the ignition off, the comma shuts itself off once the car battery stays below this voltage for more than 10 seconds. It only works when connected to a car and never with the ignition on. A higher value leaves more in the battery and shuts off sooner. At 12 V or more even a healthy battery may shut it off soon after you turn the car off. Below 11 V the battery can run down until the car does not start. Applies right away.",
+      "cgroup": "启动设置",
+      "ctitle": "低电压关机电压",
+      "cdescr": "熄火状态下，车辆电瓶电压低于此值并持续超过 10 秒时，comma 会自动关机。仅在连接车辆时有效，点火开启时不会关机。设得越高，电瓶剩余电量越多，关机越早。设为 12V 或更高时，即使电瓶正常，也可能在熄火后不久关机。低于 11V 时，电瓶可能耗尽而无法启动车辆。立即生效。",
+      "min": 10.5,
+      "max": 12.5,
+      "default": 11.0,
+      "unit": 0.1,
+      "display_unit": "volt",
+      "display_decimals": 1
     },
     {
       "group": "시스템",

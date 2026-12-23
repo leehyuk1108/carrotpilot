@@ -23,7 +23,7 @@ SETTINGS_PATH = Path(__file__).resolve().parents[3] / "carrot_settings.json"
 PARAMS_KEYS_PATH = Path(__file__).resolve().parents[4] / "common" / "params_keys.h"
 
 # Mirrors SETTING_DISPLAY_UNIT_TYPES / SETTING_CONTROL_KINDS in setting.js.
-KNOWN_DISPLAY_UNITS = {"raw", "speedKph", "distanceCm", "timeSec", "timeMs", "timeMin", "percent", "degree"}
+KNOWN_DISPLAY_UNITS = {"raw", "speedKph", "distanceCm", "timeSec", "timeMs", "timeMin", "percent", "degree", "volt"}
 KNOWN_CONTROL_KINDS = {"toggle", "segmented", "select", "slider"}
 KNOWN_RISK_LEVELS = {"high", "medium"}
 
@@ -679,6 +679,16 @@ def test_steer_ratio_rate_has_safe_catalog_and_registry_defaults(params):
 
   params_keys = PARAMS_KEYS_PATH.read_text(encoding="utf-8")
   assert '{"SteerRatioRate", {PERSISTENT, INT, "80"}}' in params_keys
+
+
+def test_low_voltage_shutdown_matches_the_code_that_uses_it(params):
+  item = next(p for p in params if p["name"] == "LowVoltageShutdown")
+  assert (item["min"], item["max"], item["default"], item["unit"]) == (10.5, 12.5, 11.0, 0.1)
+  assert (item["display_unit"], item["display_decimals"]) == ("volt", 1)
+  assert '{"LowVoltageShutdown", {PERSISTENT, FLOAT, "11.0"}}' in PARAMS_KEYS_PATH.read_text(encoding="utf-8")
+  source = (PARAMS_KEYS_PATH.parents[1] / "system/hardware/automatic_shutdown.py").read_text(encoding="utf-8")
+  assert "LOW_VOLTAGE_MIN_MV, LOW_VOLTAGE_MAX_MV = 10500, 12500" in source
+  assert "LOW_VOLTAGE_MV = 11000 " in source
 
 
 def test_control_overrides_land_on_parameters_that_need_them(params):

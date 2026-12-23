@@ -5,7 +5,7 @@ from openpilot.common.params import Params
 from openpilot.system.hardware import HARDWARE
 from openpilot.common.swaglog import cloudlog
 from openpilot.system.statsd import statlog
-from openpilot.system.hardware.automatic_shutdown import LOW_VOLTAGE_MV, MAX_SAMPLE_AGE_S
+from openpilot.system.hardware.automatic_shutdown import LOW_VOLTAGE_MV, MAX_SAMPLE_AGE_S, low_voltage_mv
 
 CAR_VOLTAGE_LOW_PASS_K = 0.011 # LPF gain for 45s tau (dt/tau / (dt/tau + 1))
 
@@ -13,7 +13,7 @@ CAR_VOLTAGE_LOW_PASS_K = 0.011 # LPF gain for 45s tau (dt/tau / (dt/tau + 1))
 CAR_BATTERY_CAPACITY_uWh = 30e6
 CAR_CHARGING_RATE_W = 45
 
-VBATT_PAUSE_CHARGING = LOW_VOLTAGE_MV / 1000
+VBATT_PAUSE_CHARGING = LOW_VOLTAGE_MV / 1000   # default of the LowVoltageShutdown setting
 LOW_VOLTAGE_CONFIRMATION_S = 10.0
 # The offroad timer, as in carrot: never sooner than five minutes offroad, and only after going onroad since hardwared
 # started (started_seen) or an hour after booting. Without these a saved MaxTimeOffroadMin of 0 powered the device off
@@ -63,7 +63,8 @@ class PowerMonitoring:
           not 0 <= now - self.last_voltage_measurement <= MAX_SAMPLE_AGE_S):
         self.low_voltage_since = None
       self.last_voltage_measurement = now
-      if not ignition and 0 < voltage < LOW_VOLTAGE_MV and self.car_voltage_mV < LOW_VOLTAGE_MV:
+      low_mv = low_voltage_mv(self.params)
+      if not ignition and 0 < voltage < low_mv and self.car_voltage_mV < low_mv:
         if self.low_voltage_since is None:
           self.low_voltage_since = now
       else:
