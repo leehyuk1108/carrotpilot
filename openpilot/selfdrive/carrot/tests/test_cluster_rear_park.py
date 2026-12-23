@@ -223,18 +223,18 @@ def test_a_late_frame_does_not_count_as_time_in_r():
   assert anim.update(state(gear_text="R"), 1.7).progress == 0.0 < anim.update(state(gear_text="R"), 1.8).progress
 
 
-@pytest.mark.parametrize("text, slot", [("R", "R"), ("P", "P"), ("N", "N"), ("D", "D"), ("L", "D"), ("M3", "D"), (None, "")])
+def test_a_late_frame_changes_the_screen_only_by_the_time_after_the_wait():
+  anim = RV.ReverseAnimator()
+  run(anim, 0.5, gear_text="P")
+  anim.update(state(gear_text="R"), 1.0)
+  anim.update(state(gear_text="R"), 1.05)
+  late = anim.update(state(gear_text="R"), 1.0 + RV.REVERSE_AFTER_S + 0.04).progress
+  assert late == pytest.approx(0.04 / RV.REVERSE_S)
+
+
+@pytest.mark.parametrize("text, slot", [("R", "R"), ("P", "P"), ("N", "N"), ("D", "D"), ("L", "D"), ("M3", "D"), ("U", ""), (None, "")])
 def test_the_gear_shown_is_the_cars(text, slot):
   assert RV.gear_slot(state(gear_text=text)) == slot
-
-
-@pytest.mark.parametrize("gear, alive, ready", [("reverse", {"carState"}, True), ("drive", {"carState"}, False),
-                                               ("drive", {"carState", "modelV2"}, True), ("reverse", {"modelV2"}, False)])
-def test_the_welcome_leaves_for_r_without_waiting_for_the_road(gear, alive, ready):
-  source = object.__new__(OpenpilotLiveSource)
-  source._service_alive = alive.__contains__
-  source._service_data = lambda name: NS(gearShifter=gear)
-  assert source.layout_ready() is ready
 
 
 def test_the_line_fades_in_and_out_and_keeps_the_last_reading_meanwhile():

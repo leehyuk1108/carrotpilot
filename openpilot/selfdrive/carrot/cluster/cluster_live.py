@@ -761,13 +761,13 @@ class OpenpilotLiveSource:
         return current_alert
 
     def screen_inputs(self) -> dict:
-        """Raw readings for cluster_screens.Frame that ClusterUiState does not carry: gear P, door, the fuel-used
+        """Raw readings for cluster_screens.Frame that ClusterUiState does not carry: gear P or R, door, the fuel-used
         counter, battery SOC (carState, onroad) and the panda's input voltage (peripheralState, also offroad)."""
         out: dict = {}
         if self._service_alive("carState"):
             cs = self._service_data("carState")
             gear = str(safe_get(cs, "gearShifter", "") or "")
-            out["park"] = gear == "park"
+            out["park"], out["reverse"] = gear == "park", gear == "reverse"
             out["door_open"] = bool(safe_get(cs, "doorOpen", False))
             out["speed_mps"] = finite_float(safe_get(cs, "vEgo", 0.0)) or 0.0
             care = safe_get(cs, "vehicleCare", None)
@@ -785,11 +785,8 @@ class OpenpilotLiveSource:
 
     def layout_ready(self) -> bool:
         """Whether the driving layout has what it draws: the car (carState) and the road (modelV2). Both come a few
-        seconds after the ignition (cluster_screens.LAYOUT_WAIT_MAX_S). In R the car is enough (cluster_reverse)."""
-        if not self._service_alive("carState"):
-            return False
-        gear = str(safe_get(self._service_data("carState"), "gearShifter", "") or "")
-        return gear == "reverse" or self._service_alive("modelV2")
+        seconds after the ignition (cluster_screens.LAYOUT_WAIT_MAX_S)."""
+        return self._service_alive("carState") and self._service_alive("modelV2")
 
     def onroad_state(self) -> bool | None:
         if not self._service_alive("deviceState"):

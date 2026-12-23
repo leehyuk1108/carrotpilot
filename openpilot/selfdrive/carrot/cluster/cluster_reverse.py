@@ -142,7 +142,8 @@ class ReverseAnimator:
     elif self._r_since is None:
       self._r_since = now
     shown = self._r_since is not None and now - self._r_since >= REVERSE_AFTER_S
-    self._progress = L2.approach(self._progress, 1.0 if shown else 0.0, dt, REVERSE_S)
+    step = min(dt, now - self._r_since - REVERSE_AFTER_S) if shown else dt   # the wait is not part of the change
+    self._progress = L2.approach(self._progress, 1.0 if shown else 0.0, step, REVERSE_S)
     if state.rear_park is not None:
       self._rear = state.rear_park
     self._rear_alpha = L2.approach(self._rear_alpha, 1.0 if state.rear_park is not None else 0.0, dt, LINE_FADE_S)
@@ -164,9 +165,9 @@ def reversing(state: ClusterUiState) -> bool:
 
 
 def gear_slot(state: ClusterUiState) -> str:
-  """The gear to light in GEARS: the car's own, also while this screen fades out after R."""
+  """The gear to light in GEARS: the car's own, also while this screen fades out after R; none while it is unknown."""
   letter = L2.gear_letter(state.gear_text)
-  return letter if letter in ("", "P", "R", "N") else "D"
+  return letter if letter in ("P", "R", "N") else ("D" if letter in ("D", "S", "L", "M", "B", "E") else "")
 
 
 def top_car(state: ClusterUiState) -> TopCar:

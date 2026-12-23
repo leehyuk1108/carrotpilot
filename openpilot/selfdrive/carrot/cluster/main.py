@@ -883,6 +883,7 @@ class ClusterScreenInputs:
             fuel, outside, oil, soc = car.get("fuel_percent"), car.get("outside_c"), car.get("oil_percent"), car.get("soc_percent")
         frame = ScreenFrame(
             now=now, epoch_s=epoch, onroad=onroad, park=bool(raw.get("park", False)),
+            reverse=bool(raw.get("reverse", False)),
             door_open=bool(raw.get("door_open", False)) if onroad else self._door,
             speed_mps=float(raw.get("speed_mps", 0.0) or 0.0), fuel_counter=raw.get("fuel_counter"),
             fuel_percent=fuel, outside_c=outside, oil_percent=oil, soc_percent=soc, battery_v=battery,
