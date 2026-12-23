@@ -1,3 +1,4 @@
+import math
 from dataclasses import dataclass, replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -6384,6 +6385,129 @@ def test_radar_mode_uses_central_vision_without_raw_corroboration() -> None:
   assert far.lead_one is not None
   assert not near.lead_one["radar"]
   assert not far.lead_one["radar"]
+
+
+def lead_on_path(controller, time_s, path, d_rel, y_rel, probability=0.99, velocity=0.0, points=(), v_ego=1.0):
+  model = model_with_lead(d_rel, y_rel, velocity, probability=probability)
+  model.position = SimpleNamespace(x=tuple(x for x, _ in path), y=tuple(y for _, y in path))
+  return controller.update(time_s=time_s, v_ego=v_ego, radar_points=points, model=model).lead_one
+
+
+def vision_controller():
+  return DPathRadarController(prefer_corner_radar=True, enable_radar_tracks=1, cut_in_sensitivity=0)
+
+
+def waiting_turn_path(radius=8.0, angle=0.12, count=33):
+  angles = (angle * i / (count - 1) for i in range(count))
+  return tuple((radius * math.sin(a), -radius * (1.0 - math.cos(a))) for a in angles)
+
+
+LAST_STRAIGHT_PATH = ((0.0, 0.0), (2.0, 0.0), (4.0, 0.0))
+NOISY_SHORT_PATH = ((0.0, 0.0), (0.7, 0.0), (0.94, -0.06))
+
+
+# The last metres before a stop (Traverse 0000033a--bef672fb65--8, 2026-12-23): up to 6 cm of sideways noise in the last
+# centimetres of a 0.2-1.5 m path put a lead 6.6 m straight ahead more than 1 m off the path, and it was dropped.
+@pytest.mark.parametrize("path", (
+  ((0.0, 0.0), (1.2, 0.0), (1.4, 0.0), (1.5, 0.046)),
+  NOISY_SHORT_PATH,
+  ((0.0, 0.0), (0.2, 0.0), (0.25, 0.044)),
+))
+def test_a_near_lead_straight_ahead_is_kept_when_the_path_is_nearly_gone(path) -> None:
+  assert abs(project_to_model_path(path, 6.6, 0.03).d_path) > 1.0
+  controller = vision_controller()
+  assert lead_on_path(controller, 1.0, LAST_STRAIGHT_PATH, 6.6, 0.03, velocity=0.5) is not None
+
+  leads = [lead_on_path(controller, 1.0 + 0.05 * i, path, 6.6 - 0.02 * i, 0.03, velocity=0.5) for i in range(1, 20)]
+
+  assert all(lead is not None for lead in leads)
+  assert leads[-1]["dRel"] == pytest.approx(6.22)
+  assert lead_on_path(controller, 2.05, path, 6.2, 0.03, velocity=0.5) is None  # 1 s at most
+
+
+@pytest.mark.parametrize("missing", (0.0, 0.69))
+def test_the_near_lead_is_back_after_a_frame_without_it(missing) -> None:
+  controller = vision_controller()
+  leads = [lead_on_path(controller, 1.0, LAST_STRAIGHT_PATH, 6.6, 0.0, velocity=1.0)]
+  for i in range(1, 12):
+    leads.append(lead_on_path(controller, 1.0 + 0.05 * i, NOISY_SHORT_PATH, 6.6, 0.0, missing if i == 4 else 0.99,
+                              velocity=1.0))
+  assert [lead is not None for lead in leads] == [i != 4 for i in range(12)]
+
+
+@pytest.mark.parametrize("velocity,kept", ((0.0, True), (1.2, True), (1.4, False)))
+def test_a_lead_moving_away_is_not_kept(velocity, kept) -> None:
+  """AutoResume releases the hold for a lead moving away at more than 0.4 m/s; a kept lead must never do that."""
+  controller = vision_controller()
+  assert lead_on_path(controller, 1.0, LAST_STRAIGHT_PATH, 6.6, 0.0, velocity=velocity) is not None
+  lead = lead_on_path(controller, 1.05, NOISY_SHORT_PATH, 6.6, 0.0, velocity=velocity)
+  assert (lead is not None) == kept
+
+
+@pytest.mark.parametrize("d_rel,velocity,v_ego", ((9.6, 0.0, 0.4), (8.2, 0.8, 0.13)))
+def test_another_car_where_the_lead_would_be_by_now_is_not_kept(d_rel, velocity, v_ego) -> None:
+  """Codex review 2026-12-23: the lead left at 3 m/s; refused at first, a car standing where it would be 0.5 s later
+  became leadOne, and one moving off slowly let AutoResume release the hold (front wheels 0.2 m/s, rear 0)."""
+  controller, path = vision_controller(), waiting_turn_path()
+  assert lead_on_path(controller, 1.0, path, 6.6, 0.03, 0.9, velocity=v_ego + 3.0, v_ego=v_ego) is not None
+  assert all(lead_on_path(controller, 1.0 + 0.05 * i, path, d_rel - v_ego * 0.05 * i, -0.25, 0.9, velocity=velocity,
+                          v_ego=v_ego) is None for i in range(1, 25))
+
+
+def test_another_car_ends_the_short_path_rule() -> None:
+  controller = vision_controller()
+  assert lead_on_path(controller, 1.0, LAST_STRAIGHT_PATH, 6.6, 0.0) is not None
+  assert lead_on_path(controller, 1.05, NOISY_SHORT_PATH, 9.0, 0.5) is None
+  assert lead_on_path(controller, 1.10, NOISY_SHORT_PATH, 6.6, 0.0) is None
+
+
+@pytest.mark.parametrize("path,d_rel,y_rel,probability,time_s,v_ego", (
+  (NOISY_SHORT_PATH, 6.6, 3.5, 0.99, 1.05, 1.0),  # the next lane
+  (NOISY_SHORT_PATH, 6.6, -0.4, 0.99, 1.05, 1.0),
+  (NOISY_SHORT_PATH, 6.6, 0.0, 0.41, 1.05, 1.0),
+  (NOISY_SHORT_PATH, 8.2, 0.0, 0.99, 1.05, 1.0),  # another car
+  (NOISY_SHORT_PATH, 6.6, 0.0, 0.99, 2.1, 1.0),  # chosen too long ago
+  (NOISY_SHORT_PATH, 6.6, 0.0, 0.99, 1.05, 0.0),  # standing still
+  (((0.0, 0.0), (0.6, 0.0), (1.2, -0.3), (1.6, -0.7)), 6.6, 0.0, 0.99, 1.05, 1.0),  # really turning
+  (((0.0, 0.0), (3.0, 0.0), (5.0, -0.6), (6.0, -1.4)), 6.6, 0.0, 0.99, 1.05, 1.0),  # a path long enough to go by
+))
+def test_the_short_path_rule_keeps_nothing_else(path, d_rel, y_rel, probability, time_s, v_ego) -> None:
+  controller = vision_controller()
+  assert lead_on_path(controller, 1.0, LAST_STRAIGHT_PATH, 6.6, 0.0, velocity=v_ego, v_ego=v_ego) is not None
+  assert lead_on_path(controller, time_s, path, d_rel, y_rel, probability, velocity=v_ego, v_ego=v_ego) is None
+
+
+def test_a_short_path_makes_no_new_lead_beside_a_waiting_turn() -> None:
+  """Codex review 2026-12-23: the first 0.96 m of an 8 m left turn is within 6 cm of straight; a car beside the turn
+  became leadOne and, moving away, let AutoResume release the hold."""
+  for v_ego in (0.0, 0.4):
+    controller = vision_controller()
+    assert all(lead_on_path(controller, 1.0 + 0.05 * i, waiting_turn_path(), 8.2 + 0.04 * i, -0.25, velocity=0.8,
+                            v_ego=v_ego) is None for i in range(30))
+
+
+@pytest.mark.parametrize("v_ego,kept", ((0.0, 0), (0.4, 5)))
+def test_a_car_leaving_sideways_is_not_held_on_to(v_ego, kept) -> None:
+  """Codex review 2026-12-23: chosen for one frame, a car moving off sideways at 1 m/s stayed leadOne for 0.9 s."""
+  controller, path = vision_controller(), waiting_turn_path()
+  assert lead_on_path(controller, 1.0, path, 8.16, -0.07, 0.9, velocity=v_ego + 0.8, v_ego=v_ego) is not None
+
+  leads = [lead_on_path(controller, 1.0 + 0.05 * i, path, 8.16 + 0.04 * i, -0.07 - 0.05 * i, 0.9, velocity=v_ego + 0.8,
+                        v_ego=v_ego) for i in range(1, 20)]
+
+  assert sum(lead is not None for lead in leads) <= kept + 1
+
+
+def test_a_short_path_does_not_take_a_matched_radar_lead_away() -> None:
+  """Codex review 2026-12-23: a weak near vision object replaced the radar lead 16 m ahead."""
+  path = ((0.0, 0.0), (0.45, 0.0), (0.9, -0.014), (1.35, -0.0365))
+  controller = vision_controller()
+  leads = []
+  for i in range(30):
+    d_rel, y_rel, probability = (16.0, 0.0, 0.9) if i < 20 else (7.0, -0.85, 0.41)
+    leads.append(lead_on_path(controller, 1.0 + 0.05 * i, path, d_rel, y_rel, probability, points=(
+      Point(40, 16.0, 0.0, source="frontRadar"),)))
+  assert all(lead["radar"] and lead["dRel"] == pytest.approx(16.0) for lead in leads[5:])
 
 
 def test_far_high_probability_vision_wins_when_radar_stays_much_farther() -> None:
