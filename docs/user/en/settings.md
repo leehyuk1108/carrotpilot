@@ -937,7 +937,7 @@ Connects a Carrot-B1 board (an ESP32 wired to the car's low-speed CAN) to the co
 
 | Group | Parameter | Purpose |
 |---|---|---|
-| ESP32 board | (registration) | Find, connect and forget the board, see its link and firmware, turn signal link test |
+| ESP32 board | (registration) | Find, connect and forget the board, see its link, update its firmware, turn signal link test |
 | ESP32 board | `LowCanSeatAlerts` | Vibrate the driver's seat for comma alerts |
 | ESP32 board | `LowCanPhone` | Car status and door, start and window control from the phone app (My Traverse Next) |
 
@@ -946,6 +946,10 @@ Connects a Carrot-B1 board (an ESP32 wired to the car's low-speed CAN) to the co
   - The registration is saved only after the board answers with the new key. A comma registered earlier with CarrotCAN's `b1 enroll` needs nothing.
   - **Forget** stops seat vibration, cluster turn arrows and phone app control. The same board can be connected again without the window.
   - The board cannot be managed over remote access. Carrot web has no login on the local network, so there are no unlock or remote start buttons here.
+- **Board firmware updates**: the board's firmware ships with the comma's software. After a comma update, leave the car off for about two minutes and the board updates by itself. It takes about a minute; **Update** in the board row starts it right away.
+  - A door command or turning the ignition on stops the update and goes first. The board keeps its current firmware and the update is tried again later.
+  - If the new firmware cannot start, the board returns to the previous one by itself. After three failures it is no longer tried automatically.
+  - The shipped firmware contains no hotspot details. Only a board with a hotspot registered from the Mac app turns its Wi-Fi on. Boards on listen-only firmware are left alone.
 - **Cluster turn arrows**: while the comma flashes the exterior turn signals or hazards (lane changes, the Carrot web remote), the board flashes the cluster in step. The two belong together, so there is no separate switch. Left and right need board firmware tx13, hazards tx15.
   - The **turn signal link test** (left, right, hazards) works only with the ignition on and the car in Park. The OBD dongle flashes the exterior lamps four times and the board flashes the cluster with them. OBD control must be on and both devices registered. Connecting the dongle first can take about 20 seconds.
   - It reports **Linked** only when the body module answered the lamp commands and the board sent the cluster signal without a problem; otherwise it says which side failed and why. The comma cannot see the lamps themselves, so look at them too.

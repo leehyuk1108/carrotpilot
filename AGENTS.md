@@ -26,6 +26,15 @@
   차 주인이 옆에 있을 때 창문과 썬루프가 움직이고 경적이 울렸다. `tests/conftest.py`가 막아 주지만 pytest로 돌릴 때만 듣는다.
 - 앞 방향지시등을 계속 켜 두는 변태모드와 라이트쇼는 깜빡이가 아니므로 계기판에 띄우지 않는다.
 
+# 보드 펌웨어는 콤마와 같이 나간다 (차 주인 지시, 2026-12-24)
+
+- Carrot-B1 보드(ESP32)의 펌웨어는 `openpilot/selfdrive/carrot/b1_firmware/`에 들어 있다. 콤마가 업데이트된 뒤 세워 두면 `b1_update.py`가
+  보드에도 저절로 올린다. 당근웹 설정 → 외부 연결 기기에 상태와 **업데이트** 단추가 있다.
+- 새 판은 번호(`tx` 뒤 숫자)를 올려야 나간다. 파일은 펌웨어 폴더의 `release.py`로만 넣는다(이름·빌드·해시를 같이 적는다).
+- 이 저장소는 공개다. 핫스팟 이름·암호나 만든 컴퓨터의 경로가 든 펌웨어를 넣지 않는다. `build-tx.sh`가 `Tests/public_test.py`로 확인한다.
+- 문·시동 명령과 주행이 늘 업데이트보다 먼저다. 보드에 말을 거는 길을 새로 만들면 `wait_board()`를 거치거나 `updater.step_aside()`를 먼저 부른다.
+- 시험: `tests/test_b1_update.py`, `server/tests/test_lowcan.py`, `web/tests/lowcan_board.test.mjs`.
+
 # Repository memory
 
 - On 2026-10-16, user reported live low-memory warning after keeping ignition on.

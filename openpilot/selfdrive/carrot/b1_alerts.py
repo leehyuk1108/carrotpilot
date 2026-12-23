@@ -15,6 +15,7 @@
 보드 키(/data/carrot-b1/key)가 있는 GM 차에서 돈다. 키는 당근웹 설정 → 외부 연결 기기에서 보드를 등록하면 생긴다(server/features/lowcan.py).
 보드 없이 OBD 동글과 wayon key만 있으면, 동글로 되는 앱 명령(창문·썬루프·경적)과 상태만 맡는다(without_board).
 같은 콤마의 b1 명령이나 그 등록 화면이 보드를 쓰려 하면(want 파일) 비켜 준다.
+세워 둔 동안 보드 펌웨어가 저장소에 든 것보다 낮으면 같은 연결로 저절로 올린다(b1_update).
 설정: LowCanSeatAlerts(시트 진동), LowCanPhone(휴대폰 앱). 계기판 깜빡이를 따로 끄는 설정은 없다. 바깥 등과 한 세트이기 때문이다.
 """
 import asyncio
@@ -152,12 +153,12 @@ def links(params):
   return {'lowCan': usable and read_key() is not None, 'obd': usable and saved_address(ADDRESS_PATH) is not None}
 
 
-def tell(state, firmware=None, address=None, path=None):
+def tell(state, firmware=None, address=None, path=None, **more):
   """설정 화면에 보이는 연결 상태. 붙어 있거나 찾는 동안에는 1초쯤마다 다시 쓴다."""
   path = path or STATUS
   with suppress(OSError):
     with open(path + '.tmp', 'w') as f:
-      json.dump({'mono': time.monotonic(), 'state': state, 'firmware': firmware, 'address': address}, f)
+      json.dump({'mono': time.monotonic(), 'state': state, 'firmware': firmware, 'address': address, **more}, f)
     os.replace(path + '.tmp', path)
 
 
@@ -240,17 +241,17 @@ async def rest(inputs, lamps, seconds, clock, sleep):
       return
 
 
-async def drive(board, inputs, wanted, log, clock=time.monotonic, sleep=asyncio.sleep, remote=None, seat_on=lambda: True):
+async def drive(board, inputs, wanted, log, clock=time.monotonic, sleep=asyncio.sleep, remote=None, seat_on=lambda: True, updater=None):
   """붙어 있는 동안 도는 고리. b1 명령이 보드를 원하거나 너무 오래 못 붙으면 끝난다(까닭을 돌려준다).
   remote가 있고 세워 둔 동안에는 천천히 돌며 연결만 지킨다. 앱 명령을 하는 중에는 끝까지 연결을 놓지 않는다."""
-  rules, signal, lost, ready, tick, told, refused = SeatRules(), SignalSender(), clock(), False, 0, None, False
+  rules, signal, lost, ready, tick, told, refused, old = SeatRules(), SignalSender(), clock(), False, 0, None, False, False
   while True:
     t = clock()
     refused = board.state != 'connected' and (refused or board.state == 'wrong key')
-    state = 'connected' if ready and board.state == 'connected' else 'wrong key' if refused else 'searching'
+    state = ('connected' if ready else 'old firmware' if old else 'searching') if board.state == 'connected' else 'wrong key' if refused else 'searching'
     if told is None or told[0] != state or t - told[1] >= 1:
       told = state, t
-      tell(state, getattr(board, 'firmware', None), getattr(board, 'found', None))
+      tell(state, getattr(board, 'firmware', None), getattr(board, 'found', None), **(updater.told() if updater else {}))
     values, side, lit = inputs.read()
     if remote:
       remote.set_onroad(inputs.onroad())
@@ -259,11 +260,14 @@ async def drive(board, inputs, wanted, log, clock=time.monotonic, sleep=asyncio.
     seat = rules.update(t, **values)            # 못 붙은 동안의 일은 지나간 것으로 친다. 붙자마자 몰아 울리지 않는다
     if board.state == 'connected':
       lost = t
-      if not ready and getattr(board, 'firmware', None) is not None:
+      if not ready and not old and getattr(board, 'firmware', None) is not None:
         ready = new_enough(board.firmware)
         log(f"b1_alerts: 보드 {board.firmware} {'준비됨' if ready else '펌웨어가 낮아 쓰지 않음'}")
-        if not ready:
+        old = not ready
+        if old and not (updater and updater.newer):   # 올릴 새 펌웨어가 있으면 붙어서 때를 기다린다
           return 'old firmware'
+      if updater and board.firmware is not None:
+        updater.tick(parked, bool(remote and remote.busy))
       if ready:
         try:
           if remote:
@@ -277,10 +281,11 @@ async def drive(board, inputs, wanted, log, clock=time.monotonic, sleep=asyncio.
         except Exception as e:   # 끊김은 Board가 다시 붙인다. 놓친 진동은 다시 보내지 않는다
           log(f'b1_alerts: 못 보냄 {type(e).__name__}')
           signal = SignalSender()
-    elif t - lost > (PARKED_CONNECT_S if parked else CONNECT_S) and not (remote and remote.busy):
+    elif t - lost > (PARKED_CONNECT_S if parked else CONNECT_S) and not (remote and remote.busy) and not (updater and updater.restarting):
       return 'wrong key' if refused else 'not found'
     else:
-      signal = SignalSender()
+      signal, old = SignalSender(), False
+      ready = ready and getattr(board, 'firmware', None) is not None   # 업데이트하고 다시 붙으면 이름부터 다시 듣는다
     tick += 1
     if (parked or tick % 10 == 0) and wanted() and not (remote and remote.busy):
       return 'wanted'
@@ -294,9 +299,11 @@ async def run():
   from openpilot.common.swaglog import cloudlog
   from openpilot.selfdrive.carrot.b1_can import Board
   from openpilot.selfdrive.carrot.b1_remote import HighSpeed, Remote
+  from openpilot.selfdrive.carrot.b1_update import Updater
   log, inputs, lock = cloudlog.info, Inputs(), Lock()
   params = Params()
   remote = Remote(log, high=HighSpeed(), phone=Switch(params, 'LowCanPhone'), alone=read_key() is None)
+  updater = remote.updater = Updater(log, HOME)
   server = await remote.serve()
   watch = asyncio.create_task(remote.watch())
   try:
@@ -309,7 +316,7 @@ async def run():
       if lock.wanted() or not lock.take():
         await asyncio.sleep(1)
         continue
-      await hold(key, inputs, lock, log, remote, partial(Board, address=saved_address()), Switch(params, 'LowCanSeatAlerts'))
+      await hold(key, inputs, lock, log, remote, partial(Board, address=saved_address()), Switch(params, 'LowCanSeatAlerts'), updater)
   finally:
     server.close()
     watch.cancel()
@@ -331,7 +338,7 @@ def saved_address(home=HOME):
     return None
 
 
-async def hold(key, inputs, lock, log, remote, make, seat_on=lambda: True):
+async def hold(key, inputs, lock, log, remote, make, seat_on=lambda: True, updater=None):
   """보드에 한 번 붙어 있다가, 까닭에 따라 쉰다."""
   why, task = '', None
 
@@ -339,24 +346,36 @@ async def hold(key, inputs, lock, log, remote, make, seat_on=lambda: True):
     log(f'b1_alerts: {s}')
     if s != 'connected':
       remote.lost()
+      if updater:
+        updater.lost()
 
   def status(s):
     board.firmware = s.firmware
     remote.status(s)
+    if updater:
+      updater.status(s)
 
   def reply(op, code, text):
     remote.reply(op, code, text)
+    if updater:
+      updater.reply(op, code)
     if text.startswith('[live]'):
       log(f'b1_alerts: {text}')
 
   try:
-    board = make(key, on_frames=remote.frames, on_reply=reply, on_status=status, on_state=state, stream=False)
+    more = {'on_ota': updater.ota} if updater else {}
+    board = make(key, on_frames=remote.frames, on_reply=reply, on_status=status, on_state=state, stream=False, **more)
     board.firmware = None
     remote.attach(board)
+    if updater:
+      updater.attach(board)
     remote.kick.clear()
     task = asyncio.create_task(board.run())
-    why = await drive(board, inputs, lambda: lock.wanted() or read_key() != key, log, remote=remote, seat_on=seat_on)
+    why = await drive(board, inputs, lambda: lock.wanted() or read_key() != key, log, remote=remote, seat_on=seat_on, updater=updater)
   finally:
+    if updater:
+      await updater.close()   # 받던 것을 버리게 하고 놓는다
+      updater.attach(None)
     remote.attach(None)
     if task:
       task.cancel()

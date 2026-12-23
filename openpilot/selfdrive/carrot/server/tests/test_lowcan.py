@@ -219,6 +219,43 @@ def test_the_link_test_is_refused_before_anything_lights(rig, monkeypatch, tmp_p
   assert play(rig, ("signal", {"side": side}))[0] == (409, {"ok": False, "error": error}) and not (tmp_path / "CHECK_PATH").exists()
 
 
+@pytest.mark.parametrize("inside, answer", [("ok", OK), *((k, k) for k in ("offline", "latest", "driving", "busy")), ("뭔가", "offline"), (None, "offline")])
+def test_the_board_update_is_only_asked_for(rig, monkeypatch, inside, answer):
+  assert play(rig, ("update", {}))[0] == (409, {"ok": False, "error": "changed"})   # 등록한 보드가 없다
+  api.save_key(OLD)
+  short = tempfile.mkdtemp(dir="/tmp")
+  monkeypatch.setattr(api, "SOCKET", short + "/s")
+  heard = []
+
+  async def go():
+    async def client(reader, writer):
+      heard.append(json.loads(await reader.readline()))
+      writer.write((json.dumps({"answer": inside}) + "\n").encode())
+      writer.close()
+    server = await asyncio.start_unix_server(client, api.SOCKET) if inside else None
+    async with serve(rig) as c:
+      r = await c.post(URL + "/update", json={"file": "http://evil.example/x.bin", "command": "DOOR_UNLOCK"})
+      got = r.status, await r.json()
+    if server:
+      server.close()
+    return got
+  try:
+    assert asyncio.run(go()) == (answer if answer == OK else (409, {"ok": False, "error": answer}))
+  finally:
+    shutil.rmtree(short)
+  assert heard == ([{"ask": "update"}] if inside else [])   # 화면이 준 파일이나 명령은 넘기지 않는다
+
+
+def test_the_update_is_shown_while_the_link_is_fresh(rig):
+  api.save_key(OLD)
+  told = {"state": "connected", "firmware": "tx22-20261224", "address": A, "latest": "tx23-20261224", "update": {"state": "sending", "percent": 45}}
+  for age, latest, update in ((1, told["latest"], told["update"]), (60, None, None)):
+    with open(b1.STATUS, "w") as f:
+      json.dump({"mono": time.monotonic() - age, **told}, f)
+    answer = play(rig, (None, None))[0][1]
+    assert (answer["latest"], answer["update"]) == (latest, update)
+
+
 def test_another_site_cannot_post(rig):
   async def go():
     async with serve(rig) as c:

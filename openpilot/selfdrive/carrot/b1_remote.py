@@ -609,6 +609,7 @@ class Remote:
     self.phone = phone   # 웹설정 '휴대폰 앱' 스위치
     self.alone = alone
     self.trial = None    # 깜빡이 연동 시험에서 지켜보는 것
+    self.updater = None  # 보드 펌웨어 업데이트(b1_update). b1_alerts가 넣는다. 명령이 늘 먼저다
     self.board, self.uptime, self.uptime_at, self.rate, self.onroad = None, None, 0., 0, None
     self.tasks, self.replies, self.kick = set(), asyncio.Queue(), asyncio.Event()
     self.board_lock, self.dongle_lock = asyncio.Lock(), asyncio.Lock()
@@ -743,6 +744,8 @@ class Remote:
     self.waking = True
     try:
       async with self.board_lock:
+        if self.updater:
+          await self.updater.step_aside()
         with suppress(NotSent, Unknown):
           await self.request('VEHICLE_STOP')
         await self.sleep(3.2)   # 보드는 앞 명령 뒤 3초 동안 다음 것을 받지 않는다
@@ -818,6 +821,8 @@ class Remote:
 
   async def wait_board(self, seconds=40):   # 끊긴 뒤 다시 붙는 데 30초 넘게 걸릴 때가 있다(12/22 23:04)
     self.kick.set()
+    if self.updater:
+      await self.updater.step_aside()
     for _ in range(int(seconds * 5)):
       if self.connected():
         return
@@ -1177,6 +1182,8 @@ class Remote:
         if m['ask'] == 'find':
           self.kick.set()
           answer = 'ok'
+        elif m['ask'] == 'update':   # 저장소에 든 보드 펌웨어로만 올린다. 파일을 받지 않는다
+          answer = self.updater.ask(self.onroad is False, self.busy) if self.updater else 'offline'
         else:
           answer = await self.cluster(m.get('side')) if m['ask'] == 'signal' else 'invalid'
         writer.write((json.dumps({'answer': answer}) + '\n').encode())

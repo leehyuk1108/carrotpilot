@@ -5,6 +5,9 @@
 
 보드는 b1_alerts가 쥐고 있고, 그 프로그램은 키 파일이 있을 때만 돈다. 그래서 등록은 키가 없을 때만 한다.
 해제하면 키를 key.last로 옮겨 둔다. 보드는 그 키를 계속 기억하므로 같은 보드는 등록 창 없이 다시 붙일 수 있다.
+
+보드 펌웨어는 콤마 저장소에 같이 들어 있고 b1_alerts가 세워 둔 동안 저절로 올린다(b1_update). 여기서는 어디까지 됐는지 보여 주고
+지금 하라고 부탁만 한다. 화면에서 파일을 받지는 않는다.
 """
 import asyncio
 from contextlib import suppress
@@ -85,6 +88,7 @@ async def status(request):
   if not ctx["supported"]:
     state = "unsupported"
   return response({"ok": True, **ctx, "registered": registered, "state": state, "firmware": told.get("firmware"),
+                   "latest": told.get("latest"), "update": told.get("update"),
                    "address": (told.get("address") or b1.saved_address(b1.HOME)) if registered else None})
 
 
@@ -217,9 +221,13 @@ async def mutate(request):
     ctx = context(app["params"])
     if not ctx["supported"]:
       raise Rejected("unsupported")
-    if operation in ("find", "signal"):
+    if operation in ("find", "signal", "update"):
       if saved_key() is None:
         raise Rejected("changed")
+      if operation == "update":
+        if (answer := await ask({"ask": "update"})) != "ok":
+          raise Rejected(answer if answer in ("offline", "latest", "driving", "busy") else "offline")
+        return response({"ok": True})
       if operation == "find":
         if await ask({"ask": "find"}) != "ok":
           raise Rejected("offline")
@@ -266,4 +274,4 @@ def register(app):
   app[FOUND] = {}
   app[TESTING] = asyncio.Lock()
   app.router.add_get("/api/lowcan/board", status)
-  app.router.add_post("/api/lowcan/board/{operation:scan|register|forget|find|signal}", mutate)
+  app.router.add_post("/api/lowcan/board/{operation:scan|register|forget|find|signal|update}", mutate)

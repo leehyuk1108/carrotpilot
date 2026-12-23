@@ -1,5 +1,5 @@
 // The Carrot-B1 board (an ESP32 on the car's low-speed CAN) in Settings → Connected devices: find it, register it to this comma and
-// see its link. Same rows and pills as the OBD scanner above it (obd_devices.js).
+// see its link and its firmware, which comes with the comma's own update. Same rows and pills as the OBD scanner above it (obd_devices.js).
 // Door locks and remote start are left out on purpose: the local page has no login.
 const text = {
   ko: {
@@ -24,6 +24,10 @@ const text = {
     offlineBoard: "보드가 연결된 뒤에 다시 눌러 주세요.",
     expired: "검색 결과가 만료됐어요. 다시 찾으세요.", changed: "등록 정보가 바뀌었어요. 다시 확인하세요.",
     bluetooth: "당근웹 도구 → 블루투스에서 콤마의 블루투스를 켜고 다시 찾으세요.", busy: "다른 블루투스 작업이 끝나면 다시 시도하세요.",
+    update: "업데이트", upToDate: "최신", updateReady: "새 펌웨어가 있어요({version}). 시동을 끄고 세워 두면 저절로 업데이트돼요.",
+    sending: "보드를 업데이트하고 있어요 · {percent}%", restarting: "보드가 새 펌웨어로 켜지고 있어요…",
+    failed: "업데이트가 안 됐어요. 보드는 전에 쓰던 펌웨어로 그대로 동작해요.",
+    updating: "업데이트를 시작했어요. 1분쯤 걸려요.", latest: "이미 최신이에요.", driving: "시동을 끄고 세운 뒤에 업데이트할 수 있어요.",
     storage: "등록 정보를 저장하지 못했어요.", local: "콤마의 로컬 당근웹에서 관리할 수 있어요.", error: "연결을 확인하고 다시 시도하세요.",
   },
   en: {
@@ -47,6 +51,10 @@ const text = {
     offlineBoard: "Try again once the board is connected.",
     expired: "Results expired. Search again.", changed: "Registration changed. Check it again.",
     bluetooth: "Enable Bluetooth under Tools → Bluetooth and try again.", busy: "Bluetooth is busy. Try again shortly.",
+    update: "Update", upToDate: "up to date", updateReady: "New firmware is ready ({version}). It installs by itself while the car is parked and off.",
+    sending: "Updating the board · {percent}%", restarting: "The board is starting its new firmware…",
+    failed: "The update did not go through. The board keeps working on its previous firmware.",
+    updating: "Update started. It takes about a minute.", latest: "Already up to date.", driving: "Park and switch the car off to update.",
     storage: "Could not save registration.", local: "Manage the board in the local Carrot web interface.", error: "Check your connection and try again.",
   },
   zh: {
@@ -70,6 +78,10 @@ const text = {
     offlineBoard: "请在板子连接后再试。",
     expired: "结果已过期，请重新查找。", changed: "注册信息已变更，请重新确认。",
     bluetooth: "请在工具 → 蓝牙中打开蓝牙后重试。", busy: "蓝牙正忙，请稍后再试。",
+    update: "更新", upToDate: "已是最新", updateReady: "有新固件（{version}）。熄火停车后会自动更新。",
+    sending: "正在更新板子 · {percent}%", restarting: "板子正在启动新固件…",
+    failed: "更新未成功。板子仍以之前的固件正常工作。",
+    updating: "已开始更新，大约需要一分钟。", latest: "已经是最新。", driving: "请熄火停车后再更新。",
     storage: "无法保存注册信息。", local: "请在本地 Carrot 网页管理板子。", error: "请检查连接并重试。",
   },
 };
@@ -147,7 +159,8 @@ export function mountLowCanBoard(parent, language, onStatus = () => {}) {
   }
 
   function note(main, key, className = "") {
-    main.append(node("span", "obd-device__note" + (className ? " " + className : ""), t[key]));
+    const said = t[key].replace("{version}", status?.latest || "").replace("{percent}", status?.update?.percent ?? 0);
+    main.append(node("span", "obd-device__note" + (className ? " " + className : ""), said));
   }
 
   function render() {
@@ -196,9 +209,14 @@ export function mountLowCanBoard(parent, language, onStatus = () => {}) {
         status.stationary ? "intro" : "stationary");
       return;
     }
-    const main = row(t.title, state, details, state === "resting" ? pill("find", () => submit("find"), "ink") : null);
-    if (NOTES[state]) note(main, NOTES[state]);
-    if (status.stationary) {
+    const phase = status.update?.state, moving = phase === "sending" || phase === "restarting";
+    if (state === "connected" && !status.latest && !phase) details.splice(1, 0, t.upToDate);
+    const main = row(t.title, state, details, state === "resting" ? pill("find", () => submit("find"), "ink") :
+      status.latest && !moving && !status.started ? pill("update", () => submit("update"), "ink") : null);
+    if (phase) note(main, phase, moving ? "is-busy" : "");
+    else if (status.latest) note(main, "updateReady");
+    else if (NOTES[state]) note(main, NOTES[state]);
+    if (status.stationary && !moving) {
       const links = node("div", "obd-device__links");
       links.append(link("forget", () => {
         message("");
@@ -251,7 +269,8 @@ export function mountLowCanBoard(parent, language, onStatus = () => {}) {
         candidates = result.devices;
         if (!candidates.length) message("empty");
       } else {
-        message({ register: result.old ? "oldRegistered" : "registered", forget: "forgotten", find: "finding" }[operation], !!result.old);
+        message({ register: result.old ? "oldRegistered" : "registered", forget: "forgotten", find: "finding", update: "updating" }[operation], !!result.old);
+        if (operation === "update") status = { ...status, update: { state: "sending", percent: 0 } };
         if (operation === "register") status = { ...status, registered: true, state: "starting", firmware: result.firmware, address: device.address };
         if (operation === "forget") status = { ...status, registered: false, state: "unregistered", firmware: null, address: null };
       }
