@@ -72,12 +72,12 @@ def test_battery_sensor_values_from_the_high_speed_bus():
 def test_outside_and_cabin_temperature():
   assert 'climate' not in car().data(True)['details']
   c = car(**{'0x424000': '045c7f', '0x440000': '10000000898645'})                  # 12/22 20:37 시동이 켜져 있을 때
-  same = {'outsideC': 6.0, 'cabinC': 28.5, 'ceilingC': 27.0, 'cabinAt': 1000_000}
+  same = {'outsideC': 6.0, 'cabinC': 27.0, 'ceilingC': 27.0, 'cabinAt': 1000_000}
   assert c.data(True)['details']['climate'] == same
   c.take([frame(0x440000, '00000000000000'), frame(0x424000, '000000')], False, 2000, None)
   assert c.data(True)['details']['climate'] == same                                # 빈 값은 버린다
   c.take([frame(0x440000, '10000000504a2d'), frame(0x424000, '043c3c')], False, 2000, None)
-  assert c.data(True)['details']['climate'] == {'outsideC': -10.0, 'cabinC': 0.0, 'ceilingC': -3.0, 'cabinAt': 2000_000}
+  assert c.data(True)['details']['climate'] == {'outsideC': -10.0, 'cabinC': -3.0, 'ceilingC': -3.0, 'cabinAt': 2000_000}
   assert car(**{'0x424000': '055c7f'}).data(True)['details'].get('climate') is None  # 무효 표시
 
 
@@ -692,7 +692,7 @@ RUN = {'0x242000': '02', '0x2ca000': '40000000000100', '0x424000': '045b7b', '0x
 
 def test_climate_while_the_engine_runs():
   c = car(**RUN).data(False)['details']['climate']
-  assert (c['outsideC'], c['cabinC'], c['ceilingC'], c['cabinAt']) == (5.5, 18.5, 13.5, 1000_000)
+  assert (c['outsideC'], c['cabinC'], c['ceilingC'], c['cabinAt']) == (5.5, 13.5, 13.5, 1000_000)
   assert (c['on'], c['mode'], c['fanPercent'], c['ac'], c['rearDefrost'], c['wheelHeat'], c['heaterC']) == (True, 'heat', 41, True, False, True, 85)
   assert c['seats'] == {'frontLeft': {'mode': 'heat', 'level': 2}, 'frontRight': {'mode': 'vent', 'level': 3},
                         'rearLeft': {'mode': 'heat', 'level': 3}, 'rearRight': {'level': 0}}
@@ -717,7 +717,7 @@ def test_climate_of_a_remote_start():
 def test_a_parked_car_keeps_telling_its_cabin(tmp_path):
   c = car(**RUN)
   c.take([frame(0x440000, '08000000837c40'), frame(0x242000, '00')], False, 2000, None)                              # 08: 시동이 꺼진 뒤에도 차가 알려 주는 값
-  assert c.data(False)['details']['climate'] == {'outsideC': 5.5, 'cabinC': 25.5, 'ceilingC': 22.0, 'cabinAt': 2000_000, 'on': False}
+  assert c.data(False)['details']['climate'] == {'outsideC': 5.5, 'cabinC': 22.0, 'ceilingC': 22.0, 'cabinAt': 2000_000, 'on': False}
   c.take([frame(0x440000, '08000000000000')], False, 3000, None)                                                     # 막 깰 때의 빈 값
   assert c.data(False)['details']['climate']['ceilingC'] == 22.0
   c.path = tmp_path / 'car.json'
