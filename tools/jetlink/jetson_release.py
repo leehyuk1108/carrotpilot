@@ -191,6 +191,14 @@ def compare(jetson, components, display):
   return {'different': different, 'needed': bool(needed) and not jetson.get('blockers')}
 
 
+def ask_staged(command, *args, timeout=60):
+  """The same program from the bundle that just arrived: one login, with nothing to send first."""
+  path = update.INCOMING + '/f' + update.AGENT
+  expected = hashlib.sha256((HERE / 'update.py').read_bytes()).hexdigest()
+  line = f'echo "{expected}  {path}" | sudo -n sha256sum -c --status && sudo -n /usr/bin/python3 -IB {shlex.join([path, *args])}'
+  return answer(subprocess.run([*command[:1], '-n', *command[1:], line], capture_output=True, timeout=timeout))
+
+
 def ask(command, *args, timeout=60, data=None):
   """Run the updater that this checkout brings, not the one on the Jetson: an older one may not know this bundle."""
   script = (HERE / 'update.py').read_bytes()
@@ -198,12 +206,15 @@ def ask(command, *args, timeout=60, data=None):
   remote = folder.stdout.decode().strip()
   if folder.returncode or not re.fullmatch(r'/tmp/tmp\.[A-Za-z0-9]+', remote):
     raise UpdateError('connection', folder.stderr.decode(errors='replace')[-200:])
-  # Cleaned up in the same login: after "apply" the Jetson may restart before another one succeeds.
   line = f'sudo -n /usr/bin/python3 -IB {shlex.join([remote + "/update.py", *args])}; code=$?; rm -rf -- {remote}; exit $code'
   if data is None:
     result = subprocess.run([*command[:1], '-n', *command[1:], line], capture_output=True, timeout=timeout)
   else:
     result = subprocess.run([*command, line], stdin=data, capture_output=True, timeout=timeout)
+  return answer(result)
+
+
+def answer(result):
   if result.returncode:
     raise UpdateError('jetson', (result.stderr or result.stdout).decode(errors='replace').strip()[-300:])
   return json.loads(result.stdout)
@@ -307,29 +318,29 @@ def upgrade(state=STATE, publish=lambda **_: None, clock=time.monotonic, sleep=t
       raise UpdateError(reason)
     publish(stage='send', total=path.stat().st_size)
     with path.open('rb') as bundle:
-      ask(command, 'stage', timeout=240, data=bundle)
+      sent = ask(command, 'stage', timeout=240, data=bundle)['staged']
   finally:
     path.unlink(missing_ok=True)
   if reason := refusal():  # Sending takes a while, and nothing has changed yet.
     with contextlib.suppress(UpdateError, OSError, ValueError, subprocess.SubprocessError):
       ask(command, 'discard')
     raise UpdateError(reason)
-  applied = ask(command, 'apply', timeout=240)
+  applied = ask_staged(command, 'apply', sent, timeout=240)
   publish(stage='restart' if applied['reboot'] else 'confirm')
-  deadline, answer = clock() + applied['undo_after_s'] - 30, None
+  deadline, found = clock() + applied['undo_after_s'] - 30, None
   sleep(12)
   while clock() < deadline:
     try:
       _, command = connect(state)
-      answer = ask(command, 'confirm', applied['id'])  # Repeating it after a lost reply is harmless.
-      if answer['waiting'] != ['reboot']:
+      found = ask(command, 'confirm', applied['id'])  # Repeating it after a lost reply is harmless.
+      if found['waiting'] != ['reboot']:
         publish(stage='confirm')
-      if answer['confirmed'] is True:
+      if found['confirmed'] is True:
         return {'commit': release['commit'], 'restarted': applied['restarted']}
     except (UpdateError, OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
-      answer = error
+      found = error
     sleep(4)
-  raise UpdateError('unconfirmed', answer)
+  raise UpdateError('unconfirmed', found)
 
 
 def running():
