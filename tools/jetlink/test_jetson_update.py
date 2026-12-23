@@ -423,6 +423,7 @@ def test_real_checkout_has_what_the_display_program_needs():
                'openpilot/selfdrive/carrot/cluster/cluster_layout3_draw.py', 'openpilot/selfdrive/navdy/ambient_scene.py', 'openpilot/common/params.py'):
     assert name in names
   assert not any(name.startswith(release.SKIP) or 'test_' in name.rpartition('/')[2] for name in names)
+  assert not [name for name in names if name.endswith(('id_rsa', 'id_ed25519', '.key'))]
 
 
 def test_disk_names_on_the_command_line():

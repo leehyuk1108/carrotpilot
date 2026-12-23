@@ -28,7 +28,8 @@ HERE = Path(__file__).resolve().parent / 'jetson_v3'
 SERVER = {'version': install.VERSION, 'sha256': install.SHA, 'size': 25254664,
           'url': f'https://github.com/ssikssik/ssikssik-jetson/releases/download/v{install.VERSION}/{install.ARCHIVE}'}
 # Only what the display program reads. The comma's own firmware tools and training pictures are 30 MB of the rest.
-SKIP = ('openpilot/system/hardware/tici/updater', 'openpilot/selfdrive/assets/training/', 'tools/jetlink/jetson_image')
+SKIP = ('openpilot/system/hardware/tici/updater', 'openpilot/system/hardware/tici/id_rsa', 'openpilot/selfdrive/assets/training/',
+        'tools/jetlink/jetson_image')
 SERVER_FILES = {'bin/jetlink-server': 0o755, 'bin/JetlinkKit_JetlinkStatusPage.resources/Resources/index.html': 0o644,
                 'LICENSE': 0o644, 'VERSION': 0o644}
 ENVIRONMENT = 'JETLINK_CACHE_DIR=/mnt/data/jetlink\nJETLINK_SLEEP_AFTER=0\nJETLINK_STATUS_PORT=0\n'
