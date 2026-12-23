@@ -132,6 +132,9 @@ class Script:
   def lamps(self):
     return self.read()[1:]
 
+  def reversing(self):
+    return False
+
   def armed(self):
     return any(start <= self.clock.t < end and t == 'armed' for start, end, _, t in self.steps)
 
@@ -225,6 +228,9 @@ class Remote:
 
   def signalled(self, side, lit):
     self.shown.append((side, lit))
+
+  async def follow_reverse(self, reversing):
+    self.reversing = reversing
 
   @property
   def busy(self):

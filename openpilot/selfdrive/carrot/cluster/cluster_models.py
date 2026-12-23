@@ -429,6 +429,14 @@ class TpmsInfo:
 
 
 @dataclass(frozen=True, slots=True)
+class HudRearPark:
+    """The rear parking sensors in R: the nearest object's distance and the four zones' levels (1 nearest .. 4, 0 none)
+    in the order the car sends them (cluster_layout3.REAR_ZONES_LEFT_TO_RIGHT)."""
+    distance_m: float | None = None
+    zones: tuple[int, int, int, int] = (0, 0, 0, 0)
+
+
+@dataclass(frozen=True, slots=True)
 class HudVehicleInfo:
     """Display-only car readings for HUD layout 2; None means the car does not report it (or not right now)."""
     outside_temp_c: float | None = None
@@ -644,6 +652,7 @@ class ClusterUiState:
     # flashes none, and whether it has them lit this moment. cluster_live also folds the side into left/right_signal.
     obd_turn: str | None = None
     obd_turn_lit: bool = False
+    rear_park: HudRearPark | None = None   # layout 3, only in R with the sensors on (cluster_rear_park)
     # What openpilot's longitudinal control does to the car now, as Navdy shows it (cluster_layout2
     # longitudinal_actuator): "accelerator", "brake" or "coast" with its strength 0..1, "none" while it does not drive
     long_actuator: str = "none"
