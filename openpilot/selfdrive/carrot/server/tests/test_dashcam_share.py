@@ -1070,6 +1070,11 @@ def test_share_job_reports_a_busy_server(tmp_path):
   assert share.load_shares(shares_path) == []
 
 
+def test_a_banned_device_is_told_so():
+  assert "관리자가" in share._server_message(403, {"ok": False, "error": "this device is banned"})
+  assert "(403)" in share._server_message(403, {"ok": False, "error": "something else"})
+
+
 def test_share_job_refuses_a_bad_range_before_any_upload(tmp_path):
   fake = FakeClipServer()
   job, _ = _run_job(tmp_path, fake, start=1.0, end=5.0)   # the segment's video ends at 3 s, and no next one

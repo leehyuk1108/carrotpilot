@@ -1002,6 +1002,8 @@ async def _server_delete(server: str, share_id: str, delete_key: str, timeout: f
 
 
 def _server_message(status: int, body: dict[str, Any]) -> str:
+  if status == 403 and "banned" in str(body.get("error") or ""):
+    return "관리자가 이 기기의 서버 사용을 막았어요. 관리자에게 문의해 주세요."
   if status == 429:
     return "지금은 공유가 너무 많아요. 잠시 뒤 다시 해 주세요."
   if status == 507:
