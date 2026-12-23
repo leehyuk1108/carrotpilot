@@ -135,18 +135,26 @@ def connect(state, board=None, cable=None, recover=False):
 
 
 def login(state, board, usb, peers):
+  broken, usable = None, False
   for name in (board,) if board else names(state):
     folder = directory(state, name)
-    config = management.read_json(folder / 'config.json')
-    if config is None:
+    try:
+      config = management.read_json(folder / 'config.json')
+      if config is None:
+        continue
+      user, key = identity(config, name)
+      if (folder / 'known_hosts').read_text().strip() != management.ALIAS + ' ' + key:
+        raise ValueError('V3 host key changed')
+    except (OSError, KeyError, ValueError) as error:
+      broken = broken or error  # One damaged registration must not hide the other Jetsons.
       continue
-    user, key = identity(config, name)
-    if (folder / 'known_hosts').read_text().strip() != management.ALIAS + ' ' + key:
-      raise ValueError('V3 host key changed')
+    usable = True
     try:
       return locate(folder, user, usb, peers)
     except ConnectionError:
       continue
+  if broken and not usable:
+    raise broken
   raise ConnectionError('No enrolled Jetson V3 on USB')
 
 

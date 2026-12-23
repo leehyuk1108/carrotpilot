@@ -149,7 +149,7 @@ def test_free_blocks_are_read_from_every_group():
   Free blocks: 100-199, 300, 400-32767
   Free inodes: 5-9
 Group 1:
-  Free blocks: 
+  Free blocks:
 Group 2:
   Free blocks: 70000-70001
 """

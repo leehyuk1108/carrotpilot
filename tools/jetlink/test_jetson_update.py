@@ -1,4 +1,5 @@
 """The Jetson updater on a folder that stands for its disk. systemd itself is tested on a started image separately."""
+import hashlib
 import io
 import json
 import os
@@ -22,6 +23,7 @@ def small(monkeypatch, tag):
   monkeypatch.setattr(release, 'cluster_files', lambda root=None: cluster)
   monkeypatch.setattr(release, 'git', lambda *_: b'0123456789abcdef')
   monkeypatch.setattr(release, 'server_files', lambda archive: {'bin/jetlink-server': (0o755, b'server ' + str(archive).encode()), 'VERSION': (0o644, b'1')})
+  monkeypatch.setattr(release, 'SERVER', {**release.SERVER, 'binary': hashlib.sha256(b'server new').hexdigest()})
 
 
 def bundle(archive='new', change=lambda r, c: None):
@@ -48,6 +50,7 @@ class Jetson:
     monkeypatch.setattr(update, 'POLICY_SHA', update.digest(policy))
     for name in ('PENDING', 'CONFIRMED', 'LOCK'):
       monkeypatch.setattr(update, name, run_dir / name.lower())
+    self.run_dir, self.inactive, self.answers = run_dir, set(), True
     monkeypatch.setattr(update, 'run', self.run)
     monkeypatch.setattr(update, 'ok', lambda *a: self.run(*a) is not None)
     monkeypatch.setattr(update.time, 'monotonic', lambda: self.now)
@@ -57,16 +60,28 @@ class Jetson:
     if self.fail and self.fail in args:
       raise RuntimeError('failed on purpose')
     if args[:2] == ('systemctl', 'show'):
-      state, since = self.units.get(args[2], ('active', self.now - 20))
+      state, since = self.units.get(args[2], ('inactive' if args[2] in self.inactive else 'active', self.now - 20))
       return f'ActiveState={state}\nActiveEnterTimestampMonotonic={int(since * 1e6)}'
     return ''
+
+  def due(self):
+    """The command that is waiting for its two seconds: a restart of services, or of the Jetson."""
+    return next(call[call.index('systemctl'):] for call in reversed(self.calls) if call[0] == 'systemd-run' and '--on-active=2' in call)
+
+  def start(self, uptime=60):
+    """The Jetson starts: /run is empty, the clock begins again and the early unit runs before the services."""
+    for path in self.run_dir.iterdir():
+      path.unlink()
+    self.now = uptime
+    note = self.root / update.UNCONFIRMED[1:]
+    return update.boot(self.files) if note.exists() else None
 
   def tree(self):
     """Everything that matters: contents, modes and links, without the updater's own notes."""
     found = {}
     for path in sorted(self.root.rglob('*')):
       name = path.relative_to(self.root).as_posix()
-      if name.startswith(('run/', 'opt/hl-jetson/previous', 'opt/hl-jetson/update.py', 'etc/systemd/system/hl-jetson-update-recover')):
+      if name.startswith(('run/', 'opt/hl-jetson/previous', 'opt/hl-jetson/rescue.py', 'etc/systemd/system/hl-jetson-update-')):
         continue
       if path.is_symlink():
         found[name] = os.readlink(path)
@@ -82,7 +97,26 @@ def jetson(tmp_path, monkeypatch):
 
 
 def go(jetson, data):
-  return update.apply(jetson.files, io.BytesIO(data))
+  update.receive(jetson.files, io.BytesIO(data))
+  return update.apply(jetson.files)
+
+
+def finish(jetson, data):
+  result = go(jetson, data)
+  if result['reboot']:
+    assert jetson.due() == ('systemctl', 'reboot') and jetson.start() == {'restored': False, 'trying': result['id']}
+  else:
+    jetson.now += 30
+  assert update.confirm(jetson.files, result['id'])['confirmed']
+  return result
+
+
+def program(monkeypatch, tag=b'next'):
+  """A change of a program that decides how the Jetson starts."""
+  real = release.base_files
+  path = update.WIRING + '/link_mode.py'
+  monkeypatch.setattr(release, 'base_files', lambda: {**real(), path: (0o755, tag)})
+  return path
 
 
 def test_first_update_of_a_disk_from_before_this_existed(jetson):
@@ -92,77 +126,178 @@ def test_first_update_of_a_disk_from_before_this_existed(jetson):
   (jetson.root / 'opt/jetlink/current').symlink_to(OTHER)
   assert update.status(jetson.files)['components'] is None and update.status(jetson.files)['server'] == OTHER
   result = go(jetson, bundle())
-  assert set(result['restarted']) == {update.SSH, update.SERVER, update.CLUSTER}
+  assert result['reboot'] and set(result['restarted']) == {update.SSH, update.ROLE, update.SERVER, update.CLUSTER}
   status = update.status(jetson.files)
   assert status['components'] == release.describe()[0]['components'] and status['blockers'] == ['unconfirmed'] and not status['drift']
   assert not (jetson.root / 'opt/hl-cluster/openpilot/old').exists() and (jetson.root / 'opt/hl-cluster/openpilot/one').exists()
   assert (jetson.root / 'opt/jetlink/current/bin/jetlink-server').stat().st_mode & 0o777 == 0o755
   # The way back is armed before the first real change, and the restart comes last.
   names = [' '.join(call) for call in jetson.calls]
-  armed, restart = next(i for i, n in enumerate(names) if update.UNDO in n), next(i for i, n in enumerate(names) if 'systemctl restart' in n)
-  assert names.index('systemctl enable ' + update.BOOT_UNDO) < armed < restart
-  jetson.now += 30
+  armed, restart = next(i for i, n in enumerate(names) if update.UNDO in n), next(i for i, n in enumerate(names) if 'systemctl reboot' in n)
+  tested = next(i for i, n in enumerate(names) if n.endswith('rescue.py kept'))
+  assert names.index(f'systemctl enable {update.BOOT_UNDO} {update.TRIAL}.timer') < tested < armed < restart
+  # The login before the restart proves nothing.
+  assert update.confirm(jetson.files, result['id']) == {'confirmed': False, 'waiting': ['reboot']}
+  assert jetson.start(60) == {'restored': False, 'trying': result['id']}
   assert update.confirm(jetson.files, result['id']) == {'confirmed': True, 'waiting': []}
   assert update.status(jetson.files)['blockers'] == []
   assert (jetson.root / 'opt/jetlink' / OTHER).exists()  # The previous server stays for one more round.
   assert update.confirm(jetson.files, result['id'])['confirmed']  # The first answer was lost.
 
 
-def finish(jetson, data):
-  result = go(jetson, data)
-  jetson.now += 30
-  assert update.confirm(jetson.files, result['id'])['confirmed']
-  return result
-
-
 def test_second_update_restarts_only_what_changed(jetson, monkeypatch):
   finish(jetson, bundle())
   before = jetson.tree()
-  assert finish(jetson, bundle(None))['restarted'] == [update.SSH]  # Identical. The login is still proven.
+  same = finish(jetson, bundle(None))
+  assert same['restarted'] == [update.SSH] and not same['reboot']  # Identical. The login is still proven.
   assert jetson.tree() == before
   small(monkeypatch, 'two')
-  assert set(finish(jetson, bundle(None))['restarted']) == {update.SSH, update.CLUSTER}
+  result = finish(jetson, bundle(None))
+  assert set(result['restarted']) == {update.SSH, update.CLUSTER} and not result['reboot']
   assert (jetson.root / 'opt/hl-cluster/openpilot/two').exists() and not (jetson.root / 'opt/hl-cluster/openpilot/one').exists()
   monkeypatch.setattr(release, 'ENVIRONMENT', 'JETLINK_CACHE_DIR=/x\n')
-  assert set(finish(jetson, bundle(None))['restarted']) == {update.SSH, update.SERVER}
+  result = finish(jetson, bundle(None))
+  assert set(result['restarted']) == {update.SSH, update.SERVER} and not result['reboot']
+  result = finish(jetson, bundle())  # The same server again, because the one on the disk was damaged.
+  assert set(result['restarted']) == {update.SSH, update.SERVER} and not result['reboot']
 
 
-@pytest.mark.parametrize('end', ['undo', 'recover'])
+@pytest.mark.parametrize('change', ['program', 'file mode', 'link', 'unit', 'removed', 'role'])
+def test_what_acts_at_a_start_is_tried_with_a_start(jetson, monkeypatch, change):
+  finish(jetson, bundle())
+  real, links = release.base_files, release.base_links
+  unit = update.SYSTEMD + update.SERVER
+  if change == 'program':
+    program(monkeypatch)
+  elif change == 'file mode':
+    (jetson.root / update.WIRING[1:] / 'network').chmod(0o644)
+  elif change == 'link':
+    (jetson.root / (update.SYSTEMD + 'multi-user.target.wants/' + update.ROLE)[1:]).unlink()
+  elif change == 'unit':
+    monkeypatch.setattr(release, 'base_files', lambda: {**real(), unit: (0o644, b'[Service]\n')})
+  elif change == 'removed':
+    monkeypatch.setattr(release, 'base_files', lambda: {k: v for k, v in real().items() if k != update.SYSTEMD + 'jetlink-server.service.d/gpu.conf'})
+  else:
+    cluster = release.cluster_files()
+    monkeypatch.setattr(release, 'cluster_files', lambda root=None: {**cluster, 'tools/jetlink/usbc_host.py': (0o644, b'role 2')})
+  jetson.inactive = {update.CLUSTER}
+  result = finish(jetson, bundle(None))
+  assert result['reboot'] and set(result['restarted']) == {update.SSH, update.ROLE, update.SERVER}  # Without a display the display program is off.
+  assert update.status(jetson.files)['drift'] == [] and release.base_links() == links()
+
+
+def test_a_trial_start_happens_once(jetson, monkeypatch):
+  finish(jetson, bundle())
+  before = jetson.tree()
+  path = program(monkeypatch)
+  small(monkeypatch, 'two')
+  for times in (1, 2):
+    result = go(jetson, bundle(None))
+    assert jetson.start() == {'restored': False, 'trying': result['id']} and (jetson.root / path[1:]).read_bytes() == b'next'
+    if times == 1:  # The car went off before the comma could confirm.
+      assert jetson.start()['restored']
+    else:  # The comma never came. The timer of this start gives up, and the programs of the old version need a start as well.
+      jetson.now = update.TRIAL_AFTER + 1
+      with pytest.raises(ValueError, match='Too late'):
+        update.confirm(jetson.files, result['id'])
+      jetson.calls.clear()
+      assert update.undo(jetson.files)['restored'] and jetson.calls[-1] == ('systemctl', 'reboot')
+    assert jetson.tree() == before and update.status(jetson.files)['blockers'] == [] and jetson.start() is None
+    with pytest.raises(ValueError, match='not waiting'):
+      update.confirm(jetson.files, result['id'])
+
+
+def test_the_way_back_is_its_own_program(jetson, monkeypatch):
+  finish(jetson, bundle())
+  real = release.base_files
+  monkeypatch.setattr(release, 'base_files', lambda: {**real(), update.AGENT: (0o755, b'broken')})
+  go(jetson, bundle(None))
+  assert (jetson.root / update.AGENT[1:]).read_bytes() == b'broken' and (jetson.root / update.RESCUE[1:]).read_bytes() == Path(update.__file__).read_bytes()
+  for unit in (update.boot_undo(), *update.trial_units().values()):
+    assert update.AGENT not in unit
+  assert any(update.RESCUE in call for call in jetson.calls if update.UNDO in call)
+  assert not update.FILES.fullmatch(update.RESCUE)
+  update.undo(jetson.files)
+  assert (jetson.root / update.AGENT[1:]).read_bytes() == Path(update.__file__).read_bytes()  # The old updater returns as well.
+
+
+@pytest.mark.parametrize('end', ['undo', 'boot'])
 def test_everything_returns_without_a_confirmation(jetson, monkeypatch, end):
   finish(jetson, bundle())
   before = jetson.tree()
   small(monkeypatch, 'two')
   monkeypatch.setattr(release, 'ENVIRONMENT', 'JETLINK_CACHE_DIR=/x\n')
   monkeypatch.setattr(release, 'DISPLAY_RULE', 'changed\n')
-  go(jetson, bundle(None))
+  assert not go(jetson, bundle(None))['reboot']
   assert jetson.tree() != before
+  jetson.calls.clear()
   assert getattr(update, end)(jetson.files)['restored']
   assert jetson.tree() == before
-  assert update.undo(jetson.files) == {'restored': False}
+  if end == 'undo':  # The services restart with the old files before the note disappears.
+    assert jetson.calls == [('systemctl', 'daemon-reload'), ('systemctl', 'restart', update.CLUSTER, update.SSH, update.SERVER)]
+  assert update.undo(jetson.files) == {'restored': False} and update.boot(jetson.files) == {'restored': False}
+
+
+def test_a_failing_way_back_is_repeated_at_the_next_start(jetson, monkeypatch):
+  finish(jetson, bundle())
+  before = jetson.tree()
+  small(monkeypatch, 'two')
+  result = go(jetson, bundle(None))
+  jetson.fail = 'restart'
+  with pytest.raises(RuntimeError, match='on purpose'):
+    update.undo(jetson.files)
+  assert jetson.calls[-1] == ('systemctl', 'reboot') and update.status(jetson.files)['blockers'] == ['unconfirmed']
+  jetson.fail = None
+  assert jetson.start()['restored'] and jetson.tree() == before
+  with pytest.raises(ValueError, match='not waiting'):
+    update.confirm(jetson.files, result['id'])
+
+
+@pytest.mark.parametrize('damage', ['', '{', '[]', '{"id": "x"}', '{"since": 1}'])
+def test_damaged_notes_still_lead_back(jetson, monkeypatch, damage):
+  finish(jetson, bundle())
+  before = jetson.tree()
+  small(monkeypatch, 'two')
+  result = go(jetson, bundle(None))
+  update.PENDING.write_text(damage)
+  with pytest.raises(ValueError, match='not waiting'):
+    update.confirm(jetson.files, result['id'])
+  (jetson.root / update.UNCONFIRMED[1:]).write_text(damage)
+  with pytest.raises(ValueError, match='not waiting'):
+    update.confirm(jetson.files, '')
+  jetson.calls.clear()
+  assert update.undo(jetson.files)['restored'] and jetson.tree() == before
+  assert {update.SSH, update.SERVER} <= set(jetson.calls[-1])
 
 
 class PowerCut(BaseException):
   pass
 
 
-def test_a_power_cut_at_any_moment_is_repaired_at_the_next_boot(jetson, monkeypatch, tmp_path):
-  """Stop after every single change to the disk, in the update and in the repair itself."""
+@pytest.mark.parametrize('start', [False, True])
+def test_a_power_cut_at_any_moment_is_repaired_at_the_next_boot(jetson, monkeypatch, tmp_path, start):
+  """Stop after every single change to the disk: in the update, in the repair, in the trial and in the confirmation.
+  Afterwards the Jetson starts as often as it takes. It must end with all old or all confirmed new files."""
   finish(jetson, bundle())
   small(monkeypatch, 'two')
   monkeypatch.setattr(release, 'ENVIRONMENT', 'JETLINK_CACHE_DIR=/x\n')
   monkeypatch.setattr(release, 'SERVER', {**release.SERVER, 'version': '0.11.0-next'})
+  if start:
+    program(monkeypatch)
   data = bundle()
   before, saved = jetson.tree(), tmp_path / 'saved'
   shutil.copytree(jetson.root, saved, symlinks=True)
-  real = {name: getattr(update.os, name) for name in ('replace', 'rename')}
-  left = [0]
+  finish(jetson, data)
+  after = jetson.tree()
+  real = {name: getattr(update.os, name) for name in ('replace', 'rename', 'unlink')}
+  left = [10 ** 9]
 
   def cut(name):
-    def call(*args):
-      if left[0] == 0:
+    def call(*args, **kw):
+      if left[0] <= 0:
         raise PowerCut
       left[0] -= 1
-      return real[name](*args)
+      return real[name](*args, **kw)
     return call
 
   for name in real:
@@ -179,33 +314,73 @@ def test_a_power_cut_at_any_moment_is_repaired_at_the_next_boot(jetson, monkeypa
       left[0] = 10 ** 9
 
   # A real power cut runs no "except" either.
-  monkeypatch.setattr(update, 'recover', lambda files, real=update.recover: real(files) if left[0] > 0 else (_ for _ in ()).throw(PowerCut))
-  steps, finished = 0, False
+  monkeypatch.setattr(update, 'recover', lambda files, *args, real=update.recover: real(files, *args) if left[0] > 0 else (_ for _ in ()).throw(PowerCut))
+
+  def everything():
+    result = go(jetson, data)
+    if start:
+      jetson.start()
+    jetson.now += 30
+    assert update.confirm(jetson.files, result['id'])['confirmed']
+
+  def clean():
+    tree = {name: value for name, value in jetson.tree().items() if not name.startswith(('opt/hl-jetson/incoming', 'opt/hl-jetson/trash'))}
+    return {name: value for name, value in tree.items() if not name.rpartition('/')[2].startswith(('tmp', '.'))}
+
+  steps, finished, ends = 0, False, []
   while not finished:
     shutil.rmtree(jetson.root)
     shutil.copytree(saved, jetson.root, symlinks=True)
-    finished = attempt(steps, lambda: go(jetson, data))
-    marked = (jetson.root / update.UNCONFIRMED[1:]).exists()
-    if marked:
-      if steps % 3 == 0:  # The repair may lose power as well.
-        attempt(2, lambda: update.recover(jetson.files))
-      if (jetson.root / update.UNCONFIRMED[1:]).exists():
-        update.recover(jetson.files)
-    left_over = {name: value for name, value in jetson.tree().items() if not name.startswith(('opt/hl-jetson/incoming', 'opt/hl-jetson/trash'))}
-    left_over = {name: value for name, value in left_over.items() if not name.rpartition('/')[2].startswith(('tmp', '.'))}
-    assert left_over == before, f'after {steps} steps'
+    jetson.now = 1000.
+    finished = attempt(steps, everything)
+    for again in range(6):
+      if steps % 3 == 0:  # The next starts may lose power as well.
+        attempt(2 + again, jetson.start)
+      elif jetson.start() is None:
+        break
+    jetson.start()
+    jetson.start()
+    assert update.marker(jetson.files) is None
+    ends.append('new' if clean() == after else 'old')
+    assert clean() == (after if ends[-1] == 'new' else before), f'after {steps} steps'
     steps += 1
-  assert steps > 40
+  assert steps > 40 and ends[-1] == 'new' and ends.count('old') > 40
+  assert ends == sorted(ends, reverse=True)  # Old up to the confirmation, new from there on.
   # And the interrupted update can simply be repeated.
+  shutil.rmtree(jetson.root)
+  shutil.copytree(saved, jetson.root, symlinks=True)
+  attempt(35, everything)
+  jetson.start()
+  jetson.start()
   finish(jetson, data)
   assert os.readlink(jetson.root / 'opt/jetlink/current') == '0.11.0-next'
 
 
-def test_a_failing_step_restores_at_once(jetson, monkeypatch):
+def test_a_half_way_back_is_never_tried(jetson, monkeypatch):
+  """The restart hangs, the timer restores, and the power goes in the middle: the next start may not run mixed files."""
+  finish(jetson, bundle())
+  before = jetson.tree()
+  program(monkeypatch)
+  small(monkeypatch, 'two')
+  go(jetson, bundle(None))
+  real = update.Files.link
+  monkeypatch.setattr(update.Files, 'link', lambda *_: (_ for _ in ()).throw(PowerCut))
+  with pytest.raises(PowerCut):
+    update.undo(jetson.files)
+  monkeypatch.setattr(update.Files, 'link', real)
+  assert jetson.start()['restored'] and jetson.tree() == before
+
+
+@pytest.mark.parametrize('step', ['restart', 'reboot', '--reload', 'daemon-reload', 'kept'])
+def test_a_failing_step_restores_at_once(jetson, monkeypatch, step):
   finish(jetson, bundle())
   before = jetson.tree()
   small(monkeypatch, 'two')
-  jetson.fail = 'restart'
+  if step == 'reboot':
+    program(monkeypatch)
+  if step == '--reload':
+    pytest.skip('Not fatal')
+  jetson.fail = step
   with pytest.raises(RuntimeError, match='on purpose'):
     go(jetson, bundle(None))
   jetson.fail = None
@@ -213,20 +388,49 @@ def test_a_failing_step_restores_at_once(jetson, monkeypatch):
   assert after == before and update.status(jetson.files)['blockers'] == []
 
 
-def test_confirmation_needs_services_that_stay_up(jetson):
-  result = go(jetson, bundle())
+def test_confirmation_needs_services_that_stay_up(jetson, monkeypatch):
+  finish(jetson, bundle())
+  monkeypatch.setattr(release, 'ENVIRONMENT', 'JETLINK_CACHE_DIR=/x\n')
+  result = go(jetson, bundle(None))
   since = jetson.now
   jetson.now += 30
   jetson.units[update.SERVER] = ('activating', since + 5)
   assert update.confirm(jetson.files, result['id']) == {'confirmed': False, 'waiting': [update.SERVER]}
-  jetson.units[update.SERVER] = ('active', jetson.now - 2)  # Just started again.
+  jetson.units[update.SERVER] = ('active', jetson.now - 12)  # It loads TensorRT for a while before it can fail.
   assert not update.confirm(jetson.files, result['id'])['confirmed']
   jetson.units[update.SERVER] = ('active', since - 50)  # Never restarted.
   assert not update.confirm(jetson.files, result['id'])['confirmed']
   with pytest.raises(ValueError, match='not waiting'):
     update.confirm(jetson.files, 'another')
   jetson.units[update.SERVER] = ('active', since + 5)
+  (jetson.root / update.COMMA_HOST[1:]).write_text('')  # The comma is the USB host: it needs the listener.
+  assert update.confirm(jetson.files, result['id']) == {'confirmed': False, 'waiting': ['listener']}
+  (jetson.root / update.LISTENER[1:]).write_text('')
+  jetson.now = since + update.UNDO_AFTER
+  with pytest.raises(ValueError, match='Too late'):
+    update.confirm(jetson.files, result['id'])
+  jetson.now -= 1
   assert update.confirm(jetson.files, result['id'])['confirmed']
+
+
+def test_a_server_that_was_off_has_to_run_afterwards(jetson, monkeypatch):
+  finish(jetson, bundle())
+  monkeypatch.setattr(release, 'ENVIRONMENT', 'JETLINK_CACHE_DIR=/x\n')
+  jetson.inactive = {update.SERVER, update.CLUSTER}
+  result = go(jetson, bundle(None))
+  jetson.now += 30
+  assert update.confirm(jetson.files, result['id']) == {'confirmed': False, 'waiting': [update.SERVER]}
+
+
+def test_an_old_confirmation_does_not_count_after_the_way_back(jetson, monkeypatch):
+  result = finish(jetson, bundle())
+  assert update.CONFIRMED.exists()
+  small(monkeypatch, 'two')
+  go(jetson, bundle(None))
+  assert not update.CONFIRMED.exists()
+  update.undo(jetson.files)
+  with pytest.raises(ValueError, match='not waiting'):
+    update.confirm(jetson.files, result['id'])
 
 
 @pytest.mark.parametrize('path,content,code', [
@@ -275,6 +479,8 @@ def edit_release(change):
   edit_release(lambda r: r['files'].update({'/opt/hl-jetson-usb/authorized_keys': [0o644, 'a' * 64]})),
   edit_release(lambda r: r['files'].update({'/opt/hl-jetson-usb/host_key': [0o644, 'a' * 64]})),
   edit_release(lambda r: r['files'].update({'/opt/hl-jetson-usb/sshd_config': [0o644, 'a' * 64]})),
+  edit_release(lambda r: r['files'].update({'/opt/hl-jetson/rescue.py': [0o755, 'a' * 64]})),
+  edit_release(lambda r: r['files'].pop('/opt/hl-jetson/update.py')), edit_release(lambda r: r['links'].pop('/opt/jetlink/current')),
   edit_release(lambda r: r['links'].update({'/opt/jetlink/current': '/tmp'})), edit_release(lambda r: r['trees'].update({'/etc': {}})),
   edit_release(lambda r: r['trees'].update({'/opt/jetlink/current': {}})), edit_release(lambda r: r.update(format=2)),
   edit_release(lambda r: r['trees']['/opt/hl-cluster'].update({'../../x': [0o644, 'a' * 64]})),
@@ -300,7 +506,8 @@ def test_a_cut_off_bundle_changes_nothing(jetson):
 def test_keys_and_settings_are_never_part_of_a_bundle():
   names = set(release.base_files())
   assert all(update.FILES.fullmatch(name) for name in names) and all(update.LINKS.fullmatch(name) for name in release.base_links())
-  for private in ('host_key', 'authorized_keys', 'identity', 'sshd_config', 'recovery_keys', 'recovery_config', 'recovery.py', 'comma-host', 'acc-usb', 'usbc_policy.py'):
+  for private in ('host_key', 'authorized_keys', 'identity', 'sshd_config', 'recovery_keys', 'recovery_config', 'recovery.py', 'comma-host', 'acc-usb',
+                  'usbc_policy.py'):
     assert '/opt/hl-jetson-usb/' + private not in names and not update.FILES.fullmatch('/opt/hl-jetson-usb/' + private)
 
 
@@ -330,21 +537,31 @@ def test_units_fit_the_wiring_tool(monkeypatch):
   assert command.split()[0] == link_mode.BINARY and '--usb' in command
   final = link_mode.exec_start([server, files[link_mode.SERVER_DROP.as_posix()]])
   assert final == command + ' $HL_LISTEN'
-  role = link_mode.exec_start([files[update.SYSTEMD + link_mode.ROLE], files[update.SYSTEMD + 'hl-usbc-role.service.d/acc.conf'], files[link_mode.ROLE_DROP.as_posix()]])
+  role = link_mode.exec_start([files[update.SYSTEMD + link_mode.ROLE], files[update.SYSTEMD + 'hl-usbc-role.service.d/acc.conf'],
+                               files[link_mode.ROLE_DROP.as_posix()]])
   assert role.endswith(' role /usr/bin/python3 -IB /opt/hl-cluster/tools/jetlink/jetson_v3/acc_role.py')
   assert 'After=local-fs.target nvpmodel.service hl-usbc-role.service' in server
 
 
 def test_display_only_changes_matter_to_a_jetson_with_the_display():
   components = {'base': 'b', 'cluster': 'c', 'server': 's'}
-  same = {'components': dict(components), 'server': release.SERVER['version'], 'drift': []}
+  right = {'server': release.SERVER['version'], 'server_sha': release.SERVER['binary']}
+  same = {'components': dict(components), **right, 'drift': [], 'blockers': []}
   assert release.compare(same, components, True) == {'different': [], 'needed': False}
   cluster = {**same, 'components': {**components, 'cluster': 'x'}}
   assert release.compare(cluster, components, False)['needed'] is False and release.compare(cluster, components, True)['needed'] is True
-  assert release.compare({**same, 'drift': ['/opt/x']}, components, False)['needed']
-  old = release.compare({'components': None, 'server': release.SERVER['version'], 'drift': []}, components, False)
-  assert old == {'different': ['base', 'cluster'], 'needed': True}
-  assert 'server' in release.compare({'components': None, 'server': OTHER, 'drift': []}, components, False)['different']
+  assert release.compare({**same, 'drift': ['/opt/x']}, components, False) == {'different': ['base'], 'needed': True}
+  assert release.compare({'components': None, **right, 'drift': []}, components, False) == {'different': ['base', 'cluster'], 'needed': True}
+  for wrong in ({'server': OTHER}, {'server_sha': 'x'}, {'server_sha': None}):
+    assert release.compare({**same, **wrong}, components, False) == {'different': ['server'], 'needed': True}
+  assert release.compare({**same, 'server': OTHER, 'blockers': ['policy']}, components, False)['needed'] is False
+
+
+def test_the_server_program_is_the_one_in_the_package():
+  archive = os.environ.get('HL_JETLINK_SERVER')
+  if not archive:
+    pytest.skip('Needs the package: HL_JETLINK_SERVER')
+  assert hashlib.sha256(release.server_files(archive)['bin/jetlink-server'][1]).hexdigest() == release.SERVER['binary']
 
 
 # ---- The comma's side
@@ -353,7 +570,7 @@ class Remote:
   """Answers for ssh, and runs the real updater on the folder."""
 
   def __init__(self, jetson):
-    self.jetson, self.logins, self.lost = jetson, 0, 0
+    self.jetson, self.logins, self.lost, self.asked, self.starts, self.up = jetson, 0, 0, [], [], 30
 
   def connect(self, state):
     self.logins += 1
@@ -364,11 +581,23 @@ class Remote:
 
   def ask(self, command, *args, timeout=60, data=None):
     files = self.jetson.files
+    self.asked.append(args[0])
     try:
       if args[0] == 'status':
         return update.status(files)
+      if args[0] == 'stage':
+        return update.receive(files, data)
+      if args[0] == 'discard':
+        return update.discard(files)
       if args[0] == 'apply':
-        return update.apply(files, data)
+        result = update.apply(files)
+        self.starts = [result['reboot']]
+        return result
+      if self.starts == [True]:
+        self.starts = []
+        answer = update.confirm(files, args[1])  # The Jetson has not gone down yet.
+        self.jetson.start(self.up)
+        return answer
       return update.confirm(files, args[1])
     except ValueError as error:
       raise release.UpdateError('jetson', error) from None
@@ -384,7 +613,7 @@ def upgrade(jetson, remote, monkeypatch, tmp_path, **kw):
     jetson.now += seconds
 
   result = release.upgrade(state=None, publish=lambda **v: stages.append(v.get('stage')), clock=lambda: jetson.now, sleep=sleep, connect=remote.connect,
-                           **{'allowed': lambda: True, **kw})
+                           **{'refusal': lambda: None, **kw})
   return result, stages
 
 
@@ -392,8 +621,25 @@ def test_the_whole_way_from_the_comma(jetson, monkeypatch, tmp_path):
   remote = Remote(jetson)
   remote.lost = 0
   result, stages = upgrade(jetson, remote, monkeypatch, tmp_path)
-  assert stages == ['connect', 'prepare', 'send', 'confirm'] and update.SERVER in result['restarted']
+  assert stages[:4] == ['connect', 'prepare', 'send', 'restart'] and stages[-1] == 'confirm' and update.SERVER in result['restarted']
   assert update.status(jetson.files)['blockers'] == [] and not list((tmp_path / 'cache').iterdir())
+  small(monkeypatch, 'two')
+  result, stages = upgrade(jetson, remote, monkeypatch, tmp_path)
+  assert stages[:4] == ['connect', 'prepare', 'send', 'confirm'] and set(result['restarted']) == {update.SSH, update.CLUSTER}
+  (jetson.root / 'opt/jetlink/current/bin/jetlink-server').write_text('damaged')
+  result, _ = upgrade(jetson, remote, monkeypatch, tmp_path)
+  assert update.SERVER in result['restarted'] and update.status(jetson.files)['server_sha'] == release.SERVER['binary']
+
+
+def test_a_start_that_never_becomes_ready_goes_back(jetson, monkeypatch, tmp_path):
+  finish(jetson, bundle())
+  before = jetson.tree()
+  program(monkeypatch)
+  remote = Remote(jetson)
+  jetson.units[update.SERVER] = ('activating', 1)
+  with pytest.raises(release.UpdateError, match='unconfirmed'):
+    upgrade(jetson, remote, monkeypatch, tmp_path)
+  assert jetson.start()['restored'] and jetson.tree() == before
 
 
 def test_a_lost_login_is_an_error_and_the_jetson_returns(jetson, monkeypatch, tmp_path):
@@ -410,11 +656,39 @@ def test_a_lost_login_is_an_error_and_the_jetson_returns(jetson, monkeypatch, tm
   assert update.undo(jetson.files)['restored'] and jetson.tree() == before
 
 
-def test_not_while_driving(jetson, monkeypatch, tmp_path):
-  before = jetson.tree()
-  with pytest.raises(release.UpdateError, match='car'):
-    upgrade(jetson, Remote(jetson), monkeypatch, tmp_path, allowed=lambda: False)
-  assert jetson.tree() == before
+@pytest.mark.parametrize('answers,asked', [
+  (['car'], ['status']), ([None, 'car'], ['status', 'stage', 'discard']), ([None, 'preparing'], ['status', 'stage', 'discard'])])
+def test_not_while_driving_or_preparing_a_model(jetson, monkeypatch, tmp_path, answers, asked):
+  """Sending takes a while. Whoever drives off meanwhile keeps the programs that run."""
+  before, remote, reason = jetson.tree(), Remote(jetson), answers[-1]
+  with pytest.raises(release.UpdateError, match=reason):
+    upgrade(jetson, remote, monkeypatch, tmp_path, refusal=lambda: answers.pop(0))
+  assert jetson.tree() == before and remote.asked == asked and not (jetson.root / update.INCOMING[1:]).exists()
+
+
+def test_when_a_model_is_being_prepared(tmp_path, monkeypatch):
+  path = tmp_path / 'status.json'
+  monkeypatch.setattr(release.time, 'monotonic', lambda: 1000.)
+  assert not release.preparing(path)
+  for state, stage, updated, expected in (('loading', 'build', 990, True), ('loading', 'upload', 990, True), ('loading', 'build', 800, False),
+                                          ('loading', 'waiting', 990, False), ('ready', 'build', 990, False), ('waiting', 'usb-role', 990, False)):
+    path.write_text(json.dumps({'state': state, 'updated': updated, 'preparation': {'stage': stage}}))
+    assert release.preparing(path) == expected, (state, stage, updated)
+  path.write_text(json.dumps({'state': 'loading', 'updated': 990}))
+  assert not release.preparing(path)
+
+
+def test_one_login_runs_the_program_and_cleans_up(monkeypatch):
+  """After "apply" there may be no other login for a while."""
+  calls = []
+
+  def run(command, **kw):
+    calls.append(command)
+    return types.SimpleNamespace(returncode=0, stderr=b'', stdout=b'/tmp/tmp.abc\n' if len(calls) == 1 else b'{"applied": true}')
+
+  monkeypatch.setattr(release.subprocess, 'run', run)
+  assert release.ask(['ssh', 'x'], 'confirm', "a'b") == {'applied': True} and len(calls) == 2
+  assert calls[1][:3] == ['ssh', '-n', 'x'] and calls[1][3].endswith('; code=$?; rm -rf -- /tmp/tmp.abc; exit $code') and "'a'" in calls[1][3]
 
 
 def test_real_checkout_has_what_the_display_program_needs():
@@ -451,6 +725,13 @@ def test_login_tries_every_disk(tmp_path, monkeypatch):
 
   monkeypatch.setattr(v3_usb, 'locate', locate)
   assert v3_usb.login(tmp_path, None, 'usb0', []) == ('host', ['ssh'])
+  # One damaged registration does not hide the others, and alone it is an error that says so.
+  for damage in ('{', '{}'):
+    (v3_usb.directory(tmp_path, 'nx') / 'config.json').write_text(damage)
+    assert v3_usb.login(tmp_path, None, 'usb0', []) == ('host', ['ssh'])
+    with pytest.raises((ValueError, KeyError)):
+      v3_usb.login(tmp_path, 'nx', 'usb0', [])
+  tried.insert(0, 'nx')
   assert tried[0] == 'nx' and tried[-1] == 'disk-00000001'
   assert v3_usb.enrolled(tmp_path)
 

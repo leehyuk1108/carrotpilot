@@ -426,7 +426,7 @@ Turns an SSD into a Jetson disk on the comma itself, without a computer. The sam
 
 With a paired Jetson, **Tools → Jetson** shows an update row. A comma update also brings the matching Jetson programs (model server, cluster display, USB link). When the Jetson runs different ones, the row says **A new version for the Jetson**.
 
-- **Get** sends them over USB and installs them. It takes a few minutes, during which the Jetson model and a display on the Jetson are off. It only works while parked.
+- **Get** sends them over USB and installs them. It takes a few minutes, during which the Jetson model and a display on the Jetson are off. The Jetson restarts once if it has to. It only works while parked, and not while the Jetson is preparing a driving model.
 - The update becomes permanent once the new programs run and the comma has logged in again. Otherwise, or after a power cut, the Jetson goes back to the previous version by itself.
 - Models stored on the Jetson, its pairing, operating system and firmware are not changed.
 

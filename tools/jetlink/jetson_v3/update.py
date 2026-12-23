@@ -3,7 +3,10 @@
 
 The comma sends one bundle (tools/jetlink/jetson_release.py) and this file with it. Everything is checked before anything
 changes. Then the old files are kept, a timer and a boot unit are armed, and the new files take their places. Only a new
-login through the restarted SSH service, with every restarted service still running, makes the change permanent.
+login of the comma, with the changed services still running, makes the change permanent. When the change also decides how
+a start goes (the USB direction, SSH, the server's unit), that login has to follow a real restart of the Jetson.
+
+The way back never depends on a file that the update replaces: it runs from its own copy, rescue.py.
 
 Never touched: SSH keys and settings, the maintenance login, models, engines, kernel, firmware and the boot files.
 """
@@ -25,24 +28,34 @@ import uuid
 FORMAT = 1
 HOME = '/opt/hl-jetson'
 AGENT, STATE = HOME + '/update.py', HOME + '/state.json'
+RESCUE = HOME + '/rescue.py'  # The program that applies an update, kept to undo it. Never part of a bundle.
 INCOMING, PREVIOUS, TRASH = HOME + '/incoming', HOME + '/previous', HOME + '/trash'
 UNCONFIRMED = HOME + '/unconfirmed'  # Survives a power cut. The next boot then restores before our services start.
 SYSTEMD = '/etc/systemd/system/'
 SSH, ROLE, SERVER, CLUSTER = 'hl-jetson-usb.service', 'hl-usbc-role.service', 'jetlink-server.service', 'hl-cluster.service'
-BOOT_UNDO = 'hl-jetson-update-recover.service'
+BOOT_UNDO, TRIAL = 'hl-jetson-update-recover.service', 'hl-jetson-update-trial'
 CLUSTER_TREE, SERVER_ROOT, CURRENT = '/opt/hl-cluster', '/opt/jetlink/', '/opt/jetlink/current'
 WIRING = '/opt/hl-jetson-usb'
 POLICY_SHA = '20e228319e787d85ffd6e86695bcaf76e270b96fd166024b685fc8b90721997f'
 PENDING, CONFIRMED = Path('/run/hl-jetson-update-pending'), Path('/run/hl-jetson-update-confirmed')
 LOCK = Path('/run/hl-jetson-update.lock')
-UNDO, UNDO_AFTER, SETTLED = 'hl-jetson-update-undo', 240, 8
+UNDO, UNDO_AFTER = 'hl-jetson-update-undo', 240
+TRIAL_AFTER = 300  # Seconds after the trial start.
+SETTLED = {SERVER: 20}  # The model server fails late: it first loads TensorRT.
+COMMA_HOST, LISTENER = WIRING + '/comma-host', '/run/hl-comma-host.env'  # link_mode.py writes the second when the listener is ready.
+SHARED = (CLUSTER_TREE + '/tools/jetlink/usbc_host.py', CLUSTER_TREE + '/tools/jetlink/jetson_v3/acc_role.py')
 VERSION = r'[0-9][0-9A-Za-z.-]{2,60}'
 # What a bundle may write. The keys, the SSH settings and the comma-host choice live beside these files on purpose.
 FILES = re.compile(r'/opt/hl-jetson-usb/(host\.py|network|link_mode\.py)|/opt/hl-jetson/(update\.py|grow)|/etc/jetlink/server\.env'
                    r'|/etc/systemd/system/(hl-(jetson-usb|usbc-role|cluster|cluster-xorg|grow)|jetlink-server)\.service(\.d/[a-z-]+\.conf)?'
                    r'|/etc/tmpfiles\.d/hl-cluster\.conf|/etc/udev/rules\.d/73-hl-cluster\.rules')
 LINKS = re.compile(r'/etc/systemd/system/multi-user\.target\.wants/(hl-(jetson-usb|usbc-role|cluster|grow)|jetlink-server)\.service|/opt/jetlink/current')
-# Restarted when one of these changes. The USB-C role only acts at a boot: a change now would cut the cable.
+REQUIRED = {AGENT, WIRING + '/host.py', WIRING + '/network', WIRING + '/link_mode.py', '/etc/jetlink/server.env',
+            *(SYSTEMD + unit for unit in (SSH, ROLE, SERVER)), *(SYSTEMD + 'multi-user.target.wants/' + unit for unit in (SSH, ROLE, SERVER)), CURRENT}
+# These act at a start of the Jetson, so only a start can prove them. The USB-C role is not even tried before: it would cut the cable.
+STARTS = re.compile(r'/opt/hl-jetson-usb/.*|/etc/systemd/system/(multi-user\.target\.wants/)?(hl-jetson-usb|hl-usbc-role|jetlink-server)\.service(\.d/.*)?|'
+                    + '|'.join(map(re.escape, SHARED)))
+# Restarted when one of these changes.
 RESTART = {SSH: (WIRING + '/host.py', WIRING + '/network', SYSTEMD + SSH),
            SERVER: (SYSTEMD + SERVER, '/etc/jetlink/server.env', CURRENT),
            CLUSTER: (SYSTEMD + CLUSTER, SYSTEMD + 'hl-cluster-xorg.service', '/etc/tmpfiles.d/hl-cluster.conf', CLUSTER_TREE)}
@@ -176,6 +189,8 @@ def check_release(value):
   for path, (mode, sha) in value['files'].items():
     if not FILES.fullmatch(path) or mode not in (0o644, 0o755) or not re.fullmatch('[0-9a-f]{64}', sha):
       raise ValueError('Unexpected file in the bundle: ' + path)
+  if missing := REQUIRED - set(value['files']) - set(value['links']):
+    raise ValueError('Missing in the bundle: ' + min(missing))
   for path, target in value['links'].items():
     expected = value['server_version'] if path == CURRENT else '../' + path.rpartition('/')[2]
     if not LINKS.fullmatch(path) or target != expected:
@@ -268,8 +283,6 @@ def snapshot(files, release, identity):
   old = files.json(STATE) or {}
   journal = {'id': identity, 'files': {}, 'links': {}, 'trees': {}}
   for path in {STATE, *release['files'], *(p for p in old.get('files', {}) if FILES.fullmatch(p))}:
-    if path == AGENT:
-      continue  # This program stays, whichever way this ends.
     source = files.at(path)
     if source.is_symlink():
       raise ValueError('Unexpected link: ' + path)
@@ -289,6 +302,15 @@ def snapshot(files, release, identity):
     journal['trees'][path] = [index, files.at(path).exists()]
   files.put(PREVIOUS + '/journal.json', json.dumps(journal))
   return journal
+
+
+def kept(files):
+  """The rescue program's own test, before anything changes: it starts, and it has what it needs."""
+  journal = files.json(PREVIOUS + '/journal.json')
+  missing = [path for path, mode in journal['files'].items() if mode is not None and not files.at(PREVIOUS + '/f' + path).is_file()]
+  if missing or not files.at(RESCUE).is_file():
+    raise ValueError('The old files were not kept')
+  return {'kept': journal['id']}
 
 
 def restore(files):
@@ -316,20 +338,29 @@ def restore(files):
   return journal
 
 
-def changed(files, release):
-  """The services that must restart: compared with the live files, so that an identical update restarts nothing."""
-  found = set()
+def differences(files, release):
+  """Paths that this update changes: compared with the live files, so that an identical update restarts nothing."""
   different = {path for path, (mode, sha) in release['files'].items()
                if not files.at(path).is_file() or digest(files.at(path)) != sha or files.at(path).stat().st_mode & 0o777 != mode}
   different |= {path for path, target in release['links'].items() if not files.at(path).is_symlink() or os.readlink(files.at(path)) != target}
-  old = files.json(STATE)
-  for path in release['trees']:
+  old = files.json(STATE) or {}
+  different |= {path for kind, known in (('files', FILES), ('links', LINKS)) for path in set(old.get(kind, {})) - set(release[kind]) if known.fullmatch(path)}
+  for path, content in release['trees'].items():
     kind = tree_kind(path)
-    if old is None or old['components'].get(kind) != release['components'][kind]:
+    # A server is only sent when it is needed. The display program always comes along.
+    if kind == 'server' or not old or old['components'].get(kind) != release['components'][kind]:
       different.add(path)
-  for unit, paths in RESTART.items():
-    if any(path in different or path.startswith(SYSTEMD) and any(d.startswith(path + '.d/') for d in different) for path in paths):
-      found.add(unit)
+    for shared in SHARED:
+      row = content.get(shared.removeprefix(path + '/'))
+      if row and (not files.at(shared).is_file() or digest(files.at(shared)) != row[1]):
+        different.add(shared)
+  return different
+
+
+def changed(different, release):
+  """The services that run something else afterwards."""
+  found = {unit for unit, paths in RESTART.items()
+           if any(path in different or path.startswith(SYSTEMD) and any(d.startswith(path + '.d/') for d in different) for path in paths)}
   if SERVER_ROOT + release['server_version'] in different:
     found.add(SERVER)
   return found
@@ -346,10 +377,28 @@ After=local-fs.target
 Before={SSH} {ROLE} {SERVER} {CLUSTER}
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/python3 -IB {AGENT} recover
+ExecStart=/usr/bin/python3 -IB {RESCUE} boot
 [Install]
 WantedBy=multi-user.target
 """
+
+
+def trial_units():
+  """The time limit of a trial start. A unit of its own, because a timer that was set before the restart is gone."""
+  return {SYSTEMD + TRIAL + '.timer': f"""[Unit]
+Description=Give up a new version that the comma does not confirm
+ConditionPathExists={UNCONFIRMED}
+[Timer]
+OnBootSec={TRIAL_AFTER}
+AccuracySec=1s
+[Install]
+WantedBy=timers.target
+""", SYSTEMD + TRIAL + '.service': f"""[Unit]
+Description=Restore our programs after an unconfirmed update
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -IB {RESCUE} undo
+"""}
 
 
 def blockers(files):
@@ -380,59 +429,130 @@ def later(seconds, *command, unit=None):
   run('systemd-run', '--collect', *(['--unit', unit] if unit else []), f'--on-active={seconds}', '--timer-property=AccuracySec=100ms', *command)
 
 
-def apply(files, stream):
-  found = blockers(files)
-  if found:
+def marker(files):
+  """The unconfirmed update, or None. A marker that cannot be read still means that the old files must return."""
+  try:
+    text = files.at(UNCONFIRMED).read_text()
+  except FileNotFoundError:
+    return None
+  try:
+    value = json.loads(text)
+    return {'id': str(value['id']), 'start': value['start'] is True, 'tried': value['tried'] is True, 'units': [str(unit) for unit in value['units']]}
+  except (ValueError, KeyError, TypeError):
+    return {'id': '', 'start': False, 'tried': False, 'units': []}
+
+
+def pending():
+  try:
+    value = json.loads(PENDING.read_text())
+    return {'since': float(value['since']), 'units': [str(unit) for unit in value['units']]}
+  except (OSError, ValueError, KeyError, TypeError):
+    return None
+
+
+def receive(files, stream):
+  """The slow part, while everything keeps running."""
+  if found := blockers(files):
     raise ValueError('Not possible on this Jetson now: ' + ', '.join(found))
   release = stage(stream, files)
+  return {'staged': release['components']}
+
+
+def discard(files):
+  files.drop(INCOMING)
+  return {'staged': None}
+
+
+def apply(files):
+  if found := blockers(files):
+    raise ValueError('Not possible on this Jetson now: ' + ', '.join(found))
+  release = check_release(files.json(INCOMING + '/release.json'))
   if not files.at(SERVER_ROOT + release['server_version']).exists() and SERVER_ROOT + release['server_version'] not in release['trees']:
     raise ValueError('The bundle needs a model server that is not here')
-  restarts = changed(files, release)
-  running = [unit for unit in restarts if unit == SSH or ok('systemctl', 'is-active', '--quiet', unit)]
+  different = differences(files, release)
+  start = any(STARTS.fullmatch(path) for path in different)
+  restarts = {SSH, *changed(different, release)}
+  # The display program only runs with a display. SSH and the server have to run whatever they did before.
+  optional = {unit for unit in (ROLE, CLUSTER) if shown(unit, 'ActiveState')['ActiveState'] != 'active'}
+  units = sorted(({SSH, ROLE, SERVER, CLUSTER} if start else restarts) - optional)
   identity = uuid.uuid4().hex
-  # Both ways back come first: this program, a unit for the next boot, and then a timer for this one.
-  files.put(AGENT, Path(__file__).read_bytes(), 0o755)
+  # Every way back comes first: the program itself, units for the next start, and then a timer for this one.
+  files.put(RESCUE, Path(__file__).read_bytes(), 0o755)
   files.put(SYSTEMD + BOOT_UNDO, boot_undo())
+  for path, text in trial_units().items():
+    files.put(path, text)
   run('systemctl', 'daemon-reload')
-  run('systemctl', 'enable', BOOT_UNDO)
+  run('systemctl', 'enable', BOOT_UNDO, TRIAL + '.timer')
   snapshot(files, release, identity)
+  run('/usr/bin/python3', '-IB', str(files.at(RESCUE)), 'kept')
   CONFIRMED.unlink(missing_ok=True)
+  PENDING.unlink(missing_ok=True)
+  note = {'id': identity, 'start': False, 'tried': False, 'units': units}
   try:
-    files.put(UNCONFIRMED, identity + '\n')
-    later(UNDO_AFTER, '/usr/bin/python3', '-IB', AGENT, 'undo', unit=UNDO)
+    files.put(UNCONFIRMED, json.dumps(note))
+    later(UNDO_AFTER, '/usr/bin/python3', '-IB', RESCUE, 'undo', unit=UNDO)
     place(files, release)
     run('systemctl', 'daemon-reload')
     ok('systemd-tmpfiles', '--create', '/etc/tmpfiles.d/hl-cluster.conf')
     ok('udevadm', 'control', '--reload-rules')
-    PENDING.write_text(json.dumps({'since': time.monotonic(), 'units': sorted({SSH, *running})}))
-    # This ends the present login, so it runs on its own afterwards. SSH restarts in any case: the next login proves it.
-    later(2, 'systemctl', 'restart', *sorted({SSH, *running}))
+    if start:
+      files.put(UNCONFIRMED, json.dumps({**note, 'start': True}))  # Complete now, so the next start may try it once.
+      later(2, 'systemctl', 'reboot')
+    else:
+      temporary = PENDING.with_suffix('.new')
+      temporary.write_text(json.dumps({'since': time.monotonic(), 'units': units}))
+      temporary.replace(PENDING)
+      # This ends the present login, so it runs on its own afterwards. SSH restarts in any case: the next login proves it.
+      later(2, 'systemctl', 'restart', *units)
   except BaseException:
     recover(files)
     ok('systemctl', 'stop', UNDO + '.timer')
     raise
   files.drop(INCOMING)
-  return {'applied': True, 'id': identity, 'undo_after_s': UNDO_AFTER, 'restarted': sorted({SSH, *running})}
+  # The time of a trial start counts from that start, so the comma gets another minute for the way there.
+  return {'applied': True, 'id': identity, 'undo_after_s': TRIAL_AFTER + 60 if start else UNDO_AFTER, 'restarted': units, 'reboot': start}
+
+
+def boot(files):
+  """Early in every start with an unconfirmed update. A complete one gets this one start, anything else goes back."""
+  note = marker(files)
+  if note is None:
+    return {'restored': False}
+  if note['start'] and not note['tried']:
+    files.put(UNCONFIRMED, json.dumps({**note, 'tried': True}))
+    return {'restored': False, 'trying': note['id']}
+  return recover(files)
 
 
 def confirm(files, identity):
   """Called over SSH, so the login itself is part of the proof."""
-  marker = files.at(UNCONFIRMED)
-  if not marker.exists() and CONFIRMED.exists() and CONFIRMED.read_text() == identity:
+  note, now = marker(files), time.monotonic()
+  if note is None and CONFIRMED.exists() and CONFIRMED.read_text() == identity:
     return {'confirmed': True, 'waiting': []}  # The first answer was lost.
-  if not marker.exists() or not PENDING.exists() or marker.read_text().strip() != identity:
+  if note is None or not identity or note['id'] != identity:
     raise ValueError('This update is not waiting for a confirmation')
-  pending, now, waiting = json.loads(PENDING.read_text()), time.monotonic(), []
-  for unit in pending['units']:
+  if note['start'] and not note['tried']:
+    return {'confirmed': False, 'waiting': ['reboot']}
+  since, limit, units = 0., TRIAL_AFTER, note['units']
+  if not note['start']:
+    if (row := pending()) is None:
+      raise ValueError('This update is not waiting for a confirmation')
+    since, limit, units = row['since'], UNDO_AFTER, row['units']
+  if now - since >= limit:
+    raise ValueError('Too late: the old version returns')
+  waiting = []
+  for unit in units:
     row = shown(unit, 'ActiveState', 'ActiveEnterTimestampMonotonic')
     # A service that keeps failing is "active" for a moment after each restart.
-    if row['ActiveState'] != 'active' or not pending['since'] < int(row['ActiveEnterTimestampMonotonic']) / 1e6 <= now - SETTLED:
+    if row['ActiveState'] != 'active' or not since < int(row['ActiveEnterTimestampMonotonic']) / 1e6 <= now - SETTLED.get(unit, 8):
       waiting.append(unit)
+  if SERVER in units and files.at(COMMA_HOST).exists() and not files.at(LISTENER).exists():
+    waiting.append('listener')  # The server runs, but the comma could not reach it over this cable.
   if not waiting:
+    files.remove(UNCONFIRMED)  # This is the confirmation. Every way back does nothing without the file.
     CONFIRMED.write_text(identity)
-    files.remove(UNCONFIRMED)  # This is the confirmation. Both ways back do nothing without the file.
-    PENDING.unlink()
-    ok('systemctl', 'stop', UNDO + '.timer')
+    PENDING.unlink(missing_ok=True)
+    ok('systemctl', 'stop', UNDO + '.timer', TRIAL + '.timer')
     clean(files)
   return {'confirmed': not waiting, 'waiting': waiting}
 
@@ -446,23 +566,34 @@ def clean(files):
       files.drop(SERVER_ROOT + folder.name)
 
 
-def recover(files):
-  """Also runs early in the boot, before the services that it restores."""
+def recover(files, restart=lambda: None):
+  """The note stays until the old programs are really back. A failure leaves it for the next start."""
+  note = marker(files)
+  if note and note['start']:  # From here on the files are mixed: the next start must not try them.
+    files.put(UNCONFIRMED, json.dumps({**note, 'start': False}))
   journal = restore(files)
-  ok('systemctl', 'daemon-reload')
+  run('systemctl', 'daemon-reload')
+  restart()
   files.remove(UNCONFIRMED)
   PENDING.unlink(missing_ok=True)
   return {'restored': True, 'id': journal['id']}
 
 
 def undo(files):
-  """The timer of an unconfirmed update."""
-  if not files.at(UNCONFIRMED).exists():
+  """The time is over and nobody confirmed."""
+  note = marker(files)
+  if note is None:
     return {'restored': False}
-  units = json.loads(PENDING.read_text())['units'] if PENDING.exists() else [SSH, SERVER, CLUSTER]
-  result = recover(files)
-  run('systemctl', 'restart', *units, timeout=200)
-  return result
+  if note['tried']:  # This start ran with the new files, so only another start runs with the old ones.
+    result = recover(files)
+    run('systemctl', 'reboot')
+    return result
+  units = (pending() or note)['units'] or [SSH, SERVER, CLUSTER]
+  try:
+    return recover(files, lambda: run('systemctl', 'restart', *units, timeout=200))
+  except (OSError, RuntimeError, subprocess.SubprocessError):
+    ok('systemctl', 'reboot')  # Nobody can reach this Jetson now. The next start restores first.
+    raise
 
 
 def status(files):
@@ -470,8 +601,9 @@ def status(files):
   drift = []
   if state:
     for path, (_, sha) in state['files'].items():
-      if path != AGENT and (not files.at(path).is_file() or digest(files.at(path)) != sha):
+      if not files.at(path).is_file() or digest(files.at(path)) != sha:
         drift.append(path)
+  binary = files.at(CURRENT + '/bin/jetlink-server')
   try:
     server = os.readlink(files.at(CURRENT))
   except OSError:
@@ -482,8 +614,9 @@ def status(files):
     model = ''
   image = files.json('/etc/hl-jetson-image.json') or {}
   usage = shutil.disk_usage(files.root)
-  return {'format': FORMAT, 'model': model, 'image': image.get('version'), 'server': server, 'components': state and state['components'],
-          'commit': state and state.get('commit'), 'drift': drift, 'blockers': blockers(files), 'free': usage.free, 'size': usage.total}
+  return {'format': FORMAT, 'model': model, 'image': image.get('version'), 'server': server, 'server_sha': digest(binary) if binary.is_file() else None,
+          'components': state and state['components'], 'commit': state and state.get('commit'), 'drift': drift, 'blockers': blockers(files),
+          'free': usage.free, 'size': usage.total}
 
 
 @contextlib.contextmanager
@@ -500,17 +633,19 @@ def main():
     raise SystemExit('Run as root')
   if action == 'status' and len(sys.argv) == 2:
     result = status(files)
-  elif action == 'apply' and len(sys.argv) == 2:
+  elif action == 'stage' and len(sys.argv) == 2:
     with exclusive():
-      result = apply(files, sys.stdin.buffer)
+      result = receive(files, sys.stdin.buffer)
+  elif action == 'kept' and len(sys.argv) == 2:  # Asked by "apply", which holds the lock.
+    result = kept(files)
   elif action == 'confirm' and len(sys.argv) == 3:
     with exclusive():
       result = confirm(files, sys.argv[2])
-  elif action in ('undo', 'recover') and len(sys.argv) == 2:
+  elif action in ('apply', 'discard', 'undo', 'boot') and len(sys.argv) == 2:
     with exclusive():
-      result = {'undo': undo, 'recover': recover}[action](files)
+      result = {'apply': apply, 'discard': discard, 'undo': undo, 'boot': boot}[action](files)
   else:
-    raise SystemExit('Expected status, apply, confirm ID, undo or recover')
+    raise SystemExit('Expected status, stage, apply, discard, confirm ID, undo or boot')
   print(json.dumps(result))
 
 

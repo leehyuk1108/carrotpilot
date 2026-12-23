@@ -4,6 +4,7 @@ A comma update brings new Jetson programs with it. This compares them with what 
 the owner's request. The disk image is built with the same bundle, so both ways lead to the same files.
 """
 import argparse
+import contextlib
 import fcntl
 import hashlib
 import io
@@ -26,6 +27,7 @@ from tools.jetlink.jetson_v3 import install, link_mode, update  # noqa: TID251
 
 HERE = Path(__file__).resolve().parent / 'jetson_v3'
 SERVER = {'version': install.VERSION, 'sha256': install.SHA, 'size': 25254664,
+          'binary': '664bdfcdbf1ed2f02c024ba8d03c1698bf39cc9d9c374e86ebfb093fe0362aac',  # bin/jetlink-server inside
           'url': f'https://github.com/ssikssik/ssikssik-jetson/releases/download/v{install.VERSION}/{install.ARCHIVE}'}
 # Only what the display program reads. The comma's own firmware tools and training pictures are 30 MB of the rest.
 SKIP = ('openpilot/system/hardware/tici/updater', 'openpilot/system/hardware/tici/id_rsa', 'openpilot/selfdrive/assets/training/',
@@ -38,6 +40,7 @@ DISPLAY_RULE = ('SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="
 STATE = Path('/data/hl-jetson')
 STATUS = Path('/dev/shm/hl-jetson-update.json')
 SEEN = Path('/dev/shm/hl-jetson-seen.json')
+MODEL = Path('/dev/shm/carrot-jetlink.json')
 CACHE = STATE / 'cache'
 LOCK = Path('/run/hl-jetson-update.lock')
 UNIT = 'hl-jetson-update'
@@ -180,13 +183,12 @@ def save(path, value):
 def compare(jetson, components, display):
   """Which parts of a Jetson differ from this checkout, and whether they matter to this car."""
   own = jetson.get('components') or {}
-  different = [name for name in ('base', 'cluster', 'server') if own.get(name) != components[name]]
-  if jetson.get('server') == SERVER['version'] and 'server' in different and not own:
-    different.remove('server')  # A disk from before this existed, with the right server.
-  if jetson.get('drift') and 'base' not in different:
-    different.append('base')
+  different = [name for name in ('base', 'cluster') if own.get(name) != components[name] or name == 'base' and jetson.get('drift')]
+  # The server is known by its program, because a disk from before this existed has no component hashes.
+  if jetson.get('server') != SERVER['version'] or jetson.get('server_sha') != SERVER['binary']:
+    different.append('server')
   needed = [name for name in different if name != 'cluster' or display]
-  return {'different': different, 'needed': bool(needed)}
+  return {'different': different, 'needed': bool(needed) and not jetson.get('blockers')}
 
 
 def ask(command, *args, timeout=60, data=None):
@@ -196,14 +198,12 @@ def ask(command, *args, timeout=60, data=None):
   remote = folder.stdout.decode().strip()
   if folder.returncode or not re.fullmatch(r'/tmp/tmp\.[A-Za-z0-9]+', remote):
     raise UpdateError('connection', folder.stderr.decode(errors='replace')[-200:])
-  try:
-    line = 'sudo -n /usr/bin/python3 -IB ' + shlex.join([remote + '/update.py', *args])
-    if data is None:
-      result = subprocess.run([*command[:1], '-n', *command[1:], line], capture_output=True, timeout=timeout)
-    else:
-      result = subprocess.run([*command, line], stdin=data, capture_output=True, timeout=timeout)
-  finally:
-    subprocess.run([*command[:1], '-n', *command[1:], 'rm -rf -- ' + remote], capture_output=True, timeout=30)
+  # Cleaned up in the same login: after "apply" the Jetson may restart before another one succeeds.
+  line = f'sudo -n /usr/bin/python3 -IB {shlex.join([remote + "/update.py", *args])}; code=$?; rm -rf -- {remote}; exit $code'
+  if data is None:
+    result = subprocess.run([*command[:1], '-n', *command[1:], line], capture_output=True, timeout=timeout)
+  else:
+    result = subprocess.run([*command, line], stdin=data, capture_output=True, timeout=timeout)
   if result.returncode:
     raise UpdateError('jetson', (result.stderr or result.stdout).decode(errors='replace').strip()[-300:])
   return json.loads(result.stdout)
@@ -234,8 +234,8 @@ def recheck():
   """For the page. Reading this checkout takes a processor for a few seconds, so not while driving."""
   if running():
     raise UpdateError('running')
-  if not allowed():
-    raise UpdateError('car')
+  if reason := refusal():
+    raise UpdateError(reason)
   return check()
 
 
@@ -271,12 +271,23 @@ def fetch_server():
   raise UpdateError('download')
 
 
-def allowed():
+def preparing(path=MODEL):
+  """The Jetson is receiving or building a driving model."""
+  value = read(path)
+  try:
+    return (value['state'] == 'loading' and value['preparation']['stage'] not in ('waiting', 'waiting-host')
+            and 0 <= time.monotonic() - value['updated'] < 120)
+  except (KeyError, TypeError):
+    return False
+
+
+def refusal():
+  """Why not now, or None."""
   from tools.jetlink import v3_usb  # noqa: TID251
-  return v3_usb.stopped()
+  return 'car' if not v3_usb.stopped() else 'preparing' if preparing() else None
 
 
-def upgrade(state=STATE, publish=lambda **_: None, clock=time.monotonic, sleep=time.sleep, connect=connect, allowed=allowed):
+def upgrade(state=STATE, publish=lambda **_: None, clock=time.monotonic, sleep=time.sleep, connect=connect, refusal=refusal):
   """Send, apply, and log in again. Without that second login the Jetson goes back by itself."""
   publish(stage='connect')
   _, command = connect(state)
@@ -285,27 +296,34 @@ def upgrade(state=STATE, publish=lambda **_: None, clock=time.monotonic, sleep=t
     raise UpdateError('blocked', ', '.join(jetson['blockers']))
   publish(stage='prepare')
   release, contents = describe()
-  archive = fetch_server() if jetson['server'] != SERVER['version'] else None
+  archive = fetch_server() if 'server' in compare(jetson, release['components'], True)['different'] else None
   path = CACHE / 'bundle.tar'
   CACHE.mkdir(mode=0o700, parents=True, exist_ok=True)
   try:
     with path.open('wb') as output:
       release = write_bundle(output, release, contents, archive)
     del contents
-    if not allowed():
-      raise UpdateError('car')
+    if reason := refusal():
+      raise UpdateError(reason)
     publish(stage='send', total=path.stat().st_size)
     with path.open('rb') as bundle:
-      applied = ask(command, 'apply', timeout=240, data=bundle)
+      ask(command, 'stage', timeout=240, data=bundle)
   finally:
     path.unlink(missing_ok=True)
-  publish(stage='confirm')
+  if reason := refusal():  # Sending takes a while, and nothing has changed yet.
+    with contextlib.suppress(UpdateError, OSError, ValueError, subprocess.SubprocessError):
+      ask(command, 'discard')
+    raise UpdateError(reason)
+  applied = ask(command, 'apply', timeout=240)
+  publish(stage='restart' if applied['reboot'] else 'confirm')
   deadline, answer = clock() + applied['undo_after_s'] - 30, None
   sleep(12)
   while clock() < deadline:
     try:
       _, command = connect(state)
       answer = ask(command, 'confirm', applied['id'])  # Repeating it after a lost reply is harmless.
+      if answer['waiting'] != ['reboot']:
+        publish(stage='confirm')
       if answer['confirmed'] is True:
         return {'commit': release['commit'], 'restarted': applied['restarted']}
     except (UpdateError, OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
@@ -329,15 +347,20 @@ def status():
   job, active = read(STATUS), running()
   if job and job.get('state') == 'running' and not active:
     job.update(state='error', code='stopped')
-  return {'job': job, 'active': active, 'seen': read(SEEN), 'allowed': allowed()}
+  return {'job': job, 'active': active, 'seen': read(SEEN), 'allowed': refusal() is None}
+
+
+def report(value):
+  """With the process behind it, so that the page can tell when it is gone."""
+  save(STATUS, {**value, 'pid': os.getpid(), 'updated': time.monotonic()})
 
 
 def start():
   if running():
     raise UpdateError('running')
-  if not allowed():
-    raise UpdateError('car')
-  save(STATUS, {'state': 'running', 'stage': 'connect'})
+  if reason := refusal():
+    raise UpdateError(reason)
+  report({'state': 'running', 'stage': 'connect'})
   subprocess.run(['systemctl', 'reset-failed', UNIT], capture_output=True, timeout=20)
   subprocess.run(['systemd-run', '--unit=' + UNIT, '--collect', '-p', 'Nice=10', '-p', 'CPUAffinity=0-3', '--working-directory=/',
                   sys.executable, '-B', str(Path(__file__).resolve()), 'run'], check=True, capture_output=True, timeout=30)
@@ -350,7 +373,7 @@ def execute():
 
   def publish(**value):
     progress.update(value)
-    save(STATUS, progress)
+    report(progress)
 
   with LOCK.open('a') as lock:
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

@@ -407,8 +407,8 @@ def build(base, bundle, work, version, level, workers):
   extents = [[layout.HEAD, boot_end - layout.HEAD], *used_extents(free, count, start)]
   pieces = cut(extents)
   out = work / 'out'
-  remove(out)
-  folder = out / 'image' / version
+  folder = out / 'image' / version  # Earlier versions stay: a comma may still be in the middle of one.
+  remove(folder)
   folder.mkdir(parents=True)
   sources = [(0, start, base), (start, start + size, filesystem)]
   packed = []
