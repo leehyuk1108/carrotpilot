@@ -260,9 +260,9 @@ HOLD_PARK_ICON_H = 44.0
 HOLD_PARK_RED: Color = SHIFT_RED         # the parking-brake lamp's red
 # The rear parking sensors, in R only: four rings on the ground behind the ego (the nearest one level 1), split into the
 # car's four zones, and the nearest object's distance over the ego. Each zone lights the one ring its object is at.
-# Which end of the four the car counts from is not known yet (no document says; to be seen once with a box behind one
-# corner). Until then REAR_ZONES_LEFT_TO_RIGHT is None and the rings are lit whole, without a side.
-REAR_ZONES_LEFT_TO_RIGHT: tuple[int, int, int, int] | None = None   # indices into HudRearPark.zones
+# The car counts them from the right: with zones 1 and 2 lit its own cluster showed the centre and the right
+# (2026-12-23 13:03, reversing).
+REAR_ZONES_LEFT_TO_RIGHT = (3, 2, 1, 0)   # indices into HudRearPark.zones
 REAR_CX, REAR_CY = DESIGN_W * 0.5, 352.0
 REAR_RINGS = ((112.0, 54.0), (146.0, 71.0), (180.0, 88.0), (214.0, 105.0))   # level 1..4: x and y radius
 REAR_RING_W = 11.0
@@ -857,9 +857,9 @@ def rear_level(rear: HudRearPark) -> int:
   return min((z for z in rear.zones if z), default=0)
 
 
-def rear_sectors(rear: HudRearPark, order: tuple[int, ...] | None = None) -> list[tuple[float, float, int]]:
+def rear_sectors(rear: HudRearPark) -> list[tuple[float, float, int]]:
   """(from, to in degrees, level) of each part of the rings, left to right on the screen."""
-  levels = [rear.zones[i] for i in order] if order else [rear_level(rear)]
+  levels = [rear.zones[i] for i in REAR_ZONES_LEFT_TO_RIGHT]
   step = (REAR_TO - REAR_FROM) / len(levels)
   half = REAR_GAP * 0.5
   return [(REAR_FROM + i * step - (half if i else 0.0), REAR_FROM + (i + 1) * step + (half if i + 1 < len(levels) else 0.0), level)

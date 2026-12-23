@@ -363,7 +363,7 @@ class Layout3DrawMixin:
     rear, a = view.rear, view.rear_alpha
     if rear is None or a <= 0.0:
       return
-    for start, end, level in L3.rear_sectors(rear, L3.REAR_ZONES_LEFT_TO_RIGHT):
+    for start, end, level in L3.rear_sectors(rear):
       for ring, (rx, ry) in enumerate(L3.REAR_RINGS, 1):
         color = L3.REAR_COLORS[level - 1] if ring == level else L3.REAR_OFF
         self._l3_arc(L3.REAR_CX, L3.REAR_CY, rx, ry, start, end, L3.REAR_RING_W, L3.with_alpha(color, a))

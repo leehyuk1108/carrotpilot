@@ -1,5 +1,6 @@
 """The rear parking sensors on the HUD while reversing: b1_remote writes what the board hears, cluster_rear_park reads it."""
 import asyncio
+import math
 import os
 import sys
 from pathlib import Path
@@ -198,14 +199,15 @@ def test_it_fades_in_and_out_and_keeps_the_last_reading_meanwhile():
   assert v.rear is None and v.rear_alpha == 0.0
 
 
-def test_no_side_is_claimed_until_the_zone_order_is_known():
-  rear = HudRearPark(0.28, (1, 2, 0, 4))
-  assert L3.rear_sectors(rear) == [(L3.REAR_FROM, L3.REAR_TO, 1)]
-  parts = L3.rear_sectors(rear, (0, 1, 2, 3))
-  assert [p[2] for p in parts] == [1, 2, 0, 4] and [p[2] for p in L3.rear_sectors(rear, (3, 2, 1, 0))] == [4, 0, 2, 1]
+def test_zones_1_and_2_light_the_right_and_the_centre():
+  # 2026-12-23 13:03 the car sent this while its own cluster showed the centre and the right
+  parts = L3.rear_sectors(decode_rear_park(bytes.fromhex("101b1100")))
+  assert [p[2] for p in parts] == [0, 0, 1, 1]
+  left_of = [math.cos(math.radians((a + b) / 2)) for a, b, _ in parts]
+  assert left_of == sorted(left_of) and left_of[0] < 0 < left_of[-1], "left to right on the screen"
   assert parts[0][0] == L3.REAR_FROM and parts[-1][1] == L3.REAR_TO
   assert all(a[1] > b[0] for a, b in zip(parts, parts[1:], strict=False)), "a gap between zones"
-  assert L3.rear_sectors(HudRearPark())[0][2] == 0
+  assert not any(p[2] for p in L3.rear_sectors(HudRearPark()))
 
 
 def test_the_number():
