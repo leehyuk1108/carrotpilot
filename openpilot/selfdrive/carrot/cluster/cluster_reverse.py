@@ -29,6 +29,7 @@ except ModuleNotFoundError:
 
 Color = tuple[int, int, int, int]
 Point = tuple[float, float]
+Strip = tuple[list[Point], list[Point], list[Color], list[Color]]   # two edges and their colours
 
 
 @dataclass(frozen=True)
@@ -60,7 +61,7 @@ SIDE_CY, SIDE_X, SIDE_RX, SIDE_RY = 186.0, 50.0, 150.0, 118.0
 SIDE_STOPS = ((0.0, (255, 152, 0, 190)), (0.4, (255, 122, 0, 84)), (1.0, (255, 110, 0, 0)))
 
 # where the rear goes: the paths of the rear bumper's corners
-GUIDE_M, GUIDE_POINTS = 2.6, 26
+GUIDE_M, GUIDE_POINTS = 2.6, 13
 GUIDE_COLOR: Color = (140, 184, 255, 255)
 GUIDE_ALPHA, GUIDE_FILL_ALPHA = 0.75, 0.13
 GUIDE_W = 3.0
@@ -80,8 +81,8 @@ REACH_POWER = 0.7                           # < 1: the last half metre gets more
 LINE_FROM, LINE_TO = 176.0, 4.0             # degrees, 90 straight behind
 ZONE_DEG = 38.0                             # from one zone's middle to the next
 END_DEG = 22.0                              # the line fades out over this much at both ends
-LINE_POINTS = 64
-LINE_SMOOTH = 5                             # points to each side its reach is averaged over, twice: no corners
+LINE_POINTS = 44
+LINE_SMOOTH = 3                             # points to each side its reach is averaged over, twice: no corners
 LINE_W = 7.0
 GLOW, GLOW_PX = 0.36, 38.0                  # the light beyond the line, where the object is
 LINE_FADE_S = 0.2
@@ -214,6 +215,18 @@ def normals(points: list[Point]) -> list[Point]:
   return out
 
 
+def stroke(points: list[Point], ways: list[Point], colors: list[Color], bands) -> list[Strip]:
+  """Bands along a line: bands are its edges (px along the ways, share of the line's opacity)."""
+  edges = [([(x + wx * off, y + wy * off) for (x, y), (wx, wy) in zip(points, ways, strict=True)],
+            [L3.with_alpha(c, share) for c in colors]) for off, share in bands]
+  return [(p0, p1, c0, c1) for (p0, c0), (p1, c1) in zip(edges, edges[1:], strict=False)]
+
+
+def soft_edges(width: float):
+  half, soft = width * 0.5, L3.AA_PX * 0.5
+  return (-half - soft, 0.0), (-half + soft, 1.0), (half - soft, 1.0), (half + soft, 0.0)
+
+
 def _averaged(values: list[float], reach_n: int) -> list[float]:
   last = len(values) - 1
   return [sum(values[max(0, min(last, k))] for k in range(i - reach_n, i + reach_n + 1)) / (2 * reach_n + 1)
@@ -242,6 +255,14 @@ def sensor_line(zones: tuple[float, ...]) -> tuple[list[Point], list[Point], lis
     end = max(0.0, min(1.0, (LINE_FROM - turn) / END_DEG, (turn - LINE_TO) / END_DEG))
     colors.append(L3.with_alpha(line_color(out), smoothstep(end)))
   return points, normals(points), away, colors
+
+
+@lru_cache(maxsize=8)
+def sensor_strips(zones: tuple[float, ...], alpha: float) -> list[Strip]:
+  points, across, away, colors = sensor_line(zones)
+  colors = [L3.with_alpha(c, alpha) for c in colors]
+  return (stroke(points, away, colors, ((0.0, GLOW), (GLOW_PX * 0.4, GLOW * 0.36), (GLOW_PX, 0.0)))
+          + stroke(points, across, colors, soft_edges(LINE_W)))
 
 
 def distance_text(rear: HudRearPark, is_metric: bool = True) -> tuple[str, str] | None:
@@ -279,6 +300,15 @@ def guide_lines(steer_deg: float, car: TopCar) -> tuple[list[Point], list[Point]
       line.append((CAR_CX - y * scale, axle_y - x * scale))
     sides.append(line)
   return sides[0], sides[1]
+
+
+@lru_cache(maxsize=8)
+def guide_strips(steer_deg: float, car: TopCar, alpha: float) -> list[Strip]:
+  left, right = guide_lines(steer_deg, car)
+  fades = [alpha * (1.0 - smoothstep(i / GUIDE_POINTS)) for i in range(GUIDE_POINTS + 1)]
+  fill, colors = ([L3.with_alpha(GUIDE_COLOR, share * f) for f in fades] for share in (GUIDE_FILL_ALPHA, GUIDE_ALPHA))
+  return [(left, right, fill, fill), *(strip for line in (left, right)
+                                       for strip in stroke(line, normals(line), colors, soft_edges(GUIDE_W)))]
 
 
 def steering_text(steer_deg: float) -> tuple[str, str]:

@@ -22,7 +22,8 @@ class ReverseDrawMixin:
     car = RV.top_car(state)
     self._l3_radial(RV.CAR_CX, RV.GROUND_CY, RV.GROUND_RX, RV.GROUND_RY, RV.GROUND_STOPS, 0.0, 360.0, a, 56)
     if view.steer_deg is not None:
-      self._rv_guides(view.steer_deg, car, a)
+      for strip in RV.guide_strips(round(2.0 * view.steer_deg) * 0.5, car, a):
+        self._l2_strip(*strip)
       self._rv_wheel(view.steer_deg, a)
     for x, start, on in ((-RV.SIDE_X, 90.0, layout.bsd_left), (RV.SIDE_X, -90.0, layout.bsd_right)):
       if on > 0.0:   # the half circle away from the car
@@ -55,32 +56,9 @@ class ReverseDrawMixin:
                         rl.Rectangle(RV.CAR_CX - w * 0.5, RV.CAR_TOP, w, RV.CAR_LEN), rl.Vector2(0.0, 0.0), 0.0,
                         rl.Color(*L3.with_alpha(RV.CAR_TINT, a)))
 
-  def _rv_stroke(self, points, normals, colors, bands) -> None:
-    """Bands along a line: bands are (offset px along the normal, share of the line's opacity) edges."""
-    sides = [([(x + nx * off, y + ny * off) for (x, y), (nx, ny) in zip(points, normals, strict=True)],
-              [L3.with_alpha(c, share) for c in colors]) for off, share in bands]
-    for (p0, c0), (p1, c1) in zip(sides, sides[1:], strict=False):
-      self._l2_strip(p0, p1, c0, c1)
-
-  @staticmethod
-  def _rv_line_bands(width: float):
-    half, soft = width * 0.5, L3.AA_PX * 0.5
-    return (-half - soft, 0.0), (-half + soft, 1.0), (half - soft, 1.0), (half + soft, 0.0)
-
-  def _rv_guides(self, steer_deg: float, car: RV.TopCar, a: float) -> None:
-    left, right = RV.guide_lines(round(steer_deg, 1), car)
-    fades = [1.0 - RV.smoothstep(i / RV.GUIDE_POINTS) for i in range(RV.GUIDE_POINTS + 1)]
-    fill = [L3.with_alpha(RV.GUIDE_COLOR, RV.GUIDE_FILL_ALPHA * a * f) for f in fades]
-    self._l2_strip(left, right, fill, fill)
-    colors = [L3.with_alpha(RV.GUIDE_COLOR, RV.GUIDE_ALPHA * a * f) for f in fades]
-    for line in (left, right):
-      self._rv_stroke(line, RV.normals(line), colors, self._rv_line_bands(RV.GUIDE_W))
-
   def _rv_sensors(self, view: RV.ReverseView, a: float) -> None:
-    points, normals, away, colors = RV.sensor_line(view.zones)
-    colors = [L3.with_alpha(c, a) for c in colors]
-    self._rv_stroke(points, away, colors, ((0.0, RV.GLOW), (RV.GLOW_PX * 0.4, RV.GLOW * 0.36), (RV.GLOW_PX, 0.0)))
-    self._rv_stroke(points, normals, colors, self._rv_line_bands(RV.LINE_W))
+    for strip in RV.sensor_strips(view.zones, a):
+      self._l2_strip(*strip)
     text = RV.distance_text(view.rear, bool(getattr(self, "is_metric", True)))
     if text is None:
       return

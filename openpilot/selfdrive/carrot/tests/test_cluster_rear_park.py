@@ -259,10 +259,10 @@ def test_the_distance_is_drawn_for_the_nearest_zones_only():
 def test_it_is_one_smooth_line_clear_of_the_car_and_the_number(rear):
   points, _normals, away, colors = RV.sensor_line(RV.zone_reach(rear))
   steps = [math.dist(a, b) for a, b in zip(points, points[1:], strict=False)]
-  assert max(steps) < 14.0
+  assert max(steps) < 20.0
   turns = [math.degrees(math.atan2(c[1] - b[1], c[0] - b[0]) - math.atan2(b[1] - a[1], b[0] - a[0]))
            for a, b, c in zip(points, points[1:], points[2:], strict=False)]
-  assert max(abs(t) for t in turns) < 16.0, "no corner"
+  assert max(abs(t) for t in turns) < 20.0, "no corner"
   assert colors[0][3] == colors[-1][3] == 0, "open ends fade out"
   assert min(y for (x, y), c in zip(points, colors, strict=True) if abs(x - RV.CAR_CX) < 40.0) > RV.BUMPER_Y
   assert max(y for _x, y in points) + RV.LINE_W < RV.VALUE_CY - RV.VALUE_SIZE * 0.36
