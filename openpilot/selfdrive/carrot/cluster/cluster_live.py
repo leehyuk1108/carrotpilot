@@ -269,8 +269,8 @@ class OpenpilotLiveSource:
         """Read the car from Params while its message has not been heard. card sends carParams once as it starts and
         then every 50 s, and its start drops every reader until that reader's next read. A HUD already up for the
         welcome is busy just then with the driving layout's first frame (3 s on the Traverse, 2026-12-23 18:36), so it
-        did not know the brand for the first 50 s: no parking sensors in R, no turn signals held over OBD. card writes
-        the same to Params before it sends any carState."""
+        did not know the brand for the first 50 s: no turn signals held over OBD, none of the front camera's objects.
+        card writes the same to Params before it sends any carState."""
         now = time.monotonic()
         if self.parser.car_brand or now < self._next_car_params_read_t:
             return
@@ -423,16 +423,16 @@ class OpenpilotLiveSource:
         return with_obd_turn(state, *reader.read())
 
     def _with_reversing(self, state: ClusterUiState) -> ClusterUiState:
-        """What the reversing screen shows. The gear comes from the car itself, so it goes the moment the car leaves R."""
+        """What the reversing screen shows. The gear comes from the car itself, so it goes the moment the car leaves R.
+        The sensors need no look at the brand: their file is there only when the board heard them."""
         car_state = self.sm["carState"]
         rear, door, brake = None, False, False
         if str(safe_get(car_state, "gearShifter", "") or "") == "reverse":
             door, brake = bool(safe_get(car_state, "doorOpen", False)), bool(safe_get(car_state, "parkingBrake", False))
-            if self.parser.car_brand == "gm":
-                reader = self.__dict__.get("_rear_park_reader")
-                if reader is None:
-                    reader = self.__dict__["_rear_park_reader"] = RearParkReader()
-                rear = reader.read()
+            reader = self.__dict__.get("_rear_park_reader")
+            if reader is None:
+                reader = self.__dict__["_rear_park_reader"] = RearParkReader()
+            rear = reader.read()
         if state.rear_park is rear and state.door_open is door and state.parking_brake is brake:
             return state
         return replace(state, rear_park=rear, door_open=door, parking_brake=brake)
