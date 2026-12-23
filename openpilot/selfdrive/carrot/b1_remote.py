@@ -64,7 +64,7 @@ FIELDS = {
   'frontLeftKpa': (0x3D4000, 0xFF << 24, 4, 0, 1 << 40), 'rearLeftKpa': (0x3D4000, 0xFF << 16, 4, 0, 1 << 40),
   'frontRightKpa': (0x3D4000, 0xFF << 8, 4, 0, 1 << 40), 'rearRightKpa': (0x3D4000, 0xFF, 4, 0, 1 << 40),
   # 바깥은 계기판에 나오는 보정값, 천장은 공조가 셈한 추정값이다. 세워 둔 동안에는 차가 깰 때마다 새로 온다
-  'outside': (0x424000, 0xFF00, 0.5, -40, 1 << 16), 'ceiling': (0x440000, 0xFF00, 0.5, -40, 0), 'cabin': (0x440000, 0xFF0000, 0.5, -40, 1 << 50),
+  'outside': (0x424000, 0xFF00, 0.5, -40, 1 << 16), 'ceiling': (0x440000, 0xFF00, 0.5, -40, 0),
   # 공조. 바람은 송풍기 세기(%), 히터는 히터로 들어가는 물의 온도
   'fan': (0x814000, 0xFF << 16, 100 / 255, 0, 0), 'rearFan': (0x814000, 0xFF, 100 / 255, 0, 0), 'ac': (0x814000, 1 << 29, 1, 0, 0),
   'rearDefrost': (0x814000, 1 << 30, 1, 0, 0), 'heater': (0x6D4000, 0xFF, 1, -40, 1 << 20), 'wheelHeat': (0x720000, 0x6 << 32, 1, 0, 0),
@@ -212,7 +212,8 @@ class CarState:
   def climate(self, running, remote):
     """공조. 시동이 꺼져 있으면 온도만 남긴다. 실내 온도는 차가 준 그대로이고, 언제 받았는지 함께 준다."""
     v, known = self.value, lambda d: {k: x for k, x in d.items() if x is not None and x != {}}
-    out = {'outsideC': v('outside'), 'cabinC': v('cabin'), 'ceilingC': v('ceiling')}
+    # 같은 신호의 다른 실내 값은 5°C인 날 시동 1분 만에 23°C라고 해(12/23) 탈 준비 알림이 너무 일찍 울린다. 실내도 천장 값으로 준다
+    out = {'outsideC': v('outside'), 'cabinC': v('ceiling'), 'ceilingC': v('ceiling')}
     out = {k: None if x is None else round(x, 1) for k, x in out.items()}
     if 0x440000 in self.seen:
       out['cabinAt'] = round(self.seen[0x440000][0] * 1000)
