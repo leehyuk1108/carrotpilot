@@ -14,25 +14,12 @@ from jetlink.transport.base import LinkError
 
 # ssikssik/ssikssik-pilot 35df95efd, jetlink_repo/jetlink/{client,protocol}.py
 NAV_MAP, REUSE_MAP = 1 << 4, 1 << 5
-# These exports need the comma-side resolver in jetson_pick.rs::server_fetch.
-LOCAL_EXPORTS = frozenset({'N16 KR T6w5 (v9)', 'LS2 Nav v2 A0', 'LS2 Nav L10B', 'Behavior Conditioning', 'ETCW Driving'})
 
 
 def usb_hello(version, msg_type, obj):
   if version == 3 and msg_type == P.Msg.HELLO_REQ:
     return {**obj, 'client': {**obj['client'], 'ssikssik_n16': 1, 'ssik_n16': 1}}
   return obj
-
-
-class OrinPreparation(PreparationTransport):
-  def __init__(self, transport, check, fetch):
-    super().__init__(transport, check)
-    self.fetch = fetch
-
-  def send_json(self, msg_type, seq, obj):
-    if self.fetch and msg_type == P.Msg.ENGINE_REQ:
-      obj = {**obj, 'fetch': True}
-    return super().send_json(msg_type, seq, obj)
 
 
 class OrinClient(JetlinkClient):
@@ -140,8 +127,8 @@ def prepare_orin(client, peer, connected, progress):
   client._last_map = None
   from openpilot.selfdrive.modeld.jetlink.orin_download import mirror_url, model_file
   mirror = mirror_url()
-  fetch = not mirror and peer.get('loaded') != sha and row['name'] not in LOCAL_EXPORTS
-  client.t = OrinPreparation(original, check, fetch)
+  # The Jetson is never asked to fetch a model by itself: its server knows other people's download sites.
+  client.t = PreparationTransport(original, check)
   try:
     check()
     report('load')

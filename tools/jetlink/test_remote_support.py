@@ -541,6 +541,7 @@ def test_jetson_model_queue_requires_confirmed_hash_without_helper(monkeypatch, 
 
     jm = api.jetson_models
     monkeypatch.setattr(jm, 'ROOT', tmp_path)
+    monkeypatch.setattr(jm, 'MIRROR', tmp_path / 'mirror')
     monkeypatch.setattr(jm.jetlink_status, '_snapshot', lambda: (0, {}, {}, {}))
     app = web.Application()
     api.register(app)
@@ -555,7 +556,7 @@ def test_jetson_model_queue_requires_confirmed_hash_without_helper(monkeypatch, 
       assert all(m.get('unavailable', True) is True for m in models)
       origin = str(client.make_url('/')).rstrip('/')
       headers = {'Origin': origin, 'X-HL-CSRF': initial['csrf']}
-      body = {'action': 'jetson-model', 'sha': models[3]['sha'], 'confirmed': True}
+      body = {'action': 'jetson-model', 'sha': models[0]['sha'], 'confirmed': True}
       path = '/api/remote_support'
       for change in ({'Origin': 'https://example.org'}, {'X-HL-CSRF': 'invalid'}):
         assert (await client.post(path, headers={**headers, **change}, json=body)).status == 403
@@ -563,13 +564,13 @@ def test_jetson_model_queue_requires_confirmed_hash_without_helper(monkeypatch, 
         assert (await client.post(path, headers=headers, json={**body, **change})).status == 400
       assert not jm.read('requested')
       response = await client.post(path, headers=headers, json=body)
-      assert response.status == 202 and (await response.json())['selection']['pending'] == models[3]['sha']
-      assert jm.read('requested')['sha'] == models[3]['sha'] and jm.read('approved') is None
+      assert response.status == 202 and (await response.json())['selection']['pending'] == models[0]['sha']
+      assert jm.read('requested')['sha'] == models[0]['sha'] and jm.read('approved') is None
       response = await client.post(path, headers=headers, json={**body, 'sha': None})
       assert response.status == 202 and (await response.json())['selection']['pending'] is None
       gone = next(m for m in models if m.get('unavailable'))
       response = await client.post(path, headers=headers, json={**body, 'sha': gone['sha']})
-      assert response.status == 409 and '원본' in (await response.json())['error']
+      assert response.status == 409 and '받을 수 있는 서버' in (await response.json())['error']
       assert not jm.read('requested') and calls == ['jetson-status']
 
   asyncio.run(scenario())

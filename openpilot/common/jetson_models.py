@@ -1,9 +1,12 @@
 """USB Orin V3 model choices. No Jetlink, GPU or network imports in the web server.
 
 Catalog from ssikssik/ssikssik-jetson@25132c858564ec0ea91409ad7f0582acbb7db1d4,
-models.json. Only identities are local. The browser cannot submit a URL or a path.
-"unavailable" rows: the upstream share link serves a web page instead of the
-model (2026-12-23). They still work on a Jetson that already has the engine.
+models.json. The browser cannot submit a URL or a path.
+"export": the path in comma's own published models. A file is downloaded from the
+private mirror or from comma, never from another person's server.
+"server" rows are not published by comma, so only the private mirror has them.
+"unavailable" rows have no file anywhere (2026-12-23). Both still work on a Jetson
+that already has the engine.
 """
 from contextlib import contextmanager
 import json
@@ -16,6 +19,7 @@ import tempfile
 from openpilot.common import jetlink_status
 
 ROOT = Path('/data/models/hl-jetlink-v3')
+MIRROR = Path('/data/hl-jetson/v3/mirror')
 MODELS = {m['sha']: m for m in json.loads(Path(__file__).with_suffix('.json').read_text())}
 
 
@@ -97,9 +101,14 @@ def selection():
   return approved, request, None
 
 
+def missing(model):
+  """No file to download: it is gone, or only the private mirror has it and this comma is not enrolled there."""
+  return bool(model.get('unavailable') or (model.get('server') and not MIRROR.is_file()))
+
+
 def obtainable(sha):
-  """False for a model whose upstream file is gone, unless the connected Jetson still has its engine."""
-  return not MODELS.get(sha, {}).get('unavailable') or sha in web_status()['cached']
+  """False for a model without a file to download, unless the connected Jetson still has its engine."""
+  return not missing(MODELS.get(sha, {})) or sha in web_status()['cached']
 
 
 def web_status():
@@ -120,7 +129,8 @@ def web_status():
     cached.append(ready)
   timing = link.get('timings')
   gpu_ms = timing[0] / 1000 if active and isinstance(timing, list) and timing and type(timing[0]) is int else None
-  return {'models': list(MODELS.values()), 'compatible': v3, 'approved': (approved or {}).get('sha'),
+  models = [{**{k: m[k] for k in ('sha', 'name', 'size', 'nav')}, **({'unavailable': True} if missing(m) else {})} for m in MODELS.values()]
+  return {'models': models, 'compatible': v3, 'approved': (approved or {}).get('sha'),
           'pending': (pending or {}).get('sha'), 'failed': (failed or {}).get('sha'), 'failure': (failed or {}).get('stage'),
           'loaded': loaded, 'ready': ready, 'active': active, 'gpu_ms': gpu_ms, 'cached': cached,
           'stage': (setup or {}).get('stage'), 'fraction': (setup or {}).get('fraction')}
