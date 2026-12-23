@@ -91,6 +91,24 @@ SCC_CORNER_MATCH_MAX_YREL_DELTA_M = 1.25
 SCC_PRIMARY_DUPLICATE_MAX_DREL_DELTA_M = 5.0
 RADAR_VISION_FALLBACK_MAX_ABS_DPATH_M = 1.0
 RADAR_VISION_FALLBACK_MIN_PROBABILITY = 0.40
+# Just before a stop only 0.2-1.9 m of model path is left, with up to 6 cm of sideways noise in its last centimetres.
+# Extended to a lead 6.6 m straight ahead that read as 1.07 m of dPath, and a lead with probability 1.0 was dropped for
+# 12 frames (Traverse 0000033a--bef672fb65--8, 2026-12-23). A path that short and that straight says nothing about a
+# lead this near, so the lead chosen a moment ago is kept while the car still rolls. It never makes a new lead and does
+# nothing at standstill: the first metre of a turn is as straight as that (Codex review: a car beside a waiting left turn
+# became, or stayed, leadOne and let AutoResume release the hold). Nor does it keep a lead that moves away: below
+# AutoResume's 0.4 m/s it cannot release a brake, whatever vEgo and the wheels say.
+SHORT_PATH_VISION_MAX_LENGTH_M = 2.0
+SHORT_PATH_VISION_MAX_SIDE_M = 0.10
+SHORT_PATH_VISION_MAX_DREL_M = 10.0
+SHORT_PATH_VISION_MIN_PROBABILITY = 0.70
+SHORT_PATH_VISION_MIN_EGO_MPS = 0.1
+# since, and from, the last leadOne that was chosen without this rule
+SHORT_PATH_VISION_MAX_AGE_S = 1.0
+SHORT_PATH_VISION_MAX_DREL_ERROR_M = 1.5
+SHORT_PATH_VISION_MAX_YREL_CHANGE_M = 0.3
+SHORT_PATH_VISION_MAX_VREL_CHANGE_MPS = 1.5
+SHORT_PATH_VISION_MAX_VREL_MPS = 0.3
 RADAR_MATCH_MAX_FARTHER_THAN_VISION_M = 8.0
 MOVING_FRONT_RANGE_XSTD_SIGMA = 1.5
 MOVING_FRONT_RANGE_MAX_DISTANCE_FRACTION = 0.15
@@ -430,6 +448,21 @@ def _scc_lead_two_can_compete(
   )
 
 
+def _near_vision_ahead_of_short_path(
+  vision: Any,
+  path: tuple[tuple[float, float], ...],
+) -> bool:
+  if not path or not (
+    vision.probability >= SHORT_PATH_VISION_MIN_PROBABILITY
+    and 0.0 < vision.d_rel <= SHORT_PATH_VISION_MAX_DREL_M
+    and abs(vision.y_rel) <= RADAR_VISION_FALLBACK_MAX_ABS_DPATH_M
+  ):
+    return False
+  length = sum(math.dist(a, b) for a, b in zip(path, path[1:], strict=False))
+  side = max(abs(y) for _, y in path)
+  return length < SHORT_PATH_VISION_MAX_LENGTH_M and side <= SHORT_PATH_VISION_MAX_SIDE_M
+
+
 def _central_vision_fallback_allowed(
   vision: Any,
   path: tuple[tuple[float, float], ...],
@@ -529,6 +562,8 @@ class DPathRadarController:
     self.scc_primary_fallback_matcher = VisionRadarMatcher()
     self.forced_scc_rejected_s: float | None = None  # last frame mode 3 refused a beside-path SCC body
     self._forced_scc_previous: tuple[float, RadarPointSnapshot] | None = None
+    # time_s, dRel, yRel, vRel of the last leadOne chosen without _keeps_near_vision_lead
+    self._last_chosen_lead: tuple[float, float, float, float] | None = None
     self.enable_radar_tracks = int(enable_radar_tracks)
     self.front_radar_measurement_delay_s = max(
       0.0, float(front_radar_measurement_delay_s),
@@ -606,6 +641,32 @@ class DPathRadarController:
         STATIONARY_FRONT_RANGE_XSTD_SIGMA * vision.x_std,
       ))
     return limit, anchor_time_s
+
+  def _keeps_near_vision_lead(
+    self,
+    vision: VisionLead,
+    path: tuple[tuple[float, float], ...],
+    time_s: float,
+    v_ego: float,
+    v_rel: float,
+  ) -> bool:
+    """The near vision lead is still the leadOne chosen a moment ago, and the path is too short to tell otherwise."""
+    if self._last_chosen_lead is None or vision.probability < SHORT_PATH_VISION_MIN_PROBABILITY:
+      return False  # a frame without the lead does not end it
+    chosen_time_s, chosen_d_rel, chosen_y_rel, chosen_v_rel = self._last_chosen_lead
+    age_s = time_s - chosen_time_s
+    kept = bool(
+      v_ego >= SHORT_PATH_VISION_MIN_EGO_MPS
+      and 0.0 <= age_s <= SHORT_PATH_VISION_MAX_AGE_S
+      and max(v_rel, chosen_v_rel) <= SHORT_PATH_VISION_MAX_VREL_MPS
+      and abs(v_rel - chosen_v_rel) <= SHORT_PATH_VISION_MAX_VREL_CHANGE_MPS
+      and abs(vision.d_rel - (chosen_d_rel + chosen_v_rel * age_s)) <= SHORT_PATH_VISION_MAX_DREL_ERROR_M
+      and abs(vision.y_rel - chosen_y_rel) <= SHORT_PATH_VISION_MAX_YREL_CHANGE_M
+      and _near_vision_ahead_of_short_path(vision, path)
+    )
+    if not kept:
+      self._last_chosen_lead = None  # the camera is sure of something else
+    return kept
 
   def _reset_motion_pipeline(self) -> None:
     self.trajectory_cutin = TrajectoryCutInDetector(self.cut_in_sensitivity)
@@ -1008,6 +1069,7 @@ class DPathRadarController:
     else:
       self.scc_primary_fallback_matcher.reset()
     lead_one = None
+    chosen = primary_match is not None
     if primary_match is not None:
       lead_one = self._lead_from_radar_point(
         primary_match.point,
@@ -1016,19 +1078,22 @@ class DPathRadarController:
         primary_match.score,
       )
     else:
-      if (
-        vision is not None
-        and (
-          vision_only_lead_allowed(self.enable_radar_tracks)
-          or _central_vision_fallback_allowed(vision, path)
-        )
+      vision_lead = lead_from_vision(
+        vision,
+        path,
+        v_ego,
+        model_v_ego=_model_ego_speed(model, v_ego),
+      ) if vision is not None else None
+      chosen = vision is not None and (
+        vision_only_lead_allowed(self.enable_radar_tracks)
+        or _central_vision_fallback_allowed(vision, path)
+      )
+      if vision_lead is not None and (
+        chosen or self._keeps_near_vision_lead(vision, path, time_s, v_ego, vision_lead["vRel"])
       ):
-        lead_one = lead_from_vision(
-          vision,
-          path,
-          v_ego,
-          model_v_ego=_model_ego_speed(model, v_ego),
-        )
+        lead_one = vision_lead
+    if chosen:
+      self._last_chosen_lead = (time_s, float(lead_one["dRel"]), float(lead_one["yRel"]), float(lead_one["vRel"]))
     if self.enable_radar_tracks > 0 and self.motion_sensor == "corner" and lead_one is None:
       stopping_corner = self.stopping_lane_corner_tracker.update(
         time_s, v_ego, model, points, vision_lead_from_model(model),
