@@ -24,6 +24,7 @@ HOME = Path('/data/carrot-b1')
 SOCKET = '/dev/shm/b1-command.sock'
 LAMPS, LAMPS_ASK, LAMPS_ANSWER = '/dev/shm/obd-control.json', '/dev/shm/obd-body', '/dev/shm/obd-body-result'   # obd_control과 주고받는 곳
 REAR, REAR_ID = '/dev/shm/b1-rear.json', 0x3A8000   # 후방 주차 센서. 외장 계기판(cluster_rear_park)이 읽는다
+HANDLE, HANDLE_ID = '/dev/shm/b1-handle.json', 0x66E000   # 바깥 손잡이 버튼. 폰 근접 잠금(system_phone_auto_unlock)이 읽는다
 LOCK_STATUS = '/data/wayon_cloud/door_lock_status.json'   # wayon_impact가 고속 CAN 0x130에서 읽어 둔 잠금 상태
 PREFIX = 'wayon-vehicle-command-v1.'
 STREAM, SNAPSHOT, CAR = 0x01, 0x02, 0x30
@@ -47,6 +48,8 @@ WHY = {'not_in_park': '기어가 P가 아니라서 보내지 않았습니다', '
        'send_failed': '보드가 신호를 내보내지 못했습니다'}
 REFUSED = {'cooldown': '앞 명령 뒤 3초가 지나지 않아 보내지 않았습니다', 'busy': '보드가 다른 명령을 보내는 중이라 보내지 않았습니다',
            'board_busy': '보드가 업데이트 중이라 보내지 않았습니다'}
+HANDLE_AGAIN_S = 1    # 뗐다는 신호를 놓쳤어도 이만큼 지나면 새로 누른 것으로 본다
+HANDLE_OPENS_S = 5    # 누른 뒤 이 안에 풀리면 차가 스스로 연 것이다(열쇠가 곁에 있을 때)
 REAR_AGAIN_S = 0.3   # 후진하는 동안 값이 그대로여도 이만큼마다 다시 적는다. 외장 계기판은 1초 넘은 값을 버린다
 DRIVE_READ_S = 10    # 시동이 켜진 동안 보드의 값을 한 번에 읽는 사이. 실시간으로 받지 않아 진동·깜빡이에 자리가 남는다
 FORCED_S = 3         # 잠긴 채 문이 열리고 이만큼 지나도 잠겨 있으면 알린다. 안에서 열면 그 사이에 잠금이 풀린다
@@ -335,6 +338,39 @@ class RearPark:
       os.replace(tmp, self.path)
 
 
+class Handle:
+  """잠긴 차의 바깥 손잡이 버튼을 누르면 폰 근접 잠금에 알린다. 그쪽이 폰을 확인하고 문을 연다.
+
+  열쇠가 곁에 있으면 차가 스스로 연다. 그때 우리가 또 열지 않게, 누른 뒤 풀렸다는 것도 적는다.
+  풀린 차에서 누른 것은 알리지 않는다. 열쇠로 잠그려고 누른 것일 수 있다."""
+
+  def __init__(self, path=HANDLE, mono=time.monotonic):
+    self.path, self.mono, self.down, self.heard, self.told = path, mono, False, -1e9, None
+    with suppress(OSError):
+      os.unlink(path)
+
+  def take(self, frames, snapshot, was_locked, is_locked):
+    now = self.mono()
+    for f in frames:
+      if snapshot or not f.extended or f.remote or f.address & 0x03FFFF00 != HANDLE_ID or not len(f.data):
+        continue
+      down = bool(f.data[0])
+      if down and (not self.down or now - self.heard > HANDLE_AGAIN_S) and was_locked:
+        self.write(now, False)
+      self.down, self.heard = down, now
+    if self.told is not None and is_locked is False:
+      if now - self.told <= HANDLE_OPENS_S:
+        self.write(self.told, True)
+      self.told = None
+
+  def write(self, at, opened):
+    self.told = at
+    with suppress(OSError):
+      tmp = f'{self.path}.tmp'
+      Path(tmp).write_text(json.dumps({'mono': at, 'opened': opened}))
+      os.replace(tmp, self.path)
+
+
 SYSTEMS = {'P': '파워트레인', 'C': '섀시', 'B': '차체', 'U': '차량 통신'}
 
 
@@ -517,7 +553,7 @@ class Remote:
     self.board_lock, self.dongle_lock = asyncio.Lock(), asyncio.Lock()
     self.sent, self.sent_at, self.streaming, self.poll_at = None, 0., None, 0.
     self.sent_quick, self.roof_at, self.linked_at, self.missed = None, 0., 0., False   # missed: 마지막 올리기가 안 됐다
-    self.reversing, self.rear = False, RearPark()
+    self.reversing, self.rear, self.handle = False, RearPark(), Handle()
     self.calm = lambda: True   # b1_alerts가 넣는다. 깜빡이를 켜는 중이면 거짓
     self.look, self.waking = not {'faults', 'starts'} <= self.car.dongle.keys(), False   # 고장코드나 원격시동 횟수를 읽은 적이 없으면 켜지고 나서 한 번 읽는다
 
@@ -526,10 +562,14 @@ class Remote:
     self.board, self.streaming, self.uptime = board, None, None
 
   def frames(self, frames, snapshot):
-    now = self.clock()
+    now, was_locked = self.clock(), self.locked()
     self.car.take(frames, snapshot, now, None if self.uptime is None else self.uptime + now - self.uptime_at)
+    self.handle.take(frames, snapshot, was_locked, self.locked())
     if self.reversing:
       self.rear.take(frames, snapshot)
+
+  def locked(self):
+    return {2: True, 1: False}.get(self.car.value('lock'))
 
   def status(self, status):
     self.uptime, self.uptime_at, self.rate = status.uptime, self.clock(), status.rate
