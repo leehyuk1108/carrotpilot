@@ -224,7 +224,7 @@ function updateJetsonChoice(value) {
   for (const option of picker.options) {
     const model = s.models.find((m) => m.sha === option.value);
     if (!model) continue;
-    const label = model.name + (cached.has(model.sha) ? " · 바로 전환" : gone(model) ? " · 원본 없음" : "");
+    const label = model.name + (cached.has(model.sha) ? " · 바로 전환" : gone(model) ? " · 받을 수 없음" : "");
     if (option.textContent !== label) option.textContent = label;
     if (option.disabled !== gone(model)) option.disabled = gone(model);
   }
@@ -239,7 +239,7 @@ function updateJetsonChoice(value) {
   cancel.disabled = busy;
   const size = row ? (row.size / 1e6).toFixed(0) + " MB" : "";
   const delivery = !row || !s.compatible ? "" : cached.has(row.sha) ? "젯슨에 있어 바로 전환"
-    : gone(row) ? "원본 서버에 파일이 없어 받을 수 없음" : "처음 한 번 내려받고 변환";
+    : gone(row) ? "이 콤마에서 받을 수 있는 서버가 없음" : "처음 한 번 내려받고 변환";
   remoteText("jetsonChoiceInfo", row ? [row.nav ? "내비 경로 입력 지원" : "일반 주행", size, delivery].filter(Boolean).join(" · ")
     : "모델을 고르면 내비 지원 여부와 다운로드 크기를 볼 수 있습니다.");
   remoteText("jetsonPending", jetsonName(s, s.pending));
@@ -264,7 +264,7 @@ function updateJetsonChoice(value) {
   else if (s.ready && !s.pending && !s.active) status = "준비 완료 · 실제 추론을 시작하면 위에 모델 이름이 표시됩니다.";
   else if (s.active && !s.pending) status = "현재 " + jetsonName(s, s.active) + " 모델로 추론하고 있습니다.";
   if (s.failed && gone(s.models.find((m) => m.sha === s.failed))) {
-    status = jetsonName(s, s.failed) + " 준비 실패 · 원본 서버가 이 모델 파일을 더는 제공하지 않습니다. 다른 모델을 골라 주세요.";
+    status = jetsonName(s, s.failed) + " 준비 실패 · 이 콤마에서 받을 수 있는 서버가 없는 모델입니다. 다른 모델을 골라 주세요.";
   }
   else if (s.failed) status = jetsonName(s, s.failed) + " 준비 실패 · " + (phases[s.failure] || "연결") + " 단계에서 중단했습니다. 연결과 저장 공간을 확인해 주세요.";
   remoteText("jetsonChoiceStatus", status);

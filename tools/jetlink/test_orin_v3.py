@@ -30,6 +30,7 @@ manager_allows_setup = choices.parked
 @pytest.fixture(autouse=True)
 def isolated(tmp_path, monkeypatch):
   monkeypatch.setattr(choices, 'ROOT', tmp_path / 'choice')
+  monkeypatch.setattr(choices, 'MIRROR', tmp_path / 'mirror')
   monkeypatch.setattr(orin_download, 'CACHE', tmp_path / 'cache')
   monkeypatch.setattr(orin_download, 'mirror_url', lambda: None)
   monkeypatch.setattr(choices, 'parked', lambda: True)
@@ -47,8 +48,8 @@ class Jetson:
   def send_json(self, kind, seq, data):
     if kind == P.Msg.ENGINE_REQ:
       self.requests.append(data)
-      assert {k: v for k, v in data.items() if k != 'fetch'} == {
-        'sha256': self.spec.sha256, 'nbytes': self.spec.nbytes, 'frame_skip': 4}
+      # No 'fetch': a Jetson that downloads by itself would use other people's servers.
+      assert data == {'sha256': self.spec.sha256, 'nbytes': self.spec.nbytes, 'frame_skip': 4}
       body = {'state': 'need_upload', 'chunk': 4} if self.missing else {'state': 'ready', 'spec': self.spec.to_dict()}
     elif kind == P.Msg.UPLOAD_DONE:
       body = {'state': 'ready', 'spec': self.spec.to_dict()}
@@ -144,7 +145,6 @@ def test_select_verify_warm_and_parse(spec):
   client = prepare(server)
   approved, pending, failure = choices.selection()
   assert approved['sha'] == spec.sha256 and not pending and not failure
-  assert server.requests[0].get('fetch') is (None if spec in NAV[3:] else True)
   assert len(server.frames) == 10
   output = client.infer(bytes(spec.warped_nbytes), bytes(spec.packed_nbytes), 77)
   assert contracts.parse_outputs(Parser(), spec, output)['plan'].shape == (1, 33, 15)
@@ -219,7 +219,6 @@ def test_moving_only_uses_already_approved_loaded_model(monkeypatch):
     prepare(server)
   assert not server.requests
   prepare(server, {**PEER, 'loaded': NAV[0].sha256})
-  assert 'fetch' not in server.requests[0]
   assert len(server.requests) == 1 and choices.selection()[1]['sha'] == NAV[1].sha256
 
 
@@ -272,15 +271,31 @@ def test_changed_upload_size_is_rejected_before_first_chunk(monkeypatch, tmp_pat
   monkeypatch.setattr(orin_download, 'model_file', lambda *args, **kwargs: small)
   with pytest.raises(LinkError, match='size changed'):
     prepare(server)
-  assert not server.chunks and not choices.read('approved') and 'fetch' not in server.requests[0]
+  assert not server.chunks and not choices.read('approved')
 
 
-def test_enrolled_mirror_prevents_jetson_from_fetching_the_same_model(monkeypatch):
-  server = Jetson(NAV[0])
-  choices.schedule(server.spec.sha256)
-  monkeypatch.setattr(orin_download, 'mirror_url', lambda: 'https://host.example.ts.net:18771')
-  prepare(server)
-  assert 'fetch' not in server.requests[0]
+def test_models_come_only_from_the_mirror_or_from_comma(monkeypatch):
+  asked = []
+  monkeypatch.setattr(orin_download, 'lfs_resolve', lambda endpoint, pointer, **_: asked.append(endpoint) or f'{endpoint}/{pointer.oid}')
+  hosts = {}
+  for row in choices.MODELS.values():
+    urls = list(orin_download.sources(row, lambda: None))
+    hosts[row['name']] = len(urls)
+    for url in urls:
+      assert url.startswith(('https://huggingface.co/commaai/', 'https://huggingface.co/buckets/commaai/', 'https://gitlab.com/commaai/'))
+  # What comma does not publish has no other source, so a mirror that is away means waiting, not another person's server.
+  assert sorted(name for name, count in hosts.items() if not count) == sorted(
+    ['N16 KR v5', 'N16 KR v8', 'N16 KR T6w5 (v9)', 'LS2 Nav v2 A0', 'LS2 Nav L10B', 'ETCW Driving'])
+  assert next(m for m in choices.MODELS.values() if m['name'] == 'N16 Nav')['export'].startswith('main/')
+
+
+def test_a_model_only_the_mirror_has_needs_an_enrolled_comma(monkeypatch):
+  monkeypatch.setattr(choices.jetlink_status, '_snapshot', lambda: (0, {}, {}, {}))
+  gone = lambda: [m['name'] for m in choices.web_status()['models'] if m.get('unavailable')]  # noqa: E731
+  assert gone() == ['N16 KR v5', 'N16 KR v8', 'N16 KR T6w5 (v9)', 'LS2 Nav v2 A0', 'LS2 Nav L10B', 'ETCW Driving']
+  choices.MIRROR.write_text('https://host.example.ts.net:18771')
+  assert gone() == ['N16 KR v5', 'LS2 Nav L10B']
+  assert {k for m in choices.web_status()['models'] for k in m} == {'sha', 'name', 'size', 'nav', 'unavailable'}
 
 
 @pytest.mark.parametrize('failure', ['', 'size', 'hash', 'short', 'stop'])

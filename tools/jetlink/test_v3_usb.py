@@ -296,11 +296,13 @@ def test_cache_retries_one_interruption(monkeypatch):
 
 def test_old_exports_do_not_fetch_new_files_by_the_same_name(monkeypatch):
   monkeypatch.setattr(dl, '_open', lambda *_: pytest.fail('no index lookup required'))
-  for sha, revision in dl.ARCHIVED_EXPORTS.items():
-    url = next(dl.sources({'sha': sha}, lambda: None))
-    assert url.endswith('/resolve/' + revision + '/big_driving_supercombo.onnx')
+  from openpilot.common.jetson_models import MODELS
+  pinned = [row for row in MODELS.values() if not row.get('export', 'main/').startswith('main/')]
+  for row in pinned:
+    url = next(dl.sources(row, lambda: None))
+    assert url.endswith('/resolve/' + row['export'] + '/big_driving_supercombo.onnx')
     assert '/main/' not in url
-  assert len(dl.ARCHIVED_EXPORTS) == 2
+  assert [row['name'] for row in pinned] == ['Export 1855f69b', 'Export 1cfd2c45']
 
 
 def test_preload_existing_first_and_continue_after_failure(tmp_path, monkeypatch):

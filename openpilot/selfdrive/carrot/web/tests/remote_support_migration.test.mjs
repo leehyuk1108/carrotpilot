@@ -147,11 +147,11 @@ test("Jetson selector marks engines that switch at once and models whose source 
     { sha: "c", name: "LS2 Nav L10B", size: 793000000, nav: true, unavailable: true }];
   const selection = { models, compatible: true, cached: ["a"], failed: "c", failure: "download" };
   context.updateJetsonPanel({ supported: true, selection, jetlink: {} });
-  assert.deepEqual(picker.options.map((o) => o.textContent), ["", "N16 Nav · 바로 전환", "Impala", "LS2 Nav L10B · 원본 없음"]);
+  assert.deepEqual(picker.options.map((o) => o.textContent), ["", "N16 Nav · 바로 전환", "Impala", "LS2 Nav L10B · 받을 수 없음"]);
   assert.deepEqual(picker.options.map((o) => o.disabled), [false, false, false, true]);
   assert.equal(element("jetsonSchedule").disabled, true);
   assert.equal(element("jetsonCancel").hidden, false);
-  assert.match(element("jetsonChoiceStatus").textContent, /원본 서버가 .*다른 모델을 골라/);
+  assert.match(element("jetsonChoiceStatus").textContent, /받을 수 있는 서버가 없는 .*다른 모델을 골라/);
   context.updateJetsonPanel({ supported: true, selection: { ...selection, failed: "b" }, jetlink: {} });
   assert.match(element("jetsonChoiceStatus").textContent, /Impala 준비 실패 · 다운로드 단계/);
   assert.match(element("jetsonChoiceInfo").textContent, /처음 한 번 내려받고 변환/);

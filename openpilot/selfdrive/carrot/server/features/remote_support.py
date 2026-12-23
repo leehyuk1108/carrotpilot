@@ -193,7 +193,7 @@ async def action(request):
       raise web.HTTPBadRequest(text='Expected a Jetson model hash or null.')
     try:
       if isinstance(body['sha'], str) and not jetson_models.obtainable(body['sha']):
-        return response({'ok': False, 'error': '원본 서버에 이 모델 파일이 없어 받을 수 없습니다.'}, 409)
+        return response({'ok': False, 'error': '이 콤마에서 받을 수 있는 서버가 없는 모델입니다.'}, 409)
       async with state.status_lock:
         await asyncio.to_thread(jetson_models.schedule, body['sha'])
       return response({'ok': True, 'selection': jetson_models.web_status()}, 202)
