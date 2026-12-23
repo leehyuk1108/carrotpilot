@@ -205,8 +205,11 @@ class Device:
     # The last page-aligned megabyte holds the whole backup table.
     return (self.size - (1 << 20)) // PAGE * PAGE
 
-  def erase_tables(self):
-    self.write(0, bytes(layout.HEAD))
+  def erase_tables(self, marker=b''):
+    """Both tables, with the marker of the new attempt in the same write as the erased start."""
+    head = bytearray(layout.HEAD)
+    head[MARKER_AT:MARKER_AT + len(marker)] = marker
+    self.write(0, head)
     self.write(self.tail_offset(), bytes(self.size // PAGE * PAGE - self.tail_offset()))
     self.flush()
 
@@ -322,11 +325,12 @@ def car_off():
 
 class Job:
   def __init__(self, disk, device, source, manifest, *, safe=car_off, link=network, metered=False, publish=None,
-               clock=time.monotonic, sleep=time.sleep):
+               erased=None, clock=time.monotonic, sleep=time.sleep):
     self.disk, self.device, self.source, self.manifest = disk, device, source, manifest
     self.safe, self.link, self.metered = safe, link, metered
     self.clock, self.sleep = clock, sleep
     self.publish_to = publish or (lambda value: None)
+    self.erased = erased or (lambda table: None)
     self.stage, self.done, self.total, self.reason = 'check', 0, 0, None
     self.rate, self.samples = None, []
     self.stopping = False
@@ -469,9 +473,11 @@ class Job:
     self.gate(online=True)  # Nothing is erased before the download can really start.
     first = next((i for i in range(len(pieces)) if i not in kept), None)
     ready = None if first is None else self.first_piece(pieces[first])
-    self.device.erase_tables()
-    self.device.write(MARKER_AT, self.marker())
-    self.device.flush()
+    self.gate(online=True)  # The first download may have taken a while.
+    before = layout.parse(self.device.read(0, layout.HEAD))
+    self.device.erase_tables(self.marker())
+    if before:
+      self.erased(before['guid'])
     self.begin('write', sum(p['size'] for p in pieces))
     self.done = sum(pieces[i]['size'] for i in kept)
     if first is not None:
@@ -584,7 +590,7 @@ def new_host_key():
     return path.read_bytes(), path.with_suffix('.pub').read_text()
 
 
-def register(state, name, host_public, disk, version, owner=as_comma):
+def register(state, name, host_public, disk, table, version, owner=as_comma):
   """Pair in advance. The keys on the disk and here were made for each other, so nobody has to type anything later."""
   from tools.jetlink import manage_jetson as management, v3_usb  # noqa: TID251
   host = management.public_key(' '.join(host_public.split()[:2]))
@@ -593,7 +599,7 @@ def register(state, name, host_public, disk, version, owner=as_comma):
     comma = management.init_key(folder)
     receipt = {'format': 1, 'board': name, 'user': USER, 'comma': management.fingerprint(comma), 'host': host,
                'fingerprint': management.fingerprint(host)}
-    management.private_json(folder / 'disk.json', {'model': disk['model'], 'serial': disk['serial'], 'size': disk['size'], 'version': version})
+    management.private_json(folder / 'disk.json', {'model': disk['model'], 'size': disk['size'], 'table': table, 'version': version})
     (folder / 'known_hosts').write_text(management.ALIAS + ' ' + host + '\n')
     (folder / 'known_hosts').chmod(0o600)
     (folder / 'internet.enabled').touch(mode=0o600)
@@ -601,16 +607,15 @@ def register(state, name, host_public, disk, version, owner=as_comma):
   return comma, receipt['comma']
 
 
-def forget(state, disk, keep, owner=as_comma):
-  """The same SSD made again: its earlier pairing can never log in any more."""
+def forget(state, table, owner=as_comma):
+  """A finished disk was just erased, so its pairing can never log in any more. It is known by its own partition table:
+  one enclosure gives every SSD in it the same name and serial number."""
   from tools.jetlink import manage_jetson as management, v3_usb  # noqa: TID251
-  if not disk['serial']:
-    return
   with owner():
     for name in v3_usb.names(state):
       folder = v3_usb.directory(state, name)
       old = management.read_json(folder / 'disk.json') if name not in v3_usb.BOARDS else None
-      if name != keep and old and (old.get('serial'), old.get('model')) == (disk['serial'], disk['model']):
+      if old and old.get('table') == table:
         for path in sorted(folder.iterdir()):
           path.unlink()
         folder.rmdir()
@@ -623,23 +628,26 @@ def finish(job, path, state):
   job.begin('setup')
   name = 'disk-' + uuid.uuid4().hex[:8]
   guids = {p['number']: str(uuid.uuid4()) for p in manifest['partitions']}
+  table = str(uuid.uuid4())
   private, public = new_host_key()
-  comma, comma_fingerprint = register(state, name, public, job.disk, manifest['version'])
+  comma, comma_fingerprint = register(state, name, public, job.disk, table, manifest['version'])
   growing = layout.validate(manifest['partitions'])
+  bootable = False
   try:
     with mounted(path, growing['start'] * layout.SECTOR, manifest['root_size']) as root:
       personalize(root, manifest, guids, name, private, comma, comma_fingerprint)
     device.flush()
     job.gate()
     job.begin('finish')
-    device.write_tables(*layout.build(manifest['partitions'], device.size, str(uuid.uuid4()), guids))
-    found = layout.parse(device.read(0, layout.HEAD))
-    if not found or {p['number']: p['guid'] for p in found['partitions']} != guids:
+    head, tail = layout.build(manifest['partitions'], device.size, table, guids)
+    bootable = True
+    device.write_tables(head, tail)
+    if device.read(0, layout.HEAD) != head:
       raise DiskError('unreliable', 'partition table')
   except BaseException:
-    abandon(state, name)
+    if not bootable:  # Otherwise the Jetson may start from this disk, and this comma has to know it.
+      abandon(state, name)
     raise
-  forget(state, job.disk, name)
   return name
 
 
@@ -735,6 +743,9 @@ def start(body):
     raise DiskError('running')
   if not car_off():
     raise DiskError('car')
+  link = network()
+  if link in ('mobile', 'none'):
+    raise DiskError('mobile' if link == 'mobile' else 'offline')
   disk = choose(name, token)
   entry = next((d for d in look() if d['name'] == name), None)
   if not entry or entry.get('token') != token:
@@ -775,7 +786,7 @@ def execute(name, token, metered):
         raise DiskError('download', error) from None
       if device.size < smallest_disk(manifest):
         raise DiskError('small')
-      job = Job(disk, device, source, manifest, metered=metered, publish=save_status)
+      job = Job(disk, device, source, manifest, metered=metered, publish=save_status, erased=lambda table: forget(STATE, table))
 
       def stop(*_):
         job.stopping = True

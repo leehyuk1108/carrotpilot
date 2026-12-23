@@ -256,6 +256,35 @@ def test_nothing_is_erased_when_the_first_piece_never_comes(image):
   assert image.path.read_bytes() == before
 
 
+@pytest.mark.parametrize('event', ['car', 'cancel'])
+def test_nothing_is_erased_when_the_owner_drives_off_during_the_first_download(image, event):
+  now, before, state = [0.], image.path.read_bytes(), {'off': True}
+  job = image.job(safe=lambda: state['off'], clock=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + 60))
+  original = image.source.piece
+
+  def piece(row):
+    raw = original(row)
+    if event == 'car':
+      state['off'] = False
+    else:
+      job.stopping = True
+    return raw
+
+  job.source = types.SimpleNamespace(release=image.release, piece=piece)
+  with pytest.raises((disk.DiskError, disk.Cancelled)):
+    job.write()
+  assert image.path.read_bytes() == before
+
+
+def test_erased_tables_and_the_marker_are_one_write(image):
+  job = image.job()
+  writes = []
+  original = job.device.write
+  job.device.write = lambda offset, data: (writes.append((offset, len(data))), original(offset, data))
+  job.device.erase_tables(job.marker())
+  assert writes[0] == (0, MIB) and job.resumable()
+
+
 def test_waits_for_the_car_and_for_wifi(image):
   states = iter([True, True, True, False, False, True, True, False])
   links = iter(['wifi', 'wifi', 'mobile', 'mobile', 'metered', 'none', 'wifi'])
@@ -411,23 +440,51 @@ def test_finished_disk_is_paired_with_this_comma(prepared):
   assert not any('host_key' in str(p) for p in (state / 'v3').rglob('*'))
 
 
-def test_the_same_disk_again_replaces_only_its_own_pairing(prepared):
+def fresh_root(prepared):
+  for path in [*(prepared.root / 'opt/hl-jetson-usb').iterdir(), prepared.root / 'etc/machine-id']:
+    path.unlink(missing_ok=True)
+  for path in ('boot/extlinux/extlinux.conf', 'etc/fstab'):
+    (prepared.root / path).write_text(f'{PARTITIONS[0]["guid"]}\n{PARTITIONS[2]["guid"] if "fstab" in path else ""}')
+
+
+def test_only_the_erased_disk_loses_its_pairing(prepared):
+  """Two SSDs in one enclosure have the same name and serial number. Both must keep working."""
   image, state = prepared.image, prepared.state
   manual = v3_usb.directory(state, 'nx')
   manual.mkdir(parents=True)
   (manual / 'config.json').write_text('{}')
-  names = []
-  for serial in ('S1', 'S2', 'S1'):
-    for path in [*(prepared.root / 'opt/hl-jetson-usb').iterdir(), prepared.root / 'etc/machine-id']:
-      path.unlink(missing_ok=True)
-    for path in ('boot/extlinux/extlinux.conf', 'etc/fstab'):
-      (prepared.root / path).write_text(f'{PARTITIONS[0]["guid"]}\n{PARTITIONS[2]["guid"] if "fstab" in path else ""}')
-    job = image.job()
-    job.disk = {**INFO, 'serial': serial}
+  names, contents, blank = [], {}, image.path.read_bytes()
+  for which in ('first', 'second', 'first'):
+    image.path.write_bytes(contents.get(which, blank))
+    fresh_root(prepared)
+    job = image.job(erased=lambda table: disk.forget(state, table))
+    job.write()
     names.append(disk.finish(job, 'x', state))
     job.device.close()
+    contents[which] = image.path.read_bytes()
   assert set(v3_usb.names(state)) == {'nx', 'nano', names[1], names[2]}
   assert (manual / 'config.json').read_text() == '{}'
+
+
+@pytest.mark.parametrize('broken', ['read', 'different'])
+def test_a_disk_that_may_boot_stays_paired(prepared, broken):
+  image, state = prepared.image, prepared.state
+  job = image.job()
+  job.write()
+  original, written = job.device.write_tables, []
+
+  def write_tables(head, tail):
+    original(head, tail)
+    written.append(1)
+    if broken == 'read':
+      job.device.read = lambda *_: (_ for _ in ()).throw(disk.DiskError('lost'))
+    else:
+      job.device.read = lambda offset, length: b'\0' * 512 + bytes(length - 512)
+
+  job.device.write_tables = write_tables
+  with pytest.raises(disk.DiskError, match='lost' if broken == 'read' else 'unreliable'):
+    disk.finish(job, 'x', state)
+  assert written and layout.parse(image.path.read_bytes()[:MIB]) and len(v3_usb.names(state)) == 3
 
 
 def test_a_failed_setup_leaves_no_table_and_no_pairing(prepared, monkeypatch):
