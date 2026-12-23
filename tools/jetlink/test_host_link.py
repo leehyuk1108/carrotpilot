@@ -422,7 +422,7 @@ def test_connection_uses_only_the_configured_attachment(host_mode, monkeypatch):
 
 # -- management over either direction -------------------------------------------------------------
 
-def test_explicit_commands_search_both_directions_but_services_do_not(monkeypatch):
+def test_explicit_commands_search_both_directions_but_services_do_not(tmp_path, monkeypatch):
   gadget, reverse = ('ncm0', ['192.168.60.2']), ('usb2', ['192.168.55.1'])
   now = NS(selected=False, gadget=True, reverse=False)
 
@@ -454,7 +454,9 @@ def test_explicit_commands_search_both_directions_but_services_do_not(monkeypatc
   tried = []
   monkeypatch.setattr(v3_usb, 'login', lambda state, board, usb, peers: tried.append(usb) or ('host', ['ssh']))
   monkeypatch.setattr(usb_internet.host_link, 'cable', lambda: pytest.fail('the first cable already has the Jetson'))
-  assert v3_usb.connect('state', 'nx', recover=True) == ('host', ['ssh']) and tried == ['ncm0']
+  (tmp_path / 'v3/nx').mkdir(parents=True)
+  (tmp_path / 'v3/nx/config.json').write_text('{}')
+  assert v3_usb.connect(tmp_path, 'nx', recover=True) == ('host', ['ssh']) and tried == ['ncm0']
 
 
 def test_ssh_uses_the_comma_address_of_each_direction(tmp_path, monkeypatch):
