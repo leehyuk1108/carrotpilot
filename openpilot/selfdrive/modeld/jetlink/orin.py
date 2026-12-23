@@ -70,6 +70,28 @@ class OrinClient(JetlinkClient):
     return seq
 
 
+class Downloads:
+  """How long to wait before downloading an approved model again. A new choice fails once and then waits for the driver;
+  a model the Jetson lost is asked for on every connection, and each attempt can cost its full size in mobile data."""
+  FIRST, LONGEST = 300., 6 * 3600.
+
+  def __init__(self):
+    self.failed = {}
+
+  def wait(self, sha, now):
+    count, since = self.failed.get(sha, (0, 0.))
+    return max(0., since + min(self.LONGEST, self.FIRST * 2 ** (count - 1)) - now) if count else 0.
+
+  def fail(self, sha, now):
+    self.failed[sha] = self.failed.get(sha, (0, 0.))[0] + 1, now
+
+  def done(self, sha):
+    self.failed.pop(sha, None)
+
+
+downloads = Downloads()
+
+
 def needs_switch():
   return choices.selection()[1] is not None and choices.parked()
 
@@ -79,9 +101,13 @@ def wait_for_choice(client, peer, connected, progress):
   # or a parked window. Never request an unrelated fallback engine.
   while connected():
     approved, pending, _ = choices.selection()
-    if (approved and approved['sha'] == peer['loaded']) or ((pending or approved) and choices.parked()):
+    held = peer.get('cached_models')
+    known = [peer['loaded'], *(held if isinstance(held, list) else [])]
+    left = downloads.wait(approved['sha'], time.monotonic()) if approved and not pending and approved['sha'] not in known else 0.
+    if (approved and approved['sha'] == peer['loaded']) or ((pending or approved) and choices.parked() and not left):
       return peer
-    progress('waiting', None, 'Waiting for a Jetson model selection or park')
+    progress('waiting', None, f'Download failed, trying again in {math.ceil(left / 60)} min' if left else
+             'Waiting for a Jetson model selection or park')
     time.sleep(1.)
     state = client.state()
     if isinstance(state, dict) and 'loaded' in state:
@@ -142,7 +168,14 @@ def prepare_orin(client, peer, connected, progress):
         raise LinkError('Jetson requested a different model') from None
       check()
       report('verify')
-      path = model_file(row, check, report, mirror=mirror)
+      try:
+        path = model_file(row, check, report, mirror=mirror)
+      except PreparationDeferred:
+        raise
+      except Exception:
+        downloads.fail(sha, time.monotonic())
+        raise
+      downloads.done(sha)
       check()
       report('upload', 0.)
       # ENGINE_REQ already owns the upload slot. Do not send a second

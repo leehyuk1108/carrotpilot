@@ -50,6 +50,29 @@ test('only connected editors appear, hot-plugging keeps user choice and tabs nev
   assert.ok(el('drivingModelTabs').hidden);
   assert.equal(el('internalModelPanel').hidden, false);
 });
+test('a phone link or an eGPU that does not connect keeps its card reachable', t => {
+  const old = globalThis.document;
+  t.after(() => { globalThis.document = old; });
+  const { elements } = setupDocument();
+  const el = id => elements.get(id);
+  elements.set('egpuModelCard', Object.assign(new Element('section'), { hidden: false }));
+  renderModelTabs({ jetlink: { label: 'iPhone', fresh: true } });
+  assert.equal(el('egpuModelPanel').hidden, false);
+  assert.ok(el('tabEgpuModel').textContent.endsWith('iPhone'));
+  delete el('drivingModelTabs').dataset.choice;
+  renderModelTabs({ available: true, jetlink: null });
+  assert.equal(el('internalModelPanel').hidden, false);
+  assert.equal(el('tabEgpuModel').hidden, false);
+  assert.ok(el('tabEgpuModel').textContent.endsWith('eGPU'));
+  el('tabEgpuModel').onclick();
+  assert.equal(el('egpuModelPanel').hidden, false);
+  // The Jetson has its own panel, which shows its faults.
+  renderModelTabs({ jetson_connected: true, jetson: { stage: 'waiting' }, jetlink: { label: 'jetSON', fresh: true } });
+  assert.ok(el('tabEgpuModel').hidden);
+  el('egpuModelCard').hidden = true;
+  renderModelTabs({});
+  assert.ok(el('drivingModelTabs').hidden);
+});
 const data = { effective: 'n16', selected: 'flip-flop', reboot_required: true, models: [
   { id: 'n16', name: 'N16 Nav', noo: true, hidden: false, protected: true, egpu_bytes: 100, jetson_bytes: null },
   { id: 'flip-flop', name: 'Flip Flop', noo: false, hidden: false, protected: true, egpu_bytes: 200, jetson_bytes: 300 },

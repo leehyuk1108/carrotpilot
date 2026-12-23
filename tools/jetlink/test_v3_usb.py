@@ -1,8 +1,10 @@
 """Local checks for the dual-board installer and USB-only pairing. No live gadgets."""
+from fnmatch import fnmatch
 from http.server import ThreadingHTTPServer
 from io import BytesIO
 import hashlib
 import json
+from pathlib import Path
 import shutil
 import subprocess
 import threading
@@ -183,6 +185,25 @@ def test_jetson_only_uses_composite_gadget(tmp_path):
   assert host.link(run, net) is None
   with pytest.raises(ValueError):
     host.network(good, run, net)
+
+
+def test_unregistered_comma_does_not_touch_the_cable(tmp_path, monkeypatch):
+  monkeypatch.setattr(usb.net, 'links', lambda *_: pytest.fail('looked for a Jetson'))
+  for board in (None, 'nx', 'disk-0a1b2c3d'):
+    with pytest.raises(ConnectionError):
+      usb.connect(tmp_path, board)
+
+
+def test_internet_service_starts_for_every_kind_of_registration(tmp_path):
+  unit = (Path(usb.__file__).with_name('hl-jetson-internet.service')).read_text()
+  conditions = [line.partition('=|')[2] for line in unit.splitlines() if line.startswith('Condition')]
+  assert unit.count('ConditionPathExistsGlob=|') == 1 and all(path.startswith('/data/hl-jetson/') for path in conditions)
+  for name in ('usb-internet.enabled', 'v3/nx/internet.enabled', 'v3/nano/internet.enabled', 'v3/disk-0a1b2c3d/internet.enabled'):
+    state = tmp_path / name.replace('/', '-')
+    (state / name).parent.mkdir(parents=True)
+    (state / name).touch()
+    assert usb.net.enabled(state)
+    assert any(fnmatch('/data/hl-jetson/' + name, path) for path in conditions), name
 
 
 def test_usb_internet_does_not_grant_a_v3_host_legacy_permissions(tmp_path, monkeypatch):

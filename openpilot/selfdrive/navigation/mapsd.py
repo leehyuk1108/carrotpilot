@@ -54,6 +54,7 @@ def main():
   rk = Ratekeeper(10., print_delay_threshold=None)
   route, tracker, archive, renderer = np.empty((0, 2)), None, None, None
   retry_at = next_render = next_preview = 0.
+  local, local_after = False, 0.
   was_ready = False
   route_id = 0
   image = np.zeros((SIZE, SIZE), np.uint8)
@@ -93,7 +94,8 @@ def main():
         try:
           if ready and now >= retry_at:
             if renderer is None:
-              archive = local_roads(gps.latitude, gps.longitude)
+              archive = local_roads(gps.latitude, gps.longitude) if now >= local_after else None
+              local = archive is not None
               if archive is None:
                 archive = MapboxTiles(mapbox_token) if mapbox_token else PMTiles(RemoteTiles())
               archive_created = now
@@ -107,12 +109,17 @@ def main():
             reason = 'ready' if valid else 'route_position' if pose is None else 'tiles'
             if valid:
               image = result.image
+            elif local and result is not None and not result.complete:
+              raise EOFError('The local road file does not cover this area')
         except (OSError, ValueError, RuntimeError, EOFError, zlib.error):
           cloudlog.warning('mapsd: map unavailable; retry in 30 seconds')
           if archive is not None:
             archive.close()
           archive = renderer = None
-          retry_at = time.monotonic() + 30.
+          if local:
+            local, local_after = False, time.monotonic() + 600.  # The hosted map right away, the local file later.
+          else:
+            retry_at = time.monotonic() + 30.
         finished = time.monotonic()
         # A tile request may outlive route cancellation or source replacement.
         sm.update(0)

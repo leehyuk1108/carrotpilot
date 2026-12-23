@@ -134,6 +134,8 @@ def locate(folder, user, usb, peers, pin=None):
 
 
 def connect(state, board=None, cable=None, recover=False):
+  if not any((directory(state, name) / 'config.json').is_file() for name in ((board,) if board else names(state))):
+    raise ConnectionError('No enrolled Jetson V3')  # Looking for one may configure an interface.
   for link in [cable] if cable else net.links(recover):
     try:
       return login(state, board, *link)

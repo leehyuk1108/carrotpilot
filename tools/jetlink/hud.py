@@ -123,6 +123,9 @@ class RemoteSubMaster:
         if reader.which() != name:
           raise ValueError('display service identity mismatch')
         self.data[name] = reader.as_builder()
+      if name == 'deviceState' and self.data[name].deviceState.startedMonoTime:
+        state = self.data[name].deviceState
+        state.startedMonoTime = max(0, int(state.startedMonoTime + shift * 1e9))
       self.generations[name] = mono
       self.updated[name] = True
 
