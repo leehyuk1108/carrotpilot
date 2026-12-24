@@ -90,6 +90,59 @@ class TrafficStopModelLeadMatcher:
     return MODEL_LEAD_STOP_OFFSET_M if self._confirmed else 0.0
 
 
+class GasBeforeRed:
+  """Tell a gas pedal that was already down when the red came from one pressed against the stop (user request 2026-12-24).
+
+  Pressing the gas during a signal stop turns the signals off for 10 s. The stop began on the first red frame and looked at
+  the pedal on the next, so a pedal held since the green did the same: 00000345 01:16:43, 40 km/h, gas pressed 3.5 s before
+  the red and let go 1.9 s after it with 95 m left; nothing braked and the driver had to, at up to -2.8 m/s^2.
+
+  While such a pedal is held the stop waits instead, and begins on release if the light is still red. It still counts as
+  an override below MIN_SPEED (22 of the 24 presses over a red in five routes: alleys, driven through on purpose) and once
+  the stop would take more than MAX_DECEL: the driver is going through. One short press right after that release is the
+  same foot (0.24 s, 0.95 s later in the drive above); any other press during a stop is an override as before."""
+  MIN_SPEED = 30.0 / 3.6  # m/s
+  MAX_DECEL = 1.5  # m/s^2
+  QUIET_TIME = 2.0  # s without a red before the press
+  TAP_WINDOW = 1.5  # s after the release
+  TAP_TIME = 0.5  # s
+
+  def __init__(self, dt: float):
+    self._dt = float(dt)
+    self._gas = False
+    self._before_red = False  # this press began before the red
+    self._tap = False  # this press is the short one after the release
+    self._waited = False  # the stop waited for this press
+    self._since_red = self._since_release = np.inf
+    self._held = 0.0
+    self._tap_left = False
+
+  def update(self, *, gas: bool, brake: bool, red: bool, v_ego: float, stop_distance: float) -> bool:
+    """True while the pressed pedal is not an override of the red. `red` is the light or a signal stop under way."""
+    if gas and not self._gas:
+      self._tap = self._tap_left and self._since_release <= self.TAP_WINDOW + 1e-6
+      self._before_red = self._since_red >= self.QUIET_TIME - 1e-6
+      self._tap_left = self._waited = False
+      self._held = 0.0
+    elif not gas and self._gas:
+      self._tap_left = self._waited and not self._tap
+      self._since_release = 0.0
+    self._held += self._dt
+    self._since_release += self._dt
+    self._since_red = 0.0 if red else self._since_red + self._dt
+    if brake:
+      self._tap_left = False
+    self._gas = bool(gas)
+    if not gas or not red:
+      return False
+    comfortable = v_ego >= self.MIN_SPEED and v_ego ** 2 <= 2.0 * self.MAX_DECEL * stop_distance
+    if not comfortable or not (self._before_red or (self._tap and self._held <= self.TAP_TIME + 1e-6)):
+      self._before_red = self._tap = False  # an override for as long as it is held
+      return False
+    self._waited = True
+    return True
+
+
 def is_traffic_stop_entry_allowed(steering_angle_deg: float) -> bool:
   """Allow steering angle to suppress only entry into a new signal stop."""
   return abs(float(steering_angle_deg)) < TRAFFIC_STOP_ENTRY_STEERING_LIMIT_DEG

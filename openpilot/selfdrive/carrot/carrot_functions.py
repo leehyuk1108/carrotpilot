@@ -14,7 +14,7 @@ from openpilot.selfdrive.carrot.t_follow import (
 )
 from openpilot.selfdrive.carrot.radar_motion.lane_change_gap import LaneChangeGapPlan, LaneChangeGapTracker
 from openpilot.selfdrive.carrot.driving_mode import DrivingMode, DrivingModeDetector, get_mode_lead_response
-from openpilot.selfdrive.carrot.traffic_stop import TrafficStopModelLeadMatcher, is_traffic_stop_entry_allowed
+from openpilot.selfdrive.carrot.traffic_stop import GasBeforeRed, TrafficStopModelLeadMatcher, is_traffic_stop_entry_allowed
 from openpilot.selfdrive.controls.radar_constants import RADAR_TO_CAMERA
 from openpilot.selfdrive.selfdrived.events import Events
 
@@ -190,6 +190,7 @@ class CarrotPlanner:
 
     self._stop_x_rl = None
     self._traffic_stop_model_lead_matcher = TrafficStopModelLeadMatcher()
+    self._gas_before_red = GasBeforeRed(DT_MDL)
     self.trafficStopModelLeadOffset = 0.0
     self.last_event_time = 0.0
 
@@ -627,6 +628,12 @@ class CarrotPlanner:
     if carstate.gasPressed or carstate.brakePressed:
       self.user_stop_distance = -1
 
+    # a pedal down since before the red waits for its release instead of overriding the stop (traffic_stop.py)
+    gas_waits_for_release = self._gas_before_red.update(
+      gas=carstate.gasPressed, brake=carstate.brakePressed,
+      red=self.trafficState == TrafficState.red or self.xState in (XState.e2eStop, XState.e2eStopped, XState.e2eStopPrepare),
+      v_ego=v_ego, stop_distance=stop_model_x_rl)
+
     if signal_hold or start_hold:
       # Keep the stop even if a lead appears/moves. Radar obstacles remain in MPC.
       # Unknown retains this override; only a confirmed transition can remove it.
@@ -655,7 +662,7 @@ class CarrotPlanner:
       v_cruise = 0
     elif self.xState == XState.e2eStop:
       self.stopping_count = 0
-      if carstate.gasPressed:  # Stop detecting traffic signal for 10 seconds
+      if carstate.gasPressed and not gas_waits_for_release:  # Stop detecting traffic signal for 10 seconds
         #self.xState = XState.e2ePrepare
         self.xState = XState.e2eCruise
         self.traffic_starting_count = 10.0 / DT_MDL
@@ -693,7 +700,8 @@ class CarrotPlanner:
       self.traffic_starting_count = max(0, self.traffic_starting_count - 1)
       if lead_detected:
         self.xState = XState.lead
-      elif self.trafficState == TrafficState.red and is_traffic_stop_entry_allowed(carstate.steeringAngleDeg) and self.traffic_starting_count == 0:
+      elif self.trafficState == TrafficState.red and is_traffic_stop_entry_allowed(carstate.steeringAngleDeg) and \
+           self.traffic_starting_count == 0 and not gas_waits_for_release:
         self.add_event(EventName.trafficStopping)
         self.xState = XState.e2eStop
         self.actual_stop_distance = stop_model_x_rl

@@ -57,6 +57,7 @@ def planner_class(source):
             get_carrot_man=lambda sm: None, get_mode_lead_response=lambda requested, mode: requested,
             RADAR_TO_CAMERA=1.52, MyMovingAverage=filters.MyMovingAverage,
             TrafficStopModelLeadMatcher=stop.TrafficStopModelLeadMatcher,
+            GasBeforeRed=stop.GasBeforeRed,
             is_traffic_stop_entry_allowed=stop.is_traffic_stop_entry_allowed)
   ns.update({n: getattr(helpers, n) for n in dir(helpers) if not n.startswith('_')})
   nodes = [n for n in ast.parse(source).body if isinstance(n, (ast.ClassDef, ast.FunctionDef))]

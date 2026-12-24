@@ -422,6 +422,13 @@ This uses the model's predicted path end and future speed changes, together with
 
 Detection is disabled or limited in high-speed driving mode (`MyDrivingMode=4`), above roughly 20 degrees of steering angle, when the model lacks stop-path confidence, during selected strong-deceleration conditions, or when a lead is ahead of the stop target.
 
+**The gas pedal during a signal stop (changed 2026-12-24)**
+
+- Pressing the gas while the car is stopping for a signal cancels that stop and ignores signals for 10 s.
+- A pedal that was already down **before** the red came does not cancel it. The stop waits while the pedal is held and begins when it is released, if the light is still red. Before, this counted as a cancel too and the car did not slow for the red for 10 s.
+- One more press shorter than 0.5 s within 1.5 s of that release counts as the same foot. To go through, hold the pedal for more than 0.5 s or press it once more.
+- Below 30 km/h, or when stopping would take more than 1.5 m/s², a pedal that stays down means the driver is going through, and the stop is cancelled as before.
+
 ### `StopDepartAlert` — alert to go while stopped
 <a id="stop-depart-alert"></a>
 
