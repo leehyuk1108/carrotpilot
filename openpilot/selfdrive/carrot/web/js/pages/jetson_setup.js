@@ -91,8 +91,10 @@ function jetsonImageView(value, failure) {
   const total = Number(image.total) || 0;
   const done = Math.min(Number(image.done) || 0, total);
   const percent = total ? Math.floor(100 * done / total) : 0;
-  if (image.state === "done") return { kind: "done", title: text("image_done", "The files are here. Plug in the SSD"), done };
-  if (image.state === "none") return { kind: failure ? "error" : "none", title: failure ? jetsonSetupReason("image", failure) : "", done, total };
+  const stored = Number(image.stored) || 0;  // Also what an older version left
+  if (image.state === "done") return { kind: "done", title: text("image_done", "The files are here. Plug in the SSD"), done, stored };
+  if (image.state === "none") return { kind: failure ? "error" : "none", title: failure ? jetsonSetupReason("image", failure)
+    : stored && !done ? text("image_new", "There is a new version of the Jetson SSD files") : "", done, total, stored };
   if (image.state === "error") return { kind: "error", title: jetsonSetupReason("image", { code: image.reason }), done, total, wanted: true };
   const paused = image.state === "paused";
   return { kind: "job", percent, done, total, title: paused ? text(`image_wait_${image.reason}`, "Waiting") : text("image_getting", "Downloading the files"),
@@ -149,7 +151,7 @@ function renderJetsonImage(view) {
     element.disabled = Boolean(jetsonSetup.acting);
     return element;
   };
-  const remove = () => button(text("image_delete", "Delete the files ({size})", { size: jetsonSetupBytes(view.done) }), deleteJetsonImage);
+  const remove = () => button(text("image_delete", "Delete the files ({size})", { size: jetsonSetupBytes(view.stored) }), deleteJetsonImage);
   if (view.title) box.append(jetsonSetupElement("strong", view.kind === "error" ? "jetson-setup__title--error" : "", view.title));
   if (view.kind === "job") {
     const bar = jetsonSetupElement("progress", "jetson-setup__progress");
@@ -164,7 +166,7 @@ function renderJetsonImage(view) {
     box.append(jetsonSetupElement("p", "", text("image_help", "Download the files ({size}) now, also while driving, and the SSD takes only minutes later.", { size: jetsonSetupBytes(view.total) })));
     if (!view.wanted) box.append(button(view.done ? text("image_continue", "Continue the download") : text("image_get", "Download now"), getJetsonImage, "btn btn--filled"));
     else box.append(button(text("disk_stop", "Stop"), stopJetsonImage));
-    if (view.done && !view.wanted) box.append(remove());
+    if (view.stored) box.append(remove());
   }
   return box;
 }
@@ -199,8 +201,9 @@ function renderJetsonDiskPanel(panel) {
   } else if (view.kind !== "idle") {
     nodes.push(jetsonSetupElement("strong", view.kind === "error" ? "jetson-setup__title jetson-setup__title--error" : "jetson-setup__title", view.title));
     if (view.kind === "cancelled" || view.disk) nodes.push(jetsonSetupElement("p", "", text("disk_resume", "Starting again with the same SSD continues where it stopped.")));
-  } else {
-    if (value?.image) nodes.push(renderJetsonImage(jetsonImageView(value, failure.image)));
+  }
+  if (value?.image) nodes.push(renderJetsonImage(jetsonImageView(value, failure.image)));
+  if (view.kind === "idle") {
     nodes.push(jetsonSetupElement("p", "", text("disk_help", "Unplug what is on the comma's USB port and plug in the SSD enclosure. Works for Orin NX and Orin Nano.")));
   }
   if (!look) nodes.push(jetsonSetupElement("p", "", text("disk_looking", "Looking for the SSD")));

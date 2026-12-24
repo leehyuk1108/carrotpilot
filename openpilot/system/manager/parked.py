@@ -278,6 +278,12 @@ def state_after(t0: float, path: str | None = None) -> dict | None:
     return None
 
 
+def asked_by(path: str | None = None) -> str | None:
+  """The job that has a request right now, also when the manager has not stopped anything for it yet."""
+  req = _read_json(path or compile_now_path())
+  return req.get("job", COMPILE) if req else None
+
+
 def stopped_for(state: dict | None) -> str | None:
   """The job the manager has stopped COMPILE_NOW_STOPS for, or None."""
   return (state.get("job") or COMPILE) if state and state.get("compile_now") else None

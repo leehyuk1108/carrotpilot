@@ -15,7 +15,8 @@ import time
 FOLDER = Path('/data/media/0/hl-jetson-image')
 STATUS = Path('/dev/shm/hl-jetson-image.json')
 REQUEST, COMPLETE, MANIFEST = 'request.json', 'complete.json', 'manifest.json'
-PIECE = re.compile(r'([0-9a-f]{64})\.zst')
+PIECE = re.compile(r'[0-9a-f]{64}\.zst')
+UNFINISHED = re.compile(r'[0-9a-f]{64}\.part|manifest\.json\.part|(request|complete)\.json\.\d+\.tmp')
 STALE = 45  # Longer than one connection attempt
 
 
@@ -67,11 +68,24 @@ class Store:
         return data
     return None
 
+  def pieces(self, release):
+    """What this release consists of, each file once. None before its list is here."""
+    data = self.manifest(release)
+    return None if data is None else list({piece['packed_sha256']: piece for piece in json.loads(data)['pieces']}.values())
+
   def complete(self, release):
     value = read_json(self.folder / COMPLETE)
-    return bool(release and value and value.get('manifest') == release['manifest'] and self.manifest(release) is not None)
+    if not release or not value or value.get('manifest') != release['manifest']:
+      return False
+    pieces = self.pieces(release)
+    return pieces is not None and all(self.has(piece) for piece in pieces)
 
-  def size(self):
+  def size(self, release):
+    """Of this release. Pieces that only an older one had do not count."""
+    return sum(piece['packed_size'] for piece in self.pieces(release) or () if self.has(piece))
+
+  def used(self):
+    """What "Delete" gives back, older releases included."""
     total = 0
     with contextlib.suppress(OSError):
       for entry in os.scandir(self.folder):
@@ -134,18 +148,19 @@ class Store:
     """Unfinished files, and with a list also the pieces that only an older image had."""
     keep = None if pieces is None else {self.path(piece).name for piece in pieces}
     for path in list(self.folder.iterdir()) if self.folder.is_dir() else ():
-      if path.suffix in ('.part', '.tmp') or (keep is not None and PIECE.fullmatch(path.name) and path.name not in keep):
+      if UNFINISHED.fullmatch(path.name) or (keep is not None and PIECE.fullmatch(path.name) and path.name not in keep):
         with contextlib.suppress(OSError):
           path.unlink()
 
   # -- The owner's wish
 
-  def wanted(self):
-    return (self.folder / REQUEST).exists()
+  def wanted(self, release=None):
+    """With a release: whether the yes was for this one. Another one can be another 3.7 GB over LTE."""
+    return (self.folder / REQUEST).exists() and (release is None or (read_json(self.folder / REQUEST) or {}).get('manifest') == release['manifest'])
 
-  def ask(self):
+  def ask(self, release):
     self.folder.mkdir(mode=0o755, parents=True, exist_ok=True)
-    write_json(self.folder / REQUEST, {'format': 1})
+    write_json(self.folder / REQUEST, {'format': 1, 'version': release['version'], 'manifest': release['manifest']})
 
   def cancel(self):
     with contextlib.suppress(FileNotFoundError):
@@ -169,10 +184,10 @@ def report(release, store=None, status=None, now=None):
     return None
   store, now = store or Store(), time.monotonic() if now is None else now
   if store.complete(release):
-    return {'state': 'done', 'version': release['version'], 'done': store.size(), 'total': release.get('download')}
-  if not store.wanted():
-    return {'state': 'none', 'version': release['version'], 'done': store.size(), 'total': release.get('download')}
+    return {'state': 'done', 'version': release['version'], 'done': store.size(release), 'total': release.get('download'), 'stored': store.used()}
+  if not store.wanted(release):
+    return {'state': 'none', 'version': release['version'], 'done': store.size(release), 'total': release.get('download'), 'stored': store.used()}
   live = read_json(status or STATUS)
   if live and 0 <= now - live.get('updated', -1e9) < STALE:
     return {key: live.get(key) for key in ('state', 'version', 'done', 'total', 'rate', 'reason')}
-  return {'state': 'running', 'version': release['version'], 'done': store.size(), 'total': release.get('download'), 'rate': None, 'reason': None}
+  return {'state': 'running', 'version': release['version'], 'done': store.size(release), 'total': release.get('download'), 'rate': None, 'reason': None}

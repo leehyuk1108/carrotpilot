@@ -120,6 +120,30 @@ def test_a_second_operation_waits_its_turn_but_a_stop_always_passes(paths):
   serve(scenario, runner)
 
 
+def test_the_files_are_not_deleted_under_a_job_that_is_just_starting(paths):
+  gate, folder = asyncio.Event(), paths / 'image'
+  folder.mkdir()
+  piece = folder / ('a' * 64 + '.zst')
+  piece.write_bytes(b'12345')
+
+  async def runner(tool, action, body=None):
+    if action == 'start':
+      await gate.wait()
+      (paths / 'disk.json').write_text(json.dumps({'state': 'running', 'updated': time.monotonic()}))
+    return {'ok': True}
+
+  async def scenario(client, headers, value):
+    url = '/api/jetson/setup'
+    start = asyncio.create_task(client.post(url, json={'action': 'disk-start', 'confirmed': True, 'disk': 'sdg', 'token': 'a' * 32}, headers=headers))
+    await asyncio.sleep(.1)
+    delete = asyncio.create_task(client.post(url, json={'action': 'image-delete', 'confirmed': True}, headers=headers))
+    await asyncio.sleep(.1)
+    assert (await client.post(url, json={'action': 'image-stop', 'confirmed': True}, headers=headers)).status == 200   # needs no turn
+    gate.set()
+    assert (await start).status == 200 and (await delete).status == 409 and piece.exists()
+  serve(scenario, runner)
+
+
 def test_a_job_whose_process_is_gone_is_not_shown_as_running(paths):
   path = setup.STATUS['disk']
   value = {'state': 'running', 'stage': 'write', 'pid': 41, 'updated': time.monotonic() - 60}
@@ -180,7 +204,7 @@ def test_the_image_is_downloaded_ahead_without_a_root_tool(paths):
     async def state():
       return (await (await client.get(url)).json())['image']['state']
     release = json.loads(setup.RELEASE.read_text())
-    assert value['image'] == {'state': 'none', 'version': release['version'], 'done': 0, 'total': release['download']}
+    assert value['image'] == {'state': 'none', 'version': release['version'], 'done': 0, 'total': release['download'], 'stored': 0}
     assert await act('image-get') == (409, 'mirror') and not folder.exists()     # not registered: nothing is asked for
     (paths / 'mirror').write_text('https://x')
     assert await act('image-get', mobile=True) == (400, None)

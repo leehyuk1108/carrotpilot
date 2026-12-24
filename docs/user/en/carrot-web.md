@@ -420,11 +420,11 @@ Turns an SSD into a Jetson disk on the comma itself, without a computer. The sam
 4. The comma downloads and writes, reads everything back, and pairs the disk with itself. You can close the page.
 5. When it is done, put the SSD into the Jetson with its power off, turn the Jetson on and connect it to the comma by USB. No registration is needed. The first start grows the system to the whole SSD.
 
-**Download the files ahead**: press **Download now** in the same place, even without an SSD. It goes on while you drive, and continues after the comma was off or the Internet was gone. When all of it is here, web settings says "The files are here. Plug in the SSD". Making the SSD then needs no Internet.
+**Download the files ahead**: press **Download now** in the same place, even without an SSD. It goes on while you drive, and continues after the comma was off or the Internet was gone. When all of it is here, web settings says "The files are here. Plug in the SSD". Making the SSD then needs no Internet. When a comma update brings a new version of the files, the download stops and says so: press the button again.
 
 - Without Wi-Fi it uses LTE or a phone hotspot, and up to about 3.7 GB of data. The popup says so when you press the button. Over LTE it can take one and a half to three hours.
 - While driving it is limited to 2 MB per second, so that other connections are not held up. It runs with the lowest priority, and a failure does not affect driving.
-- The files take about 3.7 GB on the comma. When space runs short, the oldest drive recordings are deleted first. Once the SSD is made you can remove them with **Delete the files**. **Stop** keeps what is here, so that you can continue later.
+- The files take about 3.7 GB on the comma. When space runs short, the oldest drive recordings are deleted first, and if that is not enough the download waits. Once the SSD is made you can remove them with **Delete the files**. **Stop** keeps what is here, so that you can continue later.
 - With the files downloaded ahead, making the SSD should take about 5 minutes over USB 3 and a little over 10 minutes over USB 2. This is calculated and has not been measured with a real SSD.
 
 Good to know when making the SSD:

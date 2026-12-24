@@ -303,7 +303,7 @@ def test_nothing_is_erased_when_the_owner_drives_off_during_the_first_download(i
       job.stopping = True
     return raw
 
-  job.source = types.SimpleNamespace(release=image.release, piece=piece, lacks=lambda pieces=None: True)
+  job.source = types.SimpleNamespace(release=image.release, store=None, piece=piece, lacks=lambda pieces=None: True)
   with pytest.raises((disk.DiskError, disk.Cancelled)):
     job.write()
   assert image.path.read_bytes() == before
@@ -388,6 +388,83 @@ def test_in_p_the_driving_programs_stop_first(monkeypatch, tmp_path, now):
   assert not Path(manager.request).exists()
   manager.loop()
   assert manager.room is None                         # back as soon as the job is over
+
+
+def test_leaving_p_counts_before_the_first_request_too(monkeypatch, tmp_path, now):
+  manager = Manager(monkeypatch, tmp_path, parked=False)
+  with the_car(manager, now) as car:
+    for _ in range(30):                               # opening the disk took this long, and the owner drove off
+      now[0] += 1
+      manager.loop()
+      car.watch()
+    manager.parked = True
+    manager.loop()
+    with pytest.raises(disk.DiskError, match='drove'):
+      car.ready()
+  assert not Path(manager.request).exists()
+
+
+@pytest.mark.parametrize('away,goes_on', [(8, True), (16, False), (40, False)])
+@pytest.mark.parametrize('phase', [.05, .45, .95])
+def test_only_a_short_time_away_from_p_goes_on_by_itself(monkeypatch, tmp_path, now, away, goes_on, phase):
+  """With the hold of the real manager, its 2 Hz, and a look at the car once a second at any moment between."""
+  from openpilot.system.manager.test.test_parked import D, FakeSM, P
+  manager = Manager(monkeypatch, tmp_path)
+  hold, ready, failed = manager.real.ParkedGate(), [], None
+  with the_car(manager, now) as car:
+    for half in range(2 * (away + 45)):
+      t = half / 2
+      manager.parked = hold.update(True, FakeSM(gear=D if 10 <= t < 10 + away else P), t)
+      manager.loop()
+      if half % 2 == 0 and failed is None:
+        now[0] = 100 + t + phase
+        car.watch()
+        try:
+          if car.ready():
+            ready.append(t)
+        except disk.DiskError as error:
+          failed = error.code
+          manager.real.end_request('jetson-disk')
+      if failed or 10 <= t < 10 + away:
+        assert t < 11 or manager.room is None
+  assert ready and ready[0] < 10 and (ready[-1] > 10 + away) == goes_on and failed == (None if goes_on else 'drove')
+
+
+def test_a_slow_start_in_p_is_no_reason_to_give_up(monkeypatch, tmp_path, now):
+  manager = Manager(monkeypatch, tmp_path)
+  with the_car(manager, now) as car:
+    for _ in range(60):
+      now[0] += 1
+      manager.loop()
+      car.watch()
+    assert not car.ready()
+    manager.loop()
+    assert car.ready()
+
+
+@pytest.mark.parametrize('when', ['between', 'car off'])
+def test_a_compile_that_started_meanwhile_is_not_ended(monkeypatch, tmp_path, now, when):
+  manager, compiles = Manager(monkeypatch, tmp_path), [False]
+  monkeypatch.setattr(disk, 'compiling', lambda: compiles[0])
+  with the_car(manager, now) as car:
+    if when == 'between':
+      ask = manager.real.request_compile_now
+      monkeypatch.setattr(manager.real, 'request_compile_now', lambda **kw: (compiles.__setitem__(0, True), ask(**kw))[1])
+    else:
+      car.ready()
+      manager.loop()
+      assert car.ready()
+      manager.off = True
+      manager.loop()
+      now[0] += 5
+      assert car.ready()
+      manager.off, compiles[0] = False, True
+      manager.loop()
+    with pytest.raises(disk.DiskError, match='compiling'):
+      car.ready()
+    assert not Path(manager.request).exists()
+    manager.loop()
+    assert manager.room is None
 
 
 def test_leaving_p_ends_the_job_and_a_short_look_at_another_gear_does_not(monkeypatch, tmp_path, now):
@@ -550,7 +627,7 @@ def test_leaving_p_stops_the_disk_within_a_few_megabytes(image, monkeypatch, cal
   image.path.write_bytes(bytes(40 * MIB))
   device, ready, after, waits = disk.Device(image.path, writable=True), [True], [], []
   piece = {'extents': [(MIB, 32 * MIB)], 'size': 32 * MIB, 'sha256': hashlib.sha256(b'x' * (32 * MIB)).hexdigest()}
-  source = types.SimpleNamespace(release=image.release, piece=lambda row: b'x' * row['size'], lacks=lambda *_: True)
+  source = types.SimpleNamespace(release=image.release, store=None, piece=lambda row: b'x' * row['size'], lacks=lambda *_: True)
   job = disk.Job(INFO, device, source, {'pieces': [piece]}, safe=lambda: ready[0], link=lambda: 'wifi',
                  sleep=lambda _: (waits.append(1), len(waits) < 3 or ready.__setitem__(0, True)))
   if call == 'preadv':
@@ -619,7 +696,7 @@ def test_the_downloads_ahead_let_go_of_their_memory_when_the_programs_come_back(
   device = disk.Device(image.path, writable=True)
   release = device.release
   device.release = lambda: (released.append(1), release())
-  job = disk.Job(INFO, device, types.SimpleNamespace(release=image.release, piece=piece, lacks=lambda *_: True), {'pieces': pieces},
+  job = disk.Job(INFO, device, types.SimpleNamespace(release=image.release, store=None, piece=piece, lacks=lambda *_: True), {'pieces': pieces},
                  safe=lambda: ready[0], link=lambda: 'wifi', sleep=sleep, publish=None)
   fetched = job.fetched
 
@@ -652,6 +729,37 @@ def test_a_waiting_download_does_not_start_on_another_network(image):
   assert set(asked) == {'wifi'} and 'mobile' in {entry['reason'] for entry in job.log if entry['state'] == 'paused'}
 
 
+def test_the_memory_goes_before_the_slow_look_at_the_network(image):
+  parked, held, order = [True], [1], []
+
+  def link():
+    order.append(('link', list(held)))
+    return 'wifi'
+  job = image.job(safe=lambda: parked[0], link=link, sleep=lambda _: parked.__setitem__(0, True))
+  parked[0] = False
+  job.gate(online=True, shed=held.clear)
+  assert order == [('link', [])]
+
+
+def test_the_first_piece_is_fetched_again_before_anything_is_erased(image):
+  """The car leaves P right before the old partition table goes, and the network goes with it."""
+  before, parked, link = image.path.read_bytes(), [True], ['wifi']
+  now = [0.]
+  job = image.job(safe=lambda: parked[0], link=lambda: link[0], clock=lambda: now[0],
+                  sleep=lambda s: (parked.__setitem__(0, True), now.__setitem__(0, now[0] + 60)))
+  erase = job.device.erase_tables
+
+  def leaving(marker):
+    if link[0] == 'wifi':
+      parked[0], link[0] = False, 'none'
+    job.still()
+    erase(marker)
+  job.device.erase_tables = leaving
+  with pytest.raises(disk.DiskError, match='waited: offline'):
+    job.write()
+  assert image.path.read_bytes() == before
+
+
 def test_a_long_check_ends_with_the_job():
   started = time.monotonic()
   assert disk.looked_at([sys.executable, '-c', 'raise SystemExit(4)'], lambda: None) == 4
@@ -663,6 +771,27 @@ def test_a_long_check_ends_with_the_job():
   with pytest.raises(disk.DiskError, match='unreliable'):
     disk.looked_at([sys.executable, '-c', 'import time; time.sleep(60)'], lambda: None, limit=0)
   assert time.monotonic() - started < 20
+
+
+def test_the_long_check_does_not_run_on_beside_the_driving_programs(tmp_path):
+  parked, log = [False], tmp_path / 'starts'
+  script = f"import pathlib, sys, time; p = pathlib.Path({str(log)!r}); again = p.exists(); p.touch(); time.sleep(0 if again else 60)"
+  image = Image(tmp_path)
+  job = image.job(safe=lambda: parked[0], sleep=lambda _: parked.__setitem__(0, True))
+  started, calls = time.monotonic(), []
+
+  def check():
+    calls.append(parked[0])
+    if len(calls) == 1:
+      parked[0] = True
+
+      def still():
+        if log.exists():
+          parked[0] = False
+        job.still()
+      return disk.looked_at([sys.executable, '-c', script], still)
+    return disk.looked_at([sys.executable, '-c', script], job.still)
+  assert job.steady(check) == 0 and len(calls) == 2 and time.monotonic() - started < 20
 
 
 @pytest.fixture
@@ -1065,10 +1194,10 @@ class Mounted:
     self.root = root
 
   @contextlib.contextmanager
-  def __call__(self, device, path, offset, size, gate):
+  def __call__(self, device, path, offset, size, steady, still):
     assert (offset, size) == (8192 * 512, 24 * MIB)
     yield self.root
-    gate()
+    steady(still)
 
 
 @pytest.fixture
@@ -1250,6 +1379,22 @@ def test_driving_off_before_the_setup_changes_nothing(prepared, monkeypatch, whe
     disk.finish(job, 'x', state)
   assert before == {p: p.read_bytes() for p in prepared.root.rglob('*') if p.is_file()} and not v3_usb.enrolled(state)
   assert layout.parse(image.path.read_bytes()[:MIB]) is None
+
+
+def test_leaving_p_during_the_setup_stops_before_the_next_file(prepared, monkeypatch):
+  image, parked, late = prepared.image, [True], []
+  job = image.job(safe=lambda: parked[0], sleep=lambda _: parked.__setitem__(0, True))
+  job.write()
+  put = disk.put
+
+  def leaving(path, *args):
+    if not parked[0]:
+      late.append(path.name)
+    put(path, *args)
+    parked[0] = False
+  monkeypatch.setattr(disk, 'put', leaving)
+  disk.finish(job, 'x', prepared.state)
+  assert not late and layout.parse(image.path.read_bytes()[:MIB])
 
 
 def test_a_failed_setup_leaves_no_table_and_no_pairing(prepared, monkeypatch):

@@ -76,11 +76,12 @@ def image(action):
   """The comma's own copy of the image. Only files are touched here: the manager runs the download."""
   store = image_store.Store()
   if action == 'get':
-    if not read(RELEASE):
+    release = read(RELEASE)
+    if not release:
       raise HelperError('image', 'not released')
     if not MIRROR.is_file():
       raise HelperError('mirror', 'not registered')
-    store.ask()
+    store.ask(release)
   elif action == 'stop':
     store.cancel()
   else:
@@ -160,10 +161,10 @@ async def action(request):
   try:
     if name == 'cancel':
       return response(await helper(tool, name, body))
-    if tool == 'image':
+    if tool == 'image' and name != 'delete':
       return response(await asyncio.to_thread(image, name))
-    async with request.app[LOCK_KEY]:
-      return response(await helper(tool, name, body))
+    async with request.app[LOCK_KEY]:  # Deleting too: an SSD job that is just starting counts on the files.
+      return response(await (asyncio.to_thread(image, name) if tool == 'image' else helper(tool, name, body)))
   except HelperError as error:
     return response({'ok': False, 'code': error.code, 'error': str(error)[:300]}, 409)
   except Exception as error:

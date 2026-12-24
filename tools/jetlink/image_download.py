@@ -9,7 +9,8 @@ import time
 from openpilot.common.swaglog import cloudlog
 from tools.jetlink import image_store, jetson_disk as disk  # noqa: TID251 - top-level JetLink tools
 
-SPARE = 3 << 30  # Leave this much free. The deleter of the drive logs makes room long before that.
+SPARE = 3 << 30  # Leave this much free. The deleter of the drive logs makes room long before that,
+SPARE_PERCENT = 8  # but there may be none left to delete, and below 7 % openpilot does not engage.
 DRIVING_RATE = 2e6  # Bytes per second. LTE rarely gets there, and nothing else has to wait for a fast hotspot.
 
 
@@ -32,9 +33,9 @@ class Stopped(Exception):
 
 class Download:
   def __init__(self, release, source, store, *, publish=lambda value: None, link=disk.network, driving=driving, busy=disk_job,
-               free=lambda path: shutil.disk_usage(path).free, clock=time.monotonic, sleep=time.sleep):
+               space=shutil.disk_usage, clock=time.monotonic, sleep=time.sleep):
     self.release, self.source, self.store, self.publish_to = release, source, store, publish
-    self.link, self.driving, self.busy, self.free, self.clock, self.sleep = link, driving, busy, free, clock, sleep
+    self.link, self.driving, self.busy, self.space, self.clock, self.sleep = link, driving, busy, space, clock, sleep
     self.done, self.total, self.reason, self.rate, self.samples = 0, release.get('download') or 0, None, None, []
     self.slow, self.looked, self.published, self.due = True, -1e9, -1e9, 0.
 
@@ -56,11 +57,15 @@ class Download:
     if not self.store.wanted():
       raise Stopped
 
+  def full(self, size):
+    space = self.space(self.store.folder)
+    return space.free - size < max(SPARE, space.total * SPARE_PERCENT // 100)
+
   def pace(self, size):
     """After every block. In a drive the next one waits if this one came faster than the limit."""
     self.check()
     now = self.clock()
-    if now - self.looked > 5:
+    if now - self.looked >= .5:  # As often as the manager writes it
       self.looked, self.slow = now, self.driving()
     if self.slow:
       self.due = max(self.due, now - 1) + size / DRIVING_RATE
@@ -91,7 +96,7 @@ class Download:
       if self.busy():
         self.wait('disk', 10)
         continue
-      if self.free(self.store.folder) < SPARE + room:
+      if self.full(room):
         self.wait('space', 30)
         continue
       try:
@@ -125,11 +130,18 @@ class Download:
         self.patiently(lambda piece=piece: self.store.save(piece, self.blocks(piece)), piece['packed_size'])
       self.publish(force=True)
       # Only now is it complete: what an earlier start left is read back as well.
-      damaged = [piece for piece in pieces if not self.store.right(piece, self.pace_reading)]
+      damaged = [piece for piece in pieces if self.quiet() and not self.store.right(piece, self.pace_reading)]
       if not damaged:
         return self.store.finish(self.release)
       for piece in damaged:
         self.store.drop(piece)
+
+  def quiet(self):
+    """Not while the SSD is being written. That job reads the same files."""
+    while self.busy():
+      self.wait('disk', 10)
+    self.reason = None
+    return True
 
   def pace_reading(self, size):
     self.check()
@@ -158,13 +170,15 @@ def daemon():
   store = image_store.Store()
   while True:
     release = disk.load_release()
-    if release is not None and store.wanted():
+    if release is not None and store.wanted() and not store.wanted(release):
+      store.cancel()  # The comma was updated meanwhile, and nobody has agreed to download the new one yet.
+    elif release is not None and store.wanted():
       try:
         Download(release, disk.source_for(release), store, publish=save_status).run()
       except Stopped:
         store.tidy()
       except disk.DiskError as error:  # Not registered with the file server, or a list that does not fit this version
-        save_status({'state': 'error', 'reason': error.code, 'version': release['version'], 'done': store.size(), 'total': release.get('download')})
+        save_status({'state': 'error', 'reason': error.code, 'version': release['version'], 'done': store.size(release), 'total': release.get('download')})
         time.sleep(25)
       except Exception:
         cloudlog.exception('Jetson image download')

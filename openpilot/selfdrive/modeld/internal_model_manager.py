@@ -27,7 +27,7 @@ from typing import Any
 
 from openpilot.selfdrive.modeld import internal_model as im
 from openpilot.selfdrive.modeld.internal_model_onnx import read_metadata
-from openpilot.system.manager.parked import COMPILE, end_request, ignition_on, read_state, stopped_for
+from openpilot.system.manager.parked import COMPILE, asked_by, end_request, ignition_on, read_state, stopped_for
 
 POLL_SECONDS = 2.0
 NETWORK_RETRY_SECONDS = 30.0
@@ -392,12 +392,18 @@ class Manager:
     unchunked = Path(f"{path}.unchunked")   # the compiler's input copy; only its own exit handler removes it
     unchunked.unlink(missing_ok=True)       # left by a compiler killed with its parent
     env = {**os.environ, **QCOM_FLAGS} if Path("/TICI").is_file() else dict(os.environ)
+    if asked_by() not in (None, COMPILE):
+      raise StepError("waiting_offroad", "making room for another job")
     self.status(model, token, "compiling")
     log_path = im.model_dir(model) / "compile.log"
     started = time.monotonic()
     with log_path.open("w") as log:
       # Checked again right before the compiler starts: the car may have left P during the checks above.
       self.check_continue()
+      # Again now that the status says "compiling": an SSD job asks first and looks at the status after that, so one of
+      # the two always sees the other.
+      if asked_by() not in (None, COMPILE):
+        raise StepError("waiting_offroad", "making room for another job")
       parked_on = self.onroad()  # in P with the ignition on: modeld runs on the isolated core
       boost = parked_on and self.compile_now()
       if parked_on:

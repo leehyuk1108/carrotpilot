@@ -27,9 +27,11 @@ class World:
   """Time only passes in sleep()."""
 
   def __init__(self, image, store, **kw):
-    self.now, self.link, self.moving, self.job, self.room, self.log, self.naps, self.on_sleep = 0., 'mobile', False, False, 1 << 40, [], [], None
+    self.now, self.link, self.moving, self.job, self.log, self.naps, self.on_sleep = 0., 'mobile', False, False, [], [], None
+    self.room, self.whole = 1 << 40, 1 << 40
     self.download = image_download.Download(image.release, image.source, store, publish=self.log.append, link=lambda: self.link,
-                                            driving=lambda: self.moving, busy=lambda: self.job, free=lambda path: self.room,
+                                            driving=lambda: self.moving, busy=lambda: self.job,
+                                            space=lambda path: types.SimpleNamespace(free=self.room, total=self.whole),
                                             clock=lambda: self.now, sleep=self.sleep, **kw)
 
   def sleep(self, seconds):
@@ -41,7 +43,7 @@ class World:
 
 
 def test_downloads_everything_once_and_says_so(image, store):
-  store.ask()
+  store.ask(image.release)
   assert image_store.report(image.release, store, now=0)['state'] == 'running'   # asked, the manager has not started it yet
   world = World(image, store)
   image.requests.clear()
@@ -49,13 +51,13 @@ def test_downloads_everything_once_and_says_so(image, store):
   assert len(image.requests) == len(set(image.requests)) == len(image.files)
   assert store.complete(image.release) and not store.wanted()
   total = sum(p['packed_size'] for p in image.manifest['pieces'])
-  assert image_store.report(image.release, store)['state'] == 'done' and store.size() == total
+  assert image_store.report(image.release, store)['state'] == 'done' and store.size(image.release) == total
   assert world.log[-1]['done'] == world.log[-1]['total'] == total
   assert not [p for p in store.folder.iterdir() if p.suffix in ('.part', '.tmp')]
 
 
 def test_a_power_cut_costs_one_piece(image, store):
-  store.ask()
+  store.ask(image.release)
   world, names = World(image, store), [p['packed_sha256'] + '.zst' for p in image.manifest['pieces']]
   image.fail[names[4]] = [RuntimeError('power')]
   with pytest.raises(RuntimeError):
@@ -78,7 +80,7 @@ def test_a_power_cut_costs_one_piece(image, store):
 
 @pytest.mark.parametrize('trouble', [OSError('reset'), b'short', None])
 def test_trouble_is_waited_out(image, store, trouble):
-  store.ask()
+  store.ask(image.release)
   name = image.manifest['pieces'][2]['packed_sha256'] + '.zst'
   image.fail[name] = [b'\0' * len(image.files[name]) if trouble is None else trouble] * 3
   world = World(image, store)
@@ -89,7 +91,7 @@ def test_trouble_is_waited_out(image, store, trouble):
 
 
 def test_waits_for_space_and_for_a_running_ssd_job(image, store):
-  store.ask()
+  store.ask(image.release)
   world = World(image, store)
   world.room, world.job = 0, True
   steps = [lambda: setattr(world, 'job', False), lambda: setattr(world, 'room', 1 << 40)]
@@ -104,26 +106,26 @@ def test_waits_for_space_and_for_a_running_ssd_job(image, store):
 
 
 def test_a_piece_that_went_bad_on_the_comma_is_fetched_again(image, store):
-  store.ask()
+  store.ask(image.release)
   World(image, store).download.run()
   piece = image.manifest['pieces'][3]
   store.path(piece).write_bytes(b'\0' * piece['packed_size'])
   (store.folder / 'complete.json').unlink()
-  store.ask()
+  store.ask(image.release)
   image.requests.clear()
   World(image, store).download.run()
   assert image.requests == [piece['packed_sha256'] + '.zst'] and store.complete(image.release)
 
 
 def test_a_drive_limits_the_rate_and_never_below_a_slow_network(image, store, monkeypatch):
-  store.ask()
+  store.ask(image.release)
   monkeypatch.setattr(image_download, 'DRIVING_RATE', 1e6)
   total = sum(p['packed_size'] for p in image.manifest['pieces'])
   parked, moving = World(image, store), World(image, store)
   moving.moving = True
   for world in (parked, moving):
     world.download.store = image_store.Store(store.folder.with_name(f'store-{world.moving}'))
-    world.download.store.ask()
+    world.download.store.ask(image.release)
     world.download.run()
   reading = total / 1e8                                                           # looking at every piece once more
   assert parked.now == pytest.approx(reading, abs=.1) and moving.now == pytest.approx(reading + total / 1e6, abs=1.1)
@@ -137,7 +139,7 @@ def test_a_drive_limits_the_rate_and_never_below_a_slow_network(image, store, mo
 
 
 def test_stop_keeps_what_is_here_and_delete_does_not(image, store):
-  store.ask()
+  store.ask(image.release)
   world = World(image, store)
   calls = []
 
@@ -152,23 +154,99 @@ def test_stop_keeps_what_is_here_and_delete_does_not(image, store):
     world.download.run()
   store.tidy()
   assert calls and image_store.report(image.release, store) == {
-    'state': 'none', 'version': '1.0-test', 'done': sum(p['packed_size'] for p in image.manifest['pieces'][:2]), 'total': None}
+    'state': 'none', 'version': '1.0-test', 'done': store.used(), 'total': None, 'stored': sum(p['packed_size'] for p in image.manifest['pieces'][:2])}
   (store.folder / 'something-else').write_text('not ours')
   store.delete()
-  assert [p.name for p in store.folder.iterdir()] == ['something-else'] and store.size() == 0
+  assert [p.name for p in store.folder.iterdir()] == ['something-else'] and store.size(image.release) == 0
   image_store.Store(store.folder / 'missing').delete()
 
 
 def test_another_version_is_not_complete(image, store):
-  store.ask()
+  store.ask(image.release)
   World(image, store).download.run()
   other = {**image.release, 'version': '1.1-test', 'manifest': 'c' * 64}
   assert not store.complete(other) and store.manifest(other) is None
-  assert image_store.report(other, store)['state'] == 'none' and image_store.report(None, store) is None
+  report = image_store.report(other, store)
+  assert report['state'] == 'none' and report['done'] == 0 and report['stored'] == store.used() > 0   # and it can be deleted
+  assert image_store.report(None, store) is None
+
+
+def test_a_yes_is_for_one_version(image, store, monkeypatch):
+  old = {**image.release, 'version': '0.9-test', 'manifest': 'd' * 64}
+  store.ask(old)
+  assert store.wanted() and store.wanted(old) and not store.wanted(image.release)
+  assert image_store.report(image.release, store)['state'] == 'none'
+  monkeypatch.setattr(image_download, 'low_priority', lambda: None)
+  monkeypatch.setattr(image_store, 'FOLDER', store.folder)
+  monkeypatch.setattr(disk, 'load_release', lambda: image.release)
+  monkeypatch.setattr(disk, 'source_for', lambda _: pytest.fail('nobody agreed to this download'))
+
+  def sleep(_):
+    raise KeyboardInterrupt
+  monkeypatch.setattr(image_download.time, 'sleep', sleep)
+  with pytest.raises(KeyboardInterrupt):
+    image_download.daemon()
+  assert not store.wanted()
+
+
+def test_delete_takes_only_our_files(image, store):
+  store.ask(image.release)
+  ours = ['a' * 64 + '.part', 'a' * 64 + '.zst', 'manifest.json.part', 'request.json.12.tmp', 'complete.json.7.tmp']
+  others = ['note.tmp', 'not-ours.part', 'other', 'a.zst']
+  for name in [*ours, *others]:
+    (store.folder / name).write_text('x')
+  store.delete()
+  assert {path.name for path in store.folder.iterdir()} == set(others)
+
+
+def test_the_last_look_waits_for_an_ssd_job(image, store):
+  store.ask(image.release)
+  world, right, read = World(image, store), store.right, []
+
+  def reading(piece, pause):
+    read.append(world.job)
+    world.job = len(read) == 2                                                    # an SSD job starts now
+    return right(piece, pause)
+  store.right = reading
+  world.on_sleep = lambda: setattr(world, 'job', world.job and len([n for n in world.naps if n == 1]) < 15)
+  world.download.run()
+  assert not any(read) and 'disk' in {entry['reason'] for entry in world.log} and store.complete(image.release)
+
+
+def test_complete_means_that_every_piece_is_here(image, store):
+  store.ask(image.release)
+  World(image, store).download.run()
+  store.path(image.manifest['pieces'][3]).write_bytes(b'cut')
+  report = image_store.report(image.release, store)
+  assert report['state'] == 'none' and 0 < report['done'] < sum(p['packed_size'] for p in image.manifest['pieces'])
+
+
+def test_starting_to_drive_slows_the_piece_that_is_already_coming(image, store):
+  store.ask(image.release)
+  world = World(image, store)
+
+  def stream(*_):
+    for number in range(128):
+      world.now += .01
+      world.moving = number > 0
+      yield bytes(1 << 18)
+  image.source.blocks = stream
+  assert sum(map(len, world.download.blocks(image.manifest['pieces'][0]))) == 32 << 20
+  assert world.now > 6                                                            # not at 25 MB/s to its end
+
+
+@pytest.mark.parametrize('total,free', [(64 << 30, 5 << 30), (20 << 30, 3 << 30)])
+def test_never_so_full_that_openpilot_does_not_engage(image, store, total, free):
+  store.ask(image.release)
+  world = World(image, store)
+  world.room, world.whole = free, total                                           # below 8 % or 3 GB
+  assert world.download.full(1)
+  world.room = 7 << 30
+  assert not world.download.full(1) and world.download.full(5 << 30)
 
 
 def test_the_report_of_a_download_that_died_is_not_believed(image, store, tmp_path):
-  store.ask()
+  store.ask(image.release)
   status = tmp_path / 'status.json'
   live = {'state': 'paused', 'reason': 'offline', 'version': '1.0-test', 'done': 5, 'total': 9, 'rate': None, 'updated': 100., 'pid': 1}
   status.write_text(json.dumps(live))
@@ -181,7 +259,7 @@ def test_the_report_of_a_download_that_died_is_not_believed(image, store, tmp_pa
 
 @pytest.fixture
 def stored(image, store):
-  store.ask()
+  store.ask(image.release)
   World(image, store).download.run()
   image.source = disk.Source(image.release, None, None, store)                    # not even an address
   image.requests.clear()
@@ -209,6 +287,30 @@ def test_a_damaged_copy_falls_back_to_the_network_under_its_conditions(image, st
   assert image.content() == image.raw and image.requests == [piece['packed_sha256'] + '.zst']
   assert 'mobile' in {entry['reason'] for entry in job.log if entry['state'] == 'paused'}
   assert not stored.complete(image.release)
+
+
+def test_a_damaged_copy_is_noticed_before_anything_is_erased(image, stored):
+  piece = image.manifest['pieces'][-2]
+  stored.path(piece).write_bytes(b'\0' * piece['packed_size'])
+  image.source = disk.Source(image.release, 'https://x', image.open, stored)
+  now, before = [0.], image.path.read_bytes()
+  job = image.job(link=lambda: 'none', clock=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + 60))
+  with pytest.raises(disk.DiskError, match='waited: offline'):
+    job.write()
+  assert image.path.read_bytes() == before and not stored.has(piece)
+
+
+def test_the_copies_are_not_read_while_somebody_drives(image, stored, monkeypatch):
+  parked, right, read = [True], stored.right, []
+
+  def leaving(piece, pause):
+    read.append(piece['packed_sha256'])
+    parked[0] = len(read) != 3
+    return right(piece, pause)
+  monkeypatch.setattr(stored, 'right', leaving)
+  job = image.job(safe=lambda: parked[0], sleep=lambda _: parked.__setitem__(0, True), link=lambda: 'none')
+  job.write()
+  assert read[2] == read[3] and len(read) == len(image.manifest['pieces']) + 1 and image.content() == image.raw
 
 
 def test_an_incomplete_copy_still_needs_the_network_before_anything_is_erased(image, stored):
@@ -239,8 +341,9 @@ def test_the_manager_runs_it_only_while_it_is_wanted():
 
 
 def test_the_process_outlives_every_error(monkeypatch, image, store):
-  store.ask()
+  store.ask(image.release)
   monkeypatch.setattr(image_download, 'low_priority', lambda: None)
+  monkeypatch.setattr(image_download.Download, 'full', lambda *_: False)          # not the disk of this computer
   monkeypatch.setattr(image_store, 'FOLDER', store.folder)
   monkeypatch.setattr(disk, 'load_release', lambda: image.release)
   states, answers = [], [disk.DiskError('mirror'), RuntimeError('x'), image.source]

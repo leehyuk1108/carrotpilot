@@ -507,6 +507,24 @@ def run_compile(monkeypatch, m, child):
   return m.compile(RDF, 1, im.onnx_path(RDF), "stamp-1")
 
 
+@pytest.mark.parametrize("when", ["before", "as it starts"])
+def test_a_compile_does_not_start_beside_a_job_that_asked_for_room(monkeypatch, when):
+  monkeypatch.setattr(imm, "read_metadata", lambda path: stock_metadata())
+  asked = [when == "before"]
+  monkeypatch.setattr(imm, "asked_by", lambda: "jetson-disk" if asked[0] else None)
+  m = manager()
+  status, phases = m.status, []
+  def said(model, token, phase, **kw):
+    status(model, token, phase, **kw)
+    phases.append(phase)
+    asked[0] = True
+  monkeypatch.setattr(m, "status", said)
+  child = FakeChild(on_poll=lambda _: pytest.fail("the compiler started"))
+  with pytest.raises(imm.StepError, match="another job"):
+    run_compile(monkeypatch, m, child)
+  assert phases == ([] if when == "before" else ["compiling"])
+
+
 def test_stop_signal_during_compile_kills_the_child_and_leaves_a_resumable_status(monkeypatch):
   monkeypatch.setattr(imm, "read_metadata", lambda path: stock_metadata())   # the compiler is faked, the ONNX absent
   im.write_request(RDF)

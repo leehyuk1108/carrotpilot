@@ -46,7 +46,8 @@ WINDOW = 3  # Pieces in flight. Each needs its compressed and its raw size in me
 ERASED_KEPT = 4  # Registrations of erased disks
 OFFLINE_LIMIT = 20 * 60
 PAUSE_LIMIT = 60 * 60
-LEFT_P_LIMIT = 21  # 15 s away from P, and what the manager then needs to see that the car is parked again
+LEFT_P_LIMIT = 20  # 15 s away from P, and the 5 s that the manager then waits before it says parked again
+STOP_LIMIT = 21  # For the programs to exit
 OFF_LIMIT = 60  # The ignition may drop for a moment while the engine starts
 RENEW = 1
 # What the owner did not agree to. The question about LTE names the data of a phone hotspot too.
@@ -410,6 +411,7 @@ class Car:
     from openpilot.system.manager import parked
     self.parked, self.in_p, self.off, self.clock = parked, in_p, off, clock
     self.asked, self.had, self.since, self.off_since, self.failed = False, False, None, None, None
+    self.in_p_at = clock()  # Last seen. The owner started this in P.
     self.over, self.lock = threading.Event(), threading.Lock()
     self.renewing = threading.Thread(target=self._watch, daemon=True)
 
@@ -432,13 +434,12 @@ class Car:
   def watch(self):
     with self.lock:
       self.parked.renew_request(self.parked.JETSON_DISK)
-      if self.asked:
-        self._look()
+      self._look()
 
   def _look(self):
     now, state = self.clock(), None
     if self.off():
-      self.since = None
+      self.since, self.in_p_at = None, now
       self.off_since = now if self.off_since is None else self.off_since
       if now - self.off_since > OFF_LIMIT:
         self.in_p = False  # A job with the car off by now. Turning the car on again only pauses it.
@@ -446,24 +447,35 @@ class Car:
     self.off_since = None
     if self.in_p:
       state = self.parked.read_state()
-      if state and state.get('allowed') and state.get('room') and self.parked.stopped_for(state) == self.parked.JETSON_DISK:
+      if now - self.in_p_at > LEFT_P_LIMIT:  # Also when the car is in P again by now
+        self.failed = self.failed or ('drove' if state or self.had else 'programs')
+      if not (state and state.get('parked')):
+        self.since = None
+        return False, state
+      self.in_p_at = now
+      if state.get('allowed') and state.get('room') and self.parked.stopped_for(state) == self.parked.JETSON_DISK:
         self.had, self.since = True, None
-        return True, state
-      self.since = now if self.since is None else self.since
-      if now - self.since > LEFT_P_LIMIT:
-        self.failed = 'drove' if self.had else 'programs'
+        return not self.failed, state
+      if self.asked:
+        self.since = now if self.since is None else self.since
+        if now - self.since > STOP_LIMIT:
+          self.failed = self.failed or 'programs'
     return False, state
 
   def ready(self):
     with self.lock:
+      self.asked = True  # From here on it also counts when the programs do not stop.
       ready, state = self._look()
       if self.failed:
         raise DiskError(self.failed)
-      if not ready and state and state.get('parked') and not state.get('compile_now'):
-        if not self.asked and compiling():
+      if not ready and state and state.get('parked') and not state.get('compile_now') and self.parked.asked_by() != self.parked.JETSON_DISK:
+        # Again after every pause: a compile may have started with the car off. And again after the request, because one
+        # may have started in between. The compiler looks for this request before it starts.
+        if not compiling():
+          self.parked.request_compile_now(job=self.parked.JETSON_DISK)
+        if compiling():
+          self.parked.end_request(self.parked.JETSON_DISK)
           raise DiskError('compiling')
-        self.asked = True
-        self.parked.request_compile_now(job=self.parked.JETSON_DISK)
       return ready
 
 
@@ -533,24 +545,24 @@ class Job:
       except Left:
         continue
 
+  def car(self):
+    try:
+      return None if self.safe() else 'programs' if self.in_p() else 'car'
+    except DiskError:
+      self.source.halt = True  # The end of this job waits for the downloads that still run.
+      raise
+
   def gate(self, online=False, shed=lambda: None):
     """Returns when writing is allowed, with the seconds that it waited. The disk stays consistent however long this takes.
     "shed" lets go of the downloaded data when the driving programs come back and need the memory."""
     since = None
     while True:
-      reason, asked = None, online() if callable(online) else online
-      if asked:
-        link = self.link()  # Slow, so before the look at the car.
-        if link in self.refused:
-          reason = link
-        elif link == 'none':
-          reason = 'offline'
-      try:
-        if not self.safe():
-          reason = 'programs' if self.in_p() else 'car'
-      except DiskError:
-        self.source.halt = True  # The end of this job waits for the downloads that still run.
-        raise
+      asked, reason = online() if callable(online) else online, self.car()
+      if asked and reason is None:
+        link = self.link()
+        reason = self.car()  # That took a while.
+        if reason is None:
+          reason = link if link in self.refused else 'offline' if link == 'none' else None
       if asked or reason or self.stopping:  # Without a look at the network this cannot let downloads go on.
         self.source.halt = reason is not None or self.stopping
       if reason in ('programs', 'car'):
@@ -663,19 +675,39 @@ class Job:
         for _, future in running:
           future.cancel()
 
+  def read_copies(self, pieces):
+    """What the comma has already. A damaged copy that turns up in the middle would leave an SSD that starts nothing
+    until there is a network again, so all of them are read before anything is erased."""
+    store = self.source.store
+    if store is None:
+      return
+    copies = {piece['packed_sha256']: piece for piece in pieces if store.has(piece)}.values()
+    self.begin('check', sum(piece['packed_size'] for piece in copies))
+    for piece in copies:
+      if not self.steady(lambda piece=piece: store.right(piece, lambda _: self.still())):
+        store.drop(piece)
+      self.advance(piece['packed_size'])
+
   def write(self):
     pieces = self.manifest['pieces']
     kept = set()
     if self.resumable():
       kept = self.kept()
-    online = self.source.lacks([piece for i, piece in enumerate(pieces) if i not in kept])
     todo, ready = [i for i in range(len(pieces)) if i not in kept], []
-    self.gate(online=online)  # Nothing is erased before the download can really start.
-    while todo and not ready:
-      ready.append(self.patiently(lambda: self.source.piece(pieces[todo[0]]), lambda: self.source.lacks([pieces[todo[0]]])))
-      self.gate(online=online, shed=ready.clear)  # The first download may have taken a while.
+    self.read_copies([pieces[i] for i in todo])
+    online = self.source.lacks([pieces[i] for i in todo])
     before = layout.parse(self.device.read(0, layout.HEAD))
-    self.steady(lambda: self.device.erase_tables(self.marker()), shed=ready.clear)
+    self.gate(online=online)  # Nothing is erased before the download can really start.
+    while True:
+      while todo and not ready:
+        ready.append(self.patiently(lambda: self.source.piece(pieces[todo[0]]), lambda: self.source.lacks([pieces[todo[0]]])))
+        self.gate(online=online, shed=ready.clear)  # The first download may have taken a while.
+      try:
+        self.still()
+        self.device.erase_tables(self.marker())
+        break
+      except Left:  # In a drive the first piece goes too, and then the network has to be there again.
+        self.gate(online=online, shed=ready.clear)
     if before:
       self.erased(before['guid'])
     self.begin('write', sum(p['size'] for p in pieces))
@@ -735,8 +767,9 @@ class Job:
 
 # ---- This comma's identity on the new disk
 
-def looked_at(command, gate, limit=900):
-  """A check that can take minutes. It ends with the job, and not long after the owner drove off."""
+def looked_at(command, still, limit=900):
+  """A check that can take minutes. It ends as soon as "still" raises: with the job, or when the driving programs need the
+  memory and the processor again."""
   started = time.monotonic()
   with subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as process:
     try:
@@ -744,7 +777,7 @@ def looked_at(command, gate, limit=900):
         try:
           return process.wait(1)
         except subprocess.TimeoutExpired:
-          gate()
+          still()
         if time.monotonic() - started > limit:
           raise DiskError('unreliable', 'filesystem check takes too long')
     finally:
@@ -753,7 +786,7 @@ def looked_at(command, gate, limit=900):
 
 
 @contextlib.contextmanager
-def mounted(device, device_path, offset, size, gate=lambda: None):
+def mounted(device, device_path, offset, size, steady=lambda action: action(), still=lambda: None):
   """The root filesystem alone, through a loop device. No partition table is needed or read. The kernel does not give the
   name of an open disk to another one, and the first page has to be the one that this job wrote."""
   WORK.mkdir(mode=0o700, exist_ok=True)
@@ -770,8 +803,7 @@ def mounted(device, device_path, offset, size, gate=lambda: None):
       os.sync()
     finally:
       run('umount', str(folder), timeout=300)
-    gate()  # The check takes a while.
-    if looked_at(['e2fsck', '-fn', loop], gate):
+    if steady(lambda: looked_at(['e2fsck', '-fn', loop], still)):
       raise DiskError('unreliable', 'filesystem check')
   finally:
     subprocess.run(['losetup', '-d', loop], capture_output=True, timeout=60)
@@ -793,22 +825,26 @@ def replace_once(path, old, new, count=1):
   put(path, body.replace(old, new), path.stat().st_mode & 0o777)
 
 
-def personalize(root, manifest, guids, name, host_key, comma_key, comma_fingerprint):
+def personalize(root, manifest, guids, name, host_key, comma_key, comma_fingerprint, gate=lambda: None):
   """Everything that differs between two disks made from one image. The image itself holds no key."""
   start = {p['number']: p['guid'] for p in manifest['partitions']}
   own = manifest['root']
   for relative, count in manifest['root_guid_in'].items():
+    gate()
     replace_once(root / relative, start[own], guids[own], count)
   esp = manifest.get('esp')
   if esp:
+    gate()
     replace_once(root / 'etc/fstab', start[esp], guids[esp])
-  put(root / 'etc/machine-id', uuid.uuid4().hex + '\n', 0o444)
   folder = root / TARGET
   if (folder / 'host_key').exists():
     raise DiskError('image', 'already has a key')
-  put(folder / 'host_key', host_key, 0o600)
-  put(folder / 'authorized_keys', f'restrict,pty,from="192.168.60.1,192.168.55.100" {comma_key}\n')
-  put(folder / 'identity', json.dumps({'board': name, 'user': USER, 'comma': comma_fingerprint}, sort_keys=True))
+  for path, data, mode in ((root / 'etc/machine-id', uuid.uuid4().hex + '\n', 0o444),
+                           (folder / 'host_key', host_key, 0o600),
+                           (folder / 'authorized_keys', f'restrict,pty,from="192.168.60.1,192.168.55.100" {comma_key}\n', 0o644),
+                           (folder / 'identity', json.dumps({'board': name, 'user': USER, 'comma': comma_fingerprint}, sort_keys=True), 0o644)):
+    gate()
+    put(path, data, mode)
 
 
 def as_comma():
@@ -894,9 +930,8 @@ def finish(job, path, state):
     bootable = True
 
   try:
-    with mounted(device, path, growing['start'] * layout.SECTOR, manifest['root_size'], job.gate) as root:
-      job.gate()
-      personalize(root, manifest, guids, name, private, comma, receipt['comma'])
+    with mounted(device, path, growing['start'] * layout.SECTOR, manifest['root_size'], job.steady, job.still) as root:
+      personalize(root, manifest, guids, name, private, comma, receipt['comma'], job.gate)
     device.flush()
     job.gate()
     job.begin('finish')

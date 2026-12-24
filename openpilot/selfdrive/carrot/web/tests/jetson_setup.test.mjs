@@ -241,7 +241,7 @@ test("the files can be downloaded ahead, after one popup that names LTE and the 
 });
 
 test("a finished download asks for the SSD, once, and then needs no network", async () => {
-  const done = { state: "done", version: "1", done: 3.7e9, total: 3.7e9 };
+  const done = { state: "done", version: "1", done: 3.7e9, total: 3.7e9, stored: 3.7e9 };
   const { context, element, log, settle } = page({ replies: [{ ...idle, image: getting }, { ...idle, image: done, look: { ...look, network: "none", image: { ...image, stored: true } } }] });
   await settle();
   assert.deepEqual(log.toasts, []);
@@ -255,6 +255,36 @@ test("a finished download asks for the SSD, once, and then needs no network", as
   assert.deepEqual(log.posts, [{ action: "disk-start", confirmed: true, disk: "sdg", token: "a".repeat(32) }]);
   await element("jetsonDiskPanel").all().find((item) => item.textContent === "받은 파일 지우기 (3.7 GB)").onclick();
   assert.equal(log.posts.at(-1).action, "image-delete");
+});
+
+test("the files can still be stopped and deleted after an SSD job ended", async () => {
+  const done = { state: "done", version: "1", done: 3.7e9, total: 3.7e9, stored: 3.7e9 };
+  for (const state of ["done", "error", "cancelled"]) {
+    const disk = { state, code: "drove", stage: "write", disk: { vendor: "Samsung", model: "SSD 980", size: 1e12 } };
+    for (const [files, words] of [[getting, "멈추기"], [done, "받은 파일 지우기 (3.7 GB)"]]) {
+      const { context, element, settle } = page({ replies: [{ ...idle, disk, image: files, look }] });
+      await settle();
+      context.toggleJetsonDisk();
+      await settle();
+      assert.ok(element("jetsonDiskPanel").all().find((item) => item.onclick && item.textContent === words), `${state}: ${words}`);
+    }
+  }
+});
+
+test("files of an older version count for nothing but can be deleted", async () => {
+  const old = { state: "none", version: "2", done: 0, total: 3.7e9, stored: 3.8e9 };
+  const { context, element, log, settle } = page({ replies: [{ ...idle, image: old, look: { ...look, network: "mobile", image: { ...image, download: 3.7e9 } } }] });
+  await settle();
+  context.toggleJetsonDisk();
+  await settle();
+  const button = (words) => element("jetsonDiskPanel").all().find((item) => item.onclick && item.textContent === words);
+  assert.match(element("jetsonDiskPanel").words(), /새 버전으로 바뀌었어요/);
+  assert.ok(button("받은 파일 지우기 (3.8 GB)"));
+  await button("파일 미리 받기").onclick();
+  await settle();
+  await button("젯슨 SSD로 만들기").onclick();
+  assert.match(log.confirms[0][0], /약 3\.7 GB/);
+  assert.match(log.confirms[1][0], /약 3\.7 GB/);
 });
 
 test("other pages look only while a download runs, and a paused or refused one says why", async () => {
