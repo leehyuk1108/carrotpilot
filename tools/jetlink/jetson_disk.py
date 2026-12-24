@@ -1,4 +1,4 @@
-"""Comma only, root. Turn a USB SSD into a ready Jetson disk while the car is off.
+"""Comma only, root. Turn a USB SSD into a ready Jetson disk while the car is off, or in P with the driving programs stopped.
 
 The image is downloaded in pinned pieces and written as it arrives, so the comma never stores it. The partition table is
 the last thing written: a disk that was interrupted does not boot. Starting again keeps every piece that is already right.
@@ -21,6 +21,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import uuid
 
@@ -44,6 +45,9 @@ WINDOW = 3  # Pieces in flight. Each needs its compressed and its raw size in me
 ERASED_KEPT = 4  # Registrations of erased disks
 OFFLINE_LIMIT = 20 * 60
 PAUSE_LIMIT = 60 * 60
+LEFT_P_LIMIT = 15  # Longer than the manager needs to see that the car is parked again
+OFF_LIMIT = 60  # The ignition may drop for a moment while the engine starts
+RENEW = 3
 TARGET = 'opt/hl-jetson-usb'
 USER = 'jetlink'
 
@@ -287,7 +291,7 @@ class Source:
 
   def __init__(self, release, origin, opener):
     self.release, self.origin, self.opener = release, origin, opener
-    self.halt = False  # Set while the owner drives or the comma is on mobile data: running downloads end at once.
+    self.halt = False  # Set while the owner drives or did not agree to this network: running downloads end at once.
 
   def _get(self, name, limit):
     if self.halt:
@@ -343,13 +347,75 @@ def car_off():
   return v3_usb.offroad()
 
 
+def car_parked():
+  """In P with the ignition on. A comma that loses its power with the ignition can only do it here."""
+  from tools.jetlink import v3_usb  # noqa: TID251
+  return v3_usb.stopped() and not v3_usb.offroad()
+
+
+class Car:
+  """When the disk may be written: with the car off, or, once the owner agreed, in P while the manager keeps the driving
+  models, the cameras and everything else that is large stopped for this job (openpilot/system/manager/parked.py).
+
+  Leaving P starts them again at once. The job then ends instead of waiting: in the next stop it would take the driving
+  programs away again without anybody asking."""
+
+  def __init__(self, in_p=False, *, off=car_off, clock=time.monotonic):
+    from openpilot.system.manager import parked
+    self.parked, self.in_p, self.off, self.clock = parked, in_p, off, clock
+    self.had, self.since, self.off_since = False, None, None
+    self.over, self.lock = threading.Event(), threading.Lock()
+    self.renewing = threading.Thread(target=self._renew, daemon=True)
+
+  def __enter__(self):
+    if self.in_p:
+      self.renewing.start()
+    return self
+
+  def __exit__(self, *_):
+    self.over.set()
+    if self.renewing.is_alive():
+      self.renewing.join(5)  # Or it could write the request again right after this removes it.
+    self.parked.end_request(self.parked.JETSON_DISK)
+
+  def _renew(self):
+    """In a thread of its own, because one step of the job can take minutes."""
+    while not self.over.wait(RENEW):
+      with self.lock:
+        self.parked.renew_request(self.parked.JETSON_DISK)
+
+  def ready(self):
+    if self.off():
+      self.since = None
+      self.off_since = self.clock() if self.off_since is None else self.off_since
+      if self.clock() - self.off_since > OFF_LIMIT:
+        self.in_p = False  # A job with the car off by now. Turning the car on again only pauses it.
+      return True
+    self.off_since = None
+    if not self.in_p:
+      return False
+    state = self.parked.read_state()
+    if state and state.get('allowed') and self.parked.stopped_for(state) == self.parked.JETSON_DISK:
+      self.had, self.since = True, None
+      return True
+    now = self.clock()
+    self.since = now if self.since is None else self.since
+    if now - self.since > LEFT_P_LIMIT:
+      raise DiskError('drove' if self.had else 'programs')
+    if state and state.get('parked') and not state.get('compile_now'):
+      with self.lock:
+        self.parked.request_compile_now(job=self.parked.JETSON_DISK)
+    return False
+
+
 # ---- The job
 
 class Job:
-  def __init__(self, disk, device, source, manifest=None, *, safe=car_off, link=network, metered=False, publish=None,
+  def __init__(self, disk, device, source, manifest=None, *, safe=car_off, link=network, data='wifi', in_p=lambda: False, publish=None,
                erased=None, clock=time.monotonic, sleep=time.sleep):
     self.disk, self.device, self.source, self.manifest = disk, device, source, manifest
-    self.safe, self.link, self.metered = safe, link, metered
+    self.safe, self.link, self.in_p = safe, link, in_p
+    self.refused = {'wifi': ('metered', 'mobile'), 'metered': ('mobile',), 'mobile': ()}[data]  # What the owner did not agree to
     self.clock, self.sleep = clock, sleep
     self.publish_to = publish or (lambda value: None)
     self.erased = erased or (lambda table: None)
@@ -379,7 +445,7 @@ class Job:
     self.last_publish = now
     self.publish_to({'state': state, 'stage': self.stage, 'done': self.done, 'total': self.total, 'rate': self.rate,
                      'reason': self.reason, 'disk': {key: self.disk[key] for key in ('vendor', 'model', 'size')},
-                     'version': self.source.release['version'], **extra})
+                     'version': self.source.release['version'], 'in_p': self.in_p(), **extra})
 
   # -- Waiting for the conditions
 
@@ -390,12 +456,16 @@ class Job:
       reason = None
       if online:
         link = self.link()  # Slow, so before the look at the car.
-        if link == 'mobile' or (link == 'metered' and not self.metered):
+        if link in self.refused:
           reason = link
         elif link == 'none':
           reason = 'offline'
-      if not self.safe():
-        reason = 'car'
+      try:
+        if not self.safe():
+          reason = 'programs' if self.in_p() else 'car'
+      except DiskError:
+        self.source.halt = True  # The end of this job waits for the downloads that still run.
+        raise
       self.source.halt = reason is not None or self.stopping
       if self.stopping:
         raise Cancelled
@@ -794,7 +864,7 @@ def status():
     job.update(state='error', code='stopped')
   # A look at the disk would only disturb the writer.
   release = load_release()
-  return {'job': job, 'active': active, 'disks': [] if active else look(), 'car_off': car_off(), 'network': network(),
+  return {'job': job, 'active': active, 'disks': [] if active else look(), 'car_off': car_off(), 'parked': car_parked(), 'network': network(),
           'image': release and {'version': release['version'], 'download': release.get('download'), 'smallest': release.get('smallest')}}
 
 
@@ -818,10 +888,16 @@ def start(body):
     raise DiskError('image', 'not released')
   if running():
     raise DiskError('running')
-  if not car_off():
-    raise DiskError('car')
+  in_p = not car_off()
+  if in_p:  # The page has told the owner that the driving programs stop.
+    if body.get('in_p') is not True or not car_parked():
+      raise DiskError('car')
+    from openpilot.system.manager import parked
+    if parked.stopped_for(parked.read_state()) is not None:
+      raise DiskError('compiling')
+  data = next((kind for kind in ('mobile', 'metered') if body.get(kind) is True), 'wifi')
   link = network()
-  if link in ('mobile', 'none'):
+  if link == 'none' or (link == 'mobile' and data != 'mobile'):
     raise DiskError('mobile' if link == 'mobile' else 'offline')
   disk = choose(name, token)
   entry = next((d for d in look() if d['name'] == name), None)
@@ -830,10 +906,10 @@ def start(body):
   if release.get('smallest') and disk['size'] < release['smallest']:
     raise DiskError('small')
   save_status({'state': 'running', 'stage': 'check', 'done': 0, 'total': 0, 'disk': {k: disk[k] for k in ('vendor', 'model', 'size')},
-               'version': release['version']})
+               'version': release['version'], 'in_p': in_p})
   subprocess.run(['systemctl', 'reset-failed', UNIT], capture_output=True, timeout=20)
   run('systemd-run', '--unit=' + UNIT, '--collect', '-p', 'Nice=10', '-p', 'CPUAffinity=0-3', '-p', 'TimeoutStopSec=120', '-p', 'KillMode=mixed',
-      '--working-directory=/', sys.executable, '-B', str(Path(__file__).resolve()), 'run', name, token, 'metered' if body.get('metered') is True else 'wifi')
+      '--working-directory=/', sys.executable, '-B', str(Path(__file__).resolve()), 'run', name, token, data, 'in-p' if in_p else 'off')
   return {'started': True}
 
 
@@ -842,10 +918,10 @@ def cancel():
   return {'stopped': True}
 
 
-def execute(name, token, metered):
+def execute(name, token, data, in_p=False):
   """The transient service itself."""
   job, device = None, None
-  with LOCK.open('a') as lock:
+  with LOCK.open('a') as lock, Car(in_p) as car:
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     try:
       release = load_release()
@@ -857,7 +933,8 @@ def execute(name, token, metered):
         raise DiskError('changed')
       if fingerprint(disk, device.read(0, layout.HEAD)) != token:
         raise DiskError('changed')
-      job = Job(disk, device, source_for(release), metered=metered, publish=save_status, erased=lambda table: forget(STATE, disk, table))
+      job = Job(disk, device, source_for(release), safe=car.ready, in_p=lambda: car.in_p, data=data, publish=save_status,
+                erased=lambda table: forget(STATE, disk, table))
 
       def stop(*_):
         job.stopping = True
@@ -895,9 +972,9 @@ def main():
   if os.geteuid() != 0:
     parser.error('Run as root')
   if args.action == 'run':
-    if len(args.args) != 3:
-      parser.error('run needs DISK TOKEN NETWORK')
-    execute(args.args[0], args.args[1], args.args[2] == 'metered')
+    if len(args.args) != 4:
+      parser.error('run needs DISK TOKEN NETWORK CAR')
+    execute(*args.args[:3], in_p=args.args[3] == 'in-p')
     return
   try:
     if args.action == 'status':

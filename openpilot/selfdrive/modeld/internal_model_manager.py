@@ -27,7 +27,7 @@ from typing import Any
 
 from openpilot.selfdrive.modeld import internal_model as im
 from openpilot.selfdrive.modeld.internal_model_onnx import read_metadata
-from openpilot.system.manager.parked import clear_compile_now, ignition_on, read_state
+from openpilot.system.manager.parked import COMPILE, clear_compile_now, ignition_on, read_state, stopped_for
 
 POLL_SECONDS = 2.0
 NETWORK_RETRY_SECONDS = 30.0
@@ -251,9 +251,10 @@ class Manager:
     return ignition_on(self.car_state())
 
   def allowed(self) -> bool:
-    """The car off, or parked in P with the ignition on, as the manager said within the last 2 s."""
+    """The car off, or parked in P with the ignition on, as the manager said within the last 2 s. Not while everything
+    is stopped for another job: its memory is not free for a compile."""
     state = self.car_state()
-    return bool(state and state.get("allowed"))
+    return bool(state and state.get("allowed") and stopped_for(state) in (None, COMPILE))
 
   # --- deferred to the next drive or the ignition off -----------------------------------------------------------
   def defer(self, detail: str, code: str = "deferred") -> StepError:
@@ -277,7 +278,7 @@ class Manager:
   def compile_now(self, state: dict | None = None) -> bool:
     """Carrot Web asked to compile now and the manager stopped the driving models for it (still parked)."""
     state = self.car_state() if state is None else state
-    return bool(state and state.get("compile_now") and state.get("allowed"))
+    return bool(state and stopped_for(state) == COMPILE and state.get("allowed"))
 
   def check_continue(self) -> None:
     if self.stopping:

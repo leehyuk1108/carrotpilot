@@ -1658,6 +1658,20 @@ def test_compile_now_stops_waiting_and_clears_the_request_when_done(monkeypatch,
   assert im.read_json(im.status_path())["phase"] == "ready"
 
 
+def test_the_room_of_a_jetson_ssd_is_not_a_compile_now(monkeypatch):
+  cleared = []
+  monkeypatch.setattr(imm, "clear_compile_now", lambda: cleared.append(1))
+  im.write_request(RDF)
+  state = {**ParkedCar(compile_now=True)(), "job": "jetson-disk"}
+  m, calls = imm.Manager(lambda: state, cameras=[CAM]), []
+  fake_pipeline(monkeypatch, m, calls)
+  assert not m.compile_now() and not m.allowed()
+  m.step()
+  assert "compile" not in calls and not cleared   # it neither compiles in there nor ends it
+  state["job"] = "compile"
+  assert m.compile_now() and m.allowed()
+
+
 def test_compile_now_waits_for_the_stopped_models_memory_then_compiles(monkeypatch):
   monkeypatch.setattr(imm, "wait_modeld_stopped", lambda deadline, check, quiet_s=1.0: True)   # the manager stopped modeld
   monkeypatch.setattr(imm, "read_metadata", lambda path: stock_metadata())

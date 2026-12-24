@@ -21,6 +21,7 @@ from openpilot.system.hardware import HARDWARE
 from openpilot.system.ui.lib.multilang import tr, trn, tr_noop
 from openpilot.selfdrive.selfdrived import alert_presentation
 from openpilot.selfdrive.selfdrived.fast_car_warning import signaled_fast_car
+from openpilot.system.manager.parked import JETSON_DISK, read_state as read_parked_state, stopped_for
 
 AlertSize = log.SelfdriveState.AlertSize
 AlertStatus = log.SelfdriveState.AlertStatus
@@ -307,6 +308,23 @@ def startup_master_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubM
     branch = "replay"
 
   return StartupAlert("WARNING: This branch is not tested", branch, alert_status=AlertStatus.userPrompt)
+
+def programs_stopped_title() -> str:
+  """What the driving models are stopped for in P (system/manager/parked.py)."""
+  return "젯슨 SSD 만드는 중" if stopped_for(read_parked_state()) == JETSON_DISK else "주행 모델 컴파일 중"
+
+
+def programs_stopped_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int, personality) -> Alert:
+  return Alert(
+    programs_stopped_title(),
+    "끝날 때까지 오픈파일럿을 못 켜요",
+    AlertStatus.normal, AlertSize.mid,
+    Priority.LOW, VisualAlert.none, AudibleAlert.none, .2)
+
+
+def programs_stopped_no_entry(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int, personality) -> Alert:
+  return NoEntryAlert(programs_stopped_title())
+
 
 def below_engage_speed_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int, personality) -> Alert:
   return NoEntryAlert(tr("Drive above {speed} to engage").format(speed=get_display_speed(CP.minEnableSpeed, metric)))
@@ -829,12 +847,8 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
   # Then, until the restarted model's history is full (InternalModelSwitching, which also refuses engaging and keeps
   # AlwaysLateral off), compileNowRestarting says why nothing steers yet.
   EventName.compileNowActive: {
-    ET.PERMANENT: Alert(
-      "주행 모델 컴파일 중",
-      "끝날 때까지 오픈파일럿을 못 켜요",
-      AlertStatus.normal, AlertSize.mid,
-      Priority.LOW, VisualAlert.none, AudibleAlert.none, .2),
-    ET.NO_ENTRY: NoEntryAlert("주행 모델 컴파일 중"),
+    ET.PERMANENT: programs_stopped_alert,
+    ET.NO_ENTRY: programs_stopped_no_entry,
   },
   EventName.compileNowRestarting: {
     ET.PERMANENT: Alert(

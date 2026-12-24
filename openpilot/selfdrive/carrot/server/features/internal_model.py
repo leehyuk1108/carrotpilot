@@ -27,10 +27,9 @@ def _params_bool(params: Any | None, key: str) -> bool:
     return False
 
 
-def _compile_now_active() -> bool:
-  """The manager stopped the driving models for a compile-now request (system/manager/parked.py)."""
-  state = _parked_state.read_state(max_age=_parked_state.WEB_STALE_S)
-  return bool(state and state.get("compile_now"))
+def _stopped_for() -> str | None:
+  """The job the manager stopped the driving models for: a compile, or making a Jetson SSD (system/manager/parked.py)."""
+  return _parked_state.stopped_for(_parked_state.read_state(max_age=_parked_state.WEB_STALE_S))
 
 
 def _request_compile_now() -> bool:
@@ -48,7 +47,7 @@ def build_payload(params: Any | None = None) -> dict[str, Any]:
   engaged = _params_bool(params, "IsEngaged")
   parked = _parked_fresh()  # in P with the ignition on (manager, system/manager/parked.py)
   allowed = _web_allowed(not onroad)   # the car off, or parked
-  compile_now = _compile_now_active()
+  stopped_for = _stopped_for()
   live_switch = _params_bool(params, "InternalModelLiveSwitch")
   downloaded, total = status.get("downloaded_bytes"), status.get("total_bytes")
   progress = None
@@ -83,9 +82,9 @@ def build_payload(params: Any | None = None) -> dict[str, Any]:
     "live_switch": live_switch,
     "can_select": live_switch or (allowed and not engaged),
     # the compile waits for memory with the ignition on: offer to stop the driving models and compile now (in P)
-    "compile_now": compile_now,
+    "compile_now": stopped_for == _parked_state.COMPILE,
     # (this request's own deferral, not one left from an earlier selection; never with an eGPU, system/manager/parked.py)
-    "can_compile_now": (parked and not engaged and not compile_now and not requested.stock
+    "can_compile_now": (parked and not engaged and stopped_for is None and not requested.stock
                         and status.get("phase") == "error" and status.get("error_code") == "deferred"
                         and status.get("token") == im.request_token()
                         and not any(_params_bool(params, key) for key in _parked_state.EGPU_PARAMS)),

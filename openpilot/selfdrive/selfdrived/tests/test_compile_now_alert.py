@@ -10,9 +10,23 @@ EventName = log.OnroadEvent.EventName
 AudibleAlert = car.CarControl.HUDControl.AudibleAlert
 
 
+def shown(kind):
+  return EVENTS[EventName.compileNowActive][kind](None, None, None, True, 0, None)
+
+
+def test_it_names_the_job(tmp_path, monkeypatch):
+  path = str(tmp_path / "parked.json")
+  monkeypatch.setattr(parked, "state_path", lambda: path)
+  parked.publish(True, True, True, path=path, compile_now=True, job=parked.JETSON_DISK)
+  assert shown(ET.PERMANENT).alert_text_1 == "젯슨 SSD 만드는 중"
+  assert shown(ET.NO_ENTRY).alert_text_2 == "젯슨 SSD 만드는 중"
+  parked.publish(True, True, True, path=path, compile_now=True)
+  assert shown(ET.PERMANENT).alert_text_1 == "주행 모델 컴파일 중" == shown(ET.NO_ENTRY).alert_text_2
+
+
 def test_event_is_a_silent_notice_that_blocks_engaging():
   assert set(EVENTS[EventName.compileNowActive]) == {ET.PERMANENT, ET.NO_ENTRY}
-  alert = EVENTS[EventName.compileNowActive][ET.PERMANENT]
+  alert = shown(ET.PERMANENT)
   assert alert.audible_alert == AudibleAlert.none and alert.priority == Priority.LOW
   assert alert.alert_text_1 == "주행 모델 컴파일 중" and "못 켜요" in alert.alert_text_2
   restarting = EVENTS[EventName.compileNowRestarting]

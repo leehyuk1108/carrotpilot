@@ -187,6 +187,54 @@ def test_compile_now_holds_only_while_parked_in_the_same_drive(tmp_path, monkeyp
   assert not gate.update(True, drive, t + COMPILE_NOW_MAX_S + 1, req)   # a forgotten request expires
 
 
+def test_making_a_jetson_ssd_keeps_its_room_only_while_the_job_renews_it(tmp_path):
+  state, req = str(tmp_path / "s.json"), str(tmp_path / "r.json")
+  disk, t = parked.JETSON_DISK, time.monotonic()
+  publish(True, True, True, path=state, now=t)
+  drive = read_state(state)["drive"]
+  assert request_compile_now(req, state, job=disk)
+  gate = CompileNow()
+  assert gate.update(True, drive, t + 0.5, req) and gate.job == disk
+  publish(True, True, True, path=state, now=t, compile_now=True, job=gate.job)
+  assert parked.stopped_for(read_state(state)) == disk
+  assert not request_compile_now(req, state)                       # a compile cannot take it over
+  assert not parked.renew_request(parked.COMPILE, req, state)
+  assert parked.renew_request(disk, req, state)                    # as long as this goes on, there is no other end
+  parked.end_request(parked.COMPILE, req)
+  assert gate.update(True, drive, time.monotonic(), req)           # somebody else's request stays
+  assert not gate.update(True, drive, time.monotonic() + parked.JOB_STALE_S + 1, req) and gate.job is None   # a killed job
+  assert not parked.renew_request(disk, req, state)                # and it cannot bring it back by renewing
+  assert request_compile_now(req, state, job=disk)
+  parked.end_request(disk, req)
+  assert not gate.update(True, drive, time.monotonic(), req)
+  assert request_compile_now(req, state, job=disk)
+  assert not gate.update(False, drive, time.monotonic(), req)      # leaving P
+  assert not parked.renew_request(disk, req, state)
+
+
+def test_a_compile_outlives_the_renewal_limit_and_unknown_jobs_get_nothing(tmp_path):
+  state, req = str(tmp_path / "s.json"), str(tmp_path / "r.json")
+  t = time.monotonic()
+  publish(True, True, True, path=state, now=t)
+  drive, gate = read_state(state)["drive"], CompileNow()
+  assert request_compile_now(req, state)
+  assert gate.update(True, drive, t + parked.JOB_STALE_S + 60, req) and gate.job == parked.COMPILE
+  parked._write_json(req, {"drive": drive, "t": t})                # written by an older Carrot Web
+  assert gate.update(True, drive, t, req) and gate.job == parked.COMPILE
+  parked._write_json(req, {"drive": drive, "t": t, "job": "other"})
+  assert not gate.update(True, drive, t, req)
+
+
+def test_a_request_belongs_to_the_manager_not_to_root(tmp_path, monkeypatch):
+  """/dev/shm is sticky: the manager (comma) could not remove a file that root's job left there."""
+  state, req = str(tmp_path / "s.json"), str(tmp_path / "r.json")
+  publish(True, True, True, path=state)
+  owners = []
+  monkeypatch.setattr(parked.os, "chown", lambda path, uid, gid: owners.append((uid, gid)))
+  assert request_compile_now(req, state, job=parked.JETSON_DISK) and parked.renew_request(parked.JETSON_DISK, req, state)
+  assert owners == [(parked.os.stat(state).st_uid, -1)] * 2
+
+
 def test_the_state_says_compile_now_only_while_parked(tmp_path):
   path = str(tmp_path / "parked.json")
   publish(True, True, True, path=path, compile_now=True)

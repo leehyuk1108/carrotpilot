@@ -288,19 +288,19 @@ def manager_thread(update_status: UpdateStatus) -> None:
     # job starts and stops in the same loop as the gear change; the state file is rewritten every loop so its readers
     # stop on their own if this loop stalls (system/manager/parked.py).
     parked = parked_gate.update(started, sm, now)
-    # Compile now (Carrot Web): while parked, everything that frees real memory stops to make room for it. Not with an
-    # eGPU (parked.py).
+    # Compile now and making a Jetson SSD (Carrot Web): while parked, everything that frees real memory stops to make
+    # room for it. Not with an eGPU (parked.py).
     boost = compile_now.update(parked, track_drive(started, ignition, now), now, egpu=egpu_in_use(params))
     if boost:
       # Before the models stop: nothing engages or actuates until the restarted modeld has a fresh history and clears
       # it (modeld.LiveSwitch). Written every loop while it lasts; the manager never clears it.
       params.put_bool(BLOCK_PARAM, True)
-    publish_parked(started, ignition, parked, known=sm.seen['deviceState'], now=now, compile_now=boost)
+    publish_parked(started, ignition, parked, known=sm.seen['deviceState'], now=now, compile_now=boost, job=compile_now.job)
     if parked != parked_prev:
       cloudlog.warning(f"parked with ignition on: {parked}")
       parked_prev = parked
     if boost != compile_now_prev:
-      cloudlog.warning(f"compile now, {len(COMPILE_NOW_STOPS)} processes {'stopped' if boost else 'back'}")
+      cloudlog.warning(f"compile now ({compile_now.job}), {len(COMPILE_NOW_STOPS)} processes {'stopped' if boost else 'back'}")
       if not boost:
         finish_stops([managed_processes[name] for name in COMPILE_NOW_STOPS])
       compile_now_prev = boost

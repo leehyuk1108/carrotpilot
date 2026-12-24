@@ -74,11 +74,11 @@ def test_a_look_opens_no_disk_while_a_job_is_writing(paths):
 
   async def runner(tool, action, body=None):
     calls.append(action)
-    return {'ok': True, 'disks': [], 'car_off': True, 'network': 'wifi', 'image': None, 'job': None, 'active': False}
+    return {'ok': True, 'disks': [], 'car_off': True, 'parked': False, 'network': 'wifi', 'image': None, 'job': None, 'active': False}
 
   async def scenario(client, headers, value):
     value = await (await client.get('/api/jetson/setup?look=1')).json()
-    assert value['look'] == {'disks': [], 'car_off': True, 'network': 'wifi', 'image': None} and calls == ['status']
+    assert value['look'] == {'disks': [], 'car_off': True, 'parked': False, 'network': 'wifi', 'image': None} and calls == ['status']
     setup.STATUS['disk'].write_text(json.dumps({'state': 'running', 'stage': 'write', 'updated': time.monotonic()}))
     value = await (await client.get('/api/jetson/setup?look=1')).json()
     assert 'look' not in value and value['disk']['state'] == 'running' and calls == ['status']

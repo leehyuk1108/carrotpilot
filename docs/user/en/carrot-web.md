@@ -414,13 +414,17 @@ notice for physical validation limits of each installation path.
 
 Turns an SSD into a Jetson disk on the comma itself, without a computer. The same SSD works in a Jetson Orin NX and an Orin Nano 8GB. It is under **Tools → Jetson → Make a Jetson SSD**.
 
-1. Turn the car off and connect the comma to Wi-Fi. It downloads about 3.7 GB, and nothing over LTE. The SSD needs 32 GB or more.
+1. Turn the car off. If that also cuts the power of your comma, leave the car on and stop in P. Connect the comma to Wi-Fi if you can: it downloads about 3.7 GB. The SSD needs 32 GB or more.
 2. Unplug what is on the comma's USB port and plug in the USB enclosure with the SSD. Its name and size show up after a moment.
 3. Press **Make a Jetson SSD**, check the name of the SSD, then press **Erase and make**. **Everything on the SSD is erased and cannot be recovered.**
 4. The comma downloads and writes, reads everything back, and pairs the disk with itself. You can close the page.
 5. When it is done, put the SSD into the Jetson with its power off, turn the Jetson on and connect it to the comma by USB. No registration is needed. The first start grows the system to the whole SSD.
 
-- If the car is turned on or Wi-Fi drops, the job waits and continues. If the SSD was unplugged or the power was cut, start again with the same SSD: finished parts are skipped.
+- In P with the car on, the driving models, cameras, recording, external cluster, phone navigation link and live web video are off until the job ends. The comma screen says that a Jetson SSD is being made, and openpilot cannot engage. Car communication and control, the comma screen, web settings, the Internet and Navdy stay on (without the first two the car reports cruise and lane keeping faults). With an eGPU, turn the car off instead.
+- Shifting out of P starts all of it again at once. openpilot cannot engage until the driving model is ready, about 30 seconds. After more than 15 seconds out of P the job ends, so that the next stop in P does not turn the driving programs off again by itself. Press the button again to continue.
+- A job started with the car off waits when the car is turned on, and continues when it is off again. It does not stop the driving programs.
+- On LTE, the popup that confirms the erase also says how much data this uses, and the download runs over LTE once you agree. On slow LTE it can take over an hour. A job started on Wi-Fi never moves to LTE by itself: it waits for Wi-Fi.
+- If the Internet drops, the job waits and continues. If the SSD was unplugged or the power was cut, start again with the same SSD: finished parts are skipped.
 - Until the job is complete the Jetson does not start from the SSD, so a half-written disk can never run.
 - For now only a comma that is registered with the private file server can make one. Any other comma says that it is not connected to the file server, and leaves the SSD alone.
 - A finished SSD belongs to the comma that made it. To use it with another comma, make it again there.

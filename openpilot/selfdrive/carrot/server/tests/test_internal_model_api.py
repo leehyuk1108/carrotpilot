@@ -26,7 +26,7 @@ def feature(monkeypatch, tmp_path):
   # the manager's state file (system/manager/parked.py)
   monkeypatch.setattr(module, "_parked_fresh", lambda: module.state["parked"])
   monkeypatch.setattr(module, "_web_allowed", lambda offroad: offroad or module.state["parked"])
-  monkeypatch.setattr(module, "_compile_now_active", lambda: module.state["compile_now"])
+  monkeypatch.setattr(module, "_stopped_for", lambda: module.state["compile_now"] and (module.state.get("job") or "compile") or None)
   def request():
     module.state["requests"] += 1
     return module.state["parked"]

@@ -342,6 +342,208 @@ def test_waits_for_the_car_and_for_wifi(image):
   assert job.log[-1]['state'] == 'running' and job.log[-1]['reason'] is None
 
 
+class Manager:
+  """The manager's side: it stops the driving programs for a request, and starts them again as soon as the car leaves P."""
+
+  def __init__(self, monkeypatch, tmp_path, *, parked=True, off=False, refuse=False):
+    from openpilot.system.manager import parked as real
+    self.real, self.parked, self.off, self.refuse, self.gate = real, parked, off, refuse, real.CompileNow()
+    self.state, self.request = str(tmp_path / 'state.json'), str(tmp_path / 'request.json')
+    monkeypatch.setattr(real, 'state_path', lambda: self.state)
+    monkeypatch.setattr(real, 'compile_now_path', lambda: self.request)
+    monkeypatch.setattr(real, '_drive', None)
+    monkeypatch.setattr(real, '_compile_now_drive', None)
+    self.loop()
+
+  def loop(self):
+    now, on = time.monotonic(), not self.off
+    parked = on and self.parked
+    room = self.gate.update(parked, self.real.track_drive(on, on, now), now, egpu=self.refuse)
+    self.real.publish(on, on, parked, compile_now=room, job=self.gate.job)
+
+  @property
+  def room(self):
+    return self.real.stopped_for(self.real.read_state())
+
+
+@pytest.fixture
+def now():
+  return [100.]
+
+
+def the_car(manager, now, in_p=True):
+  return disk.Car(in_p, off=lambda: manager.off, clock=lambda: now[0])
+
+
+def test_in_p_the_driving_programs_stop_first(monkeypatch, tmp_path, now):
+  manager = Manager(monkeypatch, tmp_path)
+  with the_car(manager, now) as car:
+    assert not car.ready() and manager.room is None   # asked, not stopped yet
+    manager.loop()
+    assert manager.room == 'jetson-disk' and car.ready()
+  assert not Path(manager.request).exists()
+  manager.loop()
+  assert manager.room is None                         # back as soon as the job is over
+
+
+def test_leaving_p_ends_the_job_and_a_short_look_at_another_gear_does_not(monkeypatch, tmp_path, now):
+  manager = Manager(monkeypatch, tmp_path)
+  with the_car(manager, now) as car:
+    car.ready()
+    manager.loop()
+    assert car.ready()
+    manager.parked = False
+    manager.loop()
+    assert manager.room is None and not car.ready()   # the programs do not wait for the job
+    now[0] += 10
+    manager.parked = True
+    manager.loop()
+    assert not car.ready()
+    manager.loop()
+    assert car.ready()
+    manager.parked = False
+    manager.loop()
+    assert not car.ready()
+    now[0] += disk.LEFT_P_LIMIT + 1
+    manager.parked = True                             # the next stop: not again without being asked
+    manager.loop()
+    with pytest.raises(disk.DiskError, match='drove'):
+      car.ready()
+
+
+@pytest.mark.parametrize('how', ['egpu', 'compiling'])
+def test_programs_that_do_not_stop_end_the_job(monkeypatch, tmp_path, now, how):
+  manager = Manager(monkeypatch, tmp_path, refuse=how == 'egpu')
+  if how == 'compiling':
+    assert manager.real.request_compile_now()
+    manager.loop()
+  with the_car(manager, now) as car, pytest.raises(disk.DiskError, match='programs'):
+    for _ in range(disk.LEFT_P_LIMIT + 3):
+      assert not car.ready()
+      manager.loop()
+      now[0] += 1
+  assert manager.room == ('compile' if how == 'compiling' else None)   # and a compile keeps its room
+
+
+def test_turning_the_car_off_continues_and_turning_it_on_again_only_pauses(monkeypatch, tmp_path, now):
+  manager = Manager(monkeypatch, tmp_path)
+  with the_car(manager, now) as car:
+    car.ready()
+    manager.loop()
+    assert car.ready()
+    manager.off = True
+    manager.loop()
+    assert car.ready() and car.in_p
+    now[0] += disk.OFF_LIMIT + 1
+    assert car.ready() and not car.in_p
+    manager.off = False
+    manager.loop()
+    now[0] += 1000
+    assert not car.ready() and not Path(manager.request).exists()
+
+
+def test_a_job_with_the_car_off_never_stops_driving_programs(monkeypatch, tmp_path, now):
+  manager = Manager(monkeypatch, tmp_path, off=True)
+  with the_car(manager, now, in_p=False) as car:
+    assert car.ready()
+    manager.off = False
+    manager.loop()
+    now[0] += 1000
+    assert not car.ready() and not Path(manager.request).exists()
+
+
+def test_the_request_is_renewed_while_one_step_takes_long(monkeypatch, tmp_path, now):
+  monkeypatch.setattr(disk, 'RENEW', .01)
+  manager = Manager(monkeypatch, tmp_path)
+  with the_car(manager, now) as car:
+    car.ready()
+    first = json.loads(Path(manager.request).read_text())['t']
+    deadline = time.monotonic() + 5
+    while json.loads(Path(manager.request).read_text())['t'] <= first:
+      assert time.monotonic() < deadline
+      time.sleep(.01)
+  time.sleep(.05)
+  assert not Path(manager.request).exists() and not car.renewing.is_alive()
+
+
+def test_a_job_in_p_says_what_it_waits_for_and_stops_its_downloads(image, now):
+  answers = [False, False, True, True]
+
+  def ready():
+    if not answers:
+      raise disk.DiskError('drove')
+    return answers.pop(0)
+
+  job = image.job(safe=ready, in_p=lambda: True)
+  with pytest.raises(disk.DiskError, match='drove'):
+    job.write()
+  assert image.source.halt and all(entry['in_p'] for entry in job.log)
+  assert {entry['reason'] for entry in job.log if entry['state'] == 'paused'} == {'programs'}
+
+
+@pytest.fixture
+def starting(monkeypatch, tmp_path):
+  """start() with one good disk. What it hands to the service ends up in .ran."""
+  found = types.SimpleNamespace(ran=[], off=True, parked=False, link='wifi', stopped=None)
+  from openpilot.system.manager import parked
+  monkeypatch.setattr(disk, 'STATUS', tmp_path / 'status.json')
+  monkeypatch.setattr(disk, 'load_release', lambda: {'version': '1', 'manifest': 'a' * 64})
+  monkeypatch.setattr(disk, 'running', lambda: False)
+  monkeypatch.setattr(disk, 'car_off', lambda: found.off)
+  monkeypatch.setattr(disk, 'car_parked', lambda: found.parked)
+  monkeypatch.setattr(disk, 'network', lambda: found.link)
+  monkeypatch.setattr(disk, 'choose', lambda name, token: INFO)
+  monkeypatch.setattr(disk, 'look', lambda: [{'name': 'sdz', 'token': 'b' * 32}])
+  monkeypatch.setattr(disk, 'run', lambda *args, **_: found.ran.append(args[args.index('run') + 1:]))
+  monkeypatch.setattr(disk.subprocess, 'run', lambda *args, **_: None)
+  monkeypatch.setattr(parked, 'read_state', lambda *args, **_: {'compile_now': bool(found.stopped), 'job': found.stopped})
+  found.start = lambda **body: disk.start({'disk': 'sdz', 'token': 'b' * 32, **body})
+  return found
+
+
+def test_starting_in_p_needs_the_owners_yes(starting):
+  starting.off = False
+  for body in ({'in_p': True}, {}):          # not in P
+    with pytest.raises(disk.DiskError, match='car'):
+      starting.start(**body)
+  starting.parked = True
+  with pytest.raises(disk.DiskError, match='car'):
+    starting.start()                         # in P, but the page showed a car that is off
+  starting.stopped = 'compile'
+  with pytest.raises(disk.DiskError, match='compiling'):
+    starting.start(in_p=True)
+  assert not starting.ran
+  starting.stopped = None
+  starting.start(in_p=True)
+  starting.off = True
+  starting.start(in_p=True)                  # turned off meanwhile: nothing has to stop
+  assert [args[2:] for args in starting.ran] == [('wifi', 'in-p'), ('wifi', 'off')]
+
+
+def test_lte_needs_the_owners_yes(starting):
+  starting.link = 'mobile'
+  for body in ({}, {'metered': True}, {'mobile': 'yes'}):
+    with pytest.raises(disk.DiskError, match='mobile'):
+      starting.start(**body)
+  starting.start(mobile=True)
+  starting.link = 'none'
+  with pytest.raises(disk.DiskError, match='offline'):
+    starting.start(mobile=True)
+  starting.link = 'metered'
+  starting.start(metered=True)
+  assert [args[2:] for args in starting.ran] == [('mobile', 'off'), ('metered', 'off')]
+
+
+@pytest.mark.parametrize('data,refused', [('wifi', {'metered', 'mobile'}), ('metered', {'mobile'}), ('mobile', set())])
+def test_only_the_agreed_networks_are_used(image, data, refused):
+  links, at = ['wifi', 'metered', 'mobile', 'wifi'], [0]
+  job = image.job(link=lambda: links[at[0]], data=data, sleep=lambda s: at.__setitem__(0, at[0] + 1))
+  for index, link in enumerate(links):
+    at[0] = index
+    job.gate(online=True)
+    assert links[at[0]] not in refused and (at[0] == index) == (link not in refused)
+
+
 def test_a_download_that_ends_after_driving_off_waits_for_the_disk(image, monkeypatch):
   off, results = [True], []
 
@@ -562,7 +764,7 @@ def test_tables_are_read_back(image):
         assert layout.parse(image.path.read_bytes()[:MIB]) is None
 
 
-def test_mobile_data_is_never_used(image):
+def test_mobile_data_is_never_used_without_being_asked(image):
   now, before = [0.], image.path.read_bytes()
   job = image.job(link=lambda: 'mobile', clock=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + 60))
   image.requests.clear()

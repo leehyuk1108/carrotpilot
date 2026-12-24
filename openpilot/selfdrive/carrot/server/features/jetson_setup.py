@@ -15,7 +15,7 @@ TOOLS = {'disk': ROOT / 'tools/jetlink/jetson_disk.py', 'update': ROOT / 'tools/
 STATUS = {'disk': Path('/dev/shm/hl-jetson-disk.json'), 'update': Path('/dev/shm/hl-jetson-update.json')}
 SEEN = Path('/dev/shm/hl-jetson-seen.json')
 STATE = Path('/data/hl-jetson')
-ACTIONS = {'disk-start': ('disk', 'start', {'disk', 'token', 'metered'}), 'disk-cancel': ('disk', 'cancel', set()),
+ACTIONS = {'disk-start': ('disk', 'start', {'disk', 'token', 'metered', 'mobile', 'in_p'}), 'disk-cancel': ('disk', 'cancel', set()),
            'update-check': ('update', 'check', set()), 'update-start': ('update', 'start', set())}
 FRESH = 600
 LOCK_KEY = 'hl_jetson_setup_lock'
@@ -111,7 +111,7 @@ async def get_status(request):
     try:
       async with request.app[LOCK_KEY]:
         found = await helper('disk', 'status')
-      value['look'] = {key: found.get(key) for key in ('disks', 'car_off', 'network', 'image')}
+      value['look'] = {key: found.get(key) for key in ('disks', 'car_off', 'parked', 'network', 'image')}
     except Exception as error:
       value['look'] = {'error': str(error)[:300], 'code': getattr(error, 'code', 'unexpected')}
   return response(value)

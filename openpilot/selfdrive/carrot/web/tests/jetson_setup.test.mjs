@@ -63,7 +63,7 @@ test("every code the comma can report has words in every language", () => {
     for (const code of disks) assert.ok(words[`jetson_disk_error_${code}`], `${language} disk ${code}`);
     for (const code of updates) assert.ok(words[`jetson_update_error_${code}`], `${language} update ${code}`);
     for (const stage of ["check", "resume", "write", "verify", "setup", "finish"]) assert.ok(words[`jetson_disk_stage_${stage}`]);
-    for (const reason of ["car", "offline", "mobile", "metered", "server"]) assert.ok(words[`jetson_disk_wait_${reason}`]);
+    for (const reason of ["car", "programs", "offline", "mobile", "metered", "server"]) assert.ok(words[`jetson_disk_wait_${reason}`]);
     for (const code of ["platform", "protected", "policy", "wiring", "wiring_unconfirmed", "unconfirmed"]) assert.ok(words[`jetson_update_blocked_${code}`]);
   }
   const used = [...read("js/pages/jetson_setup.js").matchAll(/(?:text|jetsonSetupText)\("([a-z_]+)"/g)].map((m) => `jetson_${m[1]}`);
@@ -78,7 +78,8 @@ test("a disk is only offered when the comma could really use it", () => {
   assert.equal(reason({}, { network: "metered" }), "");
   assert.equal(reason({}, { image: null }), "image");
   assert.equal(reason({}, { car_off: false }), "car");
-  assert.equal(reason({}, { network: "mobile" }), "mobile");
+  assert.equal(reason({}, { car_off: false, parked: true }), "");
+  assert.equal(reason({}, { network: "mobile" }), "");
   assert.equal(reason({}, { network: "none" }), "offline");
   assert.equal(reason({ busy: true }, {}), "busy");
   assert.equal(reason({ read_only: true }, {}), "read-only");
@@ -117,6 +118,42 @@ test("nothing is sent when the owner says no, and a metered network is spelled o
   await yes.context.startJetsonDisk(disk);
   assert.match(yes.log.confirms[0][0], /핫스팟/);
   assert.equal(yes.log.posts[0].metered, true);
+});
+
+test("LTE and a car in P are allowed after one popup that says what they cost", async () => {
+  const start = async (around) => {
+    const shown = page({ replies: [idle, { ...idle, look: { ...look, ...around } }] });
+    await shown.settle();
+    shown.context.toggleJetsonDisk();
+    await shown.settle();
+    const button = shown.element("jetsonDiskPanel").all().find((item) => item.textContent === "젯슨 SSD로 만들기");
+    assert.equal(button.disabled, false);
+    await button.onclick();
+    assert.equal(shown.log.confirms.length, 1);
+    const { action, confirmed, disk: name, token, ...agreed } = shown.log.posts[0];
+    return [shown.log.confirms[0][0], agreed];
+  };
+  const [plain, nothing] = await start({ parked: false });
+  assert.doesNotMatch(plain, /LTE|P단/);
+  assert.deepEqual(nothing, {});
+  const [mobile, lte] = await start({ network: "mobile" });
+  assert.match(mobile, /지워지고[^]*6\.1 GB[^]*LTE 데이터를/);
+  assert.doesNotMatch(mobile, /P단/);
+  assert.deepEqual(lte, { mobile: true });
+  const [stopped, both] = await start({ network: "mobile", car_off: false, parked: true });
+  assert.match(stopped, /LTE 데이터를[^]*주행 모델, 카메라, 녹화[^]*P단에서 벗어나면/);
+  assert.deepEqual(both, { mobile: true, in_p: true });
+});
+
+test("a job in P asks to stay in P", async () => {
+  const job = { state: "running", stage: "write", done: 1, total: 2, disk: { model: "SSD 980", size: 1e12 } };
+  for (const in_p of [true, false]) {
+    const { context, element, settle } = page({ replies: [{ ...idle, disk: { ...job, in_p } }] });
+    await settle();
+    context.toggleJetsonDisk();
+    await settle();
+    assert.equal(/P단에 두고/.test(element("jetsonDiskPanel").words()), in_p);
+  }
 });
 
 test("a running job shows its progress, is polled quickly, and never looks at the disk", async () => {

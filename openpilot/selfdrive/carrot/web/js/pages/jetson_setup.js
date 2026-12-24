@@ -54,13 +54,12 @@ function jetsonDiskHolds(entry) {
 /* What stops this disk from being used, or "". The comma checks all of it again. */
 function jetsonDiskObstacle(entry, look) {
   if (!look.image) return "image";
-  if (!look.car_off) return "car";
+  if (!look.car_off && !look.parked) return "car";
   if (entry.error || !entry.token) return "open";
   if (entry.read_only) return "read-only";
   if (entry.busy) return "busy";
   if (look.image.smallest && entry.size < look.image.smallest) return "small";
   if (look.network === "none") return "offline";
-  if (look.network === "mobile") return "mobile";
   return "";
 }
 
@@ -137,7 +136,8 @@ function renderJetsonDiskPanel(panel) {
     bar.setAttribute("aria-label", view.stage);
     nodes.push(bar);
     if (view.amount) nodes.push(jetsonSetupElement("p", "jetson-setup__amount", view.amount));
-    nodes.push(jetsonSetupElement("p", "", text("disk_keep", "Leave the SSD plugged in. You can close this page.")));
+    nodes.push(jetsonSetupElement("p", "", value.disk.in_p ? text("disk_keep_in_p", "Stay in P and leave the SSD plugged in. You can close this page.")
+      : text("disk_keep", "Leave the SSD plugged in. You can close this page.")));
     const stop = jetsonSetupButton(text("disk_stop", "Stop"), stopJetsonDisk);
     stop.disabled = acting === "disk-cancel";
     nodes.push(stop);
@@ -290,9 +290,14 @@ async function startJetsonDisk(entry) {
     jetsonDiskHolds(entry)];
   if (look.image.download) lines.push(text("disk_confirm_download", "Downloads about {size}.", { size: jetsonSetupBytes(look.image.download) }));
   const metered = look.network === "metered";
+  const mobile = look.network === "mobile";
+  if (mobile) lines.push(text("disk_confirm_mobile", "The comma is on LTE. This uses up that much mobile data and can take over an hour."));
   if (metered) lines.push(text("disk_confirm_metered", "This Wi-Fi is marked as metered, such as a phone hotspot. It may use up mobile data."));
+  const inP = !look.car_off;
+  if (inP) lines.push(text("disk_confirm_in_p", "Until it is done, the driving models, cameras, recording, external cluster and phone navigation are off and openpilot cannot engage. Shifting out of P stops it and starts them again."));
   if (!await appConfirm(lines.join("\n\n"), { title: text("disk_title", "Make a Jetson SSD"), confirmLabel: text("disk_erase", "Erase and make") })) return false;
-  return jetsonSetupAction("disk-start", { disk: entry.name, token: entry.token, ...(metered ? { metered: true } : {}) });
+  return jetsonSetupAction("disk-start", { disk: entry.name, token: entry.token,
+    ...(metered ? { metered: true } : {}), ...(mobile ? { mobile: true } : {}), ...(inP ? { in_p: true } : {}) });
 }
 
 async function stopJetsonDisk() {
