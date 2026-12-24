@@ -6,6 +6,7 @@ flock ownership, unlike a sentinel file, is released when its owner exits.
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable
 from contextlib import contextmanager
 from contextvars import ContextVar
 import os
@@ -202,19 +203,22 @@ def fetch_branch(repo_dir: str, remote: str, branch: str, *options: str):
   if not shallow.is_file() or not url:
     return (yield fetch)
 
+  def here() -> tuple[str, list[str]]:
+    return shallow.read_text(), git("for-each-ref", "--format=%(objectname)").splitlines() + [git("rev-parse", "--verify", "--quiet", "HEAD")]
+
   with tempfile.TemporaryDirectory(prefix="carrot_update_") as graph:
     git("init", "--quiet", "--bare", graph)
     (Path(graph) / "objects/info").mkdir(parents=True, exist_ok=True)
     (Path(graph) / "objects/info/alternates").write_text(git("rev-parse", "--path-format=absolute", "--git-path", "objects") + "\n")
-    history = shallow.read_text()
+    before = here()
+    history, have = before
     (Path(graph) / "shallow").write_text(history)
-    have = git("for-each-ref", "--format=%(objectname)").splitlines() + [git("rev-parse", "--verify", "--quiet", "HEAD")]
     git("update-ref", "refs/heads/have", have[-1], cwd=graph)
     returncode, output = yield ["-C", graph, *FETCH_STALL_ARGS, "fetch", "--quiet", "--no-tags", "--filter=tree:0", url, f"+{ref}:refs/heads/new"]
     if returncode:  # the connection that failed this small request will not manage the files either
       return returncode, output
     try:  # without an answer here the next command would download everything
-      _end_history_at(shallow, history, _history_to_leave_out(git, graph, have, _installed_at(git, shallow)))
+      _end_history_at(shallow, _history_to_leave_out(git, graph, have, _installed_at(git, shallow)), lambda: here() == before)
     except FileExistsError:
       return 1, "Another Git command is changing this checkout's history; retry later."
     except (OSError, subprocess.SubprocessError) as exc:
@@ -251,14 +255,14 @@ def _history_to_leave_out(git, graph: str, have: list[str], installed: int) -> l
   return sorted({parent for commit in keep for parent in parents[commit] if parent in parents and parent not in keep})
 
 
-def _end_history_at(shallow: Path, history: str, commits: list[str]) -> None:
+def _end_history_at(shallow: Path, commits: list[str], unchanged: Callable[[], bool]) -> None:
   """Add commits that are not here yet to .git/shallow, before the download that brings them.
 
   They stay there when the download fails or the power goes off: Git ignores the ones it does not have, while taking
   them out again would break the history of a download that did arrive. shallow.lock is Git's own lock for this file,
-  so a user's "git fetch --deepen" in a terminal cannot be overwritten; one that finished since `history` was read makes
-  this try fail, because the commits were chosen without it. What was cut off is noted first, so that the
-  next update still knows the installed commit from these.
+  so a user's "git fetch --deepen" in a terminal cannot be overwritten. The commits were chosen without a pull or fetch
+  that finished meanwhile, and could cut off what it brought: then this try fails. What was cut off is noted first, so
+  that the next update still knows the installed commit from these.
   """
   if not commits:
     return
@@ -267,11 +271,11 @@ def _end_history_at(shallow: Path, history: str, commits: list[str]) -> None:
   fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
   try:
     with os.fdopen(fd, "w") as f:
-      if shallow.read_text() != history:
+      if not unchanged():
         raise FileExistsError
       known = note.read_text().split() if note.is_file() else []
       _replace_durably(note, {*known, *commits})
-      f.write("".join(f"{commit}\n" for commit in sorted({*history.split(), *commits})))
+      f.write("".join(f"{commit}\n" for commit in sorted({*shallow.read_text().split(), *commits})))
       f.flush()
       os.fsync(f.fileno())
     os.replace(lock, shallow)

@@ -698,6 +698,28 @@ def test_history_that_grew_during_the_check_is_kept(tmp_path, monkeypatch):
   assert is_intact(device)
 
 
+def test_history_a_pull_brought_during_the_check_is_kept(tmp_path, monkeypatch):
+  """Someone runs a plain "git pull" in a terminal just before the history is ended: .git/shallow stays the same."""
+  seed, remote, device = checkout(tmp_path, branch="WIP-FR")
+  merge_old_branch(seed, remote)
+  end_history = repo_update._end_history_at
+
+  def pull_first(*args):
+    git(device, "pull", "-q", "--ff-only", "origin", "WIP-FR")
+    end_history(*args)
+
+  with monkeypatch.context() as patch:
+    patch.setattr(repo_update, "_end_history_at", pull_first)
+    rc, output, target = prepare_git_pull(str(device))
+  assert rc and not target and "retry later" in output
+  before = git(device, "rev-list", "HEAD").split()
+  assert len(before) == len(git(seed, "rev-list", "HEAD").split())
+  rc, output, target = prepare_git_pull(str(device))
+  assert rc == 0, output
+  assert git(device, "rev-list", target).split() == before
+  assert is_intact(device)
+
+
 def test_history_another_git_command_is_changing_is_left_alone(tmp_path):
   seed, remote, device = checkout(tmp_path, branch="WIP-FR")
   merge_old_branch(seed, remote)
