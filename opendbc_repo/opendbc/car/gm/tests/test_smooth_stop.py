@@ -742,3 +742,22 @@ def test_soft_hold_while_rolling_is_not_delayed_over_the_limit(runtime, monkeypa
   d = _Drive(runtime, monkeypatch, build_cp(runtime, CAR.CHEVROLET_TRAVERSE, True), **dict(STRONG_EASE, StopCreepBrake=200))
   d.run(0.0, 1.0, v=0.08, long_active=False)
   assert min(brakes(d.run(-0.42, 0.4, state="stopping", v=0.08, soft_hold=2, standstill=False))) >= 85
+
+
+def test_soft_hold_does_not_wait_for_the_brake_to_bite(runtime, monkeypatch):
+  """Codex review 2026-12-24: soft hold taken at 0.3 km/h reached its brake 0.32 s later than before."""
+  d = _Drive(runtime, monkeypatch, build_cp(runtime, CAR.CHEVROLET_TRAVERSE, True),
+             StopBrakeEase=30, StopBrakeEaseSpeed=4, StopCreepBrake=100, StopBrakeSettleTime=48)
+  d.run(0.0, 1.0, v=0.095, long_active=False)
+  seq = brakes(d.run(-0.42, 0.8, state="stopping", v=0.095, a=0.0, soft_hold=1, standstill=False))
+  assert seq.index(max(seq)) <= 14 and max(seq) >= 65
+
+
+def test_easing_turned_off_during_a_stop_no_longer_holds_the_brake_back(runtime, monkeypatch):
+  d = _Drive(runtime, monkeypatch, build_cp(runtime, CAR.CHEVROLET_TRAVERSE, True),
+             **dict(STRONG_EASE, StopBrakeEase=30, StopCreepBrake=100))
+  d.run(-0.5, 1.0, v=0.4, a=0.0)
+  d.run(-0.5, 0.08, state="stopping", v=0.4, a=0.0)
+  assert d.c.stop_ease_applied
+  d.c.stop_ease_pct = 0
+  assert brakes(d.run(-0.62, 0.04, state="stopping", v=0.4, a=0.0))[-1] == 86

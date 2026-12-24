@@ -421,7 +421,8 @@ class CarController(CarControllerBase):
       return
     # a leaky count, so noise cannot keep it at 0 (Codex review R1: a creeping car at aEgo 0 stayed eased)
     if CS.out.aEgo > STOP_EASE_MIN_DECEL:
-      if self.brake_bite_commands >= self.stop_ease_bite_commands:
+      # soft hold does not wait for the brake to bite: the hold is wanted as soon as before (Codex review 2026-12-24)
+      if CS.out.softHoldActive > 0 or self.brake_bite_commands >= self.stop_ease_bite_commands:
         self.stop_ease_not_slowing += 1
     else:
       self.stop_ease_not_slowing = max(0, self.stop_ease_not_slowing - 1)
@@ -844,7 +845,7 @@ class CarController(CarControllerBase):
         if self.smooth_stop and CC.longActive and stopping and not CS.out.standstill and not self.stop_standstill_seen and \
            0. < CS.out.vEgo < STOP_SMOOTH_MAX_SPEED and \
            self.last_sent_brake < self.apply_brake <= \
-           STOP_SMOOTH_MAX_BRAKE + (self.stop_creep_added if self.stop_ease_applied else 0):
+           STOP_SMOOTH_MAX_BRAKE + (self.stop_creep_added if self.stop_ease_applied and self.stop_ease_pct > 0 else 0):
           # The stopping brake rises from what was sent, not in one step (user report 2026-11-26: entering stopping
           # near 1 km/h stepped the brake 41 -> 52 just before the stop): a quarter of the gap per command, at least
           # STOP_BRAKE_RISE, so it still reaches the stopping brake within a few commands. Only the gentle end of a
