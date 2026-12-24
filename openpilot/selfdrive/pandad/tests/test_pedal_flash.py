@@ -674,6 +674,55 @@ def test_a_verified_one_goes_only_into_the_car_it_was_asked_for(monkeypatch, tmp
   assert status['state'] == 'done' and pedal_flash.unfit(trial, record)       # nobody knows whose it was
 
 
+def test_the_warning_never_ends_in_between(monkeypatch, tmp_path):
+  _, _, _ = session(monkeypatch, tmp_path)
+  mine = pedal_cal.car_mark({pedal_flash.VIN[0]: (0., TRAVERSE[:8]), pedal_flash.VIN[1]: (0., TRAVERSE[8:])})
+  trial, seen, write = {'car': mine, 'touched': True, 'trial': True}, [], pedal_flash.write
+  def noted(path, value, *args, **kwargs):
+    write(path, value, *args, **kwargs)
+    if path == pedal_flash.RECORD:
+      seen.append(pedal_flash.unfit(trial, pedal_flash.read(path)))
+  monkeypatch.setattr(pedal_flash, 'write', noted)
+  pedal = Pedal()
+  pedal.car, pedal.inputs = car, lambda: (25, 57)
+  pedal.health = lambda: {'safety_mode': 17, 'voltage': 12000}       # and the panda does not go silent afterwards
+  assert pedal_flash.ask('traverse-2022', mine)
+  job = pedal_flash.request()
+  assert pedal_flash.take(job)
+  pedal_flash.run(job, ['serial'], lambda serial: pedal)
+  assert seen == [True, True] and pedal_flash.read(pedal_flash.STATUS)['code'] == 'open'
+
+
+def test_the_finished_one_goes_only_onto_a_pedal_that_runs(monkeypatch, tmp_path):
+  vin, _, _ = session(monkeypatch, tmp_path)
+  for key, state in (('fitted', 'error'), ('measure', 'done')):       # only the bootloader is left: it may be any pedal
+    pedal = Pedal(loader=True)
+    pedal.car = lambda: car(vin=vin)
+    assert pedal_flash.ask(key)
+    job = pedal_flash.request()
+    assert pedal_flash.take(job)
+    pedal_flash.run(job, ['serial'], lambda serial, pedal=pedal: pedal)
+    assert pedal_flash.read(pedal_flash.STATUS)['state'] == state and bool(pedal.erased) == (state == 'done')
+
+
+def test_pressed_to_the_floor_at_the_end_no_board_is_much_stronger():
+  """Any resistors, any wrong foot before: the last look is at the floor, and there it shows."""
+  chance, passed = random.Random(7), 0
+  for _ in range(6000):
+    full = chance.uniform(209., 221.)
+    rest = full * chance.uniform(.226, .244)
+    feet = (chance.choice((0., chance.uniform(0., .08))), 1., 0., chance.choice((1., chance.uniform(.85, 1.))))
+    stock, raw, inputs, out = synthetic(rest, full - rest, chance.uniform(370., 660.), chance.uniform(-45., 15.), feet)
+    try:
+      made = pedal_cal.fit(stock, raw)
+    except pedal_cal.CalError:
+      continue
+    if not pedal_cal.judge(stock, {name: put_out(made, inputs(way), out) for name, way in (('rest', 0.), ('half', .5), ('full', 1.))}):
+      passed += 1
+      assert max(stronger(made, rest, full - rest, inputs, out)) < 5., (rest, full, feet)
+  assert passed > 100
+
+
 def test_a_verified_firmware_ends_the_warning():
   session = {'car': 'mine', 'touched': True, 'left': ['his']}
   assert pedal_flash.unfit(session, None) and pedal_flash.unfit(session, None, 'mine') and pedal_flash.unfit(session, None, 'his')
@@ -715,6 +764,14 @@ def stronger(made, rest, travel, inputs, out):
     at = inputs(step / 100)[1]
     knot = int(at) >> 5
     yield out * (table[knot] + (table[knot + 1] - table[knot]) * (at - 32 * knot) / 32) - (rest + travel * step / 100)
+
+
+def put_out(made, counts, out):
+  found = []
+  for table, x in zip(made['tables'], counts, strict=True):
+    knot = int(x) >> 5
+    found.append(out * (table[knot] + (table[knot + 1] - table[knot]) * (x - 32 * knot) / 32))
+  return {'low': found[0], 'high': found[1]}
 
 
 def test_no_foot_makes_a_pedal_stronger_than_its_board_can():

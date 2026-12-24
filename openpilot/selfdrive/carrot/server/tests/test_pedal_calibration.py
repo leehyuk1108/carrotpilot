@@ -365,9 +365,58 @@ def test_a_short_press_does_not_make_it_stronger(monkeypatch):
   if view['step'] == 'raw_half':      # the board said it all the same
     assert view['error']['code'] in ('board', 'travel') and car.flashed == ['measure']
     return
+  if view['step'] == 'check_half':    # to the floor it now goes on to where the output stops
+    assert view['error']['code'] == 'mismatch' and view['error']['again'] == 'measure' and view['touched']
+    return
   assert view['step'] == 'done'
   more = over(car, (0., .25, .5, .75, .82, .85, .88, .9, .92, .94, .96, 1.))
-  assert more[1.] < 4.5 and max(more.values()) < 8., more
+  assert max(more.values()) < 4.5, more
+
+
+@pytest.mark.parametrize('zero, depth', [(-25., .953), (-40., .925)])
+def test_an_unknown_board_shows_when_it_is_pressed_to_the_floor(monkeypatch, zero, depth):
+  car, runner = make(monkeypatch, gain=430 * pedal_sim.MILLIVOLT)
+  car.zero, car.volts_at = zero, lambda way: (.94 + 3.36 * way, .48 + 1.68 * way)
+  runner.act('start')
+  view, _ = go(car, runner, change=lambda view: view['step'] == 'raw_full' and view.get('phase') == 'hold' and setattr(car, 'target', depth))
+  assert view['step'] != 'done' and view['error']['code'] in ('mismatch', 'board', 'travel') and view['touched']
+
+
+@pytest.mark.parametrize('when', ['measure', 'check_half'])
+def test_another_pedal_while_the_dongle_is_away(monkeypatch, when):
+  """Right after the measuring firmware, and right before it is called done."""
+  monkeypatch.setattr(cal, 'CONNECT_S', 20.)
+  car, runner = make(monkeypatch)
+  link, back = car.connect, []
+
+  def away():
+    car.plugged = car.dongle = False
+    back.append(time.monotonic() + cal.GAP_S + 1.)
+
+  scanner, judge = runner.scanner, pedal_cal.judge
+  def connected():
+    if when == 'measure' and not back and car.flashed == ['measure']:
+      away()
+      runner.link = None
+    return scanner()
+  def judged(*args):
+    away()
+    runner.link = None
+    return judge(*args)
+  monkeypatch.setattr(runner, 'scanner', connected)
+  if when == 'check_half':
+    monkeypatch.setattr(pedal_cal, 'judge', judged)
+
+  def swap(view):
+    if back and time.monotonic() > back[0] and not car.dongle:
+      car.tables = [[min(4095, 50 * knot) for knot in range(pedal_cal.KNOTS)]] * 2
+      car.plugged = car.dongle = True
+
+  runner.act('start')
+  view, _ = go(car, runner, change=swap)
+  assert link and view['error']['code'] == 'lost' and view['touched'], view
+  assert view['error']['again'] == ('measure' if when == 'measure' else 'check_rest')
+  assert car.flashed == (['measure'] if when == 'measure' else ['measure', 'fitted'])
 
 
 @pytest.mark.parametrize('stage, code', [('stock_', 'curve'), ('check_', 'curve')])
@@ -908,15 +957,15 @@ def test_another_pedal_during_a_break_is_measured_first(monkeypatch):
   car.engine = True
   assert go(car, runner)[0]['error']['code'] == 'engine'
   car.engine = False
-  assert runner.passing
+  assert runner.same == 'raw'
   frames = car._frames
   monkeypatch.setattr(car, '_frames', lambda seconds: [frame for frame in frames(seconds) if frame[1] != 0x201])     # it comes off
   deadline = time.monotonic() + 5
-  while runner.passing and time.monotonic() < deadline:
+  while runner.same and time.monotonic() < deadline:
     runner.view()
     time.sleep(0.02)
   monkeypatch.setattr(car, '_frames', frames)
-  assert not runner.passing and runner.act('again') == '' and runner.view()['step'] == 'measure'
+  assert not runner.same and runner.act('again') == '' and runner.view()['step'] == 'measure'
 
 
 def test_a_break_with_the_same_pedal_costs_no_flash(monkeypatch):

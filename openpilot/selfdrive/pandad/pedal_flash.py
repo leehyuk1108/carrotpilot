@@ -405,7 +405,8 @@ def silence(panda):
 
 def flash(panda, key, tell=lambda stage, percent=None: None, mark=lambda state: None, late=float('inf'), job=None):
   """Returns the two tracks after the flash. mark() gets 'unfinished' before the pedal is touched, '' when the old app runs
-  again after all, and 'done' once the new one runs. After the time late no flash begins any more. job: what was asked for."""
+  again after all, and once the new one runs 'done', or 'loose' without the accelerator on it. After the time late no flash
+  begins any more. job: what was asked for."""
   code, job = load(key), job or {}
   if job.get('sha256') not in (None, hashlib.sha256(code).hexdigest()):
     raise PedalError('image', 'not the one that was asked for')
@@ -440,7 +441,7 @@ def _flash(panda, key, code, tell, mark, late, of):
       link.frame(SENSOR, 1.5)
   except LinkLost:
     link.entered = link.wait_flasher(1.)
-    if not link.entered:
+    if not link.entered or key == pedal_cal.FITTED:   # that one is only for the pedal that was just measured, and it ran
       raise PedalError('absent') from None
 
   def look():
@@ -506,7 +507,7 @@ def _flash(panda, key, code, tell, mark, late, of):
     tracks = link.sensors()
   except LinkLost:
     raise PedalError('rejected' if link.wait_flasher(1.) else 'silent') from None
-  mark('done')
+  mark('done' if min(tracks) > pedal_cal.DEAD else 'loose')
   if loose(tracks):
     raise PedalError('absent', 'not on the accelerator any more')
   return tracks
@@ -537,15 +538,16 @@ def _run(job, serials, open_panda):
   def mark(state):
     nonlocal begun
     begun = bool(state)
+    new = {'image': key, 'state': 'done', 'loose': True} if state == 'loose' else {'image': key, 'state': state}
     try:
       if state or was:
-        write(RECORD, {'image': key, 'state': state, **({'car': job['car']} if job.get('car') else {})} if state else was, sync=True)
+        write(RECORD, {**new, **({'car': job['car']} if job.get('car') else {})} if state else was, sync=True)
       else:
         RECORD.unlink(missing_ok=True)
     except OSError:
       if state == 'unfinished':   # The pedal is not touched when nobody would know later that it has to be finished
         raise
-      if state == 'done':
+      if state in ('done', 'loose'):
         with suppress(OSError):
           RECORD.unlink()
 
@@ -555,11 +557,7 @@ def _run(job, serials, open_panda):
     for serial in serials:
       panda = open_panda(serial)
       try:
-        tracks = flash(panda, key, tell, mark, job['t'] + ERASE_S, job)
-        if min(tracks) <= pedal_cal.DEAD:   # done on the harness box alone
-          with suppress(OSError):
-            write(RECORD, {**(read(RECORD) or {}), 'loose': True}, sync=True)
-        finish(job, 'done', tracks=tracks)
+        finish(job, 'done', tracks=flash(panda, key, tell, mark, job['t'] + ERASE_S, job))
         return
       except PedalError as found:
         if begun or found.code not in looked:

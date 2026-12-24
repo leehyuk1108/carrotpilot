@@ -51,6 +51,8 @@ SHORT = 0.15              # further off it is not the press
 AT_REST = (-3., 2.)       # steps the board makes of the pedal at rest, over what the stock one gave
 VOLT = 255 / 5            # steps
 ABOVE = 3.                # steps over the stock pedal's most, where the output stops, whatever comes in
+AT_FLOOR = -10., 2.5      # steps the finished pedal may be off the stock one there. Where its output stops it is too strong for that:
+                          # an unknown board, or the comma pedal was not pressed as far when it was measured.
 # Only the low sensor goes further when it is shorted (255 steps, 2.3 times its most), and has to pass on as one: no press reads
 # like that. The high one has no such room (1.16 times), and a normal press must never be taken for it. Shorted alone it does not
 # fit the low one, unless the pedal is at the floor, where it would read the same anyway.
@@ -278,9 +280,9 @@ def judge(stock, now):
   """The finished pedal against the stock one, from 'rest', 'half' and 'full'. {} when it fits, else what is off and by how much."""
   gain, offset = check_stock(stock)
   off = {}
-  for name, below, above in (('rest', -AT_REST[0], AT_REST[1]), ('full', 10., ABOVE + 1)):
+  for name, limits in (('rest', AT_REST), ('full', AT_FLOOR)):
     miss = now[name]['high'] - stock[name]['high']
-    if not -below <= miss <= above:
+    if not inside(miss, limits):
       off[name] = round(miss, 1)
   worst = max((now[name]['low'] - (gain * now[name]['high'] + offset) for name in ('rest', 'half', 'full')), key=abs)
   if abs(worst) > MATCH:

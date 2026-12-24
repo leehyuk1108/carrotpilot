@@ -168,7 +168,8 @@ class Calibration:
     self.seen = 0.            # by a page
     self.buses, self.bus, self.pedal_at, self.pair = {}, None, 0., None
     self.sure = None          # what ignition() found, while the car has been watched ever since
-    self.passing = False      # the measuring firmware is on this very pedal: flashed here, and never silent since
+    self.same = None          # 'raw' while it is the pedal that got the measuring firmware here, 'check' while it is the one compared:
+                              # it was never silent since
     self.heard = 0.           # when it last spoke
     self.consent = None       # the codes the driver lets go
     self.data = pedal_cal.session()
@@ -217,7 +218,7 @@ class Calibration:
                      'owner': self.data.get('car') or self.data.get('owner'), 'left': self.data.get('left', [])}
       elif action == 'again' and step in STEPS and (step not in CONFIRM or self.error and self.error.get('again')):
         self.data['step'] = (self.error or {}).get('again') or AGAIN.get(step.split('_')[0], step)
-        if self.data['step'] == 'raw_rest' and not self.passing:
+        if self.data['step'] == 'raw_rest' and self.same != 'raw':
           self.data['step'] = 'measure'
       elif action == 'clear' and step == 'codes' and self.error and self.error['code'] in ('codes_other', 'codes_back'):
         consent = set(self.data['codes'])
@@ -263,7 +264,7 @@ class Calibration:
           if time.monotonic() - self.seen > IDLE_S:
             with self.mutex:
               if not self.go.is_set():
-                self.passing = False
+                self.same = None
                 self.hang_up()   # before there can be another worker
                 self.thread = None
                 return
@@ -312,7 +313,8 @@ class Calibration:
           code = getattr(error, 'code', 'scanner' if isinstance(error, OSError) else 'unexpected')
           cloudlog.warning(f'pedal calibration: {step}: {code} {error}')
           self.sure = None
-          self.passing = self.passing and code not in ('pedal_absent', 'pedal_loose', 'off')
+          if code in ('pedal_absent', 'pedal_loose', 'off'):
+            self.same = None
           if code == 'scanner':
             self.hang_up()
           with self.mutex:
@@ -397,7 +399,7 @@ class Calibration:
     pairs = pairs.get(self.bus, [])
     for when in (*(pair[0] for pair in pairs), time.monotonic()):
       if when - self.heard > GAP_S:
-        self.passing = False
+        self.same = None
       if pairs and when <= pairs[-1][0]:
         self.heard = when
     if pairs:
@@ -405,10 +407,10 @@ class Calibration:
     return pairs
 
   def still(self):
-    """Whether it is the pedal that got the measuring firmware here. Somebody has to look all the time, or it is not."""
-    if self.passing:
+    """Which pedal it is, see self.same. Somebody has to look all the time, or nobody knows."""
+    if self.same:
       self.look(self.eyes.frames(READ_S).result())
-    return self.passing
+    return self.same
 
   @contextmanager
   def watching(self):
@@ -710,7 +712,7 @@ class Calibration:
     self.show = {'phase': 'flash', 'percent': None}
     # From now on, whatever becomes of the flasher's own note
     before, touched = pedal_flash.read(pedal_flash.RECORD), self.data.get('touched')
-    self.data['touched'], self.passing = True, False
+    self.data['touched'], self.same = True, None
     self.save()
     try:
       if not pedal_flash.ask(key):
@@ -735,8 +737,9 @@ class Calibration:
       if time.monotonic() > end:
         raise CalError('pedal_absent')
     self.same_car()
+    self.heard, self.same = self.pedal_at, 'raw' if key == pedal_cal.MEASURE else None
     self.scanner()
-    self.sure, self.heard, self.passing = True, time.monotonic(), key == pedal_cal.MEASURE
+    self.sure = True
 
   def do_measure(self):
     self.certain(True)
@@ -745,7 +748,7 @@ class Calibration:
   def passed(self):
     """Before the comma pedal is measured: any other firmware, or another pedal, would give other numbers and not say so."""
     self.certain(True)
-    if not self.still():
+    if self.still() != 'raw':
       raise self.over('lost', 'measure')
 
   def do_raw_rest(self):
@@ -783,23 +786,31 @@ class Calibration:
 
   def do_fitted(self):
     """Right after the press it was made from. After any break nobody knows whether that pedal is still the one: see AGAIN."""
-    if self.sure is not True or not self.still():
+    if self.sure is not True or self.still() != 'raw':
       raise self.over('lost', 'measure')
     self.flash(pedal_cal.FITTED)
 
+  def compared(self):
+    """The one that is called done is the one that was pressed."""
+    if self.still() != 'check':
+      raise self.over('lost', 'check_rest')
+
   def do_check_rest(self):
     self.certain(True)
+    self.heard, self.same = time.monotonic(), 'check'
     self.data['check'] = {}
     self.relation, self.jump = pedal_cal.check_stock(self.data['stock']), 0.
     self.keep('check', 'rest', self.rest((0, 110)))
 
   def do_check_full(self):
     self.certain(True)
+    self.compared()
     stock = self.data['stock']
     self.keep('check', 'full', self.full(self.data['check']['rest'], stock['full']['high'] - stock['rest']['high']))
 
   def do_check_half(self):
     self.certain(True)
+    self.compared()
     check = self.data['check']
     self.keep('check', 'half', self.half(check['rest'], check['full']))
     if 'x' not in check['full']:
@@ -817,6 +828,7 @@ class Calibration:
     if set(codes) & PEDAL_CODES:   # the presses brought them
       raise self.over('codes_back', 'codes', ' '.join(codes))
     self.fresh()
+    self.compared()
     self.data['result'] = {'gain': self.data['fit']['gain'], 'stock': self.data['stock'], 'check': check}
     return 'done'
 
