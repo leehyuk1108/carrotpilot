@@ -599,3 +599,67 @@ def test_a_calibration_is_written_only_as_it_was_asked_for(monkeypatch, tmp_path
   pedal_flash.run(job, ['serial'], lambda serial: pedal)
   assert pedal_flash.read(pedal_flash.STATUS)['state'] == 'done' and pedal.app == pedal_flash.load('fitted')
   assert pedal_flash.read(pedal_flash.RECORD) == {'image': 'fitted', 'state': 'done', 'car': mark}
+
+
+def test_car_and_tables_of_a_request_belong_together(monkeypatch, tmp_path):
+  vin, mark, save = session(monkeypatch, tmp_path)
+  other = {'version': 1, 'car': 'other', 'fit': {'tables': [[21 * knot for knot in range(pedal_cal.KNOTS)]] * 2, 'swap': False}}
+  mine = pedal_cal.session()
+  sessions = iter([mine, other])
+  monkeypatch.setattr(pedal_cal, 'session', lambda: next(sessions, other))   # another one from the next look on
+  assert pedal_flash.ask('fitted')
+  job = pedal_flash.request()
+  assert job['car'] == mark and job['sha256'] == pedal_flash.hashlib.sha256(pedal_flash.load('fitted', mine)).hexdigest()
+  pedal = Pedal()
+  pedal.car = lambda: car(vin=vin)
+  assert pedal_flash.take(job)
+  pedal_flash.run(job, ['serial'], lambda serial: pedal)
+  assert pedal_flash.read(pedal_flash.STATUS)['code'] == 'image' and not pedal.erased
+
+
+def test_a_verified_firmware_ends_the_warning():
+  session = {'car': 'mine', 'touched': True, 'left': ['his']}
+  assert pedal_flash.unfit(session, None) and pedal_flash.unfit(session, None, 'mine') and pedal_flash.unfit(session, None, 'his')
+  assert not pedal_flash.unfit(session, None, 'hers') and not pedal_flash.unfit({}, None)
+  assert not pedal_flash.unfit(session, {'image': 'bolt-2022', 'state': 'done', 'car': 'mine'})
+  assert pedal_flash.unfit(session, {'image': 'bolt-2022', 'state': 'done', 'car': 'hers'})
+  assert pedal_flash.unfit({}, {'image': 'measure', 'state': 'done', 'car': 'mine'}, 'mine')
+  assert pedal_flash.unfit({'car': 'mine'}, {'image': 'fitted', 'state': 'unfinished', 'car': 'mine'})
+  assert pedal_flash.unfit(session, {'image': 'fitted', 'state': 'done', 'car': 'mine'})      # not checked yet
+
+
+def synthetic(rest, travel, zero, stock_rest=0., stock_full=1., raw_rest=0., raw_full=1.):
+  """What the calibration measures of an accelerator (steps), with the foot at these shares of the way. zero: input at 0 V, share of rest."""
+  gain, out = 400 * (1 - zero) / rest, 0.082
+  def stock(way): return {'high': rest + travel * way, 'low': (rest + travel * way) / 2}
+  def inputs(way): return 0.5 * gain * (rest + travel * way), gain * (rest + travel * way) + 400 * zero   # low, high
+  def raw(way):
+    low, high = inputs(way)
+    return {'high': out * high, 'low': out * low, 'x': [low, high]}
+  half = (raw_rest + raw_full) / 2
+  value = {'rest': raw(raw_rest), 'full': raw(raw_full), 'half': raw(half)}
+  value['pairs'] = [inputs(raw_rest + (raw_full - raw_rest) * step / 199) for step in range(200)]
+  return {'rest': stock(stock_rest), 'full': stock(stock_full), 'half': stock((stock_rest + stock_full) / 2)}, value, inputs, out
+
+
+def test_how_much_stronger_wrong_feet_can_make_a_pedal():
+  worst = {}
+  for rest, travel in ((48., 163.), (51., 168.), (53., 166.)):   # Traverse, the simulated car, Bolt EUV
+    for zero in (0., -0.02, -0.04):
+      for stock_rest in (0., .01, .02, .03, .06):
+        for stock_full in (1., .95):
+          for raw_full in (1., .97, .94, .9, .85, .8, .7):
+            stock, raw, inputs, out = synthetic(rest, travel, zero, stock_rest, stock_full, 0., raw_full)
+            try:
+              table = pedal_cal.fit(stock, raw)['tables'][1]
+            except pedal_cal.CalError:
+              continue
+            wrong = (stock_rest > 0) + (raw_full < 1)
+            for way in (0., .1, .25, .5, .75, .9, 1.):
+              at = inputs(way)[1]
+              knot = int(at) >> 5
+              seen = out * (table[knot] + (table[knot + 1] - table[knot]) * (at - 32 * knot) / 32)
+              more = seen - (rest + travel * way)
+              assert seen < rest + travel + pedal_cal.ABOVE + 0.5       # never more than the floor gives
+              worst[wrong] = max(worst.get(wrong, 0.), more)
+  assert worst[0] < 1. and worst[1] < 7. and worst[2] < 25., worst

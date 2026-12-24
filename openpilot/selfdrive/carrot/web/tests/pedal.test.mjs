@@ -114,6 +114,12 @@ test("progress, the end and a flash that was cut off", async () => {
   const measuring = page({ ...fitted, image: null, calibration: { step: "measure", touched: true }, job: { state: "running", image: "measure", stage: "write", percent: 42, updated: 1 } });
   await measuring.settle();
   assert.equal(measuring.element("pedalSub").textContent, "캘리브레이션을 끝내지 않았어요. 주행하지 마세요 · 42%");
+  const asked = page({ ...fitted, image: null, calibration: { step: "measure", touched: false }, job: { state: "running", image: "measure", stage: "waiting" } });
+  await asked.settle();
+  assert.match(asked.element("pedalSub").textContent, /주행하지 마세요/);
+  const stuck = page({ ...fitted, image: null, calibration: { step: "raw_rest", touched: true }, job: { state: "error", image: "measure", code: "open" } });
+  await stuck.settle();
+  assert.match(stuck.element("pedalSub").textContent, /주행하지 마세요.*재부팅/);
   const done = page({ ...fitted, job: { state: "done", tracks: [616, 305] }, record: { image: "bolt-2022", state: "done" } });
   await done.settle(); done.context.togglePedal(); await done.settle();
   assert.ok(done.element("pedalPanel").words().includes("끝까지 천천히"));

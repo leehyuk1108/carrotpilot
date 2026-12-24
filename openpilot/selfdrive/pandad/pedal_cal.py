@@ -33,17 +33,21 @@ GAIN = (0.070, 0.095)
 OFFSET = 12.        # steps
 MATCH = 2.          # steps a straight line may miss the half pressed pedal by
 # GM's accelerators read 0.94 to 1.04 V at rest and 4.1 to 4.3 V pressed. Much else is a pedal that is still in between
-REST = (40., 66.)   # steps
+REST = (40., 57.)   # steps
 FULL = (185., 240.)
 TRAVEL = 145.             # less was not to the floor: 163 in a Traverse, 166 in a Bolt EUV
+REST_SHARE = 0.25         # of full, at most: 0.228 in a Traverse, 0.242 in a Bolt EUV. More, and something still pressed it a little.
 RATIO = (0.45, 0.55)      # of the two sensors' travel, GM's 2:1
 PAIR = 4.                 # steps, and through zero
 SLOPE = (0.7, 2.3)        # output per input count
-# The input at 0 V, as a share of the input at rest: 0 in a Traverse's pedal, -0.04 to -0.07 in a Bolt EUV's. A pedal that was not
-# pressed as far as the stock one would pass on more than the stock one, and shows here: at 90% of the way it is 0.1 higher.
-ZERO = (-0.10, 0.05)
+# The input at 0 V, as a share of the input at rest: 0 in a Traverse's pedal, -0.04 in a Bolt EUV's. A pedal that was not pressed
+# as far as the stock one would pass on more than the stock one, and shows here: at 90% of the way it is 0.1 higher.
+ZERO = (-0.08, 0.02)
 ABOVE = 4.                # steps over the stock pedal's most, where the output stops
-BROKEN = 1.13             # of the input at full: only a shorted sensor gets there (5 V is 1.16 to 1.21), and passes on as one
+# Only a shorted sensor (255 steps) goes further, and has to pass on as one. The input for it does not count on the press to the
+# floor alone, which may have been short: 1.5 times that for the low sensor, which has room, and for the high one what follows
+# from its rest.
+SHORTED, SHORTED_LOW = 248., 1.5
 BINS = 12
 
 
@@ -79,14 +83,11 @@ def is_car(frames):
   return mark is not None and mark == session().get('car')
 
 
-def of_car(key):
-  return {'car': session().get('car')} if key in IMAGES else {}
-
-
-def image(key):
+def image(key, made=None):
+  """made: the session it comes from, the one on disk by default."""
   if key == MEASURE:
     return through()
-  made = session().get('fit') or {}
+  made = (session() if made is None else made).get('fit') or {}
   return build(*made['tables'], made['swap'])
 
 
@@ -159,7 +160,7 @@ def check_stock(stock):
   rest, half, full = (stock[name] for name in ('rest', 'half', 'full'))
   if not inside(rest['high'], REST) or full['high'] > FULL[1]:
     raise CalError('stock', f"{rest['high']:.1f} to {full['high']:.1f}")
-  if full['high'] < FULL[0] or full['high'] - rest['high'] < TRAVEL:
+  if full['high'] < FULL[0] or full['high'] - rest['high'] < TRAVEL or rest['high'] > REST_SHARE * full['high']:
     raise CalError('travel', f"{rest['high']:.1f} to {full['high']:.1f}")
   gain, offset = line([(value['high'], value['low']) for value in (rest, half, full)])
   if not inside(gain, RATIO) or abs(offset) > PAIR or any(abs(gain * value['high'] + offset - value['low']) > MATCH for value in (rest, half, full)):
@@ -225,7 +226,9 @@ def fit(stock, raw, high_first=True):
   if not inside(zero / highs[0], ZERO):
     raise CalError('travel', f'input = {volts:.1f} * volts + {zero:.0f}')
   seen = curve([(pair[low], pair[high]) for pair in raw['pairs']], lows, highs)
-  ends = ((highs[0], stock['rest']['high']), (highs[1], stock['full']['high']))   # the same foot positions
+  # The same foot positions. Were the pedal's press the shorter one, the line through zero still gives no more than the stock pedal.
+  ends = ((highs[0], stock['rest']['high']), (highs[1], min(stock['full']['high'], stock['rest']['high'] * highs[1] / highs[0])))
+  shorted = {high: max(1.05 * highs[1], SHORTED / stock['rest']['high'] * highs[0]), low: SHORTED_LOW * lows[1]}
   targets = {high: (ends, out['high']), low: ([(x, gain * along(ends, y) + offset) for x, y in seen], out['low'])}
   tables = []
   for track in (0, 1):
@@ -234,8 +237,9 @@ def fit(stock, raw, high_first=True):
     slope = (counts[-1][1] - counts[0][1]) / (counts[-1][0] - counts[0][0])
     if not inside(slope, SLOPE):
       raise CalError('slope', f'{slope:.2f}')
-    most = counts[-1][1] + ABOVE * (1. if track == high else gain) / volts   # deeper than it was ever pressed, it still is no more
-    tables.append([min(FULL_SCALE, max(0, round(value if x > BROKEN * counts[-1][0] else min(most, value))))
+    most = stock['full']['high'] + ABOVE   # deeper than it was ever pressed, it still is no more
+    most = ((most if track == high else gain * most + offset) - zero) / volts
+    tables.append([min(FULL_SCALE, max(0, round(value if x > shorted[track] else min(most, value))))
                    for x, value in ((STEP * knot, along(counts, STEP * knot)) for knot in range(KNOTS))])
   return {'tables': tables, 'swap': (high == 0) != high_first, 'high': high,
           'gain': round((ends[1][1] - ends[0][1]) / (ends[1][0] - ends[0][0]) / out['high'][0], 3)}

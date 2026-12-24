@@ -20,8 +20,9 @@ class Car:
     self.cable = cable       # the pedal is left on the harness box when it comes off the accelerator
     self.silent = False      # a flash broke off: no app runs
     self.loose = False       # nothing on the car's plug
+    self.zero = -12.         # counts of the high sensor's input at 0 V
     self.foot, self.target, self.rested = 0., 0., 0.
-    self.tables = [[min(4095, 50 * knot) for knot in range(pedal_cal.KNOTS)]] * 2     # what came with it
+    self.tables = [[min(4095, 53 * knot) for knot in range(pedal_cal.KNOTS)]] * 2     # what came with it
     self.swap = False
     self.cleared = 0
     self.codes, self.fault, self.volts, self.dongle = [], [], 12.4, True
@@ -42,7 +43,7 @@ class Car:
 
   def adc(self):
     high, low = self.sensors()
-    high, low = high * self.gain / MILLIVOLT + 12, low * self.gain / MILLIVOLT * (1 - 0.06 * max(0., self.foot) ** 2) - 6
+    high, low = high * self.gain / MILLIVOLT + self.zero, low * self.gain / MILLIVOLT * (1 - 0.06 * max(0., self.foot) ** 2) - 6
     high, low = high + random.gauss(0, 0.6), low + random.gauss(0, 0.6)
     return (high, low) if self.high_first else (low, high)
 
@@ -113,7 +114,7 @@ class Car:
     if self.flash_error == 'refused':
       pedal_flash.report('error', state='error', code=self.flash_error)
       return
-    pedal_flash.write(pedal_flash.RECORD, {'image': key, 'state': 'unfinished', **pedal_cal.of_car(key)})
+    pedal_flash.write(pedal_flash.RECORD, {'image': key, 'state': 'unfinished', 'car': pedal_cal.session().get('car')})
     for percent in range(0, 101, 20):
       pedal_flash.report('write', image=key, percent=percent)
       time.sleep(0.25 * self.foot_s)
@@ -127,7 +128,7 @@ class Car:
     self.codes = sorted({*self.codes, 'P2122', 'P2127'})
     self.flashed.append(key)
     self.silent = False
-    pedal_flash.write(pedal_flash.RECORD, {'image': key, 'state': 'done', **pedal_cal.of_car(key)})
+    pedal_flash.write(pedal_flash.RECORD, {'image': key, 'state': 'done', 'car': pedal_cal.session().get('car')})
     pedal_flash.report('done', state='done', image=key)
 
 

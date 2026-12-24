@@ -78,7 +78,7 @@ def test_from_the_first_step_to_a_pedal_like_the_stock_one(monkeypatch, options)
   assert (first > second) == (car.vin[:3] != b'GNE')
   # A broken sensor still reads like one, and nothing in between is more than the stock pedal at the floor
   high = 0 if car.high_first else 1
-  full = 4.3 * car.gain / pedal_sim.MILLIVOLT + 12
+  full = 4.3 * car.gain / pedal_sim.MILLIVOLT + car.zero
   out = [value * pedal_sim.MILLIVOLT / pedal_sim.LSB for value in car.tables[high]]
   assert all(value < 4.3 / pedal_sim.LSB + 5 for knot, value in enumerate(out) if 32 * knot < 1.1 * full)
   assert all(value > 4.7 / pedal_sim.LSB for knot, value in enumerate(out) if 32 * knot > 1.16 * full)
@@ -140,7 +140,7 @@ def test_a_press_that_stops_short_is_not_taken_for_the_floor(monkeypatch):
 def test_a_foot_left_on_the_pedal_shows(monkeypatch):
   car, runner = make(monkeypatch)
   runner.act('start')
-  car.rested = 0.06
+  car.rested = 0.02
   view, _ = go(car, runner, change=lambda view: view['step'] == 'stock_full' and setattr(car, 'rested', 0.))
   assert (view['step'], view['error']['code']) == ('stock_full', 'rest')
 
@@ -339,7 +339,7 @@ def test_a_pedal_that_only_lost_its_cable_is_not_taken_for_the_stock_one(monkeyp
 def test_a_well_fitted_pedal_that_is_out_costs_one_question(monkeypatch):
   car, runner = make(monkeypatch)
   runner.act('start')
-  car.tables = [[min(4095, max(0, round((32 * knot + zero) / car.gain) + more)) for knot in range(pedal_cal.KNOTS)] for zero, more in ((6, 7), (-12, -6))]
+  car.tables = [[min(4095, max(0, round((32 * knot + zero) / car.gain) + more)) for knot in range(pedal_cal.KNOTS)] for zero, more in ((6, 7), (12, -6))]
   assert go(car, runner)[0]['error']['code'] == 'same'
   assert runner.act('again') == '' and go(car, runner, 'off_pedal')[0]['step'] == 'off_pedal'
 
@@ -421,12 +421,12 @@ def test_a_pedal_that_comes_back_while_the_stock_one_is_measured_shows(monkeypat
 def test_another_car_ends_it(monkeypatch, step):
   car, runner = make(monkeypatch)
   runner.act('start')
-  go(car, runner, 'check_half' if step == 'codes' else step)
+  go(car, runner, step)
   runner = later(car, runner, step)
-  flashed, car.vin = list(car.flashed), b'LAZA0000K9999999'
+  flashed, cleared, car.vin = list(car.flashed), car.cleared, b'LAZA0000K9999999'
   runner.act('again')
   view, _ = go(car, runner)
-  assert (view['step'], view['error']['code'], car.flashed, car.cleared) == (step, 'car', flashed, 0)
+  assert (view['step'], view['error']['code'], car.flashed, car.cleared) == (step, 'car', flashed, cleared)
 
 
 def test_a_car_with_a_verified_firmware_gets_that_one(monkeypatch):
@@ -473,8 +473,9 @@ def test_what_is_on_the_pedal_is_known_after_a_restart(monkeypatch):
 def test_codes_are_cleared_only_in_park_and_only_the_ones_that_were_shown(monkeypatch):
   car, runner = make(monkeypatch)
   runner.act('start')
-  go(car, runner, 'check_half')
+  go(car, runner, 'codes')
   runner = later(car, runner, 'codes')
+  car.cleared = 0
   car.gear, car.codes = 2, ['P0420', 'P2122']
   runner.act('again')
   assert go(car, runner)[0]['error']['code'] == 'drive' and not car.cleared
@@ -509,3 +510,196 @@ def test_the_dongle_goes_back_when_it_is_done_or_nobody_comes(monkeypatch):
     runner.view()
     time.sleep(0.05)
   assert not runner.link and not cal.oc.lent(cal.oc.LENT_PATH)
+
+
+# ***** what a second review with this simulator found *****
+
+def over(car, places=(0., .25, .5, .75, .9, 1.)):
+  """How much more the car sees than from its own accelerator, at each place of the foot."""
+  found = {}
+  for foot in places:
+    car.foot = car.target = foot
+    seen = [car.ecm()[0] for _ in range(60)]
+    found[foot] = sum(seen) / len(seen) - car.sensors()[0] / pedal_sim.LSB
+  return found
+
+
+@pytest.mark.parametrize('rested, always, depth, zero', [
+  (.06, False, .82, -12.), (.06, True, .82, -12.), (.025, False, 1., -12.), (.025, True, 1., -12.), (.02, True, .88, -12.),
+  (0., False, .91, -24.), (0., False, .95, -20.), (0., False, .97, 0.)])
+def test_wrong_feet_never_add_up_to_a_much_stronger_pedal(monkeypatch, rested, always, depth, zero):
+  car, runner = make(monkeypatch)
+  car.zero = zero
+  car.tables = [[min(4095, 60 * knot) for knot in range(pedal_cal.KNOTS)]] * 2
+  runner.act('start')
+  def foot(view):
+    car.rested = rested if view['step'].startswith('stock_') or always and view['step'] == 'power_stock' else 0.
+    if view['step'] in ('raw_full', 'check_full') and view.get('phase') == 'hold':
+      car.target = depth
+  view, _ = go(car, runner, change=foot)
+  if view['step'] == 'done':
+    more = over(car)
+    assert more[0.] < 3.5 and max(more.values()) < 9., more
+  else:
+    assert view['error']['code'] in ('rest', 'rest_high', 'travel')
+
+
+def test_the_second_sensor_is_watched_while_the_pedal_moves(monkeypatch):
+  car, runner = make(monkeypatch)
+  read, spikes = car.ecm, iter([16])
+  def jumping():
+    high, low = read()
+    return high, low + (next(spikes, 0) if runner.data['step'] == 'check_full' and 88 < high < 190 else 0)
+  monkeypatch.setattr(car, 'ecm', jumping)
+  runner.act('start')
+  view, _ = go(car, runner)
+  assert (view['step'], view['error']['code'], view['error']['again'], view['touched']) == ('check_half', 'mismatch', 'check_rest', True)
+  assert runner.act('again') == '' and go(car, runner)[0]['step'] == 'done'      # only the check again
+
+
+def test_a_foot_at_the_first_look_does_not_hide_a_pedal_in_between(monkeypatch):
+  car, runner = make(monkeypatch)
+  frames = car._frames
+  monkeypatch.setattr(car, '_frames', lambda seconds: [frame for frame in frames(seconds) if frame[1] != 0x201 or
+                                                       not runner.data['step'].startswith(('power_stock', 'stock'))])
+  def foot(view):
+    car.plugged, car.rested = True, .03 if view['step'] == 'power' else 0.
+  runner.act('start')
+  view, _ = go(car, runner, change=foot)
+  assert (view['step'], view['error']['code'], car.flashed) == ('power_pedal', 'same_back', [])
+  assert runner.act('next') == '' and go(car, runner, 'measure', change=foot)[0]['step'] == 'measure'    # asked once
+
+
+def test_a_pedal_on_the_harness_box_alone_is_not_flashed(monkeypatch):
+  car, runner = make(monkeypatch, cable=True)
+  runner.act('start')
+  view, _ = go(car, runner, change=lambda view: view['step'] == 'power_pedal' and setattr(car, 'plugged', False))
+  assert (view['step'], view['error']['code'], car.flashed) == ('power_pedal', 'pedal_loose', [])
+
+
+def test_the_tables_go_only_onto_the_pedal_they_were_made_for(monkeypatch):
+  car, runner = make(monkeypatch)
+  runner.act('start')
+  view, _ = go(car, runner, change=lambda view: view['step'] == 'raw_half' and setattr(car, 'flash_error', 'refused'))
+  assert (view['step'], view['error']['code'], view['touched']) == ('fitted', 'refused', True)
+  car.flash_error, gain, car.gain = None, car.gain, 1.
+  assert runner.act('again') == ''
+  view, _ = go(car, runner)
+  assert (view['step'], view['error']['code'], view['error']['again'], car.flashed) == ('fitted', 'other_pedal', 'measure', ['measure'])
+  car.gain = gain
+  assert runner.act('again') == '' and runner.view()['step'] == 'measure' and not runner.view()['busy']
+  # Nobody can tell which pedal it is while only its bootloader runs: it is measured again too
+  view, _ = go(car, runner, change=lambda view: view['step'] == 'raw_half' and setattr(car, 'flash_error', 'interrupted'))
+  assert (view['step'], view['error']['code'], view['error']['again']) == ('fitted', 'interrupted', 'measure')
+  car.flash_error, car.silent = None, True
+  assert runner.act('again') == '' and go(car, runner)[0]['step'] == 'done'
+  assert car.flashed == ['measure', 'measure', 'measure', 'fitted']
+
+
+def test_nothing_comes_between_the_check_and_done(monkeypatch):
+  car, runner = make(monkeypatch)
+  car.codes = ['P0420']
+  runner.act('start')
+  view, _ = go(car, runner)
+  assert (view['step'], view['error']['code']) == ('codes', 'codes_other')
+  car.foot = car.target = 0.
+  car.tables = [[min(4095, 65 * knot) for knot in range(pedal_cal.KNOTS)]] * 2     # another pedal meanwhile
+  assert runner.act('clear', view['turn']) == ''
+  view, _ = go(car, runner)
+  assert (view['step'], view['error']['code'], view['touched']) == ('check_half', 'mismatch', True)
+
+
+def test_codes_from_the_last_presses_are_not_done_either(monkeypatch):
+  car, runner = make(monkeypatch)
+  runner.act('start')
+  view, _ = go(car, runner, change=lambda view: view['step'] == 'check_half' and setattr(car, 'codes', ['P2138']))
+  assert (view['step'], view['error']['code'], view['error']['again'], view['touched']) == ('check_half', 'codes_back', 'codes', True)
+  assert runner.act('again') == '' and go(car, runner)[0]['step'] == 'done'
+
+
+@pytest.mark.parametrize('lost', ['pedal', 'can'])
+def test_no_codes_are_cleared_without_a_last_look(monkeypatch, lost):
+  car, runner = make(monkeypatch)
+  runner.act('start')
+  go(car, runner, 'fitted')
+  read = pedal_sim.Dongle.codes
+  def codes(self):
+    if lost == 'pedal':
+      car.plugged = False
+    else:
+      car.gear, car.engine = 2, True
+      monkeypatch.setattr(car, '_frames', lambda seconds: time.sleep(seconds) or [])
+    return read(self)
+  monkeypatch.setattr(pedal_sim.Dongle, 'codes', codes)
+  view, _ = go(car, runner)
+  assert view['step'] == 'codes' and view['error']['code'] in ('pedal_absent', 'off') and not car.cleared and view['touched']
+
+
+def test_only_the_write_button_writes(monkeypatch):
+  car, runner = make(monkeypatch)
+  runner.act('start')
+  go(car, runner, 'measure')
+  assert runner.act('again') == 'step' and runner.act('next') == 'step' and not runner.view()['busy'] and not car.flashed
+
+
+def test_only_the_pedal_of_this_car_counts(monkeypatch):
+  car, runner = make(monkeypatch)
+  frames = car._frames
+  def mixed(seconds):
+    found = []
+    for frame in frames(seconds):
+      if frame[1] == 0x201:
+        found.append((frame[0], 0x201, pedal_sim.struct.pack('>HH', 1000, 2200) + b'\0\0', 4))
+      found.append(frame)
+    return found
+  runner.act('start')
+  go(car, runner, 'measure')
+  monkeypatch.setattr(car, '_frames', mixed)
+  assert go(car, runner)[0]['step'] == 'done'
+  assert runner.data['raw']['rest']['x'] == pytest.approx([200., 392.], abs=4.)
+
+
+def test_the_warning_does_not_need_the_flashers_note(monkeypatch):
+  car, runner = make(monkeypatch)
+  write = pedal_flash.write
+  monkeypatch.setattr(pedal_flash, 'write', lambda path, value, sync=False: path != pedal_flash.RECORD and write(path, value, sync))
+  runner.act('start')
+  go(car, runner, 'raw_half')
+  assert pedal_flash.read(pedal_flash.RECORD) is None and runner.view()['touched']
+  runner.stop()
+  assert cal.Calibration(car, car.connect, lambda: True).view()['touched']
+
+
+def test_a_pedal_left_in_another_car_is_not_forgotten(monkeypatch):
+  car, runner = make(monkeypatch)
+  runner.act('start')
+  go(car, runner, 'raw_rest')
+  home, first = car.vin, pedal_cal.session()['car']
+  car.vin = b'LAZA0000K1111111'
+  runner.act('again')
+  assert go(car, runner)[0]['error']['code'] == 'car' and runner.act('start') == '' and runner.view()['touched']
+  assert go(car, runner, 'off')[0]['step'] == 'off' and not runner.view()['touched']
+  view, _ = go(car, runner)
+  session, record = pedal_cal.session(), pedal_flash.read(pedal_flash.RECORD)
+  assert view['step'] == 'done' and not view['touched'] and session['left'] == [first]
+  assert pedal_flash.unfit(session, record, first) and not pedal_flash.unfit(session, record, session['car'])
+  car.vin = home
+  runner.act('start')
+  assert not runner.view()['touched']                # it does not know yet where it is
+  go(car, runner, 'off')
+  assert runner.view()['touched'] and pedal_cal.session()['left'] == []
+  assert go(car, runner)[0]['error']['code'] == 'same' and runner.act('again') == ''     # it is well fitted by now
+  assert go(car, runner)[0]['step'] == 'done' and not pedal_flash.unfit(pedal_cal.session(), pedal_flash.read(pedal_flash.RECORD), first)
+
+
+def test_a_scanner_that_is_forgotten_meanwhile_is_let_go(monkeypatch):
+  car, runner = make(monkeypatch)
+  def forgotten():
+    assert runner.lease
+    raise cal.CalError('no_scanner')
+  runner.open_link = forgotten
+  runner.act('start')
+  runner.act('next')
+  assert go(car, runner)[0]['error']['code'] == 'no_scanner'
+  with cal.oc.dongle_lock(cal.oc.ADDRESS_PATH, exclusive=False):
+    assert not runner.lease

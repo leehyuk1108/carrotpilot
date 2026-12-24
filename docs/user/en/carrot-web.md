@@ -491,12 +491,14 @@ You need an OBD scanner that is set up in Carrot Web. Park on level ground in P.
 3. **Connecting the comma pedal**: turn the power off and put the comma pedal back on all three connectors. With the power on, firmware for measuring is flashed.
 4. **Measuring the comma pedal**: press the same positions again.
 5. **Flashing**: the firmware for this car is built and flashed.
-6. **Checking the result**: press the same positions once more. If it differs from the car's own accelerator it is fitted again, otherwise the two readings are shown next to each other. Trouble codes that came from the pedal are cleared by themselves, and it checks that they stay away.
+6. **Checking the result**: trouble codes that came from the pedal are cleared by themselves, then you press the same positions once more. If it differs from the car's own accelerator it is fitted again, otherwise the two readings are shown next to each other. It also checks that the presses bring no trouble codes back.
 
 Good to know:
 
 - **Do not drive** between the first flash and the end. The page and the pedal card keep saying so. If you stop in the middle, you can go on from there.
 - When it asks you to press all the way, keep the mat clear and press **to the floor**. Measured short of that, the accelerator would respond more strongly than the car's own, so such a reading is not taken and it asks you to measure again.
+- When it asks you to take your foot off, take it off completely. A mat or a foot that rests on the pedal shifts the result by that much, so it asks you to measure again.
+- If you put in another comma pedal in the middle of it, that one is measured from the beginning.
 - In cars where the comma goes off with the power, the page shows the rest of the steps at once and goes on by itself when the power is back. Do not close the page meanwhile.
 - If the car's own accelerator reads exactly like it did with the comma pedal, it asks once whether the comma pedal is really out.
 - If the comma pedal is not completely out, the car's connector is not in, or the engine is running, that step stops and says what to do. If the accelerator's sensors are not like those of other Chevrolets, it ends before the pedal is touched.

@@ -85,7 +85,7 @@ function pedalCalView(value, failure = "", lost = false) {
   const view = { scene: pressing ? "pedal" : PEDAL_CAL_SCENES[step] || "intro", target: PEDAL_CAL_TARGETS[place] ?? 0, press: (value.press || 0) / 100,
     title: pedalCalText(`${words}_title`), text: pedalCalText(`${checking}${words}_text`), note: "", list: [], numbered: false, kind: busy ? "busy" : "ready",
     arc: null, percent: null, next: "", action: "next", restart: false, lift: place === "rest" || phase === "release" };
-  if (lost && PEDAL_CAL_AWAY[step]) {   // the rest of what has to be done while nobody answers
+  if (lost && PEDAL_CAL_AWAY[step] && !error) {   // the rest of what has to be done, if the car took the comma along
     view.scene = PEDAL_CAL_AWAY[step];
     view.kind = "ready";
     view.title = pedalCalText("away_title");
@@ -147,10 +147,10 @@ function pedalCalView(value, failure = "", lost = false) {
       view.title = pedalCalText("codes_found");
       view.next = pedalCalText("clear");
       view.action = "clear";
-    } else if (code === "same") {   // only a question too
+    } else if (code === "same" || code === "same_back") {   // only a question too
       view.kind = "ready";
-      view.title = pedalCalText("same_title");
-      view.next = pedalCalText("same_yes");
+      view.title = pedalCalText(`${code}_title`);
+      view.next = pedalCalText(`${code}_yes`);
     } else if (confirm) view.next = pedalCalText(step === "measure" ? "write_again" : "check_again");
     if (error?.again) view.action = "again";
   }
@@ -209,7 +209,7 @@ function renderPedalCal() {
 
   pedalCalNode("pedalCalTitle").textContent = view.title;
   pedalCalNode("pedalCalText").textContent = view.text;
-  pedalCalNode("pedalCalNote").textContent = lost && !PEDAL_CAL_AWAY[step] ? pedalCalText("lost") : view.note;
+  pedalCalNode("pedalCalNote").textContent = lost && (!PEDAL_CAL_AWAY[step] || value.error) ? pedalCalText("lost") : view.note;
   const warn = pedalCalNode("pedalCalWarn");
   warn.hidden = !value.touched;
   warn.textContent = value.touched ? pedalCalText("warn") : "";

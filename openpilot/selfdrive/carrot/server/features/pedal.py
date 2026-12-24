@@ -147,18 +147,20 @@ async def status():
   if not known and name:   # A car there is no image for does not have to stand in P to hear that
     known = not any(name.startswith(value['car']) for value in pedal_flash.IMAGES.values())
   session = pedal_cal.session()
-  if EYES.mark and session.get('car') not in (None, EYES.mark):
+  mark = EYES.mark or session.get('car')
+  touched = pedal_flash.unfit(session, record, mark)
+  if session.get('car') not in (None, mark):
     session = {}
   if record and record.get('image') in pedal_cal.IMAGES:
-    record = record if record.get('car') == session.get('car', '') else None
+    record = record if mark and record.get('car') == mark else None
   elif record and known and record.get('image') != image:
     record = None   # from another car
   step, testing = session.get('step'), await asyncio.to_thread(any_car)
-  there = bool(live or fitted or step and step != 'done' or record and record.get('state') == 'unfinished')
+  there = bool(live or fitted or touched or step and step != 'done' or record and record.get('state') == 'unfinished')
   offered = known and (not image and (EYES.known or obd_control.is_gm(name)) or testing)
   return {'connected': bool(there or running or EYES.seen), 'known': known, 'image': image, 'ready': code or ('' if there else 'absent'),
           'live': live, 'job': running, 'record': record,
-          'calibration': {'step': step, 'touched': pedal_flash.unfit(session, record)} if offered or step else None}
+          'calibration': {'step': step, 'touched': touched} if offered or step or touched else None}
 
 
 async def get_status(request):
@@ -192,7 +194,7 @@ async def action(request):
     code = 'car'
   else:
     try:
-      code = '' if await asyncio.to_thread(pedal_flash.ask, body['image']) else 'running'
+      code = '' if await asyncio.to_thread(pedal_flash.ask, body['image'], EYES.mark) else 'running'
     except pedal_flash.PedalError as error:
       code = error.code
   return response({'ok': False, 'code': code, 'error': code}, 409) if code else response({'ok': True})

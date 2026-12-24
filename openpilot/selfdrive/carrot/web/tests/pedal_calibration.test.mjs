@@ -132,6 +132,7 @@ test("what went wrong is said, with a button that fits it", async () => {
   assert.match(ui.text("pedalCalText"), /P0420, P2122/);
   assert.equal(ui.element("pedalCal").dataset.kind, "ready");
   assert.equal(await press(at("codes", { error: { code: "codes_back" }, codes: ["P2122"] })), "clear");
+  assert.equal(await press(at("check_half", { error: { code: "codes_back", again: "codes" }, codes: ["P2138"] })), "again");
   assert.equal(ui.element("pedalCal").dataset.kind, "error");
   assert.equal(await press(at("measure", { error: { code: "interrupted" }, touched: true })), "write");
   assert.equal(ui.text("btnPedalCalNext"), "다시 굽기");
@@ -151,6 +152,8 @@ test("whether the pedal is really out is a question", async () => {
   await ui.open();
   assert.deepEqual([ui.element("pedalCal").dataset.kind, ui.text("pedalCalTitle"), ui.text("btnPedalCalNext")], ["ready", "콤마 페달이 완전히 빠졌나요?", "네, 완전히 뺐어요"]);
   assert.match(ui.text("pedalCalText"), /손에 있는지/);
+  await ui.show(at("power_pedal", { error: { code: "same_back" } }));
+  assert.deepEqual([ui.element("pedalCal").dataset.kind, ui.text("btnPedalCalNext"), ui.element("btnPedalCalRestart").hidden], ["ready", "네, 빠져 있었어요", false]);
 });
 
 test("from the first flash to the end it says not to drive", async () => {
@@ -169,10 +172,15 @@ test("a comma that goes off with the car leaves the rest on the page", async () 
   const ui = page(at("off"));
   await ui.open();
   for (let i = 0; i < 3; i++) await ui.show(new Error("gone"));
-  assert.equal(ui.text("pedalCalTitle"), "콤마도 같이 꺼졌어요");
+  assert.equal(ui.text("pedalCalTitle"), "콤마와 연결이 끊겼어요");
+  assert.match(ui.text("pedalCalText"), /계기판이 아직 켜져 있으면/);   // it may be the Wi-Fi
   assert.deepEqual(ui.element("pedalCalList").children.map((line) => line.textContent),
     ["차에서 오는 커넥터를 빼세요", "가속페달에 꽂힌 커넥터를 빼세요", "하네스 박스로 가는 선을 빼세요", "순정 커넥터를 바로 꽂으세요", "브레이크를 밟지 말고 시동 버튼을 꾹 눌러 전원만 켜세요"]);
   assert.equal(ui.element("btnPedalCalNext").hidden, true);
+  await ui.show(at("off", { error: { code: "still_on" } }));
+  for (let i = 0; i < 3; i++) await ui.show(new Error("gone"));
+  assert.match(ui.text("pedalCalText"), /아직 켜져 있어요/);
+  assert.match(ui.text("pedalCalNote"), /연결이 끊겼어요/);
   await ui.show(at("power_stock"));
   assert.deepEqual([ui.text("pedalCalTitle"), ui.element("btnPedalCalNext").hidden], ["다시 전원만 켜세요", false]);
   for (let i = 0; i < 3; i++) await ui.show(new Error("gone"));

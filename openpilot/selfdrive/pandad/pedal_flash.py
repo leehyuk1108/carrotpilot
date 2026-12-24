@@ -126,18 +126,22 @@ def fits(key, frames, of=None):
   return image_for(frames)[1] == key
 
 
-def unfit(session, record):
-  """Whether the calibration left the pedal with a firmware that is not for driving."""
-  if session.get('touched'):
-    return True
-  return bool(record and record.get('image') in pedal_cal.IMAGES and record.get('car') == session.get('car') and
-              (record['image'] == pedal_cal.MEASURE or record.get('state') != 'done'))
+def unfit(session, record, car=None):
+  """Whether the calibration left the pedal of this car, by default the session's, with a firmware that is not for driving."""
+  of, record = session.get('car') or session.get('owner'), record or {}
+  car = car or of
+  if car and record.get('car') == car:
+    if record.get('image') not in pedal_cal.IMAGES:
+      return False   # a verified one came after it
+    if record['image'] == pedal_cal.MEASURE or record.get('state') != 'done':
+      return True
+  return bool(session.get('touched') and of in (None, car) or car and car in session.get('left', ()))
 
 
-def load(key):
+def load(key, session=None):
   if key in pedal_cal.IMAGES:
     try:
-      return pedal_cal.image(key)
+      return pedal_cal.image(key, session)
     except Exception as error:
       raise PedalError('image', str(error)) from error
   image = IMAGES.get(key)
@@ -181,14 +185,18 @@ def request(now=None):
   return value if 0 <= age < (HOLD_S if value.get('taken') else START_S) else None
 
 
-def ask(key):
-  """Carrot Web, after it made sure of P. False when one is running."""
-  of, code = pedal_cal.of_car(key), load(key)
+def ask(key, car=None):
+  """Carrot Web, after it made sure of P. False when one is running. car: which one it is, as far as known."""
+  session = pedal_cal.session()   # once, so that car and tables belong together
+  code = load(key, session)
+  if key in pedal_cal.IMAGES:
+    car = session.get('car')
   with locked():
     if request() or busy():
       return False
     report('waiting', image=key)
-    write(REQUEST, {'id': secrets.token_hex(8), 't': time.monotonic(), 'image': key, 'sha256': hashlib.sha256(code).hexdigest(), **of})
+    job = {'id': secrets.token_hex(8), 't': time.monotonic(), 'image': key, 'sha256': hashlib.sha256(code).hexdigest()}
+    write(REQUEST, {**job, **({'car': car} if car else {})})
   return True
 
 
@@ -506,7 +514,7 @@ def _run(job, serials, open_panda):
     begun = bool(state)
     try:
       if state or was:
-        write(RECORD, {'image': key, 'state': state, **({'car': job.get('car')} if key in pedal_cal.IMAGES else {})} if state else was, sync=True)
+        write(RECORD, {'image': key, 'state': state, **({'car': job['car']} if job.get('car') else {})} if state else was, sync=True)
       else:
         RECORD.unlink(missing_ok=True)
     except OSError:
