@@ -6,8 +6,10 @@ import re
 import time
 from typing import Any
 
-from openpilot.common.async_process import run_process
-from openpilot.common.repo_update import RepoBusyError, repo_lock
+from openpilot.common.async_process import run_locked_thread, run_process
+from openpilot.common.repo_update import (
+  FETCH_TIMEOUT, RepoBusyError, fetch_branch, recover_interrupted_download, repo_lock,
+)
 
 from .update_notes import collect_update_notes
 
@@ -23,10 +25,7 @@ GIT_STATUS_TTL = 2 * GIT_STATUS_POLL_INTERVAL
 REMOTE_TIMEOUT = 25.0
 GIT_TIMEOUT = 8.0
 
-# Git cannot resume a download: whatever arrived before the timeout is thrown away and the next try starts over. So
-# give one download time to finish, give up early only when it stalls, and wait longer after each one that failed.
-FETCH_TIMEOUT = 300.0
-FETCH_STALL_ARGS = ["-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=30"]
+# A download that fails starts over from nothing (see FETCH_TIMEOUT), so wait longer after each one that failed.
 DOWNLOAD_RETRY_DELAY = 1800.0
 DOWNLOAD_RETRY_MAX_DELAY = 86400.0
 DOWNLOAD_PAGE_RETRY_DELAY = 600.0  # opening the web page may retry sooner, but not on every visit
@@ -150,7 +149,22 @@ async def _refresh_upstream(remote: str, remote_branch: str, automatic: bool) ->
   wait = _download_wait(automatic)
   if wait > 0:
     return 1, f"A new version exists, but {_failed_downloads} download(s) did not finish; next try in {int(wait // 60) + 1} min"
-  rc, out = await _git([*FETCH_STALL_ARGS, "fetch", "--quiet", remote, f"+{ref}:{tracking_ref}"], timeout=FETCH_TIMEOUT)
+  await run_locked_thread(recover_interrupted_download, REPO_DIR)
+  steps = fetch_branch(REPO_DIR, remote, remote_branch, "--quiet")
+
+  def advance(result=None):
+    try:
+      return steps.send(result), None
+    except StopIteration as finished:
+      return None, finished.value
+
+  try:
+    args, result = await run_locked_thread(advance)
+    while args is not None:
+      args, result = await run_locked_thread(advance, await _git(args, timeout=FETCH_TIMEOUT))
+  finally:
+    steps.close()
+  rc, out = result
   if rc != 0:
     _failed_downloads += 1
     _last_failed_download = time.monotonic()

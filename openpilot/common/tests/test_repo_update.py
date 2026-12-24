@@ -178,3 +178,46 @@ def test_real_git_process_prevents_recovery(tmp_path, monkeypatch):
     assert lock.exists()
   finally:
     child.communicate(b"")
+
+
+def leftover(repo, name, age):
+  path = repo / ".git" / name
+  path.parent.mkdir(parents=True, exist_ok=True)
+  path.write_bytes(b"cut off")
+  when = time.time() - age  # noqa: TID251 -- set a filesystem mtime
+  os.utime(path, (when, when))
+  return path
+
+
+def test_lock_left_by_a_cut_off_download_is_cleared(repo):
+  """The car's power goes while a download writes the remote ref: every later update failed on this file."""
+  lock = leftover(repo, "refs/remotes/origin/WIP-FR.lock", 600)
+  nested = leftover(repo, "refs/remotes/origin/claude/topic.lock", 600)
+  shallow = leftover(repo, "shallow.lock", 600)
+  pack = leftover(repo, "objects/pack/tmp_pack_AbCdEf", 7200)
+  keep = [leftover(repo, name, 7200) for name in
+          ("refs/remotes/origin/WIP-FR", "refs/heads/WIP-FR.lock", "config.lock", "objects/pack/pack-1.pack")]
+  keep.append(leftover(repo, "objects/pack/tmp_pack_running", 600))     # may still be a slow download's
+  with repo_update.repo_lock():
+    assert repo_update.recover_interrupted_download(str(repo)) == 4
+    assert repo_update.recover_interrupted_download(str(repo)) == 0
+  assert not any(path.exists() for path in (lock, nested, shallow, pack))
+  assert all(path.exists() for path in keep)
+
+
+def test_download_leftovers_stay_while_git_runs_or_they_are_fresh(repo, monkeypatch):
+  fresh = leftover(repo, "refs/remotes/origin/WIP-FR.lock", 5)
+  with repo_update.repo_lock():
+    assert repo_update.recover_interrupted_download(str(repo)) == 0
+    old = leftover(repo, "shallow.lock", 600)
+    monkeypatch.setattr(repo_update, "git_process_running", lambda: True)
+    assert repo_update.recover_interrupted_download(str(repo)) == 0
+  assert fresh.exists() and old.exists()
+
+
+def test_a_lock_taken_again_during_the_check_is_kept(repo, monkeypatch):
+  lock = leftover(repo, "refs/remotes/origin/WIP-FR.lock", 600)
+  monkeypatch.setattr(repo_update.time, "sleep", lambda _: lock.write_bytes(b"another writer"))
+  with repo_update.repo_lock():
+    assert repo_update.recover_interrupted_download(str(repo)) == 0
+  assert lock.read_bytes() == b"another writer"

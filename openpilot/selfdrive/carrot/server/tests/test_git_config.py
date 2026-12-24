@@ -164,7 +164,7 @@ def test_fetch_failure_does_not_reconnect_upstream(tmp_path, monkeypatch):
   real_run = subprocess.run
 
   def fail_fetch(argv, **kwargs):
-    if argv[:2] == ["git", "fetch"]:
+    if argv[0] == "git" and "fetch" in argv:
       return subprocess.CompletedProcess(argv, 1, "", "fetch failed")
     return real_run(argv, **kwargs)
 
@@ -317,8 +317,8 @@ def test_web_reset_repairs_migration_before_requested_reset(web_dispatcher, api,
 
   assert result["ok"], result
   assert git(device, "rev-parse", "--abbrev-ref", "@{upstream}") == "origin/carrot-wip"
-  fetch = ["git", "fetch", "--prune", "--no-recurse-submodules", "origin", "+refs/heads/carrot-wip:refs/remotes/origin/carrot-wip"]
-  assert commands.index(fetch) < commands.index(["git", "reset", f"--{mode}", "HEAD"])
+  fetch = ["fetch", "--prune", "--no-recurse-submodules", "origin", "+refs/heads/carrot-wip:refs/remotes/origin/carrot-wip"]
+  assert next(i for i, cmd in enumerate(commands) if cmd[-5:] == fetch) < commands.index(["git", "reset", f"--{mode}", "HEAD"])
   assert (device / "version.txt").read_text() == ("old\n" if mode == "hard" else "user change\n")
 
 
@@ -478,7 +478,7 @@ def test_duplicate_tracking_is_not_repaired_before_successful_fetch(tmp_path, mo
   original = subprocess.run
 
   def fail_fetch(args, **kwargs):
-    if args[:2] == ["git", "fetch"]:
+    if args[0] == "git" and "fetch" in args:
       return subprocess.CompletedProcess(args, 1, "", "offline")
     return original(args, **kwargs)
 
@@ -500,3 +500,92 @@ def test_pull_refuses_divergence_without_merging_other_history(web_dispatcher, a
   result = dispatch(dispatcher, api, "git_pull")
   assert not result["ok"], result
   assert git(device, "rev-parse", "HEAD") == before
+
+
+def dated_commit(seed, message, at, *command):
+  env = {**os.environ, "GIT_COMMITTER_DATE": f"{at} +0000", "GIT_AUTHOR_DATE": f"{at} +0000"}
+  subprocess.run(["git", "-C", str(seed), *(command or ("commit", "-q", "--allow-empty")), "-m", message], env=env, check=True, capture_output=True)
+
+
+@pytest.mark.parametrize("last_side_commit", [-70, 5], ids=["side-older-than-install", "side-newer-than-install"])
+def test_update_after_a_fresh_install_leaves_older_history_out(tmp_path, last_side_commit):
+  """On 2026-12-24 a merge like this turned a 2 MB update into 469 MB for everyone who had just installed."""
+  seed, remote, device = checkout(tmp_path, branch="WIP-FR")
+  git(remote, "config", "uploadpack.allowFilter", "true")
+  day, now = 86400, int(git(seed, "log", "-1", "--format=%ct"))
+  git(seed, "checkout", "-q", "--orphan", "side")
+  git(seed, "rm", "-rfq", "--ignore-unmatch", ".")
+  for index in range(30):
+    (seed / f"side-{index}.txt").write_text(f"{index}\n")
+    git(seed, "add", ".")
+    dated_commit(seed, f"side {index}", now + (last_side_commit - 3 * (29 - index)) * day, "commit", "-q")
+  git(seed, "checkout", "-q", "WIP-FR")
+  dated_commit(seed, "merge side", now + 6 * day, "merge", "-q", "--allow-unrelated-histories", "--no-ff", "side")
+  git(seed, "push", str(remote), "WIP-FR")
+  installed = git(device, "rev-parse", "HEAD")
+
+  rc, output, target = prepare_git_pull(str(device))
+  assert rc == 0, output
+  assert target == git(seed, "rev-parse", "HEAD")
+  git(device, "merge", "--ff-only", target)
+  assert (device / "side-29.txt").exists()
+  history = git(device, "rev-list", "HEAD").split()
+  assert installed in history                                        # the way back to the installed version stays
+  newer_side_commits = 2 if last_side_commit > 0 else 0              # days 2 and 5; the update notes name such commits
+  assert len(history) == 3 + newer_side_commits + 1                  # installed, update, merge, and where the side is cut
+  assert not git(device, "fsck", "--connectivity-only", check=False).stderr.strip()
+  # The next update is an ordinary one, and nothing of the history is lost again.
+  (seed / "version.txt").write_text("newer\n")
+  dated_commit(seed, "next", now + 7 * day, "commit", "-qa")
+  git(seed, "push", str(remote), "WIP-FR")
+  rc, output, target = prepare_git_pull(str(device))
+  assert rc == 0, output
+  git(device, "merge", "--ff-only", target)
+  assert (device / "version.txt").read_text() == "newer\n"
+  assert git(device, "rev-list", "HEAD").split()[1:] == history
+
+
+def test_failed_download_leaves_the_history_as_it_was(tmp_path, monkeypatch):
+  seed, remote, device = checkout(tmp_path, branch="WIP-FR")
+  git(seed, "checkout", "-q", "--orphan", "side")
+  for index in range(3):
+    dated_commit(seed, f"side {index}", 1500000000 + index)
+  git(seed, "checkout", "-qf", "WIP-FR")
+  git(seed, "merge", "-q", "--allow-unrelated-histories", "--no-ff", "-X", "ours", "side", "-m", "merge side")
+  git(seed, "push", str(remote), "WIP-FR")
+  before = (device / ".git/shallow").read_text()
+  real_run, seen = subprocess.run, []
+
+  def fail_files(argv, **kwargs):
+    if "fetch" in argv and "--filter=tree:0" not in argv:
+      seen.append((device / ".git/shallow").read_text())
+      return subprocess.CompletedProcess(argv, 1, "", "connection lost")
+    return real_run(argv, **kwargs)
+
+  monkeypatch.setattr(subprocess, "run", fail_files)
+  rc, output, target = prepare_git_pull(str(device))
+  assert rc and not target and "connection lost" in output
+  assert len(seen) == 1 and seen[0] != before                        # it was about to leave the side branch out
+  assert (device / ".git/shallow").read_text() == before
+
+
+def test_branch_older_than_the_install_and_a_full_clone_still_update(tmp_path):
+  seed, remote, device = checkout(tmp_path)
+  git(seed, "checkout", "-q", "--orphan", "old-model")
+  dated_commit(seed, "old model", 1500000000, "commit", "-qa")
+  dated_commit(seed, "old model again", 1500000100)
+  git(seed, "push", str(remote), "old-model")
+  git(device, "checkout", "-qb", "old-model")
+  rc, output, target = prepare_git_pull(str(device))
+  assert rc == 0, output
+  assert target == git(seed, "rev-parse", "old-model")
+
+  full = tmp_path / "full"
+  git(tmp_path, "clone", "-q", str(remote), str(full))
+  assert not (full / ".git/shallow").exists()
+  dated_commit(seed, "third", 1500000200)
+  git(seed, "push", str(remote), "old-model")
+  git(full, "checkout", "-q", "old-model")
+  rc, output, target = prepare_git_pull(str(full))
+  assert rc == 0, output
+  assert git(full, "rev-list", "--count", target) == "3"

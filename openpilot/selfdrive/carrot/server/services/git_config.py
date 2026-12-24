@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import subprocess
 
-from openpilot.common.repo_update import child_lock_kwargs
+from openpilot.common.repo_update import (
+  FETCH_TIMEOUT, child_lock_kwargs, fetch_branch, recover_interrupted_download, run_fetch,
+)
 
 
 class GitConfigError(Exception):
@@ -27,6 +29,12 @@ def repair_git_config(repo_dir: str, *, remote: str | None = None, repair_upstre
     if proc.returncode not in allowed:
       raise GitConfigError(output or f"git {args[0]} failed ({proc.returncode})")
     return output
+
+  def fetch(args: list[str]) -> tuple[int, str]:
+    try:
+      return 0, git(*args, timeout=FETCH_TIMEOUT)
+    except GitConfigError as exc:
+      return 1, str(exc)
 
   try:
     branch = git("symbolic-ref", "--quiet", "--short", "HEAD", allowed=(0, 1))
@@ -91,8 +99,14 @@ def repair_git_config(repo_dir: str, *, remote: str | None = None, repair_upstre
       git("config", "--local", "--add", key, wildcard)
       messages.append(f"Enabled remote branch tracking for {selected_remote}.")
 
-    fetch_refs = [f"+refs/heads/{target}:refs/remotes/{selected_remote}/{target}"] if target else []
-    output = git("fetch", "--prune", "--no-recurse-submodules", selected_remote, *fetch_refs, timeout=180.0)
+    recover_interrupted_download(repo_dir)
+    options = ["--prune", "--no-recurse-submodules"]
+    if target:
+      rc, output = run_fetch(fetch_branch(repo_dir, selected_remote, target, *options), fetch)
+      if rc:
+        raise GitConfigError(output)
+    else:
+      output = git("fetch", *options, selected_remote, timeout=FETCH_TIMEOUT)
     if output:
       messages.append(output)
     if target:

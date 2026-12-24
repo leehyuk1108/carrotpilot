@@ -14,7 +14,7 @@ GIT_COMMAND_TIMEOUT_SECONDS = 4.0
 
 
 def drop_git_worker_realtime_priority() -> None:
-    """Keep periodic network/storage checks out of the render thread's FIFO class."""
+    """Keep periodic storage checks out of the render thread's FIFO class."""
     try:
         os.sched_setscheduler(0, os.SCHED_OTHER, os.sched_param(0))
     except (AttributeError, OSError, ValueError):
@@ -81,6 +81,7 @@ class GitBranchStatusProvider:
             initial_detail = "저장소 없음"
         self._status = GitBranchStatus(initial_branch or "git", "unknown", initial_detail)
         self._next_refresh = 0.0
+        self._seen_refs: tuple | None = None
         self._lock = threading.Lock()
         self._worker: threading.Thread | None = None
 
@@ -98,9 +99,30 @@ class GitBranchStatusProvider:
 
     def _refresh(self) -> None:
         drop_git_worker_realtime_priority()
+        signature = self._ref_signature()
+        if signature is not None and signature == self._seen_refs:
+            return
         status = self._read_status()
         with self._lock:
             self._status = status
+            self._seen_refs = signature
+
+    def _ref_signature(self) -> tuple | None:
+        """Changes only when an update was found, downloaded or installed, so nothing runs in between."""
+        git_dir = resolve_git_dir(self.repo_path) if self.repo_path is not None else None
+        branch = read_head_branch(self.repo_path) if git_dir is not None else None
+        if git_dir is None or branch is None:
+            return None
+        paths = [git_dir / name for name in ("HEAD", "config", "packed-refs", f"refs/heads/{branch}")]
+        paths += sorted(git_dir.glob(f"refs/remotes/*/{branch}"))
+        signature = []
+        for path in paths:
+            try:
+                info = path.stat()
+            except OSError:
+                continue
+            signature.append((str(path), info.st_mtime_ns, info.st_ino))
+        return tuple(signature)
 
     def _read_status(self) -> GitBranchStatus:
         if self.repo_path is None:
@@ -114,15 +136,9 @@ class GitBranchStatusProvider:
         if remote_name is None or remote_branch is None:
             return GitBranchStatus(branch, "missing", "원격 설정 없음")
 
-        remote_exists = self._remote_branch_exists(remote_name, remote_branch)
-        if remote_exists is False:
-            return GitBranchStatus(branch, "missing", "원격에서 삭제됨")
-        if remote_exists is None:
-            return GitBranchStatus(branch, "unknown", "원격 확인 실패")
-
         behind_count = self._behind_count(remote_name, remote_branch)
         if behind_count is None:
-            return GitBranchStatus(branch, "unknown", "pull 확인 실패")
+            return GitBranchStatus(branch, "unknown", "확인 전")
         if behind_count > 0:
             return GitBranchStatus(branch, "pull", f"git pull 가능 +{behind_count}")
         return GitBranchStatus(branch, "ok")
@@ -159,35 +175,10 @@ class GitBranchStatusProvider:
             return []
         return [line.strip() for line in remotes_result.stdout.splitlines() if line.strip()]
 
-    def _remote_branch_exists(self, remote_name: str, remote_branch: str) -> bool | None:
-        result = self._git(
-            "ls-remote",
-            "--exit-code",
-            "--heads",
-            remote_name,
-            remote_branch,
-            timeout_s=self.command_timeout_s,
-        )
-        if result.returncode == 0:
-            return True
-        if result.returncode == 2:
-            return False
-        return None
-
     def _behind_count(self, remote_name: str, remote_branch: str) -> int | None:
-        tracking_ref = f"refs/remotes/{remote_name}/{remote_branch}"
-        fetch_result = self._git(
-            "fetch",
-            "--quiet",
-            "--prune",
-            remote_name,
-            f"+refs/heads/{remote_branch}:{tracking_ref}",
-            timeout_s=self.command_timeout_s,
-        )
-        if fetch_result.returncode != 0:
-            return None
-
-        result = self._git("rev-list", "--count", f"HEAD..{tracking_ref}", timeout_s=1.0)
+        # The web server checks for updates and downloads them. This only counts what it found: a second download from
+        # here every minute, cut off after 4 seconds, wasted data and left locks that failed the real update.
+        result = self._git("rev-list", "--count", f"HEAD..refs/remotes/{remote_name}/{remote_branch}", timeout_s=self.command_timeout_s)
         if result.returncode != 0:
             return None
         try:

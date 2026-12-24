@@ -14,6 +14,7 @@ from pathlib import Path
 
 from openpilot.common.basedir import BASEDIR
 from openpilot.common.params import Params
+from openpilot.common.repo_update import fetch_branch, recover_interrupted_download, run_fetch
 from openpilot.common.time_helpers import system_time_valid
 from openpilot.common.markdown import parse_markdown
 from openpilot.common.swaglog import cloudlog
@@ -418,7 +419,17 @@ class Updater:
 
     branch = self.target_branch
     # A stalled connection must end this attempt instead of hanging on it.
-    git_fetch_output = run(["git", "-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=60", "fetch", "origin", branch], OVERLAY_MERGED)
+    recover_interrupted_download(OVERLAY_MERGED)
+
+    def fetch(args: list[str]) -> tuple[int, str]:
+      try:
+        return 0, run(["git", *args], OVERLAY_MERGED)
+      except subprocess.CalledProcessError as exc:
+        return exc.returncode or 1, exc.output or ""
+
+    returncode, git_fetch_output = run_fetch(fetch_branch(OVERLAY_MERGED, "origin", branch), fetch)
+    if returncode:
+      raise subprocess.CalledProcessError(returncode, ["git", "fetch", "origin", branch], output=git_fetch_output)
     cloudlog.info("git fetch success: %s", git_fetch_output)
 
     cloudlog.info("git reset in progress")

@@ -1,6 +1,7 @@
 import ctypes
 from collections import OrderedDict, deque
 from dataclasses import replace
+import subprocess
 import importlib
 import os
 from pathlib import Path
@@ -391,6 +392,41 @@ def test_git_status_remote_enabled_starts_background_refresh(tmp_path, monkeypat
   assert provider._worker is not None
   provider._worker.join(timeout=1.0)
   assert refreshed == [True]
+
+
+def test_git_status_never_uses_the_network_and_rests_until_something_changes(tmp_path):
+  def git(cwd, *args):
+    ident = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
+    return subprocess.run(["git", *ident, *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+  source, device = tmp_path / "source", tmp_path / "device"
+  source.mkdir()
+  git(source, "init", "-q", "-b", "WIP-FR")
+  git(source, "commit", "-q", "--allow-empty", "-m", "one")
+  git(tmp_path, "clone", "-q", str(source), str(device))
+  provider = GitBranchStatusProvider(device)
+  commands = []
+  real_git = provider._git
+  provider._git = lambda *args, **kwargs: commands.append(args[0]) or real_git(*args, **kwargs)
+
+  provider._refresh()
+  assert (provider._status.branch, provider._status.state) == ("WIP-FR", "ok")
+  assert not {"fetch", "ls-remote", "pull"} & set(commands)
+
+  # A new version upstream is the web server's job to find; until then nothing runs here.
+  git(source, "commit", "-q", "--allow-empty", "-m", "two")
+  commands.clear()
+  provider._refresh()
+  assert commands == []
+  assert provider._status.state == "ok"
+
+  git(device, "fetch", "-q")
+  provider._refresh()
+  assert (provider._status.state, provider._status.detail) == ("pull", "git pull 가능 +1")
+  git(device, "merge", "-q", "--ff-only", "origin/WIP-FR")
+  provider._refresh()
+  assert provider._status.state == "ok"
+  assert not {"fetch", "ls-remote", "pull"} & set(commands)
 
 
 def test_lfa_icon_uses_active_color_rotation_and_c4_lane_overlay(monkeypatch):
