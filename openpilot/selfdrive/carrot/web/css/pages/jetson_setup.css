@@ -1,9 +1,9 @@
-/* Tools › Jetson. The rows are the ordinary tools rows; only the opened panel is new. */
-#pageTools #jetsonSetup [hidden], #pageTools #jetsonSetup[hidden] { display: none !important; }
+/* Tools › Jetson, and the comma pedal like it. The rows are the ordinary tools rows; only the opened panel is new. */
+#pageTools :is(#jetsonSetup, #pedalSetup) [hidden], #pageTools :is(#jetsonSetup, #pedalSetup)[hidden] { display: none !important; }
 #pageTools .jetson-setup__sub { white-space: normal; }
-#pageTools #jetsonSetup .tools-list > .jetson-setup__row.btn { padding-top: 14px; padding-bottom: 14px; }
+#pageTools :is(#jetsonSetup, #pedalSetup) .tools-list > .jetson-setup__row.btn { padding-top: 14px; padding-bottom: 14px; }
 #pageTools #jetsonUpdateAction { margin-left: 12px; }
-#pageTools #jetsonSetup .tools-list > .jetson-setup__row.btn[aria-expanded="true"]::after { transform: rotate(135deg); }
+#pageTools :is(#jetsonSetup, #pedalSetup) .tools-list > .jetson-setup__row.btn[aria-expanded="true"]::after { transform: rotate(135deg); }
 /* A line above every row but the first one that shows, also after an opened panel. */
 #pageTools #jetsonSetup .tools-list > #btnJetsonUpdate[hidden] + .jetson-setup__row.btn { background-image: none; }
 #pageTools #jetsonSetup .tools-list > :is(#btnJetsonUpdate, #btnJetsonLink):not([hidden]) ~ #btnJetsonDisk {

@@ -23,6 +23,7 @@ from openpilot.system.hardware import HARDWARE, TICI, AGNOS, PC
 from openpilot.system.loggerd.config import get_available_percent
 from openpilot.system.statsd import statlog
 from openpilot.common.swaglog import cloudlog
+from openpilot.selfdrive.pandad import pedal_flash
 from openpilot.system.hardware.power_monitoring import PowerMonitoring
 from openpilot.system.wayon_camera import camera_request
 from openpilot.system.hardware.automatic_shutdown import REQUEST_KEY, message_is_fresh
@@ -183,6 +184,7 @@ def hardware_thread(end_event, hw_queue) -> None:
     "ignition": False,
     "not_onroad_cycle": True,
     "device_temp_good": True,
+    "not_pedal_flash": True,
   }
   startup_conditions: dict[str, bool] = {}
   startup_conditions_prev: dict[str, bool] = {}
@@ -244,6 +246,9 @@ def hardware_thread(end_event, hw_queue) -> None:
       pandaState = pandaStates[0]
 
       in_car = pandaState.harnessStatus != log.PandaState.HarnessStatus.notConnected
+
+      # Only here: after a pedal flash the panda's process has to be back first
+      onroad_conditions["not_pedal_flash"] = pedal_flash.request() is None
 
     elif (time.monotonic() - sm.recv_time['pandaStates']) > DISCONNECT_TIMEOUT:
       if onroad_conditions["ignition"]:

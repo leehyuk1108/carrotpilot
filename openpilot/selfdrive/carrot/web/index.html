@@ -466,6 +466,19 @@
           </div>
         </section>
 
+        <section id="pedalSetup" class="tools-section" data-tools-section="pedal" aria-labelledby="pedalTitle" hidden>
+          <h3 id="pedalTitle" class="tools-section__title">Comma pedal</h3>
+          <div class="tools-card tools-list">
+            <button id="btnPedal" class="btn tools-row jetson-setup__row" type="button" aria-expanded="false" aria-controls="pedalPanel">
+              <span class="tools-row__main">
+                <span id="pedalLabel" class="tools-row__label">Pedal firmware</span>
+                <small id="pedalSub" class="tools-row__sub" role="status"></small>
+              </span>
+            </button>
+            <div id="pedalPanel" class="jetson-setup" hidden aria-live="polite"></div>
+          </div>
+        </section>
+
         <section class="tools-section" data-tools-section="shortcuts" aria-labelledby="toolsShortcutsTitle">
           <h3 id="toolsShortcutsTitle" class="tools-section__title">Shortcuts</h3>
           <div id="toolsPrimaryActions" class="tools-primary-actions tools-tiles" role="group" aria-label="Tools shortcuts">
@@ -1229,6 +1242,7 @@
   <script src="/js/pages/wayon_key.js"></script>
   <script src="/js/pages/jetson.js"></script>
   <script src="/js/pages/jetson_setup.js"></script>
+  <script src="/js/pages/pedal.js"></script>
   <script src="/js/pages/setting_device_render.js"></script>
   <script src="/js/pages/setting_device_network.js"></script>
   <script src="/js/pages/setting_device_actions.js"></script>

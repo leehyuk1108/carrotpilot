@@ -457,6 +457,26 @@ Good to know when making the SSD:
 - The Jetson board's own firmware (QSPI) is not changed. It has to be from JetPack 6 (L4T 36). An old developer kit may need NVIDIA's one-time update first.
 - If the SSD keeps appearing and disappearing, the comma's USB port may not supply enough power. Try a powered hub or an enclosure with its own power.
 
+### Flash the comma pedal
+
+In a car with a comma pedal, **Tools → Comma pedal** shows whether the two sensors agree and flashes the firmware made for that car. There is no need to take the pedal out, and no DFU key or computer: the comma flashes it over the car's CAN. Cars without a pedal do not show this item.
+
+So far only the Bolt EUV 2022-23 and the Traverse 2022-23 can be flashed. The Bolt EUV was only checked as sold in Korea; the North American one cannot be flashed yet. The firmware is picked from the model and year the car itself reports, so there is nothing to choose. Other cars show **There is no verified firmware for this car** and no flash button.
+
+1. In P, turn the car's power on without starting the engine. With the car off the pedal has no power and cannot be flashed.
+2. Press **Flash the firmware** and confirm. Keep your foot off the accelerator. In a Traverse it took a little over 10 seconds.
+3. When it is done, turn the car off and on again. In P, press the accelerator slowly to the end.
+4. If the engine warning light is on, read the codes with an OBD scanner. **P2122 and P2127** (accelerator sensor voltage low) can be left from the flash, when the pedal signal was gone. Clear them, turn the power off and on, and press the accelerator to the end: the light has to stay off. If it comes back, or with any other code, do not drive.
+
+Good to know:
+
+- The firmware that is on the pedal now is not saved. Going back takes the original file and a DFU flash.
+- While it flashes, the accelerator does nothing and openpilot stops and starts again. The car may store this as a pedal fault and turn on the engine warning light, which does not go off right away when you turn the car off and on. A Traverse kept P2122 and P2127, and the light went off once they were cleared.
+- If the flash is cut off, the pedal's bootloader is still there and the same page can flash it again. The accelerator does nothing until that is finished.
+- It does not flash out of P, with the engine running, with the battery below 11 V, or when the model and year do not fit. The comma checks all of this in the car before flashing, and P, engine and battery once more right before erasing.
+- A pedal whose bootloader does not take this firmware is left alone: it stops before erasing.
+- Above 10% difference between the two sensors the car may report a pedal fault.
+
 ### Jetson update
 
 With a paired Jetson, **Tools → Jetson** shows an update row. A comma update also brings the matching Jetson programs (model server, cluster display, USB link). When the Jetson runs different ones, the row says **A new version for the Jetson**.

@@ -12,6 +12,7 @@ from openpilot.common.basedir import BASEDIR
 from openpilot.common.params import Params
 from openpilot.system.hardware import HARDWARE
 from openpilot.common.swaglog import cloudlog
+from openpilot.selfdrive.pandad import pedal_flash
 from openpilot.selfdrive.pandad.panda_helpers import connect_all_pandas, pandas_include_internal
 
 TESLA_WAKE_CAR_FINGERPRINTS = {"TESLA_MODEL_3", "TESLA_MODEL_Y"}
@@ -210,7 +211,7 @@ def main() -> None:
     configure_boardd_firmware_check(params)
     os.environ['MANAGER_DAEMON'] = 'pandad'
     process = subprocess.Popen(["./pandad", *panda_serials], cwd=os.path.join(BASEDIR, "openpilot/selfdrive/pandad"))
-    process.wait()
+    pedal_flash.wait(process, panda_serials, lambda: params.get_bool("IsOffroad"), lambda: do_exit)
 
 
 if __name__ == "__main__":

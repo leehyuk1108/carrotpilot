@@ -1,0 +1,564 @@
+"""The pedal flasher against a small model of the pedal's bootloader. The real bootloaders were run in an emulator (docs)."""
+from concurrent.futures import ThreadPoolExecutor
+import signal
+import struct
+import threading
+
+import pytest
+
+from opendbc.car import crc8_pedal
+from openpilot.selfdrive.pandad import pedal_flash
+
+OLD = b'\x11' * 64
+
+
+TRAVERSE, BOLT_EUV = b'GNEV0000P0000000', b'G1F60000N0000000'   # characters 2 to 17
+
+
+def car(gear=1, rpm=0, vin=TRAVERSE):
+  return [(0x1f5, bytes([0x0c, 0x0c, 0, gear, 0, 0, 1, 0]), 0), (0x0c9, b'\x80' + struct.pack('>H', rpm * 4) + bytes(5), 0),
+          (0x514, vin[:8], 0), (0x4e1, vin[8:], 0)]
+
+
+class Clock:
+  now = 1000.
+
+  def monotonic(self):
+    self.now += 0.0002
+    return self.now
+
+  def sleep(self, seconds):
+    self.now += seconds
+
+
+class Pedal:
+  """App and bootloader of a comma pedal, and the panda in between."""
+  def __init__(self, version=b'v1.7.17--6bf927f5-DEBUG', loader=False, alive=True, valid=lambda app: True):
+    self.version, self.loader, self.alive, self.valid = version, loader, alive, valid
+    self.app, self.out, self.log, self.count = OLD, [], [], 0
+    self.pointer, self.need, self.data, self.reply = 0, 0, b'', b''
+    self.unlocked, self.erased, self.lose, self.mode, self.closed = False, [], lambda count: False, None, False
+    self.index, self.modes, self.resets, self.car = 0, [], 0, lambda: car()
+    self.voltage = 11400
+
+  # the panda
+  def set_power_save(self, enabled): pass
+  def close(self): self.closed = True
+  def reset(self, reconnect): self.resets, self.mode = self.resets + 1, 0
+
+  def set_safety_mode(self, mode=0, param=0):
+    self.modes.append(mode)
+    self.mode = mode
+
+  def health(self): return {'safety_mode': self.mode, 'voltage': self.voltage}
+  def send_heartbeat(self, engaged): assert engaged is False
+  def can_send(self, address, data, bus): self.can_send_many([(address, data, bus)])
+
+  def can_send_many(self, frames):
+    for address, data, bus in frames:
+      assert bus == 0 and self.mode == 17
+      self.count += 1
+      if self.alive and not self.lose(self.count):
+        self.receive(address, bytes(data))
+
+  def can_recv(self):
+    if self.alive and not self.loader:
+      self.index = (self.index + 1) % 16
+      body = struct.pack('>HHB', 617, 305, 5 << 4 | self.index)
+      self.out += [(0x201, body + bytes([crc8_pedal(body)])), (0x201, bytes(6))]
+    out, self.out = self.out, []
+    return [(address, data, 0) for address, data in out] + self.car() + [(0x201, b'\xff' * 6, 128)]
+
+  # the pedal
+  def receive(self, address, data):
+    if not self.loader:
+      if (address, data) == (0x200, bytes.fromhex('cefaadde1e0bb00a')):
+        self.loader = True
+      return
+    if address != 1:
+      return
+    kind = data[0] & 0xf0
+    if kind == 0x10:
+      self.need, self.data = (data[0] & 15) << 8 | data[1], data[2:]
+      self.out.append((2, b'\x30' + b'\0' * 7))
+    elif kind == 0x20 and self.need:
+      self.data += data[1:]
+      if len(self.data) >= self.need:
+        self.need, reply = 0, self.handle(self.data[:self.need])
+        if reply is not None and len(reply) < 8:
+          self.out.append((2, bytes([len(reply)]) + reply.ljust(7, b'\0')))
+        elif reply:
+          self.out.append((2, struct.pack('>H', 0x1000 | len(reply)) + reply[:6]))
+          self.reply = reply[6:]
+    elif kind == 0x30:
+      while self.reply:
+        self.out.append((2, b'\x21' + self.reply[:7].ljust(7, b'\0')))
+        self.reply = self.reply[7:]
+
+  def handle(self, data):
+    endpoint, size = struct.unpack('<HH', data[:4])
+    if endpoint == 2:
+      assert self.unlocked
+      self.app = self.app[:self.pointer] + data[4:4 + size]
+      self.pointer += size
+      return b''
+    command, value = data[5], struct.unpack('<H', data[6:8])[0]
+    self.log.append(command)
+    done = 0
+    if command == 0xd6:
+      return self.version
+    if command == 0xd8:
+      self.loader = not self.valid(self.app)
+      return None
+    if command == 0xb1:
+      self.unlocked, self.pointer = True, 0
+    if command == 0xb2:
+      assert value in (1, 2, 3)
+      self.erased.append(value)
+      self.app, done = b'', 0xff
+    return bytes([0xff, done, command, ~command & 255]) + b'\xde\xad\xd0\x0d' + struct.pack('<I', pedal_flash.APP_START + self.pointer)
+
+
+@pytest.fixture(autouse=True)
+def clock(monkeypatch, tmp_path):
+  value = Clock()
+  monkeypatch.setattr(pedal_flash, 'time', value)
+  for name in ('REQUEST', 'STATUS', 'RECORD', 'LOCK', 'BUSY'):
+    monkeypatch.setattr(pedal_flash, name, tmp_path / f'{name}.json')
+  return value
+
+
+CODE = pedal_flash.load('traverse-2022')
+
+
+def test_the_images_are_whole_and_each_car_has_one():
+  for key in pedal_flash.IMAGES:
+    code = pedal_flash.load(key)
+    assert struct.unpack('<I', code[:4])[0] == len(code) - 128  # signed length
+
+
+@pytest.mark.parametrize('vin, image', [
+  (BOLT_EUV, 'bolt-2022'), (b'G1F60000P0000000', 'bolt-2022'), (TRAVERSE, 'traverse-2022'), (b'GNEV0000N0000000', 'traverse-2022'),
+  (b'G1F70000K0000000', None), (b'G1F70000N0000000', None), (b'G1F60000R0000000', None), (b'GNEV0000R0000000', None), (b'GNEV0000M0000000', None),
+  (b'LAZA0000J0000000', None), (b'LAPD0000N0000000', None)])
+def test_only_the_cars_the_images_were_made_for(vin, image):
+  frames = {address: (0., data) for address, data, _ in car(vin=vin)}
+  assert pedal_flash.image_for(frames) == (True, image)
+  del frames[0x4e1]
+  assert pedal_flash.image_for(frames) == (False, None)
+  pedal = Pedal()
+  pedal.car = lambda: car(vin=vin)
+  if image != 'traverse-2022':   # asked for by run(): the car has the last word
+    status, record = run(pedal)
+    assert status['code'] == 'car' and record is None and pedal.app == OLD and not pedal.count and 17 not in pedal.modes
+
+
+@pytest.mark.parametrize('vin', [b'\xff' * 16, bytes(16), b'GNE' + bytes(5) + b'P' + bytes(7), b'GNEV0000P000000\0', b'GNEV 000P0000000', b'GNEV0000P0000'])
+def test_half_a_vin_is_none(vin):
+  assert pedal_flash.image_for({address: (0., data) for address, data, _ in car(vin=vin)}) == (False, None)
+  pedal = Pedal()
+  pedal.car = lambda: car(vin=vin)
+  assert run(pedal)[0]['code'] == 'car' and not pedal.count
+
+
+@pytest.mark.parametrize('key', list(pedal_flash.IMAGES))
+def test_flash(key):
+  pedal, code, order = Pedal(), pedal_flash.load(key), []
+  pedal.car = lambda: car(vin=BOLT_EUV if key == 'bolt-2022' else TRAVERSE)
+  tracks = pedal_flash.flash(pedal, key, lambda stage, percent=None: order.append(stage), lambda state: order.append((state, pedal.app)))
+  assert pedal.app == code and tracks == [617, 305] and pedal.erased == [1]
+  assert list(dict.fromkeys(order)) == ['find', ('unfinished', OLD), 'write', 'check', ('done', code)]
+
+
+def test_a_pedal_that_waits_in_its_bootloader_is_flashed_too():
+  pedal = Pedal(loader=True)
+  pedal_flash.flash(pedal, 'traverse-2022')
+  assert pedal.app == CODE
+
+
+@pytest.mark.parametrize('lost', [60, 700, 1500])
+def test_a_lost_frame_starts_over(lost):
+  pedal = Pedal()
+  pedal.lose = lambda count: count == lost
+  pedal_flash.flash(pedal, 'traverse-2022')
+  assert pedal.app == CODE and pedal.erased == [1, 1]
+
+
+@pytest.mark.parametrize('pedal, code', [
+  (Pedal(alive=False), 'absent'), (Pedal(version=b'v1.7.17-RELEASE'), 'bootloader'), (Pedal(valid=lambda app: app == OLD), 'rejected')])
+def test_what_goes_wrong(pedal, code):
+  with pytest.raises(pedal_flash.PedalError) as error:
+    pedal_flash.flash(pedal, 'traverse-2022')
+  assert error.value.code == code and pedal.mode == 0 and pedal.modes[0] == 17
+  if code == 'bootloader':
+    assert pedal.app == OLD and not pedal.erased and not pedal.loader  # untouched and running again
+
+
+@pytest.mark.parametrize('broken', ['set_power_save', 'can_send', 'can_recv', 'send_heartbeat'])
+def test_the_panda_is_silent_after_any_error(broken):
+  pedal = Pedal()
+  def fail(*args): raise OSError('usb')
+  setattr(pedal, broken, fail)
+  with pytest.raises(OSError):
+    pedal_flash.flash(pedal, 'traverse-2022')
+  assert pedal.mode == 0 and pedal.modes[-1] == 0
+
+
+def test_a_panda_that_does_not_go_silent_is_restarted_and_the_flash_still_counts(monkeypatch):
+  pedal, asked = Pedal(), []
+  pedal.health = lambda: asked.append(1) or {'safety_mode': 17, 'voltage': 12000}
+  status, record = run(pedal)
+  assert status['code'] == 'open' and pedal.resets == 1 and record['state'] == 'done' and pedal.app == CODE
+
+
+@pytest.mark.parametrize('frames, code', [(car(gear=4), 'drive'), (car(gear=0), 'drive'), (car(rpm=650), 'engine'), ([], 'off'), (car()[:1], 'off')])
+def test_only_in_p_with_the_engine_off(frames, code):
+  pedal = Pedal()
+  pedal.car = lambda: frames
+  with pytest.raises(pedal_flash.PedalError) as error:
+    pedal_flash.flash(pedal, 'traverse-2022')
+  assert error.value.code == code and 17 not in pedal.modes and not pedal.count and not pedal.loader
+  late = Pedal()   # out of P while the pedal enters its bootloader
+  late.car = lambda: frames if late.loader else car()
+  status, record = run(late)
+  assert status['code'] == code and record is None and late.app == OLD and not late.erased and not late.loader and late.mode == 0
+
+
+def test_the_last_look_is_right_before_the_first_erase():
+  pedal = Pedal()
+  pedal.car = lambda: car(gear=4) if 0xb0 in pedal.log else car()
+  status, record = run(pedal)
+  assert status['code'] == 'drive' and record is None and pedal.app == OLD and not pedal.erased and not pedal.loader
+  pedal = Pedal()   # erased already and cut off: finish it, whatever the car does now
+  pedal.lose = lambda count: count == 700
+  pedal.car = lambda: car(rpm=650) if pedal.erased else car()
+  assert run(pedal)[1]['state'] == 'done' and pedal.erased == [1, 1]
+
+
+@pytest.mark.parametrize('command', [0xb1, 0xb2])
+def test_a_lost_answer_before_the_first_erase_does_not_skip_that_look(command):
+  pedal = Pedal()
+  def handle(data):
+    reply = Pedal.handle(pedal, data)
+    if data[5] == command and pedal.log.count(command) == 1:
+      pedal.car = lambda: car(rpm=650)
+      return None
+    return reply
+  pedal.handle = handle
+  status, record = run(pedal)
+  assert status['code'] == 'engine' and pedal.erased == ([] if command == 0xb1 else [1]) and pedal.mode == 0
+  assert (record is None and pedal.app == OLD and not pedal.loader) if command == 0xb1 else record['state'] == 'unfinished'
+
+
+def test_not_on_an_empty_battery():
+  pedal = Pedal()
+  pedal.voltage = 10900
+  assert run(pedal)[0]['code'] == 'battery' and not pedal.count and pedal.mode == 0
+
+
+def test_messages_that_are_not_the_pedal_do_not_count():
+  class Panda(Pedal):
+    def can_recv(self): return car() + [(0x201, bytes(6), 0), (2, b'', 0), (2, b'\x04', 0), (2, bytes(7), 0)]
+  with pytest.raises(pedal_flash.PedalError) as error:
+    pedal_flash.flash(Panda(), 'traverse-2022')
+  assert error.value.code == 'absent'
+  class Frozen(Pedal):
+    def can_recv(self): return [(0x201, body + bytes([crc8_pedal(body)]), 0) for body in (struct.pack('>HHB', 617, 305, index) for index in (2, 9))]
+  with pytest.raises(pedal_flash.LinkLost):
+    pedal_flash.Link(Frozen()).sensors()
+
+
+def run(pedal):
+  pedal_flash.ask('traverse-2022')
+  pedal_flash.run(pedal_flash.request(), ['serial'], lambda serial: pedal)
+  return pedal_flash.read(pedal_flash.STATUS), pedal_flash.read(pedal_flash.RECORD)
+
+
+def test_run_reports_and_leaves_the_panda_silent():
+  pedal = Pedal()
+  status, record = run(pedal)
+  assert (status['state'], status['tracks'], record['state']) == ('done', [617, 305], 'done')
+  assert pedal.mode == 0 and pedal.closed and pedal_flash.request() is None
+
+
+def test_a_cut_off_flash_is_remembered_and_can_be_repeated():
+  pedal = Pedal()
+  pedal.lose = lambda count: count > 700
+  status, record = run(pedal)
+  assert (status['code'], record['state'], pedal.mode, pedal.closed) == ('interrupted', 'unfinished', 0, True)
+  pedal.lose = lambda count: False
+  assert run(pedal)[1]['state'] == 'done' and pedal.app == CODE
+
+
+def test_without_a_pedal_nothing_is_remembered():
+  status, record = run(Pedal(alive=False))
+  assert status['code'] == 'absent' and record is None
+
+
+@pytest.mark.parametrize('command, erased', [(0xb1, []), (0xb2, [1, 1, 1])])
+def test_a_bootloader_that_stops_answering_is_left_only_with_the_old_app(command, erased):
+  pedal = Pedal(valid=lambda app: app in (OLD, CODE))
+  def handle(data):
+    reply = Pedal.handle(pedal, data)
+    return None if data[5] == command else reply
+  pedal.handle = handle
+  status, record = run(pedal)
+  assert status['code'] == 'interrupted' and pedal.erased == erased and pedal.loader is bool(erased)
+  assert record['state'] == 'unfinished' if erased else record is None and pedal.app == OLD
+
+
+def test_nothing_is_erased_when_that_cannot_be_remembered(monkeypatch):
+  write = pedal_flash.write
+  def full(path, value, sync=False):
+    if path == pedal_flash.RECORD:
+      raise OSError('no space left')
+    write(path, value, sync)
+  monkeypatch.setattr(pedal_flash, 'write', full)
+  pedal = Pedal()
+  status, record = run(pedal)
+  assert status['code'] == 'unexpected' and record is None and pedal.app == OLD and not pedal.erased and not pedal.loader and pedal.mode == 0
+
+
+def test_a_flash_goes_on_when_it_cannot_be_shown(monkeypatch):
+  pedal, write = Pedal(), pedal_flash.write
+  def full(path, value, sync=False):
+    if path == pedal_flash.STATUS and pedal.erased:
+      raise OSError('no space left')
+    write(path, value, sync)
+  monkeypatch.setattr(pedal_flash, 'write', full)
+  assert run(pedal)[1]['state'] == 'done' and pedal.app == CODE and pedal.closed and pedal_flash.request() is None
+
+
+def test_nothing_is_erased_after_carrot_web_gave_up(clock):
+  pedal = Pedal()
+  pedal_flash.ask('traverse-2022')
+  job = pedal_flash.request()
+  assert pedal_flash.take(job)
+  clock.now += pedal_flash.ERASE_S
+  pedal_flash.run(job, ['serial'], lambda serial: pedal)
+  assert pedal_flash.read(pedal_flash.STATUS)['code'] == 'stopped' and pedal.app == OLD and not pedal.count and 17 not in pedal.modes
+
+
+def slow_record(monkeypatch, happens):
+  write = pedal_flash.write
+  def slow(path, value, sync=False):
+    write(path, value, sync)
+    if path == pedal_flash.RECORD and value['state'] == 'unfinished':
+      happens()
+  monkeypatch.setattr(pedal_flash, 'write', slow)
+
+
+@pytest.mark.parametrize('was', [None, {'image': 'traverse-2022', 'state': 'unfinished'}, {'image': 'bolt-2022', 'state': 'done'}])
+@pytest.mark.parametrize('code', ['engine', 'stopped'])
+def test_what_changes_while_the_record_is_saved_still_counts(monkeypatch, clock, was, code):
+  pedal = Pedal()
+  if was:
+    pedal_flash.write(pedal_flash.RECORD, was)
+  def happens():
+    if code == 'engine':
+      pedal.car = lambda: car(rpm=650)
+    else:
+      clock.now += pedal_flash.ERASE_S
+  slow_record(monkeypatch, happens)
+  status, record = run(pedal)
+  assert status['code'] == code and not pedal.erased and pedal.app == OLD and not pedal.loader and pedal.mode == 0
+  assert record == was   # nothing was erased, so nothing has to be finished that had not to be before
+
+
+@pytest.mark.parametrize('now, code', [(car(gear=4), 'drive'), (car(rpm=650), 'engine')])
+def test_the_pedal_stays_in_its_app_when_the_car_changes_before_that(now, code):
+  class Changed(Pedal):
+    def can_recv(self):
+      if self.mode != 17:
+        return car()   # the pedal is still to be heard
+      self.car = lambda: now
+      return super().can_recv()
+  pedal, sent = Changed(), []
+  pedal.lose = lambda count: sent.append(count)
+  status, record = run(pedal)
+  assert status['code'] == code and record is None and not sent and pedal.app == OLD and pedal.mode == 0
+
+
+@pytest.mark.parametrize('fault, waits', [('once', False), ('silent', True), ('usb', True)])
+def test_a_pedal_left_in_its_bootloader_is_remembered(fault, waits):
+  pedal, faults = Pedal(), []
+  receive = pedal.can_recv
+  def broken():
+    if pedal.loader and (fault == 'usb' or fault == 'once' and not faults):
+      faults.append(1)
+      raise OSError('usb')
+    return [frame for frame in receive() if frame[0] != 2 or fault != 'silent']
+  pedal.can_recv = broken
+  record = run(pedal)[1]
+  assert not pedal.erased and pedal.app == OLD and pedal.mode == 0 and pedal.loader is waits
+  assert record == ({'image': 'traverse-2022', 'state': 'unfinished'} if waits else None)
+  pedal.can_recv = receive
+  assert run(pedal)[1]['state'] == 'done' and pedal.app == CODE
+
+
+@pytest.mark.parametrize('seconds, then, code', [
+  (0.2, car(rpm=650), 'engine'), (1., car(gear=4), 'drive'), (1., [], 'off'), (1., car(), None), (0.2, car(), None)])
+def test_messages_that_waited_in_the_panda_are_not_new(monkeypatch, clock, seconds, then, code):
+  class Waited(Pedal):
+    kept = ()
+    def can_recv(self):   # 1170 messages fit into one read
+      if not self.kept:
+        return super().can_recv()
+      out, self.kept = self.kept[:1170], self.kept[1170:]
+      return out
+  pedal, sent = Waited(), []
+  pedal.lose = lambda count: sent.append(count)
+  def happens():
+    count = int(seconds * 1600)
+    pedal.kept = [*(car() + [(0x321, bytes(8), 0)] * 16) * ((count - 240) // 20), *(then + [(0x321, bytes(8), 0)] * 16) * 12]
+    clock.now += seconds
+    pedal.car = lambda: then
+  slow_record(monkeypatch, happens)
+  status, record = run(pedal)
+  if code:
+    assert status['code'] == code and not sent and record is None and pedal.app == OLD
+  else:
+    assert status['state'] == 'done' and pedal.app == CODE
+
+
+def test_a_stall_right_before_the_erase_does_not_hide_the_car(clock):
+  class Stalls(Pedal):
+    def receive(self, address, data):
+      super().receive(address, data)
+      if self.loader and address == 1 and data[0] & 0xf0 == 0x10 and data[7] == 0xb2:
+        clock.now += 1.
+  pedal = Stalls()
+  status, record = run(pedal)
+  assert status['code'] == 'off' and not pedal.erased and record is None and not pedal.loader
+
+
+def test_a_pedal_that_ignores_the_magic_goes_on_as_before():
+  class Deaf(Pedal):
+    def receive(self, address, data): pass
+  status, record = run(Deaf())
+  assert status['code'] == 'refused' and record is None
+
+
+def test_too_late_for_the_erase_in_the_bootloader(clock):
+  class Slow(Pedal):
+    def handle(self, data):
+      if data[5] == 0xb1:
+        clock.now += pedal_flash.ERASE_S
+      return super().handle(data)
+  pedal = Slow()
+  status, record = run(pedal)
+  assert status['code'] in ('stopped', 'interrupted') and record is None and pedal.app == OLD and not pedal.erased and not pedal.loader
+
+
+def test_the_engine_starts_between_the_frames_of_the_first_erase():
+  class Late(Pedal):
+    def receive(self, address, data):
+      super().receive(address, data)
+      if self.loader and address == 1 and data[0] & 0xf0 == 0x10 and data[7] == 0xb2:
+        self.car = lambda: car(rpm=650)
+  pedal = Late()
+  status, record = run(pedal)
+  assert status['code'] == 'engine' and not pedal.erased and pedal.app == OLD and not pedal.loader and record is None
+
+
+def test_a_finished_flash_is_not_called_unfinished_when_that_cannot_be_saved(monkeypatch):
+  write = pedal_flash.write
+  def full(path, value, sync=False):
+    if path == pedal_flash.RECORD and value['state'] == 'done':
+      raise OSError('no space left')
+    write(path, value, sync)
+  monkeypatch.setattr(pedal_flash, 'write', full)
+  pedal = Pedal()
+  status, record = run(pedal)
+  assert status['state'] == 'done' and record is None and pedal.app == CODE
+
+
+def test_a_flash_is_busy_until_it_ends_and_no_other_begins(clock):
+  pedal, seen = Pedal(), []
+  def look(count):
+    if count == 700:
+      clock.now += 2 * pedal_flash.HOLD_S
+      seen.extend([pedal_flash.request(), pedal_flash.busy(), pedal_flash.ask('traverse-2022')])
+    return False
+  pedal.lose = look
+  assert not pedal_flash.busy()
+  status, _ = run(pedal)
+  assert seen == [None, True, False] and status['state'] == 'done' and not pedal_flash.busy() and pedal_flash.ask('traverse-2022')
+
+
+def test_the_panda_that_did_not_go_silent_is_not_forgotten_over_another():
+  class Refuses(Pedal):
+    def health(self): return {'safety_mode': 0, 'voltage': 12000}
+  stuck = Pedal()
+  stuck.health = lambda: {'safety_mode': 17, 'voltage': 12000}
+  pedal_flash.ask('traverse-2022')
+  pedal_flash.run(pedal_flash.request(), ['a', 'b'], {'a': Refuses(), 'b': stuck}.get)
+  assert pedal_flash.read(pedal_flash.STATUS)['code'] == 'open' and stuck.resets == 1 and stuck.app == CODE
+
+
+def test_requests_are_one_at_a_time_and_run_out(clock):
+  assert pedal_flash.ask('bolt-2022') and not pedal_flash.ask('bolt-2022')
+  first = pedal_flash.request()
+  clock.now += pedal_flash.START_S
+  assert pedal_flash.request() is None and not pedal_flash.take(first)
+  assert pedal_flash.ask('bolt-2022')
+  second = pedal_flash.request()
+  assert not pedal_flash.take(first) and pedal_flash.take(second) and not pedal_flash.take(second)
+  clock.now += pedal_flash.START_S
+  assert pedal_flash.request() and not pedal_flash.ask('bolt-2022')   # a taken one lasts longer
+  pedal_flash.finish(first, 'done')   # the old one does not end the new one
+  assert pedal_flash.request()['id'] == second['id'] and pedal_flash.read(pedal_flash.STATUS)['state'] == 'running'
+
+
+def test_two_at_once_make_one_request():
+  with ThreadPoolExecutor(8) as pool:
+    assert sum(pool.map(lambda _: pedal_flash.ask('bolt-2022'), range(8))) == 1
+
+
+def test_the_panda_in_the_car_is_found_among_several():
+  class Other(Pedal):
+    def can_recv(self): return []
+  class Refuses(Pedal):
+    def health(self): return {'safety_mode': 0, 'voltage': 12000}
+  pedals = {'a': Other(), 'b': Refuses(), 'c': Pedal()}
+  pedal_flash.ask('traverse-2022')
+  pedal_flash.run(pedal_flash.request(), ['a', 'b', 'c'], pedals.get)
+  assert pedal_flash.read(pedal_flash.STATUS)['state'] == 'done' and pedals['c'].app == CODE and all(pedal.closed for pedal in pedals.values())
+
+
+class Process:
+  def __init__(self):
+    self.ended, self.signals = threading.Event(), []
+
+  def wait(self):
+    assert self.ended.wait(5)
+
+  def send_signal(self, number):
+    self.signals.append(number)
+    self.ended.set()
+
+
+def test_wait_ends_pandad_only_for_a_request_and_offroad(monkeypatch):
+  jobs = []
+  monkeypatch.setattr(pedal_flash, 'run', lambda job, serials: jobs.append((job['image'], serials)))
+  process = Process()
+  threading.Timer(1.3, process.ended.set).start()
+  pedal_flash.wait(process, ['a'], lambda: True)
+  assert not process.signals and not jobs
+  pedal_flash.ask('bolt-2022')
+  process = Process()
+  threading.Timer(1.3, process.ended.set).start()
+  pedal_flash.wait(process, ['a'], lambda: False)
+  assert not process.signals and not jobs
+  pedal_flash.REQUEST.unlink()
+  pedal_flash.ask('bolt-2022')
+  process = Process()
+  pedal_flash.wait(process, ['a'], lambda: True)
+  assert process.signals == [signal.SIGINT] and jobs == [('bolt-2022', ['a'])]
+  monkeypatch.setattr(pedal_flash, 'run', lambda job, serials: pytest.fail())
+  pedal_flash.ask('bolt-2022')
+  pedal_flash.take(pedal_flash.request())   # and then that pandad was gone
+  process = Process()
+  process.ended.set()
+  pedal_flash.wait(process, ['a'], lambda: True)
+  assert pedal_flash.read(pedal_flash.STATUS)['code'] == 'stopped' and pedal_flash.request() is None
