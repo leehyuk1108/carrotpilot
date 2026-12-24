@@ -427,6 +427,8 @@ Under **Tools → Driving model → Jetson**, choose the model the Jetson runs.
 
 Turns an SSD into a Jetson disk on the comma itself, without a computer. The same SSD works in a Jetson Orin NX and an Orin Nano 8GB. It is under **Tools → Jetson → Make a Jetson SSD**.
 
+It is always listed, also when no Jetson was ever connected. When it cannot be used it says why: over remote access, at an address that is not the comma's IP address (such as `comma.local`), or after an update before the comma was restarted.
+
 1. Turn the car off. If that also cuts the power of your comma, leave the car on and stop in P. The SSD needs 32 GB or more. Making it downloads about 3.7 GB, unless you downloaded the files ahead as described below.
 2. Unplug what is on the comma's USB port and plug in the USB enclosure with the SSD. Its name and size show up after a moment.
 3. Press **Make a Jetson SSD**, check the name of the SSD, then press **Erase and make**. **Everything on the SSD is erased and cannot be recovered.**

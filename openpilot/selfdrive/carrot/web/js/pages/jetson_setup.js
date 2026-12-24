@@ -11,7 +11,7 @@ const JETSON_IMAGE_SEEN_KEY = "jetson_image_ready_seen";
 
 const jetsonSetup = {
   value: null, look: null, open: false, timer: null, loading: false, again: false, acting: "", failure: { disk: null, update: null, image: null },
-  checked: false, dismissed: "",
+  checked: false, dismissed: "", blocked: "",
 };
 
 function jetsonSetupText(key, fallback = "", vars = null) {
@@ -125,6 +125,13 @@ function jetsonUpdateView(value, acting, failure) {
   return { kind: "current", title: text("update_title", "Jetson update"), sub: [text("update_current", "Up to date"), board].filter(Boolean).join(" · "), button: text("update_check", "Check") };
 }
 
+/* Why this page got no answer. The section says so: hidden, its owner would never find out how to set up a first Jetson. */
+function jetsonSetupBlocked(error) {
+  if (error?.status === 403) return typeof CARROT_REMOTE_ACCESS !== "undefined" && CARROT_REMOTE_ACCESS ? "remote" : "address";
+  if (error?.status === 404) return "restart";  // Updated, but the server from before the update still runs.
+  return jetsonSetup.value ? "" : "answer";
+}
+
 function jetsonSetupActive() {
   return CURRENT_PAGE === "tools" && !document.hidden && Boolean(document.getElementById("jetsonSetup"));
 }
@@ -175,7 +182,11 @@ function renderJetsonImage(view, made = false) {
 
 function renderJetsonDiskPanel(panel) {
   const text = jetsonSetupText;
-  const { value, look, failure, acting } = jetsonSetup;
+  const { value, look, failure, acting, blocked } = jetsonSetup;
+  if (blocked) {
+    panel.replaceChildren(jetsonSetupElement("p", "", text(`blocked_${blocked}_help`)));
+    return;
+  }
   const view = jetsonDiskView(value, look, failure.disk);
   const nodes = [];
   if (view.kind === "job") {
@@ -229,12 +240,12 @@ function renderJetsonDiskPanel(panel) {
 function renderJetsonSetup() {
   if (!jetsonSetupActive()) return;
   const text = jetsonSetupText;
-  const { value, look, open, acting, failure } = jetsonSetup;
+  const { value, look, open, acting, failure, blocked } = jetsonSetup;
   document.getElementById("jetsonSetupTitle").textContent = getUIText("tools_section_jetson", "Jetson");
   globalThis.renderJetsonLink?.();
   const update = document.getElementById("btnJetsonUpdate");
   const row = jetsonUpdateView(value, acting, failure.update);
-  update.hidden = !value?.paired;
+  update.hidden = !value?.paired || Boolean(blocked);
   update.disabled = Boolean(acting) || row.kind === "job" || row.kind === "checking";
   document.getElementById("jetsonUpdateLabel").textContent = row.title;
   document.getElementById("jetsonUpdateSub").textContent = row.sub || "";
@@ -246,7 +257,7 @@ function renderJetsonSetup() {
   const disk = jetsonDiskView(value, look, failure.disk);
   document.getElementById("jetsonDiskLabel").textContent = text("disk_title", "Make a Jetson SSD");
   const image = jetsonImageView(value, null);
-  document.getElementById("jetsonDiskSub").textContent = disk.kind === "idle"
+  document.getElementById("jetsonDiskSub").textContent = blocked ? text(`blocked_${blocked}`) : disk.kind === "idle"
     ? image.kind === "job" ? `${image.title} · ${image.percent}%` : image.title || text("disk_sub", "Plug an SSD into the comma and it becomes a Jetson disk")
     : disk.percent != null ? `${disk.title} · ${disk.percent}%` : disk.title;
   document.getElementById("btnJetsonDisk").setAttribute("aria-expanded", String(open));
@@ -254,7 +265,7 @@ function renderJetsonSetup() {
   panel.hidden = !open;
   if (open) {
     // Rebuilding the panel would take the focus away from a button that is still the same.
-    const signature = JSON.stringify([value?.disk && { ...value.disk, updated: 0, pid: 0 }, value?.image, look, failure.disk, failure.image, acting, typeof LANG === "string" ? LANG : ""]);
+    const signature = JSON.stringify([value?.disk && { ...value.disk, updated: 0, pid: 0 }, value?.image, look, failure.disk, failure.image, acting, blocked, typeof LANG === "string" ? LANG : ""]);
     if (panel.dataset.signature !== signature) {
       panel.dataset.signature = signature;
       renderJetsonDiskPanel(panel);
@@ -313,15 +324,15 @@ async function refreshJetsonSetup() {
     return;
   }
   jetsonSetup.loading = true;
+  if (!jetsonSetup.value) renderJetsonSetup();
   try {
     const value = await getJson(JETSON_SETUP_API + (jetsonSetup.open && !jetsonSetup.acting ? "?look=1" : ""));
     jetsonSetup.value = value;
+    jetsonSetup.blocked = "";
     if (value.look) jetsonSetup.look = value.look;
     announceJetsonImage(value);
-    document.getElementById("jetsonSetup").hidden = false;
   } catch (error) {
-    // Pages opened through a relay may not manage the Jetson. They simply do not get the section.
-    if (error.status === 403) document.getElementById("jetsonSetup").hidden = true;
+    jetsonSetup.blocked = jetsonSetupBlocked(error);
   } finally {
     jetsonSetup.loading = false;
   }
@@ -332,9 +343,10 @@ async function refreshJetsonSetup() {
     refreshJetsonSetup();
     return;
   }
+  if (["remote", "address"].includes(jetsonSetup.blocked)) return;  // The address of this page does not change.
   jetsonSetup.timer = setTimeout(refreshJetsonSetup, jetsonSetupDelay());
-  const { value, checked } = jetsonSetup;
-  if (value?.paired && !checked && !value.seen?.fresh && value.update?.state !== "running") {
+  const { value, checked, blocked } = jetsonSetup;
+  if (value?.paired && !blocked && !checked && !value.seen?.fresh && value.update?.state !== "running") {
     jetsonSetup.checked = true;  // Once per visit. After that the owner asks.
     checkJetsonUpdate();
   }

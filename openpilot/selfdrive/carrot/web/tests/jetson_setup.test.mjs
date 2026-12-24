@@ -208,14 +208,52 @@ test("the update row checks once by itself and offers only a real difference", a
   assert.equal(view({ update: { state: "error", code: "unconfirmed" }, seen: { ...seen, needed: false } }).kind, "current");
 });
 
-test("without a paired Jetson only the disk row shows, and a refused page hides the section", async () => {
-  const plain = page({ replies: [idle] });
-  await plain.settle();
-  assert.equal(plain.element("btnJetsonUpdate").hidden, true);
-  assert.deepEqual(plain.log.posts, []);
-  const refused = page({ replies: [Object.assign(new Error("no"), { status: 403 })] });
-  await refused.settle();
-  assert.equal(refused.element("jetsonSetup").hidden, true);
+test("a comma that never had a Jetson or its files offers to make the SSD", async () => {
+  const { element, log, words, settle, context } = page({ replies: [{ ...idle, image: { state: "none", version: "1", done: 0, total: 3.7e9, stored: 0 } }] });
+  await settle();
+  assert.doesNotMatch(read("index.html").match(/<section id="jetsonSetup"[^>]*>/)[0], /hidden/);
+  assert.equal(element("btnJetsonUpdate").hidden, true);
+  assert.equal(element("jetsonDiskLabel").textContent, words.jetson_disk_title);
+  assert.equal(element("jetsonDiskSub").textContent, words.jetson_disk_sub);
+  assert.deepEqual(log.posts, []);
+  context.toggleJetsonDisk();
+  await settle();
+  assert.ok(element("jetsonDiskPanel").words().includes(words.jetson_image_get));
+});
+
+test("a page that gets no answer keeps the section and says why", async () => {
+  const cases = [["address", 403, false], ["remote", 403, true], ["restart", 404, false], ["answer", 503, false], ["answer", undefined, false]];
+  for (const [reason, status, remote] of cases) {
+    const { context, element, log, words, settle } = page({ replies: [Object.assign(new Error("no"), { status })] });
+    context.CARROT_REMOTE_ACCESS = remote;
+    await settle();
+    assert.equal(element("jetsonSetup").hidden, false, reason);
+    assert.equal(element("btnJetsonUpdate").hidden, true, reason);
+    assert.equal(element("jetsonDiskSub").textContent, words[`jetson_blocked_${reason}`], reason);
+    context.toggleJetsonDisk();
+    await settle();
+    assert.equal(element("jetsonDiskPanel").words(), words[`jetson_blocked_${reason}_help`], reason);
+    assert.equal(log.timers.length > 0, status !== 403, reason);  // Another address needs another page. The rest can pass.
+    assert.deepEqual(log.posts, []);
+  }
+  for (const language of ["ko", "en", "zh"]) {
+    for (const [reason] of cases) assert.ok(strings(language)[`jetson_blocked_${reason}`] && strings(language)[`jetson_blocked_${reason}_help`], `${language} ${reason}`);
+  }
+});
+
+test("a comma that answers again shows its rows again, and one lost answer changes nothing", async () => {
+  const gone = Object.assign(new Error("no"), { status: 404 });
+  const { element, log, words, settle } = page({ replies: [gone, { ...idle, paired: true, seen: { fresh: true, needed: false } }, new Error("offline"), idle] });
+  await settle();
+  assert.equal(element("jetsonDiskSub").textContent, words.jetson_blocked_restart);
+  log.timers.at(-1)[0]();
+  await settle();
+  assert.equal(element("btnJetsonUpdate").hidden, false);
+  assert.equal(element("jetsonDiskSub").textContent, words.jetson_disk_sub);
+  log.timers.at(-1)[0]();
+  await settle();
+  assert.equal(element("btnJetsonUpdate").hidden, false);
+  assert.equal(element("jetsonDiskSub").textContent, words.jetson_disk_sub);
 });
 
 const getting = { state: "running", version: "1", done: 1.5e9, total: 3.7e9, rate: 8e5, reason: null };
