@@ -192,6 +192,7 @@ class CarrotPlanner:
     self._stop_x_rl = None
     self._traffic_stop_model_lead_matcher = TrafficStopModelLeadMatcher()
     self._gas_before_red = GasBeforeRed(DT_MDL) if CP is not None and gas_before_red_supported(CP) else None
+    self._gas_waits_for_release = False
     self.trafficStopModelLeadOffset = 0.0
     self.last_event_time = 0.0
 
@@ -631,7 +632,8 @@ class CarrotPlanner:
 
     # Traverse: a pedal down since before the red waits for its release instead of overriding the stop (traffic_stop.py).
     # Measured to where the stop would be made: the model's end now, not rate limited, shortened as e2eStop does.
-    gas_waits_for_release = self._gas_before_red is not None and self._gas_before_red.update(
+    gas_waited = self._gas_waits_for_release
+    gas_waits_for_release = self._gas_waits_for_release = self._gas_before_red is not None and self._gas_before_red.update(
       gas=carstate.gasPressed, brake=carstate.brakePressed,
       red=self.trafficState == TrafficState.red or self.xState in (XState.e2eStop, XState.e2eStopped, XState.e2eStopPrepare),
       v_ego=v_ego, stop_distance=stop_model_x_raw * np.interp(stop_model_x_raw, [0, 50], [1.0, np.interp(v_ego_kph, [0, 100], [1.0, 0.7])]))
@@ -704,9 +706,14 @@ class CarrotPlanner:
         self.xState = XState.lead
       elif self.trafficState == TrafficState.red and is_traffic_stop_entry_allowed(carstate.steeringAngleDeg) and \
            self.traffic_starting_count == 0 and not gas_waits_for_release:
-        self.add_event(EventName.trafficStopping)
-        self.xState = XState.e2eStop
-        self.actual_stop_distance = stop_model_x_rl
+        if self._gas_before_red is not None and carstate.gasPressed:
+          # Traverse: an override on the frame the stop would begin is one, also when it is the last with the pedal down
+          self.xState = XState.e2eCruise
+          self.traffic_starting_count = 10.0 / DT_MDL
+        else:
+          self.add_event(EventName.trafficStopping)
+          self.xState = XState.e2eStop
+          self.actual_stop_distance = stop_model_x_raw if gas_waited else stop_model_x_rl
       else:
         self.xState = XState.e2eCruise
 

@@ -152,3 +152,52 @@ def test_a_stop_point_that_jumps_near_is_measured_as_it_is(monkeypatch):
   d.sm['modelV2'].position.x = [35. * i / 32 for i in range(33)]
   d.run(1.2, red=True, gas=True)
   assert set(d.run(1., red=True)[0]) == {'e2eCruise'} and d.p.traffic_starting_count > 8. / DT_MDL
+
+
+def test_an_override_on_the_last_frame_with_the_pedal_down_counts(monkeypatch):
+  """Codex review 2026-12-24: the frame that found the stop too hard only began it, and the release then kept it."""
+  for frames in range(8, 20):
+    d = Drive(monkeypatch, distance=115.)
+    d.run(3., red=False)
+    d.run(1., red=False, gas=True)
+    d.sm['modelV2'].position.x = [35. * i / 32 for i in range(33)]
+    d.run(frames * DT_MDL, red=True, gas=True)
+    waiting = d.p._gas_waits_for_release or d.p.trafficState.name != 'red'
+    d.run(.2, red=True)
+    assert d.p.xState.name == ('e2eStop' if waiting else 'e2eCruise'), frames
+    assert (d.p.traffic_starting_count > 9. / DT_MDL) is not waiting
+
+
+def test_one_frame_of_gas_with_the_first_red_is_an_override(monkeypatch):
+  def drive(frames):
+    d = Drive(monkeypatch)
+    d.run(3., red=False)
+    d.run(frames * DT_MDL, red=True)
+    return d
+
+  frames = next(n for n in range(1, 40) if drive(n).p.trafficState.name == 'red')  # the light is debounced
+  d = drive(frames - 1)
+  assert d.run(DT_MDL, red=True, gas=True)[0] == ['e2eCruise'] and d.p.trafficState.name == 'red'
+  assert set(d.run(1., red=True)[0]) == {'e2eCruise'} and d.p.traffic_starting_count > 8. / DT_MDL
+
+
+def test_the_first_stop_distance_after_waiting_is_the_near_one(monkeypatch):
+  d = Drive(monkeypatch, distance=115.)
+  d.run(3., red=False)
+  d.run(1., red=False, gas=True)
+  d.sm['modelV2'].position.x = [55. * i / 32 for i in range(33)]
+  assert set(d.run(.8, red=True, gas=True)[0]) == {'e2eCruise'}
+  d.run(DT_MDL, red=True)
+  assert d.p.xState.name == 'e2eStop' and d.p.stop_dist < 56.
+
+
+def test_the_short_press_is_for_the_same_red_only(monkeypatch):
+  d = Drive(monkeypatch)
+  d.run(3., red=False)
+  d.run(1., red=False, gas=True)
+  d.run(1., red=True, gas=True)
+  d.run(5., red=False, gas=True)
+  d.run(.2, red=False)
+  assert d.run(.5, red=True)[0][-1] == 'e2eStop'
+  d.run(.25, red=True, gas=True)
+  assert d.p.xState.name == 'e2eCruise' and d.p.traffic_starting_count > 9. / DT_MDL

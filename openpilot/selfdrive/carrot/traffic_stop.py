@@ -135,8 +135,8 @@ class GasBeforeRed:
     self._held += self._dt
     self._since_release += self._dt
     self._since_red = 0.0 if red else self._since_red + self._dt
-    if brake:
-      self._tap_left = False
+    if brake or not red:  # the short press after the release is for this red only
+      self._tap_left = self._waited = False
     self._gas = bool(gas)
     if not gas or not red:
       return False
