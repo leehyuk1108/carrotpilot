@@ -68,7 +68,7 @@ test("every step, code and phase the comma can report has words in every languag
     .flatMap((path) => [...repo(path).matchAll(/(?:CalError\(|self\.over\(|'code': |return )'([a-z_]+)'/g)].map((m) => m[1]))]);
   for (const line of SERVER.matchAll(/CalError\((.*)\)$/gm)) for (const m of line[1].matchAll(/'([a-z_]+)' (?:if|else)|else '([a-z_]+)'/g)) codes.add(m[1] || m[2]);
   codes.delete("done");
-  for (const code of ["pedal_there", "pedal_absent", "codes_other", "mismatch", "no_scanner", "slope", "paused"]) assert.ok(codes.has(code), code);
+  for (const code of ["pedal_there", "pedal_absent", "codes_other", "mismatch", "no_scanner", "slope", "paused", "lost"]) assert.ok(codes.has(code), code);
   const flash = [...repo("openpilot/selfdrive/pandad/pedal_flash.py").matchAll(/(?:PedalError\(|code=|return )'([a-z]+)'/g)].map((m) => m[1]);
   const phases = [...new Set([...SERVER.matchAll(/'phase': '([a-z]+)'/g)].map((m) => m[1]))].filter((phase) => phase !== "hold");
   for (const language of ["ko", "en", "zh"]) {
@@ -80,7 +80,7 @@ test("every step, code and phase the comma can report has words in every languag
       assert.ok(words[`pedal_cal_${key}_title`] && words[`pedal_cal_${key}_text`], `${language} ${key}`);
     }
     for (const key of ["check_rest", "check_full", "check_half"]) assert.ok(words[`pedal_cal_${key}_text`], `${language} ${key}`);
-    for (const key of ["unplug_car", "unplug_pedal", "unplug_box", "refit_car", "refit_pedal", "refit_box", "intro_scanner", "intro_time", "intro_write", "intro_check", "done_rest", "done_full", "done_trial",
+    for (const key of ["unplug_car", "unplug_pedal", "unplug_box", "refit_car", "refit_pedal", "refit_box", "intro_board", "intro_scanner", "intro_time", "intro_write", "intro_check", "done_rest", "done_full", "done_trial",
       ...["prepare", "stock", "connect", "raw", "write", "check"].map((group) => `group_${group}`)]) assert.ok(words[`pedal_cal_${key}`], `${language} ${key}`);
     const literal = [...read("js/pages/pedal_calibration.js").matchAll(/pedalCalText\("([a-z_]+)"/g), ...read("js/pages/pedal.js").matchAll(/pedalText\("(cal_[a-z_]+)"/g)].map((m) => m[1].replace(/^cal_/, ""));
     for (const key of literal) assert.ok(words[`pedal_cal_${key}`], `${language} ${key}`);

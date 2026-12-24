@@ -498,10 +498,10 @@ Good to know:
 - **Do not drive** between the first flash and the end. The page and the pedal card keep saying so. If you stop in the middle, you can go on from there.
 - When it asks you to press all the way, keep the mat clear and press **to the floor**. Measured short of that, the readings of the two pedals do not fit together and it asks you to measure again.
 - When it asks you to take your foot off, take it off completely. A mat or a foot that rests on the pedal shifts the result by that much, so it asks you to measure again.
-- If the power goes off while the comma pedal is measured or flashed, the measuring firmware is flashed again first, since it might be another pedal by then.
+- If the power goes off or the pedal falls silent while the comma pedal is measured or flashed, the measuring firmware is flashed again first, since it might be another pedal by then.
 - In cars where the comma goes off with the power, the page shows the rest of the steps at once and goes on by itself when the power is back. Do not close the page meanwhile.
 - If the car's own accelerator reads almost the same as it did with the comma pedal, you are asked once whether the comma pedal is really off.
-- If the two measurements do not fit together, nothing is flashed and you are asked to measure again. Only the comma pedal boards seen so far (BearTech's for the Bolt and for the Traverse) can be fitted, so with another board it ends here.
+- If the two measurements do not fit together, nothing is flashed and you are asked to measure again. With a board other than BearTech's two that were seen so far (for the Bolt and for the Traverse) it mostly ends here, but not every pedal of another make is recognised, so do not use it with one.
 - If the comma pedal is not completely out, the car's connector is not in, or the engine is running, that step stops and says what to do. If the accelerator's sensors are not like those of other Chevrolets, it ends before the pedal is touched.
 - If there are trouble codes that have nothing to do with the pedal, it asks once before clearing.
 - Other features that use the OBD scanner, such as the turn signals, pause meanwhile.

@@ -6,6 +6,7 @@ the tables and has them flashed. One worker thread does the current step. What w
 closed, a restarted server or the ignition going off costs at most the step it was in.
 """
 from collections import deque
+from contextlib import contextmanager
 import hmac
 import json
 import os
@@ -49,6 +50,7 @@ FULL_SAME = 3.        # two full presses
 REST_SAME = 2.
 SETTLE_S = 3.
 SILENT_S = 3.         # without an answer from the dongle
+GAP_S = 2.            # without a word from the pedal, and it may be another one
 LOST_S = 1.5          # without the car's gear and engine
 BACK_S = 75.          # until openpilot is back after a flash
 OFF_S = 6.            # until the car is off
@@ -167,6 +169,7 @@ class Calibration:
     self.buses, self.bus, self.pedal_at, self.pair = {}, None, 0., None
     self.sure = None          # what ignition() found, while the car has been watched ever since
     self.passing = False      # the measuring firmware is on this very pedal: flashed here, and never silent since
+    self.heard = 0.           # when it last spoke
     self.consent = None       # the codes the driver lets go
     self.data = pedal_cal.session()
     self.error, self.show = None, {}
@@ -266,14 +269,14 @@ class Calibration:
                 return
           if (self.link or self.lease) and time.monotonic() - waiting > DONGLE_S[not self.error]:
             self.hang_up()
-          if self.passing:   # to plug in another one takes longer than this
-            self.passing = bool(self.look(self.eyes.frames(READ_S).result()))
+          self.still()
           if self.link:
             self.lend()
             if time.monotonic() - self.checked > 8.:   # it falls asleep without a word
               self.checked = time.monotonic()
               try:
-                self.link.cmd('ATRV')
+                with self.watching():
+                  self.link.cmd('ATRV')
               except OSError:
                 self.hang_up()
         with self.mutex:
@@ -353,6 +356,10 @@ class Calibration:
     """Connected, whoever had the dongle before."""
     if not oc.saved_address(oc.ADDRESS_PATH):
       raise CalError('no_scanner')
+    with self.watching():
+      return self.connected()
+
+  def connected(self):
     end = time.monotonic() + CONNECT_S
     while True:
       self.alive()
@@ -388,9 +395,37 @@ class Calibration:
     if self.bus is None and pairs:   # the pedal of the car that says most, and from then on only that one
       self.bus = max(pairs, key=lambda bus: len(self.buses.get(bus, {})))
     pairs = pairs.get(self.bus, [])
+    for when in (*(pair[0] for pair in pairs), time.monotonic()):
+      if when - self.heard > GAP_S:
+        self.passing = False
+      if pairs and when <= pairs[-1][0]:
+        self.heard = when
     if pairs:
       self.pedal_at, self.pair = pairs[-1][0], pairs[-1][1:]
     return pairs
+
+  def still(self):
+    """Whether it is the pedal that got the measuring firmware here. Somebody has to look all the time, or it is not."""
+    if self.passing:
+      self.look(self.eyes.frames(READ_S).result())
+    return self.passing
+
+  @contextmanager
+  def watching(self):
+    """Does that while the dongle keeps this thread waiting."""
+    over = threading.Event()
+
+    def watch():
+      while not over.is_set() and self.still():
+        pass
+
+    thread = threading.Thread(target=watch, name='pedal-watch', daemon=True)
+    thread.start()
+    try:
+      yield
+    finally:
+      over.set()
+      thread.join()
 
   def fresh(self):
     """In P, engine off, and the pedal on the accelerator, from what comes only now."""
@@ -701,7 +736,7 @@ class Calibration:
         raise CalError('pedal_absent')
     self.same_car()
     self.scanner()
-    self.sure, self.passing = True, key == pedal_cal.MEASURE
+    self.sure, self.heard, self.passing = True, time.monotonic(), key == pedal_cal.MEASURE
 
   def do_measure(self):
     self.certain(True)
@@ -710,8 +745,8 @@ class Calibration:
   def passed(self):
     """Before the comma pedal is measured: any other firmware, or another pedal, would give other numbers and not say so."""
     self.certain(True)
-    if not self.passing:
-      raise self.over('paused', 'measure')
+    if not self.still():
+      raise self.over('lost', 'measure')
 
   def do_raw_rest(self):
     self.passed()
@@ -748,8 +783,8 @@ class Calibration:
 
   def do_fitted(self):
     """Right after the press it was made from. After any break nobody knows whether that pedal is still the one: see AGAIN."""
-    if self.sure is not True or not self.passing:
-      raise self.over('paused', 'measure')
+    if self.sure is not True or not self.still():
+      raise self.over('lost', 'measure')
     self.flash(pedal_cal.FITTED)
 
   def do_check_rest(self):

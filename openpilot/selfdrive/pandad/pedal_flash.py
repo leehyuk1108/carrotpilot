@@ -120,10 +120,10 @@ def image_for(frames):
 
 
 def fits(key, frames, of=None):
-  """Whether these newest frames are from the car that this image is for. of: the car it was made for, if it is one of pedal_cal's."""
-  if key in pedal_cal.IMAGES:
-    return pedal_cal.is_car(frames) if of is None else pedal_cal.car_mark(frames) == of
-  return image_for(frames)[1] == key
+  """Whether these newest frames are from the car that this image is for. of: the one it was made or asked for, as far as known."""
+  if of is not None and pedal_cal.car_mark(frames) != of:
+    return False
+  return pedal_cal.is_car(frames) if key in pedal_cal.IMAGES else image_for(frames)[1] == key
 
 
 def unfit(session, record, car=None):
@@ -137,9 +137,10 @@ def unfit(session, record, car=None):
       if not record.get('checked'):
         return True
     elif record.get('state') == 'done':
-      return False   # a verified one came after it
+      if not record.get('loose'):
+        return False   # a verified one came after it, and the accelerator is on it
     elif of == car:
-      return True    # or began to
+      return True      # or began to
   return bool(session.get('touched') and of in (None, car) or car and car in session.get('left', ()))
 
 
@@ -554,7 +555,11 @@ def _run(job, serials, open_panda):
     for serial in serials:
       panda = open_panda(serial)
       try:
-        finish(job, 'done', tracks=flash(panda, key, tell, mark, job['t'] + ERASE_S, job))
+        tracks = flash(panda, key, tell, mark, job['t'] + ERASE_S, job)
+        if min(tracks) <= pedal_cal.DEAD:   # done on the harness box alone
+          with suppress(OSError):
+            write(RECORD, {**(read(RECORD) or {}), 'loose': True}, sync=True)
+        finish(job, 'done', tracks=tracks)
         return
       except PedalError as found:
         if begun or found.code not in looked:

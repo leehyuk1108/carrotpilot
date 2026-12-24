@@ -650,6 +650,30 @@ def test_a_calibration_needs_the_pedal_on_the_accelerator(monkeypatch, tmp_path)
   assert (status['state'], status['code']) == ('error', 'absent') and pedal_flash.read(pedal_flash.RECORD)['state'] == 'done'
 
 
+def test_a_verified_one_goes_only_into_the_car_it_was_asked_for(monkeypatch, tmp_path):
+  _, _, _ = session(monkeypatch, tmp_path)
+  mine, his = (pedal_cal.car_mark({pedal_flash.VIN[0]: (0., vin[:8]), pedal_flash.VIN[1]: (0., vin[8:])}) for vin in (TRAVERSE, b'GNEV0000P0000001'))
+  trial = {'car': mine, 'touched': True, 'trial': True}
+
+  def flash(of, inputs=(617, 305)):
+    pedal = Pedal()
+    pedal.car, pedal.inputs = car, lambda: inputs
+    assert pedal_flash.ask('traverse-2022', of)
+    job = pedal_flash.request()
+    assert pedal_flash.take(job)
+    pedal_flash.run(job, ['serial'], lambda serial: pedal)
+    return pedal, pedal_flash.read(pedal_flash.STATUS), pedal_flash.read(pedal_flash.RECORD)
+
+  pedal, status, record = flash(his)
+  assert status['code'] == 'car' and not pedal.erased and record is None
+  pedal, status, record = flash(mine, (25, 57))       # allowed on the harness box alone, but that does not end a trial
+  assert status['state'] == 'done' and record['loose'] and pedal_flash.unfit(trial, record) and not pedal_flash.unfit({}, record)
+  pedal, status, record = flash(mine)
+  assert status['state'] == 'done' and 'loose' not in record and not pedal_flash.unfit(trial, record)
+  pedal, status, record = flash(None)
+  assert status['state'] == 'done' and pedal_flash.unfit(trial, record)       # nobody knows whose it was
+
+
 def test_a_verified_firmware_ends_the_warning():
   session = {'car': 'mine', 'touched': True, 'left': ['his']}
   assert pedal_flash.unfit(session, None) and pedal_flash.unfit(session, None, 'mine') and pedal_flash.unfit(session, None, 'his')

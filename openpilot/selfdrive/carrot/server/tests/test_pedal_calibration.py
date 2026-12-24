@@ -930,6 +930,51 @@ def test_a_break_with_the_same_pedal_costs_no_flash(monkeypatch):
   assert runner.act('again') == '' and go(car, runner)[0]['step'] == 'done' and car.flashed == ['measure', 'fitted']
 
 
+@pytest.mark.parametrize('silent', (False, True))
+def test_the_pedal_is_watched_while_the_dongle_is_away(monkeypatch, silent):
+  monkeypatch.setattr(cal, 'CONNECT_S', 20.)
+  car, runner = make(monkeypatch)
+  runner.act('start')
+  go(car, runner, 'raw_half')
+  frames, back = car._frames, time.monotonic() + cal.GAP_S + 1.
+  car.dongle = False
+  if silent:
+    monkeypatch.setattr(car, '_frames', lambda seconds: [frame for frame in frames(seconds) if frame[1] != 0x201 or time.monotonic() > back])
+
+  def wait(view):
+    if time.monotonic() > back:
+      car.dongle = True
+
+  view, _ = go(car, runner, change=wait)
+  if silent:
+    assert view['error']['code'] == 'lost' and car.flashed == ['measure']
+    assert runner.act('again') == '' and runner.view()['step'] == 'measure'
+  else:
+    assert view['step'] == 'done' and car.flashed == ['measure', 'fitted']
+
+
+def test_a_pedal_that_was_silent_while_it_was_pressed_is_flashed_again_first(monkeypatch):
+  car, runner = make(monkeypatch)
+  runner.act('start')
+  go(car, runner, 'raw_full')
+  frames, start = car._frames, []
+
+  def some(seconds):
+    start.append(time.monotonic())
+    return [frame for frame in frames(seconds) if frame[1] != 0x201 or time.monotonic() - start[0] > cal.GAP_S + .2]
+
+  monkeypatch.setattr(car, '_frames', some)
+
+  def wait(view):
+    if start and time.monotonic() - start[0] < cal.GAP_S + .3:
+      car.target = 0.
+
+  view, _ = go(car, runner, change=wait)
+  assert view['error']['code'] == 'lost' and car.flashed == ['measure']
+  assert runner.act('again') == '' and runner.view()['step'] == 'measure'
+  assert go(car, runner)[0]['step'] == 'done' and car.flashed == ['measure', 'measure', 'fitted']
+
+
 def test_a_trial_is_not_for_driving_until_the_verified_one_is_back(monkeypatch):
   open(pedal.CAL_ANY, 'w').close()
   car, runner = make(monkeypatch, vin=b'GNEV0000N0000000', gain=1.)

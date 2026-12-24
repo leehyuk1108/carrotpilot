@@ -96,7 +96,7 @@ function pedalCalView(value, failure = "", lost = false) {
   }
   if (step === "intro") {
     view.next = pedalCalText("start");
-    view.list = ["scanner", "time", "write", "check"].map((key) => pedalCalText(`intro_${key}`));
+    view.list = ["board", "scanner", "time", "write", "check"].map((key) => pedalCalText(`intro_${key}`));
     view.action = value.scanner ? "start" : "";
     if (!value.scanner) { view.kind = "error"; view.note = pedalCalReason("no_scanner"); }
     return view;
@@ -140,9 +140,9 @@ function pedalCalView(value, failure = "", lost = false) {
   if (code) {
     view.kind = "error";
     view.list = [];
-    view.title = code === "paused" ? pedalCalText("paused_title") : pedalCalText("stopped_title");
+    view.title = ["paused", "lost"].includes(code) ? pedalCalText("paused_title") : pedalCalText("stopped_title");
     view.text = pedalCalReason(code, { codes: (codes || []).join(", ") });
-    if (code === "paused") view.kind = "ready", view.next = pedalCalText("go_on");
+    if (["paused", "lost"].includes(code)) view.kind = "ready", view.next = pedalCalText("go_on");
     else if (code === "codes_other" || code === "codes_back") {
       if (code === "codes_other") view.kind = "ready";  // only a question
       view.title = pedalCalText("codes_found");
