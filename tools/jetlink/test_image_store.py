@@ -579,6 +579,44 @@ def test_nothing_is_erased_when_the_comma_cannot_store_the_registration(image, t
   assert image.content() == image.raw and sorted(path.name for path in (state / 'v3').iterdir()) == names
 
 
+@pytest.mark.parametrize('index', [0, 2, 3])
+def test_one_failed_read_does_not_throw_a_good_copy_away(image, stored, index):
+  piece, read, failed = image.manifest['pieces'][index], stored.read, []
+
+  def once(row):
+    if row is piece and not failed:
+      failed.append(1)
+      raise OSError(errno.EIO, 'I/O error')
+    return read(row)
+  stored.read = once
+  image.source = disk.Source(image.release, image.open, stored)
+  image.requests.clear()
+  job = image.job(link=lambda: 'none')
+  job.write()
+  job.verify()
+  assert failed and not image.requests and image.content() == image.raw and stored.right(piece)
+
+
+@pytest.mark.parametrize('limit', range(1, 12))
+def test_a_registration_that_does_not_fit_is_found_out_before(tmp_path, monkeypatch, limit):
+  """A comma can also run out of files. A registration has eight at most, its folder included."""
+  state, opened, mkdir = tmp_path / 'state', Path.open, Path.mkdir
+  (state / 'v3').mkdir(parents=True)
+  made = lambda: sum(1 for _ in (state / 'v3').rglob('*'))  # noqa: E731
+
+  def full(self):
+    if state in self.parents and not self.exists() and made() >= limit:
+      raise OSError(errno.ENOSPC, 'No room')
+  monkeypatch.setattr(Path, 'open', lambda self, mode='r', *a, **k: (full(self) if 'w' in mode else None, opened(self, mode, *a, **k))[1])
+  monkeypatch.setattr(Path, 'mkdir', lambda self, *a, **k: (full(self), mkdir(self, *a, **k))[1])
+  if limit < 11:
+    with pytest.raises(disk.DiskError, match='storage'):
+      disk.room(state, owner=contextlib.nullcontext)
+  else:
+    disk.room(state, owner=contextlib.nullcontext)
+  assert not made()
+
+
 @pytest.mark.parametrize('call', [1, 2])
 def test_driving_off_while_the_tables_are_erased(image, call):
   """Before the first write the old system stays when the server is gone after that. After it, no old table may stay."""

@@ -351,11 +351,11 @@ class Source:
   def piece(self, piece):
     if self.lacks([piece]):
       return self.fetch(piece)
-    try:
-      return self.unpack(piece, self.store.read(piece))
-    except (OSError, ValueError):
-      self.store.drop(piece)
-      raise Paused('Damaged copy') from None  # Again, now from the network and under its conditions.
+    for _ in range(3):  # One failed read is no reason to throw a good copy away: there may be no network.
+      with contextlib.suppress(OSError, ValueError):
+        return self.unpack(piece, self.store.read(piece))
+    self.store.drop(piece)
+    raise Paused('Damaged copy')  # Again, now from the network and under its conditions.
 
   @staticmethod
   def unpack(piece, packed):
@@ -772,7 +772,8 @@ class Job:
     before = layout.parse(self.device.read(0, layout.HEAD))
     raw = self.erase([pieces[i] for i in todo])
     if before:
-      self.erased(before['guid'])
+      with contextlib.suppress(OSError, ValueError):  # Only tidies up. The SSD is erased already and needs the rest.
+        self.erased(before['guid'])
     self.begin('write', sum(p['size'] for p in pieces))
     self.done = sum(pieces[i]['size'] for i in kept)
     if raw is not True:
@@ -938,13 +939,14 @@ def room(state, owner=as_comma):
       folder = state / 'v3' / '.room'
       folder.mkdir(mode=0o700, parents=True, exist_ok=True)
       try:
-        with (folder / 'file').open('wb') as stream:
-          stream.write(bytes(1 << 18))
-          stream.flush()
-          os.fsync(stream.fileno())
+        for number in range(10):  # More files than a registration has
+          with (folder / str(number)).open('wb') as stream:
+            stream.write(bytes(1 << 15))
+            stream.flush()
+            os.fsync(stream.fileno())
       finally:
-        with contextlib.suppress(FileNotFoundError):
-          (folder / 'file').unlink()
+        for path in list(folder.iterdir()):
+          path.unlink()
         folder.rmdir()
   except OSError as error:
     raise DiskError('storage', error) from None
@@ -987,8 +989,9 @@ def forget(state, disk, table, owner=as_comma):
   from tools.jetlink import manage_jetson as management, v3_usb  # noqa: TID251
   with owner():
     for name in v3_usb.names(state):
-      folder = v3_usb.directory(state, name)
-      old = management.read_json(folder / 'disk.json') if name not in v3_usb.BOARDS else None
+      folder, old = v3_usb.directory(state, name), None
+      with contextlib.suppress(OSError, ValueError):  # An unreadable one may belong to another SSD. It stays.
+        old = management.read_json(folder / 'disk.json') if name not in v3_usb.BOARDS else None
       if old and (old.get('table'), old.get('size')) == (table, disk['size']):
         (folder / v3_usb.ERASED).touch(mode=0o600)
     erased = [folder for folder in (v3_usb.directory(state, name) for name in v3_usb.names(state)) if (folder / v3_usb.ERASED).exists()]

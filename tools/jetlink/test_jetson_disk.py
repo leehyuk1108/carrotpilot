@@ -1401,6 +1401,41 @@ def test_only_the_erased_disk_loses_its_pairing(prepared):
   assert v3_usb.names(state)[2] == names[1] and names[2] in v3_usb.names(state)[3:] and (v3_usb.directory(state, names[2]) / 'config.json').is_file()
 
 
+@pytest.mark.parametrize('trouble', ['json', 'read', 'everything'])
+def test_an_unreadable_registration_does_not_stop_a_new_disk(prepared, monkeypatch, trouble):
+  """It belongs to another SSD, and this one is erased already."""
+  from tools.jetlink import v3_usb  # noqa: TID251
+  image, state = prepared.image, prepared.state
+  first = image.job()
+  first.write()
+  disk.finish(first, 'x', state)
+  first.device.close()
+  before = layout.parse(image.path.read_bytes()[:MIB])
+  folders = {name: v3_usb.directory(state, name) for name in ('disk-00000001', 'disk-00000002', 'disk-00000003')}
+  for name, folder in folders.items():
+    folder.mkdir(parents=True)
+    (folder / 'config.json').write_text('{}')
+    (folder / 'disk.json').write_text(json.dumps({'size': INFO['size'], 'table': before['guid'] if name == 'disk-00000002' else 'another'}))
+  if trouble == 'json':
+    for name in ('disk-00000001', 'disk-00000003'):
+      (folders[name] / 'disk.json').write_text('{')
+  read = Path.read_text
+
+  def broken(self, *a, **k):
+    if self.name == 'disk.json' and (trouble == 'everything' or trouble == 'read' and self.parent.name != 'disk-00000002'):
+      raise OSError(5, 'I/O error')
+    return read(self, *a, **k)
+  monkeypatch.setattr(Path, 'read_text', broken)
+  if trouble == 'everything':
+    monkeypatch.setattr(v3_usb, 'names', lambda state: broken(state / 'disk.json'))
+  job = image.job(erased=lambda table: disk.forget(state, INFO, table))
+  job.write()
+  job.verify()
+  erased = [name for name, folder in folders.items() if (folder / v3_usb.ERASED).exists()]
+  assert image.content() == image.raw and erased == ([] if trouble == 'everything' else ['disk-00000002'])
+  assert all((folder / 'disk.json').exists() for folder in folders.values())
+
+
 def test_registrations_of_erased_disks_do_not_pile_up(prepared):
   """The four that were erased last stay, in that order. A copy of one of them counts as erased again."""
   state, now = prepared.state, [1e9]

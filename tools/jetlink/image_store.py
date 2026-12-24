@@ -53,8 +53,11 @@ class Store:
     return self.folder / f'{piece["packed_sha256"]}.zst'
 
   def has(self, piece):
+    known = self.known.get(piece['packed_sha256'])
+    if self.strict or known is False:
+      return bool(known)
     try:
-      return self.known.get(piece['packed_sha256'], not self.strict) and self.path(piece).stat().st_size == piece['packed_size']
+      return self.path(piece).stat().st_size == piece['packed_size']
     except OSError:
       return False
 
