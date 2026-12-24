@@ -53,16 +53,16 @@ Recent-log upload selects the newest completed segments regardless of the visibl
 
 ## Find and send an exact range
 
-Dashcam logs are shown as drive cards containing segments of about one minute each.
+One drive is one card, and the line on the card marks where alerts and hard braking came up (from 2026-12-24).
 
-1. Expand the drive card containing the occurrence date and time.
-2. Use the displayed segment times to locate the event.
-3. Select a segment to play its video, or use `Replay` from its menu to inspect it with recorded driving data.
-4. Check the affected segment.
-5. When possible, also select the segment immediately before and after it. Analysis often depends on what happened around the symptom.
-6. Use `Upload selected`, Select all, or range selection for multiple segments. Range input accepts forms such as `1`, `1-3`, or `1, 3-5`.
-7. In the confirmation dialog, review the file count, total size, and mobile-data warning.
-8. Start the upload and keep the device online until it completes. You can cancel from the progress dialog if necessary.
+1. Find the drive card with the date and time of the event.
+2. Tap a mark on the line (red critical, yellow warning, purple hard brake) or the play button.
+3. Watch, and stop at the scene that matters. You can also drag along the line or tap the entry of that time in the list.
+4. Press `Send this scene`. It uploads the two segments that hold the 30 s before and the 30 s after the scene.
+5. In the confirmation dialog, review the time range, file count and total size.
+6. Start the upload and keep the device online until it completes. You can cancel from the progress dialog if necessary.
+
+To send more, use the `⋮` menu of the card or the player. `Send this whole drive` uploads all of it (a long drive is large). `Show minute by minute` lists the segments with checkboxes, Select all, range selection (`1`, `1-3`, or `1, 3-5`) and `Upload selected`. `Replay` in a segment's menu shows it with recorded driving data.
 
 A segment that is still recording or has not been finalized cannot be uploaded. If a newly completed segment is not visible, wait briefly. While the Logs page is active, it silently checks for updates about every 10 seconds.
 
@@ -72,7 +72,7 @@ When the upload server is the WIP-FR default (the branch maintainer's receiver),
 
 - Problem buttons: press any of `Steering`, `Braking`, `Acceleration`, `Disengage / alert`, `Navdy`, `Screen`, `Other`. You can pick several; press again to unpick.
 - One line: up to 300 characters, for example `braked late at low speed`.
-- Problem moment: if you pause a segment's video and press the player's upload button, `Send the paused moment as when it happened` is ticked. The paused moment's clock time and its place in the clip (for example `19:48:12 (0:12 into the clip)`) are sent along. Untick it to leave it out.
+- Problem moment: when you press `Send this scene` in the player, `Send the paused moment as when it happened` is ticked. The paused moment's clock time and its place in the clip (for example `19:48:12 (0:12 into the clip)`) are sent along. Untick it to leave it out.
 
 The note travels with the logs to the maintainer's receiver only and appears in its upload notice. When uploading to the Carrot server or another server you set yourself, the section is not shown and nothing is sent. Do not write personal details or contact information.
 
@@ -108,9 +108,9 @@ Only one upload job can run at a time. If the browser is briefly closed and reop
 
 To show someone a moment from a drive, you can share a stretch of the dashcam video as one link. Whoever opens it watches in a browser, with no app or sign-in, and sees the model's path, lanes and lead car drawn over the video together with charts of the steering angle (actual, model and plan), speed, acceleration, lateral acceleration and driver torque, and the alerts and engagements.
 
-1. Park safely with the car off (offroad) and open a segment's video in `Logs > Dashcam`.
-2. Pause at the moment to share and press `Share this stretch` at the top.
-3. Choose a length (10, 20, 30 or 60 s) and move the range by tapping the bar or with the 5 s buttons. If the next segment's video is on the device, the range can run on into it, up to 60 s.
+1. Park safely with the car off (offroad) and open the drive's video in `Logs > Dashcam`.
+2. Pause at the moment to share and press `Share`. The 30 s before and the 30 s after it are already chosen.
+3. To shorten or move the range, choose a length (10, 20, 30 or 60 s), tap the bar, or use the 5 s buttons. It can be up to 60 s.
 4. Optionally add a title and a note (200 characters). `Original quality` is on by default; turn it off to save data.
 5. Press `Make link`. The progress shows the device reading the drive log, uploading, and the server cutting the video (these status lines are in Korean). Then the link appears; `Copy` it and send it. It usually takes about a minute, longer in original quality for the larger upload.
 
@@ -147,7 +147,7 @@ Use the segment menu's `qcamera`, `rlog`, or `qlog` download only when a special
 
 ## Privacy and sharing
 
-Uploaded data may include road video, location and vehicle-state logs, device identifiers, vehicle name, branch, and commit information. With the WIP-FR default it is stored on the branch maintainer's server, and a log upload creates no public viewer link. Only clips you share yourself with `Share this stretch` above get a public link. Recheck the selected time and segments before uploading. The default upload sends only `qcamera` and `rlog`; choosing `All files in selected folders` also uploads the driver-facing `dcamera`, which can show the driver's face.
+Uploaded data may include road video, location and vehicle-state logs, device identifiers, vehicle name, branch, and commit information. With the WIP-FR default it is stored on the branch maintainer's server, and a log upload creates no public viewer link. Only clips you share yourself with `Share` above get a public link. Recheck the selected time and segments before uploading. The default upload sends only `qcamera` and `rlog`; choosing `All files in selected folders` also uploads the driver-facing `dcamera`, which can show the driver's face.
 
 ## Related guides
 
