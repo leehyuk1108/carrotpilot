@@ -654,9 +654,10 @@ class LongitudinalPlanner:
       return
     cs = sm['carState']
     if self.lead_stop_early_count % 20 == 0:
-      stopping_accel = self.params.get_int("StoppingAccel") * 0.01
-      self.lead_stop_early_accel = stopping_accel if stopping_accel < 0. else STOP_ACCEL
+      stopping_accel = self.params.get_float("StoppingAccel") * 0.01  # float as LongControl reads it: no int overflow
+      self.lead_stop_early_accel = stopping_accel if math.isfinite(stopping_accel) and stopping_accel < 0. else STOP_ACCEL
     self.lead_stop_early_count += 1
+    previous = self.lead_stop_early.accel
     accel = self.lead_stop_early.update(
       allowed=not self.e2e_1p0 and not reset_state and not cs.gasPressed and not cs.brakePressed,
       v_ego=cs.vEgo, a_target=self.output_a_target, should_stop=self.output_should_stop,
@@ -664,7 +665,7 @@ class LongitudinalPlanner:
       t_radar=sm['radarState'].liveTracksMonoTime * 1e-9, now=time.monotonic() if now is None else now,
       radar_ok=bool(sm.valid['radarState'] and sm.alive['radarState']), stopping_accel=self.lead_stop_early_accel)
     if accel is not None and accel < self.output_a_target:
-      self.output_j_target_now = (accel - self.output_a_target) / self.dt
+      self.output_j_target_now = (accel - (self.output_a_target if previous is None else previous)) / self.dt
       self.output_a_target = accel
       self.output_v_target_now = min(self.output_v_target_now, max(0., cs.vEgo + accel * self.dt))
       # the MPC starts its next plan from what was commanded, so it asks for the stop as the car slows down

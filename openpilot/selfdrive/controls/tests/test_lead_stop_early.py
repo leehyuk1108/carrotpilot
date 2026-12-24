@@ -97,7 +97,7 @@ def test_a_lead_lost_for_a_moment_changes_nothing_and_for_longer_ends_it(kw):
   stop = begun()
   assert [stop.step(**k) for k in (kw, {}, {})] == pytest.approx([-0.22, -0.27, -0.32])
   out = [stop.step(**kw) for _ in range(20)]
-  assert out[4] == pytest.approx(STOP_ACCEL) and out[7:] == [None] * 13
+  assert out[4] == pytest.approx(STOP_ACCEL) and out[6:] == [None] * 14
 
 
 def test_only_the_traverse_with_openpilot_longitudinal():
@@ -114,7 +114,7 @@ def test_only_the_traverse_with_openpilot_longitudinal():
 def hook():
   path = Path(lead_stop_early.__file__).with_name('longitudinal_planner.py')
   node = next(n for n in ast.walk(ast.parse(path.read_text())) if isinstance(n, ast.FunctionDef) and n.name == 'apply_lead_stop_early')
-  ns = {'time': SimpleNamespace(monotonic=lambda: math.nan), 'STOP_ACCEL': STOP_ACCEL}
+  ns = {'time': SimpleNamespace(monotonic=lambda: math.nan), 'math': math, 'STOP_ACCEL': STOP_ACCEL}
   exec(compile(ast.Module(body=[node], type_ignores=[]), str(path), 'exec'), ns)
   return ns['apply_lead_stop_early']
 
@@ -125,7 +125,7 @@ class Planner:
   def __init__(self, e2e=False):
     self.lead_stop_early_supported, self.lead_stop_early, self.dt = True, LeadStopEarly(DT), DT
     self.lead_stop_early_count, self.lead_stop_early_accel, self.e2e_1p0 = 0, STOP_ACCEL, e2e
-    self.params = SimpleNamespace(get_int=lambda key: {'StoppingAccel': -50}[key])
+    self.params = SimpleNamespace(get_float=lambda key: {'StoppingAccel': -50.}[key])
     self.coasting, self.coasting_target = SimpleNamespace(reset=lambda: None), 0.
     self.t = 100.
 
@@ -157,3 +157,18 @@ def test_the_planner_leaves_the_plan_alone(kw):
   assert {p.run(**kw) for _ in range(20)} == {-0.1}
   p = Planner(e2e=True)
   assert {p.run() for _ in range(20)} == {-0.1}
+
+
+def test_a_radar_that_stops_measuring_is_a_lost_lead_after_the_same_time():
+  """Codex review 2026-12-24: the age allowed and the time lost were added up to 0.52 s."""
+  stop = begun()
+  last = stop.t - 0.02
+  while stop.step(t_radar=last) is not None:
+    pass
+  assert stop.t - last == pytest.approx(0.32)
+
+
+def test_the_published_jerk_is_that_of_the_target():
+  p = Planner()
+  jerk = [(p.run(), p.output_j_target_now)[1] for _ in range(16)]
+  assert min(jerk) == pytest.approx(-1.0) and jerk[-1] == pytest.approx(0.0)

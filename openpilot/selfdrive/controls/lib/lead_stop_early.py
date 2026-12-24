@@ -21,8 +21,7 @@ LEAD_STANDING_SPEED = 0.15  # m/s
 LEAD_STANDING_TIME = 0.3  # s
 LEAD_LEAVING_SPEED = 0.3  # m/s
 LEAD_LEAVING_DISTANCE = 0.3  # m: more than the radar's 5 cm steps
-LEAD_LOST_TIME = 0.3  # s without a good measurement of the lead before the brake is let go again
-RADAR_MAX_AGE = 0.3  # s
+LEAD_LOST_TIME = 0.3  # s after the last good measurement of the lead before the brake is let go again
 STOP_ACCEL = -0.35  # m/s^2, or StoppingAccel when that is weaker
 STOP_ACCEL_RATE = 1.0  # m/s^3: about 7 brake counts per command
 
@@ -41,17 +40,19 @@ class LeadStopEarly:
     self.track_id = -1
     self.standing_since = None  # radar time of the first measurement of the lead standing
     self.closest = 0.0
-    self.last_seen = 0.0
+    self.last_seen = 0.0  # radar time of the last good measurement
 
   def update(self, *, allowed: bool, v_ego: float, a_target: float, should_stop: bool, lead, stop_distance: float,
              t_radar: float, now: float, radar_ok: bool, stopping_accel: float = STOP_ACCEL) -> float | None:
     """The target to go down to on top of the plan, or None. `t_radar` is when the radar measured the lead, on `now`'s
-    clock. Once begun it lasts until the car stands, the lead leaves or the driver takes over."""
+    clock. Speed, distance and plan are looked at only to begin: letting go again when one of them is crossed would let
+    the car creep on, and the plan itself gets stronger from the lowered target. Once begun it lasts until the car stands,
+    the lead leaves or the driver takes over, and never asks for more than STOP_ACCEL."""
     if not allowed or not (math.isfinite(v_ego) and math.isfinite(a_target)) or v_ego <= 0.0:
       self.reset()
       return None
 
-    seen = radar_ok and 0.0 <= now - t_radar <= RADAR_MAX_AGE and lead.status and lead.radar and \
+    seen = radar_ok and 0.0 <= now - t_radar <= LEAD_LOST_TIME and lead.status and lead.radar and \
       lead.radarTrackId >= 0 and math.isfinite(lead.dRel) and math.isfinite(lead.vLead)
     if self.accel is None:
       if not seen or abs(lead.vLead) > LEAD_STANDING_SPEED:
@@ -65,7 +66,7 @@ class LeadStopEarly:
       self.accel, self.closest = a_target, lead.dRel
 
     if seen:
-      self.last_seen = now
+      self.last_seen = t_radar
       self.closest = min(self.closest, lead.dRel)
       if lead.vLead > LEAD_LEAVING_SPEED or lead.dRel > self.closest + LEAD_LEAVING_DISTANCE:
         self.reset()
