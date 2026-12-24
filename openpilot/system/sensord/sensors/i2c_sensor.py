@@ -46,6 +46,11 @@ class Sensor:
     # not part of init due to shared registers
     pass
 
+  def reboot(self) -> None:
+    # optional.
+    # a deeper reset() for a sensor that stays silent, not needed at a normal start
+    pass
+
   def init(self) -> None:
     raise NotImplementedError
 

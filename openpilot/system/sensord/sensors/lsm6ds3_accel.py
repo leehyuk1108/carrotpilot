@@ -18,6 +18,7 @@ class LSM6DS3_Accel(Sensor):
   LSM6DS3_ACCEL_DRDY_XLDA       = 0b1
   LSM6DS3_ACCEL_DRDY_PULSE_MODE = (1 << 7)
   LSM6DS3_ACCEL_IF_INC          = 0b00000100
+  LSM6DS3_ACCEL_BOOT            = (1 << 7)
 
   LSM6DS3_ACCEL_ODR_52HZ        = (0b0011 << 4)
   LSM6DS3_ACCEL_FS_4G           = (0b10 << 2)
@@ -34,6 +35,14 @@ class LSM6DS3_Accel(Sensor):
   def reset(self):
     self.write(0x12, 0x1)
     time.sleep(0.1)
+
+  def reboot(self):
+    # Make the chip load its trim values from its own memory again, as at power up. ST's order (AN4650): gyro off,
+    # accelerometer on, BOOT, wait 20 ms. Never together with SW_RESET, so reset() has to follow in a write of its own.
+    self.write(0x11, 0x0)
+    self.write(self.LSM6DS3_ACCEL_I2C_REG_CTRL1_XL, self.LSM6DS3_ACCEL_ODR_104HZ)
+    self.write(self.LSM6DS3_ACCEL_I2C_REG_CTRL3_C, self.LSM6DS3_ACCEL_BOOT | self.LSM6DS3_ACCEL_IF_INC)
+    time.sleep(0.05)
 
   def init(self):
     chip_id = self.verify_chip_id(0x0F, [0x69, 0x6A])
