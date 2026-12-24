@@ -16,6 +16,7 @@ from pathlib import Path
 import pwd
 import queue
 import re
+import secrets
 import socket
 import ssl
 import threading
@@ -34,7 +35,7 @@ RECORDS_MAX = 5000  # In one go
 BEFORE = 600  # Kernel messages from this long before the job: the SSD was plugged in then.
 ENDS = ('error', 'stopped', 'done')
 OFTEN = ('wait', 'go', 'retry')
-NAME = re.compile(r'\d{1,12}-\d{1,10}')
+NAME = re.compile(r'\d{1,12}-\d{1,10}-[0-9a-f]{6}')  # When, which process, and never the same twice: the clock can go back.
 
 PORT = r'usb (?:usb)?\d+(?:-\d+(?:\.\d+)*)?(?:-port\d+)?: '
 SPEED = r'(?:low-speed|full-speed|high-speed|SuperSpeed(?:Plus)?(?: Gen \w{1,3})?)'
@@ -115,11 +116,9 @@ def commit(root):
 
 def give(path):
   """To the ordinary user of the comma, who runs Carrot Web. No change of the user: that would be for all threads of the job."""
-  try:
+  if os.getuid() == 0:  # The real one, which the job never changes. Anyone else makes files of their own.
     user = pwd.getpwnam('comma')
-  except LookupError:  # Not on a comma
-    return
-  os.chown(path, user.pw_uid, user.pw_gid)
+    os.chown(path, user.pw_uid, user.pw_gid)
 
 
 class Kernel:
@@ -176,7 +175,7 @@ class Log(Silent):
   def open(self, state, root):
     self.begun = self.last = self.clock()
     self.at = time.time()  # noqa: TID251 - shown as a time of the day
-    name = f'{int(self.at)}-{os.getpid()}'
+    name = f'{int(self.at)}-{os.getpid()}-{secrets.token_hex(3)}'
     with contextlib.suppress(RuntimeError):
       thread = threading.Thread(target=self.run, args=(state, name, root), daemon=True)
       thread.start()
@@ -212,7 +211,7 @@ class Log(Silent):
       try:
         give(fresh)
         fresh.rename(state)
-      except OSError:
+      except (OSError, LookupError):
         fresh.rmdir()
         if not state.exists():  # Else the job has just made it and put something in. One that is not the user's would stop every job.
           raise
@@ -221,7 +220,6 @@ class Log(Silent):
     give(folder)
     for old in sorted((path for path in folder.iterdir() if NAME.fullmatch(path.name)), key=lambda path: int(path.name.split('-')[0]))[:-(KEPT - 1)]:
       old.unlink()
-    (folder / name).unlink(missing_ok=True)  # Of another boot, when the clock went back
     self.fd = os.open(folder / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_APPEND, 0o600)
     self.closers.append(lambda: os.close(self.fd))
     give(self.fd)
@@ -243,7 +241,10 @@ class Log(Silent):
         self.sync()
         if self.end[0] == 'error' and self.kernel.fd is not None:
           time.sleep(LATE)
+        until = time.monotonic() + LATE
         self.listen()
+        while self.kernel.more and time.monotonic() < until:  # A job that ends at once has not read what was before it.
+          self.listen()
         self.tell(self.early)
         self.tell(self.held)  # Over the limit, and still the ones that say the most
         self.sync()

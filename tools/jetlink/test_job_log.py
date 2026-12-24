@@ -54,7 +54,7 @@ def lines(tmp_path, log):
   return [json.loads(line) for line in path.read_bytes().splitlines()] if path.exists() else []
 
 
-def written(tmp_path, *events, name='100-7', boot='this', tail=''):
+def written(tmp_path, *events, name='100-7-abcdef', boot='this', tail=''):
   (tmp_path / job_log.FOLDER).mkdir(exist_ok=True)
   first = {'t': 0, 'event': 'start', 'at': 100., 'mono': 1000., 'boot': boot, 'commit': 'abcdef01'}
   (tmp_path / job_log.FOLDER / name).write_text('\n'.join(json.dumps(event) for event in (first, *events)) + '\n' + tail)
@@ -175,13 +175,16 @@ def test_the_job_may_make_the_folder_at_the_same_moment(tmp_path, messages, monk
   assert [path.name for path in tmp_path.iterdir()] == ['new']
 
 
-def test_a_folder_that_cannot_be_given_away_is_not_left_behind(tmp_path, messages, monkeypatch):
+@pytest.mark.parametrize('module,function,error', [('os', 'chown', PermissionError(1, 'no')), ('pwd', 'getpwnam', KeyError('comma'))])
+def test_a_folder_that_cannot_be_given_away_is_not_left_behind(tmp_path, messages, monkeypatch, module, function, error):
   """The job writes there as the ordinary user. A folder of root would stop this one and all after it."""
   def refuse(*_):
-    raise PermissionError(1, 'no')
-  monkeypatch.setattr(job_log.pwd, 'getpwnam', lambda name: job_log.pwd.getpwuid(os.getuid()))
-  chown = job_log.os.chown
-  monkeypatch.setattr(job_log.os, 'chown', refuse)
+    raise error
+  me, chown = job_log.pwd.getpwuid(os.getuid()), os.chown
+  monkeypatch.setattr(job_log.os, 'getuid', lambda: 0)
+  monkeypatch.setattr(job_log.pwd, 'getpwnam', lambda name: me)
+  works = getattr(getattr(job_log, module), function)
+  monkeypatch.setattr(getattr(job_log, module), function, refuse)
   for left in ([], ['new']):
     with job_log.Log(kernel=messages) as log:
       log.open(tmp_path / 'new', ROOT)
@@ -190,20 +193,37 @@ def test_a_folder_that_cannot_be_given_away_is_not_left_behind(tmp_path, message
     assert not log.thread.is_alive() and sorted(path.name for path in tmp_path.iterdir()) == left
     (tmp_path / 'new').mkdir(exist_ok=True)
   given = []
+  monkeypatch.setattr(getattr(job_log, module), function, works)
   monkeypatch.setattr(job_log.os, 'chown', lambda path, uid, gid: (given.append(uid), chown(path, uid, -1)))
   with job_log.Log(kernel=messages) as log:
     log.open(tmp_path / 'new', ROOT)
     log.add('start')
-  assert given == [os.getuid()] * 2 and [line['event'] for line in lines(tmp_path / 'new', log)] == ['start']
+  assert given == [me.pw_uid] * 2 and [line['event'] for line in lines(tmp_path / 'new', log)] == ['start']
 
 
-def test_a_file_of_another_boot_with_the_same_name_is_replaced(tmp_path, messages, monkeypatch):
+def test_two_jobs_never_have_the_same_log(tmp_path, messages, monkeypatch):
+  """After a restart the clock can be back, and the process have the same number. What is known about the first job names its log."""
   monkeypatch.setattr(job_log.time, 'time', lambda: 100.5)
-  written(tmp_path, {'t': 5, 'event': 'done'}, name=f'100-{os.getpid()}', boot='before')
+  logs = []
+  for end in ('error', 'stopped'):
+    with job_log.Log(kernel=messages) as log:
+      log.open(tmp_path, ROOT)
+      log.add('start')
+      log.add(end)
+    logs.append(log)
+  assert [[line['event'] for line in lines(tmp_path, log)] for log in logs] == [['start', 'error'], ['start', 'stopped']]
+
+
+def test_a_job_that_ends_at_once_still_has_the_last_words_of_the_kernel(tmp_path, messages, monkeypatch):
+  monkeypatch.setattr(job_log.Kernel.lines, '__defaults__', (3,))
+  for number in range(20):
+    messages.say(f'usb 4-1: USB disconnect, device number {number}', time.monotonic() - 5)
   with job_log.Log(kernel=messages) as log:
     log.open(tmp_path, ROOT)
     log.add('start')
-  assert [line['event'] for line in lines(tmp_path, log)] == ['start']
+    messages.say('usb 4-1: USB disconnect, device number 77', time.monotonic() + 1)
+    log.add('error')
+  assert lines(tmp_path, log)[-1]['text'].endswith('19') and any(line.get('text', '').endswith(' 77') for line in lines(tmp_path, log))
 
 
 def test_the_kernel_is_asked_again_when_it_did_not_open(tmp_path, messages):
@@ -287,21 +307,22 @@ def test_what_happens_all_the_time_leaves_room_for_the_rest(tmp_path, messages, 
   numbers = [int(line['text'].split()[-1]) for line in told if line['event'] == 'kernel']
   assert events.count('wait') == 9 and events.count('less') == 1 and events.index('progress') > events.index('less')
   assert [event for event in events if event in ('stage', 'stopped')] == ['stage', 'stopped']
-  assert numbers == [0, 1, 2, 3, 4, 107, 108, 109, *range(20, 40)]  # The first ones, the last ones before the job, and the very last ones
+  assert [number for number in numbers if number < 100] == [*range(5), *range(20, 40)]  # The first ones and the very last ones
+  assert [number for number in numbers if number >= 100] == [107, 108, 109]  # The last ones before the job, whenever they were read
 
 
 def test_the_last_few_logs_stay(tmp_path, messages):
   folder = tmp_path / job_log.FOLDER
   folder.mkdir()
   for number in range(9):
-    (folder / f'{number + 1}-1').write_text('')
+    (folder / f'{number + 1}-1-abcdef').write_text('')
   (folder / 'other').write_text('')
   with job_log.Log(kernel=messages) as log:
     log.open(tmp_path, ROOT)
     log.add('start')
     until(lambda: lines(tmp_path, log))
-    assert sorted(path.name for path in folder.iterdir()) == sorted(['other', '6-1', '7-1', '8-1', '9-1', log.name])
-  assert job_log.read(tmp_path, '9-1') is None and job_log.read(tmp_path, '../other') is None and job_log.read(tmp_path, None) is None
+    assert sorted(path.name for path in folder.iterdir()) == sorted(['other', *(f'{number}-1-abcdef' for number in (6, 7, 8, 9)), log.name])
+  assert job_log.read(tmp_path, '9-1-abcdef') is None and job_log.read(tmp_path, '../other') is None and job_log.read(tmp_path, None) is None
 
 
 @pytest.mark.parametrize('same', [True, False])
