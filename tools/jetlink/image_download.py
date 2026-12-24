@@ -76,18 +76,21 @@ class Download:
         self.sleep(self.due - now)
 
   def blocks(self, piece):
+    for block in self.source.blocks(self.store.path(piece).name, piece['packed_size']):
+      self.pace(len(block))
+      self.done += len(block)
+      now = self.clock()
+      self.samples = [s for s in self.samples if now - s[0] < 20] + [(now, self.done)]
+      if now > self.samples[0][0]:
+        self.rate = (self.done - self.samples[0][1]) / (now - self.samples[0][0])
+      self.publish()
+      yield block
+
+  def fetch(self, piece):
     before = self.done
     try:
-      for block in self.source.blocks(self.store.path(piece).name, piece['packed_size']):
-        self.pace(len(block))
-        self.done += len(block)
-        now = self.clock()
-        self.samples = [s for s in self.samples if now - s[0] < 20] + [(now, self.done)]
-        if now > self.samples[0][0]:
-          self.rate = (self.done - self.samples[0][1]) / (now - self.samples[0][0])
-        self.publish()
-        yield block
-    except BaseException:
+      self.store.save(piece, self.blocks(piece))
+    except BaseException:  # Also a complete one that turned out to be wrong
       self.done = before
       raise
 
@@ -130,7 +133,7 @@ class Download:
       self.done = self.total - sum(piece['packed_size'] for piece in missing)
       self.publish(force=True)
       for piece in missing:
-        self.patiently(lambda piece=piece: self.store.save(piece, self.blocks(piece)), piece['packed_size'])
+        self.patiently(lambda piece=piece: self.fetch(piece), piece['packed_size'])
       self.publish(force=True)
       # Only now is it complete: what an earlier start left is read back as well.
       damaged = [piece for piece in pieces if self.quiet() and not self.store.right(piece, self.pace_reading)]

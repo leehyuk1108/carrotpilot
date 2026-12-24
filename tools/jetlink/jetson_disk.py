@@ -311,10 +311,14 @@ class Source:
     self.halt = False  # Set while the owner drives or did not agree to this network: running downloads end at once.
     self.admit = lambda: None  # Before every download. Raises Paused when this network is not the one that was agreed to.
 
-  def blocks(self, name, limit):
+  def allowed(self):
+    """Right before every request. GitHub answers with the address of another server, so each file takes two of them."""
     if self.halt:
       raise Paused('Paused')
     self.admit()
+
+  def blocks(self, name, limit):
+    self.allowed()
     with self.opener(FILES.format(version=self.release['version']) + name) as response:
       size = 0
       while True:
@@ -720,27 +724,29 @@ class Job:
       kept = self.kept()
     todo, ready = [i for i in range(len(pieces)) if i not in kept], []
     self.read_copies([pieces[i] for i in todo])
-    online = self.source.lacks([pieces[i] for i in todo])
     before = layout.parse(self.device.read(0, layout.HEAD))
-    self.gate(online=online)  # Nothing is erased before the download can really start.
     while True:
-      while todo and not ready:
-        ready.append(self.patiently(lambda: self.source.piece(pieces[todo[0]]), lambda: self.source.lacks([pieces[todo[0]]])))
-        self.gate(online=online, shed=ready.clear)  # The first download may have taken a while.
-      try:
-        self.still()
-        self.device.erase_tables(self.marker())
-        break
-      except Left:  # In a drive the first piece goes too, and then the network has to be there again.
-        self.gate(online=online, shed=ready.clear)
+      # Nothing is erased before the server has delivered one of the missing pieces over the network of this moment. After
+      # every wait again: the comma can be somewhere else by then, on a Wi-Fi that leads nowhere.
+      absent = [i for i in todo if self.source.lacks([pieces[i]])]
+      first = (absent or todo or [None])[0]
+      if first is not None:
+        ready.append(self.patiently(lambda first=first: self.source.piece(pieces[first]), lambda first=first: self.source.lacks([pieces[first]])))
+      if not self.gate(online=bool(absent), shed=ready.clear):
+        with contextlib.suppress(Left):
+          self.still()
+          self.device.erase_tables(self.marker())
+          break
+      ready.clear()
     if before:
       self.erased(before['guid'])
     self.begin('write', sum(p['size'] for p in pieces))
     self.done = sum(pieces[i]['size'] for i in kept)
     if ready:
       with contextlib.suppress(Left):
-        self.store(pieces[todo[0]], ready.pop())
-        self.advance(pieces[todo.pop(0)]['size'])
+        self.store(pieces[first], ready.pop())
+        self.advance(pieces[first]['size'])
+        todo.remove(first)
     self.fetch_all(todo)
     self.device.flush()
 
@@ -998,7 +1004,8 @@ def save_status(value):
 
 def source_for(release):
   from openpilot.selfdrive.modeld.jetlink import orin_download as download
-  return Source(release, download._open, image_store.Store(writer=image_store.SSD))
+  source = Source(release, lambda url: download._open(url, check=source.allowed), image_store.Store(writer=image_store.SSD))
+  return source
 
 
 def look(sys_root=SYS):

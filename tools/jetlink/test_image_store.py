@@ -1,6 +1,7 @@
 """The image that is downloaded ahead of time, and an SSD that is made from it without a network."""
 import ast
 import contextlib
+import io
 import json
 from pathlib import Path
 import types
@@ -88,6 +89,18 @@ def test_trouble_is_waited_out(image, store, trouble):
   world.download.run()
   assert store.complete(image.release) and image.requests.count(name) == 4
   assert {entry['reason'] for entry in world.log if entry['state'] == 'paused'} == {'offline' if world.link == 'none' else 'server'}
+
+
+def test_bytes_of_a_wrong_piece_do_not_count(image, store):
+  """What is left is what the owner is asked about before the SSD job uses LTE."""
+  store.ask(image.release)
+  name = image.manifest['pieces'][0]['packed_sha256'] + '.zst'
+  image.fail[name] = [b'\0' * len(image.files[name])] * 4
+  world, waits = World(image, store), []
+  world.on_sleep = lambda: waits.append(world.log[-1]) if world.download.reason else None
+  world.download.run()
+  assert len(waits) > 4 and {(entry['reason'], entry['done']) for entry in waits} == {('server', 0)}
+  assert world.log[-1]['done'] == world.log[-1]['total']
 
 
 def test_waits_for_space_and_for_a_running_ssd_job(image, store):
@@ -349,6 +362,79 @@ def test_a_wifi_without_internet_erases_nothing(image, stored, missing):
   with pytest.raises(disk.DiskError, match='download'):
     job.write()
   assert asked and image.path.read_bytes() == before
+
+
+@pytest.mark.parametrize('kept,answers', [(0, 1), (1, 1), (1, 2), (4, 1), (4, 2)])
+@pytest.mark.parametrize('why', ['offline', 'car'])
+def test_going_on_somewhere_else_asks_the_server_again(image, stored, kept, answers, why):
+  """The server answered, then the job had to wait, and now there is a Wi-Fi without Internet. The old system stays."""
+  for piece in image.manifest['pieces'][kept:]:
+    stored.drop(piece)
+  now, asked, link, parked, before = [0.], [], ['wifi'], [True], image.path.read_bytes()
+
+  @contextlib.contextmanager
+  def leaving(url):
+    asked.append(url)
+    if len(asked) > answers:
+      raise OSError('no uplink')
+    with image.open(url) as response:
+      yield response
+    if len(asked) == answers:
+      if why == 'car':
+        parked[0] = False
+      else:
+        link[0] = 'none'
+
+  def sleep(seconds):
+    now[0] += seconds
+    if now[0] > 600:
+      parked[0], link[0] = True, 'wifi'
+  image.source = disk.Source(image.release, leaving, stored)
+  job = image.job(safe=lambda: parked[0], link=lambda: link[0], clock=lambda: now[0], sleep=sleep)
+  writes = []
+  job.device.write = lambda *a: writes.append(a)
+  with pytest.raises(disk.DiskError, match='download'):
+    job.write()
+  assert now[0] > 600 and len(asked) > answers and not writes and image.path.read_bytes() == before
+
+
+@pytest.mark.parametrize('moment', ['before', 'redirect'])
+def test_a_redirect_is_another_request_on_the_network_of_that_moment(image, store, monkeypatch, moment):
+  """GitHub answers with the address of a file server. The car can leave the Wi-Fi in between."""
+  import email.message
+  import urllib.request
+  import urllib.response
+  link, went = ['wifi'], []
+
+  def answer(_, request):
+    went.append((request.host, link[0]))
+    headers = email.message.Message()
+    if request.host == 'github.com':
+      if moment == 'redirect':
+        link[0] = 'mobile'
+      headers['Location'] = 'https://files.example/' + request.full_url.rpartition('/')[2]
+      reply = urllib.response.addinfourl(io.BytesIO(), headers, request.full_url, 302)
+    else:
+      reply = urllib.response.addinfourl(io.BytesIO(image.files[request.full_url.rpartition('/')[2]]), headers, request.full_url, 200)
+    reply.msg = 'x'
+    return reply
+  monkeypatch.setattr(urllib.request.HTTPSHandler, 'https_open', answer)
+  monkeypatch.setattr(image_store, 'FOLDER', store.folder)
+  image.source = disk.source_for(image.release)
+  image.job(link=lambda: link[0])                                                 # Its owner agreed to Wi-Fi only.
+  piece = image.manifest['pieces'][0]
+  if moment == 'before':
+    link[0] = 'mobile'
+  with pytest.raises(disk.Paused):
+    image.source.piece(piece)
+  assert went == ([] if moment == 'before' else [('github.com', 'wifi')])
+  link[0], moment = 'wifi', 'back'
+  went.clear()
+  assert image.source.piece(piece) == image.raw[0] and went == [('github.com', 'wifi'), ('files.example', 'wifi')]
+  image.source.halt = True                                                        # The driving programs came back.
+  with pytest.raises(disk.Paused):
+    image.source.piece(piece)
+  assert len(went) == 2
 
 
 def test_the_copies_are_not_read_while_somebody_drives(image, stored, monkeypatch):
