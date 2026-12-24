@@ -16,7 +16,7 @@ import pytest
 from openpilot.cereal import log
 from openpilot.selfdrive.ui.radar_display import (
   DISPLAY_MAX_AGE_S, DISPLAY_MAX_POINTS, DISPLAY_MAX_LATERAL_M, DISPLAY_MIN_LATERAL_M,
-  select_radar_display_points,
+  select_radar_display_points, stock_camera_cars,
 )
 
 
@@ -173,6 +173,7 @@ def draw_standard_renderer(sm, level, *, now, positions=None):
   rl = SimpleNamespace(Color=lambda *args: args, draw_circle=lambda *args: None)
   namespace = {"np": np, "math": math, "rl": rl, "ui_state": SimpleNamespace(is_metric=True, started_frame=0),
                "select_radar_display_points": partial(select_radar_display_points, now=now),
+               "stock_camera_cars": partial(stock_camera_cars, now=now),
                "draw_text_ui_style": lambda text, *args, **kwargs: output.append(("text", text))}
   # 그리기 함수와 카메라 투영은 원형, GPU 출력만 메모리 sink다.
   exec(compile(ast.Module(body=nodes, type_ignores=[]), str(path), "exec"), namespace)
@@ -210,6 +211,52 @@ def test_standard_renderer_uses_display_only_at_level_three_and_clears_loss(leve
   sm.valid["liveTracks"] = False
   output = draw_standard_renderer(sm, level, now=now)
   assert [text for kind, text in output if kind == "badge"] == ([] if level == 3 else ["36"])
+
+
+def lead(d_rel=0., y_rel=0., status=False):
+  return SimpleNamespace(dRel=d_rel, yRel=y_rel, status=status)
+
+
+def camera_event(*cars, supported=False):
+  return event_for_display(supported=supported, points=[
+    {"trackId": 2_000_001 + index, "radarSource": "scc", "measured": True, "dRel": d, "yRel": y, "vLead": v}
+    for index, (d, y, v) in enumerate(cars)])
+
+
+def test_stock_camera_cars_leave_out_the_leads():
+  sm = DisplaySM(camera_event((30., .6, 15.), (31., 3.6, 25.), (62., 0., 14.), (90., -3.4, 20.)))
+  radar_state = SimpleNamespace(leadOne=lead(28., .1, True), leadTwo=lead(70., .4, True))
+  assert [(round(car.dRel), round(car.yRel, 1), car.vLeadK, car.vLat) for car in stock_camera_cars(sm, radar_state, now=100.)] == \
+    [(31, 3.6, 25., 0.), (90, -3.4, 20., 0.)]
+  radar_state.leadOne.status = radar_state.leadTwo.status = False
+  assert len(stock_camera_cars(sm, radar_state, now=100.)) == 4
+
+
+def test_stock_camera_cars_need_fresh_valid_data_of_this_drive():
+  radar_state = SimpleNamespace(leadOne=lead(), leadTwo=lead())
+  event = camera_event((30., 3.6, 25.))
+  assert len(stock_camera_cars(DisplaySM(event), radar_state, now=100.)) == 1
+  assert stock_camera_cars(DisplaySM(event), radar_state, now=100. + DISPLAY_MAX_AGE_S) == ()
+  assert stock_camera_cars(DisplaySM(event), radar_state, now=100., started_frame=11) == ()
+  sm = DisplaySM(event)
+  sm.valid["liveTracks"] = False
+  assert stock_camera_cars(sm, radar_state, now=100.) == ()
+  assert stock_camera_cars({}, radar_state, now=100.) == ()
+  # a receiver with its own display stream (ARS) keeps its rules
+  assert stock_camera_cars(DisplaySM(camera_event((30., 3.6, 25.), supported=True)), radar_state, now=100.) == ()
+  assert stock_camera_cars(DisplaySM(event_for_display(supported=False)), radar_state, now=100.) == ()
+
+
+@pytest.mark.parametrize("level,badges", [(1, ["36", "90"]), (3, ["36", "90"])])
+def test_standard_renderer_draws_stock_camera_cars_beside_the_control_lists(level, badges):
+  event = camera_event((20., 3.5, 25.), (30., .3, 10.))
+  sm = DisplaySM(event)
+  sm["radarState"] = SimpleNamespace(leadOne=lead(30., 0., True), leadTwo=lead(), leadsLeft=[], leadsRight=[], leadsCenter=[
+    SimpleNamespace(dRel=30., yRel=0., vLeadK=10., vLat=0., radar=True, modelProb=.03)])
+  lane = SimpleNamespace(x=[0., 20., 40.], z=[0., 0., 0.])
+  sm["modelV2"] = SimpleNamespace(laneLines=[lane, lane, lane, lane])
+  sm.valid.update(radarState=True, modelV2=True)
+  assert [text for kind, text in draw_standard_renderer(sm, level, now=100.) if kind == "badge"] == badges
 
 
 def test_standard_renderer_stationary_display_uses_existing_star():

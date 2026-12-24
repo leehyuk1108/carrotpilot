@@ -88,7 +88,7 @@ def test_mode_two_scc_still_requires_longitudinal_vision_agreement(distance, spe
 
 
 @pytest.mark.parametrize("mode", (-1, 0, 2, 3))
-@pytest.mark.parametrize("scc_y", (-1.2, -0.1, 0.0, 0.9))
+@pytest.mark.parametrize("scc_y", (-2.9, -1.2, -0.1, 0.0, 0.9))
 def test_scc_lateral_near_the_path_is_published_for_the_screens(mode, scc_y):
   controller = DPathRadarController(enable_radar_tracks=mode)
   model = model_with_lead(30.0, 0.0, 2.0, probability=0.99)

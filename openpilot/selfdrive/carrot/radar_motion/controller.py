@@ -135,9 +135,10 @@ FORCED_SCC_LANE_CHANGE_KEEP_VLEAD_MPS = 5.0
 FORCED_SCC_REJECT_HOLD_S = 1.0
 # The OEM SCC lateral never takes part in choosing a lead or in braking: some cars leave it at zero. It is
 # published only so that the screens draw the lead where the radar saw it, and only while it lies near the
-# camera's path. SCC follows a car in our lane, so a value far off that path is an unused or foreign field.
-SCC_SHOWN_LATERAL_MAX_DPATH_M = 2.0
-SCC_SHOWN_LATERAL_MAX_DPATH_PER_M = 0.02
+# camera's path. SCC follows a car in our lane and keeps it while it leaves for the next one (2.9 m seen), so a
+# value farther off that path is an unused or foreign field.
+SCC_SHOWN_LATERAL_MAX_DPATH_M = 3.0
+SCC_SHOWN_LATERAL_MAX_DPATH_PER_M = 0.01
 LANE_CHANGE_ACTIVE_STATES = frozenset(("preLaneChange", "laneChangeStarting", "laneChangeFinishing"))
 
 

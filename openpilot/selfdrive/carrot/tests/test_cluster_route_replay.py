@@ -520,3 +520,20 @@ def test_lane_styles_come_from_the_cars_own_camera_when_it_has_one():
   hyundai = SimpleNamespace(leftLaneLine=11, rightLaneLine=20, stockLaneMarkings=SimpleNamespace(supported=False))
   parser._update_lane_styles_from_car_state(hyundai)
   assert (parser.left_lane_style, parser.right_lane_style) == ("solid", "dashed")
+
+
+def test_factory_camera_cars_are_drawn_beside_the_radar_points():
+  def point(track_id, distance, lateral, source):
+    return SimpleNamespace(trackId=track_id, radarSource=source, dRel=distance, yRel=lateral, vRel=2.0, vLead=20.0,
+                           yvRel=0.0, aRel=0.0, measured=True)
+
+  tracks = SimpleNamespace(points=(point(0, 30.0, 0.5, "scc"),), hasDisplayData=False,
+                           displayPoints=(point(2_000_001, 20.0, 3.5, "scc"), point(1001, 25.0, -3.5, "frontRadar")))
+  parser = RouteLogParser()
+  parser.car_brand = "hyundai"
+  parser._update_live_tracks(tracks, 1.0)
+  assert [(p.label, p.longitudinal_m, p.lateral_m) for p in parser._radar_points_from_current_state(1.0)] == [
+    ("T2000001", 20.0, -3.5), ("T0", 30.0, -0.5)]
+  tracks.hasDisplayData = True
+  parser._update_live_tracks(tracks, 1.1)
+  assert [p.label for p in parser._radar_points_from_current_state(1.1)] == ["T0"]

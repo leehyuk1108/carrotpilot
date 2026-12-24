@@ -15,7 +15,8 @@ from opendbc.can import CANParser
 from opendbc.car import Bus, structs
 from opendbc.car.interfaces import RadarInterfaceBase
 from opendbc.car.radar_lead_filter import RadarLeadFilter
-from opendbc.car.hyundai.values import DBC, HyundaiFlags, HyundaiExtFlags
+from opendbc.car.hyundai.stock_camera import StockCameraCars
+from opendbc.car.hyundai.values import CAR, DBC, HyundaiFlags, HyundaiExtFlags
 from openpilot.common.params import Params
 from opendbc.car.hyundai.hyundaicanfd import CanBus
 from opendbc.car.hyundai.radar_group3 import Group3Object, Group3TrackIds
@@ -541,6 +542,8 @@ from opendbc.car.hyundai.radar_bosch import (  # noqa: E402
 
 
 class RadarInterface(RadarInterfaceBase):
+  stock_camera: StockCameraCars | None = None  # screens only
+
   def __init__(self, CP):
     super().__init__(CP)
     
@@ -616,6 +619,9 @@ class RadarInterface(RadarInterfaceBase):
     use_scc_parser = self.bosch is not None or not (self.radar_tracks and not self.canfd and not (CP.flags & HyundaiFlags.CAMERA_SCC))
     self.rcp_scc = get_radar_can_parser_scc(CP) if use_scc_parser else None
     self.trigger_msg_scc = 416 if self.canfd else 0x420
+    # With the Bosch object list the radar gives every car itself.
+    if CP.carFingerprint == CAR.HYUNDAI_ELANTRA and self.rcp_scc is not None and self.bosch is None:
+      self.stock_camera = StockCameraCars(CanBus(CP).ACAN)
 
     self.trigger_msg_tracks = self.radar_start_addr + self.radar_required_msg_count - 1
     self.trigger_msg_corner_objects = CORNER_OBJECT_235_START_ADDR + CORNER_OBJECT_235_MSG_COUNT - 1
@@ -775,6 +781,8 @@ class RadarInterface(RadarInterfaceBase):
     if self.rcp_scc is not None:
       vls_s = self.rcp_scc.update(can_strings)
       self.updated_scc.update(vls_s)
+    if self.stock_camera is not None:
+      self.stock_camera.update(can_strings)
 
     track_ready = False
     if self.bosch is not None:
@@ -885,6 +893,8 @@ class RadarInterface(RadarInterfaceBase):
         (self.rcp_corner_objects_430 is not None and not self.rcp_corner_objects_430.can_valid)):
       ret.errors.canError = True
     ret.points = [point for point in self.pts.values() if point.measured]
+    if self.stock_camera is not None:
+      ret.displayPoints = self.stock_camera.display_points(self.v_ego)
     return ret
 
   def _update(self, updated_messages):
@@ -1377,6 +1387,8 @@ class RadarInterface(RadarInterfaceBase):
       vLead = vRel + self.v_ego
       valid = cpt["SCC11"]['ACC_ObjStatus'] and dRel < 150 and not new_pts
       self.pts[t_id].measured = bool(valid)
+      if self.stock_camera is not None and not valid:
+        self.stock_camera.lead_id = None
       if not valid:
         self.pts[t_id].dRel = 0
         self.pts[t_id].yRel = 0
@@ -1386,7 +1398,10 @@ class RadarInterface(RadarInterfaceBase):
         self.pts[t_id].yvRel = 0
       else:
         self.pts[t_id].dRel = dRel
-        self.pts[t_id].yRel = -cpt["SCC11"]['ACC_ObjLatPos']  # in car frame's y axis, left is negative
+        if self.stock_camera is not None:
+          self.pts[t_id].yRel = self.stock_camera.lead_lateral(dRel, vRel, cpt["SCC11"]['ACC_ObjLatPos'])
+        else:
+          self.pts[t_id].yRel = -cpt["SCC11"]['ACC_ObjLatPos']  # in car frame's y axis, left is negative
         self.pts[t_id].vRel = vRel
         self.pts[t_id].vLead = vLead
         self.pts[t_id].aRel = float('nan')

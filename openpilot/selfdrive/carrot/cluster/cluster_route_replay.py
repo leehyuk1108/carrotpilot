@@ -2460,6 +2460,12 @@ class RouteLogParser:
         if self.recompute_cutins:
             cutin_input = ReconstructedLiveTracks(tracks) if self.reconstruct_corner_live_tracks else live_tracks
             self._update_offline_cutin(cutin_input, event_t)
+        if not safe_get(live_tracks, "hasDisplayData", False):
+            # Cars the factory camera sees on an Elantra AD (opendbc hyundai/stock_camera.py): drawn, never used above.
+            tracks += tuple(
+                point for point in safe_get(live_tracks, "displayPoints", ()) or ()
+                if str(safe_get(point, "radarSource", "")) == "scc"
+            )
         points: dict[str, RadarPoint] = {}
         for index, track in enumerate(tracks):
             point = live_track_to_radar_point(

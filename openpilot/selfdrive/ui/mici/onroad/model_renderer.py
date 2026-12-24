@@ -9,6 +9,7 @@ from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.selfdrive.locationd.calibrationd import HEIGHT_INIT
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
 from openpilot.selfdrive.ui.vision_status import blindspot_source_packet, blindspot_sources
+from openpilot.selfdrive.ui.radar_display import stock_camera_cars
 from openpilot.selfdrive.ui.road_markings import lane_dash_segments, projected_dashes, project_blindspot_barrier, blindspot_barrier_quads
 from openpilot.selfdrive.ui.mici.onroad import blend_colors
 from openpilot.selfdrive.ui.mici.onroad.lead_bar import LeadBar, LeadBarTarget, LeadInfo
@@ -706,6 +707,7 @@ class ModelRenderer(Widget):
       radar_state.leadsLeft,
       radar_state.leadsRight,
       radar_state.leadsCenter,
+      stock_camera_cars(ui_state.sm, radar_state, started_frame=ui_state.started_frame),
     ]
 
     rect_x_min = self._rect.x

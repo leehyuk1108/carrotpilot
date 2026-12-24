@@ -15,6 +15,12 @@ DISPLAY_MAX_LATERAL_M = 2048 * .015
 DISPLAY_TRACK_ID_LIMIT = 2**31
 
 
+# A stock camera car this close to a lead is that lead (a vision lead's distance can be 20% off).
+STOCK_CAMERA_LEAD_MIN_DISTANCE_M = 4.0
+STOCK_CAMERA_LEAD_DISTANCE_FRACTION = 0.2
+STOCK_CAMERA_LEAD_LATERAL_M = 1.5
+
+
 @dataclass(frozen=True)
 class RadarDisplayPoint:
   dRel: float
@@ -90,4 +96,37 @@ def select_radar_display_points(sm, show_radar_info, *, now=None, started_frame=
     identities.add(identity)
     # 부모가 이미 적용한 좌우 반전 결과를 그대로 사용한다.
     result.append(RadarDisplayPoint(d_rel, y_rel, v_lead, v_lat))
+  return tuple(result)
+
+
+def stock_camera_cars(sm, radar_state, *, now=None, started_frame=0):
+  """Other cars the factory front camera reports (Elantra AD), to draw beside radarState's own lists.
+
+  opendbc hyundai/stock_camera.py puts them in liveTracks.displayPoints with radarSource "scc" and leaves
+  hasDisplayData unset: they add to the control lists instead of replacing them, and control never reads them."""
+  try:
+    data = sm["liveTracks"]
+    if data.hasDisplayData or not len(data.displayPoints):
+      return ()
+  except (AttributeError, KeyError, TypeError):
+    return ()
+  now_s = _finite_float(time.monotonic() if now is None else now)
+  received_s = getattr(sm, "recv_time", {}).get("liveTracks")
+  if (now_s is None or not getattr(sm, "valid", {}).get("liveTracks", False) or not _fresh(now_s, received_s)
+      or getattr(sm, "recv_frame", {}).get("liveTracks", -1) < started_frame):
+    return ()
+
+  leads = [(float(lead.dRel), float(lead.yRel)) for lead in (radar_state.leadOne, radar_state.leadTwo) if lead.status]
+  result = []
+  for point in data.displayPoints:
+    if str(point.radarSource) != "scc" or not point.measured:
+      continue
+    fields = [_finite_float(value) for value in (point.dRel, point.yRel, point.vLead)]
+    if any(value is None for value in fields):
+      continue
+    d_rel, y_rel, v_lead = fields
+    distance = max(STOCK_CAMERA_LEAD_MIN_DISTANCE_M, STOCK_CAMERA_LEAD_DISTANCE_FRACTION * d_rel)
+    if any(abs(d - d_rel) <= distance and abs(y - y_rel) <= STOCK_CAMERA_LEAD_LATERAL_M for d, y in leads):
+      continue
+    result.append(RadarDisplayPoint(d_rel, y_rel, v_lead, 0.0))
   return tuple(result)
