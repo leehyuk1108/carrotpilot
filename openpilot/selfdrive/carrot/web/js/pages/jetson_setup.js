@@ -11,7 +11,7 @@ const JETSON_IMAGE_SEEN_KEY = "jetson_image_ready_seen";
 
 const jetsonSetup = {
   value: null, look: null, open: false, timer: null, loading: false, again: false, acting: "", failure: { disk: null, update: null, image: null },
-  checked: false, dismissed: "", blocked: "",
+  checked: false, dismissed: "", blocked: "", log: null,
 };
 
 function jetsonSetupText(key, fallback = "", vars = null) {
@@ -53,6 +53,72 @@ function jetsonDiskHolds(entry) {
   if (!found.partitions?.length) return jetsonSetupText("disk_holds_nothing", "No partitions found. A new SSD can be used as it is. One that was used before may still hold data");
   const names = found.partitions.slice(0, 3).map((part) => [part.name, jetsonSetupBytes(part.size)].filter(Boolean).join(" ")).join(", ");
   return jetsonSetupText("disk_holds", "{count} partitions on it: {names}", { count: found.partitions.length, names });
+}
+
+/* What the SSD job did until its error, one line per step: [seconds, words, kind]. The kernel's own words stay as they are. */
+function jetsonLogRows(log) {
+  const text = jetsonSetupText;
+  const stage = (entry) => text(`disk_stage_${entry.stage}`, entry.stage || "");
+  const spent = (seconds) => seconds < 90 ? text("log_seconds", "{count} s", { count: Math.round(seconds) }) : text("log_minutes", "{count} min", { count: Math.round(seconds / 60) });
+  const words = {
+    start: (entry) => [text("log_start", "Started"), `${jetsonDiskName(entry.disk)} ${jetsonSetupBytes(entry.disk?.size)}`, Number(entry.disk?.speed) > 0 && `USB ${entry.disk.speed} Mbps`,
+      entry.disk?.usb, entry.in_p ? text("log_in_p", "in P") : text("log_off", "car off"), entry.version].filter(Boolean).join(" · "),
+    stage: (entry) => stage(entry) + (entry.total ? ` · ${jetsonSetupBytes(entry.total)}` : ""),
+    progress: (entry) => [entry.reason ? text(`disk_wait_${entry.reason}`, "Waiting") : stage(entry), entry.total && `${Math.floor(100 * entry.done / entry.total)}%`,
+      entry.rate > 0 && !entry.reason && `${jetsonSetupBytes(entry.rate)}/s`].filter(Boolean).join(" · "),
+    wait: (entry) => text(`disk_wait_${entry.reason}`, "Waiting"),
+    go: (entry) => text("log_go", "Goes on after {time}", { time: spent(entry.waited) }),
+    retry: (entry) => text("log_retry", "Download failed, trying again: {detail}", { detail: entry.detail }),
+    erased: () => text("log_erased", "Erased the SSD"),
+    kernel: (entry) => entry.text,
+    error: (entry) => [`${text("log_error", "Error")}: ${entry.code}`, entry.detail,  // What to do about it is above the log.
+      stage(entry) + (entry.total ? ` ${Math.floor(100 * entry.done / entry.total)}%` : ""), entry.where].filter(Boolean).join(" · "),
+    stopped: (entry) => entry.why ? `${text("log_ended", "The comma ended the job")}: ${text(`log_why_${entry.why}`.toLowerCase(), entry.why)}` : text("disk_cancelled", "Stopped"),
+    cut: () => text("log_cut", "Nothing after this. The comma probably lost its power about here"),
+    gone: () => text("log_gone", "Nothing after this. The program ended without saying why"),
+  };
+  return log.lines.map((entry) => [entry.t, words[entry.event]?.(entry) || entry.event, ["error", "cut", "gone"].includes(entry.event) ? "error" : entry.event]);
+}
+
+function jetsonLogClock(seconds) {
+  const time = new Date(seconds * 1000);
+  return [time.getHours(), time.getMinutes(), time.getSeconds()].map((part) => String(part).padStart(2, "0")).join(":");
+}
+
+function copyJetsonLog() {
+  const { log } = jetsonSetup;
+  const day = new Date(log.at * 1000);
+  const title = [jetsonSetupText("log_title", "What happened until it stopped"), [day.getFullYear(), day.getMonth() + 1, day.getDate()].map((part) => String(part).padStart(2, "0")).join("-"),
+    log.commit].filter(Boolean).join(" · ");
+  copyToClipboard([title, jetsonSetupReason("disk", jetsonSetup.value?.disk), ...jetsonLogRows(log).map(([at, words]) => `${jetsonLogClock(log.at + at)} ${words}`)].join("\n"));
+  showAppToast(jetsonSetupText("log_copied", "Copied"), { tone: "success" });
+}
+
+function renderJetsonLog(log) {
+  const text = jetsonSetupText;
+  const box = jetsonSetupElement("div", "jetson-setup__log");
+  const list = jetsonSetupElement("ol", "jetson-setup__log-lines");
+  list.setAttribute("tabindex", "0");  // Scrolls with the keyboard too
+  list.setAttribute("aria-label", text("log_title", "What happened until it stopped"));
+  for (const [at, words, kind] of jetsonLogRows(log)) {
+    const row = jetsonSetupElement("li", kind === "error" ? "jetson-setup__title--error" : "");
+    row.append(jetsonSetupElement("time", "", jetsonLogClock(log.at + at)), jetsonSetupElement("span", "", words));
+    list.append(row);
+  }
+  box.append(jetsonSetupElement("strong", "", text("log_title", "What happened until it stopped")), list, jetsonSetupButton(text("log_copy", "Copy"), copyJetsonLog));
+  return [box, list];
+}
+
+/* The log of the job that the page tells about. It does not change any more, so once is enough. */
+async function loadJetsonLog(job) {
+  const name = job?.state === "error" ? job.log : null;
+  if (!name) jetsonSetup.log = null;
+  else if (jetsonSetup.log?.name !== name) {
+    jetsonSetup.log = null;
+    try {
+      jetsonSetup.log = (await getJson(`${JETSON_SETUP_API}/log`)).log;
+    } catch {}  // Only more words for the error that is shown anyway. The next look asks again.
+  }
 }
 
 /* What stops this disk from being used, or "". The comma checks all of it again. */
@@ -218,6 +284,9 @@ function renderJetsonDiskPanel(panel) {
     // Perhaps another SSD is plugged in now. Whether one continues is only known from the SSD itself: its card below says it.
     if (view.disk) nodes.push(jetsonSetupElement("p", "", text("disk_was", "It was this SSD: {name}", { name: `${jetsonDiskName(view.disk)} · ${jetsonSetupBytes(view.disk.size)}` })));
   }
+  const { log } = jetsonSetup;
+  const [box, list] = view.kind === "error" && !failure.disk && log ? renderJetsonLog(log) : [];
+  if (box) nodes.push(box);
   if (value?.image) nodes.push(renderJetsonImage(jetsonImageView(value, failure.image), view.kind === "done"));
   if (view.kind === "idle") {
     nodes.push(jetsonSetupElement("p", "", text("disk_help", "Unplug what is on the comma's USB port and plug in the SSD enclosure. Works for Orin NX and Orin Nano.")));
@@ -237,7 +306,10 @@ function renderJetsonDiskPanel(panel) {
     card.append(button);
     nodes.push(card);
   }
+  const before = panel.jetsonLog?.name === log?.name ? panel.jetsonLog?.list.scrollTop : null;
   panel.replaceChildren(...nodes);
+  panel.jetsonLog = list ? { name: log.name, list } : null;
+  if (list) list.scrollTop = before ?? list.scrollHeight;  // The end says why.
 }
 
 function renderJetsonSetup() {
@@ -268,7 +340,7 @@ function renderJetsonSetup() {
   panel.hidden = !open;
   if (open) {
     // Rebuilding the panel would take the focus away from a button that is still the same.
-    const signature = JSON.stringify([value?.disk && { ...value.disk, updated: 0, pid: 0 }, value?.image, look, failure.disk, failure.image, acting, blocked, typeof LANG === "string" ? LANG : ""]);
+    const signature = JSON.stringify([value?.disk && { ...value.disk, updated: 0, pid: 0 }, value?.image, look, failure.disk, failure.image, acting, blocked, jetsonSetup.log?.name, typeof LANG === "string" ? LANG : ""]);
     if (panel.dataset.signature !== signature) {
       panel.dataset.signature = signature;
       renderJetsonDiskPanel(panel);
@@ -333,6 +405,7 @@ async function refreshJetsonSetup() {
     jetsonSetup.value = value;
     jetsonSetup.blocked = "";
     if (value.look) jetsonSetup.look = value.look;
+    if (jetsonSetup.open) await loadJetsonLog(value.disk);
     announceJetsonImage(value);
   } catch (error) {
     jetsonSetup.blocked = jetsonSetupBlocked(error);

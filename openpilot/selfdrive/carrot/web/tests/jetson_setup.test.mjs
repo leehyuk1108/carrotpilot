@@ -26,7 +26,7 @@ function page({ replies = [], accept = true, language = "ko" } = {}) {
   const words = strings(language);
   const elements = new Map();
   const element = (id) => { if (!elements.has(id)) elements.set(id, node()); return elements.get(id); };
-  const log = { posts: [], gets: [], timers: [], confirms: [], toasts: [] };
+  const log = { posts: [], gets: [], timers: [], confirms: [], toasts: [], copies: [], story: null };
   const kept = new Map();
   const context = vm.createContext({
     CURRENT_PAGE: "tools", LANG: language, console,
@@ -34,7 +34,8 @@ function page({ replies = [], accept = true, language = "ko" } = {}) {
     document: { hidden: false, addEventListener() {}, getElementById: element, createElement: () => node() },
     getUIText: (key, fallback = "", vars = null) => Object.entries(vars || {}).reduce((out, [k, v]) => out.replaceAll(`{${k}}`, String(v)), words[key] ?? fallback),
     setTimeout: (fn, ms) => { log.timers.push([fn, ms]); return log.timers.length; }, clearTimeout() {},
-    getJson: async (url) => { log.gets.push(url); const reply = replies.shift() ?? log.last; log.last = reply; if (reply instanceof Error) throw reply; return reply; },
+    copyToClipboard: (text) => log.copies.push(text),
+    getJson: async (url) => { log.gets.push(url); if (url.endsWith("/log")) return { ok: true, log: log.story }; const reply = replies.shift() ?? log.last; log.last = reply; if (reply instanceof Error) throw reply; return reply; },
     requestJson: async (url, options) => { log.posts.push(JSON.parse(options.body)); if (log.refuse) throw log.refuse; return { ok: true }; },
     localStorage: { getItem: (key) => kept.get(key) ?? null, setItem: (key, value) => kept.set(key, value), removeItem: (key) => kept.delete(key) },
     showAppToast: (message) => log.toasts.push(message),
@@ -384,4 +385,47 @@ test("other pages look only while a download runs, and a paused or refused one s
   assert.equal(view({ ...getting, state: "paused", reason: "offline" }).title, "인터넷을 기다리는 중");
   assert.equal(view({ ...getting, state: "error", reason: "image" }).title, "이 버전에는 젯슨 SSD 파일이 아직 없어요");
   assert.equal(view({ ...getting, state: "none" }, { code: "version" }).kind, "error");
+});
+
+test("a job that ended with an error shows what happened, step by step", async () => {
+  const job = { state: "error", code: "lost", log: "100-7", disk: { vendor: "Samsung", model: "SSD 980", size: disk.size }, version: image.version };
+  const story = { name: "100-7", at: 1766600000, commit: "abcdef01", lines: [
+    { t: 0, event: "start", disk: { ...job.disk, speed: "480", usb: "174c:2362" }, in_p: true, version: image.version }, { t: 5, event: "stage", stage: "write", total: 1e10 },
+    { t: 60, event: "progress", stage: "write", done: 4.2e9, total: 1e10, rate: 3e6 }, { t: 61, event: "wait", reason: "offline" }, { t: 181, event: "go", waited: 120 },
+    { t: 190, event: "retry", detail: "OSError: no" }, { t: 200, event: "kernel", text: "usb 4-1: USB disconnect" }, { t: 201, event: "brand-new" },
+    { t: 202, event: "error", code: "lost", detail: "[Errno 5]", stage: "write", done: 4.2e9, total: 1e10, where: "jetson_disk.py:1 x" }] };
+  const { context, element, log, settle } = page({ replies: [{ ...idle, disk: job, look }] });
+  log.story = story;
+  await settle();
+  assert.ok(!log.gets.some((url) => url.endsWith("/log")));  // Only for someone who opened it
+  vm.runInContext("jetsonSetup.open = true", context);
+  await context.refreshJetsonSetup();
+  await context.refreshJetsonSetup();
+  assert.equal(log.gets.filter((url) => url.endsWith("/log")).length, 1);
+  const panel = element("jetsonDiskPanel");
+  const words = panel.words();
+  for (const part of ["멈추기까지의 기록", "USB 480 Mbps", "P단", "받아서 쓰는 중 · 42% · 3 MB/s", "인터넷을 기다리는 중", "2분 기다린 뒤 다시 진행", "OSError: no", "usb 4-1: USB disconnect",
+    "brand-new", "오류: lost · [Errno 5] · 받아서 쓰는 중 42% · jetson_disk.py:1 x"]) assert.ok(words.includes(part), part);
+  context.copyJetsonLog();
+  assert.match(log.copies[0], /^멈추기까지의 기록 · 2025-12-2\d · abcdef01\nSSD 연결이 끊겼어요.*\n\d\d:\d\d:\d\d 시작/);
+  assert.equal(log.copies[0].split("\n").length, 2 + story.lines.length);
+  for (const [line, expected] of [[{ event: "stopped", why: "low_voltage" }, /전압이 낮아서/], [{ event: "stopped", why: "DoReboot" }, /재부팅/], [{ event: "stopped", why: null }, /^멈췄어요$|^중지/],
+    [{ event: "stopped", why: "Other" }, /Other/], [{ event: "cut" }, /전원이 갑자기 꺼진/], [{ event: "gone" }, /이유를 남기지 못하고/]]) {
+    assert.match(context.jetsonLogRows({ lines: [{ t: 0, ...line }] })[0][1], expected);
+  }
+});
+
+test("without a log, or while the page has another reason to tell, the page stays as it was", async () => {
+  const job = { state: "error", code: "cut", disk: disk, version: image.version };
+  const { context, element, log } = page({ replies: [{ ...idle, disk: job, look }] });
+  vm.runInContext("jetsonSetup.open = true", context);
+  await context.refreshJetsonSetup();
+  assert.ok(!log.gets.some((url) => url.endsWith("/log")) && !element("jetsonDiskPanel").words().includes("멈추기까지의 기록"));
+  log.last = { ...idle, disk: { ...job, log: "100-7" }, look };  // The file is gone.
+  await context.refreshJetsonSetup();
+  assert.ok(!element("jetsonDiskPanel").words().includes("멈추기까지의 기록"));
+  for (const language of ["ko", "en", "zh"]) {
+    const words = strings(language);
+    for (const why of ["low_voltage", "offroad_timeout", "doreboot", "doshutdown", "douninstall"]) assert.ok(words[`jetson_log_why_${why}`], `${language} ${why}`);
+  }
 });

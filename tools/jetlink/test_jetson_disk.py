@@ -16,7 +16,7 @@ import weakref
 
 import pytest
 
-from tools.jetlink import disk_layout as layout, jetson_disk as disk, manage_jetson, v3_usb  # noqa: TID251 - top-level JetLink tools
+from tools.jetlink import disk_layout as layout, jetson_disk as disk, job_log, manage_jetson, v3_usb  # noqa: TID251 - top-level JetLink tools
 
 zstandard = pytest.importorskip('zstandard')
 MIB = 1 << 20
@@ -1672,6 +1672,7 @@ def service(prepared, monkeypatch, tmp_path):
   monkeypatch.setattr(disk, 'fingerprint', lambda *_: 'b' * 32)
   monkeypatch.setattr(disk, 'detach', lambda *_: None)
   monkeypatch.setattr(disk, 'smallest_disk', lambda manifest: 0)
+  monkeypatch.setattr(disk, 'as_comma', contextlib.nullcontext)
   for name in ('remember', 'room'):
     monkeypatch.setattr(getattr(disk, name), '__defaults__', (contextlib.nullcontext,))
 
@@ -1779,6 +1780,59 @@ def test_nothing_is_erased_once_the_comma_is_about_to_restart(service, monkeypat
     service.go()
   assert json.loads(disk.STATUS.read_text())['code'] == 'leaving' and service.path.read_bytes() == before
   assert kept(service) is None
+
+
+def story(service):
+  value = json.loads(disk.STATUS.read_text())
+  lines = job_log.read(disk.STATE, value['log'])['lines']
+  return [(line['event'], line.get('stage') or line.get('reason') or line.get('code') or line.get('why')) for line in lines]
+
+
+def test_the_log_of_a_job_tells_every_step(service, monkeypatch):
+  service.go()
+  assert story(service) == [('start', None), ('stage', 'check'), ('erased', None), ('stage', 'write'), ('stage', 'verify'), ('stage', 'setup'),
+                            ('stage', 'finish'), ('done', None)]
+
+
+def test_the_log_of_a_failed_job_says_where_and_why(service, monkeypatch):
+  put, calls = disk.os.pwritev, []
+
+  def pwritev(*args):
+    calls.append(args[2])
+    if len(calls) > 3:
+      raise OSError(5, 'Input/output error')
+    return put(*args)
+  monkeypatch.setattr(disk.os, 'pwritev', pwritev)
+  with pytest.raises(SystemExit):
+    service.go()
+  name = json.loads(disk.STATUS.read_text())['log']
+  assert kept(service)['log'] == name  # Also after a restart of the comma
+  first, *_, last = job_log.read(disk.STATE, name)['lines']
+  assert first['event'] == 'start'
+  assert first['disk']['model'] == INFO['model'] and 'serial' not in first['disk'] and INFO['serial'] not in json.dumps(first)
+  assert (last['event'], last['code'], last['stage'], last['detail']) == ('error', 'lost', 'write', '[Errno 5] Input/output error')
+  assert re.fullmatch(r'jetson_disk\.py:\d+ _transfer', last['where'])
+
+
+@pytest.mark.parametrize('words,why', [('AutomaticShutdown low_voltage 2026-12-25 03:00:00', 'low_voltage'), ('DoReboot 2026-12-25', 'DoReboot'),
+                                       ('', None), (None, None)])
+def test_the_log_says_why_the_comma_ended_the_job(service, monkeypatch, tmp_path, words, why):
+  if words is not None:
+    (tmp_path / 'LastManagerExitReason').write_text(words)
+  monkeypatch.setattr(disk.why, '__defaults__', (tmp_path,))
+  ends(monkeypatch, 'fetch_all', disk.Cancelled())
+  service.go()
+  assert story(service)[-1] == ('stopped', why)
+
+
+def test_waits_and_downloads_are_in_the_log(image):
+  lines, reasons = [], ['car', 'car', 'offline', None]
+  job = image.job(story=types.SimpleNamespace(add=lambda event, **values: lines.append((event, *values.values())), beat=lambda **_: None))
+  job.car = lambda: reasons.pop(0) if reasons else None
+  job.gate()
+  for error in (OSError('one'), OSError('one'), ValueError('two')):
+    job.failed(error)
+  assert [line[:2] for line in lines] == [('wait', 'car'), ('wait', 'offline'), ('go', lines[2][1]), ('retry', 'OSError: one'), ('retry', 'ValueError: two')]
 
 
 def test_the_last_look_waits_for_a_request_that_is_on_its_way(tmp_path):

@@ -18,6 +18,12 @@
 #pageTools .jetson-setup__steps { margin: 0; padding-left: 20px; }
 #pageTools .jetson-setup__steps li + li { margin-top: 4px; }
 #pageTools .jetson-setup__disk { display: grid; gap: 6px; justify-items: start; width: 100%; box-sizing: border-box; padding: 14px; border: 1px solid var(--tl-line); border-radius: 12px; }
+#pageTools .jetson-setup__log { display: grid; gap: 8px; justify-items: start; width: 100%; min-width: 0; }
+#pageTools .jetson-setup__log-lines { width: 100%; max-height: 260px; margin: 0; padding: 12px 14px; box-sizing: border-box; overflow-y: auto; overscroll-behavior: contain; list-style: none; border: 1px solid var(--tl-line); border-radius: 12px; font-size: 13px; }
+#pageTools .jetson-setup__log-lines li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; }
+#pageTools .jetson-setup__log-lines li + li { margin-top: 6px; }
+#pageTools .jetson-setup__log-lines time { color: var(--tl-ink3); font-variant-numeric: tabular-nums; }
+#pageTools .jetson-setup__log-lines span { overflow-wrap: anywhere; }
 #pageTools .jetson-setup .btn { width: auto; min-height: 42px; margin-top: 4px; padding: 0 16px; border-radius: 999px; }
 #pageTools .jetson-setup .remote-support__checkbox input { margin: 0; accent-color: var(--tl-accent); }
 #pageTools .jetson-setup__facts { display: grid; gap: 8px; width: 100%; margin: 0; }

@@ -9,7 +9,7 @@ import time
 
 from aiohttp import web
 
-from tools.jetlink import image_store  # noqa: TID251 - top-level JetLink tools
+from tools.jetlink import image_store, job_log  # noqa: TID251 - top-level JetLink tools
 
 from .remote_support import ROOT, STATE_KEY, response, validate_request
 
@@ -158,6 +158,14 @@ async def get_status(request):
   return response(value)
 
 
+async def get_log(request):
+  """What the last SSD job did until it stopped."""
+  validate_request(request, jetson=True)
+  value = job('disk') or {}
+  log = await asyncio.to_thread(job_log.read, STATE, value.get('log')) if value.get('state') == 'error' else None
+  return response({'ok': True, 'log': log and {**log, 'commit': (commit() or '')[:8]}})
+
+
 async def action(request):
   tailnet = validate_request(request, mutate=True, jetson=True)
   state = request.app[STATE_KEY]
@@ -190,4 +198,5 @@ async def action(request):
 def register(app):
   app[LOCK_KEY] = asyncio.Lock()
   app.router.add_get('/api/jetson/setup', get_status)
+  app.router.add_get('/api/jetson/setup/log', get_log)
   app.router.add_post('/api/jetson/setup', action)
