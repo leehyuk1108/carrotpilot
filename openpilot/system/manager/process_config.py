@@ -208,10 +208,12 @@ def b1_alerts(started: bool, params: Params, CP: car.CarParams) -> bool:
   return not model or is_gm(model)
 
 def phone_doors(started: bool, params: Params, CP: car.CarParams) -> bool:
-  # Opens the doors for the phone registered in Settings -> Connected devices and locks them when it leaves, through the
-  # Carrot-B1 board. Mostly with the car off, but also in P with the ignition on, so it stays up: a start mid-drive costs more.
+  # Opens the doors for the phone registered in Settings -> Bluetooth and locks them when it leaves, through the
+  # Carrot-B1 board or, without one, through the phone, which knows this comma by its wayon key (phone_doors/by_phone).
+  # Mostly with the car off, but also in P with the ignition on, so it stays up: a start mid-drive costs more.
   from openpilot.selfdrive.carrot.obd_control import is_gm
-  if not os.path.isfile("/data/carrot-b1/key") or not os.path.isfile("/data/wayon-door/system-phone.address"):
+  if not os.path.isfile("/data/wayon-door/system-phone.address") or not (
+      os.path.isfile("/data/carrot-b1/key") or wayon_ready(started, params, CP)):
     return False
   model = getattr(CP, "carFingerprint", "")
   return not model or is_gm(model)

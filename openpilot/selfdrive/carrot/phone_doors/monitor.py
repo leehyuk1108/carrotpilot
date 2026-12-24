@@ -2,7 +2,8 @@
 
 The phone is bonded to the comma over Bluetooth (Settings -> Connected devices registers it). Only a link encrypted with
 that bond is read, so another device under the same address opens nothing. How strong the link is says how near the phone
-is, the phone app says whether it is being walked with (motion.py), and the Carrot-B1 board turns the locks.
+is, the phone app says whether it is being walked with (motion.py), and the Carrot-B1 board turns the locks. In a car
+without the board the phone turns them, through Multipack (by_phone.py).
 
 Nothing happens while the car is driven: only with the ignition off, or standing in P after somebody got out."""
 
@@ -25,7 +26,7 @@ import time
 
 from openpilot.common.swaglog import cloudlog
 
-from . import motion as phone_motion, settings as link_settings
+from . import by_phone, motion as phone_motion, settings as link_settings
 from .doors import (
   PRIVATE_DIR, DoorCommand, IgnitionGuard, Result, diagnostic_waiting, one_request, private_directory, read_private_file,
   run_command, send_command, vehicle_check,
@@ -61,6 +62,8 @@ PARK_BLIP_S = 20
 # With the ignition on the phone is looked for only while the car stands in P and a door was opened since it stopped.
 STANDING_FRESH_S = 1.5
 STANDING_POLL_S = .5
+# Without the board the phone itself locks the car, see by_phone. It may need minutes, or do it when nobody can tell it.
+LOCK_BY_PHONE_S = 330.0
 GOT_OUT_S = 10.0   # how long after the door opened a reading still shows that the holder had been in the car
 # The same holds for somebody who drove here, switched the ignition off and gets out: the readings jump about between -11
 # and -32 then, and three seconds of near ones may never come (2026-12-24, the car stayed open).
@@ -452,6 +455,8 @@ class LocalLockEdge:
 
 def car_heard_locked(path=None):
   """Whether the board last heard the doors locked. It listens to another bus than LocalLockEdge's source."""
+  if by_phone.wanted():   # what a board that is gone heard last
+    return False
   try:
     with (path or CAR_STATE).open(encoding="utf-8") as stream:
       return obj(obj(json.loads(stream.read(65536))).get("known")).get("lock") is True
@@ -550,6 +555,8 @@ def door_open(path=None):
           return True
   except (OSError, ValueError):
     pass
+  if by_phone.wanted():
+    return False
   try:
     with open(CAR_STATE, "rb") as stream:
       return obj(obj(json.loads(stream.read(65536))).get("known")).get("trunk") is True
@@ -718,7 +725,7 @@ def record_intent(directory, issued_at, action=UNLOCK):
 
 
 async def monitor(car, address, approach, execute, enable_lock, profile_directory=None, revision=0, lock_edge=None,
-                  ask_motion=None, handle=None):
+                  ask_motion=None, handle=None, watch=None):
   last_attempt = {action: float("-inf") for action in (LOCK, UNLOCK)}
   lock_grace = LockGrace()
   timing = UnlockTiming() if execute else None
@@ -731,13 +738,16 @@ async def monitor(car, address, approach, execute, enable_lock, profile_director
   walking, leave_asked_at, leave_ask_after = False, -math.inf, -math.inf
   leave_zone_at = None
   unlock_sent_at = -math.inf   # wall clock
+  through_phone, gone = False, False
+  owed_at = None   # when the phone was out of reach for its lock
 
   def already_locked():
     """Nothing opened the car since it was last seen locked, by both of its CAN buses. Locking it again only wakes it
     and blinks its hazards for nobody.
-    With the ignition on neither source is current, and one lock too many is better than a car left open."""
+    With the ignition on neither source is current, and one lock too many is better than a car left open. Without the
+    board there is only one source: good enough for a phone that lies near the car, not for one that is carried away."""
     return (not standing() and lock_edge is not None and lock_edge.last_locked is True and
-            lock_edge.last_observed > unlock_sent_at and car_heard_locked())
+            lock_edge.last_observed > unlock_sent_at and (not gone if through_phone else car_heard_locked()))
 
   async def rest(seconds):
     """Sleep, but wake at once when somebody presses a door handle."""
@@ -807,6 +817,7 @@ async def monitor(car, address, approach, execute, enable_lock, profile_director
       except (OSError, ValueError):
         pass
     paused = False
+    through_phone = watch is not None and by_phone.wanted()
     sample_started = time.monotonic()
     value = await secure_sample(address, parked)
     now = time.monotonic()
@@ -828,6 +839,9 @@ async def monitor(car, address, approach, execute, enable_lock, profile_director
       if timing is not None:
         timing.record(sample_started, now, status, None)
         timing.blocked(now, revision, None)
+      if through_phone:
+        owed_at = None
+        await watch.in_use()
       await asyncio.sleep(STANDING_POLL_S if getattr(car, "waiting", False) is True else 3)
       continue
     if getattr(car, "arrived", False) is True:
@@ -856,6 +870,16 @@ async def monitor(car, address, approach, execute, enable_lock, profile_director
     elif not 0 <= now - motion_at <= MOTION_FRESH_S:
       motion = None
     received = status == "received"
+    if through_phone:
+      watch.parked()
+      if received and value > approach.far and approach.present(now) and await watch.at_the_car():
+        now = time.monotonic()
+      if lock_edge is not None:
+        # From here on the phone may lock at any time, which is not somebody else locking the car.
+        if not received and watch.on:
+          lock_edge.auto_lock_at = time.time() - ABSENCE_MAX_GAP, time.time() + LOCK_BY_PHONE_S
+        elif received and value >= approach.near:
+          lock_edge.auto_lock_at = None
     gone = False
     if (enable_lock and ask_motion is not None and received and press is None and may_lock(now) and
         approach.leaving(now, value) and not door_open()):
@@ -893,6 +917,11 @@ async def monitor(car, address, approach, execute, enable_lock, profile_director
     if gone and action is None:
       approach.left()
       action, lock_event = lock_grace.skip(now), "confirmed: walking_away"
+    if owed_at is not None:
+      if action is UNLOCK or approach.manual_lock_at is not None or received and value >= approach.near or now - owed_at > LOCK_BY_PHONE_S:
+        owed_at = None
+      elif action is None and received and value <= approach.far:
+        action, lock_event = lock_grace.skip(now), "owed: in reach again"
     # A handle press opens only for a phone that says it was moved just now; no answer is not enough,
     # or anybody could open the car while the phone lies in a house next to it.
     if (press is not None and action is not UNLOCK and motion in (MOVED, STEPPED, WALKED) and
@@ -925,7 +954,7 @@ async def monitor(car, address, approach, execute, enable_lock, profile_director
         continue
     if action is LOCK and already_locked():
       lock_grace.reset()
-      action = None
+      action = owed_at = None
       if execute:
         say("lock skipped: already_locked")
     if action is LOCK:
@@ -967,13 +996,21 @@ async def monitor(car, address, approach, execute, enable_lock, profile_director
         if action is UNLOCK and result in ("done", "unknown"):
           # The car may now be open: re-arm the walk-away lock from this arrival.
           approach.note_unlock(now)
+          if through_phone:
+            watch.on = True   # it knows from the command itself
           if execute and approach.presence_at is not None:
             say("lock armed: after_auto_unlock")
         if timing is not None:
           # Lock traces show whether the holder was really walking away when the car locked.
           timing.report(now, revision, result if action is UNLOCK else f"lock_{result}")
         if action is LOCK:
-          if result == "done" and lock_started is not None:
+          if through_phone:
+            owed_at = now if result == by_phone.UNREACHABLE else None
+            if result in ("done", "unknown"):
+              watch.on = False   # it has taken this on, and the visit is over
+            if lock_started is not None:
+              lock_edge.auto_lock_at = lock_started, time.time() + LOCK_BY_PHONE_S
+          elif result == "done" and lock_started is not None:
             lock_edge.auto_lock_at = lock_started, time.time()
           if result == "rate_limited":
             # The persisted guard rejected it before sending; keep watching for a near return.
@@ -1003,7 +1040,7 @@ async def follow(car, address):
   data, revision = link_settings.profile(PRIVATE_DIR)
   say(f"watching: near={data['near']} far={data['far']} revision={revision}")
   watch = asyncio.create_task(monitor(car, address, Approach(data["near"], data["far"]), True, True, PRIVATE_DIR, revision,
-                                      LocalLockEdge(), phone_motion.ask, Handle()))
+                                      LocalLockEdge(), phone_motion.ask, Handle(), by_phone.Watch(address)))
   try:
     while link_settings.registered(PRIVATE_DIR) == address and not OLD_TOOL.exists():
       done, _ = await asyncio.wait({watch}, timeout=.5)

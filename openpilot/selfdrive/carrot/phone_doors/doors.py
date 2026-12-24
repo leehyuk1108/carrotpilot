@@ -1,5 +1,5 @@
-"""The one car command of the phone doors: lock or unlock, through the Carrot-B1 board. b1_alerts holds the board and does
-the work (b1_remote.Remote.client)."""
+"""The one car command of the phone doors: lock or unlock. Through the Carrot-B1 board, which b1_alerts holds (it does the
+work, b1_remote.Remote.client), and in a car without one through the phone (by_phone)."""
 from contextlib import contextmanager
 from dataclasses import dataclass
 from enum import Enum
@@ -80,9 +80,12 @@ class Result:
 
 
 def send_command(command, *, path=None):
-  """done, not_sent, or unknown. Sent once: never retried here."""
+  """done, unknown, or why nothing was sent. Sent once: never retried here."""
   if not isinstance(command, DoorCommand):
     raise ValueError("only lock and unlock are supported")
+  from . import by_phone
+  if by_phone.wanted():
+    return Result(by_phone.send(by_phone.LOCK if command is DoorCommand.LOCK else by_phone.UNLOCK))
   with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as link:
     link.settimeout(B1_TIMEOUT_S)
     try:

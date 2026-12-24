@@ -15,7 +15,7 @@ from unittest.mock import AsyncMock, MagicMock, patch  # noqa: TID251
 from openpilot.selfdrive.carrot.phone_doors.doors import DoorCommand
 from openpilot.selfdrive.carrot.phone_doors.motion import MOVED, STEPPED, STILL, UNSURE, WALKED
 from openpilot.selfdrive.carrot.phone_doors.monitor import (
-  Approach, car_heard_locked, CONNECT_NOT_READY, LINK_ERROR, LocalLockEdge, LockGrace, finish_door_action, monitor,
+  Approach, car_heard_locked, door_open, CONNECT_NOT_READY, LINK_ERROR, LocalLockEdge, LockGrace, finish_door_action, monitor,
   Car, record_intent, secure_sample, standing, Handle, UnlockTiming, FAST_PERIOD_S, RECEIVED_PERIOD_S, UNLOCK_TRACE_MAX_SAMPLES,
 )
 
@@ -32,7 +32,9 @@ def setUpModule():
     raise unittest.SkipTest("these tests do not run on a comma")
   folder = tempfile.TemporaryDirectory()
   unittest.addModuleCleanup(folder.cleanup)
-  for name, value in (("openpilot.selfdrive.carrot.phone_doors.monitor.PRIVATE_DIR", Path(folder.name)),
+  (Path(folder.name) / "key").touch()
+  for name, value in (("openpilot.selfdrive.carrot.phone_doors.by_phone.BOARD_KEY", str(Path(folder.name) / "key")),   # a car with the board
+                      ("openpilot.selfdrive.carrot.phone_doors.monitor.PRIVATE_DIR", Path(folder.name)),
                       ("openpilot.selfdrive.carrot.phone_doors.doors.PRIVATE_DIR", Path(folder.name)),
                       ("openpilot.selfdrive.carrot.phone_doors.monitor.HANDLE_STATE", Path(folder.name) / "b1-handle.json"),
                       ("openpilot.selfdrive.carrot.phone_doors.monitor.CAR_STATE", Path(folder.name) / "car.json"),
@@ -777,7 +779,7 @@ class UnlockTest(unittest.IsolatedAsyncioTestCase):
 
   async def _run_timed_monitor(self, approach, reading, *, execute=False, stop=None, duration=.05,
                                enable_lock=False, unlock_result="done", car=None, motion=None, ask_s=.2, handle=None,
-                               lock_edge=None):
+                               lock_edge=None, watch=None, lock_result="done"):
     """Drive monitor with a clock that only moves by sample time and requested sleeps."""
     class EndOfSamples(Exception):
       pass
@@ -811,7 +813,9 @@ class UnlockTest(unittest.IsolatedAsyncioTestCase):
       if allowed is not None and not allowed():
         return "local_lock_guard"
       sent.append((action, observed_at))
-      return unlock_result if action is DoorCommand.UNLOCK else "done"
+      if action is DoorCommand.UNLOCK:
+        return unlock_result
+      return lock_result(clock[0]) if callable(lock_result) else lock_result
 
     with patch("openpilot.selfdrive.carrot.phone_doors.monitor.asyncio.sleep", side_effect=sleep), \
          patch("openpilot.selfdrive.carrot.phone_doors.monitor.time", SimpleNamespace(monotonic=lambda: clock[0], time=lambda: NOW + clock[0])), \
@@ -823,7 +827,7 @@ class UnlockTest(unittest.IsolatedAsyncioTestCase):
       with self.assertRaises(EndOfSamples):
         await monitor(car(clock) if car else SimpleNamespace(parked=lambda: True), "fixture", approach, execute,
                       enable_lock, lock_edge=lock_edge, ask_motion=ask if motion else None,
-                      handle=handle(clock) if handle else None)
+                      handle=handle(clock) if handle else None, watch=watch(clock) if watch else None)
     return SimpleNamespace(starts=starts, pauses=pauses, sent=sent, log=log, asked=asked,
                            said=[" ".join(map(str, c.args)) for c in log.call_args_list],
                            transitions=[(c.args[0], c.args[1]) for c in transition.call_args_list])
@@ -1559,6 +1563,134 @@ class UnlockTest(unittest.IsolatedAsyncioTestCase):
       t = round(t + .2, 3)
     self.assertIs(p.transition(t, -18, enable_lock=True), DoorCommand.UNLOCK)
     self.assertEqual(p.unlock_trigger, "rise")
+
+
+class ByPhoneTest(UnlockTest):
+  """The same car without the board: whatever the board did, the phone does. Everything above holds for it as well."""
+
+  def setUp(self):
+    from openpilot.selfdrive.carrot.phone_doors import by_phone
+    self.by_phone, self.told = by_phone, []
+    aside = patch.object(by_phone, "BOARD_KEY", "/tmp/no-such-board")
+    aside.start()
+    self.addCleanup(aside.stop)
+
+  def _watch(self, answer=lambda _t: "done", cost=.5):
+    def make(clock):
+      async def tell(_address, command):
+        self.told.append((round(clock[0], 1), command))
+        clock[0] += cost
+        return answer(clock[0])
+      self.watch = self.by_phone.Watch("fixture", tell, lambda: clock[0])
+      return self.watch
+    return make
+
+  async def _run_timed_monitor(self, *args, **more):
+    more.setdefault("watch", self._watch())
+    return await super()._run_timed_monitor(*args, **more)
+
+  def _edge(self, *states):
+    """states: (seconds, locked) as the car's own bus tells them."""
+    directory = tempfile.TemporaryDirectory()
+    self.addCleanup(directory.cleanup)
+    path = Path(directory.name) / "state.json"
+    edge, left = LocalLockEdge(path), list(states)
+    real = edge.external_lock
+
+    def look(now):
+      while left and left[0][0] <= now - NOW:
+        at, locked = left.pop(0)
+        path.write_text(json.dumps({"locked": locked, "observedAt": iso(NOW + at)}))
+      return real(now)
+    edge.external_lock = look
+    return edge
+
+  # These are about what the board hears. What takes their place comes below.
+  test_an_open_door_or_trunk_keeps_the_slower_lock = None
+  test_leaving_a_car_that_is_locked_already_sends_nothing = None
+  test_what_the_board_heard_is_locked_only_when_it_says_so = None
+
+  async def test_an_open_door_keeps_the_slower_lock(self):
+    with tempfile.TemporaryDirectory() as directory:
+      path = Path(directory) / "door.json"
+      with patch("openpilot.selfdrive.carrot.phone_doors.monitor.LOCAL_LOCK_STATE", path):
+        for is_open in (False, True):
+          path.write_text(json.dumps({"doorOpen": is_open}))
+          run, locks = await self._leave()
+          self.assertEqual((len(locks), any("walked_away" in line for line in run.said)), (1, not is_open))
+
+  def test_what_the_board_heard_last_does_not_count(self):
+    with tempfile.TemporaryDirectory() as directory:
+      path = Path(directory) / "car.json"
+      path.write_text(json.dumps({"known": {"lock": True, "trunk": True}}))
+      with patch("openpilot.selfdrive.carrot.phone_doors.monitor.CAR_STATE", path):
+        self.assertFalse(car_heard_locked(path))
+        self.assertFalse(door_open(Path(directory) / "none"))   # or a trunk that stood open when the board went would keep the car open
+
+  async def test_the_phone_knows_of_the_visit_from_the_unlock_itself(self):
+    run, locks = await self._leave()
+    self.assertEqual((len(locks), self.told, self.watch.on), (1, [], False))
+    self.assertTrue(any("trigger=walked_away" in line for line in run.said))
+
+  async def test_a_lock_that_was_not_taken_on_leaves_the_phone_watching(self):
+    for result, on in (("done", False), ("unknown", False), ("rate_limited", True), (self.by_phone.UNREACHABLE, True)):
+      await self._leave(until=46, lock_result=result)
+      self.assertIs(self.watch.on, on, result)
+
+  async def test_a_holder_who_gets_out_is_told_to_the_phone(self):
+    for reading, told in ((lambda t: -8 if t < 30 else -26, True), (lambda _t: -18, False), (lambda _t: -26, False)):
+      self.told.clear()
+      await self._run_timed_monitor(Approach(-15, -20), reading, enable_lock=True, stop=lambda t, _sent: t > 25)
+      self.assertEqual([command for _at, command in self.told], [self.by_phone.WATCH] if told else [])
+
+  async def test_a_phone_out_of_reach_locks_when_it_is_heard_again(self):
+    """Gone at once behind a steel door; then seen again from afar, still leaving."""
+    def reading(back):
+      return lambda t: None if 40 <= t < back else -26
+    for back, reached, expected in ((60, 58, 2), (60, 90, None), (500, 0, 1)):
+      with self.subTest(back=back, reached=reached), patch("openpilot.selfdrive.carrot.phone_doors.monitor.intent_cooldown_left", return_value=0):
+        run, locks = await self._leave(away=reading(back), until=80 if back == 60 else 120, motion=lambda t: WALK if t < 40 else REST,
+                                       lock_result=lambda t: "done" if t > reached else self.by_phone.UNREACHABLE)
+        if expected is None:
+          self.assertGreater(len(locks), 2)   # as long as it is not heard
+        else:
+          self.assertEqual(len(locks), expected, locks)
+
+  async def test_a_lock_that_is_owed_is_dropped_when_the_holder_comes_back(self):
+    run, locks = await self._leave(away=lambda t: None if t < 60 else -8, until=100, motion=lambda t: WALK if t < 40 else REST,
+                                   lock_result=self.by_phone.UNREACHABLE)
+    self.assertEqual(len(locks), 1)
+    self.assertFalse(any("owed" in line for line in run.said))
+
+  async def test_the_lock_of_the_phone_is_not_taken_for_somebody_elses(self):
+    """It locks after the link is lost, before or long after this side decides. Coming back opens again."""
+    for locked_at in (46, 49.5, 75):
+      with self.subTest(locked_at=locked_at):
+        edge = self._edge((0, True), (8, False), (locked_at, True))
+        run, _locks = await self._leave(away=lambda t: None if t < 100 else -26 if t < 104 else -10, until=125, lock_edge=edge,
+                                        lock_result=self.by_phone.UNREACHABLE)
+        self.assertFalse(any("local_lock" in line for line in run.said), run.said)
+        self.assertEqual([a for a, _at in run.sent].count(DoorCommand.UNLOCK), 2)
+    # While somebody who locks the car by hand next to it still keeps it locked.
+    edge = self._edge((0, True), (8, False), (20, True))
+    run, _locks = await self._leave(until=45, lock_edge=edge)
+    self.assertTrue(any("unlock held: local_lock" in line for line in run.said))
+
+  async def test_a_phone_lying_near_a_locked_car_does_not_lock_it_again(self):
+    for motion, locks in ((REST, 0), (WALK, 1)):
+      edge = self._edge((0, True), (8, False), (12, True))
+      edge.auto_lock_at = NOW, NOW + 12
+      _run, sent = await self._leave(motion=lambda t: WALK if t < 40 else motion, lock_edge=edge)
+      self.assertEqual(len(sent), locks)
+
+  async def test_the_phone_is_told_when_the_car_is_used(self):
+    def car(clock):
+      def parked():
+        return clock[0] < 20 or 21 < clock[0] < 24 or clock[0] > 60
+      return SimpleNamespace(parked=parked)
+    await self._run_timed_monitor(Approach(-15, -20), lambda _t: -8, enable_lock=True, car=car, stop=lambda t, _sent: t > 50)
+    self.assertEqual([command for _at, command in self.told], [self.by_phone.WATCH, self.by_phone.REST])
+    self.assertTrue(29 <= self.told[1][0] <= 35, self.told)
 
 
 class ServiceTest(unittest.IsolatedAsyncioTestCase):

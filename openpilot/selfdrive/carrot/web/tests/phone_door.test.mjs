@@ -6,7 +6,7 @@ import { createPhoneDoor } from "../src/features/tools/phone_door.js";
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const FOLD = { address: "AA:BB:CC:00:11:22", name: "Fold", paired: true, bonded: true, phone: true };
 const OLD = { ...FOLD, address: "AA:BB:CC:00:11:33", name: "Old" };
-const NONE = { ok: true, supported: true, started: true, stationary: true, board: true, parked: true, address: null, state: "unregistered" };
+const NONE = { ok: true, supported: true, started: true, stationary: true, doors: "board", parked: true, address: null, state: "unregistered" };
 
 function element(tag, text, className) {
   return { tag, className, own: text ?? "", children: [], dataset: {}, attributes: {}, append(...c) { this.children.push(...c); },
@@ -36,7 +36,7 @@ test("the switch is there for paired phones only, on a car whose doors the comma
   const page = await sheet();
   assert.equal(on(page), false);
   for (const change of [{ paired: false }, { bonded: false }, { phone: false }]) assert.equal(page.row({ ...FOLD, ...change }), null);
-  for (const change of [{ board: false }, { supported: false }]) assert.equal((await sheet(change)).row(), null);
+  for (const change of [{ doors: null }, { supported: false }]) assert.equal((await sheet(change)).row(), null);
   const down = await sheet();
   down.down = true;
   await down.door.refresh();
@@ -112,4 +112,18 @@ test("the sheet draws the switch under its phone, and again whenever it changes"
   assert.match(source, /phones\.flatMap\(d => \[deviceRow\(d\), door\.row\(d\)\]/);
   assert.match(source, /door: door\.signature\(\)/);
   assert.doesNotMatch(read("../src/features/settings/connected_devices.js"), /phone_door/i);
+});
+
+test("without the board it says that the doors go through the phone's Multipack, and what is missing for that", async () => {
+  assert.doesNotMatch((await sheet()).row().text, /멀티팩/);
+  const page = await sheet({ doors: "phone" }, { register: { ok: false, error: "multipack" } });
+  assert.match(page.row().text, /이 폰의 멀티팩으로/);
+  await page.tap();
+  assert.match(page.row().text, /앱 설정에서 멀티팩에 로그인/);
+  assert.equal(on(page), false);
+  for (const [error, text] of [["key", /키가 이 콤마의 키와 달라요/], ["oldApp", /최신으로 업데이트/]]) {
+    const other = await sheet({ doors: "phone" }, { register: { ok: false, error } });
+    await other.tap();
+    assert.match(other.row().text, text);
+  }
 });

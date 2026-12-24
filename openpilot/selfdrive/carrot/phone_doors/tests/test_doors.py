@@ -16,6 +16,11 @@ from openpilot.selfdrive.carrot.phone_doors import doors
 
 
 class DoorsTest(unittest.TestCase):
+  def setUp(self):
+    aside = patch("openpilot.selfdrive.carrot.phone_doors.by_phone.wanted", return_value=False)   # a car with the board
+    aside.start()
+    self.addCleanup(aside.stop)
+
   @contextmanager
   def board(self, answer):
     """The b1_alerts side of the socket: one line in, one line out."""

@@ -132,7 +132,7 @@ def channel_of(answer):
   return channel if 1 <= channel <= 30 else None
 
 
-async def _find_channel(address):
+async def find_channel(address):
   loop = asyncio.get_running_loop()
   with socket.socket(socket.AF_BLUETOOTH, socket.SOCK_SEQPACKET, socket.BTPROTO_L2CAP) as link:
     link.setblocking(False)
@@ -142,11 +142,11 @@ async def _find_channel(address):
     return channel_of(await loop.sock_recv(link, SDP_ANSWER))
 
 
-async def _receive(link, kind):
-  """The bytes of one answer, or None when the phone hung up or said something else."""
+async def receive(link, kind):
+  """The bytes of one answer, or None when the phone hung up or said something else. The next answer stays in the link."""
   answer = b""
   while len(answer) < 2 or len(answer) < 2 + answer[1]:
-    part = await asyncio.get_running_loop().sock_recv(link, 256)
+    part = await asyncio.get_running_loop().sock_recv(link, 2 + (answer[1] if len(answer) > 1 else 0) - len(answer))
     if not part:
       return None
     answer += part
@@ -154,7 +154,7 @@ async def _receive(link, kind):
 
 
 async def _ask(address):
-  channel = await _find_channel(address)
+  channel = await find_channel(address)
   if channel is None:
     return None
   loop = asyncio.get_running_loop()
@@ -163,11 +163,11 @@ async def _ask(address):
     link.setsockopt(*BT_SECURITY, struct.pack("BB", 3, 0))   # encrypted with the bonded key; RFCOMM allows no higher
     await loop.sock_connect(link, (address, channel))
     await loop.sock_sendall(link, bytes([VERSION]))
-    answer = Answer(await _receive(link, VERSION) or [])
+    answer = Answer(await receive(link, VERSION) or [])
     if answer:
       with suppress(OSError, TimeoutError):   # an app before v88 hangs up here
         await loop.sock_sendall(link, bytes([WAVE]))
-        answer.wave = await asyncio.wait_for(_receive(link, WAVE), WAVE_TIMEOUT_S) or ()
+        answer.wave = await asyncio.wait_for(receive(link, WAVE), WAVE_TIMEOUT_S) or ()
         answer.rhythm = rhythm(answer.wave)
   return answer
 

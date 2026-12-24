@@ -150,7 +150,7 @@ class PhoneMotionTest(unittest.IsolatedAsyncioTestCase):
     async def connected(_link, address):
       self.assertEqual(address, ("fixture", channel))
 
-    with patch.object(pm, "socket", Socket), patch.object(pm, "_find_channel", found), \
+    with patch.object(pm, "socket", Socket), patch.object(pm, "find_channel", found), \
          patch.object(loop, "sock_connect", connected):
       task = asyncio.create_task(phone())
       try:

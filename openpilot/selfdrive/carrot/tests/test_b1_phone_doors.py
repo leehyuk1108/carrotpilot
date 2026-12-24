@@ -57,15 +57,18 @@ def test_a_broken_profile_is_shown_without_a_step():
 @pytest.mark.parametrize("files,model,runs", [
   (("key", "address"), "", True), (("key", "address"), "CHEVROLET_TRAVERSE", True), (("key", "address"), "HYUNDAI_IONIQ_5", False),
   (("key",), "CHEVROLET_TRAVERSE", False), (("address",), "CHEVROLET_TRAVERSE", False), ((), "", False),
+  # Without the board the phone does it, for a comma that it knows by its HLINK key.
+  (("address", "hlink"), "CHEVROLET_TRAVERSE", True), (("address", "hlink"), "HYUNDAI_IONIQ_5", False), (("hlink",), "CHEVROLET_TRAVERSE", False),
 ])
-def test_the_manager_runs_it_only_with_a_board_and_a_phone(monkeypatch, files, model, runs):
+def test_the_manager_runs_it_only_with_a_phone_and_a_way_to_the_doors(monkeypatch, files, model, runs):
   from types import SimpleNamespace
 
   from openpilot.selfdrive.carrot import obd_control
   from openpilot.system.manager import process_config
   paths = {"key": "/data/carrot-b1/key", "address": "/data/wayon-door/system-phone.address"}
   monkeypatch.setattr(obd_control, "is_gm", lambda m: m.startswith("CHEVROLET"))
-  monkeypatch.setattr(process_config.os.path, "isfile", lambda p: p in [paths[f] for f in files])
+  monkeypatch.setattr(process_config.os.path, "isfile", lambda p: p in [paths[f] for f in files if f in paths])
+  monkeypatch.setattr(process_config, "wayon_ready", lambda *_: "hlink" in files)
   for started in (True, False):
     assert process_config.phone_doors(started, None, SimpleNamespace(carFingerprint=model)) is runs
   assert paths["address"] == str(settings.Path("/data/wayon-door") / settings.ADDRESS)

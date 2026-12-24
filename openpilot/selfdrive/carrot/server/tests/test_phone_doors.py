@@ -23,7 +23,8 @@ def rig(tmp_path, monkeypatch):
   """시동을 켜고 P에 세운 GM 차. 보드가 등록돼 있고, 짝지은 폰이 곁에 있으며, 앱이 답한다."""
   r = SimpleNamespace(params={"CarName": api.lowcan.oc.TRAVERSE.encode(), "IsOnroad": True, "IsEngaged": False},
                       devices=[device(A, "Fold"), device(B, "Old", bonded=False), device(HEADSET, "Buds", phone=False)],
-                      standing=True, reading=-4, levels=[1] * 16, asked=[], snapshots=0, radio=True, home=tmp_path / "home")
+                      standing=True, reading=-4, levels=[1] * 16, asked=[], snapshots=0, radio=True, home=tmp_path / "home",
+                      hlink="wayon_test", answers=["done"])
   r.home.mkdir()
   (r.home / "key").write_text("11" * 32)
   monkeypatch.setattr(api.lowcan.b1, "HOME", r.home)
@@ -43,6 +44,12 @@ def rig(tmp_path, monkeypatch):
     return r.levels
   monkeypatch.setattr(api, "secure_sample", sample)
   monkeypatch.setattr(api.motion, "ask", ask)
+
+  async def tell(address, command):
+    r.asked.append(("doors", address, command))
+    return r.answers.pop(0) if len(r.answers) > 1 else r.answers[0]
+  monkeypatch.setattr(api.by_phone, "tell", tell)
+  monkeypatch.setattr(api.by_phone, "key", lambda: r.hlink)
   return r
 
 
@@ -78,7 +85,7 @@ def errors(rig, *steps):
 
 def test_register_sees_the_phone_and_its_app_first(rig):
   before, done, after = play(rig, (None, {}), ("register", {"address": A.lower()}), (None, {}))
-  assert before[1] == {"ok": True, "supported": True, "started": True, "stationary": False, "board": True, "parked": True,
+  assert before[1] == {"ok": True, "supported": True, "started": True, "stationary": False, "doors": "board", "parked": True,
                        "address": None, "state": "unregistered"}
   assert done == (200, {"ok": True}) and rig.asked == [("link", A), ("app", A)]
   assert settings.registered() == A and settings.profile()[0] == {"near": -15, "far": -20, "thresholdRevision": 0}
@@ -96,9 +103,36 @@ def test_what_keeps_a_phone_from_being_registered(rig, change, error):
   assert errors(rig, ("register", {"address": A})) == [error] and settings.registered() is None
 
 
-def test_no_board_no_phone(rig):
+def test_without_a_board_the_phone_works_the_doors(rig):
   (rig.home / "key").unlink()
-  assert errors(rig, ("register", {"address": A})) == ["board"]
+  before, done = play(rig, (None, {}), ("register", {"address": A}))
+  assert before[1]["doors"] == "phone" and done == (200, {"ok": True}) and settings.registered() == A
+  assert rig.asked == [("link", A), ("app", A), ("doors", A, api.by_phone.CHECK)]
+
+
+@pytest.mark.parametrize("answers,error", [
+  (["no_account"], "multipack"), (["wrong_key"], "key"), (["no_key"], "key"), (["no_app"], "oldApp"), (["not_sent"], "app"),
+  (["unreachable"], "app"), (["unknown"], "app"), (["unreachable", "unknown", "done"], None),
+])
+def test_a_phone_that_cannot_work_the_doors_is_not_taken(rig, answers, error):
+  (rig.home / "key").unlink()
+  rig.answers = answers
+  assert errors(rig, ("register", {"address": A})) == [error] and (settings.registered() is None) == (error is not None)
+
+
+def test_no_board_and_no_key_no_phone(rig):
+  (rig.home / "key").unlink()
+  rig.hlink = None
+  assert play(rig, (None, {}))[0][1]["doors"] is None
+  assert errors(rig, ("register", {"address": A})) == ["board"] and rig.asked == []
+
+
+def test_the_doors_that_were_proved_are_the_ones_that_count(rig):
+  def reading():
+    (rig.home / "key").unlink()
+    return -4
+  rig.reading = reading
+  assert errors(rig, ("register", {"address": A})) == ["changed"] and settings.registered() is None
 
 
 def test_a_phone_that_answers_late_is_waited_for(rig):
