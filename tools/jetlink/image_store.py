@@ -97,11 +97,15 @@ class Store:
         digest.update(block)
         size += len(block)
         yield block
-    self._write(temporary, checked())
-    if size != piece['packed_size'] or digest.hexdigest() != piece['packed_sha256']:
-      temporary.unlink()
-      raise ValueError('Damaged piece')
-    temporary.replace(self.path(piece))
+    try:
+      self._write(temporary, checked())
+      if size != piece['packed_size'] or digest.hexdigest() != piece['packed_sha256']:
+        raise ValueError('Damaged piece')
+      temporary.replace(self.path(piece))
+    except BaseException:  # Also when the manager ends this in the middle: after "Delete" nothing may stay behind.
+      with contextlib.suppress(OSError):
+        temporary.unlink()
+      raise
 
   @staticmethod
   def _write(path, blocks):

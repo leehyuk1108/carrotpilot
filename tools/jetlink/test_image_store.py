@@ -60,6 +60,13 @@ def test_a_power_cut_costs_one_piece(image, store):
   image.fail[names[4]] = [RuntimeError('power')]
   with pytest.raises(RuntimeError):
     world.download.run()
+
+  def ended():
+    yield b'half'
+    raise KeyboardInterrupt                                                       # the manager
+  with pytest.raises(KeyboardInterrupt):
+    store.save(image.manifest['pieces'][4], ended())
+  assert not list(store.folder.glob('*.part'))
   (store.folder / (names[5][:-4] + '.part')).write_bytes(b'half')
   (store.folder / ('0' * 64 + '.zst')).write_bytes(b'only in an older image')
   assert store.wanted() and image_store.report(image.release, store, now=1e9)['done'] > 0
