@@ -29,8 +29,32 @@ def car(**change):
   return c
 
 
+def test_a_car_of_another_kind_tells_its_fuel_in_percent_only(tmp_path):
+  """탱크 크기를 모르는 차의 연료를 트래버스 탱크로 셈하지 않는다."""
+  c, params = car(), tmp_path / 'CarParamsPersistent'
+  assert b1.tank_liters(params) is None                                                  # 아직 차를 만난 적이 없다
+  params.write_bytes(b'\0\0CHEVROLET_MALIBU\0')
+  c.tank = b1.tank_liters(params)
+  d = c.data(asleep=False)
+  assert d['fuel'] == '30.2%' and d['details']['fuel'] == {'levelPercent': 30.2, 'rangeKm': 216}
+  params.write_bytes(b'\0\0CHEVROLET_TRAVERSE\0')
+  assert b1.tank_liters(params) == 82.1
+
+
+def test_status_uses_the_tank_of_the_car_the_comma_knows(tmp_path, monkeypatch):
+  params = tmp_path / 'CarParamsPersistent'
+  monkeypatch.setattr(b1, 'CAR_PARAMS', params)
+  for name, want in ((b'CHEVROLET_TRAVERSE', '24.8'), (b'CHEVROLET_EQUINOX', '30.2%')):
+    params.write_bytes(name)
+    r = make(tmp_path)
+    asyncio.run(r.upload(force=True))
+    assert [b['data']['fuel'] for p, b in r.cloud.posts if p == 'status'] == [want]
+
+
 def test_status_of_this_car():
-  d = car().data(asleep=False)
+  c = car()
+  c.tank = 82.1
+  d = c.data(asleep=False)
   assert (d['battery'], d['fuel'], d['mileage'], d['oil']) == ('13.0', '24.8', '65,175', '58') and d['source'] == 'carrot-b1'
   x = d['details']
   assert x['tires'] == {'frontLeftKpa': 248, 'frontRightKpa': 268, 'rearLeftKpa': 244, 'rearRightKpa': 244}

@@ -97,8 +97,17 @@ HIGH = {0x4ED: 7, 0x4EF: 4}   # 고속 CAN 신호와 길이
 BELTS, DOOR_BITS = 0x12A, {'doorRearLeft': (1, 1), 'doorFrontLeft': (1, 2), 'doorFrontRight': (1, 4), 'doorRearRight': (2, 0x80)}   # 고속 CAN의 문 네 짝(8바이트)
 IDS = {f[0] for f in FIELDS.values()}
 WINDOWS = ('windowFrontLeft', 'windowFrontRight', 'windowRearLeft', 'windowRearRight')
-TANK_L = 82.1   # 이 차 연료 탱크. 멀티팩이 차에서 읽어 준 값(12/22)
+TANKS = {b'CHEVROLET_TRAVERSE': 82.1}   # 차종별 연료 탱크(L). 멀티팩이 차에서 읽어 준 값(12/22). 여기 없는 차는 퍼센트로만 보낸다
+CAR_PARAMS = Path('/data/params/d/CarParamsPersistent')
 DOORS = ('doorFrontLeft', 'doorFrontRight', 'doorRearLeft', 'doorRearRight')
+
+
+def tank_liters(path=None):
+  """콤마가 마지막으로 알아본 차의 연료 탱크 크기. 모르면 None."""
+  with suppress(OSError):
+    raw = (path or CAR_PARAMS).read_bytes()
+    return next((liters for name, liters in TANKS.items() if name in raw), None)
+  return None
 
 
 class NotSent(Exception):
@@ -120,6 +129,7 @@ class CarState:
   def __init__(self, path=None):
     self.path, self.seen, self.dongle = path, {}, {}
     self.alone = False   # 보드가 없는 콤마. Remote가 정한다
+    self.tank = None     # 연료 탱크 크기(L). Remote가 차종을 보고 정한다
     self.cabin = None         # 아직 믿지 않는 실내 온도: (믿을 때, 받은 때, 값)
     self.cabin_heard = None   # 실내 온도를 마지막으로 들은 때
     self.known, self.events, self.asked, self.opened = {}, [], {}, None   # 마지막으로 안 상태, 아직 안 올린 활동, 우리가 시킨 것, 잠긴 채 열린 문
@@ -304,8 +314,8 @@ class CarState:
     faults = self.dongle.get('faults')
     details = {
       'schemaVersion': 'carrot-b1-v1',
-      'fuel': known({'levelPercent': number(fuel, 1), 'levelLiters': None if fuel is None else round(fuel * TANK_L / 100, 1),
-                     'capacityLiters': None if fuel is None else TANK_L, 'rangeKm': number(v('range'))}),
+      'fuel': known({'levelPercent': number(fuel, 1), 'levelLiters': None if None in (fuel, self.tank) else round(fuel * self.tank / 100, 1),
+                     'capacityLiters': None if fuel is None else self.tank, 'rangeKm': number(v('range'))}),
       'battery12v': known({'voltageV': number(v('volts'), 1), 'chargePercent': number(v('charge')), 'healthPercent': number(v('health')),
                            'temperatureC': number(v('batteryTemp'))}), 'tires': tires, 'closures': known(closures),
       'vehicleState': known({'engineRunning': None if power is None else power != 0 and bool(v('engine')) or bool(v('remote')),
@@ -318,7 +328,7 @@ class CarState:
       'diagnostics': None if faults is None else {'reportedCount': len(faults), 'failedCount': sum(x['fail'] for x in faults), 'records': faults},
     }
     last = self.observed()
-    out = {'battery': details['battery12v'].get('voltageV'), 'fuel': details['fuel'].get('levelLiters'),
+    out = {'battery': details['battery12v'].get('voltageV'), 'fuel': details['fuel'].get('levelLiters', None if fuel is None else f'{fuel:.1f}%'),
            'mileage': None if v('odometer') is None else f"{int(v('odometer')):,}", 'oil': details['maintenance'].get('oilLifePercent'),
            'range': details['fuel'].get('rangeKm'), 'battery_level': details['battery12v'].get('chargePercent')}
     out = {k: str(x) for k, x in out.items() if x is not None}
@@ -1136,6 +1146,7 @@ class Remote:
       self.car.dongle.pop('ends_at', None)
       if self.car.known['remote'] and not self.busy:   # 차 열쇠로 건 원격시동. 앱으로 건 것은 명령이 끝나고 읽는다
         self.begin(self.read_dongle(faults=False))
+    self.car.tank = tank_liters()
     data = self.car.data(self.asleep(), self.live())
     if not self.alone:
       data['details']['lockFolding'] = {'enabled': self.mirrors.auto}
