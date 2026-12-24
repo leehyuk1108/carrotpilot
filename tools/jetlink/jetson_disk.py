@@ -492,12 +492,13 @@ class Car:
 
 class Job:
   def __init__(self, disk, device, source, manifest=None, *, safe=car_off, link=network, data='wifi', in_p=lambda: False, publish=None,
-               erased=None, clock=time.monotonic, sleep=time.sleep):
+               prepared=None, erased=None, clock=time.monotonic, sleep=time.sleep):
     self.disk, self.device, self.source, self.manifest = disk, device, source, manifest
     self.safe, self.link, self.in_p = safe, link, in_p
     self.refused = REFUSED[data]
     self.clock, self.sleep = clock, sleep
     self.publish_to = publish or (lambda value: None)
+    self.prepared = prepared or (lambda: None)
     self.erased = erased or (lambda table: None)
     self.stage, self.done, self.total, self.reason = 'check', 0, 0, None
     self.rate, self.samples = None, []
@@ -701,29 +702,25 @@ class Job:
 
   def read_copies(self, pieces):
     """What the comma has already. A damaged copy that turns up in the middle would leave an SSD that starts nothing
-    until the server answers again. So all of them are read before anything is erased, and the damaged ones are replaced."""
+    until the server answers again. So all of them are read before anything is erased, and from here on nothing else counts
+    as being there."""
     store = self.source.store
     if store is None:
       return
     store.tidy()
     copies = {piece['packed_sha256']: piece for piece in pieces if store.has(piece)}.values()
+    store.known, store.strict = {}, True
     if not copies:
       return
     self.begin('check', sum(piece['packed_size'] for piece in copies))
-    damaged = []
     for piece in copies:
       if not self.steady(lambda piece=piece: store.right(piece, lambda _: self.still())):
         store.drop(piece)
-        damaged.append(piece)
       self.advance(piece['packed_size'])
-    for piece in damaged:
-      self.patiently(lambda piece=piece: self.keep(piece), lambda piece=piece: self.source.lacks([piece]))
 
   def keep(self, piece):
-    """From the server into the copies on the comma. False when the download ahead of time was faster. When the comma has no
-    room for it, it is asked for again in its turn: the SSD does not need these copies."""
-    if not self.source.lacks([piece]):
-      return False
+    """From the server into the copies on the comma. When there is no room for it, it is asked for again in its turn: the SSD
+    does not need these copies."""
     store = self.source.store
     packed = self.source.get(store.path(piece).name, piece['packed_size'])
     self.source.unpack(piece, packed)
@@ -734,14 +731,14 @@ class Job:
   def answer(self, pieces):
     """The first of the missing pieces, from the server itself over the network of this moment. One that is written next is
     returned. Any other goes to the copies and is read from there in its turn, because an attempt that is continued counts
-    on the order. True when nothing is missing. None when that changed meanwhile: look again."""
+    on the order. True when nothing is missing. None when the download ahead of time has just stored it: look again."""
     missing = next((piece for piece in pieces if self.source.lacks([piece])), None)
     if missing is None:
       return True
     def ask():
-      if missing is not pieces[0]:
-        return self.keep(missing) or None
-      return self.source.fetch(missing) if self.source.lacks([missing]) else None
+      if self.source.store is not None and self.source.store.right(missing):
+        return None
+      return self.source.fetch(missing) if missing is pieces[0] else self.keep(missing)
     return self.patiently(ask, lambda: self.source.lacks([missing]))
 
   def erase(self, pieces):
@@ -755,6 +752,7 @@ class Job:
         ready.append(self.answer(pieces))
         if ready[0] is None:
           continue
+        self.prepared()  # Everything that the comma has to write itself afterwards
       if self.gate(online=not begun and self.source.lacks(pieces), shed=ready.clear):
         continue
       try:
@@ -931,6 +929,25 @@ def new_host_key():
     path = Path(folder) / 'key'
     run('ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-C', 'hl-jetson', '-f', str(path))
     return path.read_bytes(), path.with_suffix('.pub').read_text()
+
+
+def room(state, owner=as_comma):
+  """Before anything is erased. An SSD whose keys cannot be stored here would be of no use, and the old system gone."""
+  try:
+    with owner():
+      folder = state / 'v3' / '.room'
+      folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+      try:
+        with (folder / 'file').open('wb') as stream:
+          stream.write(bytes(1 << 18))
+          stream.flush()
+          os.fsync(stream.fileno())
+      finally:
+        with contextlib.suppress(FileNotFoundError):
+          (folder / 'file').unlink()
+        folder.rmdir()
+  except OSError as error:
+    raise DiskError('storage', error) from None
 
 
 def register(state, name, host_public, disk, table, version, owner=as_comma):
@@ -1165,7 +1182,7 @@ def execute(name, token, data, in_p_at=None, version=None):
       if fingerprint(disk, device.read(0, layout.HEAD)) != token:
         raise DiskError('changed')
       job = Job(disk, device, source_for(release), safe=car.ready, in_p=lambda: car.in_p, data=data, publish=save_status,
-                erased=lambda table: forget(STATE, disk, table))
+                prepared=lambda: room(STATE), erased=lambda table: forget(STATE, disk, table))
 
       def stop(*_):
         job.stopping = True

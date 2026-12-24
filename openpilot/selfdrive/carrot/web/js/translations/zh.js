@@ -1252,6 +1252,7 @@ window.CarrotTranslations.register("zh", {
     jetson_disk_error_version: "版本刚刚更新，请再按一次",
     jetson_disk_error_metered: "comma 已切换到按流量计费的 Wi-Fi，请再按一次确认",
     jetson_disk_error_download: "下载失败，请检查网络后重试",
+    jetson_disk_error_storage: "comma 存储空间无法写入，因此没有清除 SSD。请释放空间后重试",
     jetson_disk_error_waited: "等待时间过长，已停止",
     jetson_disk_error_lost: "SSD 断开连接，请检查线缆后重新插入",
     jetson_disk_error_unreliable: "读回的数据与写入不符，SSD 或硬盘盒可能有问题",

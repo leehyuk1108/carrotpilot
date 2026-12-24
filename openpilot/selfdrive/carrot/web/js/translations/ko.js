@@ -1315,6 +1315,7 @@ window.CarrotTranslations.register("ko", {
     jetson_disk_error_version: "그사이 새 버전으로 바뀌었어요. 다시 눌러 주세요",
     jetson_disk_error_metered: "콤마가 데이터 제한 와이파이로 바뀌었어요. 한 번 더 눌러 확인해 주세요",
     jetson_disk_error_download: "파일을 받지 못했어요. 인터넷을 확인하고 다시 해 주세요",
+    jetson_disk_error_storage: "콤마 저장 공간에 쓸 수 없어서 SSD를 지우지 않았어요. 공간을 비우고 다시 해 주세요",
     jetson_disk_error_waited: "너무 오래 기다려서 멈췄어요",
     jetson_disk_error_lost: "SSD 연결이 끊겼어요. 케이블을 확인하고 다시 꽂아 주세요",
     jetson_disk_error_unreliable: "쓴 내용이 다르게 읽혀요. SSD나 인클로저에 문제가 있을 수 있어요",

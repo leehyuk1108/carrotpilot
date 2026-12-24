@@ -509,7 +509,7 @@ def test_a_damaged_copy_that_cannot_be_deleted_counts_as_missing(image, stored, 
   if online:
     job.write()
     job.verify()
-    assert image.content() == image.raw and len(asked) == 1 and stored.right(piece)
+    assert image.content() == image.raw and len(asked) == 1 and stored.right(piece) == (index != 0)  # The next one is written right away.
   else:
     with pytest.raises(disk.DiskError, match='waited'):
       job.write()
@@ -536,6 +536,47 @@ def test_no_room_on_the_comma_does_not_stop_the_ssd(image, stored, code):
   job.write()
   job.verify()
   assert image.content() == image.raw and len(asked) == len(pieces)               # one of them twice
+
+
+@pytest.mark.parametrize('index', [0, 2])
+def test_a_copy_that_nobody_has_read_does_not_count(image, stored, index):
+  """One look at it failed when the job made its list. It is damaged, and there is no network."""
+  piece, now, before, has, failed = image.manifest['pieces'][index], [0.], image.path.read_bytes(), stored.has, []
+  stored.path(piece).write_bytes(b'\0' * piece['packed_size'])
+
+  def look(row):
+    if row is piece and not failed:
+      failed.append(1)
+      return False
+    return has(row)
+  stored.has = look
+  image.source = disk.Source(image.release, image.open, stored)
+  image.requests.clear()
+  with pytest.raises(disk.DiskError, match='waited'):
+    image.job(link=lambda: 'none', clock=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + 60)).write()
+  assert failed and not image.requests and image.path.read_bytes() == before
+
+
+@pytest.mark.parametrize('names', [[], ['disk-0a1b2c3d']])
+def test_nothing_is_erased_when_the_comma_cannot_store_the_registration(image, tmp_path, monkeypatch, names):
+  state, before, opened = tmp_path / 'state', image.path.read_bytes(), Path.open
+  for name in names:
+    (state / 'v3' / name).mkdir(parents=True)
+
+  def full(self, mode='r', *a, **k):
+    if 'w' in mode and state in self.parents:
+      raise OSError(errno.ENOSPC, 'No room')
+    return opened(self, mode, *a, **k)
+  prepared = lambda: disk.room(state, owner=contextlib.nullcontext)  # noqa: E731
+  with monkeypatch.context() as patch:
+    patch.setattr(Path, 'open', full)
+    with pytest.raises(disk.DiskError, match='storage'):
+      image.job(prepared=prepared).write()
+  assert image.path.read_bytes() == before and sorted(path.name for path in (state / 'v3').iterdir()) == names
+  job = image.job(prepared=prepared)
+  job.write()
+  job.verify()
+  assert image.content() == image.raw and sorted(path.name for path in (state / 'v3').iterdir()) == names
 
 
 @pytest.mark.parametrize('call', [1, 2])

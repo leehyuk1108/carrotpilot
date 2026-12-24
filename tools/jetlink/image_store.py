@@ -44,7 +44,8 @@ def read_json(path):
 class Store:
   def __init__(self, folder=None, writer=DOWNLOAD):
     self.folder, self.writer = Path(folder or FOLDER), writer
-    self.damaged = set()  # Damaged copies that could not be deleted. They count as missing until they are replaced.
+    self.known = {}  # Whether a copy is right, as far as this process has read or written it itself.
+    self.strict = False  # The SSD job: only copies that are known to be right count as being here.
 
   # -- What is here
 
@@ -53,7 +54,7 @@ class Store:
 
   def has(self, piece):
     try:
-      return piece['packed_sha256'] not in self.damaged and self.path(piece).stat().st_size == piece['packed_size']
+      return self.known.get(piece['packed_sha256'], not self.strict) and self.path(piece).stat().st_size == piece['packed_size']
     except OSError:
       return False
 
@@ -62,10 +63,12 @@ class Store:
 
   def drop(self, piece):
     """A damaged copy. Without it the image is not complete."""
+    self.known[piece['packed_sha256']] = False
     try:
       self.path(piece).unlink(missing_ok=True)
-    except OSError:
-      self.damaged.add(piece['packed_sha256'])
+    except OSError:  # The web page must not call the image complete either.
+      with contextlib.suppress(OSError):
+        (self.folder / COMPLETE).unlink()
 
   def manifest(self, release):
     with contextlib.suppress(OSError):
@@ -122,7 +125,7 @@ class Store:
       if size != piece['packed_size'] or digest.hexdigest() != piece['packed_sha256']:
         raise ValueError('Damaged piece')
       temporary.replace(self.path(piece))
-      self.damaged.discard(piece['packed_sha256'])
+      self.known[piece['packed_sha256']] = True
     except BaseException:  # Also when the manager ends this in the middle: after "Delete" nothing may stay behind.
       with contextlib.suppress(OSError):
         temporary.unlink()
@@ -152,7 +155,10 @@ class Store:
           os.posix_fadvise(stream.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
     except OSError:
       return False
-    return digest.hexdigest() == piece['packed_sha256']
+    if digest.hexdigest() != piece['packed_sha256']:
+      return False
+    self.known[piece['packed_sha256']] = True
+    return True
 
   def tidy(self, pieces=None, writers=None):
     """Its own unfinished files, and with a list also the pieces that only an older image had."""

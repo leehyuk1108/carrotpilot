@@ -1317,6 +1317,7 @@ window.CarrotTranslations.register("en", {
     jetson_disk_error_version: "The version changed meanwhile. Press the button again",
     jetson_disk_error_metered: "The comma went over to a metered Wi-Fi. Press again to confirm",
     jetson_disk_error_download: "The download failed. Check the Internet and try again",
+    jetson_disk_error_storage: "The comma has no room left to write to, so the SSD was not erased. Free some space and try again",
     jetson_disk_error_waited: "Stopped after waiting too long",
     jetson_disk_error_lost: "The SSD disconnected. Check the cable and plug it in again",
     jetson_disk_error_unreliable: "The SSD does not return what was written. The SSD or the enclosure may be faulty",
