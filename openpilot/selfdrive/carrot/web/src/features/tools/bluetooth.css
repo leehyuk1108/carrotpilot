@@ -96,6 +96,10 @@
 .carrot-bt-dialog .bt-row--switch:active { background-color: var(--bt-fill); }
 .carrot-bt-dialog .bt-row--switch:disabled, .carrot-bt-dialog .bt-switch:disabled { opacity: 0.45; cursor: default; }
 
+/* a switch that belongs to the row above it: no line between the two */
+.carrot-bt-dialog .bt-list .bt-row + .bt-row--of { min-height: 0; padding-top: 4px; }
+.carrot-bt-dialog .bt-list .bt-row + .bt-row--of::before { content: none; }
+
 /* buttons */
 .carrot-bt-dialog .bt-pill {
   display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; height: 34px; padding: 0 15px;

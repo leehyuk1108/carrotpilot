@@ -1,126 +1,115 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { createPhoneDoor } from "../src/features/tools/phone_door.js";
 
-// A page just big enough for the row: elements with children, text, classes and a click.
-class El {
-  constructor(tag) { Object.assign(this, { tag, childNodes: [], dataset: {}, own: "", attributes: {}, className: "", isConnected: true, hidden: false }); }
-  get classList() { return { toggle: () => {} }; }
-  get textContent() { return this.own + this.childNodes.map((c) => c.textContent).join("|"); }
-  set textContent(v) { this.own = String(v); this.childNodes = []; }
-  append(...c) { this.childNodes.push(...c); }
-  replaceChildren(...c) { this.childNodes = c; }
-  setAttribute(k, v) { this.attributes[k] = v; }
-  getClientRects() { return [1]; }
-  all(className) { return [...(this.className.split(" ").includes(className) ? [this] : []), ...this.childNodes.flatMap((c) => c.all(className))]; }
+const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
+const FOLD = { address: "AA:BB:CC:00:11:22", name: "Fold", paired: true, bonded: true, phone: true };
+const OLD = { ...FOLD, address: "AA:BB:CC:00:11:33", name: "Old" };
+const NONE = { ok: true, supported: true, started: true, stationary: true, board: true, parked: true, address: null, state: "unregistered" };
+
+function element(tag, text, className) {
+  return { tag, className, own: text ?? "", children: [], dataset: {}, attributes: {}, append(...c) { this.children.push(...c); },
+    setAttribute(k, v) { this.attributes[k] = v; }, get text() { return [this.own, ...this.children.map((c) => c.text)].filter(Boolean).join("|"); } };
 }
 
-const NONE = { ok: true, supported: true, started: true, stationary: true, board: true, parked: true, registered: false, state: "unregistered", name: null };
-const PHONE = { address: "AA:BB:CC:00:11:22", name: "Fold" };
-
-async function show(change = {}, answers = {}) {
-  let first = null;
-  const page = { status: { ...NONE, ...change }, posts: [] };
-  globalThis.document = { createElement: (t) => new El(t), hidden: false };
-  globalThis.requestAnimationFrame = (f) => { first = f; };
-  const timer = globalThis.setTimeout;
-  globalThis.setTimeout = () => 0;
+async function sheet(change = {}, answers = {}) {
+  const page = { status: { ...NONE, ...change }, posts: [], drawn: [] };
   globalThis.fetch = async (url, options) => {
     if (page.down) throw new TypeError("offline");
-    const operation = url.split("/api/phone-doors")[1].slice(1);
-    if (operation) page.posts.push([operation, JSON.parse(options.body)]);
-    const data = operation ? answers[operation] || { ok: true } : page.status;
+    const operation = url.split("/api/phone-doors")[1].slice(1), data = operation ? answers[operation] || { ok: true } : page.status;
+    if (operation) {
+      page.posts.push([operation, JSON.parse(options.body).address]);
+      if (data.ok) page.status = { ...page.status, address: operation === "register" ? JSON.parse(options.body).address : null, state: "starting" };
+    }
     return { ok: data.ok, json: async () => data };
   };
-  const { mountPhoneDoor } = await import("../src/features/settings/phone_door.js");
-  const root = new El("div");
-  mountPhoneDoor(root, "ko");
-  page.settle = () => new Promise((r) => setImmediate(r));
-  first?.();
-  await page.settle();
-  globalThis.setTimeout = timer;
-  page.root = root;
-  page.poll = async () => { globalThis.setTimeout = () => 0; first(); await page.settle(); globalThis.setTimeout = timer; };
-  page.text = (c) => root.all(c).map((e) => e.textContent);
-  page.press = async (label) => {
-    const found = [...root.all("obd-device__pill"), ...root.all("obd-device__link")].filter((b) => b.textContent === label);
-    assert.equal(found.length, 1, label);
-    globalThis.setTimeout = () => 0;
-    await found[0].onclick();
-    await page.settle();
-    globalThis.setTimeout = timer;
-  };
+  const door = createPhoneDoor({ language: "ko", element, run: async (action) => { await action(); await door.refresh(); },
+    render: () => page.drawn.push(door.row(FOLD).text) });
+  Object.assign(page, { door, row: (d = FOLD) => door.row(d), tap: (d = FOLD) => door.row(d).onclick() });
+  await door.refresh();
   return page;
 }
+const on = (page, device) => page.row(device).attributes["aria-checked"] === "true";
 
-test("it is there only for a GM car with a registered board", async () => {
-  for (const change of [{ board: false }, { supported: false }]) assert.equal((await show(change)).root.childNodes[0].hidden, true);
-  assert.equal((await show()).root.childNodes[0].hidden, false);
-  globalThis.__CARROT_BOOTSTRAP__ = { remoteAccess: true };
-  assert.equal((await show()).root.childNodes.length, 0);
-  delete globalThis.__CARROT_BOOTSTRAP__;
+test("the switch is there for paired phones only, on a car whose doors the comma can work", async () => {
+  const page = await sheet();
+  assert.equal(on(page), false);
+  for (const change of [{ paired: false }, { bonded: false }, { phone: false }]) assert.equal(page.row({ ...FOLD, ...change }), null);
+  for (const change of [{ board: false }, { supported: false }]) assert.equal((await sheet(change)).row(), null);
+  const down = await sheet();
+  down.down = true;
+  await down.door.refresh();
+  assert.ok(down.row(), "a read that failed does not make it blink");
+  const never = createPhoneDoor({ language: "ko", element });
+  await never.refresh();
+  assert.equal(never.row(FOLD), null);
 });
 
-test("a phone is registered with the ignition on in P, after choosing and confirming it", async () => {
-  const off = await show({ parked: false });
-  assert.deepEqual(off.text("obd-device__pill"), []);
-  assert.match(off.text("obd-device__note").join(), /시동을 켜고 P에/);
-
-  const page = await show({}, { phones: { ok: true, phones: [PHONE] } });
-  assert.deepEqual(page.text("obd-device__pill"), ["폰 등록"]);
-  await page.press("폰 등록");
-  assert.deepEqual(page.text("obd-device__name"), ["Fold"]);
-  await page.press("선택");
-  assert.match(page.text("obd-device__question")[0], /이 폰으로/);
-  assert.equal(page.posts.length, 1);
-  page.status = { ...NONE, registered: true, state: "near", name: "Fold" };
-  await page.press("등록");
-  assert.deepEqual(page.posts, [["phones", {}], ["register", { address: PHONE.address }]]);
-  assert.match(page.text("obd-device__notice")[0], /등록했어요/);
-  assert.deepEqual([page.text("obd-device__sub"), page.text("obd-device__link")], [["폰이 보임|Fold"], ["등록 해제"]]);
+test("one tap makes a phone the one that opens the car, and another phone takes over", async () => {
+  const page = await sheet();
+  await page.tap();
+  assert.deepEqual(page.posts, [["register", FOLD.address]]);
+  assert.match(page.drawn[0], /확인하고 있어요/);
+  assert.deepEqual([on(page), on(page, OLD)], [true, false]);
+  await page.tap(OLD);
+  assert.deepEqual([on(page), on(page, OLD)], [false, true]);
+  page.status = { ...page.status, state: "near" };
+  await page.door.refresh();
+  assert.match(page.row(OLD).text, /폰이 보임/);
+  assert.doesNotMatch(page.row().text, /폰이/);
 });
 
-test("why it did not work is said, and nothing stays half chosen", async () => {
-  const page = await show({}, { phones: { ok: true, phones: [PHONE] }, register: { ok: false, error: "app" } });
-  await page.press("폰 등록");
-  await page.press("선택");
-  await page.press("등록");
-  assert.match(page.text("obd-device__notice")[0], /My Traverse Next 앱을 열어/);
-  assert.deepEqual(page.text("obd-device__pill"), ["폰 등록"]);
-  const empty = await show({}, { phones: { ok: true, phones: [] } });
-  await empty.press("폰 등록");
-  assert.match(empty.text("obd-device__notice")[0], /짝지은 폰이 없어요/);
-});
-
-test("forgetting asks once, and can be left", async () => {
-  const page = await show({ registered: true, state: "driving", name: "Fold" });
-  await page.press("등록 해제");
-  await page.press("취소");
+test("out of P a phone cannot be switched on, and the row says what it takes", async () => {
+  const page = await sheet({ parked: false });
+  assert.match(page.row().text, /걸어오면.*시동을 켜고 P에/);
+  await page.tap();
   assert.equal(page.posts.length, 0);
-  await page.press("등록 해제");
-  page.status = { ...NONE };
-  await page.press("등록 해제");
-  assert.deepEqual(page.posts, [["forget", {}]]);
-  assert.match(page.text("obd-device__notice")[0], /해제했어요/);
+  assert.match(page.row().children[0].children[1].className, /is-warn/);
+  page.status = { ...page.status, parked: true };
+  await page.door.refresh();
+  assert.doesNotMatch(page.row().text, /시동/);
 });
 
-test("starting to drive takes the list away, and a comma that does not answer hides the row", async () => {
-  const page = await show({}, { phones: { ok: true, phones: [PHONE] } });
-  await page.press("폰 등록");
-  page.status = { ...NONE, parked: false };
-  await page.poll();
-  assert.deepEqual(page.text("obd-device__pill"), []);
-  page.down = true;
-  await page.poll();
-  assert.equal(page.root.childNodes[0].hidden, true);
+test("switching off where it cannot be switched on again takes a second tap", async () => {
+  const page = await sheet({ parked: false, address: FOLD.address, state: "near" });
+  await page.tap();
+  assert.equal(page.posts.length, 0);
+  assert.match(page.row().text, /한 번 더/);
+  const now = Date.now;
+  Date.now = () => now() + 9000;
+  assert.doesNotMatch(page.row().text, /한 번 더/);
+  await page.tap();
+  assert.equal(page.posts.length, 0, "the first tap is forgotten after a while");
+  Date.now = now;
+  await page.tap();
+  assert.deepEqual(page.posts, [["forget", FOLD.address]]);
+  assert.equal(on(page), false);
+  const parked = await sheet({ address: FOLD.address, state: "near" });
+  await parked.tap();
+  assert.equal(parked.posts.length, 1);
 });
 
-test("every state and server error has its words in all three languages", () => {
-  const source = readFileSync(new URL("../src/features/settings/phone_door.js", import.meta.url), "utf8");
-  const text = new Function(source.slice(source.indexOf("const text ="), source.indexOf("async function request")) + "return text;")();
-  const server = readFileSync(new URL("../../server/features/phone_doors.py", import.meta.url), "utf8");
-  const errors = [...server.matchAll(/Rejected\((?:"(\w+)" if [^"]* else )?"(\w+)"\)/g)].flatMap((m) => [m[1], m[2]].filter(Boolean));
-  assert.ok(errors.length >= 10 && errors.includes("insecure") && errors.includes("unreachable"));
-  for (const language of ["en", "zh"]) assert.deepEqual(Object.keys(text[language]), Object.keys(text.ko));
-  for (const key of [...errors, "storage", "near", "away", "driving", "starting", "unregistered"]) assert.ok(text.ko[key], key);
+test("why it did not work is said under the phone it was tried with", async () => {
+  const page = await sheet({ address: OLD.address, state: "near" }, { register: { ok: false, error: "app" } });
+  await page.tap();
+  assert.match(page.row().text, /My Traverse Next 앱을/);
+  assert.doesNotMatch(page.row(OLD).text, /My Traverse/);
+  assert.deepEqual([on(page), on(page, OLD)], [false, true]);
+});
+
+test("every server error has its words in both languages", () => {
+  const source = read("../src/features/tools/phone_door.js");
+  const words = new Function(source.slice(source.indexOf("const WORDS ="), source.indexOf("const SURE_MS")) + "return WORDS;")();
+  const errors = [...read("../../server/features/phone_doors.py").matchAll(/Rejected\((?:"(\w+)" if [^"]* else )?"(\w+)"\)/g)].flatMap((m) => [m[1], m[2]].filter(Boolean));
+  assert.ok(errors.length >= 9 && errors.includes("insecure") && errors.includes("unreachable"));
+  assert.deepEqual(Object.keys(words.en), Object.keys(words.ko));
+  for (const key of [...errors, "storage", "near", "away"]) assert.ok(words.ko[key], key);
+});
+
+test("the sheet draws the switch under its phone, and again whenever it changes", () => {
+  const source = read("../src/features/tools/bluetooth.js");
+  assert.match(source, /phones\.flatMap\(d => \[deviceRow\(d\), door\.row\(d\)\]/);
+  assert.match(source, /door: door\.signature\(\)/);
+  assert.doesNotMatch(read("../src/features/settings/connected_devices.js"), /phone_door/i);
 });

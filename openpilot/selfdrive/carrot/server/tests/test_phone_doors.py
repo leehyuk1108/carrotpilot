@@ -77,14 +77,12 @@ def errors(rig, *steps):
 
 
 def test_register_sees_the_phone_and_its_app_first(rig):
-  before, listed, done, after = play(rig, (None, {}), ("phones", {}), ("register", {"address": A.lower()}), (None, {}))
+  before, done, after = play(rig, (None, {}), ("register", {"address": A.lower()}), (None, {}))
   assert before[1] == {"ok": True, "supported": True, "started": True, "stationary": False, "board": True, "parked": True,
-                       "registered": False, "state": "unregistered", "name": None}
-  assert listed == (200, {"ok": True, "phones": [{"address": A, "name": "Fold"}]})   # 짝지은 폰만
+                       "address": None, "state": "unregistered"}
   assert done == (200, {"ok": True}) and rig.asked == [("link", A), ("app", A)]
   assert settings.registered() == A and settings.profile()[0] == {"near": -15, "far": -20, "thresholdRevision": 0}
-  assert (after[1]["registered"], after[1]["state"], after[1]["name"]) == (True, "starting", "Fold")
-  assert A not in json.dumps(after[1])
+  assert (after[1]["address"], after[1]["state"]) == (A, "starting")
 
 
 @pytest.mark.parametrize("change,error", [
@@ -100,7 +98,7 @@ def test_what_keeps_a_phone_from_being_registered(rig, change, error):
 
 def test_no_board_no_phone(rig):
   (rig.home / "key").unlink()
-  assert errors(rig, ("phones", {}), ("register", {"address": A})) == ["board", "board"]
+  assert errors(rig, ("register", {"address": A})) == ["board"]
 
 
 def test_a_phone_that_answers_late_is_waited_for(rig):
@@ -117,11 +115,30 @@ def test_leaving_p_during_the_check_ends_it(rig):
   assert errors(rig, ("register", {"address": A})) == ["changed"] and settings.registered() is None
 
 
-def test_another_phone_only_after_the_first_is_forgotten(rig):
+def test_another_phone_takes_over_only_when_it_has_proved_itself(rig):
+  new = "AA:BB:CC:00:11:55"
+  rig.devices.append(device(new, "New"))
+  settings.register(A)
+  rig.levels = None
+  assert errors(rig, ("register", {"address": new})) == ["app"] and settings.registered() == A
+  rig.levels, rig.standing = [1] * 16, False
+  assert errors(rig, ("register", {"address": new})) == ["ignition"] and settings.registered() == A
+  rig.standing = True
+  assert errors(rig, ("register", {"address": new})) == [None] and settings.registered() == new
+
+
+def test_the_phone_that_is_registered_keeps_its_sensitivity(rig):
+  settings.register(A)
+  settings.set_sensitivity(4)
+  rig.standing = False   # 이미 그 폰이면 할 일이 없으니 시동도 묻지 않는다
+  assert errors(rig, ("register", {"address": A})) == [None] and settings.sensitivity() == 4 and rig.asked == []
+
+
+def test_a_phone_forgotten_meanwhile_is_not_replaced(rig):
   rig.devices.append(device("AA:BB:CC:00:11:55", "New"))
-  steps = (("register", {"address": A}), ("register", {"address": "AA:BB:CC:00:11:55"}), ("phones", {}), ("forget", {}),
-           ("register", {"address": "AA:BB:CC:00:11:55"}))
-  assert errors(rig, *steps) == [None, "changed", "changed", None, None] and settings.registered() == "AA:BB:CC:00:11:55"
+  settings.register(A)
+  rig.reading = lambda: settings.forget() or -4
+  assert errors(rig, ("register", {"address": "AA:BB:CC:00:11:55"})) == ["changed"] and settings.registered() is None
 
 
 def test_forgetting_works_at_any_time(rig):
@@ -146,9 +163,7 @@ def test_state_follows_the_live_signal(rig):
     return lambda: settings.publish(0, None, status)
   out = play(rig, *[s for status in ("received", "not_seen", "park_required", "link_error") for s in ((told(status), 0), (None, {}))])
   assert [a[1]["state"] for a in out] == ["near", "away", "driving", "starting"]
-  assert rig.snapshots == 1   # 이름은 한 번만 묻는다
-  rig.radio, rig.snapshots = False, 0
-  assert [a[1]["name"] for a in play(rig, (None, {}), (None, {}))] == ["", ""] and rig.snapshots == 1
+  assert rig.snapshots == 0   # 화면이 1초마다 읽으므로 블루투스에는 묻지 않는다
 
 
 def test_it_is_not_reachable_from_outside():
@@ -159,9 +174,9 @@ def test_it_is_not_reachable_from_outside():
 def test_standing_is_the_managers_word(rig, tmp_path, monkeypatch):
   monkeypatch.setattr(monitor, "STANDING_STATE", tmp_path / "parked.json")
   monkeypatch.setattr(api, "standing", monitor.standing)
-  assert errors(rig, ("phones", {})) == ["ignition"]
+  assert errors(rig, ("register", {"address": A})) == ["ignition"]
   (tmp_path / "parked.json").write_text(json.dumps({"t": time.monotonic(), "parked": True}))
-  assert errors(rig, ("phones", {})) == [None]
+  assert errors(rig, ("register", {"address": A})) == [None]
   assert doors.PRIVATE_DIR == monitor.PRIVATE_DIR
 
 

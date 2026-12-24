@@ -1,4 +1,5 @@
 import { mappingButtons, gestureToken, splitGesture, learnEvents, REMOTE_ACTIONS } from "./bluetooth_mapping.js";
+import { createPhoneDoor } from "./phone_door.js";
 
 const WORDS = {
   ko: {
@@ -93,7 +94,7 @@ const isPhone = (device) => device.phone ?? device.icon === "phone";   // the se
 const hasNavdyApp = (device) => (device.uuids || []).some(uuid => String(uuid).toLowerCase() === NAVDY_PHONE_UUID);
 const DEFAULTS = { up: "accelCruise", down: "decelCruise", left: "laneLeft", right: "laneRight", center: "paddleDecel", "1": "gapAdjustCruise", "2": "none" };
 const ACTIONS = REMOTE_ACTIONS;
-let dialog, state, selected, draft, timer, listSignature, busy = false, promptId, dirty = false;
+let dialog, state, door, selected, draft, timer, listSignature, busy = false, promptId, dirty = false;
 const lang = () => (typeof LANG !== "undefined" && LANG === "ko" ? "ko" : "en");
 const t = (key) => MORE[lang()][key] ?? WORDS[lang()][key] ?? key;
 const fill = (text, values) => text.replace(/\{(\w+)\}/g, (_, key) => values[key] ?? "");
@@ -228,13 +229,13 @@ function deviceRow(device) {
 }
 function renderLists() {
   const devices = [...state.devices].sort((a, b) => Number(isPhone(b)) - Number(isPhone(a)) || (a.name || "~").localeCompare(b.name || "~") || a.address.localeCompare(b.address));
-  const signature = JSON.stringify({ navdy: state.navdy, grabbed: state.runtime.grabbed, config: state.config.devices,
+  const signature = JSON.stringify({ door: door.signature(), navdy: state.navdy, grabbed: state.runtime.grabbed, config: state.config.devices,
     devices: devices.map(d => [d.address, d.name, d.paired, d.bonded, d.connected, d.battery, d.icon, d.phone, hasNavdyApp(d)]) });
   if (signature === listSignature) return;
   listSignature = signature;
   const phones = devices.filter(d => d.paired && isPhone(d)), others = devices.filter(d => d.paired && !isPhone(d));
   const nearby = devices.filter(d => !d.paired && d.name), nameless = devices.filter(d => !d.paired && !d.name).length;
-  part("phones").replaceChildren(...phones.map(deviceRow));
+  part("phones").replaceChildren(...phones.flatMap(d => [deviceRow(d), door.row(d)].filter(Boolean)));
   part("others").replaceChildren(...others.map(deviceRow)); part("othersSection").hidden = !others.length;
   part("nearby").replaceChildren(...nearby.map(deviceRow)); part("nearby").hidden = !nearby.length;
   part("nearbyNote").textContent = !nearby.length ? t("nearbyEmpty") : nameless ? fill(t("nameless"), { n: nameless }) : "";
@@ -265,7 +266,7 @@ function renderPrompt() {
 }
 async function refresh() {
   if (!dialog?.open) return;
-  state = await api();
+  [state] = await Promise.all([api(), door.refresh()]);
   const adapter = state.adapters?.[0], scanning = state.adapters?.some(a => a.discovering);
   part("meta").textContent = [adapter?.name, state.available ? t(scanning ? "scanning" : "ready") : t("unavailable")].filter(Boolean).join(" · ");
   part("status").textContent = state.runtime.stationary ? "" : t("blocked");
@@ -303,6 +304,7 @@ async function refresh() {
 function open() {
   if (dialog?.open) return;
   dialog?.remove(); state = selected = draft = promptId = listSignature = null; dirty = false; seenEvents = new Set();
+  door = createPhoneDoor({ language: lang(), element, run, render: renderLists });
   dialog = element("dialog", null, "carrot-bt-dialog"); dialog.setAttribute("aria-label", t("title"));
   const sheet = dialog;   // this sheet, for handlers that may run after another one opened
   const head = element("header", null, "bt-head"), titles = element("div");
