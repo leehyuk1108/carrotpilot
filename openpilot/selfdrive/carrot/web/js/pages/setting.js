@@ -392,6 +392,7 @@ function syncSettingSheetInactive(row) {
     note.remove();
   }
   if (state.reset) state.reset.disabled = Boolean(reason);
+  state.switchNode?.querySelectorAll("button").forEach((button) => { button.disabled = Boolean(reason); });
 }
 
 // In a group's list the rows with no effect collect, folded, at the end of their card. A row that turns useful
@@ -1035,10 +1036,15 @@ function formatSettingDisplayValue(p, value) {
   if (p?.name === "SoundVolumeAdjust" && Number(value) === -1) {
     return getUIText("automatic", "Automatic");
   }
-  // A parameter can name the value that means "automatic" with "auto_value" in carrot_settings.json.
-  const autoValue = findSettingItemByName(String(p?.name || "").trim())?.item?.auto_value;
-  if (autoValue !== undefined && String(value ?? "").trim() !== "" && Number(value) === Number(autoValue)) {
-    return getUIText("automatic", "Automatic");
+  // A parameter can name the value that means "automatic" ("auto_value") or "off" ("off_value") in carrot_settings.json.
+  const declared = findSettingItemByName(String(p?.name || "").trim())?.item;
+  if (String(value ?? "").trim() !== "") {
+    if (declared?.auto_value !== undefined && Number(value) === Number(declared.auto_value)) {
+      return getUIText("automatic", "Automatic");
+    }
+    if (declared?.off_value !== undefined && Number(value) === Number(declared.off_value)) {
+      return getUIText("setting_value_off", "Off");
+    }
   }
   if (String(p?.name || "") === "SoundLanguageSetting") {
     return getSoundLanguageSettingOptionLabel(value);
@@ -1054,6 +1060,13 @@ function formatSettingDisplayValue(p, value) {
   return unit ? `${text}${unit}` : text;
 }
 
+// The lowest real number: where the lowest value means automatic or off, the range is said without it.
+function settingRangeStart(p) {
+  const min = Number(p?.min);
+  const special = p?.auto_value ?? p?.off_value;
+  return special !== undefined && Number(special) === min && Number.isInteger(min) && Number(p?.max) > min ? min + 1 : p?.min;
+}
+
 function formatSettingRangeMeta(p) {
   if (String(p?.name || "") === "SoundLanguageSetting") {
     return "";
@@ -1062,7 +1075,7 @@ function formatSettingRangeMeta(p) {
     return `${getUIText("default_value", "Default")}: ${formatSettingDisplayValue(p, p.default)}`;
   }
   // One short line (user request 2026-11-26: "the values should be visible at a glance"), was min=…, max=…, default=…
-  return `${getUIText("setting_range", "Range")} ${formatSettingDisplayValue(p, p?.min)}~${formatSettingDisplayValue(p, p?.max)}`
+  return `${getUIText("setting_range", "Range")} ${formatSettingDisplayValue(p, settingRangeStart(p))}~${formatSettingDisplayValue(p, p?.max)}`
     + ` · ${getUIText("setting_default_short", "Default")} ${formatSettingDisplayValue(p, p?.default)}`;
 }
 
@@ -1150,6 +1163,7 @@ let settingSheetPopstateBound = false;
 function closeSettingSheet(options = {}) {
   const state = settingSheetState;
   if (!state) return;
+  state.settleRuler?.();
   settingSheetState = null;
   state.restore();
   document.removeEventListener("keydown", state.onKey, true);
@@ -1172,9 +1186,10 @@ function renderSettingSheetRuler(state, value) {
   if (!ruler || ruler.hidden) return;
   const item = state.item;
   const step = settingSheetRulerStep(state);
-  const min = Number(item.min);
+  const min = Number(settingRangeStart(item));  // automatic / off at the low end is the switch's, not a tick
   const max = Number(item.max);
-  const current = Number(value);
+  // While the ruler moves it is drawn where the finger (or the roll) is, between the steps too.
+  const current = Number(state.rulerAt ?? value);
   const ticks = ruler.querySelector(".setting-sheet__ticks");
   if (!ticks || !Number.isFinite(current)) return;
   const width = ruler.clientWidth || 360;
@@ -1201,7 +1216,7 @@ function renderSettingSheetRuler(state, value) {
     }
   }
   const fallback = Number(item.default);
-  if (Number.isFinite(fallback)) {
+  if (Number.isFinite(fallback) && !(fallback < min)) {
     const left = ((fallback - current) / step) * SETTING_RULER_PX;
     if (Math.abs(left) < width / 2) {
       const dot = document.createElement("span");
@@ -1225,7 +1240,118 @@ function syncSettingSheet(row, value) {
   const changed = row.classList.contains("is-changed");
   state.sheet.classList.toggle("is-changed", changed);
   if (state.reset) state.reset.hidden = !changed;
-  renderSettingSheetRuler(state, value);
+  const shown = syncSettingSheetSwitch(state, value);
+  renderSettingSheetRuler(state, shown);
+}
+
+// The switch above a number whose lowest (or middle) value means automatic or off. Off: the number below is greyed,
+// shows what it would start with and cannot be touched. Returns the value the ruler stands on.
+function syncSettingSheetSwitch(state, value) {
+  if (!state.switchNode) return value;
+  const { item, sheet } = state;
+  // A drag across the special value in the middle of a range (-120 … 120) must not take the ruler from the finger.
+  const off = state.rulerAt === undefined && carrotSettingsRuntime.valueSwitch.isOff(item, value);
+  if (!off && state.rulerAt === undefined) state.switchRemembered = Number(value);
+  state.switchOff = off;
+  sheet.classList.toggle("is-switched-off", off);
+  state.switchNode.querySelectorAll("button").forEach((button) => {
+    const checked = (button.dataset.switch === "on") !== off;
+    button.setAttribute("aria-checked", checked ? "true" : "false");
+    button.tabIndex = checked ? 0 : -1;
+  });
+  sheet.querySelectorAll(".setting-sheet__control, .setting-sheet__ruler, .setting-sheet__tools")
+    .forEach((node) => { node.inert = off; });
+  const start = off ? settingSheetSwitchStart(state) : null;
+  const spec = state.switchSpec;
+  const startText = start === null ? "" : formatSettingDisplayValue(item, start);
+  let note = "";
+  if (!off) {
+    // A line in both states, so the sheet does not change height under the finger.
+    note = spec.kind === "auto"
+      ? getUIText("setting_switch_manual_note", "Uses the number below.")
+      : getUIText("setting_switch_on_note", "On, with the number below.");
+  } else if (spec.kind === "auto") {
+    const language = LANG === "zh" ? "zh" : (LANG === "ko" ? "ko" : "en");
+    note = spec.note?.[language] || spec.note?.en || getUIText("setting_switch_auto_note", "Set automatically.");
+  } else {
+    note = start === null
+      ? getUIText("setting_switch_off_ask", "Off. Turning it on asks for the number.")
+      : getUIText("setting_switch_off_note", "Off. Turning it on starts at {value}.", { value: startText });
+  }
+  if (state.switchNote.textContent !== note) state.switchNote.textContent = note;
+  if (off) {
+    const valueNode = sheet.querySelector(".setting-sheet__control .val");
+    if (valueNode) valueNode.textContent = startText || "–";
+  }
+  return start ?? value;
+}
+
+function settingSheetSwitchStart(state) {
+  return carrotSettingsRuntime.valueSwitch.pickOnValue(state.item, {
+    remembered: state.switchRemembered,
+    changes: state.switchChanges,
+  });
+}
+
+function createSettingSheetSwitch(state, options) {
+  const spec = carrotSettingsRuntime.valueSwitch.describe(state.item);
+  if (!spec || options.controlKind !== "stepper" || typeof options.commitValue !== "function") return;
+  const node = document.createElement("div");
+  node.className = "setting-sheet__switch";
+  node.setAttribute("role", "radiogroup");
+  node.setAttribute("aria-label", options.title || state.item.name);
+  const labels = spec.kind === "auto"
+    ? { off: getUIText("automatic", "Automatic"), on: getUIText("setting_switch_manual", "Manual") }
+    : { off: getUIText("setting_value_off", "Off"), on: getUIText("setting_value_on", "On") };
+  const buttons = ["off", "on"].map((key) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.setAttribute("role", "radio");
+    button.dataset.switch = key;
+    button.textContent = labels[key];
+    button.onclick = () => applySettingSheetSwitch(state, key === "on", options);
+    return button;
+  });
+  node.append(...buttons);
+  node.addEventListener("keydown", (event) => {
+    if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return;
+    event.preventDefault();
+    buttons.find((button) => button.getAttribute("aria-checked") !== "true")?.focus();
+  });
+  const note = document.createElement("p");
+  note.className = "setting-sheet__switch-note";
+  note.setAttribute("role", "status");
+  state.sheet.querySelector(".setting-sheet__control").before(node, note);
+  state.sheet.classList.add("has-switch");
+  state.switchSpec = spec;
+  state.switchNode = node;
+  state.switchNote = note;
+  // The last number in use comes from the change history, so it is the same on every phone and browser.
+  state.switchHistory = Promise.resolve(options.loadChanges?.()).then((changes) => {
+    state.switchChanges = changes;
+    if (settingSheetState === state && state.switchOff) syncSettingSheet(state.row, state.valueNode?.dataset.rawValue);
+  }).catch(() => {});
+}
+
+async function applySettingSheetSwitch(state, on, options) {
+  if (state.switchBusy || on !== state.switchOff) return;
+  state.switchBusy = true;
+  state.switchNode.setAttribute("aria-busy", "true");
+  try {
+    if (!on) {
+      state.stopRuler?.();
+      await options.commitValue(state.switchSpec.value);
+      return;
+    }
+    await Promise.race([state.switchHistory, new Promise((resolve) => window.setTimeout(resolve, 1500))]);
+    const start = settingSheetSwitchStart(state);
+    if (settingSheetState !== state) return;
+    if (start === null) await options.askValue?.();
+    else await options.commitValue(start);
+  } finally {
+    state.switchBusy = false;
+    state.switchNode.removeAttribute("aria-busy");
+  }
 }
 
 function openSettingSheet(options) {
@@ -1316,7 +1442,10 @@ function openSettingSheet(options) {
     reset.textContent = getUIText("setting_sheet_reset", "Reset to default ({value})", {
       value: formatSettingRowValue(item, item.default),
     });
-    reset.onclick = () => onReset();
+    reset.onclick = () => {
+      settingSheetState?.stopRuler?.();
+      onReset();
+    };
     acts.appendChild(reset);
   }
   acts.appendChild(detail);
@@ -1365,7 +1494,7 @@ function openSettingSheet(options) {
   const ruler = sheet.querySelector(".setting-sheet__ruler");
   if (controlKind === "stepper") {
     const range = Number.isFinite(Number(item.min)) && Number.isFinite(Number(item.max))
-      ? `${formatSettingDisplayValue(item, item.min)}–${formatSettingDisplayValue(item, item.max)}`
+      ? `${formatSettingDisplayValue(item, settingRangeStart(item))}–${formatSettingDisplayValue(item, item.max)}`
       : "";
     meta.textContent = [defaultLabel, range].filter(Boolean).join(" · ");
     ruler.hidden = false;
@@ -1420,6 +1549,8 @@ function openSettingSheet(options) {
   const valueNode = ctrl.querySelector(".val");
   const current = valueNode?.dataset.rawValue ?? item.default;
   const inactive = row.classList.contains("setting--inactive");
+  settingSheetState.valueNode = valueNode;
+  createSettingSheetSwitch(settingSheetState, options);
   if (!inactive && !ruler.hidden && typeof commitValue === "function") {
     bindSettingSheetRuler(settingSheetState, valueNode, commitValue);
   }
@@ -1432,46 +1563,139 @@ function openSettingSheet(options) {
   requestAnimationFrame(() => syncSettingSheet(row, valueNode?.dataset.rawValue ?? item.default));
 }
 
-// Dragging the ruler previews the value under the needle and writes it once, on release.
+// Dragging the ruler previews the value under the needle. Letting go of a fast swipe keeps it rolling: it slows down
+// and stops on a step (ruler_glide.js). The value is written once, when the ruler has come to rest.
 function bindSettingSheetRuler(state, valueNode, commitValue) {
-  const { ruler, row, item } = state;
+  const { ruler, row, item, sheet } = state;
+  const glideMath = carrotSettingsRuntime.rulerGlide;
   let drag = null;
-  const min = Number(item.min);
-  const max = Number(item.max);
-  const finish = async (event, cancelled) => {
-    if (!drag || event.pointerId !== drag.id) return;
-    const { start, preview } = drag;
-    drag = null;
-    ruler.classList.remove("is-dragging");
-    if (cancelled || preview === start) {
-      if (preview !== start) syncSettingControlState(row, start);
-      return;
-    }
-    await commitValue(preview);
-    const committed = valueNode?.dataset.committedValue;
-    if (committed !== undefined && settingValuesDiffer(committed, preview)) syncSettingControlState(row, committed);
+  let glide = null;
+  let before = null;    // the saved value the move started from
+
+  const range = (current) => carrotSettingsRuntime.valueSwitch.range(item, { current, step: settingSheetRulerStep(state) });
+  const show = (position, value) => {
+    state.rulerAt = position;
+    if (String(value) === String(valueNode?.dataset.rawValue)) renderSettingSheetRuler(state, value);
+    else syncSettingControlState(row, value);
   };
+  const rest = (value) => {
+    delete state.rulerAt;
+    ruler.classList.remove("is-dragging");
+    syncSettingControlState(row, value);
+  };
+  const endGlide = () => {
+    if (!glide) return null;
+    const { value } = glide;
+    cancelAnimationFrame(glide.raf);
+    document.removeEventListener("visibilitychange", onHide);
+    glide = null;
+    return value;
+  };
+  const commit = async (value) => {
+    const start = before;
+    before = null;
+    rest(value);
+    if (value === start) return;
+    await commitValue(value);
+    const committed = valueNode?.dataset.committedValue;
+    if (committed !== undefined && settingValuesDiffer(committed, value)) syncSettingControlState(row, committed);
+  };
+  const settle = () => {
+    const value = endGlide();
+    if (value !== null) commit(value);
+  };
+  function onHide() {
+    if (document.hidden) settle();
+  }
+  // Closing the sheet, or touching anything else in it, stops the roll and writes where it is. Reset and the switch
+  // write their own value instead: for them the roll just ends.
+  state.settleRuler = settle;
+  state.stopRuler = () => {
+    const value = endGlide();
+    if (value === null) return;
+    before = null;
+    rest(value);
+  };
+  // Chrome takes the first tap after a flick for "stop the fling" and sends no click, so that tap is clicked here.
+  let pressed = null;
+  sheet.addEventListener("pointerdown", (event) => {
+    pressed = null;
+    if (!glide || ruler.contains(event.target)) return;
+    pressed = event.target.closest?.("button") || null;
+    if (!event.target.closest?.(".setting-sheet__switch, .setting-sheet__reset")) settle();
+  }, true);
+  sheet.addEventListener("click", () => { pressed = null; }, true);
+  sheet.addEventListener("pointerup", (event) => {
+    const button = pressed;
+    if (!button?.contains(event.target)) return;
+    window.setTimeout(() => {
+      if (pressed !== button || !button.isConnected) return;
+      pressed = null;
+      if (!button.classList.contains("setting-value-arrow")) button.click();
+    }, 80);
+  }, true);
+
   ruler.addEventListener("pointerdown", (event) => {
-    const start = Number(valueNode?.dataset.rawValue ?? item.default);
-    if (!Number.isFinite(start)) return;
-    drag = { id: event.pointerId, x: event.clientX, start, preview: start };
+    if (drag) return;
+    const at = glide ? glide.position : Number(valueNode?.dataset.rawValue ?? item.default);
+    if (!Number.isFinite(at)) return;
+    const rolling = endGlide();
+    const start = rolling ?? at;
+    if (before === null) before = Number(valueNode?.dataset.rawValue ?? item.default);
+    drag = { id: event.pointerId, x: event.clientX, at, start, value: start, position: at, limits: range(start),
+      samples: [{ t: event.timeStamp, x: event.clientX }] };
     ruler.setPointerCapture?.(event.pointerId);
     ruler.classList.add("is-dragging");
   });
   ruler.addEventListener("pointermove", (event) => {
     if (!drag || event.pointerId !== drag.id) return;
+    drag.samples.push({ t: event.timeStamp, x: event.clientX });
+    if (drag.samples.length > 24) drag.samples.shift();
     const step = settingSheetRulerStep(state);
-    const steps = Math.round((drag.x - event.clientX) / SETTING_RULER_PX);
-    let next = drag.start + steps * step;
-    if (Number.isFinite(min)) next = Math.max(min, next);
-    if (Number.isFinite(max)) next = Math.min(max, next);
-    next = Number(next.toFixed(6));
-    if (next === drag.preview) return;
-    drag.preview = next;
-    syncSettingControlState(row, next);
+    const from = drag.at + ((drag.x - event.clientX) / SETTING_RULER_PX) * step;
+    Object.assign(drag, glideMath.dragAt({ from, start: drag.start, step, ...drag.limits }));
+    show(drag.position, drag.value);
   });
-  ruler.addEventListener("pointerup", (event) => { finish(event, false); });
-  ruler.addEventListener("pointercancel", (event) => { finish(event, true); });
+  ruler.addEventListener("pointerup", (event) => {
+    if (!drag || event.pointerId !== drag.id) return;
+    const done = drag;
+    drag = null;
+    ruler.classList.remove("is-dragging");
+    if (done.position === done.at && done.value === done.start && done.at === done.start) {
+      commit(done.value);
+      return;
+    }
+    const plan = glideMath.plan({
+      from: done.position,
+      start: done.start,
+      step: settingSheetRulerStep(state),
+      speedPx: glideMath.releaseSpeed(done.samples, event.timeStamp),
+      pxPerStep: SETTING_RULER_PX,
+      reducedMotion: Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches),
+      ...done.limits,
+    });
+    const current = { value: done.value, position: done.position, raf: 0, began: null };
+    glide = current;
+    document.addEventListener("visibilitychange", onHide);
+    const frame = (time) => {
+      if (glide !== current) return;
+      if (current.began === null) current.began = time;
+      const now = glideMath.at(plan, plan.duration > 0 ? time - current.began : 1);
+      current.value = now.value;
+      current.position = now.position;
+      show(now.position, now.value);
+      if (now.done) settle();
+      else current.raf = requestAnimationFrame(frame);
+    };
+    current.raf = requestAnimationFrame(frame);
+  });
+  ruler.addEventListener("pointercancel", (event) => {
+    if (!drag || event.pointerId !== drag.id) return;
+    drag = null;
+    const start = before;
+    before = null;
+    rest(start);
+  });
 }
 
 // Booleans come back from params as True/False and sit in the catalog as 1/0; compare both as numbers, or a switch
@@ -3838,7 +4062,15 @@ async function renderItems(group, options = {}) {
       });
     }
 
-    async function commitSettingValue(next, commitOptions = {}) {
+    // One write at a time per row, in the order they were made: a roll that ends as + is pressed writes twice.
+    let settingWrites = Promise.resolve();
+    function commitSettingValue(next, commitOptions = {}) {
+      const write = settingWrites.then(() => writeSettingValue(next, commitOptions));
+      settingWrites = write.catch(() => {});
+      return write;
+    }
+
+    async function writeSettingValue(next, commitOptions = {}) {
       // Every way of writing a value (sheet, reset, popular value, history undo, keyboard) ends here.
       if (el.classList?.contains("setting--inactive")) {
         syncSettingControlState(el, val.dataset.committedValue ?? p.default);
@@ -3939,18 +4171,23 @@ async function renderItems(group, options = {}) {
         getValue: () => Number(val.dataset.rawValue),
         getFallback: () => Number(p.default),
         getStep: () => (controlConfig.unit < 1 ? controlConfig.unit : 1) * getSettingUnitValue(name),
-        getRange: () => ({ min: Number(p.min), max: Number(p.max) }),
+        getRange: () => {
+          // In the sheet the switch turns automatic / off on, so − stops above that value.
+          if (settingSheetState?.row !== el) return { min: Number(p.min), max: Number(p.max) };
+          const step = (controlConfig.unit < 1 ? controlConfig.unit : 1) * getSettingUnitValue(name);
+          return carrotSettingsRuntime.valueSwitch.range(p, { current: Number(val.dataset.rawValue), step });
+        },
         commit: (next) => commitSettingValue(Number(next.toFixed(6))),
       });
     }
 
-    async function promptSettingValue() {
+    async function promptSettingValue(options = {}) {
       const input = await appPrompt(
-        rangeMeta,
+        options.message || rangeMeta,
         {
           title: title || name,
-          defaultValue: val.dataset.rawValue ?? String(p.default),
-          placeholder: String(p.default),
+          defaultValue: options.empty ? "" : (val.dataset.rawValue ?? String(p.default)),
+          placeholder: options.empty ? "" : String(p.default),
           confirmLabel: getUIText("ok", "OK"),
           cancelLabel: getUIText("cancel", "Cancel"),
           showCancel: true,
@@ -4083,6 +4320,13 @@ async function renderItems(group, options = {}) {
           if (next === null || String(next) === String(val.dataset.committedValue ?? val.dataset.rawValue)) return;
           await commitSettingValue(next);
         },
+        askValue: () => promptSettingValue({
+          empty: true,
+          message: getUIText("setting_switch_ask", "Enter the number to use. {range}", { range: rangeMeta }),
+        }),
+        loadChanges: profile ? null : async () => (
+          await getJson(`/api/param_changes?name=${encodeURIComponent(name)}&limit=${settingContextRuntime.historyFetchLimit}`)
+        ).changes,
         onReset: async () => {
           const normalizedDefault = normalizeSettingValue(p.default);
           await commitSettingValue(normalizedDefault === null ? p.default : normalizedDefault);

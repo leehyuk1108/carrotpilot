@@ -818,6 +818,73 @@
   margin-top: 26px;
 }
 
+/* Automatic / Manual, Off / On: above a number whose one special value means that */
+.setting-sheet__switch {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  margin-top: 20px;
+  padding: 4px;
+  border-radius: 16px;
+  background: var(--set-fill);
+}
+
+.setting-sheet__switch button {
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--set-ink2);
+  font-family: inherit;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  cursor: pointer;
+  transition: background-color 0.16s ease, color 0.16s ease;
+}
+
+.setting-sheet__switch button[aria-checked="true"] {
+  background: var(--set-ink);
+  color: var(--c-sheet);
+}
+
+.setting-sheet__switch button:disabled,
+.setting-sheet__switch[aria-busy="true"] button {
+  cursor: default;
+}
+
+.setting-sheet__switch button:disabled {
+  opacity: 0.42;
+}
+
+.setting-sheet__switch-note {
+  margin: 12px 2px 0;
+  color: var(--set-ink2);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.setting-sheet.has-switch .setting-sheet__control {
+  margin-top: 20px;
+}
+
+.setting-sheet :is(.setting-sheet__control, .setting-sheet__ruler, .setting-sheet__tools) {
+  transition: opacity 0.16s ease;
+}
+
+.setting-sheet.is-switched-off :is(.setting-sheet__control, .setting-sheet__ruler, .setting-sheet__tools) {
+  opacity: 0.32;
+}
+
+.setting-sheet.has-switch.is-switched-off .setting-sheet__control--stepper .val {
+  color: var(--set-ink);
+}
+
+.setting-sheet.is-switched-off .setting-sheet__needle {
+  background: var(--set-ink);
+}
+
 /* stepper: − value + */
 .setting-sheet__control--stepper .ctrl {
   display: grid;

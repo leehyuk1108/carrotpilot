@@ -41,7 +41,7 @@
       "kind": "bundle",
       "source": "src/entries/settings.js",
       "path": "js/generated/settings.js",
-      "hash": "d600ff02683466a37e114fe4f8820060bdfccdf238be4f3e5ecdc8ff2241d328"
+      "hash": "9f069c70525c4c5f12eafa6e3feb6c4186dcd79dc0748e62fb40797e8b38078a"
     },
     {
       "id": "tools.runtime",
@@ -125,7 +125,7 @@
       "kind": "bundle",
       "source": "src/entries/settings.css",
       "path": "css/generated/settings.css",
-      "hash": "d2359266317af5cd215baf97149316641f031be996a6514d2548eb6baa654fc8"
+      "hash": "f32b444339a1c6dbfecd0383fbf1bce6757d97e4fe9594bbe87f98186926ac28"
     },
     {
       "id": "tools.styles",

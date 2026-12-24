@@ -193,7 +193,8 @@ The expert page works like this:
 - On/off items switch right in the list.
 - Tap any other row to open the value sheet from the bottom.
   - Change the value with the `−`/`+` beside the large number (hold to repeat), or tap the number to type one.
-  - You can also drag the ruler under the number. The centre needle is the current value and the small dot is the default; the value is saved when you let go.
+  - You can also drag the ruler under the number. The centre needle is the current value and the small dot is the default. Let go of a fast swipe and it keeps rolling at that speed, slows down and stops on a mark; the value is saved once, when it stops (since 2026-12-24). Touching the ruler catches it, and pressing another button or closing the sheet saves the value it is at. Hold still before letting go and it does not roll.
+  - The 39 number settings where `0` or `-1` means "automatic" or "off" (`SteerActuatorDelay` or `StopBrakeEase`, for example) have **Automatic / Manual** or **Off / On** at the top of the sheet (since 2026-12-24). While automatic or off, the number below is greyed out and cannot be touched. Switching to manual or on goes back to the last number in use (from the change history), or else to the default or a set starting value. Settings whose right number differs per car (`CustomSteerMax`, `CustomSR`) ask for it. While on, `−` and the ruler stop above the automatic or off value. The list says `Automatic` or `Off` instead of `0`. The saved value is what it always was (`0` or `-1`).
   - `Step` is how much one `−`/`+` press changes; each tap cycles it.
   - The description, the setting key, `Back to default N` and `History and guide` are in the same sheet. Choice items list their options.
   - Tap outside or press `Esc` to close.

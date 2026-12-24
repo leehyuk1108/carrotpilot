@@ -1,3 +1,10 @@
+import { planRulerGlide, releaseSpeed, rulerDragAt, rulerGlideAt } from "./ruler_glide.js";
+import {
+  isSettingSwitchedOff,
+  pickSettingSwitchValue,
+  settingSwitchRange,
+  settingValueSwitch,
+} from "./value_switch.js";
 import { mountConnectedDevices } from "./connected_devices.js";
 import { createSettingsAuxLoaders, createSettingsSnapshotLoader } from "./api.js";
 import { createSettingsAuxState } from "./aux_state.js";
@@ -144,6 +151,13 @@ export function installSettingsRuntimeFacade(target = globalThis, options = {}) 
     fingerprint: Object.freeze({ renderSummary: renderFingerprintSummary }),
     risk: Object.freeze({ level: getSettingRiskLevel, renderBadge: renderSettingRiskBadge }),
     inactive: Object.freeze({ evaluate: evaluateSettingInactive, dependencies: settingInactiveDependencies }),
+    valueSwitch: Object.freeze({
+      describe: settingValueSwitch,
+      isOff: isSettingSwitchedOff,
+      pickOnValue: pickSettingSwitchValue,
+      range: settingSwitchRange,
+    }),
+    rulerGlide: Object.freeze({ dragAt: rulerDragAt, releaseSpeed, plan: planRulerGlide, at: rulerGlideAt }),
     popular: Object.freeze({
       normalizeNumeric: normalizePopularNumericValue,
       isInRange: isPopularValueInRange,

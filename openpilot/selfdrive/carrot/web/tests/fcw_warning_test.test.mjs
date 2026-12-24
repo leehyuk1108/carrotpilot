@@ -4,7 +4,7 @@ import test from "node:test";
 import vm from "node:vm";
 
 const page = fs.readFileSync(new URL("../js/pages/setting.js", import.meta.url), "utf8");
-const start = page.indexOf("async function commitSettingValue(");
+const start = page.indexOf("let settingWrites = Promise.resolve();");
 const end = page.indexOf("function bindPopularDetailRows(", start);
 assert.ok(start >= 0 && end > start);
 
