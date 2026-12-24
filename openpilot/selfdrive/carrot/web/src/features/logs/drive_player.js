@@ -3,7 +3,7 @@
 import { planRulerGlide, releaseSpeed, rulerGlideAt } from "../settings/ruler_glide.js";
 import {
   buildDrive, countGroups, currentEvent, epochAt, formatElapsed, GROUPS, LEAD_IN_S, locate, momentAt, neighbourEvent,
-  SCENE_HALF_S, sceneAround, SPAN,
+  SCENE_HALF_S, sceneAround, SPAN, timeIn,
 } from "./drive_timeline.js";
 import { createDriveVideos } from "./drive_videos.js";
 import {
@@ -128,10 +128,10 @@ export function openDrivePlayer({
     videoUrl,
     onTime: (segment, offset) => {
       if (drag || glideFrame) return;
-      const item = drive.segments.find((candidate) => candidate.segment === segment);
-      if (!item) return;
-      time = item.start + Math.min(offset, item.duration);
-      if (item.end - time < PRELOAD_LEFT_S) preloadAfter(item);
+      const now = timeIn(drive, segment, offset);
+      if (!now) return;
+      time = now.time;
+      if (now.item.end - time < PRELOAD_LEFT_S) preloadAfter(now.item);
       paint();
     },
     onEnd: (segment) => {
@@ -273,8 +273,8 @@ export function openDrivePlayer({
     playFrame = requestAnimationFrame(follow);
     const at = videos.at();
     if (drag || glideFrame || !at.live) return;
-    const item = drive.segments.find((candidate) => candidate.segment === at.segment);
-    if (item) { time = item.start + Math.min(at.offset, item.duration); paint(); }
+    const now = timeIn(drive, at.segment, at.offset);
+    if (now) { time = now.time; paint(); }
   }
 
   let waitTimer = 0;
@@ -467,9 +467,9 @@ export function openDrivePlayer({
       keys.forEach((button_) => { button_.disabled = false; });
     }
     const at = videos.at();
-    const item = at.live && drive.segments.find((candidate) => candidate.segment === at.segment);
-    if (!item || closed) return;
-    time = item.start + Math.min(at.offset, item.duration);
+    const now = at.live && timeIn(drive, at.segment, at.offset);
+    if (!now || closed) return;
+    time = now.time;
     paint();
   }
 
@@ -484,7 +484,9 @@ export function openDrivePlayer({
       const scene = closed ? null : sceneAround(drive, time);
       if (!scene) return;
       await leaveFull();
-      await action({ ...scene, drive, length: videos.lengthOf(scene.item.segment) });
+      const at = videos.at();
+      const playedAt = at.live && at.segment === scene.item.segment ? at.offset : scene.offset;
+      await action({ ...scene, drive, playedAt, length: videos.lengthOf(scene.item.segment) });
     } catch (error) {
       showAppToast?.(error?.message || String(error), { tone: "error" });
     } finally {

@@ -83,7 +83,7 @@ test("sending the scene on screen sends its two minutes, says which moment, and 
 
   assert.match(send, /uploadDashcamSegments\(scene\.segments,/);
   assert.match(send, /sceneLabel:\s*dashcamSceneRange\(scene\)/);
-  assert.match(send, /problemAt:\s*uploadProblemAt\(item\.segment, scene\.offset/);
+  assert.match(send, /problemAt:\s*uploadProblemAt\(item\.segment, scene\.playedAt/);
   assert.doesNotMatch(send, /showProgress|showResult/);
   assert.match(dashcam, /onSend:\s*sendDashcamScene/);
   assert.match(dashcam, /if \(options\.showSuccessToast !== false\)[\s\S]*?showAppToast\(message/);

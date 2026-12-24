@@ -99,6 +99,15 @@ export function locate(drive, time) {
   return { item, offset: Math.min(item.duration, at - item.start) };
 }
 
+// The moment of the drive that a playing video shows. A video runs a little longer or shorter than its log; past the log's
+// end it is still that segment, not the next one.
+export function timeIn(drive, segment, offset) {
+  const item = drive.segments.find((candidate) => candidate.segment === segment);
+  if (!item) return null;
+  const last = item.position === drive.segments.length - 1;
+  return { item, time: Math.min(item.start + number(offset), last ? item.end : item.end - 0.001) };
+}
+
 // The time of day at a moment, from the segment's own clock (a drive may have had pieces deleted between).
 export function epochAt(drive, time) {
   const place = locate(drive, time);

@@ -14,6 +14,7 @@ import {
   momentAt,
   neighbourEvent,
   sceneAround,
+  timeIn,
 } from "../src/features/logs/drive_timeline.js";
 
 const alert = (t, end, level = "critical", type = "steerSaturated") => ({ kind: "alert", t, end, level, type, text: "조향 제한" });
@@ -49,6 +50,15 @@ test("cruise that changes right between two minutes is still said", () => {
   const minute = (index, level, extra = {}) => ({ segment: `r--${index}`, index, duration: 60, spans: [[0, 60, level]], events: [], ...extra });
   const drive = buildDrive({ segments: [minute(0, 2), minute(1, 0), minute(2, 1), minute(3, 2), minute(5, 0)] });
   assert.deepEqual(drive.events.map((event) => [event.kind, event.start]), [["disengage", 60], ["engage", 180]]);
+});
+
+test("a video that runs past its log is still that minute", () => {
+  const minute = (index) => ({ segment: `r--${index}`, index, duration: 60, spans: [], events: [] });
+  const drive = buildDrive({ segments: [minute(0), minute(2), minute(3)] });
+  const now = timeIn(drive, "r--0", 60.1);
+  assert.deepEqual([now.item.segment, sceneAround(drive, now.time).segments], ["r--0", ["r--0"]]);
+  assert.equal(timeIn(drive, "r--3", 60.2).time, 180);
+  assert.equal(timeIn(drive, "r--9", 1), null);
 });
 
 test("a change that one of the two minutes has is not said twice", () => {

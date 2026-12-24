@@ -24,7 +24,7 @@ import {
 import { dashcamUploadStats } from "./upload_summary.js";
 import { bindUploadReasonForm, uploadProblemAt, uploadReasonFormHtml } from "./upload_reason.js";
 import { openClipShareSheet, scenePlace } from "./share_clip.js";
-import { epochAt, formatElapsed, momentAt } from "./drive_timeline.js";
+import { epochAt, formatElapsed, momentAt, timeIn } from "./drive_timeline.js";
 import { clockLabel, dayLabel, driveCountsHtml, driveLineHtml, lengthLabel, pendingText } from "./drive_view.js";
 import { MARK_REACH_PX, openDrivePlayer } from "./drive_player.js";
 import { createTimelineFeed } from "./timeline_feed.js";
@@ -1202,7 +1202,7 @@ function sendDashcamScene(scene) {
   const time = item.endEpoch > 0 && scene.length > 0 ? { endEpoch: item.endEpoch } : item.epoch > 0 ? { startEpoch: item.epoch } : null;
   return uploadDashcamSegments(scene.segments, {
     sceneLabel: dashcamSceneRange(scene),
-    problemAt: uploadProblemAt(item.segment, scene.offset, scene.length || item.duration, time),
+    problemAt: uploadProblemAt(item.segment, scene.playedAt, scene.length || item.duration, time),
   });
 }
 
@@ -1229,17 +1229,18 @@ async function shareDashcamScene(scene) {
   const { drive, segments } = scene;
   const lengths = await Promise.all(segments.map((name) => (name === scene.item.segment && scene.length > 0
     ? scene.length : dashcamVideoLength(name))));
-  const place = scenePlace(segments, lengths, scene.item.segment);
+  const place = scenePlace(segments, lengths, scene.item.segment, scene.playedAt);
   if (!place) throw new Error(getUIText("drive_no_video", "This minute has no video."));
-  const first = drive.segments.find((item) => item.segment === place.segment);
+  const onDrive = (at) => (place.nextSegment && at > place.duration
+    ? timeIn(drive, place.nextSegment, at - place.duration) : timeIn(drive, place.segment, at)).time;
   return openClipShareSheet({
     segment: place.segment,
     nextSegment: place.nextSegment,
     nextDuration: place.nextDuration,
-    currentTime: scene.at - first.start,
+    currentTime: place.currentTime,
     duration: place.duration,
     length: DASHCAM_SCENE_SHARE_SECONDS,
-    titleFor: (start, end) => dashcamSceneRange(scene, first.start + start, first.start + end),
+    titleFor: (start, end) => dashcamSceneRange(scene, onDrive(start), onDrive(end)),
     host: document.body,
   });
 }

@@ -46,11 +46,32 @@ test("a short share stays around the moment on screen, in the segment that holds
 });
 
 test("a share always holds the minute on screen", () => {
-  assert.deepEqual(scenePlace(["a", "b"], [60, 59], "b"), { segment: "a", duration: 60, nextSegment: "b", nextDuration: 59 });
-  assert.equal(scenePlace(["a", "b"], [60, 0], "b"), null);
-  assert.deepEqual(scenePlace(["a", "b"], [60, 0], "a"), { segment: "a", duration: 60, nextSegment: "", nextDuration: 0 });
-  assert.deepEqual(scenePlace(["a", "b"], [0, 59], "b"), { segment: "b", duration: 59, nextSegment: "", nextDuration: 0 });
-  assert.deepEqual(scenePlace(["a"], [60], "a"), { segment: "a", duration: 60, nextSegment: "", nextDuration: 0 });
+  const place = (...args) => Object.values(scenePlace(...args));       // segment, length, next, its length, stopped at
+  assert.deepEqual(place(["a", "b"], [60, 59], "b", 10), ["a", 60, "b", 59, 70]);
+  assert.deepEqual(place(["a", "b"], [60, 59], "a", 10), ["a", 60, "b", 59, 10]);
+  assert.equal(scenePlace(["a", "b"], [60, 0], "b", 10), null);
+  assert.deepEqual(place(["a", "b"], [60, 0], "a", 10), ["a", 60, "", 0, 10]);
+  assert.deepEqual(place(["a", "b"], [0, 59], "b", 10), ["b", 59, "", 0, 10]);
+  assert.deepEqual(place(["a", "b"], [213, 60], "b", 10), ["b", 60, "", 0, 10]);
+  assert.deepEqual(place(["a"], [60], "a", 10), ["a", 60, "", 0, 10]);
+});
+
+test("the frame on screen is in every share, however long the two videos really are", () => {
+  for (const lengths of [[60, 60], [65.744, 60.244], [120.438, 60], [59.95, 12.4], [60.244, 59.97]]) {
+    for (const [index, current] of ["a", "b"].entries()) {
+      for (let playedAt = 0; playedAt < lengths[index]; playedAt += 0.37) {
+        const at = scenePlace(["a", "b"], lengths, current, playedAt);
+        for (const length of [10, 20, 30, 60]) {
+          const range = clipShareWindow({ center: at.currentTime, length, segmentLength: at.duration, hasNext: true, nextLength: at.nextDuration });
+          const asked = sharedRange({ range, segment: "a", nextSegment: "b", nextLength: at.nextDuration });
+          const seen = (asked.segment === "b" ? 0 : index * lengths[0]) + playedAt;
+          assert.ok(asked.start <= seen + 0.06 && seen <= asked.end, `${lengths} ${current} ${playedAt} ${length}`);
+          assert.ok(asked.end - asked.start <= 60.001);
+          assert.ok(asked.segment === "a" || index === 1);
+        }
+      }
+    }
+  }
 });
 
 test("a short segment limits the length", () => {
@@ -69,7 +90,9 @@ test("a player video longer than a minute can be shared to its end", () => {
   // The video starts late or plays slower: the viewer stopped at 85 s of a 120.4 s player and there is no next segment.
   const w = clipShareWindow({ center: 85, length: 10, segmentLength: 120.438, hasNext: false });
   assert.deepEqual([w.start, w.end], [80, 90]);
-  assert.deepEqual(clipShareWindow({ center: 120, length: 20, segmentLength: 120.438, hasNext: false }).start, 100);
+  // and the frame on screen is in it, down to the last fraction of a second
+  const end = clipShareWindow({ center: 120, length: 20, segmentLength: 120.438, hasNext: false });
+  assert.ok(Math.abs(end.start - 100.438) < 1e-9 && end.end === 120.438);
 });
 
 test("a very short segment keeps its own length as the boundary", () => {

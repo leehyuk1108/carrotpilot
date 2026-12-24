@@ -107,18 +107,25 @@ export function clipShareWindow({ center, length, segmentLength, hasNext, nextLe
   const len = Math.min(length, maxEnd);
   // Only a next segment whose own length is known can be shared from: see sharedRange.
   const latestStart = nextKnown ? maxEnd - len : Math.min(segLen - 1, maxEnd - len);
-  const start = clamp(Math.round(center - len / 2), 0, Math.max(0, Math.floor(latestStart)));
+  const whole = clamp(Math.round(center - len / 2), 0, Math.max(0, Math.floor(latestStart)));
+  // In whole seconds, except where that would leave out the last fraction of a second and the viewer stopped in it.
+  const start = center > whole + len - 0.1 ? Math.max(whole, latestStart) : whole;
   // lengthKnown: segmentLength is the player's, not a minute drawn while it was not known yet or a cut-off length
   return { start, end: Math.min(maxEnd, start + len), maxEnd, segmentLength: segLen, lengthKnown: known };
 }
 
-// Which of a scene's minutes a share is cut from. The one on screen must play; the other is left out when it does not.
-export function scenePlace(segments, lengths, current) {
+// Which of a scene's minutes a share is cut from, and where the viewer stopped in it, both on the videos' own clock.
+// The one on screen must play; the other is left out when it does not, or is longer than a share supports.
+export function scenePlace(segments, lengths, current, playedAt = 0) {
   const at = segments.indexOf(current);
   if (!(lengths[at] > 0)) return null;
-  const from = lengths[0] > 0 ? 0 : at;
-  const next = lengths[from + 1] > 0 ? from + 1 : -1;
-  return { segment: segments[from], duration: lengths[from], nextSegment: segments[next] || "", nextDuration: lengths[next] || 0 };
+  const usable = (index) => lengths[index] > 0 && lengths[index] <= MAX_PLAYER_S;
+  const from = at > 0 && usable(at - 1) && usable(at) ? at - 1 : at;
+  const next = usable(from) && usable(from + 1) ? from + 1 : -1;
+  return {
+    segment: segments[from], duration: lengths[from], nextSegment: segments[next] || "", nextDuration: lengths[next] || 0,
+    currentTime: (from < at ? lengths[from] : 0) + playedAt,
+  };
 }
 
 // What the comma is asked for: the range in the segment it starts in. The sheet counts from the first of its segments.
