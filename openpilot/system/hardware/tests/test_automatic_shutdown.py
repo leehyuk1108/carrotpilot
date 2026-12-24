@@ -91,6 +91,16 @@ def test_onroad_or_unknown_panda_blocks_automatic_poweroff(reason):
   assert automatic_shutdown_reason(request(reason), sm, 100.) is None
 
 
+@pytest.mark.parametrize("reason,waited,expected", [("offroad_timeout", False, None), ("offroad_timeout", True, "offroad_timeout"),
+                                                    ("low_voltage", False, "low_voltage"), ("low_voltage", True, "low_voltage")])
+def test_an_ssd_that_was_started_after_the_request_blocks_only_the_timer(monkeypatch, reason, waited, expected):
+  sm, params, shutdown, running = Messages(), Mock(), Mock(), [False]
+  monkeypatch.setattr("openpilot.system.hardware.automatic_shutdown.jetson_disk_running", lambda: running[0])
+  params.get.return_value = {**request(reason), "jetsonDisk": waited}
+  assert try_automatic_shutdown(sm, params, shutdown, clock=lambda: 100., notify=lambda *_: running.__setitem__(0, True)) == expected
+  assert shutdown.call_count == (expected is not None)
+
+
 @pytest.mark.parametrize("voltage", [0, 11000, 14000])
 def test_final_raw_voltage_recovery_blocks_low_voltage_not_timeout(voltage):
   sm = Messages()

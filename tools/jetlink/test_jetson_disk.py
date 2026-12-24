@@ -918,6 +918,13 @@ def starting(monkeypatch, tmp_path):
   return found
 
 
+def test_nothing_starts_while_the_comma_restarts(starting, monkeypatch):
+  monkeypatch.setattr(disk, 'leaving', lambda: True)
+  with pytest.raises(disk.DiskError, match='leaving'):
+    starting.start()
+  assert not starting.ran and not disk.STATUS.exists()
+
+
 def test_starting_in_p_needs_the_owners_yes(starting):
   starting.off = False
   for body in ({'in_p': True}, {}):          # not in P
@@ -1716,6 +1723,62 @@ def test_the_reason_of_a_failed_job_is_kept_and_only_the_owners_stop_removes_it(
   monkeypatch.setattr(disk, 'running', lambda: True)
   monkeypatch.setattr(disk, 'run', lambda *_, **__: None)
   disk.cancel()
+  assert kept(service) is None
+
+
+def test_stopping_before_the_erasing_keeps_what_another_job_left(service, monkeypatch):
+  service.last.parent.mkdir(exist_ok=True)
+  service.last.write_text('{"code": "lost", "pid": 1}')
+  ends(monkeypatch, 'answer', disk.Cancelled())
+  service.go()
+  monkeypatch.setattr(disk, 'run', lambda *_, **__: None)
+  disk.cancel()
+  assert json.loads(disk.STATUS.read_text())['state'] == 'cancelled' and kept(service)['code'] == 'lost'
+  service.last.write_text('{')
+  disk.cancel()
+
+
+@pytest.mark.parametrize('written', [False, True])
+def test_a_stop_around_the_first_write_is_kept_only_when_something_was_written(service, monkeypatch, written):
+  service.last.parent.mkdir(exist_ok=True)
+  service.last.write_text('{"code": "lost"}')
+  write, calls = disk.Device.write, []
+
+  def left(device, offset, data):
+    if calls:
+      raise disk.Cancelled
+    calls.append(offset)
+    if written:
+      write(device, offset, data)
+    raise disk.Left
+  monkeypatch.setattr(disk.Device, 'write', left)
+  gate = disk.Job.gate
+
+  def stop(job, *args, **kw):
+    if calls:
+      raise disk.Cancelled
+    return gate(job, *args, **kw)
+  monkeypatch.setattr(disk.Job, 'gate', stop)
+  service.go()
+  assert calls == [0] and kept(service).get('state') == ('running' if written else None)
+  assert disk.contents(service.path.read_bytes()[:layout.HEAD]).get('unfinished', False) is written
+
+
+def test_nothing_is_erased_once_the_comma_is_about_to_restart(service, monkeypatch, tmp_path):
+  assert not disk.leaving(tmp_path / 'none')
+  (tmp_path / 'params').mkdir()
+  for name in ('DoReboot', 'DoShutdown', 'DoUninstall'):
+    for value, expected in ((b'0', False), (b'', False), (b'1', True)):
+      (tmp_path / 'params' / name).write_bytes(value)
+      assert disk.leaving(tmp_path / 'params') is expected
+    (tmp_path / 'params' / name).unlink()
+  before, asked = service.path.read_bytes(), []
+  room = disk.room
+  monkeypatch.setattr(disk, 'room', lambda state: asked.append(1) or room(state))
+  monkeypatch.setattr(disk, 'leaving', lambda: True)
+  with pytest.raises(SystemExit):
+    service.go()
+  assert json.loads(disk.STATUS.read_text())['code'] == 'leaving' and service.path.read_bytes() == before and not asked
   assert kept(service) is None
 
 

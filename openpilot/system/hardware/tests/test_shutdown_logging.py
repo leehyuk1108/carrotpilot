@@ -38,10 +38,11 @@ def check_shutdown_request_logging(reason, voltage):
     "off_ts": 25., "voltage": voltage, "power_monitor": SimpleNamespace(car_voltage_mV=11250.),
     "params": SimpleNamespace(put=requests.__setitem__, remove=lambda key: requests.pop(key, None)),
     "REQUEST_KEY": "AutomaticShutdownRequest", "time": SimpleNamespace(monotonic=lambda: 100.),
+    "jetson_disk_running": lambda: False,
   }
   block = shutdown_block()
   exec(block, namespace)
-  assert requests["AutomaticShutdownRequest"] == {"reason": reason, "monotonicTime": 100.}
+  assert requests["AutomaticShutdownRequest"] == {"reason": reason, "monotonicTime": 100., "jetsonDisk": False}
   assert namespace["power_shutdown_pending"] is True
   assert len(handler.records) == 1
   assert handler.records[0]["level"] == "WARNING"

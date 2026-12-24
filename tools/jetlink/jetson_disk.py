@@ -401,6 +401,16 @@ def network(command=run):
   return 'metered' if metered.startswith('yes') else 'wifi'
 
 
+def leaving(params=Path('/data/params/d')):
+  """The comma is about to restart or turn off. The manager still says "parked" meanwhile, and does not wait for this service:
+  the job would erase the SSD and end there."""
+  for name in ('DoReboot', 'DoShutdown', 'DoUninstall'):
+    with contextlib.suppress(OSError):
+      if (params / name).read_bytes() == b'1':
+        return True
+  return False
+
+
 def car_off():
   from tools.jetlink import v3_usb  # noqa: TID251
   return v3_usb.offroad()
@@ -506,7 +516,7 @@ class Car:
 
 class Job:
   def __init__(self, disk, device, source, manifest=None, *, safe=car_off, link=network, data='wifi', in_p=lambda: False, publish=None,
-               prepared=None, erased=None, begun=None, clock=time.monotonic, sleep=time.sleep):
+               prepared=None, erased=None, clock=time.monotonic, sleep=time.sleep):
     self.disk, self.device, self.source, self.manifest = disk, device, source, manifest
     self.safe, self.link, self.in_p = safe, link, in_p
     self.refused = REFUSED[data]
@@ -514,7 +524,7 @@ class Job:
     self.publish_to = publish or (lambda value: None)
     self.prepared = prepared or (lambda: None)
     self.erased = erased or (lambda table: None)
-    self.begun = begun or (lambda: None)
+    self.begun = lambda: None
     self.touched = False  # From the first write on, until the SSD is whole
     self.stage, self.done, self.total, self.reason = 'check', 0, 0, None
     self.rate, self.samples = None, []
@@ -796,7 +806,7 @@ class Job:
         self.device.erase_tables(self.marker())
         return ready.pop() if ready else True
       except Left:
-        begun = self.resumable()
+        begun = self.touched = self.resumable()
 
   def write(self):
     pieces = self.manifest['pieces']
@@ -1112,6 +1122,7 @@ def remember(value, owner=as_comma):
   """The status is in memory and gone after a restart of the comma. The page would then show an SSD without anything on it and
   no reason. None forgets it. Only for a job that has erased its SSD: another one says nothing about the SSD that waits."""
   path = STATE / LAST
+  value = value and {**value, 'pid': os.getpid(), 'at': time.time()}  # noqa: TID251 - read after a restart
   with contextlib.suppress(OSError, LookupError), owner():  # Never a reason to stop the job
     if value is None:
       path.unlink(missing_ok=True)
@@ -1119,7 +1130,7 @@ def remember(value, owner=as_comma):
       STATE.mkdir(mode=0o700, exist_ok=True)
       temporary = path.with_suffix('.tmp')
       with temporary.open('w') as stream:
-        stream.write(json.dumps({**value, 'at': time.time()}))  # noqa: TID251 - read after a restart
+        stream.write(json.dumps(value))
         stream.flush()
         os.fsync(stream.fileno())
       temporary.replace(path)
@@ -1196,6 +1207,8 @@ def start(body):
     raise DiskError('version')
   if running():
     raise DiskError('running')
+  if leaving():
+    raise DiskError('leaving')
   in_p, asked = not car_off(), time.monotonic()
   if in_p:  # The page has told the owner that the driving programs stop.
     if body.get('in_p') is not True or not car_parked():
@@ -1215,9 +1228,9 @@ def start(body):
     raise DiskError('changed')
   if release.get('smallest') and disk['size'] < release['smallest']:
     raise DiskError('small')
+  subprocess.run(['systemctl', 'reset-failed', UNIT], capture_output=True, timeout=20)
   save_status({'state': 'running', 'stage': 'check', 'done': 0, 'total': 0, 'disk': {k: disk[k] for k in ('vendor', 'model', 'size')},
                'version': release['version'], 'in_p': in_p})
-  subprocess.run(['systemctl', 'reset-failed', UNIT], capture_output=True, timeout=20)
   run('systemd-run', '--unit=' + UNIT, '--collect', '-p', 'Nice=10', '-p', 'CPUAffinity=0-3', '-p', 'TimeoutStopSec=120', '-p', 'KillMode=mixed',
       '--working-directory=/', sys.executable, '-B', str(Path(__file__).resolve()), 'run', name, token, data, str(asked) if in_p else 'off', release['version'])
   return {'started': True}
@@ -1225,7 +1238,10 @@ def start(body):
 
 def cancel():
   run('systemctl', 'stop', UNIT, timeout=150)
-  remember(None)  # Here and not in the job: a comma that turns off stops the job the same way.
+  # Here and not in the job: a comma that turns off stops the job the same way. What another job left stays.
+  with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
+    if json.loads((STATE / LAST).read_text())['pid'] == json.loads(STATUS.read_text())['pid']:
+      remember(None)
   return {'stopped': True}
 
 
@@ -1254,13 +1270,21 @@ def execute(name, token, data, in_p_at=None, version=None):
       if fingerprint(disk, device.read(0, layout.HEAD)) != token:
         raise DiskError('changed')
       job = Job(disk, device, source_for(release), safe=car.ready, in_p=lambda: car.in_p, data=data, publish=save_status,
-                prepared=lambda: room(STATE), erased=lambda table: forget(STATE, disk, table),
-                begun=lambda: remember({'disk': {k: disk[k] for k in ('vendor', 'model', 'size')}, 'version': version, 'state': 'running'}))
+                erased=lambda table: forget(STATE, disk, table))
 
       def stop(*_):
         job.stopping = True
       signal.signal(signal.SIGTERM, stop)
       signal.signal(signal.SIGINT, stop)
+
+      def cut():
+        remember({'disk': {k: disk[k] for k in ('vendor', 'model', 'size')}, 'version': version, 'state': 'running'})
+
+      def prepared():
+        if leaving():  # Asked right before the erasing. What restarts the comma by itself looks for this job first.
+          raise DiskError('leaving')
+        room(STATE)
+      job.prepared, job.begun = prepared, cut
       job.prepare()
       job.write()
       job.verify()
@@ -1272,6 +1296,8 @@ def execute(name, token, data, in_p_at=None, version=None):
       image_store.Store().cancel()  # A download that still runs has no use any more.
       job.publish('done', force=True, paired=paired)
     except Cancelled:
+      if job.touched:  # Perhaps in the middle of the erasing
+        cut()
       job.reason = None
       job.publish('cancelled', force=True)
     except Exception as error:

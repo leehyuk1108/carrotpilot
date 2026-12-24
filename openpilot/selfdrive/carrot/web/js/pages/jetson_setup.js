@@ -215,11 +215,8 @@ function renderJetsonDiskPanel(panel) {
     nodes.push(steps);
   } else if (view.kind !== "idle") {
     nodes.push(jetsonSetupElement("strong", view.kind === "error" ? "jetson-setup__title jetson-setup__title--error" : "jetson-setup__title", view.title));
-    // An SSD that was not finished says itself, below, whether it continues. This is for when that SSD is not here.
-    if (view.disk && !look?.disks?.some((entry) => entry.contents?.unfinished)) {
-      nodes.push(jetsonSetupElement("p", "", text("disk_was", "It was this SSD: {name}", { name: jetsonDiskName(view.disk) })));
-      if (!look?.image || value.disk.version === look.image.version) nodes.push(jetsonSetupElement("p", "", text("disk_resume", "Starting again with the same SSD continues where it stopped.")));
-    }
+    // Perhaps another SSD is plugged in now. Whether one continues is only known from the SSD itself: its card below says it.
+    if (view.disk) nodes.push(jetsonSetupElement("p", "", text("disk_was", "It was this SSD: {name}", { name: `${jetsonDiskName(view.disk)} · ${jetsonSetupBytes(view.disk.size)}` })));
   }
   if (value?.image) nodes.push(renderJetsonImage(jetsonImageView(value, failure.image), view.kind === "done"));
   if (view.kind === "idle") {

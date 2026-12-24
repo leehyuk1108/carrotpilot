@@ -126,14 +126,13 @@ test("a job from before the comma was off is told, and only one place says wheth
   words = await shown([{ ...disk, contents: { ...none, unfinished: true, resumes: false } }], "older");
   assert.doesNotMatch(words, goesOn);
   assert.match(words, /처음부터/);
-  // Not plugged in, or another one is: which SSD it was.
-  words = await shown([]);
-  assert.match(words, /만들던 SSD: Samsung SSD 980/);
-  assert.equal(words.match(goesOn).length, 1);
-  assert.doesNotMatch(await shown([], "older"), goesOn);
-  words = await shown([{ ...disk, contents: none }]);
-  assert.match(words, /만들던 SSD: Samsung SSD 980/);
-  assert.match(words, /자료가 남아 있을 수 있어요/);
+  // Not plugged in, or another one is: which SSD it was. Nobody knows here whether that one continues.
+  for (const disks of [[], [{ ...disk, contents: none }], [{ ...disk, model: "Other", contents: { ...none, unfinished: true, resumes: false } }]]) {
+    words = await shown(disks);
+    assert.match(words, /만들던 SSD: Samsung SSD 980 · 1\.0 TB/);
+    assert.doesNotMatch(words, goesOn);
+  }
+  assert.match(await shown([{ ...disk, contents: none }]), /자료가 남아 있을 수 있어요/);
 });
 
 test("making a disk asks first, names it, and sends the exact disk that was shown", async () => {

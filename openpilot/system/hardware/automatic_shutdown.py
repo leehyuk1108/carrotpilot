@@ -60,6 +60,9 @@ def automatic_shutdown_reason(request, sm, now, low_mv=LOW_VOLTAGE_MV):
   # Only in a car: on USB power (phone charger, laptop, bench) the device never powers itself off.
   if pandas[0].harnessStatus == log.PandaState.HarnessStatus.notConnected:
     return None
+  # The timer had asked before the SSD was started. One that has waited long enough for an SSD says so.
+  if request["reason"] == "offroad_timeout" and not request.get("jetsonDisk") and jetson_disk_running():
+    return None
   if request["reason"] == "low_voltage":
     if not message_is_fresh(sm, "peripheralState", now):
       return None
