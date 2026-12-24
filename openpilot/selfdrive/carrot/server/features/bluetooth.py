@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 from aiohttp import web
 
 from openpilot.selfdrive.carrot.bluetooth.bluez import Bluez
+from openpilot.selfdrive.carrot.phone_doors import settings as phone_doors
 from openpilot.selfdrive.carrot.bluetooth.model import CONFIG_PATH, RUNTIME, ACTIONS, DEFAULT_MAPPING, address, atomic_json, config, read_json, validate_config
 
 NAVDY_STATUS = Path('/dev/shm/navdy-status.json')
@@ -138,6 +139,8 @@ async def mutate(request):
         if operation != 'connect':
           cancel_pending(mac)
         if operation == 'forget':
+          if phone_doors.registered() == mac:   # an unpaired phone must not open the car again after pairing anew
+            phone_doors.forget()
           settings = config()
           settings['devices'].pop(mac, None)
           atomic_json(CONFIG_PATH, settings)

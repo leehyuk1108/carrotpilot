@@ -20,7 +20,8 @@
   background: linear-gradient(var(--set-line), var(--set-line)) 18px 0 / calc(100% - 36px) 1px no-repeat;
   box-shadow: none;
 }
-.setting-items--changed-only .obd-device { display: none; }
+.setting-items--changed-only .obd-device,
+.page--setting .obd-device[hidden] { display: none; }
 .obd-device__panel { display: grid; min-width: 0; }
 
 .obd-device__row {

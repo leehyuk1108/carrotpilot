@@ -22,11 +22,13 @@ from contextlib import suppress
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from openpilot.selfdrive.carrot.phone_doors import settings as phone_doors
+
 HOME = Path('/data/carrot-b1')
 SOCKET = '/dev/shm/b1-command.sock'
 LAMPS, LAMPS_ASK, LAMPS_ANSWER = '/dev/shm/obd-control.json', '/dev/shm/obd-body', '/dev/shm/obd-body-result'   # obd_control과 주고받는 곳
 REAR, REAR_ID = '/dev/shm/b1-rear.json', 0x3A8000   # 후방 주차 센서. 외장 계기판(cluster_rear_park)이 읽는다
-HANDLE, HANDLE_ID = '/dev/shm/b1-handle.json', 0x66E000   # 바깥 손잡이 버튼. 폰 근접 잠금(system_phone_auto_unlock)이 읽는다
+HANDLE, HANDLE_ID = '/dev/shm/b1-handle.json', 0x66E000   # 바깥 손잡이 버튼. 폰 근접 잠금(phone_doors)이 읽는다
 LOCK_STATUS = '/data/wayon_cloud/door_lock_status.json'   # wayon_impact가 고속 CAN 0x130에서 읽어 둔 잠금 상태
 PREFIX = 'wayon-vehicle-command-v1.'
 STREAM, SNAPSHOT, CAR = 0x01, 0x02, 0x30
@@ -52,6 +54,7 @@ REFUSED = {'cooldown': '앞 명령 뒤 3초가 지나지 않아 보내지 않았
            'board_busy': '보드가 업데이트 중이라 보내지 않았습니다'}
 FOLDING = {'LOCK_FOLDING_ON': (True, '이제 문을 잠그면 미러를 접고, 풀면 폅니다'),
            'LOCK_FOLDING_OFF': (False, '이제 문을 잠가도 미러를 접지 않습니다')}   # 앱의 락폴딩 스위치. 차에는 아무것도 보내지 않는다
+SENSE = {f'DOOR_SENSE_{step + 1}': step for step in range(len(phone_doors.OPEN))}   # 앱의 근접도어 감도. 1이 가장 둔하다
 OUTSIDE = (5, 6, 7)   # 문 명령의 끝 바이트: 열쇠 단추, 손잡이·자동 잠금, 원격. 차 안에서 잠근 것(0, 1)에는 접지 않는다
 FOLD_LATE_S = 20      # 이보다 오래된 잠금을 뒤늦게 알면 접지 않는다
 FOLD_TRY_S = 10       # 보드가 앞 명령(비상등 깜빡임)을 마칠 때까지 다시 해 보는 시간
@@ -830,6 +833,11 @@ class Remote:
     if command in FOLDING:
       self.mirrors.save(auto=FOLDING[command][0])
       return FOLDING[command][1]
+    if command in SENSE:
+      if phone_doors.registered() is None:
+        raise NotSent('콤마 웹설정의 외부 연결 기기에서 근접도어 폰을 먼저 등록하세요')
+      phone_doors.set_sensitivity(SENSE[command])
+      return '근접도어 감도를 바꿨습니다'
     if command in CAR_COMMANDS:
       if command == 'VEHICLE_START':
         await self.start_check()
@@ -1117,6 +1125,7 @@ class Remote:
     data = self.car.data(self.asleep(), self.live())
     if not self.alone:
       data['details']['lockFolding'] = {'enabled': self.mirrors.auto}
+      data['details']['phoneDoor'] = phone_door()
     # 전압·주행 가능 거리·시각은 늘 조금씩 흔들린다. 그것만 바뀌면 천천히 올린다.
     details = {k: x for k, x in data['details'].items() if k != 'fuel'}
     details['battery12v'] = {k: x for k, x in details.get('battery12v', {}).items() if k != 'voltageV'}
@@ -1246,7 +1255,7 @@ class Remote:
         await writer.drain()
         return
       command, cloud = m['command'], m.get('cloud') is True
-      if command not in (*CAR_COMMANDS, *MOVES, *FOLDING, 'REFRESH') if cloud else command not in ('DOOR_LOCK', 'DOOR_UNLOCK'):
+      if command not in (*CAR_COMMANDS, *MOVES, *FOLDING, *SENSE, 'REFRESH') if cloud else command not in ('DOOR_LOCK', 'DOOR_UNLOCK'):
         raise ValueError(command)
       if len(self.tasks) >= 8:
         raise ValueError('too many')
@@ -1285,6 +1294,16 @@ def write_json(path, value):
   os.replace(path + '.tmp', path)
 
 
+def phone_door():
+  """앱에 보일 근접도어: 폰이 등록됐는지와 감도 단계(1~5)."""
+  if phone_doors.registered() is None:
+    return {'registered': False}
+  try:
+    return {'registered': True, 'step': phone_doors.sensitivity() + 1}
+  except (OSError, ValueError):
+    return {'registered': True}
+
+
 def lamps_state():
   """조명 제어(obd_control)가 동글을 쥐고 있으면 'linked', 돌면서 붙는 중이면 'trying', 안 돌면 None."""
   s = read_json(LAMPS)
@@ -1307,7 +1326,7 @@ def decode(message):
     command, ident = m['command'], m['id']
   except (ValueError, KeyError, TypeError):
     return None
-  known = command in (*CAR_COMMANDS, *MOVES, *FOLDING, 'REFRESH') if isinstance(command, str) else False
+  known = command in (*CAR_COMMANDS, *MOVES, *FOLDING, *SENSE, 'REFRESH') if isinstance(command, str) else False
   return (command, ident) if known and isinstance(ident, str) and re.fullmatch(r'[0-9A-Za-z-]{8,64}', ident) else None
 
 

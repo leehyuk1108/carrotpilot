@@ -40,6 +40,19 @@
 - 문·시동 명령과 주행이 늘 업데이트보다 먼저다. 보드에 말을 거는 길을 새로 만들면 `wait_board()`를 거치거나 `updater.step_aside()`를 먼저 부른다.
 - 시험: `tests/test_b1_update.py`, `server/tests/test_lowcan.py`, `web/tests/lowcan_board.test.mjs`.
 
+# 근접도어: 등록한 폰은 차 열쇠다 (차 주인 지시, 2026-12-24)
+
+- `phone_doors/`: 웹설정에서 등록한 폰이 걸어오면 문을 열고, 멀어지면 잠근다. `monitor.py`가 짝지은 블루투스 연결의 세기를 읽고,
+  `motion.py`가 폰 앱(My Traverse Next)에 걷는 중인지 묻고, `doors.py`가 Carrot-B1 보드에 시킨다. 등록과 감도는 `settings.py`.
+- 가장 큰 불만은 **폰만 만졌는데 문이 열리는 것**이다. 걸음 기준(`WALK_S`·`WALK_MIN`·`STRIDE_ALIKE`)과 여는 신호 기준을 함부로 낮추지 않는다.
+  고치면 `tests/test_motion.py`의 실제 기록이 그대로 갈리는지 본다. 기록에 `rhythm=`과 `wave=`(8초 동안의 가속도)가 남으니 그것으로 맞춘다.
+- 등록은 로컬 웹설정에서, 시동을 켜고 P에 세워 둔 동안에만 받는다. 웹설정에는 로그인이 없다. 이 조건을 빼거나 원격 접속에 열지 않는다.
+  문을 바로 여는 명령도 웹설정에 두지 않는다.
+- `/data/wayon-door`의 파일 모양은 이 기능이 저장소에 들어오기 전 도구와 같다. 그 도구(`wayon-system-phone-unlock.service`)가 돌고 있으면
+  `monitor.take_over()`가 멈춘다. 둘이 같이 돌면 문을 두 번 여닫는다.
+- 폰 주소는 기록에 적지 않는다. 시험은 콤마에서 돌리지 않는다.
+- 시험: `phone_doors/tests/`, `server/tests/test_phone_doors.py`, `tests/test_b1_phone_doors.py`, `web/tests/phone_door.test.mjs`.
+
 # Repository memory
 
 - On 2026-10-16, user reported live low-memory warning after keeping ignition on.

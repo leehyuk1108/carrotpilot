@@ -18,6 +18,7 @@ from . import (
   obd_reverse_lamp,
   obd_turn_buttons,
   params,
+  phone_doors,
   phone_media,
   remote_support,
   screenrecord,
@@ -57,6 +58,7 @@ def register_all(app: web.Application) -> None:
   params.register(app)
   obd_devices.register(app)
   lowcan.register(app)
+  phone_doors.register(app)
   obd_high_beam.register(app)
   obd_reverse_lamp.register(app)
   obd_turn_buttons.register(app)

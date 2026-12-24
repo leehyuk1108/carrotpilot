@@ -207,6 +207,15 @@ def b1_alerts(started: bool, params: Params, CP: car.CarParams) -> bool:
   model = getattr(CP, "carFingerprint", "")
   return not model or is_gm(model)
 
+def phone_doors(started: bool, params: Params, CP: car.CarParams) -> bool:
+  # Opens the doors for the phone registered in Settings -> Connected devices and locks them when it leaves, through the
+  # Carrot-B1 board. Mostly with the car off, but also in P with the ignition on, so it stays up: a start mid-drive costs more.
+  from openpilot.selfdrive.carrot.obd_control import is_gm
+  if not os.path.isfile("/data/carrot-b1/key") or not os.path.isfile("/data/wayon-door/system-phone.address"):
+    return False
+  model = getattr(CP, "carFingerprint", "")
+  return not model or is_gm(model)
+
 def always_run(started: bool, params: Params, CP: car.CarParams) -> bool:
   return True
 
@@ -379,6 +388,7 @@ procs = [
   PythonProcess("carrot_bluetooth", "openpilot.selfdrive.carrot.bluetooth.daemon", always_run, enabled=TICI, restart_if_crash=True),
   PythonProcess("obd_control", "openpilot.selfdrive.carrot.obd_control", obd_control, enabled=TICI, restart_if_crash=True, spawn=True),
   PythonProcess("b1_alerts", "openpilot.selfdrive.carrot.b1_alerts", b1_alerts, enabled=TICI, restart_if_crash=True),
+  PythonProcess("phone_doors", "openpilot.selfdrive.carrot.phone_doors.monitor", phone_doors, enabled=TICI, restart_if_crash=True),
   PythonProcess("cweb_push", "openpilot.selfdrive.carrot.cweb_push", always_run, enabled=not PC),
   # ClusterHud can be turned on from Carrot Web in the middle of a drive: forking the running manager then can hang
   # in the kernel and stop it for good (2026-12-16, comma-7dfede6f), so this starts like the other mid-drive daemons.
