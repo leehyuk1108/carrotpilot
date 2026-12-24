@@ -126,6 +126,7 @@ def test_a_drive_limits_the_rate_and_never_below_a_slow_network(image, store, mo
   for world in (parked, moving):
     world.download.store = image_store.Store(store.folder.with_name(f'store-{world.moving}'))
     world.download.store.ask(image.release)
+    world.download.request = world.download.store.request()
     world.download.run()
   reading = total / 1e8                                                           # looking at every piece once more
   assert parked.now == pytest.approx(reading, abs=.1) and moving.now == pytest.approx(reading + total / 1e6, abs=1.1)
@@ -248,11 +249,41 @@ def test_never_so_full_that_openpilot_does_not_engage(image, store, total, free)
 def test_the_report_of_a_download_that_died_is_not_believed(image, store, tmp_path):
   store.ask(image.release)
   status = tmp_path / 'status.json'
-  live = {'state': 'paused', 'reason': 'offline', 'version': '1.0-test', 'done': 5, 'total': 9, 'rate': None, 'updated': 100., 'pid': 1}
+  live = {'state': 'paused', 'reason': 'offline', 'version': '1.0-test', 'done': 5, 'total': 9, 'rate': None, 'updated': 100., 'pid': 1,
+          'request': store.request()['id']}
   status.write_text(json.dumps(live))
   assert image_store.report(image.release, store, status, now=110)['reason'] == 'offline'
   for now in (100 + image_store.STALE + 1, 5):                                    # gone, or from before a restart
     assert image_store.report(image.release, store, status, now=now)['state'] == 'running'
+  store.delete()                                                                  # and asked for again: all of it is left to download
+  store.ask(image.release)
+  report = image_store.report(image.release, store, status, now=110)
+  assert report['state'] == 'running' and report['done'] == 0 and report['reason'] is None
+
+
+@pytest.mark.parametrize('same', [True, False])
+def test_another_yes_during_a_download_is_kept(image, store, same):
+  """For a new version, or for this one after a stop."""
+  new = image.release if same else {**image.release, 'version': '1.1-test', 'manifest': 'e' * 64}
+  store.ask(image.release)
+  world, blocks = World(image, store), image.source.blocks
+
+  def updated(path, limit):
+    if path.endswith('.zst') and store.wanted(image.release):
+      store.cancel()
+      store.ask(new)
+    yield from blocks(path, limit)
+  image.source.blocks = updated
+  with pytest.raises(image_download.Stopped):
+    world.download.run()
+  assert store.wanted(new) and image_store.report(new, store)['state'] == 'running'
+
+
+def test_a_finished_download_leaves_the_request_for_another_version(image, store):
+  new = {**image.release, 'version': '1.1-test', 'manifest': 'e' * 64}
+  store.ask(new)
+  store.finish(image.release)
+  assert store.wanted(new)
 
 
 # ---- Making the SSD from it
@@ -286,7 +317,7 @@ def test_a_damaged_copy_falls_back_to_the_network_under_its_conditions(image, st
   job.write()
   assert image.content() == image.raw and image.requests == [piece['packed_sha256'] + '.zst']
   assert 'mobile' in {entry['reason'] for entry in job.log if entry['state'] == 'paused'}
-  assert not stored.complete(image.release)
+  assert stored.complete(image.release)                                           # the next SSD needs nothing any more
 
 
 def test_a_damaged_copy_is_noticed_before_anything_is_erased(image, stored):
@@ -298,6 +329,26 @@ def test_a_damaged_copy_is_noticed_before_anything_is_erased(image, stored):
   with pytest.raises(disk.DiskError, match='waited: offline'):
     job.write()
   assert image.path.read_bytes() == before and not stored.has(piece)
+
+
+@pytest.mark.parametrize('missing', [False, True])
+def test_a_wifi_without_internet_erases_nothing(image, stored, missing):
+  """The first piece is here, and a later one is damaged or was never here. Only the server can tell whether it can be had."""
+  piece = image.manifest['pieces'][4]
+  if missing:
+    stored.drop(piece)
+  else:
+    stored.path(piece).write_bytes(b'\0' * piece['packed_size'])
+  asked, now, before = [], [0.], image.path.read_bytes()
+
+  def dead(url):
+    asked.append(url)
+    raise OSError('no uplink')
+  image.source = disk.Source(image.release, 'https://x', dead, stored)
+  job = image.job(link=lambda: 'wifi', clock=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + 60))
+  with pytest.raises(disk.DiskError, match='download'):
+    job.write()
+  assert asked and image.path.read_bytes() == before
 
 
 def test_the_copies_are_not_read_while_somebody_drives(image, stored, monkeypatch):

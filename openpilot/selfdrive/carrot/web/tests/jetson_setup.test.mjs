@@ -107,7 +107,7 @@ test("making a disk asks first, names it, and sends the exact disk that was show
   await button.onclick();
   assert.match(log.confirms[0][0], /Samsung SSD 980\(1\.0 TB\).*지워지고 되돌릴 수 없어요/);
   assert.match(log.confirms[0][0], /6\.1 GB/);
-  assert.deepEqual(log.posts, [{ action: "disk-start", confirmed: true, disk: "sdg", token: "a".repeat(32) }]);
+  assert.deepEqual(log.posts, [{ action: "disk-start", confirmed: true, disk: "sdg", token: "a".repeat(32), version: image.version }]);
 });
 
 test("nothing is sent when the owner says no, and a metered network is spelled out", async () => {
@@ -136,7 +136,7 @@ test("LTE and a car in P are allowed after one popup that says what they cost", 
     assert.equal(button.disabled, false);
     await button.onclick();
     assert.equal(shown.log.confirms.length, 1);
-    const { action, confirmed, disk: name, token, ...agreed } = shown.log.posts[0];
+    const { action, confirmed, disk: name, token, version, ...agreed } = shown.log.posts[0];
     return [shown.log.confirms[0][0], agreed];
   };
   const [plain, nothing] = await start({ parked: false });
@@ -231,7 +231,7 @@ test("the files can be downloaded ahead, after one popup that names LTE and the 
   await button("파일 미리 받기").onclick();
   await settle();
   assert.match(log.confirms[0][0], /3\.7 GB[^]*주행 중에도[^]*핫스팟으로[^]*오래된 주행 녹화부터/);
-  assert.deepEqual(log.posts, [{ action: "image-get", confirmed: true }]);
+  assert.deepEqual(log.posts, [{ action: "image-get", confirmed: true, version: "1" }]);
   assert.match(element("jetsonDiskSub").textContent, /파일을 미리 받는 중 · 40%/);
   assert.match(element("jetsonDiskPanel").words(), /1\.5 GB \/ 3\.7 GB · 1 MB\/s · 약 46분 남음/);
   assert.equal(log.timers.at(-1)[1], 2000);
@@ -252,7 +252,7 @@ test("a finished download asks for the SSD, once, and then needs no network", as
   assert.equal(element("jetsonDiskSub").textContent, "파일을 다 받았어요. SSD를 꽂아 주세요");
   await element("jetsonDiskPanel").all().find((item) => item.textContent === "젯슨 SSD로 만들기").onclick();
   assert.doesNotMatch(log.confirms[0][0], /내려받아요|LTE|핫스팟/);
-  assert.deepEqual(log.posts, [{ action: "disk-start", confirmed: true, disk: "sdg", token: "a".repeat(32) }]);
+  assert.deepEqual(log.posts, [{ action: "disk-start", confirmed: true, disk: "sdg", token: "a".repeat(32), version: image.version }]);
   await element("jetsonDiskPanel").all().find((item) => item.textContent === "받은 파일 지우기 (3.7 GB)").onclick();
   assert.equal(log.posts.at(-1).action, "image-delete");
 });

@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import re
 import time
+import uuid
 
 FOLDER = Path('/data/media/0/hl-jetson-image')
 STATUS = Path('/dev/shm/hl-jetson-image.json')
@@ -56,10 +57,9 @@ class Store:
     return self.path(piece).read_bytes()
 
   def drop(self, piece):
-    """A damaged copy. Without it the image is not complete any more."""
-    for path in (self.folder / COMPLETE, self.path(piece)):
-      with contextlib.suppress(OSError):
-        path.unlink()
+    """A damaged copy. Without it the image is not complete."""
+    with contextlib.suppress(OSError):
+      self.path(piece).unlink()
 
   def manifest(self, release):
     with contextlib.suppress(OSError):
@@ -124,6 +124,9 @@ class Store:
   @staticmethod
   def _write(path, blocks):
     with path.open('wb') as stream:
+      if os.geteuid() == 0:  # The SSD job. The folder belongs to the comma user.
+        owner = path.parent.stat()
+        os.fchown(stream.fileno(), owner.st_uid, owner.st_gid)
       for block in blocks:
         stream.write(block)
       stream.flush()
@@ -154,13 +157,16 @@ class Store:
 
   # -- The owner's wish
 
+  def request(self):
+    return read_json(self.folder / REQUEST) or {}
+
   def wanted(self, release=None):
     """With a release: whether the yes was for this one. Another one can be another 3.7 GB over LTE."""
-    return (self.folder / REQUEST).exists() and (release is None or (read_json(self.folder / REQUEST) or {}).get('manifest') == release['manifest'])
+    return (self.folder / REQUEST).exists() and (release is None or self.request().get('manifest') == release['manifest'])
 
   def ask(self, release):
     self.folder.mkdir(mode=0o755, parents=True, exist_ok=True)
-    write_json(self.folder / REQUEST, {'format': 1, 'version': release['version'], 'manifest': release['manifest']})
+    write_json(self.folder / REQUEST, {'format': 1, 'id': uuid.uuid4().hex, 'version': release['version'], 'manifest': release['manifest']})
 
   def cancel(self):
     with contextlib.suppress(FileNotFoundError):
@@ -168,7 +174,8 @@ class Store:
 
   def finish(self, release):
     write_json(self.folder / COMPLETE, {'version': release['version'], 'manifest': release['manifest']})
-    self.cancel()
+    if self.wanted(release):
+      self.cancel()
 
   def delete(self):
     self.cancel()
@@ -188,6 +195,6 @@ def report(release, store=None, status=None, now=None):
   if not store.wanted(release):
     return {'state': 'none', 'version': release['version'], 'done': store.size(release), 'total': release.get('download'), 'stored': store.used()}
   live = read_json(status or STATUS)
-  if live and 0 <= now - live.get('updated', -1e9) < STALE:
+  if live and 0 <= now - live.get('updated', -1e9) < STALE and live.get('request') == store.request().get('id'):  # Not of one that was deleted
     return {key: live.get(key) for key in ('state', 'version', 'done', 'total', 'rate', 'reason')}
   return {'state': 'running', 'version': release['version'], 'done': store.size(release), 'total': release.get('download'), 'rate': None, 'reason': None}

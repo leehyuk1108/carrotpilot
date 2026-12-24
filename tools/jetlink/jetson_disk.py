@@ -13,7 +13,7 @@ import http.client
 import json
 import mmap
 import os
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from pathlib import Path
 import re
 import signal
@@ -46,7 +46,8 @@ WINDOW = 3  # Pieces in flight. Each needs its compressed and its raw size in me
 ERASED_KEPT = 4  # Registrations of erased disks
 OFFLINE_LIMIT = 20 * 60
 PAUSE_LIMIT = 60 * 60
-LEFT_P_LIMIT = 20  # 15 s away from P, and the 5 s that the manager then waits before it says parked again
+AWAY_LIMIT = 15  # Out of P
+LEFT_P_LIMIT = AWAY_LIMIT + 5  # The manager waits that long before it says parked again.
 STOP_LIMIT = 21  # For the programs to exit
 OFF_LIMIT = 60  # The ignition may drop for a moment while the engine starts
 RENEW = 1
@@ -407,11 +408,11 @@ class Car:
   Leaving P starts them again at once. The job then ends instead of waiting: in the next stop it would take the driving
   programs away again without anybody asking."""
 
-  def __init__(self, in_p=False, *, off=car_off, clock=time.monotonic):
+  def __init__(self, in_p=False, *, off=car_off, clock=time.monotonic, in_p_at=None):
     from openpilot.system.manager import parked
     self.parked, self.in_p, self.off, self.clock = parked, in_p, off, clock
     self.asked, self.had, self.since, self.off_since, self.failed = False, False, None, None, None
-    self.in_p_at = clock()  # Last seen. The owner started this in P.
+    self.in_p_at = clock() if in_p_at is None else in_p_at  # Last seen. The owner started this in P.
     self.over, self.lock = threading.Event(), threading.Lock()
     self.renewing = threading.Thread(target=self._watch, daemon=True)
 
@@ -439,11 +440,13 @@ class Car:
   def _look(self):
     now, state = self.clock(), None
     if self.off():
+      if self.in_p and self.off_since is None and now - self.in_p_at > AWAY_LIMIT:  # It drove, and only then was turned off.
+        self.failed = self.failed or 'drove'
       self.since, self.in_p_at = None, now
       self.off_since = now if self.off_since is None else self.off_since
       if now - self.off_since > OFF_LIMIT:
         self.in_p = False  # A job with the car off by now. Turning the car on again only pauses it.
-      return True, None
+      return not self.failed, None
     self.off_since = None
     if self.in_p:
       state = self.parked.read_state()
@@ -552,6 +555,21 @@ class Job:
       self.source.halt = True  # The end of this job waits for the downloads that still run.
       raise
 
+  def connection(self):
+    """The commands behind it may take 20 s. None when the car left P meanwhile: nothing may wait for them then."""
+    future = Future()
+
+    def look():
+      try:
+        future.set_result(self.link())
+      except BaseException as error:  # noqa: BLE001 - raised again by the one who asked
+        future.set_exception(error)
+    threading.Thread(target=look, daemon=True).start()
+    while not wait([future], timeout=.5).done:
+      if self.car():
+        return None
+    return future.result()
+
   def gate(self, online=False, shed=lambda: None):
     """Returns when writing is allowed, with the seconds that it waited. The disk stays consistent however long this takes.
     "shed" lets go of the downloaded data when the driving programs come back and need the memory."""
@@ -559,10 +577,10 @@ class Job:
     while True:
       asked, reason = online() if callable(online) else online, self.car()
       if asked and reason is None:
-        link = self.link()
+        link = self.connection()
         reason = self.car()  # That took a while.
         if reason is None:
-          reason = link if link in self.refused else 'offline' if link == 'none' else None
+          reason = link if link in self.refused else 'offline' if link in ('none', None) else None
       if asked or reason or self.stopping:  # Without a look at the network this cannot let downloads go on.
         self.source.halt = reason is not None or self.stopping
       if reason in ('programs', 'car'):
@@ -677,16 +695,23 @@ class Job:
 
   def read_copies(self, pieces):
     """What the comma has already. A damaged copy that turns up in the middle would leave an SSD that starts nothing
-    until there is a network again, so all of them are read before anything is erased."""
+    until the server answers again. So all of them are read before anything is erased, the damaged ones are replaced,
+    and when more is missing the server has to deliver the first of that too."""
     store = self.source.store
     if store is None:
       return
     copies = {piece['packed_sha256']: piece for piece in pieces if store.has(piece)}.values()
+    if not copies:
+      return
     self.begin('check', sum(piece['packed_size'] for piece in copies))
+    needed = [piece for piece in pieces if not store.has(piece)][:1]
     for piece in copies:
       if not self.steady(lambda piece=piece: store.right(piece, lambda _: self.still())):
         store.drop(piece)
+        needed.append(piece)
       self.advance(piece['packed_size'])
+    for piece in needed:
+      self.patiently(lambda piece=piece: store.save(piece, self.source.blocks(store.path(piece).name, piece['packed_size'])))
 
   def write(self):
     pieces = self.manifest['pieces']
@@ -797,6 +822,7 @@ def mounted(device, device_path, offset, size, steady=lambda action: action(), s
     with open(loop, 'rb') as stream:
       if os.stat(device_path).st_rdev != os.fstat(device.fd).st_rdev or stream.read(PAGE) != device.read(offset, PAGE):
         raise DiskError('lost', 'another disk')
+    steady(still)
     run('mount', '-t', 'ext4', '-o', 'noatime,nodev,nosuid', loop, str(folder))
     try:
       yield folder
@@ -818,10 +844,11 @@ def put(path, data, mode=0o644):
   path.chmod(mode)
 
 
-def replace_once(path, old, new, count=1):
+def replace_once(path, old, new, count=1, gate=lambda: None):
   body = path.read_text()
   if body.count(old) != count:
     raise DiskError('image', 'expected identifiers')
+  gate()
   put(path, body.replace(old, new), path.stat().st_mode & 0o777)
 
 
@@ -830,12 +857,10 @@ def personalize(root, manifest, guids, name, host_key, comma_key, comma_fingerpr
   start = {p['number']: p['guid'] for p in manifest['partitions']}
   own = manifest['root']
   for relative, count in manifest['root_guid_in'].items():
-    gate()
-    replace_once(root / relative, start[own], guids[own], count)
+    replace_once(root / relative, start[own], guids[own], count, gate)
   esp = manifest.get('esp')
   if esp:
-    gate()
-    replace_once(root / 'etc/fstab', start[esp], guids[esp])
+    replace_once(root / 'etc/fstab', start[esp], guids[esp], gate=gate)
   folder = root / TARGET
   if (folder / 'host_key').exists():
     raise DiskError('image', 'already has a key')
@@ -1035,9 +1060,11 @@ def start(body):
   release = load_release()
   if release is None:
     raise DiskError('image', 'not released')
+  if body.get('version') != release['version']:  # What the owner agreed to download was another one.
+    raise DiskError('version')
   if running():
     raise DiskError('running')
-  in_p = not car_off()
+  in_p, asked = not car_off(), time.monotonic()
   if in_p:  # The page has told the owner that the driving programs stop.
     if body.get('in_p') is not True or not car_parked():
       raise DiskError('car')
@@ -1060,7 +1087,7 @@ def start(body):
                'version': release['version'], 'in_p': in_p})
   subprocess.run(['systemctl', 'reset-failed', UNIT], capture_output=True, timeout=20)
   run('systemd-run', '--unit=' + UNIT, '--collect', '-p', 'Nice=10', '-p', 'CPUAffinity=0-3', '-p', 'TimeoutStopSec=120', '-p', 'KillMode=mixed',
-      '--working-directory=/', sys.executable, '-B', str(Path(__file__).resolve()), 'run', name, token, data, 'in-p' if in_p else 'off')
+      '--working-directory=/', sys.executable, '-B', str(Path(__file__).resolve()), 'run', name, token, data, str(asked) if in_p else 'off')
   return {'started': True}
 
 
@@ -1076,10 +1103,10 @@ def only_one():
     yield
 
 
-def execute(name, token, data, in_p=False):
+def execute(name, token, data, in_p_at=None):
   """The transient service itself."""
   job, device = None, None
-  with only_one(), Car(in_p) as car:  # In this order: a second one must not end the first one's request.
+  with only_one(), Car(in_p_at is not None, in_p_at=in_p_at) as car:  # In this order: a second one must not end the first one's request.
     try:
       release = load_release()
       disk = choose(name, token)
@@ -1132,7 +1159,7 @@ def main():
   if args.action == 'run':
     if len(args.args) != 4:
       parser.error('run needs DISK TOKEN NETWORK CAR')
-    execute(*args.args[:3], in_p=args.args[3] == 'in-p')
+    execute(*args.args[:3], in_p_at=None if args.args[3] == 'off' else float(args.args[3]))
     return
   try:
     if args.action == 'status':

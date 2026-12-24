@@ -38,12 +38,14 @@ class Download:
     self.link, self.driving, self.busy, self.space, self.clock, self.sleep = link, driving, busy, space, clock, sleep
     self.done, self.total, self.reason, self.rate, self.samples = 0, release.get('download') or 0, None, None, []
     self.slow, self.looked, self.published, self.due = True, -1e9, -1e9, 0.
+    self.request = store.request()
 
   def publish(self, force=False):
     now = self.clock()
     if force or now - self.published >= 1:
       self.published = now
       self.publish_to({'state': 'paused' if self.reason else 'running', 'reason': self.reason, 'version': self.release['version'],
+                       'request': self.request.get('id'),
                        'done': self.done, 'total': self.total, 'rate': None if self.reason else self.rate})
 
   def wait(self, reason, seconds):
@@ -54,7 +56,8 @@ class Download:
       self.sleep(1)
 
   def check(self):
-    if not self.store.wanted():
+    """Another request can be for another version."""
+    if not self.store.wanted(self.release) or self.store.request() != self.request:
       raise Stopped
 
   def full(self, size):
@@ -178,7 +181,7 @@ def daemon():
       except Stopped:
         store.tidy()
       except disk.DiskError as error:  # Not registered with the file server, or a list that does not fit this version
-        save_status({'state': 'error', 'reason': error.code, 'version': release['version'], 'done': store.size(release), 'total': release.get('download')})
+        save_status({'state': 'error', 'reason': error.code, 'request': store.request().get('id'), 'version': release['version'], 'done': store.size(release), 'total': release.get('download')})
         time.sleep(25)
       except Exception:
         cloudlog.exception('Jetson image download')

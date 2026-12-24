@@ -17,9 +17,9 @@ TOOLS = {'disk': ROOT / 'tools/jetlink/jetson_disk.py', 'update': ROOT / 'tools/
 STATUS = {'disk': Path('/dev/shm/hl-jetson-disk.json'), 'update': Path('/dev/shm/hl-jetson-update.json')}
 SEEN = Path('/dev/shm/hl-jetson-seen.json')
 STATE = Path('/data/hl-jetson')
-ACTIONS = {'disk-start': ('disk', 'start', {'disk', 'token', 'metered', 'mobile', 'in_p'}), 'disk-cancel': ('disk', 'cancel', set()),
+ACTIONS = {'disk-start': ('disk', 'start', {'disk', 'token', 'version', 'metered', 'mobile', 'in_p'}), 'disk-cancel': ('disk', 'cancel', set()),
            'update-check': ('update', 'check', set()), 'update-start': ('update', 'start', set()),
-           'image-get': ('image', 'get', set()), 'image-stop': ('image', 'stop', set()), 'image-delete': ('image', 'delete', set())}
+           'image-get': ('image', 'get', {'version'}), 'image-stop': ('image', 'stop', set()), 'image-delete': ('image', 'delete', set())}
 RELEASE = ROOT / 'tools/jetlink/jetson_image.json'
 MIRROR = STATE / 'v3/mirror'
 FRESH = 600
@@ -72,13 +72,15 @@ def job(tool, proc=Path('/proc')):
   return value
 
 
-def image(action):
+def image(action, version=None):
   """The comma's own copy of the image. Only files are touched here: the manager runs the download."""
   store = image_store.Store()
   if action == 'get':
     release = read(RELEASE)
     if not release:
       raise HelperError('image', 'not released')
+    if version != release['version']:
+      raise HelperError('version', 'The page showed another version')
     if not MIRROR.is_file():
       raise HelperError('mirror', 'not registered')
     store.ask(release)
@@ -162,7 +164,7 @@ async def action(request):
     if name == 'cancel':
       return response(await helper(tool, name, body))
     if tool == 'image' and name != 'delete':
-      return response(await asyncio.to_thread(image, name))
+      return response(await asyncio.to_thread(image, name, **body))
     async with request.app[LOCK_KEY]:  # Deleting too: an SSD job that is just starting counts on the files.
       return response(await (asyncio.to_thread(image, name) if tool == 'image' else helper(tool, name, body)))
   except HelperError as error:

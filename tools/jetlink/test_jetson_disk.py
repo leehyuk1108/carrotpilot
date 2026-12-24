@@ -375,8 +375,8 @@ def now():
   return [100.]
 
 
-def the_car(manager, now, in_p=True):
-  return disk.Car(in_p, off=lambda: manager.off, clock=lambda: now[0])
+def the_car(manager, now, in_p=True, **kw):
+  return disk.Car(in_p, off=lambda: manager.off, clock=lambda: now[0], **kw)
 
 
 def test_in_p_the_driving_programs_stop_first(monkeypatch, tmp_path, now):
@@ -402,6 +402,41 @@ def test_leaving_p_counts_before_the_first_request_too(monkeypatch, tmp_path, no
     with pytest.raises(disk.DiskError, match='drove'):
       car.ready()
   assert not Path(manager.request).exists()
+
+
+@pytest.mark.parametrize('before,goes_on', [(3, True), (21, False)])
+def test_the_time_before_the_service_ran_counts_too(monkeypatch, tmp_path, now, before, goes_on):
+  """start() saw P, then looked at the network and started the service. "before" seconds later this is the first look."""
+  manager = Manager(monkeypatch, tmp_path)
+  with the_car(manager, now, in_p_at=now[0] - before) as car:
+    if goes_on:
+      assert not car.ready() and manager.room is None
+    else:
+      with pytest.raises(disk.DiskError, match='drove'):
+        car.ready()
+  assert not Path(manager.request).exists()
+
+
+@pytest.mark.parametrize('away,code', [(10, None), (17, 'drove')])
+def test_turning_the_car_off_after_a_drive_does_not_make_it_undone(monkeypatch, tmp_path, now, away, code):
+  manager = Manager(monkeypatch, tmp_path)
+  car = the_car(manager, now)                          # its thread is this loop
+  car.ready()
+  manager.loop()
+  assert car.ready()
+  for second in range(away + 12):
+    manager.parked, manager.off = second >= away + 11, away <= second < away + 6
+    manager.loop()
+    now[0] += 1
+    car.watch()
+  if code:
+    with pytest.raises(disk.DiskError, match=code):
+      car.ready()
+    assert not Path(manager.request).exists()
+  else:
+    assert not car.ready()                             # asks again by itself
+    manager.loop()
+    assert car.ready()
 
 
 @pytest.mark.parametrize('away,goes_on', [(8, True), (16, False), (40, False)])
@@ -602,7 +637,7 @@ def test_a_second_service_leaves_the_request_of_the_first(monkeypatch, tmp_path,
   with disk.only_one(), the_car(manager, now) as car:
     car.ready()
     with pytest.raises(BlockingIOError):
-      disk.execute('sdz', 'b' * 32, 'wifi', in_p=True)
+      disk.execute('sdz', 'b' * 32, 'wifi', in_p_at=now[0])
     assert Path(manager.request).exists()
 
 
@@ -741,6 +776,36 @@ def test_the_memory_goes_before_the_slow_look_at_the_network(image):
   assert order == [('link', [])]
 
 
+def test_leaving_p_during_the_slow_look_at_the_network(image):
+  """That can take 20 s, and the driving programs are back after half a second."""
+  parked, held, looking, let_go, seen = [True], [1], threading.Event(), threading.Event(), []
+
+  def link():
+    looking.set()
+    assert let_go.wait(10)
+    return 'wifi'
+
+  def ready():
+    if looking.is_set() and not seen:
+      parked[0] = False                                # while link() still waits
+    return parked[0]
+
+  def sleep(_):
+    seen.append((list(held), job.source.halt, let_go.is_set()))
+    let_go.set()
+    parked[0] = True
+  job = image.job(safe=ready, in_p=lambda: True, link=link, sleep=sleep)
+  job.gate(online=True, shed=held.clear)
+  assert seen == [([], True, False)] and not job.source.halt
+
+
+def test_a_look_at_the_network_that_fails_says_so(image):
+  def link():
+    raise disk.DiskError('commands')
+  with pytest.raises(disk.DiskError, match='commands'):
+    image.job(link=link).gate(online=True)
+
+
 def test_the_first_piece_is_fetched_again_before_anything_is_erased(image):
   """The car leaves P right before the old partition table goes, and the network goes with it."""
   before, parked, link = image.path.read_bytes(), [True], ['wifi']
@@ -810,7 +875,7 @@ def starting(monkeypatch, tmp_path):
   monkeypatch.setattr(disk, 'run', lambda *args, **_: found.ran.append(args[args.index('run') + 1:]))
   monkeypatch.setattr(disk.subprocess, 'run', lambda *args, **_: None)
   monkeypatch.setattr(parked, 'read_state', lambda *args, **_: {'compile_now': bool(found.stopped), 'job': found.stopped})
-  found.start = lambda **body: disk.start({'disk': 'sdz', 'token': 'b' * 32, **body})
+  found.start = lambda **body: disk.start({'disk': 'sdz', 'token': 'b' * 32, 'version': '1', **body})
   return found
 
 
@@ -830,7 +895,28 @@ def test_starting_in_p_needs_the_owners_yes(starting):
   starting.start(in_p=True)
   starting.off = True
   starting.start(in_p=True)                  # turned off meanwhile: nothing has to stop
-  assert [args[2:] for args in starting.ran] == [('wifi', 'in-p'), ('wifi', 'off')]
+  (_, _, data, at), last = starting.ran
+  assert data == 'wifi' and 0 <= time.monotonic() - float(at) < 5 and last[2:] == ('wifi', 'off')
+
+
+def test_the_time_in_p_is_from_before_the_look_at_the_network(starting, monkeypatch):
+  starting.off, starting.parked, clock = False, True, [50.]
+
+  def network():
+    clock[0] += 15
+    return 'wifi'
+  monkeypatch.setattr(disk, 'network', network)
+  monkeypatch.setattr(disk, 'time', types.SimpleNamespace(monotonic=lambda: clock[0], time=time.time, sleep=time.sleep))
+  starting.start(in_p=True)
+  assert float(starting.ran[0][3]) == 50.
+
+
+@pytest.mark.parametrize('body', [{'version': '0'}, {'version': None}])
+def test_a_yes_for_another_version_starts_nothing(starting, body):
+  """The popup said how much is left to download, of a version that was replaced while it was open."""
+  with pytest.raises(disk.DiskError, match='version'):
+    starting.start(**body)
+  assert not starting.ran
 
 
 def test_a_compile_that_began_after_the_click_is_not_ended_either(monkeypatch, tmp_path, now):
@@ -1395,6 +1481,47 @@ def test_leaving_p_during_the_setup_stops_before_the_next_file(prepared, monkeyp
   monkeypatch.setattr(disk, 'put', leaving)
   disk.finish(job, 'x', prepared.state)
   assert not late and layout.parse(image.path.read_bytes()[:MIB])
+
+
+def test_leaving_p_while_a_file_is_read_does_not_change_it(prepared, monkeypatch):
+  image, parked, late = prepared.image, [True], []
+  job = image.job(safe=lambda: parked[0], sleep=lambda _: parked.__setitem__(0, True))
+  job.write()
+  read, put = Path.read_text, disk.put
+
+  def leaving(path, *args, **kw):
+    if path.name in ('extlinux.conf', 'fstab') and prepared.root in path.parents:
+      parked[0] = False
+    return read(path, *args, **kw)
+
+  def written(path, *args):
+    if not parked[0]:
+      late.append(path.name)
+    put(path, *args)
+  monkeypatch.setattr(Path, 'read_text', leaving)
+  monkeypatch.setattr(disk, 'put', written)
+  disk.finish(job, 'x', prepared.state)
+  assert not late and layout.parse(image.path.read_bytes()[:MIB])
+
+
+def test_leaving_p_during_the_pairing_waits_with_the_mount(image, monkeypatch, tmp_path):
+  parked, ran = [True], []
+  job = image.job(safe=lambda: parked[0], sleep=lambda _: parked.__setitem__(0, True))
+  loop = tmp_path / 'loop'
+  loop.write_bytes(job.device.read(8192 * 512, disk.PAGE))
+
+  def run(*args, **_):
+    ran.append((args[0], parked[0]))
+    if args[0] == 'losetup':
+      parked[0] = False
+    return str(loop)
+  monkeypatch.setattr(disk, 'WORK', tmp_path / 'work')
+  monkeypatch.setattr(disk, 'run', run)
+  monkeypatch.setattr(disk, 'looked_at', lambda *_: 0)
+  monkeypatch.setattr(disk.subprocess, 'run', lambda *args, **_: None)
+  with disk.mounted(job.device, str(image.path), 8192 * 512, 1 << 20, job.steady, job.still):
+    pass
+  assert ran == [('losetup', True), ('mount', True), ('umount', True)]
 
 
 def test_a_failed_setup_leaves_no_table_and_no_pairing(prepared, monkeypatch):

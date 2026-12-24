@@ -57,7 +57,7 @@ def test_actions_need_origin_token_confirmation_and_only_known_fields(paths):
 
   async def scenario(client, headers, value):
     assert value['paired'] is True and value['disk'] is None and calls == []  # A plain look at the page starts nothing.
-    url, good = '/api/jetson/setup', {'action': 'disk-start', 'confirmed': True, 'disk': 'sdg', 'token': 'a' * 32}
+    url, good = '/api/jetson/setup', {'action': 'disk-start', 'confirmed': True, 'disk': 'sdg', 'token': 'a' * 32, 'version': '1'}
     assert (await client.post(url, json=good, headers={'Origin': headers['Origin']})).status == 403
     assert (await client.post(url, json=good, headers={**headers, 'Origin': 'http://evil.test'})).status == 403
     for bad in ({**good, 'confirmed': False}, {**good, 'action': 'shell'}, {**good, 'path': '/dev/sda'}, {'confirmed': True},
@@ -65,7 +65,7 @@ def test_actions_need_origin_token_confirmation_and_only_known_fields(paths):
       assert (await client.post(url, json=bad, headers=headers)).status == 400, bad
     assert calls == []
     assert (await client.post(url, json=good, headers=headers)).status == 200
-    assert calls == [('disk', 'start', {'disk': 'sdg', 'token': 'a' * 32})]
+    assert calls == [('disk', 'start', {'disk': 'sdg', 'token': 'a' * 32, 'version': '1'})]
     for name, expected in (('update-check', ('update', 'check', {})), ('update-start', ('update', 'start', {})), ('disk-cancel', ('disk', 'cancel', {}))):
       assert (await client.post(url, json={'action': name, 'confirmed': True}, headers=headers)).status == 200
       assert calls[-1] == expected
@@ -205,10 +205,13 @@ def test_the_image_is_downloaded_ahead_without_a_root_tool(paths):
       return (await (await client.get(url)).json())['image']['state']
     release = json.loads(setup.RELEASE.read_text())
     assert value['image'] == {'state': 'none', 'version': release['version'], 'done': 0, 'total': release['download'], 'stored': 0}
-    assert await act('image-get') == (409, 'mirror') and not folder.exists()     # not registered: nothing is asked for
+    this = {'version': release['version']}
+    assert await act('image-get', **this) == (409, 'mirror') and not folder.exists()     # not registered: nothing is asked for
     (paths / 'mirror').write_text('https://x')
-    assert await act('image-get', mobile=True) == (400, None)
-    assert await act('image-get') == (200, None) and (folder / 'request.json').is_file() and await state() == 'running'
+    assert await act('image-get', mobile=True, **this) == (400, None)
+    for other in ({}, {'version': 'older'}):                                     # the popup was about another version
+      assert await act('image-get', **other) == (409, 'version') and not folder.exists()
+    assert await act('image-get', **this) == (200, None) and (folder / 'request.json').is_file() and await state() == 'running'
     (folder / ('a' * 64 + '.zst')).write_bytes(b'12345')
     assert await act('image-stop') == (200, None) and await state() == 'none' and (folder / ('a' * 64 + '.zst')).exists()
     (paths / 'disk.json').write_text(json.dumps({'state': 'running', 'updated': time.monotonic()}))

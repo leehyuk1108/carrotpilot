@@ -376,12 +376,13 @@ async function pressJetsonUpdate() {
 
 async function getJetsonImage() {
   const text = jetsonSetupText;
+  const { version } = jetsonSetup.value.image;  // The one that the popup tells the size of
   const view = jetsonImageView(jetsonSetup.value, null);
   const lines = [text("image_confirm", "Downloads about {size}. It goes on while you drive, and continues after the comma was off.", { size: jetsonSetupBytes(view.total - view.done) }),
     text("image_confirm_mobile", "Without Wi-Fi it uses LTE or a phone hotspot, and up to that much data."),
     text("image_confirm_space", "When the comma runs out of space, its oldest drive recordings are deleted first.")];
   if (!await appConfirm(lines.join("\n\n"), { title: text("image_title", "Download the Jetson SSD files"), confirmLabel: text("update_get", "Get") })) return false;
-  return jetsonSetupAction("image-get");
+  return jetsonSetupAction("image-get", { version });
 }
 
 function stopJetsonImage() {
@@ -411,7 +412,7 @@ async function startJetsonDisk(entry) {
   const inP = !look.car_off;
   if (inP) lines.push(text("disk_confirm_in_p", "Until it is done, the driving models, cameras, recording, external cluster and phone navigation are off and openpilot cannot engage. Shifting out of P stops it and starts them again."));
   if (!await appConfirm(lines.join("\n\n"), { title: text("disk_title", "Make a Jetson SSD"), confirmLabel: text("disk_erase", "Erase and make") })) return false;
-  return jetsonSetupAction("disk-start", { disk: entry.name, token: entry.token,
+  return jetsonSetupAction("disk-start", { disk: entry.name, token: entry.token, version: look.image.version,
     ...(metered ? { metered: true } : {}), ...(mobile ? { mobile: true } : {}), ...(inP ? { in_p: true } : {}) });
 }
 
