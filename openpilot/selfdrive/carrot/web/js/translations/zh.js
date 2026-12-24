@@ -1152,6 +1152,8 @@ window.CarrotTranslations.register("zh", {
     jetson_image_done: "文件已下载完成，请插入 SSD",
     jetson_image_done_help: "现在制作 SSD 不再需要网络。",
     jetson_image_done_toast: "Jetson SSD 文件已下载完成，请将 SSD 插入 comma",
+    jetson_image_kept: "下载的文件还在 comma 上",
+    jetson_image_kept_help: "再制作一块 SSD 时可以使用。不需要的话可以删除。",
     jetson_image_delete: "删除已下载的文件（{size}）",
     jetson_image_delete_confirm: "删除已下载的文件？制作 SSD 时需要重新下载。",
     jetson_image_delete_yes: "删除",

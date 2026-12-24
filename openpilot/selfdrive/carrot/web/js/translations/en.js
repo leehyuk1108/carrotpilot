@@ -1221,6 +1221,8 @@ window.CarrotTranslations.register("en", {
     jetson_image_done: "The files are here. Plug in the SSD",
     jetson_image_done_help: "Making the SSD needs no Internet any more.",
     jetson_image_done_toast: "The Jetson SSD files are here. Plug the SSD into the comma",
+    jetson_image_kept: "The files are still on the comma",
+    jetson_image_kept_help: "Another SSD can be made from them. Otherwise you can delete them.",
     jetson_image_delete: "Delete the files ({size})",
     jetson_image_delete_confirm: "Delete the downloaded files? Making an SSD then needs the download again.",
     jetson_image_delete_yes: "Delete",

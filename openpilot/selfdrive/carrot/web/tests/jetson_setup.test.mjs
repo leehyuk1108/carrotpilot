@@ -267,6 +267,7 @@ test("the files can still be stopped and deleted after an SSD job ended", async 
       context.toggleJetsonDisk();
       await settle();
       assert.ok(element("jetsonDiskPanel").all().find((item) => item.onclick && item.textContent === words), `${state}: ${words}`);
+      assert.equal(/꽂아 주세요/.test(element("jetsonDiskPanel").all().find((item) => item.className === "jetson-setup__disk")?.words() || ""), files === done && state !== "done");
     }
   }
 });

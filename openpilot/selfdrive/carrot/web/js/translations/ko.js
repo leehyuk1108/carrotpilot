@@ -1219,6 +1219,8 @@ window.CarrotTranslations.register("ko", {
     jetson_image_done: "파일을 다 받았어요. SSD를 꽂아 주세요",
     jetson_image_done_help: "이제 SSD를 만들 때 인터넷이 없어도 돼요.",
     jetson_image_done_toast: "젯슨 SSD 파일을 다 받았어요. 콤마에 SSD를 꽂아 주세요",
+    jetson_image_kept: "받은 파일이 콤마에 남아 있어요",
+    jetson_image_kept_help: "SSD를 또 만들 때 쓸 수 있어요. 필요 없으면 지워도 돼요.",
     jetson_image_delete: "받은 파일 지우기 ({size})",
     jetson_image_delete_confirm: "받은 파일을 지울까요? SSD를 만들려면 다시 받아야 해요.",
     jetson_image_delete_yes: "지우기",

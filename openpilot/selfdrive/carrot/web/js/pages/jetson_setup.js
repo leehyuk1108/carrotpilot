@@ -143,7 +143,7 @@ function jetsonSetupButton(words, onclick, className = "btn") {
   return button;
 }
 
-function renderJetsonImage(view) {
+function renderJetsonImage(view, made = false) {
   const text = jetsonSetupText;
   const box = jetsonSetupElement("div", "jetson-setup__disk");
   const button = (words, action, className) => {
@@ -152,7 +152,8 @@ function renderJetsonImage(view) {
     return element;
   };
   const remove = () => button(text("image_delete", "Delete the files ({size})", { size: jetsonSetupBytes(view.stored) }), deleteJetsonImage);
-  if (view.title) box.append(jetsonSetupElement("strong", view.kind === "error" ? "jetson-setup__title--error" : "", view.title));
+  const title = made && view.kind === "done" ? text("image_kept", "The files are still on the comma") : view.title;
+  if (title) box.append(jetsonSetupElement("strong", view.kind === "error" ? "jetson-setup__title--error" : "", title));
   if (view.kind === "job") {
     const bar = jetsonSetupElement("progress", "jetson-setup__progress");
     bar.max = 100;
@@ -161,7 +162,8 @@ function renderJetsonImage(view) {
     box.append(bar, jetsonSetupElement("p", "jetson-setup__amount", view.amount),
       jetsonSetupElement("p", "", text("image_keep", "It goes on while you drive, and after the comma was off.")), button(text("disk_stop", "Stop"), stopJetsonImage));
   } else if (view.kind === "done") {
-    box.append(jetsonSetupElement("p", "", text("image_done_help", "Making the SSD needs no more download.")), remove());
+    box.append(jetsonSetupElement("p", "", made ? text("image_kept_help", "Another SSD can be made from them. Otherwise you can delete them.")
+      : text("image_done_help", "Making the SSD needs no more download.")), remove());
   } else {
     box.append(jetsonSetupElement("p", "", text("image_help", "Download the files ({size}) now, also while driving, and the SSD takes only minutes later.", { size: jetsonSetupBytes(view.total) })));
     if (!view.wanted) box.append(button(view.done ? text("image_continue", "Continue the download") : text("image_get", "Download now"), getJetsonImage, "btn btn--filled"));
@@ -202,7 +204,7 @@ function renderJetsonDiskPanel(panel) {
     nodes.push(jetsonSetupElement("strong", view.kind === "error" ? "jetson-setup__title jetson-setup__title--error" : "jetson-setup__title", view.title));
     if (view.kind === "cancelled" || view.disk) nodes.push(jetsonSetupElement("p", "", text("disk_resume", "Starting again with the same SSD continues where it stopped.")));
   }
-  if (value?.image) nodes.push(renderJetsonImage(jetsonImageView(value, failure.image)));
+  if (value?.image) nodes.push(renderJetsonImage(jetsonImageView(value, failure.image), view.kind === "done"));
   if (view.kind === "idle") {
     nodes.push(jetsonSetupElement("p", "", text("disk_help", "Unplug what is on the comma's USB port and plug in the SSD enclosure. Works for Orin NX and Orin Nano.")));
   }
