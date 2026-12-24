@@ -36,7 +36,7 @@ from openpilot.selfdrive.navdy.camera_objects import CameraObjects
 from openpilot.selfdrive.navdy.radar_cues import RadarCues
 from openpilot.selfdrive.navdy.vehicles import VehicleOverlay, annotate_camera
 from openpilot.selfdrive.navdy.sprite_overlap import settle_overlaps
-from openpilot.selfdrive.navdy.policy import link_policy, migrate_legacy_phone_direct, read_ambient_module
+from openpilot.selfdrive.navdy.policy import link_policy, migrate_legacy_phone_direct, read_ambient_module, read_lane_change_min_kph
 from openpilot.selfdrive.navdy.phone_hud import PhoneHud
 from openpilot.selfdrive.navdy.phone_link import PhoneLink, PhoneTransport
 from openpilot.selfdrive.navdy.phone_media_relay import PhoneMediaRelay
@@ -277,7 +277,8 @@ def trip_inputs(sm, sources=None) -> dict:
 
 
 def live_payload(sm, sequence, *, sources=None, door_open=False, ambient_override=None, vehicles=None, dark_ambient=None,
-                 camera=None, tunnel=None, trip=None, radar_alignment=None, cues=None, ambient_toggle=None):
+                 camera=None, tunnel=None, trip=None, radar_alignment=None, cues=None, ambient_toggle=None,
+                 lane_change_min_kph=None):
   from openpilot.selfdrive.navdy.display import payload_from_messages, resolve_operating_state
   sources = display_sources(sm) if sources is None else sources
 
@@ -297,6 +298,7 @@ def live_payload(sm, sequence, *, sources=None, door_open=False, ambient_overrid
     controls_state=recent('controlsState'), car_control=recent('carControl'), car_output=recent('carOutput'),
     model=recent('modelV2'), radar_state=recent('radarState'), longitudinal_plan=recent('longitudinalPlan'),
     carrot_man=recent('carrotMan'), door_open=door_open, radar_alignment=radar_alignment,
+    lane_change_min_kph=lane_change_min_kph,
   )
   objects = lamps = None
   if camera is not None:
@@ -388,6 +390,7 @@ def run(*, feedback=FEEDBACK_PATH, status=STATUS_PATH, duration=None, bluetooth_
     config_checked = -math.inf
     move_error = ''
     radar_alignment = None
+    lane_change_min_kph = None
     last_handover = None
     last_connected_transport = None
     previous_available = False
@@ -467,6 +470,7 @@ def run(*, feedback=FEEDBACK_PATH, status=STATUS_PATH, duration=None, bluetooth_
         if tick - config_checked >= 5:
           config_checked = tick
           radar_alignment = read_alignment()  # display only; never raises; None unless the last car was a Traverse
+          lane_change_min_kph = read_lane_change_min_kph()  # display only; never raises
           old_policy = policy
           try:
             peer, legacy_bluetooth_only = configured_connection(bluetooth_config)
@@ -664,7 +668,8 @@ def run(*, feedback=FEEDBACK_PATH, status=STATUS_PATH, duration=None, bluetooth_
                                  dark_ambient=dark_ambient if hud_ambient else None,
                                  camera=camera if camera_on else None, tunnel=camera.tunnel(), cues=cues,
                                  trip=trip if observe_trip else None, radar_alignment=radar_alignment,
-                                 ambient_toggle=ambient_toggle if hud_ambient else None)
+                                 ambient_toggle=ambient_toggle if hud_ambient else None,
+                                 lane_change_min_kph=lane_change_min_kph)
           payload['modelRoute'] = model_navigation.request(time.monotonic())
           car_state = sm['carState']
           diagnostics.sources(sources, payload,

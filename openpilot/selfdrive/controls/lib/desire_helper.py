@@ -108,6 +108,7 @@ class DesireHelper:
     self.laneChangeBsd = 0
     self.laneLineCheck = 0
     self.laneChangeDelay = 0.0
+    self.laneChangeMinSpeed = LANE_CHANGE_SPEED_MIN  # m/s, 0 = no minimum
     self.blinkerLatchedTurn = 0.0  # m/s, 0 = off
     self.laneChangeLeverWait = False
     self.laneChangeBsmAbort = False
@@ -148,10 +149,19 @@ class DesireHelper:
       self.laneChangeBsd = self.params.get_int("LaneChangeBsd")
       self.laneLineCheck = self.params.get_int("LaneLineCheck")
       self.laneChangeDelay = self.params.get_float("LaneChangeDelay") * 0.1
+      self.laneChangeMinSpeed = self._read_min_speed()
       self.blinkerLatchedTurn = self.params.get_int("BlinkerLatchedTurn") * CV.KPH_TO_MS
       self.laneChangeLeverWait = self.params.get_bool("LaneChangeLeverWait")
       self.laneChangeBsmAbort = self.params.get_bool("LaneChangeBsmAbort")
       self.params_read = True
+
+  def _read_min_speed(self):
+    """LaneChangeMinSpeed (km/h) in m/s. Never written, or a Params table that predates it: the default, not 0."""
+    try:
+      value = self.params.get("LaneChangeMinSpeed")
+    except Exception:
+      value = None
+    return LANE_CHANGE_SPEED_MIN if value is None else max(int(value), 0) * CV.KPH_TO_MS
 
   def _check_desire_state(self, modeldata, carstate, maneuver_type):
     desire_state = modeldata.meta.desireState
@@ -535,7 +545,7 @@ class DesireHelper:
     self.lane_change_delay = max(0.0, self.lane_change_delay - DT_MDL)
 
     v_ego = carstate.vEgo
-    below_lane_change_speed = v_ego < LANE_CHANGE_SPEED_MIN
+    below_lane_change_speed = v_ego < self.laneChangeMinSpeed
     trailer_maneuver_blocked = carstate.trailerConnected
 
     prev_lane_change_state = self.lane_change_state

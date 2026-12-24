@@ -20,7 +20,8 @@ from openpilot.selfdrive.navdy.deceleration import badge_code
 KPH_PER_MS = 3.6
 # Navdy lane-change icon (HUD v191): one code per side.
 LANE_CHANGE_WHITE, LANE_CHANGE_GREEN, LANE_CHANGE_ORANGE = 1, 2, 3
-LANE_CHANGE_MIN_KPH = 30.0  # desire_lib.constants.LANE_CHANGE_SPEED_MIN; kept here so this module stays cereal-free
+# desire_lib.constants.LANE_CHANGE_SPEED_MIN, the LaneChangeMinSpeed default; kept here so this module stays cereal-free
+LANE_CHANGE_MIN_KPH = 30.0
 MAX_MODEL_SAMPLES = 64
 MAX_PROJECTED_POINTS = 10
 MAX_DISTANCE_M = 80.0
@@ -433,16 +434,18 @@ def fuel_percent(car_state: Any) -> float | None:
 
 
 def lane_change_codes(car_state: Any, model: Any, active: bool, lat_active: bool,
-                      lane_types: tuple[str, str]) -> tuple[int, int]:
+                      lane_types: tuple[str, str], min_kph: float | None = None) -> tuple[int, int]:
   """Per side: orange when openpilot sees a car there (vehicle BSM or ONNX vision BSD now at any speed; the
   lane-change helper's 2 s BSD hold or a radar side object from 30 km/h), else green when openpilot would change into
-  it now (steering active, 30 km/h or more, the helper's own availability, not a solid line), else white."""
+  it now (steering active, min_kph (LaneChangeMinSpeed) or more, the helper's own availability, not a solid line), else
+  white."""
   meta = getattr(model, "meta", None)
-  fast = finite_float(getattr(car_state, "vEgo", None)) * KPH_PER_MS >= LANE_CHANGE_MIN_KPH
-  base_ok = active and lat_active and fast
+  kph = finite_float(getattr(car_state, "vEgo", None)) * KPH_PER_MS
+  fast = kph >= LANE_CHANGE_MIN_KPH
+  base_ok = active and lat_active and kph >= (LANE_CHANGE_MIN_KPH if min_kph is None else min_kph)
   codes = []
   for side, lane_type in (("Left", lane_types[0]), ("Right", lane_types[1])):
-    # Below the lane change speed no change can start, and the helper's flag there is mostly parked cars 3-10 m
+    # Below 30 km/h (whatever LaneChangeMinSpeed says) the helper's flag is mostly parked cars 3-10 m
     # beside a slow car: the 2026-12-03 city drive turned orange on 8.8 times a minute at 1-20 km/h (user: hide it).
     car = bool(getattr(car_state, f"{side[0].lower()}{side[1:]}Blindspot", False)) or \
       (fast and bool(getattr(meta, f"laneChangeObstacle{side}", False)))
@@ -460,7 +463,8 @@ def payload_from_messages(*, car_state: Any = None, selfdrive_state: Any = None,
                           car_output: Any = None, model: Any = None,
                           radar_state: Any = None, longitudinal_plan: Any = None,
                           carrot_man: Any = None, seq: int = 0, onroad: bool = False,
-                          door_open: bool | None = None, radar_alignment: Any = None) -> dict[str, Any]:
+                          door_open: bool | None = None, radar_alignment: Any = None,
+                          lane_change_min_kph: float | None = None) -> dict[str, Any]:
   """Map fresh service structs without retaining state or synthesizing alerts.
 
   Only the display-only deceleration verdict uses carrot_man here; navigation
@@ -580,7 +584,7 @@ def payload_from_messages(*, car_state: Any = None, selfdrive_state: Any = None,
   if driving:
     # Absent keys hide the HUD v191 lane-change icon (not driving, or an older comma).
     payload["laneChangeLeft"], payload["laneChangeRight"] = lane_change_codes(
-      car_state, model, active, payload["latActive"], lane_types)
+      car_state, model, active, payload["latActive"], lane_types, lane_change_min_kph)
   if hold and session_ok and bool(getattr(session, "active", False)):
     # The HUD auto-hold ring is the timer: its arc fills from autoHoldEpbProgress (elapsed / 120 s). The hand-off to
     # the parking brake is an ordinary openpilot alert (selfdrived autoHoldEpbTransferred), shown like any other.

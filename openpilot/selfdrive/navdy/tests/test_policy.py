@@ -55,3 +55,13 @@ def test_an_unreadable_ambient_setting_is_off_and_never_raises():
   def broken(_key):
     raise RuntimeError('no native params')
   assert read_ambient_module(SimpleNamespace(get_param_path=broken)) is False
+
+
+@pytest.mark.parametrize('raw, expected', [(None, 30.0), (b'0', 0.0), (b'45\n', 45.0), (b'200', 200.0), (b'999', 200.0),
+                                          (b'', 30.0), (b'-5', 30.0), (b'3 0', 30.0), (b'1' * 100, 30.0)])
+def test_lane_change_min_speed_for_the_icon(tmp_path, raw, expected):
+  from openpilot.selfdrive.navdy.policy import read_lane_change_min_kph
+  if raw is not None:
+    (tmp_path / 'LaneChangeMinSpeed').write_bytes(raw)
+  assert read_lane_change_min_kph(SimpleNamespace(get_param_path=lambda key: str(tmp_path / key))) == expected
+  assert read_lane_change_min_kph(SimpleNamespace()) == 30.0

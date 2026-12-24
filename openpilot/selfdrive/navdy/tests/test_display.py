@@ -495,6 +495,16 @@ class TestLaneChangeIcon:
     assert lane_codes(lane_payload(selfdrive_state=selfdrive(active=False))) == (self.W, self.W)
     assert lane_codes(lane_payload({"vEgo": slow, "leftBlindspot": True})) == (self.O, self.W)
 
+  def test_green_from_the_set_minimum_speed(self):
+    at = lambda kph, minimum, meta=None: lane_codes(lane_payload({"vEgo": kph / 3.6}, meta, lane_change_min_kph=minimum))
+    assert at(10, 0) == (self.G, self.G)
+    assert at(59, 60) == (self.W, self.W) and at(60.1, 60) == (self.G, self.G)
+    assert at(29, None) == (self.W, self.W) and at(30.1, None) == (self.G, self.G)
+    # The radar/2 s hold orange keeps its own 30 km/h: parked cars in town stay hidden with a low minimum.
+    left_car = lane_meta(obstacle=(True, False), available=(False, True))
+    assert at(10, 0, left_car) == (self.W, self.G)
+    assert at(40, 60, left_car) == (self.O, self.W)
+
   def test_helper_obstacle_orange_only_from_lane_change_speed(self):
     # Radar side object or the helper's 2 s BSD hold: hidden below 30 km/h; the BSM lamp itself still shows there.
     slow, floor = LANE_CHANGE_MIN_KPH / 3.6 - 0.1, LANE_CHANGE_MIN_KPH / 3.6

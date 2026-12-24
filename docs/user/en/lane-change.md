@@ -53,6 +53,15 @@ The displayed value is multiplied by `0.1 seconds`. For example, `10` means 1.0 
 
 This setting changes only the wait **before the lane change starts**. It does not change the crossing speed, steering angle, or completion time. Expiration of the timer also does not mean the gap is safe.
 
+### `LaneChangeMinSpeed` — auto lane change minimum speed
+
+No automatic lane change starts below this speed (km/h). 0-200, default `30` (fixed at 30 until 2026-12-24); `0` means no minimum. It applies to the turn signal, a Bluetooth remote, the web settings buttons and navigation (ATC) lane changes. A saved change takes effect within about 5 s.
+
+- Dropping below it while waiting to start cancels the request. A lane change already under way finishes even if the car slows down.
+- **Below 30, a turn signal meant for a left or right turn at an intersection can also start a lane change.** With a lane visible beside you it counts as a lane change, not a turn, and the turn-signal turn assist stays out until that lane change ends (10 s at most).
+- While the car is stopped, steering is off (some Teslas aside), so nothing starts even at `0`. A signal left on since the stop does not start one after moving off either; turn it on again.
+- The speed limits of the turn-signal turn assist, the fast-car-behind warning (30 km/h or more) and semi-automatic overtaking and return (70 km/h or more) do not change.
+
 ### `LaneChangeBsd` — vehicle BSD handling
 
 | Value | Behavior |
@@ -134,13 +143,13 @@ In the auto-hold slot of the Navdy screen (left of the speed) an icon of two lan
 
 | Colour | Meaning |
 |---|---|
-| Green | openpilot can change into that lane now (steering active, 30 km/h or more, the lane-change logic says available, not a solid line) |
-| White | Not now: below 30 km/h or steering off (both sides), a solid line or no lane there (that side) |
+| Green | openpilot can change into that lane now (steering active, `LaneChangeMinSpeed` (default 30 km/h) or more, the lane-change logic says available, not a solid line) |
+| White | Not now: below `LaneChangeMinSpeed` or steering off (both sides), a solid line or no lane there (that side) |
 | Orange | A car there: vehicle BSM or ONNX vision BSD on (any speed), or from 30 km/h its 2 s hold after it goes off or a radar side vehicle. Wins over white |
 
 - Orange matches what openpilot's lane-change logic treats as a car beside you. With `LaneChangeBsd` at `-1` (ignore BSD) a car still shows orange.
-- Below 30 km/h no lane change can start, so a radar side vehicle or the 2 s BSM hold does not turn it orange there. This stops parked cars 3–10 m beside you from flickering it in town. A lit vehicle BSM lamp still shows orange at any speed.
-- In an auto hold the icon hides and the auto-hold ring and (A) take the slot. An auto hold is either the disengaged brake hold or openpilot holding the stop while engaged (long stop hold). A stop without an auto hold shows no (A) or ring; the lane-change icon stays (white below 30 km/h, orange while the BSM lamp is on).
+- Below 30 km/h (whatever `LaneChangeMinSpeed` is) a radar side vehicle or the 2 s BSM hold does not turn it orange. This stops parked cars 3–10 m beside you from flickering it in town. A lit vehicle BSM lamp still shows orange at any speed.
+- In an auto hold the icon hides and the auto-hold ring and (A) take the slot. An auto hold is either the disengaged brake hold or openpilot holding the stop while engaged (long stop hold). A stop without an auto hold shows no (A) or ring; the lane-change icon stays (white, as steering is off while stopped, orange while the BSM lamp is on).
 - With the parking brake (EPB) on, the slot shows the comma's red (P) icon (as on the C4) instead of the auto-hold ring, (A) or the lane-change icon.
 - Hazard lights blink both Navdy turn arrows. On the Traverse the turn-signal field stays 0 during hazards, so the Navdy showed nothing before. The comma reads BCM 0x140 byte2 bit7 (the hazard switch; in the CAN study 1 in 420 of 422 s with both lamps lit, 0 in 481 s with one). Lane-change decisions and the fast-car warning do not treat hazards as a turn signal.
 - The auto-hold ring is the timer (as in Wayon sunnypilot, Navdy v191, Traverse); no text is shown.

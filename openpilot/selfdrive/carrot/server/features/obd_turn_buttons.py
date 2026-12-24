@@ -5,7 +5,7 @@ through the web command journal (bluetooth.model.WEB_RUNTIME, the same CommandWr
 remote's laneLeft/laneRight; DesireHelper drops an entry older than 0.4 s). DesireHelper takes it like a one-touch lever
 press (desire_lib/web_lane.py): the lamp first, through obd_control's turn-signal hold (ObdTurnSignalHold, required
 here), and only once the dongle reports that turn-on answered does the change go ahead, for about 4 s from the press,
-only while openpilot steers at 30 km/h or more and nothing else asks for a change, and never over a line known to be
+only while openpilot steers at LaneChangeMinSpeed or more and nothing else asks for a change, and never over a line known to be
 solid (a car that reports no line type, every GM but the Traverse, changes lanes over any line).
 
 press_mono is the press time on this device's monotonic clock as the page estimates it: the last GET's "mono" plus the

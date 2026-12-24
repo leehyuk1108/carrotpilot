@@ -402,6 +402,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"AdjustLaneOffset", {PERSISTENT, INT, "0"}},
     {"LaneChangeNeedTorque", {PERSISTENT, INT, "0"}},
     {"LaneChangeDelay", {PERSISTENT, INT, "0"}},
+    {"LaneChangeMinSpeed", {PERSISTENT, INT, "30"}},  // km/h, 0 = 최저속도 없음
     {"LaneChangeBsd", {PERSISTENT, INT, "0"}},
     {"TraversePassNudge", {PERSISTENT, BOOL, "0"}},  // Separate opt-in. Never infer permission from ObdTurnSignalHold.
     {"LaneChangeBsmAbort", {PERSISTENT, BOOL, "0"}},  // 차로 변경 중 그쪽 BSM이 켜지면(선 넘기 전) 되돌리기

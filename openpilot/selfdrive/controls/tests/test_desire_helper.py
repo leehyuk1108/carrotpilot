@@ -98,6 +98,44 @@ class TestDesireHelperDriverIntent:
     assert seen == [False]
     assert self.helper.lane_change_state == log.LaneChangeState.off
 
+  def drive(self, kph, frames=2):
+    """Straight ahead for a frame, then the left blinker at `kph`."""
+    self.carrot_man.atcType = ''
+    for blinker in [False] + [True] * frames:
+      state = make_car_state(blinker)
+      state.vEgo = kph / 3.6
+      self.helper.update(state, SimpleNamespace(), True, .1, self.carrot_man, SimpleNamespace())
+    return self.helper.lane_change_state
+
+  @pytest.mark.parametrize('minimum, kph, starts', [
+    (None, 29.9, False), (None, 30.1, True),   # the default is what it always was
+    (0, 3.0, True), (0, 60.0, True), (60, 59.0, False), (60, 60.1, True), (200, 130.0, False)])
+  def test_lane_change_min_speed(self, minimum, kph, starts):
+    if minimum is not None:
+      self.helper.laneChangeMinSpeed = minimum / 3.6
+    assert self.drive(kph) == (log.LaneChangeState.laneChangeStarting if starts else log.LaneChangeState.off)
+
+  def test_started_lane_change_goes_on_below_the_min_speed(self):
+    self.helper.laneChangeMinSpeed = 60 / 3.6
+    assert self.drive(61) == log.LaneChangeState.laneChangeStarting
+    self.helper.crossing = SimpleNamespace(since=-1.0, update=lambda *a: -1.0)
+    self.helper._bsm_abort = lambda *a: False
+    state = make_car_state(True)
+    state.vEgo = 30 / 3.6
+    self.helper.update(state, SimpleNamespace(), True, .9, self.carrot_man, SimpleNamespace())
+    assert self.helper.lane_change_state == log.LaneChangeState.laneChangeStarting
+
+  @pytest.mark.parametrize('stored, kph', [(None, 30), (0, 0), (45, 45), (200, 200), (-5, 0)])
+  def test_lane_change_min_speed_param(self, stored, kph):
+    self.helper.params = SimpleNamespace(get=lambda key: {'LaneChangeMinSpeed': stored}[key])
+    assert self.helper._read_min_speed() == pytest.approx(kph / 3.6)
+
+  def test_a_params_table_without_the_key_keeps_30(self):
+    def missing(key):
+      raise KeyError(key)
+    self.helper.params = SimpleNamespace(get=missing)
+    assert self.helper._read_min_speed() == pytest.approx(30 / 3.6)
+
   def test_bluetooth_lane_request_does_not_skip_blindspot(self):
     self.carrot_man.atcType = ''
     self.helper.laneChangeBsd = 1

@@ -8,6 +8,7 @@ from pathlib import Path
 PARAM = 'NavdyConnectionMode'
 SOURCE_PARAM = 'CarrotNaviSource'      # 0 network, 1 Navdy HUD, 2 Bluetooth (the phone apps, no HUD: phone direct)
 AMBIENT_PARAM = 'NavdyAmbientModule'   # phone direct: the car has an ambient light module for the comma to drive
+LANE_CHANGE_MIN_PARAM = 'LaneChangeMinSpeed'   # km/h, 0-200
 SOURCE_BLUETOOTH = 2
 LEGACY_PHONE_DIRECT_MODE = 3   # phone direct was a Navdy connection mode until 2026-12-11; read as before
 
@@ -317,3 +318,14 @@ def transport_policy(mode, legacy_bluetooth_only, source=0):
   if mode == 2 or legacy_bluetooth_only:
     return 'bluetooth_only'
   return 'usb_first'
+
+
+def read_lane_change_min_kph(params=None) -> float:
+  """LaneChangeMinSpeed, the speed (km/h) from which openpilot starts a lane change, for the lane-change icon's green.
+  Missing, unreadable or damaged is its default."""
+  from openpilot.selfdrive.navdy.display import LANE_CHANGE_MIN_KPH
+  try:
+    raw = _read_value(_params(params), LANE_CHANGE_MIN_PARAM)
+    return float(min(int(raw), 200)) if raw is not None and raw.isdigit() else LANE_CHANGE_MIN_KPH
+  except Exception:   # the bridge loop calls this every 5 s: never let it raise
+    return LANE_CHANGE_MIN_KPH
