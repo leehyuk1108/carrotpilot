@@ -22,10 +22,13 @@ STOPPING_ACCEL_MIN = -100
 STOPPING_ACCEL_MAX = -1
 
 # Traverse (user request 2026-12-24, found by the Codex review of the same day): control taken back below vEgoStarting
-# (0.4 m/s), as after the driver's gas, went to starting whatever the plan said, so behind a standing car a plan of -0.1 or
-# even -1.1 became startAccel (+1.0 with the comma pedal, +2.0 without). Below this the plan is followed by pid instead, and starting comes as soon
-# as the plan asks for more. In five routes the first plan of 13 starts from a stop was 0.14-0.32, and with control off
-# below 0.4 m/s and no stop asked for it was above 0.1 in 95 % of 843 samples (all 120 with the gas down).
+# (0.4 m/s), as after the driver's gas, sent startAccel (+1.0 with the comma pedal, +2.0 without) whatever the plan said,
+# so also behind a standing car with a plan of -0.1 or even -1.1. Such a start now asks for the plan itself until the plan
+# asks for more than this. The state stays starting, so everything that follows it is as before (a stop is taken at once,
+# the gas/brake hysteresis starts fresh; a pid wait was 0.1-0.16 s late in both, Codex review 2026-12-24 R3). AutoResume's
+# RES and gas pulse wait too (auto_resume.py START_REQUEST_MIN_ACCEL). In five routes the first plan of 13 starts
+# from a stop was 0.14-0.32, and with control off below 0.4 m/s and no stop asked for it was above 0.1 in 95 % of 843
+# samples (all 120 with the gas down).
 START_PLAN_MIN_ACCEL = 0.1  # m/s^2
 
 # Bolt on camera long through the ECM (the Bolt ACC with pedal in BoltPedalLongMode 1, and the same car without a pedal:
@@ -222,18 +225,14 @@ class LongControl:
     if not starting:
       self.bolt_start_from_stop = False
 
-  def _update_start_waits_for_plan(self, prev_state, CS, a_target, should_stop):
-    """Control taken back at walking pace: pid until the plan asks to go (START_PLAN_MIN_ACCEL)."""
-    if prev_state == LongCtrlState.off:
-      self.start_waits_for_plan = self.long_control_state == LongCtrlState.starting
-    elif self.long_control_state != LongCtrlState.pid or CS.vEgo > self.CP.vEgoStarting:
+  def _update_start_waits_for_plan(self, prev_state, v_ego, a_target):
+    """A start that takes control back at walking pace waits for a plan that asks to go (START_PLAN_MIN_ACCEL)."""
+    if self.long_control_state != LongCtrlState.starting:
       self.start_waits_for_plan = False
-    if self.start_waits_for_plan:
-      if a_target > START_PLAN_MIN_ACCEL and not should_stop and not CS.brakePressed and not CS.cruiseState.standstill:
-        self.start_waits_for_plan = False
-        self.long_control_state = LongCtrlState.starting
-      else:
-        self.long_control_state = LongCtrlState.pid
+    elif prev_state == LongCtrlState.off:
+      self.start_waits_for_plan = v_ego < self.CP.vEgoStarting
+    if a_target > START_PLAN_MIN_ACCEL + 1e-6:  # the plan is a Float32: its 0.1 is a little more than 0.1
+      self.start_waits_for_plan = False
 
   def reset(self):
     if self.bolt_acc_pedal is not None:
@@ -273,8 +272,6 @@ class LongControl:
                                                        should_stop, CS.brakePressed,
                                                        CS.cruiseState.standstill and not self.ignore_cruise_standstill,
                                                        CS.aEgo, self.stopping_accel, radarState)
-    if self.start_needs_plan:
-      self._update_start_waits_for_plan(prev_long_control_state, CS, a_target_ff, should_stop)
     if active and soft_hold_active:
       self.long_control_state = LongCtrlState.stopping
     if self.bolt_camera_long and not self.ignore_cruise_standstill and CS.cruiseState.standstill and \
@@ -288,6 +285,9 @@ class LongControl:
       self.long_control_state = LongCtrlState.stopping
     if self.bolt_camera_long:
       self._update_bolt_start(prev_long_control_state, CS, long_plan, radarState)
+
+    if self.start_needs_plan:
+      self._update_start_waits_for_plan(prev_long_control_state, CS.vEgo, a_target_ff)
 
     if self.long_control_state == LongCtrlState.off:
       self.reset()
@@ -307,6 +307,8 @@ class LongControl:
 
     elif self.long_control_state == LongCtrlState.starting:
       output_accel = self.CP.startAccel
+      if self.start_waits_for_plan:
+        output_accel = float(np.clip(a_target_ff, accel_limits[0], accel_limits[1]))
       if self.bolt_camera_long and getattr(long_plan, 'hasLead', False) and \
          a_target_ff <= BOLT_MODE_1_PLAN_START_MAX_ACCEL:
         output_accel = float(np.clip(a_target_ff, BOLT_MODE_1_PLAN_START_MIN_ACCEL, self.CP.startAccel))

@@ -11,6 +11,10 @@ LongCtrlState = structs.CarControl.Actuators.LongControlState
 # 정지 직후에는 레이더 앞차 속도가 흔들려 앞차 출발로 오검출된다 - 이 시간 동안 정지를 유지해야 Creep Release 허용
 CREEP_RELEASE_MIN_STANDSTILL = 1.0  # s
 
+# starting인데 요청이 이보다 약하면 계획이 출발을 원할 때까지 기다리는 중이다 (longcontrol.py START_PLAN_MIN_ACCEL 0.1).
+# 실제 출발 요청은 CP.startAccel(1.0 또는 2.0). 기다리는 동안에는 RES·가스 펄스를 내지 않는다 (2026-12-24).
+START_REQUEST_MIN_ACCEL = 0.5  # m/s^2
+
 # Kans: GM 오토리쥼/오토크루즈 모듈
 # - carcontroller 25Hz 블록에서 가스/브레이크 계산 직후, 2CB/브레이크 송신 직전에 호출
 # - 앞차 정보는 이 모듈에서 radarState를 직접 구독
@@ -118,7 +122,7 @@ class GMAutoResume:
       acc_engaged = CC.enabled
 
     # Kans: AutoResume 윈도우 중 2CB ACC state 보정
-    starting = (actuators.longControlState == LongCtrlState.starting)
+    starting = actuators.longControlState == LongCtrlState.starting and actuators.accel >= START_REQUEST_MIN_ACCEL
     auto_resume_window = (auto_resume_enabled and self.resume_frame != 0 and
       CS.out.vEgo < 3.5 and
       not CS.out.brakePressed and

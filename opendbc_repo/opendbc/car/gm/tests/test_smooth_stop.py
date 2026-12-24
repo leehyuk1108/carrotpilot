@@ -761,3 +761,45 @@ def test_easing_turned_off_during_a_stop_no_longer_holds_the_brake_back(runtime,
   assert d.c.stop_ease_applied
   d.c.stop_ease_pct = 0
   assert brakes(d.run(-0.62, 0.04, state="stopping", v=0.4, a=0.0))[-1] == 86
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# A Traverse start that waits for the plan (longcontrol.py START_PLAN_MIN_ACCEL, user request 2026-12-24): the state is
+# starting, the request is the plan's
+
+@pytest.mark.parametrize("accel", [-0.1, -0.35, -1.1])
+def test_a_waiting_start_brakes_as_pid_does(runtime, monkeypatch, accel):
+  sent = {}
+  for state in ("starting", "pid"):
+    d = Drive(runtime, monkeypatch, build_cp(runtime, CAR.CHEVROLET_TRAVERSE, True), StopCreepBrake=100)
+    sent[state] = brakes(d.run(accel, 0.4, state=state, v=0.38))
+  assert sent["starting"] == sent["pid"] and sent["starting"][-1] > -100 * accel  # with the creep brake
+
+
+def test_other_starts_get_no_creep_brake(runtime, monkeypatch):
+  d = Drive(runtime, monkeypatch, build_cp(runtime, CAR.CHEVROLET_TRAILBLAZER, True), StopCreepBrake=100)
+  assert set(brakes(d.run(-0.35, 0.4, state="starting", v=0.38))) == {35}
+
+
+def test_auto_resume_waits_with_the_start(runtime):
+  """RES and the AccelForce pulse only with the start's own request."""
+  import opendbc.car.gm.auto_resume as auto_resume
+  CP = build_cp(runtime, CAR.CHEVROLET_TRAVERSE, True)
+  resume = auto_resume.GMAutoResume(CP, runtime.controller.CarControllerParams(CP))
+  resume._update_params = lambda: None
+  resume.auto_resume_enabled, resume.accel_force, resume.resumeDelay_time = True, 1346, 0.2
+  pressed = []
+
+  def run(accel, start, frames=80):
+    gas = []
+    for frame in range(start, start + frames, 4):
+      cruise = SimpleNamespace(enabled=True, standstill=False)
+      cs = SimpleNamespace(out=SimpleNamespace(vEgo=0., standstill=True, brakePressed=False, gasPressed=False, cruiseState=cruise))
+      cc = SimpleNamespace(enabled=True, longActive=True, cruiseControl=SimpleNamespace(resume=False),
+                           actuators=SimpleNamespace(longControlState=auto_resume.LongCtrlState.starting, accel=accel))
+      gas.append(resume.update(cc, cs, frame, 100, 10, False, pressed.append, False)[:2])
+    return gas
+
+  assert set(run(-0.1, 1000)) == {(100, 10)} and not pressed
+  started = run(CP.startAccel, 1080)
+  assert pressed and max(g for g, _ in started) == 1346  # no lead: the hill pulse, as before

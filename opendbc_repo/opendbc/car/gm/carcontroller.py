@@ -787,7 +787,9 @@ class CarController(CarControllerBase):
                 accel if self.long_pitch else actuators.accel, brake_accel if self.long_pitch else actuators.accel,
                 self.apply_gas, self.apply_brake, self.params.ZERO_GAS, self.params.MAX_ACC_REGEN)
               gas_brake_hysteresis_active = True
-            if self.apply_brake > 0 and actuators.longControlState in (LongCtrlState.pid, LongCtrlState.stopping):
+            # a Traverse start that waits for the plan (longcontrol.py START_PLAN_MIN_ACCEL) brakes as pid does
+            waiting_start = self.traverse_stop and actuators.longControlState == LongCtrlState.starting and actuators.accel < 0.
+            if self.apply_brake > 0 and (actuators.longControlState in (LongCtrlState.pid, LongCtrlState.stopping) or waiting_start):
               # the share of the brake side the hysteresis is sending, so its fade-in stays a fade-in
               share = self.gas_brake_hysteresis.blend if gas_brake_hysteresis_active else 1.
               creep = self.creep_brake(CS, brake_accel if self.long_pitch else actuators.accel) * share

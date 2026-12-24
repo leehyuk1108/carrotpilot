@@ -125,6 +125,7 @@ class Planner:
   def __init__(self, e2e=False):
     self.lead_stop_early_supported, self.lead_stop_early, self.dt = True, LeadStopEarly(DT), DT
     self.lead_stop_early_count, self.lead_stop_early_accel, self.e2e_1p0 = 0, STOP_ACCEL, e2e
+    self.lead_stop_early_published = 0.
     self.params = SimpleNamespace(get_float=lambda key: {'StoppingAccel': -50.}[key])
     self.coasting, self.coasting_target = SimpleNamespace(reset=lambda: None), 0.
     self.t = 100.
@@ -172,3 +173,12 @@ def test_the_published_jerk_is_that_of_the_target():
   p = Planner()
   jerk = [(p.run(), p.output_j_target_now)[1] for _ in range(16)]
   assert min(jerk) == pytest.approx(-1.0) and jerk[-1] == pytest.approx(0.0)
+
+
+def test_the_published_jerk_goes_on_from_a_stronger_plan():
+  p = Planner()
+  for _ in range(16):
+    p.run()
+  assert p.run(plan=-0.7) == -0.7
+  assert p.run() == pytest.approx(STOP_ACCEL)
+  assert p.output_j_target_now == pytest.approx((STOP_ACCEL + 0.7) / DT)  # Codex review 2026-12-24 R3: was 0

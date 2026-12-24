@@ -1,6 +1,7 @@
 """Traverse: control taken back at walking pace starts only when the plan asks to go (START_PLAN_MIN_ACCEL)."""
 from types import SimpleNamespace as NS
 
+import numpy as np
 import pytest
 
 from openpilot.selfdrive.controls.lib import longcontrol
@@ -21,9 +22,9 @@ def control(monkeypatch):
   return make
 
 
-def step(lc, a_target, *, active=True, v=0.38, should_stop=False, gas=False, brake=False, soft_hold=0, frames=1, standstill=False):
+def step(lc, a_target, *, active=True, v=0.38, a_ego=-0.1, should_stop=False, gas=False, brake=False, soft_hold=0, frames=1, standstill=False):
   lead = NS(status=True, dRel=7.6, vLead=0.)
-  cs = NS(vEgo=v, aEgo=-0.1, brakePressed=brake, gasPressed=gas, softHoldActive=soft_hold, standstill=False,
+  cs = NS(vEgo=v, aEgo=a_ego, brakePressed=brake, gasPressed=gas, softHoldActive=soft_hold, standstill=False,
           cruiseState=NS(standstill=standstill), carrotCruise=0, vCruise=40.)
   plan = NS(aTarget=a_target, vTargetNow=v, jTargetNow=0., shouldStop=should_stop, hasLead=True, fcw=False,
             longitudinalPlanSource='lead0', cruiseCoastingTarget=0., cruiseCoastingPercent=0, cruiseTarget=40.)
@@ -36,12 +37,12 @@ def after_the_gas(lc):
   assert lc.long_control_state == LongCtrlState.off
 
 
-@pytest.mark.parametrize('a_target', [-1.1, -0.1, 0.0, 0.05])
+@pytest.mark.parametrize('a_target', [-1.1, -0.1, 0.0, 0.05, 0.1, float(np.float32(0.1))])
 def test_a_plan_that_does_not_ask_to_go_is_followed_after_the_gas(control, a_target):
   lc = control()
   after_the_gas(lc)
   assert step(lc, a_target, frames=20) == pytest.approx([a_target] * 20)
-  assert lc.long_control_state == LongCtrlState.pid
+  assert lc.long_control_state == LongCtrlState.starting  # only the request waits
 
 
 def test_a_plan_that_asks_to_go_starts_as_before(control):
@@ -76,12 +77,41 @@ def test_stops_are_taken_at_once(control, kw):
   assert lc.long_control_state == LongCtrlState.stopping
 
 
-def test_no_wait_is_left_from_a_speed_above_starting(control):
+def test_rolling_past_starting_ends_the_wait_in_pid(control):
   lc = control()
   after_the_gas(lc)
   step(lc, -0.1)
-  step(lc, 0.3, v=0.6, frames=3)
-  assert step(lc, 0.3, v=0.2) == pytest.approx([0.3]) and lc.long_control_state == LongCtrlState.pid
+  assert step(lc, -0.2, v=0.41, frames=2) == pytest.approx([-0.2] * 2) and lc.long_control_state == LongCtrlState.pid
+  assert step(lc, -0.2, v=0.2) == pytest.approx([-0.2]) and lc.long_control_state == LongCtrlState.pid
+
+
+def test_a_stop_is_taken_from_the_wait_even_when_slowing_already(control):
+  # Codex review 2026-12-24 R3: pid stayed on +0.02 while the car slowed by itself
+  lc = control()
+  after_the_gas(lc)
+  step(lc, 0.02, v=0.29, a_ego=-0.6, frames=5)
+  out = step(lc, 0.02, v=0.26, a_ego=-0.6, should_stop=True, frames=10)
+  assert lc.long_control_state == LongCtrlState.stopping and max(out) < 0. and out[-1] < out[0]
+
+
+def test_soft_hold_ends_the_wait(control):
+  lc = control()
+  after_the_gas(lc)
+  step(lc, -0.1)
+  step(lc, -0.1, soft_hold=1, frames=3)
+  assert step(lc, -0.1) == [1.0]  # a start from a stop, as before
+
+
+@pytest.mark.parametrize('v', [0.4, 0.41, 5.0, 25.0])
+@pytest.mark.parametrize('a_target', [-1.1, 0.05])
+def test_control_taken_back_at_speed_is_as_before(control, v, a_target):
+  # Codex review 2026-12-24 R3: the wait must not touch it (the one starting frame resets the gas/brake hysteresis)
+  lc, other = control(), control('CHEVROLET_EQUINOX')
+  for c in (lc, other):
+    step(c, a_target, v=v, active=False, gas=True, frames=20)
+  for _ in range(5):
+    assert step(lc, a_target, v=v) == step(other, a_target, v=v)
+    assert lc.long_control_state == other.long_control_state
 
 
 @pytest.mark.parametrize('kw', [dict(car='CHEVROLET_EQUINOX'), dict(op_long=False)])
