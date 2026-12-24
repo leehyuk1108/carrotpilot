@@ -21,6 +21,13 @@ STOPPING_ACCEL_DEFAULT = -50  # Params use hundredths of m/s^2
 STOPPING_ACCEL_MIN = -100
 STOPPING_ACCEL_MAX = -1
 
+# Traverse (user request 2026-12-24, found by the Codex review of the same day): control taken back below vEgoStarting
+# (0.4 m/s), as after the driver's gas, went to starting whatever the plan said, so behind a standing car a plan of -0.1 or
+# even -1.1 became startAccel (+1.0 with the comma pedal, +2.0 without). Below this the plan is followed by pid instead, and starting comes as soon
+# as the plan asks for more. In five routes the first plan of 13 starts from a stop was 0.14-0.32, and with control off
+# below 0.4 m/s and no stop asked for it was above 0.1 in 95 % of 843 samples (all 120 with the gas down).
+START_PLAN_MIN_ACCEL = 0.1  # m/s^2
+
 # Bolt on camera long through the ECM (the Bolt ACC with pedal in BoltPedalLongMode 1, and the same car without a pedal:
 # opendbc gm values.is_bolt_camera_long), as StarPilot drives this car in mode 2:
 # - a stop ramps only to -0.25 m/s^2 (StarPilot's stopAccel here), not carrot's StoppingAccel (default -0.5); a
@@ -141,6 +148,9 @@ class LongControl:
     # Mode 1's start and stop below also apply to the same car on camera long without a pedal (user request 2026-11-28):
     # one ECM and one 0x2CB lookup. Only waiting on the ECM's standstill differs (no pedal to tap it away).
     self.bolt_camera_long = self.bolt_acc_pedal is None and is_bolt_camera_long(CP)
+    self.start_needs_plan = (getattr(CP, "carFingerprint", "") == "CHEVROLET_TRAVERSE" and
+                             bool(CP.openpilotLongitudinalControl))  # START_PLAN_MIN_ACCEL
+    self.start_waits_for_plan = False
     self.bolt_start_frames = 0  # frames of this start with the ECM out of its standstill
     self.bolt_start_boost = 0.0  # added to this start's request (BOLT_START_STALL_*)
     self.bolt_handoff_frames = 0  # frames left of the starting -> pid rise limit
@@ -212,6 +222,19 @@ class LongControl:
     if not starting:
       self.bolt_start_from_stop = False
 
+  def _update_start_waits_for_plan(self, prev_state, CS, a_target, should_stop):
+    """Control taken back at walking pace: pid until the plan asks to go (START_PLAN_MIN_ACCEL)."""
+    if prev_state == LongCtrlState.off:
+      self.start_waits_for_plan = self.long_control_state == LongCtrlState.starting
+    elif self.long_control_state != LongCtrlState.pid or CS.vEgo > self.CP.vEgoStarting:
+      self.start_waits_for_plan = False
+    if self.start_waits_for_plan:
+      if a_target > START_PLAN_MIN_ACCEL and not should_stop and not CS.brakePressed and not CS.cruiseState.standstill:
+        self.start_waits_for_plan = False
+        self.long_control_state = LongCtrlState.starting
+      else:
+        self.long_control_state = LongCtrlState.pid
+
   def reset(self):
     if self.bolt_acc_pedal is not None:
       self.bolt_acc_pedal.reset()
@@ -250,6 +273,8 @@ class LongControl:
                                                        should_stop, CS.brakePressed,
                                                        CS.cruiseState.standstill and not self.ignore_cruise_standstill,
                                                        CS.aEgo, self.stopping_accel, radarState)
+    if self.start_needs_plan:
+      self._update_start_waits_for_plan(prev_long_control_state, CS, a_target_ff, should_stop)
     if active and soft_hold_active:
       self.long_control_state = LongCtrlState.stopping
     if self.bolt_camera_long and not self.ignore_cruise_standstill and CS.cruiseState.standstill and \
