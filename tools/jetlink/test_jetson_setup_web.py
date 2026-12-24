@@ -25,7 +25,6 @@ def paths(monkeypatch, tmp_path):
   monkeypatch.setattr(setup, 'STATE', tmp_path / 'state')
   (tmp_path / 'state').mkdir()
   monkeypatch.setattr(setup, 'paired', lambda: True)
-  monkeypatch.setattr(setup, 'MIRROR', tmp_path / 'mirror')
   monkeypatch.setattr(setup.image_store, 'FOLDER', tmp_path / 'image')
   monkeypatch.setattr(setup.image_store, 'STATUS', tmp_path / 'image.json')
   return tmp_path
@@ -206,8 +205,6 @@ def test_the_image_is_downloaded_ahead_without_a_root_tool(paths):
     release = json.loads(setup.RELEASE.read_text())
     assert value['image'] == {'state': 'none', 'version': release['version'], 'done': 0, 'total': release['download'], 'stored': 0}
     this = {'version': release['version']}
-    assert await act('image-get', **this) == (409, 'mirror') and not folder.exists()     # not registered: nothing is asked for
-    (paths / 'mirror').write_text('https://x')
     assert await act('image-get', mobile=True, **this) == (400, None)
     for other in ({}, {'version': 'older'}):                                     # the popup was about another version
       assert await act('image-get', **other) == (409, 'version') and not folder.exists()

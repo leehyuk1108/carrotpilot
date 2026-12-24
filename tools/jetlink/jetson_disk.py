@@ -32,6 +32,7 @@ if __package__ in (None, ''):  # sudo removes PYTHONPATH.
 from tools.jetlink import disk_layout as layout, image_store  # noqa: TID251 - top-level JetLink tools
 
 RELEASE = Path(__file__).with_name('jetson_image.json')
+FILES = 'https://github.com/leehyuk1108/carrotpilot/releases/download/jetson-image-{version}/'  # Public: every comma can make a disk.
 STATE = Path('/data/hl-jetson')
 STATUS = Path('/dev/shm/hl-jetson-disk.json')
 LOCK = Path('/run/hl-jetson-disk.lock')
@@ -303,20 +304,18 @@ class Left(Exception):
 
 
 class Source:
-  """What this comma already has, else the private mirror. Every byte is checked against the hashes in this repository."""
+  """What this comma already has, else the public release. Every byte is checked against the hashes in this repository."""
 
-  def __init__(self, release, origin, opener, store=None):
-    self.release, self.origin, self.opener, self.store = release, origin, opener, store
+  def __init__(self, release, opener, store=None):
+    self.release, self.opener, self.store = release, opener, store
     self.halt = False  # Set while the owner drives or did not agree to this network: running downloads end at once.
     self.admit = lambda: None  # Before every download. Raises Paused when this network is not the one that was agreed to.
 
   def blocks(self, name, limit):
     if self.halt:
       raise Paused('Paused')
-    if self.origin is None:
-      raise DiskError('mirror')
     self.admit()
-    with self.opener(f'{self.origin}/image/{self.release["version"]}/{name}') as response:
+    with self.opener(FILES.format(version=self.release['version']) + name) as response:
       size = 0
       while True:
         if self.halt:
@@ -999,10 +998,7 @@ def save_status(value):
 
 def source_for(release):
   from openpilot.selfdrive.modeld.jetlink import orin_download as download
-  origin, store = download.mirror_url(), image_store.Store(writer=image_store.SSD)
-  if origin is None and not store.complete(release):
-    raise DiskError('mirror')
-  return Source(release, origin, origin and download.mirror_opener(origin), store)
+  return Source(release, download._open, image_store.Store(writer=image_store.SSD))
 
 
 def look(sys_root=SYS):

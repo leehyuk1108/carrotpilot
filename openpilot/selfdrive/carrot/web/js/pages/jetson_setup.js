@@ -47,7 +47,7 @@ function jetsonDiskName(entry) {
 function jetsonDiskHolds(entry) {
   const found = entry.contents;
   if (!found) return jetsonSetupText("disk_unreadable", "Could not read what is on it");
-  if (found.jetson) return jetsonSetupText("disk_holds_jetson", "Holds a Jetson system now");
+  if (found.jetson) return jetsonSetupText("disk_holds_jetson", "Holds a Jetson system now. Making the SSD erases it and installs a new one");
   if (!found.partitions?.length) return jetsonSetupText("disk_holds_nothing", "No partitions on it");
   const names = found.partitions.slice(0, 3).map((part) => [part.name, jetsonSetupBytes(part.size)].filter(Boolean).join(" ")).join(", ");
   return jetsonSetupText("disk_holds", "{count} partitions on it: {names}", { count: found.partitions.length, names });

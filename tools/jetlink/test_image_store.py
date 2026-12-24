@@ -292,7 +292,7 @@ def test_a_finished_download_leaves_the_request_for_another_version(image, store
 def stored(image, store):
   store.ask(image.release)
   World(image, store).download.run()
-  image.source = disk.Source(image.release, None, None, store)                    # not even an address
+  image.source = disk.Source(image.release, None, store)                          # no way to download
   image.requests.clear()
   return store
 
@@ -311,7 +311,7 @@ def test_an_ssd_needs_no_network_at_all(image, stored):
 def test_a_damaged_copy_falls_back_to_the_network_under_its_conditions(image, stored):
   piece = image.manifest['pieces'][5]
   stored.path(piece).write_bytes(b'\0' * piece['packed_size'])
-  image.source = disk.Source(image.release, 'https://x', image.open, stored)
+  image.source = disk.Source(image.release, image.open, stored)
   links = ['mobile', 'mobile', 'wifi']
   job = image.job(link=lambda: links.pop(0) if len(links) > 1 else links[0])
   job.write()
@@ -323,7 +323,7 @@ def test_a_damaged_copy_falls_back_to_the_network_under_its_conditions(image, st
 def test_a_damaged_copy_is_noticed_before_anything_is_erased(image, stored):
   piece = image.manifest['pieces'][-2]
   stored.path(piece).write_bytes(b'\0' * piece['packed_size'])
-  image.source = disk.Source(image.release, 'https://x', image.open, stored)
+  image.source = disk.Source(image.release, image.open, stored)
   now, before = [0.], image.path.read_bytes()
   job = image.job(link=lambda: 'none', clock=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + 60))
   with pytest.raises(disk.DiskError, match='waited: offline'):
@@ -344,7 +344,7 @@ def test_a_wifi_without_internet_erases_nothing(image, stored, missing):
   def dead(url):
     asked.append(url)
     raise OSError('no uplink')
-  image.source = disk.Source(image.release, 'https://x', dead, stored)
+  image.source = disk.Source(image.release, dead, stored)
   job = image.job(link=lambda: 'wifi', clock=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + 60))
   with pytest.raises(disk.DiskError, match='download'):
     job.write()
@@ -366,7 +366,7 @@ def test_the_copies_are_not_read_while_somebody_drives(image, stored, monkeypatc
 
 def test_an_incomplete_copy_still_needs_the_network_before_anything_is_erased(image, stored):
   stored.drop(image.manifest['pieces'][-1])
-  image.source = disk.Source(image.release, 'https://x', image.open, stored)
+  image.source = disk.Source(image.release, image.open, stored)
   now, before = [0.], image.path.read_bytes()
   job = image.job(link=lambda: 'none', clock=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + 60))
   with pytest.raises(disk.DiskError, match='waited: offline'):
@@ -397,7 +397,7 @@ def test_the_process_outlives_every_error(monkeypatch, image, store):
   monkeypatch.setattr(image_download.Download, 'full', lambda *_: False)          # not the disk of this computer
   monkeypatch.setattr(image_store, 'FOLDER', store.folder)
   monkeypatch.setattr(disk, 'load_release', lambda: image.release)
-  states, answers = [], [disk.DiskError('mirror'), RuntimeError('x'), image.source]
+  states, answers = [], [disk.DiskError('image'), RuntimeError('x'), image.source]
   monkeypatch.setattr(image_download, 'save_status', states.append)
   monkeypatch.setattr(image_download.cloudlog, 'exception', lambda *_: states.append('logged'))
 
@@ -414,7 +414,7 @@ def test_the_process_outlives_every_error(monkeypatch, image, store):
   monkeypatch.setattr(image_download.time, 'sleep', sleep)
   with pytest.raises(KeyboardInterrupt):
     image_download.daemon()
-  assert states[0]['state'] == 'error' and states[0]['reason'] == 'mirror' and states[1] == 'logged' and store.complete(image.release)
+  assert states[0]['state'] == 'error' and states[0]['reason'] == 'image' and states[1] == 'logged' and store.complete(image.release)
 
 
 def test_an_ssd_job_counts_only_while_it_lives(tmp_path):
@@ -430,9 +430,6 @@ def test_an_ssd_job_counts_only_while_it_lives(tmp_path):
 
 def test_the_ssd_job_and_the_download_save_the_same_piece_at_once(image, store, monkeypatch):
   """The download waits in the middle of a piece while the SSD is made, and that job may need the very same one."""
-  from openpilot.selfdrive.modeld.jetlink import orin_download
-  monkeypatch.setattr(orin_download, 'mirror_url', lambda: 'http://x')
-  monkeypatch.setattr(orin_download, 'mirror_opener', lambda _: None)
   monkeypatch.setattr(image_store, 'FOLDER', store.folder)
   job = disk.source_for(image.release).store
   piece = image.manifest['pieces'][4]

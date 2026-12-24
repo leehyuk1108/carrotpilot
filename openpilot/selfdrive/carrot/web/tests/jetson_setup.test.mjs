@@ -68,7 +68,7 @@ test("every code the comma can report has words in every language", () => {
     for (const stage of ["check", "resume", "write", "verify", "setup", "finish"]) assert.ok(words[`jetson_disk_stage_${stage}`]);
     for (const reason of ["car", "programs", "offline", "mobile", "metered", "server"]) assert.ok(words[`jetson_disk_wait_${reason}`]);
     for (const reason of ["offline", "server", "space", "disk"]) assert.ok(words[`jetson_image_wait_${reason}`]);
-    for (const code of ["mirror", "image", "running", "unexpected"]) assert.ok(words[`jetson_image_error_${code}`]);
+    for (const code of ["image", "running", "unexpected"]) assert.ok(words[`jetson_image_error_${code}`]);
     for (const code of ["platform", "protected", "policy", "wiring", "wiring_unconfirmed", "unconfirmed"]) assert.ok(words[`jetson_update_blocked_${code}`]);
   }
   const used = [...read("js/pages/jetson_setup.js").matchAll(/(?:text|jetsonSetupText)\("([a-z_]+)"/g)].map((m) => `jetson_${m[1]}`);
@@ -339,6 +339,6 @@ test("other pages look only while a download runs, and a paused or refused one s
   assert.equal(away.log.timers.at(-1)[1], 60000);
   const view = (image, failure = null) => away.context.jetsonImageView({ image }, failure);
   assert.equal(view({ ...getting, state: "paused", reason: "offline" }).title, "인터넷을 기다리는 중");
-  assert.equal(view({ ...getting, state: "error", reason: "mirror" }).title, "콤마가 파일 서버에 연결되어 있지 않아요");
-  assert.equal(view({ ...getting, state: "none" }, { code: "mirror" }).kind, "error");
+  assert.equal(view({ ...getting, state: "error", reason: "image" }).title, "이 버전에는 젯슨 SSD 파일이 아직 없어요");
+  assert.equal(view({ ...getting, state: "none" }, { code: "version" }).kind, "error");
 });

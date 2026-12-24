@@ -171,14 +171,15 @@ class Image:
     self.files['manifest.json'] = json.dumps(manifest).encode()
     self.release = {'format': 1, 'version': '1.0-test', 'manifest': hashlib.sha256(self.files['manifest.json']).hexdigest()}
     self.requests, self.fail = [], {}
-    self.source = disk.Source(self.release, 'https://x', self.open)
+    self.source = disk.Source(self.release, self.open)
     self.manifest = self.source.manifest()
     self.path = tmp_path / 'disk'
     self.path.write_bytes(random.Random(3).randbytes(48 * MIB))
 
   @contextlib.contextmanager
   def open(self, url):
-    name = url.rpartition('/')[2]
+    base, _, name = url.rpartition('/')
+    assert base == 'https://github.com/leehyuk1108/carrotpilot/releases/download/jetson-image-1.0-test'
     self.requests.append(name)
     trouble = self.fail.get(name)
     if trouble:
@@ -253,6 +254,26 @@ def test_another_image_or_a_finished_disk_starts_from_the_beginning(image):
   image.requests.clear()
   image.job().write()
   assert len(image.requests) == 9
+
+
+def test_an_ssd_with_another_jetson_system_is_erased_and_made_anew(image):
+  """Whatever image it has: nothing of the old tables may stay, and every block of the new image is written."""
+  size = image.path.stat().st_size
+  head, tail = layout.build(PARTITIONS, size, '44444444-4444-4444-4444-444444444444', {p['number']: p['guid'] for p in PARTITIONS})
+  with image.path.open('r+b') as stream:
+    stream.write(head)
+    stream.seek(size - len(tail))
+    stream.write(tail)
+  assert disk.contents(image.path.read_bytes()[:layout.HEAD])['jetson']
+  erased = []
+  job = image.job(erased=erased.append)
+  assert not job.resumable()
+  job.write()
+  job.verify()
+  data = image.path.read_bytes()
+  assert image.content() == image.raw and erased == ['44444444-4444-4444-4444-444444444444']
+  assert layout.parse(data[:layout.HEAD]) is None and not any(data[-len(tail):])
+  assert len(image.requests) == 1 + len(image.raw)    # the list, and every piece: nothing on the disk counted as done
 
 
 def test_damaged_download_is_never_written(image):

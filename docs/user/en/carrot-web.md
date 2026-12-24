@@ -451,7 +451,8 @@ Good to know when making the SSD:
 - It cannot start while a driving model is being compiled. Press the button again afterwards.
 - If the Internet drops, the job waits and continues. If the SSD was unplugged or the power was cut, start again with the same SSD: finished parts are skipped.
 - Until the job is complete the Jetson does not start from the SSD, so a half-written disk can never run.
-- For now only a comma that is registered with the private file server can make one. Any other comma says that it is not connected to the file server, and leaves the SSD alone.
+- The files come from a public GitHub release. Any comma with Internet access can make an SSD, without registering anywhere.
+- An SSD that already holds a Jetson system can be used as it is. Whatever image it was made from, it is erased and installed again.
 - A finished SSD belongs to the comma that made it. To use it with another comma, make it again there.
 - The Jetson board's own firmware (QSPI) is not changed. It has to be from JetPack 6 (L4T 36). An old developer kit may need NVIDIA's one-time update first.
 - If the SSD keeps appearing and disappearing, the comma's USB port may not supply enough power. Try a powered hub or an enclosure with its own power.

@@ -21,7 +21,6 @@ ACTIONS = {'disk-start': ('disk', 'start', {'disk', 'token', 'version', 'metered
            'update-check': ('update', 'check', set()), 'update-start': ('update', 'start', set()),
            'image-get': ('image', 'get', {'version'}), 'image-stop': ('image', 'stop', set()), 'image-delete': ('image', 'delete', set())}
 RELEASE = ROOT / 'tools/jetlink/jetson_image.json'
-MIRROR = STATE / 'v3/mirror'
 FRESH = 600
 LOCK_KEY = 'hl_jetson_setup_lock'
 
@@ -81,8 +80,6 @@ def image(action, version=None):
       raise HelperError('image', 'not released')
     if version != release['version']:
       raise HelperError('version', 'The page showed another version')
-    if not MIRROR.is_file():
-      raise HelperError('mirror', 'not registered')
     store.ask(release)
   elif action == 'stop':
     store.cancel()
