@@ -47,6 +47,9 @@ REST_ALPHA = 1. / 16  # carstate's resting-D filter, per 100 Hz frame, only whil
 TAP_START_COUNTS = 50  # D counts above rest where the ECM's AcceleratorPedal2 is about to leave 0
 TAP_COUNTS_PER_STEP = 6.5  # D counts per AcceleratorPedal2 step (1.608 mV per count, ~0.15 step per count)
 TAP_MAX_ABOVE_REST = 450  # never more than this above the resting D (the setting's maximum 60 gives 440)
+# A starting request below this waits for the plan (longcontrol.py START_PLAN_MIN_ACCEL 0.1): no tap, RES or gas pulse yet.
+# A start itself asks for CP.startAccel, 1.0 or 2.0 (user request 2026-12-24).
+START_REQUEST_MIN_ACCEL = 0.5  # m/s^2
 PANDA_MAX_D = 1100  # safety_gm.h GM_SDGM_PEDAL_MAX_D: the panda refuses a deeper tap (D, or 2 E)
 
 
@@ -124,7 +127,8 @@ class TraversePedalTap:
     Only while LongControl is starting from the ECM's standstill after an engaged stop, with the wheels still and the
     pedal healthy, and never with the driver's gas or brake, the driver's hold, soft hold or the planner's start guard
     (a red light) holding the car."""
-    starting = CC.longActive and CC.actuators.longControlState == LongCtrlState.starting
+    starting = CC.longActive and CC.actuators.longControlState == LongCtrlState.starting and \
+               CC.actuators.accel >= START_REQUEST_MIN_ACCEL
     if (not self.stop_ready or not starting or self.strength <= 0 or self.commands >= TAP_MAX_COMMANDS or
         (self.commands > 0 and now_nanos - self.first_press_nanos >= TAP_MAX_NANOS) or stopping or manual_hold or
         start_guard or not pedal_ok or not CS.out.standstill or CS.pcm_acc_status != AccState.STANDSTILL or

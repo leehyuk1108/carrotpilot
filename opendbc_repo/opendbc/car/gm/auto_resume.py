@@ -4,6 +4,7 @@ import openpilot.cereal.messaging as messaging
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
 from opendbc.car import DT_CTRL, structs
+from opendbc.car.gm.traverse_pedal import START_REQUEST_MIN_ACCEL
 from opendbc.car.gm.values import CanBus, CruiseButtons, CAMERA_ACC_CAR, EV_CAR, SDGM_CAR
 
 LongCtrlState = structs.CarControl.Actuators.LongControlState
@@ -11,9 +12,9 @@ LongCtrlState = structs.CarControl.Actuators.LongControlState
 # 정지 직후에는 레이더 앞차 속도가 흔들려 앞차 출발로 오검출된다 - 이 시간 동안 정지를 유지해야 Creep Release 허용
 CREEP_RELEASE_MIN_STANDSTILL = 1.0  # s
 
-# starting인데 요청이 이보다 약하면 계획이 출발을 원할 때까지 기다리는 중이다 (longcontrol.py START_PLAN_MIN_ACCEL 0.1).
-# 실제 출발 요청은 CP.startAccel(1.0 또는 2.0). 기다리는 동안에는 RES·가스 펄스를 내지 않는다 (2026-12-24).
-START_REQUEST_MIN_ACCEL = 0.5  # m/s^2
+def no_button(btn):
+  pass
+
 
 # Kans: GM 오토리쥼/오토크루즈 모듈
 # - carcontroller 25Hz 블록에서 가스/브레이크 계산 직후, 2CB/브레이크 송신 직전에 호출
@@ -122,7 +123,12 @@ class GMAutoResume:
       acc_engaged = CC.enabled
 
     # Kans: AutoResume 윈도우 중 2CB ACC state 보정
-    starting = actuators.longControlState == LongCtrlState.starting and actuators.accel >= START_REQUEST_MIN_ACCEL
+    starting = (actuators.longControlState == LongCtrlState.starting)
+    # 계획이 출발을 원할 때까지 기다리는 starting: 창과 타이머는 출발과 똑같이 흐르고 RES와 가스 펄스만 내보내지 않는다.
+    # 기다림을 starting에서 빼면 바로 이어진 정지에서 creep release가 늦게 열려 브레이크가 0.24초 비었다 (Codex 2026-12-24 R4)
+    waiting = starting and actuators.accel < START_REQUEST_MIN_ACCEL
+    if waiting:
+      send_btn = no_button
     auto_resume_window = (auto_resume_enabled and self.resume_frame != 0 and
       CS.out.vEgo < 3.5 and
       not CS.out.brakePressed and
@@ -275,7 +281,8 @@ class GMAutoResume:
       elif self.CP.carFingerprint in SDGM_CAR:
         # SDGM: starting이 짧을 수 있으니, 창이 열리면 1회는 반드시 쏨
         if self.resume_fault_guard == 0:
-          cloudlog.warning(f"[gm autoresume] first RES_ACCEL sent (SDGM): leadDRel={lead_drel:.2f} vEgo={CS.out.vEgo:.2f}")
+          cloudlog.warning(f"[gm autoresume] first RES_ACCEL {'held (waiting for the plan)' if waiting else 'sent'} (SDGM): "
+                           f"leadDRel={lead_drel:.2f} vEgo={CS.out.vEgo:.2f}")
           send_btn(CruiseButtons.RES_ACCEL)
           self.last_button_frame = frame
           self.resume_fault_guard = 1
@@ -327,7 +334,7 @@ class GMAutoResume:
                      (starting or CS.out.cruiseState.enabled) and (CS.out.standstill or CS.out.cruiseState.standstill))
 
     # 2CB: 실제 가스 송신
-    if resume_active:
+    if resume_active and not waiting:
       send_gas = max(0, int(max(apply_gas, self.accel_force)))
       at_full_stop = False
     else:

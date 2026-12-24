@@ -186,9 +186,10 @@ def test_pedal_healthy(state, ts, now, ok):
 # --- the tap itself
 
 
-def cc(long_active=True, state="starting"):
+def cc(long_active=True, state="starting", accel=1.0):
   control = structs.CarControl(enabled=long_active, longActive=long_active)
   control.actuators.longControlState = state
+  control.actuators.accel = accel
   return control.as_reader()
 
 
@@ -238,6 +239,13 @@ def test_no_tap_until_setting_read_or_when_engaged_at_a_standstill():
   assert tap.strength == 0  # off until the controller has read TraversePedalTap
   tap.strength = TAP_DEFAULT
   assert all(press(tap) == 0. for _ in range(10))  # engaged at a standstill: the driver starts it
+
+
+def test_no_tap_while_the_start_waits_for_the_plan():
+  """longcontrol.py START_PLAN_MIN_ACCEL (2026-12-24): the state is starting, the request still the plan's."""
+  tap = stopped_engaged()
+  assert [press(tap, cc(accel=a)) for a in (-1.1, -0.1, 0., 0.1)] == [0.] * 4
+  assert press(tap) == PRESS  # the start itself
 
 
 def test_a_second_start_at_the_same_stop_shares_the_tap():

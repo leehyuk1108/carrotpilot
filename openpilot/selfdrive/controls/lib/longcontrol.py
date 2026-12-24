@@ -26,7 +26,7 @@ STOPPING_ACCEL_MAX = -1
 # so also behind a standing car with a plan of -0.1 or even -1.1. Such a start now asks for the plan itself until the plan
 # asks for more than this. The state stays starting, so everything that follows it is as before (a stop is taken at once,
 # the gas/brake hysteresis starts fresh; a pid wait was 0.1-0.16 s late in both, Codex review 2026-12-24 R3). AutoResume's
-# RES and gas pulse wait too (auto_resume.py START_REQUEST_MIN_ACCEL). In five routes the first plan of 13 starts
+# RES and gas pulse and the pedal's tap wait too (traverse_pedal.py START_REQUEST_MIN_ACCEL). In five routes the first plan of 13 starts
 # from a stop was 0.14-0.32, and with control off below 0.4 m/s and no stop asked for it was above 0.1 in 95 % of 843
 # samples (all 120 with the gas down).
 START_PLAN_MIN_ACCEL = 0.1  # m/s^2

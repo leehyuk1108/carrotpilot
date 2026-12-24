@@ -781,25 +781,41 @@ def test_other_starts_get_no_creep_brake(runtime, monkeypatch):
   assert set(brakes(d.run(-0.35, 0.4, state="starting", v=0.38))) == {35}
 
 
-def test_auto_resume_waits_with_the_start(runtime):
-  """RES and the AccelForce pulse only with the start's own request."""
+def auto_resume_drive(runtime, blocks):
+  """(gas, brake) of every 25 Hz command and the RES presses of blocks (commands, state, accel, lead relative speed), at a
+  standstill 7.5 m behind the lead with gas 100 and brake 10 asked for."""
   import opendbc.car.gm.auto_resume as auto_resume
   CP = build_cp(runtime, CAR.CHEVROLET_TRAVERSE, True)
   resume = auto_resume.GMAutoResume(CP, runtime.controller.CarControllerParams(CP))
   resume._update_params = lambda: None
-  resume.auto_resume_enabled, resume.accel_force, resume.resumeDelay_time = True, 1346, 0.2
-  pressed = []
-
-  def run(accel, start, frames=80):
-    gas = []
-    for frame in range(start, start + frames, 4):
-      cruise = SimpleNamespace(enabled=True, standstill=False)
-      cs = SimpleNamespace(out=SimpleNamespace(vEgo=0., standstill=True, brakePressed=False, gasPressed=False, cruiseState=cruise))
+  resume.auto_resume_enabled, resume.accel_force, resume.resumeDelay_time = True, 1346, 0.06
+  sent, frame = [], 1000
+  for commands, state, accel, vrel in blocks:
+    resume._update_lead = lambda vrel=vrel: vars(resume).update(lead_present=True, lead_distance=7.5, lead_vrel=vrel)
+    for _ in range(commands):
+      out = SimpleNamespace(vEgo=0., standstill=True, brakePressed=False, gasPressed=False,
+                            cruiseState=SimpleNamespace(enabled=True, standstill=False))
       cc = SimpleNamespace(enabled=True, longActive=True, cruiseControl=SimpleNamespace(resume=False),
-                           actuators=SimpleNamespace(longControlState=auto_resume.LongCtrlState.starting, accel=accel))
-      gas.append(resume.update(cc, cs, frame, 100, 10, False, pressed.append, False)[:2])
-    return gas
+                           actuators=SimpleNamespace(longControlState=getattr(auto_resume.LongCtrlState, state), accel=accel))
+      pressed = []
+      gas, brake, *_ = resume.update(cc, SimpleNamespace(out=out), frame, 100, 10, False, pressed.append, False)
+      sent.append((gas, brake, len(pressed)))
+      frame += 4
+  return sent
 
-  assert set(run(-0.1, 1000)) == {(100, 10)} and not pressed
-  started = run(CP.startAccel, 1080)
-  assert pressed and max(g for g, _ in started) == 1346  # no lead: the hill pulse, as before
+
+def test_auto_resume_holds_res_and_the_gas_pulse_while_the_start_waits(runtime):
+  stop = (40, "stopping", -0.5, 0.)
+  waiting = auto_resume_drive(runtime, [stop, (20, "starting", -0.1, 0.6)])[40:]
+  assert set(waiting) == {(100, 10, 0)}
+  started = auto_resume_drive(runtime, [stop, (20, "starting", 1.0, 0.6)])[40:]
+  assert max(gas for gas, _, _ in started) == 1346 and sum(res for _, _, res in started) > 0  # as before
+
+
+@pytest.mark.parametrize("wait", [1, 2, 3, 5, 9])
+def test_auto_resume_goes_on_from_the_wait_as_from_a_start(runtime, wait):
+  """Codex review 2026-12-24 R4: a stop right after the wait lost its brake for six commands, as the creep release opened
+  only then. The windows and timers run in the wait as in a start."""
+  runs = [auto_resume_drive(runtime, [(40, "stopping", -0.5, 0.), (wait, "starting", accel, 0.5), (8, "stopping", -0.3, 0.5),
+                                      (20, "stopping", -0.5, 0.), (20, "starting", 1.0, 0.6)])[40 + wait:] for accel in (0.05, 1.0)]
+  assert runs[0] == runs[1]
