@@ -193,15 +193,16 @@ def test_lock_left_by_a_cut_off_download_is_cleared(repo):
   """The car's power goes while a download writes the remote ref: every later update failed on this file."""
   lock = leftover(repo, "refs/remotes/origin/WIP-FR.lock", 600)
   nested = leftover(repo, "refs/remotes/origin/claude/topic.lock", 600)
+  tag = leftover(repo, "refs/tags/receipt.lock", 600)
   shallow = leftover(repo, "shallow.lock", 600)
   pack = leftover(repo, "objects/pack/tmp_pack_AbCdEf", 7200)
   keep = [leftover(repo, name, 7200) for name in
           ("refs/remotes/origin/WIP-FR", "refs/heads/WIP-FR.lock", "config.lock", "objects/pack/pack-1.pack")]
   keep.append(leftover(repo, "objects/pack/tmp_pack_running", 600))     # may still be a slow download's
   with repo_update.repo_lock():
-    assert repo_update.recover_interrupted_download(str(repo)) == 4
+    assert repo_update.recover_interrupted_download(str(repo)) == 5
     assert repo_update.recover_interrupted_download(str(repo)) == 0
-  assert not any(path.exists() for path in (lock, nested, shallow, pack))
+  assert not any(path.exists() for path in (lock, nested, tag, shallow, pack))
   assert all(path.exists() for path in keep)
 
 

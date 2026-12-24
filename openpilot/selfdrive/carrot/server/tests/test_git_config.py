@@ -9,6 +9,7 @@ import types
 
 import pytest
 
+from openpilot.common import repo_update
 from openpilot.selfdrive.carrot.server.services.git_config import prepare_git_pull, repair_git_config
 
 
@@ -533,7 +534,7 @@ def test_update_after_a_fresh_install_leaves_older_history_out(tmp_path, last_si
   assert installed in history                                        # the way back to the installed version stays
   newer_side_commits = 2 if last_side_commit > 0 else 0              # days 2 and 5; the update notes name such commits
   assert len(history) == 3 + newer_side_commits + 1                  # installed, update, merge, and where the side is cut
-  assert not git(device, "fsck", "--connectivity-only", check=False).stderr.strip()
+  assert is_intact(device)
   # The next update is an ordinary one, and nothing of the history is lost again.
   (seed / "version.txt").write_text("newer\n")
   dated_commit(seed, "next", now + 7 * day, "commit", "-qa")
@@ -567,7 +568,8 @@ def merge_old_branch(seed, remote, name="side", big=False):
 
 
 def is_intact(device):
-  return not git(device, "fsck", "--connectivity-only", check=False).stderr.strip()
+  result = git(device, "fsck", "--connectivity-only", check=False)     # names what is missing on stdout
+  return result.returncode == 0 and "missing" not in result.stdout + result.stderr
 
 
 def has_object(device, name):
@@ -606,7 +608,7 @@ def test_a_download_that_never_arrives_breaks_nothing_and_the_next_one_works(tmp
   assert is_intact(device) and not has_object(device, blob)
 
 
-def test_a_download_that_arrived_but_could_not_save_a_tag_leaves_a_whole_history(tmp_path):
+def test_a_download_that_arrived_but_could_not_save_a_tag_leaves_a_whole_history(tmp_path, monkeypatch):
   seed, remote, device = checkout(tmp_path, branch="WIP-FR")
   merge_old_branch(seed, remote)
   git(seed, "tag", "receipt")
@@ -617,7 +619,10 @@ def test_a_download_that_arrived_but_could_not_save_a_tag_leaves_a_whole_history
   rc, _, target = prepare_git_pull(str(device))
   assert rc and not target
   assert is_intact(device)
-  lock.unlink()
+  # The lock was another download's that the power cut off: once it is old enough it is cleared like the others.
+  when = lock.stat().st_mtime - 600
+  os.utime(lock, (when, when))
+  monkeypatch.setattr(repo_update, "git_process_running", lambda: False)
   rc, output, target = prepare_git_pull(str(device))
   assert rc == 0, output
   assert is_intact(device) and target == git(seed, "rev-parse", "HEAD")
@@ -651,6 +656,46 @@ def test_no_big_download_after_the_small_request_failed(tmp_path, monkeypatch):
   rc, output, _ = prepare_git_pull(str(device))
   assert rc and "RPC failed" in output
   assert len(fetches) == 1 and "--filter=tree:0" in fetches[0]
+
+
+def test_no_big_download_when_the_history_cannot_be_worked_out(tmp_path, monkeypatch):
+  seed, remote, device = checkout(tmp_path, branch="WIP-FR")
+  blob = merge_old_branch(seed, remote, big=True)
+  real_run = subprocess.run
+
+  def fail_reading(argv, **kwargs):
+    return real_run(["git", "rev-list", "--no-such-option"] if "--topo-order" in argv else argv, **kwargs)
+
+  monkeypatch.setattr(subprocess, "run", fail_reading)
+  rc, output, target = prepare_git_pull(str(device))
+  assert rc and not target and "which history to leave out" in output
+  assert not has_object(device, blob)
+
+
+def test_history_that_grew_during_the_check_is_kept(tmp_path, monkeypatch):
+  """Someone runs "git fetch --deepen" in a terminal just before the history is ended."""
+  seed, remote, device = checkout(tmp_path, branch="WIP-FR")
+  dated_commit(seed, "third", int(git(seed, "log", "-1", "--format=%ct")) + 60)
+  git(seed, "push", str(remote), "WIP-FR")
+  git(device, "fetch", "--depth=1", "origin", "WIP-FR")
+  git(device, "reset", "-q", "--hard", "FETCH_HEAD")
+  merge_old_branch(seed, remote)
+  end_history = repo_update._end_history_at
+
+  def deepen_first(*args):
+    git(device, "fetch", "-q", "--deepen=1", "origin", "WIP-FR")
+    end_history(*args)
+
+  with monkeypatch.context() as patch:
+    patch.setattr(repo_update, "_end_history_at", deepen_first)
+    rc, output, target = prepare_git_pull(str(device))
+  assert rc and not target and "retry later" in output
+  before = git(device, "rev-list", "HEAD").split()
+  assert len(before) >= 2
+  rc, output, target = prepare_git_pull(str(device))
+  assert rc == 0, output
+  assert set(before) <= set(git(device, "rev-list", target).split())
+  assert is_intact(device)
 
 
 def test_history_another_git_command_is_changing_is_left_alone(tmp_path):

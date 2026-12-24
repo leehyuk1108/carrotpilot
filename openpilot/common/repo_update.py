@@ -137,7 +137,7 @@ def recover_stale_index_lock(repo_dir: str) -> bool:
 def recover_interrupted_download(repo_dir: str) -> int:
   """Called under repo_lock: clear what a download leaves behind when it is cut off (ignition off, a kill).
 
-  A lock left on the remote-tracking ref fails every later update with "Unable to create '...WIP-FR.lock': File
+  A lock left on the remote-tracking ref (or on a tag that came with it) fails every later update with "Unable to create '...WIP-FR.lock': File
   exists", for good. The partial pack is never used again and grows with every further try. As above, age alone is
   not evidence: nothing is touched while any Git process runs.
   """
@@ -156,7 +156,9 @@ def recover_interrupted_download(repo_dir: str) -> int:
     return (info.st_dev, info.st_ino, info.st_mtime_ns, info.st_size) if stat.S_ISREG(info.st_mode) else None
 
   now = time.time()  # noqa: TID251 -- filesystem mtime is wall-clock time
-  locks = [git_dir / "shallow.lock", git_dir / "packed-refs.lock", *(git_dir / "refs/remotes").rglob("*.lock")]
+  locks = [git_dir / "shallow.lock", git_dir / "packed-refs.lock"]
+  for downloaded in ("refs/remotes", "refs/tags"):
+    locks += (git_dir / downloaded).rglob("*.lock")
   packs = (git_dir / "objects/pack").glob("tmp_*")
   found = {}
   for path, stale_after in [*((path, STALE_INDEX_SECONDS) for path in locks), *((path, STALE_PACK_SECONDS) for path in packs)]:
@@ -191,8 +193,8 @@ def fetch_branch(repo_dir: str, remote: str, branch: str, *options: str):
   ref = f"refs/heads/{branch}"
   fetch = [*FETCH_STALL_ARGS, "fetch", *options, remote, f"+{ref}:refs/remotes/{remote}/{branch}"]
 
-  def git(*args: str, cwd: str = repo_dir, stdin: str | None = None) -> str:
-    result = subprocess.run(["git", *args], cwd=cwd, input=stdin, capture_output=True, text=True, timeout=30, **child_lock_kwargs())
+  def git(*args: str, cwd: str = repo_dir, stdin: str | None = None, check: bool = False) -> str:
+    result = subprocess.run(["git", *args], cwd=cwd, input=stdin, check=check, capture_output=True, text=True, timeout=30, **child_lock_kwargs())
     return result.stdout.strip() if result.returncode == 0 else ""
 
   shallow = Path(git("rev-parse", "--path-format=absolute", "--git-path", "shallow") or os.devnull)
@@ -204,19 +206,19 @@ def fetch_branch(repo_dir: str, remote: str, branch: str, *options: str):
     git("init", "--quiet", "--bare", graph)
     (Path(graph) / "objects/info").mkdir(parents=True, exist_ok=True)
     (Path(graph) / "objects/info/alternates").write_text(git("rev-parse", "--path-format=absolute", "--git-path", "objects") + "\n")
-    (Path(graph) / "shallow").write_text(shallow.read_text())
+    history = shallow.read_text()
+    (Path(graph) / "shallow").write_text(history)
     have = git("for-each-ref", "--format=%(objectname)").splitlines() + [git("rev-parse", "--verify", "--quiet", "HEAD")]
     git("update-ref", "refs/heads/have", have[-1], cwd=graph)
     returncode, output = yield ["-C", graph, *FETCH_STALL_ARGS, "fetch", "--quiet", "--no-tags", "--filter=tree:0", url, f"+{ref}:refs/heads/new"]
     if returncode:  # the connection that failed this small request will not manage the files either
       return returncode, output
-    cut = _history_to_leave_out(git, graph, have, _installed_at(git, shallow))
-  try:
-    _end_history_at(shallow, cut)
-  except FileExistsError:
-    return 1, "Another Git command is changing this checkout's history; retry later."
-  except OSError as exc:
-    return 1, f"Unable to note where this checkout's history ends: {exc}"
+    try:  # without an answer here the next command would download everything
+      _end_history_at(shallow, history, _history_to_leave_out(git, graph, have, _installed_at(git, shallow)))
+    except FileExistsError:
+      return 1, "Another Git command is changing this checkout's history; retry later."
+    except (OSError, subprocess.SubprocessError) as exc:
+      return 1, f"Unable to work out which history to leave out: {exc}"
   return (yield fetch)
 
 
@@ -227,14 +229,15 @@ def _installed_at(git, shallow: Path) -> int:
   except OSError:
     left_out = []
   installed = {*shallow.read_text().split()} - {*left_out}
-  ends = [line.split() for line in git("rev-list", "--max-parents=0", "--timestamp", "HEAD").splitlines()]
+  ends = [line.split() for line in git("rev-list", "--max-parents=0", "--timestamp", "HEAD", check=True).splitlines()]
   return min((int(timestamp) for timestamp, commit in ends if commit in installed), default=0)
 
 
 def _history_to_leave_out(git, graph: str, have: list[str], installed: int) -> list[str]:
   """The first commits of the new history that are neither newer than the install nor built on what is here."""
   wanted = "\n".join(["refs/heads/new", *(f"^{commit}" for commit in have if commit)])
-  lines = git("rev-list", "--topo-order", "--reverse", "--parents", "--timestamp", "--ignore-missing", "--stdin", cwd=graph, stdin=wanted).splitlines()
+  lines = git("rev-list", "--topo-order", "--reverse", "--parents", "--timestamp", "--ignore-missing", "--stdin",
+              cwd=graph, stdin=wanted, check=True).splitlines()
   parents, related, keep = {}, set(), set()
   for line in lines:  # parents come before their children
     timestamp, commit, *above = line.split()
@@ -248,12 +251,13 @@ def _history_to_leave_out(git, graph: str, have: list[str], installed: int) -> l
   return sorted({parent for commit in keep for parent in parents[commit] if parent in parents and parent not in keep})
 
 
-def _end_history_at(shallow: Path, commits: list[str]) -> None:
+def _end_history_at(shallow: Path, history: str, commits: list[str]) -> None:
   """Add commits that are not here yet to .git/shallow, before the download that brings them.
 
   They stay there when the download fails or the power goes off: Git ignores the ones it does not have, while taking
   them out again would break the history of a download that did arrive. shallow.lock is Git's own lock for this file,
-  so a user's "git fetch --deepen" in a terminal cannot be overwritten. What was cut off is noted first, so that the
+  so a user's "git fetch --deepen" in a terminal cannot be overwritten; one that finished since `history` was read makes
+  this try fail, because the commits were chosen without it. What was cut off is noted first, so that the
   next update still knows the installed commit from these.
   """
   if not commits:
@@ -263,9 +267,11 @@ def _end_history_at(shallow: Path, commits: list[str]) -> None:
   fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
   try:
     with os.fdopen(fd, "w") as f:
+      if shallow.read_text() != history:
+        raise FileExistsError
       known = note.read_text().split() if note.is_file() else []
       _replace_durably(note, {*known, *commits})
-      f.write("".join(f"{commit}\n" for commit in sorted({*shallow.read_text().split(), *commits})))
+      f.write("".join(f"{commit}\n" for commit in sorted({*history.split(), *commits})))
       f.flush()
       os.fsync(f.fileno())
     os.replace(lock, shallow)

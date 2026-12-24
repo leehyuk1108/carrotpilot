@@ -394,7 +394,7 @@ def test_git_status_remote_enabled_starts_background_refresh(tmp_path, monkeypat
   assert refreshed == [True]
 
 
-def test_git_status_never_uses_the_network_and_rests_until_something_changes(tmp_path):
+def test_git_status_never_uses_the_network_and_rests_until_something_changes(tmp_path, monkeypatch):
   def git(cwd, *args):
     ident = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
     return subprocess.run(["git", *ident, *args], cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
@@ -434,12 +434,19 @@ def test_git_status_never_uses_the_network_and_rests_until_something_changes(tmp
   assert (provider._status.branch, provider._status.state) == ("device", "ok")
   git(source, "commit", "-q", "--allow-empty", "-m", "three")
   git(device, "fetch", "-q")
-  counting = provider._git
-  provider._git = lambda *args, **kwargs: subprocess.CompletedProcess(args, 124, "", "timed out") if args[0] == "rev-list" else counting(*args, **kwargs)
-  provider._refresh()
-  assert provider._status.state == "unknown"
-  provider._git = counting                       # one slow moment while the comma starts must not stay on the screen
-  provider._refresh()
+  real_run = subprocess.run
+  for slow in ("rev-list", "remote"):            # one slow moment while the comma starts must not stay on the screen
+    def run(argv, slow=slow, **kwargs):
+      if slow in argv:
+        raise subprocess.TimeoutExpired(argv, 1)
+      return real_run(argv, **kwargs)
+    provider._seen_refs = None
+    monkeypatch.setattr(subprocess, "run", run)
+    provider._refresh()
+    assert provider._status.state != "pull"
+    monkeypatch.setattr(subprocess, "run", real_run)
+    provider._refresh()
+    assert provider._status.state == "pull"
   assert (provider._status.state, provider._status.detail) == ("pull", "git pull 가능 +1")
 
 

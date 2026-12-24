@@ -82,6 +82,7 @@ class GitBranchStatusProvider:
         self._status = GitBranchStatus(initial_branch or "git", "unknown", initial_detail)
         self._next_refresh = 0.0
         self._seen_refs: tuple | None = None
+        self._cut_off = False
         self._lock = threading.Lock()
         self._worker: threading.Thread | None = None
 
@@ -102,11 +103,12 @@ class GitBranchStatusProvider:
         signature = self._ref_signature()
         if signature is not None and signature == self._seen_refs:
             return
+        self._cut_off = False
         status = self._read_status()
         with self._lock:
             self._status = status
-            # "Unknown" may be a Git command that ran out of time while the comma was starting: read it again next time.
-            self._seen_refs = signature if status.state != "unknown" else None
+            # A Git command may run out of time while the comma is starting: read it again next time.
+            self._seen_refs = None if self._cut_off else signature
 
     def _ref_signature(self) -> tuple | None:
         """Changes only when an update was found, downloaded or installed, so nothing runs in between."""
@@ -204,4 +206,5 @@ class GitBranchStatusProvider:
                 check=False,
             )
         except (OSError, subprocess.TimeoutExpired) as exc:
+            self._cut_off = True
             return subprocess.CompletedProcess(args, returncode=124, stdout="", stderr=str(exc))
