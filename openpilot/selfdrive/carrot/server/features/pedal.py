@@ -24,7 +24,7 @@ OLD_S = 0.5
 STUCK_S = 30.   # a running flash reports far more often
 BUSES = (0, 4, 8)   # bus 0 of each panda
 CAL_ANY = '/data/hl-pedal-cal-any'   # for testing: offers the calibration although there is a firmware
-CAL_OPEN = False   # not before it was tried in a car: until then only with that file
+CAL_OPEN = False   # not before it was tried in a car: until then only with that file, and nowhere for driving
 
 
 def boot_time():
@@ -159,9 +159,10 @@ async def status():
   step, testing = session.get('step'), await asyncio.to_thread(any_car)
   there = bool(live or fitted or touched or step and step != 'done' or record and record.get('state') == 'unfinished')
   offered = known and (CAL_OPEN and not image and (EYES.known or obd_control.is_gm(name)) or testing)
+  shown = offered or touched or step not in (None, 'done')
   return {'connected': bool(there or running or EYES.seen), 'known': known, 'image': image, 'ready': code or ('' if there else 'absent'),
           'live': live, 'job': running, 'record': record,
-          'calibration': {'step': step, 'touched': touched, 'trial': step == 'done' and bool(session.get('trial'))} if offered or step or touched else None}
+          'calibration': {'step': step, 'touched': touched, 'trial': step == 'done' and bool(session.get('trial'))} if shown else None}
 
 
 async def get_status(request):

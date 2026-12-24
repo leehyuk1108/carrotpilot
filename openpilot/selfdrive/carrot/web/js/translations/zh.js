@@ -1172,6 +1172,8 @@ window.CarrotTranslations.register("zh", {
     pedal_cal_hint_deeper: "再踩深一点",
     pedal_cal_error_paused: "可以从刚才的步骤继续。",
     pedal_cal_error_lost: "comma 踏板信号中断过。期间可能换成了别的踏板，需要重新确认。",
+    pedal_cal_error_other_pedal: "踏板数值与刚才测量的不同。请松开踏板，然后重新写入测量用固件。",
+    pedal_cal_error_locked: "该功能仍在测试，暂时无法使用。",
     pedal_cal_error_no_scanner: "请先在设置中连接 OBD 扫描器",
     pedal_cal_error_scanner: "无法连接 OBD 扫描器。请确认已插在车上，且没有被手机应用占用。",
     pedal_cal_error_ecm: "发动机电脑没有返回踏板数据。请确认电源已打开。",

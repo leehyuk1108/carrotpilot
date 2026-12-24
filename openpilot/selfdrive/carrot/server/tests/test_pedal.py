@@ -272,7 +272,7 @@ def test_a_trial_stays_on_the_card_until_the_verified_firmware_is_back(comma):
   pedal.pedal_cal.SESSION.write_text(json.dumps({'version': 1, 'step': 'done', 'car': 'mine', 'touched': True, 'trial': True}))
   for image, state, touched in (('fitted', 'done', True), ('bolt-2022', 'unfinished', True), ('bolt-2022', 'done', False)):
     pedal.pedal_flash.write(pedal.pedal_flash.RECORD, {'image': image, 'state': state, 'car': 'mine'})
-    assert ask()[1]['calibration'] == {'step': 'done', 'touched': touched, 'trial': True}
+    assert ask()[1]['calibration'] == ({'step': 'done', 'touched': True, 'trial': True} if touched else None)      # and its button goes
 
 
 def test_the_card_does_not_read_the_can_of_a_running_calibration(comma):

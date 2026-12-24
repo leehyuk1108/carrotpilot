@@ -23,6 +23,7 @@ def quick(monkeypatch, tmp_path):
   monkeypatch.setattr(cal.oc, 'ADDRESS_PATH', str(tmp_path / 'address'))
   monkeypatch.setattr(cal.oc, 'LENT_PATH', str(tmp_path / 'lent'))
   monkeypatch.setattr(pedal, 'CAL_ANY', str(tmp_path / 'any'))
+  monkeypatch.setattr(pedal, 'CAL_OPEN', True)
   (tmp_path / 'address').write_text('00:11:22:33:44:55')
   for name, value in {'HOLD_S': 0.12, 'CONNECT_S': 0.5, 'BACK_S': 2., 'SILENT_S': 0.4, 'LOST_S': 0.3, 'READ_S': 0.01, 'IGNITION_S': 0.6,
                       'ABSENT_S': 0.1, 'OFF_S': 0.3, 'SETTLE_S': 0.02}.items():
@@ -1022,6 +1023,34 @@ def test_a_pedal_that_was_silent_while_it_was_pressed_is_flashed_again_first(mon
   assert view['error']['code'] == 'lost' and car.flashed == ['measure']
   assert runner.act('again') == '' and runner.view()['step'] == 'measure'
   assert go(car, runner)[0]['step'] == 'done' and car.flashed == ['measure', 'measure', 'fitted']
+
+
+def test_locked_it_is_only_a_trial_whatever_the_car(monkeypatch):
+  monkeypatch.setattr(pedal, 'CAL_OPEN', False)
+  car, runner = make(monkeypatch)
+  runner.act('start')
+  assert go(car, runner)[0]['error']['code'] == 'locked' and not car.flashed
+  open(pedal.CAL_ANY, 'w').close()
+  assert runner.act('next') == '' and go(car, runner, 'raw_rest')[0]['step'] == 'raw_rest'
+  os.unlink(pedal.CAL_ANY)
+  view, _ = go(car, runner)
+  assert view['step'] == 'done' and view['trial'] and view['touched'] and not pedal_flash.read(pedal_flash.RECORD).get('checked')
+
+
+def test_the_dongle_stays_lent_however_long_it_takes(monkeypatch):
+  car, runner = make(monkeypatch)
+  monkeypatch.setattr(cal.oc, 'LENT_S', 1.3)
+  stops, connect = [], car.connect
+  def slow():
+    for _ in range(50):
+      time.sleep(.05)
+      stops.append(cal.oc.lent(cal.oc.LENT_PATH))
+    return connect()
+  runner.open_link = slow
+  monkeypatch.setattr(cal, 'READ_S', .05)
+  runner.act('start')
+  go(car, runner, 'off')
+  assert len(stops) == 50 and all(stops[1:]), stops
 
 
 def test_a_trial_is_not_for_driving_until_the_verified_one_is_back(monkeypatch):

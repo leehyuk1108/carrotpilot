@@ -338,7 +338,7 @@ class Calibration:
     """obd_control lets go of the dongle while this file is fresh."""
     try:
       with open(oc.LENT_PATH + '.new', 'w') as f:
-        f.write(f'{time.monotonic():.2f}')
+        f.write(repr(time.monotonic()))
       os.replace(oc.LENT_PATH + '.new', oc.LENT_PATH)
     except OSError:
       pass
@@ -414,12 +414,14 @@ class Calibration:
 
   @contextmanager
   def watching(self):
-    """Does that while the dongle keeps this thread waiting."""
+    """Does that while the dongle keeps this thread waiting, and keeps obd_control away from it."""
     over = threading.Event()
 
     def watch():
-      while not over.is_set() and self.still():
-        pass
+      while not over.is_set():
+        self.lend()
+        if not self.still():
+          over.wait(1.)
 
     thread = threading.Thread(target=watch, name='pedal-watch', daemon=True)
     thread.start()
@@ -475,9 +477,10 @@ class Calibration:
       self.take_over(mark)
     if self.data['car'] != mark:
       raise CalError('car')
-    if pedal_flash.image_for(self.car)[1]:
+    verified = pedal_flash.image_for(self.car)[1]
+    if verified or not pedal.CAL_OPEN:
       if not pedal.any_car():
-        raise CalError('has_image')
+        raise CalError('has_image' if verified else 'locked')
       self.data['trial'] = True
     record = pedal_flash.read(pedal_flash.RECORD) or {}
     broken = pedal_there and not self.pedal_at and record.get('state') == 'unfinished' and record.get('car') == mark
@@ -815,7 +818,7 @@ class Calibration:
     self.keep('check', 'half', self.half(check['rest'], check['full']))
     if 'x' not in check['full']:
       raise CalError('pedal_absent')
-    off = pedal_cal.judge(self.data['stock'], check)
+    off = pedal_cal.judge(self.data['stock'], check, self.data['fit'])
     first, second = check['full']['x']
     if (first < second) != bool(self.data.get('low_first')):   # as openpilot reads it
       off['order'] = round(first - second)

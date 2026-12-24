@@ -51,8 +51,9 @@ SHORT = 0.15              # further off it is not the press
 AT_REST = (-3., 2.)       # steps the board makes of the pedal at rest, over what the stock one gave
 VOLT = 255 / 5            # steps
 ABOVE = 3.                # steps over the stock pedal's most, where the output stops, whatever comes in
-AT_FLOOR = -10., 2.5      # steps the finished pedal may be off the stock one there. Where its output stops it is too strong for that:
-                          # an unknown board, or the comma pedal was not pressed as far when it was measured.
+AT_FLOOR = -10., 3.       # steps the finished pedal may be off the stock one there
+DEEP = 2.5                # and that much the pedal itself may put out more. Where its output stops nobody knows how much stronger it
+                          # is on the way: an unknown board, or it was not pressed as far when it was measured.
 # Only the low sensor goes further when it is shorted (255 steps, 2.3 times its most), and has to pass on as one: no press reads
 # like that. The high one has no such room (1.16 times), and a normal press must never be taken for it. Shorted alone it does not
 # fit the low one, unless the pedal is at the floor, where it would read the same anyway.
@@ -273,17 +274,21 @@ def fit(stock, raw, high_first=True):
     tables.append([min(FULL_SCALE, max(0, round(value if track == low and x > SHORTED_LOW * lows[1] else min(most, value))))
                    for x, value in ((STEP * knot, along(counts, STEP * knot)) for knot in range(KNOTS))])
   return {'tables': tables, 'swap': (high == 0) != high_first, 'high': high,
+          'top': round((stock['full']['high'] + DEEP - out['high'][1]) / out['high'][0], 1),
           'gain': round((volts(highs[1]) - volts(highs[0])) / (highs[1] - highs[0]) / out['high'][0], 3)}
 
 
-def judge(stock, now):
-  """The finished pedal against the stock one, from 'rest', 'half' and 'full'. {} when it fits, else what is off and by how much."""
+def judge(stock, now, made=None):
+  """The finished pedal against the stock one, from 'rest', 'half' and 'full'. {} when it fits, else what is off and by how much.
+  made: what fit() made of it, to see in the pedal's own counts whether it got to where the output stops."""
   gain, offset = check_stock(stock)
   off = {}
   for name, limits in (('rest', AT_REST), ('full', AT_FLOOR)):
     miss = now[name]['high'] - stock[name]['high']
     if not inside(miss, limits):
       off[name] = round(miss, 1)
+  if made and (over := max(now['full']['x']) - made['top']) > 0:
+    off['deep'] = round(over)
   worst = max((now[name]['low'] - (gain * now[name]['high'] + offset) for name in ('rest', 'half', 'full')), key=abs)
   if abs(worst) > MATCH:
     off['pair'] = round(worst, 1)

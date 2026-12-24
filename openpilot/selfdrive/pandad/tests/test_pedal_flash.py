@@ -705,6 +705,37 @@ def test_the_finished_one_goes_only_onto_a_pedal_that_runs(monkeypatch, tmp_path
     assert pedal_flash.read(pedal_flash.STATUS)['state'] == state and bool(pedal.erased) == (state == 'done')
 
 
+def test_the_finished_one_goes_only_onto_the_pedal_that_was_measured(monkeypatch, tmp_path):
+  vin, _, save = session(monkeypatch, tmp_path)
+  def flash(inputs, rest):
+    save(raw={'rest': {'x': rest}})
+    pedal = Pedal()
+    pedal.car, pedal.inputs = lambda: car(vin=vin), inputs
+    assert pedal_flash.ask('fitted')
+    job = pedal_flash.request()
+    assert pedal_flash.take(job)
+    pedal_flash.run(job, ['serial'], lambda serial: pedal)
+    return pedal, pedal_flash.read(pedal_flash.STATUS)
+  pedal, status = flash(lambda: (305, 617), [200, 381])
+  assert status['code'] == 'other_pedal' and not pedal.log and not pedal.erased
+  assert flash(lambda: (305, 617), [309.4, 601.2])[1]['state'] == 'done'
+  foot = iter(range(400, 0, -2))
+  def lifted():
+    more = next(foot, 0)
+    return 305 + more // 2, 617 + more
+  assert flash(lifted, [305., 617.])[1]['state'] == 'done'
+
+
+def test_the_end_of_the_output_shows_in_the_pedals_own_counts():
+  """A hair off, the engine computer reads the stop as two steps over the stock pedal."""
+  stock, raw, inputs, out = synthetic(47.94, 171.36, 412., -19., (0., 1., 0., .965))
+  made = pedal_cal.fit(stock, raw)
+  check = {name: {**put_out(made, inputs(way), out), 'x': [value / out for value in put_out(made, inputs(way), out).values()]}
+           for name, way in (('rest', 0.), ('half', .5), ('full', 1.))}
+  check['full']['high'] -= .8
+  assert not pedal_cal.judge(stock, check) and pedal_cal.judge(stock, check, made).keys() == {'deep'}
+
+
 def test_pressed_to_the_floor_at_the_end_no_board_is_much_stronger():
   """Any resistors, any wrong foot before: the last look is at the floor, and there it shows."""
   chance, passed = random.Random(7), 0
@@ -717,7 +748,9 @@ def test_pressed_to_the_floor_at_the_end_no_board_is_much_stronger():
       made = pedal_cal.fit(stock, raw)
     except pedal_cal.CalError:
       continue
-    if not pedal_cal.judge(stock, {name: put_out(made, inputs(way), out) for name, way in (('rest', 0.), ('half', .5), ('full', 1.))}):
+    check = {name: put_out(made, inputs(way), out) for name, way in (('rest', 0.), ('half', .5), ('full', 1.))}
+    check['full']['x'] = [value / out for value in check['full'].values()]
+    if not pedal_cal.judge(stock, check, made):
       passed += 1
       assert max(stronger(made, rest, full - rest, inputs, out)) < 5., (rest, full, feet)
   assert passed > 100

@@ -48,6 +48,8 @@ GEAR, ENGINE = 0x1f5, 0x0c9   # GM: ECMPRDNL2, ECMEngineStatus
 VIN = (0x514, 0x4e1)          # GM: characters 2 to 9 and 10 to 17, once a second
 MIN_MV = 11000        # power for the pedal has to last, and nobody is to be left with an empty battery
 FRESH_S = 0.5         # they come 40 and 80 times a second
+REST_S = 3.           # until the foot is off the pedal
+SAME_REST = 0.06      # of what the pedal gives at rest: more off, and it is another one
 ENGINE_RPM = 100
 BL_IN, BL_OUT = 1, 2
 ENTER = bytes.fromhex('cefaadde1e0bb00a')
@@ -194,15 +196,17 @@ def request(now=None):
 def ask(key, car=None):
   """Carrot Web, after it made sure of P. False when one is running. car: which one it is, as far as known."""
   session = pedal_cal.session()   # once, so that car and tables belong together
-  code = load(key, session)
+  code, rest = load(key, session), None
   if key in pedal_cal.IMAGES:
     car = session.get('car')
+  if key == pedal_cal.FITTED:
+    rest = session.get('raw', {}).get('rest', {}).get('x')   # of the pedal it was made for, without a foot
   with locked():
     if request() or busy():
       return False
     report('waiting', image=key)
     job = {'id': secrets.token_hex(8), 't': time.monotonic(), 'image': key, 'sha256': hashlib.sha256(code).hexdigest()}
-    write(REQUEST, {**job, **({'car': car} if car else {})})
+    write(REQUEST, {**job, **({'car': car} if car else {}), **({'rest': rest} if rest else {})})
   return True
 
 
@@ -411,12 +415,12 @@ def flash(panda, key, tell=lambda stage, percent=None: None, mark=lambda state: 
   if job.get('sha256') not in (None, hashlib.sha256(code).hexdigest()):
     raise PedalError('image', 'not the one that was asked for')
   try:
-    return _flash(panda, key, code, tell, mark, late, job.get('car'))
+    return _flash(panda, key, code, tell, mark, late, job.get('car'), job.get('rest'))
   finally:
     silence(panda)
 
 
-def _flash(panda, key, code, tell, mark, late, of):
+def _flash(panda, key, code, tell, mark, late, of, rest):
   from opendbc.car.structs import CarParams
   mode = int(CarParams.SafetyModel.allOutput)
   panda.set_power_save(0)
@@ -433,6 +437,10 @@ def _flash(panda, key, code, tell, mark, late, of):
   def loose(inputs=None):
     """A calibration is for the pedal on this accelerator. Others may be written on the harness box alone."""
     return key in pedal_cal.IMAGES and min(inputs or link.inputs[1]) <= pedal_cal.DEAD
+
+  def at(rest):
+    """It passes its inputs on: the pedal that was measured gives what it gave."""
+    return all(abs(now - then) <= SAME_REST * max(rest) for now, then in zip(link.inputs[1], rest, strict=True))
 
   try:
     link.frame(SENSOR, 1.5)
@@ -472,7 +480,12 @@ def _flash(panda, key, code, tell, mark, late, of):
         link.queue.clear()
         with suppress(LinkLost):
           link.frame(SENSOR, 1.5)
+          end = time.monotonic() + REST_S
+          while rest and not at(rest) and time.monotonic() < end:
+            link.frame(SENSOR, 1.5)
       look()
+      if rest and not at(rest):
+        raise PedalError('other_pedal', f'{link.inputs[1]} instead of {rest}')
       link.entered = True
       panda.can_send(COMMAND, ENTER, link.bus)
       if not link.wait_flasher(4.):
