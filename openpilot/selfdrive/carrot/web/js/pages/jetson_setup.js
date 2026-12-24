@@ -11,7 +11,7 @@ const JETSON_IMAGE_SEEN_KEY = "jetson_image_ready_seen";
 
 const jetsonSetup = {
   value: null, look: null, open: false, timer: null, loading: false, again: false, acting: "", failure: { disk: null, update: null, image: null },
-  checked: false, dismissed: "", blocked: "", log: null,
+  checked: false, dismissed: "", blocked: "", log: null, logs: 0,
 };
 
 function jetsonSetupText(key, fallback = "", vars = null) {
@@ -61,7 +61,7 @@ function jetsonLogRows(log) {
   const stage = (entry) => text(`disk_stage_${entry.stage}`, entry.stage || "");
   const spent = (seconds) => seconds < 90 ? text("log_seconds", "{count} s", { count: Math.round(seconds) }) : text("log_minutes", "{count} min", { count: Math.round(seconds / 60) });
   const words = {
-    start: (entry) => [text("log_start", "Started"), `${jetsonDiskName(entry.disk)} ${jetsonSetupBytes(entry.disk?.size)}`, Number(entry.disk?.speed) > 0 && `USB ${entry.disk.speed} Mbps`,
+    start: (entry) => [text("log_start", "Started"), jetsonSetupBytes(entry.disk?.size), Number(entry.disk?.speed) > 0 && `USB ${entry.disk.speed} Mbps`,
       entry.disk?.usb, entry.in_p ? text("log_in_p", "in P") : text("log_off", "car off"), entry.version].filter(Boolean).join(" · "),
     stage: (entry) => stage(entry) + (entry.total ? ` · ${jetsonSetupBytes(entry.total)}` : ""),
     progress: (entry) => [entry.reason ? text(`disk_wait_${entry.reason}`, "Waiting") : stage(entry), entry.total && `${Math.floor(100 * entry.done / entry.total)}%`,
@@ -123,6 +123,7 @@ async function loadJetsonLog(job) {
     try {
       const { log } = await getJson(`${JETSON_SETUP_API}/log`);
       jetsonSetup.log = log?.name === name ? log : null;  // Another job may have ended since.
+      if (jetsonSetup.log) jetsonSetup.logs += 1;  // Something new to draw
     } catch {}  // Only more words for the error that is shown anyway. The next look asks again.
   }
 }
@@ -347,7 +348,7 @@ function renderJetsonSetup() {
   panel.hidden = !open;
   if (open) {
     // Rebuilding the panel would take the focus away from a button that is still the same.
-    const signature = JSON.stringify([value?.disk && { ...value.disk, updated: 0, pid: 0 }, value?.image, look, failure.disk, failure.image, acting, blocked, jetsonSetup.log?.name, jetsonSetup.log?.lines.length, typeof LANG === "string" ? LANG : ""]);
+    const signature = JSON.stringify([value?.disk && { ...value.disk, updated: 0, pid: 0 }, value?.image, look, failure.disk, failure.image, acting, blocked, jetsonSetup.log?.name, jetsonSetup.logs, typeof LANG === "string" ? LANG : ""]);
     if (panel.dataset.signature !== signature) {
       panel.dataset.signature = signature;
       renderJetsonDiskPanel(panel);

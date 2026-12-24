@@ -1,5 +1,6 @@
 import json
 import os
+from pathlib import Path
 import re
 import socket
 import ssl
@@ -10,6 +11,8 @@ import urllib.error
 import pytest
 
 from tools.jetlink import job_log  # noqa: TID251 - top-level JetLink tools
+
+ROOT = Path(__file__).parents[2]
 
 
 class Messages:
@@ -47,7 +50,8 @@ def until(condition):
 
 
 def lines(tmp_path, log):
-  return [json.loads(line) for line in (tmp_path / job_log.FOLDER / log.name).read_bytes().splitlines()]
+  path = tmp_path / job_log.FOLDER / log.name  # Its own thread makes it.
+  return [json.loads(line) for line in path.read_bytes().splitlines()] if path.exists() else []
 
 
 def written(tmp_path, *events, name='100-7', boot='this', tail=''):
@@ -106,9 +110,11 @@ def test_a_log_tells_in_order_and_ends_with_the_reason(tmp_path, messages, monke
   now = time.monotonic()
   messages.say('usb 4-1: new SuperSpeed USB device number 3 using xhci-hcd', now - 10)
   messages.say('usb 4-1: USB disconnect, device number 2', now - 1000)  # Long before
+  monkeypatch.setattr(job_log, 'commit', lambda root: 'abcdef01' + '2' * 32 if root == ROOT else None)
   with job_log.Log(kernel=messages) as log:
-    log.open(tmp_path)
-    log.add('start', disk={'model': 'SSD'}, commit='abcdef01')
+    log.open(tmp_path, ROOT)
+    time.sleep(.1)  # The first line comes first, however long the job needs for it.
+    log.add('start', disk={'size': 1})
     log.add('stage', stage='write', total=100)
     log.watch = lambda: {'stage': 'write', 'done': 30, 'total': 100}
     until(lambda: sum(line['event'] == 'progress' for line in lines(tmp_path, log)) > 2)  # The job itself says nothing meanwhile.
@@ -129,7 +135,7 @@ def test_the_job_never_waits_for_the_disk_of_the_comma(tmp_path, messages, monke
   monkeypatch.setattr(job_log.os, 'fsync', lambda _: held.wait(20))
   started = time.monotonic()
   with job_log.Log(kernel=messages) as log:
-    log.open(tmp_path)
+    log.open(tmp_path, ROOT)
     for number in range(2000):
       log.add('start' if not number else 'wait', reason='car')
     log.add('error', code='lost')
@@ -139,13 +145,49 @@ def test_the_job_never_waits_for_the_disk_of_the_comma(tmp_path, messages, monke
   assert lines(tmp_path, log)[-1]['event'] == 'error'  # It gets there when the disk goes on.
 
 
+@pytest.mark.parametrize('name', ['prepare', 'commit'])
+def test_a_slow_or_failing_beginning_is_not_the_problem_of_the_job(tmp_path, messages, monkeypatch, name):
+  held = threading.Event()
+  monkeypatch.setattr(job_log, 'PATIENCE', .1)
+  target = job_log.Log if name == 'prepare' else job_log
+  real = getattr(target, name)
+  monkeypatch.setattr(target, name, lambda *args: (held.wait(20), real(*args))[1])
+  started = time.monotonic()
+  with job_log.Log(kernel=messages) as log:
+    log.open(tmp_path / 'new', ROOT)
+    log.add('start')
+    log.add('error', code='lost')
+  assert time.monotonic() - started < 2
+  held.set()
+  log.thread.join(5)
+  assert [line['event'] for line in lines(tmp_path / 'new', log)] == ['start', 'error']
+  assert sorted(path.name for path in tmp_path.iterdir()) == ['new'] and (tmp_path / 'new').stat().st_mode & 0o777 == 0o700
+
+
+def test_the_job_may_make_the_folder_at_the_same_moment(tmp_path, messages, monkeypatch):
+  give = job_log.give
+  monkeypatch.setattr(job_log, 'give', lambda path: (give(path), str(path).endswith('/new') or (tmp_path / 'new/v3').mkdir(parents=True, exist_ok=True)))
+  with job_log.Log(kernel=messages) as log:
+    log.open(tmp_path / 'new', ROOT)
+    log.add('start')
+    log.add('done')
+  assert [line['event'] for line in lines(tmp_path / 'new', log)] == ['start', 'done'] and (tmp_path / 'new/v3').is_dir()
+  assert [path.name for path in tmp_path.iterdir()] == ['new']
+
+
+def test_a_strange_repository_has_no_commit(tmp_path):
+  (tmp_path / '.git').mkdir()
+  (tmp_path / '.git/HEAD').write_bytes(b'ref: refs/heads/\xff')
+  assert job_log.commit(tmp_path) is None
+
+
 def test_nothing_that_fails_here_reaches_the_job(tmp_path, messages, monkeypatch):
   (tmp_path / 'file').write_text('')
   with job_log.Log(kernel=messages) as log:
-    log.open(tmp_path / 'file')
+    log.open(tmp_path / 'file', ROOT)
     log.add('start')
     log.add('error')
-  assert log.name is None
+  assert job_log.read(tmp_path / 'file', log.name) is None and not log.thread.is_alive()
   close, closed = os.close, []
 
   def failing(fd):
@@ -155,7 +197,7 @@ def test_nothing_that_fails_here_reaches_the_job(tmp_path, messages, monkeypatch
   for name, value in (('close', failing), ('write', lambda *_: (_ for _ in ()).throw(OSError(28, 'full')))):
     with monkeypatch.context() as patch, job_log.Log(kernel=messages) as log:
       patch.setattr(job_log.os, name, value)
-      log.open(tmp_path)
+      log.open(tmp_path, ROOT)
       log.add('start')
       log.add('done')
       log.thread.join(5)
@@ -164,21 +206,31 @@ def test_nothing_that_fails_here_reaches_the_job(tmp_path, messages, monkeypatch
 
 
 def test_what_happens_all_the_time_leaves_room_for_the_rest(tmp_path, messages, monkeypatch):
-  for name, value in (('OFTEN_MAX', 10), ('KERNEL_MAX', 5), ('BEAT', .03)):
+  for name, value in (('OFTEN_MAX', 10), ('KERNEL_MAX', 5), ('EARLY_MAX', 3), ('BEAT', .03)):
     monkeypatch.setattr(job_log, name, value)
+  for number in range(100, 110):
+    messages.say(f'usb 4-1: USB disconnect, device number {number}', time.monotonic() - 5)
   with job_log.Log(kernel=messages) as log:
-    log.open(tmp_path)
+    log.open(tmp_path, ROOT)
+    log.watch = lambda: {'stage': 'write', 'done': 7}
     log.add('start')
     for number in range(40):
       messages.say(f'usb 4-1: USB disconnect, device number {number}')
       log.add('wait', reason='car')
-    log.watch = lambda: {'stage': 'write', 'done': 7}
-    until(lambda: any(line['event'] == 'progress' for line in lines(tmp_path, log)))
+    number = 0
+    while number < 400 and not any(line['event'] == 'progress' for line in lines(tmp_path, log)):  # Also while it goes on like that
+      number += 1
+      log.add('wait' if number % 2 else 'go', reason='car')
+      time.sleep(.005)
+    assert number < 400
     log.add('stage', stage='verify')
     log.add('stopped')
-  events = [line['event'] for line in lines(tmp_path, log)]
-  assert events.count('wait') == 9 and events.count('less') == 1 and events.count('kernel') == 5
-  assert events.index('progress') > events.index('less') and events[-2:] == ['stage', 'stopped']
+  told = lines(tmp_path, log)
+  events = [line['event'] for line in told]
+  numbers = [int(line['text'].split()[-1]) for line in told if line['event'] == 'kernel']
+  assert events.count('wait') == 9 and events.count('less') == 1 and events.index('progress') > events.index('less')
+  assert [event for event in events if event in ('stage', 'stopped')] == ['stage', 'stopped']
+  assert numbers == [0, 1, 2, 3, 4, 107, 108, 109, *range(20, 40)]  # The first ones, the last ones before the job, and the very last ones
 
 
 def test_the_last_few_logs_stay(tmp_path, messages):
@@ -188,8 +240,9 @@ def test_the_last_few_logs_stay(tmp_path, messages):
     (folder / f'{number + 1}-1').write_text('')
   (folder / 'other').write_text('')
   with job_log.Log(kernel=messages) as log:
-    log.open(tmp_path)
+    log.open(tmp_path, ROOT)
     log.add('start')
+    until(lambda: lines(tmp_path, log))
     assert sorted(path.name for path in folder.iterdir()) == sorted(['other', '6-1', '7-1', '8-1', '9-1', log.name])
   assert job_log.read(tmp_path, '9-1') is None and job_log.read(tmp_path, '../other') is None and job_log.read(tmp_path, None) is None
 
@@ -216,6 +269,11 @@ def test_a_job_that_still_writes_is_not_over(tmp_path, messages):
     return value['open'], value['lines'][-1]['event']
   assert look() == (True, 'progress') and look(pid='8') == (False, 'gone')
   assert look(now=2000) == (False, 'gone')  # Its number belongs to another process by now.
+
+  def ends_now(_):  # Right after the look for the process, and so before the file is read
+    written(tmp_path, {'t': 71, 'event': 'error', 'code': 'lost'})
+    return False
+  assert job_log.read(tmp_path, name, kernel=messages, boot=lambda: 'this', alive=ends_now)['lines'][-1]['event'] == 'error'
   name = written(tmp_path, {'t': 70, 'event': 'error', 'code': 'lost'}, {'t': 70.4, 'event': 'kernel', 'text': 'x'})
   assert look() == (True, 'error') and look(pid='8') == (False, 'error')
 

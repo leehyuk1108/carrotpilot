@@ -1672,7 +1672,6 @@ def service(prepared, monkeypatch, tmp_path):
   monkeypatch.setattr(disk, 'fingerprint', lambda *_: 'b' * 32)
   monkeypatch.setattr(disk, 'detach', lambda *_: None)
   monkeypatch.setattr(disk, 'smallest_disk', lambda manifest: 0)
-  monkeypatch.setattr(disk, 'as_comma', contextlib.nullcontext)
   for name in ('remember', 'room'):
     monkeypatch.setattr(getattr(disk, name), '__defaults__', (contextlib.nullcontext,))
 
@@ -1809,7 +1808,7 @@ def test_the_log_of_a_failed_job_says_where_and_why(service, monkeypatch):
   assert kept(service)['log'] == name  # Also after a restart of the comma
   first, *_, last = job_log.read(disk.STATE, name)['lines']
   assert first['event'] == 'start'
-  assert first['disk']['model'] == INFO['model'] and 'serial' not in first['disk'] and INFO['serial'] not in json.dumps(first)
+  assert first['disk']['size'] == INFO['size'] and INFO['serial'] not in json.dumps(first) and INFO['model'] not in json.dumps(first)
   assert (last['event'], last['code'], last['stage'], last['detail']) == ('error', 'lost', 'write', 'OSError 5 Input/output error')
   assert re.fullmatch(r'jetson_disk\.py:\d+ _transfer < jetson_disk\.py:\d+ \w+ < jetson_disk\.py:\d+ \w+', last['where'])
 
@@ -1822,6 +1821,16 @@ def test_the_log_has_no_words_of_others(service, monkeypatch, error):
     service.go()
   name = json.loads(disk.STATUS.read_text())['log']
   assert 'DEMO' not in (disk.STATE / job_log.FOLDER / name).read_text() and job_log.read(disk.STATE, name)['lines'][-1]['event'] == 'error'
+
+
+def test_an_address_of_the_server_is_kept_nowhere(service, monkeypatch):
+  def piece(_):
+    raise disk.http.client.BadStatusLine('https://demo.example/?sig=DEMO')
+  monkeypatch.setattr(service.source, 'piece', piece)
+  monkeypatch.setattr(disk, 'OFFLINE_LIMIT', -1)
+  with pytest.raises(SystemExit):
+    service.go()
+  assert kept(service)['code'] == 'download' and kept(service)['detail'] == 'BadStatusLine' and 'DEMO' not in disk.STATUS.read_text()
 
 
 @pytest.mark.parametrize('how', ['done', 'error', 'cancelled'])

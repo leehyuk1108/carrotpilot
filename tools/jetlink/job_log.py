@@ -4,14 +4,16 @@ One file per job and one line per event, on the disk of the comma and synced: it
 power. While a job runs there is a line at least once a minute, so the last one says until when it worked. The kernel's messages
 about USB are in it, because a cable or an enclosure without enough power shows there first.
 
-The job never waits for any of this: a thread of its own writes and listens. The owner sends the log to others, so nothing goes
-in as it came. Kernel messages and errors have to match what is known here, and only the part that matches is kept: a product
-name can hold a serial number, and an error the address that was asked for.
+The job never waits for any of this: a thread of its own does everything that touches the disk of the comma. The owner sends the
+log to others, so nothing goes in as it came. Kernel messages and errors have to match what is known here, and only the part that
+matches is kept: a product name can hold a serial number, and an error the address that was asked for.
 """
+import collections
 import contextlib
 import json
 import os
 from pathlib import Path
+import pwd
 import queue
 import re
 import socket
@@ -27,6 +29,7 @@ TICK = 5  # How often the kernel is asked. A message right before a power cut sh
 LATE = 1  # The kernel says why a moment after an error.
 PATIENCE = 4  # For the last lines, after the job has reported its end
 LINES_MAX, KERNEL_MAX, OFTEN_MAX, SHOWN_MAX = 5000, 300, 1000, 250  # A bad cable can fill the kernel log for hours.
+EARLY_MAX, HELD_MAX = 50, 20  # The last ones before the job, and after too many during it
 RECORDS_MAX = 5000  # In one go
 BEFORE = 600  # Kernel messages from this long before the job: the SSD was plugged in then.
 ENDS = ('error', 'stopped', 'done')
@@ -105,9 +108,16 @@ def commit(root):
     for line in (folder / 'packed-refs').read_text().splitlines():
       if line.endswith(' ' + head[5:]):
         return line.split()[0]
-  except (OSError, IndexError):
+  except (OSError, IndexError, ValueError):
     pass
   return None
+
+
+def give(path):
+  """To the ordinary user of the comma, who runs Carrot Web. No change of the user: that would be for all threads of the job."""
+  with contextlib.suppress(LookupError, PermissionError):
+    user = pwd.getpwnam('comma')
+    os.chown(path, user.pw_uid, user.pw_gid)
 
 
 class Kernel:
@@ -156,20 +166,14 @@ class Log(Silent):
     self.clock, self.kernel_source = clock, kernel
     self.queue, self.end, self.closing, self.thread = queue.Queue(maxsize=500), None, False, None
     self.lines, self.often, self.heard, self.dirty = 0, 0, 0, False
+    self.held, self.closers = collections.deque(maxlen=HELD_MAX), []
 
-  def open(self, state, owner=contextlib.nullcontext):
-    """In the thread that changes its user: the file is opened only once."""
+  def open(self, state, root):
     self.begun = self.last = self.clock()
     self.at = time.time()  # noqa: TID251 - shown as a time of the day
     name = f'{int(self.at)}-{os.getpid()}'
-    with contextlib.suppress(OSError, LookupError, RuntimeError), owner():
-      folder = state / FOLDER
-      folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-      for old in sorted((path for path in folder.iterdir() if NAME.fullmatch(path.name)), key=lambda path: int(path.name.split('-')[0]))[:-(KEPT - 1)]:
-        old.unlink()
-      self.fd, self.folder = os.open(folder / name, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600), os.open(folder, os.O_RDONLY)
-      self.kernel = self.kernel_source()
-      thread = threading.Thread(target=self.run, daemon=True)
+    with contextlib.suppress(RuntimeError):
+      thread = threading.Thread(target=self.run, args=(state, name, root), daemon=True)
       thread.start()
       self.thread, self.name = thread, name
 
@@ -189,8 +193,6 @@ class Log(Silent):
   def add(self, event, **values):
     if self.thread is None or self.end is not None:
       return
-    if event == 'start':
-      values = {'at': self.at, 'mono': self.begun, 'boot': boot(), **values}
     item = (event, self.clock(), values)
     if event in ENDS:
       self.end, item = item, None
@@ -198,10 +200,34 @@ class Log(Silent):
 
   # -- In the thread
 
-  def run(self):
+  def prepare(self, state, name):
+    if not state.exists():  # In one step: the job may use the folder at any moment, as the other user.
+      fresh = state.with_name(f'.{state.name}-{os.getpid()}')
+      fresh.mkdir(mode=0o700)
+      give(fresh)
+      try:
+        fresh.rename(state)
+      except OSError:  # The job has just made it and put something in.
+        fresh.rmdir()
+    folder = state / FOLDER
+    folder.mkdir(mode=0o700, exist_ok=True)
+    give(folder)
+    for old in sorted((path for path in folder.iterdir() if NAME.fullmatch(path.name)), key=lambda path: int(path.name.split('-')[0]))[:-(KEPT - 1)]:
+      old.unlink()
+    self.fd = os.open(folder / name, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+    self.closers.append(lambda: os.close(self.fd))
+    give(self.fd)
+    self.kernel = self.kernel_source()
+    self.closers.append(self.kernel.close)
+    entry = os.open(folder, os.O_RDONLY)
+    self.closers.append(lambda: os.close(entry))
+    with contextlib.suppress(OSError):
+      os.fsync(entry)
+
+  def run(self, state, name, root):
     with contextlib.suppress(Exception):
-      with contextlib.suppress(OSError):
-        os.fsync(self.folder)
+      self.prepare(state, name)
+      self.known = {'at': self.at, 'mono': self.begun, 'boot': boot(), 'commit': (commit(root) or '')[:8]}
       while self.end is None and not self.closing or not self.queue.empty():
         self.step()
       if self.end is not None:
@@ -210,8 +236,10 @@ class Log(Silent):
         if self.end[0] == 'error' and self.kernel.fd is not None:
           time.sleep(LATE)
         self.listen()
+        for when, message in self.held:  # Over the limit, and still the ones that say the most
+          self.write('kernel', when, {'text': message})
         self.sync()
-    for close in (self.kernel.close, lambda: os.close(self.fd), lambda: os.close(self.folder)):
+    for close in self.closers:
       with contextlib.suppress(Exception):
         close()
 
@@ -222,11 +250,12 @@ class Log(Silent):
       item = None
     if item is not None:
       self.write(*item)
-    elif self.clock() - self.last >= BEAT:
-      self.write('progress', self.clock(), self.watch())
-    self.sync()
-    self.listen()
-    self.sync()
+    if self.lines:  # The first line tells a reader when the others were.
+      if self.clock() - self.last >= BEAT:
+        self.write('progress', self.clock(), self.watch())
+      self.sync()
+      self.listen()
+      self.sync()
 
   def write(self, event, when, values):
     self.often += event in OFTEN
@@ -234,6 +263,8 @@ class Log(Silent):
       return
     if self.often == OFTEN_MAX and event in OFTEN:
       event, values = 'less', {}
+    if event == 'start':
+      values = {**self.known, **values}
     line = json.dumps({'t': round(when - self.begun, 1), 'event': event, **values}, ensure_ascii=False, default=str)
     with contextlib.suppress(OSError):
       os.write(self.fd, line.encode(errors='replace') + b'\n')
@@ -242,10 +273,18 @@ class Log(Silent):
       self.last = when
 
   def listen(self):
+    early = collections.deque(maxlen=EARLY_MAX)
     for when, message in self.kernel.lines():
-      if when >= self.begun - BEFORE and self.heard < KERNEL_MAX:
+      if when < self.begun:
+        if when >= self.begun - BEFORE:
+          early.append((when, message))
+      elif self.heard < KERNEL_MAX:
         self.heard += 1
         self.write('kernel', when, {'text': message})
+      else:
+        self.held.append((when, message))
+    for when, message in early:
+      self.write('kernel', when, {'text': message})
 
   def sync(self):
     if self.dirty:
@@ -278,7 +317,7 @@ def read(state, name, kernel=Kernel, boot=boot, alive=alive, clock=time.monotoni
   ended, the last line says what is known."""
   if not isinstance(name, str) or not NAME.fullmatch(name):
     return None
-  events = []
+  events, writes = [], alive(name.split('-')[1])  # Before the file: the last lines may come right after it was read.
   try:
     lines = (state / FOLDER / name).read_bytes().splitlines()
   except OSError:
@@ -292,7 +331,7 @@ def read(state, name, kernel=Kernel, boot=boot, alive=alive, clock=time.monotoni
     return None
   first, last = events[0], max(event['t'] for event in events)
   here = first.get('boot') is not None and first['boot'] == boot()
-  writes = here and alive(name.split('-')[1]) and clock() - first['mono'] - last < 2 * BEAT  # Else another process has its number now.
+  writes = here and writes and clock() - first['mono'] - last < 2 * BEAT  # Else another process has its number now.
   end = next((event for event in events if event['event'] in ENDS), None)
   if end is not None:
     end['t'] = last  # What the kernel said a moment later is a reason for it.

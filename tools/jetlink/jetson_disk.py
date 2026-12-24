@@ -743,7 +743,7 @@ class Job:
               continue
             self.failed(raw)
             if self.clock() - last_success > OFFLINE_LIMIT:
-              raise DiskError('download', raw)
+              raise DiskError('download', job_log.short(raw))
             self.reason = 'server'
             self.publish('paused', force=True)
             for _ in range(delay):  # Another download may still be running.
@@ -902,7 +902,7 @@ class Job:
         if not isinstance(value, Paused):
           self.failed(value)
           if self.clock() - started > 90:
-            raise DiskError('download', value) from None
+            raise DiskError('download', job_log.short(value)) from None
           self.sleep(3)
 
   def verify(self):
@@ -1312,10 +1312,10 @@ def execute(name, token, data, in_p_at=None, version=None):
   with job_log.Log() as log, only_one(), Car(in_p_at is not None, in_p_at=in_p_at) as car:
     try:
       take_over()
-      log.open(STATE, as_comma)
+      log.open(STATE, Path(__file__).parents[2])
       disk = describe(name) or {}
-      log.add('start', disk={k: disk.get(k) for k in ('vendor', 'model', 'size', 'usb', 'speed', 'port')}, version=version, in_p=car.in_p, data=data,
-              commit=(job_log.commit(Path(__file__).parents[2]) or '')[:8])
+      # Without the name that the disk gives itself: some hold a serial number, and the owner sends the log to others.
+      log.add('start', disk={k: disk.get(k) for k in ('size', 'usb', 'speed', 'port')}, version=version, in_p=car.in_p, data=data)
       release = load_release()
       if release is None or release['version'] != version:  # An update of the comma came between the yes and this.
         raise DiskError('version')

@@ -456,6 +456,11 @@ test("the log on the page is that of the error above it", async () => {
   log.story = { ...story("200-8", "download"), lines: [...story("200-8", "download").lines, { t: 10, event: "kernel", text: "usb 4-1: USB disconnect" }] };
   await context.refreshJetsonSetup();
   assert.ok(shown().includes("오류: download") && shown().includes("usb 4-1: USB disconnect"));
+  // As many lines as before, but other ones: a long log is shown from its end.
+  vm.runInContext("jetsonSetup.log.open = true", context);
+  log.story = { ...log.story, open: false, lines: [...log.story.lines.slice(0, 2), { t: 11, event: "kernel", text: "usb 4-1: something else" }] };
+  await context.refreshJetsonSetup();
+  assert.ok(shown().includes("usb 4-1: something else") && !shown().includes("USB disconnect"));
   const asked = log.gets.length;
   await context.refreshJetsonSetup();
   assert.equal(log.gets.length, asked + 1);
