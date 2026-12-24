@@ -111,6 +111,9 @@ test("progress, the end and a flash that was cut off", async () => {
   assert.equal(busy.element("pedalSub").textContent, "펌웨어를 굽는 중 · 42%");
   assert.equal(busy.button(), undefined);
   assert.equal(busy.log.timers.at(-1)[1], 700);
+  const measuring = page({ ...fitted, image: null, calibration: { step: "measure", touched: true }, job: { state: "running", image: "measure", stage: "write", percent: 42, updated: 1 } });
+  await measuring.settle();
+  assert.equal(measuring.element("pedalSub").textContent, "캘리브레이션을 끝내지 않았어요. 주행하지 마세요 · 42%");
   const done = page({ ...fitted, job: { state: "done", tracks: [616, 305] }, record: { image: "bolt-2022", state: "done" } });
   await done.settle(); done.context.togglePedal(); await done.settle();
   assert.ok(done.element("pedalPanel").words().includes("끝까지 천천히"));

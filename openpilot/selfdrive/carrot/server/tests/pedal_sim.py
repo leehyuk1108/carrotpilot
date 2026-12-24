@@ -18,6 +18,7 @@ class Car:
     self.vin, self.high_first, self.gain, self.hz, self.foot_s = vin, high_first, gain, hz, foot_s
     self.power, self.engine, self.gear, self.plugged = True, False, 1, True
     self.cable = cable       # the pedal is left on the harness box when it comes off the accelerator
+    self.silent = False      # a flash broke off: no app runs
     self.loose = False       # nothing on the car's plug
     self.foot, self.target, self.rested = 0., 0., 0.
     self.tables = [[min(4095, 50 * knot) for knot in range(pedal_cal.KNOTS)]] * 2     # what came with it
@@ -57,6 +58,8 @@ class Car:
   def ecm(self):
     if self.loose:
       high = low = 0.
+    elif self.plugged and self.silent:
+      high = low = 0.
     elif self.plugged:
       out = self.pedal()
       high, low = (out[0], out[1]) if self.high_first else (out[1], out[0])
@@ -78,13 +81,16 @@ class Car:
       if not self.power or pedal_flash.busy():
         continue
       now = time.monotonic()
-      found += [(now, 0x1f5, bytes([0, 0, 0, self.gear, 0, 0, 0, 0])), (now, 0x0c9, bytes([0]) + struct.pack('>H', 2800 if self.engine else 0) + bytes(5)),
-                (now, 0x514, self.vin[:8]), (now, 0x4e1, self.vin[8:])]
-      if self.plugged:
+      found += [(now, 0x1f5, bytes([0, 0, 0, self.gear, 0, 0, 0, 0]), 0),
+                (now, 0x0c9, bytes([0]) + struct.pack('>H', 2800 if self.engine else 0) + bytes(5), 0),
+                (now, 0x514, self.vin[:8], 0), (now, 0x4e1, self.vin[8:], 0)]
+      if self.plugged and self.silent:
+        pass
+      elif self.plugged:
         first, second = self.pedal()[::-1 if self.swap else 1]
-        found.append((now, 0x201, struct.pack('>HH', first, second) + b'\0\0'))
+        found.append((now, 0x201, struct.pack('>HH', first, second) + b'\0\0', 0))
       elif self.cable:
-        found.append((now, 0x201, struct.pack('>HH', 25, 57) + b'\0\0'))
+        found.append((now, 0x201, struct.pack('>HH', 25, 57) + b'\0\0', 0))
     return found
 
   # ***** the dongle *****
@@ -120,6 +126,7 @@ class Car:
     self.swap = app[0x414:0x416] == bytes.fromhex(pedal_cal.SWAP[0][2])
     self.codes = sorted({*self.codes, 'P2122', 'P2127'})
     self.flashed.append(key)
+    self.silent = False
     pedal_flash.write(pedal_flash.RECORD, {'image': key, 'state': 'done', **pedal_cal.of_car(key)})
     pedal_flash.report('done', state='done', image=key)
 

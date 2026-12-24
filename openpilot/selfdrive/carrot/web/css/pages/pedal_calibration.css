@@ -151,3 +151,4 @@
   .pedal-cal, .pedal-cal__scene svg, .pedal-cal__scene svg * { animation: none !important; }
   .pedal-cal__ring[data-busy="true"] .pedal-cal__arc { animation-duration: 4s; }
 }
+.pedal-cal__warn { margin: 0; color: var(--c-danger, var(--md-error)); font-size: 13px; font-weight: 600; line-height: 1.4; text-align: center; }

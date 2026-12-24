@@ -1,5 +1,6 @@
 """The pedal flasher against a small model of the pedal's bootloader. The real bootloaders were run in an emulator (docs)."""
 from concurrent.futures import ThreadPoolExecutor
+import json
 import signal
 import struct
 import threading
@@ -7,7 +8,7 @@ import threading
 import pytest
 
 from opendbc.car import crc8_pedal
-from openpilot.selfdrive.pandad import pedal_flash
+from openpilot.selfdrive.pandad import pedal_cal, pedal_flash
 
 OLD = b'\x11' * 64
 
@@ -562,3 +563,39 @@ def test_wait_ends_pandad_only_for_a_request_and_offroad(monkeypatch):
   process.ended.set()
   pedal_flash.wait(process, ['a'], lambda: True)
   assert pedal_flash.read(pedal_flash.STATUS)['code'] == 'stopped' and pedal_flash.request() is None
+
+
+def session(monkeypatch, tmp_path, vin=b'LAZA0000J0000000'):
+  monkeypatch.setattr(pedal_cal, 'SESSION', tmp_path / 'session.json')
+  mark = pedal_cal.car_mark({0x514: (0, vin[:8]), 0x4e1: (0, vin[8:])})
+  def save(**more):
+    fit = {'tables': [[20 * knot for knot in range(pedal_cal.KNOTS)]] * 2, 'swap': False}
+    pedal_cal.SESSION.write_text(json.dumps({'version': 1, 'car': mark, 'fit': fit, **more}))
+  save()
+  return vin, mark, save
+
+
+def test_a_calibration_is_written_only_as_it_was_asked_for(monkeypatch, tmp_path):
+  vin, mark, save = session(monkeypatch, tmp_path)
+  def flash(other=None):
+    pedal = Pedal()
+    pedal.car = lambda: car(vin=vin if other is None else other)
+    assert pedal_flash.ask('fitted')
+    job = pedal_flash.request()
+    assert job['car'] == mark and pedal_flash.take(job)
+    return pedal, job
+  pedal, job = flash()
+  save(fit={'tables': [[21 * knot for knot in range(pedal_cal.KNOTS)]] * 2, 'swap': False})   # another one meanwhile
+  pedal_flash.run(job, ['serial'], lambda serial: pedal)
+  assert pedal_flash.read(pedal_flash.STATUS)['code'] == 'image' and not pedal.erased
+  save()
+  other = b'LAZA0000K9999999'
+  pedal, job = flash(other)
+  save(car=pedal_cal.car_mark({0x514: (0, other[:8]), 0x4e1: (0, other[8:])}))                # and even for this one
+  pedal_flash.run(job, ['serial'], lambda serial: pedal)
+  assert pedal_flash.read(pedal_flash.STATUS)['code'] == 'car' and not pedal.erased
+  save()
+  pedal, job = flash()
+  pedal_flash.run(job, ['serial'], lambda serial: pedal)
+  assert pedal_flash.read(pedal_flash.STATUS)['state'] == 'done' and pedal.app == pedal_flash.load('fitted')
+  assert pedal_flash.read(pedal_flash.RECORD) == {'image': 'fitted', 'state': 'done', 'car': mark}

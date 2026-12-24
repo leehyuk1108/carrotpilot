@@ -35,9 +35,15 @@ MATCH = 2.          # steps a straight line may miss the half pressed pedal by
 # GM's accelerators read 0.94 to 1.04 V at rest and 4.1 to 4.3 V pressed. Much else is a pedal that is still in between
 REST = (40., 66.)   # steps
 FULL = (185., 240.)
-TRAVEL = 130.
+TRAVEL = 145.             # less was not to the floor: 163 in a Traverse, 166 in a Bolt EUV
 RATIO = (0.45, 0.55)      # of the two sensors' travel, GM's 2:1
+PAIR = 4.                 # steps, and through zero
 SLOPE = (0.7, 2.3)        # output per input count
+# The input at 0 V, as a share of the input at rest: 0 in a Traverse's pedal, -0.04 to -0.07 in a Bolt EUV's. A pedal that was not
+# pressed as far as the stock one would pass on more than the stock one, and shows here: at 90% of the way it is 0.1 higher.
+ZERO = (-0.10, 0.05)
+ABOVE = 4.                # steps over the stock pedal's most, where the output stops
+BROKEN = 1.13             # of the input at full: only a shorted sensor gets there (5 V is 1.16 to 1.21), and passes on as one
 BINS = 12
 
 
@@ -151,10 +157,12 @@ def inside(value, limits):
 def check_stock(stock):
   """The car's own sensors: rest, half and full, each {'high', 'low'} in steps. Returns low = gain * high + offset."""
   rest, half, full = (stock[name] for name in ('rest', 'half', 'full'))
-  if not inside(rest['high'], REST) or not inside(full['high'], FULL) or full['high'] - rest['high'] < TRAVEL:
+  if not inside(rest['high'], REST) or full['high'] > FULL[1]:
     raise CalError('stock', f"{rest['high']:.1f} to {full['high']:.1f}")
+  if full['high'] < FULL[0] or full['high'] - rest['high'] < TRAVEL:
+    raise CalError('travel', f"{rest['high']:.1f} to {full['high']:.1f}")
   gain, offset = line([(value['high'], value['low']) for value in (rest, half, full)])
-  if not inside(gain, RATIO) or any(abs(gain * value['high'] + offset - value['low']) > MATCH for value in (rest, half, full)):
+  if not inside(gain, RATIO) or abs(offset) > PAIR or any(abs(gain * value['high'] + offset - value['low']) > MATCH for value in (rest, half, full)):
     raise CalError('stock', f'low = {gain:.3f} * high + {offset:.1f}')
   return gain, offset
 
@@ -214,7 +222,7 @@ def fit(stock, raw, high_first=True):
   highs, lows = ((rest['x'][track], full['x'][track]) for track in (high, low))
   # Input counts run through zero with the volts, or one of the two presses did not go as far as the other.
   volts, zero = line([(stock['rest']['high'], highs[0]), (stock['full']['high'], highs[1])])
-  if abs(zero) > 80:
+  if not inside(zero / highs[0], ZERO):
     raise CalError('travel', f'input = {volts:.1f} * volts + {zero:.0f}')
   seen = curve([(pair[low], pair[high]) for pair in raw['pairs']], lows, highs)
   ends = ((highs[0], stock['rest']['high']), (highs[1], stock['full']['high']))   # the same foot positions
@@ -226,7 +234,9 @@ def fit(stock, raw, high_first=True):
     slope = (counts[-1][1] - counts[0][1]) / (counts[-1][0] - counts[0][0])
     if not inside(slope, SLOPE):
       raise CalError('slope', f'{slope:.2f}')
-    tables.append([min(FULL_SCALE, max(0, round(along(counts, STEP * knot)))) for knot in range(KNOTS)])
+    most = counts[-1][1] + ABOVE * (1. if track == high else gain) / volts   # deeper than it was ever pressed, it still is no more
+    tables.append([min(FULL_SCALE, max(0, round(value if x > BROKEN * counts[-1][0] else min(most, value))))
+                   for x, value in ((STEP * knot, along(counts, STEP * knot)) for knot in range(KNOTS))])
   return {'tables': tables, 'swap': (high == 0) != high_first, 'high': high,
           'gain': round((ends[1][1] - ends[0][1]) / (ends[1][0] - ends[0][0]) / out['high'][0], 3)}
 

@@ -495,11 +495,14 @@ You need an OBD scanner that is set up in Carrot Web. Park on level ground in P.
 
 Good to know:
 
-- **Do not drive** between the first flash and the end. If you stop in the middle, the card says so too, and you can go on from there.
+- **Do not drive** between the first flash and the end. The page and the pedal card keep saying so. If you stop in the middle, you can go on from there.
+- When it asks you to press all the way, keep the mat clear and press **to the floor**. Measured short of that, the accelerator would respond more strongly than the car's own, so such a reading is not taken and it asks you to measure again.
+- In cars where the comma goes off with the power, the page shows the rest of the steps at once and goes on by itself when the power is back. Do not close the page meanwhile.
+- If the car's own accelerator reads exactly like it did with the comma pedal, it asks once whether the comma pedal is really out.
 - If the comma pedal is not completely out, the car's connector is not in, or the engine is running, that step stops and says what to do. If the accelerator's sensors are not like those of other Chevrolets, it ends before the pedal is touched.
 - If there are trouble codes that have nothing to do with the pedal, it asks once before clearing.
 - Other features that use the OBD scanner, such as the turn signals, pause meanwhile.
-- The firmware can only be flashed in the car it was made for.
+- The firmware can only be flashed in the car it was made for. A car with a verified firmware gets that one instead of the calibration.
 
 ### Jetson update
 

@@ -262,3 +262,22 @@ def test_the_card_does_not_read_the_can_of_a_running_calibration(comma):
   comma.lent = True
   ask()
   assert comma.looks == 0
+
+
+def test_the_calibration_gets_what_came_just_now_and_from_where(monkeypatch):
+  now = pedal.boot_time()
+  events = [types.SimpleNamespace(logMonoTime=int(at * 1e9), can=can) for at, can in (
+    (now - 5, frames(TRAVERSE)), (now - 0.2, frames(BOLT, 4)), (now, [frame(0x201, PEDAL), frame(0x201, bytes(6)), frame(0x201, PEDAL, 1)]))]
+  monkeypatch.setattr(pedal.messaging, 'sub_sock', lambda *args, **kwargs: object())
+  monkeypatch.setattr(pedal.messaging, 'drain_sock', lambda *args, **kwargs: [events.pop(0)] if events else [])
+  found = pedal.Eyes().frames(0.05).result()
+  assert [(address, bus) for _, address, _, bus in found] == [(0x1f5, 4), (0xc9, 4), (0x514, 4), (0x4e1, 4), (0x201, 0)]
+  assert found[-1][0] - found[0][0] == pytest.approx(0.2, abs=0.05)
+
+
+def test_the_card_says_not_to_drive_even_when_the_session_does_not(comma):
+  comma.car, comma.says, comma.mark = ('CHEVROLET_MALIBU', True), (True, None), 'mine'
+  pedal.pedal_cal.SESSION.write_text(json.dumps({'version': 1, 'step': 'measure', 'car': 'mine', 'touched': False}))
+  for image, state, touched in (('measure', 'unfinished', True), ('measure', 'done', True), ('fitted', 'unfinished', True), ('fitted', 'done', False)):
+    pedal.pedal_flash.write(pedal.pedal_flash.RECORD, {'image': image, 'state': state, 'car': 'mine'})
+    assert ask()[1]['calibration']['touched'] is touched

@@ -28,7 +28,8 @@ function pedalView(value, failure) {
   // What a calibration flashed is its own business (pedal_calibration.js) unless it runs, or left the panda open
   const job = ["measure", "fitted"].includes(value?.job?.image) && value.job.state !== "running" && value.job.code !== "open" ? null : value?.job;
   if (job?.state === "running") {
-    return { kind: "job", title: pedalText(`stage_${job.stage}`, job.stage), percent: job.stage === "write" ? job.percent : null };
+    const title = calibration?.touched ? pedalText("cal_unfinished", "The calibration is not finished. Do not drive") : pedalText(`stage_${job.stage}`, job.stage);
+    return { kind: "job", title, percent: job.stage === "write" ? job.percent : null };
   }
   if (job?.code === "open") return { kind: "error", title: pedalReason("open") };
   if (calibration?.touched) return { kind: "error", title: pedalText("cal_unfinished", "The calibration is not finished. Do not drive") };

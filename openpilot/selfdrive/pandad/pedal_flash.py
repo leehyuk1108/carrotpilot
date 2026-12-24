@@ -119,11 +119,19 @@ def image_for(frames):
   return True, next((key for key, image in IMAGES.items() if text.startswith(image['vin']) and text[8] in image['years']), None)
 
 
-def fits(key, frames):
-  """Whether these newest frames are from the car that this image is for."""
+def fits(key, frames, of=None):
+  """Whether these newest frames are from the car that this image is for. of: the car it was made for, if it is one of pedal_cal's."""
   if key in pedal_cal.IMAGES:
-    return pedal_cal.is_car(frames)
+    return pedal_cal.is_car(frames) if of is None else pedal_cal.car_mark(frames) == of
   return image_for(frames)[1] == key
+
+
+def unfit(session, record):
+  """Whether the calibration left the pedal with a firmware that is not for driving."""
+  if session.get('touched'):
+    return True
+  return bool(record and record.get('image') in pedal_cal.IMAGES and record.get('car') == session.get('car') and
+              (record['image'] == pedal_cal.MEASURE or record.get('state') != 'done'))
 
 
 def load(key):
@@ -175,12 +183,12 @@ def request(now=None):
 
 def ask(key):
   """Carrot Web, after it made sure of P. False when one is running."""
-  load(key)
+  of, code = pedal_cal.of_car(key), load(key)
   with locked():
     if request() or busy():
       return False
     report('waiting', image=key)
-    write(REQUEST, {'id': secrets.token_hex(8), 't': time.monotonic(), 'image': key})
+    write(REQUEST, {'id': secrets.token_hex(8), 't': time.monotonic(), 'image': key, 'sha256': hashlib.sha256(code).hexdigest(), **of})
   return True
 
 
@@ -219,6 +227,7 @@ class Link:
     self.empty = float('-inf')         # what the panda still has came after this
     self.queue = []
     self.car = {}
+    self.of = None                     # fits()
     self.entered = False               # the bootloader
     self.asked = self.erased = False   # to erase
 
@@ -255,7 +264,7 @@ class Link:
     code = blocked(self.car, time.monotonic())
     if code:
       raise PedalError(code)
-    if key and not fits(key, self.car):
+    if key and not fits(key, self.car, self.of):
       raise PedalError('car')
 
   def frame(self, address, timeout):
@@ -377,21 +386,24 @@ def silence(panda):
   raise PedalError('open', 'the panda did not go silent')
 
 
-def flash(panda, key, tell=lambda stage, percent=None: None, mark=lambda state: None, late=float('inf')):
+def flash(panda, key, tell=lambda stage, percent=None: None, mark=lambda state: None, late=float('inf'), job=None):
   """Returns the two tracks after the flash. mark() gets 'unfinished' before the pedal is touched, '' when the old app runs
-  again after all, and 'done' once the new one runs. After the time late no flash begins any more."""
-  code = load(key)
+  again after all, and 'done' once the new one runs. After the time late no flash begins any more. job: what was asked for."""
+  code, job = load(key), job or {}
+  if job.get('sha256') not in (None, hashlib.sha256(code).hexdigest()):
+    raise PedalError('image', 'not the one that was asked for')
   try:
-    return _flash(panda, key, code, tell, mark, late)
+    return _flash(panda, key, code, tell, mark, late, job.get('car'))
   finally:
     silence(panda)
 
 
-def _flash(panda, key, code, tell, mark, late):
+def _flash(panda, key, code, tell, mark, late, of):
   from opendbc.car.structs import CarParams
   mode = int(CarParams.SafetyModel.allOutput)
   panda.set_power_save(0)
   link = Link(panda)
+  link.of = of
   link.check_car(key)
   if time.monotonic() > late:
     raise PedalError('stopped')
@@ -494,7 +506,7 @@ def _run(job, serials, open_panda):
     begun = bool(state)
     try:
       if state or was:
-        write(RECORD, {'image': key, 'state': state, **pedal_cal.of_car(key)} if state else was, sync=True)
+        write(RECORD, {'image': key, 'state': state, **({'car': job.get('car')} if key in pedal_cal.IMAGES else {})} if state else was, sync=True)
       else:
         RECORD.unlink(missing_ok=True)
     except OSError:
@@ -510,7 +522,7 @@ def _run(job, serials, open_panda):
     for serial in serials:
       panda = open_panda(serial)
       try:
-        finish(job, 'done', tracks=flash(panda, key, tell, mark, job['t'] + ERASE_S))
+        finish(job, 'done', tracks=flash(panda, key, tell, mark, job['t'] + ERASE_S, job))
         return
       except PedalError as found:
         if begun or found.code not in looked:

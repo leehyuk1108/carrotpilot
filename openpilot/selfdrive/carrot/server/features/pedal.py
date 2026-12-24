@@ -20,9 +20,15 @@ from .remote_support import STATE_KEY, response, validate_request
 
 LOOK_S = 0.35
 VIN_S = 2.5     # until the car has said what it is, the first time
+OLD_S = 0.5
 STUCK_S = 30.   # a running flash reports far more often
 BUSES = (0, 4, 8)   # bus 0 of each panda
 CAL_ANY = '/data/hl-pedal-cal-any'   # for testing: offers the calibration although there is a firmware
+
+
+def boot_time():
+  """The clock of logMonoTime."""
+  return time.clock_gettime(time.CLOCK_BOOTTIME) if hasattr(time, 'CLOCK_BOOTTIME') else time.monotonic()
 
 
 class Eyes:
@@ -36,8 +42,8 @@ class Eyes:
     self.mark = None     # of the car
 
   def frames(self, seconds):
-    """A future with [(time, address, data)]: the pedal's and what the car says about itself. For the calibration, which asks
-    again before anything gets lost."""
+    """A future with [(time, address, data, bus)]: the pedal's and what the car says about itself, when it came. For the calibration,
+    which asks again before anything gets lost."""
     return self.pool.submit(self._frames, seconds)
 
   def _frames(self, seconds):
@@ -46,12 +52,16 @@ class Eyes:
     found, end = [], time.monotonic() + seconds
     while time.monotonic() < end:
       for event in messaging.drain_sock(self.sock, wait_for_one=True):
+        age = boot_time() - event.logMonoTime / 1e9
+        if not -0.1 < age < OLD_S:   # it waited here since nobody asked
+          continue
+        when = time.monotonic() - max(0., age)
         for item in event.can:
           if item.src not in BUSES or item.address not in (pedal_flash.SENSOR, pedal_flash.GEAR, pedal_flash.ENGINE, *pedal_flash.VIN):
             continue
           data = bytes(item.dat)
           if pedal_flash.sensor_ok(data) if item.address == pedal_flash.SENSOR else len(data) == 8:
-            found.append((time.monotonic(), item.address, data))
+            found.append((when, item.address, data, item.src))
     return found
 
   async def look(self):
@@ -148,7 +158,7 @@ async def status():
   offered = known and (not image and (EYES.known or obd_control.is_gm(name)) or testing)
   return {'connected': bool(there or running or EYES.seen), 'known': known, 'image': image, 'ready': code or ('' if there else 'absent'),
           'live': live, 'job': running, 'record': record,
-          'calibration': {'step': step, 'touched': bool(session.get('touched'))} if offered or step else None}
+          'calibration': {'step': step, 'touched': pedal_flash.unfit(session, record)} if offered or step else None}
 
 
 async def get_status(request):

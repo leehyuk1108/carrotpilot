@@ -23,7 +23,7 @@ function node() {
   return element;
 }
 
-const BASE = { ok: true, csrf: "token", index: 0, total: 20, confirm: false, busy: false, error: null, touched: false, codes: null, result: null, scanner: true };
+const BASE = { ok: true, csrf: "token", index: 0, total: 20, confirm: false, busy: false, error: null, touched: false, codes: null, result: null, scanner: true, turn: 41 };
 const at = (step, more = {}) => ({ ...BASE, step, index: STEPS.indexOf(step) + 1, confirm: CONFIRM.includes(step), ...more });
 const names = (name) => [...SERVER.match(new RegExp(`^${name} = \\(([^)]*)\\)`, "m"))[1].matchAll(/'([a-z_]+)'/g)].map((m) => m[1]);
 const STEPS = names("STEPS");
@@ -93,8 +93,8 @@ test("a step waits for its button, and then asks the comma for the next one", as
   assert.equal(ui.text("btnPedalCalNext"), "확인");
   ui.element("btnPedalCalNext").onclick();
   await ui.settle();
-  assert.deepEqual(ui.log.posts, [["/api/pedal/calibration", "token", { action: "next" }]]);
-  assert.deepEqual(ui.element("pedalCalList").children.map((line) => line.textContent), ["차에서 오는 커넥터", "가속페달에 꽂힌 커넥터", "하네스 박스로 가는 선"]);
+  assert.deepEqual(ui.log.posts, [["/api/pedal/calibration", "token", { action: "next", turn: 41 }]]);
+  assert.deepEqual(ui.element("pedalCalList").children.map((line) => line.textContent), ["차에서 오는 커넥터를 빼세요", "가속페달에 꽂힌 커넥터를 빼세요", "하네스 박스로 가는 선을 빼세요"]);
   assert.equal(ui.element("pedalCalList").dataset.numbered, "true");
   await ui.show(at("off_pedal"));
   assert.deepEqual([ui.text("pedalCalTitle"), ui.element("pedalCalList").hidden], ["차 전원을 끄세요", true]);
@@ -133,12 +133,50 @@ test("what went wrong is said, with a button that fits it", async () => {
   assert.equal(ui.element("pedalCal").dataset.kind, "ready");
   assert.equal(await press(at("codes", { error: { code: "codes_back" }, codes: ["P2122"] })), "clear");
   assert.equal(ui.element("pedalCal").dataset.kind, "error");
-  assert.equal(await press(at("measure", { error: { code: "interrupted" }, touched: true })), "next");
+  assert.equal(await press(at("measure", { error: { code: "interrupted" }, touched: true })), "write");
   assert.equal(ui.text("btnPedalCalNext"), "다시 굽기");
   ui.log.refuse = Object.assign(new Error("409"), { payload: { code: "running" } });
   ui.element("btnPedalCalNext").onclick();
   await ui.settle();
   assert.match(ui.text("pedalCalText"), /아직 진행 중/);
+  ui.log.refuse = Object.assign(new Error("409"), { payload: { code: "step" } });   // another page was faster
+  await ui.show(at("refit"));
+  ui.element("btnPedalCalNext").onclick();
+  await ui.settle();
+  assert.deepEqual([ui.element("pedalCal").dataset.kind, ui.text("pedalCalTitle")], ["ready", "콤마 페달을 다시 꽂으세요"]);
+});
+
+test("whether the pedal is really out is a question", async () => {
+  const ui = page(at("stock_rest", { error: { code: "same" } }));
+  await ui.open();
+  assert.deepEqual([ui.element("pedalCal").dataset.kind, ui.text("pedalCalTitle"), ui.text("btnPedalCalNext")], ["ready", "콤마 페달이 완전히 빠졌나요?", "네, 완전히 뺐어요"]);
+  assert.match(ui.text("pedalCalText"), /손에 있는지/);
+});
+
+test("from the first flash to the end it says not to drive", async () => {
+  const ui = page(at("measure"));
+  await ui.open();
+  assert.equal(ui.element("pedalCalWarn").hidden, true);
+  for (const value of [at("measure", { busy: true, phase: "flash", percent: 20 }), at("raw_full", { busy: true, phase: "hold" }), at("codes", { error: { code: "codes_other" }, codes: ["P0420"] })]) {
+    await ui.show({ ...value, touched: true });
+    assert.deepEqual([ui.element("pedalCalWarn").hidden, ui.text("pedalCalWarn")], [false, "다 끝날 때까지 주행하지 마세요"]);
+  }
+  await ui.show({ ...BASE, step: "done" });
+  assert.equal(ui.element("pedalCalWarn").hidden, true);
+});
+
+test("a comma that goes off with the car leaves the rest on the page", async () => {
+  const ui = page(at("off"));
+  await ui.open();
+  for (let i = 0; i < 3; i++) await ui.show(new Error("gone"));
+  assert.equal(ui.text("pedalCalTitle"), "콤마도 같이 꺼졌어요");
+  assert.deepEqual(ui.element("pedalCalList").children.map((line) => line.textContent),
+    ["차에서 오는 커넥터를 빼세요", "가속페달에 꽂힌 커넥터를 빼세요", "하네스 박스로 가는 선을 빼세요", "순정 커넥터를 바로 꽂으세요", "브레이크를 밟지 말고 시동 버튼을 꾹 눌러 전원만 켜세요"]);
+  assert.equal(ui.element("btnPedalCalNext").hidden, true);
+  await ui.show(at("power_stock"));
+  assert.deepEqual([ui.text("pedalCalTitle"), ui.element("btnPedalCalNext").hidden], ["다시 전원만 켜세요", false]);
+  for (let i = 0; i < 3; i++) await ui.show(new Error("gone"));
+  assert.match(ui.text("pedalCalNote"), /연결이 끊겼어요/);
 });
 
 test("without a scanner it does not start, and it says where to connect one", async () => {
@@ -162,7 +200,7 @@ test("done says so, closing it refreshes the card, and opening it again starts o
   assert.equal(ui.text("btnPedalCalNext"), "시작하기");
   ui.element("btnPedalCalNext").onclick();
   await ui.settle();
-  assert.deepEqual(ui.log.posts.at(-1)[2], { action: "start" });
+  assert.deepEqual(ui.log.posts.at(-1)[2], { action: "start", turn: 41 });
 });
 
 test("after the flash the same presses say what they are for", async () => {

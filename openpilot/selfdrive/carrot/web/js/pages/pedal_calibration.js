@@ -10,6 +10,9 @@ const PEDAL_CAL_GROUPS = [["prepare", 5], ["stock", 3], ["connect", 4], ["raw", 
 const PEDAL_CAL_SCENES = { intro: "intro", power: "power", power_stock: "power", power_pedal: "power", off: "off", off_pedal: "off", unplug: "unplug", direct: "direct", refit: "refit",
   measure: "flash", fitted: "flash", codes: "codes", done: "done" };
 const PEDAL_CAL_PLUGS = ["car", "pedal", "box"];  // the three to take off, numbered in the picture
+const PEDAL_CAL_AWAY = { off: "unplug", unplug: "unplug", direct: "unplug", off_pedal: "refit", refit: "refit" };  // a comma without power of its own goes off here
+const PEDAL_CAL_LOST = 3;  // answers in a row that did not come
+const PEDAL_CAL_ANSWER_MS = 4000;
 const PEDAL_CAL_TARGETS = { rest: 0, half: 0.5, full: 1 };
 
 /* SF Symbols, medium at 100 pt: name: [width, height, outline] (AppKit, NSSymbolImageRep.outlinePath). */
@@ -61,7 +64,7 @@ const PEDAL_CAL_SVG = {
   done: `<circle class="pc-wave" cx="120" cy="120" r="58" />${pedalCalSymbol("checkmark.circle.fill", 120, 120, 118, "pc-pop pc-accent")}`,
 };
 
-const pedalCal = { value: null, timer: null, loading: false, acting: false, failure: "", scene: "", step: "" };
+const pedalCal = { value: null, timer: null, loading: false, acting: false, failure: "", scene: "", step: "", lost: 0 };
 const pedalCalNode = (id) => document.getElementById(id);
 
 function pedalCalText(key, fallback = "", vars = null) {
@@ -73,7 +76,7 @@ function pedalCalReason(code, vars) {
 }
 
 /* Everything the popup says and offers for one answer of the comma. */
-function pedalCalView(value, failure = "") {
+function pedalCalView(value, failure = "", lost = false) {
   const { step, error, confirm, busy, phase, count, hint, codes } = value;
   const place = step.split("_").at(-1);
   const pressing = place in PEDAL_CAL_TARGETS;
@@ -82,6 +85,15 @@ function pedalCalView(value, failure = "") {
   const view = { scene: pressing ? "pedal" : PEDAL_CAL_SCENES[step] || "intro", target: PEDAL_CAL_TARGETS[place] ?? 0, press: (value.press || 0) / 100,
     title: pedalCalText(`${words}_title`), text: pedalCalText(`${checking}${words}_text`), note: "", list: [], numbered: false, kind: busy ? "busy" : "ready",
     arc: null, percent: null, next: "", action: "next", restart: false, lift: place === "rest" || phase === "release" };
+  if (lost && PEDAL_CAL_AWAY[step]) {   // the rest of what has to be done while nobody answers
+    view.scene = PEDAL_CAL_AWAY[step];
+    view.kind = "ready";
+    view.title = pedalCalText("away_title");
+    view.text = pedalCalText("away_text");
+    view.numbered = true;
+    view.list = [...PEDAL_CAL_PLUGS.map((key) => pedalCalText(`${view.scene}_${key}`)), ...(view.scene === "unplug" ? [pedalCalText("direct_title")] : []), pedalCalText("away_power")];
+    return view;
+  }
   if (step === "intro") {
     view.next = pedalCalText("start");
     view.list = ["scanner", "time", "write", "check"].map((key) => pedalCalText(`intro_${key}`));
@@ -115,8 +127,9 @@ function pedalCalView(value, failure = "") {
     view.note = hint && !view.lift ? pedalCalText(`hint_${hint}`) : pressing ? "" : pedalCalText(`phase_${phase || "car"}`);
     return view;
   }
+  const go = step === "measure" ? "write" : "next";
   view.next = pedalCalText(confirm ? (step === "measure" ? "write" : "ready") : "again_button");
-  view.action = confirm ? "next" : "again";
+  view.action = confirm ? go : "again";
   view.restart = step !== "power";
   if (view.scene === "unplug" || view.scene === "refit") {
     view.numbered = true;
@@ -134,6 +147,10 @@ function pedalCalView(value, failure = "") {
       view.title = pedalCalText("codes_found");
       view.next = pedalCalText("clear");
       view.action = "clear";
+    } else if (code === "same") {   // only a question too
+      view.kind = "ready";
+      view.title = pedalCalText("same_title");
+      view.next = pedalCalText("same_yes");
     } else if (confirm) view.next = pedalCalText(step === "measure" ? "write_again" : "check_again");
     if (error?.again) view.action = "again";
   }
@@ -165,7 +182,8 @@ function renderPedalCal() {
   const { value, failure, acting } = pedalCal;
   const dialog = pedalCalNode("pedalCal");
   if (!dialog?.open || !value) return;
-  const view = pedalCalView(value, failure);
+  const lost = pedalCal.lost >= PEDAL_CAL_LOST;
+  const view = pedalCalView(value, failure, lost);
   const { step, total } = value;
   const index = step === "done" ? total : value.index;
   dialog.dataset.kind = view.kind;
@@ -191,7 +209,10 @@ function renderPedalCal() {
 
   pedalCalNode("pedalCalTitle").textContent = view.title;
   pedalCalNode("pedalCalText").textContent = view.text;
-  pedalCalNode("pedalCalNote").textContent = view.note;
+  pedalCalNode("pedalCalNote").textContent = lost && !PEDAL_CAL_AWAY[step] ? pedalCalText("lost") : view.note;
+  const warn = pedalCalNode("pedalCalWarn");
+  warn.hidden = !value.touched;
+  warn.textContent = value.touched ? pedalCalText("warn") : "";
   const list = pedalCalNode("pedalCalList");
   const lines = view.list.join("\n");
   list.hidden = !lines;
@@ -217,14 +238,22 @@ function renderPedalCal() {
   }
 }
 
+/* A comma that lost its power does not even refuse. */
+function pedalCalAnswer(answer) {
+  return Promise.race([answer, new Promise((_, reject) => setTimeout(() => reject(new Error("no answer")), PEDAL_CAL_ANSWER_MS))]);
+}
+
 async function refreshPedalCal() {
   clearTimeout(pedalCal.timer);
   const dialog = pedalCalNode("pedalCal");
   if (!dialog?.open || pedalCal.loading) return;
   pedalCal.loading = true;
   try {
-    pedalCal.value = await getJson(PEDAL_CAL_API);
-  } catch { /* the next one may get through */ }
+    pedalCal.value = await pedalCalAnswer(getJson(PEDAL_CAL_API));
+    pedalCal.lost = 0;
+  } catch {
+    pedalCal.lost += 1;
+  }
   pedalCal.loading = false;
   renderPedalCal();
   if (dialog.open) pedalCal.timer = setTimeout(refreshPedalCal, pedalCal.value?.busy ? PEDAL_CAL_LIVE_MS : PEDAL_CAL_WAIT_MS);
@@ -236,9 +265,10 @@ async function actPedalCal(action) {
   pedalCal.failure = "";
   renderPedalCal();
   try {
-    await requestJson(PEDAL_CAL_API, { method: "POST", headers: { "Content-Type": "application/json", "X-HL-CSRF": pedalCal.value.csrf }, body: JSON.stringify({ action }) });
+    await pedalCalAnswer(requestJson(PEDAL_CAL_API, { method: "POST", headers: { "Content-Type": "application/json", "X-HL-CSRF": pedalCal.value.csrf }, body: JSON.stringify({ action, turn: pedalCal.value.turn }) }));
   } catch (error) {
     pedalCal.failure = error.payload?.code || "unexpected";
+    if (pedalCal.failure === "step" || !error.payload) pedalCal.failure = "";   // it went on meanwhile, or nobody answered: the next look shows it
   } finally {
     pedalCal.acting = false;
     renderPedalCal();
@@ -248,7 +278,7 @@ async function actPedalCal(action) {
 
 async function openPedalCal() {
   const dialog = pedalCalNode("pedalCal");
-  Object.assign(pedalCal, { failure: "", step: "" });
+  Object.assign(pedalCal, { failure: "", step: "", lost: 0 });
   try {
     pedalCal.value = await getJson(PEDAL_CAL_API);
   } catch {
