@@ -360,6 +360,10 @@ async def _wait_for_auto_reboot(initial_mode: str, updated_head: str) -> None:
       if not requested:
         _record_error("state_write_failed", "Unable to save automatic-update reboot request")
         return
+      if _jetson_disk_running():  # Started while that was saved. Not asked for, so the next time is not a duplicate.
+        write_auto_update_event("reboot_pending", new_head=updated_head, target_head=updated_head, reboot_requested_head="", reboot_mode=mode)
+        await asyncio.sleep(AUTO_REBOOT_POLL_INTERVAL)
+        continue
       print(f"[auto_update] reboot condition met mode={mode}", flush=True)
       _request_reboot()
       return

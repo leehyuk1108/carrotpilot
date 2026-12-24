@@ -96,7 +96,7 @@ def test_onroad_or_unknown_panda_blocks_automatic_poweroff(reason):
 def test_an_ssd_that_was_started_after_the_request_blocks_only_the_timer(monkeypatch, reason, waited, expected):
   sm, params, shutdown, running = Messages(), Mock(), Mock(), [False]
   monkeypatch.setattr("openpilot.system.hardware.automatic_shutdown.jetson_disk_running", lambda: running[0])
-  params.get.return_value = {**request(reason), "jetsonDisk": waited}
+  params.get.return_value = {**request(reason), "jetsonDiskWaited": waited}
   assert try_automatic_shutdown(sm, params, shutdown, clock=lambda: 100., notify=lambda *_: running.__setitem__(0, True)) == expected
   assert shutdown.call_count == (expected is not None)
 

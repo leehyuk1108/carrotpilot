@@ -35,14 +35,13 @@ def check_shutdown_request_logging(reason, voltage):
   requests = {}
   namespace = {
     "cloudlog": logger, "power_reason": reason, "power_shutdown_pending": False,
-    "off_ts": 25., "voltage": voltage, "power_monitor": SimpleNamespace(car_voltage_mV=11250.),
+    "off_ts": 25., "voltage": voltage, "power_monitor": SimpleNamespace(car_voltage_mV=11250., jetson_disk_waited=False),
     "params": SimpleNamespace(put=requests.__setitem__, remove=lambda key: requests.pop(key, None)),
     "REQUEST_KEY": "AutomaticShutdownRequest", "time": SimpleNamespace(monotonic=lambda: 100.),
-    "jetson_disk_running": lambda: False,
   }
   block = shutdown_block()
   exec(block, namespace)
-  assert requests["AutomaticShutdownRequest"] == {"reason": reason, "monotonicTime": 100., "jetsonDisk": False}
+  assert requests["AutomaticShutdownRequest"] == {"reason": reason, "monotonicTime": 100., "jetsonDiskWaited": False}
   assert namespace["power_shutdown_pending"] is True
   assert len(handler.records) == 1
   assert handler.records[0]["level"] == "WARNING"

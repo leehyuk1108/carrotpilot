@@ -355,9 +355,9 @@ class TestPowerMonitoring:
     assert pm.shutdown_reason(False, True, 0., True) == "offroad_timeout"
     making.return_value = True
     clock.return_value = 3600. + JETSON_DISK_MAX_S
-    assert pm.shutdown_reason(False, True, 0., True) is None
+    assert pm.shutdown_reason(False, True, 0., True) is None and not pm.jetson_disk_waited
     clock.return_value += 1.
-    assert pm.shutdown_reason(False, True, 0., True) == "offroad_timeout"
+    assert pm.shutdown_reason(False, True, 0., True) == "offroad_timeout" and pm.jetson_disk_waited
     pm = PowerMonitoring()
     confirmed_voltage(pm, mocker, 10800)
     assert pm.shutdown_reason(False, True, 0., True) == "low_voltage"

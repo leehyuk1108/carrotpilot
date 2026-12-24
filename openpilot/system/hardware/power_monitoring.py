@@ -35,6 +35,7 @@ class PowerMonitoring:
     self.car_voltage_instant_mV = 12e3          # Last value of peripheralState voltage
     self.integration_lock = threading.Lock()
     self.low_voltage_since = None
+    self.jetson_disk_waited = False             # The timer has also waited for the longest Jetson SSD job
     self.last_voltage_measurement = None
 
     car_battery_capacity_uWh = self.params.get("CarBatteryCapacity") or 0
@@ -143,8 +144,8 @@ class PowerMonitoring:
     now = time.monotonic()
     offroad_time = now - offroad_timestamp
     max_time_offroad_s = max(self.params.get_int("MaxTimeOffroadMin") * 60, DELAY_SHUTDOWN_TIME_S)
-    if (offroad_time > max_time_offroad_s and (started_seen or now > MIN_ON_TIME_S) and
-        (offroad_time > max_time_offroad_s + JETSON_DISK_MAX_S or not jetson_disk_running())):
+    self.jetson_disk_waited = offroad_time > max_time_offroad_s + JETSON_DISK_MAX_S
+    if offroad_time > max_time_offroad_s and (started_seen or now > MIN_ON_TIME_S) and (self.jetson_disk_waited or not jetson_disk_running()):
       return "offroad_timeout"
     low_car_battery = (in_car and self.low_voltage_since is not None and
                        self.last_voltage_measurement is not None and

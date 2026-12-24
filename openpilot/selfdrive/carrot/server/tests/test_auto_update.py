@@ -169,7 +169,8 @@ def test_offroad_reboot_requires_one_continuous_second_without_selfdrive_state()
   )
 
 
-def test_reboot_waits_until_a_jetson_ssd_is_made(monkeypatch):
+@pytest.mark.parametrize("answers", [[True] * 4 + [False] * 2, [False, True, True, False, False]])
+def test_reboot_waits_until_a_jetson_ssd_is_made(monkeypatch, answers):
   class SubMaster:
     def __init__(self, services):
       self.valid = self.alive = dict.fromkeys(services, True)
@@ -181,20 +182,16 @@ def test_reboot_waits_until_a_jetson_ssd_is_made(monkeypatch):
   messaging = types.SimpleNamespace(SubMaster=SubMaster)
   monkeypatch.setitem(sys.modules, "openpilot.cereal", types.SimpleNamespace(messaging=messaging))
   monkeypatch.setattr(auto_update, "_auto_reboot_mode", lambda: AUTO_REBOOT_PARK)
-  monkeypatch.setattr(auto_update, "write_auto_update_event", lambda *args, **kwargs: True)
-  monkeypatch.setattr(auto_update, "read_auto_update_state", dict)
+  state = {}
+  monkeypatch.setattr(auto_update, "write_auto_update_event", lambda status, **fields: state.update(status=status, **fields) or True)
+  monkeypatch.setattr(auto_update, "read_auto_update_state", lambda: dict(state))
   monkeypatch.setattr(auto_update, "AUTO_REBOOT_POLL_INTERVAL", 0)
-  left, reboots = [5], []
-
-  def running():
-    assert not reboots
-    left[0] -= 1
-    return left[0] > 0
-
-  monkeypatch.setattr(auto_update, "_jetson_disk_running", running)
-  monkeypatch.setattr(auto_update, "_request_reboot", lambda: reboots.append(left[0]))
+  reboots = []
+  monkeypatch.setattr(auto_update, "_jetson_disk_running", lambda: answers.pop(0))
+  monkeypatch.setattr(auto_update, "_request_reboot", lambda: reboots.append(list(answers)))
   asyncio.run(asyncio.wait_for(auto_update._wait_for_auto_reboot(AUTO_REBOOT_PARK, "a" * 40), 5))
-  assert reboots == [0]
+  # Never while one runs, also not when it started while the request was saved, and then not taken for a second one either.
+  assert reboots == [[]] and state["status"] == "reboot_requested" and state["reboot_requested_head"] == "a" * 40
 
 
 def test_onroad_without_valid_selfdrive_state_does_not_reboot():

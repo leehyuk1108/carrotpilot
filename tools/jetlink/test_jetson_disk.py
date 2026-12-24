@@ -1772,13 +1772,12 @@ def test_nothing_is_erased_once_the_comma_is_about_to_restart(service, monkeypat
       (tmp_path / 'params' / name).write_bytes(value)
       assert disk.leaving(tmp_path / 'params') is expected
     (tmp_path / 'params' / name).unlink()
-  before, asked = service.path.read_bytes(), []
-  room = disk.room
-  monkeypatch.setattr(disk, 'room', lambda state: asked.append(1) or room(state))
-  monkeypatch.setattr(disk, 'leaving', lambda: True)
+  before, asked, room = service.path.read_bytes(), [], disk.room
+  monkeypatch.setattr(disk, 'room', lambda state: (room(state), asked.append(1)))
+  monkeypatch.setattr(disk, 'leaving', lambda: bool(asked))  # Only then: the last look comes after everything that takes time.
   with pytest.raises(SystemExit):
     service.go()
-  assert json.loads(disk.STATUS.read_text())['code'] == 'leaving' and service.path.read_bytes() == before and not asked
+  assert json.loads(disk.STATUS.read_text())['code'] == 'leaving' and service.path.read_bytes() == before
   assert kept(service) is None
 
 
@@ -1798,11 +1797,62 @@ def test_a_job_that_erased_nothing_leaves_the_reason_of_the_ssd_that_waits(servi
   assert json.loads(disk.STATUS.read_text())['code'] == how and kept(service) == {'code': 'lost'}
 
 
-def test_an_ssd_that_failed_in_the_middle_of_the_erasing_is_kept_too(service, monkeypatch):
-  monkeypatch.setattr(disk.Device, 'erase_tables', lambda *_: (_ for _ in ()).throw(disk.DiskError('lost')))
+@pytest.mark.parametrize('writes', [0, 1])
+def test_an_ssd_that_failed_in_the_middle_of_the_erasing_is_kept_too(service, monkeypatch, writes):
+  service.last.parent.mkdir(exist_ok=True)
+  service.last.write_text('{"code": "drove"}')
+  put, calls = disk.os.pwritev, []
+
+  def pwritev(*args):
+    calls.append(args[2])
+    if len(calls) > writes:
+      raise OSError(5, 'gone')
+    return put(*args)
+  monkeypatch.setattr(disk.os, 'pwritev', pwritev)
   with pytest.raises(SystemExit):
     service.go()
-  assert kept(service)['code'] == 'lost'
+  assert kept(service)['code'] == ('lost' if writes else 'drove')
+
+
+@pytest.mark.parametrize('marked', [False, True])
+@pytest.mark.parametrize('written', [False, True])
+def test_the_wait_in_the_middle_of_the_erasing_is_kept_before_it_begins(service, monkeypatch, marked, written):
+  """The power can go in it. An SSD that was not finished before says nothing about this job."""
+  if marked:
+    with service.path.open('r+b') as stream:
+      stream.seek(disk.MARKER_AT)
+      stream.write(disk.attempt(service.source.release))
+  service.last.parent.mkdir(exist_ok=True)
+  service.last.write_text('{"code": "lost"}')
+  put, gate, calls, seen = disk.os.pwritev, disk.Job.gate, [], []
+
+  def pwritev(*args):
+    calls.append(args[2])
+    return put(*args)
+
+  def erase_tables(device, marker):
+    device.check = still
+    erase(device, marker)
+
+  def still():
+    if len(calls) == written:
+      seen.append(None)
+      raise disk.Left
+
+  def wait(job, *args, **kw):
+    if seen:
+      seen.append(kept(service))
+      raise disk.DiskError('waited')
+    return gate(job, *args, **kw)
+  erase = disk.Device.erase_tables
+  monkeypatch.setattr(disk.os, 'pwritev', pwritev)
+  monkeypatch.setattr(disk.Device, 'erase_tables', erase_tables)
+  monkeypatch.setattr(disk.Job, 'gate', wait)
+  with pytest.raises(SystemExit):
+    service.go()
+  assert len(calls) == written
+  assert seen[-1].get('state') == ('running' if written else None)
+  assert kept(service)['code'] == ('waited' if written else 'lost')
 
 
 def test_the_last_report_does_not_depend_on_the_one_in_memory(service, monkeypatch):

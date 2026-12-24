@@ -176,6 +176,7 @@ class Device:
       raise DiskError('busy' if error.errno == 16 else 'open', error) from None
     self.buffer = mmap.mmap(-1, PIECE_MAX, flags=mmap.MAP_PRIVATE | mmap.MAP_ANON)  # Page aligned, as uncached I/O needs.
     self.check = lambda: None  # Before every few megabytes that are written or read back
+    self.written = False  # Anything at all, by this one
     self.size = os.lseek(self.fd, 0, os.SEEK_END)
     # Only the very end of a disk may need steps smaller than a page.
     self.step = PAGE if self.size % PAGE == 0 else layout.SECTOR
@@ -205,13 +206,18 @@ class Device:
         raise DiskError('lost', 'short transfer')
       done += count
 
+  def _put(self, *args):
+    count = os.pwritev(*args)
+    self.written = self.written or count > 0
+    return count
+
   def write(self, offset, data):
     if not isinstance(data, memoryview):
       data = memoryview(data)
     for start in range(0, len(data), PIECE_MAX):
       part = data[start:start + PIECE_MAX]
       self.buffer[:len(part)] = part
-      self._transfer(os.pwritev, offset + start, len(part), check=self.check)
+      self._transfer(self._put, offset + start, len(part), check=self.check)
 
   def read(self, offset, length):
     if length > PIECE_MAX:
@@ -525,7 +531,6 @@ class Job:
     self.prepared = prepared or (lambda: None)
     self.erased = erased or (lambda table: None)
     self.begun = lambda: None
-    self.touched = False  # From the first write on, until the SSD is whole
     self.stage, self.done, self.total, self.reason = 'check', 0, 0, None
     self.rate, self.samples = None, []
     self.stopping = False
@@ -802,11 +807,12 @@ class Job:
         continue  # Something happened to a copy meanwhile, and nobody has asked the server because of it yet.
       try:
         self.still()
-        self.touched = True
         self.device.erase_tables(self.marker())
         return ready.pop() if ready else True
       except Left:
-        begun = self.touched = self.resumable()
+        begun = self.resumable()
+        if self.device.written:
+          self.begun()  # The wait can take an hour, and the power can go in it.
 
   def write(self):
     pieces = self.manifest['pieces']
@@ -1254,7 +1260,7 @@ def only_one():
 
 def execute(name, token, data, in_p_at=None, version=None):
   """The transient service itself."""
-  job, device = None, None
+  job, device, whole = None, None, False
   with only_one(), Car(in_p_at is not None, in_p_at=in_p_at) as car:  # In this order: a second one must not end the first one's request.
     try:
       take_over()
@@ -1281,22 +1287,22 @@ def execute(name, token, data, in_p_at=None, version=None):
         remember({'disk': {k: disk[k] for k in ('vendor', 'model', 'size')}, 'version': version, 'state': 'running'})
 
       def prepared():
-        if leaving():  # Asked right before the erasing. What restarts the comma by itself looks for this job first.
-          raise DiskError('leaving')
         room(STATE)
+        if leaving():  # The last look before the erasing. What restarts the comma by itself looks for this job right before it.
+          raise DiskError('leaving')
       job.prepared, job.begun = prepared, cut
       job.prepare()
       job.write()
       job.verify()
       paired = finish(job, path, STATE)
-      job.touched = False
+      whole = True
       remember(None)
       device.close()
       detach(disk)
       image_store.Store().cancel()  # A download that still runs has no use any more.
       job.publish('done', force=True, paired=paired)
     except Cancelled:
-      if job.touched:  # Perhaps in the middle of the erasing
+      if device.written:  # Perhaps in the middle of the erasing
         cut()
       job.reason = None
       job.publish('cancelled', force=True)
@@ -1308,7 +1314,7 @@ def execute(name, token, data, in_p_at=None, version=None):
         base = {'disk': {k: job.disk[k] for k in ('vendor', 'model', 'size')}, 'version': job.source.release['version'], 'stage': job.stage,
                 'done': job.done, 'total': job.total}
       failed = {**base, 'state': 'error', 'code': code, 'detail': detail[-300:]}
-      if job is not None and job.touched:
+      if job is not None and device.written and not whole:
         remember(failed)
       save_status(failed)
       raise SystemExit(1) from error
