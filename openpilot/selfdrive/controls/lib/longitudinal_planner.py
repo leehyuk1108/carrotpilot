@@ -29,6 +29,7 @@ from openpilot.selfdrive.controls.lib.lead2_predecel import (
 )
 from openpilot.selfdrive.controls.lib.cutin_early_brake import (CUTIN_EARLY_PARAM, DEFAULT_PROFILE, TRAVERSE_PROFILE,
                                                                  CutInEarlyBrake)
+from openpilot.selfdrive.controls.lib.lead_stop_early import LeadStopEarly, lead_stop_early_supported
 from openpilot.selfdrive.controls.lib.longitudinal_preview import (
   apply_preview_target,
   clip_preview_offset,
@@ -160,6 +161,9 @@ class LongitudinalPlanner:
     self.cutin_early_previous = None
     self.cutin_early_live = False
     self.cutin_early_cut = 0.0
+    # Begin the last stop a little earlier behind a standing lead (lead_stop_early.py, user request 2026-12-24)
+    self.lead_stop_early_supported = lead_stop_early_supported(CP)
+    self.lead_stop_early = LeadStopEarly(dt)
 
   def update_lead_tracks(self, radar_state):
     for index, lead in enumerate((radar_state.leadOne, radar_state.leadTwo)):
@@ -499,6 +503,7 @@ class LongitudinalPlanner:
     if not self.e2e_1p0:   # the model decides when to go
       self.apply_signal_start_guard(carrot)
       self.apply_e2e_handover_stop(sm, carrot)
+    self.apply_lead_stop_early(sm, carrot, reset_state)
     if self.bolt_camera_long:
       if self.bolt_low_speed_brake_count % 20 == 0:
         self.bolt_low_speed_brake = read_low_speed_brake_mode(self.params)
@@ -639,6 +644,19 @@ class LongitudinalPlanner:
     self.output_should_stop = True
     self.output_v_target_now = 0.0
     self.output_a_target = min(self.output_a_target, 0.0)
+
+  def apply_lead_stop_early(self, sm, carrot, reset_state):
+    # Last of the stops, on the target as it goes out: only shouldStop and vTargetNow change (lead_stop_early.py)
+    if not self.lead_stop_early_supported:
+      return
+    cs = sm['carState']
+    if self.lead_stop_early.update(
+        allowed=not self.e2e_1p0 and not reset_state and not cs.gasPressed and not cs.brakePressed,
+        v_ego=cs.vEgo, a_target=self.output_a_target, should_stop=self.output_should_stop,
+        lead=sm['radarState'].leadOne, stop_distance=carrot.stop_distance):
+      self.output_should_stop = True
+      self.output_v_target_now = 0.0
+      self.output_a_target = min(self.output_a_target, 0.0)
 
   def update_coasting(self, sm, carrot, v_cruise_kph, v_cruise, reset_state,
                       force_slow_decel, coasting_turn_blocked, cutin_predecel_limit):

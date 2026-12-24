@@ -243,6 +243,8 @@ Previously stored values below 10 are automatically raised to 10 at startup. If 
 
 Lowering it delays stop recognition and may release stop state sooner on departure. Raising it enters stop state earlier but can make departure feel sluggish.
 
+**The Traverse stops a little earlier behind a lead (user request 2026-12-24).** Coming up slowly behind a standing car, the plan faded to almost nothing over the last metre, the brake was let go, and it had to be built again from nothing once this speed was reached: the car crept for more than a second and stopped with a jerk. Now, with the lead standing for 0.3 s, at most 1.5 m left to `StopDistanceCarrot`, the car slower than 1.8 km/h and the plan braking by less than 0.2 m/s², the stop begins at once. Up to about 0.7 m more may be left to the lead than before. It is released as soon as the lead moves. Ordinary stops with real braking, and E2E longitudinal control, are unchanged. Not checked on the road.
+
 ### `AChangeCostStarting`
 
 Range 0–200, step 10, catalog default 10. Zero permits the quickest acceleration change; a larger value produces a smoother but potentially slower launch. It mainly matters while stopped or immediately after planner reset and does not behave identically in blended mode.
