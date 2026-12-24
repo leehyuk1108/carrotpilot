@@ -90,6 +90,7 @@ STOP_SMOOTH_MAX_BRAKE = 80  # counts (-0.8 m/s^2): and only up to this; a strong
 # The limit is on the stopping request: the creep brake (STOP_CREEP_*) grows by up to 25 counts while the car slows down,
 # and must not take a stop over it half way. Traverse 00000345--1ec6909358--16 (user request 2026-12-24): eased to 47, the
 # request 61 + 20 creep passed 80, so both the easing and the joined-up rise let go and the brake went 47 -> 81 at once.
+# Only on the Traverse, and only in a stop that easing has lowered the brake of: any other brake over 80 goes on at once.
 # Easing off just before the stop (StopBrakeEase %, StopBrakeEaseSpeed km/h; user request 2026-11-26)
 STOP_EASE_MAX_PCT = 100  # wide on purpose (user request 2026-11-26); STOP_EASE_MIN_BRAKE stays the floor
 STOP_EASE_SPEED_MAX = 20  # km/h, StopBrakeEaseSpeed 1-20
@@ -98,18 +99,19 @@ STOP_EASE_CANCEL_COMMANDS = 8  # 25 Hz commands (0.32 s, net) of a non-decelerat
 STOP_EASE_MIN_DECEL = -0.05  # m/s^2: weaker than this counts as not decelerating
 STOP_EASE_MAX_COMMANDS = 125  # 25 Hz commands (5 s): easing ends for a stop that takes longer
 # A brake that has only just come up to STOP_EASE_MIN_BRAKE has not had time to slow the car (the car starts to answer after
-# 0.15-0.2 s), so nothing is counted against it until then. Traverse 00000341--93eff39330 (user
-# request 2026-12-24): creeping up behind a standing lead at 1.4 km/h with 17-20 counts, or with the brake just let go,
-# the stop began at aEgo 0, the 8 commands above ran out before the brake could act, easing ended and the brake went
-# 24 -> 72 and stopped the car at -0.8 m/s^2.
-STOP_EASE_BITE_COMMANDS = 6  # 25 Hz commands (0.24 s)
+# 0.15-0.2 s), so nothing is counted against it until then. Traverse 00000341--93eff39330 (user request 2026-12-24):
+# creeping up behind a standing lead at 1.4 km/h with 17-20 counts, or with the brake just let go, the stop began at
+# aEgo 0, the 8 commands above ran out before the brake could act, easing ended and the brake went 24 -> 72 and stopped
+# the car at -0.8 m/s^2.
+STOP_EASE_BITE_COMMANDS = 6  # 25 Hz commands (0.24 s), Traverse only
 # Easing off is gradual, and only as far as the car keeps slowing (user report 2026-12-23, Traverse
 # 0000033b--ac1f505ba2--1: 90 % easing cut the brake 59 -> 30 in one command at 1.5 km/h, the car rolled on at 1.1 km/h
 # for a second, and the brake then came back 30 -> 72 and stopped it with a thump). In 11 logged stops the same 30 counts
 # slowed the car by anything from 0 to 0.3 m/s^2, with no relation to the pitch, so aEgo decides how far it may go down.
 STOP_EASE_FALL = 3  # counts per command at least, or a quarter of the gap, as STOP_BRAKE_RISE
 STOP_EASE_WEAK_DECEL = -0.2  # m/s^2: slowing less than this, the brake is not eased any further in this stop, and ...
-STOP_EASE_GIVE_BACK = 3  # ... unless that is getting better, it comes back by this many counts per command
+STOP_EASE_GIVE_BACK = 2  # ... unless that is getting better, it comes back by this many counts per command
+STOP_EASE_GIVE_BACK_TRAVERSE = 3  # with the longer easing above, for the same stopping distance (user request 2026-12-24)
 # The wheel speed reads 0 below about 0.75 km/h, so standstill comes 0.4-0.5 s before the car really stops (user report
 # 2026-11-26 "a thump at the very end", rlog 00000260: the accelerometer kept decelerating 0.4-0.5 s after standstill,
 # then rocked back). Jumping to the hold at standstill braked those last centimetres harder (-0.23 -> -0.36 m/s^2).
@@ -237,7 +239,10 @@ class CarController(CarControllerBase):
     self.stop_ease_floor = STOP_EASE_MIN_BRAKE  # not eased below this; rises in a stop that slows too little
     self.stop_ease_target = None  # what the last command was easing the brake down to, None when it was not easing
     self.stop_ease_a_ego = 0.  # aEgo at the last eased command
-    self.stop_creep_added = 0  # the creep brake's counts in this command's brake
+    self.traverse_stop = self.CP.carFingerprint == CAR.CHEVROLET_TRAVERSE  # its user's changes of 2026-12-24
+    self.stop_ease_give_back = STOP_EASE_GIVE_BACK_TRAVERSE if self.traverse_stop else STOP_EASE_GIVE_BACK
+    self.stop_ease_bite_commands = STOP_EASE_BITE_COMMANDS if self.traverse_stop else 0
+    self.stop_creep_added = 0  # the creep brake's counts in this command's brake (Traverse, not in soft hold)
     self.brake_bite_commands = 0  # 25 Hz commands in a row with STOP_EASE_MIN_BRAKE or more sent, up to STOP_EASE_BITE_COMMANDS
     self.stop_ease_applied = False  # easing lowered the brake in this stop
     self.stop_ease_given_up = False  # easing ended for this stop because the car was not slowing or took too long
@@ -387,10 +392,11 @@ class CarController(CarControllerBase):
     StopBrakeEaseSpeed down to the stop the brake goes down to (100 - StopBrakeEase) % of the stopping brake, never
     below STOP_EASE_MIN_BRAKE; at standstill the hold is back at once (nothing is eased or ramped there) and easing is
     over for that stop. A car that is not decelerating (aEgo above STOP_EASE_MIN_DECEL, counted leakily up to
-    STOP_EASE_CANCEL_COMMANDS once the brake has had STOP_EASE_BITE_COMMANDS to act; a downhill, the creep) or a stop
-    eased for longer than STOP_EASE_MAX_COMMANDS ends easing until LongControl leaves stopping. The brake goes down by a quarter of the gap per command (at least STOP_EASE_FALL)
-    from what was sent. While the car slows by less than STOP_EASE_WEAK_DECEL it goes no further down, and comes back by
-    STOP_EASE_GIVE_BACK per command unless that is getting better (user report 2026-12-23)."""
+    STOP_EASE_CANCEL_COMMANDS, on the Traverse once the brake has had STOP_EASE_BITE_COMMANDS to act; a downhill, the
+    creep) or a stop eased for longer than STOP_EASE_MAX_COMMANDS ends easing until LongControl leaves stopping. The
+    brake goes down by a quarter of the gap per command (at least STOP_EASE_FALL) from what was sent. While the car slows
+    by less than STOP_EASE_WEAK_DECEL it goes no further down, and comes back by STOP_EASE_GIVE_BACK per command unless
+    that is getting better (user report 2026-12-23)."""
     ease_target, self.stop_ease_target = self.stop_ease_target, None  # any way out of easing below forgets it
     self.brake_bite_commands = min(self.brake_bite_commands + 1, STOP_EASE_BITE_COMMANDS) \
       if self.last_sent_brake >= STOP_EASE_MIN_BRAKE else 0
@@ -415,7 +421,7 @@ class CarController(CarControllerBase):
       return
     # a leaky count, so noise cannot keep it at 0 (Codex review R1: a creeping car at aEgo 0 stayed eased)
     if CS.out.aEgo > STOP_EASE_MIN_DECEL:
-      if self.brake_bite_commands >= STOP_EASE_BITE_COMMANDS:
+      if self.brake_bite_commands >= self.stop_ease_bite_commands:
         self.stop_ease_not_slowing += 1
     else:
       self.stop_ease_not_slowing = max(0, self.stop_ease_not_slowing - 1)
@@ -428,7 +434,7 @@ class CarController(CarControllerBase):
     eased = self.apply_brake * (1. - self.stop_ease_pct / 100. * closeness)
     if CS.out.aEgo > STOP_EASE_WEAK_DECEL:
       worse = ease_target is not None and CS.out.aEgo >= self.stop_ease_a_ego
-      self.stop_ease_floor = max(self.stop_ease_floor, self.last_sent_brake) + (STOP_EASE_GIVE_BACK if worse else 0)
+      self.stop_ease_floor = max(self.stop_ease_floor, self.last_sent_brake) + (self.stop_ease_give_back if worse else 0)
     self.stop_ease_a_ego = CS.out.aEgo
     self.stop_ease_target = int(round(min(max(self.stop_ease_floor, eased), self.apply_brake)))
     # also when the weak deceleration above holds the brake where it is from the first command on: the stop settles
@@ -739,8 +745,9 @@ class CarController(CarControllerBase):
             # StoppingAccel 52 to CP.stopAccel's 40 in the very instant the car stopped, and the car rocked back).
             stop_request = brake_accel if self.long_pitch else actuators.accel
             stop_brake = int(round(np.interp(stop_request, self.params.BRAKE_LOOKUP_BP, self.params.BRAKE_LOOKUP_V)))
-            self.stop_creep_added = self.creep_brake(CS, stop_request)
-            stop_brake += self.stop_creep_added
+            creep = self.creep_brake(CS, stop_request)
+            self.stop_creep_added = creep if self.traverse_stop and CS.out.softHoldActive == 0 else 0
+            stop_brake += creep
             self.apply_brake = int(min(max(self.apply_brake, stop_brake), self.params.MAX_BRAKE))
             self.stop_request_brake = stop_brake
             pitch = CC.orientationNED[1] if len(CC.orientationNED) > 1 else 0.
@@ -783,8 +790,8 @@ class CarController(CarControllerBase):
               # the share of the brake side the hysteresis is sending, so its fade-in stays a fade-in
               share = self.gas_brake_hysteresis.blend if gas_brake_hysteresis_active else 1.
               creep = self.creep_brake(CS, brake_accel if self.long_pitch else actuators.accel) * share
-              self.stop_creep_added = int(round(creep))
-              self.apply_brake = int(min(self.apply_brake + self.stop_creep_added, self.params.MAX_BRAKE))
+              self.stop_creep_added = int(round(creep)) if self.traverse_stop and CS.out.softHoldActive == 0 else 0
+              self.apply_brake = int(min(self.apply_brake + int(round(creep)), self.params.MAX_BRAKE))
           if self.bolt_camera_long and self.bolt_low_speed_brake >= BOLT_LOW_SPEED_BRAKE_PREFILL and \
              actuators.longControlState == LongCtrlState.pid and not stopping and not CS.out.standstill and \
              self.apply_gas <= self.params.ZERO_GAS:
@@ -836,7 +843,8 @@ class CarController(CarControllerBase):
         # may have left the last sent brake below it)
         if self.smooth_stop and CC.longActive and stopping and not CS.out.standstill and not self.stop_standstill_seen and \
            0. < CS.out.vEgo < STOP_SMOOTH_MAX_SPEED and \
-           self.last_sent_brake < self.apply_brake <= STOP_SMOOTH_MAX_BRAKE + self.stop_creep_added:
+           self.last_sent_brake < self.apply_brake <= \
+           STOP_SMOOTH_MAX_BRAKE + (self.stop_creep_added if self.stop_ease_applied else 0):
           # The stopping brake rises from what was sent, not in one step (user report 2026-11-26: entering stopping
           # near 1 km/h stepped the brake 41 -> 52 just before the stop): a quarter of the gap per command, at least
           # STOP_BRAKE_RISE, so it still reaches the stopping brake within a few commands. Only the gentle end of a

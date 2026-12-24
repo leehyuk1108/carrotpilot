@@ -525,12 +525,14 @@ def test_the_brake_is_let_go_gradually_on_entering_the_stop(runtime, monkeypatch
   assert seq.index(seq[-1]) >= 5
 
 
-def test_a_car_that_slows_too_little_gets_brake_back_before_it_rolls_on(runtime, monkeypatch):
-  d = _Drive(runtime, monkeypatch, build_cp(runtime, CAR.CHEVROLET_TRAVERSE, True), **STRONG_EASE)
+@pytest.mark.parametrize("car, back_by", [(CAR.CHEVROLET_TRAVERSE, 3), (CAR.CHEVROLET_EQUINOX, 2), (None, 2)])
+def test_a_car_that_slows_too_little_gets_brake_back_before_it_rolls_on(runtime, monkeypatch, car, back_by):
+  d = malibu_drive(runtime, monkeypatch, **STRONG_EASE) if car is None else \
+    _Drive(runtime, monkeypatch, build_cp(runtime, car, True), **STRONG_EASE)
   d.run(-0.45, 1.0, v=0.42, a=-0.4)
   low = brakes(d.run(-0.5, 0.4, state="stopping", v=0.36, a=-0.3))[-1]
   back = brakes(d.run(-0.5, 0.32, state="stopping", v=0.33, a=-0.12))  # slowing, but hardly
-  assert back == sorted(back) and set(steps(low, back)) == {3}  # gently, not one 30 -> 48 step
+  assert back == sorted(back) and set(steps(low, back)) == {back_by}  # gently, not one 30 -> 48 step
   held = brakes(d.run(-0.5, 0.32, state="stopping", v=0.28, a=-0.3))  # it bites: no more, and none is let go again
   assert set(held) == {back[-1]}
 
@@ -715,3 +717,28 @@ def test_a_car_that_does_not_answer_the_brake_still_ends_easing(runtime, monkeyp
   d.run(0.0, 1.0, v=0.4, a=0.0)
   seq = brakes(d.run(-0.5, 1.2, state="stopping", v=0.4, a=0.02))
   assert seq[-1] == 50 and seq == sorted(seq)
+
+
+@pytest.mark.parametrize("car", [CAR.CHEVROLET_EQUINOX, CAR.CHEVROLET_TRAILBLAZER])
+def test_the_changes_for_the_traverse_stay_on_the_traverse(runtime, monkeypatch, car):
+  d = _Drive(runtime, monkeypatch, build_cp(runtime, car, True), **STRONG_EASE)
+  assert max(steps(0, crossing(d)[5:])) > 30  # as before
+  d = _Drive(runtime, monkeypatch, build_cp(runtime, car, True), **dict(STRONG_EASE, StopCreepBrake=0))
+  d.run(0.0, 1.0, v=0.4, a=0.0)
+  d.run(-0.5, 0.4, state="stopping", v=0.4, a=0.02)
+  assert d.c.stop_ease_given_up
+
+
+@pytest.mark.parametrize("ease", [0, 90])
+def test_a_brake_over_the_limit_that_was_never_eased_goes_on_at_once(runtime, monkeypatch, ease):
+  """Request 62 + creep brake 24 = 86 with nothing eased in this stop: not one command later (Codex review 2026-12-24)."""
+  cp = build_cp(runtime, CAR.CHEVROLET_TRAVERSE, True)
+  d = _Drive(runtime, monkeypatch, cp, **dict(STRONG_EASE, StopBrakeEase=ease, StopCreepBrake=100))
+  d.run(0.2, 1.0, v=0.4)
+  assert set(brakes(d.run(-0.62, 0.6, state="stopping", v=0.4, a=-0.35))) == {86}
+
+
+def test_soft_hold_while_rolling_is_not_delayed_over_the_limit(runtime, monkeypatch):
+  d = _Drive(runtime, monkeypatch, build_cp(runtime, CAR.CHEVROLET_TRAVERSE, True), **dict(STRONG_EASE, StopCreepBrake=200))
+  d.run(0.0, 1.0, v=0.08, long_active=False)
+  assert min(brakes(d.run(-0.42, 0.4, state="stopping", v=0.08, soft_hold=2, standstill=False))) >= 85
