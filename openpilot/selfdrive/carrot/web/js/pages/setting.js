@@ -1241,7 +1241,23 @@ function syncSettingSheet(row, value) {
   state.sheet.classList.toggle("is-changed", changed);
   if (state.reset) state.reset.hidden = !changed;
   const shown = syncSettingSheetSwitch(state, value);
+  fitSettingSheetValue(state);
   renderSettingSheetRuler(state, shown);
+}
+
+// A value too long for its place ("100km/h" on a phone) is drawn smaller instead of breaking into two lines.
+function fitSettingSheetValue(state) {
+  const node = state.sheet.querySelector(".setting-sheet__control--stepper .val");
+  const place = node?.clientWidth;
+  if (!place) return;
+  const key = `${node.textContent}/${place}`;
+  if (state.fitted === key) return;
+  state.fitted = key;
+  node.style.fontSize = "";
+  const text = document.createRange();
+  text.selectNodeContents(node);
+  const { width } = text.getBoundingClientRect();
+  if (width > place) node.style.fontSize = `${Math.floor(parseFloat(getComputedStyle(node).fontSize) * place / width)}px`;
 }
 
 // The switch above a number whose lowest (or middle) value means automatic or off. Off: the number below is greyed,

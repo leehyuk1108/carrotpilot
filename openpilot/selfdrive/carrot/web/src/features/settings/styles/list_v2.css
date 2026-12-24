@@ -932,6 +932,7 @@
   line-height: 1;
   font-variant-numeric: tabular-nums;
   text-align: center;
+  white-space: nowrap;
   cursor: text;
 }
 
