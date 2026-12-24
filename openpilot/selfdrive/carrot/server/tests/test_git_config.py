@@ -545,28 +545,126 @@ def test_update_after_a_fresh_install_leaves_older_history_out(tmp_path, last_si
   assert git(device, "rev-list", "HEAD").split()[1:] == history
 
 
-def test_failed_download_leaves_the_history_as_it_was(tmp_path, monkeypatch):
-  seed, remote, device = checkout(tmp_path, branch="WIP-FR")
-  git(seed, "checkout", "-q", "--orphan", "side")
+def merge_old_branch(seed, remote, name="side", big=False):
+  """Merge a branch that was started long before the install, as on 2026-12-24. Returns a file only its history has."""
+  branch = git(seed, "branch", "--show-current")
+  git(seed, "checkout", "-q", "--orphan", name)
+  git(seed, "rm", "-rfq", "--ignore-unmatch", ".")
+  blob = ""
+  if big:
+    (seed / f"{name}.bin").write_bytes(os.urandom(1 << 20))
+    git(seed, "add", ".")
+    dated_commit(seed, f"{name} with a big file", 1500000000, "commit", "-q")
+    blob = git(seed, "rev-parse", f"HEAD:{name}.bin")
+    git(seed, "rm", "-q", f"{name}.bin")
   for index in range(3):
-    dated_commit(seed, f"side {index}", 1500000000 + index)
-  git(seed, "checkout", "-qf", "WIP-FR")
-  git(seed, "merge", "-q", "--allow-unrelated-histories", "--no-ff", "-X", "ours", "side", "-m", "merge side")
-  git(seed, "push", str(remote), "WIP-FR")
-  before = (device / ".git/shallow").read_text()
-  real_run, seen = subprocess.run, []
+    dated_commit(seed, f"{name} {index}", 1500000001 + index)
+  git(seed, "checkout", "-qf", branch)
+  git(seed, "merge", "-q", "--allow-unrelated-histories", "--no-ff", "-X", "ours", name, "-m", f"merge {name}")
+  git(remote, "config", "uploadpack.allowFilter", "true")
+  git(seed, "push", str(remote), branch)
+  return blob
+
+
+def is_intact(device):
+  return not git(device, "fsck", "--connectivity-only", check=False).stderr.strip()
+
+
+def has_object(device, name):
+  return subprocess.run(["git", "-C", str(device), "cat-file", "-e", name], capture_output=True).returncode == 0
+
+
+@pytest.mark.parametrize("ending", ["connection-lost", "killed"])
+def test_a_download_that_never_arrives_breaks_nothing_and_the_next_one_works(tmp_path, monkeypatch, ending):
+  seed, remote, device = checkout(tmp_path, branch="WIP-FR")
+  blob = merge_old_branch(seed, remote, big=True)
+  history = git(device, "rev-list", "HEAD")
+  real_run, tries = subprocess.run, []
 
   def fail_files(argv, **kwargs):
     if "fetch" in argv and "--filter=tree:0" not in argv:
-      seen.append((device / ".git/shallow").read_text())
+      tries.append(argv)
+      if ending == "killed":
+        raise KeyboardInterrupt
       return subprocess.CompletedProcess(argv, 1, "", "connection lost")
     return real_run(argv, **kwargs)
 
-  monkeypatch.setattr(subprocess, "run", fail_files)
+  with monkeypatch.context() as patch:
+    patch.setattr(subprocess, "run", fail_files)
+    if ending == "killed":
+      with pytest.raises(KeyboardInterrupt):
+        prepare_git_pull(str(device))
+    else:
+      rc, output, target = prepare_git_pull(str(device))
+      assert rc and not target and "connection lost" in output
+  assert len(tries) == 1
+  assert is_intact(device) and git(device, "rev-list", "HEAD") == history
+
   rc, output, target = prepare_git_pull(str(device))
-  assert rc and not target and "connection lost" in output
-  assert len(seen) == 1 and seen[0] != before                        # it was about to leave the side branch out
-  assert (device / ".git/shallow").read_text() == before
+  assert rc == 0, output
+  git(device, "merge", "--ff-only", target)
+  assert is_intact(device) and not has_object(device, blob)
+
+
+def test_a_download_that_arrived_but_could_not_save_a_tag_leaves_a_whole_history(tmp_path):
+  seed, remote, device = checkout(tmp_path, branch="WIP-FR")
+  merge_old_branch(seed, remote)
+  git(seed, "tag", "receipt")
+  git(seed, "push", str(remote), "receipt")
+  lock = device / ".git/refs/tags/receipt.lock"
+  lock.parent.mkdir(parents=True, exist_ok=True)
+  lock.write_text("")
+  rc, _, target = prepare_git_pull(str(device))
+  assert rc and not target
+  assert is_intact(device)
+  lock.unlink()
+  rc, output, target = prepare_git_pull(str(device))
+  assert rc == 0, output
+  assert is_intact(device) and target == git(seed, "rev-parse", "HEAD")
+
+
+def test_every_update_leaves_out_what_is_older_than_the_install_not_only_the_first(tmp_path):
+  seed, remote, device = checkout(tmp_path, branch="WIP-FR")
+  installed = git(device, "rev-parse", "HEAD")
+  for name in ("first", "second", "third"):
+    blob = merge_old_branch(seed, remote, name, big=True)
+    rc, output, target = prepare_git_pull(str(device))
+    assert rc == 0, output
+    git(device, "merge", "--ff-only", target)
+    assert not has_object(device, blob), name
+  assert installed in git(device, "rev-list", "HEAD").split()
+  assert is_intact(device)
+
+
+def test_no_big_download_after_the_small_request_failed(tmp_path, monkeypatch):
+  seed, remote, device = checkout(tmp_path, branch="WIP-FR")
+  merge_old_branch(seed, remote)
+  real_run, fetches = subprocess.run, []
+
+  def fail_graph(argv, **kwargs):
+    if "fetch" in argv:
+      fetches.append(argv)
+      return subprocess.CompletedProcess(argv, 128, "", "RPC failed")
+    return real_run(argv, **kwargs)
+
+  monkeypatch.setattr(subprocess, "run", fail_graph)
+  rc, output, _ = prepare_git_pull(str(device))
+  assert rc and "RPC failed" in output
+  assert len(fetches) == 1 and "--filter=tree:0" in fetches[0]
+
+
+def test_history_another_git_command_is_changing_is_left_alone(tmp_path):
+  seed, remote, device = checkout(tmp_path, branch="WIP-FR")
+  merge_old_branch(seed, remote)
+  before = (device / ".git/shallow").read_text()
+  lock = device / ".git/shallow.lock"
+  lock.write_text("another git")
+  rc, output, target = prepare_git_pull(str(device))
+  assert rc and not target and "retry later" in output
+  assert (device / ".git/shallow").read_text() == before and lock.read_text() == "another git"
+  lock.unlink()
+  rc, output, target = prepare_git_pull(str(device))
+  assert rc == 0, output
 
 
 def test_branch_older_than_the_install_and_a_full_clone_still_update(tmp_path):

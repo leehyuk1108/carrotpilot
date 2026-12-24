@@ -105,7 +105,8 @@ class GitBranchStatusProvider:
         status = self._read_status()
         with self._lock:
             self._status = status
-            self._seen_refs = signature
+            # "Unknown" may be a Git command that ran out of time while the comma was starting: read it again next time.
+            self._seen_refs = signature if status.state != "unknown" else None
 
     def _ref_signature(self) -> tuple | None:
         """Changes only when an update was found, downloaded or installed, so nothing runs in between."""
@@ -113,8 +114,9 @@ class GitBranchStatusProvider:
         branch = read_head_branch(self.repo_path) if git_dir is not None else None
         if git_dir is None or branch is None:
             return None
+        # Every remote branch, not only the one of the same name: this one may follow another.
         paths = [git_dir / name for name in ("HEAD", "config", "packed-refs", f"refs/heads/{branch}")]
-        paths += sorted(git_dir.glob(f"refs/remotes/*/{branch}"))
+        paths += sorted(path for path in git_dir.glob("refs/remotes/**/*") if path.suffix != ".lock" and path.is_file())
         signature = []
         for path in paths:
             try:

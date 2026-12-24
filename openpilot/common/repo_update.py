@@ -23,6 +23,7 @@ STALE_PACK_SECONDS = 3600.0
 # give one download time to finish and give up early only when it stalls.
 FETCH_TIMEOUT = 300.0
 FETCH_STALL_ARGS = ["-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=30"]
+LEFT_OUT_NAME = "carrot-left-out"     # in the .git folder: the commits where fetch_branch ended the history
 _lock_fd: ContextVar[int | None] = ContextVar("carrot_repo_lock_fd", default=None)
 
 
@@ -207,26 +208,31 @@ def fetch_branch(repo_dir: str, remote: str, branch: str, *options: str):
     have = git("for-each-ref", "--format=%(objectname)").splitlines() + [git("rev-parse", "--verify", "--quiet", "HEAD")]
     git("update-ref", "refs/heads/have", have[-1], cwd=graph)
     returncode, output = yield ["-C", graph, *FETCH_STALL_ARGS, "fetch", "--quiet", "--no-tags", "--filter=tree:0", url, f"+{ref}:refs/heads/new"]
-    if returncode == 124:  # timed out: the same connection will not manage the files either
+    if returncode:  # the connection that failed this small request will not manage the files either
       return returncode, output
-    cut = _history_to_leave_out(git, graph, have, shallow.read_text()) if returncode == 0 else []
-  if not cut:
-    return (yield fetch)
-
-  _write_shallow(shallow, add=cut)
-  returncode = 1
+    cut = _history_to_leave_out(git, graph, have, _installed_at(git, shallow))
   try:
-    returncode, output = yield fetch
-  finally:
-    if returncode:
-      _write_shallow(shallow, remove=cut)
-  return returncode, output
+    _end_history_at(shallow, cut)
+  except FileExistsError:
+    return 1, "Another Git command is changing this checkout's history; retry later."
+  except OSError as exc:
+    return 1, f"Unable to note where this checkout's history ends: {exc}"
+  return (yield fetch)
 
 
-def _history_to_leave_out(git, graph: str, have: list[str], shallow: str) -> list[str]:
+def _installed_at(git, shallow: Path) -> int:
+  """When the commit this checkout was installed with was made: where its history was cut, other than by us."""
+  try:
+    left_out = shallow.with_name(LEFT_OUT_NAME).read_text().split()
+  except OSError:
+    left_out = []
+  installed = {*shallow.read_text().split()} - {*left_out}
+  ends = [line.split() for line in git("rev-list", "--max-parents=0", "--timestamp", "HEAD").splitlines()]
+  return min((int(timestamp) for timestamp, commit in ends if commit in installed), default=0)
+
+
+def _history_to_leave_out(git, graph: str, have: list[str], installed: int) -> list[str]:
   """The first commits of the new history that are neither newer than the install nor built on what is here."""
-  dates = git("rev-list", "--no-walk", "--timestamp", "--ignore-missing", "--stdin", stdin=shallow).splitlines()
-  installed = min((int(line.split()[0]) for line in dates), default=0)
   wanted = "\n".join(["refs/heads/new", *(f"^{commit}" for commit in have if commit)])
   lines = git("rev-list", "--topo-order", "--reverse", "--parents", "--timestamp", "--ignore-missing", "--stdin", cwd=graph, stdin=wanted).splitlines()
   parents, related, keep = {}, set(), set()
@@ -242,11 +248,50 @@ def _history_to_leave_out(git, graph: str, have: list[str], shallow: str) -> lis
   return sorted({parent for commit in keep for parent in parents[commit] if parent in parents and parent not in keep})
 
 
-def _write_shallow(path: Path, add=(), remove=()) -> None:
-  commits = [line for line in path.read_text().split() if line not in {*add, *remove}]
-  unfinished = path.with_name("shallow.carrot")
-  unfinished.write_text("".join(f"{commit}\n" for commit in sorted([*commits, *add])))
+def _end_history_at(shallow: Path, commits: list[str]) -> None:
+  """Add commits that are not here yet to .git/shallow, before the download that brings them.
+
+  They stay there when the download fails or the power goes off: Git ignores the ones it does not have, while taking
+  them out again would break the history of a download that did arrive. shallow.lock is Git's own lock for this file,
+  so a user's "git fetch --deepen" in a terminal cannot be overwritten. What was cut off is noted first, so that the
+  next update still knows the installed commit from these.
+  """
+  if not commits:
+    return
+  note = shallow.with_name(LEFT_OUT_NAME)
+  lock = shallow.with_name("shallow.lock")
+  fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+  try:
+    with os.fdopen(fd, "w") as f:
+      known = note.read_text().split() if note.is_file() else []
+      _replace_durably(note, {*known, *commits})
+      f.write("".join(f"{commit}\n" for commit in sorted({*shallow.read_text().split(), *commits})))
+      f.flush()
+      os.fsync(f.fileno())
+    os.replace(lock, shallow)
+  except BaseException:
+    lock.unlink(missing_ok=True)
+    raise
+  _sync_folder(shallow.parent)
+
+
+def _replace_durably(path: Path, lines: set[str]) -> None:
+  unfinished = path.with_name(path.name + ".new")
+  with open(unfinished, "w") as f:
+    f.write("".join(f"{line}\n" for line in sorted(lines)))
+    f.flush()
+    os.fsync(f.fileno())
   os.replace(unfinished, path)
+
+
+def _sync_folder(path: Path) -> None:
+  if os.name == "nt":
+    return
+  fd = os.open(path, os.O_RDONLY)
+  try:
+    os.fsync(fd)
+  finally:
+    os.close(fd)
 
 
 def run_fetch(steps, run) -> tuple[int, str]:

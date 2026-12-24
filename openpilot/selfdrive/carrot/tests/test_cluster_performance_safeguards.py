@@ -428,6 +428,20 @@ def test_git_status_never_uses_the_network_and_rests_until_something_changes(tmp
   assert provider._status.state == "ok"
   assert not {"fetch", "ls-remote", "pull"} & set(commands)
 
+  # A local branch of another name follows WIP-FR just as well.
+  git(device, "branch", "-m", "WIP-FR", "device")
+  provider._refresh()
+  assert (provider._status.branch, provider._status.state) == ("device", "ok")
+  git(source, "commit", "-q", "--allow-empty", "-m", "three")
+  git(device, "fetch", "-q")
+  counting = provider._git
+  provider._git = lambda *args, **kwargs: subprocess.CompletedProcess(args, 124, "", "timed out") if args[0] == "rev-list" else counting(*args, **kwargs)
+  provider._refresh()
+  assert provider._status.state == "unknown"
+  provider._git = counting                       # one slow moment while the comma starts must not stay on the screen
+  provider._refresh()
+  assert (provider._status.state, provider._status.detail) == ("pull", "git pull 가능 +1")
+
 
 def test_lfa_icon_uses_active_color_rotation_and_c4_lane_overlay(monkeypatch):
   renderer = ClusterUiRenderer()
