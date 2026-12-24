@@ -324,7 +324,7 @@ def test_nothing_is_erased_when_the_owner_drives_off_during_the_first_download(i
       job.stopping = True
     return raw
 
-  job.source = types.SimpleNamespace(release=image.release, store=None, piece=piece, lacks=lambda pieces=None: True)
+  job.source = types.SimpleNamespace(release=image.release, store=None, piece=piece, fetch=piece, lacks=lambda pieces=None: bool(pieces))
   with pytest.raises((disk.DiskError, disk.Cancelled)):
     job.write()
   assert image.path.read_bytes() == before
@@ -752,7 +752,7 @@ def test_the_downloads_ahead_let_go_of_their_memory_when_the_programs_come_back(
   device = disk.Device(image.path, writable=True)
   release = device.release
   device.release = lambda: (released.append(1), release())
-  job = disk.Job(INFO, device, types.SimpleNamespace(release=image.release, store=None, piece=piece, lacks=lambda *_: True), {'pieces': pieces},
+  job = disk.Job(INFO, device, types.SimpleNamespace(release=image.release, store=None, piece=piece, fetch=piece, lacks=bool), {'pieces': pieces},
                  safe=lambda: ready[0], link=lambda: 'wifi', sleep=sleep, publish=None)
   fetched = job.fetched
 

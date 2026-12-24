@@ -345,9 +345,12 @@ class Source:
     data = self.store.manifest(self.release) if self.store else None
     return check_manifest(self.get('manifest.json', MANIFEST_MAX) if data is None else data, self.release)
 
+  def fetch(self, piece):
+    return self.unpack(piece, self.get(piece['packed_sha256'] + '.zst', piece['packed_size']))
+
   def piece(self, piece):
     if self.lacks([piece]):
-      return self.unpack(piece, self.get(piece['packed_sha256'] + '.zst', piece['packed_size']))
+      return self.fetch(piece)
     try:
       return self.unpack(piece, self.store.read(piece))
     except (OSError, ValueError):
@@ -698,8 +701,7 @@ class Job:
 
   def read_copies(self, pieces):
     """What the comma has already. A damaged copy that turns up in the middle would leave an SSD that starts nothing
-    until the server answers again. So all of them are read before anything is erased, the damaged ones are replaced,
-    and when more is missing the server has to deliver the first of that too."""
+    until the server answers again. So all of them are read before anything is erased, and the damaged ones are replaced."""
     store = self.source.store
     if store is None:
       return
@@ -708,14 +710,35 @@ class Job:
     if not copies:
       return
     self.begin('check', sum(piece['packed_size'] for piece in copies))
-    needed = [piece for piece in pieces if not store.has(piece)][:1]
+    damaged = []
     for piece in copies:
       if not self.steady(lambda piece=piece: store.right(piece, lambda _: self.still())):
         store.drop(piece)
-        needed.append(piece)
+        damaged.append(piece)
       self.advance(piece['packed_size'])
-    for piece in needed:
-      self.patiently(lambda piece=piece: store.save(piece, self.source.blocks(store.path(piece).name, piece['packed_size'])))
+    for piece in damaged:
+      self.patiently(lambda piece=piece: self.keep(piece), lambda piece=piece: self.source.lacks([piece]))
+
+  def keep(self, piece):
+    """From the server into the copies on the comma. False when the download ahead of time was faster."""
+    if not self.source.lacks([piece]):
+      return False
+    store = self.source.store
+    store.save(piece, self.source.blocks(store.path(piece).name, piece['packed_size']))
+    return True
+
+  def answer(self, pieces):
+    """The first of the missing pieces, from the server itself over the network of this moment. One that is written next is
+    returned. Any other goes to the copies and is read from there in its turn, because an attempt that is continued counts
+    on the order. True when nothing is missing. None when that changed meanwhile: look again."""
+    missing = next((piece for piece in pieces if self.source.lacks([piece])), None)
+    if missing is None:
+      return True
+    def ask():
+      if missing is not pieces[0]:
+        return self.keep(missing) or None
+      return self.source.fetch(missing) if self.source.lacks([missing]) else None
+    return self.patiently(ask, lambda: self.source.lacks([missing]))
 
   def write(self):
     pieces = self.manifest['pieces']
@@ -726,27 +749,24 @@ class Job:
     self.read_copies([pieces[i] for i in todo])
     before = layout.parse(self.device.read(0, layout.HEAD))
     while True:
-      # Nothing is erased before the server has delivered one of the missing pieces over the network of this moment. After
-      # every wait again: the comma can be somewhere else by then, on a Wi-Fi that leads nowhere.
-      absent = [i for i in todo if self.source.lacks([pieces[i]])]
-      first = (absent or todo or [None])[0]
-      if first is not None:
-        ready.append(self.patiently(lambda first=first: self.source.piece(pieces[first]), lambda first=first: self.source.lacks([pieces[first]])))
-      if not self.gate(online=bool(absent), shed=ready.clear):
+      # Nothing is erased before the server has just delivered one of the missing pieces. After every wait again: the comma
+      # can be somewhere else by then, on a Wi-Fi that leads nowhere.
+      ready[:] = [self.answer([pieces[i] for i in todo])]
+      if ready[0] is not None and not self.gate(online=self.source.lacks([pieces[i] for i in todo]), shed=ready.clear) and ready:
         with contextlib.suppress(Left):
           self.still()
           self.device.erase_tables(self.marker())
           break
-      ready.clear()
     if before:
       self.erased(before['guid'])
     self.begin('write', sum(p['size'] for p in pieces))
     self.done = sum(pieces[i]['size'] for i in kept)
-    if ready:
+    raw = ready.pop()
+    if raw is not True:
       with contextlib.suppress(Left):
-        self.store(pieces[first], ready.pop())
-        self.advance(pieces[first]['size'])
-        todo.remove(first)
+        self.store(pieces[todo[0]], raw)
+        self.advance(pieces[todo.pop(0)]['size'])
+    del raw
     self.fetch_all(todo)
     self.device.flush()
 
@@ -757,17 +777,23 @@ class Job:
       raise DiskError('small')
 
   def patiently(self, download, online=lambda: True):
-    """Before anything is erased. A server that does not answer at all ends the job soon."""
+    """Before anything is erased. A server that does not answer at all ends the job soon. What arrives during a wait is
+    dropped and asked for again: it says nothing about the network after the wait, and the memory belongs to others then."""
     started = self.clock()
     with ThreadPoolExecutor(1) as pool:
       while True:
         started += self.gate(online=online)
-        future = pool.submit(download)
-        ended = False
-        while not ended:
-          ended, value = self.fetched(future)
+        running, ended, waited = [pool.submit(download)], False, 0
+        while running and not ended:
+          ended, value = self.fetched(running[0])
           if not ended:
-            started += self.gate(online=online)
+            value = None  # The traceback of "not yet" holds the download, and that its data.
+            waited = self.gate(online=online, shed=running.clear)
+            if waited:
+              running.clear()
+        started += waited
+        if not running:
+          continue
         if not isinstance(value, Exception):
           return value
         if not isinstance(value, Paused):

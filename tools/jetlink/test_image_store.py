@@ -1,10 +1,13 @@
 """The image that is downloaded ahead of time, and an SSD that is made from it without a network."""
 import ast
 import contextlib
+import gc
 import io
 import json
 from pathlib import Path
+import threading
 import types
+import weakref
 
 import pytest
 
@@ -364,9 +367,9 @@ def test_a_wifi_without_internet_erases_nothing(image, stored, missing):
   assert asked and image.path.read_bytes() == before
 
 
-@pytest.mark.parametrize('kept,answers', [(0, 1), (1, 1), (1, 2), (4, 1), (4, 2)])
+@pytest.mark.parametrize('kept', [0, 1, 4])
 @pytest.mark.parametrize('why', ['offline', 'car'])
-def test_going_on_somewhere_else_asks_the_server_again(image, stored, kept, answers, why):
+def test_going_on_somewhere_else_asks_the_server_again(image, stored, kept, why):
   """The server answered, then the job had to wait, and now there is a Wi-Fi without Internet. The old system stays."""
   for piece in image.manifest['pieces'][kept:]:
     stored.drop(piece)
@@ -375,11 +378,11 @@ def test_going_on_somewhere_else_asks_the_server_again(image, stored, kept, answ
   @contextlib.contextmanager
   def leaving(url):
     asked.append(url)
-    if len(asked) > answers:
+    if len(asked) > 1:
       raise OSError('no uplink')
     with image.open(url) as response:
       yield response
-    if len(asked) == answers:
+    if len(asked) == 1:
       if why == 'car':
         parked[0] = False
       else:
@@ -395,10 +398,125 @@ def test_going_on_somewhere_else_asks_the_server_again(image, stored, kept, answ
   job.device.write = lambda *a: writes.append(a)
   with pytest.raises(disk.DiskError, match='download'):
     job.write()
-  assert now[0] > 600 and len(asked) > answers and not writes and image.path.read_bytes() == before
+  assert now[0] > 600 and len(asked) > 1 and not writes and image.path.read_bytes() == before
 
 
-@pytest.mark.parametrize('moment', ['before', 'redirect'])
+@pytest.mark.parametrize('kept', [0, 4])
+@pytest.mark.parametrize('reason', ['none', 'programs'])
+def test_a_piece_that_arrives_during_a_wait_is_no_answer(image, stored, kept, reason):
+  """It ends while the job looks at the network, and that look says wait. After the wait the server is silent."""
+  for piece in image.manifest['pieces'][kept:]:
+    stored.drop(piece)
+  now, asked, link, parked, before = [0.], [], ['wifi'], [True], image.path.read_bytes()
+  looking, arrived, held = threading.Event(), threading.Event(), []
+
+  @contextlib.contextmanager
+  def slow(url):
+    asked.append(url)
+    if len(asked) > 1:
+      raise OSError('no uplink')
+    assert looking.wait(10)                                                       # longer than the job waits for it at once
+    with image.open(url) as response:
+      yield response
+
+  def look():
+    if asked and not arrived.is_set():
+      looking.set()
+      assert arrived.wait(10)
+      link[0], parked[0] = ('none', True) if reason == 'none' else ('wifi', False)
+    return link[0]
+
+  def sleep(seconds):
+    now[0] += seconds
+    if not parked[0]:
+      gc.collect()
+      held.append(sum(ref() is not None for ref in kept_raw))
+    if now[0] > 600:
+      parked[0], link[0] = True, 'wifi'
+  image.source = disk.Source(image.release, slow, stored)
+  kept_raw, unpack = [], image.source.unpack
+
+  class Raw(bytearray):
+    """Can be watched"""
+
+  def unpacked(piece, packed):
+    raw = Raw(unpack(piece, packed))
+    kept_raw.append(weakref.ref(raw))
+    threading.Timer(.2, arrived.set).start()                                      # after its future has it
+    return raw
+  save = stored.save
+  stored.save = lambda piece, blocks: (save(piece, blocks), threading.Timer(.2, arrived.set).start())
+  image.source.store, image.source.unpack = stored, unpacked
+  job = image.job(safe=lambda: parked[0], in_p=lambda: True, link=look, clock=lambda: now[0], sleep=sleep)
+  writes = []
+  job.device.write = lambda *a: writes.append(a)
+  with pytest.raises(disk.DiskError, match='download'):
+    job.write()
+  assert now[0] > 600 and len(asked) > 1 and not writes and image.path.read_bytes() == before
+  assert reason == 'none' or held and not any(held)
+
+
+@pytest.mark.parametrize('left', [0, 3, 'all'])
+def test_a_piece_from_the_download_ahead_of_time_is_no_answer_either(image, stored, left):
+  """It is stored between the look for what is missing and the request. Only the last one ends the need for a network."""
+  pieces = image.manifest['pieces']
+  gone = pieces if left == 'all' else [pieces[0], *(pieces[-left:] if left else [])]
+  data = {piece['packed_sha256']: stored.read(piece) for piece in gone}
+  for piece in {piece['packed_sha256']: piece for piece in gone}.values():
+    stored.drop(piece)
+  asked, now, before = [], [0.], image.path.read_bytes()
+
+  def dead(url):
+    asked.append(url)
+    raise OSError('no uplink')
+
+  def link():
+    if not stored.has(pieces[0]):
+      image_store.Store(stored.folder).save(pieces[0], [data[pieces[0]['packed_sha256']]])
+    return 'wifi'
+  image.source = disk.Source(image.release, dead, stored)
+  job = image.job(link=link, clock=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + 60))
+  if left:
+    with pytest.raises(disk.DiskError, match='download'):
+      job.write()
+    assert asked and image.path.read_bytes() == before
+  else:
+    job.write()
+    assert not asked and image.content() == image.raw
+
+
+def test_an_attempt_that_is_continued_finds_everything_it_wrote(tmp_path):
+  """More than twelve copies on the comma, and the first missing piece asked for before the erasing. It is not written ahead."""
+  image, store = Image(tmp_path, 30), image_store.Store(tmp_path / 'store')
+  store.ask(image.release)
+  store.save_manifest(image.files['manifest.json'])
+  for piece in image.manifest['pieces'][:14]:
+    store.save(piece, [image.files[piece['packed_sha256'] + '.zst']])
+  image.source = disk.Source(image.release, image.open, store)
+  image.requests.clear()
+  job, written = image.job(), []
+  put = job.store
+
+  def cut(piece, raw):
+    if len(written) == 3:
+      raise disk.DiskError('lost')
+    put(piece, raw)
+    written.append(image.manifest['pieces'].index(piece))
+  job.store = cut
+  with pytest.raises(disk.DiskError, match='lost'):
+    job.write()
+  job.device.close()
+  assert written == [0, 1, 2] and image.requests[0] == image.manifest['pieces'][14]['packed_sha256'] + '.zst'
+  image.requests.clear()
+  again = image.job()
+  assert again.kept() == {0, 1, 2}
+  again.write()
+  again.verify()
+  names = [piece['packed_sha256'] + '.zst' for piece in image.manifest['pieces'][15:]]
+  assert image.content() == image.raw and sorted(image.requests) == sorted(names)  # the one that was the answer is not asked for again
+
+
+@pytest.mark.parametrize('moment', ['before', 'redirect', 'body'])
 def test_a_redirect_is_another_request_on_the_network_of_that_moment(image, store, monkeypatch, moment):
   """GitHub answers with the address of a file server. The car can leave the Wi-Fi in between."""
   import email.message
@@ -413,7 +531,10 @@ def test_a_redirect_is_another_request_on_the_network_of_that_moment(image, stor
       if moment == 'redirect':
         link[0] = 'mobile'
       headers['Location'] = 'https://files.example/' + request.full_url.rpartition('/')[2]
-      reply = urllib.response.addinfourl(io.BytesIO(), headers, request.full_url, 302)
+      body = io.BytesIO(b'moved')
+      if moment == 'body':                                                        # urllib reads that before it goes on
+        body.read = lambda *_: link.__setitem__(0, 'mobile') or b''
+      reply = urllib.response.addinfourl(body, headers, request.full_url, 302)
     else:
       reply = urllib.response.addinfourl(io.BytesIO(image.files[request.full_url.rpartition('/')[2]]), headers, request.full_url, 200)
     reply.msg = 'x'

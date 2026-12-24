@@ -26,18 +26,25 @@ BEHAVIOR_SOURCE = 'ef60867c007aae2da342f84fb5689e2801a1ff9affacecb32acd9f0a89614
 
 
 class _HttpsOnly(urllib.request.HTTPRedirectHandler):
-  def __init__(self, check=lambda: None):
-    self.check = check  # Before every further request. It raises when that one may not go out.
-
   def redirect_request(self, req, fp, code, msg, headers, newurl):
     if urlsplit(newurl).scheme != 'https':
       raise ValueError('Jetson download requires HTTPS')
-    self.check()
     return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
+class _Checked(urllib.request.BaseHandler):
+  """Right before every request goes out, the one after a redirect too. The check raises when that one may not."""
+
+  def __init__(self, check):
+    self.check = check
+
+  def https_request(self, request):
+    self.check()
+    return request
+
+
 def _open(url, timeout=12, check=lambda: None):
-  return urllib.request.build_opener(_HttpsOnly(check)).open(url, timeout=timeout)
+  return urllib.request.build_opener(_HttpsOnly, _Checked(check)).open(url, timeout=timeout)
 
 
 def sources(row, check):
