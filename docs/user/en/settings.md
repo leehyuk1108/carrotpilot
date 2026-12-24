@@ -949,7 +949,7 @@ Connects a Carrot-B1 board (an ESP32 wired to the car's low-speed CAN) to the co
 | Group | Parameter | Purpose |
 |---|---|---|
 | ESP32 board | (registration) | Find, connect and forget the board, see its link, update its firmware, turn signal link test |
-| ESP32 board | `LowCanSeatAlerts` | Vibrate the driver's seat for comma alerts |
+| ESP32 board | `LowCanSeatAlerts` | Driver's seat vibration for the comma alerts that matter and a car beside you |
 | Turn signals | `LowCanReverseHazard` | Flash the hazards while reversing: off, exterior only, exterior and cluster |
 | ESP32 board | `LowCanPhone` | Car status and door, start and window control from the phone app (HLINK) |
 
@@ -972,7 +972,7 @@ Connects a Carrot-B1 board (an ESP32 wired to the car's low-speed CAN) to the co
   - It reports **Linked** only when the body module answered the lamp commands and the board sent the cluster signal without a problem; otherwise it says which side failed and why. The comma cannot see the lamps themselves, so look at them too.
   - Leaving Park, or using the lever or the hazards, ends the test at once and hands the lamps back to the car.
 - **Hazards in reverse (GM)** (`LowCanReverseHazard`, `0-2`, default `0`, 2026-12-25): flashes the hazards while the gear is in R. `0` off, `1` exterior lamps only, `2` exterior lamps and the car's cluster. They stop as soon as you leave R. Passing through R from P to D does not start them (they begin after 0.5 seconds). The turn signal lever and the car's own hazard button go first. The board does this on the low-speed CAN, so no OBD dongle is needed; it takes board firmware tx25. If the car does not accept the signal, the board gives up after a few tries. Applies within about a second, no reboot. The signal was confirmed on the Traverse with the ignition on, in P.
-- **Seat vibration for comma alerts (GM)** (`LowCanSeatAlerts`, `0/1`, default `1`): a new on-screen alert buzzes both sides once; leaving the lane, or signalling toward a side with a car beside you, buzzes that side only. Needs a vibrating driver's seat. Applies within about a second, no reboot.
+- **Seat vibration for comma alerts (GM)** (`LowCanSeatAlerts`, `0/1`, default `1`): only the alerts that matter buzz. Collision risk, steering or cruise switching off, a hazard ahead, drowsy or distracted driving, and, while stopped, the car ahead leaving or the light turning green (with `StopDepartAlert` on) buzz both sides. Signalling toward a side with a car beside you, or leaving the lane, buzzes that side only. Notices such as reverse, the minimum speed, or stopping for a signal do not buzz (reduced on 2026-12-25). Needs a vibrating driver's seat. Applies within about a second, no reboot.
 - **Phone app car status and control (GM)** (`LowCanPhone`, `0/1`, default `1`): off, commands from the app are not sent to the car (the app is told so) and no status is uploaded. Seat vibration, cluster turn arrows and the proximity lock keep working. Applies within about a second, no reboot.
 
 <a id="system"></a>

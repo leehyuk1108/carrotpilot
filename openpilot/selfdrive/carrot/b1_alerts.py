@@ -2,9 +2,12 @@
 """운전석 시트 진동과 계기판 깜빡이 표시를 Carrot-B1 보드에 시킨다 (차 주인 요청, 2026-12-22).
 
 시트 진동:
-- 콤마 화면에 알림이 새로 뜨면 양쪽이 울린다. 화면에 안 뜨는 것(가속 페달 덮어쓰기, 켜고 끄는 소리 등)은 세지 않는다.
-- 차선 이탈(driverAssistance, 저속 차선 알림)과, 옆 차가 감지되는데 그쪽 깜빡이가 켜진 때는 그쪽만 울린다.
-  같은 일로 뜨는 화면 알림(ldw, laneChangeBlocked 등)이 양쪽을 또 울리지 않는다.
+- 양쪽은 바로 손이나 눈이 가야 하는 알림에만 울린다: 붉은 알림(충돌 위험, 바로 꺼짐), 곧 꺼지는 것(softDisable), URGENT_ALERTS,
+  서 있다가 출발할 때(GO_ALERTS: 앞차 출발, 초록불).
+  후진, 최소 속도, 신호 정지 같은 안내는 울리지 않는다. 모두 울렸더니 정신없다고 했다(차 주인, 2026-12-25).
+- 차선 이탈(driverAssistance, 저속 차선 알림)과, 옆 차가 감지되는데 그쪽 깜빡이가 켜진 때는 그쪽만 울린다. 비상등은 치지 않는다.
+  같은 일로 뜨는 화면 알림(ldw, laneChangeBlocked 등)이 또 울리지 않는다.
+- 한 번 보내면 시트가 스스로 세 번쯤 이어서 떤다(차 주인이 앱 버튼으로 느낀 것, 같은 신호). 여러 번 보내지 않는다.
 계기판 깜빡이: obd_control이 OBD 동글로 바깥 등만 깜빡이는 동안(차 스스로는 모른다) 같은 박자로 계기판 화살표를 켠다.
 보드 tx24부터는 보드가 스스로 깜빡인다. 여기서는 준비(곧 운전자의 깜빡이를 이어받는다)·시작·끝과 바깥 등이 켜지는 때만 알린다.
 블루투스가 늦어도 박자가 흔들리지 않는다. 바깥 등이 박자를 놓치면(명령 실패, 늦은 답) 그동안은 앞 판처럼 켜고 끄는 때를 하나씩 알린다.
@@ -53,6 +56,10 @@ PARKED_CONNECT_S, PARKED_PAUSE_S = 25, 300   # 세워 둔 동안. 폰 거리 재
 # 방향이 있는 화면 알림. 왼쪽·오른쪽 어느 쪽인지 알 수 있으면 그쪽만 울린다.
 LANE_ALERTS = {'ldw', 'lowSpeedLaneDeparture'}
 SIDE_ALERTS = LANE_ALERTS | {'laneChangeBlocked', 'laneChangeFastCar', 'laneChangeBsmAbort'}
+# 양쪽을 울릴 알림. 붉은 알림과 softDisable은 이름이 없어도 울린다. 운전자가 직접 R에 넣은 것은 알릴 일이 아니다.
+URGENT_ALERTS = {'phoneLeadClosing', 'radarStationaryLead', 'driverDistracted2', 'driverUnresponsive2', 'sleepWarning'}
+GO_ALERTS = {'leadDeparting', 'greenLight'}   # 정차 한 번에 한 번만 뜬다(selfdrived stop_depart_notice). 차 주인 요청, 2026-12-25
+OWN_DOING = {'reverseGear'}
 
 
 class SeatRules:
@@ -70,32 +77,30 @@ class SeatRules:
     before, self.seen[key] = self.seen.get(key, -1e9), t
     return t - before > REARM_S
 
-  def update(self, t, alert, shown, blink, near, depart, lane_side=0):
-    """alert 알림 이름(alertType), shown 화면에 뜨는가, blink·near·depart (왼쪽, 오른쪽), lane_side 저속 때 가까운 차선 쪽.
-    울릴 쪽을 돌려준다(0 없음)."""
+  def update(self, t, alert, shown, blink, near, depart, lane_side=0, critical=False):
+    """alert 알림 이름(alertType), shown 화면에 뜨는가, critical 붉은 알림인가, blink·near·depart (왼쪽, 오른쪽),
+    lane_side 저속 때 가까운 차선 쪽. 울릴 쪽을 돌려준다(0 없음)."""
+    blink = (False, False) if all(blink) else blink   # 비상등은 옆으로 가겠다는 뜻이 아니다
     side = 0
     for n, bit in enumerate((LEFT, RIGHT)):
       if self._new(t, ('near', bit), blink[n] and near[n]) | self._new(t, ('depart', bit), depart[n]):
         side |= bit
-    if side:
-      self.sided_at = t
     alert = alert if shown else ''
     fresh = alert != self.alert and alert and t - self.alert_at.get(alert, -1e9) > SAME_ALERT_S
     self.alert = alert
     if alert:
       self.alert_at[alert] = t
-    if side or not fresh:
-      return side
-    name = alert.split('/')[0]
-    if name in SIDE_ALERTS:
-      if t - self.sided_at <= SAME_CAUSE_S:
-        return 0
+    name, kind = alert.split('/')[0], alert.split('/')[-1]
+    if fresh and name not in SIDE_ALERTS and (critical or name in URGENT_ALERTS | GO_ALERTS or kind == 'softDisable' and name not in OWN_DOING):
+      return BOTH
+    if not side and fresh and name in SIDE_ALERTS and t - self.sided_at > SAME_CAUSE_S:
       sides = [depart, (lane_side == LEFT, lane_side == RIGHT)] if name in LANE_ALERTS else [(blink[0] and near[0], blink[1] and near[1]), blink]
-      for left, right in sides:
-        if left != right:
-          self.sided_at = t
-          return LEFT if left else RIGHT
-    return BOTH
+      side = next((LEFT if left else RIGHT for left, right in sides if left != right), 0)
+      if not side:
+        return BOTH
+    if side:
+      self.sided_at = t
+    return side
 
 
 class SignalSender:
@@ -278,6 +283,7 @@ class Inputs:
     alert = ss.alertType if state else ''
     return dict(
       alert=alert, shown=state and str(ss.alertSize) != 'none',
+      critical=state and str(ss.alertStatus) == 'critical',
       blink=(car and cs.leftBlinker or side == 'left', car and cs.rightBlinker or side == 'right'),
       near=(car and cs.leftBlindspot, car and cs.rightBlindspot),
       depart=(da.leftLaneDeparture, da.rightLaneDeparture) if fresh('driverAssistance') else (False, False),

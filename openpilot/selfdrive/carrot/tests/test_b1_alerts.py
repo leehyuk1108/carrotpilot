@@ -3,6 +3,7 @@ import asyncio
 import json
 import os
 import time
+from pathlib import Path
 from types import SimpleNamespace as NS
 
 import pytest
@@ -18,58 +19,83 @@ class Road:
   def __init__(self):
     self.t, self.rules = 1000., SeatRules()
 
-  def go(self, seconds=0.05, alert='', shown=True, blink=OFF, near=OFF, depart=OFF, lane_side=0):
+  def go(self, seconds=0.05, alert='', shown=True, blink=OFF, near=OFF, depart=OFF, lane_side=0, critical=False):
     out, end = [], self.t + seconds
     while self.t < end - 1e-6:
       self.t += 0.05
-      if side := self.rules.update(self.t, alert, shown and bool(alert), blink, near, depart, lane_side):
+      if side := self.rules.update(self.t, alert, shown and bool(alert), blink, near, depart, lane_side, critical):
         out.append(side)
     return out
 
 
-def test_every_alert_on_the_screen_shakes_both_sides_once():
+# 12/23~12/24 주행에서 실제로 뜬 안내들. 모두 울렸더니 정신없다고 한 것(차 주인, 2026-12-25)
+CALM = ['reverseGear/permanent', 'belowSteerSpeed/warning', 'trafficStopping/warning', 'preLaneChangeRight/warning', 'preLaneChangeLeft/warning',
+        'torqueNNLoad/permanent', 'driverUnresponsive1/permanent', 'alwaysLateralOn/permanent', 'alwaysLateralOff/permanent',
+        'steerSensorsWaiting/permanent', 'reverseGear/softDisable']
+
+
+@pytest.mark.parametrize('alert', CALM)
+def test_notices_do_not_shake_the_seat(alert):
+  assert Road().go(5, alert) == []
+
+
+@pytest.mark.parametrize(('alert', 'critical'), [
+  ('fcw/permanent', True), ('accFaulted/immediateDisable', True), ('driverDistracted3/permanent', True), ('somethingNew/permanent', True),
+  ('steerTempUnavailable/softDisable', False), ('phoneLeadClosing/warning', False), ('radarStationaryLead/warning', False),
+  ('leadDeparting/permanent', False), ('greenLight/permanent', False),   # 서 있다가 출발할 때(차 주인 요청)
+  ('driverDistracted2/permanent', False), ('driverUnresponsive2/permanent', False), ('sleepWarning/permanent', False)])
+def test_urgent_and_go_alerts_shake_both_sides_once(alert, critical):
   r = Road()
-  assert r.go(3) == []
-  assert r.go(5, 'belowSteerSpeed/warning') == [BOTH]
-  assert r.go(1) == [] and r.go(1, 'greenLight/permanent') == [BOTH]
-  assert r.go(1, 'trafficStopping/warning') == [BOTH]          # 다른 알림으로 바뀌면 또
-  assert r.go(1) + r.go(1, 'trafficStopping/warning') == []    # 깜빡 사라졌다 다시 뜬 같은 알림
-  assert r.go(4) + r.go(1, 'trafficStopping/warning') == [BOTH]
-  assert r.go(5, 'gasPressedOverride/overrideLongitudinal', shown=False) == []
+  assert r.go(3) == [] and r.go(5, alert, critical=critical) == [BOTH]
+  assert r.go(1) + r.go(1, alert, critical=critical) == []            # 깜빡 사라졌다 다시 뜬 같은 알림
+  assert r.go(4) + r.go(1, alert, critical=critical) == [BOTH]
+  assert Road().go(5, alert, shown=False, critical=critical) == []
+
+
+def test_the_names_exist_in_openpilot():
+  """이름이 바뀌면 조용히 안 울리게 되므로, 알림 목록에 정말 있는 이름인지 본다."""
+  events = (Path(b1.__file__).parents[1] / 'selfdrived' / 'events.py').read_text(encoding='utf-8')
+  for name in b1.URGENT_ALERTS | b1.GO_ALERTS | b1.OWN_DOING | b1.SIDE_ALERTS:
+    assert f'EventName.{name}: {{' in events, name
 
 
 @pytest.mark.parametrize('side, code', [(L, LEFT), (R, RIGHT)])
 def test_car_beside_with_that_blinker(side, code):
+  """그쪽만 한 번. 시트가 한 번에 스스로 세 번쯤 떨므로 되풀이해 보내지 않는다."""
   other = side[::-1]
   r = Road()
   assert r.go(3, near=side) == [] and r.go(3, blink=side) == []
   assert r.go(3, blink=other, near=side) == []                 # 반대쪽 깜빡이
-  assert r.go(5, blink=side, near=side) == [code]              # 켜져 있는 동안 한 번
+  assert r.go(8, blink=side, near=side) == [code]              # 켜져 있는 동안 한 번
   assert r.go(1, blink=side) + r.go(1, blink=side, near=side) == []
   assert r.go(3, blink=side) + r.go(1, blink=side, near=side) == [code]
+
+
+def test_hazard_lights_beside_a_car_do_not_shake():
+  assert Road().go(5, blink=(True, True), near=(True, True)) == []
 
 
 def test_blocked_lane_change_alert_does_not_shake_twice():
   r = Road()
   assert r.go(.1, blink=L, near=L) + r.go(3, 'laneChangeBlocked/warning', blink=L, near=L) == [LEFT]
-  r = Road()
-  assert r.go(3, 'laneChangeBlocked/warning', blink=L, near=L) == [LEFT]
-  r = Road()                                                    # 옆 차 신호 없이 알림만: 깜빡이 쪽
-  assert r.go(1, 'laneChangeFastCar/permanent', blink=R) == [RIGHT]
-  assert Road().go(1, 'laneChangeBsmAbort/warning') == [BOTH]   # 쪽을 모르면 양쪽
-  r = Road()                                                    # 상관없는 알림은 방향 진동 뒤에도 울린다
-  assert r.go(.5, blink=L, near=L) + r.go(1, 'fcw/permanent', blink=L, near=L) == [LEFT, BOTH]
+  assert Road().go(3, 'laneChangeBlocked/warning', blink=L, near=L) == [LEFT]
+  assert Road().go(3, 'laneChangeFastCar/permanent', blink=R) == [RIGHT]   # 옆 차 신호 없이 알림만: 깜빡이 쪽
+  assert Road().go(3, 'laneChangeBsmAbort/warning') == [BOTH]              # 쪽을 모르면 양쪽
 
 
-def test_lane_departure():
+def test_an_urgent_alert_is_not_lost_to_the_car_beside():
   r = Road()
-  assert r.go(1, depart=L) == [LEFT] and r.go(3) == [] and r.go(1, depart=R) == [RIGHT]
+  assert r.go(.5, blink=L, near=L) + r.go(4, 'fcw/permanent', blink=L, near=L, critical=True) == [LEFT, BOTH]
+  assert Road().go(4, 'fcw/permanent', blink=L, near=L, critical=True) == [BOTH]   # 한꺼번에
+
+
+def test_lane_departure_shakes_that_side_once():
   r = Road()
-  assert r.go(3, 'ldw/permanent', depart=R) == [RIGHT]
-  r = Road()
-  assert r.go(1, 'lowSpeedLaneDeparture/permanent', lane_side=LEFT) == [LEFT]
-  assert Road().go(1, 'lowSpeedLaneDeparture/permanent') == [BOTH]
-  assert Road().go(1, blink=L, near=L, depart=R) == [BOTH]      # 양쪽 일이 한꺼번에
+  assert r.go(3, depart=L) == [LEFT] and r.go(3) == [] and r.go(3, depart=R) == [RIGHT]
+  assert Road().go(3, 'ldw/permanent', depart=R) == [RIGHT]
+  assert Road().go(3, 'lowSpeedLaneDeparture/permanent', lane_side=LEFT) == [LEFT]
+  assert Road().go(3, 'lowSpeedLaneDeparture/permanent') == [BOTH]
+  assert Road().go(4, blink=L, near=L, depart=R) == [BOTH]                 # 양쪽 일이 한꺼번에
 
 
 def test_low_speed_side_is_the_nearer_line_the_model_sees():
