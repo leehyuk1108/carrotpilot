@@ -29,7 +29,7 @@ from openpilot.selfdrive.controls.lib.lead2_predecel import (
 )
 from openpilot.selfdrive.controls.lib.cutin_early_brake import (CUTIN_EARLY_PARAM, DEFAULT_PROFILE, TRAVERSE_PROFILE,
                                                                  CutInEarlyBrake)
-from openpilot.selfdrive.controls.lib.lead_stop_early import LeadStopEarly, lead_stop_early_supported
+from openpilot.selfdrive.controls.lib.lead_stop_early import STOP_ACCEL, LeadStopEarly, lead_stop_early_supported
 from openpilot.selfdrive.controls.lib.longitudinal_preview import (
   apply_preview_target,
   clip_preview_offset,
@@ -161,9 +161,11 @@ class LongitudinalPlanner:
     self.cutin_early_previous = None
     self.cutin_early_live = False
     self.cutin_early_cut = 0.0
-    # Begin the last stop a little earlier behind a standing lead (lead_stop_early.py, user request 2026-12-24)
+    # Brake for the last stop a little earlier behind a standing lead (lead_stop_early.py, user request 2026-12-24)
     self.lead_stop_early_supported = lead_stop_early_supported(CP)
     self.lead_stop_early = LeadStopEarly(dt)
+    self.lead_stop_early_accel = STOP_ACCEL  # StoppingAccel, read once a second
+    self.lead_stop_early_count = 0
 
   def update_lead_tracks(self, radar_state):
     for index, lead in enumerate((radar_state.leadOne, radar_state.leadTwo)):
@@ -645,18 +647,30 @@ class LongitudinalPlanner:
     self.output_v_target_now = 0.0
     self.output_a_target = min(self.output_a_target, 0.0)
 
-  def apply_lead_stop_early(self, sm, carrot, reset_state):
-    # Last of the stops, on the target as it goes out: only shouldStop and vTargetNow change (lead_stop_early.py)
+  def apply_lead_stop_early(self, sm, carrot, reset_state, now=None):
+    """Lower the final target for the last metre behind a standing lead (lead_stop_early.py), as apply_lead2_predecel
+    does: after everything else, only aTarget, vTargetNow, jTargetNow and the MPC's next start; a stronger plan goes through."""
     if not self.lead_stop_early_supported:
       return
     cs = sm['carState']
-    if self.lead_stop_early.update(
-        allowed=not self.e2e_1p0 and not reset_state and not cs.gasPressed and not cs.brakePressed,
-        v_ego=cs.vEgo, a_target=self.output_a_target, should_stop=self.output_should_stop,
-        lead=sm['radarState'].leadOne, stop_distance=carrot.stop_distance):
-      self.output_should_stop = True
-      self.output_v_target_now = 0.0
-      self.output_a_target = min(self.output_a_target, 0.0)
+    if self.lead_stop_early_count % 20 == 0:
+      stopping_accel = self.params.get_int("StoppingAccel") * 0.01
+      self.lead_stop_early_accel = stopping_accel if stopping_accel < 0. else STOP_ACCEL
+    self.lead_stop_early_count += 1
+    accel = self.lead_stop_early.update(
+      allowed=not self.e2e_1p0 and not reset_state and not cs.gasPressed and not cs.brakePressed,
+      v_ego=cs.vEgo, a_target=self.output_a_target, should_stop=self.output_should_stop,
+      lead=sm['radarState'].leadOne, stop_distance=carrot.stop_distance,
+      t_radar=sm['radarState'].liveTracksMonoTime * 1e-9, now=time.monotonic() if now is None else now,
+      radar_ok=bool(sm.valid['radarState'] and sm.alive['radarState']), stopping_accel=self.lead_stop_early_accel)
+    if accel is not None and accel < self.output_a_target:
+      self.output_j_target_now = (accel - self.output_a_target) / self.dt
+      self.output_a_target = accel
+      self.output_v_target_now = min(self.output_v_target_now, max(0., cs.vEgo + accel * self.dt))
+      # the MPC starts its next plan from what was commanded, so it asks for the stop as the car slows down
+      self.a_desired = min(self.a_desired, accel)
+      self.coasting_target = 0.0
+      self.coasting.reset()
 
   def update_coasting(self, sm, carrot, v_cruise_kph, v_cruise, reset_state,
                       force_slow_decel, coasting_turn_blocked, cutin_predecel_limit):
