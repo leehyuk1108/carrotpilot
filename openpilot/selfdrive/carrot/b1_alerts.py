@@ -8,17 +8,21 @@
 계기판 깜빡이: obd_control이 OBD 동글로 바깥 등만 깜빡이는 동안(차 스스로는 모른다) 같은 박자로 계기판 화살표를 켠다.
 보드 tx24부터는 보드가 스스로 깜빡인다. 여기서는 준비(곧 운전자의 깜빡이를 이어받는다)·시작·끝과 바깥 등이 켜지는 때만 알린다.
 블루투스가 늦어도 박자가 흔들리지 않는다. 바깥 등이 박자를 놓치면(명령 실패, 늦은 답) 그동안은 앞 판처럼 켜고 끄는 때를 하나씩 알린다.
+후진 비상등(차 주인 요청, 2026-12-25): R에 있는 동안 보드(tx25 이상)가 바깥 비상등을 스스로 깜빡인다. 계기판까지 켤지는 차 주인이 웹설정에서 고른다
+(LowCanReverseHazard: 0 꺼짐, 1 외부만, 2 내외부). 여기서는 고른 것과 끄기만 알린다.
+원격 요청(온스타) 신호를 쓰므로 OBD 동글이 없어도 되고, 운전자가 레버나 비상등을 쓰면 보드가 바로 물러난다.
 바깥 등과 계기판은 늘 한 세트다(차 주인 규칙, AGENTS.md). 차로 변경, 웹 리모컨의 좌·우 단추와 비상등이 모두 이 길을 탄다.
 차체 제어기의 깜빡이 상태(0x140)는 그대로라서 carState에는 나타나지 않고, 차로 변경 판단에 되돌아오지 않는다
 (2026-12-22 20:11 주행 기록에서 확인).
 
-보드(펌웨어 tx13 이상)는 이 두 가지를 정해진 신호로만 만들고, 여기서 소식이 끊기면 표시를 스스로 끈다. 조향·가감속에는 쓰지 않는다.
+보드(펌웨어 tx13 이상)는 이것들을 정해진 신호로만 만들고, 여기서 소식이 끊기면 표시를 스스로 끈다. 조향·가감속에는 쓰지 않는다.
 진동과 깜빡이는 주행 중에만 한다. 세워 둔 동안에는 같은 연결로 휴대폰 앱의 차량 명령을 하고 차 상태를 올린다(b1_remote).
 보드 키(/data/carrot-b1/key)가 있는 GM 차에서 돈다. 키는 당근웹 설정 → 외부 연결 기기에서 보드를 등록하면 생긴다(server/features/lowcan.py).
 보드 없이 OBD 동글과 wayon key만 있으면, 동글로 되는 앱 명령(창문·썬루프·경적)과 상태만 맡는다(without_board).
 같은 콤마의 b1 명령이나 그 등록 화면이 보드를 쓰려 하면(want 파일) 비켜 준다.
 세워 둔 동안 보드 펌웨어가 저장소에 든 것보다 낮으면 같은 연결로 저절로 올린다(b1_update).
-설정: LowCanSeatAlerts(시트 진동), LowCanPhone(휴대폰 앱). 계기판 깜빡이를 따로 끄는 설정은 없다. 바깥 등과 한 세트이기 때문이다.
+설정: LowCanSeatAlerts(시트 진동), LowCanPhone(휴대폰 앱), LowCanReverseHazard(후진 비상등 0~2, 기본 꺼짐).
+계기판 깜빡이를 따로 끄는 설정은 없다. 바깥 등과 한 세트이기 때문이다.
 """
 import asyncio
 import fcntl
@@ -35,7 +39,9 @@ STATUS = '/dev/shm/b1-board.json'   # 당근웹 설정 화면이 읽는 연결 �
 LEFT, RIGHT, BOTH = 1, 2, 3
 SIDES = {'left': LEFT, 'right': RIGHT, 'hazard': BOTH}   # obd_control이 알리는 이름. 비상등은 보드 tx15부터(앞 판은 받지 않는다)
 OP_SIGNAL, OP_SEAT, OP_BEAT, MIN_FIRMWARE, BEAT_FIRMWARE = 0x32, 0x33, 0x34, 13, 24
+OP_HAZARD, HAZARD_FIRMWARE = 0x35, 25   # 바깥 비상등(고르면 계기판도)을 보드가 스스로
 SIGNAL_TTL_MS, SIGNAL_REFRESH_S = 1200, 0.5
+REVERSE_AFTER_S = 0.5   # P에서 D로 갈 때 R을 스쳐 지나가는 동안에는 깜빡이지 않는다
 BEAT_S, BEAT_MOVED_S = 0.75, 0.02   # 바깥 등의 박자(obd_control의 BLINK_ON_S + BLINK_OFF_S). 이만큼 움직였으면 바로 다시 알린다
 LOOP_S, PARKED_LOOP_S = 0.05, 0.5
 FOLLOW_S = 0.005     # 콤마가 깜빡이를 켜는 동안 등이 바뀌는 때를 이만큼마다 본다. 늦으면 계기판이 바깥 등과 어긋나 보인다(12/23 차에서)
@@ -118,6 +124,23 @@ class SignalSender:
     return OP_BEAT, bytes([now[0], now[1] == 'take']) + ttl + ms(t) + ms(self.beat)
 
 
+class ReverseHazard:
+  """후진 비상등: 켜져 있는 동안은 유효 시간이 지나기 전에 다시 알린다. (명령, 내용)을 돌려주고, 보낼 것이 없으면 None.
+  박자와 바깥 등·계기판 맞추기, 운전자에게 물러나기는 보드가 한다. 소식이 끊기면 보드가 스스로 끈다."""
+
+  def __init__(self):
+    self.since, self.now, self.at = None, 0, -1e9
+
+  def update(self, t, how):
+    """how 0 하지 않음, 1 바깥 비상등만, 2 계기판도 같이."""
+    self.since = None if not how else t if self.since is None else self.since
+    now = how if how and t - self.since >= REVERSE_AFTER_S else 0
+    if now == self.now and not (now and t - self.at >= SIGNAL_REFRESH_S):
+      return None
+    self.now, self.at = now, t
+    return OP_HAZARD, bytes([now]) + SIGNAL_TTL_MS.to_bytes(2, 'little')
+
+
 def near_line(model, limit=1.3):
   """저속 차선 알림에는 방향이 없다. 모델이 본 두 차선 가운데 더 가까운 쪽."""
   from openpilot.selfdrive.controls.lib.ldw import CAMERA_OFFSET
@@ -135,19 +158,33 @@ def new_enough(firmware, least=MIN_FIRMWARE):
 
 
 class Switch:
-  """웹설정 스위치. 1초마다 다시 읽는다. 아직 이 설정을 모르는 빌드(재부팅해 다시 빌드되기 전)에서는 켜짐으로 친다."""
+  """웹설정 스위치. 1초마다 다시 읽는다. 아직 이 설정을 모르는 빌드(재부팅해 다시 빌드되기 전)에서는 기본값(unknown)으로 친다."""
 
-  def __init__(self, params, name, clock=time.monotonic):
-    self.params, self.name, self.clock, self.on, self.at = params, name, clock, True, -1e9
+  def __init__(self, params, name, clock=time.monotonic, unknown=True):
+    self.params, self.name, self.clock, self.unknown, self.on, self.at = params, name, clock, unknown, unknown, -1e9
+
+  def read(self):
+    return bool(self.params.get_bool(self.name))
 
   def __call__(self):
     if self.clock() - self.at >= 1:
       self.at = self.clock()
       try:
-        self.on = bool(self.params.get_bool(self.name))
+        self.on = self.read()
       except Exception:
-        self.on = True
+        self.on = self.unknown
     return self.on
+
+
+class ReverseChoice(Switch):
+  """웹설정의 후진 비상등: 0 꺼짐, 1 외부만, 2 내외부. 모르는 값이나 아직 이 설정을 모르는 빌드에서는 꺼짐."""
+
+  def __init__(self, params, clock=time.monotonic):
+    super().__init__(params, 'LowCanReverseHazard', clock, unknown=0)
+
+  def read(self):
+    value = int(self.params.get_int(self.name))
+    return value if value in (1, 2) else 0
 
 
 def read_key(home=None):
@@ -259,10 +296,11 @@ async def rest(inputs, lamps, seconds, clock, sleep):
       return
 
 
-async def drive(board, inputs, wanted, log, clock=time.monotonic, sleep=asyncio.sleep, remote=None, seat_on=lambda: True, updater=None):
+async def drive(board, inputs, wanted, log, clock=time.monotonic, sleep=asyncio.sleep, remote=None, seat_on=lambda: True, updater=None,
+                reverse=lambda: 0):
   """붙어 있는 동안 도는 고리. b1 명령이 보드를 원하거나 너무 오래 못 붙으면 끝난다(까닭을 돌려준다).
   remote가 있고 세워 둔 동안에는 천천히 돌며 연결만 지킨다. 앱 명령을 하는 중에는 끝까지 연결을 놓지 않는다."""
-  rules, signal, lost, ready, tick, told, refused, old = SeatRules(), SignalSender(), clock(), False, 0, None, False, False
+  rules, signal, hazard, lost, ready, tick, told, refused, old = SeatRules(), SignalSender(), ReverseHazard(), clock(), False, 0, None, False, False
   shown = 0, False   # 계기판에 보이는 것(쪽, 켜진 순간)
   while True:
     t = clock()
@@ -296,15 +334,18 @@ async def drive(board, inputs, wanted, log, clock=time.monotonic, sleep=asyncio.
           signal.beats = new_enough(board.firmware, BEAT_FIRMWARE)
           if (message := signal.update(clock(), side, lit, *inputs.rhythm())) is not None:
             await board.send(*message)
+          # 콤마가 동글로 깜빡이는 동안(차로 변경, 웹 비상등)에는 그쪽이 먼저다
+          if new_enough(board.firmware, HAZARD_FIRMWARE) and (message := hazard.update(clock(), reverse() if inputs.reversing() and not side else 0)) is not None:
+            await board.send(*message)
           if shown != (shown := (SIDES.get(side, 0), bool(side and lit))) and remote:
             remote.signalled(*shown)
         except Exception as e:   # 끊김은 Board가 다시 붙인다. 놓친 진동은 다시 보내지 않는다
           log(f'b1_alerts: 못 보냄 {type(e).__name__}')
-          signal, shown = SignalSender(), (0, False)
+          signal, hazard, shown = SignalSender(), ReverseHazard(), (0, False)
     elif t - lost > (PARKED_CONNECT_S if parked else CONNECT_S) and not (remote and remote.busy) and not (updater and updater.restarting):
       return 'wrong key' if refused else 'not found'
     else:
-      signal, old, shown = SignalSender(), False, (0, False)
+      signal, hazard, old, shown = SignalSender(), ReverseHazard(), False, (0, False)
       ready = ready and getattr(board, 'firmware', None) is not None   # 업데이트하고 다시 붙으면 이름부터 다시 듣는다
     tick += 1
     if (parked or tick % 10 == 0) and wanted() and not (remote and remote.busy):
@@ -336,7 +377,8 @@ async def run():
       if lock.wanted() or not lock.take():
         await asyncio.sleep(1)
         continue
-      await hold(key, inputs, lock, log, remote, partial(Board, address=saved_address()), Switch(params, 'LowCanSeatAlerts'), updater)
+      await hold(key, inputs, lock, log, remote, partial(Board, address=saved_address()), Switch(params, 'LowCanSeatAlerts'), updater,
+                 ReverseChoice(params))
   finally:
     server.close()
     watch.cancel()
@@ -358,7 +400,7 @@ def saved_address(home=HOME):
     return None
 
 
-async def hold(key, inputs, lock, log, remote, make, seat_on=lambda: True, updater=None):
+async def hold(key, inputs, lock, log, remote, make, seat_on=lambda: True, updater=None, reverse=lambda: 0):
   """보드에 한 번 붙어 있다가, 까닭에 따라 쉰다."""
   why, task = '', None
 
@@ -391,7 +433,7 @@ async def hold(key, inputs, lock, log, remote, make, seat_on=lambda: True, updat
       updater.attach(board)
     remote.kick.clear()
     task = asyncio.create_task(board.run())
-    why = await drive(board, inputs, lambda: lock.wanted() or read_key() != key, log, remote=remote, seat_on=seat_on, updater=updater)
+    why = await drive(board, inputs, lambda: lock.wanted() or read_key() != key, log, remote=remote, seat_on=seat_on, updater=updater, reverse=reverse)
   finally:
     if updater:
       await updater.close()   # 받던 것을 버리게 하고 놓는다

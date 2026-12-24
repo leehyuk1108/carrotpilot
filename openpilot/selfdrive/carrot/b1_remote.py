@@ -728,8 +728,8 @@ class Remote:
     self.uptime, self.uptime_at, self.rate = status.uptime, self.clock(), status.rate
 
   def reply(self, op, code, text):
-    if text.startswith('[live]'):   # 시트 진동·계기판 표시의 소식. 명령의 답이 아니다
-      if 'SEAT' not in text:   # 계기판 표시는 못 내보낼 때만 말한다
+    if text.startswith('[live]'):   # 시트 진동·계기판 표시·후진 비상등의 소식. 명령의 답이 아니다
+      if 'SEAT' not in text and 'HAZARD' not in text:   # 계기판 표시는 못 내보낼 때만 말한다
         self.trial_over('failed')
       return
     if op == CAR:

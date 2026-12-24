@@ -288,14 +288,14 @@ Ignoring `x0.01`, `x0.001`, `cm`, `km/h`, or `%` can make a value appear one hun
 
 ## Settings map
 
-The current `carrot_settings.json` contains **264 parameters**. The driver-monitoring exception is search only; the remaining entries appear in these menus (`NNFF` is listed directly under Advanced Steering Tuning › Torque coefficients since 2026-12-18):
+The current `carrot_settings.json` contains **266 parameters**. The driver-monitoring exception is search only; the remaining entries appear in these menus (`NNFF` is listed directly under Advanced Steering Tuning › Torque coefficients since 2026-12-18):
 
 | Category | Count | Pages |
 |---|---:|---|
 | Driving | 162 | Start & Auto Cruise 11, Buttons & Presets 13, Steering 28, Lane Change & Auto Turn 13, Advanced Steering Tuning 20, Speed & Decel 31, Accel & Drive Mode 19, Gap & Lead Car 15, Stop & Resume 12 |
 | Vehicle | 25 | Vehicle Specs & Functions 13, Driver Monitor 4, Hyundai·Kia 8 |
 | Display | 19 | Screen Style & Brightness 3, On-screen Info 7, Path & Lane Display 9 |
-| Connected devices | 43 | OBD & ESP32 board 12, External HUD 25, Navigation & Navdy 5, Remote Controller 1 (the OBD & ESP32 page appears on GM cars only) |
+| Connected devices | 44 | OBD & ESP32 board 13, External HUD 25, Navigation & Navdy 5, Remote Controller 1 (the OBD & ESP32 page appears on GM cars only) |
 | System | 15 | Sound & Alerts 6, Power, Recording & Hardware 9 |
 
 One list covers every car. Settings your car does not use are not removed; they are folded into "No effect right now" at the end of their card, with the reason.
@@ -950,6 +950,7 @@ Connects a Carrot-B1 board (an ESP32 wired to the car's low-speed CAN) to the co
 |---|---|---|
 | ESP32 board | (registration) | Find, connect and forget the board, see its link, update its firmware, turn signal link test |
 | ESP32 board | `LowCanSeatAlerts` | Vibrate the driver's seat for comma alerts |
+| Turn signals | `LowCanReverseHazard` | Flash the hazards while reversing: off, exterior only, exterior and cluster |
 | ESP32 board | `LowCanPhone` | Car status and door, start and window control from the phone app (HLINK) |
 
 - **Connecting a board**: in the local Carrot web open **Settings → Connected devices → OBD & ESP32 board → Find board**, then **Select → Connect**. Do it with the car parked; the ignition may be off.
@@ -970,6 +971,7 @@ Connects a Carrot-B1 board (an ESP32 wired to the car's low-speed CAN) to the co
   - The **turn signal link test** (left, right, hazards) works only with the ignition on and the car in Park. The OBD dongle flashes the exterior lamps four times and the board flashes the cluster with them. OBD control must be on and both devices registered. Connecting the dongle first can take about 20 seconds.
   - It reports **Linked** only when the body module answered the lamp commands and the board sent the cluster signal without a problem; otherwise it says which side failed and why. The comma cannot see the lamps themselves, so look at them too.
   - Leaving Park, or using the lever or the hazards, ends the test at once and hands the lamps back to the car.
+- **Hazards in reverse (GM)** (`LowCanReverseHazard`, `0-2`, default `0`, 2026-12-25): flashes the hazards while the gear is in R. `0` off, `1` exterior lamps only, `2` exterior lamps and the car's cluster. They stop as soon as you leave R. Passing through R from P to D does not start them (they begin after 0.5 seconds). The turn signal lever and the car's own hazard button go first. The board does this on the low-speed CAN, so no OBD dongle is needed; it takes board firmware tx25. If the car does not accept the signal, the board gives up after a few tries. Applies within about a second, no reboot. The signal was confirmed on the Traverse with the ignition on, in P.
 - **Seat vibration for comma alerts (GM)** (`LowCanSeatAlerts`, `0/1`, default `1`): a new on-screen alert buzzes both sides once; leaving the lane, or signalling toward a side with a car beside you, buzzes that side only. Needs a vibrating driver's seat. Applies within about a second, no reboot.
 - **Phone app car status and control (GM)** (`LowCanPhone`, `0/1`, default `1`): off, commands from the app are not sent to the car (the app is told so) and no status is uploaded. Seat vibration, cluster turn arrows and the proximity lock keep working. Applies within about a second, no reboot.
 

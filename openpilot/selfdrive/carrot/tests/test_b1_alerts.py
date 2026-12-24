@@ -162,14 +162,14 @@ class Script:
     for start, end, change, t in self.steps:
       if start <= self.clock.t < end:
         v.update(change)
-        turn = t if t and t != 'armed' else turn
+        turn = t if t and t not in ('armed', 'R') else turn
     return v, *turn
 
   def lamps(self):
     return self.read()[1:]
 
   def reversing(self):
-    return False
+    return any(start <= self.clock.t < end and t == 'R' for start, end, _, t in self.steps)
 
   def armed(self):
     return any(start <= self.clock.t < end and t == 'armed' for start, end, _, t in self.steps)
@@ -312,6 +312,88 @@ def test_switch_is_on_until_the_build_knows_it():
   assert s() is True          # 1초에 한 번만 읽는다
   clock.t += 1.1
   assert s() is False
+
+
+# ── 후진 비상등(보드 tx25부터 바깥 등과 계기판을 보드가 같이) ──
+NEW = 'tx25-20261225'
+ON, END = (b1.OP_HAZARD, bytes([2, 0xB0, 4])), (b1.OP_HAZARD, bytes([0, 0xB0, 4]))
+
+
+def hazard_times(steps, until, firmware=NEW, **more):
+  clock, sent = Clock(), []
+
+  class Timed(Board):
+    async def send(self, op, body):
+      await super().send(op, body)
+      sent.append((round(clock.t, 2), op, bytes(body)))
+  board = Timed(firmware, fail=more.pop('fail', ()))
+  asyncio.run(b1.drive(board, Script(clock, steps), lambda: clock.t >= until, lambda s: None, clock, clock.sleep, **{'reverse': lambda: 2, **more}))
+  return sent
+
+
+def test_hazards_flash_while_reversing():
+  """R에 0.5초 머문 뒤 켜고, 유효 시간(1.2초)이 지나기 전에 계속 다시 알리고, R에서 나오면 바로 끈다."""
+  got = hazard_times([(1, 6, {}, 'R')], 9)
+  assert {(op, body) for _, op, body in got} == {ON, END}
+  on = [t for t, *m in got if tuple(m) == ON]
+  assert 1.5 <= on[0] <= 1.6 and max(b - a for a, b in zip(on, on[1:], strict=False)) <= .6
+  assert got[-1][1:] == END and 6 <= got[-1][0] <= 6.1 and [m for _, *m in got].count(list(END)) == 1
+
+
+def test_passing_through_reverse_does_not_flash():
+  assert hazard_times([(1, 1.4, {}, 'R'), (3, 3.45, {}, 'R')], 6) == []
+
+
+@pytest.mark.parametrize('more', [{'reverse': lambda: 0}, {'firmware': 'tx24-20261224'}])
+def test_no_hazards_when_switched_off_or_the_board_is_older(more):
+  assert hazard_times([(1, 6, {}, 'R')], 8, **more) == []
+
+
+def test_switching_off_in_reverse_ends_the_hazards():
+  on = [2]
+  clock, b = Clock(), Board(NEW)
+
+  def wanted():
+    on[0] = 2 if clock.t < 3 else 0
+    return clock.t >= 5
+  asyncio.run(b1.drive(b, Script(clock, [(1, 5, {}, 'R')]), wanted, lambda s: None, clock, clock.sleep, reverse=lambda: on[0]))
+  assert b.sent[0] == ON and b.sent[-1] == END and b.sent.count(END) == 1
+
+
+def test_the_commas_own_turn_signal_goes_before_the_reverse_hazards():
+  """콤마가 동글로 바깥 등을 켜는 동안에는 보드에 비상등을 시키지 않는다. 두 길이 같은 등을 다른 박자로 켜지 않게."""
+  got = hazard_times([(1, 6, {}, 'R'), (2.5, 4, {}, ('hazard', True))], 8)
+  hazard = [(t, body[0]) for t, op, body in got if op == b1.OP_HAZARD]
+  assert [on for t, on in hazard if 2.5 <= t < 4.4] == [0] and any(on and t >= 4.4 for t, on in hazard)
+
+
+def test_reverse_hazards_come_back_after_a_failed_send():
+  got = hazard_times([(1, 6, {}, 'R')], 8, fail=[True])
+  assert got[0][1:] == ON and got[0][0] <= 2.2 and got[-1][1:] == END
+
+
+def test_outside_lamps_only_and_a_change_of_mind_in_reverse():
+  """웹설정에서 고른 그대로(1 외부만, 2 내외부) 보드에 알리고, 후진 중에 바꾸면 끄지 않고 바로 따라간다."""
+  assert {body[0] for _, _, body in hazard_times([(1, 6, {}, 'R')], 8, reverse=lambda: 1)} == {1, 0}
+  clock, b, how = Clock(), Board(NEW), [1]
+
+  def wanted():
+    how[0] = 1 if clock.t < 3 else 2
+    return clock.t >= 7
+  asyncio.run(b1.drive(b, Script(clock, [(1, 5, {}, 'R')]), wanted, lambda s: None, clock, clock.sleep, reverse=lambda: how[0]))
+  modes = [body[0] for _, body in b.sent]
+  assert modes == sorted(modes[:-1]) + [0] and set(modes) == {0, 1, 2}
+
+
+@pytest.mark.parametrize(('stored', 'how'), [(0, 0), (1, 1), (2, 2), (3, 0), (-1, 0), (KeyError(), 0)])
+def test_the_reverse_choice_of_the_settings_page(stored, how):
+  class Params:
+    def get_int(self, name):
+      assert name == 'LowCanReverseHazard'
+      if isinstance(stored, Exception):
+        raise stored
+      return stored
+  assert b1.ReverseChoice(Params(), Clock())() == how
 
 
 def test_link_state_is_told_for_the_settings_page(tmp_path, monkeypatch):

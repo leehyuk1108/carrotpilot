@@ -879,7 +879,8 @@
               "params": [
                 "ObdTurnSignalHold",
                 "ObdNightMode",
-                "ObdTurnButtons"
+                "ObdTurnButtons",
+                "LowCanReverseHazard"
               ]
             },
             {
@@ -1585,6 +1586,39 @@
       "default": 1,
       "unit": 1,
       "control": "toggle"
+    },
+    {
+      "group": "로우캔",
+      "name": "LowCanReverseHazard",
+      "title": "후진할 때 비상등 (GM)",
+      "descr": "기어를 R에 넣고 있는 동안 비상등을 깜빡입니다. 외부 비상등만 깜빡일지, 차 계기판 표시까지 같이 깜빡일지 고를 수 있습니다. R에서 빼면 바로 꺼집니다. P에서 D로 바꾸며 R을 잠깐 지나갈 때는 켜지지 않습니다(0.5초 뒤부터). 깜빡이 레버나 차의 비상등 버튼을 쓰면 그쪽이 먼저입니다. 등록한 ESP32 보드(펌웨어 tx25 이상)가 저속 CAN으로 켜므로 OBD 동글은 없어도 됩니다. 신호는 트래버스에서 시동을 켠 P단에서 확인했고, 다른 GM 차에서는 아직 확인하지 않았습니다. 차가 신호를 받아 주지 않으면 몇 번 만에 그만둡니다. 기본값은 꺼짐이고, 재부팅 없이 약 1초 안에 적용됩니다.",
+      "egroup": "LOWCAN",
+      "etitle": "Hazards in reverse (GM)",
+      "edescr": "Flashes the hazard lights while the gear is in R. Choose the exterior lamps only, or the exterior lamps together with the car's cluster. They stop as soon as you leave R. Passing through R on the way from P to D does not start them (they begin after 0.5 seconds). The turn signal lever and the car's own hazard button always go first. The registered ESP32 board (firmware tx25 or later) does this on the low-speed CAN, so no OBD dongle is needed. The signal was confirmed on the Traverse with the ignition on, in P, and has not been checked on other GM cars yet; if the car does not accept it, the board gives up after a few tries. Off by default. Applies within about a second, no reboot.",
+      "cgroup": "低速CAN",
+      "ctitle": "倒车时的危险警告灯（GM）",
+      "cdescr": "挂入 R 挡期间闪烁危险警告灯。可选择仅车外灯闪烁，或车外灯与仪表指示同时闪烁。离开 R 挡立即停止。从 P 挂到 D 途中短暂经过 R 时不会亮起（0.5 秒后才开始）。转向灯拨杆和车辆自带的危险警告灯按钮始终优先。由已注册的 ESP32 板（固件 tx25 及以上）通过低速 CAN 控制，无需 OBD 适配器。信号已在 Traverse 点火后 P 挡下确认，其他 GM 车型尚未确认；车辆不接受时，尝试几次后停止。默认关闭，无需重启，约 1 秒内生效。",
+      "hidden_brands": [
+        "body",
+        "chrysler",
+        "ford",
+        "honda",
+        "hyundai",
+        "mazda",
+        "nissan",
+        "psa",
+        "rivian",
+        "subaru",
+        "tesla",
+        "toyota",
+        "volkswagen"
+      ],
+      "min": 0,
+      "max": 2,
+      "default": 0,
+      "unit": 1,
+      "control": "select",
+      "options": {"ko": ["꺼짐", "외부 비상등만 점멸", "내외부 점멸"], "en": ["Off", "Exterior only", "Exterior and cluster"], "zh": ["关闭", "仅车外灯闪烁", "车外灯和仪表闪烁"]}
     },
     {
       "group": "로우캔",
