@@ -364,7 +364,7 @@ def test_requests_in_a_row_share_a_connection(monkeypatch):
   web, cloud = Web(monkeypatch), b1.Cloud()
   assert [cloud.post('/a', {'n': n}) for n in range(5)] == [200] * 5
   assert web.links == [5] and [b['n'] for _, b, _ in web.asked] == list(range(5)) and {k for *_, k in web.asked} == {'Bearer test-only'}
-  cloud.idle = [(s, at - cloud.REUSE_S) for s, at in cloud.idle]                    # 오래 쉰 연결은 믿지 않는다
+  cloud.idle = [(s, at - cloud.REUSE_S, here) for s, at, here in cloud.idle]        # 오래 쉰 연결은 믿지 않는다
   assert cloud.post('/a', {}) == 200 and web.links == [5, 1] and len(cloud.idle) == 1
 
 
@@ -377,6 +377,16 @@ def test_a_connection_the_server_just_closed_is_replaced(monkeypatch):
   with pytest.raises(OSError):
     cloud.post('/a', {'n': 2})
   assert len(web.asked) == 4 and not cloud.idle
+
+
+def test_a_connection_made_over_another_network_is_not_used_again(monkeypatch):
+  web, cloud = Web(monkeypatch), b1.Cloud()
+  where = ['192.168.0.5']
+  monkeypatch.setattr(b1.Cloud, 'address', staticmethod(lambda: where[0]))
+  assert [cloud.post('/a', {'n': n}) for n in (0, 1)] == [200, 200] and web.links == [2]
+  where[0] = '10.0.0.7'                                                             # 와이파이가 끊겨 LTE로 넘어갔다
+  assert [cloud.post('/a', {'n': n}) for n in (2, 3)] == [200, 200] and web.links == [2, 2]
+  assert [b['n'] for _, b, _ in web.asked] == [0, 1, 2, 3] and len(cloud.idle) == 1
 
 
 def test_requests_at_the_same_time_do_not_share(monkeypatch):
@@ -1033,6 +1043,16 @@ def test_without_a_board_the_rest_is_refused_at_once(tmp_path, command):
   r, before = alone(tmp_path, [d]), len(p.sent)
   status, words = orders(r, command)
   assert status == 'failed' and '로우캔 보드가 없어' in words and len(p.sent) == before
+
+
+def test_without_a_board_a_sleeping_dongle_is_given_up_soon(tmp_path, monkeypatch):
+  """깨울 수 없으니 오래 기다리지 않는다. 폰 앱은 이 글의 앞머리를 보고 멀티팩으로 보낸다(FilledVehicleClient.DONGLE_UNREACHED)."""
+  assert b1.ALONE_LIMIT_S <= 20 < b1.WAKE_LIMIT_S
+  monkeypatch.setattr(b1, 'ALONE_LIMIT_S', .05)
+  status, words = orders(alone(tmp_path), 'WINDOW_OPEN')
+  assert status == 'failed' and words.startswith('OBD 동글에 붙지 못해')
+  d, _ = dongle(AE3B0F02020202='EE3B')
+  assert orders(alone(tmp_path, [OSError(), d]), 'WINDOW_CLOSE')[0] == 'done'        # 잠깐 끊긴 것은 다시 붙는다
 
 
 def test_without_a_board_a_refresh_does_not_wait_for_one(tmp_path):

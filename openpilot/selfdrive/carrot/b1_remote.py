@@ -69,6 +69,7 @@ CABIN_JUMP = 3       # 갑자기 이만큼(0.5도 단위) 바뀐 값은
 CABIN_SETTLE_S = 10  # 이만큼 지난 뒤의 값부터 믿는다
 SETTLE_S = 0.4       # 문·시동 명령 뒤 차체 제어기가 새 상태를 알리는 시간
 WAKE_LIMIT_S = 55   # 자던 동글에 붙기까지. 서버는 90초 안에 결과가 없으면 '모름'으로 알린다
+ALONE_LIMIT_S = 15  # 보드가 없으면 차를 깨울 수 없으니 잠깐 끊긴 것만 기다린다. 폰 앱은 그 뒤 멀티팩으로 보낸다
 # 이름: (ID, 자리, 배율, 더하기, 무효 표시). ID는 우선순위와 보낸 모듈을 뺀 29비트 가운데 부분이다. 맥 앱 CarStatus와 같은 자리.
 FIELDS = {
   'power': (0x242000, 0x3, 1, 0, 0), 'engine': (0x2CA000, 1 << 54, 1, 0, 0), 'gear': (0x2CA000, 0xF00, 1, 0, 1 << 55),
@@ -613,7 +614,18 @@ class Cloud:
   REUSE_S = 30   # 이보다 오래 쉰 연결은 중간에서 말없이 끊겼을 수 있어 새로 맺는다
 
   def __init__(self):
-    self.config, self.idle = None, []   # idle: 다 쓰고 쉬는 연결과 그때. 새로 맺으면 0.4초, 이어 쓰면 0.1초쯤 걸린다
+    # idle: 다 쓰고 쉬는 연결, 그때, 맺을 때의 콤마 주소. 새로 맺으면 0.4초, 이어 쓰면 0.1초쯤 걸린다
+    self.config, self.idle = None, []
+
+  @staticmethod
+  def address():
+    """지금 인터넷으로 나갈 때 쓰는 콤마 주소. 아무것도 보내지 않는다. 와이파이에서 LTE로 넘어가면 바뀐다."""
+    try:
+      with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.connect(('1.1.1.1', 443))
+        return s.getsockname()[0]
+    except OSError:
+      return None
 
   def post(self, path, body):
     """HTTP 상태. 스레드에서 돌린다."""
@@ -624,18 +636,20 @@ class Cloud:
       raise OSError('wayon key가 없음')
     url, headers = self.config['endpoint'] + path, {'Authorization': f"Bearer {self.config['token']}", 'User-Agent': 'wayon-vehicle/1.0'}
 
+    here = self.address()
+
     def send(session):
       r = session.post(url, json=body, timeout=(4, 6), allow_redirects=False, headers=headers)
-      self.idle.append((session, time.monotonic()))
+      self.idle.append((session, time.monotonic(), here))
       return r.status_code
 
     code = None
     try:
-      session, at = self.idle.pop()
+      session, at, made = self.idle.pop()
     except IndexError:
       pass
     else:
-      if time.monotonic() - at < self.REUSE_S:
+      if time.monotonic() - at < self.REUSE_S and made == here:   # 끊긴 와이파이로 맺은 연결로는 6초를 기다리다 명령을 놓친다
         # 서버가 막 끊은 연결이면 새로 맺어 한 번 더 보낸다. 서버는 명령 하나를 두 번 허락하지 않고, 상태와 결과는 두 번 가도 같다.
         with suppress(requests.ConnectionError):
           code = send(session)
@@ -1025,7 +1039,7 @@ class Remote:
 
   async def reach_dongle(self):
     """동글에 붙는다. obd_control이 쥐고 있으면 None. 차가 오래 자면 동글도 자므로, 그때만 보드로 차를 깨우고 다시 붙는다."""
-    end = time.monotonic() + WAKE_LIMIT_S
+    end = time.monotonic() + (ALONE_LIMIT_S if self.alone else WAKE_LIMIT_S)
     while (lamps := lamps_state()) == 'trying' and time.monotonic() < end:
       await self.sleep(.5)
     if lamps:
@@ -1045,7 +1059,7 @@ class Remote:
         return None
       with suppress(OSError, ValueError):
         return await asyncio.to_thread(self.open_dongle)
-    raise NotSent('OBD 동글에 붙지 못해 보내지 않았습니다')
+    raise NotSent('OBD 동글에 붙지 못해 보내지 않았습니다')   # 앱(FilledVehicleClient)이 이 글의 앞머리를 본다
 
   # ── 상태 ──
   async def refresh(self):
