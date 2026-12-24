@@ -271,13 +271,13 @@ def _end_history_at(shallow: Path, commits: list[str], unchanged: Callable[[], b
   fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
   try:
     with os.fdopen(fd, "w") as f:
-      if not unchanged():
-        raise FileExistsError
       known = note.read_text().split() if note.is_file() else []
       _replace_durably(note, {*known, *commits})
       f.write("".join(f"{commit}\n" for commit in sorted({*shallow.read_text().split(), *commits})))
       f.flush()
       os.fsync(f.fileno())
+    if not unchanged():  # last, because a plain fetch does not wait for this lock
+      raise FileExistsError
     os.replace(lock, shallow)
   except BaseException:
     lock.unlink(missing_ok=True)
