@@ -19,6 +19,7 @@ from . import (
   obd_turn_buttons,
   params,
   pedal,
+  pedal_calibration,
   phone_doors,
   phone_media,
   remote_support,
@@ -74,6 +75,7 @@ def register_all(app: web.Application) -> None:
   remote_support.register(app)
   jetson_setup.register(app)
   pedal.register(app)
+  pedal_calibration.register(app)
   wayon_key.register(app)
   system.register(app)
   terminal.register(app)

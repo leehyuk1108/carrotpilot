@@ -1,0 +1,181 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import vm from "node:vm";
+
+const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+const repo = (path) => readFileSync(new URL(`../../../../../${path}`, import.meta.url), "utf8");
+const SERVER = repo("openpilot/selfdrive/carrot/server/features/pedal_calibration.py");
+
+function strings(language) {
+  const context = { window: { CarrotTranslations: { packs: {}, register(name, pack) { this.packs[name] = pack; } } } };
+  context.globalThis = context;
+  vm.runInNewContext(read(`js/translations/${language}.js`), context);
+  return context.window.CarrotTranslations.packs[language]?.strings || context.window.CarrotTranslations.packs[language];
+}
+
+function node() {
+  const element = { textContent: "", innerHTML: "", hidden: false, disabled: false, open: false, dataset: {}, children: [], attributes: {}, listeners: {}, styles: {},
+    style: { setProperty(name, value) { element.styles[name] = value; } }, querySelector: () => null,
+    append(...items) { this.children.push(...items); }, replaceChildren(...items) { this.children = items; },
+    setAttribute(name, value) { this.attributes[name] = value; }, addEventListener(name, fn) { this.listeners[name] = fn; },
+    showModal() { this.open = true; }, close() { this.open = false; this.listeners.close?.(); } };
+  return element;
+}
+
+const BASE = { ok: true, csrf: "token", index: 0, total: 20, confirm: false, busy: false, error: null, touched: false, codes: null, result: null, scanner: true };
+const at = (step, more = {}) => ({ ...BASE, step, index: STEPS.indexOf(step) + 1, confirm: CONFIRM.includes(step), ...more });
+const names = (name) => [...SERVER.match(new RegExp(`^${name} = \\(([^)]*)\\)`, "m"))[1].matchAll(/'([a-z_]+)'/g)].map((m) => m[1]);
+const STEPS = names("STEPS");
+const CONFIRM = names("CONFIRM");
+
+function page(reply, { language = "ko" } = {}) {
+  const words = strings(language);
+  const elements = new Map();
+  const element = (id) => { if (!elements.has(id)) elements.set(id, node()); return elements.get(id); };
+  const log = { posts: [], timers: [], refreshed: 0, reply };
+  const context = vm.createContext({
+    LANG: language, window: { addEventListener() {} }, navigator: {}, refreshPedal() { log.refreshed++; },
+    document: { hidden: false, addEventListener() {}, getElementById: element, createElement: () => node() },
+    pedalElement: (tag, className, text) => Object.assign(node(), { tag, textContent: text }),
+    getUIText: (key, fallback = "", vars = null) => Object.entries(vars || {}).reduce((out, [k, v]) => out.replaceAll(`{${k}}`, String(v)), words[key] ?? fallback),
+    setTimeout: (fn, ms) => { log.timers.push([fn, ms]); return log.timers.length; }, clearTimeout() {},
+    getJson: async () => { if (log.reply instanceof Error) throw log.reply; return log.reply; },
+    requestJson: async (url, options) => { log.posts.push([url, options.headers["X-HL-CSRF"], JSON.parse(options.body)]); if (log.refuse) throw log.refuse; return { ok: true }; },
+  });
+  vm.runInContext(read("js/pages/pedal_calibration.js"), context);
+  const settle = async () => { for (let i = 0; i < 20; i++) await null; };
+  const open = async () => { await element("btnPedalCal").onclick(); await settle(); };
+  const show = async (value) => { log.reply = value; await context.refreshPedalCal(); await settle(); };
+  return { context, element, log, settle, open, show, text: (id) => element(id).textContent };
+}
+
+test("the page counts the same steps as the comma", async () => {
+  assert.equal(STEPS.length, 20);
+  const ui = page({ ...BASE, step: "intro" });
+  assert.equal(vm.runInContext("PEDAL_CAL_GROUPS.reduce((sum, [, size]) => sum + size, 0)", ui.context), STEPS.length);
+  await ui.open();
+  assert.equal(ui.text("pedalCalCount"), "");
+  assert.equal(ui.text("btnPedalCalNext"), "시작하기");
+  await ui.show(at("stock_full", { busy: true, phase: "hold", press: 40, progress: 0.25 }));
+  assert.equal(ui.text("pedalCalCount"), "7 / 20 단계");
+  assert.equal(ui.text("pedalCalGroup"), "순정 페달 재기");
+  assert.deepEqual(ui.element("pedalCalBar").children.map((part) => part.dataset.state).slice(5, 8), ["done", "now", ""]);
+});
+
+test("every step, code and phase the comma can report has words in every language", () => {
+  const codes = new Set(["step", ...["openpilot/selfdrive/carrot/server/features/pedal_calibration.py", "openpilot/selfdrive/pandad/pedal_cal.py"]
+    .flatMap((path) => [...repo(path).matchAll(/(?:CalError\(|'code': |return )'([a-z_]+)'/g)].map((m) => m[1]))]);
+  for (const line of SERVER.matchAll(/CalError\((.*)\)$/gm)) for (const m of line[1].matchAll(/'([a-z_]+)' (?:if|else)|else '([a-z_]+)'/g)) codes.add(m[1] || m[2]);
+  codes.delete("done");
+  for (const code of ["pedal_there", "pedal_absent", "codes_other", "mismatch", "no_scanner", "slope", "paused"]) assert.ok(codes.has(code), code);
+  const flash = [...repo("openpilot/selfdrive/pandad/pedal_flash.py").matchAll(/(?:FlashError\(|code=|return )'([a-z]+)'/g)].map((m) => m[1]);
+  const phases = [...new Set([...SERVER.matchAll(/'phase': '([a-z]+)'/g)].map((m) => m[1]))].filter((phase) => phase !== "hold");
+  for (const language of ["ko", "en", "zh"]) {
+    const words = strings(language);
+    for (const code of codes) assert.ok(words[`pedal_cal_error_${code}`] || words[`pedal_error_${code}`], `${language} ${code}`);
+    for (const code of flash) assert.ok(words[`pedal_cal_error_${code}`] || words[`pedal_error_${code}`], `${language} ${code}`);
+    for (const phase of phases) assert.ok(words[`pedal_cal_phase_${phase}`], `${language} ${phase}`);
+    for (const key of [...STEPS.map((step) => step.split("_").at(-1)).filter((place) => ["rest", "full", "half"].includes(place)), ...STEPS.filter((step) => !/_(rest|full|half)$/.test(step) && step !== "off_pedal"), "intro", "done"]) {
+      assert.ok(words[`pedal_cal_${key}_title`] && words[`pedal_cal_${key}_text`], `${language} ${key}`);
+    }
+    for (const key of ["check_rest", "check_full", "check_half"]) assert.ok(words[`pedal_cal_${key}_text`], `${language} ${key}`);
+    for (const key of ["unplug_car", "unplug_pedal", "unplug_box", "refit_car", "refit_pedal", "refit_box", "intro_scanner", "intro_time", "intro_write", "intro_check", "done_rest", "done_full",
+      ...["prepare", "stock", "connect", "raw", "write", "check"].map((group) => `group_${group}`)]) assert.ok(words[`pedal_cal_${key}`], `${language} ${key}`);
+    const literal = [...read("js/pages/pedal_calibration.js").matchAll(/pedalCalText\("([a-z_]+)"/g), ...read("js/pages/pedal.js").matchAll(/pedalText\("(cal_[a-z_]+)"/g)].map((m) => m[1].replace(/^cal_/, ""));
+    for (const key of literal) assert.ok(words[`pedal_cal_${key}`], `${language} ${key}`);
+  }
+});
+
+test("a step waits for its button, and then asks the comma for the next one", async () => {
+  const ui = page(at("unplug"));
+  await ui.open();
+  assert.equal(ui.text("btnPedalCalNext"), "확인");
+  ui.element("btnPedalCalNext").onclick();
+  await ui.settle();
+  assert.deepEqual(ui.log.posts, [["/api/pedal/calibration", "token", { action: "next" }]]);
+  assert.deepEqual(ui.element("pedalCalList").children.map((line) => line.textContent), ["차에서 오는 커넥터", "가속페달에 꽂힌 커넥터", "하네스 박스로 가는 선"]);
+  assert.equal(ui.element("pedalCalList").dataset.numbered, "true");
+  await ui.show(at("off_pedal"));
+  assert.deepEqual([ui.text("pedalCalTitle"), ui.element("pedalCalList").hidden], ["차 전원을 끄세요", true]);
+  await ui.show(at("measure"));
+  assert.equal(ui.text("btnPedalCalNext"), "굽기");
+  assert.match(ui.text("pedalCalText"), /되돌릴 수 없어요/);
+});
+
+test("the picture follows the foot, and there is no button while it measures", async () => {
+  const ui = page(at("stock_half", { busy: true, phase: "hold", press: 20, progress: 0 }));
+  await ui.open();
+  const scene = ui.element("pedalCalScene");
+  assert.equal(ui.element("btnPedalCalNext").hidden, true);
+  assert.deepEqual([scene.styles["--press"], scene.dataset.target, scene.dataset.move], ["0.2", "0.5", "down"]);
+  await ui.show(at("stock_half", { busy: true, phase: "hold", press: 85, progress: 0, hint: "lighter" }));
+  assert.deepEqual([scene.dataset.move, ui.text("pedalCalNote")], ["up", "조금만 떼세요"]);
+  await ui.show(at("stock_half", { busy: true, phase: "hold", press: 50, progress: 0.7 }));
+  assert.deepEqual([scene.dataset.move, ui.element("pedalCalRing").styles["--arc"]], ["", "70"]);
+  await ui.show(at("raw_full", { busy: true, phase: "release", press: 60, progress: 0.5, count: 1 }));
+  assert.deepEqual([scene.dataset.move, scene.dataset.target, ui.text("pedalCalTitle")], ["up", "", "발을 떼세요"]);
+  await ui.show(at("raw_full", { busy: true, phase: "hold", press: 0, progress: 0.5, count: 1 }));
+  assert.equal(ui.text("pedalCalTitle"), "한 번 더 끝까지 밟으세요");
+});
+
+test("what went wrong is said, with a button that fits it", async () => {
+  const ui = page(at("power_stock", { error: { code: "pedal_there" } }));
+  await ui.open();
+  assert.match(ui.text("pedalCalText"), /아직 연결돼 있어요/);
+  assert.equal(ui.text("btnPedalCalNext"), "다시 확인");
+  const press = async (value) => { await ui.show(value); ui.log.posts.length = 0; ui.element("btnPedalCalNext").onclick(); await ui.settle(); return ui.log.posts[0][2].action; };
+  assert.equal(await press(at("power_stock", { error: { code: "pedal_there" } })), "next");
+  assert.equal(await press(at("raw_full", { error: { code: "rest" } })), "again");
+  assert.equal(await press(at("check_half", { error: { code: "mismatch", again: "measure" } })), "again");
+  assert.equal(await press(at("codes", { error: { code: "codes_other" }, codes: ["P0420", "P2122"] })), "clear");
+  assert.match(ui.text("pedalCalText"), /P0420, P2122/);
+  assert.equal(ui.element("pedalCal").dataset.kind, "ready");
+  assert.equal(await press(at("codes", { error: { code: "codes_back" }, codes: ["P2122"] })), "clear");
+  assert.equal(ui.element("pedalCal").dataset.kind, "error");
+  assert.equal(await press(at("measure", { error: { code: "interrupted" }, touched: true })), "next");
+  assert.equal(ui.text("btnPedalCalNext"), "다시 굽기");
+  ui.log.refuse = Object.assign(new Error("409"), { payload: { code: "running" } });
+  ui.element("btnPedalCalNext").onclick();
+  await ui.settle();
+  assert.match(ui.text("pedalCalText"), /아직 진행 중/);
+});
+
+test("without a scanner it does not start, and it says where to connect one", async () => {
+  const ui = page({ ...BASE, step: "intro", scanner: false });
+  await ui.open();
+  assert.equal(ui.element("btnPedalCalNext").disabled, true);
+  assert.match(ui.text("pedalCalNote"), /OBD 스캐너를 연결/);
+});
+
+test("done says so, closing it refreshes the card, and opening it again starts over", async () => {
+  const ui = page(at("codes", { busy: true, phase: "codes" }));
+  await ui.open();
+  await ui.show({ ...BASE, step: "done", codes: ["P0420"], result: { stock: { rest: { high: 48 }, full: { high: 211 } }, check: { rest: { high: 48 }, full: { high: 210 } } } });
+  assert.equal(ui.text("pedalCalTitle"), "다 맞췄어요");
+  assert.match(ui.text("pedalCalNote"), /P0420/);
+  assert.deepEqual(ui.element("pedalCalList").children.map((line) => line.textContent), ["발 뗐을 때: 순정 0.94 V, 지금 0.94 V", "끝까지 밟았을 때: 순정 4.14 V, 지금 4.12 V"]);
+  ui.element("btnPedalCalNext").onclick();
+  assert.equal(ui.element("pedalCal").open, false);
+  assert.equal(ui.log.refreshed, 1);
+  await ui.open();
+  assert.equal(ui.text("btnPedalCalNext"), "시작하기");
+  ui.element("btnPedalCalNext").onclick();
+  await ui.settle();
+  assert.deepEqual(ui.log.posts.at(-1)[2], { action: "start" });
+});
+
+test("after the flash the same presses say what they are for", async () => {
+  const ui = page(at("check_full", { busy: true, phase: "hold", press: 0, progress: 0, count: 0 }));
+  await ui.open();
+  assert.deepEqual([ui.text("pedalCalGroup"), ui.text("pedalCalTitle")], ["잘 되는지 확인", "끝까지 밟으세요"]);
+  assert.match(ui.text("pedalCalText"), /순정과 똑같이/);
+});
+
+test("the pictures are SF Symbols the page has", () => {
+  const source = read("js/pages/pedal_calibration.js");
+  const ui = page({ ...BASE, step: "intro" });
+  const have = vm.runInContext("Object.keys(PEDAL_CAL_SF)", ui.context);
+  const used = [...source.matchAll(/pedalCalSymbol\("([0-9a-z.]+)"/g)].map((m) => m[1]);
+  assert.deepEqual([...have].sort(), [...new Set(used)].sort());
+});

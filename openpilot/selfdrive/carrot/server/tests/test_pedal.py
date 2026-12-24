@@ -18,17 +18,22 @@ def comma(monkeypatch, tmp_path):
   for name in ('REQUEST', 'STATUS', 'RECORD', 'LOCK', 'BUSY'):
     monkeypatch.setattr(pedal.pedal_flash, name, tmp_path / f'{name}.json')
   value = types.SimpleNamespace(car=('CHEVROLET_BOLT_EUV', True), live=None, blocked='', says=(True, 'bolt-2022'), looks=0, then=lambda: None,
+                                mark=None, lent=False,
                                 state={'started': True, 'ignition': True, 'parked': True, 'allowed': True})
   class Eyes(pedal.Eyes):
     def _look(self):
       value.looks += 1
       value.then()
       self.known, self.image = value.says
+      self.mark = value.mark
       self.seen = self.seen or value.live is not None
       return value.live, value.blocked
   monkeypatch.setattr(pedal, 'last_start', lambda: value.car)
   monkeypatch.setattr(pedal, 'EYES', Eyes())
   monkeypatch.setattr(pedal.parked, 'read_state', lambda max_age=None: value.state)
+  monkeypatch.setattr(pedal.pedal_cal, 'SESSION', tmp_path / 'session.json')
+  monkeypatch.setattr(pedal, 'CAL_ANY', str(tmp_path / 'any'))
+  monkeypatch.setattr(pedal.obd_control, 'lent', lambda: value.lent)
   return value
 
 
@@ -229,3 +234,31 @@ def test_a_flash_that_stopped_reporting_is_not_running(comma, monkeypatch):
   assert pedal.job()['code'] == 'stopped'
   monkeypatch.setattr(pedal.pedal_flash, 'busy', lambda: True)   # slow, but still at it
   assert pedal.job()['state'] == 'running' and ask(FLASH)[1]['code'] == 'running'
+
+
+def test_the_calibration_is_offered_where_there_is_no_firmware(comma):
+  assert ask()[1]['calibration'] is None
+  comma.car, comma.says = ('CHEVROLET_MALIBU', True), (True, None)
+  assert ask()[1]['calibration'] == {'step': None, 'touched': False}
+  comma.car, comma.says = ('HYUNDAI_KONA', True), (False, None)
+  assert ask()[1]['calibration'] is None
+  comma.car, comma.says = ('CHEVROLET_BOLT_EUV', True), (True, 'bolt-2022')
+  open(pedal.CAL_ANY, 'w').close()
+  assert ask()[1]['calibration'] == {'step': None, 'touched': False}
+
+
+def test_an_unfinished_calibration_stays_visible_in_its_own_car(comma):
+  comma.car, comma.says, comma.mark = ('CHEVROLET_MALIBU', False), (True, None), 'mine'   # unplugged in the middle of it
+  pedal.pedal_cal.SESSION.write_text(json.dumps({'version': 1, 'step': 'refit', 'car': 'mine', 'touched': True}))
+  pedal.pedal_flash.write(pedal.pedal_flash.RECORD, {'image': 'measure', 'state': 'done', 'car': 'mine'})
+  value = ask()[1]
+  assert value['connected'] and value['calibration'] == {'step': 'refit', 'touched': True} and value['record']['image'] == 'measure'
+  comma.mark = 'other'
+  value = ask()[1]
+  assert not value['connected'] and value['calibration'] == {'step': None, 'touched': False} and value['record'] is None
+
+
+def test_the_card_does_not_read_the_can_of_a_running_calibration(comma):
+  comma.lent = True
+  ask()
+  assert comma.looks == 0

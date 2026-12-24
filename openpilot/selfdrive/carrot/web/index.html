@@ -147,6 +147,7 @@
   <link rel="stylesheet" href="/css/generated/settings.css" />
   <link rel="stylesheet" href="/css/pages/remote_support.css" />
   <link rel="stylesheet" href="/css/pages/jetson_setup.css" />
+  <link rel="stylesheet" href="/css/pages/pedal_calibration.css" />
   <link rel="stylesheet" href="/css/generated/tools.css" />
   <link rel="stylesheet" href="/css/pages/drive.css" />
   <link rel="stylesheet" href="/css/pages/carrot_navi.css" />
@@ -476,6 +477,7 @@
               </span>
             </button>
             <div id="pedalPanel" class="jetson-setup" hidden aria-live="polite"></div>
+            <div id="pedalCalRow" class="pedal-cal__row" hidden><button id="btnPedalCal" class="btn" type="button"></button></div>
           </div>
         </section>
 
@@ -1158,6 +1160,28 @@
 
   <div id="appToastHost" class="app-toast-host" aria-live="polite" aria-atomic="true"></div>
 
+  <dialog id="pedalCal" class="pedal-cal" aria-labelledby="pedalCalTitle" aria-describedby="pedalCalText">
+    <header class="pedal-cal__head">
+      <span id="pedalCalGroup" class="pedal-cal__group"></span>
+      <span id="pedalCalCount" class="pedal-cal__count"></span>
+      <button id="btnPedalCalClose" class="pedal-cal__close" type="button"><svg viewBox="0 0 157.2 157.2" aria-hidden="true"><path d="M3.1 154.1C7.4 158.3 14.5 158.2 18.6 154.2L78.6 94.0L138.7 154.1C142.7 158.3 149.9 158.2 154.0 154.1C158.2 149.8 158.3 142.7 154.1 138.6L94.0 78.6L154.1 18.6C158.3 14.4 158.3 7.3 154.0 3.1C149.8 -1.0 142.7 -1.0 138.7 3.1L78.6 63.1L18.6 3.0C14.5 -0.9 7.3 -1.1 3.1 3.1C-1.0 7.4 -0.9 14.5 3.0 18.6L63.2 78.6L3.0 138.7C-0.9 142.7 -1.1 149.9 3.1 154.1Z" /></svg></button>
+      <div id="pedalCalBar" class="pedal-cal__bar" role="progressbar" aria-valuemin="0"></div>
+    </header>
+    <div class="pedal-cal__stage">
+      <div id="pedalCalScene" class="pedal-cal__scene" aria-hidden="true"></div>
+      <svg id="pedalCalRing" class="pedal-cal__ring" viewBox="0 0 240 240" aria-hidden="true"><circle cx="120" cy="120" r="112" /><circle class="pedal-cal__arc" cx="120" cy="120" r="112" pathLength="100" /></svg>
+    </div>
+    <div class="pedal-cal__words">
+      <h2 id="pedalCalTitle"></h2>
+      <p id="pedalCalText"></p>
+      <ul id="pedalCalList" class="pedal-cal__list" hidden></ul>
+      <p id="pedalCalNote" class="pedal-cal__note" role="status"></p>
+    </div>
+    <footer class="pedal-cal__foot">
+      <button id="btnPedalCalNext" class="btn btn--filled" type="button"></button>
+      <button id="btnPedalCalRestart" class="pedal-cal__quiet" type="button"></button>
+    </footer>
+  </dialog>
   <div id="appDialog" class="app-dialog" hidden>
     <button id="appDialogBackdrop" class="app-dialog__backdrop" type="button" aria-label="Close dialog"></button>
     <div class="app-dialog__sheet" role="dialog" aria-modal="true" aria-labelledby="appDialogTitle" aria-describedby="appDialogBody">
@@ -1243,6 +1267,7 @@
   <script src="/js/pages/jetson.js"></script>
   <script src="/js/pages/jetson_setup.js"></script>
   <script src="/js/pages/pedal.js"></script>
+  <script src="/js/pages/pedal_calibration.js"></script>
   <script src="/js/pages/setting_device_render.js"></script>
   <script src="/js/pages/setting_device_network.js"></script>
   <script src="/js/pages/setting_device_actions.js"></script>

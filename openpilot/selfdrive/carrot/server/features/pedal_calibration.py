@@ -1,0 +1,631 @@
+"""Tools > comma pedal > calibration: the steps that make a firmware for this pedal in this car.
+
+For a GM car there is no firmware for. The driver unplugs the pedal, presses the accelerator, plugs the pedal back in and presses
+it again; this reads both (the engine computer over the OBD dongle, the pedal on CAN), lets selfdrive/pandad/pedal_cal.py make
+the tables and has them flashed. One worker thread does the current step. What was measured is kept on disk, so a page that was
+closed, a restarted server or the ignition going off costs at most the step it was in.
+"""
+from collections import deque
+import hmac
+import json
+import os
+import struct
+import threading
+import time
+
+from aiohttp import web
+
+from openpilot.common.swaglog import cloudlog
+from openpilot.selfdrive.carrot import obd_control as oc
+from openpilot.selfdrive.pandad import pedal_cal, pedal_flash
+from openpilot.selfdrive.pandad.pedal_cal import CalError
+from openpilot.system.manager import parked
+
+from . import pedal
+from .remote_support import STATE_KEY, response, validate_request
+
+# 'confirm' steps wait for the button, the others run by themselves.
+STEPS = ('power', 'off', 'unplug', 'direct', 'power_stock', 'stock_rest', 'stock_full', 'stock_half',
+         'off_pedal', 'refit', 'power_pedal', 'measure', 'raw_rest', 'raw_full', 'raw_half',
+         'fitted', 'check_rest', 'check_full', 'check_half', 'codes')
+CONFIRM = ('power', 'off', 'unplug', 'direct', 'power_stock', 'off_pedal', 'refit', 'power_pedal', 'measure')
+AGAIN = {'stock': 'stock_rest', 'raw': 'raw_rest', 'check': 'check_rest'}   # where a group of presses begins
+
+READ_S = 0.1          # of CAN at a time, while the dongle answers
+IGNITION_S = 12.      # until the car says what it is, which it does once a second
+ABSENT_S = 1.         # a pedal that is there speaks 50 times a second
+IDLE_S = 90.          # without a page the dongle goes back to its other work
+CONNECT_S = 30.
+HOLD_S = 2.           # this long still counts as a position
+MIN_SAMPLES = 8
+STEADY = 2.           # steps of 5 V / 255 a resting or fully pressed pedal may move by
+STEADY_HALF = 4.      # and a foot halfway
+SAME = 3.             # two full presses
+REST_SAME = 2.
+SETTLE_S = 3.
+SILENT_S = 3.         # without an answer from the dongle
+LOST_S = 1.5          # without the car's gear and engine
+BACK_S = 75.          # until openpilot is back after a flash
+OFF_S = 6.            # until the car is off
+MIN_VOLTS = 11.8
+DEAD = 150            # counts of a pedal that is powered but not on the accelerator, which gives 380 or more
+NOTHING = 10.         # steps without an accelerator on the car's plug
+PAIRS = 3000
+TRAVEL = 165.         # steps of a GM accelerator, until this one is known
+
+PEDAL_CODES = {f'P{number}' for number in (*range(2120, 2129), 2138)}   # the accelerator's two sensors
+
+
+class Ecm(oc.ElmLink):
+  """The dongle, talking to the engine computer. Reads only, but for '04', which clears the trouble codes at the end."""
+  INIT = ('ATE0', 'ATL0', 'ATS0', 'ATH0', 'ATSP6', 'ATCAF1', 'ATST32', 'ATAT1', 'ATSH7E0', 'ATCRA7E8')
+  BOTH, HIGH, LOW = '01494A1', '01491', '014A1'
+  ALLOWED = frozenset(('ATZ', *INIT, 'ATRV', 'ATSH7DF', BOTH, HIGH, LOW, '03', '07', '04'))
+
+  def __init__(self, sock, address=''):
+    super().__init__(sock, address)
+    self.both = None
+
+  def answer(self, text, wait=1.5):
+    """The answer's bytes, several frames put together; b'' for none."""
+    lines = [line.replace(' ', '').upper() for line in self.cmd(text, wait)]
+    if any(error in line for line in lines for error in oc.BUS_ERRORS):
+      raise OSError(f'{text}: {lines}')
+    parts = [line.split(':', 1)[1] for line in lines if ':' in line]
+    try:
+      if parts:
+        size = next(int(line, 16) for line in lines if ':' not in line and len(line) == 3)
+        return bytes.fromhex(''.join(parts))[:size]
+      return next((bytes.fromhex(line) for line in lines if len(line) % 2 == 0 and line[:2] == f'{int(text[:2], 16) + 0x40:02X}'), b'')
+    except (ValueError, StopIteration):
+      return b''
+
+  def tracks(self):
+    """(high, low) as the engine computer reads the two sensors, or None."""
+    if self.both is not False:
+      data = self.answer(self.BOTH)
+      if len(data) == 5 and data[1] == 0x49 and data[3] == 0x4a:
+        self.both = True
+        return data[2], data[4]
+      if self.both:
+        return None
+      self.both = False   # it takes only one at a time
+    high, low = self.answer(self.HIGH), self.answer(self.LOW)
+    return (high[2], low[2]) if high[1:2] == b'\x49' and low[1:2] == b'\x4a' and len(high) == len(low) == 3 else None
+
+  def codes(self):
+    """Stored and pending trouble codes of the engine computer."""
+    found = []
+    for mode in ('03', '07'):
+      data = self.answer(mode)
+      if len(data) < 2 or len(data) < 2 + 2 * data[1]:
+        raise CalError('codes_read', data.hex())
+      for a, b in zip(data[2:2 + 2 * data[1]:2], data[3:3 + 2 * data[1]:2], strict=False):
+        code = f"{'PCBU'[a >> 6]}{a >> 4 & 3}{a & 15:X}{b:02X}"
+        if code not in found:
+          found.append(code)
+    return found
+
+  def clear(self):
+    self.cmd('ATSH7DF')   # it takes this one only when everybody is asked
+    try:
+      return self.answer('04', 4.)[:1] == b'\x44'
+    finally:
+      self.cmd('ATSH7E0')
+
+  def volts(self):
+    try:
+      return float(self.cmd('ATRV')[0].upper().rstrip('V'))
+    except (IndexError, ValueError):
+      return None
+
+
+def open_ecm():
+  address = oc.saved_address(oc.ADDRESS_PATH)
+  if not address:
+    raise CalError('no_scanner')
+  return oc.dongle_connect(address, oc.saved_transport(oc.ADDRESS_PATH, address), link=Ecm)
+
+
+def ignition_on():
+  """None when nobody knows."""
+  state = parked.read_state(max_age=parked.STALE_S)
+  return bool(state.get('started') or state.get('ignition')) if state else None
+
+
+class Gone(Exception):
+  """Nobody looks any more, or it was told to do something else."""
+
+
+class Calibration:
+  def __init__(self, eyes, open_link=open_ecm, is_on=ignition_on):
+    self.eyes, self.open_link, self.is_on = eyes, open_link, is_on
+    self.mutex = threading.RLock()
+    self.thread = None
+    self.go = threading.Event()
+    self.turn = 0             # counts what was asked for, so a step notices that it is outdated
+    self.link = self.lease = None
+    self.seen = 0.            # by a page
+    self.car, self.pedal_at = {}, 0.
+    self.data = pedal_cal.session()
+    self.error, self.show = None, {}
+
+  # ***** the page *****
+
+  def view(self):
+    with self.mutex:
+      self.seen = time.monotonic()
+      step = self.data.get('step')
+      running = bool(self.thread and self.thread.is_alive())
+      error = self.error
+      if step in STEPS and step not in CONFIRM and not running and not error:
+        error = {'code': 'paused'}
+      return {'step': step or 'intro', 'index': STEPS.index(step) + 1 if step in STEPS else 0, 'total': len(STEPS),
+              'confirm': step in CONFIRM, 'busy': running and not error and (step not in CONFIRM or self.go.is_set()),
+              'error': error, 'touched': bool(self.data.get('touched')), 'codes': self.data.get('codes'),
+              'result': self.data.get('result'), 'scanner': bool(oc.saved_address(oc.ADDRESS_PATH)), **self.show}
+
+  def act(self, action):
+    """'' or why not."""
+    with self.mutex:
+      self.seen = time.monotonic()
+      step = self.data.get('step')
+      if pedal_flash.busy() or pedal_flash.request():
+        return 'running'
+      if action == 'next' and self.go.is_set() and not self.error:
+        return 'running'
+      if action == 'start':
+        self.data = {'version': 1, 'step': STEPS[0], 'touched': bool(self.data.get('touched'))}
+      elif action == 'again' and step in STEPS:
+        group = step.split('_')[0]
+        self.data['step'] = AGAIN.get(group, step) if '_' in step else step
+        if self.error and self.error.get('again'):
+          self.data['step'] = self.error['again']
+      elif action == 'clear' and step == 'codes':
+        self.data['clear'] = True
+      elif action != 'next' or step not in CONFIRM:
+        return 'step'
+      self.turn += 1
+      self.error, self.show = None, {}
+      self.save()
+      if action == 'start' or self.data['step'] != step and self.data['step'] in CONFIRM:   # its own button comes first
+        self.go.clear()
+        return ''
+      self.go.set()
+      if not (self.thread and self.thread.is_alive()):
+        self.thread = threading.Thread(target=self.work, name='pedal-calibration', daemon=True)
+        self.thread.start()
+      return ''
+
+  def stop(self, timeout=5.):
+    with self.mutex:
+      thread = self.thread
+      self.seen = float('-inf')
+      self.go.clear()
+    if thread:
+      thread.join(timeout)
+
+  def save(self):
+    pedal_flash.write(pedal_cal.SESSION, self.data, sync=True)
+
+  # ***** the worker *****
+
+  def work(self):
+    try:
+      while True:
+        while not self.go.wait(1.):
+          if time.monotonic() - self.seen > IDLE_S:
+            with self.mutex:
+              if not self.go.is_set():
+                self.thread = None
+                return
+          if self.link:
+            self.lend()
+            if time.monotonic() - self.checked > 8.:   # it falls asleep without a word
+              self.checked = time.monotonic()
+              try:
+                self.link.cmd('ATRV')
+              except OSError:
+                self.hang_up()
+        with self.mutex:
+          turn, step = self.turn, self.data['step']
+          self.mine = turn
+        try:
+          cloudlog.info(f'pedal calibration: {step}')
+          following = getattr(self, f'do_{step}')()
+          with self.mutex:
+            if turn != self.turn:
+              continue
+            self.data['step'] = following or STEPS[STEPS.index(step) + 1]
+            self.show = {}
+            self.save()
+            if self.data['step'] in CONFIRM or self.data['step'] not in STEPS:
+              self.go.clear()
+        except Gone:
+          with self.mutex:
+            if turn == self.turn:
+              self.go.clear()
+              self.error = {'code': 'paused'}
+        except Exception as error:
+          code = getattr(error, 'code', 'scanner' if isinstance(error, OSError) else 'unexpected')
+          cloudlog.warning(f'pedal calibration: {step}: {code} {error}')
+          if code == 'scanner':
+            self.hang_up()
+          with self.mutex:
+            if turn == self.turn:
+              self.go.clear()
+              self.error = {'code': code, 'detail': str(error)[:200], **({'again': error.again} if getattr(error, 'again', None) else {})}
+              self.show = {}
+    finally:
+      self.hang_up()
+
+  checked = 0.
+  mine = 0
+
+  def alive(self):
+    if self.turn != self.mine or time.monotonic() - self.seen > IDLE_S:
+      raise Gone
+
+  def lend(self):
+    """obd_control lets go of the dongle while this file is fresh."""
+    try:
+      with open(oc.LENT_PATH + '.new', 'w') as f:
+        f.write(f'{time.monotonic():.2f}')
+      os.replace(oc.LENT_PATH + '.new', oc.LENT_PATH)
+    except OSError:
+      pass
+
+  def hang_up(self):
+    if self.link:
+      self.link.close()
+    if self.lease:
+      self.lease.close()
+    self.link = self.lease = None
+    try:
+      os.unlink(oc.LENT_PATH)
+    except OSError:
+      pass
+
+  def scanner(self):
+    """Connected, whoever had the dongle before."""
+    if not oc.saved_address(oc.ADDRESS_PATH):
+      raise CalError('no_scanner')
+    end = time.monotonic() + CONNECT_S
+    while True:
+      self.alive()
+      self.lend()
+      try:
+        if self.link is None:
+          self.lease = self.lease or oc.dongle_lock(oc.ADDRESS_PATH, exclusive=True)
+          self.link = self.open_link()
+        self.link.cmd('ATRV')
+        self.checked = time.monotonic()
+        return self.link
+      except OSError as error:   # BlockingIOError too: obd_control still hands its lamps back
+        lease, self.lease = self.lease, None
+        if self.link:
+          self.link.close()
+        self.link = None
+        if lease:
+          lease.close()
+        if time.monotonic() > end:
+          raise CalError('scanner', str(error)) from error
+        time.sleep(0.7)
+
+  def look(self, frames):
+    """Takes in what the car sent. Returns the pedal's newest input counts [(time, first, second)]."""
+    pairs = []
+    for when, address, data in frames:
+      if address == pedal_flash.SENSOR:
+        self.pedal_at = when
+        pairs.append((when, *struct.unpack('>HH', data[:4])))
+      else:
+        self.car[address] = (when, data)
+    return pairs
+
+  def in_park(self):
+    now = time.monotonic()
+    code = pedal_flash.blocked(self.car, now)
+    if code != 'off':
+      self.car_at = now
+    if code and (code != 'off' or now - self.car_at > LOST_S):
+      raise CalError(code)
+
+  car_at = 0.
+
+  def ignition(self, pedal_there):
+    """After the driver turned the power on: in P, engine off, the same car, and the pedal on the accelerator or out of the way."""
+    self.show = {'phase': 'car'}
+    self.car, self.pedal_at, code = {}, 0., 'off'
+    end = time.monotonic() + IGNITION_S
+    while time.monotonic() < end:
+      self.alive()
+      self.look(self.eyes.frames(READ_S).result())
+      code = pedal_flash.blocked(self.car, time.monotonic()) or ('' if pedal_cal.car_mark(self.car) else 'vin')
+      if code in ('drive', 'engine') or not code and (self.pedal_at or not pedal_there):
+        break
+    if code:
+      raise CalError(code)
+    self.car_at = time.monotonic()
+    mark = pedal_cal.car_mark(self.car)
+    if self.data.setdefault('car', mark) != mark:
+      raise CalError('car')
+    if pedal_there and not self.pedal_at:
+      raise CalError('pedal_absent')
+    end = time.monotonic() + ABSENT_S
+    while not pedal_there and time.monotonic() < end:   # still on the harness box alone it says next to nothing
+      if any(max(pair[1:]) > DEAD for pair in self.look(self.eyes.frames(READ_S).result())):
+        raise CalError('pedal_there')
+    self.show = {'phase': 'scanner'}
+    link = self.scanner()
+    end = time.monotonic() + 8.
+    while (tracks := link.tracks()) is None:
+      self.alive()
+      self.lend()
+      if time.monotonic() > end:
+        raise CalError('ecm')
+      time.sleep(0.3)
+    if tracks[0] < NOTHING:
+      raise CalError('no_accelerator')
+    volts = link.volts()
+    if volts is not None and volts < MIN_VOLTS:
+      raise CalError('battery', f'{volts:.1f} V')
+    return tracks
+
+  def do_power(self):
+    self.ignition(True)
+    self.data['low_first'] = pedal_cal.vin(self.car).startswith(pedal_cal.LOW_FIRST)
+
+  def do_off(self):
+    """Asks once more when the car is still on. No more than that: some commas have no power, and no page, while it is off."""
+    self.show = {'phase': 'off'}
+    end = time.monotonic() + OFF_S
+    while self.is_on() and not self.data.get('told'):
+      self.alive()
+      if time.monotonic() > end:
+        self.data['told'] = True
+        raise CalError('still_on')
+      time.sleep(0.2)
+    self.data.pop('told', None)
+
+  do_off_pedal = do_off
+
+  def do_unplug(self):
+    pass
+
+  def do_direct(self):
+    pass
+
+  def do_power_stock(self):
+    self.ignition(False)
+
+  def do_refit(self):
+    pass
+
+  def do_power_pedal(self):
+    self.ignition(True)
+
+  def hold(self, low, high, steady, done=0., share=1., phase='hold'):
+    """Waits until the pedal stands still between low and high. Returns what the engine computer and the pedal read meanwhile."""
+    link = self.scanner()
+    window, pairs = deque(), deque(maxlen=4000)
+    answered = self.car_at = time.monotonic()
+    while True:
+      self.alive()
+      self.lend()
+      reading = self.eyes.frames(READ_S)   # both at the same time
+      before = time.monotonic()
+      tracks = link.tracks()
+      now = time.monotonic()
+      new = self.look(reading.result())
+      pairs.extend(new)
+      for pair in new:   # only on the way: a foot that rests somewhere adds nothing
+        if not self.pairs or abs(pair[1] + pair[2] - sum(self.pairs[-1])) >= 4:
+          self.pairs.append(pair[1:])
+      self.in_park()
+      if tracks is None:
+        if now - answered > SILENT_S:
+          raise CalError('ecm')
+        continue
+      answered = self.checked = now
+      window.append(((before + now) / 2, *tracks))
+      if not low <= tracks[0] <= high:
+        window.clear()
+      while window and max(value[1] for value in window) - min(value[1] for value in window) > steady:
+        window.popleft()
+      while len(window) > MIN_SAMPLES and window[-1][0] - window[1][0] >= HOLD_S:
+        window.popleft()
+      still = window[-1][0] - window[0][0] if window else 0.
+      bottom = self.bottom if self.bottom is not None else tracks[0]
+      hint = 'lighter' if tracks[0] > high else 'deeper' if bottom + 15 < tracks[0] < low else None
+      self.show = {'phase': phase, 'press': round(min(100., max(0., 100 * (tracks[0] - bottom) / self.travel))), 'count': self.count,
+                   'progress': round(done + share * min(1., still / HOLD_S), 2), 'hint': hint}
+      if still >= HOLD_S and len(window) >= MIN_SAMPLES:
+        start, stop = window[0][0], window[-1][0]
+        value = {name: sum(item[index] for item in window) / len(window) for index, name in ((1, 'high'), (2, 'low'))}
+        inside = [pair for pair in pairs if start <= pair[0] <= stop]
+        if inside:
+          value['x'] = [sum(pair[index] for pair in inside) / len(inside) for index in (1, 2)]
+        return value
+
+  bottom, travel = None, TRAVEL
+  pairs = deque(maxlen=PAIRS)
+
+  def rest(self, limits):
+    self.bottom, self.pairs = None, deque(maxlen=PAIRS)
+    self.count = 0
+    return self.hold(*limits, STEADY)
+
+  def release(self, rest, done):
+    """The foot is off again, and the pedal back where it was."""
+    value = self.hold(0, rest['high'] + 15, STEADY, done, 0., 'release')
+    if abs(value['high'] - rest['high']) > REST_SAME:
+      raise CalError('rest', f"{rest['high']:.1f} and then {value['high']:.1f}")
+
+  def full(self, rest, travel):
+    """Presses to the floor until the two deepest agree."""
+    self.bottom, self.travel, self.count = rest['high'], travel, 0
+    found = []
+    while True:
+      done = 0.5 * min(1, len(found))
+      found.append(self.hold(rest['high'] + 0.55 * travel, 255, STEADY, done, 0.5))
+      self.count = len(found)
+      found.sort(key=lambda value: -value['high'])
+      self.release(rest, min(1., 0.5 * len(found)))
+      if len(found) > 1 and found[0]['high'] - found[1]['high'] <= SAME:
+        return found[0]
+      if len(found) > 5:
+        raise CalError('full')
+
+  count = 0
+
+  def half(self, rest, full):
+    self.count = 0
+    self.bottom, self.travel = rest['high'], full['high'] - rest['high']
+    return self.hold(rest['high'] + 0.3 * self.travel, rest['high'] + 0.7 * self.travel, STEADY_HALF)
+
+  def keep(self, group, name, value):
+    self.data.setdefault(group, {})[name] = value
+
+  def do_stock_rest(self):
+    value = self.rest((NOTHING, 130.))
+    if not pedal_cal.inside(value['high'], pedal_cal.REST):
+      raise CalError('rest_high', f"{value['high']:.1f}")   # a foot, or the pedal still in between
+    self.keep('stock', 'rest', value)
+
+  def do_stock_full(self):
+    self.keep('stock', 'full', self.full(self.data['stock']['rest'], TRAVEL))
+
+  def do_stock_half(self):
+    stock = self.data['stock']
+    self.keep('stock', 'half', self.half(stock['rest'], stock['full']))
+    pedal_cal.check_stock(stock)
+
+  def touch(self, key):
+    """What was on the pedal is gone, from the moment the flasher notes it."""
+    if not self.data.get('touched') and (pedal_flash.read(pedal_flash.RECORD) or {}).get('image') == key:
+      self.data['touched'] = True
+      self.save()
+
+  def flash(self, key):
+    self.show = {'phase': 'flash', 'percent': None}
+    if not pedal_flash.ask(key):
+      raise CalError('running')
+    while (status := pedal.job() or {}).get('state') == 'running':
+      self.lend()
+      self.seen = max(self.seen, time.monotonic() - IDLE_S / 2)   # not left halfway
+      self.show = {'phase': 'flash', 'stage': status.get('stage'), 'percent': status.get('percent') if status.get('stage') == 'write' else None}
+      self.touch(key)
+      time.sleep(0.2)
+    self.touch(key)
+    if status.get('state') != 'done':
+      raise CalError(status.get('code') or 'unexpected', status.get('detail') or '')
+    self.show = {'phase': 'back'}
+    end, self.pedal_at, self.car = time.monotonic() + BACK_S, 0., {}
+    while not (self.pedal_at and not pedal_flash.blocked(self.car, time.monotonic())):
+      self.lend()
+      self.look(self.eyes.frames(READ_S).result())
+      if time.monotonic() > end:
+        raise CalError('pedal_absent')
+    self.scanner()
+
+  def do_measure(self):
+    self.ignition(True)
+    self.flash(pedal_cal.MEASURE)
+
+  def do_raw_rest(self):
+    self.data['raw'] = {}
+    self.keep('raw', 'rest', self.rest((0, 110)))
+
+  def do_raw_full(self):
+    stock, rest = self.data['stock'], self.data['raw']['rest']
+    share = min(1.2, max(0.4, rest['high'] / stock['rest']['high']))   # what passes through the pedal, for the whole way too
+    self.keep('raw', 'full', self.full(rest, share * (stock['full']['high'] - stock['rest']['high'])))
+    self.keep('raw', 'pairs', list(self.pairs))
+
+  def do_raw_half(self):
+    raw = self.data['raw']
+    self.keep('raw', 'half', self.half(raw['rest'], raw['full']))
+    try:
+      if any('x' not in raw[name] for name in ('rest', 'half', 'full')):
+        raise CalError('pedal_absent')
+      self.data['fit'] = pedal_cal.fit(self.data['stock'], raw, not self.data.get('low_first'))
+    except CalError as error:
+      error.again = 'raw_rest'
+      raise
+
+  def do_fitted(self):
+    self.flash(pedal_cal.FITTED)
+
+  def do_check_rest(self):
+    self.data['check'] = {}
+    self.keep('check', 'rest', self.rest((0, 110)))
+
+  def do_check_full(self):
+    stock = self.data['stock']
+    self.keep('check', 'full', self.full(self.data['check']['rest'], stock['full']['high'] - stock['rest']['high']))
+
+  def do_check_half(self):
+    check = self.data['check']
+    self.keep('check', 'half', self.half(check['rest'], check['full']))
+    if 'x' not in check['full']:
+      raise CalError('pedal_absent')
+    off = pedal_cal.judge(self.data['stock'], check)
+    first, second = check['full']['x']
+    if (first < second) != bool(self.data.get('low_first')):   # as openpilot reads it
+      off['order'] = round(first - second)
+    if off:
+      error = CalError('mismatch', json.dumps(off))
+      error.again = 'measure'
+      raise error
+
+  def do_codes(self):
+    """Unplugging and flashing left codes of the accelerator, and their warning light: they go. The others would go with them, so
+    then the driver decides."""
+    self.show = {'phase': 'codes'}
+    link = self.scanner()
+    codes, allowed = link.codes(), self.data.pop('clear', False)
+    clear = bool(set(codes) & PEDAL_CODES) and (allowed or set(codes) <= PEDAL_CODES)
+    if clear:
+      if not link.clear():
+        raise CalError('codes_clear')
+      time.sleep(SETTLE_S)   # a fault that is still there comes back at once
+      codes = link.codes()
+    self.data['codes'] = codes
+    if set(codes) & PEDAL_CODES:
+      raise CalError('codes_back' if clear else 'codes_other', ' '.join(codes))
+    self.data['result'] = {'gain': self.data['fit']['gain'], 'stock': self.data['stock'], 'check': self.data['check']}
+    self.data['touched'] = False
+    return 'done'
+
+
+CALIBRATION = web.AppKey('pedal_calibration', Calibration)
+
+
+async def get_status(request):
+  tailnet = validate_request(request, jetson=True)
+  state = request.app[STATE_KEY]
+  return response({'ok': True, 'csrf': state.jetson_csrf if tailnet else state.csrf, **request.app[CALIBRATION].view()})
+
+
+async def action(request):
+  tailnet = validate_request(request, mutate=True, jetson=True)
+  state = request.app[STATE_KEY]
+  if not hmac.compare_digest(request.headers.get('X-HL-CSRF', ''), state.jetson_csrf if tailnet else state.csrf):
+    raise web.HTTPForbidden(text='Refresh this page before continuing.')
+  if request.content_type != 'application/json' or (request.content_length or 0) > 1024:
+    raise web.HTTPBadRequest(text='Expected a small JSON request.')
+  try:
+    body = json.loads(await request.content.read(1025))
+    if set(body) != {'action'} or body['action'] not in ('start', 'next', 'again', 'clear'):
+      raise ValueError
+  except (ValueError, TypeError):
+    raise web.HTTPBadRequest(text='Invalid operation.') from None
+  code = request.app[CALIBRATION].act(body['action'])
+  return response({'ok': False, 'code': code, 'error': code}, 409) if code else response({'ok': True})
+
+
+def register(app):
+  app[CALIBRATION] = Calibration(pedal.EYES)
+  app.router.add_get('/api/pedal/calibration', get_status)
+  app.router.add_post('/api/pedal/calibration', action)

@@ -21,6 +21,8 @@ import struct
 import threading
 import time
 
+from openpilot.selfdrive.pandad import pedal_cal
+
 FOLDER = Path(__file__).resolve().parent / 'pedal_fw'
 # For the car that says so itself, from character 2 of its VIN and by character 10, the model year. Only what was measured on a real
 # car: another model or year may need another calibration. car: how its fingerprint begins, for before it has said so.
@@ -117,7 +119,19 @@ def image_for(frames):
   return True, next((key for key, image in IMAGES.items() if text.startswith(image['vin']) and text[8] in image['years']), None)
 
 
+def fits(key, frames):
+  """Whether these newest frames are from the car that this image is for."""
+  if key in pedal_cal.IMAGES:
+    return pedal_cal.is_car(frames)
+  return image_for(frames)[1] == key
+
+
 def load(key):
+  if key in pedal_cal.IMAGES:
+    try:
+      return pedal_cal.image(key)
+    except Exception as error:
+      raise PedalError('image', str(error)) from error
   image = IMAGES.get(key)
   if not image:
     raise PedalError('image', 'unknown image')
@@ -241,7 +255,7 @@ class Link:
     code = blocked(self.car, time.monotonic())
     if code:
       raise PedalError(code)
-    if key and image_for(self.car)[1] != key:
+    if key and not fits(key, self.car):
       raise PedalError('car')
 
   def frame(self, address, timeout):
@@ -480,7 +494,7 @@ def _run(job, serials, open_panda):
     begun = bool(state)
     try:
       if state or was:
-        write(RECORD, {'image': key, 'state': state} if state else was, sync=True)
+        write(RECORD, {'image': key, 'state': state, **pedal_cal.of_car(key)} if state else was, sync=True)
       else:
         RECORD.unlink(missing_ok=True)
     except OSError:

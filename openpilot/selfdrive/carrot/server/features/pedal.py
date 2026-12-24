@@ -3,6 +3,7 @@ import asyncio
 from concurrent.futures import ThreadPoolExecutor
 import hmac
 import json
+import os
 import struct
 import time
 
@@ -11,7 +12,8 @@ from aiohttp import web
 import openpilot.cereal.messaging as messaging
 from openpilot.cereal import car
 from openpilot.common.params import Params
-from openpilot.selfdrive.pandad import pedal_flash
+from openpilot.selfdrive.carrot import obd_control
+from openpilot.selfdrive.pandad import pedal_cal, pedal_flash
 from openpilot.system.manager import parked
 
 from .remote_support import STATE_KEY, response, validate_request
@@ -20,6 +22,7 @@ LOOK_S = 0.35
 VIN_S = 2.5     # until the car has said what it is, the first time
 STUCK_S = 30.   # a running flash reports far more often
 BUSES = (0, 4, 8)   # bus 0 of each panda
+CAL_ANY = '/data/hl-pedal-cal-any'   # for testing: offers the calibration although there is a firmware
 
 
 class Eyes:
@@ -30,6 +33,26 @@ class Eyes:
     self.sock = None
     self.seen = False    # a pedal, since this server started: the comma has no power on the way to another car
     self.known, self.image, self.bus = False, None, None
+    self.mark = None     # of the car
+
+  def frames(self, seconds):
+    """A future with [(time, address, data)]: the pedal's and what the car says about itself. For the calibration, which asks
+    again before anything gets lost."""
+    return self.pool.submit(self._frames, seconds)
+
+  def _frames(self, seconds):
+    if self.sock is None:
+      self.sock = messaging.sub_sock('can', timeout=100)
+    found, end = [], time.monotonic() + seconds
+    while time.monotonic() < end:
+      for event in messaging.drain_sock(self.sock, wait_for_one=True):
+        for item in event.can:
+          if item.src not in BUSES or item.address not in (pedal_flash.SENSOR, pedal_flash.GEAR, pedal_flash.ENGINE, *pedal_flash.VIN):
+            continue
+          data = bytes(item.dat)
+          if pedal_flash.sensor_ok(data) if item.address == pedal_flash.SENSOR else len(data) == 8:
+            found.append((time.monotonic(), item.address, data))
+    return found
 
   async def look(self):
     return await asyncio.get_running_loop().run_in_executor(self.pool, self._look)
@@ -56,6 +79,7 @@ class Eyes:
       known, image = pedal_flash.image_for(frames.get(bus, {}))
       if known:
         self.known, self.image, self.bus = True, image, bus
+        self.mark = pedal_cal.car_mark(frames[bus])
     if bus is not None and bus != self.bus:
       self.known, self.image = False, None
     code = pedal_flash.blocked(frames.get(bus, {}), time.monotonic())
@@ -98,21 +122,33 @@ def ready():
   return '' if state.get('parked') and state.get('allowed') else 'drive'
 
 
+def any_car(path=None):
+  return os.path.exists(path or CAL_ANY)
+
+
 async def status():
   running, record = job(), pedal_flash.read(pedal_flash.RECORD)
   live, code = None, ready()
-  if not code and not (running and running.get('state') == 'running'):
+  if not code and not (running and running.get('state') == 'running') and not obd_control.lent():   # the calibration looks itself
     live, code = await EYES.look()
     code = code or ready()   # that took a moment
   name, fitted = await asyncio.to_thread(last_start)
   known, image = EYES.known, EYES.image
   if not known and name:   # A car there is no image for does not have to stand in P to hear that
     known = not any(name.startswith(value['car']) for value in pedal_flash.IMAGES.values())
-  if record and known and record.get('image') != image:
+  session = pedal_cal.session()
+  if EYES.mark and session.get('car') not in (None, EYES.mark):
+    session = {}
+  if record and record.get('image') in pedal_cal.IMAGES:
+    record = record if record.get('car') == session.get('car', '') else None
+  elif record and known and record.get('image') != image:
     record = None   # from another car
-  there = bool(live or fitted or record and record.get('state') == 'unfinished')
+  step, testing = session.get('step'), await asyncio.to_thread(any_car)
+  there = bool(live or fitted or step and step != 'done' or record and record.get('state') == 'unfinished')
+  offered = known and (not image and (EYES.known or obd_control.is_gm(name)) or testing)
   return {'connected': bool(there or running or EYES.seen), 'known': known, 'image': image, 'ready': code or ('' if there else 'absent'),
-          'live': live, 'job': running, 'record': record}
+          'live': live, 'job': running, 'record': record,
+          'calibration': {'step': step, 'touched': bool(session.get('touched'))} if offered or step else None}
 
 
 async def get_status(request):

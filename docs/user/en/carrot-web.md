@@ -464,7 +464,7 @@ Good to know when making the SSD:
 
 In a car with a comma pedal, **Tools → Comma pedal** shows whether the two sensors agree and flashes the firmware made for that car. There is no need to take the pedal out, and no DFU key or computer: the comma flashes it over the car's CAN. Cars without a pedal do not show this item.
 
-So far only the Bolt EUV 2022-23 and the Traverse 2022-23 can be flashed. The Bolt EUV was only checked as sold in Korea; the North American one cannot be flashed yet. The firmware is picked from the model and year the car itself reports, so there is nothing to choose. Other cars show **There is no verified firmware for this car** and no flash button.
+So far only the Bolt EUV 2022-23 and the Traverse 2022-23 can be flashed. The Bolt EUV was only checked as sold in Korea; the North American one cannot be flashed yet. The firmware is picked from the model and year the car itself reports, so there is nothing to choose. Other cars show **There is no verified firmware for this car** and no flash button. Those can be fitted with **Calibrate the comma pedal** below.
 
 1. In P, turn the car's power on without starting the engine. With the car off the pedal has no power and cannot be flashed.
 2. Press **Flash the firmware** and confirm. Keep your foot off the accelerator. In a Traverse it took a little over 10 seconds.
@@ -479,6 +479,27 @@ Good to know:
 - It does not flash out of P, with the engine running, with the battery below 11 V, or when the model and year do not fit. The comma checks all of this in the car before flashing, and P, engine and battery once more right before erasing.
 - A pedal whose bootloader does not take this firmware is left alone: it stops before erasing.
 - Above 10% difference between the two sensors the car may report a pedal fault.
+
+### Calibrate the comma pedal
+
+In a Chevrolet with a comma pedal but no verified firmware, the pedal card shows **Calibrate the pedal** at the bottom. It measures the car's own accelerator through the OBD scanner, then builds and flashes firmware that makes the comma pedal give the same voltages. The page leads you through 20 steps, one at a time. It takes about 10 minutes.
+
+You need an OBD scanner that is set up in Carrot Web. Park on level ground in P. The engine stays off all the way, only the power is turned on.
+
+1. **Getting ready**: turn the car off and take the comma pedal out completely: the connector coming from the car, the connector on the accelerator and the cable to the harness box. Then plug the connector coming from the car straight into the accelerator.
+2. **Measuring the car's own pedal**: turn only the power on. It measures with your foot off, pressed to the floor and pressed halfway.
+3. **Connecting the comma pedal**: turn the power off and put the comma pedal back on all three connectors. With the power on, firmware for measuring is flashed.
+4. **Measuring the comma pedal**: press the same positions again.
+5. **Flashing**: the firmware for this car is built and flashed.
+6. **Checking the result**: press the same positions once more. If it differs from the car's own accelerator it is fitted again, otherwise the two readings are shown next to each other. Trouble codes that came from the pedal are cleared by themselves, and it checks that they stay away.
+
+Good to know:
+
+- **Do not drive** between the first flash and the end. If you stop in the middle, the card says so too, and you can go on from there.
+- If the comma pedal is not completely out, the car's connector is not in, or the engine is running, that step stops and says what to do. If the accelerator's sensors are not like those of other Chevrolets, it ends before the pedal is touched.
+- If there are trouble codes that have nothing to do with the pedal, it asks once before clearing.
+- Other features that use the OBD scanner, such as the turn signals, pause meanwhile.
+- The firmware can only be flashed in the car it was made for.
 
 ### Jetson update
 

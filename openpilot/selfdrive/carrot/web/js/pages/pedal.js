@@ -24,15 +24,19 @@ function pedalActive() {
 
 /* One description for both the row and the opened panel. */
 function pedalView(value, failure) {
-  const job = value?.job;
+  const calibration = value?.calibration;
+  // What a calibration flashed is its own business (pedal_calibration.js) unless it runs, or left the panda open
+  const job = ["measure", "fitted"].includes(value?.job?.image) && value.job.state !== "running" && value.job.code !== "open" ? null : value?.job;
   if (job?.state === "running") {
     return { kind: "job", title: pedalText(`stage_${job.stage}`, job.stage), percent: job.stage === "write" ? job.percent : null };
   }
   if (job?.code === "open") return { kind: "error", title: pedalReason("open") };
+  if (calibration?.touched) return { kind: "error", title: pedalText("cal_unfinished", "The calibration is not finished. Do not drive") };
   if (failure) return { kind: "error", title: pedalReason(failure) };
   if (job?.state === "done") return { kind: "done", title: pedalText("done", "The firmware is on the pedal") };
   if (value?.record?.state === "unfinished") return { kind: "error", title: pedalText("unfinished", "The firmware is not complete. Flash it again"), code: job?.code };
   if (job?.state === "error") return { kind: "error", title: pedalReason(job.code) };
+  if (calibration?.step === "done" && value.record?.image === "fitted") return { kind: "idle", title: pedalText("cal_fitted", "Has the firmware made for this car") };
   if (value?.known && !value.image) return { kind: "idle", title: pedalText("no_image", "There is no verified firmware") };
   return { kind: "idle", title: value?.live ? pedalText("connected", "Connected") : pedalText("known", "Fitted to this car") };
 }
@@ -71,7 +75,7 @@ function renderPedalPanel(panel) {
     nodes.push(pedalElement("p", bad ? "jetson-setup__title--error" : "", text(bad ? "sensors_bad" : "sensors_good", "Difference between the two sensors: {off}%", { off })));
   }
   if (!value.image) {
-    nodes.push(pedalElement("p", "", value.known ? text("no_image", "There is no verified firmware") : pedalReason(value.ready || "unknown")));
+    if (view.kind !== "idle" || !value.calibration) nodes.push(pedalElement("p", "", value.known ? text("no_image", "There is no verified firmware") : pedalReason(value.ready || "unknown")));
   } else {
     nodes.push(pedalElement("p", "", text("image", "{name} firmware", { name: text(`image_${value.image.replaceAll("-", "_")}`, value.image) })));
     if (value.ready) nodes.push(pedalElement("p", "", pedalReason(value.ready)));
@@ -95,6 +99,10 @@ function renderPedal() {
   document.getElementById("pedalLabel").textContent = pedalText("firmware", "Pedal firmware");
   document.getElementById("pedalSub").textContent = view.percent != null ? `${view.title} · ${view.percent}%` : view.title;
   document.getElementById("btnPedal").setAttribute("aria-expanded", String(open));
+  const { calibration } = value;
+  document.getElementById("pedalCalRow").hidden = !calibration;
+  document.getElementById("btnPedalCal").textContent = pedalText(!calibration || calibration.step == null ? "cal_open" : calibration.step === "done" ? "cal_again" : "cal_resume");
+  document.getElementById("btnPedalCal").disabled = value.job?.state === "running" && !["measure", "fitted"].includes(value.job.image);
   const panel = document.getElementById("pedalPanel");
   panel.hidden = !open;
   if (!open) return;

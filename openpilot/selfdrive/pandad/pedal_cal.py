@@ -1,0 +1,245 @@
+"""Makes the firmware for a comma pedal in a car nobody measured one in yet (Carrot Web, "pedal calibration").
+
+What the car gets to see is measured, not assumed: the engine computer says over OBD which voltages arrive from the accelerator's
+two sensors (mode 01 PID 49 and 4A, one step is 5 V / 255), first with the stock plug, then through the pedal. The pedal has a
+firmware for that second part which passes both sensors on 1:1 and reports them, so one press gives both its input and what
+its output becomes at the engine computer. From these come two tables, input to output, that make the car see its own accelerator.
+
+table.bin is BearTech's bolt22-23_pedal_avg app, which drives in cars, with its two calibration formulas replaced by a table
+lookup (made by make_table.py in bolt-euv-pedal-fw). Everything else, like the averaging, CAN and the timeout, is untouched.
+"""
+import base64
+import hashlib
+import json
+from pathlib import Path
+import struct
+
+BASE = Path(__file__).resolve().parent / 'pedal_fw' / 'table.bin'
+BASE_SHA256 = '39e80ae053c575150ce2ae6135b3f3842c79fad9a2a1bd3885f8d9a6b826eea0'
+KEY = Path(__file__).resolve().parents[3] / 'panda' / 'certs' / 'debug'   # public on purpose; the pedal's bootloader takes it
+KNOTS, STEP = 129, 32                 # of 12 bit ADC counts
+TABLES = -8 - 4 * KNOTS               # before the version at the end
+SWAP = ((0x414, '6769', 'a769'), (0x416, 'a669', '6669'),               # 0x201: which channel comes first
+        (0x396, 'abf80c90', 'abf80e90'), (0x39a, 'abf80ec0', 'abf80cc0'))   # 0x200: the same for the command
+FULL_SCALE = 4095
+
+MEASURE, FITTED = IMAGES = ('measure', 'fitted')   # for pedal_flash
+SESSION = Path('/data/hl-pedal-cal.json')           # how far it is, what was measured and the tables
+VIN = (0x514, 0x4e1)      # GM: characters 2 to 9 and 10 to 17
+LOW_FIRST = ('GNE',)      # VIN from character 2. openpilot has the Traverse's low sensor first on CAN, and GM's others' last
+
+# One DAC count is 1.61 mV at the engine computer in every pedal measured, 0.082 of its steps
+GAIN = (0.070, 0.095)
+OFFSET = 12.        # steps
+MATCH = 2.          # steps a straight line may miss the half pressed pedal by
+# GM's accelerators read 0.94 to 1.04 V at rest and 4.1 to 4.3 V pressed. Much else is a pedal that is still in between
+REST = (40., 66.)   # steps
+FULL = (185., 240.)
+TRAVEL = 130.
+RATIO = (0.45, 0.55)      # of the two sensors' travel, GM's 2:1
+SLOPE = (0.7, 2.3)        # output per input count
+BINS = 12
+
+
+class CalError(Exception):
+  def __init__(self, code, detail=''):
+    super().__init__(detail or code)
+    self.code = code
+
+
+# ***** the car and what is known about its pedal *****
+
+def vin(frames):
+  text = b''.join(frames[address][1] for address in VIN if address in frames)
+  return text.decode() if len(text) == 16 and text.isalnum() else None
+
+
+def car_mark(frames):
+  """Tells cars apart without keeping the VIN."""
+  text = vin(frames)
+  return hashlib.sha256(text.encode()).hexdigest()[:16] if text else None
+
+
+def session():
+  try:
+    value = json.loads(SESSION.read_text())
+    return value if isinstance(value, dict) and value.get('version') == 1 else {}
+  except (OSError, ValueError):
+    return {}
+
+
+def is_car(frames):
+  mark = car_mark(frames)
+  return mark is not None and mark == session().get('car')
+
+
+def of_car(key):
+  return {'car': session().get('car')} if key in IMAGES else {}
+
+
+def image(key):
+  if key == MEASURE:
+    return through()
+  made = session().get('fit') or {}
+  return build(*made['tables'], made['swap'])
+
+
+# ***** firmware *****
+
+def _private_key():
+  """n and d of the PKCS#1 key, without a crypto library."""
+  der = base64.b64decode(''.join(line for line in KEY.read_text().splitlines() if '-----' not in line))
+  values, at = [], 0
+  def head(at):
+    size, at = der[at + 1], at + 2
+    if size & 0x80:
+      size, at = int.from_bytes(der[at:at + (size & 0x7f)], 'big'), at + (size & 0x7f)
+    return size, at
+  _, at = head(at)
+  while at < len(der) and len(values) < 4:   # version, n, e, d
+    size, at = head(at)
+    values.append(int.from_bytes(der[at:at + size], 'big'))
+    at += size
+  return values[1], values[3]
+
+
+def sign(app):
+  n, d = _private_key()
+  digest = b'\x00\x01' + b'\xff' * 0x69 + b'\x00' + hashlib.sha1(app[4:]).digest()
+  return app + pow(int.from_bytes(digest, 'big'), d, n).to_bytes(128, 'big')
+
+
+def build(first, second, swap=False):
+  """The signed app. first and second are the tables of ADC10 and ADC11; swap reports and takes ADC11 first on CAN."""
+  app = bytearray(BASE.read_bytes())
+  if hashlib.sha256(app).hexdigest() != BASE_SHA256:
+    raise CalError('image', 'damaged image')
+  for table in (first, second):
+    if len(table) != KNOTS or min(table) < 0 or max(table) > FULL_SCALE + 1 or any(b < a for a, b in zip(table, table[1:], strict=False)):
+      raise CalError('image', 'bad table')
+  app[TABLES:-8] = struct.pack(f'<{2 * KNOTS}H', *first, *second)
+  if swap:
+    for at, old, new in SWAP:
+      old, new = bytes.fromhex(old), bytes.fromhex(new)
+      if app[at:at + len(old)] != old:
+        raise CalError('image', 'unexpected code')
+      app[at:at + len(new)] = new
+  return sign(bytes(app))
+
+
+def through():
+  """Both sensors as they are, for measuring."""
+  return build(*[[STEP * knot for knot in range(KNOTS)]] * 2)
+
+
+# ***** the fit *****
+
+def line(points):
+  """Least squares y = gain * x + offset."""
+  mx, my = (sum(point[axis] for point in points) / len(points) for axis in (0, 1))
+  spread = sum((x - mx) ** 2 for x, _ in points)
+  if spread <= 0:
+    raise CalError('travel', 'no travel')
+  gain = sum((x - mx) * (y - my) for x, y in points) / spread
+  return gain, my - gain * mx
+
+
+def inside(value, limits):
+  return limits[0] <= value <= limits[1]
+
+
+def check_stock(stock):
+  """The car's own sensors: rest, half and full, each {'high', 'low'} in steps. Returns low = gain * high + offset."""
+  rest, half, full = (stock[name] for name in ('rest', 'half', 'full'))
+  if not inside(rest['high'], REST) or not inside(full['high'], FULL) or full['high'] - rest['high'] < TRAVEL:
+    raise CalError('stock', f"{rest['high']:.1f} to {full['high']:.1f}")
+  gain, offset = line([(value['high'], value['low']) for value in (rest, half, full)])
+  if not inside(gain, RATIO) or any(abs(gain * value['high'] + offset - value['low']) > MATCH for value in (rest, half, full)):
+    raise CalError('stock', f'low = {gain:.3f} * high + {offset:.1f}')
+  return gain, offset
+
+
+def curve(pairs, low, high):
+  """What the high sensor reads at each reading of the low one: [(low, high)], rising, from rest to full. pairs: what the pedal
+  saw on the way. low and high: (rest, full)."""
+  width = (low[1] - low[0]) / BINS
+  bins = [[] for _ in range(BINS)]
+  for a, b in pairs:
+    index = int((a - low[0]) // width)
+    if 0 <= index < BINS:
+      bins[index].append((a, b))
+  points = [(low[0], high[0])]
+  missed = 0
+  for index, found in enumerate(bins):
+    if len(found) < 3:
+      missed += 1
+      if missed > 3:
+        raise CalError('slower', f'nothing seen around {low[0] + index * width:.0f}')
+      continue
+    missed = 0
+    x, y = (sorted(value[axis] for value in found)[len(found) // 2] for axis in (0, 1))
+    if x > points[-1][0] + width / 4 and x < low[1] - width / 4:
+      points.append((x, y))
+  points.append((low[1], high[1]))
+  slope = (high[1] - high[0]) / (low[1] - low[0])
+  for a, b in zip(points, points[1:], strict=False):
+    if not 0.4 * slope < (b[1] - a[1]) / (b[0] - a[0]) < 2.5 * slope:
+      raise CalError('curve', f'{a} to {b}')
+  return points
+
+
+def along(points, x):
+  """Between the points, and past both ends as the whole of them runs: a sensor that breaks still reads like a broken one."""
+  if x <= points[0][0] or x >= points[-1][0]:
+    end = points[0] if x <= points[0][0] else points[-1]
+    return end[1] + (x - end[0]) * (points[-1][1] - points[0][1]) / (points[-1][0] - points[0][0])
+  for a, b in zip(points, points[1:], strict=False):
+    if x <= b[0]:
+      return a[1] + (x - a[0]) * (b[1] - a[1]) / (b[0] - a[0])
+
+
+def fit(stock, raw, high_first=True):
+  """The tables for this pedal in this car. raw: rest, half and full like stock with also 'x', the pedal's (ADC10, ADC11), and
+  'pairs', all of those on the way. high_first: the order openpilot expects on CAN."""
+  gain, offset = check_stock(stock)
+  rest, half, full = (raw[name] for name in ('rest', 'half', 'full'))
+  high = 0 if full['x'][0] > full['x'][1] else 1
+  low = 1 - high
+  out = {}
+  for track, name in ((high, 'high'), (low, 'low')):   # from the pedal's output to what the engine computer reads
+    points = [(value['x'][track], value[name]) for value in (rest, half, full)]
+    out[name] = line(points)
+    if not inside(out[name][0], GAIN) or abs(out[name][1]) > OFFSET or any(abs(out[name][0] * x + out[name][1] - y) > MATCH for x, y in points):
+      raise CalError('output', f'{name} = {out[name][0]:.4f} * out + {out[name][1]:.1f}')
+  highs, lows = ((rest['x'][track], full['x'][track]) for track in (high, low))
+  # Input counts run through zero with the volts, or one of the two presses did not go as far as the other.
+  volts, zero = line([(stock['rest']['high'], highs[0]), (stock['full']['high'], highs[1])])
+  if abs(zero) > 80:
+    raise CalError('travel', f'input = {volts:.1f} * volts + {zero:.0f}')
+  seen = curve([(pair[low], pair[high]) for pair in raw['pairs']], lows, highs)
+  ends = ((highs[0], stock['rest']['high']), (highs[1], stock['full']['high']))   # the same foot positions
+  targets = {high: (ends, out['high']), low: ([(x, gain * along(ends, y) + offset) for x, y in seen], out['low'])}
+  tables = []
+  for track in (0, 1):
+    points, (volts, zero) = targets[track]
+    counts = [(x, (y - zero) / volts) for x, y in points]
+    slope = (counts[-1][1] - counts[0][1]) / (counts[-1][0] - counts[0][0])
+    if not inside(slope, SLOPE):
+      raise CalError('slope', f'{slope:.2f}')
+    tables.append([min(FULL_SCALE, max(0, round(along(counts, STEP * knot)))) for knot in range(KNOTS)])
+  return {'tables': tables, 'swap': (high == 0) != high_first, 'high': high,
+          'gain': round((ends[1][1] - ends[0][1]) / (ends[1][0] - ends[0][0]) / out['high'][0], 3)}
+
+
+def judge(stock, now):
+  """The finished pedal against the stock one, from 'rest', 'half' and 'full'. {} when it fits, else what is off and by how much."""
+  gain, offset = check_stock(stock)
+  off = {}
+  for name, below, above in (('rest', 2., 2.), ('full', 6., 3.)):
+    miss = now[name]['high'] - stock[name]['high']
+    if not -below <= miss <= above:
+      off[name] = round(miss, 1)
+  worst = max((now[name]['low'] - (gain * now[name]['high'] + offset) for name in ('rest', 'half', 'full')), key=abs)
+  if abs(worst) > MATCH:
+    off['pair'] = round(worst, 1)
+  return off

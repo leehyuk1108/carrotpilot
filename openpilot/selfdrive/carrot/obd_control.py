@@ -257,6 +257,8 @@ CHECK_RESULT_PATH = "/dev/shm/obd-signal-check-result"   # turn-signal test; ans
 CHECK_FLASHES = 4             # one test flashes the side this often; the cluster follows through the status file
 CHECK_WAIT_S = 25.0           # a test that has not lit this long after the press is dropped (the dongle connects first)
 CHECK_MAX_S = 8.0             # ... and one that has not finished this long after its first flash
+LENT_PATH = "/dev/shm/hl-pedal-cal"   # see lent()
+LENT_S = 10.0
 SHOW_PATH = STATE_DIR + "/light_show"   # outputs beyond CPID 02 and the pocket lamps may be lit (the light show, the
                                         # reverse lamps): the hand-back is AE 00, not a mask
 
@@ -287,6 +289,8 @@ class Stop(BaseException):
 class ElmLink:
   """One connection to an ELM327 dongle, set up to talk to the BCM: an RFCOMM socket (classic Bluetooth) or a BLE GATT
   pair that behaves like one (obd_ble.GattSerial). Raises OSError when the dongle does not agree."""
+  INIT = INIT
+  ALLOWED = frozenset((*AT_COMMANDS, *REQUESTS))   # nothing else can be sent
 
   def __init__(self, sock, address=""):
     self.s = sock
@@ -296,7 +300,7 @@ class ElmLink:
     reset = self.cmd("ATZ", 4.0)
     if not any("ELM" in line.upper() for line in reset):
       raise OSError(f"not an ELM327: {reset}")
-    for c in INIT:
+    for c in self.INIT:
       if "OK" not in [line.upper() for line in self.cmd(c)]:
         raise OSError(f"ELM refused {c}")
 
@@ -323,7 +327,7 @@ class ElmLink:
       self.s.settimeout(0.05)
 
   def cmd(self, text, wait=2.0):
-    if text not in AT_COMMANDS and text not in REQUESTS:
+    if text not in self.ALLOWED:
       raise ValueError(f"refused {text}")
     if self.pending:
       raise OSError("ELM link was interrupted mid-command")
@@ -398,22 +402,22 @@ def address_revision(path):
     return None
 
 
-def rfcomm_connect(address):
+def rfcomm_connect(address, link=ElmLink):
   s = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_STREAM, socket.BTPROTO_RFCOMM)
   try:
     s.settimeout(8)
     s.connect((address, RFCOMM_CHANNEL))
-    return ElmLink(s, address)
+    return link(s, address)
   except BaseException:
     s.close()
     raise
 
 
-def ble_connect(address):
+def ble_connect(address, link=ElmLink):
   from openpilot.selfdrive.carrot import obd_ble   # jeepney: only when a BLE dongle is used
   serial = obd_ble.gatt_serial(address)
   try:
-    return ElmLink(serial, address)
+    return link(serial, address)
   except BaseException:
     serial.close()
     raise
@@ -443,8 +447,8 @@ def saved_transport(address_path, address):
   return "ble" if transport == "ble" else "classic"
 
 
-def dongle_connect(address, transport="classic"):
-  return _connector(transport)(address)
+def dongle_connect(address, transport="classic", **link):
+  return _connector(transport)(address, **link)
 
 
 # The other transport is tried only with this much of the deadline left: an RFCOMM page and the ELM327 check take up to
@@ -551,9 +555,20 @@ def _param_bool(params, key) -> bool:
     return False
 
 
+def lent(path=LENT_PATH) -> bool:
+  """Carrot Web's pedal calibration needs the dongle for itself: it writes the time (monotonic) there every second or so."""
+  try:
+    with open(path) as f:
+      return 0 <= time.monotonic() - float(f.read()) < LENT_S
+  except (OSError, ValueError):
+    return False
+
+
 def control_on(params) -> bool:
   """ObdControl, the master switch. A build whose Params does not know the key yet (deployed without the reboot that
-  rebuilds it) reads it as on, the behaviour from before the switch."""
+  rebuilds it) reads it as on, the behaviour from before the switch. Off while the pedal calibration needs the dongle."""
+  if lent():
+    return False
   try:
     return bool(params.get_bool("ObdControl"))
   except Exception:
