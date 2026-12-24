@@ -748,6 +748,17 @@ class Job:
     except Paused:
       return None
 
+  def doubt(self, pieces):
+    """The copies that cannot be looked at any more are read once more. Returns which ones that were."""
+    store = self.source.store
+    if store is None:
+      return set()
+    found = store.unreachable(pieces)
+    for piece in pieces:
+      if piece['packed_sha256'] in found and not self.steady(lambda piece=piece: store.right(piece, lambda _: self.still())):
+        store.drop(piece)
+    return found
+
   def erase(self, pieces):
     """Nothing is erased before the server has just delivered one of the missing pieces. After every wait again: the comma can
     be somewhere else by then, on a Wi-Fi that leads nowhere. Once the first table is gone there is no old system to keep, and
@@ -755,6 +766,7 @@ class Job:
     ready, begun = [], False
     while True:
       ready.clear()
+      doubted = set() if begun else self.doubt(pieces)
       whole = not self.source.lacks(pieces)
       if not begun:
         ready.append(self.answer(pieces))
@@ -763,8 +775,8 @@ class Job:
         self.prepared()  # Everything that the comma has to write itself afterwards
       if self.gate(online=not begun and self.source.lacks(pieces), shed=ready.clear):
         continue
-      if not begun and whole and self.source.lacks(pieces):  # The download ahead of time deleted one: nobody has asked the server yet.
-        continue
+      if not begun and (self.source.store and self.source.store.unreachable(pieces) - doubted or whole and self.source.lacks(pieces)):
+        continue  # Something happened to a copy meanwhile, and nobody has asked the server because of it yet.
       try:
         self.still()
         self.device.erase_tables(self.marker())

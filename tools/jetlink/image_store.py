@@ -60,8 +60,20 @@ class Store:
       return self.path(piece).stat().st_size == piece['packed_size']
     except FileNotFoundError:
       return False
-    except OSError:  # Its size cannot be told. The SSD job reads it once more instead.
-      return self.strict and self.right(piece)
+    except OSError:  # Its size cannot be told. This must stay cheap, see unreachable().
+      return bool(known)
+
+  def unreachable(self, pieces):
+    """Copies whose size cannot be told, so that has() goes by what was read before."""
+    found = set()
+    for piece in pieces:
+      try:
+        self.path(piece).stat()
+      except FileNotFoundError:
+        pass
+      except OSError:
+        found.add(piece['packed_sha256'])
+    return found
 
   def read(self, piece):
     return self.path(piece).read_bytes()
@@ -150,7 +162,7 @@ class Store:
         os.posix_fadvise(stream.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
 
   def right(self, piece, pause=lambda size: None):
-    digest = hashlib.sha256()
+    digest, name = hashlib.sha256(), piece['packed_sha256']
     try:
       with self.path(piece).open('rb') as stream:
         while block := stream.read(1 << 20):
@@ -159,11 +171,9 @@ class Store:
         if hasattr(os, 'posix_fadvise'):
           os.posix_fadvise(stream.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
     except OSError:
-      return False
-    if digest.hexdigest() != piece['packed_sha256']:
-      return False
-    self.known[piece['packed_sha256']] = True
-    return True
+      digest = None
+    self.known[name] = digest is not None and digest.hexdigest() == name  # Also when it was right before
+    return self.known[name]
 
   def tidy(self, pieces=None, writers=None):
     """Its own unfinished files, and with a list also the pieces that only an older image had."""

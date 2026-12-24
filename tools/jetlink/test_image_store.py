@@ -636,8 +636,8 @@ def test_a_copy_that_is_deleted_meanwhile_needs_the_server(image, stored, index,
   assert done and bool(asked) == (link == 'wifi') and image.path.read_bytes() == before
 
 
-@pytest.mark.parametrize('index', [0, 2, 3])
-def test_a_copy_that_can_no_longer_be_reached_keeps_the_old_system(image, stored, monkeypatch, index):
+@pytest.mark.parametrize('index,when', [(0, 'early'), (2, 'early'), (3, 'early'), (2, 'late'), (3, 'late')])
+def test_a_copy_that_can_no_longer_be_reached_keeps_the_old_system(image, stored, monkeypatch, index, when):
   """It was right when the job read it. From then on every look at it fails. There is no network."""
   now, before, broken = [0.], image.path.read_bytes(), []
 
@@ -650,9 +650,37 @@ def test_a_copy_that_can_no_longer_be_reached_keeps_the_old_system(image, stored
   for name in ('stat', 'open', 'read_bytes', 'unlink'):
     monkeypatch.setattr(Path, name, fail(getattr(Path, name)))
   image.source = disk.Source(image.release, image.open, stored)
-  gone_after_reading(image, stored, index, 'early', lambda piece: broken.append(stored.path(piece)) or True)
+  gone_after_reading(image, stored, index, when, lambda piece: broken.append(stored.path(piece)) or True)
   with pytest.raises(disk.DiskError, match='waited'):
     image.job(link=lambda: 'none', clock=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + 60)).write()
+  assert broken and image.path.read_bytes() == before
+
+
+def test_a_missing_copy_that_cannot_be_looked_at_either_still_waits(image, stored, monkeypatch):
+  """It was right, it was deleted, and while the job waits for the network its place cannot be read any more."""
+  now, before, broken, stat, tries = [0.], image.path.read_bytes(), [], Path.stat, []
+  path = stored.path(image.manifest['pieces'][2])
+
+  def failing(self, *a, **k):
+    if self in broken:
+      raise OSError(errno.EIO, 'I/O error')
+    return stat(self, *a, **k)
+  monkeypatch.setattr(Path, 'stat', failing)
+  image.source = disk.Source(image.release, image.open, stored)
+  gone_after_reading(image, stored, 2, 'early', lambda piece: path.unlink() or True)
+  counted = stored.right
+
+  def looked(*a):
+    tries.append(1)
+    assert len(tries) < 200                                                       # It would go on forever.
+    return counted(*a)
+  stored.right = looked
+
+  def sleep(_):
+    now[0] += 60
+    broken[:] = [path]
+  with pytest.raises(disk.DiskError, match='waited'):
+    image.job(link=lambda: 'none', clock=lambda: now[0], sleep=sleep).write()
   assert broken and image.path.read_bytes() == before
 
 
@@ -686,9 +714,12 @@ def test_a_copy_that_can_no_longer_be_looked_at_does_not_loop(image, stored, mon
   image.requests.clear()
   done = gone_after_reading(image, stored, index, 'early', lambda piece: broken.append(stored.path(piece)) or True)
   job = image.job(link=lambda: 'none')
+  store, right, reading = job.store, stored.right, []
+  job.store = lambda *a: (store(*a), setattr(stored, 'right', lambda *b: reading.append(b) or right(*b)))
   job.write()
   job.verify()
   assert done and not image.requests and image.content() == image.raw
+  assert not reading                                                              # The main thread watches the network and the car.
 
 
 def test_the_first_piece_is_unpacked_before_anything_is_erased(image, stored):
