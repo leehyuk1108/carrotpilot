@@ -65,11 +65,11 @@ test("the page counts the same steps as the comma", async () => {
 
 test("every step, code and phase the comma can report has words in every language", () => {
   const codes = new Set(["step", ...["openpilot/selfdrive/carrot/server/features/pedal_calibration.py", "openpilot/selfdrive/pandad/pedal_cal.py"]
-    .flatMap((path) => [...repo(path).matchAll(/(?:CalError\(|'code': |return )'([a-z_]+)'/g)].map((m) => m[1]))]);
+    .flatMap((path) => [...repo(path).matchAll(/(?:CalError\(|self\.over\(|'code': |return )'([a-z_]+)'/g)].map((m) => m[1]))]);
   for (const line of SERVER.matchAll(/CalError\((.*)\)$/gm)) for (const m of line[1].matchAll(/'([a-z_]+)' (?:if|else)|else '([a-z_]+)'/g)) codes.add(m[1] || m[2]);
   codes.delete("done");
   for (const code of ["pedal_there", "pedal_absent", "codes_other", "mismatch", "no_scanner", "slope", "paused"]) assert.ok(codes.has(code), code);
-  const flash = [...repo("openpilot/selfdrive/pandad/pedal_flash.py").matchAll(/(?:FlashError\(|code=|return )'([a-z]+)'/g)].map((m) => m[1]);
+  const flash = [...repo("openpilot/selfdrive/pandad/pedal_flash.py").matchAll(/(?:PedalError\(|code=|return )'([a-z]+)'/g)].map((m) => m[1]);
   const phases = [...new Set([...SERVER.matchAll(/'phase': '([a-z]+)'/g)].map((m) => m[1]))].filter((phase) => phase !== "hold");
   for (const language of ["ko", "en", "zh"]) {
     const words = strings(language);
@@ -113,6 +113,8 @@ test("the picture follows the foot, and there is no button while it measures", a
   assert.deepEqual([scene.dataset.move, ui.text("pedalCalNote")], ["up", "조금만 떼세요"]);
   await ui.show(at("stock_half", { busy: true, phase: "hold", press: 50, progress: 0.7 }));
   assert.deepEqual([scene.dataset.move, ui.element("pedalCalRing").styles["--arc"]], ["", "70"]);
+  await ui.show(at("check_half", { busy: true, phase: "release", press: 30, progress: 1 }));
+  assert.equal(ui.text("pedalCalTitle"), "발을 떼세요");
   await ui.show(at("raw_full", { busy: true, phase: "release", press: 60, progress: 0.5, count: 1 }));
   assert.deepEqual([scene.dataset.move, scene.dataset.target, ui.text("pedalCalTitle")], ["up", "", "발을 떼세요"]);
   await ui.show(at("raw_full", { busy: true, phase: "hold", press: 0, progress: 0.5, count: 1 }));

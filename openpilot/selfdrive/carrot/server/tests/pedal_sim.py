@@ -22,7 +22,7 @@ class Car:
     self.loose = False       # nothing on the car's plug
     self.zero = -12.         # counts of the high sensor's input at 0 V
     self.foot, self.target, self.rested = 0., 0., 0.
-    self.tables = [[min(4095, 53 * knot) for knot in range(pedal_cal.KNOTS)]] * 2     # what came with it
+    self.tables = [[min(4095, 70 * knot) for knot in range(pedal_cal.KNOTS)]] * 2     # what came with it
     self.swap = False
     self.cleared = 0
     self.codes, self.fault, self.volts, self.dongle = [], [], 12.4, True
@@ -161,7 +161,7 @@ def drive(car, view):
   if step.endswith('_full'):
     car.target = 1. if phase == 'hold' else 0.
   elif step.endswith('_half'):
-    car.target = 0.5
+    car.target = 0.5 if phase == 'hold' else 0.
   else:
     car.target = 0.
   car.power = step not in ('off', 'unplug', 'direct', 'off_pedal', 'refit')

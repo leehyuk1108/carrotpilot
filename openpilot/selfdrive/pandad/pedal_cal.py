@@ -43,12 +43,16 @@ SLOPE = (0.7, 2.3)        # output per input count
 # The input at 0 V, as a share of the input at rest: 0 in a Traverse's pedal, -0.04 in a Bolt EUV's. A pedal that was not pressed
 # as far as the stock one would pass on more than the stock one, and shows here: at 90% of the way it is 0.1 higher.
 ZERO = (-0.08, 0.02)
-ABOVE = 4.                # steps over the stock pedal's most, where the output stops
-# Only a shorted sensor (255 steps) goes further, and has to pass on as one. The input for it does not count on the press to the
-# floor alone, which may have been short: 1.5 times that for the low sensor, which has room, and for the high one what follows
-# from its rest.
-SHORTED, SHORTED_LOW = 248., 1.5
+ABOVE = 4.                # steps over the stock pedal's most, where the output stops, whatever comes in
+# Only the low sensor goes further when it is shorted (255 steps, 2.3 times its most), and has to pass on as one: no press reads
+# like that. The high one has no such room (1.16 times), and a normal press must never be taken for it. Shorted alone it still
+# does not fit the low one, which the engine computer notices.
+SHORTED_LOW = 1.7
 BINS = 12
+# How far the high sensor's input may be off a straight line against the low one's, as a share of the way. In a Bolt EUV's pedal the
+# low input sags by 7% towards the floor. The other way round it would be the high one, and halfway the car would see too much.
+BENT = (-0.12, 0.03)
+DEAD = 150                # counts of a pedal that is powered but not on the accelerator, which gives 380 or more
 
 
 class CalError(Exception):
@@ -191,6 +195,9 @@ def curve(pairs, low, high):
       points.append((x, y))
   points.append((low[1], high[1]))
   slope = (high[1] - high[0]) / (low[1] - low[0])
+  for a, b in points:
+    if not inside((b - high[0] - slope * (a - low[0])) / (high[1] - high[0]), BENT):
+      raise CalError('curve', f'{a:.0f}, {b:.0f} is off the line')
   for a, b in zip(points, points[1:], strict=False):
     if not 0.4 * slope < (b[1] - a[1]) / (b[0] - a[0]) < 2.5 * slope:
       raise CalError('curve', f'{a} to {b}')
@@ -228,7 +235,6 @@ def fit(stock, raw, high_first=True):
   seen = curve([(pair[low], pair[high]) for pair in raw['pairs']], lows, highs)
   # The same foot positions. Were the pedal's press the shorter one, the line through zero still gives no more than the stock pedal.
   ends = ((highs[0], stock['rest']['high']), (highs[1], min(stock['full']['high'], stock['rest']['high'] * highs[1] / highs[0])))
-  shorted = {high: max(1.05 * highs[1], SHORTED / stock['rest']['high'] * highs[0]), low: SHORTED_LOW * lows[1]}
   targets = {high: (ends, out['high']), low: ([(x, gain * along(ends, y) + offset) for x, y in seen], out['low'])}
   tables = []
   for track in (0, 1):
@@ -239,7 +245,7 @@ def fit(stock, raw, high_first=True):
       raise CalError('slope', f'{slope:.2f}')
     most = stock['full']['high'] + ABOVE   # deeper than it was ever pressed, it still is no more
     most = ((most if track == high else gain * most + offset) - zero) / volts
-    tables.append([min(FULL_SCALE, max(0, round(value if x > shorted[track] else min(most, value))))
+    tables.append([min(FULL_SCALE, max(0, round(value if track == low and x > SHORTED_LOW * lows[1] else min(most, value))))
                    for x, value in ((STEP * knot, along(counts, STEP * knot)) for knot in range(KNOTS))])
   return {'tables': tables, 'swap': (high == 0) != high_first, 'high': high,
           'gain': round((ends[1][1] - ends[0][1]) / (ends[1][0] - ends[0][0]) / out['high'][0], 3)}

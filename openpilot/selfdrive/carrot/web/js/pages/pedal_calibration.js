@@ -112,7 +112,7 @@ function pedalCalView(value, failure = "", lost = false) {
     view.action = "close";
     return view;
   }
-  if (step.endsWith("_full") && busy) {
+  if (/_(full|half)$/.test(step) && busy) {
     if (phase === "release") view.title = pedalCalText("release_title"), view.text = pedalCalText("release_text");
     else if (count) view.title = pedalCalText("full_more_title"), view.text = pedalCalText("full_more_text");
   }

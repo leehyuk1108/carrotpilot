@@ -127,13 +127,15 @@ def fits(key, frames, of=None):
 
 
 def unfit(session, record, car=None):
-  """Whether the calibration left the pedal of this car, by default the session's, with a firmware that is not for driving."""
-  of, record = session.get('car') or session.get('owner'), record or {}
-  car = car or of
+  """Whether the calibration left the pedal of this car, by default the session's, with a firmware that is not for driving. That is
+  every one of its own until the last step noted in the record that it was compared with the stock pedal."""
+  record = record or {}
+  of = session.get('car') or session.get('owner')
+  car = car or of or record.get('car')
   if car and record.get('car') == car:
     if record.get('image') not in pedal_cal.IMAGES:
       return False   # a verified one came after it
-    if record['image'] == pedal_cal.MEASURE or record.get('state') != 'done':
+    if not record.get('checked'):
       return True
   return bool(session.get('touched') and of in (None, car) or car and car in session.get('left', ()))
 
@@ -420,7 +422,11 @@ def _flash(panda, key, code, tell, mark, late, of):
     raise PedalError('panda', 'the panda does not allow it')
   tell('find')
   try:
-    link.frame(SENSOR, 1.5)
+    data, end = link.frame(SENSOR, 1.5), time.monotonic() + 1.5
+    while key in pedal_cal.IMAGES and min(struct.unpack('>HH', data[:4])) <= pedal_cal.DEAD:   # low at first: it averages
+      if time.monotonic() > end:
+        raise PedalError('absent', 'not on the accelerator')
+      data = link.frame(SENSOR, 1.5)
   except LinkLost:
     link.entered = link.wait_flasher(1.)
     if not link.entered:

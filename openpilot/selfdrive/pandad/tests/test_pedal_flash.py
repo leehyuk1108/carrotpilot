@@ -40,7 +40,7 @@ class Pedal:
     self.pointer, self.need, self.data, self.reply = 0, 0, b'', b''
     self.unlocked, self.erased, self.lose, self.mode, self.closed = False, [], lambda count: False, None, False
     self.index, self.modes, self.resets, self.car = 0, [], 0, lambda: car()
-    self.voltage = 11400
+    self.voltage, self.inputs = 11400, lambda: (617, 305)
 
   # the panda
   def set_power_save(self, enabled): pass
@@ -65,7 +65,7 @@ class Pedal:
   def can_recv(self):
     if self.alive and not self.loader:
       self.index = (self.index + 1) % 16
-      body = struct.pack('>HHB', 617, 305, 5 << 4 | self.index)
+      body = struct.pack('>HHB', *self.inputs(), 5 << 4 | self.index)
       self.out += [(0x201, body + bytes([crc8_pedal(body)])), (0x201, bytes(6))]
     out, self.out = self.out, []
     return [(address, data, 0) for address, data in out] + self.car() + [(0x201, b'\xff' * 6, 128)]
@@ -617,6 +617,23 @@ def test_car_and_tables_of_a_request_belong_together(monkeypatch, tmp_path):
   assert pedal_flash.read(pedal_flash.STATUS)['code'] == 'image' and not pedal.erased
 
 
+def test_a_calibration_needs_the_pedal_on_the_accelerator(monkeypatch, tmp_path):
+  vin, _, _ = session(monkeypatch, tmp_path)
+  def flash(inputs):
+    pedal = Pedal()
+    pedal.car, pedal.inputs = lambda: car(vin=vin), inputs
+    assert pedal_flash.ask('measure')
+    job = pedal_flash.request()
+    assert pedal_flash.take(job)
+    pedal_flash.run(job, ['serial'], lambda serial: pedal)
+    return pedal, pedal_flash.read(pedal_flash.STATUS)
+  pedal, status = flash(lambda: (25, 57))      # only on the harness box
+  assert status['code'] == 'absent' and not pedal.log and not pedal.erased and pedal_flash.read(pedal_flash.RECORD) is None
+  low = iter(range(0, 600, 20))                # it averages after the power came
+  pedal, status = flash(lambda: (min(617, 2 * next(low, 600)), min(305, next(low, 600))))
+  assert status['state'] == 'done' and pedal.erased
+
+
 def test_a_verified_firmware_ends_the_warning():
   session = {'car': 'mine', 'touched': True, 'left': ['his']}
   assert pedal_flash.unfit(session, None) and pedal_flash.unfit(session, None, 'mine') and pedal_flash.unfit(session, None, 'his')
@@ -625,7 +642,11 @@ def test_a_verified_firmware_ends_the_warning():
   assert pedal_flash.unfit(session, {'image': 'bolt-2022', 'state': 'done', 'car': 'hers'})
   assert pedal_flash.unfit({}, {'image': 'measure', 'state': 'done', 'car': 'mine'}, 'mine')
   assert pedal_flash.unfit({'car': 'mine'}, {'image': 'fitted', 'state': 'unfinished', 'car': 'mine'})
-  assert pedal_flash.unfit(session, {'image': 'fitted', 'state': 'done', 'car': 'mine'})      # not checked yet
+  fitted = {'image': 'fitted', 'state': 'done', 'car': 'mine'}
+  for known in (session, {'car': 'mine'}, {}):
+    assert pedal_flash.unfit(known, fitted) and pedal_flash.unfit(known, fitted, 'mine')      # not checked yet
+  assert not pedal_flash.unfit({'car': 'mine'}, {**fitted, 'checked': True}) and not pedal_flash.unfit({}, {**fitted, 'checked': True})
+  assert pedal_flash.unfit(session, {**fitted, 'checked': True})      # it begins once more
 
 
 def synthetic(rest, travel, zero, stock_rest=0., stock_full=1., raw_rest=0., raw_full=1.):

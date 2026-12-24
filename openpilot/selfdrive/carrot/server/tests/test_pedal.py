@@ -278,6 +278,8 @@ def test_the_calibration_gets_what_came_just_now_and_from_where(monkeypatch):
 def test_the_card_says_not_to_drive_even_when_the_session_does_not(comma):
   comma.car, comma.says, comma.mark = ('CHEVROLET_MALIBU', True), (True, None), 'mine'
   pedal.pedal_cal.SESSION.write_text(json.dumps({'version': 1, 'step': 'measure', 'car': 'mine', 'touched': False}))
-  for image, state, touched in (('measure', 'unfinished', True), ('measure', 'done', True), ('fitted', 'unfinished', True), ('fitted', 'done', False)):
+  for image, state in (('measure', 'unfinished'), ('measure', 'done'), ('fitted', 'unfinished'), ('fitted', 'done')):
     pedal.pedal_flash.write(pedal.pedal_flash.RECORD, {'image': image, 'state': state, 'car': 'mine'})
-    assert ask()[1]['calibration']['touched'] is touched
+    assert ask()[1]['calibration']['touched'] is True
+  pedal.pedal_flash.write(pedal.pedal_flash.RECORD, {'image': 'fitted', 'state': 'done', 'car': 'mine', 'checked': True})
+  assert ask()[1]['calibration']['touched'] is False
