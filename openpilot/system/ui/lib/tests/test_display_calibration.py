@@ -34,13 +34,19 @@ def test_only_disable_shader_during_window_init(c3x, model):
 
 
 @pytest.mark.parametrize("outputs", [
-  [b""], [b"invalid"], [INVOCATION, b""], [INVOCATION, b"Successfully setup screen calibration"],
-  [INVOCATION, b"Failed to set SDE_DSPP_PCC_V4"], [FileNotFoundError()],
-  [INVOCATION, subprocess.CalledProcessError(1, "journalctl")],
+  [b""], [b"invalid"], [FileNotFoundError()], [subprocess.TimeoutExpired("systemctl", 0.4)],
+  [INVOCATION, b""],  # the line is gone from the journal, or magic has not drawn yet
+  [INVOCATION, subprocess.CalledProcessError(1, "journalctl")],  # what journalctl answers when nothing matches
   [INVOCATION, subprocess.TimeoutExpired("journalctl", 0.4)],
 ])
-def test_keep_shader_without_confirmed_correction(c3x, outputs):
+def test_never_correct_twice_without_a_word_from_magic(c3x, outputs):
   subprocess.check_output.side_effect = outputs
+  with calibration.display_calibration(c3x) as calibrated:
+    assert calibrated and os.environ["DISABLE_COLOR_CORRECTION"] == "1"
+
+
+def test_keep_shader_when_the_display_refused(c3x):
+  subprocess.check_output.side_effect = [INVOCATION, b"WARNING: COMMA: Failed to set SDE_DSPP_PCC_V4: Operation not permitted\n"]
   with calibration.display_calibration(c3x) as calibrated:
     assert not calibrated and "DISABLE_COLOR_CORRECTION" not in os.environ
 
