@@ -295,7 +295,9 @@ def manager_thread(update_status: UpdateStatus) -> None:
       # Before the models stop: nothing engages or actuates until the restarted modeld has a fresh history and clears
       # it (modeld.LiveSwitch). Written every loop while it lasts; the manager never clears it.
       params.put_bool(BLOCK_PARAM, True)
-    publish_parked(started, ignition, parked, known=sm.seen['deviceState'], now=now, compile_now=boost, job=compile_now.job)
+    # Whether all of them have exited. Asked to stop below, they can still take some seconds.
+    room = boost and not any(p.proc is not None and p.proc.is_alive() for p in managed_processes.values() if p.name in COMPILE_NOW_STOPS)
+    publish_parked(started, ignition, parked, known=sm.seen['deviceState'], now=now, compile_now=boost, job=compile_now.job, room=room)
     if parked != parked_prev:
       cloudlog.warning(f"parked with ignition on: {parked}")
       parked_prev = parked

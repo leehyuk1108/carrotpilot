@@ -8,7 +8,8 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, ValuesView
-from unittest.mock import Mock  # noqa: TID251 - use pytest with stdlib call assertions
+from types import SimpleNamespace
+from unittest.mock import MagicMock, Mock  # noqa: TID251 - use pytest with stdlib call assertions
 
 import pytest
 
@@ -169,6 +170,14 @@ def stops(tmp_path):
 
 STUBBORN = "import signal, sys, time; signal.signal(signal.SIGINT, signal.SIG_IGN); open(sys.argv[1], 'w'); time.sleep(60)"
 WILLING = "import sys, time\ntry:\n  open(sys.argv[1], 'w'); time.sleep(60)\nexcept KeyboardInterrupt:\n  sys.exit(0)"
+
+
+def manager_loop_part(first, last):
+  """The statements of the manager's own loop from one to another, to run them here."""
+  tree = ast.parse((Path(__file__).parents[1] / 'manager.py').read_text())
+  loop = next(n for n in ast.walk(tree) if isinstance(n, ast.While) and any(ast.unparse(m).startswith(first) for m in n.body))
+  start, end = (next(i for i, n in enumerate(loop.body) if ast.unparse(n).startswith(words)) for words in (first, last))
+  return compile(ast.Module(body=loop.body[start:end], type_ignores=[]), 'manager.py', 'exec')
 
 
 def loop_until(done, step=lambda: None, limit=20.0):
@@ -498,3 +507,30 @@ def test_a_process_keeps_its_identity_when_the_wall_clock_is_set():
   stat['/proc/42/stat'] = stat['/proc/42/stat'].replace(' S ', ' Z ')
   assert ns['process_identity'](42) is None
   assert ns['process_identity'](43) is None and ns['process_identity'](None) is None
+
+
+def test_the_manager_says_room_only_after_the_last_program_has_exited(stops, monkeypatch, tmp_path):
+  """Making a Jetson SSD waits for this: a program that was only asked to stop still has its memory."""
+  from openpilot.system.manager import parked
+  procs, child = stops
+  slow, other = child('modeld', STUBBORN), child('ui', WILLING)
+  for process in (slow, other):
+    process.start()
+  loop_until(lambda: slow.up.exists() and other.up.exists())
+  state = tmp_path / 'state.json'
+  monkeypatch.setattr(parked, 'state_path', lambda: str(state))
+  part, seen = manager_loop_part('parked = parked_gate.update', 'running = '), []
+  scope = {'started': True, 'ignition': True, 'sm': MagicMock(seen={'deviceState': True}), 'params': Mock(),
+           'parked_gate': SimpleNamespace(update=lambda *_: True), 'compile_now': SimpleNamespace(update=lambda *_, **__: True, job='jetson-disk'),
+           'track_drive': parked.track_drive, 'egpu_in_use': lambda _: False, 'BLOCK_PARAM': parked.BLOCK_PARAM, 'publish_parked': parked.publish,
+           'parked_prev': True, 'compile_now_prev': True, 'cloudlog': Mock(), 'COMPILE_NOW_STOPS': parked.COMPILE_NOW_STOPS, 'xiaoge_startup': Mock(),
+           'ignore': [], 'managed_processes': {'modeld': slow, 'ui': other}, 'ensure_running': procs['ensure_running']}
+
+  def loop():
+    alive = slow.proc is not None and slow.proc.is_alive()
+    scope['now'] = time.monotonic()
+    exec(part, scope)
+    seen.append((alive, json.loads(state.read_text())['room']))
+  loop_until(lambda: seen and seen[-1][1], loop)
+  assert seen[0] == (True, False) and all(room is not alive for alive, room in seen)
+  assert other.proc.is_alive()                                           # what has to stay does not count

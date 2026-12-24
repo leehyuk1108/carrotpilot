@@ -1,6 +1,6 @@
 """Comma only, root. Turn a USB SSD into a ready Jetson disk while the car is off, or in P with the driving programs stopped.
 
-The image is downloaded in pinned pieces and written as it arrives, so the comma never stores it. The partition table is
+The image comes in pinned pieces, from the comma itself (image_store.py) or written as it is downloaded. The partition table is
 the last thing written: a disk that was interrupted does not boot. Starting again keeps every piece that is already right.
 Only a disk behind a real USB device is ever opened, and one exclusive descriptor is used from the first byte to the last,
 so another disk that takes over the same name later cannot receive anything.
@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if __package__ in (None, ''):  # sudo removes PYTHONPATH.
   sys.path[:0] = [str(ROOT / 'pydeps'), str(ROOT)]
 
-from tools.jetlink import disk_layout as layout  # noqa: TID251 - top-level JetLink tools
+from tools.jetlink import disk_layout as layout, image_store  # noqa: TID251 - top-level JetLink tools
 
 RELEASE = Path(__file__).with_name('jetson_image.json')
 STATE = Path('/data/hl-jetson')
@@ -40,14 +40,17 @@ UNIT = 'hl-jetson-disk'
 SYS = Path('/sys')
 MARKER_AT, MARKER = 512 * 1024, b'HL-JETSON-DISK\n'
 PIECE_MAX = 64 << 20
+MANIFEST_MAX = 32 << 20
 PAGE = 4096
 WINDOW = 3  # Pieces in flight. Each needs its compressed and its raw size in memory.
 ERASED_KEPT = 4  # Registrations of erased disks
 OFFLINE_LIMIT = 20 * 60
 PAUSE_LIMIT = 60 * 60
-LEFT_P_LIMIT = 15  # Longer than the manager needs to see that the car is parked again
+LEFT_P_LIMIT = 21  # 15 s away from P, and what the manager then needs to see that the car is parked again
 OFF_LIMIT = 60  # The ignition may drop for a moment while the engine starts
-RENEW = 3
+RENEW = 1
+# What the owner did not agree to. The question about LTE names the data of a phone hotspot too.
+REFUSED = {'wifi': ('metered', 'mobile'), 'metered': ('mobile',), 'mobile': ()}
 TARGET = 'opt/hl-jetson-usb'
 USER = 'jetlink'
 
@@ -156,7 +159,8 @@ class Device:
       self.fd = os.open(path, (os.O_RDWR | os.O_EXCL if writable else os.O_RDONLY) | direct | os.O_CLOEXEC)
     except OSError as error:
       raise DiskError('busy' if error.errno == 16 else 'open', error) from None
-    self.buffer = mmap.mmap(-1, PIECE_MAX)  # Page aligned, as uncached I/O needs.
+    self.buffer = mmap.mmap(-1, PIECE_MAX, flags=mmap.MAP_PRIVATE | mmap.MAP_ANON)  # Page aligned, as uncached I/O needs.
+    self.check = lambda: None  # Before every few megabytes that are written or read back
     self.size = os.lseek(self.fd, 0, os.SEEK_END)
     # Only the very end of a disk may need steps smaller than a page.
     self.step = PAGE if self.size % PAGE == 0 else layout.SECTOR
@@ -166,12 +170,18 @@ class Device:
       os.close(self.fd)
       self.fd = None
 
-  def _transfer(self, call, offset, length, base=0):
+  def release(self):
+    """Give the memory back while the driving programs are up."""
+    if hasattr(mmap, 'MADV_DONTNEED'):
+      self.buffer.madvise(mmap.MADV_DONTNEED)
+
+  def _transfer(self, call, offset, length, base=0, check=lambda: None):
     if offset % self.step or length % self.step or base % PAGE or offset < 0 or offset + length > self.size or base + length > PIECE_MAX:
       raise ValueError('Unaligned or out-of-range transfer')
     view = memoryview(self.buffer)
     done = 0
     while done < length:
+      check()
       try:
         count = call(self.fd, [view[base + done:base + min(length, done + (4 << 20))]], offset + done)
       except OSError as error:
@@ -186,7 +196,7 @@ class Device:
     for start in range(0, len(data), PIECE_MAX):
       part = data[start:start + PIECE_MAX]
       self.buffer[:len(part)] = part
-      self._transfer(os.pwritev, offset + start, len(part))
+      self._transfer(os.pwritev, offset + start, len(part), check=self.check)
 
   def read(self, offset, length):
     if length > PIECE_MAX:
@@ -199,7 +209,7 @@ class Device:
     for offset, length in extents:
       while length:
         part = min(length, PIECE_MAX)
-        self._transfer(os.preadv, offset, part)
+        self._transfer(os.preadv, offset, part, check=self.check)
         value.update(memoryview(self.buffer)[:part])
         offset, length = offset + part, length - part
     return value.hexdigest()
@@ -286,35 +296,62 @@ class Paused(OSError):
   """A download that ended because of the car or the network, not because of the server."""
 
 
+class Left(Exception):
+  """The disk may not be used any more, in the middle of a piece. The piece is done again from its start later."""
+
+
 class Source:
-  """The private mirror, with every byte checked against the hashes in this repository."""
+  """What this comma already has, else the private mirror. Every byte is checked against the hashes in this repository."""
 
-  def __init__(self, release, origin, opener):
-    self.release, self.origin, self.opener = release, origin, opener
+  def __init__(self, release, origin, opener, store=None):
+    self.release, self.origin, self.opener, self.store = release, origin, opener, store
     self.halt = False  # Set while the owner drives or did not agree to this network: running downloads end at once.
+    self.admit = lambda: None  # Before every download. Raises Paused when this network is not the one that was agreed to.
 
-  def _get(self, name, limit):
+  def blocks(self, name, limit):
     if self.halt:
       raise Paused('Paused')
+    if self.origin is None:
+      raise DiskError('mirror')
+    self.admit()
     with self.opener(f'{self.origin}/image/{self.release["version"]}/{name}') as response:
-      parts, size = [], 0
+      size = 0
       while True:
         if self.halt:
           raise Paused('Paused')
         block = response.read(1 << 18)
         if not block:
-          return b''.join(parts)
+          return
         size += len(block)
         if size > limit:
           raise ValueError('Oversized reply')
-        parts.append(block)
+        yield block
+
+  def get(self, name, limit):
+    return b''.join(self.blocks(name, limit))
+
+  def lacks(self, pieces=None):
+    """Whether the network is needed for these pieces, or for the list of all of them."""
+    if self.store is None:
+      return pieces is None or bool(pieces)
+    return self.store.manifest(self.release) is None if pieces is None else any(not self.store.has(piece) for piece in pieces)
 
   def manifest(self):
-    return check_manifest(self._get('manifest.json', 32 << 20), self.release)
+    data = self.store.manifest(self.release) if self.store else None
+    return check_manifest(self.get('manifest.json', MANIFEST_MAX) if data is None else data, self.release)
 
   def piece(self, piece):
+    if self.lacks([piece]):
+      return self.unpack(piece, self.get(piece['packed_sha256'] + '.zst', piece['packed_size']))
+    try:
+      return self.unpack(piece, self.store.read(piece))
+    except (OSError, ValueError):
+      self.store.drop(piece)
+      raise Paused('Damaged copy') from None  # Again, now from the network and under its conditions.
+
+  @staticmethod
+  def unpack(piece, packed):
     import zstandard
-    packed = self._get(piece['packed_sha256'] + '.zst', piece['packed_size'])
     if len(packed) != piece['packed_size'] or hashlib.sha256(packed).hexdigest() != piece['packed_sha256']:
       raise ValueError('Damaged piece')
     raw = zstandard.ZstdDecompressor().decompress(packed, max_output_size=piece['size'])
@@ -353,9 +390,18 @@ def car_parked():
   return v3_usb.stopped() and not v3_usb.offroad()
 
 
+def compiling():
+  """A driving model is being compiled. Making room for the SSD would end that."""
+  from openpilot.selfdrive.modeld import internal_model as model
+  value = model.read_json(model.status_path())
+  # Written once, when it starts, and with the wall clock.
+  return value.get('phase') == 'compiling' and abs(time.time() - value.get('updated_at', 0)) < 3600  # noqa: TID251
+
+
 class Car:
   """When the disk may be written: with the car off, or, once the owner agreed, in P while the manager keeps the driving
-  models, the cameras and everything else that is large stopped for this job (openpilot/system/manager/parked.py).
+  models, the cameras and everything else that is large stopped for this job, and once all of those have really exited
+  (openpilot/system/manager/parked.py).
 
   Leaving P starts them again at once. The job then ends instead of waiting: in the next stop it would take the driving
   programs away again without anybody asking."""
@@ -363,9 +409,9 @@ class Car:
   def __init__(self, in_p=False, *, off=car_off, clock=time.monotonic):
     from openpilot.system.manager import parked
     self.parked, self.in_p, self.off, self.clock = parked, in_p, off, clock
-    self.had, self.since, self.off_since = False, None, None
+    self.asked, self.had, self.since, self.off_since, self.failed = False, False, None, None, None
     self.over, self.lock = threading.Event(), threading.Lock()
-    self.renewing = threading.Thread(target=self._renew, daemon=True)
+    self.renewing = threading.Thread(target=self._watch, daemon=True)
 
   def __enter__(self):
     if self.in_p:
@@ -378,34 +424,47 @@ class Car:
       self.renewing.join(5)  # Or it could write the request again right after this removes it.
     self.parked.end_request(self.parked.JETSON_DISK)
 
-  def _renew(self):
-    """In a thread of its own, because one step of the job can take minutes."""
+  def _watch(self):
+    """In a thread of its own, because one step of the job can take minutes: the time away from P has to count then too."""
     while not self.over.wait(RENEW):
-      with self.lock:
-        self.parked.renew_request(self.parked.JETSON_DISK)
+      self.watch()
 
-  def ready(self):
+  def watch(self):
+    with self.lock:
+      self.parked.renew_request(self.parked.JETSON_DISK)
+      if self.asked:
+        self._look()
+
+  def _look(self):
+    now, state = self.clock(), None
     if self.off():
       self.since = None
-      self.off_since = self.clock() if self.off_since is None else self.off_since
-      if self.clock() - self.off_since > OFF_LIMIT:
+      self.off_since = now if self.off_since is None else self.off_since
+      if now - self.off_since > OFF_LIMIT:
         self.in_p = False  # A job with the car off by now. Turning the car on again only pauses it.
-      return True
+      return True, None
     self.off_since = None
-    if not self.in_p:
-      return False
-    state = self.parked.read_state()
-    if state and state.get('allowed') and self.parked.stopped_for(state) == self.parked.JETSON_DISK:
-      self.had, self.since = True, None
-      return True
-    now = self.clock()
-    self.since = now if self.since is None else self.since
-    if now - self.since > LEFT_P_LIMIT:
-      raise DiskError('drove' if self.had else 'programs')
-    if state and state.get('parked') and not state.get('compile_now'):
-      with self.lock:
+    if self.in_p:
+      state = self.parked.read_state()
+      if state and state.get('allowed') and state.get('room') and self.parked.stopped_for(state) == self.parked.JETSON_DISK:
+        self.had, self.since = True, None
+        return True, state
+      self.since = now if self.since is None else self.since
+      if now - self.since > LEFT_P_LIMIT:
+        self.failed = 'drove' if self.had else 'programs'
+    return False, state
+
+  def ready(self):
+    with self.lock:
+      ready, state = self._look()
+      if self.failed:
+        raise DiskError(self.failed)
+      if not ready and state and state.get('parked') and not state.get('compile_now'):
+        if not self.asked and compiling():
+          raise DiskError('compiling')
+        self.asked = True
         self.parked.request_compile_now(job=self.parked.JETSON_DISK)
-    return False
+      return ready
 
 
 # ---- The job
@@ -415,7 +474,7 @@ class Job:
                erased=None, clock=time.monotonic, sleep=time.sleep):
     self.disk, self.device, self.source, self.manifest = disk, device, source, manifest
     self.safe, self.link, self.in_p = safe, link, in_p
-    self.refused = {'wifi': ('metered', 'mobile'), 'metered': ('mobile',), 'mobile': ()}[data]  # What the owner did not agree to
+    self.refused = REFUSED[data]
     self.clock, self.sleep = clock, sleep
     self.publish_to = publish or (lambda value: None)
     self.erased = erased or (lambda table: None)
@@ -423,6 +482,9 @@ class Job:
     self.rate, self.samples = None, []
     self.stopping = False
     self.last_publish = -1e9
+    self.source.admit = self.admit
+    if device is not None:
+      device.check = self.still
 
   # -- Progress
 
@@ -449,12 +511,35 @@ class Job:
 
   # -- Waiting for the conditions
 
-  def gate(self, online=False):
-    """Returns when writing is allowed, with the seconds that it waited. The disk stays consistent however long this takes."""
+  def admit(self):
+    """In the threads of the downloads, right before each one: the network may have changed since the last gate."""
+    link = self.link()
+    if link == 'none' or link in self.refused:
+      raise Paused(link)
+
+  def still(self):
+    """In the middle of a piece. Cheap: this runs every few megabytes."""
+    if self.stopping:
+      raise Cancelled
+    if not self.safe():
+      raise Left
+
+  def steady(self, action, shed=lambda: None):
+    """One piece of work on the disk, again from its start when the car left P in the middle of it."""
+    while True:
+      self.gate(shed=shed)
+      try:
+        return action()
+      except Left:
+        continue
+
+  def gate(self, online=False, shed=lambda: None):
+    """Returns when writing is allowed, with the seconds that it waited. The disk stays consistent however long this takes.
+    "shed" lets go of the downloaded data when the driving programs come back and need the memory."""
     since = None
     while True:
-      reason = None
-      if online:
+      reason, asked = None, online() if callable(online) else online
+      if asked:
         link = self.link()  # Slow, so before the look at the car.
         if link in self.refused:
           reason = link
@@ -466,7 +551,12 @@ class Job:
       except DiskError:
         self.source.halt = True  # The end of this job waits for the downloads that still run.
         raise
-      self.source.halt = reason is not None or self.stopping
+      if asked or reason or self.stopping:  # Without a look at the network this cannot let downloads go on.
+        self.source.halt = reason is not None or self.stopping
+      if reason in ('programs', 'car'):
+        shed()
+        if self.device is not None:
+          self.device.release()
       if self.stopping:
         raise Cancelled
       if reason is None:
@@ -497,8 +587,7 @@ class Job:
     pieces, wrong, kept = self.manifest['pieces'], 0, set()
     self.begin('resume', sum(p['size'] for p in pieces))
     for index, piece in enumerate(pieces):
-      self.gate()
-      if self.device.digest(piece['extents']) == piece['sha256']:
+      if self.steady(lambda piece=piece: self.device.digest(piece['extents'])) == piece['sha256']:
         kept.add(index)
         wrong = 0
       else:
@@ -528,10 +617,19 @@ class Job:
     """Download ahead with a few threads and write in order. A failed download waits and tries again."""
     pieces = self.manifest['pieces']
     queue, running, last_success, delay = list(indexes), [], self.clock(), 2
+
+    def online():
+      return self.source.lacks([pieces[i] for i in [*(i for i, _ in running), *queue[:WINDOW]]])
+    def shed():
+      for _, other in running:
+        other.cancel()
+      queue[:0] = [i for i, _ in running]
+      running.clear()
     with ThreadPoolExecutor(2) as pool:
       try:
         while queue or running:
-          last_success += self.gate(online=True)  # Only the server's own trouble counts.
+          raw = future = None  # Each can hold a whole piece.
+          last_success += self.gate(online=online, shed=shed)  # Only the server's own trouble counts.
           while queue and len(running) < WINDOW:
             index = queue.pop(0)
             running.append((index, pool.submit(self.source.piece, pieces[index])))
@@ -541,10 +639,7 @@ class Job:
             self.publish()
             continue
           if isinstance(raw, Exception):  # Put everything back in order and wait for the network or the server.
-            for _, other in running:
-              other.cancel()
-            queue[:0] = [i for i, _ in running]
-            running = []
+            shed()
             if isinstance(raw, Paused):
               continue
             if self.clock() - last_success > OFFLINE_LIMIT:
@@ -552,15 +647,17 @@ class Job:
             self.reason = 'server'
             self.publish('paused', force=True)
             for _ in range(delay):  # Another download may still be running.
-              last_success += self.gate(online=True)
+              last_success += self.gate(online=online)
               self.sleep(1)
             delay = min(delay * 2, 30)
             continue
-          running.pop(0)
           self.reason, delay = None, 2
-          self.gate()
+          try:
+            self.store(pieces[index], raw)
+          except Left:  # It stays the first one.
+            continue
+          running.pop(0)
           last_success = self.clock()
-          self.store(pieces[index], raw)
           self.advance(pieces[index]['size'])
       finally:
         for _, future in running:
@@ -571,42 +668,43 @@ class Job:
     kept = set()
     if self.resumable():
       kept = self.kept()
-    self.gate(online=True)  # Nothing is erased before the download can really start.
-    first = next((i for i in range(len(pieces)) if i not in kept), None)
-    ready = None if first is None else self.patiently(lambda: self.source.piece(pieces[first]))
-    self.gate(online=True)  # The first download may have taken a while.
+    online = self.source.lacks([piece for i, piece in enumerate(pieces) if i not in kept])
+    todo, ready = [i for i in range(len(pieces)) if i not in kept], []
+    self.gate(online=online)  # Nothing is erased before the download can really start.
+    while todo and not ready:
+      ready.append(self.patiently(lambda: self.source.piece(pieces[todo[0]]), lambda: self.source.lacks([pieces[todo[0]]])))
+      self.gate(online=online, shed=ready.clear)  # The first download may have taken a while.
     before = layout.parse(self.device.read(0, layout.HEAD))
-    self.gate()  # The last look before anything is lost.
-    self.device.erase_tables(self.marker())
+    self.steady(lambda: self.device.erase_tables(self.marker()), shed=ready.clear)
     if before:
       self.erased(before['guid'])
     self.begin('write', sum(p['size'] for p in pieces))
     self.done = sum(pieces[i]['size'] for i in kept)
-    if first is not None:
-      self.gate()
-      self.store(pieces[first], ready)
-      self.advance(pieces[first]['size'])
-    self.fetch_all([i for i in range(len(pieces)) if i not in kept and i != first])
+    if ready:
+      with contextlib.suppress(Left):
+        self.store(pieces[todo[0]], ready.pop())
+        self.advance(pieces[todo.pop(0)]['size'])
+    self.fetch_all(todo)
     self.device.flush()
 
   def prepare(self):
     self.begin('check')
-    self.manifest = self.patiently(self.source.manifest)
+    self.manifest = self.patiently(self.source.manifest, self.source.lacks)
     if self.device.size < smallest_disk(self.manifest):
       raise DiskError('small')
 
-  def patiently(self, download):
+  def patiently(self, download, online=lambda: True):
     """Before anything is erased. A server that does not answer at all ends the job soon."""
     started = self.clock()
     with ThreadPoolExecutor(1) as pool:
       while True:
-        started += self.gate(online=True)
+        started += self.gate(online=online)
         future = pool.submit(download)
         ended = False
         while not ended:
           ended, value = self.fetched(future)
           if not ended:
-            started += self.gate(online=True)
+            started += self.gate(online=online)
         if not isinstance(value, Exception):
           return value
         if not isinstance(value, Paused):
@@ -629,14 +727,30 @@ class Job:
     self.begin('verify', sum(pieces[i]['size'] for i in indexes))
     wrong = []
     for index in indexes:
-      self.gate()
-      if self.device.digest(pieces[index]['extents']) != pieces[index]['sha256']:
+      if self.steady(lambda index=index: self.device.digest(pieces[index]['extents'])) != pieces[index]['sha256']:
         wrong.append(index)
       self.advance(pieces[index]['size'])
     return wrong
 
 
 # ---- This comma's identity on the new disk
+
+def looked_at(command, gate, limit=900):
+  """A check that can take minutes. It ends with the job, and not long after the owner drove off."""
+  started = time.monotonic()
+  with subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as process:
+    try:
+      while True:
+        try:
+          return process.wait(1)
+        except subprocess.TimeoutExpired:
+          gate()
+        if time.monotonic() - started > limit:
+          raise DiskError('unreliable', 'filesystem check takes too long')
+    finally:
+      if process.poll() is None:
+        process.kill()
+
 
 @contextlib.contextmanager
 def mounted(device, device_path, offset, size, gate=lambda: None):
@@ -657,8 +771,7 @@ def mounted(device, device_path, offset, size, gate=lambda: None):
     finally:
       run('umount', str(folder), timeout=300)
     gate()  # The check takes a while.
-    checked = subprocess.run(['e2fsck', '-fn', loop], capture_output=True, text=True, timeout=900)
-    if checked.returncode:
+    if looked_at(['e2fsck', '-fn', loop], gate):
       raise DiskError('unreliable', 'filesystem check')
   finally:
     subprocess.run(['losetup', '-d', loop], capture_output=True, timeout=60)
@@ -788,7 +901,7 @@ def finish(job, path, state):
     job.gate()
     job.begin('finish')
     head, tail = layout.build(manifest['partitions'], device.size, table, guids)
-    device.write_tables(head, tail, ready)
+    job.steady(lambda: device.write_tables(head, tail, ready))
   except BaseException:
     if not bootable:  # Otherwise the Jetson may start from this disk, and this comma has to know it.
       abandon(state, name)
@@ -825,10 +938,10 @@ def save_status(value):
 
 def source_for(release):
   from openpilot.selfdrive.modeld.jetlink import orin_download as download
-  origin = download.mirror_url()
-  if origin is None:
+  origin, store = download.mirror_url(), image_store.Store()
+  if origin is None and not store.complete(release):
     raise DiskError('mirror')
-  return Source(release, origin, download.mirror_opener(origin))
+  return Source(release, origin, origin and download.mirror_opener(origin), store)
 
 
 def look(sys_root=SYS):
@@ -865,7 +978,8 @@ def status():
   # A look at the disk would only disturb the writer.
   release = load_release()
   return {'job': job, 'active': active, 'disks': [] if active else look(), 'car_off': car_off(), 'parked': car_parked(), 'network': network(),
-          'image': release and {'version': release['version'], 'download': release.get('download'), 'smallest': release.get('smallest')}}
+          'image': release and {'version': release['version'], 'download': release.get('download'), 'smallest': release.get('smallest'),
+                                'stored': image_store.Store().complete(release)}}
 
 
 def choose(name, token, sys_root=SYS):
@@ -893,12 +1007,14 @@ def start(body):
     if body.get('in_p') is not True or not car_parked():
       raise DiskError('car')
     from openpilot.system.manager import parked
-    if parked.stopped_for(parked.read_state()) is not None:
+    if parked.stopped_for(parked.read_state()) is not None or compiling():
       raise DiskError('compiling')
   data = next((kind for kind in ('mobile', 'metered') if body.get(kind) is True), 'wifi')
-  link = network()
-  if link == 'none' or (link == 'mobile' and data != 'mobile'):
-    raise DiskError('mobile' if link == 'mobile' else 'offline')
+  link = 'wifi' if image_store.Store().complete(release) else network()  # Nothing to download any more
+  if link == 'none':
+    raise DiskError('offline')
+  if link in REFUSED[data]:  # It was another network when the page asked.
+    raise DiskError(link)
   disk = choose(name, token)
   entry = next((d for d in look() if d['name'] == name), None)
   if not entry or entry.get('token') != token:
@@ -918,11 +1034,17 @@ def cancel():
   return {'stopped': True}
 
 
+@contextlib.contextmanager
+def only_one():
+  with LOCK.open('a') as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    yield
+
+
 def execute(name, token, data, in_p=False):
   """The transient service itself."""
   job, device = None, None
-  with LOCK.open('a') as lock, Car(in_p) as car:
-    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+  with only_one(), Car(in_p) as car:  # In this order: a second one must not end the first one's request.
     try:
       release = load_release()
       disk = choose(name, token)
@@ -946,6 +1068,7 @@ def execute(name, token, data, in_p=False):
       paired = finish(job, path, STATE)
       device.close()
       detach(disk)
+      image_store.Store().cancel()  # A download that still runs has no use any more.
       job.publish('done', force=True, paired=paired)
     except Cancelled:
       job.reason = None

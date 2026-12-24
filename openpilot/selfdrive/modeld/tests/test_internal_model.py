@@ -1647,7 +1647,7 @@ def test_compile_now_stops_waiting_and_clears_the_request_when_done(monkeypatch,
   m.defer("short")
   m.retry_at[im.read_json(im.request_path())["token"]] = 1e18   # the 30 s retry wait does not hold compile now back
   cleared = []
-  monkeypatch.setattr(imm, "clear_compile_now", lambda: cleared.append(1))
+  monkeypatch.setattr(imm, "end_request", lambda job: cleared.append(1))
   calls = []
   fake_pipeline(monkeypatch, m, calls)
   m.step()
@@ -1660,7 +1660,7 @@ def test_compile_now_stops_waiting_and_clears_the_request_when_done(monkeypatch,
 
 def test_the_room_of_a_jetson_ssd_is_not_a_compile_now(monkeypatch):
   cleared = []
-  monkeypatch.setattr(imm, "clear_compile_now", lambda: cleared.append(1))
+  monkeypatch.setattr(imm, "end_request", lambda job: cleared.append(1))
   im.write_request(RDF)
   state = {**ParkedCar(compile_now=True)(), "job": "jetson-disk"}
   m, calls = imm.Manager(lambda: state, cameras=[CAM]), []

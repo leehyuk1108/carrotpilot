@@ -26,7 +26,8 @@ function page({ replies = [], accept = true, language = "ko" } = {}) {
   const words = strings(language);
   const elements = new Map();
   const element = (id) => { if (!elements.has(id)) elements.set(id, node()); return elements.get(id); };
-  const log = { posts: [], gets: [], timers: [], confirms: [] };
+  const log = { posts: [], gets: [], timers: [], confirms: [], toasts: [] };
+  const kept = new Map();
   const context = vm.createContext({
     CURRENT_PAGE: "tools", LANG: language, console,
     window: { addEventListener() {} },
@@ -35,6 +36,8 @@ function page({ replies = [], accept = true, language = "ko" } = {}) {
     setTimeout: (fn, ms) => { log.timers.push([fn, ms]); return log.timers.length; }, clearTimeout() {},
     getJson: async (url) => { log.gets.push(url); const reply = replies.shift() ?? log.last; log.last = reply; if (reply instanceof Error) throw reply; return reply; },
     requestJson: async (url, options) => { log.posts.push(JSON.parse(options.body)); if (log.refuse) throw log.refuse; return { ok: true }; },
+    localStorage: { getItem: (key) => kept.get(key) ?? null, setItem: (key, value) => kept.set(key, value), removeItem: (key) => kept.delete(key) },
+    showAppToast: (message) => log.toasts.push(message),
     appConfirm: async (message, options) => { log.confirms.push([message, options]); return accept; },
   });
   vm.runInContext(read("js/pages/jetson_setup.js"), context);
@@ -64,6 +67,8 @@ test("every code the comma can report has words in every language", () => {
     for (const code of updates) assert.ok(words[`jetson_update_error_${code}`], `${language} update ${code}`);
     for (const stage of ["check", "resume", "write", "verify", "setup", "finish"]) assert.ok(words[`jetson_disk_stage_${stage}`]);
     for (const reason of ["car", "programs", "offline", "mobile", "metered", "server"]) assert.ok(words[`jetson_disk_wait_${reason}`]);
+    for (const reason of ["offline", "server", "space", "disk"]) assert.ok(words[`jetson_image_wait_${reason}`]);
+    for (const code of ["mirror", "image", "running", "unexpected"]) assert.ok(words[`jetson_image_error_${code}`]);
     for (const code of ["platform", "protected", "policy", "wiring", "wiring_unconfirmed", "unconfirmed"]) assert.ok(words[`jetson_update_blocked_${code}`]);
   }
   const used = [...read("js/pages/jetson_setup.js").matchAll(/(?:text|jetsonSetupText)\("([a-z_]+)"/g)].map((m) => `jetson_${m[1]}`);
@@ -81,6 +86,7 @@ test("a disk is only offered when the comma could really use it", () => {
   assert.equal(reason({}, { car_off: false, parked: true }), "");
   assert.equal(reason({}, { network: "mobile" }), "");
   assert.equal(reason({}, { network: "none" }), "offline");
+  assert.equal(reason({}, { network: "none", image: { ...image, stored: true } }), "");
   assert.equal(reason({ busy: true }, {}), "busy");
   assert.equal(reason({ read_only: true }, {}), "read-only");
   assert.equal(reason({ size: 1e10 }, {}), "small");
@@ -137,11 +143,11 @@ test("LTE and a car in P are allowed after one popup that says what they cost", 
   assert.doesNotMatch(plain, /LTE|P단/);
   assert.deepEqual(nothing, {});
   const [mobile, lte] = await start({ network: "mobile" });
-  assert.match(mobile, /지워지고[^]*6\.1 GB[^]*LTE 데이터를/);
+  assert.match(mobile, /지워지고[^]*6\.1 GB[^]*LTE나 휴대폰 핫스팟 데이터를/);
   assert.doesNotMatch(mobile, /P단/);
   assert.deepEqual(lte, { mobile: true });
   const [stopped, both] = await start({ network: "mobile", car_off: false, parked: true });
-  assert.match(stopped, /LTE 데이터를[^]*주행 모델, 카메라, 녹화[^]*P단에서 벗어나면/);
+  assert.match(stopped, /LTE나 휴대폰 핫스팟 데이터를[^]*주행 모델, 카메라, 녹화[^]*P단에서 벗어나면/);
   assert.deepEqual(both, { mobile: true, in_p: true });
 });
 
@@ -210,4 +216,60 @@ test("without a paired Jetson only the disk row shows, and a refused page hides 
   const refused = page({ replies: [Object.assign(new Error("no"), { status: 403 })] });
   await refused.settle();
   assert.equal(refused.element("jetsonSetup").hidden, true);
+});
+
+const getting = { state: "running", version: "1", done: 1.5e9, total: 3.7e9, rate: 8e5, reason: null };
+
+test("the files can be downloaded ahead, after one popup that names LTE and the drive recordings", async () => {
+  const none = { ...getting, state: "none", done: 0, rate: null };
+  const { context, element, log, settle } = page({ replies: [{ ...idle, image: none }, { ...idle, image: none, look: { ...look, disks: [] } }, { ...idle, image: getting, look: { ...look, disks: [] } }] });
+  await settle();
+  context.toggleJetsonDisk();
+  await settle();
+  const button = (words) => element("jetsonDiskPanel").all().find((item) => item.onclick && item.textContent === words);
+  assert.match(element("jetsonDiskPanel").words(), /3\.7 GB/);
+  await button("파일 미리 받기").onclick();
+  await settle();
+  assert.match(log.confirms[0][0], /3\.7 GB[^]*주행 중에도[^]*핫스팟으로[^]*오래된 주행 녹화부터/);
+  assert.deepEqual(log.posts, [{ action: "image-get", confirmed: true }]);
+  assert.match(element("jetsonDiskSub").textContent, /파일을 미리 받는 중 · 40%/);
+  assert.match(element("jetsonDiskPanel").words(), /1\.5 GB \/ 3\.7 GB · 1 MB\/s · 약 46분 남음/);
+  assert.equal(log.timers.at(-1)[1], 2000);
+  await button("멈추기").onclick();
+  assert.equal(log.confirms.length, 1);
+  assert.equal(log.posts.at(-1).action, "image-stop");
+});
+
+test("a finished download asks for the SSD, once, and then needs no network", async () => {
+  const done = { state: "done", version: "1", done: 3.7e9, total: 3.7e9 };
+  const { context, element, log, settle } = page({ replies: [{ ...idle, image: getting }, { ...idle, image: done, look: { ...look, network: "none", image: { ...image, stored: true } } }] });
+  await settle();
+  assert.deepEqual(log.toasts, []);
+  context.toggleJetsonDisk();
+  await settle();
+  await context.refreshJetsonSetup();
+  assert.deepEqual(log.toasts, ["젯슨 SSD 파일을 다 받았어요. 콤마에 SSD를 꽂아 주세요"]);
+  assert.equal(element("jetsonDiskSub").textContent, "파일을 다 받았어요. SSD를 꽂아 주세요");
+  await element("jetsonDiskPanel").all().find((item) => item.textContent === "젯슨 SSD로 만들기").onclick();
+  assert.doesNotMatch(log.confirms[0][0], /내려받아요|LTE|핫스팟/);
+  assert.deepEqual(log.posts, [{ action: "disk-start", confirmed: true, disk: "sdg", token: "a".repeat(32) }]);
+  await element("jetsonDiskPanel").all().find((item) => item.textContent === "받은 파일 지우기 (3.7 GB)").onclick();
+  assert.equal(log.posts.at(-1).action, "image-delete");
+});
+
+test("other pages look only while a download runs, and a paused or refused one says why", async () => {
+  const away = page({ replies: [idle, { ...idle, image: getting }] });
+  await away.settle();
+  away.context.CURRENT_PAGE = "home";
+  const timers = away.log.timers.length;
+  await away.context.refreshJetsonSetup();                      // nothing was asked for: no look at all
+  assert.deepEqual([away.log.gets.length, away.log.timers.length], [1, timers]);
+  vm.runInContext("jetsonSetup.value = { image: { state: 'running' } }", away.context);
+  await away.context.refreshJetsonSetup();
+  assert.equal(away.log.gets.length, 2);
+  assert.equal(away.log.timers.at(-1)[1], 60000);
+  const view = (image, failure = null) => away.context.jetsonImageView({ image }, failure);
+  assert.equal(view({ ...getting, state: "paused", reason: "offline" }).title, "인터넷을 기다리는 중");
+  assert.equal(view({ ...getting, state: "error", reason: "mirror" }).title, "콤마가 파일 서버에 연결되어 있지 않아요");
+  assert.equal(view({ ...getting, state: "none" }, { code: "mirror" }).kind, "error");
 });

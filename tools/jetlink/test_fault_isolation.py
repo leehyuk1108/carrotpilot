@@ -23,9 +23,9 @@ def ignored_processes(device='mici', nvme=False):
 
 
 @pytest.mark.parametrize('device,nvme,expected', [
-  ('mici', False, {'jetson_maintenance', 'comma_remote', 'carrot_cluster', 'navdy_bridge', 'mapsd'}),
-  ('tici', False, {'jetson_maintenance', 'comma_remote', 'carrot_cluster', 'navdy_bridge', 'mapsd'}),
-  ('tici', True, {'jetson_maintenance', 'comma_remote', 'carrot_cluster', 'navdy_bridge', 'mapsd', 'loggerd'}),
+  ('mici', False, {'jetson_maintenance', 'jetson_image', 'comma_remote', 'carrot_cluster', 'navdy_bridge', 'mapsd'}),
+  ('tici', False, {'jetson_maintenance', 'jetson_image', 'comma_remote', 'carrot_cluster', 'navdy_bridge', 'mapsd'}),
+  ('tici', True, {'jetson_maintenance', 'jetson_image', 'comma_remote', 'carrot_cluster', 'navdy_bridge', 'mapsd', 'loggerd'}),
 ])
 def test_only_non_driving_helpers_are_added_to_existing_exception_policy(device, nvme, expected):
   assert ignored_processes(device, nvme) == expected
@@ -226,7 +226,7 @@ def make_selfdrived(monkeypatch):
 
 
 @pytest.mark.parametrize('failed,critical', [
-  ({'comma_remote'}, False), ({'jetson_maintenance'}, False),
+  ({'comma_remote'}, False), ({'jetson_maintenance'}, False), ({'jetson_image'}, False),
   ({'comma_remote', 'jetson_maintenance'}, False),
   ({'carrot_cluster'}, False), ({'carrot_cluster', 'modeld'}, True),
   ({'navdy_bridge'}, False), ({'navdy_bridge', 'modeld'}, True),

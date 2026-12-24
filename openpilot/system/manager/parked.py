@@ -17,7 +17,11 @@ Compile now: when the driving model's compile waits for memory in P, Carrot Web 
 the request and starts them again; so does the compile ending (the job clears the request).
 
 Making a Jetson SSD (tools/jetlink/jetson_disk.py) asks for the same with the ignition on. Its request names the job and
-lasts only while the job renews it, so nothing stays stopped after a job that died.
+lasts only while the job renews it, so nothing stays stopped after a job that died. It starts to write once the state
+file says "room": everything in COMPILE_NOW_STOPS has really exited.
+
+The request file belongs to one job from its creation to its removal: another job cannot replace it, and a renewal only
+touches the time of the file, so it can never bring back a request that the manager removed.
 
 Still running: what keeps the car's own messages going (pandad, card, controlsd, selfdrived: without them the GM ECM
 faults cruise and LKAS within a second), hardwared, the screen and Carrot Web that show the progress, and the internet.
@@ -55,7 +59,7 @@ COMPILE_NOW_STOPS = (
   "modeld", "dmonitoringmodeld", "signalcolord",
   "camerad", "encoderd", "stream_encoderd", "carrot_vision_encoderd", "carrot_webrtcd", "loggerd",
   "wayon_camerad", "wayon_encoderd", "wayon_cloud", "wayon_impactd", "wayon_live", "wayon_relay",
-  "carrot_cluster", "carrot_man", "xiaoge_data",
+  "carrot_cluster", "carrot_man", "xiaoge_data", "jetson_image",
 )
 BLOCK_PARAM = "InternalModelSwitching"
 EGPU_PARAMS = ("UsbGpuPresent", "UsbGpuActive", "UsbGpuLoading")  # modeld: an eGPU is attached, drives or loads
@@ -83,18 +87,41 @@ def compile_now_path() -> str:
   return _shm(COMPILE_NOW_NAME)
 
 
-def _write_json(path: str, data: dict, owner: str | None = None) -> bool:
-  """owner: give the file to whoever owns that one. In a sticky folder the manager cannot remove a file of root's."""
+def _write_json(path: str, data: dict) -> bool:
   try:
     tmp = f"{path}.{os.getpid()}.tmp"
     with open(tmp, "w") as f:
       json.dump(data, f)
-    if owner is not None:
-      os.chown(tmp, os.stat(owner).st_uid, -1)
     os.replace(tmp, path)
     return True
   except OSError:
     return False
+
+
+def _create_request(path: str, data: dict, owner: str) -> bool:
+  """Only when there is none. The file goes to whoever owns the state file: in a sticky folder the manager could not
+  remove one of root's."""
+  tmp = f"{path}.{os.getpid()}.tmp"
+  try:
+    with open(tmp, "w") as f:
+      json.dump(data, f)
+    os.chown(tmp, os.stat(owner).st_uid, -1)
+    os.utime(tmp, (data["t"], data["t"]))
+    os.link(tmp, path)
+    return True
+  except OSError:
+    return False
+  finally:
+    clear_compile_now(tmp)
+
+
+def _asked_at(req: dict, path: str) -> float:
+  """When the request was made or last renewed, on the clock of time.monotonic(). Its file carries that as its time."""
+  try:
+    renewed = os.stat(path).st_mtime
+  except OSError:
+    return float("-inf")   # just removed
+  return max(float(req["t"]), renewed) if renewed <= time.monotonic() + 1 else float(req["t"])
 
 
 def _read_json(path: str) -> dict | None:
@@ -174,7 +201,7 @@ class CompileNow:
     try:
       # a request written after this loop took its time reads slightly in the future
       ok = (parked and not egpu and drive is not None and req.get("drive") == drive and job in (COMPILE, JETSON_DISK) and
-            -1.0 <= now - float(req["t"]) <= (COMPILE_NOW_MAX_S if job == COMPILE else JOB_STALE_S))
+            -1.0 <= now - _asked_at(req, path) <= (COMPILE_NOW_MAX_S if job == COMPILE else JOB_STALE_S))
     except (KeyError, TypeError, ValueError):
       ok = False
     if not ok:
@@ -186,7 +213,7 @@ class CompileNow:
 
 
 def publish(started: bool, ignition: bool, parked: bool, known: bool = True, path: str | None = None,
-            now: float | None = None, compile_now: bool = False, job: str | None = None) -> None:
+            now: float | None = None, compile_now: bool = False, job: str | None = None, room: bool = False) -> None:
   """Manager, every loop: remember the decision and rewrite the state file (tmpfs, no flash wear). known: deviceState
   has arrived; before that the car is not taken to be off. With the ignition on but not started (booting, too hot)
   nothing runs."""
@@ -197,7 +224,8 @@ def publish(started: bool, ignition: bool, parked: bool, known: bool = True, pat
   _allowed = bool(known and (parked or not on))
   data = {"t": now, "started": bool(started), "ignition": bool(ignition), "parked": bool(parked), "allowed": _allowed,
           "after_compile_now": restart_spawns(),
-          "drive": drive, "compile_now": bool(compile_now and parked), "job": (job or COMPILE) if compile_now and parked else None}
+          "drive": drive, "compile_now": bool(compile_now and parked), "job": (job or COMPILE) if compile_now and parked else None,
+          "room": bool(room and compile_now and parked)}
   _write_json(path or state_path(), data)   # on failure readers see the old file go stale and stop
 
 
@@ -256,21 +284,29 @@ def stopped_for(state: dict | None) -> str | None:
 
 
 def request_compile_now(path: str | None = None, state_file: str | None = None, job: str = COMPILE) -> bool:
-  """Ask the manager to make room for the job while the car stays parked in this drive. Not while another one has it."""
+  """Ask the manager to make room for the job while the car stays parked in this drive. Not while another one has it, or
+  has asked for it."""
   state = read_state(state_file, max_age=WEB_STALE_S)
   if not (state and state.get("parked") and state.get("allowed") and state.get("drive") is not None) or stopped_for(state) not in (None, job):
     return False
+  path = path or compile_now_path()
   data = {"drive": state["drive"], "t": time.monotonic(), "job": job}
-  return _write_json(path or compile_now_path(), data, owner=state_file or state_path())
+  if _create_request(path, data, state_file or state_path()):
+    return True
+  return (_read_json(path) or {}).get("drive") == state["drive"] and renew_request(job, path)
 
 
-def renew_request(job: str, path: str | None = None, state_file: str | None = None) -> bool:
+def renew_request(job: str, path: str | None = None) -> bool:
   """The job is still there. False once the manager ended its request (it left P, or another drive)."""
   path = path or compile_now_path()
-  req = _read_json(path)
-  if req is None or req.get("job") != job:
+  if (_read_json(path) or {}).get("job") != job:
     return False
-  return _write_json(path, {**req, "t": time.monotonic()}, owner=state_file or state_path())
+  try:
+    now = time.monotonic()
+    os.utime(path, (now, now))
+    return True
+  except OSError:
+    return False
 
 
 def end_request(job: str, path: str | None = None) -> None:

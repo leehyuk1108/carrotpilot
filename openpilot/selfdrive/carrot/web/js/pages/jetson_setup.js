@@ -6,9 +6,11 @@ const JETSON_SETUP_API = "/api/jetson/setup";
 const JETSON_SETUP_BUSY_MS = 2000;
 const JETSON_SETUP_LOOK_MS = 5000;
 const JETSON_SETUP_IDLE_MS = 20000;
+const JETSON_SETUP_AWAY_MS = 60000;
+const JETSON_IMAGE_SEEN_KEY = "jetson_image_ready_seen";
 
 const jetsonSetup = {
-  value: null, look: null, open: false, timer: null, loading: false, again: false, acting: "", failure: { disk: null, update: null },
+  value: null, look: null, open: false, timer: null, loading: false, again: false, acting: "", failure: { disk: null, update: null, image: null },
   checked: false, dismissed: "",
 };
 
@@ -59,7 +61,7 @@ function jetsonDiskObstacle(entry, look) {
   if (entry.read_only) return "read-only";
   if (entry.busy) return "busy";
   if (look.image.smallest && entry.size < look.image.smallest) return "small";
-  if (look.network === "none") return "offline";
+  if (look.network === "none" && !look.image.stored) return "offline";
   return "";
 }
 
@@ -79,6 +81,23 @@ function jetsonDiskView(value, look, failure) {
   if (job?.state === "error") return { kind: "error", title: jetsonSetupReason("disk", job), disk: job.disk };
   if (job?.state === "cancelled") return { kind: "cancelled", title: jetsonSetupText("disk_cancelled", "Stopped"), disk: job.disk };
   return { kind: "idle" };
+}
+
+/* The image that is downloaded ahead of time. "none" can still have a part of it. */
+function jetsonImageView(value, failure) {
+  const text = jetsonSetupText;
+  const image = value?.image;
+  if (!image) return { kind: "none" };
+  const total = Number(image.total) || 0;
+  const done = Math.min(Number(image.done) || 0, total);
+  const percent = total ? Math.floor(100 * done / total) : 0;
+  if (image.state === "done") return { kind: "done", title: text("image_done", "The files are here. Plug in the SSD"), done };
+  if (image.state === "none") return { kind: failure ? "error" : "none", title: failure ? jetsonSetupReason("image", failure) : "", done, total };
+  if (image.state === "error") return { kind: "error", title: jetsonSetupReason("image", { code: image.reason }), done, total, wanted: true };
+  const paused = image.state === "paused";
+  return { kind: "job", percent, done, total, title: paused ? text(`image_wait_${image.reason}`, "Waiting") : text("image_getting", "Downloading the files"),
+    amount: [`${jetsonSetupBytes(done)} / ${jetsonSetupBytes(total)}`, image.rate > 0 && !paused ? `${jetsonSetupBytes(image.rate)}/s` : "",
+      paused ? "" : jetsonSetupRemaining({ ...image, done, total })].filter(Boolean).join(" · ") };
 }
 
 function jetsonUpdateView(value, acting, failure) {
@@ -122,6 +141,34 @@ function jetsonSetupButton(words, onclick, className = "btn") {
   return button;
 }
 
+function renderJetsonImage(view) {
+  const text = jetsonSetupText;
+  const box = jetsonSetupElement("div", "jetson-setup__disk");
+  const button = (words, action, className) => {
+    const element = jetsonSetupButton(words, action, className);
+    element.disabled = Boolean(jetsonSetup.acting);
+    return element;
+  };
+  const remove = () => button(text("image_delete", "Delete the files ({size})", { size: jetsonSetupBytes(view.done) }), deleteJetsonImage);
+  if (view.title) box.append(jetsonSetupElement("strong", view.kind === "error" ? "jetson-setup__title--error" : "", view.title));
+  if (view.kind === "job") {
+    const bar = jetsonSetupElement("progress", "jetson-setup__progress");
+    bar.max = 100;
+    bar.value = view.percent;
+    bar.setAttribute("aria-label", view.title);
+    box.append(bar, jetsonSetupElement("p", "jetson-setup__amount", view.amount),
+      jetsonSetupElement("p", "", text("image_keep", "It goes on while you drive, and after the comma was off.")), button(text("disk_stop", "Stop"), stopJetsonImage));
+  } else if (view.kind === "done") {
+    box.append(jetsonSetupElement("p", "", text("image_done_help", "Making the SSD needs no more download.")), remove());
+  } else {
+    box.append(jetsonSetupElement("p", "", text("image_help", "Download the files ({size}) now, also while driving, and the SSD takes only minutes later.", { size: jetsonSetupBytes(view.total) })));
+    if (!view.wanted) box.append(button(view.done ? text("image_continue", "Continue the download") : text("image_get", "Download now"), getJetsonImage, "btn btn--filled"));
+    else box.append(button(text("disk_stop", "Stop"), stopJetsonImage));
+    if (view.done && !view.wanted) box.append(remove());
+  }
+  return box;
+}
+
 function renderJetsonDiskPanel(panel) {
   const text = jetsonSetupText;
   const { value, look, failure, acting } = jetsonSetup;
@@ -153,6 +200,7 @@ function renderJetsonDiskPanel(panel) {
     nodes.push(jetsonSetupElement("strong", view.kind === "error" ? "jetson-setup__title jetson-setup__title--error" : "jetson-setup__title", view.title));
     if (view.kind === "cancelled" || view.disk) nodes.push(jetsonSetupElement("p", "", text("disk_resume", "Starting again with the same SSD continues where it stopped.")));
   } else {
+    if (value?.image) nodes.push(renderJetsonImage(jetsonImageView(value, failure.image)));
     nodes.push(jetsonSetupElement("p", "", text("disk_help", "Unplug what is on the comma's USB port and plug in the SSD enclosure. Works for Orin NX and Orin Nano.")));
   }
   if (!look) nodes.push(jetsonSetupElement("p", "", text("disk_looking", "Looking for the SSD")));
@@ -191,14 +239,16 @@ function renderJetsonSetup() {
 
   const disk = jetsonDiskView(value, look, failure.disk);
   document.getElementById("jetsonDiskLabel").textContent = text("disk_title", "Make a Jetson SSD");
-  document.getElementById("jetsonDiskSub").textContent = disk.kind === "idle" ? text("disk_sub", "Plug an SSD into the comma and it becomes a Jetson disk")
+  const image = jetsonImageView(value, null);
+  document.getElementById("jetsonDiskSub").textContent = disk.kind === "idle"
+    ? image.kind === "job" ? `${image.title} · ${image.percent}%` : image.title || text("disk_sub", "Plug an SSD into the comma and it becomes a Jetson disk")
     : disk.percent != null ? `${disk.title} · ${disk.percent}%` : disk.title;
   document.getElementById("btnJetsonDisk").setAttribute("aria-expanded", String(open));
   const panel = document.getElementById("jetsonDiskPanel");
   panel.hidden = !open;
   if (open) {
     // Rebuilding the panel would take the focus away from a button that is still the same.
-    const signature = JSON.stringify([value?.disk && { ...value.disk, updated: 0, pid: 0 }, look, failure.disk, acting, typeof LANG === "string" ? LANG : ""]);
+    const signature = JSON.stringify([value?.disk && { ...value.disk, updated: 0, pid: 0 }, value?.image, look, failure.disk, failure.image, acting, typeof LANG === "string" ? LANG : ""]);
     if (panel.dataset.signature !== signature) {
       panel.dataset.signature = signature;
       renderJetsonDiskPanel(panel);
@@ -210,13 +260,48 @@ function jetsonSetupDelay() {
   const { value, open } = jetsonSetup;
   const states = [value?.disk?.state, value?.update?.state];
   if (states.includes("running") || states.includes("paused")) return JETSON_SETUP_BUSY_MS;
+  if (open && jetsonImageView(value, null).kind === "job") return JETSON_SETUP_BUSY_MS;
   return open ? JETSON_SETUP_LOOK_MS : JETSON_SETUP_IDLE_MS;
+}
+
+/* Once in every browser: the download took a while, and the owner is probably on another page by now. */
+function announceJetsonImage(value) {
+  const image = value?.image;
+  try {
+    if (image?.state !== "done") {
+      if (image) localStorage.removeItem(JETSON_IMAGE_SEEN_KEY);
+      return;
+    }
+    if (localStorage.getItem(JETSON_IMAGE_SEEN_KEY) === image.version) return;
+    localStorage.setItem(JETSON_IMAGE_SEEN_KEY, image.version);
+  } catch {
+    return;
+  }
+  showAppToast(jetsonSetupText("image_done_toast", "The Jetson SSD files are here. Plug the SSD into the comma"), { tone: "success", duration: 8000 });
+}
+
+/* On the other pages only a download that was asked for is worth a look, and only now and then. */
+async function watchJetsonImage() {
+  if (!document.hidden) {
+    try {
+      const value = await getJson(JETSON_SETUP_API);
+      jetsonSetup.value = value;
+      announceJetsonImage(value);
+    } catch (error) {
+      if (error.status === 403) return;  // Pages opened through a relay may not see it.
+    }
+  }
+  if (jetsonSetupActive() || jetsonSetup.timer) return;
+  if (!jetsonSetup.value || jetsonImageView(jetsonSetup.value, null).kind === "job") jetsonSetup.timer = setTimeout(refreshJetsonSetup, JETSON_SETUP_AWAY_MS);
 }
 
 async function refreshJetsonSetup() {
   clearTimeout(jetsonSetup.timer);
   jetsonSetup.timer = null;
-  if (!jetsonSetupActive()) return;
+  if (!jetsonSetupActive()) {
+    if (!jetsonSetup.value || jetsonImageView(jetsonSetup.value, null).kind === "job") await watchJetsonImage();
+    return;
+  }
   if (jetsonSetup.loading) {
     jetsonSetup.again = true;
     return;
@@ -226,6 +311,7 @@ async function refreshJetsonSetup() {
     const value = await getJson(JETSON_SETUP_API + (jetsonSetup.open && !jetsonSetup.acting ? "?look=1" : ""));
     jetsonSetup.value = value;
     if (value.look) jetsonSetup.look = value.look;
+    announceJetsonImage(value);
     document.getElementById("jetsonSetup").hidden = false;
   } catch (error) {
     // Pages opened through a relay may not manage the Jetson. They simply do not get the section.
@@ -249,7 +335,7 @@ async function refreshJetsonSetup() {
 }
 
 async function jetsonSetupAction(action, body = {}) {
-  const kind = action.startsWith("disk") ? "disk" : "update";
+  const kind = action.split("-")[0];
   if (jetsonSetup.acting || !jetsonSetup.value) return false;
   jetsonSetup.acting = action;
   jetsonSetup.failure[kind] = null;
@@ -283,15 +369,39 @@ async function pressJetsonUpdate() {
   return jetsonSetupAction("update-start");
 }
 
+async function getJetsonImage() {
+  const text = jetsonSetupText;
+  const view = jetsonImageView(jetsonSetup.value, null);
+  const lines = [text("image_confirm", "Downloads about {size}. It goes on while you drive, and continues after the comma was off.", { size: jetsonSetupBytes(view.total - view.done) }),
+    text("image_confirm_mobile", "Without Wi-Fi it uses LTE or a phone hotspot, and up to that much data."),
+    text("image_confirm_space", "When the comma runs out of space, its oldest drive recordings are deleted first.")];
+  if (!await appConfirm(lines.join("\n\n"), { title: text("image_title", "Download the Jetson SSD files"), confirmLabel: text("update_get", "Get") })) return false;
+  return jetsonSetupAction("image-get");
+}
+
+function stopJetsonImage() {
+  return jetsonSetupAction("image-stop");  // What is here stays, so there is nothing to ask.
+}
+
+async function deleteJetsonImage() {
+  const text = jetsonSetupText;
+  if (!await appConfirm(text("image_delete_confirm", "Delete the downloaded files? Making an SSD then needs the download again."),
+    { title: text("image_title", "Download the Jetson SSD files"), confirmLabel: text("image_delete_yes", "Delete") })) return false;
+  return jetsonSetupAction("image-delete");
+}
+
 async function startJetsonDisk(entry) {
   const text = jetsonSetupText;
   const { look } = jetsonSetup;
   const lines = [text("disk_confirm", "Everything on {name} ({size}) will be erased. This cannot be undone.", { name: jetsonDiskName(entry), size: jetsonSetupBytes(entry.size) }),
     jetsonDiskHolds(entry)];
-  if (look.image.download) lines.push(text("disk_confirm_download", "Downloads about {size}.", { size: jetsonSetupBytes(look.image.download) }));
-  const metered = look.network === "metered";
-  const mobile = look.network === "mobile";
-  if (mobile) lines.push(text("disk_confirm_mobile", "The comma is on LTE. This uses up that much mobile data and can take over an hour."));
+  const image = jetsonSetup.value?.image;
+  const stored = Boolean(look.image.stored);
+  const left = look.image.download - Math.min(Number(image?.done) || 0, look.image.download);
+  if (look.image.download && !stored) lines.push(text("disk_confirm_download", "Downloads about {size}.", { size: jetsonSetupBytes(left) }));
+  const metered = look.network === "metered" && !stored;
+  const mobile = look.network === "mobile" && !stored;
+  if (mobile) lines.push(text("disk_confirm_mobile", "The comma is on LTE. This uses up that much LTE or phone hotspot data and can take over an hour."));
   if (metered) lines.push(text("disk_confirm_metered", "This Wi-Fi is marked as metered, such as a phone hotspot. It may use up mobile data."));
   const inP = !look.car_off;
   if (inP) lines.push(text("disk_confirm_in_p", "Until it is done, the driving models, cameras, recording, external cluster and phone navigation are off and openpilot cannot engage. Shifting out of P stops it and starts them again."));

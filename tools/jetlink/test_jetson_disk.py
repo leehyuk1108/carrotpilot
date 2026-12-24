@@ -1,5 +1,6 @@
 """The disk writer against ordinary files. Real USB disks, loop devices and mounts are tested on Linux separately."""
 import contextlib
+import gc
 import hashlib
 import json
 import os
@@ -7,9 +8,11 @@ from pathlib import Path
 import random
 import re
 import struct
+import sys
 import threading
 import time
 import types
+import weakref
 
 import pytest
 
@@ -300,7 +303,7 @@ def test_nothing_is_erased_when_the_owner_drives_off_during_the_first_download(i
       job.stopping = True
     return raw
 
-  job.source = types.SimpleNamespace(release=image.release, piece=piece)
+  job.source = types.SimpleNamespace(release=image.release, piece=piece, lacks=lambda pieces=None: True)
   with pytest.raises((disk.DiskError, disk.Cancelled)):
     job.write()
   assert image.path.read_bytes() == before
@@ -348,6 +351,7 @@ class Manager:
   def __init__(self, monkeypatch, tmp_path, *, parked=True, off=False, refuse=False):
     from openpilot.system.manager import parked as real
     self.real, self.parked, self.off, self.refuse, self.gate = real, parked, off, refuse, real.CompileNow()
+    self.exited = True  # All programs that had to stop
     self.state, self.request = str(tmp_path / 'state.json'), str(tmp_path / 'request.json')
     monkeypatch.setattr(real, 'state_path', lambda: self.state)
     monkeypatch.setattr(real, 'compile_now_path', lambda: self.request)
@@ -359,7 +363,7 @@ class Manager:
     now, on = time.monotonic(), not self.off
     parked = on and self.parked
     room = self.gate.update(parked, self.real.track_drive(on, on, now), now, egpu=self.refuse)
-    self.real.publish(on, on, parked, compile_now=room, job=self.gate.job)
+    self.real.publish(on, on, parked, compile_now=room, job=self.gate.job, room=self.exited)
 
   @property
   def room(self):
@@ -452,18 +456,77 @@ def test_a_job_with_the_car_off_never_stops_driving_programs(monkeypatch, tmp_pa
     assert not car.ready() and not Path(manager.request).exists()
 
 
+def test_programs_that_were_only_asked_to_stop_still_have_their_memory(monkeypatch, tmp_path, now):
+  manager = Manager(monkeypatch, tmp_path)
+  manager.exited = False
+  with the_car(manager, now) as car:
+    car.ready()
+    manager.loop()
+    assert manager.room == 'jetson-disk' and not car.ready()
+    manager.exited = True
+    manager.loop()
+    assert car.ready()
+
+
+@pytest.mark.parametrize('away,code', [(12, None), (25, 'drove')])
+def test_the_time_away_from_p_counts_during_a_long_step(monkeypatch, tmp_path, now, away, code):
+  """The job itself looks at nothing for minutes: a file system check, or a network that does not answer."""
+  manager = Manager(monkeypatch, tmp_path)
+  car = the_car(manager, now)                          # its thread is this loop
+  car.ready()
+  manager.loop()
+  assert car.ready()
+  for second in range(away + 6):                       # 5 s in P until the manager calls it parked again
+    manager.parked = second >= away + 5
+    manager.loop()
+    now[0] += 1
+    car.watch()
+  if code:
+    with pytest.raises(disk.DiskError, match=code):
+      car.ready()
+    assert not Path(manager.request).exists()
+  else:
+    assert not car.ready()                             # asks again by itself
+    manager.loop()
+    assert car.ready()
+
+
+def test_a_minute_with_the_car_off_during_a_long_step_counts_too(monkeypatch, tmp_path, now):
+  manager = Manager(monkeypatch, tmp_path)
+  car = the_car(manager, now)
+  car.ready()
+  manager.off = True
+  for _ in range(disk.OFF_LIMIT + 5):
+    manager.loop()
+    now[0] += 1
+    car.watch()
+  manager.off = False
+  manager.loop()
+  assert not car.ready() and not Path(manager.request).exists()
+
+
 def test_the_request_is_renewed_while_one_step_takes_long(monkeypatch, tmp_path, now):
   monkeypatch.setattr(disk, 'RENEW', .01)
   manager = Manager(monkeypatch, tmp_path)
   with the_car(manager, now) as car:
     car.ready()
-    first = json.loads(Path(manager.request).read_text())['t']
+    first = Path(manager.request).stat().st_mtime
     deadline = time.monotonic() + 5
-    while json.loads(Path(manager.request).read_text())['t'] <= first:
+    while Path(manager.request).stat().st_mtime <= first:
       assert time.monotonic() < deadline
       time.sleep(.01)
   time.sleep(.05)
   assert not Path(manager.request).exists() and not car.renewing.is_alive()
+
+
+def test_a_second_service_leaves_the_request_of_the_first(monkeypatch, tmp_path, now):
+  manager = Manager(monkeypatch, tmp_path)
+  monkeypatch.setattr(disk, 'LOCK', tmp_path / 'lock')
+  with disk.only_one(), the_car(manager, now) as car:
+    car.ready()
+    with pytest.raises(BlockingIOError):
+      disk.execute('sdz', 'b' * 32, 'wifi', in_p=True)
+    assert Path(manager.request).exists()
 
 
 def test_a_job_in_p_says_what_it_waits_for_and_stops_its_downloads(image, now):
@@ -479,6 +542,127 @@ def test_a_job_in_p_says_what_it_waits_for_and_stops_its_downloads(image, now):
     job.write()
   assert image.source.halt and all(entry['in_p'] for entry in job.log)
   assert {entry['reason'] for entry in job.log if entry['state'] == 'paused'} == {'programs'}
+
+
+@pytest.mark.parametrize('call', ['pwritev', 'preadv'])
+def test_leaving_p_stops_the_disk_within_a_few_megabytes(image, monkeypatch, call):
+  """A piece has up to 32 MB. The rest of it waits, and it is written again from its start."""
+  image.path.write_bytes(bytes(40 * MIB))
+  device, ready, after, waits = disk.Device(image.path, writable=True), [True], [], []
+  piece = {'extents': [(MIB, 32 * MIB)], 'size': 32 * MIB, 'sha256': hashlib.sha256(b'x' * (32 * MIB)).hexdigest()}
+  source = types.SimpleNamespace(release=image.release, piece=lambda row: b'x' * row['size'], lacks=lambda *_: True)
+  job = disk.Job(INFO, device, source, {'pieces': [piece]}, safe=lambda: ready[0], link=lambda: 'wifi',
+                 sleep=lambda _: (waits.append(1), len(waits) < 3 or ready.__setitem__(0, True)))
+  if call == 'preadv':
+    device.write(MIB, b'x' * (32 * MIB))
+  real, calls = getattr(os, call), []
+
+  def counted(*args):
+    after.append(1) if not ready[0] else None
+    calls.append(1)
+    if len(calls) == 3:
+      ready[0] = False
+    return real(*args)
+  monkeypatch.setattr(os, call, counted)
+  if call == 'pwritev':
+    job.fetch_all([0])
+  else:
+    assert job.compare([0]) == []
+  assert not after and len(waits) == 3 and len(calls) == 3 + 8
+  assert device.digest(piece['extents']) == piece['sha256']
+  device.close()
+
+
+def test_leaving_p_before_the_last_write_leaves_the_disk_unbootable(image):
+  device, state = disk.Device(image.path, writable=True), {'ready': True, 'activated': 0}
+  head, tail = layout.build(PARTITIONS, device.size, LINUX, {p['number']: LINUX for p in PARTITIONS})
+  device.erase_tables()
+
+  def left(_):
+    raise disk.DiskError('drove')
+  job = disk.Job(INFO, device, types.SimpleNamespace(release=image.release), safe=lambda: state['ready'], sleep=left)
+  same = device.same
+
+  def checked(offset, data):
+    same(offset, data)
+    if offset == device.tail_offset():
+      state['ready'] = False
+  device.same = checked
+  with pytest.raises(disk.DiskError, match='drove'):
+    job.steady(lambda: device.write_tables(head, tail, lambda: state.__setitem__('activated', state['activated'] + 1)))
+  assert layout.parse(device.read(0, layout.HEAD)) is None and state['activated'] == 1
+  state['ready'], device.same = True, same
+  job.steady(lambda: device.write_tables(head, tail))
+  assert layout.parse(device.read(0, layout.HEAD))
+  device.close()
+
+
+def test_the_downloads_ahead_let_go_of_their_memory_when_the_programs_come_back(image, monkeypatch):
+  class Raw(bytearray):
+    pass
+  ready, held, alive, last, released = [True], [], [], threading.Event(), []
+  pieces = [{'i': i, 'size': 4096, 'extents': [(MIB + i * 4096, 4096)]} for i in range(4)]
+
+  def piece(row):
+    if row['i'] == 1 and not last.is_set():            # the slowest one, so that the two behind it are here already
+      assert last.wait(5)
+    raw = Raw(row['size'])
+    alive.append(weakref.ref(raw))
+    if row['i'] == 3:
+      last.set()
+    return raw
+
+  def sleep(_):
+    gc.collect()
+    held.append(sum(ref() is not None for ref in alive))
+    ready[0] = len(held) == 3
+  device = disk.Device(image.path, writable=True)
+  release = device.release
+  device.release = lambda: (released.append(1), release())
+  job = disk.Job(INFO, device, types.SimpleNamespace(release=image.release, piece=piece, lacks=lambda *_: True), {'pieces': pieces},
+                 safe=lambda: ready[0], link=lambda: 'wifi', sleep=sleep, publish=None)
+  fetched = job.fetched
+
+  def after(future):
+    ended, raw = fetched(future)
+    if len(alive) == 4 and not held:
+      ready[0] = False
+    return ended, raw
+  job.fetched = after
+  job.write()
+  assert held[-1] == 0 and len(released) >= 3 and job.done == job.total
+  device.close()
+
+
+def test_a_waiting_download_does_not_start_on_another_network(image):
+  """Two run and the third waits for a thread. Only that thread knows when its turn comes."""
+  link, asked = ['wifi'], []
+  opener = image.source.opener
+
+  @contextlib.contextmanager
+  def watched(url):
+    asked.append(link[0])
+    with opener(url) as response:
+      yield response
+    if len(asked) == 2:
+      link[0] = 'mobile'
+  image.source.opener = watched
+  job = image.job(link=lambda: link[0], sleep=lambda _: link.__setitem__(0, 'wifi'))
+  job.fetch_all(range(len(image.manifest['pieces'])))
+  assert set(asked) == {'wifi'} and 'mobile' in {entry['reason'] for entry in job.log if entry['state'] == 'paused'}
+
+
+def test_a_long_check_ends_with_the_job():
+  started = time.monotonic()
+  assert disk.looked_at([sys.executable, '-c', 'raise SystemExit(4)'], lambda: None) == 4
+
+  def gate():
+    raise disk.DiskError('drove')
+  with pytest.raises(disk.DiskError, match='drove'):
+    disk.looked_at([sys.executable, '-c', 'import time; time.sleep(60)'], gate)
+  with pytest.raises(disk.DiskError, match='unreliable'):
+    disk.looked_at([sys.executable, '-c', 'import time; time.sleep(60)'], lambda: None, limit=0)
+  assert time.monotonic() - started < 20
 
 
 @pytest.fixture
@@ -520,6 +704,30 @@ def test_starting_in_p_needs_the_owners_yes(starting):
   assert [args[2:] for args in starting.ran] == [('wifi', 'in-p'), ('wifi', 'off')]
 
 
+def test_a_compile_that_began_after_the_click_is_not_ended_either(monkeypatch, tmp_path, now):
+  manager = Manager(monkeypatch, tmp_path)
+  monkeypatch.setattr(disk, 'compiling', lambda: True)
+  with the_car(manager, now) as car, pytest.raises(disk.DiskError, match='compiling'):
+    car.ready()
+  assert not Path(manager.request).exists()
+
+
+def test_a_running_compile_is_not_ended_for_the_ssd(starting, monkeypatch, tmp_path):
+  from openpilot.selfdrive.modeld import internal_model as model
+  monkeypatch.setenv('CARROT_INTERNAL_MODEL_DIR', str(tmp_path / 'models'))
+  starting.off, starting.parked = False, True
+  now = time.time()  # noqa: TID251 - what the compiler writes
+  model.write_json(model.status_path(), {'phase': 'compiling', 'updated_at': now - 900})
+  with pytest.raises(disk.DiskError, match='compiling'):
+    starting.start(in_p=True)                # an ordinary one, with the driving programs up
+  assert not starting.ran
+  model.write_json(model.status_path(), {'phase': 'ready', 'updated_at': now})
+  starting.start(in_p=True)
+  model.write_json(model.status_path(), {'phase': 'compiling', 'updated_at': now - 90000})  # left from another day
+  starting.start(in_p=True)
+  assert len(starting.ran) == 2
+
+
 def test_lte_needs_the_owners_yes(starting):
   starting.link = 'mobile'
   for body in ({}, {'metered': True}, {'mobile': 'yes'}):
@@ -530,6 +738,8 @@ def test_lte_needs_the_owners_yes(starting):
   with pytest.raises(disk.DiskError, match='offline'):
     starting.start(mobile=True)
   starting.link = 'metered'
+  with pytest.raises(disk.DiskError, match='metered'):
+    starting.start()                         # it was another Wi-Fi when the page asked
   starting.start(metered=True)
   assert [args[2:] for args in starting.ran] == [('mobile', 'off'), ('metered', 'off')]
 
@@ -568,10 +778,10 @@ def test_a_download_that_ends_after_driving_off_waits_for_the_disk(image, monkey
 
   monkeypatch.setattr(disk, 'ThreadPoolExecutor', Pool)
   job = image.job(safe=lambda: off[0], sleep=lambda s: off.__setitem__(0, True))
-  store = job.store
-  job.store = lambda piece, raw: (off[0] or pytest.fail('Written while driving'), store(piece, raw))
+  write = os.pwritev
+  monkeypatch.setattr(os, 'pwritev', lambda *args: write(*args) if off[0] else pytest.fail('Written while driving'))
   job.write()
-  assert image.content() == image.raw and len(results) == 9
+  assert image.content() == image.raw and len(results) > 9
 
 
 @pytest.mark.parametrize('reason', ['car', 'mobile'])
@@ -644,13 +854,13 @@ def test_a_drive_between_a_download_and_its_write_costs_no_patience(image, wait)
   opener, store, stored = image.source.opener, job.store, []
   names = [row['packed_sha256'] + '.zst' for row in image.manifest['pieces']]
   late = set(names[4:]) - set(names[:4])  # The car starts when the fourth has arrived.
-  gate = job.gate
 
-  def look(online=False):
-    if len(stored) == 3 and not online and not failures:
+  def leave(piece, raw):
+    if len(stored) == 3 and not failures:
       off[0] = False
       failures.append(1)
-    return gate(online)
+    store(piece, raw)
+    stored.append(1)
 
   @contextlib.contextmanager
   def flaky(url):
@@ -670,7 +880,7 @@ def test_a_drive_between_a_download_and_its_write_costs_no_patience(image, wait)
       else:
         yield response
 
-  job.gate, job.store, image.source.opener = look, lambda piece, raw: (stored.append(1), store(piece, raw)), flaky
+  job.store, image.source.opener = leave, flaky
   job.write()
   assert len(failures) == 2 and image.content() == image.raw
 

@@ -25,6 +25,9 @@ def paths(monkeypatch, tmp_path):
   monkeypatch.setattr(setup, 'STATE', tmp_path / 'state')
   (tmp_path / 'state').mkdir()
   monkeypatch.setattr(setup, 'paired', lambda: True)
+  monkeypatch.setattr(setup, 'MIRROR', tmp_path / 'mirror')
+  monkeypatch.setattr(setup.image_store, 'FOLDER', tmp_path / 'image')
+  monkeypatch.setattr(setup.image_store, 'STATUS', tmp_path / 'image.json')
   return tmp_path
 
 
@@ -161,3 +164,31 @@ def test_commit_is_read_like_git_does(tmp_path):
 
 def test_the_tools_that_run_as_root_exist():
   assert all(path.is_file() for path in setup.TOOLS.values())
+
+
+def test_the_image_is_downloaded_ahead_without_a_root_tool(paths):
+  async def runner(tool, action, body=None):
+    raise AssertionError('no root tool for this')
+
+  async def scenario(client, headers, value):
+    url, folder = '/api/jetson/setup', paths / 'image'
+
+    async def act(name, **body):
+      reply = await client.post(url, json={'action': name, 'confirmed': True, **body}, headers=headers)
+      return reply.status, (await reply.json()).get('code') if reply.status != 400 else None
+
+    async def state():
+      return (await (await client.get(url)).json())['image']['state']
+    release = json.loads(setup.RELEASE.read_text())
+    assert value['image'] == {'state': 'none', 'version': release['version'], 'done': 0, 'total': release['download']}
+    assert await act('image-get') == (409, 'mirror') and not folder.exists()     # not registered: nothing is asked for
+    (paths / 'mirror').write_text('https://x')
+    assert await act('image-get', mobile=True) == (400, None)
+    assert await act('image-get') == (200, None) and (folder / 'request.json').is_file() and await state() == 'running'
+    (folder / ('a' * 64 + '.zst')).write_bytes(b'12345')
+    assert await act('image-stop') == (200, None) and await state() == 'none' and (folder / ('a' * 64 + '.zst')).exists()
+    (paths / 'disk.json').write_text(json.dumps({'state': 'running', 'updated': time.monotonic()}))
+    assert await act('image-delete') == (409, 'running')
+    (paths / 'disk.json').unlink()
+    assert await act('image-delete') == (200, None) and not list(folder.iterdir())
+  serve(scenario, runner)

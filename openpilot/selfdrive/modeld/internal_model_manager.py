@@ -27,7 +27,7 @@ from typing import Any
 
 from openpilot.selfdrive.modeld import internal_model as im
 from openpilot.selfdrive.modeld.internal_model_onnx import read_metadata
-from openpilot.system.manager.parked import COMPILE, clear_compile_now, ignition_on, read_state, stopped_for
+from openpilot.system.manager.parked import COMPILE, end_request, ignition_on, read_state, stopped_for
 
 POLL_SECONDS = 2.0
 NETWORK_RETRY_SECONDS = 30.0
@@ -506,7 +506,7 @@ class Manager:
       self._step(boost)
     finally:
       if boost:
-        clear_compile_now()   # done, failed or stopped: the manager starts the driving models again
+        end_request(COMPILE)   # done, failed or stopped: the manager starts the driving models again
 
   def _step(self, boost: bool) -> None:
     request = im.read_json(im.request_path())

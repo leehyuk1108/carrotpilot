@@ -9,6 +9,8 @@ import time
 
 from aiohttp import web
 
+from tools.jetlink import image_store  # noqa: TID251 - top-level JetLink tools
+
 from .remote_support import ROOT, STATE_KEY, response, validate_request
 
 TOOLS = {'disk': ROOT / 'tools/jetlink/jetson_disk.py', 'update': ROOT / 'tools/jetlink/jetson_release.py'}
@@ -16,7 +18,10 @@ STATUS = {'disk': Path('/dev/shm/hl-jetson-disk.json'), 'update': Path('/dev/shm
 SEEN = Path('/dev/shm/hl-jetson-seen.json')
 STATE = Path('/data/hl-jetson')
 ACTIONS = {'disk-start': ('disk', 'start', {'disk', 'token', 'metered', 'mobile', 'in_p'}), 'disk-cancel': ('disk', 'cancel', set()),
-           'update-check': ('update', 'check', set()), 'update-start': ('update', 'start', set())}
+           'update-check': ('update', 'check', set()), 'update-start': ('update', 'start', set()),
+           'image-get': ('image', 'get', set()), 'image-stop': ('image', 'stop', set()), 'image-delete': ('image', 'delete', set())}
+RELEASE = ROOT / 'tools/jetlink/jetson_image.json'
+MIRROR = STATE / 'v3/mirror'
 FRESH = 600
 LOCK_KEY = 'hl_jetson_setup_lock'
 
@@ -67,6 +72,24 @@ def job(tool, proc=Path('/proc')):
   return value
 
 
+def image(action):
+  """The comma's own copy of the image. Only files are touched here: the manager runs the download."""
+  store = image_store.Store()
+  if action == 'get':
+    if not read(RELEASE):
+      raise HelperError('image', 'not released')
+    if not MIRROR.is_file():
+      raise HelperError('mirror', 'not registered')
+    store.ask()
+  elif action == 'stop':
+    store.cancel()
+  else:
+    if (job('disk') or {}).get('state') in ('running', 'paused'):
+      raise HelperError('running', 'The SSD is being made from it')
+    store.delete()
+  return {'ok': True}
+
+
 def paired(state=STATE):
   return any((path / 'config.json').is_file() for path in (state / 'v3').glob('*'))
 
@@ -106,7 +129,8 @@ async def get_status(request):
   tailnet = validate_request(request, jetson=True)
   state = request.app[STATE_KEY]
   disk = job('disk')
-  value = {'ok': True, 'csrf': state.jetson_csrf if tailnet else state.csrf, 'disk': disk, 'update': job('update'), 'paired': paired(), 'seen': seen()}
+  value = {'ok': True, 'csrf': state.jetson_csrf if tailnet else state.csrf, 'disk': disk, 'update': job('update'), 'paired': paired(), 'seen': seen(),
+           'image': await asyncio.to_thread(image_store.report, read(RELEASE))}
   if request.query.get('look') == '1' and not (disk and disk.get('state') in ('running', 'paused')):
     try:
       async with request.app[LOCK_KEY]:
@@ -131,11 +155,13 @@ async def action(request):
       raise ValueError('Explicit confirmation is required')
   except (ValueError, TypeError, KeyError, AttributeError):
     raise web.HTTPBadRequest(text='Invalid operation.') from None
-  if request.app[LOCK_KEY].locked() and name != 'cancel':
+  if request.app[LOCK_KEY].locked() and name != 'cancel' and tool != 'image':
     return response({'ok': False, 'code': 'running', 'error': 'Another Jetson operation is in progress.'}, 409)
   try:
     if name == 'cancel':
       return response(await helper(tool, name, body))
+    if tool == 'image':
+      return response(await asyncio.to_thread(image, name))
     async with request.app[LOCK_KEY]:
       return response(await helper(tool, name, body))
   except HelperError as error:

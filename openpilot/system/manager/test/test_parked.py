@@ -198,18 +198,18 @@ def test_making_a_jetson_ssd_keeps_its_room_only_while_the_job_renews_it(tmp_pat
   publish(True, True, True, path=state, now=t, compile_now=True, job=gate.job)
   assert parked.stopped_for(read_state(state)) == disk
   assert not request_compile_now(req, state)                       # a compile cannot take it over
-  assert not parked.renew_request(parked.COMPILE, req, state)
-  assert parked.renew_request(disk, req, state)                    # as long as this goes on, there is no other end
+  assert not parked.renew_request(parked.COMPILE, req)
+  assert parked.renew_request(disk, req)                    # as long as this goes on, there is no other end
   parked.end_request(parked.COMPILE, req)
   assert gate.update(True, drive, time.monotonic(), req)           # somebody else's request stays
   assert not gate.update(True, drive, time.monotonic() + parked.JOB_STALE_S + 1, req) and gate.job is None   # a killed job
-  assert not parked.renew_request(disk, req, state)                # and it cannot bring it back by renewing
+  assert not parked.renew_request(disk, req)                # and it cannot bring it back by renewing
   assert request_compile_now(req, state, job=disk)
   parked.end_request(disk, req)
   assert not gate.update(True, drive, time.monotonic(), req)
   assert request_compile_now(req, state, job=disk)
   assert not gate.update(False, drive, time.monotonic(), req)      # leaving P
-  assert not parked.renew_request(disk, req, state)
+  assert not parked.renew_request(disk, req)
 
 
 def test_a_compile_outlives_the_renewal_limit_and_unknown_jobs_get_nothing(tmp_path):
@@ -231,8 +231,37 @@ def test_a_request_belongs_to_the_manager_not_to_root(tmp_path, monkeypatch):
   publish(True, True, True, path=state)
   owners = []
   monkeypatch.setattr(parked.os, "chown", lambda path, uid, gid: owners.append((uid, gid)))
-  assert request_compile_now(req, state, job=parked.JETSON_DISK) and parked.renew_request(parked.JETSON_DISK, req, state)
-  assert owners == [(parked.os.stat(state).st_uid, -1)] * 2
+  assert request_compile_now(req, state, job=parked.JETSON_DISK) and parked.renew_request(parked.JETSON_DISK, req)
+  assert owners == [(parked.os.stat(state).st_uid, -1)]
+
+
+def test_a_request_belongs_to_one_job_from_its_creation_to_its_removal(tmp_path, monkeypatch):
+  state, req = str(tmp_path / "s.json"), str(tmp_path / "r.json")
+  t = time.monotonic()
+  publish(True, True, True, path=state, now=t)
+  drive, gate = read_state(state)["drive"], CompileNow()
+  assert request_compile_now(req, state)                                 # the manager did not publish it yet
+  assert not request_compile_now(req, state, job=parked.JETSON_DISK)     # so the state file does not show it either
+  parked.end_request(parked.JETSON_DISK, req)
+  assert gate.update(True, drive, t, req) and gate.job == parked.COMPILE
+  parked.end_request(parked.COMPILE, req)
+  assert request_compile_now(req, state, job=parked.JETSON_DISK)
+  utime = parked.os.utime
+
+  def removed_meanwhile(path, times):
+    parked.os.unlink(path)                                               # the car left P right after the renewal looked
+    utime(path, times)
+  monkeypatch.setattr(parked.os, "utime", removed_meanwhile)
+  assert not parked.renew_request(parked.JETSON_DISK, req)
+  assert not (tmp_path / "r.json").exists()                              # a renewal cannot bring it back
+  assert not [p for p in tmp_path.iterdir() if p.suffix == ".tmp"]
+
+
+def test_the_state_says_when_everything_has_exited(tmp_path):
+  path = str(tmp_path / "parked.json")
+  for parked_, boost, room in ((True, True, True), (True, True, False), (True, False, True), (False, True, True)):
+    publish(True, True, parked_, path=path, compile_now=boost, room=room)
+    assert read_state(path)["room"] is (parked_ and boost and room)
 
 
 def test_the_state_says_compile_now_only_while_parked(tmp_path):

@@ -1,0 +1,172 @@
+"""Fill the image store in the background. Runs as the comma user, also in a drive, so it stays small, slow and last in line."""
+import contextlib
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import time
+
+from openpilot.common.swaglog import cloudlog
+from tools.jetlink import image_store, jetson_disk as disk  # noqa: TID251 - top-level JetLink tools
+
+SPARE = 3 << 30  # Leave this much free. The deleter of the drive logs makes room long before that.
+DRIVING_RATE = 2e6  # Bytes per second. LTE rarely gets there, and nothing else has to wait for a fast hotspot.
+
+
+def driving():
+  """Unknown counts as driving."""
+  from openpilot.system.manager.parked import read_state
+  state = read_state()
+  return not (state and state.get('allowed'))
+
+
+def disk_job(status=None, proc=Path('/proc')):
+  """The SSD is being written right now. It downloads what is missing by itself."""
+  value = image_store.read_json(status or disk.STATUS)
+  return bool(value and value.get('state') in ('running', 'paused') and value.get('pid') and (proc / str(value['pid'])).exists())
+
+
+class Stopped(Exception):
+  """The owner does not want it any more."""
+
+
+class Download:
+  def __init__(self, release, source, store, *, publish=lambda value: None, link=disk.network, driving=driving, busy=disk_job,
+               free=lambda path: shutil.disk_usage(path).free, clock=time.monotonic, sleep=time.sleep):
+    self.release, self.source, self.store, self.publish_to = release, source, store, publish
+    self.link, self.driving, self.busy, self.free, self.clock, self.sleep = link, driving, busy, free, clock, sleep
+    self.done, self.total, self.reason, self.rate, self.samples = 0, release.get('download') or 0, None, None, []
+    self.slow, self.looked, self.published, self.due = True, -1e9, -1e9, 0.
+
+  def publish(self, force=False):
+    now = self.clock()
+    if force or now - self.published >= 1:
+      self.published = now
+      self.publish_to({'state': 'paused' if self.reason else 'running', 'reason': self.reason, 'version': self.release['version'],
+                       'done': self.done, 'total': self.total, 'rate': None if self.reason else self.rate})
+
+  def wait(self, reason, seconds):
+    self.reason, self.rate, self.samples = reason, None, []
+    for _ in range(seconds):
+      self.check()
+      self.publish(force=True)
+      self.sleep(1)
+
+  def check(self):
+    if not self.store.wanted():
+      raise Stopped
+
+  def pace(self, size):
+    """After every block. In a drive the next one waits if this one came faster than the limit."""
+    self.check()
+    now = self.clock()
+    if now - self.looked > 5:
+      self.looked, self.slow = now, self.driving()
+    if self.slow:
+      self.due = max(self.due, now - 1) + size / DRIVING_RATE
+      if self.due > now:
+        self.sleep(self.due - now)
+
+  def blocks(self, piece):
+    before = self.done
+    try:
+      for block in self.source.blocks(self.store.path(piece).name, piece['packed_size']):
+        self.pace(len(block))
+        self.done += len(block)
+        now = self.clock()
+        self.samples = [s for s in self.samples if now - s[0] < 20] + [(now, self.done)]
+        if now > self.samples[0][0]:
+          self.rate = (self.done - self.samples[0][1]) / (now - self.samples[0][0])
+        self.publish()
+        yield block
+    except BaseException:
+      self.done = before
+      raise
+
+  def patiently(self, work, room=0):
+    """Until it worked. There is no hurry, and the comma may be without a network for days."""
+    delay = 5
+    while True:
+      self.check()
+      if self.busy():
+        self.wait('disk', 10)
+        continue
+      if self.free(self.store.folder) < SPARE + room:
+        self.wait('space', 30)
+        continue
+      try:
+        value = work()
+      except disk.NETWORK_ERRORS:
+        self.wait('offline' if self.link() == 'none' else 'server', delay)
+        delay = min(delay * 2, 60)
+        continue
+      self.reason = None
+      return value
+
+  def manifest(self):
+    data = self.store.manifest(self.release)
+    if data is None:
+      data = self.source.get(image_store.MANIFEST, disk.MANIFEST_MAX)
+      disk.check_manifest(data, self.release)
+      self.store.save_manifest(data)
+    return disk.check_manifest(data, self.release)
+
+  def run(self):
+    self.publish(force=True)
+    manifest = self.patiently(self.manifest)
+    pieces = list({piece['packed_sha256']: piece for piece in manifest['pieces']}.values())
+    self.store.tidy(pieces)
+    self.total = sum(piece['packed_size'] for piece in pieces)
+    while True:
+      missing = [piece for piece in pieces if not self.store.has(piece)]
+      self.done = self.total - sum(piece['packed_size'] for piece in missing)
+      self.publish(force=True)
+      for piece in missing:
+        self.patiently(lambda piece=piece: self.store.save(piece, self.blocks(piece)), piece['packed_size'])
+      self.publish(force=True)
+      # Only now is it complete: what an earlier start left is read back as well.
+      damaged = [piece for piece in pieces if not self.store.right(piece, self.pace_reading)]
+      if not damaged:
+        return self.store.finish(self.release)
+      for piece in damaged:
+        self.store.drop(piece)
+
+  def pace_reading(self, size):
+    self.check()
+    self.publish()
+    self.sleep(size / 1e8)
+
+
+def save_status(value):
+  temporary = image_store.STATUS.with_suffix(f'.{os.getpid()}')
+  with contextlib.suppress(OSError):
+    image_store.write_json(temporary, {**value, 'updated': time.monotonic(), 'pid': os.getpid()})
+    temporary.replace(image_store.STATUS)
+
+
+def low_priority():
+  os.nice(19)
+  with contextlib.suppress(OSError, AttributeError):
+    os.sched_setaffinity(0, range(4))
+  with contextlib.suppress(OSError, subprocess.SubprocessError):
+    subprocess.run(['ionice', '-c', '3', '-p', str(os.getpid())], capture_output=True, timeout=5)
+
+
+def daemon():
+  """The manager ends this once request.json is gone. Until then it must not exit: a drive would report a dead process."""
+  low_priority()
+  store = image_store.Store()
+  while True:
+    release = disk.load_release()
+    if release is not None and store.wanted():
+      try:
+        Download(release, disk.source_for(release), store, publish=save_status).run()
+      except Stopped:
+        store.tidy()
+      except disk.DiskError as error:  # Not registered with the file server, or a list that does not fit this version
+        save_status({'state': 'error', 'reason': error.code, 'version': release['version'], 'done': store.size(), 'total': release.get('download')})
+        time.sleep(25)
+      except Exception:
+        cloudlog.exception('Jetson image download')
+        time.sleep(60)
+    time.sleep(5)
