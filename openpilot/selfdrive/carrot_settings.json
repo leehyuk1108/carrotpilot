@@ -1916,7 +1916,7 @@
     {
       "group": "조향토크",
       "name": "LateralTorqueCustom",
-      "title": "토크 계수 직접 지정(0)",
+      "title": "_LateralTorqueCustom(0)",
       "descr": "토크로 조향하는 차에서 이 메뉴의 토크 계수 값들(토크 계수, 마찰, P·I·F)을 직접 넣은 값으로 쓸지 정합니다. 켜면 차가 스스로 배운 값 대신 이 값들을 씁니다. 끄면 차 기본값이나 배운 값을 씁니다. 주행 중에 끄면 P·I·F는 다음 주행부터 원래대로 돌아옵니다. 쉐보레 볼트(2017-18)·캐딜락 CT6는 NNFF 등을 쓰지 않고 이것도 꺼져 있으면 시동 때 토크 제어 대신 PID 방식을 씁니다.",
       "egroup": "LAT_TQ",
       "etitle": "_LateralTorqueCustom(0)",
@@ -1950,7 +1950,7 @@
     {
       "group": "조향토크",
       "name": "LateralTorqueAccelFactor",
-      "title": "토크: 최대 횡가속도(2500)x0.001",
+      "title": "_LateralTorqueAccelFactor*0.001(2500)",
       "descr": "토크 제어에서 '핸들 힘을 최대로 줬을 때 옆으로 쏠리는 힘(횡가속도)'이 얼마인지 정합니다. 값 2500 = 2.5m/s²입니다. 내리면 같은 커브에서 핸들 힘을 더 세게 주고, 올리면 약하게 줍니다. 커스텀 토크 사용을 켰을 때만 쓰이고, NNFF로 달리는 차나 전용 계산식을 쓰는 일부 GM 차(볼트·아카디아·실버라도 등)에는 효과가 없습니다.",
       "egroup": "LAT_TQ",
       "etitle": "_LateralTorqueAccelFactor*0.001(2500)",
@@ -1992,7 +1992,7 @@
     {
       "group": "조향토크",
       "name": "LateralTorqueFriction",
-      "title": "토크: 마찰(100)x0.001",
+      "title": "_LateralTorqueFriction*0.001(100)",
       "descr": "토크 제어에서 핸들의 뻑뻑함(마찰)을 이기려고 더 넣는 힘입니다. 목표와 실제 꺾임이 어긋나면 목표 쪽으로 이만큼 더 밀어 줍니다. 값 100 = 최대 힘의 10%입니다. 올리면 작은 어긋남에도 핸들을 더 자주 움직이고, 내리면 덜 움직입니다. 커스텀 토크 사용을 켰을 때만 쓰이고, 쉐보레가 NNFF로 달릴 때는 쓰이지 않습니다.",
       "egroup": "LAT_TQ",
       "etitle": "_LateralTorqueFriction*0.001(100)",
@@ -2041,7 +2041,7 @@
     {
       "group": "조향토크",
       "name": "LateralTorqueKpV",
-      "title": "토크: P 게인(100)x0.01",
+      "title": "_LateralTorqueKp*0.01(100)",
       "descr": "토크 제어에서 지금 어긋난 만큼 바로 힘을 더하는 세기(비례 게인, P)입니다. 100이 1배이고, 150이면 1.5배로 세집니다. 올리면 더 빨리 바로잡고, 내리면 느긋하게 바로잡습니다. 커스텀 토크 사용을 켰을 때만 쓰이며, 기본 100은 원래 값과 같습니다. 조금씩 바꾸고 확인하세요.",
       "egroup": "LAT_TQ",
       "etitle": "_LateralTorqueKp*0.01(100)",
@@ -2075,7 +2075,7 @@
     {
       "group": "조향토크",
       "name": "LateralTorqueKiV",
-      "title": "토크: I 게인(10)x0.01",
+      "title": "_LateralTorqueKi*0.01(10)",
       "descr": "토크 제어에서 어긋남이 쌓인 만큼 힘을 더하는 세기(적분 게인, I)입니다. 100이 1배이고 기본 10은 0.1배입니다. 올리면 커브에서 밀리는 것을 더 빨리 메우고, 내리면 천천히 메웁니다. 운전자가 핸들을 잡고 있거나 시속 18km 아래에서는 쌓지 않습니다. 커스텀 토크 사용을 켰을 때만 쓰입니다.",
       "egroup": "LAT_TQ",
       "etitle": "_LateralTorqueKi*0.01(10)",
@@ -2109,7 +2109,7 @@
     {
       "group": "조향토크",
       "name": "LateralTorqueKf",
-      "title": "토크: F 게인(100)x0.01",
+      "title": "_LateralTorqueKf*0.01(100)",
       "descr": "토크 제어에서 미리 넣어 주는 힘(피드포워드)을 몇 배로 쓸지 정합니다. 100이 1배이고, 85면 0.85배로 약해집니다. 커브에서 힘이 모자라면 올리고, 넘치면 내립니다. NNFF로 계산한 힘에도 똑같이 곱해집니다. 커스텀 토크 사용을 켰을 때만 쓰입니다.",
       "egroup": "LAT_TQ",
       "etitle": "_LateralTorqueKf*0.001(100)",
@@ -2143,7 +2143,7 @@
     {
       "group": "조향토크",
       "name": "LateralTorqueKd",
-      "title": "토크: D 게인(0)x0.01",
+      "title": "_LateralTorqueKd*0.01(0)",
       "descr": "조향 미분 게인(어긋남이 변하는 빠르기에 반응하는 힘)을 위한 설정입니다. 하지만 지금 버전의 토크 제어는 이 값에 곱할 '변하는 빠르기'를 늘 0으로 넘기므로, 값을 바꿔도 조향은 달라지지 않습니다.",
       "egroup": "LAT_TQ",
       "etitle": "_LateralTorqueKd*0.01(0)",
@@ -2326,7 +2326,7 @@
     {
       "group": "레인모드",
       "name": "LatMpcPathCost",
-      "title": "레인모드: 경로 비중(200)",
+      "title": "*LATMPC.PathCost(200)",
       "descr": "차선 따라가기 방식(레인모드)에서 계획한 경로 위에 얼마나 정확히 붙어 갈지의 비중입니다. 올리면 경로에서 덜 벗어나려 하고, 내리면 방향·부드러움 같은 다른 항목을 더 따집니다. 값 200 = 2.0. 레인모드일 때만 쓰입니다.",
       "egroup": "LANE",
       "etitle": "*LATMPC.PathCost(200)",
@@ -2342,7 +2342,7 @@
     {
       "group": "레인모드",
       "name": "LatMpcMotionCost",
-      "title": "레인모드: 방향 비중(7)",
+      "title": "*LATMPC.MotionCost(7)",
       "descr": "레인모드에서 차의 진행 방향(머리 방향)을 계획 경로의 방향에 얼마나 맞출지의 비중입니다. 올리면 방향을 더 단단히 맞추고, 내리면 덜 신경 씁니다. 값 7 = 0.07. 레인모드일 때만 쓰입니다.",
       "egroup": "LANE",
       "etitle": "*LATMPC.MotionCost(7)",
@@ -2358,7 +2358,7 @@
     {
       "group": "레인모드",
       "name": "LatMpcAccelCost",
-      "title": "레인모드: 회전 속도 비중(100)",
+      "title": "*LATMPC.AccelCost(120)",
       "descr": "레인모드에서 차가 계획 경로의 꺾이는 빠르기(회전 속도)를 얼마나 그대로 따를지의 비중입니다. 올리면 경로의 굽은 정도를 더 충실히 따르고, 내리면 위치·방향 맞추기를 더 앞세웁니다. 값 100 = 1.0. 레인모드일 때만 쓰입니다.",
       "egroup": "LANE",
       "etitle": "*LATMPC.AccelCost(120)",
@@ -2374,7 +2374,7 @@
     {
       "group": "레인모드",
       "name": "LatMpcJerkCost",
-      "title": "레인모드: 급한 변화 억제(1)",
+      "title": "*LATMPC.JerkCost(4)",
       "descr": "레인모드에서 꺾는 정도를 갑자기 바꾸는 것을 얼마나 막을지 정합니다. 내리면 조향이 빨리 바뀌고, 올리면 더 부드럽지만 느리게 바뀝니다. 값 4 = 0.04. 레인모드일 때만 쓰입니다.",
       "egroup": "LANE",
       "etitle": "*LATMPC.JerkCost(4)",
@@ -2390,7 +2390,7 @@
     {
       "group": "레인모드",
       "name": "LatMpcSteeringRateCost",
-      "title": "레인모드: 조향 속도 억제(7)",
+      "title": "*LATMPC.SteerRateCost(7)",
       "descr": "레인모드에서 핸들을 빨리 돌리는 것을 얼마나 막을지 정합니다. 값이 그대로 쓰입니다(7 = 7). 내리면 핸들을 더 적극적으로 돌리고, 올리면 천천히 돌립니다. 느린 속도에서 더 크게 작용합니다. 레인모드일 때만 쓰입니다.",
       "egroup": "LANE",
       "etitle": "*LATMPC.SteerRateCost(7)",
@@ -2406,7 +2406,7 @@
     {
       "group": "레인모드",
       "name": "LatMpcInputOffset",
-      "title": "레인모드: 차선 앞당겨 보기(4)",
+      "title": "*LATMPC.InputOffset(4)",
       "descr": "레인모드에서 차선 모양을 얼마나 앞당겨 볼지 정합니다. 값 4는 경로의 각 지점에서 4% 더 앞쪽의 차선을 보는 것입니다. 올리면 커브에 더 일찍 들어가고, 0이면 앞당기지 않습니다. 레인모드일 때만 쓰입니다.",
       "egroup": "LANE",
       "etitle": "*LATMPC.InputOffset(4)",
@@ -2423,7 +2423,7 @@
     {
       "group": "조향토크",
       "name": "CustomSteerMax",
-      "title": "최대 조향 힘(0)",
+      "title": "_CustomSteerMax(0)",
       "descr": "조향 힘의 최대 크기를 정합니다. 오픈파일럿이 내는 모든 조향 힘이 이 값에 비례하므로, 올리면 전체적으로 세지고 내리면 약해집니다. 0이면 차 기본값입니다. 현대·기아·제네시스, 토요타, 혼다, GM에서만 쓰이고, GM은 300보다 크게 넣어도 300까지만 씁니다. 안전장치 한도를 넘기면 조향 명령이 막혀 오류가 날 수 있습니다. 주행 중 0으로 되돌리면 다음 주행부터 기본값이 됩니다.",
       "egroup": "LAT_TQ",
       "etitle": "_CustomSteerMax(0)",
@@ -2473,7 +2473,7 @@
     {
       "group": "조향토크",
       "name": "CustomSteerDeltaUp",
-      "title": "조향 힘 증가 빠르기(0)",
+      "title": "_CustomSteerDeltaUp(0)",
       "descr": "조향 힘을 얼마나 빨리 키울지 정합니다(명령 한 번에 늘릴 수 있는 양). 올리면 핸들을 더 빨리 감고, 내리면 천천히 감습니다. 0이면 차 기본값입니다. 현대·기아·제네시스, 토요타, 혼다, GM에서만 쓰이고, GM은 안전장치 한도에 맞게 잘립니다(최대 20). 현대 계열이 아니면 주행 중 0으로 되돌린 값은 다음 주행부터 적용됩니다. 트래버스와 같은 33 Hz GM 차(트래버스·말리부·볼트·트레일블레이저 등)의 차 기본값은 2026-12-21부터 20입니다(그전 10). 옛 기본값 10을 저장해 둔 차는 업데이트 뒤 첫 부팅 때 한 번 0으로 바뀌고, 그 뒤에 다시 넣은 값은 그대로 둡니다.",
       "egroup": "LAT_TQ",
       "etitle": "_CustomSteerDeltaUp(0)",
@@ -2523,7 +2523,7 @@
     {
       "group": "조향토크",
       "name": "CustomSteerDeltaDown",
-      "title": "조향 힘 감소 빠르기(0)",
+      "title": "_CustomSteerDeltaDown(0)",
       "descr": "조향 힘을 얼마나 빨리 줄일지 정합니다(명령 한 번에 줄일 수 있는 양). 올리면 핸들을 더 빨리 풀고, 내리면 천천히 풉니다. 0이면 차 기본값입니다. 현대·기아·제네시스, 토요타, 혼다, GM에서만 쓰이고, GM은 최대 25까지만 씁니다. 현대 계열이 아니면 주행 중 0으로 되돌린 값은 다음 주행부터 적용됩니다. 트래버스와 같은 33 Hz GM 차(트래버스·말리부·볼트·트레일블레이저 등)의 차 기본값은 2026-12-21부터 25입니다(그전 15). 옛 기본값 15를 저장해 둔 차는 업데이트 뒤 첫 부팅 때 한 번 0으로 바뀌고, 그 뒤에 다시 넣은 값은 그대로 둡니다.",
       "egroup": "LAT_TQ",
       "etitle": "_CustomSteerDeltaDown(0)",
@@ -2573,8 +2573,8 @@
     {
       "group": "조향토크",
       "name": "CustomSteerDeltaUpLC",
-      "title": "차선변경: 조향 힘 증가 빠르기(0)",
-      "descr": "차선을 바꾸는 동안에만 쓰는 '조향 힘을 키우는 빠르기'입니다. 올리면 차선 변경 때 핸들을 더 빨리 감습니다. 0이면 평소 값(조향 힘 증가 빠르기 설정이나 차 기본값)을 그대로 씁니다. 현대·기아·제네시스에서만 동작합니다.",
+      "title": "_CustomSteerDeltaUpLC(0)",
+      "descr": "차선을 바꾸는 동안에만 쓰는 '조향 힘을 키우는 빠르기'입니다. 올리면 차선 변경 때 핸들을 더 빨리 감습니다. 0이면 평소 값(CustomSteerDeltaUp 설정이나 차 기본값)을 그대로 씁니다. 현대·기아·제네시스에서만 동작합니다.",
       "egroup": "LAT_TQ",
       "etitle": "_CustomSteerDeltaUpLC(0)",
       "edescr": "The 'how fast steering force may rise' used only while changing lanes. Higher winds the wheel in faster during a lane change. 0 = the usual value (the steering rise setting or the car's default). Works only on Hyundai/Kia/Genesis.",
@@ -2609,8 +2609,8 @@
     {
       "group": "조향토크",
       "name": "CustomSteerDeltaDownLC",
-      "title": "차선변경: 조향 힘 감소 빠르기(0)",
-      "descr": "차선을 바꾸는 동안에만 쓰는 '조향 힘을 줄이는 빠르기'입니다. 올리면 차선 변경 때 핸들을 더 빨리 풉니다. 0이면 평소 값(조향 힘 감소 빠르기 설정이나 차 기본값)을 그대로 씁니다. 현대·기아·제네시스에서만 동작합니다.",
+      "title": "_CustomSteerDeltaDownLC(0)",
+      "descr": "차선을 바꾸는 동안에만 쓰는 '조향 힘을 줄이는 빠르기'입니다. 올리면 차선 변경 때 핸들을 더 빨리 풉니다. 0이면 평소 값(CustomSteerDeltaDown 설정이나 차 기본값)을 그대로 씁니다. 현대·기아·제네시스에서만 동작합니다.",
       "egroup": "LAT_TQ",
       "etitle": "_CustomSteerDeltaDownLC(0)",
       "edescr": "The 'how fast steering force may fall' used only while changing lanes. Higher releases the wheel faster during a lane change. 0 = the usual value (the steering fall setting or the car's default). Works only on Hyundai/Kia/Genesis.",
@@ -2645,7 +2645,7 @@
     {
       "group": "조향튜닝",
       "name": "SteerActuatorDelay",
-      "title": "조향 반응 지연(30)x0.01초",
+      "title": "SteerActuatorDelay(30)",
       "descr": "핸들이 늦게 반응하는 만큼 얼마나 미리 앞을 보고 돌릴지 정합니다. 올리면 더 일찍 돌리고, 내리면 늦게 돌립니다. 값 30 = 0.30초이고, 0이면 차가 스스로 배운 값을 씁니다.",
       "egroup": "LAT",
       "etitle": "SteerActuatorDelay(30)",
@@ -2663,7 +2663,7 @@
     {
       "group": "조향튜닝",
       "name": "LatSmoothSec",
-      "title": "조향 부드러움(13)x0.01초",
+      "title": "LatSmoothSec(13)x0.01",
       "descr": "조향 명령을 얼마나 부드럽게 다듬을지 정합니다. 올리면 핸들이 부드럽게 움직이지만 반응이 조금 늦고, 내리면 빠르지만 덜 부드럽습니다. 값 13 = 0.13초이고, 늦어지는 만큼은 미리 앞을 봐서 메웁니다. 모델이 길을 헷갈릴 때는 자동으로 더 부드럽게 합니다. 자체 조향 출력이 있는 일부 내장 모델에서는 쓰이지 않습니다.",
       "egroup": "LAT",
       "etitle": "LatSmoothSec(13)",
@@ -2849,7 +2849,7 @@
     {
       "group": "조향튜닝",
       "name": "CustomSR",
-      "title": "조향비 직접 지정(0)x0.1",
+      "title": "CustomSteerRatiox0.1(0)",
       "descr": "핸들을 돌린 양과 바퀴가 꺾이는 양의 비율(조향비)을 직접 정합니다. 값 150 = 15.0입니다. 0이면 차가 스스로 배운 조향비를 씁니다(10 이하도 같음). 값을 키우면 같은 굽은 길에서 핸들을 더 많이 돌리려 합니다. 차 제원을 참고해 조금씩 바꾸세요.",
       "egroup": "LAT",
       "etitle": "CustomSteerRatiox0.1(0)",
@@ -2867,7 +2867,7 @@
     {
       "group": "조향튜닝",
       "name": "SteerRatioRate",
-      "title": "조향비 비율(80)%",
+      "title": "CustomSteerRatioRatex0.01(80)",
       "descr": "차가 스스로 배운 조향비를 몇 %로 바꿔 쓸지 정합니다. 100이면 그대로, 80이면 20% 작게 씁니다(기본값 80). 크게 쓸수록 커브에서 안쪽으로, 작게 쓸수록 바깥쪽으로 붙습니다. 'CustomSteerRatio'가 0일 때만 쓰입니다. 초보자 모드의 '커브 붙기' 0이 80%이고, 한 칸에 2%씩 바뀝니다.",
       "egroup": "LAT",
       "etitle": "CustomSteerRatioRatex0.01(80)",
@@ -3148,7 +3148,7 @@
     {
       "group": "주행튜닝",
       "name": "StopDistanceCarrot",
-      "title": "정차 시 앞차와 거리(600)cm",
+      "title": "StopDistance(600)cm",
       "descr": "멈췄을 때 앞차(신호에서는 정지 지점)와 남겨 둘 거리입니다. 올리면 더 멀리 서고, 내리면 더 가까이 섭니다. 이 거리는 달릴 때 앞차와의 간격에도 똑같이 더해집니다.",
       "egroup": "LONG",
       "etitle": "StopDistance(600)cm",
@@ -3175,7 +3175,7 @@
     {
       "group": "주행튜닝",
       "name": "AChangeCostStarting",
-      "title": "출발 부드러움(10)",
+      "title": "AChangeCostStarting",
       "descr": "멈춰 있다가 출발하는 순간 가속을 얼마나 천천히 키울지 정합니다. 올리면 출발이 부드럽지만 굼떠지고, 내리면 빠르게 출발합니다. 0이면 거의 제한 없이 가장 빠르게 반응합니다. 달리는 중이나 실험 모드에서는 쓰이지 않습니다.",
       "egroup": "LONG",
       "etitle": "AChangeCostStarting",
@@ -3201,7 +3201,7 @@
     {
       "group": "주행튜닝",
       "name": "TrafficStopDistanceAdjust",
-      "title": "신호 정지 위치 조정(-150)",
+      "title": "TrafficStopDistanceAdjust(-150)",
       "descr": "신호 때문에 멈출 때 서는 위치를 앞뒤로 옮깁니다. 값을 내리면(음수) 더 뒤에서, 올리면 더 앞에서 멈춥니다. -150이면 0일 때보다 1.5m 더 뒤에 섭니다. 정지 지점 바로 앞에 서 있는 차가 확인되면 이 값 대신 그 차를 기준으로 맞춥니다.",
       "egroup": "LONG",
       "etitle": "TrafficStopDistanceAdjust",
@@ -3228,7 +3228,7 @@
     {
       "group": "주행튜닝",
       "name": "LongTuningKpV",
-      "title": "가감속 P 게인(100)x0.01",
+      "title": "Long KpV(100)x0.01",
       "descr": "목표 속도와 실제 속도의 차이를 바로 고치는 힘(비례 게인)입니다. 값 100 = 1.0입니다. 올리면 차이를 더 세게 바로잡지만, 너무 높으면 가감속이 출렁일 수 있습니다. 현대·기아·제네시스와 토요타·렉서스는 고정값을 써서 이 설정이 숨겨지고 쓰이지 않습니다. 속도별로 여러 값을 쓰는 일부 차종도 쓰지 않습니다.",
       "egroup": "LONG",
       "etitle": "Long KpV(100)x0.01",
@@ -3258,7 +3258,7 @@
     {
       "group": "주행튜닝",
       "name": "LongTuningKf",
-      "title": "가감속 F 게인(100)x0.01",
+      "title": "Long Kf(100)x0.01",
       "descr": "계획한 가속도를 미리 그대로 넣어 주는 힘(피드포워드)입니다. 값 100 = 1.0배로 계획대로 넣습니다. 올리면 가속과 감속이 둘 다 세지고, 내리면 둘 다 약해집니다. 현대·기아·제네시스와 토요타·렉서스는 고정값을 써서 이 설정이 숨겨지고 쓰이지 않습니다. 속도별로 여러 값을 쓰는 일부 차종도 쓰지 않습니다.",
       "egroup": "LONG",
       "etitle": "Long Kf(100)x0.01",
@@ -3288,7 +3288,7 @@
     {
       "group": "주행튜닝",
       "name": "LongTuningKiV",
-      "title": "가감속 I 게인(0)x0.001",
+      "title": "Long KiV(0)x0.01",
       "descr": "목표 속도와의 차이가 오래 남을 때 쌓인 만큼 더하는 힘(적분 게인)입니다. 값 1000 = 1.0(값 100 = 0.1)이고 0이면 쓰지 않습니다. 올리면 남은 차이를 더 빨리 없애지만, 너무 높으면 지나치거나 출렁일 수 있습니다. 현대·기아·제네시스와 토요타·렉서스는 고정값을 써서 이 설정이 숨겨지고 쓰이지 않습니다. 속도별로 여러 값을 쓰는 일부 차종도 쓰지 않습니다.",
       "egroup": "LONG",
       "etitle": "Long KiV(0)x0.01",
@@ -3319,7 +3319,7 @@
     {
       "group": "주행튜닝",
       "name": "LongActuatorDelay",
-      "title": "가감속 반응 지연(20)x0.01초",
+      "title": "LongActuatorDelay(20)x0.01",
       "descr": "차가 가속·감속 명령에 반응하기까지 걸리는 시간을 알려 줍니다. 값 20 = 0.20초입니다. 올리면 계획을 더 앞당겨 써서 가속·감속을 일찍 시작하고, 너무 높으면 출렁일 수 있습니다. 내리면 늦게 시작합니다. 볼트 ACC w Pedal의 StarPilot 방식은 0.6초로 고정이라 쓰이지 않습니다.",
       "egroup": "LONG",
       "etitle": "LongActuatorDelay(20)x0.01",
@@ -3378,7 +3378,7 @@
     {
       "group": "조향일반",
       "name": "AutoTurnControl",
-      "title": "ATC: 자동 턴 모드(0)",
+      "title": "ATC: AutoTurnControl(0)",
       "descr": "내비 안내(갈림길, 교차로 회전)에 맞춰 차가 스스로 차로를 옮기거나 속도를 줄이는 기능(ATC)입니다. 내비 안내가 들어올 때만 동작합니다.\n0: 사용 안 함\n1: 회전·갈림길 쪽으로 방향지시등을 켜고 차로 변경\n2: 차로 변경 + 감속\n3: 감속만\n왼쪽으로 옮기는 차로 변경은 운전자가 핸들을 살짝 돌려야 시작합니다.",
       "egroup": "LATSET",
       "etitle": "ATC: AutoTurnControl",
@@ -5459,7 +5459,7 @@
     {
       "group": "시작",
       "name": "MaxAngleFrames",
-      "title": "큰 조향각 유지 시간(89)",
+      "title": "MaxAngleFrames(89)",
       "descr": "현대·기아·제네시스에서 핸들을 85도 넘게 크게 돌린 채 조향할 때, 조향장치 오류를 막으려고 조향 요청을 아주 잠깐(0.02초) 끊기 전까지 기다리는 시간입니다. 1 = 0.01초이므로 89 = 0.89초입니다. 기본값 89는 판다 안전 검사 기준과 같으니 낮추지 않는 것이 좋습니다.",
       "egroup": "START",
       "etitle": "MaxAngleFrames(89)",
@@ -5520,7 +5520,7 @@
     {
       "group": "시작",
       "name": "IsLdwsCar",
-      "title": "차선이탈경고(LDWS)만 있는 차(0)",
+      "title": "HYUNDAI: LDWS ONLY CAR(0)",
       "descr": "현대·기아·제네시스 CAN 차(CAN-FD 아님) 중 차선유지 보조 없이 차선이탈 경고(LDWS)만 있는 차에서 켭니다. 켜면 차에 보내는 차선 메시지를 LDWS 전용 차에 맞게 바꿉니다. CAN-FD 차에서는 쓰이지 않으며, 다음 시동부터 적용됩니다.",
       "egroup": "START",
       "etitle": "HYUNDAI: LDWS ONLY CAR(0)",
