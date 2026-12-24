@@ -1,5 +1,6 @@
 import asyncio
 from contextlib import nullcontext
+from pathlib import Path
 import subprocess
 import sys
 import types
@@ -405,3 +406,22 @@ def test_manual_pull_does_not_clear_unrelated_or_reboot_errors(monkeypatch):
   ]:
     monkeypatch.setattr(auto_update, "read_auto_update_state", lambda state=state: state)
     auto_update.clear_recovered_git_ref_error()
+
+
+@pytest.mark.parametrize("status,enabled,shown", [
+  ("error", False, False),
+  ("error", True, True),
+  ("reboot_blocked", False, True),  # an update that is already here still waits for a reboot
+  ("updated", False, True),
+])
+def test_web_does_not_repeat_an_old_failure_once_auto_update_is_off(monkeypatch, status, enabled, shown):
+  state = {"status": status, "event_id": "1", "error_code": "pull_failed"}
+  monkeypatch.setattr(auto_update, "read_auto_update_state", lambda: dict(state))
+  monkeypatch.setattr(auto_update, "read_web_settings", lambda: {"auto_update_git_pull": enabled})
+  assert auto_update.shown_auto_update_state() == (state if shown else {})
+
+
+def test_git_status_route_uses_the_shown_state():
+  # The route module needs the native Params, so read its source.
+  source = (Path(auto_update.__file__).parents[1] / "features/tools/routes.py").read_text(encoding="utf-8")
+  assert '"auto_update": shown_auto_update_state()' in source

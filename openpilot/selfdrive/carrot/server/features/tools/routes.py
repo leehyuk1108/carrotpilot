@@ -4,7 +4,7 @@ import uuid
 
 from aiohttp import web
 
-from ...services.git_state import read_auto_update_state
+from ...services.auto_update import shown_auto_update_state
 from ...services.git_status import get_git_status
 from ...services.device_info import get_tools_device_info
 from . import jobs
@@ -102,7 +102,7 @@ async def api_tools_git_status(request: web.Request) -> web.Response:
     for name in ("force", "refresh")
   )
   status = await get_git_status(force=force)
-  return web.json_response({"ok": True, **status, "auto_update": read_auto_update_state()})
+  return web.json_response({"ok": True, **status, "auto_update": shown_auto_update_state()})
 
 
 async def api_tools_device_info(_request: web.Request) -> web.Response:

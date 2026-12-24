@@ -57,6 +57,13 @@ def _auto_update_enabled() -> bool:
     return False
 
 
+def shown_auto_update_state() -> dict:
+  """The state for the web page. The last failure stays on disk after auto update is turned off,
+  and nothing would ever replace it: the page would warn about it on every visit."""
+  state = read_auto_update_state()
+  return {} if state.get("status") == "error" and not _auto_update_enabled() else state
+
+
 def _auto_reboot_mode() -> str:
   try:
     mode = str(read_web_settings().get("auto_update_reboot") or AUTO_REBOOT_OFF).strip().lower()
