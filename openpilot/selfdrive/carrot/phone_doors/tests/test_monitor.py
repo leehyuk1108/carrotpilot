@@ -1185,7 +1185,7 @@ class UnlockTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(locks, [])
 
   async def _engine_on(self, reading, *, on=0, off=math.inf, stands=lambda t: t >= 20, silent=lambda _t: False,
-                       door=lambda t: 50 <= t < 52, until=100, motion=lambda _t: WALK, **more):
+                       door=lambda t: 50 <= t < 52, until=100, motion=lambda _t: WALK, approach=None, **more):
     """The real Car with the ignition on from `on` to `off`, in P at a standstill while `stands`; `silent` while the
     manager writes nothing. Returns the run and what was sent."""
     from openpilot.selfdrive.carrot.phone_doors import monitor as code
@@ -1215,8 +1215,8 @@ class UnlockTest(unittest.IsolatedAsyncioTestCase):
       return made
 
     with patch("openpilot.selfdrive.carrot.phone_doors.monitor.intent_cooldown_left", return_value=0):
-      run = await self._run_timed_monitor(Approach(-15, -20), reading, execute=True, enable_lock=True, motion=motion,
-                                          stop=lambda t, _sent: t > until, car=car, **more)
+      run = await self._run_timed_monitor(approach or Approach(-15, -20), reading, execute=True, enable_lock=True,
+                                          motion=motion, stop=lambda t, _sent: t > until, car=car, **more)
     return run, [(action.name, round(at, 1)) for action, at in run.sent]
 
   async def test_getting_out_with_the_engine_on_locks_and_coming_back_opens(self):
@@ -1278,6 +1278,63 @@ class UnlockTest(unittest.IsolatedAsyncioTestCase):
     self.assertFalse(any(30 <= at < 60 for at in run.starts))
     self.assertEqual([name for name, _at in sent], ["LOCK"], sent)
     self.assertTrue(77 <= sent[0][1] <= 81, sent)
+
+  # What the phone read after the drive of 2026-12-24 19:59, seconds after the ignition went off. The door closed at 14 s.
+  OUT_OF_THE_CAR = ((0, -12), (1.5, -11), (3.1, -18), (4.6, -32), (6, -24), (7.4, -15), (8.8, -11), (10.1, -11), (11.4, -17),
+                    (12.6, -13), (13.9, -17), (15.2, -15), (16.5, -27), (17.8, -28), (19.1, -23), (20.4, -19), (21.6, -14))
+
+  @classmethod
+  def _out_of_the_car(cls, off, then):
+    def reading(t):
+      if t > off + 23:
+        return then(t - off)
+      return [value for at, value in cls.OUT_OF_THE_CAR if at <= max(0, t - off)][-1]
+    return reading
+
+  async def test_switching_the_engine_off_and_walking_away_locks(self):
+    for name, then in (("walks out of range", lambda _t: -28), ("the signal just ends", lambda t: -18 if t < 26 else None)):
+      for motion in (lambda _t: WALK, lambda _t: []):
+        with self.subTest(name, answers=bool(motion(0))):
+          run, sent = await self._engine_on(self._out_of_the_car(300, then), off=300, stands=lambda t: t >= 295,
+                                            door=lambda t: 307 <= t < 314, motion=motion, until=360)
+          self.assertEqual({name for name, _at in sent} , {"LOCK"}, sent)
+          self.assertTrue(308 <= sent[-1][1] <= 342, sent)
+          self.assertTrue(any("lock armed: got_out" in line for line in run.said))
+
+  async def test_the_door_may_open_before_the_engine_stops(self):
+    # Opened at 297 s, before the manager calls the car parked, engine off at 300 s, door closed at 304 s, gone at 305 s.
+    reading = lambda t: -11 if t < 305 else -28
+    for door in (lambda t: 297 <= t < 304, lambda t: t >= 297):
+      _run, sent = await self._engine_on(reading, off=300, stands=lambda _t: False, door=door, until=340)
+      self.assertEqual([name for name, _at in sent], ["LOCK"], sent)
+      self.assertTrue(308 <= sent[0][1] <= 320, sent)
+
+  async def test_without_a_door_switch_the_stop_itself_has_to_do(self):
+    from openpilot.selfdrive.carrot.phone_doors import monitor as code
+    with patch.object(code, "door_switch", return_value=(False, None)):
+      _run, sent = await self._engine_on(self._out_of_the_car(300, lambda _t: -28), off=300, until=360)
+    self.assertEqual({name for name, _at in sent}, {"LOCK"}, sent)
+
+  async def test_after_a_drive_nothing_locks_without_a_holder_who_got_out(self):
+    shaded = lambda t: -12 if t < 302 else -26   # a phone in a pocket reads as low as one far away
+    for name, reading, more in (
+        ("still sitting inside", shaded, {"door": lambda _t: False}),
+        ("a passenger gets out", lambda _t: -9, {"door": lambda t: 305 <= t < 308}),
+        ("somebody else drove", lambda _t: -30, {"door": lambda t: 305 <= t < 308}),
+        ("only woke for a moment", lambda t: -19 if t < 303 else -12 if t < 305 else -26,
+         {"on": 285, "door": lambda t: 303 <= t < 306}),
+        ("doors long after the drive", lambda t: -19 if t < 700 else -12 if t < 702 else -26,
+         {"door": lambda t: 700 <= t < 703, "until": 740})):
+      with self.subTest(name):
+        _run, sent = await self._engine_on(reading, off=300, **{"until": 360, **more})
+        self.assertEqual(sent, [])
+
+  async def test_a_lock_by_hand_before_the_drive_no_longer_counts_after_it(self):
+    approach = Approach(-15, -20)
+    approach.hold_after_local_lock(0.0)
+    _run, sent = await self._engine_on(self._out_of_the_car(300, lambda _t: None), off=300, door=lambda t: 307 <= t < 314,
+                                       until=360, approach=approach)
+    self.assertEqual([name for name, _at in sent], ["LOCK"], sent)
 
   async def test_with_the_engine_on_an_open_door_waits_and_an_old_locked_state_is_not_believed(self):
     from openpilot.selfdrive.carrot.phone_doors import monitor as code

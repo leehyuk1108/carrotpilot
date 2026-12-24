@@ -62,6 +62,9 @@ PARK_BLIP_S = 20
 STANDING_FRESH_S = 1.5
 STANDING_POLL_S = .5
 GOT_OUT_S = 10.0   # how long after the door opened a reading still shows that the holder had been in the car
+# The same holds for somebody who drove here, switched the ignition off and gets out: the readings jump about between -11
+# and -32 then, and three seconds of near ones may never come (2026-12-24, the car stayed open).
+ARRIVED_S = 300.0
 # Walking up to the car shows as a sudden step from a slow plateau. A phone lying still rose at most 5 dB over its 10 s
 # median in a thousand fast readings.
 RISE_WINDOW_S = 10.0
@@ -478,7 +481,8 @@ class Car:
   """The car is off, or stands in P with its ignition on and somebody has opened a door since it stopped.
 
   Until a door opens everybody is still inside and there is nothing to lock or open. The phone, which is just joining
-  the car's own screen after a start, is then left alone."""
+  the car's own screen after a start, is then left alone.
+  opened_at tells the monitor that somebody is getting out: with the ignition on, or within minutes of switching it off."""
 
   def __init__(self, messaging):
     panda = messaging.sub_sock("pandaStates", conflate=True)
@@ -488,16 +492,24 @@ class Car:
     self.got_out = False
     self.opened_at = None        # taken by the monitor
     self.waiting = False         # standing in P, nobody has got out yet
+    self.on_since = None
+    self.arrived_at = -math.inf  # when the ignition was switched off after more than a moment
+    self.arrived = False         # taken by the monitor
+    self.off_mark = None
 
   def parked(self):
     now = time.monotonic()
     self.waiting = False
     if self.ignition():
-      self.idle_at, self.mark, self.got_out, self.opened_at = now, None, False, None
+      self._switched_off(now)
+      self.idle_at, self.mark, self.got_out = now, None, False
       return True
     if self.ignition.reason not in ("not_offroad", "ignition_on"):
       return False
     is_open, mark = door_switch()
+    if self.on_since is None:
+      self.on_since, self.opened_at = now, None
+    self.off_mark = mark
     if self.mark is None or now - self.idle_at > PARK_BLIP_S:   # just started, or driving: earlier doors say nothing
       self.mark, self.got_out, self.opened_at = mark, False, None
     if not standing():
@@ -507,6 +519,17 @@ class Car:
       self.got_out, self.opened_at = True, now
     self.waiting = not self.got_out
     return self.got_out
+
+  def _switched_off(self, now):
+    """Note a door that opens or closes in the minutes after the ignition was switched off."""
+    is_open, mark = door_switch()
+    if self.on_since is not None and now - self.on_since > PARK_BLIP_S:   # shorter is the car waking for a remote command
+      self.arrived_at, self.arrived = now, True
+      if is_open or mark is None:   # opened before the engine stopped; without a door switch the stop has to do
+        self.opened_at = now
+    if mark != self.off_mark and now - self.arrived_at <= ARRIVED_S:
+      self.opened_at = now
+    self.on_since, self.off_mark = None, mark
 
 
 def door_check(command):
@@ -807,10 +830,13 @@ async def monitor(car, address, approach, execute, enable_lock, profile_director
         timing.blocked(now, revision, None)
       await asyncio.sleep(STANDING_POLL_S if getattr(car, "waiting", False) is True else 3)
       continue
+    if getattr(car, "arrived", False) is True:
+      car.arrived = False
+      approach.manual_lock_at = None   # a lock by hand was for the visit before this drive
     opened_at = getattr(car, "opened_at", None)
     if isinstance(opened_at, float):
-      # Somebody is getting out with the engine on. A phone this near was in the car, where it reads 0 to -12, so its
-      # leaving may lock the car. There is no time for three seconds of near readings.
+      # Somebody is getting out of the car. A phone this near was in it, where it reads 0 to -12, so its leaving may lock
+      # the car. There is no time for three seconds of near readings.
       if now - opened_at > GOT_OUT_S:
         car.opened_at = None
       elif status == "received" and value >= approach.near:
