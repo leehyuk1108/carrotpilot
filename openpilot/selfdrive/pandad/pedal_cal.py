@@ -280,14 +280,14 @@ def fit(stock, raw, high_first=True):
 
 def judge(stock, now, made=None):
   """The finished pedal against the stock one, from 'rest', 'half' and 'full'. {} when it fits, else what is off and by how much.
-  made: what fit() made of it, to see in the pedal's own counts whether it got to where the output stops."""
+  made: what fit() made of it, to see in the pedal's own counts ('most') whether it ever got to where the output stops."""
   gain, offset = check_stock(stock)
   off = {}
   for name, limits in (('rest', AT_REST), ('full', AT_FLOOR)):
     miss = now[name]['high'] - stock[name]['high']
     if not inside(miss, limits):
       off[name] = round(miss, 1)
-  if made and (over := max(now['full']['x']) - made['top']) > 0:
+  if made and (over := now['full']['most'] - made['top']) > 0:
     off['deep'] = round(over)
   worst = max((now[name]['low'] - (gain * now[name]['high'] + offset) for name in ('rest', 'half', 'full')), key=abs)
   if abs(worst) > MATCH:

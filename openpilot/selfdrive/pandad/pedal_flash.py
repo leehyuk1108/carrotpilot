@@ -49,6 +49,7 @@ VIN = (0x514, 0x4e1)          # GM: characters 2 to 9 and 10 to 17, once a secon
 MIN_MV = 11000        # power for the pedal has to last, and nobody is to be left with an empty battery
 FRESH_S = 0.5         # they come 40 and 80 times a second
 REST_S = 3.           # until the foot is off the pedal
+REST_HOLD_S = 0.6     # that long: right after the power came, any pedal passes there on its way up
 SAME_REST = 0.06      # of what the pedal gives at rest: more off, and it is another one
 ENGINE_RPM = 100
 BL_IN, BL_OUT = 1, 2
@@ -480,12 +481,14 @@ def _flash(panda, key, code, tell, mark, late, of, rest):
         link.queue.clear()
         with suppress(LinkLost):
           link.frame(SENSOR, 1.5)
-          end = time.monotonic() + REST_S
-          while rest and not at(rest) and time.monotonic() < end:
+          start = away = time.monotonic()
+          while rest and (now := time.monotonic()) - away < REST_HOLD_S:
+            if not at(rest):
+              away = now
+              if now - start > REST_S:
+                raise PedalError('other_pedal', f'{link.inputs[1]} instead of {rest}')
             link.frame(SENSOR, 1.5)
       look()
-      if rest and not at(rest):
-        raise PedalError('other_pedal', f'{link.inputs[1]} instead of {rest}')
       link.entered = True
       panda.can_send(COMMAND, ENTER, link.bus)
       if not link.wait_flasher(4.):

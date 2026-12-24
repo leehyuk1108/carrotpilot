@@ -719,6 +719,12 @@ def test_the_finished_one_goes_only_onto_the_pedal_that_was_measured(monkeypatch
   pedal, status = flash(lambda: (305, 617), [200, 381])
   assert status['code'] == 'other_pedal' and not pedal.log and not pedal.erased
   assert flash(lambda: (305, 617), [309.4, 601.2])[1]['state'] == 'done'
+  up = iter(range(0, 1000, 4))                 # another one whose power just came
+  def rising():
+    now = min(1., next(up, 1000) / 1000)
+    return int(305 * now), int(617 * now)
+  pedal, status = flash(rising, [200, 381])
+  assert status['code'] in ('other_pedal', 'absent') and not pedal.log and not pedal.erased
   foot = iter(range(400, 0, -2))
   def lifted():
     more = next(foot, 0)
@@ -730,8 +736,8 @@ def test_the_end_of_the_output_shows_in_the_pedals_own_counts():
   """A hair off, the engine computer reads the stop as two steps over the stock pedal."""
   stock, raw, inputs, out = synthetic(47.94, 171.36, 412., -19., (0., 1., 0., .965))
   made = pedal_cal.fit(stock, raw)
-  check = {name: {**put_out(made, inputs(way), out), 'x': [value / out for value in put_out(made, inputs(way), out).values()]}
-           for name, way in (('rest', 0.), ('half', .5), ('full', 1.))}
+  check = {name: put_out(made, inputs(way), out) for name, way in (('rest', 0.), ('half', .5), ('full', 1.))}
+  check['full']['most'] = check['full']['high'] / out
   check['full']['high'] -= .8
   assert not pedal_cal.judge(stock, check) and pedal_cal.judge(stock, check, made).keys() == {'deep'}
 
@@ -749,7 +755,7 @@ def test_pressed_to_the_floor_at_the_end_no_board_is_much_stronger():
     except pedal_cal.CalError:
       continue
     check = {name: put_out(made, inputs(way), out) for name, way in (('rest', 0.), ('half', .5), ('full', 1.))}
-    check['full']['x'] = [value / out for value in check['full'].values()]
+    check['full']['most'] = check['full']['high'] / out
     if not pedal_cal.judge(stock, check, made):
       passed += 1
       assert max(stronger(made, rest, full - rest, inputs, out)) < 5., (rest, full, feet)

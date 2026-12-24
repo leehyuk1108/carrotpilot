@@ -383,6 +383,29 @@ def test_an_unknown_board_shows_when_it_is_pressed_to_the_floor(monkeypatch, zer
   assert view['step'] != 'done' and view['error']['code'] in ('mismatch', 'board', 'travel') and view['touched']
 
 
+@pytest.mark.parametrize('first', (.966, .977))
+def test_the_deepest_moment_counts_and_not_the_average(monkeypatch, first):
+  """The foot lingers shortly before the floor, or gets there only the second time."""
+  car, runner = make(monkeypatch, gain=412 * pedal_sim.MILLIVOLT)
+  car.zero, car.volts_at = -19., lambda way: (.94 + 3.36 * way, .48 + 1.68 * way)
+  runner.act('start')
+  began = {}
+
+  def foot(view):
+    if view.get('phase') != 'hold':
+      return
+    if view['step'] == 'raw_full':
+      car.target = .965
+    elif view['step'] == 'check_full' and (view['count'] == 0 or first == .966):
+      if abs(car.foot - first) < .001:
+        began.setdefault(view['count'], time.monotonic())
+      if first == .977 or time.monotonic() - began.get(view['count'], time.monotonic()) < cal.HOLD_S / 2:
+        car.target = first
+
+  view, _ = go(car, runner, change=foot)
+  assert view['step'] == 'check_half' and view['error']['code'] == 'mismatch' and 'deep' in json.loads(view['error']['detail'])
+
+
 @pytest.mark.parametrize('when', ['measure', 'check_half'])
 def test_another_pedal_while_the_dongle_is_away(monkeypatch, when):
   """Right after the measuring firmware, and right before it is called done."""
@@ -1028,7 +1051,10 @@ def test_a_pedal_that_was_silent_while_it_was_pressed_is_flashed_again_first(mon
 def test_locked_it_is_only_a_trial_whatever_the_car(monkeypatch):
   monkeypatch.setattr(pedal, 'CAL_OPEN', False)
   car, runner = make(monkeypatch)
-  runner.act('start')
+  assert runner.act('start') == 'locked' and runner.view()['step'] == 'intro'
+  open(pedal.CAL_ANY, 'w').close()
+  assert runner.act('start') == ''
+  os.unlink(pedal.CAL_ANY)
   assert go(car, runner)[0]['error']['code'] == 'locked' and not car.flashed
   open(pedal.CAL_ANY, 'w').close()
   assert runner.act('next') == '' and go(car, runner, 'raw_rest')[0]['step'] == 'raw_rest'

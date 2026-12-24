@@ -7,6 +7,7 @@ closed, a restarted server or the ignition going off costs at most the step it w
 """
 from collections import deque
 from contextlib import contextmanager
+from heapq import nlargest
 import hmac
 import json
 import os
@@ -64,6 +65,7 @@ SKEW = 0.25           # of what the first one moved between two answers: so far 
 OFF_FOOT = 1.5        # steps the stock pedal may rest higher than when the driver had just turned the power on
 SAME = 20.            # so near each other the stock and the comma pedal may be the same one: a foot may be on it one time and not the other
 PAIRS = 3000
+OFTEN = 5             # so many frames of the pedal make a depth it was pressed to, and not a spike
 TRAVEL = 165.         # steps of a GM accelerator, until this one is known
 
 PEDAL_CODES = {f'P{number}' for number in (*range(2120, 2129), 2138)}   # the accelerator's two sensors
@@ -213,6 +215,8 @@ class Calibration:
       if pedal_flash.busy() or pedal_flash.request() or self.go.is_set() and not self.error:
         return 'running'
       consent = None
+      if action == 'start' and not pedal.CAL_OPEN and not pedal.any_car():
+        return 'locked'
       if action == 'start':
         self.data = {'version': 1, 'step': STEPS[0], 'touched': pedal_flash.unfit(self.data, pedal_flash.read(pedal_flash.RECORD)),
                      'owner': self.data.get('car') or self.data.get('owner'), 'left': self.data.get('left', [])}
@@ -590,6 +594,7 @@ class Calibration:
       now = time.monotonic()
       new = self.look(reading.result())
       pairs.extend(new)
+      self.deepest = nlargest(OFTEN, [*self.deepest, *(max(pair[1:]) for pair in new)])
       for pair in new:   # only on the way: a foot that rests somewhere adds nothing
         if not self.pairs or abs(pair[1] + pair[2] - sum(self.pairs[-1])) >= 4:
           self.pairs.append(pair[1:])
@@ -651,6 +656,7 @@ class Calibration:
   relation, jump = None, 0.   # of the two sensors, and how far they were off it
   bottom, travel = None, TRAVEL
   pairs = deque(maxlen=PAIRS)
+  deepest = []           # counts of all presses of full(), whatever the averages became
 
   def rest(self, limits):
     self.bottom, self.pairs = None, deque(maxlen=PAIRS)
@@ -667,7 +673,7 @@ class Calibration:
     """Presses to the floor until the two deepest agree. travel: how far that should be."""
     floor = FLOOR[self.data['step'].split('_')[0]]
     self.bottom, self.travel, self.count = rest['high'], travel, 0
-    found = []
+    found, self.deepest = [], []
     while True:
       done = 0.5 * min(1, len(found))
       found.append(self.hold(rest['high'] + floor * travel, 255, STEADY, done, 0.5))
@@ -675,7 +681,7 @@ class Calibration:
       found.sort(key=lambda value: -value['high'])
       self.release(rest, min(1., 0.5 * len(found)))
       if len(found) > 1 and found[0]['high'] - found[1]['high'] <= FULL_SAME:
-        return found[0]
+        return {**found[0], **({'most': self.deepest[-1]} if self.deepest else {})}
       if len(found) > 5:
         raise CalError('full')
 
