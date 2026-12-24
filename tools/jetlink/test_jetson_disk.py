@@ -637,7 +637,7 @@ def test_a_second_service_leaves_the_request_of_the_first(monkeypatch, tmp_path,
   with disk.only_one(), the_car(manager, now) as car:
     car.ready()
     with pytest.raises(BlockingIOError):
-      disk.execute('sdz', 'b' * 32, 'wifi', in_p_at=now[0])
+      disk.execute('sdz', 'b' * 32, 'wifi', in_p_at=now[0], version='1')
     assert Path(manager.request).exists()
 
 
@@ -895,8 +895,8 @@ def test_starting_in_p_needs_the_owners_yes(starting):
   starting.start(in_p=True)
   starting.off = True
   starting.start(in_p=True)                  # turned off meanwhile: nothing has to stop
-  (_, _, data, at), last = starting.ran
-  assert data == 'wifi' and 0 <= time.monotonic() - float(at) < 5 and last[2:] == ('wifi', 'off')
+  (_, _, data, at, version), last = starting.ran
+  assert data == 'wifi' and 0 <= time.monotonic() - float(at) < 5 and version == '1' and last[2:] == ('wifi', 'off', '1')
 
 
 def test_the_time_in_p_is_from_before_the_look_at_the_network(starting, monkeypatch):
@@ -906,7 +906,7 @@ def test_the_time_in_p_is_from_before_the_look_at_the_network(starting, monkeypa
     clock[0] += 15
     return 'wifi'
   monkeypatch.setattr(disk, 'network', network)
-  monkeypatch.setattr(disk, 'time', types.SimpleNamespace(monotonic=lambda: clock[0], time=time.time, sleep=time.sleep))
+  monkeypatch.setattr(disk, 'time', types.SimpleNamespace(monotonic=lambda: clock[0], time=lambda: 0., sleep=time.sleep))
   starting.start(in_p=True)
   assert float(starting.ran[0][3]) == 50.
 
@@ -917,6 +917,21 @@ def test_a_yes_for_another_version_starts_nothing(starting, body):
   with pytest.raises(disk.DiskError, match='version'):
     starting.start(**body)
   assert not starting.ran
+
+
+@pytest.mark.parametrize('release', [None, {'version': '2', 'manifest': 'c' * 64}])
+def test_an_update_before_the_service_runs_starts_nothing(starting, monkeypatch, tmp_path, release):
+  """Through the command line that start() really hands over."""
+  starting.start()
+  monkeypatch.setattr(disk, 'LOCK', tmp_path / 'lock')
+  monkeypatch.setattr(disk, 'load_release', lambda: release)
+  monkeypatch.setattr(disk, 'choose', lambda *_: pytest.fail('no disk is touched'))
+  monkeypatch.setattr(disk.os, 'geteuid', lambda: 0)
+  monkeypatch.setattr(disk.sys, 'argv', ['jetson_disk.py', 'run', *starting.ran[0]])
+  with pytest.raises(SystemExit):
+    disk.main()
+  status = json.loads(disk.STATUS.read_text())
+  assert status['state'] == 'error' and status['code'] == 'version'
 
 
 def test_a_compile_that_began_after_the_click_is_not_ended_either(monkeypatch, tmp_path, now):
@@ -956,7 +971,7 @@ def test_lte_needs_the_owners_yes(starting):
   with pytest.raises(disk.DiskError, match='metered'):
     starting.start()                         # it was another Wi-Fi when the page asked
   starting.start(metered=True)
-  assert [args[2:] for args in starting.ran] == [('mobile', 'off'), ('metered', 'off')]
+  assert [args[2:] for args in starting.ran] == [('mobile', 'off', '1'), ('metered', 'off', '1')]
 
 
 @pytest.mark.parametrize('data,refused', [('wifi', {'metered', 'mobile'}), ('metered', {'mobile'}), ('mobile', set())])

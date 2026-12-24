@@ -562,7 +562,7 @@ class Job:
     def look():
       try:
         future.set_result(self.link())
-      except BaseException as error:  # noqa: BLE001 - raised again by the one who asked
+      except BaseException as error:  # Raised again by the one who asked.
         future.set_exception(error)
     threading.Thread(target=look, daemon=True).start()
     while not wait([future], timeout=.5).done:
@@ -1087,7 +1087,7 @@ def start(body):
                'version': release['version'], 'in_p': in_p})
   subprocess.run(['systemctl', 'reset-failed', UNIT], capture_output=True, timeout=20)
   run('systemd-run', '--unit=' + UNIT, '--collect', '-p', 'Nice=10', '-p', 'CPUAffinity=0-3', '-p', 'TimeoutStopSec=120', '-p', 'KillMode=mixed',
-      '--working-directory=/', sys.executable, '-B', str(Path(__file__).resolve()), 'run', name, token, data, str(asked) if in_p else 'off')
+      '--working-directory=/', sys.executable, '-B', str(Path(__file__).resolve()), 'run', name, token, data, str(asked) if in_p else 'off', release['version'])
   return {'started': True}
 
 
@@ -1103,12 +1103,14 @@ def only_one():
     yield
 
 
-def execute(name, token, data, in_p_at=None):
+def execute(name, token, data, in_p_at=None, version=None):
   """The transient service itself."""
   job, device = None, None
   with only_one(), Car(in_p_at is not None, in_p_at=in_p_at) as car:  # In this order: a second one must not end the first one's request.
     try:
       release = load_release()
+      if release is None or release['version'] != version:  # An update of the comma came between the yes and this.
+        raise DiskError('version')
       disk = choose(name, token)
       path = '/dev/' + name
       device = Device(path, writable=True)
@@ -1157,9 +1159,9 @@ def main():
   if os.geteuid() != 0:
     parser.error('Run as root')
   if args.action == 'run':
-    if len(args.args) != 4:
-      parser.error('run needs DISK TOKEN NETWORK CAR')
-    execute(*args.args[:3], in_p_at=None if args.args[3] == 'off' else float(args.args[3]))
+    if len(args.args) != 5:
+      parser.error('run needs DISK TOKEN NETWORK CAR VERSION')
+    execute(*args.args[:3], in_p_at=None if args.args[3] == 'off' else float(args.args[3]), version=args.args[4])
     return
   try:
     if args.action == 'status':

@@ -181,7 +181,8 @@ def daemon():
       except Stopped:
         store.tidy()
       except disk.DiskError as error:  # Not registered with the file server, or a list that does not fit this version
-        save_status({'state': 'error', 'reason': error.code, 'request': store.request().get('id'), 'version': release['version'], 'done': store.size(release), 'total': release.get('download')})
+        save_status({'state': 'error', 'reason': error.code, 'request': store.request().get('id'), 'version': release['version'],
+                     'done': store.size(release), 'total': release.get('download')})
         time.sleep(25)
       except Exception:
         cloudlog.exception('Jetson image download')
