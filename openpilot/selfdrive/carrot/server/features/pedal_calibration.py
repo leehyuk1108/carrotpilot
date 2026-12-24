@@ -33,7 +33,7 @@ STEPS = ('power', 'off', 'unplug', 'direct', 'power_stock', 'stock_rest', 'stock
 PLUGS = {'off': 'power_stock', 'off_pedal': 'power_pedal'}    # what follows once the driver has done what this began
 CONFIRM = ('power', 'off', 'unplug', 'direct', 'power_stock', 'off_pedal', 'refit', 'power_pedal', 'measure')
 # Where a group of presses begins. The tables go only onto the pedal that was on ever since it was measured.
-AGAIN = {'stock': 'stock_rest', 'raw': 'raw_rest', 'fitted': 'raw_rest', 'check': 'check_rest'}
+AGAIN = {'stock': 'stock_rest', 'raw': 'raw_rest', 'fitted': 'measure', 'check': 'check_rest'}
 
 FRESH_S = 0.3         # of CAN, for a last look
 READ_S = 0.1          # of CAN at a time, while the dongle answers
@@ -55,12 +55,12 @@ OFF_S = 6.            # until the car is off
 MIN_VOLTS = 11.8
 DONGLE_S = {True: 600., False: 20.}   # it is kept that long for a driver at the plugs, or in front of an error
 NOTHING = 10.         # steps without an accelerator on the car's plug
-FLOOR = {'stock': 0.55, 'raw': 0.98, 'check': 0.95}   # of the way that is expected. Not known yet for the stock pedal.
+FLOOR = {'stock': 0.55, 'raw': 0.97, 'check': 0.95}   # of the way that is expected. Not known yet for the stock pedal.
 STUCK = 4             # times HOLD_S without getting anywhere
 JUMP = 5.             # steps the second sensor may be off the first one, moving or not
 SKEW = 0.25           # of what the first one moved between two answers: so far apart both may be within one
 OFF_FOOT = 1.5        # steps the stock pedal may rest higher than when the driver had just turned the power on
-SAME = 12.            # so near each other the stock and the comma pedal may be the same one: a foot may be on it one time and not the other
+SAME = 20.            # so near each other the stock and the comma pedal may be the same one: a foot may be on it one time and not the other
 PAIRS = 3000
 TRAVEL = 165.         # steps of a GM accelerator, until this one is known
 
@@ -166,6 +166,7 @@ class Calibration:
     self.seen = 0.            # by a page
     self.buses, self.bus, self.pedal_at, self.pair = {}, None, 0., None
     self.sure = None          # what ignition() found, while the car has been watched ever since
+    self.passing = False      # the measuring firmware is on this very pedal: flashed here, and never silent since
     self.consent = None       # the codes the driver lets go
     self.data = pedal_cal.session()
     self.error, self.show = None, {}
@@ -183,11 +184,6 @@ class Calibration:
     record = pedal_flash.read(pedal_flash.RECORD)
     return pedal_flash.unfit(self.data, record) or pedal_flash.unfit(self.data, record, pedal.EYES.mark)
 
-  def measuring(self):
-    """Whether the pedal has the firmware that passes its sensors on, as far as anybody noted."""
-    record = pedal_flash.read(pedal_flash.RECORD) or {}
-    return self.data.get('on') == record.get('image', pedal_cal.MEASURE) == pedal_cal.MEASURE and record.get('state', 'done') == 'done'
-
   # ***** the page *****
 
   def view(self):
@@ -201,7 +197,7 @@ class Calibration:
       return {'step': step or 'intro', 'index': STEPS.index(step) + 1 if step in STEPS else 0, 'total': len(STEPS),
               'confirm': step in CONFIRM, 'busy': running and not error and (step not in CONFIRM or self.go.is_set()),
               'error': error, 'touched': self.touched() or self.show.get('phase') == 'flash', 'turn': self.serial, 'codes': self.data.get('codes'),
-              'result': self.data.get('result'), 'trial': pedal.any_car(), 'scanner': bool(oc.saved_address(oc.ADDRESS_PATH)), **self.show}
+              'result': self.data.get('result'), 'trial': bool(self.data.get('trial')), 'scanner': bool(oc.saved_address(oc.ADDRESS_PATH)), **self.show}
 
   def act(self, action, turn=None):
     """'' or why not. turn: of the view that the button was in."""
@@ -218,7 +214,7 @@ class Calibration:
                      'owner': self.data.get('car') or self.data.get('owner'), 'left': self.data.get('left', [])}
       elif action == 'again' and step in STEPS and (step not in CONFIRM or self.error and self.error.get('again')):
         self.data['step'] = (self.error or {}).get('again') or AGAIN.get(step.split('_')[0], step)
-        if self.data['step'] == 'raw_rest' and not self.measuring():
+        if self.data['step'] == 'raw_rest' and not self.passing:
           self.data['step'] = 'measure'
       elif action == 'clear' and step == 'codes' and self.error and self.error['code'] in ('codes_other', 'codes_back'):
         consent = set(self.data['codes'])
@@ -264,11 +260,14 @@ class Calibration:
           if time.monotonic() - self.seen > IDLE_S:
             with self.mutex:
               if not self.go.is_set():
+                self.passing = False
                 self.hang_up()   # before there can be another worker
                 self.thread = None
                 return
           if (self.link or self.lease) and time.monotonic() - waiting > DONGLE_S[not self.error]:
             self.hang_up()
+          if self.passing:   # to plug in another one takes longer than this
+            self.passing = bool(self.look(self.eyes.frames(READ_S).result()))
           if self.link:
             self.lend()
             if time.monotonic() - self.checked > 8.:   # it falls asleep without a word
@@ -288,7 +287,7 @@ class Calibration:
               continue
             was, self.data = self.data, {**self.data, 'step': following or STEPS[STEPS.index(step) + 1]}
             try:
-              if following == 'done':
+              if following == 'done' and not self.data.get('trial'):   # that one goes again before the car is driven
                 self.data['touched'] = False
                 pedal_flash.write(pedal_flash.RECORD, {'image': pedal_cal.FITTED, 'state': 'done', 'car': self.data['car'], 'checked': True}, sync=True)
               self.save()
@@ -310,6 +309,7 @@ class Calibration:
           code = getattr(error, 'code', 'scanner' if isinstance(error, OSError) else 'unexpected')
           cloudlog.warning(f'pedal calibration: {step}: {code} {error}')
           self.sure = None
+          self.passing = self.passing and code not in ('pedal_absent', 'pedal_loose', 'off')
           if code == 'scanner':
             self.hang_up()
           with self.mutex:
@@ -438,8 +438,10 @@ class Calibration:
       self.take_over(mark)
     if self.data['car'] != mark:
       raise CalError('car')
-    if pedal_flash.image_for(self.car)[1] and not pedal.any_car():
-      raise CalError('has_image')
+    if pedal_flash.image_for(self.car)[1]:
+      if not pedal.any_car():
+        raise CalError('has_image')
+      self.data['trial'] = True
     record = pedal_flash.read(pedal_flash.RECORD) or {}
     broken = pedal_there and not self.pedal_at and record.get('state') == 'unfinished' and record.get('car') == mark
     if pedal_there and not self.pedal_at and not broken:   # after a flash that broke off it is silent, and can be flashed
@@ -672,8 +674,8 @@ class Calibration:
   def flash(self, key):
     self.show = {'phase': 'flash', 'percent': None}
     # From now on, whatever becomes of the flasher's own note
-    before, was = pedal_flash.read(pedal_flash.RECORD), {name: self.data.get(name) for name in ('touched', 'on')}
-    self.data.update(touched=True, on=None)
+    before, touched = pedal_flash.read(pedal_flash.RECORD), self.data.get('touched')
+    self.data['touched'], self.passing = True, False
     self.save()
     try:
       if not pedal_flash.ask(key):
@@ -687,10 +689,9 @@ class Calibration:
         raise CalError(status.get('code') or 'unexpected', status.get('detail') or '')
     except Exception:
       if pedal_flash.read(pedal_flash.RECORD) == before:   # it notes there what it is about to erase
-        self.data.update(was)
+        self.data['touched'] = touched
         self.save()
       raise
-    self.data['on'] = key
     self.show = {'phase': 'back'}
     end, self.pedal_at, self.buses, self.bus = time.monotonic() + BACK_S, 0., {}, None
     while not (self.pedal_at and not pedal_flash.blocked(self.car, time.monotonic()) and pedal_cal.car_mark(self.car)):
@@ -700,28 +701,34 @@ class Calibration:
         raise CalError('pedal_absent')
     self.same_car()
     self.scanner()
-    self.sure = True
+    self.sure, self.passing = True, key == pedal_cal.MEASURE
 
   def do_measure(self):
     self.certain(True)
     self.flash(pedal_cal.MEASURE)
 
-  def do_raw_rest(self):
+  def passed(self):
+    """Before the comma pedal is measured: any other firmware, or another pedal, would give other numbers and not say so."""
     self.certain(True)
-    if not self.pedal_at:   # a flash broke off: only its bootloader is left
-      raise self.over('interrupted', 'measure')
+    if not self.passing:
+      raise self.over('paused', 'measure')
+
+  def do_raw_rest(self):
+    self.passed()
     self.data['raw'] = {}
     self.keep('raw', 'rest', self.rest((0, 110)))
 
   def do_raw_full(self):
-    self.certain(True)
+    self.passed()
     stock, rest = self.data['stock'], self.data['raw']['rest']
-    share = min(1.2, max(0.4, rest['high'] / stock['rest']['high']))   # what passes through the pedal, for the whole way too
+    if 'x' not in rest:
+      raise CalError('pedal_absent')
+    share = min(1.2, max(0.4, pedal_cal.OUT * max(rest['x']) / stock['rest']['high']))   # what passes through the pedal, for the whole way too
     self.keep('raw', 'full', self.full(rest, share * (stock['full']['high'] - stock['rest']['high'])))
     self.keep('raw', 'pairs', list(self.pairs))
 
   def do_raw_half(self):
-    self.certain(True)
+    self.passed()
     raw = self.data['raw']
     self.keep('raw', 'half', self.half(raw['rest'], raw['full']))
     try:
@@ -741,14 +748,9 @@ class Calibration:
 
   def do_fitted(self):
     """Right after the press it was made from. After any break nobody knows whether that pedal is still the one: see AGAIN."""
-    if self.sure is not True:
-      raise self.over('paused', 'raw_rest')
-    try:
-      self.flash(pedal_cal.FITTED)
-    except CalError as error:
-      if (pedal_flash.read(pedal_flash.RECORD) or {}).get('state') == 'unfinished':
-        error.again = 'measure'
-      raise
+    if self.sure is not True or not self.passing:
+      raise self.over('paused', 'measure')
+    self.flash(pedal_cal.FITTED)
 
   def do_check_rest(self):
     self.certain(True)

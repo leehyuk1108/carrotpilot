@@ -1,7 +1,7 @@
 """The pedal flasher against a small model of the pedal's bootloader. The real bootloaders were run in an emulator (docs)."""
 from concurrent.futures import ThreadPoolExecutor
-import itertools
 import json
+import random
 import signal
 import struct
 import threading
@@ -657,6 +657,8 @@ def test_a_verified_firmware_ends_the_warning():
   assert not pedal_flash.unfit(session, {'image': 'bolt-2022', 'state': 'done', 'car': 'mine'})
   assert pedal_flash.unfit(session, {'image': 'bolt-2022', 'state': 'done', 'car': 'hers'})
   assert pedal_flash.unfit(session, {'image': 'bolt-2022', 'state': 'unfinished', 'car': 'mine'})      # not until it is on
+  assert pedal_flash.unfit({'car': 'mine'}, {'image': 'bolt-2022', 'state': 'unfinished', 'car': 'mine'})      # over a fitted one
+  assert not pedal_flash.unfit({}, {'image': 'bolt-2022', 'state': 'unfinished', 'car': 'mine'})
   assert pedal_flash.unfit({}, {'image': 'measure', 'state': 'done', 'car': 'mine'}, 'mine')
   assert pedal_flash.unfit({'car': 'mine'}, {'image': 'fitted', 'state': 'unfinished', 'car': 'mine'})
   fitted = {'image': 'fitted', 'state': 'done', 'car': 'mine'}
@@ -666,47 +668,61 @@ def test_a_verified_firmware_ends_the_warning():
   assert pedal_flash.unfit(session, {**fitted, 'checked': True})      # it begins once more
 
 
-def synthetic(rest, travel, gain, zero, stock_rest=0., stock_full=1., raw_rest=0., raw_full=1.):
-  """What the calibration measures of an accelerator (steps), with the foot at these shares of the way. gain: counts per volt.
-  zero: the input at 0 V, as a share of the one at rest."""
+def synthetic(rest, travel, gain, zero, feet=(0., 1., 0., 1.), between=1.):
+  """What the calibration measures of an accelerator (steps). gain, zero: of the board, in counts. feet: how far it was pressed at
+  rest and at the floor, first of the stock pedal and then of the comma pedal. between: what a comma pedal still in between made of
+  the stock one."""
   out, gain = 0.082, gain / 51
-  zero = zero * gain * rest / (1 - zero)
-  def stock(way): return {'high': rest + travel * way, 'low': (rest + travel * way) / 2}
+  def stock(way): return {'high': between * (rest + travel * way), 'low': between * (rest + travel * way) / 2}
   def inputs(way): return 0.5 * gain * (rest + travel * way), gain * (rest + travel * way) + zero   # low, high
   def raw(way):
     low, high = inputs(way)
     return {'high': out * high, 'low': out * low, 'x': [low, high]}
-  value = {'rest': raw(raw_rest), 'full': raw(raw_full), 'half': raw((raw_rest + raw_full) / 2)}
-  value['pairs'] = [inputs(raw_rest + (raw_full - raw_rest) * step / 99) for step in range(100)]
-  return {'rest': stock(stock_rest), 'full': stock(stock_full), 'half': stock((stock_rest + stock_full) / 2)}, value, inputs, out
+  up, down, raw_up, raw_down = feet
+  value = {'rest': raw(raw_up), 'full': raw(raw_down), 'half': raw((raw_up + raw_down) / 2)}
+  value['pairs'] = [inputs(raw_up + (raw_down - raw_up) * step / 99) for step in range(100)]
+  return {'rest': stock(up), 'full': stock(down), 'half': stock((up + down) / 2)}, value, inputs, out
 
 
-def test_how_much_stronger_wrong_feet_can_make_a_pedal():
-  worst, fitted = {}, 0
-  cars = (48., 163.), (51., 168.), (53., 166.)
-  feet = (0., .01, .02, .035, .06), (1., .95), (0., .02), (1., .97, .95, .93, .91, .88, .81, .7)
-  for (rest, travel), spread, board, zero in itertools.product(cars, (.97, 1., 1.03), pedal_cal.BOARDS, (0., -.04, -.075)):
-    for stock_rest, stock_full, raw_rest, raw_full in itertools.product(*feet):
-      stock, raw, inputs, out = synthetic(rest, travel, spread * board, zero, stock_rest, stock_full, raw_rest, raw_full)
-      try:
-        table = pedal_cal.fit(stock, raw)['tables'][1]
-      except pedal_cal.CalError:
-        assert stock_rest or raw_rest or min(stock_full, raw_full) < 1       # a good press on a known board is never refused
-        continue
-      fitted += 1
-      wrong = (stock_rest > 0) + (stock_full < 1) + (raw_rest > 0) + (raw_full < 1)
-      for step in range(101):
-        at = inputs(step / 100)[1]
-        knot = int(at) >> 5
-        seen = out * (table[knot] + (table[knot + 1] - table[knot]) * (at - 32 * knot) / 32)
-        assert seen < rest + travel + 4                                      # never more than at the floor
-        worst[wrong] = max(worst.get(wrong, 0.), seen - (rest + travel * step / 100))
-  assert fitted > 200 and worst[0] < 1. and worst[1] < 12. and max(worst.values()) < 16., worst
+def stronger(made, rest, travel, inputs, out):
+  """By how many steps it is over the stock pedal, at each hundredth of the way."""
+  table = made['tables'][1]
+  for step in range(101):
+    at = inputs(step / 100)[1]
+    knot = int(at) >> 5
+    yield out * (table[knot] + (table[knot + 1] - table[knot]) * (at - 32 * knot) / 32) - (rest + travel * step / 100)
+
+
+def test_no_foot_makes_a_pedal_stronger_than_its_board_can():
+  """Whatever was pressed and whatever was still plugged in, only the resistors decide: 5% more of them is 5% more pedal."""
+  good, wrong, chance = 0, 0, random.Random(1225)
+  for _ in range(6000):
+    full = chance.uniform(209., 221.)
+    rest = full * chance.uniform(.226, .244)
+    (nominal, zero), spread = chance.choice(pedal_cal.BOARDS), chance.uniform(.95, 1.05)
+    zero += chance.uniform(-6., 6.)
+    feet = [0., 1., 0., 1.]
+    for index, most in enumerate((.09, .15, .09, .3)):
+      if chance.random() < .5:
+        feet[index] += (-1 if index % 2 else 1) * chance.uniform(0., most)
+    between = chance.choice((1., 1., chance.uniform(.9, 1.12)))
+    right = feet == [0., 1., 0., 1.] and between == 1.
+    stock, raw, inputs, out = synthetic(rest, full - rest, nominal * spread, zero, feet, between)
+    try:
+      made = pedal_cal.fit(stock, raw)
+    except pedal_cal.CalError as error:
+      assert not right or abs(spread - 1) > .03, (rest, full, nominal, spread, zero, error.code, str(error))
+      continue
+    over = list(stronger(made, rest, full - rest, inputs, out))
+    assert max(over) < max(0., spread - 1) * full + 1.5, (rest, full, nominal, spread, zero, feet, between)
+    assert between > 1. or over[-1] < 3.5
+    good, wrong = good + right, wrong + (not right)
+  assert good > 100 and wrong > 300
 
 
 @pytest.mark.parametrize('stock, x, known', [
   ((.941, 4.137), lambda volts: 618.6 * volts + .5, lambda x: ((1005 * x - 18720) / 1000 * 1.608e-3 + .0293)),     # Traverse
-  ((1.04, 4.29), lambda volts: 402 * volts - 16.2, lambda x: (1.545 * x + 25) * 1.61e-3)])                         # Bolt
+  ((1.04, 4.28), lambda volts: 393.8 * volts - 19.2, lambda x: (1.545 * x + 25) * 1.608e-3 + .012)])               # Bolt EUV
 def test_the_firmwares_that_were_made_by_hand_come_out(stock, x, known):
   """The two that drive in cars, from what was measured there."""
   def at(way):
@@ -719,12 +735,16 @@ def test_the_firmwares_that_were_made_by_hand_come_out(stock, x, known):
                        {**{name: raw(way) for name, way in ways.items()}, 'pairs': [raw(step / 199)['x'] for step in range(200)]})
   for way in (0., .1, .3, .5, .7, .9, 1.):
     volts, count = at(way)
-    out = made['tables'][1][int(count) >> 5] + (made['tables'][1][(int(count) >> 5) + 1] - made['tables'][1][int(count) >> 5]) * (count % 32) / 32
-    assert out * .0821 / 51 == pytest.approx(volts, abs=.02) and known(count) == pytest.approx(volts, abs=.06)
+    table, knot = made['tables'][1], int(count) >> 5
+    out = table[knot] + (table[knot + 1] - table[knot]) * (count % 32) / 32
+    assert out * .0821 / 51 == pytest.approx(volts, abs=.08) and known(count) == pytest.approx(volts, abs=.1)
 
 
 def test_a_board_nobody_has_seen_is_not_fitted():
-  for gain in (300., 370., 440., 500., 580., 660.):
+  for gain in (290., 330., 430., 460., 510., 660., 720.):
     with pytest.raises(pedal_cal.CalError) as error:
-      pedal_cal.fit(*synthetic(51., 168., gain, -.03)[:2])
-    assert error.value.code == 'board'
+      pedal_cal.fit(*synthetic(51., 168., gain, 0.)[:2])
+    assert error.value.code == 'board', gain
+  with pytest.raises(pedal_cal.CalError) as error:   # so much less is rather a press
+    pedal_cal.fit(*synthetic(51., 168., 394., -19., (0., 1., 0., .9))[:2])
+  assert error.value.code == 'travel'

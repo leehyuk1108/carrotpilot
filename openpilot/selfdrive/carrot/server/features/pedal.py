@@ -160,7 +160,7 @@ async def status():
   offered = known and (not image and (EYES.known or obd_control.is_gm(name)) or testing)
   return {'connected': bool(there or running or EYES.seen), 'known': known, 'image': image, 'ready': code or ('' if there else 'absent'),
           'live': live, 'job': running, 'record': record,
-          'calibration': {'step': step, 'touched': touched} if offered or step or touched else None}
+          'calibration': {'step': step, 'touched': touched, 'trial': step == 'done' and bool(session.get('trial'))} if offered or step or touched else None}
 
 
 async def get_status(request):

@@ -29,6 +29,7 @@ VIN = (0x514, 0x4e1)      # GM: characters 2 to 9 and 10 to 17
 LOW_FIRST = ('GNE',)      # VIN from character 2. openpilot has the Traverse's low sensor first on CAN, and GM's others' last
 
 # One DAC count is 1.61 mV at the engine computer in every pedal measured, 0.082 of its steps
+OUT = 0.082
 GAIN = (0.070, 0.095)
 OFFSET = 12.        # steps
 MATCH = 2.          # steps a straight line may miss the half pressed pedal by
@@ -40,13 +41,14 @@ REST_SHARE = 0.25         # of full, at most: 0.228 in a Traverse, 0.242 in a Bo
 RATIO = (0.45, 0.55)      # of the two sensors' travel, GM's 2:1
 PAIR = 4.                 # steps, and through zero
 SLOPE = (0.7, 2.3)        # output per input count
-# The input at 0 V, as a share of the input at rest: 0 in a Traverse's pedal, -0.04 in a Bolt EUV's. A pedal that was not pressed
-# as far as the stock one would pass on more than the stock one, and shows here: at 90% of the way it is 0.1 higher.
-ZERO = (-0.08, 0.02)
-# Counts per volt at the high sensor's input. The resistors on the board make it, not the driver: a press that stopped short, a foot
-# that rested on the pedal or a comma pedal still in between when the stock one was measured shows as a gain no board has. Seen so
-# far: 402 with a zero of -16 in BearTech's pedals for the Bolt (394 in a Bolt EUV), 619 with a zero of 0 in the Traverse's.
-BOARDS, BOARD_SPREAD = (400., 619.), 0.05
+# The high sensor's input: counts per volt, and counts at 0 V. The resistors on the board make them, not the driver, so the high
+# table comes from here and not from two presses that nobody can make equally deep. The presses only say which board it is, and that
+# nothing else is wrong. BearTech's pedals: the one for the Bolt (394 and -19 measured in a Bolt EUV, 402 in their own app for it, and
+# higher is weaker) and the one in a Traverse (614 to 619, half of 4096 / 3.3 V).
+BOARDS = ((400., -19.), (619., 0.))
+SPREAD = 0.05             # a board may have this much more, and a press be this much shorter
+SHORT = 0.15              # further off it is not the press
+AT_REST = (-3., 2.)       # steps the board makes of the pedal at rest, over what the stock one gave
 VOLT = 255 / 5            # steps
 ABOVE = 3.                # steps over the stock pedal's most, where the output stops, whatever comes in
 # Only the low sensor goes further when it is shorted (255 steps, 2.3 times its most), and has to pass on as one: no press reads
@@ -219,6 +221,27 @@ def along(points, x):
       return a[1] + (x - a[0]) * (b[1] - a[1]) / (b[0] - a[0])
 
 
+def board(step, count):
+  """The known one whose high sensor gives that many counts at that many steps, as near as it gets."""
+  return min(BOARDS, key=lambda known: abs((count - known[1]) * VOLT / step / known[0] - 1))
+
+
+def input_volts(stock, highs):
+  """What the high sensor gives (steps) as a function of its input counts. highs: those at rest and at the floor."""
+  rest, full = stock['rest']['high'], stock['full']['high']
+  gain, zero = board(rest, highs[0])
+  seen = (highs[1] - highs[0]) * VOLT / (full - rest)
+  said = f'{seen:.0f} counts per volt instead of {gain:.0f}'
+  if -SHORT < seen / gain - 1 < -SPREAD:
+    raise CalError('travel', said)
+  if abs(seen / gain - 1) > SPREAD:
+    raise CalError('board', said)
+  used = max(gain, seen) / VOLT   # more counts per volt make a weaker pedal: that is believed, the other way not
+  if not inside((highs[0] - zero) / used - rest, AT_REST):
+    raise CalError('board', f'{(highs[0] - zero) / used:.1f} at rest instead of {rest:.1f}, {said}')
+  return lambda x: (x - zero) / used
+
+
 def fit(stock, raw, high_first=True):
   """The tables for this pedal in this car. raw: rest, half and full like stock with also 'x', the pedal's (ADC10, ADC11), and
   'pairs', all of those on the way. high_first: the order openpilot expects on CAN."""
@@ -233,36 +256,29 @@ def fit(stock, raw, high_first=True):
     if not inside(out[name][0], GAIN) or abs(out[name][1]) > OFFSET or any(abs(out[name][0] * x + out[name][1] - y) > MATCH for x, y in points):
       raise CalError('output', f'{name} = {out[name][0]:.4f} * out + {out[name][1]:.1f}')
   highs, lows = ((rest['x'][track], full['x'][track]) for track in (high, low))
-  # Input counts run through zero with the volts, or one of the two presses did not go as far as the other.
-  volts, zero = line([(stock['rest']['high'], highs[0]), (stock['full']['high'], highs[1])])
-  if not inside(zero / highs[0], ZERO):
-    raise CalError('travel', f'input = {VOLT * volts:.0f} * volts + {zero:.0f}')
-  if min(abs(VOLT * volts / board - 1) for board in BOARDS) > BOARD_SPREAD:
-    raise CalError('board', f'input = {VOLT * volts:.0f} * volts + {zero:.0f}')
+  volts = input_volts(stock, highs)
   seen = curve([(pair[low], pair[high]) for pair in raw['pairs']], lows, highs)
-  # The same foot positions. Were the pedal's press the shorter one, the line through zero still gives no more than the stock pedal.
-  ends = ((highs[0], stock['rest']['high']), (highs[1], min(stock['full']['high'], stock['rest']['high'] * highs[1] / highs[0])))
-  targets = {high: (ends, out['high']), low: ([(x, gain * along(ends, y) + offset) for x, y in seen], out['low'])}
+  targets = {high: ([(x, volts(x)) for x in highs], out['high']), low: ([(x, gain * volts(y) + offset) for x, y in seen], out['low'])}
   tables = []
   for track in (0, 1):
-    points, (volts, zero) = targets[track]
-    counts = [(x, (y - zero) / volts) for x, y in points]
+    points, (per_count, zero) = targets[track]
+    counts = [(x, (y - zero) / per_count) for x, y in points]
     slope = (counts[-1][1] - counts[0][1]) / (counts[-1][0] - counts[0][0])
     if not inside(slope, SLOPE):
       raise CalError('slope', f'{slope:.2f}')
     most = stock['full']['high'] + ABOVE   # deeper than it was ever pressed, it still is no more
-    most = ((most if track == high else gain * most + offset) - zero) / volts
+    most = ((most if track == high else gain * most + offset) - zero) / per_count
     tables.append([min(FULL_SCALE, max(0, round(value if track == low and x > SHORTED_LOW * lows[1] else min(most, value))))
                    for x, value in ((STEP * knot, along(counts, STEP * knot)) for knot in range(KNOTS))])
   return {'tables': tables, 'swap': (high == 0) != high_first, 'high': high,
-          'gain': round((ends[1][1] - ends[0][1]) / (ends[1][0] - ends[0][0]) / out['high'][0], 3)}
+          'gain': round((volts(highs[1]) - volts(highs[0])) / (highs[1] - highs[0]) / out['high'][0], 3)}
 
 
 def judge(stock, now):
   """The finished pedal against the stock one, from 'rest', 'half' and 'full'. {} when it fits, else what is off and by how much."""
   gain, offset = check_stock(stock)
   off = {}
-  for name, below, above in (('rest', 2., 2.), ('full', 6., ABOVE - 1)):   # at ABOVE it was cut off: pressed further than when it was measured
+  for name, below, above in (('rest', -AT_REST[0], AT_REST[1]), ('full', 10., ABOVE + 1)):
     miss = now[name]['high'] - stock[name]['high']
     if not -below <= miss <= above:
       off[name] = round(miss, 1)

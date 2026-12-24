@@ -21,8 +21,10 @@ class Car:
     self.silent = False      # a flash broke off: no app runs
     self.loose = False       # nothing on the car's plug
     self.zero = -12.         # counts of the high sensor's input at 0 V
+    self.volts_at = lambda way: (1.0 + 3.3 * way, 0.51 + 1.65 * way)      # of the accelerator, high and low
+    self.shift = 0.01, -0.012       # volts its two outputs are off
     self.foot, self.target, self.rested = 0., 0., 0.
-    self.tables = [[min(4095, 70 * knot) for knot in range(pedal_cal.KNOTS)]] * 2     # what came with it
+    self.tables = [[min(4095, 80 * knot) for knot in range(pedal_cal.KNOTS)]] * 2     # what came with it
     self.swap = False
     self.cleared = 0
     self.codes, self.fault, self.volts, self.dongle = [], [], 12.4, True
@@ -38,8 +40,7 @@ class Car:
     self.foot += max(-step, min(step, self.target - self.foot))
 
   def sensors(self):
-    way = max(self.rested, self.foot)
-    return 1.0 + 3.3 * way, 0.51 + 1.65 * way      # volts, high and low
+    return self.volts_at(max(self.rested, self.foot))
 
   def adc(self):
     high, low = self.sensors()
@@ -64,7 +65,7 @@ class Car:
     elif self.plugged:
       out = self.pedal()
       high, low = (out[0], out[1]) if self.high_first else (out[1], out[0])
-      high, low = high * MILLIVOLT + 0.01, low * MILLIVOLT - 0.012
+      high, low = high * MILLIVOLT + self.shift[0], low * MILLIVOLT + self.shift[1]
     else:
       high, low = self.sensors()
     return tuple(min(255, max(0, int(value / LSB + random.gauss(0, 0.2) + 0.5))) for value in (high, low))

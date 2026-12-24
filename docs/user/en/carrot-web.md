@@ -496,9 +496,9 @@ You need an OBD scanner that is set up in Carrot Web. Park on level ground in P.
 Good to know:
 
 - **Do not drive** between the first flash and the end. The page and the pedal card keep saying so. If you stop in the middle, you can go on from there.
-- When it asks you to press all the way, keep the mat clear and press **to the floor**. Measured short of that, the accelerator would respond more strongly than the car's own, so such a reading is not taken and it asks you to measure again.
+- When it asks you to press all the way, keep the mat clear and press **to the floor**. Measured short of that, the readings of the two pedals do not fit together and it asks you to measure again.
 - When it asks you to take your foot off, take it off completely. A mat or a foot that rests on the pedal shifts the result by that much, so it asks you to measure again.
-- If the flash stops halfway, the comma pedal is measured again before the next one, since it might be another pedal by then.
+- If the power goes off while the comma pedal is measured or flashed, the measuring firmware is flashed again first, since it might be another pedal by then.
 - In cars where the comma goes off with the power, the page shows the rest of the steps at once and goes on by itself when the power is back. Do not close the page meanwhile.
 - If the car's own accelerator reads almost the same as it did with the comma pedal, you are asked once whether the comma pedal is really off.
 - If the two measurements do not fit together, nothing is flashed and you are asked to measure again. Only the comma pedal boards seen so far (BearTech's for the Bolt and for the Traverse) can be fitted, so with another board it ends here.

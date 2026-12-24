@@ -233,6 +233,9 @@ test("a trial on a car with a verified firmware does not end with driving off", 
   await ui.open();
   await ui.show({ ...BASE, step: "done" });
   assert.match(ui.text("pedalCalText"), /출발하세요/);
-  await ui.show({ ...BASE, step: "done", trial: true });
-  assert.match(ui.text("pedalCalText"), /주행하지 마세요/);
+  assert.equal(ui.element("pedalCalWarn").hidden, true);
+  await ui.show({ ...BASE, step: "done", trial: true, touched: true });
+  assert.match(ui.text("pedalCalText"), /검증된 펌웨어로 다시/);
+  assert.match(ui.text("pedalCalWarn"), /검증된 펌웨어로 다시 굽기 전에는 주행하지 마세요/);
+  assert.equal(ui.element("pedalCalWarn").hidden, false);
 });

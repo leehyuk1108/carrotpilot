@@ -213,7 +213,7 @@ function renderPedalCal() {
   pedalCalNode("pedalCalNote").textContent = lost && (!PEDAL_CAL_AWAY[step] || value.error) ? pedalCalText("lost") : view.note;
   const warn = pedalCalNode("pedalCalWarn");
   warn.hidden = !value.touched;
-  warn.textContent = value.touched ? pedalCalText("warn") : "";
+  warn.textContent = value.touched ? pedalCalText(step === "done" ? "warn_trial" : "warn") : "";
   const list = pedalCalNode("pedalCalList");
   const lines = view.list.join("\n");
   list.hidden = !lines;

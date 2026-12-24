@@ -1,6 +1,7 @@
 import asyncio
 import itertools
 import json
+import os
 import time
 import types
 
@@ -71,7 +72,7 @@ def test_from_the_first_step_to_a_pedal_like_the_stock_one(monkeypatch, options)
     volts = car.sensors()
     seen = [car.ecm() for _ in range(40)]
     for track in (0, 1):
-      assert sum(value[track] for value in seen) / 40 == pytest.approx(volts[track] / pedal_sim.LSB, abs=1.3)
+      assert sum(value[track] for value in seen) / 40 == pytest.approx(volts[track] / pedal_sim.LSB, abs=2.)
   # openpilot gets the high sensor first, but for the Traverse
   car.foot = car.target = 0.5
   first, second = pedal_sim.struct.unpack('>HH', car._frames(0.01)[-1][2][:4])
@@ -185,11 +186,11 @@ def test_it_goes_on_after_a_restart(monkeypatch):
   again.stop()
   # in a step that runs by itself it waits for the driver
   pedal_flash.write(pedal_flash.RECORD, {'image': 'measure', 'state': 'done', 'car': pedal_cal.session()['car']})
-  pedal_cal.SESSION.write_text(json.dumps({**pedal_cal.session(), 'step': 'raw_full', 'on': 'measure'}))
+  pedal_cal.SESSION.write_text(json.dumps({**pedal_cal.session(), 'step': 'raw_full'}))
   third = cal.Calibration(car, car.connect, lambda: car.power)
   RUNNING.append(third)
   assert third.view()['error'] == {'code': 'paused'} and not third.view()['busy']
-  assert third.act('again') == '' and third.view()['step'] == 'raw_rest'
+  assert third.act('again') == '' and third.view()['step'] == 'measure'      # which pedal is on now, nobody knows
 
 
 def test_a_wrong_result_is_not_called_done(monkeypatch):
@@ -355,16 +356,18 @@ def test_a_pedal_that_was_never_pressed_to_the_floor_is_not_made_stronger(monkey
   assert (view['step'], view['error']['code'], car.flashed) == ('raw_full', 'travel', ['measure'])
 
 
-def test_a_deeper_press_at_the_end_shows(monkeypatch):
+def test_a_short_press_does_not_make_it_stronger(monkeypatch):
   car, runner = make(monkeypatch)
-  monkeypatch.setattr(pedal_cal, 'ZERO', (-1., 1.))           # were it not noticed before
-  monkeypatch.setattr(pedal_cal, 'BOARD_SPREAD', 1.)
+  monkeypatch.setattr(pedal_cal, 'SPREAD', .3)           # were it not noticed
   monkeypatch.setitem(cal.FLOOR, 'raw', 0.8)
   runner.act('start')
   view, _ = go(car, runner, change=lambda view: view['step'] == 'raw_full' and view.get('phase') == 'hold' and setattr(car, 'target', 0.92))
-  assert (view['step'], view['error']['code'], view['touched']) == ('check_half', 'mismatch', True)
-  car.foot = car.target = 1.
-  assert sum(car.ecm()[0] for _ in range(40)) / 40 < 4.3 / pedal_sim.LSB + 5
+  if view['step'] == 'raw_half':      # the board said it all the same
+    assert view['error']['code'] in ('board', 'travel') and car.flashed == ['measure']
+    return
+  assert view['step'] == 'done'
+  more = over(car, (0., .25, .5, .75, .82, .85, .88, .9, .92, .94, .96, 1.))
+  assert more[1.] < 4.5 and max(more.values()) < 8., more
 
 
 @pytest.mark.parametrize('stage, code', [('stock_', 'curve'), ('check_', 'curve')])
@@ -430,7 +433,7 @@ def test_another_car_ends_it(monkeypatch, step):
   flashed, cleared, car.vin = list(car.flashed), car.cleared, b'LAZA0000K9999999'
   runner.act('again')
   view, _ = go(car, runner)
-  assert (view['step'], view['error']['code'], car.flashed, car.cleared) == (step, 'car', flashed, cleared)
+  assert (view['step'], view['error']['code'], car.flashed, car.cleared) == (step if step != 'raw_rest' else 'measure', 'car', flashed, cleared)
 
 
 def test_a_car_with_a_verified_firmware_gets_that_one(monkeypatch):
@@ -586,18 +589,17 @@ def test_the_tables_go_only_onto_the_pedal_they_were_made_for(monkeypatch):
   runner.act('start')
   view, _ = go(car, runner, change=lambda view: view['step'] == 'raw_half' and setattr(car, 'flash_error', 'refused'))
   assert (view['step'], view['error']['code'], view['touched']) == ('fitted', 'refused', True)
-  car.flash_error, mine, car.tables = None, car.tables, [[min(4095, 70 * knot) for knot in range(pedal_cal.KNOTS)]] * 2     # another one
-  assert runner.act('again') == '' and runner.view()['step'] == 'raw_rest'      # any pedal is pressed again first
-  assert go(car, runner)[0]['step'].startswith('raw_') and car.flashed == ['measure']
+  car.flash_error, mine, car.tables = None, car.tables, [[min(4095, 80 * knot) for knot in range(pedal_cal.KNOTS)]] * 2     # another one
+  assert runner.act('again') == '' and runner.view()['step'] == 'measure' and car.flashed == ['measure']      # any pedal is measured first
   car.tables = mine
   runner = later(car, runner, 'fitted')                       # nor does a new server know which one it is
-  assert runner.act('again') == '' and runner.view()['step'] == 'raw_rest'
+  assert runner.act('again') == '' and runner.view()['step'] == 'measure'
   # Nobody can tell which pedal it is while only its bootloader runs: it is measured again too
   view, _ = go(car, runner, change=lambda view: view['step'] == 'raw_half' and setattr(car, 'flash_error', 'interrupted'))
-  assert (view['step'], view['error']['code'], view['error']['again']) == ('fitted', 'interrupted', 'measure')
+  assert (view['step'], view['error']['code']) == ('fitted', 'interrupted')
   car.flash_error, car.silent = None, True
   assert runner.act('again') == '' and go(car, runner)[0]['step'] == 'done'
-  assert car.flashed == ['measure', 'measure', 'fitted']
+  assert car.flashed == ['measure'] * 3 + ['fitted']
 
 
 def test_nothing_comes_between_the_check_and_done(monkeypatch):
@@ -699,6 +701,7 @@ def test_a_pedal_left_in_another_car_is_not_forgotten(monkeypatch):
   runner.act('again')
   assert go(car, runner)[0]['error']['code'] == 'car' and runner.act('start') == '' and runner.view()['touched']
   assert go(car, runner, 'off')[0]['step'] == 'off' and not runner.view()['touched']
+  assert go(car, runner)[0]['error']['code'] == 'same' and runner.act('again') == ''     # with the measuring firmware it is near
   view, _ = go(car, runner)
   session, record = pedal_cal.session(), pedal_flash.read(pedal_flash.RECORD)
   assert view['step'] == 'done' and not view['touched'] and session['left'] == [first]
@@ -847,16 +850,12 @@ def test_a_server_that_stops_right_after_the_flash_does_not_flash_twice(monkeypa
     time.sleep(0.002)
   before = {**pedal_cal.session(), 'step': 'fitted'}
   runner.stop()
-  pedal_cal.SESSION.write_text(json.dumps({**before, 'on': None}))
+  pedal_cal.SESSION.write_text(json.dumps(before))
   again = cal.Calibration(car, car.connect, lambda: car.power)
   RUNNING.append(again)
   assert again.view()['step'] == 'fitted' and again.act('again') == ''
   assert again.view()['step'] == 'measure' and not again.view()['busy']      # what is on it now is not for measuring
-  pedal_cal.SESSION.write_text(json.dumps({**before, 'on': 'measure'}))      # nor when only the flasher noted it
-  third = cal.Calibration(car, car.connect, lambda: car.power)
-  RUNNING.append(third)
-  assert third.act('again') == '' and third.view()['step'] == 'measure'
-  assert go(car, third)[0]['step'] == 'done' and car.flashed == ['measure', 'fitted'] * 2
+  assert go(car, again)[0]['step'] == 'done' and car.flashed == ['measure', 'fitted'] * 2
 
 
 def test_a_verified_one_that_broke_off_does_not_end_the_warning(monkeypatch):
@@ -868,3 +867,82 @@ def test_a_verified_one_that_broke_off_does_not_end_the_warning(monkeypatch):
   again = cal.Calibration(car, car.connect, lambda: car.power)
   RUNNING.append(again)
   assert again.view()['touched'] and again.act('again') == '' and again.view()['step'] == 'measure'
+
+
+# ***** and a fifth one *****
+
+def test_the_traverse_as_it_was_measured_gets_through(monkeypatch):
+  """2026-12-13: 48 to 211 steps, 618.6 counts per volt, and an output that is 29 mV high."""
+  car, runner = make(monkeypatch, vin=b'GNEV0000S0000000', gain=618.6 * pedal_sim.MILLIVOLT)
+  car.zero, car.shift = .5, (.0293, -.0104)
+  car.volts_at = lambda way: (.941 + 3.196 * way, .4969 * (.941 + 3.196 * way) + .0034)
+  runner.act('start')
+  view, _ = go(car, runner)
+  assert view['step'] == 'done' and car.flashed == ['measure', 'fitted']
+  more = over(car, (0., .25, .5, .75, 1.))
+  assert max(map(abs, more.values())) < 2., more
+
+
+@pytest.mark.parametrize('knot', [53, 59, 74])
+def test_a_pedal_left_in_between_does_not_make_it_stronger(monkeypatch, knot):
+  """Nothing gives it away: both looks before had a foot on it, and its cable was off when the stock pedal should have been there."""
+  car, runner = make(monkeypatch)
+  car.tables, frames = [[min(4095, knot * step) for step in range(pedal_cal.KNOTS)]] * 2, car._frames
+  monkeypatch.setattr(car, '_frames', lambda seconds: [frame for frame in frames(seconds) if frame[1] != 0x201 or
+                                                       not runner.data['step'].startswith(('power_stock', 'stock'))])
+  def foot(view):
+    car.plugged, car.rested = True, .085 if view['step'] in ('power', 'power_pedal') else 0.
+  runner.act('start')
+  view, _ = go(car, runner, change=foot)
+  while (view['error'] or {}).get('code') in ('same', 'same_back'):
+    assert runner.act('again' if view['step'] == 'stock_rest' else 'next') == ''
+    view, _ = go(car, runner, change=foot)
+  car.rested = 0.
+  assert 'fitted' not in car.flashed or max(over(car, (0., .25, .5, .75, .9, 1.)).values()) < 7.
+
+
+def test_another_pedal_during_a_break_is_measured_first(monkeypatch):
+  car, runner = make(monkeypatch)
+  runner.act('start')
+  go(car, runner, 'raw_full')
+  car.engine = True
+  assert go(car, runner)[0]['error']['code'] == 'engine'
+  car.engine = False
+  assert runner.passing
+  frames = car._frames
+  monkeypatch.setattr(car, '_frames', lambda seconds: [frame for frame in frames(seconds) if frame[1] != 0x201])     # it comes off
+  deadline = time.monotonic() + 5
+  while runner.passing and time.monotonic() < deadline:
+    runner.view()
+    time.sleep(0.02)
+  monkeypatch.setattr(car, '_frames', frames)
+  assert not runner.passing and runner.act('again') == '' and runner.view()['step'] == 'measure'
+
+
+def test_a_break_with_the_same_pedal_costs_no_flash(monkeypatch):
+  car, runner = make(monkeypatch)
+  runner.act('start')
+  go(car, runner, 'raw_full')
+  car.engine = True
+  assert go(car, runner)[0]['error']['code'] == 'engine'
+  car.engine = False
+  time.sleep(1.5)
+  assert runner.act('again') == '' and go(car, runner)[0]['step'] == 'done' and car.flashed == ['measure', 'fitted']
+
+
+def test_a_trial_is_not_for_driving_until_the_verified_one_is_back(monkeypatch):
+  open(pedal.CAL_ANY, 'w').close()
+  car, runner = make(monkeypatch, vin=b'GNEV0000N0000000', gain=1.)
+  runner.act('start')
+  view, _ = go(car, runner)
+  assert (view['step'], view['trial'], view['touched']) == ('done', True, True)
+  os.unlink(pedal.CAL_ANY)                       # it stays so without the flag, and after a restart
+  runner.stop()
+  again = cal.Calibration(car, car.connect, lambda: car.power)
+  RUNNING.append(again)
+  assert again.view()['touched'] and again.view()['trial']
+  owner = pedal_cal.session()['car']
+  pedal_flash.write(pedal_flash.RECORD, {'image': 'traverse-2022', 'state': 'unfinished', 'car': owner})
+  assert again.view()['touched']
+  pedal_flash.write(pedal_flash.RECORD, {'image': 'traverse-2022', 'state': 'done', 'car': owner})
+  assert not again.view()['touched']

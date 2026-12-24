@@ -138,6 +138,8 @@ def unfit(session, record, car=None):
         return True
     elif record.get('state') == 'done':
       return False   # a verified one came after it
+    elif of == car:
+      return True    # or began to
   return bool(session.get('touched') and of in (None, car) or car and car in session.get('left', ()))
 
 

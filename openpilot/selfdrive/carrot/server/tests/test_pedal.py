@@ -239,12 +239,12 @@ def test_a_flash_that_stopped_reporting_is_not_running(comma, monkeypatch):
 def test_the_calibration_is_offered_where_there_is_no_firmware(comma):
   assert ask()[1]['calibration'] is None
   comma.car, comma.says = ('CHEVROLET_MALIBU', True), (True, None)
-  assert ask()[1]['calibration'] == {'step': None, 'touched': False}
+  assert ask()[1]['calibration'] == {'step': None, 'touched': False, 'trial': False}
   comma.car, comma.says = ('HYUNDAI_KONA', True), (False, None)
   assert ask()[1]['calibration'] is None
   comma.car, comma.says = ('CHEVROLET_BOLT_EUV', True), (True, 'bolt-2022')
   open(pedal.CAL_ANY, 'w').close()
-  assert ask()[1]['calibration'] == {'step': None, 'touched': False}
+  assert ask()[1]['calibration'] == {'step': None, 'touched': False, 'trial': False}
 
 
 def test_an_unfinished_calibration_stays_visible_in_its_own_car(comma):
@@ -252,10 +252,18 @@ def test_an_unfinished_calibration_stays_visible_in_its_own_car(comma):
   pedal.pedal_cal.SESSION.write_text(json.dumps({'version': 1, 'step': 'refit', 'car': 'mine', 'touched': True}))
   pedal.pedal_flash.write(pedal.pedal_flash.RECORD, {'image': 'measure', 'state': 'done', 'car': 'mine'})
   value = ask()[1]
-  assert value['connected'] and value['calibration'] == {'step': 'refit', 'touched': True} and value['record']['image'] == 'measure'
+  assert value['connected'] and value['calibration'] == {'step': 'refit', 'touched': True, 'trial': False} and value['record']['image'] == 'measure'
   comma.mark = 'other'
   value = ask()[1]
-  assert not value['connected'] and value['calibration'] == {'step': None, 'touched': False} and value['record'] is None
+  assert not value['connected'] and value['calibration'] == {'step': None, 'touched': False, 'trial': False} and value['record'] is None
+
+
+def test_a_trial_stays_on_the_card_until_the_verified_firmware_is_back(comma):
+  comma.car, comma.says, comma.mark = ('CHEVROLET_BOLT_EUV', True), (True, 'bolt-2022'), 'mine'
+  pedal.pedal_cal.SESSION.write_text(json.dumps({'version': 1, 'step': 'done', 'car': 'mine', 'touched': True, 'trial': True}))
+  for image, state, touched in (('fitted', 'done', True), ('bolt-2022', 'unfinished', True), ('bolt-2022', 'done', False)):
+    pedal.pedal_flash.write(pedal.pedal_flash.RECORD, {'image': image, 'state': state, 'car': 'mine'})
+    assert ask()[1]['calibration'] == {'step': 'done', 'touched': touched, 'trial': True}
 
 
 def test_the_card_does_not_read_the_can_of_a_running_calibration(comma):

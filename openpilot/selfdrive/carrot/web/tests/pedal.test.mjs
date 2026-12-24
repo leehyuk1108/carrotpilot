@@ -114,6 +114,9 @@ test("progress, the end and a flash that was cut off", async () => {
   const measuring = page({ ...fitted, image: null, calibration: { step: "measure", touched: true }, job: { state: "running", image: "measure", stage: "write", percent: 42, updated: 1 } });
   await measuring.settle();
   assert.equal(measuring.element("pedalSub").textContent, "캘리브레이션을 끝내지 않았어요. 주행하지 마세요 · 42%");
+  const trial = page({ ...fitted, calibration: { step: "done", touched: true, trial: true }, record: { image: "fitted", state: "done" } });
+  await trial.settle();
+  assert.equal(trial.element("pedalSub").textContent, "시험 펌웨어가 들어 있어요. 주행하지 마세요");
   const asked = page({ ...fitted, image: null, calibration: { step: "measure", touched: false }, job: { state: "running", image: "measure", stage: "waiting" } });
   await asked.settle();
   assert.match(asked.element("pedalSub").textContent, /주행하지 마세요/);

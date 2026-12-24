@@ -25,17 +25,18 @@ function pedalActive() {
 /* One description for both the row and the opened panel. */
 function pedalView(value, failure) {
   const calibration = value?.calibration;
+  const unfit = pedalText(calibration?.trial ? "cal_trial" : "cal_unfinished", "The calibration is not finished. Do not drive");
   // What a calibration flashed is its own business (pedal_calibration.js) unless it runs, or left the panda open
   const job = ["measure", "fitted"].includes(value?.job?.image) && value.job.state !== "running" && value.job.code !== "open" ? null : value?.job;
   if (job?.state === "running") {
-    const title = calibration?.touched || ["measure", "fitted"].includes(job.image) ? pedalText("cal_unfinished", "The calibration is not finished. Do not drive") : pedalText(`stage_${job.stage}`, job.stage);
+    const title = calibration?.touched || ["measure", "fitted"].includes(job.image) ? unfit : pedalText(`stage_${job.stage}`, job.stage);
     return { kind: "job", title, percent: job.stage === "write" ? job.percent : null };
   }
   if (job?.code === "open") {
-    const drive = calibration?.touched ? `${pedalText("cal_unfinished", "The calibration is not finished. Do not drive")}. ` : "";
+    const drive = calibration?.touched ? `${unfit}. ` : "";
     return { kind: "error", title: drive + pedalReason("open") };
   }
-  if (calibration?.touched) return { kind: "error", title: pedalText("cal_unfinished", "The calibration is not finished. Do not drive") };
+  if (calibration?.touched) return { kind: "error", title: unfit };
   if (failure) return { kind: "error", title: pedalReason(failure) };
   if (job?.state === "done") return { kind: "done", title: pedalText("done", "The firmware is on the pedal") };
   if (value?.record?.state === "unfinished") return { kind: "error", title: pedalText("unfinished", "The firmware is not complete. Flash it again"), code: job?.code };
