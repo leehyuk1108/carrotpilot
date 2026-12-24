@@ -53,6 +53,7 @@ export function openDrivePlayer({
   let listTouchedAt = -Infinity;
   let fullTimer = 0;
   let busy = false;
+  let held = false;            // the picture of the scene to hand over is still coming
   let closed = false;
   const opener = document.activeElement;
   const text = (key, fallback, vars) => escapeHtml(getUIText(key, fallback, vars));
@@ -318,7 +319,7 @@ export function openDrivePlayer({
         <time>${escapeHtml(clockLabel(epochAt(drive, event.start)) || formatElapsed(event.start, drive.duration))}</time>
         <span class="drive-item__text"><strong>${escapeHtml(eventTitle(event))}</strong>${note ? `<small>${escapeHtml(note)}</small>` : ""}</span>
       </button></li>`;
-    }).join("") || (drive.pending ? "" : `<li class="drive-list__none">${text("drive_nothing", "Nothing came up on this drive.")}</li>`);
+    }).join("") || (drive.pending || drive.failed ? "" : `<li class="drive-list__none">${text("drive_nothing", "Nothing came up on this drive.")}</li>`);
     paint();
   }
 
@@ -369,7 +370,7 @@ export function openDrivePlayer({
   function trackPointer(element, name, handlers) {
     let pointer = null;
     element.addEventListener("pointerdown", (event) => {
-      if (pointer !== null || event.button > 0) return;
+      if (held || pointer !== null || event.button > 0) return;
       pointer = event.pointerId;
       element.setPointerCapture(pointer);
       stopGlide();
@@ -453,6 +454,25 @@ export function openDrivePlayer({
     else seek(time, { play: true });
   }
 
+  // Holds the player still until the asked moment is on screen; it is then where the picture is, which may be the last
+  // one of a video that is shorter than its place on the line.
+  async function picture() {
+    const keys = [key("send"), key("share")];
+    held = true;
+    keys.forEach((button_) => { button_.disabled = true; });
+    try {
+      await videos.settled(PICTURE_WAIT_MS);
+    } finally {
+      held = false;
+      keys.forEach((button_) => { button_.disabled = false; });
+    }
+    const at = videos.at();
+    const item = at.live && drive.segments.find((candidate) => candidate.segment === at.segment);
+    if (!item || closed) return;
+    time = item.start + Math.min(at.offset, item.duration);
+    paint();
+  }
+
   // The scene leaves the player as it stands on screen; the drive waits behind the dialog. After a jump the picture
   // comes a moment later than the clock, and what is sent is what the driver saw.
   async function hand(action, { seen = false } = {}) {
@@ -460,7 +480,7 @@ export function openDrivePlayer({
     busy = true;
     videos.pause();
     try {
-      if (seen) await videos.settled(PICTURE_WAIT_MS);
+      if (seen) await picture();
       const scene = closed ? null : sceneAround(drive, time);
       if (!scene) return;
       await leaveFull();
@@ -498,6 +518,7 @@ export function openDrivePlayer({
   root.addEventListener("click", (event) => {
     if (event.target === root) { close(); return; }
     const pressedKey = event.target.closest("[data-key]");
+    if (held && pressedKey?.dataset.key !== "close") return;
     if (pressedKey) { landGlide(); actions[pressedKey.dataset.key]?.(); return; }
     const chip = event.target.closest("[data-filter]");
     if (chip) { filter = chip.dataset.filter; paintDrive(); items.scrollTop = 0; return; }

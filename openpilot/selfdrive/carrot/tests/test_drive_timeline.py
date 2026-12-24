@@ -141,7 +141,9 @@ def test_hard_braking_is_one_event_with_its_peak_and_who_braked():
   drive.car(8, 12)
   drive.car(12, 12.1, accel=-3.1)            # one sample is a bump, not braking,
   drive.car(12.1, 13.5)
-  drive.car(13.5, 13.6, accel=-4.0)          # nor are two of them 1.5 s apart
+  drive.car(13.5, 13.6, accel=-4.0)          # nor are two of them 1.5 s apart,
+  for i in range(6):                         # nor a row of them that lets go in between
+    drive.car(16 + i * 0.1, 16.1 + i * 0.1, accel=0.0 if i % 2 else -4.0)
   event, = drive.result()["events"]
   assert (event["kind"], event["peak"], event["driver"]) == ("brake", -4.2, True)
 

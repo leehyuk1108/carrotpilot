@@ -94,6 +94,12 @@ def test_plan_spans_holds_the_clip_to_60_seconds_of_frames():
   assert sum(s.frames for s in spans) == sb.MAX_CLIP_FRAMES and spans[0].first == 200
 
 
+def test_plan_spans_takes_a_whole_minute_that_starts_between_two_frames():
+  times = {f"{ROUTE}--4": even(1202)}
+  span, = sb.plan_spans([f"{ROUTE}--4"], f"{ROUTE}--4", 0.03, 60.03, times.__getitem__, start_length=lambda: 60.1)
+  assert span.frames == sb.MAX_CLIP_FRAMES
+
+
 def test_plan_spans_refuses_a_second_that_lost_frames():
   times = [i / sb.FPS for i in range(1200) if i not in (205, 206)]
   with pytest.raises(sb.ShareBundleError, match="does not cover"):
@@ -492,6 +498,25 @@ def test_the_player_times_come_from_the_segments_own_mp4(tmp_path):
     mp4.write_bytes(bad)
     with pytest.raises(share.ShareError, match="맞추지 못했어요"):
       REAL_PLAYER_TIMELINE(seg, str(root), eofs)
+
+
+def test_only_the_players_copy_is_marked_as_used(tmp_path, monkeypatch):
+  root = _make_route(tmp_path, [3])
+  seg = f"{ROUTE}--3"
+  eofs = [T0 + i * FRAME_NS for i in range(60)]
+  video = _mp4(_trak(b"vide", [(4000, 0)], 60))
+  copy = tmp_path / "copy.mp4"
+  copy.write_bytes(video)
+  monkeypatch.setattr(share, "cache_path", lambda kind, segment, ext: str(copy))
+  os.utime(copy, (1000, 1000))
+  assert REAL_PLAYER_TIMELINE(seg, str(root), eofs)[0]
+  assert os.stat(copy).st_atime > 1000 and os.stat(copy).st_mtime == 1000
+  recording = root / seg / "qcamera.mp4"
+  recording.write_bytes(video)
+  marked = []
+  monkeypatch.setattr(share, "take_from_cache", marked.append)
+  assert REAL_PLAYER_TIMELINE(seg, str(root), eofs)[0]
+  assert marked == []                                       # the recording is only ever read
 
 
 def test_the_player_length_is_the_movie_duration(tmp_path):

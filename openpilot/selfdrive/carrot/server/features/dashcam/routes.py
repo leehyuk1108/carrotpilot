@@ -13,6 +13,7 @@ from openpilot.selfdrive.carrot.web_upload import check_web_upload_health, creat
 from ...config import DASHCAM_ROOT
 from . import upload, upload_jobs
 from .catalog import (
+  QLOG_SOURCE_NAMES,
   build_routes,
   compute_segment_times,
   invalidate_segment_time_cache,
@@ -171,7 +172,8 @@ def visible_dashcam_routes() -> list[dict]:
   routes = cached_dashcam_routes()
   hidden: set[str] = set()
   for segment in _newest_first_segments(routes):
-    if segment_is_complete(segment):
+    # One whose rlog is gone still has its video and its qlog.
+    if segment_is_complete(segment) or segment_is_complete(segment, QLOG_SOURCE_NAMES):
       break
     hidden.add(segment)
 

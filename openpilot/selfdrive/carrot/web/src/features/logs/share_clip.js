@@ -112,6 +112,15 @@ export function clipShareWindow({ center, length, segmentLength, hasNext, nextLe
   return { start, end: Math.min(maxEnd, start + len), maxEnd, segmentLength: segLen, lengthKnown: known };
 }
 
+// Which of a scene's minutes a share is cut from. The one on screen must play; the other is left out when it does not.
+export function scenePlace(segments, lengths, current) {
+  const at = segments.indexOf(current);
+  if (!(lengths[at] > 0)) return null;
+  const from = lengths[0] > 0 ? 0 : at;
+  const next = lengths[from + 1] > 0 ? from + 1 : -1;
+  return { segment: segments[from], duration: lengths[from], nextSegment: segments[next] || "", nextDuration: lengths[next] || 0 };
+}
+
 // What the comma is asked for: the range in the segment it starts in. The sheet counts from the first of its segments.
 export function sharedRange({ range, segment, nextSegment, nextLength }) {
   if (nextSegment && nextLength > 0 && range.start >= range.segmentLength - 0.05) {

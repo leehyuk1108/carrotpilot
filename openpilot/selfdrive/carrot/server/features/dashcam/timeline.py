@@ -22,6 +22,7 @@ from .share import is_onroad
 
 KIND = "timeline"
 RUN_SEGMENTS = 20          # per process, so that a drive opened meanwhile gets its turn within seconds
+PRUNE_LOOK_FILES = 16      # looked at between two looks at whether the car still stands
 RETRY_S = 60.0             # after a run that failed
 READ_AGAIN_S = 6 * 3600.0  # a log that did not read
 VIDEO_CACHE_BYTES = 2 << 30     # the player's MP4 copies are made again when they are played
@@ -98,6 +99,7 @@ class Reader:
 
 reader = Reader()
 _pruned_at: float | None = None
+_prune_lock = threading.Lock()
 
 
 def _drop(path: str) -> bool:
@@ -129,14 +131,17 @@ def prune_cache(known: set[str]) -> None:
       entries = list(os.scandir(os.path.join(DASHCAM_CACHE_DIR, kind)))
     except OSError:
       continue
-    for entry in entries:
+    for count, entry in enumerate(entries):
+      if count % PRUNE_LOOK_FILES == 0 and is_onroad():
+        return
       if not entry.name.endswith(ext):
         continue
       if entry.name[:-len(ext)] not in keep:
         if is_onroad():
           return
-        _drop(entry.path)
-      elif kind == "video":
+        if _drop(entry.path):
+          continue
+      if kind == "video":
         try:
           stat = entry.stat(follow_symlinks=False)
         except OSError:
@@ -153,12 +158,13 @@ def prune_cache(known: set[str]) -> None:
 def prune_sometimes(list_segments: Callable[[], list[str]]) -> None:
   global _pruned_at
   now = time.monotonic()
-  if (_pruned_at is not None and now - _pruned_at < PRUNE_EVERY_S) or is_onroad():
-    return
-  segments = list_segments()
-  if not segments:
-    return     # no segments at all: more likely a disk that is not there than a disk without drives
-  _pruned_at = now
+  with _prune_lock:
+    if (_pruned_at is not None and now - _pruned_at < PRUNE_EVERY_S) or is_onroad():
+      return
+    segments = list_segments()
+    if not segments:
+      return     # no segments at all: more likely a disk that is not there than a disk without drives
+    _pruned_at = now
   threading.Thread(target=prune_cache, args=(set(segments),), name="dashcam_cache_prune", daemon=True).start()
 
 
@@ -186,6 +192,8 @@ def build_route_timeline(route: str, segments: list[str]) -> dict[str, Any]:
         item["error"] = True
     if start:
       item["startEpoch"] = round(start, 1)
+    if end and "duration" not in item:
+      item["endEpoch"] = round(end, 1)     # with the video's length, the real start of a short one
     previous_end = end
     out.append(item)
   payload: dict[str, Any] = {"ok": True, "route": route, "segments": out, "pending": len(missing)}

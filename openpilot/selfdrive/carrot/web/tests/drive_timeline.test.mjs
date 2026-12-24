@@ -51,6 +51,16 @@ test("cruise that changes right between two minutes is still said", () => {
   assert.deepEqual(drive.events.map((event) => [event.kind, event.start]), [["disengage", 60], ["engage", 180]]);
 });
 
+test("a change that one of the two minutes has is not said twice", () => {
+  const [one, two] = [[[0, 60, 2]], [[0, 60, 0]]];
+  const drive = (first, second) => buildDrive({ segments: [
+    { segment: "r--0", index: 0, duration: 60, spans: one, events: first }, { segment: "r--1", index: 1, duration: 60, spans: two, events: second },
+  ] }).events.map((event) => [event.kind, event.start, event.cause]);
+  assert.deepEqual(drive([], [{ t: 0, end: 0, kind: "disengage", cause: "brake" }]), [["disengage", 60, "brake"]]);
+  assert.deepEqual(drive([{ t: 59.9, end: 59.9, kind: "disengage", cause: "gas" }], []), [["disengage", 59.9, "gas"]]);
+  assert.deepEqual(drive([], []), [["disengage", 60, undefined]]);
+});
+
 test("a minute whose log does not read is not a quiet one", () => {
   const drive = buildDrive({ pending: 0, segments: [
     { segment: "r--0", index: 0, duration: 60, spans: [[0, 60, 0]], events: [] }, { segment: "r--1", index: 1, error: true },

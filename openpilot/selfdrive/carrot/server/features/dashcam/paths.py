@@ -68,7 +68,7 @@ def cache_path(kind: str, segment: str, ext: str) -> str:
 
 
 cache_lock = threading.Lock()      # taking a file from the cache against timeline.prune_cache dropping it
-USED_AGAIN_S = 600.0
+USED_AGAIN_S = 60.0
 
 
 def take_from_cache(path: str) -> bool:

@@ -103,24 +103,24 @@ def segment_creation_key(segment: str) -> tuple[int, int, str, str, int, str]:
   return (*route_creation_key(route), segment_index(segment), str(segment or ""))
 
 
-def segment_is_complete(segment: str) -> bool:
+def segment_is_complete(segment: str, names: tuple[str, ...] = RLOG_SOURCE_NAMES) -> bool:
   """Return true only for an unlocked segment with a finalized log source."""
   segment_path = os.path.join(DASHCAM_ROOT, str(segment or ""))
-  has_rlog = False
+  has_log = False
   try:
     with os.scandir(segment_path) as entries:
       for entry in entries:
         if entry.name.endswith(".lock"):
           return False
-        if entry.name not in RLOG_SOURCE_NAMES:
+        if entry.name not in names:
           continue
         try:
-          has_rlog = entry.is_file(follow_symlinks=False) and entry.stat(follow_symlinks=False).st_size > 0
+          has_log = has_log or entry.is_file(follow_symlinks=False) and entry.stat(follow_symlinks=False).st_size > 0
         except OSError:
           continue
   except OSError:
     return False
-  return has_rlog
+  return has_log
 
 
 def build_routes() -> list[dict[str, Any]]:

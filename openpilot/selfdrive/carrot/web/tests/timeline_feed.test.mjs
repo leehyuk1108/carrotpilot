@@ -90,3 +90,21 @@ test("a failed request is tried again later", async () => {
   assert.equal(asked.length, 1);
   assert.ok(live()[0].ms > 3000);
 });
+
+test("a drive with logs that did not read is asked for again when it is looked at much later", async (t) => {
+  const { asked, feed, answer, live } = harness();
+  const failed = { segments: [{ segment: "a--0", index: 0, error: true }] };
+  let now = 1e6;
+  t.mock.method(Date, "now", () => now);
+  const stop = feed.watch("a", () => {});
+  await answer(0, 0, failed);
+  assert.equal(live().length, 0);
+  stop();
+  feed.watch("a", () => {})();
+  assert.equal(asked.length, 1);
+  now += 31 * 60000;
+  feed.watch("a", () => {});
+  assert.equal(asked.length, 2);
+  await answer(1, 0, failed);
+  assert.deepEqual([asked.length, live().length], [2, 0]);
+});

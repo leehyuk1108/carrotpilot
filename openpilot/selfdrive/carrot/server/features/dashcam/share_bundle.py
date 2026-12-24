@@ -135,7 +135,8 @@ def plan_spans(route_segments: list[str], start_segment: str, start_s: float, en
   count = end_frame - start_frame + 1
   if count < MIN_CLIP_FRAMES:
     raise ShareBundleError("clip too short")
-  if count > MAX_CLIP_FRAMES:
+  # In seconds: a whole minute that starts between two frames touches one more, which is cut off below.
+  if end_s - start_s > MAX_CLIP_SECONDS + 1e-3:
     raise ShareBundleError("clip too long")
 
   base = route_segments.index(start_segment)

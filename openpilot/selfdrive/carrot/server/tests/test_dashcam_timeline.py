@@ -146,6 +146,41 @@ def test_a_copy_taken_while_the_cache_is_cleaned_stays(disk, monkeypatch):
   assert os.path.isfile(path) and os.stat(path).st_mtime == pytest.approx(old, abs=0.01)     # players compare it
 
 
+def test_cleaning_ends_when_the_car_starts(disk, monkeypatch):
+  names = [f"{ROUTE}--{i}" for i in range(60)]
+  for name in names:
+    with open(paths.cache_path("video", name, ".mp4"), "wb") as f:
+      f.write(b"v")
+  looks = []
+  monkeypatch.setattr(timeline, "VIDEO_CACHE_BYTES", 0)
+  monkeypatch.setattr(timeline, "is_onroad", lambda: looks.append(1) or len(looks) > 1)
+  monkeypatch.setattr(timeline, "_drop", lambda path: pytest.fail("deleted while driving"))
+  timeline.prune_cache(set(names))
+  assert len(looks) == 2
+
+
+def test_a_recent_copy_of_a_segment_that_is_gone_counts_too(disk, monkeypatch):
+  monkeypatch.setattr(timeline, "VIDEO_CACHE_BYTES", 250)
+  now = time.time()  # noqa: TID251 -- file times are wall-clock time
+  for name, size, age in ((f"{ROUTE}--0", 100, 9000), (f"{ROUTE}--1", 100, 8000), ("0000--gone--1", 100, 5)):
+    with open(paths.cache_path("video", name, ".mp4"), "wb") as f:
+      f.write(b"v" * size)
+    os.utime(paths.cache_path("video", name, ".mp4"), (now - age,) * 2)
+  timeline.prune_cache({f"{ROUTE}--0", f"{ROUTE}--1"})
+  assert not os.path.isfile(paths.cache_path("video", f"{ROUTE}--0", ".mp4"))
+  assert os.path.isfile(paths.cache_path("video", f"{ROUTE}--1", ".mp4"))
+  assert os.path.isfile(paths.cache_path("video", "0000--gone--1", ".mp4"))
+
+
+def test_a_segment_whose_rlog_is_gone_is_still_a_part_of_its_drive(disk, monkeypatch):
+  from openpilot.selfdrive.carrot.server.features.dashcam import catalog, routes
+  names = record(disk, 3)
+  (disk / names[2] / "rlog.lock").write_bytes(b"")          # still recording
+  monkeypatch.setattr(catalog, "DASHCAM_ROOT", str(disk))
+  monkeypatch.setattr(routes, "cached_dashcam_routes", lambda: [{"route": ROUTE, "segmentFolders": names}])
+  assert [r["segmentFolders"] for r in routes.visible_dashcam_routes()] == [names[:2]]
+
+
 def test_pruning_waits_for_the_car_to_be_parked(disk, monkeypatch):
   threads = []
   monkeypatch.setattr(timeline, "_pruned_at", None)

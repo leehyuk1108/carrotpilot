@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { clipShareWindow, sharedRange, sheetRunsOn } from "../src/features/logs/share_clip.js";
+import { clipShareWindow, scenePlace, sharedRange, sheetRunsOn } from "../src/features/logs/share_clip.js";
 
 test("the window centers on where the viewer stopped, in whole seconds", () => {
   assert.deepEqual(clipShareWindow({ center: 20.5, length: 20, segmentLength: 60, hasNext: false }),
@@ -43,6 +43,14 @@ test("a short share stays around the moment on screen, in the segment that holds
   assert.deepEqual(sharedRange({ range: { ...across, start: 60, end: 80 }, ...names }).segment, "r--5");
   const unknown = clipShareWindow({ center: 20, length: 20, segmentLength: Number.NaN, hasNext: false });
   assert.equal(sharedRange({ range: unknown, segment: "r--4", nextSegment: "", nextLength: 0 }).segmentLength, null);
+});
+
+test("a share always holds the minute on screen", () => {
+  assert.deepEqual(scenePlace(["a", "b"], [60, 59], "b"), { segment: "a", duration: 60, nextSegment: "b", nextDuration: 59 });
+  assert.equal(scenePlace(["a", "b"], [60, 0], "b"), null);
+  assert.deepEqual(scenePlace(["a", "b"], [60, 0], "a"), { segment: "a", duration: 60, nextSegment: "", nextDuration: 0 });
+  assert.deepEqual(scenePlace(["a", "b"], [0, 59], "b"), { segment: "b", duration: 59, nextSegment: "", nextDuration: 0 });
+  assert.deepEqual(scenePlace(["a"], [60], "a"), { segment: "a", duration: 60, nextSegment: "", nextDuration: 0 });
 });
 
 test("a short segment limits the length", () => {

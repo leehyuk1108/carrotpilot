@@ -23,7 +23,7 @@ import {
 } from "./upload_progress.js";
 import { dashcamUploadStats } from "./upload_summary.js";
 import { bindUploadReasonForm, uploadProblemAt, uploadReasonFormHtml } from "./upload_reason.js";
-import { openClipShareSheet } from "./share_clip.js";
+import { openClipShareSheet, scenePlace } from "./share_clip.js";
 import { epochAt, formatElapsed, momentAt } from "./drive_timeline.js";
 import { clockLabel, dayLabel, driveCountsHtml, driveLineHtml, lengthLabel, pendingText } from "./drive_view.js";
 import { MARK_REACH_PX, openDrivePlayer } from "./drive_player.js";
@@ -1199,9 +1199,10 @@ function dashcamSceneRange(scene, start = scene.start, end = scene.end) {
 // The logs of the (at most two) minutes that hold the 30 s on both sides of the moment on screen, with that moment.
 function sendDashcamScene(scene) {
   const { item } = scene;
+  const time = item.endEpoch > 0 && scene.length > 0 ? { endEpoch: item.endEpoch } : item.epoch > 0 ? { startEpoch: item.epoch } : null;
   return uploadDashcamSegments(scene.segments, {
     sceneLabel: dashcamSceneRange(scene),
-    problemAt: uploadProblemAt(item.segment, scene.offset, item.duration, item.epoch > 0 ? { startEpoch: item.epoch } : null),
+    problemAt: uploadProblemAt(item.segment, scene.offset, scene.length || item.duration, time),
   });
 }
 
@@ -1226,16 +1227,17 @@ function dashcamVideoLength(segment) {
 
 async function shareDashcamScene(scene) {
   const { drive, segments } = scene;
-  const first = drive.segments.find((item) => item.segment === segments[0]);
   const lengths = await Promise.all(segments.map((name) => (name === scene.item.segment && scene.length > 0
     ? scene.length : dashcamVideoLength(name))));
-  if (!lengths[0]) throw new Error(getUIText("drive_no_video", "This minute has no video."));
+  const place = scenePlace(segments, lengths, scene.item.segment);
+  if (!place) throw new Error(getUIText("drive_no_video", "This minute has no video."));
+  const first = drive.segments.find((item) => item.segment === place.segment);
   return openClipShareSheet({
-    segment: first.segment,
-    nextSegment: lengths[1] ? segments[1] : "",
-    nextDuration: lengths[1],
+    segment: place.segment,
+    nextSegment: place.nextSegment,
+    nextDuration: place.nextDuration,
     currentTime: scene.at - first.start,
-    duration: lengths[0],
+    duration: place.duration,
     length: DASHCAM_SCENE_SHARE_SECONDS,
     titleFor: (start, end) => dashcamSceneRange(scene, first.start + start, first.start + end),
     host: document.body,

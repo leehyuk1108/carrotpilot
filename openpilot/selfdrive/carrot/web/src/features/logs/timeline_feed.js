@@ -9,6 +9,7 @@ import { buildDrive } from "./drive_timeline.js";
 const POLL_MS = 2000;
 const WAIT_MS = 15000;          // while the car is driving the comma does not read logs
 const FAIL_MS = 6000;
+const FAILED_AGAIN_MS = 30 * 60000;   // a drive with logs that did not read, when it is looked at again
 const KEEP_DRIVES = 60;
 
 export function createTimelineFeed({ load, setTimer = (fn, ms) => setTimeout(fn, ms), clearTimer = (id) => clearTimeout(id) }) {
@@ -18,7 +19,12 @@ export function createTimelineFeed({ load, setTimer = (fn, ms) => setTimeout(fn,
   let busy = false;
   let timer = 0;
 
-  const complete = (route) => drives.get(route)?.pending === 0 && !grown.has(route);
+  const answeredAt = new Map();
+
+  const complete = (route) => {
+    const drive = drives.get(route);
+    return drive?.pending === 0 && !grown.has(route) && !(drive.failed && Date.now() - answeredAt.get(route) > FAILED_AGAIN_MS);
+  };
 
   function due(now = Date.now()) {
     const open = watches.filter((watch) => !complete(watch.route));
@@ -44,6 +50,7 @@ export function createTimelineFeed({ load, setTimer = (fn, ms) => setTimeout(fn,
       const drive = buildDrive(await load(route));
       drives.delete(route);
       drives.set(route, drive);
+      answeredAt.set(route, Date.now());
       while (drives.size > KEEP_DRIVES) drives.delete(drives.keys().next().value);
       wait = drive.waiting ? WAIT_MS : POLL_MS;
       watches.filter((watch) => watch.route === route).forEach((watch) => watch.onDrive(drive));

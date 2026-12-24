@@ -45,14 +45,17 @@ export function buildDrive(payload) {
       end: start + duration,
       duration,
       epoch: number(item.startEpoch),
+      endEpoch: number(item.endEpoch),
       ready: Array.isArray(item.spans),
       failed: item.error === true,
     }));
-    // The logs are read one by one, so a change right between two of them is in neither.
+    // The logs are read one by one, so a change right between two of them may be in neither.
+    const said = (at, kind) => Math.abs(at - start) <= JOIN_S && (kind === "engage" || kind === "disengage");
     const [first, last] = [item.spans?.[0], spans[spans.length - 1]];
     if (first && last && joined && previous.ready) {
       const [was, is] = [last.level === SPAN.engaged, first[2] === SPAN.engaged];
-      if (was !== is) events.push({ kind: is ? "engage" : "disengage", start, end: start, segment: item.segment });
+      if (was !== is && !events.some((event) => said(event.start, event.kind))
+        && !(item.events || []).some((event) => said(start + number(event.t), event.kind))) events.push({ kind: is ? "engage" : "disengage", start, end: start, segment: item.segment });
     }
     (item.spans || []).forEach(([from, to, level]) => {
       const last = spans[spans.length - 1];

@@ -158,17 +158,20 @@ class Timeline:
       self.driver["gear"] = t
     accel = float(car.aEgo)
     if accel <= HARD_DECEL:
-      gap = None if self.braking is None else t - self.braking["end"]
       # Pieces of one braking belong together, but bumps of a single sample do not add up to one.
-      if gap is None or gap > (MERGE_GAP_S if self.braking["held"] else SAMPLE_GAP_S):
+      gap = None if self.braking is None else t - self.braking["end"]
+      goes_on = gap is not None and gap <= SAMPLE_GAP_S and self.braking["run"] is not None
+      if not goes_on and (gap is None or gap > MERGE_GAP_S or not self.braking["held"]):
         self.braking = {"t": t, "end": t, "kind": "brake", "peak": accel, "driver": False, "run": t, "held": False}
         self.events.append(self.braking)
-      elif gap > SAMPLE_GAP_S:
+      elif not goes_on:
         self.braking["run"] = t
       self.braking["held"] = self.braking["held"] or t - self.braking["run"] >= HARD_DECEL_MIN_S - 1e-6
       self.braking["end"] = t
       self.braking["peak"] = min(self.braking["peak"], accel)
       self.braking["driver"] = self.braking["driver"] or bool(car.brakePressed)
+    elif self.braking is not None:
+      self.braking["run"] = None       # let go in between
 
   def result(self) -> dict:
     if self.first is None:
