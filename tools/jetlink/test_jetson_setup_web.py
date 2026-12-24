@@ -239,7 +239,8 @@ def test_the_image_is_downloaded_ahead_without_a_root_tool(paths):
 def test_the_log_is_given_only_for_a_job_that_ended_with_an_error(paths):
   folder = paths / 'state' / setup.job_log.FOLDER
   folder.mkdir()
-  (folder / '100-7').write_text('{"t": 0, "event": "start", "at": 100.0, "disk": {"model": "SSD"}}\n{"t": 3, "event": "error", "code": "lost"}\n')
+  lines = {'t': 0, 'event': 'start', 'at': 100., 'commit': 'abcdef01', 'disk': {'model': 'SSD'}}, {'t': 3, 'event': 'error', 'code': 'lost'}
+  (folder / '100-7').write_text(''.join(json.dumps(line) + '\n' for line in lines))
 
   async def scenario(client, headers, value):
     async def log():
@@ -248,7 +249,8 @@ def test_the_log_is_given_only_for_a_job_that_ended_with_an_error(paths):
     for state, expected in (('running', False), ('cancelled', False), ('error', True)):
       (paths / 'disk.json').write_text(json.dumps({'state': state, 'code': 'lost', 'log': '100-7', 'updated': time.monotonic()}))
       assert bool(await log()) is expected
-    assert (await log())['name'] == '100-7' and [line['event'] for line in (await log())['lines']] == ['start', 'error']
+    assert ((await log())['name'], (await log())['commit'], (await log())['open']) == ('100-7', 'abcdef01', False)
+    assert [line['event'] for line in (await log())['lines']] == ['start', 'error']
     (paths / 'disk.json').write_text(json.dumps({'state': 'error', 'code': 'lost', 'log': '../../100-7'}))
     assert await log() is None
     assert (await client.get('/api/jetson/setup/log', headers={'Host': 'elsewhere.example'})).status == 403

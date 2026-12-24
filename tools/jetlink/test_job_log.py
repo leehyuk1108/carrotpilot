@@ -1,7 +1,11 @@
 import json
 import os
+import re
 import socket
+import ssl
+import threading
 import time
+import urllib.error
 
 import pytest
 
@@ -14,6 +18,7 @@ class Messages:
   def __init__(self):
     self.device, self.kernel = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
     self.device.setblocking(False)
+    self.device.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 20)
 
   def say(self, text, at=None):
     self.kernel.send(f'6,1,{int((time.monotonic() if at is None else at) * 1e6)},-;{text}\n SUBSYSTEM=usb\n'.encode())
@@ -27,94 +32,202 @@ def messages():
   return Messages()
 
 
-@pytest.fixture
-def ticking(monkeypatch):
-  now = [1000.]
-  monkeypatch.setattr(job_log.time, 'sleep', lambda s: now.__setitem__(0, now[0] + s))
-  return now
+@pytest.fixture(autouse=True)
+def quick(monkeypatch):
+  for name, value in (('TICK', .01), ('LATE', .05), ('PATIENCE', 2)):
+    monkeypatch.setattr(job_log, name, value)
+  monkeypatch.setattr(job_log, 'boot', lambda: 'this')
 
 
-def start(tmp_path, messages, now, boot='this', monkeypatch=None):
-  log = job_log.Log(tmp_path, clock=lambda: now[0], kernel=messages())
-  if monkeypatch:
-    monkeypatch.setattr(job_log, 'boot', lambda: boot)
-  log.add('start', disk={'model': 'SSD'})
-  return log
+def until(condition):
+  deadline = time.monotonic() + 5
+  while not condition():
+    assert time.monotonic() < deadline
+    time.sleep(.005)
 
 
-def test_the_kernel_is_heard_only_about_usb_and_never_names_a_serial_number(messages):
-  for text in ('usb 4-1: USB disconnect, device number 3', 'sd 2:0:0:0: [sdg] tag#0 FAILED Result', 'print_req_error: I/O error, dev sdg, sector 8',
-               'EXT4-fs (loop0): error count', 'usbpd usbpd0: Type-C Sink disconnected', 'usb usb4-port1: over-current condition',
-               'usb 4-1: SerialNumber: S64DNX0T', 'cdc_ether 1-1:1.4 usb0: 22:89:84:6a:96:ab', 'usb 1-1: GSM modem (1-port) converter now attached to ttyUSB0',
-               'wlan0: associated with 00:11:22:33:44:55'):
+def lines(tmp_path, log):
+  return [json.loads(line) for line in (tmp_path / job_log.FOLDER / log.name).read_bytes().splitlines()]
+
+
+def written(tmp_path, *events, name='100-7', boot='this', tail=''):
+  (tmp_path / job_log.FOLDER).mkdir(exist_ok=True)
+  first = {'t': 0, 'event': 'start', 'at': 100., 'mono': 1000., 'boot': boot, 'commit': 'abcdef01'}
+  (tmp_path / job_log.FOLDER / name).write_text('\n'.join(json.dumps(event) for event in (first, *events)) + '\n' + tail)
+  return name
+
+
+def test_only_known_words_of_the_kernel_are_kept(messages):
+  kept = {
+    'usb 4-1: new SuperSpeed USB device number 3 using xhci-hcd': None, 'usb 4-1: USB disconnect, device number 3': None,
+    'usb 4-1.2: reset SuperSpeedPlus USB device number 3 using xhci-hcd': None, 'usb 4-1: device descriptor read/64, error -71': None,
+    'usb usb4-port1: over-current condition': None, 'usb usb4-port1: Cannot enable. Maybe the USB cable is bad?': 'usb usb4-port1: Cannot enable',
+    'usb 4-1: New USB device found, idVendor=174c, idProduct=2362, bcdDevice= 1.00': 'usb 4-1: New USB device found, idVendor=174c, idProduct=2362',
+    'sd 2:0:0:0: [sdg] 1953525168 512-byte logical blocks: (1.00 TB/932 GiB)': None,
+    'sd 2:0:0:0: [sdg] tag#0 FAILED Result: hostbyte=0x01 driverbyte=0x00': None, 'sd 2:0:0:0: [sdg] tag#0 Sense Key : 0x3 [current] ': '',
+    'sd 2:0:0:0: rejecting I/O to offline device': None, 'scsi host2: uas_eh_device_reset_handler start': None,
+    'print_req_error: I/O error, dev sdg, sector 18874368': None, 'blk_update_request: critical medium error, dev sdg, sector 8': None,
+    'EXT4-fs error (device loop0): ext4_lookup:1602: inode #2: comm python3: name DEMO': 'EXT4-fs error (device loop0)',
+    'usbpd usbpd0: Type-C Sink connected': None, 'usbpd usbpd0: SRC_Send_Capabilities -> SRC_Disabled': None,
+    'xhci-hcd xhci-hcd.0.auto: xHCI host not responding to stop endpoint command.': 'xhci-hcd xhci-hcd.0.auto: xHCI host not responding',
+    'Out of memory: Kill process 7 (python3) score 900 or sacrifice child': 'Out of memory: Kill process 7 (python3)',
+    **dict.fromkeys(('usb 4-1: SerialNumber: DEMO', 'usb 4-1: Product: USB SSD S/N DEMO', 'usb 2-2: MAC address 02:00:00:00:00:01',
+                     'usb 4-1: Manufacturer: DEMO', 'scsi 2:0:0:0: Direct-Access     Samsung  SSD S/N DEMO     0    PQ: 0 ANSI: 6',
+                     'wlan0: associated with 02:00:00:00:00:01',
+                     'cdc_ether 1-1:1.4 usb0: register 02:00:00:00:00:01', 'DEMO usb 4-1: USB disconnect, device number 3'), '')}
+  for text in kept:
     messages.say(text, 12.5)
   kernel = messages()
-  heard = list(kernel.lines())
-  assert [text.split(':')[0] for _, text in heard] == ['usb 4-1', 'sd 2', 'print_req_error', 'EXT4-fs (loop0)', 'usbpd usbpd0', 'usb usb4-port1']
-  assert {at for at, _ in heard} == {12.5} and not list(kernel.lines())
+  assert list(kernel.lines()) == [(12.5, text if words is None else words) for text, words in kept.items() if words != '']
+  messages.say('usb 4-1: USB disconnect, device number 3')
+  messages.say('usb 4-1: USB disconnect, device number 4')
+  assert [len(list(kernel.lines(limit=1))) for _ in range(3)] == [1, 1, 0]  # However much there is, it comes back.
+  kernel.close()
   kernel.close()
   assert not list(kernel.lines())
 
 
-def test_a_log_tells_in_order_and_ends_with_what_the_kernel_said_last(tmp_path, messages, ticking):
-  messages.say('usb 4-1: new SuperSpeed USB device number 3', 990)
-  messages.say('usb 4-1: long before', 100)
-  log = start(tmp_path, messages, ticking)
-  ticking[0] = 1010.
-  log.add('stage', stage='write', total=100)
-  for minute in range(3):  # A line a minute, however often it is asked
-    for _ in range(50):
-      log.beat(stage='write', done=30 * minute, total=100)
-    ticking[0] += 60
-  messages.say('usb 4-1: USB disconnect', 1190)
-  log.add('error', code='lost', detail='[Errno 5]')
-  log.add('stage', stage='late')  # It is over.
-  value = job_log.read(tmp_path, log.name)
-  assert [(line['event'], line['t'], line.get('text') or line.get('done')) for line in value['lines']] == [
-    ('kernel', -10, 'usb 4-1: new SuperSpeed USB device number 3'), ('start', 0, None), ('stage', 10, None), ('progress', 70, 30), ('progress', 130, 60),
-    ('kernel', 190, 'usb 4-1: USB disconnect'), ('error', 191, None)]
-  assert abs(value['at'] - time.time()) < 60  # noqa: TID251
+def test_an_error_is_told_without_the_words_of_others():
+  certificate = ssl.SSLCertVerificationError(1, '[SSL: CERTIFICATE_VERIFY_FAILED] for DEMO')
+  certificate.reason = 'CERTIFICATE_VERIFY_FAILED'
+  url = 'https://demo.example/x?sig=DEMO&token=DEMO'
+  for error, words in ((OSError(5, 'DEMO', '/DEMO'), f'OSError 5 {os.strerror(5)}'), (OSError(url), 'OSError'), (ValueError(url), 'ValueError'),
+                       (urllib.error.HTTPError(url, 503, 'DEMO', {}, None), 'HTTP 503'), (urllib.error.URLError(url), 'URLError'),
+                       (urllib.error.URLError(ConnectionResetError(104, 'DEMO')), f'ConnectionResetError 104 {os.strerror(104)}'),
+                       (urllib.error.URLError(socket.gaierror(socket.EAI_AGAIN, 'DEMO')), 'DNS EAI_AGAIN'),
+                       (certificate, 'SSLCertVerificationError CERTIFICATE_VERIFY_FAILED'),
+                       (ssl.SSLError(1, 'DEMO'), 'SSLError'), (ValueError('Damaged piece'), 'ValueError: Damaged piece'),
+                       (RuntimeError('e2fsck failed: DEMO'), 'RuntimeError: e2fsck failed'), (RuntimeError('DEMO'), 'RuntimeError')):
+    assert job_log.short(error) == words
 
 
-@pytest.mark.parametrize('same', [True, False])
-def test_a_log_without_an_end_says_what_is_known(tmp_path, messages, ticking, monkeypatch, same):
-  log = start(tmp_path, messages, ticking, monkeypatch=monkeypatch)
-  ticking[0] += 70
-  log.beat(stage='write', done=1, total=100)
-  with (tmp_path / job_log.FOLDER / log.name).open('a') as stream:
-    stream.write('{"t": 75, "event": "prog')  # The power went here.
-  messages.say('Out of memory: Killed process 7 (python3)', 1080)
-  value = job_log.read(tmp_path, log.name, kernel=messages, boot=lambda: 'this' if same else 'next')
-  end = [('kernel', 80), ('gone', 80)] if same else [('cut', 70)]
-  assert [(line['event'], line['t']) for line in value['lines']] == [('start', 0), ('progress', 70), *end]
+def test_a_log_tells_in_order_and_ends_with_the_reason(tmp_path, messages, monkeypatch):
+  monkeypatch.setattr(job_log, 'BEAT', .03)
+  now = time.monotonic()
+  messages.say('usb 4-1: new SuperSpeed USB device number 3 using xhci-hcd', now - 10)
+  messages.say('usb 4-1: USB disconnect, device number 2', now - 1000)  # Long before
+  with job_log.Log(kernel=messages) as log:
+    log.open(tmp_path)
+    log.add('start', disk={'model': 'SSD'}, commit='abcdef01')
+    log.add('stage', stage='write', total=100)
+    log.watch = lambda: {'stage': 'write', 'done': 30, 'total': 100}
+    until(lambda: sum(line['event'] == 'progress' for line in lines(tmp_path, log)) > 2)  # The job itself says nothing meanwhile.
+    log.add('error', code='lost')
+    log.add('stage', stage='late')  # It is over.
+    messages.say('usb 4-1: USB disconnect, device number 3')
+  value = job_log.read(tmp_path, log.name, alive=lambda _: False)
+  told = [(line['event'], line.get('text') or line.get('done')) for line in value['lines']]
+  assert told[:3] == [('kernel', 'usb 4-1: new SuperSpeed USB device number 3 using xhci-hcd'), ('start', None), ('stage', None)] and ('progress', 30) in told
+  assert told[-2:] == [('kernel', 'usb 4-1: USB disconnect, device number 3'), ('error', None)] and sum(event == 'kernel' for event, _ in told) == 2
+  assert [line['t'] for line in value['lines']] == sorted(line['t'] for line in value['lines']) and value['lines'][0]['t'] == -10
+  assert abs(value['at'] - time.time()) < 60 and value['commit'] == 'abcdef01' and value['open'] is False  # noqa: TID251
 
 
-def test_a_flood_of_messages_is_cut_and_its_end_kept(tmp_path, messages, ticking, monkeypatch):
-  monkeypatch.setattr(job_log, 'KERNEL_MAX', 5)
-  monkeypatch.setattr(job_log, 'LINES_MAX', 30)
-  log = start(tmp_path, messages, ticking)
-  for number in range(40):
-    messages.say(f'usb 4-1: reset {number}', 1000)
-    log.add('wait', reason='car')
-  log.add('error', code='lost')
-  lines = [json.loads(line) for line in (tmp_path / job_log.FOLDER / log.name).read_bytes().splitlines()]
-  kernel = [line['text'] for line in lines if line['event'] == 'kernel']
-  assert kernel[:5] == [f'usb 4-1: reset {n}' for n in range(5)] and kernel[-1] == 'usb 4-1: reset 39' and len(kernel) == 25
-  assert len(lines) < 60 and lines[-1]['event'] == 'error'
+def test_the_job_never_waits_for_the_disk_of_the_comma(tmp_path, messages, monkeypatch):
+  held = threading.Event()
+  monkeypatch.setattr(job_log, 'PATIENCE', .1)
+  monkeypatch.setattr(job_log.os, 'fsync', lambda _: held.wait(20))
+  started = time.monotonic()
+  with job_log.Log(kernel=messages) as log:
+    log.open(tmp_path)
+    for number in range(2000):
+      log.add('start' if not number else 'wait', reason='car')
+    log.add('error', code='lost')
+  assert time.monotonic() - started < 2 and log.thread.is_alive()
+  held.set()
+  log.thread.join(5)
+  assert lines(tmp_path, log)[-1]['event'] == 'error'  # It gets there when the disk goes on.
 
 
-def test_the_last_few_logs_stay_and_nothing_stops_the_job(tmp_path, messages, ticking):
+def test_nothing_that_fails_here_reaches_the_job(tmp_path, messages, monkeypatch):
+  (tmp_path / 'file').write_text('')
+  with job_log.Log(kernel=messages) as log:
+    log.open(tmp_path / 'file')
+    log.add('start')
+    log.add('error')
+  assert log.name is None
+  close, closed = os.close, []
+
+  def failing(fd):
+    closed.append(fd)
+    close(fd)
+    raise OSError(5, 'close')
+  for name, value in (('close', failing), ('write', lambda *_: (_ for _ in ()).throw(OSError(28, 'full')))):
+    with monkeypatch.context() as patch, job_log.Log(kernel=messages) as log:
+      patch.setattr(job_log.os, name, value)
+      log.open(tmp_path)
+      log.add('start')
+      log.add('done')
+      log.thread.join(5)
+      assert not log.thread.is_alive()
+  assert len(closed) == len(set(closed)) == 3  # Each one once
+
+
+def test_what_happens_all_the_time_leaves_room_for_the_rest(tmp_path, messages, monkeypatch):
+  for name, value in (('OFTEN_MAX', 10), ('KERNEL_MAX', 5), ('BEAT', .03)):
+    monkeypatch.setattr(job_log, name, value)
+  with job_log.Log(kernel=messages) as log:
+    log.open(tmp_path)
+    log.add('start')
+    for number in range(40):
+      messages.say(f'usb 4-1: USB disconnect, device number {number}')
+      log.add('wait', reason='car')
+    log.watch = lambda: {'stage': 'write', 'done': 7}
+    until(lambda: any(line['event'] == 'progress' for line in lines(tmp_path, log)))
+    log.add('stage', stage='verify')
+    log.add('stopped')
+  events = [line['event'] for line in lines(tmp_path, log)]
+  assert events.count('wait') == 9 and events.count('less') == 1 and events.count('kernel') == 5
+  assert events.index('progress') > events.index('less') and events[-2:] == ['stage', 'stopped']
+
+
+def test_the_last_few_logs_stay(tmp_path, messages):
   folder = tmp_path / job_log.FOLDER
   folder.mkdir()
   for number in range(9):
     (folder / f'{number + 1}-1').write_text('')
   (folder / 'other').write_text('')
-  log = start(tmp_path, messages, ticking)
-  assert sorted(path.name for path in folder.iterdir()) == sorted(['other', '6-1', '7-1', '8-1', '9-1', log.name])
+  with job_log.Log(kernel=messages) as log:
+    log.open(tmp_path)
+    log.add('start')
+    assert sorted(path.name for path in folder.iterdir()) == sorted(['other', '6-1', '7-1', '8-1', '9-1', log.name])
   assert job_log.read(tmp_path, '9-1') is None and job_log.read(tmp_path, '../other') is None and job_log.read(tmp_path, None) is None
-  (tmp_path / 'file').write_text('')
-  broken = job_log.Log(tmp_path / 'file', kernel=messages())
-  broken.add('start')
-  broken.beat()
-  broken.add('error')
-  assert broken.name is None
+
+
+@pytest.mark.parametrize('same', [True, False])
+def test_a_log_without_an_end_says_what_is_known(tmp_path, messages, same):
+  name = written(tmp_path, {'t': 70, 'event': 'progress', 'stage': 'write', 'done': 1, 'total': 100}, tail='{"t": 75, "event": "prog')
+  shown = []
+  for text, at in (('Out of memory: Killed process 7 (python3)', 1080), ('usb 4-1: USB disconnect, device number 3', 4600),
+                   ('usb 4-1: USB disconnect, device number 4', 8000)):
+    messages.say(text, at)  # Something else is plugged in much later: that says nothing about this job.
+    value = job_log.read(tmp_path, name, kernel=messages, boot=lambda: 'this' if same else 'next', alive=lambda _: False)
+    shown.append([(line['event'], line['t']) for line in value['lines']])
+    if same:
+      messages.say('Out of memory: Killed process 7 (python3)', 1080)
+  assert shown[0] == shown[1] == shown[2] == [('start', 0), ('progress', 70), *([('gone', 70), ('kernel', 80)] if same else [('cut', 70)])]
+
+
+def test_a_job_that_still_writes_is_not_over(tmp_path, messages):
+  name = written(tmp_path, {'t': 70, 'event': 'progress', 'stage': 'write'})
+
+  def look(pid='7', now=1075):
+    value = job_log.read(tmp_path, name, kernel=messages, boot=lambda: 'this', alive=lambda number: number == pid, clock=lambda: now)
+    return value['open'], value['lines'][-1]['event']
+  assert look() == (True, 'progress') and look(pid='8') == (False, 'gone')
+  assert look(now=2000) == (False, 'gone')  # Its number belongs to another process by now.
+  name = written(tmp_path, {'t': 70, 'event': 'error', 'code': 'lost'}, {'t': 70.4, 'event': 'kernel', 'text': 'x'})
+  assert look() == (True, 'error') and look(pid='8') == (False, 'error')
+
+
+def test_a_long_log_is_shown_from_its_end(tmp_path, messages):
+  name = written(tmp_path, *({'t': number, 'event': 'wait', 'reason': 'car'} for number in range(1, 600)), {'t': 700, 'event': 'done'})
+  value = job_log.read(tmp_path, name, kernel=messages)
+  assert [value['lines'][at]['event'] for at in (0, 1, -1)] == ['start', 'wait', 'done'] and len(value['lines']) == job_log.SHOWN_MAX + 1
+
+
+def test_the_names_of_the_kernel_need_no_more_than_a_moment():
+  text = 'usb 4-1: ' + 'can' * 2000 + "blk_update_request: " + 'a/' * 2000
+  started = time.monotonic()
+  assert not any(job_log.MESSAGES.match(text[at:]) for at in range(200))
+  assert time.monotonic() - started < 1 and re.compile(job_log.MESSAGES.pattern)

@@ -26,15 +26,15 @@ function page({ replies = [], accept = true, language = "ko" } = {}) {
   const words = strings(language);
   const elements = new Map();
   const element = (id) => { if (!elements.has(id)) elements.set(id, node()); return elements.get(id); };
-  const log = { posts: [], gets: [], timers: [], confirms: [], toasts: [], copies: [], story: null };
+  const log = { posts: [], gets: [], timers: [], confirms: [], toasts: [], copies: [], selected: [], story: null };
   const kept = new Map();
   const context = vm.createContext({
     CURRENT_PAGE: "tools", LANG: language, console,
-    window: { addEventListener() {} },
+    window: { addEventListener() {}, getSelection: () => ({ selectAllChildren: (item) => log.selected.push(item) }) },
     document: { hidden: false, addEventListener() {}, getElementById: element, createElement: () => node() },
     getUIText: (key, fallback = "", vars = null) => Object.entries(vars || {}).reduce((out, [k, v]) => out.replaceAll(`{${k}}`, String(v)), words[key] ?? fallback),
     setTimeout: (fn, ms) => { log.timers.push([fn, ms]); return log.timers.length; }, clearTimeout() {},
-    copyToClipboard: (text) => log.copies.push(text),
+    copyToClipboard: async (text) => { log.copies.push(text); return !log.noCopy; },
     getJson: async (url) => { log.gets.push(url); if (url.endsWith("/log")) return { ok: true, log: log.story }; const reply = replies.shift() ?? log.last; log.last = reply; if (reply instanceof Error) throw reply; return reply; },
     requestJson: async (url, options) => { log.posts.push(JSON.parse(options.body)); if (log.refuse) throw log.refuse; return { ok: true }; },
     localStorage: { getItem: (key) => kept.get(key) ?? null, setItem: (key, value) => kept.set(key, value), removeItem: (key) => kept.delete(key) },
@@ -389,10 +389,10 @@ test("other pages look only while a download runs, and a paused or refused one s
 
 test("a job that ended with an error shows what happened, step by step", async () => {
   const job = { state: "error", code: "lost", log: "100-7", disk: { vendor: "Samsung", model: "SSD 980", size: disk.size }, version: image.version };
-  const story = { name: "100-7", at: 1766600000, commit: "abcdef01", lines: [
+  const story = { name: "100-7", at: 1766600000, commit: "abcdef01", open: false, lines: [
     { t: 0, event: "start", disk: { ...job.disk, speed: "480", usb: "174c:2362" }, in_p: true, version: image.version }, { t: 5, event: "stage", stage: "write", total: 1e10 },
     { t: 60, event: "progress", stage: "write", done: 4.2e9, total: 1e10, rate: 3e6 }, { t: 61, event: "wait", reason: "offline" }, { t: 181, event: "go", waited: 120 },
-    { t: 190, event: "retry", detail: "OSError: no" }, { t: 200, event: "kernel", text: "usb 4-1: USB disconnect" }, { t: 201, event: "brand-new" },
+    { t: 190, event: "retry", detail: "OSError: no" }, { t: 200, event: "kernel", text: "usb 4-1: USB disconnect" }, { t: 201, event: "brand-new" }, { t: 201, event: "less" },
     { t: 202, event: "error", code: "lost", detail: "[Errno 5]", stage: "write", done: 4.2e9, total: 1e10, where: "jetson_disk.py:1 x" }] };
   const { context, element, log, settle } = page({ replies: [{ ...idle, disk: job, look }] });
   log.story = story;
@@ -405,8 +405,10 @@ test("a job that ended with an error shows what happened, step by step", async (
   const panel = element("jetsonDiskPanel");
   const words = panel.words();
   for (const part of ["멈추기까지의 기록", "USB 480 Mbps", "P단", "받아서 쓰는 중 · 42% · 3 MB/s", "인터넷을 기다리는 중", "2분 기다린 뒤 다시 진행", "OSError: no", "usb 4-1: USB disconnect",
-    "brand-new", "오류: lost · [Errno 5] · 받아서 쓰는 중 42% · jetson_disk.py:1 x"]) assert.ok(words.includes(part), part);
-  context.copyJetsonLog();
+    "brand-new", "같은 일이 너무 자주", "오류: lost · [Errno 5] · 받아서 쓰는 중 42% · jetson_disk.py:1 x"]) assert.ok(words.includes(part), part);
+  await panel.all().find((item) => item.textContent === "기록 복사").onclick();
+  await settle();
+  assert.deepEqual([log.toasts, log.selected], [["기록을 복사했어요"], []]);
   assert.match(log.copies[0], /^멈추기까지의 기록 · 2025-12-2\d · abcdef01\nSSD 연결이 끊겼어요.*\n\d\d:\d\d:\d\d 시작/);
   assert.equal(log.copies[0].split("\n").length, 2 + story.lines.length);
   for (const [line, expected] of [[{ event: "stopped", why: "low_voltage" }, /전압이 낮아서/], [{ event: "stopped", why: "DoReboot" }, /재부팅/], [{ event: "stopped", why: null }, /^멈췄어요$|^중지/],
@@ -428,4 +430,60 @@ test("without a log, or while the page has another reason to tell, the page stay
     const words = strings(language);
     for (const why of ["low_voltage", "offroad_timeout", "doreboot", "doshutdown", "douninstall"]) assert.ok(words[`jetson_log_why_${why}`], `${language} ${why}`);
   }
+});
+
+test("the log on the page is that of the error above it", async () => {
+  const job = (name, code) => ({ state: "error", code, log: name, disk, version: image.version });
+  const story = (name, code, open = false) => ({ name, at: 1766600000, commit: "abcdef01", open, lines: [{ t: 0, event: "start", disk }, { t: 9, event: "error", code }] });
+  const { context, element, log, settle } = page({ replies: [{ ...idle, disk: job("100-7", "lost"), look }] });
+  const shown = () => element("jetsonDiskPanel").words();
+  await settle();
+  vm.runInContext("jetsonSetup.open = true", context);
+  log.story = story("100-7", "lost");
+  await context.refreshJetsonSetup();
+  assert.ok(shown().includes("오류: lost"));
+  // The panel was closed while another job ended. Opening it draws the page before anything has been asked.
+  vm.runInContext("jetsonSetup.open = false", context);
+  log.last = { ...idle, disk: job("200-8", "download"), look };
+  await context.refreshJetsonSetup();
+  vm.runInContext("jetsonSetup.open = true", context);
+  context.renderJetsonSetup();
+  assert.ok(!shown().includes("오류: lost") && !shown().includes("멈추기까지의 기록"));
+  await context.refreshJetsonSetup();  // The answer is still about the first one.
+  assert.ok(!shown().includes("멈추기까지의 기록"));
+  log.story = story("200-8", "download", true);  // The job still writes its last lines.
+  await context.refreshJetsonSetup();
+  log.story = { ...story("200-8", "download"), lines: [...story("200-8", "download").lines, { t: 10, event: "kernel", text: "usb 4-1: USB disconnect" }] };
+  await context.refreshJetsonSetup();
+  assert.ok(shown().includes("오류: download") && shown().includes("usb 4-1: USB disconnect"));
+  const asked = log.gets.length;
+  await context.refreshJetsonSetup();
+  assert.equal(log.gets.length, asked + 1);
+});
+
+test("a copy that did not work says so, and holds nothing a server said", async () => {
+  const job = { state: "error", code: "unexpected", detail: "ValueError: https://demo.example/?sig=DEMO", log: "100-7", disk, version: image.version };
+  const { context, element, log, settle } = page({ replies: [{ ...idle, disk: job, look }] });
+  log.story = { name: "100-7", at: 1766600000, commit: "abcdef01", open: false, lines: [{ t: 0, event: "start", disk }, { t: 9, event: "error", code: "unexpected", detail: "ValueError" }] };
+  log.noCopy = true;
+  await settle();
+  vm.runInContext("jetsonSetup.open = true", context);
+  await context.refreshJetsonSetup();
+  await element("jetsonDiskPanel").all().find((item) => item.textContent === "기록 복사").onclick();
+  await settle();
+  assert.ok(!log.copies[0].includes("DEMO") && log.copies[0].includes("ValueError"));
+  assert.ok(log.selected.length === 1 && log.toasts.length === 1 && log.toasts[0].startsWith("복사하지 못했어요"));
+});
+
+test("the shared copy tells whether it worked", async () => {
+  const source = read("js/shared/utils.js").match(/async function copyToClipboard[\s\S]*?\n}\n/)[0];
+  const run = async (secure, works) => {
+    const context = vm.createContext({ window: { isSecureContext: secure },
+      navigator: { clipboard: { writeText: () => works ? Promise.resolve() : Promise.reject(new Error("no")) } },
+      document: { createElement: () => ({ style: {}, focus() {}, select() {} }), body: { appendChild() {}, removeChild() {} },
+        execCommand: () => { if (works === null) throw new Error("no"); return works; } } });
+    vm.runInContext(source, context);
+    return context.copyToClipboard("x");
+  };
+  assert.deepEqual([await run(true, true), await run(true, false), await run(false, true), await run(false, false), await run(false, null)], [true, false, true, false, false]);
 });

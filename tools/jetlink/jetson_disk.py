@@ -65,7 +65,7 @@ class DiskError(Exception):
 
   def __init__(self, code, detail=''):
     super().__init__(f'{code}: {detail}' if detail else code)
-    self.code, self.detail = code, str(detail)
+    self.code, self.detail, self.cause = code, str(detail), detail
 
 
 class Cancelled(Exception):
@@ -549,6 +549,7 @@ class Job:
     self.rate, self.samples = None, []
     self.stopping = False
     self.last_publish = -1e9
+    self.story.watch = self.position
     self.source.admit = self.admit
     if device is not None:
       device.check = self.still
@@ -568,18 +569,20 @@ class Job:
       self.rate = (self.done - self.samples[0][1]) / (now - self.samples[0][0])
     self.publish()
 
-  def beat(self):
-    self.story.beat(stage=self.stage, done=self.done, total=self.total, rate=self.rate and round(self.rate), reason=self.reason)
+  def position(self):
+    return {'stage': self.stage, 'done': self.done, 'total': self.total, 'rate': self.rate and round(self.rate), 'reason': self.reason}
 
   def failed(self, error):
-    """A download. It is tried again every few seconds: once in the log while it stays the same."""
-    text = f'{type(error).__name__}: {error}'[-300:]
-    if text != self.trouble:
-      self.trouble = text
+    """A download, or None for one that worked. It is tried again every few seconds: once in the log while it stays the same."""
+    text, now = error and job_log.short(error), self.clock()
+    before, since = self.trouble or (None, now)
+    if text is None and before:
+      self.story.add('go', waited=round(now - since))
+    elif text != before:
       self.story.add('retry', detail=text)
+    self.trouble = text and (text, since)
 
   def publish(self, state='running', force=False, **extra):
-    self.beat()
     now = self.clock()
     if not force and now - self.last_publish < .5:
       return
@@ -598,7 +601,6 @@ class Job:
 
   def still(self):
     """In the middle of a piece. Cheap: this runs every few megabytes."""
-    self.beat()
     if self.stopping:
       raise Cancelled
     if not self.safe():
@@ -750,6 +752,7 @@ class Job:
             delay = min(delay * 2, 30)
             continue
           self.reason, delay = None, 2
+          self.failed(None)
           try:
             self.store(pieces[index], raw)
           except Left:  # It stays the first one.
@@ -854,8 +857,8 @@ class Job:
     self.read_copies([pieces[i] for i in todo])
     before = layout.parse(self.device.read(0, layout.HEAD))
     raw = self.erase([pieces[i] for i in todo])
-    self.story.add('erased', kept=len(kept), pieces=len(pieces))
     self.begun()
+    self.story.add('erased', kept=len(kept), pieces=len(pieces))
     if before:
       with contextlib.suppress(OSError, ValueError):  # Only tidies up. The SSD is erased already and needs the rest.
         self.erased(before['guid'])
@@ -894,6 +897,7 @@ class Job:
         if not running:
           continue
         if not isinstance(value, Exception):
+          self.failed(None)
           return value
         if not isinstance(value, Paused):
           self.failed(value)
@@ -1291,17 +1295,27 @@ def only_one():
     yield
 
 
+def reported(error):
+  """What the log says about an error, for others to read: never the words of a server, a device or a command."""
+  cause = getattr(error, 'cause', error)
+  chain = [frame for frame in traceback.extract_tb(error.__traceback__) if Path(frame.filename).parent == Path(__file__).parent]
+  return {'detail': job_log.short(cause) if isinstance(cause, BaseException) else cause,
+          'where': ' < '.join(f'{Path(frame.filename).name}:{frame.lineno} {frame.name}' for frame in reversed(chain[-3:]))}
+
+
 def execute(name, token, data, in_p_at=None, version=None):
   """The transient service itself."""
   def report(value):
     save_status({**value, 'log': log.name})
-  job, device, whole, log = None, None, False, job_log.Silent()
-  with only_one(), Car(in_p_at is not None, in_p_at=in_p_at) as car:  # In this order: a second one must not end the first one's request.
+  job, device, whole = None, None, False
+  # In this order: a second one must not end the first one's request, and the car does not wait for the last lines of the log.
+  with job_log.Log() as log, only_one(), Car(in_p_at is not None, in_p_at=in_p_at) as car:
     try:
       take_over()
-      log = job_log.Log(STATE, as_comma)
+      log.open(STATE, as_comma)
       disk = describe(name) or {}
-      log.add('start', disk={k: disk.get(k) for k in ('vendor', 'model', 'size', 'usb', 'speed', 'port')}, version=version, in_p=car.in_p, data=data)
+      log.add('start', disk={k: disk.get(k) for k in ('vendor', 'model', 'size', 'usb', 'speed', 'port')}, version=version, in_p=car.in_p, data=data,
+              commit=(job_log.commit(Path(__file__).parents[2]) or '')[:8])
       release = load_release()
       if release is None or release['version'] != version:  # An update of the comma came between the yes and this.
         raise DiskError('version')
@@ -1338,14 +1352,14 @@ def execute(name, token, data, in_p_at=None, version=None):
       device.close()
       detach(disk)
       image_store.Store().cancel()  # A download that still runs has no use any more.
-      log.add('done')
       job.publish('done', force=True, paired=paired)
+      log.add('done')
     except Cancelled:
-      log.add('stopped', why=why())
       if device.written:  # Perhaps in the middle of the erasing
         cut()
       job.reason = None
       job.publish('cancelled', force=True)
+      log.add('stopped', why=why())
     except Exception as error:
       code = error.code if isinstance(error, DiskError) else 'unexpected'
       detail = getattr(error, 'detail', None) or f'{type(error).__name__}: {error}'
@@ -1354,13 +1368,10 @@ def execute(name, token, data, in_p_at=None, version=None):
         base = {'disk': {k: job.disk[k] for k in ('vendor', 'model', 'size')}, 'version': job.source.release['version'], 'stage': job.stage,
                 'done': job.done, 'total': job.total}
       failed = {**base, 'state': 'error', 'code': code, 'detail': detail[-300:], 'log': log.name}
-      frames = traceback.extract_tb(error.__traceback__)
-      where = next((frame for frame in reversed(frames) if Path(frame.filename).parent == Path(__file__).parent), frames[-1])
-      log.add('error', code=code, detail=detail[-300:], stage=base['stage'], done=base['done'], total=base['total'],
-              where=f'{Path(where.filename).name}:{where.lineno} {where.name}')
       if job is not None and device.written and not whole:
         remember(failed)
       save_status(failed)
+      log.add('error', code=code, stage=base['stage'], done=base['done'], total=base['total'], **reported(error))
       raise SystemExit(1) from error
     finally:
       if device is not None:

@@ -1810,8 +1810,49 @@ def test_the_log_of_a_failed_job_says_where_and_why(service, monkeypatch):
   first, *_, last = job_log.read(disk.STATE, name)['lines']
   assert first['event'] == 'start'
   assert first['disk']['model'] == INFO['model'] and 'serial' not in first['disk'] and INFO['serial'] not in json.dumps(first)
-  assert (last['event'], last['code'], last['stage'], last['detail']) == ('error', 'lost', 'write', '[Errno 5] Input/output error')
-  assert re.fullmatch(r'jetson_disk\.py:\d+ _transfer', last['where'])
+  assert (last['event'], last['code'], last['stage'], last['detail']) == ('error', 'lost', 'write', 'OSError 5 Input/output error')
+  assert re.fullmatch(r'jetson_disk\.py:\d+ _transfer < jetson_disk\.py:\d+ \w+ < jetson_disk\.py:\d+ \w+', last['where'])
+
+
+@pytest.mark.parametrize('error', [ValueError('https://demo.example/?sig=DEMO'), disk.DiskError('download', OSError('https://demo.example/?sig=DEMO')),
+                                   RuntimeError('mount failed: DEMO')])
+def test_the_log_has_no_words_of_others(service, monkeypatch, error):
+  ends(monkeypatch, 'fetch_all', error)
+  with pytest.raises(SystemExit):
+    service.go()
+  name = json.loads(disk.STATUS.read_text())['log']
+  assert 'DEMO' not in (disk.STATE / job_log.FOLDER / name).read_text() and job_log.read(disk.STATE, name)['lines'][-1]['event'] == 'error'
+
+
+@pytest.mark.parametrize('how', ['done', 'error', 'cancelled'])
+def test_a_log_that_hangs_or_fails_changes_nothing_for_the_job(service, monkeypatch, how):
+  """Everything that has to be known afterwards is on the disk and on the page before the last lines of the log."""
+  monkeypatch.setattr(job_log, 'PATIENCE', 0)
+  release, sync, seen = threading.Event(), job_log.Log.sync, []
+
+  def hanging(log):
+    release.wait(20)
+    sync(log)
+    raise OSError(5, 'close')
+  monkeypatch.setattr(job_log.Log, 'sync', hanging)
+  monkeypatch.setattr(job_log.Log, '__exit__', lambda log, *_: seen.append((json.loads(disk.STATUS.read_text())['state'], (kept(service) or {}).get('state'))))
+  begun = disk.Job.begin
+  monkeypatch.setattr(disk.Job, 'begin', lambda job, stage, total=0: (stage == 'write' and seen.append(kept(service)['state']), begun(job, stage, total)))
+  if how != 'done':
+    ends(monkeypatch, 'verify', OSError(5, 'x') if how == 'error' else disk.Cancelled())
+  with pytest.raises(SystemExit) if how == 'error' else contextlib.nullcontext():
+    service.go()
+  release.set()
+  assert seen == ['running', {'done': ('done', None), 'error': ('error', 'error'), 'cancelled': ('cancelled', 'running')}[how]]
+
+
+def test_an_erased_ssd_is_known_before_the_log_hears_of_it(service, monkeypatch):
+  add, seen = job_log.Log.add, []
+  monkeypatch.setattr(job_log.Log, 'add', lambda log, event, **values: (seen.append((event, (kept(service) or {}).get('state'))), add(log, event, **values)))
+  ends(monkeypatch, 'verify', OSError(5, 'x'))
+  with pytest.raises(SystemExit):
+    service.go()
+  assert ('erased', 'running') in seen and seen[-1] == ('error', 'error')
 
 
 @pytest.mark.parametrize('words,why', [('AutomaticShutdown low_voltage 2026-12-25 03:00:00', 'low_voltage'), ('DoReboot 2026-12-25', 'DoReboot'),
@@ -1827,12 +1868,29 @@ def test_the_log_says_why_the_comma_ended_the_job(service, monkeypatch, tmp_path
 
 def test_waits_and_downloads_are_in_the_log(image):
   lines, reasons = [], ['car', 'car', 'offline', None]
-  job = image.job(story=types.SimpleNamespace(add=lambda event, **values: lines.append((event, *values.values())), beat=lambda **_: None))
+  job = image.job(story=types.SimpleNamespace(add=lambda event, **values: lines.append((event, *values.values()))))
   job.car = lambda: reasons.pop(0) if reasons else None
   job.gate()
-  for error in (OSError('one'), OSError('one'), ValueError('two')):
+  for error in (OSError('one'), OSError('two'), ValueError('three'), None, None, ValueError('three'), None):
     job.failed(error)
-  assert [line[:2] for line in lines] == [('wait', 'car'), ('wait', 'offline'), ('go', lines[2][1]), ('retry', 'OSError: one'), ('retry', 'ValueError: two')]
+  assert [line if line[0] != 'go' else 'go' for line in lines] == [('wait', 'car'), ('wait', 'offline'), 'go', ('retry', 'OSError'), ('retry', 'ValueError'),
+                                                                  'go', ('retry', 'ValueError'), 'go']
+
+
+def test_a_download_that_works_again_and_fails_again_is_told_twice(image):
+  lines, job = [], image.job(story=types.SimpleNamespace(add=lambda event, **values: lines.append(event)))
+  get, asked = image.source.fetch, []
+
+  def fetch(piece):
+    asked.append(piece['sha256'])
+    if asked.count(piece['sha256']) == 1:
+      raise OSError('no')
+    return get(piece)
+  image.source.fetch = fetch
+  job.manifest = image.manifest
+  for index in range(2):
+    job.fetch_all([index])
+  assert lines == ['retry', 'go'] * 2 and job.position()['done'] == sum(piece['size'] for piece in image.manifest['pieces'][:2])
 
 
 def test_the_last_look_waits_for_a_request_that_is_on_its_way(tmp_path):

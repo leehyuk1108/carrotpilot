@@ -112,23 +112,7 @@ def paired(state=STATE):
 
 
 def commit(root=ROOT):
-  """HEAD without a process: this is asked every few seconds."""
-  try:
-    folder = root / '.git'
-    if folder.is_file():
-      folder = Path(folder.read_text().split(':', 1)[1].strip())
-    head = (folder / 'HEAD').read_text().strip()
-    if not head.startswith('ref: '):
-      return head
-    path = folder / head[5:]
-    if path.is_file():
-      return path.read_text().strip()
-    for line in (folder / 'packed-refs').read_text().splitlines():
-      if line.endswith(' ' + head[5:]):
-        return line.split()[0]
-  except (OSError, IndexError):
-    pass
-  return None
+  return job_log.commit(root)
 
 
 def seen():
@@ -163,7 +147,7 @@ async def get_log(request):
   validate_request(request, jetson=True)
   value = job('disk') or {}
   log = await asyncio.to_thread(job_log.read, STATE, value.get('log')) if value.get('state') == 'error' else None
-  return response({'ok': True, 'log': log and {**log, 'commit': (commit() or '')[:8]}})
+  return response({'ok': True, 'log': log})
 
 
 async def action(request):

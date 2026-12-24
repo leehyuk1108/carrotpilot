@@ -71,6 +71,7 @@ function jetsonLogRows(log) {
     retry: (entry) => text("log_retry", "Download failed, trying again: {detail}", { detail: entry.detail }),
     erased: () => text("log_erased", "Erased the SSD"),
     kernel: (entry) => entry.text,
+    less: () => text("log_less", "The same happens too often. From here on there is only a line a minute"),
     error: (entry) => [`${text("log_error", "Error")}: ${entry.code}`, entry.detail,  // What to do about it is above the log.
       stage(entry) + (entry.total ? ` ${Math.floor(100 * entry.done / entry.total)}%` : ""), entry.where].filter(Boolean).join(" · "),
     stopped: (entry) => entry.why ? `${text("log_ended", "The comma ended the job")}: ${text(`log_why_${entry.why}`.toLowerCase(), entry.why)}` : text("disk_cancelled", "Stopped"),
@@ -85,16 +86,21 @@ function jetsonLogClock(seconds) {
   return [time.getHours(), time.getMinutes(), time.getSeconds()].map((part) => String(part).padStart(2, "0")).join(":");
 }
 
-function copyJetsonLog() {
-  const { log } = jetsonSetup;
+/* Only what the box shows. The words of the error are those of the page, without what a server or a command said. */
+async function copyJetsonLog(log, job, list) {
   const day = new Date(log.at * 1000);
   const title = [jetsonSetupText("log_title", "What happened until it stopped"), [day.getFullYear(), day.getMonth() + 1, day.getDate()].map((part) => String(part).padStart(2, "0")).join("-"),
     log.commit].filter(Boolean).join(" · ");
-  copyToClipboard([title, jetsonSetupReason("disk", jetsonSetup.value?.disk), ...jetsonLogRows(log).map(([at, words]) => `${jetsonLogClock(log.at + at)} ${words}`)].join("\n"));
-  showAppToast(jetsonSetupText("log_copied", "Copied"), { tone: "success" });
+  const rows = jetsonLogRows(log).map(([at, words]) => `${jetsonLogClock(log.at + at)} ${words}`);
+  if (await copyToClipboard([title, jetsonSetupReason("disk", { code: job.code }), ...rows].join("\n"))) {
+    showAppToast(jetsonSetupText("log_copied", "Copied"), { tone: "success" });
+    return;
+  }
+  window.getSelection()?.selectAllChildren(list);  // Ready to be copied by hand
+  showAppToast(jetsonSetupText("log_not_copied", "Could not copy. The log is selected: copy it from there"), { tone: "error" });
 }
 
-function renderJetsonLog(log) {
+function renderJetsonLog(log, job) {
   const text = jetsonSetupText;
   const box = jetsonSetupElement("div", "jetson-setup__log");
   const list = jetsonSetupElement("ol", "jetson-setup__log-lines");
@@ -105,18 +111,18 @@ function renderJetsonLog(log) {
     row.append(jetsonSetupElement("time", "", jetsonLogClock(log.at + at)), jetsonSetupElement("span", "", words));
     list.append(row);
   }
-  box.append(jetsonSetupElement("strong", "", text("log_title", "What happened until it stopped")), list, jetsonSetupButton(text("log_copy", "Copy"), copyJetsonLog));
+  box.append(jetsonSetupElement("strong", "", text("log_title", "What happened until it stopped")), list, jetsonSetupButton(text("log_copy", "Copy"), () => copyJetsonLog(log, job, list)));
   return [box, list];
 }
 
-/* The log of the job that the page tells about. It does not change any more, so once is enough. */
+/* The log of the job that the page tells about. Once is enough, unless the job was still writing its last lines. */
 async function loadJetsonLog(job) {
   const name = job?.state === "error" ? job.log : null;
   if (!name) jetsonSetup.log = null;
-  else if (jetsonSetup.log?.name !== name) {
-    jetsonSetup.log = null;
+  else if (jetsonSetup.log?.name !== name || jetsonSetup.log.open) {
     try {
-      jetsonSetup.log = (await getJson(`${JETSON_SETUP_API}/log`)).log;
+      const { log } = await getJson(`${JETSON_SETUP_API}/log`);
+      jetsonSetup.log = log?.name === name ? log : null;  // Another job may have ended since.
     } catch {}  // Only more words for the error that is shown anyway. The next look asks again.
   }
 }
@@ -285,7 +291,7 @@ function renderJetsonDiskPanel(panel) {
     if (view.disk) nodes.push(jetsonSetupElement("p", "", text("disk_was", "It was this SSD: {name}", { name: `${jetsonDiskName(view.disk)} · ${jetsonSetupBytes(view.disk.size)}` })));
   }
   const { log } = jetsonSetup;
-  const [box, list] = view.kind === "error" && !failure.disk && log ? renderJetsonLog(log) : [];
+  const [box, list] = view.kind === "error" && !failure.disk && log && log.name === value?.disk?.log ? renderJetsonLog(log, value.disk) : [];
   if (box) nodes.push(box);
   if (value?.image) nodes.push(renderJetsonImage(jetsonImageView(value, failure.image), view.kind === "done"));
   if (view.kind === "idle") {
@@ -306,7 +312,8 @@ function renderJetsonDiskPanel(panel) {
     card.append(button);
     nodes.push(card);
   }
-  const before = panel.jetsonLog?.name === log?.name ? panel.jetsonLog?.list.scrollTop : null;
+  const shown = panel.jetsonLog?.name === log?.name ? panel.jetsonLog?.list : null;
+  const before = shown && shown.scrollTop + shown.clientHeight < shown.scrollHeight - 4 ? shown.scrollTop : null;  // At the end it stays there.
   panel.replaceChildren(...nodes);
   panel.jetsonLog = list ? { name: log.name, list } : null;
   if (list) list.scrollTop = before ?? list.scrollHeight;  // The end says why.
@@ -340,7 +347,7 @@ function renderJetsonSetup() {
   panel.hidden = !open;
   if (open) {
     // Rebuilding the panel would take the focus away from a button that is still the same.
-    const signature = JSON.stringify([value?.disk && { ...value.disk, updated: 0, pid: 0 }, value?.image, look, failure.disk, failure.image, acting, blocked, jetsonSetup.log?.name, typeof LANG === "string" ? LANG : ""]);
+    const signature = JSON.stringify([value?.disk && { ...value.disk, updated: 0, pid: 0 }, value?.image, look, failure.disk, failure.image, acting, blocked, jetsonSetup.log?.name, jetsonSetup.log?.lines.length, typeof LANG === "string" ? LANG : ""]);
     if (panel.dataset.signature !== signature) {
       panel.dataset.signature = signature;
       renderJetsonDiskPanel(panel);

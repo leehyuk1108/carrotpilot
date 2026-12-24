@@ -53,19 +53,19 @@ function clamp(v, mn, mx) {
   return v;
 }
 
-function copyToClipboard(text) {
-  if (navigator.clipboard && window.isSecureContext) {
-    navigator.clipboard.writeText(text).catch(() => {});
-    return;
-  }
+/* Resolves to whether it worked. */
+async function copyToClipboard(text) {
+  if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text).then(() => true, () => false);
+  let copied = false;
   const ta = document.createElement("textarea");
   ta.value = text;
   ta.style.cssText = "position:fixed;top:-9999px;opacity:0";
   document.body.appendChild(ta);
   ta.focus();
   ta.select();
-  try { document.execCommand("copy"); } catch {}
+  try { copied = document.execCommand("copy"); } catch {}
   document.body.removeChild(ta);
+  return copied;
 }
 
 

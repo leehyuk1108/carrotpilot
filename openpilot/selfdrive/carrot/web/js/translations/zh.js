@@ -1274,6 +1274,8 @@ window.CarrotTranslations.register("zh", {
     jetson_log_title: "停止前的记录",
     jetson_log_copy: "复制记录",
     jetson_log_copied: "已复制记录",
+    jetson_log_not_copied: "无法复制。记录已选中，请长按复制",
+    jetson_log_less: "同样的情况太频繁，从这里起每分钟只记录一行",
     jetson_log_start: "开始",
     jetson_log_in_p: "P 挡",
     jetson_log_off: "车辆熄火",

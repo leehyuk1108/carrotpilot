@@ -1339,6 +1339,8 @@ window.CarrotTranslations.register("en", {
     jetson_log_title: "What happened until it stopped",
     jetson_log_copy: "Copy",
     jetson_log_copied: "Copied",
+    jetson_log_not_copied: "Could not copy. The log is selected: copy it from there",
+    jetson_log_less: "The same happens too often. From here on there is only a line a minute",
     jetson_log_start: "Started",
     jetson_log_in_p: "in P",
     jetson_log_off: "car off",

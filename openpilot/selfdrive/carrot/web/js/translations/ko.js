@@ -1337,6 +1337,8 @@ window.CarrotTranslations.register("ko", {
     jetson_log_title: "멈추기까지의 기록",
     jetson_log_copy: "기록 복사",
     jetson_log_copied: "기록을 복사했어요",
+    jetson_log_not_copied: "복사하지 못했어요. 골라 둔 기록을 길게 눌러 복사해 주세요",
+    jetson_log_less: "같은 일이 너무 자주 생겨서 여기부터는 1분에 한 줄만 남겨요",
     jetson_log_start: "시작",
     jetson_log_in_p: "P단",
     jetson_log_off: "시동 꺼짐",
