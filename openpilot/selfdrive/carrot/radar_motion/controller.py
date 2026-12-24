@@ -133,6 +133,11 @@ FORCED_SCC_VISION_MIN_PROB = 0.5
 # During a lane change the old lane can still hold a stopped car the path has already left.
 FORCED_SCC_LANE_CHANGE_KEEP_VLEAD_MPS = 5.0
 FORCED_SCC_REJECT_HOLD_S = 1.0
+# The OEM SCC lateral never takes part in choosing a lead or in braking: some cars leave it at zero. It is
+# published only so that the screens draw the lead where the radar saw it, and only while it lies near the
+# camera's path. SCC follows a car in our lane, so a value far off that path is an unused or foreign field.
+SCC_SHOWN_LATERAL_MAX_DPATH_M = 2.0
+SCC_SHOWN_LATERAL_MAX_DPATH_PER_M = 0.02
 LANE_CHANGE_ACTIVE_STATES = frozenset(("preLaneChange", "laneChangeStarting", "laneChangeFinishing"))
 
 
@@ -143,6 +148,28 @@ def _is_corner(point: RadarPointSnapshot) -> bool:
 def _lane_change_active(model: Any) -> bool:
   meta = getattr(model, "meta", None)
   return str(getattr(meta, "laneChangeState", "off")) in LANE_CHANGE_ACTIVE_STATES
+
+
+def _with_shown_scc_lateral(
+  lead: dict[str, Any] | None,
+  match: Any,
+  points: tuple[RadarPointSnapshot, ...],
+  path: Any,
+) -> dict[str, Any] | None:
+  """Give a published SCC lead its measured yRel for the screens; dPath and vLat stay 0 (not used)."""
+  if lead is None or match is None or match.point.source != "scc":
+    return lead
+  measured = next((
+    point for point in points
+    if point.source == "scc" and point.track_id == match.point.track_id
+  ), None)
+  if measured is None or not math.isfinite(measured.y_rel):
+    return lead
+  d_path = project_to_model_path(path, measured.d_rel, measured.y_rel).d_path
+  if abs(d_path) > SCC_SHOWN_LATERAL_MAX_DPATH_M + SCC_SHOWN_LATERAL_MAX_DPATH_PER_M * measured.d_rel:
+    return lead
+  # A copy: the selection trackers keep the lead they were given, with its zero.
+  return {**lead, "yRel": float(measured.y_rel)}
 
 
 def _forced_scc_lateral_evidence(
@@ -1491,7 +1518,7 @@ class DPathRadarController:
     ):
       lead_two = scc_lead_two
     return DPathRadarOutput(
-      lead_one=lead_one,
+      lead_one=_with_shown_scc_lateral(lead_one, primary_match, points, path),
       lead_two=lead_two,
       lead_left=self._pick_side(leads_left),
       lead_right=self._pick_side(leads_right),

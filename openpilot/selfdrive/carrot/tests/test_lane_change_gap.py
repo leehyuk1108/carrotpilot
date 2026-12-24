@@ -214,3 +214,11 @@ def test_production_adapter_reads_only_selected_pair():
   namespace['_update_lane_change_gap'](planner, SM(sm))
   assert planner.lane_change_gap.targets == ()
   assert planner.lane_change_gap.entry_ids == (-1, -1)
+
+
+def test_scc_lateral_shown_on_the_screens_gives_no_departure_credit():
+  # radard leaves dPath and vLat of an SCC lead at exactly 0; a front-radar lead has its own.
+  fields = {'radarTrackId': 0, 'dRel': 35.0, 'vRel': 0.0, 'vLead': 15.0, 'aLeadK': 0.0, 'aLeadTau': 1.5,
+            'status': True, 'radar': True, 'modelProb': 0.0}
+  assert GapLead.read(NS(**fields, yRel=0.8, dPath=0.0, vLat=0.0)).yRel == 0.0
+  assert GapLead.read(NS(**fields, yRel=0.8, dPath=0.7, vLat=0.0)).yRel == 0.8

@@ -42,6 +42,10 @@ class GapLead:
     if lead is None or not lead.status or not lead.radar or lead.radarTrackId < 0:
       return None
     values = [float(getattr(lead, key, math.nan)) for key in ('dRel', 'yRel', 'vRel', 'vLead', 'aLeadK')]
+    # An SCC lead carries its yRel for the screens only. radard marks it by leaving dPath and vLat at exactly 0;
+    # keep the zero lateral here, so that this acceleration credit does not depend on it.
+    if getattr(lead, 'dPath', None) == 0.0 and getattr(lead, 'vLat', None) == 0.0:
+      values[1] = 0.0
     if not all(math.isfinite(v) for v in values) or not -30.0 < values[0] < 160.0 or abs(values[1]) > 12.0:
       return None
     if not 0.0 <= values[3] <= 70.0 or abs(values[2]) > 70.0 or not -10.0 <= values[4] <= 5.0:

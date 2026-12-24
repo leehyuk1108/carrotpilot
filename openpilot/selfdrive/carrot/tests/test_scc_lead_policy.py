@@ -85,3 +85,47 @@ def test_mode_two_scc_still_requires_longitudinal_vision_agreement(distance, spe
   for i in range(20):
     lead = controller.update(i * 0.05, 10.0, (point,), model).lead_one
     assert lead is not None and not lead["radar"]
+
+
+@pytest.mark.parametrize("mode", (-1, 0, 2, 3))
+@pytest.mark.parametrize("scc_y", (-1.2, -0.1, 0.0, 0.9))
+def test_scc_lateral_near_the_path_is_published_for_the_screens(mode, scc_y):
+  controller = DPathRadarController(enable_radar_tracks=mode)
+  model = model_with_lead(30.0, 0.0, 2.0, probability=0.99)
+  lead = controller.update(0.0, 10.0, (Point(0, 30.0, scc_y, v_rel=-8.0, source="scc"),), model).lead_one
+  assert lead is not None and lead["radar"] and lead["radarTrackId"] == 0
+  assert lead["yRel"] == pytest.approx(scc_y)
+  assert lead["dPath"] == lead["vLat"] == 0.0
+
+
+@pytest.mark.parametrize("side", (-1, 1))
+def test_scc_lateral_follows_a_curve_but_not_its_mirror_image(side):
+  # The path reaches side * 6 m (left-positive) at 30 m; a lead there is ours, one mirrored to the other side is not.
+  for scc_y, shown in ((side * 6.0, side * 6.0), (side * -6.0, 0.0)):
+    model = model_with_lead(30.0, side * 6.0, 2.0, probability=0.99)
+    model.position.y = (0.0, -side * 20.0)
+    lead = DPathRadarController(enable_radar_tracks=0).update(
+      0.0, 10.0, (Point(0, 30.0, scc_y, v_rel=-8.0, source="scc"),), model).lead_one
+    assert lead["yRel"] == pytest.approx(shown)
+
+
+@pytest.mark.parametrize("mode", (-1, 0, 2, 3))
+def test_scc_lateral_changes_nothing_but_the_shown_position(mode):
+  def drive(lateral):
+    controller = DPathRadarController(enable_radar_tracks=mode)
+    outputs = []
+    for i in range(80):
+      d, v = 40.0 - i * 0.2, -4.0
+      points = [Point(0, d, lateral * (i % 7) / 7, v_rel=v, source="scc")] if i % 23 else []
+      points.append(Point(31, d + 9.0, 3.2 - i * 0.03, v_rel=v + 1.0, source="frontRadar"))
+      outputs.append(controller.update(
+        i * 0.05, 15.0, tuple(points), model_with_lead(d, 0.3, 11.0, probability=0.99 if i % 11 else 0.2)))
+    return outputs
+
+  shown = 0
+  for old, new in zip(drive(0.0), drive(-1.4), strict=True):
+    if old.lead_one is not None:
+      shown += new.lead_one["yRel"] != old.lead_one["yRel"]
+      new = replace(new, lead_one={**new.lead_one, "yRel": old.lead_one["yRel"]})
+    assert new == old
+  assert shown > 20 or mode == 2
