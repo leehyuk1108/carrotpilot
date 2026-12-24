@@ -685,6 +685,7 @@ class ObdControl:
     self.beat = None           # when the lamps of the flash under way (or the next one) go on; None: out of its rhythm
     self.beat_new = False      # no flash of this side went out yet
     self.last_flash = False    # the hold is over, but its next flash was too near to call off
+    self.flash_pass = False    # the last flash was a pass proposal's (one taken back gets no such flash)
     self.night_sent = False    # the steady frame (night mode and/or lamp test) was confirmed and nothing changed it since
     self.night_refresh = 0.0
     self.night_fails = 0
@@ -995,6 +996,7 @@ class ObdControl:
     if self.hb_waiting and not self.hb_lit:
       self._hb_cancel("link lost before it lit")
     self.hb_lit = False
+    self.beat = None   # nothing drives the lamps now: the board must not flash the cluster on by itself
     self.error = msg
     self.state = "connecting"
     self._close()
@@ -1518,7 +1520,7 @@ class ObdControl:
       side, night, test, hb = None, False, 0, False
     if side is None and not driver and not self.flash_lit and self.turn_session and self.turn_side in ("left", "right") and \
         self.hold_on and self.md_fresh and self.check is None and not self.turn_gave_up and self._may_light() and \
-        self.beat is not None and not self.beat_new and (self.last_flash or 0 <= self.turn_next - t <= BLINK_COMMIT_S):
+        self.beat is not None and not self.beat_new and not self.flash_pass and (self.last_flash or 0 <= self.turn_next - t <= BLINK_COMMIT_S):
       self.last_flash = True
       if t < self.turn_next:
         return
@@ -1633,6 +1635,7 @@ class ObdControl:
       ready = self.turn_ready or self.turn_held   # already on disk: written while the lever was on, or kept (bcm_owed)
       if not self._mark_turn(self.link.address):
         self.error = "could not record the turn marker"
+        self.beat = None   # no flash goes out: the first ON starts the rhythm
         self.turn_next = t + TURN_END_RETRY_S
         return
       self.turn_session = True
@@ -1658,6 +1661,7 @@ class ObdControl:
       self.flash_lit = True
       self.beat = due = t if self.beat_new else self._due(t)   # the first flash starts the rhythm
       self.beat_new = self.last_flash = False
+      self.flash_pass = bool(self.pass_signal)
       st = self._flash(True, turn_frame(base | SIDE_BITS[side], hold))
       self.error = "" if st == "ok" else f"BCM answer to turn on: {st}"
       self.turn_ack_side, self.turn_ack_mono = (side, t) if st == "ok" else (None, 0.0)   # t: sent no earlier than this
@@ -2220,7 +2224,9 @@ class ObdControl:
       # ... and the board may go on by itself the moment the lever's signal ends: the dongle is there and ready for it
       status["take"] = connected and (self.turn_ready or self.turn_held) and not self.turn_gave_up and self._may_light()
     status["flash"] = bool(self.turn_side and (self.flash_lit if self.flash_edge is None else self.flash_edge))
-    if self.turn_side and self.beat is not None:
+    # Told ahead of the first flash only when nothing but its time is left to wait for (the marker is on disk).
+    if self.turn_side and self.beat is not None and connected and \
+        (not self.beat_new or self.turn_ready or self.turn_held and not self.turn_session):
       status["beat"] = round(self.beat, 3)   # the board flashes the cluster by itself on this beat (b1_alerts)
     if self.pass_signal:
       status["pass_signal"] = self.pass_signal

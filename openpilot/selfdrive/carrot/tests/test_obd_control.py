@@ -3987,6 +3987,86 @@ def test_the_driver_never_waits_for_that_flash(tmp_path, cs):
   assert r.sent.count(oc.TURN_ON["left"]) == was and r.ctl.turn_side is None
 
 
+def test_no_beat_is_told_before_a_flash_that_may_not_come(tmp_path, monkeypatch):
+  """The board starts by itself on a beat: with the marker not written no lamp lights, so it must hear none."""
+  r = turn_rig(tmp_path)
+  r.step(1.0)
+  real, ok = oc._set_marker, [False]
+  monkeypatch.setattr(oc, "_set_marker", lambda path, addr: (ok[0] or path != r.turn_path) and real(path, addr))
+  md, cs = model("laneChangeLeft"), car()
+  for _ in range(150):
+    r.step(0.01, md, cs)
+    assert beats(r) == ("left", None, False)
+  assert not r.sent
+  ok[0] = True
+  while not r.ctl.flash_lit:   # the marker is on disk, the first ON goes next step: a hold called off here lit nothing
+    assert beats(r)[1] is None
+    r.step(0.01, md, cs)
+  assert beats(r) == ("left", pytest.approx(r.t, abs=0.002), True)
+
+
+def test_the_beat_is_told_ahead_when_the_lever_hands_over(tmp_path):
+  r = turn_rig(tmp_path)
+  r.step(1.0)
+  for _ in range(130):
+    r.step(0.01, model(hold="left"), car(left=True))
+  assert r.ctl.turn_ready
+  ahead = 0
+  while not r.ctl.flash_lit:
+    r.step(0.01, model("laneChangeLeft"), car())
+    ahead += not r.ctl.flash_lit and beats(r)[1] is not None
+  assert ahead >= 5
+
+
+@pytest.mark.parametrize("frame", ["on", "off"])
+def test_a_link_lost_mid_flash_ends_the_beat(tmp_path, frame):
+  r = turn_rig(tmp_path)
+  r.step(1.0)
+  md, cs = model("laneChangeLeft"), car()
+  while r.sent.count(oc.TURN_ON["left"]) < 2:
+    r.step(0.01, md, cs)
+  r.raise_on.add(oc.TURN_ON["left"] if frame == "on" else oc.TURN_RELEASE)
+  r.ctl.next_connect = 0.0
+  while r.ctl.link is not None:
+    r.step(0.01, md, cs)
+  assert beats(r)[1] is None
+  r.fail_connect.add("*")
+  for _ in range(200):
+    r.step(0.01, md, cs)
+    assert beats(r)[1] is None
+  r.fail_connect.clear()
+  run_for(r, oc.TURN_RECONNECT_S + 2, md, cs)
+  assert beats(r)[1] is not None and r.t - 0.75 <= beats(r)[1] <= r.t + 0.36
+
+
+@pytest.mark.parametrize("off", [None, "TraversePassNudge", "LaneChangeBsmAbort", "ObdTurnSignalHold", "ObdControl"])
+def test_a_pass_proposal_taken_back_lights_no_more(tmp_path, off):
+  """A lane change that is over has its next flash when that is under 0.08 s away; a proposal taken back never does."""
+  r = turn_rig(tmp_path, params=dict(TraversePassNudge=True, LaneChangeBsmAbort=True))
+  r.step(1.0, model(), car())
+  md = model(hold="left")
+  md.meta.passSignalStartMonoTime = int(r.t * 1e9)
+  while not r.ctl.flash_lit:
+    r.step(0.01, md, car())
+  assert r.ctl.pass_signal and r.ctl.pass_ack
+  while r.ctl.flash_lit or r.ctl.turn_next - r.t > 0.07:
+    r.step(0.01, md, car())
+  was = r.sent.count(oc.TURN_ON["left"])
+  if off:
+    r.params.v[off] = False
+  for _ in range(100):
+    r.step(0.01, md if off else model(), car())
+  assert r.sent.count(oc.TURN_ON["left"]) == was and r.ctl.turn_side is None and beats(r)[1] is None
+  if off is None:   # the next plain lane change has its last flash again
+    while not r.ctl.flash_lit:
+      r.step(0.01, model("laneChangeLeft"), car())
+    while r.ctl.flash_lit or r.ctl.turn_next - r.t > 0.07:
+      r.step(0.01, model("laneChangeLeft"), car())
+    was = r.sent.count(oc.TURN_ON["left"])
+    run_for(r, 1.0, model(), car(), dt=0.01)
+    assert r.sent.count(oc.TURN_ON["left"]) == was + 1
+
+
 def test_the_board_may_go_on_by_itself_only_with_the_dongle_ready(tmp_path):
   def told(r):
     with open(r.ctl.status_path) as f:
