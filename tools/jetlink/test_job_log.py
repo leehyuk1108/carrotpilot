@@ -175,6 +175,63 @@ def test_the_job_may_make_the_folder_at_the_same_moment(tmp_path, messages, monk
   assert [path.name for path in tmp_path.iterdir()] == ['new']
 
 
+def test_a_folder_that_cannot_be_given_away_is_not_left_behind(tmp_path, messages, monkeypatch):
+  """The job writes there as the ordinary user. A folder of root would stop this one and all after it."""
+  def refuse(*_):
+    raise PermissionError(1, 'no')
+  monkeypatch.setattr(job_log.pwd, 'getpwnam', lambda name: job_log.pwd.getpwuid(os.getuid()))
+  chown = job_log.os.chown
+  monkeypatch.setattr(job_log.os, 'chown', refuse)
+  for left in ([], ['new']):
+    with job_log.Log(kernel=messages) as log:
+      log.open(tmp_path / 'new', ROOT)
+      log.add('start')
+      log.add('done')
+    assert not log.thread.is_alive() and sorted(path.name for path in tmp_path.iterdir()) == left
+    (tmp_path / 'new').mkdir(exist_ok=True)
+  given = []
+  monkeypatch.setattr(job_log.os, 'chown', lambda path, uid, gid: (given.append(uid), chown(path, uid, -1)))
+  with job_log.Log(kernel=messages) as log:
+    log.open(tmp_path / 'new', ROOT)
+    log.add('start')
+  assert given == [os.getuid()] * 2 and [line['event'] for line in lines(tmp_path / 'new', log)] == ['start']
+
+
+def test_a_file_of_another_boot_with_the_same_name_is_replaced(tmp_path, messages, monkeypatch):
+  monkeypatch.setattr(job_log.time, 'time', lambda: 100.5)
+  written(tmp_path, {'t': 5, 'event': 'done'}, name=f'100-{os.getpid()}', boot='before')
+  with job_log.Log(kernel=messages) as log:
+    log.open(tmp_path, ROOT)
+    log.add('start')
+  assert [line['event'] for line in lines(tmp_path, log)] == ['start']
+
+
+def test_the_kernel_is_asked_again_when_it_did_not_open(tmp_path, messages):
+  tries = []
+
+  def source():
+    tries.append(1)
+    return messages() if len(tries) > 2 else job_log.Kernel(lambda: (_ for _ in ()).throw(PermissionError(1, 'no')))
+  messages.say('usb 4-1: USB disconnect, device number 3')
+  with job_log.Log(kernel=source) as log:
+    log.open(tmp_path, ROOT)
+    log.add('start')
+    until(lambda: any(line['event'] == 'kernel' for line in lines(tmp_path, log)))
+  assert len(tries) == 3
+
+
+def test_what_was_before_the_job_is_counted_once(tmp_path, messages, monkeypatch):
+  monkeypatch.setattr(job_log, 'EARLY_MAX', 3)
+  monkeypatch.setattr(job_log.Kernel.lines, '__defaults__', (2,))  # It takes several goes to read all of it.
+  for number in range(9):
+    messages.say(f'usb 4-1: USB disconnect, device number {number}', time.monotonic() - 5)
+  with job_log.Log(kernel=messages) as log:
+    log.open(tmp_path, ROOT)
+    log.add('start')
+    until(lambda: any(line['event'] == 'kernel' for line in lines(tmp_path, log)))
+  assert [line['text'].split()[-1] for line in lines(tmp_path, log) if line['event'] == 'kernel'] == ['6', '7', '8']
+
+
 def test_a_strange_repository_has_no_commit(tmp_path):
   (tmp_path / '.git').mkdir()
   (tmp_path / '.git/HEAD').write_bytes(b'ref: refs/heads/\xff')

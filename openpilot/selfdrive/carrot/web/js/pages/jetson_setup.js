@@ -11,7 +11,7 @@ const JETSON_IMAGE_SEEN_KEY = "jetson_image_ready_seen";
 
 const jetsonSetup = {
   value: null, look: null, open: false, timer: null, loading: false, again: false, acting: "", failure: { disk: null, update: null, image: null },
-  checked: false, dismissed: "", blocked: "", log: null, logs: 0,
+  checked: false, dismissed: "", blocked: "", log: null, logs: 0, logAsked: "",
 };
 
 function jetsonSetupText(key, fallback = "", vars = null) {
@@ -115,16 +115,23 @@ function renderJetsonLog(log, job) {
   return [box, list];
 }
 
-/* The log of the job that the page tells about. Once is enough, unless the job was still writing its last lines. */
+/* The log of the job that the page tells about. Once is enough, unless the job was still writing its last lines. The page does not
+   wait for it: the error itself and what to do come first. */
 async function loadJetsonLog(job) {
   const name = job?.state === "error" ? job.log : null;
   if (!name) jetsonSetup.log = null;
-  else if (jetsonSetup.log?.name !== name || jetsonSetup.log.open) {
+  else if (jetsonSetup.logAsked !== name && (jetsonSetup.log?.name !== name || jetsonSetup.log.open)) {
+    jetsonSetup.logAsked = name;
     try {
       const { log } = await getJson(`${JETSON_SETUP_API}/log`);
-      jetsonSetup.log = log?.name === name ? log : null;  // Another job may have ended since.
-      if (jetsonSetup.log) jetsonSetup.logs += 1;  // Something new to draw
+      const now = jetsonSetup.value?.disk;
+      if (log?.name === name && now?.state === "error" && now.log === name) {  // Another job may have begun or ended since.
+        jetsonSetup.log = log;
+        jetsonSetup.logs += 1;  // Something new to draw
+        renderJetsonSetup();
+      }
     } catch {}  // Only more words for the error that is shown anyway. The next look asks again.
+    if (jetsonSetup.logAsked === name) jetsonSetup.logAsked = "";
   }
 }
 
@@ -413,7 +420,7 @@ async function refreshJetsonSetup() {
     jetsonSetup.value = value;
     jetsonSetup.blocked = "";
     if (value.look) jetsonSetup.look = value.look;
-    if (jetsonSetup.open) await loadJetsonLog(value.disk);
+    if (jetsonSetup.open) loadJetsonLog(value.disk);
     announceJetsonImage(value);
   } catch (error) {
     jetsonSetup.blocked = jetsonSetupBlocked(error);

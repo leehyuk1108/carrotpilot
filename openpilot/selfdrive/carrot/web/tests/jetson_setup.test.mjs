@@ -35,14 +35,16 @@ function page({ replies = [], accept = true, language = "ko" } = {}) {
     getUIText: (key, fallback = "", vars = null) => Object.entries(vars || {}).reduce((out, [k, v]) => out.replaceAll(`{${k}}`, String(v)), words[key] ?? fallback),
     setTimeout: (fn, ms) => { log.timers.push([fn, ms]); return log.timers.length; }, clearTimeout() {},
     copyToClipboard: async (text) => { log.copies.push(text); return !log.noCopy; },
-    getJson: async (url) => { log.gets.push(url); if (url.endsWith("/log")) return { ok: true, log: log.story }; const reply = replies.shift() ?? log.last; log.last = reply; if (reply instanceof Error) throw reply; return reply; },
+    getJson: async (url) => { log.gets.push(url); if (url.endsWith("/log")) { await log.slow; return { ok: true, log: log.story }; } const reply = replies.shift() ?? log.last; log.last = reply; if (reply instanceof Error) throw reply; return reply; },
     requestJson: async (url, options) => { log.posts.push(JSON.parse(options.body)); if (log.refuse) throw log.refuse; return { ok: true }; },
     localStorage: { getItem: (key) => kept.get(key) ?? null, setItem: (key, value) => kept.set(key, value), removeItem: (key) => kept.delete(key) },
     showAppToast: (message) => log.toasts.push(message),
     appConfirm: async (message, options) => { log.confirms.push([message, options]); return accept; },
   });
   vm.runInContext(read("js/pages/jetson_setup.js"), context);
-  return { context, element, log, words, settle: async () => { for (let i = 0; i < 20; i++) await null; } };
+  const settle = async () => { for (let i = 0; i < 20; i++) await null; };
+  const refresh = async () => { await context.refreshJetsonSetup(); await settle(); };  // The log comes a moment after it.
+  return { context, element, log, words, settle, refresh };
 }
 
 const image = { version: "20261223", download: 6.1e9, smallest: 3e10 };
@@ -394,13 +396,13 @@ test("a job that ended with an error shows what happened, step by step", async (
     { t: 60, event: "progress", stage: "write", done: 4.2e9, total: 1e10, rate: 3e6 }, { t: 61, event: "wait", reason: "offline" }, { t: 181, event: "go", waited: 120 },
     { t: 190, event: "retry", detail: "OSError: no" }, { t: 200, event: "kernel", text: "usb 4-1: USB disconnect" }, { t: 201, event: "brand-new" }, { t: 201, event: "less" },
     { t: 202, event: "error", code: "lost", detail: "[Errno 5]", stage: "write", done: 4.2e9, total: 1e10, where: "jetson_disk.py:1 x" }] };
-  const { context, element, log, settle } = page({ replies: [{ ...idle, disk: job, look }] });
+  const { context, element, log, settle, refresh } = page({ replies: [{ ...idle, disk: job, look }] });
   log.story = story;
   await settle();
   assert.ok(!log.gets.some((url) => url.endsWith("/log")));  // Only for someone who opened it
   vm.runInContext("jetsonSetup.open = true", context);
-  await context.refreshJetsonSetup();
-  await context.refreshJetsonSetup();
+  await refresh();
+  await refresh();
   assert.equal(log.gets.filter((url) => url.endsWith("/log")).length, 1);
   const panel = element("jetsonDiskPanel");
   const words = panel.words();
@@ -419,12 +421,12 @@ test("a job that ended with an error shows what happened, step by step", async (
 
 test("without a log, or while the page has another reason to tell, the page stays as it was", async () => {
   const job = { state: "error", code: "cut", disk: disk, version: image.version };
-  const { context, element, log } = page({ replies: [{ ...idle, disk: job, look }] });
+  const { context, element, log, settle, refresh } = page({ replies: [{ ...idle, disk: job, look }] });
   vm.runInContext("jetsonSetup.open = true", context);
-  await context.refreshJetsonSetup();
+  await refresh();
   assert.ok(!log.gets.some((url) => url.endsWith("/log")) && !element("jetsonDiskPanel").words().includes("멈추기까지의 기록"));
   log.last = { ...idle, disk: { ...job, log: "100-7" }, look };  // The file is gone.
-  await context.refreshJetsonSetup();
+  await refresh();
   assert.ok(!element("jetsonDiskPanel").words().includes("멈추기까지의 기록"));
   for (const language of ["ko", "en", "zh"]) {
     const words = strings(language);
@@ -435,45 +437,45 @@ test("without a log, or while the page has another reason to tell, the page stay
 test("the log on the page is that of the error above it", async () => {
   const job = (name, code) => ({ state: "error", code, log: name, disk, version: image.version });
   const story = (name, code, open = false) => ({ name, at: 1766600000, commit: "abcdef01", open, lines: [{ t: 0, event: "start", disk }, { t: 9, event: "error", code }] });
-  const { context, element, log, settle } = page({ replies: [{ ...idle, disk: job("100-7", "lost"), look }] });
+  const { context, element, log, settle, refresh } = page({ replies: [{ ...idle, disk: job("100-7", "lost"), look }] });
   const shown = () => element("jetsonDiskPanel").words();
   await settle();
   vm.runInContext("jetsonSetup.open = true", context);
   log.story = story("100-7", "lost");
-  await context.refreshJetsonSetup();
+  await refresh();
   assert.ok(shown().includes("오류: lost"));
   // The panel was closed while another job ended. Opening it draws the page before anything has been asked.
   vm.runInContext("jetsonSetup.open = false", context);
   log.last = { ...idle, disk: job("200-8", "download"), look };
-  await context.refreshJetsonSetup();
+  await refresh();
   vm.runInContext("jetsonSetup.open = true", context);
   context.renderJetsonSetup();
   assert.ok(!shown().includes("오류: lost") && !shown().includes("멈추기까지의 기록"));
-  await context.refreshJetsonSetup();  // The answer is still about the first one.
+  await refresh();  // The answer is still about the first one.
   assert.ok(!shown().includes("멈추기까지의 기록"));
   log.story = story("200-8", "download", true);  // The job still writes its last lines.
-  await context.refreshJetsonSetup();
+  await refresh();
   log.story = { ...story("200-8", "download"), lines: [...story("200-8", "download").lines, { t: 10, event: "kernel", text: "usb 4-1: USB disconnect" }] };
-  await context.refreshJetsonSetup();
+  await refresh();
   assert.ok(shown().includes("오류: download") && shown().includes("usb 4-1: USB disconnect"));
   // As many lines as before, but other ones: a long log is shown from its end.
   vm.runInContext("jetsonSetup.log.open = true", context);
   log.story = { ...log.story, open: false, lines: [...log.story.lines.slice(0, 2), { t: 11, event: "kernel", text: "usb 4-1: something else" }] };
-  await context.refreshJetsonSetup();
+  await refresh();
   assert.ok(shown().includes("usb 4-1: something else") && !shown().includes("USB disconnect"));
   const asked = log.gets.length;
-  await context.refreshJetsonSetup();
+  await refresh();
   assert.equal(log.gets.length, asked + 1);
 });
 
 test("a copy that did not work says so, and holds nothing a server said", async () => {
   const job = { state: "error", code: "unexpected", detail: "ValueError: https://demo.example/?sig=DEMO", log: "100-7", disk, version: image.version };
-  const { context, element, log, settle } = page({ replies: [{ ...idle, disk: job, look }] });
+  const { context, element, log, settle, refresh } = page({ replies: [{ ...idle, disk: job, look }] });
   log.story = { name: "100-7", at: 1766600000, commit: "abcdef01", open: false, lines: [{ t: 0, event: "start", disk }, { t: 9, event: "error", code: "unexpected", detail: "ValueError" }] };
   log.noCopy = true;
   await settle();
   vm.runInContext("jetsonSetup.open = true", context);
-  await context.refreshJetsonSetup();
+  await refresh();
   await element("jetsonDiskPanel").all().find((item) => item.textContent === "기록 복사").onclick();
   await settle();
   assert.ok(!log.copies[0].includes("DEMO") && log.copies[0].includes("ValueError"));
@@ -491,4 +493,29 @@ test("the shared copy tells whether it worked", async () => {
     return context.copyToClipboard("x");
   };
   assert.deepEqual([await run(true, true), await run(true, false), await run(false, true), await run(false, false), await run(false, null)], [true, false, true, false, false]);
+});
+
+test("the error is shown before its log has come, and a late log never belongs to another job", async () => {
+  const story = { name: "100-7", at: 1766600000, commit: "abcdef01", open: false, lines: [{ t: 0, event: "start", disk }, { t: 9, event: "error", code: "lost" }] };
+  const running = { state: "running", stage: "write", done: 1, total: 100, rate: 1, disk, version: image.version };
+  const { context, element, log, refresh, settle } = page({ replies: [{ ...idle, disk: running }] });
+  await settle();
+  vm.runInContext("jetsonSetup.open = true", context);
+  let arrive;
+  log.slow = new Promise((resolve) => { arrive = resolve; });
+  log.story = story;
+  log.last = { ...idle, disk: { ...running, state: "error", code: "lost", log: "100-7" }, look };
+  await refresh();
+  const words = () => element("jetsonDiskPanel").words();
+  assert.ok(words().includes("SSD 연결이 끊겼어요") && !words().includes("멈추기까지의 기록"));
+  await refresh();  // The page goes on, and does not ask twice for the same log.
+  assert.equal(log.gets.filter((url) => url.endsWith("/log")).length, 1);
+  log.last = { ...idle, disk: running };  // It was started again meanwhile.
+  await refresh();
+  arrive();
+  await settle();
+  assert.ok(!words().includes("멈추기까지의 기록") && vm.runInContext("jetsonSetup.log === null", context));
+  log.last = { ...idle, disk: { ...running, state: "error", code: "lost", log: "100-7" }, look };
+  await refresh();
+  assert.ok(words().includes("멈추기까지의 기록"));
 });

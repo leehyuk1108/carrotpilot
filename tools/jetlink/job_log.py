@@ -115,9 +115,11 @@ def commit(root):
 
 def give(path):
   """To the ordinary user of the comma, who runs Carrot Web. No change of the user: that would be for all threads of the job."""
-  with contextlib.suppress(LookupError, PermissionError):
+  try:
     user = pwd.getpwnam('comma')
-    os.chown(path, user.pw_uid, user.pw_gid)
+  except LookupError:  # Not on a comma
+    return
+  os.chown(path, user.pw_uid, user.pw_gid)
 
 
 class Kernel:
@@ -128,8 +130,10 @@ class Kernel:
       self.fd = source()
     except OSError:
       self.fd = None
+    self.more = False
 
   def lines(self, limit=RECORDS_MAX):
+    self.more = False
     for _ in range(limit if self.fd is not None else 0):
       try:
         record = os.read(self.fd, 8192)
@@ -144,6 +148,7 @@ class Kernel:
       with contextlib.suppress(ValueError, IndexError):
         if message:
           yield int(head.split(b',')[2]) / 1e6, message[0]
+    self.more = self.fd is not None
 
   def close(self):
     fd, self.fd = self.fd, None
@@ -166,7 +171,7 @@ class Log(Silent):
     self.clock, self.kernel_source = clock, kernel
     self.queue, self.end, self.closing, self.thread = queue.Queue(maxsize=500), None, False, None
     self.lines, self.often, self.heard, self.dirty = 0, 0, 0, False
-    self.held, self.closers = collections.deque(maxlen=HELD_MAX), []
+    self.early, self.held, self.closers = collections.deque(maxlen=EARLY_MAX), collections.deque(maxlen=HELD_MAX), []
 
   def open(self, state, root):
     self.begun = self.last = self.clock()
@@ -204,21 +209,24 @@ class Log(Silent):
     if not state.exists():  # In one step: the job may use the folder at any moment, as the other user.
       fresh = state.with_name(f'.{state.name}-{os.getpid()}')
       fresh.mkdir(mode=0o700)
-      give(fresh)
       try:
+        give(fresh)
         fresh.rename(state)
-      except OSError:  # The job has just made it and put something in.
+      except OSError:
         fresh.rmdir()
+        if not state.exists():  # Else the job has just made it and put something in. One that is not the user's would stop every job.
+          raise
     folder = state / FOLDER
     folder.mkdir(mode=0o700, exist_ok=True)
     give(folder)
     for old in sorted((path for path in folder.iterdir() if NAME.fullmatch(path.name)), key=lambda path: int(path.name.split('-')[0]))[:-(KEPT - 1)]:
       old.unlink()
-    self.fd = os.open(folder / name, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
+    (folder / name).unlink(missing_ok=True)  # Of another boot, when the clock went back
+    self.fd = os.open(folder / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_APPEND, 0o600)
     self.closers.append(lambda: os.close(self.fd))
     give(self.fd)
     self.kernel = self.kernel_source()
-    self.closers.append(self.kernel.close)
+    self.closers.append(lambda: self.kernel.close())
     entry = os.open(folder, os.O_RDONLY)
     self.closers.append(lambda: os.close(entry))
     with contextlib.suppress(OSError):
@@ -236,8 +244,8 @@ class Log(Silent):
         if self.end[0] == 'error' and self.kernel.fd is not None:
           time.sleep(LATE)
         self.listen()
-        for when, message in self.held:  # Over the limit, and still the ones that say the most
-          self.write('kernel', when, {'text': message})
+        self.tell(self.early)
+        self.tell(self.held)  # Over the limit, and still the ones that say the most
         self.sync()
     for close in self.closers:
       with contextlib.suppress(Exception):
@@ -273,17 +281,23 @@ class Log(Silent):
       self.last = when
 
   def listen(self):
-    early = collections.deque(maxlen=EARLY_MAX)
+    if self.kernel.fd is None:  # Perhaps it was opened while the job was the other user for a moment.
+      self.kernel = self.kernel_source()
     for when, message in self.kernel.lines():
       if when < self.begun:
         if when >= self.begun - BEFORE:
-          early.append((when, message))
+          self.early.append((when, message))
       elif self.heard < KERNEL_MAX:
         self.heard += 1
         self.write('kernel', when, {'text': message})
       else:
         self.held.append((when, message))
-    for when, message in early:
+    if not self.kernel.more:  # The whole time before the job was read.
+      self.tell(self.early)
+
+  def tell(self, messages):
+    while messages:
+      when, message = messages.popleft()
       self.write('kernel', when, {'text': message})
 
   def sync(self):
