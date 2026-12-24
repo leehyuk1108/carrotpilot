@@ -54,12 +54,14 @@ class Store:
 
   def has(self, piece):
     known = self.known.get(piece['packed_sha256'])
-    if self.strict or known is False:
-      return bool(known)
+    if known is False or self.strict and not known:
+      return False
     try:
       return self.path(piece).stat().st_size == piece['packed_size']
-    except OSError:
+    except FileNotFoundError:
       return False
+    except OSError:  # Nothing new about a copy that was read
+      return bool(known)
 
   def read(self, piece):
     return self.path(piece).read_bytes()

@@ -139,8 +139,9 @@ class Download:
       damaged = [piece for piece in pieces if self.quiet() and not self.store.right(piece, self.pace_reading)]
       if not damaged:
         return self.store.finish(self.release)
-      for piece in damaged:
-        self.store.drop(piece)
+      for piece in damaged:  # One failed read is no reason, and an SSD job that started meanwhile may count on this file.
+        if self.quiet() and not self.store.right(piece, self.pace_reading):
+          self.store.drop(piece)
 
   def quiet(self):
     """Not while the SSD is being written. That job reads the same files."""

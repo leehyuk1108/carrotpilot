@@ -729,17 +729,22 @@ class Job:
     return True
 
   def answer(self, pieces):
-    """The first of the missing pieces, from the server itself over the network of this moment. One that is written next is
-    returned. Any other goes to the copies and is read from there in its turn, because an attempt that is continued counts
-    on the order. True when nothing is missing. None when the download ahead of time has just stored it: look again."""
+    """The piece that is written first. When some are missing, the first of those has come from the server itself, over the
+    network of this moment. One that is not written first went to the copies, because an attempt that is continued counts on
+    the order. True without any pieces. None when the copies have changed meanwhile: look again."""
     missing = next((piece for piece in pieces if self.source.lacks([piece])), None)
-    if missing is None:
-      return True
-    def ask():
-      if self.source.store is not None and self.source.store.right(missing):
-        return None
-      return self.source.fetch(missing) if missing is pieces[0] else self.keep(missing)
-    return self.patiently(ask, lambda: self.source.lacks([missing]))
+    if missing is not None:
+      def ask():
+        if self.source.store is not None and self.source.store.right(missing):
+          return None
+        return self.source.fetch(missing) if missing is pieces[0] else self.keep(missing)
+      value = self.patiently(ask, lambda: self.source.lacks([missing]))
+      if value is not True:
+        return value
+    try:
+      return self.source.piece(pieces[0]) if pieces else True
+    except (Paused, *NETWORK_ERRORS):
+      return None
 
   def erase(self, pieces):
     """Nothing is erased before the server has just delivered one of the missing pieces. After every wait again: the comma can
@@ -748,12 +753,15 @@ class Job:
     ready, begun = [], False
     while True:
       ready.clear()
+      whole = not self.source.lacks(pieces)
       if not begun:
         ready.append(self.answer(pieces))
         if ready[0] is None:
           continue
         self.prepared()  # Everything that the comma has to write itself afterwards
       if self.gate(online=not begun and self.source.lacks(pieces), shed=ready.clear):
+        continue
+      if not begun and whole and self.source.lacks(pieces):  # The download ahead of time deleted one: nobody has asked the server yet.
         continue
       try:
         self.still()
@@ -992,7 +1000,7 @@ def forget(state, disk, table, owner=as_comma):
       folder, old = v3_usb.directory(state, name), None
       with contextlib.suppress(OSError, ValueError):  # An unreadable one may belong to another SSD. It stays.
         old = management.read_json(folder / 'disk.json') if name not in v3_usb.BOARDS else None
-      if old and (old.get('table'), old.get('size')) == (table, disk['size']):
+      if isinstance(old, dict) and (old.get('table'), old.get('size')) == (table, disk['size']):
         (folder / v3_usb.ERASED).touch(mode=0o600)
     erased = [folder for folder in (v3_usb.directory(state, name) for name in v3_usb.names(state)) if (folder / v3_usb.ERASED).exists()]
     for folder in erased[ERASED_KEPT:]:

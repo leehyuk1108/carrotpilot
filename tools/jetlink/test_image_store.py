@@ -597,6 +597,95 @@ def test_one_failed_read_does_not_throw_a_good_copy_away(image, stored, index):
   assert failed and not image.requests and image.content() == image.raw and stored.right(piece)
 
 
+def gone_after_reading(image, stored, index, when, spoil):
+  """The copies were all right when the job read them. Then something happens to one of them, before or after the first piece
+  was unpacked."""
+  piece, names, right = image.manifest['pieces'][index], {row['packed_sha256'] for row in image.manifest['pieces']}, stored.right
+  done = []
+
+  def read(row, *a):
+    value = right(row, *a)
+    names.discard(row['packed_sha256'])
+    if not names and when == 'early' and not done:
+      done.append(spoil(piece))
+    return value
+  stored.right, unpack = read, image.source.unpack
+
+  def unpacked(row, packed):
+    raw = unpack(row, packed)
+    if when == 'late' and not done:
+      done.append(spoil(piece))
+    return raw
+  image.source.unpack = unpacked
+  return done
+
+
+@pytest.mark.parametrize('when', ['early', 'late'])
+@pytest.mark.parametrize('index', [0, 2])
+@pytest.mark.parametrize('link', ['none', 'mobile', 'metered', 'wifi'])
+def test_a_copy_that_is_deleted_meanwhile_needs_the_server(image, stored, index, link, when):
+  now, asked, before = [0.], [], image.path.read_bytes()
+
+  def dead(url):
+    asked.append(url)
+    raise OSError('no uplink')
+  image.source = disk.Source(image.release, dead, stored)
+  done = gone_after_reading(image, stored, index, when, lambda piece: stored.path(piece).unlink())
+  with pytest.raises(disk.DiskError, match='download' if link == 'wifi' else 'waited'):
+    image.job(link=lambda: link, clock=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + 60)).write()
+  assert done and bool(asked) == (link == 'wifi') and image.path.read_bytes() == before
+
+
+@pytest.mark.parametrize('index', [0, 2])
+def test_a_copy_that_can_no_longer_be_looked_at_does_not_loop(image, stored, monkeypatch, index):
+  """Its size cannot be told any more, but it was read, and it can still be read."""
+  stat, broken = Path.stat, []
+
+  def failing(self, *a, **k):
+    if self in broken:
+      raise OSError(errno.EIO, 'I/O error')
+    return stat(self, *a, **k)
+  monkeypatch.setattr(Path, 'stat', failing)
+  image.source = disk.Source(image.release, image.open, stored)
+  image.requests.clear()
+  done = gone_after_reading(image, stored, index, 'early', lambda piece: broken.append(stored.path(piece)) or True)
+  job = image.job(link=lambda: 'none')
+  job.write()
+  job.verify()
+  assert done and not image.requests and image.content() == image.raw
+
+
+def test_the_first_piece_is_unpacked_before_anything_is_erased(image, stored):
+  """Its copy was right, and from then on it cannot be read. There is no network."""
+  now, before, read, broken = [0.], image.path.read_bytes(), stored.read, []
+
+  def failing(piece):
+    if piece in broken:
+      raise OSError(errno.EIO, 'I/O error')
+    return read(piece)
+  stored.read = failing
+  image.source = disk.Source(image.release, image.open, stored)
+  gone_after_reading(image, stored, 0, 'early', lambda piece: broken.append(piece) or True)
+  with pytest.raises(disk.DiskError, match='waited'):
+    image.job(link=lambda: 'none', clock=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + 60)).write()
+  assert broken and image.path.read_bytes() == before
+
+
+def test_one_failed_read_does_not_delete_what_was_downloaded(image, store):
+  store.ask(image.release)
+  world, right, failed = World(image, store), store.right, []
+
+  def once(piece, *a):
+    if not failed:
+      failed.append(piece)
+      return False
+    return right(piece, *a)
+  store.right = once
+  world.download.run()
+  names = [name for name in image.requests if name.endswith('.zst')]
+  assert failed and len(names) == len(set(names)) and store.complete(image.release)
+
+
 @pytest.mark.parametrize('limit', range(1, 12))
 def test_a_registration_that_does_not_fit_is_found_out_before(tmp_path, monkeypatch, limit):
   """A comma can also run out of files. A registration has eight at most, its folder included."""
