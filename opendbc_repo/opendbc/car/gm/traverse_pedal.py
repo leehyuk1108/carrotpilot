@@ -104,8 +104,13 @@ class TraversePedalTap:
 
   def observe(self, CC, CS) -> None:
     """Every controller frame: follows the stop, so a single frame of disengagement or of the ECM leaving its
-    standstill between two commands is not missed."""
-    if not CC.longActive:
+    standstill between two commands is not missed.
+
+    A start that waits for the plan (START_REQUEST_MIN_ACCEL) only follows a disengagement, whose single frame may never
+    reach this controller: it ends the stop's tap in the same way, so nothing is left for a later start of this stop
+    (Codex review 2026-12-24 R5)."""
+    waiting = CC.actuators.longControlState == LongCtrlState.starting and CC.actuators.accel < START_REQUEST_MIN_ACCEL
+    if not CC.longActive or waiting:
       self.moved_engaged = self.stop_ready = False
       self.commands = 0
       return
@@ -127,8 +132,7 @@ class TraversePedalTap:
     Only while LongControl is starting from the ECM's standstill after an engaged stop, with the wheels still and the
     pedal healthy, and never with the driver's gas or brake, the driver's hold, soft hold or the planner's start guard
     (a red light) holding the car."""
-    starting = CC.longActive and CC.actuators.longControlState == LongCtrlState.starting and \
-               CC.actuators.accel >= START_REQUEST_MIN_ACCEL
+    starting = CC.longActive and CC.actuators.longControlState == LongCtrlState.starting
     if (not self.stop_ready or not starting or self.strength <= 0 or self.commands >= TAP_MAX_COMMANDS or
         (self.commands > 0 and now_nanos - self.first_press_nanos >= TAP_MAX_NANOS) or stopping or manual_hold or
         start_guard or not pedal_ok or not CS.out.standstill or CS.pcm_acc_status != AccState.STANDSTILL or

@@ -243,9 +243,13 @@ def test_no_tap_until_setting_read_or_when_engaged_at_a_standstill():
 
 def test_no_tap_while_the_start_waits_for_the_plan():
   """longcontrol.py START_PLAN_MIN_ACCEL (2026-12-24): the state is starting, the request still the plan's."""
-  tap = stopped_engaged()
-  assert [press(tap, cc(accel=a)) for a in (-1.1, -0.1, 0., 0.1)] == [0.] * 4
-  assert press(tap) == PRESS  # the start itself
+  for accel in (-1.1, -0.1, 0., 0.1):
+    tap = stopped_engaged()
+    assert press(tap, cc(accel=accel)) == 0.
+    # the wait came from a disengagement this controller may have missed: no tap is left for this stop (Codex R5)
+    assert press(tap) == 0. and press(tap, cc(state="stopping")) == 0. and [press(tap) for _ in range(30)] == [0.] * 30
+    stopped_engaged(tap)  # driven and stopped again
+    assert press(tap) == PRESS
 
 
 def test_a_second_start_at_the_same_stop_shares_the_tap():
