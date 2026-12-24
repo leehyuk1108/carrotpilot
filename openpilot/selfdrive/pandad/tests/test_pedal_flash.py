@@ -753,6 +753,15 @@ def test_the_finished_one_goes_only_onto_the_pedal_that_was_measured(monkeypatch
     assert one(lambda t, silent=silent: None if t % (silent + .1) < silent else other) == ('other_pedal', [])
   assert one(lambda t: None if t % .5 < .3 else same)[1] == []   # never long enough in one piece
   assert one(lambda t: other if t % .4 < .02 else same) == ('other_pedal', [])
+  look = pedal_flash.blocked
+  for stall, erased in ((0., [1]), (.32, [])):   # right before it starts, and nobody knows what the pedal gives by now
+    def late(car, now, stall=stall):
+      code = look(car, now)
+      clock.now += stall if pedal_flash.read(pedal_flash.RECORD).get('state') == 'unfinished' else 0.
+      return code
+    monkeypatch.setattr(pedal_flash, 'blocked', late)
+    assert one(lambda t: same)[1] == erased
+  monkeypatch.setattr(pedal_flash, 'blocked', look)
   monkeypatch.setattr(pedal_flash, 'time', real)
   foot = iter(range(400, 0, -2))
   def lifted():

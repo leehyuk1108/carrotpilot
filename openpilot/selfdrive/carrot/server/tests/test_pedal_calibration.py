@@ -422,6 +422,57 @@ def test_no_frame_of_the_deepest_press_is_lost(monkeypatch):
   assert len(runner.deepest) == cal.OFTEN and runner.deepest[-1] == 2100
 
 
+def test_every_frame_is_taken_however_long_the_answer_takes(monkeypatch):
+  car, runner = make(monkeypatch)
+  monkeypatch.setattr(cal, 'READ_S', .1)
+  def ask():
+    time.sleep(.45)
+    return 'answer'
+  start = time.monotonic()
+  answer, frames = runner.meanwhile(ask)
+  times = [start, *(frame[0] for frame in frames), start + .45]
+  assert answer == 'answer' and max(b - a for a, b in itertools.pairwise(times)) < .1 and time.monotonic() - start < .7
+  with pytest.raises(OSError):
+    runner.meanwhile(lambda: open('/nowhere/at/all'))
+
+
+@pytest.mark.parametrize('always', [False, True])
+def test_a_press_nobody_saw_all_of_does_not_count(monkeypatch, always):
+  """The pedal says nothing for a moment on the way up again."""
+  car, runner = make(monkeypatch)
+  frames, silent, presses = car._frames, [], []
+  def holes(seconds):
+    found = frames(seconds)
+    if runner.data.get('step') == 'check_full' and runner.show.get('phase') == 'release' and (always or len(silent) < 1):
+      silent.append(1)
+      time.sleep(cal.THIN_S * 1.3)
+      found = [frame for frame in found if frame[1] != pedal_flash.SENSOR]
+    return found
+  monkeypatch.setattr(car, '_frames', holes)
+  hold = runner.hold
+  def count(*args, **more):
+    value = hold(*args, **more)
+    if runner.data['step'] == 'check_full' and len(args) == 5:
+      presses.append(1)
+    return value
+  monkeypatch.setattr(runner, 'hold', count)
+  runner.act('start')
+  view, _ = go(car, runner)
+  if always:
+    assert (view['step'], view['error']['code'], view['touched']) == ('check_full', 'lost', True)
+  else:
+    assert view['step'] == 'done' and len(presses) == 3
+
+
+def test_a_pedal_that_only_speaks_in_between_is_no_reason_to_stop_at_the_stock_one(monkeypatch):
+  car, runner = make(monkeypatch)
+  runner.data = {'step': 'stock_full'}
+  values = iter([{'high': 215., 'low': 107.}] * 2)
+  monkeypatch.setattr(runner, 'hold', lambda *args, **more: next(values))
+  monkeypatch.setattr(runner, 'release', lambda *args: setattr(runner, 'deepest', [57] * 5))
+  assert runner.full({'high': 48., 'low': 24.}, 165.)['high'] == 215.
+
+
 def test_a_position_needs_the_pedals_word_all_the_time(monkeypatch):
   car, runner = make(monkeypatch)
   monkeypatch.setattr(cal, 'THIN_S', .03)

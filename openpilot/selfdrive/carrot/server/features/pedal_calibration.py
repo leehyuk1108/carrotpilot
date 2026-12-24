@@ -6,10 +6,10 @@ the tables and has them flashed. One worker thread does the current step. What w
 closed, a restarted server or the ignition going off costs at most the step it was in.
 """
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from heapq import nlargest
 import hmac
-from itertools import pairwise
 import json
 import os
 from pathlib import Path
@@ -52,7 +52,8 @@ FULL_SAME = 3.        # two full presses
 REST_SAME = 2.
 SETTLE_S = 3.
 SILENT_S = 3.         # without an answer from the dongle
-THIN_S = 0.3          # so long without one of its 50 a second, and a position says too little about it
+THIN_S = 0.1          # so long without one of its 50 a second, and nobody knows how deep it was pressed meanwhile
+MISSED = 3            # presses like that
 GAP_S = 2.            # without a word from the pedal, and it may be another one
 LOST_S = 1.5          # without the car's gear and engine
 BACK_S = 75.          # until openpilot is back after a flash
@@ -407,6 +408,7 @@ class Calibration:
       if when - self.heard > GAP_S:
         self.same = None
       if pairs and when <= pairs[-1][0]:
+        self.holes += when - self.heard > THIN_S
         self.heard = when
     if pairs:
       self.pedal_at, self.pair = pairs[-1][0], pairs[-1][1:]
@@ -437,6 +439,24 @@ class Calibration:
     finally:
       over.set()
       thread.join()
+
+  def meanwhile(self, ask):
+    """What ask() returns, and all frames until then. The dongle may take longer than they wait for somebody to take them."""
+    over = threading.Event()
+
+    def take():
+      frames = self.eyes.frames(READ_S).result()
+      while not over.is_set():
+        frames += self.eyes.frames(READ_S / 5).result()
+      return frames
+
+    with ThreadPoolExecutor(1, 'pedal-take') as pool:
+      frames = pool.submit(take)
+      try:
+        answer = ask()
+      finally:
+        over.set()
+      return answer, frames.result()
 
   def fresh(self):
     """In P, engine off, and the pedal on the accelerator, from what comes only now."""
@@ -586,16 +606,14 @@ class Calibration:
     window, pairs = deque(), deque(maxlen=4000)
     answered = self.car_at = heard = time.monotonic()
     calm = last = None   # calm: since when the first sensor stands still, its least and its most, and how many
-    recent, thin = deque(maxlen=2), False
+    recent, holes, thin = deque(maxlen=2), self.holes, False
     stock = self.data['step'].startswith('stock')
     while True:
       self.alive()
       self.lend()
-      reading = self.eyes.frames(READ_S)   # both at the same time
       before = time.monotonic()
-      tracks = link.tracks()
-      now = time.monotonic()
-      new = self.look(reading.result())
+      (tracks, now), frames = self.meanwhile(lambda: (link.tracks(), time.monotonic()))
+      new = self.look(frames)
       pairs.extend(new)
       for pair in new:   # only on the way: a foot that rests somewhere adds nothing
         if not self.pairs or abs(pair[1] + pair[2] - sum(self.pairs[-1])) >= 4:
@@ -631,12 +649,15 @@ class Calibration:
       bottom = self.bottom if self.bottom is not None else tracks[0]
       if now - calm[0] > STUCK * HOLD_S and calm[3] > 2 * MIN_SAMPLES:
         if low <= calm[1] and calm[2] <= high:
-          raise CalError('lost', 'too few frames') if thin else CalError('curve', 'the second sensor does not stand still')
+          raise CalError('lost', 'frames are missing') if thin else CalError('curve', 'the second sensor does not stand still')
         if bottom + 0.4 * self.travel < calm[1] < low:
           raise CalError('travel', f'{calm[1]} of {low:.0f}')
         if phase == 'release' and calm[2] > high:
           raise CalError('rest', f'{last} instead of {high:.0f}')
       window.append(((before + now) / 2, *tracks))
+      if self.holes != holes and self.speaks():
+        holes, thin = self.holes, True
+        window.clear()
       if not low <= tracks[0] <= high:
         window.clear()
       while window and max(max(value[index] for value in window) - min(value[index] for value in window) for index in (1, 2)) > steady:
@@ -653,11 +674,15 @@ class Calibration:
         inside = [pair for pair in pairs if start <= pair[0] <= stop]
         if inside:
           value['x'] = [sum(pair[index] for pair in inside) / len(inside) for index in (1, 2)]
-        times = [start, *(pair[0] for pair in inside), min(stop, before + READ_S)]   # to where it was looked for
-        thin = self.data['step'].startswith(('raw', 'check')) and max(b - a for a, b in pairwise(times)) > THIN_S
-        if not thin:
+        if not self.speaks() or inside and max(inside[0][0] - start, stop - inside[-1][0]) <= THIN_S:
           return value
+        thin = True
 
+  def speaks(self):
+    """The comma pedal is on in this step, and every frame of it counts."""
+    return self.data['step'].startswith(('raw', 'check'))
+
+  holes = 0                   # times it said nothing for too long
   relation, jump = None, 0.   # of the two sensors, and how far they were off it
   bottom, travel = None, TRAVEL
   pairs = deque(maxlen=PAIRS)
@@ -678,16 +703,22 @@ class Calibration:
     """Presses to the floor until the two deepest agree. travel: how far that should be."""
     floor = FLOOR[self.data['step'].split('_')[0]]
     self.bottom, self.travel, self.count = rest['high'], travel, 0
-    found, self.deepest = [], []
+    found, averages, missed, self.deepest = [], [], 0, []
     while True:
-      done = 0.5 * min(1, len(found))
-      found.append(self.hold(rest['high'] + floor * travel, 255, STEADY, done, 0.5))
-      self.count = len(found)
+      done, holes = 0.5 * min(1, len(found)), self.holes
+      value = self.hold(rest['high'] + floor * travel, 255, STEADY, done, 0.5)
+      averages += [max(value['x'])] if 'x' in value else []
+      self.count = len(found) + 1
+      self.release(rest, min(1., 0.5 * self.count))
+      if self.holes != holes and self.speaks():   # it may have been pressed deeper than anybody saw: once more
+        self.count, missed = len(found), missed + 1
+        if missed > MISSED:
+          raise CalError('lost', 'frames are missing')
+        continue
+      found.append(value)
       found.sort(key=lambda value: -value['high'])
-      self.release(rest, min(1., 0.5 * len(found)))
       if len(found) > 1 and found[0]['high'] - found[1]['high'] <= FULL_SAME:
-        averages = [max(value['x']) for value in found if 'x' in value]
-        return {**found[0], **({'most': max(self.deepest[-1], *averages)} if self.deepest else {})}
+        return {**found[0], **({'most': max([self.deepest[-1], *averages])} if self.deepest else {})}
       if len(found) > 5:
         raise CalError('full')
 
@@ -839,7 +870,9 @@ class Calibration:
     self.relation = None
     if off:
       raise self.over('mismatch', 'check_rest' if set(off) == {'jump'} else 'measure', json.dumps(off))
-    codes = self.data['codes'] = self.scanner().codes()
+    link = self.scanner()
+    with self.watching():
+      codes = self.data['codes'] = link.codes()
     if set(codes) & PEDAL_CODES:   # the presses brought them
       raise self.over('codes_back', 'codes', ' '.join(codes))
     self.fresh()

@@ -284,8 +284,8 @@ class Link:
         self.car[address] = (since, data)
 
   def rested(self):
-    """The pedal that was measured gives what it gave."""
-    return not self.rest or self.calm is not None and self.calm[1] - self.calm[0] >= REST_HOLD_S
+    """The pedal that was measured gives what it gave, until now."""
+    return not self.rest or self.calm is not None and self.calm[1] - self.calm[0] >= REST_HOLD_S and time.monotonic() - self.calm[1] <= REST_GAP_S
 
   def check_car(self, key=None):
     """In P, engine off, enough battery. With a key also that this is the car for that image."""
