@@ -506,7 +506,7 @@ class Car:
 
 class Job:
   def __init__(self, disk, device, source, manifest=None, *, safe=car_off, link=network, data='wifi', in_p=lambda: False, publish=None,
-               prepared=None, erased=None, clock=time.monotonic, sleep=time.sleep):
+               prepared=None, erased=None, begun=None, clock=time.monotonic, sleep=time.sleep):
     self.disk, self.device, self.source, self.manifest = disk, device, source, manifest
     self.safe, self.link, self.in_p = safe, link, in_p
     self.refused = REFUSED[data]
@@ -514,6 +514,8 @@ class Job:
     self.publish_to = publish or (lambda value: None)
     self.prepared = prepared or (lambda: None)
     self.erased = erased or (lambda table: None)
+    self.begun = begun or (lambda: None)
+    self.touched = False  # From the first write on, until the SSD is whole
     self.stage, self.done, self.total, self.reason = 'check', 0, 0, None
     self.rate, self.samples = None, []
     self.stopping = False
@@ -790,6 +792,7 @@ class Job:
         continue  # Something happened to a copy meanwhile, and nobody has asked the server because of it yet.
       try:
         self.still()
+        self.touched = True
         self.device.erase_tables(self.marker())
         return ready.pop() if ready else True
       except Left:
@@ -804,6 +807,7 @@ class Job:
     self.read_copies([pieces[i] for i in todo])
     before = layout.parse(self.device.read(0, layout.HEAD))
     raw = self.erase([pieces[i] for i in todo])
+    self.begun()
     if before:
       with contextlib.suppress(OSError, ValueError):  # Only tidies up. The SSD is erased already and needs the rest.
         self.erased(before['guid'])
@@ -1096,21 +1100,34 @@ def save_status(value):
   temporary.replace(STATUS)
 
 
+def take_over():
+  """The first report has the number of the starter, which is gone by now. What keeps the comma on looks for a live process."""
+  with contextlib.suppress(OSError, ValueError, AttributeError):
+    value = json.loads(STATUS.read_text())
+    if value.get('state') == 'running':
+      save_status(value)
+
+
 def remember(value, owner=as_comma):
   """The status is in memory and gone after a restart of the comma. The page would then show an SSD without anything on it and
-  no reason. None forgets it."""
+  no reason. None forgets it. Only for a job that has erased its SSD: another one says nothing about the SSD that waits."""
   path = STATE / LAST
   with contextlib.suppress(OSError, LookupError), owner():  # Never a reason to stop the job
     if value is None:
       path.unlink(missing_ok=True)
-      return
-    STATE.mkdir(mode=0o700, exist_ok=True)
-    temporary = path.with_suffix('.tmp')
-    with temporary.open('w') as stream:
-      stream.write(json.dumps({**value, 'at': time.time()}))  # noqa: TID251 - read after a restart
-      stream.flush()
-      os.fsync(stream.fileno())
-    temporary.replace(path)
+    else:
+      STATE.mkdir(mode=0o700, exist_ok=True)
+      temporary = path.with_suffix('.tmp')
+      with temporary.open('w') as stream:
+        stream.write(json.dumps({**value, 'at': time.time()}))  # noqa: TID251 - read after a restart
+        stream.flush()
+        os.fsync(stream.fileno())
+      temporary.replace(path)
+    folder = os.open(STATE, os.O_RDONLY)  # The power can go at any moment.
+    try:
+      os.fsync(folder)
+    finally:
+      os.close(folder)
 
 
 def source_for(release):
@@ -1221,9 +1238,10 @@ def only_one():
 
 def execute(name, token, data, in_p_at=None, version=None):
   """The transient service itself."""
-  job, device, begun = None, None, False
+  job, device = None, None
   with only_one(), Car(in_p_at is not None, in_p_at=in_p_at) as car:  # In this order: a second one must not end the first one's request.
     try:
+      take_over()
       release = load_release()
       if release is None or release['version'] != version:  # An update of the comma came between the yes and this.
         raise DiskError('version')
@@ -1236,23 +1254,23 @@ def execute(name, token, data, in_p_at=None, version=None):
       if fingerprint(disk, device.read(0, layout.HEAD)) != token:
         raise DiskError('changed')
       job = Job(disk, device, source_for(release), safe=car.ready, in_p=lambda: car.in_p, data=data, publish=save_status,
-                prepared=lambda: room(STATE), erased=lambda table: forget(STATE, disk, table))
+                prepared=lambda: room(STATE), erased=lambda table: forget(STATE, disk, table),
+                begun=lambda: remember({'disk': {k: disk[k] for k in ('vendor', 'model', 'size')}, 'version': version, 'state': 'running'}))
 
       def stop(*_):
         job.stopping = True
       signal.signal(signal.SIGTERM, stop)
       signal.signal(signal.SIGINT, stop)
       job.prepare()
-      begun = True  # From here on the SSD can end up without a table.
-      remember({'disk': {k: disk[k] for k in ('vendor', 'model', 'size')}, 'version': version, 'state': 'running'})
       job.write()
       job.verify()
       paired = finish(job, path, STATE)
+      job.touched = False
+      remember(None)
       device.close()
       detach(disk)
       image_store.Store().cancel()  # A download that still runs has no use any more.
       job.publish('done', force=True, paired=paired)
-      remember(None)
     except Cancelled:
       job.reason = None
       job.publish('cancelled', force=True)
@@ -1264,9 +1282,9 @@ def execute(name, token, data, in_p_at=None, version=None):
         base = {'disk': {k: job.disk[k] for k in ('vendor', 'model', 'size')}, 'version': job.source.release['version'], 'stage': job.stage,
                 'done': job.done, 'total': job.total}
       failed = {**base, 'state': 'error', 'code': code, 'detail': detail[-300:]}
-      save_status(failed)
-      if begun:
+      if job is not None and job.touched:
         remember(failed)
+      save_status(failed)
       raise SystemExit(1) from error
     finally:
       if device is not None:

@@ -69,7 +69,7 @@ def last():
     if not value or abs(time.time() - value['at']) > LAST_DAYS * 86400:  # noqa: TID251 - over a restart
       return None
     if value['state'] == 'running':
-      return {**value, 'state': 'error', 'code': 'power'}
+      return {**value, 'state': 'error', 'code': 'cut'}  # Nobody wrote why: the comma turned off, or only the job ended.
     return value if value['state'] == 'error' else None
   except (KeyError, TypeError):
     return None

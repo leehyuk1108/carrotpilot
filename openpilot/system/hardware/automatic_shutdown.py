@@ -11,15 +11,20 @@ MAX_SAMPLE_AGE_S = 1.5
 LOW_VOLTAGE_KEY = "LowVoltageShutdown"   # volts, set in the web settings
 LOW_VOLTAGE_MV = 11000                   # its default
 LOW_VOLTAGE_MIN_MV, LOW_VOLTAGE_MAX_MV = 10500, 12500
+JETSON_DISK_START_S = 20
 
 
-def jetson_disk_running(status=Path("/dev/shm/hl-jetson-disk.json"), proc=Path("/proc")):
+def jetson_disk_running(status=Path("/dev/shm/hl-jetson-disk.json"), proc=Path("/proc"), clock=time.monotonic):
   """tools/jetlink/jetson_disk.py is making a Jetson SSD on the USB port. Powering off or restarting by itself then leaves an
-  SSD that starts nothing. The process is checked too: a report that a killed job left behind keeps nothing awake."""
+  SSD that starts nothing. The process is checked too: a report that a killed job left behind keeps nothing awake. Only a new
+  report counts without one: its writer has just started the service, which is about to take over."""
   try:
     value = json.loads(status.read_text())
-    return (value["state"] in ("running", "paused") and type(value["pid"]) is int and
-            b"jetson_disk.py" in (proc / str(value["pid"]) / "cmdline").read_bytes())
+    if value["state"] not in ("running", "paused") or type(value["pid"]) is not int:
+      return False
+    if 0 <= clock() - value["updated"] < JETSON_DISK_START_S:
+      return True
+    return b"jetson_disk.py\0run\0" in (proc / str(value["pid"]) / "cmdline").read_bytes()
   except (OSError, ValueError, KeyError, TypeError):
     return False
 

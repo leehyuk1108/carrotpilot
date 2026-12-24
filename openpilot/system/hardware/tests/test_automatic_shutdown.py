@@ -312,17 +312,29 @@ def test_invalid_request_does_not_notify():
 
 
 def test_only_a_live_ssd_job_counts(tmp_path):
-  status, proc = tmp_path / "disk.json", tmp_path / "proc"
-  assert not jetson_disk_running(status, proc)
+  status, proc, now = tmp_path / "disk.json", tmp_path / "proc", [1000.]
+
+  def running():
+    return jetson_disk_running(status, proc, lambda: now[0])
+  assert not running()
   (proc / "41").mkdir(parents=True)
   (proc / "41/cmdline").write_bytes(b"python3\0/data/openpilot/tools/jetlink/jetson_disk.py\0run\0")
+  other = proc / "43"
+  other.mkdir()
+  (other / "cmdline").write_bytes(b"python3\0/data/openpilot/tools/jetlink/jetson_disk.py\0status\0")
   for state, pid, expected in (("running", 41, True), ("paused", 41, True), ("done", 41, False), ("error", 41, False), ("cancelled", 41, False),
-                               ("running", 42, False), ("running", None, False), ("running", "41", False)):
-    status.write_text(json.dumps({"state": state, "pid": pid}))
-    assert jetson_disk_running(status, proc) is expected
-  status.write_text(json.dumps({"state": "running", "pid": 41}))
+                               ("running", 42, False), ("running", 43, False), ("running", None, False), ("running", "41", False)):
+    status.write_text(json.dumps({"state": state, "pid": pid, "updated": 900.}))
+    assert running() is expected
+  # The starter wrote this and is gone. The service has not written yet, and gets 20 s for it.
+  status.write_text(json.dumps({"state": "running", "pid": 42, "updated": 1000.}))
+  for at, expected in ((1000., True), (1019.9, True), (1020., False), (999., False)):
+    now[0] = at
+    assert running() is expected
+  now[0] = 1100.
+  status.write_text(json.dumps({"state": "running", "pid": 41, "updated": 1000.}))
   (proc / "41/cmdline").write_bytes(b"another program\0")   # the number was given to another process
-  assert not jetson_disk_running(status, proc)
-  for damaged in ("{", "[]", "null", "{}"):
+  assert not running()
+  for damaged in ("{", "[]", "null", "{}", '{"state": "running", "pid": 41}', '{"state": "running", "pid": 41, "updated": "x"}'):
     status.write_text(damaged)
-    assert not jetson_disk_running(status, proc)
+    assert not running()

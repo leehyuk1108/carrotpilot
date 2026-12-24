@@ -161,7 +161,7 @@ def test_a_job_that_the_comma_turned_off_in_is_told_after_it_is_on_again(paths):
   assert setup.job('disk', paths) is None
   value = {'state': 'running', 'disk': {'model': 'SSD'}, 'version': '1', 'at': time.time() - 3600}  # noqa: TID251
   kept.write_text(json.dumps(value))
-  assert setup.job('disk', paths)['code'] == 'power' and setup.job('disk', paths)['state'] == 'error'
+  assert setup.job('disk', paths)['code'] == 'cut' and setup.job('disk', paths)['state'] == 'error'
   assert setup.job('update', paths) is None
   kept.write_text(json.dumps({**value, 'state': 'error', 'code': 'lost'}))
   assert setup.job('disk', paths)['code'] == 'lost'

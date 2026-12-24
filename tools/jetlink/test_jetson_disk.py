@@ -1665,9 +1665,13 @@ def service(prepared, monkeypatch, tmp_path):
   monkeypatch.setattr(disk, 'fingerprint', lambda *_: 'b' * 32)
   monkeypatch.setattr(disk, 'detach', lambda *_: None)
   monkeypatch.setattr(disk, 'smallest_disk', lambda manifest: 0)
-  device = disk.Device
-  monkeypatch.setattr(disk, 'Device', lambda path, *args, **kw: device(found.path, writable=True))
-  monkeypatch.setattr(disk.remember, '__defaults__', (contextlib.nullcontext,))
+  for name in ('remember', 'room'):
+    monkeypatch.setattr(getattr(disk, name), '__defaults__', (contextlib.nullcontext,))
+
+  class Device(disk.Device):
+    def __init__(self, path, **kw):
+      super().__init__(found.path, **kw)
+  monkeypatch.setattr(disk, 'Device', Device)
 
   class Job(disk.Job):
     def __init__(self, *args, **kw):
@@ -1681,41 +1685,99 @@ def service(prepared, monkeypatch, tmp_path):
   return found
 
 
+def ends(monkeypatch, name, error):
+  """The job really runs until this step of it."""
+  def step(job, *_):
+    raise error
+  monkeypatch.setattr(disk.Job, name, step)
+
+
+def kept(service):
+  return json.loads(service.last.read_text()) if service.last.exists() else None
+
+
 def test_a_job_that_a_power_cut_ended_is_still_known_afterwards(service, monkeypatch):
-  seen = []
-  monkeypatch.setattr(disk.Job, 'write', lambda job: seen.append(json.loads(service.last.read_text())))
-  monkeypatch.setattr(disk.Job, 'verify', lambda job: None)
+  seen, verify = [], disk.Job.verify
+  monkeypatch.setattr(disk.Job, 'verify', lambda job: (seen.append(kept(service)), verify(job)))
   monkeypatch.setattr(disk, 'finish', lambda *_, **__: 'disk-1')
   service.go()
   assert seen[0]['state'] == 'running' and seen[0]['disk'] == {k: INFO[k] for k in ('vendor', 'model', 'size')} and seen[0]['at'] > 1e9
-  assert not service.last.exists()  # Finished: nothing to tell any more.
-
-
-def test_a_job_that_erased_nothing_leaves_nothing_to_tell(service, monkeypatch):
-  monkeypatch.setattr(disk, 'smallest_disk', lambda manifest: 1 << 60)
-  with pytest.raises(SystemExit):
-    service.go()
-  assert json.loads(disk.STATUS.read_text())['code'] == 'small' and not service.last.exists()
+  assert kept(service) is None and json.loads(disk.STATUS.read_text())['state'] == 'done'  # Nothing to tell any more
 
 
 def test_the_reason_of_a_failed_job_is_kept_and_only_the_owners_stop_removes_it(service, monkeypatch):
-  def lost(job):
-    raise disk.DiskError('lost')
-  monkeypatch.setattr(disk.Job, 'write', lost)
+  ends(monkeypatch, 'fetch_all', disk.DiskError('lost'))
   with pytest.raises(SystemExit):
     service.go()
-  kept = json.loads(service.last.read_text())
-  assert kept['state'] == 'error' and kept['code'] == 'lost' and json.loads(disk.STATUS.read_text())['code'] == 'lost'
-
-  def stopped(job):
-    raise disk.Cancelled
-  monkeypatch.setattr(disk.Job, 'write', stopped)
+  assert kept(service)['state'] == 'error' and kept(service)['code'] == json.loads(disk.STATUS.read_text())['code'] == 'lost'
+  ends(monkeypatch, 'fetch_all', disk.Cancelled())
   service.go()   # systemd stops it like this when the comma turns off, too
-  assert json.loads(service.last.read_text())['state'] == 'running'
+  assert kept(service)['state'] == 'running'
   monkeypatch.setattr(disk, 'running', lambda: True)
   monkeypatch.setattr(disk, 'run', lambda *_, **__: None)
   disk.cancel()
-  assert not service.last.exists()
+  assert kept(service) is None
+
+
+@pytest.mark.parametrize('how', ['small', 'download', 'storage'])
+def test_a_job_that_erased_nothing_leaves_the_reason_of_the_ssd_that_waits(service, monkeypatch, how):
+  service.last.parent.mkdir(exist_ok=True)
+  service.last.write_text('{"code": "lost"}')
+  monkeypatch.setattr(disk.Device, 'erase_tables', lambda *_: pytest.fail('nothing is erased'))
+  if how == 'small':
+    monkeypatch.setattr(disk, 'smallest_disk', lambda manifest: 1 << 60)
+  elif how == 'download':
+    ends(monkeypatch, 'answer', disk.DiskError('download'))
+  else:
+    monkeypatch.setattr(disk, 'room', lambda *_: (_ for _ in ()).throw(disk.DiskError('storage')))
+  with pytest.raises(SystemExit):
+    service.go()
+  assert json.loads(disk.STATUS.read_text())['code'] == how and kept(service) == {'code': 'lost'}
+
+
+def test_an_ssd_that_failed_in_the_middle_of_the_erasing_is_kept_too(service, monkeypatch):
+  monkeypatch.setattr(disk.Device, 'erase_tables', lambda *_: (_ for _ in ()).throw(disk.DiskError('lost')))
+  with pytest.raises(SystemExit):
+    service.go()
+  assert kept(service)['code'] == 'lost'
+
+
+def test_the_last_report_does_not_depend_on_the_one_in_memory(service, monkeypatch):
+  report = disk.save_status
+
+  def full(value):
+    if value['state'] in ('error', 'done'):
+      raise OSError(28, 'full')
+    report(value)
+  monkeypatch.setattr(disk, 'save_status', full)
+  fetch_all = disk.Job.fetch_all
+  ends(monkeypatch, 'fetch_all', disk.DiskError('lost'))
+  with pytest.raises(OSError):
+    service.go()
+  assert kept(service)['code'] == 'lost'
+  monkeypatch.setattr(disk.Job, 'fetch_all', fetch_all)
+  monkeypatch.setattr(disk, 'finish', lambda *_, **__: 'disk-1')
+  with pytest.raises(OSError):
+    service.go()
+  assert kept(service) is None  # That SSD is whole.
+
+
+def test_the_service_takes_the_report_over_before_it_looks_at_the_disk(service, monkeypatch):
+  """What keeps the comma on asks whether the process of the report lives. The starter's does not."""
+  disk.STATUS.write_text(json.dumps({'state': 'running', 'stage': 'check', 'pid': 1, 'updated': 0., 'version': '1'}))
+
+  def look(*_):
+    value = json.loads(disk.STATUS.read_text())
+    assert value['pid'] == disk.os.getpid() and value['updated'] > 0 and value['stage'] == 'check'
+    raise disk.DiskError('not-usb')
+  monkeypatch.setattr(disk, 'choose', look)
+  with pytest.raises(SystemExit):
+    service.go()
+  assert json.loads(disk.STATUS.read_text())['code'] == 'not-usb'
+  for value in ('{"state": "error"}', '[]', '{'):
+    disk.STATUS.write_text(value)
+    disk.take_over()
+    assert disk.STATUS.read_text() == value
 
 
 def test_a_full_or_read_only_data_partition_does_not_stop_a_job(service, monkeypatch, tmp_path):

@@ -50,7 +50,7 @@ function jetsonDiskHolds(entry) {
   if (found.jetson) return jetsonSetupText("disk_holds_jetson", "Holds a Jetson system now. Making the SSD erases it and installs a new one");
   if (found.unfinished) return found.resumes ? jetsonSetupText("disk_holds_unfinished", "This SSD was not finished. Start again and it continues")
     : jetsonSetupText("disk_holds_unfinished_old", "This SSD was not finished. Start again to make it anew");
-  if (!found.partitions?.length) return jetsonSetupText("disk_holds_nothing", "This SSD is empty");
+  if (!found.partitions?.length) return jetsonSetupText("disk_holds_nothing", "No partitions found. A new SSD can be used as it is. One that was used before may still hold data");
   const names = found.partitions.slice(0, 3).map((part) => [part.name, jetsonSetupBytes(part.size)].filter(Boolean).join(" ")).join(", ");
   return jetsonSetupText("disk_holds", "{count} partitions on it: {names}", { count: found.partitions.length, names });
 }
@@ -215,7 +215,11 @@ function renderJetsonDiskPanel(panel) {
     nodes.push(steps);
   } else if (view.kind !== "idle") {
     nodes.push(jetsonSetupElement("strong", view.kind === "error" ? "jetson-setup__title jetson-setup__title--error" : "jetson-setup__title", view.title));
-    if (view.kind === "cancelled" || view.disk) nodes.push(jetsonSetupElement("p", "", text("disk_resume", "Starting again with the same SSD continues where it stopped.")));
+    // An SSD that was not finished says itself, below, whether it continues. This is for when that SSD is not here.
+    if (view.disk && !look?.disks?.some((entry) => entry.contents?.unfinished)) {
+      nodes.push(jetsonSetupElement("p", "", text("disk_was", "It was this SSD: {name}", { name: jetsonDiskName(view.disk) })));
+      if (!look?.image || value.disk.version === look.image.version) nodes.push(jetsonSetupElement("p", "", text("disk_resume", "Starting again with the same SSD continues where it stopped.")));
+    }
   }
   if (value?.image) nodes.push(renderJetsonImage(jetsonImageView(value, failure.image), view.kind === "done"));
   if (view.kind === "idle") {

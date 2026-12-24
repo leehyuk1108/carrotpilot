@@ -101,22 +101,39 @@ test("an SSD that was not finished says so and is not called empty", () => {
     assert.equal(holds({ unfinished: true, resumes: true }), words.jetson_disk_holds_unfinished);
     assert.equal(holds({ unfinished: true, resumes: false }), words.jetson_disk_holds_unfinished_old);
     assert.equal(new Set([holds({}), holds({ unfinished: true, resumes: true }), holds({ unfinished: true })]).size, 3);
-    assert.ok(words.jetson_disk_error_power);
+    assert.ok(words.jetson_disk_error_cut);
   }
 });
 
-test("a job that a power cut ended is told with its reason, and the SSD can be made again", async () => {
-  const unfinished = { ...disk, contents: { table: "none", jetson: false, partitions: [], unfinished: true, resumes: true } };
-  const { context, element, settle } = page({ replies: [
-    { ...idle, disk: { state: "error", code: "power", disk: { vendor: "Samsung", model: "SSD 980", size: disk.size }, version: image.version } },
-    { ...idle, look: { ...look, disks: [unfinished] } }] });
-  await settle();
-  context.toggleJetsonDisk();
-  await settle();
-  const panel = element("jetsonDiskPanel");
-  assert.match(panel.words(), /만들다 멈춘 SSD예요/);
-  assert.doesNotMatch(panel.words(), /비어 있는/);
-  assert.equal(panel.all().find((item) => item.textContent === "젯슨 SSD로 만들기").disabled, false);
+test("a job from before the comma was off is told, and only one place says whether the SSD continues", async () => {
+  const last = { state: "error", code: "cut", disk: { vendor: "Samsung", model: "SSD 980", size: disk.size }, version: image.version };
+  const none = { table: "none", jetson: false, partitions: [] };
+  const shown = async (disks, version = image.version) => {
+    const answer = { ...idle, disk: { ...last, version }, look: { ...look, disks } };
+    const { context, element, settle } = page({ replies: [{ ...idle, disk: { ...last, version } }, answer] });
+    await settle();
+    context.toggleJetsonDisk();
+    await settle();
+    const panel = element("jetsonDiskPanel");
+    assert.match(panel.words(), /끝나기 전에 멈췄어요/);
+    for (const button of panel.all().filter((item) => item.textContent === "젯슨 SSD로 만들기")) assert.equal(button.disabled, false);
+    return panel.words();
+  };
+  const goesOn = /하던 데서 이어서/g;
+  let words = await shown([{ ...disk, contents: { ...none, unfinished: true, resumes: true } }]);
+  assert.equal(words.match(goesOn).length, 1);
+  assert.match(words, /만들다 멈춘 SSD예요/);
+  words = await shown([{ ...disk, contents: { ...none, unfinished: true, resumes: false } }], "older");
+  assert.doesNotMatch(words, goesOn);
+  assert.match(words, /처음부터/);
+  // Not plugged in, or another one is: which SSD it was.
+  words = await shown([]);
+  assert.match(words, /만들던 SSD: Samsung SSD 980/);
+  assert.equal(words.match(goesOn).length, 1);
+  assert.doesNotMatch(await shown([], "older"), goesOn);
+  words = await shown([{ ...disk, contents: none }]);
+  assert.match(words, /만들던 SSD: Samsung SSD 980/);
+  assert.match(words, /자료가 남아 있을 수 있어요/);
 });
 
 test("making a disk asks first, names it, and sends the exact disk that was shown", async () => {
@@ -209,7 +226,7 @@ test("the end of a job tells what to do next, and a failure says why", async () 
   await settle();
   assert.match(element("jetsonDiskPanel").words(), /젯슨에 끼워 주세요/);
   assert.match(context.jetsonDiskView({ disk: { state: "error", code: "lost" } }, null, null).title, /^SSD 연결이 끊겼어요\. 케이블을 확인하고 다시 꽂아 주세요\. .*USB 전원/);
-  assert.equal(context.jetsonDiskView({ disk: { state: "error", code: "power" } }, null, null).title, "만드는 중에 콤마가 꺼졌어요");
+  assert.equal(context.jetsonDiskView({ disk: { state: "error", code: "cut" } }, null, null).title, "끝나기 전에 멈췄어요. 만드는 중에 콤마가 꺼졌을 수 있어요");
   assert.match(context.jetsonDiskView({ disk: { state: "error", code: "unexpected", detail: "OSError: x" } }, null, null).title, /알 수 없는 문제가 생겼어요 \(OSError: x\)/);
   assert.match(context.jetsonDiskView({ disk: { state: "error", code: "brand-new", detail: "why" } }, null, null).title, /알 수 없는 문제가 생겼어요 \(why\)/);
 });
