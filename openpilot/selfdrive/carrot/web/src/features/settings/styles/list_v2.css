@@ -1238,8 +1238,9 @@
   outline-offset: 2px;
 }
 
-/* a real minus sign in the sheet (the shared control writes a hyphen) */
+/* a real minus sign in the sheet (the shared control writes a hyphen, which keeps an empty grid row under it) */
 .setting-sheet__control--stepper .setting-value-arrow--prev {
+  align-content: center;
   font-size: 0;
 }
 
