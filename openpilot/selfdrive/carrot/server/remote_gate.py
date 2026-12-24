@@ -63,6 +63,8 @@ REMOTE_ROUTES: dict[tuple[str, str], str] = {
   ("GET", "/api/dashcam/routes"): READ,
   ("GET", "/api/dashcam/recent"): READ,
   ("GET", "/api/dashcam/segments/{route}"): READ,
+  # What came up in a drive: alert texts and times, no position. The logs are read only while the car is parked or off.
+  ("GET", "/api/dashcam/timeline/{route}"): READ,
   # Video is a remux of the small qcamera file (no re-encode) and thumbnails a single frame: fine while driving.
   # Previews re-encode (360p, 4 fps), so they stay offroad.
   ("GET", "/api/dashcam/thumbnail/{segment}"): READ,

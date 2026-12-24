@@ -127,6 +127,7 @@ def build_app(tmp_path, store):
   app.router.add_get("/api/web_settings", web_settings)
   app.router.add_post("/api/web_settings", web_settings_post)
   app.router.add_get("/api/dashcam/preview/{segment}", ok)
+  app.router.add_get("/api/dashcam/timeline/{route}", ok)
   app.router.add_post("/api/dashcam/upload/start", ok)
   app.router.add_post("/api/dashcam/upload/test", upload_test)
   app.router.add_get("/api/dashcam/upload/job", upload_job)
@@ -364,6 +365,8 @@ def test_param_writes_need_origin_and_catalog_name_and_work_while_driving(tmp_pa
       assert (await post("LatSmoothSec")).status == 200, "settings change while driving too"
       assert (await post("Rc2RemoteControl")).status == 403, "control-path keys stay refused while driving"
       assert (await c.get("/api/dashcam/preview/x--0", headers=rh(cookie=token))).status == 409, "re-encoding stays offroad"
+      assert (await c.get("/api/dashcam/timeline/x", headers=rh(cookie=token))).status == 200, "the logs page's marks"
+      assert (await c.get("/api/dashcam/timeline/x", headers=rh())).status in (401, 403), "only with a session"
       r = await c.get("/api/dashcam/video/x--0", headers=rh(cookie=token))
       assert r.status == 200, "video (remux) plays while driving"
       r.close()

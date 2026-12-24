@@ -398,7 +398,8 @@ async def api_dashcam_timeline(request: web.Request) -> web.Response:
       return web.json_response({"ok": False, "error": "route not found"}, status=404)
     return web.json_response(payload, headers={"Cache-Control": "no-store"})
   except Exception as e:
-    return web.json_response({"ok": False, "error": str(e)}, status=500)
+    print(f"[dashcam] timeline failed: {e!r}", flush=True)
+    return web.json_response({"ok": False, "error": "could not read the drive"}, status=500)     # remote pages get this too
 
 
 async def api_dashcam_recent_segments(request: web.Request) -> web.Response:
