@@ -720,11 +720,15 @@ class Job:
       self.patiently(lambda piece=piece: self.keep(piece), lambda piece=piece: self.source.lacks([piece]))
 
   def keep(self, piece):
-    """From the server into the copies on the comma. False when the download ahead of time was faster."""
+    """From the server into the copies on the comma. False when the download ahead of time was faster. When the comma has no
+    room for it, it is asked for again in its turn: the SSD does not need these copies."""
     if not self.source.lacks([piece]):
       return False
     store = self.source.store
-    store.save(piece, self.source.blocks(store.path(piece).name, piece['packed_size']))
+    packed = self.source.get(store.path(piece).name, piece['packed_size'])
+    self.source.unpack(piece, packed)
+    with contextlib.suppress(OSError):
+      store.save(piece, [packed])
     return True
 
   def answer(self, pieces):
@@ -740,28 +744,39 @@ class Job:
       return self.source.fetch(missing) if self.source.lacks([missing]) else None
     return self.patiently(ask, lambda: self.source.lacks([missing]))
 
+  def erase(self, pieces):
+    """Nothing is erased before the server has just delivered one of the missing pieces. After every wait again: the comma can
+    be somewhere else by then, on a Wi-Fi that leads nowhere. Once the first table is gone there is no old system to keep, and
+    the other one has to go too, whatever the server does. Returns what answer() did."""
+    ready, begun = [], False
+    while True:
+      ready.clear()
+      if not begun:
+        ready.append(self.answer(pieces))
+        if ready[0] is None:
+          continue
+      if self.gate(online=not begun and self.source.lacks(pieces), shed=ready.clear):
+        continue
+      try:
+        self.still()
+        self.device.erase_tables(self.marker())
+        return ready.pop() if ready else True
+      except Left:
+        begun = self.resumable()
+
   def write(self):
     pieces = self.manifest['pieces']
     kept = set()
     if self.resumable():
       kept = self.kept()
-    todo, ready = [i for i in range(len(pieces)) if i not in kept], []
+    todo = [i for i in range(len(pieces)) if i not in kept]
     self.read_copies([pieces[i] for i in todo])
     before = layout.parse(self.device.read(0, layout.HEAD))
-    while True:
-      # Nothing is erased before the server has just delivered one of the missing pieces. After every wait again: the comma
-      # can be somewhere else by then, on a Wi-Fi that leads nowhere.
-      ready[:] = [self.answer([pieces[i] for i in todo])]
-      if ready[0] is not None and not self.gate(online=self.source.lacks([pieces[i] for i in todo]), shed=ready.clear) and ready:
-        with contextlib.suppress(Left):
-          self.still()
-          self.device.erase_tables(self.marker())
-          break
+    raw = self.erase([pieces[i] for i in todo])
     if before:
       self.erased(before['guid'])
     self.begin('write', sum(p['size'] for p in pieces))
     self.done = sum(pieces[i]['size'] for i in kept)
-    raw = ready.pop()
     if raw is not True:
       with contextlib.suppress(Left):
         self.store(pieces[todo[0]], raw)

@@ -44,6 +44,7 @@ def read_json(path):
 class Store:
   def __init__(self, folder=None, writer=DOWNLOAD):
     self.folder, self.writer = Path(folder or FOLDER), writer
+    self.damaged = set()  # Damaged copies that could not be deleted. They count as missing until they are replaced.
 
   # -- What is here
 
@@ -52,7 +53,7 @@ class Store:
 
   def has(self, piece):
     try:
-      return self.path(piece).stat().st_size == piece['packed_size']
+      return piece['packed_sha256'] not in self.damaged and self.path(piece).stat().st_size == piece['packed_size']
     except OSError:
       return False
 
@@ -61,8 +62,10 @@ class Store:
 
   def drop(self, piece):
     """A damaged copy. Without it the image is not complete."""
-    with contextlib.suppress(OSError):
-      self.path(piece).unlink()
+    try:
+      self.path(piece).unlink(missing_ok=True)
+    except OSError:
+      self.damaged.add(piece['packed_sha256'])
 
   def manifest(self, release):
     with contextlib.suppress(OSError):
@@ -119,6 +122,7 @@ class Store:
       if size != piece['packed_size'] or digest.hexdigest() != piece['packed_sha256']:
         raise ValueError('Damaged piece')
       temporary.replace(self.path(piece))
+      self.damaged.discard(piece['packed_sha256'])
     except BaseException:  # Also when the manager ends this in the middle: after "Delete" nothing may stay behind.
       with contextlib.suppress(OSError):
         temporary.unlink()

@@ -1,6 +1,7 @@
 """The image that is downloaded ahead of time, and an SSD that is made from it without a network."""
 import ast
 import contextlib
+import errno
 import gc
 import io
 import json
@@ -483,6 +484,107 @@ def test_a_piece_from_the_download_ahead_of_time_is_no_answer_either(image, stor
   else:
     job.write()
     assert not asked and image.content() == image.raw
+
+
+@pytest.mark.parametrize('times', [1, 1000])
+@pytest.mark.parametrize('index', [0, 2, 3])
+@pytest.mark.parametrize('online', [False, True])
+def test_a_damaged_copy_that_cannot_be_deleted_counts_as_missing(image, stored, monkeypatch, index, times, online):
+  piece, now, asked, before = image.manifest['pieces'][index], [0.], [], image.path.read_bytes()
+  path, unlink, tries = stored.path(piece), Path.unlink, []
+  path.write_bytes(b'\0' * piece['packed_size'])
+
+  def stuck(self, *a, **k):
+    if self == path and len(tries) < times:
+      tries.append(1)
+      raise OSError(errno.EIO, 'I/O error')
+    return unlink(self, *a, **k)
+  monkeypatch.setattr(Path, 'unlink', stuck)
+
+  def open_url(url):
+    asked.append(url)
+    return image.open(url)
+  image.source = disk.Source(image.release, open_url, stored)
+  job = image.job(link=lambda: 'wifi' if online else 'none', clock=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + 60))
+  if online:
+    job.write()
+    job.verify()
+    assert image.content() == image.raw and len(asked) == 1 and stored.right(piece)
+  else:
+    with pytest.raises(disk.DiskError, match='waited'):
+      job.write()
+    assert not asked and image.path.read_bytes() == before
+
+
+@pytest.mark.parametrize('code', [errno.ENOSPC, errno.EROFS])
+def test_no_room_on_the_comma_does_not_stop_the_ssd(image, stored, code):
+  """And nothing is downloaded over and over."""
+  pieces, asked = image.manifest['pieces'], []
+  for piece in pieces[1:]:
+    stored.drop(piece)
+
+  def full(piece, blocks):
+    list(blocks)
+    raise OSError(code, 'No room')
+  stored.save = full
+
+  def open_url(url):
+    asked.append(url)
+    return image.open(url)
+  image.source = disk.Source(image.release, open_url, stored)
+  job = image.job()
+  job.write()
+  job.verify()
+  assert image.content() == image.raw and len(asked) == len(pieces)               # one of them twice
+
+
+@pytest.mark.parametrize('call', [1, 2])
+def test_driving_off_while_the_tables_are_erased(image, call):
+  """Before the first write the old system stays when the server is gone after that. After it, no old table may stay."""
+  now, parked, asked, calls, held, alive, before = [0.], [True], [], [], [], [], image.path.read_bytes()
+
+  class Raw(bytearray):
+    """Can be watched"""
+
+  @contextlib.contextmanager
+  def once(url):
+    asked.append(url)
+    if len(asked) > 1:
+      raise OSError('no uplink')
+    with image.open(url) as response:
+      yield response
+
+  def sleep(seconds):
+    now[0] += 60 * seconds
+    if not parked[0]:
+      gc.collect()
+      held.append(sum(ref() is not None for ref in alive))
+      parked[0] = len(held) > 4
+  image.source = disk.Source(image.release, once)
+  unpack = image.source.unpack
+
+  def unpacked(piece, packed):
+    raw = Raw(unpack(piece, packed))
+    alive.append(weakref.ref(raw))
+    return raw
+  image.source.unpack = unpacked
+  job = image.job(safe=lambda: parked[0], in_p=lambda: True, clock=lambda: now[0], sleep=sleep)
+  check = job.device.check
+
+  def moved():
+    calls.append(1)
+    if len(calls) == call:
+      parked[0] = False
+    check()
+  job.device.check = moved
+  with pytest.raises(disk.DiskError, match='download'):
+    job.write()
+  head, tail = job.device.read(0, disk.layout.HEAD), job.device.read(job.device.tail_offset(), job.device.size - job.device.tail_offset())
+  assert len(held) == 5 and not any(held)
+  if call == 1:
+    assert image.path.read_bytes() == before
+  else:
+    assert disk.layout.parse(head) is None and job.resumable() and not any(tail)
 
 
 def test_an_attempt_that_is_continued_finds_everything_it_wrote(tmp_path):
