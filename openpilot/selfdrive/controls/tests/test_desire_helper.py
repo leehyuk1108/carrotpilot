@@ -27,6 +27,7 @@ class TestDesireHelperDriverIntent:
     self.helper.laneChangeNeedTorque = 0
     self.helper.laneChangeBsd = 0
     self.helper.laneLineCheck = 0
+    self.helper.laneChangeMinSpeed = 30 / 3.6  # the default, not this device's setting
 
     side = self.helper.left
     side.lane_available = True
@@ -125,10 +126,14 @@ class TestDesireHelperDriverIntent:
     self.helper.update(state, SimpleNamespace(), True, .9, self.carrot_man, SimpleNamespace())
     assert self.helper.lane_change_state == log.LaneChangeState.laneChangeStarting
 
-  @pytest.mark.parametrize('stored, kph', [(None, 30), (0, 0), (45, 45), (200, 200), (-5, 0)])
+  @pytest.mark.parametrize('stored, kph', [(None, 30), (0, 0), (45, 45), (200, 200), (-5, 30), (250, 200), (10 ** 310, 200)])
   def test_lane_change_min_speed_param(self, stored, kph):
     self.helper.params = SimpleNamespace(get=lambda key: {'LaneChangeMinSpeed': stored}[key])
     assert self.helper._read_min_speed() == pytest.approx(kph / 3.6)
+
+  def test_the_stored_min_speed_counts_from_the_first_frame(self, monkeypatch):
+    monkeypatch.setattr(DesireHelper, '_read_min_speed', lambda self: 60 / 3.6)
+    assert DesireHelper().laneChangeMinSpeed == pytest.approx(60 / 3.6)
 
   def test_a_params_table_without_the_key_keeps_30(self):
     def missing(key):

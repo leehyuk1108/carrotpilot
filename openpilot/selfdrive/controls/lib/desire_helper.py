@@ -108,7 +108,7 @@ class DesireHelper:
     self.laneChangeBsd = 0
     self.laneLineCheck = 0
     self.laneChangeDelay = 0.0
-    self.laneChangeMinSpeed = LANE_CHANGE_SPEED_MIN  # m/s, 0 = no minimum
+    self.laneChangeMinSpeed = self._read_min_speed()  # m/s, 0 = no minimum; from the first frame on, not 5 s later
     self.blinkerLatchedTurn = 0.0  # m/s, 0 = off
     self.laneChangeLeverWait = False
     self.laneChangeBsmAbort = False
@@ -156,12 +156,13 @@ class DesireHelper:
       self.params_read = True
 
   def _read_min_speed(self):
-    """LaneChangeMinSpeed (km/h) in m/s. Never written, or a Params table that predates it: the default, not 0."""
+    """LaneChangeMinSpeed (km/h) in m/s. Never written, a Params table that predates it, or below 0: the default, not 0
+    (as Navdy reads it, policy.read_lane_change_min_kph)."""
     try:
-      value = self.params.get("LaneChangeMinSpeed")
+      value = int(self.params.get("LaneChangeMinSpeed"))
     except Exception:
-      value = None
-    return LANE_CHANGE_SPEED_MIN if value is None else max(int(value), 0) * CV.KPH_TO_MS
+      value = -1
+    return LANE_CHANGE_SPEED_MIN if value < 0 else min(value, 200) * CV.KPH_TO_MS
 
   def _check_desire_state(self, modeldata, carstate, maneuver_type):
     desire_state = modeldata.meta.desireState

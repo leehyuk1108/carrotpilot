@@ -48,6 +48,7 @@ class TestDesireHelperWebLaneButton:
     self.helper.laneChangeNeedTorque = 0
     self.helper.laneChangeBsd = 0
     self.helper.laneLineCheck = 0
+    self.helper.laneChangeMinSpeed = 30 / 3.6  # the default, not what the mocked Params says
     self.helper.laneChangeDelay = 0.0
     for side in (self.helper.left, self.helper.right):
       side.lane_available = True
