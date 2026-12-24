@@ -636,6 +636,42 @@ def test_a_copy_that_is_deleted_meanwhile_needs_the_server(image, stored, index,
   assert done and bool(asked) == (link == 'wifi') and image.path.read_bytes() == before
 
 
+@pytest.mark.parametrize('index', [0, 2, 3])
+def test_a_copy_that_can_no_longer_be_reached_keeps_the_old_system(image, stored, monkeypatch, index):
+  """It was right when the job read it. From then on every look at it fails. There is no network."""
+  now, before, broken = [0.], image.path.read_bytes(), []
+
+  def fail(real):
+    def call(self, *a, **k):
+      if self in broken:
+        raise OSError(errno.EIO, 'I/O error')
+      return real(self, *a, **k)
+    return call
+  for name in ('stat', 'open', 'read_bytes', 'unlink'):
+    monkeypatch.setattr(Path, name, fail(getattr(Path, name)))
+  image.source = disk.Source(image.release, image.open, stored)
+  gone_after_reading(image, stored, index, 'early', lambda piece: broken.append(stored.path(piece)) or True)
+  with pytest.raises(disk.DiskError, match='waited'):
+    image.job(link=lambda: 'none', clock=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + 60)).write()
+  assert broken and image.path.read_bytes() == before
+
+
+def test_only_the_download_threads_use_the_network(image, stored):
+  """The main thread has to see at once when the network or the car changes. The first piece goes while another one arrives."""
+  pieces, threads = image.manifest['pieces'], []
+  stored.drop(pieces[2])
+
+  def open_url(url):
+    threads.append(threading.current_thread())
+    stored.path(pieces[0]).unlink(missing_ok=True)
+    return image.open(url)
+  image.source = disk.Source(image.release, open_url, stored)
+  job = image.job()
+  job.write()
+  job.verify()
+  assert len(threads) > 1 and threading.main_thread() not in threads and image.content() == image.raw
+
+
 @pytest.mark.parametrize('index', [0, 2])
 def test_a_copy_that_can_no_longer_be_looked_at_does_not_loop(image, stored, monkeypatch, index):
   """Its size cannot be told any more, but it was read, and it can still be read."""

@@ -349,8 +349,10 @@ class Source:
     return self.unpack(piece, self.get(piece['packed_sha256'] + '.zst', piece['packed_size']))
 
   def piece(self, piece):
-    if self.lacks([piece]):
-      return self.fetch(piece)
+    return self.fetch(piece) if self.lacks([piece]) else self.own(piece)
+
+  def own(self, piece):
+    """From the comma, never from the network."""
     for _ in range(3):  # One failed read is no reason to throw a good copy away: there may be no network.
       with contextlib.suppress(OSError, ValueError):
         return self.unpack(piece, self.store.read(piece))
@@ -742,8 +744,8 @@ class Job:
       if value is not True:
         return value
     try:
-      return self.source.piece(pieces[0]) if pieces else True
-    except (Paused, *NETWORK_ERRORS):
+      return self.source.own(pieces[0]) if pieces else True
+    except Paused:
       return None
 
   def erase(self, pieces):

@@ -60,8 +60,8 @@ class Store:
       return self.path(piece).stat().st_size == piece['packed_size']
     except FileNotFoundError:
       return False
-    except OSError:  # Nothing new about a copy that was read
-      return bool(known)
+    except OSError:  # Its size cannot be told. The SSD job reads it once more instead.
+      return self.strict and self.right(piece)
 
   def read(self, piece):
     return self.path(piece).read_bytes()
