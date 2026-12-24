@@ -270,6 +270,41 @@ def test_busy_backs_off(tmp_path):
   assert len(r.connects) == 2 and r.ctl.state == "on"
 
 
+def test_one_can_error_relights_at_once_and_a_second_waits(tmp_path):
+  r = Rig(tmp_path, IsOnroad=True, ObdPocketLight=True)
+  r.steps(3)
+  assert r.ctl.state == "on"
+  r.answers[oc.POCKET_ON] = "bus"
+  while r.ctl.state == "on":
+    r.step()
+  n = r.sent.count(oc.POCKET_ON)
+  r.answers[oc.POCKET_ON] = "ok"
+  r.step()
+  assert r.sent.count(oc.POCKET_ON) == n + 1 and r.ctl.state == "on" and r.ctl.error == ""   # not 15 s later
+  r.answers[oc.POCKET_ON] = "bus"
+  while r.ctl.state == "on":
+    r.step()
+  r.step()   # the quick one fails too
+  n = r.sent.count(oc.POCKET_ON)
+  r.steps(oc.RETRY_S - 2)
+  assert r.sent.count(oc.POCKET_ON) == n and r.sent.count(oc.TESTER_PRESENT) > 3   # what is lit is still kept
+  r.answers[oc.POCKET_ON] = "ok"
+  r.steps(3)
+  assert r.ctl.state == "on"
+
+
+@pytest.mark.parametrize("answer", ["refused", "busy"])
+def test_a_refusal_is_not_repeated_at_once(tmp_path, answer):
+  r = Rig(tmp_path, IsOnroad=True, ObdPocketLight=True)
+  r.steps(3)
+  r.answers[oc.POCKET_ON] = answer
+  while r.ctl.state == "on":
+    r.step()
+  n = r.sent.count(oc.POCKET_ON)
+  r.steps(oc.RETRY_S - 2)
+  assert r.sent.count(oc.POCKET_ON) == n
+
+
 def test_connect_failure_retries_later(tmp_path):
   r = Rig(tmp_path, IsOnroad=True, ObdPocketLight=True)
   r.fail_connect = {"*"}

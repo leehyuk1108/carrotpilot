@@ -2169,6 +2169,7 @@ class ObdControl:
     self._after(t, st, on=False)
 
   def _after(self, t, st, on):
+    was_on = on and self.state == "on"
     if st == "ok":
       self.state, self.error = ("on" if on else "releasing"), ""
       self.next_refresh = t + REFRESH_S
@@ -2183,6 +2184,12 @@ class ObdControl:
       # No answer to an ON (the dongle missed it): try again at the refresh pace, or the BCM lets the lamps go in the
       # meantime. Refusals and errors keep the slow retry.
       self.next_refresh = t + (REFRESH_S if on and st == "none" else RETRY_S)
+      if was_on:
+        cloudlog.warning(f"obd_control: pocket lamps, {self.error}")   # to see on the road what went with a lamp that blinked
+        if st == "bus":
+          # One frame of ours was lost (CAN ERROR, about once in ten minutes in the car on 12/25) and the next one was
+          # fine: light them again in the next step. A second error in a row keeps the slow retry.
+          self.next_refresh = t
 
   def stop(self):
     """On exit: one quick try to hand every lamp back (manager kills 5 s after asking; the BCM answers in about 30 ms).
