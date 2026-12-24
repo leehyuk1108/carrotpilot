@@ -1514,9 +1514,9 @@ function settingListTitle(item, title) {
   const text = String(title || "");
   if (!item || item.default === undefined || item.default === null) return text;
   const cleaned = text.replace(/\s*\(([^()]*)\)/g, (match, inner) => {
-    // "(160)", "(켜짐)" or a number with its unit, "(0cm)", "(30%)"
-    const withUnit = inner.trim().match(/^(-?\d+(?:\.\d+)?)\s*[a-z%/°]*$/i);
-    const value = withUnit ? Number(withUnit[1]) : normalizeSettingCompareValue(inner.trim());
+    // "(160)", "(0cm)", "(6초)": a default. The row names the real one, and many of these are out of date.
+    if (/^-?\d+(?:\.\d+)?\s*[a-z%/°초]*$/i.test(inner.trim())) return " ";
+    const value = normalizeSettingCompareValue(inner.trim()); // "(켜짐)"
     return typeof value === "number" && !settingValuesDiffer(value, item.default) ? " " : match;
   }).replace(/\s{2,}/g, " ").replace(/\s*:\s*$/, "").trim();
   return cleaned || text;

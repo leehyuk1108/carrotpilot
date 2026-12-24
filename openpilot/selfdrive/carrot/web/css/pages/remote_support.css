@@ -28,12 +28,5 @@
 .remote-support__keys button { flex-shrink: 0; }
 .remote-support__form { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); max-width: 520px; }
 .remote-support__form select { width: 100%; max-width: 100%; min-height: 42px; }
-#jetsonPicker { margin: 4px 0 20px; gap: 10px; font-size: 14px; line-height: 1.5; }
-#jetsonPicker .remote-support__actions, #jetsonPicker dl, #jetsonPicker .remote-support__error { margin: 0; }
-#jetsonPicker [hidden], #jetsonChoiceError:empty { display: none; }
-#jetsonChoiceInfo, #jetsonChoiceStatus { color: var(--md-on-surface-var); overflow-wrap: anywhere; }
-#jetsonProgress { width: 100%; height: 8px; accent-color: var(--md-primary); }
-#jetsonActive { font-weight: 600; }
-#jetsonPicker [hidden] { display: none !important; }
 .remote-support__checkbox { display: flex; align-items: center; gap: 10px; min-height: 44px; }
 .remote-support__checkbox input { width: 20px; height: 20px; flex-shrink: 0; }

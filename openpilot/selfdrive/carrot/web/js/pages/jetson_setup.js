@@ -231,6 +231,7 @@ function renderJetsonSetup() {
   const text = jetsonSetupText;
   const { value, look, open, acting, failure } = jetsonSetup;
   document.getElementById("jetsonSetupTitle").textContent = getUIText("tools_section_jetson", "Jetson");
+  globalThis.renderJetsonLink?.();
   const update = document.getElementById("btnJetsonUpdate");
   const row = jetsonUpdateView(value, acting, failure.update);
   update.hidden = !value?.paired;

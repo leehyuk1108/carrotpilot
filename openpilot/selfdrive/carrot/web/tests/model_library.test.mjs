@@ -1,139 +1,99 @@
-﻿import assert from 'node:assert/strict';
-import test from 'node:test';
-import { renderModelTabs, renderLibrary } from '../src/features/tools/model_library.js';
-class Element {
-  constructor(tag) { this.tag = tag; this.children = []; this.dataset = {}; this.events = {}; }
-  append(...children) { this.children.push(...children); }
-  replaceChildren(...children) { this.children = children; }
-  setAttribute() {}
-  showModal() { this.open = true; }
-  close() { this.open = false; }
-  addEventListener(name, callback) { this.events[name] = callback; }
-  querySelector(tag) { return this.children.find(e => e.tag === tag) || this.children.map(e => e.querySelector?.(tag)).find(Boolean); }
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { externalModels, renderModelTabs } from "../src/features/tools/model_library.js";
+
+const IDS = ["drivingModelTabs", "drivingModelsTitle", "internalModelPanel", "jetsonModelPanel", "egpuModelPanel",
+  "tabInternalModel", "tabJetsonModel", "tabEgpuModel"];
+
+function setup(t) {
+  const saved = { document: globalThis.document, internal: globalThis.CarrotInternalModel, sync: globalThis.syncJetsonPanel };
+  const elements = new Map(IDS.map((id) => [id, { dataset: {}, attributes: {},
+    setAttribute(name, value) { this.attributes[name] = value; }, removeAttribute(name) { delete this.attributes[name]; } }]));
+  const seen = { driving: null, jetson: null };
+  globalThis.document = { getElementById: (id) => elements.get(id) };
+  globalThis.CarrotInternalModel = { setDriving(name) { seen.driving = name; } };
+  globalThis.syncJetsonPanel = (open) => { seen.jetson = open; };
+  t.after(() => Object.assign(globalThis, { document: saved.document, CarrotInternalModel: saved.internal, syncJetsonPanel: saved.sync }));
+  const el = (id) => elements.get(id);
+  const open = () => ["internal", "jetson", "egpu"].filter((id) => el(`${id}ModelPanel`).hidden === false).join();
+  const tabs = () => ["tabInternalModel", "tabJetsonModel", "tabEgpuModel"].filter((id) => !el(id).hidden).map((id) => el(id).textContent).join();
+  return { el, open, tabs, seen };
 }
-function setupDocument() {
-  const elements = new Map();
-  for (const id of ['drivingModelTabs', 'drivingModelsTitle', 'modelLibraryEditor',
-    'internalModelPanel', 'jetsonModelPanel', 'egpuModelPanel', 'tabInternalModel', 'tabJetsonModel', 'tabEgpuModel']) {
-    elements.set(id, new Element('div'));
+
+const jetson = { jetson_connected: true, jetlink: { label: "jetSON", fresh: true, state: "ready", severity: "ok" } };
+const egpu = { available: true, egpu_connected: true };
+
+test("without anything attached there are no tabs, and a remembered host gets none", (t) => {
+  const { el, open } = setup(t);
+  for (const status of [{}, { jetlink: { label: "jetSON", state: "waiting", severity: "unknown", fresh: false } },
+    { jetlink: { label: "iOS", state: "waiting", severity: "unknown", fresh: false } }]) {
+    renderModelTabs(status);
+    assert.equal(el("drivingModelTabs").hidden, true);
+    assert.equal(open(), "internal");
   }
-  globalThis.document = { getElementById: id => elements.get(id), createElement: tag => new Element(tag) };
-  return { editor: elements.get('modelLibraryEditor'), elements };
-}
-test('only connected editors appear, hot-plugging keeps user choice and tabs never submit', t => {
-  const old = globalThis.document;
-  t.after(() => { globalThis.document = old; });
-  const { elements } = setupDocument();
-  const el = id => elements.get(id);
-  const jet = { jetson_connected: true, jetson: { stage: 'waiting' } };
-  const gpu = { egpu_connected: true };
-  renderModelTabs({ available: true, jetlink: { label: 'jetSON', fresh: false } });
-  assert.ok(el('drivingModelTabs').hidden && el('jetsonModelPanel').hidden && el('egpuModelPanel').hidden);
-  assert.equal(el('internalModelPanel').hidden, false);
-  renderModelTabs(jet);
-  assert.equal(el('jetsonModelPanel').hidden, false);
-  assert.equal(el('tabJetsonModel').ariaPressed, 'true');
-  assert.ok(el('tabEgpuModel').hidden);
-  el('tabInternalModel').onclick();
-  renderModelTabs(jet);
-  assert.equal(el('internalModelPanel').hidden, false);
-  assert.ok(el('jetsonModelPanel').hidden);
-  el('tabJetsonModel').onclick();
-  renderModelTabs(gpu);
-  assert.ok(el('tabJetsonModel').hidden && el('internalModelPanel').hidden);
-  assert.equal(el('egpuModelPanel').hidden, false);
-  renderModelTabs({ ...gpu, ...jet });
-  el('tabEgpuModel').onclick();
-  assert.equal(el('tabEgpuModel').ariaPressed, 'true');
-  assert.ok(el('jetsonModelPanel').hidden);
+});
+
+test("hot-plugging opens the attached place, and a poll never takes the user's tab", (t) => {
+  const { el, open, tabs, seen } = setup(t);
+  renderModelTabs(jetson);
+  assert.equal(tabs(), "Internal,Jetson");
+  assert.equal(open(), "jetson");
+  assert.equal(seen.jetson, true);
+  el("tabInternalModel").onclick();
+  renderModelTabs(jetson);
+  assert.equal(open(), "internal");
+  assert.equal(seen.jetson, false);
+  el("tabJetsonModel").onclick();
+  renderModelTabs(egpu);   // The Jetson went, and with it the choice
+  assert.equal(tabs(), "Internal,eGPU");
+  assert.equal(open(), "egpu");
+  renderModelTabs({ ...egpu, ...jetson });
+  assert.equal(tabs(), "Internal,Jetson,eGPU");
+  el("tabEgpuModel").onclick();
+  renderModelTabs({ ...egpu, ...jetson });
+  assert.equal(open(), "egpu");
   renderModelTabs({});
-  assert.ok(el('drivingModelTabs').hidden);
-  assert.equal(el('internalModelPanel').hidden, false);
+  assert.equal(open(), "internal");
 });
-test('a phone link or an eGPU that does not connect keeps its card reachable', t => {
-  const old = globalThis.document;
-  t.after(() => { globalThis.document = old; });
-  const { elements } = setupDocument();
-  const el = id => elements.get(id);
-  elements.set('egpuModelCard', Object.assign(new Element('section'), { hidden: false }));
-  renderModelTabs({ jetlink: { label: 'iPhone', fresh: true } });
-  assert.equal(el('egpuModelPanel').hidden, false);
-  assert.ok(el('tabEgpuModel').textContent.endsWith('iPhone'));
-  delete el('drivingModelTabs').dataset.choice;
-  renderModelTabs({ available: true, jetlink: null });
-  assert.equal(el('internalModelPanel').hidden, false);
-  assert.equal(el('tabEgpuModel').hidden, false);
-  assert.ok(el('tabEgpuModel').textContent.endsWith('eGPU'));
-  el('tabEgpuModel').onclick();
-  assert.equal(el('egpuModelPanel').hidden, false);
-  // The Jetson has its own panel, which shows its faults.
-  renderModelTabs({ jetson_connected: true, jetson: { stage: 'waiting' }, jetlink: { label: 'jetSON', fresh: true } });
-  assert.ok(el('tabEgpuModel').hidden);
-  el('egpuModelCard').hidden = true;
+
+test("a connection that drops or an update leaves the open card where it is", (t) => {
+  const { open, tabs } = setup(t);
+  renderModelTabs(jetson);
+  renderModelTabs({ jetson_connected: false, jetlink: { label: "jetSON", fresh: false, severity: "error", state: "disconnected" } });
+  assert.equal(tabs(), "Internal,Jetson");
+  assert.equal(open(), "jetson");
+  renderModelTabs({ jetson_connected: false, jetlink: { label: "jetSON", fresh: false, severity: "unknown", state: "updating" } });
+  assert.equal(open(), "jetson");
+});
+
+test("a phone, a Mac and an eGPU that is not plugged in share the third tab under their own names", (t) => {
+  const { open, tabs } = setup(t);
+  for (const [label, name] of [["iOS", "Phone"], ["Android", "Phone"], ["MAC", "Mac"], ["Jetlink", "External"]]) {
+    renderModelTabs({ jetlink: { label, fresh: true, severity: "ok", state: "ready" } });
+    assert.equal(tabs(), `Internal,${name}`);
+    assert.equal(open(), "egpu");
+    renderModelTabs({});
+  }
+  renderModelTabs({ available: true, egpu_connected: false });
+  assert.equal(tabs(), "Internal,eGPU");
+  assert.equal(open(), "internal");
+});
+
+test("the tab of the model that drives is marked, and the built-in card is told", (t) => {
+  const { el, seen } = setup(t);
+  renderModelTabs({ ...jetson, jetlink: { ...jetson.jetlink, active: true } });
+  assert.equal(el("tabJetsonModel").dataset.driving, "true");
+  assert.equal(el("tabJetsonModel").attributes["aria-label"], "Jetson, driving now");
+  assert.equal(seen.driving, "Jetson");
+  renderModelTabs({ ...egpu, active: true });
+  assert.equal(seen.driving, "eGPU");
+  assert.equal(el("tabJetsonModel").attributes["aria-label"], undefined);
   renderModelTabs({});
-  assert.ok(el('drivingModelTabs').hidden);
-});
-const data = { effective: 'n16', selected: 'flip-flop', reboot_required: true, models: [
-  { id: 'n16', name: 'N16 Nav', noo: true, hidden: false, protected: true, egpu_bytes: 100, jetson_bytes: null },
-  { id: 'flip-flop', name: 'Flip Flop', noo: false, hidden: false, protected: true, egpu_bytes: 200, jetson_bytes: 300 },
-] };
-test('model choice distinguishes current/pending/NOO and preserves in-flight choice across polls', t => {
-  const old = globalThis.document;
-  t.after(() => { globalThis.document = old; });
-  const { editor } = setupDocument();
-  renderLibrary(data);
-  const select = editor.querySelector('select');
-  assert.equal(select.value, 'flip-flop');
-  assert.deepEqual(select.children.map(x => x.value), ['n16', 'flip-flop']);
-  assert.match(select.children[0].textContent, /Navigation input/);
-  assert.match(select.children[1].textContent, /No navigation input/);
-  assert.ok(editor.children.some(e => e.textContent.includes('This boot N16')));
-  assert.ok(editor.children.some(e => e.textContent.includes('Reboot comma')));
-  select.value = 'n16';
-  select.disabled = true;
-  renderLibrary({ ...data, jetson_inventory_fresh: true });
-  assert.equal(editor.querySelector('select').value, 'n16');
-  renderLibrary(data, true);
-  assert.equal(editor.querySelector('select').value, 'flip-flop');
+  assert.equal(seen.driving, "");
 });
 
-test('selection alone saves next boot and exposes no deletion action', async t => {
-  const old = { document: globalThis.document, postJson: globalThis.postJson };
-  t.after(() => Object.assign(globalThis, old));
-  const { editor } = setupDocument();
-  const calls = [];
-  globalThis.postJson = async (url, body) => { calls.push({url, body}); return {library: {...data, selected: body.model}}; };
-  renderLibrary(data, true);
-  const select = editor.querySelector('select');
-  select.value = 'n16';
-  await select.events.change();
-  assert.deepEqual(calls, [{url: '/api/egpu/model/library', body: {action:'select',model:'n16'}}]);
-  assert.equal(editor.querySelector('button'), undefined);
-  assert.equal(editor.querySelector('select').value, 'n16');
-});
-
-test('failed selection restores the saved choice', async t => {
-  const old = { document: globalThis.document, postJson: globalThis.postJson };
-  t.after(() => Object.assign(globalThis, old));
-  const { editor } = setupDocument();
-  globalThis.postJson = async () => { throw new Error('offline'); };
-  renderLibrary(data, true);
-  const select = editor.querySelector('select');
-  select.value = 'n16';
-  await select.events.change();
-  assert.equal(editor.querySelector('select').value, 'flip-flop');
-  assert.ok(!editor.querySelector('select').disabled);
-});
-
-
-test('the inline eGPU editor retains its focused selection on inventory polls', t => {
-  const old = globalThis.document;
-  t.after(() => { globalThis.document = old; });
-  const { editor } = setupDocument();
-  const active = { ...data, selected: 'n16', reboot_required: false };
-  renderLibrary(active);
-  const select = editor.querySelector('select');
-  renderLibrary({ ...active, jetson_inventory_fresh: true });
-  assert.equal(editor.querySelector('select'), select);
-  assert.equal(editor.querySelector('button'), undefined);
+test("a Jetson never shows up as an eGPU", () => {
+  const { jetson: jet, egpu: gpu } = externalModels({ available: true, jetlink: { label: "jetSON", fresh: true, active: true } });
+  assert.deepEqual([jet.shown, jet.driving, gpu.shown, gpu.driving], [true, true, false, false]);
 });

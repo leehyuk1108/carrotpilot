@@ -7,7 +7,7 @@
 
 This page explains all **15 button and preset settings** from the current implementation, including short/long presses, custom cruise modes, and the conditions under which stock-SCC button messages are sent.
 
-Change these values in **Carrot Web → Settings → Driving control → Buttons and presets**.
+Change these values in **Carrot Web → Settings → Driving → Buttons & Presets**. Only the button-message test values (`CruiseButtonTest1` to `3`) are under **Settings → Vehicle → Vehicle Specs & Functions → Factory Cruise**.
 
 > [!CAUTION]
 > Button events and stock-SCC messages differ by vehicle. Record the current values and confirm button recognition while safely parked. During a driving test, change only one item and restore normal mode immediately if the result is unexpected.

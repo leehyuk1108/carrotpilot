@@ -77,7 +77,7 @@ def test_actual_catalog_exposes_localized_select_next_to_navigation_source(setti
                   for section in group["sections"] if KEY in section["items"]]
       assert len(sections) == 1
       items = sections[0]["items"]
-      assert items == ["CarrotNaviSource", KEY, "NavdyAmbientModule"]
+      assert items == ["CarrotNaviSource", KEY]
       source = next(item for item in definitions if item["name"] == "CarrotNaviSource")
       assert (source["min"], source["max"], source["default"], source["unit"]) == (0, 2, 0, 1)
       assert source["control"] == "select"

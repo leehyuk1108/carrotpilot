@@ -249,6 +249,12 @@
   white-space: nowrap;
 }
 
+#pageTools a.egpu-model-card__action.btn {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+
 #pageTools .egpu-model-card__action.btn:disabled {
   opacity: 0.4;
 }
@@ -333,20 +339,37 @@
   display: none;
 }
 
-#pageTools .internal-model-card #btnInternalModelApply:disabled {
+#pageTools .internal-model-card .egpu-model-card__action--main:disabled {
   display: none;
 }
 
-#pageTools .internal-model-card .internal-model-card__footer:not(:has(#btnInternalModelApply:not(:disabled))) {
+#pageTools .internal-model-card .internal-model-card__footer {
+  flex-wrap: wrap;
+}
+
+#pageTools .internal-model-card .internal-model-card__footer:not(:has(.egpu-model-card__action:not([hidden], .egpu-model-card__action--main:disabled))) {
   display: none;
 }
 
-#pageTools .internal-model-card #internalModelAmount:empty {
+#pageTools .internal-model-card .egpu-model-card__amount:empty {
   display: none;
+}
+
+#pageTools .internal-model-card .egpu-model-card__amount {
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+#pageTools .internal-model-card[data-state] .internal-model-card__main > .internal-model-card__meta {
+  white-space: normal;
+}
+
+#pageTools .internal-model-card[data-state="warning"] .egpu-model-card__state {
+  color: var(--tl-accent);
 }
 
 /* model choice: the apply button */
-#pageTools .internal-model-card #btnInternalModelApply:not(:disabled) {
+#pageTools .internal-model-card .egpu-model-card__action--main.btn:not(:disabled) {
   background: var(--tl-ink);
   color: var(--tl-card);
 }

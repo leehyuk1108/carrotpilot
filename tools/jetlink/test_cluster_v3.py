@@ -29,6 +29,7 @@ def test_web_display_settings_are_forwarded():
   groups = [g for cat in menu for g in cat.get('groups', []) if g['id'] == 'DISP_HUD']
   assert groups
   keys = {key for section in groups[0]['groups'] for key in section['params']}
+  keys.remove('ShowCameraWithCluster')  # what the comma's own screen shows meanwhile
   assert keys <= set(link.Vehicle.keys)
   assert 'peripheralState' in link.hud.SERVICES
 

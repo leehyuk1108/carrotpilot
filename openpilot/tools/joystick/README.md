@@ -54,7 +54,7 @@ Make sure the conditions are met in the panda to allow controls (e.g. cruise con
 
 ## DJI RC 2 on the same network (carrotpilot)
 
-Turn on **System → Remote Controller → DJI RC 2 remote control** (`Rc2RemoteControl`) in Carrot web. While it is on,
+Turn on **Connected devices → Remote Controller → DJI RC 2 remote control** (`Rc2RemoteControl`) in Carrot web. While it is on,
 manager runs `rc2_receiver` (also offroad), and a drive started with it on runs `joystickd` instead of `controlsd`.
 Onroad the switch takes effect once openpilot has been disengaged, with nothing actuated (AlwaysLateral steering
 counts), for 1 s (manager reports `process_config.controls_engaged` to `process_config.rc2_drive`), so controlsd and

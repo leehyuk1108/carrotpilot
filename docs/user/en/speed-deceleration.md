@@ -7,7 +7,7 @@
 
 This page explains all **25 speed and deceleration settings** in the current code: event targets, deceleration distance, stock-navigation CAN, road-limit adjustment, speed bumps, curve/route/model speed, and traffic-light stop adjustment.
 
-Change them in **Carrot Web → Settings → Driving control → Speed and deceleration**.
+Change them in **Carrot Web → Settings → Driving → Speed & Decel**.
 
 > [!CAUTION]
 > These settings can affect desired speed and the deceleration plan. Route, speed-limit, distance, and model inputs can be missing, late, or incorrect. The driver must always monitor the road and intervene immediately.

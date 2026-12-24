@@ -347,32 +347,63 @@
                 </div>
                 <div class="egpu-model-card__footer internal-model-card__footer">
                   <button id="btnInternalModelCompileNow" class="btn egpu-model-card__action" type="button" hidden>Compile now</button>
-                  <button id="btnInternalModelApply" class="btn egpu-model-card__action" type="button" disabled>Apply</button>
+                  <button id="btnInternalModelApply" class="btn egpu-model-card__action egpu-model-card__action--main" type="button" disabled>Apply</button>
                 </div>
                 <span id="internalModelAmount" class="egpu-model-card__amount"></span>
               </div>
             </section>
           </div>
-          <div id="jetsonModelPanel" hidden></div>
-          <div id="egpuModelPanel" hidden>
-            <div id="modelLibraryEditor"></div>
-            <section id="egpuModelCard" class="egpu-model-card" hidden aria-live="polite">
-              <div class="egpu-model-card__icon" aria-hidden="true">HB</div>
+          <div id="jetsonModelPanel" hidden>
+            <section id="jetsonModelCard" class="egpu-model-card internal-model-card" aria-live="polite">
               <div class="egpu-model-card__body">
-                <div class="egpu-model-card__heading">
-                  <strong id="egpuModelTitle">eGPU big model</strong>
-                  <span id="egpuModelState" class="egpu-model-card__state">Checking</span>
+                <div class="internal-model-card__top">
+                  <div class="internal-model-card__main">
+                    <div id="jetsonModelName" class="internal-model-card__name"></div>
+                    <span id="jetsonModelState" class="egpu-model-card__state internal-model-card__meta">Checking</span>
+                  </div>
+                  <label id="jetsonModelChange" class="internal-model-card__change" hidden>
+                    <span id="jetsonModelChangeLabel">Change</span>
+                    <select id="jetsonModelSelect" class="internal-model-card__select" aria-label="Driving model"></select>
+                  </label>
                 </div>
-                <p id="egpuModelDetail" class="egpu-model-card__detail"></p>
-                <p id="egpuModelRecovery" class="egpu-model-card__detail" hidden></p>
+                <p id="jetsonModelDetail" class="egpu-model-card__detail" hidden></p>
+                <div id="jetsonModelProgress" class="egpu-model-card__progress" hidden>
+                  <div class="egpu-model-card__track"><span id="jetsonModelProgressBar"></span></div>
+                </div>
+                <div class="egpu-model-card__footer internal-model-card__footer">
+                  <button id="btnJetsonModelApply" class="btn egpu-model-card__action egpu-model-card__action--main" type="button" hidden>Apply</button>
+                  <button id="btnJetsonModelCancel" class="btn egpu-model-card__action" type="button" hidden>Cancel</button>
+                </div>
+                <span id="jetsonModelAmount" class="egpu-model-card__amount"></span>
+              </div>
+            </section>
+          </div>
+          <div id="egpuModelPanel" hidden>
+            <section id="egpuModelCard" class="egpu-model-card internal-model-card" aria-live="polite">
+              <div class="egpu-model-card__body">
+                <div class="internal-model-card__top">
+                  <div class="internal-model-card__main">
+                    <div id="egpuModelName" class="internal-model-card__name"></div>
+                    <span id="egpuModelState" class="egpu-model-card__state internal-model-card__meta">Checking</span>
+                  </div>
+                  <label id="egpuModelChange" class="internal-model-card__change" hidden>
+                    <span id="egpuModelChangeLabel">Change</span>
+                    <select id="egpuModelSelect" class="internal-model-card__select" aria-label="Driving model"></select>
+                  </label>
+                </div>
+                <p id="egpuModelDetail" class="egpu-model-card__detail" hidden></p>
+                <div id="egpuModelRecovery" class="egpu-model-card__amount" hidden></div>
                 <div id="egpuModelProgress" class="egpu-model-card__progress" hidden>
                   <div class="egpu-model-card__track"><span id="egpuModelProgressBar"></span></div>
                 </div>
-                <div class="egpu-model-card__footer">
-                  <span id="egpuModelAmount" class="egpu-model-card__amount"></span>
-                  <a id="egpuModelDiagnostics" class="btn egpu-model-card__action" href="/api/egpu/model/diagnostics" download hidden>Download diagnostics</a>
+                <div class="egpu-model-card__footer internal-model-card__footer">
+                  <button id="btnEgpuModelApply" class="btn egpu-model-card__action egpu-model-card__action--main" type="button" hidden>Apply</button>
+                  <button id="btnEgpuModelReboot" class="btn egpu-model-card__action egpu-model-card__action--main" type="button" hidden>Reboot</button>
                   <button id="btnEgpuCompileRestart" class="btn egpu-model-card__action" type="button" hidden>Restart &amp; compile</button>
+                  <button id="btnEgpuRetryVerification" class="btn egpu-model-card__action" type="button" hidden>Recheck</button>
+                  <a id="egpuModelDiagnostics" class="btn egpu-model-card__action" href="/api/egpu/model/diagnostics" download hidden>Download diagnostics</a>
                 </div>
+                <span id="egpuModelAmount" class="egpu-model-card__amount"></span>
               </div>
             </section>
           </div>
@@ -410,6 +441,21 @@
               </span>
               <span id="jetsonUpdateAction" class="tools-row__pill" hidden></span>
             </button>
+            <button id="btnJetsonLink" class="btn tools-row jetson-setup__row" type="button" aria-expanded="false" aria-controls="jetsonLinkPanel" hidden>
+              <span class="tools-row__main">
+                <span id="jetsonLinkLabel" class="tools-row__label">Jetson connection</span>
+                <small id="jetsonLinkSub" class="tools-row__sub" role="status"></small>
+              </span>
+            </button>
+            <div id="jetsonLinkPanel" class="jetson-setup" hidden>
+              <dl id="jetsonLinkFacts" class="jetson-setup__facts"></dl>
+              <p id="jetsonLinkNote" class="jetson-setup__note" role="status" hidden></p>
+              <label id="jetsonLinkUsb" class="remote-support__checkbox" hidden><input type="checkbox" id="jetsonLinkUsbInput"><span id="jetsonLinkUsbLabel"></span></label>
+              <div class="jetson-setup__actions">
+                <button id="btnJetsonLinkCheck" class="btn" type="button" disabled>Check SSH</button>
+                <button id="btnJetsonLinkHud" class="btn" type="button">External HUD settings</button>
+              </div>
+            </div>
             <button id="btnJetsonDisk" class="btn tools-row jetson-setup__row" type="button" aria-expanded="false" aria-controls="jetsonDiskPanel">
               <span class="tools-row__main">
                 <span id="jetsonDiskLabel" class="tools-row__label">Make a Jetson SSD</span>
@@ -939,7 +985,7 @@
                 </button>
               </div>
             </div>
-            <p class="drive-remote__empty" data-remote-label="empty">OBD 동글 버튼(차로 변경·비상등·하이빔)이 모두 꺼져 있어요. 설정 › 외부 연결 기기에서 켜세요.</p>
+            <p class="drive-remote__empty" data-remote-label="empty">OBD 동글 버튼(차로 변경·비상등·하이빔)이 모두 꺼져 있어요. 설정 › OBD·ESP32 보드에서 켜세요.</p>
           </div>
         </section>
         </div>

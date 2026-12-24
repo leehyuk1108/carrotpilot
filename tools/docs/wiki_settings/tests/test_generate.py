@@ -139,7 +139,7 @@ class WikiSettingsGeneratorTest(unittest.TestCase):
       + quote("KO-상시-조향", safe="-._~"),
       catalog_page,
     )
-    self.assertIn("### 주행 제어\n\n#### 시작·오토\n\n##### 시작 동작", catalog_page)
+    self.assertIn("### 주행 제어\n\n#### 시작·오토크루즈\n\n##### 켜짐·멈춤 조건", catalog_page)
 
   def test_only_explicit_vehicle_defaults_can_have_a_null_numeric_default(self):
     item = param("VehicleMass", default=None)

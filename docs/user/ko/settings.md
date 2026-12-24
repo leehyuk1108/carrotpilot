@@ -23,13 +23,13 @@ HL파일럿의 세부 설정은 **웹설정에서 모두 확인하고 변경하�
 
 ## 웹설정 접속
 
-이 이식 브랜치는 `CarrotNaviSource`를 추가합니다. **시스템 → 내비 입력 → 내비 입력**에서 `네트워크`(`0`, 폰 내비 앱이 Wi-Fi·핫스팟으로 보내는 기존 방식), `Navdy HUD`(`1`), `블루투스`(`2`, Navdy 없이 콤마가 폰에 블루투스로 바로 붙음, 아래 참고)를 고릅니다. 네트워크와 나머지 둘 사이를 바꾸면 저장 후 재부팅해야 적용되고, Navdy HUD와 블루투스 사이는 재부팅 없이 약 5초 안에 바뀝니다. 재부팅 전까지는 하던 입력으로 안내를 받습니다. 예를 들어 블루투스에서 네트워크로 바꿔도 재부팅 전까지는 폰 연결(그때의 연결 방식 그대로)이 유지되고, 반대로 네트워크에서 바꾸면 Mapbox 안내와 웹설정 지도도 재부팅 전까지 네트워크로 남습니다. 백업·프로필 복원이나 기본값 초기화로 바뀌어도 같습니다. 재부팅 전이라도 HL파일럿 관리 프로세스(`carrot_man`)가 오류 등으로 저절로 다시 시작되면 그때 새 입력이 적용됩니다. Navdy HUD 입력의 기본 정책은 직접 USB를 우선하며, 없으면 설정된 블루투스 기기와 등록된 Jetson을 시도합니다. USB가 다시 연결되면 USB로 돌아갑니다. 별도로 `bluetooth_only`를 설정한 기기는 진단용 USB가 연결되어도 데이터는 블루투스로만 송수신합니다. 호환 Navdy 앱과 사전 페어링이 필요하며 Git 업데이트만으로 APK 설치나 페어링이 되지는 않습니다. [블루투스 설정](../../../tools/navdy/BLUETOOTH.md)을 참고하세요. Navdy HUD나 블루투스 선택 시 네트워크 안내로 자동 대체하지 않으며 음악·시각 동기화는 유지합니다. [수신 조건과 만료 처리](speed-deceleration.md#navdy-input)를 확인하세요.
+이 이식 브랜치는 `CarrotNaviSource`를 추가합니다. **외부 연결 기기 → 내비·Navdy → 내비 입력**에서 `네트워크`(`0`, 폰 내비 앱이 Wi-Fi·핫스팟으로 보내는 기존 방식), `Navdy HUD`(`1`), `블루투스`(`2`, Navdy 없이 콤마가 폰에 블루투스로 바로 붙음, 아래 참고)를 고릅니다. 네트워크와 나머지 둘 사이를 바꾸면 저장 후 재부팅해야 적용되고, Navdy HUD와 블루투스 사이는 재부팅 없이 약 5초 안에 바뀝니다. 재부팅 전까지는 하던 입력으로 안내를 받습니다. 예를 들어 블루투스에서 네트워크로 바꿔도 재부팅 전까지는 폰 연결(그때의 연결 방식 그대로)이 유지되고, 반대로 네트워크에서 바꾸면 Mapbox 안내와 웹설정 지도도 재부팅 전까지 네트워크로 남습니다. 백업·프로필 복원이나 기본값 초기화로 바뀌어도 같습니다. 재부팅 전이라도 HL파일럿 관리 프로세스(`carrot_man`)가 오류 등으로 저절로 다시 시작되면 그때 새 입력이 적용됩니다. Navdy HUD 입력의 기본 정책은 직접 USB를 우선하며, 없으면 설정된 블루투스 기기와 등록된 Jetson을 시도합니다. USB가 다시 연결되면 USB로 돌아갑니다. 별도로 `bluetooth_only`를 설정한 기기는 진단용 USB가 연결되어도 데이터는 블루투스로만 송수신합니다. 호환 Navdy 앱과 사전 페어링이 필요하며 Git 업데이트만으로 APK 설치나 페어링이 되지는 않습니다. [블루투스 설정](../../../tools/navdy/BLUETOOTH.md)을 참고하세요. Navdy HUD나 블루투스 선택 시 네트워크 안내로 자동 대체하지 않으며 음악·시각 동기화는 유지합니다. [수신 조건과 만료 처리](speed-deceleration.md#navdy-input)를 확인하세요.
 
-**시스템 → 내비 입력 → Navdy 연결 방식**은 Navdy HUD와 콤마를 어떻게 연결할지 정하며 `기존 설정`, `유선 USB`, `무선 Bluetooth`를 선택할 수 있습니다. 내비 입력이 `블루투스`면 Navdy를 쓰지 않으므로 이 설정도 쓰지 않습니다. 유선은 콤마 직접 USB 또는 등록된 Jetson의 USB 경유만 사용하며 블루투스로 자동 대체하지 않습니다. 무선에서는 USB를 진단용으로 연결해도 데이터는 Bluetooth로 보냅니다. 폰 자동 재연결·앰비언트 연결과 내비 입력은 유지됩니다. 연결 변경은 잠시 안내 데이터를 끊으므로 주차 중 변경하세요. 새 설정이 포함된 최초 업데이트는 정상 빌드와 재시작이 필요하며, 이후에는 약 5초 주기와 진행 중인 연결 시도 종료 후 반영됩니다.
+**외부 연결 기기 → 내비·Navdy → Navdy 연결 방식**은 Navdy HUD와 콤마를 어떻게 연결할지 정하며 `기존 설정`, `유선 USB`, `무선 Bluetooth`를 선택할 수 있습니다. 내비 입력이 `블루투스`면 Navdy를 쓰지 않으므로 이 설정도 쓰지 않습니다. 유선은 콤마 직접 USB 또는 등록된 Jetson의 USB 경유만 사용하며 블루투스로 자동 대체하지 않습니다. 무선에서는 USB를 진단용으로 연결해도 데이터는 Bluetooth로 보냅니다. 폰 자동 재연결·앰비언트 연결과 내비 입력은 유지됩니다. 연결 변경은 잠시 안내 데이터를 끊으므로 주차 중 변경하세요. 새 설정이 포함된 최초 업데이트는 정상 빌드와 재시작이 필요하며, 이후에는 약 5초 주기와 진행 중인 연결 시도 종료 후 반영됩니다.
 
 내비 입력 **블루투스**는 Navdy HUD 없이 쓸 때 고릅니다. 콤마가 HUD 자리를 대신해 폰의 Navdy 브리지 앱(`com.wayon.navdybridge`, 티맵·네이버가 이미 안내를 보내는 앱)에 Bluetooth로 붙고, 회전 안내·남은 거리·제한속도·카메라·구간단속·차로·주행 모델용 경로를 예전에 HUD를 거쳐 받던 것과 똑같이 받습니다. 폰과 콤마는 한 번 Bluetooth로 페어링해야 하며 콤마가 스스로 페어링하지는 않습니다. 페어링은 웹설정 **도구 → 블루투스**에서 정차·크루즈 해제 상태로 합니다. 휴대폰 칸의 '휴대폰 추가' 줄에서 `찾기 허용`을 누르고 휴대폰 블루투스 설정의 '새 기기 연결'에서 콤마 이름(`comma-`로 시작)을 누르거나, 휴대폰의 '새 기기 연결' 화면을 15초쯤 열어 둔 채 웹설정 '주변 장치'의 `검색`을 눌러 목록의 휴대폰을 `페어링`합니다. 휴대폰과 웹설정에 같은 6자리 숫자가 뜨면 휴대폰에서 '페어링', 웹설정에서 `확인`을 30초 안에 누르세요(웹설정을 그 휴대폰에서 열었다면 휴대폰 창부터). 찾기 허용은 2분 뒤 저절로 꺼지고, 웹설정 블루투스 창을 닫거나 웹설정에서 페어링을 시작해도 꺼집니다. 그동안 다른 장치가 페어링을 요청해도 웹설정에서 확인해야만 페어링되고, 창이 꺼진 뒤에 누른 `확인`은 거절로 처리됩니다. 콤마의 Bluetooth는 평소 페어링을 받지 않게 돼 있어, 예전에는 웹설정 페어링이 연결 정보를 저장하지 않는 페어링으로 끝나 끊기거나 재부팅한 뒤 폰을 다시 찾지 못할 수 있었습니다. 이제 페어링하는 동안만 페어링을 받게 바꿔 보통은 연결 정보가 저장됩니다. 상대 장치에 따라 그래도 저장되지 않으면 웹설정이 '페어링 정보가 저장되지 않았습니다'라고 알려 주니 `다시 페어링`을 누르세요(연결돼 있으면 먼저 끊고 다시 페어링합니다). 휴대폰은 페어링한 뒤 따로 `연결`하지 않아도 됩니다(블루투스 내비 연결이 알아서 붙음). 페어링된 폰 중 Navdy 서비스를 내놓은 폰 하나를 찾아 붙습니다(`/data/navdy/phone.json`에 `{"peer": "AA:BB:CC:DD:EE:FF"}`로 주소를 정할 수도 있음). 폰 브리지는 티맵이나 네이버가 켜져 있을 때만 돌기 때문에, 앱을 켜고 몇 초 뒤부터 안내가 들어옵니다. 이 방식에서는 HUD에 아무것도 보내지 않고 USB·Bluetooth HUD·Jetson 경유 연결도 시도하지 않으며, Navdy 연결 방식 값과 상관없습니다. 2026-12-11 전에는 이 방식이 Navdy 연결 방식의 `폰 직접 (Navdy 없음)`(값 `3`)이었습니다. 그 값이 남은 콤마는 업데이트 뒤 Navdy 브리지가 약 5초 안에 내비 입력을 `블루투스`, Navdy 연결 방식을 `기존 설정`으로 옮깁니다. 내비 입력이 네트워크였으면 네트워크는 그대로 두고 연결 방식만 `기존 설정`으로 바꿉니다. 옛 백업이나 프로필에 `3`이 들어 있으면 복원·적용할 때 같은 방식으로 바로 옮겨 저장합니다(설정 화면도 옮긴 값을 보여 줌). 두 설정의 범위를 벗어난 값은 백업에서 복원하지 않습니다(실패로 표시).
 
-**시스템 → 내비 입력 → 앰비언트 모듈**(`NavdyAmbientModule`, `0/1`, 기본 `0` 없음)은 내비 입력이 블루투스일 때, 앰비언트 조명 모듈이 달린 차에서만 `있음`으로 바꾸세요. 앰비언트 모듈이 없는 차가 더 많아 기본은 `없음`이고, 이때 콤마는 모듈을 찾지 않으며(Bluetooth LE 검색도 하지 않음) 폰 연결과 내비 정보는 그대로입니다. 재부팅 없이 약 5초 안에 적용되고, `없음`으로 바꾸면 조명을 끄고 모듈을 놓습니다. Navdy HUD 입력에서는 Navdy가 조명을 맡으므로 이 설정을 쓰지 않습니다.
+**외부 연결 기기 → 내비·Navdy → 앰비언트 모듈**(`NavdyAmbientModule`, `0/1`, 기본 `0` 없음)은 내비 입력이 블루투스일 때, 앰비언트 조명 모듈이 달린 차에서만 `있음`으로 바꾸세요. 앰비언트 모듈이 없는 차가 더 많아 기본은 `없음`이고, 이때 콤마는 모듈을 찾지 않으며(Bluetooth LE 검색도 하지 않음) 폰 연결과 내비 정보는 그대로입니다. 재부팅 없이 약 5초 안에 적용되고, `없음`으로 바꾸면 조명을 끄고 모듈을 놓습니다. Navdy HUD 입력에서는 Navdy가 조명을 맡으므로 이 설정을 쓰지 않습니다.
 
 `있음`이면 블루투스 입력에서 Navdy가 하던 **앰비언트 라이트** 제어도 콤마가 직접 합니다. 콤마가 Bluetooth LE로 앰비언트 메인 모듈(이름에 Pocket·Lamp·CarLED·Ambient 등이 들어간 모듈, 보조 모듈 RZ-Slave는 제외)을 찾아 붙고, 주행 중 조명, 시동을 끈 뒤 하차 조명 120초, 문 열림 조명, 후진 때 끄기, 과속 경고 깜빡임, 어두운 길 끄기(`NavdyAmbientDarkOff`), 취소 버튼 두 번 끄기, Wayon 수동 조명·조명 프로필을 Navdy 앱과 같은 규칙으로 냅니다. 과속 경고는 폰이 연결돼 있을 때 고정식 카메라 제한속도로만 판단합니다. 이름이 맞는 기기가 여럿이면 응답하는 메인 모듈을 찾을 때까지 차례로 시도합니다. 처음 응답한 모듈의 주소를 `/data/navdy/ambient.json`에 기억해 그 뒤로는 그 모듈에만 붙으므로, 모듈을 바꾸면 이 파일을 지워야 새 모듈을 찾습니다. 마지막 Wayon 프로필은 `/data/navdy/ambient-profile.json`에 둡니다. Navdy와 다른 점이 있습니다. 운전석 쪽 구역(zone 1)의 자동 밝기는 Navdy 화면 조도 센서 대신 콤마 화면 자동 밝기와 같은 입력인 광각 도로 카메라 노출값을 씁니다. 1구역 밝기 = 32 ÷ 노출(%)이며 1~50% 사이로 자릅니다. 노출은 2초에 걸쳐 고르게 하고, 계산값이 지금 밝기와 0.8%포인트 이상 벌어질 때만 바꿔 밤에 2↔3%를 오가는 일을 줄였습니다. 트래버스 콤마 4의 12/06~12/09 주행 기록에서 노출은 낮 0.4~1%, 낮 터널 10~12%, 밤 8~30%였습니다. 이 값에 맞추면 맑은 낮은 50%, 터널은 약 3%, 해 진 뒤 도심은 2~4%가 됩니다. 12/05 Navdy 기록의 해 진 뒤 값(2% 40%, 3% 34%, 4% 14%)과 거의 같은 분포입니다. 카메라가 켜지거나 다시 시작된 뒤(프레임 번호가 처음부터 다시 세어지거나 5초 넘게 끊겼다 돌아올 때) 5초는 노출이 아직 자리 잡지 않아(밤에도 처음 1~2초는 0.02%로 대낮처럼 읽힘) 쓰지 않고, 그 전 카메라 값도 버립니다. 그동안은 예전처럼 차의 오토라이트 조도 센서로 낮 50%, 밤 2%를 씁니다(센서 값도 없으면 해 높이로 판단). 카메라 신호가 잠깐 멈추기만 하면 마지막 값을 10초까지 유지하고, 그보다 길면 같은 차 조도 센서로 넘어갑니다. 모듈은 한 번에 한 기기만 붙으므로, 고장 난 Navdy에 아직 전원이 들어와 있거나 휴대폰 CarLED 앱이 붙어 있으면 콤마가 모듈을 찾지 못하고 최대 1분 간격으로 계속 다시 시도합니다. 콤마가 정상 종료할 때는 조명을 끄고 연결을 놓습니다. 시스템 재부팅처럼 1초 안에 끝내야 할 때도 끄기 명령과 연결 끊기를 0.7초 안에 보내며, 끄기 응답은 기다리지 않습니다. 전원이 갑자기 끊기면 모듈은 마지막 상태로 남습니다. 다른 내비 입력으로 바꾸면 조명을 끄고 모듈을 놓아 Navdy가 다시 붙을 수 있게 합니다.
 
@@ -75,17 +75,17 @@ HL파일럿의 세부 설정은 **웹설정에서 모두 확인하고 변경하�
 
 ### C4 화면 선택: new ui
 
-**화면 → 정보 표시 → new ui** (`NewUi`)는 0~3 중에서 고르며 기본값은 1입니다(2026-12-17 전에는 0). 기본값은 값을 한 번도 저장하지 않은 기기에만 쓰이므로, 이미 0이 저장된 기기는 그대로 0입니다. 0은 기존 UI, 1은 아래에 설명한 Wayon/sunnypilot 스타일 화면(아래 설명의 'ON'), 2는 시계, 3은 로봇 얼굴입니다. 예전에 ON으로 켜 둔 값은 1로 그대로 유지됩니다. C3·C3X에서는 1만 적용되며 아래 "C3·C3X 화면" 절의 v10-nui 화면이 나옵니다.
+**화면 표시 → 화면 모양·밝기 → new ui** (`NewUi`)는 0~3 중에서 고르며 기본값은 1입니다(2026-12-17 전에는 0). 기본값은 값을 한 번도 저장하지 않은 기기에만 쓰이므로, 이미 0이 저장된 기기는 그대로 0입니다. 0은 기존 UI, 1은 아래에 설명한 Wayon/sunnypilot 스타일 화면(아래 설명의 'ON'), 2는 시계, 3은 로봇 얼굴입니다. 예전에 ON으로 켜 둔 값은 1로 그대로 유지됩니다. C3·C3X에서는 1만 적용되며 아래 "C3·C3X 화면" 절의 v10-nui 화면이 나옵니다.
 
 new ui의 차선과 도로 경계는 종류·인게이지·조향 토크에 따른 색 전환 없이 흰색 실선으로 표시합니다. 인식 신뢰도에 따른 투명도와 차선 위치는 유지하며, 가운데 주행 경로와 앞차 하단 바의 색은 변경하지 않습니다. 나브디에는 기존 실선·점선·차선 종류 정보를 그대로 전달합니다. OFF에서는 기존 C4 표시로 돌아갑니다.
 
 ON에서는 536×240 화면 전체를 사용합니다. 오른쪽 confidence ball과 신호등 표시를 숨기고 전용 60px 영역을 없앱니다. 카메라·차선·앞차 표시·BSM·HUD가 확장된 폭을 함께 사용합니다. OFF로 바꾸면 기존 476px 카메라 영역과 오른쪽 상태 표시가 복원됩니다. 화면 표시만 변경하며 신호등 인식·경고·제어 동작은 그대로입니다.
 
-**화면 → 정보 표시 → new ui** (`NewUi`)는 기본 ON(1)입니다. ON이면 C4 온로드 화면에 Wayon/sunnypilot 스타일의 하단 핸들·토크 바와 변경 후 약 2.5초 동안의 MAX 설정속도를 표시합니다. 큰 상시 속도·기어·디버그 패널과 VISION 상태 카드는 숨기지만 카메라·차선·주변 차량·레이더/비전 앞차 표시·사각지대 경고·주차/홀드 타이머·주요 경고는 유지합니다. DM 표시는 왼쪽 위로 옮기며 MAX·타이머·경고 중에는 겹치지 않게 숨깁니다. 조향만 활성인 경우도 초록 핸들로 표시합니다. 크루즈 간격·주행 모드·NAVI 연결 문구·감속 목표 숫자와 기존 원인 패널은 숨기며, 해당 정보가 필요하면 OFF를 사용합니다.
+**화면 표시 → 화면 모양·밝기 → new ui** (`NewUi`)는 기본 ON(1)입니다. ON이면 C4 온로드 화면에 Wayon/sunnypilot 스타일의 하단 핸들·토크 바와 변경 후 약 2.5초 동안의 MAX 설정속도를 표시합니다. 큰 상시 속도·기어·디버그 패널과 VISION 상태 카드는 숨기지만 카메라·차선·주변 차량·레이더/비전 앞차 표시·사각지대 경고·주차/홀드 타이머·주요 경고는 유지합니다. DM 표시는 왼쪽 위로 옮기며 MAX·타이머·경고 중에는 겹치지 않게 숨깁니다. 조향만 활성인 경우도 초록 핸들로 표시합니다. 크루즈 간격·주행 모드·NAVI 연결 문구·감속 목표 숫자와 기존 원인 패널은 숨기며, 해당 정보가 필요하면 OFF를 사용합니다.
 
 앞차 사각형 대신 차량 하단의 투영 위치에 끝이 둥근 3px 바를 표시합니다. 레이더가 결합된 앞차는 초록색 `#20D86A`, 비전만으로 인식한 앞차는 밝은 파랑 `#50BEFF`이며, 거리 변화에 따라 폭이 24–140px 안에서 바뀝니다. 나타날 때 0.18초, 사라질 때 0.20초 동안 페이드하며, 인식이 없어지거나 데이터가 오래되면 계속 남겨두지 않습니다. 세션·레이아웃 변경이나 오프로드 전환 시에는 옛 표시를 지웁니다. 색은 인식 출처이며 인게이지·제동 여부가 아닙니다. `ShowRadarInfo`는 이 주 앞차 표시를 끄지 않습니다. OFF에서는 기존 사각형이 유지되고, 나브디 전송·감지·제어 입력은 바뀌지 않습니다.
 
-**화면 → 정보 표시 → 앞차 상대속도·거리 표시** (`NewUiLeadInfo`, 기본 켜짐)를 켜 두면 앞차 바와 함께 앞차 오른쪽 위에 상대속도와 남은 거리를 두 줄로 보여 줍니다. 위 줄은 상대속도(앞차 속도 − 내 차 속도, `+12 km/h`처럼 부호 포함)이고 아래 줄은 거리(10 m 미만은 `8.4 m`처럼 소수 한 자리)입니다. 상대속도가 ±1 km/h 안이면 흰색, 앞차가 더 빨라 멀어질수록(+) 밝은 초록색, 내 차가 더 빨라 가까워질수록(−) 주황을 거쳐 빨간색이 되며, 차이가 20 km/h면 가장 진합니다. 레이더 상대속도는 흔들리므로 숫자와 색은 0.3초로 부드럽게 바꾸고, 다른 차로 바뀌면 새 차 값부터 다시 시작합니다. 글은 바와 같이 나타나고 사라지며 화면 밖으로 나가지 않게 가장자리 안쪽에 붙습니다. 미터법이 아니면 mph와 ft로 보입니다. 끄면 바만 보입니다. 표시만 바뀌며 감지·제어는 바뀌지 않고, 0.5초 안에 재부팅 없이 적용됩니다. C3·C3X new ui(`NewUi` 1)에서도 같은 토글로 앞차 오른쪽 위에 상대속도 한 줄을 같은 색 규칙으로 보여 줍니다(거리는 앞차 아래 숫자에 있어 따로 넣지 않음). 앞차 상자가 꺼져 있어도 앞차 위치 옆에 나오며, 인게이지가 아니라 차선이 숨는 동안에는 함께 숨고, 1초 안에 적용됩니다.
+**화면 표시 → 정보 표시 → 앞차 상대속도·거리 표시** (`NewUiLeadInfo`, 기본 켜짐)를 켜 두면 앞차 바와 함께 앞차 오른쪽 위에 상대속도와 남은 거리를 두 줄로 보여 줍니다. 위 줄은 상대속도(앞차 속도 − 내 차 속도, `+12 km/h`처럼 부호 포함)이고 아래 줄은 거리(10 m 미만은 `8.4 m`처럼 소수 한 자리)입니다. 상대속도가 ±1 km/h 안이면 흰색, 앞차가 더 빨라 멀어질수록(+) 밝은 초록색, 내 차가 더 빨라 가까워질수록(−) 주황을 거쳐 빨간색이 되며, 차이가 20 km/h면 가장 진합니다. 레이더 상대속도는 흔들리므로 숫자와 색은 0.3초로 부드럽게 바꾸고, 다른 차로 바뀌면 새 차 값부터 다시 시작합니다. 글은 바와 같이 나타나고 사라지며 화면 밖으로 나가지 않게 가장자리 안쪽에 붙습니다. 미터법이 아니면 mph와 ft로 보입니다. 끄면 바만 보입니다. 표시만 바뀌며 감지·제어는 바뀌지 않고, 0.5초 안에 재부팅 없이 적용됩니다. C3·C3X new ui(`NewUi` 1)에서도 같은 토글로 앞차 오른쪽 위에 상대속도 한 줄을 같은 색 규칙으로 보여 줍니다(거리는 앞차 아래 숫자에 있어 따로 넣지 않음). 앞차 상자가 꺼져 있어도 앞차 위치 옆에 나오며, 인게이지가 아니라 차선이 숨는 동안에는 함께 숨고, 1초 안에 적용됩니다.
 
 선택된 감속 사유는 핸들 오른쪽·토크 바 위의 작은 사각 배지(`TURN`, `CAM`, `BUMP`, `SECTION` 등)로 표시합니다. 모서리만 살짝 둥글고 내부는 색으로 채웁니다. 종방향 제어가 활성이고 최신 계획에 해당 속도 제한이 실제로 적용될 때만 표시하며, 미적용 후보는 숨깁니다. 적용 중에는 초록/흰색으로 1초 주기 점멸하고 짙은 글자는 계속 표시됩니다. 이는 속도 제한 적용 표시이지 브레이크 작동 여부가 아닙니다. 적용이 끝나거나 가속·브레이크로 수동 개입하면 즉시 숨기며, 다시 적용되면 초록색부터 시작합니다. 전체 후보 목록이 아니라 현재 선택된 사유 하나를 표시하며, 오래된 내비 데이터·경고·정차 타이머 중에는 숨깁니다.
 
@@ -199,26 +199,28 @@ v10-nui 브랜치는 경고 문구·크기·소리(selfdrived 이벤트)와 화�
 
 ## 전체 설정 지도
 
-현재 `carrot_settings.json`에는 **225개 파라미터**가 있습니다. 운전자 감시 예외 설정 1개는 검색으로만 표시되며, 나머지는 아래 메뉴에 표시됩니다(`NNFF`는 2026-12-18부터 고급 토크 › 토크 계수 메뉴에 바로 보입니다).
+현재 `carrot_settings.json`에는 **264개 파라미터**가 있습니다. 운전자 감시 예외 설정 1개는 검색으로만 표시되며, 나머지는 아래 메뉴에 표시됩니다(`NNFF`는 2026-12-18부터 조향 고급 튜닝 › 토크 계수에 바로 보입니다).
 
-| 대분류 | 항목 수 | 중분류 |
+| 대분류 | 항목 수 | 화면 |
 |---|---:|---|
-| 주행 제어 | 153 | 시작·오토, 버튼·프리셋, 차량 조향, 속도·감속, 크루즈·차간 |
-| 차량·하드웨어 | 21 | 현대·기아, CANFD·HDA, 레이더, 운전자 모니터링, 차량 보조, 기기 하드웨어 |
-| 화면 표시 | 36 | 정보 표시, 경로 표시, 밝기·주행화면, 외부 HUD |
-| 시스템 | 15 | 녹화·전원, 카메라, 주행 모델, 네트워크·지도, 사운드, 소프트웨어 |
-| 외부 연결 기기 | 12 | OBD 스캐너와 ESP32 보드 연결, 깜빡이 연동 시험, 방향지시등, 하이빔, 리버스 하이빔, 콤마 알림 시트 진동, 휴대폰 앱, 실내 조명, 라이트쇼, 등 시험 (GM에서만 보임) |
+| 주행 제어 | 162 | 시작·오토크루즈 11, 버튼·프리셋 13, 차량 조향 28, 차로 변경·자동 턴 13, 조향 고급 튜닝 20, 속도·감속 31, 가속·드라이브 모드 19, 차간거리·앞차 15, 정차·재출발 12 |
+| 차량 | 25 | 차량 제원·기능 13, 운전자 모니터링 4, 현대·기아 8 |
+| 화면 표시 | 19 | 화면 모양·밝기 3, 정보 표시 7, 경로·차선 표시 9 |
+| 외부 연결 기기 | 43 | OBD·ESP32 보드 12, 외부 HUD 25, 내비·Navdy 5, 원격 조종기 1 (OBD·ESP32 보드는 GM에서만 보임) |
+| 시스템 | 15 | 소리·알림 6, 전원·녹화·하드웨어 9 |
+
+여러 차종을 한 목록으로 다룹니다. 내 차에서 쓰지 않는 설정은 지우지 않고 카드 끝의 "지금 효과 없는 설정"으로 접어 두며, 펼치면 이유가 보입니다.
 
 ## 주행 제어
 
-주행 제어는 차량 움직임에 영향을 줄 수 있는 123개 항목입니다. 한 번에 여러 값을 변경하지 마세요.
+주행 제어는 차량 움직임에 영향을 줄 수 있는 162개 항목입니다. 한 번에 여러 값을 변경하지 마세요.
 
 <a id="start-auto"></a>
-### 시작·오토 — 10개
+### 시작·오토크루즈 — 11개
 
 | 세부 구역 | 파라미터 | 용도 |
 |---|---|---|
-| 시작 동작 | `AlwaysLateral`, `AutoEngage`, `DisableMinSteerSpeed` | 상시 조향, 주행 시작 시 자동 활성화, 저속 조향 제한 |
+| 켜짐·멈춤 조건 | `AlwaysLateral`, `AutoEngage`, `DisableMinSteerSpeed`, `LatSuspendAngleDeg` | 상시 조향, 주행 시작 시 자동 활성화, 저속 조향 제한, 운전자가 크게 꺾을 때 자동조향을 잠깐 쉬는 각도 |
 | 오토크루즈 | `AutoCruiseControl`, `SoftHoldOnCancel`, `AutoGasTokSpeed`, `AutoGasCancelSpeed`, `AutoGasSyncSpeed`, `CruiseOnDist`, `CruiseDelay` | 크루즈 자동 활성화와 가속 페달 입력 시 동작(`CruiseDelay`는 지금 쓰이지 않음) |
 
 - `AlwaysLateral`: 크루즈가 켜져 있지 않아도 조향 제어를 허용합니다. 인게이지 없이 조향 중일 때 C4 화면과 나브디(HUD v196부터)의 경로는 회색으로 보이고, 상시 조향이 켜지거나 꺼질 때 3초 안내가 뜹니다. `CancelButtonMode=2`이면 핸들의 캔슬 버튼을 길게 눌러 이번 주행 동안만 켜고 끌 수 있고, 시동을 끄면 이 설정값으로 돌아갑니다([버튼 모드](buttons-presets.md#cancelbuttonmode)). 지원 Tesla 차량에서는 전진 기어의 실제 정차 상태에서도 조향할 수 있으며, 최소 조향 속도 이하로 이동할 때의 제한은 유지됩니다. [Tesla 제어 진입](tesla.md#engagement-and-standstill)을 참고하세요.
@@ -228,15 +230,14 @@ v10-nui 브랜치는 경고 문구·크기·소리(selfdrived 이벤트)와 화�
 - `WIP-FR`의 공통 크루즈 처리에서는 `AutoCruiseControl=0`일 때 페달을 놓아도 자동 활성화용 속도 선택으로 기존 설정속도를 바꾸지 않습니다. 이미 인게이지된 상태의 엑셀톡은 설정된 다음 속도 단계로 증속하며, 자동 인게이지를 켜지는 않습니다. SET/RES 버튼, 가속페달을 계속 밟을 때의 별도 `AutoGasSyncSpeed` 설정, 패들 및 도로·모델 속도 기능은 그대로 적용됩니다.
 - `DisableMinSteerSpeed`: SMDPS 장착 차량의 저속 조향 제한과 관련된 차량별 설정입니다.
 
-### 버튼·프리셋 — 16개
+### 버튼·프리셋 — 13개
 
 아래 표의 **세부 구역 제목을 누르면** 실제 코드 기준의 버튼 상태기계, 속도 단위와 적용 조건을 설명한 페이지로 이동합니다.
 
 | 세부 구역 | 파라미터 | 용도 |
 |---|---|---|
 | [버튼 모드](buttons-presets.md#button-modes) | `CruiseButtonMode`, `NavigationSetSpeed`, `CancelButtonMode`, `LfaButtonMode`, `PaddleMode` | 크루즈, SET 진입 속도, 캔슬, LFA와 패들 버튼의 동작 지정 |
-| [속도 단위](buttons-presets.md#speed-units) | `CruiseSpeedUnit`, `CruiseSpeedUnitBasic`, `CruiseButtonLongDelay` | 짧게·길게 누를 때의 속도 변경 단위와 판정 시간 |
-| [버튼 테스트](buttons-presets.md#button-spam) | `CruiseButtonTest1`, `CruiseButtonTest2`, `CruiseButtonTest3` | 순정 SCC 목표속도 동기화용 버튼 메시지 값 |
+| [속도 단위·길게 누르기](buttons-presets.md#speed-units) | `CruiseSpeedUnitBasic`, `CruiseSpeedUnit`, `CruiseButtonLongDelay` | 짧게·길게 누를 때의 속도 변경 단위와 판정 시간 |
 | [속도 프리셋](buttons-presets.md#speed-presets) | `CruiseSpeed1`, `CruiseSpeed2`, `CruiseSpeed3`, `CruiseSpeed4`, `CruiseSpeed5` | 사용자3 모드에서 사용하는 속도 테이블 |
 
 버튼 설정은 순정 SCC 사용 여부와 차량 버튼 메시지에 따라 체감이 크게 다릅니다. 버튼이 예상과 다르게 작동하면 사용자 모드보다 `CruiseButtonMode=0`의 일반 동작에서 먼저 확인하세요.
@@ -246,17 +247,20 @@ v10-nui 브랜치는 경고 문구·크기·소리(selfdrived 이벤트)와 화�
 `WIP-FR`의 `NavigationSetSpeed`를 켜면 SET 인게이지에 유효한 내비 제한속도 +10km/h(30 제한은 +5)와 현재속도 중 큰 값을 사용하는 [내비 기반 초기 설정속도](buttons-presets.md#button-modes)가 적용됩니다. 기본값은 꺼짐이며, 변경은 약 0.1초 내 반영되어 다음 SET 진입부터 적용됩니다. 내비가 없거나 오래된 경우, 순정 ACC 및 이미 인게이지된 상태의 버튼 동작은 기존과 같습니다.
 
 <a id="vehicle-steering"></a>
-### 차량 조향 — 상위 51개 + ONNX 상세 6개
+### 차량 조향, 차로 변경·자동 턴, 조향 고급 튜닝 — 61개(ONNX 상세 6개 포함)
 
-| 세부 구역 | 파라미터 | 용도 |
-|---|---|---|
-| ONNX 차선·BSD | `ShareData`, `OnnxBsdEnabled`, `OnnxLaneThreshold`, `OnnxLaneIntervalMs`, `OnnxBsdThreshold`, `OnnxBsdSmoothingMs`, `OnnxBsdIntervalMs` | 차선 종류 인식과 별도 카메라 BSD 실행 및 세부 조정 |
-| 중앙 보정 | `PathOffset`, `CameraYawTrimDeg`, `ClampEnable`, `GmCurveHold`, `ClampMinDistLane`, `ClampMinDistEdge`, `ClampSteerGain`, `ClampSteerAlert` | 레인모드 경로의 좌우 위치, 카메라 YAW 미세 보정, 차선·도로경계 최소거리 클램프(레인모드·레인리스), 커브 중 순정 카메라 곡률로 버티기(트래버스 레인리스) |
-| 조향감 | `SteerActuatorDelay`, `LatSmoothSec`, `LatSuspendAngleDeg`, `CustomSR`, `SteerRatioRate`, `LateralAccelLimit`, `LatJerkMax` | 조향 시점, 평활화, 일시중지 각도, 조향비, 횡가속도·횡저크 상한 |
-| [차로 변경](lane-change.md)·자동 턴 | `LaneChangeNeedTorque`, `LaneChangeDelay`, `LaneChangeBsd`, `LaneChangeBsmAbort`, `TraversePassNudge`, `LaneChangeFastCarWarn`, `LaneLineCheck`, `BlinkerLatchedTurn`, `LaneChangeLeverWait`, `AutoTurnControl`, `AutoTurnControlSpeedTurn`, `AutoTurnControlTurnEnd`, `AutoTurnMapChange` | 차로 변경 진입 조건, OBD 연결과 내비의 고속도로·도시고속도로·자동차전용도로 확인이 필요한 트래버스 반자동 추월·복귀, 뒤 빠른 차 경고와 ATC 동작 |
-| 레인모드 | `LatMpcPathCost`, `LatMpcMotionCost`, `LatMpcAccelCost`, `LatMpcJerkCost`, `LatMpcSteeringRateCost`, `LatMpcInputOffset`, `UseLaneLineSpeed`, `UseLaneLineCurveSpeed`, `AdjustLaneOffset` | 레인모드 MPC 가중치와 차선 사용 조건 |
-| 고급 토크·토크 계수 | `NNFF`, `ChevroletSteerFF`, `LateralTorqueCustom`, `LateralTorqueAccelFactor`, `LateralTorqueFriction`, `LateralTorqueKpV`, `LateralTorqueKiV`, `LateralTorqueKf`, `LateralTorqueKd`, `LatTorqueLimitPFilter`, `TraverseCurveSmooth`, `TraverseLowSpeedSmooth`, `TurnExitDamp` | NNFF(토크 조향의 신경망 피드포워드)와 커스텀 토크 제어 계수 |
-| 고급 토크·조향 제한 | `CustomSteerMax`, `CustomSteerDeltaUp`, `CustomSteerDeltaDown`, `CustomSteerDeltaUpLC`, `CustomSteerDeltaDownLC` | 최대 조향 토크와 토크 변화율 제한 |
+| 화면 | 세부 구역 | 파라미터 | 용도 |
+|---|---|---|---|
+| 차량 조향 | ONNX 차선·BSD | `ShareData`, `OnnxBsdEnabled`, `OnnxLaneThreshold`, `OnnxLaneIntervalMs`, `OnnxBsdThreshold`, `OnnxBsdSmoothingMs`, `OnnxBsdIntervalMs` | 차선 종류 인식과 별도 카메라 BSD 실행 및 세부 조정 |
+|  | 조향감 | `SteerActuatorDelay`, `LatSmoothSec`, `CustomSR`, `SteerRatioRate`, `LateralAccelLimit`, `LatJerkMax` | 조향 시점, 평활화, 조향비, 횡가속도·횡저크 상한 |
+|  | 커브·급회전 다듬기 | `GmCurveHold`, `TraverseCurveSmooth`, `TraverseLowSpeedSmooth`, `TurnExitDamp`, `LatTorqueLimitPFilter` | 커브 중 순정 카메라 곡률로 버티기, 고속 커브·저속 급회전 출렁임과 회전 끝 넘침 줄이기, 토크 한도 근처 P 걸러내기(GM·트래버스) |
+|  | 중앙 보정 | `PathOffset`, `CameraYawTrimDeg`, `ClampEnable`, `ClampMinDistLane`, `ClampMinDistEdge`, `ClampSteerGain`, `ClampSteerAlert` | 경로의 좌우 위치, 카메라 YAW 미세 보정, 차선·도로경계 최소거리 클램프(레인모드·레인리스) |
+|  | 레인모드 | `UseLaneLineSpeed`, `UseLaneLineCurveSpeed`, `AdjustLaneOffset` | 차선을 따라가기 시작하는 속도와 차선 기준 옵셋 |
+| 차로 변경·자동 턴 | [차로 변경](lane-change.md) | `LaneChangeNeedTorque`, `LaneChangeDelay`, `LaneLineCheck`, `LaneChangeBsd`, `LaneChangeBsmAbort`, `LaneChangeFastCarWarn`, `TraversePassNudge`, `BlinkerLatchedTurn`, `LaneChangeLeverWait` | 차로 변경 진입 조건, OBD 연결과 내비의 고속도로·도시고속도로·자동차전용도로 확인이 필요한 트래버스 반자동 추월·복귀, 뒤 빠른 차 경고 |
+|  | 자동 턴 (ATC) | `AutoTurnControl`, `AutoTurnControlSpeedTurn`, `AutoTurnControlTurnEnd`, `AutoTurnMapChange` | 내비 안내에 맞춘 자동 턴의 종류, 속도와 시점(`AutoTurnMapChange`는 지금 쓰이지 않음) |
+| 조향 고급 튜닝 | 토크 계수 | `NNFF`, `ChevroletSteerFF`, `LateralTorqueCustom`, `LateralTorqueAccelFactor`, `LateralTorqueFriction`, `LateralTorqueKpV`, `LateralTorqueKiV`, `LateralTorqueKf`, `LateralTorqueKd` | NNFF(토크 조향의 신경망 피드포워드), 쉐보레 앞먹임과 커스텀 토크 제어 계수 |
+|  | 조향 제한 | `CustomSteerMax`, `CustomSteerDeltaUp`, `CustomSteerDeltaDown`, `CustomSteerDeltaUpLC`, `CustomSteerDeltaDownLC` | 최대 조향 토크와 토크 변화율 제한 |
+|  | 조향 계획 (LatMPC) | `LatMpcPathCost`, `LatMpcMotionCost`, `LatMpcAccelCost`, `LatMpcJerkCost`, `LatMpcSteeringRateCost`, `LatMpcInputOffset` | 조향 경로를 계산하는 MPC 가중치 |
 
 `ONNX 차선·BSD 인식`(`ShareData`)은 장치에서 차선 종류를 계산하는 설정입니다. 시각 BSD는 상세 화면의 별도 `OnnxBsdEnabled` 설정으로 켜야 하며 기본값은 꺼짐입니다. 켜면 모델이 추정한 차로 폭이 2m 이상인 설정된 좌우 영역을 번갈아 검사하고 속도나 차로 변경 방향은 실행 조건으로 사용하지 않습니다. BSD 모델은 사각지대 위협, 근접 차량 없음, 멀거나 뒤쪽에 있는 차량을 구분합니다. `OnnxBsdEnabled`가 꺼지면 BSD ONNX 네트워크를 언로드하지만 차선 인식은 계속됩니다. 차선 인식과 스냅샷을 위해 비전 서비스와 카메라 구독은 유지되며 차량 자체 BSD에는 영향이 없습니다. 상세 화면은 기능 토글을 맨 위에 유지하고, 바로 아래의 분리된 카드에 BSD 감지영역 편집기를 표시합니다. 좌우 선택, 영상 갱신, 점 되돌리기, 점 초기화와 영역 저장만 기본 화면에 두며, 영상 왼쪽 위의 사각형 점 목록은 `1(좌)`, `1(우)` 형식으로 표시됩니다. 선택된 점이 없을 때 빈 화면을 누르면 별도 모드 없이 점이 추가되고, 확대·화면 이동·영역 전체 이동 없이 선택된 점만 이동합니다. 4개 편집 버튼 바로 아래의 좌우 2열 버튼으로 도로·와이드 카메라 영상을 팝업에서 확인합니다. 실행 상태·좌우 신뢰도·처리 성능과 6개 상세 설정은 우측 아래의 **고급 설정 펼치기/접기** 텍스트로 봅니다. 편집기는 마지막 카메라 영상 한 장을 보관하고, 영상이 없으면 흐린 기본 주행 예시 화면을 표시합니다. 영역 저장은 현재 세션에서 실제 카메라 영상을 받은 뒤에만 가능합니다. BSD는 기본값이 꺼짐이며 저장한 설정은 서비스 재시작 후에도 유지됩니다. 필요한 OpenCV는 업데이트에 포함되어 정상 시작 시 자동 준비됩니다. ShareData가 켜져 있어도 서비스는 onroad 초기화와 모델·CAN·Panda 준비가 완료되어 주행 준비 상태가 0.5초 유지된 뒤 시작합니다. 실제 크루즈 활성화는 필요하지 않습니다. Offroad에서는 종료하고 다음 onroad에서도 다시 기다립니다. [동작 조건과 세부값](lane-change.md#sharedata--onnx-차선bsd-인식)을 참고하세요.
 
@@ -411,7 +415,7 @@ GM 차량의 `CustomSteerMax`는 300을 넘겨도 300으로 제한됩니다. 트
 
 #### 쉐보레 조향 앞먹임 선택
 
-`ChevroletSteerFF`(고급 토크 › 토크 계수, 2026-11-21)는 쉐보레 차종(`CHEVROLET_` 지문)의 조향 토크 앞먹임을 고릅니다. 다른 브랜드에서는 메뉴에 보이지 않고, GMC·뷰익·캐딜락은 저장해도 아무것도 바뀌지 않습니다.
+`ChevroletSteerFF`(조향 고급 튜닝 › 토크 계수, 2026-11-21)는 쉐보레 차종(`CHEVROLET_` 지문)의 조향 토크 앞먹임을 고릅니다. 다른 브랜드에서는 메뉴에 보이지 않고, GMC·뷰익·캐딜락은 저장해도 아무것도 바뀌지 않습니다.
 
 - `0 기본`: 지금처럼 `NNFF` 토글과 차종별 모델(위 설명의 대체 모델 포함)을 따릅니다. 기본값입니다.
 - `1 트블 NNFF`: 트레일블레이저 NNFF 모델을 씁니다. 트래버스가 기본으로 쓰는 모델입니다.
@@ -424,7 +428,7 @@ GM 차량의 `CustomSteerMax`는 300을 넘겨도 300으로 제한됩니다. 트
 
 #### 토크 한도 근처 P 걸러내기
 
-`LatTorqueLimitPFilter`(고급 토크 › 토크 계수, 2026-11-23)는 쉐보레가 NNFF로 달릴 때(FrogPilot 방식) 조향 토크가 한도에 붙은 커브에서 핸들을 돌렸다 놓았다 하는 것을 줄입니다. 단위는 0.01초이고 0이면 꺼짐(기본값), 30(0.3초)을 권하며 최대 60(0.6초)입니다. 메뉴는 GM 차량에서만 보입니다. 쉐보레 플랫폼이 NNFF로 달릴 때만 적용되며, 쉐보레 실버라도 플랫폼으로 인식되는 GMC 시에라 1500(2020~21)도 포함됩니다. NNFF가 아닌 쉐보레와 그 밖의 GMC·뷰익·캐딜락에서는 저장해도 아무것도 바뀌지 않습니다.
+`LatTorqueLimitPFilter`(차량 조향 › 커브·급회전 다듬기, 2026-11-23)는 쉐보레가 NNFF로 달릴 때(FrogPilot 방식) 조향 토크가 한도에 붙은 커브에서 핸들을 돌렸다 놓았다 하는 것을 줄입니다. 단위는 0.01초이고 0이면 꺼짐(기본값), 30(0.3초)을 권하며 최대 60(0.6초)입니다. 메뉴는 GM 차량에서만 보입니다. 쉐보레 플랫폼이 NNFF로 달릴 때만 적용되며, 쉐보레 실버라도 플랫폼으로 인식되는 GMC 시에라 1500(2020~21)도 포함됩니다. NNFF가 아닌 쉐보레와 그 밖의 GMC·뷰익·캐딜락에서는 저장해도 아무것도 바뀌지 않습니다.
 
 - 앞먹임(F)만으로 토크가 0.75 아래일 때는 아무것도 바뀌지 않습니다. 0.75~0.9 사이에서 서서히 걸러지기 시작해 0.9부터는 P가 설정한 시간 상수로 다 걸러집니다.
 - 적분(I)은 예전처럼 거르지 않은 P로 계산합니다. 조향이 꺼지거나 운전자가 핸들을 잡고 있는 동안에는 거르지 않고, 걸러진 값을 비워 다시 새로 시작합니다.
@@ -433,7 +437,7 @@ GM 차량의 `CustomSteerMax`는 300을 넘겨도 300으로 제한됩니다. 트
 
 이 설정을 만든 이유: 토크 한도 근처에서는 앞먹임이 0.9쯤을 맡고 P가 나머지 0.1~0.15를 채웁니다. 차가 목표를 따라잡아 오차가 0을 지나면 P가 +에서 -로 뒤집히며 0.5초 만에 토크를 0.3쯤 빼고, 다시 뒤처지면 한도로 돌아갑니다. 트래버스 rlog(2026-11-20~23)에서 한도의 토크 하락 129번 중 125번이 P 때문이었고, 운전자 토크 제한은 80번 중 6번이었습니다. 횡가속 제한(`LateralAccelLimit`)을 3.0 위로 올리면 앞먹임이 한도에 더 오래 붙어 이런 일이 늘어납니다. 기기와 같은 제어 코드에 로그로 맞춘 조향 반응을 붙인 시뮬레이션(커브·회전 47곳)에서 0.3~0.6초로 걸렀더니 한도의 토크 하락이 20~32% 줄었고 목표 추종과 커브 출구는 거의 같았습니다. P를 낮추거나 앞먹임·적분을 늘리는 방법은 효과가 없었습니다. 토크 한도(3Nm) 자체가 물리적 한계라 완전히 없어지지는 않으며, 실차로는 아직 확인하지 않았습니다.
 
-`TraverseCurveSmooth`(고급 토크 › 토크 계수, 고속 커브 핸들 출렁임 줄이기, 기본 켜짐, 2026-12-18)는 트래버스가 NNFF로 시속 55km 이상 큰 커브(램프 등)를 손 놓고 돌 때 핸들이 1초에 한 번꼴로 5~7° 감겼다 풀리는 출렁임을 줄입니다. 원인은 핸들이 걸렸다가 튀어 요청을 넘는 순간, 큰 커브의 오차 보정과 마찰 보정 입력이 0.2초 만에 반대로 뒤집혀 토크를 끊는 것이었습니다.
+`TraverseCurveSmooth`(차량 조향 › 커브·급회전 다듬기, 고속 커브 핸들 출렁임 줄이기, 기본 켜짐, 2026-12-18)는 트래버스가 NNFF로 시속 55km 이상 큰 커브(램프 등)를 손 놓고 돌 때 핸들이 1초에 한 번꼴로 5~7° 감겼다 풀리는 출렁임을 줄입니다. 원인은 핸들이 걸렸다가 튀어 요청을 넘는 순간, 큰 커브의 오차 보정과 마찰 보정 입력이 0.2초 만에 반대로 뒤집혀 토크를 끊는 것이었습니다.
 - 켜면: 큰 횡가속 오차 보정 비중을 절반으로(시속 45~55km에서 서서히), 마찰 보정 입력은 오차를 1초에 걸쳐 따라가게 합니다(원하는 횡가속도 0.5~1.0 m/s²에서 서서히).
 - 끄면: 12/18 새벽 업데이트(a2d44993) 전과 똑같은 계산입니다. 토크 증가·감소(`CustomSteerDeltaUp`·`Down`) 등 다른 설정은 켜든 끄든 그대로 적용됩니다.
 - 시속 45km 이하, 직선, 완만한 커브(원하는 횡가속도 0.5 m/s² 미만)에서는 그 순간의 계산이 켜든 끄든 같습니다.
@@ -442,14 +446,14 @@ GM 차량의 `CustomSteerMax`는 300을 넘겨도 300으로 제한됩니다. 트
 - 켜짐으로 저장돼 있을 때만 켜집니다(웹설정 표시와 같음). 설정 파일을 잠깐 읽지 못하면 직전 상태를 그대로 둡니다(주행 중 파일이 사라지면 웹설정은 꺼짐으로 보여도 직전 상태가 유지됩니다). 튜닝 추천은 주행 중에 바꾼 경우 바꾼 뒤(또는 앞) 구간만 이 설정 그대로 재생합니다.
 - 주행 중에 바꾸면 약 1초 안에 전환을 시작해 1초에 걸쳐 서서히 넘어갑니다. 전환 전에 쌓인 조향 보정(적분)은 남아서 잠깐은 처음부터 끈 주행과 다를 수 있습니다. 실차 검증 전입니다.
 
-`TraverseLowSpeedSmooth`(고급 토크 › 토크 계수, 저속 급회전 핸들 출렁임 줄이기, 기본 꺼짐, 2026-12-18)는 트래버스가 NNFF로 시속 30km 아래 급회전(교차로 회전·유턴처럼 핸들을 크게 감는 곳)을 손 놓고 돌 때, 조향 토크를 최대로 잡았다 놓았다 하며 핸들이 0.8초 간격으로 15~45° 풀렸다 감기는 현상을 줄입니다. 이 속도에서 핸들을 200°쯤 감고 버티는 데 조향 모터 힘 3Nm 중 2.7~3.0Nm가 들어, 차가 요청보다 0.05~0.15 m/s²만 더 돌아도 오차 보정과 마찰 보정 입력이 함께 뒤집혀 토크가 0.2~0.5로 빠지는 것이 원인이었습니다(12/18 12:38 트래버스 주행).
+`TraverseLowSpeedSmooth`(차량 조향 › 커브·급회전 다듬기, 저속 급회전 핸들 출렁임 줄이기, 기본 꺼짐, 2026-12-18)는 트래버스가 NNFF로 시속 30km 아래 급회전(교차로 회전·유턴처럼 핸들을 크게 감는 곳)을 손 놓고 돌 때, 조향 토크를 최대로 잡았다 놓았다 하며 핸들이 0.8초 간격으로 15~45° 풀렸다 감기는 현상을 줄입니다. 이 속도에서 핸들을 200°쯤 감고 버티는 데 조향 모터 힘 3Nm 중 2.7~3.0Nm가 들어, 차가 요청보다 0.05~0.15 m/s²만 더 돌아도 오차 보정과 마찰 보정 입력이 함께 뒤집혀 토크가 0.2~0.5로 빠지는 것이 원인이었습니다(12/18 12:38 트래버스 주행).
 - 켜면: `TraverseCurveSmooth`와 같은 방식(큰 횡가속 오차 보정 비중 절반, 마찰 보정 입력은 오차를 1초에 걸쳐 따라가기)을 시속 30km 아래에서 씁니다(30~35km에서 서서히 빠짐). 회전 요청이 거의 그대로일 때만 쓰고, 요청 변화(0.1초에 걸쳐 걸러낸 값)가 초당 0.5 m/s²를 넘으면(회전을 시작하거나 풀 때) 줄여서 1.0을 넘으면 쓰지 않습니다.
 - 끄면: 지금과 똑같은 계산입니다. 시속 35km 이상, 직선, 완만한 회전(원하는 횡가속도 0.5 m/s² 미만), 요청이 초당 1.0 m/s² 넘게 바뀌는 동안은 켜든 끄든 같습니다. `TraverseCurveSmooth`와 따로 켜고 끕니다.
 - 기록 재생(맥): 12/17~18 손 놓은 30km 미만 급회전 35곳(190초)에 실제 핸들·요청을 그대로 넣으면, 토크를 최대에서 놓았다 다시 잡는 일이 12번(실제 11번)에서 2번으로 줄었습니다. 회전을 풀 때 토크가 평균 0.03 더 남아 핸들이 아주 조금 늦게 풀립니다(요청과 상관없이 늘 쓰면 0.08). 차 반응 모델 재생은 이 현상을 재현하지 못해 효과 확인에는 못 썼고, 경로가 끈 때보다 최대 20cm 더 안쪽·39cm 더 바깥으로 간 장면이 있었습니다.
 - 같이 살펴본 다른 방법: 토크 한도 P 거르기(`LatTorqueLimitPFilter`)를 더하거나 토크 감소 속도를 15로 늦추면 경로가 더 크게 벗어났고, 오차 보정 섞기를 아예 빼면 1~1.5m 벗어났습니다.
 - 트래버스가 NNFF로 달릴 때만 읽습니다. 저장값 읽기와 주행 중 전환(1초에 걸쳐 서서히)은 `TraverseCurveSmooth`와 같습니다. 주행 중에 끄면 보정은 1초에 걸쳐 빠지지만, 켜져 있는 동안 다르게 쌓인 조향 보정(적분)은 남아서 잠깐은 처음부터 끈 주행과 다를 수 있습니다. 실차 검증 전입니다.
 
-`TurnExitDamp`(고급 토크 › 토크 계수, 저속 회전 끝 핸들 넘침 줄이기, 기본 켜짐, 2026-12-21, GM 전 차종)는 시속 40km 아래에서 교차로 회전을 끝내고 핸들을 풀 때 핸들이 중앙을 지나 반대쪽으로 크게 넘어가는 현상을 줄입니다. 트래버스는 조향 토크 변화 한도(`CustomSteerDeltaUp`/`CustomSteerDeltaDown`)를 20/25로 올린 뒤(12/17) 회전에 들어갈 때 힘은 좋아졌지만, 회전을 풀 때도 P 보정이 중앙 쪽으로 토크를 최대까지 빨리 붙여 핸들이 초당 250~490°로 돌아오고, 반대 토크가 0.2~0.8초 늦게 붙어 중앙을 40~80° 지나쳤습니다(12/17~20 손 놓은 회전 끝 49번 중 9번이 20° 넘게, 그중 1번은 모델이 반대 회전을 요청한 경우).
+`TurnExitDamp`(차량 조향 › 커브·급회전 다듬기, 저속 회전 끝 핸들 넘침 줄이기, 기본 켜짐, 2026-12-21, GM 전 차종)는 시속 40km 아래에서 교차로 회전을 끝내고 핸들을 풀 때 핸들이 중앙을 지나 반대쪽으로 크게 넘어가는 현상을 줄입니다. 트래버스는 조향 토크 변화 한도(`CustomSteerDeltaUp`/`CustomSteerDeltaDown`)를 20/25로 올린 뒤(12/17) 회전에 들어갈 때 힘은 좋아졌지만, 회전을 풀 때도 P 보정이 중앙 쪽으로 토크를 최대까지 빨리 붙여 핸들이 초당 250~490°로 돌아오고, 반대 토크가 0.2~0.8초 늦게 붙어 중앙을 40~80° 지나쳤습니다(12/17~20 손 놓은 회전 끝 49번 중 9번이 20° 넘게, 그중 1번은 모델이 반대 회전을 요청한 경우).
 - 켜면: 핸들이 중앙 쪽으로, 또는 목표각을 지나쳐 초당 100°보다 빨리 돌 때만, 그 넘는 속도 초당 1°마다 토크 0.15%씩 반대 방향으로 잡아 줍니다(예: 초당 300°면 30%). 중앙을 지난 뒤 10°에 걸쳐 빠지고, 목표각을 지난 뒤 10°에 걸쳐 들어와 갑자기 바뀌지 않습니다. 시속 30km 아래에서 다 쓰고 30~40km에서 서서히 빠져 40km부터는 쓰지 않습니다.
 - 끄면: 지금과 똑같은 계산입니다. 켜도 핸들을 감아 들어가는 동안(목표각이 아직 핸들보다 앞에 있을 때), 초당 100° 이하로 돌 때, 운전자가 핸들을 잡고 있을 때(steeringPressed, 놓으면 0.3초에 걸쳐 돌아옴), 반대 방향 다음 회전으로 바로 이어질 때(목표각이 중앙 너머 20° 넘게, 0~20°는 서서히), 중앙 근처에서 작은 목표로 감아 들어갈 때(중앙을 2° 넘게 지났고 목표가 2° 넘게 앞), 시속 40km 이상, 조향이 꺼져 있을 때는 같습니다. 그래서 회전 진입의 힘은 그대로입니다.
 - 트래버스 기록 재생(맥, 실제 핸들 움직임을 바탕으로 명령 차이만 맞춘 조향 모터·핸들 모델에 넣고 저장소 제어기를 그대로 씀, 회전 끝 41곳·진입 29곳): 20° 넘게 넘쳤던 8장면이 평균 51°에서 40°로(예: 76→54°, 59→42°), 전체 넘침 평균이 12.3°에서 9.3°로 줄었습니다. 진입 때 목표를 따라가는 정도는 같았고(10.75°), 회전을 풀 때 핸들이 평균 0.7° 늦게 풀렸습니다. 모델이 반대 회전을 요청한 84° 장면은 그대로입니다. 참고로 10/15로 되돌리면 그 8장면이 34°까지 줄지만 진입 때 0.7° 더 늦게 따라갑니다. 목표각을 지난 뒤에만 잡아 주는 방식은 효과가 없었습니다(중앙 쪽으로 빨리 풀릴 때 미리 잡는 것이 효과의 전부).
@@ -470,17 +474,18 @@ GM 차량의 `CustomSteerMax`는 300을 넘겨도 300으로 제한됩니다. 트
 
 힘 센서의 추세는 손 접촉 해제나 운전자의 인계 동의를 뜻하지 않습니다. 기존 `steeringPressed` 판정과 운전자 감시는 그대로이며, 기본 적용이 모든 차량에서 동일한 조향감을 보장하지는 않습니다.
 
-### 속도·감속 — 32개(감속 중지 세부 5개 포함)
+### 속도·감속 — 31개(감속 중지 세부 5개 포함)
 
 아래 표의 **세부 구역 제목을 누르면** 카메라 감속 계산, 제한속도 연동과 커브·신호 로직을 설명한 페이지로 이동합니다.
 
 | 세부 구역 | 파라미터 | 용도 |
 |---|---|---|
-| [과속카메라](speed-deceleration.md#speed-camera) | `AutoNaviSpeedCtrlMode`, `AutoNaviSpeedCtrlEnd`, `AutoNaviRearCameraHoldDistance`, `AutoNaviCameraPassHoldTime`, `AutoNaviSpeedDecelRate`, `AutoNaviSpeedSafetyFactor`, `VehicleNaviCanControl`, `VehicleNaviSchoolZoneControl`, `VehicleNaviDecelCancel`(`VehicleNaviDecelCancelBox`, `VehicleNaviDecelCancelMobileZone`, `VehicleNaviDecelCancelBump`, `VehicleNaviDecelCancelUnknown`, `VehicleNaviDecelCancelEarlyWarning`), `VehicleNaviSectionAvgControl`, `VehicleSpeedCameraControlMode`, `VehicleSpeedCameraDistanceTime` | 안전운전 이벤트의 대상, 후면단속 통과 후 유지, 카메라 통과 후 시간 유지, 순정 카메라 거리 연결·가상거리, PV5 단속 상태에 따른 카메라 유지·해제와 구간단속 제한속도 유지, 감속 시점과 목표 속도 |
-| [도로 제한속도](speed-deceleration.md#road-speed-limit) | `AutoRoadSpeedLimitOffset`, `AutoRoadSpeedAdjust`, `AutoSpeedUptoRoadSpeedLimit`, `ApplyModelSpeed` | 도로 제한속도에 맞춘 목표 속도 조절, 주행 모델 예상 속도로 설정속도 바꾸기 |
-| [과속방지턱](speed-deceleration.md#speed-bump) | `AutoNaviSpeedBumpTime`, `AutoNaviSpeedBumpSpeed`, `AutoNaviSpeedBumpEndDistance` | 방지턱 감속 완료 시점, 통과 속도와 조기 종료 거리 |
-| [커브·턴](speed-deceleration.md#curve-turn) | `AutoCurveSpeedFactor`, `AutoCurveSpeedLowerLimit`, `TurnSpeedControlMode`, `MapTurnSpeedFactor`, `AutoTurnControlSpeedTurn` | 곡률·남은 거리 기반 감속, 회전 완화 확인 후 빠른 복구와 경로 턴 속도, 깜빡이·자동 턴 교차로 회전 감속(자동 턴이 꺼져 있어도, 최소 15km/h) |
-| [신호감지](speed-deceleration.md#traffic-light) | `TrafficLightDetectMode`, `StopDepartAlert`, `SignalAssistMode`, `TrafficStopDistanceAdjust` | 신호 정지·출발 감지, 정차 중 앞차 출발·초록불 알림, 정지 위치 및 정지차 기준 자동 보정 |
+| [과속카메라](speed-deceleration.md#speed-camera) | `AutoNaviSpeedCtrlMode`, `AutoNaviSpeedSafetyFactor`, `AutoNaviSpeedDecelRate`, `AutoNaviSpeedCtrlEnd`, `AutoNaviCameraPassHoldTime`, `AutoNaviRearCameraHoldDistance` | 안전운전 이벤트의 대상, 목표 속도, 감속 시점, 카메라 통과 후 유지 시간, 후면단속 통과 후 유지 거리 |
+| [제한속도](speed-deceleration.md#road-speed-limit) | `AutoRoadSpeedLimitOffset`, `AutoRoadSpeedAdjust`, `AutoSpeedUptoRoadSpeedLimit`, `ApplyModelSpeed` | 도로 제한속도에 맞춘 목표 속도 조절, 주행 모델 예상 속도로 설정속도 바꾸기 |
+| [방지턱](speed-deceleration.md#speed-bump) | `AutoNaviSpeedBumpSpeed`, `AutoNaviSpeedBumpTime`, `AutoNaviSpeedBumpEndDistance` | 방지턱 감속 완료 시점, 통과 속도와 조기 종료 거리 |
+| [커브·턴](speed-deceleration.md#curve-turn) | `TurnSpeedControlMode`, `AutoCurveSpeedFactor`, `AutoCurveSpeedLowerLimit`, `MapTurnSpeedFactor` | 곡률·남은 거리 기반 감속, 회전 완화 확인 후 빠른 복구와 경로 턴 속도 |
+| [신호감지](speed-deceleration.md#traffic-light) | `TrafficLightDetectMode`, `TrafficStopDistanceAdjust`, `SignalAssistMode` | 신호 정지·출발 감지, 정지 위치 및 정지차 기준 자동 보정 |
+| [순정 내비 감속 (현대·기아)](speed-deceleration.md#speed-camera) | `VehicleNaviCanControl`, `VehicleSpeedCameraControlMode`, `VehicleSpeedCameraDistanceTime`, `VehicleNaviSectionAvgControl`, `VehicleNaviSchoolZoneControl`, `VehicleNaviDecelCancel`, `VehicleNaviDecelCancelBox`, `VehicleNaviDecelCancelMobileZone`, `VehicleNaviDecelCancelBump`, `VehicleNaviDecelCancelUnknown`, `VehicleNaviDecelCancelEarlyWarning` | 순정 내비가 CAN으로 보내는 카메라·구간단속·어린이보호구역으로 감속하기, 순정 카메라 거리 연결·가상거리, 감속 중지 종류(세부 5개). 다른 차에서는 회색으로 접힘 |
 
 `AutoNaviSpeedCtrlMode`는 `0` 미사용, `1` 과속카메라, `2` 과속카메라+방지턱, `3` 과속카메라+방지턱+이동식카메라입니다.
 
@@ -494,19 +499,21 @@ GM 차량의 `CustomSteerMax`는 300을 넘겨도 300으로 제한됩니다. 트
 
 `StopDepartAlert`(정차 중 출발 알림, 기본 `3`)는 서 있을 때 앞차가 출발하거나(`1`) 빨간불이 초록불로 바뀌면(`2`) 소리와 함께 `앞차가 출발했어요`·`초록불로 바뀌었어요`를 3초 띄웁니다. `3`은 둘 다, `0`은 끔입니다. 인게이지 여부와 관계없이 정차 한 번에 한 번만 울리고, C3·C3X·C4·웹설정 화면에 똑같이 나옵니다. 자세한 조건은 [정차 중 출발 알림](speed-deceleration.md#stop-depart-alert)을 보세요.
 
-### 크루즈·차간 — 전체 40개, 현대·기아·제네시스 33개
+### 가속·드라이브 모드, 차간거리·앞차, 정차·재출발 — 전체 46개, 현대·기아·제네시스 34개
 
 아래 표의 **세부 구역 제목을 누르면** 실제 코드 기준의 계산 방식, 값의 방향과 주의사항을 설명한 페이지로 이동합니다.
 
-| 세부 구역 | 파라미터 | 용도 |
-|---|---|---|
-| [가속 성향·드라이브 모드](cruise-gap.md#driving-mode) | `MyDrivingMode`, `MyDrivingModeAuto`, `ExperimentalAutospeed` | 연비, 안전, 일반, 고속 모드와 자동 전환, E2E 가감속 제어: 실험 모드에서 가감속을 모델에 맡김(과속카메라만 설정 속도를 낮추고 레이더 앞차는 공식 간격으로 안전망, 안 쓰는 설정은 회색으로 잠금, 기본 끔) |
-| [가속 성향·속도별 가속값](cruise-gap.md#acceleration-table) | `CruiseMaxVals0`, `CruiseMaxVals1`, `CruiseMaxVals2`, `CruiseMaxVals3`, `CruiseMaxVals4`, `CruiseMaxVals5`, `CruiseMaxVals6` | 속도 구간별 최대 가속 성향 |
-| [정차·재출발](cruise-gap.md#stop-resume) | `StopDistanceCarrot`, `StoppingAccel`, `StopBrakeEase`, `StopBrakeEaseSpeed`, `StopBrakeSettleTime`, `StopCreepBrake`, `BoltLowSpeedBrake`, `TraversePedalTap`, `VEgoStopping`, `AChangeCostStarting`, `ResumeDelay`, `AccelForce` | 정지 위치, 정지 진입·정차 직전 브레이크 풀기와 재출발 특성, 볼트 저속 브레이크 일찍 걸기, 트래버스 페달로 정지 대기 풀기, 트래버스 자동 재출발(오토인게이지 2)의 RES 간격과 출발 힘 |
-| [가감속 튜닝](cruise-gap.md#longitudinal-tuning) | `LongTuningKpV`, `LongTuningKiV`, `LongTuningKf`, `LongActuatorDelay`, `TraverseCoastBrake` | 현기차 `100/0/100`, 토요타·렉서스 `0/0/100` 고정·숨김; VW MEB(ID.4 포함)는 저장 게인 적용; 트래버스는 약한 감속에 마찰 브레이크 안 씀(기본 끔) |
-| [차간거리](cruise-gap.md#following-gap) | `CruiseGapLevels`, `TFollowGap1`, `TFollowGap2`, `TFollowGap3`, `TFollowGap4`, `DynamicTFollowLC`, `SpeedTFFactor`, `TFollowDecelBoost`, `Lead2Predecel`, `CutInEarlyBrake` | 차간 단계별 시간, 정상 선택 앞차 기준 차로 변경 완화와 감속 여유(기본 0%), 앞의 앞차 감속 미리 대비·가까운 끼어들기 미리 감속(GM 레이더 차, 기본 끔) |
-| [추종응답성](cruise-gap.md#lead-response) | `LeadAccelResponse`, `LeadAccelResponseTF1`–`LeadAccelResponseTF4` | 모든 차간 단계의 앞차 출발·가속 추종과 접근 반응 |
-| [가속 멈춤 크루즈](cruise-gap.md#carrot-cruise) | `CruiseEcoControl`, `CruiseCoastingPercent`, `CarrotCruiseDecel`, `CarrotCruiseAtcDecel` | 연비 제어, 진입 기준속도를 고정하는 코스팅 여유(기본 0%: 기존 제어), 가속 멈춤 크루즈 감속 특성 |
+| 화면 | 세부 구역 | 파라미터 | 용도 |
+|---|---|---|---|
+| 가속·드라이브 모드 | [드라이브 모드](cruise-gap.md#driving-mode) | `MyDrivingMode`, `MyDrivingModeAuto`, `ExperimentalAutospeed` | 연비, 안전, 일반, 고속 모드와 자동 전환, E2E 가감속 제어: 실험 모드에서 가감속을 모델에 맡김(과속카메라만 설정 속도를 낮추고 레이더 앞차는 공식 간격으로 안전망, 안 쓰는 설정은 회색으로 잠금, 기본 끔) |
+|  | [속도별 가속값](cruise-gap.md#acceleration-table) | `CruiseMaxVals0`, `CruiseMaxVals1`, `CruiseMaxVals2`, `CruiseMaxVals3`, `CruiseMaxVals4`, `CruiseMaxVals5`, `CruiseMaxVals6` | 속도 구간별 최대 가속 성향 |
+|  | [가속 멈춤·연비](cruise-gap.md#carrot-cruise) | `CruiseEcoControl`, `CruiseCoastingPercent`, `CarrotCruiseDecel`, `CarrotCruiseAtcDecel` | 연비 제어, 진입 기준속도를 고정하는 코스팅 여유(기본 0%: 기존 제어), 가속 멈춤 크루즈 감속 특성 |
+|  | [가감속 튜닝](cruise-gap.md#longitudinal-tuning) | `LongTuningKpV`, `LongTuningKiV`, `LongTuningKf`, `LongActuatorDelay`, `TraverseCoastBrake` | 현기차 `100/0/100`, 토요타·렉서스 `0/0/100` 고정·숨김; VW MEB(ID.4 포함)는 저장 게인 적용; 트래버스는 약한 감속에 마찰 브레이크 안 씀(기본 끔) |
+| 차간거리·앞차 | [차간거리](cruise-gap.md#following-gap) | `CruiseGapLevels`, `TFollowGap1`, `TFollowGap2`, `TFollowGap3`, `TFollowGap4`, `SpeedTFFactor`, `TFollowDecelBoost`, `DynamicTFollowLC` | 차간 단계별 시간, 정상 선택 앞차 기준 차로 변경 완화와 감속 여유(기본 0%) |
+|  | [추종 응답성](cruise-gap.md#lead-response) | `LeadAccelResponse`, `LeadAccelResponseTF1`, `LeadAccelResponseTF2`, `LeadAccelResponseTF3`, `LeadAccelResponseTF4` | 모든 차간 단계의 앞차 출발·가속 추종과 접근 반응 |
+|  | [미리 감속](cruise-gap.md#following-gap) | `Lead2Predecel`, `CutInEarlyBrake` | 앞의 앞차 감속 미리 대비·가까운 끼어들기 미리 감속(GM 레이더 차, 기본 끔) |
+| 정차·재출발 | [정차](cruise-gap.md#stop-resume) | `StopDistanceCarrot`, `VEgoStopping`, `StoppingAccel`, `StopBrakeEase`, `StopBrakeEaseSpeed`, `StopBrakeSettleTime`, `StopCreepBrake`, `BoltLowSpeedBrake` | 정지 위치, 정지 진입·정차 직전 브레이크 풀기, 저속 크립 보상, 볼트 저속 브레이크 일찍 걸기 |
+|  | [재출발](cruise-gap.md#stop-resume) | `AChangeCostStarting`, `TraversePedalTap`, `ResumeDelay`, `AccelForce` | 재출발 특성, 트래버스 페달로 정지 대기 풀기, 트래버스 자동 재출발(오토인게이지 2)의 RES 간격과 출발 힘 |
 
 `MyDrivingMode`는 `1` 연비, `2` 안전, `3` 일반, `4` 고속 모드입니다. 고속 모드는 신호 감지를 무시하고 가속 성향을 높이므로 모드 이름만 보고 선택하지 말고 설명을 확인하세요.
 
@@ -540,18 +547,21 @@ GM 차량의 `CustomSteerMax`는 300을 넘겨도 300으로 제한됩니다. 트
 지원되는 Tesla 차량에서 추가 차량 버스가 감지되면 장치의 **alpha longitudinal**(`AlphaLongitudinalEnabled`) 토글을 켤 때 차량 수신 제한속도에 맞춘 [크루즈 설정속도 자동 조절](tesla.md#automatic-cruise-speed)도 활성화됩니다. 내비게이션·Carrot 속도 제어가 활성 상태이면 DAS 기반 조절을 중지하고, 해당 제어가 끝난 뒤 제한속도가 다시 안정되면 재개합니다. 수동 조작에 따른 중지는 그대로 유지됩니다. 오른쪽 속도 휠을 직접 돌리면 일시 중지하며, 1초 안에 반대 방향으로 돌리거나 제어를 해제했다가 다시 켜면 재개합니다. 별도의 웹설정 설정은 없습니다.
 
 <a id="vehicle-hardware"></a>
-## 차량·하드웨어
+## 차량
 
-차량·하드웨어에는 일반 메뉴 20개와 검색 전용 운전자 감시 예외 설정 1개가 있습니다. 차종, 하네스와 기기 하드웨어 구성을 결정하므로 화면 표시 설정처럼 시험 삼아 켜면 안 됩니다.
+차량에는 일반 메뉴 24개와 검색 전용 운전자 감시 예외 설정 1개가 있습니다. 차종과 하네스 구성을 결정하므로 화면 표시 설정처럼 시험 삼아 켜면 안 됩니다.
 
-| 중분류 | 파라미터 | 용도 |
-|---|---|---|
-| 현대·기아 | `HyundaiCameraSCC`, `IsLdwsCar`, `HapticFeedbackWhenSpeedCamera`, `MaxAngleFrames` | SCC 연결 방식, LDWS 차량, 카메라 구간 햅틱(지금은 실제로 나가지 않음)과 큰 조향각 유지 때 조향 오류 방지 시간 |
-| CANFD·HDA | `CanfdHDA2`, `HyundaiCanfdClusterDirectTx`, `CanfdDebug`, `HDPuse` | HDA2 차량, 계기판 직접 송신과 CAN FD 디버그·HDP 기능 |
-| 레이더 | `EnableRadarTracks`, `RadarTrackFlip`, `EnableCornerRadar` | 앞차를 찾는 센서 선택(현대·기아·제네시스만 설정값 사용), 전방 트랙 좌우 보정과 코너 레이더 |
-| 운전자 모니터링 | `DriverMonitoringEnabled`(검색 전용), `DriverMonitoringMode`, `GmClusterTakeSteering`, `SimulationIgnorePhoneDM` | 운전자 모니터링 기준, GM 계기판 핸들 경고와 휴대폰 단독 판정 제외(시험) |
-| 차량 보조 | `SpeedFromPCM`, `AutoStopOff`, `BoltPedalLongMode`, `MuteDoor`, `MuteSeatbelt` | 순정 SCC 속도 제어 방식, 트래버스 오토스톱 자동 끄기, 볼트 ACC w Pedal 종제어 방식과 문·안전벨트 감지 무시 |
-| 기기 하드웨어 | `HardwareC3xLite` | 스피커가 없는 C3X Lite의 알림음과 프로세스 구성 |
+| 화면 | 세부 구역 | 파라미터 | 용도 |
+|---|---|---|---|
+| 차량 제원·기능 | 차량 제원 | `VehicleMass`, `VehicleCenterToFrontRatio` | 차량 무게와 무게중심. 비워 두면 차종 기본값 |
+|  | [레이더](radar.md) | `EnableRadarTracks`, `RadarTrackFlip`, `EnableCornerRadar` | 앞차를 찾는 센서 선택(현대·기아·제네시스만 설정값 사용), 전방 트랙 좌우 보정과 코너 레이더 |
+|  | 순정 크루즈 | `SpeedFromPCM`, `CruiseButtonTest1`, `CruiseButtonTest2`, `CruiseButtonTest3` | 순정 SCC 속도 제어 방식과 목표속도를 맞추려고 보내는 [버튼 메시지 값](buttons-presets.md#button-spam) |
+|  | 쉐보레 | `AutoStopOff`, `BoltPedalLongMode` | 트래버스 오토스톱 자동 끄기, 볼트 ACC w Pedal 종제어 방식 |
+|  | 문·안전벨트 | `MuteDoor`, `MuteSeatbelt` | 문·안전벨트 감지 무시 |
+| 운전자 모니터링 | 운전자 모니터링 | `DriverMonitoringEnabled`, `DriverMonitoringMode`, `GmClusterTakeSteering`, `SimulationIgnorePhoneDM` | 운전자 모니터링 기준, GM 계기판 핸들 경고와 휴대폰 단독 판정 제외(시험). `DriverMonitoringEnabled`는 검색으로만 보임 |
+| 현대·기아 | 차종·배선 | `HyundaiCameraSCC`, `CanfdHDA2`, `IsLdwsCar` | SCC 연결 방식, HDA2 차량, LDWS 차량 |
+|  | 핸들 | `MaxAngleFrames`, `HapticFeedbackWhenSpeedCamera` | 큰 조향각 유지 때 조향 오류 방지 시간과 카메라 구간 햅틱(지금은 실제로 나가지 않음) |
+|  | 계기판 (CAN-FD) | `HDPuse`, `HyundaiCanfdClusterDirectTx`, `CanfdDebug` | HDP 기능, 계기판 직접 송신과 CAN FD 디버그 |
 
 > [!CAUTION]
 > `HyundaiCameraSCC`, `CanfdHDA2`, `EnableRadarTracks`, `SpeedFromPCM`은 잘못 설정하면 차량 인식, SCC, 레이더와 가감속 동작이 달라질 수 있습니다. 차종, 연식, HDA 구성, 하네스 연결 위치와 순정 ACC 사용 여부를 확인한 뒤 변경하세요.
@@ -573,7 +583,7 @@ Bosch MRRevo14F 수신을 지원하는 버전에서 Bosch MRRevo14F 후보 차�
 
 - `DriverMonitoringMode`: 운전자 감시가 켜져 있을 때 적용됩니다. 기본값 0은 카메라 사용 시 콤마 순정 감시 기준이며, 카메라 미장착·고장 시에는 15·30·45초 조작 감시로 전환합니다. 1은 빈 도로 시간 완화와 조작 후 카메라 경고 유예를 적용하는 시험 전용 실험 모드입니다. 공통 예외로 P단·완전 정차·인게이지 해제가 유효한 신호로 1초간 확인되면 재사용 제한을 초기화합니다. 모드 변경은 재부팅 없이 약 0.5초 주기로 적용됩니다. 전환해도 누적 감시시간·경고 횟수·재사용 제한은 초기화되지 않으며, 이전 조작 유예와 전방주시 연속 판정은 종료됩니다. [운전자 감시와 실험 모드 조건](driver-monitoring.md)을 확인하세요. 현대·기아·제네시스 CAN-FD의 검증된 원본 `STEER_TOUCH_2AF` 수신 신호를 차종명 제한 없이 처리하며 카메라·모드에 따라 유지와 새 접촉을 구분합니다.
 - **GM 계기판 핸들 경고 (실험)** (`GmClusterTakeSteering`): 트래버스 SDGM 카메라 하네스에서 오픈파일럿 롱컨을 쓸 때만 동작하는 실험 기능입니다. 다른 차종이나 순정 롱컨에서는 저장해도 아무것도 바꾸지 않습니다. 기본값 `0`은 끔입니다. 오픈파일럿은 평소 순정 카메라에 손이 핸들에 있다고 알려 순정 'Take Steering' 경고를 숨깁니다. `1`은 경고음이 나는 운전자 감시 경고(2단계 이상)부터, `2`는 첫 감시 경고(1단계)부터, 경고가 떠 있는 동안만 손을 뗐다고 알려 순정 카메라의 계기판 핸들 경고 표시를 유도합니다. 조향 명령, 운전자 감시 판단과 실제 핸들 토크 신호는 바뀌지 않습니다. 제조사 매뉴얼에 따르면 Take Steering 경고가 반복되면 순정 차선유지(LKA)가 잠시 사용할 수 없게 될 수 있습니다. 순정 카메라의 반응 시간, 경고음, 순정 차선유지 설정 필요 여부, 다른 계기판 메시지와 반복 경고 뒤 복구는 실차에서 확인되지 않았습니다. 약 0.5초 안에 재부팅 없이 적용됩니다.
-- `CarrotVisionEnabled`(**시스템 → 카메라**): 운전자 감시와 별도로 웹 도로 영상을 켭니다. `DisableDM`은 이관 전용이며, 기존 `DisableDM=2`의 영상 기능만 최초 전환 시 `CarrotVisionEnabled`로 승계합니다.
+- `CarrotVisionEnabled`(**시스템 → 전원·녹화·하드웨어**): 운전자 감시와 별도로 웹 도로 영상을 켭니다. `DisableDM`은 이관 전용이며, 기존 `DisableDM=2`의 영상 기능만 최초 전환 시 `CarrotVisionEnabled`로 승계합니다.
 - `SpeedFromPCM`: 기본값은 `2`(커브·카메라 감속)이며, PCM 차량의 버튼 스패밍과 속도 선택에 영향을 줍니다. `3`에서 토요타·렉서스는 순정 설정속도를 사용하며 가감속 제어 방식은 바뀌지 않습니다. `TOYOTA_RAV4_TSS2_2022`의 PCM 직접 가감속에서는 `0`도 유효한 순정 설정속도 변경·크루즈 재개를 반영하며 낮은 감속 목표를 유지합니다. [버튼 전송 상세](buttons-presets.md#button-spam)를 참고하세요.
 - `AutoStopOff`: 기본값은 `0`(사용 안 함)입니다. `1`이면 시동마다 엔진 오토스톱을 자동으로 끕니다. 트래버스에서 오픈파일럿 롱컨을 쓸 때만 동작하는 시험 기능입니다.
   - 시동 5초 뒤, 정차 중이고 크루즈와 오픈파일럿이 꺼져 있을 때 오토스톱 끄기 버튼 누름(`0x1E1`)을 대신 보냅니다. 그다음 오토스톱 꺼짐 상태(`0x1F4`)가 1이 됐는지 확인합니다.
@@ -587,43 +597,18 @@ Bosch MRRevo14F 수신을 지원하는 버전에서 Bosch MRRevo14F 후보 차�
 <a id="display"></a>
 ## 화면 표시
 
-화면 표시에는 36개 항목이 있습니다. 외부 HUD 항목은 별도 하드웨어의 화면 구성과 출력 방식을 조정합니다.
+화면 표시에는 콤마 본체 화면에 관한 19개 항목이 있습니다. 외부 HUD는 [외부 연결 기기](#external-hud)에 있습니다.
 
-`ClusterHud`(외부 HUD 활성화)를 켠 뒤 **화면 표시 → 외부 HUD → 기본 → 화면 출력 기기**(`ClusterHudOutput`)에서 콤마(`0`, 기본) 또는 젯슨(`1`)을 고릅니다. 주차한 상태에서 바꾸고 TURZX 9.2인치 USB 케이블을 선택한 기기에 연결합니다. ESP32-S3 Wi-Fi 화면은 콤마 출력을 씁니다.
-
-허브 하나에 TURZX와 젯슨을 함께 꽂는 배선(콤마가 USB 호스트)에서는 이 값을 **콤마**로 둡니다. 이 배선은 설정 화면이 아니라 [콤마 호스트 배선 안내](../../jetlink_comma_host.md)의 명령으로 주차 중에 바꿉니다.
-
-젯슨을 선택하면 USB로 페어링된 V3 젯슨의 WIP-FR 계기판 서비스가 화면을 그리고 출력합니다. 주행 모델 선택은 그대로 유지됩니다. 외부 HUD의 표시 모드, 밝기, 회전, 테마, 차량 정보, 카메라와 FPS는 두 기기에서 공유합니다. 젯슨의 자동 인코더는 JPEG이며 H264 모드는 두 가지 모두 소프트웨어 인코딩을 씁니다. 커스텀 클러스터(`ClusterHudDisplayMode` 값 `3`)는 ACC 부팅 후 시동이 꺼져 있으면 기존 환영 화면을, 주행 데이터가 들어오면 주행 화면을 보여 줍니다. 전원이 끊기면 표시가 종료됩니다. USB가 끊기면 콤마로 자동 전환하지 않습니다. 기존 V2 젯슨의 독립 HUD는 이 설정을 사용하지 않습니다.
-
-S3 Wi-Fi 출력은 TURZX 9.2인치와 전원 공급 허브를 사용하며, C4와 S3가 같은 2.4GHz 네트워크에 연결되어야 합니다. [초기 등록 안내](../../../tools/esp32s3_display/README.md)에 따라 USB 자동 등록 또는 폰 설정 페이지의 등록 파일 가져오기를 한 번 진행하세요. 등록된 S3는 재부팅과 IP 변경 후 자동으로 다시 연결됩니다. 이 경로는 `ClusterHudEncoder` 선택과 무관하게 JPEG 품질 50·목표 15 FPS를 기본으로 사용하며, eGPU 활성 시 최대 10 FPS를 허용합니다(직접 USB는 기존 5 FPS). 실제 속도는 화면 내용과 무선 상태에 따라 달라지며, C4 차량 실측은 별도입니다. 등록 파일을 제거하고 HUD를 재시작하면 직접 USB 출력으로 돌아갑니다.
-
-S3 N16R8 보드 선택·배선·펌웨어 설치·폰/C4 등록은 [NAS 설치 설명서](https://upload.shind0.synology.me/models/carrot-s3/index.html)에서 진행할 수 있습니다. 펌웨어 ZIP도 같은 페이지에서 제공합니다. S3 1.1.0은 소등 응답 확인과 재시도를 추가했으며, 기존 등록을 보존하여 업데이트합니다.
-
-
-V2 Jetson HUD에는 `jetSON` 아래에 Jetson 내부 센서의 최고 온도가 표시됩니다. 전체 내비게이션·그래프 화면에서는 우측 상단에 표시하며, 온도 정보가 3초 이상 갱신되지 않으면 `--°C`로 바뀝니다. 각 센서의 장치 설정 온도 한계보다 5°C 낮은 지점부터 상단에 온도 높음 경고, 한계 도달 시 과열 경고를 표시합니다. 예를 들어 성능 제한 온도가 99°C인 장치는 94°C부터 사전 경고합니다. 경고가 나타나면 팬과 통풍 상태를 확인하세요. 차량 운전 경고가 우선 표시되며, 이 온도 표시는 본체 온도·메모리 통계와 구분됩니다. 이 기능은 업데이트된 Jetson HUD 소프트웨어가 필요합니다.
-
-`CarrotVisionEnabled`를 켜면 외부 HUD와 웹 카메라뷰를 함께 사용할 수 있습니다. 동시 영상 사용 시 기기 부하가 증가할 수 있습니다. 사용 방법은 [웹설정 안내](carrot-web.md)를 참고하세요.
-
-`NavdyAmbientDarkOff`(불빛 없는 어두운 길에서 Navdy 앰비언트 끄기, 기본 0)를 켜면 주행 중 어둡고 주변에 가로등·도심 불빛이 없는 길에서 Navdy에 연결한 앰비언트 라이트를 끕니다. 어두움은 차의 오토라이트 조도 센서, 불빛 여부는 오토 하이빔 카메라의 판단이며 현재 쉐보레 트래버스에서만 읽습니다. 또 해가 진 뒤에만 끕니다. 태양이 지평선 아래 4°보다 내려가야 하며, 해 진 뒤 약 20분입니다(서울 기준 계산이라 지역에 따라 몇 분 차이가 납니다). 흐리거나 비가 와서 낮에 조도 센서가 어둡다고 해도 끄지 않습니다. 꺼져 있다가 새벽에 해가 지평선 아래 3° 위로 올라오면 원래 조명으로 돌아옵니다. 콤마 시계가 아직 맞춰지지 않았을 때는 이 조건 없이 아래 기준만 씁니다. 어두움이 5초, 카메라의 불빛 없음이 10초 이어지면 끄고, 도심 불빛이 15초 이어지거나 밝음이 10초 이어지면 원래 조명으로 돌아옵니다. 카메라 신호가 15초 없을 때도 원래 조명으로 돌아옵니다. 카메라는 낮에는 불빛을 판단하지 않고 늘 불빛 없음을 보내므로, 이 값은 어두워진 뒤 카메라가 불빛이나 상향등 권장을 한 번이라도 보고한 다음부터만 믿습니다. 그래서 낮 터널에서는 끄지 않고, 밤에 시동 직후처럼 카메라가 아직 판단하지 않았을 때도 끄지 않습니다. 밝음이 1분 넘게 이어지거나 시동을 끄면 이 기록을 지웁니다. 터널은 예외입니다. 전방 레이더가 터널을 감지하는 동안에는 카메라가 불빛 없음을 보내도 끄지 않고, 이미 꺼져 있었다면 터널 안에서 2초 뒤 원래 조명으로 돌아옵니다(카메라가 터널 조명을 불빛 없음으로 보는 터널이 있어서입니다). 터널을 나온 뒤 어두운 길이 이어지면 다시 10초 뒤에 끕니다. 레이더 신호가 없을 때는 위의 카메라 기준을 그대로 씁니다. P단에 넣거나 주행 중 문을 열면 바로 원래 조명으로 돌아오므로, 시동을 끈 뒤의 하차 조명과 주차 중 조명은 그대로 동작합니다. 과속 경고 깜빡임은 Navdy 앱 쪽 동작이라 꺼진 동안에도 켜질 수 있습니다. 끄는 동안 Wayon 조명 프로필을 바꾸면 새 프로필을 한 번 전달한 뒤 다시 끕니다. P단에 넣은 뒤 시동을 끌 때까지 Navdy 연결이 끊겨 있었다면 그때의 하차 조명은 생략될 수 있습니다. Wayon 앱에서 직접 켠 앰비언트 수동 조명이 있으면 그쪽이 우선합니다. Navdy 앱은 바꾸지 않고 기존 수동 조명 명령으로 끄므로 Navdy 시계가 크게 틀리면 꺼지지 않을 수 있습니다. 약 2초 안에 재부팅 없이 적용됩니다.
-
-| 중분류 | 파라미터 | 용도 |
-|---|---|---|
-| 정보 표시 | `NewUiLeadInfo`, `ShowDebugUI`, `ShowTpms`, `ShowDateTime`, `ShowPathEnd`, `ShowDeviceState`, `ShowLaneInfo`, `ShowRadarInfo`, `ShowRouteInfo`, `ShowPlotMode` | 주행 화면의 디버그, 타이어, 시간, 차선, 레이더와 경로 정보, C4 new ui 앞차 상대속도·거리 |
-| 경로 표시 | `ShowPathMode`, `ShowPathColor`, `ShowPathColorCruiseOff`, `ShowPathModeLane`, `ShowPathColorLane` | 레인리스·레인모드·크루즈 OFF 상태의 경로 모양과 색상 |
-| 밝기·주행화면 | `ShowCustomBrightness`, `ShowModelView`, `ShowCameraWithCluster` | 주행 중 밝기, 카메라·모델 표시 조합과 외부 HUD 연결 중 본체 카메라 표시 |
-| 외부 HUD·기본 | `ClusterHud`, `ClusterHudOutput`, `ClusterHudBrightness`, `ClusterHudOrientation`, `ClusterHudMirror`, `ClusterHudTheme`, `ClusterNaviMapTheme`, `ClusterNaviMapType`, `ClusterNaviMapFps`, `NavdyAmbientDarkOff` | TURZX 외부 HUD, 밝기, 화면 회전, 미러링과 지도 테마, 불빛 없는 어두운 길에서 Navdy 앰비언트 끄기 |
-| 외부 HUD·화면·카메라 | `ClusterHudDisplayMode`, `ClusterScreenPreview`, `ClusterHudEncoder`, `ClusterHudFps`, `ClusterHudScreenMode`, `ClusterHudPanelLayout`, `ClusterHudCameraViewMode` | 표시 모드(레이아웃), 인코더와 화면·카메라·좌우 패널 구성 |
-| 외부 HUD·차량 카드 | `ClusterHudVehicleSlot1`~`ClusterHudVehicleSlot4` | 표시 모드 2 오른쪽 차량 카드의 칸별 표시 값. 웹설정 이쁘니 모드의 차량 칸도 같은 값을 씁니다(5초마다 읽음) |
-| 외부 HUD·레이더 표시 | `ClusterHudRadarInfo`, `ClusterHudRadarDisplay`, `ClusterHudRadarSourceColor` | 외부 HUD의 레이더 정보와 색상 |
-| 외부 HUD·디버그 | `ClusterHudDebug` | 진단 정보 |
+| 화면 | 세부 구역 | 파라미터 | 용도 |
+|---|---|---|---|
+| 화면 모양·밝기 | 화면 모양·밝기 | `NewUi`, `ShowModelView`, `ShowCustomBrightness` | C4 화면 종류, 카메라·모델 표시 조합과 주행 중 밝기 |
+| 정보 표시 | 주행 정보 | `NewUiLeadInfo`, `ShowDateTime`, `ShowRadarInfo`, `ShowTpms` | C4 new ui 앞차 상대속도·거리, 시간, 레이더와 타이어 정보 |
+|  | 점검용 | `ShowDeviceState`, `ShowDebugUI`, `ShowPlotMode` | 기기 상태, 디버그 글자와 진단 그래프 |
+| 경로·차선 표시 | 경로·차선 표시 | `ShowLaneInfo`, `ShowPathMode`, `ShowPathColor`, `ShowPathModeLane`, `ShowPathColorLane`, `ShowPathColorCruiseOff`, `CarrotTireTrajectory`, `ShowPathEnd`, `ShowRouteInfo` | 차선 표시, 레인리스·레인모드·크루즈 OFF 상태의 경로 모양과 색상, 타이어 궤적과 경로 AR(`ShowPathEnd`는 지금 쓰이지 않음) |
 
 ARS 표시 스트림을 지원하는 RAV4 2022에서는 장치 기본 주행 화면의 `ShowRadarInfo=3`이
 제어용 앞차 목록과 분리한 옆 차선 객체도 표시합니다. 1/2와 다른 수신기의 동작은 유지합니다.
 표시가 제동 대상 선택이나 Toyota 코너레이더 지원을 뜻하지는 않습니다. [표시 조건](radar.md)을 참고하세요.
-
-USB 외부 HUD(TURZX)의 **외부 HUD 화면 FPS**(`ClusterHudFps`)는 `5`~`60` FPS에서 1 FPS씩 조절하며 기본값은 `10`입니다. 값을 높이면 화면이 더 부드러워질 수 있지만 CPU와 USB 사용량이 늘어납니다. 실제 FPS는 기기 부하와 화면 성능에 따라 목표보다 낮을 수 있습니다. eGPU 사용 중에는 렌더링·인코딩·USB 출력이 **5 FPS**로 제한되고, 사용을 마치면 설정값으로 돌아옵니다. HUD는 1초마다 설정을 확인합니다. H.264 출력 FPS가 바뀌면 HUD가 잠시 재시작합니다. S3 Wi-Fi 화면과 Android 지도 입력(`ClusterNaviMapFps`)은 각각 별도 설정을 따릅니다.
-
-Onroad에서는 본체 UI가 CPU 6번, 외부 HUD가 CPU 7번을 일반 스케줄링의 낮은 우선순위(nice 19)로 사용합니다. Offroad에서는 4~7번 코어 절전에 대응해 0~3번으로 복귀하며, 항상 켜짐 디버그 출력도 같은 복귀 규칙을 따릅니다. FPS·CPU 코어 선택과 실시간 우선순위 설정은 제거되어 이전 저장값은 적용되지 않습니다. 부하가 높으면 실제 갱신율은 출력 제한보다 낮아질 수 있습니다.
 
 `ShowPlotMode`는 주행 중 진단 그래프를 선택하며 `0`은 표시를 끕니다. `4`와 `5`는 모두 주 제어 대상 앞차(`radarState.leadOne`)를 사용하며, mici 본체에서도 앞차 메시지의 값이 바뀌면 그래프에 반영합니다.
 
@@ -640,6 +625,50 @@ Onroad에서는 본체 UI가 CPU 6번, 외부 HUD가 CPU 7번을 일반 스케�
 `ShowCustomBrightness=0`은 주변 밝기에 따른 자동 조절입니다. `ShowCameraWithCluster=0`은 외부 HUD 연결 중 본체 카메라를 숨기는 기존 기본 동작이고, `1`은 본체 카메라 영상을 표시합니다. `ClusterHud` 계열은 지원되는 외부 HUD를 연결한 경우에만 사용하세요.
 
 `ShowModelView`(주행화면 구성)는 C4에서 `0` 카메라 + 차선·경로, `1` 카메라만, `2` 검은 배경에 차선·경로만, `3` 둘 다 숨김을 선택합니다. 차선·경로 그림에는 앞차 표시도 포함됩니다. 자동 밝기와 100%를 포함한 모든 밝기 설정에서 적용되며, 주행 시작 후 별도의 대기 시간은 없습니다. 주행 중 변경하면 재부팅 없이 약 5초 안에 반영됩니다. 속도·경고·운전자 상태는 계속 표시되고, 카메라 촬영·주행 판단·차량 제어는 바뀌지 않습니다. C3/C3X에는 적용되지 않습니다. 외부 HUD 연결 중 `ShowCameraWithCluster=0`이면 이 선택과 관계없이 본체의 카메라와 차선·경로를 모두 숨깁니다.
+
+### Carrot Vision AR과 리플레이 내비 이벤트
+
+Carrot Vision에는 `carrot_settings.json` 카탈로그와 별도로 **AR 표시**와 **AR 디버그** 설정이 있습니다. **AR 표시**를 켜면 Vision 영상 위에 주행 안내를 표시하며, 켜져 있는 동안에만 추가 실시간 데이터를 요청합니다. **AR 디버그**는 표지·앵커·렌더 수, 현재 차단 사유와 복사 가능한 변화 이력을 진단 패널에 표시합니다.
+
+리플레이 이벤트 타임라인은 내비 연결과 경로 세션 변경, 현재·다음 주행 안내, 권장 차선, 도로 안전 안내, 구간단속, 신호와 교차로 안내의 변화를 구분해 표시합니다. 이 항목들은 리플레이에 기록된 상태 변화를 검토하기 위한 이벤트 라벨입니다.
+
+## 외부 연결 기기
+
+콤마에 이어 쓰는 기기를 한곳에 모았습니다. OBD 스캐너·ESP32 보드(GM에서만 보임), 외부 HUD, 내비·Navdy, 원격 조종기 순서입니다. 젯슨의 연결 정보, 업데이트와 SSD 만들기는 [도구 › 젯슨](carrot-web.md)에 있습니다.
+
+| 화면 | 세부 구역 | 파라미터 | 용도 |
+|---|---|---|---|
+| 외부 HUD | 기본 | `ClusterHud`, `ClusterHudOutput`, `ClusterHudBrightness`, `ClusterHudOrientation`, `ClusterHudMirror`, `ClusterHudTheme` | TURZX 외부 HUD, 화면을 그릴 기기, 밝기, 화면 회전, 미러링과 테마 |
+|  | 화면·카메라 | `ClusterHudDisplayMode`, `ClusterScreenPreview`, `ClusterHudScreenMode`, `ClusterHudPanelLayout`, `ClusterHudCameraViewMode`, `ShowCameraWithCluster` | 표시 모드(레이아웃), 화면·카메라·좌우 패널 구성, 외부 HUD 연결 중 본체 카메라 표시 |
+|  | 차량 카드 | `ClusterHudVehicleSlot1`, `ClusterHudVehicleSlot2`, `ClusterHudVehicleSlot3`, `ClusterHudVehicleSlot4` | 표시 모드 2 오른쪽 차량 카드의 칸별 표시 값. 웹설정 이쁘니 모드의 차량 칸도 같은 값을 씁니다(5초마다 읽음) |
+|  | 내비 지도 | `ClusterNaviMapTheme`, `ClusterNaviMapType`, `ClusterNaviMapFps` | 외부 HUD 내비 지도의 테마, 종류와 갱신 속도 |
+|  | 레이더 표시 | `ClusterHudRadarInfo`, `ClusterHudRadarDisplay`, `ClusterHudRadarSourceColor` | 외부 HUD의 레이더 정보와 색상 |
+|  | 성능·디버그 | `ClusterHudFps`, `ClusterHudEncoder`, `ClusterHudDebug` | 화면 갱신 속도, 인코더와 진단 정보 |
+| 내비·Navdy | 내비 입력 | `CarrotNaviSource`, `NavdyConnectionMode` | 내비 정보를 네트워크·Navdy HUD·블루투스 중 어디서 받을지, Navdy HUD 연결 방식 |
+|  | 앰비언트 조명 | `NavdyAmbientModule`, `NavdyAmbientDarkOff` | 블루투스 입력의 앰비언트 모듈 유무, 불빛 없는 어두운 길에서 앰비언트 끄기 |
+|  | 맵박스 지도 | `MapboxStyle` | 맵박스 키 등록과 지도 배경 스타일(`MapboxStyle`은 지금 쓰이지 않음) |
+| 원격 조종기 | 원격 조종기 | `Rc2RemoteControl` | DJI RC 2 조종기 스틱으로 조이스틱 모드 조작(시험, 막힌 공간 전용) |
+
+<a id="external-hud"></a>
+### 외부 HUD
+
+`ClusterHud`(외부 HUD 활성화)를 켠 뒤 **외부 연결 기기 → 외부 HUD → 기본 → 화면 출력 기기**(`ClusterHudOutput`)에서 콤마(`0`, 기본) 또는 젯슨(`1`)을 고릅니다. 주차한 상태에서 바꾸고 TURZX 9.2인치 USB 케이블을 선택한 기기에 연결합니다. ESP32-S3 Wi-Fi 화면은 콤마 출력을 씁니다.
+
+허브 하나에 TURZX와 젯슨을 함께 꽂는 배선(콤마가 USB 호스트)에서는 이 값을 **콤마**로 둡니다. 이 배선은 설정 화면이 아니라 [콤마 호스트 배선 안내](../../jetlink_comma_host.md)의 명령으로 주차 중에 바꿉니다.
+
+젯슨을 선택하면 USB로 페어링된 V3 젯슨의 WIP-FR 계기판 서비스가 화면을 그리고 출력합니다. 주행 모델 선택은 그대로 유지됩니다. 외부 HUD의 표시 모드, 밝기, 회전, 테마, 차량 정보, 카메라와 FPS는 두 기기에서 공유합니다. 젯슨의 자동 인코더는 JPEG이며 H264 모드는 두 가지 모두 소프트웨어 인코딩을 씁니다. 커스텀 클러스터(`ClusterHudDisplayMode` 값 `3`)는 ACC 부팅 후 시동이 꺼져 있으면 기존 환영 화면을, 주행 데이터가 들어오면 주행 화면을 보여 줍니다. 전원이 끊기면 표시가 종료됩니다. USB가 끊기면 콤마로 자동 전환하지 않습니다. 기존 V2 젯슨의 독립 HUD는 이 설정을 사용하지 않습니다.
+
+S3 Wi-Fi 출력은 TURZX 9.2인치와 전원 공급 허브를 사용하며, C4와 S3가 같은 2.4GHz 네트워크에 연결되어야 합니다. [초기 등록 안내](../../../tools/esp32s3_display/README.md)에 따라 USB 자동 등록 또는 폰 설정 페이지의 등록 파일 가져오기를 한 번 진행하세요. 등록된 S3는 재부팅과 IP 변경 후 자동으로 다시 연결됩니다. 이 경로는 `ClusterHudEncoder` 선택과 무관하게 JPEG 품질 50·목표 15 FPS를 기본으로 사용하며, eGPU 활성 시 최대 10 FPS를 허용합니다(직접 USB는 기존 5 FPS). 실제 속도는 화면 내용과 무선 상태에 따라 달라지며, C4 차량 실측은 별도입니다. 등록 파일을 제거하고 HUD를 재시작하면 직접 USB 출력으로 돌아갑니다.
+
+S3 N16R8 보드 선택·배선·펌웨어 설치·폰/C4 등록은 [NAS 설치 설명서](https://upload.shind0.synology.me/models/carrot-s3/index.html)에서 진행할 수 있습니다. 펌웨어 ZIP도 같은 페이지에서 제공합니다. S3 1.1.0은 소등 응답 확인과 재시도를 추가했으며, 기존 등록을 보존하여 업데이트합니다.
+
+V2 Jetson HUD에는 `jetSON` 아래에 Jetson 내부 센서의 최고 온도가 표시됩니다. 전체 내비게이션·그래프 화면에서는 우측 상단에 표시하며, 온도 정보가 3초 이상 갱신되지 않으면 `--°C`로 바뀝니다. 각 센서의 장치 설정 온도 한계보다 5°C 낮은 지점부터 상단에 온도 높음 경고, 한계 도달 시 과열 경고를 표시합니다. 예를 들어 성능 제한 온도가 99°C인 장치는 94°C부터 사전 경고합니다. 경고가 나타나면 팬과 통풍 상태를 확인하세요. 차량 운전 경고가 우선 표시되며, 이 온도 표시는 본체 온도·메모리 통계와 구분됩니다. 이 기능은 업데이트된 Jetson HUD 소프트웨어가 필요합니다.
+
+`CarrotVisionEnabled`를 켜면 외부 HUD와 웹 카메라뷰를 함께 사용할 수 있습니다. 동시 영상 사용 시 기기 부하가 증가할 수 있습니다. 사용 방법은 [웹설정 안내](carrot-web.md)를 참고하세요.
+
+USB 외부 HUD(TURZX)의 **외부 HUD 화면 FPS**(`ClusterHudFps`)는 `5`~`60` FPS에서 1 FPS씩 조절하며 기본값은 `10`입니다. 값을 높이면 화면이 더 부드러워질 수 있지만 CPU와 USB 사용량이 늘어납니다. 실제 FPS는 기기 부하와 화면 성능에 따라 목표보다 낮을 수 있습니다. eGPU 사용 중에는 렌더링·인코딩·USB 출력이 **5 FPS**로 제한되고, 사용을 마치면 설정값으로 돌아옵니다. HUD는 1초마다 설정을 확인합니다. H.264 출력 FPS가 바뀌면 HUD가 잠시 재시작합니다. S3 Wi-Fi 화면과 Android 지도 입력(`ClusterNaviMapFps`)은 각각 별도 설정을 따릅니다.
+
+Onroad에서는 본체 UI가 CPU 6번, 외부 HUD가 CPU 7번을 일반 스케줄링의 낮은 우선순위(nice 19)로 사용합니다. Offroad에서는 4~7번 코어 절전에 대응해 0~3번으로 복귀하며, 항상 켜짐 디버그 출력도 같은 복귀 규칙을 따릅니다. FPS·CPU 코어 선택과 실시간 우선순위 설정은 제거되어 이전 저장값은 적용되지 않습니다. 부하가 높으면 실제 갱신율은 출력 제한보다 낮아질 수 있습니다.
 
 `ClusterHudBrightness`(외부 HUD 밝기, `0`~`100`, 기본 `0`)는 웹설정에서 바꿀 수 있습니다(2026-12-12부터). `0`은 자동으로, 나브디 앰비언트 조명과 같은 방식으로 콤마 광각 카메라의 노출값(`wideRoadCameraState.exposureValPercent`, 콤마 화면 자동 밝기와 같은 입력)을 로그 척도로 2초 동안 걸러 밝기 = 90 ÷ 노출%로 정하고, 2~100% 안에서 10% 위는 5% 단위로(5% 넘게 벗어날 때만), 10% 아래는 1% 단위로(0.75% 넘게 벗어날 때만) 바꿉니다. 트래버스 콤마 4의 기록(낮 0.4~1%, 낮의 터널 10~12%, 밤 8~30%, 해 진 뒤 가운데값 12%)으로 보면 맑은 낮 100%, 노출 2.4%인 흐린 낮 40%, 낮의 터널과 해 진 뒤 약 8%, 자정 넘어 5%, 불빛 없는 밤 고속도로(노출 21~55%, 가운데값 30%) 2~3%입니다(처음엔 240 ÷ 노출%였으나 어두운 주차장에서 20%도 밝다고 해서 12/12에 120으로 낮췄고, 12/18 밤 고속도로에서 하한 5%도 밝다고 해서 90으로 낮추고 하한을 2%로 내림). 카메라가 막 켜진 5초(그동안 밤에도 낮처럼 읽힘)와 카메라 값이 10초 넘게 끊겼을 때는 예전처럼 테마를 따라 **다크 20%, 라이트 60%**이고, `ClusterHudTheme=0`의 자동 전환도 그대로입니다. `1`~`100`은 카메라·테마와 상관없이 그 밝기로 고정합니다. 이는 밝기 명령값이지 측정된 광량 비율이 아닙니다. 자동 밝기가 바뀌면 계기판 로그에 `TURZX auto brightness`와 그때의 노출값이 남습니다. `ClusterHudOrientation`은 `0`(0도)과 `2`(180도)만 지원하며 `1`, `3`은 무시합니다. TURZX 프로세스는 밝기와 회전을 100ms마다 확인하며, 관리형 H.264의 회전 변경 시 HUD를 재시작합니다.
 
@@ -685,50 +714,26 @@ CAN FD 현대·기아 하이브리드 차량에서 외부 HUD의 초록색 `EV` 
 
 일반 화면과 도로 카메라 화면의 TPMS는 가속·조향·연료·요소수 게이지 아래에서 같은 고정형 차량 그림과 위치를 사용합니다. 네 압력값이 모두 없을 때만 전체 표시를 숨기며, 일부 값만 없으면 해당 위치에 `--`를 표시합니다. 31 psi 미만은 빨간색이고 차량 그림 바깥에는 별도 배경이나 외곽선을 그리지 않습니다. 외부 내비가 활성화됐거나 내비 대시보드가 연결되면 기존 우측 하단 `NAVI` 대신 Wi-Fi 아이콘 아래에 초록색 `NAV`를 표시합니다. 중앙 시계와 EV·연료·요소수 표시는 그대로 유지됩니다.
 
-### Carrot Vision AR과 리플레이 내비 이벤트
+### 내비·Navdy
 
-Carrot Vision에는 `carrot_settings.json` 카탈로그와 별도로 **AR 표시**와 **AR 디버그** 설정이 있습니다. **AR 표시**를 켜면 Vision 영상 위에 주행 안내를 표시하며, 켜져 있는 동안에만 추가 실시간 데이터를 요청합니다. **AR 디버그**는 표지·앵커·렌더 수, 현재 차단 사유와 복사 가능한 변화 이력을 진단 패널에 표시합니다.
+`NavdyAmbientDarkOff`(불빛 없는 어두운 길에서 Navdy 앰비언트 끄기, 기본 0)를 켜면 주행 중 어둡고 주변에 가로등·도심 불빛이 없는 길에서 Navdy에 연결한 앰비언트 라이트를 끕니다. 어두움은 차의 오토라이트 조도 센서, 불빛 여부는 오토 하이빔 카메라의 판단이며 현재 쉐보레 트래버스에서만 읽습니다. 또 해가 진 뒤에만 끕니다. 태양이 지평선 아래 4°보다 내려가야 하며, 해 진 뒤 약 20분입니다(서울 기준 계산이라 지역에 따라 몇 분 차이가 납니다). 흐리거나 비가 와서 낮에 조도 센서가 어둡다고 해도 끄지 않습니다. 꺼져 있다가 새벽에 해가 지평선 아래 3° 위로 올라오면 원래 조명으로 돌아옵니다. 콤마 시계가 아직 맞춰지지 않았을 때는 이 조건 없이 아래 기준만 씁니다. 어두움이 5초, 카메라의 불빛 없음이 10초 이어지면 끄고, 도심 불빛이 15초 이어지거나 밝음이 10초 이어지면 원래 조명으로 돌아옵니다. 카메라 신호가 15초 없을 때도 원래 조명으로 돌아옵니다. 카메라는 낮에는 불빛을 판단하지 않고 늘 불빛 없음을 보내므로, 이 값은 어두워진 뒤 카메라가 불빛이나 상향등 권장을 한 번이라도 보고한 다음부터만 믿습니다. 그래서 낮 터널에서는 끄지 않고, 밤에 시동 직후처럼 카메라가 아직 판단하지 않았을 때도 끄지 않습니다. 밝음이 1분 넘게 이어지거나 시동을 끄면 이 기록을 지웁니다. 터널은 예외입니다. 전방 레이더가 터널을 감지하는 동안에는 카메라가 불빛 없음을 보내도 끄지 않고, 이미 꺼져 있었다면 터널 안에서 2초 뒤 원래 조명으로 돌아옵니다(카메라가 터널 조명을 불빛 없음으로 보는 터널이 있어서입니다). 터널을 나온 뒤 어두운 길이 이어지면 다시 10초 뒤에 끕니다. 레이더 신호가 없을 때는 위의 카메라 기준을 그대로 씁니다. P단에 넣거나 주행 중 문을 열면 바로 원래 조명으로 돌아오므로, 시동을 끈 뒤의 하차 조명과 주차 중 조명은 그대로 동작합니다. 과속 경고 깜빡임은 Navdy 앱 쪽 동작이라 꺼진 동안에도 켜질 수 있습니다. 끄는 동안 Wayon 조명 프로필을 바꾸면 새 프로필을 한 번 전달한 뒤 다시 끕니다. P단에 넣은 뒤 시동을 끌 때까지 Navdy 연결이 끊겨 있었다면 그때의 하차 조명은 생략될 수 있습니다. Wayon 앱에서 직접 켠 앰비언트 수동 조명이 있으면 그쪽이 우선합니다. Navdy 앱은 바꾸지 않고 기존 수동 조명 명령으로 끄므로 Navdy 시계가 크게 틀리면 꺼지지 않을 수 있습니다. 약 2초 안에 재부팅 없이 적용됩니다.
 
-리플레이 이벤트 타임라인은 내비 연결과 경로 세션 변경, 현재·다음 주행 안내, 권장 차선, 도로 안전 안내, 구간단속, 신호와 교차로 안내의 변화를 구분해 표시합니다. 이 항목들은 리플레이에 기록된 상태 변화를 검토하기 위한 이벤트 라벨입니다.
+`MapboxStyle`: 지금은 어디서도 값을 읽지 않아 바꿔도 지도 모양이 달라지지 않습니다.
 
-<a id="system"></a>
-## 시스템
+### 원격 조종기
 
-시스템에는 녹화, 전원, 카메라, 주행 모델, 네트워크, 내비 입력, 원격 조종기, 소리와 소프트웨어 메뉴를 다루는 17개 항목이 있습니다.
+**DJI RC 2 원격 조종 (시험)** (`Rc2RemoteControl`, `0/1`, 기본 `0`, 재부팅하면 꺼짐): 켜 둔 상태로 시동을 걸면 그 주행은 오픈파일럿 자동 주행(`controlsd`) 대신 조이스틱 모드(`joystickd`)로 돌고, 같은 와이파이나 핫스팟에 있는 RC 2 앱의 스틱이 가감속(왼쪽 스틱 위아래)과 조향(오른쪽 스틱 좌우)을 맡습니다. 켜져 있는 동안은 시동이 꺼져 있어도 수신 프로그램(`rc2_joystick`)이 돌아 RC 2 화면에 콤마 상태가 보입니다.
 
-| 중분류 | 파라미터 | 용도 |
-|---|---|---|
-| 녹화·전원 | `RecordRoadCam`, `MaxTimeOffroadMin`, `LowVoltageShutdown` | 도로 카메라 저장, 시동 OFF 후 자동 전원 종료 시간과 저전압 종료 전압 |
-| 카메라 | `UseWideCamera`, `CarrotVisionEnabled` | 광각 전방 카메라 사용(고장 시 끄기)과 웹설정 도로 영상 |
-| 주행 모델 | `InternalModelLiveSwitch` | 컴파일된 주행 모델을 재시동 없이 디스인게이지 상태에서 바로 바꾸기(시험) |
-| 내비 입력 | `CarrotNaviSource`, `NavdyConnectionMode`, `NavdyAmbientModule` | 내비 정보를 네트워크·Navdy HUD·블루투스 중 어디서 받을지, Navdy HUD 연결 방식, 블루투스 입력의 앰비언트 모듈 유무 |
-| 네트워크·지도 | `HotspotOnBoot`, `MapboxStyle` | 부팅 핫스팟과 지도 배경 스타일(둘 다 지금은 동작에 쓰이지 않음) |
-| 원격 조종기 | `Rc2RemoteControl` | DJI RC 2 조종기 스틱으로 조이스틱 모드 조작(시험, 막힌 공간 전용) |
-| 사운드 | `SoundLanguageSetting`, `SoundVolumeAdjust`, `SoundVolumeAdjustEngage`, `AutoNaviCountDownMode`, `FcwWarningTest` | 안내음 언어, 일반·인게이지 볼륨, 회전·카메라 남은 초 카운트다운 소리와 트래버스 FCW 경고 시험 |
-| 소프트웨어 | `SoftwareMenu` | 웹설정의 소프트웨어 메뉴와 업데이트 프로그램 켜기 (기본 켜짐) |
+- 운전석에 사람이 앉아 크루즈 버튼으로 인게이지해야 움직입니다. 브레이크·안전벨트·문·운전자 감시에 의한 해제와 판다의 조향·가감속 제한은 그대로입니다.
+- RC 2 앱에서 조종 잠금을 풀고 C2 버튼을 누르고 있는 동안만 스틱이 전달됩니다. 신호가 0.5초 넘게 끊기거나, C2를 0.25초 넘게 놓거나, 스틱 값이 0.5초 넘게 오래되면 1.5 m/s²로 감속하고 핸들 토크를 0으로 둡니다. 그보다 짧은 깜빡임은 직전 명령을 유지합니다. 1초 안에 회복되면 그대로 이어지고, 1초 넘게 멈췄다면 두 스틱을 가운데로 돌려놓아야 다시 전달됩니다.
+- 조이스틱 모드에서는 GM 조향 힘이 판다가 받는 가장 빠른 속도로 오르내립니다(트래버스: 명령마다 +20/−25, 최대 힘까지 약 0.45초, 0까지 약 0.36초. 2026-12-17 전에는 +12로 약 0.75초). 평소 오픈파일럿 조향과 `CustomSteerDeltaUp`·`CustomSteerDeltaDown` 설정값은 그대로입니다. 33 Hz GM 차는 2026-12-21부터 평소 기본값도 같은 +20/−25라, 설정을 더 낮게 둔 때만 차이가 납니다.
+- 따로 둔 상한은 없습니다. 스틱 끝은 오픈파일럿이 차에 요청할 수 있는 최대값(가속 2.0 m/s², 감속 4.0 m/s², 최대 조향 토크)이고 속도 상한도 없습니다. 조향은 스틱에 비례합니다. 차 제어기와 판다의 한도는 그대로라, 트래버스는 조향 토크 300(약 3 Nm)과 토크가 오르는 속도 제한을 넘지 못합니다.
+- 주행 중에도 켜고 끌 수 있습니다. 인게이지가 풀려 있고 오픈파일럿이 조향·가감속도 하지 않는 상태가 1초 이어지면 바뀝니다. 그 전에 바꾸면 그 상태가 될 때까지 기다립니다. `AlwaysLateral`이 켜져 있으면 인게이지를 풀어도 D단에서는 조향이 계속되므로, 보통 P단에 놓았을 때 바뀝니다. 조향 중인 차 밑에서 제어 프로그램(`controlsd`↔`joystickd`)이 바뀌지 않게 하려는 것입니다.
+- 바뀌는 데 몇 초 걸립니다(새 제어 프로그램을 따로 띄우는 시간). 그동안 오픈파일럿은 인게이지를 받지 않고, 콤마는 차에 "제어 안 함" 신호를 계속 보내 차가 크루즈·LKAS 오류를 내지 않게 합니다.
+- RC 2는 같은 네트워크에서 콤마를 자동으로 찾습니다(UDP 7720). 모든 패킷은 콤마와 RC 2가 나눠 가진 키로 서명하므로, 처음 한 번 맥에서 페어링 스크립트로 키를 RC 2에 넣어야 합니다. 키는 콤마 `/data/rc2_joystick/key`에 처음 켤 때 만들어집니다.
+- 실차 동작, RC 2 버튼 대응과 통신 지연은 아직 확인하지 않았습니다. 공도에서는 쓰지 마세요.
 
-- `RecordRoadCam`: `0` 녹화 안 함, `1` 일반 카메라, `2` 일반+광각 카메라입니다. 저장 공간 사용량을 확인하세요.
-- `MaxTimeOffroadMin`: 시동 OFF 후 종료 시간으로 최대 `4320`분(3일)을 지원하며 기존 저장값은 자동 변경하지 않습니다. 자동 종료는 차량 하네스가 연결된 것으로 판정될 때만 합니다. 하네스 미연결로 판정되는 폰 충전기·노트북 같은 USB 전원에서는 자동 종료하지 않습니다(USB 연결인데 하네스가 연결로 잘못 판정되면 예외). 시동 ON 중에는 자동 종료하지 않습니다. 시간 종료는 오프로드가 된 뒤 설정 시간과 5분 중 긴 쪽이 지나고, 시동 ON으로 운행 화면에 들어간 적이 있거나 부팅 후 1시간이 지났을 때만 요청합니다(설정이 0이어도 설치·전원 연결 직후 바로 꺼지지 않음, 2026-11-16). 저전압 종료에는 이 대기가 없습니다. 저전압 종료는 원시·필터링 전압이 모두 `LowVoltageShutdown`(기본 `11.0V`) 미만으로 10초 연속 확인되면 요청합니다. 시동 ON·전압 회복·측정 중단 시 저전압 확인 시간을 초기화합니다. 실제 종료 명령 직전에도 최신 시동·오프로드·하네스 상태를 재확인하며 오래된 자동 요청은 종료를 유발하지 않습니다. 추정 배터리 잔량 종료 조건은 사용하지 않으며 수동 종료·재부팅 동작은 그대로입니다. 긴 유지 시간과 낮은 전압 기준은 배터리 방전·시동 불가 위험을 높입니다.
-- `LowVoltageShutdown`(저전압 종료 전압, `10.5~12.5V`, `0.1V` 단위, 기본 `11.0V`, 2026-12-24부터): 시동이 꺼져 있을 때 차 배터리 전압이 이 값 아래로 10초 넘게 내려가 있으면 콤마가 스스로 꺼집니다. 전에는 `11.0V`로 고정돼 있었습니다. 재부팅 없이 바로 적용됩니다. 높게 둘수록 배터리를 더 남기고 일찍 꺼지며, `12V` 이상으로 두면 멀쩡한 배터리에서도 시동을 끄고 얼마 안 돼 꺼질 수 있습니다. 그럴 때는 시동을 켜고 값을 낮추세요(시동이 켜져 있으면 꺼지지 않습니다). `11V`보다 낮게 두면 시동이 안 걸릴 만큼 방전될 수 있습니다.
-- `InternalModelLiveSwitch`(주행 중 주행 모델 즉시 전환, 시험, `0/1`, 기본 `0`): 켜면 도구 → 주행 모델 카드에서 주행 중에도 모델을 고를 수 있고, 이미 컴파일된 모델과 기본 모델은 재시동·재부팅 없이 디스인게이지 상태에서 바로 바뀝니다. 바꾸는 동안과 새 모델의 과거 기록이 찰 때까지(약 6~8초) 인게이지가 막히고('주행 모델 바꾸는 중'), 조향·가감속 제어(`AlwaysLateral` 포함)와 정차 후 순정 크루즈 재출발 신호도 모두 멈춥니다. 젯슨·eGPU 모델로 달리는 시동에서는 다음 시동부터 바뀝니다. 끄면(기본) 예전처럼 주차하고 시동을 끈 상태에서만 고를 수 있고 다음 주행부터 바뀝니다. 전환을 기다리는 중에 끄면 전환을 취소하고 다음 시동에 적용하지만, 이미 새 모델을 불러오기 시작했으면 새 모델 기록이 찰 때까지 차단은 그대로 이어집니다. 실차 주행으로는 아직 확인하지 않은 시험 기능이니 주차(P) 상태에서 먼저 확인하세요. 자세한 동작은 [웹설정 주행 모델](carrot-web.md)을 참고하세요.
-- `HotspotOnBoot`: 부팅 때 핫스팟을 켜려는 설정이지만 지금은 이 값으로 핫스팟을 켜는 코드가 없습니다. 웹설정 기기 화면의 읽기 전용 테더링 표시에만 쓰입니다.
-- `MapboxStyle`: 지금은 어디서도 값을 읽지 않아 바꿔도 지도 모양이 달라지지 않습니다.
-- **DJI RC 2 원격 조종 (시험)** (`Rc2RemoteControl`, `0/1`, 기본 `0`, 재부팅하면 꺼짐): 켜 둔 상태로 시동을 걸면 그 주행은 오픈파일럿 자동 주행(`controlsd`) 대신 조이스틱 모드(`joystickd`)로 돌고, 같은 와이파이나 핫스팟에 있는 RC 2 앱의 스틱이 가감속(왼쪽 스틱 위아래)과 조향(오른쪽 스틱 좌우)을 맡습니다. 켜져 있는 동안은 시동이 꺼져 있어도 수신 프로그램(`rc2_joystick`)이 돌아 RC 2 화면에 콤마 상태가 보입니다.
-  - 운전석에 사람이 앉아 크루즈 버튼으로 인게이지해야 움직입니다. 브레이크·안전벨트·문·운전자 감시에 의한 해제와 판다의 조향·가감속 제한은 그대로입니다.
-  - RC 2 앱에서 조종 잠금을 풀고 C2 버튼을 누르고 있는 동안만 스틱이 전달됩니다. 신호가 0.5초 넘게 끊기거나, C2를 0.25초 넘게 놓거나, 스틱 값이 0.5초 넘게 오래되면 1.5 m/s²로 감속하고 핸들 토크를 0으로 둡니다. 그보다 짧은 깜빡임은 직전 명령을 유지합니다. 1초 안에 회복되면 그대로 이어지고, 1초 넘게 멈췄다면 두 스틱을 가운데로 돌려놓아야 다시 전달됩니다.
-  - 조이스틱 모드에서는 GM 조향 힘이 판다가 받는 가장 빠른 속도로 오르내립니다(트래버스: 명령마다 +20/−25, 최대 힘까지 약 0.45초, 0까지 약 0.36초. 2026-12-17 전에는 +12로 약 0.75초). 평소 오픈파일럿 조향과 `CustomSteerDeltaUp`·`CustomSteerDeltaDown` 설정값은 그대로입니다. 33 Hz GM 차는 2026-12-21부터 평소 기본값도 같은 +20/−25라, 설정을 더 낮게 둔 때만 차이가 납니다.
-  - 따로 둔 상한은 없습니다. 스틱 끝은 오픈파일럿이 차에 요청할 수 있는 최대값(가속 2.0 m/s², 감속 4.0 m/s², 최대 조향 토크)이고 속도 상한도 없습니다. 조향은 스틱에 비례합니다. 차 제어기와 판다의 한도는 그대로라, 트래버스는 조향 토크 300(약 3 Nm)과 토크가 오르는 속도 제한을 넘지 못합니다.
-  - 주행 중에도 켜고 끌 수 있습니다. 인게이지가 풀려 있고 오픈파일럿이 조향·가감속도 하지 않는 상태가 1초 이어지면 바뀝니다. 그 전에 바꾸면 그 상태가 될 때까지 기다립니다. `AlwaysLateral`이 켜져 있으면 인게이지를 풀어도 D단에서는 조향이 계속되므로, 보통 P단에 놓았을 때 바뀝니다. 조향 중인 차 밑에서 제어 프로그램(`controlsd`↔`joystickd`)이 바뀌지 않게 하려는 것입니다.
-  - 바뀌는 데 몇 초 걸립니다(새 제어 프로그램을 따로 띄우는 시간). 그동안 오픈파일럿은 인게이지를 받지 않고, 콤마는 차에 "제어 안 함" 신호를 계속 보내 차가 크루즈·LKAS 오류를 내지 않게 합니다.
-  - RC 2는 같은 네트워크에서 콤마를 자동으로 찾습니다(UDP 7720). 모든 패킷은 콤마와 RC 2가 나눠 가진 키로 서명하므로, 처음 한 번 맥에서 페어링 스크립트로 키를 RC 2에 넣어야 합니다. 키는 콤마 `/data/rc2_joystick/key`에 처음 켤 때 만들어집니다.
-  - 실차 동작, RC 2 버튼 대응과 통신 지연은 아직 확인하지 않았습니다. 공도에서는 쓰지 마세요.
-- `SoftwareMenu`: 웹설정 기기 화면의 소프트웨어 메뉴와, 그 메뉴와 콤마 화면의 업데이트 버튼이 쓰는 업데이트 프로그램을 켜고 끕니다. 이 프로그램은 시동이 꺼져 있을 때만 떠 있고, 확인이나 내려받기를 눌렀을 때 한 번만 움직입니다(2026-12-24부터. 전에는 90분마다, 인터넷이 끊기거나 오류가 나면 5분마다 저절로 다시 시도했습니다). 메모리 문제가 있을 때 끄는 용도입니다. 끄면 콤마 화면의 업데이트 버튼은 동작하지 않지만, 웹설정 도구 화면의 `업데이트 받기`와 `자동 업데이트`는 그대로 됩니다.
-
-`SoundVolumeAdjust`는 `-1`이면 **자동**으로 표시되며 마이크로 측정한 주변 소음에 따라 일반 안내음의 음량을 조절합니다. `0`은 일반 안내음 끄기, `1~200`은 자동 음량에 곱하는 비율(%)입니다. 기존 `100`과 `-1`의 음량 곡선은 같으며 양수 설정도 고정 절대 음량은 아닙니다. 변경은 안내음이 재생되지 않을 때 다음 소음 측정부터 반영됩니다. 재부팅음은 소음 측정이 없으므로 자동 모드에서 기본 게인 `0.5`를 사용합니다. 인게이지 음량과 웹 브라우저 재생 음량은 별도 설정을 유지합니다. DM 첫 경고음은 출력 음량 최소 70%, 마지막 경고음은 항상 100%이며 볼륨 설정이나 주변 소음에 의해 낮아지지 않습니다. 그보다 앞선 화면 예고는 무음입니다. 자세한 내용은 [운전자 모니터링](driver-monitoring.md)을 참고하세요.
-
-실험 DM은 주변 이동 차량이 없다가 처음 나타날 때만 20초간 기본 감시로 전환하고, 차량 추가로 시간을 연장하지 않습니다. 이후 실험 감시로 복귀하되 차량이 남아 있으면 빈 도로 추가 완화는 적용하지 않습니다.
-
-## 외부 연결 기기
+### OBD·ESP32 보드
 
 콤마에 블루투스로 붙는 두 기기(OBD 동글, ESP32 보드)를 한 화면에서 연결하고 설정합니다(2026-12-23에 OBD 제어와 로우캔을 합침). GM 차에서만 보입니다. 위에서부터 이렇게 놓여 있습니다.
 
@@ -740,7 +745,7 @@ Carrot Vision에는 `carrot_settings.json` 카탈로그와 별도로 **AR 표시
 
 ## OBD 제어
 
-설정 위치: **설정 → 외부 연결 기기**
+설정 위치: **설정 → 외부 연결 기기 → OBD·ESP32 보드**
 
 OBD 포트에 꽂은 블루투스 OBD 동글(iCarPro 같은 ELM327)로 차의 차체 모듈(BCM)에 명령을 보내는 메뉴입니다. 명령은 트래버스에서 찾았고, 2026-12-16에 다른 쉐보레 6대에서도 똑같이 되는 것을 확인해 GM 차 전체에서 동작합니다. 지금은 실내 조명과 방향지시등 설정, 웹설정 하이빔 쏘기 버튼, 리버스 하이빔(후진등 켜 두기)과 주행 화면 버튼, 라이트쇼, 하이빔을 찾는 등 시험이 있고, GM이 아닌 차에서는 이 대분류가 보이지 않습니다. 모든 설정이 동글 연결 하나를 같이 씁니다.
 
@@ -758,7 +763,7 @@ OBD 포트에 꽂은 블루투스 OBD 동글(iCarPro 같은 ELM327)로 차의 �
 | 라이트쇼 | `ObdLightShow` | P단 정차 중 약 20초 동안 차의 등을 하나씩 따로 켜고 끄는 쇼(한 번 재생하면 저절로 꺼짐) |
 | 등 시험 | `ObdLampTest` | 하이빔·상단 브레이크등·후진등이 같이 든 BCM 명령 묶음에서 한 비트씩 켜 보기(P단 정차 때만, 시동 끄면 0) |
 
-- **OBD 스캐너 등록** (2026-12-15) — GM 차에서 시동을 켜고 P에 둔 뒤 주행 보조를 해제합니다. 콤마의 블루투스를 켜고 폰의 OBD 앱 연결을 끊습니다. 로컬 웹설정 **설정 → 외부 연결 기기 → 스캐너 찾기**를 누릅니다.
+- **OBD 스캐너 등록** (2026-12-15) — GM 차에서 시동을 켜고 P에 둔 뒤 주행 보조를 해제합니다. 콤마의 블루투스를 켜고 폰의 OBD 앱 연결을 끊습니다. 로컬 웹설정 **설정 → 외부 연결 기기 → OBD·ESP32 보드 → 스캐너 찾기**를 누릅니다.
   - 약 8초 뒤 주변 블루투스 기기 목록(폰은 빼고, 이름 있는 기기 먼저)에서 내 차 동글의 주소를 확인하고 **선택 → 등록**을 누릅니다. 2026-12-16부터 이름으로 거르지 않습니다. 하나만 보여도 자동 선택하지 않습니다. 등록 과정에서는 동글에 붙어 ELM327 명령(리셋 응답의 `ELM`, 프로토콜·주소 설정 10개의 `OK`)에 응답하는지만 확인하므로, 이 명령을 받는 동글이면 이름과 상관없이 쓸 수 있습니다. 클래식 블루투스(RFCOMM 1번)와 BLE(GATT, 2026-12-16부터) 둘 다 됩니다. 목록에서 클래식 기기 정보(Class)가 없는 기기는 BLE로 먼저, 나머지는 클래식으로 먼저 붙어 보고 안 되면 다른 쪽으로 다시 시도합니다. 응답한 방식을 기억해 다음부터 그 방식으로 연결하고, 기기 관리 화면에서 BLE로 등록된 동글은 이름 뒤에 (BLE)가 붙습니다. BLE는 알림(notify)과 쓰기 특성을 가진 직렬형 서비스(FFF0·FFE0·18F0, Vgate 계열 등)나 제조사 전용 서비스만 씁니다. 심박계 같은 표준 블루투스 서비스에는 쓰지 않습니다. 이미 다른 기기나 앱에 연결돼 있는 동글은 목록에 나오지 않습니다. 2026-12-16 IOS-Vlink(BLE)로 실물 확인했습니다(ELM327 확인·전압 읽기). 처음 연결할 때 동글이 서비스 탐색 응답을 빠뜨리면 한 번 끊고 다시 붙습니다. 응답이 없으면 기존 등록을 유지합니다.
   - 기존 주소(`/data/obd_control/dongle_address`)는 그대로 사용합니다. **연결 대기**는 등록은 됐고 현재 연결을 유지할 필요가 없다는 뜻입니다. 시동이 꺼져 있을 때도 연결하지 않으며, 화면에 "시동을 켜면 연결돼요"라고 나옵니다. OBD 기능이 필요할 때 등록한 주소로 자동 연결합니다. **재연결**은 동글의 응답을 확인하고 연결 재시도를 앞당깁니다.
   - 스캐너를 교체하거나 **등록 해제**하려면 위의 OBD 제어를 끄고 기존 연결이 끝날 때까지 기다립니다. 차에 제어권을 돌려주는 동안에는 변경할 수 없습니다. 해제하면 다시 등록할 때까지 자동 연결하지 않습니다.
@@ -848,7 +853,7 @@ OBD 포트에 꽂은 블루투스 OBD 동글(iCarPro 같은 ELM327)로 차의 �
 
 ## 로우캔
 
-설정 위치: **설정 → 외부 연결 기기**
+설정 위치: **설정 → 외부 연결 기기 → OBD·ESP32 보드**
 
 차의 저속 CAN에 물린 Carrot-B1 보드(ESP32)를 콤마에 연결해 쓰는 메뉴입니다(2026-12-23). GM 차에서만 보입니다. 보드가 없거나 등록하지 않은 차에서는 아무 일도 하지 않습니다. 저속 CAN 신호는 트래버스에서 확인했습니다. 다른 GM 차에서는 아직 확인하지 않았으니, 보드를 등록한 뒤 **깜빡이 연동 시험**으로 먼저 확인하세요.
 
@@ -858,7 +863,7 @@ OBD 포트에 꽂은 블루투스 OBD 동글(iCarPro 같은 ELM327)로 차의 �
 | ESP32 보드 | `LowCanSeatAlerts` | 콤마 알림이 뜰 때 운전석 시트 울리기 |
 | ESP32 보드 | `LowCanPhone` | 휴대폰 앱(My Traverse Next)으로 차 상태 보기와 문·시동·창문 제어 |
 
-- **보드 연결** — 로컬 웹설정 **설정 → 외부 연결 기기 → 보드 찾기**를 누르고, 찾은 보드를 **선택 → 연결**합니다. 세워 둔 차에서 합니다. 시동은 꺼져 있어도 됩니다.
+- **보드 연결** — 로컬 웹설정 **설정 → 외부 연결 기기 → OBD·ESP32 보드 → 보드 찾기**를 누르고, 찾은 보드를 **선택 → 연결**합니다. 세워 둔 차에서 합니다. 시동은 꺼져 있어도 됩니다.
   - 처음 쓰는 보드는 전원을 켠 지 3분 안에 연결해야 합니다. 다른 기기에 이미 등록된 보드는 맥 앱 Carrot CAN에서 **콤마 등록 창 열기**를 누르고 3분 안에 연결합니다.
   - 콤마는 보드가 새 키로 답한 것을 확인한 뒤에만 등록을 저장합니다. 전에 CarrotCAN의 `b1 enroll`로 등록한 콤마는 다시 등록할 필요가 없습니다.
   - **등록 해제**하면 시트 진동, 계기판 깜빡이, 휴대폰 앱 제어가 멈춥니다. 같은 보드는 등록 창 없이 다시 연결할 수 있습니다.
@@ -873,6 +878,31 @@ OBD 포트에 꽂은 블루투스 OBD 동글(iCarPro 같은 ELM327)로 차의 �
   - 시험 중에 P에서 빼거나 레버·비상등을 켜면 바로 끝내고 등을 차에 돌려줍니다.
 - **콤마 알림을 시트 진동으로 (GM)** (`LowCanSeatAlerts`, `0/1`, 기본 `1`): 화면에 새 알림이 뜨면 양쪽이 한 번 울립니다. 차선을 이탈하거나 옆 차가 있는데 그쪽 깜빡이를 켜면 그쪽만 울립니다. 운전석 시트 진동이 있는 차에서만 울립니다. 재부팅 없이 약 1초 안에 적용됩니다.
 - **휴대폰 앱으로 차 상태·제어 (GM)** (`LowCanPhone`, `0/1`, 기본 `1`): 끄면 앱에서 온 명령을 차에 보내지 않고(앱에는 꺼져 있다고 알립니다) 차 상태도 올리지 않습니다. 시트 진동, 계기판 깜빡이, 근접 잠금은 그대로 됩니다. 재부팅 없이 약 1초 안에 적용됩니다.
+
+<a id="system"></a>
+## 시스템
+
+시스템에는 소리와 알림, 전원, 녹화, 주행 모델, 콤마 하드웨어를 다루는 15개 항목이 있습니다.
+
+| 화면 | 세부 구역 | 파라미터 | 용도 |
+|---|---|---|---|
+| 소리·알림 | 언어·음량 | `SoundLanguageSetting`, `SoundVolumeAdjust`, `SoundVolumeAdjustEngage` | 안내음 언어, 일반·인게이지 볼륨 |
+|  | 알림 | `StopDepartAlert`, `AutoNaviCountDownMode`, `FcwWarningTest` | 정차 중 앞차 출발·초록불 알림, 회전·카메라 남은 초 카운트다운 소리와 트래버스 FCW 경고 시험 |
+| 전원·녹화·하드웨어 | 전원·네트워크 | `MaxTimeOffroadMin`, `LowVoltageShutdown`, `HotspotOnBoot` | 시동 OFF 후 자동 전원 종료 시간, 저전압 종료 전압과 부팅 핫스팟(`HotspotOnBoot`은 지금 쓰이지 않음) |
+|  | 녹화·카메라 영상 | `RecordRoadCam`, `CarrotVisionEnabled` | 도로 카메라 저장과 웹설정 도로 영상 |
+|  | 주행 모델·소프트웨어 | `InternalModelLiveSwitch`, `SoftwareMenu` | 컴파일된 주행 모델을 재시동 없이 디스인게이지 상태에서 바로 바꾸기(시험), 웹설정의 소프트웨어 메뉴와 업데이트 프로그램 켜기(기본 켜짐) |
+|  | 콤마 하드웨어 | `UseWideCamera`, `HardwareC3xLite` | 광각 전방 카메라 사용(고장 시 끄기), 스피커가 없는 C3X Lite의 알림음과 프로세스 구성 |
+
+- `RecordRoadCam`: `0` 녹화 안 함, `1` 일반 카메라, `2` 일반+광각 카메라입니다. 저장 공간 사용량을 확인하세요.
+- `MaxTimeOffroadMin`: 시동 OFF 후 종료 시간으로 최대 `4320`분(3일)을 지원하며 기존 저장값은 자동 변경하지 않습니다. 자동 종료는 차량 하네스가 연결된 것으로 판정될 때만 합니다. 하네스 미연결로 판정되는 폰 충전기·노트북 같은 USB 전원에서는 자동 종료하지 않습니다(USB 연결인데 하네스가 연결로 잘못 판정되면 예외). 시동 ON 중에는 자동 종료하지 않습니다. 시간 종료는 오프로드가 된 뒤 설정 시간과 5분 중 긴 쪽이 지나고, 시동 ON으로 운행 화면에 들어간 적이 있거나 부팅 후 1시간이 지났을 때만 요청합니다(설정이 0이어도 설치·전원 연결 직후 바로 꺼지지 않음, 2026-11-16). 저전압 종료에는 이 대기가 없습니다. 저전압 종료는 원시·필터링 전압이 모두 `LowVoltageShutdown`(기본 `11.0V`) 미만으로 10초 연속 확인되면 요청합니다. 시동 ON·전압 회복·측정 중단 시 저전압 확인 시간을 초기화합니다. 실제 종료 명령 직전에도 최신 시동·오프로드·하네스 상태를 재확인하며 오래된 자동 요청은 종료를 유발하지 않습니다. 추정 배터리 잔량 종료 조건은 사용하지 않으며 수동 종료·재부팅 동작은 그대로입니다. 긴 유지 시간과 낮은 전압 기준은 배터리 방전·시동 불가 위험을 높입니다.
+- `LowVoltageShutdown`(저전압 종료 전압, `10.5~12.5V`, `0.1V` 단위, 기본 `11.0V`, 2026-12-24부터): 시동이 꺼져 있을 때 차 배터리 전압이 이 값 아래로 10초 넘게 내려가 있으면 콤마가 스스로 꺼집니다. 전에는 `11.0V`로 고정돼 있었습니다. 재부팅 없이 바로 적용됩니다. 높게 둘수록 배터리를 더 남기고 일찍 꺼지며, `12V` 이상으로 두면 멀쩡한 배터리에서도 시동을 끄고 얼마 안 돼 꺼질 수 있습니다. 그럴 때는 시동을 켜고 값을 낮추세요(시동이 켜져 있으면 꺼지지 않습니다). `11V`보다 낮게 두면 시동이 안 걸릴 만큼 방전될 수 있습니다.
+- `InternalModelLiveSwitch`(주행 중 주행 모델 즉시 전환, 시험, `0/1`, 기본 `0`): 켜면 도구 → 주행 모델 카드에서 주행 중에도 모델을 고를 수 있고, 이미 컴파일된 모델과 기본 모델은 재시동·재부팅 없이 디스인게이지 상태에서 바로 바뀝니다. 바꾸는 동안과 새 모델의 과거 기록이 찰 때까지(약 6~8초) 인게이지가 막히고('주행 모델 바꾸는 중'), 조향·가감속 제어(`AlwaysLateral` 포함)와 정차 후 순정 크루즈 재출발 신호도 모두 멈춥니다. 젯슨·eGPU 모델로 달리는 시동에서는 다음 시동부터 바뀝니다. 끄면(기본) 예전처럼 주차하고 시동을 끈 상태에서만 고를 수 있고 다음 주행부터 바뀝니다. 전환을 기다리는 중에 끄면 전환을 취소하고 다음 시동에 적용하지만, 이미 새 모델을 불러오기 시작했으면 새 모델 기록이 찰 때까지 차단은 그대로 이어집니다. 실차 주행으로는 아직 확인하지 않은 시험 기능이니 주차(P) 상태에서 먼저 확인하세요. 자세한 동작은 [웹설정 주행 모델](carrot-web.md)을 참고하세요.
+- `HotspotOnBoot`: 부팅 때 핫스팟을 켜려는 설정이지만 지금은 이 값으로 핫스팟을 켜는 코드가 없습니다. 웹설정 기기 화면의 읽기 전용 테더링 표시에만 쓰입니다.
+- `SoftwareMenu`: 웹설정 기기 화면의 소프트웨어 메뉴와, 그 메뉴와 콤마 화면의 업데이트 버튼이 쓰는 업데이트 프로그램을 켜고 끕니다. 이 프로그램은 시동이 꺼져 있을 때만 떠 있고, 확인이나 내려받기를 눌렀을 때 한 번만 움직입니다(2026-12-24부터. 전에는 90분마다, 인터넷이 끊기거나 오류가 나면 5분마다 저절로 다시 시도했습니다). 메모리 문제가 있을 때 끄는 용도입니다. 끄면 콤마 화면의 업데이트 버튼은 동작하지 않지만, 웹설정 도구 화면의 `업데이트 받기`와 `자동 업데이트`는 그대로 됩니다.
+
+`SoundVolumeAdjust`는 `-1`이면 **자동**으로 표시되며 마이크로 측정한 주변 소음에 따라 일반 안내음의 음량을 조절합니다. `0`은 일반 안내음 끄기, `1~200`은 자동 음량에 곱하는 비율(%)입니다. 기존 `100`과 `-1`의 음량 곡선은 같으며 양수 설정도 고정 절대 음량은 아닙니다. 변경은 안내음이 재생되지 않을 때 다음 소음 측정부터 반영됩니다. 재부팅음은 소음 측정이 없으므로 자동 모드에서 기본 게인 `0.5`를 사용합니다. 인게이지 음량과 웹 브라우저 재생 음량은 별도 설정을 유지합니다. DM 첫 경고음은 출력 음량 최소 70%, 마지막 경고음은 항상 100%이며 볼륨 설정이나 주변 소음에 의해 낮아지지 않습니다. 그보다 앞선 화면 예고는 무음입니다. 자세한 내용은 [운전자 모니터링](driver-monitoring.md)을 참고하세요.
+
+실험 DM은 주변 이동 차량이 없다가 처음 나타날 때만 20초간 기본 감시로 전환하고, 차량 추가로 시간을 연장하지 않습니다. 이후 실험 감시로 복귀하되 차량이 남아 있으면 빈 도로 추가 완화는 적용하지 않습니다.
 
 ## 위험도별로 접근하기
 

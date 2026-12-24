@@ -1,6 +1,6 @@
 # Navigation input selection
 
-Carrot Web: Settings -> Speed & Decel -> Navigation Input.
+Carrot Web: Settings -> Connected devices -> Navigation & Navdy -> Navigation Input.
 `CarrotNaviSource` is a persistent integer: `0` (default) retains network
 navigation, `1` selects Navdy USB, directly or through a paired Jetson. The navigation process reads this once
 at startup. Restart comma after changing it; saving does not switch a running

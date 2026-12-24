@@ -164,7 +164,7 @@
     reverseGroup: ["drive_remote_reverse_group", "Reverse high beam"],
     cruiseGroup: ["drive_remote_cruise_group", "Cruise set speed (steps of 5)"],
     empty: ["drive_remote_empty",
-      "The OBD dongle buttons (lane change, hazards, high beam) are all off. Turn them on in Settings › OBD control."],
+      "The OBD dongle buttons (lane change, hazards, high beam) are all off. Turn them on in Settings › OBD & ESP32 board."],
   };
   let open = false;
   let latest = null;

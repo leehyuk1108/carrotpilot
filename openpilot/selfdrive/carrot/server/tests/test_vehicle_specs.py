@@ -21,9 +21,9 @@ def test_catalog_location_registration_and_limits():
   data = json.loads((ROOT / "selfdrive/carrot_settings.json").read_text())
   _, by_name, _ = group_index(data)
   categories = build_menu_categories(data, by_name)
-  driving = next(c for c in categories if c["id"] == "DRIVING")
-  steering = next(g for g in driving["groups"] if g["id"] == "STEER")
-  section = next(s for s in steering["sections"] if s["id"] == "STEER_VEHICLE_SPECS")
+  vehicle = next(c for c in categories if c["id"] == "VEHICLE")
+  page = next(g for g in vehicle["groups"] if g["id"] == "VEH_AUX")
+  section = next(s for s in page["sections"] if s["id"] == "STEER_VEHICLE_SPECS")
   assert section["items"] == list(SPEC_LIMITS)
   registry = (ROOT / "common/params_keys.h").read_text()
   for name, (low, high) in SPEC_LIMITS.items():

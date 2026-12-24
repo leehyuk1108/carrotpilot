@@ -128,4 +128,4 @@ def test_catalog_and_backup_do_not_make_diagnostic_persistent(feature):
   assert setting["control"] == "select"
   assert all(setting[field] for field in ("title", "descr", "etitle", "edescr", "ctitle", "cdescr"))
   sound = next(group for menu in catalog["menu"] for group in menu["groups"] if group["id"] == "SYS_SOUND")
-  assert sound["params"][-1] == warning.KEY
+  assert any(warning.KEY in section["params"] for section in sound["groups"])

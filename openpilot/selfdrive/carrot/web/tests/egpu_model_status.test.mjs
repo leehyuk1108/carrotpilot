@@ -3,256 +3,191 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 
-import { CarrotEgpuModel } from "../src/features/tools/egpu_model.js";
+import { CarrotEgpuModel, describeEgpu, describeHost } from "../src/features/tools/egpu_model.js";
 
-for (const language of ["ko", "en"]) {
-  test(`blocked GPU shows cause, next-boot recovery and gated action (${language})`, (t) => {
-    const savedDocument = globalThis.document;
-    const savedTranslator = globalThis.getUIText;
-    t.after(() => { globalThis.document = savedDocument; globalThis.getUIText = savedTranslator; });
-    let strings;
-    vm.runInNewContext(readFileSync(new URL(`../js/translations/${language}.js`, import.meta.url), "utf8"), {
-      window: { CarrotTranslations: { register(_language, translation) { strings = translation.strings; } } },
-    });
-    const elements = new Map();
-    globalThis.document = { getElementById(id) {
-      if (!elements.has(id)) elements.set(id, { dataset: {}, style: {}, classList: { toggle() {} } });
-      return elements.get(id);
-    } };
-    globalThis.getUIText = (key, fallback) => strings[key] || fallback;
-    const status = { available: true, state: "error", error_code: "rejected", rejection: {
-      blocked: true, can_request: false, reason: "device_restart_required", phase: "boot_validation", error: "RuntimeError: Device hang detected",
-    } };
-    CarrotEgpuModel.render(status);
-    assert.ok(elements.get("egpuModelDetail").textContent.includes(strings.egpu_model_blocked_device));
-    assert.match(elements.get("egpuModelDetail").textContent, /boot_validation: RuntimeError: Device hang detected/);
-    assert.equal(elements.get("btnEgpuRetryVerification").hidden, false);
-    assert.equal(elements.get("btnEgpuRetryVerification").disabled, true);
-    assert.equal(elements.get("egpuModelDiagnostics").hidden, false);
-    status.rejection.can_request = true;
-    CarrotEgpuModel.render(status);
-    assert.equal(elements.get("btnEgpuRetryVerification").disabled, false);
-    status.rejection.retry_pending = true;
-    CarrotEgpuModel.render(status);
-    assert.equal(elements.get("btnEgpuRetryVerification").disabled, true);
-    assert.equal(elements.get("egpuModelRecovery").textContent, strings.egpu_model_retry_pending);
-    CarrotEgpuModel.render({ ...status, active: true, state: "compiled", error_code: null });
-    assert.equal(elements.get("btnEgpuRetryVerification").hidden, true);
-  });
-}
-
-for (const language of ["ko", "en"]) {
-  test(`USB handoff reasons render localized text and retain diagnostic codes (${language})`, (t) => {
-    const savedDocument = globalThis.document;
-    const savedTranslator = globalThis.getUIText;
-    t.after(() => {
-      globalThis.document = savedDocument;
-      if (savedTranslator === undefined) delete globalThis.getUIText;
-      else globalThis.getUIText = savedTranslator;
-    });
-    let strings;
-    vm.runInNewContext(readFileSync(new URL(`../js/translations/${language}.js`, import.meta.url), "utf8"), {
-      window: { CarrotTranslations: { register(_language, translation) { strings = translation.strings; } } },
-    });
-    const elements = new Map();
-    globalThis.document = { getElementById(id) {
-      if (!elements.has(id)) elements.set(id, { dataset: {}, style: {}, classList: { remove() {} } });
-      return elements.get(id);
-    } };
-    globalThis.getUIText = (key, fallback) => strings[key] || fallback;
-    const codes = ["opt_in_missing", "opt_in_invalid", "controller", "platform", "offroad", "usb_role",
-      "gadget_identity", "gadget_functions", "gadget_tree", "controller_changed", "other_owner",
-      "lock_invalid", "lock_busy", "udc_attribute", "write_failed", "still_bound", "io_error", "not_root", "helper_failed"];
-    for (const code of codes) {
-      const reason = `setup_gadget.sh failed: jetlink: [adb-handoff:${code}] observed state`;
-      CarrotEgpuModel.render({ available: false, jetlink: { label: "Jetlink", severity: "error", reason } });
-      const shown = elements.get("jetlinkHealth").textContent;
-      assert.ok(strings[`egpu_model_handoff_${code}`]);
-      assert.ok(shown.includes(strings[`egpu_model_handoff_${code}`]));
-      assert.ok(shown.includes(reason));
-      assert.equal(elements.get("egpuModelState").textContent, strings.egpu_model_host_usb_error);
-    }
-    CarrotEgpuModel.render({ available: false, jetlink: {
-      label: "Jetlink", severity: "error", reason: "[adb-handoff:future_code] future detail",
-    } });
-    assert.match(elements.get("jetlinkHealth").textContent, /future_code.*future detail/);
-  });
-}
-
-test("delivery failures explain automatic recovery and installed files do not imply active inference", (t) => {
-  const saved = globalThis.document;
-  t.after(() => { globalThis.document = saved; });
-  const elements = new Map();
-  globalThis.document = { getElementById(id) {
-    if (!elements.has(id)) elements.set(id, { dataset: {}, style: {}, classList: { toggle() {} } });
-    return elements.get(id);
-  } };
-  CarrotEgpuModel.render({ available: true, state: "waiting_for_network", error_code: "dns",
-    detail: "Temporary failure in name resolution", can_restart: false });
-  assert.match(elements.get("egpuModelState").textContent, /automatic retry/);
-  assert.match(elements.get("egpuModelDetail").textContent, /resolve.*retry is automatic/);
-  assert.doesNotMatch(elements.get("egpuModelDetail").textContent, /Temporary failure/);
-  assert.equal(elements.get("egpuModelRecovery").hidden, true);
-  assert.equal(elements.get("btnEgpuCompileRestart").hidden, true);
-  CarrotEgpuModel.render({ available: true, state: "installed", compiled: true, active: false });
-  assert.match(elements.get("egpuModelState").textContent, /next start/);
-  assert.doesNotMatch(elements.get("egpuModelState").textContent, /running/);
-  assert.equal(elements.get("btnEgpuCompileRestart").hidden, true);
-  CarrotEgpuModel.render({ available: true, state: "compiled", compiled: true, active: true });
-  assert.equal(elements.get("egpuModelState").textContent, "eGPU running");
-  CarrotEgpuModel.render({ available: true, state: "error", error_code: "runtime", active: false });
-  assert.match(elements.get("egpuModelDetail").textContent, /internal model is selected/);
-  for (const [error_code, expected] of [["pcie", /connection could not start/], ["timeout", /too long to respond/], ["usb", /Communication.*interrupted/]]) {
-    CarrotEgpuModel.render({ available: true, state: "error", error_code, active: false, compiled: true,
-      detail: "Last worker stage: load_model" });
-    assert.match(elements.get("egpuModelDetail").textContent, expected);
-    assert.match(elements.get("egpuModelDetail").textContent, /internal model is selected/);
-    assert.doesNotMatch(elements.get("egpuModelDetail").textContent, /load_model|worker|contains the cause/);
-    assert.equal(elements.get("egpuModelState").textContent, "eGPU unavailable");
-    assert.equal(elements.get("egpuModelRecovery").hidden, false);
-    assert.match(elements.get("egpuModelRecovery").textContent, /parked.*User \/ System.*Reboot once.*screenshot/);
-    assert.equal(elements.get("btnEgpuCompileRestart").hidden, true);
-  }
-  CarrotEgpuModel.render({ available: true, state: "compiled", compiled: true, active: true });
-  assert.equal(elements.get("egpuModelRecovery").hidden, true);
-  assert.equal(elements.get("egpuModelRecovery").textContent, "");
-  CarrotEgpuModel.render({ available: true, state: "recovering", compiled: true, active: false });
-  assert.match(elements.get("egpuModelState").textContent, /reconnecting/);
-  assert.match(elements.get("egpuModelDetail").textContent, /internal model.*three times/);
-  assert.equal(elements.get("btnEgpuCompileRestart").hidden, true);
-  CarrotEgpuModel.render({ available: true, state: "recovery_ready", compiled: true, active: false });
-  assert.equal(elements.get("egpuModelState").textContent, "eGPU READY");
-  assert.match(elements.get("egpuModelDetail").textContent, /Test calculations passed.*internal model/);
-  CarrotEgpuModel.render({ available: true, state: "recovery_stopped", compiled: true, active: false });
-  assert.match(elements.get("egpuModelDetail").textContent, /internal model.*parked/);
-  CarrotEgpuModel.render({ available: true, state: "error", error_code: "future_code", detail: "internal stack trace" });
-  assert.match(elements.get("egpuModelDetail").textContent, /screenshot/);
-  assert.doesNotMatch(elements.get("egpuModelDetail").textContent, /future_code|stack trace/);
-  CarrotEgpuModel.render({ available: true, state: "error", error_code: "rejected", compiled: false, can_restart: false });
-  assert.equal(elements.get("btnEgpuCompileRestart").hidden, true);
-  assert.equal(elements.get("egpuModelDiagnostics").hidden, false);
-  assert.match(elements.get("egpuModelDetail").textContent, /download the diagnostics/);
-  CarrotEgpuModel.render({ available: true, state: "compiled", compiled: true, active: true });
-  assert.equal(elements.get("egpuModelDiagnostics").hidden, true);
-});
-
-test("Korean timeout guidance names the actual reboot menu without exposing worker details", (t) => {
-  const savedDocument = globalThis.document;
-  const savedTranslator = globalThis.getUIText;
-  t.after(() => {
-    globalThis.document = savedDocument;
-    if (savedTranslator === undefined) delete globalThis.getUIText;
-    else globalThis.getUIText = savedTranslator;
-  });
+function translations(language) {
   let strings;
-  vm.runInNewContext(readFileSync(new URL("../js/translations/ko.js", import.meta.url), "utf8"), {
+  vm.runInNewContext(readFileSync(new URL(`../js/translations/${language}.js`, import.meta.url), "utf8"), {
     window: { CarrotTranslations: { register(_language, translation) { strings = translation.strings; } } },
   });
-  const elements = new Map();
-  globalThis.document = { getElementById(id) {
-    if (!elements.has(id)) elements.set(id, { dataset: {}, style: {}, classList: { toggle() {} } });
-    return elements.get(id);
-  } };
+  return strings;
+}
+
+function speak(t, language) {
+  const saved = globalThis.getUIText;
+  const strings = translations(language);
+  t.after(() => { globalThis.getUIText = saved; });
   globalThis.getUIText = (key, fallback) => strings[key] || fallback;
-  CarrotEgpuModel.render({ available: true, state: "error", compiled: true, error_code: "timeout",
-    detail: "Last worker stage: load_model", can_restart: false });
-  assert.equal(elements.get("egpuModelState").textContent, "eGPU 사용 중단");
-  assert.equal(elements.get("egpuModelDetail").textContent, "eGPU 응답이 늦어 내부 모델을 선택했습니다.");
-  const recovery = elements.get("egpuModelRecovery");
-  assert.equal(recovery.hidden, false);
-  assert.ok(recovery.textContent.includes(strings.user_system));
-  assert.ok(recovery.textContent.includes(strings.reboot));
-  assert.match(recovery.textContent, /주차 후.*한 번.*다시 발생하면/);
+  return strings;
+}
+
+function page(t) {
+  const saved = { document: globalThis.document, window: globalThis.window };
+  t.after(() => Object.assign(globalThis, saved));
+  const elements = new Map();
+  const make = () => ({ dataset: {}, style: {}, events: {}, hidden: false, disabled: false, value: "", options: [],
+    classList: { toggle() {} }, setAttribute() {}, removeAttribute() {}, blur() {},
+    replaceChildren(...rows) { this.options = rows; }, addEventListener(name, run) { this.events[name] = run; } });
+  const el = (id) => { if (!elements.has(id)) elements.set(id, make()); return elements.get(id); };
+  globalThis.document = { getElementById: el, createElement: make, activeElement: null };
+  globalThis.window = { clearTimeout() {}, setTimeout() {} };
+  return el;
+}
+
+const models = [{ id: "n16", name: "N16 Nav", noo: true, egpu_bytes: 100 }, { id: "flip", name: "Flip Flop", noo: false, egpu_bytes: 0, download_bytes: 200 * 1024 * 1024 }];
+const library = { models, selected: "n16", effective: "n16", reboot_required: false };
+
+for (const language of ["ko", "en"]) {
+  test(`a blocked model says what comes next, and only offers what helps (${language})`, (t) => {
+    const strings = speak(t, language);
+    const hang = { available: true, state: "error", error_code: "rejected", rejection: {
+      blocked: true, can_request: true, reason: "device_restart_required", phase: "boot_validation", error: "RuntimeError: Device hang detected" } };
+    let view = describeEgpu(hang);
+    assert.equal(view.detail, strings.egpu_model_blocked_device);
+    assert.equal(view.note, "boot_validation: RuntimeError: Device hang detected");
+    // The next reboot checks by itself after a hang.
+    assert.deepEqual([view.reboot, view.retry, view.compile, view.diagnostics], [true, false, false, true]);
+
+    const failed = { ...hang, rejection: { ...hang.rejection, reason: "verification_required", can_request: false } };
+    view = describeEgpu(failed);
+    assert.equal(view.detail, strings.egpu_model_blocked_verify);
+    assert.ok(view.note.startsWith(strings.egpu_model_retry_offroad));
+    assert.deepEqual([view.reboot, view.retry], [false, true]);
+    view = describeEgpu({ ...failed, rejection: { ...failed.rejection, can_request: true, retry_pending: true } });
+    assert.ok(view.note.startsWith(strings.egpu_model_retry_pending));
+    assert.equal(view.reboot, true);
+    assert.equal(describeEgpu({ ...failed, rejection: { blocked: true, reason: "diagnostics_missing" } }).detail, strings.egpu_model_blocked_missing);
+    assert.deepEqual([describeEgpu({ ...hang, active: true, state: "compiled", error_code: null }).retry], [false]);
+  });
+
+  test(`USB handoff reasons are translated and keep their raw text (${language})`, (t) => {
+    const strings = speak(t, language);
+    for (const code of ["opt_in_missing", "opt_in_invalid", "controller", "platform", "offroad", "usb_role",
+      "gadget_identity", "gadget_functions", "gadget_tree", "controller_changed", "other_owner",
+      "lock_invalid", "lock_busy", "udc_attribute", "write_failed", "still_bound", "io_error", "not_root", "helper_failed"]) {
+      const reason = `setup_gadget.sh failed: jetlink: [adb-handoff:${code}] observed state`;
+      const view = describeHost({ label: "Jetlink", severity: "error", reason });
+      assert.ok(strings[`egpu_model_handoff_${code}`]);
+      assert.equal(view.detail, strings[`egpu_model_handoff_${code}`]);
+      assert.ok(view.amount.includes(reason));
+      assert.equal(view.state, strings.egpu_model_host_usb_error);
+    }
+    assert.equal(describeHost({ label: "Jetlink", severity: "error", reason: "[adb-handoff:future_code] future detail" }).detail, "[adb-handoff:future_code] future detail");
+  });
+}
+
+test("failures say what to do, without worker stages or exceptions", (t) => {
+  const strings = speak(t, "en");
+  let view = describeEgpu({ available: true, state: "waiting_for_network", error_code: "dns", detail: "Temporary failure in name resolution" });
+  assert.match(view.detail, /resolve.*retry is automatic/);
+  assert.deepEqual([view.tone, view.note, view.compile, view.reboot], ["running", "", false, false]);
+  for (const [error_code, expected] of [["runtime", /could not start or continue/], ["pcie", /connection could not start/], ["timeout", /too long to respond/], ["usb", /Communication.*interrupted/]]) {
+    view = describeEgpu({ available: true, state: "error", error_code, compiled: true, detail: "Last worker stage: load_model" });
+    assert.match(view.detail, expected);
+    assert.match(view.detail, /internal model is selected/);
+    assert.doesNotMatch(view.detail + view.note, /load_model|worker/);
+    assert.equal(view.state, strings.egpu_model_runtime_error);
+    // The advice names a button that is on the card.
+    assert.ok(view.note.includes(strings.reboot));
+    assert.deepEqual([view.tone, view.reboot, view.compile, view.diagnostics], ["error", true, false, true]);
+  }
+  view = describeEgpu({ available: true, state: "error", error_code: "future_code", detail: "internal stack trace" });
+  assert.match(view.detail, /screenshot/);
+  assert.doesNotMatch(view.detail, /future_code|stack trace/);
+  view = describeEgpu({ available: true, state: "error", error_code: "rejected", compiled: false });
+  assert.deepEqual([view.compile, view.diagnostics], [false, true]);
+  view = describeEgpu({ available: true, state: "recovering", compiled: true });
+  assert.match(view.detail, /internal model.*three times/);
+  assert.equal(describeEgpu({ available: true, state: "recovery_stopped", compiled: true }).reboot, true);
 });
 
-test("model update card shows download progress before compilation is available", (t) => {
-  const elements = new Map();
-  const previousDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
-  t.after(() => {
-    if (previousDocument) Object.defineProperty(globalThis, "document", previousDocument);
-    else delete globalThis.document;
-  });
-  globalThis.document = {
-    getElementById(id) {
-      if (!elements.has(id)) elements.set(id, { dataset: {}, style: {}, classList: { toggle() {} } });
-      return elements.get(id);
-    },
-  };
-  const status = {
-    available: true, state: "downloading", model_id: "new-model", compiled: false, can_restart: false,
-    downloaded_bytes: 50 * 1024 * 1024, total_bytes: 200 * 1024 * 1024, progress: 25,
-  };
+test("the Korean advice names the reboot button of the card", (t) => {
+  const strings = speak(t, "ko");
+  const view = describeEgpu({ available: true, state: "error", compiled: true, error_code: "timeout" });
+  assert.equal(view.state, "사용 중단");
+  assert.equal(view.detail, "eGPU 응답이 늦어 내장 모델을 선택했습니다.");
+  assert.ok(view.note.includes(`'${strings.reboot}'`));
+});
+
+test("the chosen model waits for a reboot, and an installed one is not called in use", () => {
+  const view = describeEgpu({ available: true, egpu_connected: true, state: "compiled", compiled: true,
+    library: { ...library, selected: "flip", reboot_required: true } });
+  assert.equal(view.name, "Flip Flop");
+  assert.match(view.state, /reboot/i);
+  assert.match(view.detail, /N16 Nav/);
+  assert.equal(view.reboot, true);
+  assert.match(describeEgpu({ available: true, state: "installed", compiled: true }).state, /next start/);
+  assert.equal(describeEgpu({ available: true, state: "compiled", compiled: true, active: true }).state, "In use");
+  assert.equal(describeEgpu({ available: true, egpu_connected: false, state: "compiled", compiled: true }).state, "Not connected");
+});
+
+test("the card shows download progress, and compiles only when it can", (t) => {
+  const el = page(t);
+  const status = { available: true, state: "downloading", model_id: "new-model", can_restart: false,
+    downloaded_bytes: 50 * 1024 * 1024, total_bytes: 200 * 1024 * 1024, progress: 25 };
   CarrotEgpuModel.render(status);
-  assert.equal(elements.get("egpuModelState").textContent, "Downloading");
-  assert.equal(elements.get("egpuModelProgress").hidden, false);
-  assert.equal(elements.get("egpuModelProgressBar").style.width, "25%");
-  assert.equal(elements.get("egpuModelAmount").textContent, "50.0 MB / 200.0 MB · 25.0%");
-  assert.equal(elements.get("btnEgpuCompileRestart").hidden, true);
-
+  assert.equal(el("egpuModelState").textContent, "Downloading");
+  assert.equal(el("egpuModelProgress").hidden, false);
+  assert.equal(el("egpuModelProgressBar").style.width, "25%");
+  assert.equal(el("egpuModelAmount").textContent, "50.0 MB / 200.0 MB · 25.0%");
+  assert.equal(el("btnEgpuCompileRestart").hidden, true);
   CarrotEgpuModel.render({ ...status, state: "verifying", progress: 100 });
-  assert.equal(elements.get("egpuModelState").textContent, "Verifying download");
-  assert.equal(elements.get("btnEgpuCompileRestart").hidden, true);
-
-  CarrotEgpuModel.render({ ...status, state: "ready", progress: 100, can_restart: true });
-  assert.equal(elements.get("egpuModelState").textContent, "Ready to compile");
-  assert.equal(elements.get("btnEgpuCompileRestart").hidden, false);
-  assert.equal(elements.get("btnEgpuCompileRestart").disabled, false);
+  assert.equal(el("egpuModelProgress").hidden, true);
+  CarrotEgpuModel.render({ ...status, state: "ready", can_restart: true });
+  assert.deepEqual([el("btnEgpuCompileRestart").hidden, el("btnEgpuCompileRestart").disabled], [false, false]);
+  CarrotEgpuModel.render({ ...status, state: "ready", can_restart: false });
+  assert.equal(el("btnEgpuCompileRestart").disabled, true);
 });
 
-test("Jetson-only card shows IP and temperature, clears stale values and cannot compile eGPU", (t) => {
-  const saved = globalThis.document;
-  t.after(() => { globalThis.document = saved; });
-  const elements = new Map();
-  globalThis.document = { getElementById(id) {
-    if (!elements.has(id)) elements.set(id, { dataset: {}, style: {}, classList: { toggle() {}, remove() {} } });
-    return elements.get(id);
-  } };
-  const jetlink = { label: "jetSON", severity: "ok", addresses: ["192.168.0.199"], temp_c: 64.5,
-    fresh: true, model: "N16 Nav (96244b1f)" };
-  CarrotEgpuModel.render({ available: false, jetlink });
-  assert.equal(elements.get("egpuModelCard").hidden, false);
-  assert.equal(elements.get("egpuModelTitle").textContent, "jetSON · N16 Nav (96244b1f)");
-  assert.match(elements.get("jetlinkHealth").textContent, /192\.168\.0\.199.*64\.5/);
-  assert.equal(elements.get("btnEgpuCompileRestart").hidden, true);
-  for (const model of ["Cinque v2", "Future model"]) {
-    CarrotEgpuModel.render({ available: false, jetlink: { ...jetlink, model } });
-    assert.equal(elements.get("egpuModelTitle").textContent, `jetSON · ${model}`);
-  }
-  CarrotEgpuModel.render({ available: false, jetlink: { ...jetlink, severity: "error", fresh: false, addresses: [], temp_c: null } });
-  assert.equal(elements.get("egpuModelTitle").textContent, "jetSON · Checking model");
-  assert.doesNotMatch(elements.get("jetlinkHealth").textContent, /192\.168|64\.5/);
-  assert.equal(elements.get("egpuModelCard").dataset.state, "error");
-  for (const model of [undefined, null, "", " ", { name: "N16" }]) {
-    CarrotEgpuModel.render({ available: false, jetlink: { ...jetlink, model } });
-    assert.equal(elements.get("egpuModelTitle").textContent, "jetSON · Checking model");
-  }
+test("a model is picked first and applied with a second press", async (t) => {
+  const el = page(t);
+  const saved = { appConfirm: globalThis.appConfirm, postJson: globalThis.postJson, getJson: globalThis.getJson, toast: globalThis.showAppToast };
+  t.after(() => Object.assign(globalThis, { appConfirm: saved.appConfirm, postJson: saved.postJson, getJson: saved.getJson, showAppToast: saved.toast }));
+  let status = { available: true, egpu_connected: true, state: "compiled", compiled: true, library };
+  const sent = [], toasts = [];
+  globalThis.getJson = async () => status;
+  globalThis.showAppToast = (words) => toasts.push(words);
+  globalThis.postJson = async (url, body) => { sent.push([url, body]); return { library: status.library }; };
+  CarrotEgpuModel.init();
+  await new Promise((resolve) => setImmediate(resolve));
+  const select = el("egpuModelSelect");
+  assert.deepEqual(select.options.map((row) => row.textContent), ["N16 Nav · Takes the navigation route", "Flip Flop · No navigation route"]);
+  assert.equal(select.value, "n16");
+  assert.equal(el("btnEgpuModelApply").hidden, true);
+
+  select.events.change({ target: { value: "flip", blur() {} } });
+  assert.equal(el("btnEgpuModelApply").hidden, false);
+  assert.match(el("egpuModelState").textContent, /Flip Flop/);
+  assert.match(el("egpuModelAmount").textContent, /200\.0 MB download/);
+  CarrotEgpuModel.render(status);   // A poll keeps the choice
+  assert.equal(select.value, "flip");
+  assert.deepEqual(sent, []);
+
+  globalThis.appConfirm = async () => false;
+  await el("btnEgpuModelApply").events.click();
+  assert.deepEqual(sent, []);
+  globalThis.appConfirm = async () => true;
+  globalThis.postJson = async () => { throw new Error("offline"); };
+  await el("btnEgpuModelApply").events.click();
+  assert.deepEqual(toasts, ["offline"]);
+  assert.equal(el("btnEgpuModelApply").hidden, false);
+  globalThis.postJson = async (url, body) => { sent.push([url, body]); status = { ...status, library: { ...library, selected: body.model, reboot_required: true } }; return { library: status.library }; };
+  await el("btnEgpuModelApply").events.click();
+  assert.deepEqual(sent, [["/api/egpu/model/library", { action: "select", model: "flip" }]]);
+  assert.deepEqual([el("btnEgpuModelApply").hidden, el("btnEgpuModelReboot").hidden], [true, false]);
 });
 
-test("host reasons use Korean translations while preserving unknown diagnostics", (t) => {
-  const savedDocument = globalThis.document;
-  const savedTranslator = globalThis.getUIText;
-  t.after(() => {
-    globalThis.document = savedDocument;
-    if (savedTranslator === undefined) delete globalThis.getUIText;
-    else globalThis.getUIText = savedTranslator;
-  });
-  const elements = new Map();
-  globalThis.document = { getElementById(id) {
-    if (!elements.has(id)) elements.set(id, { dataset: {}, style: {}, classList: { toggle() {}, remove() {} } });
-    return elements.get(id);
-  } };
-  globalThis.getUIText = (key, fallback) => ({
-    egpu_model_host_not_connected: "Jetson이 연결되지 않음",
-    egpu_model_host_unavailable: "Jetson 연결을 사용할 수 없음",
-    egpu_model_host_health_unavailable: "Jetson 상태 정보를 받을 수 없음",
-  })[key] || fallback;
-  for (const [reason, expected] of [
-    ["Host not connected", "Jetson이 연결되지 않음"],
-    ["Host connection unavailable", "Jetson 연결을 사용할 수 없음"],
-    ["Host health unavailable", "Jetson 상태 정보를 받을 수 없음"],
-    ["USB transport failed: EPIPE", "USB transport failed: EPIPE"],
-  ]) {
-    CarrotEgpuModel.render({ available: false, jetlink: { label: "jetSON", severity: "unknown", reason } });
-    assert.ok(elements.get("jetlinkHealth").textContent.endsWith(expected));
-  }
+test("a phone brings its own model: nothing to choose, and old values disappear", (t) => {
+  const el = page(t);
+  const host = { label: "iOS", severity: "ok", active: true, addresses: ["192.168.0.199"], temp_c: 64.5, fresh: true, model: "N16 Nav" };
+  CarrotEgpuModel.render({ available: false, jetlink: host });
+  assert.equal(el("egpuModelName").textContent, "N16 Nav");
+  assert.equal(el("egpuModelState").textContent, "In use · 64.5 °C");
+  assert.match(el("egpuModelAmount").textContent, /192\.168\.0\.199/);
+  assert.equal(el("egpuModelChange").hidden, true);
+  assert.equal(el("btnEgpuCompileRestart").hidden, true);
+  CarrotEgpuModel.render({ available: false, jetlink: { ...host, active: false, severity: "error", fresh: false, addresses: [], temp_c: null } });
+  assert.equal(el("egpuModelName").textContent, "Checking model");
+  assert.doesNotMatch(el("egpuModelState").textContent + el("egpuModelAmount").textContent, /192\.168|64\.5/);
+  assert.equal(el("egpuModelCard").dataset.state, "error");
 });

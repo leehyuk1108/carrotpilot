@@ -1503,7 +1503,7 @@ export function createPrettyView(options = {}) {
 
   const st = new LiveState(), LF = new LaneFilter(), smoother = new M.PrettySmoother();
   const musicFeed = options.musicFeed || createMusicFeed(target);
-  // what each cell of the vehicle card shows: the external HUD's own ClusterHudVehicleSlot1..4 (carrot web Display >
+  // what each cell of the vehicle card shows: the external HUD's own ClusterHudVehicleSlot1..4 (carrot web Connected devices >
   // External HUD > Vehicle Card), read every 5 s so a change shows here too
   let vehicleSlots = [0, 0, 0, 0], slotTimer = 0, slotsOn = false, slotGeneration = 0;
   async function pollSlots() {

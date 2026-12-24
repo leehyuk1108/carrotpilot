@@ -8,6 +8,7 @@ let lastStatus = null;
 let applying = false;
 let userChoice = null; // picked in the select but not applied yet; otherwise the select follows the server
 let requestingCompileNow = false;
+let driving = ""; // "Jetson", "eGPU" or the like while a model of theirs drives instead of the comma's own
 
 const FALLBACK_STRINGS = {
   title: "Internal model",
@@ -17,6 +18,7 @@ const FALLBACK_STRINGS = {
   apply: "Apply",
   change: "Change",
   pending: "Apply to switch to {name}",
+  standby: "{name} is driving · this one takes over if it drops out",
   checking: "Checking",
   active: "In use",
   waiting: "Starts when stopped in P",
@@ -145,7 +147,9 @@ function render(status = lastStatus) {
   card.hidden = false;
   const requested = modelById(status, status.requested) || { name: status.requested };
   const { state, detailKey } = describe(status);
-  card.dataset.state = state === "active" ? "compiled" : state;
+  // A model of a Jetson or an eGPU drives, and this one waits behind it.
+  const standby = Boolean(driving) && ["stock", "active", "ready"].includes(state) && !status.fallback_reason;
+  card.dataset.state = standby || state === "active" ? "compiled" : state;
   card.classList.toggle("is-running", ["downloading", "verifying", "validating", "compiling"].includes(state));
   document.getElementById("internalModelTitle").textContent = t("title");
   // The model's name is the card's headline; the state reads beneath it ("기본 모델", "준비됨").
@@ -154,7 +158,7 @@ function render(status = lastStatus) {
   if (nameNode) nameNode.textContent = shortModelName(requested.name);
   document.getElementById("internalModelState").textContent = chosen
     ? t("pending", { name: shortModelName(chosen.name) })
-    : (state === "stock" ? t("stock") : t(state));
+    : standby ? t("standby", { name: driving }) : (state === "stock" ? t("stock") : t(state));
   document.getElementById("internalModelDetail").textContent = t(detailKey, { name: requested.name });
   const changeLabel = document.getElementById("internalModelChangeLabel");
   if (changeLabel) changeLabel.textContent = t("change");
@@ -244,6 +248,13 @@ async function compileNow() {
   }
 }
 
+// Called by the tabs of the card (model_library.js).
+function setDriving(name) {
+  if (driving === name) return;
+  driving = name;
+  render();
+}
+
 function init() {
   const button = document.getElementById("btnInternalModelApply");
   if (button && button.dataset.bound !== "1") {
@@ -266,7 +277,7 @@ function init() {
   if (!pollTimer) refresh();
 }
 
-const CarrotInternalModel = Object.freeze({ init, refresh, render });
+const CarrotInternalModel = Object.freeze({ init, refresh, render, setDriving });
 globalThis.CarrotInternalModel = CarrotInternalModel;
 
-export { CarrotInternalModel, FALLBACK_STRINGS, canRetry, describe, optionLabel };
+export { CarrotInternalModel, FALLBACK_STRINGS, canRetry, describe, optionLabel, t as modelText };

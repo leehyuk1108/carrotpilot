@@ -479,6 +479,11 @@
   display: none;
 }
 
+/* a page with a single setting has no filter; its card keeps the filter's distance from the heading */
+.page--setting #settingScreenItems:not(.setting-screen-items--detail) #items > .setting-section-block:first-child {
+  margin-top: 18px;
+}
+
 /* ── Filter above a list: All / Changed as chips ── */
 .page--setting .setting-filter {
   display: flex;

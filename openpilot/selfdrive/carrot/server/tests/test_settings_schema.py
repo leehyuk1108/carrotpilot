@@ -6,6 +6,7 @@ forgetting one was silent. They are declared per parameter now; these tests
 keep the declarations well formed.
 """
 import json
+import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -92,9 +93,8 @@ def test_new_ui_is_default_carrot_live_select_first_in_display(settings):
   # INT, not BOOL: a BOOL key would read a stored 2 as OFF.
   assert '{"NewUi", {PERSISTENT, INT, "1"}}' in PARAMS_KEYS_PATH.read_text(encoding="utf-8")
   categories = build_menu_categories(settings, by_name)
-  section = next(section for category in categories for group in category["groups"] for section in group["sections"]
-                 if "ShowDebugUI" in section["items"])
-  assert section["items"][0] == "NewUi"
+  display = next(category for category in categories if category["id"] == "DISPLAY")
+  assert display["groups"][0]["sections"][0]["items"][0] == "NewUi"
 
 
 def test_traverse_pass_confirmation_is_a_separate_default_off_lane_change_toggle(settings, monkeypatch):
@@ -190,7 +190,8 @@ def test_onnx_vision_toggle_uses_existing_runtime_flag_and_first_steering_sectio
   driving = next(category for category in settings["menu"] if category["id"] == "DRIVING")
   steering = next(group for group in driving["groups"] if group["id"] == "STEER")
   onnx = steering["groups"][0]
-  lane_change = next(group for group in steering["groups"] if group["id"] == "STEER_LANECHANGE")
+  steer_change = next(group for group in driving["groups"] if group["id"] == "STEER_CHANGE")
+  lane_change = next(group for group in steer_change["groups"] if group["id"] == "STEER_LANECHANGE")
   assert onnx["id"] == "STEER_ONNX"
   detail_names = [
     "OnnxBsdEnabled",
@@ -350,6 +351,13 @@ def test_vehicle_brand_does_not_hide_settings_for_other_car_name():
   assert current_vehicle_brand(FakeParams()) == ""
 
 
+def comma_hardware(settings):
+  """What describes the comma itself, not the car."""
+  system = next(category for category in settings["menu"] if category["id"] == "SYSTEM")
+  record = next(group for group in system["groups"] if group["id"] == "SYS_RECORD")
+  return next(group for group in record["groups"] if group["id"] == "VEH_DEVICE")
+
+
 def test_c3x_lite_hardware_setting_is_exposed(settings, params):
   by_name = {p["name"]: p for p in params}
   c3x_lite = by_name["HardwareC3xLite"]
@@ -357,9 +365,7 @@ def test_c3x_lite_hardware_setting_is_exposed(settings, params):
   assert c3x_lite["control"] == "toggle"
   assert c3x_lite["risk"] == "high"
 
-  vehicle = next(category for category in settings["menu"] if category["id"] == "VEHICLE")
-  device_hardware = next(group for group in vehicle["groups"] if group["id"] == "VEH_DEVICE")
-  assert device_hardware["params"] == ["HardwareC3xLite"]
+  assert "HardwareC3xLite" in comma_hardware(settings)["params"]
 
 
 def test_wide_camera_fallback_setting_is_exposed(settings, params):
@@ -371,9 +377,7 @@ def test_wide_camera_fallback_setting_is_exposed(settings, params):
   assert "재부팅" in use_wide_camera["descr"]
   assert "Reboot" in use_wide_camera["edescr"]
 
-  system = next(category for category in settings["menu"] if category["id"] == "SYSTEM")
-  camera = next(group for group in system["groups"] if group["id"] == "SYS_CAMERA")
-  assert camera["params"][0] == "UseWideCamera"
+  assert "UseWideCamera" in comma_hardware(settings)["params"]
 
   params_keys = PARAMS_KEYS_PATH.read_text(encoding="utf-8")
   assert '{"UseWideCamera", {PERSISTENT, BOOL, "1"}}' in params_keys
@@ -423,8 +427,8 @@ def test_vehicle_navi_can_control_exposes_route_filter_modes(settings, params):
 
   driving = next(category for category in settings["menu"] if category["id"] == "DRIVING")
   speed = next(group for group in driving["groups"] if group["id"] == "SPEED")
-  camera = next(group for group in speed["groups"] if group["id"] == "SPEED_CAMERA")
-  assert "VehicleNaviCanControl" in camera["params"]
+  stock_navi = next(group for group in speed["groups"] if group["id"] == "SPEED_VEHICLE_NAVI")
+  assert "VehicleNaviCanControl" in stock_navi["params"]
 
   params_keys = PARAMS_KEYS_PATH.read_text(encoding="utf-8")
   assert '{"VehicleNaviCanControl", {PERSISTENT, INT, "0"}}' in params_keys
@@ -457,8 +461,8 @@ def test_vehicle_navi_school_zone_control_is_opt_in(settings, params):
 
   driving = next(category for category in settings["menu"] if category["id"] == "DRIVING")
   speed = next(group for group in driving["groups"] if group["id"] == "SPEED")
-  camera = next(group for group in speed["groups"] if group["id"] == "SPEED_CAMERA")
-  assert "VehicleNaviSchoolZoneControl" in camera["params"]
+  stock_navi = next(group for group in speed["groups"] if group["id"] == "SPEED_VEHICLE_NAVI")
+  assert "VehicleNaviSchoolZoneControl" in stock_navi["params"]
 
   params_keys = PARAMS_KEYS_PATH.read_text(encoding="utf-8")
   assert '{"VehicleNaviSchoolZoneControl", {PERSISTENT, BOOL, "0"}}' in params_keys
@@ -484,10 +488,10 @@ def test_speedcam_decel_cancel_and_section_average_settings_are_opt_in(settings,
 
   driving = next(category for category in settings["menu"] if category["id"] == "DRIVING")
   speed = next(group for group in driving["groups"] if group["id"] == "SPEED")
-  camera = next(group for group in speed["groups"] if group["id"] == "SPEED_CAMERA")
+  stock_navi = next(group for group in speed["groups"] if group["id"] == "SPEED_VEHICLE_NAVI")
   params_keys = PARAMS_KEYS_PATH.read_text(encoding="utf-8")
   for name, default in defaults.items():
-    assert name in camera["params"]
+    assert name in stock_navi["params"]
     assert f'{{"{name}", {{PERSISTENT, BOOL, "{default}"}}}}' in params_keys
   for removed in ("VehicleNaviSkipBoxCamera", "VehicleNaviSkipMobileZone", "VehicleNaviSectionAvgMargin"):
     assert removed not in by_name
@@ -544,8 +548,8 @@ def test_external_hud_brightness_and_orientation_use_catalog_controls(settings, 
   assert screen_mode["edescr"].startswith("-1: 3D fullscreen\n0: Default (navigation/driving report)")
   assert screen_mode["cdescr"].startswith("-1: 3D全屏\n0: 默认(导航/驾驶报告)")
 
-  display = next(category for category in settings["menu"] if category["id"] == "DISPLAY")
-  hud = next(group for group in display["groups"] if group["id"] == "DISP_HUD")
+  external = next(category for category in settings["menu"] if category["id"] == "EXTERNAL")
+  hud = next(group for group in external["groups"] if group["id"] == "DISP_HUD")
   basic = next(group for group in hud["groups"] if group["id"] == "HUD_BASIC")
   screen = next(group for group in hud["groups"] if group["id"] == "HUD_SCREEN")
   assert basic["params"][:4] == [
@@ -557,12 +561,13 @@ def test_external_hud_brightness_and_orientation_use_catalog_controls(settings, 
   assert screen["params"] == [
     "ClusterHudDisplayMode",
     "ClusterScreenPreview",
-    "ClusterHudEncoder",
-    "ClusterHudFps",
     "ClusterHudScreenMode",
     "ClusterHudPanelLayout",
     "ClusterHudCameraViewMode",
+    "ShowCameraWithCluster",
   ]
+  performance = next(group for group in hud["groups"] if group["id"] == "HUD_PERF")
+  assert performance["params"] == ["ClusterHudFps", "ClusterHudEncoder", "ClusterHudDebug"]
   camera_view = by_name["ClusterHudCameraViewMode"]
   assert (camera_view["min"], camera_view["max"], camera_view["default"]) == (0, 4, 0)
   assert camera_view["control"] == "select"
@@ -586,8 +591,8 @@ def test_external_hud_brightness_and_orientation_use_catalog_controls(settings, 
 def test_vehicle_card_slots_are_registered_selects_in_their_own_hud_group(settings, params):
   by_name = {param["name"]: param for param in params}
   names = [f"ClusterHudVehicleSlot{n}" for n in range(1, 5)]
-  display = next(category for category in settings["menu"] if category["id"] == "DISPLAY")
-  hud = next(group for group in display["groups"] if group["id"] == "DISP_HUD")
+  external = next(category for category in settings["menu"] if category["id"] == "EXTERNAL")
+  hud = next(group for group in external["groups"] if group["id"] == "DISP_HUD")
   group_ids = [group["id"] for group in hud["groups"]]
   assert group_ids.index("HUD_VEHICLE") == group_ids.index("HUD_SCREEN") + 1
   assert next(group for group in hud["groups"] if group["id"] == "HUD_VEHICLE")["params"] == names
@@ -602,7 +607,7 @@ def test_vehicle_card_slots_are_registered_selects_in_their_own_hud_group(settin
     assert slot["options"]["en"][0] == "Auto"
   assert by_name["ClusterHudVehicleSlot1"]["options"] == by_name["ClusterHudVehicleSlot4"]["options"]
 
-def test_cluster_camera_preference_is_in_brightness_and_view(settings, params):
+def test_cluster_camera_preference_is_with_the_external_hud(settings, params):
   by_name = {p["name"]: p for p in params}
   camera = by_name["ShowCameraWithCluster"]
   assert (camera["min"], camera["max"], camera["default"], camera["unit"]) == (0, 1, 0, 1)
@@ -612,11 +617,11 @@ def test_cluster_camera_preference_is_in_brightness_and_view(settings, params):
 
   display = next(category for category in settings["menu"] if category["id"] == "DISPLAY")
   brightness = next(group for group in display["groups"] if group["id"] == "DISP_BRIGHT")
-  assert brightness["params"] == [
-    "ShowCustomBrightness",
-    "ShowModelView",
-    "ShowCameraWithCluster",
-  ]
+  assert brightness["params"] == ["NewUi", "ShowModelView", "ShowCustomBrightness"]
+  external = next(category for category in settings["menu"] if category["id"] == "EXTERNAL")
+  hud = next(group for group in external["groups"] if group["id"] == "DISP_HUD")
+  screen = next(group for group in hud["groups"] if group["id"] == "HUD_SCREEN")
+  assert "ShowCameraWithCluster" in screen["params"]
 
   params_keys = PARAMS_KEYS_PATH.read_text(encoding="utf-8")
   assert '{"ShowCameraWithCluster", {PERSISTENT, INT, "0"}}' in params_keys
@@ -633,12 +638,33 @@ def test_carrot_radar_is_fixed_without_mode_or_sensitivity(settings, params):
   ):
     assert removed_name not in by_name
   vehicle = next(category for category in settings["menu"] if category["id"] == "VEHICLE")
-  radar = next(group for group in vehicle["groups"] if group["id"] == "VEH_RADAR")
+  parts = next(group for group in vehicle["groups"] if group["id"] == "VEH_AUX")
+  radar = next(group for group in parts["groups"] if group["id"] == "VEH_RADAR")
   assert radar["params"] == [
     "EnableRadarTracks",
     "RadarTrackFlip",
     "EnableCornerRadar",
   ]
+
+
+def menu_params(groups):
+  for group in groups:
+    yield from group.get("params", [])
+    yield from menu_params(group.get("groups", []))
+
+
+def test_no_setting_is_in_the_menu_twice(settings):
+  names = list(menu_params(settings["menu"]))
+  assert len(names) == len(set(names))
+
+
+def test_menu_ids_are_unique(settings):
+  def ids(groups):
+    for group in groups:
+      yield group["id"]
+      yield from ids(group.get("groups", []))
+  every = list(ids(settings["menu"]))
+  assert len(every) == len(set(every))
 
 
 def test_parameter_names_are_unique(params):
@@ -756,21 +782,32 @@ def test_every_catalogued_setting_has_a_menu_place(settings, params):
 
 
 @pytest.mark.parametrize("brand,shown", [("gm", True), ("hyundai", False), ("toyota", False)])
-def test_connected_devices_category_only_where_its_settings_apply(settings, brand, shown):
+def test_the_obd_and_esp32_page_only_where_its_settings_apply(settings, brand, shown):
   groups, by_name, groups_list = group_index(settings)
   categories = build_menu_categories(settings, by_name)
   _groups, _groups_list, filtered_categories, _hidden = filter_settings_catalog_for_brand(groups, groups_list, categories, brand)
   shown_groups = {category["id"]: [group["id"] for group in category["groups"]] for category in filtered_categories}
-  assert shown_groups.get("EXTERNAL") == (["EXTERNAL_DEVICES"] if shown else None)   # no empty heading off a GM
+  # an external HUD, Navdy and the remote work on any car
+  assert shown_groups["EXTERNAL"] == [*(["EXTERNAL_DEVICES"] if shown else []), "DISP_HUD", "SYS_NAVI", "SYS_REMOTE"]
   assert all(category["groups"] for category in filtered_categories)
 
 
 def test_connected_devices_holds_every_obd_and_low_speed_can_setting(settings, params):
   by_name = {p["name"]: p for p in params}
   external = next(c for c in build_menu_categories(settings, by_name) if c["id"] == "EXTERNAL")
-  [page] = external["groups"]   # one page for both devices
-  assert page["ko"] == external["ko"]   # so the web list leaves the heading over its only row out
+  page = external["groups"][0]   # one page for both devices
+  assert page["id"] == "EXTERNAL_DEVICES"
   items = [name for section in page["sections"] for name in section["items"]]
   assert items[0] == "ObdControl"   # the web page puts both device panels and the signal test under it
   assert page["sections"][0]["items"] == ["ObdControl"]
   assert sorted(items) == sorted(p["name"] for p in params if p["group"] in ("OBD제어", "로우캔"))
+
+
+def test_numbered_choices_have_names(params):
+  # "0: off, 1: ..." in the description means the numbers are choices, so the list must name them.
+  for p in params:
+    low, high = p.get("min"), p.get("max")
+    if not (isinstance(low, int) and isinstance(high, int) and 1 < high - low <= 9):
+      continue
+    if all(re.search(rf"(^|\n){value}\s*[:：]", p["descr"]) for value in range(low, high + 1)):
+      assert "options" in p, p["name"]

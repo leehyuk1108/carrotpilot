@@ -80,6 +80,7 @@ DISPLAY_UNITS = {
   "timeMin": "min",
   "percent": "%",
   "degree": "deg",
+  "volt": "V",
 }
 LOCALE_FIELDS = {
   "ko": ("title", "descr", "ko"),

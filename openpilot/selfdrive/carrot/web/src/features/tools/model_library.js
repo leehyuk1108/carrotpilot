@@ -1,54 +1,74 @@
-﻿"use strict";
+"use strict";
+
+// The driving model card on Tools has one tab for each place a model can run: the comma itself, a Jetson,
+// and an eGPU (or a phone or a Mac). This file decides which tabs there are; every tab draws its own card.
+
 const EN = {
-  heading: "Driving model", builtin: "Internal model", external: "External model",
-  help: "Reboot comma while parked with the ignition off to apply your choice. The first download needs internet access.",
-  current: "This boot", next: "Next boot", saved: "Saved. Reboot comma to apply.", select: "Select model",
-  noo: "Navigation input", no_noo: "No navigation input", shared: "Only N16 in this eGPU list uses navigation route inputs.",
+  heading: "Driving model",
+  tab_internal: "Internal", tab_jetson: "Jetson", tab_egpu: "eGPU", tab_phone: "Phone", tab_mac: "Mac", tab_host: "External",
+  tab_driving: "{name}, driving now",
 };
-function t(key) { return typeof getUIText === "function" ? getUIText(`model_library_${key}`, EN[key]) : EN[key]; }
-function text(tag, value) { const e = document.createElement(tag); e.textContent = value; return e; }
-async function action(kind, model) {
-  try {
-    const response = await postJson("/api/egpu/model/library", { action: kind, model });
-    renderLibrary(response.library, true);
-    if (kind === "select" && typeof showAppToast === "function") showAppToast(t("saved"));
-    globalThis.CarrotEgpuModel?.refresh();
-    return true;
-  } catch (error) {
-    if (typeof showAppToast === "function") showAppToast(error?.message || String(error), { tone: "error" });
-    return false;
-  }
+const HOST_TABS = { iOS: "tab_phone", Android: "tab_phone", MAC: "tab_mac" };
+const LINKING = ["connecting", "loading", "ready", "updating"];
+
+function t(key, values = {}) {
+  const text = typeof getUIText === "function" ? getUIText(`model_library_${key}`, EN[key]) : EN[key];
+  return text.replace(/\{(\w+)\}/g, (_match, name) => values[name] ?? "");
 }
 
-// Tabs select an editor only. A status update must never apply a model or steal the user's tab.
+/* What is attached. `shown`: has a tab. `live`: worth opening by itself. `driving`: its model drives now. */
+export function externalModels(status) {
+  const host = status?.jetlink || null;
+  const isJetson = host?.label === "jetSON";
+  // "waiting" without a fault only means that a host was here before.
+  const linked = Boolean(host) && (host.fresh === true || host.active === true || host.severity === "error" || LINKING.includes(host.state));
+  const live = Boolean(host) && (host.fresh === true || host.active === true);
+  const jetson = {
+    shown: status?.jetson_connected === true || (isJetson && linked),
+    live: status?.jetson_connected === true || (isJetson && live),
+    driving: isJetson && host.active === true,
+    name: t("tab_jetson"),
+  };
+  const phone = linked && !isJetson;
+  const own = status?.egpu_connected === true || status?.available === true;
+  const egpu = {
+    shown: status?.egpu_connected === true || (!jetson.shown && (own || phone)),
+    live: status?.egpu_connected === true || (phone && live),
+    driving: status?.active === true || (!isJetson && host?.active === true),
+    name: t(own || !host ? "tab_egpu" : HOST_TABS[host.label] || "tab_host"),
+  };
+  return { jetson, egpu };
+}
+
+// Tabs select a card only. A status update must never apply a model or steal the user's tab.
 export function renderModelTabs(status) {
   const group = document.getElementById("drivingModelTabs");
   if (!group) return;
-  const internal = document.getElementById("tabInternalModel");
-  const jetson = document.getElementById("tabJetsonModel");
-  const egpu = document.getElementById("tabEgpuModel");
-  const hasJetson = status?.jetson_connected === true;
-  const connectedEgpu = status?.egpu_connected === true;
-  // The card also reports a phone or an eGPU that does not connect. Its tab stays, but does not open by itself.
-  const card = document.getElementById("egpuModelCard");
-  const hasEgpu = connectedEgpu || (!hasJetson && Boolean(card) && !card.hidden);
-  const host = !connectedEgpu && !status?.available ? status?.jetlink : null;
+  const external = externalModels(status);
+  const { jetson, egpu } = external;
+  const tabs = [
+    ["internal", document.getElementById("tabInternalModel"), { shown: true, name: t("tab_internal") }],
+    ["jetson", document.getElementById("tabJetsonModel"), jetson],
+    ["egpu", document.getElementById("tabEgpuModel"), egpu],
+  ];
   document.getElementById("drivingModelsTitle").textContent = t("heading");
-  internal.textContent = t("builtin");
-  jetson.textContent = t("external") + " · Jetson";
-  egpu.textContent = t("external") + " · " + (host?.label || "eGPU");
-  jetson.hidden = !hasJetson;
-  egpu.hidden = !hasEgpu;
-  group.hidden = !hasJetson && !hasEgpu;
+  group.hidden = !jetson.shown && !egpu.shown;
+  for (const [, button, place] of tabs) {
+    button.hidden = !place.shown;
+    button.textContent = place.name;
+    button.dataset.driving = String(Boolean(place.driving));
+    if (place.driving) button.setAttribute("aria-label", t("tab_driving", { name: place.name }));
+    else button.removeAttribute("aria-label");
+  }
 
-  const tabs = [["internal", internal], ["jetson", jetson], ["egpu", egpu]];
   function show(id) {
+    group.dataset.open = id;
     for (const [key, button] of tabs) {
       const active = key === id;
       button.ariaPressed = String(active);
       document.getElementById(key + "ModelPanel").hidden = !active;
     }
-    globalThis.syncJetsonPanel?.(id === "jetson", Boolean(status?.jetson));
+    globalThis.syncJetsonPanel?.(id === "jetson", status);
   }
   for (const [key, button] of tabs) {
     button.onclick = () => {
@@ -57,38 +77,11 @@ export function renderModelTabs(status) {
       show(key);
     };
   }
-  const choice = group.dataset.choice;
-  if ((choice === "jetson" && !hasJetson) || (choice === "egpu" && !hasEgpu)) delete group.dataset.choice;
-  show(group.dataset.choice || (hasJetson ? "jetson" : connectedEgpu || (hasEgpu && host?.fresh === true) ? "egpu" : "internal"));
-}
-
-export function renderLibrary(library, force = false) {
-  const editor = document.getElementById("modelLibraryEditor");
-  if (!editor || !library?.models) return;
-  if (!force && editor.querySelector("select")?.disabled) return;
-  const effective = library.models.find(m => m.id === library.effective);
-  const effectiveName = effective?.name || library.effective_name || library.effective;
-  const signature = JSON.stringify([library.models, library.selected, library.effective,
-    library.effective_name, library.effective_noo, library.reboot_required, t("heading")]);
-  if (!force && editor.dataset.signature === signature) return;
-  editor.dataset.signature = signature;
-  editor.replaceChildren();
-  editor.append(text("p", `${t("current")} ${effectiveName} · ${t((effective?.noo ?? library.effective_noo) ? "noo" : "no_noo")}`));
-  const label = text("label", t("next"));
-  const select = document.createElement("select");
-  select.setAttribute("aria-label", t("next"));
-  for (const model of library.models) {
-    const option = text("option", `${model.name} · ${t(model.noo ? "noo" : "no_noo")}`);
-    option.value = model.id;
-    select.append(option);
-  }
-  select.value = library.selected;
-  label.append(select);
-  select.addEventListener("change", async () => {
-    select.disabled = true;
-    if (!await action("select", select.value)) renderLibrary(library, true);
-    select.disabled = false;
-  });
-  editor.append(label, text("p", t("help")), text("p", t("shared")));
-  if (library.reboot_required) editor.append(text("p", t("saved")));
+  const shown = { internal: true, jetson: jetson.shown, egpu: egpu.shown };
+  if (!shown[group.dataset.choice]) delete group.dataset.choice;
+  const opens = jetson.live ? "jetson" : egpu.live ? "egpu" : "";
+  // A connection that drops for a moment leaves the card where it is.
+  const stays = shown[group.dataset.open] ? group.dataset.open : "internal";
+  show(group.dataset.choice || opens || stays);
+  globalThis.CarrotInternalModel?.setDriving?.(jetson.driving ? jetson.name : egpu.driving ? egpu.name : "");
 }

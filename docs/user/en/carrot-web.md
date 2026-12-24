@@ -146,7 +146,7 @@ The remote button at the top of the drive screen's right-hand button stack (2026
   - Each press goes to the comma's cruise logic once, the same way as a Bluetooth remote (`/dev/shm/carrot-web-commands`). On a moment a wheel button or the Bluetooth remote is pressed, that press goes first, and this one is applied at the next free moment within 0.4 s. Several presses waiting then are all applied in turn.
   - As with the lane-change buttons, a press that took more than 1.5 s to arrive, or that arrived after a later press from the same page, is dropped. The same press arriving again is taken once, and one made before the Carrot web server last started is dropped. It works over remote access too.
 - Every press of a button in the remote window (set speed, lane change, hazards, high beam, reverse) leaves one `[press]` line in the server log (`/tmp/carrot_server.log`): the path, the direction, the outcome (taken, or why it was refused), the time from the tap to its arrival, and whether it came over remote access. When a press did nothing, this tells a late press, a refused one and one that never arrived apart.
-- Below them are the OBD dongle buttons: lane change (left and right) and the hazards, high-beam hold and `×5`, reverse high-beam hold and `×5`. Each shows only while its button setting under `Settings > OBD control` is on (`ObdTurnButtons`, `ObdHighBeamButton`, `ObdReverseButton`), and the window says so when all are off. What each button does is under its setting in the [settings guide](settings.md).
+- Below them are the OBD dongle buttons: lane change (left and right) and the hazards, high-beam hold and `×5`, reverse high-beam hold and `×5`. Each shows only while its button setting under `Settings > Connected devices > OBD & ESP32 board` is on (`ObdTurnButtons`, `ObdHighBeamButton`, `ObdReverseButton`), and the window says so when all are off. What each button does is under its setting in the [settings guide](settings.md).
 - Sound, display mode and fullscreen control the screen itself, so they stay in the button stack.
 
 ### Starting and stopping a screen recording
@@ -278,7 +278,7 @@ September 2026 (the history kept inside the model).
 - To change it, turn the ignition off or stop in P with the ignition on (not engaged), tap **Change** on the card, pick a model, then press the **Apply** button that appears. The card shows the model in use in large type with its state beneath it (`Stock model`, `Ready`, ...). With the default settings it cannot be
   changed while driving.
 - **Switching while driving (test, off by default):** with `Switch Driving Model While Driving (test)`
-  (`InternalModelLiveSwitch`, Settings → System → Driving Model) on, a model can be picked while driving, and a model
+  (`InternalModelLiveSwitch`, Settings → System → Power, Recording & Hardware) on, a model can be picked while driving, and a model
   that is already compiled (and the stock model) switches **without restarting the car or rebooting the comma**: as
   soon as openpilot is disengaged and neither steering nor speed control is active. If you apply it while engaged, it
   switches the moment you disengage. It is still a test feature: try it parked (P) first.
@@ -377,13 +377,23 @@ The **Tools → Tuning from the last drive card** shows a steering-tuning sugges
 - **Not enough data:** under 3 minutes of steering, fewer than 3 curves steered without the driver, or only slow city streets (no steady steering to fit the car's response): no suggestion, with the reason shown. The simulation covers GM torque steering only; other cars get the match and the drive figures.
 - The simulation has no driver and no model reaction in the loop. A suggestion is "worth trying on the next drive"; a real drive confirms it.
 
+### Tabs of the driving model card (internal, Jetson, eGPU)
+
+With a Jetson or an eGPU connected, the **Tools → Driving model** card has tabs. An orange dot marks the one that drives now. With nothing connected there are no tabs, only the internal model.
+
+- The three cards look and work the same: the large text is the chosen model, and its state is below. Pick a model under **Change**, then press **Apply**.
+- While a Jetson or an eGPU drives, the Internal tab says so, and that its model takes over if the other one drops out.
+- For a phone or a Mac the third tab is called Phone or Mac. It uses the model on that device, so there is nothing to choose.
+- If the connection drops for a moment, the open tab stays, and its state says that the link is down.
+
 ### Choosing the eGPU driving model
 
-**Tools → eGPU driving model** picks the model the eGPU runs: N16 Nav (default, uses navigation route inputs), Flip Flop, Light speed, Light speed 2,
-Fairy Tale, e0623b24, Mountain Dew, Train Track, Springbock, Impala or Warthog.
-The choice applies from the next reboot. Reboot the comma while parked with ignition off and internet available; it downloads and verifies the model,
-then runs it on the eGPU without internet. Jetson (N16) is separate and not affected. Without a ready eGPU the internal model drives.
+Under **Tools → Driving model → eGPU**, choose the model the eGPU runs: N16 Nav (default, takes the navigation route), Flip Flop, Light speed, Light speed 2,
+Fairy Tale, e0623b24, Mountain Dew, Train Track, Springbock, Impala, Warthog.
+The choice applies from the next reboot. The state changes to "Applies after a reboot", and the card shows a **Reboot** button. Reboot comma while parked, with the ignition off and internet access: it downloads and checks the model,
+and after that the eGPU runs it without internet. The Jetson has its own choice. Without an eGPU, or while it is not ready, the internal model drives.
 
+- When the eGPU hangs or a model fails its check, the card says why and what to do. It shows **Reboot** when a reboot helps, and **Check again at the next reboot** when one more check is possible. **Download diagnostics** gets the record of the cause.
 - Hardware: AMD RX 9060 / 9060 XT (gfx1200), an ASM2464 USB bridge with tinygrad firmware (USB ID `ADD1:0001` or `3801:0001`), a 5 Gbps or faster link, separate 12 V GPU power, AGNOS 19.8-carrot-bt1.
 - Jetson and eGPU cannot share the USB port at the same time.
 - eGPU files of the retired MD v3 are removed while offroad (a running or selected model is never removed).
@@ -391,24 +401,26 @@ then runs it on the eGPU without internet. Jetson (N16) is separate and not affe
   instead of the original model server. The first download needs `github.com` and `release-assets.githubusercontent.com`. Each model has a pinned
   tinygrad runtime and is not installed with any other. These models are eGPU only; they do not run on the Jetson.
 
-### Jetson connection, IP and temperature
+### Choosing the Jetson driving model
 
-After Jetson integration, the **Tools → eGPU status card** in `carrot-wip` also
-shows a connected Jetson's IP, temperature and current connection/error state,
-even without a previous eGPU connection. Open Carrot Web using the comma IP;
-the Jetson IP displayed inside the card is its management address. Expired
-temperature/address readings are not presented as current values.
+Under **Tools → Driving model → Jetson**, choose the model the Jetson runs.
 
-A healthy idle installation using the internal model without Jetson is distinct
-from active inference losing its connection, a real error or excessive heat.
-Do not suppress real faults to clear a warning. The eGPU model compilation button
-is unavailable for a Jetson-only installation.
+- "switches at once" in the list means that the model is already on the Jetson. The others are downloaded and converted the first time. "not available" means that no server has the file.
+- After **Apply**, the change is made with the ignition off, or after 5 seconds in P with openpilot disengaged. Until then the state is "Starts when parked", and **Cancel the change** takes it back.
+- The card shows each step (download, conversion, loading and so on) with its progress. Leave the power and the USB cable as they are.
+- If preparation fails, the card names the step. Press **Try again**, or press **Clear the failure** and choose another model. The model used before stays in use.
+- An update of the Jetson, heat and a lost link each have their own state. When the Jetson cannot be used, the internal model drives.
+- A Jetson from before V3 keeps the model it has, and it cannot be changed here.
 
-Use the [short Korean installation guide](https://github.com/ajouatom/carrot-jetson/blob/main/docs/INSTALL-WINDOWS-KO.md):
-extract the installer ZIP and run 01, then 02. Image preparation and the USB-C fix are automatic. Wi-Fi settings come from the connected
-comma, so changing its SSID/password does not require removing the SD card.
-The existing P-gear summary display remains intentional. See the guide's preview
-notice for physical validation limits of each installation path.
+### Checking the Jetson connection (address, temperature, display, SSH)
+
+**Tools → Jetson → Jetson connection** lists the link, device, temperature, address, shared internet, display and SSH in one place. Only a comma that has had a Jetson shows it.
+
+- You open Web Settings at the comma's IP. The address shown here is for managing the Jetson.
+- Old temperatures and addresses are not shown as current. The lines disappear when the link is down.
+- **Check SSH** tries once whether the comma can log in to the Jetson.
+- **Open external HUD settings** goes to Settings → External HUD, the only place to turn the display on and to choose the device that draws it.
+- **USB management for older Jetsons** is needed only before V3. It shows only while it is on, or on a comma without a V3 Jetson.
 
 ### Make a Jetson SSD
 

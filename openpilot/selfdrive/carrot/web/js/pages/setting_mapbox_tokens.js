@@ -1,7 +1,7 @@
 "use strict";
 
 (function () {
-  const MAPBOX_SECTION = "SYS_NET";
+  const MAPBOX_SECTION = "NAVI_MAP";
   const CARD_ID = "mapboxTokenCard";
   const TOKEN_TYPES = [
     {
@@ -148,11 +148,8 @@
       renderCardContents(card);
     }
 
-    const mapboxStyleRow = settingsBody.querySelector('[data-setting-name="MapboxStyle"]');
-    const nextNode = mapboxStyleRow?.nextSibling || null;
-    if (card.parentElement !== settingsBody || card.previousSibling !== mapboxStyleRow) {
-      settingsBody.insertBefore(card, nextNode);
-    }
+    // The keys lead the section; the MapboxStyle row under them has no effect in this version and sits in a fold.
+    if (card.parentElement !== settingsBody || settingsBody.firstElementChild !== card) settingsBody.prepend(card);
     return card;
   }
 

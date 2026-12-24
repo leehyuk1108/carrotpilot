@@ -183,7 +183,15 @@ def web_status():
     'engine_state': telemetry.get('engine_state') if fresh_health else None,
     'hud_connected': telemetry.get('carrot_hud_connected') if fresh_health else None,
     'frames_served': telemetry.get('frames_served') if fresh_health else None,
+    'update': _update(link.get('host_update')) if link.get('state') == 'updating' else None,
   }
+
+
+def _update(value):
+  value = value if isinstance(value, dict) else {}
+  fraction = value.get('fraction')
+  return {'state': value.get('state') if isinstance(value.get('state'), str) else None,
+          'fraction': fraction if isinstance(fraction, (int, float)) and 0 <= fraction <= 1 else None}
 
 
 def _badge(link, model, health):

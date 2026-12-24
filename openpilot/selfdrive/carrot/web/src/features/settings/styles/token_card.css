@@ -5,7 +5,7 @@
   gap: var(--sp-md);
   inline-size: 100%;
   min-inline-size: 0;
-  padding: var(--sp-md) 0 var(--sp-lg);
+  padding: var(--sp-md) 18px var(--sp-lg);   /* the inset of the rows around it */
 }
 
 .mapbox-token-card__head {

@@ -87,7 +87,7 @@ Vehicle BSD is an assistive signal. It cannot cover every fast-closing vehicle, 
 
 ### `TraversePassNudge` — Semi-automatic overtaking
 
-Find this under **Driving → Steering → Lane Change (Auto Turn)**. It defaults to off. Switching it off disables automatic signalling and confirmation for these proposals. Ordinary lane-change settings stay unchanged.
+Find this under **Driving → Lane Change & Auto Turn → Lane Change**. It defaults to off. Switching it off disables automatic signalling and confirmation for these proposals. Ordinary lane-change settings stay unchanged.
 
 - Passing and return alerts both require **a live connection to the saved OBD dongle and navigation confirmation of a motorway, urban expressway or motor vehicle-only road**. The posted limit must be 80–120 km/h and vehicle speed 70–145 km/h. Road names and posted limits alone cannot identify the road type.
 - The selected navigation source must report the current road type. A Bluetooth phone needs a compatible app version. Naver qualifies only segments it flags as expressways at the current position. Missing data or an observation at least 2.5 seconds old blocks a proposal. Losing the road classification or OBD connection while waiting cancels the proposal.
@@ -112,7 +112,7 @@ The block releases about 0.25 s after the car leaves these limits. The front rad
 
 ### `LaneChangeFastCarWarn` — fast car behind: warning sensitivity
 
-Change it in **Carrot Web → Settings → Driving → Steering → Lane Change (Auto Turn) → Fast car behind: warning sensitivity**. A saved value applies within 0.1 s without a reboot.
+Change it in **Carrot Web → Settings → Driving → Lane Change & Auto Turn → Lane Change → Fast car behind: warning sensitivity**. A saved value applies within 0.1 s without a reboot.
 
 When the blind-spot zone on your blinker side has **a car coming up fast from behind**, a red alert (for example "Fast Car Behind on the Left", "Closing at +23 km/h") shows with a repeating warning sound. The value is the closing speed that sets it off: how many km/h faster than you that car is.
 

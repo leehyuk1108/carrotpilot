@@ -98,7 +98,7 @@ async def search(request):
     return reply({'error': 'Enter 2-200 characters.'}, 400)
   token = str(get_param_value('MapboxPublicKey', '') or '').strip()
   if not token:
-    return reply({'error': 'Set the Mapbox Public key in Settings > Network & Map.'}, 409)
+    return reply({'error': 'Set the Mapbox Public key in Settings > Navigation & Navdy.'}, 409)
   state = request.app[SEARCH_STATE]
   if state.lock.locked() or time.monotonic() < state.next_request:
     return reply({'error': 'Please wait before searching again.'}, 429)

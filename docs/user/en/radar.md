@@ -61,7 +61,7 @@ SCC lateral position may be fixed at zero or unreliable, so no SCC association u
 <a id="radar-track-flip"></a>
 ## Radar left/right inversion
 
-`RadarTrackFlip` corrects front-radar orientation for the individual vehicle. In **Vehicle & Hardware > Radar > Radar Left/Right Inversion**, choose `0: Normal` (default) or `1: Invert left/right`.
+`RadarTrackFlip` corrects front-radar orientation for the individual vehicle. In **Vehicle > Vehicle Specs & Functions > Radar > Radar Left/Right Inversion**, choose `0: Normal` (default) or `1: Invert left/right`.
 
 Inversion changes the signs of both front-track lateral position and lateral velocity, affecting lead selection, cut-in detection and radar display. SCC, corner radar, vision, longitudinal distance and longitudinal speed remain unchanged. No vehicle model is inverted automatically.
 

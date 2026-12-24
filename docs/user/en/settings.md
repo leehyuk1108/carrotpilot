@@ -23,9 +23,9 @@ The driving model (the internal model running on the comma's own GPU) is changed
 
 ## Connecting to Carrot Web
 
-`CarrotNaviSource`, under **System > Navigation Input > Navigation Input**, selects `Network` (`0`, the existing input the phone's navigation app sends over Wi-Fi or a hotspot), `Navdy HUD` (`1`) or `Bluetooth` (`2`, no Navdy: the comma links straight to the phone over Bluetooth, see below). Switching between Network and the other two needs a restart after saving; Navdy HUD and Bluetooth switch within about five seconds without one. Until the restart, guidance keeps coming from the previous input: switching from Bluetooth to Network, for example, keeps the phone link (with the connection it had) until then, and switching away from Network keeps Mapbox guidance and the Carrot Web map on Network until then. The same holds when a backup, a profile or a reset to defaults changes it. If the Carrot manager process (`carrot_man`) restarts on its own before then, for example after an error, the new input applies at that point. For Navdy HUD input the default transport policy tries direct USB, then the configured Bluetooth peer and paired Jetson relays; USB reattachment takes priority. An explicitly configured `bluetooth_only` policy keeps telemetry on Bluetooth even with USB attached for diagnostics. Bluetooth requires the compatible Navdy receiver and prior pairing; a Git update alone does not install the APK or enroll a peer. See [Bluetooth setup](../../../tools/navdy/BLUETOOTH.md). Navdy HUD and Bluetooth input do not fall back to network guidance; music and clock synchronization remain available. See [input and expiry rules](speed-deceleration.md#navdy-input).
+`CarrotNaviSource`, under **Connected devices > Navigation & Navdy > Navigation Input**, selects `Network` (`0`, the existing input the phone's navigation app sends over Wi-Fi or a hotspot), `Navdy HUD` (`1`) or `Bluetooth` (`2`, no Navdy: the comma links straight to the phone over Bluetooth, see below). Switching between Network and the other two needs a restart after saving; Navdy HUD and Bluetooth switch within about five seconds without one. Until the restart, guidance keeps coming from the previous input: switching from Bluetooth to Network, for example, keeps the phone link (with the connection it had) until then, and switching away from Network keeps Mapbox guidance and the Carrot Web map on Network until then. The same holds when a backup, a profile or a reset to defaults changes it. If the Carrot manager process (`carrot_man`) restarts on its own before then, for example after an error, the new input applies at that point. For Navdy HUD input the default transport policy tries direct USB, then the configured Bluetooth peer and paired Jetson relays; USB reattachment takes priority. An explicitly configured `bluetooth_only` policy keeps telemetry on Bluetooth even with USB attached for diagnostics. Bluetooth requires the compatible Navdy receiver and prior pairing; a Git update alone does not install the APK or enroll a peer. See [Bluetooth setup](../../../tools/navdy/BLUETOOTH.md). Navdy HUD and Bluetooth input do not fall back to network guidance; music and clock synchronization remain available. See [input and expiry rules](speed-deceleration.md#navdy-input).
 
-**System > Navigation Input > Navdy Connection Mode** sets how the Navdy HUD
+**Connected devices > Navigation & Navdy > Navdy Connection Mode** sets how the Navdy HUD
 connects to the comma: the existing configuration, wired USB or wireless
 Bluetooth. With Navigation Input `Bluetooth` there is no Navdy, so it is not used. Wired mode uses direct Comma USB
 or a paired Jetson's USB relay, without Bluetooth fallback. Wireless mode leaves
@@ -71,7 +71,7 @@ as it is restored or applied, and stored already moved (the settings page shows 
 moved values). Backups do not restore values outside either setting's range (they
 are listed as failed).
 
-**System > Navigation Input > Ambient module** (`NavdyAmbientModule`,
+**Connected devices > Navigation & Navdy > Ambient module** (`NavdyAmbientModule`,
 `0/1`, default `0` None): with Bluetooth input, set it to Installed only in a car
 with an ambient light module. Most cars have none, so the default is None: the comma then never looks
 for a module (no Bluetooth LE scan), and the phone link and navigation are
@@ -158,13 +158,13 @@ On a fresh install, `Tools > Web Settings > Layout` starts with **Area 1 full sc
 
 ### C4 display selection: new ui
 
-**Display → On-screen Info → new ui** (`NewUi`) takes 0 to 3 and defaults to 1 (0 before 2026-12-17). The default applies only to a device that has never stored a value, so a device that already stored 0 stays at 0. 0 is the Carrot UI, 1 is the Wayon/sunnypilot-style layout described below (called ON below), 2 is the clock face and 3 is the robot face. A previously enabled ON value stays as 1. On C3/C3X only 1 applies, showing the v10-nui screen described in "C3/C3X display" below.
+**Display → Screen Style & Brightness → new ui** (`NewUi`) takes 0 to 3 and defaults to 1 (0 before 2026-12-17). The default applies only to a device that has never stored a value, so a device that already stored 0 stays at 0. 0 is the Carrot UI, 1 is the Wayon/sunnypilot-style layout described below (called ON below), 2 is the clock face and 3 is the robot face. A previously enabled ON value stays as 1. On C3/C3X only 1 applies, showing the v10-nui screen described in "C3/C3X display" below.
 
 In new ui, lane lines and road edges are continuous white outlines without lane-type, engagement or steering-torque color changes. Confidence-based opacity and lane geometry remain; the central driving path and lead-bar colors are unchanged. Navdy still receives the original lane types and solid/dashed markings. OFF restores the legacy C4 presentation.
 
 ON uses the full 536×240 display. The right-hand confidence ball and traffic-light indicator are hidden and their reserved 60px column is removed. Camera projection, lanes, front-vehicle markers, BSM and the HUD share the full width. OFF restores the original 476px camera area and right-hand status column. This is a display change only; signal detection, alerts and control behavior remain unchanged.
 
-**Display → On-screen Info → new ui** (`NewUi`) defaults to ON (1). ON selects the Wayon/sunnypilot-style C4 onroad layout: a bottom steering wheel and torque bar, plus MAX set speed for about 2.5 seconds after a change. The persistent large speed/gear/debug panel and VISION status card are hidden. Camera, lanes, surrounding vehicles, radar/vision lead markers, blind-spot warnings, parking/hold timers and primary alerts remain. DM moves to the top left and yields to MAX, timers and alerts. Lateral-only engagement retains a green steering wheel. Cruise gap, driving mode, NAVI connection text, slowdown target speed and the old reason panel are hidden; select OFF when those details are needed.
+**Display → Screen Style & Brightness → new ui** (`NewUi`) defaults to ON (1). ON selects the Wayon/sunnypilot-style C4 onroad layout: a bottom steering wheel and torque bar, plus MAX set speed for about 2.5 seconds after a change. The persistent large speed/gear/debug panel and VISION status card are hidden. Camera, lanes, surrounding vehicles, radar/vision lead markers, blind-spot warnings, parking/hold timers and primary alerts remain. DM moves to the top left and yields to MAX, timers and alerts. Lateral-only engagement retains a green steering wheel. Cruise gap, driving mode, NAVI connection text, slowdown target speed and the old reason panel are hidden; select OFF when those details are needed.
 
 The front-lead rectangle becomes a rounded 3px bar at the projected vehicle base: green `#20D86A` for a radar-backed lead, bright blue `#50BEFF` for vision-only. Width follows distance within 24–140px. It fades in over 0.18s and out over 0.20s; a missing or stale lead is never held indefinitely. A new session, layout change or offroad transition clears the old marker. Colors indicate detection source, not control activation or braking. `ShowRadarInfo` does not control this main-lead marker. OFF retains the original rectangle; Navdy transmission and detection/control inputs are unchanged.
 
@@ -288,27 +288,29 @@ Ignoring `x0.01`, `x0.001`, `cm`, `km/h`, or `%` can make a value appear one hun
 
 ## Settings map
 
-The current `carrot_settings.json` contains **225 parameters**. The driver-monitoring exception is search only; the remaining entries appear in these menus (`NNFF` is listed directly under Advanced torque › Torque coefficients since 2026-12-18):
+The current `carrot_settings.json` contains **264 parameters**. The driver-monitoring exception is search only; the remaining entries appear in these menus (`NNFF` is listed directly under Advanced Steering Tuning › Torque coefficients since 2026-12-18):
 
-| Category | Count | Groups |
+| Category | Count | Pages |
 |---|---:|---|
-| Driving control | 153 | Startup and auto, buttons and presets, steering, speed and deceleration, cruise and following gap |
-| Vehicle and hardware | 21 | Hyundai/Kia, CAN FD/HDA, radar, driver monitoring, vehicle assistance, device hardware |
-| Display | 36 | Information, path, brightness/on-road view, external HUD |
-| System | 15 | Recording/power, camera, driving model, network/map, sound, software |
-| Connected devices | 12 | OBD scanner and ESP32 board connection, turn signal link test, turn signals, high beam, reverse high beam, seat vibration for comma alerts, phone app, interior lights, light show, lamp test (GM only) |
+| Driving | 162 | Start & Auto Cruise 11, Buttons & Presets 13, Steering 28, Lane Change & Auto Turn 13, Advanced Steering Tuning 20, Speed & Decel 31, Accel & Drive Mode 19, Gap & Lead Car 15, Stop & Resume 12 |
+| Vehicle | 25 | Vehicle Specs & Functions 13, Driver Monitor 4, Hyundai·Kia 8 |
+| Display | 19 | Screen Style & Brightness 3, On-screen Info 7, Path & Lane Display 9 |
+| Connected devices | 43 | OBD & ESP32 board 12, External HUD 25, Navigation & Navdy 5, Remote Controller 1 (the OBD & ESP32 page appears on GM cars only) |
+| System | 15 | Sound & Alerts 6, Power, Recording & Hardware 9 |
+
+One list covers every car. Settings your car does not use are not removed; they are folded into "No effect right now" at the end of their card, with the reason.
 
 ## Driving control
 
-These 123 settings can affect vehicle motion. Change one item at a time.
+These 162 settings can affect vehicle motion. Change one item at a time.
 
 <a id="start-auto"></a>
-### Startup and auto — 10 settings
+### Start & Auto Cruise — 11 settings
 
 | Section | Parameters | Purpose |
 |---|---|---|
-| Startup | `AlwaysLateral`, `AutoEngage`, `DisableMinSteerSpeed` | Always-on lateral control, automatic engagement, and low-speed steering limits |
-| Auto cruise | `AutoCruiseControl`, `SoftHoldOnCancel`, `AutoGasTokSpeed`, `AutoGasCancelSpeed`, `AutoGasSyncSpeed`, `CruiseOnDist`, `CruiseDelay` | Automatic cruise activation and accelerator-pedal behavior (`CruiseDelay` is currently unused) |
+| Engage & Pause | `AlwaysLateral`, `AutoEngage`, `DisableMinSteerSpeed`, `LatSuspendAngleDeg` | Always-on lateral control, automatic engagement, low-speed steering limits, and the wheel angle at which steering pauses for the driver |
+| Auto Cruise | `AutoCruiseControl`, `SoftHoldOnCancel`, `AutoGasTokSpeed`, `AutoGasCancelSpeed`, `AutoGasSyncSpeed`, `CruiseOnDist`, `CruiseDelay` | Automatic cruise activation and accelerator-pedal behavior (`CruiseDelay` is currently unused) |
 
 - `AlwaysLateral` permits lateral control even when cruise is not engaged. While it steers without engagement, the C4 screen and the Navdy (HUD v196 on) show the path in grey, and a 3 s notice shows each time Always Lateral turns on or off. With `CancelButtonMode=2`, a long press of the wheel's cancel button switches it on or off for the current drive only; at ignition off it goes back to this setting ([button modes](buttons-presets.md#cancelbuttonmode)). On supported Tesla vehicles it can also steer at true standstill in a forward-driving gear; moving below the minimum steering speed remains restricted. See [Tesla engagement](tesla.md#engagement-and-standstill).
 - Always Lateral waits for the first confirmation of valid model, vehicle-parameter, pose, and other required inputs after system startup. Once confirmed, this startup check ends; later input interruptions or disengagement/reengagement do not rearm it. Existing runtime safety handling remains unchanged. Expiry of the startup waiting period alone does not pass this check.
@@ -317,16 +319,15 @@ These 123 settings can affect vehicle motion. Change one item at a time.
 - In the shared `WIP-FR` cruise logic, `AutoCruiseControl=0` also prevents automatic-activation speed selection from changing the set speed when a pedal is released. A gas tap while already engaged still increases the set speed to the next configured step; it does not enable automatic engagement. SET/RES buttons, the separate `AutoGasSyncSpeed` setting while holding the accelerator, paddles, and road/model speed features retain their existing behavior.
 - `DisableMinSteerSpeed` is vehicle-specific and relates to low-speed steering restrictions on SMDPS-equipped cars.
 
-### Buttons and presets — 16 settings
+### Buttons & Presets — 13 settings
 
 Select a section title for the code-based state machine, units, and application conditions.
 
 | Section | Parameters | Purpose |
 |---|---|---|
-| [Button modes](buttons-presets.md#button-modes) | `CruiseButtonMode`, `NavigationSetSpeed`, `CancelButtonMode`, `LfaButtonMode`, `PaddleMode` | Cruise, SET engagement speed, cancel, LFA, and paddle-button behavior |
-| [Speed units](buttons-presets.md#speed-units) | `CruiseSpeedUnit`, `CruiseSpeedUnitBasic`, `CruiseButtonLongDelay` | Short/long-press increments and long-press timing |
-| [Button-message tests](buttons-presets.md#button-spam) | `CruiseButtonTest1`, `CruiseButtonTest2`, `CruiseButtonTest3` | Values used to synchronize the stock SCC set speed |
-| [Speed presets](buttons-presets.md#speed-presets) | `CruiseSpeed1` through `CruiseSpeed5` | Speed table used by custom mode 3 |
+| [Button Modes](buttons-presets.md#button-modes) | `CruiseButtonMode`, `NavigationSetSpeed`, `CancelButtonMode`, `LfaButtonMode`, `PaddleMode` | Cruise, SET engagement speed, cancel, LFA, and paddle-button behavior |
+| [Speed Steps & Long Press](buttons-presets.md#speed-units) | `CruiseSpeedUnitBasic`, `CruiseSpeedUnit`, `CruiseButtonLongDelay` | Short/long-press increments and long-press timing |
+| [Speed Presets](buttons-presets.md#speed-presets) | `CruiseSpeed1`, `CruiseSpeed2`, `CruiseSpeed3`, `CruiseSpeed4`, `CruiseSpeed5` | Speed table used by custom mode 3 |
 
 The result depends heavily on whether the car uses stock SCC and which button message the vehicle accepts. Diagnose unexpected behavior with the normal `CruiseButtonMode=0` behavior first.
 
@@ -335,17 +336,20 @@ Volkswagen's separate `SET` button sets current speed and `RES` restores the pre
 With `NavigationSetSpeed` enabled, `WIP-FR` SET engagement uses the greater of current speed and a valid navigation road limit plus 10 km/h (plus 5 for a 30 km/h limit); see [navigation-based initial set speed](buttons-presets.md#button-modes). The toggle defaults off and updates within about 0.1 seconds for the next SET engagement. Missing/stale navigation, stock ACC, and buttons while already engaged retain their existing behavior.
 
 <a id="vehicle-steering"></a>
-### Vehicle steering — 51 top-level + 6 ONNX detail settings
+### Steering, Lane Change & Auto Turn, Advanced Steering Tuning — 61 settings (including 6 ONNX details)
 
-| Section | Parameters | Purpose |
-|---|---|---|
-| ONNX Lane and BSD | `ShareData`, `OnnxBsdEnabled`, `OnnxLaneThreshold`, `OnnxLaneIntervalMs`, `OnnxBsdThreshold`, `OnnxBsdSmoothingMs`, `OnnxBsdIntervalMs` | Lane-type detection plus separately controlled camera BSD and tuning |
-| Centering | `PathOffset`, `CameraYawTrimDeg`, `ClampEnable`, `GmCurveHold`, `ClampMinDistLane`, `ClampMinDistEdge`, `ClampSteerGain`, `ClampSteerAlert` | Lane-mode path position, camera yaw trim, the lane-line and road-edge minimum-distance clamp (lane mode and laneless), holding curves on the stock camera (Traverse laneless) |
-| Steering feel | `SteerActuatorDelay`, `LatSmoothSec`, `LatSuspendAngleDeg`, `CustomSR`, `SteerRatioRate`, `LateralAccelLimit`, `LatJerkMax` | Timing, smoothing, suspension angle, steering ratio, lateral acceleration and jerk limits |
-| [Lane change](lane-change.md) and automatic turn | `LaneChangeNeedTorque`, `LaneChangeDelay`, `LaneChangeBsd`, `LaneChangeBsmAbort`, `TraversePassNudge`, `LaneChangeFastCarWarn`, `LaneLineCheck`, `BlinkerLatchedTurn`, `LaneChangeLeverWait`, `AutoTurnControl`, `AutoTurnControlSpeedTurn`, `AutoTurnControlTurnEnd`, `AutoTurnMapChange` | Lane-change entry, Traverse semi-automatic overtaking and return with OBD connected on navigation-confirmed motorways, urban expressways and motor vehicle-only roads, fast-car-behind warnings and ATC |
-| Lane mode | `LatMpcPathCost`, `LatMpcMotionCost`, `LatMpcAccelCost`, `LatMpcJerkCost`, `LatMpcSteeringRateCost`, `LatMpcInputOffset`, `UseLaneLineSpeed`, `UseLaneLineCurveSpeed`, `AdjustLaneOffset` | Lane-mode MPC weights and lane-line conditions |
-| Advanced torque | `NNFF`, `ChevroletSteerFF`, `LateralTorqueCustom`, `LateralTorqueAccelFactor`, `LateralTorqueFriction`, `LateralTorqueKpV`, `LateralTorqueKiV`, `LateralTorqueKf`, `LateralTorqueKd`, `LatTorqueLimitPFilter`, `TraverseCurveSmooth`, `TraverseLowSpeedSmooth`, `TurnExitDamp` | NNFF (neural-network feedforward for torque steering) and custom torque-control gains |
-| Steering limits | `CustomSteerMax`, `CustomSteerDeltaUp`, `CustomSteerDeltaDown`, `CustomSteerDeltaUpLC`, `CustomSteerDeltaDownLC` | Maximum torque and torque-rate limits |
+| Page | Section | Parameters | Purpose |
+|---|---|---|---|
+| Steering | ONNX Lane & BSD | `ShareData`, `OnnxBsdEnabled`, `OnnxLaneThreshold`, `OnnxLaneIntervalMs`, `OnnxBsdThreshold`, `OnnxBsdSmoothingMs`, `OnnxBsdIntervalMs` | Lane-type detection plus separately controlled camera BSD and tuning |
+|  | Steering Feel | `SteerActuatorDelay`, `LatSmoothSec`, `CustomSR`, `SteerRatioRate`, `LateralAccelLimit`, `LatJerkMax` | Timing, smoothing, steering ratio, lateral acceleration and jerk limits |
+|  | Curve & Tight Turn Refinements | `GmCurveHold`, `TraverseCurveSmooth`, `TraverseLowSpeedSmooth`, `TurnExitDamp`, `LatTorqueLimitPFilter` | Holding curves on the stock camera, less wheel swing in fast curves and slow sharp turns, less overshoot at the end of a turn, and the P filter near the torque limit (GM, Traverse) |
+|  | Centering | `PathOffset`, `CameraYawTrimDeg`, `ClampEnable`, `ClampMinDistLane`, `ClampMinDistEdge`, `ClampSteerGain`, `ClampSteerAlert` | Path position, camera yaw trim, and the lane-line and road-edge minimum-distance clamp (lane mode and laneless) |
+|  | Lane Mode | `UseLaneLineSpeed`, `UseLaneLineCurveSpeed`, `AdjustLaneOffset` | Speeds from which lane lines are followed, and the lane offset |
+| Lane Change & Auto Turn | [Lane Change](lane-change.md) | `LaneChangeNeedTorque`, `LaneChangeDelay`, `LaneLineCheck`, `LaneChangeBsd`, `LaneChangeBsmAbort`, `LaneChangeFastCarWarn`, `TraversePassNudge`, `BlinkerLatchedTurn`, `LaneChangeLeverWait` | Lane-change entry, Traverse semi-automatic overtaking and return with OBD connected on navigation-confirmed motorways, urban expressways and motor vehicle-only roads, and fast-car-behind warnings |
+|  | Auto Turn (ATC) | `AutoTurnControl`, `AutoTurnControlSpeedTurn`, `AutoTurnControlTurnEnd`, `AutoTurnMapChange` | What automatic turns follow, their speed and timing (`AutoTurnMapChange` is currently unused) |
+| Advanced Steering Tuning | Torque Coefficients | `NNFF`, `ChevroletSteerFF`, `LateralTorqueCustom`, `LateralTorqueAccelFactor`, `LateralTorqueFriction`, `LateralTorqueKpV`, `LateralTorqueKiV`, `LateralTorqueKf`, `LateralTorqueKd` | NNFF (neural-network feedforward for torque steering), the Chevrolet feedforward and custom torque-control gains |
+|  | Steering Limits | `CustomSteerMax`, `CustomSteerDeltaUp`, `CustomSteerDeltaDown`, `CustomSteerDeltaUpLC`, `CustomSteerDeltaDownLC` | Maximum torque and torque-rate limits |
+|  | Steering Planner (LatMPC) | `LatMpcPathCost`, `LatMpcMotionCost`, `LatMpcAccelCost`, `LatMpcJerkCost`, `LatMpcSteeringRateCost`, `LatMpcInputOffset` | Weights of the MPC that plans the steering path |
 
 `ONNX Lane and BSD Detection` (`ShareData`) runs lane-type classification on the device. Camera BSD is separately controlled by `OnnxBsdEnabled` in the detail screen and defaults to off. When enabled, BSD alternates across configured sides whose model-estimated lane width is at least 2 m; speed and lane-change direction do not gate evaluation. The three-class model distinguishes a blind-spot threat from no nearby vehicle and a distant/rear vehicle. When camera BSD is off, its ONNX network is unloaded while lane classification continues; the visual service and camera subscription remain for lane detection and snapshots. Vehicle-provided BSD is unaffected. The detail screen keeps the feature toggle at the top and shows the BSD detection-area editor in a separate card directly below it, with only side selection, image refresh, point undo/reset, and area save in the primary view. The basic rectangular point picker at the image's upper left uses `1(L)` and `1(R)` labels; tapping empty space adds a point whenever none is selected. Zoom, viewport panning, and whole-area dragging are omitted so only the selected point moves. Two equal-width buttons directly below the four editing actions open the road- and wide-camera images in pop-up dialogs. Runtime state, confidence, performance, diagnostics, and six detail settings open from the lower-right **Expand/Collapse advanced settings** text and are collapsed by default. The editor retains one last camera frame and shows a dim default road example when no frame is available. An area can be saved only after receiving a real camera image in the current session. BSD defaults to off, and saved settings survive a service restart. The update includes OpenCV, prepared automatically during normal startup. When `ShareData` is enabled, the service starts after onroad initialization and model/CAN/Panda readiness have settled for 0.5 seconds. Engaging cruise is not required. It stops offroad and waits again at the next onroad start. See [conditions and detailed values](lane-change.md#sharedata--onnx-lane-and-bsd-detection).
 
@@ -501,7 +505,7 @@ Disabling turns off this NNFF option without changing the separate `NNFFLite` va
 
 #### Chevrolet steering feedforward
 
-`ChevroletSteerFF` (Advanced torque › Torque coefficients, 2026-11-21) chooses the steering torque feedforward on Chevrolets (`CHEVROLET_` fingerprints). Other brands do not see it in the menu, and on a GMC, Buick or Cadillac the saved value changes nothing.
+`ChevroletSteerFF` (Advanced Steering Tuning › Torque coefficients, 2026-11-21) chooses the steering torque feedforward on Chevrolets (`CHEVROLET_` fingerprints). Other brands do not see it in the menu, and on a GMC, Buick or Cadillac the saved value changes nothing.
 
 - `0 Default`: follows the `NNFF` toggle and each car's model (including the substitutes above), as before. This is the default.
 - `1 Trailblazer NNFF`: the Trailblazer NNFF model, the one the Traverse uses by default.
@@ -514,7 +518,7 @@ Why: in a 2026-11-21 Malibu ASCM harness log (85-94 km/h) the car weaved in its 
 
 #### Torque-limit P filter
 
-`LatTorqueLimitPFilter` (Advanced torque › Torque coefficients, 2026-11-23) reduces the wheel turning and letting go in curves where the steering torque sits at its limit, on Chevrolets running NNFF (FrogPilot parity). The unit is 0.01 s; 0 is off (the default), 30 (0.3 s) is recommended and 60 (0.6 s) is the maximum. The menu shows it on GM cars only. It applies only when a Chevrolet platform runs NNFF, including the GMC Sierra 1500 2020-21, which is recognised as the Chevrolet Silverado platform. On a Chevrolet without NNFF and on other GMC, Buick or Cadillac models the saved value changes nothing.
+`LatTorqueLimitPFilter` (Steering › Curve & Tight Turn Refinements, 2026-11-23) reduces the wheel turning and letting go in curves where the steering torque sits at its limit, on Chevrolets running NNFF (FrogPilot parity). The unit is 0.01 s; 0 is off (the default), 30 (0.3 s) is recommended and 60 (0.6 s) is the maximum. The menu shows it on GM cars only. It applies only when a Chevrolet platform runs NNFF, including the GMC Sierra 1500 2020-21, which is recognised as the Chevrolet Silverado platform. On a Chevrolet without NNFF and on other GMC, Buick or Cadillac models the saved value changes nothing.
 
 - Nothing changes while the feed-forward (F) alone gives less than 0.75 torque. Between 0.75 and 0.9 the filter fades in, and from 0.9 the P term is fully low-passed with the chosen time constant.
 - The integrator (I) still uses the unfiltered P, as before. While steering is off or the driver is steering there is no filtering, and the filtered value is cleared so it starts fresh.
@@ -523,7 +527,7 @@ Why: in a 2026-11-21 Malibu ASCM harness log (85-94 km/h) the car weaved in its 
 
 Why: near the torque limit the feed-forward carries about 0.9 and P the last 0.1-0.15. When the car catches up and the error crosses zero, P flips from + to - and takes about 0.3 of torque away in 0.5 s, then the car falls behind and P pushes back to the limit. In Traverse rlogs (2026-11-20 to 23), P caused 125 of 129 torque drops at the limit and the driver torque limit 6 of 80. Raising `LateralAccelLimit` above 3.0 keeps the feed-forward at the limit longer, so this happens more. In a simulation running the device's control code against a steering response fitted to the logs (47 curves and turns), filtering with 0.3-0.6 s cut the torque drops at the limit by 20-32% with nearly the same tracking and curve exit; lowering P or adding feed-forward or integrator did not help. The torque limit (3 Nm) itself is a physical limit, so it does not disappear entirely, and it has not been checked in a real car yet.
 
-`TraverseCurveSmooth` (Advanced torque › Torque coefficients, Calm the Wheel in Fast Curves, default on, 2026-12-18) reduces the 5-7 deg wind-and-unwind of the wheel, about once a second, when a Traverse on NNFF takes big curves such as ramps above 55 km/h hands off. The cause: when the wheel sticks and then jumps past the request, the big-curve error response and the friction input flip within 0.2 s and cut the torque.
+`TraverseCurveSmooth` (Steering › Curve & Tight Turn Refinements, Calm the Wheel in Fast Curves, default on, 2026-12-18) reduces the 5-7 deg wind-and-unwind of the wheel, about once a second, when a Traverse on NNFF takes big curves such as ramps above 55 km/h hands off. The cause: when the wheel sticks and then jumps past the request, the big-curve error response and the friction input flip within 0.2 s and cut the torque.
 - On: the high-lateral-accel error response gets half its weight (fading in over 45-55 km/h), and the friction input follows the error over 1 s (fading in over 0.5-1.0 m/s² of desired lateral accel).
 - Off: the same computation as before the 12/18 early-morning update (a2d44993). The torque rate (`CustomSteerDeltaUp`/`Down`) and every other setting apply either way.
 - Below 45 km/h, on straights and in gentle bends (desired lateral accel under 0.5 m/s²) the computation at that moment is the same on or off.
@@ -532,14 +536,14 @@ Why: near the torque limit the feed-forward carries about 0.9 and P the last 0.1
 - It is on only when stored on (as Carrot Web shows it). If the setting file cannot be read for a moment, the last state stays (if the file vanishes mid-drive, Carrot Web shows off while the last state stays). Switched while driving, tuning advice replays only the part after (or before) the switch, with that value.
 - Changed while driving, the switch starts within about a second and fades over 1 s; the steering correction built up before it (the integrator) carries over, so for a moment it can differ from having it off from the start. Not yet checked in the car.
 
-`TraverseLowSpeedSmooth` (Advanced torque › Torque coefficients, Calm the Wheel in Slow Tight Turns, default off, 2026-12-18) reduces the take-and-let-go of the steering torque that winds the wheel back and forth 15-45 deg, 0.8 s apart, when a Traverse on NNFF takes tight turns below 30 km/h hands off (intersections, U-turns, where the wheel is turned far). Holding about 200 deg there takes 2.7-3.0 Nm of the steering motor's 3 Nm, so when the car turns just 0.05-0.15 m/s² more than asked, the error response and the friction input flip together and the torque drops to 0.2-0.5 (Traverse drive, 12/18 12:38).
+`TraverseLowSpeedSmooth` (Steering › Curve & Tight Turn Refinements, Calm the Wheel in Slow Tight Turns, default off, 2026-12-18) reduces the take-and-let-go of the steering torque that winds the wheel back and forth 15-45 deg, 0.8 s apart, when a Traverse on NNFF takes tight turns below 30 km/h hands off (intersections, U-turns, where the wheel is turned far). Holding about 200 deg there takes 2.7-3.0 Nm of the steering motor's 3 Nm, so when the car turns just 0.05-0.15 m/s² more than asked, the error response and the friction input flip together and the torque drops to 0.2-0.5 (Traverse drive, 12/18 12:38).
 - On: the same method as `TraverseCurveSmooth` (half weight for the high-lateral-accel error response, the friction input follows the error over 1 s) below 30 km/h (fading out over 30-35 km/h), only while the turn request holds nearly steady: it shrinks when the request's rate of change, smoothed over 0.1 s, passes 0.5 m/s² per second (turning in or out) and is gone above 1.0.
 - Off: the current computation exactly. At 35 km/h and above, on straights, in gentle turns (desired lateral accel under 0.5 m/s²) and while the request changes faster than 1.0 m/s² per second, on and off are the same. Switched apart from `TraverseCurveSmooth`.
 - Log replay (Mac): feeding the real wheel and request of 35 hands-off tight turns below 30 km/h (12/17-18, 190 s), the take-and-let-go at the torque limit fell from 12 (the car had 11) to 2. Out of the turn the torque stays 0.03 higher on average, so the wheel unwinds a little later (0.08 if used regardless of the request). The plant replay does not reproduce these cycles, so it could not show the benefit; in it the path ran up to 20 cm further in and 39 cm further out than off in some scenes.
 - Also tried: adding the torque-limit P filter (`LatTorqueLimitPFilter`) or slowing the torque release to 15 moved the path further off, and dropping the error blend outright strayed 1-1.5 m.
 - Read only when a Traverse runs NNFF. Reading the stored value and switching while driving (fading over 1 s) work as for `TraverseCurveSmooth`. Switched off while driving, the change fades out over 1 s, but the integral built up differently while it was on stays, so for a while the steering can differ from a drive with it off from the start. Not yet checked in the car.
 
-`TurnExitDamp` (Advanced torque › Torque coefficients, Less Wheel Overshoot out of Slow Turns, default on, 2026-12-21, every GM car) reduces the wheel swinging far past centre when letting go of an intersection turn below 40 km/h. On the Traverse, since the steering torque rate limits (`CustomSteerDeltaUp`/`CustomSteerDeltaDown`) went to 20/25 (12/17) the wheel turns in with more strength, but letting go of a turn the P correction also puts full torque toward centre quickly, the wheel spins back at 250-490 deg/s and the opposite torque comes 0.2-0.8 s late, so it went 40-80 deg past centre (12/17-20: 9 of 49 hands-off turn exits more than 20 deg, one of them asked by the model).
+`TurnExitDamp` (Steering › Curve & Tight Turn Refinements, Less Wheel Overshoot out of Slow Turns, default on, 2026-12-21, every GM car) reduces the wheel swinging far past centre when letting go of an intersection turn below 40 km/h. On the Traverse, since the steering torque rate limits (`CustomSteerDeltaUp`/`CustomSteerDeltaDown`) went to 20/25 (12/17) the wheel turns in with more strength, but letting go of a turn the P correction also puts full torque toward centre quickly, the wheel spins back at 250-490 deg/s and the opposite torque comes 0.2-0.8 s late, so it went 40-80 deg past centre (12/17-20: 9 of 49 hands-off turn exits more than 20 deg, one of them asked by the model).
 - On: only while the wheel turns toward centre, or past the target angle, faster than 100 deg/s, it is held back by 0.15% torque per deg/s above that (300 deg/s: 30%). It fades out over 10 deg past centre and in over 10 deg past the target, so it never jumps. All of it below 30 km/h, fading out over 30-40 km/h, none from 40.
 - Off: the current computation exactly. On or off are the same while turning in (the target still ahead of the wheel), at 100 deg/s or slower, while the driver holds the wheel (steeringPressed; back over 0.3 s after letting go), letting go straight into the next turn the other way (target more than 20 deg beyond centre, fading over 0-20), turning in from near centre toward a small target (more than 2 deg past centre with the target more than 2 deg ahead), at 40 km/h and above, and with steering inactive, so the turn-in keeps its strength.
 - Traverse log replay (Mac, the real wheel motion as the base and only the command change run through a fitted steering motor and wheel model, with the repo controller; 41 turn exits, 29 turn entries): the 8 overshoots above 20 deg fell from 51 to 40 deg on average (e.g. 76 -> 54, 59 -> 42), the mean overshoot from 12.3 to 9.3 deg. Following the target while turning in stayed the same (10.75 deg); the wheel unwound 0.7 deg later on average. The 84 deg scene where the model asked for the opposite turn is unchanged. For reference, going back to 10/15 brings those 8 to 34 deg but follows 0.7 deg later while turning in. Holding back only past the target did nothing (catching the fast unwind toward centre early does all the work).
@@ -560,15 +564,16 @@ Hyundai/Kia/Genesis angle-control vehicles use the former combined mode 3 as sta
 
 Force-sensor trends do not establish loss of hand contact or driver consent to handover. Existing `steeringPressed` and driver monitoring remain unchanged. Making this behavior standard does not establish the same steering feel on every vehicle.
 
-### Speed and deceleration — 32 settings (including 5 decel-cancel details)
+### Speed & Decel — 31 settings (including 5 decel-cancel details)
 
 | Section | Parameters | Purpose |
 |---|---|---|
-| [Speed cameras](speed-deceleration.md#speed-camera) | `AutoNaviSpeedCtrlMode`, `AutoNaviSpeedCtrlEnd`, `AutoNaviRearCameraHoldDistance`, `AutoNaviCameraPassHoldTime`, `AutoNaviSpeedDecelRate`, `AutoNaviSpeedSafetyFactor`, `VehicleNaviCanControl`, `VehicleNaviSchoolZoneControl`, `VehicleNaviDecelCancel`(`VehicleNaviDecelCancelBox`, `VehicleNaviDecelCancelMobileZone`, `VehicleNaviDecelCancelBump`, `VehicleNaviDecelCancelUnknown`, `VehicleNaviDecelCancelEarlyWarning`), `VehicleNaviSectionAvgControl`, `VehicleSpeedCameraControlMode`, `VehicleSpeedCameraDistanceTime` | Event types, rear-camera post-pass hold, post-pass hold time, stock camera distance matching and virtual distance, PV5 warning-confirmed camera retention/cancellation and section speed caps, deceleration start, and target speed |
-| [Road speed limit](speed-deceleration.md#road-speed-limit) | `AutoRoadSpeedLimitOffset`, `AutoRoadSpeedAdjust`, `AutoSpeedUptoRoadSpeedLimit`, `ApplyModelSpeed` | Desired-speed adjustment from the road limit, and set-speed changes from the driving model's expected speed |
-| [Speed bumps](speed-deceleration.md#speed-bump) | `AutoNaviSpeedBumpTime`, `AutoNaviSpeedBumpSpeed`, `AutoNaviSpeedBumpEndDistance` | Completion time, crossing speed, and early-release distance |
-| [Curves and turns](speed-deceleration.md#curve-turn) | `AutoCurveSpeedFactor`, `AutoCurveSpeedLowerLimit`, `TurnSpeedControlMode`, `MapTurnSpeedFactor`, `AutoTurnControlSpeedTurn` | Curve slowing from curvature and distance, prompt recovery after confirmed easing, route-turn speed, and the intersection-turn slowdown for blinker and automatic turns (even with automatic turn off, at least 15 km/h) |
-| [Traffic lights](speed-deceleration.md#traffic-light) | `TrafficLightDetectMode`, `StopDepartAlert`, `SignalAssistMode`, `TrafficStopDistanceAdjust` | Stop/go detection, lead-departed and green-light alerts while stopped, stop-position adjustment, and automatic stopped-vehicle alignment |
+| [Speed Camera](speed-deceleration.md#speed-camera) | `AutoNaviSpeedCtrlMode`, `AutoNaviSpeedSafetyFactor`, `AutoNaviSpeedDecelRate`, `AutoNaviSpeedCtrlEnd`, `AutoNaviCameraPassHoldTime`, `AutoNaviRearCameraHoldDistance` | Event types, target speed, deceleration start, hold time after a camera, and hold distance after a rear camera |
+| [Speed Limit](speed-deceleration.md#road-speed-limit) | `AutoRoadSpeedLimitOffset`, `AutoRoadSpeedAdjust`, `AutoSpeedUptoRoadSpeedLimit`, `ApplyModelSpeed` | Desired-speed adjustment from the road limit, and set-speed changes from the driving model's expected speed |
+| [Speed Bump](speed-deceleration.md#speed-bump) | `AutoNaviSpeedBumpSpeed`, `AutoNaviSpeedBumpTime`, `AutoNaviSpeedBumpEndDistance` | Completion time, crossing speed, and early-release distance |
+| [Curve & Turn](speed-deceleration.md#curve-turn) | `TurnSpeedControlMode`, `AutoCurveSpeedFactor`, `AutoCurveSpeedLowerLimit`, `MapTurnSpeedFactor` | Curve slowing from curvature and distance, prompt recovery after confirmed easing, and route-turn speed |
+| [Traffic Light](speed-deceleration.md#traffic-light) | `TrafficLightDetectMode`, `TrafficStopDistanceAdjust`, `SignalAssistMode` | Stop/go detection, stop-position adjustment, and automatic stopped-vehicle alignment |
+| [Built-in Navigation Decel (Hyundai·Kia)](speed-deceleration.md#speed-camera) | `VehicleNaviCanControl`, `VehicleSpeedCameraControlMode`, `VehicleSpeedCameraDistanceTime`, `VehicleNaviSectionAvgControl`, `VehicleNaviSchoolZoneControl`, `VehicleNaviDecelCancel`, `VehicleNaviDecelCancelBox`, `VehicleNaviDecelCancelMobileZone`, `VehicleNaviDecelCancelBump`, `VehicleNaviDecelCancelUnknown`, `VehicleNaviDecelCancelEarlyWarning` | Slowing for the cameras, average-speed sections and school zones the car's own navigation sends over CAN, stock camera distance matching and virtual distance, and which decelerations are cancelled (5 details). Folded and greyed out on other cars |
 
 `AutoNaviSpeedCtrlMode` is `0` off, `1` fixed speed cameras, `2` cameras plus speed bumps, or `3` those events plus mobile-camera events.
 
@@ -582,17 +587,19 @@ While external navigation is connected, deceleration, countdowns, and navigation
 
 `StopDepartAlert` (alert to go while stopped, default `3`) shows `앞차가 출발했어요` when the lead pulls away (`1`) or `초록불로 바뀌었어요` when a red light turns green (`2`) for 3 s with a sound while the car is stopped. `3` is both and `0` is off. It works engaged or not, once per stop, and looks the same on the C3, C3X, C4 and Carrot Web. See [alert to go while stopped](speed-deceleration.md#stop-depart-alert) for the exact conditions.
 
-### Cruise and following gap — 40 settings overall, 33 on Hyundai/Kia/Genesis
+### Accel & Drive Mode, Gap & Lead Car, Stop & Resume — 46 settings overall, 34 on Hyundai/Kia/Genesis
 
-| Section | Parameters | Purpose |
-|---|---|---|
-| [Driving mode](cruise-gap.md#driving-mode) | `MyDrivingMode`, `MyDrivingModeAuto`, `ExperimentalAutospeed` | Eco, safe, normal, high-speed modes and automatic selection, E2E longitudinal control: leaves speed to the model in Experimental mode (only speed cameras lower the set speed, radar leads kept as a safety net at openpilot's spacing; unused settings greyed out; default off) |
-| [Speed-based acceleration](cruise-gap.md#acceleration-table) | `CruiseMaxVals0` through `CruiseMaxVals6` | Maximum acceleration tendency by speed band |
-| [Stopping and restarting](cruise-gap.md#stop-resume) | `StopDistanceCarrot`, `StoppingAccel`, `StopBrakeEase`, `StopBrakeEaseSpeed`, `StopBrakeSettleTime`, `StopCreepBrake`, `BoltLowSpeedBrake`, `TraversePedalTap`, `VEgoStopping`, `AChangeCostStarting`, `ResumeDelay`, `AccelForce` | Stop position, stop entry, easing the brake off before the stop, restart behavior, the Bolt low-speed early braking, the Traverse pedal tap out of the stop hold, and the Traverse auto resume (Auto Engage 2) RES interval and pull-away force |
-| [Longitudinal tuning](cruise-gap.md#longitudinal-tuning) | `LongTuningKpV`, `LongTuningKiV`, `LongTuningKf`, `LongActuatorDelay`, `TraverseCoastBrake` | Hyundai/Kia/Genesis fix/hide `100/0/100`; Toyota/Lexus fix/hide `0/0/100`; VW MEB, including ID.4, applies saved gains; Traverse: no friction brake for weak braking (off by default) |
-| [Following gap](cruise-gap.md#following-gap) | `CruiseGapLevels`, `TFollowGap1` through `TFollowGap4`, `DynamicTFollowLC`, `SpeedTFFactor`, `TFollowDecelBoost`, `Lead2Predecel`, `CutInEarlyBrake` | Gap times, lane-change relief using selected leads, deceleration margin (default 0%), early easing for the car ahead of the lead and for a close cut-in (GM cars with a radar, default off) |
-| [Following responsiveness](cruise-gap.md#lead-response) | `LeadAccelResponse`, `LeadAccelResponseTF1`–`LeadAccelResponseTF4` | Lead-start, acceleration and approach response at every following-distance level |
-| [Carrot cruise](cruise-gap.md#carrot-cruise) | `CruiseEcoControl`, `CruiseCoastingPercent`, `CarrotCruiseDecel`, `CarrotCruiseAtcDecel` | Economy control, coasting margin with a fixed entry reference (default 0%: existing control), and cruise deceleration limits |
+| Page | Section | Parameters | Purpose |
+|---|---|---|---|
+| Accel & Drive Mode | [Drive Mode](cruise-gap.md#driving-mode) | `MyDrivingMode`, `MyDrivingModeAuto`, `ExperimentalAutospeed` | Eco, safe, normal, high-speed modes and automatic selection, E2E longitudinal control: leaves speed to the model in Experimental mode (only speed cameras lower the set speed, radar leads kept as a safety net at openpilot's spacing; unused settings greyed out; default off) |
+|  | [Speed Accel Table](cruise-gap.md#acceleration-table) | `CruiseMaxVals0`, `CruiseMaxVals1`, `CruiseMaxVals2`, `CruiseMaxVals3`, `CruiseMaxVals4`, `CruiseMaxVals5`, `CruiseMaxVals6` | Maximum acceleration tendency by speed band |
+|  | [Carrot Cruise](cruise-gap.md#carrot-cruise) | `CruiseEcoControl`, `CruiseCoastingPercent`, `CarrotCruiseDecel`, `CarrotCruiseAtcDecel` | Economy control, coasting margin with a fixed entry reference (default 0%: existing control), and cruise deceleration limits |
+|  | [Accel/Brake Tuning](cruise-gap.md#longitudinal-tuning) | `LongTuningKpV`, `LongTuningKiV`, `LongTuningKf`, `LongActuatorDelay`, `TraverseCoastBrake` | Hyundai/Kia/Genesis fix/hide `100/0/100`; Toyota/Lexus fix/hide `0/0/100`; VW MEB, including ID.4, applies saved gains; Traverse: no friction brake for weak braking (off by default) |
+| Gap & Lead Car | [Follow Gap](cruise-gap.md#following-gap) | `CruiseGapLevels`, `TFollowGap1`, `TFollowGap2`, `TFollowGap3`, `TFollowGap4`, `SpeedTFFactor`, `TFollowDecelBoost`, `DynamicTFollowLC` | Gap times, lane-change relief using selected leads, and the deceleration margin (default 0%) |
+|  | [Follow Response](cruise-gap.md#lead-response) | `LeadAccelResponse`, `LeadAccelResponseTF1`, `LeadAccelResponseTF2`, `LeadAccelResponseTF3`, `LeadAccelResponseTF4` | Lead-start, acceleration and approach response at every following-distance level |
+|  | [Early Slowdown](cruise-gap.md#following-gap) | `Lead2Predecel`, `CutInEarlyBrake` | Early easing for the car ahead of the lead and for a close cut-in (GM cars with a radar, default off) |
+| Stop & Resume | [Stopping](cruise-gap.md#stop-resume) | `StopDistanceCarrot`, `VEgoStopping`, `StoppingAccel`, `StopBrakeEase`, `StopBrakeEaseSpeed`, `StopBrakeSettleTime`, `StopCreepBrake`, `BoltLowSpeedBrake` | Stop position, stop entry, easing the brake off before the stop, low-speed creep compensation, and the Bolt low-speed early braking |
+|  | [Moving Off](cruise-gap.md#stop-resume) | `AChangeCostStarting`, `TraversePedalTap`, `ResumeDelay`, `AccelForce` | Restart behavior, the Traverse pedal tap out of the stop hold, and the Traverse auto resume (Auto Engage 2) RES interval and pull-away force |
 
 `MyDrivingMode` is `1` eco, `2` safe, `3` normal, or `4` high speed. High-speed mode ignores traffic-light control and increases acceleration tendency, so read its behavior before selecting it.
 
@@ -626,18 +633,21 @@ For Hyundai/Kia CANFD openpilot longitudinal control, aReqRaw and aReqValue beco
 On supported Tesla vehicles with the additional vehicle bus detected, the device's **alpha longitudinal** (`AlphaLongitudinalEnabled`) toggle also enables [automatic cruise set-speed adjustment](tesla.md#automatic-cruise-speed) to the vehicle-reported limit. Navigation/Carrot speed control takes precedence and pauses DAS-based adjustment until it ends and the limit is stable again; any manual pause remains in effect. Turning the right speed wheel pauses it; an opposite-direction wheel gesture within one second or disengaging and re-engaging resumes it. There is no separate Carrot Web setting for this feature.
 
 <a id="vehicle-hardware"></a>
-## Vehicle and hardware
+## Vehicle
 
 These settings describe the car, harness, and device hardware configuration. Do not enable them merely as a display experiment.
 
-| Group | Parameters | Purpose |
-|---|---|---|
-| Hyundai/Kia | `HyundaiCameraSCC`, `IsLdwsCar`, `HapticFeedbackWhenSpeedCamera`, `MaxAngleFrames` | SCC connection, LDWS behavior, speed-event haptics (currently never sent), and the wait before briefly dropping a held large steering angle to avoid an EPS fault |
-| CAN FD/HDA | `CanfdHDA2`, `HyundaiCanfdClusterDirectTx`, `CanfdDebug`, `HDPuse` | HDA2 selection, cluster direct send, CAN FD diagnostics, and HDP |
-| Radar | `EnableRadarTracks`, `RadarTrackFlip`, `EnableCornerRadar` | Lead-sensor choice (the stored value is used only on Hyundai/Kia/Genesis), front-track orientation, and corner radar |
-| Driver monitoring | `DriverMonitoringEnabled` (search only), `DriverMonitoringMode`, `GmClusterTakeSteering`, `SimulationIgnorePhoneDM` | Monitoring criteria, the GM cluster steering alert, and ignoring phone-only detection (test) |
-| Vehicle assistance | `SpeedFromPCM`, `AutoStopOff`, `BoltPedalLongMode`, `MuteDoor`, `MuteSeatbelt` | Stock-SCC speed control, Traverse auto stop off, the Bolt ACC w Pedal longitudinal mode, and ignoring door and seatbelt signals |
-| Device hardware | `HardwareC3xLite` | Speakerless C3X Lite audio and process configuration |
+| Page | Section | Parameters | Purpose |
+|---|---|---|---|
+| Vehicle Specs & Functions | Vehicle Specifications | `VehicleMass`, `VehicleCenterToFrontRatio` | Vehicle mass and centre of gravity. The car model's own values when left empty |
+|  | [Radar](radar.md) | `EnableRadarTracks`, `RadarTrackFlip`, `EnableCornerRadar` | Lead-sensor choice (the stored value is used only on Hyundai/Kia/Genesis), front-track orientation, and corner radar |
+|  | Factory Cruise | `SpeedFromPCM`, `CruiseButtonTest1`, `CruiseButtonTest2`, `CruiseButtonTest3` | Stock-SCC speed control, and the [button-message values](buttons-presets.md#button-spam) that keep its set speed in step |
+|  | Chevrolet | `AutoStopOff`, `BoltPedalLongMode` | Traverse auto stop off, and the Bolt ACC w Pedal longitudinal mode |
+|  | Doors & Seatbelt | `MuteDoor`, `MuteSeatbelt` | Ignoring door and seatbelt signals |
+| Driver Monitor | Driver Monitor | `DriverMonitoringEnabled`, `DriverMonitoringMode`, `GmClusterTakeSteering`, `SimulationIgnorePhoneDM` | Monitoring criteria, the GM cluster steering alert, and ignoring phone-only detection (test). `DriverMonitoringEnabled` shows up in search only |
+| Hyundai·Kia | Car Type & Wiring | `HyundaiCameraSCC`, `CanfdHDA2`, `IsLdwsCar` | SCC connection, HDA2 cars, and LDWS-only cars |
+|  | Steering Wheel | `MaxAngleFrames`, `HapticFeedbackWhenSpeedCamera` | The wait before briefly dropping a held large steering angle to avoid an EPS fault, and speed-event haptics (currently never sent) |
+|  | Cluster (CAN-FD) | `HDPuse`, `HyundaiCanfdClusterDirectTx`, `CanfdDebug` | HDP, cluster direct send, and CAN FD diagnostics |
 
 > [!CAUTION]
 > Incorrect `HyundaiCameraSCC`, `CanfdHDA2`, `EnableRadarTracks`, or `SpeedFromPCM` values can change vehicle identification, SCC, radar, or longitudinal behavior. Confirm the vehicle, model year, HDA generation, harness location, and whether stock ACC is retained.
@@ -679,40 +689,19 @@ In modes `EnableRadarTracks=1`–`3`, a confirmed departing front lead can recei
 <a id="display"></a>
 ## Display
 
-Display contains 36 settings. External-HUD settings control the layout and output of separate display hardware.
+Display contains the 19 settings of the comma's own screen. The external HUD is under [Connected devices](#external-hud).
 
-Enable `ClusterHud`, then choose **Display → External HUD → Basic → Display host** (`ClusterHudOutput`). While parked, select comma (`0`, default) or Jetson (`1`) and connect the TURZX 9.2-inch USB cable to that device. Use comma for ESP32-S3 Wi-Fi displays.
-
-When one hub carries both the TURZX and the Jetson (the comma is the USB host), keep this on **comma**. That wiring is not a menu setting: change it while parked with the commands in the [comma-host wiring guide](../../jetlink_comma_host.md) (Korean).
-
-Jetson output requires the WIP-FR cluster service and a paired V3 USB connection. The Jetson renders the cluster locally. Both hosts share the layout, brightness, rotation, theme, vehicle fields, camera and FPS settings. Driving model selection stays independent. Auto on Jetson uses JPEG. Both H264 choices use software encoding. After ACC startup, the custom cluster (`ClusterHudDisplayMode` value `3`) shows the existing welcome while offroad and switches to driving information onroad. Removing power ends the display. A disconnected Jetson does not switch to comma automatically. The separate legacy V2 Jetson HUD retains its own behavior.
-
-S3 Wi-Fi output requires a TURZX 9.2-inch display, a powered hub, and C4/S3 on the same 2.4 GHz network. Follow the [initial registration instructions](../../../tools/esp32s3_display/README.md) to register once over USB or import the registration file from the phone setup page. A registered S3 reconnects after reboot or an IP change. This path defaults to JPEG quality 50 and a 15 FPS target regardless of `ClusterHudEncoder`, allowing up to 10 FPS while the eGPU is active (direct USB keeps its 5 FPS cap). Actual speed depends on image content and wireless conditions; C4 vehicle measurements remain separate. Remove the registration file and restart HUD to restore direct USB output.
-
-The [NAS installer and setup guide](https://upload.shind0.synology.me/models/carrot-s3/index.html) provides the N16R8 board checklist, wiring, browser firmware installation, phone/C4 registration and firmware ZIP. S3 1.1.0 confirms and retries shutdown; updating preserves existing registration.
-
-
-The V2 Jetson HUD shows the highest internal sensor temperature below `jetSON`, or in the upper-right corner in full-screen navigation/graph modes. If temperature data has not refreshed for three seconds, it shows `--°C`. A top-strip temperature warning starts 5°C below each sensor's configured thermal limit; reaching that limit shows an overheating warning. For example, a device configured to throttle at 99°C warns from 94°C. Check the fan and ventilation when warned. Vehicle driving alerts take precedence, and Jetson temperature remains separate from device temperature/memory statistics. This feature requires updated Jetson HUD software.
-
-With `CarrotVisionEnabled` on, the external HUD and web camera view can be used together. Simultaneous video use may increase device load. See the [Carrot Web guide](carrot-web.md).
-
-`NavdyAmbientDarkOff` (Navdy ambient off on unlit dark roads, default 0) turns the ambient light connected to the Navdy off while driving on dark roads without street or city lights. Darkness comes from the car's auto-headlamp light sensor and the lights check from the auto high beam camera; both are currently read only on the Chevrolet Traverse. It also turns the light off only after sunset: the sun must be more than 4° below the horizon, about 20 minutes after sunset (computed for Seoul, so a few minutes off elsewhere in Korea). An overcast or rainy afternoon that reads dark to the light sensor never turns it off. A light that is off returns to normal lighting once the sun rises above 3° below the horizon at dawn. Until the comma's clock is set, this check is skipped and the rules below apply alone. The light turns off after 5 seconds of darkness with 10 seconds of no lights from the camera, and returns to its normal lighting after 15 seconds of city lights, 10 seconds of brightness, or 15 seconds without a camera reading. The camera does not judge lights in daylight and always reports no lights then, so that reading only counts after the camera has reported lights or a high beam advice once since it got dark. Daytime tunnels therefore never turn it off, and at night it stays on until the camera has judged once (for example right after starting). More than a minute of brightness or turning the car off clears that record. Tunnels are an exception: while the front radar reports a tunnel it never turns the light off, even when the camera reports no lights, and a light that was already off returns to normal lighting after 2 seconds in the tunnel (some lit tunnels read as no lights to the camera). On a dark road after the tunnel it turns off again after the usual 10 seconds. Without a radar reading the camera rules above apply unchanged. Shifting to Park or opening a door returns it to normal lighting right away, so exit and parked lighting work as before once the car is off. The overspeed warning blink comes from the Navdy app and can still light it while it is off. Changing the Wayon lighting profile while it is off passes the new profile through once and then turns the light off again. If the Navdy link is down from shifting to Park until the car is off, that exit lighting can be skipped. A manual ambient light set from the Wayon app takes priority. The Navdy app is unchanged; the comma uses its existing manual lighting command, so the light may stay on if the Navdy clock is far off. Applies within about 2 seconds without rebooting.
-
-| Group | Parameters | Purpose |
-|---|---|---|
-| Information | `NewUiLeadInfo`, `ShowDebugUI`, `ShowTpms`, `ShowDateTime`, `ShowPathEnd`, `ShowDeviceState`, `ShowLaneInfo`, `ShowRadarInfo`, `ShowRouteInfo`, `ShowPlotMode` | Debug, tire, time, lane, radar, and route information, C4 new ui lead relative speed and distance |
-| Path | `ShowPathMode`, `ShowPathColor`, `ShowPathColorCruiseOff`, `ShowPathModeLane`, `ShowPathColorLane` | Path shape and color by driving state |
-| Brightness/on-road view | `ShowCustomBrightness`, `ShowModelView`, `ShowCameraWithCluster` | Brightness, camera/model composition, and the on-device camera while the external HUD is connected |
-| External HUD | `ClusterHud`, `ClusterHudOutput`, `ClusterHudBrightness`, `ClusterHudOrientation`, and related `ClusterHud*` settings, `NavdyAmbientDarkOff` | Supported TURZX HUD layout, live brightness, screen rotation, camera, radar, and encoder options; Navdy ambient off on unlit dark roads |
+| Page | Section | Parameters | Purpose |
+|---|---|---|---|
+| Screen Style & Brightness | Screen Style & Brightness | `NewUi`, `ShowModelView`, `ShowCustomBrightness` | C4 screen, camera/model composition, and on-road brightness |
+| On-screen Info | Driving Info | `NewUiLeadInfo`, `ShowDateTime`, `ShowRadarInfo`, `ShowTpms` | C4 new ui lead relative speed and distance, time, radar, and tire information |
+|  | Diagnostics | `ShowDeviceState`, `ShowDebugUI`, `ShowPlotMode` | Device state, debug text, and diagnostic graphs |
+| Path & Lane Display | Path & Lane Display | `ShowLaneInfo`, `ShowPathMode`, `ShowPathColor`, `ShowPathModeLane`, `ShowPathColorLane`, `ShowPathColorCruiseOff`, `CarrotTireTrajectory`, `ShowPathEnd`, `ShowRouteInfo` | Lane lines, path shape and color by driving state, tire trajectory, and route AR (`ShowPathEnd` is currently unused) |
 
 For RAV4 2022 with the ARS display stream, `ShowRadarInfo=3` on the standard device
 driving screen also shows adjacent-lane objects separately from control leads. Modes 1/2
 and other receivers retain their behavior. A marker does not mean braking-target selection
 or Toyota corner-radar support. See the [display conditions](radar.md).
-
-For a USB HUD (TURZX), set **External HUD Screen FPS** (`ClusterHudFps`) from `5` to `60` FPS in steps of 1. The default is `10`. Higher rates can make motion smoother and use more CPU and USB bandwidth. Device load and display performance can reduce the actual rate. While the eGPU is active, rendering, encoding and direct USB output are limited to **5 FPS**. The configured rate resumes when the eGPU becomes inactive. The HUD checks the setting every second and briefly restarts when the H.264 output rate changes. S3 Wi-Fi displays and Android map input (`ClusterNaviMapFps`) have separate rate settings.
-
-Onroad, the main UI uses CPU 6 and the external HUD uses CPU 7 with low-priority normal scheduling (nice 19). Offroad, both return to CPUs 0–3 so CPUs 4–7 can enter power save; always-on debug output follows the same rule. FPS selection, CPU selection, and realtime priority settings have been removed, and previously stored values are ignored. Actual refresh rates may fall below the output cap under load.
 
 `ShowPlotMode` selects an on-road diagnostic graph; `0` turns it off. Modes `4` and `5` both use the primary lead vehicle (`radarState.leadOne`), and the mici device display also updates these graphs when the lead message values change.
 
@@ -726,9 +715,53 @@ Negative relative speed means the gap is closing; positive relative speed means 
 
 An APN label remaining in the `ShowRouteInfo` description refers to route-input state. It is not an indication that CarrotMan or CarrotLink is supported.
 
-`ShowCameraWithCluster=0` keeps the existing default: while the external HUD is connected, the on-device camera is hidden. Set it to `1` to show the on-device camera video.
-
 `ShowModelView` (Driving Screen Layout) selects the C4 view: `0` camera + lanes/path, `1` camera only, `2` lanes/path on a black background, or `3` hide both. Lane/path graphics include lead-vehicle markers. It applies at every brightness setting, including automatic and 100%, with no additional wait after entering driving mode. Changes while driving appear within about five seconds without rebooting. Speed, alerts, and driver status stay visible; camera capture, driving decisions, and vehicle control are unchanged. This setting does not apply to C3/C3X. While an external HUD is connected, `ShowCameraWithCluster=0` hides both the on-device camera and lane/path graphics regardless of this choice.
+
+### Carrot Vision AR and replay navigation events
+
+Carrot Vision provides separate **Show AR** and **AR debug** controls outside the `carrot_settings.json` catalog. **Show AR** overlays driving guidance on the Vision video and requests the additional real-time data only while it is enabled. **AR debug** adds a troubleshooting panel with sign, anchor, and draw counts, the current blocking reason, and copyable history.
+
+The Replay event timeline also identifies Carrot Navi connection and route-session changes, current and next maneuvers, lane guidance, road-safety alerts, average-speed zones, traffic signals, and intersection guidance. These entries are labels for reviewing transitions recorded in the replay.
+
+## Connected devices
+
+Everything that connects to the comma is here: the OBD scanner and ESP32 board (GM cars only), the external HUD, navigation and Navdy, and the remote controller. The link details, update and SSD maker of a Jetson are under [Tools › Jetson](carrot-web.md).
+
+| Page | Section | Parameters | Purpose |
+|---|---|---|---|
+| External HUD | Basic | `ClusterHud`, `ClusterHudOutput`, `ClusterHudBrightness`, `ClusterHudOrientation`, `ClusterHudMirror`, `ClusterHudTheme` | The TURZX external HUD, which device renders it, brightness, rotation, mirroring, and theme |
+|  | Screen & Camera | `ClusterHudDisplayMode`, `ClusterScreenPreview`, `ClusterHudScreenMode`, `ClusterHudPanelLayout`, `ClusterHudCameraViewMode`, `ShowCameraWithCluster` | Display mode (layout), screen, camera and panel arrangement, and the on-device camera while the external HUD is connected |
+|  | Vehicle Card | `ClusterHudVehicleSlot1`, `ClusterHudVehicleSlot2`, `ClusterHudVehicleSlot3`, `ClusterHudVehicleSlot4` | Values of the vehicle card at the right of display mode 2. The vehicle cells of the web's pretty view use them too (read every 5 seconds) |
+|  | Navigation Map | `ClusterNaviMapTheme`, `ClusterNaviMapType`, `ClusterNaviMapFps` | Theme, type and refresh rate of the navigation map on the external HUD |
+|  | Radar Display | `ClusterHudRadarInfo`, `ClusterHudRadarDisplay`, `ClusterHudRadarSourceColor` | Radar information and colors on the external HUD |
+|  | Performance & Debug | `ClusterHudFps`, `ClusterHudEncoder`, `ClusterHudDebug` | Screen refresh rate, encoder, and diagnostics |
+| Navigation & Navdy | Navigation Input | `CarrotNaviSource`, `NavdyConnectionMode` | Whether navigation comes from the network, the Navdy HUD or Bluetooth, and the Navdy HUD link |
+|  | Ambient Lights | `NavdyAmbientModule`, `NavdyAmbientDarkOff` | Whether Bluetooth input has an ambient module, and ambient off on unlit dark roads |
+|  | Mapbox Map | `MapboxStyle` | Mapbox key registration and map background style (`MapboxStyle` is currently unused) |
+| Remote Controller | Remote Controller | `Rc2RemoteControl` | Joystick mode driven by the sticks of a DJI RC 2 (test, closed areas only) |
+
+<a id="external-hud"></a>
+### External HUD
+
+Enable `ClusterHud`, then choose **Connected devices → External HUD → Basic → Display host** (`ClusterHudOutput`). While parked, select comma (`0`, default) or Jetson (`1`) and connect the TURZX 9.2-inch USB cable to that device. Use comma for ESP32-S3 Wi-Fi displays.
+
+When one hub carries both the TURZX and the Jetson (the comma is the USB host), keep this on **comma**. That wiring is not a menu setting: change it while parked with the commands in the [comma-host wiring guide](../../jetlink_comma_host.md) (Korean).
+
+Jetson output requires the WIP-FR cluster service and a paired V3 USB connection. The Jetson renders the cluster locally. Both hosts share the layout, brightness, rotation, theme, vehicle fields, camera and FPS settings. Driving model selection stays independent. Auto on Jetson uses JPEG. Both H264 choices use software encoding. After ACC startup, the custom cluster (`ClusterHudDisplayMode` value `3`) shows the existing welcome while offroad and switches to driving information onroad. Removing power ends the display. A disconnected Jetson does not switch to comma automatically. The separate legacy V2 Jetson HUD retains its own behavior.
+
+S3 Wi-Fi output requires a TURZX 9.2-inch display, a powered hub, and C4/S3 on the same 2.4 GHz network. Follow the [initial registration instructions](../../../tools/esp32s3_display/README.md) to register once over USB or import the registration file from the phone setup page. A registered S3 reconnects after reboot or an IP change. This path defaults to JPEG quality 50 and a 15 FPS target regardless of `ClusterHudEncoder`, allowing up to 10 FPS while the eGPU is active (direct USB keeps its 5 FPS cap). Actual speed depends on image content and wireless conditions; C4 vehicle measurements remain separate. Remove the registration file and restart HUD to restore direct USB output.
+
+The [NAS installer and setup guide](https://upload.shind0.synology.me/models/carrot-s3/index.html) provides the N16R8 board checklist, wiring, browser firmware installation, phone/C4 registration and firmware ZIP. S3 1.1.0 confirms and retries shutdown; updating preserves existing registration.
+
+The V2 Jetson HUD shows the highest internal sensor temperature below `jetSON`, or in the upper-right corner in full-screen navigation/graph modes. If temperature data has not refreshed for three seconds, it shows `--°C`. A top-strip temperature warning starts 5°C below each sensor's configured thermal limit; reaching that limit shows an overheating warning. For example, a device configured to throttle at 99°C warns from 94°C. Check the fan and ventilation when warned. Vehicle driving alerts take precedence, and Jetson temperature remains separate from device temperature/memory statistics. This feature requires updated Jetson HUD software.
+
+With `CarrotVisionEnabled` on, the external HUD and web camera view can be used together. Simultaneous video use may increase device load. See the [Carrot Web guide](carrot-web.md).
+
+For a USB HUD (TURZX), set **External HUD Screen FPS** (`ClusterHudFps`) from `5` to `60` FPS in steps of 1. The default is `10`. Higher rates can make motion smoother and use more CPU and USB bandwidth. Device load and display performance can reduce the actual rate. While the eGPU is active, rendering, encoding and direct USB output are limited to **5 FPS**. The configured rate resumes when the eGPU becomes inactive. The HUD checks the setting every second and briefly restarts when the H.264 output rate changes. S3 Wi-Fi displays and Android map input (`ClusterNaviMapFps`) have separate rate settings.
+
+Onroad, the main UI uses CPU 6 and the external HUD uses CPU 7 with low-priority normal scheduling (nice 19). Offroad, both return to CPUs 0–3 so CPUs 4–7 can enter power save; always-on debug output follows the same rule. FPS selection, CPU selection, and realtime priority settings have been removed, and previously stored values are ignored. Actual refresh rates may fall below the output cap under load.
+
+`ShowCameraWithCluster=0` keeps the existing default: while the external HUD is connected, the on-device camera is hidden. Set it to `1` to show the on-device camera video.
 
 `ClusterHudBrightness` (External HUD Brightness, `0`-`100`, default `0`) can be changed in Carrot Web (since 2026-12-12). `0` is automatic, the way the Navdy ambient light works: the comma's wide road camera exposure (`wideRoadCameraState.exposureValPercent`, the comma screen's own auto-brightness input) is filtered in log over 2 seconds and brightness = 90 / exposure %, within 2-100%, in steps of 5% above 10% (changing only once it is more than 5% away) and of 1% below 10% (once it is more than 0.75% away). On the Traverse's comma 4 logs (0.4-1% by day, 10-12% in daylight tunnels, 8-30% at night, median 12% after sunset) that is 100% in daylight, 40% on a dull day at 2.4% exposure, about 8% in a daylight tunnel and after sunset, 5% after midnight, and 2-3% on an unlit motorway at night (21-55% exposure, median 30%) (first 240 / exposure %, 120 from 12/12 when 20% was too bright in a dim car park, and 90 with a 2% floor from 12/18 when the old 5% floor was too bright on a motorway at night). For the camera's first 5 seconds (it reads like daylight then, even at night) and when its value has been missing for over 10 seconds it follows the theme as before, **20% dark and 60% light**, with automatic `ClusterHudTheme=0` switching unchanged. `1`-`100` fixes that brightness whatever the camera or theme. These are device commands, not measured light-output percentages. Each automatic change is logged as `TURZX auto brightness` with the exposure at the time. `ClusterHudOrientation` supports only `0` (0 degrees) and `2` (180 degrees). The TURZX process checks brightness and orientation every 100 ms; a managed H.264 orientation change restarts the HUD.
 
@@ -772,35 +805,11 @@ The normal external HUD also shows the current driving mode beside the traffic-s
 
 The normal and road camera HUDs use the same fixed TPMS position below the acceleration, steering, fuel, and DEF gauges. The pressure font size is unchanged, with each value placed inside one of the enlarged tires of a simple toy-car diagram. The whole display is hidden only when all four pressure values are unavailable; an individually missing value shows `--`. Pressures below 31 psi are red, and no surrounding card or outline is drawn. When external navigation is active or its dashboard is connected, a green `NAV` appears below the Wi-Fi icon instead of the former lower-right `NAVI` label. The center clock, EV indicator, and fuel/DEF gauges remain unchanged.
 
-### Carrot Vision AR and replay navigation events
+### Navigation & Navdy
 
-Carrot Vision provides separate **Show AR** and **AR debug** controls outside the `carrot_settings.json` catalog. **Show AR** overlays driving guidance on the Vision video and requests the additional real-time data only while it is enabled. **AR debug** adds a troubleshooting panel with sign, anchor, and draw counts, the current blocking reason, and copyable history.
+`NavdyAmbientDarkOff` (Navdy ambient off on unlit dark roads, default 0) turns the ambient light connected to the Navdy off while driving on dark roads without street or city lights. Darkness comes from the car's auto-headlamp light sensor and the lights check from the auto high beam camera; both are currently read only on the Chevrolet Traverse. It also turns the light off only after sunset: the sun must be more than 4° below the horizon, about 20 minutes after sunset (computed for Seoul, so a few minutes off elsewhere in Korea). An overcast or rainy afternoon that reads dark to the light sensor never turns it off. A light that is off returns to normal lighting once the sun rises above 3° below the horizon at dawn. Until the comma's clock is set, this check is skipped and the rules below apply alone. The light turns off after 5 seconds of darkness with 10 seconds of no lights from the camera, and returns to its normal lighting after 15 seconds of city lights, 10 seconds of brightness, or 15 seconds without a camera reading. The camera does not judge lights in daylight and always reports no lights then, so that reading only counts after the camera has reported lights or a high beam advice once since it got dark. Daytime tunnels therefore never turn it off, and at night it stays on until the camera has judged once (for example right after starting). More than a minute of brightness or turning the car off clears that record. Tunnels are an exception: while the front radar reports a tunnel it never turns the light off, even when the camera reports no lights, and a light that was already off returns to normal lighting after 2 seconds in the tunnel (some lit tunnels read as no lights to the camera). On a dark road after the tunnel it turns off again after the usual 10 seconds. Without a radar reading the camera rules above apply unchanged. Shifting to Park or opening a door returns it to normal lighting right away, so exit and parked lighting work as before once the car is off. The overspeed warning blink comes from the Navdy app and can still light it while it is off. Changing the Wayon lighting profile while it is off passes the new profile through once and then turns the light off again. If the Navdy link is down from shifting to Park until the car is off, that exit lighting can be skipped. A manual ambient light set from the Wayon app takes priority. The Navdy app is unchanged; the comma uses its existing manual lighting command, so the light may stay on if the Navdy clock is far off. Applies within about 2 seconds without rebooting.
 
-The Replay event timeline also identifies Carrot Navi connection and route-session changes, current and next maneuvers, lane guidance, road-safety alerts, average-speed zones, traffic signals, and intersection guidance. These entries are labels for reviewing transitions recorded in the replay.
-
-<a id="system"></a>
-## System
-
-The 17 system settings cover recording, power, cameras, the driving model, network, navigation input, the remote controller, sound, and software menus.
-
-| Group | Parameters | Purpose |
-|---|---|---|
-| Recording and power | `RecordRoadCam`, `MaxTimeOffroadMin`, `LowVoltageShutdown` | Road-camera storage, delayed shutdown and the low-voltage shutdown voltage |
-| Camera | `UseWideCamera`, `CarrotVisionEnabled` | Wide road camera use (turn off only if it is broken) and Carrot Web road video |
-| Driving model | `InternalModelLiveSwitch` | Switch to a compiled driving model while disengaged, without restarting (test) |
-| Navigation Input | `CarrotNaviSource`, `NavdyConnectionMode`, `NavdyAmbientModule` | Whether navigation comes from the network, the Navdy HUD or Bluetooth, the Navdy HUD link, and whether Bluetooth input has an ambient module |
-| Network and map | `HotspotOnBoot`, `MapboxStyle` | Boot hotspot and map background style (neither currently changes anything) |
-| Remote controller | `Rc2RemoteControl` | Joystick mode driven by the sticks of a DJI RC 2 (test, closed areas only) |
-| Sound | `SoundLanguageSetting`, `SoundVolumeAdjust`, `SoundVolumeAdjustEngage`, `AutoNaviCountDownMode`, `FcwWarningTest` | Prompt language and volume, the spoken seconds countdown to turns and cameras, and the Traverse FCW warning test |
-| Software | `SoftwareMenu` | Shows the software menu in Carrot Web and runs the updater behind it and behind the comma screen's update button while the car is off (on by default). From 2026-12-24 the updater checks or downloads only when you press, once per press. Off hides the menu and the comma screen's button does nothing; `Get update` and automatic updates under Tools keep working |
-
-Check storage use for recording and network use, heat, and privacy before enabling live streaming.
-
-`InternalModelLiveSwitch` (switch driving model while driving, test, `0/1`, default `0`): when on, a model can be picked in Tools → Driving model while driving, and a model that is already compiled (or the stock model) replaces the current one without restarting the car or rebooting the comma, as soon as openpilot is disengaged. While it switches and until the new model's history has filled (about 6-8 s), engaging is blocked ("주행 모델 바꾸는 중", driving model switching) and all steering and speed control (`AlwaysLateral` included) as well as the stock cruise resume after a stop pause. While a Jetson or eGPU model drives, it switches from the next drive. Off (the default) keeps the previous behavior: models can only be picked while parked with the ignition off and are used from the next drive. Turning it off while a switch waits cancels the switch (the model is used from the next drive); once the new model has started loading, the block stays until its history is full. It has not been checked on the road yet: try it parked (P) first. See [Carrot Web driving model](carrot-web.md) for details.
-
-In this migration branch, `MaxTimeOffroadMin` supports up to `4320` minutes (three days); existing saved values are unchanged. Automatic shutdown happens only while the harness is detected as connected, and never while ignition is on: USB power such as a phone charger or laptop, detected as no harness, never powers off by itself (unless the harness is misdetected as connected). The offroad timer requests shutdown only after the longer of the setting and five minutes offroad, and only once the device has gone onroad (ignition ON) since hardwared started or an hour after booting (so even a setting of 0 does not power off right after an install or power-up, 2026-11-16). The low-voltage shutdown has no such wait. Low-voltage shutdown follows after both raw and filtered battery voltage stay below `LowVoltageShutdown` (default `11.0V`) for ten seconds with fresh measurements. Ignition ON, voltage recovery or missing measurements reset that confirmation. The manager checks fresh ignition, offroad and harness state again immediately before requesting poweroff; stale automatic requests cannot latch a manual shutdown. The estimated battery-capacity cutoff is not used. Manual shutdown/reboot behavior is unchanged. Long operation and a low voltage threshold increase depletion and no-start risk.
-
-`LowVoltageShutdown` (`10.5` to `12.5V` in `0.1V` steps, default `11.0V`, from 2026-12-24): with the ignition off, the comma powers itself off once the car battery stays below this voltage for ten seconds. It was fixed at `11.0V` before. It applies right away. A higher value leaves more in the battery and shuts off sooner; at `12V` or more even a healthy battery may shut it off soon after you turn the car off. If that happens, turn the ignition on and lower the value (the comma never powers off with the ignition on). Below `11V` the battery can run down until the car does not start.
+### Remote Controller
 
 **DJI RC 2 remote control (test)** (`Rc2RemoteControl`, `0/1`, default `0`, off again after a reboot): start the car with it on and that drive runs in joystick mode (`joystickd`) instead of openpilot driving (`controlsd`); the RC 2 app on the same Wi-Fi or hotspot accelerates and brakes (left stick up/down) and steers (right stick left/right). While it is on, the receiver (`rc2_joystick`) also runs with the car off so the RC 2 screen shows the comma's state.
 
@@ -813,11 +822,7 @@ In this migration branch, `MaxTimeOffroadMin` supports up to `4320` minutes (thr
 - The RC 2 finds the comma on the same network by itself (UDP 7720). Every packet is signed with a key shared by the comma and the RC 2, so pair once from a Mac with the pairing script. The comma creates the key at `/data/rc2_joystick/key` the first time it is turned on.
 - Behaviour in a real car, the RC 2 button mapping and the link latency are not verified yet. Do not use it on public roads.
 
-`SoundVolumeAdjust = -1` displays **Automatic** and adjusts general sound volume using microphone ambient-noise measurements. `0` mutes general sounds; `1-200` remains a percentage multiplier of automatic volume, not a fixed absolute volume. `-1` and the existing `100` use the same volume curve. Changes apply at the next noise measurement while no alert is playing. The reboot chime has no ambient sample and uses its default `0.5` gain in automatic mode. Engage volume and browser playback volume retain their separate settings. DM's first audible warning has a 70% minimum output gain; its final warning always uses 100%, regardless of volume settings or ambient-noise attenuation. The preceding visual-only notice remains silent. See [driver monitoring](driver-monitoring.md) for details.
-
-Experimental DM switches to standard monitoring for 20 seconds only when moving traffic first appears after an absence. Additional vehicles do not extend it; experimental monitoring then resumes, with no empty-road bonus while traffic remains.
-
-## Connected devices
+### OBD & ESP32 board
 
 One page connects and sets up the two devices that join the comma over Bluetooth, the OBD dongle and the ESP32 board (OBD control and Low-speed CAN were merged on 2026-12-23). Shown on GM cars only. From the top:
 
@@ -829,7 +834,7 @@ One page connects and sets up the two devices that join the comma over Bluetooth
 
 ## OBD control
 
-Found under **Settings → Connected devices**.
+Found under **Settings → Connected devices → OBD & ESP32 board**.
 
 Settings that send commands to the car's body control module (BCM) through a Bluetooth OBD dongle in the OBD port (an ELM327 such as the iCarPro). The commands were found on the Traverse and, checked on six other Chevrolets on 2026-12-16, work on every GM car. For now it holds interior-light and turn-signal settings, the Carrot web high-beam flash button, reverse lamps kept on with a drive-screen button, a light show and a lamp test for finding the high beam, and the category is hidden on cars other than GM. All the settings share one dongle link.
 
@@ -847,7 +852,7 @@ The features that drive the turn lamps (keeping the turn signal on during lane c
 | Light show | `ObdLightShow` | About 20 s of the car's lamps switched on and off one by one, parked in P (plays once, then turns itself off) |
 | Lamp test | `ObdLampTest` | Light one bit at a time of the BCM command group that holds the high beam, upper brake lamp and reverse lamps (in P at a standstill only, back to 0 when the car is turned off) |
 
-- **Register an OBD scanner** (2026-12-15) — With a GM car's ignition on, shift to Park and disengage driving assistance. Enable Bluetooth on the comma and disconnect other OBD apps. In the local Carrot web interface, open **Settings → Connected devices → Find scanners**.
+- **Register an OBD scanner** (2026-12-15) — With a GM car's ignition on, shift to Park and disengage driving assistance. Enable Bluetooth on the comma and disconnect other OBD apps. In the local Carrot web interface, open **Settings → Connected devices → OBD & ESP32 board → Find scanners**.
   - After about eight seconds, check your adapter's address in the list of nearby Bluetooth devices (phones left out, named devices first); since 2026-12-16 the list is not filtered by name. Choose **Select → Register** even if only one appears. Registration connects to the adapter and checks only that it answers the ELM327 commands (`ELM` in the reset answer, `OK` to the ten protocol and address settings), so any adapter that takes them works whatever its name, over classic Bluetooth (RFCOMM channel 1) or BLE (GATT, from 2026-12-16). A listed device without a classic Class of Device is tried over BLE first, the rest over classic first, and the other way next if that fails. The way it answered is remembered for later connections, and Device management shows (BLE) after a BLE adapter's name. Over BLE it writes only to a serial-style service with a notify and a write characteristic (FFF0, FFE0, 18F0, the Vgate one and the like) or a vendor-specific one, never to a standard Bluetooth service such as a heart-rate monitor's. An adapter already connected to another device or app is not listed. Checked with an IOS-Vlink (BLE) on 2026-12-16 (the ELM327 check and voltage reads). If the adapter drops its answer to the service discovery on a first connection, it disconnects and connects once more. It checks the ELM327 adapter response and preserves the previous address if the check fails.
   - Existing registrations in `/data/obd_control/dongle_address` are preserved. **Standby** means a scanner is registered and no persistent link is currently needed. It is not connected while the ignition is off either; the page then says "Connects when the ignition is on". An OBD feature connects to the saved address when needed. **Reconnect** verifies the adapter and prompts an earlier retry.
   - To replace or **Forget** a scanner in use, switch off OBD control and wait for the connection to close. Registration is locked while control is being handed back to the car. Forgetting stops automatic connection until another scanner is registered.
@@ -937,7 +942,7 @@ The features that drive the turn lamps (keeping the turn signal on during lane c
 
 ## Low-speed CAN
 
-Found under **Settings → Connected devices**.
+Found under **Settings → Connected devices → OBD & ESP32 board**.
 
 Connects a Carrot-B1 board (an ESP32 wired to the car's low-speed CAN) to the comma (2026-12-23). Shown on GM cars only; it does nothing on a car with no registered board. The low-speed CAN signals were confirmed on the Traverse. They have not been checked on other GM cars yet: register the board and try the **turn signal link test** first.
 
@@ -947,7 +952,7 @@ Connects a Carrot-B1 board (an ESP32 wired to the car's low-speed CAN) to the co
 | ESP32 board | `LowCanSeatAlerts` | Vibrate the driver's seat for comma alerts |
 | ESP32 board | `LowCanPhone` | Car status and door, start and window control from the phone app (My Traverse Next) |
 
-- **Connecting a board**: in the local Carrot web open **Settings → Connected devices → Find board**, then **Select → Connect**. Do it with the car parked; the ignition may be off.
+- **Connecting a board**: in the local Carrot web open **Settings → Connected devices → OBD & ESP32 board → Find board**, then **Select → Connect**. Do it with the car parked; the ignition may be off.
   - A new board must be connected within 3 minutes of powering on. For a board already registered to another device, open the comma registration window in the Carrot CAN Mac app and connect within 3 minutes.
   - The registration is saved only after the board answers with the new key. A comma registered earlier with CarrotCAN's `b1 enroll` needs nothing.
   - **Forget** stops seat vibration, cluster turn arrows and phone app control. The same board can be connected again without the window.
@@ -962,6 +967,32 @@ Connects a Carrot-B1 board (an ESP32 wired to the car's low-speed CAN) to the co
   - Leaving Park, or using the lever or the hazards, ends the test at once and hands the lamps back to the car.
 - **Seat vibration for comma alerts (GM)** (`LowCanSeatAlerts`, `0/1`, default `1`): a new on-screen alert buzzes both sides once; leaving the lane, or signalling toward a side with a car beside you, buzzes that side only. Needs a vibrating driver's seat. Applies within about a second, no reboot.
 - **Phone app car status and control (GM)** (`LowCanPhone`, `0/1`, default `1`): off, commands from the app are not sent to the car (the app is told so) and no status is uploaded. Seat vibration, cluster turn arrows and the proximity lock keep working. Applies within about a second, no reboot.
+
+<a id="system"></a>
+## System
+
+The 15 system settings cover sound and alerts, power, recording, the driving model, and the comma's hardware.
+
+| Page | Section | Parameters | Purpose |
+|---|---|---|---|
+| Sound & Alerts | Language & Volume | `SoundLanguageSetting`, `SoundVolumeAdjust`, `SoundVolumeAdjustEngage` | Prompt language, and general and engaged volume |
+|  | Alerts | `StopDepartAlert`, `AutoNaviCountDownMode`, `FcwWarningTest` | Lead-departed and green-light alerts while stopped, the spoken seconds countdown to turns and cameras, and the Traverse FCW warning test |
+| Power, Recording & Hardware | Power & Network | `MaxTimeOffroadMin`, `LowVoltageShutdown`, `HotspotOnBoot` | Delayed shutdown, the low-voltage shutdown voltage, and the boot hotspot (`HotspotOnBoot` is currently unused) |
+|  | Recording & Camera View | `RecordRoadCam`, `CarrotVisionEnabled` | Road-camera storage and Carrot Web road video |
+|  | Driving Model & Software | `InternalModelLiveSwitch`, `SoftwareMenu` | Switch to a compiled driving model while disengaged, without restarting (test). Shows the software menu in Carrot Web and runs the updater behind it and behind the comma screen's update button while the car is off (on by default). From 2026-12-24 the updater checks or downloads only when you press, once per press. Off hides the menu and the comma screen's button does nothing; `Get update` and automatic updates under Tools keep working |
+|  | Comma Hardware | `UseWideCamera`, `HardwareC3xLite` | Wide road camera use (turn off only if it is broken), and speakerless C3X Lite audio and process configuration |
+
+Check storage use for recording and network use, heat, and privacy before enabling live streaming.
+
+`InternalModelLiveSwitch` (switch driving model while driving, test, `0/1`, default `0`): when on, a model can be picked in Tools → Driving model while driving, and a model that is already compiled (or the stock model) replaces the current one without restarting the car or rebooting the comma, as soon as openpilot is disengaged. While it switches and until the new model's history has filled (about 6-8 s), engaging is blocked ("주행 모델 바꾸는 중", driving model switching) and all steering and speed control (`AlwaysLateral` included) as well as the stock cruise resume after a stop pause. While a Jetson or eGPU model drives, it switches from the next drive. Off (the default) keeps the previous behavior: models can only be picked while parked with the ignition off and are used from the next drive. Turning it off while a switch waits cancels the switch (the model is used from the next drive); once the new model has started loading, the block stays until its history is full. It has not been checked on the road yet: try it parked (P) first. See [Carrot Web driving model](carrot-web.md) for details.
+
+In this migration branch, `MaxTimeOffroadMin` supports up to `4320` minutes (three days); existing saved values are unchanged. Automatic shutdown happens only while the harness is detected as connected, and never while ignition is on: USB power such as a phone charger or laptop, detected as no harness, never powers off by itself (unless the harness is misdetected as connected). The offroad timer requests shutdown only after the longer of the setting and five minutes offroad, and only once the device has gone onroad (ignition ON) since hardwared started or an hour after booting (so even a setting of 0 does not power off right after an install or power-up, 2026-11-16). The low-voltage shutdown has no such wait. Low-voltage shutdown follows after both raw and filtered battery voltage stay below `LowVoltageShutdown` (default `11.0V`) for ten seconds with fresh measurements. Ignition ON, voltage recovery or missing measurements reset that confirmation. The manager checks fresh ignition, offroad and harness state again immediately before requesting poweroff; stale automatic requests cannot latch a manual shutdown. The estimated battery-capacity cutoff is not used. Manual shutdown/reboot behavior is unchanged. Long operation and a low voltage threshold increase depletion and no-start risk.
+
+`LowVoltageShutdown` (`10.5` to `12.5V` in `0.1V` steps, default `11.0V`, from 2026-12-24): with the ignition off, the comma powers itself off once the car battery stays below this voltage for ten seconds. It was fixed at `11.0V` before. It applies right away. A higher value leaves more in the battery and shuts off sooner; at `12V` or more even a healthy battery may shut it off soon after you turn the car off. If that happens, turn the ignition on and lower the value (the comma never powers off with the ignition on). Below `11V` the battery can run down until the car does not start.
+
+`SoundVolumeAdjust = -1` displays **Automatic** and adjusts general sound volume using microphone ambient-noise measurements. `0` mutes general sounds; `1-200` remains a percentage multiplier of automatic volume, not a fixed absolute volume. `-1` and the existing `100` use the same volume curve. Changes apply at the next noise measurement while no alert is playing. The reboot chime has no ambient sample and uses its default `0.5` gain in automatic mode. Engage volume and browser playback volume retain their separate settings. DM's first audible warning has a 70% minimum output gain; its final warning always uses 100%, regardless of volume settings or ambient-noise attenuation. The preceding visual-only notice remains silent. See [driver monitoring](driver-monitoring.md) for details.
+
+Experimental DM switches to standard monitoring for 20 seconds only when moving traffic first appears after an absence. Additional vehicles do not extend it; experimental monitoring then resumes, with no empty-road bonus while traffic remains.
 
 ## Signal Assistance Mode (Trial)
 
