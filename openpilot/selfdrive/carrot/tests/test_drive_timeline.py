@@ -1,5 +1,8 @@
 """drive_timeline: what one segment's qlog says was shown and done, on the video's clock."""
+import bz2
 import json
+import sys
+from types import SimpleNamespace
 
 import pytest
 import zstandard
@@ -136,7 +139,9 @@ def test_hard_braking_is_one_event_with_its_peak_and_who_braked():
   drive.car(6, 7, accel=-1.0)
   drive.car(7, 8, accel=-4.2, brake=True)
   drive.car(8, 12)
-  drive.car(12, 12.1, accel=-3.1)            # one sample is a bump, not braking
+  drive.car(12, 12.1, accel=-3.1)            # one sample is a bump, not braking,
+  drive.car(12.1, 13.5)
+  drive.car(13.5, 13.6, accel=-4.0)          # nor are two of them 1.5 s apart
   event, = drive.result()["events"]
   assert (event["kind"], event["peak"], event["driver"]) == ("brake", -4.2, True)
 
@@ -154,9 +159,12 @@ def test_command_writes_one_file_per_segment_and_reads_what_a_cut_off_log_still_
   drive = Log()
   drive.video(60)
   drive.state(0, 60, enabled=True)
-  data = zstandard.compress(drive.bytes())
+  raw = drive.bytes()
+  data = zstandard.compress(raw)
+  writer = zstandard.ZstdCompressor().compressobj()        # the comma writes block by block; the power goes off after one
+  cut_off = writer.compress(raw[:len(raw) // 2]) + writer.flush(zstandard.COMPRESSOBJ_FLUSH_BLOCK) + b"\x00"
   args = []
-  for name, content in (("a--0", data), ("a--1", data[:len(data) // 2]), ("a--2", b"not a log"), ("a--3", None)):
+  for name, content in (("a--0", data), ("a--1", cut_off), ("a--2", b"not a log"), ("a--3", None)):
     (tmp_path / name).mkdir()
     if content is not None:
       (tmp_path / name / "qlog.zst").write_bytes(content)
@@ -166,7 +174,48 @@ def test_command_writes_one_file_per_segment_and_reads_what_a_cut_off_log_still_
   assert [r["v"] for r in results] == [dt.VERSION] * 4
   assert results[0]["duration"] == pytest.approx(60.0, abs=0.11)
   assert results[0]["spans"][0][2] == dt.ENGAGED
-  assert results[2]["events"] == results[3]["events"] == []
+  assert not any("error" in r for r in results[:2])
+  assert results[1]["duration"] == pytest.approx(30.0, abs=1.0)
+  assert results[2]["error"] and results[3]["error"]     # not "nothing came up"
+
+
+@pytest.mark.parametrize("compress", [bz2.compress, zstandard.compress])
+def test_reads_every_stream_of_a_joined_log(compress):
+  drive = Log()
+  drive.video(10)
+  drive.add("bookmarkButton", 9.0)
+  data = drive.bytes()
+  half = len(data) // 2
+  assert dt.decompress(compress(data[:half]) + compress(data[half:])) == data
+
+
+def test_command_stops_in_the_middle_of_a_segment(tmp_path, monkeypatch):
+  drive = Log()
+  drive.video(10)
+  (tmp_path / "qlog.zst").write_bytes(zstandard.compress(drive.bytes()))
+  monkeypatch.setattr(dt, "lowest_priority", lambda: None)
+  monkeypatch.setattr(dt, "CHECK_S", 0.0)
+  asked = []
+  monkeypatch.setattr(dt, "may_run", lambda: asked.append(1) or len(asked) < 20)
+  assert dt.main([str(tmp_path), str(tmp_path / "1.json")]) == 3
+  assert len(asked) == 20 and not (tmp_path / "1.json").exists()
+
+
+@pytest.mark.parametrize("offroad, onroad, allowed", [
+  (b"1", b"0", True), (b"0", b"1", False), (b"1", b"1", False), (None, b"0", False), (b"1", None, False), (b"x", b"0", False),
+])
+def test_only_flags_that_say_parked_let_it_read(tmp_path, monkeypatch, offroad, onroad, allowed):
+  from openpilot.system.manager import parked
+  for key, value in (("IsOffroad", offroad), ("IsOnroad", onroad)):
+    if value is not None:
+      (tmp_path / key).write_bytes(value)
+
+  class Params:
+    def get_param_path(self, key):
+      return str(tmp_path / key)
+  monkeypatch.setitem(sys.modules, "openpilot.common.params", SimpleNamespace(Params=Params))
+  monkeypatch.setattr(parked, "read_state", lambda *args, **kwargs: None)       # no fresh word from the manager
+  assert dt.may_run() is allowed
 
 
 def test_command_stops_when_the_car_leaves_park(tmp_path, monkeypatch):

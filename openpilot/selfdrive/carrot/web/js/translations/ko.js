@@ -2056,6 +2056,7 @@ window.CarrotTranslations.register("ko", {
     drive_hours: "{hours}시간 {minutes}분",
     drive_no_warnings: "경고 없음",
     drive_wait_parked: "차를 P단에 두면 표시가 채워집니다",
+    drive_unreadable: "{minutes}분은 로그를 읽지 못했습니다",
     drive_read_failed: "로그를 읽지 못했습니다. 잠시 뒤 다시 읽습니다.",
     drive_reading: "로그 읽는 중 {done}/{total}",
     drive_send_all: "이 주행 전부 보내기",

@@ -1,11 +1,12 @@
 import os
 import shutil
 import subprocess
+import threading
 
 from aiohttp import web
 
 from .catalog import source_video
-from .paths import cache_path, segment_dir
+from .paths import cache_path, segment_dir, take_from_cache
 
 
 def run_ffmpeg(args: list[str], timeout: float = 90.0) -> subprocess.CompletedProcess:
@@ -91,26 +92,29 @@ def browser_video(segment: str) -> tuple[str, str]:
   # 주의: 예전 -an 변환으로 캐시된 무음 mp4가 남아있으면 그대로 재생됨 —
   # 적용 후 기기에서 캐시 디렉토리(cache/dashcam/video)를 한 번 비워줄 것
   out = cache_path("video", segment, ".mp4")
-  if os.path.isfile(out) and os.path.getsize(out) > 0:
+  if take_from_cache(out):
     return out, "video/mp4"
+  # Made under its own name: the player loads the next minute ahead, and a half-made copy must not be served.
+  made = f"{out[:-4]}.{threading.get_ident()}.mp4"
 
   # qcamera.ts의 오디오는 loggerd가 AAC로 먹싱하므로(RecordAudio) mp4에 그대로
   # 복사해도 브라우저에서 재생된다 — 오디오 트랙을 보존한다
-  result = run_ffmpeg(["-i", source, "-c", "copy", "-movflags", "+faststart", out], timeout=180.0)
-  if result.returncode != 0 or not os.path.isfile(out) or os.path.getsize(out) <= 0:
+  result = run_ffmpeg(["-i", source, "-c", "copy", "-movflags", "+faststart", made], timeout=180.0)
+  if result.returncode != 0 or not os.path.isfile(made) or os.path.getsize(made) <= 0:
     try:
-      if os.path.exists(out):
-        os.remove(out)
+      if os.path.exists(made):
+        os.remove(made)
     except OSError:
       pass
     # 오디오 스트림이 mp4와 호환되지 않는 예외적인 경우엔 기존처럼 오디오 제거로 폴백
-    result = run_ffmpeg(["-i", source, "-c", "copy", "-an", "-movflags", "+faststart", out], timeout=180.0)
+    result = run_ffmpeg(["-i", source, "-c", "copy", "-an", "-movflags", "+faststart", made], timeout=180.0)
 
-  if result.returncode == 0 and os.path.isfile(out) and os.path.getsize(out) > 0:
+  if result.returncode == 0 and os.path.isfile(made) and os.path.getsize(made) > 0:
+    os.replace(made, out)
     return out, "video/mp4"
   try:
-    if os.path.exists(out):
-      os.remove(out)
+    if os.path.exists(made):
+      os.remove(made)
   except OSError:
     pass
 

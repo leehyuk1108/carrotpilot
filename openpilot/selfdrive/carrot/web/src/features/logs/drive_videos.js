@@ -31,7 +31,13 @@ export function createDriveVideos({ host, videoUrl, onTime, onEnd, onState }) {
       broken,
     };
   }
-  const report = () => { if (!closed) onState(state()); };
+  const waiters = [];
+  const settled = () => Boolean(broken) || (!coming && shown.video.readyState >= 2 && !shown.video.seeking);
+  const report = () => {
+    if (closed) return;
+    if (settled()) waiters.splice(0).forEach((done) => done());
+    onState(state());
+  };
 
   function start(player) {
     const { video } = player;
@@ -93,13 +99,14 @@ export function createDriveVideos({ host, videoUrl, onTime, onEnd, onState }) {
       wantsPlay = false;
       report();
     });
-    video.addEventListener("timeupdate", () => { if (player === shown && !coming) onTime(player.segment, video.currentTime); });
+    video.addEventListener("timeupdate", () => { if (player === shown && !coming && !broken) onTime(player.segment, video.currentTime); });
     video.addEventListener("ended", () => { if (player === shown && !coming) onEnd(player.segment); });
     video.addEventListener("error", () => {
       if (closed || !player.segment || !video.getAttribute("src")) return;
       if (player === shown || coming?.player === player) {
         broken = player.segment;
         coming = null;
+        shown.video.pause();       // the minute before it must not play on under the words
         report();
       }
       player.segment = "";
@@ -150,7 +157,15 @@ export function createDriveVideos({ host, videoUrl, onTime, onEnd, onState }) {
       players.forEach(({ video }) => { video.defaultPlaybackRate = value; video.playbackRate = value; });
     },
     state,
-    at: () => ({ segment: shown.segment, offset: shown.video.currentTime, live: !coming && shown.video.readyState >= 2 }),
+    at: () => ({ segment: shown.segment, offset: shown.video.currentTime, live: !broken && !coming && shown.video.readyState >= 2 }),
+    // Resolves once the asked moment is on screen, its minute turns out to have no video, or after `ms`.
+    settled(ms) {
+      if (settled()) return Promise.resolve();
+      return new Promise((done) => {
+        const timer = setTimeout(done, ms);
+        waiters.push(() => { clearTimeout(timer); done(); });
+      });
+    },
     // The length the browser plays a segment for, once it is known.
     lengthOf(segment) {
       const player = players.find((item) => item.segment === segment);
@@ -160,6 +175,7 @@ export function createDriveVideos({ host, videoUrl, onTime, onEnd, onState }) {
     fullscreenVideo: () => shown.video,
     close() {
       closed = true;
+      waiters.splice(0).forEach((done) => done());
       players.forEach(({ video }) => { video.pause(); video.removeAttribute("src"); video.load(); });
     },
   };

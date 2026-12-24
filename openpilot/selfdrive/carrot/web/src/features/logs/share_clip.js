@@ -96,27 +96,46 @@ export function sheetRunsOn({ nextSegment, duration }) {
 }
 
 // Pure window math, exported for tests: the range [start, end) in seconds from the segment's start.
-export function clipShareWindow({ center, length, segmentLength, hasNext }) {
+export function clipShareWindow({ center, length, segmentLength, hasNext, nextLength }) {
   // The player's length, which can run past a minute (video that starts late, a copy played slower); a clip is still at most a minute.
   const given = Number.isFinite(segmentLength) && segmentLength > 0;
   const segLen = given ? Math.min(segmentLength, MAX_PLAYER_S) : SEGMENT_S;
   // known: the player's own length, which the comma can end the segment at (a longer one is drawn cut at MAX_PLAYER_S)
   const known = given && segmentLength <= MAX_PLAYER_S;
-  const maxEnd = segLen + (hasNext ? SEGMENT_S : 0);
+  const nextKnown = hasNext && known && nextLength > 0 && nextLength <= MAX_PLAYER_S;
+  const maxEnd = segLen + (nextKnown ? nextLength : hasNext ? SEGMENT_S : 0);
   const len = Math.min(length, maxEnd);
-  const latestStart = Math.min(segLen - 1, maxEnd - len);
+  // Only a next segment whose own length is known can be shared from: see sharedRange.
+  const latestStart = nextKnown ? maxEnd - len : Math.min(segLen - 1, maxEnd - len);
   const start = clamp(Math.round(center - len / 2), 0, Math.max(0, Math.floor(latestStart)));
   // lengthKnown: segmentLength is the player's, not a minute drawn while it was not known yet or a cut-off length
   return { start, end: Math.min(maxEnd, start + len), maxEnd, segmentLength: segLen, lengthKnown: known };
+}
+
+// What the comma is asked for: the range in the segment it starts in. The sheet counts from the first of its segments.
+export function sharedRange({ range, segment, nextSegment, nextLength }) {
+  if (nextSegment && nextLength > 0 && range.start >= range.segmentLength - 0.05) {
+    return {
+      segment: nextSegment,
+      start: Math.max(0, range.start - range.segmentLength),
+      end: range.end - range.segmentLength,
+      segmentLength: nextLength,
+    };
+  }
+  // segmentLength: where this sheet drew the segment's end: the comma starts the next segment exactly there. Without it
+  // (length not known yet, or past what a share supports) the comma keeps the share inside this segment.
+  return { segment, start: range.start, end: range.end, segmentLength: range.lengthKnown ? range.segmentLength : null };
 }
 
 export function openClipShareSheet(options = {}) {
   const segment = String(options.segment || "");
   const segmentLength = Number(options.duration);
   const hasNext = sheetRunsOn({ nextSegment: options.nextSegment, duration: segmentLength });
+  const nextLength = hasNext ? Number(options.nextDuration) || 0 : 0;
   let length = LENGTHS.includes(options.length) ? options.length : DEFAULT_LENGTH;
   let center = Number.isFinite(Number(options.currentTime)) ? Number(options.currentTime) : 0;
-  let range = clipShareWindow({ center, length, segmentLength, hasNext });
+  const windowAt = (middle) => clipShareWindow({ center: middle, length, segmentLength, hasNext, nextLength });
+  let range = windowAt(center);
   let pollTimer = 0;
   let closed = false;
   let resolveClosed;
@@ -249,7 +268,7 @@ export function openClipShareSheet(options = {}) {
   sheet.append(head, lead, form, status, actions, mine);
 
   function update() {
-    range = clipShareWindow({ center, length, segmentLength, hasNext });
+    range = windowAt(center);
     lengthButtons.forEach((button) => {
       const on = Number(button.dataset.seconds) === length;
       button.classList.toggle("is-on", on);
@@ -270,7 +289,7 @@ export function openClipShareSheet(options = {}) {
     bar.setAttribute("aria-valuetext", rangeLabel.textContent);
     if (!titleEdited) titleInput.value = String(titleFor(range.start, range.end) || "").slice(0, 80);
     shiftBack.disabled = range.start <= 0;
-    shiftFwd.disabled = range.end >= range.maxEnd || range.start >= range.segmentLength - 1;
+    shiftFwd.disabled = windowAt(range.start + SHIFT_S + (range.end - range.start) / 2).start === range.start;
   }
 
   function shift(delta) {
@@ -339,12 +358,7 @@ export function openClipShareSheet(options = {}) {
       const { job } = await api("/api/dashcam/share/start", {
         method: "POST",
         body: JSON.stringify({
-          segment,
-          start: range.start,
-          end: range.end,
-          // where this sheet drew the segment's end: the comma starts the next segment exactly there. Without it
-          // (length not known yet, or past what a share supports) the comma keeps the share inside this segment.
-          segmentLength: range.lengthKnown ? range.segmentLength : null,
+          ...sharedRange({ range, segment, nextSegment: hasNext ? options.nextSegment : "", nextLength }),
           title: titleInput.value.trim(),
           note: noteInput.value.trim(),
           original: originalBox.checked,

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { clipShareWindow, sheetRunsOn } from "../src/features/logs/share_clip.js";
+import { clipShareWindow, sharedRange, sheetRunsOn } from "../src/features/logs/share_clip.js";
 
 test("the window centers on where the viewer stopped, in whole seconds", () => {
   assert.deepEqual(clipShareWindow({ center: 20.5, length: 20, segmentLength: 60, hasNext: false }),
@@ -20,6 +20,29 @@ test("the window may run on into a following segment but always starts inside th
   assert.deepEqual([w.start, w.end, w.maxEnd], [48, 68, 120]);
   const late = clipShareWindow({ center: 80, length: 10, segmentLength: 60, hasNext: true });
   assert.ok(late.start <= 59 && late.end - late.start === 10);
+});
+
+test("a short last segment ends the range where its video ends", () => {
+  // 70 s into a drive whose second and last segment is 15 s long: up to 75 s, not 100
+  const w = clipShareWindow({ center: 70, length: 60, segmentLength: 60, hasNext: true, nextLength: 15 });
+  assert.deepEqual([w.start, w.end, w.maxEnd], [15, 75, 75]);
+});
+
+test("a short share stays around the moment on screen, in the segment that holds it", () => {
+  const known = { segmentLength: 59.95, hasNext: true, nextLength: 60 };
+  const late = clipShareWindow({ center: 115, length: 10, ...known });
+  assert.ok(late.start <= 115 && late.end >= 115 && late.end <= late.maxEnd);
+  const names = { segment: "r--4", nextSegment: "r--5", nextLength: 60 };
+  const asked = sharedRange({ range: late, ...names });
+  assert.equal(asked.segment, "r--5");
+  assert.ok(Math.abs(asked.start - (late.start - 59.95)) < 1e-9 && Math.abs(asked.end - asked.start - 10) < 1e-9);
+  assert.equal(asked.segmentLength, 60);
+  const across = clipShareWindow({ center: 60, length: 20, ...known });
+  assert.deepEqual(sharedRange({ range: across, ...names }), { segment: "r--4", start: 50, end: 70, segmentLength: 59.95 });
+  // a start on the very boundary belongs to the next segment
+  assert.deepEqual(sharedRange({ range: { ...across, start: 60, end: 80 }, ...names }).segment, "r--5");
+  const unknown = clipShareWindow({ center: 20, length: 20, segmentLength: Number.NaN, hasNext: false });
+  assert.equal(sharedRange({ range: unknown, segment: "r--4", nextSegment: "", nextLength: 0 }).segmentLength, null);
 });
 
 test("a short segment limits the length", () => {

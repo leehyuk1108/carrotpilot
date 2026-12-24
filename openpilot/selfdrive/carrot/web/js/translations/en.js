@@ -2058,6 +2058,7 @@ window.CarrotTranslations.register("en", {
     drive_hours: "{hours} hr {minutes} min",
     drive_no_warnings: "No warnings",
     drive_wait_parked: "The rest shows up once the car is in P",
+    drive_unreadable: "{minutes} min of the logs could not be read",
     drive_read_failed: "The logs could not be read. Trying again soon.",
     drive_reading: "Reading the logs… {done}/{total}",
     drive_send_all: "Send this whole drive",

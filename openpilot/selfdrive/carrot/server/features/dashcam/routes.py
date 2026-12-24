@@ -388,7 +388,7 @@ async def api_dashcam_timeline(request: web.Request) -> web.Response:
       entry = find_dashcam_route(visible_dashcam_routes(), route)
       if entry is None:
         return None
-      prune_sometimes([segment for item in cached_dashcam_routes() for segment in item.get("segmentFolders") or []])
+      prune_sometimes(lambda: [segment for item in cached_dashcam_routes() for segment in item.get("segmentFolders") or []])
       return build_route_timeline(route, list(entry.get("segmentFolders") or []))
 
     payload = await asyncio.to_thread(build_payload)

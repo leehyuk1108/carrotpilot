@@ -28,12 +28,12 @@ class FakeVideo extends EventTarget {
   landed() { if (this.seeking) { this.seeking = false; this.emit("seeked"); } }
 }
 
-function harness() {
+function harness({ onTime = () => {} } = {}) {
   const made = [];
   globalThis.document = { createElement: () => { const video = new FakeVideo(); made.push(video); return video; } };
   const log = { ended: [], states: [] };
   const videos = createDriveVideos({
-    host: { append() {} }, videoUrl: (name) => `/video/${name}`, onTime() {}, onEnd: (name) => log.ended.push(name), onState: (state) => log.states.push(state),
+    host: { append() {} }, videoUrl: (name) => `/video/${name}`, onTime, onEnd: (name) => log.ended.push(name), onState: (state) => log.states.push(state),
   });
   return { videos, made, log, shown: () => made.filter((video) => video.shown) };
 }
@@ -95,6 +95,38 @@ test("a minute whose video does not play is named, and another one still plays",
   made[1].arrive();
   assert.deepEqual(shown(), [made[1]]);
   assert.equal(videos.at().segment, "r--2");
+});
+
+test("a jump to a minute without video does not leave the old one playing, nor its clock", () => {
+  const times = [];
+  const { videos, made, log } = harness({ onTime: (segment, at) => times.push([segment, at]) });
+  videos.show("r--0", 0, { play: true });
+  made[0].arrive();
+  videos.show("r--3", 5);
+  made[1].emit("error");
+  assert.deepEqual([made[0].paused, log.states.at(-1).broken, videos.at().live], [true, "r--3", false]);
+  made[0].emit("timeupdate");
+  assert.deepEqual(times, []);
+});
+
+test("what waits for the picture goes on when the asked moment is there, or when there is none", async () => {
+  const { videos, made } = harness();
+  videos.show("r--0", 10, { play: true });
+  made[0].arrive();
+  await videos.settled(1e6);
+  videos.show("r--2", 40);
+  let seen = "";
+  const waiting = videos.settled(1e6).then(() => { seen = videos.at().segment; });
+  await Promise.resolve();
+  assert.equal(seen, "");
+  made[1].arrive();
+  await waiting;
+  assert.equal(seen, "r--2");
+  videos.show("r--9", 0);
+  const none = videos.settled(1e6);
+  made[0].emit("error");
+  await none;
+  assert.equal(videos.state().broken, "r--9");
 });
 
 test("the speed stays through the minutes", () => {

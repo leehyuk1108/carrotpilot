@@ -100,12 +100,15 @@ export function driveCountsHtml(drive) {
   const counts = countGroups(drive.events);
   const shown = GROUPS.filter((group) => group !== "info" && group !== "cruise" && counts[group]);
   const parts = shown.map((group) => `<span class="drive-count"><b class="drive-mark drive-mark--${group}"></b>${escapeHtml(groupLabel(group))} ${counts[group]}</span>`);
-  if (!parts.length && drive.pending === 0) return `<span class="drive-count drive-count--none">${escapeHtml(getUIText("drive_no_warnings", "No warnings"))}</span>`;
+  if (!parts.length && drive.pending === 0 && !drive.failed) return `<span class="drive-count drive-count--none">${escapeHtml(getUIText("drive_no_warnings", "No warnings"))}</span>`;
   return parts.join("");
 }
 
 export function pendingText(drive) {
-  if (!drive || !drive.pending) return "";
+  if (!drive) return "";
+  if (!drive.pending) {
+    return drive.failed ? getUIText("drive_unreadable", "{minutes} min of the logs could not be read", { minutes: drive.failed }) : "";
+  }
   if (drive.waiting === "driving") return getUIText("drive_wait_parked", "The rest shows up once the car is in P");
   if (drive.waiting) return getUIText("drive_read_failed", "The logs could not be read. Trying again soon.");
   return getUIText("drive_reading", "Reading the logs… {done}/{total}", {

@@ -1,5 +1,6 @@
 import hashlib
 import os
+import threading
 import time
 
 from aiohttp import web
@@ -56,11 +57,35 @@ def segment_dir(segment: str) -> str:
   return path
 
 
+def cache_token(segment: str) -> str:
+  return hashlib.sha1(segment.encode("utf-8", errors="ignore")).hexdigest()[:24]
+
+
 def cache_path(kind: str, segment: str, ext: str) -> str:
-  token = hashlib.sha1(segment.encode("utf-8", errors="ignore")).hexdigest()[:24]
   directory = os.path.join(DASHCAM_CACHE_DIR, kind)
   os.makedirs(directory, exist_ok=True)
-  return os.path.join(directory, f"{token}{ext}")
+  return os.path.join(directory, f"{cache_token(segment)}{ext}")
+
+
+cache_lock = threading.Lock()      # taking a file from the cache against timeline.prune_cache dropping it
+USED_AGAIN_S = 600.0
+
+
+def take_from_cache(path: str) -> bool:
+  """Whether a made file is there. It is marked as used, so that it is not dropped while it plays or is shared. Only
+  its access time says so (/data is mounted noatime): players ask for a video in pieces and compare its modification
+  time, which must stay."""
+  with cache_lock:
+    try:
+      stat = os.stat(path)
+      if stat.st_size <= 0:
+        return False
+      now = time.time()  # noqa: TID251 -- file times are wall-clock time
+      if not 0 <= now - stat.st_atime < USED_AGAIN_S:
+        os.utime(path, ns=(int(now * 1e9), stat.st_mtime_ns))
+      return True
+    except OSError:
+      return False
 
 
 def route_date_label(route: str) -> str:

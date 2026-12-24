@@ -45,6 +45,19 @@ test("what runs over the end of a minute is one stretch and one alert", () => {
   assert.equal(gap.events.length, 2);
 });
 
+test("cruise that changes right between two minutes is still said", () => {
+  const minute = (index, level, extra = {}) => ({ segment: `r--${index}`, index, duration: 60, spans: [[0, 60, level]], events: [], ...extra });
+  const drive = buildDrive({ segments: [minute(0, 2), minute(1, 0), minute(2, 1), minute(3, 2), minute(5, 0)] });
+  assert.deepEqual(drive.events.map((event) => [event.kind, event.start]), [["disengage", 60], ["engage", 180]]);
+});
+
+test("a minute whose log does not read is not a quiet one", () => {
+  const drive = buildDrive({ pending: 0, segments: [
+    { segment: "r--0", index: 0, duration: 60, spans: [[0, 60, 0]], events: [] }, { segment: "r--1", index: 1, error: true },
+  ] });
+  assert.deepEqual([drive.failed, drive.segments[1].ready, drive.duration], [1, false, 120]);
+});
+
 test("a segment whose log is not read yet keeps its minute on the line", () => {
   const built = buildDrive({ route: "r", pending: 1, waiting: "driving", segments: [segment(0), { segment: "r--1", index: 1 }] });
   assert.deepEqual(built.segments.map((item) => item.ready), [true, false]);

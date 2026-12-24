@@ -10,9 +10,11 @@ Every time is in seconds from the segment's first video frame, which is where th
 from __future__ import annotations
 
 import bz2
+from collections.abc import Callable
 import json
 import os
 import sys
+import time
 
 VERSION = 1            # results of another version are made again
 QLOG_NAMES = ("qlog.zst", "qlog.bz2", "qlog")
@@ -20,6 +22,8 @@ FRAME_S = 0.05
 MERGE_GAP_S = 2.0      # the same alert again within this is one alert
 HARD_DECEL = -3.0      # m/s^2, the threshold of the drive report (server/features/dashcam/report.py)
 HARD_DECEL_MIN_S = 0.2
+SAMPLE_GAP_S = 0.25    # carState comes 10 times a second in a qlog: a longer gap is a break
+CHECK_S = 0.5          # how often a running read makes sure that the car is still parked
 CAUSE_BEFORE_S, CAUSE_AFTER_S = 1.0, 0.5   # what the driver did around the end of control is why it ended. After it
                        # too: the 10 Hz carState of a qlog shows the pedal a moment later than selfdriveState its effect
 LEVELS = {"critical": "critical", "userPrompt": "warn"}
@@ -27,27 +31,40 @@ MANUAL, STEERING, ENGAGED = 0, 1, 2
 DRIVE_GEARS = {"drive", "low", "sport", "eco", "manumatic", "brake"}
 
 
-def decompress(data: bytes) -> bytes:
-  """The log's bytes; of a file cut off by a power loss, the part that can be read."""
+class Stopped(Exception):
+  """The car left P."""
+
+
+def decompress(data: bytes, watch: Callable[[], None] = lambda: None) -> bytes:
+  """The log's bytes, of all streams in it; of a file cut off by a power loss, the part that can be read."""
   if data[:4] == b"\x28\xB5\x2F\xFD":
     import zstandard
-    decoder, parts = zstandard.ZstdDecompressor().decompressobj(), []
+
+    def new():
+      return zstandard.ZstdDecompressor().decompressobj()
   elif data[:3] == b"BZh":
-    decoder, parts = bz2.BZ2Decompressor(), []
+    new = bz2.BZ2Decompressor
   else:
     return data
+  decoder, parts = new(), []
   for start in range(0, len(data), 1 << 16):
-    try:
-      parts.append(decoder.decompress(data[start:start + (1 << 16)]))
-    except Exception:
-      break
+    watch()
+    chunk = data[start:start + (1 << 16)]
+    while chunk:
+      try:
+        if decoder.eof:
+          decoder = new()
+        parts.append(decoder.decompress(chunk))
+        chunk = decoder.unused_data if decoder.eof else b""
+      except Exception:
+        return b"".join(parts)
   return b"".join(parts)
 
 
-def read_events(path: str):
+def read_events(path: str, watch: Callable[[], None] = lambda: None):
   from openpilot.cereal import log
   with open(path, "rb") as f:
-    data = decompress(f.read())
+    data = decompress(f.read(), watch)
   try:
     yield from log.Event.read_multiple_bytes(data)
   except Exception:
@@ -141,9 +158,14 @@ class Timeline:
       self.driver["gear"] = t
     accel = float(car.aEgo)
     if accel <= HARD_DECEL:
-      if self.braking is None or t - self.braking["end"] > MERGE_GAP_S:
-        self.braking = {"t": t, "end": t, "kind": "brake", "peak": accel, "driver": False}
+      gap = None if self.braking is None else t - self.braking["end"]
+      # Pieces of one braking belong together, but bumps of a single sample do not add up to one.
+      if gap is None or gap > (MERGE_GAP_S if self.braking["held"] else SAMPLE_GAP_S):
+        self.braking = {"t": t, "end": t, "kind": "brake", "peak": accel, "driver": False, "run": t, "held": False}
         self.events.append(self.braking)
+      elif gap > SAMPLE_GAP_S:
+        self.braking["run"] = t
+      self.braking["held"] = self.braking["held"] or t - self.braking["run"] >= HARD_DECEL_MIN_S - 1e-6
       self.braking["end"] = t
       self.braking["peak"] = min(self.braking["peak"], accel)
       self.braking["driver"] = self.braking["driver"] or bool(car.brakePressed)
@@ -164,9 +186,9 @@ class Timeline:
       spans[0][0], spans[-1][1] = 0.0, round(duration, 1)
     events = []
     for event in self.events:
-      if event["kind"] == "brake" and event["end"] - event["t"] < HARD_DECEL_MIN_S:
+      if event["kind"] == "brake" and not event["held"]:
         continue
-      out = {k: v for k, v in event.items() if k != "key" and v not in ("", None)}
+      out = {k: v for k, v in event.items() if k not in ("key", "run", "held") and v not in ("", None)}
       out.update(t=at(event["t"]), end=at(event["end"]))
       if "peak" in out:
         out["peak"] = round(out["peak"], 1)
@@ -175,12 +197,16 @@ class Timeline:
     return {"v": VERSION, "duration": round(duration, 1), "spans": [s for s in spans if s[1] > s[0]], "events": events}
 
 
-def segment_timeline(directory: str) -> dict:
+def segment_timeline(directory: str, watch: Callable[[], None] = lambda: None) -> dict:
   path = next((p for p in (os.path.join(directory, name) for name in QLOG_NAMES) if os.path.isfile(p)), None)
+  if path is None:
+    raise FileNotFoundError("no qlog")
   timeline = Timeline()
-  if path is not None:
-    for msg in read_events(path):
-      timeline.add(msg)
+  for msg in read_events(path, watch):
+    watch()
+    timeline.add(msg)
+  if timeline.first is None:
+    raise ValueError("nothing in the log")     # not a minute in which nothing came up
   return timeline.result()
 
 
@@ -205,10 +231,33 @@ def lowest_priority() -> None:
 
 
 def may_run() -> bool:
-  """Not while driving. The server asks the same before it starts this process; this ends one that is already running."""
+  """Not while driving. The server asks the same (server/features/dashcam/share.py is_onroad) before it starts this
+  process; this ends one that is already running. A flag that is missing or unreadable counts as driving."""
   from openpilot.common.params import Params
   from openpilot.system.manager.parked import web_allowed
-  return web_allowed(not Params().get_bool("IsOnroad"))
+  params = Params()
+
+  def written(key: str, value: bytes) -> bool:
+    try:
+      with open(params.get_param_path(key), "rb") as f:
+        return f.read(4) == value
+    except OSError:
+      return False
+
+  return web_allowed(written("IsOffroad", b"1") and written("IsOnroad", b"0"))
+
+
+def parked_watch() -> Callable[[], None]:
+  checked = time.monotonic()
+
+  def watch() -> None:
+    nonlocal checked
+    if time.monotonic() - checked >= CHECK_S:
+      if not may_run():
+        raise Stopped
+      checked = time.monotonic()
+
+  return watch
 
 
 def main(argv: list[str]) -> int:
@@ -217,7 +266,9 @@ def main(argv: list[str]) -> int:
     if not may_run():
       return 3
     try:
-      result = segment_timeline(directory)
+      result = segment_timeline(directory, parked_watch())
+    except Stopped:
+      return 3
     except Exception as e:     # one unreadable log must not hide the rest of the drive, nor be read again every time
       result = {"v": VERSION, "duration": 0, "spans": [], "events": [], "error": f"{type(e).__name__}: {e}"[:200]}
     write_json(out, result)

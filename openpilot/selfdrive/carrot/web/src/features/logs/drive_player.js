@@ -20,6 +20,7 @@ const PRELOAD_LEFT_S = 30;
 const CAPTION_MIN_S = 3;
 const LIST_REST_MS = 5000;      // the list follows the drive again this long after it was scrolled by hand
 const FULL_HIDE_MS = 3000;
+const PICTURE_WAIT_MS = 10000;
 export const MARK_REACH_PX = 10;
 
 const ICONS = Object.freeze({
@@ -232,7 +233,7 @@ export function openDrivePlayer({
     line.setAttribute("aria-valuenow", String(Math.round(time)));
     line.setAttribute("aria-valuetext", $("[data-clock]").textContent);
 
-    const span = drive.spans.findLast((candidate) => candidate.start <= time);
+    const span = drive.spans.findLast((candidate) => candidate.start <= time && time <= candidate.end + 0.3);
     const mode = $("[data-mode]");
     mode.className = `drive-stage__mode is-${span?.level === SPAN.engaged ? "engaged" : span?.level === SPAN.steering ? "steering" : "manual"}`;
     mode.textContent = !span ? "" : span.level === SPAN.engaged ? getUIText("drive_span_engaged", "Cruise")
@@ -325,6 +326,13 @@ export function openDrivePlayer({
   function stopGlide() {
     cancelAnimationFrame(glideFrame);
     glideFrame = 0;
+  }
+
+  // A key pressed while the strip still rolls: the drive goes on from where the strip was.
+  function landGlide() {
+    if (!glideFrame) return;
+    stopGlide();
+    settle();
   }
 
   let peekTimer = 0;
@@ -441,18 +449,20 @@ export function openDrivePlayer({
   function toggle() {
     if (videos.state().playing) { videos.pause(); return; }
     if (time >= drive.duration - 0.2) seek(0, { play: true });
-    else if (videos.at().segment) videos.play();
+    else if (videos.at().segment && !videos.state().broken) videos.play();
     else seek(time, { play: true });
   }
 
-  // The scene leaves the player as it stands when the key is pressed; the drive waits behind the dialog.
-  async function hand(action) {
+  // The scene leaves the player as it stands on screen; the drive waits behind the dialog. After a jump the picture
+  // comes a moment later than the clock, and what is sent is what the driver saw.
+  async function hand(action, { seen = false } = {}) {
     if (busy) return;
-    const scene = sceneAround(drive, time);
-    if (!scene) return;
     busy = true;
     videos.pause();
     try {
+      if (seen) await videos.settled(PICTURE_WAIT_MS);
+      const scene = closed ? null : sceneAround(drive, time);
+      if (!scene) return;
       await leaveFull();
       await action({ ...scene, drive, length: videos.lengthOf(scene.item.segment) });
     } catch (error) {
@@ -465,8 +475,8 @@ export function openDrivePlayer({
   const actions = {
     close: () => close(),
     menu: () => hand((scene) => onMenu(scene, { close })),
-    send: () => hand(onSend),
-    share: () => hand(onShare),
+    send: () => hand(onSend, { seen: true }),
+    share: () => hand(onShare, { seen: true }),
     play: toggle,
     back: () => seek(time - STEP_S),
     forward: () => seek(time + STEP_S),
@@ -488,11 +498,11 @@ export function openDrivePlayer({
   root.addEventListener("click", (event) => {
     if (event.target === root) { close(); return; }
     const pressedKey = event.target.closest("[data-key]");
-    if (pressedKey) { stopGlide(); actions[pressedKey.dataset.key]?.(); return; }
+    if (pressedKey) { landGlide(); actions[pressedKey.dataset.key]?.(); return; }
     const chip = event.target.closest("[data-filter]");
     if (chip) { filter = chip.dataset.filter; paintDrive(); items.scrollTop = 0; return; }
     const row = event.target.closest("[data-event]");
-    if (row) { stopGlide(); jumpTo(drive.events[Number(row.dataset.event)]); return; }
+    if (row) { landGlide(); jumpTo(drive.events[Number(row.dataset.event)]); return; }
     if (event.target.closest("[data-stage]")) {
       if (isFull() && root.classList.contains("is-idle")) showControls();
       else toggle();
@@ -517,6 +527,7 @@ export function openDrivePlayer({
     }[event.key];
     if (!run) return;
     event.preventDefault();
+    landGlide();
     run();
   }
 

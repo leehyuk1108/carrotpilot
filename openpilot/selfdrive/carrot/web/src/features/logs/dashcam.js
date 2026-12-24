@@ -1233,6 +1233,7 @@ async function shareDashcamScene(scene) {
   return openClipShareSheet({
     segment: first.segment,
     nextSegment: lengths[1] ? segments[1] : "",
+    nextDuration: lengths[1],
     currentTime: scene.at - first.start,
     duration: lengths[0],
     length: DASHCAM_SCENE_SHARE_SECONDS,

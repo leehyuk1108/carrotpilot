@@ -1992,6 +1992,7 @@ window.CarrotTranslations.register("zh", {
     drive_hours: "{hours} 小时 {minutes} 分钟",
     drive_no_warnings: "没有警告",
     drive_wait_parked: "挂入 P 挡后会显示其余部分",
+    drive_unreadable: "有 {minutes} 分钟的日志无法读取",
     drive_read_failed: "无法读取日志，稍后重试。",
     drive_reading: "正在读取日志 {done}/{total}",
     drive_send_all: "发送整段行程",

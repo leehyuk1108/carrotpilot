@@ -37,7 +37,7 @@ from openpilot.system.manager.parked import web_allowed as _web_allowed
 from ...config import CARROT_STATE_DIR, DASHCAM_ROOT
 from ...services.params import HAS_PARAMS, Params
 from . import share_bundle as sb
-from .paths import cache_path, route_name, safe_segment, segment_index
+from .paths import cache_path, route_name, safe_segment, segment_index, take_from_cache
 
 SHARE_SERVER_URL = "https://hyuklee-server.tail815b6e.ts.net/clip"
 SHARES_PATH = os.path.join(CARROT_STATE_DIR, "clip_shares.json")
@@ -450,6 +450,8 @@ def player_timeline(segment: str, root: str, eofs: list[int]) -> tuple[list[floa
     path = next((p for p in paths() if os.path.isfile(p) and os.path.getsize(p) > 0), None)
   except OSError:
     path = None
+  if path:
+    take_from_cache(path)
   timeline = mp4_timeline(path) if path else None
   times, length = timeline or (None, None)
   if times is None or len(times) != len(eofs) or not 0 <= times[0] < 30 or (length or 0) > MAX_PLAYER_S:

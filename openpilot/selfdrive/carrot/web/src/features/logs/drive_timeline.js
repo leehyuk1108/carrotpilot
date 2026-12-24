@@ -46,7 +46,14 @@ export function buildDrive(payload) {
       duration,
       epoch: number(item.startEpoch),
       ready: Array.isArray(item.spans),
+      failed: item.error === true,
     }));
+    // The logs are read one by one, so a change right between two of them is in neither.
+    const [first, last] = [item.spans?.[0], spans[spans.length - 1]];
+    if (first && last && joined && previous.ready) {
+      const [was, is] = [last.level === SPAN.engaged, first[2] === SPAN.engaged];
+      if (was !== is) events.push({ kind: is ? "engage" : "disengage", start, end: start, segment: item.segment });
+    }
     (item.spans || []).forEach(([from, to, level]) => {
       const last = spans[spans.length - 1];
       if (last && last.level === level && start + from - last.end < 0.25) last.end = start + to;
@@ -75,6 +82,7 @@ export function buildDrive(payload) {
     events,
     duration: start,
     pending: number(payload?.pending),
+    failed: segments.filter((item) => item.failed).length,
     waiting: String(payload?.waiting || ""),
   });
 }
