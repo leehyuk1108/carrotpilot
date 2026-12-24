@@ -80,7 +80,7 @@ test("every step, code and phase the comma can report has words in every languag
       assert.ok(words[`pedal_cal_${key}_title`] && words[`pedal_cal_${key}_text`], `${language} ${key}`);
     }
     for (const key of ["check_rest", "check_full", "check_half"]) assert.ok(words[`pedal_cal_${key}_text`], `${language} ${key}`);
-    for (const key of ["unplug_car", "unplug_pedal", "unplug_box", "refit_car", "refit_pedal", "refit_box", "intro_scanner", "intro_time", "intro_write", "intro_check", "done_rest", "done_full",
+    for (const key of ["unplug_car", "unplug_pedal", "unplug_box", "refit_car", "refit_pedal", "refit_box", "intro_scanner", "intro_time", "intro_write", "intro_check", "done_rest", "done_full", "done_trial",
       ...["prepare", "stock", "connect", "raw", "write", "check"].map((group) => `group_${group}`)]) assert.ok(words[`pedal_cal_${key}`], `${language} ${key}`);
     const literal = [...read("js/pages/pedal_calibration.js").matchAll(/pedalCalText\("([a-z_]+)"/g), ...read("js/pages/pedal.js").matchAll(/pedalText\("(cal_[a-z_]+)"/g)].map((m) => m[1].replace(/^cal_/, ""));
     for (const key of literal) assert.ok(words[`pedal_cal_${key}`], `${language} ${key}`);
@@ -226,4 +226,13 @@ test("the pictures are SF Symbols the page has", () => {
   const have = vm.runInContext("Object.keys(PEDAL_CAL_SF)", ui.context);
   const used = [...source.matchAll(/pedalCalSymbol\("([0-9a-z.]+)"/g)].map((m) => m[1]);
   assert.deepEqual([...have].sort(), [...new Set(used)].sort());
+});
+
+test("a trial on a car with a verified firmware does not end with driving off", async () => {
+  const ui = page(at("codes", { busy: true, phase: "codes" }));
+  await ui.open();
+  await ui.show({ ...BASE, step: "done" });
+  assert.match(ui.text("pedalCalText"), /출발하세요/);
+  await ui.show({ ...BASE, step: "done", trial: true });
+  assert.match(ui.text("pedalCalText"), /주행하지 마세요/);
 });

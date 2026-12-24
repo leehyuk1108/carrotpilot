@@ -43,16 +43,21 @@ SLOPE = (0.7, 2.3)        # output per input count
 # The input at 0 V, as a share of the input at rest: 0 in a Traverse's pedal, -0.04 in a Bolt EUV's. A pedal that was not pressed
 # as far as the stock one would pass on more than the stock one, and shows here: at 90% of the way it is 0.1 higher.
 ZERO = (-0.08, 0.02)
-ABOVE = 4.                # steps over the stock pedal's most, where the output stops, whatever comes in
+# Counts per volt at the high sensor's input. The resistors on the board make it, not the driver: a press that stopped short, a foot
+# that rested on the pedal or a comma pedal still in between when the stock one was measured shows as a gain no board has. Seen so
+# far: 402 with a zero of -16 in BearTech's pedals for the Bolt (394 in a Bolt EUV), 619 with a zero of 0 in the Traverse's.
+BOARDS, BOARD_SPREAD = (400., 619.), 0.05
+VOLT = 255 / 5            # steps
+ABOVE = 3.                # steps over the stock pedal's most, where the output stops, whatever comes in
 # Only the low sensor goes further when it is shorted (255 steps, 2.3 times its most), and has to pass on as one: no press reads
-# like that. The high one has no such room (1.16 times), and a normal press must never be taken for it. Shorted alone it still
-# does not fit the low one, which the engine computer notices.
+# like that. The high one has no such room (1.16 times), and a normal press must never be taken for it. Shorted alone it does not
+# fit the low one, unless the pedal is at the floor, where it would read the same anyway.
 SHORTED_LOW = 1.7
 BINS = 12
 # How far the high sensor's input may be off a straight line against the low one's, as a share of the way. In a Bolt EUV's pedal the
 # low input sags by 7% towards the floor. The other way round it would be the high one, and halfway the car would see too much.
 BENT = (-0.12, 0.03)
-DEAD = 150                # counts of a pedal that is powered but not on the accelerator, which gives 380 or more
+DEAD = 110                # counts of a pedal that is powered but not on the accelerator, at most 57. On it the low sensor gives 170 or more.
 
 
 class CalError(Exception):
@@ -231,7 +236,9 @@ def fit(stock, raw, high_first=True):
   # Input counts run through zero with the volts, or one of the two presses did not go as far as the other.
   volts, zero = line([(stock['rest']['high'], highs[0]), (stock['full']['high'], highs[1])])
   if not inside(zero / highs[0], ZERO):
-    raise CalError('travel', f'input = {volts:.1f} * volts + {zero:.0f}')
+    raise CalError('travel', f'input = {VOLT * volts:.0f} * volts + {zero:.0f}')
+  if min(abs(VOLT * volts / board - 1) for board in BOARDS) > BOARD_SPREAD:
+    raise CalError('board', f'input = {VOLT * volts:.0f} * volts + {zero:.0f}')
   seen = curve([(pair[low], pair[high]) for pair in raw['pairs']], lows, highs)
   # The same foot positions. Were the pedal's press the shorter one, the line through zero still gives no more than the stock pedal.
   ends = ((highs[0], stock['rest']['high']), (highs[1], min(stock['full']['high'], stock['rest']['high'] * highs[1] / highs[0])))
@@ -255,7 +262,7 @@ def judge(stock, now):
   """The finished pedal against the stock one, from 'rest', 'half' and 'full'. {} when it fits, else what is off and by how much."""
   gain, offset = check_stock(stock)
   off = {}
-  for name, below, above in (('rest', 2., 2.), ('full', 6., 3.)):
+  for name, below, above in (('rest', 2., 2.), ('full', 6., ABOVE - 1)):   # at ABOVE it was cut off: pressed further than when it was measured
     miss = now[name]['high'] - stock[name]['high']
     if not -below <= miss <= above:
       off[name] = round(miss, 1)

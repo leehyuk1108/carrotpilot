@@ -108,6 +108,7 @@ function pedalCalView(value, failure = "", lost = false) {
     const { stock, check } = value.result || {};
     if (stock && check) view.list = ["rest", "full"].map((key) => pedalCalText(`done_${key}`, "", { stock: volts(stock[key].high), now: volts(check[key].high) }));
     if (codes?.length) view.note = pedalCalText("done_codes", "", { codes: codes.join(", ") });
+    if (value.trial) view.text = pedalCalText("done_trial");  // a car with a verified firmware
     view.next = pedalCalText("close");
     view.action = "close";
     return view;

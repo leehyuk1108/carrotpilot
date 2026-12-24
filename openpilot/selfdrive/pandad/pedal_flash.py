@@ -133,10 +133,11 @@ def unfit(session, record, car=None):
   of = session.get('car') or session.get('owner')
   car = car or of or record.get('car')
   if car and record.get('car') == car:
-    if record.get('image') not in pedal_cal.IMAGES:
+    if record.get('image') in pedal_cal.IMAGES:
+      if not record.get('checked'):
+        return True
+    elif record.get('state') == 'done':
       return False   # a verified one came after it
-    if not record.get('checked'):
-      return True
   return bool(session.get('touched') and of in (None, car) or car and car in session.get('left', ()))
 
 
@@ -238,6 +239,7 @@ class Link:
     self.queue = []
     self.car = {}
     self.of = None                     # fits()
+    self.inputs = float('-inf'), (0, 0)     # not older than this, the newest the pedal said
     self.entered = False               # the bootloader
     self.asked = self.erased = False   # to erase
 
@@ -259,6 +261,8 @@ class Link:
       data = bytes(data)
       if bus == self.bus and (address == BL_OUT and len(data) == 8 or address == SENSOR and sensor_ok(data)):
         self.queue.append((address, data))
+        if address == SENSOR:
+          self.inputs = since, struct.unpack('>HH', data[:4])
       elif bus == self.bus and address in (GEAR, ENGINE, *VIN) and len(data) == 8:
         self.car[address] = (since, data)
 
@@ -421,12 +425,16 @@ def _flash(panda, key, code, tell, mark, late, of):
   if panda.health()['safety_mode'] != mode:
     raise PedalError('panda', 'the panda does not allow it')
   tell('find')
+
+  def loose(inputs=None):
+    """A calibration is for the pedal on this accelerator. Others may be written on the harness box alone."""
+    return key in pedal_cal.IMAGES and min(inputs or link.inputs[1]) <= pedal_cal.DEAD
+
   try:
-    data, end = link.frame(SENSOR, 1.5), time.monotonic() + 1.5
-    while key in pedal_cal.IMAGES and min(struct.unpack('>HH', data[:4])) <= pedal_cal.DEAD:   # low at first: it averages
-      if time.monotonic() > end:
-        raise PedalError('absent', 'not on the accelerator')
-      data = link.frame(SENSOR, 1.5)
+    link.frame(SENSOR, 1.5)
+    end = time.monotonic() + 1.5
+    while loose() and time.monotonic() < end:   # low at first: it averages
+      link.frame(SENSOR, 1.5)
   except LinkLost:
     link.entered = link.wait_flasher(1.)
     if not link.entered:
@@ -435,6 +443,8 @@ def _flash(panda, key, code, tell, mark, late, of):
   def look():
     now = time.monotonic()
     code = 'stopped' if now > late else blocked(link.car, now)
+    if not code and not link.entered and (loose() or key in pedal_cal.IMAGES and now - link.inputs[0] > FRESH_S):
+      code = 'absent'
     if code:
       raise PedalError(code)
 
@@ -454,6 +464,10 @@ def _flash(panda, key, code, tell, mark, late, of):
     mark('unfinished')   # From here on the pedal may be left in its bootloader
     if not link.entered:
       link.check_car()
+      if key in pedal_cal.IMAGES:   # what the pedal says now, not what waited in the panda
+        link.queue.clear()
+        with suppress(LinkLost):
+          link.frame(SENSOR, 1.5)
       look()
       link.entered = True
       panda.can_send(COMMAND, ENTER, link.bus)
@@ -490,6 +504,8 @@ def _flash(panda, key, code, tell, mark, late, of):
   except LinkLost:
     raise PedalError('rejected' if link.wait_flasher(1.) else 'silent') from None
   mark('done')
+  if loose(tracks):
+    raise PedalError('absent', 'not on the accelerator any more')
   return tracks
 
 

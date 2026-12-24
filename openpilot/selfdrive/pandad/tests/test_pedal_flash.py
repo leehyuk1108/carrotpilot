@@ -1,5 +1,6 @@
 """The pedal flasher against a small model of the pedal's bootloader. The real bootloaders were run in an emulator (docs)."""
 from concurrent.futures import ThreadPoolExecutor
+import itertools
 import json
 import signal
 import struct
@@ -632,6 +633,21 @@ def test_a_calibration_needs_the_pedal_on_the_accelerator(monkeypatch, tmp_path)
   low = iter(range(0, 600, 20))                # it averages after the power came
   pedal, status = flash(lambda: (min(617, 2 * next(low, 600)), min(305, next(low, 600))))
   assert status['state'] == 'done' and pedal.erased
+  pedal = Pedal()                              # the car says all at once, the pedal only now and then
+  pedal.car, receive, last = lambda: car(vin=vin), pedal.can_recv, [0.]
+  def rare():
+    frames = receive()
+    if not pedal.log and pedal_flash.time.monotonic() - last[0] < .05:
+      return [frame for frame in frames if frame[0] != pedal_flash.SENSOR]
+    last[0] = pedal_flash.time.monotonic()
+    return frames
+  pedal.can_recv = rare
+  assert pedal_flash.flash(pedal, 'measure') and pedal.erased
+  seen = iter([(617, 305), (25, 57), (25, 57)])         # it was, a moment ago
+  pedal, status = flash(lambda: next(seen, (25, 57)))
+  assert status['code'] == 'absent' and not pedal.log and not pedal.erased
+  pedal, status = flash(lambda: (25, 57) if pedal_flash.read(pedal_flash.STATUS)['stage'] == 'check' else (617, 305))
+  assert (status['state'], status['code']) == ('error', 'absent') and pedal_flash.read(pedal_flash.RECORD)['state'] == 'done'
 
 
 def test_a_verified_firmware_ends_the_warning():
@@ -640,6 +656,7 @@ def test_a_verified_firmware_ends_the_warning():
   assert not pedal_flash.unfit(session, None, 'hers') and not pedal_flash.unfit({}, None)
   assert not pedal_flash.unfit(session, {'image': 'bolt-2022', 'state': 'done', 'car': 'mine'})
   assert pedal_flash.unfit(session, {'image': 'bolt-2022', 'state': 'done', 'car': 'hers'})
+  assert pedal_flash.unfit(session, {'image': 'bolt-2022', 'state': 'unfinished', 'car': 'mine'})      # not until it is on
   assert pedal_flash.unfit({}, {'image': 'measure', 'state': 'done', 'car': 'mine'}, 'mine')
   assert pedal_flash.unfit({'car': 'mine'}, {'image': 'fitted', 'state': 'unfinished', 'car': 'mine'})
   fitted = {'image': 'fitted', 'state': 'done', 'car': 'mine'}
@@ -649,38 +666,65 @@ def test_a_verified_firmware_ends_the_warning():
   assert pedal_flash.unfit(session, {**fitted, 'checked': True})      # it begins once more
 
 
-def synthetic(rest, travel, zero, stock_rest=0., stock_full=1., raw_rest=0., raw_full=1.):
-  """What the calibration measures of an accelerator (steps), with the foot at these shares of the way. zero: input at 0 V, share of rest."""
-  gain, out = 400 * (1 - zero) / rest, 0.082
+def synthetic(rest, travel, gain, zero, stock_rest=0., stock_full=1., raw_rest=0., raw_full=1.):
+  """What the calibration measures of an accelerator (steps), with the foot at these shares of the way. gain: counts per volt.
+  zero: the input at 0 V, as a share of the one at rest."""
+  out, gain = 0.082, gain / 51
+  zero = zero * gain * rest / (1 - zero)
   def stock(way): return {'high': rest + travel * way, 'low': (rest + travel * way) / 2}
-  def inputs(way): return 0.5 * gain * (rest + travel * way), gain * (rest + travel * way) + 400 * zero   # low, high
+  def inputs(way): return 0.5 * gain * (rest + travel * way), gain * (rest + travel * way) + zero   # low, high
   def raw(way):
     low, high = inputs(way)
     return {'high': out * high, 'low': out * low, 'x': [low, high]}
-  half = (raw_rest + raw_full) / 2
-  value = {'rest': raw(raw_rest), 'full': raw(raw_full), 'half': raw(half)}
-  value['pairs'] = [inputs(raw_rest + (raw_full - raw_rest) * step / 199) for step in range(200)]
+  value = {'rest': raw(raw_rest), 'full': raw(raw_full), 'half': raw((raw_rest + raw_full) / 2)}
+  value['pairs'] = [inputs(raw_rest + (raw_full - raw_rest) * step / 99) for step in range(100)]
   return {'rest': stock(stock_rest), 'full': stock(stock_full), 'half': stock((stock_rest + stock_full) / 2)}, value, inputs, out
 
 
 def test_how_much_stronger_wrong_feet_can_make_a_pedal():
-  worst = {}
-  for rest, travel in ((48., 163.), (51., 168.), (53., 166.)):   # Traverse, the simulated car, Bolt EUV
-    for zero in (0., -0.02, -0.04):
-      for stock_rest in (0., .01, .02, .03, .06):
-        for stock_full in (1., .95):
-          for raw_full in (1., .97, .94, .9, .85, .8, .7):
-            stock, raw, inputs, out = synthetic(rest, travel, zero, stock_rest, stock_full, 0., raw_full)
-            try:
-              table = pedal_cal.fit(stock, raw)['tables'][1]
-            except pedal_cal.CalError:
-              continue
-            wrong = (stock_rest > 0) + (raw_full < 1)
-            for way in (0., .1, .25, .5, .75, .9, 1.):
-              at = inputs(way)[1]
-              knot = int(at) >> 5
-              seen = out * (table[knot] + (table[knot + 1] - table[knot]) * (at - 32 * knot) / 32)
-              more = seen - (rest + travel * way)
-              assert seen < rest + travel + pedal_cal.ABOVE + 0.5       # never more than the floor gives
-              worst[wrong] = max(worst.get(wrong, 0.), more)
-  assert worst[0] < 1. and worst[1] < 7. and worst[2] < 25., worst
+  worst, fitted = {}, 0
+  cars = (48., 163.), (51., 168.), (53., 166.)
+  feet = (0., .01, .02, .035, .06), (1., .95), (0., .02), (1., .97, .95, .93, .91, .88, .81, .7)
+  for (rest, travel), spread, board, zero in itertools.product(cars, (.97, 1., 1.03), pedal_cal.BOARDS, (0., -.04, -.075)):
+    for stock_rest, stock_full, raw_rest, raw_full in itertools.product(*feet):
+      stock, raw, inputs, out = synthetic(rest, travel, spread * board, zero, stock_rest, stock_full, raw_rest, raw_full)
+      try:
+        table = pedal_cal.fit(stock, raw)['tables'][1]
+      except pedal_cal.CalError:
+        assert stock_rest or raw_rest or min(stock_full, raw_full) < 1       # a good press on a known board is never refused
+        continue
+      fitted += 1
+      wrong = (stock_rest > 0) + (stock_full < 1) + (raw_rest > 0) + (raw_full < 1)
+      for step in range(101):
+        at = inputs(step / 100)[1]
+        knot = int(at) >> 5
+        seen = out * (table[knot] + (table[knot + 1] - table[knot]) * (at - 32 * knot) / 32)
+        assert seen < rest + travel + 4                                      # never more than at the floor
+        worst[wrong] = max(worst.get(wrong, 0.), seen - (rest + travel * step / 100))
+  assert fitted > 200 and worst[0] < 1. and worst[1] < 12. and max(worst.values()) < 16., worst
+
+
+@pytest.mark.parametrize('stock, x, known', [
+  ((.941, 4.137), lambda volts: 618.6 * volts + .5, lambda x: ((1005 * x - 18720) / 1000 * 1.608e-3 + .0293)),     # Traverse
+  ((1.04, 4.29), lambda volts: 402 * volts - 16.2, lambda x: (1.545 * x + 25) * 1.61e-3)])                         # Bolt
+def test_the_firmwares_that_were_made_by_hand_come_out(stock, x, known):
+  """The two that drive in cars, from what was measured there."""
+  def at(way):
+    volts = stock[0] + (stock[1] - stock[0]) * way
+    return volts, x(volts)
+  def steps(volts): return {'high': 51 * volts, 'low': 25.5 * volts}
+  def raw(way): return {'high': .0821 * at(way)[1], 'low': .0821 * at(way)[1] / 2, 'x': [at(way)[1] / 2, at(way)[1]]}
+  ways = {'rest': 0., 'half': .5, 'full': 1.}
+  made = pedal_cal.fit({name: steps(at(way)[0]) for name, way in ways.items()},
+                       {**{name: raw(way) for name, way in ways.items()}, 'pairs': [raw(step / 199)['x'] for step in range(200)]})
+  for way in (0., .1, .3, .5, .7, .9, 1.):
+    volts, count = at(way)
+    out = made['tables'][1][int(count) >> 5] + (made['tables'][1][(int(count) >> 5) + 1] - made['tables'][1][int(count) >> 5]) * (count % 32) / 32
+    assert out * .0821 / 51 == pytest.approx(volts, abs=.02) and known(count) == pytest.approx(volts, abs=.06)
+
+
+def test_a_board_nobody_has_seen_is_not_fitted():
+  for gain in (300., 370., 440., 500., 580., 660.):
+    with pytest.raises(pedal_cal.CalError) as error:
+      pedal_cal.fit(*synthetic(51., 168., gain, -.03)[:2])
+    assert error.value.code == 'board'

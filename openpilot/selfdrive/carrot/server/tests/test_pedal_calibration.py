@@ -184,7 +184,8 @@ def test_it_goes_on_after_a_restart(monkeypatch):
   assert go(car, again)[0]['step'] == 'done'
   again.stop()
   # in a step that runs by itself it waits for the driver
-  pedal_cal.SESSION.write_text(json.dumps({**pedal_cal.session(), 'step': 'raw_full'}))
+  pedal_flash.write(pedal_flash.RECORD, {'image': 'measure', 'state': 'done', 'car': pedal_cal.session()['car']})
+  pedal_cal.SESSION.write_text(json.dumps({**pedal_cal.session(), 'step': 'raw_full', 'on': 'measure'}))
   third = cal.Calibration(car, car.connect, lambda: car.power)
   RUNNING.append(third)
   assert third.view()['error'] == {'code': 'paused'} and not third.view()['busy']
@@ -357,6 +358,7 @@ def test_a_pedal_that_was_never_pressed_to_the_floor_is_not_made_stronger(monkey
 def test_a_deeper_press_at_the_end_shows(monkeypatch):
   car, runner = make(monkeypatch)
   monkeypatch.setattr(pedal_cal, 'ZERO', (-1., 1.))           # were it not noticed before
+  monkeypatch.setattr(pedal_cal, 'BOARD_SPREAD', 1.)
   monkeypatch.setitem(cal.FLOOR, 'raw', 0.8)
   runner.act('start')
   view, _ = go(car, runner, change=lambda view: view['step'] == 'raw_full' and view.get('phase') == 'hold' and setattr(car, 'target', 0.92))
@@ -542,7 +544,7 @@ def test_wrong_feet_never_add_up_to_a_much_stronger_pedal(monkeypatch, rested, a
     more = over(car)
     assert more[0.] < 3.5 and max(more.values()) < 9., more
   else:
-    assert view['error']['code'] in ('rest', 'rest_high', 'travel')
+    assert view['error']['code'] in ('rest', 'rest_high', 'travel', 'board')
 
 
 def test_the_second_sensor_is_watched_while_the_pedal_moves(monkeypatch):
@@ -568,8 +570,8 @@ def test_a_foot_does_not_hide_a_pedal_in_between(monkeypatch, steps):
     car.plugged, car.rested = True, .03 if view['step'] in steps else 0.
   runner.act('start')
   view, _ = go(car, runner, change=foot)
-  assert (view['step'], view['error']['code'], car.flashed) == (('power_pedal', 'same_back', []) if steps else ('stock_rest', 'same', []))
-  assert runner.act('next' if steps else 'again') == '' and go(car, runner, 'measure', change=foot)[0]['step'] == 'measure'    # asked once
+  assert (view['step'], view['error']['code'], car.flashed) == ('stock_rest', 'same', [])
+  assert runner.act('again') == '' and go(car, runner, 'measure', change=foot)[0]['step'] == 'measure'    # asked once
 
 
 def test_a_pedal_on_the_harness_box_alone_is_not_flashed(monkeypatch):
@@ -737,12 +739,15 @@ def test_the_most_is_never_let_go(monkeypatch, learned, depth, zero):
     if view['step'] in ('raw_full', 'check_full') and view.get('phase') == 'hold':
       car.target = depth
   view, _ = go(car, runner, change=foot)
+  if (view['error'] or {}).get('code') == 'same':   # by chance as near: the driver says that it is off the car
+    assert runner.act('again') == ''
+    view, _ = go(car, runner, change=foot)
   car.rested = 0.
   if view['step'] == 'done':
-    more = over(car, (0., .25, .5, .75, .85, .9, .95, 1.))
-    assert more[1.] < 5. and max(more.values()) < (32. if learned > 50 else 16. if learned > 48 else 11.), more
+    more = over(car, (0., .25, .5, .75, .82, .85, .88, .9, .92, .94, .96, 1.))
+    assert more[1.] < 4.5 and max(more.values()) < 16., more
   else:
-    assert view['error']['code'] in ('rest', 'rest_high', 'travel')
+    assert view['error']['code'] in ('rest', 'rest_high', 'travel', 'board')
 
 
 def test_a_first_sensor_that_bends_is_noticed(monkeypatch):
@@ -816,3 +821,50 @@ def test_a_car_that_fails_its_first_look_does_not_hide_another(monkeypatch):
   assert runner.view()['touched']
   runner.act('start')
   assert pedal_cal.session()['touched'] is False and runner.view()['touched']      # the other one is not to blame
+
+
+# ***** and a fourth one *****
+
+@pytest.mark.parametrize('feet', [{'stock': .012}, {'power': .065, 'power_pedal': .065}, {'power_pedal': .03}, {}])
+def test_a_pedal_left_in_between_is_asked_about_whenever_the_foot_was_on(monkeypatch, feet):
+  car, runner = make(monkeypatch)
+  car.tables, frames = [[min(4095, 53 * knot) for knot in range(pedal_cal.KNOTS)]] * 2, car._frames
+  monkeypatch.setattr(car, '_frames', lambda seconds: [frame for frame in frames(seconds) if frame[1] != 0x201 or
+                                                       not runner.data['step'].startswith(('power_stock', 'stock'))])
+  def foot(view):
+    car.plugged = True
+    car.rested = feet.get(view['step'], feet.get('stock', 0.) if 'stock' in view['step'] else 0.)
+  runner.act('start')
+  view, _ = go(car, runner, change=foot)
+  assert view['error']['code'] in ('same', 'same_back') and not car.flashed
+
+
+def test_a_server_that_stops_right_after_the_flash_does_not_flash_twice(monkeypatch):
+  car, runner = make(monkeypatch)
+  runner.act('start')
+  go(car, runner, 'fitted')
+  while car.flashed != ['measure', 'fitted']:
+    time.sleep(0.002)
+  before = {**pedal_cal.session(), 'step': 'fitted'}
+  runner.stop()
+  pedal_cal.SESSION.write_text(json.dumps({**before, 'on': None}))
+  again = cal.Calibration(car, car.connect, lambda: car.power)
+  RUNNING.append(again)
+  assert again.view()['step'] == 'fitted' and again.act('again') == ''
+  assert again.view()['step'] == 'measure' and not again.view()['busy']      # what is on it now is not for measuring
+  pedal_cal.SESSION.write_text(json.dumps({**before, 'on': 'measure'}))      # nor when only the flasher noted it
+  third = cal.Calibration(car, car.connect, lambda: car.power)
+  RUNNING.append(third)
+  assert third.act('again') == '' and third.view()['step'] == 'measure'
+  assert go(car, third)[0]['step'] == 'done' and car.flashed == ['measure', 'fitted'] * 2
+
+
+def test_a_verified_one_that_broke_off_does_not_end_the_warning(monkeypatch):
+  car, runner = make(monkeypatch)
+  runner.act('start')
+  go(car, runner, 'raw_rest')
+  runner.stop()
+  pedal_flash.write(pedal_flash.RECORD, {'image': 'traverse-2022', 'state': 'unfinished', 'car': pedal_cal.session()['car']})
+  again = cal.Calibration(car, car.connect, lambda: car.power)
+  RUNNING.append(again)
+  assert again.view()['touched'] and again.act('again') == '' and again.view()['step'] == 'measure'
