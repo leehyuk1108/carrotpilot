@@ -2,6 +2,7 @@ import asyncio
 import itertools
 import json
 import os
+import struct
 import time
 import types
 
@@ -404,6 +405,40 @@ def test_the_deepest_moment_counts_and_not_the_average(monkeypatch, first):
 
   view, _ = go(car, runner, change=foot)
   assert view['step'] == 'check_half' and view['error']['code'] == 'mismatch' and 'deep' in json.loads(view['error']['detail'])
+
+
+def test_no_frame_of_the_deepest_press_is_lost(monkeypatch):
+  """Also one that comes while the dongle keeps the calibration waiting."""
+  car, runner = make(monkeypatch)
+  runner.data = {'step': 'check_full'}
+  runner.bus, runner.same, runner.heard = 0, 'check', time.monotonic()
+  deep = iter(range(2000, 2100))
+  def frames(seconds):
+    return car.pool.submit(lambda: [(time.monotonic(), pedal_flash.SENSOR, struct.pack('>HH', next(deep, 2100), 900) + bytes(2), 0)])
+  monkeypatch.setattr(runner.eyes, 'frames', frames)
+  runner.deepest = []
+  with runner.watching():
+    time.sleep(.2)
+  assert len(runner.deepest) == cal.OFTEN and runner.deepest[-1] == 2100
+
+
+def test_a_position_needs_the_pedals_word_all_the_time(monkeypatch):
+  car, runner = make(monkeypatch)
+  monkeypatch.setattr(cal, 'THIN_S', .03)
+  frames, last = car._frames, [0.]
+  def thin(seconds):
+    found = []
+    for frame in frames(seconds):
+      if frame[1] == pedal_flash.SENSOR and runner.data.get('step') == 'check_full':
+        if frame[0] - last[0] < .05:
+          continue
+        last[0] = frame[0]
+      found.append(frame)
+    return found
+  monkeypatch.setattr(car, '_frames', thin)
+  runner.act('start')
+  view, _ = go(car, runner)
+  assert (view['step'], view['error']['code'], view['touched']) == ('check_full', 'lost', True)
 
 
 @pytest.mark.parametrize('when', ['measure', 'check_half'])

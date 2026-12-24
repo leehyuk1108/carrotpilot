@@ -49,7 +49,8 @@ VIN = (0x514, 0x4e1)          # GM: characters 2 to 9 and 10 to 17, once a secon
 MIN_MV = 11000        # power for the pedal has to last, and nobody is to be left with an empty battery
 FRESH_S = 0.5         # they come 40 and 80 times a second
 REST_S = 3.           # until the foot is off the pedal
-REST_HOLD_S = 0.6     # that long: right after the power came, any pedal passes there on its way up
+REST_HOLD_S = 0.6     # that long, in every frame: right after the power came, any pedal passes there on its way up
+REST_GAP_S = 0.2      # and nobody knows what it gave in a longer silence
 SAME_REST = 0.06      # of what the pedal gives at rest: more off, and it is another one
 ENGINE_RPM = 100
 BL_IN, BL_OUT = 1, 2
@@ -248,6 +249,8 @@ class Link:
     self.car = {}
     self.of = None                     # fits()
     self.inputs = float('-inf'), (0, 0)     # not older than this, the newest the pedal said
+    self.rest = None                   # what it has to give without a foot
+    self.calm = None                   # from when to when it did, up to its newest frame
     self.entered = False               # the bootloader
     self.asked = self.erased = False   # to erase
 
@@ -265,14 +268,24 @@ class Link:
       if len(batch) < FULL:
         self.empty = now
         break
+    read = time.monotonic()
     for address, data, bus in frames:
       data = bytes(data)
       if bus == self.bus and (address == BL_OUT and len(data) == 8 or address == SENSOR and sensor_ok(data)):
         self.queue.append((address, data))
         if address == SENSOR:
           self.inputs = since, struct.unpack('>HH', data[:4])
+          if self.rest:
+            if any(abs(now - then) > SAME_REST * max(self.rest) for now, then in zip(self.inputs[1], self.rest, strict=True)):
+              self.calm = None
+            else:
+              self.calm = self.calm[0] if self.calm and read - self.calm[1] <= REST_GAP_S else read, since
       elif bus == self.bus and address in (GEAR, ENGINE, *VIN) and len(data) == 8:
         self.car[address] = (since, data)
+
+  def rested(self):
+    """The pedal that was measured gives what it gave."""
+    return not self.rest or self.calm is not None and self.calm[1] - self.calm[0] >= REST_HOLD_S
 
   def check_car(self, key=None):
     """In P, engine off, enough battery. With a key also that this is the car for that image."""
@@ -439,10 +452,6 @@ def _flash(panda, key, code, tell, mark, late, of, rest):
     """A calibration is for the pedal on this accelerator. Others may be written on the harness box alone."""
     return key in pedal_cal.IMAGES and min(inputs or link.inputs[1]) <= pedal_cal.DEAD
 
-  def at(rest):
-    """It passes its inputs on: the pedal that was measured gives what it gave."""
-    return all(abs(now - then) <= SAME_REST * max(rest) for now, then in zip(link.inputs[1], rest, strict=True))
-
   try:
     link.frame(SENSOR, 1.5)
     end = time.monotonic() + 1.5
@@ -458,6 +467,8 @@ def _flash(panda, key, code, tell, mark, late, of, rest):
     code = 'stopped' if now > late else blocked(link.car, now)
     if not code and not link.entered and (loose() or key in pedal_cal.IMAGES and now - link.inputs[0] > FRESH_S):
       code = 'absent'
+    if not code and not link.entered and not link.rested():
+      code = 'other_pedal'
     if code:
       raise PedalError(code)
 
@@ -479,14 +490,13 @@ def _flash(panda, key, code, tell, mark, late, of, rest):
       link.check_car()
       if key in pedal_cal.IMAGES:   # what the pedal says now, not what waited in the panda
         link.queue.clear()
+        link.rest = rest
         with suppress(LinkLost):
           link.frame(SENSOR, 1.5)
-          start = away = time.monotonic()
-          while rest and (now := time.monotonic()) - away < REST_HOLD_S:
-            if not at(rest):
-              away = now
-              if now - start > REST_S:
-                raise PedalError('other_pedal', f'{link.inputs[1]} instead of {rest}')
+          end = time.monotonic() + REST_S + REST_HOLD_S
+          while not link.rested():
+            if time.monotonic() > end:
+              raise PedalError('other_pedal', f'{link.inputs[1]} instead of {rest}')
             link.frame(SENSOR, 1.5)
       look()
       link.entered = True

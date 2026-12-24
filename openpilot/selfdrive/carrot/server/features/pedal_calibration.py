@@ -9,6 +9,7 @@ from collections import deque
 from contextlib import contextmanager
 from heapq import nlargest
 import hmac
+from itertools import pairwise
 import json
 import os
 from pathlib import Path
@@ -51,6 +52,7 @@ FULL_SAME = 3.        # two full presses
 REST_SAME = 2.
 SETTLE_S = 3.
 SILENT_S = 3.         # without an answer from the dongle
+THIN_S = 0.3          # so long without one of its 50 a second, and a position says too little about it
 GAP_S = 2.            # without a word from the pedal, and it may be another one
 LOST_S = 1.5          # without the car's gear and engine
 BACK_S = 75.          # until openpilot is back after a flash
@@ -408,6 +410,7 @@ class Calibration:
         self.heard = when
     if pairs:
       self.pedal_at, self.pair = pairs[-1][0], pairs[-1][1:]
+      self.deepest = nlargest(OFTEN, [*self.deepest, *(max(pair[1:]) for pair in pairs)])
     return pairs
 
   def still(self):
@@ -583,7 +586,7 @@ class Calibration:
     window, pairs = deque(), deque(maxlen=4000)
     answered = self.car_at = heard = time.monotonic()
     calm = last = None   # calm: since when the first sensor stands still, its least and its most, and how many
-    recent = deque(maxlen=2)
+    recent, thin = deque(maxlen=2), False
     stock = self.data['step'].startswith('stock')
     while True:
       self.alive()
@@ -594,7 +597,6 @@ class Calibration:
       now = time.monotonic()
       new = self.look(reading.result())
       pairs.extend(new)
-      self.deepest = nlargest(OFTEN, [*self.deepest, *(max(pair[1:]) for pair in new)])
       for pair in new:   # only on the way: a foot that rests somewhere adds nothing
         if not self.pairs or abs(pair[1] + pair[2] - sum(self.pairs[-1])) >= 4:
           self.pairs.append(pair[1:])
@@ -629,7 +631,7 @@ class Calibration:
       bottom = self.bottom if self.bottom is not None else tracks[0]
       if now - calm[0] > STUCK * HOLD_S and calm[3] > 2 * MIN_SAMPLES:
         if low <= calm[1] and calm[2] <= high:
-          raise CalError('curve', 'the second sensor does not stand still')
+          raise CalError('lost', 'too few frames') if thin else CalError('curve', 'the second sensor does not stand still')
         if bottom + 0.4 * self.travel < calm[1] < low:
           raise CalError('travel', f'{calm[1]} of {low:.0f}')
         if phase == 'release' and calm[2] > high:
@@ -651,12 +653,15 @@ class Calibration:
         inside = [pair for pair in pairs if start <= pair[0] <= stop]
         if inside:
           value['x'] = [sum(pair[index] for pair in inside) / len(inside) for index in (1, 2)]
-        return value
+        times = [start, *(pair[0] for pair in inside), min(stop, before + READ_S)]   # to where it was looked for
+        thin = self.data['step'].startswith(('raw', 'check')) and max(b - a for a, b in pairwise(times)) > THIN_S
+        if not thin:
+          return value
 
   relation, jump = None, 0.   # of the two sensors, and how far they were off it
   bottom, travel = None, TRAVEL
   pairs = deque(maxlen=PAIRS)
-  deepest = []           # counts of all presses of full(), whatever the averages became
+  deepest = []           # the highest counts in all presses of full(), whoever took them in, and whatever the averages became
 
   def rest(self, limits):
     self.bottom, self.pairs = None, deque(maxlen=PAIRS)
@@ -681,7 +686,8 @@ class Calibration:
       found.sort(key=lambda value: -value['high'])
       self.release(rest, min(1., 0.5 * len(found)))
       if len(found) > 1 and found[0]['high'] - found[1]['high'] <= FULL_SAME:
-        return {**found[0], **({'most': self.deepest[-1]} if self.deepest else {})}
+        averages = [max(value['x']) for value in found if 'x' in value]
+        return {**found[0], **({'most': max(self.deepest[-1], *averages)} if self.deepest else {})}
       if len(found) > 5:
         raise CalError('full')
 

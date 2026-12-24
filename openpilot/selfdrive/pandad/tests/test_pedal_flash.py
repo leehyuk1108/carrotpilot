@@ -725,6 +725,35 @@ def test_the_finished_one_goes_only_onto_the_pedal_that_was_measured(monkeypatch
     return int(305 * now), int(617 * now)
   pedal, status = flash(rising, [200, 381])
   assert status['code'] in ('other_pedal', 'absent') and not pedal.log and not pedal.erased
+  clock, real = Clock(), pedal_flash.time
+  monkeypatch.setattr(pedal_flash, 'time', clock)
+  def one(values):
+    """50 a second by the clock. values: seconds since the first -> what it gives, or None when it says nothing."""
+    save(raw={'rest': {'x': [305., 617.]}})
+    pedal, sent = Pedal(), []
+    pedal.car, receive, first = lambda: car(vin=vin), pedal.can_recv, clock.now
+    def can_recv():
+      if pedal.loader or pedal.erased:
+        return receive()
+      now = values(clock.now - first)
+      if now is None or sent and clock.now - sent[-1] < .02:
+        return pedal.car()
+      sent.append(clock.now)
+      pedal.inputs = lambda: now
+      return receive()
+    pedal.can_recv = can_recv
+    assert pedal_flash.ask('fitted')
+    job = pedal_flash.request()
+    assert pedal_flash.take(job)
+    pedal_flash.run(job, ['serial'], lambda serial: pedal)
+    return pedal_flash.read(pedal_flash.STATUS).get('code'), pedal.erased
+  same, other = (305, 617), (200, 381)
+  assert one(lambda t: same) == (None, [1])
+  for silent in (.3, .8, 1.2):   # time nobody saw is no time it was the same
+    assert one(lambda t, silent=silent: None if t % (silent + .1) < silent else other) == ('other_pedal', [])
+  assert one(lambda t: None if t % .5 < .3 else same)[1] == []   # never long enough in one piece
+  assert one(lambda t: other if t % .4 < .02 else same) == ('other_pedal', [])
+  monkeypatch.setattr(pedal_flash, 'time', real)
   foot = iter(range(400, 0, -2))
   def lifted():
     more = next(foot, 0)
