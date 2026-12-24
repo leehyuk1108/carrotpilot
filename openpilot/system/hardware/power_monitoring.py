@@ -5,7 +5,7 @@ from openpilot.common.params import Params
 from openpilot.system.hardware import HARDWARE
 from openpilot.common.swaglog import cloudlog
 from openpilot.system.statsd import statlog
-from openpilot.system.hardware.automatic_shutdown import LOW_VOLTAGE_MV, MAX_SAMPLE_AGE_S, low_voltage_mv
+from openpilot.system.hardware.automatic_shutdown import LOW_VOLTAGE_MV, MAX_SAMPLE_AGE_S, jetson_disk_running, low_voltage_mv
 
 CAR_VOLTAGE_LOW_PASS_K = 0.011 # LPF gain for 45s tau (dt/tau / (dt/tau + 1))
 
@@ -20,6 +20,9 @@ LOW_VOLTAGE_CONFIRMATION_S = 10.0
 # the moment the offroad screen came up, and on every power-up (a reported symptom, 2026-11-16).
 DELAY_SHUTDOWN_TIME_S = 300
 MIN_ON_TIME_S = 3600
+# The timer waits this much longer for a Jetson SSD that is being made: over LTE its download takes up to three hours. The low voltage
+# shutdown does not wait.
+JETSON_DISK_MAX_S = 4 * 3600
 
 class PowerMonitoring:
   def __init__(self):
@@ -140,7 +143,8 @@ class PowerMonitoring:
     now = time.monotonic()
     offroad_time = now - offroad_timestamp
     max_time_offroad_s = max(self.params.get_int("MaxTimeOffroadMin") * 60, DELAY_SHUTDOWN_TIME_S)
-    if offroad_time > max_time_offroad_s and (started_seen or now > MIN_ON_TIME_S):
+    if (offroad_time > max_time_offroad_s and (started_seen or now > MIN_ON_TIME_S) and
+        (offroad_time > max_time_offroad_s + JETSON_DISK_MAX_S or not jetson_disk_running())):
       return "offroad_timeout"
     low_car_battery = (in_car and self.low_voltage_since is not None and
                        self.last_voltage_measurement is not None and

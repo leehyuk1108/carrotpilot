@@ -246,6 +246,24 @@ def test_continues_after_an_interruption(image):
   assert len(image.requests) == 9 - len(done)  # Only what was missing.
 
 
+def test_an_unfinished_ssd_is_not_shown_as_an_empty_one(image):
+  """From the erasing until the last write it has no table. The owner of a Bolt read "no partitions" as a failure."""
+  release = image.source.release
+  assert 'unfinished' not in disk.contents(image.path.read_bytes()[:layout.HEAD], release)
+  job = image.job()
+  job.write()
+  job.device.close()
+  head = image.path.read_bytes()[:layout.HEAD]
+  assert disk.contents(head, release) == {'table': 'none', 'jetson': False, 'partitions': [], 'unfinished': True, 'resumes': True}
+  for other in (None, {**release, 'version': 'another'}, {**release, 'manifest': 'f' * 64}):
+    found = disk.contents(head, other)
+    assert found['unfinished'] and not found['resumes']
+  assert 'unfinished' not in disk.contents(b'\xeb\x76\x90EXFAT   ' + head[11:], release)  # Formatted since then, without a table
+  # A table that somebody made since then is what counts.
+  table, _ = layout.build(PARTITIONS, 1 << 34, LINUX, {p['number']: p['guid'] for p in PARTITIONS})
+  assert 'unfinished' not in disk.contents(table[:disk.MARKER_AT] + head[disk.MARKER_AT:], release)
+
+
 def test_another_image_or_a_finished_disk_starts_from_the_beginning(image):
   job = image.job()
   job.write()
@@ -1628,6 +1646,83 @@ def test_network_missing():
   def command(*args, **_):
     raise RuntimeError
   assert disk.network(command) == 'none'
+
+
+@pytest.fixture
+def service(prepared, monkeypatch, tmp_path):
+  """execute() itself, on a file instead of a disk."""
+  found = prepared.image
+  Manager(monkeypatch, tmp_path)
+  monkeypatch.setattr(disk, 'STATE', prepared.state)
+  monkeypatch.setattr(disk, 'STATUS', tmp_path / 'status.json')
+  monkeypatch.setattr(disk, 'LOCK', tmp_path / 'lock')
+  monkeypatch.setattr(disk, 'load_release', lambda: found.source.release)
+  monkeypatch.setattr(disk, 'source_for', lambda release: found.source)
+  number = found.path.stat().st_rdev
+  info = {**INFO, 'number': f'{disk.os.major(number)}:{disk.os.minor(number)}'}
+  monkeypatch.setattr(disk, 'choose', lambda name, token: info)
+  monkeypatch.setattr(disk, 'describe', lambda name: info)
+  monkeypatch.setattr(disk, 'fingerprint', lambda *_: 'b' * 32)
+  monkeypatch.setattr(disk, 'detach', lambda *_: None)
+  monkeypatch.setattr(disk, 'smallest_disk', lambda manifest: 0)
+  device = disk.Device
+  monkeypatch.setattr(disk, 'Device', lambda path, *args, **kw: device(found.path, writable=True))
+  monkeypatch.setattr(disk.remember, '__defaults__', (contextlib.nullcontext,))
+
+  class Job(disk.Job):
+    def __init__(self, *args, **kw):
+      super().__init__(*args, link=lambda: 'wifi', sleep=lambda s: pytest.fail('nothing to wait for'), **kw)
+  monkeypatch.setattr(disk, 'Job', Job)
+  car = disk.Car
+  monkeypatch.setattr(disk, 'Car', lambda in_p, **kw: car(in_p, off=lambda: True, **kw))
+  monkeypatch.setattr(disk.signal, 'signal', lambda *_: None)
+  found.last = prepared.state / disk.LAST
+  found.go = lambda: disk.execute('sdz', 'b' * 32, 'wifi', version=found.source.release['version'])
+  return found
+
+
+def test_a_job_that_a_power_cut_ended_is_still_known_afterwards(service, monkeypatch):
+  seen = []
+  monkeypatch.setattr(disk.Job, 'write', lambda job: seen.append(json.loads(service.last.read_text())))
+  monkeypatch.setattr(disk.Job, 'verify', lambda job: None)
+  monkeypatch.setattr(disk, 'finish', lambda *_, **__: 'disk-1')
+  service.go()
+  assert seen[0]['state'] == 'running' and seen[0]['disk'] == {k: INFO[k] for k in ('vendor', 'model', 'size')} and seen[0]['at'] > 1e9
+  assert not service.last.exists()  # Finished: nothing to tell any more.
+
+
+def test_a_job_that_erased_nothing_leaves_nothing_to_tell(service, monkeypatch):
+  monkeypatch.setattr(disk, 'smallest_disk', lambda manifest: 1 << 60)
+  with pytest.raises(SystemExit):
+    service.go()
+  assert json.loads(disk.STATUS.read_text())['code'] == 'small' and not service.last.exists()
+
+
+def test_the_reason_of_a_failed_job_is_kept_and_only_the_owners_stop_removes_it(service, monkeypatch):
+  def lost(job):
+    raise disk.DiskError('lost')
+  monkeypatch.setattr(disk.Job, 'write', lost)
+  with pytest.raises(SystemExit):
+    service.go()
+  kept = json.loads(service.last.read_text())
+  assert kept['state'] == 'error' and kept['code'] == 'lost' and json.loads(disk.STATUS.read_text())['code'] == 'lost'
+
+  def stopped(job):
+    raise disk.Cancelled
+  monkeypatch.setattr(disk.Job, 'write', stopped)
+  service.go()   # systemd stops it like this when the comma turns off, too
+  assert json.loads(service.last.read_text())['state'] == 'running'
+  monkeypatch.setattr(disk, 'running', lambda: True)
+  monkeypatch.setattr(disk, 'run', lambda *_, **__: None)
+  disk.cancel()
+  assert not service.last.exists()
+
+
+def test_a_full_or_read_only_data_partition_does_not_stop_a_job(service, monkeypatch, tmp_path):
+  (tmp_path / 'file').write_text('')
+  monkeypatch.setattr(disk, 'STATE', tmp_path / 'file' / 'state')
+  disk.remember({'state': 'running'})
+  disk.remember(None)
 
 
 def test_status_words_exist_for_every_code():

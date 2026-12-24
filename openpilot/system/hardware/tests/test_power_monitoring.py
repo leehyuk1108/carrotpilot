@@ -2,7 +2,8 @@ import pytest
 
 from openpilot.common.params import Params
 from openpilot.system.hardware.power_monitoring import PowerMonitoring, CAR_BATTERY_CAPACITY_uWh, \
-                                                CAR_CHARGING_RATE_W, VBATT_PAUSE_CHARGING, LOW_VOLTAGE_CONFIRMATION_S
+                                                CAR_CHARGING_RATE_W, VBATT_PAUSE_CHARGING, LOW_VOLTAGE_CONFIRMATION_S, \
+                                                JETSON_DISK_MAX_S
 
 # Create fake time
 ssb = 0.
@@ -343,3 +344,20 @@ class TestPowerMonitoring:
     for elapsed in (1., 10., 100.):
       clock.return_value = elapsed
       assert not pm.should_shutdown(False, True, 0., False)
+
+  def test_the_timer_waits_for_an_ssd_but_not_forever_and_low_voltage_does_not_wait(self, mocker):
+    self.params.put_int("MaxTimeOffroadMin", 60)
+    making = mocker.patch("openpilot.system.hardware.power_monitoring.jetson_disk_running", return_value=True)
+    pm = PowerMonitoring()
+    clock = mocker.patch("time.monotonic", return_value=3601.)
+    assert pm.shutdown_reason(False, True, 0., True) is None
+    making.return_value = False
+    assert pm.shutdown_reason(False, True, 0., True) == "offroad_timeout"
+    making.return_value = True
+    clock.return_value = 3600. + JETSON_DISK_MAX_S
+    assert pm.shutdown_reason(False, True, 0., True) is None
+    clock.return_value += 1.
+    assert pm.shutdown_reason(False, True, 0., True) == "offroad_timeout"
+    pm = PowerMonitoring()
+    confirmed_voltage(pm, mocker, 10800)
+    assert pm.shutdown_reason(False, True, 0., True) == "low_voltage"

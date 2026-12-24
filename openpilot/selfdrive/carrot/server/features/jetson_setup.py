@@ -22,6 +22,7 @@ ACTIONS = {'disk-start': ('disk', 'start', {'disk', 'token', 'version', 'metered
            'image-get': ('image', 'get', {'version'}), 'image-stop': ('image', 'stop', set()), 'image-delete': ('image', 'delete', set())}
 RELEASE = ROOT / 'tools/jetlink/jetson_image.json'
 FRESH = 600
+LAST_DAYS = 7
 LOCK_KEY = 'hl_jetson_setup_lock'
 
 
@@ -60,9 +61,25 @@ def read(path):
     return None
 
 
+def last():
+  """The SSD job from before the comma was off. Its report was in memory, and the SSD it left has no partitions: without this
+  the owner sees an empty SSD and no reason."""
+  value = read(STATE / 'disk-last.json')
+  try:
+    if not value or abs(time.time() - value['at']) > LAST_DAYS * 86400:  # noqa: TID251 - over a restart
+      return None
+    if value['state'] == 'running':
+      return {**value, 'state': 'error', 'code': 'power'}
+    return value if value['state'] == 'error' else None
+  except (KeyError, TypeError):
+    return None
+
+
 def job(tool, proc=Path('/proc')):
   """The service's own report. A service that is gone cannot still be running."""
   value = read(STATUS[tool])
+  if tool == 'disk' and not STATUS[tool].exists():
+    return last()
   if value and value.get('state') in ('running', 'paused'):
     pid = value.get('pid')
     # The first report comes from the starter. The service replaces it as soon as it runs.

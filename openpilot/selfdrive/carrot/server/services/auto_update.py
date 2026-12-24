@@ -131,6 +131,13 @@ class AutoRebootCondition:
     return now - self.ready_since >= self.ready_delay
 
 
+def _jetson_disk_running() -> bool:
+  """A Jetson SSD being made waits for nobody: the reboot comes after it."""
+  from openpilot.system.hardware.automatic_shutdown import jetson_disk_running
+
+  return jetson_disk_running()
+
+
 def _request_reboot() -> None:
   from openpilot.common.params import Params
 
@@ -328,7 +335,7 @@ async def _wait_for_auto_reboot(initial_mode: str, updated_head: str) -> None:
       gear_shifter=gear_shifter,
       device_state_valid=device_state_valid,
       device_started=device_started,
-    ):
+    ) and not _jetson_disk_running():
       state = read_auto_update_state()
       if state.get("reboot_requested_head") == updated_head:
         _record_error(

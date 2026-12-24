@@ -156,6 +156,24 @@ def test_a_job_whose_process_is_gone_is_not_shown_as_running(paths):
   assert setup.job('disk', paths) is None
 
 
+def test_a_job_that_the_comma_turned_off_in_is_told_after_it_is_on_again(paths):
+  kept = setup.STATE / 'disk-last.json'
+  assert setup.job('disk', paths) is None
+  value = {'state': 'running', 'disk': {'model': 'SSD'}, 'version': '1', 'at': time.time() - 3600}  # noqa: TID251
+  kept.write_text(json.dumps(value))
+  assert setup.job('disk', paths)['code'] == 'power' and setup.job('disk', paths)['state'] == 'error'
+  assert setup.job('update', paths) is None
+  kept.write_text(json.dumps({**value, 'state': 'error', 'code': 'lost'}))
+  assert setup.job('disk', paths)['code'] == 'lost'
+  for other in ({**value, 'at': time.time() - 8 * 86400}, {**value, 'at': None}, {'state': 'running'}, {**value, 'state': 'done'}, [1]):  # noqa: TID251
+    kept.write_text(json.dumps(other))
+    assert setup.job('disk', paths) is None
+  # What this start of the comma knows comes first.
+  kept.write_text(json.dumps(value))
+  setup.STATUS['disk'].write_text(json.dumps({'state': 'cancelled', 'updated': time.monotonic()}))
+  assert setup.job('disk', paths)['state'] == 'cancelled'
+
+
 def test_an_answer_from_before_a_comma_update_is_not_fresh(paths, monkeypatch):
   monkeypatch.setattr(setup, 'commit', lambda: 'b' * 40)
   value = {'jetson': {'blockers': [], 'model': 'Orin NX'}, 'needed': True, 'for': 'b' * 40, 'time': time.monotonic()}

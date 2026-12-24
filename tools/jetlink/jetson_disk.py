@@ -35,6 +35,7 @@ RELEASE = Path(__file__).with_name('jetson_image.json')
 FILES = 'https://github.com/leehyuk1108/carrotpilot/releases/download/jetson-image-{version}/'  # Public: every comma can make a disk.
 STATE = Path('/data/hl-jetson')
 STATUS = Path('/dev/shm/hl-jetson-disk.json')
+LAST = 'disk-last.json'  # In STATE: a job that did not finish, for after a power cut
 LOCK = Path('/run/hl-jetson-disk.lock')
 WORK = Path('/run/hl-jetson-disk')
 UNIT = 'hl-jetson-disk'
@@ -131,8 +132,15 @@ def busy(name, mounts='/proc/mounts', swaps='/proc/swaps', sys_root=SYS):
   return any(any(folder.iterdir()) for folder in [block / 'holders', *block.glob(name + '*/holders')] if folder.is_dir())
 
 
-def contents(head):
-  """What the owner is about to lose, as far as the partition table says."""
+def attempt(release):
+  """What an SSD holds instead of a table from the erasing until the very end."""
+  value = json.dumps({'version': release['version'], 'manifest': release['manifest']}).encode()
+  return (MARKER + struct.pack('<I', len(value)) + value).ljust(PAGE, b'\0')
+
+
+def contents(head, release=None):
+  """What the owner is about to lose, as far as the partition table says. An unfinished SSD has no table: without a word
+  about it, it looks like one that is empty or broken."""
   found = layout.parse(head)
   if found:
     names = [p['name'] for p in found['partitions']]
@@ -140,6 +148,10 @@ def contents(head):
     return {'table': 'gpt', 'jetson': 'APP' in names and 'A_kernel' in names,
             'partitions': [{'name': p['name'], 'type': p['type'], 'size': (p['end'] - p['start'] + 1) * sector} for p in found['partitions']]}
   old = layout.mbr_partitions(head)
+  # Everything in front of the marker was erased together with it. Anything there now is from someone else.
+  if not any(head[:MARKER_AT]) and head[MARKER_AT:MARKER_AT + len(MARKER)] == MARKER:
+    return {'table': 'none', 'jetson': False, 'partitions': [], 'unfinished': True,
+            'resumes': bool(release) and head[MARKER_AT:MARKER_AT + PAGE] == attempt(release)}
   return {'table': 'mbr' if old else 'none', 'jetson': False,
           'partitions': [{'name': '', 'type': p['type'], 'size': p['sectors'] * layout.SECTOR} for p in old]}
 
@@ -614,8 +626,7 @@ class Job:
   # -- Pieces
 
   def marker(self):
-    value = json.dumps({'version': self.source.release['version'], 'manifest': self.source.release['manifest']}).encode()
-    return (MARKER + struct.pack('<I', len(value)) + value).ljust(PAGE, b'\0')
+    return attempt(self.source.release)
 
   def resumable(self):
     return self.device.read(MARKER_AT, PAGE) == self.marker()
@@ -1085,6 +1096,23 @@ def save_status(value):
   temporary.replace(STATUS)
 
 
+def remember(value, owner=as_comma):
+  """The status is in memory and gone after a restart of the comma. The page would then show an SSD without anything on it and
+  no reason. None forgets it."""
+  path = STATE / LAST
+  with contextlib.suppress(OSError, LookupError), owner():  # Never a reason to stop the job
+    if value is None:
+      path.unlink(missing_ok=True)
+      return
+    STATE.mkdir(mode=0o700, exist_ok=True)
+    temporary = path.with_suffix('.tmp')
+    with temporary.open('w') as stream:
+      stream.write(json.dumps({**value, 'at': time.time()}))  # noqa: TID251 - read after a restart
+      stream.flush()
+      os.fsync(stream.fileno())
+    temporary.replace(path)
+
+
 def source_for(release):
   from openpilot.selfdrive.modeld.jetlink import orin_download as download
   source = Source(release, lambda url: download._open(url, check=source.allowed), image_store.Store(writer=image_store.SSD))
@@ -1093,7 +1121,7 @@ def source_for(release):
 
 def look(sys_root=SYS):
   """Every USB disk with what it holds. Opens them for reading only."""
-  found = []
+  found, release = [], load_release()
   for disk in disks(sys_root):
     entry = {key: disk[key] for key in ('name', 'vendor', 'model', 'size', 'speed', 'read_only')}
     try:
@@ -1102,7 +1130,7 @@ def look(sys_root=SYS):
         head = device.read(0, layout.HEAD)
       finally:
         device.close()
-      entry.update(contents=contents(head), token=fingerprint(disk, head), busy=busy(disk['name'], sys_root=sys_root))
+      entry.update(contents=contents(head, release), token=fingerprint(disk, head), busy=busy(disk['name'], sys_root=sys_root))
     except (DiskError, ValueError) as error:
       entry.update(error=str(error))
     found.append(entry)
@@ -1180,6 +1208,7 @@ def start(body):
 
 def cancel():
   run('systemctl', 'stop', UNIT, timeout=150)
+  remember(None)  # Here and not in the job: a comma that turns off stops the job the same way.
   return {'stopped': True}
 
 
@@ -1192,7 +1221,7 @@ def only_one():
 
 def execute(name, token, data, in_p_at=None, version=None):
   """The transient service itself."""
-  job, device = None, None
+  job, device, begun = None, None, False
   with only_one(), Car(in_p_at is not None, in_p_at=in_p_at) as car:  # In this order: a second one must not end the first one's request.
     try:
       release = load_release()
@@ -1214,6 +1243,8 @@ def execute(name, token, data, in_p_at=None, version=None):
       signal.signal(signal.SIGTERM, stop)
       signal.signal(signal.SIGINT, stop)
       job.prepare()
+      begun = True  # From here on the SSD can end up without a table.
+      remember({'disk': {k: disk[k] for k in ('vendor', 'model', 'size')}, 'version': version, 'state': 'running'})
       job.write()
       job.verify()
       paired = finish(job, path, STATE)
@@ -1221,6 +1252,7 @@ def execute(name, token, data, in_p_at=None, version=None):
       detach(disk)
       image_store.Store().cancel()  # A download that still runs has no use any more.
       job.publish('done', force=True, paired=paired)
+      remember(None)
     except Cancelled:
       job.reason = None
       job.publish('cancelled', force=True)
@@ -1231,7 +1263,10 @@ def execute(name, token, data, in_p_at=None, version=None):
       if job is not None:
         base = {'disk': {k: job.disk[k] for k in ('vendor', 'model', 'size')}, 'version': job.source.release['version'], 'stage': job.stage,
                 'done': job.done, 'total': job.total}
-      save_status({**base, 'state': 'error', 'code': code, 'detail': detail[-300:]})
+      failed = {**base, 'state': 'error', 'code': code, 'detail': detail[-300:]}
+      save_status(failed)
+      if begun:
+        remember(failed)
       raise SystemExit(1) from error
     finally:
       if device is not None:
