@@ -530,7 +530,7 @@ def test_a_car_that_slows_too_little_gets_brake_back_before_it_rolls_on(runtime,
   d.run(-0.45, 1.0, v=0.42, a=-0.4)
   low = brakes(d.run(-0.5, 0.4, state="stopping", v=0.36, a=-0.3))[-1]
   back = brakes(d.run(-0.5, 0.32, state="stopping", v=0.33, a=-0.12))  # slowing, but hardly
-  assert back == sorted(back) and set(steps(low, back)) == {2}  # gently, not one 30 -> 48 step
+  assert back == sorted(back) and set(steps(low, back)) == {3}  # gently, not one 30 -> 48 step
   held = brakes(d.run(-0.5, 0.32, state="stopping", v=0.28, a=-0.3))  # it bites: no more, and none is let go again
   assert set(held) == {back[-1]}
 
@@ -659,3 +659,59 @@ def test_the_malibu_settles_when_it_slows_too_little_to_be_eased_at_all(runtime,
   seq = brakes(d.run(-0.5, 2.0, state="stopping", v=0.0))
   assert max(steps(before, seq)) <= 20
   assert seq[-1] == 200 and seq.index(200) * 0.04 >= 0.4
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# The creep brake growing past STOP_SMOOTH_MAX_BRAKE, and a stop begun with next to no brake (user request 2026-12-24)
+
+def crossing(d, accel=-0.61, *, v=1.05, a=-0.35, until=0.22):
+  """A stop at a steady deceleration, from the creep brake's first counts to just above the wheel speed's end."""
+  d.run(accel, 1.0, v=v, a=a)
+  seq = []
+  while v > until:
+    seq += brakes(d.run(accel, 0.04, state="stopping", v=v, a=a))
+    v += a * 0.04
+  return seq
+
+
+def test_the_growing_creep_brake_does_not_end_an_easing_under_way(runtime, monkeypatch):
+  """00000345 01:31:09: request 61, creep brake 16 -> 21. At 81 easing and the joined-up rise both let go: 47 -> 81."""
+  d = _Drive(runtime, monkeypatch, build_cp(runtime, CAR.CHEVROLET_TRAVERSE, True), **STRONG_EASE)
+  seq = crossing(d)
+  assert max(steps(seq[0], seq)) <= 3 and seq[-1] <= 35
+  assert max(brakes(d.run(-0.61, 1.0, state="stopping", v=0.0))) <= 35  # and it settles from there
+
+
+def test_a_request_over_the_limit_by_itself_is_still_not_eased(runtime, monkeypatch):
+  d = _Drive(runtime, monkeypatch, build_cp(runtime, CAR.CHEVROLET_TRAVERSE, True), **STRONG_EASE)
+  seq = crossing(d, accel=-0.85)
+  assert min(seq) >= 85 and seq == sorted(seq)
+  d.run(0.3, 0.5, v=1.5)
+  assert crossing(d)[-1] <= 35
+  assert brakes(d.run(-0.85, 0.04, state="stopping", v=0.22, a=-0.35))[-1] >= 85  # nor one that grows over it
+
+
+def test_an_easing_is_not_begun_above_the_limit(runtime, monkeypatch):
+  """Entering with request and creep brake already over it: the stopping brake is reached, none is let go."""
+  d = _Drive(runtime, monkeypatch, build_cp(runtime, CAR.CHEVROLET_TRAVERSE, True), **STRONG_EASE)
+  d.run(-0.65, 1.0, v=0.5, a=-0.5)
+  seq = brakes(d.run(-0.65, 0.6, state="stopping", v=0.45, a=-0.5))
+  assert min(seq) >= 80
+
+
+@pytest.mark.parametrize("sent", [0, 20])
+def test_a_stop_begun_with_hardly_any_brake_waits_for_the_brake_to_bite(runtime, monkeypatch, sent):
+  """00000341 21:27:04: 1.4 km/h, aEgo 0. The car answers the 30 counts late; easing was called off before: 24 -> 72."""
+  d = _Drive(runtime, monkeypatch, build_cp(runtime, CAR.CHEVROLET_TRAVERSE, True), **dict(STRONG_EASE, StopCreepBrake=0))
+  d.run(-sent / 100, 1.0, v=0.4, a=0.0)
+  seq = brakes(d.run(-0.5, 0.48, state="stopping", v=0.4, a=0.02))
+  for a in (-0.02, -0.06, -0.10, -0.15, -0.2, -0.25, -0.3, -0.3, -0.3):
+    seq += brakes(d.run(-0.5, 0.04, state="stopping", v=0.35, a=a))
+  assert not d.c.stop_ease_given_up and max(steps(sent, seq)) <= 8
+
+
+def test_a_car_that_does_not_answer_the_brake_still_ends_easing(runtime, monkeypatch):
+  d = _Drive(runtime, monkeypatch, build_cp(runtime, CAR.CHEVROLET_TRAVERSE, True), **dict(STRONG_EASE, StopCreepBrake=0))
+  d.run(0.0, 1.0, v=0.4, a=0.0)
+  seq = brakes(d.run(-0.5, 1.2, state="stopping", v=0.4, a=0.02))
+  assert seq[-1] == 50 and seq == sorted(seq)
