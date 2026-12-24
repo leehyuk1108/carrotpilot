@@ -90,6 +90,10 @@ class TrafficStopModelLeadMatcher:
     return MODEL_LEAD_STOP_OFFSET_M if self._confirmed else 0.0
 
 
+def gas_before_red_supported(CP) -> bool:
+  return str(getattr(CP, "carFingerprint", "")) == "CHEVROLET_TRAVERSE" and bool(CP.openpilotLongitudinalControl)
+
+
 class GasBeforeRed:
   """Tell a gas pedal that was already down when the red came from one pressed against the stop (user request 2026-12-24).
 
@@ -100,7 +104,8 @@ class GasBeforeRed:
   While such a pedal is held the stop waits instead, and begins on release if the light is still red. It still counts as
   an override below MIN_SPEED (22 of the 24 presses over a red in five routes: alleys, driven through on purpose) and once
   the stop would take more than MAX_DECEL: the driver is going through. One short press right after that release is the
-  same foot (0.24 s, 0.95 s later in the drive above); any other press during a stop is an override as before."""
+  same foot (0.24 s, 0.95 s later in the drive above); any other press during a stop is an override as before. So is one
+  that comes with the red or within QUIET_TIME after an earlier one: it may be aimed at that stop."""
   MIN_SPEED = 30.0 / 3.6  # m/s
   MAX_DECEL = 1.5  # m/s^2
   QUIET_TIME = 2.0  # s without a red before the press
@@ -121,7 +126,7 @@ class GasBeforeRed:
     """True while the pressed pedal is not an override of the red. `red` is the light or a signal stop under way."""
     if gas and not self._gas:
       self._tap = self._tap_left and self._since_release <= self.TAP_WINDOW + 1e-6
-      self._before_red = self._since_red >= self.QUIET_TIME - 1e-6
+      self._before_red = not red and self._since_red >= self.QUIET_TIME - 1e-6
       self._tap_left = self._waited = False
       self._held = 0.0
     elif not gas and self._gas:
@@ -136,7 +141,7 @@ class GasBeforeRed:
     if not gas or not red:
       return False
     comfortable = v_ego >= self.MIN_SPEED and v_ego ** 2 <= 2.0 * self.MAX_DECEL * stop_distance
-    if not comfortable or not (self._before_red or (self._tap and self._held <= self.TAP_TIME + 1e-6)):
+    if not comfortable or not (self._before_red or (self._tap and self._held < self.TAP_TIME - 1e-6)):
       self._before_red = self._tap = False  # an override for as long as it is held
       return False
     self._waited = True

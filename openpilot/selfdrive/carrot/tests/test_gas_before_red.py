@@ -1,11 +1,14 @@
 """A gas pedal already down when the red comes (00000345 01:16:43, user request 2026-12-24)."""
+from types import SimpleNamespace as NS
+
 import pytest
 
 from openpilot.common.realtime import DT_MDL
 from openpilot.selfdrive.carrot.tests.test_signal_road_policy import SM, make_planner
-from openpilot.selfdrive.carrot.traffic_stop import GasBeforeRed
+from openpilot.selfdrive.carrot.traffic_stop import GasBeforeRed, gas_before_red_supported
 
 V = 41 / 3.6
+TRAVERSE = NS(carFingerprint='CHEVROLET_TRAVERSE', openpilotLongitudinalControl=True)
 
 
 def feed(g, seconds, **kw):
@@ -42,7 +45,7 @@ def test_a_press_that_is_held_after_the_release_is_an_override():
   feed(g, 1.0, gas=True, red=True)
   feed(g, 0.5, red=True)
   again = feed(g, 2.0, gas=True, red=True)
-  assert again[:10] == [True] * 10 and not any(again[10:])
+  assert again[:9] == [True] * 9 and not any(again[9:])  # shorter than 0.5 s
 
 
 @pytest.mark.parametrize('kw', [dict(v_ego=29 / 3.6), dict(stop_distance=40.), dict(stop_distance=float('nan'))])
@@ -61,10 +64,22 @@ def test_a_press_over_a_red_or_just_after_one_is_an_override(quiet):
   assert not any(feed(g, 1.0, gas=True, red=True))
 
 
+def test_a_press_that_comes_with_the_red_is_an_override():
+  g = GasBeforeRed(DT_MDL)
+  feed(g, 3.0)
+  assert not any(feed(g, 1.0, gas=True, red=True))
+
+
+def test_only_the_traverse_with_openpilot_longitudinal():
+  assert gas_before_red_supported(TRAVERSE)
+  assert not gas_before_red_supported(NS(carFingerprint='CHEVROLET_TRAVERSE', openpilotLongitudinalControl=False))
+  assert not gas_before_red_supported(NS(carFingerprint='CHEVROLET_BOLT_EUV', openpilotLongitudinalControl=True))
+
+
 # the state machine
 class Drive:
-  def __init__(self, monkeypatch, *, speed=V, distance=95.):
-    self.p, _ = make_planner(monkeypatch)
+  def __init__(self, monkeypatch, *, speed=V, distance=95., CP=TRAVERSE):
+    self.p, _ = make_planner(monkeypatch, CP=CP)
     self.sm = SM(8, speed=speed, distance=distance)
     self.t = 100.
 
@@ -118,3 +133,22 @@ def test_a_press_during_the_stop_overrides_it_at_once(monkeypatch):
   d.run(3., red=False)
   assert d.run(1., red=True)[0][-1] == 'e2eStop'
   assert set(d.run(.25, red=True, gas=True)[0]) == {'e2eCruise'} and d.p.traffic_starting_count > 9. / DT_MDL
+
+
+@pytest.mark.parametrize('CP', [None, NS(carFingerprint='CHEVROLET_BOLT_EUV', openpilotLongitudinalControl=True)])
+def test_other_cars_keep_the_override(monkeypatch, CP):
+  d = Drive(monkeypatch, CP=CP)
+  d.run(3., red=False)
+  d.run(1., red=False, gas=True)
+  d.run(1., red=True, gas=True)
+  assert set(d.run(1., red=True)[0]) == {'e2eCruise'} and d.p.traffic_starting_count > 8. / DT_MDL
+
+
+def test_a_stop_point_that_jumps_near_is_measured_as_it_is(monkeypatch):
+  """115 m to 35 m while the pedal is down: 1.9 m/s^2 is needed, though the rate limited distance still says 95 m."""
+  d = Drive(monkeypatch, distance=115.)
+  d.run(3., red=False)
+  d.run(1., red=False, gas=True)
+  d.sm['modelV2'].position.x = [35. * i / 32 for i in range(33)]
+  d.run(1.2, red=True, gas=True)
+  assert set(d.run(1., red=True)[0]) == {'e2eCruise'} and d.p.traffic_starting_count > 8. / DT_MDL

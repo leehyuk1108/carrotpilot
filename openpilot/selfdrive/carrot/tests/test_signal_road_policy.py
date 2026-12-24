@@ -62,10 +62,10 @@ def test_source_category_presence_and_native_schema(value, valid):
   assert policy.signal_detection_suspended(sm, 100.) == (valid and value in (0, 1))
 
 
-def make_planner(monkeypatch):
+def make_planner(monkeypatch, **kw):
   monkeypatch.setattr(policy.time, 'monotonic', lambda: 100.)
   cls, ns = planner_class((REPO/'openpilot/selfdrive/carrot/carrot_functions.py').read_text(encoding='utf8'))
-  p = cls(signal_assist=SignalAssist(), start_guard=SignalStartGuard(), stop_prepare=SignalStopPrepare())
+  p = cls(signal_assist=SignalAssist(), start_guard=SignalStartGuard(), stop_prepare=SignalStopPrepare(), **kw)
   return p, ns
 
 

@@ -14,7 +14,8 @@ from openpilot.selfdrive.carrot.t_follow import (
 )
 from openpilot.selfdrive.carrot.radar_motion.lane_change_gap import LaneChangeGapPlan, LaneChangeGapTracker
 from openpilot.selfdrive.carrot.driving_mode import DrivingMode, DrivingModeDetector, get_mode_lead_response
-from openpilot.selfdrive.carrot.traffic_stop import GasBeforeRed, TrafficStopModelLeadMatcher, is_traffic_stop_entry_allowed
+from openpilot.selfdrive.carrot.traffic_stop import (GasBeforeRed, TrafficStopModelLeadMatcher, gas_before_red_supported,
+                                                     is_traffic_stop_entry_allowed)
 from openpilot.selfdrive.controls.radar_constants import RADAR_TO_CAMERA
 from openpilot.selfdrive.selfdrived.events import Events
 
@@ -61,7 +62,7 @@ class CarrotPlanner:
   # E2E: the signal logic watches at or below this speed (m/s); see update()
   E2E_SIGNAL_WATCH_SPEED = 1.0
 
-  def __init__(self, signal_assist=None, start_guard=None, stop_prepare=None):
+  def __init__(self, signal_assist=None, start_guard=None, stop_prepare=None, CP=None):
     # SignalAssistMode defaults OFF; injected helpers support offline comparison.
     self.signal_assist = signal_assist
     self._signal_runtime = None
@@ -190,7 +191,7 @@ class CarrotPlanner:
 
     self._stop_x_rl = None
     self._traffic_stop_model_lead_matcher = TrafficStopModelLeadMatcher()
-    self._gas_before_red = GasBeforeRed(DT_MDL)
+    self._gas_before_red = GasBeforeRed(DT_MDL) if CP is not None and gas_before_red_supported(CP) else None
     self.trafficStopModelLeadOffset = 0.0
     self.last_event_time = 0.0
 
@@ -628,11 +629,12 @@ class CarrotPlanner:
     if carstate.gasPressed or carstate.brakePressed:
       self.user_stop_distance = -1
 
-    # a pedal down since before the red waits for its release instead of overriding the stop (traffic_stop.py)
-    gas_waits_for_release = self._gas_before_red.update(
+    # Traverse: a pedal down since before the red waits for its release instead of overriding the stop (traffic_stop.py).
+    # Measured to where the stop would be made: the model's end now, not rate limited, shortened as e2eStop does.
+    gas_waits_for_release = self._gas_before_red is not None and self._gas_before_red.update(
       gas=carstate.gasPressed, brake=carstate.brakePressed,
       red=self.trafficState == TrafficState.red or self.xState in (XState.e2eStop, XState.e2eStopped, XState.e2eStopPrepare),
-      v_ego=v_ego, stop_distance=stop_model_x_rl)
+      v_ego=v_ego, stop_distance=stop_model_x_raw * np.interp(stop_model_x_raw, [0, 50], [1.0, np.interp(v_ego_kph, [0, 100], [1.0, 0.7])]))
 
     if signal_hold or start_hold:
       # Keep the stop even if a lead appears/moves. Radar obstacles remain in MPC.
