@@ -17,7 +17,10 @@ FOLDER = Path('/data/media/0/hl-jetson-image')
 STATUS = Path('/dev/shm/hl-jetson-image.json')
 REQUEST, COMPLETE, MANIFEST = 'request.json', 'complete.json', 'manifest.json'
 PIECE = re.compile(r'[0-9a-f]{64}\.zst')
-UNFINISHED = re.compile(r'[0-9a-f]{64}\.part|manifest\.json\.part|(request|complete)\.json\.\d+\.tmp')
+# The download and the SSD job can want the same piece at the same time, so each has its own name for unfinished files.
+DOWNLOAD, SSD = '.part', '.disk.part'
+UNFINISHED = {DOWNLOAD: re.compile(r'[0-9a-f]{64}\.part|manifest\.json\.part|(request|complete)\.json\.\d+\.tmp'),
+              SSD: re.compile(r'[0-9a-f]{64}\.disk\.part')}
 STALE = 45  # Longer than one connection attempt
 
 
@@ -39,8 +42,8 @@ def read_json(path):
 
 
 class Store:
-  def __init__(self, folder=None):
-    self.folder = Path(folder or FOLDER)
+  def __init__(self, folder=None, writer=DOWNLOAD):
+    self.folder, self.writer = Path(folder or FOLDER), writer
 
   # -- What is here
 
@@ -103,7 +106,7 @@ class Store:
 
   def save(self, piece, blocks):
     """Straight to the file: a piece can have 32 MB, and this runs beside the driving models."""
-    temporary, digest, size = self.path(piece).with_suffix('.part'), hashlib.sha256(), 0
+    temporary, digest, size = self.path(piece).with_suffix(self.writer), hashlib.sha256(), 0
 
     def checked():
       nonlocal size
@@ -147,11 +150,12 @@ class Store:
       return False
     return digest.hexdigest() == piece['packed_sha256']
 
-  def tidy(self, pieces=None):
-    """Unfinished files, and with a list also the pieces that only an older image had."""
+  def tidy(self, pieces=None, writers=None):
+    """Its own unfinished files, and with a list also the pieces that only an older image had."""
+    unfinished = [UNFINISHED[writer] for writer in writers or (self.writer,)]
     keep = None if pieces is None else {self.path(piece).name for piece in pieces}
     for path in list(self.folder.iterdir()) if self.folder.is_dir() else ():
-      if UNFINISHED.fullmatch(path.name) or (keep is not None and PIECE.fullmatch(path.name) and path.name not in keep):
+      if any(names.fullmatch(path.name) for names in unfinished) or (keep is not None and PIECE.fullmatch(path.name) and path.name not in keep):
         with contextlib.suppress(OSError):
           path.unlink()
 
@@ -182,7 +186,7 @@ class Store:
     for name in (COMPLETE, MANIFEST):
       with contextlib.suppress(FileNotFoundError):
         (self.folder / name).unlink()
-    self.tidy([])
+    self.tidy([], UNFINISHED)
 
 
 def report(release, store=None, status=None, now=None):

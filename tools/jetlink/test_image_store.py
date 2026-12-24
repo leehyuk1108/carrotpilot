@@ -192,7 +192,7 @@ def test_a_yes_is_for_one_version(image, store, monkeypatch):
 
 def test_delete_takes_only_our_files(image, store):
   store.ask(image.release)
-  ours = ['a' * 64 + '.part', 'a' * 64 + '.zst', 'manifest.json.part', 'request.json.12.tmp', 'complete.json.7.tmp']
+  ours = ['a' * 64 + '.part', 'a' * 64 + '.disk.part', 'a' * 64 + '.zst', 'manifest.json.part', 'request.json.12.tmp', 'complete.json.7.tmp']
   others = ['note.tmp', 'not-ours.part', 'other', 'a.zst']
   for name in [*ours, *others]:
     (store.folder / name).write_text('x')
@@ -426,3 +426,32 @@ def test_an_ssd_job_counts_only_while_it_lives(tmp_path):
   assert image_download.disk_job(status, tmp_path)
   status.write_text(json.dumps({'state': 'done', 'pid': 7}))
   assert not image_download.disk_job(status, tmp_path)
+
+
+def test_the_ssd_job_and_the_download_save_the_same_piece_at_once(image, store, monkeypatch):
+  """The download waits in the middle of a piece while the SSD is made, and that job may need the very same one."""
+  from openpilot.selfdrive.modeld.jetlink import orin_download
+  monkeypatch.setattr(orin_download, 'mirror_url', lambda: 'http://x')
+  monkeypatch.setattr(orin_download, 'mirror_opener', lambda _: None)
+  monkeypatch.setattr(image_store, 'FOLDER', store.folder)
+  job = disk.source_for(image.release).store
+  piece = image.manifest['pieces'][4]
+  data = b''.join(image.source.blocks(piece['packed_sha256'] + '.zst', 1 << 30))
+  store.folder.mkdir()
+
+  def of_the_job():
+    yield data[:20]
+    image_store.Store().tidy()                 # the manager started the download again
+    yield data[20:]
+  job.save(piece, of_the_job())
+  assert job.right(piece)
+  job.drop(piece)
+
+  def of_the_download():
+    yield data[:10]
+    job.tidy()                                 # the job begins
+    job.save(piece, [data])
+    assert job.right(piece)
+    yield data[10:]
+  store.save(piece, of_the_download())
+  assert store.right(piece) and [p.name for p in store.folder.iterdir()] == [store.path(piece).name]

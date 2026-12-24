@@ -700,6 +700,7 @@ class Job:
     store = self.source.store
     if store is None:
       return
+    store.tidy()
     copies = {piece['packed_sha256']: piece for piece in pieces if store.has(piece)}.values()
     if not copies:
       return
@@ -998,7 +999,7 @@ def save_status(value):
 
 def source_for(release):
   from openpilot.selfdrive.modeld.jetlink import orin_download as download
-  origin, store = download.mirror_url(), image_store.Store()
+  origin, store = download.mirror_url(), image_store.Store(writer=image_store.SSD)
   if origin is None and not store.complete(release):
     raise DiskError('mirror')
   return Source(release, origin, origin and download.mirror_opener(origin), store)
