@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 import base64
 import binascii
+import errno
 import json
 import re
 import socket
 import subprocess
 import threading
 import time
+from contextlib import suppress
 
 from websocket import ABNF, WebSocketException, WebSocketTimeoutException, create_connection
 
@@ -19,11 +21,31 @@ USER_AGENT = "wayon-device-relay/1.0"
 RELAY_TARGETS = {"ssh": ("127.0.0.1", 22), "live": ("127.0.0.1", 8765)}
 HEARTBEAT_INTERVAL_SECONDS = 20
 RECONNECT_DELAY_SECONDS = 1
+CONNECT_TIMEOUT_SECONDS = 10
+# When the Wi-Fi goes away and the comma carries on over LTE, nothing tells the connections made over the Wi-Fi. TCP gives
+# up after some fifteen minutes, and until then the server hands vehicle commands to a connection nobody hears
+# (2026-12-24). So look whether the address a connection was made from is still there, and for a network that is still
+# there but carries nothing, let TCP give up on an unanswered ping much sooner.
+LINK_CHECK_SECONDS = 2
+UNANSWERED_SECONDS = 15
+SOCKET_OPTIONS = tuple((socket.IPPROTO_TCP, option, UNANSWERED_SECONDS * 1000)
+                       for option in (getattr(socket, "TCP_USER_TIMEOUT", None),) if option is not None)
 SSH_AUTHORIZE_PREFIX = "wayon-ssh-authorize-v1."
 SSH_AUTHORIZATION_ID_RE = re.compile(r"^[0-9a-f]{32}$", re.IGNORECASE)
 SSH_KEY_RE = re.compile(r"^(ssh-rsa|ssh-ed25519) ([A-Za-z0-9+/]{40,4096}={0,2})(?: [^\r\n]{1,128})?$")
 SSH_SESSION_KEY_TTL_MIN_SECONDS = 60
 SSH_SESSION_KEY_TTL_MAX_SECONDS = 120
+
+
+def address_gone(sock) -> bool:
+  """Whether the comma no longer has the address this connection was made from. Unknown is no."""
+  try:
+    address = sock.getsockname()
+    with socket.socket(sock.family, socket.SOCK_DGRAM) as probe:
+      probe.bind((address[0], 0, *address[2:]))
+  except OSError as exc:
+    return exc.errno == errno.EADDRNOTAVAIL
+  return False
 
 
 def decode_ssh_authorization(command: str) -> dict | None:
@@ -211,22 +233,35 @@ class RelayChannel:
         print(f"Wayon relay {self.kind}: peer close code={code}", flush=True)
         return
 
+  def watch_link(self, sock, done: threading.Event) -> None:
+    """Wake the reader of a connection whose network went away, so that it connects again at once."""
+    while not done.wait(LINK_CHECK_SECONDS):
+      if address_gone(sock):
+        print(f"Wayon relay {self.kind}: the network went away, connecting again", flush=True)
+        with suppress(OSError):
+          socket.socket.shutdown(sock, socket.SHUT_RDWR)   # below TLS, which another thread is reading
+        return
+
   def run(self) -> None:
     websocket_url = self.endpoint.replace("https://", "wss://", 1).replace("http://", "ws://", 1)
     websocket_url = f"{websocket_url}/api/device/relay/{self.kind}"
     while True:
-      websocket = None
+      websocket, done = None, threading.Event()
       try:
         websocket = create_connection(
           websocket_url,
           header=[f"Authorization: Bearer {self.token}", f"User-Agent: {USER_AGENT}"],
-          timeout=30,
+          timeout=CONNECT_TIMEOUT_SECONDS,
+          sockopt=SOCKET_OPTIONS,
           enable_multithread=True,
         )
+        threading.Thread(target=self.watch_link, args=(websocket.sock, done), name=f"wayon-{self.kind}-link",
+                         daemon=True).start()
         self.relay_connected(websocket)
       except (OSError, WebSocketException) as exc:
         print(f"Wayon relay {self.kind}: reconnecting after {type(exc).__name__}", flush=True)
       finally:
+        done.set()
         self.close_local()
         try:
           websocket.close()

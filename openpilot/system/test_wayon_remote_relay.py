@@ -1,7 +1,12 @@
 import base64
 from collections import deque
 import json
+import queue
 import socket
+import threading
+import time
+from contextlib import suppress
+from types import SimpleNamespace
 
 import pytest
 from websocket import ABNF, WebSocketTimeoutException
@@ -137,6 +142,70 @@ def test_failed_heartbeat_reconnects_relay():
 
   with pytest.raises(OSError):
     relay.RelayChannel("ssh", "https://wayon.test", "token").relay_connected(websocket)
+
+
+def test_only_an_address_the_comma_no_longer_has_is_gone():
+  with socket.create_server(("127.0.0.1", 0)) as server, socket.create_connection(server.getsockname()) as link:
+    assert not relay.address_gone(link)
+  assert not relay.address_gone(link)                                       # closed: nothing to say about its network
+  for family, address in ((socket.AF_INET, ("192.0.2.7", 50000)), (socket.AF_INET6, ("2001:db8::7", 50000, 0, 0))):
+    assert relay.address_gone(SimpleNamespace(family=family, getsockname=lambda address=address: address))
+
+
+def test_a_connection_whose_network_went_away_is_made_again_at_once(monkeypatch):
+  """A real socket: the reader sits in recv() and nothing arrives, as after the comma went from Wi-Fi to LTE."""
+  import hashlib
+  accepted, ended = queue.Queue(), []
+  gone = threading.Event()
+
+  def serve(server):
+    while True:
+      try:
+        link, _ = server.accept()
+      except OSError:
+        return
+      head = b""
+      while b"\r\n\r\n" not in head:
+        head += link.recv(4096)
+      key = next(line.split(b": ")[1] for line in head.split(b"\r\n") if line.lower().startswith(b"sec-websocket-key"))
+      digest = base64.b64encode(hashlib.sha1(key + b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest())
+      link.sendall(b"HTTP/1.1 101 x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + digest + b"\r\n\r\n")
+      accepted.put(link)
+
+  class Stop(BaseException):
+    pass
+
+  def sleep(_seconds):
+    ended.append(time.monotonic())
+    gone.clear()
+    if len(ended) == 2:
+      raise Stop
+
+  monkeypatch.setattr(relay, "LINK_CHECK_SECONDS", .05)
+  monkeypatch.setattr(relay, "address_gone", lambda _sock: gone.is_set())
+  monkeypatch.setattr(relay, "time", SimpleNamespace(sleep=sleep))
+  with socket.create_server(("127.0.0.1", 0)) as server:
+    threading.Thread(target=serve, args=(server,), daemon=True).start()
+    channel = relay.RelayChannel("ssh", f"http://127.0.0.1:{server.getsockname()[1]}", "token")
+
+    def run():
+      with suppress(Stop):
+        channel.run()
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    first = accepted.get(timeout=5)
+    time.sleep(.3)
+    assert not ended                                                        # a quiet connection is left alone
+    lost = time.monotonic()
+    gone.set()
+    second = accepted.get(timeout=5)
+    assert ended[0] - lost < 1
+    second.close()                                                          # an ordinary end still connects again
+    thread.join(5)
+    assert not thread.is_alive() and len(ended) == 2
+    first.close()
+  assert not [t for t in threading.enumerate() if t.name == "wayon-ssh-link" and not t.join(1) and t.is_alive()]
 
 
 def test_wayon_session_key_is_added_then_removed_without_touching_user_key():
