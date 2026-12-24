@@ -1,6 +1,9 @@
 """Fresh, cancellable hardware shutdown requests, separate from manual poweroff."""
+import contextlib
+import fcntl
 import json
 import math
+import os
 from pathlib import Path
 import time
 
@@ -27,6 +30,23 @@ def jetson_disk_running(status=Path("/dev/shm/hl-jetson-disk.json"), proc=Path("
     return b"jetson_disk.py\0run\0" in (proc / str(value["pid"]) / "cmdline").read_bytes()
   except (OSError, ValueError, KeyError, TypeError):
     return False
+
+
+@contextlib.contextmanager
+def restart_lock(folder=Path("/data/params/d")):
+  """What restarts the comma by itself looks for an SSD job and asks for the restart in one piece, and the job looks for such a
+  request before its erasing the same way: one of them always sees the other. The folder of the requests, because both users
+  may open it. A process that ends lets go of it. Never for a shutdown at a low voltage."""
+  try:
+    fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+  except FileNotFoundError:  # Not a comma
+    yield
+    return
+  try:
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    yield
+  finally:
+    os.close(fd)
 
 
 def low_voltage_mv(params):
@@ -60,8 +80,8 @@ def automatic_shutdown_reason(request, sm, now, low_mv=LOW_VOLTAGE_MV):
   # Only in a car: on USB power (phone charger, laptop, bench) the device never powers itself off.
   if pandas[0].harnessStatus == log.PandaState.HarnessStatus.notConnected:
     return None
-  # The SSD was started after the timer decided. A timer that has waited long enough for an SSD says so.
-  if request["reason"] == "offroad_timeout" and not request.get("jetsonDiskWaited") and jetson_disk_running():
+  # The SSD was started after the timer decided. One that has waited long enough for an SSD, or with a low battery, says so.
+  if request["reason"] == "offroad_timeout" and not request.get("evenJetsonDisk") and jetson_disk_running():
     return None
   if request["reason"] == "low_voltage":
     if not message_is_fresh(sm, "peripheralState", now):

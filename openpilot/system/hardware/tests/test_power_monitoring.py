@@ -355,9 +355,15 @@ class TestPowerMonitoring:
     assert pm.shutdown_reason(False, True, 0., True) == "offroad_timeout"
     making.return_value = True
     clock.return_value = 3600. + JETSON_DISK_MAX_S
-    assert pm.shutdown_reason(False, True, 0., True) is None and not pm.jetson_disk_waited
+    assert pm.shutdown_reason(False, True, 0., True) is None
+    making.return_value = False
+    assert pm.shutdown_reason(False, True, 0., True) == "offroad_timeout" and not pm.even_jetson_disk
+    making.return_value = True
     clock.return_value += 1.
-    assert pm.shutdown_reason(False, True, 0., True) == "offroad_timeout" and pm.jetson_disk_waited
-    pm = PowerMonitoring()
-    confirmed_voltage(pm, mocker, 10800)
-    assert pm.shutdown_reason(False, True, 0., True) == "low_voltage"
+    assert pm.shutdown_reason(False, True, 0., True) == "offroad_timeout" and pm.even_jetson_disk
+    for start in (0., 3591.):
+      pm = PowerMonitoring()
+      confirmed_voltage(pm, mocker, 10800, start)
+      assert pm.shutdown_reason(False, True, 0., True) == "low_voltage"
+    making.return_value = False  # Both at once, and an SSD started right after this
+    assert pm.shutdown_reason(False, True, 0., True) == "offroad_timeout" and pm.even_jetson_disk

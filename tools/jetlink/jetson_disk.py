@@ -409,11 +409,14 @@ def network(command=run):
 
 def leaving(params=Path('/data/params/d')):
   """The comma is about to restart or turn off. The manager still says "parked" meanwhile, and does not wait for this service:
-  the job would erase the SSD and end there."""
-  for name in ('DoReboot', 'DoShutdown', 'DoUninstall'):
-    with contextlib.suppress(OSError):
-      if (params / name).read_bytes() == b'1':
-        return True
+  the job would erase the SSD and end there. An automatic update that found no job a moment ago has asked by the time it lets go
+  of the lock, and one that looks later finds this one."""
+  from openpilot.system.hardware.automatic_shutdown import restart_lock
+  with restart_lock(params):
+    for name in ('DoReboot', 'DoShutdown', 'DoUninstall'):
+      with contextlib.suppress(OSError):
+        if (params / name).read_bytes() == b'1':
+          return True
   return False
 
 
@@ -810,7 +813,7 @@ class Job:
         self.device.erase_tables(self.marker())
         return ready.pop() if ready else True
       except Left:
-        begun = self.resumable()
+        begun = self.device.written and self.resumable()  # The marker of an earlier job says nothing about the tables of now.
         if self.device.written:
           self.begun()  # The wait can take an hour, and the power can go in it.
 
@@ -1288,7 +1291,7 @@ def execute(name, token, data, in_p_at=None, version=None):
 
       def prepared():
         room(STATE)
-        if leaving():  # The last look before the erasing. What restarts the comma by itself looks for this job right before it.
+        if leaving():  # The last look, after everything that takes time
           raise DiskError('leaving')
       job.prepared, job.begun = prepared, cut
       job.prepare()

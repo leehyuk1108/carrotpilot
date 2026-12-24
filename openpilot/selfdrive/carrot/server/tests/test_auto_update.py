@@ -1,5 +1,7 @@
 import asyncio
 from contextlib import nullcontext
+import fcntl
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -169,8 +171,8 @@ def test_offroad_reboot_requires_one_continuous_second_without_selfdrive_state()
   )
 
 
-@pytest.mark.parametrize("answers", [[True] * 4 + [False] * 2, [False, True, True, False, False]])
-def test_reboot_waits_until_a_jetson_ssd_is_made(monkeypatch, answers):
+def test_reboot_waits_until_a_jetson_ssd_is_made(monkeypatch, tmp_path):
+  from openpilot.system.hardware import automatic_shutdown
   class SubMaster:
     def __init__(self, services):
       self.valid = self.alive = dict.fromkeys(services, True)
@@ -182,16 +184,27 @@ def test_reboot_waits_until_a_jetson_ssd_is_made(monkeypatch, answers):
   messaging = types.SimpleNamespace(SubMaster=SubMaster)
   monkeypatch.setitem(sys.modules, "openpilot.cereal", types.SimpleNamespace(messaging=messaging))
   monkeypatch.setattr(auto_update, "_auto_reboot_mode", lambda: AUTO_REBOOT_PARK)
-  state = {}
-  monkeypatch.setattr(auto_update, "write_auto_update_event", lambda status, **fields: state.update(status=status, **fields) or True)
-  monkeypatch.setattr(auto_update, "read_auto_update_state", lambda: dict(state))
+  monkeypatch.setattr(automatic_shutdown.restart_lock.__wrapped__, "__defaults__", (tmp_path,))
+
+  def locked():
+    fd = os.open(tmp_path, os.O_RDONLY)
+    try:
+      fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+      return True
+    finally:
+      os.close(fd)
+    return False
+
+  events, answers = [], [True] * 4 + [False]
+  monkeypatch.setattr(auto_update, "write_auto_update_event", lambda status, **_: events.append((status, locked())) or True)
+  monkeypatch.setattr(auto_update, "read_auto_update_state", dict)
   monkeypatch.setattr(auto_update, "AUTO_REBOOT_POLL_INTERVAL", 0)
-  reboots = []
-  monkeypatch.setattr(auto_update, "_jetson_disk_running", lambda: answers.pop(0))
-  monkeypatch.setattr(auto_update, "_request_reboot", lambda: reboots.append(list(answers)))
+  monkeypatch.setattr(auto_update, "_jetson_disk_running", lambda: locked() and answers.pop(0))
+  monkeypatch.setattr(auto_update, "_request_reboot", lambda: events.append(("asked", locked())))
   asyncio.run(asyncio.wait_for(auto_update._wait_for_auto_reboot(AUTO_REBOOT_PARK, "a" * 40), 5))
-  # Never while one runs, also not when it started while the request was saved, and then not taken for a second one either.
-  assert reboots == [[]] and state["status"] == "reboot_requested" and state["reboot_requested_head"] == "a" * 40
+  # Looked and asked in one piece. Nothing says "requested" before that: the next time would be taken for a second one.
+  assert events == [("reboot_pending", False), ("reboot_requested", True), ("asked", True)] and not answers and not locked()
 
 
 def test_onroad_without_valid_selfdrive_state_does_not_reboot():

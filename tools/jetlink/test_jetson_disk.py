@@ -1781,6 +1781,38 @@ def test_nothing_is_erased_once_the_comma_is_about_to_restart(service, monkeypat
   assert kept(service) is None
 
 
+def test_the_last_look_waits_for_a_request_that_is_on_its_way(tmp_path):
+  from openpilot.system.hardware.automatic_shutdown import restart_lock
+  taken = threading.Event()
+
+  def update():
+    with restart_lock(tmp_path):
+      taken.set()
+      time.sleep(0.2)
+      (tmp_path / 'DoReboot').write_bytes(b'1')
+  thread = threading.Thread(target=update)
+  thread.start()
+  assert taken.wait(5) and disk.leaving(tmp_path)
+  thread.join()
+
+
+def test_a_wait_before_the_first_write_asks_everything_again(service, monkeypatch):
+  """Also with the marker of an earlier job, which can be next to tables that are whole."""
+  with service.path.open('r+b') as stream:
+    stream.seek(disk.MARKER_AT)
+    stream.write(disk.attempt(service.source.release))
+  before, tries = service.path.read_bytes(), []
+
+  def erase_tables(*_):
+    tries.append(1)
+    raise disk.Left
+  monkeypatch.setattr(disk.Device, 'erase_tables', erase_tables)
+  monkeypatch.setattr(disk, 'leaving', lambda: bool(tries))
+  with pytest.raises(SystemExit):
+    service.go()
+  assert tries == [1] and json.loads(disk.STATUS.read_text())['code'] == 'leaving' and service.path.read_bytes() == before
+
+
 @pytest.mark.parametrize('how', ['small', 'download', 'storage'])
 def test_a_job_that_erased_nothing_leaves_the_reason_of_the_ssd_that_waits(service, monkeypatch, how):
   service.last.parent.mkdir(exist_ok=True)
