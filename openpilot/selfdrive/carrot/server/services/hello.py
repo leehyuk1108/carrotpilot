@@ -1,6 +1,6 @@
 """Tells the maintainer's server that this comma runs the branch: once when it is new or updated, then once a day.
 
-Remote access (hyuklee.cc), log and clip uploads and the My Traverse cloud all run on the maintainer's own machines and
+Remote access (hyuklee.cc), log and clip uploads and the HLINK cloud all run on the maintainer's own machines and
 accounts, so the maintainer keeps a list of the commas on the branch and can bar one from those servers.
 
 What goes out is `facts()` and nothing else: the DongleId, the device type, the car model, the repository, branch and

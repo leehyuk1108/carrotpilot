@@ -27,7 +27,7 @@ def api(monkeypatch):
 
 
 class Cloud:
-  """Fake My Traverse cloud: records calls; replies can be queued."""
+  """Fake HLINK cloud: records calls; replies can be queued."""
   def __init__(self):
     self.calls = []
     self.replies = []

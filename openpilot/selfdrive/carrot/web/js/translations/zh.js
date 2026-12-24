@@ -362,7 +362,7 @@ window.CarrotTranslations.register("zh", {
     device_group_software: "软件",
     device_group_remote_support: "远程支持",
     device_group_remote_access: "远程访问",
-    device_group_wayon_key: "My Traverse 密钥",
+    device_group_wayon_key: "HLINK 密钥",
     device_group_developer: "开发者",
     language_setting: "系统",
     branch: "分支",

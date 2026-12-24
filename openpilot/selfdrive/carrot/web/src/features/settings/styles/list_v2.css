@@ -1403,7 +1403,7 @@
 /* ── Device tab (user request 2026-11-27: "디바이스 탭 항목들 깨지고 문제가 많다, 완성도 올려") ──
    The same card-of-rows language as the carrotpilot lists: the name on the left with its note beneath, the value or
    control on the right of the same line, inset hairlines between rows, pill buttons. Panels (remote support,
-   My Traverse key, Jetson) get the card's padding, key/value rows and the same pills. */
+   HLINK key, Jetson) get the card's padding, key/value rows and the same pills. */
 .page--setting #deviceItems .setting-section-block {
   margin: 18px 0 0;
 }

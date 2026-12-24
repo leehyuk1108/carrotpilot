@@ -1,8 +1,8 @@
-"""My Traverse (Wayon) device key: a masked view, and the full key only after an explicit, same-origin
+"""HLINK (Wayon) device key: a masked view, and the full key only after an explicit, same-origin
 request from the comma's own address on the owner's network.
 
 The key lives in /data/wayon_cloud/config.json (outside git). The comma uses it to upload drives and
-photos to the My Traverse cloud, so it is never sent to the browser unless the user asks to copy it.
+photos to the HLINK cloud, so it is never sent to the browser unless the user asks to copy it.
 
 A comma without a key asks for its own: it makes a key, proves to the cloud that it is this comma (a short JWT
 signed with its comma device key, naming the new key's hash, which the cloud checks with comma's device
@@ -51,7 +51,7 @@ CSRF_HEADER = "X-Carrot-CSRF"
 REVEAL_INTERVAL_S = 2.0
 MAX_BODY = 1024
 STATE_KEY = web.AppKey("wayon_key_state", dict)
-FORBIDDEN_TEXT = "The My Traverse key is only available from the comma's own address on your network."
+FORBIDDEN_TEXT = "The HLINK key is only available from the comma's own address on your network."
 REGISTER_PURPOSE = "wayon-key-register-v1"
 PROOF_LIFETIME_H = 4 / 60
 DONGLE_ID = re.compile(r"[0-9a-f]{16}")
@@ -197,7 +197,7 @@ async def reveal(request: web.Request) -> web.Response:
 
   config, reason = read_config()
   if config is None:
-    return response({"ok": False, "reason": reason, "error": "No My Traverse key is set up on this comma."}, 404)
+    return response({"ok": False, "reason": reason, "error": "No HLINK key is set up on this comma."}, 404)
   return response({"ok": True, "key": config["token"], "device_id": config["device_id"]})
 
 
@@ -236,7 +236,7 @@ def clean_endpoint(value) -> str | None:
 
 
 def cloud_endpoint() -> str | None:
-  """The My Traverse cloud every comma of this fork talks to (wayon_identity's default)."""
+  """The HLINK cloud every comma of this fork talks to (wayon_identity's default)."""
   try:
     from openpilot.system.wayon_identity import DEFAULT_ENDPOINT
   except Exception:
@@ -480,12 +480,12 @@ async def register_locked(body: dict) -> web.Response:
         return failure("키 파일 저장을 아직 확인하지 못했습니다. 잠시 뒤 다시 눌러 주세요.", 500)
       drop_pending()
       return response({"ok": True, "device_id": config["device_id"], "endpoint_host": urlsplit(config["endpoint"]).hostname})
-    return failure("이 콤마에는 이미 My Traverse 키가 있습니다.", 409)
+    return failure("이 콤마에는 이미 HLINK 키가 있습니다.", 409)
   if reason != "missing" or config_slot_taken():
     return failure("키 파일 자리에 읽을 수 없는 파일이나 링크가 있어 덮어쓰지 않습니다.", 409)
   endpoint = cloud_endpoint()
   if endpoint is None:
-    return failure("My Traverse 클라우드 주소를 찾지 못했습니다.", 500)
+    return failure("HLINK 클라우드 주소를 찾지 못했습니다.", 500)
   device = dongle_id()
   if not device:
     return failure("이 콤마의 기기 ID(DongleId)를 읽지 못했습니다. comma 서버에 등록된 콤마만 등록할 수 있습니다.", 409)

@@ -93,8 +93,8 @@ test("switching off where it cannot be switched on again takes a second tap", as
 test("why it did not work is said under the phone it was tried with", async () => {
   const page = await sheet({ address: OLD.address, state: "near" }, { register: { ok: false, error: "app" } });
   await page.tap();
-  assert.match(page.row().text, /My Traverse Next 앱을/);
-  assert.doesNotMatch(page.row(OLD).text, /My Traverse/);
+  assert.match(page.row().text, /HLINK 앱을/);
+  assert.doesNotMatch(page.row(OLD).text, /HLINK/);
   assert.deepEqual([on(page), on(page, OLD)], [false, true]);
 });
 

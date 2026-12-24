@@ -1,6 +1,6 @@
 "use strict";
 
-// My Traverse (Wayon) device key. The status call returns only a masked key; the full key is fetched
+// HLINK (Wayon) device key. The status call returns only a masked key; the full key is fetched
 // once per explicit copy and, when the browser cannot copy on plain http, shown for 60 s and cleared.
 // Hiding the tab, leaving the page, going back to the settings group list or re-rendering the panel bumps
 // the generation, so a reveal or copy that is still in flight is dropped instead of putting the key back
@@ -14,7 +14,7 @@
 const WAYON_KEY_REVEAL_MS = 60000;
 const WAYON_KEY_WATCH_MS = 250;
 const WAYON_KEY_WAIT_MS = 15000;
-const WAYON_KEY_ARRIVED = "승인되어 키가 들어왔습니다. '키 복사'로 키를 복사해 이 차의 My Traverse 앱에 넣으세요.";
+const WAYON_KEY_ARRIVED = "승인되어 키가 들어왔습니다. '키 복사'로 키를 복사해 이 차의 HLINK 앱에 넣으세요.";
 let wayonKeyWaitTimer = null;
 let wayonKeyState = null;
 let wayonKeyHideTimer = null;
@@ -23,8 +23,8 @@ let wayonKeyShownAreas = [];
 let wayonKeyGeneration = 0;
 
 function renderWayonKeyPanel() {
-  return `<section id="wayonKeyPanel" class="remote-support" aria-label="My Traverse 키">
-    <div class="remote-support__heading"><h3>My Traverse 키</h3><span id="wayonKeyState" role="status">확인 중</span></div>
+  return `<section id="wayonKeyPanel" class="remote-support" aria-label="HLINK 키">
+    <div class="remote-support__heading"><h3>HLINK 키</h3><span id="wayonKeyState" role="status">확인 중</span></div>
     <dl class="remote-support__details">
       <div><dt>기기 ID</dt><dd id="wayonKeyDeviceId">-</dd></div>
       <div><dt>서버</dt><dd id="wayonKeyEndpoint">-</dd></div>
@@ -46,7 +46,7 @@ function renderWayonKeyPanel() {
     </div>
     <p id="wayonKeyMessage" class="remote-support__message" role="status" aria-live="polite"></p>
     <p id="wayonKeyError" class="remote-support__error" role="alert"></p>
-    <p class="remote-support__message">콤마는 이 키로 My Traverse 클라우드에 주행 기록과 사진을 올립니다. 다른 사람에게 보내거나 공개된 곳에 붙여 넣지 마세요.</p>
+    <p class="remote-support__message">콤마는 이 키로 HLINK 클라우드에 주행 기록과 사진을 올립니다. 다른 사람에게 보내거나 공개된 곳에 붙여 넣지 마세요.</p>
   </section>`;
 }
 
@@ -57,7 +57,7 @@ function wayonKeyText(id, value) {
 
 function wayonKeyReasonText(reason) {
   return {
-    missing: "이 콤마에는 My Traverse 키가 설정돼 있지 않습니다.",
+    missing: "이 콤마에는 HLINK 키가 설정돼 있지 않습니다.",
     unreadable: "키 파일을 읽을 수 없습니다.",
     invalid: "키 파일 형식이 올바르지 않습니다.",
     no_key: "키 파일에 키가 없습니다.",
@@ -120,7 +120,7 @@ function updateWayonKeyPanel(value) {
   wayonKeyText("wayonRequestText", {
     pending: "신청했습니다. 관리자가 승인하면 이 콤마에 키가 저절로 들어옵니다. 이 화면을 닫아도 됩니다.",
     denied: "관리자가 신청을 거절했습니다. 관리자에게 문의해 주세요.",
-  }[asked] || "이 콤마 전용 키를 신청합니다. 관리자가 승인하면 키가 저절로 들어오고, 그 키를 이 차의 My Traverse 앱에 넣으면 됩니다.");
+  }[asked] || "이 콤마 전용 키를 신청합니다. 관리자가 승인하면 키가 저절로 들어오고, 그 키를 이 차의 HLINK 앱에 넣으면 됩니다.");
   ["wayonRequestNote", "wayonRequestNoteLabel"].forEach((id) => { const field = document.getElementById(id); if (field) field.hidden = Boolean(asked); });
   const register = document.getElementById("wayonKeyRegister");
   if (register) register.textContent = asked ? "승인됐는지 확인" : "키 발급 신청";
@@ -206,7 +206,7 @@ async function copyWayonKey() {
   if (wayonKeyFramed()) throw new Error("다른 화면 안에 열린 웹설정에서는 키를 복사할 수 없습니다.");
   hideWayonKey();
   const generation = wayonKeyGeneration;
-  const confirmed = await appConfirm("My Traverse 키를 클립보드에 복사합니다. 이 키가 있으면 콤마처럼 클라우드에 접속할 수 있으니 본인 기기에만 붙여 넣으세요. 복사할까요?", { title: "My Traverse 키 복사", confirmLabel: "복사" });
+  const confirmed = await appConfirm("HLINK 키를 클립보드에 복사합니다. 이 키가 있으면 콤마처럼 클라우드에 접속할 수 있으니 본인 기기에만 붙여 넣으세요. 복사할까요?", { title: "HLINK 키 복사", confirmLabel: "복사" });
   if (!confirmed || !wayonKeyStillWanted(generation)) return;
   const result = await requestJson("/api/wayon_key/reveal", {
     method: "POST",
@@ -255,7 +255,7 @@ async function registerWayonDevice() {
   const note = document.getElementById("wayonRequestNote")?.value?.trim() || "";
   // A request that is already in only gets asked about again; nothing new is sent, so nothing to confirm.
   if (!wayonKeyState.request) {
-    const confirmed = await appConfirm(`이 콤마(기기 ID ${device})의 My Traverse 키를 신청합니다. 관리자에게 기기 ID, 차종, 적은 이름이 보입니다. 승인되면 이 콤마가 주행 기록, 위치, 사진을 My Traverse 클라우드에 올립니다. 신청할까요?`, { title: "키 발급 신청", confirmLabel: "신청" });
+    const confirmed = await appConfirm(`이 콤마(기기 ID ${device})의 HLINK 키를 신청합니다. 관리자에게 기기 ID, 차종, 적은 이름이 보입니다. 승인되면 이 콤마가 주행 기록, 위치, 사진을 HLINK 클라우드에 올립니다. 신청할까요?`, { title: "키 발급 신청", confirmLabel: "신청" });
     if (!confirmed || !wayonKeyStillWanted(generation)) return;
   }
   const button = document.getElementById("wayonKeyRegister");

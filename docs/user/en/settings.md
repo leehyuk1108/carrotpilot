@@ -950,7 +950,7 @@ Connects a Carrot-B1 board (an ESP32 wired to the car's low-speed CAN) to the co
 |---|---|---|
 | ESP32 board | (registration) | Find, connect and forget the board, see its link, update its firmware, turn signal link test |
 | ESP32 board | `LowCanSeatAlerts` | Vibrate the driver's seat for comma alerts |
-| ESP32 board | `LowCanPhone` | Car status and door, start and window control from the phone app (My Traverse Next) |
+| ESP32 board | `LowCanPhone` | Car status and door, start and window control from the phone app (HLINK) |
 
 - **Connecting a board**: in the local Carrot web open **Settings → Connected devices → OBD & ESP32 board → Find board**, then **Select → Connect**. Do it with the car parked; the ignition may be off.
   - A new board must be connected within 3 minutes of powering on. For a board already registered to another device, open the comma registration window in the Carrot CAN Mac app and connect within 3 minutes.
@@ -961,7 +961,7 @@ Connects a Carrot-B1 board (an ESP32 wired to the car's low-speed CAN) to the co
   - A door command or turning the ignition on stops the update and goes first. The board keeps its current firmware and the update is tried again later.
   - If the new firmware cannot start, the board returns to the previous one by itself. After three failures it is no longer tried automatically.
   - The shipped firmware contains no hotspot details. Only a board with a hotspot registered from the Mac app turns its Wi-Fi on. Boards on listen-only firmware are left alone.
-- **Phone for the doors**: the doors unlock when you walk up with the phone you chose and lock when you leave. Choose it in the phone list under **Tools → Bluetooth**. Shown only on a GM car with the ESP32 board connected. One Android phone with the My Traverse Next app (v89 or later) can be used.
+- **Phone for the doors**: the doors unlock when you walk up with the phone you chose and lock when you leave. Choose it in the phone list under **Tools → Bluetooth**. Shown only on a GM car with the ESP32 board connected. One Android phone with the HLINK app (v89 or later) can be used.
   - To choose it: pair the phone with the comma. Then, **with the ignition on and the car in P**, open the app on the phone and switch on **Use for the proximity lock** under that phone in the list. It goes on only after the comma has connected to the phone securely and the app has answered, which takes about 20 seconds.
   - The chosen phone opens the doors like a car key. Carrot web has no login, so it can be switched on only while the car is switched on with its own key, and never over remote access. Switching on another phone replaces it. It can be switched off at any time, and forgetting the phone in the list also ends it.
   - The doors open only when the phone app says that the phone is being walked with, so handling it or leaving it at home does not open the car. Right at the door six or seven steps are enough; from a little further away it takes about ten seconds of walking. If it does not open at once, press the button on the outside handle.

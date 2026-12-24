@@ -424,7 +424,7 @@ window.CarrotTranslations.register("en", {
     device_group_software: "Software",
     device_group_remote_support: "Remote support",
     device_group_remote_access: "Remote access",
-    device_group_wayon_key: "My Traverse key",
+    device_group_wayon_key: "HLINK key",
     device_group_developer: "Developer",
     language_setting: "System",
     branch: "Branch",

@@ -210,9 +210,9 @@ The expert page works like this:
 See [Understanding Settings](settings.md) for ranges, units, and a safe tuning order.
 
 
-### My Traverse key
+### HLINK key
 
-`Settings → Device → My Traverse key` shows this comma's My Traverse (Wayon) device ID and key. The comma uses the key to upload drives and photos to the My Traverse cloud.
+`Settings → Device → HLINK key` shows this comma's HLINK (Wayon) device ID and key. The comma uses the key to upload drives and photos to the HLINK cloud.
 
 - At first only the first and last four characters of the key are shown.
 - `키 복사` (Copy key), after confirmation, copies the whole key to the clipboard. Carrot Web runs over plain http, so the browser may block automatic copying; the key is then shown in a field below for you to copy by long-press. It is cleared after 60 seconds, or when you switch to another app or another Carrot Web page. If you leave while the key is still being fetched, the fetched key is dropped and never shown.
@@ -224,12 +224,12 @@ See [Understanding Settings](settings.md) for ranges, units, and a safe tuning o
 
 #### Asking for this comma's own key (another comma)
 
-A comma without a key asks for **its own key** on this page. Once the administrator of the My Traverse cloud approves it, the comma is registered as a separate device and can be used from then on; commas that are already registered need nothing. Apart from that, its drives, photos and locations stay apart from other commas.
+A comma without a key asks for **its own key** on this page. Once the administrator of the HLINK cloud approves it, the comma is registered as a separate device and can be used from then on; commas that are already registered need nothing. Apart from that, its drives, photos and locations stay apart from other commas.
 
-1. Open `Settings → Device → My Traverse key` in the new comma's Carrot Web. Without a key it shows `키 발급 신청` (Request a key).
+1. Open `Settings → Device → HLINK key` in the new comma's Carrot Web. Without a key it shows `키 발급 신청` (Request a key).
 2. Say whose comma it is (optional), press the button and confirm with `신청` (Request). The comma makes a key, proves to the cloud that it is this comma by signing with its comma device key, and leaves a request. The administrator sees the device ID, the car model and the name you gave.
 3. The page shows `승인 대기` (waiting for approval). The comma asks again by itself every minute (every ten minutes after the first day), so you can close the page. Once approved, the key arrives by itself; if refused, the page shows `거절됨` (denied).
-4. Copy the key with `키 복사` (Copy key) into that car's My Traverse app. The comma starts connecting by itself shortly after.
+4. Copy the key with `키 복사` (Copy key) into that car's HLINK app. The comma starts connecting by itself shortly after.
 
 - Only a comma registered with comma's servers (one with a device ID) can ask, and only for its own ID.
 - To protect the cloud's usage (the D1 free tier), at most 20 devices register this way in total; beyond that, or while too many requests are waiting, the page says to contact the administrator.
@@ -562,13 +562,13 @@ Use `Allow all` or an unlimited session only if you understand the risk and will
 
 ## What this comma tells the branch maintainer
 
-A comma running WIP-FR tells the branch maintainer's server (`https://dash.hyuklee.cc`) that it is installed, once it is online. The maintainer uses this to see which devices use their servers (the My Traverse cloud, remote access, log upload, clip sharing) and to stop a device that causes trouble from using them.
+A comma running WIP-FR tells the branch maintainer's server (`https://dash.hyuklee.cc`) that it is installed, once it is online. The maintainer uses this to see which devices use their servers (the HLINK cloud, remote access, log upload, clip sharing) and to stop a device that causes trouble from using them.
 
 - **When:** after the first install, when something it reports has changed (such as the version or the car), and otherwise once a day.
 - **What is sent:** the device ID (DongleId), device type, car model, the installed repository, branch and commit, the install date, and a signature showing it is this comma. The signature is a four-minute token made with the comma device key; the maintainer's server uses it only to ask comma's server for this comma's public key.
 - **What is not sent:** location, drives, video, VIN, Wi-Fi, accounts and setting values.
 - Driving and Carrot Web work the same when the server cannot be reached; the comma tries again later.
-- A device the maintainer has blocked cannot use its My Traverse key, remote access, log upload to the maintainer's server, or clip sharing. Driving functions and Carrot Web are not affected. When the block is lifted, the same key and address work again.
+- A device the maintainer has blocked cannot use its HLINK key, remote access, log upload to the maintainer's server, or clip sharing. Driving functions and Carrot Web are not affected. When the block is lifted, the same key and address work again.
 - The code is in `openpilot/selfdrive/carrot/server/services/hello.py`.
 
 ## Connection and display troubleshooting

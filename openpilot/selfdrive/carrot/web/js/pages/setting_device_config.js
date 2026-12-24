@@ -10,7 +10,7 @@ const DEVICE_GROUPS = [
   { id: "Software", labelKey: "device_group_software", defaultLabel: "Software" },
   { id: "RemoteSupport", labelKey: "device_group_remote_support", defaultLabel: "원격지원" },
   { id: "RemoteAccess", labelKey: "device_group_remote_access", defaultLabel: "원격 접속" },
-  { id: "WayonKey", labelKey: "device_group_wayon_key", defaultLabel: "My Traverse 키" },
+  { id: "WayonKey", labelKey: "device_group_wayon_key", defaultLabel: "HLINK 키" },
   { id: "Developer", labelKey: "device_group_developer", defaultLabel: "Developer" },
 ];
 
