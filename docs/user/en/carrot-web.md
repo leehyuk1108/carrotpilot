@@ -482,6 +482,8 @@ Good to know:
 
 ### Calibrate the comma pedal
 
+> It has not been tried in a real car yet, so the button does not show for now.
+
 In a Chevrolet with a comma pedal but no verified firmware, the pedal card shows **Calibrate the pedal** at the bottom. It measures the car's own accelerator through the OBD scanner, then builds and flashes firmware that makes the comma pedal give the same voltages. The page leads you through 20 steps, one at a time. It takes about 10 minutes.
 
 You need an OBD scanner that is set up in Carrot Web. Park on level ground in P. The engine stays off all the way, only the power is turned on.

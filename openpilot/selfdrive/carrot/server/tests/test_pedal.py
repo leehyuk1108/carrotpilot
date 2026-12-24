@@ -236,7 +236,15 @@ def test_a_flash_that_stopped_reporting_is_not_running(comma, monkeypatch):
   assert pedal.job()['state'] == 'running' and ask(FLASH)[1]['code'] == 'running'
 
 
-def test_the_calibration_is_offered_where_there_is_no_firmware(comma):
+def test_the_calibration_is_not_offered_before_it_was_tried_in_a_car(comma):
+  comma.car, comma.says = ('CHEVROLET_MALIBU', True), (True, None)
+  assert pedal.CAL_OPEN is False and ask()[1]['calibration'] is None
+  open(pedal.CAL_ANY, 'w').close()
+  assert ask()[1]['calibration'] == {'step': None, 'touched': False, 'trial': False}
+
+
+def test_the_calibration_is_offered_where_there_is_no_firmware(comma, monkeypatch):
+  monkeypatch.setattr(pedal, 'CAL_OPEN', True)
   assert ask()[1]['calibration'] is None
   comma.car, comma.says = ('CHEVROLET_MALIBU', True), (True, None)
   assert ask()[1]['calibration'] == {'step': None, 'touched': False, 'trial': False}
@@ -247,7 +255,8 @@ def test_the_calibration_is_offered_where_there_is_no_firmware(comma):
   assert ask()[1]['calibration'] == {'step': None, 'touched': False, 'trial': False}
 
 
-def test_an_unfinished_calibration_stays_visible_in_its_own_car(comma):
+def test_an_unfinished_calibration_stays_visible_in_its_own_car(comma, monkeypatch):
+  monkeypatch.setattr(pedal, 'CAL_OPEN', True)
   comma.car, comma.says, comma.mark = ('CHEVROLET_MALIBU', False), (True, None), 'mine'   # unplugged in the middle of it
   pedal.pedal_cal.SESSION.write_text(json.dumps({'version': 1, 'step': 'refit', 'car': 'mine', 'touched': True}))
   pedal.pedal_flash.write(pedal.pedal_flash.RECORD, {'image': 'measure', 'state': 'done', 'car': 'mine'})
