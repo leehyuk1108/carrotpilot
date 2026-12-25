@@ -551,7 +551,7 @@ def test_jetson_model_queue_requires_confirmed_hash_without_helper(monkeypatch, 
     async with TestClient(TestServer(app)) as client:
       initial = await (await client.get('/api/jetson')).json()
       models = initial['selection']['models']
-      assert len(models) == 43
+      assert len(models) == 44
       assert all(set(m) - {'unavailable'} == {'name', 'size', 'sha', 'nav'} for m in models)
       assert all(m.get('unavailable', True) is True for m in models)
       origin = str(client.make_url('/')).rstrip('/')

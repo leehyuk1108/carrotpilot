@@ -1,7 +1,9 @@
 """USB Orin V3 model choices. No Jetlink, GPU or network imports in the web server.
 
 Catalog from ssikssik/ssikssik-jetson@25132c858564ec0ea91409ad7f0582acbb7db1d4,
-models.json. The browser cannot submit a URL or a path.
+models.json, plus "Impala (12/17)" from comma's own published models: the last Impala they put out as an ONNX. The
+Impala merged into openpilot (7b28765f) has other output heads and exists only compiled for an eGPU.
+The browser cannot submit a URL or a path.
 "export": the path in comma's own published models. A file is downloaded from the
 private mirror or from comma, never from another person's server.
 "server" rows are not published by comma, so only the private mirror has them.

@@ -89,7 +89,7 @@ def prepare(server, peer=PEER, connected=lambda: True):
 
 
 def test_catalog_and_usb_only_capability():
-  assert len(choices.MODELS) == 43 and len(NAV) == 6
+  assert len(choices.MODELS) == 44 and len(NAV) == 6
   assert choices.compatible(PEER)
   assert choices.compatible({**PEER, 'ssik_n16': 1})
   assert not choices.compatible(PEER, 'ios')
