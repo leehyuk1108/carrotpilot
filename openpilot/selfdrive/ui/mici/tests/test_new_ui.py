@@ -308,7 +308,7 @@ def test_noo_drops_and_restarts_with_current_steering_prediction_and_alert_space
   s.hud._show_wheel_critical = condition == 'critical'
   s.hud._status_timer_visible = condition == 'timer'
   assert not draw_noo(s, 11.)
-  assert s.renderer._noo_badge._turn_since is None
+  assert s.renderer._noo_badge._state.turn_since is None
 
 
 @pytest.mark.parametrize('actual', [0, 70, 95, 120])

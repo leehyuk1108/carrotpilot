@@ -6,6 +6,7 @@ import pyray as rl
 from openpilot.cereal import car, log
 from openpilot.selfdrive.carrot.carrot_man_input import get_carrot_man
 from openpilot.selfdrive.carrot.deceleration_display import DecelerationPick, badge_pick
+from openpilot.selfdrive.carrot.noo_display import NooState, steering_meta
 from openpilot.selfdrive.ui.onroad.v10_nui import draw as d
 from openpilot.selfdrive.ui.onroad.v10_nui import state as s
 from openpilot.system.ui.lib.application import FontWeight, gui_app
@@ -83,6 +84,7 @@ class NuiHud:
     self._turn_left = d.ThresholdTexture("turn_signal_left", TURN_SIGNAL_ICON_SIZE, TURN_SIGNAL_ICON_SIZE)
     self._turn_right = d.ThresholdTexture("turn_signal_right", TURN_SIGNAL_ICON_SIZE, TURN_SIGNAL_ICON_SIZE)
     self._standstill = s.StandstillTimer()
+    self._noo_state = NooState()
     self._param_personality = 1
     self._param_next = 0.0
     self._started_frame = -1
@@ -110,6 +112,8 @@ class NuiHud:
     self.standstill_seconds = 0
     self._v_ego_cluster_seen = False
     self._standstill.reset()
+    self._noo_state.reset()
+    self.noo_color: s.RGBA | None = None
     self.deceleration: DecelerationPick | None = None
     self._gap_prev = 0
     self._gap_changed_at = -1e9
@@ -162,6 +166,8 @@ class NuiHud:
     self._gap_prev = self.gap_level
     self.carrot_level = int(sm['carrotMan'].activeCarrot) if sm.recv_frame['carrotMan'] > 0 else 0
     self._update_deceleration(sm, started_frame, now)
+    moving = sm.recv_frame['carState'] >= started_frame and not sm['carState'].standstill
+    self.noo_color = self._noo_state.update(steering_meta(sm, started_frame), moving, now)
     self.long_override = self.lat_override = self.lateral_only = False
     self.torque = 0.0
     self.steering_angle = 0.0
@@ -227,6 +233,7 @@ class NuiHud:
     self._draw_turn_signals(x0, y0, w, h)
     self._draw_gap_icon(x0, y0, w, h)
     self._draw_carrot_badge(x0, y0, w, h)   # after the gap icon, so the NAV badge is always on top
+    self._draw_noo_badge(x0, y0, w, h)
     self._draw_lfa_icon(x0, y0, w, h)
     self._draw_steer_limit_warning(x0, y0, w, h)
     self._draw_steering_wheel(x0, y0, w, h)
@@ -296,6 +303,17 @@ class NuiHud:
                         NAV_ICON_SIZE, NAV_ICON_SIZE, d.color(WHITE))
     tx = ix + NAV_ICON_SIZE + 6
     d.draw_text(self._font_bold, "NAV", 30, (tx, by, bx + bw - 14 - tx, bh), WHITE, d.CENTER, d.CENTER)
+
+  def _draw_noo_badge(self, x0, y0, w, h) -> None:
+    """Over the NAV badge: green while the driving model has the navigation route, blinking orange in its turn."""
+    if self.noo_color is None:
+      return
+    gx, gy, gw, _ = gap_rect(x0, y0, w, h)
+    bw, bh = NAV_BADGE_WIDTH, CARROT_BADGE_HEIGHT
+    bx, by = gx + (gw - bw) / 2, gy - 2 * (CARROT_BADGE_GAP + bh)
+    d.draw_rounded_rect(bx, by + 4, bw, bh, 18, (0, 0, 0, 0x56))
+    d.draw_rounded_rect(bx, by, bw, bh, 18, self.noo_color)
+    d.draw_text(self._font_bold, "NOO", 30, (bx, by, bw, bh), s.DECEL_TEXT, d.CENTER, d.CENTER)
 
   def _draw_deceleration_badge(self, x0, y0, w, h) -> None:
     pick = self.deceleration

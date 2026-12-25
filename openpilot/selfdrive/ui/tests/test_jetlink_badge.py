@@ -176,6 +176,7 @@ def test_both_huds_draw_current_badge(ui, monkeypatch, kind, detail):
   renderer._overlay_state = None
   renderer._overlay = SimpleNamespace(draw=lambda rect, paint, key, **kwargs: paint(rect))
   renderer._blink_timer = renderer._disp_timer = renderer._show_plot_mode = 0
+  renderer._noo_state = SimpleNamespace(update=Mock(return_value=None))
   renderer._traffic_light_info = None
   renderer._show_wheel_critical = False
   for name in ('_draw_set_speed', '_draw_steering_wheel', '_draw_date_time', '_draw_tpms',

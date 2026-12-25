@@ -3,6 +3,7 @@ import pyray as rl
 from dataclasses import dataclass
 from openpilot.common.constants import CV
 from openpilot.selfdrive.carrot.deceleration_source import deceleration_source_presentation, speed_camera_pick
+from openpilot.selfdrive.carrot.noo_display import NooState, steering_meta
 from openpilot.selfdrive.ui.onroad.exp_button import ExpButton
 from openpilot.selfdrive.ui.onroad.jetlink_badge import draw_jetlink_badge, draw_jetlink_detail
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
@@ -166,6 +167,9 @@ class HudRenderer(Widget):
     self._font_medium = gui_app.font(FontWeight.MEDIUM)
     self._font_display = gui_app.font(FontWeight.DISPLAY)
 
+    self._noo_state = NooState()
+    self._noo_color = None
+
     self._exp_button = ExpButton(UI_CONFIG.button_size, UI_CONFIG.wheel_icon_size)
 
     self._txt_speed_bg = gui_app.texture('images/speed_bg.png')
@@ -290,8 +294,9 @@ class HudRenderer(Widget):
     """Render HUD elements to the screen."""
     self._refresh_hud_params(time.monotonic())
     self._plot_renderer.update(self._show_plot_mode)
+    self._noo_color = self._noo_state.update(steering_meta(ui_state.sm, ui_state.started_frame), not ui_state.sm['carState'].standstill, time.monotonic())
     state = self._overlay_state
-    key = (state.key if state else None, self._blink_timer <= 8, self._disp_timer < 32, self._show_plot_mode)
+    key = (state.key if state else None, self._blink_timer <= 8, self._disp_timer < 32, self._show_plot_mode, self._noo_color)
     self._overlay.draw(rect, self._paint, key, enabled=state is not None and state.enabled,
                        urgent=state is not None and state.urgent)
 
@@ -322,28 +327,38 @@ class HudRenderer(Widget):
 
     self._draw_date_time(rect)
     self._draw_tpms(rect)
-    self._draw_egpu_badge(rect)
+    self._draw_noo_badge(rect, self._draw_egpu_badge(rect))
 
   def user_interacting(self) -> bool:
     return self._exp_button.is_pressed
 
-  def _draw_egpu_badge(self, rect: rl.Rectangle) -> None:
+  def _draw_noo_badge(self, rect: rl.Rectangle, beside) -> None:
+    """Left of the big model's badge: the route goes into that model."""
+    if self._noo_color is None:
+      return
+    right = beside.x if beside is not None else rect.x + rect.width - UI_CONFIG.border_size - UI_CONFIG.button_size - 8
+    size = measure_text_cached(self._font_semi_bold, "NOO", 38)
+    badge = rl.Rectangle(right - 16 - size.x - 36, rect.y + 24, size.x + 36, beside.height if beside is not None else size.y + 16)
+    rl.draw_rectangle_rounded(badge, 0.35, 8, rl.Color(*self._noo_color))
+    rl.draw_text_ex(self._font_semi_bold, "NOO", rl.Vector2(badge.x + 18, badge.y + (badge.height - size.y) / 2), 38, 0, rl.Color(8, 24, 14, 255))
+
+  def _draw_egpu_badge(self, rect: rl.Rectangle):
     if (getattr(ui_state, 'jetlink_badge', None) and not ui_state.usbgpu_active and
         not getattr(ui_state, 'usbgpu_recovery_badge', None)):
       badge_right = rect.x + rect.width - UI_CONFIG.border_size - UI_CONFIG.button_size - 24
-      draw_jetlink_badge(ui_state.jetlink_badge,
-                        rl.Rectangle(rect.x + 350, rect.y + 24, badge_right - rect.x - 350, 66), 38)
+      drawn = draw_jetlink_badge(ui_state.jetlink_badge,
+                                rl.Rectangle(rect.x + 350, rect.y + 24, badge_right - rect.x - 350, 66), 38)
       detail_width = min(780, badge_right - rect.x - 350)
       draw_jetlink_detail(ui_state.jetlink_detail,
                          rl.Rectangle(badge_right - detail_width, rect.y + 100, detail_width, 150),
                          26, time.monotonic() - ui_state.jetlink_detail_since)
-      return
+      return drawn
     # Keep runtime state visible while the shared USB hub re-enumerates; a
     # transient missing sysfs sample must not hide loading or failure details.
     if not (getattr(ui_state, 'jetlink_badge', None) or getattr(ui_state, 'usbgpu_delivery_badge', None) or
             ui_state.usbgpu_present or ui_state.usbgpu_active or
             ui_state.usbgpu_loading or ui_state.usbgpu_startup_failed):
-      return
+      return None
 
     state = usbgpu_badge_state(ui_state.usbgpu_compiled, ui_state.usbgpu_loading,
                                ui_state.usbgpu_active, ui_state.usbgpu_startup_failed,
@@ -386,6 +401,7 @@ class HudRenderer(Widget):
       0,
       color,
     )
+    return badge
 
   def _draw_set_speed(self, rect: rl.Rectangle) -> None:
     """Draw the MAX speed indicator box."""

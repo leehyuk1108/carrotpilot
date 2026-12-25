@@ -27,7 +27,7 @@ CASES = ('carrot-engaged', 'carrot-disengaged',
          'nui-steer-limit', 'nui-fcw', 'nui-ldw', 'nui-mid-alert', 'nui-small-alert', 'nui-autohold', 'nui-lead-departed',
          'nui-parked', 'nui-sidebar', 'nui-mph', 'nui-experimental', 'nui-lane-mode', 'nui-newui2',
          'nui-decel-route', 'nui-decel-vturn', 'nui-decel-cam', 'nui-decel-cam-waiting', 'nui-decel-done',
-         'nui-nav', 'nui-nav-event')
+         'nui-nav', 'nui-nav-event', 'nui-noo', 'nui-noo-turn', 'carrot-noo', 'carrot-noo-turn')
 
 # (desiredSource, desiredSpeed, candidate source, cap, final target, distance m) for the deceleration badge cases
 DECEL_CASES = {
@@ -258,6 +258,13 @@ def apply_case(case: str, sm, ui, log, car):
     sm['controlsState'].activeLaneLine = True
   elif case in ('nui-nav', 'nui-nav-event'):
     sm['carrotMan'].activeCarrot = 3 if case == 'nui-nav-event' else 1   # connected; 3 = a navigation speed event
+  elif case.endswith(('-noo', '-noo-turn')):
+    sm['carrotMan'].activeCarrot = 1
+    cc.latActive = True
+    model.meta.laneChangeState = 'off'
+    model.meta.navInputCommand, model.meta.navInputDistance = 10, 20. if case.endswith('turn') else 400.   # right
+    model.meta.desireState = [0.1, 0., 0.9, 0., 0., 0., 0., 0.]
+    ui.jetlink_badge = ('N16 Nav', 'active')
   elif case in DECEL_CASES:
     selected, desired, source, cap, final, distance = DECEL_CASES[case]
     ss.enabled = True

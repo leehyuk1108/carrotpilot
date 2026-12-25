@@ -371,6 +371,35 @@ def test_hud_nav_badge_is_a_plain_badge_with_an_arrow(nui):
     badge = [c[1] for c in nui.calls if c[0] == "draw_rectangle_rounded" and c[1].height == H.CARROT_BADGE_HEIGHT]
     assert badge and all(b.width == H.NAV_BADGE_WIDTH for b in badge)
 
+
+def test_hud_noo_badge_sits_over_nav_and_follows_the_model(nui):
+  H = nui.m["hud"]
+  hud = H.NuiHud(nui.params)
+  sm = make_sm()
+  sm['carControl'].latActive = True
+  sm['carrotMan'].activeCarrot = 1
+  meta = sm['modelV2'].meta
+
+  def draw(now):
+    nui.calls.clear()
+    hud.update(sm, STARTED, s.STATUS_ENGAGED, True, now)
+    hud.draw(nui.rect)
+    boxes = [(c[1], c[4]) for c in nui.calls if c[0] == "draw_rectangle_rounded" and c[1].height == H.CARROT_BADGE_HEIGHT and tuple(c[4]) != (0, 0, 0, 0x56)]
+    return ("NOO" in texts(nui.calls), boxes)
+  assert not draw(100.0)[0]
+  meta.navInputCommand, meta.navInputDistance = 10, 400.
+  shown, boxes = draw(100.5)
+  noo, nav = min(boxes, key=lambda b: b[0].y), max(boxes, key=lambda b: b[0].y)
+  assert shown and tuple(noo[1]) == s.DECEL_GREEN
+  assert noo[0].x == nav[0].x and noo[0].width == nav[0].width and noo[0].y + noo[0].height < nav[0].y
+  meta.navInputDistance, meta.desireState = 20., [0.1, 0., 0.9, 0., 0., 0., 0., 0.]
+  assert draw(101.0)[0] and not draw(101.7)[0] and draw(102.1)[0]          # blinking in the turn
+  sm['carState'].standstill = True
+  assert draw(102.7)[0]                                                    # stopped in it: steady
+  sm.recv_frame['modelV2'] = STARTED - 1
+  assert not draw(103.0)[0]
+
+
 def test_hud_deceleration_badge_shows_reason_and_target(nui):
   hud = nui.m["hud"].NuiHud(nui.params)
   hud.update(decel_sm('route', 60, 'route', 60, 45, 180), STARTED, s.STATUS_ENGAGED, True, 100.0)

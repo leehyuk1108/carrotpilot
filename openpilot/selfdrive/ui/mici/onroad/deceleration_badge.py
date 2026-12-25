@@ -3,7 +3,7 @@ import pyray as rl
 
 from openpilot.selfdrive.carrot.carrot_man_input import get_carrot_man
 from openpilot.selfdrive.carrot.deceleration_display import DecelerationState, badge_pick
-from openpilot.selfdrive.navigation.helpers import VALHALLA_TURN_TYPES
+from openpilot.selfdrive.carrot.noo_display import NooState
 from openpilot.system.ui.lib.text_measure import measure_text_cached
 
 
@@ -69,40 +69,13 @@ class DecelerationBadge(_StatusBadge):
 
 
 class NooBadge(_StatusBadge):
-  LEFT = {VALHALLA_TURN_TYPES[k] for k in ('slight left', 'left', 'sharp left')}
-  RIGHT = {VALHALLA_TURN_TYPES[k] for k in ('slight right', 'right', 'sharp right')}
-  TURN_DISTANCE_M = 35.
-
   def __init__(self):
-    self.reset()
+    self._state = NooState()
 
   def reset(self):
-    self._turn_since = None
+    self._state.reset()
 
-  def _turning(self, meta):
-    if meta.leverTurn or meta.laneChangeState != 'off' or not 0 <= meta.navInputDistance <= self.TURN_DISTANCE_M:
-      return False
-    # Match the predicted turn to this frame's navigation command. The helper's
-    # requested desire alone can come from a stalk or an automatic lane change.
-    prediction = meta.desireState
-    if len(prediction) < 5:
-      return False
-    left, right = prediction[1], prediction[2]
-    threshold = max(0.1, prediction[3], prediction[4])
-    return ((meta.navInputCommand in self.LEFT and left > max(threshold, right)) or
-            (meta.navInputCommand in self.RIGHT and right > max(threshold, left)))
-
-  def draw(self, rect, font, meta, moving: bool, now: float):
-    if meta is None or not meta.navInputCommand:
-      self.reset()
-      return
-    if moving and self._turning(meta):
-      if self._turn_since is None or now < self._turn_since:
-        self._turn_since = now
-      if (now - self._turn_since) % self.PERIOD >= 0.6:
-        return
-      color = self.ORANGE
-    else:
-      self.reset()
-      color = self.GREEN
-    self._draw_label(rect, font, 'NOO', color, right=True)
+  def draw(self, rect: rl.Rectangle, font, meta, moving: bool, now: float):
+    color = self._state.update(meta, moving, now)
+    if color is not None:
+      self._draw_label(rect, font, 'NOO', color, right=True)
