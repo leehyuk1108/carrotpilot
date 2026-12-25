@@ -115,22 +115,37 @@ def test_an_everyday_start_shows_nothing():
 
 
 def test_a_slow_display_still_times_a_start():
-  """ClusterHudFps goes down to 5, and one reading may come late: both ways of starting work, half a gap off at most."""
-  for hz in (5.0, 6.0, 10.0):
-    both = Drive(hz).to(1.0, brake=True).to(12.0, speed=steady(4.0, 2.0), gas=0.9, brake=lambda t: t < 2.0)
-    hard = Drive(hz).to(2.0, brake=True).to(12.0, speed=steady(4.0, 2.0), gas=0.9)
-    assert both.phases == [SP.OFF, SP.READY, SP.RUN, SP.DONE] and hard.phases == [SP.OFF, SP.RUN, SP.DONE], hz
-    for car in (both, hard):
-      assert car.timer.record.final_s == pytest.approx(100 / 3.6 / 4.0, abs=0.5 / hz + 0.02)
+  """ClusterHudFps goes down to 5, and a reading may be missed at the worst moment: both ways of starting work, and the
+  start is no further off than the result says."""
+  for hz in (5.0, 6.0, 10.0, 20.0):
+    for missed in (False, True):
+      def run(gas_from, brake_to, hz=hz, missed=missed):
+        car = Drive(hz)
+        for _ in range(int(12.0 * hz)):
+          t = car.t + car.step
+          car.to(t, speed=steady(4.0, 2.0), gas=0.9 if t >= gas_from else 0.0, brake=t < brake_to,
+                 reading=not (missed and round(t * hz) == round(2.0 * hz)))
+        return car.timer.record
+      for record in (run(1.0, 2.0), run(2.0, 2.0)):
+        assert record.final_s == pytest.approx(100 / 3.6 / 4.0, abs=record.off_s + 0.02), (hz, missed)
+        assert record.off_s == pytest.approx((2 if missed else 1) * 0.5 / hz)
 
 
-@pytest.mark.parametrize("hz", (20.0, 30.0, 100.0))
+@pytest.mark.parametrize("hz", (6.0, 10.0, 20.0, 30.0, 100.0))
 def test_a_short_hold_arms_it_wherever_the_readings_fall(hz):
   for i in range(10):
-    at = 1.0 + 0.01 * i
+    at = 1.0 + 0.02 * i
     car = Drive(hz).to(0.9, brake=True)
-    car.to(3.0, gas=lambda t, at=at: 0.3 if t >= at else 0.0, brake=lambda t, at=at: t < at + 0.38, speed=steady(1.0, at + 0.4))
-    assert SP.READY in car.phases and SP.RUN in car.phases, at
+    car.to(3.0, gas=lambda t, at=at: 0.3 if t >= at else 0.0, brake=lambda t, at=at: t < at + 0.45, speed=steady(1.0, at + 0.5))
+    assert SP.RUN in car.phases, at
+
+
+def test_a_gap_does_not_count_as_holding_the_pedals():
+  """An everyday change of feet, both down for 0.1 s, right after the car's data was away for a while."""
+  car = Drive().to(1.0, brake=True).to(1.45, reading=False).to(1.55, gas=0.3, brake=True).to(4.0, speed=steady(1.0, 1.6), gas=0.3)
+  assert car.phases == [SP.OFF]
+  car = Drive().to(1.0, brake=True).to(1.1, gas=0.3, brake=True).to(1.6, reading=False).to(4.0, speed=steady(1.0, 1.6), gas=0.3)
+  assert car.phases == [SP.OFF]
 
 
 def test_the_clock_never_starts_again_during_a_run():
@@ -138,6 +153,9 @@ def test_the_clock_never_starts_again_during_a_run():
   car = Drive().armed()
   car.to(11.0, speed=steady(4.0, 2.4), gas=lambda t: 0.0 if 2.15 < t < 2.41 else 0.9)
   assert car.timer.record.final_s == pytest.approx(0.4 + 100 / 3.6 / 4.0, abs=0.026)
+  # off it for 0.75 s: that run is over, and flooring it from the standstill is a new one
+  car = Drive().armed().to(2.25, gas=0.9).to(3.0).to(11.0, speed=steady(4.0, 3.0), gas=0.9)
+  assert car.timer.record.final_s == pytest.approx(100 / 3.6 / 4.0, abs=0.026)
 
 
 # --- how a run ends --------------------------------------------------------------------------------------------------------
@@ -160,6 +178,8 @@ def test_past_60_the_result_is_0_to_60():
   assert car.timer.record.first_s == pytest.approx(60 / 3.6 / 4.0, abs=0.026)
   assert car.timer.record.final_s is None and car.timer.record.between_s is None
   assert car.timer.record.distance_m == pytest.approx((60 / 3.6) ** 2 / 2 / 4.0, abs=0.5), "to 60, not to the braking"
+  car = Drive().armed().to(8.0, speed=lambda t: 3.0 * (t - 2.0) + max(0.0, t - 7.7) * 4.0, gas=0.9).to(8.5, speed=19.0, brake=True)
+  assert car.timer.record.peak_g == pytest.approx(3.0 / SP.G, abs=0.005), "and so is the acceleration"
 
 
 def test_a_held_car_and_a_slow_one_do_not_run_for_ever():
@@ -214,12 +234,10 @@ def test_a_gap_in_the_cars_data():
   # 100 passed within a gap: the time and the distance both end there, not at the reading after it
   car = Drive().armed().to(8.7, speed=steady(4.0, 2.0), gas=0.9).to(9.1, reading=False).to(9.2, speed=steady(4.0, 2.0), gas=0.9)
   assert car.timer.record.distance_m == pytest.approx((100 / 3.6) ** 2 / 2 / 4.0, abs=0.5)
-  # the brake went somewhere in 0.4 s without a reading: no time could be right
-  car = Drive().armed().to(2.35, reading=False).to(3.0, speed=steady(4.0, 2.1), gas=0.9)
-  assert car.phases == [SP.OFF, SP.READY]
   # the same reading again (a frame between two): nothing changes, and it does not count as new
   car = Drive().armed()
   at = car.timer._prev
+  assert car.timer.phase == SP.READY
   for i in range(30):
     car.timer.update(at, "D", car.t + 0.03 * i)
   assert car.timer.phase == SP.OFF
@@ -310,6 +328,15 @@ def test_what_the_screen_says():
   show.to(12.0, speed=5.0, brake=True)
   view = show.to(14.0, gas=0.6, brake=True)
   assert view.time == "0.00" and view.dim and view.basis.startswith("지난 기록 6.9"), view.basis
+
+
+def test_a_start_that_is_not_certain_says_so():
+  record = SP.Record(4.0, 7.0, 0.4, 97.0, 0.1)
+  anim = SP.SportAnimator()
+  anim.timer.phase, anim.timer.record = SP.DONE, record
+  assert anim._content(anim.timer, 0.0, SP.METRIC, None, False).note == "기록 ±0.1초"
+  anim.timer.record = replace(record, off_s=0.05)
+  assert anim._content(anim.timer, 0.0, SP.METRIC, None, False).note == "기록"
 
 
 def test_a_critical_alert_and_leaving_d_bring_the_driving_layout_back():
