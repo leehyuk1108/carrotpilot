@@ -23,6 +23,7 @@ from openpilot.selfdrive.controls.lib.cutin_predecel import (
 )
 from openpilot.selfdrive.controls.lib.lead2_predecel import (
   LEAD2_PREDECEL_PARAM,
+  RADAR_UNSURE_V,
   Lead2Predecel,
   PredecelCap,
   lead2_predecel_supported,
@@ -535,7 +536,8 @@ class LongitudinalPlanner:
     cs = sm['carState']
     self.lead2_predecel_cut = 0.0
     self.lead2_predecel_live = (self.lead2_predecel_enabled and not self.e2e_1p0 and not reset_state and not cs.gasPressed
-                                and not cs.brakePressed and not cs.standstill and math.isfinite(cs.vEgo))
+                                and not cs.brakePressed and not cs.standstill and math.isfinite(cs.vEgo)
+                                and not (cs.radarStandstillFault and cs.vEgo >= RADAR_UNSURE_V))
     if not self.lead2_predecel_live:
       self.lead2_predecel.reset()
       self.lead2_predecel_cap.reset()
@@ -574,10 +576,9 @@ class LongitudinalPlanner:
     # through a pedal press too
     signal = bool(cs.leftBlinker or cs.rightBlinker or carrot.lane_change_active)
     now = time.monotonic() if now is None else now
-    # radarStandstillFault: the side tracks it reads include barriers then (carrot/radar_motion/vision_gate.py)
     self.cutin_early_live = (self.cutin_early_enabled and not self.e2e_1p0 and not reset_state and not cs.gasPressed
-                             and not cs.brakePressed and not cs.standstill and not cs.radarStandstillFault
-                             and math.isfinite(cs.vEgo))
+                             and not cs.brakePressed and not cs.standstill and math.isfinite(cs.vEgo)
+                             and not (cs.radarStandstillFault and cs.vEgo >= RADAR_UNSURE_V))
     if not self.cutin_early_live:
       self.cutin_early.reset()
       self.cutin_early_cap.reset()

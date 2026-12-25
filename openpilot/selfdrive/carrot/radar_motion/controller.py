@@ -1007,7 +1007,9 @@ class DPathRadarController:
     radar_to_model_time_s: float = 0.0,
     radar_standstill_fault: bool = False,
   ) -> DPathRadarOutput:
-    if not radar_standstill_fault:
+    if radar_standstill_fault:
+      self.vision_gate.update_speed(v_ego)
+    else:
       self.vision_gate.reset()
     path = _model_path(model)
     if len(path) < 2:
@@ -1042,7 +1044,7 @@ class DPathRadarController:
     front_kinematic_matches = self.front_kinematic_associator.update(points)
     # Tracks no lead, cut-in or center list may use (vision_gate.py); empty on every other car. The side lists keep
     # them: those answer whether a lane is free.
-    unseen = self.vision_gate.update(time_s, v_ego, points, model) if radar_standstill_fault else frozenset()
+    unseen = self.vision_gate.update(time_s, points, model) if radar_standstill_fault else frozenset()
     primary_points = points if not unseen else tuple(
       point for point in points if (point.source, point.track_id) not in unseen
     )

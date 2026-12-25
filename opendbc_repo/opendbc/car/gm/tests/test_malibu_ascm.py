@@ -487,10 +487,10 @@ def test_either_invalid_bit_counts(long_vel, yaw_rate):
   from opendbc.car.gm.ascm_fault import ASCM_PATH_INVALID_FRAMES, AscmPathDataWatch
   watch = AscmPathDataWatch()
   n = ASCM_PATH_INVALID_FRAMES
-  assert not watch.update([long_vel] * (n - 1), [yaw_rate] * (n - 1))
-  assert watch.update([long_vel], [yaw_rate])
-  assert watch.update([], [])  # no frame keeps the answer
-  assert not watch.update([0], [0])
+  assert not watch.update([long_vel] * (n - 1), [yaw_rate] * (n - 1), [0] * (n - 1))
+  assert watch.update([long_vel], [yaw_rate], [0])
+  assert watch.update([], [], [])  # no frame keeps the answer
+  assert not watch.update([0], [0], [0])
 
 
 # The 0x308 of rlog 000000ea--e0b627d5e4--4 (2026-12-25): the fault began with the car standing, so its speed is held at
@@ -512,3 +512,17 @@ def test_the_radar_told_that_the_car_stands_is_its_own_flag(runtime):
   assert states[399].radarStandstillFault and not states[-1].radarStandstillFault
   _, states = ascm_path_run(runtime, at_50hz(ASCM_PATH_INVALID_PARKED, 4), alpha=False)
   assert not any(s.radarStandstillFault for s in states)
+
+
+@pytest.mark.parametrize("speeds, parked", [
+  ([0] * 100, True), ([4] * 100, True), ([7] * 100, True), ([8] * 100, False), ([92] * 100, False),
+  ([92] * 40 + [0] * 60, False), ([0] * 99 + [92], False),  # it has to have been told so for the whole time
+])
+def test_the_whole_invalid_run_has_to_say_that_the_car_stands(speeds, parked):
+  from opendbc.car.gm.ascm_fault import AscmPathDataWatch
+  watch = AscmPathDataWatch()
+  assert not watch.radar_standstill
+  assert watch.update([1] * 100, [1] * 100, speeds)
+  assert watch.radar_standstill is parked
+  watch.update([0], [0], [0])
+  assert not watch.radar_standstill

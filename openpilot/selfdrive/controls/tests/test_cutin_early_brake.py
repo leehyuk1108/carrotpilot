@@ -569,7 +569,7 @@ class FakeDecision:
 
 
 def hooks(*names):
-  ns = {'math': math, 'time': time}
+  ns = {'math': math, 'time': time, 'RADAR_UNSURE_V': l2.RADAR_UNSURE_V}
   methods = planner_methods()
   for name in names:
     exec(compile(ast.Module(body=[methods[name]], type_ignores=[]), str(LIB / 'longitudinal_planner.py'), 'exec'), ns)
@@ -649,11 +649,20 @@ def test_planner_passes_our_signal(sm, carrot, signal):
   assert self.cutin_early.calls[-1]['signal'] is signal
 
 
+def test_planner_keeps_it_below_the_speed_the_radar_is_doubted_from():
+  from openpilot.selfdrive.carrot.radar_motion.vision_gate import SPEED_OFF
+  assert l2.RADAR_UNSURE_V == SPEED_OFF
+  self = make_planner()
+  step_planner(self, SM(radarStandstillFault=True, vEgo=l2.RADAR_UNSURE_V - 0.1))
+  assert self.cutin_early_live and self.output_a_target < 0.4
+
+
 @pytest.mark.parametrize('sm, reset_state, attr', [
   (SM(gasPressed=True), False, None),
   (SM(brakePressed=True), False, None),
   (SM(standstill=True), False, None),
   (SM(radarStandstillFault=True), False, None),
+  (SM(radarStandstillFault=True, vEgo=l2.RADAR_UNSURE_V), False, None),
   (SM(), True, None),
   (SM(), False, 'cutin_early_enabled'),
 ])

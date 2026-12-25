@@ -34,6 +34,10 @@ from typing import Any
 import numpy as np
 
 LEAD2_PREDECEL_PARAM = "Lead2Predecel"
+# With carState.radarStandstillFault radard follows no track the camera has not seen from this speed (vision_gate.SPEED_OFF,
+# carrot/radar_motion). The car ahead of the lead and the cars beside us are just that, so Lead2Predecel and
+# CutInEarlyBrake rest there.
+RADAR_UNSURE_V = 11.0  # m/s
 
 MIN_V_EGO = 20.0 / 3.6         # m/s, not in crawling traffic
 LEAD_MAX_DREL = 60.0           # m, B is rarely seen beyond a lead farther than this
