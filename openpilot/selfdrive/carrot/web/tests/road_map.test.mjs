@@ -123,7 +123,7 @@ test("the oldest drives go only after the owner was told", async () => {
   assert.deepEqual(writes(p), []);
   await p.press("지도 받기");
   await p.press("받기");
-  assert.deepEqual(agreed(p), [{ line: "free", drives: true, version: "2026-12-22", installed: null, file: null }]);
+  assert.deepEqual(agreed(p), [{ line: "free", drives: true, version: "2026-12-22", installed: null, file: null, job: 0 }]);
   const later = await page({ deletes_drives: true, state: "waiting", reason: "drives", line: "mobile", network: "mobile" });
   assert.match(later.element("roadMapDetail").textContent, /주행 기록이 지워질 수 있어서 멈췄습니다/);
   assert.deepEqual(later.labels(), ["계속 받기", "취소"]);
@@ -143,7 +143,7 @@ test("a Wi-Fi that may be a phone's hotspot is one the owner says yes to", async
   assert.deepEqual(writes(p), []);
   assert.match(p.element("roadMapDetail").textContent, /82 MB.*핫스팟/);
   await p.press("받기");
-  assert.deepEqual(agreed(p), [{ line: "wifi", drives: false, version: "2026-12-22", installed: null, file: null }]);
+  assert.deepEqual(agreed(p), [{ line: "wifi", drives: false, version: "2026-12-22", installed: null, file: null, job: 0 }]);
 });
 
 test("a hotspot after a press on a free Wi-Fi, and a part that would be sent twice, are asked about", async () => {
@@ -183,6 +183,29 @@ test("a question is taken back when what it is about changes", async () => {
   await same.press("이 지도로 바꾸기");
   await same.press("받기");
   assert.deepEqual(agreed(same).map(({ file }) => file), ["4-5-6"]);
+});
+
+test("a question about a download that goes on or is there is closed without a word", async () => {
+  for (const change of [{ state: "ready", installed: "ready", file: "1-2-3", network: null, deletes_drives: false }, { state: "downloading", reason: null, deletes_drives: false }]) {
+    const p = await page({ state: "waiting", reason: "drives", deletes_drives: true, line: "wifi" });
+    await p.press("계속 받기");
+    p.set(change);
+    await p.tick();
+    assert.doesNotMatch(p.element("roadMapDetail").textContent, /다시 눌러/);
+    assert.deepEqual(p.labels(), change.state === "ready" ? [] : ["취소"]);
+  }
+});
+
+test("a press says which state of things it answers", async () => {
+  const p = await page({ job: "a-1" });
+  await p.press("지도 받기");
+  assert.deepEqual(agreed(p).map(({ job }) => job), ["a-1"]);
+  const other = await page({ network: "mobile", job: "a-1" });
+  await other.press("지도 받기");
+  other.set({ job: "a-2" });  // somebody pressed elsewhere, or the comma started again
+  await other.tick();
+  assert.match(other.element("roadMapDetail").textContent, /상태가 바뀌었습니다/);
+  assert.deepEqual(writes(other), []);
 });
 
 test("no answer at all gives the buttons back, and the next look tells what became of the press", async () => {

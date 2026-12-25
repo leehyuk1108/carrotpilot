@@ -382,14 +382,21 @@ async def preview(request):
 
 async def road_map(request):
   same_origin(request)
-  return reply(await asyncio.to_thread(ROAD_MAP.status))
+  return await road_map_now()
+
+
+async def road_map_now(status=200):
+  try:
+    return reply(await asyncio.to_thread(ROAD_MAP.status), status)
+  except OSError:  # the page keeps its last answer
+    return reply({'error': 'Could not read the request.'}, 503)
 
 
 async def get_road_map(request):
   validate_request(request, mutate=True, jetson=True)  # it may cost the owner mobile data: from this page, in the comma's own network
   try:
     body = await request.json()
-    line, drives, seen = body['line'], body['drives'], (body['version'], body['installed'], body['file'])
+    line, drives, seen = body['line'], body['drives'], tuple(body[name] for name in ('version', 'installed', 'file', 'job'))
     if not isinstance(line, str) or line not in LINES or type(drives) is not bool:
       raise ValueError('invalid request')
   except (ValueError, TypeError, KeyError):
@@ -398,7 +405,7 @@ async def get_road_map(request):
     done = await asyncio.to_thread(ROAD_MAP.ask, line, drives, seen)
   except OSError:
     return reply({'error': 'Could not save the request.'}, 503)
-  return reply(await asyncio.to_thread(ROAD_MAP.status), 200 if done else 409)
+  return await road_map_now(200 if done else 409)
 
 
 async def cancel_road_map(request):
@@ -407,7 +414,7 @@ async def cancel_road_map(request):
     await asyncio.to_thread(ROAD_MAP.cancel)
   except OSError:
     return reply({'error': 'Could not cancel the request.'}, 503)
-  return reply(await asyncio.to_thread(ROAD_MAP.status))
+  return await road_map_now()
 
 
 def register(app):

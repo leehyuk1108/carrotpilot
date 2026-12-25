@@ -431,7 +431,7 @@ A navigation model also sees the route of the phone's navigation and steers thro
 4. **The road map of Korea.** Press **Download** in the "Road map of Korea" card under **Tools → Map search**. It is about 82 MB, once. You do not need it when the comma already draws the map, from a file you put there yourself or with a Mapbox key.
    - It asks before using mobile data or a Wi-Fi that may be a phone's hotspot, and when the storage is so full that the oldest drives may be deleted. When the space runs that low during the download, it stops and asks.
    - A broken download goes on where it stopped, slowly also while driving. If such a connection would have to bring it from the start again, it asks once more.
-   - **Only on Wi-Fi** leaves out Wi-Fi marked as metered. A phone's hotspot that looks like any other Wi-Fi is used.
+   - **Only on Wi-Fi** leaves out Wi-Fi marked as metered, or of which the comma cannot tell. A phone's hotspot that looks like any other Wi-Fi is used.
    - A map you put there yourself is replaced only after you press **Replace it**.
    - It comes by itself only while parked and when all of these are true: the present Wi-Fi is set to unmetered in the comma's network settings; the language is Korean or the navigation input is `Bluetooth` or `Navdy HUD`; a navigation model is chosen or an eGPU was used; there is plenty of storage.
 

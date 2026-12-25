@@ -13,9 +13,9 @@ import shutil
 import stat
 import threading
 import time
+import urllib.error
 import urllib.request
 import zlib
-from pathlib import Path
 
 from openpilot.selfdrive.navigation.local_roads import KOREA_ROADS, LocalTiles
 from openpilot.selfdrive.navigation.pmtiles import PMTiles
@@ -47,9 +47,10 @@ class StartsOver(Exception):
 
 
 def read_json(path):
+  """{} when there is none or it makes no sense. OSError: the disk did not say, which is not the same (E04)."""
   try:
     value = json.loads(path.read_text())
-  except (OSError, ValueError):
+  except (FileNotFoundError, ValueError):
     return {}
   return value if isinstance(value, dict) else {}
 
@@ -103,33 +104,36 @@ class RoadMap:
   that no drive is deleted for it, and where there is no other file. The owner may have it in a drive, over a phone's hotspot
   or mobile data, in place of the oldest drives and of the file that is there, and is told about each on the page. The request
   says which of them the owner agreed to; when one more is needed by the time it comes, it waits and the page asks (reviews
-  B01, B02, B04, C01-C04)."""
+  B01, B02, B04, C01-C04). What the disk does not say is never taken for "nothing there" (D01, E04)."""
 
   def __init__(self, path=KOREA_ROADS, *, network, driving, automatic, route=lambda: None, opener=urllib.request.urlopen,
                space=shutil.disk_usage, clock=time.monotonic, sleep=time.sleep):
     self.path, self.part = path, path.with_suffix(f'.{VERSION}.part')
-    self.request_path, self.checked_path = path.with_suffix('.request'), path.with_suffix('.checked')
+    self.request_path, self.checked_path, self.aside = (path.with_suffix(s) for s in ('.request', '.checked', '.before'))
     self.network, self.route, self.driving, self.automatic, self.opener = network, route, driving, automatic, opener
     self.space, self.clock, self.sleep = space, clock, sleep
     self.lock, self.wake = threading.Lock(), threading.Event()
-    self.job, self.running, self.asked, self.refused = 0, None, {}, False
+    self.life = os.urandom(4).hex()  # with the job it tells one press from another across a restart as well
+    self.job, self.running, self.asked = 0, None, {}
     self.reason, self.fails, self.retry_at = None, 0, -1e9
     self.note, self.unread, self.check_at = {}, None, -1e9  # what check() found, and the file it could not read
     self.shown_link, self.shown_time = None, -1e9  # for the page only
-    self.done = self.part_size()
+    self.done = 0
+    with contextlib.suppress(OSError):
+      self.done = self.part_size()
 
   # ---- What is there
 
   def part_size(self):
     try:
       return self.part.stat().st_size
-    except OSError:
+    except FileNotFoundError:
       return 0
 
-  def file(self):
+  def file(self, path=None):
     """What tells one file from another without reading it. None: no file, []: not a regular one, ['?']: the disk does not say."""
     try:
-      st = os.lstat(self.path)
+      st = os.lstat(path or self.path)
     except FileNotFoundError:
       return None
     except OSError:
@@ -137,11 +141,16 @@ class RoadMap:
     return [st.st_ino, st.st_size, st.st_mtime_ns] if stat.S_ISREG(st.st_mode) else []
 
   def installed(self):
+    return self.kind(self.file())
+
+  def kind(self, file):
     """ready (this version), older (one of ours), other (somebody else's, it is used as well), broken, unchecked or None."""
-    file = self.file()
     if not file:
       return file if file is None else 'broken'  # local_roads.py follows no link either
-    checked = self.note if self.note.get('file') == file else read_json(self.checked_path)
+    checked = self.note
+    if checked.get('file') != file:
+      with contextlib.suppress(OSError):
+        checked = read_json(self.checked_path)
     if checked.get('file') != file:
       return 'unchecked'
     kind = str(checked.get('kind'))
@@ -172,10 +181,10 @@ class RoadMap:
 
   # ---- What the owner wants
 
-  def request(self):
+  def request(self, value=None):
     """None when it was not asked for, else what the owner agreed to for this map: the 'line' to pay for, the oldest 'drives',
-    and the 'file' it replaces. again: it has to come from the start, which was not agreed to on a line that may cost money."""
-    value = read_json(self.request_path)
+    and the 'file' it replaces. again: the server did not continue what came. value: the request file, when it was read already."""
+    value = read_json(self.request_path) if value is None else value
     if not value or 'declined' in value:
       return None
     agreed = value if value.get('version') == VERSION else {}
@@ -183,23 +192,26 @@ class RoadMap:
     return {'line': line if isinstance(line, str) and line in LINES else 'free', 'drives': agreed.get('drives') is True,
             'again': agreed.get('again') is True, 'file': agreed.get('file')}
 
-  def seen(self):
-    """What the page shows of the map: the version on offer, what is there, and which file that is."""
-    file = self.file()
-    return VERSION, self.installed(), None if file is None else '-'.join(map(str, file)) or 'link'
+  def seen(self, file):
+    """What the page shows and a press answers: the version on offer, what is there, which file that is, and the last press. A
+    press that arrives late, or twice, is none for what has become of it since (E03)."""
+    return VERSION, self.kind(file), None if file is None else '-'.join(map(str, file)) or 'link', f'{self.life}-{self.job}'
 
   def ask(self, line='free', drives=False, seen=None):
-    """seen: as the page had it from seen(). False: it is another map or another file by now, nothing is done."""
+    """seen: as the page had it from seen(). False: something of it is another by now, nothing is done."""
+    if line not in LINES:
+      raise ValueError('Unknown line')
     with self.lock:
-      if seen is not None and seen != self.seen():
+      file, last = self.file(), self.request()
+      if file == ['?']:
+        raise OSError('Unreadable folder')  # nobody can say what this would replace
+      if seen is not None and seen != self.seen(file):
         return False
-      if line not in LINES:
-        raise ValueError('Unknown line')
-      save_json(self.request_path, {'version': VERSION, 'line': line, 'drives': drives is True, 'file': self.file()})
+      save_json(self.request_path, {'version': VERSION, 'line': line, 'drives': drives is True, 'file': file})
       self.job += 1
-      if self.refused:  # the server does not continue what came, and the owner knows
+      if last and last['again']:  # the server does not continue what came, and the owner knows
         self.part.unlink(missing_ok=True)
-      self.reason, self.fails, self.retry_at, self.refused = None, 0, -1e9, False
+      self.reason, self.fails, self.retry_at = None, 0, -1e9
     self.wake.set()
     return True
 
@@ -208,14 +220,15 @@ class RoadMap:
       save_json(self.request_path, {'declined': VERSION})
       self.job += 1
       self.part.unlink(missing_ok=True)
-      self.done, self.reason, self.refused = 0, None, False
+      self.done, self.reason = 0, None
 
   def wanted(self):
     """The owner's request, {} for one that comes by itself, or None."""
-    have, asked = self.installed(), self.request()
+    have, value = self.installed(), read_json(self.request_path)
+    asked = self.request(value)
     if have == 'ready' or asked is not None:
       return None if have == 'ready' else asked
-    by_itself = have in (None, 'older') and read_json(self.request_path).get('declined') != VERSION
+    by_itself = have in (None, 'older') and value.get('declined') != VERSION
     return {} if by_itself and self.automatic() and not self.driving() else None
 
   def held(self, asked):
@@ -262,19 +275,20 @@ class RoadMap:
     if self.installed() != 'ready' and self.clock() - self.shown_time >= LINK_SECONDS:
       self.shown_link, self.shown_time = self.network(), self.clock()  # takes its time: the rest is looked at afterwards
     with self.lock:
-      have, asked, running = self.installed(), self.request(), self.running is not None and self.running == self.job
-      unread = have == 'unchecked' and self.unread == self.file()
+      file, asked, running = self.file(), self.request(), self.running is not None and self.running == self.job
+      version, have, shown, job = self.seen(file)
+      unread = have == 'unchecked' and self.unread == file
       state = 'ready' if have == 'ready' else 'downloading' if running else 'checking' if have == 'unchecked' and not unread else \
               'waiting' if asked else 'missing'
-      version, _, file = self.seen()
       return {'state': state, 'reason': None if state == 'ready' else self.reason, 'installed': have, 'done': min(self.done, SIZE), 'size': SIZE,
-              'version': version, 'file': file, 'job': self.job, 'line': asked and asked['line'],
+              'version': version, 'file': shown, 'job': job, 'line': asked and asked['line'],
               'network': None if state == 'ready' else self.shown_link, 'deletes_drives': state != 'ready' and self.deletes_drives()}
 
   # ---- Getting it
 
   def step(self):
     """Returns after the download, or at once when there is nothing to do."""
+    self.put_back()
     file = self.file()
     if self.installed() == 'unchecked' and (file != self.unread or self.clock() >= self.check_at):
       try:
@@ -285,15 +299,21 @@ class RoadMap:
     if self.clock() < self.retry_at:
       return
     job = self.job
-    if self.running is None and self.part_size() > SIZE:
-      self.part.unlink()
-    self.done = have = self.part_size()
-    asked = self.wanted()
+    try:
+      if self.part_size() > SIZE:
+        self.part.unlink()
+      self.done = have = self.part_size()
+      asked = self.wanted()
+    except OSError:
+      return  # what came or what was agreed to is not known: the next look may tell
     if asked is None:
       if self.installed() == 'ready':
         self.forget(job)
       return
-    why = self.why_not(None if have == SIZE else self.network())
+    try:
+      why = self.why_not(None if have == SIZE else self.network())
+    except OSError:
+      return
     with self.lock:  # a press since then has the word
       if self.job != job:
         return
@@ -311,13 +331,13 @@ class RoadMap:
       with self.lock:
         if self.job == job:  # what came stays: a free Wi-Fi may continue it yet, and the next yes is one to the whole file
           self.starts_over()
-          self.refused, self.reason = True, 'again'
+          self.job, self.reason = self.job + 1, 'again'  # the last yes is used up
     except ValueError:  # Not again by itself, after a restart either: every try costs the whole file.
       with self.lock:
         if self.job == job:
           save_json(self.request_path, {'declined': VERSION})
           self.part.unlink(missing_ok=True)
-          self.done, self.reason = 0, 'damaged'
+          self.job, self.done, self.reason = self.job + 1, 0, 'damaged'
     except (OSError, http.client.HTTPException):  # The network, urllib's errors as well
       self.fails = 1 if self.done > have else self.fails + 1
       self.ends(job, 'server', min(RETRY_SECONDS * 2 ** (self.fails - 1), RETRY_MOST))
@@ -329,14 +349,12 @@ class RoadMap:
       if self.job == job:
         self.reason, self.retry_at = reason, self.clock() + wait if wait else -1e9
 
-  def starts_over(self):
-    """What came is lost: a line that may cost money was agreed to for one time (reviews B04, C04). Saved before any of it goes."""
-    if not self.asked:
-      return
-    asked = self.request()
-    if asked is None:
-      raise OSError('Unreadable request')
-    save_json(self.request_path, {**asked, 'version': VERSION, 'line': 'free', 'again': True})
+  def starts_over(self, again=True):
+    """What came is lost: a line that may cost money was agreed to for one time (reviews B04, C04). Saved before any of it goes.
+    again=False: the server continues it after all, there is nothing to say about that any more."""
+    if self.asked:
+      self.asked = {**self.asked, 'line': 'free', 'again': again}
+      save_json(self.request_path, {**self.asked, 'version': VERSION})
 
   def forget(self, job):
     """The map is here: the request has been met."""
@@ -350,7 +368,7 @@ class RoadMap:
   def run(self):
     with contextlib.suppress(OSError):
       for old in self.path.parent.glob(f'{self.path.stem}.*.part'):
-        if old != self.part and re.fullmatch(rf'\.{DATE}', Path(old.stem).suffix):  # of an older map; others are not ours (C05)
+        if old != self.part and re.fullmatch(rf'{re.escape(self.path.stem)}\.{DATE}\.part', old.name):  # others are not ours (C05, E01)
           old.unlink()
     while True:
       try:
@@ -373,7 +391,14 @@ class RoadMap:
     have, request = self.done, urllib.request.Request(URL)
     if have:
       request.add_header('Range', f'bytes={have}-')
-    with self.opener(request, timeout=30) as response:
+    try:
+      response = self.opener(request, timeout=30)
+    except urllib.error.HTTPError as error:
+      if not have or error.code != 416:
+        raise
+      error.close()
+      self.refused(job)
+    with response:
       # Opening took its time: the network, the car and the owner's wish are looked at again.
       route, link, linked = self.route(), self.network(), self.clock()
       self.go_on(job, link)
@@ -386,6 +411,8 @@ class RoadMap:
         if over:
           self.starts_over()
           have = 0
+        elif have and self.asked.get('again'):
+          self.starts_over(again=False)
         self.part.parent.mkdir(parents=True, exist_ok=True)
         out = self.part.open('ab' if have else 'wb')
         self.done = have
@@ -418,6 +445,20 @@ class RoadMap:
     if self.done < SIZE:
       raise OSError('Short reply')
 
+  def refused(self, job):
+    """416: the server has no such place in its file. On a free Wi-Fi the next try is from the start, elsewhere the owner is asked."""
+    link = self.network()
+    self.go_on(job, link)
+    if link != 'wifi':
+      raise StartsOver
+    with self.lock:
+      if self.job != job:
+        raise Stopped
+      self.starts_over()
+      self.part.unlink(missing_ok=True)
+      self.done = 0
+    raise OSError('The server does not continue the file')
+
   def install(self, job):
     self.go_on(job)
     if self.digest(self.part, lambda: self.go_on(job)) != SHA256 or self.part_size() != SIZE:
@@ -439,16 +480,32 @@ class RoadMap:
     self.forget(job)
 
   def place(self):
-    """Nothing is lost that the owner has not agreed to: the folder is looked at last, and an empty place is taken only if it still
-    is empty (C02)."""
-    have, file = self.installed(), self.file()
-    if file is None:
-      try:
-        os.link(self.part, self.path)
-      except FileExistsError:
-        raise Stopped('changed' if self.asked else 'idle') from None
-      self.part.unlink()
-    elif have == 'older' or (self.asked and file == self.asked['file']):
-      os.replace(self.part, self.path)
-    else:
-      raise Stopped('changed' if self.asked else 'idle')
+    """Nothing is lost that the owner has not agreed to: the file there is moved aside and only then looked at, and an empty place
+    is taken only if it still is empty (C02, E02)."""
+    file, changed = self.file(), 'changed' if self.asked else 'idle'
+    if file is not None:
+      if file == ['?'] or not (self.kind(file) == 'older' or (self.asked and file == self.asked['file'])) or os.path.lexists(self.aside):
+        raise Stopped(changed)
+      os.rename(self.path, self.aside)
+      if self.file(self.aside) != file:
+        self.put_back()
+        raise Stopped(changed)
+    try:
+      os.link(self.part, self.path)
+    except FileExistsError:
+      raise Stopped(changed) from None
+    except OSError:
+      self.put_back()
+      raise
+    self.part.unlink()
+    self.aside.unlink(missing_ok=True)
+
+  def put_back(self):
+    """The map that was moved aside, when no new one took its place: the power went in between, or it was not the one agreed to."""
+    with contextlib.suppress(OSError):
+      if os.path.lexists(self.aside):
+        if self.file() is None:
+          os.link(self.aside, self.path, follow_symlinks=False)
+          self.aside.unlink()
+        elif self.installed() == 'ready' or self.file() == self.file(self.aside):
+          self.aside.unlink()

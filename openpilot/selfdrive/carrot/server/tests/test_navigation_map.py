@@ -623,15 +623,16 @@ def test_road_map_requests(feature, monkeypatch):
       page = {'Origin': str(client.make_url('/')).rstrip('/')}
       response = await client.get(url)
       assert (await response.json())['state'] == 'missing' and response.headers['Cache-Control'] == 'no-store'
-      wish = {'line': 'mobile', 'drives': False, 'version': '2026-12-22', 'installed': None, 'file': None}
+      wish = {'line': 'mobile', 'drives': False, 'version': '2026-12-22', 'installed': None, 'file': None, 'job': 'a-0'}
       assert (await client.post(url, json=wish, headers=page)).status == 200
       response = await client.post(url, json={**wish, 'installed': 'other', 'file': '1-2-3'}, headers=page)
       assert response.status == 409 and (await response.json())['state'] == 'missing'  # not what the page showed
       assert (await client.delete(url, headers=page)).status == 200
-      assert fake.calls == [('ask', 'mobile', False, ('2026-12-22', None, None)), ('ask', 'mobile', False, ('2026-12-22', 'other', '1-2-3')), ('cancel',)]
+      assert fake.calls == [('ask', 'mobile', False, ('2026-12-22', None, None, 'a-0')),
+                            ('ask', 'mobile', False, ('2026-12-22', 'other', '1-2-3', 'a-0')), ('cancel',)]
       assert (await client.post(url, headers=page)).status == 400
       wrong = [json.dumps({**wish, **change}) for change in ({'drives': 1}, {'line': 'any'}, {'line': []}, {'line': None})]
-      for body in ('[]', 'null', '{', '{"line": "mobile"}', *wrong):
+      for body in ('[]', 'null', '{', '{"line": "mobile"}', json.dumps({k: v for k, v in wish.items() if k != 'job'}), *wrong):
         assert (await client.post(url, data=body, headers={'Content-Type': 'application/json', **page})).status == 400, body
       for headers in ({'Origin': 'https://elsewhere.example'}, {**page, 'Sec-Fetch-Site': 'cross-site'}):
         for method in ('GET', 'POST', 'DELETE'):
@@ -642,6 +643,11 @@ def test_road_map_requests(feature, monkeypatch):
           assert (await client.request(method, url, headers=headers)).status == 403, headers
       assert (await client.get(url)).status == 200
       assert len(fake.calls) == 3
+
+      def unreadable():
+        raise OSError('Input/output error')
+      fake.status = unreadable
+      assert (await client.get(url)).status == 503
   asyncio.run(run())
 
 

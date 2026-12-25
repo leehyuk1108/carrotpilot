@@ -8,12 +8,12 @@
   const tr = (k, e, z) => language.startsWith("ko") ? k : language.startsWith("zh") ? z : e;
   const amount = (bytes) => `${Math.round(bytes / 1e6)} MB`;
   // What the owner is asked about: a change of it takes the question back
-  const matter = (v) => JSON.stringify([v.network, v.deletes_drives, v.installed, v.file, v.version]);
+  const matter = (v) => JSON.stringify([v.network, v.deletes_drives, v.installed, v.file, v.version, v.job]);
   let value = null, asking = "", busy = false, failed = "", timer = null, generation = 0;
 
   const waits = {
     offline: tr("인터넷에 연결되면 이어서 받습니다.", "It continues when the comma is online.", "连接互联网后会继续下载。"),
-    wifi: tr("Wi-Fi에 연결되면 받습니다. 요금이 드는 것으로 표시된 Wi-Fi는 쓰지 않습니다.", "It starts on Wi-Fi, except one marked as metered.", "连接 Wi-Fi 后开始下载，标记为计费的 Wi-Fi 除外。"),
+    wifi: tr("Wi-Fi에 연결되면 받습니다. 요금이 드는 것으로 표시됐거나 요금 여부를 알 수 없는 Wi-Fi는 쓰지 않습니다.", "It starts on Wi-Fi, except one that is metered or may be for all the comma knows.", "连接 Wi-Fi 后开始下载，标记为计费或无法确认是否计费的 Wi-Fi 除外。"),
     again: tr("서버가 이어받기를 해 주지 않아 처음부터 다시 받아야 합니다. 누르기 전에는 데이터를 더 쓰지 않습니다.",
       "The server did not continue the file, so it has to start over. It spends no more data until you press.", "服务器不支持断点续传，需要从头下载。在您点击之前不会再消耗流量。"),
     hotspot: tr("지금 Wi-Fi가 휴대폰 핫스팟일 수도 있어 기다리고 있습니다. 핫스팟이면 받는 만큼 데이터를 씁니다.",
@@ -122,7 +122,7 @@
     if (action === "close") { render(); return undefined; }
     return change(action === "cancel" ? { method: "DELETE" }
       : { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ line: ["wifi", "mobile"].includes(action) ? action : "free", drives: value.deletes_drives, version: value.version, installed: value.installed, file: value.file }) });
+        body: JSON.stringify({ line: ["wifi", "mobile"].includes(action) ? action : "free", drives: value.deletes_drives, version: value.version, installed: value.installed, file: value.file, job: value.job }) });
   }
 
   async function change(options) {
@@ -150,7 +150,8 @@
       if (mine !== generation) return;
       if (["state", "job", "installed", "file"].some((name) => next[name] !== value?.[name])) failed = "";  // that press has done its work after all
       value = next;
-      if (asking && (asking !== matter(value) || ["downloading", "ready"].includes(value.state))) { asking = ""; failed = failures[409]; }
+      if (asking && asking !== matter(value) && !["downloading", "ready"].includes(value.state)) failed = failures[409];
+      if (failed || ["downloading", "ready"].includes(value.state)) asking = "";  // it goes on, or is there: nothing to ask any more
       render();
     } catch (_) {}  // The last answer stays; a server without the map shows no card.
     if (mine === generation && value?.state !== "ready") schedule(["downloading", "checking"].includes(value?.state) ? 1000 : 5000);
