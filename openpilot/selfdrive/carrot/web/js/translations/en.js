@@ -1268,6 +1268,7 @@ window.CarrotTranslations.register("en", {
     pedal_cal_error_car: "This is not the car it was started in. Start over.",
     pedal_cal_error_pedal_absent: "No signal from the comma pedal. Turn the power off and see that all three (car, accelerator, harness box cable) are in all the way.",
     pedal_cal_error_pedal_there: "The comma pedal is still connected. Turn the power off, take off all three (car, accelerator, harness box cable) and plug the car's connector straight into the accelerator.",
+    pedal_cal_error_unsteady: "The comma pedal's signal dropped out or jumped while it was checked. Turn the power off, make sure that the car's connector and the accelerator are plugged in all the way, and measure again. If this goes on, the comma pedal may be broken.",
     pedal_cal_error_rest: "The pedal did not come back to where it was. A foot may have rested on it, or it is caught on the mat. Take your foot off completely and measure again.",
     pedal_cal_error_full: "The full presses keep differing. See that no mat is in the way, and press firmly to the floor.",
     pedal_cal_error_stock: "This car's accelerator works in a way this cannot fit. The comma pedal was not changed.",

@@ -238,8 +238,10 @@ function renderPedalCal() {
   pedalCalNode("pedalCalText").textContent = view.text;
   pedalCalNode("pedalCalNote").textContent = lost && (!PEDAL_CAL_AWAY[step] || value.error) ? pedalCalText("lost") : view.note;
   const warn = pedalCalNode("pedalCalWarn");
-  warn.hidden = !value.touched;
-  warn.textContent = value.touched ? pedalCalText("warn") : "";
+  const flashes = ["measure", "fitted"].includes(step) || step === "power_pedal" && value.restore;
+  const touched = value.touched || flashes && (pedalCal.asked?.[0] === "write" && !failure || lost && value.busy);   // it may have begun
+  warn.hidden = !touched;
+  warn.textContent = touched ? pedalCalText("warn") : "";
   const list = pedalCalNode("pedalCalList");
   const lines = view.list.join("\n");
   list.hidden = !lines;

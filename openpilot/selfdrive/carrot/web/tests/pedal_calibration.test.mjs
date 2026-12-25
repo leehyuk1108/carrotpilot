@@ -71,9 +71,9 @@ test("the page counts the same steps as the comma", async () => {
 test("every step, code and phase the comma can report has words in every language", () => {
   const codes = new Set(["step", ...["openpilot/selfdrive/carrot/server/features/pedal_calibration.py", "openpilot/selfdrive/pandad/pedal_cal.py"]
     .flatMap((path) => [...repo(path).matchAll(/(?:CalError\(|self\.over\(|'code': |return )'([a-z_]+)'/g)].map((m) => m[1]))]);
-  for (const line of SERVER.matchAll(/CalError\((.*)\)$/gm)) for (const m of line[1].matchAll(/'([a-z_]+)' (?:if|else)|else '([a-z_]+)'/g)) codes.add(m[1] || m[2]);
+  for (const line of SERVER.matchAll(/(?:CalError\((.*)\)|self\.over\(([^,]*), .*)$/gm)) for (const m of (line[1] || line[2]).matchAll(/'([a-z_]+)' (?:if|else)|else '([a-z_]+)'/g)) codes.add(m[1] || m[2]);
   for (const other of ["done", "fitted", "kept", "verified"]) codes.delete(other);  // a step, and what can be put back
-  for (const code of ["pedal_there", "pedal_absent", "codes_other", "mismatch", "no_scanner", "slope", "paused", "lost"]) assert.ok(codes.has(code), code);
+  for (const code of ["pedal_there", "pedal_absent", "codes_other", "mismatch", "no_scanner", "slope", "paused", "lost", "unsteady"]) assert.ok(codes.has(code), code);
   const flash = [...repo("openpilot/selfdrive/pandad/pedal_flash.py").matchAll(/(?:PedalError\(|code=|return )'([a-z]+)'/g)].map((m) => m[1]);
   const phases = [...new Set([...SERVER.matchAll(/'phase': '([a-z]+)'/g)].map((m) => m[1]))].filter((phase) => phase !== "hold");
   for (const language of ["ko", "en", "zh"]) {
@@ -326,6 +326,24 @@ test("when nobody knows whether the chosen one is put back, it has to be chosen 
     assert.equal(ui.element("pedalCal").open, how === "chosen again", how);
     assert.deepEqual(ui.log.alerts, how === "closed" || how === "chosen again" ? [] : [words], how);
     assert.deepEqual(ui.log.posts.map((post) => post[2].kept), { "chosen again": ["B", "C"], retry: ["B", "B"] }[how] || ["B"]);
+  }
+});
+
+test("nobody drives while it may be written, however little the comma says", async () => {
+  const back = { ...BASE, step: "power_pedal", index: 1, total: 6, confirm: true, restore: 5 };
+  for (const [value, busy] of [[back, false], [{ ...BASE, step: "measure", confirm: true }, false], [{ ...back, confirm: false, busy: true }, true]]) {
+    const ui = page(value);
+    await ui.context.openPedalCal();
+    await ui.settle();
+    assert.equal(ui.element("pedalCalWarn").hidden, true);
+    const get = ui.context.getJson;
+    ui.context.getJson = async () => { throw new Error("gone"); };
+    if (!busy) await ui.element("btnPedalCalNext").onclick();
+    for (let i = 0; i < 4; i += 1) await ui.context.refreshPedalCal();
+    assert.equal(ui.element("pedalCalWarn").hidden, false);
+    ui.context.getJson = get;
+    await ui.show({ ...value, turn: value.turn + 1, confirm: true, busy: false });   // it says itself that nothing was
+    assert.equal(ui.element("pedalCalWarn").hidden, true);
   }
 });
 

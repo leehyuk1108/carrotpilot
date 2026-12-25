@@ -457,6 +457,10 @@ class Calibration:
     for pair in pairs:
       depth = max(pair[1:])
       self.deepest, self.peak, self.depth = max(self.deepest, min(depth, self.depth)), max(self.peak, depth), depth
+      if self.near is not None and not self.fault and self.checks():
+        self.near.append(pair[1:])
+        if pedal_cal.broke(self.data['stock'], self.data['fit'], self.near):
+          self.fault = pair[1:]
     if pairs:
       self.pedal_at, self.pair = pairs[-1][0], pairs[-1][1:]
     return pairs
@@ -506,13 +510,14 @@ class Calibration:
 
   def fresh(self):
     """In P, engine off, and the pedal on the accelerator, from what comes only now."""
-    self.buses, self.pedal_at, start = {}, 0., time.monotonic()
-    self.look([frame for frame in self.eyes.frames(FRESH_S).result() if frame[0] >= start])   # some waited there
+    start = time.monotonic()
+    self.look(self.eyes.frames(FRESH_S).result())   # some waited there: they count for whole(), but not here
+    self.buses = {bus: {address: said for address, said in found.items() if said[0] >= start} for bus, found in self.buses.items()}
     code = pedal_flash.blocked(self.car, time.monotonic())
     if code:
       raise CalError(code)
     self.same_car()
-    if not self.pedal_at or min(self.pair) <= DEAD:
+    if self.pedal_at < start or min(self.pair) <= DEAD:
       raise CalError('pedal_absent')
 
   def same_car(self):
@@ -661,6 +666,7 @@ class Calibration:
       before = time.monotonic()
       (tracks, now), frames = self.meanwhile(lambda: (link.tracks(), time.monotonic()))
       new = self.look(frames)
+      self.whole()
       pairs.extend(new)
       for pair in new:   # only on the way: a foot that rests somewhere adds nothing, nor does the low output, which spikes
         near.append(pair[1:])
@@ -733,6 +739,15 @@ class Calibration:
     """The comma pedal is on in this step, and every frame of it counts."""
     return self.data['step'].startswith(('raw', 'check'))
 
+  def checks(self):
+    return self.data.get('step', '').startswith('check')
+
+  def whole(self):
+    """The finished pedal, in every frame since it was looked at first."""
+    if self.fault and self.checks():
+      raise self.over('pedal_loose' if max(self.fault) <= DEAD else 'unsteady', 'check_rest', f'{self.fault}')
+
+  near = fault = None         # of what the finished pedal says: its newest frames, and the first one that broke()
   holes, gap = 0, 0.          # times it said nothing for too long, and the longest
   relation, jump = None, 0.   # of the two sensors, and how far they were off it
   bottom, travel = None, TRAVEL
@@ -942,7 +957,7 @@ class Calibration:
       if made['tables'] != self.data['fit']['tables']:
         raise self.over('lost', 'measure')
       self.data['fit'] = made
-    self.data['check'] = {}
+    self.data['check'], self.near, self.fault = {}, deque(maxlen=pedal_cal.NEAR), None
     self.relation, self.jump = pedal_cal.check_stock(self.data['stock']), 0.
     self.keep('check', 'rest', self.rest((0, 110)))
 
@@ -992,17 +1007,21 @@ class Calibration:
     return 'done'
 
   def settle(self, rest):
-    """Until it has been at rest for a while, up to its newest frame. Returns what it gave last if it never was."""
-    near, calm, end = deque(maxlen=pedal_cal.NEAR), None, time.monotonic() + pedal_flash.REST_S + pedal_flash.REST_HOLD_S
+    """Until it has been at rest for a while, up to its newest frame. Returns what it gave last that was not, if it never was."""
+    near, calm, off = deque(maxlen=pedal_cal.NEAR), None, None
+    end = time.monotonic() + pedal_flash.REST_S + pedal_flash.REST_HOLD_S
     while calm is None or self.pedal_at - calm < pedal_flash.REST_HOLD_S:
       if time.monotonic() > end:
-        return near[-1] if near else self.pair
+        return off or self.pair
       self.alive()
-      for when, *pair in self.look(self.eyes.frames(READ_S).result()):
+      new = self.look(self.eyes.frames(READ_S).result())
+      self.whole()
+      for when, *pair in new:
         near.append(pair)
-        if min(pair) <= DEAD:   # and what was compared, and the codes, are from before
-          raise self.over('pedal_loose', 'check_rest', f'{pair}')
-        calm = (when if calm is None else calm) if pedal_flash.resting(near, rest) else None
+        if not pedal_flash.resting(near, rest):
+          calm, off = None, pair
+        elif calm is None:
+          calm = when
       self.in_park()
       self.same_car()
 

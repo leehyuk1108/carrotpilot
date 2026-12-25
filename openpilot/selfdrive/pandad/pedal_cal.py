@@ -81,6 +81,7 @@ BENT = (-0.12, 0.03)
 # How far the finished pedal's low output may be off its high one on the way, in steps: the middle of what one part of the way gave.
 # It was 1.4 in a Traverse's, tuned by hand. In a third of a part it was 4.5: so narrow a bend looks like a good pedal that moves.
 ASIDE = 3.
+SKIP = 12.                # and in one frame, against those before it. There it was 4.9 at most, in 7177 of them.
 DEAD = 110                # counts of a pedal that is powered but not on the accelerator, at most 57. On it the low sensor gives 170 or more.
 
 
@@ -311,18 +312,33 @@ def fit(stock, raw, high_first=True):
           'gain': round((volts(highs[1]) - volts(highs[0])) / (highs[1] - highs[0]) / out['high'][0], 3)}
 
 
+def apart(stock, made, high, low):
+  """What the finished pedal's high output is in steps, and how far its low one is off that, in its own."""
+  gain, offset = check_stock(stock)
+  (high_count, high_zero, *_), (low_count, low_zero, *_) = (made['out'][name] for name in ('high', 'low'))
+  high = high_count * high + high_zero
+  return high, low_count * low + low_zero - gain * high - offset
+
+
+def broke(stock, made, near):
+  """Whether an output of the finished pedal went away in the newest of these frames, or far off the other one. In the middle of them
+  that would not show, and a sensor that breaks off at one place of the way does so only for as long as the foot passes it."""
+  first, second = settled(near)   # by that, and not by each frame: the high one may fall below the low one
+  off = [apart(stock, made, *(pair if first > second else pair[::-1]))[1] for pair in near]
+  return min(near[-1]) <= DEAD or abs(off[-1] - middle(off)) > SKIP
+
+
 def aside(stock, now, made, pairs):
   """How far the finished pedal's low output is off its high one on the way, in steps, where that is most. now: its 'rest' and
   'full', like stock. pairs: what it said it put out. Both are in one frame: however fast the foot was, it did not move in between,
   as it does while the dongle asks."""
-  gain, offset = check_stock(stock)
-  (high_count, high_zero, *_), (low_count, low_zero, *_) = (made['out'][name] for name in ('high', 'low'))
+  gain, _ = check_stock(stock)
   rest, full = now['rest']['high'], now['full']['high']
   seen = []
   for pair in pairs:
-    high, low = high_count * max(pair) + high_zero, (low_count * min(pair) + low_zero - offset) / gain   # both as the high one
-    at = ((high + low) / 2 - rest) / (full - rest)   # where both say it was, whichever is off
-    seen.append((4 * BINS * min(1., max(0., at)), gain * (low - high)))
+    high, miss = apart(stock, made, max(pair), min(pair))
+    at = (high + miss / gain / 2 - rest) / (full - rest)   # where both say it was, whichever is off
+    seen.append((4 * BINS * min(1., max(0., at)), miss))
   worst = 0.
   for start in range(4 * BINS - 3):   # as wide as a part, but one begins in each quarter of it: nothing is split between two
     found = [miss for at, miss in seen if start <= at <= start + 4]

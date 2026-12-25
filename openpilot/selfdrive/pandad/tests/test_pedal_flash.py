@@ -855,13 +855,36 @@ def pressed(stock, made, inputs, frames, bent=None, size=.065, phase=.5, noise=0
 SPIKES = (-21, -4, -2, -1, -1, -1, 0, 0, 0, 0, 0, 0, 1, 1, 1, 2, 7, 13, 20, 24, 36), (-61, -14, -2, -1, -1, -1, 0, 0, 0, 1, 2, 9, 16, 26)
 
 
-def test_an_output_that_spikes_is_neither_bent_nor_measured_wrong():
-  """At rest and held halfway or at the floor there are far more spikes than frames on the way."""
-  chance, rest, full = random.Random(4), (287, 566), (1268, 2536)
-  scale = 255 / 5000
+def traverse():
+  """What the one that was recorded gives at rest and at the floor, what that is in steps, and the stock pedal."""
+  rest, full, scale = (287, 566), (1268, 2536), 255 / 5000
   made = {'out': {'high': (1.608 * scale, 29.3 * scale, 0, 0), 'low': (1.6123 * scale, -10.4 * scale, 0, 0)}}
   highs = [1.608 * scale * value + 29.3 * scale for value in (rest[1], full[1])]
   stock = {name: {'high': high, 'low': .4969 * high + .17} for name, high in (('rest', highs[0]), ('half', sum(highs) / 2), ('full', highs[1]))}
+  return rest, full, made, stock
+
+
+@pytest.mark.parametrize('frames', (8, 12, 30, 200))
+def test_an_output_that_is_gone_in_one_frame_shows_wherever_the_foot_is(frames):
+  (rest, full, made, stock), chance = traverse(), random.Random(5)
+  ways = [0.] * 9 + [frame / frames for frame in range(frames + 1)] + [1.] * 9
+  said = []
+  for way in ways + ways[::-1]:
+    low, high = (a + way * (b - a) for a, b in zip(rest, full, strict=True))
+    said.append((round(low + chance.choice(SPIKES[way == 1.])), round(high + chance.gauss(0., 1.5))))
+  for at in range(4, len(said)):
+    near, (low, high) = said[at - 4:at], said[at]
+    assert not pedal_cal.broke(stock, made, [*near, (low, high)])
+    for now in ((0, high), (low, 0), (25, 57), (3350, high), (low, 3350), (low - 230, high), (low + 230, high),
+                (low, high + 450), (low, high - 450)):
+      assert pedal_cal.broke(stock, made, [*near, now]), (at, now, near)
+      assert pedal_cal.broke(stock, made, [*(pair[::-1] for pair in near), now[::-1]])
+  assert not pedal_cal.broke(stock, made, [(low + 300, high) for low, high in said[:5]])     # always the same: judge() says what that is
+
+
+def test_an_output_that_spikes_is_neither_bent_nor_measured_wrong():
+  """At rest and held halfway or at the floor there are far more spikes than frames on the way."""
+  (rest, full, made, stock), chance = traverse(), random.Random(4)
   for frames in (30, 50):
     for half in (.36, .42, .5, .58, .64):
       ways = [0.] * 50

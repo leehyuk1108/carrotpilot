@@ -785,7 +785,7 @@ def test_what_begins_after_the_last_press_is_still_seen(monkeypatch, off, ends):
   if ends and not view['error']:
     assert view['step'] == 'done' and not view['touched']
     return
-  assert view['step'] == 'check_half' and view['error']['code'] in ('rest', 'pedal_absent', 'pedal_loose') and view['touched']
+  assert view['step'] == 'check_half' and view['error']['code'] in ('rest', 'pedal_absent', 'pedal_loose', 'unsteady') and view['touched']
   assert not (pedal_flash.read(pedal_flash.RECORD) or {}).get('checked')
   wrong.clear()
   monkeypatch.setattr(pedal_sim.Dongle, 'codes', codes)
@@ -795,6 +795,49 @@ def test_what_begins_after_the_last_press_is_still_seen(monkeypatch, off, ends):
     assert view['error']['code'] == 'replug' and runner.act('yes') == ''
     view, _ = go(car, runner)
   assert view['step'] == 'done' and car.flashed == ['fitted']
+
+
+@pytest.mark.parametrize('place', ('check_full', 'check_half', 'codes', 'fresh'))
+@pytest.mark.parametrize('off, code', [('low', 'unsteady'), ('high', 'unsteady'), ('shorted', 'unsteady'), ('loose', 'pedal_loose')])
+def test_one_frame_without_an_output_is_enough(monkeypatch, place, off, code):
+  """Wherever the foot is, and whatever the dongle was told: it did not see any of this."""
+  car, runner, made = finished(monkeypatch)
+  at, wrong = set(), []
+  codes, fresh = pedal_sim.Dongle.codes, runner.fresh
+  def during(name, ask, *args):
+    at.add(name)
+    try:
+      return ask(*args)
+    finally:
+      at.discard(name)
+  def read(dongle):
+    time.sleep(.05)
+    return codes(dongle)
+  monkeypatch.setattr(pedal_sim.Dongle, 'codes', lambda dongle: during('codes', read, dongle))
+  monkeypatch.setattr(runner, 'fresh', lambda: during('fresh', fresh))
+  rest = max(made['fit']['rest'], 1)
+  def change(pair, left):
+    step, low, high = runner.data['step'], min(pair), max(pair)
+    if place.startswith('check'):
+      there = step == place and high > 1.6 * rest
+    else:
+      there = step == 'check_half' and place in at and left > (5 if place == 'fresh' else -1)
+    if wrong or not there:
+      return pair
+    wrong.append(pair)
+    return {'low': [0 if value == low else value for value in pair], 'high': [0 if value == high else value for value in pair],
+            'shorted': [3350 if value == low else value for value in pair], 'loose': [25, 57]}[off]
+  alter(car, change)
+  assert runner.act('restore', kept=made['name']) == ''
+  view, _ = go(car, runner)
+  assert (view['step'], (view['error'] or {}).get('code'), len(wrong)) == (place if place.startswith('check') else 'check_half', code, 1)
+  assert view['touched'] and not (pedal_flash.read(pedal_flash.RECORD) or {}).get('checked')
+  assert runner.act('again') == ''
+  view, seen = go(car, runner)
+  if off == 'loose':
+    assert view['error']['code'] == 'replug' and runner.act('yes') == ''
+    view, seen = go(car, runner)
+  assert view['step'] == 'done' and seen[0] == 'check_rest' and car.flashed == ['fitted']
 
 
 def test_what_was_made_before_can_be_put_back(monkeypatch):

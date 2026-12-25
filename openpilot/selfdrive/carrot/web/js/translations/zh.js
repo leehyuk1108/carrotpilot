@@ -1203,6 +1203,7 @@ window.CarrotTranslations.register("zh", {
     pedal_cal_error_car: "与开始校准的车辆不同，请从头开始。",
     pedal_cal_error_pedal_absent: "没有 comma 踏板信号。请关闭电源，确认车辆、油门踏板、线束盒三处都已插到底。",
     pedal_cal_error_pedal_there: "comma 踏板仍然连接着。请关闭电源，拔下车辆、油门踏板、线束盒三处，再把原车插头直接插到油门踏板上。",
+    pedal_cal_error_unsteady: "检查过程中 comma 踏板的信号中断或跳变。请关闭电源，确认原车插头和油门踏板都已插到底，然后重新测量。若一直如此，comma 踏板可能已损坏。",
     pedal_cal_error_rest: "松开后的位置与最初不同。可能脚轻放在踏板上，或踏板被脚垫卡住。请完全松开后重新测量。",
     pedal_cal_error_full: "多次踩到底的数值不一致。请检查脚垫是否阻挡，并用力踩到底重试。",
     pedal_cal_error_stock: "本车油门踏板的工作方式无法适配。comma 踏板未作任何更改。",
