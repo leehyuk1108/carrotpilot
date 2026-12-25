@@ -378,23 +378,69 @@ def two_planners(planner):
   return pair
 
 
+def same_as_without_the_handover(p, plain, frames, back, nearer=1e-6, further=1e-6):
+  """frames: the arguments of frame() one after the other. From frame `back` on the stop is the one of a planner that never
+  hands it over. In frame `back` itself that one may begin anew, with the end as it is, before the ratio for the speed is
+  applied; and any stop takes its comfort brake from its second frame on.
+  nearer, further: m it may differ by."""
+  handed = False
+  for k, kw in enumerate(frames):
+    state, other = frame(p, **kw)[0], frame(plain, **kw)[0]
+    handed |= state == XState.lead and other == XState.e2eStop
+    if k >= back:
+      assert state == other and (state != XState.e2eStop or -further < plain.stop_dist - p.stop_dist < max(nearer, 0.7 if k == back else 0.0)), k
+      assert k == back or -1.5 * further < plain.v_cruise - p.v_cruise < 1.5 * nearer, k
+  assert handed and p.xState in (XState.e2eStop, XState.e2eStopped)
+
+
+@pytest.mark.parametrize("e", [round(11.5 + 0.05 * k, 2) for k in range(24)])
+def test_a_stop_that_comes_back_while_the_end_moves_is_no_nearer(planner, e):
+  """Codex review Z1: it took the end only once 17 frames were all beyond 10 m, and else stayed 4.5 m short of it."""
+  p, plain = planner(), planner()
+  plain._standing_lead_stop = None
+  frames = []
+  for i in range(-30, 116):
+    t = 0.05 * i
+    d, seen = 6 * t - 0.5 * max(t, 0)**2, 0 <= i < 14
+    frames.append(dict(v=6 - max(t, 0), a=-1.0 if i >= 0 else 0.0, stop_x=max(e - d + min(6.0, max(0.0, (i - 3) * 0.4)), 0.0), lead_x=e + 8.5 - d,
+                       lead=seen, prob=0.97 if seen else 0.1, lead_v=0.0, radar_v=0.0))
+  same_as_without_the_handover(p, plain, frames, back=30 + 14, nearer=0.35, further=0.35)  # one frame without the red
+
+
+@pytest.mark.parametrize("again", [(), (24,), (23, 24), (20,)])
+@pytest.mark.parametrize("wrong", [range(17, 25), range(17, 21), range(22, 30)])
+def test_a_stop_that_comes_back_twice_is_no_further(planner, again, wrong):
+  """Codex review Z2: ends of 30 m were kept for 16 frames after the lead was seen once more, and let go of within one."""
+  p, plain = planner(), planner()
+  plain._standing_lead_stop = None
+  frames = [dict(v=8.0, stop_x=32.0 - 0.4 * k, lead=False, prob=0.2) for k in range(30)]
+  for k in range(80):
+    t = 0.05 * k
+    v, d, seen = 8.0 - 1.6 * t, 8.0 * t - 0.8 * t * t, k < 14 or k in again
+    frames.append(dict(v=v, a=-1.6, stop_x=30.0 if k in wrong else max(20.0 - d, 0.0), lead_x=28.0 - d, lead=seen, prob=0.97 if seen else 0.1,
+                       lead_v=0.0, radar_v=0.0))
+  same_as_without_the_handover(p, plain, frames, back=30 + max(again, default=14) + 1, nearer=3.0 if again else 1e-6)
+
+
 @pytest.mark.parametrize("unseen", [range(130, 135), range(133, 135), range(132, 137), range(125, 130), range(128, 144), range(2)])
 @pytest.mark.parametrize("wrong", [60.0, 160.0])
 @pytest.mark.parametrize("lost", [60, 138, 145, 160])
 def test_a_red_missed_just_before_the_stop_was_made_leaves_the_stop_point(planner, unseen, wrong, lost):
   """Codex review X1: the filtered end of those frames was taken as the stop point, 52 m, and kept from there on. Missed
   just before the handover, it was handed over as 0 m."""
-  p, clean = two_planners(planner)
+  p, plain = two_planners(planner)
+  plain._standing_lead_stop = None
   end, v, states = 9.2, 2.0, []
   for k in range(301):
     v = max(v - 0.0125, 0.25) if k < 140 else min(v + 0.02, 0.36)
     end = max(end - v * 0.05, 0.0)
     kw = dict(v=v, lead_x=end + 6.0, lead_v=0.0, radar_v=0.0, lead=k < lost, prob=0.97 if k < lost else 0.1)
     states += frame(p, stop_x=wrong if k in unseen else end, **kw)
-    frame(clean, stop_x=end, **kw)
+    frame(plain, stop_x=wrong if k in unseen else end, **kw)
     if k > max(lost, unseen[-1] + 1):
       assert states[-1] in (XState.e2eStop, XState.e2eStopped)
-      assert states[-1] == XState.e2eStopped or end - 0.6 < p.stop_dist < end + 1.0
+      as_without = wrong == 60.0 and abs(p.stop_dist - plain.stop_dist) < 1e-6  # the red stays seen with an end of 60 m
+      assert states[-1] == XState.e2eStopped or end - 0.6 < p.stop_dist < end + 1.0 or as_without
   assert states[4] == XState.lead and states[-1] != XState.lead and p.v_cruise == 0.0
 
 

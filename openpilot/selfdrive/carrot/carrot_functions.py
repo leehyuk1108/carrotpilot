@@ -634,12 +634,11 @@ class CarrotPlanner:
 
     # Traverse: a pedal down since before the red waits for its release instead of overriding the stop (traffic_stop.py).
     # Measured to where the stop would be made: the model's end now, not rate limited, shortened as e2eStop does.
-    stop_distance, end_now = (end * np.interp(end, [0, 50], [1.0, np.interp(v_ego_kph, [0, 100], [1.0, 0.7])]) for end in (stop_model_x_raw, x[31]))
     gas_waited = self._gas_waits_for_release
     gas_waits_for_release = self._gas_waits_for_release = self._gas_before_red is not None and self._gas_before_red.update(
       gas=carstate.gasPressed, brake=carstate.brakePressed,
       red=self.trafficState == TrafficState.red or self.xState in (XState.e2eStop, XState.e2eStopped, XState.e2eStopPrepare),
-      v_ego=v_ego, stop_distance=stop_distance)
+      v_ego=v_ego, stop_distance=stop_model_x_raw * np.interp(stop_model_x_raw, [0, 50], [1.0, np.interp(v_ego_kph, [0, 100], [1.0, 0.7])]))
 
     # GM engine cars: a car standing just past the stop point takes the signal stop over (traffic_stop.py)
     stop_behind_lead = self._standing_lead_stop is not None and self._standing_lead_stop.update(
@@ -648,7 +647,7 @@ class CarrotPlanner:
     lead_left_at_red = self._standing_lead_stop is not None and self._standing_lead_stop.lead_left(
       self.trafficState == TrafficState.green or carstate.gasPressed or suspended or
       self.xState not in (XState.lead, XState.e2eCruise),  # e2eCruise: that lead is lost, and no red is seen
-      lead_detected, v_ego, radarstate.leadOne, end_now if self.trafficState == TrafficState.red else None, DT_MDL)
+      lead_detected, v_ego, radarstate.leadOne, float(x[31]), self.trafficState == TrafficState.red, DT_MDL)
 
     if signal_hold or start_hold:
       # Keep the stop even if a lead appears/moves. Radar obstacles remain in MPC.

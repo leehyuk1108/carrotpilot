@@ -113,11 +113,11 @@ class StandingLeadStop:
   A lead lost under STOP_MADE_SPEED, where the car hardly brakes any more, brings the stop back only at a red (V2); it
   waits for that red also when the car comes to stand (W2).
 
-  The stop point of such a stop is measured from the frames with the red alone: the planner's filter still holds the model's
-  end of those without it when the stop comes back (W1, X1). It is filtered as there, the median of three (Y2) and the mean of
-  END_FRAMES, once enough of them came in a row, and is kept under STOP_POINT_KEPT; but it moves away only when all of them
-  are further, and not once the stop was as good as made, and it is never more than END_SLACK past the last ones, in a row or
-  not. All that is over where the lead stood at the first handover: a red seen from there on is another one (X2, Y1)."""
+  Meanwhile the stop point is measured on as e2eStop does with its own: a stop that comes back is where it would be without
+  the handover (Z1, Z2). Only frames without the red differ, which reset it there and leave their ends in the planner's
+  filter: here it is counted down through them, and so is the filter (X1). Once the stop was as good as made it does not move
+  away again (W1). All that is over where the lead stood at the first handover: a red seen from there on is another one
+  (X2, Y1)."""
   PROBABILITY_MIN = 0.9
   SPEED_MAX = 1.0  # m/s
   MAX_GAP = 9.0  # m from the model's end to the lead, both from the camera
@@ -127,9 +127,8 @@ class StandingLeadStop:
   STOOD_SPEED = 0.1  # m/s: stopped behind that car, an ordinary stop from here
   LEFT_SPEED = 2.5  # m/s: the lead drives off, more than a queue closing up
   LEFT_DISTANCE = 5.0  # m past where it was at the last handover
-  STOP_POINT_KEPT = 10.0  # m: nearer than this the stop point does not move away again (T2)
-  END_FRAMES = 15  # as the planner filters the model's end
-  END_SLACK = 0.5  # m
+  STOP_POINT_KEPT = 10.0  # m: nearer than this e2eStop counts the distance down instead of taking the model's end
+  END_FRAMES = 15  # the planner filters the model's end by the median of three and the mean of these (update_stop_dist)
 
   def __init__(self):
     self._count = 0
@@ -141,15 +140,16 @@ class StandingLeadStop:
     self._made = False  # it was as good as made once
     self._left_count = 0
     self._waits_for_red = False
-    self._ends = deque(maxlen=self.END_FRAMES + 2)  # m to the model's end in the frames with the red
-    self._way = deque(maxlen=self.END_FRAMES + 2)  # m driven since each of them
-    self._in_a_row = 0
+    self._red = False  # the last frame had it
+    self._driven = 0.0  # m in the last frame, which the planner takes off after this has run
+    self._model_ends = deque(maxlen=self.END_FRAMES + 2)  # m, the last ones
+    self._ends = deque(maxlen=self.END_FRAMES + 2)  # m, of a stop that was handed over the ones with the red
 
   def update(self, stopping: bool, lead_detected: bool, v_ego: float, model, radar_lead, made: bool = False, stop_place: float = 0.0) -> bool:
     """stopping: a signal stop is under way (e2eStop). True hands it over to radar_lead. made: it is as good as made
     (e2eStopped, under 0.3 m/s). stop_place: m to the stop point, 0 also in every frame without the red."""
     if self._lead_place is None and stop_place > 0.0:
-      self._stop_place = float(stop_place)
+      self._stop_place, self._driven = float(stop_place), 0.0
     if not stopping and not made:
       self.came_back = False
       if not self._watching:
@@ -165,6 +165,7 @@ class StandingLeadStop:
     self._followed_place = float(radar_lead.dRel)
     if not again:
       self._lead_place = self._followed_place
+      self._ends = self._model_ends.copy()
     self._watching = True
     self._left_count = 0
     self._waits_for_red = False
@@ -174,37 +175,38 @@ class StandingLeadStop:
     """m to the stop point of a stop that came back, None for any other."""
     return self._stop_place if self.came_back and self._lead_place is not None else None
 
-  @staticmethod
-  def _medians(values: list[float]) -> list[float]:
-    return [median(values[k:k + 3]) for k in range(len(values) - 2)]
+  def _filtered(self) -> float:
+    ends = list(self._ends)
+    medians = [median(ends[max(k - 2, 0):k + 1]) for k in range(len(ends))][-self.END_FRAMES:]
+    return sum(medians) / len(medians)
 
-  def _measure(self, stop_distance: float | None, v_ego: float, dt: float) -> None:
-    self._way = deque((way + v_ego * dt for way in self._way), maxlen=self._way.maxlen)
-    self._in_a_row = self._in_a_row + 1 if stop_distance is not None else 0
-    if stop_distance is not None:
-      self._ends.append(float(stop_distance))
-      self._way.append(0.0)
-    self._stop_place = max(self._stop_place - v_ego * dt, 0.0)
+  def _measure(self, end: float, red: bool, v_ego: float, dt: float) -> None:
+    red_again, self._red = not self._red, red
+    self._model_ends.append(end)
+    self._stop_place = max(self._stop_place - self._driven, 0.0)
+    self._driven = v_ego * dt
     if self._lead_place is None:
       return
     self._lead_place -= v_ego * dt
     self._followed_place -= v_ego * dt
     self._made |= v_ego < self.STOP_MADE_SPEED
-    if stop_distance is not None and len(self._ends) == self._ends.maxlen:
-      ends = self._medians(list(self._ends))
-      mean = sum(ends) / self.END_FRAMES
-      if self._in_a_row >= self._ends.maxlen and mean > self.STOP_POINT_KEPT and \
-         (mean < self._stop_place or (min(ends) > self.STOP_POINT_KEPT and not self._made)):
-        self._stop_place = mean
-      furthest = max(self._medians([end - way for end, way in zip(self._ends, self._way, strict=True)]))
-      lag = v_ego * dt * (self.END_FRAMES / 2 + 1)  # of the mean and the median
-      self._stop_place = min(self._stop_place, max(furthest, 0.0) + self.END_SLACK + lag)
+    if not red:
+      self._ends = deque((max(e - v_ego * dt, 0.0) for e in self._ends), maxlen=self._ends.maxlen)
+      return
+    nearest = self._filtered() - v_ego * dt - 0.5  # m, the planner limits it there
+    self._ends.append(end)
+    stop_distance = max(self._filtered(), nearest)
+    stop_distance *= np.interp(stop_distance, [0, 50], [1.0, np.interp(v_ego * 3.6, [0, 100], [1.0, 0.7])])
+    if stop_distance <= self.STOP_POINT_KEPT:
+      if red_again or self._watching:  # it came that near meanwhile, and a stop that began now would be there
+        self._stop_place = min(self._stop_place, self.STOP_POINT_KEPT)
+    elif not self._made or stop_distance < self._stop_place:
+      self._stop_place = float(stop_distance)
 
-  def lead_left(self, over: bool, lead_detected: bool, v_ego: float, radar_lead, stop_distance: float | None, dt: float) -> bool:
+  def lead_left(self, over: bool, lead_detected: bool, v_ego: float, radar_lead, end: float, red: bool, dt: float) -> bool:
     """Once per frame. over: a green, the driver's gas or another stop ended what was handed over, as driving past the place
-    where the lead stood does. stop_distance: m to the model's end now, None while the red is not seen. True: the lead of the
-    handover is gone, and the stop comes back."""
-    self._measure(stop_distance, v_ego, dt)
+    where the lead stood does. end: m to the model's end. True: the lead of the handover is gone, and the stop comes back."""
+    self._measure(end, red, v_ego, dt)
     if self._lead_place is not None and self._lead_place <= 0.0:
       self._lead_place, self._watching = None, False
     if not self._watching:
@@ -214,7 +216,7 @@ class StandingLeadStop:
       return False
     if not lead_detected:
       self._waits_for_red |= v_ego < self.STOP_MADE_SPEED
-      return stop_distance is not None or not self._waits_for_red
+      return red or not self._waits_for_red
     left = radar_lead.vLead >= self.LEFT_SPEED or radar_lead.dRel >= self._followed_place + self.LEFT_DISTANCE
     self._left_count = self._left_count + 1 if left else 0
     return self._left_count >= self.CONFIRM_FRAMES
