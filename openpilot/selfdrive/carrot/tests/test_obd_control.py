@@ -697,6 +697,82 @@ def test_hold_without_lane_lines_lasts_to_the_end_of_the_change():
   assert all(h.update(model("laneChangeRight"), car()) == "right" for _ in range(200))
 
 
+def move(h, side, path, desire="none", t0=100.0, cs=None, meta=None, dt=0.05):
+  """How long the side goes on flashing after the change was let go of. path(t): the target line's distance (m)."""
+  t = 0.0
+  while t < 10.0:
+    near = path(t)
+    md = model(desire, lines=(near, LANE - near) if side == "left" else (LANE - near, near))
+    for k, v in (meta or {}).items():
+      setattr(md.meta, k, v)
+    if h.update(md, cs(t) if cs else car(), t0 + t) != side:
+      return t
+    t += dt
+  return t
+
+
+def cancelled(side="left", lines=1.7):
+  h = oc.LaneChangeHold()
+  both = (lines, LANE - lines) if side == "left" else (LANE - lines, lines)
+  assert h.update(model("laneChange" + side.capitalize(), lines=both), car(), 100.0) == side
+  return h
+
+
+@pytest.mark.parametrize("side", ["left", "right"])
+def test_a_change_let_go_of_holds_on_until_the_car_is_across(side):
+  """12/25: a hand on the wheel ended five of eight changes within 2 s. The driver went over all the same, and the lamps
+  went out 1.5-2.4 s before the line."""
+  over = lambda t: 1.7 - 0.5 * t if t < 3.0 else 3.3 - 0.5 * (t - 3.0)   # noqa: E731  (the line, relabelled at 3 s)
+  assert 3.0 < move(cancelled(side), side, over) < 3.6            # 60 % of a lane over, as for a change left alone
+  turn = "turn" + side.capitalize()
+  assert 3.0 < move(cancelled(side), side, over, desire=turn) < 3.6   # slowing down: a turn the same way
+  assert move(cancelled(side), side, over, desire="turnRight" if side == "left" else "turnLeft") == 0.0
+
+
+def test_a_change_the_driver_took_back_stops_flashing_soon():
+  back = lambda t: 1.7 - 0.5 * t if t < 1.5 else 0.95 + 0.6 * (t - 1.5)   # noqa: E731
+  assert 1.5 < move(cancelled(), "left", back) < 3.0
+  assert move(cancelled(), "left", lambda t: 1.7) == pytest.approx(oc.HOLD_DRIFT_START_S, abs=0.11)   # stays in its lane
+  slow = lambda t: 1.7 - 0.1 * t   # noqa: E731
+  assert move(cancelled(), "left", slow) == pytest.approx(oc.HOLD_DRIFT_MAX_S, abs=0.11)   # never for longer
+
+
+@pytest.mark.parametrize("cs, meta", [
+  (car(right=True), None), (car(hazard=True), None), (car(standstill=True), None),
+  (None, {"laneChangeBsmAbort": "left"})])   # openpilot itself turned back for a car in the blind spot
+def test_a_change_let_go_of_does_not_hold_on(cs, meta):
+  h = cancelled()
+  assert move(h, "left", lambda t: 1.7 - 0.5 * t, cs=(lambda t: cs) if cs else None, meta=meta) == 0.0
+  assert h.update(model(lines=(1.2, 2.3)), car(), 100.1) is None and h.side is None   # nor once that is gone
+  h = cancelled()
+  assert h.update(model(), car(), 100.05) is None                  # no lane lines
+  h = cancelled()
+  assert h.update(model(lines=(1.6, 1.9)), car()) is None          # no clock
+
+
+def test_a_change_that_ran_to_its_end_holds_on_only_short_of_the_line():
+  def finished(lines):
+    h = oc.LaneChangeHold()
+    for phase in ("laneChangeStarting", "laneChangeFinishing"):
+      assert h.update(model("laneChangeLeft", lines=lines, phase=phase), car(), 100.0) == "left"
+    return h
+  assert move(finished((1.5, 1.6)), "left", lambda t: 1.5) == 0.0   # in the new lane, the crossing was not seen
+  assert 1.0 < move(finished((0.4, 3.1)), "left", lambda t: 0.4 - 0.2 * t if t < 1.0 else 3.1 - 0.3 * (t - 1.0)) < 1.8
+
+
+def test_a_new_change_while_holding_on_starts_afresh():
+  h = cancelled()
+  assert h.update(model(lines=(1.4, 2.1)), car(), 100.1) == "left" and h.drift
+  assert h.update(model("laneChangeLeft", lines=(1.4, 2.1)), car(), 100.2) == "left" and h.drift is None
+  h = cancelled()
+  assert h.update(model(lines=(1.4, 2.1)), car(), 100.1) == "left"
+  assert h.update(model("laneChangeRight", lines=(1.4, 2.1)), car(), 100.2) == "right"
+  h = cancelled()
+  assert h.update(model(lines=(1.4, 2.1)), car(), 100.1) == "left"
+  assert h.update(model(hold="right", lines=(1.4, 2.1)), car(), 100.2) == "right"
+  assert h.update(model(lines=(1.4, 2.1)), car(), 100.3) is None
+
+
 def test_flashes_the_held_side_and_marks_before_the_first_on(tmp_path):
   r = turn_rig(tmp_path)
   r.step(1.0)   # connects, nothing to hold yet
@@ -3760,6 +3836,28 @@ def test_the_held_flash_follows_a_one_touch_signal_without_a_gap(tmp_path, monke
       testers = [t for t, p in out if p == oc.TESTER_PRESENT]
       assert max(b - a for a, b in zip(testers, testers[1:])) <= 4.0, k
       assert r.lit and r.sent.count(oc.POCKET_ON) >= 2
+
+
+@pytest.mark.parametrize("cancel", [0.9, 1.3, 2.1, 2.4])
+def test_a_change_let_go_of_under_the_lever_flashes_on_without_a_gap(tmp_path, monkeypatch, cancel):
+  """The hand ends the change while the lever's three flashes still run (12/25 on the road: after 0.7-2.0 s). The held
+  flash takes over at once, the board stays told (armed), and both go out once the car is across."""
+  out = requests_with_times(monkeypatch)
+  r = turn_rig(tmp_path)
+  r.req_s = 0.17
+  r.step(1.0)
+  start, across = 4.0, 8.4
+  off, armed = r.t + start + ONE_TOUCH_S, []
+
+  def md(t):
+    near = 1.7 if t < start else 1.7 - 0.35 * (t - start) if t < across else 3.3 - 0.35 * (t - across)
+    armed.append((t, r.ctl.armed))
+    return model("laneChangeLeft" if start + 0.1 <= t < start + cancel else "none", lines=(near, LANE - near))
+  drive_like_the_car(r, 14.0, md, lambda t: car(left=start <= t < start + ONE_TOUCH_S))
+  ons = [t for t, p in out if p == oc.TURN_ON["left"]]
+  assert 0 <= ons[0] - off <= 0.03 and all(0.70 <= b - a <= 0.80 for a, b in zip(ons, ons[1:])) and len(ons) in (3, 4)
+  assert all(a == "left" for t, a in armed if start + 0.2 < t < start + ONE_TOUCH_S)
+  assert r.sent[-1] == oc.END_CONTROL and not r.turn_held and r.ctl.turn_side is None
 
 
 @pytest.mark.parametrize("params", [{}, {"ObdPocketLight": True}])

@@ -266,6 +266,15 @@ SHOW_PATH = STATE_DIR + "/light_show"   # outputs beyond CPID 02 and the pocket 
 HOLD_CROSS_NEAR_M = 1.0       # the target-side line came this close to the car centre ...
 HOLD_CROSS_JUMP_M = 1.5       # ... then moved this far away again: the model relabelled it, the centre is across
 HOLD_RELEASE_PROGRESS = 0.6   # release once the car centre has moved this fraction of a lane width over
+# A change openpilot let go of before the car was across (the driver's hand against it for a moment, or its end came
+# early) while the car still goes over: the side flashes on to the same point (LaneChangeHold._drifting). GM only.
+HOLD_DRIFT_MAX_S = 4.5        # at most this long after the change; the crossings came 2-3.5 s after it (2026-12-25)
+HOLD_DRIFT_START_S = 2.5      # by now the car must have come ...
+HOLD_DRIFT_START_M = 0.15     # ... this much closer to the line than at the change's end, else it stays in its lane
+HOLD_DRIFT_BACK_M = 0.4       # the line is this much further away again than at its closest ...
+HOLD_DRIFT_BACK_S = 0.5       # ... for this long: the car goes back (a relabelled line jumps further, in up to 0.4 s)
+HOLD_DRIFT_NEAR_M = 0.8       # a change that ran to its end counts as not across only this close to the line ...
+HOLD_DRIFT_OFFSET_M = 1.0     # ... with the other line this much further away
 TRAVERSE = "CHEVROLET_TRAVERSE"   # where the BCM outputs were mapped (2026-12-13/14)
 
 
@@ -606,6 +615,10 @@ class LaneChangeHold:
   driver's lever (BCM) flashes a lamp itself or the hazards are on, or when the model or carState is missing or stale;
   a gap in the input does not forget a crossing already seen for this change, but a starting phase seen after a
   finishing one is a new change.
+
+  Beyond the Hyundai rule: a change that ended before that point holds on while the lane lines show the car still going
+  over (_drifting). A hand that only rests on the wheel ends a change within its first 2 s, and the lamps then stopped
+  after the lever's own three flashes, 1.5-2.4 s before the car crossed the line (three of eight on 2026-12-25).
   """
 
   def __init__(self):
@@ -613,43 +626,86 @@ class LaneChangeHold:
 
   def reset(self):
     self.side, self.crossed, self.released, self.y_min, self.finishing = None, False, False, None, False
+    self.drift = None     # the change is over, the car still goes over: when it ended, the line's distance then
+    self.back = None      # ... and since when the car has been going back
     self.waiting = None   # the side to take over the moment the driver's lever, on for it now, goes off
     return None
 
-  def update(self, md, cs):
+  def update(self, md, cs, t=None):
+    """`t`: the caller's clock (s). Without it a change never holds on past its end."""
     self.waiting = None
     if md is None or cs is None:
       return None
-    change = self._change(md)
     requested = str(md.meta.laneChangeBlinkerHold)
+    change = self._change(md, cs, t)
+    if self.drift is not None and requested in ("left", "right") and requested != change:
+      self.reset()   # the next change goes the other way
     side = requested if requested in ("left", "right") else change
     if driver_signal(cs):
       self.waiting = side if side is not None and side == lever_side(cs) else None
       return None   # the BCM is flashing lamps for the driver (or the lamp frame is stale): leave them to it
     return side
 
-  def _change(self, md):
+  def _change(self, md, cs, t):
     desire = str(md.meta.desire)
     side = {"laneChangeLeft": "left", "laneChangeRight": "right"}.get(desire)
     phase = str(getattr(md.meta, "laneChangeState", ""))
-    if side != self.side or (self.finishing and phase == "laneChangeStarting"):
+    if side is None and self.side is not None and (desire == "none" or desire.endswith(self.side.capitalize())) and \
+        self._drifting(md, cs, t):
+      return self.side   # (slowing down on the way makes it a turn to the same side)
+    if side != self.side or self.drift is not None or (self.finishing and phase == "laneChangeStarting"):
       self.reset()   # a new change (a starting phase after a finishing one means an input gap hid the end between)
       self.side = side
     self.finishing = self.finishing or phase == "laneChangeFinishing"
     if side is None or self.released:
       return None
+    self._follow(self._lines(md))
+    return None if self.released else side
+
+  def _lines(self, md):
+    """How far the car centre is from the line it goes over and from the other one (m), None without lane lines."""
     lines = md.laneLines
-    if len(lines) >= 3 and len(lines[1].y) and len(lines[2].y):
-      target, other = (1, 2) if side == "left" else (2, 1)
-      y_target, y_other = abs(float(lines[target].y[0])), abs(float(lines[other].y[0]))
-      # The relabel is spread over 2-3 model frames, so compare with the closest approach, not the previous frame.
-      self.y_min = y_target if self.y_min is None else min(self.y_min, y_target)
-      if not self.crossed and self.y_min < HOLD_CROSS_NEAR_M and y_target - self.y_min > HOLD_CROSS_JUMP_M:
-        self.crossed = True
-      if self.crossed and y_other >= (HOLD_RELEASE_PROGRESS - 0.5) * (y_target + y_other):
-        self.released = True
-        return None
-    return side
+    if len(lines) < 3 or not len(lines[1].y) or not len(lines[2].y):
+      return None
+    target, other = (1, 2) if self.side == "left" else (2, 1)
+    return abs(float(lines[target].y[0])), abs(float(lines[other].y[0]))
+
+  def _follow(self, lines):
+    if lines is None:
+      return
+    y_target, y_other = lines
+    # The relabel is spread over 2-3 model frames, so compare with the closest approach, not the previous frame.
+    self.y_min = y_target if self.y_min is None else min(self.y_min, y_target)
+    if not self.crossed and self.y_min < HOLD_CROSS_NEAR_M and y_target - self.y_min > HOLD_CROSS_JUMP_M:
+      self.crossed = True
+    if self.crossed and y_other >= (HOLD_RELEASE_PROGRESS - 0.5) * (y_target + y_other):
+      self.released = True
+
+  def _drifting(self, md, cs, t):
+    """openpilot is done with the change; the car is not across yet and still goes there. The driver's hand against the
+    wheel ends the change but often not the move, so only the lane lines tell: no line, no hold. Over at once when a
+    blind-spot signal turned the change back, at a standstill, or with the lever to the other side or the hazards on."""
+    lines = self._lines(md)
+    lever = lever_side(cs)
+    if (t is None or lines is None or self.released or getattr(cs, "standstill", False) or
+        str(getattr(md.meta, "laneChangeBsmAbort", "none")) == self.side or
+        (lamps_known(cs) and driver_signal(cs) and lever != self.side)):
+      return False
+    y_target, y_other = lines
+    if self.drift is None:
+      if self.finishing and not (y_target < HOLD_DRIFT_NEAR_M and y_other - y_target > HOLD_DRIFT_OFFSET_M):
+        return False   # it ran to its end and the car is in the new lane (or never left the old one)
+      self.drift = (t, y_target)
+      cloudlog.info(f"obd_control: lane change {self.side} over before the line ({y_target:.1f} m away): holding on")
+    self._follow(lines)
+    since, y_end = self.drift
+    if not self.crossed:
+      self.back = (self.back or t) if y_target > self.y_min + HOLD_DRIFT_BACK_M else None
+      if self.back is not None and t - self.back >= HOLD_DRIFT_BACK_S:
+        return False
+      if t - since >= HOLD_DRIFT_START_S and self.y_min > y_end - HOLD_DRIFT_START_M:
+        return False
+    return not self.released and t - since < HOLD_DRIFT_MAX_S
 
 
 class ObdControl:
@@ -1118,7 +1174,7 @@ class ObdControl:
         self._show_over("not started in time (no dongle, or not in P at a standstill)")
         turn_on = hold_on or night_on or bool(test_on) or beam_on or self.rev_on or self.hb_on or self.revb_on or \
           self.hz_on or self.tb_on or self.check is not None
-    side = self.hold.update(md, cs) if hold_on else self.hold.reset()
+    side = self.hold.update(md, cs, t) if hold_on else self.hold.reset()
     self._arm(t, cs, side)
     # the web hazard button flashes all four, over a lane-change hold; the driver's lever or the car's hazards (or a
     # stale lamp frame) give the lamps back to the BCM
