@@ -56,6 +56,7 @@ REST_HOLD_S = 0.6     # that long, all the time: right after the power came, any
 REST_GAP_S = 0.2      # and nobody knows what it gave in a longer silence
 QUIET_S = 2.          # nor whether it is still the same one, when it was that long silent after the flash
 SAME_REST = 0.06      # of what the pedal gives at rest: more off, and it is another one
+SPIKE = 0.25          # what its low output may be off in one frame. A Traverse's was by 0.12 at most, a shorted sensor by ten times that.
 ENGINE_RPM = 100
 BL_IN, BL_OUT = 1, 2
 ENTER = bytes.fromhex('cefaadde1e0bb00a')
@@ -316,10 +317,11 @@ def other_rest(now, then):
 
 
 def resting(near, then):
-  """Whether the pedal's newest frames give what it gives at rest. Only the low output may spike: the high one, which never did, and
-  that it is on the accelerator have to be right in every frame, or a fault that just began would hide behind the ones before."""
-  now, high = near[-1], then.index(max(then))
-  return min(now) > pedal_cal.DEAD and abs(now[high] - then[high]) <= SAME_REST * then[high] and not other_rest(pedal_cal.settled(near), then)
+  """Whether the pedal's newest frames give what it gives at rest. Only the low output may spike, and not far: a fault that just
+  began, or comes and goes, would hide behind the frames around it."""
+  now, limit = near[-1], [SAME_REST if value == max(then) else SPIKE for value in then]
+  return (min(now) > pedal_cal.DEAD and all(abs(a - b) <= most * b for a, b, most in zip(now, then, limit, strict=True)) and
+          not other_rest(pedal_cal.settled(near), then))
 
 
 # ***** the bootloader *****

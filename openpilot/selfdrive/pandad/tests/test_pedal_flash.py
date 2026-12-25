@@ -801,7 +801,9 @@ def test_the_finished_one_goes_only_onto_the_pedal_that_was_measured(monkeypatch
   for begins in (.4, .54, .56, .58):           # up to the frame it would have been enough with
     for now in ((341, 690), (305, 690), (25, 57), other):
       assert one(lambda t, begins=begins, now=now: now if t >= begins else same)[1] == []
-  assert one(lambda t: (305, 690) if t % .4 < .04 else same) == ('other_pedal', [])
+    assert one(lambda t, begins=begins: (3100, 617) if t >= begins else same)[1] == []
+  for now in ((305, 690), (3100, 617), (500, 617), (150, 617)):
+    assert one(lambda t, now=now: now if t % .4 < .02 else same) == ('other_pedal', [])
   assert one(lambda t: (305, 617) if t % .1 < .06 else (341, 617) if t % .1 < .08 else (284, 599)) == (None, [1])   # as a Traverse's spikes
   look = pedal_flash.blocked
   for stall, erased in ((0., [1]), (.32, [])):   # right before it starts, and nobody knows what the pedal gives by now

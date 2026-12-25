@@ -762,7 +762,7 @@ def finished(monkeypatch, **options):
   return car, runner, pedal_flash.kept()[0]
 
 
-@pytest.mark.parametrize('off', ('stronger', 'loose', 'low'))
+@pytest.mark.parametrize('off', ('stronger', 'loose', 'low', 'shorted'))
 @pytest.mark.parametrize('ends', (True, False))
 def test_what_begins_after_the_last_press_is_still_seen(monkeypatch, off, ends):
   """The newest one or two frames say so, and it is not called done before they are right for a while."""
@@ -774,8 +774,10 @@ def test_what_begins_after_the_last_press_is_still_seen(monkeypatch, off, ends):
     return codes(dongle)
   monkeypatch.setattr(pedal_sim.Dongle, 'codes', read)
   def change(pair, left):
-    if not wrong or ends and time.monotonic() > wrong[0] + .15 or left > (4 if off == 'low' else 1):
+    if not wrong or ends and time.monotonic() > wrong[0] + .15 or left > (4 if off in ('low', 'shorted') else 1):
       return pair
+    if off == 'shorted':                        # one frame in five
+      return pair if left % 5 else [3350 if value == min(pair) else value for value in pair]
     return [25, 57] if off == 'loose' else [round(value * (1.12 if off == 'stronger' or value == min(pair) else 1)) for value in pair]
   alter(car, change)
   assert runner.act('restore', kept=made['name']) == ''
@@ -783,7 +785,7 @@ def test_what_begins_after_the_last_press_is_still_seen(monkeypatch, off, ends):
   if ends and not view['error']:
     assert view['step'] == 'done' and not view['touched']
     return
-  assert view['step'] == 'check_half' and view['error']['code'] in ('rest', 'pedal_absent') and view['touched']
+  assert view['step'] == 'check_half' and view['error']['code'] in ('rest', 'pedal_absent', 'pedal_loose') and view['touched']
   assert not (pedal_flash.read(pedal_flash.RECORD) or {}).get('checked')
   wrong.clear()
   monkeypatch.setattr(pedal_sim.Dongle, 'codes', codes)
@@ -1066,7 +1068,8 @@ def test_what_was_compared_twice_is_kept_once(monkeypatch):
   was, write = {**pedal_flash.read(pedal_flash.RECORD)}, pedal_flash.write
   del was['kept']
   write(pedal_flash.RECORD, was)
-  runner.data['check']['rest']['x'] = [value + 1 for value in runner.data['check']['rest']['x']]   # another one
+  rest = pedal_flash.kept()[0]['fit']['rest'] + 1
+  runner.data['check']['rest']['x'] = [rest / 2, rest]   # another one
   pedal_flash.keep(runner.data)
   before = pedal_flash.kept()
   monkeypatch.setattr(pedal_flash.time, 'time', lambda: 5.)

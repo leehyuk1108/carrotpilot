@@ -329,6 +329,22 @@ test("when nobody knows whether the chosen one is put back, it has to be chosen 
   }
 });
 
+test("a button does not come back before the comma says what it is for now", async () => {
+  const A = { ...BASE, step: "power_pedal", index: 1, total: 6, confirm: true, restore: 5 };
+  const ui = page(A);
+  const get = ui.context.getJson;
+  let asked = 0;
+  ui.context.getJson = async (url) => asked++ ? {} : get(url);   // it took B, and what comes next does not say so
+  await ui.context.restorePedalCal("B", "");
+  await ui.settle();
+  assert.equal(ui.log.posts.length, 1);
+  assert.equal(ui.element("pedalCal").open, true);
+  assert.equal(ui.element("btnPedalCalNext").disabled, true);
+  ui.context.getJson = get;
+  await ui.show({ ...A, restore: 6, turn: 42 });
+  assert.equal(ui.element("btnPedalCalNext").disabled, false);
+});
+
 test("a comma that does not even open the page for the chosen one is told", async () => {
   for (const reply of [new Error("502"), {}, { ok: true }, { ok: true, step: "intro" }]) {
     const ui = page(reply);

@@ -1000,6 +1000,8 @@ class Calibration:
       self.alive()
       for when, *pair in self.look(self.eyes.frames(READ_S).result()):
         near.append(pair)
+        if min(pair) <= DEAD:   # and what was compared, and the codes, are from before
+          raise self.over('pedal_loose', 'check_rest', f'{pair}')
         calm = (when if calm is None else calm) if pedal_flash.resting(near, rest) else None
       self.in_park()
       self.same_car()

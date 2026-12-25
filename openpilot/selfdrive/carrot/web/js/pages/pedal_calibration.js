@@ -66,7 +66,7 @@ const PEDAL_CAL_SVG = {
   done: `<circle class="pc-wave" cx="120" cy="120" r="58" />${pedalCalSymbol("checkmark.circle.fill", 120, 120, 118, "pc-pop pc-accent")}`,
 };
 
-const pedalCal = { value: null, timer: null, loading: false, acting: false, failure: "", asked: null, posting: null, round: 0, scene: "", step: "", lost: 0 };
+const pedalCal = { value: null, timer: null, loading: false, acting: false, failure: "", asked: null, passed: null, posting: null, round: 0, scene: "", step: "", lost: 0 };
 const pedalCalNode = (id) => document.getElementById(id);
 
 function pedalCalText(key, fallback = "", vars = null) {
@@ -204,9 +204,10 @@ function pedalCalGroup(index, groups) {
 }
 
 function renderPedalCal() {
-  const { value, failure, acting } = pedalCal;
+  const { value, failure } = pedalCal;
   const dialog = pedalCalNode("pedalCal");
   if (!dialog?.open || !value) return;
+  const acting = pedalCal.acting || pedalCal.passed === value.turn;   // the comma took it: what is shown is from before
   const lost = pedalCal.lost >= PEDAL_CAL_LOST;
   const view = pedalCalView(value, failure, lost);
   const { step, total } = value;
@@ -307,6 +308,7 @@ async function actPedalCal(action, more = {}, turn = pedalCal.value.turn) {
   try {
     const answer = await pedalCalAnswer(requestJson(PEDAL_CAL_API, { method: "POST", headers: { "Content-Type": "application/json", "X-HL-CSRF": pedalCal.value.csrf }, body: JSON.stringify({ action, turn, ...more }) }));
     begun = answer?.ok === true;
+    if (begun) pedalCal.passed = turn;
   } catch (error) {
     const code = error.payload?.code || "unexpected";
     begun = ["running", "backup", "storage"].includes(code);   // refused: it can be pressed again, and what was chosen still is
@@ -333,7 +335,7 @@ function pedalCalUnsure() {
 async function openPedalCal() {
   const dialog = pedalCalNode("pedalCal");
   const round = pedalCal.round + 1;
-  Object.assign(pedalCal, { failure: "", asked: null, loading: false, round, step: "", lost: 0 });
+  Object.assign(pedalCal, { failure: "", asked: null, passed: null, loading: false, round, step: "", lost: 0 });
   if (pedalCal.acting) await pedalCal.posting;   // what was pressed before counts first
   const value = await askPedalCal();
   if (round !== pedalCal.round) return false;
