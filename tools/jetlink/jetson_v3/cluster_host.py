@@ -18,6 +18,11 @@ STORE = Path('/var/lib/hl-cluster/screens.json')
 HOLD = 10.
 # s of unbroken data after that before it is drawn again. The first packet may be a late one, and the comma repeats what it had.
 SETTLE = 1.
+# What the live source remembers of the drive, besides its parser. The rest are settings, and its readers.
+MEMORY = ('_deceleration_match', '_nav_signal', '_nav_signal_source', '_next_signal_read', '_held_navi_traffic_light',
+          '_held_navi_traffic_light_received_t', '_alert_onroad', '_alert_onroad_started_t', '_selfdrive_seen_onroad', '_nav_route_coords',
+          '_nav_route_model_path', '_nav_route_anchor', '_carrot_navi', '_carrot_navi_generation', '_carrot_navi_next_expiry_s',
+          '_cached_live_debug', '_cached_navi_debug', '_cached_navi_image', '_next_debug_param_read_t', '_next_car_params_read_t')
 _last = None
 
 
@@ -28,6 +33,14 @@ def event(message):
 def current():
   record = hud.read_snapshot()
   return record[1] if record else {}
+
+
+def since():
+  """When the data that is coming now began to come without a gap (cluster_link.receive), or None."""
+  try:
+    return float((RUN / 'since').read_text()) if current() else None
+  except (OSError, ValueError):
+    return 1.  # sent by a receiver of before an update
 
 
 def recent():
@@ -66,25 +79,27 @@ def configure():
   cluster.read_door = lambda: current().get('door')
 
   class Source(cluster.OpenpilotLiveSource):
+    drawn = None  # since() of the data on the screen
     gap = False
-    since = None  # when the data came back
     car = None  # card sends carParams every 50 s, so a new connection may not have it for a while
 
+    def __init__(self, *args, **kwargs):
+      super().__init__(*args, **kwargs)
+      self.blank = {name: getattr(self, name) for name in MEMORY}
+
     def update(self):
-      if current():
-        if self.gap:
-          self.since = self.since or time.monotonic()
-          if time.monotonic() - self.since < SETTLE:
-            return self.last_state
-          self.gap = False
+      began = since()
+      if began and (self.drawn in (began, None) or time.monotonic() - began >= SETTLE):
+        if self.drawn not in (began, None):
           self.start_over()
+        self.gap, self.drawn = False, began
         state = super().update()
         # The first packets of a new connection have no carState yet: still no reason to show a standing car's 0 km/h.
         known = self._service_alive('carState') or self.onroad_state() is False
         self.last_state = state if known else replace(state, speed_known=False)
         return self.last_state
-      super().update()
-      self.since = None
+      if not began:
+        super().update()
       if not self.gap:
         self.gap = True
         self.start_over()
@@ -103,6 +118,8 @@ def configure():
       if self.car is not None:
         self.parser._update_car_params(self.car)
       self.parser.ego_model = before.ego_model
+      vars(self).update(self.blank)
+      vars(self).pop('_phone_maneuver', None)
       self.sm.forget()
 
   class Inputs(cluster.ClusterScreenInputs):

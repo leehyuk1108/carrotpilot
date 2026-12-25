@@ -22,6 +22,7 @@ SIZE = struct.Struct('!I')
 # a model preparation and the comma set its USB up anew. Before the first frame it may still be loading its own side.
 SILENT = 3.
 STARTING = 15.
+GAP = .5  # s between two packets: the display takes one this old for no data (hud_protocol.read_snapshot)
 EXTRA = ('ClusterHudOutput', 'ClusterHudDisplayMode', 'ClusterHudEncoder', 'ClusterHudFps',
          'ClusterScreenPreview', 'ClusterNaviMapTheme', 'ClusterNaviMapType', 'ClusterNaviMapFps',
          'ClusterHudVehicleSlot1', 'ClusterHudVehicleSlot2', 'ClusterHudVehicleSlot3', 'ClusterHudVehicleSlot4',
@@ -203,6 +204,7 @@ def receive(source, output):
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     media = hud_navi.HostForwarder()
     first = True
+    last = 0.
     try:
       signal.setitimer(signal.ITIMER_REAL, STARTING)  # its signal ends this program
       while raw := source.read(SIZE.size):
@@ -219,7 +221,11 @@ def receive(source, output):
           continue
         if data:
           tmp = PACKET.with_suffix('.tmp')
-          tmp.write_bytes(hud.HEADER.pack(time.monotonic()) + data)
+          now = time.monotonic()
+          if now - last >= GAP:
+            (RUN / 'since').write_text(repr(now))  # The display draws in between, so it may not notice a short gap by itself.
+          last = now
+          tmp.write_bytes(hud.HEADER.pack(now) + data)
           tmp.replace(PACKET)
           if first:
             (RUN / 'received').write_text(str(time.clock_gettime(time.CLOCK_BOOTTIME)))

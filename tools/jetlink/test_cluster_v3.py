@@ -154,7 +154,7 @@ def test_the_panel_program_never_looks_for_a_registered_wifi_display():
 
 
 @pytest.fixture
-def host(monkeypatch):
+def host(monkeypatch, tmp_path):
   """cluster_host with the renderer it configures left out."""
   from dataclasses import replace
   from types import SimpleNamespace
@@ -177,6 +177,7 @@ def host(monkeypatch):
     def __init__(self):
       self._standby_state = cluster_live.standby_state()
       self.alive, self.onroad, self.forgot = True, True, 0
+      vars(self).update(dict.fromkeys(cluster_host.MEMORY))
 
     def start_over(self):
       self.forgot += 1
@@ -198,6 +199,7 @@ def host(monkeypatch):
   monkeypatch.setitem(sys.modules, 'openpilot.common.usbgpu_bus_lock', bus)
   monkeypatch.setitem(sys.modules, 'openpilot.common', SimpleNamespace(usbgpu_bus_lock=bus))
   monkeypatch.setattr(cluster_host, '_last', None)
+  monkeypatch.setattr(cluster_host, 'RUN', tmp_path)
   now = [1000.]
   monkeypatch.setattr(cluster_host, 'time', SimpleNamespace(monotonic=lambda: now[0]))
   monkeypatch.setattr(cluster_host.bridge, 'time', SimpleNamespace(monotonic=lambda: now[0]))
@@ -211,6 +213,8 @@ def host(monkeypatch):
   def say(**changes):
     import base64
     values = {'ClusterHud': 1, 'ClusterHudOutput': 1, 'ClusterHudDisplayMode': 3, 'IsOnroad': 1, **changes}
+    if not said[0] or now[0] - said[0][0] >= link.GAP:  # as link.receive does
+      (tmp_path / 'since').write_text(str(now[0]))
     said[0] = now[0], {'params': {k: base64.b64encode(str(v).encode()).decode() for k, v in values.items()}}
   configured = cluster_host.configure()
   source = configured.OpenpilotLiveSource()
@@ -250,6 +254,36 @@ def test_a_gap_shows_no_speed_and_nothing_from_before_it(host):
   host.now[0] += .6
   host.source.update()
   assert host.source.forgot == 3
+  for wait in (1., .4, .4, .3):
+    host.now[0] += wait
+    host.say()
+  assert host.source.update().speed_known and host.source.forgot == 4
+  # a gap that began and ended between two frames
+  host.now[0] += .51
+  host.say()
+  assert not host.source.update().speed_known and host.source.forgot == 5
+
+
+def test_the_receiver_notes_when_the_data_began_to_come_without_a_gap(monkeypatch, tmp_path):
+  from types import SimpleNamespace
+  now, noted = [100.], []
+  monkeypatch.setattr(link, 'RUN', tmp_path)
+  monkeypatch.setattr(link, 'PACKET', tmp_path / 'snapshot')
+  monkeypatch.setattr(link.time, 'CLOCK_BOOTTIME', getattr(link.time, 'CLOCK_BOOTTIME', link.time.CLOCK_MONOTONIC), raising=False)
+  monkeypatch.setattr(link.hud_navi, 'HostForwarder', lambda: SimpleNamespace(send=lambda *_: None, close=lambda: None))
+
+  class Answers(BytesIO):
+    def write(self, data):
+      sent = link.hud.HEADER.unpack_from((tmp_path / 'snapshot').read_bytes())[0]
+      noted.append((sent, float((tmp_path / 'since').read_text())))
+      now[0] += waits.pop()
+      return super().write(data)
+  waits = [0., .1, .5, .49, .2]
+  frame = link.SIZE.pack(1) + b'x'
+  monkeypatch.setattr(link.time, 'monotonic', lambda: now[0])
+  link.receive(BytesIO(frame * 5), Answers())
+  monkeypatch.undo()
+  assert [(round(sent, 2), round(since, 2)) for sent, since in noted] == [(100., 100.), (100.2, 100.), (100.69, 100.), (101.19, 101.19), (101.29, 101.19)]
 
 
 def test_a_gap_in_the_data_does_not_end_the_panel_program(host):
@@ -344,7 +378,8 @@ for name in ('usb', 'usb.core', 'usb.util', 'usb.backend', 'usb.backend.libusb1'
   module.__path__, module.__getattr__ = [], lambda key: type(key, (Exception,), {})
 sys.path[:0] = [sys.argv[1], sys.argv[1] + '/tools/jetlink/jetson_v3', sys.argv[1] + '/openpilot/selfdrive/carrot/cluster']
 import cluster_host as host
-snapshot, clock = [None], [0]
+snapshot, clock, began = [None], [0], [None]
+host.since = lambda: began[0] if snapshot[0] else None
 host.hud.read_snapshot = host.bridge.read_snapshot = lambda: snapshot[0]
 cluster = host.configure()
 from openpilot.cereal import log
@@ -354,6 +389,7 @@ source = cluster.OpenpilotLiveSource(include_can=False, timeout_ms=0)
 def say(stopped=(), **events):
   clock[0] += 1
   now = time.monotonic()
+  began[0] = began[0] if snapshot[0] else now
   alive = {name: name in events and name not in stopped for name in host.bridge.SERVICES}
   raw = {name: base64.b64encode(log.Event.new_message(valid=True, logMonoTime=clock[0], **{name: value}).to_bytes()).decode()
          for name, value in events.items()}
@@ -364,7 +400,7 @@ def say(stopped=(), **events):
 def show(source=source):
   state = source.update()
   return [L3.speed_text(state), state.steering_output, L3.cruise_on(state), state.lfa_active, source.parser.car_brand, state.ego_model,
-          state.alert and state.alert.alert_type]
+          state.alert and state.alert.alert_type, state.speed_limit_kph]
 
 def gap():
   snapshot[0] = None
@@ -375,14 +411,18 @@ car = lambda speed, on: {'carState': {'vEgo': speed / 3.6, 'vEgoCluster': speed 
 control = {'controlsState': {'lateralControlState': {'torqueState': {}}}, 'selfdriveState': {'enabled': True, 'active': True},
            'carControl': {'latActive': True, 'longActive': True}, 'carOutput': {'actuatorsOutput': {'torqueOutputCan': 111.}}}
 who = {'carParams': {'brand': 'gm', 'carFingerprint': 'CHEVROLET_TRAVERSE'}}
-drive = say(**started, **car(79, True), **control, **who)
+navi = {'carrotNavi': {'schemaVersion': 1, 'generation': 9, 'connected': True, 'sessionId': 'A', 'speed': {
+  'meta': {'present': True, 'receivedMonoTimeNanos': time.monotonic_ns()}, 'roadLimitValid': True, 'roadLimitKph': 100}}}
+drive = say(**started, **car(79, True), **control, **who, **navi)
 # The data is back. Its first packet may be an old one; a second later only the last one counts, as for a new program.
 def back(name, **packet):
   seen[name + ' late'] = say(**started, **car(79, True), **control)
-  source.since -= host.SETTLE
+  began[0] -= host.SETTLE
   seen[name] = say(**packet)
   new[name] = show(cluster.OpenpilotLiveSource(include_can=False, timeout_ms=0))
-  seen[name + ' gap'] = gap()
+  # the next gap is so short that no frame falls into it
+  began[0] = time.monotonic()
+  seen[name + ' gap'] = show()
 
 seen, new = {'drive': drive, 'gap': gap()}, {}
 back('empty')
@@ -391,12 +431,17 @@ back('off', **started, **car(54, False), **who)
 back('on', **started, **car(50, True), **control, **who)
 back('stopped', stopped=control, **started, **car(50, True), **control, **who)
 back('manual', stopped=control, **started, **car(50, True), selfdriveState={'enabled': False}, **who)
+back('limit', **started, **car(50, True), **control, **who, navInstruction={'speedLimit': 50 / 3.6})
 say()
-source.since -= host.SETTLE
+began[0] -= host.SETTLE
 seen |= {'all': say(**started, **car(54, True), **control),
          'released': say(stopped=control, **started, **car(54, False), selfdriveState={'enabled': False}, carControl={'latActive': False}),
          'again': say(**started, **car(54, True), **control)}
-print(json.dumps([seen, new]))
+known = {'messaging', 'log', 'services', 'sm', 'parser', 'timeout_ms', 'last_state', 'start_t', 'frames', 'params', 'params_memory', '_energy_gauge_label',
+         '_max_lateral_accel', '_custom_steer_ratio', '_steer_actuator_delay_param_s', '_show_plot_mode', '_egpu_active', '_next_egpu_param_read_t',
+         '_hud_debug_mode', '_live_debug_enabled', '_debug_plot_enabled', '_navi_debug_enabled', '_carrot_navi_media', '_standby_state',
+         '_phone_media_reader', 'profile_enabled', '_profile_samples', 'blank'}
+print(json.dumps([seen, new, sorted(set(vars(cluster.OpenpilotLiveSource(include_can=False, timeout_ms=0))) - known - set(host.MEMORY))]))
 """
 
 
@@ -405,9 +450,10 @@ def test_the_real_screen_state_through_a_gap():
   root = str(HERE.parents[1])
   done = subprocess.run([sys.executable, '-B', '-c', GAP, root], capture_output=True, text=True, timeout=60)
   assert done.returncode == 0, done.stderr[-2000:]
-  seen, new = json.loads(done.stdout.splitlines()[-1])
+  seen, new, unknown = json.loads(done.stdout.splitlines()[-1])
+  assert not unknown  # a new one is either of the drive (cluster_host.MEMORY) or a setting
   model = seen['drive'][5]
-  assert seen['drive'] == ['79', 111., True, True, 'gm', model, None]
+  assert seen['drive'] == ['79', 111., True, True, 'gm', model, None, 100]
   for name, value in seen.items():
     if name in ('empty', 'ignition') or name.endswith(('gap', 'late')):
       assert value[:4] == ['--', None, False, None] and not value[6], name
@@ -415,6 +461,7 @@ def test_the_real_screen_state_through_a_gap():
     assert seen[name][:4] + seen[name][6:] == value[:4] + value[6:], name
   assert seen['off'][:3] == ['54', None, False] and not seen['off'][3]
   assert seen['on'][:4] == ['50', 111., True, True]
+  assert seen['limit'][7] == 50 and seen['on'][7] is None  # not the 100 from before
   assert seen['stopped'][6] == 'clusterSelfdriveTimeout'  # openpilot was on as it stopped: take over
   assert not seen['manual'][2]
   assert seen['all'][:4] == seen['again'][:4] == ['54', 111., True, True]
