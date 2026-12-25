@@ -157,6 +157,18 @@ def _role_attached():
     return False
 
 
+def progress_of(peer):
+  """A preparation's progress once a second, but a new stage at once: the Jetson may sleep during one and not during the next."""
+  shown, at = None, 0.
+
+  def progress(stage, fraction, message, current_peer=peer):
+    nonlocal shown, at
+    if stage != shown or time.monotonic() - at >= 1:
+      publish('loading', peer=current_peer, preparation={'stage': stage, 'fraction': fraction, 'message': str(message)[:160]})
+      shown, at = stage, time.monotonic()
+  return progress
+
+
 def publish(status, spec=None, **extra):
   global STATE
   stage = (extra.get('preparation') or {}).get('stage')
@@ -612,14 +624,9 @@ def main():
         publish('loading', peer=peer)
         from openpilot.common.params import Params
         params = Params()
-        last_progress = 0.
 
         while True:
-          def progress(stage, fraction, message, current_peer=peer):
-            nonlocal last_progress
-            if time.monotonic() - last_progress >= 1:
-              publish('loading', peer=current_peer, preparation={'stage': stage, 'fraction': fraction, 'message': str(message)[:160]})
-              last_progress = time.monotonic()
+          progress = progress_of(peer)
 
           try:
             if jetson_models.compatible(peer, session_mode()):

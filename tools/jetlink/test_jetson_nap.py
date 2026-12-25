@@ -335,6 +335,16 @@ def test_a_build_that_begins_while_it_is_asked_at_the_limit(napper, when):
   assert not napper.step(900) and napper.asked == 1
 
 
+def test_a_new_stage_counts_at_once(monkeypatch):
+  now, seen = [100.], []
+  monkeypatch.setattr(daemon, 'time', NS(monotonic=lambda: now[0]))
+  monkeypatch.setattr(daemon, 'publish', lambda state, peer, preparation: seen.append((now[0], preparation['stage'], preparation['fraction'])))
+  progress = daemon.progress_of('orin')
+  for now[0], stage, fraction in ((100., 'download', 0.), (100.5, 'download', .1), (100.52, 'upload', 0.), (100.9, 'upload', .1), (101.6, 'upload', .2)):
+    progress(stage, fraction, '')
+  assert seen == [(100., 'download', 0.), (100.52, 'upload', 0.), (101.6, 'upload', .2)]
+
+
 def test_builds_that_fail_over_and_over_do_not_keep_it_awake(napper):
   napper.state, napper.answers = 'loading', [{'ok': False, 'why': 'login'}] * 3
   while napper.asked < 3:
@@ -1023,6 +1033,44 @@ def test_a_comma_that_arrives_while_the_alarm_is_set(jetson, monkeypatch):
   monkeypatch.setattr(module, 'set_alarm', set_and_arrive)
   module.sleep()
   assert jetson.notes()['sleeps'] == 0 and jetson.notes()['end'] == 'comma back'
+
+
+def test_a_comma_that_is_gone_for_a_moment_at_the_last_look(jetson, monkeypatch):
+  """It came while the disk was written, and signals once more."""
+  module, set_alarm = jetson.module, jetson.module.set_alarm
+  monkeypatch.setattr(module.os, 'sync', lambda: jetson.comma(True))
+
+  def set_and_leave(seconds):
+    if seconds:
+      jetson.comma(False)
+    return set_alarm(seconds)
+  monkeypatch.setattr(module, 'set_alarm', set_and_leave)
+  module.sleep()
+  assert jetson.notes()['sleeps'] == 0 and jetson.notes()['end'] == 'comma back'
+
+
+@pytest.mark.parametrize('writes', [0, 1, 2])
+def test_taken_back_while_the_alarm_is_set(jetson, monkeypatch, writes):
+  module, write, done = jetson.module, jetson.module.write, []
+  clock = jetson.put(module.CLOCKS / 'rtc0/wakealarm', '8000')
+
+  def taken_back(path, value):
+    if path == clock and len(done) == writes:
+      done.append(None)
+      raise SystemExit
+    write(path, value)
+    if path == clock:
+      done.append(value)
+  monkeypatch.setattr(module, 'write', taken_back)
+  if writes < 2:
+    with pytest.raises(SystemExit):
+      module.sleep()
+  else:
+    module.set_alarm(1800)
+    assert done == ['0', '6800']
+    monkeypatch.setattr(module, 'write', write)
+    module.set_alarm(0)
+  assert clock.read_text() == '8000'
 
 
 def test_an_alarm_that_goes_off_now(jetson):

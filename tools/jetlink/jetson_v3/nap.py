@@ -203,11 +203,12 @@ def set_alarm(seconds):
       now, found = int(read(clock / 'since_epoch')), read(clock / 'wakealarm')
       if found.isdigit() and int(found) not in (0, MINE.get(clock)):
         OTHERS[clock] = int(found)
-      at = min((at for at in (now + seconds, OTHERS.get(clock, 0)) if at > now), default=0)
+      # Noted before anything is written: the comma may take the nap back in between.
+      at = MINE[clock] = min((at for at in (now + seconds, OTHERS.get(clock, 0)) if at > now), default=0)
       write(clock / 'wakealarm', '0')
       if at:
         write(clock / 'wakealarm', str(at))
-        MINE[clock] = set_at[clock] = at
+        set_at[clock] = at
     except (OSError, ValueError):
       continue
   return set_at
@@ -216,7 +217,7 @@ def set_alarm(seconds):
 def suspend(back):
   """Returns whether the alarm ended it, None if it did not begin, and the seconds asleep."""
   os.sync()  # This can take seconds.
-  if busy():
+  if busy() or back():  # Here as well: it may be off the bus for a moment at the last look.
     return None, 0.
   mine = set_alarm(ALARM)
   if not mine:
