@@ -1170,6 +1170,7 @@ window.CarrotTranslations.register("zh", {
     pedal_cal_phase_codes: "正在清除故障码",
     pedal_cal_hint_lighter: "稍微松一点",
     pedal_cal_hint_deeper: "再踩深一点",
+    pedal_cal_hint_again: "刚才没有完整测到。请再踩到底一次并保持",
     pedal_cal_error_paused: "可以从刚才的步骤继续。",
     pedal_cal_error_lost: "comma 踏板信号中断过。期间可能换成了别的踏板，需要重新确认。",
     pedal_cal_error_other_pedal: "踏板数值与刚才测量的不同。请松开踏板，然后重新写入测量用固件。",

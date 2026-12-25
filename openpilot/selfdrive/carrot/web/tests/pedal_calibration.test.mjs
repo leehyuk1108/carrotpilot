@@ -75,6 +75,7 @@ test("every step, code and phase the comma can report has words in every languag
     const words = strings(language);
     for (const code of codes) assert.ok(words[`pedal_cal_error_${code}`] || words[`pedal_error_${code}`], `${language} ${code}`);
     for (const code of flash) assert.ok(words[`pedal_cal_error_${code}`] || words[`pedal_error_${code}`], `${language} ${code}`);
+    for (const hint of ["lighter", "deeper", "again"]) assert.ok(words[`pedal_cal_hint_${hint}`], `${language} ${hint}`);
     for (const phase of phases) assert.ok(words[`pedal_cal_phase_${phase}`], `${language} ${phase}`);
     for (const key of [...STEPS.map((step) => step.split("_").at(-1)).filter((place) => ["rest", "full", "half"].includes(place)), ...STEPS.filter((step) => !/_(rest|full|half)$/.test(step) && step !== "off_pedal"), "intro", "done"]) {
       assert.ok(words[`pedal_cal_${key}_title`] && words[`pedal_cal_${key}_text`], `${language} ${key}`);

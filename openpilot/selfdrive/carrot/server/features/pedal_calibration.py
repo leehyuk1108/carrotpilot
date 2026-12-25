@@ -8,7 +8,6 @@ closed, a restarted server or the ignition going off costs at most the step it w
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from heapq import nlargest
 import hmac
 import json
 import os
@@ -53,7 +52,7 @@ REST_SAME = 2.
 SETTLE_S = 3.
 SILENT_S = 3.         # without an answer from the dongle
 THIN_S = 0.1          # so long without one of its 50 a second, and nobody knows how deep it was pressed meanwhile
-MISSED = 3            # presses like that
+MISSED = 3            # presses that nobody saw enough of
 GAP_S = 2.            # without a word from the pedal, and it may be another one
 LOST_S = 1.5          # without the car's gear and engine
 BACK_S = 75.          # until openpilot is back after a flash
@@ -68,7 +67,6 @@ SKEW = 0.25           # of what the first one moved between two answers: so far 
 OFF_FOOT = 1.5        # steps the stock pedal may rest higher than when the driver had just turned the power on
 SAME = 20.            # so near each other the stock and the comma pedal may be the same one: a foot may be on it one time and not the other
 PAIRS = 3000
-OFTEN = 5             # so many frames of the pedal make a depth it was pressed to, and not a spike
 TRAVEL = 165.         # steps of a GM accelerator, until this one is known
 
 PEDAL_CODES = {f'P{number}' for number in (*range(2120, 2129), 2138)}   # the accelerator's two sensors
@@ -408,11 +406,14 @@ class Calibration:
       if when - self.heard > GAP_S:
         self.same = None
       if pairs and when <= pairs[-1][0]:
+        self.gap = max(self.gap, when - self.heard)
         self.holes += when - self.heard > THIN_S
         self.heard = when
+    for pair in pairs:
+      depth = max(pair[1:])
+      self.deepest, self.peak, self.depth = max(self.deepest, min(depth, self.depth)), max(self.peak, depth), depth
     if pairs:
       self.pedal_at, self.pair = pairs[-1][0], pairs[-1][1:]
-      self.deepest = nlargest(OFTEN, [*self.deepest, *(max(pair[1:]) for pair in pairs)])
     return pairs
 
   def still(self):
@@ -606,7 +607,7 @@ class Calibration:
     window, pairs = deque(), deque(maxlen=4000)
     answered = self.car_at = heard = time.monotonic()
     calm = last = None   # calm: since when the first sensor stands still, its least and its most, and how many
-    recent, holes, thin = deque(maxlen=2), self.holes, False
+    recent, holes, thin = deque(maxlen=2), self.holes, 0.   # thin: when the pedal last said too little
     stock = self.data['step'].startswith('stock')
     while True:
       self.alive()
@@ -649,14 +650,14 @@ class Calibration:
       bottom = self.bottom if self.bottom is not None else tracks[0]
       if now - calm[0] > STUCK * HOLD_S and calm[3] > 2 * MIN_SAMPLES:
         if low <= calm[1] and calm[2] <= high:
-          raise CalError('lost', 'frames are missing') if thin else CalError('curve', 'the second sensor does not stand still')
+          raise CalError('lost', 'frames are missing') if now - thin <= HOLD_S else CalError('curve', 'the second sensor does not stand still')
         if bottom + 0.4 * self.travel < calm[1] < low:
           raise CalError('travel', f'{calm[1]} of {low:.0f}')
         if phase == 'release' and calm[2] > high:
           raise CalError('rest', f'{last} instead of {high:.0f}')
       window.append(((before + now) / 2, *tracks))
       if self.holes != holes and self.speaks():
-        holes, thin = self.holes, True
+        holes, thin = self.holes, now
         window.clear()
       if not low <= tracks[0] <= high:
         window.clear()
@@ -665,7 +666,7 @@ class Calibration:
       while len(window) > MIN_SAMPLES and window[-1][0] - window[1][0] >= HOLD_S:
         window.popleft()
       still = window[-1][0] - window[0][0] if window else 0.
-      hint = 'lighter' if tracks[0] > high else 'deeper' if bottom + 15 < tracks[0] < low else None
+      hint = 'lighter' if tracks[0] > high else 'deeper' if bottom + 15 < tracks[0] < low else 'again' if self.again and phase == 'hold' else None
       self.show = {'phase': phase, 'press': round(min(100., max(0., 100 * (tracks[0] - bottom) / self.travel))), 'count': self.count,
                    'progress': round(done + share * min(1., still / HOLD_S), 2), 'hint': hint}
       if still >= HOLD_S and len(window) >= MIN_SAMPLES:
@@ -676,17 +677,20 @@ class Calibration:
           value['x'] = [sum(pair[index] for pair in inside) / len(inside) for index in (1, 2)]
         if not self.speaks() or inside and max(inside[0][0] - start, stop - inside[-1][0]) <= THIN_S:
           return value
-        thin = True
+        thin = now
 
   def speaks(self):
     """The comma pedal is on in this step, and every frame of it counts."""
     return self.data['step'].startswith(('raw', 'check'))
 
-  holes = 0                   # times it said nothing for too long
+  holes, gap = 0, 0.          # times it said nothing for too long, and the longest
   relation, jump = None, 0.   # of the two sensors, and how far they were off it
   bottom, travel = None, TRAVEL
   pairs = deque(maxlen=PAIRS)
-  deepest = []           # the highest counts in all presses of full(), whoever took them in, and whatever the averages became
+  # Of its counts, whoever took them in, and whatever the averages became: the highest that two in a row reached in all presses of
+  # full(), the highest of one press, which may be a spike, and the last.
+  deepest = peak = depth = 0
+  again = False          # another press, since nobody saw enough of one
 
   def rest(self, limits):
     self.bottom, self.pairs = None, deque(maxlen=PAIRS)
@@ -703,22 +707,25 @@ class Calibration:
     """Presses to the floor until the two deepest agree. travel: how far that should be."""
     floor = FLOOR[self.data['step'].split('_')[0]]
     self.bottom, self.travel, self.count = rest['high'], travel, 0
-    found, averages, missed, self.deepest = [], [], 0, []
+    found, averages, missed, self.deepest, self.gap, self.again = [], [], 0, 0, 0., False
+    top = self.data['fit']['top'] if self.data['step'] == 'check_full' else 4096
     while True:
-      done, holes = 0.5 * min(1, len(found)), self.holes
+      done, holes, self.peak = 0.5 * min(1, len(found)), self.holes, 0
       value = self.hold(rest['high'] + floor * travel, 255, STEADY, done, 0.5)
       averages += [max(value['x'])] if 'x' in value else []
       self.count = len(found) + 1
       self.release(rest, min(1., 0.5 * self.count))
-      if self.holes != holes and self.speaks():   # it may have been pressed deeper than anybody saw: once more
-        self.count, missed = len(found), missed + 1
+      silent, self.again = self.holes != holes and self.speaks(), False
+      if silent or self.deepest <= top < self.peak:   # it may have been pressed deeper than anybody saw, or saw for certain: once more
+        self.count, missed, self.again = len(found), missed + 1, True
         if missed > MISSED:
-          raise CalError('lost', 'frames are missing')
+          raise CalError('lost' if silent else 'full', f'{self.gap:.2f} s without a frame, {self.peak} once')
         continue
       found.append(value)
       found.sort(key=lambda value: -value['high'])
       if len(found) > 1 and found[0]['high'] - found[1]['high'] <= FULL_SAME:
-        return {**found[0], **({'most': max([self.deepest[-1], *averages])} if self.deepest else {})}
+        more = {'most': max([self.deepest, *averages]), 'missed': missed, 'gap': round(self.gap, 3)} if self.deepest else {}
+        return {**found[0], **more}
       if len(found) > 5:
         raise CalError('full')
 
@@ -867,7 +874,7 @@ class Calibration:
       off['order'] = round(first - second)
     if self.jump > JUMP:
       off['jump'] = round(self.jump, 1)
-    self.relation = None
+    self.relation, holes = None, self.holes
     if off:
       raise self.over('mismatch', 'check_rest' if set(off) == {'jump'} else 'measure', json.dumps(off))
     link = self.scanner()
@@ -877,6 +884,11 @@ class Calibration:
       raise self.over('codes_back', 'codes', ' '.join(codes))
     self.fresh()
     self.compared()
+    if self.holes != holes:   # shorter than it takes to change it, but its cable may be loose
+      raise self.over('lost', 'check_rest', f'{self.gap:.2f} s without a frame')
+    rest = check['rest']['x']
+    if any(abs(now - then) > pedal_flash.SAME_REST * max(rest) for now, then in zip(self.pair, rest, strict=True)):
+      raise self.over('rest', 'check_rest', f'{self.pair} instead of {rest}')
     self.data['result'] = {'gain': self.data['fit']['gain'], 'stock': self.data['stock'], 'check': check}
     return 'done'
 

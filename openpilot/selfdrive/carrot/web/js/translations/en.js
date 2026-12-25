@@ -1235,6 +1235,7 @@ window.CarrotTranslations.register("en", {
     pedal_cal_phase_codes: "Clearing the trouble codes",
     pedal_cal_hint_lighter: "A little less",
     pedal_cal_hint_deeper: "A little more",
+    pedal_cal_hint_again: "That press was not fully seen. Press to the floor once more and stay there",
     pedal_cal_error_paused: "You can go on from the step you were at.",
     pedal_cal_error_lost: "The comma pedal was silent for a moment. It might be another one by now, so it is checked again.",
     pedal_cal_error_other_pedal: "The pedal does not read like the one just measured. Take your foot off it, and the measuring firmware is flashed again first.",

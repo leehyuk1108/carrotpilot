@@ -416,10 +416,10 @@ def test_no_frame_of_the_deepest_press_is_lost(monkeypatch):
   def frames(seconds):
     return car.pool.submit(lambda: [(time.monotonic(), pedal_flash.SENSOR, struct.pack('>HH', next(deep, 2100), 900) + bytes(2), 0)])
   monkeypatch.setattr(runner.eyes, 'frames', frames)
-  runner.deepest = []
+  runner.deepest = 0
   with runner.watching():
     time.sleep(.2)
-  assert len(runner.deepest) == cal.OFTEN and runner.deepest[-1] == 2100
+  assert runner.deepest > 2002
 
 
 def test_every_frame_is_taken_however_long_the_answer_takes(monkeypatch):
@@ -440,6 +440,9 @@ def test_every_frame_is_taken_however_long_the_answer_takes(monkeypatch):
 def test_a_press_nobody_saw_all_of_does_not_count(monkeypatch, always):
   """The pedal says nothing for a moment on the way up again."""
   car, runner = make(monkeypatch)
+  if always:
+    monkeypatch.setattr(cal, 'HOLD_S', .3)
+    monkeypatch.setattr(cal, 'THIN_S', .05)
   frames, silent, presses = car._frames, [], []
   def holes(seconds):
     found = frames(seconds)
@@ -464,12 +467,59 @@ def test_a_press_nobody_saw_all_of_does_not_count(monkeypatch, always):
     assert view['step'] == 'done' and len(presses) == 3
 
 
+def looks(runner, values, start=0., step=.02):
+  return [(start + index * step, pedal_flash.SENSOR, struct.pack('>HH', value, 900) + bytes(2), 0) for index, value in enumerate(values)]
+
+
+@pytest.mark.parametrize('counts, found', [
+  ([1000, 2688, 2688, 1000], 'deep'), ([1000, 2688, 1000, 2688, 1000], 'again'), ([1000, 2680, 2688, 2680], 'again'), ([1000, 2680, 2681], 'fine')])
+def test_the_floor_for_a_moment_is_seen_and_a_spike_is_not_taken_for_it(monkeypatch, counts, found):
+  _, runner = make(monkeypatch)
+  runner.data = {'step': 'check_full', 'fit': {'top': 2681.8}}
+  runner.bus, runner.same, runner.heard = 0, 'check', time.monotonic()
+  presses = []
+  def hold(*args, **more):
+    presses.append(runner.again)
+    now = time.monotonic()
+    runner.heard = now - .02
+    runner.look(looks(runner, counts if len(presses) == 1 else [1000, 2680, 2680], now - .02 * (len(counts) - 1) if len(presses) == 1 else now - .04))
+    return {'high': 215., 'low': 107., 'x': [2675., 900.]}
+  monkeypatch.setattr(runner, 'hold', hold)
+  monkeypatch.setattr(runner, 'release', lambda *args: None)
+  value = runner.full({'high': 48., 'low': 24.}, 165.)
+  assert (value['most'] > 2681.8, presses) == {'deep': (True, [False, False]), 'again': (False, [False, True, False]), 'fine': (False, [False, False])}[found]
+  assert value['missed'] == (found == 'again')
+
+
+@pytest.mark.parametrize('what, code', [('', ''), ('gap', 'lost'), ('other', 'rest')])
+def test_while_the_codes_are_read_the_pedal_stays_what_it_was(monkeypatch, what, code):
+  car, runner = make(monkeypatch)
+  codes = pedal_sim.Dongle.codes
+  def slow(self):
+    if runner.data['step'] == 'check_half':
+      if what == 'gap':
+        car.silent = True
+        time.sleep(cal.THIN_S * 2)
+        car.silent = False
+      elif what == 'other':
+        car.gain = car.gain * 1.12
+      time.sleep(.1)
+    return codes(self)
+  monkeypatch.setattr(pedal_sim.Dongle, 'codes', slow)
+  runner.act('start')
+  view, _ = go(car, runner)
+  if code:
+    assert (view['step'], view['error']['code'], view['error']['again'], view['touched']) == ('check_half', code, 'check_rest', True)
+  else:
+    assert view['step'] == 'done' and not view['touched']
+
+
 def test_a_pedal_that_only_speaks_in_between_is_no_reason_to_stop_at_the_stock_one(monkeypatch):
   car, runner = make(monkeypatch)
   runner.data = {'step': 'stock_full'}
   values = iter([{'high': 215., 'low': 107.}] * 2)
   monkeypatch.setattr(runner, 'hold', lambda *args, **more: next(values))
-  monkeypatch.setattr(runner, 'release', lambda *args: setattr(runner, 'deepest', [57] * 5))
+  monkeypatch.setattr(runner, 'release', lambda *args: setattr(runner, 'deepest', 57))
   assert runner.full({'high': 48., 'low': 24.}, 165.)['high'] == 215.
 
 

@@ -1233,6 +1233,7 @@ window.CarrotTranslations.register("ko", {
     pedal_cal_phase_codes: "고장 코드를 지우는 중",
     pedal_cal_hint_lighter: "조금만 떼세요",
     pedal_cal_hint_deeper: "조금 더 밟으세요",
+    pedal_cal_hint_again: "방금은 다 재지 못했어요. 한 번 더 끝까지 밟고 그대로 계세요",
     pedal_cal_error_paused: "재던 단계부터 이어서 할 수 있어요.",
     pedal_cal_error_lost: "콤마 페달 신호가 잠깐 끊겼어요. 그사이 다른 페달로 바뀌었을 수 있어서 다시 확인할게요.",
     pedal_cal_error_other_pedal: "방금 잰 페달과 값이 달라요. 페달에서 발을 떼고, 재기용 펌웨어부터 다시 구울게요.",
