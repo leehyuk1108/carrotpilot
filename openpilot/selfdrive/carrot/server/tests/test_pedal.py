@@ -236,15 +236,15 @@ def test_a_flash_that_stopped_reporting_is_not_running(comma, monkeypatch):
   assert pedal.job()['state'] == 'running' and ask(FLASH)[1]['code'] == 'running'
 
 
-def test_the_calibration_is_not_offered_before_it_was_tried_in_a_car(comma):
+def test_the_calibration_can_be_locked(comma, monkeypatch):
+  monkeypatch.setattr(pedal, 'CAL_OPEN', False)
   comma.car, comma.says = ('CHEVROLET_MALIBU', True), (True, None)
-  assert pedal.CAL_OPEN is False and ask()[1]['calibration'] is None
+  assert ask()[1]['calibration'] is None
   open(pedal.CAL_ANY, 'w').close()
   assert ask()[1]['calibration'] == {'step': None, 'touched': False, 'trial': False}
 
 
-def test_the_calibration_is_offered_where_there_is_no_firmware(comma, monkeypatch):
-  monkeypatch.setattr(pedal, 'CAL_OPEN', True)
+def test_the_calibration_is_offered_where_there_is_no_firmware(comma):
   assert ask()[1]['calibration'] is None
   comma.car, comma.says = ('CHEVROLET_MALIBU', True), (True, None)
   assert ask()[1]['calibration'] == {'step': None, 'touched': False, 'trial': False}

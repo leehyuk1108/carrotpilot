@@ -24,7 +24,7 @@ OLD_S = 0.5
 STUCK_S = 30.   # a running flash reports far more often
 BUSES = (0, 4, 8)   # bus 0 of each panda
 CAL_ANY = '/data/hl-pedal-cal-any'   # for testing: offers the calibration although there is a firmware
-CAL_OPEN = False   # not before it was tried in a car: until then only with that file, and nowhere for driving
+CAL_OPEN = True    # False: only with that file, and nowhere for driving
 
 
 def boot_time():
