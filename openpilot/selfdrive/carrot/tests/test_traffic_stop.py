@@ -277,6 +277,25 @@ def test_a_lead_that_drives_off_already_is_not_taken_again(planner):
   assert XState.lead in states[:34] and set(states[36:]) == {XState.e2eStop}
 
 
+def test_a_stop_as_good_as_made_does_not_follow_the_lead_that_left(planner):
+  """Codex review U2: under 0.3 m/s the 2 m rule took the lead that drives off again, without the watch, and the red was
+  gone from the plan."""
+  p = planner()
+  frame(p, v=2.0, stop_x=9.2, lead=False, prob=0.2, n=30)
+  end, v, states, lead_x, lead_v = 9.2, 2.0, [], 14.0, 0.0
+  for n in range(218):
+    v = max(v - 0.0125, 0.21 if n <= 197 else 0.0)
+    end -= v * 0.05
+    lead_v = min(max(n - 148, 0) * 0.1, 4.0)
+    lead_x += (lead_v - v) * 0.05
+    states += frame(p, v=v, stop_x=end + min(4.0, max(0.0, (n - 139) * 0.22), max(0.0, (192 - n) * 0.22)), lead_x=lead_x,
+                    lead_v=lead_v, radar_v=lead_v)
+  back = next(n for n in range(149, 218) if states[n] != XState.lead)
+  assert back < 185 and XState.e2eStopped in states[back:] and XState.lead not in states[back:]
+  assert p.stop_dist < 2.0 and p.v_cruise == 0.0
+  assert XState.lead in frame(p, v=0.0, stop_x=160.0, lead_x=lead_x, lead_v=4.0, radar_v=4.0, n=60) or p.xState == XState.e2eCruise
+
+
 def test_the_two_metre_rule_keeps_the_watch(planner):
   """Codex review S3: both lost for two frames put the filtered model end behind the lead; that lead then ran the red."""
   p = planner()

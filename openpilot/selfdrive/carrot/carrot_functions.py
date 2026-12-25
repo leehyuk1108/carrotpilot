@@ -643,7 +643,7 @@ class CarrotPlanner:
 
     # GM engine cars: a car standing just past the stop point takes the signal stop over (traffic_stop.py)
     stop_behind_lead = self._standing_lead_stop is not None and self._standing_lead_stop.update(
-      self.xState == XState.e2eStop, lead_detected, v_ego, model, radarstate.leadOne)
+      self.xState == XState.e2eStop, lead_detected, v_ego, model, radarstate.leadOne, made=self.xState == XState.e2eStopped)
     lead_left_at_red = self._standing_lead_stop is not None and self._standing_lead_stop.lead_left(
       self.trafficState == TrafficState.green or carstate.gasPressed or suspended or self.xState != XState.lead,
       lead_detected, v_ego, radarstate.leadOne, stop_distance if self.trafficState == TrafficState.red else None, DT_MDL)
@@ -665,8 +665,12 @@ class CarrotPlanner:
     elif self.xState == XState.e2eStopped:
       if carstate.gasPressed:
         self.xState = XState.e2eCruise #XState.e2ePrepare
-      elif lead_detected and (radarstate.leadOne.dRel - stop_model_x_raw) < 2.0:
+      elif lead_detected and (radarstate.leadOne.dRel - stop_model_x_raw) < 2.0 and \
+           (self._standing_lead_stop is None or self.trafficState != TrafficState.red or
+            self._standing_lead_stop.follows_again(radarstate.leadOne)):
         self.xState = XState.lead
+        if self._standing_lead_stop is not None and self._standing_lead_stop.came_back:
+          self._standing_lead_stop.hand_over(radarstate.leadOne, self.actual_stop_distance)  # the car may still roll (U2)
       elif self.stopping_count == 0:
         if self.trafficState == TrafficState.green and not self.carrot_stay_stop and not carstate.leftBlinker and self.trafficLightDetectMode != 1:
           #self.xState = XState.e2ePrepare

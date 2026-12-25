@@ -223,6 +223,21 @@ def test_the_gas_never_steps_once_the_brake_has_left(control):
   assert step(lc, 0., v=-0.12, pitch=0.022, **LEAVING) == pytest.approx([RAMP_START])
 
 
+def test_a_stop_that_ends_while_the_car_rolls_back_catches_it_with_gas(control):
+  """Codex review U1: the wheels at -0.095 m/s in the frame the stop ended were no roll-back, and neither the brake nor the
+  gas held the car for 0.3 s and more."""
+  lc, queue = stopped(control(kp=1.)), dict(v_target=0., a_ego=-0.8, d=6., vl=0.6)
+  step(lc, 0.22, v=0.45, n=20, **NEAR)
+  assert step(lc, 0., v=-0.12, stop=True, n=20, **queue)[-1] < 0. and lc.long_control_state == LongCtrlState.stopping
+  step(lc, 0., v=-0.095, stop=True, n=5, **queue)
+  assert step(lc, 0.22, v=-0.095, **queue)[0] >= RAMP_START
+  lc = stopped(control(kp=1.))
+  step(lc, 0.22, v=0.45, n=20, **NEAR)
+  step(lc, 0., v=-0.12, stop=True, n=20, **queue)
+  step(lc, 0., v=0., stop=True, n=5, **queue)  # the brake stopped it: a start like any other
+  assert step(lc, 0.22, v=0., n=20, **queue) == [0.] * 20
+
+
 def test_a_brake_that_leaves_uphill_while_the_car_rolls_opens_no_gas(control):
   """Codex review T3: one frame of 1.0, and with it a press of the pedal."""
   lc = stopped(control())

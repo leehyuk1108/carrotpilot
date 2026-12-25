@@ -84,10 +84,12 @@ class CreepStart:
 
   def observe(self, v_wheels: float, lead, starting: bool) -> None:
     """Every control frame, stopped and disengaged ones too. v_wheels: vEgoRaw; the filtered vEgo swings to -0.12 m/s after a
-    firm stop (Codex 2026-12-25 Q2). starting: LongControl was starting or in pid until now."""
+    firm stop (Codex 2026-12-25 Q2). starting: LongControl was starting or in pid until now. A stop that ends while the
+    wheels still turn back does not forget them (U1)."""
     self._no_lead = 0.0 if lead.status else self._no_lead + self._dt
     self._leaving = self._leaving + self._dt if lead.status and lead_calls_for_gas(lead) else 0.0
-    self.rolled_back = v_wheels <= ROLL_BACK_SPEED or (self.rolled_back and starting and v_wheels < ROLLING_SPEED)
+    self.rolled_back = v_wheels <= ROLL_BACK_SPEED or \
+      (self.rolled_back and v_wheels < (ROLLING_SPEED if starting else 0.0))
 
   def wants_gas(self, plan_accel: float, pitch: float) -> bool:
     """The plan asks to go, or it does not brake and the car would roll back, or does. Not for a plan that wants the stop."""

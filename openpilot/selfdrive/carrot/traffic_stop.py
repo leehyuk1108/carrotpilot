@@ -128,9 +128,10 @@ class StandingLeadStop:
     self._left_count = 0
     self._stop_place = 0.0  # m to the stop point handed over, as e2eStop keeps its own (STOP_POINT_KEPT)
 
-  def update(self, stopping: bool, lead_detected: bool, v_ego: float, model, radar_lead) -> bool:
-    """stopping: a signal stop is under way (e2eStop). True hands it over to radar_lead."""
-    if not stopping:
+  def update(self, stopping: bool, lead_detected: bool, v_ego: float, model, radar_lead, made: bool = False) -> bool:
+    """stopping: a signal stop is under way (e2eStop). True hands it over to radar_lead. made: it is as good as made
+    (e2eStopped, under 0.3 m/s)."""
+    if not stopping and not made:
       self.came_back = False
     ready = stopping and lead_detected and not self.came_back and v_ego >= self.STOP_MADE_SPEED and \
       self._standing_at_stop(model, radar_lead)
