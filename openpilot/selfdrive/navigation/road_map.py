@@ -330,7 +330,7 @@ class RoadMap:
     except StartsOver:
       with self.lock:
         if self.job == job:  # what came stays: a free Wi-Fi may continue it yet, and the next yes is one to the whole file
-          self.starts_over()
+          self.starts_over(again=True)
           self.job, self.reason = self.job + 1, 'again'  # the last yes is used up
     except ValueError:  # Not again by itself, after a restart either: every try costs the whole file.
       with self.lock:
@@ -349,9 +349,9 @@ class RoadMap:
       if self.job == job:
         self.reason, self.retry_at = reason, self.clock() + wait if wait else -1e9
 
-  def starts_over(self, again=True):
+  def starts_over(self, again=False):
     """What came is lost: a line that may cost money was agreed to for one time (reviews B04, C04). Saved before any of it goes.
-    again=False: the server continues it after all, there is nothing to say about that any more."""
+    again: it is still there, and goes with the next yes. Not so what comes from here on, or what the server continues after all."""
     if self.asked:
       self.asked = {**self.asked, 'line': 'free', 'again': again}
       save_json(self.request_path, {**self.asked, 'version': VERSION})
@@ -412,7 +412,7 @@ class RoadMap:
           self.starts_over()
           have = 0
         elif have and self.asked.get('again'):
-          self.starts_over(again=False)
+          self.starts_over()
         self.part.parent.mkdir(parents=True, exist_ok=True)
         out = self.part.open('ab' if have else 'wb')
         self.done = have
@@ -471,8 +471,7 @@ class RoadMap:
       why = self.why_not(None)
       if why is not None:
         raise Stopped(why)
-      self.place()
-      self.note = {'file': self.file(), 'kind': VERSION}
+      self.note = {'file': self.place(), 'kind': VERSION}
       self.done, self.reason, self.fails = SIZE, None, 0
     # The slow writes hold up no press. The map before the request goes: at worst it is looked at once more.
     sync_folder(self.path.parent)
@@ -481,11 +480,15 @@ class RoadMap:
 
   def place(self):
     """Nothing is lost that the owner has not agreed to: the file there is moved aside and only then looked at, and an empty place
-    is taken only if it still is empty (C02, E02)."""
-    file, changed = self.file(), 'changed' if self.asked else 'idle'
+    is taken only if it still is empty (C02, E02). Returns what tells the new file: by now another one may be there."""
+    file, new, changed = self.file(), self.file(self.part), 'changed' if self.asked else 'idle'
+    if file is not None and (file == ['?'] or not (self.kind(file) == 'older' or (self.asked and file == self.asked['file']))):
+      raise Stopped(changed)
+    if len(new) != 3:
+      raise OSError('Unreadable folder')
+    if os.path.lexists(self.aside):  # put_back() could not, as when another file came to its place: nobody agreed to lose this one now
+      os.rename(self.aside, self.path.with_suffix(f'.{time.time_ns()}.kept'))
     if file is not None:
-      if file == ['?'] or not (self.kind(file) == 'older' or (self.asked and file == self.asked['file'])) or os.path.lexists(self.aside):
-        raise Stopped(changed)
       os.rename(self.path, self.aside)
       if self.file(self.aside) != file:
         self.put_back()
@@ -499,13 +502,15 @@ class RoadMap:
       raise
     self.part.unlink()
     self.aside.unlink(missing_ok=True)
+    return new
 
   def put_back(self):
     """The map that was moved aside, when no new one took its place: the power went in between, or it was not the one agreed to."""
     with contextlib.suppress(OSError):
       if os.path.lexists(self.aside):
-        if self.file() is None:
+        file = self.file()
+        if file is None:
           os.link(self.aside, self.path, follow_symlinks=False)
           self.aside.unlink()
-        elif self.installed() == 'ready' or self.file() == self.file(self.aside):
+        elif self.kind(file) == 'ready' or (len(file) == 3 and file == self.file(self.aside)):  # ['?'] is like no other
           self.aside.unlink()

@@ -642,11 +642,11 @@ def test_what_mobile_data_brought_is_not_paid_for_twice(car, restart):
     car.start()
   car.link, car.server.ranges = 'mobile', True
   value = car.later(200)
-  assert (value['state'], value['reason']) == ('waiting', 'again') and len(car.server.asked) == 2
+  assert (value['state'], value['reason']) == ('waiting', 'wifi') and len(car.server.asked) == 2
   car.link, car.server.cut = 'guessed', None
-  assert car.later()['reason'] == 'again' and len(car.server.asked) == 2
-  car.link = 'wifi'
-  assert car.later()['state'] == 'ready'
+  assert car.later()['reason'] == 'hotspot' and len(car.server.asked) == 2
+  car.map.ask('mobile')  # what the free Wi-Fi brought since is no part of what the server refused to continue
+  assert car.later()['state'] == 'ready' and car.server.asked[-1] == 'bytes=200000-'
 
 
 def test_a_wifi_taken_for_free_is_for_the_owner_to_choose(car):
@@ -896,7 +896,7 @@ def test_the_yes_to_mobile_data_goes_with_what_came_when_the_disk_does_not_answe
   car.link, asked = 'mobile', len(car.server.asked)
   for _ in range(3):
     value = car.later(2000)
-    assert (value['state'], value['reason']) == ('waiting', 'again') and len(car.server.asked) == asked
+    assert (value['state'], value['reason']) == ('waiting', 'wifi') and len(car.server.asked) == asked
 
 
 @pytest.mark.parametrize('nth', range(4))
@@ -1013,6 +1013,62 @@ def test_the_power_goes_while_the_old_map_is_aside(car, monkeypatch, step):
   car.map.step()
   assert car.path.read_bytes() in (theirs, DATA)
   assert car.later()['state'] == 'ready' and car.path.read_bytes() == DATA and car.files() == ['kr-roads.pmtiles']
+
+
+def test_a_map_copied_there_while_the_old_one_is_aside_stops_it_once(car, monkeypatch):
+  """Codex review 5: every further yes ended the same way, as the first map was still aside."""
+  first, second, link = make_archive(), make_archive(leaf=True), os.link
+  car.put(first)
+  car.later()
+
+  def copied(source, target, **k):
+    if source == car.map.part and not car.path.exists():
+      car.put(second)
+    link(source, target, **k)
+  car.map.ask(seen=car.seen())
+  with monkeypatch.context() as m:
+    m.setattr(road_map.os, 'link', copied)
+    assert car.later()['reason'] == 'changed'
+  assert car.path.read_bytes() == second
+  car.later()
+  assert car.map.ask(seen=car.seen()) and car.later()['state'] == 'ready' and car.path.read_bytes() == DATA
+  kept, = car.path.parent.glob('*.kept')
+  assert kept.read_bytes() == first and car.files() == [kept.name, 'kr-roads.pmtiles']
+
+
+@pytest.mark.parametrize('there', [False, True])
+def test_a_map_aside_is_kept_while_the_disk_does_not_tell_it_from_the_other(car, monkeypatch, there):
+  """Codex review 5: no answer for either was taken for the same file twice, and the only one went."""
+  theirs = make_archive(leaf=True)
+  car.put(theirs)
+  os.rename(car.path, car.map.aside)
+  if there:
+    car.put(make_archive())
+  with monkeypatch.context() as m:
+    m.setattr(car.map, 'file', lambda path=None: ['?'])
+    car.map.put_back()
+  assert car.map.aside.read_bytes() == theirs
+  car.map.put_back()
+  assert (car.map.aside if there else car.path).read_bytes() == theirs
+
+
+def test_a_map_copied_there_right_after_the_new_one_is_not_taken_for_it(car, monkeypatch):
+  """Codex review 5: it was noted as ours, and the next version would have taken its place without a word."""
+  theirs, place = make_archive(leaf=True), car.map.place
+
+  def copied():
+    new = place()
+    car.path.unlink()
+    car.put(theirs)
+    return new
+  monkeypatch.setattr(car.map, 'place', copied)
+  car.later()
+  assert car.map.installed() == 'unchecked'
+  assert car.later()['installed'] == 'other'
+  monkeypatch.setattr(road_map, 'VERSION', '2027-01-01')
+  car.start()
+  car.later()
+  assert car.later()['installed'] == 'other' and car.path.read_bytes() == theirs and len(car.server.asked) == 1
 
 
 def test_a_folder_that_does_not_say_what_is_there_takes_no_press(car, monkeypatch):
