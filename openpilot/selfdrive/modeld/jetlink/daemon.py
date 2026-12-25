@@ -449,7 +449,7 @@ def main():
   runtime_handoff_started = None
   ready_once = False
   if TRANSPORT_MODE == 'auto':
-    NAP = Nap(ready=lambda: STATE == 'ready').start()
+    NAP = Nap(state=lambda: STATE).start()
   try:
     while True:
       update_affinity()
@@ -724,22 +724,24 @@ def main():
 def sit_out(nap):
   """Off the USB until the Jetson is needed: (owner, cable, cleanup error) for the next session. All but the signal on the bus is ready."""
   global SLEPT
-  owner, SLEPT = None, True
+  owner, SLEPT, noted = None, True, -1.
+  nap.left = True
 
-  def note(state='waiting', stage='nap'):
-    publish(state, peer=None, preparation={'stage': stage, 'message': 'The Jetson sleeps' if stage == 'nap' else 'The Jetson wakes up'})
+  def note(state='waiting', stage='nap', always=True):
+    nonlocal noted
+    if always or time.monotonic() - noted >= 1:  # A report counts for some seconds.
+      noted = time.monotonic()
+      publish(state, peer=None, preparation={'stage': stage, 'message': 'The Jetson sleeps' if stage == 'nap' else 'The Jetson wakes up'})
 
   try:
     note()
     setup_gadget('auto')
     owner = CarrotTransport('/dev/ffs-jetlink')
     owner.gadget = GADGET
-    noted = attached = time.monotonic()
+    attached = time.monotonic()
     while nap.asleep:
       now = time.monotonic()
-      if now - noted >= 1:
-        note()
-        noted = now
+      note(always=False)
       if _role_attached():
         attached = now
       elif now - attached > GONE:
@@ -748,7 +750,8 @@ def sit_out(nap):
         return None, None, close_resources(owner)
       time.sleep(.02)
     note('connecting', 'wake')
-    cable, took = come_back(nap, owner, MobileCable, next(Path('/sys/class/udc').iterdir()).name, _role_attached)
+    cable, took = come_back(nap, owner, MobileCable, next(Path('/sys/class/udc').iterdir()).name, _role_attached,
+                            lambda: note('connecting', 'wake', always=False))
     log.warning('Jetson nap over: on its USB after %s s', took and round(took, 2))
     return owner, cable, None
   except Exception:

@@ -46,9 +46,9 @@ def web_status():
 
 def rouse(limit=15., sleep=time.sleep, clock=time.monotonic):
   """wake(), and wait until a program can work on the Jetson."""
+  wake()  # Also when it is awake: it stays so for the work that is about to begin.
   if not napping():
     return
-  wake()
   end = clock() + limit
   while clock() < end and jetlink_status._snapshot()[2].get('state') not in ('loading', 'ready'):
     sleep(.2)
@@ -76,13 +76,6 @@ def _door_open():
     return False
 
 
-def _off():
-  """True with the ignition off, None if the manager does not say."""
-  from openpilot.system.manager.parked import WEB_STALE_S, read_state
-  state = read_state(max_age=WEB_STALE_S)
-  return None if state is None else state.get('started') is False and state.get('ignition') is False
-
-
 def _work():
   """Models to prepare, and the choice: a new one wakes the Jetson, too."""
   chosen = jetson_models.read('requested')
@@ -92,7 +85,7 @@ def _work():
 class Policy:
   def __init__(self, clock=time.monotonic):
     self.clock, self.minutes, self.until, self.car_at = clock, 0, None, clock()
-    self.lock = self.asked = self.work = self.work_at = None
+    self.lock = self.door = self.asked = self.work = self.work_at = None
     self.looked = -1.
 
   def later(self, seconds):
@@ -100,11 +93,11 @@ class Policy:
 
   def awake(self, minutes):
     """Call it often: whether the Jetson has to be awake now."""
-    now, off = self.clock(), _off()
+    now, off, door = self.clock(), jetson_models.ignition_off(), _door_open()
     if off is not None:
       self.car_at = now
     first, changed, self.minutes = self.until is None, minutes != self.minutes, minutes
-    if first or changed or off is False or now - self.car_at > CAR_STALE or _door_open():
+    if first or changed or off is False or now - self.car_at > CAR_STALE or door:
       self.until = now + minutes * 60
     if off is False:
       self.lock = self.work = None
@@ -114,12 +107,11 @@ class Policy:
     else:
       work = self.work
     lock, asked = _locked(), _time(WAKE)
-    if lock is not None and self.lock is not None and lock != self.lock:
-      if lock:
-        self.until = min(self.until, now + LOCKED)
-      else:
-        self.later(UNLOCKED)
-    self.lock = self.lock if lock is None else lock
+    if lock is False and self.lock is True:
+      self.later(UNLOCKED)
+    elif lock and not door and (self.lock is False or self.door):
+      self.until = min(self.until, now + LOCKED)
+    self.lock, self.door = self.lock if lock is None else lock, door
     if asked != self.asked and not first:
       self.later(ASKED)
     self.asked = asked

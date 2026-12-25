@@ -88,6 +88,22 @@ class Params(bridge.DisplayParams):
         CONNECTED.unlink(missing_ok=True)
 
 
+def sleeps():
+  """Whether it may sleep in a parked car. Otherwise nothing is kept for the next time."""
+  return Params().get_int('JetsonSleep') > 0
+
+
+def remember(path, text):
+  """None: no more. It only saves time, so the display goes on without it."""
+  try:
+    if text is None:
+      path.unlink(missing_ok=True)
+    elif not path.exists() or path.read_text() != text:
+      path.write_text(text)
+  except OSError as exc:
+    event(f'{path.name}: {exc!r}')
+
+
 def configure():
   cluster, _ = bridge.configure(Params)
   import cluster_h264_pipeline as video
@@ -165,16 +181,17 @@ def configure():
       return self._configured_fps()
 
   class LocalDisplay(usb.TuringUsbDisplay):
-    """The panel. It stays set up for video as long as it has power, also while the Jetson sleeps, and the setup takes 1.3 s."""
-    announced = False
+    """The panel. If this Jetson may sleep it stays set up for video as long as it has power. The setup takes 1.3 s."""
+    announced = keep = False
     kept = None  # what start_h264_stream answered when it was set up
 
     def _setup(self):
       return {'panel': [self.dev.bus, self.dev.address], 'orientation': self.orientation, 'fps': self.display_fps}
 
     def _initialize_device(self):
+      self.keep = sleeps()
       try:
-        setup = json.loads(STREAM.read_text())
+        setup = json.loads(STREAM.read_text()) if self.keep else {}
         self.kept = setup.pop('chunk') if setup == {**self._setup(), 'chunk': setup['chunk']} else None
       except (OSError, ValueError, KeyError, TypeError, AttributeError):
         self.kept = None
@@ -188,17 +205,18 @@ def configure():
     def start_h264_stream(self, requested_chunk_size=0):
       if self.kept is None:
         chunk = super().start_h264_stream(requested_chunk_size)
-        STREAM.write_text(json.dumps({**self._setup(), 'chunk': chunk}))
+        remember(STREAM, json.dumps({**self._setup(), 'chunk': chunk}) if self.keep else None)
         return chunk
       return self.kept
 
     def _reset_and_reconnect(self):
-      STREAM.unlink(missing_ok=True)
+      remember(STREAM, None)
       self.kept = None
       super()._reset_and_reconnect()
 
     def stop_h264_stream(self):
-      """The backlight goes off with close(), and the panel waits for the next frame."""
+      if not self.keep:  # else the backlight goes off with close(), and the panel waits for the next frame
+        super().stop_h264_stream()
 
     def ready(self):
       if not self.announced and self.brightness > 0 and not self._frame_error_count:
@@ -224,9 +242,11 @@ def configure():
       made.popitem()[1].close()
     if ready is None:
       ready = renderer(*args, **settings)
-      if not RENDERER.exists() or RENDERER.read_text() != key:
-        RENDERER.write_text(key)
     return ready
+
+  def make(*args, **settings):
+    remember(RENDERER, json.dumps([args, settings], sort_keys=True) if sleeps() else None)
+    return prepare(*args, **settings)
 
   def warm_up():
     """Do ahead what the first frame would wait for: the graphics window, a welcome with its fonts, and the panel's libraries."""
@@ -246,7 +266,7 @@ def configure():
       event(f'not warm: {exc!r}')
 
   video.H264UsbPipeline._available_ffmpeg_muxers = lambda *_: {'h264'}  # this image's ffmpeg has it, and asking takes .15 s
-  cluster.ClusterUiRenderer = prepare
+  cluster.ClusterUiRenderer = make
   cluster.warm_up = warm_up
   cluster.create_display = LocalDisplay
   # This program only drives the panel in the Jetson's own USB port, and may not look into /data for a registered Wi-Fi display.
@@ -287,6 +307,7 @@ def start(cluster):
     if woken():
       event('woken')
       woke = time.monotonic()
+      screens.write_quiet(0)  # It slept, so the driver has left. Whoever opens a door now arrives, also right after a drive.
     data = current() or (recent() if time.monotonic() - woke < HOLD else {})
     if not data or params.get_int('ClusterHud') != 1:
       time.sleep(.05)

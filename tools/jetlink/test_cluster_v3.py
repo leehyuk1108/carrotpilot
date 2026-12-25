@@ -314,8 +314,10 @@ def panel(host, monkeypatch, tmp_path):
     monkeypatch.setattr(module, name, tmp_path / name)
   monkeypatch.setattr(module, 'event', did.append)
   module.time.time = lambda: 5.
+  minutes = {'JetsonSleep': 10}
+  monkeypatch.setattr(module, 'Params', lambda: SimpleNamespace(get_int=minutes.get))
   module.configure()
-  return SimpleNamespace(module=module, cluster=cluster, screens=screens, did=did, Renderer=Renderer, Usb=Usb)
+  return SimpleNamespace(minutes=minutes, module=module, cluster=cluster, screens=screens, did=did, Renderer=Renderer, Usb=Usb)
 
 
 def test_the_panel_is_set_up_once_as_long_as_it_has_power(panel):
@@ -328,6 +330,30 @@ def test_the_panel_is_set_up_once_as_long_as_it_has_power(panel):
   panel.did.clear()
   second._reset_and_reconnect()  # It did not take a frame.
   assert second.start_h264_stream() == 4096 and panel.did == ['reset', 'setup', 'stream']
+
+
+def test_without_the_sleep_everything_is_as_it_was(panel):
+  first = panel.cluster.create_display()
+  first.start_h264_stream()
+  panel.cluster.ClusterUiRenderer(1920, 462)
+  assert panel.module.STREAM.exists() and panel.module.RENDERER.exists()
+  panel.minutes['JetsonSleep'] = 0
+  for _ in range(2):
+    panel.did.clear()
+    display = panel.cluster.create_display()
+    display.start_h264_stream()
+    display.stop_h264_stream()
+    panel.cluster.ClusterUiRenderer(1920, 462)
+    assert panel.did == ['setup', 'stream', 'stop', 'renderer']
+  assert not panel.module.STREAM.exists() and not panel.module.RENDERER.exists()
+
+
+def test_a_full_disk_does_not_keep_the_display_dark(panel, monkeypatch, tmp_path):
+  for name in ('STREAM', 'RENDERER'):
+    monkeypatch.setattr(panel.module, name, tmp_path / 'no such folder' / name)
+  assert panel.cluster.create_display().start_h264_stream() == 4096
+  assert panel.cluster.ClusterUiRenderer(1920, 462).args
+  assert [line for line in panel.did if 'FileNotFoundError' in line]
 
 
 @pytest.mark.parametrize('change', [{'panel': [1, 7]}, {'fps': 60}, {'orientation': 2}, 'broken', '[]', '{}'])
@@ -358,6 +384,32 @@ def test_the_renderer_is_ready_before_the_data(panel):
   panel.did.clear()
   assert make(1920, 462, scale=2).args == ((1920, 462), {'scale': 2}) and panel.did == ['close', 'renderer']  # other settings: one window only
   assert '"scale": 2' in panel.module.RENDERER.read_text()
+
+
+@pytest.mark.parametrize('woken', [True, False])
+def test_the_welcome_after_a_sleep_does_not_wait_for_the_drive_before(panel, monkeypatch, tmp_path, woken):
+  """For three minutes after a drive an open door is taken for the driver who leaves. One who has locked the car has left."""
+  from types import SimpleNamespace
+  module, screens, quiet, held = panel.module, panel.screens, [999.], []
+  monkeypatch.setattr(module, 'RUN', tmp_path)
+  (tmp_path / 'boot-seen').touch()
+  (tmp_path / 'WOKEN').touch()
+  values = {'ClusterHud': 1, 'ClusterHudDisplayMode': 3, 'ClusterHudFps': 30}
+  monkeypatch.setattr(module, 'Params', lambda: SimpleNamespace(get_int=lambda key: values.get(key, 0), get_bool=lambda key: False))
+  doors = iter([False, True, True])
+  monkeypatch.setattr(module, 'current', lambda: {'door': next(doors)})
+  told = iter([woken])
+  monkeypatch.setattr(module, 'woken', lambda: next(told, False))
+  for name, value in {'read_quiet': lambda: quiet[-1] > 5., 'write_quiet': quiet.append, 'read_hold': lambda: None, 'WELCOME_S': 9.,
+                      'write_hold': lambda *hold: held.append(hold)}.items():
+    monkeypatch.setattr(screens, name, value, raising=False)
+  allowed = iter([False, False, True])
+  cluster = SimpleNamespace(ClusterHudOutputGateParamReader=lambda: SimpleNamespace(allowed=lambda: next(allowed)), warm_up=lambda: None,
+                            product_id_for_hud_mode=lambda mode: 1, find_supported_usb_product=lambda product: product, main=lambda **_: held.append('main'))
+  monkeypatch.setattr(module.time, 'sleep', lambda seconds: None, raising=False)
+  monkeypatch.setattr(sys, 'argv', [])
+  module.start(cluster)
+  assert held[-1] == 'main' and (held[0] == (screens.WELCOME, 14.)) is woken and len(held) == (4 if woken else 1)
 
 
 def test_a_woken_jetson_goes_by_the_last_word_for_a_while(host, monkeypatch, tmp_path):

@@ -2,8 +2,8 @@
 
 The rule: with the comma on the USB the Jetson is awake, without it the Jetson sleeps. The comma sends this program along with
 every call (openpilot/selfdrive/modeld/jetlink/nap.py), so a Jetson needs no update for it. "ask" says whether the Jetson can
-sleep now and leaves "sleep" running, then the comma goes off the bus. Nothing here runs unless the comma asked for it, and a
-Jetson that was just started stays awake.
+sleep now. If the comma then says so it leaves "sleep" running, and the comma goes off the bus. Nothing here runs unless the comma
+asked for it, and a Jetson that was just started stays awake.
 
 Measured on an Orin NX (L4T R36.4.7, firmware 36.5.2), 2026-12-26: 14 of 14 naps woke. From the comma's signal it took 1.8 s until
 Linux ran, 3.2 s to the network and 4 s to the first command. Suspending while anything on the USB is active ends in a restart by
@@ -14,6 +14,7 @@ import json
 import os
 from pathlib import Path
 import re
+import select
 import signal
 import subprocess
 import sys
@@ -30,10 +31,10 @@ CLOCKS = Path('/sys/class/rtc')
 STATE = Path('/sys/power/state')
 COMMA, PANEL = ('1209', '0001'), '1cbe'
 FIRMWARE = (36, 4, 3)  # Older ones fall asleep again 6 s after waking.
-LEAVE, IDLE = 30, 20  # s for the comma to go off the bus, and for the USB to become idle
+WORD, LEAVE, IDLE = 10, 15, 20  # s for the comma's last word, for it to go off the bus, and for the USB to become idle
 ALARM, LOOK = 1800, 10  # s: in case the comma's signal did not wake it, look for the comma every half hour
 BACK = 40  # s for the comma to show up after something else than the alarm woke this Jetson
-TRIES, PAUSE = 3, 20
+TRIES, PAUSE, REST = 3, 20, 600  # After three failures it tries again every ten minutes.
 
 
 class Refused(Exception):
@@ -90,6 +91,23 @@ def end_receiver():
       pass
 
 
+def strangers():
+  """Somebody at a terminal over SSH, on whatever port, or a command that is neither this one nor the taker of the display's data."""
+  if any(line.split()[1:2][0].startswith('pts/') for line in run('who').stdout.splitlines() if len(line.split()) > 1):
+    return True
+  rows = {}
+  for line in run('ps', '-eo', 'pid=,ppid=,args=').stdout.splitlines():
+    pid, parent, args = line.split(None, 2)
+    rows[int(pid)] = int(parent), args
+  mine, pid = set(), os.getpid()
+  while pid in rows and pid not in mine:
+    mine.add(pid)
+    pid = rows[pid][0]
+  session = re.compile(r'sshd: \S+@')
+  return any(pid not in mine and session.match(rows.get(parent, (0, ''))[1]) and 'cluster_link' not in args or args.endswith('@internal-sftp')
+             for pid, (parent, args) in rows.items())
+
+
 def updating():
   if UNCONFIRMED.exists():
     return True
@@ -109,8 +127,8 @@ def busy():
     return 'update'
   if run('systemctl', 'is-active', '--quiet', 'hl-model-build.service').returncode == 0:
     return 'model'
-  if run('ss', '-Htn', 'state', 'established', '( sport = :22 )').stdout.strip():
-    return 'login'  # Somebody works on it, not through the comma.
+  if run('ss', '-Htn', 'state', 'established', '( sport = :22 )').stdout.strip() or strangers():
+    return 'login'
   return 'panel' if panel_in_use() else None
 
 
@@ -120,8 +138,9 @@ def able():
   found = re.search(r'Current version: (\d+)\.(\d+)\.(\d+)', run('nvbootctrl', 'dump-slots-info').stdout)
   if not found or tuple(map(int, found.groups())) < FIRMWARE:
     raise Refused('firmware')
-  if read(CONTROLLER / 'power/wakeup') != 'enabled':
+  if read(CONTROLLER / 'power/wakeup') != 'enabled' or not set_alarm(ALARM):
     raise Refused('platform')
+  set_alarm(0)
 
 
 def notes():
@@ -134,16 +153,18 @@ def notes():
 
 def ask(source):
   """The unit has the program too: nothing of it needs to be installed."""
-  able()
   if run('systemctl', 'is-active', '--quiet', UNIT).returncode == 0:
     run('systemctl', 'stop', UNIT)  # From a try that the comma gave up
+  able()
   if reason := busy():
     raise Refused(reason)
-  last = notes()
+  print(json.dumps({'ok': True, 'last': notes()}), flush=True)
+  if not select.select([sys.stdin], [], [], WORD)[0] or sys.stdin.readline().strip() != 'sleep':
+    raise Refused('needed')
   started = run('systemd-run', '--quiet', '--collect', '--unit', UNIT, '/usr/bin/python3', '-IBc', source, 'sleep')
   if started.returncode:
     raise Refused('start')
-  return {'last': last}
+  return {}
 
 
 def until(done, limit, step=.05):
@@ -204,13 +225,13 @@ def nap(note):
         raise OSError('USB in use: ' + ' '.join(f"{entry.name}={read(entry / 'product')}" for entry in devices()))
       if comma():
         break
+      if busy():  # since it was asked first
+        continue
       alarm, seconds = suspend()
     except OSError as error:
       failures += 1
       note(error=str(error)[:200])
-      if failures == TRIES:
-        return 'gave up'
-      until(comma, PAUSE)
+      until(comma, PAUSE if failures < TRIES else REST)
       continue
     if alarm is None:
       break

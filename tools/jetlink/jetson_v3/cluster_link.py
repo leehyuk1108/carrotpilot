@@ -29,7 +29,7 @@ GAP = .5  # s between two packets: the display takes one this old for no data (h
 EXTRA = ('ClusterHudOutput', 'ClusterHudDisplayMode', 'ClusterHudEncoder', 'ClusterHudFps',
          'ClusterScreenPreview', 'ClusterNaviMapTheme', 'ClusterNaviMapType', 'ClusterNaviMapFps',
          'ClusterHudVehicleSlot1', 'ClusterHudVehicleSlot2', 'ClusterHudVehicleSlot3', 'ClusterHudVehicleSlot4',
-         'NavdyAmbientDarkOff', 'IsOffroad')
+         'NavdyAmbientDarkOff', 'IsOffroad', 'JetsonSleep')
 
 
 class Vehicle(hud.SnapshotBuilder):

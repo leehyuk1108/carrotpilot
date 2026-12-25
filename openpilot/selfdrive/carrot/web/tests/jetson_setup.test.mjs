@@ -254,6 +254,15 @@ test("the update row checks once by itself and offers only a real difference", a
   assert.equal(view({ update: { state: "error", code: "unconfirmed" }, seen: { ...seen, needed: false } }).kind, "current");
 });
 
+test("a sleeping Jetson is not woken just to look for an update", async () => {
+  const { context, element, log, settle } = page({ replies: [{ ...idle, paired: true, asleep: true }] });
+  await settle();
+  assert.deepEqual(log.posts, []);
+  assert.equal(element("btnJetsonUpdate").hidden, false);
+  await context.pressJetsonUpdate();
+  assert.equal(log.posts[0].action, "update-check");
+});
+
 test("a comma that never had a Jetson or its files offers to make the SSD", async () => {
   const { element, log, words, settle, context } = page({ replies: [{ ...idle, image: { state: "none", version: "1", done: 0, total: 3.7e9, stored: 0 } }] });
   await settle();

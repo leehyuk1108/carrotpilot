@@ -438,7 +438,7 @@ async function refreshJetsonSetup() {
   if (["remote", "address"].includes(jetsonSetup.blocked)) return;  // The address of this page does not change.
   jetsonSetup.timer = setTimeout(refreshJetsonSetup, jetsonSetupDelay());
   const { value, checked, blocked } = jetsonSetup;
-  if (value?.paired && !blocked && !checked && !value.seen?.fresh && value.update?.state !== "running") {
+  if (value?.paired && !value.asleep && !blocked && !checked && !value.seen?.fresh && value.update?.state !== "running") {
     jetsonSetup.checked = true;  // Once per visit. After that the owner asks.
     checkJetsonUpdate();
   }

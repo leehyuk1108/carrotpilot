@@ -284,7 +284,7 @@ function jetsonNapFact(nap) {
   if (!nap?.minutes) return "";
   if (nap.asleep) return jetsonModelText("asleep");
   if (!nap.why) return jetsonLinkText("nap_after", { minutes: nap.minutes });
-  const known = ["platform", "firmware", "panel", "login", "update", "model", "failed"].includes(nap.why) ? nap.why : "other";
+  const known = ["platform", "firmware", "panel", "login", "update", "model", "failed", "stuck"].includes(nap.why) ? nap.why : "other";
   return jetsonLinkText(`nap_${known}`);
 }
 

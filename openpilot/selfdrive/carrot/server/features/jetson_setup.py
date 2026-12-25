@@ -132,6 +132,7 @@ async def get_status(request):
   state = request.app[STATE_KEY]
   disk = job('disk')
   value = {'ok': True, 'csrf': state.jetson_csrf if tailnet else state.csrf, 'disk': disk, 'update': job('update'), 'paired': paired(), 'seen': seen(),
+           'asleep': jetson_nap.napping(),
            'image': await asyncio.to_thread(image_store.report, read(RELEASE))}
   if request.query.get('look') == '1' and not (disk and disk.get('state') in ('running', 'paused')):
     try:

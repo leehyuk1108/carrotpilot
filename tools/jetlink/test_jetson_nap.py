@@ -24,7 +24,7 @@ def car(tmp_path, monkeypatch):
   car = NS(now=1000., off=True, jobs=(), chosen=None)
   for name in ('WAKE', 'DOOR', 'LOCK'):
     monkeypatch.setattr(jetson_nap, name, tmp_path / name)
-  monkeypatch.setattr(jetson_nap, '_off', lambda: car.off)
+  monkeypatch.setattr(jetson_nap.jetson_models, 'ignition_off', lambda: car.off)
   monkeypatch.setattr(jetson_nap, '_work', lambda: (car.jobs, car.chosen))
   policy = jetson_nap.Policy(lambda: car.now)
 
@@ -77,6 +77,18 @@ def test_locking_never_makes_it_later(car):
   car.now += 590
   car.lock(True)
   assert car.awake_for() == pytest.approx(10, abs=1)
+
+
+def test_locked_with_a_door_still_open(car):
+  car.lock(False)
+  car.door(1)
+  car.awake()
+  car.now += 5
+  car.lock(True)
+  car.awake()
+  car.now += 8
+  car.door(0)
+  assert car.awake_for() == pytest.approx(60, abs=1)  # from the closing
 
 
 @pytest.mark.parametrize('garbage', ['', '[1]', '{"locked": null}', '{"locked": 1}'])
@@ -132,10 +144,18 @@ def test_models_to_prepare(car):
 
 
 def test_off_needs_the_managers_word(monkeypatch):
-  for state, expected in ((None, None), ({'started': False, 'ignition': False}, True), ({'started': False, 'ignition': True}, False),
-                          ({'started': True, 'ignition': False}, False), ({}, False)):
+  off = {'started': False, 'ignition': False}
+  for state, expected in ((None, None), ({**off, 'allowed': True}, True), ({**off, 'allowed': False}, None), (off, None),
+                          ({'started': False, 'ignition': True, 'allowed': True}, False), ({'started': True, 'ignition': False}, False), ({}, False)):
     monkeypatch.setattr(parked, 'read_state', lambda max_age, state=state: state)
-    assert jetson_nap._off() is expected
+    assert jetson_nap.jetson_models.ignition_off() is expected
+
+
+def test_the_manager_that_does_not_know_yet(monkeypatch, tmp_path):
+  monkeypatch.setattr(parked, 'state_path', lambda: str(tmp_path / 'state'))
+  for known in (False, True):
+    parked.publish(False, False, False, known=known)
+    assert jetson_nap.jetson_models.ignition_off() is (True if known else None)
 
 
 def test_rouse_waits_until_it_is_back(tmp_path, monkeypatch):
@@ -149,7 +169,7 @@ def test_rouse_waits_until_it_is_back(tmp_path, monkeypatch):
       link_state.update(state='loading', preparation={})
   back = 5.
   jetson_nap.rouse(sleep=sleep, clock=lambda: now[0])
-  assert now[0] == 0 and not jetson_nap.WAKE.exists()
+  assert now[0] == 0 and jetson_nap.WAKE.exists()  # Awake, and for the next minutes, too.
   link_state.update(state='waiting', preparation={'stage': 'nap'})
   jetson_nap.rouse(sleep=sleep, clock=lambda: now[0])
   assert 5 <= now[0] < 6 and jetson_nap.WAKE.exists()
@@ -163,19 +183,24 @@ def test_rouse_waits_until_it_is_back(tmp_path, monkeypatch):
 
 @pytest.fixture
 def napper():
-  world = NS(now=0., awake=False, ready=True, minutes=10, answers=[], asked=0)
+  world = NS(now=0., awake=False, state='ready', minutes=10, answers=[], asked=0, off=True, updating=False, last=None, meanwhile=lambda: None)
 
-  def ask():
+  def ask(decide):
     world.asked += 1
-    answer = world.answers.pop(0) if world.answers else {'ok': True}
+    answer = world.answers.pop(0) if world.answers else {'ok': True, 'last': world.last}
     if isinstance(answer, Exception):
       raise answer
+    world.meanwhile()
+    if answer.get('ok') and (reason := decide(answer)):
+      return {'why': reason}
     return answer
-  world.nap = link.Nap(lambda: world.ready, ask, NS(awake=lambda minutes: world.awake), lambda: world.minutes, lambda: world.now)
+  world.nap = link.Nap(lambda: world.state, ask, NS(awake=lambda minutes: world.awake), lambda: world.minutes, lambda: world.now,
+                       lambda: world.off, lambda: world.updating)
 
-  def step(seconds=.5):
+  def step(seconds=.5, left=True):
     world.now += seconds
     world.nap.step()
+    world.nap.left = left
     return world.nap.asleep
   world.step = step
   return world
@@ -207,18 +232,38 @@ def test_a_jetson_that_cannot_is_not_asked_again(napper, why):
   assert napper.nap.why is None
 
 
-def test_needed_while_it_was_asked(napper):
-  def ask():
-    napper.awake = True
-    return {'ok': True}
-  napper.nap.ask = ask
+@pytest.mark.parametrize('change,why', [({'awake': True}, None), ({'off': False}, None), ({'off': None}, None), ({'updating': True}, 'update')])
+def test_something_came_up_while_it_was_asked(napper, change, why):
+  napper.meanwhile = lambda: vars(napper).update(change)
+  assert not napper.step() and napper.asked == 1 and napper.nap.why == why
+
+
+def test_once_told_to_sleep_the_comma_always_leaves_first(napper):
+  """Otherwise the Jetson would wait for it to go, and sleep when the cable is pulled in the drive."""
+  assert napper.step(left=False)
+  napper.awake = True
+  assert napper.step(left=False) and napper.step(20, left=False)
+  napper.nap.left = True
   assert not napper.step()
 
 
-def test_a_model_that_never_gets_ready_does_not_keep_it_awake(napper):
-  napper.ready = False
-  assert not napper.step(5) and not napper.step(500) and napper.asked == 0
-  assert napper.step(200)
+@pytest.mark.parametrize('state,limit', [('retrying', 600), ('waiting', 600), ('loading', 2000)])
+def test_a_model_that_never_gets_ready_does_not_keep_it_awake(napper, state, limit):
+  napper.state = state
+  assert not napper.step(5) and not napper.step(limit - 10) and napper.asked == 0  # The server may be building one.
+  assert napper.step(20)
+
+
+@pytest.mark.parametrize('last,length,stuck', [({'sleeps': 0, 'error': 'USB in use'}, 1000, True), ({'sleeps': 0, 'error': 'USB in use'}, 50, False),
+                                               ({'sleeps': 2, 'error': 'once'}, 1000, False), ({'sleeps': 0, 'error': None}, 1000, False), (None, 1000, False)])
+def test_a_jetson_that_never_fell_asleep_is_told(napper, last, length, stuck):
+  assert napper.step()
+  napper.now += length
+  napper.awake, napper.last = True, last
+  assert not napper.step()
+  napper.awake = False
+  assert napper.step(60) is not stuck and napper.nap.why == ('stuck' if stuck else None)
+  assert napper.step(1000) is not stuck and napper.asked == 2  # Nobody asks again once it is stuck.
 
 
 def test_after_a_nap_without_waking_never_again(napper):
@@ -247,9 +292,10 @@ def test_the_setting_is_read_now_and_then(monkeypatch):
   assert nap.minutes() == 0 and jetson_nap.web_status()['minutes'] == 0  # updated, but not restarted yet
 
 
-@pytest.mark.parametrize('after,result,binds', [(3., 3., 1), (12., 12., 2), (1e9, None, 2)])
-def test_the_way_back(after, result, binds):
-  now, did = [0.], []
+@pytest.mark.parametrize('after,binds', [(3., 1), (12., 2), (40., 3), (500., 11)])
+def test_the_way_back(after, binds):
+  """Every try is another signal to wake up, for as long as it takes."""
+  now, did, told = [0.], [], []
 
   def sleep(seconds):
     now[0] += seconds
@@ -265,16 +311,18 @@ def test_the_way_back(after, result, binds):
     def close(self):
       did.append(('close',))
   nap = NS(failed=lambda: did.append(('failed',)))
-  cable, took = link.come_back(nap, owner, Cable, 'udc', lambda: True, sleep, lambda: now[0])
-  assert isinstance(cable, Cable) and (took is None if result is None else took == pytest.approx(result, abs=.1))
-  assert [name for name, *_ in did].count('bind') == binds and (('failed',) in did) == (result is None)
+  cable, took = link.come_back(nap, owner, Cable, 'udc', lambda: True, lambda: told.append(now[0]), sleep, lambda: now[0])
+  assert isinstance(cable, Cable) and took == pytest.approx(after, abs=.1)
+  names = [name for name, *_ in did]
+  assert names.count('bind') == names.count('start') == binds and names.count('close') == binds - 1 and names.count('failed') == (after > 60)
+  assert max(b - a for a, b in zip(told, told[1:], strict=False)) < 1  # The status counts for 3 s.
 
 
 def test_a_cable_pulled_meanwhile_is_no_failure():
   now, did = [0.], []
   owner = NS(bind=lambda udc: None, rebind=lambda: None, _configured=lambda: False)
   _, took = link.come_back(NS(failed=lambda: did.append(1)), owner, lambda owner: NS(start=lambda: None, close=lambda: None), 'udc',
-                           lambda: now[0] < 2, lambda seconds: now.__setitem__(0, now[0] + seconds), lambda: now[0])
+                           lambda: now[0] < 2, lambda: None, lambda seconds: now.__setitem__(0, now[0] + seconds), lambda: now[0])
   assert took is None and not did and now[0] < 3
 
 
@@ -293,11 +341,18 @@ def out(tmp_path, monkeypatch):
   monkeypatch.setattr(daemon, 'setup_gadget', setup)
   monkeypatch.setattr(daemon, 'CarrotTransport', lambda mount: owner)
   monkeypatch.setattr(daemon, 'publish', lambda state, peer=None, **more: world.said.append((state, more['preparation']['stage'])))
-  monkeypatch.setattr(daemon, 'come_back', lambda nap, given, cable, udc, attached: (world.did.append((given is owner, udc)), ('cable', 3.))[1])
+
+  def come_back(nap, given, cable, udc, attached, alive):
+    world.did.append((given is owner, udc))
+    for _ in range(200):  # 4 s
+      alive()
+      sleep(.02)
+    return 'cable', 3.
+  monkeypatch.setattr(daemon, 'come_back', come_back)
   real = daemon.Path
   (tmp_path / 'udc/a600000').mkdir(parents=True)
   monkeypatch.setattr(daemon, 'Path', lambda value: tmp_path / 'udc' if str(value) == '/sys/class/udc' else real(value))
-  world.nap = NS(asleep=True, gone=lambda: setattr(world.nap, 'asleep', False))
+  world.nap = NS(asleep=True, left=False, gone=lambda: setattr(world.nap, 'asleep', False))
 
   def sleep(seconds):
     world.now += seconds
@@ -311,14 +366,24 @@ def out(tmp_path, monkeypatch):
 def test_the_comma_stays_off_the_bus_and_says_so(out):
   owner, cable, error = daemon.sit_out(out.nap)
   assert owner is out.owner and cable == 'cable' and error is None and out.did == [(True, 'a600000')] and not out.closed
-  assert set(out.said[:-1]) == {('waiting', 'nap')} and out.said[-1] == ('connecting', 'wake') and len(out.said) >= 4  # A report counts for some seconds.
+  before = out.said.index(('connecting', 'wake'))
+  assert set(out.said[:before]) == {('waiting', 'nap')} and set(out.said[before:]) == {('connecting', 'wake')}
+  assert 3 <= before <= 5 and 4 <= len(out.said) - before <= 6 and out.nap.left  # A report counts for some seconds.
   assert owner.gadget == daemon.GADGET and daemon.SLEPT
 
 
 def test_a_sleeping_jetson_that_is_taken_away(out):
   out.role, out.until = 'none', 1e9
   assert daemon.sit_out(out.nap) == (None, None, None)
-  assert out.closed == ['owner'] and not out.did and 3 < out.now < 4 and not out.nap.asleep and not daemon.SLEPT
+  assert out.closed == ['owner'] and not out.did and out.now < .5 and not out.nap.asleep and not daemon.SLEPT
+
+
+def test_another_host_a_second_later(out):
+  """Not the sleeping Jetson's nap any more."""
+  roles = iter(['ufp'] * 20 + ['none'] * 50 + ['ufp'] * 10000)
+  out.until = 1e9
+  daemon.DATA_ROLE.read_text = lambda: next(roles)
+  assert daemon.sit_out(out.nap) == (None, None, None) and not out.nap.asleep and out.now < 1.5
 
 
 def test_a_gadget_that_cannot_be_set_up_ends_with_the_nap(out):
@@ -354,11 +419,26 @@ def test_the_question_carries_the_program(monkeypatch, tmp_path):
   sudo.write_text(f'#!/bin/sh\nshift 2\nexec {sys.executable} "$@"\n')
   sudo.chmod(0o755)
   program = tmp_path / 'nap.py'
-  program.write_text('import json, sys\n"""It\'s "quoted" \\n $HOME `x` %s"""\n'
-                     f'same = sys.orig_argv[-2] == open({str(program)!r}).read()\nprint(json.dumps({{"ok": True, "got": sys.argv, "same": same}}))\n')
+  program.write_text('''import json, sys
+"""It's "quoted" \\n $HOME `x` %s"""
+same = sys.orig_argv[-2] == open(PROGRAM).read()
+print(json.dumps({"ok": True, "last": {"sleeps": 3}, "got": sys.argv, "same": same}), flush=True)
+line = sys.stdin.readline()
+print(json.dumps({"ok": line == "sleep\\n", "line": line}))
+'''.replace('PROGRAM', repr(str(program))))
   monkeypatch.setattr(link, 'PROGRAM', program)
   monkeypatch.setattr(v3_usb, 'connect', lambda state: ('host', ['/usr/bin/env', f'PATH={tmp_path}:/usr/bin:/bin', '/bin/sh', '-c']))
-  assert link.ask() == {'ok': True, 'got': ['-c', 'ask'], 'same': True}
+  seen = []
+  assert link.ask(seen.append) == {'ok': True, 'line': 'sleep\n'}
+  assert seen == [{'ok': True, 'last': {'sleeps': 3}, 'got': ['-c', 'ask'], 'same': True}]
+  assert link.ask(lambda answer: 'update') == {'why': 'update'}
+  program.write_text('import sys\nprint(\'{"ok": true}\', flush=True)\nsys.stdin.readline()\n')
+  assert link.ask(lambda answer: None) == {'ok': True}  # The word went out and no answer came: the comma has to leave.
+  program.write_text('print(\'{"ok": false, "why": "panel"}\')\n')
+  assert link.ask(seen.append) == {'ok': False, 'why': 'panel'} and len(seen) == 1
+  program.write_text('')
+  with pytest.raises(ValueError):
+    link.ask(seen.append)
 
 
 # ---- The program on the Jetson
@@ -369,7 +449,8 @@ def jetson(tmp_path, monkeypatch):
   module = importlib.util.module_from_spec(spec)
   spec.loader.exec_module(module)
   root = tmp_path
-  world = NS(module=module, now=0., away=0., ran=[], active=set(), login='', firmware='36.5.2', wakes=[], back=1e9, asleep=0, rtc=5000)
+  world = NS(module=module, now=0., away=0., ran=[], active=set(), login='', firmware='36.5.2', wakes=[], back=1e9, asleep=0, rtc=5000,
+             who='', processes='1 0 /sbin/init\n', word='sleep\n')
 
   def put(path, text=''):
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -405,6 +486,10 @@ def jetson(tmp_path, monkeypatch):
       code = 0 if command[-1] in world.active else 3
     elif command[0] == 'ss':
       text = world.login
+    elif command[0] == 'who':
+      text = world.who
+    elif command[0] == 'ps':
+      text = world.processes
     elif command[0] == 'nvbootctrl':
       text = f'Current version: {world.firmware}\nCapsule update status: 0\n'
     return NS(returncode=code, stdout=text)
@@ -437,6 +522,8 @@ def jetson(tmp_path, monkeypatch):
     if what == 'comma':
       world.back = world.now + 1
   monkeypatch.setattr(module, 'write', fake_write)
+  monkeypatch.setattr(module, 'sys', NS(stdin=NS(readline=lambda: world.word)))
+  monkeypatch.setattr(module, 'select', NS(select=lambda read, *_: (read if world.word is not None else [], [], [])))
   world.notes = lambda: json.loads(module.NOTES.read_text())
   return world
 
@@ -448,21 +535,56 @@ def test_the_program_survives_systemd_run():
   assert len(text) < 100_000  # one argument of a command may have 128 KB
 
 
-def test_yes(jetson, monkeypatch):
+def test_yes(jetson, capsys):
   jetson.active.add(jetson.module.UNIT)
   jetson.put(jetson.module.NOTES, '{"sleeps": 2}')
-  assert jetson.module.ask('program') == {'last': {'sleeps': 2}}
+  assert jetson.module.ask('program') == {} and json.loads(capsys.readouterr().out) == {'ok': True, 'last': {'sleeps': 2}}
   assert ('systemctl', 'stop', 'hl-nap.service') in jetson.ran
   assert jetson.ran[-1][0] == 'systemd-run' and jetson.ran[-1][-4:] == ('/usr/bin/python3', '-IBc', 'program', 'sleep')
 
 
-@pytest.mark.parametrize('why', ['platform', 'wakeup', 'firmware', 'old', 'update', 'unconfirmed', 'model', 'login', 'panel'])
+@pytest.mark.parametrize('word', [None, '', 'no\n'])
+def test_nothing_happens_without_the_commas_last_word(jetson, word):
+  jetson.word = word
+  with pytest.raises(jetson.module.Refused):
+    jetson.module.ask('program')
+  assert not any(command[0] == 'systemd-run' for command in jetson.ran)
+
+
+SESSION = f'''1 0 /sbin/init
+50 1 sshd: /usr/sbin/sshd -D -f /etc/x [listener] 0 of 10-100 startups
+60 50 sshd: jetlink [priv]
+61 60 sshd: jetlink@notty
+62 61 bash -c cd / && python3 cluster_link.py receive
+70 50 sshd: jetlink [priv]
+71 70 sshd: jetlink@notty
+72 71 sudo -n /usr/bin/python3 -IBc x ask
+{os.getpid()} 72 /usr/bin/python3 -IBc x ask
+80 1 [kworker/0:1]
+'''
+
+
+@pytest.mark.parametrize('who,more,found', [
+  ('', '', False), ('jetlink  :0           2026-12-26 03:00 (:0)\n', '', False), ('jetlink  pts/0        2026-12-26 03:00 (192.168.60.1)\n', '', True),
+  ('', '90 50 sshd: jetlink [priv]\n91 90 sshd: jetlink@notty\n92 91 tar -C /opt -xf -\n', True),
+  ('', '90 50 sshd: jetlink [priv]\n91 90 sshd: jetlink@internal-sftp\n', True),
+  ('', '90 50 sshd: jetlink [priv]\n91 90 sshd: jetlink@notty\n', False)])  # The rest of a session that has ended
+def test_who_else_is_logged_in(jetson, who, more, found):
+  jetson.who, jetson.processes = who, SESSION + more
+  assert jetson.module.strangers() is found
+  assert jetson.module.busy() == ('login' if found else None)
+
+
+@pytest.mark.parametrize('why', ['platform', 'wakeup', 'clock', 'firmware', 'old', 'update', 'unconfirmed', 'model', 'login', 'panel'])
 def test_no(jetson, monkeypatch, why):
   module, held = jetson.module, None
   if why == 'platform':
     jetson.put(module.STATE, 'freeze')
   elif why == 'wakeup':
     jetson.put(module.CONTROLLER / 'power/wakeup', 'disabled')
+  elif why == 'clock':
+    for path in module.CLOCKS.glob('rtc*/since_epoch'):
+      path.unlink()
   elif why == 'firmware':
     jetson.firmware = '36.4.2'
   elif why == 'old':
@@ -481,7 +603,7 @@ def test_no(jetson, monkeypatch, why):
     monkeypatch.setattr(module, 'users', lambda *paths: {5} if '/dev/bus/usb/001/006' in paths else set())
   with pytest.raises(module.Refused) as error:
     module.ask('program')
-  assert str(error.value) == {'wakeup': 'platform', 'old': 'firmware', 'unconfirmed': 'update'}.get(why, why)
+  assert str(error.value) == {'wakeup': 'platform', 'clock': 'platform', 'old': 'firmware', 'unconfirmed': 'update'}.get(why, why)
   assert not any(command[0] == 'systemd-run' for command in jetson.ran)
   if held:
     held.close()
@@ -510,7 +632,7 @@ def test_a_nap(jetson):
 def test_the_comma_stayed(jetson):
   jetson.away = 1e9
   jetson.module.sleep()
-  assert jetson.notes()['end'] == 'comma stayed' and jetson.notes()['sleeps'] == 0 and 30 <= jetson.now < 31
+  assert jetson.notes()['end'] == 'comma stayed' and jetson.notes()['sleeps'] == 0 and 15 <= jetson.now < 16
 
 
 def test_every_half_hour_it_looks_for_the_comma(jetson):
@@ -530,26 +652,46 @@ def test_the_alarm_does_not_light_the_panel(jetson):
 
 def test_it_never_sleeps_with_a_busy_usb(jetson):
   jetson.put(jetson.module.CONTROLLER / 'power/runtime_status', 'active\n')
+  jetson.back = 90.
   jetson.module.sleep()
   notes = jetson.notes()
-  assert notes['end'] == 'gave up' and notes['sleeps'] == 0 and '1-2.4' in notes['error']
+  assert notes['end'] == 'comma back' and notes['sleeps'] == 0 and '1-2.4' in notes['error']
   assert jetson.module.read(jetson.panel / 'power/control') == 'on'
 
 
-def test_a_refused_suspend_is_tried_three_times(jetson):
-  jetson.wakes = [OSError(16, 'busy')] * 3
+@pytest.mark.parametrize('times,limit', [(2, 45), (3, 85), (5, 165)])
+def test_a_refused_suspend_is_tried_again_and_again(jetson, times, limit):
+  """Awake it would empty the battery."""
+  assert jetson.module.REST == 600
+  jetson.module.REST = 40
+  jetson.wakes = [OSError(16, 'busy')] * times
   jetson.module.sleep()
-  assert jetson.notes()['end'] == 'gave up' and 'busy' in jetson.notes()['error']
-  jetson.wakes, jetson.now, jetson.away = [OSError(16, 'busy')] * 2, 0., 0.
+  assert jetson.notes()['end'] == 'comma back' and jetson.notes()['sleeps'] == 1 and 'busy' in jetson.notes()['error']
+  assert limit - 10 < jetson.now < limit
+
+
+def test_somebody_who_logs_in_while_the_usb_becomes_idle(jetson):
+  jetson.put(jetson.module.CONTROLLER / 'power/runtime_status', 'active\n')
+  sleep = jetson.module.time.sleep
+
+  def later(seconds):
+    sleep(seconds)
+    if 1 < jetson.now < 100:
+      jetson.login = '0 0 192.168.0.5:22 192.168.0.6:50000\n'
+      jetson.put(jetson.module.CONTROLLER / 'power/runtime_status', 'suspended\n')
+    else:
+      jetson.login = ''
+  jetson.module.time.sleep = later
   jetson.module.sleep()
-  assert jetson.notes()['end'] == 'comma back' and jetson.notes()['sleeps'] == 1
+  assert jetson.notes()['sleeps'] == 1 and jetson.now > 100
 
 
 def test_no_alarm_no_sleep(jetson):
   for path in jetson.module.CLOCKS.glob('rtc*/since_epoch'):
     path.unlink()
+  jetson.back = 90.
   jetson.module.sleep()
-  assert jetson.notes()['end'] == 'gave up' and jetson.notes()['sleeps'] == 0
+  assert jetson.notes()['end'] == 'comma back' and jetson.notes()['sleeps'] == 0 and 'clock' in jetson.notes()['error']
 
 
 def test_work_that_began_meanwhile_comes_first(jetson):
@@ -580,7 +722,8 @@ def test_the_last_receiver_of_the_display_is_ended(jetson, monkeypatch):
 
 @pytest.mark.parametrize('action', ['ask', 'notes'])
 def test_an_answer_is_one_line_of_json(action):
-  done = subprocess.run([sys.executable, '-IBc', (HERE / 'jetson_v3/nap.py').read_text(), action], capture_output=True, text=True, timeout=20)
+  done = subprocess.run([sys.executable, '-IBc', (HERE / 'jetson_v3/nap.py').read_text(), action], stdin=subprocess.DEVNULL,
+                        capture_output=True, text=True, timeout=20)
   answer = json.loads(done.stdout)
   assert done.stdout.count('\n') == 1 and answer == ({'ok': False, 'why': answer.get('why'), **({'error': answer['error']} if 'error' in answer else {})}
                                                      if action == 'ask' else {'ok': True, 'last': {}})
