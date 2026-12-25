@@ -727,8 +727,8 @@ class CarrotPlanner:
           self.add_event(EventName.trafficStopping)
           self.xState = XState.e2eStop
           self.actual_stop_distance = stop_model_x_raw if gas_waited else stop_model_x_rl
-          if lead_left_at_red:
-            self._standing_lead_stop.take_back()
+          if self._standing_lead_stop is not None:
+            self._standing_lead_stop.signal_stop_begins()
       else:
         self.xState = XState.e2eCruise
 

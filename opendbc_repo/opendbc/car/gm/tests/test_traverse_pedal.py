@@ -275,7 +275,9 @@ def test_a_weak_request_taps_after_a_second():
   tap = stopped_engaged()
   weak = cc(state="pid", accel=TAP_REQUEST_MIN_ACCEL - 0.02)
   assert [press(tap, weak, cs(v=0.75)) for _ in range(TAP_WEAK_COMMANDS - 1)] == [0.] * (TAP_WEAK_COMMANDS - 1)
-  assert press(tap, cc(state="pid", accel=0.), cs(v=0.75)) == 0.  # starts over
+  assert press(tap, cc(state="pid", accel=0.), cs(v=0.75)) == 0.  # a dip costs one
+  assert [press(tap, weak, cs(v=0.75)) for _ in range(2)] == [0., PRESS]
+  assert press(tap, cc(state="stopping", accel=-0.3), cs(v=0.75)) == 0.  # a stop starts it over
   assert [press(tap, weak, cs(v=0.75)) for _ in range(TAP_WEAK_COMMANDS)] == [0.] * (TAP_WEAK_COMMANDS - 1) + [PRESS]
 
 
@@ -348,6 +350,22 @@ def test_the_stop_ends_when_the_ecm_wakes_while_creeping():
   assert press(tap) == PRESS
   assert press(tap, state=cs(pcm=AccState.ACTIVE, v=0.2)) == 0.
   assert all(press(tap) == 0. for _ in range(10))  # stopped again, the ECM back in 4: no second tap
+
+
+def test_the_budget_counts_only_the_time_it_pressed():
+  """Codex review P6: one press, 1.24 s without, and the second it had was gone."""
+  tap = stopped_engaged()
+  assert press(tap, now=0) == PRESS
+  assert not any(press(tap, starting(0.), now=40_000_000 * n) for n in range(1, 32))
+  assert sum(press(tap, now=40_000_000 * n) > 0 for n in range(32, 90)) == TAP_MAX_COMMANDS - 1
+
+
+@pytest.mark.parametrize("low", [0.14, 0.05])
+def test_a_weak_request_with_dips_is_a_request(low):
+  """Codex review P5: pid at 0.23 with 50 ms of 0.14 in every 0.8 s, and no tap in 5 s."""
+  tap = stopped_engaged()
+  weak = [low if n % 20 == 19 else 0.23 for n in range(125)]
+  assert sum(press(tap, control("pid", a), now=40_000_000 * n) > 0 for n, a in enumerate(weak)) == TAP_MAX_COMMANDS
 
 
 @pytest.mark.parametrize("v, frames, taps", [(0.45, 200, True), (0.1, 300, False), (0.02, 500, False)])
@@ -548,8 +566,8 @@ def test_real_controller_taps_once_per_engaged_stop(runtime, settings):
   wait = TAP_ENGAGE_WAIT_FRAMES // 4  # engaged at a standstill: the ECM settles for a second, then the tap
   assert all(released(r) for r in runs[0][:wait]) and all(tapped(r) for r in runs[0][wait:]) and len(runs[0]) > wait
   first_stop = runs[3] + runs[4] + runs[5]
-  # both starts at that stop share one second from the first press: 10 presses, 0.2 s stopping, 10 more up to 0.96 s
-  assert [sum(tapped(r) for r in run) for run in runs[3:6]] == [10, 0, 10]
+  # both starts at that stop share one second of pressing: 10 presses, 0.2 s stopping, 15 more
+  assert [sum(tapped(r) for r in run) for run in runs[3:6]] == [10, 0, TAP_MAX_COMMANDS - 10]
   assert all(tapped(r) or released(r) for r in first_stop)
   assert all(tapped(r) for r in runs[8])  # the next engaged stop has its own
 

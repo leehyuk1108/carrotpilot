@@ -275,6 +275,18 @@ def test_a_signal_stop_is_handed_over_once(planner):
   assert sum(a != b for a, b in zip(states[4:], states[5:], strict=False)) <= 1
 
 
+def test_a_lost_lead_ends_the_handover_for_that_stop(planner):
+  """Codex review P9: the red still there and one frame in six without the lead, and the stop was handed over six times."""
+  p = planner()
+  frame(p, v=6.0, stop_x=20.0, lead=False, prob=0.2, n=30)
+  states = []
+  for n in range(40):
+    stop = 20.0 - 0.3 * n
+    seen = n % 6 != 5
+    states += frame(p, v=6.0, stop_x=stop, lead_x=stop + 6.0, lead=seen, prob=0.97 if seen else 0.1)
+  assert states[4] == XState.lead and set(states[5:]) == {XState.e2eStop}
+
+
 def test_the_drivers_gas_ends_the_handover(planner):
   p = planner()
   frame(p, lead=False, prob=0.2, n=30)

@@ -107,7 +107,8 @@ class StandingLeadStop:
   front is no reason to go on.
 
   The red still counts until the car has stopped: when the lead drives off, or another one further away takes its place, the
-  signal stop comes back and stays (Codex reviews 2026-12-25 R3, N3, N4)."""
+  signal stop comes back and stays; so it does when that lead is lost with the red still there (Codex reviews 2026-12-25 R3,
+  N3, N4, P9)."""
   PROBABILITY_MIN = 0.9
   SPEED_MAX = 1.0  # m/s
   MAX_GAP = 9.0  # m from the model's end to the lead, both from the camera
@@ -152,9 +153,9 @@ class StandingLeadStop:
       self._left_count = self._left_count + 1 if left else 0
     return self._left_count >= self.CONFIRM_FRAMES
 
-  def take_back(self) -> None:
+  def signal_stop_begins(self) -> None:
+    self._came_back = self._lead_place is not None
     self._lead_place = None
-    self._came_back = True
 
   def _standing_at_stop(self, model, radar_lead) -> bool:
     if len(model.leadsV3) == 0 or len(model.leadsV3[0].x) == 0 or len(model.leadsV3[0].v) == 0:

@@ -9,7 +9,7 @@ from openpilot.common.params import Params
 from openpilot.selfdrive.controls.lib.cruise_coasting import (
   CruiseCoastingControl, MAX_PLAN_AGE, coasting_relief, no_coasting_lead,
 )
-from openpilot.selfdrive.controls.lib.creep_start import BRAKE_REQUEST, CreepStart, asks_to_go, creep_start_supported, is_uphill
+from openpilot.selfdrive.controls.lib.creep_start import BRAKE_REQUEST, CreepStart, creep_start_supported
 from openpilot.selfdrive.controls.lib.longcontrol_bolt_acc_pedal import BoltAccPedalLongControl, is_bolt_acc_pedal_long
 from opendbc.car.gm.values import is_bolt_camera_long
 
@@ -281,7 +281,7 @@ class LongControl:
     self.pid.pos_limit = accel_limits[1]
 
     if self.creep_start is not None:
-      self.creep_start.observe(radarState.leadOne)
+      self.creep_start.observe(CS.vEgo, radarState.leadOne, self.long_control_state in (LongCtrlState.starting, LongCtrlState.pid))
 
     prev_long_control_state = self.long_control_state
     self.long_control_state = long_control_state_trans(self.CP, active, self.long_control_state, CS.vEgo,
@@ -323,12 +323,12 @@ class LongControl:
 
     elif self.long_control_state == LongCtrlState.starting:
       output_accel = self.CP.startAccel
-      if self.start_waits_for_plan:
-        output_accel = float(np.clip(a_target_ff, accel_limits[0], accel_limits[1]))
-      if self.creep_start is not None and (a_target_ff < 0.0 or not (asks_to_go(a_target_ff) or is_uphill(pitch))):
-        # also once a start has begun: a plan that brakes without its stop, or holds still, is no reason for the gas; uphill
-        # the car would roll back without it (Codex 2026-12-25 R1, N8)
+      if self.creep_start is not None and not self.creep_start.wants_gas(a_target_ff, pitch):
+        # also once a start has begun: a plan that brakes without its stop, or holds still, is no reason for the gas
+        # (Codex 2026-12-25 R1, N8)
         output_accel = float(np.clip(a_target_ff, accel_limits[0], 0.0))
+      elif self.start_waits_for_plan and not (self.creep_start is not None and self.creep_start.rolled_back):
+        output_accel = float(np.clip(a_target_ff, accel_limits[0], accel_limits[1]))
       if self.bolt_camera_long and getattr(long_plan, 'hasLead', False) and \
          a_target_ff <= BOLT_MODE_1_PLAN_START_MAX_ACCEL:
         output_accel = float(np.clip(a_target_ff, BOLT_MODE_1_PLAN_START_MIN_ACCEL, self.CP.startAccel))

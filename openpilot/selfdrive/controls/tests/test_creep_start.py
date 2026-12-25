@@ -72,7 +72,7 @@ def test_the_gas_comes_after_the_wheels_when_the_lead_leaves(control):
   assert np.max(np.diff(out)) <= RAMP_RATE * DT_CTRL + 1e-6 and max(out) <= 1.0  # CP.startAccel still bounds the start
   out = step(lc, 1.6, v=0.5, n=200, **LEAVING)
   assert lc.long_control_state == LongCtrlState.pid and out[-1] == pytest.approx(1.6)
-  assert lc.creep_start.phase is None and step(lc, 1.9, v=3., **LEAVING) == pytest.approx([1.9])
+  assert step(lc, 1.9, v=3., **LEAVING) == pytest.approx([1.9]) and lc.creep_start.phase is None
 
 
 @pytest.mark.parametrize('v, state', [(0.32, LongCtrlState.starting), (0.75, LongCtrlState.pid)])
@@ -117,6 +117,84 @@ def test_a_passing_touch_of_brake_does_not_start_the_time_over(control):
   for _ in range(3):
     out += step(lc, 0.3, lead=False, n=165) + step(lc, -0.001, lead=False, n=5)
   assert max(out[:frames(NO_ROLL_TIME)]) == 0. and max(out) >= RAMP_START
+
+
+@pytest.mark.parametrize('pitch', [0., 0.022])
+def test_a_car_that_rolls_back_gets_the_gas_whatever_small_plan_it_has(control, pitch):
+  """Codex review P1: the slope showed only after the brake had left, the plan stayed at 0.05, and nothing held the car."""
+  lc = stopped(control())
+  step(lc, 0.22, n=frames(0.4), pitch=min(pitch, 0.009), **LEAVING)
+  if not pitch:
+    assert max(step(lc, 0.05, n=frames(1.2), pitch=pitch, **LEAVING)) == 0.
+  out = step(lc, 0.05, v=-0.12, n=frames(0.5), pitch=pitch, **LEAVING)
+  assert out[0] == pytest.approx(RAMP_START) and out[-1] == pytest.approx(1.0)
+  assert step(lc, 0., v=-0.05, pitch=pitch, **LEAVING)[0] > 0.  # until it rolls forward again
+  assert step(lc, -0.3, v=-0.12, pitch=pitch, **LEAVING) == pytest.approx([-0.3])  # a plan that brakes still brakes
+
+
+def test_a_slope_that_shows_later_ends_the_creep(control):
+  lc = stopped(control())
+  assert max(step(lc, 0.22, n=frames(0.4), pitch=0.009, **NEAR)) == 0.
+  out = step(lc, 0.05, n=frames(0.5), pitch=0.022, **NEAR)
+  assert out[0] == pytest.approx(RAMP_START) and np.max(np.diff(out)) <= RAMP_RATE * DT_CTRL + 1e-6
+
+
+def test_the_first_frame_of_a_start_that_already_rolls_back_has_gas(control):
+  lc = stopped(control())
+  assert step(lc, 0.05, v=-0.2, pitch=0.022, **NEAR)[0] > 0.
+
+
+def test_a_dip_of_the_plan_never_ends_in_a_step_of_gas(control):
+  """The ramp was over at 0.3 m/s, the plan dipped below 0.1, and the start's whole 1.0 came back at once."""
+  lc = stopped(control())
+  step(lc, 0.6, v=0.3, n=frames(1.5), **LEAVING)
+  assert step(lc, 0.05, v=0.3, n=5, **LEAVING) == [0.] * 5
+  out = step(lc, 0.6, v=0.3, n=40, **LEAVING)
+  assert out[0] == pytest.approx(RAMP_START) and np.max(np.diff(out)) <= RAMP_RATE * DT_CTRL + 1e-6
+
+
+def test_rolling_back_ends_the_wait_after_engaging_at_a_stop(control):
+  """Codex review P2: engaged at a stop uphill, the plan of 0 had neither brake nor gas."""
+  lc = control()
+  step(lc, active=False, n=10)
+  assert step(lc, 0.05, pitch=0.022, n=50, **NEAR) == pytest.approx([0.05] * 50)  # it waits for the plan
+  assert step(lc, 0., v=-0.12, pitch=0.022, n=20, **NEAR)[-1] > RAMP_START
+
+
+def test_reversing_before_engaging_is_no_roll_back(control):
+  lc = control()
+  step(lc, v=-1.0, active=False, n=50)
+  step(lc, active=False, n=2)
+  assert step(lc, 0., d=4., vl=0., n=300) == [0.] * 300
+
+
+def test_rolling_counts_while_the_plan_waits(control):
+  """Codex review P3: the car rolled at up to 0.23 m/s on a plan of 0.05, and 1.36 s of standing before it still counted."""
+  lc = stopped(control())
+  queue = dict(d=6.2, vl=0.35)
+  step(lc, 0.2, n=frames(1.36), **queue)
+  step(lc, 0.05, v=0.23, n=20, **queue)
+  step(lc, 0.05, v=0.04, n=20, **queue)
+  assert max(step(lc, 0.2, v=0.04, n=frames(NO_ROLL_TIME) - 2, **queue)) == 0.
+
+
+def test_the_gas_starts_low_again_after_the_plan_let_go_of_it(control):
+  """Codex review P4: the ceiling rose through 1.2 s of a plan of 0.05, and the next request was the whole 1.0."""
+  lc = stopped(control())
+  step(lc, 0.6, v=0.2, n=frames(CONFIRM_TIME) + 1, d=6., vl=3.)
+  assert lc.creep_start.phase == 'ramp'
+  assert max(step(lc, 0.05, v=0.2, n=frames(1.2), d=6., vl=3.)) == 0.
+  assert max(step(lc, 0.22, v=0.2, n=100, d=5., vl=0.2)) == 0.  # the lead has stopped
+  out = step(lc, 0.22, v=0.2, n=40, d=6., vl=3.)
+  assert [x for x in out if x > 0.][0] == pytest.approx(RAMP_START) and np.max(np.diff(out)) <= RAMP_START + 1e-6
+
+
+def test_the_float32_of_the_brake_limit_is_no_brake(control):
+  """Codex review P7."""
+  lc = stopped(control())
+  step(lc, 0.3, lead=False, n=165)
+  step(lc, float(np.float32(-0.05)), lead=False, n=5)
+  assert max(step(lc, 0.3, lead=False, n=20)) >= RAMP_START
 
 
 def test_uphill_keeps_its_gas_while_the_plan_is_small(control):
