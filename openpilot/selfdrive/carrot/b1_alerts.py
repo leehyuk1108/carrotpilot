@@ -23,6 +23,7 @@
 보드 키(/data/carrot-b1/key)가 있는 GM 차에서 돈다. 키는 당근웹 설정 → 외부 연결 기기에서 보드를 등록하면 생긴다(server/features/lowcan.py).
 보드 없이 OBD 동글과 wayon key만 있으면, 동글로 되는 앱 명령(창문·썬루프·경적)과 상태만 맡는다(without_board).
 같은 콤마의 b1 명령이나 그 등록 화면이 보드를 쓰려 하면(want 파일) 비켜 준다.
+지하 몇 층에 세웠는지도 여기서 센다(parking_floor). 폰 앱 주차 칸에 보인다.
 세워 둔 동안 보드 펌웨어가 저장소에 든 것보다 낮으면 같은 연결로 저절로 올린다(b1_update).
 설정: LowCanSeatAlerts(시트 진동), LowCanPhone(휴대폰 앱), LowCanReverseHazard(후진 비상등 0~2, 기본 꺼짐).
 계기판 깜빡이를 따로 끄는 설정은 없다. 바깥 등과 한 세트이기 때문이다.
@@ -30,6 +31,7 @@
 import asyncio
 import fcntl
 import json
+import math
 import os
 import re
 import time
@@ -37,7 +39,10 @@ from contextlib import suppress
 from functools import partial
 from pathlib import Path
 
+from openpilot.selfdrive.carrot.parking_floor import GPS_ERROR_M, ParkingFloor
+
 HOME = Path('/data/carrot-b1')
+GPS = 'gpsLocationExternal', 'gpsLocation'
 STATUS = '/dev/shm/b1-board.json'   # 당근웹 설정 화면이 읽는 연결 상태
 LEFT, RIGHT, BOTH = 1, 2, 3
 SIDES = {'left': LEFT, 'right': RIGHT, 'hazard': BOTH}   # obd_control이 알리는 이름. 비상등은 보드 tx15부터(앞 판은 받지 않는다)
@@ -251,7 +256,8 @@ class Inputs:
   def __init__(self):
     from openpilot.cereal import messaging
     from openpilot.selfdrive.carrot.cluster.cluster_obd_turn import ObdTurnReader
-    self.sm, self.turn = messaging.SubMaster(['selfdriveState', 'carState', 'driverAssistance', 'modelV2', 'deviceState']), ObdTurnReader(sides=tuple(SIDES), read_s=0)
+    self.sm = messaging.SubMaster(['selfdriveState', 'carState', 'driverAssistance', 'modelV2', 'deviceState', 'carControl', *GPS])
+    self.turn = ObdTurnReader(sides=tuple(SIDES), read_s=0)
 
   def lamps(self):
     """콤마가 깜빡이는 쪽과 지금 켜진 순간인지."""
@@ -268,6 +274,14 @@ class Inputs:
   def reversing(self):
     """기어가 R인가."""
     return bool(self.sm.alive['carState'] and self.sm.recv_frame['carState'] > 0 and str(self.sm['carState'].gearShifter) == 'reverse')
+
+  def motion(self):
+    """속도(m/s, 후진이면 음수), 차의 기울기(도, 모르면 None), GPS가 믿을 만하게 잡히는가. 지하 층을 세는 데 쓴다(parking_floor)."""
+    fresh = lambda name: self.sm.alive[name] and self.sm.recv_frame[name] > 0  # noqa: E731
+    pose = self.sm['carControl'].orientationNED if fresh('carState') and fresh('carControl') else ()
+    speed = abs(self.sm['carState'].vEgo) * (-1 if self.reversing() else 1)
+    gps = any(fresh(name) and self.sm[name].hasFix and self.sm[name].horizontalAccuracy <= GPS_ERROR_M for name in GPS)
+    return speed, math.degrees(pose[1]) if len(pose) == 3 else None, gps
 
   def onroad(self):
     """시동이 켜져 있나. 아직 모르면 None."""
@@ -372,6 +386,7 @@ async def run():
   updater = remote.updater = Updater(log, HOME)
   server = await remote.serve()
   watch = asyncio.create_task(remote.watch())
+  floor = asyncio.create_task(ParkingFloor(inputs, remote.car).watch(log))   # 지하 몇 층에 세웠는지
   try:
     while True:
       key = read_key()
@@ -387,6 +402,7 @@ async def run():
   finally:
     server.close()
     watch.cancel()
+    floor.cancel()
 
 
 async def without_board(remote, inputs, sleep=asyncio.sleep):

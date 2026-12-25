@@ -130,6 +130,7 @@ class CarState:
     self.path, self.seen, self.dongle = path, {}, {}
     self.alone = False   # 보드가 없는 콤마. Remote가 정한다
     self.tank = None     # 연료 탱크 크기(L). Remote가 차종을 보고 정한다
+    self.floor = None    # 마지막으로 세운 층 {level: 지하 3층이면 -3, at: ms}. parking_floor가 정한다
     self.cabin = None         # 아직 믿지 않는 실내 온도: (믿을 때, 받은 때, 값)
     self.cabin_heard = None   # 실내 온도를 마지막으로 들은 때
     self.known, self.events, self.asked, self.opened = {}, [], {}, None   # 마지막으로 안 상태, 아직 안 올린 활동, 우리가 시킨 것, 잠긴 채 열린 문
@@ -137,13 +138,13 @@ class CarState:
       d = json.loads(Path(path).read_text())
       self.seen = {int(k): (float(t), bytes.fromhex(x)) for k, (t, x) in d['seen'].items() if int(k) in IDS and self.usable(int(k), bytes.fromhex(x))}
       self.dongle = dict(d['dongle'])
-      self.known, self.events = dict(d.get('known', {})), list(d.get('events', []))
+      self.known, self.events, self.floor = dict(d.get('known', {})), list(d.get('events', [])), d.get('floor')
 
   def save(self):
     if self.path:
       tmp = Path(f'{self.path}.tmp')
       tmp.write_text(json.dumps({'seen': {k: (t, x.hex()) for k, (t, x) in self.seen.items()}, 'dongle': self.dongle,
-                                 'known': self.known, 'events': self.events}))
+                                 'known': self.known, 'events': self.events, 'floor': self.floor}))
       os.replace(tmp, self.path)
 
   @staticmethod
@@ -1151,6 +1152,8 @@ class Remote:
     if not self.alone:
       data['details']['lockFolding'] = {'enabled': self.mirrors.auto}
       data['details']['phoneDoor'] = phone_door()
+    if self.car.floor and self.car.floor['level'] < 0 and not self.onroad:
+      data['details']['parkedFloor'] = self.car.floor
     # 전압·주행 가능 거리·시각은 늘 조금씩 흔들린다. 그것만 바뀌면 천천히 올린다.
     details = {k: x for k, x in data['details'].items() if k != 'fuel'}
     details['battery12v'] = {k: x for k, x in details.get('battery12v', {}).items() if k != 'voltageV'}
