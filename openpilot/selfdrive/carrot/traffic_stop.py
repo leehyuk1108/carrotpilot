@@ -118,8 +118,10 @@ class StandingLeadStop:
   CONFIRM_DECEL_MAX = 2.0  # m/s^2, a stop that already has to brake harder is left alone
   CONFIRM_STEP_MAX = 2.0  # m a standing car may be off the place it was seen at a frame before, else it is another one (AE2)
   SPEED_MIN = 3.0  # m/s, slower the stop is as good as made, and moving it would let the brake go
-  END_MARGIN = 2.5  # m, how far before the model's end the car aims to stop at the latest: the plan runs 0.6-0.9 m past its aim, and
-  # the end can still come nearer (by up to 0.9 m below 3 m/s in six of the user's stops, AE3)
+  # m, how far before the model's end the car aims to stop at the latest: the plan runs 0.6-0.9 m past its aim, and the end can come
+  # nearer on the way (AE3). Below 3 m/s it says little: in seven stops of the user's it ended 0-0.7 m from where the car stopped
+  # by itself, with the lead 4.5 m or 14 m further on (2026-12-25), so it draws the aim nearer as the car slows
+  END_MARGIN = 2.5
   END_LAG = 0.4  # s the filtered end is behind (update_stop_dist: median of 3, mean of 15, at 20 Hz)
   FIRM_DECEL = 1.0  # m/s^2, the plan brakes later than a stop that needs more than this, and ends further on than aimed
   FIRM_MARGIN = 2.0  # m more before the model's end for each m/s^2 above that
