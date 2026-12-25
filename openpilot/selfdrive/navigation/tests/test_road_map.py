@@ -1123,6 +1123,41 @@ def test_what_the_disk_did_not_write_is_not_put_in_place(car, monkeypatch):
   assert (value['state'], value['reason'], value['installed']) == ('missing', 'damaged', None) and not car.path.exists()
 
 
+def test_what_came_does_not_stay_when_the_disk_cannot_read_it(car, monkeypatch):
+  """Review 7: it said the server was not reached, again and again."""
+  class Bad(io.BytesIO):
+    def read(self, *_):
+      raise OSError(5, 'Input/output error')
+  car.server.cut = 700_000
+  car.later()
+  car.server.cut, real = None, Path.open
+  with monkeypatch.context() as m:
+    m.setattr(road_map.os, 'fsync', lambda fd: None)
+    m.setattr(Path, 'open', lambda path, mode='r', *a, **k: Bad() if path == car.map.part and mode == 'rb' else real(path, mode, *a, **k))
+    m.setattr(Bad, 'fileno', lambda self: 0)
+    m.setattr(road_map.os, 'posix_fadvise', lambda *_: None, raising=False)
+    m.setattr(road_map.os, 'POSIX_FADV_DONTNEED', 4, raising=False)
+    value = car.later()
+  assert (value['state'], value['reason'], value['done']) == ('missing', 'damaged', 0) and car.files() == ['kr-roads.request']
+  assert car.map.ask(seen=car.seen()) and car.later()['state'] == 'ready'
+
+
+def test_a_link_somebody_made_of_what_came_costs_nothing(car):
+  """Review 7: the download began anew over mobile data, with the one yes."""
+  car.link, car.server.cut = 'mobile', 700_000
+  car.map.ask('mobile')
+  car.later()
+  os.link(car.map.part, car.path.with_name('copy'))
+  car.server.cut = None
+  assert car.later()['state'] == 'ready' and car.server.asked == [None, 'bytes=700000-']
+
+
+def test_a_server_away_for_weeks(car):
+  car.server.error = OSError('No route')
+  car.map.fails = 5000
+  assert car.later()['reason'] == 'server' and 1000 < car.map.retry_at - car.now <= road_map.RETRY_MOST
+
+
 def test_a_map_taken_away_while_it_was_to_be_read(car, monkeypatch):
   car.put(make_archive())
   look, installed = car.map.file, car.map.installed

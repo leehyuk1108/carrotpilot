@@ -46,6 +46,10 @@ class StartsOver(Exception):
   """The server does not continue the file, and the owner agreed to pay for it once."""
 
 
+class Unreadable(OSError):
+  """A block of the file does not come back from the disk."""
+
+
 def read_json(path):
   """{} when there is none or it makes no sense. OSError: the disk did not say, which is not the same (E04)."""
   try:
@@ -173,7 +177,13 @@ class RoadMap:
   def digest(self, path, look=lambda: None):
     digest, looked, slow = hashlib.sha256(), self.clock(), self.driving()
     with path.open('rb') as stream:
-      while block := stream.read(4 * BLOCK):
+      while True:
+        try:
+          block = stream.read(4 * BLOCK)
+        except OSError as error:
+          raise Unreadable(*error.args) from error
+        if not block:
+          break
         digest.update(block)
         if self.clock() - looked >= 1:
           look()
@@ -303,8 +313,8 @@ class RoadMap:
       return
     job = self.job
     try:
-      size = self.part_size()
-      if size > SIZE or (size and os.lstat(self.part).st_nlink > 1):  # its other name is the map in place, not to be written to
+      part = self.file(self.part)
+      if self.part_size() > SIZE or (part and len(part) == 3 and part == self.file()):  # the same as the map in place: not to be written to
         self.part.unlink()
       self.done = have = self.part_size()
       asked = self.wanted()
@@ -344,7 +354,7 @@ class RoadMap:
           self.job, self.done, self.reason = self.job + 1, 0, 'damaged'
     except (OSError, http.client.HTTPException):  # The network, urllib's errors as well
       self.fails = 1 if self.done > have else self.fails + 1
-      self.ends(job, 'server', min(RETRY_SECONDS * 2 ** (self.fails - 1), RETRY_MOST))
+      self.ends(job, 'server', min(RETRY_SECONDS * 2 ** min(self.fails - 1, 9), RETRY_MOST))
     finally:
       self.running = None
 
@@ -469,7 +479,11 @@ class RoadMap:
       os.fsync(stream.fileno())
       if hasattr(os, 'posix_fadvise'):  # what is read next comes from the disk: a write that failed there looks fine in memory
         os.posix_fadvise(stream.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
-    if self.digest(self.part, lambda: self.go_on(job)) != SHA256 or self.part_size() != SIZE:
+    try:
+      ours = self.digest(self.part, lambda: self.go_on(job)) == SHA256 and self.part_size() == SIZE
+    except Unreadable:  # it would be the same at every try
+      ours = False
+    if not ours:
       raise ValueError('Damaged road map')
     with self.lock:
       if self.job != job:
