@@ -161,8 +161,8 @@ def kept(car=None):
   for path in KEPT.glob('*.json'):
     value = read(path) or {}
     with suppress(KeyError, TypeError):
-      if value['version'] == 1 and type(value['at']) is int and value['name'] == path.stem == digest(value) and car in (None, value['car']):
-        found.append(value)
+      if value['version'] == 1 and type(value['at']) is int and value['name'] == path.stem == digest(value) and {'out', 'rest'} <= value['fit'].keys():
+        found += [value] if car in (None, value['car']) else []
   return sorted(found, key=lambda value: value['at'], reverse=True)
 
 
@@ -182,13 +182,14 @@ def compared(was, name, session):
   with locked():
     if request() or busy() or read(RECORD) != was:
       return False
-    new = None if name else keep(session)
-    name = name or new
+    had = [value['name'] for value in kept()]
+    if not name:   # or that flash was compared before
+      name = was['kept'] if was.get('kept') in had else keep(session)
     try:
       write(RECORD, {**was, 'checked': True, 'kept': name}, sync=True)
     except OSError:
-      if new:   # it is not done
-        (KEPT / f'{new}.json').unlink(missing_ok=True)
+      if name not in had:   # it is not done
+        (KEPT / f'{name}.json').unlink(missing_ok=True)
       raise
     for old in [other for other in kept(session['car']) if other['name'] != name][KEEP - 1:]:   # the clock may be wrong
       (KEPT / f"{old['name']}.json").unlink(missing_ok=True)

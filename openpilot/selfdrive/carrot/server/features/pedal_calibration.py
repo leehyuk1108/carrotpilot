@@ -207,7 +207,7 @@ class Calibration:
         error = {'code': 'paused'}
       steps = RESTORE if self.data.get('restore') else STEPS
       return {'step': step or 'intro', 'index': steps.index(step) + 1 if step in steps else 0, 'total': len(steps),
-              'confirm': step in CONFIRM, 'busy': running and not error and (step not in CONFIRM or self.go.is_set()),
+              'confirm': step in CONFIRM, 'busy': running and not error and self.go.is_set(),
               'error': error, 'touched': self.touched() or self.show.get('phase') == 'flash', 'turn': self.serial, 'codes': self.data.get('codes'),
               'result': self.data.get('result'), 'back': self.back(), 'restore': (self.data.get('restore') or {}).get('at'),
               'scanner': bool(oc.saved_address(oc.ADDRESS_PATH)), **self.show}
@@ -258,15 +258,16 @@ class Calibration:
         return 'step'
       self.serial += 1
       self.error, self.show = None, {}
+      if action == 'yes':   # the one that is on now, and for as long as it is not silent again
+        self.heard, self.same = time.monotonic(), 'check'
       try:
         self.save()
       except OSError as error:   # after a restart it would go on with what was asked for before
         cloudlog.warning(f'pedal calibration: {action}: {error}')
         self.data, self.error, self.show, self.serial = before
+        self.same = None if action == 'yes' else self.same
         return 'storage'
       self.consent = consent
-      if action == 'yes':   # the one that is on now, and for as long as it is not silent again
-        self.heard, self.same = time.monotonic(), 'check'
       self.turn += 1
       if action in ('start', 'restore') or self.data['step'] != step and self.data['step'] in CONFIRM:   # its own button comes first
         self.go.clear()
@@ -341,7 +342,7 @@ class Calibration:
               raise
             except OSError as error:
               self.data = was
-              raise CalError('unexpected', str(error)) from error
+              raise CalError('storage', str(error)) from error
             self.show = {}
             self.serial += 1
             if self.data['step'] in CONFIRM or self.data['step'] not in STEPS:
@@ -811,7 +812,11 @@ class Calibration:
     # From now on, whatever becomes of the flasher's own note
     before, touched = pedal_flash.read(pedal_flash.RECORD), self.data.get('touched')
     self.data['touched'], self.same = True, None
-    self.save()
+    try:
+      self.save()
+    except OSError as error:
+      self.data['touched'] = touched
+      raise CalError('storage', str(error)) from error
     try:
       if not pedal_flash.ask(key):
         raise CalError('running')
@@ -828,14 +833,16 @@ class Calibration:
         self.save()
       raise
     self.show = {'phase': 'back'}
-    end, self.pedal_at, self.buses, self.bus = time.monotonic() + BACK_S, 0., {}, None
+    start, self.pedal_at, self.buses, self.bus, back = time.monotonic(), 0., {}, None, False
     while not (self.pedal_at and not pedal_flash.blocked(self.car, time.monotonic()) and pedal_cal.car_mark(self.car)):
       self.lend()
-      self.look(self.eyes.frames(READ_S).result())
-      if time.monotonic() > end:
+      frames = [frame for frame in self.eyes.frames(READ_S).result() if frame[0] >= start]
+      if frames and not back:   # the pedal spoke before the flash was called done: from the car's first word on it is there or was taken off
+        back, self.heard, self.same = True, frames[0][0], 'raw' if key == pedal_cal.MEASURE else 'check'
+      self.look(frames)
+      if time.monotonic() > start + BACK_S:
         raise CalError('pedal_absent')
     self.same_car()
-    self.heard, self.same = self.pedal_at, 'raw' if key == pedal_cal.MEASURE else 'check'
     self.scanner()
     self.sure = True
 
@@ -920,6 +927,11 @@ class Calibration:
       raise self.over('replaced', RESTORE[0] if self.data.get('restore') else 'measure')   # by the verified one
     self.compared()   # what is on a pedal nobody can read, so only the driver knows which one it is
     self.original()
+    if 'out' not in self.data['fit']:   # begun before that was noted
+      made = pedal_cal.fit(self.data['stock'], self.data['raw'], not self.data.get('low_first'))
+      if made['tables'] != self.data['fit']['tables']:
+        raise self.over('lost', 'measure')
+      self.data['fit'] = made
     self.data['check'] = {}
     self.relation, self.jump = pedal_cal.check_stock(self.data['stock']), 0.
     self.keep('check', 'rest', self.rest((0, 110)))

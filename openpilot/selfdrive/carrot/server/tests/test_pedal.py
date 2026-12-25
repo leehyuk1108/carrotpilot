@@ -259,12 +259,12 @@ def test_what_is_kept_is_listed_for_this_car_the_newest_first(comma, monkeypatch
     return pedal.pedal_flash.read(pedal.pedal_flash.RECORD)['kept']
   for number in range(7):
     clock[0] += 60
-    session = {'car': 'other' if number == 0 else 'mine', 'fit': {'tables': [[number], [0]]}, 'stock': {}, 'check': {'rest': {'x': [600., 300.]}}}
+    session = {'car': 'other' if number == 0 else 'mine', 'fit': {'tables': [[number], [0]], 'out': {}}, 'stock': {}, 'check': {'rest': {'x': [600., 300.]}}}
     names.append(keep(session))
   assert [value['name'] for value in ask()[1]['calibration']['kept']] == names[:1:-1]      # five of each car
   assert ask()[1]['calibration']['kept'][0] == {'name': names[-1], 'at': 1420}
   clock[0] = 5                                                                             # the clock is not set: still not the one that goes
-  late = keep({**session, 'fit': {'tables': [[9], [0]]}})
+  late = keep({**session, 'fit': {'tables': [[9], [0]], 'out': {}}})
   assert late in [value['name'] for value in pedal.pedal_flash.kept('mine')] and len(pedal.pedal_flash.kept('mine')) == 5
   assert [value['name'] for value in pedal.pedal_flash.kept('other')] == names[:1]
   (pedal.pedal_flash.KEPT / 'broken.json').write_text('{')

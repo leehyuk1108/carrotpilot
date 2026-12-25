@@ -66,7 +66,7 @@ const PEDAL_CAL_SVG = {
   done: `<circle class="pc-wave" cx="120" cy="120" r="58" />${pedalCalSymbol("checkmark.circle.fill", 120, 120, 118, "pc-pop pc-accent")}`,
 };
 
-const pedalCal = { value: null, timer: null, loading: false, acting: false, failure: "", asked: null, scene: "", step: "", lost: 0 };
+const pedalCal = { value: null, timer: null, loading: false, acting: false, failure: "", asked: null, round: 0, scene: "", step: "", lost: 0 };
 const pedalCalNode = (id) => document.getElementById(id);
 
 function pedalCalText(key, fallback = "", vars = null) {
@@ -96,11 +96,16 @@ function pedalCalView(value, failure = "", lost = false) {
     view.list = [...PEDAL_CAL_PLUGS.map((key) => pedalCalText(`${view.scene}_${key}`)), ...(view.scene === "unplug" ? [pedalCalText("direct_title")] : []), pedalCalText("away_power")];
     return view;
   }
+  const back = step === "power_pedal" && value.restore;
+  const write = step === "measure" || back;   // its button flashes
+  const erase = back ? pedalCalText("restore_erase", "", { date: pedalDate(value.restore) }) : write ? pedalCalText(`measure_${value.back || "text"}`) : "";
   if (failure && !busy) {   // what was asked for did not even begin: only that is asked for again, or nothing
+    const again = pedalCal.asked?.[0] === "write";
     view.kind = "error";
     view.title = pedalCalText("stopped_title");
     view.text = pedalCalReason(failure);
-    view.next = pedalCalText(failure === "backup" ? "close" : "check_again");
+    view.note = again ? erase : "";
+    view.next = pedalCalText(failure === "backup" ? "close" : again ? "write_again" : "check_again");
     view.action = failure === "backup" ? "close" : "retry";
     return view;
   }
@@ -137,10 +142,8 @@ function pedalCalView(value, failure = "", lost = false) {
     view.note = hint && !view.lift ? pedalCalText(`hint_${hint}`) : pressing ? "" : pedalCalText(`phase_${phase || "car"}`);
     return view;
   }
-  if (step === "measure" && value.back) view.text = pedalCalText(`measure_${value.back}`);
-  const back = step === "power_pedal" && value.restore;
-  if (back) view.text = pedalCalText("restore_text"), view.note = pedalCalText("restore_erase", "", { date: pedalDate(value.restore) });
-  const write = step === "measure" || back;   // its button flashes
+  if (back) view.text = pedalCalText("restore_text"), view.note = erase;
+  else if (write) view.text = erase;
   view.next = pedalCalText(confirm ? (write ? "write" : "ready") : "again_button");
   view.action = confirm ? (write ? "write" : "next") : "again";
   view.restart = step !== "power";
@@ -269,15 +272,15 @@ async function refreshPedalCal() {
   const dialog = pedalCalNode("pedalCal");
   if (!dialog?.open || pedalCal.loading) return;
   pedalCal.loading = true;
-  try {
-    const { turn } = pedalCal.value;
-    pedalCal.value = await pedalCalAnswer(getJson(PEDAL_CAL_API));
-    pedalCal.lost = 0;
-    if (pedalCal.value.turn !== turn) pedalCal.failure = "", pedalCal.asked = null;   // it went on, and that button with it
-  } catch {
-    pedalCal.lost += 1;
-  }
+  const { round } = pedalCal;
+  const value = await pedalCalAnswer(getJson(PEDAL_CAL_API)).catch(() => null);
+  if (round !== pedalCal.round) return;   // it was opened again or something was pressed meanwhile: that is how it was before
   pedalCal.loading = false;
+  if (!value) pedalCal.lost += 1;
+  else {
+    if (value.turn !== pedalCal.value.turn) pedalCal.failure = "", pedalCal.asked = null;   // it went on, and that button with it
+    Object.assign(pedalCal, { value, lost: 0 });
+  }
   renderPedalCal();
   if (dialog.open) pedalCal.timer = setTimeout(refreshPedalCal, pedalCal.value?.busy ? PEDAL_CAL_LIVE_MS : PEDAL_CAL_WAIT_MS);
 }
@@ -293,7 +296,7 @@ async function actPedalCal(action, more = {}, turn = pedalCal.value.turn) {
     pedalCal.failure = error.payload?.code || "unexpected";
     if (pedalCal.failure === "step" || !error.payload || pedalCal.asked !== asked) pedalCal.failure = "";   // it went on meanwhile, or nobody answered: the next look shows it
   } finally {
-    pedalCal.acting = false;
+    Object.assign(pedalCal, { acting: false, loading: false, round: pedalCal.round + 1 });
     renderPedalCal();
     refreshPedalCal();
   }
@@ -301,7 +304,7 @@ async function actPedalCal(action, more = {}, turn = pedalCal.value.turn) {
 
 async function openPedalCal() {
   const dialog = pedalCalNode("pedalCal");
-  Object.assign(pedalCal, { failure: "", asked: null, step: "", lost: 0 });
+  Object.assign(pedalCal, { failure: "", asked: null, loading: false, round: pedalCal.round + 1, step: "", lost: 0 });
   try {
     pedalCal.value = await getJson(PEDAL_CAL_API);
   } catch {

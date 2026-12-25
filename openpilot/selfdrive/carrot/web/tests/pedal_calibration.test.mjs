@@ -204,6 +204,45 @@ test("a refusal that comes late says nothing about the page that is shown by the
   }
 });
 
+test("a button that flashes says so again after it was refused", async () => {
+  for (const [step, words] of [[at("measure"), /지워지고 여기서는 되돌릴 수 없어요/], [{ ...BASE, step: "power_pedal", index: 1, total: 6, restore: 5, confirm: true }, /date 5.*지워져요/]]) {
+    const ui = page(step);
+    await ui.open();
+    ui.log.refuse = Object.assign(new Error("409"), { payload: { code: "storage" } });
+    await ui.element("btnPedalCalNext").onclick();
+    await ui.settle();
+    assert.match(ui.text("pedalCalText"), /저장하지 못했어요/);
+    assert.match(ui.text("pedalCalNote"), words);
+    assert.equal(ui.text("btnPedalCalNext"), "다시 굽기");
+    await ui.element("btnPedalCalNext").onclick();
+    assert.deepEqual(ui.log.posts.map((post) => post[2].action), ["write", "write"]);
+  }
+});
+
+test("a look from before is not shown any more", async () => {
+  const old = { ...BASE, step: "power_pedal", index: 1, total: 6, restore: 5, confirm: true };
+  const now = { ...old, step: "fitted", index: 2, confirm: false, busy: true, phase: "flash", touched: true, turn: 43 };
+  for (const how of ["reopen", "press"]) {
+    const ui = page(old);
+    await ui.open();
+    const get = ui.context.getJson;
+    let answer;
+    ui.context.getJson = () => new Promise((resolve) => { answer = resolve; });
+    const look = ui.context.refreshPedalCal();
+    ui.context.getJson = get;
+    ui.log.reply = now;
+    if (how === "reopen") {
+      ui.element("btnPedalCalClose").onclick();
+      await ui.open();
+    } else await ui.element("btnPedalCalNext").onclick();
+    await ui.settle();
+    answer(old);
+    await look;
+    await ui.settle();
+    assert.deepEqual([ui.text("pedalCalTitle"), ui.element("pedalCalWarn").hidden, ui.element("btnPedalCalNext").hidden], ["굽는 중이에요", false, true]);
+  }
+});
+
 test("another firmware meanwhile is not erased without a word, and which pedal it is is a question", async () => {
   const ui = page(at("check_rest", { error: { code: "replaced", again: "power_pedal" } }));
   await ui.open();
