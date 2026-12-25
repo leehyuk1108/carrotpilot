@@ -1,6 +1,7 @@
 from io import BytesIO
 import json
 from pathlib import Path
+import subprocess
 import sys
 
 import pytest
@@ -59,6 +60,7 @@ def test_handshake_does_not_report_an_unplugged_panel(monkeypatch, tmp_path, sta
 
 HOLD = """import sys
 from pathlib import Path
+import subprocess
 sys.path.insert(0, sys.argv[1])
 import cluster_link as link
 link.RUN, link.PACKET = Path(sys.argv[2]), Path(sys.argv[2]) / 'snapshot'
@@ -175,7 +177,9 @@ def host(monkeypatch):
     def __init__(self):
       self._standby_state = cluster_live.standby_state()
       self.alive, self.onroad, self.forgot = True, True, 0
-      self.sm = SimpleNamespace(forget=lambda: setattr(self, 'forgot', self.forgot + 1))
+
+    def start_over(self):
+      self.forgot += 1
 
     def update(self):
       return replace(self._standby_state, speed_kph=79., steering_output=111., onroad=True) if self.alive else self._standby_state
@@ -209,7 +213,9 @@ def host(monkeypatch):
     values = {'ClusterHud': 1, 'ClusterHudOutput': 1, 'ClusterHudDisplayMode': 3, 'IsOnroad': 1, **changes}
     said[0] = now[0], {'params': {k: base64.b64encode(str(v).encode()).decode() for k, v in values.items()}}
   configured = cluster_host.configure()
-  return SimpleNamespace(module=cluster_host, gate=configured.ClusterHudOutputGateParamReader(), source=configured.OpenpilotLiveSource(),
+  source = configured.OpenpilotLiveSource()
+  source.start_over = lambda: Live.start_over(source)
+  return SimpleNamespace(module=cluster_host, gate=configured.ClusterHudOutputGateParamReader(), source=source,
                          say=say, now=now)
 
 
@@ -320,3 +326,65 @@ def test_a_session_that_ends_because_the_cluster_is_off_says_so(monkeypatch):
   monkeypatch.setattr(link, 'say_off', lambda proc, vehicle: said.append('off'))
   link.session([], params)
   assert said == [b'', b'x', b'x', 'off', 'end', 'close']
+
+
+GAP = """
+import base64, json, sys, time, types
+time.CLOCK_BOOTTIME = getattr(time, 'CLOCK_BOOTTIME', time.CLOCK_MONOTONIC)
+for name in ('usb', 'usb.core', 'usb.util', 'usb.backend', 'usb.backend.libusb1'):
+  module = sys.modules[name] = types.ModuleType(name)
+  module.__path__, module.__getattr__ = [], lambda key: type(key, (Exception,), {})
+sys.path[:0] = [sys.argv[1], sys.argv[1] + '/tools/jetlink/jetson_v3', sys.argv[1] + '/openpilot/selfdrive/carrot/cluster']
+import cluster_host as host
+snapshot, clock = [None], [0]
+host.hud.read_snapshot = host.bridge.read_snapshot = lambda: snapshot[0]
+cluster = host.configure()
+from openpilot.cereal import log
+import cluster_layout3 as L3
+source = cluster.OpenpilotLiveSource(include_can=False, timeout_ms=0)
+
+def say(late=(), **events):
+  clock[0] += 1
+  now = time.monotonic()
+  alive = {name: name in events and name not in late for name in host.bridge.SERVICES}
+  raw = {name: base64.b64encode(log.Event.new_message(valid=True, logMonoTime=clock[0], **{name: value}).to_bytes()).decode()
+         for name, value in events.items()}
+  snapshot[0] = now, {'version': 1, 'sent': now, 'params': {}, 'valid': alive, 'alive': alive, 'received': dict.fromkeys(events, now),
+                      'mono': dict.fromkeys(events, clock[0]), 'events': raw}
+  return show()
+
+def show():
+  state = source.update()
+  return [L3.speed_text(state), state.steering_output, L3.cruise_on(state), state.lfa_active, source.parser.car_brand, state.ego_model]
+
+def gap():
+  snapshot[0] = None
+  return show()
+started = {'deviceState': {'started': True}}
+car = lambda speed, on: {'carState': {'vEgo': speed / 3.6, 'vEgoCluster': speed / 3.6, 'vCruise': 80, 'vCruiseCluster': 80,
+                                      'cruiseState': {'enabled': on, 'available': True}}}
+control = {'controlsState': {'lateralControlState': {'torqueState': {}}}, 'selfdriveState': {'enabled': True, 'active': True},
+           'carControl': {'latActive': True, 'longActive': True}, 'carOutput': {'actuatorsOutput': {'torqueOutputCan': 111.}}}
+who = {'carParams': {'brand': 'gm', 'carFingerprint': 'CHEVROLET_TRAVERSE'}}
+drive = say(**started, **car(79, True), **control, **who)
+seen = {'drive': drive, 'gap': gap(), 'empty': say(), 'ignition': say(**started), 'off': say(**started, **car(54, False)),
+        'all': say(**started, **car(54, True), **control), 'gap2': gap(),
+        'same': say(late=control, **started, **car(50, False), **control, **who)}
+print(json.dumps(seen))
+"""
+
+
+def test_the_real_screen_state_through_a_gap():
+  """The program's own live source and message reader, as on the Jetson."""
+  root = str(HERE.parents[1])
+  done = subprocess.run([sys.executable, '-B', '-c', GAP, root], capture_output=True, text=True, timeout=60)
+  assert done.returncode == 0, done.stderr[-2000:]
+  seen = json.loads(done.stdout.splitlines()[-1])
+  model = seen['drive'][5]
+  assert seen['drive'] == ['79', 111., True, True, 'gm', model]
+  for name in ('gap', 'empty', 'ignition', 'gap2'):
+    assert seen[name][:4] == ['--', None, False, None], name
+  assert seen['off'][:3] == ['54', None, False] and not seen['off'][3]  # selfdriveState and carControl are not here yet
+  assert seen['all'][:4] == ['54', 111., True, True]
+  assert seen['same'][:3] == ['50', None, False]  # the comma repeats messages of services that have stopped
+  assert {name: value[4:] for name, value in seen.items()} == dict.fromkeys(seen, ['gm', model])

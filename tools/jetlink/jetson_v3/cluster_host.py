@@ -16,6 +16,7 @@ STORE = Path('/var/lib/hl-cluster/screens.json')
 # up anew (6 s), is not the ignition going off, but this program ended for it, and starting again takes 6 s at best.
 # Only what the comma asked for lasts this long: what the car says is gone from the screen at once (Source).
 HOLD = 10.
+CONTROL = ('carState', 'carControl', 'carOutput', 'controlsState', 'longitudinalPlan', 'selfdriveState')
 _last = None
 
 
@@ -54,6 +55,7 @@ class Params(bridge.DisplayParams):
 
 def configure():
   cluster, _ = bridge.configure(Params)
+  import cluster_live as live
   import cluster_screens as screens
   import cluster_usb_display as usb
   from openpilot.common import usbgpu_bus_lock as bus
@@ -64,6 +66,7 @@ def configure():
 
   class Source(cluster.OpenpilotLiveSource):
     gap = False
+    car = None  # card sends carParams every 50 s, so a new connection may not have it for a while
 
     def update(self):
       state = super().update()
@@ -73,11 +76,33 @@ def configure():
         known = self._service_alive('carState') or self.onroad_state() is False
         self.last_state = state if known else replace(state, speed_known=False)
         return self.last_state
-      if not self.gap:   # some of what is drawn does not ask for its message's age
+      if not self.gap:
         self.gap = True
-        self.sm.forget()
+        self.start_over()
       self.last_state = replace(self._standby_state, speed_known=False)
       return self.last_state
+
+    def start_over(self):
+      """Whether openpilot was on before the gap, or how it steered, says nothing about after it. Only the car stays the same."""
+      before = self.parser
+      self.parser = live.live_route_parser()
+      self.parser.trip_report_tracker = before.trip_report_tracker
+      self._load_cached_car_params()
+      self._load_cached_calibration()
+      if self.sm['carParams'].brand:
+        self.car = self.sm['carParams']
+      if self.car is not None:
+        self.parser._update_car_params(self.car)
+      self.parser.ego_model = before.ego_model
+      self.sm.forget()
+
+    # The comma repeats the last message of a service that has stopped, and not all that is drawn asks for its age.
+    def _service_data(self, service):
+      return super()._service_data(service) if service not in CONTROL or self._service_alive(service) else None
+
+    def _apply_service_update(self, service, event_t):
+      if service not in CONTROL or self._service_alive(service):
+        super()._apply_service_update(service, event_t)
 
   class Inputs(cluster.ClusterScreenInputs):
     def __init__(self):
