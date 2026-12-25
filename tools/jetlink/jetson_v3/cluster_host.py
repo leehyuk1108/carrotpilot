@@ -16,7 +16,6 @@ STORE = Path('/var/lib/hl-cluster/screens.json')
 # up anew (6 s), is not the ignition going off, but this program ended for it, and starting again takes 6 s at best.
 # Only what the comma asked for lasts this long: what the car says is gone from the screen at once (Source).
 HOLD = 10.
-CONTROL = ('carState', 'carControl', 'carOutput', 'controlsState', 'longitudinalPlan', 'selfdriveState')
 _last = None
 
 
@@ -95,14 +94,6 @@ def configure():
         self.parser._update_car_params(self.car)
       self.parser.ego_model = before.ego_model
       self.sm.forget()
-
-    # The comma repeats the last message of a service that has stopped, and not all that is drawn asks for its age.
-    def _service_data(self, service):
-      return super()._service_data(service) if service not in CONTROL or self._service_alive(service) else None
-
-    def _apply_service_update(self, service, event_t):
-      if service not in CONTROL or self._service_alive(service):
-        super()._apply_service_update(service, event_t)
 
   class Inputs(cluster.ClusterScreenInputs):
     def __init__(self):

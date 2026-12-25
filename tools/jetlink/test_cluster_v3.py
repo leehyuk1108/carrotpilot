@@ -343,19 +343,20 @@ from openpilot.cereal import log
 import cluster_layout3 as L3
 source = cluster.OpenpilotLiveSource(include_can=False, timeout_ms=0)
 
-def say(late=(), **events):
+def say(stopped=(), **events):
   clock[0] += 1
   now = time.monotonic()
-  alive = {name: name in events and name not in late for name in host.bridge.SERVICES}
+  alive = {name: name in events and name not in stopped for name in host.bridge.SERVICES}
   raw = {name: base64.b64encode(log.Event.new_message(valid=True, logMonoTime=clock[0], **{name: value}).to_bytes()).decode()
          for name, value in events.items()}
-  snapshot[0] = now, {'version': 1, 'sent': now, 'params': {}, 'valid': alive, 'alive': alive, 'received': dict.fromkeys(events, now),
-                      'mono': dict.fromkeys(events, clock[0]), 'events': raw}
+  snapshot[0] = now, {'version': 1, 'sent': now, 'params': {}, 'valid': alive, 'alive': alive, 'events': raw,
+                      'received': {name: now - 6 * (name in stopped) for name in events}, 'mono': dict.fromkeys(events, clock[0])}
   return show()
 
 def show():
   state = source.update()
-  return [L3.speed_text(state), state.steering_output, L3.cruise_on(state), state.lfa_active, source.parser.car_brand, state.ego_model]
+  return [L3.speed_text(state), state.steering_output, L3.cruise_on(state), state.lfa_active, source.parser.car_brand, state.ego_model,
+          state.alert and state.alert.alert_type]
 
 def gap():
   snapshot[0] = None
@@ -369,7 +370,8 @@ who = {'carParams': {'brand': 'gm', 'carFingerprint': 'CHEVROLET_TRAVERSE'}}
 drive = say(**started, **car(79, True), **control, **who)
 seen = {'drive': drive, 'gap': gap(), 'empty': say(), 'ignition': say(**started), 'off': say(**started, **car(54, False)),
         'all': say(**started, **car(54, True), **control), 'gap2': gap(),
-        'same': say(late=control, **started, **car(50, False), **control, **who)}
+        'stopped': say(stopped=control, **started, **car(50, True), **control, **who),
+        'released': say(stopped=control, **started, **car(50, False), selfdriveState={'enabled': False}, carControl={'latActive': False})}
 print(json.dumps(seen))
 """
 
@@ -381,10 +383,12 @@ def test_the_real_screen_state_through_a_gap():
   assert done.returncode == 0, done.stderr[-2000:]
   seen = json.loads(done.stdout.splitlines()[-1])
   model = seen['drive'][5]
-  assert seen['drive'] == ['79', 111., True, True, 'gm', model]
+  assert seen['drive'] == ['79', 111., True, True, 'gm', model, None]
   for name in ('gap', 'empty', 'ignition', 'gap2'):
     assert seen[name][:4] == ['--', None, False, None], name
   assert seen['off'][:3] == ['54', None, False] and not seen['off'][3]  # selfdriveState and carControl are not here yet
   assert seen['all'][:4] == ['54', 111., True, True]
-  assert seen['same'][:3] == ['50', None, False]  # the comma repeats messages of services that have stopped
-  assert {name: value[4:] for name, value in seen.items()} == dict.fromkeys(seen, ['gm', model])
+  assert seen['stopped'][0] == '50' and seen['stopped'][6] == 'clusterSelfdriveTimeout'  # openpilot was on as it stopped: take over
+  assert seen['released'][2:4] == [False, False]  # the last message before it stopped counts, however late
+  assert not any(value[6] for name, value in seen.items() if name not in ('stopped', 'released'))
+  assert {name: value[4:6] for name, value in seen.items()} == dict.fromkeys(seen, ['gm', model])
