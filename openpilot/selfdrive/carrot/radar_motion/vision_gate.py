@@ -18,8 +18,10 @@ leadsV3 at 0.5 or more near the track, from 3 s before to 3 s after):
 So a track counts while it is closing, and for as long as the radar has it once it is known to be a real car: the camera
 has seen a car about there, it has closed for a while, it has come 3 m nearer, or it has been in the middle of our lane for
 2 s. Without the "as long as" a car we braked for would be dropped as soon as the braking worked. What is left is a real car
-that the camera does not see and that keeps its distance or closes slowly: it is followed up to 2 s later in our lane, and
-not at all beside it. That is the price in this state, and it ends with the next ignition cycle.
+that the camera does not see and that keeps its distance or closes slowly: it is followed later than before, and if it
+brakes hard then ours may not stop in time (simulated: 90 km/h, 12 m, seen 1.3 s late, 3 m/s^2: 2 m left before, 0 now).
+In 114 min without the fault the camera missed none of the 58 cars right ahead within 30 m for more than 1 s. That is the
+price in this state, and it ends with the next ignition cycle.
 """
 from __future__ import annotations
 
