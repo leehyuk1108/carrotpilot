@@ -32,6 +32,7 @@ class Remote:
 
   def call(self, check, action, sha=None, size=0, data=(), said=lambda value: None, sign=lambda: b'.', timeout=0):
     self.calls.append(action)
+    self.sign = sign
     self.during(action)
     check()
     if action in self.fail:
@@ -39,7 +40,6 @@ class Remote:
     if action == 'receive':
       self.file, self.here = b''.join(data), sha
     elif action == 'build':
-      self.sign = sign
       said({'stage': 'build', 'fraction': .5})
       check()
       self.engines.add(sha)
@@ -385,8 +385,10 @@ def test_a_chosen_model_of_the_list_fails_once(car):
 def test_only_for_the_choice_or_with_the_ignition_off_the_server_may_restart(car, monkeypatch, chosen, ignition, restart):
   monkeypatch.setattr(choices, 'ignition_off', lambda: None if ignition is None else not ignition)
   choices.schedule(A) if chosen else choices.set_ahead(A)
+  signs = []
+  car.remote.during = lambda action: signs.append(car.remote.sign()) if action == 'build' else None
   car.builder.step()
-  assert car.remote.sign() == restart and A in choices.held()
+  assert signs == [restart] and A in choices.held()
 
 
 def test_a_choice_taken_back_no_longer_restarts_the_server(car, monkeypatch):
@@ -397,18 +399,27 @@ def test_a_choice_taken_back_no_longer_restarts_the_server(car, monkeypatch):
 
   def during(action):
     if action == 'build':
-      choices.schedule(None)
+      signs.append(car.remote.sign())
+      choices.schedule(None)  # At the same moment: not what was looked up up to half a second ago.
+      signs.append(car.remote.sign())
   car.remote.during = during
-  call = car.remote.call
-
-  def record(check, action, *args, sign=lambda: b'.', **more):
-    signs.append((action, sign()))
-    result = call(check, action, *args, sign=sign, **more)
-    signs.append((action, sign()))
-    return result
-  car.remote.call = record
   car.builder.step()
-  assert signs[-2:] == [('build', b'r'), ('build', b'.')]
+  assert signs == [b'r', b'.']
+
+
+def test_nor_does_one_that_is_no_longer_wanted(car, monkeypatch):
+  monkeypatch.setattr(choices, 'ignition_off', lambda: False)
+  choices.schedule(A)
+
+  def during(action):
+    if action == 'build':
+      choices.schedule(None)
+      with pytest.raises(subject.Stopped):
+        car.remote.sign()
+      raise subject.Stopped
+  car.remote.during = during
+  car.builder.step()
+  assert A not in choices.held()
 
 
 def test_short_memory_is_tried_again_later(car, monkeypatch):
@@ -458,9 +469,10 @@ def test_a_model_that_waits_is_chosen(car, monkeypatch):
   car.builder.sleep = choose
   car.builder.step()
   assert car.now - chosen[0] <= 1 and json.loads(choices.WORK.read_text())['request'] == choices.read('requested')['id']
-  car.remote.fail = {}
+  car.remote.fail, signs = {}, []
+  car.remote.during = lambda action: signs.append(car.remote.sign()) if action == 'build' else None
   car.builder.step()
-  assert A in choices.held() and car.remote.sign() == b'r' and choices.ahead() == {}
+  assert A in choices.held() and signs == [b'r'] and choices.ahead() == {}
 
 
 def test_what_a_broken_download_left_counts_as_room(car, monkeypatch):

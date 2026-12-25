@@ -53,5 +53,5 @@ async def fill(link, wait=0.):
       _task = asyncio.create_task(_refresh())
   if wait and time.monotonic() - _read_at >= KEPT and _task is not None and not _task.done():
     await asyncio.wait([_task], timeout=wait)
-  if time.monotonic() - _read_at < KEPT:
+  if time.monotonic() - _read_at < KEPT and link.get('device') == _device:  # else another one came while this one was read
     link['health'] = {**health, **orin_health(_value), 'fresh': True}

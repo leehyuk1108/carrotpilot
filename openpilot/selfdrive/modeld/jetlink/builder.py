@@ -126,7 +126,7 @@ class Builder:
   # ---- Whether to go on
 
   def check(self):
-    if self.clock() - self.looked >= .5:
+    if self.looked < 0 or self.clock() - self.looked >= .5:
       self.looked = self.clock()
       jobs, first = choices.jobs(), choices.next_job()
       if jobs and jobs[0][0] == self.job[0]:
@@ -136,6 +136,13 @@ class Builder:
           self.publish()
       elif self.job not in jobs or first[1]:  # The choice comes first as soon as something can be done for it.
         raise Stopped
+
+  def sign(self):
+    """Whether the Jetson may start its model server anew: only for the choice, or while no model can be at work. Looked up anew each
+    time, because the Jetson acts on it at once."""
+    self.looked = -1.
+    self.check()
+    return b'r' if self.job[1] or choices.ignition_off() else b'.'
 
   def near(self):
     return choices.connected() and choices.parked()
@@ -199,9 +206,8 @@ class Builder:
     if not jetson.call('here', sha)['here']:
       jetson.call('receive', sha, row['size'], data=self.blocks(path, row['size']))
     self.say('parse')
-    # When its memory is short the model server has to start anew. Only for the choice, or while no model can be at work.
-    jetson.call('build', sha, said=lambda value: self.say(value['stage'], value['fraction']), timeout=1500,
-                sign=lambda: b'r' if self.job[1] or choices.ignition_off() else b'.')
+    # When its memory is short the model server has to start anew.
+    jetson.call('build', sha, said=lambda value: self.say(value['stage'], value['fraction']), timeout=1500, sign=self.sign)
 
   def make(self):
     sha = self.job[0]

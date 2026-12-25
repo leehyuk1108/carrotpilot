@@ -104,6 +104,29 @@ def test_a_late_answer_of_the_jetson_before_does_not_count(monkeypatch):
   assert asyncio.run(run()) == (41., 41.)
 
 
+def test_nor_does_the_temperature_of_the_next_one_count_for_it(monkeypatch):
+  import threading
+  first, later = threading.Event(), []
+
+  def read():
+    later.append(1)
+    if len(later) == 1:
+      first.wait(5)
+      return 97.
+    return 41.
+  monkeypatch.setattr(J, '_read', read)
+
+  async def run():
+    old, new = link(device='Orin NX'), link(device='Orin Nano')
+    waiting = asyncio.create_task(J.fill(old, wait=2.))
+    await asyncio.sleep(.05)
+    await J.fill(new, wait=2.)
+    first.set()
+    await waiting
+    return old['health']['temp_c'], new['health']['temp_c']
+  assert asyncio.run(run()) == (None, 41.)
+
+
 @pytest.mark.parametrize('value', [None, {}, link(state='waiting'), link(state='loading'), link(active=True), link(fresh=False), link(protocol=2),
                                    link(health=None), link(health={'label': 'MAC', 'severity': 'unknown', 'temp_c': None}),
                                    link(health={'label': 'jetSON', 'severity': 'ok', 'temp_c': 61.}),
