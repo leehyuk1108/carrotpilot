@@ -1385,6 +1385,13 @@ def run_demo(
                 usb_h264_dump,
                 usb_h264_debug,
                 usb_h264_diagnose_interval_s,
+                # Packing on the GPU halves ffmpeg's CPU time per frame.
+                ffmpeg_nv12_input=(
+                    usb_h264_backend != "native"
+                    and h264_portrait_upload
+                    and not usb_h264_test_pattern
+                    and renderer.nv12_pack_available()
+                ),
             )
             profile_stage = time.perf_counter()
             h264_pipeline.start()
@@ -1417,6 +1424,8 @@ def run_demo(
                     f"async_pbo={'on' if h264_async_nv12_input else 'off'} flip_x=on",
                     flush=True,
                 )
+            elif h264_pipeline.ffmpeg_nv12_input:
+                h264_render_nv12_layout = h264_pipeline.ffmpeg_nv12_render_layout()
             if usb_h264_test_pattern:
                 if h264_pipeline.backend_name == "native":
                     raise RuntimeError(
@@ -2050,9 +2059,7 @@ def run_demo(
                     if h264_pipeline is None:
                         raise RuntimeError("H264 USB pipeline is not available")
                     if h264_test_pattern_rgba is None and h264_test_pattern_nv12 is None:
-                        if h264_pipeline.backend_name == "native":
-                            if h264_render_nv12_layout is None:
-                                raise RuntimeError("H264 GPU NV12 render path is missing the native layout")
+                        if h264_render_nv12_layout is not None:
                             stride, y_scanlines, uv_scanlines, uv_offset, input_bytes, render_bytes, _ = h264_render_nv12_layout
                             native_frame_handled = False
                             if h264_dmabuf_nv12_input:

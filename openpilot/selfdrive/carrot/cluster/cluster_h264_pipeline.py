@@ -758,6 +758,7 @@ class H264UsbPipeline:
         dump_path: str,
         debug: bool,
         diagnose_interval_s: float = 0.0,
+        ffmpeg_nv12_input: bool = False,
     ) -> None:
         self.usb_display = usb_display
         self.width = int(width)
@@ -777,6 +778,8 @@ class H264UsbPipeline:
         self.ffmpeg_muxer_name = ""
         self.device_path = device_path
         self.input_format = input_format
+        # 4:2:0 needs even sides; otherwise the ffmpeg backend keeps RGBA input.
+        self.ffmpeg_nv12_input = bool(ffmpeg_nv12_input) and self.width % 2 == 0 and self.height % 2 == 0
         self.slice_max_bytes = max(0, int(slice_max_bytes))
         self.rate_control = rate_control
         self.realtime_priority = realtime_priority
@@ -972,6 +975,7 @@ class H264UsbPipeline:
         print(
             "Starting H264 USB ffmpeg encoder: "
             f"{self.ffmpeg_encoder_name} {self.encoder_width}x{self.encoder_height}@{self.fps} "
+            f"input={'nv12' if self.ffmpeg_nv12_input else 'rgba'} "
             f"bitrate={self.bitrate} gop={self.gop} muxer={self.ffmpeg_muxer_name} "
             "packetize=access-unit "
             f"chunk_ack={'soft' if self.wait_for_ack and self.soft_ack else ('on' if self.wait_for_ack else 'off')}"
@@ -1020,8 +1024,8 @@ class H264UsbPipeline:
             )
         if self._closing:
             raise RuntimeError("H264 USB pipeline is closing")
-        if self._native_handle is not None:
-            raise RuntimeError("native H264 USB pipeline requires NV12 input")
+        if self._native_handle is not None or self.ffmpeg_nv12_input:
+            raise RuntimeError(f"{self.backend_name} H264 USB pipeline requires NV12 input")
 
         if input_size == encoder_size:
             encoder_rgba = rgba
@@ -1029,20 +1033,23 @@ class H264UsbPipeline:
             profile_stage = time.perf_counter()
             encoder_rgba = self._encoder_rgba(rgba, width, height)
             self._add_sample("usb_h264.pad_rgba", profile_stage)
+        self._submit_ffmpeg_frame(encoder_rgba, self.encoder_width * self.encoder_height * 4, "usb_h264.write_rgba")
+
+    def _submit_ffmpeg_frame(self, data: Any, byte_count: int, sample_name: str) -> None:
         proc = self._proc
         if proc is None or proc.stdin is None:
             raise RuntimeError("H264 USB pipeline is not started")
 
         profile_stage = time.perf_counter()
         try:
-            self._write_all(proc.stdin.fileno(), encoder_rgba, self.encoder_width * self.encoder_height * 4)
+            self._write_all(proc.stdin.fileno(), data, byte_count)
         except BrokenPipeError as exc:
             self._set_error(exc)
             raise RuntimeError(self._error_text(f"H264 {self.backend_name} encoder pipe closed")) from exc
         except Exception as exc:
             self._set_error(exc)
             raise
-        self._add_sample("usb_h264.write_rgba", profile_stage)
+        self._add_sample(sample_name, profile_stage)
         self.check_error()
 
     def submit_nv12(self, nv12: Any, width: int, height: int) -> None:
@@ -1054,7 +1061,17 @@ class H264UsbPipeline:
             )
         if self._closing:
             raise RuntimeError("H264 USB pipeline is closing")
+        if self._native_handle is None and self.ffmpeg_nv12_input:
+            self._submit_ffmpeg_frame(nv12, self.ffmpeg_nv12_render_layout()[5], "usb_h264.write_nv12")
+            return
         self._submit_nv12_native(nv12)
+
+    def ffmpeg_nv12_render_layout(self) -> tuple[int, int, int, int, int, int, bool]:
+        """native_nv12_render_layout() for ffmpeg's input: rows padded to the renderer's four-byte packing."""
+        stride = _align_dimension(self.encoder_width, 4)
+        uv_offset = stride * self.encoder_height
+        byte_count = uv_offset + stride * (self.encoder_height // 2)
+        return stride, self.encoder_height, self.encoder_height // 2, uv_offset, byte_count, byte_count, False
 
     def _submit_nv12_native(self, nv12: Any) -> None:
         lib = self._native_lib
@@ -1732,6 +1749,7 @@ class H264UsbPipeline:
         raise RuntimeError("ffmpeg does not provide a usable raw H264 stdout muxer")
 
     def _ffmpeg_command(self, ffmpeg: str, encoder: str, output_muxer: str) -> list[str]:
+        input_width = self.ffmpeg_nv12_render_layout()[0] if self.ffmpeg_nv12_input else self.encoder_width
         command = [
             ffmpeg,
             "-hide_banner",
@@ -1742,13 +1760,14 @@ class H264UsbPipeline:
             "-f",
             "rawvideo",
             "-pix_fmt",
-            "rgba",
+            "nv12" if self.ffmpeg_nv12_input else "rgba",
             "-s:v",
-            f"{self.encoder_width}x{self.encoder_height}",
+            f"{input_width}x{self.encoder_height}",
             "-framerate",
             str(self.fps),
             "-i",
             "pipe:0",
+            *(["-vf", f"crop={self.encoder_width}:{self.encoder_height}:0:0"] if input_width != self.encoder_width else []),
             "-an",
             "-c:v",
             encoder,
@@ -1766,6 +1785,8 @@ class H264UsbPipeline:
             "+low_delay",
         ]
         if encoder == "libx264":
+            # zerolatency cuts every frame into one slice per encoder thread, and x264 ignores slices=1 then. The TURZX
+            # panel falls behind on several unequal slices (see DEFAULT_H264_SLICE_MAX_BYTES), so use one thread.
             command.extend(
                 [
                     "-preset",
@@ -1775,9 +1796,9 @@ class H264UsbPipeline:
                     "-profile:v",
                     "baseline",
                     "-pix_fmt",
-                    "yuv420p",
+                    "nv12" if self.ffmpeg_nv12_input else "yuv420p",
                     "-x264-params",
-                    f"keyint={self.gop}:min-keyint={self.gop}:scenecut=0:repeat-headers=1",
+                    f"keyint={self.gop}:min-keyint={self.gop}:scenecut=0:repeat-headers=1:threads=1",
                 ]
             )
         elif encoder == "h264_v4l2m2m":
@@ -2178,7 +2199,7 @@ class H264UsbPipeline:
         view = memoryview(data)
         if view.nbytes < byte_count:
             raise RuntimeError(
-                f"H264 ffmpeg RGBA input is {view.nbytes} bytes, expected at least {byte_count}"
+                f"H264 ffmpeg input is {view.nbytes} bytes, expected at least {byte_count}"
             )
 
         offset = 0

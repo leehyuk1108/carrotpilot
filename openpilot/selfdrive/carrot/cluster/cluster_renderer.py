@@ -10,6 +10,7 @@ import base64
 import binascii
 import math
 import os
+import re
 import time
 import traceback
 from pathlib import Path
@@ -556,6 +557,19 @@ void main() {
     }
 }
 """
+# rlGetVersion() values of raylib's desktop core-profile builds (OpenGL 3.3 and 4.3).
+RAYLIB_DESKTOP_CORE_GL_VERSIONS = (3, 4)
+
+
+def desktop_core_glsl(source: str, *, vertex: bool) -> str:
+    """A GLSL ES 1.00 shader rewritten for a desktop core profile, which has no attribute/varying/gl_FragColor."""
+    source = re.sub(r"\battribute\b", "in", source)
+    source = re.sub(r"\bvarying\b", "out" if vertex else "in", source)
+    source = re.sub(r"\btexture2D\b", "texture", source)
+    source = re.sub(r"\bgl_FragColor\b", "finalColor", source)
+    return "#version 330\n" + ("" if vertex else "out vec4 finalColor;\n") + source
+
+
 NAVI_YUV420_FRAGMENT_SHADER = """
 #ifdef GL_ES
 precision mediump float;
@@ -3125,7 +3139,11 @@ class ClusterUiRenderer(ScreensDrawMixin, ReverseDrawMixin, Layout3DrawMixin, La
     def _get_nv12_pack_shader(self):
         if self._nv12_pack_shader is None:
             profile_stage = self._profile_start()
-            self._nv12_pack_shader = rl.load_shader_from_memory(NV12_PACK_VERTEX_SHADER, NV12_PACK_FRAGMENT_SHADER)
+            vertex_shader, fragment_shader = NV12_PACK_VERTEX_SHADER, NV12_PACK_FRAGMENT_SHADER
+            if rl.rl_get_version() in RAYLIB_DESKTOP_CORE_GL_VERSIONS:
+                vertex_shader = desktop_core_glsl(vertex_shader, vertex=True)
+                fragment_shader = desktop_core_glsl(fragment_shader, vertex=False)
+            self._nv12_pack_shader = rl.load_shader_from_memory(vertex_shader, fragment_shader)
             self._profile_add("render_to_nv12.load_pack_shader", profile_stage)
             if not rl.is_shader_valid(self._nv12_pack_shader):
                 raise RuntimeError("failed to load NV12 pack shader")
@@ -3136,6 +3154,17 @@ class ClusterUiRenderer(ScreensDrawMixin, ReverseDrawMixin, Layout3DrawMixin, La
                 "flipX": rl.get_shader_location(self._nv12_pack_shader, "flipX"),
             }
         return self._nv12_pack_shader
+
+    def nv12_pack_available(self) -> bool:
+        """Whether this GPU can pack frames as NV12 (render_to_nv12_buffer)."""
+        self.open(hidden=self.hidden)
+        try:
+            self._get_nv12_pack_shader()
+        except RuntimeError as exc:
+            print(f"Cluster NV12 packing unavailable: {exc}", flush=True)
+            return False
+        # raylib swaps in its default shader for a stage that failed to compile; that one has none of these.
+        return all(location >= 0 for location in self._nv12_pack_shader_locations.values())
 
     def _render_nv12_pack_plane(
         self,

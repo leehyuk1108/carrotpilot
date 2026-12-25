@@ -6,9 +6,12 @@ import importlib
 import os
 from pathlib import Path
 import queue
+import re
+import shutil
 import sys
 import types
 
+import numpy as np
 import pytest
 
 
@@ -299,6 +302,121 @@ def test_native_h264_sends_one_slice_per_frame_by_default():
   # The TURZX panel falls behind on the encoder's byte-capped slices for layouts 1 and 3 (its decode queue grew
   # ~2 frames per 3 sent); with one slice per frame it keeps up in every layout.
   assert DEFAULT_H264_SLICE_MAX_BYTES == 0
+
+
+def _ffmpeg_with_x264() -> str | None:
+  path = shutil.which("ffmpeg")
+  if path is None:
+    try:
+      import imageio_ffmpeg
+      path = imageio_ffmpeg.get_ffmpeg_exe()
+    except (ImportError, RuntimeError):
+      return None
+  encoders = subprocess.run([path, "-hide_banner", "-encoders"], capture_output=True, text=True, check=False).stdout
+  return path if "libx264" in encoders else None
+
+
+class _FakePanel:
+  profile_enabled = False
+
+  def __init__(self):
+    self.chunks = []
+
+  def start_h264_stream(self, _requested):
+    return 202752
+
+  def stop_h264_stream(self):
+    pass
+
+  def send_h264_chunk(self, chunk, **_kwargs):
+    self.chunks.append(bytes(chunk))
+
+
+def _new_ffmpeg_pipeline(panel, *, nv12: bool, width=462, height=1920, ffmpeg="ffmpeg") -> H264UsbPipeline:
+  return H264UsbPipeline(
+    usb_display=panel, width=width, height=height, encoder_align=16, fps=30, bitrate="7M", gop=1, backend="ffmpeg",
+    library_path="", ffmpeg_path=ffmpeg, ffmpeg_encoder="libx264", device_path="", input_format="nv12",
+    slice_max_bytes=0, rate_control="vbr-cfr", realtime_priority=False, requested_chunk_size=0, wait_for_ack=False,
+    soft_ack=False, dump_path="", debug=False, ffmpeg_nv12_input=nv12,
+  )
+
+
+@pytest.mark.parametrize("nv12", (False, True))
+def test_ffmpeg_x264_runs_one_thread_for_one_slice(nv12):
+  command = _new_ffmpeg_pipeline(_FakePanel(), nv12=nv12)._ffmpeg_command("ffmpeg", "libx264", "h264")
+  assert "threads=1" in command[command.index("-x264-params") + 1].split(":")
+  assert command[command.index("-pix_fmt") + 1] == ("nv12" if nv12 else "rgba")
+  assert command[command.index("-s:v") + 1] == ("464x1920" if nv12 else "462x1920")
+  assert ("-vf" in command) == nv12
+
+
+def test_ffmpeg_keeps_rgba_input_for_an_odd_sized_frame():
+  pipeline = _new_ffmpeg_pipeline(_FakePanel(), nv12=True, width=461)
+  assert not pipeline.ffmpeg_nv12_input
+  assert "rgba" in pipeline._ffmpeg_command("ffmpeg", "libx264", "h264")
+
+
+@pytest.mark.parametrize("nv12", (False, True))
+def test_ffmpeg_h264_sends_one_slice_per_frame(nv12):
+  """The Jetson path. x264's zerolatency tune cut each frame into one slice per CPU core, six there."""
+  ffmpeg = _ffmpeg_with_x264()
+  if ffmpeg is None:
+    pytest.skip("needs an ffmpeg with libx264")
+  panel = _FakePanel()
+  pipeline = _new_ffmpeg_pipeline(panel, nv12=nv12, ffmpeg=ffmpeg)
+  frames = 12
+  size = 464 * 1920 * 3 // 2 if nv12 else 462 * 1920 * 4
+  pattern = bytes(range(256)) * (size // 256 + 1)
+  pipeline.start()
+  try:
+    for index in range(frames):
+      frame = pattern[index:index + size]
+      if nv12:
+        pipeline.submit_nv12(frame, 462, 1920)
+      else:
+        pipeline.submit_rgba(frame, 462, 1920)
+  finally:
+    pipeline.close()
+  stream = b"".join(panel.chunks)
+  units = [stream[match.end()] & 0x1F for match in re.finditer(b"\x00\x00\x01", stream)]
+  assert units.count(7) >= frames - 1
+  assert units.count(5) == units.count(7) and units.count(1) == 0
+
+
+@pytest.mark.skipif(os.environ.get("CLUSTER_RENDER_TESTS") != "1", reason="needs a GL window; set CLUSTER_RENDER_TESTS=1")
+def test_nv12_frame_matches_the_rgba_frame():
+  """What the GPU packs for the encoder is the picture the RGBA path sends: same way round, same BT.601 colours."""
+  renderer = ClusterUiRenderer(1920, 462)
+  renderer.set_display_layout(3)
+  renderer._l2_now = lambda: 100.0
+  pipeline = _new_ffmpeg_pipeline(_FakePanel(), nv12=True)
+  stride, y_rows, uv_rows, uv_offset, _, byte_count, _ = pipeline.ffmpeg_nv12_render_layout()
+  try:
+    renderer.open(hidden=True)
+    assert renderer.nv12_pack_available()
+    for _ in range(20):  # past the first-frame easing
+      with renderer.render_to_rgba_buffer(standby_state(), portrait_upload=True, output_width=462, output_height=1920) as (data, width, height):
+        rgba = np.frombuffer(bytes(data), np.uint8).reshape(height, width, 4)[..., :3].astype(float)
+    with renderer.render_to_nv12_buffer(standby_state(), 462, 1920, stride, y_rows, uv_rows, uv_offset, byte_count, flip_x=True) as data:
+      nv12 = np.frombuffer(bytes(data), np.uint8)
+  finally:
+    renderer.close()
+  luma = nv12[:uv_offset].reshape(1920, stride)[:, :462]
+  chroma = nv12[uv_offset:].reshape(960, stride)[:, :462].reshape(960, 231, 2)
+  mean = rgba.reshape(960, 2, 231, 2, 3).mean(axis=(1, 3))
+  assert rgba.std() > 5
+  assert np.abs(luma - (16 + rgba @ (0.256788, 0.504129, 0.097906))).max() < 2
+  assert np.abs(chroma[..., 0] - (128 + mean @ (-0.148223, -0.290993, 0.439216))).max() < 2
+  assert np.abs(chroma[..., 1] - (128 + mean @ (0.439216, -0.367788, -0.071427))).max() < 2
+
+
+def test_desktop_core_glsl_leaves_no_removed_names():
+  vertex = cluster_renderer.desktop_core_glsl(cluster_renderer.NV12_PACK_VERTEX_SHADER, vertex=True)
+  fragment = cluster_renderer.desktop_core_glsl(cluster_renderer.NV12_PACK_FRAGMENT_SHADER, vertex=False)
+  for source in (vertex, fragment):
+    assert source.startswith("#version 330\n")
+    assert not re.search(r"\b(attribute|varying|texture2D|gl_FragColor)\b", source)
+  assert "out vec2 fragTexCoord" in vertex and "in vec2 fragTexCoord" in fragment
 
 
 def test_cluster_hud_mode_two_has_no_usb_product_mapping():

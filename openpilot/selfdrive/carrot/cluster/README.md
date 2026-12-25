@@ -211,7 +211,12 @@ evenly. Layouts 1 and 3 split into a few slices of very unequal size, the panel
 showed about every second frame, and the queue grew by 90-230 frames in 35-65 s
 (about 20 s behind) until it flushed. While driving this looked like stutter and
 break-up. 2048 and 1024 grew faster. With one slice the queue stayed at 1 in all
-three layouts, so one slice is the default. The
+three layouts, so one slice is the default. The ffmpeg/libx264 path (the Jetson) also
+sends one slice since 12/25: `-tune zerolatency` cuts each frame into one slice per
+encoder thread, which was six slices of 2.2-6.9 KB there, and x264 ignores `slices=1`
+then, so it runs with `threads=1`. To fit 30 fps on one thread its input is NV12
+packed on the GPU instead of RGBA (about half the CPU time per frame); RGBA stays as
+the fallback when the pack shader is unavailable. The
 hardware V4L2 rate-control default remains `--usb-h264-rate-control vbr-cfr`;
 `cbr-cfr` made frequent small blocks and `--usb-h264-realtime-priority` landed
 between VBR-CFR and CBR-CFR, so keep both off for normal tests. The
