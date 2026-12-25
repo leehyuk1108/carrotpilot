@@ -40,7 +40,7 @@ def test_notices_do_not_shake_the_seat(alert):
 
 
 @pytest.mark.parametrize(('alert', 'colored'), [
-  ('fcw/permanent', True), ('accFaulted/immediateDisable', True), ('belowSteerSpeed/warning', True), ('steerTempUnavailable/softDisable', True),
+  ('fcw/permanent', True), ('accFaulted/immediateDisable', True), ('steerTempUnavailable/softDisable', True),
   ('phoneLeadClosing/warning', True), ('driverDistracted2/permanent', True), ('somethingNew/permanent', True),
   ('radarStationaryLead/warning', False), ('leadDeparting/permanent', False), ('greenLight/permanent', False)])   # 색 없이 떠도 울리는 것
 def test_colored_and_go_alerts_shake_both_sides_once(alert, colored):
@@ -49,6 +49,17 @@ def test_colored_and_go_alerts_shake_both_sides_once(alert, colored):
   assert r.go(1) + r.go(1, alert, colored=colored) == []            # 깜빡 사라졌다 다시 뜬 같은 알림
   assert r.go(4) + r.go(1, alert, colored=colored) == [BOTH]
   assert Road().go(5, alert, shown=False, colored=colored) == []
+
+
+@pytest.mark.parametrize(('lane_side', 'shake'), [(LEFT, LEFT), (RIGHT, RIGHT), (0, BOTH)])
+def test_too_slow_to_steer_is_quiet_until_the_car_nears_a_line(lane_side, shake):
+  """조향이 꺼졌다는 알림에는 조용하고, 그대로 차선을 벗어나려 하면 그쪽(모르면 양쪽)이 한 번 울린다."""
+  r = Road()
+  slow, line = dict(alert='belowSteerSpeed/warning', colored=True), dict(alert='lowSpeedLaneDeparture/permanent', colored=True)
+  assert r.go(20, **slow) == []
+  assert r.go(1.5, **line, lane_side=lane_side) == [shake]
+  assert r.go(20, **slow) == []
+  assert r.go(1.5, **line, lane_side=lane_side) == [shake]
 
 
 @pytest.mark.parametrize(('status', 'colored'), [('normal', False), ('userPrompt', True), ('critical', True)])
@@ -76,7 +87,7 @@ def test_the_color_comes_from_the_alert_on_the_screen(status, colored):
 def test_the_names_exist_in_openpilot():
   """이름이 바뀌면 조용히 안 울리게 되므로, 알림 목록에 정말 있는 이름인지 본다."""
   events = (Path(b1.__file__).parents[1] / 'selfdrived' / 'events.py').read_text(encoding='utf-8')
-  for name in b1.ALSO_ALERTS | b1.SIDE_ALERTS:
+  for name in b1.ALSO_ALERTS | b1.QUIET_ALERTS | b1.SIDE_ALERTS:
     assert f'EventName.{name}: {{' in events, name
 
 

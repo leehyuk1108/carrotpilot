@@ -3,6 +3,7 @@
 
 시트 진동:
 - 양쪽은 화면에 주황색이나 빨간색으로 뜨는 경고(alertStatus userPrompt, critical)와 ALSO_ALERTS(전방 물체, 앞차 출발, 초록불)에 울린다.
+  느려서 조향이 꺼졌다는 주황색 알림(QUIET_ALERTS)만 뺀다. 그때 차선을 벗어나려 하면 저속 차선 알림이 울린다.
   후진, 신호 정지, 차선 변경 대기 같은 색 없는 안내는 울리지 않는다. 모두 울렸더니 정신없다고 했다(차 주인, 2026-12-25).
 - 차선 이탈(driverAssistance, 저속 차선 알림)과, 옆 차가 감지되는데 그쪽 깜빡이가 켜진 때는 그쪽만 울린다. 비상등은 치지 않는다.
   같은 일로 뜨는 화면 알림(ldw, laneChangeBlocked 등)이 또 울리지 않는다.
@@ -57,6 +58,7 @@ LANE_ALERTS = {'ldw', 'lowSpeedLaneDeparture'}
 SIDE_ALERTS = LANE_ALERTS | {'laneChangeBlocked', 'laneChangeFastCar', 'laneChangeBsmAbort'}
 # 색 없이 떠도 양쪽을 울릴 알림. 앞차 출발과 초록불은 정차 한 번에 한 번만 뜬다(selfdrived stop_depart_notice). 차 주인 요청, 2026-12-25
 ALSO_ALERTS = {'radarStationaryLead', 'leadDeparting', 'greenLight'}
+QUIET_ALERTS = {'belowSteerSpeed'}   # 막히는 길에서 느려질 때마다 뜬다(차 주인 요청, 2026-12-25)
 
 
 class SeatRules:
@@ -88,7 +90,7 @@ class SeatRules:
     if alert:
       self.alert_at[alert] = t
     name = alert.split('/')[0]
-    if fresh and name not in SIDE_ALERTS and (colored or name in ALSO_ALERTS):
+    if fresh and name not in SIDE_ALERTS | QUIET_ALERTS and (colored or name in ALSO_ALERTS):
       return BOTH
     if not side and fresh and name in SIDE_ALERTS and t - self.sided_at > SAME_CAUSE_S:
       sides = [depart, (lane_side == LEFT, lane_side == RIGHT)] if name in LANE_ALERTS else [(blink[0] and near[0], blink[1] and near[1]), blink]
