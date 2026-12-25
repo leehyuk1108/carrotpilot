@@ -66,7 +66,7 @@ const PEDAL_CAL_SVG = {
   done: `<circle class="pc-wave" cx="120" cy="120" r="58" />${pedalCalSymbol("checkmark.circle.fill", 120, 120, 118, "pc-pop pc-accent")}`,
 };
 
-const pedalCal = { value: null, timer: null, loading: false, acting: false, failure: "", asked: null, round: 0, scene: "", step: "", lost: 0 };
+const pedalCal = { value: null, timer: null, loading: false, acting: false, failure: "", asked: null, posting: null, round: 0, scene: "", step: "", lost: 0 };
 const pedalCalNode = (id) => document.getElementById(id);
 
 function pedalCalText(key, fallback = "", vars = null) {
@@ -176,7 +176,7 @@ function pedalCalView(value, failure = "", lost = false) {
       view.next = pedalCalText("new_pedal_yes");
     } else if (confirm) view.next = pedalCalText(write ? "write_again" : "check_again"), view.note = error.again ? "" : erase;
     if (error.again) view.action = "again";
-    if (value.touched && PEDAL_CAL_STUCK.includes(code)) view.note = pedalCalText("way_out");   // its own firmware is gone
+    if (value.touched && PEDAL_CAL_STUCK.includes(code)) view.note = [pedalCalText("way_out"), view.note].filter(Boolean).join("\n\n");   // its own firmware is gone
   }
   if (failure) view.note = pedalCalReason(failure);   // the question stays
   return view;
@@ -291,18 +291,23 @@ async function refreshPedalCal() {
 async function actPedalCal(action, more = {}, turn = pedalCal.value.turn) {
   if (pedalCal.acting) return;
   const asked = [action, more, turn];   // for the page that is shown now, however late the answer is
-  Object.assign(pedalCal, { acting: true, failure: "", asked, loading: false, round: pedalCal.round + 1 });
+  const round = pedalCal.round + 1;
+  let failure = "";
+  let answered;
+  Object.assign(pedalCal, { acting: true, failure, asked, loading: false, round, posting: new Promise((resolve) => { answered = resolve; }) });
   renderPedalCal();
   try {
     await pedalCalAnswer(requestJson(PEDAL_CAL_API, { method: "POST", headers: { "Content-Type": "application/json", "X-HL-CSRF": pedalCal.value.csrf }, body: JSON.stringify({ action, turn, ...more }) }));
   } catch (error) {
-    pedalCal.failure = error.payload?.code || "unexpected";
-    if (pedalCal.failure === "step" || !error.payload || pedalCal.asked !== asked) pedalCal.failure = "";   // it went on meanwhile, or nobody answered: the next look shows it
-  } finally {
-    Object.assign(pedalCal, { acting: false, loading: false, round: pedalCal.round + 1 });
-    renderPedalCal();
-    refreshPedalCal();
+    const code = error.payload?.code || "unexpected";
+    if (error.payload && code !== "step" && pedalCal.asked === asked) failure = code;   // else it went on meanwhile, or nobody answered: the next look shows it
   }
+  pedalCal.acting = false;
+  answered();
+  if (round !== pedalCal.round) return;   // it is being opened again
+  Object.assign(pedalCal, { failure, loading: false, round: round + 1 });
+  renderPedalCal();
+  refreshPedalCal();
 }
 
 /* Whether it opened. Of two presses only the later one does. */
@@ -310,6 +315,7 @@ async function openPedalCal() {
   const dialog = pedalCalNode("pedalCal");
   const round = pedalCal.round + 1;
   Object.assign(pedalCal, { failure: "", asked: null, loading: false, round, step: "", lost: 0 });
+  if (pedalCal.acting) await pedalCal.posting;   // what was pressed before counts first
   const value = await getJson(PEDAL_CAL_API).catch(() => null);
   if (!value || round !== pedalCal.round) return false;
   pedalCal.value = value.step === "done" ? { ...value, step: "intro", index: 0 } : value;

@@ -192,10 +192,11 @@ test("a refusal that comes late says nothing about the page that is shown by the
     if (reopen) {
       ui.element("btnPedalCalClose").onclick();
       ui.log.reply = { ...pending, turn: 43, step: "check_rest", confirm: false, error: { code: "replug" } };
-      await ui.open();
+      ui.element("btnPedalCal").onclick();   // waits for what was pressed
     } else await ui.show({ ...pending, turn: 43, step: "check_rest", confirm: false, error: { code: "replug" } });
     refuse();
     await pressed;
+    await ui.settle();
     await ui.settle();
     assert.deepEqual([ui.text("pedalCalTitle"), ui.text("btnPedalCalNext")], ["방금 구운 콤마 페달 그대로인가요?", "네, 그대로예요"]);
     ui.context.requestJson = post;
@@ -263,11 +264,42 @@ test("of two presses only the later one opens it", async () => {
   assert.deepEqual(ui.log.posts.map((post) => post[2].kept), ["B"]);
 });
 
+test("what was pressed before counts first when another one is put back", async () => {
+  const ui = page({ ...BASE, step: "intro" });
+  const { requestJson } = ui.context;
+  const answers = [];
+  ui.context.requestJson = (url, options) => new Promise((resolve) => {
+    answers.push(() => {
+      ui.log.reply = { ...BASE, step: "power_pedal", index: 1, total: 6, confirm: true, turn: ui.log.reply.turn + 1, restore: JSON.parse(options.body).kept };
+      resolve(requestJson(url, options));
+    });
+  });
+  const wait = async () => { for (let time = 0; time < 5; time++) await ui.settle(); };
+  ui.context.restorePedalCal("A", "");
+  await wait();
+  ui.element("btnPedalCalClose").onclick();
+  ui.context.restorePedalCal("B", "");
+  await wait();
+  assert.equal(answers.length, 1);
+  answers[0]();
+  await wait();
+  assert.equal(answers.length, 2);
+  answers[1]();
+  await wait();
+  assert.deepEqual(ui.log.posts.map((post) => [post[2].kept, post[2].turn]), [["A", 41], ["B", 42]]);
+  assert.match(ui.text("pedalCalNote"), /date B/);
+  assert.equal(ui.element("btnPedalCalNext").disabled, false);
+});
+
 test("whatever goes wrong, a button that flashes says what it erases, or does nothing", async () => {
   const broken = page(at("measure", { error: { code: "storage" } }));
   await broken.open();
   assert.equal(broken.text("btnPedalCalNext"), "다시 굽기");
   assert.match(broken.text("pedalCalNote"), /지워지고/);
+  await broken.show(at("measure", { touched: true, error: { code: "silent" } }));
+  assert.match(broken.text("pedalCalNote"), /콤마 페달을 뺀 다음[^]*지워지고/);
+  await broken.show({ ...BASE, step: "power_pedal", index: 1, total: 6, restore: 5, confirm: true, touched: true, error: { code: "pedal_absent" } });
+  assert.match(broken.text("pedalCalNote"), /콤마 페달을 뺀 다음[^]*date 5.*지워져요/);
   for (const refused of [false, true]) {
     const ui = page({ ...BASE, step: "power_pedal", index: 1, total: 6, restore: 5, confirm: true });
     await ui.open();

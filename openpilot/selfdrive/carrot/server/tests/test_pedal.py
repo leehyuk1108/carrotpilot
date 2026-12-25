@@ -255,9 +255,10 @@ def test_what_is_kept_is_listed_for_this_car_the_newest_first(comma, monkeypatch
   names, was = [], {'image': 'fitted', 'state': 'done'}
   def keep(session):
     pedal.pedal_flash.write(pedal.pedal_flash.RECORD, was)
-    assert pedal.pedal_flash.compared(was, None, session)
-    pedal.pedal_flash.prune(session['car'])
-    return pedal.pedal_flash.read(pedal.pedal_flash.RECORD)['kept']
+    name = pedal.pedal_flash.compared(was, None, session)
+    assert name == pedal.pedal_flash.read(pedal.pedal_flash.RECORD)['kept']
+    pedal.pedal_flash.prune(session['car'], name)
+    return name
   for number in range(7):
     clock[0] += 60
     session = {'car': 'other' if number == 0 else 'mine', 'fit': {'tables': [[number], [0]], 'out': {}}, 'stock': {}, 'check': {'rest': {'x': [600., 300.]}}}

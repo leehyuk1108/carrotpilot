@@ -9,7 +9,7 @@ A finished one is kept (pedal_flash.keep). To put it back it is flashed again an
 """
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 import hmac
 import json
 import os
@@ -334,11 +334,12 @@ class Calibration:
               if following == 'done':
                 self.data['touched'] = False
                 back = self.data.get('restore')
-                if not pedal_flash.compared(self.record, back['name'] if back else None, self.data):
+                name = pedal_flash.compared(self.record, back['name'] if back else None, self.data)
+                if not name:
                   raise self.over('replaced', RESTORE[0] if back else 'measure')
               self.save()
               if following == 'done':
-                pedal_flash.prune(self.data['car'])
+                pedal_flash.prune(self.data['car'], name)
             except CalError:
               self.data = was
               raise
@@ -836,12 +837,14 @@ class Calibration:
     except Exception:
       if pedal_flash.read(pedal_flash.RECORD) == before:   # it notes there what it is about to erase
         self.data['touched'] = touched
-        self.save()
+        with suppress(OSError):   # the first reason is the one to say, and the next button saves it too
+          self.save()
       raise
     self.show = {'phase': 'back'}
-    # The flasher heard the pedal until then. The C++ pandad is back a tenth of a second later, so this is no different from any other silence.
-    self.heard, self.same = status['updated'], 'raw' if key == pedal_cal.MEASURE else 'check'
-    start, self.pedal_at, self.buses, self.bus = self.heard, 0., {}, None
+    # From where the flasher heard it last, or not at all if it was off since its new firmware began. Until the C++ pandad is back
+    # nobody hears it. That took 0.7 s when a pedal was flashed on a comma 4.
+    self.heard, self.same = status.get('heard') or 0., 'raw' if key == pedal_cal.MEASURE else 'check'
+    start, self.pedal_at, self.buses, self.bus = status['updated'], 0., {}, None
     while not (self.pedal_at and not pedal_flash.blocked(self.car, time.monotonic()) and pedal_cal.car_mark(self.car)):
       self.lend()
       self.look([frame for frame in self.eyes.frames(READ_S).result() if frame[0] >= start])

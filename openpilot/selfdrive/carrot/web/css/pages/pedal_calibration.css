@@ -50,7 +50,7 @@
 .pedal-cal__words h2 { margin: 0; font-size: 25px; line-height: 1.3; font-weight: 700; letter-spacing: -.02em; word-break: keep-all; text-wrap: balance; }
 .pedal-cal__words p { margin: 10px 0 0; font-size: 16px; line-height: 1.55; color: var(--pc-soft); word-break: keep-all; text-wrap: pretty; white-space: pre-line; }
 .pedal-cal__words .pedal-cal__note:empty { display: none; }
-.pedal-cal__words .pedal-cal__note { font-weight: 600; color: var(--pc-accent); }
+.pedal-cal__words .pedal-cal__note { font-weight: 600; color: var(--pc-accent); white-space: pre-line; }
 .pedal-cal__list { display: grid; gap: 8px; margin: 16px auto 0; padding: 0; max-width: 340px; list-style: none; text-align: left; }
 .pedal-cal__list[hidden] { display: none; }
 .pedal-cal__list li { position: relative; padding-left: 20px; font-size: 15px; line-height: 1.5; word-break: keep-all; }

@@ -167,24 +167,29 @@ def test_half_a_vin_is_none(vin):
 def test_flash(key):
   pedal, code, order = Pedal(), pedal_flash.load(key), []
   pedal.car = lambda: car(vin=BOLT_EUV if key == 'bolt-2022' else TRAVERSE)
-  tracks = pedal_flash.flash(pedal, key, lambda stage, percent=None: order.append(stage), lambda state: order.append((state, pedal.app)))
-  assert pedal.app == code and tracks == [617, 305] and pedal.erased == [1]
+  found = pedal_flash.flash(pedal, key, lambda stage, percent=None: order.append(stage), lambda state: order.append((state, pedal.app)))
+  assert pedal.app == code and found['tracks'] == [617, 305] and found['heard'] and pedal.erased == [1]
   assert list(dict.fromkeys(order)) == ['find', ('unfinished', OLD), 'write', 'check', ('done', code)]
 
 
-@pytest.mark.parametrize('seconds, code', [(1.5, None), (2.65, 'silent')])
-def test_a_pedal_that_is_off_again_right_after_its_flash_is_not_done(clock, seconds, code):
+@pytest.mark.parametrize('seconds', (0., 1.5, 2.65))
+@pytest.mark.parametrize('after', (1, 8, 60))
+def test_it_says_when_it_heard_the_pedal_last(clock, seconds, after):
+  """And that it did not, when the pedal was off since its new firmware began: before its first word, or later."""
   class Off(Pedal):
-    heard = 0
+    reads, last = 0, 0.
     def can_recv(self):
       if self.erased and not self.loader:
-        self.heard += 1
-        if self.heard == 8:
+        self.reads += 1
+        if self.reads == after:
           clock.now += seconds
-          self.index -= 1    # the count goes on as if nothing had been
+          self.index -= after > 1    # the count goes on as if nothing had been
+        self.last = clock.now
       return super().can_recv()
-  status, record = run(Off())
-  assert (status.get('code'), record['state']) == (code, 'unfinished' if code else 'done')
+  pedal = Off()
+  status, record = run(pedal)
+  assert (status['state'], record['state']) == ('done', 'done')
+  assert status['heard'] == (0. if seconds > 2. else pytest.approx(pedal.last, abs=.01))
 
 
 def test_a_request_that_could_not_be_written_is_not_waited_for(monkeypatch):

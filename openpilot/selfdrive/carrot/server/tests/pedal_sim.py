@@ -131,7 +131,7 @@ class Car:
     self.flashed.append(key)
     self.silent = False
     pedal_flash.write(pedal_flash.RECORD, {'image': key, 'state': 'done', 'car': pedal_cal.session().get('car')})
-    pedal_flash.report('done', state='done', image=key)
+    pedal_flash.report('done', state='done', image=key, heard=time.monotonic())
 
 
 class Dongle:

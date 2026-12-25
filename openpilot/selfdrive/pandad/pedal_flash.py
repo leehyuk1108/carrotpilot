@@ -53,7 +53,7 @@ FRESH_S = 0.5         # they come 40 and 80 times a second
 REST_S = 3.           # until the foot is off the pedal
 REST_HOLD_S = 0.6     # that long, in every frame: right after the power came, any pedal passes there on its way up
 REST_GAP_S = 0.2      # and nobody knows what it gave in a longer silence
-QUIET_S = 2.          # nor, once it runs again, whether it is still the same one after that
+QUIET_S = 2.          # nor whether it is still the same one, when it was that long silent after the flash
 SAME_REST = 0.06      # of what the pedal gives at rest: more off, and it is another one
 ENGINE_RPM = 100
 BL_IN, BL_OUT = 1, 2
@@ -168,39 +168,45 @@ def kept(car=None):
 
 
 def keep(session):
-  """Notes a finished calibration, so that its firmware can be put back later. Returns its name."""
+  """Notes a finished calibration, so that its firmware can be put back later. Returns its name, and whether it was not there yet."""
   value = {'car': session['car'], 'fit': {**session['fit'], 'rest': max(session['check']['rest']['x'])}, 'stock': session['stock'],
            'low_first': bool(session.get('low_first'))}
   value |= {'version': 1, 'name': digest(value), 'at': int(time.time())}  # noqa: TID251 - shown as a date
   KEPT.mkdir(parents=True, exist_ok=True)
-  if value['name'] not in [other['name'] for other in kept()]:
-    write(KEPT / f"{value['name']}.json", value, sync=True)
-  return value['name']
+  path, new = KEPT / f"{value['name']}.json", False
+  try:
+    path.read_text()   # what cannot be read is not written over
+  except FileNotFoundError:
+    new = True
+  if new or value['name'] not in [other['name'] for other in kept()]:
+    write(path, value, sync=True)
+  return value['name'], new
 
 
 def compared(was, name, session):
   """Notes that the pedal gives what the stock one does. was: the record of the flash it was compared after, which has to be the last
-  one still. name: of the kept one that it was, or None for a new one, which is kept from now on."""
+  one still. name: of the kept one that it was, or None for a new one, which is kept from now on. Returns its name, or None."""
   with locked():
     if request() or busy() or read(RECORD) != was:
-      return False
-    had = {path.stem for path in KEPT.glob('*.json')}
-    if not name:   # or that flash was compared before
-      name = was['kept'] if was.get('kept') in [value['name'] for value in kept()] else keep(session)
+      return None
+    new = False
+    if not name and was.get('kept') in [value['name'] for value in kept()]:
+      name = was['kept']   # that flash was compared before
+    if not name:
+      name, new = keep(session)
     try:
       write(RECORD, {**was, 'checked': True, 'kept': name}, sync=True)
     except OSError:
-      if name not in had:   # it is not done
+      if new:   # it is not done
         (KEPT / f'{name}.json').unlink(missing_ok=True)
       raise
-  return True
+  return name
 
 
-def prune(car):
-  """Only the last few stay, once everything about the newest is noted."""
+def prune(car, name):
+  """Only the last few stay next to the one of that name, once everything about it is noted."""
   with suppress(OSError), locked():
-    last = (read(RECORD) or {}).get('kept')
-    for old in [value for value in kept(car) if value['name'] != last][KEEP - 1:]:   # the clock may be wrong
+    for old in [value for value in kept(car) if value['name'] != name][KEEP - 1:]:   # the clock may be wrong
       (KEPT / f"{old['name']}.json").unlink(missing_ok=True)
 
 
@@ -308,7 +314,7 @@ def other_rest(now, then):
 class Link:
   def __init__(self, panda, bus=0):
     self.panda, self.bus = panda, bus
-    self.beat = 0.
+    self.beat = self.heard = 0.
     self.empty = float('-inf')         # what the panda still has came after this
     self.queue = []
     self.car = {}
@@ -462,16 +468,18 @@ class Link:
 
   def sensors(self, skip=60, count=20, timeout=8.):
     """Both tracks as the restarted pedal reports them, past its averaging. Its state is not 0 while nobody commands it."""
-    end = time.monotonic() + timeout
-    values, last, heard = [], None, None
+    self.heard, quiet = time.monotonic(), False   # it was just told to start
+    end = self.heard + timeout
+    values, last = [], None
     while len(values) < skip + count:
       data = self.frame(SENSOR, max(0., end - time.monotonic()))
-      if heard and time.monotonic() - heard > QUIET_S:   # it was off again, and nobody knows whether that is still the same one
-        raise LinkLost('quiet')
-      heard = time.monotonic()
+      quiet = quiet or time.monotonic() - self.heard > QUIET_S
+      self.heard = time.monotonic()
       if last is not None and data[4] & 15 == (last + 1) & 15:   # counts up while the app really runs
         values.append(struct.unpack('>HH', data[:4]))
       last = data[4] & 15
+    if quiet:
+      self.heard = 0.
     return [sorted(value[track] for value in values[skip:])[count // 2] for track in (0, 1)]
 
 
@@ -490,9 +498,9 @@ def silence(panda):
 
 
 def flash(panda, key, tell=lambda stage, percent=None: None, mark=lambda state: None, late=float('inf'), job=None):
-  """Returns the two tracks after the flash. mark() gets 'unfinished' before the pedal is touched, '' when the old app runs
-  again after all, and once the new one runs 'done', or 'loose' without the accelerator on it. After the time late no flash
-  begins any more. job: what was asked for."""
+  """Returns the two 'tracks' after the flash, and when the pedal was 'heard' last, 0 if it was silent in between. mark() gets
+  'unfinished' before the pedal is touched, '' when the old app runs again after all, and once the new one runs 'done', or 'loose'
+  without the accelerator on it. After the time late no flash begins any more. job: what was asked for."""
   code, job = load(key), job or {}
   if job.get('sha256') not in (None, hashlib.sha256(code).hexdigest()):
     raise PedalError('image', 'not the one that was asked for')
@@ -604,7 +612,7 @@ def _flash(panda, key, code, tell, mark, late, of, rest):
   mark('done' if min(tracks) > pedal_cal.DEAD else 'loose')
   if loose(tracks):
     raise PedalError('absent', 'not on the accelerator any more')
-  return tracks
+  return {'tracks': tracks, 'heard': link.heard}
 
 
 # ***** pandad *****
@@ -651,7 +659,7 @@ def _run(job, serials, open_panda):
     for serial in serials:
       panda = open_panda(serial)
       try:
-        finish(job, 'done', tracks=flash(panda, key, tell, mark, job['t'] + ERASE_S, job))
+        finish(job, 'done', **flash(panda, key, tell, mark, job['t'] + ERASE_S, job))
         return
       except PedalError as found:
         if begun or found.code not in looked:
