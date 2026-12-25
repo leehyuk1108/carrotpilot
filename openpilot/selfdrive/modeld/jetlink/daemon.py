@@ -38,6 +38,7 @@ ACTIVE_UDC = None
 ACTIVE_HOST = None
 SESSION_DETACHED = False
 CLEANUP_RETRY = 5.  # s
+SENSORS_KEPT = 10.  # s
 log = logging.getLogger('carrot.jetlink')
 sys.path.insert(0, str(VENDOR.parents[1] / 'tools/jetlink'))
 from hud_protocol import Publisher, HUD_CAPABILITY, HUD_MESSAGE
@@ -223,6 +224,18 @@ class CarrotTransport(FfsTransport):
     os.sched_setscheduler(0, os.SCHED_FIFO, os.sched_param(1))
 
 
+class Sensors:
+  """The V3 server leaves its temperature and power out of about every second reply, for up to 4 s in a row."""
+  values, at = {}, 0.
+
+  def fill(self, state):
+    now = time.monotonic()
+    if not isinstance(state, dict) or 'temp_c' in state:
+      self.values, self.at = state or {}, now
+      return state
+    return {**self.values, **state} if now - self.at < SENSORS_KEPT else state
+
+
 def serve_local(listener, client, peer, wifi=None):
   publisher = Publisher(navi=bool(peer.get(NAVI_CAPABILITY))) if peer.get(HUD_CAPABILITY) else None
   phase = PhasePublisher()
@@ -243,6 +256,7 @@ def _serve_local(listener, client, peer, publisher, phase, wifi=None):
   last_status = 0.
   last_ping = time.monotonic()
   telemetry_updated = 0.
+  sensors = Sensors()
   spec = client.spec
   requested = True
   follows_app = peer.get('protocol') == 3 and may_provision(peer, session_mode())
@@ -260,7 +274,7 @@ def _serve_local(listener, client, peer, publisher, phase, wifi=None):
       if orin_v3 and needs_switch():
         raise PreparationDeferred('Preparing the requested Jetson model')
       update_affinity()
-      publish('ready', spec=spec, peer=peer, telemetry=client.last_state, telemetry_updated=telemetry_updated)
+      publish('ready', spec=spec, peer=peer, telemetry=sensors.fill(client.last_state), telemetry_updated=telemetry_updated)
       last_status = time.monotonic()
     try:
       connection, _ = listener.accept()
@@ -293,7 +307,7 @@ def _serve_local(listener, client, peer, publisher, phase, wifi=None):
               params.put_bool_nonblocking('ClusterHudConnected', bool((client.last_state or {}).get('carrot_hud_connected')))
             publish('ready', spec=spec, peer=peer, timings=list(client.last_timings),
                     switch_pending=orin_v3 and needs_switch(),
-                    telemetry=client.last_state, telemetry_updated=telemetry_updated,
+                    telemetry=sensors.fill(client.last_state), telemetry_updated=telemetry_updated,
                     navigation_tail=getattr(publisher, 'tail_stats', {}))
             last_status = time.monotonic()
           receive_started = time.monotonic()

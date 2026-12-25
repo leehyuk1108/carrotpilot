@@ -82,6 +82,10 @@ def _v3_health(peer, telemetry):
   # The server sends 0.0 when no thermal zone could be read.
   if type(temperature) not in (int, float) or not 0 < temperature <= 150:
     return None
+  return orin_health(temperature)
+
+
+def orin_health(temperature):
   severity = 'error' if temperature >= ORIN_THROTTLE_C else 'warning' if temperature >= ORIN_WARNING_C else 'ok'
   reason = '' if severity == 'ok' else f'Jetson {temperature:.1f}C / throttle {ORIN_THROTTLE_C:.1f}C'
   return {'age_s': 0., 'severity': severity, 'reason': reason, 'temp_c': temperature}

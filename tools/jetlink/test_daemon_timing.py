@@ -81,3 +81,20 @@ def test_timing_records_usb_and_display_tail_after_unchanged_reply(monkeypatch, 
                      'display_tail_ms': 6. if navigation else 4., 'wifi_tail_ms': 7.,
                      'server_total_ms': 22.}.items():
     assert metrics[key]['max'] == pytest.approx(value)
+
+
+def test_sensor_values_left_out_of_a_reply_stay_for_ten_seconds(monkeypatch):
+  from openpilot.selfdrive.modeld.jetlink import daemon
+  now = [50.]
+  monkeypatch.setattr(daemon.time, 'monotonic', lambda: now[0])
+  sensors = daemon.Sensors()
+  assert sensors.fill({'loaded': 'a'}) == {'loaded': 'a'}  # none was ever seen
+  full = {'temp_c': 61.5, 'power_w': 14., 'frames_served': 20}
+  assert sensors.fill(full) == full
+  now[0] += 4.
+  assert sensors.fill({}) == full
+  assert sensors.fill({'frames_served': 40}) == {**full, 'frames_served': 40}
+  assert sensors.fill({'temp_c': 0.0}) == {'temp_c': 0.0}  # the Jetson could not read one: not the same as leaving it out
+  sensors.fill(full)
+  now[0] += daemon.SENSORS_KEPT
+  assert sensors.fill({}) == {} and sensors.fill(None) is None

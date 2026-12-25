@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 import psutil
 from aiohttp import web
 from openpilot.common import jetson_models
-from openpilot.selfdrive.carrot.server.services import road_map
+from openpilot.selfdrive.carrot.server.services import jetson_temperature, road_map
 
 ROOT = Path(__file__).resolve().parents[5]
 HELPER = ROOT / 'tools/jetlink/remote_support.py'
@@ -149,6 +149,7 @@ async def get_jetson(request):
   try:
     async with state.status_lock:
       value = await state.runner('jetson-status', {})
+    await jetson_temperature.fill(value.get('jetlink'), wait=2.)
     operation = state.operation
     if tailnet and operation.get('action') not in JETSON_ACTIONS:
       operation = {'state': 'running' if operation.get('state') == 'running' else 'idle'}

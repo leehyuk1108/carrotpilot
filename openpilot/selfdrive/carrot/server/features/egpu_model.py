@@ -9,6 +9,7 @@ from openpilot.common import jetson_models
 from openpilot.common.jetlink_status import web_status as jetlink_web_status
 from openpilot.common.egpu_recovery_status import read_status as read_egpu_recovery
 
+from openpilot.selfdrive.carrot.server.services import jetson_temperature
 from openpilot.selfdrive.modeld.big_model import active_manifest, active_model_compiled, active_model_path, model_cache_dir
 from openpilot.selfdrive.modeld.big_model_status import read_big_model_status, write_big_model_status
 from openpilot.selfdrive.modeld.egpu_worker_progress import current_failure, saved_failure
@@ -115,6 +116,7 @@ def build_status_payload(params: Any | None = None) -> dict[str, Any]:
 
 async def api_status(_request: web.Request) -> web.Response:
   snapshot = jetlink_web_status()
+  await jetson_temperature.fill(snapshot)
   host = snapshot.get('health')
   if host is not None:
     current = snapshot.get('fresh') and snapshot.get('state') == 'ready'
