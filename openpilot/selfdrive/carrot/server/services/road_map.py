@@ -13,8 +13,8 @@ from .params import get_param_value
 
 
 def network(command=None):
-  """wifi, metered, mobile or none, as tools/jetlink/jetson_disk.py tells them. That one is for downloads the owner starts and
-  takes a cable, or a Wi-Fi nobody knows the price of, for a free one; this map comes by itself."""
+  """wifi (free, as the owner set it on the comma), guessed (NetworkManager takes it for free: most Wi-Fi, and some hotspots),
+  metered, mobile or none. tools/jetlink/jetson_disk.py is for downloads the owner starts and takes more of them for free."""
   if command is None:
     from tools.jetlink.jetson_disk import run as command  # noqa: TID251 - top-level JetLink tools
   try:
@@ -25,7 +25,7 @@ def network(command=None):
     return 'none'
   if kind not in ('wifi', 'ethernet'):
     return 'mobile'
-  return 'wifi' if kind == 'wifi' and metered.startswith('no') else 'metered'
+  return {'no': 'wifi', 'no (guessed)': 'guessed'}.get(metered.strip(), 'metered') if kind == 'wifi' else 'metered'
 
 
 def route(path=Path('/proc/net/route')):

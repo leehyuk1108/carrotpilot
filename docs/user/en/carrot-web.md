@@ -423,12 +423,16 @@ Under **Tools → Driving model → Jetson**, choose the model the Jetson runs.
 
 ### Following the navigation route (NOO)
 
-A navigation model also sees the route of the phone's navigation and steers through intersections along it. In Korea this needs all four of these.
+A navigation model also sees the route of the phone's navigation and steers through intersections along it. In Korea this needs these four.
 
 1. **A navigation model.** For a Jetson choose one of the "Takes the navigation route" group under **Tools → Driving model → Jetson**, **N16 Nav** when in doubt. N16 KR v8, N16 KR T6w5 (v9) and LS2 Nav v2 A0 can be chosen only when a source for them is registered or the Jetson has them ready. For an eGPU choose N16 Nav. The internal models and all others take no route.
 2. **The navigation input.** Under **Settings → Connected devices → Navigation & Navdy → Navigation Input** choose `Bluetooth` (phone only) or `Navdy HUD`. Reboot if it was the network. For pairing see [the Bluetooth navigation input](settings.md).
 3. **The phone apps.** From apps.hyuklee.cc, under the Bluetooth navigation, install the bridge and the app you use, TMAP or Naver Map, **from 2026-12-25 or later**. Older ones send the turn guidance but not the route for the model. Install them over the old ones.
-4. **The road map of Korea.** Press **Download** in the "Road map of Korea" card under **Tools → Map search**. It is about 82 MB, once. A comma set to Korean, or with Bluetooth or Navdy HUD as its navigation input, gets it by itself on unmetered Wi-Fi while parked, once a navigation model is chosen or an eGPU was used. When storage is short it does not come by itself, and pressing the button asks first, because the oldest drives may be deleted sooner. Mobile data is used only after asking as well. A broken download goes on where it stopped, and one you asked for goes on slowly while driving. A map you put there yourself stays in use and is not replaced.
+4. **The road map of Korea.** Press **Download** in the "Road map of Korea" card under **Tools → Map search**. It is about 82 MB, once. You do not need it when the comma already draws the map, from a file you put there yourself or with a Mapbox key.
+   - It asks before using mobile data, and when the storage is so full that the oldest drives may be deleted. When the space runs that low during the download, it stops and asks.
+   - A broken download goes on where it stopped, slowly also while driving. If mobile data would have to bring it from the start again, it asks once more.
+   - A map you put there yourself is replaced only after you press **Replace it**.
+   - With a navigation model chosen, and the present Wi-Fi set to unmetered in the comma's network settings, it comes by itself while parked.
 
 Then start guidance to a destination on the phone and engage openpilot. Safe-driving mode without a destination has no route.
 
@@ -441,11 +445,11 @@ Then start guidance to a destination on the phone and engage openpilot. Safe-dri
 **When it does not work,** look at **Tools → Map search**. The upper card is about the input of the model, the "Map preview" below about whether the comma can draw the map. They are reported separately.
 
 - "Current model does not support N16 navigation input" or "Navigation model inactive": the model of step 1 is not driving.
-- "Model status unavailable": no Jetson is connected. It also says so with an eGPU, because the upper card reads only the Jetson's state. With an eGPU go by the `NOO` badge on the screen.
+- "Model status unavailable": the state of the Jetson's model has not been read yet. With a Jetson, look at its connection under **Tools → Jetson**. It also says so with an eGPU, because the upper card reads only the Jetson's state. With an eGPU go by the `NOO` badge on the screen.
 - "Complete route unavailable": check that the phone is guiding and that the app is the one of step 3. A very long route of more than 8,192 points or 65,536 encoded bytes cannot be sent.
 - "Current turn guidance unavailable": the next turn has not arrived yet, or the guidance has none the model can use.
 - "Route guidance expired": the phone's guidance stopped for more than 2 seconds, or guidance and route do not belong together. It resumes with new guidance.
-- "Waiting for model map input", or "Map data unavailable" in the preview: the map of step 4 is missing or does not cover this place.
+- "Waiting for model map input", or "Map data unavailable" in the preview: there is no map, or it does not cover this place. Download the one of step 4.
 
 **Please note.** This is an experimental driver assistance feature. Keep your hands on the wheel and your eyes on the road, and take over at once when it goes the wrong way. Signals, the choice of lane and pedestrians are up to the driver. In our test drive on December 22 left turns followed the route, but right turns did not work well. The Bluetooth apps pass only left, right and straight on to the model, not U-turns or roundabouts. The map is made from OpenStreetMap data (© OpenStreetMap contributors, ODbL) of 2026-12-22, so newer roads are missing.
 

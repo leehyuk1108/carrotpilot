@@ -387,17 +387,17 @@ async def road_map(request):
 async def get_road_map(request):
   validate_request(request, mutate=True, jetson=True)  # it may cost the owner mobile data: from this page, in the comma's own network
   try:
-    body = await request.json() if request.can_read_body else {}
-    mobile = body.get('mobile', False)
-    if type(mobile) is not bool:
+    body = await request.json()
+    mobile, drives, seen = body['mobile'], body['drives'], (body['version'], body['installed'])
+    if type(mobile) is not bool or type(drives) is not bool:
       raise ValueError('invalid request')
-  except (ValueError, AttributeError):
+  except (ValueError, TypeError, KeyError):
     return reply({'error': 'Invalid request.'}, 400)
   try:
-    await asyncio.to_thread(ROAD_MAP.ask, mobile)
+    done = await asyncio.to_thread(ROAD_MAP.ask, mobile, drives, seen)
   except OSError:
     return reply({'error': 'Could not save the request.'}, 503)
-  return reply(await asyncio.to_thread(ROAD_MAP.status))
+  return reply(await asyncio.to_thread(ROAD_MAP.status), 200 if done else 409)
 
 
 async def cancel_road_map(request):

@@ -606,8 +606,9 @@ class FakeRoadMap:
   def status(self):
     return {'state': 'missing', 'calls': len(self.calls)}
 
-  def ask(self, mobile):
-    self.calls.append(('ask', mobile))
+  def ask(self, mobile, drives, seen):
+    self.calls.append(('ask', mobile, drives, seen))
+    return seen[1] != 'other'
 
   def cancel(self):
     self.calls.append(('cancel',))
@@ -622,11 +623,14 @@ def test_road_map_requests(feature, monkeypatch):
       page = {'Origin': str(client.make_url('/')).rstrip('/')}
       response = await client.get(url)
       assert (await response.json())['state'] == 'missing' and response.headers['Cache-Control'] == 'no-store'
-      assert (await client.post(url, headers=page)).status == 200
-      assert (await client.post(url, json={'mobile': True}, headers=page)).status == 200
+      wish = {'mobile': True, 'drives': False, 'version': '2026-12-22', 'installed': None}
+      assert (await client.post(url, json=wish, headers=page)).status == 200
+      response = await client.post(url, json={**wish, 'installed': 'other'}, headers=page)
+      assert response.status == 409 and (await response.json())['state'] == 'missing'  # not what the page showed
       assert (await client.delete(url, headers=page)).status == 200
-      assert fake.calls == [('ask', False), ('ask', True), ('cancel',)]
-      for body in ('{"mobile": 1}', '{"mobile": "yes"}', '[]', 'null', '{'):
+      assert fake.calls == [('ask', True, False, ('2026-12-22', None)), ('ask', True, False, ('2026-12-22', 'other')), ('cancel',)]
+      assert (await client.post(url, headers=page)).status == 400
+      for body in ('{"mobile": 1}', '{"mobile": "yes"}', '[]', 'null', '{', '{"mobile": true}', json.dumps({**wish, 'drives': 1})):
         assert (await client.post(url, data=body, headers={'Content-Type': 'application/json', **page})).status == 400, body
       for headers in ({'Origin': 'https://elsewhere.example'}, {**page, 'Sec-Fetch-Site': 'cross-site'}):
         for method in ('GET', 'POST', 'DELETE'):
@@ -691,7 +695,8 @@ def test_the_page_asks_for_the_map_only_where_it_helps(monkeypatch):
 
 
 @pytest.mark.parametrize('kind, metered, expected', [
-  ('wifi', 'no', 'wifi'), ('wifi', 'no (guessed)', 'wifi'), ('wifi', 'yes (guessed)', 'metered'), ('wifi', 'unknown', 'metered'), ('wifi', '', 'metered'),
+  ('wifi', 'no', 'wifi'), ('wifi', 'no (guessed)', 'guessed'), ('wifi', 'not known', 'metered'),
+  ('wifi', 'yes (guessed)', 'metered'), ('wifi', 'unknown', 'metered'), ('wifi', '', 'metered'),
   ('ethernet', 'no', 'metered'), ('ethernet', 'yes', 'metered'), ('gsm', 'no', 'mobile'), ('ppp', '', 'mobile'), ('', '', 'mobile')])
 def test_only_a_wifi_known_to_be_free_is_one(kind, metered, expected):
   from openpilot.selfdrive.carrot.server.services import road_map

@@ -5,6 +5,7 @@ import io
 import os
 from pathlib import Path
 import re
+import stat
 import threading
 import urllib.error
 
@@ -150,7 +151,7 @@ def test_a_request_that_cannot_be_saved_leaves_the_last_one(car, monkeypatch):
       with pytest.raises(OSError, match='No space'):
         car.map.cancel()
     car.start()
-    assert car.map.request() == {'mobile': True}
+    assert car.map.request()['mobile'] is True
 
 
 def test_an_asked_download_goes_on_slowly_while_driving(car):
@@ -180,7 +181,7 @@ def reading(car, action, after=600_000):
 def test_one_that_came_by_itself_stops_when_driving_starts_and_goes_on_later(car):
   reading(car, lambda: setattr(car, 'moving', True))
   value = car.later()
-  assert value['state'] == 'missing' and value['reason'] is None and 0 < value['done'] < len(DATA) and car.files() == ['kr-roads.part']
+  assert value['state'] == 'missing' and value['reason'] is None and 0 < value['done'] < len(DATA) and car.files() == ['kr-roads.2026-12-22.part']
   car.moving = False
   assert car.later()['state'] == 'ready'
   assert car.server.asked == [None, f"bytes={value['done']}-"] and car.path.read_bytes() == DATA
@@ -202,7 +203,7 @@ def test_one_that_came_by_itself_is_not_finished_in_a_drive(car, monkeypatch, wh
     fsync = os.fsync
     monkeypatch.setattr(road_map.os, 'fsync', lambda fd: (fsync(fd), drive())[0])
   assert car.later()['state'] == 'missing' and not car.path.exists()
-  assert car.server.asked == [None] and car.files() == ([] if when == 'open' else ['kr-roads.part'])
+  assert car.server.asked == [None] and car.files() == ([] if when == 'open' else ['kr-roads.2026-12-22.part'])
   monkeypatch.undo() if when == 'sync' else None
   car.moving, car.server.on_open = False, None
   asked = len(car.server.asked)
@@ -232,7 +233,7 @@ def test_leaving_wifi_stops_it(car, way):
   car.map.ask()
   reading(car, lambda: setattr(car, 'link', 'mobile'))
   value = car.later()
-  assert (value['state'], value['reason']) == ('waiting', 'wifi') and car.path.with_suffix('.part').exists()
+  assert (value['state'], value['reason']) == ('waiting', 'wifi') and car.path.with_suffix('.2026-12-22.part').exists()
   assert car.later()['reason'] == 'wifi' and len(car.server.asked) == 1
 
 
@@ -297,7 +298,7 @@ def test_mobile_data_is_spent_once_for_one_yes(car):
     assert car.later()['reason'] == 'again'
   assert len(car.server.asked) == 2 and car.files() == ['kr-roads.request']
   car.start()
-  assert car.later()['reason'] == 'wifi' and len(car.server.asked) == 2
+  assert car.later()['reason'] == 'again' and len(car.server.asked) == 2
   car.server.cut = None
   car.map.ask(mobile=True)  # a second yes is the whole file once more
   assert car.later()['state'] == 'ready' and car.server.asked[2:] == [None]
@@ -373,7 +374,7 @@ def test_a_press_wins_wherever_the_download_is(car, monkeypatch, place, next_wis
   pressed.set()
   worker.join(5)
   assert not worker.is_alive() and not car.path.exists() and not car.map.part.exists()
-  assert car.map.request() == (None if next_wish is None else {'mobile': next_wish})
+  assert (car.map.request() or {}).get('mobile') is next_wish
   assert car.map.status()['reason'] is None and car.map.status()['state'] == ('missing' if next_wish is None else 'waiting')
   car.server.data = DATA
   if next_wish is not None:
@@ -425,7 +426,7 @@ def test_the_power_goes_anywhere_in_between(car, monkeypatch, stage):
       pass
   assert stage >= len(calls) - 1 or len(calls) == stage + 1
   assert not car.path.exists() or car.path.read_bytes() == DATA
-  assert car.path.exists() or car.map.request() == {'mobile': False}
+  assert car.path.exists() or car.map.request()['mobile'] is False
   car.start()
   assert car.later()['state'] == 'ready' and car.path.read_bytes() == DATA and car.later()['state'] == 'ready'
   assert car.map.request() is None and len(car.server.asked) == 1  # and nothing is fetched twice
@@ -451,7 +452,7 @@ def test_it_never_makes_room_by_deleting_drives_unless_asked(car):
   assert not car.map.status()['deletes_drives']
   car.free = (30 << 30) + len(DATA) - 1
   assert car.map.status()['deletes_drives']
-  car.map.ask()  # the page has said so
+  car.map.ask(drives=True)  # the page has said so
   car.free = (8 << 30) + len(DATA) - 1
   assert car.later()['reason'] == 'space' and not car.server.asked
   car.free += 1
@@ -492,12 +493,13 @@ def test_an_older_map_of_ours_is_used_until_the_new_one_is_there(car, monkeypatc
 
 def test_the_map_somebody_put_there_stays(car):
   """Codex review R07: a map of another size was taken for an older one and replaced by itself."""
-  car.put(make_archive(leaf=True))
+  theirs = make_archive(leaf=True)
+  car.put(theirs)
   assert car.map.status()['state'] == 'checking'
   for _ in range(3):
     value = car.later()
     assert (value['state'], value['installed'], value['reason']) == ('missing', 'other', None)
-  assert not car.server.asked and car.path.read_bytes() == make_archive(leaf=True)
+  assert not car.server.asked and car.path.read_bytes() == theirs
   car.map.ask()
   assert car.later()['state'] == 'ready' and car.path.read_bytes() == DATA
 
@@ -507,7 +509,9 @@ def test_the_right_size_is_not_enough(car):
   car.link = 'none'
   value = car.later()
   assert (value['state'], value['installed']) == ('missing', 'broken')
-  car.link = 'wifi'  # nobody can use that one
+  car.link = 'wifi'  # nobody can use that one, but it may still be on its way there
+  assert car.later()['state'] == 'missing' and not car.server.asked
+  car.map.ask()
   assert car.later()['state'] == 'ready' and car.path.read_bytes() == DATA
 
 
@@ -530,7 +534,8 @@ def test_a_link_in_its_place_is_not_a_map(car, tmp_path):
   (tmp_path / 'elsewhere').write_bytes(DATA)
   car.path.parent.mkdir()
   car.path.symlink_to(tmp_path / 'elsewhere')
-  assert car.map.installed() == 'broken'
+  assert car.map.installed() == 'broken' and car.later()['state'] == 'missing'
+  car.map.ask()
   assert car.later()['state'] == 'ready' and not car.path.is_symlink() and (tmp_path / 'elsewhere').read_bytes() == DATA
 
 
@@ -540,6 +545,156 @@ def test_a_spoiled_request_never_allows_mobile_data(car, text):
   car.path.with_suffix('.request').write_text(text)
   car.link = 'mobile'
   assert not car.map.status()['mobile'] and car.later()['state'] in ('missing', 'waiting') and not car.server.asked
+
+
+@pytest.mark.parametrize('restart', [False, True])
+def test_the_oldest_drives_are_asked_about_when_it_comes_to_that(car, restart):
+  """Codex review B01: there was room when the owner asked, and none for the drives when the network came."""
+  car.link, car.free = 'none', 32 << 30
+  assert not car.map.status()['deletes_drives']
+  car.map.ask()
+  car.later()
+  car.link, car.free = 'wifi', (30 << 30) + len(DATA) - 1
+  if restart:
+    car.start()
+  value = car.later()
+  assert (value['state'], value['reason']) == ('waiting', 'drives') and value['deletes_drives'] and not car.server.asked
+  car.free += 1
+  reading(car, lambda: setattr(car, 'free', 25 << 30))  # and again in the middle of it
+  value = car.later()
+  assert (value['state'], value['reason']) == ('waiting', 'drives') and 0 < value['done'] < len(DATA)
+  car.map.ask(drives=True)
+  assert car.later()['state'] == 'ready'
+
+
+@pytest.mark.parametrize('when', ['before', 'reading', 'hash'])
+@pytest.mark.parametrize('restart', [False, True])
+def test_an_old_request_does_not_replace_a_map_put_there_since(car, monkeypatch, when, restart):
+  """Codex review B02."""
+  theirs = make_archive(leaf=True)
+  car.map.ask()
+  if when == 'before':
+    car.put(theirs)
+  elif when == 'reading':
+    reading(car, lambda: car.put(theirs))
+  else:
+    digest = car.map.digest
+    monkeypatch.setattr(car.map, 'digest', lambda *a: (digest(*a), None if car.path.exists() else car.put(theirs))[0])
+  for _ in range(3):
+    value = car.later()
+    if restart:
+      car.start()
+  assert (value['state'], value['reason'], value['installed']) == ('waiting', 'changed', 'other') and car.path.read_bytes() == theirs
+  assert car.map.ask(seen=(road_map.VERSION, None)) is False and car.later()['reason'] == 'changed'  # a page that has not seen it
+  assert car.map.ask(seen=(road_map.VERSION, 'other')) and car.later()['state'] == 'ready' and car.path.read_bytes() == DATA
+
+
+def test_a_disk_that_does_not_read_says_nothing_about_the_map(car, monkeypatch):
+  """Codex review B02: one error on opening it, and somebody's map was broken and replaced."""
+  theirs, tiles = make_archive(leaf=True), road_map.LocalTiles
+  car.put(theirs)
+
+  def fails(path):
+    raise OSError(5, 'Input/output error')
+  monkeypatch.setattr(road_map, 'LocalTiles', fails)
+  value = car.later()
+  assert (value['state'], value['installed']) == ('missing', 'unchecked') and not car.server.asked and car.path.read_bytes() == theirs
+  monkeypatch.setattr(road_map, 'LocalTiles', tiles)
+  assert car.later(100)['installed'] == 'unchecked' and car.later(2000)['installed'] == 'other' and not car.server.asked
+  monkeypatch.setattr(road_map, 'LocalTiles', fails)
+  car.put(theirs + b'x')
+  car.later()
+  monkeypatch.setattr(road_map, 'LocalTiles', tiles)
+  car.put(theirs)
+  assert car.later()['installed'] == 'other'  # another file is looked at right away
+
+
+def test_a_disk_that_takes_no_note_has_the_map_read_once(car, monkeypatch):
+  """Codex review N03: it was read again every 20 seconds, and the page showed no button meanwhile."""
+  car.put(make_archive(leaf=True))
+  digest, save, read = car.map.digest, road_map.save_json, []
+  monkeypatch.setattr(car.map, 'digest', lambda *a: (read.append(1), digest(*a))[1])
+  monkeypatch.setattr(road_map, 'readable', lambda path: (read.append(1), True)[1])
+
+  def full(path, value):
+    if path == car.map.checked_path:
+      raise OSError(28, 'No space left on device')
+    save(path, value)
+  monkeypatch.setattr(road_map, 'save_json', full)
+  for _ in range(4):
+    assert car.later(20)['installed'] == 'other'
+  assert len(read) == 1
+
+
+@pytest.mark.parametrize('restart', [False, True])
+def test_what_mobile_data_brought_is_not_paid_for_twice(car, restart):
+  """Codex review B04: on Wi-Fi the server sent it from the start, and mobile data went on from there again and again."""
+  car.link = 'mobile'
+  car.map.ask(mobile=True)
+  car.server.cut = 700_000
+  assert car.later()['done'] == 700_000
+  car.link, car.server.ranges, car.server.cut = 'wifi', False, 200_000
+  value = car.later()
+  assert value['done'] == 200_000 and not value['mobile']
+  if restart:
+    car.start()
+  car.link, car.server.ranges = 'mobile', True
+  value = car.later(200)
+  assert (value['state'], value['reason']) == ('waiting', 'again') and len(car.server.asked) == 2
+  car.link, car.server.cut = 'guessed', None
+  assert car.later()['state'] == 'ready'
+
+
+def test_a_wifi_taken_for_free_is_for_the_owner_to_choose(car):
+  """Codex review B03: NetworkManager only guesses for most Wi-Fi."""
+  car.link = 'guessed'
+  assert car.later()['state'] == 'missing' and not car.server.asked
+  car.map.ask()
+  assert car.later()['state'] == 'ready'
+
+
+def test_cancelling_during_the_slow_looks_opens_no_line(car, monkeypatch):
+  """Codex review N01."""
+  car.map.ask()
+  network = car.map.network
+  monkeypatch.setattr(car.map, 'network', lambda: (network(), car.map.cancel())[0])
+  car.now += 100
+  car.map.step()
+  assert not car.server.asked and car.map.reason is None
+  car.link = 'none'
+  monkeypatch.setattr(car.map, 'network', lambda: (network(), car.map.cancel())[0])
+  car.map.ask()
+  car.map.step()
+  assert car.map.reason is None
+
+
+def test_a_part_of_an_older_map_is_not_continued(car, monkeypatch):
+  """Codex review N05."""
+  old = car.path.with_suffix('.2026-01-01.part')
+  car.put(b'x')
+  car.path.unlink()
+  old.write_bytes(b'x' * 1000)
+  assert car.later()['state'] == 'ready' and car.server.asked == [None] and old.exists()
+  monkeypatch.setattr(car.map.wake, 'wait', lambda seconds: (_ for _ in ()).throw(KeyboardInterrupt))
+  with pytest.raises(KeyboardInterrupt):
+    car.map.run()
+  assert not old.exists() and car.path.read_bytes() == DATA
+
+
+def test_a_folder_that_cannot_be_synced_has_the_request_all_the_same(car, monkeypatch):
+  """Codex review N02: the page said it was not saved, and mobile data was used all the same."""
+  car.path.parent.mkdir()
+  fsync = os.fsync
+
+  def fails(fd):
+    if stat.S_ISDIR(os.fstat(fd).st_mode):
+      raise OSError(5, 'Input/output error')
+    fsync(fd)
+  monkeypatch.setattr(road_map.os, 'fsync', fails)
+  job = car.map.job
+  assert car.map.ask(mobile=True) and car.map.job == job + 1 and car.map.request()['mobile']
+  car.map.cancel()
+  assert car.map.request() is None and car.map.job == job + 2
 
 
 def test_the_published_file():
