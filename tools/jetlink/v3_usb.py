@@ -159,7 +159,7 @@ def login(state, board, usb, peers):
       user, key = identity(config, name)
       if (folder / 'known_hosts').read_text().strip() != management.ALIAS + ' ' + key:
         raise ValueError('V3 host key changed')
-    except (OSError, KeyError, ValueError) as error:
+    except (OSError, KeyError, ValueError, AttributeError, TypeError) as error:
       broken = broken or error  # One damaged registration must not hide the other Jetsons.
       continue
     boards.append((folder, user))

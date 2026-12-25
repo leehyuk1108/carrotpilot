@@ -197,6 +197,8 @@ def set_alarm(seconds):
   """Every clock's own time at its alarm. One of somebody else, also a new one, stays and counts if it comes first. 0: only theirs."""
   set_at = {}
   for clock in CLOCKS.glob('rtc*'):
+    if not seconds and clock not in MINE:
+      continue
     try:
       now, found = int(read(clock / 'since_epoch')), read(clock / 'wakealarm')
       if found.isdigit() and int(found) not in (0, MINE.get(clock)):
@@ -214,13 +216,15 @@ def set_alarm(seconds):
 def suspend(back):
   """Returns whether the alarm ended it, None if it did not begin, and the seconds asleep."""
   os.sync()  # This can take seconds.
-  if busy() or back():
+  if busy():
     return None, 0.
   mine = set_alarm(ALARM)
   if not mine:
     raise OSError('no clock to wake it')
-  if any(at - int(read(clock / 'since_epoch') or 0) < SOON for clock, at in mine.items()):
+  if any(at - int(read(clock / 'since_epoch') or 0) <= SOON for clock, at in mine.items()):
     return None, 0.  # Somebody else's goes off now, and would leave none for the time asleep.
+  if back():  # Nothing may come between this look and the sleep: a comma that has arrived does not signal again.
+    return None, 0.
   asleep = time.clock_gettime(time.CLOCK_BOOTTIME) - time.monotonic()
   write(STATE, 'mem')
   woke = time.clock_gettime(time.CLOCK_BOOTTIME)

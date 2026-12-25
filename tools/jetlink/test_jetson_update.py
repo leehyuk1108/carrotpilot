@@ -1013,10 +1013,11 @@ def test_login_tries_every_disk(tmp_path, monkeypatch):
   boards = ['nx', 'disk-00000002', 'disk-00000001']
   assert tried == [(name, address) for address in ('192.168.60.2', '192.168.60.7', '192.168.60.49') for name in boards]
   # One damaged registration does not hide the others, and alone it is an error that says so.
-  for damage in ('{', '{}'):
+  config = manage_jetson.read_json(v3_usb.directory(tmp_path, 'nx') / 'config.json')
+  for damage in ('{', '{}', '[]', json.dumps({**config, 'host': None})):
     (v3_usb.directory(tmp_path, 'nx') / 'config.json').write_text(damage)
     assert v3_usb.login(tmp_path, None, 'usb0', peers) == ('host', ['ssh'])
-    with pytest.raises((ValueError, KeyError)):
+    with pytest.raises((ValueError, KeyError, AttributeError, TypeError)):
       v3_usb.login(tmp_path, 'nx', 'usb0', peers)
   assert v3_usb.enrolled(tmp_path)
 

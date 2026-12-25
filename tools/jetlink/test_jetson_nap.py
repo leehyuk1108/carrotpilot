@@ -306,7 +306,7 @@ def test_a_model_that_starts_late_gets_its_time(napper):
   assert napper.step(60)
 
 
-@pytest.mark.parametrize('began,done,asks_at', [(1950, 900, 2850), (1950, 1e9, 2950), (2100, 900, 2000), (100, 900, 2000)])
+@pytest.mark.parametrize('began,done,asks_at', [(1950, 900, 2850), (1950, 1e9, 2950), (2100, 900, 2000), (100, 900, 2000), (1995, 900, 2895)])
 def test_a_build_after_long_downloads_is_not_cut_off(napper, began, done, asks_at):
   """The downloads fail twice and take most of the time. What begins late only counts once, and what hangs not forever."""
   asked = []
@@ -322,6 +322,17 @@ def test_a_build_after_long_downloads_is_not_cut_off(napper, began, done, asks_a
       asked.append(napper.now)
       break
   assert asked and abs(asked[0] - asks_at) <= 20
+
+
+@pytest.mark.parametrize('when', ['meanwhile', 'afterwards'])
+def test_a_build_that_begins_while_it_is_asked_at_the_limit(napper, when):
+  """jetlinkd says so once a second, and this looks twice a second."""
+  napper.state = 'loading'
+  while napper.now < 1990:
+    assert not napper.step(10)
+  setattr(napper, when, lambda: vars(napper).update(state='building'))
+  assert not napper.step(25) and napper.asked == 1 and napper.nap.why == 'model'
+  assert not napper.step(900) and napper.asked == 1
 
 
 def test_builds_that_fail_over_and_over_do_not_keep_it_awake(napper):
@@ -986,7 +997,32 @@ def test_the_alarm_that_somebody_sets_meanwhile_stays(jetson, at):
   module.time.sleep = sleep_and_set
   module.sleep()
   assert done and clock.read_text() == '8000' and jetson.notes()['end'] == ('comma back' if at == 30 else 'comma stayed')
-  assert module.read(module.CLOCKS / 'rtc1/wakealarm') == '0'
+  assert module.read(module.CLOCKS / 'rtc1/wakealarm') == ('0' if at == 30 else '')
+
+
+def test_a_nap_that_did_not_begin_leaves_the_clocks_alone(jetson, monkeypatch):
+  module, write = jetson.module, jetson.module.write
+  jetson.away = 1e9
+  jetson.put(module.CLOCKS / 'rtc0/wakealarm', '6200')
+  written = []
+  monkeypatch.setattr(module, 'write', lambda path, value: (written.append(path.name), write(path, value)))
+  module.sleep()
+  assert 'wakealarm' not in written and 'control' in written
+
+
+def test_a_comma_that_arrives_while_the_alarm_is_set(jetson, monkeypatch):
+  """It has the Jetson, so it does not signal again."""
+  module, set_alarm = jetson.module, jetson.module.set_alarm
+
+  def set_and_arrive(seconds):
+    result = set_alarm(seconds)
+    if seconds:
+      jetson.comma(True)
+      jetson.back = 0.
+    return result
+  monkeypatch.setattr(module, 'set_alarm', set_and_arrive)
+  module.sleep()
+  assert jetson.notes()['sleeps'] == 0 and jetson.notes()['end'] == 'comma back'
 
 
 def test_an_alarm_that_goes_off_now(jetson):

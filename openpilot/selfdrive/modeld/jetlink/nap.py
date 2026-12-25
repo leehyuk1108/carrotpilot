@@ -137,8 +137,8 @@ class Nap:
       if state not in ('loading', 'building'):
         return now - self.idle_since >= NOT_READY
       self.loading_since = now
-    if self.building_since is not None and self.building_since - self.loading_since < LOADING and now - self.building_since < BUILD:
-      return False  # After long downloads, too. Only what began in time, or it would go on forever.
+    if self.building_since is not None and self.building_since - self.loading_since < LOADING + AGAIN and now - self.building_since < BUILD:
+      return False  # After long downloads, too. Only the one that began until about then, or it would go on forever.
     return now - self.loading_since >= LOADING
 
   def reason(self):
