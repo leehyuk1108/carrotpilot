@@ -237,7 +237,7 @@ class LongControl:
     if a_target > START_PLAN_MIN_ACCEL + 1e-6:  # the plan is a Float32: its 0.1 is a little more than 0.1
       self.start_waits_for_plan = False
 
-  def _creep_start_limit(self, prev_state, request, plan_accel, CS, radarState, accel_max, pitch):
+  def _creep_start_limit(self, prev_state, request, plan_accel, CS, radarState, pitch):
     if self.long_control_state not in (LongCtrlState.starting, LongCtrlState.pid):
       self.creep_start.reset()
       return request
@@ -245,7 +245,9 @@ class LongControl:
     if prev_state == LongCtrlState.stopping or (prev_state == LongCtrlState.off and CS.vEgo < self.CP.vEgoStarting) or \
        (self.long_control_state == LongCtrlState.starting and request < BRAKE_REQUEST):
       self.creep_start.begin()
-    return self.creep_start.limit(request, plan_accel, CS.vEgo, radarState.leadOne, accel_max, pitch)
+    if self.creep_start.active and self.creep_start.rolled_back and plan_accel >= 0.0:
+      request = max(request, self.CP.startAccel)  # pid's speed error alone is too little to catch the car (Codex Q4)
+    return self.creep_start.limit(request, plan_accel, CS.vEgo, radarState.leadOne, pitch)
 
   def reset(self):
     if self.bolt_acc_pedal is not None:
@@ -281,7 +283,7 @@ class LongControl:
     self.pid.pos_limit = accel_limits[1]
 
     if self.creep_start is not None:
-      self.creep_start.observe(CS.vEgo, radarState.leadOne, self.long_control_state in (LongCtrlState.starting, LongCtrlState.pid))
+      self.creep_start.observe(CS.vEgoRaw, radarState.leadOne, self.long_control_state in (LongCtrlState.starting, LongCtrlState.pid))
 
     prev_long_control_state = self.long_control_state
     self.long_control_state = long_control_state_trans(self.CP, active, self.long_control_state, CS.vEgo,
@@ -375,8 +377,8 @@ class LongControl:
           self.bolt_handoff_frames = 0  # past anything pid may ask: plain pid from here on
 
     if self.creep_start is not None:
-      limited = self._creep_start_limit(prev_long_control_state, output_accel, a_target_ff, CS, radarState, accel_limits[1], pitch)
-      if limited < output_accel and self.long_control_state == LongCtrlState.pid:
+      limited = self._creep_start_limit(prev_long_control_state, output_accel, a_target_ff, CS, radarState, pitch)
+      if limited != output_accel and self.long_control_state == LongCtrlState.pid:
         self.pid.i = previous_integral  # no wind-up on what is held back
       output_accel = limited
 

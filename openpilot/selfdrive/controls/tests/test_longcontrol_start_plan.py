@@ -24,7 +24,7 @@ def control(monkeypatch):
 
 def step(lc, a_target, *, active=True, v=0.38, a_ego=-0.1, should_stop=False, gas=False, brake=False, soft_hold=0, frames=1, standstill=False):
   lead = NS(status=True, dRel=7.6, vLead=0.)
-  cs = NS(vEgo=v, aEgo=a_ego, brakePressed=brake, gasPressed=gas, softHoldActive=soft_hold, standstill=False,
+  cs = NS(vEgo=v, vEgoRaw=v, aEgo=a_ego, brakePressed=brake, gasPressed=gas, softHoldActive=soft_hold, standstill=False,
           cruiseState=NS(standstill=standstill), carrotCruise=0, vCruise=40.)
   plan = NS(aTarget=a_target, vTargetNow=v, jTargetNow=0., shouldStop=should_stop, hasLead=True, fcw=False,
             longitudinalPlanSource='lead0', cruiseCoastingTarget=0., cruiseCoastingPercent=0, cruiseTarget=40.)

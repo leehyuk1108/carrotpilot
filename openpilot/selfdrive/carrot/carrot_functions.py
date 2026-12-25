@@ -644,7 +644,7 @@ class CarrotPlanner:
     stop_behind_lead = self._standing_lead_stop is not None and self._standing_lead_stop.update(
       self.xState == XState.e2eStop, lead_detected, v_ego, model, radarstate.leadOne)
     lead_left_at_red = self._standing_lead_stop is not None and self._standing_lead_stop.lead_left(
-      self.trafficState == TrafficState.green or carstate.gasPressed or self.xState not in (XState.lead, XState.e2eCruise),
+      self.trafficState == TrafficState.green or carstate.gasPressed or suspended or self.xState != XState.lead,
       lead_detected, v_ego, radarstate.leadOne, DT_MDL)
 
     if signal_hold or start_hold:
@@ -716,7 +716,12 @@ class CarrotPlanner:
       self.traffic_starting_count = max(0, self.traffic_starting_count - 1)
       signal_stop = self.trafficState == TrafficState.red and is_traffic_stop_entry_allowed(carstate.steeringAngleDeg) and \
                     self.traffic_starting_count == 0 and not gas_waits_for_release
-      if lead_detected and not (lead_left_at_red and signal_stop):
+      if lead_left_at_red and (signal_stop or not lead_detected):
+        # back to the stop that car took over, as if it had never left it
+        self.xState = XState.e2eStop
+        self.actual_stop_distance = stop_model_x_rl
+        self._standing_lead_stop.take_back()
+      elif lead_detected:
         self.xState = XState.lead
       elif signal_stop:
         if self._gas_before_red is not None and carstate.gasPressed:
@@ -727,8 +732,6 @@ class CarrotPlanner:
           self.add_event(EventName.trafficStopping)
           self.xState = XState.e2eStop
           self.actual_stop_distance = stop_model_x_raw if gas_waited else stop_model_x_rl
-          if self._standing_lead_stop is not None:
-            self._standing_lead_stop.signal_stop_begins()
       else:
         self.xState = XState.e2eCruise
 

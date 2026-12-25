@@ -352,6 +352,21 @@ def test_the_stop_ends_when_the_ecm_wakes_while_creeping():
   assert all(press(tap) == 0. for _ in range(10))  # stopped again, the ECM back in 4: no second tap
 
 
+@pytest.mark.parametrize("request_", [-0.2, 0., 0.1])
+def test_a_press_ends_with_the_request(request_):
+  """Codex review Q1: the weak commands counted down one by one, and two more presses replaced a brake of -0.2."""
+  tap = stopped_engaged()
+  assert [press(tap, cc(state="pid", accel=0.18), cs(v=0.75)) for _ in range(TAP_WEAK_COMMANDS + 3)][-3:] == [PRESS] * 3
+  assert press(tap, cc(state="pid", accel=request_), cs(v=0.75)) == 0
+
+
+def test_real_controller_keeps_the_brake_after_weak_requests(runtime, settings):
+  _, runs = run_controller(runtime, traverse_cp(runtime), DRIVE_AND_STOP + [
+    (4 * (TAP_WEAK_COMMANDS + 3), control("pid", 0.18), cs(v=0.75)), (4 * 6, control("pid", -0.4), cs(v=0.75))])
+  assert sum(tapped(r) for r in runs[2]) > 0
+  assert all(released(r) for r in runs[3]) and runs[3][-1]["brake"] > 0
+
+
 def test_the_budget_counts_only_the_time_it_pressed():
   """Codex review P6: one press, 1.24 s without, and the second it had was gone."""
   tap = stopped_engaged()

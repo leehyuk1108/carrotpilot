@@ -35,8 +35,9 @@ def control(monkeypatch):
   return make
 
 
-def step(lc, a_target=1.2, *, v=0., v_target=None, n=1, active=True, stop=False, gas=False, brake=False, lead=True, d=5.5, vl=1.0, pitch=0., soft_hold=0):
-  cs = NS(vEgo=v, aEgo=0., brakePressed=brake, gasPressed=gas, softHoldActive=soft_hold, standstill=abs(v) < 0.09,
+def step(lc, a_target=1.2, *, v=0., raw=None, v_target=None, n=1, active=True, stop=False, gas=False, brake=False, lead=True, d=5.5, vl=1.0,
+         pitch=0., soft_hold=0):
+  cs = NS(vEgo=v, vEgoRaw=v if raw is None else raw, aEgo=0., brakePressed=brake, gasPressed=gas, softHoldActive=soft_hold, standstill=abs(v) < 0.09,
           cruiseState=NS(standstill=False, enabled=True), carrotCruise=0, vCruise=40.)
   plan = NS(aTarget=a_target, vTargetNow=v if v_target is None else v_target, jTargetNow=0., shouldStop=stop, hasLead=lead, fcw=False,
             longitudinalPlanSource='lead0', cruiseCoastingTarget=0., cruiseCoastingPercent=0, cruiseTarget=40.)
@@ -72,7 +73,8 @@ def test_the_gas_comes_after_the_wheels_when_the_lead_leaves(control):
   assert np.max(np.diff(out)) <= RAMP_RATE * DT_CTRL + 1e-6 and max(out) <= 1.0  # CP.startAccel still bounds the start
   out = step(lc, 1.6, v=0.5, n=200, **LEAVING)
   assert lc.long_control_state == LongCtrlState.pid and out[-1] == pytest.approx(1.6)
-  assert step(lc, 1.9, v=3., **LEAVING) == pytest.approx([1.9]) and lc.creep_start.phase is None
+  step(lc, 1.6, v=3., **LEAVING)
+  assert not lc.creep_start.active and step(lc, 1.9, v=3., **LEAVING) == pytest.approx([1.9])
 
 
 @pytest.mark.parametrize('v, state', [(0.32, LongCtrlState.starting), (0.75, LongCtrlState.pid)])
@@ -161,6 +163,47 @@ def test_rolling_back_ends_the_wait_after_engaging_at_a_stop(control):
   assert step(lc, 0., v=-0.12, pitch=0.022, n=20, **NEAR)[-1] > RAMP_START
 
 
+def test_the_swing_of_the_speed_filter_is_no_roll_back(control):
+  """Codex review Q2: 3 m/s to a stop in a second, vEgo at -0.118 on standing wheels, and the pedal was pressed 25 times."""
+  lc = control()
+  step(lc, active=False, n=10)
+  assert step(lc, 0., v=-0.118, raw=0., d=6., vl=0., n=5) + step(lc, 0., d=6., vl=0., n=300) == [0.] * 305
+
+
+def test_rolling_back_in_pid_gets_the_start_s_gas(control):
+  """Codex review Q4: pid had taken over at 0.45 m/s, and rolling back at 0.12 m/s asked for no more than 0.12."""
+  lc = stopped(control(kp=1.))
+  step(lc, 0.22, v=0.45, n=20, **NEAR)
+  assert lc.long_control_state == LongCtrlState.pid
+  step(lc, 0., v_target=0., pitch=0.022, n=100, **NEAR)
+  out = step(lc, 0., v=-0.12, v_target=0., pitch=0.022, n=50, **NEAR)
+  assert out[0] == pytest.approx(RAMP_START) and out[-1] == pytest.approx(1.0)
+  assert step(lc, -0.3, v=-0.12, v_target=-0.2, pitch=0.022, **NEAR)[0] < 0.
+
+
+def test_the_gas_never_steps_once_the_brake_has_left(control):
+  """Codex review Q5: a slope that shows after 1.2 s of nothing, and a roll back out of the wait after engaging."""
+  lc = stopped(control())
+  assert step(lc, 0., pitch=0.009, n=frames(1.2), **LEAVING) == [0.] * frames(1.2)
+  assert step(lc, 0., pitch=0.022, **LEAVING) == pytest.approx([RAMP_START])
+  lc = control()
+  step(lc, active=False, n=10)
+  step(lc, 0.05, pitch=0.022, n=frames(1.6), **LEAVING)
+  assert step(lc, 0., v=-0.12, pitch=0.022, **LEAVING) == pytest.approx([RAMP_START])
+
+
+def test_a_car_that_has_rolled_waits_for_its_lead_again(control):
+  """Codex review Q6: 0.16 s of a slope opened the gas, the car rolled and slowed, and after a dip of the plan the gas came
+  back behind a lead at 0.3 m/s."""
+  lc, queue = stopped(control()), dict(d=6., vl=0.3)
+  step(lc, 0.22, pitch=0.009, n=frames(0.4), **queue)
+  assert max(step(lc, 0.22, pitch=0.011, n=frames(0.16), **queue)) >= RAMP_START
+  for v in (0.1, 0.23, 0.1, 0.04):
+    step(lc, 0.22, v=v, pitch=0.008, n=frames(0.3), **queue)
+  step(lc, 0.05, v=0.04, pitch=0.008, n=frames(0.2), **queue)
+  assert max(step(lc, 0.2, v=0.04, pitch=0.008, n=frames(1.), **queue)) == 0.
+
+
 def test_reversing_before_engaging_is_no_roll_back(control):
   lc = control()
   step(lc, v=-1.0, active=False, n=50)
@@ -182,7 +225,7 @@ def test_the_gas_starts_low_again_after_the_plan_let_go_of_it(control):
   """Codex review P4: the ceiling rose through 1.2 s of a plan of 0.05, and the next request was the whole 1.0."""
   lc = stopped(control())
   step(lc, 0.6, v=0.2, n=frames(CONFIRM_TIME) + 1, d=6., vl=3.)
-  assert lc.creep_start.phase == 'ramp'
+  assert lc.creep_start.gas_open
   assert max(step(lc, 0.05, v=0.2, n=frames(1.2), d=6., vl=3.)) == 0.
   assert max(step(lc, 0.22, v=0.2, n=100, d=5., vl=0.2)) == 0.  # the lead has stopped
   out = step(lc, 0.22, v=0.2, n=40, d=6., vl=3.)
@@ -359,10 +402,10 @@ def test_the_drivers_gas_ends_the_creep(control):
 def test_each_start_creeps_and_a_stop_forgets_the_last(control):
   lc = stopped(control())
   step(lc, v=0.3, n=60, **LEAVING)
-  assert lc.creep_start.phase == 'ramp'
+  assert lc.creep_start.gas_open
   stopped(lc)
-  assert lc.creep_start.phase is None and step(lc, n=20, **NEAR) == [0.] * 20
-  assert step(lc, soft_hold=1, n=2)[-1] < 0. and lc.creep_start.phase is None
+  assert not lc.creep_start.active and step(lc, n=20, **NEAR) == [0.] * 20
+  assert step(lc, soft_hold=1, n=2)[-1] < 0. and not lc.creep_start.active
 
 
 def test_the_integral_does_not_wind_up_while_held_back(control):

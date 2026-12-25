@@ -198,11 +198,11 @@ def planner(monkeypatch):
   return make
 
 
-def frame(planner, *, v=8.0, stop_x=36.8, lead_x=44.0, lead_v=0.4, prob=0.97, lead=True, radar_v=0.6, radar_d=None, gas=False, n=1):
+def frame(planner, *, v=8.0, stop_x=36.8, lead_x=44.0, lead_v=0.4, prob=0.97, lead=True, radar_v=0.6, radar_d=None, gas=False, a=0.0, n=1):
   model_lead = NS(x=[lead_x] * 6, v=[lead_v] * 6, prob=prob, xStd=[2.0] * 6, yStd=[0.3] * 6, vStd=[0.3] * 6)
   one = NS(status=lead, dRel=(lead_x - 1.52 if radar_d is None else radar_d) if lead else 0.0, vRel=radar_v - v, vLead=radar_v if lead else 0.0)
   sm = dict(
-    carState=NS(vCluRatio=1.0, vEgo=v, aEgo=0.0, vEgoCluster=v, brakePressed=False, gasPressed=gas, leftBlinker=False,
+    carState=NS(vCluRatio=1.0, vEgo=v, aEgo=a, vEgoCluster=v, brakePressed=False, gasPressed=gas, leftBlinker=False,
                 rightBlinker=False, steeringAngleDeg=0.0, softHoldActive=0, standstill=v < 0.1),
     radarState=NS(leadOne=one, leadTwo=NS(status=False)), selfdriveState=NS(personality=0),
     modelV2=NS(position=NS(x=np.linspace(0.0, stop_x, 33), y=np.zeros(33)), velocity=NS(x=np.linspace(v, 0.0, 33)),
@@ -238,29 +238,27 @@ def test_the_red_comes_back_when_another_car_further_away_is_the_lead(planner):
   assert frame(p, stop_x=34.0, lead_x=58.0, n=8)[-1] == XState.e2eStop
 
 
-def test_the_red_comes_back_over_a_frame_without_lead_and_red(planner, monkeypatch):
-  """Codex review N3: both were missed in the same frame, and the handover was forgotten."""
+def test_the_stop_comes_back_with_the_lead_lost_and_no_red(planner, monkeypatch):
+  """Codex reviews N3, Q3: both were missed in the same frame; from e2eCruise the red is not seen while the car brakes."""
+  p, never = planner(), planner()
+  never._standing_lead_stop = None
+  frame(p, lead=False, prob=0.2, n=30)
+  frame(never, lead=False, prob=0.2, n=30)
+  assert frame(p, n=6)[-1] == XState.lead and frame(never, n=6)[-1] == XState.e2eStop
+  gone = dict(lead=False, prob=0.1, a=-1.4)
+  assert frame(p, stop_x=160.0, **gone) == frame(never, stop_x=160.0, **gone) == [XState.e2eStop]
+  assert frame(p, stop_x=33.0, n=20, **gone) == frame(never, stop_x=33.0, n=20, **gone) == [XState.e2eStop] * 20
+  assert p.stop_dist == pytest.approx(never.stop_dist, abs=1.0) and p.stop_dist < 40.0
+  assert set(frame(p, stop_x=33.0, lead_x=40.0, n=20)) == {XState.e2eStop}  # and is not handed over again
+
+
+def test_the_handover_ends_where_the_lead_stood(planner):
+  """A green nobody saw: the lead of a red long passed brings no stop back at the next one."""
   p = planner()
   frame(p, lead=False, prob=0.2, n=30)
   assert frame(p, n=6)[-1] == XState.lead
-  check = p.check_model_stopping
-  monkeypatch.setattr(p, "check_model_stopping", lambda *a: setattr(p, "trafficState", carrot_functions.TrafficState.off))
-  assert frame(p, lead=False, prob=0.1) == [XState.e2eCruise]
-  monkeypatch.setattr(p, "check_model_stopping", check)
-  assert frame(p, stop_x=35.0, lead_x=43.0, n=3)[-1] == XState.lead
-  assert frame(p, stop_x=33.0, lead_x=44.0, lead_v=4.0, radar_v=4.0, n=30)[-1] == XState.e2eStop
-
-
-@pytest.mark.parametrize("seconds, state", [(0.9, XState.e2eStop), (1.2, XState.lead)])
-def test_a_lead_gone_for_a_second_ends_the_handover(planner, monkeypatch, seconds, state):
-  p = planner()
-  frame(p, lead=False, prob=0.2, n=30)
-  frame(p, n=6)
-  check = p.check_model_stopping
-  monkeypatch.setattr(p, "check_model_stopping", lambda *a: setattr(p, "trafficState", carrot_functions.TrafficState.off))
-  frame(p, lead=False, prob=0.1, n=round(seconds * 20))
-  monkeypatch.setattr(p, "check_model_stopping", check)
-  assert frame(p, stop_x=33.0, lead_x=44.0, lead_v=4.0, radar_v=4.0, n=30)[-1] == state
+  assert set(frame(p, stop_x=160.0, lead_v=12.0, radar_v=12.0, v=12.0, n=100)) == {XState.lead}  # 60 m on
+  assert set(frame(p, lead_v=12.0, radar_v=12.0, v=12.0, n=30)) == {XState.lead}
 
 
 def test_a_signal_stop_is_handed_over_once(planner):

@@ -155,11 +155,12 @@ class TraversePedalTap:
     asks = CC.longActive and CC.actuators.longControlState in (LongCtrlState.starting, LongCtrlState.pid)
     if not asks:
       self.weak_commands = 0
-    elif CC.actuators.accel > TAP_WEAK_MIN_ACCEL:
-      self.weak_commands += 1
-    else:
+      return False
+    if CC.actuators.accel <= TAP_WEAK_MIN_ACCEL:  # a creep or a brake: the press would replace it (Codex 2026-12-25 Q1)
       self.weak_commands = max(self.weak_commands - 1, 0)
-    return asks and (CC.actuators.accel >= TAP_REQUEST_MIN_ACCEL or self.weak_commands >= TAP_WEAK_COMMANDS)
+      return False
+    self.weak_commands += 1
+    return CC.actuators.accel >= TAP_REQUEST_MIN_ACCEL or self.weak_commands >= TAP_WEAK_COMMANDS
 
   def update(self, CC, CS, stopping: bool, manual_hold: bool, start_guard: bool, pedal_ok: bool,
              now_nanos: int) -> int:
