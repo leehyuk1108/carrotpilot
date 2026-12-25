@@ -37,6 +37,7 @@ SESSION_MODE = 'usb'
 ACTIVE_UDC = None
 ACTIVE_HOST = None
 SESSION_DETACHED = False
+CLEANUP_RETRY = 5.  # s
 log = logging.getLogger('carrot.jetlink')
 sys.path.insert(0, str(VENDOR.parents[1] / 'tools/jetlink'))
 from hud_protocol import Publisher, HUD_CAPABILITY, HUD_MESSAGE
@@ -411,6 +412,7 @@ def main():
   peer = None
   owner = cable = None
   cleanup_error = None
+  stuck, retry_at = None, 0.  # the cable to close again, when that is all that did not clean up
   usb_probes = 0
   usb_mode = None
   tcp_seen = False
@@ -422,12 +424,20 @@ def main():
     while True:
       update_affinity()
       if cleanup_error:
+        # The helper checks its own DHCP server, firewall rule and address again: once they are gone the cable may be set up anew.
+        if stuck is not None and time.monotonic() >= retry_at:
+          if close_resources(stuck) is None:
+            log.warning('Jetlink cable cleanup finished late; connecting again')
+            stuck = cleanup_error = None
+            continue
+          retry_at = time.monotonic() + CLEANUP_RETRY
         publish('blocked', peer=None, error=cleanup_error)
         time.sleep(1)
         continue
       if SESSION_DETACHED or not host_attached():
         if owner is not None or cable is not None:
-          cleanup_error = close_resources(cable, owner)
+          cleanup_error, stuck = close_cable(cable, owner)
+          retry_at = time.monotonic() + CLEANUP_RETRY
           owner = cable = None
         peer = None
         SESSION_MODE = TRANSPORT_MODE
@@ -648,7 +658,10 @@ def main():
         elif transport is owner or cable is None or getattr(cable, 'listener', None) is None:
           # Failed startup is not a valid persistent listener. Do not retry a
           # gadget whose cleanup could not prove the previous owner is gone.
-          cleanup_error = close_resources(cable, owner) or cleanup_error
+          error, stuck = close_cable(cable, owner)
+          stuck = None if cleanup_error else stuck
+          cleanup_error = cleanup_error or error
+          retry_at = time.monotonic() + CLEANUP_RETRY
           cable = owner = None
         peer = None
         SESSION_MODE = TRANSPORT_MODE
@@ -670,6 +683,12 @@ def close_resources(*resources):
         log.exception('Jetlink %s cleanup failed', type(resource).__name__)
         failures.append(f'{type(resource).__name__}: {exc}')
   return ('Unsafe Jetlink cleanup; restart/reboot offroad before retrying: ' + '; '.join(failures))[:300] if failures else None
+
+
+def close_cable(cable, owner):
+  """(error, the cable if closing it again may be all that is missing). An owner that may still hold USB stays blocked."""
+  error, owner_error = close_resources(cable), close_resources(owner)
+  return owner_error or error, cable if error and not owner_error else None
 
 
 def session_mode():

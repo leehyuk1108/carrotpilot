@@ -65,6 +65,7 @@ def test_phone_checks_data_role_not_power_role(tmp_path, monkeypatch, mode):
   ('auto', 'usb-v2'), ('auto', 'usb-exhausted'), ('auto', 'usb-pinned'),
   ('auto', 'usb-unsafe'), ('auto', 'brief-detach'),
   ('auto', 'usb-late'), ('auto', 'ncm-cleanup-unsafe'),
+  ('ios', 'cable-late'), ('auto', 'cable-late'), ('auto', 'cable-owner-unsafe'),
 ])
 @pytest.mark.parametrize('management_enabled', [False, True])
 def test_daemon_wires_mode_protocol_and_separate_ios_owner(tmp_path, monkeypatch, mode, scenario, management_enabled):
@@ -98,6 +99,9 @@ def test_daemon_wires_mode_protocol_and_separate_ios_owner(tmp_path, monkeypatch
   def sleep(delay):
     assert scenario != 'stop', 'must not rebind while waiting for the phone dial'
     if reports[-1][0] == 'blocked':
+      if scenario == 'cable-late' or (scenario == 'cable-owner-unsafe' and len(reports) < 30):
+        assert delay == 1
+        return
       raise KeyboardInterrupt
     if delay == 1:
       assert reports[-1][0] == 'waiting'
@@ -118,7 +122,13 @@ def test_daemon_wires_mode_protocol_and_separate_ios_owner(tmp_path, monkeypatch
     assert management is (management_enabled and mode == 'usb')
     calls.append(('setup', value))
   monkeypatch.setattr(daemon, 'setup_gadget', setup_gadget)
-  owner = SimpleNamespace(close=lambda: calls.append('owner.close'), bound_udc='controller', _configured=lambda: True)
+  def close_owner():
+    calls.append('owner.close')
+    if scenario == 'cable-owner-unsafe':
+      raise daemon.UnsafeCleanupError('controller remains bound')
+  owner = SimpleNamespace(close=close_owner, bound_udc='controller', _configured=lambda: True)
+  if scenario in ('cable-late', 'cable-owner-unsafe'):
+    monkeypatch.setattr(daemon, 'CLEANUP_RETRY', 0.)
   if scenario in ('usb-success', 'usb-fail', 'usb-v2', 'usb-exhausted', 'usb-pinned', 'usb-unsafe', 'usb-late'):
     monkeypatch.setattr(daemon.AutoTransport, 'GRACE', 0.)
   if scenario == 'usb-late':
@@ -153,6 +163,8 @@ def test_daemon_wires_mode_protocol_and_separate_ios_owner(tmp_path, monkeypatch
       calls.append('cable.close')
       if scenario == 'ncm-cleanup-unsafe':
         raise RuntimeError('owned network cleanup failed')
+      if scenario in ('cable-late', 'cable-owner-unsafe') and calls.count('cable.close') <= 2:
+        raise daemon.MobileLinkError('helper dnsmasq did not stop within five seconds')
   monkeypatch.setattr(daemon, 'MobileCable', Cable)
   class Client:
     last_state = None
@@ -195,8 +207,8 @@ def test_daemon_wires_mode_protocol_and_separate_ios_owner(tmp_path, monkeypatch
   monkeypatch.setattr(daemon, 'prepare', prepare)
   def serve(*a):
     calls.append('serve')
-    if scenario in ('retry', 'detach', 'unsafe', 'brief-detach') and calls.count('serve') == 1:
-      if scenario == 'detach':
+    if scenario in ('retry', 'detach', 'unsafe', 'brief-detach', 'cable-late', 'cable-owner-unsafe') and calls.count('serve') == 1:
+      if scenario in ('detach', 'cable-late', 'cable-owner-unsafe'):
         attached[0] = False
       if scenario == 'brief-detach':
         daemon.SESSION_DETACHED = True
@@ -223,6 +235,20 @@ def test_daemon_wires_mode_protocol_and_separate_ios_owner(tmp_path, monkeypatch
   if scenario == 'ncm-cleanup-unsafe':
     assert calls.count(('setup', 'auto')) == 1 and ('setup', 'usb') not in calls
     assert reports[-2][0] == 'blocked' and 'hello' not in calls
+    return
+  if scenario == 'cable-late':
+    # 2026-12-26: a model change took the link down 1.5 s after it had come up. Its DHCP server ended a moment too late, and the
+    # Jetson stayed away until the comma's next start. Once the cable does close, the link is set up again.
+    assert calls.count('cable.close') == 4 and calls.count('serve') == 2  # late, late, done; and the end of the program
+    assert calls.count(('setup', mode)) == 2
+    assert [state for state, _ in reports].count('blocked') == 1
+    states = [state for state, _ in reports]
+    assert 'connecting' in states[states.index('blocked'):]
+    return
+  if scenario == 'cable-owner-unsafe':
+    # A controller that may still be bound is no matter of time: neither it nor the cable is touched again.
+    assert calls.count('cable.close') == 1 and calls.count('owner.close') == 1
+    assert calls.count(('setup', mode)) == 1 and reports[-2][0] == 'blocked'
     return
   if scenario == 'usb-late':
     assert calls.count('hello') == 3 and calls.count('serve') == 1

@@ -415,7 +415,7 @@ def test_root_script_syntax_and_policy():
   subprocess.run(['bash', '-n', str(script)], check=True)
   source = script.read_text()
   assert 'bash "$SCRIPT_DIR/setup_gadget.sh"' in source
-  assert '--dhcp-option=3 --dhcp-option=6' in source and '--port=0' in source
+  assert '--dhcp-option=3 --dhcp-option=6' in source and '--port=0 --no-ping' in source
   assert 'functions/$FUNCTION/ifname' in source
   assert 'pidfd_send_signal' in source and 'saved !=' in source
   for forbidden in ('killall', 'pkill', '/power_supply/', 'adb ', 'sysctl ', 'ip address flush'):
@@ -443,6 +443,41 @@ def test_dhcp_helper_refuses_unowned_pid_without_signaling(scratch, monkeypatch,
   with pytest.raises(SystemExit, match='refusing DHCP'):
     exec(compile(source, 'setup_mobile.sh:dhcp_process', 'exec'), {})
   kill.assert_not_called()
+
+
+@pytest.mark.parametrize(('ends', 'stops'), [(3.2, True), (9., False)])
+def test_dhcp_helper_waits_for_a_server_that_is_pinging(scratch, monkeypatch, ends, stops):
+  """dnsmasq without --no-ping answers no signal for 3 s once a host asked it for an address (2026-12-26)."""
+  source = (mobile.TOOLS / 'setup_mobile.sh').read_text().split("<<'PY'\n", 1)[1].split('\nPY\n', 1)[0]
+  leases, proc = scratch / 'leases', scratch / 'proc'
+  (proc / '4242').mkdir(parents=True)
+  (proc / '4242' / 'exe').symlink_to('/usr/sbin/dnsmasq')
+  (proc / '4242' / 'cmdline').write_bytes(b'\0'.join(arg.encode() for arg in (
+    'dnsmasq', f'--pid-file={scratch / "dnsmasq.pid"}', '--port=0', '--conf-file=/dev/null', f'--dhcp-leasefile={leases / "dnsmasq.leases"}')) + b'\0')
+  (proc / '4242' / 'stat').write_text('4242 (dnsmasq) ' + ' '.join(['S'] + ['0'] * 18 + ['777', '0']))
+  (scratch / 'dnsmasq.pid').write_text('4242')
+  (scratch / 'dnsmasq.owner').write_text('{"pid": 4242, "start": "777"}')
+  clock, killed = [100.], []
+
+  def sleep(delay):
+    clock[0] += delay
+    if clock[0] - 100. >= ends and (proc / '4242').exists():
+      shutil.rmtree(proc / '4242')
+  monkeypatch.delattr(os, 'pidfd_open', raising=False)  # as on the comma's kernel
+  monkeypatch.setattr(os, 'kill', lambda pid, sig: killed.append((pid, sig)))
+  monkeypatch.setattr(sys, 'argv', ['helper', str(scratch), 'stop', str(leases)])
+  code = compile(source.replace("Path('/proc')", f'Path({str(proc)!r})'), 'setup_mobile.sh:dhcp_process', 'exec')
+  space = {}
+  monkeypatch.setattr('time.monotonic', lambda: clock[0])
+  monkeypatch.setattr('time.sleep', sleep)
+  if stops:
+    exec(code, space)
+    assert not (scratch / 'dnsmasq.pid').exists() and not (scratch / 'dnsmasq.owner').exists()
+  else:
+    with pytest.raises(SystemExit, match='did not stop within five seconds'):
+      exec(code, space)
+    assert (scratch / 'dnsmasq.pid').exists() and (scratch / 'dnsmasq.owner').exists()
+  assert killed == [(4242, signal.SIGTERM)]
 
 
 def test_dhcp_helper_cleans_exited_pid_without_signaling(scratch, monkeypatch):

@@ -83,20 +83,20 @@ try:
         signal.pidfd_send_signal(fd, signal.SIGTERM)
         poll = select.poll()
         poll.register(fd, select.POLLIN)
-        if not poll.poll(2000):
-          raise ValueError('helper dnsmasq did not stop within two seconds')
+        if not poll.poll(5000):
+          raise ValueError('helper dnsmasq did not stop within five seconds')
       else:
         latest = (proc / 'stat').read_text().rsplit(') ', 1)[1].split()[19]
         if latest != start or (proc / 'cmdline').read_bytes().split(b'\0') != args:
           raise ValueError('PID changed before signaling')
         os.kill(pid, signal.SIGTERM)
-        deadline = time.monotonic() + 2
+        deadline = time.monotonic() + 5
         while proc.exists():
           fields = (proc / 'stat').read_text().rsplit(') ', 1)[1].split()
           if fields[19] != start or fields[0] == 'Z':
             break
           if time.monotonic() >= deadline:
-            raise ValueError('helper dnsmasq did not stop within two seconds')
+            raise ValueError('helper dnsmasq did not stop within five seconds')
           time.sleep(.02)
       pidfile.unlink(missing_ok=True)
       record.unlink(missing_ok=True)
@@ -274,8 +274,10 @@ case "${1:-gadget}" in
     else
       command -v dnsmasq >/dev/null || fail "dnsmasq is required for the iOS cable DHCP service"
       leases_prepare
+      # --no-ping: dnsmasq pings an address for 3 s before it offers it, and answers no SIGTERM until then. The cable has one
+      # host, so nobody else can hold the address. On 2026-12-26 a link taken down 1.5 s after it came up stayed blocked for it.
       dnsmasq --conf-file=/dev/null --bind-interfaces --interface="$dev" \
-        --listen-address="$ADDRESS" --except-interface=lo --port=0 \
+        --listen-address="$ADDRESS" --except-interface=lo --port=0 --no-ping \
         --dhcp-range=192.168.60.2,192.168.60.254,255.255.255.0,10m \
         --dhcp-option=3 --dhcp-option=6 --dhcp-leasefile="$LEASE_DIR/dnsmasq.leases" \
         --user="$dhcp_user" --group="$dhcp_group" --pid-file="$PIDFILE" 9>&-
