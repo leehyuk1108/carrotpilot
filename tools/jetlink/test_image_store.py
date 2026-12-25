@@ -402,6 +402,43 @@ def test_going_on_somewhere_else_asks_the_server_again(image, stored, kept, why)
   assert now[0] > 600 and len(asked) > 1 and not writes and image.path.read_bytes() == before
 
 
+@pytest.mark.parametrize('kept', [1, 4])
+def test_a_short_wait_after_the_answer_of_the_server_asks_it_again(image, stored, kept):
+  """The missing piece is here, and the driving programs come back for a moment before the first piece is read from the comma."""
+  for piece in image.manifest['pieces'][kept:]:
+    stored.drop(piece)
+  asked, parked, naps, before = [], [True], [], image.path.read_bytes()
+
+  @contextlib.contextmanager
+  def leaving(url):
+    asked.append(url)
+    if len(asked) > 1:
+      raise OSError('no uplink')
+    with image.open(url) as response:
+      yield response
+
+  def sleep(seconds):
+    naps.append(seconds)
+    parked[0] = True
+  image.source = disk.Source(image.release, leaving, stored)
+  job, now = image.job(safe=lambda: parked[0], sleep=sleep), [0.]
+  job.clock = lambda: now[0] + 40 * len(naps)
+  own, patiently = image.source.own, job.patiently
+
+  def answered(*args):
+    value = patiently(*args)
+    parked[0] = len(asked) != 1
+    return value
+
+  def first(piece):
+    assert parked[0], 'the memory belongs to the driving programs'
+    return own(piece)
+  job.patiently, image.source.own = answered, first
+  with pytest.raises(disk.DiskError, match='download'):
+    job.write()
+  assert len(asked) > 1 and image.path.read_bytes() == before
+
+
 @pytest.mark.parametrize('kept', [0, 4])
 @pytest.mark.parametrize('reason', ['none', 'programs'])
 def test_a_piece_that_arrives_during_a_wait_is_no_answer(image, stored, kept, reason):

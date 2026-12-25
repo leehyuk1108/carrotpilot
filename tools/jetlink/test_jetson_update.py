@@ -854,6 +854,7 @@ def upgrade(jetson, remote, monkeypatch, tmp_path, **kw):
   monkeypatch.setattr(release, 'ask_staged', remote.ask)
   monkeypatch.setattr(release, 'CACHE', tmp_path / 'cache')
   monkeypatch.setattr(release, 'fetch_server', lambda: 'new')
+  monkeypatch.setattr(release.comma_job, 'lacking', lambda need: None)
   stages = []
 
   def sleep(seconds):
@@ -876,6 +877,14 @@ def test_the_whole_way_from_the_comma(jetson, monkeypatch, tmp_path):
   (jetson.root / 'opt/jetlink/current/bin/jetlink-server').write_text('damaged')
   result, _ = upgrade(jetson, remote, monkeypatch, tmp_path)
   assert update.SERVER in result['restarted'] and update.status(jetson.files)['server_sha'] == release.SERVER['binary']
+
+
+def test_too_little_memory_is_said_before_anything_is_read(monkeypatch):
+  monkeypatch.setattr(release, 'ask', lambda command, action: {'blockers': []})
+  monkeypatch.setattr(release.comma_job, 'lacking', lambda need: 'left 12 MB')
+  monkeypatch.setattr(release, 'describe', lambda *_: pytest.fail('that needs memory'))
+  with pytest.raises(release.UpdateError, match='memory: left 12 MB'):
+    release.upgrade(state=None, connect=lambda state: (None, None), refusal=lambda: None)
 
 
 def test_a_start_that_never_becomes_ready_goes_back(jetson, monkeypatch, tmp_path):

@@ -64,7 +64,9 @@ MESSAGES = re.compile('|'.join((  # Only the kernel's own words and numbers: wha
   r'xhci-hcd xhci-hcd\.\d+\.auto: ' + '(?:' + '|'.join((
     r'HC died', r'Host halt failed', r'xHCI host (?:controller )?not responding', r'WARN[A-Za-z :]{0,60}', r'USB bus \d+ deregistered',
     r'new USB bus registered, assigned bus number \d+')) + ')',
-  r'Out of memory: Kill(?:ed)? process \d+ \([\w.-]{1,16}\)', r'Killed process \d+ \([\w.-]{1,16}\)')))
+  r'(?:Out of memory|Memory cgroup out of memory): Kill(?:ed)? process \d+ \([\w.-]{1,16}\)', r'Killed process \d+ \([\w.-]{1,16}\)',
+  r"lowmemorykiller: Killing '[\w.-]{1,16}' \(\d+\) \(tgid \d+\), adj -?\d+")))
+KILLED = re.compile(r"Kill(?:ed|ing)? (?:process )?(?:'[\w.-]+' \()?(\d+)\b")  # The kernel had no memory left, and which process it ended
 RESOLVER = {getattr(socket, name): name for name in dir(socket) if name.startswith('EAI_')}
 OWN = ('Damaged piece', 'Oversized reply')  # Of jetson_disk.py
 
@@ -103,6 +105,8 @@ def commit(root):
     head = (folder / 'HEAD').read_text().strip()
     if not head.startswith('ref: '):
       return head
+    if (folder / 'commondir').is_file():  # A second worktree has only its own HEAD.
+      folder = folder / (folder / 'commondir').read_text().strip()
     path = folder / head[5:]
     if path.is_file():
       return path.read_text().strip()
@@ -356,10 +360,16 @@ def read(state, name, kernel=Kernel, boot=boot, alive=alive, clock=time.monotoni
     if here:  # Perhaps the kernel ended it. What it says much later is about something else.
       source = kernel()
       try:
-        events += [{'t': round(when - first['mono'], 1), 'event': 'kernel', 'text': message} for when, message in source.lines(20 * RECORDS_MAX)
-                   if last < when - first['mono'] <= last + 2 * BEAT][:20]
+        later = [{'t': round(when - first['mono'], 1), 'event': 'kernel', 'text': message} for when, message in source.lines(20 * RECORDS_MAX)
+                 if last < when - first['mono'] <= last + 2 * BEAT]
       finally:
         source.close()
+      # Only since it began: another process can have had its number before.
+      killed = [event for event in events + later if event['event'] == 'kernel' and event['t'] >= 0
+                and name.split('-')[1] in KILLED.findall(event.get('text', ''))]
+      if killed:
+        end['why'] = 'memory'
+      events += later[:20] + [event for event in later[20:] if event in killed]
   events = thin(sorted(events, key=lambda event: (event['t'], event is end)))
   shown = events[-SHOWN_MAX:]
   return {'name': name, 'at': first['at'], 'commit': first.get('commit'), 'open': writes,

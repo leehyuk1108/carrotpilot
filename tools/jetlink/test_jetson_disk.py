@@ -864,6 +864,62 @@ def test_the_first_piece_is_fetched_again_before_anything_is_erased(image):
   assert image.path.read_bytes() == before
 
 
+@pytest.mark.parametrize('written', [0, 4096])
+def test_the_driving_programs_that_come_back_are_waited_for_and_not_taken_for_too_little_memory(image, monkeypatch, written):
+  """They need the memory, and they end again. With a part of the old table gone nobody may say that nothing was erased."""
+  parked, left, looks, put = [True], [800], [], disk.os.pwritev
+  now = [0.]
+
+  def sleep(seconds):
+    now[0] += seconds
+    parked[0], left[0] = True, 800
+  job = image.job(safe=lambda: parked[0], clock=lambda: now[0], sleep=sleep)
+  erase, begun = job.device.erase_tables, []
+
+  def enough():
+    looks.append(left[0])
+    if left[0] < 400:
+      raise disk.DiskError('memory')
+
+  def pwritev(fd, views, offset):
+    if begun and written:
+      return put(fd, views, offset)
+    begun.append(1)
+    parked[0], left[0] = False, 96
+    return put(fd, [views[0][:written]], offset)
+
+  def leaving(marker):
+    if not begun and not written:
+      begun.append(1)
+      parked[0], left[0] = False, 96
+      raise disk.Left
+    erase(marker)
+  job.enough, job.device.erase_tables = enough, leaving
+  if written:
+    monkeypatch.setattr(disk.os, 'pwritev', pwritev)
+  job.write()
+  job.verify()
+  assert min(looks) == 800 and begun and now[0] > 0
+
+
+def test_the_memory_is_looked_at_again_when_the_first_piece_is_asked_for(image):
+  before, left = image.path.read_bytes(), [800]
+
+  def link():
+    left[0] = 96  # Something else took it meanwhile.
+    return 'wifi'
+  job = image.job(link=link)
+
+  def enough():
+    if left[0] < 400:
+      raise disk.DiskError('memory')
+  job.enough = enough
+  job.source.unpack = lambda *_: pytest.fail('that needs memory')
+  with pytest.raises(disk.DiskError, match='memory'):
+    job.write()
+  assert image.path.read_bytes() == before
+
+
 def test_a_long_check_ends_with_the_job():
   started = time.monotonic()
   assert disk.looked_at([sys.executable, '-c', 'raise SystemExit(4)'], lambda: None) == 4
@@ -911,8 +967,7 @@ def starting(monkeypatch, tmp_path):
   monkeypatch.setattr(disk, 'network', lambda: found.link)
   monkeypatch.setattr(disk, 'choose', lambda name, token: INFO)
   monkeypatch.setattr(disk, 'look', lambda: [{'name': 'sdz', 'token': 'b' * 32}])
-  monkeypatch.setattr(disk, 'run', lambda *args, **_: found.ran.append(args[args.index('run') + 1:]))
-  monkeypatch.setattr(disk.subprocess, 'run', lambda *args, **_: None)
+  monkeypatch.setattr(disk.comma_job, 'start', lambda unit, *args, **_: found.ran.append(args[args.index('run') + 1:]))
   monkeypatch.setattr(parked, 'read_state', lambda *args, **_: {'compile_now': bool(found.stopped), 'job': found.stopped})
   found.start = lambda **body: disk.start({'disk': 'sdz', 'token': 'b' * 32, 'version': '1', **body})
   return found
@@ -1672,6 +1727,7 @@ def service(prepared, monkeypatch, tmp_path):
   monkeypatch.setattr(disk, 'fingerprint', lambda *_: 'b' * 32)
   monkeypatch.setattr(disk, 'detach', lambda *_: None)
   monkeypatch.setattr(disk, 'smallest_disk', lambda manifest: 0)
+  monkeypatch.setattr(disk.comma_job, 'available', lambda: 2 << 30)
   for name in ('remember', 'room'):
     monkeypatch.setattr(getattr(disk, name), '__defaults__', (contextlib.nullcontext,))
 
@@ -1779,6 +1835,45 @@ def test_nothing_is_erased_once_the_comma_is_about_to_restart(service, monkeypat
     service.go()
   assert json.loads(disk.STATUS.read_text())['code'] == 'leaving' and service.path.read_bytes() == before
   assert kept(service) is None
+
+
+@pytest.mark.parametrize('left, limit, code', [(None, 128 << 20, 'memory'), (100 << 20, None, 'memory'), (2 << 30, 1 << 30, None), (None, None, 'memory')])
+def test_without_enough_memory_nothing_is_erased(service, monkeypatch, left, limit, code):
+  before = service.path.read_bytes()
+  monkeypatch.setattr(disk.comma_job, 'available', lambda: left)
+  monkeypatch.setattr(disk.comma_job, 'limit', lambda: limit)
+  with pytest.raises(SystemExit) if code else contextlib.nullcontext():
+    service.go()
+  assert json.loads(disk.STATUS.read_text()).get('code') == code
+  if code:
+    assert service.path.read_bytes() == before and kept(service) is None
+    shown = job_log.read(disk.STATE, json.loads(disk.STATUS.read_text())['log'])['lines'][-1]
+    assert shown['detail'] == ('limit 128 MB' if limit else 'left 100 MB' if left else 'left unknown')
+
+
+def test_the_memory_is_looked_at_again_right_before_the_erasing(service, monkeypatch):
+  before, left = service.path.read_bytes(), [800 << 20]
+  monkeypatch.setattr(disk.comma_job, 'available', lambda: left[0])
+  monkeypatch.setattr(disk, 'room', lambda *_: left.__setitem__(0, 96 << 20))  # Something else took it after the first piece had come.
+  with pytest.raises(SystemExit):
+    service.go()
+  assert json.loads(disk.STATUS.read_text())['code'] == 'memory' and service.path.read_bytes() == before and kept(service) is None
+
+
+def test_the_memory_is_looked_at_before_the_first_piece_is_unpacked(service, monkeypatch):
+  monkeypatch.setattr(disk.comma_job, 'available', lambda: 12 << 20)
+  monkeypatch.setattr(disk.Source, 'unpack', staticmethod(lambda *_: pytest.fail('that needs memory')))
+  with pytest.raises(SystemExit):
+    service.go()
+  assert json.loads(disk.STATUS.read_text())['code'] == 'memory'
+
+
+@pytest.mark.parametrize('step, code', [('prepare', 'memory'), ('verify', 'unexpected')])
+def test_no_memory_for_a_piece_says_so_while_the_old_system_is_there(service, monkeypatch, step, code):
+  ends(monkeypatch, step, MemoryError())
+  with pytest.raises(SystemExit):
+    service.go()
+  assert json.loads(disk.STATUS.read_text())['code'] == code and (kept(service) is None) == (step == 'prepare')
 
 
 def story(service):
@@ -1965,6 +2060,36 @@ def test_an_ssd_that_failed_in_the_middle_of_the_erasing_is_kept_too(service, mo
   with pytest.raises(SystemExit):
     service.go()
   assert kept(service)['code'] == ('lost' if writes else 'drove')
+
+
+def test_an_ssd_that_is_partly_erased_is_never_called_untouched(service, monkeypatch):
+  """4 KiB of the first write arrive, the job has to wait, and after that the comma has no room left."""
+  put, erase, before, calls, rooms = disk.os.pwritev, disk.Device.erase_tables, service.path.read_bytes(), [], []
+
+  def pwritev(fd, views, offset):
+    calls.append(offset)
+    return put(fd, [views[0][:4096]], offset)
+
+  def erase_tables(device, marker):
+    device.check = still
+    erase(device, marker)
+
+  def still():
+    if calls:
+      raise disk.Left
+
+  def room(*_):
+    rooms.append(1)
+    if len(rooms) > 1:
+      raise disk.DiskError('storage')
+  monkeypatch.setattr(disk, 'room', room)
+  monkeypatch.setattr(disk.os, 'pwritev', pwritev)
+  monkeypatch.setattr(disk.Device, 'erase_tables', erase_tables)
+  with pytest.raises(SystemExit):
+    service.go()
+  after = service.path.read_bytes()
+  assert len(calls) == 1 and after[4096:] == before[4096:] and after != before
+  assert json.loads(disk.STATUS.read_text())['code'] == kept(service)['code'] == 'storage-late'
 
 
 @pytest.mark.parametrize('marked', [False, True])

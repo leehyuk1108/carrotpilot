@@ -23,7 +23,8 @@ ROOT = Path(__file__).resolve().parents[2]
 if __package__ in (None, ''):  # sudo removes PYTHONPATH.
   sys.path[:0] = [str(ROOT / 'pydeps'), str(ROOT)]
 
-from tools.jetlink.build_host_bundle import PATHS  # noqa: TID251 - top-level JetLink tools
+from tools.jetlink import comma_job  # noqa: TID251 - top-level JetLink tools
+from tools.jetlink.build_host_bundle import PATHS  # noqa: TID251
 from tools.jetlink.jetson_v3 import install, link_mode, update  # noqa: TID251
 
 HERE = Path(__file__).resolve().parent / 'jetson_v3'
@@ -45,6 +46,7 @@ MODEL = Path('/dev/shm/carrot-jetlink.json')
 CACHE = STATE / 'cache'
 LOCK = Path('/run/hl-jetson-update.lock')
 UNIT = 'hl-jetson-update'
+MEMORY = 300 << 20  # The files are 81 MB and held at once. A new model server comes on top of them.
 
 
 class UpdateError(Exception):
@@ -322,6 +324,8 @@ def upgrade(state=STATE, publish=lambda **_: None, clock=time.monotonic, sleep=t
   if jetson['blockers']:
     raise UpdateError('blocked', ', '.join(jetson['blockers']))
   publish(stage='prepare')
+  if lack := comma_job.lacking(MEMORY):
+    raise UpdateError('memory', lack)
   release, contents = describe()
   archive = fetch_server() if 'server' in compare(jetson, release['components'], True)['different'] else None
   path = CACHE / 'bundle.tar'
@@ -394,9 +398,7 @@ def start():
   if reason := refusal():
     raise UpdateError(reason)
   report({'state': 'running', 'stage': 'connect'})
-  subprocess.run(['systemctl', 'reset-failed', UNIT], capture_output=True, timeout=20)
-  subprocess.run(['systemd-run', '--unit=' + UNIT, '--collect', '-p', 'Nice=10', '-p', 'CPUAffinity=0-3', '--working-directory=/',
-                  sys.executable, '-B', str(Path(__file__).resolve()), 'run'], check=True, capture_output=True, timeout=30)
+  comma_job.start(UNIT, sys.executable, '-B', str(Path(__file__).resolve()), 'run')
   return {'started': True}
 
 

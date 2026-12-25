@@ -75,6 +75,9 @@ def test_only_known_words_of_the_kernel_are_kept(messages):
     'usbpd usbpd0: Type-C Sink connected': None, 'usbpd usbpd0: SRC_Send_Capabilities -> SRC_Disabled': None,
     'xhci-hcd xhci-hcd.0.auto: xHCI host not responding to stop endpoint command.': 'xhci-hcd xhci-hcd.0.auto: xHCI host not responding',
     'Out of memory: Kill process 7 (python3) score 900 or sacrifice child': 'Out of memory: Kill process 7 (python3)',
+    'Memory cgroup out of memory: Kill process 7 (python3) score 1067 or sacrifice child': 'Memory cgroup out of memory: Kill process 7 (python3)',
+    'Killed process 7 (python3) total-vm:554108kB, anon-rss:130248kB, file-rss:9312kB, shmem-rss:0kB': 'Killed process 7 (python3)',
+    "lowmemorykiller: Killing 'python3' (7) (tgid 7), adj 0,": "lowmemorykiller: Killing 'python3' (7) (tgid 7), adj 0",
     **dict.fromkeys(('usb 4-1: SerialNumber: DEMO', 'usb 4-1: Product: USB SSD S/N DEMO', 'usb 2-2: MAC address 02:00:00:00:00:01',
                      'usb 4-1: Manufacturer: DEMO', 'scsi 2:0:0:0: Direct-Access     Samsung  SSD S/N DEMO     0    PQ: 0 ANSI: 6',
                      'wlan0: associated with 02:00:00:00:00:01',
@@ -252,6 +255,17 @@ def test_what_was_before_the_job_is_counted_once(tmp_path, messages, monkeypatch
   assert [line['text'].split()[-1] for line in lines(tmp_path, log) if line['event'] == 'kernel'] == ['6', '7', '8']
 
 
+def test_a_second_worktree_has_the_commit_of_its_branch(tmp_path):
+  (tmp_path / 'main/.git/worktrees/two').mkdir(parents=True)
+  (tmp_path / 'main/.git/refs/heads').mkdir(parents=True)
+  (tmp_path / 'main/.git/refs/heads/b').write_text('a' * 40 + '\n')
+  (tmp_path / 'main/.git/worktrees/two/HEAD').write_text('ref: refs/heads/b\n')
+  (tmp_path / 'main/.git/worktrees/two/commondir').write_text('../..\n')
+  (tmp_path / 'two').mkdir()
+  (tmp_path / 'two/.git').write_text(f'gitdir: {tmp_path}/main/.git/worktrees/two\n')
+  assert job_log.commit(tmp_path / 'two') == 'a' * 40
+
+
 def test_a_strange_repository_has_no_commit(tmp_path):
   (tmp_path / '.git').mkdir()
   (tmp_path / '.git/HEAD').write_bytes(b'ref: refs/heads/\xff')
@@ -337,6 +351,32 @@ def test_a_log_without_an_end_says_what_is_known(tmp_path, messages, same):
     if same:
       messages.say('Out of memory: Killed process 7 (python3)', 1080)
   assert shown[0] == shown[1] == shown[2] == [('start', 0), ('progress', 70), *([('gone', 70), ('kernel', 80)] if same else [('cut', 70)])]
+
+
+@pytest.mark.parametrize('text, why', [
+  ('Memory cgroup out of memory: Kill process 7 (python3) score 1067 or sacrifice child', 'memory'), ('Killed process 7 (python3) total-vm:5kB', 'memory'),
+  ("lowmemorykiller: Killing 'python3' (7) (tgid 7), adj 0,", 'memory'), ('Killed process 71 (python3) total-vm:5kB', None),
+  ('Killed process 8 (modeld) total-vm:5kB', None), ('usb 4-1: USB disconnect, device number 7', None)])
+def test_the_end_says_when_the_kernel_had_no_memory_left_for_the_job(tmp_path, messages, text, why):
+  name = written(tmp_path, {'t': 70, 'event': 'progress', 'stage': 'write', 'done': 1, 'total': 100})
+  messages.say(text, 1080)
+  end = next(line for line in job_log.read(tmp_path, name, kernel=messages, boot=lambda: 'this', alive=lambda _: False)['lines'] if line['event'] == 'gone')
+  assert end.get('why') == why
+
+
+def test_only_the_job_itself_counts_as_killed(tmp_path, messages):
+  def end():
+    return next(line for line in job_log.read(tmp_path, name, kernel=messages, boot=lambda: 'this', alive=lambda _: False)['lines'] if line['event'] == 'gone')
+  killed = 'Killed process 7 (python3) total-vm:5kB'
+  name = written(tmp_path, {'t': -120, 'event': 'kernel', 'text': killed}, {'t': 70, 'event': 'progress', 'stage': 'write', 'done': 1, 'total': 100})
+  assert 'why' not in end()  # Another process had that number before.
+  for index in range(30):
+    messages.say(f'usb 4-1: USB disconnect, device number {index}', 1071 + index / 10)
+  messages.say(killed, 1080)
+  value = job_log.read(tmp_path, name, kernel=messages, boot=lambda: 'this', alive=lambda _: False)
+  assert next(line for line in value['lines'] if line['event'] == 'gone')['why'] == 'memory'
+  said = [line for line in value['lines'] if line['event'] == 'kernel']
+  assert [line['text'] for line in said if line['t'] == 80] == ['Killed process 7 (python3)'] and len(said) == 22
 
 
 def test_a_job_that_still_writes_is_not_over(tmp_path, messages):

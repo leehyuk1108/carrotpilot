@@ -76,7 +76,8 @@ function jetsonLogRows(log) {
       stage(entry) + (entry.total ? ` ${Math.floor(100 * entry.done / entry.total)}%` : ""), entry.where].filter(Boolean).join(" · "),
     stopped: (entry) => entry.why ? `${text("log_ended", "The comma ended the job")}: ${text(`log_why_${entry.why}`.toLowerCase(), entry.why)}` : text("disk_cancelled", "Stopped"),
     cut: () => text("log_cut", "Nothing after this. The comma probably lost its power about here"),
-    gone: () => text("log_gone", "Nothing after this. The program ended without saying why"),
+    gone: (entry) => entry.why === "memory" ? text("log_gone_memory", "The comma ended the program: it used more memory than it may")
+      : text("log_gone", "Nothing after this. The program ended without saying why"),
   };
   return log.lines.map((entry) => [entry.t, words[entry.event]?.(entry) || entry.event, ["error", "cut", "gone"].includes(entry.event) ? "error" : entry.event]);
 }

@@ -30,7 +30,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if __package__ in (None, ''):  # sudo removes PYTHONPATH.
   sys.path[:0] = [str(ROOT / 'pydeps'), str(ROOT)]
 
-from tools.jetlink import disk_layout as layout, image_store, job_log  # noqa: TID251 - top-level JetLink tools
+from tools.jetlink import comma_job, disk_layout as layout, image_store, job_log  # noqa: TID251 - top-level JetLink tools
 
 RELEASE = Path(__file__).with_name('jetson_image.json')
 FILES = 'https://github.com/leehyuk1108/carrotpilot/releases/download/jetson-image-{version}/'  # Public: every comma can make a disk.
@@ -46,6 +46,7 @@ PIECE_MAX = 64 << 20
 MANIFEST_MAX = 32 << 20
 PAGE = 4096
 WINDOW = 3  # Pieces in flight. Each needs its compressed and its raw size in memory.
+MEMORY = 400 << 20  # The job itself used 210 MB with the heaviest pieces. Without enough the kernel would end it, with the SSD erased.
 ERASED_KEPT = 4  # Registrations of erased disks
 OFFLINE_LIMIT = 20 * 60
 PAUSE_LIMIT = 60 * 60
@@ -542,6 +543,7 @@ class Job:
     self.clock, self.sleep = clock, sleep
     self.publish_to = publish or (lambda value: None)
     self.prepared = prepared or (lambda: None)
+    self.enough = lambda: None  # Raises when the comma has too little memory left
     self.erased = erased or (lambda table: None)
     self.begun = lambda: None
     self.story, self.trouble = story or job_log.Silent(), None
@@ -792,6 +794,11 @@ class Job:
       store.save(piece, [packed])
     return True
 
+  def memory(self):
+    """Only where the driving programs are gone, and while the old system is still there: later the rest is needed anyway."""
+    if not self.device.written:
+      self.enough()
+
   def answer(self, pieces):
     """The piece that is written first. When some are missing, the first of those has come from the server itself, over the
     network of this moment. One that is not written first went to the copies, because an attempt that is continued counts on
@@ -805,6 +812,9 @@ class Job:
       value = self.patiently(ask, lambda: self.source.lacks([missing]))
       if value is not True:
         return value
+    if self.gate():  # The memory belonged to others meanwhile, and what the server said before that counts no more.
+      return None
+    self.memory()
     try:
       return self.source.own(pieces[0]) if pieces else True
     except Paused:
@@ -841,6 +851,7 @@ class Job:
         continue  # Something happened to a copy meanwhile, and nobody has asked the server because of it yet.
       try:
         self.still()
+        self.memory()  # Again right before it: what came in between can take half a minute.
         self.device.erase_tables(self.marker())
         return ready.pop() if ready else True
       except Left:
@@ -885,6 +896,7 @@ class Job:
     with ThreadPoolExecutor(1) as pool:
       while True:
         started += self.gate(online=online)
+        self.memory()  # Before anything is unpacked, and again after every wait
         running, ended, waited = [pool.submit(download)], False, 0
         while running and not ended:
           ended, value = self.fetched(running[0])
@@ -1271,11 +1283,10 @@ def start(body):
     raise DiskError('changed')
   if release.get('smallest') and disk['size'] < release['smallest']:
     raise DiskError('small')
-  subprocess.run(['systemctl', 'reset-failed', UNIT], capture_output=True, timeout=20)
   save_status({'state': 'running', 'stage': 'check', 'done': 0, 'total': 0, 'disk': {k: disk[k] for k in ('vendor', 'model', 'size')},
                'version': release['version'], 'in_p': in_p})
-  run('systemd-run', '--unit=' + UNIT, '--collect', '-p', 'Nice=10', '-p', 'CPUAffinity=0-3', '-p', 'TimeoutStopSec=120', '-p', 'KillMode=mixed',
-      '--working-directory=/', sys.executable, '-B', str(Path(__file__).resolve()), 'run', name, token, data, str(asked) if in_p else 'off', release['version'])
+  comma_job.start(UNIT, sys.executable, '-B', str(Path(__file__).resolve()), 'run', name, token, data, str(asked) if in_p else 'off',
+                  release['version'], properties=('TimeoutStopSec=120', 'KillMode=mixed'))
   return {'started': True}
 
 
@@ -1316,6 +1327,9 @@ def execute(name, token, data, in_p_at=None, version=None):
       disk = describe(name) or {}
       # Without the name that the disk gives itself: some hold a serial number, and the owner sends the log to others.
       log.add('start', disk={k: disk.get(k) for k in ('size', 'usb', 'speed', 'port')}, version=version, in_p=car.in_p, data=data)
+      limit = comma_job.limit()
+      if limit is not None and limit < MEMORY:
+        raise DiskError('memory', f'limit {limit >> 20} MB')
       release = load_release()
       if release is None or release['version'] != version:  # An update of the comma came between the yes and this.
         raise DiskError('version')
@@ -1338,11 +1352,15 @@ def execute(name, token, data, in_p_at=None, version=None):
       def cut():
         remember({'disk': {k: disk[k] for k in ('vendor', 'model', 'size')}, 'version': version, 'state': 'running', 'log': log.name})
 
+      def enough():
+        if lack := comma_job.lacking(MEMORY):
+          raise DiskError('memory', lack)
+
       def prepared():
         room(STATE)
         if leaving():  # The last look, after everything that takes time
           raise DiskError('leaving')
-      job.prepared, job.begun = prepared, cut
+      job.prepared, job.enough, job.begun = prepared, enough, cut
       job.prepare()
       job.write()
       job.verify()
@@ -1361,7 +1379,10 @@ def execute(name, token, data, in_p_at=None, version=None):
       job.publish('cancelled', force=True)
       log.add('stopped', why=why())
     except Exception as error:
-      code = error.code if isinstance(error, DiskError) else 'unexpected'
+      untouched = device is None or not device.written
+      code = error.code if isinstance(error, DiskError) else 'memory' if isinstance(error, MemoryError) and untouched else 'unexpected'
+      if code == 'storage' and not untouched:  # Its words say that nothing was erased, and a part of the first table is gone.
+        code = 'storage-late'
       detail = getattr(error, 'detail', None) or f'{type(error).__name__}: {error}'
       base = {'disk': None, 'version': None, 'stage': 'check', 'done': 0, 'total': 0}
       if job is not None:

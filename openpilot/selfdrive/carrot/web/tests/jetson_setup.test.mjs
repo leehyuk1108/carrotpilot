@@ -414,7 +414,8 @@ test("a job that ended with an error shows what happened, step by step", async (
   assert.match(log.copies[0], /^멈추기까지의 기록 · 2025-12-2\d · abcdef01\nSSD 연결이 끊겼어요.*\n\d\d:\d\d:\d\d 시작/);
   assert.equal(log.copies[0].split("\n").length, 2 + story.lines.length);
   for (const [line, expected] of [[{ event: "stopped", why: "low_voltage" }, /전압이 낮아서/], [{ event: "stopped", why: "DoReboot" }, /재부팅/], [{ event: "stopped", why: null }, /^멈췄어요$|^중지/],
-    [{ event: "stopped", why: "Other" }, /Other/], [{ event: "cut" }, /전원이 갑자기 꺼진/], [{ event: "gone" }, /이유를 남기지 못하고/]]) {
+    [{ event: "stopped", why: "Other" }, /Other/], [{ event: "cut" }, /전원이 갑자기 꺼진/], [{ event: "gone" }, /이유를 남기지 못하고/],
+    [{ event: "gone", why: "memory" }, /메모리를 넘었어요/]]) {
     assert.match(context.jetsonLogRows({ lines: [{ t: 0, ...line }] })[0][1], expected);
   }
 });
