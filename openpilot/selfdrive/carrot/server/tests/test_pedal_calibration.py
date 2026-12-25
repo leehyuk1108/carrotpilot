@@ -798,7 +798,7 @@ def test_what_begins_after_the_last_press_is_still_seen(monkeypatch, off, ends):
 
 
 @pytest.mark.parametrize('place', ('check_full', 'check_half', 'codes', 'fresh'))
-@pytest.mark.parametrize('off, code', [('low', 'unsteady'), ('high', 'unsteady'), ('shorted', 'unsteady'), ('loose', 'pedal_loose')])
+@pytest.mark.parametrize('off, code', [('low', 'unsteady'), ('high', 'unsteady'), ('shorted', 'unsteady'), ('both', 'unsteady'), ('loose', 'pedal_loose')])
 def test_one_frame_without_an_output_is_enough(monkeypatch, place, off, code):
   """Wherever the foot is, and whatever the dongle was told: it did not see any of this."""
   car, runner, made = finished(monkeypatch)
@@ -826,7 +826,7 @@ def test_one_frame_without_an_output_is_enough(monkeypatch, place, off, code):
       return pair
     wrong.append(pair)
     return {'low': [0 if value == low else value for value in pair], 'high': [0 if value == high else value for value in pair],
-            'shorted': [3350 if value == low else value for value in pair], 'loose': [25, 57]}[off]
+            'shorted': [3350 if value == low else value for value in pair], 'both': [round(.6 * value) for value in pair], 'loose': [25, 57]}[off]
   alter(car, change)
   assert runner.act('restore', kept=made['name']) == ''
   view, _ = go(car, runner)
@@ -838,6 +838,34 @@ def test_one_frame_without_an_output_is_enough(monkeypatch, place, off, code):
     assert view['error']['code'] == 'replug' and runner.act('yes') == ''
     view, seen = go(car, runner)
   assert view['step'] == 'done' and seen[0] == 'check_rest' and car.flashed == ['fitted']
+
+
+@pytest.mark.parametrize('frames', (3, 6, 12))
+def test_outputs_that_both_sink_below_rest_and_come_back(monkeypatch, frames):
+  """However long: no foot does that."""
+  car, runner, made = finished(monkeypatch)
+  count = [0]
+  def change(pair, left):
+    count[0] += runner.data['step'] == 'check_full' and max(pair) < 1.1 * made['fit']['rest']
+    return [round(.7 * value) for value in pair] if 0 < count[0] <= frames else pair
+  alter(car, change)
+  assert runner.act('restore', kept=made['name']) == ''
+  view, _ = go(car, runner)
+  assert (view['step'], view['error']['code'], view['touched']) == ('check_full', 'unsteady', True)
+
+
+def test_a_button_while_the_pedal_is_looked_at_does_not_stop_the_worker(monkeypatch):
+  car, runner, made = finished(monkeypatch)
+  assert runner.act('restore', kept=made['name']) == ''
+  go(car, runner, 'check_half')
+  for old, new in ((runner.data, {'step': 'intro'}), ({'step': 'intro'}, runner.data)):
+    class Swapped(dict):
+      then = new
+      def get(self, name, other=None):
+        runner.data = self.then          # as soon as anybody asks where it is
+        return super().get(name, other)
+    runner.data = Swapped(old)
+    runner.look([(time.monotonic(), 0x201, struct.pack('>HH', 300, 600) + b'\0\0', 0)])
 
 
 def test_what_was_made_before_can_be_put_back(monkeypatch):

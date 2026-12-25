@@ -81,7 +81,9 @@ BENT = (-0.12, 0.03)
 # How far the finished pedal's low output may be off its high one on the way, in steps: the middle of what one part of the way gave.
 # It was 1.4 in a Traverse's, tuned by hand. In a third of a part it was 4.5: so narrow a bend looks like a good pedal that moves.
 ASIDE = 3.
-SKIP = 12.                # and in one frame, against those before it. There it was 4.9 at most, in 7177 of them.
+SKIP = 12.                # and in one frame, against those around it. There it was 4.9 at most, in 7177 of them.
+BLIP = 8.                 # steps that one frame or two may be past those before and after them. There that was 2.3.
+SUNK = 0.12               # of what it gives at rest: so far below it no foot brings it. There it was 0.035.
 DEAD = 110                # counts of a pedal that is powered but not on the accelerator, at most 57. On it the low sensor gives 170 or more.
 
 
@@ -321,11 +323,19 @@ def apart(stock, made, high, low):
 
 
 def broke(stock, made, near):
-  """Whether an output of the finished pedal went away in the newest of these frames, or far off the other one. In the middle of them
-  that would not show, and a sensor that breaks off at one place of the way does so only for as long as the foot passes it."""
+  """Whether these frames of the finished pedal, NEAR or less of them, have one without an output, one where they are far off each
+  other, or one or two that jump and come back. In the middle of them that would not show, and a sensor that breaks off at one place
+  of the way does so only for as long as the foot passes it."""
   first, second = settled(near)   # by that, and not by each frame: the high one may fall below the low one
-  off = [apart(stock, made, *(pair if first > second else pair[::-1]))[1] for pair in near]
-  return min(near[-1]) <= DEAD or abs(off[-1] - middle(off)) > SKIP
+  highs, off = zip(*(apart(stock, made, *(pair if first > second else pair[::-1])) for pair in near), strict=True)
+  if min(near[-1]) <= DEAD or len(near) == NEAR and max(abs(miss - middle(off)) for miss in off) > SKIP:
+    return True
+  for some in (1, 2):
+    if len(highs) > some + 1:
+      jumped, ends = highs[-1 - some:-1], (highs[-2 - some], highs[-1])
+      if max(min(jumped) - max(ends), min(ends) - max(jumped)) > BLIP:
+        return True
+  return False
 
 
 def aside(stock, now, made, pairs):

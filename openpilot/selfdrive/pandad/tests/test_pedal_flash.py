@@ -879,7 +879,14 @@ def test_an_output_that_is_gone_in_one_frame_shows_wherever_the_foot_is(frames):
                 (low, high + 450), (low, high - 450)):
       assert pedal_cal.broke(stock, made, [*near, now]), (at, now, near)
       assert pedal_cal.broke(stock, made, [*(pair[::-1] for pair in near), now[::-1]])
+    for share in (.6, 1.3) if frames == 200 else (.6,):   # both outputs. Up, while the foot goes there fast, it may have been the foot.
+      for some in range(1, 1 + min(2, frames // 12)):
+        jumped = [tuple(value * share for value in pair) for pair in said[at:at + some]]
+        after = said[at + some:at + some + 1]
+        assert not after or pedal_cal.broke(stock, made, [*said[at - 2:at], *jumped, *after]), (at, share, some)
   assert not pedal_cal.broke(stock, made, [(low + 300, high) for low, high in said[:5]])     # always the same: judge() says what that is
+  for bad in range(5):                                                                    # and it shows once the others are there
+    assert pedal_cal.broke(stock, made, [(3350, high) if at == bad else (low, high) for at, (low, high) in enumerate(said[:5])])
 
 
 def test_an_output_that_spikes_is_neither_bent_nor_measured_wrong():

@@ -335,7 +335,7 @@ test("nobody drives while it may be written, however little the comma says", asy
     const ui = page(value);
     await ui.context.openPedalCal();
     await ui.settle();
-    assert.equal(ui.element("pedalCalWarn").hidden, true);
+    assert.equal(ui.element("pedalCalWarn").hidden, !busy);
     const get = ui.context.getJson;
     ui.context.getJson = async () => { throw new Error("gone"); };
     if (!busy) await ui.element("btnPedalCalNext").onclick();
@@ -344,6 +344,24 @@ test("nobody drives while it may be written, however little the comma says", asy
     ui.context.getJson = get;
     await ui.show({ ...value, turn: value.turn + 1, confirm: true, busy: false });   // it says itself that nothing was
     assert.equal(ui.element("pedalCalWarn").hidden, true);
+  }
+});
+
+test("nobody drives after an answer that says nothing about the flash", async () => {
+  const value = { ...BASE, step: "power_pedal", index: 1, total: 6, confirm: true, restore: 5 };
+  const answers = [[{ ok: false, error: "{", error_code: "INVALID_JSON_RESPONSE" }, false], [{}, false], [null, false], [{ ok: false, code: "storage" }, true]];
+  for (const [payload, hidden] of answers) {
+    const ui = page(value);
+    await ui.context.openPedalCal();
+    await ui.settle();
+    ui.context.getJson = async () => { throw new Error("gone"); };
+    ui.log.refuse = Object.assign(new Error("502"), { payload });
+    await ui.element("btnPedalCalNext").onclick();
+    for (let i = 0; i < 4; i += 1) await ui.context.refreshPedalCal();
+    assert.equal(ui.element("pedalCalWarn").hidden, hidden, JSON.stringify(payload));
+    ui.log.refuse = null;
+    await ui.element("btnPedalCalRestart").onclick();      // nor by another button, before the comma says more
+    assert.equal(ui.element("pedalCalWarn").hidden, hidden);
   }
 });
 

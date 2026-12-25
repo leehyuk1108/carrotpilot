@@ -373,6 +373,7 @@ class Calibration:
               self.show = {}
     finally:
       if self.thread is threading.current_thread():
+        self.go.clear()   # or the page could not begin another one
         self.hang_up()
 
   checked = 0.
@@ -438,7 +439,7 @@ class Calibration:
 
   def look(self, frames):
     """Takes in what the car sent. Returns the pedal's newest input counts [(time, first, second)]."""
-    pairs = {}
+    session, pairs = self.data, {}   # a button may put another one in its place meanwhile
     for when, address, data, bus in frames:
       if address == pedal_flash.SENSOR:
         pairs.setdefault(bus, []).append((when, *struct.unpack('>HH', data[:4])))
@@ -457,13 +458,30 @@ class Calibration:
     for pair in pairs:
       depth = max(pair[1:])
       self.deepest, self.peak, self.depth = max(self.deepest, min(depth, self.depth)), max(self.peak, depth), depth
-      if self.near is not None and not self.fault and self.checks():
-        self.near.append(pair[1:])
-        if pedal_cal.broke(self.data['stock'], self.data['fit'], self.near):
-          self.fault = pair[1:]
+    if self.near is not None and session.get('step', '').startswith('check'):
+      self.follow(session, pairs)
     if pairs:
       self.pedal_at, self.pair = pairs[-1][0], pairs[-1][1:]
     return pairs
+
+  def follow(self, session, pairs):
+    """Notes in self.fault where the finished pedal was not whole, in any frame since it was compared with the stock one."""
+    rest = max(session.get('check', {}).get('rest', {}).get('x', (0.,)))
+    for pair in pairs:
+      if self.near and pair[0] - self.near[-1][0] > THIN_S:
+        self.near.clear()
+      self.near.append(pair)
+      depth = max(pair[1:])
+      if depth < (1 - pedal_cal.SUNK) * rest:
+        self.sunk = pair[1:]
+      rose = self.sunk and depth > (1 - pedal_cal.SUNK / 2) * rest   # else there was a foot on it at rest: release() says so
+      near = [seen[1:] for seen in self.near]
+      if not self.fault and (rose or pedal_cal.broke(session['stock'], session['fit'], near)):
+        self.fault = [self.sunk, pair[1:]] if rose else near
+
+  def whole(self):
+    if self.fault and self.data['step'].startswith('check'):
+      raise self.over('pedal_loose' if max(self.fault[-1]) <= DEAD else 'unsteady', 'check_rest', f'{self.fault}')
 
   def still(self):
     """Which pedal it is, see self.same. Somebody has to look all the time, or nobody knows."""
@@ -517,6 +535,7 @@ class Calibration:
     if code:
       raise CalError(code)
     self.same_car()
+    self.whole()
     if self.pedal_at < start or min(self.pair) <= DEAD:
       raise CalError('pedal_absent')
 
@@ -739,15 +758,7 @@ class Calibration:
     """The comma pedal is on in this step, and every frame of it counts."""
     return self.data['step'].startswith(('raw', 'check'))
 
-  def checks(self):
-    return self.data.get('step', '').startswith('check')
-
-  def whole(self):
-    """The finished pedal, in every frame since it was looked at first."""
-    if self.fault and self.checks():
-      raise self.over('pedal_loose' if max(self.fault) <= DEAD else 'unsteady', 'check_rest', f'{self.fault}')
-
-  near = fault = None         # of what the finished pedal says: its newest frames, and the first one that broke()
+  near = fault = sunk = None  # of what the finished pedal says: its newest frames, see follow()
   holes, gap = 0, 0.          # times it said nothing for too long, and the longest
   relation, jump = None, 0.   # of the two sensors, and how far they were off it
   bottom, travel = None, TRAVEL
@@ -957,7 +968,7 @@ class Calibration:
       if made['tables'] != self.data['fit']['tables']:
         raise self.over('lost', 'measure')
       self.data['fit'] = made
-    self.data['check'], self.near, self.fault = {}, deque(maxlen=pedal_cal.NEAR), None
+    self.data['check'], self.near, self.fault, self.sunk = {}, deque(maxlen=pedal_cal.NEAR), None, None
     self.relation, self.jump = pedal_cal.check_stock(self.data['stock']), 0.
     self.keep('check', 'rest', self.rest((0, 110)))
 
@@ -1007,7 +1018,8 @@ class Calibration:
     return 'done'
 
   def settle(self, rest):
-    """Until it has been at rest for a while, up to its newest frame. Returns what it gave last that was not, if it never was."""
+    """Until it has been at rest for a while, up to its newest frame. Else returns what it gave last that
+    was not, and the middle of the frames there, which goes on for longer."""
     near, calm, off = deque(maxlen=pedal_cal.NEAR), None, None
     end = time.monotonic() + pedal_flash.REST_S + pedal_flash.REST_HOLD_S
     while calm is None or self.pedal_at - calm < pedal_flash.REST_HOLD_S:
@@ -1019,7 +1031,7 @@ class Calibration:
       for when, *pair in new:
         near.append(pair)
         if not pedal_flash.resting(near, rest):
-          calm, off = None, pair
+          calm, off = None, (pair, pedal_cal.settled(near))
         elif calm is None:
           calm = when
       self.in_park()

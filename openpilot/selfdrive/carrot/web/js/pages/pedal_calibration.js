@@ -66,7 +66,7 @@ const PEDAL_CAL_SVG = {
   done: `<circle class="pc-wave" cx="120" cy="120" r="58" />${pedalCalSymbol("checkmark.circle.fill", 120, 120, 118, "pc-pop pc-accent")}`,
 };
 
-const pedalCal = { value: null, timer: null, loading: false, acting: false, failure: "", asked: null, passed: null, posting: null, round: 0, scene: "", step: "", lost: 0 };
+const pedalCal = { value: null, timer: null, loading: false, acting: false, failure: "", asked: null, passed: null, writing: false, posting: null, round: 0, scene: "", step: "", lost: 0 };
 const pedalCalNode = (id) => document.getElementById(id);
 
 function pedalCalText(key, fallback = "", vars = null) {
@@ -239,7 +239,7 @@ function renderPedalCal() {
   pedalCalNode("pedalCalNote").textContent = lost && (!PEDAL_CAL_AWAY[step] || value.error) ? pedalCalText("lost") : view.note;
   const warn = pedalCalNode("pedalCalWarn");
   const flashes = ["measure", "fitted"].includes(step) || step === "power_pedal" && value.restore;
-  const touched = value.touched || flashes && (pedalCal.asked?.[0] === "write" && !failure || lost && value.busy);   // it may have begun
+  const touched = value.touched || pedalCal.writing || flashes && value.busy;   // it may have begun
   warn.hidden = !touched;
   warn.textContent = touched ? pedalCalText("warn") : "";
   const list = pedalCalNode("pedalCalList");
@@ -291,7 +291,7 @@ async function refreshPedalCal() {
   if (!value) pedalCal.lost += 1;
   else {
     if (value.turn !== pedalCal.value.turn) pedalCal.failure = "", pedalCal.asked = null;   // it went on, and that button with it
-    Object.assign(pedalCal, { value, lost: 0 });
+    Object.assign(pedalCal, { value, lost: 0, writing: false });
   }
   renderPedalCal();
   if (dialog.open) pedalCal.timer = setTimeout(refreshPedalCal, pedalCal.value?.busy ? PEDAL_CAL_LIVE_MS : PEDAL_CAL_WAIT_MS);
@@ -305,6 +305,7 @@ async function actPedalCal(action, more = {}, turn = pedalCal.value.turn) {
   let unsure = false;
   let begun = false;
   let answered;
+  if (action === "write") pedalCal.writing = true;   // until the comma says what became of it
   Object.assign(pedalCal, { acting: true, failure, asked, loading: false, round, posting: new Promise((resolve) => { answered = resolve; }) });
   renderPedalCal();
   try {
@@ -316,6 +317,7 @@ async function actPedalCal(action, more = {}, turn = pedalCal.value.turn) {
     begun = ["running", "backup", "storage"].includes(code);   // refused: it can be pressed again, and what was chosen still is
     unsure = !error.payload || code === "step";   // nobody answered, or it went on meanwhile: the next look shows it
     if (!unsure && pedalCal.asked === asked) failure = code;
+    if (action === "write" && error.payload?.code) pedalCal.writing = false;   // refused
   }
   pedalCal.acting = false;
   answered();
@@ -342,6 +344,7 @@ async function openPedalCal() {
   const value = await askPedalCal();
   if (round !== pedalCal.round) return false;
   if (!value) return null;
+  pedalCal.writing = false;
   pedalCal.value = value.step === "done" ? { ...value, step: "intro", index: 0 } : value;
   dialog.showModal();
   renderPedalCal();
