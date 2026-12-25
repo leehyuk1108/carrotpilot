@@ -264,7 +264,7 @@ def test_an_unfinished_calibration_stays_visible_in_its_own_car(comma, monkeypat
   assert value['connected'] and value['calibration'] == {'step': 'refit', 'touched': True, 'trial': False} and value['record']['image'] == 'measure'
   comma.mark = 'other'
   value = ask()[1]
-  assert not value['connected'] and value['calibration'] == {'step': None, 'touched': False, 'trial': False} and value['record'] is None
+  assert not value['connected'] and value['calibration'] is None and value['record'] is None
 
 
 def test_a_trial_stays_on_the_card_until_the_verified_firmware_is_back(comma):

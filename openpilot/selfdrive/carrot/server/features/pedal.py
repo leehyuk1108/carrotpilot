@@ -158,7 +158,7 @@ async def status():
     record = None   # from another car
   step, testing = session.get('step'), await asyncio.to_thread(any_car)
   there = bool(live or fitted or touched or step and step != 'done' or record and record.get('state') == 'unfinished')
-  offered = known and (CAL_OPEN and not image and (EYES.known or obd_control.is_gm(name)) or testing)
+  offered = known and (there or EYES.seen) and (CAL_OPEN and not image and (EYES.known or obd_control.is_gm(name)) or testing)
   shown = offered or touched or step not in (None, 'done')
   return {'connected': bool(there or running or EYES.seen), 'known': known, 'image': image, 'ready': code or ('' if there else 'absent'),
           'live': live, 'job': running, 'record': record,
