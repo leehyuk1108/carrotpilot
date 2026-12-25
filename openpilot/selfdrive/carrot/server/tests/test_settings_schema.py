@@ -718,6 +718,12 @@ def test_low_voltage_shutdown_matches_the_code_that_uses_it(params):
   assert "LOW_VOLTAGE_MV = 11000 " in source
 
 
+def test_the_jetson_sleeps_only_when_it_is_told_to(params):
+  item = next(p for p in params if p["name"] == "JetsonSleep")
+  assert (item["min"], item["max"], item["default"], item["off_value"], item["display_unit"]) == (0, 120, 0, 0, "timeMin")
+  assert '{"JetsonSleep", {PERSISTENT, INT, "0"}}' in PARAMS_KEYS_PATH.read_text(encoding="utf-8")
+
+
 def test_control_overrides_land_on_parameters_that_need_them(params):
   by_name = {p["name"]: p for p in params}
   # Range inference would make these sliders, which is why they are pinned.

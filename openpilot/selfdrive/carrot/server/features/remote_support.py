@@ -12,14 +12,14 @@ from urllib.parse import urlsplit
 
 import psutil
 from aiohttp import web
-from openpilot.common import jetson_models
+from openpilot.common import jetson_models, jetson_nap
 from openpilot.selfdrive.carrot.server.services import jetson_temperature, road_map
 
 ROOT = Path(__file__).resolve().parents[5]
 HELPER = ROOT / 'tools/jetlink/remote_support.py'
 NETWORKS = tuple(ipaddress.ip_network(value) for value in ('127.0.0.0/8', '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'))
 TAILNETS = (ipaddress.ip_network('100.64.0.0/10'), ipaddress.ip_network('fd7a:115c:a1e0::/48'))
-JETSON_ACTIONS = {'jetson-check', 'jetson-settings', 'jetson-model', 'jetson-model-ahead'}
+JETSON_ACTIONS = {'jetson-check', 'jetson-settings', 'jetson-model', 'jetson-model-ahead', 'jetson-wake'}
 ACTIONS = {'install', 'login', 'switch-account', 'network-on', 'network-off',
            'key-preview', 'add-key', 'remove-key'} | JETSON_ACTIONS
 STATE_KEY = 'hl_remote_support'
@@ -110,6 +110,8 @@ class SupportState:
       self.login_url = ''
       self.login_deadline = 0.
     try:
+      if action == 'jetson-check':
+        await asyncio.to_thread(jetson_nap.rouse)
       result = await self.runner(action, body)
       if action in ('login', 'switch-account'):
         self.login_url = result.get('network', {}).get('auth_url', '')
@@ -154,7 +156,8 @@ async def get_jetson(request):
     if tailnet and operation.get('action') not in JETSON_ACTIONS:
       operation = {'state': 'running' if operation.get('state') == 'running' else 'idle'}
     return response({**value, 'csrf': state.jetson_csrf if tailnet else state.csrf, 'operation': operation, 'ssh': state.jetson,
-                     'selection': jetson_models.web_status(), 'road_map_missing': road_map.missing()})
+                     'selection': jetson_models.web_status(), 'road_map_missing': road_map.missing(),
+                     'nap': await asyncio.to_thread(jetson_nap.web_status)})
   except Exception as error:
     return response({'ok': False, 'error': str(error)}, 503)
 
@@ -189,6 +192,11 @@ async def action(request):
       return response({'ok': False, 'error': str(error)}, 400)
   if body.pop('confirmed', False) is not True:
     raise web.HTTPBadRequest(text='Explicit confirmation is required.')
+  if name == 'jetson-wake':
+    if body:
+      raise web.HTTPBadRequest(text='Invalid operation.')
+    jetson_nap.wake()
+    return response({'ok': True}, 202)
   if name == 'jetson-model':
     # Only the unprivileged queue is writable here. No sudo, URLs or USB operations.
     if set(body) != {'sha'}:

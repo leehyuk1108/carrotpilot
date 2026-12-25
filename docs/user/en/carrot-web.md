@@ -426,6 +426,7 @@ Under **Tools → Driving model → Jetson**, choose the model the Jetson runs.
 - The card shows each step (download, conversion, loading and so on) with its progress.
 - If preparation fails, the card names the step. Press **Try again**, or press **Clear the failure** and choose another model. The model used before stays in use.
 - An update of the Jetson, heat and a lost link each have their own state. When the Jetson cannot be used, the internal model drives.
+- A Jetson that sleeps (the `JetsonSleep` setting) shows "Asleep". **Wake up** brings it back in a few seconds and keeps it awake for about 3 minutes. See `JetsonSleep` in [Settings](settings.md).
 - A Jetson from before V3 keeps the model it has, and it cannot be changed here.
 
 ### Following the navigation route (NOO)
@@ -463,7 +464,7 @@ Then start guidance to a destination on the phone and engage openpilot. Safe-dri
 
 ### Checking the Jetson connection (address, temperature, display, SSH)
 
-**Tools → Jetson → Jetson connection** lists the link, device, temperature, address, shared internet, display and SSH in one place. Only a comma that has had a Jetson shows it.
+**Tools → Jetson → Jetson connection** lists the link, device, temperature, address, shared internet, sleep, display and SSH in one place. Only a comma that has had a Jetson shows it.
 
 - You open Web Settings at the comma's IP. The address shown here is for managing the Jetson.
 - Old temperatures and addresses are not shown as current. The lines disappear when the link is down.

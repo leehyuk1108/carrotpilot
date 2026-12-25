@@ -221,6 +221,29 @@ test("the connection row lists the facts, and hides them when the link is gone",
   assert.equal(el("btnJetsonLinkCheck").disabled, true);
 });
 
+test("a sleeping Jetson is no lost one and can be woken", async () => {
+  const { context, card, el, facts, sent } = panel();
+  const nap = { minutes: 10, asleep: true, why: null };
+  context.syncJetsonPanel(true, { jetlink: { label: "jetSON", state: "waiting", severity: "unknown", asleep: true } });
+  context.updateJetsonPanel(answer({ compatible: false }, { state: "waiting" }, { nap }));
+  assert.deepEqual([card().state, card().detail], ["절전 중", "차 잠금을 풀거나 문을 열거나 시동을 걸면 깨어납니다."]);
+  assert.equal(el("jetsonLinkSub").textContent, "절전 중");
+  assert.equal(el("jetsonModelChange").hidden, true);
+  const button = el("btnJetsonModelApply");
+  assert.deepEqual([button.hidden, button.textContent, button.disabled], [false, "깨우기", false]);
+  await button.onclick();
+  assert.deepEqual(sent, [{ url: "/api/remote_support", csrf: "test", confirmed: true, action: "jetson-wake" }]);
+  el("btnJetsonLink").onclick();
+  assert.equal(facts()["절전"], "절전 중");
+  const said = (why, minutes = 10) => { context.updateJetsonPanel(answer({}, {}, { nap: { minutes, asleep: false, why } })); return facts()["절전"]; };
+  assert.equal(said(null), "시동을 끄고 10분 뒤");
+  assert.equal(said("panel"), "계기판을 쓰는 중이라 미룸");
+  assert.match(said("firmware"), /펌웨어/);
+  assert.equal(said("error"), "잠들지 못해서 다시 시도하는 중");
+  assert.equal(said(null, 0), undefined);
+  assert.equal(card().state.includes("절전"), false);
+});
+
 test("a comma that never saw a Jetson has no connection row", () => {
   const { context, el } = panel();
   context.syncJetsonPanel(false, { jetlink: { label: "iOS", state: "ready", severity: "ok" } });

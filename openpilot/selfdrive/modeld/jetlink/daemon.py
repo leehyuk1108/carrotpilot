@@ -22,6 +22,7 @@ from openpilot.selfdrive.modeld.jetlink.mobile import transport_mode, setup_gadg
 from openpilot.selfdrive.modeld.jetlink.mobile import initialize_management, activate_management, deactivate_management
 from openpilot.selfdrive.modeld.jetlink.contracts import model_name
 from openpilot.selfdrive.modeld.jetlink.host import HostLink, host_link
+from openpilot.selfdrive.modeld.jetlink.nap import GONE, Nap, come_back
 from openpilot.selfdrive.modeld.jetlink.selection import ModelChanged, check_loaded
 from openpilot.selfdrive.modeld.jetlink.startup import (CAPABILITY as BOOT_UPDATE_CAPABILITY, CONNECTION_GRACE,
                                                        RuntimeHandoff, initial_connection_wait, wait_for_boot_update)
@@ -38,6 +39,9 @@ SESSION_MODE = 'usb'
 ACTIVE_UDC = None
 ACTIVE_HOST = None
 SESSION_DETACHED = False
+NAP = None
+SLEPT = False  # nothing was plugged out since the Jetson slept
+STATE = None  # what was published last
 CLEANUP_RETRY = 5.  # s
 SENSORS_KEPT = 10.  # s
 log = logging.getLogger('carrot.jetlink')
@@ -111,6 +115,9 @@ def publish_hud(client, publisher):
 
 def host_attached():
   global SESSION_DETACHED
+  if NAP is not None and NAP.asleep:
+    SESSION_DETACHED = SESSION_DETACHED or ACTIVE_UDC is not None
+    return False
   if TRANSPORT_MODE == 'host':
     # The comma's own data role says nothing here: the display alone also makes it a host.
     attached = host_link.find() is not None if ACTIVE_HOST is None else ACTIVE_HOST.present()
@@ -151,6 +158,12 @@ def _role_attached():
 
 
 def publish(status, spec=None, **extra):
+  global STATE
+  STATE = status
+  if NAP is not None and NAP.why:
+    extra['nap'] = NAP.why  # why the Jetson cannot sleep
+  if SLEPT:
+    extra['slept'] = True
   record = dict(state=status, updated=time.monotonic(), model=model_name(spec) if spec else 'App selection',
                 sha256=spec.sha256 if spec else None,
                 transport=SESSION_MODE if TRANSPORT_MODE == 'auto' else TRANSPORT_MODE,
@@ -392,7 +405,7 @@ def _serve_local(listener, client, peer, publisher, phase, wifi=None):
 
 
 def main():
-  global TRANSPORT_MODE, SESSION_MODE, ACTIVE_UDC, ACTIVE_HOST, SESSION_DETACHED
+  global TRANSPORT_MODE, SESSION_MODE, ACTIVE_UDC, ACTIVE_HOST, SESSION_DETACHED, NAP, SLEPT
   logging.basicConfig(level=logging.INFO)
   TRANSPORT_MODE = transport_mode()
   SESSION_MODE = TRANSPORT_MODE
@@ -435,6 +448,8 @@ def main():
   initial_connect_started = None
   runtime_handoff_started = None
   ready_once = False
+  if TRANSPORT_MODE == 'auto':
+    NAP = Nap(ready=lambda: STATE == 'ready').start()
   try:
     while True:
       update_affinity()
@@ -471,7 +486,11 @@ def main():
           initial_connect_started, ready_once = None, False
         if cleanup_error:
           continue
-        hint = {}
+        if NAP is not None and NAP.asleep:
+          owner, cable, cleanup_error = sit_out(NAP)
+          initial_connect_started = None
+          continue
+        hint, SLEPT = {}, False
         if TRANSPORT_MODE == 'host':
           hint['preparation'] = {'stage': 'usb-host', 'message': 'Waiting for the Jetson on the powered USB 3 hub'}
         if TRANSPORT_MODE in ('auto', 'ios', 'android'):
@@ -700,6 +719,44 @@ def main():
     close_resources(cable, owner, listener)
     Path(SOCKET).unlink(missing_ok=True)
     publish('stopped')
+
+
+def sit_out(nap):
+  """Off the USB until the Jetson is needed: (owner, cable, cleanup error) for the next session. All but the signal on the bus is ready."""
+  global SLEPT
+  owner, SLEPT = None, True
+
+  def note(state='waiting', stage='nap'):
+    publish(state, peer=None, preparation={'stage': stage, 'message': 'The Jetson sleeps' if stage == 'nap' else 'The Jetson wakes up'})
+
+  try:
+    note()
+    setup_gadget('auto')
+    owner = CarrotTransport('/dev/ffs-jetlink')
+    owner.gadget = GADGET
+    noted = attached = time.monotonic()
+    while nap.asleep:
+      now = time.monotonic()
+      if now - noted >= 1:
+        note()
+        noted = now
+      if _role_attached():
+        attached = now
+      elif now - attached > GONE:
+        nap.gone()
+        SLEPT = False
+        return None, None, close_resources(owner)
+      time.sleep(.02)
+    note('connecting', 'wake')
+    cable, took = come_back(nap, owner, MobileCable, next(Path('/sys/class/udc').iterdir()).name, _role_attached)
+    log.warning('Jetson nap over: on its USB after %s s', took and round(took, 2))
+    return owner, cable, None
+  except Exception:
+    log.exception('Jetson nap')
+    while nap.asleep:
+      note()
+      time.sleep(.2)
+    return None, None, close_resources(owner)
 
 
 def close_one(resource):

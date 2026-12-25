@@ -21,8 +21,8 @@ export function externalModels(status) {
   const host = status?.jetlink || null;
   const isJetson = host?.label === "jetSON";
   // "waiting" without a fault only means that a host was here before.
-  const linked = Boolean(host) && (host.fresh === true || host.active === true || host.severity === "error" || LINKING.includes(host.state));
-  const live = Boolean(host) && (host.fresh === true || host.active === true);
+  const live = Boolean(host) && (host.fresh === true || host.active === true || host.asleep === true);
+  const linked = Boolean(host) && (live || host.severity === "error" || LINKING.includes(host.state));
   const jetson = {
     shown: status?.jetson_connected === true || (isJetson && linked),
     live: status?.jetson_connected === true || (isJetson && live),

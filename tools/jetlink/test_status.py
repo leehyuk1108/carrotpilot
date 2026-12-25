@@ -53,6 +53,22 @@ def test_remote_badge_disappears_with_expired_snapshot(monkeypatch):
   assert params.external_compute_label() == ''
 
 
+def test_a_sleeping_jetson_is_still_a_jetson(tmp_path, monkeypatch):
+  link = tmp_path / 'link'
+  monkeypatch.setattr(status, 'LINK_STATUS', link)
+  monkeypatch.setattr(status, 'MODEL_STATUS', tmp_path / 'model')
+  monkeypatch.setattr(status.time, 'monotonic', lambda: 20.)
+
+  def report(**more):
+    link.write_text(json.dumps({'updated': 20., 'transport': 'auto', 'peer': None, **more}))
+    return status.web_status()['health'], status.badge()
+  health, badge = report(state='waiting', slept=True, preparation={'stage': 'nap'})
+  assert (health['label'], health['asleep'], health['severity'], badge) == ('jetSON', True, 'unknown', None)
+  health, badge = report(state='connecting', slept=True)  # It wakes up and has not said who it is.
+  assert (health['label'], health['severity'], badge) == ('jetSON', 'unknown', ('jetSON 연결 대기', 'loading')) and not health.get('asleep')
+  assert report(state='waiting') == (None, None)  # nothing plugged in
+
+
 def test_unplugged_optional_host_is_quiet_before_model_start_and_recovers_to_ready(tmp_path, monkeypatch):
   link, model = tmp_path / 'link', tmp_path / 'model'
   monkeypatch.setattr(status, 'LINK_STATUS', link)

@@ -191,11 +191,12 @@ def host(monkeypatch, tmp_path):
     def onroad_state(self):
       return self.onroad
   cluster = SimpleNamespace(OpenpilotLiveSource=Live, ClusterScreenInputs=object, ClusterHudOutputGateParamReader=Gate, ClusterUsbFpsReader=object,
-                            resolve_usb_output_rate=None)
+                            resolve_usb_output_rate=None, ClusterUiRenderer=object)
   usb, bus = SimpleNamespace(TuringUsbDisplay=object), SimpleNamespace()
   monkeypatch.setattr(cluster_host.bridge, 'configure', lambda params: (cluster, {}))
   monkeypatch.setitem(sys.modules, 'cluster_screens', SimpleNamespace())
   monkeypatch.setitem(sys.modules, 'cluster_usb_display', usb)
+  monkeypatch.setitem(sys.modules, 'cluster_h264_pipeline', SimpleNamespace(H264UsbPipeline=SimpleNamespace()))
   monkeypatch.setitem(sys.modules, 'openpilot.common.usbgpu_bus_lock', bus)
   monkeypatch.setitem(sys.modules, 'openpilot.common', SimpleNamespace(usbgpu_bus_lock=bus))
   monkeypatch.setattr(cluster_host, '_last', None)
@@ -262,6 +263,124 @@ def test_a_gap_shows_no_speed_and_nothing_from_before_it(host):
   host.now[0] += .51
   host.say()
   assert not host.source.update().speed_known and host.source.forgot == 5
+
+
+@pytest.fixture
+def panel(host, monkeypatch, tmp_path):
+  """A second configure() with a panel and a renderer that write down what they are asked."""
+  from types import SimpleNamespace
+  module, did = host.module, []
+
+  class Usb:
+    def __init__(self):
+      self.dev, self.orientation, self.display_fps, self.brightness, self._frame_error_count = SimpleNamespace(bus=1, address=6), 1, 30, 80, 0
+      self._initialize_device()
+
+    def _initialize_device(self):
+      did.append('setup')
+
+    def _send_brightness(self, value, name):
+      did.append('brightness')
+
+    def start_h264_stream(self, requested=0):
+      did.append('stream')
+      return 4096
+
+    def stop_h264_stream(self):
+      did.append('stop')
+
+    def _reset_and_reconnect(self):
+      did.append('reset')
+      self._initialize_device()
+
+    def _load_protocol_helpers(self):
+      did.append('helpers')
+
+  class Renderer:
+    def __init__(self, *args, **settings):
+      self.args = args, settings
+      did.append('renderer')
+
+    def __getattr__(self, name):
+      return lambda *args, **more: did.append(name)
+  cluster, _ = module.bridge.configure(None)
+  screens, live = sys.modules['cluster_screens'], sys.modules['cluster_live']
+  for name, value in {'Screen': lambda *a: a, 'WELCOME': 'welcome', 'sample_welcome': lambda now: now, 'WAKE_DARK_S': 1.}.items():
+    monkeypatch.setattr(screens, name, value, raising=False)
+  monkeypatch.setattr(live, 'standby_state', lambda: None)
+  monkeypatch.setattr(sys.modules['cluster_usb_display'], 'TuringUsbDisplay', Usb)
+  monkeypatch.setattr(cluster, 'ClusterUiRenderer', Renderer)
+  for name in ('RENDERER', 'STREAM', 'WOKEN', 'STORE', 'CONNECTED'):
+    monkeypatch.setattr(module, name, tmp_path / name)
+  monkeypatch.setattr(module, 'event', did.append)
+  module.time.time = lambda: 5.
+  module.configure()
+  return SimpleNamespace(module=module, cluster=cluster, screens=screens, did=did, Renderer=Renderer, Usb=Usb)
+
+
+def test_the_panel_is_set_up_once_as_long_as_it_has_power(panel):
+  first = panel.cluster.create_display()
+  assert first.start_h264_stream() == 4096 and panel.did == ['setup', 'stream']
+  first.stop_h264_stream()  # The program ends, or the Jetson sleeps.
+  panel.did.clear()
+  second = panel.cluster.create_display()
+  assert second.start_h264_stream() == 4096 and panel.did == ['panel_still_set_up', 'brightness'] and panel.screens.WAKE_DARK_S == .15
+  panel.did.clear()
+  second._reset_and_reconnect()  # It did not take a frame.
+  assert second.start_h264_stream() == 4096 and panel.did == ['reset', 'setup', 'stream']
+
+
+@pytest.mark.parametrize('change', [{'panel': [1, 7]}, {'fps': 60}, {'orientation': 2}, 'broken', '[]', '{}'])
+def test_a_panel_that_had_no_power_is_set_up_again(panel, change):
+  """It has another address then."""
+  import json
+  panel.cluster.create_display().start_h264_stream()
+  stream = panel.module.STREAM
+  stream.write_text(change if isinstance(change, str) else json.dumps({**json.loads(stream.read_text()), **change}))
+  panel.did.clear()
+  assert panel.cluster.create_display().start_h264_stream() == 4096 and panel.did == ['setup', 'stream']
+
+
+def test_the_renderer_is_ready_before_the_data(panel):
+  make = panel.cluster.ClusterUiRenderer
+  panel.cluster.warm_up()
+  assert panel.did[-1].startswith('not warm')  # never made one yet
+  panel.did.clear()
+  first = make(1920, 462, scale=1)
+  assert panel.did == ['renderer']
+  panel.did.clear()
+  panel.cluster.warm_up()
+  assert panel.did[0] == 'renderer' and 'render_to_rgba_bytes' in panel.did and panel.did[-1] == 'warm'
+  panel.did.clear()
+  ready = make(1920, 462, scale=1)
+  assert ready is not first and panel.did == [] and ready.cluster_screen is None
+  panel.cluster.warm_up()
+  panel.did.clear()
+  assert make(1920, 462, scale=2).args == ((1920, 462), {'scale': 2}) and panel.did == ['close', 'renderer']  # other settings: one window only
+  assert '"scale": 2' in panel.module.RENDERER.read_text()
+
+
+def test_a_woken_jetson_goes_by_the_last_word_for_a_while(host, monkeypatch, tmp_path):
+  module, now = host.module, host.now
+  monkeypatch.setattr(module, 'WOKEN', tmp_path / 'woken')
+  boot = [5000.]
+  module.time.clock_gettime, module.time.CLOCK_BOOTTIME = lambda clock: boot[0], 7
+  assert not module.woken()
+  module.WOKEN.write_text('4999.5')
+  assert not module.woken() and not module.WOKEN.exists()  # It never heard from the comma: nothing to go by.
+  host.say(ClusterHudDisplayMode=3)
+  assert module.recent()
+  now[0] += 8000
+  boot[0] += 90000  # time asleep counts only here
+  assert module.recent() == {}
+  module.WOKEN.write_text(repr(boot[0] - 1))
+  assert module.woken() and module.recent()['params'] and not module.woken()
+  assert module.Params().get('ClusterHudDisplayMode') is not None
+  now[0] += module.HOLD
+  assert module.recent() == {}
+  for text in (repr(boot[0] - 6), repr(boot[0] + 5), 'x'):
+    module.WOKEN.write_text(text)
+    assert not module.woken()
 
 
 def test_the_receiver_notes_when_the_data_began_to_come_without_a_gap(monkeypatch, tmp_path):

@@ -24,6 +24,7 @@ import subprocess
 import tempfile
 import time
 
+from openpilot.common import jetson_nap
 from openpilot.common.swaglog import cloudlog
 
 from . import by_phone, motion as phone_motion, settings as link_settings
@@ -980,6 +981,7 @@ async def monitor(car, address, approach, execute, enable_lock, profile_director
       try:
         if action is UNLOCK and execute:
           say(f"unlock dispatch: authenticated_rssi={value} trigger={approach.unlock_trigger}")
+          jetson_nap.wake()   # it takes a few seconds, and so does getting in
         if action is LOCK and execute:
           trigger = "signal_loss" if value is None else "walked_away" if gone else "measured_departure"
           say(f"lock dispatch: trigger={trigger}")

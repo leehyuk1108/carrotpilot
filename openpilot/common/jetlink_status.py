@@ -103,9 +103,10 @@ def _snapshot():
 
 
 def _diagnostics(now, saved, link, model):
-  if not saved.get('peer') and saved.get('state') not in ('connecting', 'loading', 'retrying', 'blocked') and not model.get('active'):
+  slept = link.get('slept') is True and not saved.get('peer')  # Without a word since it was put to sleep, but it is a Jetson.
+  if not saved.get('peer') and saved.get('state') not in ('connecting', 'loading', 'retrying', 'blocked') and not model.get('active') and not slept:
     return None
-  result = {'label': host_label(saved.get('peer'), saved.get('transport', 'usb')), 'state': link.get('state', 'disconnected'),
+  result = {'label': 'jetSON' if slept else host_label(saved.get('peer'), saved.get('transport', 'usb')), 'state': link.get('state', 'disconnected'),
             'severity': 'unknown', 'reason': '', 'addresses': [], 'temp_c': None,
             'active': bool(model.get('active')), 'fresh': False}
   if link.get('state') == 'updating' and result['label'] == 'jetSON':
@@ -120,7 +121,7 @@ def _diagnostics(now, saved, link, model):
   # Keep current model failures/active-session conflicts and stale link state
   # visible; only explicit, fresh absence is quiet.
   if link.get('state') == 'waiting' and not model.get('active') and not model_error:
-    result.update(reason='Host not connected')
+    result.update(reason='Host not connected', asleep=(link.get('preparation') or {}).get('stage') == 'nap')
     return result
   if result['state'] in ('retrying', 'stopped', 'disconnected', 'waiting', 'blocked'):
     result.update(severity='error', reason=str(link.get('error') or 'Host connection unavailable')[:240])

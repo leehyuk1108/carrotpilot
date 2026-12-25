@@ -93,6 +93,17 @@ test("the tab of the model that drives is marked, and the built-in card is told"
   assert.equal(seen.driving, "");
 });
 
+test("a sleeping Jetson keeps its card, also while it wakes up", (t) => {
+  const { el, open, tabs } = setup(t);
+  const host = { label: "jetSON", fresh: false, active: false, severity: "unknown" };
+  renderModelTabs({ jetlink: { ...host, state: "waiting", asleep: true } });
+  assert.deepEqual([tabs(), open()], ["Internal,Jetson", "jetson"]);
+  renderModelTabs({ jetlink: { ...host, state: "connecting" } });
+  assert.deepEqual([tabs(), open()], ["Internal,Jetson", "jetson"]);
+  renderModelTabs({ jetlink: { ...host, state: "waiting", asleep: false } });
+  assert.equal(el("tabJetsonModel").hidden, true);
+});
+
 test("a Jetson never shows up as an eGPU", () => {
   const { jetson: jet, egpu: gpu } = externalModels({ available: true, jetlink: { label: "jetSON", fresh: true, active: true } });
   assert.deepEqual([jet.shown, jet.driving, gpu.shown, gpu.driving], [true, true, false, false]);

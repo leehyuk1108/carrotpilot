@@ -504,6 +504,43 @@ def test_jetson_web_uses_live_snapshot_not_cached_hello(monkeypatch, tmp_path):
   assert value['health']['addresses'] == [] and value['health']['temp_c'] is None
 
 
+@pytest.fixture(autouse=True)
+def nap(monkeypatch):
+  monkeypatch.setattr(api.jetson_nap, 'setting', lambda: 0)
+
+
+@pytest.mark.parametrize('tailnet', [False, True])
+def test_a_sleeping_jetson_is_woken(monkeypatch, tmp_path, tailnet):
+  async def scenario():
+    did = []
+
+    async def runner(name, body):
+      did.append(name)
+      return {'ok': True, 'jetlink': {}}
+    monkeypatch.setattr(api.jetson_nap, 'WAKE', tmp_path / 'wake')
+    monkeypatch.setattr(api.jetson_nap, 'setting', lambda: 10)
+    monkeypatch.setattr(api.jetson_nap, 'rouse', lambda: did.append('rouse'))
+    monkeypatch.setattr(api.jetson_models.jetlink_status, '_snapshot', lambda: (0, {}, {'state': 'waiting', 'preparation': {'stage': 'nap'}}, {}))
+    monkeypatch.setattr(api, 'validate_request', lambda request, mutate=False, jetson=False: tailnet)
+    app = web.Application()
+    api.register(app)
+    state = app[api.STATE_KEY]
+    state.runner = runner
+    async with TestClient(TestServer(app)) as client:
+      value = await (await client.get('/api/jetson')).json()
+      assert value['nap'] == {'minutes': 10, 'asleep': True, 'why': None}
+      headers, body = {'X-HL-CSRF': value['csrf']}, {'action': 'jetson-wake', 'confirmed': True}
+      assert (await client.post('/api/remote_support', headers={'X-HL-CSRF': 'x'}, json=body)).status == 403
+      assert (await client.post('/api/remote_support', headers=headers, json={**body, 'more': 1})).status == 400
+      assert not (tmp_path / 'wake').exists()
+      assert (await client.post('/api/remote_support', headers=headers, json=body)).status == 202 and (tmp_path / 'wake').exists()
+      did.clear()
+      assert (await client.post('/api/remote_support', headers=headers, json={'action': 'jetson-check', 'confirmed': True})).status == 202
+      await state.task
+      assert did == ['rouse', 'jetson-check']
+  asyncio.run(scenario())
+
+
 def test_jetson_api_and_cached_login_expiry(monkeypatch):
   async def scenario():
     async def runner(action, body):

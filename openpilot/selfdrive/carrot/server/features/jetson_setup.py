@@ -9,6 +9,7 @@ import time
 
 from aiohttp import web
 
+from openpilot.common import jetson_nap
 from tools.jetlink import image_store, job_log  # noqa: TID251 - top-level JetLink tools
 
 from .remote_support import ROOT, STATE_KEY, response, validate_request
@@ -171,6 +172,8 @@ async def action(request):
       return response(await helper(tool, name, body))
     if tool == 'image' and name != 'delete':
       return response(await asyncio.to_thread(image, name, **body))
+    if tool == 'update':
+      await asyncio.to_thread(jetson_nap.rouse)
     async with request.app[LOCK_KEY]:  # Deleting too: an SSD job that is just starting counts on the files.
       return response(await (asyncio.to_thread(image, name) if tool == 'image' else helper(tool, name, body)))
   except HelperError as error:

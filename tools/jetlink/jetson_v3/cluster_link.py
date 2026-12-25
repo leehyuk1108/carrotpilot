@@ -1,8 +1,10 @@
 """WIP-FR display data over the enrolled USB SSH connection, independent of model inference."""
+import json
 import os
 from pathlib import Path
 import select
 import signal
+import socket
 import struct
 import subprocess
 import sys
@@ -15,6 +17,7 @@ import hud_protocol as hud
 
 REMOTE = '/usr/bin/python3 -IB /opt/hl-cluster/tools/jetlink/jetson_v3/cluster_link.py'
 RUN = Path('/run/hl-cluster')
+LINK = Path('/dev/shm/carrot-jetlink.json')  # jetlinkd
 PACKET = RUN / 'snapshot'
 SIZE = struct.Struct('!I')
 # s without a word from the comma, which normally sends every 0.2 s or faster: its cable is gone. sshd ends such a session only after
@@ -176,6 +179,32 @@ def session(command, params):
       params.put_bool('ClusterHudConnected', False)
 
 
+def napping():
+  try:
+    return (json.loads(LINK.read_text()).get('preparation') or {}).get('stage') == 'nap'
+  except (OSError, ValueError, AttributeError):
+    return False
+
+
+def awake_again(command, limit=15.):
+  """Whether the Jetson just woke from a nap and answers where it was before. Looking for it anew takes a login more, and the driver
+  is at the door. Its host key is checked as always."""
+  if not napping():
+    return False
+  while napping():
+    time.sleep(.05)
+  if command is None:
+    return False
+  address, end = (command[-1].rpartition('@')[2], int(command[command.index('-p') + 1])), time.monotonic() + limit
+  while time.monotonic() < end:
+    try:
+      socket.create_connection(address, .1, (command[command.index('-b') + 1], 0)).close()
+      return True
+    except OSError:
+      time.sleep(.02)
+  return False
+
+
 def publish():
   import v3_usb
   from openpilot.common.params import Params
@@ -184,10 +213,12 @@ def publish():
   signal.signal(signal.SIGINT, stop)
   params.put_bool('ClusterHudConnected', False)
   next_log = 0.
+  command = None
   while True:
     if enabled(params):
       try:
-        _, command = v3_usb.connect(v3_usb.management.STATE)
+        if not awake_again(command):
+          _, command = v3_usb.connect(v3_usb.management.STATE)
         session(command, params)
       except Exception as exc:
         if time.monotonic() >= next_log:

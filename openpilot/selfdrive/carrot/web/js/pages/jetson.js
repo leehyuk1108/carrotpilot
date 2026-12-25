@@ -14,7 +14,7 @@ let jetsonChoiceRevision = 0;
 
 const JETSON_STAGES = ["mirror", "download", "verify", "upload", "patch", "parse", "build", "load", "warmup"];
 const JETSON_FAILURES = [...JETSON_STAGES, "space", "disk", "memory"];
-const JETSON_WAITS = ["check", "offline", "pause", "login", "server"];   // The comma's builder between its steps
+const JETSON_WAITS = ["check", "offline", "pause", "login", "server", "later"];   // The comma's builder between its steps
 
 /* Models that are made ready before they are chosen, on this card and on that of the built-in models.
    rows: { key, name, state, tone, retry }; act(key, wanted) keeps a failed one or drops one. */
@@ -86,6 +86,7 @@ function describeJetson(value, picked = "") {
     return { ...view, state: text(`update_${known}`) + percent, tone: state === "failed" ? "error" : "running", fraction: state === "downloading" ? fraction : null,
       detail: text(state === "failed" ? "update_failed_detail" : "update_detail"), amount: "" };
   }
+  if (value?.nap?.asleep) return { ...view, state: text("asleep"), detail: text("asleep_detail"), amount: "", apply: text("wake") };
   if (!link.fresh || !["loading", "ready"].includes(link.state)) {
     if (link.fresh && link.state === "connecting") return { ...view, state: text("connecting"), tone: "running" };
     return { ...view, state: text("lost"), tone: "error", detail: text("lost_detail"), amount: (link.fresh && link.detail) || "" };
@@ -272,9 +273,19 @@ function jetsonLinkSummary(status, value) {
   const host = status?.jetlink?.label === "jetSON" ? status.jetlink : null;
   const text = jetsonLinkText;
   if (host?.state === "updating" || jetsonUpdating()) return jetsonModelText("updating");
+  if (value?.nap?.asleep || host?.asleep) return jetsonModelText("asleep");
   if (host?.state === "connecting") return text("connecting");
   if (!host || !(status.jetson_connected || host.fresh || host.active)) return text("none");
   return [text("connected"), value?.jetlink?.fresh ? value.jetlink.device : "", Number.isFinite(host.temp_c) ? `${host.temp_c.toFixed(1)} °C` : ""].filter(Boolean).join(" · ");
+}
+
+/* Settings › Jetson sleep, and what keeps this Jetson from it. */
+function jetsonNapFact(nap) {
+  if (!nap?.minutes) return "";
+  if (nap.asleep) return jetsonModelText("asleep");
+  if (!nap.why) return jetsonLinkText("nap_after", { minutes: nap.minutes });
+  const known = ["platform", "firmware", "panel", "login", "update", "model", "failed"].includes(nap.why) ? nap.why : "other";
+  return jetsonLinkText(`nap_${known}`);
 }
 
 function jetsonLinkFacts(value) {
@@ -292,6 +303,7 @@ function jetsonLinkFacts(value) {
     ["fact_temperature", here && (Number.isFinite(health.temp_c) ? `${health.temp_c.toFixed(1)} °C` : text("unknown"))],
     ["fact_address", here && address],
     ["fact_internet", here && value.v3_paired && text(value.usb_internet ? "internet_shared" : "unknown")],
+    ["fact_nap", jetsonNapFact(value.nap)],
     ["fact_hud", here && text(link.hud_connected === true ? "hud_on" : link.hud_connected === false ? "hud_off" : "unknown")],
     ["fact_ssh", ssh],
   ].filter(([, words]) => words).map(([key, words]) => [text(key), words]);
@@ -468,7 +480,8 @@ function bindJetsonPanel() {
     select.blur();
     renderJetsonModel();
   };
-  document.getElementById("btnJetsonModelApply").onclick = () => submitJetsonChoice(jetsonPicked || jetsonPanelState?.selection?.failed);
+  document.getElementById("btnJetsonModelApply").onclick = () => (jetsonPanelState?.nap?.asleep ? jetsonAction("jetson-wake")
+    : submitJetsonChoice(jetsonPicked || jetsonPanelState?.selection?.failed));
   document.getElementById("btnJetsonModelAhead").onclick = () => setJetsonAhead(jetsonPicked, true);
   document.getElementById("btnJetsonModelCancel").onclick = () => submitJetsonChoice(null);
   document.getElementById("btnJetsonLink").onclick = () => {

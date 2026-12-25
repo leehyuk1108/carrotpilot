@@ -1,5 +1,6 @@
 """Run the installed WIP-FR cluster unmodified on the Jetson GPU and its local USB panel."""
 from dataclasses import replace
+import json
 from pathlib import Path
 import sys
 import time
@@ -10,6 +11,10 @@ import hud as bridge
 hud.HUD_PACKET = PACKET
 CONNECTED = RUN / 'connected'
 STORE = Path('/var/lib/hl-cluster/screens.json')
+RENDERER = STORE.with_name('renderer.json')  # what the renderer was last made with
+STREAM = RUN / 'stream.json'  # the panel that is set up for video
+WOKEN = RUN / 'woken'  # nap.py: when the comma woke this Jetson, normally because the car was unlocked
+WAKE_DARK = .15  # s the panel stays dark for the first frames when it needs no setup (cluster_screens.WAKE_DARK_S otherwise)
 
 
 # s without data from the comma before the panel goes dark. A packet .5 s late (twice on 2026-12-26), or the comma setting its USB
@@ -51,8 +56,24 @@ def recent():
   return _last[1] if _last and time.monotonic() - _last[0] < HOLD else {}
 
 
+def woken():
+  """Whether the comma has just woken this Jetson. Its data is 2 s away, so go by what it last said until then."""
+  global _last
+  try:
+    at = float(WOKEN.read_text())
+    WOKEN.unlink()
+  except (OSError, ValueError):
+    return False
+  if _last is None or not 0 <= time.clock_gettime(time.CLOCK_BOOTTIME) - at < 5:
+    return False
+  _last = time.monotonic(), _last[1]
+  return True
+
+
 class Params(bridge.DisplayParams):
   def get(self, key, *args, **kwargs):
+    if not self.values:
+      self.values = recent().get('params', {})
     if key == 'ClusterHud':
       data = recent().get('params', {})
       import base64
@@ -69,6 +90,7 @@ class Params(bridge.DisplayParams):
 
 def configure():
   cluster, _ = bridge.configure(Params)
+  import cluster_h264_pipeline as video
   import cluster_live as live
   import cluster_screens as screens
   import cluster_usb_display as usb
@@ -125,7 +147,7 @@ def configure():
   class Inputs(cluster.ClusterScreenInputs):
     def __init__(self):
       super().__init__()
-      snapshot = screens.load_snapshot(STORE) if STORE.exists() else screens.Snapshot.from_json(current().get('saved', {}))
+      snapshot = screens.load_snapshot(STORE) if STORE.exists() else screens.Snapshot.from_json(recent().get('saved', {}))
       self.director = screens.ScreenDirector(snapshot=snapshot, save=lambda data: screens.save_snapshot(data, STORE))
 
     def _offroad_values(self, now):
@@ -143,7 +165,40 @@ def configure():
       return self._configured_fps()
 
   class LocalDisplay(usb.TuringUsbDisplay):
+    """The panel. It stays set up for video as long as it has power, also while the Jetson sleeps, and the setup takes 1.3 s."""
     announced = False
+    kept = None  # what start_h264_stream answered when it was set up
+
+    def _setup(self):
+      return {'panel': [self.dev.bus, self.dev.address], 'orientation': self.orientation, 'fps': self.display_fps}
+
+    def _initialize_device(self):
+      try:
+        setup = json.loads(STREAM.read_text())
+        self.kept = setup.pop('chunk') if setup == {**self._setup(), 'chunk': setup['chunk']} else None
+      except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        self.kept = None
+      if self.kept is None:
+        super()._initialize_device()
+      else:
+        event('panel_still_set_up')
+        self._send_brightness(self.brightness, 'brightness')
+        cluster.WAKE_DARK_S = screens.WAKE_DARK_S = WAKE_DARK
+
+    def start_h264_stream(self, requested_chunk_size=0):
+      if self.kept is None:
+        chunk = super().start_h264_stream(requested_chunk_size)
+        STREAM.write_text(json.dumps({**self._setup(), 'chunk': chunk}))
+        return chunk
+      return self.kept
+
+    def _reset_and_reconnect(self):
+      STREAM.unlink(missing_ok=True)
+      self.kept = None
+      super()._reset_and_reconnect()
+
+    def stop_h264_stream(self):
+      """The backlight goes off with close(), and the panel waits for the next frame."""
 
     def ready(self):
       if not self.announced and self.brightness > 0 and not self._frame_error_count:
@@ -158,6 +213,41 @@ def configure():
       super().send_h264_chunk(*args, **kwargs)
       self.ready()
 
+  renderer = cluster.ClusterUiRenderer
+  made = {}
+
+  def prepare(*args, **settings):
+    """The one made before (warm_up) if it is the same, else a new one: raylib has one window."""
+    key = json.dumps([args, settings], sort_keys=True)
+    ready = made.pop(key, None)
+    while made:
+      made.popitem()[1].close()
+    if ready is None:
+      ready = renderer(*args, **settings)
+      if not RENDERER.exists() or RENDERER.read_text() != key:
+        RENDERER.write_text(key)
+    return ready
+
+  def warm_up():
+    """Do ahead what the first frame would wait for: the graphics window, a welcome with its fonts, and the panel's libraries."""
+    try:
+      args, settings = json.loads(RENDERER.read_text())
+      ready = prepare(*args, **settings)
+      ready.open(hidden=True)
+      ready.display_layout = 3
+      ready.cluster_screen = screens.Screen(screens.WELCOME, 1., screens.sample_welcome(time.time()))  # noqa: TID251
+      ready.render_to_rgba_bytes(live.standby_state())
+      ready.cluster_screen = None
+      ready._get_nv12_pack_shader()
+      made[json.dumps([args, settings], sort_keys=True)] = ready
+      LocalDisplay()._load_protocol_helpers()
+      event('warm')
+    except (OSError, ValueError, TypeError, RuntimeError) as exc:
+      event(f'not warm: {exc!r}')
+
+  video.H264UsbPipeline._available_ffmpeg_muxers = lambda *_: {'h264'}  # this image's ffmpeg has it, and asking takes .15 s
+  cluster.ClusterUiRenderer = prepare
+  cluster.warm_up = warm_up
   cluster.create_display = LocalDisplay
   # This program only drives the panel in the Jetson's own USB port, and may not look into /data for a registered Wi-Fi display.
   cluster.load_wifi_config = lambda: None
@@ -191,10 +281,15 @@ def start(cluster):
   previous_door = None
   waiting = False
   product = cluster.product_id_for_hud_mode(1)
+  woke = -HOLD
+  cluster.warm_up()
   while True:
-    data = current()
+    if woken():
+      event('woken')
+      woke = time.monotonic()
+    data = current() or (recent() if time.monotonic() - woke < HOLD else {})
     if not data or params.get_int('ClusterHud') != 1:
-      time.sleep(.1)
+      time.sleep(.05)
       continue
     if not connected:
       event('comma_data')
@@ -211,7 +306,7 @@ def start(cluster):
     first = not (RUN / 'boot-seen').exists()
     if first:
       (RUN / 'boot-seen').touch()
-    if first or (door is True and previous_door is False):
+    if first or (door is True and previous_door is False) or time.monotonic() - woke < .5:
       hold = screens.read_hold()
       if (not onroad and params.get_int('ClusterHudDisplayMode') == 3 and not screens.read_quiet()
           and (hold is None or hold[0] == screens.WELCOME)):

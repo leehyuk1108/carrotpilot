@@ -1,0 +1,265 @@
+"""Let a Jetson with permanent power sleep while the car is parked. The comma's USB wakes it.
+
+The rule: with the comma on the USB the Jetson is awake, without it the Jetson sleeps. The comma sends this program along with
+every call (openpilot/selfdrive/modeld/jetlink/nap.py), so a Jetson needs no update for it. "ask" says whether the Jetson can
+sleep now and leaves "sleep" running, then the comma goes off the bus. Nothing here runs unless the comma asked for it, and a
+Jetson that was just started stays awake.
+
+Measured on an Orin NX (L4T R36.4.7, firmware 36.5.2), 2026-12-26: 14 of 14 naps woke. From the comma's signal it took 1.8 s until
+Linux ran, 3.2 s to the network and 4 s to the first command. Suspending while anything on the USB is active ends in a restart by
+the watchdog, so all of it has to be idle first.
+"""
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import subprocess
+import sys
+import time
+
+UNIT = 'hl-nap.service'
+NOTES = Path('/run/hl-nap.json')  # The last nap, for the comma
+WOKEN = Path('/run/hl-cluster/woken')  # cluster_host.py: when the comma woke this Jetson (CLOCK_BOOTTIME)
+RECEIVER = Path('/run/hl-cluster/receiver.lock')  # cluster_link.py
+UPDATE, UNCONFIRMED = Path('/run/hl-jetson-update.lock'), Path('/opt/hl-jetson/unconfirmed')  # update.py
+DEVICES = Path('/sys/bus/usb/devices')
+CONTROLLER = Path('/sys/devices/platform/bus@0/3610000.usb')
+CLOCKS = Path('/sys/class/rtc')
+STATE = Path('/sys/power/state')
+COMMA, PANEL = ('1209', '0001'), '1cbe'
+FIRMWARE = (36, 4, 3)  # Older ones fall asleep again 6 s after waking.
+LEAVE, IDLE = 30, 20  # s for the comma to go off the bus, and for the USB to become idle
+ALARM, LOOK = 1800, 10  # s: in case the comma's signal did not wake it, look for the comma every half hour
+BACK = 40  # s for the comma to show up after something else than the alarm woke this Jetson
+TRIES, PAUSE = 3, 20
+
+
+class Refused(Exception):
+  pass
+
+
+def read(path):
+  try:
+    return Path(path).read_text().strip()
+  except OSError:
+    return ''
+
+
+def write(path, value):
+  Path(path).write_text(value)
+
+
+def run(*command):
+  return subprocess.run(command, capture_output=True, text=True, timeout=20)
+
+
+def devices():
+  return [entry for entry in DEVICES.glob('*-*') if ':' not in entry.name and read(entry / 'idVendor')]
+
+
+def comma():
+  return any((read(entry / 'idVendor'), read(entry / 'idProduct')) == COMMA for entry in devices())
+
+
+def users(*paths):
+  """Processes that have one of these open."""
+  found = set()
+  for link in Path('/proc').glob('[0-9]*/fd/*') if paths else ():
+    try:
+      if os.readlink(link) in paths:
+        found.add(int(link.parts[2]))
+    except OSError:
+      pass
+  return found
+
+
+def panel_in_use():
+  """Its program opens the device only to show something."""
+  return bool(users(*(f"/dev/bus/usb/{int(read(entry / 'busnum')):03d}/{int(read(entry / 'devnum')):03d}"
+                      for entry in devices() if read(entry / 'idVendor') == PANEL)))
+
+
+def end_receiver():
+  """The program that took the display's data does not know that the comma is gone, and a second one would be turned away."""
+  for pid in users(str(RECEIVER)):
+    try:
+      os.kill(pid, signal.SIGTERM)
+    except OSError:
+      pass
+
+
+def updating():
+  if UNCONFIRMED.exists():
+    return True
+  try:
+    with UPDATE.open() as stream:
+      fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+  except BlockingIOError:
+    return True
+  except OSError:
+    pass
+  return False
+
+
+def busy():
+  """Why it must stay awake, or None."""
+  if updating():
+    return 'update'
+  if run('systemctl', 'is-active', '--quiet', 'hl-model-build.service').returncode == 0:
+    return 'model'
+  if run('ss', '-Htn', 'state', 'established', '( sport = :22 )').stdout.strip():
+    return 'login'  # Somebody works on it, not through the comma.
+  return 'panel' if panel_in_use() else None
+
+
+def able():
+  if 'mem' not in read(STATE).split() or '[deep]' not in read('/sys/power/mem_sleep'):
+    raise Refused('platform')
+  found = re.search(r'Current version: (\d+)\.(\d+)\.(\d+)', run('nvbootctrl', 'dump-slots-info').stdout)
+  if not found or tuple(map(int, found.groups())) < FIRMWARE:
+    raise Refused('firmware')
+  if read(CONTROLLER / 'power/wakeup') != 'enabled':
+    raise Refused('platform')
+
+
+def notes():
+  try:
+    value = json.loads(NOTES.read_text())
+    return value if isinstance(value, dict) else {}
+  except (OSError, ValueError):
+    return {}
+
+
+def ask(source):
+  """The unit has the program too: nothing of it needs to be installed."""
+  able()
+  if run('systemctl', 'is-active', '--quiet', UNIT).returncode == 0:
+    run('systemctl', 'stop', UNIT)  # From a try that the comma gave up
+  if reason := busy():
+    raise Refused(reason)
+  last = notes()
+  started = run('systemd-run', '--quiet', '--collect', '--unit', UNIT, '/usr/bin/python3', '-IBc', source, 'sleep')
+  if started.returncode:
+    raise Refused('start')
+  return {'last': last}
+
+
+def until(done, limit, step=.05):
+  end = time.monotonic() + limit
+  while not (result := done()) and time.monotonic() < end:
+    time.sleep(step)
+  return result
+
+
+def idle():
+  return all(read(path / 'power/runtime_status') == 'suspended' for path in (*DEVICES.glob('usb*'), CONTROLLER))
+
+
+def set_alarm(seconds):
+  """Every clock's own time at the alarm. 0: none"""
+  set_at = {}
+  for clock in CLOCKS.glob('rtc*'):
+    try:
+      write(clock / 'wakealarm', '0')
+      if seconds:
+        at = int(read(clock / 'since_epoch')) + seconds
+        write(clock / 'wakealarm', str(at))
+        set_at[clock] = at
+    except (OSError, ValueError):
+      continue
+  return set_at
+
+
+def suspend():
+  """Returns whether the alarm ended it, and the seconds asleep."""
+  alarms = set_alarm(ALARM)
+  if not alarms:
+    raise OSError('no clock to wake it')
+  os.sync()
+  if comma():
+    return None, 0.
+  asleep = time.clock_gettime(time.CLOCK_BOOTTIME) - time.monotonic()
+  write(STATE, 'mem')
+  woke = time.clock_gettime(time.CLOCK_BOOTTIME)
+  alarm = any(int(read(clock / 'since_epoch') or 0) >= at for clock, at in alarms.items())
+  if not alarm and WOKEN.parent.is_dir():
+    write(WOKEN, repr(woke))
+    WOKEN.chmod(0o644)
+  return alarm, woke - time.monotonic() - asleep
+
+
+def nap(note):
+  if not until(lambda: not comma(), LEAVE):
+    return 'comma stayed'
+  end_receiver()
+  failures = 0
+  while not comma():
+    if busy():
+      until(comma, PAUSE)
+      continue
+    try:
+      if not until(lambda: comma() or idle(), IDLE):
+        raise OSError('USB in use: ' + ' '.join(f"{entry.name}={read(entry / 'product')}" for entry in devices()))
+      if comma():
+        break
+      alarm, seconds = suspend()
+    except OSError as error:
+      failures += 1
+      note(error=str(error)[:200])
+      if failures == TRIES:
+        return 'gave up'
+      until(comma, PAUSE)
+      continue
+    if alarm is None:
+      break
+    failures = 0
+    note(sleeps=1, asleep=seconds, alarms=int(alarm))
+    until(comma, LOOK if alarm else BACK)
+  return 'comma back'
+
+
+def sleep():
+  value = {'sleeps': 0, 'asleep': 0., 'alarms': 0, 'error': None, 'end': None}
+
+  def note(**more):
+    for key, new in more.items():
+      value[key] = value[key] + new if key in ('sleeps', 'asleep', 'alarms') else new
+    NOTES.write_text(json.dumps({**value, 'asleep': round(value['asleep'], 1)}))
+
+  note()
+  # By default the kernel keeps every device but a hub awake.
+  kept = [entry / 'power/control' for entry in devices() if read(entry / 'idVendor') != COMMA[0] and read(entry / 'power/control') == 'on']
+  for path in kept:
+    try:
+      write(path, 'auto')
+    except OSError:
+      pass
+  try:
+    note(end=nap(note))
+  finally:
+    set_alarm(0)
+    for path in kept:
+      try:
+        write(path, 'on')
+      except OSError:
+        pass
+
+
+def main():
+  # python3 -IBc <this program> <action>
+  action = sys.argv[1]
+  if action == 'sleep':
+    return sleep()
+  try:
+    answer = {'ok': True, **{'ask': lambda: ask(sys.orig_argv[-2]), 'notes': lambda: {'last': notes()}}[action]()}
+  except Refused as error:
+    answer = {'ok': False, 'why': str(error)}
+  except (OSError, ValueError, subprocess.SubprocessError) as error:
+    answer = {'ok': False, 'why': 'error', 'error': f'{type(error).__name__}: {error}'[:300]}
+  print(json.dumps(answer), flush=True)
+
+
+if __name__ == '__main__':
+  main()
