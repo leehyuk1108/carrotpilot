@@ -259,6 +259,12 @@ class CarController(CarControllerBase):
     self.apply_speed = 0 # kans: button spam
     self.frame = 0
     self.last_steer_frame = 0
+    self.last_steer_active = False  # the active bit of the last ASCMLKASteeringCmd sent
+    # Bolt No-ACC (user request 2026-12-25): when steering turns off, send the first inactive command at the active rate.
+    # At the inactive rate the bus is silent for up to 100 ms after an active command with torque, whenever the counter
+    # happens to be in sync with the camera's. A Bolt EV latched its LKA fault 9 s after such a gap (log #100); that the
+    # gap causes the fault is not proven. The minimum steer speed and the torque are unchanged.
+    self.prompt_steer_off = CP.carFingerprint == CAR.CHEVROLET_BOLT_CC
     self.last_button_frame = 0
     self.cancel_counter = 0
     self.pedal_steady = 0.
@@ -605,6 +611,9 @@ class CarController(CarControllerBase):
       if CS.loopback_lka_steering_cmd_ts_nanos == 0 or out_of_sync:
         steer_step = self.params.STEER_STEP
 
+    if self.prompt_steer_off and self.last_steer_active and not lat_active:
+      steer_step = self.params.STEER_STEP
+
     self.lka_steering_cmd_counter += 1 if CS.loopback_lka_steering_cmd_updated else 0
 
     # Avoid GM EPS faults when transmitting messages too close together: skip this transmit if we
@@ -627,6 +636,7 @@ class CarController(CarControllerBase):
       apply_torque = self.panda_rt_guard.clip(apply_torque, now_nanos)
 
       self.last_steer_frame = self.frame
+      self.last_steer_active = lat_active
       self.apply_torque_last = apply_torque
       idx = self.lka_steering_cmd_counter % 4
       can_sends.append(gmcan.create_steering_control(self.packer_pt, CanBus.POWERTRAIN, apply_torque, idx, lat_active))
