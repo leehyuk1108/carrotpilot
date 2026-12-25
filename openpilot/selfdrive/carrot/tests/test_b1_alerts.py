@@ -19,19 +19,19 @@ class Road:
   def __init__(self):
     self.t, self.rules = 1000., SeatRules()
 
-  def go(self, seconds=0.05, alert='', shown=True, blink=OFF, near=OFF, depart=OFF, lane_side=0, critical=False):
+  def go(self, seconds=0.05, alert='', shown=True, blink=OFF, near=OFF, depart=OFF, lane_side=0, colored=False):
     out, end = [], self.t + seconds
     while self.t < end - 1e-6:
       self.t += 0.05
-      if side := self.rules.update(self.t, alert, shown and bool(alert), blink, near, depart, lane_side, critical):
+      if side := self.rules.update(self.t, alert, shown and bool(alert), blink, near, depart, lane_side, colored):
         out.append(side)
     return out
 
 
 # 12/23~12/24 주행에서 실제로 뜬 안내들. 모두 울렸더니 정신없다고 한 것(차 주인, 2026-12-25)
-CALM = ['reverseGear/permanent', 'belowSteerSpeed/warning', 'trafficStopping/warning', 'preLaneChangeRight/warning', 'preLaneChangeLeft/warning',
+CALM = ['reverseGear/permanent', 'trafficStopping/warning', 'preLaneChangeRight/warning', 'preLaneChangeLeft/warning',
         'torqueNNLoad/permanent', 'driverUnresponsive1/permanent', 'alwaysLateralOn/permanent', 'alwaysLateralOff/permanent',
-        'steerSensorsWaiting/permanent', 'reverseGear/softDisable']
+        'steerSensorsWaiting/permanent']
 
 
 @pytest.mark.parametrize('alert', CALM)
@@ -39,23 +39,44 @@ def test_notices_do_not_shake_the_seat(alert):
   assert Road().go(5, alert) == []
 
 
-@pytest.mark.parametrize(('alert', 'critical'), [
-  ('fcw/permanent', True), ('accFaulted/immediateDisable', True), ('driverDistracted3/permanent', True), ('somethingNew/permanent', True),
-  ('steerTempUnavailable/softDisable', False), ('phoneLeadClosing/warning', False), ('radarStationaryLead/warning', False),
-  ('leadDeparting/permanent', False), ('greenLight/permanent', False),   # 서 있다가 출발할 때(차 주인 요청)
-  ('driverDistracted2/permanent', False), ('driverUnresponsive2/permanent', False), ('sleepWarning/permanent', False)])
-def test_urgent_and_go_alerts_shake_both_sides_once(alert, critical):
+@pytest.mark.parametrize(('alert', 'colored'), [
+  ('fcw/permanent', True), ('accFaulted/immediateDisable', True), ('belowSteerSpeed/warning', True), ('steerTempUnavailable/softDisable', True),
+  ('phoneLeadClosing/warning', True), ('driverDistracted2/permanent', True), ('somethingNew/permanent', True),
+  ('radarStationaryLead/warning', False), ('leadDeparting/permanent', False), ('greenLight/permanent', False)])   # 색 없이 떠도 울리는 것
+def test_colored_and_go_alerts_shake_both_sides_once(alert, colored):
   r = Road()
-  assert r.go(3) == [] and r.go(5, alert, critical=critical) == [BOTH]
-  assert r.go(1) + r.go(1, alert, critical=critical) == []            # 깜빡 사라졌다 다시 뜬 같은 알림
-  assert r.go(4) + r.go(1, alert, critical=critical) == [BOTH]
-  assert Road().go(5, alert, shown=False, critical=critical) == []
+  assert r.go(3) == [] and r.go(5, alert, colored=colored) == [BOTH]
+  assert r.go(1) + r.go(1, alert, colored=colored) == []            # 깜빡 사라졌다 다시 뜬 같은 알림
+  assert r.go(4) + r.go(1, alert, colored=colored) == [BOTH]
+  assert Road().go(5, alert, shown=False, colored=colored) == []
+
+
+@pytest.mark.parametrize(('status', 'colored'), [('normal', False), ('userPrompt', True), ('critical', True)])
+def test_the_color_comes_from_the_alert_on_the_screen(status, colored):
+  """화면이 색을 고르는 값(alertStatus)을 진짜 메시지에서 읽는다."""
+  from openpilot.cereal import messaging
+  names = ['selfdriveState', 'carState', 'driverAssistance', 'modelV2']
+  data = {n: getattr(messaging.new_message(n), n) for n in names}
+  ss = data['selfdriveState']
+  ss.alertType, ss.alertSize, ss.alertStatus = 'x/warning', 'mid', status
+
+  class Sub(dict):
+    alive, recv_frame = dict.fromkeys(names, True), dict.fromkeys(names, 1)
+    def update(self, _):
+      pass
+
+  inputs = object.__new__(b1.Inputs)
+  inputs.sm, inputs.turn = Sub(data), NS(read=lambda: ('', False))
+  values, _, _ = inputs.read()
+  assert values['shown'] and values['colored'] is colored
+  inputs.sm.alive = dict.fromkeys(names, False)                     # 메시지가 끊기면 색도 없다
+  assert not inputs.read()[0]['colored']
 
 
 def test_the_names_exist_in_openpilot():
   """이름이 바뀌면 조용히 안 울리게 되므로, 알림 목록에 정말 있는 이름인지 본다."""
   events = (Path(b1.__file__).parents[1] / 'selfdrived' / 'events.py').read_text(encoding='utf-8')
-  for name in b1.URGENT_ALERTS | b1.GO_ALERTS | b1.OWN_DOING | b1.SIDE_ALERTS:
+  for name in b1.ALSO_ALERTS | b1.SIDE_ALERTS:
     assert f'EventName.{name}: {{' in events, name
 
 
@@ -85,8 +106,8 @@ def test_blocked_lane_change_alert_does_not_shake_twice():
 
 def test_an_urgent_alert_is_not_lost_to_the_car_beside():
   r = Road()
-  assert r.go(.5, blink=L, near=L) + r.go(4, 'fcw/permanent', blink=L, near=L, critical=True) == [LEFT, BOTH]
-  assert Road().go(4, 'fcw/permanent', blink=L, near=L, critical=True) == [BOTH]   # 한꺼번에
+  assert r.go(.5, blink=L, near=L) + r.go(4, 'fcw/permanent', blink=L, near=L, colored=True) == [LEFT, BOTH]
+  assert Road().go(4, 'fcw/permanent', blink=L, near=L, colored=True) == [BOTH]   # 한꺼번에
 
 
 def test_lane_departure_shakes_that_side_once():

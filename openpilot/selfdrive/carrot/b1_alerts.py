@@ -2,9 +2,8 @@
 """운전석 시트 진동과 계기판 깜빡이 표시를 Carrot-B1 보드에 시킨다 (차 주인 요청, 2026-12-22).
 
 시트 진동:
-- 양쪽은 바로 손이나 눈이 가야 하는 알림에만 울린다: 붉은 알림(충돌 위험, 바로 꺼짐), 곧 꺼지는 것(softDisable), URGENT_ALERTS,
-  서 있다가 출발할 때(GO_ALERTS: 앞차 출발, 초록불).
-  후진, 최소 속도, 신호 정지 같은 안내는 울리지 않는다. 모두 울렸더니 정신없다고 했다(차 주인, 2026-12-25).
+- 양쪽은 화면에 주황색이나 빨간색으로 뜨는 경고(alertStatus userPrompt, critical)와 ALSO_ALERTS(전방 물체, 앞차 출발, 초록불)에 울린다.
+  후진, 신호 정지, 차선 변경 대기 같은 색 없는 안내는 울리지 않는다. 모두 울렸더니 정신없다고 했다(차 주인, 2026-12-25).
 - 차선 이탈(driverAssistance, 저속 차선 알림)과, 옆 차가 감지되는데 그쪽 깜빡이가 켜진 때는 그쪽만 울린다. 비상등은 치지 않는다.
   같은 일로 뜨는 화면 알림(ldw, laneChangeBlocked 등)이 또 울리지 않는다.
 - 한 번 보내면 시트가 스스로 세 번쯤 이어서 떤다(차 주인이 앱 버튼으로 느낀 것, 같은 신호). 여러 번 보내지 않는다.
@@ -56,10 +55,8 @@ PARKED_CONNECT_S, PARKED_PAUSE_S = 25, 300   # 세워 둔 동안. 폰 거리 재
 # 방향이 있는 화면 알림. 왼쪽·오른쪽 어느 쪽인지 알 수 있으면 그쪽만 울린다.
 LANE_ALERTS = {'ldw', 'lowSpeedLaneDeparture'}
 SIDE_ALERTS = LANE_ALERTS | {'laneChangeBlocked', 'laneChangeFastCar', 'laneChangeBsmAbort'}
-# 양쪽을 울릴 알림. 붉은 알림과 softDisable은 이름이 없어도 울린다. 운전자가 직접 R에 넣은 것은 알릴 일이 아니다.
-URGENT_ALERTS = {'phoneLeadClosing', 'radarStationaryLead', 'driverDistracted2', 'driverUnresponsive2', 'sleepWarning'}
-GO_ALERTS = {'leadDeparting', 'greenLight'}   # 정차 한 번에 한 번만 뜬다(selfdrived stop_depart_notice). 차 주인 요청, 2026-12-25
-OWN_DOING = {'reverseGear'}
+# 색 없이 떠도 양쪽을 울릴 알림. 앞차 출발과 초록불은 정차 한 번에 한 번만 뜬다(selfdrived stop_depart_notice). 차 주인 요청, 2026-12-25
+ALSO_ALERTS = {'radarStationaryLead', 'leadDeparting', 'greenLight'}
 
 
 class SeatRules:
@@ -77,8 +74,8 @@ class SeatRules:
     before, self.seen[key] = self.seen.get(key, -1e9), t
     return t - before > REARM_S
 
-  def update(self, t, alert, shown, blink, near, depart, lane_side=0, critical=False):
-    """alert 알림 이름(alertType), shown 화면에 뜨는가, critical 붉은 알림인가, blink·near·depart (왼쪽, 오른쪽),
+  def update(self, t, alert, shown, blink, near, depart, lane_side=0, colored=False):
+    """alert 알림 이름(alertType), shown 화면에 뜨는가, colored 주황색이나 빨간색인가, blink·near·depart (왼쪽, 오른쪽),
     lane_side 저속 때 가까운 차선 쪽. 울릴 쪽을 돌려준다(0 없음)."""
     blink = (False, False) if all(blink) else blink   # 비상등은 옆으로 가겠다는 뜻이 아니다
     side = 0
@@ -90,8 +87,8 @@ class SeatRules:
     self.alert = alert
     if alert:
       self.alert_at[alert] = t
-    name, kind = alert.split('/')[0], alert.split('/')[-1]
-    if fresh and name not in SIDE_ALERTS and (critical or name in URGENT_ALERTS | GO_ALERTS or kind == 'softDisable' and name not in OWN_DOING):
+    name = alert.split('/')[0]
+    if fresh and name not in SIDE_ALERTS and (colored or name in ALSO_ALERTS):
       return BOTH
     if not side and fresh and name in SIDE_ALERTS and t - self.sided_at > SAME_CAUSE_S:
       sides = [depart, (lane_side == LEFT, lane_side == RIGHT)] if name in LANE_ALERTS else [(blink[0] and near[0], blink[1] and near[1]), blink]
@@ -283,7 +280,7 @@ class Inputs:
     alert = ss.alertType if state else ''
     return dict(
       alert=alert, shown=state and str(ss.alertSize) != 'none',
-      critical=state and str(ss.alertStatus) == 'critical',
+      colored=state and str(ss.alertStatus) in ('userPrompt', 'critical'),
       blink=(car and cs.leftBlinker or side == 'left', car and cs.rightBlinker or side == 'right'),
       near=(car and cs.leftBlindspot, car and cs.rightBlindspot),
       depart=(da.leftLaneDeparture, da.rightLaneDeparture) if fresh('driverAssistance') else (False, False),
