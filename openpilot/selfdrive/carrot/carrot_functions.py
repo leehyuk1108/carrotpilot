@@ -647,7 +647,8 @@ class CarrotPlanner:
     lead_left_at_red = self._standing_lead_stop is not None and self._standing_lead_stop.lead_left(
       self.trafficState == TrafficState.green or carstate.gasPressed or suspended or
       self.xState not in (XState.lead, XState.e2eCruise),  # e2eCruise: that lead is lost, and no red is seen
-      lead_detected, v_ego, radarstate.leadOne, float(x[31]), self.trafficState == TrafficState.red, DT_MDL)
+      lead_detected, v_ego, radarstate.leadOne, float(x[31]), self.trafficState == TrafficState.red, DT_MDL,
+      stop_model_x_raw, stop_model_x_rl)
 
     if signal_hold or start_hold:
       # Keep the stop even if a lead appears/moves. Radar obstacles remain in MPC.

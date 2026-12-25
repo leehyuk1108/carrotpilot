@@ -422,6 +422,54 @@ def test_a_stop_that_comes_back_twice_is_no_further(planner, again, wrong):
   same_as_without_the_handover(p, plain, frames, back=30 + max(again, default=14) + 1, nearer=3.0 if again else 1e-6)
 
 
+@pytest.mark.parametrize("unseen, back, gap, wrong, seen_end", [
+  (range(30, 55), 94, 8.2, None, 0.0), (range(30, 55), 94, 8.2, None, 2.0), (range(60, 63), 94, 6.0, 30.0, 0.0), (range(60, 65), 94, 6.0, 30.0, 0.0),
+  (range(60, 65), 94, 6.0, 30.0, 1.6), (range(80, 85), 110, 6.0, 30.2, 1.6), (range(80, 85), 110, 6.0, 30.25, 1.6), (range(80, 85), 110, 6.0, 60.0, 1.6)])
+@pytest.mark.parametrize("leaves", [None, 3.0])
+def test_a_stop_after_a_lead_at_the_end_is_no_further_than_a_new_one(planner, unseen, back, gap, wrong, seen_end, leaves):
+  """Codex review 13 AA1, AA2: the end came near the lead while it was unseen, and the 2 m rule took it. When it was lost once
+  more, or drove off, the stop was the one of before, or the ends from before a gap in the red put it 10 m away."""
+  p, plain = planner(), planner()
+  plain._standing_lead_stop = None
+  handed, compared, away = False, 0, 0.0
+  for k in range(-30, 116):
+    t = 0.05 * k
+    v, x = 6.0 - max(t, 0.0), 18.0 - 6.0 * t + 0.5 * max(t, 0.0)**2
+    seen = 0 <= k < back and k not in unseen
+    end = x + (0.25 * max(0, min(k - 29, 69 - k)) if wrong is None else 0.0) + (seen_end if unseen[-1] < k < back else 0.0)
+    lead_v = 0.0 if leaves is None or k < back - 12 else min((k - back + 12) * 0.4, leaves)
+    away += lead_v * 0.05
+    kw = dict(v=v, a=-1.0 if k >= 0 else 0.0, stop_x=wrong if wrong and k in unseen else end, lead_x=x + gap + away, lead=seen,
+              prob=0.97 if seen else 0.1, lead_v=lead_v, radar_v=lead_v)
+    state, other = frame(p, **kw)[0], frame(plain, **kw)[0]
+    handed |= state == XState.lead and other == XState.e2eStop
+    if k >= back:
+      assert state in (XState.e2eStop, XState.e2eStopped)
+      if other == state and p.trafficState == plain.trafficState == carrot_functions.TrafficState.red:
+        compared += 1
+        assert p.stop_dist < plain.stop_dist + 1e-6 and p.v_cruise < plain.v_cruise + 0.3, k
+  assert handed and compared > 4 and (p.stop_dist < 4.0 or wrong == 60.0)  # that far off they reach over the gap in any filter
+
+
+@pytest.mark.parametrize("wrong_frames", [4, 5, 8])
+def test_a_lead_lost_again_while_rolling_leaves_no_stop_far_ahead(planner, wrong_frames):
+  """Codex review 13 AA1: five ends of 30 m at 0.3 m/s moved the stop point from 2 m to 11 m, and it stayed there."""
+  p, plain = two_planners(planner)
+  plain._standing_lead_stop = None
+  end, v, lead_x, lead_v = 9.2, 2.0, 15.2, 0.0
+  for k in range(206):
+    v = max(v - 0.0125, 0.25) if k < 170 else min(v + 0.02, 0.6)
+    lead_v = min(max(k - 159, 0) * 0.05, 0.6)
+    end = max(end - v * 0.05, 0.0)
+    lead_x += (lead_v - v) * 0.05
+    wrong, seen = 130 <= k < 130 + wrong_frames, k < 190 and not 130 <= k < 130 + wrong_frames
+    kw = dict(v=v, stop_x=30.0 if wrong else end, lead_x=lead_x, lead_v=lead_v, radar_v=lead_v, lead=seen, prob=0.97 if seen else 0.1)
+    frame(p, **kw)
+    frame(plain, **kw)
+    if k >= 190:
+      assert p.xState in (XState.e2eStop, XState.e2eStopped) and p.stop_dist < plain.stop_dist + 0.5 and p.stop_dist < 1.6, k
+
+
 @pytest.mark.parametrize("unseen", [range(130, 135), range(133, 135), range(132, 137), range(125, 130), range(128, 144), range(2)])
 @pytest.mark.parametrize("wrong", [60.0, 160.0])
 @pytest.mark.parametrize("lost", [60, 138, 145, 160])
