@@ -930,7 +930,7 @@ def test_a_short_press_of_an_unknown_pedal_is_seen_at_rest_or_costs_little():
       made = pedal_cal.fit(stock, raw)
     except pedal_cal.CalError as error:
       refused += 1
-      assert depth < .985 or gain > 800. or error.code == 'travel', (gain, zero, depth, str(error))
+      assert depth < .985 or gain > 800. or str(error).endswith(' is known'), (gain, zero, depth, str(error))
       continue
     if not made['known']:
       made_up += 1
@@ -943,6 +943,9 @@ def test_a_press_that_fits_no_board_is_not_taken():
     with pytest.raises(pedal_cal.CalError) as error:
       pedal_cal.fit(*synthetic(51., 168., 619., 0., feet)[:2])
     assert error.value.code in ('board', 'travel', 'stock'), feet
+  with pytest.raises(pedal_cal.CalError) as error:   # one that is known, and as far off as it may be: not taken for a new one
+    pedal_cal.fit(*synthetic(47.94, 171.36, 418., -16., (.0354, 1., 0., .884))[:2])
+  assert error.value.code == 'board'
   with pytest.raises(pedal_cal.CalError) as error:   # so much less is rather a press
     pedal_cal.fit(*synthetic(51., 168., 394., -19., (0., 1., 0., .9))[:2])
   assert error.value.code == 'travel'

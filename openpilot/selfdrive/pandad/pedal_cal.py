@@ -246,8 +246,8 @@ def input_volts(stock, highs):
     used = max(gain, seen)   # more counts per volt make a weaker pedal: that is believed, the other way not
     if abs(seen / gain - 1) <= SPREAD and like(used, zero, AT_REST):
       return *line(zero, 0., used), True
-    if -SHORT < seen / gain - 1 < -SPREAD and like(gain, zero, NEAR):
-      raise CalError('travel', f'{said}: {gain:.0f} is known')
+    if -SHORT < seen / gain - 1 <= SPREAD and like(gain, zero, NEAR):
+      raise CalError('travel' if seen / gain - 1 < -SPREAD else 'board', f'{said}: {gain:.0f} is known')
   zero = highs[0] - seen * rest / VOLT
   if not inside(zero, ZERO):
     raise CalError('board', f'{said}, {zero:.0f} at 0 V')
