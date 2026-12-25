@@ -59,6 +59,7 @@ class GMAutoResume:
     self.lead_vrel = 0.0
     self.start_guard_hold = False
     self.plan_accel = 0.0  # longitudinalPlan.aTarget
+    self.plan_stops = False  # longitudinalPlan.shouldStop
     self.plan_frame = -1  # the controller frame refresh_plan() last read the plan in
 
   def _update_params(self):
@@ -82,9 +83,9 @@ class GMAutoResume:
 
   @property
   def start_blocked(self):
-    """신호 출발 대기 중이거나 최신 계획이 감속이다: 페달을 밟지 않는다 (Codex 2026-12-25 N2). 0~0.1의 작은 계획은
+    """신호 출발 대기 중이거나 최신 계획이 감속·정지다: 페달을 밟지 않는다 (Codex 2026-12-25 N2, S1). 0~0.1의 작은 계획은
     LongControl이 평지에서만 가속 요청을 막는다: 오르막에서는 페달이 있어야 뒤로 밀리지 않는다."""
-    return self.start_guard_hold or self.plan_accel < 0.0
+    return self.start_guard_hold or self.plan_accel < 0.0 or self.plan_stops
 
   def _update_lead(self):
     try:
@@ -93,6 +94,7 @@ class GMAutoResume:
       # 플래너의 신호 출발 가드가 정지를 유지 중인지 (1 = 출발 금지)
       self.start_guard_hold = self.sm['longitudinalPlan'].signalAssistAction == 1
       self.plan_accel = float(self.sm['longitudinalPlan'].aTarget)
+      self.plan_stops = bool(self.sm['longitudinalPlan'].shouldStop)
     except Exception:
       # 출발해도 되는지 모르면 출발시키지 않는다 (Codex 2026-12-25 R12)
       lead = None

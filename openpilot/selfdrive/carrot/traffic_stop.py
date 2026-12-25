@@ -109,7 +109,7 @@ class StandingLeadStop:
   The red still counts until the car has stopped: when the lead drives off, or another one further away takes its place, the
   signal stop comes back at the next red. When the lead is lost it comes back at once, as if it had never been handed over: a
   red is not seen again from e2eCruise while the car brakes. Either way it stays for that stop (Codex reviews 2026-12-25 R3,
-  N3, N4, P9, Q3)."""
+  N3, N4, P9, Q3). The 2 m rule still applies to it, and that lead is followed under the same watch (S3)."""
   PROBABILITY_MIN = 0.9
   SPEED_MAX = 1.0  # m/s
   MAX_GAP = 9.0  # m from the model's end to the lead, both from the camera
@@ -122,29 +122,33 @@ class StandingLeadStop:
 
   def __init__(self):
     self._count = 0
-    self._came_back = False  # this signal stop was handed over once and is not again
+    self.came_back = False  # this signal stop was handed over once and is not again
     self._lead_place = None  # m to where the lead stood, after a handover
     self._left_count = 0
+    self._stop_place = 0.0  # m to the stop point handed over: the model's while the red is seen, else driven on from there
 
   def update(self, stopping: bool, lead_detected: bool, v_ego: float, model, radar_lead) -> bool:
     """stopping: a signal stop is under way (e2eStop). True hands it over to radar_lead."""
     if not stopping:
-      self._came_back = False
-    ready = stopping and lead_detected and not self._came_back and v_ego >= self.STOP_MADE_SPEED and \
+      self.came_back = False
+    ready = stopping and lead_detected and not self.came_back and v_ego >= self.STOP_MADE_SPEED and \
       self._standing_at_stop(model, radar_lead)
     self._count = self._count + 1 if ready else 0
     return self._count >= self.CONFIRM_FRAMES
 
-  def hand_over(self, radar_lead) -> None:
+  def hand_over(self, radar_lead, stop_place: float) -> None:
     self._lead_place = float(radar_lead.dRel)
+    self._stop_place = float(stop_place)
     self._left_count = 0
 
-  def lead_left(self, over: bool, lead_detected: bool, v_ego: float, radar_lead, dt: float) -> bool:
+  def lead_left(self, over: bool, lead_detected: bool, v_ego: float, radar_lead, stop_distance: float | None, dt: float) -> bool:
     """over: a green, the driver's gas or another stop ended what was handed over, as driving past the place where the lead
-    stood does. True: the lead of the handover is gone."""
+    stood does. stop_distance: m to the model's stop point, None while the red is not seen. True: the lead of the handover
+    is gone."""
     if self._lead_place is None:
       return False
     self._lead_place -= v_ego * dt
+    self._stop_place = max(self._stop_place - v_ego * dt, 0.0) if stop_distance is None else float(stop_distance)
     if over or v_ego < self.STOOD_SPEED or self._lead_place <= 0.0:
       self._lead_place = None
       return False
@@ -154,9 +158,11 @@ class StandingLeadStop:
     self._left_count = self._left_count + 1 if left else 0
     return self._left_count >= self.CONFIRM_FRAMES
 
-  def take_back(self) -> None:
+  def take_back(self) -> float:
+    """The distance to the stop point, as if the signal stop had never been handed over."""
     self._lead_place = None
-    self._came_back = True
+    self.came_back = True
+    return self._stop_place
 
   def _standing_at_stop(self, model, radar_lead) -> bool:
     if len(model.leadsV3) == 0 or len(model.leadsV3[0].x) == 0 or len(model.leadsV3[0].v) == 0:

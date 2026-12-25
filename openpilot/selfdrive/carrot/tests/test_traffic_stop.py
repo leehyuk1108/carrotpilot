@@ -198,12 +198,12 @@ def planner(monkeypatch):
   return make
 
 
-def frame(planner, *, v=8.0, stop_x=36.8, lead_x=44.0, lead_v=0.4, prob=0.97, lead=True, radar_v=0.6, radar_d=None, gas=False, a=0.0, n=1):
+def frame(planner, *, v=8.0, stop_x=36.8, lead_x=44.0, lead_v=0.4, prob=0.97, lead=True, radar_v=0.6, radar_d=None, gas=False, a=0.0, steer=0.0, n=1):
   model_lead = NS(x=[lead_x] * 6, v=[lead_v] * 6, prob=prob, xStd=[2.0] * 6, yStd=[0.3] * 6, vStd=[0.3] * 6)
   one = NS(status=lead, dRel=(lead_x - 1.52 if radar_d is None else radar_d) if lead else 0.0, vRel=radar_v - v, vLead=radar_v if lead else 0.0)
   sm = dict(
     carState=NS(vCluRatio=1.0, vEgo=v, aEgo=a, vEgoCluster=v, brakePressed=False, gasPressed=gas, leftBlinker=False,
-                rightBlinker=False, steeringAngleDeg=0.0, softHoldActive=0, standstill=v < 0.1),
+                rightBlinker=False, steeringAngleDeg=steer, softHoldActive=0, standstill=v < 0.1),
     radarState=NS(leadOne=one, leadTwo=NS(status=False)), selfdriveState=NS(personality=0),
     modelV2=NS(position=NS(x=np.linspace(0.0, stop_x, 33), y=np.zeros(33)), velocity=NS(x=np.linspace(v, 0.0, 33)),
                leadsV3=[model_lead]))
@@ -231,6 +231,30 @@ def test_the_red_comes_back_when_that_car_drives_off(planner):
   assert frame(p, stop_x=22.0, lead_x=33.0, lead_v=4.0, radar_v=4.0, n=8)[-1] == XState.e2eStop and p.stop_dist < 30.0
 
 
+@pytest.mark.parametrize('steer', [49.0, 50.0, 90.0])
+def test_the_red_comes_back_on_a_turned_wheel(planner, steer):
+  """Codex review S2: a new signal stop does not begin at 50 degrees or more, but one under way goes on."""
+  p = planner()
+  frame(p, lead=False, prob=0.2, n=30)
+  assert frame(p, n=6)[-1] == XState.lead
+  frame(p, stop_x=30.0, lead_x=37.0, steer=steer, n=4)
+  assert p.trafficState == carrot_functions.TrafficState.red
+  assert frame(p, stop_x=22.0, lead_x=33.0, lead_v=4.0, radar_v=4.0, steer=steer, n=8)[-1] == XState.e2eStop and p.stop_dist < 30.0
+
+
+def test_the_two_metre_rule_keeps_the_watch(planner):
+  """Codex review S3: both lost for two frames put the filtered model end behind the lead; that lead then ran the red."""
+  p = planner()
+  frame(p, v=6.0, stop_x=31.0, lead=False, prob=0.2, n=30)
+  end, states = 31.0, []
+  for n in range(75):
+    end -= 0.3
+    gone, lead_v = n in (6, 7), min(max(n - 26, 0) * 0.1, 4.0)
+    states += frame(p, v=6.0, stop_x=160.0 if gone else end, lead_x=end + 6.0, lead=not gone, prob=0.1 if gone else 0.97, lead_v=lead_v, radar_v=lead_v)
+  assert states[5] == XState.lead and states[6] == XState.e2eStop and XState.lead in states[8:30]
+  assert states[-1] == XState.e2eStop and p.stop_dist < 15.0
+
+
 def test_the_red_comes_back_when_another_car_further_away_is_the_lead(planner):
   p = planner()
   frame(p, lead=False, prob=0.2, n=30)
@@ -248,7 +272,7 @@ def test_the_stop_comes_back_with_the_lead_lost_and_no_red(planner, monkeypatch)
   gone = dict(lead=False, prob=0.1, a=-1.4)
   assert frame(p, stop_x=160.0, **gone) == frame(never, stop_x=160.0, **gone) == [XState.e2eStop]
   assert frame(p, stop_x=33.0, n=20, **gone) == frame(never, stop_x=33.0, n=20, **gone) == [XState.e2eStop] * 20
-  assert p.stop_dist == pytest.approx(never.stop_dist, abs=1.0) and p.stop_dist < 40.0
+  assert p.stop_dist == pytest.approx(never.stop_dist, abs=0.1) and p.stop_dist < 40.0
   assert set(frame(p, stop_x=33.0, lead_x=40.0, n=20)) == {XState.e2eStop}  # and is not handed over again
 
 

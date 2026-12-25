@@ -237,7 +237,7 @@ class LongControl:
     if a_target > START_PLAN_MIN_ACCEL + 1e-6:  # the plan is a Float32: its 0.1 is a little more than 0.1
       self.start_waits_for_plan = False
 
-  def _creep_start_limit(self, prev_state, request, plan_accel, CS, radarState, pitch):
+  def _creep_start_limit(self, prev_state, request, go, CS, radarState, pitch):
     if self.long_control_state not in (LongCtrlState.starting, LongCtrlState.pid):
       self.creep_start.reset()
       return request
@@ -245,9 +245,9 @@ class LongControl:
     if prev_state == LongCtrlState.stopping or (prev_state == LongCtrlState.off and CS.vEgo < self.CP.vEgoStarting) or \
        (self.long_control_state == LongCtrlState.starting and request < BRAKE_REQUEST):
       self.creep_start.begin()
-    if self.creep_start.active and self.creep_start.rolled_back and plan_accel >= 0.0:
+    if self.creep_start.active and self.creep_start.rolled_back and go:
       request = max(request, self.CP.startAccel)  # pid's speed error alone is too little to catch the car (Codex Q4)
-    return self.creep_start.limit(request, plan_accel, CS.vEgo, radarState.leadOne, pitch)
+    return self.creep_start.limit(request, go, CS.vEgo, radarState.leadOne, pitch)
 
   def reset(self):
     if self.bolt_acc_pedal is not None:
@@ -307,6 +307,9 @@ class LongControl:
     if self.start_needs_plan:
       self._update_start_waits_for_plan(prev_long_control_state, CS.vEgo, a_target_ff)
 
+    # not for a stop pid has not handed to stopping yet (Codex 2026-12-25 S1)
+    creep_go = self.creep_start is not None and not should_stop and self.creep_start.wants_gas(a_target_ff, pitch)
+
     if self.long_control_state == LongCtrlState.off:
       self.reset()
       output_accel = 0.
@@ -325,7 +328,7 @@ class LongControl:
 
     elif self.long_control_state == LongCtrlState.starting:
       output_accel = self.CP.startAccel
-      if self.creep_start is not None and not self.creep_start.wants_gas(a_target_ff, pitch):
+      if self.creep_start is not None and not creep_go:
         # also once a start has begun: a plan that brakes without its stop, or holds still, is no reason for the gas
         # (Codex 2026-12-25 R1, N8)
         output_accel = float(np.clip(a_target_ff, accel_limits[0], 0.0))
@@ -377,7 +380,7 @@ class LongControl:
           self.bolt_handoff_frames = 0  # past anything pid may ask: plain pid from here on
 
     if self.creep_start is not None:
-      limited = self._creep_start_limit(prev_long_control_state, output_accel, a_target_ff, CS, radarState, pitch)
+      limited = self._creep_start_limit(prev_long_control_state, output_accel, creep_go, CS, radarState, pitch)
       if limited != output_accel and self.long_control_state == LongCtrlState.pid:
         self.pid.i = previous_integral  # no wind-up on what is held back
       output_accel = limited

@@ -36,8 +36,8 @@ def control(monkeypatch):
 
 
 def step(lc, a_target=1.2, *, v=0., raw=None, v_target=None, n=1, active=True, stop=False, gas=False, brake=False, lead=True, d=5.5, vl=1.0,
-         pitch=0., soft_hold=0):
-  cs = NS(vEgo=v, vEgoRaw=v if raw is None else raw, aEgo=0., brakePressed=brake, gasPressed=gas, softHoldActive=soft_hold, standstill=abs(v) < 0.09,
+         pitch=0., soft_hold=0, a_ego=0.):
+  cs = NS(vEgo=v, vEgoRaw=v if raw is None else raw, aEgo=a_ego, brakePressed=brake, gasPressed=gas, softHoldActive=soft_hold, standstill=abs(v) < 0.09,
           cruiseState=NS(standstill=False, enabled=True), carrotCruise=0, vCruise=40.)
   plan = NS(aTarget=a_target, vTargetNow=v if v_target is None else v_target, jTargetNow=0., shouldStop=stop, hasLead=lead, fcw=False,
             longitudinalPlanSource='lead0', cruiseCoastingTarget=0., cruiseCoastingPercent=0, cruiseTarget=40.)
@@ -161,6 +161,36 @@ def test_rolling_back_ends_the_wait_after_engaging_at_a_stop(control):
   step(lc, active=False, n=10)
   assert step(lc, 0.05, pitch=0.022, n=50, **NEAR) == pytest.approx([0.05] * 50)  # it waits for the plan
   assert step(lc, 0., v=-0.12, pitch=0.022, n=20, **NEAR)[-1] > RAMP_START
+
+
+@pytest.mark.parametrize('plan', [0., 0.2])
+def test_no_gas_for_a_stop_that_pid_still_holds(control, plan):
+  """Codex review S1: pid stays while the car slows harder than the stop asks 4 m behind the lead, and the roll-back's gas
+  pressed the pedal four times over shouldStop."""
+  lc = stopped(control(kp=1.))
+  step(lc, 0.22, v=0.45, n=20, **NEAR)
+  assert lc.long_control_state == LongCtrlState.pid
+  assert step(lc, plan, v=-0.12, v_target=0., a_ego=-0.8, stop=True, d=6., vl=0.6, n=20) == [0.] * 20
+  assert lc.long_control_state == LongCtrlState.pid
+  assert step(lc, plan, v=-0.12, v_target=0., a_ego=-0.8, d=6., vl=0.6)[0] == pytest.approx(RAMP_START)
+
+
+def test_a_slope_seen_while_rolling_keeps_no_gas_behind_a_slow_lead(control):
+  """Codex review S4: 40 ms over the slope's threshold, and the gas stayed when the lead slowed down again."""
+  lc = stopped(control())
+  assert step(lc, v=0.2, pitch=0.009, n=30, **LEAVING)[-1] > RAMP_START
+  step(lc, v=0.3, pitch=0.011, n=4, **LEAVING)
+  assert step(lc, v=0.35, pitch=0.009, n=10, d=6.8, vl=1.5) == [0.] * 10
+  assert step(lc, v=0.35, pitch=0.022, n=10, d=6.8, vl=1.5) == [0.] * 10  # it rolls: the creep is enough
+  assert step(lc, v=0.1, pitch=0.022, n=1, d=6.8, vl=1.5) == pytest.approx([RAMP_START])
+
+
+def test_the_open_gas_never_steps(control):
+  """Codex review S5: 0.18 behind a plan that eased off, and 0.5 in the next frame."""
+  lc = stopped(control())
+  out = step(lc, 0.22, v=0.2, n=30, **LEAVING) + step(lc, 0.18, v=0.45, n=8, **LEAVING) + step(lc, 0.55, v=0.46, n=60, **LEAVING)
+  assert lc.long_control_state == LongCtrlState.pid and out[37] == pytest.approx(0.18) and out[-1] == pytest.approx(0.55)
+  assert max(np.diff(out[next(i for i, u in enumerate(out) if u > 0.):])) <= RAMP_RATE * DT_CTRL + 1e-6
 
 
 def test_the_swing_of_the_speed_filter_is_no_roll_back(control):

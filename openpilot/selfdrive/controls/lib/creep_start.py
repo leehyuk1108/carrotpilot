@@ -15,10 +15,10 @@ A start (begin() to STARTED_SPEED) goes through limit(), which holds LongControl
 - open, the gas rises from RAMP_START at RAMP_RATE instead of the start's fixed step; the plan and CP.startAccel still decide
   below that
 
-The gas does not wait when the brake leaves uphill (the engine's creep carries about 3 %), and opens when the slope shows
-later, when the wheels turn backwards or once the plan has asked for NO_ROLL_TIME without the car rolling. The lead is followed
-all the time (observe), so a lead lost while the start begins is no clear road. Electric cars have no creep of their own and
-are never held back (user, same day)."""
+The gas does not wait when the brake leaves uphill (the engine's creep carries about 3 %). A car that does not roll gets it
+also when the slope shows later, when the wheels turn backwards or once the plan has asked for NO_ROLL_TIME; a car that rolls
+has its creep. The lead is followed all the time (observe), so a lead lost while the start begins is no clear road. Electric
+cars have no creep of their own and are never held back (user, same day)."""
 import math
 
 from opendbc.car.gm.values import is_engine_car_long
@@ -90,10 +90,11 @@ class CreepStart:
     self.rolled_back = v_wheels <= ROLL_BACK_SPEED or (self.rolled_back and starting and v_wheels < ROLLING_SPEED)
 
   def wants_gas(self, plan_accel: float, pitch: float) -> bool:
-    """The plan asks to go, or it does not brake and the car would roll back, or does."""
+    """The plan asks to go, or it does not brake and the car would roll back, or does. Not for a plan that wants the stop."""
     return asks_to_go(plan_accel) or (plan_accel >= 0.0 and (is_uphill(pitch) or self.rolled_back))
 
-  def limit(self, request: float, plan_accel: float, v_ego: float, lead, pitch: float) -> float:
+  def limit(self, request: float, go: bool, v_ego: float, lead, pitch: float) -> float:
+    """go: wants_gas(), and the plan does not ask for the stop."""
     if not self.active:
       return request
     if request < BRAKE_REQUEST:
@@ -103,7 +104,7 @@ class CreepStart:
     rolling = v_ego >= ROLLING_SPEED
     if rolling:
       self._slow = 0.0  # whatever the plan asks meanwhile
-    if request <= 0.0 or not self.wants_gas(plan_accel, pitch):
+    if request <= 0.0 or not go:
       self._close()  # pid adds a speed error to its plan: no gas for that either
       return min(request, 0.0)
     if brake_leaves and is_uphill(pitch) and request > RAMP_START:
@@ -113,7 +114,8 @@ class CreepStart:
 
     if not rolling:
       self._slow += self._dt
-    cannot_creep = is_uphill(pitch) or self.rolled_back or self._slow >= NO_ROLL_TIME - 1e-6
+    was_open = self.gas_open
+    cannot_creep = not rolling and (is_uphill(pitch) or self.rolled_back or self._slow >= NO_ROLL_TIME - 1e-6)
     road_open = self._leaving >= CONFIRM_TIME - 1e-6 or self._no_lead >= NO_LEAD_CONFIRM_TIME - 1e-6
     if cannot_creep:
       self._keep_open = True
@@ -124,7 +126,10 @@ class CreepStart:
     if not self.gas_open:
       return 0.0
     self._open_time += self._dt
-    self._gas = min(request, max(RAMP_START, self._gas + RAMP_RATE * self._dt))
+    ceiling = self._gas + RAMP_RATE * self._dt
+    if not was_open or self.rolled_back:
+      ceiling = max(ceiling, RAMP_START)
+    self._gas = min(request, ceiling)
     if self._gas >= request and self._open_time >= OPEN_TIME and v_ego >= STARTED_SPEED:
       self.reset()
       return request

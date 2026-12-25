@@ -661,6 +661,14 @@ def test_real_controller_never_taps_against_a_plan_that_slows_down(runtime, sett
   assert sum(tapped(r) for r in runs[2]) == taps
 
 
+def test_real_controller_never_taps_against_a_plan_that_stops(runtime, settings, monkeypatch):
+  """Codex review 2026-12-25 S1: pid holds a stop for a few frames before stopping takes it."""
+  import opendbc.car.gm.auto_resume as auto_resume
+  monkeypatch.setattr(auto_resume.GMAutoResume, "_update_lead", lambda self: (setattr(self, "plan_accel", 0.2), setattr(self, "plan_stops", True)))
+  _, runs = run_controller(runtime, traverse_cp(runtime), DRIVE_AND_STOP + [(4 * 40, control("pid", 0.5), cs(v=0.1))])
+  assert all(released(r) for r in runs[2])
+
+
 def test_real_controller_does_not_tap_for_the_float32_of_a_tenth(runtime, settings):
   """Codex review N1: LongControl waits for a plan over 0.1, and 25 commands of a Float32 0.1 pressed the pedal."""
   _, runs = run_controller(runtime, traverse_cp(runtime), DRIVE_AND_STOP + [(4 * 80, control("starting", float(np.float32(0.1))), cs())])
