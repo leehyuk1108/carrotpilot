@@ -1001,20 +1001,23 @@ def test_login_tries_every_disk(tmp_path, monkeypatch):
     (folder / 'known_hosts').write_text(manage_jetson.ALIAS + ' ' + host + '\n')
 
   def locate(folder, user, usb, peers):
-    tried.append(folder.name)
-    if folder.name != 'disk-00000001':
+    tried.append((folder.name, *peers))
+    if folder.name != 'disk-00000001' or peers != ['192.168.60.49']:
       raise ConnectionError
     return 'host', ['ssh']
 
   monkeypatch.setattr(v3_usb, 'locate', locate)
-  assert v3_usb.login(tmp_path, None, 'usb0', []) == ('host', ['ssh'])
-  assert tried == ['nx', 'disk-00000002', 'disk-00000001']
+  peers = ['192.168.60.7', '192.168.60.49', '192.168.60.2']
+  assert v3_usb.login(tmp_path, None, 'usb0', peers) == ('host', ['ssh'])
+  # Every one of them at one address first. Only an address that is no longer used takes long, and the usual one may be known already.
+  boards = ['nx', 'disk-00000002', 'disk-00000001']
+  assert tried == [(name, address) for address in ('192.168.60.2', '192.168.60.7', '192.168.60.49') for name in boards]
   # One damaged registration does not hide the others, and alone it is an error that says so.
   for damage in ('{', '{}'):
     (v3_usb.directory(tmp_path, 'nx') / 'config.json').write_text(damage)
-    assert v3_usb.login(tmp_path, None, 'usb0', []) == ('host', ['ssh'])
+    assert v3_usb.login(tmp_path, None, 'usb0', peers) == ('host', ['ssh'])
     with pytest.raises((ValueError, KeyError)):
-      v3_usb.login(tmp_path, 'nx', 'usb0', [])
+      v3_usb.login(tmp_path, 'nx', 'usb0', peers)
   assert v3_usb.enrolled(tmp_path)
 
 

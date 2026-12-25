@@ -117,10 +117,14 @@ def command(folder, user, host, *, pin=None):
           '-o', 'KbdInteractiveAuthentication=no', '-o', 'PreferredAuthentications=publickey', user + '@' + net.peer_address(host)]
 
 
+def nearest(peers):
+  return sorted(peers, key=lambda ip: ip != '192.168.60.2')
+
+
 def locate(folder, user, usb, peers, pin=None):
   # During ACC boot, a canceled DHCP request can leave a stale peer alongside the
   # Jetson's point-to-point profile. Keep the same direct route and pinned-key checks.
-  for host in sorted(peers, key=lambda ip: ip != '192.168.60.2'):
+  for host in nearest(peers):
     try:
       direct(usb, host)
       cmd = command(folder, user, host, pin=pin)
@@ -145,7 +149,7 @@ def connect(state, board=None, cable=None, recover=False):
 
 
 def login(state, board, usb, peers):
-  broken, usable = None, False
+  broken, boards = None, []
   for name in (board,) if board else names(state):
     folder = directory(state, name)
     try:
@@ -158,16 +162,18 @@ def login(state, board, usb, peers):
     except (OSError, KeyError, ValueError) as error:
       broken = broken or error  # One damaged registration must not hide the other Jetsons.
       continue
-    usable = True
-    try:
-      found = locate(folder, user, usb, peers)
-    except ConnectionError:
-      continue
-    with contextlib.suppress(OSError):
-      (folder / ERASED).unlink(missing_ok=True)  # It was a copy that was erased. This one is alive.
-    return found
-  if broken and not usable:
+    boards.append((folder, user))
+  if broken and not boards:
     raise broken
+  for host in nearest(peers):  # Each of them at one address first: an address that is no longer used takes 4 s.
+    for folder, user in boards:
+      try:
+        found = locate(folder, user, usb, [host])
+      except ConnectionError:
+        continue
+      with contextlib.suppress(OSError):
+        (folder / ERASED).unlink(missing_ok=True)  # It was a copy that was erased. This one is alive.
+      return found
   raise ConnectionError('No enrolled Jetson V3 on USB')
 
 
