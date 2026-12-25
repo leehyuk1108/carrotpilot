@@ -57,6 +57,55 @@ def test_handshake_does_not_report_an_unplugged_panel(monkeypatch, tmp_path, sta
   assert not link.PACKET.exists()
 
 
+HOLD = """import sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import cluster_link as link
+link.RUN, link.PACKET = Path(sys.argv[2]), Path(sys.argv[2]) / 'snapshot'
+link.SILENT, link.STARTING = float(sys.argv[3]), float(sys.argv[4])
+link.time.CLOCK_BOOTTIME = getattr(link.time, 'CLOCK_BOOTTIME', link.time.CLOCK_MONOTONIC)  # not on a Mac
+link.hud_navi.HostForwarder = type('Forwarder', (), dict(send=lambda *_: None, close=lambda *_: None))
+link.receive(sys.stdin.buffer, sys.stdout.buffer)
+"""
+
+
+@pytest.mark.parametrize('frame, silent, starting', [(b'x', .4, 60), (b'', 60, .4)])
+def test_a_receiver_whose_cable_is_gone_makes_way(monkeypatch, tmp_path, frame, silent, starting):
+  """Its sshd kept it for 90 s with the display locked, and the panel was dark that long (2026-12-25)."""
+  import subprocess
+  import time
+  monkeypatch.setattr(link, 'RUN', tmp_path)
+  monkeypatch.setattr(link, 'PACKET', tmp_path / 'snapshot')
+  old = subprocess.Popen([sys.executable, '-c', HOLD, str(HERE / 'jetson_v3'), str(tmp_path), str(silent), str(starting)],
+                         stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+  try:
+    for _ in range(6):  # longer than the silence, so each frame starts it over
+      old.stdin.write(link.SIZE.pack(len(frame)) + frame)
+      old.stdin.flush()
+      assert old.stdout.read(1) == b'0'
+      time.sleep(.1)
+    for _ in range(6 if frame else 0):  # a run of navigation pictures gets no answer, but the comma is there
+      old.stdin.write(link.SIZE.pack(0x80000001) + b'x')
+      old.stdin.flush()
+      time.sleep(.1)
+    assert old.poll() is None
+    with pytest.raises(BlockingIOError):  # one at a time, and the working one stays
+      link.receive(BytesIO(link.SIZE.pack(0)), BytesIO())
+    assert old.wait(timeout=5) == -14
+    output = BytesIO()
+    link.receive(BytesIO(link.SIZE.pack(0)), output)
+    assert output.getvalue() == b'0'
+  finally:
+    old.kill()
+    old.wait()
+
+
+def test_the_silence_is_longer_than_any_pause_of_the_comma():
+  import signal
+  assert 1.5 <= link.SILENT <= 5 and link.STARTING >= 10  # send_frame gives up after 1.5 s; two frames are 0.2 s apart at most
+  assert signal.getitimer(signal.ITIMER_REAL)[0] == 0  # and nothing is left running behind the other tests
+
+
 def test_only_the_comma_gadget_qualifies(tmp_path):
   import acc_role
   role = tmp_path / 'role'

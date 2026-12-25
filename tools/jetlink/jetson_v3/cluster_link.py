@@ -16,6 +16,11 @@ REMOTE = '/usr/bin/python3 -IB /opt/hl-cluster/tools/jetlink/jetson_v3/cluster_l
 RUN = Path('/run/hl-cluster')
 PACKET = RUN / 'snapshot'
 SIZE = struct.Struct('!I')
+# s without a word from the comma, which normally sends every 0.2 s or faster: its cable is gone. sshd ends such a session only after
+# 60-90 s, and until then every new one was turned away with the panel dark: 92 s on 2026-12-25, when the gear left P during
+# a model preparation and the comma set its USB up anew. Before the first frame it may still be loading its own side.
+SILENT = 3.
+STARTING = 15.
 EXTRA = ('ClusterHudOutput', 'ClusterHudDisplayMode', 'ClusterHudEncoder', 'ClusterHudFps',
          'ClusterScreenPreview', 'ClusterNaviMapTheme', 'ClusterNaviMapType', 'ClusterNaviMapFps',
          'ClusterHudVehicleSlot1', 'ClusterHudVehicleSlot2', 'ClusterHudVehicleSlot3', 'ClusterHudVehicleSlot4',
@@ -161,11 +166,13 @@ def publish():
 
 def receive(source, output):
   import fcntl
+  import signal
   with (RUN / 'receiver.lock').open('w') as lock:
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     media = hud_navi.HostForwarder()
     first = True
     try:
+      signal.setitimer(signal.ITIMER_REAL, STARTING)  # its signal ends this program
       while raw := source.read(SIZE.size):
         length, = SIZE.unpack(raw)
         size = length & 0x7fffffff
@@ -174,6 +181,7 @@ def receive(source, output):
         data = source.read(size)
         if len(data) != size:
           raise ValueError('short HUD frame')
+        signal.setitimer(signal.ITIMER_REAL, STARTING if first and not data else SILENT)
         if length != size:
           media.send(data)
           continue
@@ -188,6 +196,7 @@ def receive(source, output):
         output.write((b'2' if (RUN / 'connected').exists() else b'1') if active else b'0')
         output.flush()
     finally:
+      signal.setitimer(signal.ITIMER_REAL, 0)
       PACKET.unlink(missing_ok=True)
       media.close()
 
