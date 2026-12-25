@@ -228,8 +228,16 @@ def test_a_gap_shows_no_speed_and_nothing_from_before_it(host):
   assert not state.speed_known and state.steering_output is None and state.cruise_kph is None and host.source.last_state is state
   host.source.update()
   assert host.source.forgot == 1
-  # a new connection: the first packet has nothing of the car yet
+  # the data is back, but may be old: drawn only after a second of it without another gap
+  for wait in (0., .3, .3, .6, .3, .3, .3):
+    host.now[0] += wait
+    if wait == .6:
+      assert host.source.update() == state
+    host.say()
+    assert host.source.update() == state and host.source.forgot == 1
+  host.now[0] += .2
   host.say()
+  # a new connection has nothing of the car yet
   host.source.alive, host.source.onroad = False, None
   assert not host.source.update().speed_known
   host.source.onroad = True
@@ -238,10 +246,10 @@ def test_a_gap_shows_no_speed_and_nothing_from_before_it(host):
   assert host.source.update().speed_known  # the ignition is off: the standby screens as ever
   host.source.alive = True
   state = host.source.update()
-  assert state.speed_known and state.speed_kph == 79.
+  assert state.speed_known and state.speed_kph == 79. and host.source.forgot == 2
   host.now[0] += .6
   host.source.update()
-  assert host.source.forgot == 2
+  assert host.source.forgot == 3
 
 
 def test_a_gap_in_the_data_does_not_end_the_panel_program(host):
@@ -353,7 +361,7 @@ def say(stopped=(), **events):
                       'received': {name: now - 6 * (name in stopped) for name in events}, 'mono': dict.fromkeys(events, clock[0])}
   return show()
 
-def show():
+def show(source=source):
   state = source.update()
   return [L3.speed_text(state), state.steering_output, L3.cruise_on(state), state.lfa_active, source.parser.car_brand, state.ego_model,
           state.alert and state.alert.alert_type]
@@ -368,13 +376,27 @@ control = {'controlsState': {'lateralControlState': {'torqueState': {}}}, 'selfd
            'carControl': {'latActive': True, 'longActive': True}, 'carOutput': {'actuatorsOutput': {'torqueOutputCan': 111.}}}
 who = {'carParams': {'brand': 'gm', 'carFingerprint': 'CHEVROLET_TRAVERSE'}}
 drive = say(**started, **car(79, True), **control, **who)
-seen = {'drive': drive, 'gap': gap(), 'empty': say(), 'ignition': say(**started), 'off': say(**started, **car(54, False)),
-        'all': say(**started, **car(54, True), **control),
-        'released': say(stopped=control, **started, **car(54, False), selfdriveState={'enabled': False}, carControl={'latActive': False}),
-        'again': say(**started, **car(54, True), **control), 'gap2': gap(),
-        'stopped': say(stopped=control, **started, **car(50, False), **control, **who),
-        'back': say(**started, **car(50, True), **control)}
-print(json.dumps(seen))
+# The data is back. Its first packet may be an old one; a second later only the last one counts, as for a new program.
+def back(name, **packet):
+  seen[name + ' late'] = say(**started, **car(79, True), **control)
+  source.since -= host.SETTLE
+  seen[name] = say(**packet)
+  new[name] = show(cluster.OpenpilotLiveSource(include_can=False, timeout_ms=0))
+  seen[name + ' gap'] = gap()
+
+seen, new = {'drive': drive, 'gap': gap()}, {}
+back('empty')
+back('ignition', **started)
+back('off', **started, **car(54, False), **who)
+back('on', **started, **car(50, True), **control, **who)
+back('stopped', stopped=control, **started, **car(50, True), **control, **who)
+back('manual', stopped=control, **started, **car(50, True), selfdriveState={'enabled': False}, **who)
+say()
+source.since -= host.SETTLE
+seen |= {'all': say(**started, **car(54, True), **control),
+         'released': say(stopped=control, **started, **car(54, False), selfdriveState={'enabled': False}, carControl={'latActive': False}),
+         'again': say(**started, **car(54, True), **control)}
+print(json.dumps([seen, new]))
 """
 
 
@@ -383,16 +405,18 @@ def test_the_real_screen_state_through_a_gap():
   root = str(HERE.parents[1])
   done = subprocess.run([sys.executable, '-B', '-c', GAP, root], capture_output=True, text=True, timeout=60)
   assert done.returncode == 0, done.stderr[-2000:]
-  seen = json.loads(done.stdout.splitlines()[-1])
+  seen, new = json.loads(done.stdout.splitlines()[-1])
   model = seen['drive'][5]
   assert seen['drive'] == ['79', 111., True, True, 'gm', model, None]
-  for name in ('gap', 'empty', 'ignition', 'gap2'):
-    assert seen[name][:4] == ['--', None, False, None], name
-  assert seen['off'][:3] == ['54', None, False] and not seen['off'][3]  # selfdriveState and carControl are not here yet
+  for name, value in seen.items():
+    if name in ('empty', 'ignition') or name.endswith(('gap', 'late')):
+      assert value[:4] == ['--', None, False, None] and not value[6], name
+  for name, value in new.items():
+    assert seen[name][:4] + seen[name][6:] == value[:4] + value[6:], name
+  assert seen['off'][:3] == ['54', None, False] and not seen['off'][3]
+  assert seen['on'][:4] == ['50', 111., True, True]
+  assert seen['stopped'][6] == 'clusterSelfdriveTimeout'  # openpilot was on as it stopped: take over
+  assert not seen['manual'][2]
   assert seen['all'][:4] == seen['again'][:4] == ['54', 111., True, True]
   assert seen['released'][2:4] == [False, False]  # the last message before it stopped counts, however late
-  # Messages from before the gap: nothing is drawn as on, but openpilot was on as it stopped, so take over.
-  assert seen['stopped'][:3] == ['50', None, False] and not seen['stopped'][3] and seen['stopped'][6] == 'clusterSelfdriveTimeout'
-  assert seen['back'][:4] == ['50', 111., True, True]
-  assert not any(value[6] for name, value in seen.items() if name not in ('stopped', 'released'))
   assert {name: value[4:6] for name, value in seen.items()} == dict.fromkeys(seen, ['gm', model])
