@@ -158,6 +158,19 @@ def test_the_clock_never_starts_again_during_a_run():
   assert car.timer.record.final_s == pytest.approx(100 / 3.6 / 4.0, abs=0.026)
 
 
+def test_lifting_off_just_before_a_goal():
+  """It rolls past 100 between the same two readings that end the run: that counts. Exactly 0.7 s off does not end it,
+  whatever the clock reads."""
+  def speed(t):
+    return 4.0 * (t - 2.0) if t < 8.89 else 100 / 3.6 + (t - 9.625) * 0.26   # the readings are at 9.60 and 9.65
+  car = Drive().armed().to(8.9, speed=speed, gas=0.9).to(10.0, speed=speed)
+  assert car.timer.record.final_s == pytest.approx(9.625 - 2.0, abs=0.026)
+  for offset in (0.0, 0.05, 0.1, 0.15):
+    car = Drive(offset=offset).to(1.0 + offset, brake=True).to(2.0 + offset, gas=0.6, brake=True)
+    car.to(4.0 + offset, speed=steady(3.0, 2.0 + offset), gas=0.9).to(4.7 + offset, speed=6.0).to(4.8 + offset, speed=6.0, gas=0.9)
+    assert car.timer.phase == SP.RUN, offset
+
+
 # --- how a run ends --------------------------------------------------------------------------------------------------------
 def test_braking_or_lifting_before_60_ends_it_without_a_result():
   for ending in ({"gas": 0.0, "brake": True}, {"gas": 0.0}):
@@ -335,6 +348,8 @@ def test_a_start_that_is_not_certain_says_so():
   anim = SP.SportAnimator()
   anim.timer.phase, anim.timer.record = SP.DONE, record
   assert anim._content(anim.timer, 0.0, SP.METRIC, None, False).note == "기록 ±0.1초"
+  anim.timer.record = replace(record, off_s=0.125)
+  assert anim._content(anim.timer, 0.0, SP.METRIC, None, False).note == "기록 ±0.2초", "never less than it may be"
   anim.timer.record = replace(record, off_s=0.05)
   assert anim._content(anim.timer, 0.0, SP.METRIC, None, False).note == "기록"
 

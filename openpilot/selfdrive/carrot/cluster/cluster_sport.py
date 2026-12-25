@@ -197,7 +197,8 @@ class LaunchTimer:
     if self.phase == RUN:
       if not at.gas_on and self._lifted is None:
         self._lifted = since
-      if self._lifted is not None and (until if at.gas_on else at.t_s) - self._lifted >= LIFT_S:
+      if self._lifted is not None and (until if at.gas_on else at.t_s) - self._lifted > LIFT_S + 1e-6:
+        self.record = self._measure(prev, at, self.record)   # it may still have rolled past a goal
         self._end(at, now)
       elif at.gas_on:
         self._lifted = None
@@ -469,7 +470,7 @@ class SportAnimator:
       else:
         seconds, reached = record.first_s, goals.first_text
       if record.off_s > OFF_SHOWN_S:
-        note += f" ±{record.off_s:.1f}{SECONDS}"
+        note += f" ±{math.ceil(record.off_s * 10.0 - 1e-6) / 10.0:.1f}{SECONDS}"   # never less than it may be
     speed = 0.0 if reading is None else reading.speed_mps
     return SportView(self._progress, phase, f"0{ARROW}{reached} {goals.unit}", seconds_text(seconds), note,
                      rows(record, goals), phase == READY, basis, gauge(self._rpm, diesel, speed, goals), self._gas,
