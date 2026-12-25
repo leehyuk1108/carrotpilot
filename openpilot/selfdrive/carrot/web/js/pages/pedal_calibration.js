@@ -9,6 +9,7 @@ const PEDAL_CAL_WAIT_MS = 1000;
 const PEDAL_CAL_GROUPS = [["prepare", 5], ["stock", 3], ["connect", 4], ["raw", 3], ["write", 1], ["check", 4]];
 const PEDAL_CAL_SCENES = { intro: "intro", power: "power", power_stock: "power", power_pedal: "power", off: "off", off_pedal: "off", unplug: "unplug", direct: "direct", refit: "refit",
   measure: "flash", fitted: "flash", codes: "codes", done: "done" };
+const PEDAL_CAL_STUCK = ["absent", "pedal_absent", "refused", "bootloader", "rejected", "silent", "gone", "unexpected"];  // the pedal does not do it
 const PEDAL_CAL_PLUGS = ["car", "pedal", "box"];  // the three to take off, numbered in the picture
 const PEDAL_CAL_AWAY = { off: "unplug", unplug: "unplug", direct: "unplug", off_pedal: "refit", refit: "refit" };  // a comma without power of its own goes off here
 const PEDAL_CAL_LOST = 3;  // answers in a row that did not come
@@ -158,6 +159,7 @@ function pedalCalView(value, failure = "", lost = false) {
       view.next = pedalCalText("new_pedal_yes");
     } else if (confirm) view.next = pedalCalText(step === "measure" ? "write_again" : "check_again");
     if (error?.again) view.action = "again";
+    if (value.touched && PEDAL_CAL_STUCK.includes(code)) view.note = pedalCalText("way_out");   // its own firmware is gone
   }
   return view;
 }

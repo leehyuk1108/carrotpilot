@@ -28,12 +28,10 @@ SESSION = Path('/data/hl-pedal-cal.json')           # how far it is, what was me
 VIN = (0x514, 0x4e1)      # GM: characters 2 to 9 and 10 to 17
 LOW_FIRST = ('GNE',)      # VIN from character 2. openpilot has the Traverse's low sensor first on CAN, and GM's others' last
 
-# One DAC count is 1.61 mV at the engine computer in every pedal measured, 0.082 of its steps. Another maker's may do it another way:
-# what it does is measured, input and output at once, so no foot can get that wrong.
-OUT = 0.082
+# Steps the engine computer sees of one DAC count: 0.082 (1.61 mV) in every pedal measured. Another maker's may do it another way: what
+# it does is measured, input and output at once, so no foot can get that wrong.
 GAIN = (0.055, 0.115)
 OFFSET = 12.        # steps
-USUAL = 3.          # steps a pedal may be off OUT at rest and still be like those
 MATCH = 2.          # steps a straight line may miss the half pressed pedal by
 # GM's accelerators read 0.94 to 1.04 V at rest and 4.1 to 4.3 V pressed. Much else is a pedal that is still in between
 REST = (40., 57.)   # steps
@@ -53,7 +51,10 @@ BOARDS = ((400., -19.), (619., 0.))
 # is drawn from a little below zero: that makes a pedal at most 3% weaker, and one that was not pressed to the floor not stronger.
 ZERO = (-35., 12.)
 BELOW = 10.
-NEAR = (-7., 4.)    # steps at rest. That near to a known one, and less at the floor: rather a short press, with a foot on it before
+# A known board tells how far the pedal is up. When that is where a GM accelerator rests (0.94 V, and the board's own spread), and less
+# comes at the floor, it is rather a short press, whatever a foot made of the stock pedal at rest.
+LEAST_REST = 44.
+OVER_REST = 4.
 SPREAD = 0.05             # a board may have this much more, and a press be this much shorter
 SHORT = 0.25              # further off it is not the press
 AT_REST = (-3., 2.)       # steps the board makes of the pedal at rest, over what the stock one gave
@@ -233,37 +234,23 @@ def along(points, x):
 
 
 def input_volts(stock, highs):
-  """What the high sensor gives (steps) as a function of its input counts, which are so many per volt, and whether that board was
-  known before. highs: those at rest and at the floor."""
+  """What the high sensor gives (steps) as a function of its input counts, how many of them a volt was seen to make, and whether that
+  board was known before. highs: those at rest and at the floor."""
   rest, full = stock['rest']['high'], stock['full']['high']
   seen = (highs[1] - highs[0]) * VOLT / (full - rest)
   said = f'{seen:.0f} counts per volt, {highs[0]:.0f} at rest'
-  def like(gain, zero, limits):   # at rest
-    return inside((highs[0] - zero) * VOLT / gain - rest, limits)
   def line(at, steps, used):   # through that point
-    return lambda x: steps + (x - at) * VOLT / used, used
+    return lambda x: steps + (x - at) * VOLT / used
   for gain, zero in BOARDS:
     used = max(gain, seen)   # more counts per volt make a weaker pedal: that is believed, the other way not
-    if abs(seen / gain - 1) <= SPREAD and like(used, zero, AT_REST):
-      return *line(zero, 0., used), True
-    if -SHORT < seen / gain - 1 <= SPREAD and like(gain, zero, NEAR):
+    if abs(seen / gain - 1) <= SPREAD and inside(line(zero, 0., used)(highs[0]) - rest, AT_REST):
+      return line(zero, 0., used), seen, True
+    if -SHORT < seen / gain - 1 <= SPREAD and LEAST_REST < line(zero, 0., gain)(highs[0]) < rest + OVER_REST:
       raise CalError('travel' if seen / gain - 1 < -SPREAD else 'board', f'{said}: {gain:.0f} is known')
   zero = highs[0] - seen * rest / VOLT
   if not inside(zero, ZERO):
     raise CalError('board', f'{said}, {zero:.0f} at 0 V')
-  return *line(highs[0], rest, max(seen, (highs[0] + BELOW) * VOLT / rest)), False
-
-
-def usual(value):
-  """Whether the pedal puts out what all measured ones do. value: at rest, see fit()."""
-  low, high = sorted(value['x'])
-  return max(abs(OUT * low - value['low']), abs(OUT * high - value['high'])) <= USUAL
-
-
-def out_gain(value):
-  """Steps per count, as well as the pedal at rest tells."""
-  low, high = sorted(value['x'])
-  return OUT if usual(value) or high - low < 50 else min(GAIN[1], max(GAIN[0], (value['high'] - value['low']) / (high - low)))
+  return line(highs[0], rest, max(seen, (highs[0] + BELOW) * VOLT / rest)), seen, False
 
 
 def fit(stock, raw, high_first=True):
@@ -290,10 +277,10 @@ def fit(stock, raw, high_first=True):
     slope = (counts[-1][1] - counts[0][1]) / (counts[-1][0] - counts[0][0])
     if not inside(slope, SLOPE):
       raise CalError('slope', f'{slope:.2f}')
-    if track == high and counts[-1][1] > FULL_SCALE:
-      raise CalError('output', f'{counts[-1][1]:.0f} counts for {points[-1][1]:.0f}')
     most = stock['full']['high'] + ABOVE   # deeper than it was ever pressed, it still is no more
     most = ((most if track == high else gain * most + offset) - zero) / per_count
+    if most > FULL_SCALE:   # it has to be the table that ends there, and not the converter: judge() sees by that how deep it was
+      raise CalError('output', f'{most:.0f} counts')
     tables.append([min(FULL_SCALE, max(0, round(value if track == low and x > SHORTED_LOW * lows[1] else min(most, value))))
                    for x, value in ((STEP * knot, along(counts, STEP * knot)) for knot in range(KNOTS))])
   return {'tables': tables, 'swap': (high == 0) != high_first, 'high': high, 'input': round(per_volt, 1), 'known': known,

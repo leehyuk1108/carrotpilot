@@ -919,6 +919,22 @@ def test_a_pedal_of_any_make_is_fitted_from_what_is_measured(out):
   assert error.value.code == 'output'
 
 
+def test_the_table_ends_before_the_converter_does():
+  """Else no press can show at the end that the output stopped too early."""
+  with pytest.raises(pedal_cal.CalError) as error:
+    pedal_cal.fit(*synthetic(51., 173., 525., -20., (0., 1., 0., 1.), out=.0552)[:2])      # 227 / .0552 is 4112
+  assert error.value.code == 'output'
+  made = pedal_cal.fit(*synthetic(51., 173., 525., -20., (0., 1., 0., 1.), out=.0562)[:2])
+  assert made['top'] < max(made['tables'][1]) <= 4095
+
+
+@pytest.mark.parametrize('gain, zero, foot, depth', [(388., -23., 54., .85), (394., -19., 55., .85), (400., -19., 55., .85), (619., 0., 55., .87)])
+def test_a_known_pedal_is_never_a_new_one(gain, zero, foot, depth):
+  with pytest.raises(pedal_cal.CalError) as error:
+    pedal_cal.fit(*synthetic(47.94, 172.06, gain, zero, ((foot - 47.94) / 172.06, 1., 0., depth))[:2])
+  assert error.value.code in ('travel', 'board')
+
+
 def test_a_short_press_of_an_unknown_pedal_is_seen_at_rest_or_costs_little():
   chance, made_up, refused = random.Random(1226), 0, 0
   for _ in range(6000):

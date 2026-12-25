@@ -238,6 +238,11 @@ def finish(job, state, **more):
     REQUEST.unlink(missing_ok=True)
 
 
+def other_rest(now, then):
+  """Whether that is another pedal. Each channel by itself: one of them gives half of the other."""
+  return any(abs(a - b) > SAME_REST * b for a, b in zip(now, then, strict=True))
+
+
 # ***** the bootloader *****
 
 class Link:
@@ -276,7 +281,7 @@ class Link:
         if address == SENSOR:
           self.inputs = since, struct.unpack('>HH', data[:4])
           if self.rest:
-            if any(abs(now - then) > SAME_REST * max(self.rest) for now, then in zip(self.inputs[1], self.rest, strict=True)):
+            if other_rest(self.inputs[1], self.rest):
               self.calm = None
             else:
               self.calm = self.calm[0] if self.calm and read - self.calm[1] <= REST_GAP_S else read, since

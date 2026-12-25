@@ -602,8 +602,9 @@ class Calibration:
     if self.pedal_at:   # before it is changed
       self.compare('same_back', self.data['stock']['rest'], self.reading())
 
-  def hold(self, low, high, steady, done=0., share=1., phase='hold'):
-    """Waits until the pedal stands still between low and high. Returns what the engine computer and the pedal read meanwhile."""
+  def hold(self, low, high, steady, done=0., share=1., phase='hold', counts=None):
+    """Waits until the pedal stands still between low and high. Returns what the engine computer and the pedal read meanwhile.
+    counts: of the pedal's own at rest, on the whole way and at least now, where nobody knows yet what it makes of them."""
     link = self.scanner()
     window, pairs = deque(), deque(maxlen=4000)
     answered = self.car_at = heard = time.monotonic()
@@ -644,31 +645,33 @@ class Calibration:
         low_seen, span = recent[-1 if both else 0][1], sorted(slope * value + zero for value in ends)
         self.jump = max(self.jump, span[0] - low_seen, low_seen - span[1])
       last = tracks[0]
+      short = last < low or counts and max(self.pair) < counts[2]
       if calm and max(calm[2], last) - min(calm[1], last) <= steady:
         calm = (calm[0], min(calm[1], last), max(calm[2], last), calm[3] + 1)
       else:
         calm = (now, last, last, 1)
       bottom = self.bottom if self.bottom is not None else tracks[0]
       if now - calm[0] > STUCK * HOLD_S and calm[3] > 2 * MIN_SAMPLES:
-        if low <= calm[1] and calm[2] <= high:
+        if low <= calm[1] and calm[2] <= high and not short:
           raise CalError('lost', 'frames are missing') if now - thin <= HOLD_S else CalError('curve', 'the second sensor does not stand still')
-        if bottom + 0.4 * self.travel < calm[1] < low:
-          raise CalError('travel', f'{calm[1]} of {low:.0f}')
+        if short and bottom + (0.2 if counts else 0.4) * self.travel < calm[1]:
+          raise CalError('travel', f'{max(self.pair)} of {counts[2]:.0f} counts' if counts else f'{calm[1]} of {low:.0f}')
         if phase == 'release' and calm[2] > high:
           raise CalError('rest', f'{last} instead of {high:.0f}')
       window.append(((before + now) / 2, *tracks))
       if self.holes != holes and self.speaks():
         holes, thin = self.holes, now
         window.clear()
-      if not low <= tracks[0] <= high:
+      if short or last > high:
         window.clear()
       while window and max(max(value[index] for value in window) - min(value[index] for value in window) for index in (1, 2)) > steady:
         window.popleft()
       while len(window) > MIN_SAMPLES and window[-1][0] - window[1][0] >= HOLD_S:
         window.popleft()
       still = window[-1][0] - window[0][0] if window else 0.
-      hint = 'lighter' if tracks[0] > high else 'deeper' if bottom + 15 < tracks[0] < low else 'again' if self.again and phase == 'hold' else None
-      self.show = {'phase': phase, 'press': round(min(100., max(0., 100 * (tracks[0] - bottom) / self.travel))), 'count': self.count,
+      hint = 'lighter' if last > high else 'deeper' if short and last > bottom + 15 else 'again' if self.again and phase == 'hold' else None
+      way = (max(self.pair) - counts[0]) / counts[1] if counts else (last - bottom) / self.travel
+      self.show = {'phase': phase, 'press': round(min(100., max(0., 100 * way))), 'count': self.count,
                    'progress': round(done + share * min(1., still / HOLD_S), 2), 'hint': hint}
       if still >= HOLD_S and len(window) >= MIN_SAMPLES:
         start, stop = window[0][0], window[-1][0]
@@ -704,15 +707,15 @@ class Calibration:
     if abs(value['high'] - rest['high']) > REST_SAME:
       raise CalError('rest', f"{rest['high']:.1f} and then {value['high']:.1f}")
 
-  def full(self, rest, travel):
-    """Presses to the floor until the two deepest agree. travel: how far that should be."""
-    floor = FLOOR[self.data['step'].split('_')[0]]
+  def full(self, rest, travel, counts=None):
+    """Presses to the floor until the two deepest agree. travel: how far that should be, or with counts at least is: see hold()."""
+    floor = 0.9 if counts else FLOOR[self.data['step'].split('_')[0]]
     self.bottom, self.travel, self.count = rest['high'], travel, 0
-    found, averages, missed, self.deepest, self.gap, self.again = [], [], 0, 0, 0., False
+    found, averages, missed, self.deepest, self.gap, self.again, before = [], [], 0, 0, 0., False, self.holes
     top = self.data['fit']['top'] if self.data['step'] == 'check_full' else 4096
     while True:
       done, holes, self.peak = 0.5 * min(1, len(found)), self.holes, 0
-      value = self.hold(rest['high'] + floor * travel, 255, STEADY, done, 0.5)
+      value = self.hold(rest['high'] + floor * travel, 255, STEADY, done, 0.5, counts=counts)
       averages += [max(value['x'])] if 'x' in value else []
       self.count = len(found) + 1
       self.release(rest, min(1., 0.5 * self.count))
@@ -725,7 +728,7 @@ class Calibration:
       found.append(value)
       found.sort(key=lambda value: -value['high'])
       if len(found) > 1 and found[0]['high'] - found[1]['high'] <= FULL_SAME:
-        more = {'most': max([self.deepest, *averages]), 'missed': missed, 'gap': round(self.gap, 3)} if self.deepest else {}
+        more = {'most': max([self.deepest, *averages]), 'missed': missed, 'gap': round(self.gap, 3), 'holes': self.holes - before} if self.deepest else {}
         return {**found[0], **more}
       if len(found) > 5:
         raise CalError('full')
@@ -816,10 +819,10 @@ class Calibration:
     stock, rest = self.data['stock'], self.data['raw']['rest']
     if 'x' not in rest:
       raise CalError('pedal_absent')
-    share = min(1.2, max(0.4, pedal_cal.out_gain(rest) * max(rest['x']) / stock['rest']['high']))   # what passes through the pedal, for the whole way too
-    if not pedal_cal.usual(rest):   # known less well
-      share *= 0.9
-    self.keep('raw', 'full', self.full(rest, share * (stock['full']['high'] - stock['rest']['high'])))
+    # What comes in at rest tells what has to come in on the whole way. What that puts out is seen only once it is pressed.
+    top = max(rest['x'])
+    way = top / stock['rest']['high'] * (stock['full']['high'] - stock['rest']['high'])
+    self.keep('raw', 'full', self.full(rest, pedal_cal.GAIN[0] * way, (top, way, top + FLOOR['raw'] * way)))
     self.keep('raw', 'pairs', list(self.pairs))
 
   def do_raw_half(self):
@@ -892,10 +895,11 @@ class Calibration:
       raise self.over('codes_back', 'codes', ' '.join(codes))
     self.fresh()
     self.compared()
-    if self.holes != holes:   # shorter than it takes to change it, but its cable may be loose
-      raise self.over('lost', 'check_rest', f'{self.gap:.2f} s without a frame')
+    silent = time.monotonic() - self.heard
+    if self.holes != holes or silent > THIN_S:   # shorter than it takes to change it, but its cable may be loose
+      raise self.over('lost', 'check_rest', f'{max(self.gap, silent):.2f} s without a frame')
     rest = check['rest']['x']
-    if any(abs(now - then) > pedal_flash.SAME_REST * max(rest) for now, then in zip(self.pair, rest, strict=True)):
+    if pedal_flash.other_rest(self.pair, rest):
       raise self.over('rest', 'check_rest', f'{self.pair} instead of {rest}')
     self.data['result'] = {'gain': self.data['fit']['gain'], 'stock': self.data['stock'], 'check': check}
     return 'done'

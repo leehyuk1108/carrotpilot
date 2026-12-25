@@ -375,7 +375,7 @@ def test_a_short_press_does_not_make_it_stronger(monkeypatch):
   assert max(more.values()) < 4.5, more
 
 
-@pytest.mark.parametrize('gain, zero, out', [(500., 0., 1.), (330., -12., 1.), (745., -5., .765), (460., 0., 1.25)])
+@pytest.mark.parametrize('gain, zero, out', [(500., 0., 1.), (500., 0., .94), (330., -12., 1.), (745., -5., .765), (460., 0., 1.25)])
 def test_a_pedal_of_any_make(monkeypatch, gain, zero, out):
   car, runner = make(monkeypatch, gain=gain * pedal_sim.MILLIVOLT)
   car.zero, car.out = zero, out
@@ -398,11 +398,30 @@ def test_a_pedal_of_another_make_has_to_measure_the_same_twice(monkeypatch):
   car.zero, car.volts_at = 0., lambda way: (.94 + 3.3 * way, .48 + 1.65 * way)
   runner.act('start')
   go(car, runner)
-  runner.data['new'] *= 1.05
   assert runner.act('again') == ''
-  view, _ = go(car, runner)
+  view, _ = go(car, runner, change=lambda view: view['step'] == 'raw_full' and view.get('phase') == 'hold' and setattr(car, 'target', .974))
   assert view['error']['code'] == 'new_pedal' and car.flashed == ['measure']
+  assert runner.act('again') == '' and go(car, runner)[0]['error']['code'] == 'new_pedal'
   assert runner.act('again') == '' and go(car, runner)[0]['step'] == 'done'
+
+
+@pytest.mark.parametrize('fault, code', [('silent', 'lost'), ('low', 'rest'), ('', None)])
+def test_the_pedal_is_looked_at_until_the_very_end(monkeypatch, fault, code):
+  car, runner = make(monkeypatch)
+  fresh, frames, still = cal.Calibration.fresh, car._frames, []
+  def last(self):
+    fresh(self)
+    if self.data['step'] == 'check_half':
+      if fault == 'low':
+        car.tables[0] = [min(4095, round(value * 1.1)) for value in car.tables[0]]
+      elif fault:
+        still.append(1)
+        time.sleep(cal.THIN_S)
+  monkeypatch.setattr(cal.Calibration, 'fresh', last)
+  monkeypatch.setattr(car, '_frames', lambda seconds: [frame for frame in frames(seconds) if not still or frame[1] != 0x201])
+  runner.act('start')
+  view, _ = go(car, runner)
+  assert ((view['error'] or {}).get('code'), view['touched']) == (code, bool(code)), view
 
 
 @pytest.mark.parametrize('zero, depth', [(-25., .953), (-40., .925)])
