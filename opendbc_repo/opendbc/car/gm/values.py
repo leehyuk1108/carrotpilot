@@ -452,6 +452,13 @@ CC_REGEN_PADDLE_CAR = {CAR.CHEVROLET_BOLT_CC}
 BOLT_PEDAL_LONG_MODE_HYBRID = 1
 BOLT_PEDAL_LONG_MODE_STARPILOT = 2
 
+def is_engine_acc_long(CP) -> bool:
+  """GM engine cars (no EV or plug-in) with their own ACC under openpilot long: the friction brake holds their stops and the
+  engine creeps once it lets go."""
+  car = getattr(CP, "carFingerprint", "")
+  return car in (CAMERA_ACC_CAR | SDGM_CAR | MALIBU_CLUSTER_CAR) and car not in EV_CAR and car not in CC_ONLY_CAR and \
+    bool(CP.openpilotLongitudinalControl)
+
 def is_bolt_acc_pedal_starpilot(CP) -> bool:
   """The Bolt ACC with pedal in StarPilot mode (BoltPedalLongMode 2): the interface sets PEDAL_LONG only then."""
   return CP.carFingerprint == CAR.CHEVROLET_BOLT_ACC_PEDAL and bool(getattr(CP, "flags", 0) & GMFlags.PEDAL_LONG)

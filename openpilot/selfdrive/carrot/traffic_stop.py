@@ -5,6 +5,8 @@ from statistics import median
 
 import numpy as np
 
+from opendbc.car.gm.values import is_engine_acc_long
+
 
 TRAFFIC_STOP_ENTRY_STEERING_LIMIT_DEG = 50.0
 MODEL_LEAD_STOP_OFFSET_M = 2.0
@@ -88,6 +90,45 @@ class TrafficStopModelLeadMatcher:
       self._confirmed = True
 
     return MODEL_LEAD_STOP_OFFSET_M if self._confirmed else 0.0
+
+
+class StandingLeadStop:
+  """Hand a signal stop over to the car standing just past its stop point (user request 2026-12-25).
+
+  A red without a lead makes the stop point the model's end. A car seen standing there afterwards took over only within 2 m
+  of that point, but the model ends 3-6 m behind a standing car, measured with its own lead: 0000034e 14:23:52, at the red
+  the lead was lost at 50 m and came back at 46 m, the end stayed 7-9 m short of it, and as the plan brakes harder than the
+  model expects it fell further back: the car stopped 14.1 m behind (12.0 m on 2026-12-24 01:31).
+
+  Up to MAX_GAP the stop is that car's: following it stops at most a few metres past the model's own point. A car further
+  past it may stand beyond the stop line or the crossing, and the signal stop stays. Both distances are the model's, so the
+  radar's offset to it does not count. Only while approaching: once stopped at a red, a car that comes to stand in front is
+  no reason to go on."""
+  PROBABILITY_MIN = 0.9
+  SPEED_MAX = 1.0  # m/s
+  MAX_GAP = 9.0  # m from the model's end to its lead (from the camera, the bumper is RADAR_TO_CAMERA further on)
+  DISTANCE_MAX = 50.0  # m, further away the model's end still moves by more than the gap
+  CONFIRM_FRAMES = 5
+
+  def __init__(self):
+    self._count = 0
+
+  def update(self, approaching: bool, model, radar_lead) -> bool:
+    """approaching: a signal stop is under way, and radarState has a lead (radar_lead)."""
+    self._count = self._count + 1 if approaching and self._standing_at_stop(model, radar_lead) else 0
+    return self._count >= self.CONFIRM_FRAMES
+
+  def _standing_at_stop(self, model, radar_lead) -> bool:
+    if len(model.leadsV3) == 0 or len(model.leadsV3[0].x) == 0 or len(model.leadsV3[0].v) == 0:
+      return False
+    lead = model.leadsV3[0]
+    return bool(lead.prob >= self.PROBABILITY_MIN and abs(lead.v[0]) <= self.SPEED_MAX and
+                abs(radar_lead.vLead) <= self.SPEED_MAX and lead.x[0] <= self.DISTANCE_MAX and
+                0.0 <= lead.x[0] - model.position.x[31] <= self.MAX_GAP)
+
+
+def standing_lead_stop_supported(CP) -> bool:
+  return is_engine_acc_long(CP)
 
 
 def gas_before_red_supported(CP) -> bool:

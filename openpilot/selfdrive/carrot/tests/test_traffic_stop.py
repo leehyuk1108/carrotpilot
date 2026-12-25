@@ -1,11 +1,20 @@
+import re
+from pathlib import Path
+from types import SimpleNamespace as NS
+
+import numpy as np
 import pytest
 
+from openpilot.selfdrive.carrot import carrot_functions
+from openpilot.selfdrive.carrot.carrot_functions import CarrotPlanner, XState
 from openpilot.selfdrive.carrot.traffic_stop import (
   MODEL_LEAD_STOP_OFFSET_M,
+  StandingLeadStop,
   TrafficStopModelLeadMatcher,
   get_traffic_stop_distance_adjust,
   get_traffic_stop_obstacle_distance,
   is_traffic_stop_entry_allowed,
+  standing_lead_stop_supported,
 )
 
 
@@ -131,3 +140,100 @@ def test_traffic_stop_entry_is_allowed_below_50_degrees(steering_angle_deg):
 @pytest.mark.parametrize("steering_angle_deg", [-50.0, 50.0, -90.0, 90.0])
 def test_traffic_stop_entry_is_blocked_at_or_above_50_degrees(steering_angle_deg):
   assert not is_traffic_stop_entry_allowed(steering_angle_deg)
+
+
+# --- StandingLeadStop: a car standing just past the stop point takes a signal stop over (GM engine cars)
+
+
+def standing(rule, *, approaching=True, stop_x=37.2, lead_prob=0.95, lead_x=46.0, lead_v=0.4, radar_v=0.6, leads=1, n=1):
+  model = NS(position=NS(x=[0.0] * 31 + [stop_x, 99.0]), leadsV3=[NS(prob=lead_prob, x=[lead_x], v=[lead_v])] * leads)
+  return [rule.update(approaching, model, NS(vLead=radar_v)) for _ in range(n)]
+
+
+def test_a_standing_car_takes_the_stop_over_after_five_frames():
+  assert standing(StandingLeadStop(), n=6) == [False] * 4 + [True] * 2  # 0000034e 14:23:55, 8.8 m past the model's end
+
+
+@pytest.mark.parametrize("other", [
+  dict(approaching=False), dict(leads=0), dict(lead_prob=0.89), dict(lead_v=1.1), dict(lead_v=-1.1), dict(radar_v=1.1), dict(radar_v=-1.1),
+  dict(lead_x=46.3), dict(lead_x=37.1), dict(stop_x=45.0, lead_x=50.1),
+  dict(lead_x=float("nan")), dict(stop_x=float("nan")), dict(lead_v=float("nan")), dict(lead_prob=float("nan"))])
+def test_a_moving_far_or_uncertain_car_keeps_the_signal_stop(other):
+  rule = StandingLeadStop()
+  assert not any(standing(rule, **other, n=20))
+  standing(rule, n=4)
+  assert standing(rule, **other) == [False] and standing(rule, n=4) == [False] * 4  # one such frame starts over
+
+
+@pytest.mark.parametrize("car, op_long, supported", [
+  ("CHEVROLET_TRAVERSE", True, True), ("CHEVROLET_TRAILBLAZER", True, True), ("CHEVROLET_TRAVERSE", False, False),
+  ("CHEVROLET_BOLT_EUV", True, False), ("CHEVROLET_VOLT_2019", True, False), ("CHEVROLET_BOLT_CC", True, False),
+  ("KIA_EV6", True, False)])
+def test_only_gm_engine_cars_hand_the_stop_over(car, op_long, supported):
+  assert standing_lead_stop_supported(NS(carFingerprint=car, openpilotLongitudinalControl=op_long)) == supported
+
+
+@pytest.fixture
+def planner(monkeypatch):
+  """The real CarrotPlanner on default settings, fed one plan frame at a time."""
+  keys = (Path(carrot_functions.__file__).resolve().parents[2] / "common/params_keys.h").read_text(encoding="utf-8")
+  defaults = {key: value for key, value in re.findall(r'\{"(\w+)",\s*\{[^,}]+,\s*\w+,\s*"([^"]*)"', keys)}
+
+  def number(key, *args):
+    return float(defaults.get(key) or 0)
+  params = NS(get=lambda key, *a, **k: defaults.get(key), get_float=number, get_int=lambda key, *a: int(number(key)),
+              get_bool=lambda key, *a: defaults.get(key) == "1")
+  monkeypatch.setattr(carrot_functions, "Params", lambda *a: params)
+  monkeypatch.setattr(CarrotPlanner, "_update_driving_mode", lambda self, sm: None)
+  monkeypatch.setattr(CarrotPlanner, "_update_model_desire", lambda self, sm: None)
+  monkeypatch.setattr(CarrotPlanner, "_update_carrot_man", lambda self, sm, v, v_cruise: (v_cruise, False))
+  monkeypatch.setattr("openpilot.selfdrive.carrot.signal_road_policy.signal_detection_suspended", lambda sm: False)
+
+  def make(car="CHEVROLET_TRAVERSE"):
+    value = CarrotPlanner(CP=NS(carFingerprint=car, openpilotLongitudinalControl=True, brand="gm"))
+    value.start_guard = value.signal_assist = value.stop_prepare = None
+    return value
+  return make
+
+
+def frame(planner, *, v=8.0, stop_x=36.8, lead_x=44.0, lead_v=0.4, prob=0.97, lead=True, radar_v=0.6, gas=False, n=1):
+  model_lead = NS(x=[lead_x] * 6, v=[lead_v] * 6, prob=prob, xStd=[2.0] * 6, yStd=[0.3] * 6, vStd=[0.3] * 6)
+  one = NS(status=lead, dRel=lead_x if lead else 0.0, vRel=radar_v - v, vLead=radar_v if lead else 0.0)
+  sm = dict(
+    carState=NS(vCluRatio=1.0, vEgo=v, aEgo=0.0, vEgoCluster=v, brakePressed=False, gasPressed=gas, leftBlinker=False,
+                rightBlinker=False, steeringAngleDeg=0.0, softHoldActive=0, standstill=v < 0.1),
+    radarState=NS(leadOne=one, leadTwo=NS(status=False)), selfdriveState=NS(personality=0),
+    modelV2=NS(position=NS(x=np.linspace(0.0, stop_x, 33), y=np.zeros(33)), velocity=NS(x=np.linspace(v, 0.0, 33)),
+               leadsV3=[model_lead]))
+  states = []
+  for _ in range(n):
+    planner.update(sm, 50.0, "acc")
+    states.append(planner.xState)
+  return states
+
+
+def test_the_planner_hands_a_signal_stop_to_the_car_standing_there(planner):
+  """0000034e 14:23:52-14:24:04 (2026-12-25): the lead was lost at the red and came back; the car stopped 14.1 m behind."""
+  p = planner()
+  assert frame(p, lead=False, prob=0.2, n=30)[-1] == XState.e2eStop
+  assert frame(p, n=6) == [XState.e2eStop] * 4 + [XState.lead] * 2
+
+
+def test_the_planner_keeps_the_signal_stop_for_a_car_far_past_it(planner):
+  p = planner()
+  frame(p, stop_x=30.0, lead=False, prob=0.2, n=30)
+  assert set(frame(p, stop_x=30.0, lead_x=45.0, n=40)) == {XState.e2eStop}
+
+
+def test_a_stop_already_made_is_not_handed_over(planner):
+  p = planner()
+  frame(p, stop_x=30.0, lead=False, prob=0.2, n=30)
+  assert frame(p, v=0.0, stop_x=1.0, lead=False, prob=0.2, n=40)[-1] == XState.e2eStopped
+  assert set(frame(p, v=0.0, stop_x=1.0, lead_x=8.0, n=40)) == {XState.e2eStopped}
+
+
+def test_electric_cars_keep_their_signal_stop(planner):
+  p = planner("CHEVROLET_BOLT_EUV")
+  assert p._standing_lead_stop is None
+  frame(p, lead=False, prob=0.2, n=30)
+  assert set(frame(p, n=40)) == {XState.e2eStop}

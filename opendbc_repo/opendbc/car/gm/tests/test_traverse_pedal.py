@@ -9,7 +9,8 @@ from opendbc.car import Bus, crc8_pedal, create_gas_interceptor_command, gen_emp
 from opendbc.car.gm.fingerprints import FINGERPRINTS
 from opendbc.car.gm.manual_auto_hold import manual_hold_supported
 from opendbc.car.gm.traverse_pedal import GAS_PRESSED_THRESHOLD, PEDAL_MAX_AGE_NS, TAP_COUNTS_PER_STEP, TAP_DEFAULT, \
-  TAP_MAX, TAP_MAX_ABOVE_REST, TAP_MAX_COMMANDS, TAP_MAX_NANOS, TAP_START_COUNTS, TraversePedalTap, \
+  TAP_ENGAGE_WAIT_FRAMES, TAP_MAX, TAP_MAX_ABOVE_REST, TAP_MAX_COMMANDS, TAP_MAX_NANOS, TAP_MAX_SPEED, \
+  TAP_REQUEST_MIN_ACCEL, TAP_START_COUNTS, TraversePedalTap, \
   create_traverse_pedal_command, pedal_healthy, supports_traverse_pedal, tap_command, tap_strength
 from opendbc.car.gm.values import AccState, CAR, DBC, GMSafetyFlags
 from opendbc.car.gm.tests.test_display_speed import MemoryParams, controller_state, runtime  # noqa: F401
@@ -234,22 +235,55 @@ def test_tap_presses_for_one_second_per_engaged_stop():
   assert press(tap) == PRESS
 
 
-def test_no_tap_until_setting_read_or_when_engaged_at_a_standstill():
+def test_no_tap_until_the_setting_is_read():
   tap = TraversePedalTap()
   assert tap.strength == 0  # off until the controller has read TraversePedalTap
+  assert all(press(tap) == 0. for _ in range(TAP_ENGAGE_WAIT_FRAMES + 10))
+
+
+def test_engaged_at_a_standstill_taps_once_the_ecm_has_settled():
+  """0000034e 14:25:19 (2026-12-25): RES while standing, the lead left 34 s later and the car only crept."""
+  tap = TraversePedalTap()
   tap.strength = TAP_DEFAULT
-  assert all(press(tap) == 0. for _ in range(10))  # engaged at a standstill: the driver starts it
+  assert press(tap, cc(long_active=False), cs(pcm=AccState.OFF)) == 0.
+  assert press(tap, cc(state="stopping"), cs(pcm=AccState.OFF)) == 0.  # the ECM follows a moment later
+  assert [press(tap) for _ in range(TAP_ENGAGE_WAIT_FRAMES - 1)] == [0.] * (TAP_ENGAGE_WAIT_FRAMES - 1)
+  assert [press(tap) for _ in range(TAP_MAX_COMMANDS + 5)] == [PRESS] * TAP_MAX_COMMANDS + [0.] * 5  # still 1 s at most
 
 
-def test_no_tap_while_the_start_waits_for_the_plan():
-  """longcontrol.py START_PLAN_MIN_ACCEL (2026-12-24): the state is starting, the request still the plan's."""
-  for accel in (-1.1, -0.1, 0., 0.1):
-    tap = stopped_engaged()
-    assert press(tap, cc(accel=accel)) == 0.
-    # the wait came from a disengagement this controller may have missed: no tap is left for this stop (Codex R5)
-    assert press(tap) == 0. and press(tap, cc(state="stopping")) == 0. and [press(tap) for _ in range(30)] == [0.] * 30
-    stopped_engaged(tap)  # driven and stopped again
-    assert press(tap) == PRESS
+def test_the_wait_after_engaging_starts_over_with_each_engagement():
+  tap = stopped_engaged()
+  for _ in range(3):
+    assert press(tap, cc(long_active=False)) == 0.
+    assert [press(tap) for _ in range(TAP_ENGAGE_WAIT_FRAMES - 1)] == [0.] * (TAP_ENGAGE_WAIT_FRAMES - 1)
+  assert press(tap) == PRESS
+
+
+def test_no_tap_while_the_start_creeps_or_waits_for_the_plan():
+  """creep_start.py's creep asks for 0, a waiting start (longcontrol.py START_PLAN_MIN_ACCEL) for the plan: the tap stays
+  for the gas that follows."""
+  for accel in (-1.1, -0.1, 0., 0.1, TAP_REQUEST_MIN_ACCEL - 0.01):
+    for state in ("starting", "pid"):
+      tap = stopped_engaged()
+      assert [press(tap, cc(state=state, accel=accel), cs(v=0.4)) for _ in range(100)] == [0.] * 100
+      assert press(tap, cc(state=state, accel=0.3), cs(v=0.4)) == PRESS
+
+
+@pytest.mark.parametrize("state", ["starting", "pid"])
+@pytest.mark.parametrize("v", [-0.2, 0., 0.2, 0.75, 1.4, TAP_MAX_SPEED])
+def test_the_tap_comes_with_the_gas_on_turning_wheels(state, v):
+  """The driver's own presses woke the ECM at 2.7 and 5.1 km/h (0000034e, 2026-12-25)."""
+  tap = stopped_engaged()
+  assert press(tap, cc(state=state, accel=0.3), cs(v=v)) == PRESS
+  assert press(tap, cc(state=state, accel=0.4), cs(pcm=AccState.ACTIVE, v=v)) == 0.  # awake
+  assert [press(tap, cc(state=state, accel=0.5), cs(v=v)) for _ in range(5)] == [0.] * 5  # and done for this stop
+
+
+def test_a_creep_faster_than_moved_speed_keeps_its_own_tap():
+  tap = stopped_engaged()
+  assert [press(tap, cc(accel=0.), cs(v=v)) for v in (0.2, 0.6, 1.2)] == [0.] * 3
+  assert [press(tap, cc(state="pid", accel=0.4), cs(v=1.2)) for _ in range(TAP_MAX_COMMANDS + 5)] == \
+    [PRESS] * TAP_MAX_COMMANDS + [0.] * 5  # one second, though the car moves
 
 
 def test_a_second_start_at_the_same_stop_shares_the_tap():
@@ -299,11 +333,11 @@ def test_disengaging_forgets_the_stop():
 
 
 @pytest.mark.parametrize("blocked", [
-  dict(control=cc(state="pid")), dict(control=cc(state="stopping")), dict(control=cc(state="off")),
+  dict(control=cc(state="pid", accel=0.2)), dict(control=cc(state="stopping")), dict(control=cc(state="off")),
   dict(state=cs(pcm=AccState.ACTIVE)), dict(state=cs(pcm=AccState.STANDBY)), dict(state=cs(pcm=AccState.FAULTED)),
   dict(state=cs(pcm=AccState.OFF)),
   dict(state=cs(gas=True)), dict(state=cs(brake=True)),
-  dict(state=cs(v=0.2)), dict(state=cs(v=-0.2)), dict(state=cs(v=0., standstill=False)),
+  dict(state=cs(v=TAP_MAX_SPEED + 0.1)), dict(state=cs(v=-TAP_MAX_SPEED - 0.1)),
   dict(stopping=True), dict(manual_hold=True), dict(start_guard=True), dict(pedal_ok=False),
 ])
 def test_tap_never_presses_when_blocked(blocked):
@@ -452,7 +486,8 @@ def test_real_controller_taps_once_per_engaged_stop(runtime, settings):
   _, runs = run_controller(runtime, cp, [(4 * 30, starting(), cs())] + DRIVE_AND_STOP +
                            [(4 * 10, starting(), cs()), (4 * 5, control("stopping", -0.5), cs()), (4 * 30, starting(), cs())] +
                            DRIVE_AND_STOP + [(4 * 5, starting(), cs())])
-  assert all(released(r) for r in runs[0])  # engaged at a standstill: the driver starts it
+  wait = TAP_ENGAGE_WAIT_FRAMES // 4  # engaged at a standstill: the ECM settles for a second, then the tap
+  assert all(released(r) for r in runs[0][:wait]) and all(tapped(r) for r in runs[0][wait:]) and len(runs[0]) > wait
   first_stop = runs[3] + runs[4] + runs[5]
   # both starts at that stop share one second from the first press: 10 presses, 0.2 s stopping, 10 more up to 0.96 s
   assert [sum(tapped(r) for r in run) for run in runs[3:6]] == [10, 0, 10]
@@ -460,13 +495,24 @@ def test_real_controller_taps_once_per_engaged_stop(runtime, settings):
   assert all(tapped(r) for r in runs[8])  # the next engaged stop has its own
 
 
-@pytest.mark.parametrize("state", [cs(v=0.2), cs(v=-0.2), cs(pedal_ok=False), cs(pedal_age=PEDAL_MAX_AGE_NS + 1),
+@pytest.mark.parametrize("state", [cs(v=TAP_MAX_SPEED + 0.1), cs(pedal_ok=False), cs(pedal_age=PEDAL_MAX_AGE_NS + 1),
                                    cs(gas=True), cs(brake=True), cs(rest_d=None)])
-def test_real_controller_never_taps_rolling_or_without_a_healthy_pedal(runtime, settings, state):
+def test_real_controller_never_taps_at_speed_or_without_a_healthy_pedal(runtime, settings, state):
   cp = traverse_cp(runtime)
   _, runs = run_controller(runtime, cp, DRIVE_AND_STOP + [(4 * 10, starting(), state), (4 * 3, starting(), cs())])
   assert all(released(r) for r in runs[2])
   assert all(tapped(r) for r in runs[3])  # still the same stop's tap
+
+
+def test_real_controller_creeps_without_brake_gas_or_tap_and_then_taps(runtime, settings):
+  """creep_start.py: the brake leaves, the car rolls, the gas comes with the tap in pid."""
+  cp = traverse_cp(runtime)
+  _, runs = run_controller(runtime, cp, DRIVE_AND_STOP + [
+    (4 * 20, starting(0.), cs()), (4 * 10, control("pid", 0.), cs(v=0.6)), (4 * 4, control("pid", 0.35), cs(v=0.7)),
+    (4 * 4, control("pid", 0.5), cs(pcm=AccState.ACTIVE, v=0.8))])
+  assert all(released(r) and r["brake"] == 0 and r["regen"] == 0 for r in runs[2] + runs[3])
+  assert all(tapped(r) and r["brake"] == 0 for r in runs[4])
+  assert all(released(r) and r["regen"] > 0 for r in runs[5])
 
 
 def test_real_controller_sees_the_ecm_wake_between_commands(runtime, settings):

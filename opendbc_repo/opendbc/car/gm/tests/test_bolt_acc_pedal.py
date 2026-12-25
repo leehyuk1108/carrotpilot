@@ -1672,6 +1672,7 @@ def test_other_cars_start_and_hand_off_as_before(runtime, monkeypatch):
                                                        [], True, True, False)):
     loc = longcontrol.LongControl(cp)
     assert not loc.bolt_camera_long
+    loc.creep_start = None  # the Traverse lets go of the brake first (controls/tests/test_creep_start.py)
     for _ in range(12):
       start_step(runtime, loc, cp, -0.5, v=10.0, v_target=10.0)
     stopped(runtime, loc, cp)

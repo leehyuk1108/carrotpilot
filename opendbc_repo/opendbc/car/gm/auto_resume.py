@@ -124,9 +124,11 @@ class GMAutoResume:
 
     # Kans: AutoResume 윈도우 중 2CB ACC state 보정
     starting = (actuators.longControlState == LongCtrlState.starting)
-    # 계획이 출발을 원할 때까지 기다리는 starting: 창과 타이머는 출발과 똑같이 흐르고 RES와 가스 펄스만 내보내지 않는다.
+    # 계획이 출발을 원할 때까지 브레이크로 기다리는 starting: 창과 타이머는 출발과 똑같이 흐르고 RES와 가스 펄스만 내보내지 않는다.
     # 기다림을 starting에서 빼면 바로 이어진 정지에서 creep release가 늦게 열려 브레이크가 0.24초 비었다 (Codex 2026-12-24 R4)
-    waiting = starting and actuators.accel < START_REQUEST_MIN_ACCEL
+    # 브레이크를 먼저 놓고 구르는 동안(creep_start.py, 요청 0)에는 RES는 보내 ECM을 깨우고 가스 펄스만 기다린다.
+    waiting = starting and actuators.accel < 0.0
+    creeping = starting and actuators.accel < START_REQUEST_MIN_ACCEL
     if waiting:
       send_btn = no_button
     auto_resume_window = (auto_resume_enabled and self.resume_frame != 0 and
@@ -334,7 +336,7 @@ class GMAutoResume:
                      (starting or CS.out.cruiseState.enabled) and (CS.out.standstill or CS.out.cruiseState.standstill))
 
     # 2CB: 실제 가스 송신
-    if resume_active and not waiting:
+    if resume_active and not creeping:
       send_gas = max(0, int(max(apply_gas, self.accel_force)))
       at_full_stop = False
     else:

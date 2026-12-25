@@ -38,20 +38,26 @@ def after_the_gas(lc):
 
 
 @pytest.mark.parametrize('a_target', [-1.1, -0.1, 0.0, 0.05, 0.1, float(np.float32(0.1))])
-def test_a_plan_that_does_not_ask_to_go_is_followed_after_the_gas(control, a_target):
+def test_a_plan_that_does_not_ask_to_go_is_followed_after_the_gas(control, no_creep, a_target):
   lc = control()
   after_the_gas(lc)
   assert step(lc, a_target, frames=20) == pytest.approx([a_target] * 20)
   assert lc.long_control_state == LongCtrlState.starting  # only the request waits
 
 
-def test_a_plan_that_asks_to_go_starts_as_before(control):
+@pytest.fixture
+def no_creep(monkeypatch):
+  """The start's own request, without creep_start.py's brake-first ceiling (test_creep_start.py)."""
+  monkeypatch.setattr(longcontrol, 'creep_start_supported', lambda CP: False)
+
+
+def test_a_plan_that_asks_to_go_starts_as_before(control, no_creep):
   lc = control()
   after_the_gas(lc)
   assert step(lc, 0.3, v=0.2, frames=20) == [1.0] * 20 and lc.long_control_state == LongCtrlState.starting
 
 
-def test_the_start_comes_when_the_plan_asks_for_it_later(control):
+def test_the_start_comes_when_the_plan_asks_for_it_later(control, no_creep):
   lc = control()
   after_the_gas(lc)
   step(lc, -0.1, v=0.0, frames=10)
@@ -60,7 +66,7 @@ def test_the_start_comes_when_the_plan_asks_for_it_later(control):
   assert step(lc, 0.5, v=0.5) == pytest.approx([0.5]) and lc.long_control_state == LongCtrlState.pid
 
 
-def test_a_stop_after_the_gas_and_the_next_start_are_as_before(control):
+def test_a_stop_after_the_gas_and_the_next_start_are_as_before(control, no_creep):
   lc = control()
   after_the_gas(lc)
   step(lc, -0.1, frames=5)
@@ -94,7 +100,7 @@ def test_a_stop_is_taken_from_the_wait_even_when_slowing_already(control):
   assert lc.long_control_state == LongCtrlState.stopping and max(out) < 0. and out[-1] < out[0]
 
 
-def test_soft_hold_ends_the_wait(control):
+def test_soft_hold_ends_the_wait(control, no_creep):
   lc = control()
   after_the_gas(lc)
   step(lc, -0.1)
@@ -115,7 +121,7 @@ def test_control_taken_back_at_speed_is_as_before(control, v, a_target):
 
 
 @pytest.mark.parametrize('kw', [dict(car='CHEVROLET_EQUINOX'), dict(op_long=False)])
-def test_other_cars_start_as_before(control, kw):
+def test_other_cars_start_as_before(control, no_creep, kw):
   lc = control(**kw)
   after_the_gas(lc)
   assert step(lc, -0.1) == [1.0]

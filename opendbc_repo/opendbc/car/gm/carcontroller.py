@@ -25,7 +25,7 @@ from opendbc.car.gm.gas_brake_hysteresis import GasBrakeHysteresis, has_gas_brak
 from opendbc.car.gm.bolt_low_speed_brake import BOLT_LOW_SPEED_BRAKE_PREFILL, BOLT_LOW_SPEED_BRAKE_DEFAULT, \
   brake_prefill, read_low_speed_brake_mode
 from opendbc.car.gm.values import DBC, CanBus, CarControllerParams, CruiseButtons, GMFlags, GMSafetyFlags, CC_ONLY_CAR, EV_CAR, AccState, CC_REGEN_PADDLE_CAR, CAR, \
-  CAMERA_ACC_CAR, SDGM_CAR, is_bolt_camera_long
+  is_bolt_camera_long, is_engine_acc_long
 from opendbc.car.interfaces import CarControllerBase
 from openpilot.selfdrive.controls.lib.drive_helpers import apply_deadzone
 from opendbc.car.vehicle_model import ACCELERATION_DUE_TO_GRAVITY
@@ -228,9 +228,7 @@ class CarController(CarControllerBase):
     # CP.stopAccel's -2.0 (brake 200), above STOP_SMOOTH_MAX_BRAKE, so their settle never starts and the hold comes at
     # standstill as before. EVs (the Bolts: their stop hold follows the stock camera's, which their ECM needs) and
     # CC-only cars keep their stops.
-    self.smooth_stop = CP.openpilotLongitudinalControl and \
-      CP.carFingerprint in (CAMERA_ACC_CAR | SDGM_CAR | MALIBU_CLUSTER_CAR) and \
-      CP.carFingerprint not in EV_CAR and CP.carFingerprint not in CC_ONLY_CAR
+    self.smooth_stop = is_engine_acc_long(CP)
     self.stop_ease_pct = 0  # StopBrakeEase, read every 0.5 s
     self.stop_ease_speed = 4. / 3.6  # StopBrakeEaseSpeed, m/s
     self.stop_ease_cancelled = False

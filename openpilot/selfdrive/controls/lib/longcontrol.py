@@ -9,6 +9,7 @@ from openpilot.common.params import Params
 from openpilot.selfdrive.controls.lib.cruise_coasting import (
   CruiseCoastingControl, MAX_PLAN_AGE, coasting_relief, no_coasting_lead,
 )
+from openpilot.selfdrive.controls.lib.creep_start import CreepStart, creep_start_supported
 from openpilot.selfdrive.controls.lib.longcontrol_bolt_acc_pedal import BoltAccPedalLongControl, is_bolt_acc_pedal_long
 from opendbc.car.gm.values import is_bolt_camera_long
 
@@ -154,6 +155,8 @@ class LongControl:
     self.start_needs_plan = (getattr(CP, "carFingerprint", "") == "CHEVROLET_TRAVERSE" and
                              bool(CP.openpilotLongitudinalControl))  # START_PLAN_MIN_ACCEL
     self.start_waits_for_plan = False
+    # GM engine cars: brake off first, gas once the car rolls and the lead leaves (creep_start.py)
+    self.creep_start = CreepStart(DT_CTRL) if creep_start_supported(CP) else None
     self.bolt_start_frames = 0  # frames of this start with the ECM out of its standstill
     self.bolt_start_boost = 0.0  # added to this start's request (BOLT_START_STALL_*)
     self.bolt_handoff_frames = 0  # frames left of the starting -> pid rise limit
@@ -234,13 +237,22 @@ class LongControl:
     if a_target > START_PLAN_MIN_ACCEL + 1e-6:  # the plan is a Float32: its 0.1 is a little more than 0.1
       self.start_waits_for_plan = False
 
+  def _creep_start_limit(self, prev_state, request, CS, radarState, accel_max, pitch):
+    if self.long_control_state not in (LongCtrlState.starting, LongCtrlState.pid):
+      self.creep_start.reset()
+      return request
+    # a start from a stop: LongControl held it, or control came at a standstill or walking pace
+    if prev_state == LongCtrlState.stopping or (prev_state == LongCtrlState.off and CS.vEgo < self.CP.vEgoStarting):
+      self.creep_start.begin(pitch)
+    return self.creep_start.limit(request, CS.vEgo, radarState.leadOne, accel_max)
+
   def reset(self):
     if self.bolt_acc_pedal is not None:
       self.bolt_acc_pedal.reset()
     self.pid.reset()
     self.coasting.reset()
 
-  def update(self, active, CS, long_plan, accel_limits, t_since_plan, radarState):
+  def update(self, active, CS, long_plan, accel_limits, t_since_plan, radarState, pitch=0.0):
 
     soft_hold_active = CS.softHoldActive > 0
     a_target_ff = long_plan.aTarget
@@ -353,6 +365,12 @@ class LongControl:
           output_accel = self.bolt_handoff_ceiling
         if self.bolt_handoff_ceiling >= accel_limits[1]:
           self.bolt_handoff_frames = 0  # past anything pid may ask: plain pid from here on
+
+    if self.creep_start is not None:
+      limited = self._creep_start_limit(prev_long_control_state, output_accel, CS, radarState, accel_limits[1], pitch)
+      if limited < output_accel and self.long_control_state == LongCtrlState.pid:
+        self.pid.i = previous_integral  # no wind-up on what is held back
+      output_accel = limited
 
     self.last_output_accel = np.clip(output_accel, accel_limits[0], accel_limits[1])
     return self.last_output_accel, a_target_ff, j_target_now
