@@ -203,9 +203,11 @@ LONGCONTROL_BASELINE_CASES = [(car, pedal, alpha) for car in (CAR.CHEVROLET_BOLT
 
 
 # Frozen before the port (see the comment at the top). Inputs are the deterministic drives above.
+# 2026-12-26: the two No-ACC streams with a pedal (CHEVROLET_BOLT_CC/True/False) are the frozen ones without their 30
+# all-zero 0xBD frames, and nothing else: bolt_cc_paddle.py replaces that paddle request, which the panda never let out.
 BASELINE_DIGESTS = {
-  "ctrl:CHEVROLET_BOLT_CC/True/False/0": "65124a74a5d1f1f0f3f4b1582515293607ace97bd6a95040ee4a7fa3329be5b3",
-  "ctrl:CHEVROLET_BOLT_CC/True/False/1": "6f2a19edbdefec0517f5f926b3f04568368d4f481b4c12ac248275d1e11615ae",
+  "ctrl:CHEVROLET_BOLT_CC/True/False/0": "45ec3f4e0b8c7d8bb52ebc6bbc9147e367e0c26e54422fb4fd58055a46a92e43",
+  "ctrl:CHEVROLET_BOLT_CC/True/False/1": "b55278c613151d9921fdbfa7c07c29ae806f3578ef57f59002542bac55faad59",
   "ctrl:CHEVROLET_BOLT_CC/False/True/0": "491e3a05178a99b6a8a0fd2c6311c7e9ee15aa7d84028f3cf2e4b80c7c65f01c",
   "ctrl:CHEVROLET_BOLT_CC/False/True/1": "cfb5432f8bb7b41560a5d944e77ef918f849a53b3dd64c036796a5392fba7d7e",
   "ctrl:CHEVROLET_BOLT_CC/False/False/0": "a30b1449f498af59fac9e218f60516184452e70851cd779b5069dae861634fe2",
