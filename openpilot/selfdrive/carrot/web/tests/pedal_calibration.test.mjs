@@ -180,6 +180,30 @@ test("what the comma refused is asked for again, and nothing else", async () => 
   assert.deepEqual([ui.text("btnPedalCalNext"), /date 5.*지워져요/.test(ui.text("pedalCalNote"))], ["굽기", true]);
 });
 
+test("a refusal that comes late says nothing about the page that is shown by then", async () => {
+  const pending = { ...BASE, step: "power_pedal", index: 1, total: 6, restore: 5, confirm: true };
+  for (const reopen of [false, true]) {
+    const ui = page(pending);
+    await ui.open();
+    let refuse;
+    const post = ui.context.requestJson;
+    ui.context.requestJson = (url, options) => { post(url, options); return new Promise((_, reject) => { refuse = () => reject(Object.assign(new Error("409"), { payload: { code: "storage" } })); }); };
+    const pressed = ui.element("btnPedalCalNext").onclick();
+    if (reopen) {
+      ui.element("btnPedalCalClose").onclick();
+      ui.log.reply = { ...pending, turn: 43, step: "check_rest", confirm: false, error: { code: "replug" } };
+      await ui.open();
+    } else await ui.show({ ...pending, turn: 43, step: "check_rest", confirm: false, error: { code: "replug" } });
+    refuse();
+    await pressed;
+    await ui.settle();
+    assert.deepEqual([ui.text("pedalCalTitle"), ui.text("btnPedalCalNext")], ["방금 구운 콤마 페달 그대로인가요?", "네, 그대로예요"]);
+    ui.context.requestJson = post;
+    await ui.element("btnPedalCalNext").onclick();
+    assert.deepEqual(ui.log.posts.map((sent) => sent[2]), [{ action: "write", turn: 41 }, { action: "yes", turn: 43 }]);
+  }
+});
+
 test("another firmware meanwhile is not erased without a word, and which pedal it is is a question", async () => {
   const ui = page(at("check_rest", { error: { code: "replaced", again: "power_pedal" } }));
   await ui.open();

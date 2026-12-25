@@ -178,7 +178,7 @@ class Calibration:
     self.same = None          # 'raw' while it is the pedal that got the measuring firmware here, 'check' while it is the one that got its own:
                               # it was never silent since
     self.heard = 0.           # when it last spoke
-    self.consent = None       # the codes the driver lets go, or a question that was answered with yes
+    self.consent = None       # the codes the driver lets go
     self.data = pedal_cal.session()
     self.error, self.show = None, {}
     self.serial = secrets.randbelow(1 << 30)   # of what the page shows, so that a late button does not count for the next step
@@ -240,9 +240,12 @@ class Calibration:
         if action == 'restore':
           self.data.update(step=RESTORE[0], restore={name: made[name] for name in ('name', 'at')}, of=made['car'],
                            **{name: made[name] for name in ('fit', 'stock', 'low_first')})
+      elif (self.error or {}).get('code') == 'replug':   # a question has its own answer
+        if action != 'yes':
+          return 'step'
+        self.data['step'] = 'check_rest'
       elif action == 'again' and step in STEPS and (step not in CONFIRM or self.error and self.error.get('again')):
         begin = RESTORE[0] if self.data.get('restore') and step == 'fitted' else AGAIN.get(step.split('_')[0], step)
-        consent = {'replug'} if self.error and self.error['code'] == 'replug' else None
         self.data['step'] = (self.error or {}).get('again') or begin
         if self.data['step'] not in RESTORE:   # it does not fit any more: measured once more it will
           self.data.pop('restore', None)
@@ -262,6 +265,8 @@ class Calibration:
         self.data, self.error, self.show, self.serial = before
         return 'storage'
       self.consent = consent
+      if action == 'yes':   # the one that is on now, and for as long as it is not silent again
+        self.heard, self.same = time.monotonic(), 'check'
       self.turn += 1
       if action in ('start', 'restore') or self.data['step'] != step and self.data['step'] in CONFIRM:   # its own button comes first
         self.go.clear()
@@ -376,10 +381,11 @@ class Calibration:
 
   def lend(self):
     """obd_control lets go of the dongle while this file is fresh."""
+    part = f'{oc.LENT_PATH}.{threading.get_ident()}'   # watching() does it too
     try:
-      with open(oc.LENT_PATH + '.new', 'w') as f:
+      with open(part, 'w') as f:
         f.write(repr(time.monotonic()))
-      os.replace(oc.LENT_PATH + '.new', oc.LENT_PATH)
+      os.replace(part, oc.LENT_PATH)
     except OSError:
       pass
 
@@ -898,22 +904,22 @@ class Calibration:
       made = next((value for value in pedal_flash.kept() if value['name'] == back['name']), None)
       if not made:
         raise CalError('backup')
+      if made['car'] != self.data['car']:
+        raise CalError('car')
       self.data.update({name: made[name] for name in ('fit', 'stock', 'low_first')})
 
   def compared(self):
     """The one that is called done is the one that was pressed."""
     if self.still() != 'check':
-      raise self.over('replug', 'check_rest')
+      raise CalError('replug')
 
   def do_check_rest(self):
     self.certain(True)
     self.record = pedal_flash.read(pedal_flash.RECORD) or {}
     if [self.record.get(name) for name in ('image', 'state', 'car')] != [pedal_cal.FITTED, 'done', self.data['car']]:
       raise self.over('replaced', RESTORE[0] if self.data.get('restore') else 'measure')   # by the verified one
-    if self.still() != 'check' and self.consent != {'replug'}:   # what is on a pedal nobody can read, so only the driver knows which one it is
-      raise CalError('replug')
+    self.compared()   # what is on a pedal nobody can read, so only the driver knows which one it is
     self.original()
-    self.heard, self.same, self.consent = time.monotonic(), 'check', None
     self.data['check'] = {}
     self.relation, self.jump = pedal_cal.check_stock(self.data['stock']), 0.
     self.keep('check', 'rest', self.rest((0, 110)))
@@ -999,7 +1005,7 @@ async def action(request):
     restore = isinstance(body, dict) and body.get('action') == 'restore'
     if set(body) != {'action', 'turn', *(('kept',) if restore else ())} or type(body['turn']) is not int:
       raise ValueError
-    if not (restore and isinstance(body['kept'], str) or body['action'] in ('start', 'next', 'write', 'again', 'clear')):
+    if not (restore and isinstance(body['kept'], str) or body['action'] in ('start', 'next', 'write', 'again', 'clear', 'yes')):
       raise ValueError
   except (ValueError, TypeError):
     raise web.HTTPBadRequest(text='Invalid operation.') from None

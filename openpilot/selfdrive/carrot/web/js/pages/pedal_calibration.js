@@ -165,6 +165,7 @@ function pedalCalView(value, failure = "", lost = false) {
       view.kind = "ready";
       view.title = pedalCalText(`${code}_title`);
       view.next = pedalCalText(`${code}_yes`);
+      if (code === "replug") view.action = "yes";
     } else if (code === "new_pedal") {   // nothing went wrong
       view.kind = "ready";
       view.title = pedalCalText("new_pedal_title");
@@ -272,7 +273,7 @@ async function refreshPedalCal() {
     const { turn } = pedalCal.value;
     pedalCal.value = await pedalCalAnswer(getJson(PEDAL_CAL_API));
     pedalCal.lost = 0;
-    if (pedalCal.value.turn !== turn) pedalCal.failure = "";   // it went on, and that button with it
+    if (pedalCal.value.turn !== turn) pedalCal.failure = "", pedalCal.asked = null;   // it went on, and that button with it
   } catch {
     pedalCal.lost += 1;
   }
@@ -281,17 +282,16 @@ async function refreshPedalCal() {
   if (dialog.open) pedalCal.timer = setTimeout(refreshPedalCal, pedalCal.value?.busy ? PEDAL_CAL_LIVE_MS : PEDAL_CAL_WAIT_MS);
 }
 
-async function actPedalCal(action, more = {}) {
+async function actPedalCal(action, more = {}, turn = pedalCal.value.turn) {
   if (pedalCal.acting) return;
-  pedalCal.acting = true;
-  pedalCal.failure = "";
-  pedalCal.asked = [action, more];
+  const asked = [action, more, turn];   // for the page that is shown now, however late the answer is
+  Object.assign(pedalCal, { acting: true, failure: "", asked });
   renderPedalCal();
   try {
-    await pedalCalAnswer(requestJson(PEDAL_CAL_API, { method: "POST", headers: { "Content-Type": "application/json", "X-HL-CSRF": pedalCal.value.csrf }, body: JSON.stringify({ action, turn: pedalCal.value.turn, ...more }) }));
+    await pedalCalAnswer(requestJson(PEDAL_CAL_API, { method: "POST", headers: { "Content-Type": "application/json", "X-HL-CSRF": pedalCal.value.csrf }, body: JSON.stringify({ action, turn, ...more }) }));
   } catch (error) {
     pedalCal.failure = error.payload?.code || "unexpected";
-    if (pedalCal.failure === "step" || !error.payload) pedalCal.failure = "";   // it went on meanwhile, or nobody answered: the next look shows it
+    if (pedalCal.failure === "step" || !error.payload || pedalCal.asked !== asked) pedalCal.failure = "";   // it went on meanwhile, or nobody answered: the next look shows it
   } finally {
     pedalCal.acting = false;
     renderPedalCal();
@@ -301,7 +301,7 @@ async function actPedalCal(action, more = {}) {
 
 async function openPedalCal() {
   const dialog = pedalCalNode("pedalCal");
-  Object.assign(pedalCal, { failure: "", step: "", lost: 0 });
+  Object.assign(pedalCal, { failure: "", asked: null, step: "", lost: 0 });
   try {
     pedalCal.value = await getJson(PEDAL_CAL_API);
   } catch {

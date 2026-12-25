@@ -182,8 +182,14 @@ def compared(was, name, session):
   with locked():
     if request() or busy() or read(RECORD) != was:
       return False
-    name = name or keep(session)
-    write(RECORD, {**was, 'checked': True, 'kept': name}, sync=True)
+    new = None if name else keep(session)
+    name = name or new
+    try:
+      write(RECORD, {**was, 'checked': True, 'kept': name}, sync=True)
+    except OSError:
+      if new:   # it is not done
+        (KEPT / f'{new}.json').unlink(missing_ok=True)
+      raise
     for old in [other for other in kept(session['car']) if other['name'] != name][KEEP - 1:]:   # the clock may be wrong
       (KEPT / f"{old['name']}.json").unlink(missing_ok=True)
   return True
