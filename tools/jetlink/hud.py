@@ -82,18 +82,14 @@ class RemoteSubMaster:
     from openpilot.cereal import log
     self.log = log
     self.services = services
-    self.data = {}
-    self.updated = dict.fromkeys(services, False)
-    self.valid = dict.fromkeys(services, False)
-    self.alive = dict.fromkeys(services, False)
-    self.recv_time = dict.fromkeys(services, 0.)
-    self.logMonoTime = dict.fromkeys(services, 0)
-    self.generations = {}
-    self.last_received = 0.
     self.forget()
 
   def forget(self):
     """Nothing received yet. Every packet carries the last message of each service, so the next one brings back what still holds."""
+    self.data = {}
+    self.updated, self.valid, self.alive = (dict.fromkeys(self.services, False) for _ in range(3))
+    self.recv_time = dict.fromkeys(self.services, 0.)
+    self.logMonoTime = dict.fromkeys(self.services, 0)
     self.generations = {}
     self.last_received = 0.
     for name in self.services:

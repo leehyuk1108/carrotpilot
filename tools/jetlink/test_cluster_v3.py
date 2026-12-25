@@ -400,7 +400,7 @@ def say(stopped=(), **events):
 def show(source=source):
   state = source.update()
   return [L3.speed_text(state), state.steering_output, L3.cruise_on(state), state.lfa_active, source.parser.car_brand, state.ego_model,
-          state.alert and state.alert.alert_type, state.speed_limit_kph]
+          state.alert and state.alert.alert_type, state.speed_limit_kph, source.onroad_state()]
 
 def gap():
   snapshot[0] = None
@@ -453,10 +453,11 @@ def test_the_real_screen_state_through_a_gap():
   seen, new, unknown = json.loads(done.stdout.splitlines()[-1])
   assert not unknown  # a new one is either of the drive (cluster_host.MEMORY) or a setting
   model = seen['drive'][5]
-  assert seen['drive'] == ['79', 111., True, True, 'gm', model, None, 100]
+  assert seen['drive'] == ['79', 111., True, True, 'gm', model, None, 100, True]
   for name, value in seen.items():
     if name in ('empty', 'ignition') or name.endswith(('gap', 'late')):
       assert value[:4] == ['--', None, False, None] and not value[6], name
+      assert name in ('empty', 'ignition') or value[8] is None, name  # False would end the program as if the ignition were off
   for name, value in new.items():
     assert seen[name][:4] + seen[name][6:] == value[:4] + value[6:], name
   assert seen['off'][:3] == ['54', None, False] and not seen['off'][3]
