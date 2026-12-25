@@ -17,10 +17,13 @@ from pathlib import Path
 import re
 import secrets
 import tempfile
+import time
 
 from openpilot.common import jetlink_status
 
 ROOT = Path('/data/models/hl-jetlink-v3')
+FILES = Path('/data/media/0/models/hl-jetlink-v3')  # what was downloaded
+WORK = Path('/dev/shm/hl-jetson-models.json')  # what the builder does now (modeld/jetlink/builder.py)
 MIRROR = Path('/data/hl-jetson/v3/mirror')
 MODELS = {m['sha']: m for m in json.loads(Path(__file__).with_suffix('.json').read_text())}
 
@@ -51,6 +54,14 @@ def read(slot):
   except (OSError, ValueError):
     pass
   return None
+
+
+def _json(path):
+  try:
+    value = json.loads(path.read_text())
+    return value if isinstance(value, dict) else {}
+  except (OSError, ValueError):
+    return {}
 
 
 def save(slot, value):
@@ -93,6 +104,102 @@ def approve(request, fingerprint):
     return True
 
 
+def ahead():
+  """Models to have ready on the Jetson before they are chosen, in order: {sha: the step that failed, or ''}."""
+  return {sha: str(stage) for sha, stage in _json(ROOT / 'ahead').items() if sha in MODELS}
+
+
+def set_ahead(sha, stage=''):
+  """stage: None takes it off the list. A model on the list keeps its place."""
+  if sha not in MODELS:
+    raise ValueError('Unknown Jetson model')
+  with _queue_lock():
+    rows = ahead()
+    if stage is None:
+      rows.pop(sha, None)
+    else:
+      rows[sha] = stage
+    if rows:
+      save('ahead', rows)
+    else:
+      (ROOT / 'ahead').unlink(missing_ok=True)
+
+
+def work():
+  """What the builder does now. It says so every second."""
+  value = _json(WORK)
+  updated = value.get('updated')
+  return value if type(updated) in (int, float) and 0 <= time.monotonic() - updated < 5 and value.get('sha') in MODELS else {}
+
+
+def connected():
+  """A V3 Jetson is on the cable and its model server answers."""
+  _, _, link, _ = jetlink_status._snapshot()
+  return link.get('state') in ('loading', 'ready') and compatible(link.get('peer'), link.get('transport'))
+
+
+def held():
+  """Engines on the Jetson that was connected last. Changing to one of them takes seconds."""
+  shas = _json(ROOT / 'held').get('shas')
+  return [sha for sha in shas if isinstance(sha, str) and sha in MODELS] if isinstance(shas, list) else []
+
+
+def set_held(shas, more=False):
+  """The server lists them whenever it connects. The builder adds one more."""
+  with _queue_lock():
+    before = held()
+    after = [sha for sha in dict.fromkeys([*(before if more else []), *shas]) if isinstance(sha, str) and sha in MODELS]
+    if after != before:
+      save('held', {'shas': after})
+
+
+def jobs():
+  """(model, request) of everything that the Jetson lacks: the driver's choice first, then the list, whose request is None."""
+  there, request = held(), selection()[1]
+  rows = [(request['sha'], request)] if request else []
+  rows += [(sha, None) for sha, stage in ahead().items() if not stage and not (request and request['sha'] == sha)]
+  return [row for row in rows if row[0] not in there]
+
+
+def next_job():
+  """The first one with something to do now: to download it, or in park to build it. Only a connected Jetson can say that it
+  lacks the choice, so nothing is downloaded for it before that."""
+  online = connected()
+  near = online and parked()
+  for sha, request in jobs():
+    if near if (FILES / (sha + '.onnx')).is_file() else (online or request is None):
+      return sha, request
+  return None, None
+
+
+def builder_wanted():
+  """Asked by the manager twice a second. A download for a Jetson that went off is still finished."""
+  if next_job()[0]:
+    return True
+  now = work()
+  return now.get('stage') in ('download', 'mirror') and any(sha == now['sha'] for sha, _ in jobs())
+
+
+@contextmanager
+def download_lock(check):
+  """One download at a time, jetlinkd's or the builder's. What an interrupted one left is removed."""
+  import fcntl
+  import shutil
+  FILES.mkdir(parents=True, exist_ok=True)
+  with (FILES / '.lock').open('a') as f:
+    while True:
+      try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        break
+      except BlockingIOError:
+        check()
+        time.sleep(.5)
+    for left in FILES.glob('tmp*'):
+      if left.is_dir():
+        shutil.rmtree(left, ignore_errors=True)
+    yield
+
+
 def selection():
   request, approved = read('requested'), read('approved')
   if not request or (approved and request['id'] == approved['id'] and request['sha'] == approved['sha']):
@@ -109,8 +216,8 @@ def missing(model):
 
 
 def obtainable(sha):
-  """False for a model without a file to download, unless the connected Jetson still has its engine."""
-  return not missing(MODELS.get(sha, {})) or sha in web_status()['cached']
+  """False for a model without a file to download, unless the Jetson still has its engine."""
+  return not missing(MODELS.get(sha, {})) or sha in held()
 
 
 def web_status():
@@ -125,8 +232,7 @@ def web_status():
   loaded = link['peer'].get('loaded') if isinstance(setup, dict) and setup.get('stage') == 'waiting' else ready
   if not isinstance(loaded, str) or loaded not in MODELS:
     loaded = None
-  held = link['peer'].get('cached_models') if v3 else None
-  cached = [sha for sha in (held if isinstance(held, list) else []) if isinstance(sha, str) and sha in MODELS]
+  cached = held()
   if ready in MODELS and ready not in cached:
     cached.append(ready)
   timing = link.get('timings')
@@ -135,4 +241,6 @@ def web_status():
   return {'models': models, 'compatible': v3, 'approved': (approved or {}).get('sha'),
           'pending': (pending or {}).get('sha'), 'failed': (failed or {}).get('sha'), 'failure': (failed or {}).get('stage'),
           'loaded': loaded, 'ready': ready, 'active': active, 'gpu_ms': gpu_ms, 'cached': cached,
-          'stage': (setup or {}).get('stage'), 'fraction': (setup or {}).get('fraction')}
+          'stage': (setup or {}).get('stage'), 'fraction': (setup or {}).get('fraction'),
+          'ahead': [{'sha': sha, 'failed': stage, 'here': (FILES / (sha + '.onnx')).is_file()} for sha, stage in ahead().items() if sha not in cached],
+          'work': {key: value for key, value in work().items() if key in ('sha', 'stage', 'fraction')} or None}

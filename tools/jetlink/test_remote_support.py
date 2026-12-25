@@ -542,6 +542,8 @@ def test_jetson_model_queue_requires_confirmed_hash_without_helper(monkeypatch, 
     jm = api.jetson_models
     monkeypatch.setattr(jm, 'ROOT', tmp_path)
     monkeypatch.setattr(jm, 'MIRROR', tmp_path / 'mirror')
+    monkeypatch.setattr(jm, 'FILES', tmp_path / 'files')
+    monkeypatch.setattr(jm, 'WORK', tmp_path / 'work')
     monkeypatch.setattr(jm.jetlink_status, '_snapshot', lambda: (0, {}, {}, {}))
     app = web.Application()
     api.register(app)
@@ -571,7 +573,17 @@ def test_jetson_model_queue_requires_confirmed_hash_without_helper(monkeypatch, 
       gone = next(m for m in models if m.get('unavailable'))
       response = await client.post(path, headers=headers, json={**body, 'sha': gone['sha']})
       assert response.status == 409 and '받을 수 있는 서버' in (await response.json())['error']
-      assert not jm.read('requested') and calls == ['jetson-status']
+      assert not jm.read('requested')
+      # Ahead of time: a list, and no choice
+      body = {'action': 'jetson-model-ahead', 'sha': models[0]['sha'], 'wanted': True, 'confirmed': True}
+      for change in ({'confirmed': False}, {'sha': '../../file', 'wanted': False}, {'sha': None}, {'wanted': 1}, {'more': 1}):
+        assert (await client.post(path, headers=headers, json={**body, **change})).status == 400
+      assert (await client.post(path, headers=headers, json={**body, 'sha': gone['sha']})).status == 409 and jm.ahead() == {}
+      response = await client.post(path, headers=headers, json=body)
+      selection = (await response.json())['selection']
+      assert response.status == 202 and selection['ahead'] == [{'sha': models[0]['sha'], 'failed': '', 'here': False}] and not selection['pending']
+      response = await client.post(path, headers=headers, json={**body, 'wanted': False})
+      assert response.status == 202 and (await response.json())['selection']['ahead'] == [] and calls == ['jetson-status']
 
   asyncio.run(scenario())
 

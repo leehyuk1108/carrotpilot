@@ -341,6 +341,10 @@ September 2026 (the history kept inside the model).
     result are all checked against pinned checksums. If an update changed the stock model file, it is not built and
     the card says why.
 - When it finishes preparing while parked, the model is used **from the next drive**. `In use` on the card means it actually ran.
+- **Prepare ahead** (from 2026-12-26): pick a model and press this instead of **Apply** to have it downloaded and compiled while parked, with the
+  current model unchanged. You can line up several; the list under the card shows their state. A finished one is marked "ready" in the list
+  and is used from the next drive once you choose it (right away with the live switch on). A model you choose for use comes first.
+  **Remove** takes one off the list. From the same date an update makes a new compile necessary only when it changed the compiler's files.
 - The stock model is never removed. The comma drives with it automatically, and the card says why, when:
   - compilation has not finished, or a software update requires compiling again (this runs automatically while parked)
   - the model could not be loaded
@@ -414,9 +418,12 @@ and after that the eGPU runs it without internet. The Jetson has its own choice.
 
 Under **Tools → Driving model → Jetson**, choose the model the Jetson runs.
 
-- "switches at once" in the list means that the model is already on the Jetson. The others are downloaded and converted the first time. "not available" means that no server has the file.
+- "switches at once" in the list means that the model is already on the Jetson: choosing it takes a few seconds. The others are downloaded and converted the first time. "not available" means that no server has the file.
 - After **Apply**, the change is made with the ignition off, or after 5 seconds in P with openpilot disengaged. Until then the state is "Starts when parked", and **Cancel the change** takes it back.
-- The card shows each step (download, conversion, loading and so on) with its progress. Leave the power and the USB cable as they are.
+- A model that the Jetson does not have yet is made ready beside the present one, which goes on driving, and the change is made when it is done (from 2026-12-26). The download also runs slowly while you drive. The Jetson builds it only in P or with the ignition off, usually in 1 to 5 minutes. Shifting out of P stops that, and it goes on the next time the car is parked.
+- **Prepare ahead** only gets a model ready on the Jetson and changes nothing. It downloads about 800 MB, on LTE from your data. You can line up several; the list under the card shows their state. The file is downloaded even when no Jetson is connected. After a failure the list names the step and offers **Retry** and **Remove**.
+- When the comma cannot log in to the Jetson (it is not paired under **Tools → Jetson → Jetson connection**), nothing can be built ahead. A model you apply is then built the old way: the Jetson unloads the present one first.
+- The card shows each step (download, conversion, loading and so on) with its progress.
 - If preparation fails, the card names the step. Press **Try again**, or press **Clear the failure** and choose another model. The model used before stays in use.
 - An update of the Jetson, heat and a lost link each have their own state. When the Jetson cannot be used, the internal model drives.
 - A Jetson from before V3 keeps the model it has, and it cannot be changed here.

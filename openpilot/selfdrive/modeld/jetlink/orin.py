@@ -121,8 +121,43 @@ def start_over(client):
   return peer
 
 
+class Builder:
+  """A choice that the Jetson does not have yet is made ready beside the present model (builder.py), which goes on driving. The
+  server builds it itself only when the builder cannot, for example because this comma cannot log in to the Jetson."""
+  GRACE = 25.  # The manager starts it, and it says every second what it does.
+
+  def __init__(self):
+    self.request, self.asked, self.since, self.done = None, 0., 0., None
+
+  def has(self, request, known=()):
+    # Once it is done the server has the word, also when that does not list the new engine: it builds its own then.
+    if request['id'] == self.done or request['sha'] in known:
+      return False
+    if request['sha'] in choices.held():
+      self.done = request['id']
+      return False
+    now, work = time.monotonic(), choices.work()
+    if request['id'] != self.request or now - self.asked > 5:  # Only asked while parked
+      self.request, self.since = request['id'], now
+    self.asked = now
+    if work.get('request') == request['id']:
+      if work.get('stage') == 'server':
+        return False
+      self.since = now
+    return now - self.since < self.GRACE
+
+
+builder = Builder()
+
+
 def needs_switch():
-  return choices.selection()[1] is not None and choices.parked()
+  request = choices.selection()[1]
+  return request is not None and choices.parked() and not builder.has(request)
+
+
+def cached(peer):
+  held = peer.get('cached_models')
+  return held if isinstance(held, list) else []
 
 
 def wait_for_choice(client, peer, connected, progress):
@@ -130,8 +165,9 @@ def wait_for_choice(client, peer, connected, progress):
   # or a parked window. Never request an unrelated fallback engine.
   while connected():
     approved, pending, _ = choices.selection()
-    held = peer.get('cached_models')
-    known = [peer['loaded'], *(held if isinstance(held, list) else [])]
+    known = [peer['loaded'], *cached(peer)]
+    if pending and choices.parked() and builder.has(pending, known):
+      pending = None
     target = pending or approved
     left = downloads.wait(target['id'], time.monotonic()) if target and target['sha'] not in known else 0.
     if (approved and approved['sha'] == peer['loaded']) or ((pending or approved) and choices.parked() and not left):
@@ -148,7 +184,7 @@ def wait_for_choice(client, peer, connected, progress):
 def prepare_orin(client, peer, connected, progress):
   """Only a parked request may replace the last successfully warmed choice."""
   approved, request, _ = choices.selection()
-  new = request is not None and choices.parked()
+  new = request is not None and choices.parked() and not builder.has(request, [peer.get('loaded'), *cached(peer)])
   target = request if new else approved
   if not target:
     raise PreparationDeferred('Select a V3 Jetson model in web settings while parked')
@@ -200,7 +236,8 @@ def prepare_orin(client, peer, connected, progress):
       check()
       report('verify')
       try:
-        path = model_file(row, check, report, mirror=mirror)
+        with choices.download_lock(check):
+          path = model_file(row, check, report, mirror=mirror)
       except PreparationDeferred:
         if stage in ('mirror', 'download'):
           downloads.fail(target['id'], time.monotonic(), cut=True)

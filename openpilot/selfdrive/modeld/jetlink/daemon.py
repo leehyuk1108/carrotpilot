@@ -1,4 +1,5 @@
 """USB gadget owner and Jetlink client, isolated from modeld's frame deadline."""
+import contextlib
 import fcntl
 import gc
 import json
@@ -25,7 +26,7 @@ from openpilot.selfdrive.modeld.jetlink.selection import ModelChanged, check_loa
 from openpilot.selfdrive.modeld.jetlink.startup import (CAPABILITY as BOOT_UPDATE_CAPABILITY, CONNECTION_GRACE,
                                                        RuntimeHandoff, initial_connection_wait, wait_for_boot_update)
 from openpilot.common import jetson_models
-from openpilot.selfdrive.modeld.jetlink.orin import OrinClient as JetlinkClient, needs_switch, prepare_orin, start_over, usb_hello, wait_for_choice
+from openpilot.selfdrive.modeld.jetlink.orin import OrinClient as JetlinkClient, cached, needs_switch, prepare_orin, start_over, usb_hello, wait_for_choice
 from jetlink.transport.base import LinkError, LinkTimeout
 from jetlink.transport.ffs import FfsTransport
 
@@ -602,6 +603,8 @@ def main():
 
           try:
             if jetson_models.compatible(peer, session_mode()):
+              with contextlib.suppress(OSError):  # A full disk is no reason to stay without the Jetson.
+                jetson_models.set_held(cached(peer))
               peer = wait_for_choice(client, peer, host_attached, progress)
               prepare_orin(client, peer, host_attached, progress)
             else:

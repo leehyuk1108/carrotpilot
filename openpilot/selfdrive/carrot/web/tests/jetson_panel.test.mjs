@@ -46,7 +46,8 @@ function panel() {
   const options = () => el("jetsonModelSelect").rows.flatMap((row) => row.rows.length ? row.rows : [row]);
   const facts = () => Object.fromEntries(el("jetsonLinkFacts").rows.map((row) => row.rows.map((cell) => cell.textContent)));
   const pick = (sha) => { el("jetsonModelSelect").value = sha; el("jetsonModelSelect").onchange(); };
-  return { context, el, card, options, facts, pick, sent, toasts };
+  const ahead = () => el("jetsonModelsAhead").hidden ? [] : el("jetsonModelsAhead").rows.map((row) => [...row.rows[0].rows.map((cell) => cell.textContent), row.className, ...row.rows.slice(1).map((b) => b.textContent)]);
+  return { context, el, card, options, facts, pick, ahead, sent, toasts };
 }
 
 test("the card says in one line what the Jetson does", () => {
@@ -135,6 +136,60 @@ test("a model whose engine disappears behind the dialog is not sent", async () =
   await context.submitJetsonChoice("c");
   assert.equal(sent.length, 0);
   assert.equal(el("btnJetsonModelApply").hidden, true);
+});
+
+test("a choice that is made ready beside the present model says that driving goes on", () => {
+  const { context, card } = panel();
+  const show = (s) => { context.updateJetsonPanel(answer({ pending: "b", active: "a", ...s })); return card(); };
+  const building = show({ work: { sha: "b", stage: "build", fraction: 0.5 } });
+  assert.deepEqual([building.name, building.state, building.tone, building.cancel], ["Springbok", "젯슨에 맞게 만드는 중 50%", "running", "바꾸기 취소"]);
+  assert.match(building.detail, /N16 Nav.*계속 주행/);
+  assert.equal(show({ work: { sha: "b", stage: "offline", fraction: null } }).state, "인터넷 연결을 기다리는 중");
+  // Work on another model, or none yet, is not this one's.
+  assert.equal(show({ work: { sha: "c", stage: "build", fraction: 0.5 } }).state, "정차하면 준비");
+  assert.equal(show({ work: null }).state, "정차하면 준비");
+  // The daemon's own word counts for more: it is loading.
+  assert.equal(show({ stage: "load", fraction: null, work: { sha: "b", stage: "build", fraction: 0.5 } }).name, "Springbok");
+  assert.match(show({ pending: "", failed: "b", failure: "memory" }).detail, /젯슨 메모리/);
+});
+
+test("a model is made ready ahead of time, listed, tried again and dropped", async () => {
+  const { context, el, pick, ahead, sent } = panel();
+  const button = el("btnJetsonModelAhead");
+  context.updateJetsonPanel(answer());
+  assert.deepEqual([button.hidden, ahead()], [true, []]);
+  pick("b");
+  assert.deepEqual([button.hidden, button.textContent, button.disabled], [false, "미리 받기", false]);
+  const asked = [];
+  context.appConfirm = async (text) => { asked.push(text); return true; };
+  await button.onclick();
+  assert.deepEqual(sent, [{ url: "/api/remote_support", csrf: "test", confirmed: true, action: "jetson-model-ahead", sha: "b", wanted: true }]);
+  assert.match(asked[0], /Springbok.*그대로[\s\S]*766 MB[\s\S]*LTE[\s\S]*P에서/);
+  const rows = (...list) => { context.updateJetsonPanel(answer({ ahead: list[0], work: list[1] })); return ahead(); };
+  assert.deepEqual(rows([{ sha: "b", failed: "", here: false }]), [["Springbok", "차례를 기다리는 중", "", "빼기"]]);
+  assert.deepEqual(rows([{ sha: "b", failed: "", here: true }]), [["Springbok", "내려받음 · 젯슨이 연결되고 P일 때 만듭니다", "", "빼기"]]);
+  assert.deepEqual(rows([{ sha: "b", failed: "" }], { sha: "b", stage: "download", fraction: 0.43 }), [["Springbok", "내려받는 중 43%", "is-running", "빼기"]]);
+  assert.deepEqual(rows([{ sha: "b", failed: "disk" }]), [["Springbok", "'젯슨 저장 공간' 단계에서 실패", "is-failed", "다시", "빼기"]]);
+  pick("b");
+  assert.equal(button.hidden, false);   // failed: may be asked for again
+  rows([{ sha: "b", failed: "" }]);
+  pick("b");
+  assert.equal(button.hidden, true);
+  await el("jetsonModelsAhead").rows[0].rows[1].onclick();
+  assert.deepEqual([sent.at(-1).sha, sent.at(-1).wanted, asked.length], ["b", false, 1]);   // dropping it asks nothing
+  // One that is chosen has its state on the card.
+  context.updateJetsonPanel(answer({ pending: "b", ahead: [{ sha: "b", failed: "" }] }));
+  assert.deepEqual(ahead(), []);
+});
+
+test("a model that is there already, or that no server has, is not offered ahead", () => {
+  const { context, el, pick } = panel();
+  context.updateJetsonPanel(answer({ cached: ["a", "b"], approved: "a" }));
+  pick("b");
+  assert.equal(el("btnJetsonModelAhead").hidden, true);
+  assert.equal(el("btnJetsonModelApply").hidden, false);
+  pick("c");
+  assert.equal(el("btnJetsonModelAhead").hidden, true);
 });
 
 test("a failed request keeps the name but no old state", async () => {

@@ -1844,3 +1844,275 @@ def test_the_default_rollout_retries_a_model_blocked_under_an_earlier_selection(
   assert im.apply_default_once(now=2.0) is True
   runtime = im.read_json(im.runtime_path())
   assert runtime["pending"] is False and runtime["unhealthy_starts"] == 0
+
+
+# --- models compiled before they are selected -------------------------------------------------------------------
+SCARAB = im.find("SCARAB")
+
+
+@pytest.fixture
+def ahead(monkeypatch):
+  """The stock model is selected; the pipeline is faked, and `during` can change something while it runs."""
+  car = ParkedCar(onroad=False, parked=False)
+  m = imm.Manager(car, cameras=[CAM])
+  m.car, m.calls, m.during = car, [], lambda step: None
+
+  def step(name, model, token):
+    m.calls.append((name, model.id))
+    m.during(name)
+    m.check_continue()
+    m.status(model, token, {"download": "downloading", "validate": "validating", "compile": "compiling"}[name])
+
+  def download(model, token):
+    step("download", model, token)
+    im.model_dir(model).mkdir(parents=True, exist_ok=True)
+    im.onnx_path(model).write_bytes(b"onnx")
+    return im.onnx_path(model)
+  monkeypatch.setattr(m, "download", download)
+  monkeypatch.setattr(m, "validate", lambda model, token, path: step("validate", model, token))
+  monkeypatch.setattr(m, "compile", lambda model, token, path, stamp: (step("compile", model, token), compile_ok(model)))
+  monkeypatch.setattr(imm, "available_mb", lambda: 1500.0)
+  return m
+
+
+def test_a_model_is_compiled_before_it_is_selected(ahead):
+  im.set_ahead(RDF)
+  im.set_ahead(SCARAB)
+  assert not im.prepared(RDF)
+  for _ in range(4):
+    ahead.step()
+  assert sorted(ahead.calls) == sorted((step, model.id) for step in ("download", "validate", "compile") for model in (RDF, SCARAB))
+  assert im.ahead() == {} and im.prepared(RDF) and im.prepared(SCARAB)
+  assert im.read_json(im.status_path())["phase"] == "stock" and im.requested_model().stock
+  im.write_request(RDF)
+  calls = len(ahead.calls)
+  ahead.step()
+  assert im.read_json(im.status_path())["phase"] == "ready" and len(ahead.calls) == calls
+
+
+def test_the_selected_model_comes_first(ahead):
+  im.set_ahead(SCARAB)
+  im.write_request(RDF)
+  ahead.step()
+  assert {model for _, model in ahead.calls} == {RDF.id}
+  ahead.step()
+  assert im.prepared(SCARAB) and im.ahead() == {}
+
+
+@pytest.mark.parametrize("when", ["download", "validate", "compile"])
+def test_another_selection_interrupts_it(ahead, when):
+  im.set_ahead(RDF)
+  ahead.during = lambda step: step == when and im.requested_model().stock and im.write_request(SCARAB)
+  ahead.step()
+  assert not im.prepared(RDF) and im.ahead() == {RDF.id: ""}
+  assert "token" not in im.read_json(im.status_path()) or im.read_json(im.status_path())["model_id"] != RDF.id
+  ahead.step()
+  assert im.prepared(SCARAB) and im.read_json(im.status_path())["phase"] == "ready"
+  ahead.step()
+  assert im.prepared(RDF)
+
+
+def test_selected_while_it_is_compiled_it_goes_on(ahead):
+  im.set_ahead(RDF)
+  seen = []
+
+  def during(step):
+    if step == "compile":
+      im.write_request(RDF)
+    elif step == "validate":
+      seen.append(im.read_json(im.status_path()).get("phase"))
+  ahead.during = during
+  status = ahead.status
+  ahead.status = lambda model, token, phase, **kw: (status(model, token, phase, **kw), seen.append((phase, im.read_json(im.status_path()).get("token"))))
+  ahead.step()
+  assert seen[-1] == ("compiling", im.request_token())   # the web page shows it as the work on the selection
+  assert [step for step, _ in ahead.calls] == ["download", "validate", "compile"] and im.prepared(RDF) and im.ahead() == {}
+  ahead.step()
+  assert im.read_json(im.status_path())["phase"] == "ready" and len(ahead.calls) == 3
+
+
+def test_removed_from_the_list_it_stops(ahead):
+  im.set_ahead(RDF)
+  ahead.during = lambda step: step == "validate" and im.set_ahead(RDF, None)
+  ahead.step()
+  assert im.ahead() == {} and not im.prepared(RDF)
+  ahead.step()
+  assert len(ahead.calls) == 2
+
+
+def test_leaving_p_keeps_it_on_the_list(ahead):
+  im.set_ahead(RDF)
+  ahead.car.onroad, ahead.car.parked = True, True
+  ahead.during = lambda step: setattr(ahead.car, "parked", step != "compile")
+  ahead.step()
+  status = im.read_json(im.ahead_status_path())
+  assert im.ahead() == {RDF.id: ""} and (status["phase"], status["error_code"]) == ("error", "waiting_offroad")
+  ahead.car.parked, ahead.during = True, lambda step: None
+  ahead.step()   # not at once
+  assert len(ahead.calls) == 3
+  ahead.retry_at.clear()
+  ahead.step()
+  assert im.prepared(RDF)
+
+
+def test_a_broken_model_is_not_tried_again_and_does_not_hold_up_the_others(ahead, monkeypatch):
+  im.set_ahead(RDF)
+  im.set_ahead(SCARAB)
+  validate = ahead.validate
+
+  def bad(model, token, path):
+    validate(model, token, path)
+    if model is RDF:
+      raise imm.StepError("contract", "missing head plan")
+  monkeypatch.setattr(ahead, "validate", bad)
+  for _ in range(4):
+    ahead.step()
+  assert im.ahead() == {RDF.id: "contract"} and im.prepared(SCARAB)
+  assert ahead.calls.count(("validate", RDF.id)) == 1
+  im.set_ahead(RDF)   # asked again
+  ahead.step()
+  assert ahead.calls.count(("validate", RDF.id)) == 2
+
+
+def test_without_room_in_p_only_the_download_is_done(ahead):
+  im.set_ahead(RDF)
+  ahead.car.onroad, ahead.car.parked = True, True
+  ahead.defer("no memory")
+  for _ in range(3):
+    ahead.step()
+    ahead.retry_at.clear()
+  assert ahead.calls == [("download", RDF.id), ("validate", RDF.id)] and im.ahead() == {RDF.id: ""}
+  assert im.read_json(im.ahead_status_path())["error_code"] == "deferred"
+  ahead.car.onroad = False
+  ahead.step()
+  assert im.prepared(RDF)
+
+
+def test_a_stop_during_the_work_ahead_leaves_a_resumable_status(ahead):
+  im.set_ahead(RDF)
+
+  def stop(step):
+    if step == "compile":
+      ahead.stopping = True
+  ahead.during = stop
+  with pytest.raises(imm.Stop):
+    ahead._step(False)
+  assert im.read_json(im.ahead_status_path())["phase"] == "validating" and ahead.ahead is None
+  ahead.mark_paused()
+  assert im.read_json(im.ahead_status_path())["error_code"] == "waiting_offroad"
+  assert im.read_json(im.status_path())["phase"] == "stock" and im.ahead() == {RDF.id: ""}
+
+
+# --- a compiled model outlives updates that do not touch the compiler --------------------------------------------
+STAMP = "modeld-1:tinygrad:chunker:"
+
+
+def compiled_with(model, **fields):
+  compile_ok(model)
+  im.write_json(im.compiled_path(model), {**im.read_json(im.compiled_path(model)), **fields})
+
+
+def test_an_update_that_leaves_the_compiler_alone_keeps_the_model():
+  (im.MODELS_DIR / ".build_stamp").write_text("modeld-2:tinygrad:chunker:")
+  compiled_with(RDF, stamp=STAMP, inputs=im.compile_inputs(STAMP))
+  assert im.artifact_problem(RDF, *CAM) is None and im.prepared(RDF)
+  for changed in ("modeld-2:tinygrad-2:chunker:", "modeld-2:tinygrad:chunker-2:", "modeld-2", "", "commit"):
+    (im.MODELS_DIR / ".build_stamp").write_text(changed)
+    assert im.artifact_problem(RDF, *CAM) == "stale_build" and not im.prepared(RDF)
+
+
+def test_a_changed_compiler_makes_it_stale(monkeypatch, tmp_path):
+  import shutil
+  for name in im.COMPILE_INPUTS:
+    (tmp_path / "src" / name).parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy(im.SOURCES / name, tmp_path / "src" / name)
+  monkeypatch.setattr(im, "SOURCES", tmp_path / "src")
+  (im.MODELS_DIR / ".build_stamp").write_text("modeld-2:tinygrad:chunker:")
+  compiled_with(RDF, stamp=STAMP, inputs=im.compile_inputs(STAMP))
+  assert im.artifact_problem(RDF, *CAM) is None
+  for name in im.COMPILE_INPUTS:
+    before = (im.SOURCES / name).read_bytes()
+    (im.SOURCES / name).write_bytes(before + b"#")
+    assert im.artifact_problem(RDF, *CAM) == "stale_build", name
+    (im.SOURCES / name).write_bytes(before)
+  monkeypatch.setattr(im, "COMPILE_FORMAT", im.COMPILE_FORMAT + 1)
+  assert im.artifact_problem(RDF, *CAM) == "stale_build"
+  monkeypatch.undo()
+
+
+def test_unreadable_inputs_never_match(monkeypatch, tmp_path):
+  (im.MODELS_DIR / ".build_stamp").write_text("modeld-2:tinygrad:chunker:")
+  monkeypatch.setattr(im, "SOURCES", tmp_path)
+  assert im.compile_inputs(STAMP) == ""
+  for inputs in ("", None):
+    compiled_with(RDF, stamp=STAMP, inputs=inputs)
+    assert im.artifact_problem(RDF, *CAM) == "stale_build"
+  compiled_with(RDF, stamp=STAMP)
+  assert im.artifact_problem(RDF, *CAM) == "stale_build"
+
+
+def test_the_compilers_inputs_are_complete():
+  """Every file of openpilot that a compile runs, and the ones the stock model's rule names."""
+  import ast
+  root = im.SOURCES
+  # What these decide is which ONNX is taken and how the result is stored, not what the compiler makes of it.
+  elsewhere = {"common/file_chunker.py", "common/basedir.py", "system/hardware/hw.py", "selfdrive/modeld/big_model.py",
+               "selfdrive/modeld/precompiled_model.py", "common/params.py",
+               "common/swaglog.py", "selfdrive/modeld/internal_model.py"}
+  known = {n for n in im.COMPILE_INPUTS if n.startswith(("selfdrive/modeld/", "system/"))}
+  for name in sorted(known):
+    for node in ast.walk(ast.parse((root / name).read_text())):
+      if isinstance(node, ast.ImportFrom) and (node.module or "").startswith("openpilot."):
+        base = node.module.removeprefix("openpilot.").replace(".", "/")
+        found = [p for p in (f"{base}.py", *(f"{base}/{a.name}.py" for a in node.names)) if (root / p).is_file()]
+        assert set(found) <= known | elsewhere, f"{name} uses {found}"
+  rule = (root / "selfdrive/modeld/SConscript").read_text()
+  block = rule[rule.index("compile_modeld_script = ["):]
+  block = block[:block.index("\n]")]
+  import re
+  named = re.findall(r'File\((?:f"\{modeld_dir\}/|"#openpilot/)([^"]+)"\)', block)
+  assert len(named) == block.count("File(") >= 5
+  assert {n if "/" in n else f"selfdrive/modeld/{n}" for n in named} <= set(im.COMPILE_INPUTS)
+
+
+@pytest.mark.parametrize("change", ["", "other file", "compiler", "tinygrad", "gone"])
+def test_models_of_an_older_build_are_taken_over_when_the_compiler_is_the_same(monkeypatch, tmp_path, change):
+  import subprocess
+  repo = tmp_path / "repo"
+  folder = repo / "openpilot/selfdrive/modeld"
+  folder.mkdir(parents=True)
+  for name in im.COMPILE_INPUTS:
+    (repo / "openpilot" / name).parent.mkdir(parents=True, exist_ok=True)
+    (repo / "openpilot" / name).write_text(name)
+  (folder / "modeld.py").write_text("1")
+
+  def commit():
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", str(repo)]
+    subprocess.run([*git, "add", "."], check=True)
+    subprocess.run([*git, "commit", "-qm", "x"], check=True)
+    return subprocess.run([*git, "rev-parse", "HEAD:openpilot/selfdrive/modeld"], check=True, capture_output=True, text=True).stdout.strip()
+  subprocess.run(["git", "init", "-q", str(repo)], check=True)
+  old = commit()
+  if change == "compiler":
+    (folder / "compile_modeld.py").write_text("changed")
+  (folder / "modeld.py").write_text("2")
+  new = commit()
+  monkeypatch.setattr(im, "SOURCES", repo / "openpilot")
+  (im.MODELS_DIR / ".build_stamp").write_text(f"{new}:tinygrad:chunker:")
+  compiled_with(RDF, stamp=f"{'0' * 40 if change == 'gone' else old}:{'tinygrad-0' if change == 'tinygrad' else 'tinygrad'}:chunker:")
+  compiled_with(SCARAB, stamp=f"{new}:tinygrad:chunker:")
+  manager().adopt_compiled()
+  assert (im.artifact_problem(RDF, *CAM) is None) == (change in ("", "other file"))
+  assert im.artifact_problem(SCARAB, *CAM) is None and im.read_json(im.compiled_path(SCARAB))["inputs"]
+
+
+def test_a_new_compile_names_its_inputs(monkeypatch):
+  monkeypatch.setattr(imm, "read_metadata", lambda path: stock_metadata())
+  im.write_request(RDF)
+  m = manager()
+  out = im.pkl_path(RDF).with_name(im.PKL_NAME + ".tmp")
+  monkeypatch.setattr(imm.subprocess, "Popen", lambda *a, **k: FakeChild(polls_before_exit=0, on_poll=lambda child: out.write_bytes(b"compiled-pkl")))
+  monkeypatch.setattr(imm.time, "sleep", lambda s: None)
+  im.model_dir(RDF).mkdir(parents=True, exist_ok=True)
+  m.compile(RDF, 1, im.onnx_path(RDF), STAMP)
+  assert im.read_json(im.compiled_path(RDF))["inputs"] == im.compile_inputs(STAMP) != ""

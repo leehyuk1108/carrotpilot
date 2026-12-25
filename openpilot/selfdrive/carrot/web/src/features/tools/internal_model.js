@@ -68,6 +68,11 @@ const FALLBACK_STRINGS = {
   compile_now_confirm: "Compile now? To free memory, the driving models, cameras, dashcam recording, external cluster and phone navigation link are all off while it compiles (10-20 minutes): openpilot cannot engage and the comma screen shows no road. Shifting out of P stops the compile and starts everything again; until it is ready (about 30 seconds) openpilot and Always Lateral stay off. When the compile ends the new model is used right away.",
   compile_now_started: "Everything not needed is stopped, compiling.",
   compile_now_detail: "Compiling {name} with the driving models, cameras, recording, external cluster and phone navigation link off (10-20 minutes); when it ends everything starts again and the new model is used right away. Shifting out of P stops it and starts everything again; openpilot and Always Lateral stay off until it is ready (about 30 seconds).",
+  at_once: "ready",
+  ahead_confirm: "Prepare {name} ahead? It is downloaded and compiled while parked (about 6-20 minutes). The current driving model stays; once it is prepared, selecting it needs no more waiting.",
+  ahead_queued: "Waiting · works in P or with the ignition off",
+  ahead_failed: "Failed: {reason}",
+  confirm_prepared: "Switch the driving model to {name}? It is already prepared, so it is used from the next drive.",
   failure_deferred_now: "Not enough memory even with everything not needed off, so it cannot compile with the ignition on. On an always-on comma it compiles once the ignition is off.",
 };
 
@@ -86,6 +91,7 @@ function optionLabel(model, translate = t) {
   if (model.stock) tags.push(translate("stock"));
   if (model.recommended) tags.push(translate("recommended"));
   if (model.experimental) tags.push(translate("experimental"));
+  if (model.prepared && !model.stock) tags.push(translate("at_once"));
   return tags.length ? `${model.name} (${tags.join(", ")})` : model.name;
 }
 
@@ -123,6 +129,22 @@ function describe(status) {
     return { state: phase, detailKey: `${phase}_detail` };
   }
   return { state: "waiting", detailKey: "waiting_detail" };
+}
+
+// The models asked for ahead of time, for the list under the card (js/pages/jetson.js draws it).
+function aheadRows(status) {
+  return (status?.ahead || []).filter((row) => row.id !== status.requested).map((row) => {
+    const line = { key: row.id, name: shortModelName(modelById(status, row.id)?.name || row.id), retry: Boolean(row.failed) };
+    if (row.failed) {
+      const key = `failure_${row.failed}`;
+      return { ...line, tone: "failed", state: t("ahead_failed", { reason: t(Object.hasOwn(FALLBACK_STRINGS, key) ? key : "failure_unknown") }) };
+    }
+    if (["downloading", "verifying", "validating", "compiling"].includes(row.phase)) {
+      const detail = Number.isFinite(row.fraction) ? ` ${Math.round(row.fraction * 100)}%` : row.phase === "compiling" ? ` ${elapsedText(row.started_at)}` : "";
+      return { ...line, tone: "running", state: t(row.phase) + detail };
+    }
+    return { ...line, tone: "", state: row.error_code === "deferred" ? t("failure_deferred") : t("ahead_queued") };
+  });
 }
 
 function formatBytes(value) {
@@ -189,6 +211,13 @@ function render(status = lastStatus) {
     button.textContent = applying ? t("checking") : t("apply");
     button.disabled = applying || !status.can_select || !select || (select.value === status.requested && !canRetry(status));
   }
+  const aheadButton = document.getElementById("btnInternalModelAhead");
+  if (aheadButton && Array.isArray(status.ahead)) {   // not for a remote page
+    aheadButton.textContent = globalThis.getUIText?.("models_ahead_add", "Prepare ahead") || "Prepare ahead";
+    aheadButton.hidden = !chosen || chosen.stock || chosen.prepared || status.ahead.some((row) => row.id === chosen.id && !row.failed);
+    aheadButton.disabled = applying;
+    globalThis.renderModelsAhead?.("internalModelsAhead", aheadRows(status), setAhead);
+  }
   const nowButton = document.getElementById("btnInternalModelCompileNow");
   if (nowButton) {
     nowButton.textContent = requestingCompileNow ? t("checking") : t("compile_now");
@@ -214,7 +243,8 @@ async function applySelection() {
   if (!model || (model.id === lastStatus?.requested && !canRetry(lastStatus))) return;
   // InternalModelLiveSwitch on: a ready model switches once disengaged; off: from the next drive, as before
   const live = !!lastStatus?.live_switch;
-  const message = model.stock ? t(live ? "confirm_stock_live" : "confirm_stock") : t(live ? "confirm_live" : "confirm", { name: model.name });
+  const message = model.stock ? t(live ? "confirm_stock_live" : "confirm_stock")
+    : t(live ? "confirm_live" : model.prepared ? "confirm_prepared" : "confirm", { name: model.name });
   if (typeof appConfirm === "function" && !await appConfirm(message, { title: t("title") })) return;
   applying = true;
   render();
@@ -225,6 +255,25 @@ async function applySelection() {
     if (typeof showAppToast === "function") showAppToast(t("applied"));
   } catch (error) {
     if (typeof showAppToast === "function") showAppToast(`${t("error")}: ${error?.message || error}`, { tone: "error", duration: 5000 });
+  } finally {
+    applying = false;
+    await refresh();
+  }
+}
+
+// Have a model compiled before it is selected, or not any more. What drives does not change.
+async function setAhead(id, wanted) {
+  const model = modelById(lastStatus, id);
+  if (!model || applying) return;
+  if (wanted && typeof appConfirm === "function" && !await appConfirm(t("ahead_confirm", { name: model.name }), { title: t("title") })) return;
+  applying = true;
+  render();
+  try {
+    const result = await postJson("/api/internal_model/ahead", { id, wanted });
+    if (wanted) userChoice = null;
+    lastStatus = result;
+  } catch (error) {
+    if (typeof showAppToast === "function") showAppToast(error?.message || String(error), { tone: "error", duration: 5000 });
   } finally {
     applying = false;
     await refresh();
@@ -261,6 +310,11 @@ function init() {
     button.dataset.bound = "1";
     button.addEventListener("click", applySelection);
   }
+  const aheadButton = document.getElementById("btnInternalModelAhead");
+  if (aheadButton && aheadButton.dataset.bound !== "1") {
+    aheadButton.dataset.bound = "1";
+    aheadButton.addEventListener("click", () => setAhead(userChoice, true));
+  }
   const nowButton = document.getElementById("btnInternalModelCompileNow");
   if (nowButton && nowButton.dataset.bound !== "1") {
     nowButton.dataset.bound = "1";
@@ -280,4 +334,4 @@ function init() {
 const CarrotInternalModel = Object.freeze({ init, refresh, render, setDriving });
 globalThis.CarrotInternalModel = CarrotInternalModel;
 
-export { CarrotInternalModel, FALLBACK_STRINGS, canRetry, describe, optionLabel, t as modelText };
+export { CarrotInternalModel, FALLBACK_STRINGS, aheadRows, canRetry, describe, optionLabel, t as modelText };

@@ -59,7 +59,7 @@ COMPILE_NOW_STOPS = (
   "modeld", "dmonitoringmodeld", "signalcolord",
   "camerad", "encoderd", "stream_encoderd", "carrot_vision_encoderd", "carrot_webrtcd", "loggerd",
   "wayon_camerad", "wayon_encoderd", "wayon_cloud", "wayon_impactd", "wayon_live", "wayon_relay",
-  "carrot_cluster", "carrot_man", "xiaoge_data", "jetson_image",
+  "carrot_cluster", "carrot_man", "xiaoge_data", "jetson_image", "jetson_models",
 )
 BLOCK_PARAM = "InternalModelSwitching"
 EGPU_PARAMS = ("UsbGpuPresent", "UsbGpuActive", "UsbGpuLoading")  # modeld: an eGPU is attached, drives or loads

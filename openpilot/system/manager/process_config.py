@@ -4,6 +4,7 @@ import platform
 import importlib.util
 
 from openpilot.cereal import car
+from openpilot.common import jetson_models
 from openpilot.common.params import Params
 from openpilot.system.hardware import PC, TICI
 from openpilot.system.manager.process import PythonProcess, NativeProcess, DaemonProcess
@@ -289,6 +290,13 @@ def jetson_image_wanted(started, params, CP: car.CarParams) -> bool:
   """The owner asked for the image of a Jetson SSD on the web page, and it is not complete yet (tools/jetlink/image_store.py)."""
   return os.path.exists("/data/media/0/hl-jetson-image/request.json")
 
+def jetson_models_wanted(started, params, CP: car.CarParams) -> bool:
+  """A model was chosen, or asked for ahead of time, that the Jetson does not have (modeld/jetlink/builder.py)."""
+  try:
+    return jetson_models.builder_wanted()
+  except Exception:
+    return False
+
 procs = [
   DaemonProcess("manage_athenad", "openpilot.system.athena.manage_athenad", "AthenadPid"),
 
@@ -378,6 +386,7 @@ procs = [
   PythonProcess("navdy_bridge", "openpilot.selfdrive.navdy.bridge", always_run, enabled=not PC, restart_if_crash=True, spawn=True),
   PythonProcess("jetson_maintenance", "openpilot.selfdrive.carrot.jetson_maintenance", always_run, enabled=not PC, restart_if_crash=True),
   PythonProcess("jetson_image", "openpilot.selfdrive.carrot.jetson_image", jetson_image_wanted, enabled=not PC, restart_if_crash=True, spawn=True),
+  PythonProcess("jetson_models", "openpilot.selfdrive.modeld.jetlink.builder", jetson_models_wanted, enabled=not PC, restart_if_crash=True, spawn=True),
   PythonProcess("comma_remote", "openpilot.selfdrive.carrot.comma_remote", always_run, enabled=not PC, restart_if_crash=True),
   PythonProcess("wayon_cloud", "openpilot.system.wayon_cloud_uploader", wayon_ready, enabled=not PC, restart_if_crash=True, spawn=True),
   PythonProcess("wayon_impactd", "openpilot.system.wayon_impactd", wayon_impact_ready, enabled=not PC, restart_if_crash=True, spawn=True),

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { canRetry, describe, optionLabel } from "../src/features/tools/internal_model.js";
+import { aheadRows, canRetry, describe, optionLabel } from "../src/features/tools/internal_model.js";
 
 const models = [
   { id: "CD210", name: "CD210", stock: true, recommended: false, experimental: false },
@@ -13,6 +13,23 @@ test("options name the stock and experimental models", () => {
   const label = (key) => ({ stock: "기본 모델", recommended: "추천", experimental: "실험" })[key];
   assert.equal(optionLabel(models[0], label), "CD210 (기본 모델)");
   assert.equal(optionLabel(models[1], label), "RDF (추천, 실험)");
+});
+
+test("a prepared model is marked in the list, the stock model is not", () => {
+  const label = (key) => ({ stock: "기본 모델", at_once: "준비됨" })[key];
+  assert.equal(optionLabel({ ...models[1], recommended: false, experimental: false, prepared: true }, label), "RDF (준비됨)");
+  assert.equal(optionLabel({ ...models[0], prepared: true }, label), "CD210 (기본 모델)");
+});
+
+test("models asked for ahead of time say what they wait for", () => {
+  const rows = (row, more = {}) => aheadRows({ ...base, requested: "CD210", ahead: [{ id: "RDF", failed: "", ...row }], ...more });
+  assert.deepEqual(rows({}).map((r) => [r.key, r.name, r.tone, r.retry]), [["RDF", "RDF", "", false]]);
+  assert.match(rows({ phase: "downloading", fraction: 0.25 })[0].state, /25%/);
+  assert.equal(rows({ phase: "compiling", started_at: 1 })[0].tone, "running");
+  assert.equal(rows({ phase: "error", error_code: "waiting_offroad" })[0].tone, "");
+  assert.deepEqual(rows({ failed: "contract" }).map((r) => [r.tone, r.retry]), [["failed", true]]);
+  assert.deepEqual(rows({}, { requested: "RDF" }), []);
+  assert.deepEqual(aheadRows({ ...base }), []);
 });
 
 test("stock selection says when the stock model takes over", () => {

@@ -231,6 +231,11 @@ def test_daemon_wires_mode_protocol_and_separate_ios_owner(tmp_path, monkeypatch
     client.orin_v3, client.spec, client.last_state = True, link.SPEC, {'loaded': 'the model before'}
   monkeypatch.setattr(daemon, 'prepare_orin', prepare_orin)
   monkeypatch.setattr(daemon, 'wait_for_choice', lambda client, peer, connected, progress: peer)
+
+  def set_held(shas):
+    assert shas == []
+    raise OSError(28, 'No space left on device')
+  monkeypatch.setattr(daemon.jetson_models, 'set_held', set_held)
   def serve(*a):
     calls.append('serve')
     if scenario in ('switch', 'switch-silent', 'switch-replug') and calls.count('serve') == 1:

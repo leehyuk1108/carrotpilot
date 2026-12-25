@@ -10,6 +10,7 @@ Kept light on purpose: modeld imports this at startup.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import tempfile
@@ -240,6 +241,14 @@ def runtime_path() -> Path:
   return base_dir() / "runtime.json"
 
 
+def ahead_path() -> Path:
+  return base_dir() / "ahead.json"
+
+
+def ahead_status_path() -> Path:
+  return base_dir() / "ahead_status.json"
+
+
 def rollout_path() -> Path:
   return base_dir() / "default_rollout.json"
 
@@ -305,6 +314,57 @@ def current_build_stamp() -> str:
     return (MODELS_DIR / ".build_stamp").read_text().strip()
   except OSError:
     return ""
+
+
+# What the compiler of a model reads (the SConscript's list for the stock model, and what only compile_internal.py runs).
+# COMPILE_FORMAT: count up when internal_model_manager calls it differently, so that every model is compiled again.
+COMPILE_INPUTS = ("selfdrive/modeld/compile_internal.py", "selfdrive/modeld/compile_modeld.py",
+                  "selfdrive/modeld/compile_modeld_state.py", "selfdrive/modeld/get_model_metadata.py",
+                  "selfdrive/modeld/helpers.py", "selfdrive/modeld/constants.py",
+                  "system/camerad/cameras/nv12_info.py", "system/hardware/hw.py")
+COMPILE_FORMAT = 1
+SOURCES = Path(__file__).resolve().parents[2]
+
+
+def compile_inputs(stamp: str) -> str:
+  """One hash of everything a compiled model depends on besides its ONNX. The build stamp changes with every file of modeld;
+  a compiled model stays good until one of these changes, as the stock model does. Empty when they cannot be read."""
+  parts = stamp.split(":")
+  if len(parts) < 3 or not all(parts[:3]):
+    return ""
+  value = hashlib.sha256(f"{COMPILE_FORMAT} {parts[1]} {parts[2]}".encode())  # tinygrad and the file chunker
+  try:
+    for name in COMPILE_INPUTS:
+      value.update(hashlib.sha256((SOURCES / name).read_bytes()).digest())
+  except OSError:
+    return ""
+  return value.hexdigest()
+
+
+def ahead() -> dict[str, str]:
+  """Models to have compiled before they are selected, in the order of the work: {id: the error that ended it, or ""}."""
+  rows = read_json(ahead_path())
+  return {m.id: str(rows[m.id]) for m in CATALOG if m.id in rows and not m.stock}
+
+
+def set_ahead(model: InternalModel, problem: str | None = "") -> None:
+  """problem: None takes it off the list."""
+  import fcntl
+  base_dir().mkdir(parents=True, exist_ok=True)
+  with (base_dir() / "ahead.lock").open("a") as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    rows = ahead()
+    if problem is None:
+      rows.pop(model.id, None)
+    else:
+      rows[model.id] = problem
+    write_json(ahead_path(), rows)
+
+
+def prepared(model: InternalModel) -> bool:
+  """Compiled for this build, so selecting it needs no more work."""
+  cameras = read_json(compiled_path(model)).get("cameras") or []
+  return model.stock or any(artifact_problem(model, *camera) is None for camera in cameras)
 
 
 def _input_errors(inputs: dict[str, tuple[int, ...]], required: dict[str, tuple[int, ...]]) -> list[str]:
@@ -388,7 +448,7 @@ def artifact_problem(model: InternalModel, cam_w: int, cam_h: int, stamp: str | 
   if compiled.get("sha256") != model.sha256:
     return "not_compiled"
   stamp = current_build_stamp() if stamp is None else stamp
-  if not stamp or compiled.get("stamp") != stamp:
+  if not stamp or (compiled.get("stamp") != stamp and not (compiled.get("inputs") and compiled["inputs"] == compile_inputs(stamp))):
     return "stale_build"
   if [cam_w, cam_h] not in compiled.get("cameras", []):
     return "camera"

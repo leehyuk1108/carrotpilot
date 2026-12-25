@@ -175,3 +175,35 @@ def test_compile_now_is_not_offered_unless_the_compile_waits(feature):
   feature.state.update(onroad=True, parked=True)
   assert feature.build_payload(feature._params())["can_compile_now"] is False
   assert call(feature.api_compile_now)[0] == 409
+
+
+def test_a_model_is_asked_for_ahead_of_time(feature):
+  rdf = im.find("RDF")
+  feature.state.update(onroad=True, engaged=True)   # it changes nothing in how the comma drives
+  status, payload = call(feature.api_ahead, {"id": "RDF", "wanted": True})
+  assert status == 200 and payload["ahead"] == [{"id": "RDF", "failed": ""}] and payload["requested"] == im.STOCK_ID
+  im.write_json(im.ahead_status_path(), {"model_id": "RDF", "phase": "downloading", "downloaded_bytes": 25, "total_bytes": 100, "started_at": 5})
+  row = call(feature.api_status)[1]["ahead"][0]
+  assert (row["phase"], row["fraction"], row["started_at"]) == ("downloading", .25, 5)
+  im.write_json(im.ahead_status_path(), {"model_id": "RDF", "phase": "error", "error_code": "deferred"})
+  row = call(feature.api_status)[1]["ahead"][0]
+  assert (row["phase"], row["fraction"], row["error_code"]) == ("error", None, "deferred")
+  im.set_ahead(rdf, "contract")
+  assert call(feature.api_status)[1]["ahead"][0]["failed"] == "contract"
+  assert call(feature.api_ahead, {"id": "RDF", "wanted": False})[1]["ahead"] == []
+
+
+@pytest.mark.parametrize("body", [{"id": "nope", "wanted": True}, {"id": im.STOCK_ID, "wanted": True}, {"id": "RDF", "wanted": 1}, {"id": "RDF"}, [], ValueError("x")])
+def test_a_wrong_wish_is_refused(feature, body):
+  assert call(feature.api_ahead, body)[0] == 400 and im.ahead() == {}
+
+
+def test_the_page_knows_which_models_are_ready(feature, monkeypatch, tmp_path):
+  monkeypatch.setattr(im, "MODELS_DIR", tmp_path)
+  (tmp_path / ".build_stamp").write_text("s")
+  rdf = im.find("RDF")
+  im.model_dir(rdf).mkdir(parents=True)
+  im.pkl_path(rdf).write_bytes(b"x")
+  im.write_json(im.compiled_path(rdf), {"sha256": rdf.sha256, "stamp": "s", "cameras": [[1344, 760]], "pkl_size": 1})
+  ready = {m["id"] for m in call(feature.api_status)[1]["models"] if m["prepared"]}
+  assert ready == {im.STOCK_ID, "RDF"}

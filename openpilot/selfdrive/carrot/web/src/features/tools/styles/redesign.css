@@ -259,6 +259,58 @@
   opacity: 0.4;
 }
 
+/* models that are being made ready before they are chosen */
+#pageTools .models-ahead {
+  display: grid;
+  gap: 10px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+#pageTools .models-ahead[hidden] {
+  display: none;
+}
+
+#pageTools .models-ahead li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+#pageTools .models-ahead div {
+  display: grid;
+  flex: 1 1 auto;
+  gap: 2px;
+  min-width: 0;
+}
+
+#pageTools .models-ahead b {
+  color: var(--tl-ink);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+#pageTools .models-ahead span {
+  color: var(--tl-ink3);
+  font-size: 13px;
+}
+
+#pageTools .models-ahead li.is-running span {
+  color: var(--tl-accent);
+}
+
+#pageTools .models-ahead li.is-failed span {
+  color: var(--tl-danger);
+}
+
+#pageTools .models-ahead button.btn {
+  flex: 0 0 auto;
+  min-height: 34px;
+  padding: 0 13px;
+  font-size: 13px;
+}
+
 /* model card: kicker, the model's name, its state, and a "바꾸기" pill that opens the model list */
 #pageTools .internal-model-card__top {
   display: flex;

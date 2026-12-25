@@ -36,6 +36,16 @@ def _request_compile_now() -> bool:
   return _parked_state.request_compile_now()
 
 
+def _ahead_work(key: str) -> dict[str, Any]:
+  status = im.read_json(im.ahead_status_path())
+  if status.get("model_id") != key:
+    return {}
+  done, total = status.get("downloaded_bytes"), status.get("total_bytes")
+  running = status.get("phase") == "downloading" and isinstance(done, int) and isinstance(total, int) and total > 0
+  return {"phase": status.get("phase"), "error_code": status.get("error_code"), "started_at": status.get("started_at"),
+          "fraction": min(1.0, max(0.0, done / total)) if running else None}
+
+
 def build_payload(params: Any | None = None) -> dict[str, Any]:
   requested = im.requested_model()
   status = im.read_json(im.status_path())
@@ -57,9 +67,11 @@ def build_payload(params: Any | None = None) -> dict[str, Any]:
     "ok": True,
     "models": [{
       "id": m.id, "name": m.name, "size": m.size, "stock": m.stock,
-      "recommended": m.recommended, "experimental": m.experimental,
+      "recommended": m.recommended, "experimental": m.experimental, "prepared": im.prepared(m),
     } for m in im.CATALOG],
     "requested": requested.id,
+    # asked for ahead of time and not compiled yet; what the manager does for one of them now
+    "ahead": [{"id": key, "failed": problem, **_ahead_work(key)} for key, problem in im.ahead().items()],
     "phase": "stock" if requested.stock else status.get("phase", "waiting"),
     "error_code": status.get("error_code") if not requested.stock else None,
     "detail": status.get("detail") if not requested.stock else None,
@@ -113,6 +125,19 @@ async def api_select(request: web.Request) -> web.Response:
   return web.json_response(build_payload(params))
 
 
+async def api_ahead(request: web.Request) -> web.Response:
+  """Have a model compiled before it is selected, or not any more. Nothing changes in how the comma drives."""
+  try:
+    body = await request.json()
+  except Exception:
+    return web.json_response({"ok": False, "error": "invalid json"}, status=400)
+  model = im.find(body.get("id") if isinstance(body, dict) else None)
+  if model is None or model.stock or not isinstance(body.get("wanted"), bool):
+    return web.json_response({"ok": False, "error": "unknown model"}, status=400)
+  im.set_ahead(model, "" if body["wanted"] else None)
+  return web.json_response(build_payload(_params()))
+
+
 async def api_compile_now(_request: web.Request) -> web.Response:
   """Stop the driving and driver-monitoring models while the car stays in P so the waiting compile gets their memory.
   openpilot cannot engage until the compile ends or the car leaves P (system/manager/parked.py)."""
@@ -129,4 +154,5 @@ async def api_compile_now(_request: web.Request) -> web.Response:
 def register(app: web.Application) -> None:
   app.router.add_get("/api/internal_model", api_status)
   app.router.add_post("/api/internal_model/select", api_select)
+  app.router.add_post("/api/internal_model/ahead", api_ahead)
   app.router.add_post("/api/internal_model/compile_now", api_compile_now)

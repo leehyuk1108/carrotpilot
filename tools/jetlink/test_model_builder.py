@@ -1,0 +1,516 @@
+"""Models that are made ready before the Jetson changes to them. No network, USB, Jetson or live settings."""
+import errno
+import hashlib
+import json
+import os
+from pathlib import Path
+import threading
+import time
+from types import SimpleNamespace as NS
+
+import pytest
+
+from openpilot.common import jetson_models as choices
+from openpilot.selfdrive.modeld.jetlink import builder as subject, orin, orin_download
+
+A, B, C = [m['sha'] for m in choices.MODELS.values() if m.get('comma') or 'export' in m][:3]
+PEER = {'protocol': 3, 'backend': 'trt', 'device': 'NVIDIA Orin', 'ssikssik_n16': 1, 'loaded': C}
+
+
+class Remote:
+  """build_model.py as the builder sees it"""
+
+  def __init__(self, car):
+    self.car, self.engines, self.calls, self.fail, self.during, self.here = car, {C}, [], {}, lambda action: None, None
+
+  def __call__(self, check):
+    if 'login' in self.fail:
+      raise subject.NoLogin('refused')
+    return NS(call=lambda *args, **more: self.call(check, *args, **more))
+
+  def call(self, check, action, sha=None, size=0, data=(), said=lambda value: None, timeout=0):
+    self.calls.append(action)
+    self.during(action)
+    check()
+    if action in self.fail:
+      raise subject.Failed(self.fail[action])
+    if action == 'receive':
+      self.file, self.here = b''.join(data), sha
+    elif action == 'watch':
+      said({'stage': 'build', 'fraction': .5})
+      check()
+    elif action == 'finish':
+      self.engines.add(sha)
+    return {'here': sha == self.here}
+
+
+@pytest.fixture
+def car(tmp_path, monkeypatch):
+  """A parked comma with a Jetson. Time passes only while something waits."""
+  car = NS(connected=True, parked=True, driving=False, network='wifi', now=1000., said=[], downloads=[], error=None, link={},
+           on_report=lambda: None)
+  for name in ('ROOT', 'FILES', 'MIRROR', 'WORK'):
+    monkeypatch.setattr(choices, name, tmp_path / name.lower())
+  monkeypatch.setattr(choices, 'connected', lambda: car.connected)
+  monkeypatch.setattr(choices, 'parked', lambda: car.parked)
+  monkeypatch.setattr(choices.jetlink_status, '_snapshot', lambda: (0, {}, car.link, {}))
+  monkeypatch.setattr(subject.shutil, 'disk_usage', lambda path: NS(total=100e9, free=90e9))
+  monkeypatch.setattr(subject.orin_download, 'mirror_url', lambda: None)
+
+  def model_file(row, check, report, mirror=None, cache=None):
+    path = cache / (row['sha'] + '.onnx')
+    if not path.is_file():
+      car.downloads.append(row['sha'])
+      for part in (0., .5, 1.):
+        report('download', part)
+        car.on_report()
+        check()
+      if car.error:
+        raise car.error
+      path.write_bytes(b'onnx of ' + row['sha'].encode())
+    report('verify', None)
+    return path
+
+  def sleep(seconds):
+    car.now += seconds
+
+  monkeypatch.setattr(subject.orin_download, 'model_file', model_file)
+  car.remote = Remote(car)
+  car.builder = subject.Builder(car.remote, clock=lambda: car.now, sleep=sleep, network=lambda: car.network, driving=lambda: car.driving)
+  say = car.builder.say
+
+  def record(stage, fraction=None):
+    say(stage, fraction)
+    car.now += 1  # Every report also asks whether to go on.
+    if car.said[-1:] != [stage]:
+      car.said.append(stage)
+  car.builder.say = record
+  car.file = lambda sha: choices.FILES / (sha + '.onnx')
+  choices.set_held([C])
+  return car
+
+
+def test_downloads_go_where_the_mirror_and_the_daemon_look():
+  assert choices.FILES == orin_download.CACHE  # orin_download also runs alone on the home server, so it has its own copy.
+
+
+def test_the_list_keeps_its_order_and_its_failures(car):
+  for sha in (B, A):
+    choices.set_ahead(sha)
+  choices.set_ahead(B, 'memory')
+  assert list(choices.ahead().items()) == [(B, 'memory'), (A, '')] and choices.jobs() == [(A, None)]
+  choices.set_ahead(B)  # again
+  assert choices.jobs() == [(B, None), (A, None)]
+  choices.set_ahead(B, None)
+  choices.set_ahead(A, None)
+  assert choices.ahead() == {} and not (choices.ROOT / 'ahead').exists()
+  with pytest.raises(ValueError):
+    choices.set_ahead('f' * 64)
+  (choices.ROOT / 'ahead').write_text('[broken')
+  assert choices.ahead() == {}
+
+
+def test_a_model_of_the_list_is_downloaded_in_a_drive_and_built_in_park(car):
+  car.connected = car.parked = False
+  car.driving = True
+  choices.set_ahead(A)
+  assert choices.builder_wanted()
+  before = car.now
+  car.builder.step()
+  assert car.file(A).is_file() and car.remote.calls == [] and choices.ahead() == {A: ''}
+  assert car.now - before > choices.MODELS[A]['size'] / subject.DRIVING_RATE * .9  # slowly
+  assert choices.next_job() == (None, None)
+  assert choices.web_status()['ahead'] == [{'sha': A, 'failed': '', 'here': True}]
+  car.connected = True
+  assert choices.next_job() == (None, None)
+  car.parked, car.driving = True, False
+  assert choices.builder_wanted()
+  car.builder.step()
+  assert car.remote.calls == ['here', 'receive', 'start', 'watch', 'finish'] and car.remote.file == b'onnx of ' + A.encode()
+  assert choices.held() == [C, A] and choices.ahead() == {} and not car.file(A).exists()
+  assert car.downloads == [A] and choices.next_job() == (None, None)
+  car.builder.step()
+  assert car.builder.shown is None
+
+
+def test_the_choice_is_made_ready_first_and_keeps_its_file(car):
+  choices.set_ahead(B)
+  choices.schedule(A)
+  request = choices.read('requested')
+  assert choices.jobs() == [(A, request), (B, None)]
+  car.builder.step()
+  assert choices.held() == [C, A] and car.file(A).is_file() and choices.selection()[1] == request  # The daemon still has to load it.
+  assert json.loads(choices.WORK.read_text())['request'] == request['id']
+  assert choices.jobs() == [(B, None)]
+
+
+def test_an_engine_that_is_already_there_needs_nothing(car):
+  choices.set_ahead(C)
+  choices.schedule(C)
+  assert choices.jobs() == [] and not choices.builder_wanted() and choices.web_status()['ahead'] == []
+
+
+def test_nothing_is_downloaded_for_a_choice_before_a_jetson_says_that_it_lacks_it(car):
+  car.connected = False
+  choices.schedule(A)
+  assert choices.next_job() == (None, None) and not choices.builder_wanted()
+  car.connected = True
+  assert choices.next_job()[0] == A
+
+
+def test_a_download_goes_on_when_the_jetson_goes_off(car, monkeypatch):
+  choices.schedule(A)
+
+  def off():
+    car.connected = False
+    assert choices.builder_wanted()
+  car.on_report = off
+  car.builder.step()
+  assert car.file(A).is_file() and not choices.builder_wanted()
+
+
+@pytest.mark.parametrize('same', [False, True])
+def test_a_choice_made_meanwhile(car, same):
+  choices.set_ahead(A)
+  sha = A if same else B
+  car.on_report = lambda: choices.selection()[1] or choices.schedule(sha)
+  car.builder.step()
+  if same:  # goes on, and the daemon sees that it is the one it waits for
+    assert car.downloads == [A] and car.builder.shown['request'] == choices.read('requested')['id'] and car.file(A).is_file()
+    assert A in choices.held()
+  else:
+    assert car.downloads == [A] and car.remote.calls == [] and choices.ahead() == {A: ''}
+    car.builder.step()
+    assert car.downloads == [A, B] and B in choices.held()
+
+
+@pytest.mark.parametrize('why', ['park', 'cable', 'removed'])
+@pytest.mark.parametrize('when', ['receive', 'start', 'watch'])
+def test_it_ends_at_once(car, why, when):
+  def happen(action):
+    if action == when:
+      if why == 'park':
+        car.parked = False
+      elif why == 'cable':
+        car.connected = False
+      else:
+        choices.set_ahead(A, None)
+        car.now += 1
+  choices.set_ahead(A)
+  car.remote.during = happen
+  car.builder.step()
+  assert car.remote.calls[-1] == when and A not in choices.held()
+  assert choices.ahead() == ({} if why == 'removed' else {A: ''}) and car.file(A).is_file()
+  assert not choices.builder_wanted()
+  if when != 'receive' and why != 'removed':  # The next time it need not be sent again.
+    car.connected = car.parked = True
+    car.remote.during = lambda action: None
+    car.builder.step()
+    assert car.remote.calls.count('receive') == 1 and A in choices.held() and car.downloads == [A]
+
+
+@pytest.mark.parametrize('chosen', [False, True])
+@pytest.mark.parametrize('action,stage', [('receive', 'disk'), ('start', 'memory'), ('finish', 'build')])
+def test_a_failure_is_shown_and_not_repeated(car, chosen, action, stage):
+  choices.schedule(A) if chosen else choices.set_ahead(A)
+  car.remote.fail = {action: stage}
+  car.builder.step()
+  status = choices.web_status()
+  if chosen:
+    assert (status['failed'], status['failure'], status['pending']) == (A, stage, None)
+  else:
+    assert status['ahead'] == [{'sha': A, 'failed': stage, 'here': True}]
+  assert not choices.builder_wanted()
+
+
+def test_a_failure_never_marks_a_newer_choice(car):
+  choices.schedule(A)
+
+  def change(action):
+    if action == 'finish':
+      choices.schedule(B)
+  car.remote.during, car.remote.fail = change, {'finish': 'build'}
+  car.builder.job = choices.next_job()
+  with pytest.raises((subject.Failed, subject.Stopped)):
+    car.builder.make()
+  car.builder.failed('build', 'x')
+  assert choices.selection()[1]['sha'] == B
+
+
+def test_no_room_on_the_comma(car, monkeypatch):
+  monkeypatch.setattr(subject.shutil, 'disk_usage', lambda path: NS(total=100e9, free=2e9))
+  choices.set_ahead(A)
+  car.builder.step()
+  assert car.downloads == [] and choices.ahead() == {A: 'space'}
+
+
+def test_a_broken_download_is_tried_three_times_with_pauses(car):
+  car.error = OSError(errno.ENETUNREACH, 'no route')
+  choices.set_ahead(A)
+  before = car.now
+  for _ in range(5):
+    car.builder.step()
+  assert car.downloads == [A] * 3 and choices.ahead() == {A: 'download'} and car.now - before > 180
+  assert 'pause' in car.said
+
+
+def test_it_waits_for_the_internet(car):
+  car.network = 'none'
+  choices.set_ahead(A)
+  wait = car.builder.wait
+
+  def online(stage, seconds):
+    wait(stage, seconds)
+    car.network = 'wifi'
+  car.builder.wait = online
+  car.builder.step()
+  assert car.said[:2] == ['check', 'offline'] and A in choices.held()
+
+
+@pytest.mark.parametrize('chosen', [False, True])
+def test_without_a_login_the_server_builds_the_choice(car, chosen):
+  choices.schedule(A) if chosen else choices.set_ahead(A)
+  car.remote.fail = {'login': True}
+  car.builder.step()
+  car.builder.step()
+  wait, seen = car.builder.wait, []
+
+  def leave(stage, seconds):
+    if stage != 'pause':
+      seen.append(stage)
+      wait(stage, seconds)
+      if chosen:
+        assert not orin.Builder().has(choices.read('requested'))
+      car.parked = len(seen) < 3
+  car.builder.wait = leave
+  car.builder.step()
+  assert seen == ['server' if chosen else 'login'] * 3 and car.downloads == [A]
+  assert (choices.selection()[1] is not None) if chosen else choices.ahead() == {A: ''}
+
+
+def test_it_keeps_off_while_the_server_prepares_a_model(car):
+  choices.set_ahead(A)
+  car.link = {'state': 'loading', 'preparation': {'stage': 'load'}}
+  car.builder.step()
+  assert car.remote.calls == car.downloads == []
+  car.link['preparation']['stage'] = 'waiting'
+  car.builder.step()
+  assert A in choices.held()
+
+
+# ---- The daemon's side
+
+def test_the_daemon_leaves_a_choice_to_the_builder(car, monkeypatch):
+  now = [100.]
+  monkeypatch.setattr(orin.time, 'monotonic', lambda: now[0])
+  waiting = orin.Builder()
+  monkeypatch.setattr(orin, 'builder', waiting)
+  choices.schedule(A)
+  request = choices.read('requested')
+  assert waiting.has(request) and not orin.needs_switch()
+  assert not waiting.has(request, [A])
+  for _ in range(200):  # As long as it says what it does
+    now[0] += 1
+    choices.WORK.write_text(json.dumps({'sha': A, 'request': request['id'], 'stage': 'build', 'updated': now[0]}))
+    assert waiting.has(request)
+  for _ in range(24):
+    now[0] += 1
+    assert waiting.has(request)
+  for _ in range(2):
+    now[0] += 4
+    waiting.has(request)
+  assert not waiting.has(request) and orin.needs_switch()  # It died: the old way.
+  now[0] += 30
+  assert waiting.has(request)  # Not asked for a while, because the car drove. The builder gets its time again.
+  choices.set_held([A], more=True)
+  assert not waiting.has(request) and orin.needs_switch()
+  choices.set_held([])  # A server that does not know the new engine after all must not send the two in circles.
+  assert not waiting.has(request) and orin.needs_switch()
+  choices.schedule(B)
+  assert waiting.has(choices.read('requested'))
+
+
+def test_the_present_model_is_loaded_while_the_choice_is_made_ready(car, monkeypatch):
+  monkeypatch.setattr(orin.builder, 'has', lambda request, known=(): request['sha'] not in known)
+  request = choices.schedule(C) or choices.read('requested')
+  choices.approve(request, 'x')
+  choices.schedule(A)
+  peer = orin.wait_for_choice(NS(state=lambda: {'loaded': C}), PEER, lambda: True, lambda *a: pytest.fail('waited'))
+  assert peer['loaded'] == C and choices.selection()[1]['sha'] == A
+  assert not orin.needs_switch()
+
+
+# ---- Files that two programs use
+
+def test_one_download_at_a_time_and_no_leftovers(car):
+  left = choices.FILES / 'tmpleft'
+  left.mkdir(parents=True)
+  (left / 'part').write_bytes(b'x')
+  order, inside = [], threading.Event()
+
+  def other():
+    inside.wait(5)
+    with choices.download_lock(lambda: order.append('asked') if 'asked' not in order else None):
+      order.append('second')
+  thread = threading.Thread(target=other)
+  thread.start()
+  with choices.download_lock(lambda: None):
+    assert not left.exists()
+    inside.set()
+    time.sleep(.3)
+    order.append('first')
+  thread.join(5)
+  assert order == ['asked', 'first', 'second']
+
+
+def test_only_a_fresh_report_counts(car):
+  choices.WORK.write_text(json.dumps({'sha': A, 'request': None, 'stage': 'download', 'fraction': .2, 'updated': time.monotonic()}))
+  assert choices.web_status()['work'] == {'sha': A, 'stage': 'download', 'fraction': .2}
+  now = time.monotonic()
+  for value in ({'sha': A, 'updated': now - 6}, {'sha': A, 'updated': now + 60}, {'sha': 'x', 'updated': now}, {'sha': A}, []):
+    choices.WORK.write_text(json.dumps(value))
+    assert choices.work() == {} and choices.web_status()['work'] is None
+
+
+# ---- The program on the Jetson, for real except for its server and systemd
+
+BINARY = """#!/bin/sh
+sleep .2; echo "I main: parse 100.0%"; echo "I main: build 50.00%"
+while [ -e {root}/hold ]; do sleep .05; done
+[ -e {root}/broken ] && echo "ERROR out of memory" && exit 1
+name=$(basename "$2" | cut -c1-16).trt10.3.0.Orin-sm87
+mkdir -p "$6/engines"; echo plan > "$6/engines/$name.plan"; echo '{{}}' > "$6/engines/$name.json"; echo more >> "$6/engines/timing.trt10.cache"
+"""
+SYSTEMCTL = """#!/bin/sh
+case "$1" in
+  is-active) kill -0 $(cat {root}/pid) 2>/dev/null;;
+  stop) kill $(cat {root}/pid) 2>/dev/null; rm -f {root}/pid; echo stop >> {root}/did;;
+  restart) echo restart >> {root}/did; [ -e {root}/leaky ] || echo "MemAvailable: 6000000 kB" > {root}/meminfo;;
+esac
+"""
+RUN = """#!/bin/sh
+echo "$*" >> {root}/did
+while :; do case "$1" in --quiet|--property=*) shift;; --unit) shift 2;; *) break;; esac; done
+"$@" > {root}/data/jetlink-build/log 2>&1 & echo $! > {root}/pid
+"""
+
+
+@pytest.fixture
+def jetson(tmp_path, monkeypatch):
+  root, tools = tmp_path / 'jetson', tmp_path / 'bin'
+  for folder in (root / 'data/jetlink/engines', root / 'data/jetlink/models', tools):
+    folder.mkdir(parents=True)
+  (root / 'meminfo').write_text('MemTotal: 7600000 kB\nMemAvailable: 6000000 kB\n')
+  (root / 'data/jetlink/engines/timing.trt10.cache').write_text('old\n')
+  for name, text in {'sudo': '#!/bin/sh\nshift\nexec "$@"\n', 'systemctl': SYSTEMCTL, 'systemd-run': RUN, 'server': BINARY}.items():
+    (tools / name).write_text(text.replace('{root}', str(root)).replace('{{}}', '{}'))
+    (tools / name).chmod(0o755)
+  text = subject.PROGRAM.read_text()
+  for old, new in {'/mnt/data/jetlink': f'{root}/data/jetlink', '/opt/jetlink/current/bin/jetlink-server': f'{tools}/server',
+                   '/proc/meminfo': f'{root}/meminfo', '/run/hl-model-build': f'{root}/hl-model-build', 'time.sleep(10)': 'time.sleep(0)'}.items():
+    assert old in text
+    text = text.replace(old, new)
+  program = tmp_path / 'build_model.py'
+  program.write_text(text)
+  monkeypatch.setattr(subject, 'PROGRAM', program)
+  # Like ssh: what is killed here is not the program there. That sees its input close.
+  command = ['/usr/bin/env', f'PATH={tools}:{os.environ["PATH"]}', '/bin/sh', '-c', 'eval "$0"; exit $?']
+  data = os.urandom(3 << 20)
+  return NS(root=root, data=data, sha=hashlib.sha256(data).hexdigest(), cache=root / 'data/jetlink', work=root / 'data/jetlink-build',
+            did=lambda: (root / 'did').read_text() if (root / 'did').exists() else '',
+            connect=lambda check=lambda: None: subject.Jetson(check, lambda state: (None, command)))
+
+
+def test_a_model_is_built_beside_the_server(jetson):
+  link, said = jetson.connect(), []
+  assert link.call('here', jetson.sha) == {'ok': True, 'here': False}
+  link.call('receive', jetson.sha, len(jetson.data), data=[jetson.data[:1 << 20], jetson.data[1 << 20:]])
+  assert link.call('here', jetson.sha) == {'ok': True, 'here': True}
+  link.call('start', jetson.sha)
+  link.call('watch', said=said.append)
+  assert {'stage': 'build', 'fraction': .5} in said or said == [{'stage': 'parse', 'fraction': None}]
+  assert not list(jetson.cache.rglob('*.json'))
+  link.call('finish', jetson.sha)
+  name = jetson.sha[:16] + '.trt10.3.0.Orin-sm87'
+  assert sorted(p.name for p in (jetson.cache / 'engines').iterdir()) == sorted([name + '.json', name + '.plan', 'timing.trt10.cache'])
+  assert (jetson.cache / 'engines/timing.trt10.cache').read_text() == 'old\nmore\n'
+  assert (jetson.cache / f'models/{jetson.sha[:16]}.onnx').read_bytes() == jetson.data and not jetson.work.exists()
+  assert '--property=LimitCORE=1' in jetson.did() and '--property=OOMScoreAdjust=1000' in jetson.did() and 'restart' not in jetson.did()
+
+
+def test_a_damaged_upload_is_not_used(jetson):
+  link = jetson.connect()
+  with pytest.raises(subject.Failed) as error:
+    link.call('receive', jetson.sha, len(jetson.data), data=[jetson.data[:-1] + b'!'])
+  assert error.value.stage == ('upload' if jetson.data[-1:] != b'!' else '')
+  with pytest.raises(subject.Failed) as error:
+    link.call('start', jetson.sha)
+  assert error.value.stage == 'upload' and not list((jetson.work / 'models').iterdir())
+
+
+def test_the_build_ends_with_the_connection(jetson):
+  (jetson.root / 'hold').touch()
+  link = jetson.connect()
+  link.call('receive', jetson.sha, len(jetson.data), data=[jetson.data])
+  link.call('start', jetson.sha)
+  seen = []
+
+  def check():
+    if seen:
+      raise subject.Stopped
+  with pytest.raises(subject.Stopped):
+    jetson.connect(check).call('watch', said=seen.append)
+  end = time.monotonic() + 10
+  while 'stop' not in jetson.did().split('build')[-1] and time.monotonic() < end:
+    time.sleep(.05)
+  assert not (jetson.root / 'pid').exists()
+  with pytest.raises(subject.Failed) as error:
+    link.call('finish', jetson.sha)
+  assert error.value.stage == 'build' and not list(jetson.cache.rglob('*.json')) and link.call('here', jetson.sha)['here']
+
+
+def test_a_failed_build_says_why(jetson):
+  (jetson.root / 'broken').touch()
+  link = jetson.connect()
+  link.call('receive', jetson.sha, len(jetson.data), data=[jetson.data])
+  link.call('start', jetson.sha)
+  link.call('watch')
+  with pytest.raises(subject.Failed, match='out of memory') as error:
+    link.call('finish', jetson.sha)
+  assert error.value.stage == 'build'
+
+
+@pytest.mark.parametrize('leaky', [False, True])
+def test_a_server_that_grew_is_restarted_once(jetson, leaky):
+  """The first call is cut off by the restart, as the link goes with it."""
+  (jetson.root / 'meminfo').write_text('MemAvailable: 1500000 kB\n')
+  if leaky:
+    (jetson.root / 'leaky').touch()
+  link = jetson.connect()
+  link.call('receive', jetson.sha, len(jetson.data), data=[jetson.data])
+  for _ in range(3):
+    if leaky:
+      with pytest.raises(subject.Failed) as error:
+        link.call('start', jetson.sha)
+      assert error.value.stage == 'memory'
+    else:
+      link.call('start', jetson.sha)
+  assert jetson.did().split().count('restart') == 1
+
+
+def test_no_answer_is_not_a_failure_of_the_model(jetson, monkeypatch):
+  (jetson.root.parent / 'bin/sudo').write_text('#!/bin/sh\nexit 1\n')
+  with pytest.raises(subject.NoLogin):
+    jetson.connect().call('here', jetson.sha)
+
+  def refuse(state):
+    raise RuntimeError('not paired')
+  with pytest.raises(subject.NoLogin):
+    subject.Jetson(lambda: None, refuse)
+
+
+def test_the_program_runs_on_the_python_of_the_jetson():
+  source = subject.PROGRAM.read_text()
+  compile(source, 'build_model.py', 'exec')
+  assert 'openpilot' not in source.split('import contextlib', 1)[1] and Path(subject.PROGRAM).name == 'build_model.py'
+  assert len(source.encode()) < 100_000  # It is one argument of a command: Linux allows 128 KiB.

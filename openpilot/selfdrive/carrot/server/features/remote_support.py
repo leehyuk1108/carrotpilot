@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[5]
 HELPER = ROOT / 'tools/jetlink/remote_support.py'
 NETWORKS = tuple(ipaddress.ip_network(value) for value in ('127.0.0.0/8', '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'))
 TAILNETS = (ipaddress.ip_network('100.64.0.0/10'), ipaddress.ip_network('fd7a:115c:a1e0::/48'))
-JETSON_ACTIONS = {'jetson-check', 'jetson-settings', 'jetson-model'}
+JETSON_ACTIONS = {'jetson-check', 'jetson-settings', 'jetson-model', 'jetson-model-ahead'}
 ACTIONS = {'install', 'login', 'switch-account', 'network-on', 'network-off',
            'key-preview', 'add-key', 'remove-key'} | JETSON_ACTIONS
 STATE_KEY = 'hl_remote_support'
@@ -203,6 +203,18 @@ async def action(request):
       raise web.HTTPBadRequest(text='Unknown Jetson model.') from None
     except OSError:
       return response({'ok': False, 'error': '젯슨 모델 선택을 저장할 수 없습니다.'}, 503)
+  if name == 'jetson-model-ahead':
+    if set(body) != {'sha', 'wanted'} or type(body['wanted']) is not bool or not isinstance(body['sha'], str):
+      raise web.HTTPBadRequest(text='Expected a Jetson model hash and whether it is wanted.')
+    if body['wanted'] and not jetson_models.obtainable(body['sha']):
+      return response({'ok': False, 'error': '이 콤마에서 받을 수 있는 서버가 없는 모델입니다.'}, 409)
+    try:
+      await asyncio.to_thread(jetson_models.set_ahead, body['sha'], '' if body['wanted'] else None)
+      return response({'ok': True, 'selection': jetson_models.web_status()}, 202)
+    except ValueError:
+      raise web.HTTPBadRequest(text='Unknown Jetson model.') from None
+    except OSError:
+      return response({'ok': False, 'error': '젯슨 모델 목록을 저장할 수 없습니다.'}, 503)
   state.operation = {'state': 'running', 'action': name}
   state.task = asyncio.create_task(state.run(name, body))
   return response({'ok': True, 'operation': state.operation}, 202)

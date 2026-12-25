@@ -249,7 +249,7 @@ def filter_egpu_status(payload: dict) -> dict:
 
 _INTERNAL_MODEL_FIELDS = ("ok", "requested", "phase", "downloaded_bytes", "total_bytes", "progress", "started_at",
                           "updated_at", "active", "in_use", "onroad", "engaged", "live_switch", "can_select")
-_INTERNAL_MODEL_ENTRY_FIELDS = ("id", "name", "size", "stock", "recommended", "experimental")
+_INTERNAL_MODEL_ENTRY_FIELDS = ("id", "name", "size", "stock", "recommended", "experimental", "prepared")
 
 
 def filter_internal_model_status(payload: dict) -> dict:

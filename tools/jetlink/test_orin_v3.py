@@ -31,6 +31,9 @@ manager_allows_setup = choices.parked
 def isolated(tmp_path, monkeypatch):
   monkeypatch.setattr(choices, 'ROOT', tmp_path / 'choice')
   monkeypatch.setattr(choices, 'MIRROR', tmp_path / 'mirror')
+  monkeypatch.setattr(choices, 'FILES', tmp_path / 'cache')
+  monkeypatch.setattr(choices, 'WORK', tmp_path / 'work.json')
+  monkeypatch.setattr(orin.builder, 'has', lambda *_: False)  # What the server prepares itself. test_model_builder.py has the rest.
   monkeypatch.setattr(orin_download, 'CACHE', tmp_path / 'cache')
   monkeypatch.setattr(orin_download, 'mirror_url', lambda: None)
   monkeypatch.setattr(choices, 'parked', lambda: True)
@@ -464,15 +467,17 @@ def test_web_distinguishes_approval_from_active_and_clears_stale(monkeypatch):
 
 def test_web_lists_engines_held_by_the_connected_jetson(monkeypatch):
   sha, gone = NAV[0].sha256, next(k for k, m in choices.MODELS.items() if m['name'] == 'LS2 Nav L10B')
-  link = {'transport': 'usb', 'state': 'ready', 'sha256': sha, 'peer': dict(PEER, cached_models=[gone, 'f' * 64, None])}
+  link = {'transport': 'usb', 'state': 'ready', 'sha256': sha, 'peer': PEER}
   monkeypatch.setattr(choices.jetlink_status, '_snapshot', lambda: (0, {}, link, {}))
+  choices.set_held(orin.cached(dict(PEER, cached_models=[gone, 'f' * 64, None])))  # The daemon does this when it connects.
   assert choices.web_status()['cached'] == [gone, sha] and choices.obtainable(gone)
   assert [m['name'] for m in choices.MODELS.values() if m.get('unavailable')] == ['N16 KR v5', 'LS2 Nav L10B']
-  link['peer'] = dict(PEER, cached_models='broken')
-  assert choices.web_status()['cached'] == [sha]
-  assert not choices.obtainable(gone) and choices.obtainable(sha)
-  link['state'] = 'retrying'
-  assert choices.web_status()['cached'] == []
+  link['state'] = 'retrying'  # The one that was connected last still has it.
+  assert choices.web_status()['cached'] == [gone]
+  link['state'] = 'ready'
+  choices.set_held(orin.cached(dict(PEER, cached_models='broken')))
+  assert choices.web_status()['cached'] == [sha] and not choices.obtainable(gone)
+  assert all(choices.obtainable(m['sha']) for m in choices.MODELS.values() if not choices.missing(m))
 
 
 @pytest.mark.parametrize('fault', ['stale', 'nan', 'contract'])

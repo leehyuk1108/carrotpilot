@@ -445,9 +445,9 @@ def car_parked():
 def compiling():
   """A driving model is being compiled. Making room for the SSD would end that."""
   from openpilot.selfdrive.modeld import internal_model as model
-  value = model.read_json(model.status_path())
   # Written once, when it starts, and with the wall clock.
-  return value.get('phase') == 'compiling' and abs(time.time() - value.get('updated_at', 0)) < 3600  # noqa: TID251
+  return any(value.get('phase') == 'compiling' and abs(time.time() - value.get('updated_at', 0)) < 3600  # noqa: TID251
+             for value in map(model.read_json, (model.status_path(), model.ahead_status_path())))
 
 
 class Car:
