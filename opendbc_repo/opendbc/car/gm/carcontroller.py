@@ -19,6 +19,7 @@ from opendbc.car.gm.values import ASCM_INT_CAR, BOLT_CLUSTER_CAR, MALIBU_CLUSTER
 from opendbc.car.gm.stock_fcw import stock_fcw_replay_supported
 from opendbc.car.gm.manual_auto_hold import manual_hold_supported
 from opendbc.car.gm.bolt_acc_pedal import BoltAccPedalLongController, supports_bolt_acc_pedal_friction_experiment
+from opendbc.car.gm.bolt_cc_paddle import BoltCcRegenPaddle
 from opendbc.car.gm.traverse_pedal import TraversePedalTap, create_traverse_pedal_command, pedal_healthy, \
   supports_traverse_pedal, tap_command, tap_strength
 from opendbc.car.gm.gas_brake_hysteresis import GasBrakeHysteresis, has_gas_brake_step
@@ -222,6 +223,9 @@ class CarController(CarControllerBase):
     self.apply_brake = 0
     self.last_sent_brake = 0  # friction brake in the last 0x315 sent (the stopping brake rises from it)
     self.bolt_gas_only = False  # the Bolt's camera long is dropping the friction brake under gas (BOLT_GAS_ONLY_*)
+    # Bolt No-ACC with pedal: the regen paddle, only when the panda has the BOLT_CC_PEDAL path (bolt_cc_paddle.py)
+    self.bolt_cc_paddle = BoltCcRegenPaddle() if CP.carFingerprint in CC_REGEN_PADDLE_CAR and CP.safetyConfigs and \
+      CP.safetyConfigs[0].safetyParam & GMSafetyFlags.BOLT_CC_PEDAL else None
     # Engine camera-ACC / SDGM cars under openpilot long (user report 2026-11-26, Traverse): the end of a stop stepped
     # the brake up (41 -> 52, entering stopping) and down (52 -> 40, in the instant the car stopped). The Malibus are
     # engine cars too (user request 2026-11-26: the ASCM harness with a SASCM, and the gateway Malibu); their hold is
@@ -910,9 +914,14 @@ class CarController(CarControllerBase):
             # Only the tap ever presses this pedal, with its own channel layout (E, D = 2 E; traverse_pedal.py)
             can_sends.append(create_traverse_pedal_command(*traverse_pedal_cmd, self.pedal_counter))
           else:
+            if self.bolt_cc_paddle is not None:
+              paddle_frames, paddle_pressed = self.bolt_cc_paddle.update(
+                self.packer_pt, CanBus.POWERTRAIN, self.CP, CC.enabled, CC.longActive, CS.out.gearShifter,
+                CS.out.regenBraking, CS.out.vEgo, actuators.accel)
+              if paddle_pressed:
+                interceptor_gas_cmd = 0.  # no gas while openpilot holds the paddle
+              can_sends.extend(paddle_frames)
             can_sends.append(create_gas_interceptor_command(self.packer_pt, interceptor_gas_cmd, pedal_idx))
-          if self.CP.carFingerprint in CC_REGEN_PADDLE_CAR and press_regen_paddle:
-            can_sends.append(gmcan.create_regen_paddle_command(self.packer_pt, CanBus.POWERTRAIN))
         if self.CP.carFingerprint not in CC_ONLY_CAR:
           at_full_stop = CC.longActive and CS.out.standstill
           near_stop = CC.longActive and (abs(CS.out.vEgo) < self.params.NEAR_STOP_BRAKE_PHASE)

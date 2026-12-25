@@ -165,6 +165,10 @@ class GMSafetyFlags(IntFlag):
   # HW_ASCM_INT on a car without ECMAcceleratorPos (StarPilot's FORCE_BRAKE_C9 there): brake from 0xC9 and the RX checks
   # take EBCMBrakePedalPosition (0xF1) instead of 0xBE
   ASCM_INT_C9_BRAKE = 8192
+  # Bolt No-ACC with a comma pedal (CHEVROLET_BOLT_CC + PEDAL_LONG): the panda also allows the regen paddle (0xBD) and
+  # PRNDL2 (0x1F5), sent right after the stock frames like BOLT_ACC_PEDAL's. Without it the panda drops every paddle
+  # frame of this car, so openpilot could only slow it by lifting the pedal.
+  BOLT_CC_PEDAL = 16384
 
 @dataclass
 class GMCarDocs(CarDocs):
