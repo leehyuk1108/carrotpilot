@@ -5,9 +5,8 @@ from types import SimpleNamespace as NS
 
 import pytest
 
-from openpilot.selfdrive.carrot.b1_alerts import Inputs
-from openpilot.selfdrive.carrot.b1_remote import CarState
-from openpilot.selfdrive.carrot.parking_floor import FloorCounter, ParkingFloor, floors
+from openpilot.selfdrive.carrot import obd_control, parking_floor
+from openpilot.selfdrive.carrot.parking_floor import FloorCounter, Motion, ParkingFloor, Store, b1_alerts_counts, floors, parked
 
 DEG = 9.0
 
@@ -99,34 +98,42 @@ class Road:
   def onroad(self):
     return self.on
 
-  def motion(self):
+  def read(self):
     return self.now
 
 
-def test_the_floor_is_kept_and_forgotten_with_the_drive(tmp_path):
-  road, t = Road(), [0.0]
-  car = CarState(tmp_path / 'car.json')
-  floor = ParkingFloor(road, car, clock=lambda: t[0], wall=lambda: 1798020126.0)
-
-  def go(seconds, *now):
-    road.now = now
+def underground(road, floor, t):
+  """시동을 켜고 길에서 지하 1층으로 내려가 시동을 끈다."""
+  road.on = True
+  for seconds, *now in ((20, 10.0, 0.0, True), (9, 4.0, -DEG, False), (5, 4.0, 0.0, False)):
+    road.now = tuple(now)
     for _ in range(round(seconds / 0.1)):
       t[0] += 0.1
-      floor.tick()
+      floor.step(lambda s: None)
 
-  assert floor.tick() == 1.0 and car.floor is None
-  road.on = True
-  go(20, 10.0, 0.0, True)
-  go(9, 4.0, -DEG, False)
-  go(5, 4.0, 0.0, False)
-  assert floor.tick() == 0.1 and car.floor is None
+
+def test_the_floor_is_kept_and_forgotten_with_the_drive(tmp_path):
+  road, t, store, said = Road(), [0.0], Store(tmp_path / 'floor.json'), []
+  floor = ParkingFloor(road, store, clock=lambda: t[0], wall=lambda: 1798020126.0)
+  assert floor.step(said.append) == 1.0 and store.load() is None and parked(store) is None
+  underground(road, floor, t)
+  assert floor.step(said.append) == 0.1 and store.load() is None and not said
   road.on = False
-  assert floor.tick() == 1.0 and car.floor == {'level': -1, 'at': 1798020126000}
-  again = CarState(tmp_path / 'car.json')
-  assert again.floor == car.floor and ParkingFloor(road, again).counter.base == -1   # 콤마를 다시 켜도 안다
+  assert floor.step(said.append) == 1.0 and parked(store) == {'level': -1, 'at': 1798020126000} and len(said) == 1
+  assert ParkingFloor(road, store).counter.base == -1   # 콤마를 다시 켜도 안다
   road.on = True
-  floor.tick()
-  assert CarState(tmp_path / 'car.json').floor is None   # 달리다 콤마가 꺼지면 옛 층을 보이지 않는다
+  floor.step(said.append)
+  assert store.load() is None and ParkingFloor(road, store).counter.base is None   # 달리다 콤마가 꺼지면 옛 층을 보이지 않는다
+
+
+def test_only_a_basement_is_told_to_the_phone(tmp_path):
+  store = Store(tmp_path / 'floor.json')
+  for level, told in ((-3, True), (0, False), (2, False)):
+    store.save({'level': level, 'at': 5})
+    assert parked(store) == ({'level': level, 'at': 5} if told else None)
+  for broken in ('', 'null', '[]', '{"level": "x", "at": 1}', '{"level": -1}'):
+    store.path.write_text(broken)
+    assert parked(store) is None
 
 
 def test_a_failure_does_not_stop_the_watch(tmp_path):
@@ -139,25 +146,82 @@ def test_a_failure_does_not_stop_the_watch(tmp_path):
       raise asyncio.CancelledError
 
   with pytest.raises(asyncio.CancelledError):
-    asyncio.run(ParkingFloor(road, CarState(tmp_path / 'car.json')).watch(said.append, nap))
+    asyncio.run(ParkingFloor(road, Store(tmp_path / 'floor.json')).watch(said.append, nap))
   assert naps == [1.0] * 3 and said == ['parking_floor: ZeroDivisionError'] * 3
 
 
-def test_motion_reads_speed_tilt_and_a_trustworthy_fix():
-  class SM(dict):
-    def __init__(self, gear='drive', pose=(0.0, -0.139626, 0.0), fix=True, off=3.0):
-      gps = NS(hasFix=fix, horizontalAccuracy=off)
-      super().__init__(carState=NS(vEgo=3.0, gearShifter=gear), carControl=NS(orientationNED=pose), gpsLocationExternal=gps,
-                       gpsLocation=NS(hasFix=False, horizontalAccuracy=0.0))
-      self.alive, self.recv_frame = dict.fromkeys(self, True), dict.fromkeys(self, 1)
+class SM(dict):
+  def __init__(self, gear='drive', pose=(0.0, -0.139626, 0.0), fix=True, off=3.0, started=True):
+    super().__init__(carState=NS(vEgo=3.0, gearShifter=gear), carControl=NS(orientationNED=pose), deviceState=NS(started=started),
+                     gpsLocationExternal=NS(hasFix=fix, horizontalAccuracy=off), gpsLocation=NS(hasFix=False, horizontalAccuracy=0.0))
+    self.alive, self.recv_frame = dict.fromkeys(self, True), dict.fromkeys(self, 1)
 
-  inputs = Inputs.__new__(Inputs)
-  inputs.sm = SM()
-  assert inputs.motion() == (3.0, pytest.approx(-8, abs=1e-3), True)
-  inputs.sm = SM('reverse', fix=False)
-  assert inputs.motion() == (-3.0, pytest.approx(-8, abs=1e-3), False)
-  inputs.sm = SM(pose=(), off=400.0)
-  assert inputs.motion() == (3.0, None, False)
-  inputs.sm = SM()
-  inputs.sm.alive['carControl'] = False
-  assert inputs.motion()[1] is None
+  def update(self, ms):
+    pass
+
+
+def test_motion_reads_speed_tilt_and_a_trustworthy_fix():
+  assert Motion(SM()).read() == (3.0, pytest.approx(-8, abs=1e-3), True)
+  assert Motion(SM('reverse', fix=False)).read() == (-3.0, pytest.approx(-8, abs=1e-3), False)
+  assert Motion(SM(pose=(), off=400.0)).read() == (3.0, None, False)
+  stale = SM()
+  stale.alive['carControl'] = False
+  assert Motion(stale).read()[1] is None
+  stale.recv_frame['deviceState'] = 0
+  assert Motion(SM()).onroad() is True and Motion(SM(started=False)).onroad() is False and Motion(stale).onroad() is None
+
+
+@pytest.mark.parametrize('key, dongle, car, there', [
+  (True, False, 'CHEVROLET_TRAVERSE', True), (False, True, 'CHEVROLET_TRAVERSE', True), (True, False, None, True),
+  (False, False, 'CHEVROLET_TRAVERSE', False), (False, False, None, False), (True, True, 'HYUNDAI_IONIQ_5', False)])
+def test_who_counts_in_which_car(tmp_path, monkeypatch, key, dongle, car, there):
+  monkeypatch.setattr(obd_control, 'is_gm', lambda model: model.startswith('CHEVROLET'))
+  for made, name in ((key, 'key'), (dongle, 'dongle')):
+    if made:
+      (tmp_path / name).touch()
+  for name in (car, car and car.encode()):
+    assert b1_alerts_counts(NS(get=lambda k, name=name: name), tmp_path / 'key', tmp_path / 'dongle') is there
+
+
+def test_a_car_without_the_board_counts_in_the_uploader(tmp_path, monkeypatch):
+  """메시지는 이 프로그램이 셀 때만 듣는다. 달리는 동안에는 바꾸지 않는다."""
+  monkeypatch.setattr(parking_floor, 'PATH', tmp_path / 'floor.json')
+  sm, there, made, naps, asked = SM(started=False), [True], [], [], []
+
+  def nap(s):
+    naps.append(s)
+    if len(naps) == 40:
+      assert not made                       # 보드가 있는 차
+      there[0] = False
+    if len(naps) == 80:
+      assert made == [parking_floor.SERVICES]
+      sm['deviceState'].started = True
+    if len(naps) == 90:
+      there[0] = True                       # 달리는 중에 등록했다
+      asked.clear()
+    if len(naps) == 600:
+      assert not asked and naps[-1] == 0.1
+      sm['deviceState'].started = False
+    if len(naps) == 700:
+      raise KeyboardInterrupt
+
+  def elsewhere(params):
+    asked.append(1)
+    return there[0]
+
+  with pytest.raises(KeyboardInterrupt):
+    parking_floor.watch_everywhere(None, lambda s: None, lambda services: (made.append(services), sm)[1], elsewhere, nap)
+  assert len(made) == 1 and asked
+
+
+def test_the_uploader_keeps_trying_when_messages_cannot_be_opened():
+  said, naps = [], []
+
+  def nap(s):
+    naps.append(s)
+    if len(naps) == 65:
+      raise KeyboardInterrupt
+
+  with pytest.raises(KeyboardInterrupt):
+    parking_floor.watch_everywhere(None, said.append, lambda services: 1 / 0, lambda params: False, nap)
+  assert said == ['parking_floor: ZeroDivisionError'] * 3 and set(naps) == {1.0}

@@ -1096,14 +1096,3 @@ def test_without_a_board_the_status_is_what_the_dongle_told(tmp_path):
   assert path == 'status' and body['data']['details']['closures'] == {'sunroof': {'active': False}} and 'lockFolding' not in body['data']['details']
   r.alone = False
   assert r.car.observed() is None                                                  # 보드가 있는 콤마는 예전 그대로다
-
-
-def test_the_parked_floor_goes_to_the_phone_only_when_parked_underground(tmp_path):
-  def told(floor, onroad):
-    r = make(tmp_path, onroad=onroad)
-    r.car.floor = floor
-    asyncio.run(r.upload(force=True))
-    return [b['data']['details'].get('parkedFloor') for p, b in r.cloud.posts if p == 'status']
-  b3 = {'level': -3, 'at': 1798020126000}
-  assert told(b3, False) == [b3] and told(b3, True) == [None]
-  assert told(None, False) == [None] and told({'level': 0, 'at': 1}, False) == [None]

@@ -221,6 +221,6 @@ def telemetry_signature(payload: dict[str, Any]) -> tuple[Any, ...]:
     bool(vehicle.get("doorOpen")), bool(vehicle.get("parkingBrake")),
     str(vehicle.get("gear") or ""), str(panda.get("faultStatus") or ""),
     str(payload.get("thermalStatus") or ""), int(cutin.get("level") or 0),
-    str(payload.get("systemState") or ""),
+    str(payload.get("systemState") or ""), (payload.get("parkedFloor") or {}).get("level"),
     tuple(sorted((name, item.get("state")) for name, item in connections.items() if isinstance(item, dict))),
   )

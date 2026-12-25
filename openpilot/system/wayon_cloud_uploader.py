@@ -36,6 +36,7 @@ from openpilot.system.wayon_camera import sample_fresh
 from openpilot.system.wayon_drive_report import DriveReportAccumulator
 from openpilot.system.wayon_vehicle_care import TripFuelTracker, VehicleCareStore
 from openpilot.selfdrive.car.vehicle_care import vehicle_care_snapshot
+from openpilot.selfdrive.carrot.parking_floor import parked as parked_floor, watch_everywhere as watch_parking_floor
 from openpilot.system.wayon_event_blackbox import (
   BLACKBOX_SCHEMA, CAMERA_LAYOUT, DEFAULT_BLACKBOX_ROOT, WorkAborted, WorkBudget, WorkLimits,
   ResourceLimitExceeded, build_blackbox_archive, prune_blackbox_archives, recording_lock,
@@ -1213,6 +1214,7 @@ def telemetry_payload(sm, params, device_id, started_override: bool | None = Non
     "cutInRisk": radar_cutin_payload(sm) if started else cutin_risk_stage(0.0),
     "vehicleCare": vehicle_care_payload(sm, started, care_store),
     "vehicleLinks": vehicle_links_payload(params),
+    "parkedFloor": None if started else parked_floor(),
   }
 
 
@@ -2253,6 +2255,8 @@ def _main_loop(route_worker):
   set_core_affinity([0, 1, 2, 3])
   params = Params()
   sm = messaging.SubMaster(TELEMETRY_SERVICES)
+  # Its own thread: uploads here can hold this loop for seconds, and a ramp is driven in less.
+  threading.Thread(target=watch_parking_floor, args=(Params(), print, messaging.SubMaster), name="parking-floor", daemon=True).start()
 
   config = None
   next_config_load = 0.0

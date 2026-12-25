@@ -222,6 +222,14 @@ See [Understanding Settings](settings.md) for ranges, units, and a safe tuning o
 - Anyone holding the key can reach the cloud as this comma. Do not send it to others or paste it anywhere public.
 - If no key is reported, the comma has no `/data/wayon_cloud/config.json`. That file is not part of the git branch; a new comma asks for its own key on this page as below.
 
+#### Which basement level you parked on
+
+A comma with a key shows the basement level in the title of the parking photo in the HLINK app (build 97 and later) when you park underground (2026-12-25). It works in any car and needs neither the board nor an OBD dongle.
+
+- It is counted from the height driven down the ramps after GPS is lost. A continuous spiral ramp or a split-level garage can be off by about one.
+- A floor sign read in the photo wins.
+- Nothing is shown if the comma lost power during the drive or has not seen the street yet.
+
 #### Asking for this comma's own key (another comma)
 
 A comma without a key asks for **its own key** on this page. Once the administrator of the HLINK cloud approves it, the comma is registered as a separate device and can be used from then on; commas that are already registered need nothing. Apart from that, its drives, photos and locations stay apart from other commas.

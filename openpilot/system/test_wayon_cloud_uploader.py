@@ -590,6 +590,18 @@ def test_actual_carrot_schema_telemetry(telemetry_sm):
   json.dumps(payload, allow_nan=False)
 
 
+def test_the_parked_floor_is_told_at_once_and_only_while_parked(telemetry_sm, tmp_path, monkeypatch):
+  from openpilot.selfdrive.carrot import parking_floor
+  from openpilot.system.wayon_drive_quality import telemetry_signature
+  monkeypatch.setattr(parking_floor, "PATH", tmp_path / "floor.json")
+  before = telemetry(telemetry_sm, started=False)
+  parking_floor.Store().save({"level": -3, "at": 1798020126000})
+  after = telemetry(telemetry_sm, started=False)
+  assert before["parkedFloor"] is None and after["parkedFloor"] == {"level": -3, "at": 1798020126000}
+  assert telemetry_signature(before) != telemetry_signature(after)
+  assert telemetry(telemetry_sm)["parkedFloor"] is None
+
+
 @pytest.mark.parametrize("raw,expected", [(5027, 5.027), (12400, 12.4), (50, .05), (0, 0.0),
                                         (None, None), (-1, None), (float("nan"), None),
                                         (float("inf"), None), (True, None), ("bad", None)])
