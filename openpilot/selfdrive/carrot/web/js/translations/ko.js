@@ -1152,6 +1152,7 @@ window.CarrotTranslations.register("ko", {
     pedal_kept_confirm: "{date}에 이 차에 맞춰 만든 펌웨어를 다시 구워요.",
     pedal_kept_steps: "굽고 나면 가속페달을 몇 번 밟아 순정과 같은지 확인해요. 끝까지 밟으라고 할 때는 꼭 바닥까지 밟으세요. OBD 스캐너가 있어야 하고, 확인이 끝나기 전에는 주행하지 마세요.",
     pedal_kept_same: "그때 맞춘 그 페달일 때만 쓰세요. 다른 페달이면 순정과 달라서 다시 재야 해요.",
+    pedal_kept_late: "그 사이 다른 일이 먼저 시작돼서 되돌리기를 시작하지 않았어요. 다시 골라 주세요.",
     pedal_confirm_car: "P에서 시동을 걸지 말고 전원만 켜 두세요. 15초쯤 가속페달이 안 먹고, 오픈파일럿도 잠깐 멈췄다가 다시 켜져요.",
     pedal_confirm_light: "굽는 동안 페달 신호가 끊겨 엔진 경고등이 켜질 수 있어요. 전원을 껐다 켜도 남아 있으면 OBD 스캐너로 코드를 확인해야 해요.",
     pedal_error_unexpected: "문제가 생겼어요",

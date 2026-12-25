@@ -824,6 +824,42 @@ def test_the_end_of_the_output_shows_in_the_pedals_own_counts():
   assert not pedal_cal.judge(stock, check) and pedal_cal.judge(stock, check, made).keys() == {'deep'}
 
 
+def test_the_low_output_belongs_to_the_high_one_on_the_whole_way():
+  stock, raw, _, _ = synthetic(47.94, 171.36, 412., -19., (0., 1., 0., .965))
+  made = pedal_cal.fit(stock, raw)
+  gain, offset = pedal_cal.check_stock(stock)
+  def said(more, ways):
+    found = []
+    for way in ways:
+      high = stock['rest']['high'] + way * (stock['full']['high'] - stock['rest']['high'])
+      values = {'high': high, 'low': gain * high + offset + more(way)}
+      found.append([(value - made['out'][name][1]) / made['out'][name][0] for name, value in values.items()])
+    return found
+  slowly = [index / 200 for index in range(200)]
+  assert abs(pedal_cal.aside(stock, made, said(lambda way: 0., slowly))) < 1e-6
+  for more in (-7.5, 7.5):
+    assert pedal_cal.aside(stock, made, said(lambda way, more=more: more * (.2 < way < .3), slowly)) == pytest.approx(more)
+  once = said(lambda way: 50. * (way == .5), slowly)       # one bad frame says nothing
+  assert abs(pedal_cal.aside(stock, made, once)) < 1e-6
+  with pytest.raises(pedal_cal.CalError) as error:
+    pedal_cal.aside(stock, made, said(lambda way: 0., [way for way in slowly if not .3 < way < .7]))
+  assert error.value.code == 'slower'
+
+
+@pytest.mark.parametrize('off, loose', ((0, False), (2, False), (3, True), (5, True)))
+def test_what_the_last_frames_say_counts(monkeypatch, off, loose):
+  """It came off the accelerator while the new firmware was looked at."""
+  class Off(Pedal):
+    def can_recv(self):
+      if self.erased and not self.loader:
+        self.reads = getattr(self, 'reads', 0) + 1
+        self.inputs = (lambda: (57, 25)) if self.reads > 81 - off else (lambda: (617, 305))
+      return super().can_recv()
+  status, record = run(Off())
+  assert status['state'] == record['state'] == 'done' and record.get('loose', False) == loose
+  assert status['tracks'] == ([57, 25] if loose else [617, 305])
+
+
 def test_far_behind_where_the_output_was_seen_a_step_counts_for_less():
   stock, raw, inputs, out = synthetic(47.94, 171.36, 412., -19., (0., 1., 0., .965))
   made = pedal_cal.fit(stock, raw)

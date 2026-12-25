@@ -963,6 +963,12 @@ class Calibration:
       off['order'] = round(first - second)
     if self.jump > JUMP:
       off['jump'] = round(self.jump, 1)
+    try:
+      if abs(aside := pedal_cal.aside(self.data['stock'], self.data['fit'], self.pairs)) > pedal_cal.ASIDE:
+        off['aside'] = round(aside, 1)
+    except CalError as error:   # too fast to see it
+      if not off:
+        raise self.over(error.code, 'check_rest', str(error)) from error
     self.relation, holes = None, self.holes
     if off:
       raise self.over('mismatch', 'check_rest' if set(off) <= {'jump', 'half_high', 'half_low'} else 'measure', json.dumps(off))   # the foot, or the pedal

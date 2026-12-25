@@ -1089,6 +1089,7 @@ window.CarrotTranslations.register("zh", {
     pedal_kept_confirm: "将重新写入 {date} 为本车制作的固件。",
     pedal_kept_steps: "写入后需要踩几次油门踏板，确认与原车一致。提示踩到底时，请务必踩到底。需要 OBD 扫描器，确认完成之前请勿行驶。",
     pedal_kept_same: "仅限当时校准的那个踏板。若是其他踏板，会与原车不一致，需要重新测量。",
+    pedal_kept_late: "期间已先开始其他操作，因此没有开始恢复。请重新选择。",
     pedal_confirm_car: "请在 P 挡仅打开电源，不要启动发动机。约 15 秒内油门无效，openpilot 会停止并重新启动。",
     pedal_confirm_light: "刷写时踏板信号会中断，发动机警告灯可能亮起。若重新上电后仍亮，请用 OBD 诊断仪读取故障码。",
     pedal_error_unexpected: "出现问题",

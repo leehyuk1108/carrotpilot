@@ -1154,6 +1154,7 @@ window.CarrotTranslations.register("en", {
     pedal_kept_confirm: "Flashes the firmware made for this car on {date} again.",
     pedal_kept_steps: "Then you press the accelerator a few times to see that it still matches the car's own. When it says all the way, press to the floor. That takes an OBD scanner. Do not drive before it is done.",
     pedal_kept_same: "Only for the pedal it was made for. Another pedal will not match and has to be measured.",
+    pedal_kept_late: "Something else began meanwhile, so this was not put back. Choose it again.",
     pedal_confirm_car: "Stay in P with only the power on, engine off. The accelerator does nothing for about 15 seconds, and openpilot stops and starts again.",
     pedal_confirm_light: "The engine warning light may come on, as the pedal signal is gone during the flash. If it stays after turning the car off and on, read the codes with an OBD scanner.",
     pedal_error_unexpected: "Something went wrong",

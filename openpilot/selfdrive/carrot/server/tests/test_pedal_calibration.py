@@ -1,6 +1,7 @@
 import asyncio
 import itertools
 import json
+import math
 import struct
 import threading
 import time
@@ -1050,8 +1051,9 @@ def test_the_same_one_keeps_its_date(monkeypatch):
     patch.setattr(type(path), 'read_text', once)
     assert pedal_flash.keep(session) == (made['name'], False)
   assert path.read_bytes() == content
-  path.write_text('{')                  # but what is damaged is written again
-  assert pedal_flash.keep(session) == (made['name'], False) and pedal_flash.kept()[0]['at'] == 5
+  for damaged in ('{', 'null', '[]'):   # but what is damaged is written again
+    path.write_text(damaged)
+    assert pedal_flash.keep(session) == (made['name'], False) and pedal_flash.kept()[0]['at'] == 5
 
 
 def test_no_older_one_goes_before_the_new_one_is_done(monkeypatch):
@@ -1535,13 +1537,46 @@ def test_a_first_sensor_that_bends_is_noticed(monkeypatch):
   assert (view['step'], view['error']['code'], view['error']['again']) == ('raw_half', 'curve', 'raw_rest')
 
 
+@pytest.mark.parametrize('bent', (True, False))
+@pytest.mark.parametrize('wait, foot_s', ((0., .12), (.03, .12), (.03, .05)))
+def test_one_that_bends_since_is_noticed_however_fast_it_is_pressed(monkeypatch, bent, wait, foot_s):
+  """Where it is held it fits, so only what is seen on the way tells. The dongle asks too seldom to say it of a fast press."""
+  car, runner, made = finished(monkeypatch)
+  adc, tracks = car.adc, pedal_sim.Dongle.tracks
+  way = 3.3 * car.gain / pedal_sim.MILLIVOLT
+  def other():
+    low, high = adc()
+    return low, high + (0.096 * way * math.sin(2 * math.pi * car.foot) ** 2 if bent and car.foot < .5 else 0.)
+  monkeypatch.setattr(car, 'adc', other)
+  monkeypatch.setattr(pedal_sim.Dongle, 'both', True, raising=False)
+  monkeypatch.setattr(pedal_sim.Dongle, 'tracks', lambda self: (time.sleep(wait), tracks(self))[1])
+  car.foot_s = foot_s
+  assert runner.act('restore', kept=made['name']) == ''
+  view, _ = go(car, runner)
+  if bent:
+    assert (view['step'], view['error']['code'], view['error']['again'], view['touched']) == ('check_half', 'mismatch', 'measure', True)
+    assert not pedal_flash.read(pedal_flash.RECORD).get('checked')
+  else:
+    assert view['step'] == 'done' and not view['touched']
+
+
+def test_a_press_that_nobody_saw_is_asked_for_again(monkeypatch):
+  car, runner, made = finished(monkeypatch)
+  car.foot_s = 1e-3
+  assert runner.act('restore', kept=made['name']) == ''
+  view, _ = go(car, runner)
+  assert (view['step'], view['error']['code'], view['error']['again'], view['touched']) == ('check_half', 'slower', 'check_rest', True)
+  car.foot_s = .12
+  assert runner.act('again') == '' and go(car, runner)[0]['step'] == 'done'
+
+
 def test_two_readings_of_one_answer_belong_together(monkeypatch):
   car, runner = make(monkeypatch)
   monkeypatch.setattr(pedal_sim.Dongle, 'both', True, raising=False)
   read, last, wrong = car.ecm, [0], []
   def answer():
     high, low = read()
-    if runner.data['step'] == 'check_full' and not wrong and 80 < high < 185 and high - last[0] >= 12:
+    if runner.data['step'] == 'check_full' and not wrong and 80 < high < 185 and 12 <= high - last[0] <= 24:   # more may move in between
       wrong.append(low)
       low -= 9                         # what it was at the answer before
     last[0] = high

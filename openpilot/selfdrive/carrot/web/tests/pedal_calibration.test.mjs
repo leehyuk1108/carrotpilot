@@ -33,7 +33,7 @@ function page(reply, { language = "ko", accept = true } = {}) {
   const words = strings(language);
   const elements = new Map();
   const element = (id) => { if (!elements.has(id)) elements.set(id, node()); return elements.get(id); };
-  const log = { posts: [], timers: [], confirms: [], refreshed: 0, reply };
+  const log = { posts: [], timers: [], confirms: [], alerts: [], refreshed: 0, reply };
   const context = vm.createContext({
     LANG: language, window: { addEventListener() {} }, navigator: {}, refreshPedal() { log.refreshed++; },
     document: { hidden: false, addEventListener() {}, getElementById: element, createElement: () => node() },
@@ -43,6 +43,7 @@ function page(reply, { language = "ko", accept = true } = {}) {
     getJson: async () => { if (log.reply instanceof Error) throw log.reply; return log.reply; },
     requestJson: async (url, options) => { log.posts.push([url, options.headers["X-HL-CSRF"], JSON.parse(options.body)]); if (log.refuse) throw log.refuse; return { ok: true }; },
   });
+  context.appAlert = async (message) => { log.alerts.push(message); };
   context.appConfirm = async (message) => { log.confirms.push(message); return accept; };
   context.pedalText = (key, fallback, vars) => context.getUIText(`pedal_${key}`, fallback, vars);
   context.pedalErased = () => "erased";
@@ -291,23 +292,28 @@ test("what was pressed before counts first when another one is put back", async 
   assert.equal(ui.element("btnPedalCalNext").disabled, false);
 });
 
-test("the one chosen last is put back, also when the press before arrives after it", async () => {
-  const ui = page({ ...BASE, step: "intro" });
-  const { requestJson } = ui.context;
-  let late = true;
-  ui.context.requestJson = async (url, options) => {
-    await requestJson(url, options);
-    if (late) ui.log.reply = { ...BASE, step: "power_pedal", index: 1, total: 6, confirm: true, turn: 42, restore: "A" };
-    if (late || JSON.parse(options.body).turn !== ui.log.reply.turn) {
-      late = false;
-      throw Object.assign(new Error("409"), { payload: { code: "step" } });
-    }
-    ui.log.reply = { ...ui.log.reply, turn: 43, restore: JSON.parse(options.body).kept };
-  };
-  await ui.context.restorePedalCal("B", "");
-  await ui.settle();
-  assert.deepEqual(ui.log.posts.map((post) => [post[2].kept, post[2].turn]), [["B", 41], ["B", 42]]);
-  assert.match(ui.text("pedalCalNote"), /date B/);
+test("what was not put back because something else began meanwhile is said", async () => {
+  for (const how of ["", "closed", "chosen again"]) {
+    const ui = page({ ...BASE, step: "intro" });
+    const { requestJson } = ui.context;
+    let refuse;
+    ui.context.requestJson = async (url, options) => {
+      await requestJson(url, options);
+      ui.log.reply = { ...BASE, step: "power_pedal", index: 1, total: 6, confirm: true, turn: 42, restore: "A" };
+      if (refuse) return { ok: true };
+      return new Promise((_, reject) => { refuse = () => reject(Object.assign(new Error("409"), { payload: { code: "step" } })); });
+    };
+    const first = ui.context.restorePedalCal("B", "");
+    await ui.settle();
+    if (how) ui.element("btnPedalCalClose").onclick();
+    const second = how === "chosen again" ? ui.context.restorePedalCal("C", "") : null;
+    refuse();
+    await Promise.all([first, second]);
+    await ui.settle();
+    assert.equal(ui.element("pedalCal").open, how === "chosen again");
+    assert.deepEqual(ui.log.alerts, how ? [] : ["그 사이 다른 일이 먼저 시작돼서 되돌리기를 시작하지 않았어요. 다시 골라 주세요."]);
+    assert.deepEqual(ui.log.posts.map((post) => post[2].kept), how === "chosen again" ? ["B", "C"] : ["B"]);
+  }
 });
 
 test("whatever goes wrong, a button that flashes says what it erases, or does nothing", async () => {

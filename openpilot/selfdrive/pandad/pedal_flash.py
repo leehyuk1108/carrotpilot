@@ -176,16 +176,16 @@ def keep(session):
            'low_first': bool(session.get('low_first'))}
   value |= {'version': 1, 'name': digest(value), 'at': int(time.time())}  # noqa: TID251 - shown as a date
   KEPT.mkdir(parents=True, exist_ok=True)
-  path, there = KEPT / f"{value['name']}.json", {}
+  path, there, new = KEPT / f"{value['name']}.json", None, False
   try:
     there = json.loads(path.read_text())   # what cannot be read is not written over
   except FileNotFoundError:
-    there = None
+    new = True
   except ValueError:
     pass
   if not sound(there, value['name']):
     write(path, value, sync=True)
-  return value['name'], there is None
+  return value['name'], new
 
 
 def compared(was, name, session):
@@ -486,7 +486,8 @@ class Link:
       last = data[4] & 15
     if quiet:
       self.heard = 0.
-    return [sorted(value[track] for value in values[skip:])[count // 2] for track in (0, 1)]
+    tracks, now = ([pedal_cal.middle([value[track] for value in found]) for track in (0, 1)] for found in (values[skip:], values[-5:]))
+    return now if min(now) <= pedal_cal.DEAD else tracks   # it came off the accelerator just now
 
 
 def silence(panda):
