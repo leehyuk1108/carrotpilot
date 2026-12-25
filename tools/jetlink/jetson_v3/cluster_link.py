@@ -92,6 +92,18 @@ def send_frame(proc, data):
   return response
 
 
+def say_off(proc, vehicle):
+  """The cluster was turned off. Without a word the Jetson takes it for a gap and keeps the panel on for cluster_host.HOLD."""
+  vehicle.next_params = 0.
+  end = time.monotonic() + 1.
+  while time.monotonic() < end:
+    data = vehicle.packet()
+    if data is None:
+      time.sleep(.02)
+    elif send_frame(proc, data) == b'0':
+      return
+
+
 def session(command, params):
   vehicle = None
   media = None
@@ -132,6 +144,8 @@ def session(command, params):
           for fragment in hud_navi.fragments(raw, epoch, seq):
             proc.stdin.write(SIZE.pack(0x80000000 | len(fragment)) + fragment)
         proc.stdin.flush()
+    if vehicle is not None:
+      say_off(proc, vehicle)
   finally:
     proc.terminate()
     try:

@@ -149,3 +149,103 @@ def test_the_panel_program_never_looks_for_a_registered_wifi_display():
   taken = {alias.asname or alias.name for node in ast.walk(main) if isinstance(node, ast.ImportFrom) and node.module.startswith('cluster_wifi')
            for alias in node.names}
   assert taken == {'load_wifi_config', 'create_display'}
+
+
+@pytest.fixture
+def host(monkeypatch):
+  """cluster_host with the renderer it configures left out."""
+  from types import SimpleNamespace
+  import time
+  monkeypatch.setattr(time, 'CLOCK_BOOTTIME', getattr(time, 'CLOCK_BOOTTIME', time.CLOCK_MONOTONIC), raising=False)  # not on a Mac
+  monkeypatch.syspath_prepend(str(HERE))
+  import cluster_host
+
+  class Gate:
+    def __init__(self):
+      self._params = cluster_host.Params()
+
+    def allowed(self):
+      return self._params.get_int('ClusterHudDisplayMode') != 0 and self._params.get_bool('IsOnroad')
+
+    def off_reason(self):
+      return 'IsOnroad=0'
+  cluster = SimpleNamespace(ClusterScreenInputs=object, ClusterHudOutputGateParamReader=Gate, ClusterUsbFpsReader=object,
+                            resolve_usb_output_rate=None)
+  usb, bus = SimpleNamespace(TuringUsbDisplay=object), SimpleNamespace()
+  monkeypatch.setattr(cluster_host.bridge, 'configure', lambda params: (cluster, {}))
+  monkeypatch.setitem(sys.modules, 'cluster_screens', SimpleNamespace())
+  monkeypatch.setitem(sys.modules, 'cluster_usb_display', usb)
+  monkeypatch.setitem(sys.modules, 'openpilot.common.usbgpu_bus_lock', bus)
+  monkeypatch.setitem(sys.modules, 'openpilot.common', SimpleNamespace(usbgpu_bus_lock=bus))
+  monkeypatch.setattr(cluster_host, '_last', None)
+  now = [1000.]
+  monkeypatch.setattr(cluster_host, 'time', SimpleNamespace(monotonic=lambda: now[0]))
+  monkeypatch.setattr(cluster_host.bridge, 'time', SimpleNamespace(monotonic=lambda: now[0]))
+  said = [None]
+
+  def read():  # what hud_protocol.read_snapshot does with the file
+    return said[0] if said[0] and now[0] - said[0][0] < .5 else None
+  monkeypatch.setattr(cluster_host.hud, 'read_snapshot', read)
+  monkeypatch.setattr(cluster_host.bridge, 'read_snapshot', read)
+
+  def say(**changes):
+    import base64
+    values = {'ClusterHud': 1, 'ClusterHudOutput': 1, 'ClusterHudDisplayMode': 3, 'IsOnroad': 1, **changes}
+    said[0] = now[0], {'params': {k: base64.b64encode(str(v).encode()).decode() for k, v in values.items()}}
+  gate = cluster_host.configure().ClusterHudOutputGateParamReader()
+  return SimpleNamespace(module=cluster_host, gate=gate, say=say, now=now)
+
+
+def test_a_gap_in_the_data_does_not_end_the_panel_program(host):
+  """A packet .5 s late and every new USB setup of the comma did (2026-12-26): the panel was dark for 6 s at best."""
+  assert not host.gate.allowed()  # nothing has come yet
+  host.say()
+  assert host.gate.allowed()
+  for wait in (.6, 5., 4.):
+    host.now[0] += wait
+    assert host.gate.allowed() and host.module.current() == {}  # what the car says is gone at once
+  host.now[0] += 1.
+  assert not host.gate.allowed() and host.gate.off_reason() == 'no data from the comma for 10 s'
+  host.say()
+  host.now[0] += .2
+  assert host.gate.allowed()
+
+
+@pytest.mark.parametrize('off', [{'IsOnroad': 0}, {'ClusterHud': 0}, {'ClusterHudOutput': 0}, {'ClusterHudDisplayMode': 0}])
+def test_a_word_from_the_comma_turns_the_panel_off_at_once(host, off):
+  host.say()
+  assert host.gate.allowed()
+  host.now[0] += .2
+  host.say(**off)
+  assert not host.gate.allowed() and host.gate.off_reason() == 'IsOnroad=0'
+
+
+@pytest.mark.parametrize('answers, sent', [([b'0'], 1), ([b'2', b'2', b'0', b'2'], 3), ([b'2'] * 999, 50)])
+def test_turning_the_cluster_off_is_told_to_the_jetson(monkeypatch, answers, sent):
+  from types import SimpleNamespace
+  now, frames, answers = [100.], [], iter(answers)
+  monkeypatch.setattr(link, 'time', SimpleNamespace(monotonic=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + s)))
+  vehicle = SimpleNamespace(next_params=200., ready=True)
+
+  def packet():
+    assert vehicle.next_params == 0.  # the settings as they are now, not up to a second old
+    vehicle.ready = not vehicle.ready
+    return None if vehicle.ready else b'frame'
+  vehicle.packet = packet
+  monkeypatch.setattr(link, 'send_frame', lambda proc, data: frames.append(data) or next(answers))
+  link.say_off(None, vehicle)
+  assert len(frames) in (sent, sent + 1) and now[0] < 101.1
+
+
+def test_a_session_that_ends_because_the_cluster_is_off_says_so(monkeypatch):
+  from types import SimpleNamespace
+  said, on = [], iter([True, True, False])
+  proc = SimpleNamespace(terminate=lambda: said.append('end'), wait=lambda timeout: None)
+  params = SimpleNamespace(get_int=lambda key: 0, get_bool=lambda key: False, put_bool=lambda *a: None)
+  monkeypatch.setattr(link.subprocess, 'Popen', lambda *a, **k: proc)
+  monkeypatch.setattr(link, 'enabled', lambda params: next(on))
+  monkeypatch.setattr(link, 'Vehicle', lambda: SimpleNamespace(packet=lambda: b'x', close=lambda: said.append('close')))
+  monkeypatch.setattr(link, 'send_frame', lambda proc, data: said.append(data) or b'1')
+  monkeypatch.setattr(link, 'say_off', lambda proc, vehicle: said.append('off'))
+  link.session([], params)
+  assert said == [b'', b'x', b'x', 'off', 'end', 'close']

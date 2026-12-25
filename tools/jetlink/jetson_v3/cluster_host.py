@@ -11,6 +11,13 @@ CONNECTED = RUN / 'connected'
 STORE = Path('/var/lib/hl-cluster/screens.json')
 
 
+# s without data from the comma before the panel goes dark. A packet .5 s late (twice on 2026-12-26), or the comma setting its USB
+# up anew (6 s), is not the ignition going off, but this program ended for it, and starting again takes 6 s at best.
+# Only what the comma asked for lasts this long: what the car says is gone from the screen at once (hud.RemoteSubMaster).
+HOLD = 10.
+_last = None
+
+
 def event(message):
   print(f'WIP-FR {time.clock_gettime(time.CLOCK_BOOTTIME):.3f} {message}', flush=True)
 
@@ -20,10 +27,18 @@ def current():
   return record[1] if record else {}
 
 
+def recent():
+  global _last
+  record = hud.read_snapshot()
+  if record:
+    _last = record
+  return _last[1] if _last and time.monotonic() - _last[0] < HOLD else {}
+
+
 class Params(bridge.DisplayParams):
   def get(self, key, *args, **kwargs):
     if key == 'ClusterHud':
-      data = current().get('params', {})
+      data = recent().get('params', {})
       import base64
       return b'1' if all(base64.b64decode(data.get(k, '')) == b'1' for k in (key, 'ClusterHudOutput')) else b'0'
     return super().get(key, *args, **kwargs)
@@ -57,7 +72,10 @@ def configure():
 
   class Gate(cluster.ClusterHudOutputGateParamReader):
     def allowed(self):
-      return bool(current()) and super().allowed()
+      return self._params.get_int('ClusterHud') == 1 and super().allowed()
+
+    def off_reason(self):
+      return super().off_reason() if recent() else f'no data from the comma for {HOLD:g} s'
 
   class Rate(cluster.ClusterUsbFpsReader):
     def read(self):
