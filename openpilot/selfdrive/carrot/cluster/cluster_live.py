@@ -33,6 +33,7 @@ from cluster_obd_turn import TurnLamps, with_obd_turn
 from cluster_rear_park import RearParkReader
 from cluster_phone_media import PhoneMediaReader, PHONE_MEDIA_DEFAULT_PATHS
 from cluster_route_replay import RouteLogParser, finite_float, frame_to_state, safe_get, safe_optional_float
+from cluster_sport import launch_input
 from cluster_utils import clamp
 
 
@@ -399,8 +400,8 @@ class OpenpilotLiveSource:
             state = frame_to_state(frame)
             self._profile_add("source.live.frame_to_state", profile_stage)
 
-            self.last_state = self._with_reversing(self._with_obd_turn(
-                self._with_phone_media(self._with_live_hud_state(self._with_debug_state(state)))))
+            self.last_state = self._with_launch(self._with_reversing(self._with_obd_turn(
+                self._with_phone_media(self._with_live_hud_state(self._with_debug_state(state))))))
             self.frames += 1
             return self.last_state
 
@@ -436,6 +437,14 @@ class OpenpilotLiveSource:
         if state.rear_park is rear and state.door_open is door and state.parking_brake is brake:
             return state
         return replace(state, rear_park=rear, door_open=door, parking_brake=brake)
+
+    def _with_launch(self, state: ClusterUiState) -> ClusterUiState:
+        """What the sport screen times. On a Jetson logMonoTime is moved to its clock by each message's own delay, which
+        would shake the times; the comma's stamp is in generations there (tools/jetlink/hud.py)."""
+        stamp = getattr(self.sm, "generations", self.sm.logMonoTime).get("carState")
+        if not stamp:
+            return state
+        return replace(state, launch=launch_input(self.sm["carState"], stamp / 1e9, self.parser.car_brand == "gm"))
 
     def _read_gm_camera_objects(self) -> None:
         """On a GM, what the front camera says each nearby object is (layout 2 draws people and motorcycles as such).

@@ -459,6 +459,17 @@ class HudAutoHold:
 
 
 @dataclass(frozen=True, slots=True)
+class HudLaunchInput:
+    """One carState as layout 3's sport screen times it (cluster_sport.launch_input)."""
+    t_s: float             # when the comma stamped it, on the comma's own clock
+    speed_mps: float       # the slower axle's: a spinning one reads fast
+    standing: bool
+    gas_on: bool
+    brake_on: bool
+    gas: float | None = None   # how far the driver's foot is down, 0..1; None on a car whose unit is not known
+
+
+@dataclass(frozen=True, slots=True)
 class HudRouteGuidance:
     """The next maneuver and the trip remainder from carrotMan (phone or Navdy navigation), for HUD layout 2."""
     turn_distance_m: int
@@ -658,6 +669,7 @@ class ClusterUiState:
     rear_park: HudRearPark | None = None
     door_open: bool = False
     parking_brake: bool = False
+    launch: HudLaunchInput | None = None   # layout 3's sport screen (cluster_sport); None without the car's data
     # What openpilot's longitudinal control does to the car now, as Navdy shows it (cluster_layout2
     # longitudinal_actuator): "accelerator", "brake" or "coast" with its strength 0..1, "none" while it does not drive
     long_actuator: str = "none"

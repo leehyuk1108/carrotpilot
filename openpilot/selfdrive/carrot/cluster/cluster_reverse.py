@@ -116,12 +116,11 @@ class ReverseView:
 
   @property
   def driving(self) -> float:
-    """The driving layout's opacity."""
-    return 1.0 - smoothstep(min(1.0, self.progress / DRIVING_OUT))
+    return driving_share(self.progress)
 
   @property
   def alpha(self) -> float:
-    return smoothstep(max(0.0, (self.progress - REVERSE_IN) / (1.0 - REVERSE_IN)))
+    return screen_share(self.progress)
 
 
 class ReverseAnimator:
@@ -178,6 +177,16 @@ def top_car(state: ClusterUiState) -> TopCar:
 
 def smoothstep(t: float) -> float:
   return t * t * (3.0 - 2.0 * t)
+
+
+def driving_share(progress: float) -> float:
+  """The driving layout's opacity while a screen (this one, or cluster_sport's) takes its place."""
+  return 1.0 - smoothstep(min(1.0, progress / DRIVING_OUT))
+
+
+def screen_share(progress: float) -> float:
+  """And that screen's."""
+  return smoothstep(max(0.0, (progress - REVERSE_IN) / (1.0 - REVERSE_IN)))
 
 
 def follow(at: float, to: float, dt: float, seconds: float, snap: float) -> float:

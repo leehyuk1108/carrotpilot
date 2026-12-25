@@ -15,6 +15,7 @@ try:
   import cluster_layout2 as L2
   import cluster_layout3 as L3
   import cluster_reverse as RV
+  import cluster_sport as SP
   import cluster_screens as S
   from cluster_layout2_draw import _emit_tri, release_cluster_glyphs
   from cluster_models import ClusterUiState
@@ -22,6 +23,7 @@ except ModuleNotFoundError:
   from openpilot.selfdrive.carrot.cluster import cluster_layout2 as L2
   from openpilot.selfdrive.carrot.cluster import cluster_layout3 as L3
   from openpilot.selfdrive.carrot.cluster import cluster_reverse as RV
+  from openpilot.selfdrive.carrot.cluster import cluster_sport as SP
   from openpilot.selfdrive.carrot.cluster import cluster_screens as S
   from openpilot.selfdrive.carrot.cluster.cluster_layout2_draw import _emit_tri, release_cluster_glyphs
   from openpilot.selfdrive.carrot.cluster.cluster_models import ClusterUiState
@@ -48,7 +50,8 @@ LATIN = frozenset(range(0x20, 0x7F))
 # the engage wash over the scene: the road is solid down to the bottom edge, where the wash lies on it
 L3_STEPS = ("bsd", "scene", "engage", "left", "hold", "pedals", "sign", "clock", "turn", "route", "music", "curtain",
             "shift", "arrows", "nav_signal", "alert")
-# in R (cluster_reverse) these stay and the rest gives way; the blind spots are lit beside the car there
+# in R (cluster_reverse) and on the sport screen (cluster_sport) these stay and the rest gives way; the blind spots are
+# lit beside the car in R
 L3_SHARED_STEPS = ("hold", "clock", "curtain", "arrows", "alert")
 L3_DRIVING_STEPS = tuple(name for name in L3_STEPS if name not in L3_SHARED_STEPS)
 
@@ -76,7 +79,7 @@ class Layout3DrawMixin:
       return self._l2_font("medium", text)
     wanted = set(LATIN) | codepoints | set(L3.fixed_codepoints())
     if full:
-      wanted |= RV.CODEPOINTS
+      wanted |= RV.CODEPOINTS | SP.CODEPOINTS
     if entry is not None and len(entry[0]) + len(wanted) <= L3_FONT_MAX_CODEPOINTS:
       wanted |= entry[0]
     ordered = sorted(wanted)
@@ -122,7 +125,8 @@ class Layout3DrawMixin:
           rl.unload_texture(texture)
         except Exception:
           pass
-    for key in ("_l3_anim", "_l3_turn_width", "_l3_road_scroll", "_rv_anim", "_rv_view", "_rv_pictures"):
+    for key in ("_l3_anim", "_l3_turn_width", "_l3_road_scroll", "_rv_anim", "_rv_view", "_rv_pictures",
+                "_sp_anim", "_sp_view"):
       self.__dict__.pop(key, None)
     self._close_screen_resources()
 
@@ -224,6 +228,10 @@ class Layout3DrawMixin:
     if reverse is None:
       reverse = self.__dict__["_rv_anim"] = RV.ReverseAnimator()
     self._rv_view = reverse.update(state, now)
+    sport = self.__dict__.get("_sp_anim")
+    if sport is None:
+      sport = self.__dict__["_sp_anim"] = SP.SportAnimator()
+    self._sp_view = sport.update(state, now, bool(getattr(self, "is_metric", True)))
     # layout 2's smoother fades the alert banner in and out; layout 3 shows the same banner
     smoother = self.__dict__.get("_l2_smoother")
     if smoother is None:
@@ -259,10 +267,11 @@ class Layout3DrawMixin:
       self.__dict__["_l3_drawing"] = False
 
   def _l3_layout_steps(self, state: ClusterUiState, view: L3.Layout3View) -> None:
-    reverse = self.__dict__.get("_rv_view")
-    if reverse is not None and reverse.progress > 0.0:
-      self._l3_reverse_steps(state, view, reverse)
-      return
+    for name, key in (("reverse", "_rv_view"), ("sport", "_sp_view")):   # reversing goes first
+      screen = self.__dict__.get(key)
+      if screen is not None and screen.progress > 0.0:
+        self._l3_screen_steps(state, view, name, screen)
+        return
     self._l3_steps(L3_STEPS, state, view)
     self.__dict__["_l3_warm"] = True
 
@@ -270,13 +279,13 @@ class Layout3DrawMixin:
     for name in names:
       self._draw_ambient_step(f"l3.{name}", lambda name=name: getattr(self, f"_l3_{name}")(state, view))
 
-  def _l3_reverse_steps(self, state: ClusterUiState, view: L3.Layout3View, reverse: RV.ReverseView) -> None:
-    """The driving layout darkens out, then the reversing screen comes in; what both show stays throughout."""
-    view = replace(view, nav=view.nav * reverse.driving)   # the alert banner goes back up where the turn pill was
-    if reverse.driving > 0.0:
+  def _l3_screen_steps(self, state: ClusterUiState, view: L3.Layout3View, name: str, screen) -> None:
+    """The driving layout darkens out, then the reversing or the sport screen comes in; what both show stays throughout."""
+    view = replace(view, nav=view.nav * screen.driving)   # the alert banner goes back up where the turn pill was
+    if screen.driving > 0.0:
       self._l3_steps(L3_DRIVING_STEPS, state, view)
-      self._l2_rect(0.0, 0.0, L3.DESIGN_W, L3.PANEL_H, L3.with_alpha(L3.BG, 1.0 - reverse.driving))
-    self._draw_ambient_step("l3.reverse", lambda: self._draw_reverse(state, reverse, view))
+      self._l2_rect(0.0, 0.0, L3.DESIGN_W, L3.PANEL_H, L3.with_alpha(L3.BG, 1.0 - screen.driving))
+    self._draw_ambient_step(f"l3.{name}", lambda: getattr(self, f"_draw_{name}")(state, screen, view))
     self._l3_steps(L3_SHARED_STEPS, state, view)
 
   def _l3_alert(self, state: ClusterUiState, view: L3.Layout3View) -> None:
