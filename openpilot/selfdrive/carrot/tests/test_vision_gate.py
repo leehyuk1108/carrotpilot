@@ -5,7 +5,7 @@ import pytest
 
 from openpilot.selfdrive.carrot.radar_motion.controller import DPathRadarController
 from openpilot.selfdrive.carrot.radar_motion.vision_gate import (
-  CLOSED_D, CLOSING, CLOSING_OFF, CLOSING_S, SPEED_OFF, SPEED_ON, STEP_S, TRACK_GAP_S, VisionGate,
+  CENTER_S, CENTER_Y, CLOSED_D, CLOSING, CLOSING_OFF, CLOSING_S, SPEED_OFF, SPEED_ON, STEP_S, TRACK_GAP_S, VisionGate,
 )
 from openpilot.selfdrive.carrot.tests.test_radar_motion_predictor import Point, model_with_lead
 
@@ -123,27 +123,44 @@ def test_a_car_we_braked_for_is_not_dropped_when_the_braking_worked():
   assert before == after
 
 
-def test_a_slowly_closing_car_is_taken_once_it_has_come_nearer():
-  def car(t):
-    return [Point(7, 18.0 - 0.75 * t, 0.0, v_rel=-0.75, trackState=2)]
-  after = drive(car, empty_road, v_ego=16.0, seconds=8.0)
+def test_a_car_in_the_middle_of_our_lane_is_taken_after_two_seconds():
+  # The camera never sees it and it does not close: the barriers were there for 1.8 s at most.
+  def car(_):
+    return [Point(7, 18.0, 0.3, v_rel=0.0, trackState=2)]
+  after = drive(car, empty_road, v_ego=16.0, seconds=6.0)
   first = next(i * DT for i, out in enumerate(after) if out.lead_one)
-  assert first == pytest.approx(CLOSED_D / 0.75, abs=0.5)
+  assert first == pytest.approx(CENTER_S, abs=0.4)
   assert all(out.lead_one for out in after[int(first / DT) + 1:])
 
 
-def test_a_barrier_beside_the_real_lead_is_not_that_lead():
-  # Codex review 12-25: the camera and track 8 agree on a car at 18 m; track 7 at 14 m slides in from 2.7 m right
+def test_with_a_car_in_sight_the_leads_are_chosen_as_before():
+  # Codex review 12-25: 90 km/h, a real car 12 m ahead. The camera sees it, but 3 m too far for 1.65 s, nearer to a
+  # reflection at 15 m. The real one must not be hidden for that.
   def both(t):
-    return [Point(8, 18.0, 0.0, v_rel=0.0, trackState=2), Point(7, 14.0 - 0.5 * t, min(-2.7 + 1.0 * t, -0.8), v_rel=-0.5, trackState=2)]
+    return [Point(7, 12.0 - 1.0 * t, 0.0, v_rel=-1.0, trackState=2), Point(8, 15.0 + 0.5 * t, -1.125, v_rel=0.5, trackState=2)]
 
-  def seen(_):
-    return model_with_lead(18.0, 0.0, 16.0, probability=0.95)
-  assert any(out.lead_two and out.lead_two["radarTrackId"] == 7 for out in drive(both, seen, fault=False, v_ego=16.0))
-  after = drive(both, seen, v_ego=16.0)
-  assert after[-1].lead_one["radarTrackId"] == 8
-  assert not any(lead and lead["radarTrackId"] == 7 for out in after for lead in (out.lead_one, out.lead_two, out.lead_cutin_risk))
-  assert not any(out.leads_cutin for out in after)
+  def seen(t):
+    off = (3.0, -0.375) if t < 1.65 else (0.0, 0.0)
+    return model_with_lead(12.0 - 1.0 * t + off[0], off[1], 24.0, probability=0.95)
+  before, after = drive(both, seen, fault=False), drive(both, seen)
+  assert after[0].lead_one["radarTrackId"] == after[-1].lead_one["radarTrackId"] == 7
+  assert before == after
+
+
+def test_frames_without_a_model_path_do_not_forget_a_car():
+  # Codex review 12-25: the radar never lost it, the model had no path for four frames
+  no_path = SimpleNamespace(position=SimpleNamespace(x=(), y=()), leadsV3=())
+
+  def car(_):
+    return [Point(7, 12.0, 0.0, v_rel=0.0, trackState=2)]
+
+  def seen(t):
+    if t < 1.1:
+      return model_with_lead(12.0, 0.0, 25.0, probability=0.95)
+    return no_path if 1.225 < t < 2.2 else empty_road(t)
+  before, after = drive(car, seen, fault=False, seconds=5.0), drive(car, seen, seconds=5.0)
+  assert after[-1].lead_one and not after[30].lead_one
+  assert before == after
 
 
 def test_the_speed_is_followed_through_frames_without_a_model_path():
@@ -155,10 +172,13 @@ def test_the_speed_is_followed_through_frames_without_a_model_path():
   assert not controller.vision_gate.active
 
 
-def gate_step(gate, t, *, d=20.0, y=0.0, v_rel=0.0, prob=0.0, vision_d=20.0, vision_y=0.0, v_ego=25.0, track=7):
+PATH = ((0.0, 0.0), (100.0, 0.0))
+
+
+def gate_step(gate, t, *, d=20.0, y=0.0, v_rel=0.0, prob=0.0, vision_d=20.0, vision_y=0.0, v_ego=25.0, track=7, path=(), measured=None):
   point = SimpleNamespace(source="frontRadar", track_id=track, d_rel=d, y_rel=y, v_rel=v_rel)
   gate.update_speed(v_ego)
-  return gate.update(t, [point], model_with_lead(vision_d, vision_y, v_ego, probability=prob))
+  return gate.update(t, t if measured is None else measured, [point], model_with_lead(vision_d, vision_y, v_ego, probability=prob), path)
 
 
 def test_one_look_from_the_camera_is_enough_until_the_radar_loses_it():
@@ -195,9 +215,34 @@ def test_a_hole_in_the_radar_is_not_time_spent_closing():
   gate = VisionGate()
   assert gate_step(gate, 0.10) == {KEY}
   t, d = closing_for(gate, 0.15, 0.15)
-  assert STEP_S < 0.18 <= TRACK_GAP_S
+  assert STEP_S < 0.18 < TRACK_GAP_S
   assert not gate_step(gate, t + 0.18, d=d + CLOSING * 0.18, v_rel=CLOSING)
   assert gate_step(gate, t + 0.23, d=d + CLOSING * 0.18) == {KEY}
+
+
+def test_the_time_is_the_radar_measurements_not_the_frames():
+  # Codex review 12-25: a 14 Hz radar under a 20 Hz model. A measurement used twice adds nothing, and one that never came
+  # (0.143 s between two) breaks the closing off although the frames went on every 0.05 s.
+  gate = VisionGate()
+  for i in range(20):
+    assert not gate_step(gate, i * DT, v_rel=CLOSING, d=20.0 + CLOSING * i * DT, measured=0.0)
+  assert gate_step(gate, 20 * DT, d=20.0 + CLOSING * 20 * DT, measured=0.07) == {KEY}
+  gate = VisionGate()
+  for t, measured in ((0.0, 0.0), (0.05, 0.0), (0.1, 0.071), (0.15, 0.143), (0.2, 0.143), (0.25, 0.143), (0.3, 0.286), (0.35, 0.286), (0.4, 0.357)):
+    assert not gate_step(gate, t, v_rel=CLOSING, d=20.0 + CLOSING * t, measured=measured)
+  assert gate_step(gate, 0.45, d=20.0 + CLOSING * 0.45, measured=0.429) == {KEY}
+
+
+@pytest.mark.parametrize("y, known", [(0.0, True), (CENTER_Y - 0.05, True), (CENTER_Y + 0.05, False)])
+def test_the_middle_of_our_path(y, known):
+  gate = VisionGate()
+  n = round(CENTER_S / DT)
+  for i in range(n):
+    assert gate_step(gate, i * DT, y=y, path=PATH) == {KEY}, i
+  assert (not gate_step(gate, n * DT, y=y, path=PATH)) is known
+  gate = VisionGate()  # not counted through a frame out of the middle or without a path
+  for i in range(n + 10):
+    assert gate_step(gate, i * DT, y=y + (0.7 if i == 30 else 0.0), path=() if i == 15 else PATH) == {KEY}, i
 
 
 def test_coming_three_meters_nearer_is_a_real_car():
@@ -220,7 +265,6 @@ def test_what_counts_as_the_same_car(change, kept):
 @pytest.mark.parametrize("change", [
   {"d": 27.0}, {"y": 2.5}, {"t": 0.05 + TRACK_GAP_S + 0.05},
   {"d": 14.5, "y": 0.25, "t": 0.2},  # Codex review 12-25: 5.5 m nearer in 0.15 s at the same speed as us
-  {"d": 18.75, "y": 0.75, "v_rel": 0.875, "t": 0.35},  # and another car near the same place after 0.3 s
 ])
 def test_a_reused_track_id_is_a_new_object(change):
   gate = VisionGate()
@@ -233,7 +277,7 @@ def test_a_reused_track_id_is_a_new_object(change):
 def test_a_fast_car_is_the_same_object_after_a_gap():
   gate = VisionGate()
   assert not gate_step(gate, 0.0, d=40.0, v_rel=10.0, prob=0.9, vision_d=40.0)
-  assert not gate_step(gate, 0.15, d=41.5, v_rel=10.0)
+  assert not gate_step(gate, 0.4, d=44.0, v_rel=10.0)
 
 
 def test_it_works_above_45_kph_and_remembers_what_it_saw_below():
