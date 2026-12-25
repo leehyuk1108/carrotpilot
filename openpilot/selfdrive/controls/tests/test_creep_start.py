@@ -9,7 +9,7 @@ import pytest
 from openpilot.common.realtime import DT_CTRL
 from openpilot.selfdrive.controls.lib import longcontrol
 from openpilot.selfdrive.controls.lib.creep_start import (
-  CONFIRM_TIME, FAR_GAP, LEAD_GAP, LEAD_LEAVING_SPEED, LEAD_SLOW_SPEED, NO_LEAD_CONFIRM_TIME, NO_ROLL_TIME, RAMP_RATE,
+  CATCH_TIME, CONFIRM_TIME, FAR_GAP, LEAD_GAP, LEAD_LEAVING_SPEED, LEAD_SLOW_SPEED, NO_LEAD_CONFIRM_TIME, NO_ROLL_TIME, RAMP_RATE,
   RAMP_START, ROLLING_SPEED, UPHILL_PITCH, creep_start_supported)
 from openpilot.selfdrive.controls.lib.longcontrol import LongControl, LongCtrlState
 
@@ -236,6 +236,22 @@ def test_a_stop_that_ends_while_the_car_rolls_back_catches_it_with_gas(control):
   step(lc, 0., v=-0.12, stop=True, n=20, **queue)
   step(lc, 0., v=0., stop=True, n=5, **queue)  # the brake stopped it: a start like any other
   assert step(lc, 0.22, v=0., n=20, **queue) == [0.] * 20
+
+
+def test_a_roll_back_that_has_ended_asks_for_no_gas(control):
+  """Codex review V1: the last wheel still turned back in the frame of the engagement, the plan braked the standing car for
+  0.9 s, and with a plan of 0 the pedal was pressed on level ground."""
+  slow = dict(d=6., vl=0.6)
+  lc = control(kp=1.)
+  step(lc, active=False, v=-0.22, n=45, **slow)
+  out = step(lc, -0.05, v=-0.054, n=2, **slow) + step(lc, -0.05, n=88, **slow)
+  assert max(out) < 0. and step(lc, 0., n=300, **slow) == [0.] * 300
+  lc = control(kp=1.)  # the plan asked for nothing from the start: the gas came, and ends when the car stands with it
+  step(lc, active=False, v=-0.22, n=45, **slow)
+  assert step(lc, 0., v=-0.054, n=2, **slow)[0] == pytest.approx(RAMP_START)
+  out = step(lc, 0., n=300, **slow)
+  assert min(out[:frames(CATCH_TIME) - 2]) >= RAMP_START and out[frames(CATCH_TIME):] == [0.] * (300 - frames(CATCH_TIME))
+  assert step(lc, 0., v=-0.12, **slow) == pytest.approx([RAMP_START])  # it rolls back again after all
 
 
 def test_a_brake_that_leaves_uphill_while_the_car_rolls_opens_no_gas(control):

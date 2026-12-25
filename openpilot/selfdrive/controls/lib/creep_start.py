@@ -40,6 +40,7 @@ RAMP_START = 0.5  # m/s^2, a little over what the creep itself makes
 RAMP_RATE = 1.5  # m/s^3
 STARTED_SPEED = 0.6  # m/s: pid drives (CP.vEgoStarting is less), and
 OPEN_TIME = 1.0  # s of open gas behind it: the start is over
+CATCH_TIME = 0.8  # s of the gas from standing wheels to ROLLING_SPEED after a roll back
 
 
 def lead_calls_for_gas(lead) -> bool:
@@ -63,7 +64,8 @@ class CreepStart:
   def __init__(self, dt: float):
     self._dt = float(dt)
     self._leaving = self._no_lead = 0.0
-    self.rolled_back = False  # and has not rolled forward since
+    self.rolled_back = False  # and nothing has stopped it since
+    self._caught = 0.0  # s since the wheels turned back last
     self.reset()
 
   def reset(self) -> None:
@@ -82,14 +84,16 @@ class CreepStart:
     self._keep_open = False  # the creep did not do: a near lead does not close the gas, only the plan does
     self._gas = self._open_time = 0.0
 
-  def observe(self, v_wheels: float, lead, starting: bool) -> None:
+  def observe(self, v_wheels: float, lead) -> None:
     """Every control frame, stopped and disengaged ones too. v_wheels: vEgoRaw; the filtered vEgo swings to -0.12 m/s after a
-    firm stop (Codex 2026-12-25 Q2). starting: LongControl was starting or in pid until now. A stop that ends while the
-    wheels still turn back does not forget them (U1)."""
+    firm stop (Codex 2026-12-25 Q2). A roll back is over once the wheels no longer turn back, so a stop that ends while they
+    do has not forgotten it (U1). Only the gas that catches the car goes on from there until it rolls forward: a car that
+    stands without that gas, or for CATCH_TIME with it, is not held by it (V1)."""
     self._no_lead = 0.0 if lead.status else self._no_lead + self._dt
     self._leaving = self._leaving + self._dt if lead.status and lead_calls_for_gas(lead) else 0.0
-    self.rolled_back = v_wheels <= ROLL_BACK_SPEED or \
-      (self.rolled_back and v_wheels < (ROLLING_SPEED if starting else 0.0))
+    self._caught = 0.0 if v_wheels < 0.0 else self._caught + self._dt
+    catching = v_wheels < 0.0 or (self.gas_open and v_wheels < ROLLING_SPEED and self._caught < CATCH_TIME)
+    self.rolled_back = v_wheels <= ROLL_BACK_SPEED or (self.rolled_back and catching)
 
   def wants_gas(self, plan_accel: float, pitch: float) -> bool:
     """The plan asks to go, or it does not brake and the car would roll back, or does. Not for a plan that wants the stop."""

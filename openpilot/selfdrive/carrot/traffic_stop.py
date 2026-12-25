@@ -109,7 +109,8 @@ class StandingLeadStop:
   The red still counts until the car has stopped: when the lead drives off, or another one further away takes its place, the
   signal stop comes back at the next red. When the lead is lost it comes back at once, as if it had never been handed over: a
   red is not seen again from e2eCruise while the car brakes. Either way it stays for that stop (Codex reviews 2026-12-25 R3,
-  N3, N4, P9, Q3). The 2 m rule still applies to it, and that lead is followed under the same watch (S3)."""
+  N3, N4, P9, Q3). The 2 m rule still applies to it, and that lead is followed under the same watch (S3), which a green ends.
+  A lead lost under STOP_MADE_SPEED, where the car hardly brakes any more, brings the stop back only at a red (V2)."""
   PROBABILITY_MIN = 0.9
   SPEED_MAX = 1.0  # m/s
   MAX_GAP = 9.0  # m from the model's end to the lead, both from the camera
@@ -126,6 +127,7 @@ class StandingLeadStop:
     self.came_back = False  # this signal stop was handed over once and is not again
     self._lead_place = None  # m to where the lead stood, after a handover
     self._left_count = 0
+    self._waits_for_red = False
     self._stop_place = 0.0  # m to the stop point handed over, as e2eStop keeps its own (STOP_POINT_KEPT)
 
   def update(self, stopping: bool, lead_detected: bool, v_ego: float, model, radar_lead, made: bool = False) -> bool:
@@ -142,11 +144,12 @@ class StandingLeadStop:
     self._lead_place = float(radar_lead.dRel)
     self._stop_place = float(stop_place)
     self._left_count = 0
+    self._waits_for_red = False
 
   def lead_left(self, over: bool, lead_detected: bool, v_ego: float, radar_lead, stop_distance: float | None, dt: float) -> bool:
     """over: a green, the driver's gas or another stop ended what was handed over, as driving past the place where the lead
     stood does. stop_distance: m to the model's stop point, None while the red is not seen. True: the lead of the handover
-    is gone."""
+    is gone, and the stop comes back."""
     if self._lead_place is None:
       return False
     self._lead_place -= v_ego * dt
@@ -157,7 +160,8 @@ class StandingLeadStop:
       self._lead_place = None
       return False
     if not lead_detected:
-      return True
+      self._waits_for_red |= v_ego < self.STOP_MADE_SPEED
+      return stop_distance is not None or not self._waits_for_red
     left = radar_lead.vLead >= self.LEFT_SPEED or radar_lead.dRel >= self._lead_place + self.LEFT_DISTANCE
     self._left_count = self._left_count + 1 if left else 0
     return self._left_count >= self.CONFIRM_FRAMES

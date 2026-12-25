@@ -283,7 +283,7 @@ class LongControl:
     self.pid.pos_limit = accel_limits[1]
 
     if self.creep_start is not None:
-      self.creep_start.observe(CS.vEgoRaw, radarState.leadOne, self.long_control_state in (LongCtrlState.starting, LongCtrlState.pid))
+      self.creep_start.observe(CS.vEgoRaw, radarState.leadOne)
 
     prev_long_control_state = self.long_control_state
     self.long_control_state = long_control_state_trans(self.CP, active, self.long_control_state, CS.vEgo,

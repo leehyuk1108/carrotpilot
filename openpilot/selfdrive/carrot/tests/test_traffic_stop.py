@@ -198,14 +198,15 @@ def planner(monkeypatch):
   return make
 
 
-def frame(planner, *, v=8.0, stop_x=36.8, lead_x=44.0, lead_v=0.4, prob=0.97, lead=True, radar_v=0.6, radar_d=None, gas=False, a=0.0, steer=0.0, n=1):
+def frame(planner, *, v=8.0, stop_x=36.8, lead_x=44.0, lead_v=0.4, prob=0.97, lead=True, radar_v=0.6, radar_d=None, gas=False, a=0.0, steer=0.0,
+          v_end=0.0, n=1):
   model_lead = NS(x=[lead_x] * 6, v=[lead_v] * 6, prob=prob, xStd=[2.0] * 6, yStd=[0.3] * 6, vStd=[0.3] * 6)
   one = NS(status=lead, dRel=(lead_x - 1.52 if radar_d is None else radar_d) if lead else 0.0, vRel=radar_v - v, vLead=radar_v if lead else 0.0)
   sm = dict(
     carState=NS(vCluRatio=1.0, vEgo=v, aEgo=a, vEgoCluster=v, brakePressed=False, gasPressed=gas, leftBlinker=False,
                 rightBlinker=False, steeringAngleDeg=steer, softHoldActive=0, standstill=v < 0.1),
     radarState=NS(leadOne=one, leadTwo=NS(status=False)), selfdriveState=NS(personality=0),
-    modelV2=NS(position=NS(x=np.linspace(0.0, stop_x, 33), y=np.zeros(33)), velocity=NS(x=np.linspace(v, 0.0, 33)),
+    modelV2=NS(position=NS(x=np.linspace(0.0, stop_x, 33), y=np.zeros(33)), velocity=NS(x=np.linspace(v, v_end, 33)),
                leadsV3=[model_lead]))
   states = []
   for _ in range(n):
@@ -293,7 +294,42 @@ def test_a_stop_as_good_as_made_does_not_follow_the_lead_that_left(planner):
   back = next(n for n in range(149, 218) if states[n] != XState.lead)
   assert back < 185 and XState.e2eStopped in states[back:] and XState.lead not in states[back:]
   assert p.stop_dist < 2.0 and p.v_cruise == 0.0
-  assert XState.lead in frame(p, v=0.0, stop_x=160.0, lead_x=lead_x, lead_v=4.0, radar_v=4.0, n=60) or p.xState == XState.e2eCruise
+  frame(p, v=0.0, stop_x=160.0, v_end=10.0, lead_x=lead_x, lead_v=4.0, radar_v=4.0, n=10)  # the green lets it follow
+  assert p.trafficState == carrot_functions.TrafficState.green and p.xState == XState.lead and p.v_cruise > 10.0
+
+
+@pytest.mark.parametrize("ends, seen, green", [
+  (179, {189}, range(179, 183)),  # the lead shows up once more, in the last frame of a short green
+  (181, range(184), range(181, 187))])  # it is followed while the signal is not seen, and lost before the green
+def test_a_stop_as_good_as_made_comes_back_only_at_a_red(planner, ends, seen, green):
+  """Codex review V2: the lead lost at a green, or with no signal seen, put the car back into a stop that nothing ended."""
+  p = planner()
+  frame(p, v=2.0, stop_x=9.2, lead=False, prob=0.2, n=30)
+  end, v, states, lead_x, lead_v, signals = 9.2, 2.0, [], 14.0, 0.0, []
+  for n in range(260):
+    v = max(v - 0.0125, 0.21 if n <= 197 else 0.0)
+    end -= v * 0.05
+    lead_v = min(max(n - 148, 0) * 0.1, 4.0)
+    lead_x += (lead_v - v) * 0.05
+    on = n < 179 or n in seen
+    states += frame(p, v=v, stop_x=end if n < ends else 160.0, v_end=10.0 if n in green else 0.0, lead_x=lead_x, lead_v=lead_v,
+                    radar_v=lead_v, lead=on, prob=0.97 if on else 0.1)
+    signals.append(p.trafficState)
+  assert states[178] == XState.e2eStopped and carrot_functions.TrafficState.green in signals
+  assert carrot_functions.TrafficState.red not in signals[ends:]
+  assert states[192:] == [XState.e2eCruise] * 68 and p.v_cruise > 10.0
+
+
+def test_the_watch_outlasts_a_frame_without_lead_and_signal(planner):
+  """At a walking pace both lost for a frame are no reason to stop, nor to forget the stop: the next red without the lead is it."""
+  p = planner()
+  frame(p, v=2.0, stop_x=9.2, lead=False, prob=0.2, n=30)
+  assert frame(p, v=1.0, stop_x=5.0, lead_x=11.0, n=8)[-1] == XState.lead
+  frame(p, v=0.25, stop_x=1.0, lead_x=8.0, lead_v=0.0, radar_v=0.0, n=20)
+  assert frame(p, v=0.25, stop_x=160.0, lead=False, prob=0.1) == [XState.e2eCruise]
+  assert set(frame(p, v=0.25, stop_x=1.0, lead_x=8.0, lead_v=0.0, radar_v=0.0, n=20)) == {XState.lead}
+  frame(p, v=0.25, stop_x=160.0, lead=False, prob=0.1)
+  assert frame(p, v=0.25, stop_x=1.0, lead=False, prob=0.1, n=12)[-1] == XState.e2eStopped and p.v_cruise == 0.0
 
 
 def test_the_two_metre_rule_keeps_the_watch(planner):
