@@ -109,7 +109,8 @@ class RoadMap:
   def __init__(self, path=KOREA_ROADS, *, network, driving, automatic, route=lambda: None, opener=urllib.request.urlopen,
                space=shutil.disk_usage, clock=time.monotonic, sleep=time.sleep):
     self.path, self.part = path, path.with_suffix(f'.{VERSION}.part')
-    self.request_path, self.checked_path, self.aside = (path.with_suffix(s) for s in ('.request', '.checked', '.before'))
+    self.request_path, self.checked_path = path.with_suffix('.request'), path.with_suffix('.checked')
+    self.aside = path.with_suffix('.moved-by-openpilot')  # it is put back or deleted: no name an owner would give a copy
     self.network, self.route, self.driving, self.automatic, self.opener = network, route, driving, automatic, opener
     self.space, self.clock, self.sleep = space, clock, sleep
     self.lock, self.wake = threading.Lock(), threading.Event()
@@ -159,6 +160,8 @@ class RoadMap:
   def check(self):
     """Read the file once: its size alone does not tell what it is."""
     file = self.file()
+    if file is None:  # taken away since
+      return
     if len(file) != 3:
       raise OSError('Unreadable folder')
     ours = file[1] == SIZE and self.digest(self.path) == SHA256
@@ -300,7 +303,8 @@ class RoadMap:
       return
     job = self.job
     try:
-      if self.part_size() > SIZE:
+      size = self.part_size()
+      if size > SIZE or (size and os.lstat(self.part).st_nlink > 1):  # its other name is the map in place, not to be written to
         self.part.unlink()
       self.done = have = self.part_size()
       asked = self.wanted()
@@ -461,10 +465,12 @@ class RoadMap:
 
   def install(self, job):
     self.go_on(job)
-    if self.digest(self.part, lambda: self.go_on(job)) != SHA256 or self.part_size() != SIZE:
-      raise ValueError('Damaged road map')
     with self.part.open('rb') as stream:
       os.fsync(stream.fileno())
+      if hasattr(os, 'posix_fadvise'):  # what is read next comes from the disk: a write that failed there looks fine in memory
+        os.posix_fadvise(stream.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
+    if self.digest(self.part, lambda: self.go_on(job)) != SHA256 or self.part_size() != SIZE:
+      raise ValueError('Damaged road map')
     with self.lock:
       if self.job != job:
         raise Stopped
@@ -486,7 +492,10 @@ class RoadMap:
       raise Stopped(changed)
     if len(new) != 3:
       raise OSError('Unreadable folder')
-    if os.path.lexists(self.aside):  # put_back() could not, as when another file came to its place: nobody agreed to lose this one now
+    left = self.file(self.aside)
+    if left == ['?']:
+      raise OSError('Unreadable folder')
+    if left is not None:  # put_back() could not, as when another file came to its place: nobody agreed to lose this one now
       os.rename(self.aside, self.path.with_suffix(f'.{time.time_ns()}.kept'))
     if file is not None:
       os.rename(self.path, self.aside)

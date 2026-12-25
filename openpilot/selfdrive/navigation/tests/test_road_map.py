@@ -1071,6 +1071,73 @@ def test_a_map_copied_there_right_after_the_new_one_is_not_taken_for_it(car, mon
   assert car.later()['installed'] == 'other' and car.path.read_bytes() == theirs and len(car.server.asked) == 1
 
 
+@pytest.mark.parametrize('theirs', [DATA, make_archive(leaf=True)], ids=['ours', 'other'])
+def test_a_copy_the_owner_keeps_next_to_the_map_is_left_alone(car, theirs):
+  """Review 6: kr-roads.before was taken for the map this moved aside, and deleted or used in place of none."""
+  car.put(DATA)
+  copies = [car.path.with_suffix(s) for s in ('.before', '.bak', '.old', '.kept')]
+  for copy in copies:
+    copy.write_bytes(theirs)
+  car.later()
+  assert car.later()['state'] == 'ready'
+  car.path.unlink()
+  car.later()
+  assert car.later()['state'] == 'ready' and car.path.read_bytes() == DATA
+  assert all(copy.read_bytes() == theirs for copy in copies)
+
+
+def test_a_map_aside_that_the_disk_does_not_tell_is_not_written_over(car, monkeypatch):
+  """Review 6: an error of the disk was taken for no file there."""
+  first, second, look = make_archive(), make_archive(leaf=True), car.map.file
+  car.put(first)
+  os.rename(car.path, car.map.aside)
+  car.put(second)
+  car.later()
+  car.map.ask(seen=car.seen())
+  with monkeypatch.context() as m:
+    m.setattr(car.map, 'file', lambda path=None: ['?'] if path == car.map.aside else look(path))
+    assert car.later()['reason'] == 'server'
+  assert car.map.aside.read_bytes() == first and car.path.read_bytes() == second
+  assert car.later(3000)['state'] == 'ready' and car.path.read_bytes() == DATA
+
+
+def test_a_second_name_of_the_map_in_place_is_not_written_to(car):
+  """Review 6: the partial file stays one when its name could not be deleted after the map was put in place."""
+  theirs = make_archive(leaf=True)
+  car.put(theirs)
+  os.link(car.path, car.map.part)
+  car.start()
+  car.later()
+  assert car.path.read_bytes() == theirs and not car.map.part.exists()
+  assert car.map.ask(seen=car.seen()) and car.later()['state'] == 'ready' and car.server.asked == [None]
+
+
+def test_what_the_disk_did_not_write_is_not_put_in_place(car, monkeypatch):
+  """Review 6: after an error the next fsync says nothing, and the memory still has what the disk does not."""
+  def dropped(fd, *_):
+    with car.map.part.open('r+b') as disk:
+      disk.write(b'lost')
+  monkeypatch.setattr(road_map.os, 'posix_fadvise', dropped, raising=False)
+  monkeypatch.setattr(road_map.os, 'POSIX_FADV_DONTNEED', 4, raising=False)
+  value = car.later()
+  assert (value['state'], value['reason'], value['installed']) == ('missing', 'damaged', None) and not car.path.exists()
+
+
+def test_a_map_taken_away_while_it_was_to_be_read(car, monkeypatch):
+  car.put(make_archive())
+  look, installed = car.map.file, car.map.installed
+
+  def gone():
+    kind = installed()
+    car.path.unlink(missing_ok=True)
+    return kind
+  car.model = False
+  with monkeypatch.context() as m:
+    m.setattr(car.map, 'installed', gone)
+    car.map.step()  # raises nothing
+  assert look() is None and car.map.status()['state'] == 'missing' and car.map.status()['reason'] is None
+
+
 def test_a_folder_that_does_not_say_what_is_there_takes_no_press(car, monkeypatch):
   """Codex review E02: any file was the one the owner agreed to replace."""
   car.put(make_archive(leaf=True))
