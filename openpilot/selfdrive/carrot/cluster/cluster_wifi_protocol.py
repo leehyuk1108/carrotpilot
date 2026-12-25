@@ -28,7 +28,10 @@ def config_path() -> Path:
 
 def load_config(path: Path | None = None) -> dict | None:
   path = path or config_path()
-  if not path.exists():
+  try:
+    if not path.exists():
+      return None
+  except PermissionError:  # a Jetson keeps /data closed to its cluster program, and has no such display
     return None
   try:
     data = json.loads(path.read_text(encoding='utf8'))
