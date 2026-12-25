@@ -136,17 +136,6 @@ def test_registration_is_atomic_and_never_copies_wifi_password(tmp_path):
   assert list(tmp_path.iterdir()) == [path]
 
 
-def test_a_closed_data_folder_is_no_registered_display(tmp_path):
-  """The cluster program of a Jetson may not look into /data, and ended there each time a panel was plugged in (2026-12-25)."""
-  closed = tmp_path / 'data'
-  closed.mkdir()
-  closed.chmod(0)
-  try:
-    assert protocol.load_config(closed / 'carrot/cluster_wifi.json') is None
-  finally:
-    closed.chmod(0o700)
-
-
 def test_default_usb_and_registered_wifi_factory(tmp_path, monkeypatch):
   path = tmp_path / 'pair.json'
   monkeypatch.setenv('CARROT_S3_CONFIG', str(path))

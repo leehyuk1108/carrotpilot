@@ -80,6 +80,8 @@ def configure():
       self.ready()
 
   cluster.create_display = LocalDisplay
+  # This program only drives the panel in the Jetson's own USB port, and may not look into /data for a registered Wi-Fi display.
+  cluster.load_wifi_config = lambda: None
   cluster.ClusterScreenInputs = Inputs
   cluster.ClusterHudOutputGateParamReader = Gate
   resolve = cluster.resolve_usb_output_rate

@@ -86,3 +86,17 @@ def test_acc_usb_host_falls_back_to_pc_after_one_window(after, expected):
   acc_role.prefer_comma(policy, driver, lambda: len(ticks) >= after, lambda: len(ticks) / 10, ticks.append)
   assert actions == expected
   assert len(ticks) <= 80
+
+
+def test_the_panel_program_never_looks_for_a_registered_wifi_display():
+  """/data is closed to it, and looking there ended it every second once a TURZX was plugged into the Jetson (2026-12-25)."""
+  import ast
+  source = (HERE / 'jetson_v3/cluster_host.py').read_text()
+  configure = next(node for node in ast.parse(source).body if isinstance(node, ast.FunctionDef) and node.name == 'configure')
+  replaced = {ast.unparse(node.targets[0]): ast.unparse(node.value) for node in configure.body if isinstance(node, ast.Assign)}
+  assert replaced['cluster.load_wifi_config'] == 'lambda: None' and replaced['cluster.create_display'] == 'LocalDisplay'
+  # Those are the only two ways its main() reaches the registration
+  main = ast.parse((HERE.parents[1] / 'openpilot/selfdrive/carrot/cluster/main.py').read_text())
+  taken = {alias.asname or alias.name for node in ast.walk(main) if isinstance(node, ast.ImportFrom) and node.module.startswith('cluster_wifi')
+           for alias in node.names}
+  assert taken == {'load_wifi_config', 'create_display'}
