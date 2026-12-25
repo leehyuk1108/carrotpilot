@@ -885,6 +885,8 @@ def test_an_output_that_is_gone_in_one_frame_shows_wherever_the_foot_is(frames):
         after = said[at + some:at + some + 1]
         assert not after or pedal_cal.broke(stock, made, [*said[at - 2:at], *jumped, *after]), (at, share, some)
   assert not pedal_cal.broke(stock, made, [(low + 300, high) for low, high in said[:5]])     # always the same: judge() says what that is
+  there = [(low + 60 * at, high + 120 * at) for low, high in said[:1] for at in (0, 1, 0)]
+  assert pedal_cal.broke(stock, made, there) and not pedal_cal.broke(stock, made, there, 1)   # with frames missing it may have been the foot
   for bad in range(5):                                                                    # and it shows once the others are there
     assert pedal_cal.broke(stock, made, [(3350, high) if at == bad else (low, high) for at, (low, high) in enumerate(said[:5])])
 

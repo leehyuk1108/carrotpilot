@@ -840,18 +840,71 @@ def test_one_frame_without_an_output_is_enough(monkeypatch, place, off, code):
   assert view['step'] == 'done' and seen[0] == 'check_rest' and car.flashed == ['fitted']
 
 
+@pytest.mark.parametrize('step', ('check_rest', 'check_full'))
 @pytest.mark.parametrize('frames', (3, 6, 12))
-def test_outputs_that_both_sink_below_rest_and_come_back(monkeypatch, frames):
+def test_outputs_that_both_sink_below_rest_and_come_back(monkeypatch, step, frames):
   """However long: no foot does that."""
   car, runner, made = finished(monkeypatch)
   count = [0]
   def change(pair, left):
-    count[0] += runner.data['step'] == 'check_full' and max(pair) < 1.1 * made['fit']['rest']
+    count[0] += runner.data['step'] == step and 'check' in runner.data and max(pair) < 1.1 * made['fit']['rest']
     return [round(.7 * value) for value in pair] if 0 < count[0] <= frames else pair
   alter(car, change)
   assert runner.act('restore', kept=made['name']) == ''
   view, _ = go(car, runner)
-  assert (view['step'], view['error']['code'], view['touched']) == ('check_full', 'unsteady', True)
+  assert (view['error']['code'], view['touched']) == ('unsteady', True) and view['step'] in (step, 'check_full')
+
+
+def test_a_foot_on_it_at_rest_is_no_broken_pedal(monkeypatch):
+  car, runner, made = finished(monkeypatch)
+  assert runner.act('restore', kept=made['name']) == ''
+  view, _ = go(car, runner, change=lambda view: setattr(car, 'target', max(car.target, .08)) if view['step'] == 'check_rest' else None)
+  assert view['step'] == 'check_full' and view['error']['code'] in ('rest', 'travel')
+
+
+def test_a_worker_that_stops_does_not_take_the_next_button_along(monkeypatch):
+  car, runner, made = finished(monkeypatch)
+  monkeypatch.setattr(pedal_sim.Dongle, 'codes', lambda dongle: ['P2138'] if runner.data['step'] == 'check_half' else [])
+  assert runner.act('restore', kept=made['name']) == ''
+  assert go(car, runner)[0]['error']['code'] == 'codes_back'
+  thread, frames, close = runner.thread, car.frames, runner.hang_up
+  def gone(seconds):
+    raise OSError('gone')
+  def slowly():
+    time.sleep(.3)
+    close()
+  monkeypatch.setattr(threading, 'excepthook', lambda info: None)
+  monkeypatch.setattr(runner, 'hang_up', slowly)
+  car.frames = gone
+  for _ in range(1000):
+    if runner.thread is not thread or not thread.is_alive():
+      break
+    time.sleep(.005)
+  car.frames = frames
+  monkeypatch.setattr(pedal_sim.Dongle, 'codes', lambda dongle: [])
+  assert runner.act('again') == ''
+  assert go(car, runner)[0]['step'] == 'done'
+
+
+@pytest.mark.parametrize('after', range(4))
+def test_a_sensor_that_is_off_before_frames_are_missing(monkeypatch, after):
+  car, runner, made = finished(monkeypatch)
+  said, frames = [], car._frames
+  def some(seconds):
+    found = []
+    for frame in frames(seconds):
+      if frame[1] == 0x201 and runner.data['step'] == 'check_rest' and runner.data.get('check') == {}:
+        said.append(frame[0])
+        if len(said) == 1:
+          frame = (*frame[:2], struct.pack('>HH', *sorted((3350, max(struct.unpack('>HH', frame[2][:4]))), reverse=not car.high_first)) + b'\0\0', 0)
+        elif len(said) > 1 + after and frame[0] < said[0] + .15:
+          continue
+      found.append(frame)
+    return found
+  car._frames = some
+  assert runner.act('restore', kept=made['name']) == ''
+  view, _ = go(car, runner)
+  assert (view['step'], view['error']['code'], view['touched']) == ('check_rest', 'unsteady', True)
 
 
 def test_a_button_while_the_pedal_is_looked_at_does_not_stop_the_worker(monkeypatch):

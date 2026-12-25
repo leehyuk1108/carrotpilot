@@ -291,7 +291,8 @@ async function refreshPedalCal() {
   if (!value) pedalCal.lost += 1;
   else {
     if (value.turn !== pedalCal.value.turn) pedalCal.failure = "", pedalCal.asked = null;   // it went on, and that button with it
-    Object.assign(pedalCal, { value, lost: 0, writing: false });
+    // Asked before the flash was, or on its way since then, the comma does not say what became of it.
+    Object.assign(pedalCal, { value, lost: 0, writing: pedalCal.writing && (pedalCal.acting || pedalCal.passed === value.turn) });
   }
   renderPedalCal();
   if (dialog.open) pedalCal.timer = setTimeout(refreshPedalCal, pedalCal.value?.busy ? PEDAL_CAL_LIVE_MS : PEDAL_CAL_WAIT_MS);
@@ -317,7 +318,7 @@ async function actPedalCal(action, more = {}, turn = pedalCal.value.turn) {
     begun = ["running", "backup", "storage"].includes(code);   // refused: it can be pressed again, and what was chosen still is
     unsure = !error.payload || code === "step";   // nobody answered, or it went on meanwhile: the next look shows it
     if (!unsure && pedalCal.asked === asked) failure = code;
-    if (action === "write" && error.payload?.code) pedalCal.writing = false;   // refused
+    if (action === "write" && error.payload?.code && error.payload.code !== "step") pedalCal.writing = false;   // refused, and so were those before
   }
   pedalCal.acting = false;
   answered();

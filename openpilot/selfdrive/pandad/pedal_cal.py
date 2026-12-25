@@ -322,16 +322,16 @@ def apart(stock, made, high, low):
   return high, low_count * low + low_zero - gain * high - offset
 
 
-def broke(stock, made, near):
+def broke(stock, made, near, row=NEAR):
   """Whether these frames of the finished pedal, NEAR or less of them, have one without an output, one where they are far off each
   other, or one or two that jump and come back. In the middle of them that would not show, and a sensor that breaks off at one place
-  of the way does so only for as long as the foot passes it."""
+  of the way does so only for as long as the foot passes it. row: how many of the newest follow each other without one missing."""
   first, second = settled(near)   # by that, and not by each frame: the high one may fall below the low one
   highs, off = zip(*(apart(stock, made, *(pair if first > second else pair[::-1])) for pair in near), strict=True)
   if min(near[-1]) <= DEAD or len(near) == NEAR and max(abs(miss - middle(off)) for miss in off) > SKIP:
     return True
-  for some in (1, 2):
-    if len(highs) > some + 1:
+  for some in (1, 2):   # a foot may have been there and back while none came
+    if min(row, len(highs)) > some + 1:
       jumped, ends = highs[-1 - some:-1], (highs[-2 - some], highs[-1])
       if max(min(jumped) - max(ends), min(ends) - max(jumped)) > BLIP:
         return True

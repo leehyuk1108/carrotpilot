@@ -365,6 +365,42 @@ test("nobody drives after an answer that says nothing about the flash", async ()
   }
 });
 
+test("what the comma said before the flash does not take the warning away", async () => {
+  for (const value of [{ ...BASE, step: "power_pedal", index: 1, total: 6, confirm: true, restore: 5 }, { ...BASE, step: "measure", confirm: true }]) {
+    for (const late of [true, false]) {
+      const ui = page(value);
+      await ui.context.openPedalCal();
+      await ui.settle();
+      const warned = () => !ui.element("pedalCalWarn").hidden;
+      const get = ui.context.getJson;
+      const gone = async () => { throw new Error("gone"); };
+      if (late) {                                    // a look began before the comma took it, and nothing came after that
+        let answer;
+        ui.context.requestJson = () => new Promise((resolve) => { answer = () => resolve({ ok: true }); });
+        const pressed = ui.element("btnPedalCalNext").onclick();
+        await ui.context.refreshPedalCal();
+        assert.equal(warned(), true);
+        ui.context.getJson = gone;
+        answer();
+        await pressed;
+      } else {                                       // it took the first one, but only the second one was answered
+        ui.context.getJson = gone;
+        ui.log.refuse = new Error("lost");
+        await ui.element("btnPedalCalNext").onclick();
+        ui.log.refuse = Object.assign(new Error("409"), { payload: { ok: false, code: "step" } });
+        await ui.element("btnPedalCalNext").onclick();
+      }
+      for (let i = 0; i < 4; i += 1) {
+        assert.equal(warned(), true);
+        await ui.context.refreshPedalCal();
+      }
+      ui.context.getJson = get;
+      await ui.show({ ...value, turn: value.turn + 1 });
+      assert.equal(warned(), false);
+    }
+  }
+});
+
 test("a button does not come back before the comma says what it is for now", async () => {
   const A = { ...BASE, step: "power_pedal", index: 1, total: 6, confirm: true, restore: 5 };
   const ui = page(A);

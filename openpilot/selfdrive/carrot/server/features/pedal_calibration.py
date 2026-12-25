@@ -55,6 +55,7 @@ AGREE = 0.02          # and two measurements of a pedal of a kind nobody measure
 REST_SAME = 2.
 SETTLE_S = 3.
 SILENT_S = 3.         # without an answer from the dongle
+NEXT_S = 0.05         # and so long, and some are missing: 0.044 at most in what a Traverse's said
 THIN_S = 0.1          # so long without one of its 50 a second, and nobody knows how deep it was pressed meanwhile
 MISSED = 3            # presses that nobody saw enough of
 GAP_S = 2.            # without a word from the pedal, and it may be another one
@@ -372,9 +373,11 @@ class Calibration:
               self.error = {'code': code, 'detail': str(error)[:200], **({'again': error.again} if getattr(error, 'again', None) else {})}
               self.show = {}
     finally:
-      if self.thread is threading.current_thread():
-        self.go.clear()   # or the page could not begin another one
-        self.hang_up()
+      with self.mutex:
+        if self.thread is threading.current_thread():
+          self.go.clear()   # the next button begins another one
+          self.thread = None
+          self.hang_up()
 
   checked = 0.
   mine = 0
@@ -467,16 +470,22 @@ class Calibration:
   def follow(self, session, pairs):
     """Notes in self.fault where the finished pedal was not whole, in any frame since it was compared with the stock one."""
     rest = max(session.get('check', {}).get('rest', {}).get('x', (0.,)))
+    # Below what it should be as well: a foot may have been on it when it was measured. Then release() says so.
+    per_count, zero, *_ = session['fit']['out']['high']
+    floor = min((1 - pedal_cal.SUNK) * rest, (1 - pedal_cal.SUNK / 2) * (session['stock']['rest']['high'] - zero) / per_count)
+    if rest and self.least:   # of while it was measured
+      self.sunk, self.least = self.least if max(self.least) < floor else None, None
     for pair in pairs:
-      if self.near and pair[0] - self.near[-1][0] > THIN_S:
-        self.near.clear()
+      self.row = self.row + 1 if self.near and pair[0] - self.near[-1][0] <= NEXT_S else 1
       self.near.append(pair)
       depth = max(pair[1:])
-      if depth < (1 - pedal_cal.SUNK) * rest:
+      if not rest:
+        self.least = min(self.least or pair[1:], pair[1:], key=max)
+      elif depth < floor:
         self.sunk = pair[1:]
-      rose = self.sunk and depth > (1 - pedal_cal.SUNK / 2) * rest   # else there was a foot on it at rest: release() says so
+      rose = self.sunk and depth > (1 - pedal_cal.SUNK / 2) * rest
       near = [seen[1:] for seen in self.near]
-      if not self.fault and (rose or pedal_cal.broke(session['stock'], session['fit'], near)):
+      if not self.fault and (rose or pedal_cal.broke(session['stock'], session['fit'], near, self.row)):
         self.fault = [self.sunk, pair[1:]] if rose else near
 
   def whole(self):
@@ -758,7 +767,8 @@ class Calibration:
     """The comma pedal is on in this step, and every frame of it counts."""
     return self.data['step'].startswith(('raw', 'check'))
 
-  near = fault = sunk = None  # of what the finished pedal says: its newest frames, see follow()
+  near = fault = sunk = least = None   # of what the finished pedal says: its newest frames, see follow()
+  row = 0
   holes, gap = 0, 0.          # times it said nothing for too long, and the longest
   relation, jump = None, 0.   # of the two sensors, and how far they were off it
   bottom, travel = None, TRAVEL
@@ -968,7 +978,8 @@ class Calibration:
       if made['tables'] != self.data['fit']['tables']:
         raise self.over('lost', 'measure')
       self.data['fit'] = made
-    self.data['check'], self.near, self.fault, self.sunk = {}, deque(maxlen=pedal_cal.NEAR), None, None
+    self.data['check'], self.near = {}, deque(maxlen=pedal_cal.NEAR)
+    self.fault = self.sunk = self.least = None
     self.relation, self.jump = pedal_cal.check_stock(self.data['stock']), 0.
     self.keep('check', 'rest', self.rest((0, 110)))
 
