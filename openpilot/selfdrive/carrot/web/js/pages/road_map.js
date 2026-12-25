@@ -7,13 +7,17 @@
   try { language = localStorage.getItem("carrot_web_lang") || language; } catch (_) {}
   const tr = (k, e, z) => language.startsWith("ko") ? k : language.startsWith("zh") ? z : e;
   const amount = (bytes) => `${Math.round(bytes / 1e6)} MB`;
-  let value = null, asking = false, busy = false, failed = "", timer = null, generation = 0;
+  // What the owner is asked about: a change of it takes the question back
+  const matter = (v) => JSON.stringify([v.network, v.deletes_drives, v.installed, v.file, v.version]);
+  let value = null, asking = "", busy = false, failed = "", timer = null, generation = 0;
 
   const waits = {
     offline: tr("인터넷에 연결되면 이어서 받습니다.", "It continues when the comma is online.", "连接互联网后会继续下载。"),
     wifi: tr("Wi-Fi에 연결되면 받습니다. 요금이 드는 것으로 표시된 Wi-Fi는 쓰지 않습니다.", "It starts on Wi-Fi, except one marked as metered.", "连接 Wi-Fi 后开始下载，标记为计费的 Wi-Fi 除外。"),
-    again: tr("서버가 이어받기를 해 주지 않아 처음부터 다시 받아야 합니다. Wi-Fi에 연결되면 받습니다.",
-      "The server did not continue the file, so it starts over. It does so on Wi-Fi.", "服务器不支持断点续传，需要从头下载。连接 Wi-Fi 后开始下载。"),
+    again: tr("서버가 이어받기를 해 주지 않아 처음부터 다시 받아야 합니다. 누르기 전에는 데이터를 더 쓰지 않습니다.",
+      "The server did not continue the file, so it has to start over. It spends no more data until you press.", "服务器不支持断点续传，需要从头下载。在您点击之前不会再消耗流量。"),
+    hotspot: tr("지금 Wi-Fi가 휴대폰 핫스팟일 수도 있어 기다리고 있습니다. 핫스팟이면 받는 만큼 데이터를 씁니다.",
+      "This Wi-Fi may be a phone's hotspot, which would spend its data, so it waits.", "当前 Wi-Fi 可能是手机热点，会消耗流量，因此正在等待。"),
     drives: tr("받는 동안 저장 공간이 줄어, 계속 받으면 오래된 주행 기록이 지워질 수 있어서 멈췄습니다. 공간이 생기면 이어서 받습니다.",
       "It stopped because the storage ran low: going on may delete the oldest drives. It continues when there is space.", "存储空间变少，继续下载可能会删除最早的行车记录，因此已暂停。有空间后会继续下载。"),
     changed: tr("요청한 뒤에 콤마의 지도 파일이 바뀌어서 멈췄습니다. 지금 있는 파일을 그대로 두고 있습니다.",
@@ -23,7 +27,7 @@
   };
   const failures = {
     403: tr("콤마의 IP 주소로 연 웹설정에서만 할 수 있습니다.", "Only possible on the web settings opened at the comma's IP address.", "只能在通过 comma 的 IP 地址打开的网页设置中操作。"),
-    409: tr("그사이 지도 상태가 바뀌었습니다. 확인하고 다시 눌러 주세요.", "The map has changed meanwhile. Look at it and press again.", "地图状态已发生变化，请确认后重试。"),
+    409: tr("그사이 연결이나 지도 상태가 바뀌었습니다. 확인하고 다시 눌러 주세요.", "The connection or the map has changed meanwhile. Look at it and press again.", "连接或地图状态已发生变化，请确认后重试。"),
   };
 
   /* What the card says: [state, detail, buttons as [label, action, main]] */
@@ -43,18 +47,21 @@
     }
     if (asking) {
       const close = [tr("닫기", "Close", "关闭"), "close"], title = tr("받을까요?", "Download it?", "要下载吗？");
-      const free = v.network === "guessed" ? tr(`지금 연결된 Wi-Fi로 약 ${size}를 받습니다. 휴대폰 핫스팟이면 그만큼 데이터를 씁니다.`,
+      const line = v.network === "guessed" ? tr(`지금 연결된 Wi-Fi로 약 ${size}를 받습니다. 휴대폰 핫스팟이면 그만큼 데이터를 씁니다.`,
         `It takes about ${size} over this Wi-Fi. A phone's hotspot spends that much of its data.`, `将通过当前 Wi-Fi 下载约 ${size}。如果是手机热点，会消耗相应流量。`) : drives ? "" : purpose;
-      if (["wifi", "guessed"].includes(v.network)) return [title, (free + drives + theirs).trim(), [[tr("받기", "Download", "下载"), "wifi", true], close]];
+      if (["wifi", "guessed"].includes(v.network)) return [title, (line + drives + theirs).trim(),
+        [[tr("받기", "Download", "下载"), v.network === "wifi" ? "free" : "wifi", true], close]];
+      const wifi = tr(" 'Wi-Fi에서만 받기'는 휴대폰 핫스팟에 연결됐을 때도 받을 수 있습니다.", " \"Only on Wi-Fi\" may take a phone's hotspot as well.", " “仅在 Wi-Fi 下载”也可能使用手机热点。");
       return [title, (v.network === "none"
         ? tr(`콤마가 인터넷에 연결되어 있지 않습니다. Wi-Fi가 없으면 모바일 데이터를 약 ${size} 쓸 수 있습니다.`, `The comma is offline. Without Wi-Fi it can use about ${size} of mobile data.`,
           `comma 未连接互联网。没有 Wi-Fi 时可能会使用约 ${size} 移动数据。`)
-        : tr(`지금은 모바일 데이터나 요금이 드는 연결입니다. 약 ${size}를 씁니다.`, `This connection is mobile or metered. It takes about ${size}.`, `当前为移动数据或计费连接，约需 ${size}。`)) + drives + theirs,
+        : tr(`지금은 모바일 데이터나 요금이 드는 연결입니다. 약 ${size}를 씁니다.`, `This connection is mobile or metered. It takes about ${size}.`, `当前为移动数据或计费连接，约需 ${size}。`)) + wifi + drives + theirs,
       [[tr("모바일 데이터로 받기", "Use mobile data", "使用移动数据下载"), "mobile", true], [tr("Wi-Fi에서만 받기", "Only on Wi-Fi", "仅在 Wi-Fi 下载"), "wifi"], close]];
     }
     if (v.state === "waiting") {
       const more = v.reason === "changed" ? [[tr("이 지도로 바꾸기", "Replace it", "更换为此地图"), "ask"]] : v.reason === "drives" ? [[tr("계속 받기", "Continue", "继续下载"), "ask"]]
-        : ["wifi", "again"].includes(v.reason) && v.network !== "none" ? [[tr("모바일 데이터로 받기", "Use mobile data", "使用移动数据下载"), "ask"]] : [];
+        : ["wifi", "again", "hotspot"].includes(v.reason) && !["none", "wifi"].includes(v.network) ? [[v.network === "guessed" ? tr("이 Wi-Fi로 받기", "Use this Wi-Fi", "使用此 Wi-Fi 下载")
+          : tr("모바일 데이터로 받기", "Use mobile data", "使用移动数据下载"), "ask"]] : [];
       return [tr("기다리는 중", "Waiting", "等待中"), (waits[v.reason] || tr("곧 시작합니다.", "It starts shortly.", "即将开始。")) + (v.reason === "drives" ? "" : drives), [...more, cancel]];
     }
     const [state, detail, label] = {
@@ -94,23 +101,28 @@
   }
 
   async function send(options) {
-    const response = await fetch("/api/navigation/road-map", { cache: "no-store", credentials: "same-origin", redirect: "error", ...options });
-    if (response.status === 403) throw Object.assign(new Error("refused"), { words: failures[403] });
-    const body = await response.json().catch(() => ({}));
-    if (response.status === 409) throw Object.assign(new Error("changed"), { words: failures[409], value: body });
-    if (!response.ok || !Number.isFinite(body.size) || typeof body.state !== "string") throw new Error("request failed");
-    return body;
+    const stop = new AbortController(), late = setTimeout(() => stop.abort(), 20000);  // no answer: the buttons come back, and the next look tells what became of it
+    try {
+      const response = await fetch("/api/navigation/road-map", { cache: "no-store", credentials: "same-origin", redirect: "error", signal: stop.signal, ...options });
+      if (response.status === 403) throw Object.assign(new Error("refused"), { words: failures[403] });
+      const body = await response.json().catch(() => ({}));
+      if (response.status === 409) throw Object.assign(new Error("changed"), { words: failures[409], value: body });
+      if (!response.ok || !Number.isFinite(body.size) || typeof body.state !== "string") throw new Error("request failed");
+      return body;
+    } finally {
+      clearTimeout(late);
+    }
   }
 
   function press(action) {
     if (busy) return undefined;
     failed = "";
-    if (action === "ask" || (action === "get" && (value.network !== "wifi" || value.deletes_drives))) { asking = true; render(); return undefined; }
-    asking = false;
+    if (action === "ask" || (action === "get" && (value.network !== "wifi" || value.deletes_drives))) { asking = matter(value); render(); return undefined; }
+    asking = "";
     if (action === "close") { render(); return undefined; }
     return change(action === "cancel" ? { method: "DELETE" }
       : { method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ mobile: action === "mobile", drives: value.deletes_drives, version: value.version, installed: value.installed }) });
+        body: JSON.stringify({ line: ["wifi", "mobile"].includes(action) ? action : "free", drives: value.deletes_drives, version: value.version, installed: value.installed, file: value.file }) });
   }
 
   async function change(options) {
@@ -136,9 +148,9 @@
     try {
       const next = await send({});
       if (mine !== generation) return;
-      if (next.state !== value?.state || next.installed !== value.installed) failed = "";  // that press has done its work after all
+      if (["state", "job", "installed", "file"].some((name) => next[name] !== value?.[name])) failed = "";  // that press has done its work after all
       value = next;
-      if (value.state === "downloading" || value.state === "ready") asking = false;
+      if (asking && (asking !== matter(value) || ["downloading", "ready"].includes(value.state))) { asking = ""; failed = failures[409]; }
       render();
     } catch (_) {}  // The last answer stays; a server without the map shows no card.
     if (mine === generation && value?.state !== "ready") schedule(["downloading", "checking"].includes(value?.state) ? 1000 : 5000);

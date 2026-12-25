@@ -6,7 +6,7 @@ import vm from "node:vm";
 const source = await readFile(new URL("../js/pages/road_map.js", import.meta.url), "utf8");
 const html = await readFile(new URL("../navigation.html", import.meta.url), "utf8");
 const settle = () => new Promise((resolve) => setImmediate(resolve));
-const base = { state: "missing", reason: null, installed: null, deletes_drives: false, done: 0, size: 81551863, version: "2026-12-22", mobile: false, network: "wifi" };
+const base = { state: "missing", reason: null, installed: null, deletes_drives: false, done: 0, size: 81551863, version: "2026-12-22", file: null, job: 0, line: null, network: "wifi" };
 
 class Element {
   constructor() { this.textContent = ""; this.hidden = false; this.children = []; this.events = {}; this.style = {}; }
@@ -24,7 +24,7 @@ async function page(state = {}, { language = "ko", fetcher } = {}) {
   document.getElementById = (id) => elements.get(id);
   document.createElement = () => new Element();
   vm.runInNewContext(source, {
-    document, navigator: { language }, localStorage: { getItem: () => language },
+    AbortController, document, navigator: { language }, localStorage: { getItem: () => language },
     setTimeout: (fn, delay) => { timers.push({ fn, delay }); return timers.length; }, clearTimeout: (id) => { if (id) timers[id - 1] = null; },
     fetch: async (url, options) => {
       assert.equal(url, "/api/navigation/road-map");
@@ -45,7 +45,7 @@ async function page(state = {}, { language = "ko", fetcher } = {}) {
     tick: async () => { const [next] = timers.filter(Boolean); timers.fill(null); next.fn(); await settle(); },
   };
 }
-const writes = (p) => p.requests.filter(({ method }) => method).map(({ method, body }) => [method, body && JSON.parse(body).mobile]);
+const writes = (p) => p.requests.filter(({ method }) => method).map(({ method, body }) => [method, body && JSON.parse(body).line]);
 const agreed = (p) => p.requests.filter(({ body }) => body).map(({ body }) => JSON.parse(body));
 
 test("on Wi-Fi one press starts the download and the card follows it", async () => {
@@ -54,7 +54,7 @@ test("on Wi-Fi one press starts the download and the card follows it", async () 
   assert.deepEqual(p.labels(), ["지도 받기 (82 MB)"]);
   p.set({ state: "waiting" });
   await p.press("지도 받기");
-  assert.deepEqual(writes(p), [["POST", false]]);
+  assert.deepEqual(writes(p), [["POST", "free"]]);
   assert.match(p.element("roadMapDetail").textContent, /곧 시작/);
   p.set({ state: "downloading", done: 40775932 });
   await p.tick();
@@ -74,18 +74,18 @@ test("mobile data is used only after the owner was told how much it takes", asyn
     const p = await page({ network });
     await p.press("지도 받기");
     assert.deepEqual(writes(p), []);
-    assert.match(p.element("roadMapDetail").textContent, /82 MB/);
+    assert.match(p.element("roadMapDetail").textContent, /82 MB.*'Wi-Fi에서만 받기'는 휴대폰 핫스팟/);
     await p.press("닫기");
     assert.deepEqual(writes(p), []);
     await p.press("지도 받기");
     await p.press("Wi-Fi에서만");
-    assert.deepEqual(writes(p), [["POST", false]]);
+    assert.deepEqual(writes(p), [["POST", "wifi"]]);
   }
   const p = await page({ network: "mobile", state: "waiting", reason: "wifi" });
   await p.press("모바일 데이터로 받기");
   assert.deepEqual(writes(p), []);
   await p.press("모바일 데이터로 받기");
-  assert.deepEqual(writes(p), [["POST", true]]);
+  assert.deepEqual(writes(p), [["POST", "mobile"]]);
 });
 
 test("cancel, a failed press, a damaged file and a new map", async () => {
@@ -123,14 +123,14 @@ test("the oldest drives go only after the owner was told", async () => {
   assert.deepEqual(writes(p), []);
   await p.press("지도 받기");
   await p.press("받기");
-  assert.deepEqual(agreed(p), [{ mobile: false, drives: true, version: "2026-12-22", installed: null }]);
-  const later = await page({ deletes_drives: true, state: "waiting", reason: "drives", mobile: true });
+  assert.deepEqual(agreed(p), [{ line: "free", drives: true, version: "2026-12-22", installed: null, file: null }]);
+  const later = await page({ deletes_drives: true, state: "waiting", reason: "drives", line: "mobile", network: "mobile" });
   assert.match(later.element("roadMapDetail").textContent, /주행 기록이 지워질 수 있어서 멈췄습니다/);
   assert.deepEqual(later.labels(), ["계속 받기", "취소"]);
   await later.press("계속 받기");
   assert.deepEqual(writes(later), []);
-  await later.press("받기");
-  assert.deepEqual(agreed(later).map(({ drives }) => drives), [true]);
+  await later.press("모바일 데이터로 받기");
+  assert.deepEqual(agreed(later).map(({ drives, line }) => [drives, line]), [[true, "mobile"]]);
   const q = await page({ deletes_drives: true, network: "mobile" });
   await q.press("지도 받기");
   assert.match(q.element("roadMapDetail").textContent, /모바일 데이터.*주행 기록/);
@@ -143,7 +143,63 @@ test("a Wi-Fi that may be a phone's hotspot is one the owner says yes to", async
   assert.deepEqual(writes(p), []);
   assert.match(p.element("roadMapDetail").textContent, /82 MB.*핫스팟/);
   await p.press("받기");
-  assert.deepEqual(agreed(p), [{ mobile: false, drives: false, version: "2026-12-22", installed: null }]);
+  assert.deepEqual(agreed(p), [{ line: "wifi", drives: false, version: "2026-12-22", installed: null, file: null }]);
+});
+
+test("a hotspot after a press on a free Wi-Fi, and a part that would be sent twice, are asked about", async () => {
+  for (const [reason, network, label, line] of [["hotspot", "guessed", "이 Wi-Fi로 받기", "wifi"], ["again", "guessed", "이 Wi-Fi로 받기", "wifi"], ["again", "metered", "모바일 데이터로 받기", "mobile"]]) {
+    const p = await page({ state: "waiting", reason, network, line: "free" });
+    assert.match(p.element("roadMapDetail").textContent, reason === "hotspot" ? /핫스팟일 수도/ : /처음부터/);
+    assert.deepEqual(p.labels(), [label, "취소"]);
+    await p.press(label);
+    assert.deepEqual(writes(p), []);
+    await p.press(line === "wifi" ? "받기" : label);
+    assert.deepEqual(writes(p), [["POST", line]]);
+  }
+  for (const [reason, network] of [["again", "none"], ["again", "wifi"], ["wifi", "wifi"]]) assert.deepEqual((await page({ state: "waiting", reason, network })).labels(), ["취소"]);
+});
+
+test("a question is taken back when what it is about changes", async () => {
+  const changes = [{ installed: "unchecked", file: "1-2-3" }, { network: "guessed" }, { deletes_drives: true }, { network: "wifi" }];
+  for (const change of changes) {
+    const p = await page({ network: "mobile" });
+    await p.press("지도 받기");
+    p.set({ done: 5 });
+    await p.tick();
+    assert.equal(p.element("roadMapState").textContent, "받을까요?");
+    p.set(change);
+    await p.tick();
+    assert.notEqual(p.element("roadMapState").textContent, "받을까요?");
+    assert.match(p.element("roadMapDetail").textContent, /상태가 바뀌었습니다/);
+    assert.deepEqual(writes(p), []);
+    await p.press("지도 받기");  // and the next press says it as it is now
+    assert.deepEqual(writes(p).length, change.network === "wifi" ? 1 : 0);
+  }
+  const same = await page({ installed: "other", file: "1-2-3", network: "guessed" });
+  await same.press("이 지도로 바꾸기");
+  same.set({ file: "4-5-6" });
+  await same.tick();
+  assert.match(same.element("roadMapDetail").textContent, /상태가 바뀌었습니다/);
+  await same.press("이 지도로 바꾸기");
+  await same.press("받기");
+  assert.deepEqual(agreed(same).map(({ file }) => file), ["4-5-6"]);
+});
+
+test("no answer at all gives the buttons back, and the next look tells what became of the press", async () => {
+  const p = await page({ state: "waiting", reason: "wifi", network: "mobile", line: "free" }, { fetcher: ({ method, signal }) => method &&
+    new Promise((_, reject) => signal.addEventListener("abort", () => reject(new Error("aborted")))) });
+  await p.press("모바일 데이터로 받기");
+  p.press("모바일 데이터로 받기");
+  await settle();
+  assert.ok(p.element("roadMapActions").children.every((b) => b.disabled));
+  p.timers().find(({ delay }) => delay === 20000).fn();
+  await settle();
+  assert.match(p.element("roadMapDetail").textContent, /다시 눌러/);
+  assert.ok(p.element("roadMapActions").children.every((b) => !b.disabled));
+  p.set({ reason: "server", line: "mobile", job: 1 });  // it had arrived
+  p.timers().find(({ delay }) => delay === 1000).fn();
+  await settle();
+  assert.match(p.element("roadMapDetail").textContent, /서버에 연결하지/);
 });
 
 test("another map since the request, or since the page was looked at", async () => {
@@ -179,7 +235,7 @@ test("starting over on mobile data takes a second yes", async () => {
   await p.press("모바일 데이터로 받기");
   assert.deepEqual(writes(p), []);
   await p.press("모바일 데이터로 받기");
-  assert.deepEqual(writes(p), [["POST", true]]);
+  assert.deepEqual(writes(p), [["POST", "mobile"]]);
 });
 
 test("a refused press says from where it works, a broken line does not speak English", async () => {
@@ -192,7 +248,7 @@ test("a refused press says from where it works, a broken line does not speak Eng
 });
 
 test("everything it says has its words, in three languages", async () => {
-  const reasons = ["offline", "wifi", "again", "space", "server", "drives", "changed", null];
+  const reasons = ["offline", "wifi", "again", "hotspot", "space", "server", "drives", "changed", null];
   const states = [...reasons.map((reason) => ({ state: "waiting", reason })), ...[null, "older", "other", "broken", "unchecked"].map((installed) => ({ installed })),
     { state: "checking" }, { state: "downloading", done: 5e6 }, { state: "ready" }, { reason: "damaged" }];
   const all = states.flatMap((state) => ["wifi", "guessed", "mobile", "none"].flatMap((network) => [false, true].map((deletes_drives) => ({ ...state, network, deletes_drives }))));

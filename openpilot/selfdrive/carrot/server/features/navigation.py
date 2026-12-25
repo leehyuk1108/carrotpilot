@@ -12,6 +12,7 @@ import aiohttp
 from aiohttp import web
 
 from openpilot.selfdrive.navigation import preview as nav_preview
+from openpilot.selfdrive.navigation.road_map import LINES
 
 from ..config import WEB_DIR
 from ..services.params import get_param_value, set_param_value
@@ -388,13 +389,13 @@ async def get_road_map(request):
   validate_request(request, mutate=True, jetson=True)  # it may cost the owner mobile data: from this page, in the comma's own network
   try:
     body = await request.json()
-    mobile, drives, seen = body['mobile'], body['drives'], (body['version'], body['installed'])
-    if type(mobile) is not bool or type(drives) is not bool:
+    line, drives, seen = body['line'], body['drives'], (body['version'], body['installed'], body['file'])
+    if not isinstance(line, str) or line not in LINES or type(drives) is not bool:
       raise ValueError('invalid request')
   except (ValueError, TypeError, KeyError):
     return reply({'error': 'Invalid request.'}, 400)
   try:
-    done = await asyncio.to_thread(ROAD_MAP.ask, mobile, drives, seen)
+    done = await asyncio.to_thread(ROAD_MAP.ask, line, drives, seen)
   except OSError:
     return reply({'error': 'Could not save the request.'}, 503)
   return reply(await asyncio.to_thread(ROAD_MAP.status), 200 if done else 409)

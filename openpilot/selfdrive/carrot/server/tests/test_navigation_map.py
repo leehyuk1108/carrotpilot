@@ -606,8 +606,8 @@ class FakeRoadMap:
   def status(self):
     return {'state': 'missing', 'calls': len(self.calls)}
 
-  def ask(self, mobile, drives, seen):
-    self.calls.append(('ask', mobile, drives, seen))
+  def ask(self, line, drives, seen):
+    self.calls.append(('ask', line, drives, seen))
     return seen[1] != 'other'
 
   def cancel(self):
@@ -623,14 +623,15 @@ def test_road_map_requests(feature, monkeypatch):
       page = {'Origin': str(client.make_url('/')).rstrip('/')}
       response = await client.get(url)
       assert (await response.json())['state'] == 'missing' and response.headers['Cache-Control'] == 'no-store'
-      wish = {'mobile': True, 'drives': False, 'version': '2026-12-22', 'installed': None}
+      wish = {'line': 'mobile', 'drives': False, 'version': '2026-12-22', 'installed': None, 'file': None}
       assert (await client.post(url, json=wish, headers=page)).status == 200
-      response = await client.post(url, json={**wish, 'installed': 'other'}, headers=page)
+      response = await client.post(url, json={**wish, 'installed': 'other', 'file': '1-2-3'}, headers=page)
       assert response.status == 409 and (await response.json())['state'] == 'missing'  # not what the page showed
       assert (await client.delete(url, headers=page)).status == 200
-      assert fake.calls == [('ask', True, False, ('2026-12-22', None)), ('ask', True, False, ('2026-12-22', 'other')), ('cancel',)]
+      assert fake.calls == [('ask', 'mobile', False, ('2026-12-22', None, None)), ('ask', 'mobile', False, ('2026-12-22', 'other', '1-2-3')), ('cancel',)]
       assert (await client.post(url, headers=page)).status == 400
-      for body in ('{"mobile": 1}', '{"mobile": "yes"}', '[]', 'null', '{', '{"mobile": true}', json.dumps({**wish, 'drives': 1})):
+      wrong = [json.dumps({**wish, **change}) for change in ({'drives': 1}, {'line': 'any'}, {'line': []}, {'line': None})]
+      for body in ('[]', 'null', '{', '{"line": "mobile"}', *wrong):
         assert (await client.post(url, data=body, headers={'Content-Type': 'application/json', **page})).status == 400, body
       for headers in ({'Origin': 'https://elsewhere.example'}, {**page, 'Sec-Fetch-Site': 'cross-site'}):
         for method in ('GET', 'POST', 'DELETE'):
