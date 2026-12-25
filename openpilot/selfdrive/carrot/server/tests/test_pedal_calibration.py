@@ -408,7 +408,7 @@ def test_a_pedal_whose_input_ends_before_the_floor_is_refused(monkeypatch):
   car.volts_at = lambda way: (.94 + 3.36 * way, .48 + 1.68 * way)      # 4230 counts, and the converter has 4095
   runner.act('start')
   view, _ = go(car, runner)
-  assert view['error']['code'] == 'output' and car.flashed == ['measure'], view
+  assert view['error']['code'] in ('output', 'board') and car.flashed == ['measure'], view      # at its end, or as if it was bent
 
 
 def test_a_pedal_of_another_make_has_to_measure_the_same_twice(monkeypatch):

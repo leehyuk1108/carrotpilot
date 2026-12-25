@@ -22,7 +22,7 @@ TABLES = -8 - 4 * KNOTS               # before the version at the end
 SWAP = ((0x414, '6769', 'a769'), (0x416, 'a669', '6669'),               # 0x201: which channel comes first
         (0x396, 'abf80c90', 'abf80e90'), (0x39a, 'abf80ec0', 'abf80cc0'))   # 0x200: the same for the command
 FULL_SCALE = 4095
-SEEN, READ = 4050, 252.               # counts and steps that are surely not the end of a converter
+READ = 252.                           # steps that are surely not the end of the engine computer's converter
 
 MEASURE, FITTED = IMAGES = ('measure', 'fitted')   # for pedal_flash
 SESSION = Path('/data/hl-pedal-cal.json')           # how far it is, what was measured and the tables
@@ -270,8 +270,8 @@ def fit(stock, raw, high_first=True):
     if not inside(out[name][0], GAIN) or abs(out[name][1]) > OFFSET or any(abs(out[name][0] * x + out[name][1] - y) > MATCH for x, y in points):
       raise CalError('output', f'{name} = {out[name][0]:.4f} * out + {out[name][1]:.1f}')
   highs, lows = ((rest['x'][track], full['x'][track]) for track in (high, low))
-  if max(highs[1], full.get('most', 0), *(pair[high] for pair in raw['pairs'])) > SEEN or full['high'] > READ:   # it goes on where nobody sees it
-    raise CalError('output', f"{highs[1]:.0f} counts and {full['high']:.0f} steps at the floor")
+  if full['high'] > READ:   # it goes on where nobody sees it
+    raise CalError('output', f"{full['high']:.0f} steps at the floor")
   volts, per_volt, known = input_volts(stock, highs)
   seen = curve([(pair[low], pair[high]) for pair in raw['pairs']], lows, highs)
   targets = {high: ([(x, volts(x)) for x in highs], out['high']), low: ([(x, gain * volts(y) + offset) for x, y in seen], out['low'])}
@@ -288,8 +288,10 @@ def fit(stock, raw, high_first=True):
       raise CalError('output', f'{most:.0f} counts')
     tables.append([min(FULL_SCALE, max(0, round(value if track == low and x > SHORTED_LOW * lows[1] else min(most, value))))
                    for x, value in ((STEP * knot, along(counts, STEP * knot)) for knot in range(KNOTS))])
-  return {'tables': tables, 'swap': (high == 0) != high_first, 'high': high, 'input': round(per_volt, 1), 'known': known,
-          'top': round((stock['full']['high'] + DEEP - out['high'][1]) / out['high'][0], 1),
+  top = (stock['full']['high'] + DEEP - out['high'][1]) / out['high'][0]
+  if tables[high][-2] <= top:   # nor may the input's converter end before that, or judge() could not see a pedal that is pressed deeper
+    raise CalError('output', f'{highs[1]:.0f} counts at the floor')
+  return {'tables': tables, 'swap': (high == 0) != high_first, 'high': high, 'input': round(per_volt, 1), 'known': known, 'top': round(top, 1),
           'gain': round((volts(highs[1]) - volts(highs[0])) / (highs[1] - highs[0]) / out['high'][0], 3)}
 
 

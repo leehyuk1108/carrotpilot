@@ -931,16 +931,15 @@ def test_the_table_ends_before_the_converter_does():
 
 
 def test_a_converter_at_its_end_is_not_a_measurement():
-  stock, raw, _, _ = synthetic(50., 169.3, 940., -15., out=.0552)      # 4027 counts at the floor
-  assert pedal_cal.fit(stock, raw)['tables']
-  for end in (4060., 4095.):      # it goes on there, and nobody sees how far: on the way, in the newest frames or at the floor
-    for change in (lambda raw, end=end: raw['pairs'].append((end / 2, end)), lambda raw, end=end: raw['full'].update(most=end),
-                   lambda raw, end=end: raw['full'].update(x=[end / 2, end], low=.0552 * end / 2, high=.0552 * end)):
-      raw = synthetic(50., 169.3, 940., -15., out=.0552)[1]
-      change(raw)
-      with pytest.raises(pedal_cal.CalError) as error:
-        pedal_cal.fit(stock, raw)
-      assert error.value.code == 'output'
+  made = pedal_cal.fit(*synthetic(50., 169.3, 930., -15., out=.0565)[:2])      # 3984 counts at the floor
+  assert made['tables'][made['high']][4095 >> 5] > made['top']      # so a pedal that gets to the end of it is found too deep
+  for gain, zero, feet in ((940., -15., (0., 1., 0., 1.)), (1000., 0., (0., 1., 0., 1.)), (1070., -10., (.035, 1., 0., .84))):
+    stock, raw, _, _ = synthetic(48., 171., gain, zero, feet, out=.0565)      # the last one would get there only when it is pressed further
+    assert raw['full']['x'][1] < 4095 or gain == 1000.
+    raw['full'].update(x=[min(4095., x) for x in raw['full']['x']], high=.0565 * min(4095., raw['full']['x'][1]))
+    with pytest.raises(pedal_cal.CalError) as error:
+      pedal_cal.fit(stock, raw)
+    assert error.value.code == ('board' if gain == 1000. else 'output'), gain      # at its end it looks bent
   with pytest.raises(pedal_cal.CalError) as error:      # nor is what the car does not read
     pedal_cal.fit(*synthetic(50., 169.3, 700., 0., out=.085)[:2])
   assert error.value.code == 'output'
