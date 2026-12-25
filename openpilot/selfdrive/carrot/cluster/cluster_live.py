@@ -442,9 +442,9 @@ class OpenpilotLiveSource:
         """What the sport screen times. On a Jetson logMonoTime is moved to its clock by each message's own delay, which
         would shake the times; the comma's stamp is in generations there (tools/jetlink/hud.py)."""
         stamp = getattr(self.sm, "generations", self.sm.logMonoTime).get("carState")
-        if not stamp:
+        if not stamp or not self._service_valid("carState"):
             return state
-        return replace(state, launch=launch_input(self.sm["carState"], stamp / 1e9, self.parser.car_brand == "gm"))
+        return replace(state, launch=launch_input(self.sm["carState"], stamp / 1e9, self.parser.car_brand))
 
     def _read_gm_camera_objects(self) -> None:
         """On a GM, what the front camera says each nearby object is (layout 2 draws people and motorcycles as such).

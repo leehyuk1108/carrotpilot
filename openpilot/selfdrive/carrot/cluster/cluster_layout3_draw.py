@@ -747,6 +747,8 @@ class Layout3DrawMixin:
 
   def _l3_pedals(self, state: ClusterUiState, view: L3.Layout3View) -> None:
     """Draw the brake and accelerator together to the left of the set speed (L3.pedals)."""
+    for name, _cx in L3.PEDAL_CENTERS:   # also while they are not shown: the sport screen must not wait for the files
+      self._l3_icon_texture(f"navdy_{name}_pedal.png")
     cy = _oy(L3.PEDAL_CY)
     for pedal in L3.pedals(state):
       if pedal.disc is not None:

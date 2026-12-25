@@ -9,7 +9,7 @@ way the start is the same moment: the accelerator is down and the brake is not. 
 Accuracy. The panel draws 30 frames a second and a Jetson gets the car 20 times a second, so nothing is timed by
 frames: every time comes from carState's own stamp on the comma's clock, and a speed is crossed where the line between
 the two readings around it crosses. A pedal has no such line; its moment is the middle between the two readings, at
-most half their distance off (25 ms at 20 a second).
+most half their distance off (25 ms at 20 a second, 0.1 s at the slowest ClusterHudFps, 5).
 
 Speed. The car's real one, from the wheels: on the Traverse they agree with GPS within 0.13 % from 30 to 125 km/h (3865
 steady moments of its Dec 2026 logs), while its cluster, and this layout's number, read 5 km/h more from 50 on.
@@ -47,23 +47,22 @@ PEDAL_REST, PEDAL_FLOOR = 12.84, 323.4
 GAS_UNIT_MAX = 1.5
 
 
-def gas_fraction(gas: float | None, gm: bool) -> float | None:
-  if gas is None or not math.isfinite(gas):
+def gas_fraction(gas: float | None, brand: str) -> float | None:
+  """None for a brand whose unit is not known here (a Honda's is 0..255): only both pedals bring the screen up there."""
+  if gas is None or not math.isfinite(gas) or brand not in ("gm", "hyundai"):
     return None
-  if gas > GAS_UNIT_MAX:
-    if not gm:
-      return None
+  if brand == "gm" and gas > GAS_UNIT_MAX:
     gas = (gas - PEDAL_REST) / (PEDAL_FLOOR - PEDAL_REST)
   return max(0.0, min(1.0, gas))
 
 
 def ground_speed(wheels: tuple[float, float, float, float], mean: float) -> float:
-  """The slower axle's speed (fl, fr, rl, rr), or the car's mean when an axle does not report."""
-  slow = min(wheels[0] + wheels[1], wheels[2] + wheels[3]) * 0.5
-  return slow if slow > 0.0 or mean < 0.5 else mean
+  """The slower axle's speed (fl, fr, rl, rr), also while it stands and the other one spins; the car's mean only when no
+  wheel reports."""
+  return min(wheels[0] + wheels[1], wheels[2] + wheels[3]) * 0.5 if any(wheels) else mean
 
 
-def launch_input(car_state, t_s: float, gm: bool) -> HudLaunchInput | None:
+def launch_input(car_state, t_s: float, brand: str) -> HudLaunchInput | None:
   """From a carState and the time it was stamped."""
   try:
     wheels = car_state.wheelSpeeds
@@ -71,14 +70,14 @@ def launch_input(car_state, t_s: float, gm: bool) -> HudLaunchInput | None:
     if not math.isfinite(speed) or not math.isfinite(t_s):
       return None
     return HudLaunchInput(t_s, max(0.0, speed), bool(car_state.standstill), bool(car_state.gasPressed),
-                          bool(car_state.brakePressed), gas_fraction(car_state.gas, gm))
+                          bool(car_state.brakePressed), gas_fraction(car_state.gas, brand))
   except (AttributeError, TypeError, ValueError):
     return None
 
 
 # --- a run -------------------------------------------------------------------------------------------------------------
 OFF, READY, RUN, DONE, STOPPED = "off", "ready", "run", "done", "stopped"
-READY_HOLD_S = 0.3        # both pedals this long: a foot going from one to the other may touch both
+READY_HOLD_S = 0.28       # both pedals about 0.3 s: a foot going from one to the other may touch both
 READY_KEEP_S = 1.5        # and the screen waits this long for a foot that let go
 # Of the 90 times the Traverse pulled away in its logs since it has a comma pedal, half took 0.14 of it or less and the
 # hardest everyday one 0.40. The full-throttle one passed 0.5 1.3 s after its first touch.
@@ -92,7 +91,7 @@ RESULT_S = 10.0
 RESULT_STANDING_S = 60.0  # a car that stops meanwhile keeps the result up this long
 STOPPED_S = 2.5
 STALE_S = 0.6             # without the car's data
-START_GAP_S = 0.15        # a pedal's moment between two readings further apart than this is not known well enough
+START_GAP_S = 0.3         # a pedal's moment between two readings further apart than this is not known well enough
 ACCEL_WINDOW_S = 0.5      # the acceleration is the speed gained over this long
 
 
@@ -115,6 +114,7 @@ class Record:
   final_s: float | None = None
   peak_g: float | None = None
   distance_m: float = 0.0
+  first_m: float = 0.0            # the distance at the first goal
 
   @property
   def between_s(self) -> float | None:
@@ -141,6 +141,8 @@ class LaunchTimer:
     self._hidden = Record()               # of a start that may still turn into a run
     self._speeds: deque[tuple[float, float]] = deque()
     self._ended = self._until = 0.0
+    self._stopped = False                 # the car stopped while its result was up
+    self._goals = METRIC
 
   def elapsed(self, now: float) -> float:
     return max(0.0, now - self._start_here) if self.phase == RUN else 0.0
@@ -150,6 +152,9 @@ class LaunchTimer:
     self._both = self._start = self._prev = None
 
   def update(self, reading: HudLaunchInput | None, gear: str, now: float, goals: Goals = METRIC) -> None:
+    if goals is not self._goals:    # the units were changed: what was timed is not to these goals
+      self._goals, self.last = goals, None
+      self._clear()
     if gear in ("P", "R", "N"):
       self._clear()
       return
@@ -165,26 +170,28 @@ class LaunchTimer:
       if reading.standing:
         self._stood = reading.t_s
       if prev is not None:
-        self._step(prev, reading, gear, now, goals)
+        self._step(prev, reading, gear, now)
       self._prev = reading
     if self.phase in (DONE, STOPPED):
-      if self.phase == DONE and self._prev is not None and self._prev.standing:
+      at = self._prev
+      if self.phase == DONE and at is not None and at.standing:
+        self._stopped = True
         self._until = max(self._until, min(now + 1.0, self._ended + RESULT_STANDING_S))
-      if now >= self._until:
+      if now >= self._until or (self._stopped and at is not None and at.speed_mps > ROLL_MPS):
         self.phase = OFF
 
-  def _step(self, prev: HudLaunchInput, at: HudLaunchInput, gear: str, now: float, goals: Goals) -> None:
+  def _step(self, prev: HudLaunchInput, at: HudLaunchInput, gear: str, now: float) -> None:
     if at.gas_on and at.brake_on and at.standing and gear == "D":
       if self._both is None:
-        self._both = at.t_s
+        self._both = (prev.t_s + at.t_s) * 0.5
       if at.t_s - self._both >= READY_HOLD_S:
         self.phase, self._start, self._ready = READY, None, at.t_s
     else:
       self._both = None
 
     go = at.gas_on and not at.brake_on
-    if (go and not (prev.gas_on and not prev.brake_on) and gear == "D" and at.t_s - prev.t_s <= START_GAP_S and
-        self._from_standstill(prev, at)):
+    if (go and not (prev.gas_on and not prev.brake_on) and self.phase != RUN and gear == "D" and
+        at.t_s - prev.t_s <= START_GAP_S and self._from_standstill(prev, at)):
       self._start = (prev.t_s + at.t_s) * 0.5
       self._start_here = now - (at.t_s - self._start)
       self._lifted = None
@@ -199,14 +206,14 @@ class LaunchTimer:
       return
     else:
       run = self.record if self.phase == RUN else self._hidden
-    run = self._measure(prev, at, run, goals)
+    run = self._measure(prev, at, run)
     since = at.t_s - self._start
     if self.phase != RUN:
       if not go or since > HARD_WITHIN_S:   # an everyday start
         self._start = None
         return
       self._hidden = run
-      if at.gas is None or at.gas < HARD_GAS:
+      if at.gas is None or at.gas <= HARD_GAS:
         return
       self.phase = RUN
     self.record = run
@@ -222,35 +229,41 @@ class LaunchTimer:
   def _from_standstill(self, prev: HudLaunchInput, at: HudLaunchInput) -> bool:
     return prev.standing or (at.t_s - self._stood <= ROLL_S and at.speed_mps <= ROLL_MPS)
 
-  def _measure(self, prev: HudLaunchInput, at: HudLaunchInput, run: Record, goals: Goals) -> Record:
-    start = max(prev.t_s, self._start)
-    distance = run.distance_m + (prev.speed_mps + at.speed_mps) * 0.5 * (at.t_s - start)
-    speeds = self._speeds
+  def _measure(self, prev: HudLaunchInput, at: HudLaunchInput, run: Record) -> Record:
+    def passing(goal: float) -> HudLaunchInput | None:
+      """Where the line between the two readings passes a speed."""
+      if not prev.speed_mps < goal <= at.speed_mps:
+        return None
+      share = (goal - prev.speed_mps) / (at.speed_mps - prev.speed_mps)
+      return replace(at, t_s=prev.t_s + (at.t_s - prev.t_s) * share, speed_mps=goal)
+
+    def distance(to: HudLaunchInput) -> float:
+      return run.distance_m + (prev.speed_mps + to.speed_mps) * 0.5 * (to.t_s - max(prev.t_s, self._start))
+
+    first, final = passing(self._goals.first), passing(self._goals.final)
+    first_s, first_m, final_s = run.first_s, run.first_m, None
+    if first is not None and first_s is None:
+      first_s, first_m = first.t_s - self._start, distance(first)
+    if final is not None:           # the run ends here, not at the reading after it
+      at, final_s = final, final.t_s - self._start
+    speeds, peak, back = self._speeds, run.peak_g, at.t_s - ACCEL_WINDOW_S
     speeds.append((at.t_s, at.speed_mps))
-    while len(speeds) > 2 and speeds[1][0] <= at.t_s - ACCEL_WINDOW_S:
+    while len(speeds) > 2 and speeds[1][0] <= back:
       speeds.popleft()
-    peak = run.peak_g
     (t0, v0), (t1, v1) = speeds[0], speeds[1]
-    back = at.t_s - ACCEL_WINDOW_S
     if t0 <= back:
       then = v0 + (v1 - v0) * (back - t0) / (t1 - t0)
       peak = max(peak or 0.0, (at.speed_mps - then) / ACCEL_WINDOW_S / G)
-
-    def crossed(at_s: float | None, goal: float) -> float | None:
-      if at_s is not None or not prev.speed_mps < goal <= at.speed_mps:
-        return at_s
-      share = (goal - prev.speed_mps) / (at.speed_mps - prev.speed_mps)
-      return prev.t_s + (at.t_s - prev.t_s) * share - self._start
-
-    return replace(run, first_s=crossed(run.first_s, goals.first), final_s=crossed(run.final_s, goals.final),
-                   peak_g=peak, distance_m=distance)
+    return Record(first_s, final_s, peak, distance(at), first_m)
 
   def _end(self, since: float, now: float) -> None:
     self._start = None
-    self._ended = now
+    self._ended, self._stopped = now, False
     if self.record.first_s is None:
       self.phase, self.stopped_s, self._until = STOPPED, since, now + STOPPED_S
       return
+    if self.record.final_s is None:   # the result is the first goal's, and so is its distance
+      self.record = replace(self.record, distance_m=self.record.first_m)
     self.phase, self.last, self._until = DONE, self.record, now + RESULT_S
 
 
@@ -407,7 +420,7 @@ class SportAnimator:
     self._progress = 0.0
     self._view = SportView()
     self._gas = 0.0
-    self._rpm: float | None = None
+    self._rpm: float | None = None        # None on a car that never told it
 
   def update(self, state: ClusterUiState, now: float, is_metric: bool = True) -> SportView:
     dt = 0.0 if self._last is None else min(L3.MAX_DT_S, max(0.0, now - self._last))
@@ -416,20 +429,23 @@ class SportAnimator:
     timer.update(state.launch, RV.gear_slot(state), now, goals)
     shown = timer.phase != OFF and (state.alert is None or state.alert.status < CRITICAL)
     self._progress = L2.approach(self._progress, 1.0 if shown else 0.0, dt, SPORT_S)
+    info = state.vehicle_info
+    rpm = getattr(info, "engine_rpm", None)
     if self._progress <= 0.0:
-      self._gas, self._rpm = 0.0, None
+      self._gas = 0.0
+      if rpm is not None:
+        self._rpm = rpm
       self._view = SportView()
       return self._view
     if timer.phase == OFF:          # going: what it last said, fading
       self._view = replace(self._view, progress=self._progress)
       return self._view
-    reading, info = state.launch, state.vehicle_info
+    reading = state.launch
     if reading is not None:
       self._gas = RV.follow(self._gas, reading.gas if reading.gas is not None else float(reading.gas_on), dt,
                             GAS_FOLLOW_S, 0.003)
-    rpm = getattr(info, "engine_rpm", None)
-    if rpm is not None:
-      self._rpm = rpm if self._rpm is None else RV.follow(self._rpm, rpm, dt, RPM_FOLLOW_S, 5.0)
+    if self._rpm is not None or rpm is not None:   # none any more: the engine stands (auto stop)
+      self._rpm = rpm if self._rpm is None else RV.follow(self._rpm, rpm or 0.0, dt, RPM_FOLLOW_S, 5.0)
     self._view = self._content(timer, now, goals, reading, bool(getattr(info, "diesel", False)))
     return self._view
 

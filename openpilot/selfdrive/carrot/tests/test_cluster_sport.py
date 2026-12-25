@@ -114,6 +114,32 @@ def test_an_everyday_start_shows_nothing():
   assert Drive().to(5.0, speed=8.0).to(9.0, speed=lambda t: 8.0 + 3.0 * (t - 5.0), gas=1.0).phases == [SP.OFF]
 
 
+def test_a_slow_display_still_times_a_start():
+  """ClusterHudFps goes down to 5, and one reading may come late: both ways of starting work, half a gap off at most."""
+  for hz in (5.0, 6.0, 10.0):
+    both = Drive(hz).to(1.0, brake=True).to(12.0, speed=steady(4.0, 2.0), gas=0.9, brake=lambda t: t < 2.0)
+    hard = Drive(hz).to(2.0, brake=True).to(12.0, speed=steady(4.0, 2.0), gas=0.9)
+    assert both.phases == [SP.OFF, SP.READY, SP.RUN, SP.DONE] and hard.phases == [SP.OFF, SP.RUN, SP.DONE], hz
+    for car in (both, hard):
+      assert car.timer.record.final_s == pytest.approx(100 / 3.6 / 4.0, abs=0.5 / hz + 0.02)
+
+
+@pytest.mark.parametrize("hz", (20.0, 30.0, 100.0))
+def test_a_short_hold_arms_it_wherever_the_readings_fall(hz):
+  for i in range(10):
+    at = 1.0 + 0.01 * i
+    car = Drive(hz).to(0.9, brake=True)
+    car.to(3.0, gas=lambda t, at=at: 0.3 if t >= at else 0.0, brake=lambda t, at=at: t < at + 0.38, speed=steady(1.0, at + 0.4))
+    assert SP.READY in car.phases and SP.RUN in car.phases, at
+
+
+def test_the_clock_never_starts_again_during_a_run():
+  """Off the accelerator for a quarter second while the car hardly moves, and down again."""
+  car = Drive().armed()
+  car.to(11.0, speed=steady(4.0, 2.4), gas=lambda t: 0.0 if 2.15 < t < 2.41 else 0.9)
+  assert car.timer.record.final_s == pytest.approx(0.4 + 100 / 3.6 / 4.0, abs=0.026)
+
+
 # --- how a run ends --------------------------------------------------------------------------------------------------------
 def test_braking_or_lifting_before_60_ends_it_without_a_result():
   for ending in ({"gas": 0.0, "brake": True}, {"gas": 0.0}):
@@ -133,6 +159,7 @@ def test_past_60_the_result_is_0_to_60():
   assert car.timer.phase == SP.DONE
   assert car.timer.record.first_s == pytest.approx(60 / 3.6 / 4.0, abs=0.026)
   assert car.timer.record.final_s is None and car.timer.record.between_s is None
+  assert car.timer.record.distance_m == pytest.approx((60 / 3.6) ** 2 / 2 / 4.0, abs=0.5), "to 60, not to the braking"
 
 
 def test_a_held_car_and_a_slow_one_do_not_run_for_ever():
@@ -151,6 +178,8 @@ def test_the_result_stays_then_goes_and_longer_at_a_standstill():
   car = done().to(15.0, speed=20.0, brake=True).to(50.0, brake=True)
   assert car.timer.phase == SP.DONE, "stopped to read it"
   assert car.to(53.0, speed=3.0, gas=0.2).timer.phase == SP.OFF, "and drove on"
+  car = done().to(12.0, speed=20.0, brake=True).to(13.0, brake=True).to(14.5, speed=steady(1.5, 13.0), gas=0.2)
+  assert car.t < end + SP.RESULT_S and car.timer.phase == SP.OFF, "also within the first seconds"
   assert done().to(15.0, speed=20.0, brake=True).to(end + SP.RESULT_STANDING_S + 1.0, brake=True).timer.phase == SP.OFF
 
 
@@ -181,8 +210,12 @@ def test_a_gap_in_the_cars_data():
   car = running().to(5.0, reading=False)
   assert car.timer.phase == SP.OFF
   assert car.to(12.0, speed=steady(4.0, 2.0), gas=0.9).timer.phase == SP.OFF, "and it does not start in the middle"
-  # the brake went somewhere in 0.3 s without a reading: no time could be right
-  car = Drive().armed().to(2.25, reading=False).to(3.0, speed=steady(4.0, 2.1), gas=0.9)
+  assert car.phases[-1] == SP.OFF
+  # 100 passed within a gap: the time and the distance both end there, not at the reading after it
+  car = Drive().armed().to(8.7, speed=steady(4.0, 2.0), gas=0.9).to(9.1, reading=False).to(9.2, speed=steady(4.0, 2.0), gas=0.9)
+  assert car.timer.record.distance_m == pytest.approx((100 / 3.6) ** 2 / 2 / 4.0, abs=0.5)
+  # the brake went somewhere in 0.4 s without a reading: no time could be right
+  car = Drive().armed().to(2.35, reading=False).to(3.0, speed=steady(4.0, 2.1), gas=0.9)
   assert car.phases == [SP.OFF, SP.READY]
   # the same reading again (a frame between two): nothing changes, and it does not count as new
   car = Drive().armed()
@@ -193,12 +226,13 @@ def test_a_gap_in_the_cars_data():
 
 
 # --- the car's readings ------------------------------------------------------------------------------------------------------
-def test_gas_fraction_in_every_unit_a_gm_reports():
-  assert SP.gas_fraction(0.4, True) == 0.4, "AcceleratorPedal2"
-  assert SP.gas_fraction(12.84, True) == 0.0 and SP.gas_fraction(323.4, True) == 1.0, "a comma pedal"
-  assert SP.gas_fraction(137.6, True) == pytest.approx(0.40, abs=0.005), "the hardest everyday start"
-  assert SP.gas_fraction(40.0, False) is None, "another brand's unit is not known"
-  assert SP.gas_fraction(float("nan"), True) is None
+def test_gas_fraction_in_every_unit():
+  assert SP.gas_fraction(0.4, "gm") == 0.4, "AcceleratorPedal2"
+  assert SP.gas_fraction(12.84, "gm") == 0.0 and SP.gas_fraction(323.4, "gm") == 1.0, "a comma pedal"
+  assert SP.gas_fraction(137.6, "gm") == pytest.approx(0.40, abs=0.005), "the hardest everyday start"
+  assert SP.gas_fraction(0.7, "hyundai") == 0.7
+  assert SP.gas_fraction(1.0, "honda") is None, "1 of 255 there, not the floor"
+  assert SP.gas_fraction(float("nan"), "gm") is None
 
 
 def car_state(wheels=(0.0,) * 4, raw=0.0, **changes):
@@ -209,11 +243,12 @@ def car_state(wheels=(0.0,) * 4, raw=0.0, **changes):
 
 def test_spinning_wheels_do_not_count():
   """00000312--24 at 45.7 s: the front wheels at 64 km/h, the rear ones and the car at 49."""
-  at = SP.launch_input(car_state((17.9, 17.9, 13.6, 13.5), 15.7), 7.0, True)
+  at = SP.launch_input(car_state((17.9, 17.9, 13.6, 13.5), 15.7), 7.0, "gm")
   assert at.speed_mps == pytest.approx(13.55) and at.t_s == 7.0
-  assert SP.launch_input(car_state((0.0,) * 4, 12.0), 7.0, True).speed_mps == 12.0, "a car without wheel speeds"
-  assert SP.launch_input(car_state((float("nan"),) * 4), 7.0, True) is None
-  assert SP.launch_input(SimpleNamespace(), 7.0, True) is None
+  assert SP.launch_input(car_state((8.0, 8.0, 0.0, 0.0), 4.0), 7.0, "gm").speed_mps == 0.0, "only the front ones turn"
+  assert SP.launch_input(car_state((0.0,) * 4, 12.0), 7.0, "gm").speed_mps == 12.0, "a car without wheel speeds"
+  assert SP.launch_input(car_state((float("nan"),) * 4), 7.0, "gm") is None
+  assert SP.launch_input(SimpleNamespace(), 7.0, "gm") is None
 
 
 def test_the_commas_own_stamp_is_used_on_a_jetson():
@@ -233,6 +268,9 @@ def test_the_commas_own_stamp_is_used_on_a_jetson():
   assert state.launch == HudLaunchInput(9.05, 5.0, False, True, False, 1.0), "drawn on the comma"
   source.sm.generations = {"carState": 4_000_000_000}
   assert source._with_launch(base_state()).launch.t_s == 4.0
+  source.sm.valid = {"carState": False}
+  assert source._with_launch(base_state()).launch is None, "the car's messages are not right"
+  source.sm.valid = {"carState": True}
   source.sm.generations = {}
   assert source._with_launch(base_state()).launch is None, "nothing came yet"
 
@@ -297,6 +335,23 @@ def test_miles():
   assert view.rows[0].label == "0 → 30" and view.rows[3].unit == "ft"
 
 
+def test_changing_the_units_drops_what_was_timed():
+  show = Show()
+  show.to(1.0, brake=True)
+  show.to(2.0, gas=0.6, brake=True)
+  assert show.to(10.0, speed=steady(4.0, 2.0), gas=1.0).note == "기록"
+  show.to(10.5, speed=20.0, metric=False)
+  assert show.view.progress == 0.0 and show.anim.timer.last is None
+
+
+def test_the_ring_falls_when_the_engine_stops():
+  show = Show()
+  show.to(1.0, brake=True)
+  assert show.to(2.0, gas=0.6, brake=True).gauge.fraction == pytest.approx(0.5)
+  view = show.to(3.0, gas=0.6, brake=True, vehicle_info=HudVehicleInfo())
+  assert view.gauge.fraction == 0.0 and view.gauge.unit == SP.RPM_UNIT
+
+
 def test_the_ring_is_the_engines_or_the_way_to_the_goal():
   g = SP.gauge(3500.0, False, 0.0, SP.METRIC)
   assert (g.fraction, len(g.labels)) == (0.5, 8)
@@ -338,13 +393,14 @@ def test_the_sport_screen_draws_over_the_layout_and_reverse_over_it(renderer_cla
   try:
     renderer.open(hidden=True)
     assert "l3.scene" in frames(5) and "l3.sport" not in drawn
-    fonts = {key: entry[1].texture.id for key, entry in renderer._l3_fonts.items()}
+    fonts, pictures = {key: entry[1].texture.id for key, entry in renderer._l3_fonts.items()}, set(renderer._l3_icons)
     names = frames(20, gas=0.6)
     assert "l3.sport" in names and "l3.scene" not in names, "it takes the driving layout's place"
     assert names[-1] == "l3.alert", "the alert banner stays on top"
     frames(30, speed=30.0, gas=1.0, brake=False)
     assert renderer._sp_view.phase == SP.DONE
     assert {key: entry[1].texture.id for key, entry in renderer._l3_fonts.items()} == fonts, "no font loaded or rebuilt for it"
+    assert set(renderer._l3_icons) == pictures, "nor a picture"
     names = frames(20, gear="R")
     assert "l3.reverse" in names and "l3.sport" not in names
     assert renderer._ambient_step_errors_logged == set()
