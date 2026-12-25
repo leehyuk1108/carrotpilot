@@ -17,6 +17,7 @@ from __future__ import annotations
 import ctypes
 import hashlib
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -35,6 +36,7 @@ COMPILE_TIMEOUT_SECONDS = 45 * 60
 STATUS_INTERVAL_SECONDS = 1.0
 RETRYABLE = {"network", "waiting_offroad", "build", "deferred", "deferred_now", "killed"}
 DEFERRED = {"deferred", "deferred_now"}
+GONE = re.compile(r"HTTP Error 4(0[1-7]|10)")   # the server's own no: asking again every 30 s would not change it
 # In P with the ignition on the driving processes hold their memory (measured onroad: about 0.9-1.4 GB available on a
 # comma 4, 0.6-0.9 GB on a comma 3X). Compiling takes about 770 MB more at its peak (RDF on a comma 4, 2026-12-17), and
 # selfdrived raises Low Memory below about 360 MB (90% used). So with the ignition on the work stops below
@@ -546,6 +548,7 @@ class Manager:
     previous = im.read_json(im.status_path())
     if previous.get("token") == token and previous.get("phase") == "error":
       if previous.get("error_code") not in RETRYABLE:
+        self.prepare_ahead(stamp)
         return
       if time.monotonic() < self.retry_at.get(token, 0) and not (boost and previous.get("error_code") in DEFERRED):
         return
@@ -593,8 +596,9 @@ class Manager:
           raise StepError("deferred", "waiting for the next drive or the ignition off")
         self.compile(model, -number, path, stamp)
         im.set_ahead(model, None)
+        self.status(model, -number, "ready")
       except StepError as e:
-        if e.code in RETRYABLE:
+        if e.code in RETRYABLE and not (e.code == "network" and GONE.search(e.detail)):
           self.retry_at[self.adopted.get(-number, -number)] = time.monotonic() + NETWORK_RETRY_SECONDS
         elif e.code != "replaced":
           im.set_ahead(model, e.code)

@@ -45,6 +45,12 @@ def parked():
               and (state.get('parked') is True or (state.get('started') is False and state.get('ignition') is False)))
 
 
+def ignition_off():
+  from openpilot.system.manager.parked import read_state, WEB_STALE_S
+  state = read_state(max_age=WEB_STALE_S)
+  return bool(state and state.get('started') is False and state.get('ignition') is False)
+
+
 def read(slot):
   try:
     value = json.loads((ROOT / slot).read_text())

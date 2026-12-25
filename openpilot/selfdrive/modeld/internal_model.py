@@ -448,7 +448,8 @@ def artifact_problem(model: InternalModel, cam_w: int, cam_h: int, stamp: str | 
   if compiled.get("sha256") != model.sha256:
     return "not_compiled"
   stamp = current_build_stamp() if stamp is None else stamp
-  if not stamp or (compiled.get("stamp") != stamp and not (compiled.get("inputs") and compiled["inputs"] == compile_inputs(stamp))):
+  inputs = compile_inputs(stamp) if compiled.get("inputs") else ""
+  if not stamp or (compiled["inputs"] != inputs if inputs else compiled.get("stamp") != stamp):
     return "stale_build"
   if [cam_w, cam_h] not in compiled.get("cameras", []):
     return "camera"

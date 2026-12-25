@@ -1925,7 +1925,7 @@ def test_selected_while_it_is_compiled_it_goes_on(ahead):
   status = ahead.status
   ahead.status = lambda model, token, phase, **kw: (status(model, token, phase, **kw), seen.append((phase, im.read_json(im.status_path()).get("token"))))
   ahead.step()
-  assert seen[-1] == ("compiling", im.request_token())   # the web page shows it as the work on the selection
+  assert seen[-2:] == [("compiling", im.request_token()), ("ready", im.request_token())]   # the web page shows it as the work on the selection
   assert [step for step, _ in ahead.calls] == ["download", "validate", "compile"] and im.prepared(RDF) and im.ahead() == {}
   ahead.step()
   assert im.read_json(im.status_path())["phase"] == "ready" and len(ahead.calls) == 3
@@ -1972,6 +1972,45 @@ def test_a_broken_model_is_not_tried_again_and_does_not_hold_up_the_others(ahead
   im.set_ahead(RDF)   # asked again
   ahead.step()
   assert ahead.calls.count(("validate", RDF.id)) == 2
+
+
+@pytest.mark.parametrize("detail,again", [("HTTP Error 404: Not Found", False), ("HTTP Error 410: Gone", False),
+                                          ("HTTP Error 503: Service Unavailable", True), ("HTTP Error 429: Too Many Requests", True),
+                                          ("HTTP Error 408: Request Timeout", True), ("timed out", True)])
+def test_a_file_that_is_gone_is_not_asked_for_again(ahead, monkeypatch, detail, again):
+  im.set_ahead(RDF)
+  asked = []
+
+  def download(model, token):
+    asked.append(model.id)
+    raise imm.StepError("network", detail)
+  monkeypatch.setattr(ahead, "download", download)
+  for _ in range(3):
+    ahead.step()
+    ahead.retry_at.clear()
+  assert im.ahead() == {RDF.id: "" if again else "network"} and len(asked) == (3 if again else 1)
+
+
+def test_a_broken_selection_does_not_hold_up_the_list(ahead, monkeypatch):
+  im.write_request(RDF)
+  im.set_ahead(SCARAB)
+  validate = ahead.validate
+
+  def bad(model, token, path):
+    validate(model, token, path)
+    if model == RDF:
+      raise imm.StepError("contract", "x")
+  monkeypatch.setattr(ahead, "validate", bad)
+  ahead.step()
+  assert im.read_json(im.status_path())["error_code"] == "contract"
+  ahead.step()
+  assert im.prepared(SCARAB) and ahead.calls.count(("validate", RDF.id)) == 1
+
+
+def test_a_finished_one_no_longer_counts_as_compiling(ahead):
+  im.set_ahead(RDF)
+  ahead.step()
+  assert im.prepared(RDF) and im.read_json(im.ahead_status_path())["phase"] == "ready"
 
 
 def test_without_room_in_p_only_the_download_is_done(ahead):
@@ -2034,6 +2073,7 @@ def test_a_changed_compiler_makes_it_stale(monkeypatch, tmp_path):
     before = (im.SOURCES / name).read_bytes()
     (im.SOURCES / name).write_bytes(before + b"#")
     assert im.artifact_problem(RDF, *CAM) == "stale_build", name
+    assert im.artifact_problem(RDF, *CAM, STAMP) == "stale_build", name   # some of them are not in the stamp
     (im.SOURCES / name).write_bytes(before)
   monkeypatch.setattr(im, "COMPILE_FORMAT", im.COMPILE_FORMAT + 1)
   assert im.artifact_problem(RDF, *CAM) == "stale_build"

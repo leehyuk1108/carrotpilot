@@ -17,6 +17,7 @@ from pathlib import Path
 import re
 import select
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -28,6 +29,7 @@ WORK = CACHE.with_name('jetlink-build')
 RESTARTED = Path('/run/hl-model-build.restarted')
 MEMORY = 4200  # MB
 LONGEST = 1200  # s
+SILENT = 5  # s without a sign from the comma, which gives one every second. sshd notices a pulled cable only after a minute.
 PROGRESS = re.compile(r'main: (patch|parse|build|load) +([0-9.]+)%')
 
 
@@ -77,13 +79,15 @@ def receive(sha, size, stream=None):
   return {}
 
 
-def start(sha):
+def start(sha, restart):
   model = WORK / 'models' / (sha + '.onnx')
   if not model.is_file():
     raise Failed('upload', 'no model file')
   stop()
   if available() < MEMORY:
     # The comma sees the server go, and comes back to this point once it is connected again. Only once in ten minutes.
+    if not restart:
+      raise Failed('later', f'{available()} MB')  # The present model may be at work, and nobody waits for the new one.
     if not RESTARTED.exists() or time.time() - RESTARTED.stat().st_mtime > 600:  # noqa: TID251 - the clock of file times
       RESTARTED.touch()
       subprocess.run(['systemctl', 'restart', SERVER], check=True, timeout=60)
@@ -110,15 +114,18 @@ def log():
 
 
 def watch(stream=None, say=lambda value: print(json.dumps(value), flush=True)):
-  """One line a second until the build ends. It ends at once when the comma goes away or hangs up, for example to drive off."""
+  """One line a second until the build ends. The comma ends it by hanging up, for example to drive off, or by falling silent."""
   stream = stream or sys.stdin.buffer
+  heard = time.monotonic()
   while active():
     found = PROGRESS.findall(log())
     say({'stage': found[-1][0], 'fraction': min(1., float(found[-1][1]) / 100)} if found else {'stage': 'parse', 'fraction': None})
-    if select.select([stream], [], [], 1)[0] and not stream.read(1):
-      stop()
-      raise Failed('build', 'interrupted')
-  return {}
+    if select.select([stream], [], [], 1)[0]:
+      if not os.read(stream.fileno(), 4096):
+        raise Failed('build', 'interrupted')
+      heard = time.monotonic()
+    elif time.monotonic() - heard > SILENT:
+      raise Failed('build', 'the comma is gone')
 
 
 def finish(sha):
@@ -135,13 +142,24 @@ def finish(sha):
   return {}
 
 
+def build(sha, restart):
+  """In one go: nothing here may build without somebody on the comma's side who can stop it."""
+  for number in (signal.SIGTERM, signal.SIGHUP):
+    signal.signal(number, signal.default_int_handler)
+  try:
+    start(sha, bool(restart))
+    watch()
+    return finish(sha)
+  except BaseException:
+    stop()
+    raise
+
+
 def stop():
   subprocess.run(['systemctl', 'stop', UNIT], capture_output=True, timeout=60)
 
 
 def main(action, *args):
-  if action == 'watch':
-    return watch()
   sha = args[0]
   if not re.fullmatch('[0-9a-f]{64}', sha):
     raise ValueError('Expected a model hash')
@@ -156,7 +174,7 @@ def main(action, *args):
       time.sleep(.5)
     else:
       raise Failed('build', 'another one is at work')
-    return {'receive': receive, 'start': start, 'finish': finish}[action](sha, *map(int, args[1:]))
+    return {'receive': receive, 'build': build}[action](sha, *map(int, args[1:]))
 
 
 if __name__ == '__main__':

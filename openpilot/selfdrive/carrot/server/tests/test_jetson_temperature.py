@@ -8,7 +8,7 @@ from openpilot.selfdrive.carrot.server.services import jetson_temperature as J
 
 @pytest.fixture(autouse=True)
 def fresh(monkeypatch):
-  for name, value in (('_value', None), ('_read_at', -J.KEPT), ('_tried_at', -J.KEPT), ('_task', None)):
+  for name, value in (('_value', None), ('_device', None), ('_read_at', -J.KEPT), ('_tried_at', -J.KEPT), ('_task', None)):
     monkeypatch.setattr(J, name, value)
 
 
@@ -56,6 +56,26 @@ def test_one_failed_reading_does_not_blank_it(monkeypatch):
       now[0] += 11.
     return seen
   assert asyncio.run(run()) == [49.4, 49.4, 49.4, None]
+
+
+def test_another_jetson_is_asked_anew(monkeypatch):
+  answers = iter([97., ConnectionError()])
+
+  def read():
+    value = next(answers)
+    if isinstance(value, Exception):
+      raise value
+    return value
+  monkeypatch.setattr(J, '_read', read)
+
+  async def run():
+    seen = []
+    for device in ('Orin NX', 'Orin Nano'):
+      value = link(device=device)
+      await J.fill(value, wait=2.)
+      seen.append(value['health']['temp_c'])
+    return seen
+  assert asyncio.run(run()) == [97., None]
 
 
 @pytest.mark.parametrize('value', [None, {}, link(state='waiting'), link(state='loading'), link(active=True), link(fresh=False), link(protocol=2),

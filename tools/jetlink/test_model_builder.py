@@ -4,6 +4,8 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import subprocess
+import sys
 import threading
 import time
 from types import SimpleNamespace as NS
@@ -28,7 +30,7 @@ class Remote:
       raise subject.NoLogin('refused')
     return NS(call=lambda *args, **more: self.call(check, *args, **more))
 
-  def call(self, check, action, sha=None, size=0, data=(), said=lambda value: None, timeout=0):
+  def call(self, check, action, sha=None, more=0, data=(), said=lambda value: None, timeout=0):
     self.calls.append(action)
     self.during(action)
     check()
@@ -36,10 +38,10 @@ class Remote:
       raise subject.Failed(self.fail[action])
     if action == 'receive':
       self.file, self.here = b''.join(data), sha
-    elif action == 'watch':
+    elif action == 'build':
+      self.restart = more
       said({'stage': 'build', 'fraction': .5})
       check()
-    elif action == 'finish':
       self.engines.add(sha)
     return {'here': sha == self.here}
 
@@ -126,7 +128,7 @@ def test_a_model_of_the_list_is_downloaded_in_a_drive_and_built_in_park(car):
   car.parked, car.driving = True, False
   assert choices.builder_wanted()
   car.builder.step()
-  assert car.remote.calls == ['here', 'receive', 'start', 'watch', 'finish'] and car.remote.file == b'onnx of ' + A.encode()
+  assert car.remote.calls == ['here', 'receive', 'build'] and car.remote.file == b'onnx of ' + A.encode()
   assert choices.held() == [C, A] and choices.ahead() == {} and not car.file(A).exists()
   assert car.downloads == [A] and choices.next_job() == (None, None)
   car.builder.step()
@@ -185,7 +187,7 @@ def test_a_choice_made_meanwhile(car, same):
 
 
 @pytest.mark.parametrize('why', ['park', 'cable', 'removed'])
-@pytest.mark.parametrize('when', ['receive', 'start', 'watch'])
+@pytest.mark.parametrize('when', ['receive', 'build'])
 def test_it_ends_at_once(car, why, when):
   def happen(action):
     if action == when:
@@ -210,7 +212,7 @@ def test_it_ends_at_once(car, why, when):
 
 
 @pytest.mark.parametrize('chosen', [False, True])
-@pytest.mark.parametrize('action,stage', [('receive', 'disk'), ('start', 'memory'), ('finish', 'build')])
+@pytest.mark.parametrize('action,stage', [('receive', 'disk'), ('build', 'memory'), ('build', 'build')])
 def test_a_failure_is_shown_and_not_repeated(car, chosen, action, stage):
   choices.schedule(A) if chosen else choices.set_ahead(A)
   car.remote.fail = {action: stage}
@@ -227,9 +229,9 @@ def test_a_failure_never_marks_a_newer_choice(car):
   choices.schedule(A)
 
   def change(action):
-    if action == 'finish':
+    if action == 'build':
       choices.schedule(B)
-  car.remote.during, car.remote.fail = change, {'finish': 'build'}
+  car.remote.during, car.remote.fail = change, {'build': 'build'}
   car.builder.job = choices.next_job()
   with pytest.raises((subject.Failed, subject.Stopped)):
     car.builder.make()
@@ -340,6 +342,74 @@ def test_the_present_model_is_loaded_while_the_choice_is_made_ready(car, monkeyp
   assert not orin.needs_switch()
 
 
+def test_the_list_goes_on_while_the_choice_waits_for_park(car):
+  choices.schedule(A)
+  choices.set_ahead(B)
+  car.parked = False
+  car.builder.step()
+  assert car.downloads == [A] and choices.next_job()[0] == B
+  car.builder.step()
+  assert car.downloads == [A, B] and car.remote.calls == [] and choices.next_job() == (None, None)
+
+
+def test_a_new_choice_comes_before_the_list(car):
+  choices.set_ahead(B)
+  car.on_report = lambda: choices.selection()[1] or choices.schedule(A)
+  car.builder.step()
+  assert car.downloads == [B] and not car.file(B).is_file() and choices.ahead() == {B: ''}
+  assert choices.next_job()[0] == A
+
+
+def test_being_interrupted_is_no_failed_download(car):
+  car.connected = False
+  for _ in range(4):
+    choices.set_ahead(B)
+    car.on_report = lambda: choices.set_ahead(B, None)
+    car.builder.step()
+  choices.set_ahead(B)
+  car.on_report = lambda: None
+  car.builder.step()
+  assert car.downloads == [B] * 5 and choices.ahead() == {B: ''} and car.file(B).is_file()
+
+
+def test_a_chosen_model_of_the_list_fails_once(car):
+  choices.set_ahead(A)
+  choices.schedule(A)
+  car.remote.fail = {'build': 'build'}
+  car.builder.step()
+  assert choices.web_status()['failed'] == A and choices.ahead() == {A: 'build'}
+  assert not choices.builder_wanted() and car.remote.calls.count('build') == 1
+
+
+@pytest.mark.parametrize('chosen,ignition,restart', [(True, True, 1), (False, True, 0), (False, False, 1)])
+def test_only_for_the_choice_or_with_the_ignition_off_the_server_may_restart(car, monkeypatch, chosen, ignition, restart):
+  monkeypatch.setattr(choices, 'ignition_off', lambda: not ignition)
+  choices.schedule(A) if chosen else choices.set_ahead(A)
+  car.builder.step()
+  assert car.remote.restart == restart and A in choices.held()
+
+
+def test_short_memory_is_tried_again_later(car, monkeypatch):
+  monkeypatch.setattr(choices, 'ignition_off', lambda: False)
+  choices.set_ahead(A)
+  car.remote.fail = {'build': 'later'}
+  before = car.now
+  car.builder.step()
+  assert choices.ahead() == {A: ''} and car.now - before >= 60 and choices.builder_wanted()
+  car.remote.fail = {}
+  car.builder.step()
+  assert A in choices.held()
+
+
+def test_what_a_broken_download_left_counts_as_room(car, monkeypatch):
+  left = choices.FILES / 'tmpleft'
+  left.mkdir(parents=True)
+  monkeypatch.setattr(subject.shutil, 'disk_usage', lambda path: NS(total=100e9, free=2e9 if left.exists() else 90e9))
+  choices.set_ahead(A)
+  car.builder.step()
+  assert car.downloads == [A] and A in choices.held()
+
+
 # ---- Files that two programs use
 
 def test_one_download_at_a_time_and_no_leftovers(car):
@@ -426,11 +496,8 @@ def test_a_model_is_built_beside_the_server(jetson):
   assert link.call('here', jetson.sha) == {'ok': True, 'here': False}
   link.call('receive', jetson.sha, len(jetson.data), data=[jetson.data[:1 << 20], jetson.data[1 << 20:]])
   assert link.call('here', jetson.sha) == {'ok': True, 'here': True}
-  link.call('start', jetson.sha)
-  link.call('watch', said=said.append)
-  assert {'stage': 'build', 'fraction': .5} in said or said == [{'stage': 'parse', 'fraction': None}]
-  assert not list(jetson.cache.rglob('*.json'))
-  link.call('finish', jetson.sha)
+  link.call('build', jetson.sha, 0, said=said.append)
+  assert said[0]['stage'] in ('parse', 'build')
   name = jetson.sha[:16] + '.trt10.3.0.Orin-sm87'
   assert sorted(p.name for p in (jetson.cache / 'engines').iterdir()) == sorted([name + '.json', name + '.plan', 'timing.trt10.cache'])
   assert (jetson.cache / 'engines/timing.trt10.cache').read_text() == 'old\nmore\n'
@@ -444,7 +511,7 @@ def test_a_damaged_upload_is_not_used(jetson):
     link.call('receive', jetson.sha, len(jetson.data), data=[jetson.data[:-1] + b'!'])
   assert error.value.stage == ('upload' if jetson.data[-1:] != b'!' else '')
   with pytest.raises(subject.Failed) as error:
-    link.call('start', jetson.sha)
+    link.call('build', jetson.sha, 0)
   assert error.value.stage == 'upload' and not list((jetson.work / 'models').iterdir())
 
 
@@ -452,31 +519,26 @@ def test_the_build_ends_with_the_connection(jetson):
   (jetson.root / 'hold').touch()
   link = jetson.connect()
   link.call('receive', jetson.sha, len(jetson.data), data=[jetson.data])
-  link.call('start', jetson.sha)
   seen = []
 
   def check():
     if seen:
       raise subject.Stopped
   with pytest.raises(subject.Stopped):
-    jetson.connect(check).call('watch', said=seen.append)
+    jetson.connect(check).call('build', jetson.sha, 0, said=seen.append)
   end = time.monotonic() + 10
   while 'stop' not in jetson.did().split('build')[-1] and time.monotonic() < end:
     time.sleep(.05)
   assert not (jetson.root / 'pid').exists()
-  with pytest.raises(subject.Failed) as error:
-    link.call('finish', jetson.sha)
-  assert error.value.stage == 'build' and not list(jetson.cache.rglob('*.json')) and link.call('here', jetson.sha)['here']
+  assert not list(jetson.cache.rglob('*.json')) and link.call('here', jetson.sha)['here']
 
 
 def test_a_failed_build_says_why(jetson):
   (jetson.root / 'broken').touch()
   link = jetson.connect()
   link.call('receive', jetson.sha, len(jetson.data), data=[jetson.data])
-  link.call('start', jetson.sha)
-  link.call('watch')
   with pytest.raises(subject.Failed, match='out of memory') as error:
-    link.call('finish', jetson.sha)
+    link.call('build', jetson.sha, 0)
   assert error.value.stage == 'build'
 
 
@@ -491,11 +553,52 @@ def test_a_server_that_grew_is_restarted_once(jetson, leaky):
   for _ in range(3):
     if leaky:
       with pytest.raises(subject.Failed) as error:
-        link.call('start', jetson.sha)
+        link.call('build', jetson.sha, 1)
       assert error.value.stage == 'memory'
     else:
-      link.call('start', jetson.sha)
+      link.call('receive', jetson.sha, len(jetson.data), data=[jetson.data])
+      link.call('build', jetson.sha, 1)
   assert jetson.did().split().count('restart') == 1
+
+
+def test_the_server_stays_when_nobody_waits(jetson):
+  (jetson.root / 'meminfo').write_text('MemAvailable: 1500000 kB\n')
+  link = jetson.connect()
+  link.call('receive', jetson.sha, len(jetson.data), data=[jetson.data])
+  with pytest.raises(subject.Failed) as error:
+    link.call('build', jetson.sha, 0)
+  assert error.value.stage == 'later' and 'restart' not in jetson.did() and link.call('here', jetson.sha)['here']
+
+
+def test_the_reason_of_a_refused_upload_arrives(jetson):
+  """The Jetson answers and leaves while the file is still being sent."""
+  size = 300 << 20
+  text = subject.PROGRAM.read_text()
+  assert text.count('3 * size + (2 << 30)') == 1
+  subject.PROGRAM.write_text(text.replace('3 * size + (2 << 30)', '1 << 60'))
+  with pytest.raises(subject.Failed) as error:
+    jetson.connect().call('receive', jetson.sha, size, data=(bytes(1 << 20) for _ in range(size >> 20)))
+  assert error.value.stage == 'disk'
+
+
+@pytest.mark.parametrize('how', ['silence', 'term'])
+def test_no_build_without_the_comma(jetson, how):
+  """A cable that is pulled closes nothing on the Jetson for a minute."""
+  (jetson.root / 'hold').touch()
+  link = jetson.connect()
+  link.call('receive', jetson.sha, len(jetson.data), data=[jetson.data])
+  text = subject.PROGRAM.read_text()
+  assert text.count('SILENT = 5') == 1
+  process = subprocess.Popen([sys.executable, '-c', text.replace('SILENT = 5', 'SILENT = 1.5'), 'build', jetson.sha, '0'],
+                             env={**os.environ, 'PATH': f'{jetson.root.parent}/bin:{os.environ["PATH"]}'}, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+  assert process.stdout.readline() and (jetson.root / 'pid').exists()
+  if how == 'term':
+    process.terminate()
+  try:
+    process.wait(15)
+  finally:
+    process.kill()
+  assert not (jetson.root / 'pid').exists() and jetson.did().split()[-1] == 'stop'
 
 
 def test_no_answer_is_not_a_failure_of_the_model(jetson, monkeypatch):

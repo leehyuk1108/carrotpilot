@@ -15,7 +15,7 @@ EVERY = 10.  # s
 KEPT = 30.  # s: a reading that failed once is not worth a blink
 TOOLS = Path(__file__).resolve().parents[5] / 'tools/jetlink'
 READ = 'cat /sys/class/thermal/thermal_zone*/temp 2>/dev/null; true'  # a zone that is switched off cannot be read
-_value = None
+_value = _device = None
 _read_at = _tried_at = -KEPT
 _task = None
 
@@ -37,11 +37,14 @@ async def _refresh():
 
 async def fill(link, wait=0.):
   """Put the temperature into jetlink_status.web_status() when the model server did not."""
-  global _task, _tried_at
+  global _task, _tried_at, _read_at, _device
   health = link.get('health') if isinstance(link, dict) else None
   if (not health or health.get('label') != 'jetSON' or link.get('protocol') != 3 or link.get('state') != 'ready' or not link.get('fresh')
       or link.get('active') or health.get('temp_c') is not None or health.get('severity') != 'unknown'):
     return
+  if link.get('device') != _device:  # Another Jetson
+    _device, _read_at, _tried_at = link.get('device'), time.monotonic() - KEPT, time.monotonic() - EVERY
+    _task = None
   if _task is None or _task.done():
     if time.monotonic() - _tried_at >= EVERY:
       _tried_at = time.monotonic()

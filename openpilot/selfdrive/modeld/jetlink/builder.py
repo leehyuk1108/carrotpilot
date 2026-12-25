@@ -29,7 +29,7 @@ USB_RATE = 50e6  # Bytes per second. The model that drives and the display's dat
 TRIES = 3
 
 
-class Stopped(Exception):
+class Stopped(RuntimeError):  # orin_download passes these on
   """Something else comes first now, or the car left P."""
 
 
@@ -63,13 +63,17 @@ class Jetson:
     """Ends the program there when it is interrupted: that sees its input close."""
     process = self.start(*args)
     try:
-      for block in data:
-        self.check()
-        process.stdin.write(block)
-      process.stdin.flush()
+      with contextlib.suppress(BrokenPipeError):  # It ended early, and its answer says why.
+        for block in data:
+          self.check()
+          process.stdin.write(block)
+        process.stdin.flush()
       end, text = time.monotonic() + timeout, b''
       while time.monotonic() < end:
         self.check()
+        with contextlib.suppress(BrokenPipeError):
+          process.stdin.write(b'.')  # Still here
+          process.stdin.flush()
         if not select.select([process.stdout], [], [], .5)[0]:
           continue
         if not (block := os.read(process.stdout.fileno(), 1 << 16)):
@@ -123,10 +127,10 @@ class Builder:
   def check(self):
     if self.clock() - self.looked >= .5:
       self.looked = self.clock()
-      jobs = choices.jobs()
+      jobs, first = choices.jobs(), choices.next_job()
       if jobs and jobs[0][0] == self.job[0]:
         self.job = jobs[0]  # Chosen while it was being made ready
-      elif self.job not in jobs or (jobs[0][1] and choices.connected()):
+      elif self.job not in jobs or first[1]:  # The choice comes first as soon as something can be done for it.
         raise Stopped
 
   def near(self):
@@ -158,10 +162,6 @@ class Builder:
     else:
       while self.network() == 'none':
         self.wait('offline', 10)
-      choices.FILES.mkdir(parents=True, exist_ok=True)
-      space = shutil.disk_usage(choices.FILES)
-      if space.free - row['size'] < max(SPARE, space.total * SPARE_PERCENT // 100):
-        raise Failed('space')
     before = 0.
 
     def report(stage, fraction):
@@ -172,7 +172,10 @@ class Builder:
       before = fraction
       self.say(stage, fraction)
 
-    with choices.download_lock(self.check):
+    with choices.download_lock(self.check):  # This also removes what an interrupted download left.
+      space = shutil.disk_usage(choices.FILES)
+      if not (choices.FILES / (row['sha'] + '.onnx')).is_file() and space.free - row['size'] < max(SPARE, space.total * SPARE_PERCENT // 100):
+        raise Failed('space')
       return orin_download.model_file(row, self.check, report, mirror=orin_download.mirror_url(), cache=choices.FILES)
 
   def blocks(self, path, size):
@@ -191,9 +194,9 @@ class Builder:
     if not jetson.call('here', sha)['here']:
       jetson.call('receive', sha, row['size'], data=self.blocks(path, row['size']))
     self.say('parse')
-    jetson.call('start', sha)
-    jetson.call('watch', said=lambda value: self.say(value['stage'], value['fraction']), timeout=1500)
-    jetson.call('finish', sha)
+    # When its memory is short the model server has to start anew. Only for the choice, or while no model can be at work.
+    restart = bool(self.job[1]) or choices.ignition_off()
+    jetson.call('build', sha, int(restart), said=lambda value: self.say(value['stage'], value['fraction']), timeout=1500)
 
   def make(self):
     sha = self.job[0]
@@ -216,6 +219,8 @@ class Builder:
       choices.set_ahead(sha, stage)
     elif choices.read('requested') == request:
       choices.save('failed', {**request, 'stage': stage})
+      if sha in choices.ahead():
+        choices.set_ahead(sha, stage)  # It was on the list as well, and would be tried again from there.
 
   def again(self, stage, error, pause, last):
     """A few times. Each download can cost its full size in mobile data."""
@@ -253,7 +258,11 @@ class Builder:
       with contextlib.suppress(Stopped):
         self.again('login', error, 5, self.leave)
     except Failed as error:
-      self.failed(error.stage, error)
+      if error.stage == 'later':
+        with contextlib.suppress(Stopped):
+          self.wait('later', 60)
+      else:
+        self.failed(error.stage, error)
     except (OSError, RuntimeError) as error:  # The download
       with contextlib.suppress(Stopped):
         self.again('download', error, 60, self.failed)
