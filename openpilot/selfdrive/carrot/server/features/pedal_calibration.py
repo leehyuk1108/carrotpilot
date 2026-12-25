@@ -964,7 +964,7 @@ class Calibration:
     if self.jump > JUMP:
       off['jump'] = round(self.jump, 1)
     try:
-      if abs(aside := pedal_cal.aside(self.data['stock'], self.data['fit'], self.pairs)) > pedal_cal.ASIDE:
+      if abs(aside := pedal_cal.aside(self.data['stock'], check, self.data['fit'], self.pairs)) > pedal_cal.ASIDE:
         off['aside'] = round(aside, 1)
     except CalError as error:   # too fast to see it
       if not off:

@@ -1,6 +1,7 @@
 """The pedal flasher against a small model of the pedal's bootloader. The real bootloaders were run in an emulator (docs)."""
 from concurrent.futures import ThreadPoolExecutor
 import json
+import math
 import random
 import signal
 import struct
@@ -824,26 +825,38 @@ def test_the_end_of_the_output_shows_in_the_pedals_own_counts():
   assert not pedal_cal.judge(stock, check) and pedal_cal.judge(stock, check, made).keys() == {'deep'}
 
 
-def test_the_low_output_belongs_to_the_high_one_on_the_whole_way():
-  stock, raw, _, _ = synthetic(47.94, 171.36, 412., -19., (0., 1., 0., .965))
-  made = pedal_cal.fit(stock, raw)
-  gain, offset = pedal_cal.check_stock(stock)
-  def said(more, ways):
-    found = []
-    for way in ways:
-      high = stock['rest']['high'] + way * (stock['full']['high'] - stock['rest']['high'])
-      values = {'high': high, 'low': gain * high + offset + more(way)}
-      found.append([(value - made['out'][name][1]) / made['out'][name][0] for name, value in values.items()])
-    return found
-  slowly = [index / 200 for index in range(200)]
-  assert abs(pedal_cal.aside(stock, made, said(lambda way: 0., slowly))) < 1e-6
-  for more in (-7.5, 7.5):
-    assert pedal_cal.aside(stock, made, said(lambda way, more=more: more * (.2 < way < .3), slowly)) == pytest.approx(more)
-  once = said(lambda way: 50. * (way == .5), slowly)       # one bad frame says nothing
-  assert abs(pedal_cal.aside(stock, made, once)) < 1e-6
-  with pytest.raises(pedal_cal.CalError) as error:
-    pedal_cal.aside(stock, made, said(lambda way: 0., [way for way in slowly if not .3 < way < .7]))
-  assert error.value.code == 'slower'
+def pressed(stock, made, inputs, frames, bent=None, size=.065, phase=.5, noise=0., chance=None):
+  """What a finished pedal says at 50 a second: twice to the floor and once halfway, each in and out within so many frames. Its high
+  input reads more around bent than when it was made."""
+  span, said = inputs(1.)[1] - inputs(0.)[1], []
+  for top in (1., 1., .5):
+    ways = [min(top, (frame + phase) / frames) for frame in range(int(frames * top) + 1)]
+    for way in ways + [top - way for way in ways]:
+      low, high = inputs(way)
+      if bent and abs(way - bent) < .12:
+        high += span * size * math.cos(math.pi * (way - bent) / .24) ** 2
+      pair = [value + (chance.gauss(0., noise) if noise else 0.) for value in put_out(made, (low, high), 1.).values()]
+      if not said or abs(sum(pair) - sum(said[-1])) >= 4:
+        said.append(pair)
+  try:
+    return pedal_cal.aside(stock, stock, made, said)
+  except pedal_cal.CalError as error:
+    assert error.code == 'slower'
+
+
+def test_a_bend_on_the_way_shows_wherever_it_is():
+  stock, raw, inputs, _ = synthetic(47.94, 171.36, 412., -19.)
+  made, chance = pedal_cal.fit(stock, raw), random.Random(3)
+  for frames in (15, 20, 30, 50):
+    for phase in (.1, .5, .9):
+      assert abs(pressed(stock, made, inputs, frames, phase=phase, noise=5., chance=chance)) < pedal_cal.ASIDE / 2
+      for bent in range(12, 89, 3):
+        for size in (-.065, .065):
+          found = pressed(stock, made, inputs, frames, bent / 100, size, phase, 5., chance)
+          assert frames == 15 and found is None or abs(found) > pedal_cal.ASIDE, (frames, bent, size)
+  for frames in (6, 8, 10):                    # too fast for either
+    for bent in (None, .21, .25):
+      assert pressed(stock, made, inputs, frames, bent) is None
 
 
 @pytest.mark.parametrize('off, loose', ((0, False), (2, False), (3, True), (5, True)))

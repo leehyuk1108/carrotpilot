@@ -292,27 +292,37 @@ test("what was pressed before counts first when another one is put back", async 
   assert.equal(ui.element("btnPedalCalNext").disabled, false);
 });
 
-test("what was not put back because something else began meanwhile is said", async () => {
-  for (const how of ["", "closed", "chosen again"]) {
+test("when nobody knows whether the chosen one is put back, it has to be chosen again", async () => {
+  const words = "되돌리기가 시작되지 않았을 수 있어요. 되돌릴 펌웨어를 다시 골라 주세요.";
+  const A = { ...BASE, step: "power_pedal", index: 1, total: 6, confirm: true, turn: 42, restore: "A" };
+  for (const how of ["late", "no answer", "closed", "chosen again", "retry"]) {
     const ui = page({ ...BASE, step: "intro" });
     const { requestJson } = ui.context;
+    const refusal = (code) => Object.assign(new Error("409"), code ? { payload: { code } } : {});
     let refuse;
     ui.context.requestJson = async (url, options) => {
       await requestJson(url, options);
-      ui.log.reply = { ...BASE, step: "power_pedal", index: 1, total: 6, confirm: true, turn: 42, restore: "A" };
-      if (refuse) return { ok: true };
-      return new Promise((_, reject) => { refuse = () => reject(Object.assign(new Error("409"), { payload: { code: "step" } })); });
+      if (how === "retry" && !refuse) { refuse = () => {}; throw refusal("storage"); }
+      ui.log.reply = A;
+      if (how === "chosen again" && refuse) return { ok: true };
+      return new Promise((_, reject) => { refuse = () => reject(refusal(how === "no answer" ? "" : "step")); });
     };
     const first = ui.context.restorePedalCal("B", "");
     await ui.settle();
-    if (how) ui.element("btnPedalCalClose").onclick();
-    const second = how === "chosen again" ? ui.context.restorePedalCal("C", "") : null;
+    let second;
+    if (how === "retry") {
+      assert.equal(ui.text("btnPedalCalNext"), "다시 확인");
+      second = ui.element("btnPedalCalNext").onclick();
+      await ui.settle();
+    }
+    if (how === "closed" || how === "chosen again") ui.element("btnPedalCalClose").onclick();
+    if (how === "chosen again") second = ui.context.restorePedalCal("C", "");
     refuse();
     await Promise.all([first, second]);
     await ui.settle();
-    assert.equal(ui.element("pedalCal").open, how === "chosen again");
-    assert.deepEqual(ui.log.alerts, how ? [] : ["그 사이 다른 일이 먼저 시작돼서 되돌리기를 시작하지 않았어요. 다시 골라 주세요."]);
-    assert.deepEqual(ui.log.posts.map((post) => post[2].kept), how === "chosen again" ? ["B", "C"] : ["B"]);
+    assert.equal(ui.element("pedalCal").open, how === "chosen again", how);
+    assert.deepEqual(ui.log.alerts, how === "closed" || how === "chosen again" ? [] : [words], how);
+    assert.deepEqual(ui.log.posts.map((post) => post[2].kept), { "chosen again": ["B", "C"], retry: ["B", "B"] }[how] || ["B"]);
   }
 });
 

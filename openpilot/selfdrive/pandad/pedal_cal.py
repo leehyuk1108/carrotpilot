@@ -75,7 +75,9 @@ BINS = 12
 # How far the high sensor's input may be off a straight line against the low one's, as a share of the way. In a Bolt EUV's pedal the
 # low input sags by 7% towards the floor. The other way round it would be the high one, and halfway the car would see too much.
 BENT = (-0.12, 0.03)
-ASIDE = 4.                # steps the finished pedal's low output may be off its high one on the way: 1.3 in a Traverse's, tuned by hand
+# How far the finished pedal's low output may be off its high one on the way, in steps: the middle of what one part of the way gave.
+# It was 1.4 in a Traverse's, tuned by hand. In a third of a part it was 4.5: so narrow a bend looks like a good pedal that moves.
+ASIDE = 3.
 DEAD = 110                # counts of a pedal that is powered but not on the accelerator, at most 57. On it the low sensor gives 170 or more.
 
 
@@ -200,27 +202,25 @@ def middle(values):
   return sorted(values)[len(values) // 2]
 
 
-def parts(seen):
-  """What was seen in each part of the way. seen: [(share of the way, value)]. Most of the parts have to have some."""
-  bins = [[] for _ in range(BINS)]
-  for share, value in seen:
-    if 0 <= share < 1:
-      bins[int(share * BINS)].append(value)
-  missed = 0
-  for index, found in enumerate(bins):
-    missed = 0 if len(found) >= 3 else missed + 1
-    if missed > 3:
-      raise CalError('slower', f'nothing seen around {100 * index / BINS:.0f}%')
-  return [found for found in bins if len(found) >= 3]
-
-
 def curve(pairs, low, high):
   """What the high sensor reads at each reading of the low one: [(low, high)], rising, from rest to full. pairs: what the pedal
   saw on the way. low and high: (rest, full)."""
   width = (low[1] - low[0]) / BINS
+  bins = [[] for _ in range(BINS)]
+  for a, b in pairs:
+    index = int((a - low[0]) // width)
+    if 0 <= index < BINS:
+      bins[index].append((a, b))
   points = [(low[0], high[0])]
-  for found in parts([((a - low[0]) / (low[1] - low[0]), (a, b)) for a, b in pairs]):
-    x, y = (middle([value[axis] for value in found]) for axis in (0, 1))
+  missed = 0
+  for index, found in enumerate(bins):
+    if len(found) < 3:
+      missed += 1
+      if missed > 3:
+        raise CalError('slower', f'nothing seen around {low[0] + index * width:.0f}')
+      continue
+    missed = 0
+    x, y = (sorted(value[axis] for value in found)[len(found) // 2] for axis in (0, 1))
     if x > points[-1][0] + width / 4 and x < low[1] - width / 4:
       points.append((x, y))
   points.append((low[1], high[1]))
@@ -304,15 +304,24 @@ def fit(stock, raw, high_first=True):
           'gain': round((volts(highs[1]) - volts(highs[0])) / (highs[1] - highs[0]) / out['high'][0], 3)}
 
 
-def aside(stock, made, pairs):
-  """How far the finished pedal's low output is off its high one on the way, in steps, where that is most. pairs: what it said it
-  put out. Both are in one frame: however fast the foot was, it did not move in between, as it does while the dongle asks."""
+def aside(stock, now, made, pairs):
+  """How far the finished pedal's low output is off its high one on the way, in steps, where that is most. now: its 'rest' and
+  'full', like stock. pairs: what it said it put out. Both are in one frame: however fast the foot was, it did not move in between,
+  as it does while the dongle asks."""
   gain, offset = check_stock(stock)
   (high_count, high_zero, *_), (low_count, low_zero, *_) = (made['out'][name] for name in ('high', 'low'))
-  rest, full = stock['rest']['high'], stock['full']['high']
-  seen = [(high_count * max(pair) + high_zero, low_count * min(pair) + low_zero) for pair in pairs]
-  found = parts([((high - rest) / (full - rest), low - gain * high - offset) for high, low in seen])
-  return max((middle(values) for values in found), key=abs)
+  rest, full = now['rest']['high'], now['full']['high']
+  seen = []
+  for pair in pairs:
+    high, low = high_count * max(pair) + high_zero, (low_count * min(pair) + low_zero - offset) / gain   # both as the high one
+    seen.append((4 * BINS * ((high + low) / 2 - rest) / (full - rest), gain * (low - high)))   # where both say it was, whichever is off
+  worst = 0.
+  for start in range(4 * BINS - 3):   # as wide as a part, but one begins in each quarter of it: nothing is split between two
+    found = [miss for at, miss in seen if start <= at < start + 4]
+    if len(found) < 3:
+      raise CalError('slower', f'too little seen around {25 * start / BINS:.0f}%')
+    worst = max(worst, middle(found), key=abs)
+  return worst
 
 
 def judge(stock, now, made=None):

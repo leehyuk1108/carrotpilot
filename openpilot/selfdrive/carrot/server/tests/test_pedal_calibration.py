@@ -1537,8 +1537,8 @@ def test_a_first_sensor_that_bends_is_noticed(monkeypatch):
   assert (view['step'], view['error']['code'], view['error']['again']) == ('raw_half', 'curve', 'raw_rest')
 
 
-@pytest.mark.parametrize('bent', (True, False))
-@pytest.mark.parametrize('wait, foot_s', ((0., .12), (.03, .12), (.03, .05)))
+@pytest.mark.parametrize('bent', (None, .21, .25))
+@pytest.mark.parametrize('wait, foot_s', ((0., .12), (.03, .12)))
 def test_one_that_bends_since_is_noticed_however_fast_it_is_pressed(monkeypatch, bent, wait, foot_s):
   """Where it is held it fits, so only what is seen on the way tells. The dongle asks too seldom to say it of a fast press."""
   car, runner, made = finished(monkeypatch)
@@ -1546,7 +1546,7 @@ def test_one_that_bends_since_is_noticed_however_fast_it_is_pressed(monkeypatch,
   way = 3.3 * car.gain / pedal_sim.MILLIVOLT
   def other():
     low, high = adc()
-    return low, high + (0.096 * way * math.sin(2 * math.pi * car.foot) ** 2 if bent and car.foot < .5 else 0.)
+    return low, high + (0.065 * way * math.cos(math.pi * (car.foot - bent) / .24) ** 2 if bent and abs(car.foot - bent) < .12 else 0.)
   monkeypatch.setattr(car, 'adc', other)
   monkeypatch.setattr(pedal_sim.Dongle, 'both', True, raising=False)
   monkeypatch.setattr(pedal_sim.Dongle, 'tracks', lambda self: (time.sleep(wait), tracks(self))[1])
@@ -1562,24 +1562,25 @@ def test_one_that_bends_since_is_noticed_however_fast_it_is_pressed(monkeypatch,
 
 def test_a_press_that_nobody_saw_is_asked_for_again(monkeypatch):
   car, runner, made = finished(monkeypatch)
-  car.foot_s = 1e-3
+  car.foot_s, car.jump = 1e-3, 1.
   assert runner.act('restore', kept=made['name']) == ''
   view, _ = go(car, runner)
   assert (view['step'], view['error']['code'], view['error']['again'], view['touched']) == ('check_half', 'slower', 'check_rest', True)
-  car.foot_s = .12
+  car.foot_s, car.jump = .12, .03
   assert runner.act('again') == '' and go(car, runner)[0]['step'] == 'done'
 
 
 def test_two_readings_of_one_answer_belong_together(monkeypatch):
   car, runner = make(monkeypatch)
   monkeypatch.setattr(pedal_sim.Dongle, 'both', True, raising=False)
-  read, last, wrong = car.ecm, [0], []
+  read, last, wrong = car.ecm, [(0, 0)], []
   def answer():
-    high, low = read()
-    if runner.data['step'] == 'check_full' and not wrong and 80 < high < 185 and 12 <= high - last[0] <= 24:   # more may move in between
+    time.sleep(.01)                    # the foot goes on in between
+    high, low = now = read()
+    if runner.data['step'] == 'check_full' and not wrong and 80 < high < 185 and high - last[0][0] >= 20:
       wrong.append(low)
-      low -= 9                         # what it was at the answer before
-    last[0] = high
+      low = last[0][1]                 # what it was at the answer before
+    last[0] = now
     return high, low
   monkeypatch.setattr(car, 'ecm', answer)
   runner.act('start')

@@ -25,6 +25,7 @@ class Car:
     self.shift = 0.01, -0.012       # volts its two outputs are off
     self.out = 1.                   # of MILLIVOLT per count
     self.foot, self.target, self.rested = 0., 0., 0.
+    self.jump = 0.03                # of the way between two frames at most, however busy this computer is
     self.tables = [[min(4095, 80 * knot) for knot in range(pedal_cal.KNOTS)]] * 2     # what came with it
     self.swap = False
     self.cleared = 0
@@ -37,7 +38,7 @@ class Car:
 
   def move(self):
     now = time.monotonic()
-    step, self.at = (now - self.at) / self.foot_s, now
+    step, self.at = min(self.jump, (now - self.at) / self.foot_s), now
     self.foot += max(-step, min(step, self.target - self.foot))
 
   def sensors(self):
