@@ -10,10 +10,11 @@ PERIOD, VISIBLE = 1.0, 0.6
 
 
 def steering_meta(sm, started_frame: int):
-  """modelV2.meta while openpilot steers with a live model of this drive, else None."""
-  if not all(sm.valid[s] and sm.alive[s] and sm.recv_frame[s] > 0 and sm.recv_frame[s] >= started_frame for s in ('carControl', 'modelV2')):
-    return None
-  return sm['modelV2'].meta if sm['carControl'].latActive else None
+  """(modelV2.meta, whether the car moves) while openpilot steers with a live model, (None, False) else. The car's own state is of
+  this drive and live as well, as ui/mici/onroad/wayon_hud.py asks: the last one received may say "moving" for good."""
+  services = ('carState', 'selfdriveState', 'carControl', 'modelV2')
+  live = all(sm.valid[s] and sm.alive[s] and sm.recv_frame[s] > 0 and sm.recv_frame[s] >= started_frame for s in services)
+  return (sm['modelV2'].meta, not sm['carState'].standstill) if live and sm['carControl'].latActive else (None, False)
 
 
 def turning(meta) -> bool:

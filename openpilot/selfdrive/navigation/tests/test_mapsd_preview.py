@@ -1,4 +1,5 @@
 import json
+import os
 import sys
 from types import SimpleNamespace as NS
 
@@ -77,15 +78,21 @@ def test_renderer_diagnostics_use_post_render_context_without_changing_model_fra
   assert diagnostics[0]['context']['map_valid'] == valid
 
 
-def test_local_roads_that_miss_the_area_give_way_to_the_hosted_map(monkeypatch, tmp_path):
+@pytest.mark.parametrize('arrives', [False, True])
+def test_local_roads_that_miss_the_area_give_way_to_the_hosted_map(monkeypatch, tmp_path, arrives):
   context = Context()
-  frames, used, closed, now = [], [], [], [10.]
+  frames, used, closed, now, roads = [], [], [], [10.], tmp_path / 'kr-roads.pmtiles'
+  roads.write_bytes(b'one')
+  monkeypatch.setattr(mapsd, 'KOREA_ROADS', roads)
 
   class Done(Exception):
     pass
 
   def step():
     now[0] += 1.
+    if arrives and now[0] == 12.:
+      (tmp_path / 'new').write_bytes(b'two')
+      os.replace(tmp_path / 'new', roads)
     if now[0] > 14.:
       raise Done
 
@@ -114,7 +121,7 @@ def test_local_roads_that_miss_the_area_give_way_to_the_hosted_map(monkeypatch, 
   def renderer(archive):
     def render(*_):
       used.append(archive.name)
-      covered = archive.name == 'hosted'
+      covered = archive.name == 'hosted' or roads.read_bytes() == b'two'
       return NS(valid=covered, complete=covered, image=np.full((256, 256), 128, np.uint8))
     return NS(render=render)
 
@@ -127,5 +134,7 @@ def test_local_roads_that_miss_the_area_give_way_to_the_hosted_map(monkeypatch, 
   monkeypatch.delenv('MAPBOX_TOKEN', raising=False)
   with pytest.raises(Done):
     mapsd.main()
-  assert used[:2] == ['local', 'hosted'] and 'local' not in used[1:]
-  assert closed[0] == 'local' and not frames[0] and frames[1] and frames[-1]
+  # A road map that arrives meanwhile is used at once, not at the next hour (Codex review F02)
+  assert used == ['local', 'hosted'] + (['local'] * 3 if arrives else ['hosted'] * 3)
+  assert closed == (['local', 'hosted', 'local'] if arrives else ['local', 'hosted'])
+  assert not frames[0] and all(frames[1:])

@@ -166,8 +166,7 @@ class NuiHud:
     self._gap_prev = self.gap_level
     self.carrot_level = int(sm['carrotMan'].activeCarrot) if sm.recv_frame['carrotMan'] > 0 else 0
     self._update_deceleration(sm, started_frame, now)
-    moving = sm.recv_frame['carState'] >= started_frame and not sm['carState'].standstill
-    self.noo_color = self._noo_state.update(steering_meta(sm, started_frame), moving, now)
+    self.noo_color = self._noo_state.update(*steering_meta(sm, started_frame), now)
     self.long_override = self.lat_override = self.lateral_only = False
     self.torque = 0.0
     self.steering_angle = 0.0

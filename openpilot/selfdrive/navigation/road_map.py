@@ -12,123 +12,265 @@ import stat
 import threading
 import time
 import urllib.request
+import zlib
 
-from openpilot.selfdrive.navigation.local_roads import KOREA_ROADS
+from openpilot.selfdrive.navigation.local_roads import KOREA_ROADS, LocalTiles
+from openpilot.selfdrive.navigation.pmtiles import PMTiles
 
 VERSION = '2026-12-22'
 SIZE = 81551863
 SHA256 = 'f731b9b367f17fc59705f0de072a5e8571202809dcf39b298a9ea2759e0145c3'
 URL = 'https://github.com/leehyuk1108/carrotpilot/releases/download/road-map-kr-20261222/kr-roads.pmtiles'
 
-BLOCK = 1 << 18
+BLOCK, SYNC = 1 << 18, 8 << 20
+KEPT, KEPT_PERCENT = 5 << 30, 30  # below either system/loggerd/deleter.py deletes the oldest drives
+DRIVES = 1 << 30  # and this much on top for the drives recorded meanwhile
 SPARE, SPARE_PERCENT = 3 << 30, 8  # below 7 % openpilot does not engage, as tools/jetlink/image_download.py
 DRIVING_RATE = 2e6  # bytes per second
 CHECK_SECONDS = 20.
-RETRY_SECONDS = 60.
+LINK_SECONDS = 10.
+RETRY_SECONDS, RETRY_MOST = 60., 1800.
 
 
 class Stopped(Exception):
-  pass
+  """The download may not go on. args[0]: why, or nothing when the owner's wish is another one by now."""
+
+
+class StartsOver(Exception):
+  """The server does not continue the file, and the owner agreed to send it over mobile data once."""
+
+
+def read_json(path):
+  try:
+    value = json.loads(path.read_text())
+  except (OSError, ValueError):
+    return {}
+  return value if isinstance(value, dict) else {}
+
+
+def sync_folder(folder):
+  fd = os.open(folder, os.O_RDONLY)
+  try:
+    os.fsync(fd)
+  finally:
+    os.close(fd)
+
+
+def save_json(path, value):
+  """The old file or the new one, also when the disk is full or the power goes."""
+  path.parent.mkdir(parents=True, exist_ok=True)
+  new = path.with_name(path.name + '.new')
+  with new.open('w') as out:
+    json.dump(value, out)
+    out.flush()
+    os.fsync(out.fileno())
+  os.replace(new, path)
+  sync_folder(path.parent)
+
+
+def readable(path):
+  try:
+    tiles = LocalTiles(path)
+  except (OSError, ValueError):
+    return False
+  try:
+    PMTiles(tiles)
+    return True
+  except (OSError, ValueError, EOFError, zlib.error):
+    return False
+  finally:
+    tiles.close()
 
 
 class RoadMap:
-  """One download at a time, in a thread of its own. The request survives a restart; a partial file is continued."""
+  """One download at a time, in a thread of its own. What the owner asked for survives a restart; a partial file is continued.
 
-  def __init__(self, path=KOREA_ROADS, *, network, driving, automatic, opener=urllib.request.urlopen, space=shutil.disk_usage,
-               clock=time.monotonic, sleep=time.sleep):
-    self.path, self.part, self.request_path = path, path.with_suffix('.part'), path.with_suffix('.request')
-    self.network, self.driving, self.automatic, self.opener = network, driving, automatic, opener
+  Every press is a new job. A download belongs to the job it began for and stops at the next block when there is a newer one;
+  the lock keeps a press from coming between its last look and the file taking its place (Codex review 2026-12-25 R04).
+
+  By itself it comes only while parked, on a Wi-Fi known to be free, for a driving model that reads the map, and with enough
+  room that no drive is deleted for it. The owner may have it in a drive, over mobile data and in place of the oldest drives,
+  and is told about each on the page. A map somebody else put there is used and never replaced without being asked."""
+
+  def __init__(self, path=KOREA_ROADS, *, network, driving, automatic, route=lambda: None, opener=urllib.request.urlopen,
+               space=shutil.disk_usage, clock=time.monotonic, sleep=time.sleep):
+    self.path, self.part = path, path.with_suffix('.part')
+    self.request_path, self.checked_path = path.with_suffix('.request'), path.with_suffix('.checked')
+    self.network, self.route, self.driving, self.automatic, self.opener = network, route, driving, automatic, opener
     self.space, self.clock, self.sleep = space, clock, sleep
-    self.done, self.reason, self.running, self.link = 0, None, False, None
-    self.link_time = self.retry_at = -1e9
-    self.by_itself = True  # until the owner cancels it or a file arrives damaged: not again before the next restart
-    self.wake = threading.Event()
+    self.lock, self.wake = threading.Lock(), threading.Event()
+    self.job, self.running = 0, None
+    self.reason, self.fails, self.retry_at = None, 0, -1e9
+    self.shown_link, self.shown_time = None, -1e9  # for the page only
+    self.done = self.part_size()
 
   # ---- What is there
 
-  def installed(self):
-    """'ready' for this version, 'other' for another file (it is used as well), else None."""
+  def part_size(self):
+    try:
+      return self.part.stat().st_size
+    except OSError:
+      return 0
+
+  def file(self):
+    """What tells one file from another without reading it. None: no file, []: not a regular one."""
     try:
       st = os.lstat(self.path)
     except OSError:
       return None
-    return None if not stat.S_ISREG(st.st_mode) else 'ready' if st.st_size == SIZE else 'other'
+    return [st.st_ino, st.st_size, st.st_mtime_ns] if stat.S_ISREG(st.st_mode) else []
+
+  def installed(self):
+    """ready (this version), older (one of ours), other (somebody else's, it is used as well), broken, unchecked or None."""
+    file = self.file()
+    if not file:
+      return file if file is None else 'broken'  # local_roads.py follows no link either
+    checked = read_json(self.checked_path)
+    if checked.get('file') != file:
+      return 'unchecked'
+    kind = checked.get('kind')
+    return 'ready' if kind == VERSION else kind if kind in ('other', 'broken') else 'older'
+
+  def check(self):
+    """Read the file once: its size alone does not tell what it is."""
+    file = self.file()
+    ours = file[1] == SIZE and self.digest(self.path) == SHA256
+    kind = VERSION if ours else 'other' if readable(self.path) else 'broken'
+    if self.file() == file:
+      save_json(self.checked_path, {'file': file, 'kind': kind})
+
+  def digest(self, path, look=lambda: None):
+    digest, looked, slow = hashlib.sha256(), self.clock(), self.driving()
+    with path.open('rb') as stream:
+      while block := stream.read(4 * BLOCK):
+        digest.update(block)
+        if self.clock() - looked >= 1:
+          look()
+          looked, slow = self.clock(), self.driving()
+        if slow:
+          self.sleep(.02)
+    return digest.hexdigest()
+
+  # ---- What the owner wants
 
   def request(self):
-    """What the owner asked for: {'mobile': whether the car's data may be used}, or None."""
-    try:
-      value = json.loads(self.request_path.read_text())
-      return {'mobile': value.get('mobile') is True}
-    except (OSError, ValueError, AttributeError):
-      return None
+    """{'mobile': whether this map may use the car's data}, or None when it was not asked for."""
+    value = read_json(self.request_path)
+    return None if not value or 'declined' in value else {'mobile': value.get('mobile') is True and value.get('version') == VERSION}
 
   def ask(self, mobile=False):
-    self.path.parent.mkdir(parents=True, exist_ok=True)
-    self.request_path.write_text(json.dumps({'mobile': mobile is True}))
-    self.reason, self.link_time, self.retry_at = None, -1e9, -1e9
+    with self.lock:
+      save_json(self.request_path, {'version': VERSION, 'mobile': mobile is True})
+      self.job += 1
+      self.reason, self.fails, self.retry_at = None, 0, -1e9
     self.wake.set()
 
   def cancel(self):
-    self.by_itself, self.reason = False, None
-    self.request_path.unlink(missing_ok=True)
-    if not self.running:
+    with self.lock:
+      save_json(self.request_path, {'declined': VERSION})
+      self.job += 1
       self.part.unlink(missing_ok=True)
+      self.done, self.reason = 0, None
 
-  def connection(self):
-    if self.clock() - self.link_time >= 10:
-      self.link, self.link_time = self.network(), self.clock()
-    return self.link
+  def wanted(self):
+    """The owner's request, {} for one that comes by itself, or None."""
+    have, asked = self.installed(), self.request()
+    if have == 'ready' or asked is not None:
+      return None if have == 'ready' else asked
+    by_itself = have in (None, 'older', 'broken') and read_json(self.request_path).get('declined') != VERSION
+    return {} if by_itself and self.automatic() and not self.driving() else None
+
+  def room(self):
+    """(free space with the whole map here, the space of the disk)"""
+    space = self.space(self.path.parent if self.path.parent.exists() else self.path.parent.parent)
+    return space.free - (SIZE - self.done), space.total
+
+  def deletes_drives(self):
+    left, total = self.room()
+    return left < max(KEPT, total * KEPT_PERCENT // 100)
+
+  def why_not(self, link):
+    """None when the download may go on now, else why not. link: the network at hand, None when no byte is missing."""
+    asked = self.wanted()
+    if asked is None:
+      return 'idle'
+    if link is None:
+      return None
+    left, total = self.room()
+    if not asked:  # by itself
+      return None if link == 'wifi' and left >= max(KEPT, total * KEPT_PERCENT // 100) + DRIVES else 'idle'
+    if link == 'none':
+      return 'offline'
+    if link != 'wifi' and not asked['mobile']:
+      return 'wifi'
+    return 'space' if left < max(SPARE, total * SPARE_PERCENT // 100) else None
 
   def status(self):
-    have, asked = self.installed(), self.request()
-    state = 'ready' if have == 'ready' else 'downloading' if self.running else 'waiting' if asked else 'missing'
-    return {'state': state, 'reason': None if state == 'ready' else self.reason, 'installed': have is not None, 'done': self.done, 'size': SIZE,
-            'version': VERSION, 'mobile': bool(asked and asked['mobile']), 'network': None if state == 'ready' else self.connection()}
+    have, asked, running = self.installed(), self.request(), self.running is not None and self.running == self.job
+    state = 'ready' if have == 'ready' else 'downloading' if running else 'checking' if have == 'unchecked' else 'waiting' if asked else 'missing'
+    if state != 'ready' and self.clock() - self.shown_time >= LINK_SECONDS:
+      self.shown_link, self.shown_time = self.network(), self.clock()
+    return {'state': state, 'reason': None if state == 'ready' else self.reason, 'installed': have, 'done': min(self.done, SIZE), 'size': SIZE,
+            'version': VERSION, 'mobile': bool(asked and asked['mobile']), 'network': None if state == 'ready' else self.shown_link,
+            'deletes_drives': state != 'ready' and self.deletes_drives()}
 
   # ---- Getting it
 
-  def allowed(self):
-    """None when the download may use this network now, else why not."""
-    if self.installed() == 'ready':
-      return 'ready'
-    asked = self.request()
-    if asked is None and (not self.by_itself or not self.automatic() or self.driving() or self.connection() != 'wifi'):
-      return 'idle'  # by itself only in Wi-Fi, parked, and for a driving model that reads the map
-    link = self.connection()
-    if link == 'none':
-      return 'offline'
-    if link != 'wifi' and not (asked and asked['mobile']):
-      return 'wifi'
-    space = self.space(self.path.parent if self.path.parent.exists() else self.path.parent.parent)
-    return 'space' if space.free - SIZE < max(SPARE, space.total * SPARE_PERCENT // 100) else None
-
   def step(self):
     """Returns after the download, or at once when there is nothing to do."""
+    if self.installed() == 'unchecked':
+      self.check()
     if self.clock() < self.retry_at:
       return
-    why = self.allowed()
+    job = self.job
+    if self.running is None and self.part_size() > SIZE:
+      self.part.unlink()
+    self.done = have = self.part_size()
+    if self.wanted() is None:
+      if self.installed() == 'ready':
+        self.forget(job)
+      return
+    why = self.why_not(None if have == SIZE else self.network())
     if why is not None:
-      if why == 'ready':
-        self.request_path.unlink(missing_ok=True)
-      elif why != 'idle':
+      if why != 'idle' and not (why == 'wifi' and self.reason == 'again'):
         self.reason = why
       return
-    self.running, self.reason = True, None
+    self.running, self.reason = job, None
     try:
-      self.download()
-    except Stopped:
-      pass
-    except ValueError:  # Not again by itself: every try costs the whole file.
-      self.request_path.unlink(missing_ok=True)
-      self.part.unlink(missing_ok=True)
-      self.by_itself, self.reason = False, 'damaged'
+      if have < SIZE:
+        self.receive(job)
+      self.install(job)
+    except Stopped as stop:
+      self.ends(job, *(reason for reason in stop.args if reason != 'idle'))
+    except StartsOver:
+      with self.lock:
+        if self.job == job:
+          save_json(self.request_path, {'version': VERSION, 'mobile': False})
+          self.part.unlink(missing_ok=True)
+          self.done, self.reason = 0, 'again'
+    except ValueError:  # Not again by itself, after a restart either: every try costs the whole file.
+      with self.lock:
+        if self.job == job:
+          save_json(self.request_path, {'declined': VERSION})
+          self.part.unlink(missing_ok=True)
+          self.done, self.reason = 0, 'damaged'
     except (OSError, http.client.HTTPException):  # The network, urllib's errors as well
-      self.reason, self.retry_at = 'server', self.clock() + RETRY_SECONDS
+      self.fails = 1 if self.done > have else self.fails + 1
+      self.ends(job, 'server', min(RETRY_SECONDS * 2 ** (self.fails - 1), RETRY_MOST))
     finally:
-      self.running = False
-      if self.request() is None and not self.by_itself:  # cancelled meanwhile
-        self.part.unlink(missing_ok=True)
-        self.reason = 'damaged' if self.reason == 'damaged' else None
+      self.running = None
+
+  def ends(self, job, reason=None, wait=0.):
+    with self.lock:
+      if self.job == job:
+        self.reason, self.retry_at = reason, self.clock() + wait if wait else -1e9
+
+  def forget(self, job):
+    """The map is here: the request has been met."""
+    with self.lock:
+      if self.job == job and self.request_path.exists():
+        self.request_path.unlink()
+        sync_folder(self.path.parent)
 
   def run(self):
     while True:
@@ -139,46 +281,75 @@ class RoadMap:
       self.wake.wait(CHECK_SECONDS)
       self.wake.clear()
 
-  def download(self):
-    self.path.parent.mkdir(parents=True, exist_ok=True)
-    self.done = self.part.stat().st_size if self.part.exists() else 0
-    if self.done > SIZE:
-      self.part.unlink()
-      self.done = 0
-    if self.done < SIZE:
-      self.receive()
-    digest = hashlib.sha256()
-    with self.part.open('rb') as stream:
-      while block := stream.read(BLOCK):
-        digest.update(block)
-    if self.part.stat().st_size != SIZE or digest.hexdigest() != SHA256:
-      raise ValueError('Damaged road map')
-    with self.part.open('rb') as stream:
-      os.fsync(stream.fileno())
-    os.replace(self.part, self.path)
-    self.request_path.unlink(missing_ok=True)
-    self.reason = None
+  def go_on(self, job, link=None):
+    if self.job != job:
+      raise Stopped
+    why = self.why_not(link)
+    if self.job != job:
+      raise Stopped
+    if why is not None:
+      raise Stopped(why)
 
-  def receive(self):
-    request = urllib.request.Request(URL, headers={'Range': f'bytes={self.done}-'} if self.done else {})
+  def receive(self, job):
+    have, request = self.done, urllib.request.Request(URL)
+    if have:
+      request.add_header('Range', f'bytes={have}-')
     with self.opener(request, timeout=30) as response:
-      if self.done and response.status != 206:
-        self.done = 0  # the whole file again
-      looked, slow, due = self.clock(), self.driving(), self.clock()
-      with self.part.open('ab' if self.done else 'wb') as out:
+      # Opening took its time: the network, the car and the owner's wish are looked at again.
+      route, link, linked = self.route(), self.network(), self.clock()
+      self.go_on(job, link)
+      if have and response.status != 206:
+        if link != 'wifi':
+          raise StartsOver
+        have = 0
+      with self.lock:  # cancel() takes the file away; it is not made again after that
+        if self.job != job:
+          raise Stopped
+        self.part.parent.mkdir(parents=True, exist_ok=True)
+        out = self.part.open('ab' if have else 'wb')
+        self.done = have
+      with out:
+        slow, looked, due, unsaved = self.driving(), self.clock(), self.clock(), 0
         while block := response.read(BLOCK):
+          if self.job != job:
+            raise Stopped
           if self.done + len(block) > SIZE:
             raise ValueError('Oversized road map')
           out.write(block)
           self.done += len(block)
+          unsaved += len(block)
+          if unsaved >= SYNC:  # a little at a time, instead of 80 MB at the end
+            out.flush()
+            os.fsync(out.fileno())
+            unsaved = 0
           now = self.clock()
           if now - looked >= 1:
             looked, slow = now, self.driving()
-            if self.allowed() is not None:
-              raise Stopped
+            if self.route() != route or now - linked >= LINK_SECONDS:
+              route, link, linked = self.route(), self.network(), now
+            self.go_on(job, link)
           if slow:
             due = max(due, now - 1) + len(block) / DRIVING_RATE
             if due > now:
               self.sleep(due - now)
     if self.done < SIZE:
       raise OSError('Short reply')
+
+  def install(self, job):
+    self.go_on(job)
+    if self.digest(self.part, lambda: self.go_on(job)) != SHA256 or self.part_size() != SIZE:
+      raise ValueError('Damaged road map')
+    with self.part.open('rb') as stream:
+      os.fsync(stream.fileno())
+    with self.lock:
+      if self.job != job:
+        raise Stopped
+      why = self.why_not(None)
+      if why is not None:
+        raise Stopped(why)
+      os.replace(self.part, self.path)
+      sync_folder(self.path.parent)  # the map before the request goes: at worst it is looked at once more
+      save_json(self.checked_path, {'file': self.file(), 'kind': VERSION})
+      self.request_path.unlink(missing_ok=True)
+      sync_folder(self.path.parent)
+      self.done, self.reason, self.fails = SIZE, None, 0

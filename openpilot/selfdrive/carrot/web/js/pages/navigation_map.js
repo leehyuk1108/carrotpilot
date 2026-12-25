@@ -46,7 +46,7 @@
   let language = navigator.language || "en";
   try { language = localStorage.getItem("carrot_web_lang") || language; } catch (_) {}
   const ko = language.startsWith("ko");
-  const tr = (k, e) => ko ? k : e;
+  const tr = (k, e, z = e) => ko ? k : language.startsWith("zh") ? z : e;
   document.documentElement.lang = ko ? "ko" : "en";
   const labels = {
     title: tr("HL Pilot 내비게이션", "HL Pilot Navigation"),
@@ -166,7 +166,7 @@
       map_navigation_source: value.map_navigation_source, map_route_id: value.map_route_id,
     };
     $("current").textContent = snapshot.destination?.place_name || tr("저장된 목적지 없음", "No saved destination");
-    const source = { network: tr("네트워크", "Network"), navdy: tr("Navdy · 폰 블루투스", "Navdy · phone Bluetooth") }[snapshot.navigation_source] || tr("알 수 없음", "Unknown");
+    const source = { network: tr("네트워크", "Network", "网络"), navdy: tr("Navdy · 폰 블루투스", "Navdy · phone Bluetooth", "Navdy · 手机蓝牙") }[snapshot.navigation_source] || tr("알 수 없음", "Unknown");
     const mapVerified = value.map_provenance_verified === true && routeId(value.map_route_id)
       && sourceMatches(snapshot.navigation_source, value.map_navigation_source);
     const modelVerified = value.model_provenance_verified === true && routeId(value.model_route_id)

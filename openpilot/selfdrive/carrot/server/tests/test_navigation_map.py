@@ -619,17 +619,23 @@ def test_road_map_requests(feature, monkeypatch):
   url = '/api/navigation/road-map'
   async def run():
     async with client_for(feature) as client:
+      page = {'Origin': str(client.make_url('/')).rstrip('/')}
       response = await client.get(url)
       assert (await response.json())['state'] == 'missing' and response.headers['Cache-Control'] == 'no-store'
-      assert (await client.post(url)).status == 200
-      assert (await client.post(url, json={'mobile': True})).status == 200
-      assert (await client.delete(url)).status == 200
+      assert (await client.post(url, headers=page)).status == 200
+      assert (await client.post(url, json={'mobile': True}, headers=page)).status == 200
+      assert (await client.delete(url, headers=page)).status == 200
       assert fake.calls == [('ask', False), ('ask', True), ('cancel',)]
       for body in ('{"mobile": 1}', '{"mobile": "yes"}', '[]', 'null', '{'):
-        assert (await client.post(url, data=body, headers={'Content-Type': 'application/json'})).status == 400, body
-      for method in ('GET', 'POST', 'DELETE'):
-        for headers in ({'Origin': 'https://elsewhere.example'}, {'Sec-Fetch-Site': 'cross-site'}):
+        assert (await client.post(url, data=body, headers={'Content-Type': 'application/json', **page})).status == 400, body
+      for headers in ({'Origin': 'https://elsewhere.example'}, {**page, 'Sec-Fetch-Site': 'cross-site'}):
+        for method in ('GET', 'POST', 'DELETE'):
           assert (await client.request(method, url, headers=headers)).status == 403
+      # A write says where it comes from, and comes neither through a tunnel nor under another name (Codex review R09)
+      for headers in ({}, {**page, 'X-Forwarded-For': '1.2.3.4'}, {**page, 'Host': 'comma.example'}):
+        for method in ('POST', 'DELETE'):
+          assert (await client.request(method, url, headers=headers)).status == 403, headers
+      assert (await client.get(url)).status == 200
       assert len(fake.calls) == 3
   asyncio.run(run())
 
@@ -641,7 +647,8 @@ def test_road_map_comes_by_itself_only_for_a_navigation_model_in_korea(monkeypat
   values, chosen = {'LanguageSetting': 'main_ko'}, {}
   monkeypatch.setattr(road_map, 'get_param_value', lambda key, default: values.get(key, default))
   monkeypatch.setattr(models, 'read', lambda slot: chosen.get(slot))
-  monkeypatch.setattr(models.jetlink_status, 'MODEL_STATUS', tmp_path / 'model.json')
+  status, demand = tmp_path / 'model.json', road_map.jetlink_map_demand
+  monkeypatch.setattr(road_map, 'jetlink_map_demand', lambda: demand(status, now=100.))
   assert not road_map.automatic()
   chosen['approved'] = {'sha': other}
   assert not road_map.automatic()
@@ -658,7 +665,50 @@ def test_road_map_comes_by_itself_only_for_a_navigation_model_in_korea(monkeypat
   values.update(LanguageSetting='main_ko', UsbGpuHardwareSeen=True)
   assert road_map.automatic()
   values['UsbGpuHardwareSeen'] = False
-  (tmp_path / 'model.json').write_text('[]')
-  assert not road_map.automatic()
-  (tmp_path / 'model.json').write_text('{"nav_model": true}')
-  assert road_map.automatic()
+  for text, wanted in (('[]', False), ('{"nav_model": true}', False), ('{"nav_model": true, "active": true, "updated": 99}', True),
+                       ('{"nav_model": true, "active": false, "updated": 99}', False), ('{"nav_model": true, "active": true, "updated": 90}', False)):
+    status.write_text(text)
+    assert road_map.automatic() is wanted, text  # the file of a model that ran once is no reason (R08)
+
+
+def test_the_page_asks_for_the_map_only_where_it_helps(monkeypatch):
+  from openpilot.selfdrive.carrot.server.services import road_map
+  values = {'LanguageSetting': 'main_ko'}
+  monkeypatch.setattr(road_map, 'get_param_value', lambda key, default: values.get(key, default))
+  monkeypatch.delenv('MAPBOX_TOKEN', raising=False)
+  for have, wanted in ((None, True), ('broken', True), ('ready', False), ('older', False), ('other', False), ('unchecked', False)):
+    monkeypatch.setattr(road_map, 'ROAD_MAP', NS(installed=lambda have=have: have))
+    assert road_map.missing() is wanted, have
+  monkeypatch.setattr(road_map, 'ROAD_MAP', NS(installed=lambda: None))
+  values['LanguageSetting'] = 'en'
+  assert not road_map.missing()  # the file has no other country
+  values.update(CarrotNaviSource=2, MapboxPublicKey='key')
+  assert not road_map.missing()
+  values['MapboxPublicKey'] = ''
+  assert road_map.missing()
+  monkeypatch.setenv('MAPBOX_TOKEN', 'key')  # mapsd.py takes it as well
+  assert not road_map.missing()
+
+
+@pytest.mark.parametrize('kind, metered, expected', [
+  ('wifi', 'no', 'wifi'), ('wifi', 'no (guessed)', 'wifi'), ('wifi', 'yes (guessed)', 'metered'), ('wifi', 'unknown', 'metered'), ('wifi', '', 'metered'),
+  ('ethernet', 'no', 'metered'), ('ethernet', 'yes', 'metered'), ('gsm', 'no', 'mobile'), ('ppp', '', 'mobile'), ('', '', 'mobile')])
+def test_only_a_wifi_known_to_be_free_is_one(kind, metered, expected):
+  from openpilot.selfdrive.carrot.server.services import road_map
+  answers = {'ip': '[{"dev": "x0"}]', 'GENERAL.TYPE': kind, 'GENERAL.METERED': metered}
+  assert road_map.network(lambda *args, timeout: answers[args[0] if args[0] == 'ip' else args[2]]) == expected
+  assert road_map.network(lambda *args, timeout: '[]') == 'none'
+
+
+def test_the_way_to_the_internet_is_read_without_a_program(tmp_path):
+  from openpilot.selfdrive.carrot.server.services import road_map
+  table = tmp_path / 'route'
+  assert road_map.route(table) is None
+  table.write_text("""Iface Destination Gateway Flags RefCnt Use Metric Mask MTU Window IRTT
+ppp0 00000000 0100000A 0003 0 0 700 00000000 0 0 0
+wlan0 00000000 0100A8C0 0003 0 0 600 00000000 0 0 0
+wlan0 0000A8C0 00000000 0001 0 0 600 00FFFFFF 0 0 0
+""")
+  assert road_map.route(table) == ('wlan0', '0100A8C0')
+  table.write_text(table.read_text().replace('wlan0 00000000 0100A8C0', 'wlan0 0000FEA9 0100A8C0'))
+  assert road_map.route(table) == ('ppp0', '0100000A')

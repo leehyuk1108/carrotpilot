@@ -396,6 +396,11 @@ def test_hud_noo_badge_sits_over_nav_and_follows_the_model(nui):
   assert draw(101.0)[0] and not draw(101.7)[0] and draw(102.1)[0]          # blinking in the turn
   sm['carState'].standstill = True
   assert draw(102.7)[0]                                                    # stopped in it: steady
+  for name in ('carState', 'selfdriveState', 'carControl'):                # the last one received says nothing about now
+    sm.alive[name] = False
+    assert not draw(102.8)[0], name
+    sm.alive[name] = True
+    assert draw(102.9)[0]
   sm.recv_frame['modelV2'] = STARTED - 1
   assert not draw(103.0)[0]
 

@@ -25,10 +25,10 @@ def test_only_the_turn_the_route_asked_for_counts(changes):
   assert noo.turning(meta(distance=20.))
 
 
-@pytest.mark.parametrize('service', ['carControl', 'modelV2'])
+@pytest.mark.parametrize('service', ['carState', 'selfdriveState', 'carControl', 'modelV2'])
 def test_only_a_live_model_while_steering(service):
   def sm():
-    value = {'carControl': NS(latActive=True), 'modelV2': NS(meta='meta')}
+    value = {'carState': NS(standstill=False), 'selfdriveState': NS(), 'carControl': NS(latActive=True), 'modelV2': NS(meta='meta')}
     return type('SM', (dict,), {})(value), {k: dict.fromkeys(value, v) for k, v in (('valid', True), ('alive', True), ('recv_frame', 7))}
 
   def look(**changes):
@@ -37,9 +37,11 @@ def test_only_a_live_model_while_steering(service):
       state[name][service] = change
     value.__dict__.update(state)
     return noo.steering_meta(value, 5)
-  assert look() == 'meta'
-  assert look(valid=False) is look(alive=False) is look(recv_frame=4) is look(recv_frame=0) is None
+  assert look() == ('meta', True)
+  assert look(valid=False) == look(alive=False) == look(recv_frame=4) == look(recv_frame=0) == (None, False)
   value, state = sm()
   value.__dict__.update(state)
+  value['carState'].standstill = True
+  assert noo.steering_meta(value, 5) == ('meta', False)
   value['carControl'].latActive = False
-  assert noo.steering_meta(value, 5) is None
+  assert noo.steering_meta(value, 5) == (None, False)

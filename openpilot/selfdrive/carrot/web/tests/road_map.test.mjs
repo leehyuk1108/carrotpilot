@@ -6,7 +6,7 @@ import vm from "node:vm";
 const source = await readFile(new URL("../js/pages/road_map.js", import.meta.url), "utf8");
 const html = await readFile(new URL("../navigation.html", import.meta.url), "utf8");
 const settle = () => new Promise((resolve) => setImmediate(resolve));
-const base = { state: "missing", reason: null, installed: false, done: 0, size: 81551863, version: "2026-12-22", mobile: false, network: "wifi" };
+const base = { state: "missing", reason: null, installed: null, deletes_drives: false, done: 0, size: 81551863, version: "2026-12-22", mobile: false, network: "wifi" };
 
 class Element {
   constructor() { this.textContent = ""; this.hidden = false; this.children = []; this.events = {}; this.style = {}; }
@@ -60,7 +60,7 @@ test("on Wi-Fi one press starts the download and the card follows it", async () 
   assert.equal(p.element("roadMapState").textContent, "받는 중 50%");
   assert.equal(p.element("roadMapProgress").hidden, false);
   assert.equal(p.timers()[0].delay, 1000);
-  p.set({ state: "ready", installed: true });
+  p.set({ state: "ready", installed: "ready" });
   await p.tick();
   assert.equal(p.element("roadMapState").textContent, "준비됨");
   assert.deepEqual(p.labels(), []);
@@ -96,20 +96,84 @@ test("cancel, a failed press, a damaged file and a new map", async () => {
   assert.deepEqual(writes(p).map(([method]) => method), ["DELETE", "DELETE"]);
   assert.deepEqual(p.labels(), ["지도 받기 (82 MB)"]);
   assert.match((await page({ reason: "damaged" })).element("roadMapDetail").textContent, /온전하지 않아/);
-  assert.deepEqual((await page({ installed: true })).labels(), ["새 지도 받기 (82 MB)"]);
+  assert.deepEqual((await page({ installed: "older" })).labels(), ["새 지도 받기 (82 MB)"]);
 });
 
-test("every wait has its words, in both languages", async () => {
-  for (const language of ["ko", "en"]) {
-    const seen = new Set();
-    for (const reason of ["offline", "wifi", "space", "server", null]) {
-      const p = await page({ state: "waiting", reason }, { language });
-      const words = p.element("roadMapDetail").textContent;
-      assert.ok(words && !/undefined|null/.test(words));
-      assert.equal(/[가-힣]/.test(words + p.element("roadMapState").textContent + p.labels().join("")), language === "ko");
-      seen.add(words);
+test("a map somebody put there, one nobody can read and one not looked at yet", async () => {
+  const other = await page({ installed: "other" });
+  assert.match(other.element("roadMapState").textContent, /직접 넣은 지도/);
+  assert.deepEqual(other.labels(), ["이 지도로 바꾸기 (82 MB)"]);
+  assert.deepEqual(writes(other), []);
+  const broken = await page({ installed: "broken" });
+  assert.match(broken.element("roadMapDetail").textContent, /읽을 수 없습니다/);
+  assert.deepEqual(broken.labels(), ["지도 받기 (82 MB)"]);
+  const checking = await page({ state: "checking", installed: "unchecked" });
+  assert.deepEqual([checking.element("roadMapState").textContent, ...checking.labels()], ["확인 중"]);
+  assert.equal(checking.timers()[0].delay, 1000);
+});
+
+test("the oldest drives go only after the owner was told", async () => {
+  const p = await page({ deletes_drives: true });
+  await p.press("지도 받기");
+  assert.deepEqual(writes(p), []);
+  assert.match(p.element("roadMapDetail").textContent, /주행 기록이 약 82 MB만큼 먼저 지워질 수/);
+  assert.deepEqual(p.labels(), ["받기", "닫기"]);
+  await p.press("닫기");
+  assert.deepEqual(writes(p), []);
+  await p.press("지도 받기");
+  await p.press("받기");
+  assert.deepEqual(writes(p), [["POST", false]]);
+  const q = await page({ deletes_drives: true, network: "mobile" });
+  await q.press("지도 받기");
+  assert.match(q.element("roadMapDetail").textContent, /모바일 데이터.*주행 기록/);
+  assert.match((await page({ deletes_drives: true, state: "waiting", reason: "wifi" })).element("roadMapDetail").textContent, /Wi-Fi.*주행 기록/);
+});
+
+test("starting over on mobile data takes a second yes", async () => {
+  const p = await page({ network: "mobile", state: "waiting", reason: "again" });
+  assert.match(p.element("roadMapDetail").textContent, /처음부터/);
+  await p.press("모바일 데이터로 받기");
+  assert.deepEqual(writes(p), []);
+  await p.press("모바일 데이터로 받기");
+  assert.deepEqual(writes(p), [["POST", true]]);
+});
+
+test("a refused press says from where it works, a broken line does not speak English", async () => {
+  const refused = await page({}, { fetcher: ({ method }) => method && { ok: false, status: 403, json: async () => { throw new Error("no JSON"); } } });
+  await refused.press("지도 받기");
+  assert.match(refused.element("roadMapDetail").textContent, /IP 주소/);
+  const broken = await page({}, { fetcher: ({ method }) => method && Promise.reject(new TypeError("Failed to fetch")) });
+  await broken.press("지도 받기");
+  assert.match(broken.element("roadMapDetail").textContent, /^요청을 보내지 못했습니다/);
+});
+
+test("everything it says has its words, in three languages", async () => {
+  const reasons = ["offline", "wifi", "again", "space", "server", null];
+  const states = [...reasons.map((reason) => ({ state: "waiting", reason })), ...[null, "older", "other", "broken"].map((installed) => ({ installed })),
+    { state: "checking" }, { state: "downloading", done: 5e6 }, { state: "ready" }, { reason: "damaged" }];
+  const all = states.flatMap((state) => ["wifi", "mobile", "none"].flatMap((network) => [false, true].map((deletes_drives) => ({ ...state, network, deletes_drives }))));
+  for (const [language, own] of [["ko", /[가-힣]/], ["en-US", /[a-z]{3}/], ["zh-CN", /[\u4e00-\u9fff]/]]) {
+    const said = async (p) => {
+      const parts = [p.element("roadMapTitle"), p.element("roadMapState"), p.element("roadMapDetail")].map((e) => e.textContent).concat(p.labels());
+      for (const words of parts) {
+        assert.ok(own.test(words) && !/undefined|null|NaN/.test(words), `${language}: ${words}`);
+        if (language !== "ko") assert.doesNotMatch(words, /[가-힣]/);
+        if (language !== "zh-CN") assert.doesNotMatch(words, /[\u4e00-\u9fff]/);
+      }
+      return parts[2];
+    };
+    const waits = new Set();
+    for (const state of all) {
+      const p = await page(state, { language });
+      const words = await said(p);
+      if (state.state === "waiting" && !state.deletes_drives) waits.add(words);
+      const [ask] = p.element("roadMapActions").children;
+      if (!ask || ["downloading", "waiting"].includes(state.state)) continue;
+      await ask.events.click();
+      await said(p);
     }
-    assert.equal(seen.size, 5);
+    assert.equal(waits.size, reasons.length, language);
+    assert.equal((await page({}, { language })).element("roadMap").lang, language.slice(0, 2));
   }
 });
 

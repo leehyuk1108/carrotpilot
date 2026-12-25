@@ -8,7 +8,7 @@ import numpy as np
 
 from openpilot.selfdrive.navigation.helpers import ParkedPosition
 from openpilot.selfdrive.navigation.jetlink_demand import jetlink_map_demand
-from openpilot.selfdrive.navigation.local_roads import local_roads
+from openpilot.selfdrive.navigation.local_roads import KOREA_ROADS, local_roads
 from openpilot.selfdrive.navigation.pmtiles import PMTiles
 from openpilot.selfdrive.navigation.preview import diagnostic_provenance, write_preview, preview_fresh, WEB_DEMAND_PATH
 from openpilot.selfdrive.navigation.renderer import SIZE, MapRenderer, Position
@@ -21,6 +21,15 @@ def render_interval(cpu_seconds):
   # At most 10 Hz / approximately 10% of one CPU. A >40 ms render can cause
   # the model's unchanged 500 ms freshness gate to reject the map.
   return max(.1, cpu_seconds * 10)
+
+
+def road_file():
+  """Tells a new local road map (navigation/road_map.py) from the last one without reading it."""
+  try:
+    st = os.stat(KOREA_ROADS)
+  except OSError:
+    return None
+  return st.st_ino, st.st_size, st.st_mtime_ns
 
 
 def main():
@@ -55,6 +64,7 @@ def main():
   route, tracker, archive, renderer = np.empty((0, 2)), None, None, None
   retry_at = next_render = next_preview = 0.
   local, local_after = False, 0.
+  roads = road_file()
   was_ready = False
   route_id = 0
   image = np.zeros((SIZE, SIZE), np.uint8)
@@ -77,7 +87,13 @@ def main():
         token = os.environ.get('MAPBOX_TOKEN') or params.get('MapboxPublicKey') or ''
         if isinstance(token, bytes):
           token = token.decode('utf-8')
-        if token != mapbox_token or (archive is not None and now - archive_created >= 3600):
+        file = road_file()
+        if file != roads:
+          roads, local_after = file, 0.
+          renew = True
+        else:
+          renew = archive is not None and now - archive_created >= 3600
+        if token != mapbox_token or renew:
           if archive is not None:
             archive.close()
           archive = renderer = None

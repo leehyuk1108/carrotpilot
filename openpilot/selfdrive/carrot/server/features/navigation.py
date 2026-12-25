@@ -16,6 +16,7 @@ from openpilot.selfdrive.navigation import preview as nav_preview
 from ..config import WEB_DIR
 from ..services.params import get_param_value, set_param_value
 from ..services.road_map import ROAD_MAP
+from .remote_support import validate_request
 
 MAX_RESPONSE = 1024 * 1024
 MAX_DESTINATION = 4096
@@ -384,7 +385,7 @@ async def road_map(request):
 
 
 async def get_road_map(request):
-  same_origin(request)
+  validate_request(request, mutate=True, jetson=True)  # it may cost the owner mobile data: from this page, in the comma's own network
   try:
     body = await request.json() if request.can_read_body else {}
     mobile = body.get('mobile', False)
@@ -400,7 +401,7 @@ async def get_road_map(request):
 
 
 async def cancel_road_map(request):
-  same_origin(request)
+  validate_request(request, mutate=True, jetson=True)
   try:
     await asyncio.to_thread(ROAD_MAP.cancel)
   except OSError:

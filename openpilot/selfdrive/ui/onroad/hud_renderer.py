@@ -294,7 +294,7 @@ class HudRenderer(Widget):
     """Render HUD elements to the screen."""
     self._refresh_hud_params(time.monotonic())
     self._plot_renderer.update(self._show_plot_mode)
-    self._noo_color = self._noo_state.update(steering_meta(ui_state.sm, ui_state.started_frame), not ui_state.sm['carState'].standstill, time.monotonic())
+    self._noo_color = self._noo_state.update(*steering_meta(ui_state.sm, ui_state.started_frame), time.monotonic())
     state = self._overlay_state
     key = (state.key if state else None, self._blink_timer <= 8, self._disp_timer < 32, self._show_plot_mode, self._noo_color)
     self._overlay.draw(rect, self._paint, key, enabled=state is not None and state.enabled,
