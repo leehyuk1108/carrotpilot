@@ -37,6 +37,7 @@ OFFROAD = "offroad"          # session + exact Origin + car off
 
 REMOTE_ROUTES: dict[tuple[str, str], str] = {
   ("GET", "/"): READ,
+  ("GET", "/index.html"): READ,
   ("GET", "/api/settings"): READ,
   ("GET", "/api/settings/snapshot"): READ,
   ("GET", "/api/setting_unit_index"): READ,
@@ -471,6 +472,7 @@ async def remote_gate_mw(request: web.Request, handler):
     if _wants_html(request):
       raise web.HTTPFound("/remote/login")
     return _remote_deny(request, 401, "login_required")
+  request["carrot_remote_session"] = True
   policy = REMOTE_ROUTES.get((method, canonical))
   if isinstance(resource, StaticResource) and method == "GET" and request.path.endswith(".html"):
     policy = READ  # other app pages of the static tree; directory listings stay refused

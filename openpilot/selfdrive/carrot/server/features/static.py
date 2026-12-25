@@ -18,6 +18,7 @@ from ..services.asset_manifest import (
 )
 from ..services.params import get_param_values
 from ..services.remote_filters import filter_web_settings
+from ..services.server_version import RUNNING
 from ..services.static_assets import fingerprint_static_asset
 from ..services.web_capabilities import resolve_web_capabilities, web_capability_client_spec
 from ..services.web_settings import read_web_settings, web_settings_client_spec
@@ -143,6 +144,7 @@ def _build_bootstrap_payload(remote: bool = False) -> dict:  # noqa: DICT_OK - s
   web_settings = read_web_settings()
   shown_settings = filter_web_settings(web_settings) if remote else web_settings
   return {
+    "serverVersion": RUNNING,  # web/js/shared/app_version.js
     "webSettings": shown_settings,
     "webSettingsSpec": web_settings_client_spec(),
     "webCapabilities": resolve_web_capabilities(web_settings),
@@ -335,15 +337,9 @@ def _guard_main_page_frame(response: web.StreamResponse) -> None:
   response.headers["X-Frame-Options"] = "SAMEORIGIN"
 
 
-async def _guard_main_page_alias(request: web.Request, response: web.StreamResponse) -> None:
-  # /index.html is served as a plain file by the web root; it is the same page as /.
-  if request.path in MAIN_PAGE_PATHS:
-    _guard_main_page_frame(response)
-
-
 def register(app: web.Application) -> None:
-  app.on_response_prepare.append(_guard_main_page_alias)
-  app.router.add_get("/", handle_index)
+  for path in MAIN_PAGE_PATHS:  # Not the plain file: without the bootstrap the page does not know its settings and version.
+    app.router.add_get(path, handle_index)
   if os.path.isdir(TRAINING_ASSETS_DIR):
     app.router.add_static("/training/", TRAINING_ASSETS_DIR, show_index=False)
   if os.path.isdir(SOUND_ASSETS_DIR):

@@ -10,6 +10,7 @@ from aiohttp.test_utils import TestClient, TestServer
 from yarl import URL
 
 from openpilot.selfdrive.carrot.server import remote_gate
+from openpilot.selfdrive.carrot.server.features import static
 from openpilot.selfdrive.carrot.server.services.remote_access import SESSION_COOKIE, LoginLimiter, RemoteStore
 
 DONGLE = "3e07889d79b48064"
@@ -109,7 +110,8 @@ def build_app(tmp_path, store):
   (static_dir / "index.html").write_text("<html>app</html>")
   app = web.Application(middlewares=[remote_gate.remote_gate_mw])
   app["params"] = FakeParams()
-  app.router.add_get("/", ok)
+  for path in static.MAIN_PAGE_PATHS:
+    app.router.add_get(path, ok)
   app.router.add_get("/api/settings", ok)
   app.router.add_get("/api/params_bulk", ok)
   app.router.add_post("/api/param_set", param_set)
@@ -675,6 +677,28 @@ def test_index_bootstrap_is_trimmed_for_remote(monkeypatch):
   assert remote["remoteAccess"] is True and local["remoteAccess"] is False
   assert "u:p@" not in json.dumps(remote)
   assert local["webSettings"]["web_upload_url"] == "https://u:p@up"
+
+
+def test_the_running_version_is_told_only_after_the_login(tmp_path, monkeypatch):
+  from openpilot.selfdrive.carrot.server.services import server_version
+  monkeypatch.setattr(server_version, "RUNNING", "0123456789ab")
+  async def told(client, path, cookie=None):
+    async with client.get(path, headers=rh(cookie=cookie), allow_redirects=False) as response:
+      return response.headers.get(server_version.HEADER)
+  original = build_app
+
+  def with_version(*args):
+    app = original(*args)
+    server_version.register(app)
+    return app
+  monkeypatch.setitem(globals(), "build_app", with_version)
+  async def body():
+    async with server(tmp_path, monkeypatch, remote=True) as (c, _, _app):
+      assert await told(c, "/api/params_bulk?names=GitCommit") is None
+      cookie, _header = await session_cookie(c)
+      assert await told(c, "/api/params_bulk?names=GitCommit", cookie) == "0123456789ab"
+      assert await told(c, "/api/support_terminal/status", cookie) == "0123456789ab"  # Not offered there, and still said
+  run(body())
 
 
 def test_login_during_a_password_change_never_pairs_new_generation_with_old_password(tmp_path, monkeypatch):

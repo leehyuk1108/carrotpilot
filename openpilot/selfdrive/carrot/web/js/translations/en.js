@@ -1112,6 +1112,7 @@ window.CarrotTranslations.register("en", {
     tools_update_error: "Update check failed",
     tools_update_checking: "Checking for updates",
     tools_update_current: "Up to date",
+    app_updated: "Updated. This page was opened again.",
     tools_commit_count: "{count}",
     setting_favorites_edit: "Edit",
     setting_items_all_default: "{total} · all at default",

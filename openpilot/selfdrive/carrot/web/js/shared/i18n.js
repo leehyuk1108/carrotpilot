@@ -242,7 +242,8 @@ function renderUIText() {
   setText("settingTabCarrotLabel", getUIText("setting_tab_carrot", "HLPilot"));
   setText("btnBackGroups", s.back);
   setText("groupsTitle", s.groups);
-  setText("itemsTitle", s.items);
+  // An open menu has its own name there, and the way back.
+  if (!document.querySelector("#itemsTitle .setting-title-text")) setText("itemsTitle", s.items);
 
   // Tools
   setText("toolsTitle", s.tools);

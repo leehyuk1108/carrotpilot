@@ -27,6 +27,7 @@ from .services.heartbeat import heartbeat_loop
 from .services.hello import hello_context
 from .services.params import HAS_PARAMS, Params
 from .services.popular_values import start_popular_value_upload
+from .services import server_version
 from .services.settings import get_settings_cached
 from .services.static_assets import create_static_cache_middleware, start_precompress
 from .features.tuning_advice import tuning_advice_loop
@@ -253,6 +254,7 @@ def make_app() -> web.Application:
 
   features.register_all(app)
   remote_gate.register(app)
+  server_version.register(app)
 
   # Cluster and web HUDs consume one canonical set of icons/fonts. Register the
   # shared tree before the web-root fallback so the URL cannot be shadowed.

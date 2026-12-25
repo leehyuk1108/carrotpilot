@@ -70,8 +70,10 @@ async function readJsonResponse(response) {
 }
 
 async function requestJson(url, options = {}) {
-  const response = await fetch(url, options);
-  const payload = await readJsonResponse(response);
+  const version = window.CarrotAppVersion;
+  const request = fetch(url, options).then(async (response) => ({ response, payload: await readJsonResponse(response) }));
+  const { response, payload } = await (version && !/^(?:GET|HEAD)$/i.test(options.method || "GET") ? version.sent(request) : request);
+  version?.heard(response.headers?.get?.("X-HL-Version"));
   if (!response.ok || payload?.ok === false) {
     throw buildApiError(response, payload);
   }

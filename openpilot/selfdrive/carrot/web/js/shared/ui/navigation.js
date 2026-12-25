@@ -317,7 +317,8 @@ function resolveWebStartPage() {
   const fallback = "carrot";
   let page = fallback;
   try {
-    page = typeof window.getWebStartPage === "function" ? window.getWebStartPage() : fallback;
+    page = window.CarrotAppVersion?.page()
+      || (typeof window.getWebStartPage === "function" ? window.getWebStartPage() : fallback);
   } catch {
     page = fallback;
   }
@@ -392,6 +393,7 @@ function bootstrapWebStartPage(source = "app") {
   } catch (err) {
     console.error("[intro] logs coach resume failed", err);
   }
+  window.CarrotAppVersion?.restore();
   return startPage;
 }
 
