@@ -607,7 +607,7 @@ def main():
             serve_local(listener, client, peer, wifi)
             break
           except PreparationDeferred as exc:
-            if getattr(client, 'orin_v3', False) is not True or client.dead or not host_attached():
+            if getattr(client, 'orin_v3', False) is not True or client.dead or SESSION_DETACHED or not host_attached():
               raise
             log.info('%s', exc, exc_info=exc.__cause__)
             publish('loading', peer=peer, preparation={'stage': 'waiting', 'message': str(exc)[:160]})

@@ -1,4 +1,6 @@
 """Negotiated ssikssik V3 over USB. Keep WIP-FR's full modeld IPC and legacy USB client."""
+import json
+import logging
 import math
 import time
 
@@ -12,6 +14,8 @@ from jetlink import protocol as P
 from jetlink.client import EngineMissing, JetlinkClient, _as_bytes
 from jetlink.transport.base import LinkError
 
+log = logging.getLogger('carrot.jetlink')
+
 # ssikssik/ssikssik-pilot 35df95efd, jetlink_repo/jetlink/{client,protocol}.py
 NAV_MAP, REUSE_MAP = 1 << 4, 1 << 5
 
@@ -24,9 +28,17 @@ def usb_hello(version, msg_type, obj):
 
 class OrinClient(JetlinkClient):
   orin_v3 = False
+  wanted = None  # sha256 of the model being set up
   _last_map = None
 
   def _dispatch(self, msg):
+    if self.wanted is not None and msg.msg_type == P.Msg.ENGINE_RESP:
+      # The reply to ENGINE_REQ is matched by its number and clears this None. What comes before it is news of the model before,
+      # which the server may still be building or dropping after a new HELLO (start_over).
+      sha = json.loads(bytes(msg.payload)).get('sha256')
+      if self._engine_state is None or sha not in (None, self.wanted):
+        log.warning('ignoring engine state for %s (we want %s)', str(sha)[:16], self.wanted[:16])
+        return
     super()._dispatch(msg)
     if self.orin_v3 and msg.msg_type == P.Msg.ENGINE_RESP and (self._engine_state or {}).get('state') == 'need_upload':
       raise EngineMissing('Jetson requested a local model')
@@ -101,6 +113,7 @@ def start_over(client):
   """HELLO again on the same USB session, for another model or another try. Setting the USB up anew instead took the network
   of the display data with it, and the panel at the Jetson went dark at every model change (2026-12-26)."""
   client.orin_v3 = False
+  client.wanted = None
   client.spec = client.last_state = client._engine_state = client._last_map = None
   peer = client.hello()
   if not choices.compatible(peer, 'usb'):
@@ -167,6 +180,7 @@ def prepare_orin(client, peer, connected, progress):
 
   original = client.t
   client.orin_v3 = True
+  client.wanted = sha
   client._last_map = None
   from openpilot.selfdrive.modeld.jetlink.orin_download import mirror_url, model_file
   mirror = mirror_url()

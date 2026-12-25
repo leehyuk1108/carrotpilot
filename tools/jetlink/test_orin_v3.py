@@ -129,6 +129,31 @@ def test_another_model_on_the_same_usb_session():
     orin.start_over(client)
 
 
+@pytest.mark.parametrize('state', ['need_upload', 'failed', 'ready', 'building'])
+@pytest.mark.parametrize('same', [False, True])
+def test_a_state_from_before_the_question_is_not_its_answer(state, same):
+  """The Jetson says how a build went when it is over, which may be just after HELLO: a new choice failed for it."""
+  first, second = NAV[0], NAV[1]
+  request = {'id': '3' * 32, 'sha': second.sha256}
+  choices.save('requested', request)
+  server = Jetson(second)
+  old = Message(P.Msg.ENGINE_RESP, 0, 0, memoryview(json.dumps({'state': state, 'sha256': (second if same else first).sha256}).encode()))
+  asked = server.send_json
+  late = []
+
+  def send_json(kind, seq, data):
+    asked(kind, seq, data)
+    if kind == P.Msg.ENGINE_REQ:
+      late.append(old)
+    elif not same:  # and once more after the answer
+      late.append(old)
+  server.send_json = send_json
+  server.recv = lambda timeout=None: late.pop(0) if late else server.reply
+  client = prepare(server, {**PEER, 'loaded': first.sha256})
+  assert client.spec.sha256 == second.sha256 and not late and len(server.requests) == 1
+  assert choices.read('approved')['sha'] == second.sha256 and choices.read('failed') is None
+
+
 def test_catalog_and_usb_only_capability():
   assert len(choices.MODELS) == 44 and len(NAV) == 6
   assert choices.compatible(PEER)

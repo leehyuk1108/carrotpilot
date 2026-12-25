@@ -66,7 +66,7 @@ def test_phone_checks_data_role_not_power_role(tmp_path, monkeypatch, mode):
   ('auto', 'usb-unsafe'), ('auto', 'brief-detach'),
   ('auto', 'usb-late'), ('auto', 'ncm-cleanup-unsafe'),
   ('ios', 'cable-late'), ('auto', 'cable-late'), ('auto', 'cable-owner-unsafe'),
-  ('auto', 'switch'), ('auto', 'switch-silent'), ('auto', 'usb-cable-late'), ('auto', 'cable-kept'),
+  ('auto', 'switch'), ('auto', 'switch-silent'), ('auto', 'switch-replug'), ('auto', 'usb-cable-late'), ('auto', 'cable-kept'),
 ])
 @pytest.mark.parametrize('management_enabled', [False, True])
 def test_daemon_wires_mode_protocol_and_separate_ios_owner(tmp_path, monkeypatch, mode, scenario, management_enabled):
@@ -108,8 +108,8 @@ def test_daemon_wires_mode_protocol_and_separate_ios_owner(tmp_path, monkeypatch
         assert delay == 1
         return
       raise KeyboardInterrupt
-    if scenario in ('switch', 'switch-silent') and delay == 1:
-      assert reports[-1][0] == 'loading'
+    if scenario in ('switch', 'switch-silent', 'switch-replug') and delay == 1:
+      assert reports[-1][0] == ('waiting' if scenario == 'switch-replug' else 'loading')
     elif delay == 1:
       assert reports[-1][0] == 'waiting'
       attached[0] = True
@@ -135,7 +135,7 @@ def test_daemon_wires_mode_protocol_and_separate_ios_owner(tmp_path, monkeypatch
       raise daemon.UnsafeCleanupError('controller remains bound')
   owner = SimpleNamespace(close=close_owner, bound_udc='controller', _configured=lambda: True)
   monkeypatch.setattr(daemon, 'CLEANUP_RETRY', 0., raising=False)
-  if scenario in ('usb-success', 'usb-fail', 'usb-v2', 'usb-exhausted', 'usb-pinned', 'usb-unsafe', 'usb-late', 'switch', 'switch-silent',
+  if scenario in ('usb-success', 'usb-fail', 'usb-v2', 'usb-exhausted', 'usb-pinned', 'usb-unsafe', 'usb-late', 'switch', 'switch-silent', 'switch-replug',
                   'usb-cable-late'):
     monkeypatch.setattr(daemon.AutoTransport, 'GRACE', 0.)
   if scenario == 'usb-late':
@@ -180,18 +180,18 @@ def test_daemon_wires_mode_protocol_and_separate_ios_owner(tmp_path, monkeypatch
     spec = link.SPEC
     dead = False
     def __init__(self, transport, **kw):
-      expected = owner if (scenario in ('usb-success', 'usb-late', 'ncm-unavailable', 'switch', 'switch-silent', 'usb-cable-late') or
+      expected = owner if (scenario in ('usb-success', 'usb-late', 'ncm-unavailable', 'switch', 'switch-silent', 'switch-replug', 'usb-cable-late') or
                           (scenario in ('usb-fail', 'usb-pinned', 'usb-unsafe') and calls.count('hello') == 0) or
                           (scenario in ('usb-v2', 'usb-exhausted') and calls.count('hello') < 2)) else (
         phone if mode in ('auto', 'ios') else owner)
       assert transport is expected
-      assert transport.protocol_version == (2 if transport is owner and calls.count('hello') == 1 and scenario != 'usb-cable-late' else 3)
+      assert transport.protocol_version == (2 if transport is owner and calls.count('hello') == 1 and scenario not in ('usb-cable-late', 'switch-replug') else 3)
       self.t = transport
     def hello(self, timeout=None):
       calls.append('hello')
-      if scenario in ('switch', 'switch-silent'):
-        assert timeout == (3. if calls.count('hello') == 1 else None)
-        if calls.count('hello') == 2:
+      if scenario in ('switch', 'switch-silent', 'switch-replug'):
+        assert timeout == (3. if calls.count('hello') == 1 or scenario == 'switch-replug' else None)
+        if calls.count('hello') == 2 and scenario != 'switch-replug':
           assert self.spec is self.last_state is None and self.orin_v3 is False
           if scenario == 'switch-silent':
             raise LinkTimeout('no answer')
@@ -233,7 +233,8 @@ def test_daemon_wires_mode_protocol_and_separate_ios_owner(tmp_path, monkeypatch
   monkeypatch.setattr(daemon, 'wait_for_choice', lambda client, peer, connected, progress: peer)
   def serve(*a):
     calls.append('serve')
-    if scenario in ('switch', 'switch-silent') and calls.count('serve') == 1:
+    if scenario in ('switch', 'switch-silent', 'switch-replug') and calls.count('serve') == 1:
+      daemon.SESSION_DETACHED = scenario == 'switch-replug'  # out and in again before anyone looked
       raise daemon.PreparationDeferred('Preparing the requested Jetson model')
     if scenario == 'usb-cable-late' and calls.count('serve') == 1:
       raise LinkTimeout('the Jetson went away')
@@ -297,6 +298,10 @@ def test_daemon_wires_mode_protocol_and_separate_ios_owner(tmp_path, monkeypatch
     assert calls.count('hello') == calls.count('prepare') == calls.count('serve') == 2
     assert calls.index('cable.close') > len(calls) - 5  # the end of the program
     assert not any(state in ('blocked', 'retrying', 'waiting') for state, _ in reports)
+    return
+  if scenario == 'switch-replug':
+    assert calls.count(('setup', 'auto')) == 2 and calls.count('hello') == calls.count('serve') == 2
+    assert calls.index('cable.close') < len(calls) - calls[::-1].index('hello') - 1
     return
   if scenario == 'switch-silent':
     assert calls.count(('setup', 'auto')) == 2 and calls.count('hello') == 3 and calls.count('serve') == 2
