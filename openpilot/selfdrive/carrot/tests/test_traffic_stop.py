@@ -378,7 +378,7 @@ def two_planners(planner):
   return pair
 
 
-@pytest.mark.parametrize("unseen", [range(130, 135), range(133, 135), range(132, 137), range(125, 130), range(128, 144), range(0, 2)])
+@pytest.mark.parametrize("unseen", [range(130, 135), range(133, 135), range(132, 137), range(125, 130), range(128, 144), range(2)])
 @pytest.mark.parametrize("wrong", [60.0, 160.0])
 @pytest.mark.parametrize("lost", [60, 138, 145, 160])
 def test_a_red_missed_just_before_the_stop_was_made_leaves_the_stop_point(planner, unseen, wrong, lost):
@@ -398,26 +398,52 @@ def test_a_red_missed_just_before_the_stop_was_made_leaves_the_stop_point(planne
   assert states[4] == XState.lead and states[-1] != XState.lead and p.v_cruise == 0.0
 
 
-@pytest.mark.parametrize("lost", [175, 190, 205, 235])
-def test_the_red_after_the_place_of_that_car_is_another_one(planner, lost):
-  """Codex review X2: the lead was lost with no signal seen, before its old place was passed, and the next red was 0 m away."""
+@pytest.mark.parametrize("slow", [0.25, 0.35])
+@pytest.mark.parametrize("lost, again", [(175, ()), (190, ()), (205, ()), (235, ()), (190, range(210, 220)), (190, range(224, 230)), (190, (224,)),
+                                         (190, range(224, 243))])
+def test_the_red_after_the_place_of_that_car_is_another_one(planner, lost, again, slow):
+  """Codex review X2: the lead was lost with no signal seen, before its old place was passed, and the next red was 0 m away.
+  Y1: so it was when that lead, driving off, showed up again meanwhile."""
   p, never = two_planners(planner)
   never._standing_lead_stop = None
   end, v, lead_x, lead_v, after = 9.2, 2.0, 15.2, 0.0, []
   for k in range(301):
-    v = max(v - 0.0125, 0.25) if k < 156 else min(v + 0.04, 3.0)
+    v = max(v - 0.0125, slow) if k < 156 else min(v + 0.04, 3.0)
     lead_v = min(max(k - 139, 0) * 0.08, 2.0)
     lead_x += (lead_v - v) * 0.05
     end = 34.0 if k == 240 else end - v * 0.05
     moving = 156 <= k < 240
+    seen = k < lost or k in again
     frames = dict(v=v, stop_x=20.0 + 5.0 * v if moving else max(end, 0.0), v_end=min(4.7, v + 1.85) if moving else 0.0, lead_x=lead_x,
-                  lead_v=lead_v, radar_v=lead_v, lead=k < lost, prob=0.97 if k < lost else 0.1)
+                  lead_v=lead_v, radar_v=lead_v, lead=seen, prob=0.97 if seen else 0.1)
     frame(p, **frames)
     frame(never, **frames)
     if k > 243:
       after.append(abs(p.stop_dist - never.stop_dist))
   assert p.trafficState == carrot_functions.TrafficState.red and p.xState == XState.e2eStop
   assert max(after) < 0.1 and p.stop_dist > 20.0
+
+
+@pytest.mark.parametrize("wrong", [{}, {20: 60.0}, {20: 60.0, 24: 60.0, 28: 60.0}, {16: 1.0, 25: 5.0}, {14: 60.0}, {13: 60.0, 17: 0.0}])
+def test_one_wrong_end_at_the_red_does_not_move_the_stop(planner, wrong):
+  """Codex review Y2: the mean of the ends at the red took it in, and the stop was 2.6 m further away for 15 frames."""
+  p, never = planner(), planner()
+  never._standing_lead_stop = None
+  for q in (p, never):
+    frame(q, v=8.0, stop_x=20.0, lead=False, prob=0.2, n=30)
+  end, v, lead_x, states = 20.0, 8.0, 28.0, []
+  for k in range(45):
+    kw = dict(v=v, stop_x=wrong.get(k, end), lead_x=lead_x, lead_v=0.0, radar_v=0.0, lead=k < 14, prob=0.97 if k < 14 else 0.1)
+    states += frame(p, **kw)
+    frame(never, **kw)
+    if k >= 14:
+      assert states[-1] == XState.e2eStop and p.trafficState == carrot_functions.TrafficState.red
+      assert abs(p.stop_dist - never.stop_dist) < 0.7
+      assert k == 14 or abs(p.v_cruise - never.v_cruise) < 0.25  # the comfortable brake counts from the second frame of any stop
+    v -= 0.08
+    end -= v * 0.05
+    lead_x -= v * 0.05
+  assert XState.lead in states[:14]
 
 
 def test_the_next_signal_stop_keeps_its_own_distance(planner):

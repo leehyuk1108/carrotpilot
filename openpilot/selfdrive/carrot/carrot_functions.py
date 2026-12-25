@@ -671,7 +671,7 @@ class CarrotPlanner:
            (self._standing_lead_stop is None or self.trafficState != TrafficState.red or
             self._standing_lead_stop.follows_again(radarstate.leadOne)):
         self.xState = XState.lead
-        if self._standing_lead_stop is not None and self._standing_lead_stop.came_back and self.trafficState != TrafficState.green:
+        if self._standing_lead_stop is not None and self._standing_lead_stop.stop_place is not None and self.trafficState != TrafficState.green:
           self._standing_lead_stop.hand_over(radarstate.leadOne, made=True)  # it may still roll (U2)
       elif self.stopping_count == 0:
         if self.trafficState == TrafficState.green and not self.carrot_stay_stop and not carstate.leftBlinker and self.trafficLightDetectMode != 1:
@@ -689,7 +689,7 @@ class CarrotPlanner:
       elif lead_detected and (radarstate.leadOne.dRel - stop_model_x_raw) < 2.0 and \
            (self._standing_lead_stop is None or self._standing_lead_stop.follows_again(radarstate.leadOne)):
         self.xState = XState.lead
-        if self._standing_lead_stop is not None and self._standing_lead_stop.came_back and self.trafficState != TrafficState.green:
+        if self._standing_lead_stop is not None and self._standing_lead_stop.stop_place is not None and self.trafficState != TrafficState.green:
           self._standing_lead_stop.hand_over(radarstate.leadOne)  # still the lead of that stop
       elif stop_behind_lead:
         self.xState = XState.lead
