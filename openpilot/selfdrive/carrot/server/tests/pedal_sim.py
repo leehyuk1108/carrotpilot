@@ -23,6 +23,7 @@ class Car:
     self.zero = -12.         # counts of the high sensor's input at 0 V
     self.volts_at = lambda way: (1.0 + 3.3 * way, 0.51 + 1.65 * way)      # of the accelerator, high and low
     self.shift = 0.01, -0.012       # volts its two outputs are off
+    self.out = 1.                   # of MILLIVOLT per count
     self.foot, self.target, self.rested = 0., 0., 0.
     self.tables = [[min(4095, 80 * knot) for knot in range(pedal_cal.KNOTS)]] * 2     # what came with it
     self.swap = False
@@ -65,7 +66,7 @@ class Car:
     elif self.plugged:
       out = self.pedal()
       high, low = (out[0], out[1]) if self.high_first else (out[1], out[0])
-      high, low = high * MILLIVOLT + self.shift[0], low * MILLIVOLT + self.shift[1]
+      high, low = (value * self.out * MILLIVOLT + shift for value, shift in zip((high, low), self.shift, strict=True))
     else:
       high, low = self.sensors()
     return tuple(min(255, max(0, int(value / LSB + random.gauss(0, 0.2) + 0.5))) for value in (high, low))

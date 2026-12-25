@@ -486,7 +486,7 @@ Good to know:
 
 In a Chevrolet with a comma pedal but no verified firmware, the pedal card shows **Calibrate the pedal** at the bottom. It measures the car's own accelerator through the OBD scanner, then builds and flashes firmware that makes the comma pedal give the same voltages. The page leads you through 20 steps, one at a time. It takes about 10 minutes.
 
-You need an OBD scanner that is set up in Carrot Web. Park on level ground in P. The engine stays off all the way, only the power is turned on.
+It works with a comma pedal of any make. You need an OBD scanner that is set up in Carrot Web. Park on level ground in P. The engine stays off all the way, only the power is turned on.
 
 1. **Getting ready**: turn the car off and take the comma pedal out completely: the connector coming from the car, the connector on the accelerator and the cable to the harness box. Then plug the connector coming from the car straight into the accelerator.
 2. **Measuring the car's own pedal**: turn only the power on. It measures with your foot off, pressed to the floor and pressed halfway.
@@ -503,7 +503,10 @@ Good to know:
 - If the power goes off or the pedal falls silent while the comma pedal is measured or flashed, the measuring firmware is flashed again first, since it might be another pedal by then.
 - In cars where the comma goes off with the power, the page shows the rest of the steps at once and goes on by itself when the power is back. Do not close the page meanwhile.
 - If the car's own accelerator reads almost the same as it did with the comma pedal, you are asked once whether the comma pedal is really off.
-- If the two measurements do not fit together, nothing is flashed and you are asked to measure again. With a board other than BearTech's two that were seen so far (for the Bolt and for the Traverse) it mostly ends here, but not every pedal of another make is recognised, so do not use it with one.
+- If the two measurements do not fit together, nothing is flashed and you are asked to measure again.
+- For BearTech's pedals for the Bolt and the Traverse the board was measured before, which makes up for a slightly short press. A pedal seen for the first time is fitted only from what is measured now. It is therefore measured once more and has to give the same values before anything is built, and pressing to the floor each time matters more.
+- Some pedals cannot be fitted. If the bootloader does not take custom firmware, it stops before anything is erased. If its readings cannot be told from a short press of one of those two pedals, or it cannot reach the voltages this car needs, the fitted firmware is not flashed.
+- It has not been tried yet with a pedal that is not BearTech's. On a board with other parts than comma's published pedal design, the measuring firmware may not run. Then take the comma pedal out, go back to the car's own connector, and flash its original firmware file by DFU before using it again.
 - If the comma pedal is not completely out, the car's connector is not in, or the engine is running, that step stops and says what to do. If the accelerator's sensors are not like those of other Chevrolets, it ends before the pedal is touched.
 - If there are trouble codes that have nothing to do with the pedal, it asks once before clearing.
 - Other features that use the OBD scanner, such as the turn signals, pause meanwhile.

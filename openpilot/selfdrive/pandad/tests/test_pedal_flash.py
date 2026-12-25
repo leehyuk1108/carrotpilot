@@ -818,11 +818,11 @@ def test_a_verified_firmware_ends_the_warning():
   assert pedal_flash.unfit(session, {**fitted, 'checked': True})      # it begins once more
 
 
-def synthetic(rest, travel, gain, zero, feet=(0., 1., 0., 1.), between=1.):
+def synthetic(rest, travel, gain, zero, feet=(0., 1., 0., 1.), between=1., out=0.082):
   """What the calibration measures of an accelerator (steps). gain, zero: of the board, in counts. feet: how far it was pressed at
   rest and at the floor, first of the stock pedal and then of the comma pedal. between: what a comma pedal still in between made of
-  the stock one."""
-  out, gain = 0.082, gain / 51
+  the stock one. out: steps per count of its output."""
+  gain = gain / 51
   def stock(way): return {'high': between * (rest + travel * way), 'low': between * (rest + travel * way) / 2}
   def inputs(way): return 0.5 * gain * (rest + travel * way), gain * (rest + travel * way) + zero   # low, high
   def raw(way):
@@ -872,6 +872,8 @@ def test_no_foot_makes_a_pedal_stronger_than_its_board_can():
       assert not right or abs(spread - 1) > .03, (rest, full, nominal, spread, zero, error.code, str(error))
       continue
     over = list(stronger(made, rest, full - rest, inputs, out))
+    if not made['known']:   # taken for another board: see the next one
+      continue
     assert max(over) < max(0., spread - 1) * full + 1.5, (rest, full, nominal, spread, zero, feet, between)
     assert between > 1. or over[-1] < 3.5
     good, wrong = good + right, wrong + (not right)
@@ -898,11 +900,49 @@ def test_the_firmwares_that_were_made_by_hand_come_out(stock, x, known):
     assert out * .0821 / 51 == pytest.approx(volts, abs=.08) and known(count) == pytest.approx(volts, abs=.1)
 
 
-def test_a_board_nobody_has_seen_is_not_fitted():
-  for gain in (290., 330., 430., 460., 510., 660., 720.):
+@pytest.mark.parametrize('out', [.0625, .082, .105])
+def test_a_pedal_of_any_make_is_fitted_from_what_is_measured(out):
+  for gain in (290., 310., 430., 460., 500., 690., 745., 827.):
+    if not .75 < .082 / out * 619 / gain < 2.2:      # the table would be too steep or too flat
+      continue
+    for zero in (-30., -12., 0.):
+      stock, raw, inputs, _ = synthetic(51., 168., gain, zero, out=out)
+      made = pedal_cal.fit(stock, raw)
+      over = list(stronger(made, 51., 168., inputs, out))
+      assert -6. < min(over) and max(over) < (1. if not made['known'] else 9.), (gain, zero, made['input'], min(over), max(over))
+  for gain in (360., 375., 585.):       # near a known one at rest, and less at the floor: that is how a short press looks
     with pytest.raises(pedal_cal.CalError) as error:
-      pedal_cal.fit(*synthetic(51., 168., gain, 0.)[:2])
-    assert error.value.code == 'board', gain
+      pedal_cal.fit(*synthetic(51., 168., gain, 0., out=out)[:2])
+    assert error.value.code == 'travel', gain
+  with pytest.raises(pedal_cal.CalError) as error:      # nothing would be left to put out
+    pedal_cal.fit(*synthetic(51., 168., 619., 0., out=.05)[:2])
+  assert error.value.code == 'output'
+
+
+def test_a_short_press_of_an_unknown_pedal_is_seen_at_rest_or_costs_little():
+  chance, made_up, refused = random.Random(1226), 0, 0
+  for _ in range(6000):
+    full = chance.uniform(209., 221.)
+    rest = full * chance.uniform(.226, .244)
+    gain, zero, depth = chance.uniform(280., 860.), chance.uniform(-30., 3.), chance.uniform(.8, 1.)
+    stock, raw, inputs, out = synthetic(rest, full - rest, gain, zero, (0., 1., 0., depth))
+    try:
+      made = pedal_cal.fit(stock, raw)
+    except pedal_cal.CalError as error:
+      refused += 1
+      assert depth < .985 or gain > 800. or error.code == 'travel', (gain, zero, depth, str(error))
+      continue
+    if not made['known']:
+      made_up += 1
+      assert max(stronger(made, rest, full - rest, inputs, out)) < 15., (gain, zero, depth)      # 0.3 V, if the last look is as short
+  assert made_up > 500 and refused > 500
+
+
+def test_a_press_that_fits_no_board_is_not_taken():
+  for feet in ((0., 1., 0., .88), (.06, 1., 0., 1.), (0., .9, 0., 1.), (0., 1., .06, 1.)):
+    with pytest.raises(pedal_cal.CalError) as error:
+      pedal_cal.fit(*synthetic(51., 168., 619., 0., feet)[:2])
+    assert error.value.code in ('board', 'travel', 'stock'), feet
   with pytest.raises(pedal_cal.CalError) as error:   # so much less is rather a press
     pedal_cal.fit(*synthetic(51., 168., 394., -19., (0., 1., 0., .9))[:2])
   assert error.value.code == 'travel'

@@ -48,6 +48,7 @@ MIN_SAMPLES = 8
 STEADY = 2.           # steps of 5 V / 255 a resting or fully pressed pedal may move by
 STEADY_HALF = 4.      # and a foot halfway
 FULL_SAME = 3.        # two full presses
+AGREE = 0.02          # and two measurements of a pedal of a kind nobody measured before
 REST_SAME = 2.
 SETTLE_S = 3.
 SILENT_S = 3.         # without an answer from the dongle
@@ -743,6 +744,7 @@ class Calibration:
 
   def do_stock_rest(self):
     self.certain(False)
+    self.data.pop('new', None)
     value = self.rest((NOTHING, 130.))
     if not pedal_cal.inside(value['high'], pedal_cal.REST):
       raise CalError('rest_high', f"{value['high']:.1f}")   # a foot, or the pedal still in between
@@ -814,7 +816,9 @@ class Calibration:
     stock, rest = self.data['stock'], self.data['raw']['rest']
     if 'x' not in rest:
       raise CalError('pedal_absent')
-    share = min(1.2, max(0.4, pedal_cal.OUT * max(rest['x']) / stock['rest']['high']))   # what passes through the pedal, for the whole way too
+    share = min(1.2, max(0.4, pedal_cal.out_gain(rest) * max(rest['x']) / stock['rest']['high']))   # what passes through the pedal, for the whole way too
+    if not pedal_cal.usual(rest):   # known less well
+      share *= 0.9
     self.keep('raw', 'full', self.full(rest, share * (stock['full']['high'] - stock['rest']['high'])))
     self.keep('raw', 'pairs', list(self.pairs))
 
@@ -825,7 +829,11 @@ class Calibration:
     try:
       if any('x' not in raw[name] for name in ('rest', 'half', 'full')):
         raise CalError('pedal_absent')
-      self.data['fit'] = pedal_cal.fit(self.data['stock'], raw, not self.data.get('low_first'))
+      made = self.data['fit'] = pedal_cal.fit(self.data['stock'], raw, not self.data.get('low_first'))
+      if not made['known']:   # only these presses say what it is: once more, and the driver has a look at the plugs and the mat
+        before, self.data['new'] = self.data.get('new', 0.), made['input']
+        if abs(before / made['input'] - 1) > AGREE:
+          raise CalError('new_pedal', f"{made['input']:.0f} counts per volt, {before:.0f} before")
     except CalError as error:
       error.again = 'measure' if error.code == 'output' else 'raw_rest'   # 'output': the measuring firmware is not on this one
       raise

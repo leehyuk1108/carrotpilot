@@ -375,6 +375,36 @@ def test_a_short_press_does_not_make_it_stronger(monkeypatch):
   assert max(more.values()) < 4.5, more
 
 
+@pytest.mark.parametrize('gain, zero, out', [(500., 0., 1.), (330., -12., 1.), (745., -5., .765), (460., 0., 1.25)])
+def test_a_pedal_of_any_make(monkeypatch, gain, zero, out):
+  car, runner = make(monkeypatch, gain=gain * pedal_sim.MILLIVOLT)
+  car.zero, car.out = zero, out
+  car.volts_at = lambda way: (.94 + 3.3 * way, .48 + 1.65 * way)
+  runner.act('start')
+  view, _ = go(car, runner)
+  if view['error']['code'] == 'same':      # what came with it happens to be as near
+    assert runner.act('again') == ''
+    view, _ = go(car, runner)
+  assert (view['step'], view['error']['code'], view['error'].get('again'), car.flashed) == ('raw_half', 'new_pedal', 'raw_rest', ['measure'])
+  assert runner.act('again') == ''
+  view, _ = go(car, runner)
+  assert view['step'] == 'done' and car.flashed == ['measure', 'fitted'], view
+  more = over(car, (0., .1, .25, .5, .75, .9, 1.))
+  assert -8. < min(more.values()) and max(more.values()) < 3., more
+
+
+def test_a_pedal_of_another_make_has_to_measure_the_same_twice(monkeypatch):
+  car, runner = make(monkeypatch, gain=500 * pedal_sim.MILLIVOLT)
+  car.zero, car.volts_at = 0., lambda way: (.94 + 3.3 * way, .48 + 1.65 * way)
+  runner.act('start')
+  go(car, runner)
+  runner.data['new'] *= 1.05
+  assert runner.act('again') == ''
+  view, _ = go(car, runner)
+  assert view['error']['code'] == 'new_pedal' and car.flashed == ['measure']
+  assert runner.act('again') == '' and go(car, runner)[0]['step'] == 'done'
+
+
 @pytest.mark.parametrize('zero, depth', [(-25., .953), (-40., .925)])
 def test_an_unknown_board_shows_when_it_is_pressed_to_the_floor(monkeypatch, zero, depth):
   car, runner = make(monkeypatch, gain=430 * pedal_sim.MILLIVOLT)
@@ -752,6 +782,9 @@ def test_wrong_feet_never_add_up_to_a_much_stronger_pedal(monkeypatch, rested, a
     if view['step'] in ('raw_full', 'check_full') and view.get('phase') == 'hold':
       car.target = depth
   view, _ = go(car, runner, change=foot)
+  if (view['error'] or {}).get('code') == 'new_pedal':
+    assert runner.act('again') == ''
+    view, _ = go(car, runner, change=foot)
   if view['step'] == 'done':
     more = over(car)
     assert more[0.] < 3.5 and max(more.values()) < 9., more
@@ -952,6 +985,9 @@ def test_the_most_is_never_let_go(monkeypatch, learned, depth, zero):
       car.target = depth
   view, _ = go(car, runner, change=foot)
   if (view['error'] or {}).get('code') == 'same':   # by chance as near: the driver says that it is off the car
+    assert runner.act('again') == ''
+    view, _ = go(car, runner, change=foot)
+  if (view['error'] or {}).get('code') == 'new_pedal':
     assert runner.act('again') == ''
     view, _ = go(car, runner, change=foot)
   car.rested = 0.
