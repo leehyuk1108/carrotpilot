@@ -154,11 +154,13 @@ def test_the_panel_program_never_looks_for_a_registered_wifi_display():
 @pytest.fixture
 def host(monkeypatch):
   """cluster_host with the renderer it configures left out."""
+  from dataclasses import replace
   from types import SimpleNamespace
   import time
   monkeypatch.setattr(time, 'CLOCK_BOOTTIME', getattr(time, 'CLOCK_BOOTTIME', time.CLOCK_MONOTONIC), raising=False)  # not on a Mac
   monkeypatch.syspath_prepend(str(HERE))
   import cluster_host
+  import cluster_live
 
   class Gate:
     def __init__(self):
@@ -169,7 +171,13 @@ def host(monkeypatch):
 
     def off_reason(self):
       return 'IsOnroad=0'
-  cluster = SimpleNamespace(ClusterScreenInputs=object, ClusterHudOutputGateParamReader=Gate, ClusterUsbFpsReader=object,
+  class Live:
+    def __init__(self):
+      self._standby_state = cluster_live.standby_state()
+
+    def update(self):
+      return replace(self._standby_state, speed_kph=79., steering_output=111., onroad=True)
+  cluster = SimpleNamespace(OpenpilotLiveSource=Live, ClusterScreenInputs=object, ClusterHudOutputGateParamReader=Gate, ClusterUsbFpsReader=object,
                             resolve_usb_output_rate=None)
   usb, bus = SimpleNamespace(TuringUsbDisplay=object), SimpleNamespace()
   monkeypatch.setattr(cluster_host.bridge, 'configure', lambda params: (cluster, {}))
@@ -192,8 +200,21 @@ def host(monkeypatch):
     import base64
     values = {'ClusterHud': 1, 'ClusterHudOutput': 1, 'ClusterHudDisplayMode': 3, 'IsOnroad': 1, **changes}
     said[0] = now[0], {'params': {k: base64.b64encode(str(v).encode()).decode() for k, v in values.items()}}
-  gate = cluster_host.configure().ClusterHudOutputGateParamReader()
-  return SimpleNamespace(module=cluster_host, gate=gate, say=say, now=now)
+  configured = cluster_host.configure()
+  return SimpleNamespace(module=cluster_host, gate=configured.ClusterHudOutputGateParamReader(), source=configured.OpenpilotLiveSource(),
+                         say=say, now=now)
+
+
+def test_a_gap_shows_no_speed_and_nothing_from_before_it(host):
+  host.say()
+  state = host.source.update()
+  assert state.speed_kph == 79. and state.speed_known and state.steering_output == 111.
+  host.now[0] += .6
+  state = host.source.update()
+  assert not state.speed_known and state.steering_output is None and state.cruise_kph is None and host.source.last_state is state
+  host.say()
+  host.now[0] += .1
+  assert host.source.update().speed_known
 
 
 def test_a_gap_in_the_data_does_not_end_the_panel_program(host):
@@ -237,9 +258,38 @@ def test_turning_the_cluster_off_is_told_to_the_jetson(monkeypatch, answers, sen
   assert len(frames) in (sent, sent + 1) and now[0] < 101.1
 
 
+@pytest.mark.parametrize('off', [True, False])
+def test_the_managers_sigint_does_not_cut_off_the_last_word(monkeypatch, off):
+  import os
+  import signal
+  from types import SimpleNamespace
+  said, on = [], [True]
+  monkeypatch.setattr(link, 'stop', link.Stop())
+  before = signal.signal(signal.SIGINT, link.stop)
+  try:
+    def packet():
+      said.append('packet')
+      on[0] = not off  # the manager has seen the setting already, or the comma restarts
+      os.kill(os.getpid(), signal.SIGINT)
+      return b'x'
+    proc = SimpleNamespace(terminate=lambda: said.append('end'), wait=lambda timeout: None)
+    params = SimpleNamespace(get_int=lambda key: 0, get_bool=lambda key: False, put_bool=lambda *a: None)
+    monkeypatch.setattr(link.subprocess, 'Popen', lambda *a, **k: proc)
+    monkeypatch.setattr(link, 'enabled', lambda params: on[0])
+    monkeypatch.setattr(link, 'Vehicle', lambda: SimpleNamespace(packet=packet, close=lambda: said.append('close')))
+    monkeypatch.setattr(link, 'send_frame', lambda proc, data: b'1')
+    monkeypatch.setattr(link, 'say_off', lambda proc, vehicle: said.append('off'))
+    link.session([], params)
+    assert said == ['packet', *(['off'] if off else []), 'end', 'close'] and link.stop.asked
+    with pytest.raises(KeyboardInterrupt):  # nothing to say outside a session
+      os.kill(os.getpid(), signal.SIGINT)
+  finally:
+    signal.signal(signal.SIGINT, before)
+
+
 def test_a_session_that_ends_because_the_cluster_is_off_says_so(monkeypatch):
   from types import SimpleNamespace
-  said, on = [], iter([True, True, False])
+  said, on = [], iter([True, True, False, False])
   proc = SimpleNamespace(terminate=lambda: said.append('end'), wait=lambda timeout: None)
   params = SimpleNamespace(get_int=lambda key: 0, get_bool=lambda key: False, put_bool=lambda *a: None)
   monkeypatch.setattr(link.subprocess, 'Popen', lambda *a, **k: proc)

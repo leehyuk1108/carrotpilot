@@ -1,4 +1,5 @@
 """Run the installed WIP-FR cluster unmodified on the Jetson GPU and its local USB panel."""
+from dataclasses import replace
 from pathlib import Path
 import sys
 import time
@@ -13,7 +14,7 @@ STORE = Path('/var/lib/hl-cluster/screens.json')
 
 # s without data from the comma before the panel goes dark. A packet .5 s late (twice on 2026-12-26), or the comma setting its USB
 # up anew (6 s), is not the ignition going off, but this program ended for it, and starting again takes 6 s at best.
-# Only what the comma asked for lasts this long: what the car says is gone from the screen at once (hud.RemoteSubMaster).
+# Only what the comma asked for lasts this long: what the car says is gone from the screen at once (Source).
 HOLD = 10.
 _last = None
 
@@ -61,6 +62,15 @@ def configure():
   cluster.usbgpu_startup_expected = lambda: False
   cluster.read_door = lambda: current().get('door')
 
+  class Source(cluster.OpenpilotLiveSource):
+    def update(self):
+      state = super().update()
+      if current():
+        return state
+      # The last messages are still in the SubMaster. Show neither them nor a standing car's 0 km/h.
+      self.last_state = replace(self._standby_state, speed_known=False)
+      return self.last_state
+
   class Inputs(cluster.ClusterScreenInputs):
     def __init__(self):
       super().__init__()
@@ -100,6 +110,7 @@ def configure():
   cluster.create_display = LocalDisplay
   # This program only drives the panel in the Jetson's own USB port, and may not look into /data for a registered Wi-Fi display.
   cluster.load_wifi_config = lambda: None
+  cluster.OpenpilotLiveSource = Source
   cluster.ClusterScreenInputs = Inputs
   cluster.ClusterHudOutputGateParamReader = Gate
   resolve = cluster.resolve_usb_output_rate

@@ -402,7 +402,7 @@ class Layout2DrawMixin:
   # --- left: speed -------------------------------------------------------------------------------------------------
   def _l2_left(self, state: ClusterUiState, pal: L2.Layout2Palette) -> None:
     speed_kph = state.display_speed_kph if state.display_speed_kph is not None else state.speed_kph
-    speed = str(L2.display_speed(speed_kph, self.is_metric))
+    speed = str(L2.display_speed(speed_kph, self.is_metric)) if state.speed_known else "--"
     self._l2_text(speed, 395.0, 194.0, 196.0, pal.fg, "extralight", anchor="right", spacing=-5.0)
     self._l2_text(L2.speed_unit(self.is_metric), 384.0, 317.0, 22.0, pal.fg2, "medium", anchor="right", spacing=1.0)
     limit = state.speed_limit_kph

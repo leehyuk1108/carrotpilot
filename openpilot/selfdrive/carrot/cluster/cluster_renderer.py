@@ -5048,7 +5048,7 @@ class ClusterUiRenderer(ScreensDrawMixin, ReverseDrawMixin, Layout3DrawMixin, La
                 road_name = navi.vehicle.road_name
             if road_limit is None and navi.speed is not None:
                 road_limit = navi.speed.road_limit_kph
-        self._draw_text(f"{displayed_speed:.0f}", 32.0, 284.0, 82.0, theme.text)
+        self._draw_text(f"{displayed_speed:.0f}" if state.speed_known else "--", 32.0, 284.0, 82.0, theme.text)
         self._draw_text(speed_unit(self.is_metric), 143.0, 332.0, 18.0, theme.muted)
         if road_limit is not None:
             rl.draw_circle_v(rl.Vector2(218.0, 325.0), 36.0, rl_color(WHITE))
@@ -7610,7 +7610,7 @@ class ClusterUiRenderer(ScreensDrawMixin, ReverseDrawMixin, Layout3DrawMixin, La
         theme = self._current_theme()
         display_speed_kph = state.display_speed_kph if state.display_speed_kph is not None else state.speed_kph
         speed_value = int(round(display_speed(clamp(display_speed_kph, 0.0, MAX_SPEED_KPH), self.is_metric)))
-        speed_text = str(speed_value)
+        speed_text = str(speed_value) if state.speed_known else "--"
         speed_font_size = SPEED_VALUE_FONT_SIZE if len(speed_text) <= 2 else SPEED_VALUE_FONT_SIZE * 0.86
         self._draw_speed_panel_bg()
         self._draw_text_with_stroke(
@@ -8908,7 +8908,7 @@ class ClusterUiRenderer(ScreensDrawMixin, ReverseDrawMixin, Layout3DrawMixin, La
         try:
             rl.clear_background(rl_color(AMBIENT_BG_CENTER))
             speed = state.display_speed_kph if state.display_speed_kph is not None else state.speed_kph
-            speed_text = str(int(round(clamp(speed, 0.0, MAX_SPEED_KPH))))
+            speed_text = str(int(round(clamp(speed, 0.0, MAX_SPEED_KPH)))) if state.speed_known else "--"
             gear_text = (state.gear_text or "-").strip().upper()[:2] or "-"
             self._draw_plain_text(speed_text, AMBIENT_SPEED_CENTER_X, AMBIENT_SPEED_CENTER_Y, AMBIENT_SPEED_SIZE, WHITE, anchor="center")
             self._draw_plain_text("km/h", AMBIENT_SPEED_UNIT_X, AMBIENT_SPEED_UNIT_Y, AMBIENT_SPEED_UNIT_SIZE, (107, 114, 128), anchor="center")
@@ -9054,7 +9054,7 @@ class ClusterUiRenderer(ScreensDrawMixin, ReverseDrawMixin, Layout3DrawMixin, La
         display_speed_kph = state.display_speed_kph if state.display_speed_kph is not None else state.speed_kph
         speed_value = int(round(clamp(display_speed_kph, 0.0, MAX_SPEED_KPH)))
         self._draw_ambient_text_with_stroke(
-            str(speed_value),
+            str(speed_value) if state.speed_known else "--",
             AMBIENT_SPEED_CENTER_X,
             AMBIENT_SPEED_CENTER_Y,
             AMBIENT_SPEED_SIZE,

@@ -674,6 +674,7 @@ class ClusterUiState:
     # Current planner cap (km/h) and C4 badge text, only for a confirmed navigation/curve reduction.
     cruise_deceleration: tuple[float, str] | None = None
     nav_signal: HudTrafficSignal | None = None
+    speed_known: bool = True   # False while the panel at the Jetson has no data from the comma: "--", not a standing car's 0
 
 
 @dataclass(frozen=True, slots=True)

@@ -647,7 +647,7 @@ class Layout3DrawMixin:
 
   def _l3_speed(self, state: ClusterUiState) -> None:
     metric = bool(getattr(self, "is_metric", True))
-    self._l3_text(str(L3.display_speed(state, metric)), L3.LEFT_CX, _oy(L3.SPEED_CY), 156.0,
+    self._l3_text(L3.speed_text(state, metric), L3.LEFT_CX, _oy(L3.SPEED_CY), 156.0,
                   L3.OVERSPEED if L3.overspeed(state, metric) else L3.WHITE, "regular", spacing_em=-0.04)
 
   def _l3_left(self, state: ClusterUiState, view: L3.Layout3View) -> None:

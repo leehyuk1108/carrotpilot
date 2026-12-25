@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import select
+import signal
 import struct
 import subprocess
 import sys
@@ -92,6 +93,19 @@ def send_frame(proc, data):
   return response
 
 
+class Stop:
+  """SIGINT, which is how the manager turns the cluster off: a session has to tell the Jetson first (say_off)."""
+  asked = busy = False
+
+  def __call__(self, *_):
+    self.asked = True
+    if not self.busy:
+      raise KeyboardInterrupt
+
+
+stop = Stop()
+
+
 def say_off(proc, vehicle):
   """The cluster was turned off. Without a word the Jetson takes it for a gap and keeps the panel on for cluster_host.HOLD."""
   vehicle.next_params = 0.
@@ -110,7 +124,8 @@ def session(command, params):
   connected = False
   proc = subprocess.Popen([*command, REMOTE], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
   try:
-    while enabled(params):
+    stop.busy = True
+    while enabled(params) and not stop.asked:
       state = send_frame(proc, b'') if vehicle is None else None
       if state == b'0':
         time.sleep(.5)
@@ -144,9 +159,10 @@ def session(command, params):
           for fragment in hud_navi.fragments(raw, epoch, seq):
             proc.stdin.write(SIZE.pack(0x80000000 | len(fragment)) + fragment)
         proc.stdin.flush()
-    if vehicle is not None:
+    if vehicle is not None and not enabled(params):
       say_off(proc, vehicle)
   finally:
+    stop.busy = False
     proc.terminate()
     try:
       proc.wait(timeout=1)
@@ -164,6 +180,7 @@ def publish():
   from openpilot.common.params import Params
   os.nice(12)
   params = Params()
+  signal.signal(signal.SIGINT, stop)
   params.put_bool('ClusterHudConnected', False)
   next_log = 0.
   while True:
@@ -175,12 +192,13 @@ def publish():
         if time.monotonic() >= next_log:
           print('Jetson cluster waiting:', type(exc).__name__, flush=True)
           next_log = time.monotonic() + 20
+    if stop.asked:
+      return
     time.sleep(.4)
 
 
 def receive(source, output):
   import fcntl
-  import signal
   with (RUN / 'receiver.lock').open('w') as lock:
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     media = hud_navi.HostForwarder()

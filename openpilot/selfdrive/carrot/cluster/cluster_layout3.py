@@ -277,6 +277,10 @@ def display_speed(state: ClusterUiState, is_metric: bool = True) -> int:
   return round_half_up(kph if is_metric else kph / 1.609344)
 
 
+def speed_text(state: ClusterUiState, is_metric: bool = True) -> str:
+  return str(display_speed(state, is_metric)) if state.speed_known else "--"
+
+
 def to_display(kph: float | int | None, is_metric: bool = True) -> int | None:
   if kph is None or kph <= 0:
     return None
