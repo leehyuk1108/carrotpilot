@@ -35,7 +35,7 @@ WORD, LEAVE, IDLE = 10, 20, 20  # s for the comma's last word, for it to go off 
 ALARM, LOOK, SOON = 1800, 10, 5  # s: in case the comma's signal did not wake it, look for the comma every half hour
 BACK = 40  # s for the comma to show up after something else than the alarm woke this Jetson
 TRIES, PAUSE, REST = 3, 20, 600  # After three failures it tries again every ten minutes.
-MINE, OTHERS = {}, {}  # alarms: set here, and by somebody else
+MINE, OTHERS = {}, {}  # each clock's alarms: all that were set here, and the last one of somebody else
 
 
 class Refused(Exception):
@@ -201,10 +201,11 @@ def set_alarm(seconds):
       continue
     try:
       now, found = int(read(clock / 'since_epoch')), read(clock / 'wakealarm')
-      if found.isdigit() and int(found) not in (0, MINE.get(clock)):
+      if found.isdigit() and int(found) not in (0, *MINE.get(clock, ())):
         OTHERS[clock] = int(found)
       # Noted before anything is written: the comma may take the nap back in between.
-      at = MINE[clock] = min((at for at in (now + seconds, OTHERS.get(clock, 0)) if at > now), default=0)
+      at = min((at for at in (now + seconds, OTHERS.get(clock, 0)) if at > now), default=0)
+      MINE.setdefault(clock, set()).add(at)
       write(clock / 'wakealarm', '0')
       if at:
         write(clock / 'wakealarm', str(at))

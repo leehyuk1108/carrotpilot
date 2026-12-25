@@ -172,7 +172,7 @@ def progress_of(peer):
 def publish(status, spec=None, **extra):
   global STATE
   stage = (extra.get('preparation') or {}).get('stage')
-  STATE = 'building' if status == 'loading' and stage in ('upload', 'patch', 'parse', 'build', 'load', 'warmup') else status
+  STATE = 'building' if status == 'loading' and stage in ('verify', 'upload', 'patch', 'parse', 'build', 'load', 'warmup') else status
   if NAP is not None and NAP.why:
     extra['nap'] = NAP.why  # why the Jetson cannot sleep
   if SLEPT:

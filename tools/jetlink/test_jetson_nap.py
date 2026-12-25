@@ -358,7 +358,8 @@ def test_what_counts_as_the_jetsons_work_on_a_model(monkeypatch, tmp_path):
   monkeypatch.setattr(daemon, 'STATUS', tmp_path / 'link.json')
   monkeypatch.setattr(daemon, 'STATE', None)
   for state, stage, counts in (('loading', None, 'loading'), ('loading', 'download', 'loading'), ('loading', 'waiting', 'loading'),
-                               ('loading', 'build', 'building'), ('loading', 'warmup', 'building'), ('ready', None, 'ready'), ('waiting', 'nap', 'waiting')):
+                               ('loading', 'build', 'building'), ('loading', 'verify', 'building'),
+                               ('loading', 'warmup', 'building'), ('ready', None, 'ready'), ('waiting', 'nap', 'waiting')):
     daemon.publish(state, **({'preparation': {'stage': stage}} if stage else {}))
     assert daemon.STATE == counts and json.loads((tmp_path / 'link.json').read_text())['state'] == state
 
@@ -1049,28 +1050,28 @@ def test_a_comma_that_is_gone_for_a_moment_at_the_last_look(jetson, monkeypatch)
   assert jetson.notes()['sleeps'] == 0 and jetson.notes()['end'] == 'comma back'
 
 
+@pytest.mark.parametrize('again', [False, True])
 @pytest.mark.parametrize('writes', [0, 1, 2])
-def test_taken_back_while_the_alarm_is_set(jetson, monkeypatch, writes):
+def test_taken_back_while_the_alarm_is_set(jetson, monkeypatch, writes, again):
   module, write, done = jetson.module, jetson.module.write, []
   clock = jetson.put(module.CLOCKS / 'rtc0/wakealarm', '8000')
+  if again:  # The try before did not get to sleep.
+    module.set_alarm(1780)
+    assert clock.read_text() == '6780'
 
   def taken_back(path, value):
-    if path == clock and len(done) == writes:
+    if path == clock and len(done) == writes == 0:
       done.append(None)
       raise SystemExit
     write(path, value)
     if path == clock:
       done.append(value)
+      if len(done) == writes:
+        raise SystemExit
   monkeypatch.setattr(module, 'write', taken_back)
-  if writes < 2:
-    with pytest.raises(SystemExit):
-      module.sleep()
-  else:
-    module.set_alarm(1800)
-    assert done == ['0', '6800']
-    monkeypatch.setattr(module, 'write', write)
-    module.set_alarm(0)
-  assert clock.read_text() == '8000'
+  with pytest.raises(SystemExit):
+    module.sleep()
+  assert len(done) > writes and clock.read_text() == '8000'
 
 
 def test_an_alarm_that_goes_off_now(jetson):
