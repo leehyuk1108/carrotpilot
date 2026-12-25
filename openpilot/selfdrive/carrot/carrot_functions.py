@@ -643,7 +643,9 @@ class CarrotPlanner:
     # GM engine cars: a signal stop is made behind a car standing just past the stop point (traffic_stop.py)
     if self._standing_lead_stop is not None:
       self._standing_lead_stop.update(self.xState in (XState.e2eStop, XState.e2eStopped), self.trafficState == TrafficState.red,
-                                      lead_detected, v_ego, model, radarstate.leadOne, stop_model_x_raw + self.stop_distance, DT_MDL)
+                                      v_ego, model, radarstate, stop_model_x_raw,
+                                      v_ego ** 2 / (2.0 * self.comfort_brake) + self.t_follow_last * v_ego + self.stop_distance,
+                                      self.stop_distance, DT_MDL)
 
     if signal_hold or start_hold:
       # Keep the stop even if a lead appears/moves. Radar obstacles remain in MPC.
