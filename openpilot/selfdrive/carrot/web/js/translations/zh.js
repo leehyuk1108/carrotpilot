@@ -1207,6 +1207,7 @@ window.CarrotTranslations.register("zh", {
     pedal_cal_group_write: "写入固件",
     pedal_cal_group_check: "检查结果",
     pedal_cal_intro_check: "最后踩踏板，确认与原车一致",
+    pedal_cal_intro_untried: "这是新功能，尚未在实车上测试",
     pedal_cal_off_title: "关闭车辆电源",
     pedal_cal_off_text: "接触插头之前，请按启动按钮彻底关闭电源。仪表熄灭后按“确认”。",
     pedal_cal_unplug_car: "拔下来自车辆的插头",

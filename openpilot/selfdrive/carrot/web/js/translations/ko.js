@@ -1270,6 +1270,7 @@ window.CarrotTranslations.register("ko", {
     pedal_cal_group_write: "펌웨어 굽기",
     pedal_cal_group_check: "잘 되는지 확인",
     pedal_cal_intro_check: "끝에 밟아 보며 순정과 똑같은지 확인해요",
+    pedal_cal_intro_untried: "실제 차에서는 아직 시험하지 못한 새 기능이에요",
     pedal_cal_off_title: "차 전원을 끄세요",
     pedal_cal_off_text: "커넥터를 만지기 전에 시동 버튼을 눌러 전원을 완전히 끄세요. 계기판이 꺼지면 확인을 누르세요.",
     pedal_cal_unplug_car: "차에서 오는 커넥터를 빼세요",

@@ -96,7 +96,7 @@ function pedalCalView(value, failure = "", lost = false) {
   }
   if (step === "intro") {
     view.next = pedalCalText("start");
-    view.list = ["scanner", "time", "write", "check"].map((key) => pedalCalText(`intro_${key}`));
+    view.list = ["scanner", "time", "write", "check", "untried"].map((key) => pedalCalText(`intro_${key}`));
     view.action = value.scanner ? "start" : "";
     if (!value.scanner) { view.kind = "error"; view.note = pedalCalReason("no_scanner"); }
     return view;

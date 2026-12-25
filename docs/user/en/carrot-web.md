@@ -482,7 +482,7 @@ Good to know:
 
 ### Calibrate the comma pedal
 
-> It has not been tried in a real car yet, so the button does not show for now.
+> This is new and has not been tried in a real car yet, only with a simulated car and pedal. When it is done, do not go straight onto the road: try it slowly on level ground without other cars, ready to brake. If the car moves off with your foot off the pedal, the pedal is much stronger than before, or the engine light comes on, take the comma pedal out and go back to the car's own connector.
 
 In a Chevrolet with a comma pedal but no verified firmware, the pedal card shows **Calibrate the pedal** at the bottom. It measures the car's own accelerator through the OBD scanner, then builds and flashes firmware that makes the comma pedal give the same voltages. The page leads you through 20 steps, one at a time. It takes about 10 minutes.
 

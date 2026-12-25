@@ -1272,6 +1272,7 @@ window.CarrotTranslations.register("en", {
     pedal_cal_group_write: "Flashing",
     pedal_cal_group_check: "Checking the result",
     pedal_cal_intro_check: "At the end you press it to see that it matches the car's own",
+    pedal_cal_intro_untried: "New, and not tried in a real car yet",
     pedal_cal_off_title: "Turn the car off",
     pedal_cal_off_text: "Before you touch the connectors, press the start button so that everything is off. When the dash is dark, press Done.",
     pedal_cal_unplug_car: "Take off the connector coming from the car",
