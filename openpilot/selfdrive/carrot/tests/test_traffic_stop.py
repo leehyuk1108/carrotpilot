@@ -332,6 +332,58 @@ def test_the_watch_outlasts_a_frame_without_lead_and_signal(planner):
   assert frame(p, v=0.25, stop_x=1.0, lead=False, prob=0.1, n=12)[-1] == XState.e2eStopped and p.v_cruise == 0.0
 
 
+def lost_near_the_end(planner, *, v0, rate, top, gone, stop_x, v_end, steer=0.0, n=301):
+  """A handed over stop at 2 m/s down to v0; from frame 156 on the lead is lost for good and the signal for `gone` frames."""
+  p = planner()
+  frame(p, v=2.0, stop_x=9.2, lead=False, prob=0.2, n=30)
+  end, v, out = 9.2, 2.0, []
+  for k in range(n):
+    v = max(v - 0.0125, v0) if k < 156 else min(max(v + rate * 0.05, 0.0), top)
+    end = max(end - v * 0.05, 0.0)
+    on, unseen = k < 156, 156 <= k < 156 + gone
+    state = frame(p, v=v, stop_x=stop_x if unseen else end, v_end=v_end if unseen else 0.0, lead_x=end + 6.0, lead_v=0.0, radar_v=0.0, lead=on,
+                  prob=0.97 if on else 0.1, steer=min(max(k - 125, 0) * 2.0, steer))[0]
+    out.append((state, p.trafficState, p.stop_dist, p.v_cruise))
+  return out
+
+
+@pytest.mark.parametrize("top", [0.299, 0.30, 0.36, 1.0])
+@pytest.mark.parametrize("gone", [1, 2, 4, 8])
+@pytest.mark.parametrize("stop_x", [30.0, 160.0])
+def test_a_stop_as_good_as_made_comes_back_where_it_was(planner, top, gone, stop_x):
+  """Codex review W1: the filtered model end of the frames without the red was taken as the stop point, 42 m instead of 1.2."""
+  out = lost_near_the_end(planner, v0=0.25, rate=0.4, top=top, gone=gone, stop_x=stop_x, v_end=0.0)
+  assert out[155][0] == XState.lead
+  back = next(k for k in range(156, 301) if out[k][1] == carrot_functions.TrafficState.red and out[k][0] != XState.lead)
+  assert back < 175 and out[-1][3] == 0.0
+  for state, _, distance, v_cruise in out[back:]:  # e2eStopped shows the filtered end, as it always did, and does not go there
+    assert (state == XState.e2eStop and distance < 1.3 and v_cruise < 1.0) or (state == XState.e2eStopped and v_cruise == 0.0)
+
+
+@pytest.mark.parametrize("steer", [0.0, 49.0, 50.0, 55.0, 90.0])
+@pytest.mark.parametrize("gone", [1, 4, 5, 6, 10, 40])
+def test_a_car_that_comes_to_stand_still_waits_for_the_red(planner, steer, gone):
+  """Codex review W2: the watch ended under 0.1 m/s, and with the wheel turned the red did not count as a new stop."""
+  out = lost_near_the_end(planner, v0=0.21, rate=-0.5, top=2.0, gone=gone, stop_x=22.0, v_end=1.8, steer=steer)
+  assert out[155][0] == XState.lead
+  back = next(k for k in range(156, 301) if out[k][1] == carrot_functions.TrafficState.red)
+  assert back < 156 + gone + 12 and {state for state, *_ in out[back + 1:]} == {XState.e2eStopped} and out[-1][3] == 0.0
+
+
+def test_the_next_signal_stop_keeps_its_own_distance(planner):
+  """The kept stop point ends with the watch: a red first seen where the lead stood is measured as any other."""
+  p, fresh = planner(), planner()
+  frame(p, v=2.0, stop_x=9.2, lead=False, prob=0.2, n=30)
+  assert frame(p, v=1.0, stop_x=5.0, lead_x=11.0, n=8)[-1] == XState.lead
+  frame(p, v=0.25, stop_x=1.0, lead_x=8.0, lead_v=0.0, radar_v=0.0, n=20)
+  for q in (p, fresh):
+    frame(q, v=4.0, stop_x=160.0, lead_x=30.0, lead_v=6.0, radar_v=6.0, n=60)  # 12 m on, no green seen
+  for k in range(40):
+    kw = dict(v=4.0, stop_x=40.0 - 0.2 * k, lead=False, prob=0.1)
+    assert frame(p, **kw) == frame(fresh, **kw) and p.stop_dist == pytest.approx(fresh.stop_dist, abs=0.01)
+  assert p.xState == XState.e2eStop and p.stop_dist > 10.0
+
+
 def test_the_two_metre_rule_keeps_the_watch(planner):
   """Codex review S3: both lost for two frames put the filtered model end behind the lead; that lead then ran the red."""
   p = planner()

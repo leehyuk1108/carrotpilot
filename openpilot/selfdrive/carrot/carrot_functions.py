@@ -671,7 +671,7 @@ class CarrotPlanner:
             self._standing_lead_stop.follows_again(radarstate.leadOne)):
         self.xState = XState.lead
         if self._standing_lead_stop is not None and self._standing_lead_stop.came_back and self.trafficState != TrafficState.green:
-          self._standing_lead_stop.hand_over(radarstate.leadOne, self.actual_stop_distance)  # the car may still roll (U2)
+          self._standing_lead_stop.hand_over(radarstate.leadOne, self.actual_stop_distance, made=True)  # it may still roll (U2)
       elif self.stopping_count == 0:
         if self.trafficState == TrafficState.green and not self.carrot_stay_stop and not carstate.leftBlinker and self.trafficLightDetectMode != 1:
           #self.xState = XState.e2ePrepare
@@ -704,7 +704,7 @@ class CarrotPlanner:
           self.trafficStopAdjustRatio = np.interp(v_ego_kph, [0, 100], [1.0, 0.7])
           # 속도가 높을수록 먼 정지거리 추정값을 줄여 보정함.
           stop_dist = stop_model_x_rl * np.interp(stop_model_x_rl, [0, 50], [1.0, self.trafficStopAdjustRatio])
-          if stop_dist > 10.0:  # 10m 이상일 때만 실제 정지거리를 갱신함.
+          if stop_dist > 10.0 and (self._standing_lead_stop is None or not self._standing_lead_stop.was_made):  # 10m 이상일 때만 실제 정지거리를 갱신함.
             self.actual_stop_distance = stop_dist
           stop_model_x = 0
           self.fakeCruiseDistance = 0 if self.actual_stop_distance > 10.0 else 10.0
