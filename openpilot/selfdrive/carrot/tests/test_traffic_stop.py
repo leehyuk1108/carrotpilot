@@ -145,25 +145,34 @@ def test_traffic_stop_entry_is_blocked_at_or_above_50_degrees(steering_angle_deg
 # --- StandingLeadStop: a signal stop is made behind a car standing just past the stop point (GM engine cars)
 
 
-def standing(rule, *, stopping=True, detected=True, v_ego=0.4, stop_x=37.2, lead_prob=0.95,
-             lead_x=46.0, lead_v=0.4, radar_v=0.6, radar_d=44.3, leads=1, n=1):
+def standing(rule, *, n=1, stopping=True, red=True, detected=True, v_ego=8.0, stop_x=37.2, lead_x=46.0, lead_v=0.4, lead_prob=0.97,
+             radar_v=0.6, radar_d=44.3, track=(True, 8), leads=1, at_end=60.0):
   """Frames of 50 us each, so nothing is driven. m to the obstacle of a stop 20 m away, with nothing added for the plan."""
   model = NS(position=NS(x=[0.0] * 31 + [stop_x, 99.0]), leadsV3=[NS(prob=lead_prob, x=[lead_x], v=[lead_v])] * leads)
   far = []
   for _ in range(n):
-    rule.update(stopping, detected, v_ego, model, NS(vLead=radar_v, dRel=radar_d), 5e-5)
-    far.append(round(rule.stop_distance(20.0, 60.0, 0.0, 8.0, 0.0), 1))
+    rule.update(stopping, red, detected, v_ego, model, NS(vLead=radar_v, dRel=radar_d, radar=track[0], radarTrackId=track[1]), at_end, 5e-5)
+    far.append(round(rule.stop_distance(20.0, 0.0, 0.0), 1))
   return far
 
 
-def test_a_standing_car_moves_the_stop_after_five_frames():
-  assert standing(StandingLeadStop(), n=6) == [20.0] * 4 + [44.3] * 2  # 0000034e 14:23:55, 8.8 m past the model's end
+def drive(rule, v_ego, n=1, **kw):
+  """Frames of 50 ms with no lead."""
+  model = NS(position=NS(x=[0.0] * 33), leadsV3=[])
+  for _ in range(n):
+    rule.update(kw.get("stopping", True), True, False, v_ego, model, NS(vLead=0.0, dRel=0.0, radar=False, radarTrackId=-1), kw.get("at_end", 90.0), 0.05)
+  return rule.stop_distance(0.0, 0.0, 0.0)
+
+
+@pytest.mark.parametrize("track", [(True, 8), (False, -1)])  # a car the radar has, and one only the camera sees
+def test_a_standing_car_moves_the_stop_after_five_frames(track):
+  assert standing(StandingLeadStop(), track=track, n=6) == [20.0] * 4 + [44.3] * 2  # 0000034e 14:23:55, 8.8 m past the model's end
 
 
 @pytest.mark.parametrize("other", [
-  dict(stopping=False), dict(detected=False), dict(v_ego=0.2), dict(radar_d=44.8), dict(radar_d=float("nan")), dict(leads=0),
+  dict(stopping=False), dict(red=False), dict(detected=False), dict(v_ego=2.9), dict(radar_d=44.8), dict(radar_d=float("nan")), dict(leads=0),
   dict(lead_prob=0.89), dict(lead_v=1.1), dict(lead_v=-1.1), dict(radar_v=1.1), dict(radar_v=-1.1),
-  dict(lead_x=46.3), dict(lead_x=37.1), dict(stop_x=45.0, lead_x=50.1),
+  dict(lead_x=46.3), dict(lead_x=37.1), dict(stop_x=45.0, lead_x=50.1), dict(stop_x=45.0, lead_x=49.0, radar_d=50.1),
   dict(lead_x=float("nan")), dict(stop_x=float("nan")), dict(lead_v=float("nan")), dict(lead_prob=float("nan"))])
 def test_a_moving_far_or_uncertain_car_leaves_the_stop_where_it_is(other):
   rule = StandingLeadStop()
@@ -172,24 +181,41 @@ def test_a_moving_far_or_uncertain_car_leaves_the_stop_where_it_is(other):
   assert standing(rule, **other) == [20.0] and standing(rule, n=4) == [20.0] * 4  # one such frame starts over
 
 
-def test_the_stop_is_moved_to_that_car_and_never_past_the_models_end():
+def test_another_car_is_counted_from_the_start():
+  """Codex review AC2: a car seen once was taken for the one confirmed before it, 3.9 m further away."""
   rule = StandingLeadStop()
-  standing(rule, n=5)
-  for configured, v_ego, offset in ((-1.5, 8.0, 0.0), (-1.0, 0.05, 0.0), (-1.5, 8.0, 2.0)):
-    adjust = get_traffic_stop_distance_adjust(configured, v_ego, offset)  # what the plan adds
-    assert rule.stop_distance(20.0, 60.0, configured, v_ego, offset) + adjust == pytest.approx(44.3, abs=0.01)
-  assert rule.stop_distance(60.0, 60.0, 0.0, 8.0, 0.0) == 60.0  # it is never moved nearer
-  assert rule.stop_distance(20.0, 37.0, 0.0, 8.0, 0.0) == 36.5 and rule.stop_distance(20.0, 12.0, 0.0, 8.0, 0.0) == 20.0
+  assert standing(rule, n=4) + standing(rule, track=(True, 11), n=4) + standing(rule, track=(False, -1), n=4) == [20.0] * 12
+  assert standing(rule, n=5, radar_d=41.0)[-1] == 41.0
+  assert set(standing(rule, n=20, track=(True, 11))) == {41.0}  # nor does it move a place once taken away from the car
+  assert standing(rule, radar_d=39.0) == [39.0] and set(standing(rule, n=20)) == {39.0}
 
 
-def test_the_place_of_that_car_is_driven_down_and_forgotten():
+def test_the_plan_never_gets_past_the_place_whatever_it_adds():
+  """Codex review AC5: the plan picks its adjustment by its own speed, on the other side of 0.1 m/s."""
+  for configured, offset in ((-1.0, 0.0), (-1.5, 0.0), (-3.0, 0.0), (0.0, 0.0), (-1.5, 2.0)):
+    rule = StandingLeadStop()
+    standing(rule, n=5)
+    far = [rule.stop_distance(20.0, configured, offset) + get_traffic_stop_distance_adjust(configured, v, offset) for v in (0.05, 0.15, 8.0)]
+    assert max(far) == pytest.approx(44.3, abs=0.01)
+    assert rule.stop_distance(60.0, configured, offset) == 60.0  # it is never moved nearer
+
+
+def test_the_place_stays_short_of_the_models_end_as_it_is_now():
+  """Codex review AC4: the filtered end is 0.4 s behind, 1.8 m at 4 m/s."""
+  rule = StandingLeadStop()
+  assert standing(rule, n=5, at_end=40.0)[-1] == round(40.0 - 8.0 * 0.4 - 1.0, 1)
+  assert standing(rule, n=5, at_end=60.0)[-1] == 35.8  # and does not go away again when that end does
+  assert standing(rule, n=1, at_end=2.0) == [20.0]
+
+
+def test_the_place_is_driven_down_and_not_taken_again_in_this_stop():
   rule = StandingLeadStop()
   standing(rule, n=5)
-  gone = NS(position=NS(x=[0.0] * 33), leadsV3=[])
   for n in range(1, 100):
-    rule.update(True, False, 10.0, gone, NS(vLead=0.0, dRel=0.0), 0.05)
-    assert rule.stop_distance(0.0, 100.0, 0.0, 8.0, 0.0) == pytest.approx(max(44.3 - 0.5 * n, 0.0), abs=0.01)
-  standing(rule, n=5)
+    assert drive(rule, 10.0) == pytest.approx(max(44.3 - 0.5 * n, 0.0), abs=0.01)
+  assert set(standing(rule, n=20)) == {20.0}
+  drive(rule, 10.0, stopping=False)
+  assert standing(rule, n=5)[-1] == 44.3
   assert set(standing(rule, stopping=False)) == {20.0} == set(standing(rule, detected=False))  # another stop knows nothing of it
 
 
@@ -225,9 +251,10 @@ def planner(monkeypatch):
 
 
 def frame(planner, *, v=8.0, stop_x=36.8, lead_x=44.0, lead_v=0.4, prob=0.97, lead=True, radar_v=0.6, radar_d=None, gas=False, a=0.0, steer=0.0,
-          v_end=0.0, n=1):
+          v_end=0.0, track=8, n=1):
   model_lead = NS(x=[lead_x] * 6, v=[lead_v] * 6, prob=prob, xStd=[2.0] * 6, yStd=[0.3] * 6, vStd=[0.3] * 6)
-  one = NS(status=lead, dRel=(lead_x - 1.52 if radar_d is None else radar_d) if lead else 0.0, vRel=radar_v - v, vLead=radar_v if lead else 0.0)
+  one = NS(status=lead, dRel=(lead_x - 1.52 if radar_d is None else radar_d) if lead else 0.0, vRel=radar_v - v, vLead=radar_v if lead else 0.0,
+           radar=lead and track >= 0, radarTrackId=track if lead else -1)
   sm = dict(
     carState=NS(vCluRatio=1.0, vEgo=v, aEgo=a, vEgoCluster=v, brakePressed=False, gasPressed=gas, leftBlinker=False,
                 rightBlinker=False, steeringAngleDeg=steer, softHoldActive=0, standstill=v < 0.1),
@@ -251,7 +278,7 @@ class Pair:
   def __init__(self, make):
     self.p, self.never = make(), make()
     self.never._standing_lead_stop = None
-    self.moved = 0
+    self.moved, self.place = 0, None
 
   def obstacle(self, p, v):
     return p.stop_dist + get_traffic_stop_distance_adjust(p.trafficStopDistanceAdjust, v, p.trafficStopModelLeadOffset)
@@ -265,7 +292,12 @@ class Pair:
       if self.p.stop_dist > self.never.stop_dist:
         self.moved += 1
         assert state in (XState.e2eStop, XState.e2eStopped) and self.p.trafficState != carrot_functions.TrafficState.off
-        assert self.obstacle(self.p, v) <= self.p.xStop + self.p.stop_distance - 0.5 + 1e-6  # the car stops short of the model's end
+        assert self.obstacle(self.p, v) <= self.p.xStop + self.p.stop_distance - 0.4 * v - 1.0 + 1e-6  # the car stops short of the model's end
+        place = self.obstacle(self.p, v)
+        assert self.place is None or place <= self.place - 0.05 * v + 1e-6  # and for a place on the road that only comes nearer
+        self.place = place
+      if state not in (XState.e2eStop, XState.e2eStopped):
+        self.place = None
     return state
 
 
@@ -279,8 +311,7 @@ def test_the_planner_stops_behind_the_car_standing_there(pair):
   assert pair.frame(lead=False, prob=0.2, n=30) == XState.e2eStop
   pair.frame(n=4)
   assert pair.moved == 0
-  assert pair.frame(n=40) == XState.e2eStop and pair.moved == 40
-  assert pair.obstacle(pair.p, 8.0) == pytest.approx(min(44.0 - 1.52, pair.p.xStop + pair.p.stop_distance - 0.5))
+  assert pair.frame(n=10) == XState.e2eStop and pair.moved == 10
   assert pair.obstacle(pair.never, 8.0) < 35.0
 
 
@@ -386,11 +417,37 @@ def test_a_red_seen_again_far_away_is_no_nearer(pair):
       passed += v * 0.05 + 0.5 * a * 0.05 ** 2
 
 
+def test_a_slow_car_at_the_red_does_not_pull_the_stop_along(pair):
+  """Codex review AC1: a car creeping on at up to 1 m/s, with the model's end behind it, counted as standing at every new place."""
+  pair.frame(v=6.0, stop_x=24.0, lead=False, prob=0.2, n=30)
+  went = 0.0
+  for n in range(400):
+    v = max(6.0 - 0.05 * n, 0.8)
+    far = 24.0 + 8.0 + 0.8 * 0.05 * n - went
+    pair.frame(v=v, stop_x=max(far - 8.0, 0.0), lead_x=far, lead_v=0.8, radar_v=0.8)
+    if n > 5:
+      assert pair.obstacle(pair.p, v) <= max(32.0 - 1.52 + 0.2 - went, pair.obstacle(pair.never, v))  # where it was first seen
+    went += v * 0.05
+  assert pair.moved and went > 25.0
+
+
+@pytest.mark.parametrize("v, end, gap, tracks", [
+  (0.8, 4.0, 8.0, [8] * 250), (0.6, 3.0, 5.0, [8] * 5 + [11]), (0.6, 3.0, 5.0, [8] * 4 + [11]), (1.0, 6.0, 4.1, [-1] * 5)])
+def test_nothing_is_moved_once_the_car_is_nearly_there(pair, v, end, gap, tracks):
+  """Codex review AC1-AC3: at walking speed the brake was let go again, for a car seen once or no longer there."""
+  pair.frame(v=v, stop_x=end + 1.5 * v, lead=False, prob=0.1, n=30)
+  for n, track in enumerate(tracks + [None] * 60):
+    x = max(end - (0.0 if len(tracks) > 99 else v * 0.05 * n), 0.0)
+    pair.frame(v=v, stop_x=x, lead_x=x + gap, lead_v=0.0, radar_v=0.0, radar_d=x + gap - 1.52 + (3.9 if track == 11 else 0.0),
+               lead=track is not None, prob=0.1 if track is None else 0.97, track=track or 0)
+  assert pair.moved == 0
+
+
 @pytest.mark.parametrize("seed", range(12))
 def test_any_red_is_as_without_the_rule_and_never_nearer(planner, seed):
   """Ends that jump, reds and leads that come and go, cars that creep or drive off: Pair checks every frame."""
   rng, moved = np.random.default_rng(seed), 0
-  for _ in range(10):
+  for _ in range(16):
     pair = Pair(planner)
     v, a = float(rng.uniform(1.0, 14.0)), 0.0
     end = float(v * v / rng.uniform(1.5, 3.5) + 3.0)
