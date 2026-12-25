@@ -634,7 +634,7 @@ class CarrotPlanner:
 
     # Traverse: a pedal down since before the red waits for its release instead of overriding the stop (traffic_stop.py).
     # Measured to where the stop would be made: the model's end now, not rate limited, shortened as e2eStop does.
-    stop_distance = stop_model_x_raw * np.interp(stop_model_x_raw, [0, 50], [1.0, np.interp(v_ego_kph, [0, 100], [1.0, 0.7])])
+    stop_distance, end_now = (end * np.interp(end, [0, 50], [1.0, np.interp(v_ego_kph, [0, 100], [1.0, 0.7])]) for end in (stop_model_x_raw, x[31]))
     gas_waited = self._gas_waits_for_release
     gas_waits_for_release = self._gas_waits_for_release = self._gas_before_red is not None and self._gas_before_red.update(
       gas=carstate.gasPressed, brake=carstate.brakePressed,
@@ -643,11 +643,12 @@ class CarrotPlanner:
 
     # GM engine cars: a car standing just past the stop point takes the signal stop over (traffic_stop.py)
     stop_behind_lead = self._standing_lead_stop is not None and self._standing_lead_stop.update(
-      self.xState == XState.e2eStop, lead_detected, v_ego, model, radarstate.leadOne, made=self.xState == XState.e2eStopped)
+      self.xState == XState.e2eStop, lead_detected, v_ego, model, radarstate.leadOne, made=self.xState == XState.e2eStopped,
+      stop_place=self.actual_stop_distance)
     lead_left_at_red = self._standing_lead_stop is not None and self._standing_lead_stop.lead_left(
       self.trafficState == TrafficState.green or carstate.gasPressed or suspended or
       self.xState not in (XState.lead, XState.e2eCruise),  # e2eCruise: that lead is lost, and no red is seen
-      lead_detected, v_ego, radarstate.leadOne, stop_distance if self.trafficState == TrafficState.red else None, DT_MDL)
+      lead_detected, v_ego, radarstate.leadOne, end_now if self.trafficState == TrafficState.red else None, DT_MDL)
 
     if signal_hold or start_hold:
       # Keep the stop even if a lead appears/moves. Radar obstacles remain in MPC.
@@ -671,7 +672,7 @@ class CarrotPlanner:
             self._standing_lead_stop.follows_again(radarstate.leadOne)):
         self.xState = XState.lead
         if self._standing_lead_stop is not None and self._standing_lead_stop.came_back and self.trafficState != TrafficState.green:
-          self._standing_lead_stop.hand_over(radarstate.leadOne, self.actual_stop_distance, made=True)  # it may still roll (U2)
+          self._standing_lead_stop.hand_over(radarstate.leadOne, made=True)  # it may still roll (U2)
       elif self.stopping_count == 0:
         if self.trafficState == TrafficState.green and not self.carrot_stay_stop and not carstate.leftBlinker and self.trafficLightDetectMode != 1:
           #self.xState = XState.e2ePrepare
@@ -689,11 +690,11 @@ class CarrotPlanner:
            (self._standing_lead_stop is None or self._standing_lead_stop.follows_again(radarstate.leadOne)):
         self.xState = XState.lead
         if self._standing_lead_stop is not None and self._standing_lead_stop.came_back and self.trafficState != TrafficState.green:
-          self._standing_lead_stop.hand_over(radarstate.leadOne, self.actual_stop_distance)  # still the lead of that stop
+          self._standing_lead_stop.hand_over(radarstate.leadOne)  # still the lead of that stop
       elif stop_behind_lead:
         self.xState = XState.lead
         if self.trafficState != TrafficState.green:
-          self._standing_lead_stop.hand_over(radarstate.leadOne, self.actual_stop_distance)
+          self._standing_lead_stop.hand_over(radarstate.leadOne)
       else:
         if self.trafficState == TrafficState.green:
           self.add_event(EventName.trafficSignGreen)
@@ -704,7 +705,10 @@ class CarrotPlanner:
           self.trafficStopAdjustRatio = np.interp(v_ego_kph, [0, 100], [1.0, 0.7])
           # 속도가 높을수록 먼 정지거리 추정값을 줄여 보정함.
           stop_dist = stop_model_x_rl * np.interp(stop_model_x_rl, [0, 50], [1.0, self.trafficStopAdjustRatio])
-          if stop_dist > 10.0 and (self._standing_lead_stop is None or not self._standing_lead_stop.was_made):  # 10m 이상일 때만 실제 정지거리를 갱신함.
+          kept = self._standing_lead_stop.stop_place if self._standing_lead_stop is not None else None
+          if kept is not None:  # a stop that came back keeps its own (traffic_stop.py)
+            self.actual_stop_distance = kept
+          elif stop_dist > 10.0:  # 10m 이상일 때만 실제 정지거리를 갱신함.
             self.actual_stop_distance = stop_dist
           stop_model_x = 0
           self.fakeCruiseDistance = 0 if self.actual_stop_distance > 10.0 else 10.0
