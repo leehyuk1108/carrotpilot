@@ -154,6 +154,42 @@ test("what went wrong is said, with a button that fits it", async () => {
   assert.deepEqual([ui.element("pedalCal").dataset.kind, ui.text("pedalCalTitle")], ["ready", "콤마 페달을 다시 꽂으세요"]);
 });
 
+test("what the comma refused is asked for again, and nothing else", async () => {
+  const pending = { ...BASE, step: "power_pedal", index: 1, total: 6, restore: 5, confirm: true };      // another one was about to be put back
+  for (const start of [pending, { ...BASE, step: "intro" }, { ...BASE, step: "done" }]) {
+    const ui = page(start);
+    ui.log.refuse = Object.assign(new Error("409"), { payload: { code: "storage" } });
+    await ui.context.restorePedalCal("B", "어제");
+    await ui.settle();
+    assert.deepEqual([ui.element("pedalCal").dataset.kind, ui.text("btnPedalCalNext"), ui.text("pedalCalNote")], ["error", "다시 확인", ""]);
+    assert.match(ui.text("pedalCalText"), /저장하지 못했어요/);
+    ui.log.refuse = null;
+    await ui.element("btnPedalCalNext").onclick();
+    assert.deepEqual(ui.log.posts.map((post) => post[2]), Array(2).fill({ action: "restore", turn: 41, kept: "B" }));
+    ui.log.refuse = Object.assign(new Error("409"), { payload: { code: "backup" } });
+    await ui.context.restorePedalCal("C", "어제");
+    ui.log.posts.length = 0;
+    await ui.element("btnPedalCalNext").onclick();
+    assert.deepEqual([ui.log.posts, ui.element("pedalCal").open], [[], false]);
+  }
+  const ui = page(pending);
+  ui.log.refuse = Object.assign(new Error("409"), { payload: { code: "running" } });
+  await ui.context.restorePedalCal("B", "어제");
+  await ui.settle();
+  await ui.show({ ...pending, turn: 42 });      // meanwhile it went on: this button is for what the page shows
+  assert.deepEqual([ui.text("btnPedalCalNext"), /date 5.*지워져요/.test(ui.text("pedalCalNote"))], ["굽기", true]);
+});
+
+test("another firmware meanwhile is not erased without a word, and which pedal it is is a question", async () => {
+  const ui = page(at("check_rest", { error: { code: "replaced", again: "power_pedal" } }));
+  await ui.open();
+  assert.match(ui.text("pedalCalText"), /그대로 쓰려면 이 창을 닫으세요.*지우고 다시 구워요/);
+  assert.deepEqual([ui.element("pedalCal").dataset.kind, ui.text("btnPedalCalNext")], ["ready", "이어서 하기"]);
+  await ui.show(at("check_rest", { error: { code: "replug" } }));
+  assert.deepEqual([ui.element("pedalCal").dataset.kind, ui.text("pedalCalTitle"), ui.text("btnPedalCalNext"), ui.element("btnPedalCalRestart").hidden],
+    ["ready", "방금 구운 콤마 페달 그대로인가요?", "네, 그대로예요", false]);
+});
+
 test("whether the pedal is really out is a question", async () => {
   const ui = page(at("stock_rest", { error: { code: "same" } }));
   await ui.open();
@@ -283,7 +319,13 @@ test("putting one back asks first, and then shows only the steps that are left",
   assert.equal(vm.runInContext("PEDAL_CAL_RESTORE.reduce((sum, [, size]) => sum + size, 0)", ui.context), RESTORE.length);
   await ui.show({ ...BASE, step: "power_pedal", index: 1, total: 6, restore: 5, confirm: true });
   assert.deepEqual([ui.text("pedalCalTitle"), ui.text("pedalCalGroup"), ui.text("pedalCalCount"), ui.text("btnPedalCalNext")], ["시동은 끄고 전원만 켜세요", "콤마 페달 연결", "1 / 6 단계", "굽기"]);
-  assert.match(ui.text("pedalCalText"), /date 5에 만든 펌웨어를 구워요.*지워져요/);      // also when it is opened again later
+  assert.match(ui.text("pedalCalNote"), /date 5에 만든 펌웨어를 구워요.*지워져요/);      // also when it is opened again later
+  ui.log.posts.length = 0;
+  await ui.element("btnPedalCalNext").onclick();
+  await ui.settle();
+  assert.equal(ui.log.posts[0][2].action, "write");
+  await ui.show({ ...BASE, step: "power_pedal", index: 1, total: 6, restore: 5, confirm: true, error: { code: "engine" } });
+  assert.deepEqual([ui.text("btnPedalCalNext"), /date 5.*지워져요/.test(ui.text("pedalCalNote"))], ["다시 굽기", true]);
   await ui.show({ ...BASE, step: "fitted", index: 2, total: 6, restore: 5, busy: true, phase: "flash" });
   assert.equal(ui.text("pedalCalGroup"), "펌웨어 굽기");
   await ui.show({ ...BASE, step: "check_full", index: 5, total: 6, restore: 5, busy: true, phase: "hold" });

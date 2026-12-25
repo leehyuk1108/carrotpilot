@@ -783,6 +783,22 @@ def test_the_end_of_the_output_shows_in_the_pedals_own_counts():
   assert not pedal_cal.judge(stock, check) and pedal_cal.judge(stock, check, made).keys() == {'deep'}
 
 
+def test_far_behind_where_the_output_was_seen_a_step_counts_for_less():
+  stock, raw, inputs, out = synthetic(47.94, 171.36, 412., -19., (0., 1., 0., .965))
+  made = pedal_cal.fit(stock, raw)
+  check = {name: put_out(made, inputs(way), out) for name, way in (('rest', 0.), ('half', .5), ('full', 1.))}
+  for value in check.values():
+    value |= {'x': [(value[name] - made['out'][name][1]) / made['out'][name][0] for name in ('low', 'high')], 'most': 0}
+  per_count, zero, first, last = made['out']['high']
+  assert last < max(check['full']['x'])
+  for name, off in (('full', {'out_high'}), ('half', {'half_high'})):
+    x = max(check[name]['x'])
+    line = per_count * x + zero + pedal_cal.MATCH + max(0., x - last) / (last - first) / 2
+    for more, found in ((-.05, set()), (.05, off)):
+      now = {**check, name: {**check[name], 'high': line + more}}
+      assert {key for key in pedal_cal.judge(stock, now, made) if key.endswith('_high')} == found
+
+
 def test_pressed_to_the_floor_at_the_end_no_board_is_much_stronger():
   """Any resistors, any wrong foot before: the last look is at the floor, and there it shows."""
   chance, passed = random.Random(7), 0

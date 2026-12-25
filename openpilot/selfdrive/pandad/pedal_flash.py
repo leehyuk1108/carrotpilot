@@ -173,18 +173,19 @@ def keep(session):
   value |= {'version': 1, 'name': digest(value), 'at': int(time.time())}  # noqa: TID251 - shown as a date
   KEPT.mkdir(parents=True, exist_ok=True)
   write(KEPT / f"{value['name']}.json", value, sync=True)
-  for old in [other for other in kept(value['car']) if other['name'] != value['name']][KEEP - 1:]:   # the clock may be wrong
-    (KEPT / f"{old['name']}.json").unlink(missing_ok=True)
   return value['name']
 
 
-def compared(was, name):
+def compared(was, name, session):
   """Notes that the pedal gives what the stock one does. was: the record of the flash it was compared after, which has to be the last
-  one still. name: of what was kept."""
+  one still. name: of the kept one that it was, or None for a new one, which is kept from now on."""
   with locked():
     if request() or busy() or read(RECORD) != was:
       return False
+    name = name or keep(session)
     write(RECORD, {**was, 'checked': True, 'kept': name}, sync=True)
+    for old in [other for other in kept(session['car']) if other['name'] != name][KEEP - 1:]:   # the clock may be wrong
+      (KEPT / f"{old['name']}.json").unlink(missing_ok=True)
   return True
 
 

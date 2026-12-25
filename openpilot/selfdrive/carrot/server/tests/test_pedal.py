@@ -252,15 +252,19 @@ def test_the_calibration_is_offered_in_every_gm_car(comma):
 def test_what_is_kept_is_listed_for_this_car_the_newest_first(comma, monkeypatch):
   comma.mark, clock = 'mine', [1000]
   monkeypatch.setattr(pedal.pedal_flash.time, 'time', lambda: clock[0])
-  names = []
+  names, was = [], {'image': 'fitted', 'state': 'done'}
+  def keep(session):
+    pedal.pedal_flash.write(pedal.pedal_flash.RECORD, was)
+    assert pedal.pedal_flash.compared(was, None, session)
+    return pedal.pedal_flash.read(pedal.pedal_flash.RECORD)['kept']
   for number in range(7):
     clock[0] += 60
     session = {'car': 'other' if number == 0 else 'mine', 'fit': {'tables': [[number], [0]]}, 'stock': {}, 'check': {'rest': {'x': [600., 300.]}}}
-    names.append(pedal.pedal_flash.keep(session))
+    names.append(keep(session))
   assert [value['name'] for value in ask()[1]['calibration']['kept']] == names[:1:-1]      # five of each car
   assert ask()[1]['calibration']['kept'][0] == {'name': names[-1], 'at': 1420}
   clock[0] = 5                                                                             # the clock is not set: still not the one that goes
-  late = pedal.pedal_flash.keep({**session, 'fit': {'tables': [[9], [0]]}})
+  late = keep({**session, 'fit': {'tables': [[9], [0]]}})
   assert late in [value['name'] for value in pedal.pedal_flash.kept('mine')] and len(pedal.pedal_flash.kept('mine')) == 5
   assert [value['name'] for value in pedal.pedal_flash.kept('other')] == names[:1]
   (pedal.pedal_flash.KEPT / 'broken.json').write_text('{')

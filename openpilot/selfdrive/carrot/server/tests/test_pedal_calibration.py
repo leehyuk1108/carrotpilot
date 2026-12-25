@@ -52,7 +52,7 @@ def go(car, runner, until='done', act=None, seconds=30., change=None):
     if change:
       change(view)
     if view['confirm'] and not view['busy']:
-      assert runner.act('write' if view['step'] == 'measure' else 'next', view['turn']) in ('', 'running', 'step')
+      assert runner.act('write' if view['step'] == 'measure' or view['restore'] else 'next', view['turn']) in ('', 'running', 'step')
     time.sleep(0.005)
   raise AssertionError(f'stuck at {runner.view()}')
 
@@ -639,7 +639,7 @@ def test_another_pedal_while_the_dongle_is_away(monkeypatch, when):
 
   runner.act('start')
   view, _ = go(car, runner, change=swap)
-  assert link and view['error']['code'] == 'lost' and view['touched'], view
+  assert link and view['error']['code'] == ('lost' if when == 'measure' else 'replug') and view['touched'], view
   assert view['error']['again'] == ('measure' if when == 'measure' else 'check_rest')
   assert car.flashed == (['measure'] if when == 'measure' else ['measure', 'fitted'])
 
@@ -781,6 +781,7 @@ def test_a_flash_that_broke_off_while_putting_back_is_done_again(monkeypatch):
   car.flash_error, car.silent = None, True      # only its bootloader is left
   runner = later(car, runner, 'fitted')
   assert runner.view()['restore'] and runner.act('again') == ''
+  assert runner.view()['step'] == 'power_pedal' and runner.act('next') == 'step'      # what it erases is said next to its own button
   view, _ = go(car, runner)
   assert view['step'] == 'done' and car.flashed == ['fitted'] and not view['touched'], view
 
@@ -800,9 +801,11 @@ def test_the_verified_one_flashed_in_between_is_not_taken_for_the_fitted_one(mon
   car.flashed.clear()
   assert runner.act('again') == ''
   view, _ = go(car, runner)
-  assert (view['error']['code'], view['error']['again'], view['touched']) == ('lost', 'fitted' if restore else 'measure', False)
+  asks = 'power_pedal' if restore else 'measure'
+  assert (view['error']['code'], view['error']['again'], view['touched']) == ('replaced', asks, False)
   assert pedal_flash.read(pedal_flash.RECORD) == verified and pedal_flash.kept() == kept
-  assert runner.act('again') == '' and go(car, runner)[0]['step'] == 'done'
+  assert runner.act('again') == '' and (runner.view()['step'], runner.view()['busy']) == (asks, False) and not car.flashed
+  assert runner.act('next') == 'step' and go(car, runner)[0]['step'] == 'done'
   assert car.flashed == (['fitted'] if restore else ['measure', 'fitted']) and pedal_flash.read(pedal_flash.RECORD)['kept']
 
 
@@ -832,21 +835,114 @@ def test_a_kept_one_that_is_not_as_it_was_written_is_not_put_back(monkeypatch):
   assert pedal_flash.kept() == [made]
 
 
+@pytest.mark.parametrize('answer', ('again', 'start'))
+def test_whether_it_is_still_the_same_pedal_is_asked(monkeypatch, answer):
+  """One that makes more of the same foot halfway, and as much at both ends, looks like a foot that is not quite halfway. (Codex)"""
+  car, runner, made = finished(monkeypatch, vin=b'GNEV0000N0000000', gain=1.)
+  assert runner.act('restore', kept=made['name']) == ''
+  go(car, runner, 'check_full')
+  runner = later(car, runner, 'check_full')
+  car.flashed.clear()
+  assert runner.act('again') == ''
+  view, _ = go(car, runner)
+  assert (view['step'], view['error']['code'], view['touched']) == ('check_rest', 'replug', True)
+  assert runner.act(answer) == ''
+  if answer == 'again':      # yes
+    assert go(car, runner)[0]['step'] == 'done' and not car.flashed and not runner.view()['touched']
+  else:
+    assert (runner.view()['step'], runner.view()['total'], runner.view()['touched']) == ('power', 20, True)
+
+
+def test_nothing_is_asked_when_the_pedal_was_on_all_the_time(monkeypatch):
+  """Clearing the codes takes longer than a pedal may be silent."""
+  car, runner = make(monkeypatch)
+  codes = pedal_sim.Dongle.codes
+  assert runner.act('start') == '' and go(car, runner, 'fitted')[0]['step'] == 'fitted'
+  monkeypatch.setattr(cal, 'SETTLE_S', .9)
+  monkeypatch.setattr(pedal_sim.Dongle, 'codes', lambda self: (time.sleep(.9), codes(self))[1])
+  monkeypatch.setattr(cal, 'GAP_S', .6)
+  view, _ = go(car, runner, 'check_full')
+  assert view['step'] == 'check_full' and car.cleared == 1, view
+
+
+def test_the_answer_counts_once(monkeypatch):
+  car, runner = make(monkeypatch)
+  assert runner.act('start') == ''
+  go(car, runner, 'check_full')
+  runner = later(car, runner, 'check_full')
+  for _ in range(2):
+    assert runner.act('again') == ''
+    assert go(car, runner)[0]['error']['code'] == 'replug'
+    assert runner.act('again') == ''
+    assert go(car, runner, 'check_full')[0]['step'] == 'check_full'
+    runner = later(car, runner, 'check_full')
+
+
+def test_what_is_put_back_is_read_from_where_it_was_kept(monkeypatch):
+  car, runner, made = finished(monkeypatch)
+  tables = [list(table) for table in car.tables]
+  for step in ('power_pedal', 'check_full'):      # the session lies around until then
+    assert runner.act('restore', kept=made['name']) == ''
+    if step != 'power_pedal':
+      go(car, runner, step)
+    runner = later(car, runner, step)
+    runner.data['fit']['tables'][0][30] += 20
+    runner.data['stock']['full']['high'] -= 30.
+    if step == 'check_full':
+      assert runner.act('again') == '' and go(car, runner)[0]['error']['code'] == 'replug' and runner.act('again') == ''
+    assert go(car, runner)[0]['step'] == 'done' and [list(table) for table in car.tables] == tables
+    assert runner.data['fit'] == made['fit'] and runner.data['stock'] == made['stock']
+  assert runner.act('restore', kept=made['name']) == ''
+  (pedal_flash.KEPT / f"{made['name']}.json").write_text('{')
+  car.flashed.clear()
+  assert go(car, runner)[0]['error']['code'] == 'backup' and not car.flashed and not runner.view()['touched']
+
+
+def test_what_is_not_finished_takes_no_place(monkeypatch):
+  car, runner = make(monkeypatch, vin=b'GNEV0000N0000000', gain=1.)
+  assert runner.act('start') == '' and go(car, runner, 'check_half')[0]['step'] == 'check_half'
+  session = {**runner.data, 'fit': {**runner.data['fit']}}
+  for number in range(pedal_flash.KEEP):
+    pedal_flash.keep({**session, 'fit': {**session['fit'], 'gain': number}})
+  before, judge = pedal_flash.kept(), pedal_cal.judge
+  def judged(*args):
+    pedal_flash.write(pedal_flash.RECORD, {'image': 'traverse-2022', 'state': 'unfinished', 'car': session['car']})
+    return judge(*args)
+  monkeypatch.setattr(pedal_cal, 'judge', judged)
+  assert go(car, runner)[0]['error']['code'] == 'replaced' and pedal_flash.kept() == before
+
+
+def test_a_foot_that_sways_halfway_only_tries_again(monkeypatch):
+  car, runner = make(monkeypatch)
+  judge, swayed = pedal_cal.judge, []
+  def judged(stock, now, made):
+    if not swayed:
+      swayed.append(now)
+      now = {**now, 'half': {**now['half'], 'x': [value + 40 for value in now['half']['x']]}}
+    return judge(stock, now, made)
+  monkeypatch.setattr(pedal_cal, 'judge', judged)
+  assert runner.act('start') == ''
+  view, _ = go(car, runner)
+  assert (view['error']['code'], view['error']['again']) == ('mismatch', 'check_rest') and set(json.loads(view['error']['detail'])) <= {'half_high', 'half_low'}
+  car.flashed.clear()
+  assert runner.act('again') == '' and go(car, runner)[0]['step'] == 'done' and not car.flashed
+
+
 def test_a_flash_that_was_asked_for_meanwhile_is_not_called_compared(monkeypatch):
   car, runner, made = finished(monkeypatch, vin=b'GNEV0000N0000000', gain=1.)
-  keep, unfinished = pedal_flash.keep, {'image': 'traverse-2022', 'state': 'unfinished', 'car': made['car']}
-  monkeypatch.setattr(pedal_flash, 'keep', lambda session: (pedal_flash.write(pedal_flash.RECORD, unfinished), keep(session))[1])
+  judge, unfinished = pedal_cal.judge, {'image': 'traverse-2022', 'state': 'unfinished', 'car': made['car']}
+  monkeypatch.setattr(pedal_cal, 'judge', lambda *args: (pedal_flash.write(pedal_flash.RECORD, unfinished), judge(*args))[1])
   assert runner.act('start') == '' and go(car, runner)[0]['error']['code'] == 'same'      # it fits: whether it is off is asked
   assert runner.act('again') == ''
   view, _ = go(car, runner)
-  assert (view['step'], view['error']['code'], view['touched']) == ('check_half', 'lost', True)
+  assert (view['step'], view['error']['code'], view['touched']) == ('check_half', 'replaced', True)
   assert pedal_flash.read(pedal_flash.RECORD) == unfinished
   was = {'image': 'fitted', 'state': 'done', 'car': made['car']}
   pedal_flash.write(pedal_flash.RECORD, was)
   pedal_flash.write(pedal_flash.REQUEST, {'id': 'x', 't': time.monotonic()})
-  assert not pedal_flash.compared(was, 'x') and pedal_flash.read(pedal_flash.RECORD) == was      # asked for, not begun
+  assert not pedal_flash.compared(was, 'x', made) and pedal_flash.read(pedal_flash.RECORD) == was      # asked for, not begun
   pedal_flash.REQUEST.unlink()
-  assert pedal_flash.compared(was, 'x') and pedal_flash.read(pedal_flash.RECORD) == {**was, 'checked': True, 'kept': 'x'}
+  assert pedal_flash.compared(was, 'x', made) and pedal_flash.read(pedal_flash.RECORD) == {**was, 'checked': True, 'kept': 'x'}
 
 
 def test_what_could_not_be_kept_is_not_finished(monkeypatch):

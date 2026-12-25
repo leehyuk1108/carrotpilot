@@ -270,6 +270,7 @@ def fit(stock, raw, high_first=True):
     out[name] = line(points)
     if not inside(out[name][0], GAIN) or abs(out[name][1]) > OFFSET or any(abs(out[name][0] * x + out[name][1] - y) > MATCH for x, y in points):
       raise CalError('output', f'{name} = {out[name][0]:.4f} * out + {out[name][1]:.1f}')
+    out[name] = (*out[name], points[0][0], points[-1][0])   # and where on that line it was seen
   highs, lows = ((rest['x'][track], full['x'][track]) for track in (high, low))
   if full['high'] > READ:   # it goes on where nobody sees it
     raise CalError('output', f"{full['high']:.0f} steps at the floor")
@@ -278,7 +279,7 @@ def fit(stock, raw, high_first=True):
   targets = {high: ([(x, volts(x)) for x in highs], out['high']), low: ([(x, gain * volts(y) + offset) for x, y in seen], out['low'])}
   tables = []
   for track in (0, 1):
-    points, (per_count, zero) = targets[track]
+    points, (per_count, zero, *_) = targets[track]
     counts = [(x, (y - zero) / per_count) for x, y in points]
     slope = (counts[-1][1] - counts[0][1]) / (counts[-1][0] - counts[0][0])
     if not inside(slope, SLOPE):
@@ -311,11 +312,13 @@ def judge(stock, now, made=None):
     off['deep'] = round(over)
   if made and 'rest' in made and (over := (max(now['rest']['x']) - made['rest']) * made['out']['high'][0]) > BACK:
     off['rest'] = round(over, 1)
-  for name, (per_count, zero) in (made or {}).get('out', {}).items():
-    pick = max if name == 'high' else min
-    miss = max((value[name] - per_count * pick(value['x']) - zero for value in (now['rest'], now['half'], now['full']) if 'x' in value), key=abs, default=0.)
-    if abs(miss) > MATCH:
-      off[f'out_{name}'] = round(miss, 1)
+  for name, (per_count, zero, first, last) in (made or {}).get('out', {}).items():
+    for place in ('rest', 'half', 'full'):
+      if 'x' in now[place]:
+        x = (max if name == 'high' else min)(now[place]['x'])
+        miss = now[place][name] - per_count * x - zero
+        if abs(miss) > MATCH + max(0., x - last) / (last - first) / 2:   # half a step at the end of the line is more behind it
+          off[f"{'half' if place == 'half' else 'out'}_{name}"] = round(miss, 1)   # halfway the foot may have moved between two answers
   worst = max((now[name]['low'] - (gain * now[name]['high'] + offset) for name in ('rest', 'half', 'full')), key=abs)
   if abs(worst) > MATCH:
     off['pair'] = round(worst, 1)

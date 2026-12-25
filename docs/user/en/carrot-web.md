@@ -541,7 +541,7 @@ It works with a comma pedal of any make. You need an OBD scanner that is set up 
 
 Good to know:
 
-- **Do not drive** between the first flash and the end. The page and the pedal card keep saying so. If you stop in the middle, you can go on from there.
+- **Do not drive** between the first flash and the end. The page and the pedal card keep saying so. If you stop in the middle, you can go on from there. If the comma pedal goes off and on during the check, the page asks whether it is still the one that was just flashed. If you put in another one, press **Start over**.
 - When it asks you to press all the way, keep the mat clear and press **to the floor**. Measured short of that, the readings of the two pedals do not fit together and it asks you to measure again. Press to the floor in the last check too: a wrong measurement before it mostly shows there.
 - When it asks you to take your foot off, take it off completely. A mat or a foot that rests on the pedal shifts the result by that much, so it asks you to measure again.
 - If the power goes off or the pedal falls silent while the comma pedal is measured or flashed, the measuring firmware is flashed again first, since it might be another pedal by then.
@@ -560,7 +560,7 @@ Good to know:
 **Keeping the fitted firmware and putting it back**
 
 - Firmware that passed the last check is kept on the comma by itself. The opened pedal card lists it with its date, up to the last 5 for each car. Resetting the comma erases it too.
-- **Put back** flashes it again and has you press the accelerator to see that it still matches the car's own. The comma pedal stays in, and it takes 6 steps. You need the OBD scanner. Do not drive until the check is done.
+- **Put back** flashes it again and has you press the accelerator to see that it still matches the car's own. The comma pedal stays in, and it takes 6 steps. The first page says when the firmware was made and that what is on the pedal now is erased, and only **Flash** there flashes it. You need the OBD scanner. Do not drive until the check is done.
 - Use it only for the pedal it was made for. With another pedal the last check says that it differs, and you can go on to measure and fit that one. The check needs a press to the floor: short of that, another pedal may not show and can end up a little stronger than the car's own.
 - **Flashed last** means the firmware this comma flashed most recently. The comma cannot tell whether the pedal was changed after that.
 - Firmware whose saved data is damaged is not listed.
