@@ -1027,6 +1027,31 @@ def test_the_comma_and_the_owners_computer_get_in_whichever_service_has_the_addr
   assert contents(jetson) == before
 
 
+def test_a_cable_that_gets_its_name_meanwhile_does_not_wait_for_the_next_try(monkeypatch, capsys):
+  """The comma's display data waits for this address."""
+  now, tries, names = [0.], [], ['usb2']
+
+  def sleep(delay):
+    now[0] += delay
+    if now[0] > .3:
+      names[0] = 'enx1'
+    if now[0] > 25:
+      raise KeyboardInterrupt
+
+  def activate(name, fast):
+    tries.append((name, now[0]))
+    raise subprocess.CalledProcessError(4, 'nmcli')
+  monkeypatch.setattr(host, 'active_link', lambda: (names[0], None))
+  monkeypatch.setattr(host, 'interfaces', lambda: iter(names))
+  monkeypatch.setattr(host, 'activate', activate)
+  monkeypatch.setattr(host, 'time', NS(sleep=sleep, monotonic=lambda: now[0]))
+  with pytest.raises(KeyboardInterrupt):
+    host.serve()
+  capsys.readouterr()
+  assert [name for name, _ in tries] == ['usb2', 'enx1', 'enx1', 'enx1'][:len(tries)] and len(tries) >= 3
+  assert tries[0][1] == 0 and tries[1][1] <= 4 and tries[2][1] - tries[1][1] >= 10  # Not all the time for one that does not work.
+
+
 def test_ssh_waits_quietly_while_another_service_has_the_address(monkeypatch, capsys):
   sleeps = []
 

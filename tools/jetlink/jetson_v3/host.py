@@ -161,7 +161,7 @@ def activate(name, fast, command=run):
 
 def serve():
   children = []
-  next_dhcp, next_probe = 0., 0.
+  next_dhcp, next_probe, tried = 0., 0., None
   temporary = None
   fast = (ROOT / 'acc-usb').is_file()
   while True:
@@ -173,12 +173,12 @@ def serve():
         run('nmcli', 'connection', 'delete', 'uuid', previous)
       if not active:
         time.sleep(.2 if fast else 2)
-        next_dhcp = next_probe = 0.
+        next_dhcp, next_probe, tried = 0., 0., None
         continue
       name, addr = active
       if not addr:
-        if time.monotonic() >= next_dhcp:
-          next_dhcp = time.monotonic() + 10
+        if name != tried or time.monotonic() >= next_dhcp:  # udev renames it at the beginning, and a try for the first name fails.
+          tried, next_dhcp = name, time.monotonic() + 10
           if not temporary and list(interfaces()) == [name]:
             temporary = name, activate(name, fast)
         time.sleep(.1 if fast else .5)
