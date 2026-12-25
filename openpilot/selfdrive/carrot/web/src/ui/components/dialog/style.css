@@ -202,6 +202,68 @@
   line-height: 1.2;
 }
 
+/* Upload Logs: the minutes around a scene, or the whole drive. */
+.app-dialog__ranges {
+  display: grid;
+  gap: var(--sp-xs);
+  min-width: 0;
+}
+
+.app-dialog__range {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--sp-sm);
+  min-height: 52px;
+  padding: var(--sp-xs) var(--sp-sm);
+  border: 1px solid var(--md-stroke-soft);
+  border-radius: var(--r-md);
+  background: var(--popup-item-bg);
+  cursor: pointer;
+}
+
+.app-dialog__range:has(input:checked) {
+  border-color: color-mix(in srgb, var(--md-primary) 56%, var(--md-stroke-soft));
+  background: color-mix(in srgb, var(--md-surface-cont-hh) 74%, var(--md-primary-state));
+}
+
+.app-dialog__range input {
+  margin: 0;
+  accent-color: var(--md-primary);
+}
+
+.app-dialog__rangeCopy {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.app-dialog__rangeCopy strong,
+.app-dialog__rangeSize {
+  color: var(--md-on-surface);
+  font-size: var(--fs-body-md);
+  font-weight: 850;
+  line-height: 1.35;
+}
+
+.app-dialog__rangeCopy span,
+.app-dialog__rangeWhen,
+.app-dialog__rangeNote {
+  color: var(--md-on-surface-var);
+  font-size: var(--fs-label-sm);
+  font-weight: 750;
+  line-height: 1.4;
+}
+
+.app-dialog__rangeSize {
+  white-space: nowrap;
+}
+
+.app-dialog__rangeWhen,
+.app-dialog__rangeNote {
+  margin: var(--sp-xs) 0 0;
+}
+
 /* Upload Logs: the uploader's note (what went wrong, the moment), WIP-FR log receiver only. */
 .app-dialog__reason {
   display: grid;

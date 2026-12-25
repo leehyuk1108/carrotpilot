@@ -5,6 +5,9 @@
 // they become one line of seconds from the start of the drive. Everything in this file is arithmetic.
 
 export const SCENE_HALF_S = 30;
+// The minutes whose logs go with a scene (user request 2026-12-25): what led to a problem is before it.
+export const SEND_BEFORE = 5;
+export const SEND_AFTER = 1;
 export const LEAD_IN_S = 2;            // a jump to an alert starts a little before it
 // What marks are filed under, the gravest first.
 export const GROUPS = Object.freeze(["critical", "warn", "brake", "cruise", "bookmark", "info"]);
@@ -138,6 +141,11 @@ export function sceneAround(drive, time, half = SCENE_HALF_S) {
     offset,
     segments: pair.map((part) => part.segment),
   };
+}
+
+// The minutes to send for a scene, those still on the comma: a deleted one in between does not cut off the ones before it.
+export function minutesToSend(drive, item, before = SEND_BEFORE, after = SEND_AFTER) {
+  return drive.segments.filter(({ index }) => index >= item.index - before && index <= item.index + after);
 }
 
 export function countGroups(events) {

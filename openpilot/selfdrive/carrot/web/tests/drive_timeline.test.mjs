@@ -11,6 +11,7 @@ import {
   eventGroup,
   formatElapsed,
   locate,
+  minutesToSend,
   momentAt,
   neighbourEvent,
   sceneAround,
@@ -106,6 +107,16 @@ test("a scene stops where the drive or its recordings do, and still sends two mi
   assert.deepEqual(scene(118), [88, 120, ["r--0", "r--1"]]);
   assert.deepEqual(scene(180), [150, 180, ["r--3"]]);                  // its neighbours are deleted
   assert.equal(sceneAround(drive(), 0), null);
+});
+
+test("a scene is sent with the five minutes before it and the one after it, as far as they are on the comma", () => {
+  const sent = (built, index) => minutesToSend(built, built.segments.find((item) => item.index === index)).map((item) => item.index);
+  const long = drive(...Array.from({ length: 12 }, (_, index) => segment(index)));
+  assert.deepEqual(sent(long, 7), [2, 3, 4, 5, 6, 7, 8]);
+  assert.deepEqual(sent(long, 0), [0, 1]);
+  assert.deepEqual(sent(long, 11), [6, 7, 8, 9, 10, 11]);
+  const holes = drive(segment(1), segment(2), segment(4), segment(7), segment(9));
+  assert.deepEqual(sent(holes, 7), [2, 4, 7]);                          // a deleted minute does not cut off those before it
 });
 
 test("marks are filed by how grave they are", () => {

@@ -94,6 +94,10 @@ async def request_upload_segments(request: web.Request) -> tuple[list[str], bool
   include_all_files = body.get("includeAllFiles", False)
   if not isinstance(include_all_files, bool):
     raise web.HTTPBadRequest(text="includeAllFiles must be a boolean")
+  # A whole drive is not refused for one minute that is still recording, was deleted or holds no log: those are left out.
+  skip_unready = body.get("skipUnready", False)
+  if not isinstance(skip_unready, bool):
+    raise web.HTTPBadRequest(text="skipUnready must be a boolean")
   segments = body.get("segments")
   if not isinstance(segments, list):
     one = body.get("segment")
@@ -104,9 +108,9 @@ async def request_upload_segments(request: web.Request) -> tuple[list[str], bool
   incomplete = await asyncio.to_thread(
     lambda: [segment for segment in segments if not segment_is_complete(segment)]
   )
-  if incomplete:
+  if incomplete and (not skip_unready or len(incomplete) == len(segments)):
     raise web.HTTPConflict(text=f"segment is still recording or incomplete: {incomplete[0]}")
-  return segments, include_all_files
+  return [segment for segment in segments if segment not in incomplete], include_all_files
 
 
 async def request_upload_reason(request: web.Request, segments: list[str]) -> dict[str, str]:

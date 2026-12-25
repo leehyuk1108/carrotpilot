@@ -58,13 +58,16 @@ One drive is one card, and the line on the card marks where alerts and hard brak
 1. Find the drive card with the date and time of the event.
 2. Tap a mark on the line (red critical, yellow warning, purple hard brake) or the play button.
 3. Watch, and stop at the scene that matters. You can also drag along the line or tap the entry of that time in the list.
-4. Press `Send this scene`. It uploads the two segments that hold the 30 s before and the 30 s after the scene.
-5. In the confirmation dialog, review the time range, file count and total size.
+4. Press `Send this scene`.
+5. Pick what to send, and check the size next to it and the time range below.
+   - `This scene` (picked at first): the minute of the scene, the five before it and the one after it. That is 7 minutes, about 80 MB. The cause is usually before the problem, so more of what came before is sent.
+   - `The whole drive`: an hour and a half is about 1 GB, so better over Wi-Fi. Pick it for a problem that kept coming back, or when you do not know when it began. It holds the whole way you drove, from start to end, so it can show where you live.
+   - On a short drive, or where the earlier segments are already deleted, only what is left is sent. If `This scene` would cover the whole drive, there is nothing to pick and all of it is sent.
 6. Start the upload and keep the device online until it completes. You can cancel from the progress dialog if necessary.
 
-To send more, use the `⋮` menu of the card or the player. `Send this whole drive` uploads all of it (a long drive is large). `Show minute by minute` lists the segments with checkboxes, Select all, range selection (`1`, `1-3`, or `1, 3-5`) and `Upload selected`. `Replay` in a segment's menu shows it with recorded driving data.
+`Send this whole drive` is also in the `⋮` menu of the card and the player. From the player, the paused moment goes with it. To send only the segments you pick, `Show minute by minute` lists the segments with checkboxes, Select all, range selection (`1`, `1-3`, or `1, 3-5`) and `Upload selected`. `Replay` in a segment's menu shows it with recorded driving data.
 
-A segment that is still recording or has not been finalized cannot be uploaded. If a newly completed segment is not visible, wait briefly. While the Logs page is active, it silently checks for updates about every 10 seconds.
+A segment that is still recording or has not been finalized cannot be uploaded. `This scene` and `The whole drive` leave such segments out, send the rest, and say in the dialog how many minutes are left out. If a newly completed segment is not visible, wait briefly. While the Logs page is active, it silently checks for updates about every 10 seconds.
 
 ## Say what went wrong in the upload dialog
 
@@ -72,7 +75,7 @@ When the upload server is the WIP-FR default (the branch maintainer's receiver),
 
 - Problem buttons: press any of `Steering`, `Braking`, `Acceleration`, `Disengage / alert`, `Navdy`, `Screen`, `Other`. You can pick several; press again to unpick.
 - One line: up to 300 characters, for example `braked late at low speed`.
-- Problem moment: when you press `Send this scene` in the player, `Send the paused moment as when it happened` is ticked. The paused moment's clock time and its place in the clip (for example `19:48:12 (0:12 into the clip)`) are sent along. Untick it to leave it out.
+- Problem moment: when you press `Send this scene`, or `Send this whole drive` in the `⋮` menu of the player, `Send the paused moment as when it happened` is ticked. The paused moment's clock time and its place in the clip (for example `19:48:12 (0:12 into the clip)`) are sent along. Untick it to leave it out.
 
 The note travels with the logs to the maintainer's receiver only and appears in its upload notice. When uploading to the Carrot server or another server you set yourself, the section is not shown and nothing is sent. Do not write personal details or contact information.
 

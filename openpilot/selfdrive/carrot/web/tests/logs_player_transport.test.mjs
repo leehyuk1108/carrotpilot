@@ -77,12 +77,12 @@ test("screen-record player moves to the recording before and after", () => {
   assert.match(screenrecord, /onNext:\s*next/);
 });
 
-test("sending the scene on screen sends its two minutes, says which moment, and shows progress and the result", () => {
+test("sending the scene on screen asks how much of the drive to send, says which moment, and shows progress and the result", () => {
   const dashcam = read("src/features/logs/dashcam.js");
   const send = dashcam.match(/function sendDashcamScene[\s\S]*?\n}\n/)?.[0] || "";
 
-  assert.match(send, /uploadDashcamSegments\(scene\.segments,/);
-  assert.match(send, /sceneLabel:\s*dashcamSceneRange\(scene\)/);
+  assert.match(send, /minutesToSend\(drive, item\)/);
+  assert.match(send, /uploadDashcamSegments\(\[\], \{\s*ranges,/);
   assert.match(send, /problemAt:\s*uploadProblemAt\(item\.segment, scene\.playedAt/);
   assert.doesNotMatch(send, /showProgress|showResult/);
   assert.match(dashcam, /onSend:\s*sendDashcamScene/);
@@ -95,8 +95,7 @@ test("dashcam upload confirmation stays compact and uses an explicit send action
   const dialog = read("src/ui/components/dialog/dialog.js");
   const dialogStyle = read("src/ui/components/dialog/style.css");
 
-  assert.match(dashcam, /\+ dashcamUploadConfirmHtml\(uploadStats\) \+ reasonHtml/);
-  assert.match(dashcam, /drive-send__scene">\$\{escapeHtml\(options\.sceneLabel\)\}/);
+  assert.match(dashcam, /\? uploadRangesHtml\(ranges, range\.id[\s\S]{0,40}: dashcamUploadConfirmHtml\(range\.stats\)/);
   assert.match(dashcam, /upload_segment_count/);
   assert.match(dashcam, /upload_kind_count/);
   assert.match(dashcam, /confirmLabel:\s*getUIText\("upload_send",\s*"Send"\)/);

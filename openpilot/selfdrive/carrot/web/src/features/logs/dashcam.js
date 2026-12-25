@@ -23,8 +23,9 @@ import {
 } from "./upload_progress.js";
 import { dashcamUploadStats } from "./upload_summary.js";
 import { bindUploadReasonForm, uploadProblemAt, uploadReasonFormHtml } from "./upload_reason.js";
+import { bindUploadRanges, uploadRangeInfoHtml, uploadRangesHtml } from "./upload_range.js";
 import { openClipShareSheet, scenePlace } from "./share_clip.js";
-import { epochAt, formatElapsed, momentAt, timeIn } from "./drive_timeline.js";
+import { epochAt, formatElapsed, minutesToSend, momentAt, timeIn } from "./drive_timeline.js";
 import { clockLabel, dayLabel, driveCountsHtml, driveLineHtml, lengthLabel, pendingText } from "./drive_view.js";
 import { MARK_REACH_PX, openDrivePlayer } from "./drive_player.js";
 import { createTimelineFeed } from "./timeline_feed.js";
@@ -48,6 +49,7 @@ const DASHCAM_UPLOAD_POLL_INTERVAL_MS = 160;
 const DASHCAM_UPLOAD_PROGRESS_MIN_VISIBLE_MS = 800;
 const DASHCAM_UPLOAD_PROGRESS_FINISH_HOLD_MS = 240;
 const DASHCAM_UPLOAD_RESULT_VISIBLE_LIMIT = 5;
+const DASHCAM_WHOLE_DRIVE_NOTE = "It holds the whole way you drove, from start to end, so it can show where you live. If it is large, send it over Wi-Fi.";
 const DASHCAM_SCENE_SHARE_SECONDS = 60;
 const DASHCAM_VIDEO_LENGTH_WAIT_MS = 15000;
 let dashcamUploadActiveJobId = null;
@@ -1196,12 +1198,37 @@ function dashcamSceneRange(scene, start = scene.start, end = scene.end) {
     : `${formatElapsed(start, scene.drive.duration)} – ${formatElapsed(end, scene.drive.duration)}`;
 }
 
-// The logs of the (at most two) minutes that hold the 30 s on both sides of the moment on screen, with that moment.
-function sendDashcamScene(scene) {
-  const { item } = scene;
+// When the minutes were driven. The last one's end is counted from its own start: where the next minute was deleted, a
+// look at the drive's line would give the start of the one after it.
+function dashcamMinutesLabel(items) {
+  const [first, last] = [items[0], items[items.length - 1]];
+  return first.epoch > 0 && last.epoch > 0
+    ? `${dayLabel(first.epoch)} ${clockLabel(first.epoch)} – ${clockLabel(last.epoch + last.duration)}`
+    : `${formatElapsed(first.start, last.end)} – ${formatElapsed(last.end)}`;
+}
+
+// The logs around the moment on screen, or of the whole drive: the dialog asks which. Both go with that moment.
+function sendDashcamScene(scene, range = "scene") {
+  const { item, drive } = scene;
   const time = item.endEpoch > 0 && scene.length > 0 ? { endEpoch: item.endEpoch } : item.epoch > 0 ? { startEpoch: item.epoch } : null;
-  return uploadDashcamSegments(scene.segments, {
-    sceneLabel: dashcamSceneRange(scene),
+  const near = minutesToSend(drive, item);
+  const choice = (id, title, detail, items, notes = []) => ({
+    id, title, detail, notes, label: dashcamMinutesLabel(items), segments: items.map((part) => part.segment),
+  });
+  const ranges = [choice("drive", getUIText("upload_range_drive", "The whole drive"), lengthLabel(drive.duration), drive.segments,
+    [getUIText("upload_range_drive_note", DASHCAM_WHOLE_DRIVE_NOTE)])];
+  if (drive.segments.length > near.length) {          // on a short drive the scene's minutes are the whole drive
+    ranges.unshift(choice("scene", getUIText("upload_range_scene", "This scene"),
+      getUIText("upload_range_around", "{count} min ({before} before, {after} after)", {
+        count: near.length,
+        before: near.filter(({ index }) => index < item.index).length,
+        after: near.filter(({ index }) => index > item.index).length,
+      }), near));
+  }
+  return uploadDashcamSegments([], {
+    ranges,
+    range,
+    skipUnready: true,
     problemAt: uploadProblemAt(item.segment, scene.playedAt, scene.length || item.duration, time),
   });
 }
@@ -1644,7 +1671,14 @@ async function uploadDashcamSegments(segments, options = {}) {
     return;
   }
 
-  const targets = Array.from(new Set(segments || [])).filter(Boolean);
+  // A scene offers two ranges, anything else is one. The size of all of them is asked at once.
+  const ranges = (options.ranges?.length ? options.ranges : [{ segments, notes: options.notes || [] }])
+    .map((item) => ({ ...item, targets: Array.from(new Set(item.segments || [])).filter(Boolean) }));
+  let range = ranges.find((item) => item.id === options.range) || ranges[0];
+  let problemAt = options.problemAt || null;
+  let targets = Array.from(new Set(ranges.flatMap((item) => item.targets)));
+  // Minutes the comma has not finished, or that hold no log, are left out instead of refusing the whole drive for one.
+  const skipping = options.skipUnready === true ? { skipUnready: true } : {};
   if (!targets.length) {
     showAppToast(getUIText("no_selected_segments", "No segments selected."), { tone: "error" });
     return;
@@ -1662,7 +1696,7 @@ async function uploadDashcamSegments(segments, options = {}) {
   if (options.confirm !== false) {
     let reasonSupported = false;
     // A scene is always sent as the player offers it; which files to send is asked only for segments picked by hand.
-    const scope = options.sceneLabel ? "default" : await openAppDialog({
+    const scope = options.ranges?.length ? "default" : await openAppDialog({
       mode: "choice",
       title: getUIText("log_upload", "Upload Logs"),
       message: getUIText("upload_scope_help", "Choose which files to send. All files includes ecamera, fcamera and other files in the selected folders, and may take longer."),
@@ -1675,11 +1709,28 @@ async function uploadDashcamSegments(segments, options = {}) {
     if (scope !== "default" && scope !== "all") return;
     includeAllFiles = scope === "all";
     try {
-      const summary = await postJson("/api/dashcam/upload/summary", { segments: targets, includeAllFiles });
-      if (!Array.isArray(summary?.summaries) || summary.summaries.length !== targets.length) {
+      const summary = await postJson("/api/dashcam/upload/summary", { segments: targets, includeAllFiles, ...skipping });
+      const found = summary?.summaries;
+      if (!Array.isArray(found) || !found.length || (!options.skipUnready && found.length !== targets.length)) {
         throw new Error(getUIText("upload_summary_unavailable", "Upload information is unavailable."));
       }
-      uploadStats = dashcamUploadStats(summary.summaries);
+      if (options.skipUnready && problemAt && !found.some((item) => item.segment === problemAt.segment)) {
+        if (options.range !== "drive") throw new Error(getUIText("upload_scene_not_ready", "This minute is not finished recording yet, or holds no log."));
+        problemAt = null;                     // the whole drive still goes, without a moment that is not in it
+        ranges.splice(0, ranges.length, range);
+      }
+      ranges.forEach((item) => {
+        const asked = item.targets.length;
+        const files = options.skipUnready ? item.targets.map((name) => found.find(({ segment }) => segment === name)).filter(Boolean) : found;
+        const skipped = asked - files.length;
+        if (options.skipUnready) item.targets = files.map(({ segment }) => segment);   // in the order they were driven
+        item.stats = dashcamUploadStats(files);
+        item.size = item.stats.bytes > 0 ? formatLogBytes(item.stats.bytes) : getUIText("upload_size_unknown", "size unknown");
+        if (skipped > 0) {
+          item.notes = [...item.notes, getUIText("upload_range_skipped",
+            "{count} min that are not finished or hold no log are left out.", { count: skipped })];
+        }
+      });
       reasonSupported = summary.reasonSupported === true;
     } catch (error) {
       showAppToast(`${getUIText("log_upload", "Upload Logs")} ${getUIText("error", "Error")}: ${error?.message || error}`, {
@@ -1688,7 +1739,6 @@ async function uploadDashcamSegments(segments, options = {}) {
       });
       return;
     }
-    const problemAt = options.problemAt || null;
     const reasonHtml = reasonSupported
       ? uploadReasonFormHtml({
         at: problemAt,
@@ -1700,18 +1750,26 @@ async function uploadDashcamSegments(segments, options = {}) {
     const confirmed = appConfirm("", {
       title: getUIText("log_upload", "Upload Logs"),
       html: true,
-      messageHtml: (options.sceneLabel ? `<p class="drive-send__scene">${escapeHtml(options.sceneLabel)}</p>` : "")
-        + dashcamUploadConfirmHtml(uploadStats) + reasonHtml,
+      messageHtml: (ranges.length > 1
+        ? uploadRangesHtml(ranges, range.id, { escapeHtml, getUIText })
+        : dashcamUploadConfirmHtml(range.stats) + (range.label || range.notes.length ? uploadRangeInfoHtml(range, { escapeHtml }) : ""))
+        + reasonHtml,
       confirmLabel: getUIText("upload_send", "Send"),
     });
     // The dialog body is filled synchronously, so the form can be wired before anyone touches it.
+    const readRange = ranges.length > 1
+      ? bindUploadRanges(document.getElementById("appDialogBody"), ranges, range.id, { escapeHtml })
+      : () => range.id;
     const readReason = reasonSupported
       ? bindUploadReasonForm(document.getElementById("appDialogBody"), problemAt)
       : () => null;
     const ok = await confirmed;
     if (!ok) return;
     reason = readReason();
+    range = ranges.find((item) => item.id === readRange()) || range;
+    uploadStats = range.stats;
   }
+  targets = range.targets;
   const silentProgress = {
     setCancelHandler() {},
     setCanceling() {},
@@ -1760,6 +1818,7 @@ async function uploadDashcamSegments(segments, options = {}) {
     const started = await postJson("/api/dashcam/upload/start", {
       segments: targets,
       includeAllFiles,
+      ...skipping,
       ...(reason ? { reason } : {}),
     });
     jobId = started.job_id;
@@ -2108,7 +2167,13 @@ async function showDashcamRouteMenu(route, { scene = null, closePlayer = null } 
     closePlayer?.();
     await openRouteSummary(route);
   } else if (selected === "upload_all") {
-    await uploadDashcamSegments(mergeDashcamSegments(await fetchAllDashcamSegmentNames(route), [], "asc"));
+    if (scene) await sendDashcamScene(scene, "drive");
+    else {
+      await uploadDashcamSegments(mergeDashcamSegments(await fetchAllDashcamSegmentNames(route), [], "asc"), {
+        skipUnready: true,
+        notes: [getUIText("upload_range_drive_note", DASHCAM_WHOLE_DRIVE_NOTE)],
+      });
+    }
   } else if (selected === "minute") {
     await showDashcamSegmentMenu(route, scene.item.segment, { closePlayer });
   } else if (selected === "minutes") {

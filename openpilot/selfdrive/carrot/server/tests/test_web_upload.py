@@ -43,6 +43,28 @@ def test_dashcam_upload_request_rejects_non_boolean_scope(value):
     asyncio.run(routes.request_upload_segments(Request()))
 
 
+def test_dashcam_upload_leaves_out_unready_minutes_only_when_asked(monkeypatch):
+  def ask(**body):
+    class Request:
+      async def json(self):
+        return body
+    return asyncio.run(routes.request_upload_segments(Request()))
+
+  names = [f"route--{i}" for i in range(4)]
+  ready = {"route--0", "route--2"}
+  monkeypatch.setattr(routes, "segment_is_complete", lambda segment: segment in ready)
+  assert ask(segments=names, skipUnready=True) == (["route--0", "route--2"], False)
+  assert ask(segments=["route--2"]) == (["route--2"], False)
+  for body in ({"segments": names}, {"segments": names, "skipUnready": False}, {"segments": ["route--1", "route--3"], "skipUnready": True}):
+    with pytest.raises(web.HTTPConflict) as refused:
+      ask(**body)
+    assert refused.value.text == "segment is still recording or incomplete: route--1"
+  for value in ("true", 1, None, []):
+    with pytest.raises(web.HTTPBadRequest) as refused:
+      ask(segments=names, skipUnready=value)
+    assert refused.value.text == "skipUnready must be a boolean"
+
+
 @pytest.mark.parametrize("include_all_files", [False, True])
 def test_dashcam_upload_endpoints_preserve_scope(monkeypatch, tmp_path, include_all_files):
   class Request:

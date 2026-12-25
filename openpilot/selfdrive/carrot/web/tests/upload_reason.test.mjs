@@ -126,6 +126,7 @@ async function runUpload({ reasonSupported, note = null, problemAt = null }) {
     appConfirm: async (_message, options) => { confirms.push(options.messageHtml); return true; },
     dashcamUploadConfirmHtml: () => "summary",
     dashcamUploadStats,
+    formatLogBytes: String,
     dashcamDateParts: () => ({ time: "19:48:12" }),
     uploadReasonFormHtml,
     bindUploadReasonForm: (root, at) => { assert.equal(root, "dialog-body"); assert.deepEqual(at, problemAt); return () => note; },

@@ -23,6 +23,7 @@ async function runUpload(scope, confirm = true) {
     appConfirm: async () => confirm,
     dashcamUploadConfirmHtml: (stats) => { summaries.push(stats); return "summary"; },
     dashcamUploadStats,
+    formatLogBytes: String,
     postJson: async (url, body) => {
       requests.push({ url, ...body });
       if (url.endsWith("/summary")) return { summaries: [{

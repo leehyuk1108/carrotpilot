@@ -30,7 +30,8 @@ def is_private_web_setting(key) -> bool:
 # results[].remotePath, shareText, the job log, webComplete/discord answers and raw exception text. A remote page
 # gets an explicit allow-list of fields instead, and errors only when they are one of the route's own fixed messages.
 _UPLOAD_SAFE_ERRORS = frozenset({
-  "invalid upload request", "includeAllFiles must be a boolean", "missing segments", "upload already running",
+  "invalid upload request", "includeAllFiles must be a boolean", "skipUnready must be a boolean", "missing segments",
+  "upload already running",
   "job not found", "missing job id", "upload canceled", "upload task canceled before completion", "rlog not found",
 })
 _UPLOAD_SAFE_ERROR_RE = re.compile(r"segment is still recording or incomplete: [0-9A-Za-z_-]{1,64}")
