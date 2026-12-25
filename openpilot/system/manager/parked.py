@@ -215,7 +215,8 @@ class CompileNow:
 def ignition_heard(sm) -> bool:
   """A panda says now whether the ignition is on. Without one it reads as off, which is right for jobs on a comma on a desk, but
   no reason to put a Jetson to sleep."""
-  return bool(sm.alive['pandaStates'] and sm.alive['deviceState'] and any(ps.pandaType != log.PandaState.PandaType.unknown for ps in sm['pandaStates']))
+  fresh = all(sm.alive[name] and sm.valid[name] for name in ('pandaStates', 'deviceState'))  # Not valid: a panda did not answer.
+  return bool(fresh and any(ps.pandaType != log.PandaState.PandaType.unknown for ps in sm['pandaStates']))
 
 
 def publish(started: bool, ignition: bool, parked: bool, known: bool = True, path: str | None = None,

@@ -41,7 +41,7 @@ ACTIVE_HOST = None
 SESSION_DETACHED = False
 NAP = None
 SLEPT = False  # nothing was plugged out since the Jetson slept
-STATE = None  # what was published last
+STATE = None  # what was published last, or 'building' while the Jetson works on a model
 CLEANUP_RETRY = 5.  # s
 SENSORS_KEPT = 10.  # s
 log = logging.getLogger('carrot.jetlink')
@@ -159,7 +159,8 @@ def _role_attached():
 
 def publish(status, spec=None, **extra):
   global STATE
-  STATE = status
+  stage = (extra.get('preparation') or {}).get('stage')
+  STATE = 'building' if status == 'loading' and stage in ('upload', 'patch', 'parse', 'build', 'load', 'warmup') else status
   if NAP is not None and NAP.why:
     extra['nap'] = NAP.why  # why the Jetson cannot sleep
   if SLEPT:
@@ -724,9 +725,8 @@ def main():
 def sit_out(nap):
   """Off the USB until the Jetson is needed: (owner, cable, cleanup error) for the next session. All but the signal on the bus is ready."""
   global SLEPT, SESSION_DETACHED
-  if not nap.leave():
-    return None, None, None
-  owner, SLEPT, noted = None, True, -1.
+  nap.leave()
+  SLEPT, noted, error = True, -1., None
 
   def note(state='waiting', stage='nap', always=True):
     nonlocal noted
@@ -734,32 +734,37 @@ def sit_out(nap):
       noted = time.monotonic()
       publish(state, peer=None, preparation={'stage': stage, 'message': 'The Jetson sleeps' if stage == 'nap' else 'The Jetson wakes up'})
 
-  try:
-    note()
-    setup_gadget('auto')
-    owner = CarrotTransport('/dev/ffs-jetlink')
-    owner.gadget = GADGET
-    while nap.asleep:
-      note(always=False)
-      time.sleep(.02)
-    if nap.lost:
-      SLEPT = False
-      return None, None, close_resources(owner)
-    note('connecting', 'wake')
-    cable, took = come_back(nap, owner, MobileCable, next(Path('/sys/class/udc').iterdir()).name, _role_attached,
-                            lambda: note('connecting', 'wake', always=False))
-    if took is None:
-      nap.gone()
-      SLEPT, SESSION_DETACHED = False, True  # The next one is met from the beginning.
-    log.warning('Jetson nap over: on its USB after %s s', took and round(took, 2))
-    return owner, cable, None
-  except Exception:
-    log.exception('Jetson nap')
-    while nap.asleep:
+  for _ in range(2):  # Once more after a failure: the way of any other session signals only once.
+    try:
+      owner = None
       note()
-      time.sleep(.2)
-    SLEPT = not nap.lost
-    return None, None, close_resources(owner)
+      setup_gadget('auto')
+      owner = CarrotTransport('/dev/ffs-jetlink')
+      owner.gadget = GADGET
+      while nap.asleep:
+        note(always=False)
+        time.sleep(.02)
+      if nap.lost:
+        SLEPT = False
+        return None, None, close_resources(owner)
+      note('connecting', 'wake')
+      cable, took = come_back(nap, owner, MobileCable, next(Path('/sys/class/udc').iterdir()).name, _role_attached,
+                              lambda: note('connecting', 'wake', always=False))
+      if took is None:
+        nap.gone()
+        SLEPT, SESSION_DETACHED = False, True  # The next one is met from the beginning.
+      log.warning('Jetson nap over: on its USB after %s s', took and round(took, 2))
+      return owner, cable, None
+    except Exception:
+      log.exception('Jetson nap')
+      error = close_resources(owner)
+      while nap.asleep:
+        note()
+        time.sleep(.2)
+      SLEPT = not nap.lost
+      if error or nap.lost:
+        break
+  return None, None, error
 
 
 def close_one(resource):

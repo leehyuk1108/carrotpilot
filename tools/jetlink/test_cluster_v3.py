@@ -395,9 +395,11 @@ def test_the_renderer_is_ready_before_the_data(panel):
   assert '"scale": 2' in panel.module.RENDERER.read_text()
 
 
-@pytest.mark.parametrize('woken', [True, False])
-def test_the_welcome_after_a_sleep_does_not_wait_for_the_drive_before(panel, monkeypatch, tmp_path, woken):
-  """For three minutes after a drive an open door is taken for the driver who leaves. One who has locked the car has left."""
+@pytest.mark.parametrize('woken,doors,held_times', [(True, [False, True, True], 2), (False, [False, True, True], 0), (True, [None, None, True, True, True], 1),
+                                                    (True, [None, False, False, False], 1)])
+def test_the_welcome_after_a_sleep_does_not_wait_for_the_drive_before(panel, monkeypatch, tmp_path, woken, doors, held_times):
+  """For three minutes after a drive an open door is taken for the driver who leaves. One who has locked the car has left. And the
+  first data after the sleep, if there is none from before, may come later than the driver's hand to the door."""
   from types import SimpleNamespace
   module, screens, quiet, held = panel.module, panel.screens, [999.], []
   monkeypatch.setattr(module, 'RUN', tmp_path)
@@ -405,8 +407,10 @@ def test_the_welcome_after_a_sleep_does_not_wait_for_the_drive_before(panel, mon
   (tmp_path / 'WOKEN').touch()
   values = {'ClusterHud': 1, 'ClusterHudDisplayMode': 3, 'ClusterHudFps': 30}
   monkeypatch.setattr(module, 'Params', lambda: SimpleNamespace(get_int=lambda key: values.get(key, 0), get_bool=lambda key: False))
-  doors = iter([False, True, True])
-  monkeypatch.setattr(module, 'current', lambda: {'door': next(doors)})
+  doors, now = iter(doors), [100.]
+  monkeypatch.setattr(module, 'current', lambda: {} if (door := next(doors)) is None else {'door': door})
+  monkeypatch.setattr(module, 'recent', dict)
+  monkeypatch.setattr(module.time, 'monotonic', lambda: now[0], raising=False)
   told = iter([woken])
   monkeypatch.setattr(module, 'woken', lambda: next(told, False))
   for name, value in {'read_quiet': lambda: quiet[-1] > 5., 'write_quiet': quiet.append, 'read_hold': lambda: None, 'WELCOME_S': 9.,
@@ -415,10 +419,10 @@ def test_the_welcome_after_a_sleep_does_not_wait_for_the_drive_before(panel, mon
   allowed = iter([False, False, True])
   cluster = SimpleNamespace(ClusterHudOutputGateParamReader=lambda: SimpleNamespace(allowed=lambda: next(allowed)), warm_up=lambda: None,
                             product_id_for_hud_mode=lambda mode: 1, find_supported_usb_product=lambda product: product, main=lambda **_: held.append('main'))
-  monkeypatch.setattr(module.time, 'sleep', lambda seconds: None, raising=False)
+  monkeypatch.setattr(module.time, 'sleep', lambda seconds: now.__setitem__(0, now[0] + 2), raising=False)
   monkeypatch.setattr(sys, 'argv', [])
   module.start(cluster)
-  assert held[-1] == 'main' and (held[0] == (screens.WELCOME, 14.)) is woken and len(held) == (4 if woken else 1)
+  assert held == [(screens.WELCOME, 14.)] * held_times + ['main']
 
 
 def test_a_woken_jetson_goes_by_the_last_word_for_a_while(host, monkeypatch, tmp_path):

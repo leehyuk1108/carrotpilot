@@ -18,7 +18,7 @@ from openpilot.common.swaglog import cloudlog
 
 PROGRAM = Path(__file__).resolve().parents[4] / 'tools/jetlink/jetson_v3/nap.py'
 AGAIN, NEVER = 30., ('platform', 'firmware', 'failed', 'stuck')  # A no is for now, except for these.
-NOT_READY, LOADING = 600., 2000.  # s to wait for a model link that does not get ready, and for one that may be building a model (900 s)
+NOT_READY, LOADING, BUILD = 600., 2000., 1000.  # s to wait for a model link that does not get ready, for its model, and for the Jetson's work on one
 GONE = .3  # s without a Jetson on the cable, which a sleeping one still is. Another one may follow.
 SHORT, VAIN = 120., 3  # s: longer naps without any sleep are worth telling, at once after an error, else after so many in a row
 LATE = 15.  # s after the last word the Jetson soon no longer waits for the comma to leave (LEAVE there)
@@ -53,7 +53,7 @@ def ask(decide):
         process.stdin.flush()
         return json.loads(process.stdout.readline())
       except (OSError, ValueError):
-        return {'ok': True}  # It may have heard it.
+        return {'why': 'error', 'sent': True}  # It may have heard it, but whoever leaves now may leave it awake.
     finally:
       limit.cancel()
       process.kill()
@@ -74,7 +74,7 @@ class Nap:
     self.minutes = minutes or self.setting
     self.asleep, self.left, self.why, self.since, self.next_ask, self.idle_since = False, False, None, None, 0., None
     self.lost, self.missing = False, None  # another Jetson may be on the cable now; since when there is none
-    self.loading_since = None
+    self.loading_since = self.building_since = None
     self.length, self.vain = 0., 0  # s of the last nap; naps in a row without any sleep
     self.read_at, self.value = None, 0
 
@@ -86,7 +86,8 @@ class Nap:
   def step(self):
     minutes = self.minutes()
     if minutes <= 0:
-      self.why = None
+      self.policy.minutes = 0  # Its time begins when it is switched on again.
+      self.why = self.why if self.why == 'failed' else None
       if not self.asleep:
         return  # Off: nothing is read or done beside the setting.
     now = self.clock()
@@ -96,7 +97,7 @@ class Nap:
     if self.policy.awake(minutes):
       if self.asleep and self.left:
         self.over()
-      self.idle_since = self.loading_since = None
+      self.idle_since = self.loading_since = self.building_since = None
       return
     if self.idle_since is None:
       self.idle_since = now
@@ -108,7 +109,8 @@ class Nap:
     except (OSError, ValueError, AttributeError, RuntimeError, subprocess.SubprocessError) as error:
       answer = {'why': 'login', 'error': f'{type(error).__name__}: {error}'[:200]}
     if answer.get('ok') is True and (reason := self.reason() or ('error' if self.late() else None)):
-      answer = {'why': reason}  # The answer took a while.
+      answer = {'why': reason, 'sent': True}  # The answer took a while.
+    if answer.get('sent'):
       try:
         self.stay()
       except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
@@ -125,11 +127,19 @@ class Nap:
     """No model is on its way into the Jetson. One that does not get ready counts only for so long, and so does a link that does not."""
     state, now = self.state(), self.clock()
     if state == 'ready':
-      self.loading_since = None
+      self.loading_since = self.building_since = None
       return True
-    if state == 'loading' and self.loading_since is None:
+    if state != 'building':
+      self.building_since = None
+    elif self.building_since is None:
+      self.building_since = now
+    if self.loading_since is None:
+      if state not in ('loading', 'building'):
+        return now - self.idle_since >= NOT_READY
       self.loading_since = now
-    return now - self.idle_since >= NOT_READY if self.loading_since is None else now - self.loading_since >= LOADING
+    if self.building_since is not None and self.building_since - self.loading_since < LOADING and now - self.building_since < BUILD:
+      return False  # After long downloads, too. Only what began in time, or it would go on forever.
+    return now - self.loading_since >= LOADING
 
   def reason(self):
     """Why it has to stay awake, with everything looked up at this moment, or None."""
@@ -143,9 +153,11 @@ class Nap:
   def decide(self, answer):
     """The Jetson could sleep. The last word, and why not."""
     last, length, self.length = answer.get('last') or {}, self.length, 0.
-    if length > SHORT:
-      self.vain = 0 if last.get('sleeps') else self.vain + 1
-      if self.vain and (last.get('error') or self.vain >= VAIN):
+    if last.get('sleeps'):
+      self.vain = 0
+    elif length > SHORT:
+      self.vain += 1
+      if last.get('error') or self.vain >= VAIN:
         return 'stuck'
     self.since = self.clock()
     return self.reason()
@@ -154,13 +166,11 @@ class Nap:
     return self.clock() - self.since > LATE
 
   def leave(self):
-    """The comma is off the USB. Whether that was in time, else it has to come back at once: the Jetson did not wait."""
+    """The comma is off the USB. If that took too long it comes back at once: the Jetson may not have waited, or may sleep already."""
+    self.left = True
     if self.late():
       cloudlog.error('It took too long to leave the Jetson for its nap')
       self.asleep, self.next_ask = False, self.clock() + NOT_READY
-      return False
-    self.left = True
-    return True
 
   def over(self):
     self.length = self.clock() - self.since
@@ -169,7 +179,8 @@ class Nap:
 
   def gone(self):
     """Its cable was pulled, or its power. The next Jetson is met like any other. One that did not wake is still not tried again."""
-    self.asleep, self.lost, self.idle_since, self.loading_since, self.length, self.vain = False, True, None, None, 0., 0
+    self.asleep, self.lost, self.length, self.vain = False, True, 0., 0
+    self.idle_since = self.loading_since = self.building_since = None
     if self.why != 'failed':
       self.why = None
 

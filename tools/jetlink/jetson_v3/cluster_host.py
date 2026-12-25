@@ -306,12 +306,12 @@ def start(cluster):
   previous_door = None
   waiting = False
   product = cluster.product_id_for_hud_mode(1)
-  woke = -HOLD
+  woke, greet = -HOLD, False
   cluster.warm_up()
   while True:
     if woken():
       event('woken')
-      woke = time.monotonic()
+      woke, greet = time.monotonic(), True
       screens.write_quiet(0)  # It slept, so the driver has left. Whoever opens a door now arrives, also right after a drive.
     data = current() or (recent() if time.monotonic() - woke < HOLD else {})
     if not data or params.get_int('ClusterHud') != 1:
@@ -332,7 +332,9 @@ def start(cluster):
     first = not (RUN / 'boot-seen').exists()
     if first:
       (RUN / 'boot-seen').touch()
-    if first or (door is True and previous_door is False) or time.monotonic() - woke < .5:
+    # After a nap the driver is coming. The door may be open already when the first data arrives, with none from before the nap.
+    if first or (door is True and previous_door is False) or greet:
+      greet = False
       hold = screens.read_hold()
       if (not onroad and params.get_int('ClusterHudDisplayMode') == 3 and not screens.read_quiet()
           and (hold is None or hold[0] == screens.WELCOME)):

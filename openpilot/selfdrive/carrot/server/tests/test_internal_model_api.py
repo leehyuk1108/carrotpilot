@@ -193,7 +193,8 @@ def test_a_model_is_asked_for_ahead_of_time(feature):
   assert call(feature.api_ahead, {"id": "RDF", "wanted": False})[1]["ahead"] == []
 
 
-@pytest.mark.parametrize("body", [{"id": "nope", "wanted": True}, {"id": im.STOCK_ID, "wanted": True}, {"id": "RDF", "wanted": 1}, {"id": "RDF"}, [], ValueError("x")])
+@pytest.mark.parametrize("body", [{"id": "nope", "wanted": True}, {"id": im.STOCK_ID, "wanted": True}, {"id": "RDF", "wanted": 1}, {"id": "RDF"}, [],
+                                  ValueError("x")])
 def test_a_wrong_wish_is_refused(feature, body):
   assert call(feature.api_ahead, body)[0] == 400 and im.ahead() == {}
 

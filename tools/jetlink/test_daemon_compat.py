@@ -185,7 +185,8 @@ def test_daemon_wires_mode_protocol_and_separate_ios_owner(tmp_path, monkeypatch
                           (scenario in ('usb-v2', 'usb-exhausted') and calls.count('hello') < 2)) else (
         phone if mode in ('auto', 'ios') else owner)
       assert transport is expected
-      assert transport.protocol_version == (2 if transport is owner and calls.count('hello') == 1 and scenario not in ('usb-cable-late', 'switch-replug') else 3)
+      first = transport is owner and calls.count('hello') == 1
+      assert transport.protocol_version == (2 if first and scenario not in ('usb-cable-late', 'switch-replug') else 3)
       self.t = transport
     def hello(self, timeout=None):
       calls.append('hello')

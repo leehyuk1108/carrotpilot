@@ -32,10 +32,10 @@ STATE = Path('/sys/power/state')
 COMMA, PANEL = ('1209', '0001'), '1cbe'
 FIRMWARE = (36, 4, 3)  # Older ones fall asleep again 6 s after waking.
 WORD, LEAVE, IDLE = 10, 20, 20  # s for the comma's last word, for it to go off the bus, and for the USB to become idle
-ALARM, LOOK = 1800, 10  # s: in case the comma's signal did not wake it, look for the comma every half hour
+ALARM, LOOK, SOON = 1800, 10, 5  # s: in case the comma's signal did not wake it, look for the comma every half hour
 BACK = 40  # s for the comma to show up after something else than the alarm woke this Jetson
 TRIES, PAUSE, REST = 3, 20, 600  # After three failures it tries again every ten minutes.
-OTHERS = {}  # alarms that were set before
+MINE, OTHERS = {}, {}  # alarms: set here, and by somebody else
 
 
 class Refused(Exception):
@@ -194,29 +194,33 @@ def alarms():
 
 
 def set_alarm(seconds):
-  """Every clock's own time at the alarm. 0: none"""
+  """Every clock's own time at its alarm. One of somebody else, also a new one, stays and counts if it comes first. 0: only theirs."""
   set_at = {}
   for clock in CLOCKS.glob('rtc*'):
     try:
+      now, found = int(read(clock / 'since_epoch')), read(clock / 'wakealarm')
+      if found.isdigit() and int(found) not in (0, MINE.get(clock)):
+        OTHERS[clock] = int(found)
+      at = min((at for at in (now + seconds, OTHERS.get(clock, 0)) if at > now), default=0)
       write(clock / 'wakealarm', '0')
-      if seconds:
-        now, other = int(read(clock / 'since_epoch')), OTHERS.get(clock, 0)
-        at = min(now + seconds, other) if other > now else now + seconds
+      if at:
         write(clock / 'wakealarm', str(at))
-        set_at[clock] = at
+        MINE[clock] = set_at[clock] = at
     except (OSError, ValueError):
       continue
   return set_at
 
 
-def suspend():
+def suspend(back):
   """Returns whether the alarm ended it, None if it did not begin, and the seconds asleep."""
+  os.sync()  # This can take seconds.
+  if busy() or back():
+    return None, 0.
   mine = set_alarm(ALARM)
   if not mine:
     raise OSError('no clock to wake it')
-  os.sync()  # This can take seconds.
-  if busy() or comma():
-    return None, 0.
+  if any(at - int(read(clock / 'since_epoch') or 0) < SOON for clock, at in mine.items()):
+    return None, 0.  # Somebody else's goes off now, and would leave none for the time asleep.
   asleep = time.clock_gettime(time.CLOCK_BOOTTIME) - time.monotonic()
   write(STATE, 'mem')
   woke = time.clock_gettime(time.CLOCK_BOOTTIME)
@@ -230,26 +234,35 @@ def suspend():
 def nap(note):
   if not until(lambda: not comma(), LEAVE):
     return 'comma stayed'
+  seen = False
+
+  def back():
+    """Once is enough: it wants this Jetson awake, and may be off the bus for a moment to try again."""
+    nonlocal seen
+    seen = seen or comma()
+    return seen
+
   end_receiver()
   failures = 0
-  while not comma():
+  while not back():
     if busy():
-      until(comma, PAUSE)
+      until(back, PAUSE)
       continue
     try:
-      if not until(lambda: comma() or idle(), IDLE):
+      if not until(lambda: back() or idle(), IDLE):
         raise OSError('USB in use: ' + ' '.join(f"{entry.name}={read(entry / 'product')}" for entry in devices()))
-      alarm, seconds = suspend()
+      alarm, seconds = suspend(back)
     except OSError as error:
       failures += 1
       note(error=str(error)[:200])
-      until(comma, PAUSE if failures < TRIES else REST)
+      until(back, PAUSE if failures < TRIES else REST)
       continue
     if alarm is None:
+      until(back, 1)
       continue
     failures = 0
     note(sleeps=1, asleep=seconds, alarms=int(alarm))
-    until(comma, LOOK if alarm else BACK)
+    until(back, LOOK if alarm else BACK)
   return 'comma back'
 
 
@@ -263,7 +276,6 @@ def sleep():
 
   note()
   signal.signal(signal.SIGTERM, lambda *_: sys.exit())  # stay(): what follows is undone.
-  OTHERS.update(alarms())
   # By default the kernel keeps every device but a hub awake.
   kept = [entry / 'power/control' for entry in devices() if read(entry / 'idVendor') != COMMA[0] and read(entry / 'power/control') == 'on']
   for path in kept:
@@ -275,11 +287,6 @@ def sleep():
     note(end=nap(note))
   finally:
     set_alarm(0)
-    for clock, at in OTHERS.items():
-      try:
-        write(clock / 'wakealarm', str(at))
-      except OSError:  # over
-        pass
     for path in kept:
       try:
         write(path, 'on')
