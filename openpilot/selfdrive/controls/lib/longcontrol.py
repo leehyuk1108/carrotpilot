@@ -304,6 +304,12 @@ class LongControl:
     if self.bolt_camera_long:
       self._update_bolt_start(prev_long_control_state, CS, long_plan, radarState)
 
+    if self.creep_start is not None and self.creep_start.active and should_stop and CS.vEgoRaw < 0.0 and \
+       self.long_control_state == LongCtrlState.pid:
+      # pid keeps a stop while aEgo is under the stopping accel, which rolling back faster and faster is as well: a second
+      # without gas and brake (Codex 2026-12-25 T1)
+      self.long_control_state = LongCtrlState.stopping
+
     if self.start_needs_plan:
       self._update_start_waits_for_plan(prev_long_control_state, CS.vEgo, a_target_ff)
 

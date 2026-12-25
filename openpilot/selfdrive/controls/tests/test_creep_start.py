@@ -165,14 +165,15 @@ def test_rolling_back_ends_the_wait_after_engaging_at_a_stop(control):
 
 @pytest.mark.parametrize('plan', [0., 0.2])
 def test_no_gas_for_a_stop_that_pid_still_holds(control, plan):
-  """Codex review S1: pid stays while the car slows harder than the stop asks 4 m behind the lead, and the roll-back's gas
-  pressed the pedal four times over shouldStop."""
-  lc = stopped(control(kp=1.))
+  """Codex reviews S1, T1: pid stays while the car slows harder than the stop asks 4 m behind the lead. The roll-back's gas
+  pressed the pedal four times over shouldStop there, and without the gas nothing held the car for a second."""
+  lc, queue = stopped(control(kp=1.)), dict(v_target=0., a_ego=-0.8, d=6., vl=0.6)
   step(lc, 0.22, v=0.45, n=20, **NEAR)
   assert lc.long_control_state == LongCtrlState.pid
-  assert step(lc, plan, v=-0.12, v_target=0., a_ego=-0.8, stop=True, d=6., vl=0.6, n=20) == [0.] * 20
-  assert lc.long_control_state == LongCtrlState.pid
-  assert step(lc, plan, v=-0.12, v_target=0., a_ego=-0.8, d=6., vl=0.6)[0] == pytest.approx(RAMP_START)
+  assert max(step(lc, plan, v=0.02, stop=True, n=20, **queue)) <= 0. and lc.long_control_state == LongCtrlState.pid
+  out = step(lc, plan, v=-0.02, stop=True, n=30, **queue)  # the first frame of the wheels turning back
+  assert lc.long_control_state == LongCtrlState.stopping and out[0] < 0. and out[-1] == pytest.approx(-0.5, abs=0.02)
+  assert step(lc, plan, v=-0.12, **queue)[0] > 0.  # the plan lets go of the stop: the start's gas catches the car
 
 
 def test_a_slope_seen_while_rolling_keeps_no_gas_behind_a_slow_lead(control):
@@ -220,6 +221,14 @@ def test_the_gas_never_steps_once_the_brake_has_left(control):
   step(lc, active=False, n=10)
   step(lc, 0.05, pitch=0.022, n=frames(1.6), **LEAVING)
   assert step(lc, 0., v=-0.12, pitch=0.022, **LEAVING) == pytest.approx([RAMP_START])
+
+
+def test_a_brake_that_leaves_uphill_while_the_car_rolls_opens_no_gas(control):
+  """Codex review T3: one frame of 1.0, and with it a press of the pedal."""
+  lc = stopped(control())
+  step(lc, 0.22, v=0.2, n=60, d=6.9, vl=0.6)
+  assert step(lc, -0.18, v=0.2, pitch=0.022, n=20, d=6.9, vl=0.6)[-1] < 0.
+  assert step(lc, 0.22, v=0.19, pitch=0.022, n=20, d=6.9, vl=0.6) == [0.] * 20
 
 
 def test_a_car_that_has_rolled_waits_for_its_lead_again(control):

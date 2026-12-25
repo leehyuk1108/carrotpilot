@@ -680,7 +680,8 @@ class CarrotPlanner:
         #self.xState = XState.e2ePrepare
         self.xState = XState.e2eCruise
         self.traffic_starting_count = 10.0 / DT_MDL
-      elif lead_detected and (radarstate.leadOne.dRel - stop_model_x_raw) < 2.0:
+      elif lead_detected and (radarstate.leadOne.dRel - stop_model_x_raw) < 2.0 and \
+           (self._standing_lead_stop is None or self._standing_lead_stop.follows_again(radarstate.leadOne)):
         self.xState = XState.lead
         if self._standing_lead_stop is not None and self._standing_lead_stop.came_back:
           self._standing_lead_stop.hand_over(radarstate.leadOne, self.actual_stop_distance)  # still the lead of that stop
@@ -723,6 +724,7 @@ class CarrotPlanner:
         # back to the stop that car took over, as if it had never left it
         self.xState = XState.e2eStop
         self.actual_stop_distance = self._standing_lead_stop.take_back()
+        stop_model_x = 0
       elif lead_detected:
         self.xState = XState.lead
       elif signal_stop:

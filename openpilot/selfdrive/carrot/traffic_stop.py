@@ -119,13 +119,14 @@ class StandingLeadStop:
   STOOD_SPEED = 0.1  # m/s: stopped behind that car, an ordinary stop from here
   LEFT_SPEED = 2.5  # m/s: the lead drives off, more than a queue closing up
   LEFT_DISTANCE = 5.0  # m past where it stood at the handover
+  STOP_POINT_KEPT = 10.0  # m: nearer than this the stop point does not move away again (T2)
 
   def __init__(self):
     self._count = 0
     self.came_back = False  # this signal stop was handed over once and is not again
     self._lead_place = None  # m to where the lead stood, after a handover
     self._left_count = 0
-    self._stop_place = 0.0  # m to the stop point handed over: the model's while the red is seen, else driven on from there
+    self._stop_place = 0.0  # m to the stop point handed over, as e2eStop keeps its own (STOP_POINT_KEPT)
 
   def update(self, stopping: bool, lead_detected: bool, v_ego: float, model, radar_lead) -> bool:
     """stopping: a signal stop is under way (e2eStop). True hands it over to radar_lead."""
@@ -148,7 +149,9 @@ class StandingLeadStop:
     if self._lead_place is None:
       return False
     self._lead_place -= v_ego * dt
-    self._stop_place = max(self._stop_place - v_ego * dt, 0.0) if stop_distance is None else float(stop_distance)
+    self._stop_place = max(self._stop_place - v_ego * dt, 0.0)
+    if stop_distance is not None and (stop_distance > self.STOP_POINT_KEPT or stop_distance < self._stop_place):
+      self._stop_place = float(stop_distance)
     if over or v_ego < self.STOOD_SPEED or self._lead_place <= 0.0:
       self._lead_place = None
       return False
@@ -157,6 +160,10 @@ class StandingLeadStop:
     left = radar_lead.vLead >= self.LEFT_SPEED or radar_lead.dRel >= self._lead_place + self.LEFT_DISTANCE
     self._left_count = self._left_count + 1 if left else 0
     return self._left_count >= self.CONFIRM_FRAMES
+
+  def follows_again(self, radar_lead) -> bool:
+    """The 2 m rule may hand a stop that came back to this lead: not when it drives off already (T5)."""
+    return not self.came_back or radar_lead.vLead < self.LEFT_SPEED
 
   def take_back(self) -> float:
     """The distance to the stop point, as if the signal stop had never been handed over."""

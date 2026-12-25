@@ -107,7 +107,7 @@ class CreepStart:
     if request <= 0.0 or not go:
       self._close()  # pid adds a speed error to its plan: no gas for that either
       return min(request, 0.0)
-    if brake_leaves and is_uphill(pitch) and request > RAMP_START:
+    if brake_leaves and not rolling and is_uphill(pitch) and request > RAMP_START:
       self.gas_open = True
       self._gas = request
       return request

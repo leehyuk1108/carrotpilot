@@ -242,6 +242,41 @@ def test_the_red_comes_back_on_a_turned_wheel(planner, steer):
   assert frame(p, stop_x=22.0, lead_x=33.0, lead_v=4.0, radar_v=4.0, steer=steer, n=8)[-1] == XState.e2eStop and p.stop_dist < 30.0
 
 
+def test_the_stop_that_comes_back_is_not_further_away(planner):
+  """Codex review T2: the model's end wandered 3.8 m out while the lead drove off, and the stop stayed 3.6 m further away."""
+  p, never = planner(), planner()
+  never._standing_lead_stop = None
+  end, v = 8.0, 2.0
+  for q in (p, never):
+    frame(q, v=v, stop_x=end, lead=False, prob=0.2, n=30)
+  far, back = [], None
+  for n in range(135):
+    v -= 0.0125
+    end -= v * 0.05
+    lead_v = min(max(n - 5, 0) * 0.1, 4.0)
+    kw = dict(v=v, stop_x=end + min(3.8, max(0.0, (n - 5) * 0.22), max(0.0, (52 - n) * 0.22)), lead_x=end + 8.6, lead_v=lead_v, radar_v=lead_v)
+    state = frame(p, **kw)[0]
+    frame(never, **kw)
+    if n > 4 and state == XState.e2eStop:
+      back = n if back is None else back
+      far.append(p.stop_dist - never.stop_dist)
+  assert 30 < back < 40 and max(far) < 0.5
+
+
+def test_a_lead_that_drives_off_already_is_not_taken_again(planner):
+  """Codex review T5: the filtered end of two lost frames let the 2 m rule take it every six frames."""
+  p = planner()
+  frame(p, v=6.0, stop_x=31.0, lead=False, prob=0.2, n=30)
+  end, v, states, lead_x = 31.0, 6.0, [], 37.0
+  for n in range(62):
+    v -= 0.55 * 0.05
+    end -= v * 0.05
+    gone, lead_v = n in (34, 35), min(max(n - 9, 0) * 0.1, 4.0)
+    lead_x += (lead_v - v) * 0.05
+    states += frame(p, v=v, stop_x=160.0 if gone else end, lead_x=lead_x, lead=not gone, prob=0.1 if gone else 0.97, lead_v=lead_v, radar_v=lead_v)
+  assert XState.lead in states[:34] and set(states[36:]) == {XState.e2eStop}
+
+
 def test_the_two_metre_rule_keeps_the_watch(planner):
   """Codex review S3: both lost for two frames put the filtered model end behind the lead; that lead then ran the red."""
   p = planner()
