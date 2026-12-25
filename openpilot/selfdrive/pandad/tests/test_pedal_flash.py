@@ -797,7 +797,8 @@ def test_the_finished_one_goes_only_onto_the_pedal_that_was_measured(monkeypatch
   for silent in (.3, .8, 1.2):   # time nobody saw is no time it was the same
     assert one(lambda t, silent=silent: None if t % (silent + .1) < silent else other) == ('other_pedal', [])
   assert one(lambda t: None if t % .5 < .3 else same)[1] == []   # never long enough in one piece
-  assert one(lambda t: other if t % .4 < .02 else same) == ('other_pedal', [])
+  assert one(lambda t: other if t % .4 < .08 else same) == ('other_pedal', [])
+  assert one(lambda t: (305, 617) if t % .1 < .06 else (341, 617) if t % .1 < .08 else (284, 599)) == (None, [1])   # as a Traverse's spikes
   look = pedal_flash.blocked
   for stall, erased in ((0., [1]), (.32, [])):   # right before it starts, and nobody knows what the pedal gives by now
     def late(car, now, stall=stall):
@@ -836,12 +837,40 @@ def pressed(stock, made, inputs, frames, bent=None, size=.065, phase=.5, noise=0
       if bent and abs(way - bent) < .12:
         high += span * size * math.cos(math.pi * (way - bent) / .24) ** 2
       pair = [value + (chance.gauss(0., noise) if noise else 0.) for value in put_out(made, (low, high), 1.).values()]
-      if not said or abs(sum(pair) - sum(said[-1])) >= 4:
+      if not said or abs(max(pair) - max(said[-1])) >= 4:
         said.append(pair)
   try:
     return pedal_cal.aside(stock, stock, made, said)
   except pedal_cal.CalError as error:
     assert error.code == 'slower'
+
+
+# What a Traverse's low output was off in one frame, each as often as it was seen: at rest, and at the floor
+SPIKES = (-21, -4, -2, -1, -1, -1, 0, 0, 0, 0, 0, 0, 1, 1, 1, 2, 7, 13, 20, 24, 36), (-61, -14, -2, -1, -1, -1, 0, 0, 0, 1, 2, 9, 16, 26)
+
+
+def test_an_output_that_spikes_is_neither_bent_nor_measured_wrong():
+  """At rest and held halfway or at the floor there are far more spikes than frames on the way."""
+  chance, rest, full = random.Random(4), (287, 566), (1268, 2536)
+  scale = 255 / 5000
+  made = {'out': {'high': (1.608 * scale, 29.3 * scale, 0, 0), 'low': (1.6123 * scale, -10.4 * scale, 0, 0)}}
+  highs = [1.608 * scale * value + 29.3 * scale for value in (rest[1], full[1])]
+  stock = {name: {'high': high, 'low': .4969 * high + .17} for name, high in (('rest', highs[0]), ('half', sum(highs) / 2), ('full', highs[1]))}
+  for frames in (30, 50):
+    for half in (.36, .42, .5, .58, .64):
+      ways = [0.] * 50
+      for top in (1., 1., half):
+        up = [top * (frame + chance.random()) / frames for frame in range(frames)]
+        ways += up + [top] * 150 + up[::-1] + [0.] * 150
+      near, said = [], []
+      for way in ways:
+        low, high = (a + way * (b - a) for a, b in zip(rest, full, strict=True))
+        near = [*near, (low + chance.choice(SPIKES[way == 1.]), high + chance.gauss(0., 1.5))][-pedal_cal.NEAR:]
+        seen = pedal_cal.settled(near)
+        if not said or abs(max(seen) - max(said[-1])) >= 4:
+          said.append(seen)
+      assert abs(pedal_cal.aside(stock, stock, made, said)) < pedal_cal.ASIDE
+      assert len(pedal_cal.curve(said, (rest[0], full[0]), (rest[1], full[1]))) > 8
 
 
 def test_a_bend_on_the_way_shows_wherever_it_is():

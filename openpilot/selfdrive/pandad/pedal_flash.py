@@ -8,6 +8,7 @@ Carrot Web writes a request into shared memory. hardwared goes offroad while it 
 which owns the panda, flashes and starts it again. The accelerator does nothing meanwhile, so the car has to be in P with the
 engine off: read from the car itself right before the pedal enters its bootloader, and again right before the erase.
 """
+from collections import deque
 from contextlib import contextmanager, suppress
 import fcntl
 from functools import partial
@@ -51,7 +52,7 @@ VIN = (0x514, 0x4e1)          # GM: characters 2 to 9 and 10 to 17, once a secon
 MIN_MV = 11000        # power for the pedal has to last, and nobody is to be left with an empty battery
 FRESH_S = 0.5         # they come 40 and 80 times a second
 REST_S = 3.           # until the foot is off the pedal
-REST_HOLD_S = 0.6     # that long, in every frame: right after the power came, any pedal passes there on its way up
+REST_HOLD_S = 0.6     # that long, all the time: right after the power came, any pedal passes there on its way up
 REST_GAP_S = 0.2      # and nobody knows what it gave in a longer silence
 QUIET_S = 2.          # nor whether it is still the same one, when it was that long silent after the flash
 SAME_REST = 0.06      # of what the pedal gives at rest: more off, and it is another one
@@ -325,6 +326,7 @@ class Link:
     self.car = {}
     self.of = None                     # fits()
     self.inputs = float('-inf'), (0, 0)     # not older than this, the newest the pedal said
+    self.near = deque(maxlen=pedal_cal.NEAR)
     self.rest = None                   # what it has to give without a foot
     self.calm = None                   # from when to when it did, up to its newest frame
     self.entered = False               # the bootloader
@@ -351,8 +353,9 @@ class Link:
         self.queue.append((address, data))
         if address == SENSOR:
           self.inputs = since, struct.unpack('>HH', data[:4])
+          self.near.append(self.inputs[1])
           if self.rest:
-            if other_rest(self.inputs[1], self.rest):
+            if other_rest(pedal_cal.settled(self.near), self.rest):
               self.calm = None
             else:
               self.calm = self.calm[0] if self.calm and read - self.calm[1] <= REST_GAP_S else read, since
@@ -579,7 +582,7 @@ def _flash(panda, key, code, tell, mark, late, of, rest):
           end = time.monotonic() + REST_S + REST_HOLD_S
           while not link.rested():
             if time.monotonic() > end:
-              raise PedalError('other_pedal', f'{link.inputs[1]} instead of {rest}')
+              raise PedalError('other_pedal', f'{pedal_cal.settled(link.near)} instead of {rest}')
             link.frame(SENSOR, 1.5)
       look()
       link.entered = True

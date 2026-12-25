@@ -4,6 +4,7 @@ import json
 import math
 import struct
 import threading
+import random
 import time
 import types
 
@@ -88,6 +89,26 @@ def test_from_the_first_step_to_a_pedal_like_the_stock_one(monkeypatch, options)
   assert all(value < 2.16 / pedal_sim.LSB + 4 for knot, value in enumerate(out) if 32 * knot < 0.8 * full)
   assert all(value > 4.7 / pedal_sim.LSB for knot, value in enumerate(out) if 32 * knot > 1.16 * full)
   assert pedal_flash.read(pedal_flash.RECORD)['car'] == pedal_cal.session()['car']
+
+
+def test_an_output_that_spikes_is_no_other_pedal(monkeypatch):
+  """As a Traverse's did while it was recorded."""
+  car, runner = make(monkeypatch)
+  read = car._frames
+  def frames(seconds):
+    found = read(seconds)
+    pedal = [index for index, frame in enumerate(found) if frame[1] == 0x201]
+    for index in pedal:
+      now, address, data, bus = found[index]
+      pair = list(pedal_sim.struct.unpack('>HH', data[:4]))
+      off = random.choice((-21, -4, -2, -1, -1, -1, 0, 0, 0, 0, 0, 0, 1, 1, 1, 2, 7, 13, 20, 24, 36))
+      pair[pair.index(min(pair))] += 36 if index == pedal[-1] else 0 if index in pedal[-5:] else off
+      found[index] = now, address, pedal_sim.struct.pack('>HH', *pair) + data[4:], bus
+    return found
+  car._frames = frames
+  runner.act('start')
+  view, seen = go(car, runner)
+  assert seen == [*cal.STEPS, 'done'] and not view['touched']
 
 
 def test_what_the_driver_got_wrong_is_said_and_can_be_done_again(monkeypatch):

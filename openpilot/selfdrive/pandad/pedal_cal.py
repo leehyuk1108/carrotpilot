@@ -71,6 +71,9 @@ DEEP = 2.5                # and that much the pedal itself may put out more. Whe
 # like that. The high one has no such room (1.16 times), and a normal press must never be taken for it. Shorted alone it does not
 # fit the low one, unless the pedal is at the floor, where it would read the same anyway.
 SHORTED_LOW = 1.7
+# One in five frames of a Traverse's pedal at rest had the low output off by up to 36 of 287 counts, and by 60 at the floor, mostly
+# alone. Of five the middle one was within 3% but once in 300.
+NEAR = 5
 BINS = 12
 # How far the high sensor's input may be off a straight line against the low one's, as a share of the way. In a Bolt EUV's pedal the
 # low input sags by 7% towards the floor. The other way round it would be the high one, and halfway the car would see too much.
@@ -202,16 +205,20 @@ def middle(values):
   return sorted(values)[len(values) // 2]
 
 
+def settled(frames):
+  """What the pedal says, from its newest NEAR frames: the middle of each output. In between it follows the foot like one frame does."""
+  return tuple(middle(values) for values in zip(*frames, strict=True))
+
+
 def curve(pairs, low, high):
   """What the high sensor reads at each reading of the low one: [(low, high)], rising, from rest to full. pairs: what the pedal
   saw on the way. low and high: (rest, full)."""
   width = (low[1] - low[0]) / BINS
   bins = [[] for _ in range(BINS)]
   for a, b in pairs:
-    index = int((a - low[0]) // width)
-    if 0 <= index < BINS:
-      bins[index].append((a, b))
+    bins[min(BINS - 1, max(0, int((a - low[0]) // width)))].append((a, b))   # also what is past the ends, or only spikes were left there
   points = [(low[0], high[0])]
+  slope = (high[1] - high[0]) / (low[1] - low[0])
   missed = 0
   for index, found in enumerate(bins):
     if len(found) < 3:
@@ -220,11 +227,11 @@ def curve(pairs, low, high):
         raise CalError('slower', f'nothing seen around {low[0] + index * width:.0f}')
       continue
     missed = 0
-    x, y = (sorted(value[axis] for value in found)[len(found) // 2] for axis in (0, 1))
-    if x > points[-1][0] + width / 4 and x < low[1] - width / 4:
+    x = middle([a for a, _ in found])
+    y = slope * x + middle([b - slope * a for a, b in found])   # each by itself: a spike of one sensor would pair with another frame
+    if x > points[-1][0] + width / 2 and x < low[1] - width / 2:   # closer, what the two say is off by counts for more than the way
       points.append((x, y))
   points.append((low[1], high[1]))
-  slope = (high[1] - high[0]) / (low[1] - low[0])
   for a, b in points:
     if not inside((b - high[0] - slope * (a - low[0])) / (high[1] - high[0]), BENT):
       raise CalError('curve', f'{a:.0f}, {b:.0f} is off the line')
@@ -314,10 +321,11 @@ def aside(stock, now, made, pairs):
   seen = []
   for pair in pairs:
     high, low = high_count * max(pair) + high_zero, (low_count * min(pair) + low_zero - offset) / gain   # both as the high one
-    seen.append((4 * BINS * ((high + low) / 2 - rest) / (full - rest), gain * (low - high)))   # where both say it was, whichever is off
+    at = ((high + low) / 2 - rest) / (full - rest)   # where both say it was, whichever is off
+    seen.append((4 * BINS * min(1., max(0., at)), gain * (low - high)))
   worst = 0.
   for start in range(4 * BINS - 3):   # as wide as a part, but one begins in each quarter of it: nothing is split between two
-    found = [miss for at, miss in seen if start <= at < start + 4]
+    found = [miss for at, miss in seen if start <= at <= start + 4]
     if len(found) < 3:
       raise CalError('slower', f'too little seen around {25 * start / BINS:.0f}%')
     worst = max(worst, middle(found), key=abs)

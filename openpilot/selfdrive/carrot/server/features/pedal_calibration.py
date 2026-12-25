@@ -174,6 +174,7 @@ class Calibration:
     self.link = self.lease = None
     self.seen = 0.            # by a page
     self.buses, self.bus, self.pedal_at, self.pair = {}, None, 0., None
+    self.near = deque(maxlen=pedal_cal.NEAR)
     self.sure = None          # what ignition() found, while the car has been watched ever since
     self.same = None          # 'raw' while it is the pedal that got the measuring firmware here, 'check' while it is the one that got its own:
                               # it was never silent since
@@ -459,6 +460,7 @@ class Calibration:
       self.deepest, self.peak, self.depth = max(self.deepest, min(depth, self.depth)), max(self.peak, depth), depth
     if pairs:
       self.pedal_at, self.pair = pairs[-1][0], pairs[-1][1:]
+      self.near.extend(pair[1:] for pair in pairs)
     return pairs
 
   def still(self):
@@ -650,7 +652,7 @@ class Calibration:
     """Waits until the pedal stands still between low and high. Returns what the engine computer and the pedal read meanwhile.
     counts: of the pedal's own at rest, on the whole way and at least now, where nobody knows yet what it makes of them."""
     link = self.scanner()
-    window, pairs = deque(), deque(maxlen=4000)
+    window, pairs, near = deque(), deque(maxlen=4000), deque(maxlen=pedal_cal.NEAR)
     answered = self.car_at = heard = time.monotonic()
     calm = last = None   # calm: since when the first sensor stands still, its least and its most, and how many
     recent, holes, thin = deque(maxlen=2), self.holes, 0.   # thin: when the pedal last said too little
@@ -662,9 +664,11 @@ class Calibration:
       (tracks, now), frames = self.meanwhile(lambda: (link.tracks(), time.monotonic()))
       new = self.look(frames)
       pairs.extend(new)
-      for pair in new:   # only on the way: a foot that rests somewhere adds nothing
-        if not self.pairs or abs(pair[1] + pair[2] - sum(self.pairs[-1])) >= 4:
-          self.pairs.append(pair[1:])
+      for pair in new:   # only on the way: a foot that rests somewhere adds nothing, nor does the low output, which spikes
+        near.append(pair[1:])
+        seen = pedal_cal.settled(near)
+        if len(near) == pedal_cal.NEAR and (not self.pairs or abs(max(seen) - max(self.pairs[-1])) >= 4):
+          self.pairs.append(seen)
       self.in_park()
       self.same_car()
       if stock and any(max(pair[1:]) > DEAD for pair in new):
@@ -983,8 +987,8 @@ class Calibration:
     if self.holes != holes or silent > THIN_S:   # shorter than it takes to change it, but its cable may be loose
       raise self.over('lost', 'check_rest', f'{max(self.gap, silent):.2f} s without a frame')
     rest = check['rest']['x']
-    if pedal_flash.other_rest(self.pair, rest):
-      raise self.over('rest', 'check_rest', f'{self.pair} instead of {rest}')
+    if pedal_flash.other_rest(now := pedal_cal.settled(self.near), rest):
+      raise self.over('rest', 'check_rest', f'{now} instead of {rest}')
     self.data['result'] = {'gain': self.data['fit']['gain'], 'stock': self.data['stock'], 'check': check}
     return 'done'
 
