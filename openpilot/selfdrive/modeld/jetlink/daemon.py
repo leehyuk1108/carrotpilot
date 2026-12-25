@@ -157,6 +157,9 @@ def _role_attached():
     return False
 
 
+ON_JETSON = ('upload', 'patch', 'parse', 'build', 'load', 'warmup')  # stages of a preparation that a nap must not cut
+
+
 def progress_of(peer):
   """A preparation's progress once a second, but a new stage at once: the Jetson may sleep during one and not during the next."""
   shown, at = None, 0.
@@ -172,7 +175,7 @@ def progress_of(peer):
 def publish(status, spec=None, **extra):
   global STATE
   stage = (extra.get('preparation') or {}).get('stage')
-  STATE = 'building' if status == 'loading' and stage in ('verify', 'upload', 'patch', 'parse', 'build', 'load', 'warmup') else status
+  STATE = 'building' if status == 'loading' and stage in ON_JETSON else status
   if NAP is not None and NAP.why:
     extra['nap'] = NAP.why  # why the Jetson cannot sleep
   if SLEPT:

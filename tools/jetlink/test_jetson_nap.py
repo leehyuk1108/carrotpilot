@@ -358,7 +358,7 @@ def test_what_counts_as_the_jetsons_work_on_a_model(monkeypatch, tmp_path):
   monkeypatch.setattr(daemon, 'STATUS', tmp_path / 'link.json')
   monkeypatch.setattr(daemon, 'STATE', None)
   for state, stage, counts in (('loading', None, 'loading'), ('loading', 'download', 'loading'), ('loading', 'waiting', 'loading'),
-                               ('loading', 'build', 'building'), ('loading', 'verify', 'building'),
+                               ('loading', 'verify', 'loading'), ('loading', 'build', 'building'),
                                ('loading', 'warmup', 'building'), ('ready', None, 'ready'), ('waiting', 'nap', 'waiting')):
     daemon.publish(state, **({'preparation': {'stage': stage}} if stage else {}))
     assert daemon.STATE == counts and json.loads((tmp_path / 'link.json').read_text())['state'] == state

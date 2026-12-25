@@ -257,7 +257,7 @@ def prepare_orin(client, peer, connected, progress):
       report('build')
       client._await_ready(900)
       spec = client.spec = client._engine_spec(sha, 4, expected_nbytes=row['size'])
-    report('verify')
+    report('load')
     validate_model_spec(spec, orin_v3=True)
     if spec.sha256 != sha:
       raise ValueError('Orin returned another model')

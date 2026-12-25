@@ -16,7 +16,7 @@ import numpy as np
 import pytest
 
 from openpilot.common import jetson_models as choices
-from openpilot.selfdrive.modeld.jetlink import contracts, mac, model, orin, orin_download
+from openpilot.selfdrive.modeld.jetlink import contracts, daemon, mac, model, orin, orin_download
 from openpilot.selfdrive.modeld.parse_model_outputs import Parser
 from openpilot.selfdrive.navigation import map_client
 from jetlink import protocol as P
@@ -327,9 +327,13 @@ def test_usb_upload_and_confirm_once(monkeypatch, tmp_path, delayed):
     monkeypatch.setattr(server, 'recv', lambda timeout=None: first.pop() if first else server.reply)
   choices.schedule(server.spec.sha256)
   monkeypatch.setattr(orin_download, 'model_file', lambda *args, **kwargs: small)
-  prepare(server)
+  stages = []
+  orin.prepare_orin(orin.OrinClient(server), PEER, lambda: True, lambda stage, *_: stages.append(stage))
   assert len(server.requests) == 1 and server.chunks == [(0, b'1234'), (4, b'567')]
   assert choices.read('approved')['sha'] == server.spec.sha256
+  # The Jetson may sleep while the comma has yet to get or check the file, not from the upload on until the model is ready.
+  own = [stage in daemon.ON_JETSON for stage in stages]
+  assert not own[stages.index('verify')] and all(own[stages.index('upload'):]) and stages[-1] == 'warmup'
 
 
 @pytest.mark.parametrize('why', ['error', 'cable', 'new choice'])
