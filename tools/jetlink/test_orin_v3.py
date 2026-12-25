@@ -88,6 +88,47 @@ def prepare(server, peer=PEER, connected=lambda: True):
   return client
 
 
+def test_another_model_on_the_same_usb_session():
+  """What the Jetson still had to say about the model before is passed over, and none of its state is taken for the new one's."""
+  first, second = NAV[0], NAV[1]
+  choices.save('approved', {'id': '1' * 32, 'sha': first.sha256, 'contract': contracts.contract_id(first)})
+  server = Jetson(first)
+  client = prepare(server, {**PEER, 'loaded': first.sha256})
+  client.last_state = {'loaded': first.sha256}
+  left = [Message(P.Msg.ENGINE_RESP, 900, 0, memoryview(json.dumps({'state': 'need_upload', 'sha256': first.sha256}).encode())),
+          Message(P.Msg.INFER_RESP, 901, 0, memoryview(b'late')),
+          Message(P.Msg.PROGRESS, 902, 0, memoryview(b'{"stage": "build", "frac": 0.5}'))]
+  sent = []
+
+  class Same:
+    protocol_version = 3
+
+    def send_json(self, kind, seq, data):
+      if kind != P.Msg.HELLO_REQ:
+        return server.send_json(kind, seq, data)
+      sent.append(seq)
+      left.append(Message(P.Msg.HELLO_RESP, seq, 0, memoryview(json.dumps({**PEER, 'loaded': first.sha256}).encode())))
+
+    def send(self, *args, **kwargs):
+      return server.send(*args, **kwargs)
+
+    def recv(self, timeout=None):
+      return left.pop(0) if left else server.recv(timeout)
+  client.t = Same()
+  before = client.seq
+  peer = orin.start_over(client)
+  assert peer['loaded'] == first.sha256 and sent == [before + 1] and not left  # the server drops numbers it has seen
+  assert client.spec is None and client.last_state is None and client.orin_v3 is False
+  server.spec = second
+  choices.save('approved', {'id': '2' * 32, 'sha': second.sha256, 'contract': contracts.contract_id(second)})
+  orin.prepare_orin(client, peer, lambda: True, lambda *a: None)
+  assert client.spec.sha256 == second.sha256 and client.orin_v3 is True
+  client.t = Jetson(second)
+  client.t.send_json = lambda kind, seq, data: setattr(client.t, 'reply', Message(P.Msg.HELLO_RESP, seq, 0, memoryview(b'{"protocol": 3}')))
+  with pytest.raises(orin.LinkError):
+    orin.start_over(client)
+
+
 def test_catalog_and_usb_only_capability():
   assert len(choices.MODELS) == 44 and len(NAV) == 6
   assert choices.compatible(PEER)
@@ -291,8 +332,9 @@ def test_model_is_not_downloaded_on_every_connection(monkeypatch, why):
   for _ in range(4):  # The daemon connects again after every failure.
     plugged[0] = True
     peer = orin.wait_for_choice(client, PEER, lambda: True, lambda *a: said.append(a[2]))
-    with pytest.raises(OSError if why == 'error' else mac.PreparationDeferred):
+    with pytest.raises(orin.DownloadFailed if why == 'error' else mac.PreparationDeferred) as raised:
       prepare(Jetson(NAV[0], missing=True), peer, lambda: plugged[0])
+    assert str(raised.value) == ('Download failed: OSError: no route' if why == 'error' else 'Jetson disconnected')
   gaps = [round(b - a) for a, b in zip(tries, tries[1:], strict=False)]
   assert gaps == ([300, 600, 1200] if why == 'error' else [0, 300, 600])
   assert said[0] == 'Download failed, trying again in 5 min'

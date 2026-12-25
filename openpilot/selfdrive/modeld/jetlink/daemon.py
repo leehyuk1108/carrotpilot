@@ -25,7 +25,7 @@ from openpilot.selfdrive.modeld.jetlink.selection import ModelChanged, check_loa
 from openpilot.selfdrive.modeld.jetlink.startup import (CAPABILITY as BOOT_UPDATE_CAPABILITY, CONNECTION_GRACE,
                                                        RuntimeHandoff, initial_connection_wait, wait_for_boot_update)
 from openpilot.common import jetson_models
-from openpilot.selfdrive.modeld.jetlink.orin import OrinClient as JetlinkClient, needs_switch, prepare_orin, usb_hello, wait_for_choice
+from openpilot.selfdrive.modeld.jetlink.orin import OrinClient as JetlinkClient, needs_switch, prepare_orin, start_over, usb_hello, wait_for_choice
 from jetlink.transport.base import LinkError, LinkTimeout
 from jetlink.transport.ffs import FfsTransport
 
@@ -426,11 +426,13 @@ def main():
       if cleanup_error:
         # The helper checks its own DHCP server, firewall rule and address again: once they are gone the cable may be set up anew.
         if stuck is not None and time.monotonic() >= retry_at:
-          if close_resources(stuck) is None:
-            log.warning('Jetlink cable cleanup finished late; connecting again')
-            stuck = cleanup_error = None
-            continue
+          cleanup_error, stuck = close_cable(stuck, None)
           retry_at = time.monotonic() + CLEANUP_RETRY
+          if cleanup_error is None:
+            log.warning('Jetlink cable cleanup finished late; connecting again')
+            # Nobody watched the cable meanwhile: what was chosen for the last host is not for the next one.
+            SESSION_DETACHED = True
+            continue
         publish('blocked', peer=None, error=cleanup_error)
         time.sleep(1)
         continue
@@ -577,30 +579,41 @@ def main():
         params = Params()
         last_progress = 0.
 
-        def progress(stage, fraction, message, current_peer=peer):
-          nonlocal last_progress
-          if time.monotonic() - last_progress >= 1:
-            publish('loading', peer=current_peer, preparation={'stage': stage, 'fraction': fraction, 'message': str(message)[:160]})
-            last_progress = time.monotonic()
+        while True:
+          def progress(stage, fraction, message, current_peer=peer):
+            nonlocal last_progress
+            if time.monotonic() - last_progress >= 1:
+              publish('loading', peer=current_peer, preparation={'stage': stage, 'fraction': fraction, 'message': str(message)[:160]})
+              last_progress = time.monotonic()
 
-        if jetson_models.compatible(peer, session_mode()):
-          peer = wait_for_choice(client, peer, host_attached, progress)
-          prepare_orin(client, peer, host_attached, progress)
-        else:
-          peer = wait_for_selection(client, peer, progress)
-          prepare(client, peer, lambda current=params: current.get_bool('IsOffroad') and not current.get_bool('IsOnroad'),
-                  host_attached, progress, mode=session_mode())
-        spec = client.spec
-        if spec is None:
-          raise ValueError('Jetlink preparation completed without a model spec')
-        # Warm independently of camera/modeld; every real session resets state.
-        if getattr(client, 'orin_v3', False) is not True:
-          for frame in range(10):
-            client.infer(np.zeros(spec.warped_shape, np.uint8), np.zeros(spec.packed_nelem, np.float32), frame, reset=True)
-        log.info('Jetlink ready: %s', peer)
-        ready_once = True
-        runtime_handoff_started = None
-        serve_local(listener, client, peer, wifi)
+          try:
+            if jetson_models.compatible(peer, session_mode()):
+              peer = wait_for_choice(client, peer, host_attached, progress)
+              prepare_orin(client, peer, host_attached, progress)
+            else:
+              peer = wait_for_selection(client, peer, progress)
+              prepare(client, peer, lambda current=params: current.get_bool('IsOffroad') and not current.get_bool('IsOnroad'),
+                      host_attached, progress, mode=session_mode())
+            spec = client.spec
+            if spec is None:
+              raise ValueError('Jetlink preparation completed without a model spec')
+            # Warm independently of camera/modeld; every real session resets state.
+            if getattr(client, 'orin_v3', False) is not True:
+              for frame in range(10):
+                client.infer(np.zeros(spec.warped_shape, np.uint8), np.zeros(spec.packed_nelem, np.float32), frame, reset=True)
+            log.info('Jetlink ready: %s', peer)
+            ready_once = True
+            runtime_handoff_started = None
+            serve_local(listener, client, peer, wifi)
+            break
+          except PreparationDeferred as exc:
+            if getattr(client, 'orin_v3', False) is not True or client.dead or not host_attached():
+              raise
+            log.info('%s', exc, exc_info=exc.__cause__)
+            publish('loading', peer=peer, preparation={'stage': 'waiting', 'message': str(exc)[:160]})
+            time.sleep(1)
+          # A Jetson that does not answer this gets the cable set up anew, as after any other failure.
+          peer = start_over(client)
       except RuntimeHandoff as exc:
         now = time.monotonic()
         if runtime_handoff_started is None:
@@ -672,23 +685,30 @@ def main():
     publish('stopped')
 
 
+def close_one(resource):
+  try:
+    if resource is not None:
+      resource.close()
+  except Exception as exc:
+    log.exception('Jetlink %s cleanup failed', type(resource).__name__)
+    return exc
+
+
+def unsafe(failures):
+  text = '; '.join(f'{type(resource).__name__}: {exc}' for resource, exc in failures if exc is not None)
+  return f'Unsafe Jetlink cleanup; restart/reboot offroad before retrying: {text}'[:300] if text else None
+
+
 def close_resources(*resources):
   """Log every cleanup failure; caller must block rather than reclaim unsafely."""
-  failures = []
-  for resource in resources:
-    if resource is not None:
-      try:
-        resource.close()
-      except Exception as exc:
-        log.exception('Jetlink %s cleanup failed', type(resource).__name__)
-        failures.append(f'{type(resource).__name__}: {exc}')
-  return ('Unsafe Jetlink cleanup; restart/reboot offroad before retrying: ' + '; '.join(failures))[:300] if failures else None
+  return unsafe([(resource, close_one(resource)) for resource in resources])
 
 
 def close_cable(cable, owner):
   """(error, the cable if closing it again may be all that is missing). An owner that may still hold USB stays blocked."""
-  error, owner_error = close_resources(cable), close_resources(owner)
-  return owner_error or error, cable if error and not owner_error else None
+  late, held = close_one(cable), close_one(owner)
+  again = isinstance(late, MobileLinkError) and not isinstance(late, UnsafeCleanupError) and held is None
+  return unsafe([(cable, late), (owner, held)]), cable if again else None
 
 
 def session_mode():

@@ -93,6 +93,21 @@ class Downloads:
 downloads = Downloads()
 
 
+class DownloadFailed(PreparationDeferred):
+  """The model's file did not come. Nothing is wrong with the cable."""
+
+
+def start_over(client):
+  """HELLO again on the same USB session, for another model or another try. Setting the USB up anew instead took the network
+  of the display data with it, and the panel at the Jetson went dark at every model change (2026-12-26)."""
+  client.orin_v3 = False
+  client.spec = client.last_state = client._engine_state = client._last_map = None
+  peer = client.hello()
+  if not choices.compatible(peer, 'usb'):
+    raise LinkError('The Jetson session did not start over')
+  return peer
+
+
 def needs_switch():
   return choices.selection()[1] is not None and choices.parked()
 
@@ -176,9 +191,12 @@ def prepare_orin(client, peer, connected, progress):
         if stage in ('mirror', 'download'):
           downloads.fail(target['id'], time.monotonic(), cut=True)
         raise
-      except Exception:
+      except Exception as exc:
         downloads.fail(target['id'], time.monotonic())
-        raise
+        if new:
+          check()
+          choices.save('failed', {**request, 'stage': stage})
+        raise DownloadFailed(f'Download failed: {type(exc).__name__}: {exc}'[:160]) from exc
       downloads.done(target['id'])
       check()
       report('upload', 0.)
