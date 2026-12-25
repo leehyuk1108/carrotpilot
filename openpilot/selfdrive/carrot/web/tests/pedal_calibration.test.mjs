@@ -159,6 +159,13 @@ test("whether the pedal is really out is a question", async () => {
   assert.deepEqual([ui.element("pedalCal").dataset.kind, ui.text("btnPedalCalNext"), ui.element("btnPedalCalRestart").hidden], ["ready", "네, 빠져 있었어요", false]);
 });
 
+test("a pedal of a new kind is only measured once more", async () => {
+  const ui = page(at("raw_half", { touched: true, error: { code: "new_pedal", again: "raw_rest" } }));
+  await ui.open();
+  assert.deepEqual([ui.element("pedalCal").dataset.kind, ui.text("pedalCalTitle"), ui.text("btnPedalCalNext"), ui.element("btnPedalCalRestart").hidden], ["ready", "한 번 더 잴게요", "다시 재기", false]);
+  assert.equal(ui.element("pedalCalWarn").hidden, false);
+});
+
 test("from the first flash to the end it says not to drive", async () => {
   const ui = page(at("measure"));
   await ui.open();

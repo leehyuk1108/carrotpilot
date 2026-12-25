@@ -152,6 +152,10 @@ function pedalCalView(value, failure = "", lost = false) {
       view.kind = "ready";
       view.title = pedalCalText(`${code}_title`);
       view.next = pedalCalText(`${code}_yes`);
+    } else if (code === "new_pedal") {   // nothing went wrong
+      view.kind = "ready";
+      view.title = pedalCalText("new_pedal_title");
+      view.next = pedalCalText("new_pedal_yes");
     } else if (confirm) view.next = pedalCalText(step === "measure" ? "write_again" : "check_again");
     if (error?.again) view.action = "again";
   }
