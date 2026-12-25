@@ -46,13 +46,13 @@ def parked():
 
 
 def ignition_off():
-  """True with the ignition off, None if the manager does not know or does not say."""
+  """True with the ignition off, None if the manager does not know or does not say, or no panda says so now."""
   from openpilot.system.manager.parked import read_state, WEB_STALE_S
   state = read_state(max_age=WEB_STALE_S)
   if state is None:
     return None
   off = state.get('started') is False and state.get('ignition') is False
-  return None if off and state.get('allowed') is not True else off
+  return None if off and not (state.get('allowed') is True and state.get('ignition_heard') is True) else off
 
 
 def read(slot):

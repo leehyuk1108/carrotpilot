@@ -1,5 +1,6 @@
 """A Jetson with permanent power sleeps while the car is parked. No USB, Jetson or live settings."""
 import importlib.util
+import itertools
 import json
 import os
 from pathlib import Path
@@ -144,8 +145,9 @@ def test_models_to_prepare(car):
 
 
 def test_off_needs_the_managers_word(monkeypatch):
-  off = {'started': False, 'ignition': False}
+  off = {'started': False, 'ignition': False, 'ignition_heard': True}
   for state, expected in ((None, None), ({**off, 'allowed': True}, True), ({**off, 'allowed': False}, None), (off, None),
+                          ({**off, 'allowed': True, 'ignition_heard': False}, None), ({'started': False, 'ignition': False, 'allowed': True}, None),
                           ({'started': False, 'ignition': True, 'allowed': True}, False), ({'started': True, 'ignition': False}, False), ({}, False)):
     monkeypatch.setattr(parked, 'read_state', lambda max_age, state=state: state)
     assert jetson_nap.jetson_models.ignition_off() is expected
@@ -153,9 +155,20 @@ def test_off_needs_the_managers_word(monkeypatch):
 
 def test_the_manager_that_does_not_know_yet(monkeypatch, tmp_path):
   monkeypatch.setattr(parked, 'state_path', lambda: str(tmp_path / 'state'))
-  for known in (False, True):
-    parked.publish(False, False, False, known=known)
-    assert jetson_nap.jetson_models.ignition_off() is (True if known else None)
+  for known, heard in ((False, True), (True, False), (True, True)):
+    parked.publish(False, False, False, known=known, heard=heard)
+    assert jetson_nap.jetson_models.ignition_off() is (True if known and heard else None)
+
+
+@pytest.mark.parametrize('kinds,alive,heard', [(['red'], True, True), ([], True, False), (['unknown', 'unknown'], True, False), (['red'], False, False),
+                                               (['unknown', 'red'], True, True)])
+def test_a_panda_has_to_say_that_the_ignition_is_off(kinds, alive, heard):
+  """Without one, or with one that fell silent, it only reads as off."""
+  from openpilot.cereal import log
+  pandas = [NS(pandaType=NS(red=log.PandaState.PandaType.redPanda, unknown=log.PandaState.PandaType.unknown).__dict__[kind]) for kind in kinds]
+  for deviceState in (True, False):
+    sm = type('SM', (), {'alive': {'pandaStates': alive, 'deviceState': deviceState}, '__getitem__': lambda self, name: {'pandaStates': pandas}[name]})()
+    assert parked.ignition_heard(sm) is (heard and deviceState)
 
 
 def test_rouse_waits_until_it_is_back(tmp_path, monkeypatch):
@@ -183,7 +196,8 @@ def test_rouse_waits_until_it_is_back(tmp_path, monkeypatch):
 
 @pytest.fixture
 def napper():
-  world = NS(now=0., awake=False, state='ready', minutes=10, answers=[], asked=0, off=True, updating=False, last=None, meanwhile=lambda: None)
+  world = NS(now=0., awake=False, state='ready', minutes=10, answers=[], asked=0, off=True, updating=False, last=None, meanwhile=lambda: None,
+             afterwards=lambda: None, stayed=0, attached=True)
 
   def ask(decide):
     world.asked += 1
@@ -193,14 +207,19 @@ def napper():
     world.meanwhile()
     if answer.get('ok') and (reason := decide(answer)):
       return {'why': reason}
+    world.afterwards()
     return answer
-  world.nap = link.Nap(lambda: world.state, ask, NS(awake=lambda minutes: world.awake), lambda: world.minutes, lambda: world.now,
-                       lambda: world.off, lambda: world.updating)
+
+  def stay():
+    world.stayed += 1
+    raise RuntimeError('The network is gone')
+  world.nap = link.Nap(lambda: world.state, lambda: world.attached, ask, NS(awake=lambda minutes: world.awake), lambda: world.minutes, lambda: world.now,
+                       lambda: world.off, lambda: world.updating, stay)
 
   def step(seconds=.5, left=True):
     world.now += seconds
     world.nap.step()
-    world.nap.left = left
+    world.nap.left = left and world.nap.asleep
     return world.nap.asleep
   world.step = step
   return world
@@ -232,10 +251,86 @@ def test_a_jetson_that_cannot_is_not_asked_again(napper, why):
   assert napper.nap.why is None
 
 
-@pytest.mark.parametrize('change,why', [({'awake': True}, None), ({'off': False}, None), ({'off': None}, None), ({'updating': True}, 'update')])
+CHANGES = [({'awake': True}, None), ({'off': False}, None), ({'off': None}, None), ({'updating': True}, 'update'), ({'state': 'loading'}, 'model')]
+
+
+@pytest.mark.parametrize('change,why', CHANGES)
 def test_something_came_up_while_it_was_asked(napper, change, why):
   napper.meanwhile = lambda: vars(napper).update(change)
-  assert not napper.step() and napper.asked == 1 and napper.nap.why == why
+  assert not napper.step() and napper.asked == 1 and napper.nap.why == why and not napper.stayed
+
+
+@pytest.mark.parametrize('change,why', [*CHANGES, ({'now': 20.}, 'error')])
+def test_something_came_up_after_the_last_word(napper, change, why):
+  """The Jetson waits for the comma to leave, but the link is at work: it stays, and says so."""
+  napper.afterwards = lambda: vars(napper).update(change)
+  assert not napper.step() and napper.asked == 1 and napper.nap.why == why and napper.stayed == 1
+
+
+def test_the_setting_counts_at_once(monkeypatch):
+  """Not the one read up to two seconds ago."""
+  now, minutes, asked = [0.], [10], []
+  monkeypatch.setattr(jetson_nap, 'setting', lambda: minutes[0])
+
+  def ask(decide):
+    asked.append(1)
+    now[0] += .1
+    minutes[0] = 0
+    return {'why': decide({'ok': True})}
+  nap = link.Nap(lambda: 'ready', lambda: True, ask, NS(awake=lambda minutes: minutes <= 0), clock=lambda: now[0], off=lambda: True, updating=lambda: False)
+  nap.step()
+  assert asked and not nap.asleep and nap.why is None
+
+
+def test_a_model_that_starts_late_gets_its_time(napper):
+  """The wait for one counts from its own beginning, not from the driver's leaving."""
+  napper.state = 'loading'  # The present one, right after the driver has left
+  assert not napper.step(1)
+  napper.state, napper.answers = 'ready', [{'ok': False, 'why': 'login'}] * 4
+  for _ in range(4):
+    assert not napper.step(502) and napper.nap.why == 'login'
+  napper.state = 'loading'
+  assert not napper.step(1) and not napper.step(1900) and napper.asked == 4
+  napper.state = 'retrying'  # The connection was lost while it is made.
+  assert not napper.step(50) and napper.asked == 4
+  assert napper.step(60)
+
+
+def test_a_comma_that_takes_long_to_leave_comes_back(napper):
+  """The Jetson has given up waiting for it, and would stay awake all night without a link."""
+  assert napper.step(left=False)
+  napper.now += 16
+  assert not napper.nap.leave() and not napper.nap.asleep
+  assert not napper.step(500) and napper.asked == 1  # The link is cut for every try.
+  assert napper.step(100, left=False)
+  napper.now += 10
+  assert napper.nap.leave() and napper.nap.asleep and napper.nap.left
+
+
+def test_a_jetson_that_is_taken_away_while_it_sleeps(napper):
+  assert napper.step()
+  napper.attached = False
+  assert napper.step(.1) and napper.step(.1)
+  napper.attached = True
+  assert napper.step(.1)  # A single reading says nothing.
+  napper.attached = False
+  assert napper.step(5) and not napper.step(.4) and napper.nap.lost
+  napper.attached = True
+  assert not napper.step(1) and napper.step(60) and napper.asked == 2 and not napper.nap.lost
+
+
+@pytest.mark.parametrize('why,again', [('platform', True), ('firmware', True), ('failed', False)])
+def test_another_jetson_is_asked_anew(napper, why, again):
+  napper.nap.why, napper.attached = why, False
+  napper.step(1)
+  napper.step(1)
+  napper.attached = True
+  assert napper.step(1) is again and napper.nap.why == (None if again else why)
+
+
+def test_nothing_is_looked_at_while_it_is_off(napper):
+  napper.minutes, napper.nap.policy = 0, None
+  assert not napper.step(1000) and napper.asked == 0
 
 
 def test_once_told_to_sleep_the_comma_always_leaves_first(napper):
@@ -255,7 +350,7 @@ def test_a_model_that_never_gets_ready_does_not_keep_it_awake(napper, state, lim
 
 
 @pytest.mark.parametrize('last,length,stuck', [({'sleeps': 0, 'error': 'USB in use'}, 1000, True), ({'sleeps': 0, 'error': 'USB in use'}, 50, False),
-                                               ({'sleeps': 2, 'error': 'once'}, 1000, False), ({'sleeps': 0, 'error': None}, 1000, False), (None, 1000, False)])
+                                               ({'sleeps': 2, 'error': 'once'}, 1000, False)])
 def test_a_jetson_that_never_fell_asleep_is_told(napper, last, length, stuck):
   assert napper.step()
   napper.now += length
@@ -264,6 +359,21 @@ def test_a_jetson_that_never_fell_asleep_is_told(napper, last, length, stuck):
   napper.awake = False
   assert napper.step(60) is not stuck and napper.nap.why == ('stuck' if stuck else None)
   assert napper.step(1000) is not stuck and napper.asked == 2  # Nobody asks again once it is stuck.
+
+
+@pytest.mark.parametrize('last', [{'sleeps': 0, 'error': None, 'end': 'comma stayed'}, {}, None])
+def test_naps_in_a_row_without_any_sleep_are_told(napper, last):
+  """Somebody was logged in, for example. Once can happen."""
+  def nap(notes):
+    napper.awake = False
+    assert napper.step(60)
+    napper.now += 1000
+    napper.awake, napper.last = True, notes
+    assert not napper.step()
+  for notes in (last, last, {'sleeps': 1}, last, last, last):
+    nap(notes)
+  napper.awake = False
+  assert not napper.step(60) and napper.nap.why == 'stuck'
 
 
 def test_after_a_nap_without_waking_never_again(napper):
@@ -279,7 +389,7 @@ def test_the_setting_is_read_now_and_then(monkeypatch):
   reads, now = [], [0.]
   from openpilot.common import params
   monkeypatch.setattr(params, 'Params', lambda: NS(get_int=lambda key: reads.append(key) or 15))
-  nap = link.Nap(lambda: True, clock=lambda: now[0])
+  nap = link.Nap(lambda: True, lambda: True, clock=lambda: now[0])
   for _ in range(10):
     assert nap.minutes() == 15
     now[0] += .5
@@ -311,7 +421,8 @@ def test_the_way_back(after, binds):
     def close(self):
       did.append(('close',))
   nap = NS(failed=lambda: did.append(('failed',)))
-  cable, took = link.come_back(nap, owner, Cable, 'udc', lambda: True, lambda: told.append(now[0]), sleep, lambda: now[0])
+  roles = itertools.cycle([True] * 20 + [False])  # A single reading that fails says nothing.
+  cable, took = link.come_back(nap, owner, Cable, 'udc', lambda: next(roles), lambda: told.append(now[0]), sleep, lambda: now[0])
   assert isinstance(cable, Cable) and took == pytest.approx(after, abs=.1)
   names = [name for name, *_ in did]
   assert names.count('bind') == names.count('start') == binds and names.count('close') == binds - 1 and names.count('failed') == (after > 60)
@@ -352,10 +463,12 @@ def out(tmp_path, monkeypatch):
   real = daemon.Path
   (tmp_path / 'udc/a600000').mkdir(parents=True)
   monkeypatch.setattr(daemon, 'Path', lambda value: tmp_path / 'udc' if str(value) == '/sys/class/udc' else real(value))
-  world.nap = NS(asleep=True, left=False, gone=lambda: setattr(world.nap, 'asleep', False))
+  world.nap = link.Nap(lambda: None, daemon._role_attached, clock=lambda: world.now, policy=NS(awake=lambda minutes: False), minutes=lambda: 10)
+  world.nap.asleep, world.nap.since = True, 0.
 
   def sleep(seconds):
     world.now += seconds
+    world.nap.step()  # its thread
     if world.now >= world.until:
       world.nap.asleep = False
   monkeypatch.setattr(daemon, 'time', NS(monotonic=lambda: world.now, sleep=sleep))
@@ -388,7 +501,27 @@ def test_another_host_a_second_later(out):
 
 def test_a_gadget_that_cannot_be_set_up_ends_with_the_nap(out):
   out.setup = OSError('busy')
-  assert daemon.sit_out(out.nap) == (None, None, None) and out.now >= 3 and out.said[-1] == ('waiting', 'nap')
+  assert daemon.sit_out(out.nap) == (None, None, None) and out.now >= 3 and out.said[-1] == ('waiting', 'nap') and daemon.SLEPT
+
+
+def test_nor_does_it_outlast_the_jetson(out):
+  out.setup, out.until = OSError('busy'), 1e9
+  roles = iter(['ufp'] * 5 + ['none'] * 5 + ['ufp'] * 10000)
+  daemon.DATA_ROLE.read_text = lambda: next(roles)
+  assert daemon.sit_out(out.nap) == (None, None, None) and out.now < 5 and not daemon.SLEPT
+
+
+def test_too_late_for_the_nap(out):
+  out.now = 16.
+  assert daemon.sit_out(out.nap) == (None, None, None) and not out.nap.asleep and not out.said and not daemon.SLEPT
+
+
+def test_a_cable_pulled_on_the_way_back(out, monkeypatch):
+  monkeypatch.setattr(daemon, 'SESSION_DETACHED', False)
+  monkeypatch.setattr(daemon, 'come_back', lambda *args: ('cable', None))
+  owner, cable, error = daemon.sit_out(out.nap)
+  assert (owner, cable, error) == (out.owner, 'cable', None)  # main() closes them with the next look at the cable.
+  assert daemon.SESSION_DETACHED and not daemon.SLEPT and out.nap.lost
 
 
 def test_every_report_says_whose_nap_it_was(monkeypatch, tmp_path):
@@ -433,7 +566,10 @@ print(json.dumps({"ok": line == "sleep\\n", "line": line}))
   assert seen == [{'ok': True, 'last': {'sleeps': 3}, 'got': ['-c', 'ask'], 'same': True}]
   assert link.ask(lambda answer: 'update') == {'why': 'update'}
   program.write_text('import sys\nprint(\'{"ok": true}\', flush=True)\nsys.stdin.readline()\n')
-  assert link.ask(lambda answer: None) == {'ok': True}  # The word went out and no answer came: the comma has to leave.
+  assert link.ask(lambda answer: None) == {'ok': True}  # The word went out and no answer came: it may have heard it.
+  program.write_text('import sys\nopen(PROGRAM + ".said", "a").write(sys.argv[1])\n'.replace('PROGRAM', repr(str(program))))
+  link.stay()
+  assert (tmp_path / 'nap.py.said').read_text() == 'stay'
   program.write_text('print(\'{"ok": false, "why": "panel"}\')\n')
   assert link.ask(seen.append) == {'ok': False, 'why': 'panel'} and len(seen) == 1
   program.write_text('')
@@ -514,7 +650,7 @@ def jetson(tmp_path, monkeypatch):
     if isinstance(what, Exception):
       raise what
     alarms = [int(read(p)) for p in module.CLOCKS.glob('rtc*/wakealarm')]
-    seconds = alarms[0] - world.rtc if what == 'alarm' else 100
+    seconds = min(alarms) - world.rtc if what == 'alarm' else 100
     world.asleep += seconds
     world.rtc += seconds
     for clock in module.CLOCKS.glob('rtc*'):
@@ -538,8 +674,9 @@ def test_the_program_survives_systemd_run():
 def test_yes(jetson, capsys):
   jetson.active.add(jetson.module.UNIT)
   jetson.put(jetson.module.NOTES, '{"sleeps": 2}')
+  jetson.module.OTHERS.clear()
   assert jetson.module.ask('program') == {} and json.loads(capsys.readouterr().out) == {'ok': True, 'last': {'sleeps': 2}}
-  assert ('systemctl', 'stop', 'hl-nap.service') in jetson.ran
+  assert ('systemctl', 'stop', 'hl-nap.service') in jetson.ran and jetson.module.notes() == {}  # The next nap writes its own, if it begins.
   assert jetson.ran[-1][0] == 'systemd-run' and jetson.ran[-1][-4:] == ('/usr/bin/python3', '-IBc', 'program', 'sleep')
 
 
@@ -555,7 +692,7 @@ SESSION = f'''1 0 /sbin/init
 50 1 sshd: /usr/sbin/sshd -D -f /etc/x [listener] 0 of 10-100 startups
 60 50 sshd: jetlink [priv]
 61 60 sshd: jetlink@notty
-62 61 bash -c cd / && python3 cluster_link.py receive
+62 61 /usr/bin/python3 -IB /opt/hl-cluster/tools/jetlink/jetson_v3/cluster_link.py
 70 50 sshd: jetlink [priv]
 71 70 sshd: jetlink@notty
 72 71 sudo -n /usr/bin/python3 -IBc x ask
@@ -568,6 +705,9 @@ SESSION = f'''1 0 /sbin/init
   ('', '', False), ('jetlink  :0           2026-12-26 03:00 (:0)\n', '', False), ('jetlink  pts/0        2026-12-26 03:00 (192.168.60.1)\n', '', True),
   ('', '90 50 sshd: jetlink [priv]\n91 90 sshd: jetlink@notty\n92 91 tar -C /opt -xf -\n', True),
   ('', '90 50 sshd: jetlink [priv]\n91 90 sshd: jetlink@internal-sftp\n', True),
+  ('', '90 50 sshd: jetlink [priv]\n91 90 sshd: jetlink@notty\n92 91 sh -c /usr/bin/python3 -IB /opt/x/jetson_v3/cluster_link.py\n', False),
+  ('', '90 50 sshd: jetlink [priv]\n91 90 sshd: jetlink@notty\n92 91 tail -f /tmp/cluster_link.log\n', True),
+  ('', '90 50 sshd: jetlink [priv]\n91 90 sshd: jetlink@notty\n92 91 cat /opt/hl-cluster/tools/jetlink/jetson_v3/cluster_link.py\n', True),
   ('', '90 50 sshd: jetlink [priv]\n91 90 sshd: jetlink@notty\n', False)])  # The rest of a session that has ended
 def test_who_else_is_logged_in(jetson, who, more, found):
   jetson.who, jetson.processes = who, SESSION + more
@@ -632,7 +772,74 @@ def test_a_nap(jetson):
 def test_the_comma_stayed(jetson):
   jetson.away = 1e9
   jetson.module.sleep()
-  assert jetson.notes()['end'] == 'comma stayed' and jetson.notes()['sleeps'] == 0 and 15 <= jetson.now < 16
+  assert jetson.notes()['end'] == 'comma stayed' and jetson.notes()['sleeps'] == 0 and link.LATE + 2 < jetson.now < 21
+
+
+@pytest.mark.parametrize('what', ['login', 'who', 'model', 'comma'])
+def test_whatever_begins_while_the_disk_is_written(jetson, what):
+  """sync can take seconds."""
+  module, synced = jetson.module, []
+
+  def sync():
+    synced.append(jetson.now)
+    if len(synced) > 1:
+      return
+    if what == 'login':
+      jetson.login = '0 0 192.168.0.5:22 192.168.0.6:50000\n'
+    elif what == 'who':
+      jetson.who = 'jetlink  pts/0        2026-12-26 03:00 (192.168.60.1)\n'
+    elif what == 'model':
+      jetson.active.add('hl-model-build.service')
+    else:
+      jetson.comma(True)
+  module.os.sync = sync
+  sleep = module.time.sleep
+
+  def later(seconds):
+    sleep(seconds)
+    if jetson.now > 100:
+      jetson.login = jetson.who = ''
+      jetson.active.clear()
+  module.time.sleep = later
+  module.sleep()
+  if what == 'comma':
+    assert jetson.notes() == {**jetson.notes(), 'sleeps': 0, 'end': 'comma back'} and len(synced) == 1
+  else:
+    assert jetson.notes()['sleeps'] == 1 and synced[1] > 100
+
+
+def test_the_comma_takes_it_back(tmp_path):
+  """systemctl stop: whatever was changed is as before."""
+  script = tmp_path / 'program.py'
+  script.write_text((HERE / 'jetson_v3/nap.py').read_text().replace("if __name__ == '__main__':", 'if False:') + f'''
+root = Path({str(tmp_path)!r})
+NOTES, DEVICES, CLOCKS = root / 'notes', root / 'usb', root / 'rtc'
+comma = lambda: print('waiting', flush=True) or True
+sleep()
+''')
+  for name, text in {'usb/1-2.4/idVendor': '1cbe', 'usb/1-2.4/power/control': 'on', 'rtc/rtc0/wakealarm': '7000', 'rtc/rtc0/since_epoch': '5000'}.items():
+    (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / name).write_text(text)
+  with subprocess.Popen([sys.executable, script], stdout=subprocess.PIPE, text=True) as process:
+    assert process.stdout.readline() == 'waiting\n' and (tmp_path / 'usb/1-2.4/power/control').read_text() == 'auto'
+    process.terminate()
+    assert process.wait(5) == 0
+  assert (tmp_path / 'usb/1-2.4/power/control').read_text() == 'on' and (tmp_path / 'rtc/rtc0/wakealarm').read_text() == '7000'
+
+
+def test_the_alarm_of_somebody_else_stays(jetson):
+  """And a question changes nothing at all."""
+  module = jetson.module
+  clock = jetson.put(module.CLOCKS / 'rtc0/wakealarm', '5300')
+  module.able()
+  assert clock.read_text() == '5300' and module.read(module.CLOCKS / 'rtc1/wakealarm') == ''
+  jetson.wakes = ['alarm', 'comma']
+  slept = []
+  write = module.write
+  module.write = lambda path, value: (slept.append(module.alarms()) if path == module.STATE else None, write(path, value))
+  module.sleep()
+  assert [min(alarms.values()) for alarms in slept] == [5300, 5300 + 1800]
+  assert clock.read_text() == '5300'
 
 
 def test_every_half_hour_it_looks_for_the_comma(jetson):
@@ -756,3 +963,13 @@ def test_the_display_comes_back_without_a_new_login(monkeypatch, tmp_path):
   stages[:] = ['nap', 'wake']
   sleep(0)
   assert not cluster_link.awake_again(None) and not stages and len(tries) == 4  # It waits for the end, and logs in as always.
+  now = [0.]
+  monkeypatch.setattr(cluster_link.time, 'monotonic', lambda: now[0])
+
+  def nowhere(address, timeout, source):
+    now[0] += timeout
+    raise OSError('unreachable')
+  monkeypatch.setattr(socket, 'create_connection', nowhere)
+  stages[:] = ['nap', 'wake']
+  sleep(0)
+  assert not cluster_link.awake_again(command) and 4.5 < now[0] < 6  # It has another address now, and has to be looked for.

@@ -1,8 +1,9 @@
 """jetlinkd's side of the sleeping Jetson: ask it, leave the USB, and be back on it at once when it is needed.
 
 The Jetson says whether it can sleep (tools/jetlink/jetson_v3/nap.py, sent along with the question). Then this side has the last
-word, with the ignition looked up at that moment. After that word jetlinkd always takes the comma off the USB, even if it is needed
-again by then, so that the Jetson never waits for a cable that is pulled later. The comma's return is the signal that wakes it.
+word, with the ignition looked up at that moment, and once more when the Jetson has begun to wait for the comma to leave. After that
+jetlinkd always takes the comma off the USB, even if it is needed again by then, so that the Jetson never waits for a cable that is
+pulled later. The comma's return is the signal that wakes it.
 """
 import itertools
 import json
@@ -19,17 +20,26 @@ PROGRAM = Path(__file__).resolve().parents[4] / 'tools/jetlink/jetson_v3/nap.py'
 AGAIN, NEVER = 30., ('platform', 'firmware', 'failed', 'stuck')  # A no is for now, except for these.
 NOT_READY, LOADING = 600., 2000.  # s to wait for a model link that does not get ready, and for one that may be building a model (900 s)
 GONE = .3  # s without a Jetson on the cable, which a sleeping one still is. Another one may follow.
-SHORT = 120.  # s: a longer nap without any sleep is worth telling
+SHORT, VAIN = 120., 3  # s: longer naps without any sleep are worth telling, at once after an error, else after so many in a row
+LATE = 15.  # s after the last word the Jetson soon no longer waits for the comma to leave (LEAVE there)
 AGAIN_ON = (8., 20., 30., 60.)  # s after which the comma goes off and on the USB once more, the last one over and over. Usually it takes 3.2.
 FAILED = 60.
 
 
+def command(action):
+  from tools.jetlink import v3_usb  # noqa: TID251 - top-level JetLink tools
+  _, login = v3_usb.connect(v3_usb.management.STATE)
+  return [*login, 'sudo -n /usr/bin/python3 -IBc ' + shlex.join([PROGRAM.read_text(), action])]
+
+
+def stay():
+  """The comma does not leave after all, so the Jetson must not wait for that. It gives up by itself after some seconds, too."""
+  subprocess.run(command('stay'), stdin=subprocess.DEVNULL, capture_output=True, timeout=10, check=True)
+
+
 def ask(decide):
   """The Jetson's answer, or decide(answer) if it can sleep: None to let it, else why not."""
-  from tools.jetlink import v3_usb  # noqa: TID251 - top-level JetLink tools
-  _, command = v3_usb.connect(v3_usb.management.STATE)
-  remote = 'sudo -n /usr/bin/python3 -IBc ' + shlex.join([PROGRAM.read_text(), 'ask'])
-  with subprocess.Popen([*command, remote], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True) as process:
+  with subprocess.Popen(command('ask'), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True) as process:
     limit = threading.Timer(30, process.kill)
     limit.start()
     try:
@@ -57,12 +67,15 @@ def updating():
 class Nap:
   """asleep: the comma has to stay off the USB. A thread, because the unlocking of the car must not wait for the link's work."""
 
-  def __init__(self, state, ask=ask, policy=None, minutes=None, clock=time.monotonic, off=jetson_models.ignition_off, updating=updating):
-    self.state, self.ask, self.clock, self.off, self.updating = state, ask, clock, off, updating
+  def __init__(self, state, attached, ask=ask, policy=None, minutes=None, clock=time.monotonic, off=jetson_models.ignition_off, updating=updating,
+               stay=stay):
+    self.state, self.attached, self.ask, self.clock, self.off, self.updating, self.stay = state, attached, ask, clock, off, updating, stay
     self.policy = policy or jetson_nap.Policy(clock)
     self.minutes = minutes or self.setting
     self.asleep, self.left, self.why, self.since, self.next_ask, self.idle_since = False, False, None, None, 0., None
-    self.length = 0.  # s of the last nap
+    self.lost, self.missing = False, None  # another Jetson may be on the cable now; since when there is none
+    self.loading_since = None
+    self.length, self.vain = 0., 0  # s of the last nap; naps in a row without any sleep
     self.read_at, self.value = None, 0
 
   def setting(self):
@@ -74,39 +87,80 @@ class Nap:
     minutes = self.minutes()
     if minutes <= 0:
       self.why = None
-    awake, now = self.policy.awake(minutes), self.clock()
-    if awake:
+      if not self.asleep:
+        return  # Off: nothing is read or done beside the setting.
+    now = self.clock()
+    self.missing = None if self.attached() else now if self.missing is None else self.missing
+    if self.missing is not None and now - self.missing > GONE:  # Watched here: jetlinkd is busy while it leaves and comes back.
+      return self.gone()
+    if self.policy.awake(minutes):
       if self.asleep and self.left:
         self.over()
-      self.idle_since = None
+      self.idle_since = self.loading_since = None
       return
-    if self.asleep or now < self.next_ask or self.why in NEVER:
-      return
-    self.idle_since = self.idle_since or now
-    state = self.state()
-    if state != 'ready' and now - self.idle_since < (LOADING if state == 'loading' else NOT_READY):
+    if self.idle_since is None:
+      self.idle_since = now
+    if self.asleep or self.why in NEVER or not self.settled() or now < self.next_ask:
       return
     self.next_ask = now + AGAIN
     try:
       answer = self.ask(self.decide)
     except (OSError, ValueError, AttributeError, RuntimeError, subprocess.SubprocessError) as error:
       answer = {'why': 'login', 'error': f'{type(error).__name__}: {error}'[:200]}
+    if answer.get('ok') is True and (reason := self.reason() or ('error' if self.late() else None)):
+      answer = {'why': reason}  # The answer took a while.
+      try:
+        self.stay()
+      except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+        cloudlog.exception('The Jetson was not told that the comma stays')
     if answer.get('ok') is True:
-      self.why, self.since, self.left, self.asleep = None, self.clock(), False, True
+      self.why, self.left, self.lost, self.asleep = None, False, False, True
     else:
       self.why = str(answer.get('why') or 'error')
       if self.why == 'needed':
         self.why = None
     cloudlog.event('jetson nap', answer=answer)
 
-  def decide(self, answer):
-    """The Jetson could sleep. The last word, and why not."""
-    last = answer.get('last') or {}
-    if self.length > SHORT and last.get('error') and not last.get('sleeps'):
-      return 'stuck'
+  def settled(self):
+    """No model is on its way into the Jetson. One that does not get ready counts only for so long, and so does a link that does not."""
+    state, now = self.state(), self.clock()
+    if state == 'ready':
+      self.loading_since = None
+      return True
+    if state == 'loading' and self.loading_since is None:
+      self.loading_since = now
+    return now - self.idle_since >= NOT_READY if self.loading_since is None else now - self.loading_since >= LOADING
+
+  def reason(self):
+    """Why it has to stay awake, with everything looked up at this moment, or None."""
+    self.read_at, self.policy.looked = None, -1.
     if self.updating():
       return 'update'
-    return 'needed' if self.policy.awake(self.minutes()) or self.off() is not True else None
+    if self.policy.awake(self.minutes()) or self.off() is not True:
+      return 'needed'
+    return None if self.settled() else 'model'
+
+  def decide(self, answer):
+    """The Jetson could sleep. The last word, and why not."""
+    last, length, self.length = answer.get('last') or {}, self.length, 0.
+    if length > SHORT:
+      self.vain = 0 if last.get('sleeps') else self.vain + 1
+      if self.vain and (last.get('error') or self.vain >= VAIN):
+        return 'stuck'
+    self.since = self.clock()
+    return self.reason()
+
+  def late(self):
+    return self.clock() - self.since > LATE
+
+  def leave(self):
+    """The comma is off the USB. Whether that was in time, else it has to come back at once: the Jetson did not wait."""
+    if self.late():
+      cloudlog.error('It took too long to leave the Jetson for its nap')
+      self.asleep, self.next_ask = False, self.clock() + NOT_READY
+      return False
+    self.left = True
+    return True
 
   def over(self):
     self.length = self.clock() - self.since
@@ -114,8 +168,10 @@ class Nap:
     self.asleep = False
 
   def gone(self):
-    """Its cable was pulled, or its power. The next Jetson is met like any other."""
-    self.asleep, self.idle_since, self.length = False, None, 0.
+    """Its cable was pulled, or its power. The next Jetson is met like any other. One that did not wake is still not tried again."""
+    self.asleep, self.lost, self.idle_since, self.loading_since, self.length, self.vain = False, True, None, None, 0., 0
+    if self.why != 'failed':
+      self.why = None
 
   def failed(self):
     """It did not wake for the comma. Not again until this program is started anew."""
@@ -140,7 +196,7 @@ class Nap:
 def come_back(nap, owner, cable, udc, attached, alive, wait=time.sleep, clock=time.monotonic):
   """Onto the bus, again and again until the Jetson has the comma or is gone: every time is a signal to wake up. owner has its
   descriptors written already. Returns the network and the seconds it took, or None."""
-  began, failed = clock(), False
+  began, failed, missing = clock(), False, None
   owner.bind(udc)
   link = cable(owner)
   try:
@@ -150,7 +206,8 @@ def come_back(nap, owner, cable, udc, attached, alive, wait=time.sleep, clock=ti
       while clock() < end:
         if owner._configured():
           return link, clock() - began
-        if not attached():
+        missing = None if attached() else clock() if missing is None else missing
+        if missing is not None and clock() - missing > GONE:
           return link, None
         alive()
         wait(.02)

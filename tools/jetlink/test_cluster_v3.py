@@ -332,6 +332,15 @@ def test_the_panel_is_set_up_once_as_long_as_it_has_power(panel):
   assert second.start_h264_stream() == 4096 and panel.did == ['reset', 'setup', 'stream']
 
 
+def test_switched_off_while_the_panel_is_on(panel):
+  display = panel.cluster.create_display()
+  display.start_h264_stream()
+  panel.cluster.ClusterUiRenderer(1920, 462)
+  panel.minutes['JetsonSleep'] = 0
+  display.stop_h264_stream()
+  assert panel.did[-1] == 'stop' and not panel.module.STREAM.exists() and not panel.module.RENDERER.exists()
+
+
 def test_without_the_sleep_everything_is_as_it_was(panel):
   first = panel.cluster.create_display()
   first.start_h264_stream()
@@ -419,7 +428,7 @@ def test_a_woken_jetson_goes_by_the_last_word_for_a_while(host, monkeypatch, tmp
   module.time.clock_gettime, module.time.CLOCK_BOOTTIME = lambda clock: boot[0], 7
   assert not module.woken()
   module.WOKEN.write_text('4999.5')
-  assert not module.woken() and not module.WOKEN.exists()  # It never heard from the comma: nothing to go by.
+  assert module.woken() and not module.WOKEN.exists() and module.recent() == {}  # It never heard from the comma: nothing to go by yet.
   host.say(ClusterHudDisplayMode=3)
   assert module.recent()
   now[0] += 8000

@@ -239,6 +239,7 @@ test("a sleeping Jetson is no lost one and can be woken", async () => {
   assert.equal(said(null), "시동을 끄고 10분 뒤");
   assert.equal(said("panel"), "계기판을 쓰는 중이라 미룸");
   assert.match(said("firmware"), /펌웨어/);
+  assert.match(said("stuck"), /잠들지 못해 껐음/);
   assert.equal(said("error"), "잠들지 못해서 다시 시도하는 중");
   assert.equal(said(null, 0), undefined);
   assert.equal(card().state.includes("절전"), false);

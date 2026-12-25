@@ -27,7 +27,7 @@ from openpilot.system.manager.process import ensure_running, finish_stops, start
 from openpilot.system.manager.process_config import managed_processes, rc2_drive, controls_engaged
 from openpilot.system.manager.update_status import UpdateStatus
 from openpilot.system.manager.xiaoge_startup import XiaogeStartupGate
-from openpilot.system.manager.parked import BLOCK_PARAM, COMPILE_NOW_STOPS, CompileNow, ParkedGate, egpu_in_use, \
+from openpilot.system.manager.parked import BLOCK_PARAM, COMPILE_NOW_STOPS, CompileNow, ParkedGate, egpu_in_use, ignition_heard, \
   publish as publish_parked, track_drive
 from openpilot.system.athena.registration import register, UNREGISTERED_DONGLE_ID
 from openpilot.common.swaglog import cloudlog, add_file_handler
@@ -297,7 +297,8 @@ def manager_thread(update_status: UpdateStatus) -> None:
       params.put_bool(BLOCK_PARAM, True)
     # Whether all of them have exited. Asked to stop below, they can still take some seconds.
     room = boost and not any(p.proc is not None and p.proc.is_alive() for p in managed_processes.values() if p.name in COMPILE_NOW_STOPS)
-    publish_parked(started, ignition, parked, known=sm.seen['deviceState'], now=now, compile_now=boost, job=compile_now.job, room=room)
+    publish_parked(started, ignition, parked, known=sm.seen['deviceState'], now=now, compile_now=boost, job=compile_now.job, room=room,
+                   heard=ignition_heard(sm))
     if parked != parked_prev:
       cloudlog.warning(f"parked with ignition on: {parked}")
       parked_prev = parked

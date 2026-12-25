@@ -64,9 +64,10 @@ def woken():
     WOKEN.unlink()
   except (OSError, ValueError):
     return False
-  if _last is None or not 0 <= time.clock_gettime(time.CLOCK_BOOTTIME) - at < 5:
+  if not 0 <= time.clock_gettime(time.CLOCK_BOOTTIME) - at < 5:
     return False
-  _last = time.monotonic(), _last[1]
+  if _last is not None:
+    _last = time.monotonic(), _last[1]
   return True
 
 
@@ -215,6 +216,10 @@ def configure():
       super()._reset_and_reconnect()
 
     def stop_h264_stream(self):
+      if self.keep and not sleeps():  # Switched off since
+        self.keep = False
+        remember(STREAM, None)
+        remember(RENDERER, None)
       if not self.keep:  # else the backlight goes off with close(), and the panel waits for the next frame
         super().stop_h264_stream()
 

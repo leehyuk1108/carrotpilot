@@ -2,8 +2,8 @@
 
 The rule: with the comma on the USB the Jetson is awake, without it the Jetson sleeps. The comma sends this program along with
 every call (openpilot/selfdrive/modeld/jetlink/nap.py), so a Jetson needs no update for it. "ask" says whether the Jetson can
-sleep now. If the comma then says so it leaves "sleep" running, and the comma goes off the bus. Nothing here runs unless the comma
-asked for it, and a Jetson that was just started stays awake.
+sleep now. If the comma then says so it leaves "sleep" running, and the comma goes off the bus, or it takes that back with "stay".
+Nothing here runs unless the comma asked for it, and a Jetson that was just started stays awake.
 
 Measured on an Orin NX (L4T R36.4.7, firmware 36.5.2), 2026-12-26: 14 of 14 naps woke. From the comma's signal it took 1.8 s until
 Linux ran, 3.2 s to the network and 4 s to the first command. Suspending while anything on the USB is active ends in a restart by
@@ -31,10 +31,11 @@ CLOCKS = Path('/sys/class/rtc')
 STATE = Path('/sys/power/state')
 COMMA, PANEL = ('1209', '0001'), '1cbe'
 FIRMWARE = (36, 4, 3)  # Older ones fall asleep again 6 s after waking.
-WORD, LEAVE, IDLE = 10, 15, 20  # s for the comma's last word, for it to go off the bus, and for the USB to become idle
+WORD, LEAVE, IDLE = 10, 20, 20  # s for the comma's last word, for it to go off the bus, and for the USB to become idle
 ALARM, LOOK = 1800, 10  # s: in case the comma's signal did not wake it, look for the comma every half hour
 BACK = 40  # s for the comma to show up after something else than the alarm woke this Jetson
 TRIES, PAUSE, REST = 3, 20, 600  # After three failures it tries again every ten minutes.
+OTHERS = {}  # alarms that were set before
 
 
 class Refused(Exception):
@@ -103,8 +104,8 @@ def strangers():
   while pid in rows and pid not in mine:
     mine.add(pid)
     pid = rows[pid][0]
-  session = re.compile(r'sshd: \S+@')
-  return any(pid not in mine and session.match(rows.get(parent, (0, ''))[1]) and 'cluster_link' not in args or args.endswith('@internal-sftp')
+  session, taker = re.compile(r'sshd: \S+@'), re.compile(r'(\S*sh -c )?\S*/python3 -IB \S+/jetson_v3/cluster_link[.]py')  # cluster_link.REMOTE
+  return any(pid not in mine and session.match(rows.get(parent, (0, ''))[1]) and not taker.fullmatch(args) or args.endswith('@internal-sftp')
              for pid, (parent, args) in rows.items())
 
 
@@ -138,9 +139,13 @@ def able():
   found = re.search(r'Current version: (\d+)\.(\d+)\.(\d+)', run('nvbootctrl', 'dump-slots-info').stdout)
   if not found or tuple(map(int, found.groups())) < FIRMWARE:
     raise Refused('firmware')
-  if read(CONTROLLER / 'power/wakeup') != 'enabled' or not set_alarm(ALARM):
+  if read(CONTROLLER / 'power/wakeup') != 'enabled':
     raise Refused('platform')
-  set_alarm(0)
+  if not alarms():  # One of somebody else shows that they work, and has to stay.
+    works = set_alarm(ALARM)
+    set_alarm(0)
+    if not works:
+      raise Refused('platform')
 
 
 def notes():
@@ -161,9 +166,15 @@ def ask(source):
   print(json.dumps({'ok': True, 'last': notes()}), flush=True)
   if not select.select([sys.stdin], [], [], WORD)[0] or sys.stdin.readline().strip() != 'sleep':
     raise Refused('needed')
+  NOTES.unlink(missing_ok=True)  # They were told. If the next nap does not even begin there are none.
   started = run('systemd-run', '--quiet', '--collect', '--unit', UNIT, '/usr/bin/python3', '-IBc', source, 'sleep')
   if started.returncode:
     raise Refused('start')
+  return {}
+
+
+def stay():
+  run('systemctl', 'stop', UNIT)
   return {}
 
 
@@ -178,6 +189,10 @@ def idle():
   return all(read(path / 'power/runtime_status') == 'suspended' for path in (*DEVICES.glob('usb*'), CONTROLLER))
 
 
+def alarms():
+  return {clock: int(at) for clock in CLOCKS.glob('rtc*') if (at := read(clock / 'wakealarm')).isdigit() and int(at)}
+
+
 def set_alarm(seconds):
   """Every clock's own time at the alarm. 0: none"""
   set_at = {}
@@ -185,7 +200,8 @@ def set_alarm(seconds):
     try:
       write(clock / 'wakealarm', '0')
       if seconds:
-        at = int(read(clock / 'since_epoch')) + seconds
+        now, other = int(read(clock / 'since_epoch')), OTHERS.get(clock, 0)
+        at = min(now + seconds, other) if other > now else now + seconds
         write(clock / 'wakealarm', str(at))
         set_at[clock] = at
     except (OSError, ValueError):
@@ -194,17 +210,17 @@ def set_alarm(seconds):
 
 
 def suspend():
-  """Returns whether the alarm ended it, and the seconds asleep."""
-  alarms = set_alarm(ALARM)
-  if not alarms:
+  """Returns whether the alarm ended it, None if it did not begin, and the seconds asleep."""
+  mine = set_alarm(ALARM)
+  if not mine:
     raise OSError('no clock to wake it')
-  os.sync()
-  if comma():
+  os.sync()  # This can take seconds.
+  if busy() or comma():
     return None, 0.
   asleep = time.clock_gettime(time.CLOCK_BOOTTIME) - time.monotonic()
   write(STATE, 'mem')
   woke = time.clock_gettime(time.CLOCK_BOOTTIME)
-  alarm = any(int(read(clock / 'since_epoch') or 0) >= at for clock, at in alarms.items())
+  alarm = any(int(read(clock / 'since_epoch') or 0) >= at for clock, at in mine.items())
   if not alarm and WOKEN.parent.is_dir():
     write(WOKEN, repr(woke))
     WOKEN.chmod(0o644)
@@ -223,10 +239,6 @@ def nap(note):
     try:
       if not until(lambda: comma() or idle(), IDLE):
         raise OSError('USB in use: ' + ' '.join(f"{entry.name}={read(entry / 'product')}" for entry in devices()))
-      if comma():
-        break
-      if busy():  # since it was asked first
-        continue
       alarm, seconds = suspend()
     except OSError as error:
       failures += 1
@@ -234,7 +246,7 @@ def nap(note):
       until(comma, PAUSE if failures < TRIES else REST)
       continue
     if alarm is None:
-      break
+      continue
     failures = 0
     note(sleeps=1, asleep=seconds, alarms=int(alarm))
     until(comma, LOOK if alarm else BACK)
@@ -250,6 +262,8 @@ def sleep():
     NOTES.write_text(json.dumps({**value, 'asleep': round(value['asleep'], 1)}))
 
   note()
+  signal.signal(signal.SIGTERM, lambda *_: sys.exit())  # stay(): what follows is undone.
+  OTHERS.update(alarms())
   # By default the kernel keeps every device but a hub awake.
   kept = [entry / 'power/control' for entry in devices() if read(entry / 'idVendor') != COMMA[0] and read(entry / 'power/control') == 'on']
   for path in kept:
@@ -261,6 +275,11 @@ def sleep():
     note(end=nap(note))
   finally:
     set_alarm(0)
+    for clock, at in OTHERS.items():
+      try:
+        write(clock / 'wakealarm', str(at))
+      except OSError:  # over
+        pass
     for path in kept:
       try:
         write(path, 'on')
@@ -274,7 +293,7 @@ def main():
   if action == 'sleep':
     return sleep()
   try:
-    answer = {'ok': True, **{'ask': lambda: ask(sys.orig_argv[-2]), 'notes': lambda: {'last': notes()}}[action]()}
+    answer = {'ok': True, **{'ask': lambda: ask(sys.orig_argv[-2]), 'stay': stay, 'notes': lambda: {'last': notes()}}[action]()}
   except Refused as error:
     answer = {'ok': False, 'why': str(error)}
   except (OSError, ValueError, subprocess.SubprocessError) as error:

@@ -186,9 +186,9 @@ def napping():
     return False
 
 
-def awake_again(command, limit=15.):
+def awake_again(command, limit=5.):
   """Whether the Jetson just woke from a nap and answers where it was before. Looking for it anew takes a login more, and the driver
-  is at the door. Its host key is checked as always."""
+  is at the door. Its host key is checked as always. It may have got another address: usually it takes 4 s, so then look for it."""
   if not napping():
     return False
   while napping():

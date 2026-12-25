@@ -248,7 +248,7 @@ def test_actual_manager_loop_uses_cancellable_auto_path(mode):
     "XiaogeStartupGate": lambda: NS(update=lambda *_: True),
     "rc2_drive": Mock(), "controls_engaged": lambda *_: False, "ParkedGate": lambda: NS(update=lambda *_: False),
     "CompileNow": lambda: NS(update=lambda *_, **__: False, job=None), "COMPILE_NOW_STOPS": (), "track_drive": Mock(),
-    "egpu_in_use": lambda *_: False, "publish_parked": Mock(),
+    "egpu_in_use": lambda *_: False, "ignition_heard": lambda *_: True, "publish_parked": Mock(),
     "write_onroad_params": Mock(), "clear_ignition_on_params": Mock(),
     "ensure_running": Mock(), "time": NS(monotonic=lambda: 100.),
     "datetime": datetime, "HARDWARE": NS(shutdown=shutdown),

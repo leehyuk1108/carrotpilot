@@ -22,7 +22,7 @@ from openpilot.selfdrive.modeld.jetlink.mobile import transport_mode, setup_gadg
 from openpilot.selfdrive.modeld.jetlink.mobile import initialize_management, activate_management, deactivate_management
 from openpilot.selfdrive.modeld.jetlink.contracts import model_name
 from openpilot.selfdrive.modeld.jetlink.host import HostLink, host_link
-from openpilot.selfdrive.modeld.jetlink.nap import GONE, Nap, come_back
+from openpilot.selfdrive.modeld.jetlink.nap import Nap, come_back
 from openpilot.selfdrive.modeld.jetlink.selection import ModelChanged, check_loaded
 from openpilot.selfdrive.modeld.jetlink.startup import (CAPABILITY as BOOT_UPDATE_CAPABILITY, CONNECTION_GRACE,
                                                        RuntimeHandoff, initial_connection_wait, wait_for_boot_update)
@@ -449,7 +449,7 @@ def main():
   runtime_handoff_started = None
   ready_once = False
   if TRANSPORT_MODE == 'auto':
-    NAP = Nap(state=lambda: STATE).start()
+    NAP = Nap(state=lambda: STATE, attached=_role_attached).start()
   try:
     while True:
       update_affinity()
@@ -723,9 +723,10 @@ def main():
 
 def sit_out(nap):
   """Off the USB until the Jetson is needed: (owner, cable, cleanup error) for the next session. All but the signal on the bus is ready."""
-  global SLEPT
+  global SLEPT, SESSION_DETACHED
+  if not nap.leave():
+    return None, None, None
   owner, SLEPT, noted = None, True, -1.
-  nap.left = True
 
   def note(state='waiting', stage='nap', always=True):
     nonlocal noted
@@ -738,20 +739,18 @@ def sit_out(nap):
     setup_gadget('auto')
     owner = CarrotTransport('/dev/ffs-jetlink')
     owner.gadget = GADGET
-    attached = time.monotonic()
     while nap.asleep:
-      now = time.monotonic()
       note(always=False)
-      if _role_attached():
-        attached = now
-      elif now - attached > GONE:
-        nap.gone()
-        SLEPT = False
-        return None, None, close_resources(owner)
       time.sleep(.02)
+    if nap.lost:
+      SLEPT = False
+      return None, None, close_resources(owner)
     note('connecting', 'wake')
     cable, took = come_back(nap, owner, MobileCable, next(Path('/sys/class/udc').iterdir()).name, _role_attached,
                             lambda: note('connecting', 'wake', always=False))
+    if took is None:
+      nap.gone()
+      SLEPT, SESSION_DETACHED = False, True  # The next one is met from the beginning.
     log.warning('Jetson nap over: on its USB after %s s', took and round(took, 2))
     return owner, cable, None
   except Exception:
@@ -759,6 +758,7 @@ def sit_out(nap):
     while nap.asleep:
       note()
       time.sleep(.2)
+    SLEPT = not nap.lost
     return None, None, close_resources(owner)
 
 

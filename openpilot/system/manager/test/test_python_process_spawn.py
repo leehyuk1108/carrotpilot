@@ -522,7 +522,7 @@ def test_the_manager_says_room_only_after_the_last_program_has_exited(stops, mon
   part, seen = manager_loop_part('parked = parked_gate.update', 'running = '), []
   scope = {'started': True, 'ignition': True, 'sm': MagicMock(seen={'deviceState': True}), 'params': Mock(),
            'parked_gate': SimpleNamespace(update=lambda *_: True), 'compile_now': SimpleNamespace(update=lambda *_, **__: True, job='jetson-disk'),
-           'track_drive': parked.track_drive, 'egpu_in_use': lambda _: False, 'BLOCK_PARAM': parked.BLOCK_PARAM, 'publish_parked': parked.publish,
+           'track_drive': parked.track_drive, 'egpu_in_use': lambda _: False, 'ignition_heard': lambda _: True, 'BLOCK_PARAM': parked.BLOCK_PARAM, 'publish_parked': parked.publish,
            'parked_prev': True, 'compile_now_prev': True, 'cloudlog': Mock(), 'COMPILE_NOW_STOPS': parked.COMPILE_NOW_STOPS, 'xiaoge_startup': Mock(),
            'ignore': [], 'managed_processes': {'modeld': slow, 'ui': other}, 'ensure_running': procs['ensure_running']}
 
