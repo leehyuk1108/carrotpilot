@@ -32,7 +32,9 @@ def _read():
 async def _refresh():
   global _value, _read_at
   with contextlib.suppress(Exception):
-    _value, _read_at = await asyncio.to_thread(_read), time.monotonic()
+    value = await asyncio.to_thread(_read)
+    if _task is asyncio.current_task():  # else it was read from the Jetson before this one
+      _value, _read_at = value, time.monotonic()
 
 
 async def fill(link, wait=0.):

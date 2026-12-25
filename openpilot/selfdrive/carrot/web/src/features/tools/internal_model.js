@@ -45,6 +45,7 @@ const FALLBACK_STRINGS = {
   fallback_camera: "{name} was compiled for another camera, so the stock model was used.",
   fallback_missing: "The compiled file of {name} is missing, so the stock model was used.",
   failure_network: "The download was interrupted. It retries automatically.",
+  failure_unavailable: "The server refused the download or no longer has the file.",
   failure_waiting_offroad: "Paused because the car moved off. It continues in P or with the ignition off.",
   failure_deferred: "Compiling waits: with the ignition on there was not enough memory, or the driving model started falling behind. It tries again in P on the next drive, or with the ignition off on an always-on comma. To skip the wait, press Compile now in P.",
   failure_killed: "The compile was killed midway (out of memory or similar). It retries automatically.",

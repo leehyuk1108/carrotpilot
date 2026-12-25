@@ -59,8 +59,8 @@ class Jetson:
     remote = 'sudo -n /usr/bin/python3 -IBc ' + shlex.join([PROGRAM.read_text(), *map(str, args)])
     return subprocess.Popen([*self.command, remote], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
 
-  def call(self, *args, data=(), said=lambda value: None, timeout=60):
-    """Ends the program there when it is interrupted: that sees its input close."""
+  def call(self, *args, data=(), said=lambda value: None, sign=lambda: b'.', timeout=60):
+    """Ends the program there when it is interrupted: that sees its input close. sign: what it hears twice a second."""
     process = self.start(*args)
     try:
       with contextlib.suppress(BrokenPipeError):  # It ended early, and its answer says why.
@@ -72,7 +72,7 @@ class Jetson:
       while time.monotonic() < end:
         self.check()
         with contextlib.suppress(BrokenPipeError):
-          process.stdin.write(b'.')  # Still here
+          process.stdin.write(sign())
           process.stdin.flush()
         if not select.select([process.stdout], [], [], .5)[0]:
           continue
@@ -101,6 +101,7 @@ class Builder:
   def __init__(self, jetson=Jetson, clock=time.monotonic, sleep=time.sleep, network=network, driving=driving):
     self.jetson, self.clock, self.sleep, self.network, self.driving = jetson, clock, sleep, network, driving
     self.job, self.shown, self.looked, self.due, self.tries = (None, None), None, 0., 0., {}
+    self.later = {}  # Until when others of the list go first
 
   # ---- What the web page shows and jetlinkd reads
 
@@ -129,7 +130,10 @@ class Builder:
       self.looked = self.clock()
       jobs, first = choices.jobs(), choices.next_job()
       if jobs and jobs[0][0] == self.job[0]:
-        self.job = jobs[0]  # Chosen while it was being made ready
+        if self.job != jobs[0]:  # Chosen while it was being made ready, or no more. jetlinkd waits only for the choice.
+          self.job = jobs[0]
+          self.shown = self.shown and {**self.shown, 'request': self.job[1] and self.job[1]['id']}
+          self.publish()
       elif self.job not in jobs or first[1]:  # The choice comes first as soon as something can be done for it.
         raise Stopped
 
@@ -142,9 +146,10 @@ class Builder:
     self.check()
 
   def wait(self, stage, seconds):
+    """Shorter when the driver chooses the model now."""
     self.say(stage)
-    end = self.clock() + seconds
-    while self.clock() < end:
+    end, job = self.clock() + seconds, self.job
+    while self.clock() < end and self.job == job:
       self.check()
       self.sleep(.5)
 
@@ -195,8 +200,8 @@ class Builder:
       jetson.call('receive', sha, row['size'], data=self.blocks(path, row['size']))
     self.say('parse')
     # When its memory is short the model server has to start anew. Only for the choice, or while no model can be at work.
-    restart = bool(self.job[1]) or choices.ignition_off()
-    jetson.call('build', sha, int(restart), said=lambda value: self.say(value['stage'], value['fraction']), timeout=1500)
+    jetson.call('build', sha, said=lambda value: self.say(value['stage'], value['fraction']), timeout=1500,
+                sign=lambda: b'r' if self.job[1] or choices.ignition_off() else b'.')
 
   def make(self):
     sha = self.job[0]
@@ -207,8 +212,8 @@ class Builder:
       return
     self.build(row, path)
     choices.set_held([sha], more=True)
+    choices.set_ahead(sha, None)
     if self.job[1] is None:
-      choices.set_ahead(sha, None)
       if sha not in {(choices.read(slot) or {}).get('sha') for slot in ('requested', 'approved')}:
         path.unlink(missing_ok=True)  # The Jetson keeps its own copy.
 
@@ -242,12 +247,17 @@ class Builder:
     return link.get('state') == 'loading' and (link.get('preparation') or {}).get('stage') not in (None, 'waiting')
 
   def step(self):
-    self.job = choices.next_job()
+    self.later = {sha: until for sha, until in self.later.items() if until > self.clock()}
+    self.job = choices.next_job(self.later)
+    if postponed := self.job[0] is None:
+      self.job = choices.next_job()
     if self.job[0] is None:
       self.shown = None
       return
     try:
-      if self.jetlinkd_prepares():
+      if postponed:
+        self.wait('later', 5)
+      elif self.jetlinkd_prepares():
         self.wait('check', 2)
       else:
         self.make()
@@ -259,8 +269,7 @@ class Builder:
         self.again('login', error, 5, self.leave)
     except Failed as error:
       if error.stage == 'later':
-        with contextlib.suppress(Stopped):
-          self.wait('later', 60)
+        self.later[self.job[0]] = self.clock() + 60
       else:
         self.failed(error.stage, error)
     except (OSError, RuntimeError) as error:  # The download

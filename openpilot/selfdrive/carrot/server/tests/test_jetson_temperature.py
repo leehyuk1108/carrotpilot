@@ -78,6 +78,32 @@ def test_another_jetson_is_asked_anew(monkeypatch):
   assert asyncio.run(run()) == [97., None]
 
 
+def test_a_late_answer_of_the_jetson_before_does_not_count(monkeypatch):
+  import threading
+  first, later = threading.Event(), []
+
+  def read():
+    later.append(1)
+    if len(later) == 1:
+      first.wait(5)
+      return 97.
+    return 41.
+  monkeypatch.setattr(J, '_read', read)
+
+  async def run():
+    await J.fill(link(device='Orin NX'))
+    old = J._task
+    await asyncio.sleep(.05)
+    value = link(device='Orin Nano')
+    await J.fill(value, wait=2.)
+    first.set()
+    await old
+    again = link(device='Orin Nano')
+    await J.fill(again)
+    return value['health']['temp_c'], again['health']['temp_c']
+  assert asyncio.run(run()) == (41., 41.)
+
+
 @pytest.mark.parametrize('value', [None, {}, link(state='waiting'), link(state='loading'), link(active=True), link(fresh=False), link(protocol=2),
                                    link(health=None), link(health={'label': 'MAC', 'severity': 'unknown', 'temp_c': None}),
                                    link(health={'label': 'jetSON', 'severity': 'ok', 'temp_c': 61.}),

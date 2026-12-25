@@ -30,7 +30,7 @@ class Remote:
       raise subject.NoLogin('refused')
     return NS(call=lambda *args, **more: self.call(check, *args, **more))
 
-  def call(self, check, action, sha=None, more=0, data=(), said=lambda value: None, timeout=0):
+  def call(self, check, action, sha=None, size=0, data=(), said=lambda value: None, sign=lambda: b'.', timeout=0):
     self.calls.append(action)
     self.during(action)
     check()
@@ -39,7 +39,7 @@ class Remote:
     if action == 'receive':
       self.file, self.here = b''.join(data), sha
     elif action == 'build':
-      self.restart = more
+      self.sign = sign
       said({'stage': 'build', 'fraction': .5})
       check()
       self.engines.add(sha)
@@ -381,12 +381,34 @@ def test_a_chosen_model_of_the_list_fails_once(car):
   assert not choices.builder_wanted() and car.remote.calls.count('build') == 1
 
 
-@pytest.mark.parametrize('chosen,ignition,restart', [(True, True, 1), (False, True, 0), (False, False, 1)])
+@pytest.mark.parametrize('chosen,ignition,restart', [(True, True, b'r'), (False, True, b'.'), (False, False, b'r'), (False, None, b'.')])
 def test_only_for_the_choice_or_with_the_ignition_off_the_server_may_restart(car, monkeypatch, chosen, ignition, restart):
-  monkeypatch.setattr(choices, 'ignition_off', lambda: not ignition)
+  monkeypatch.setattr(choices, 'ignition_off', lambda: None if ignition is None else not ignition)
   choices.schedule(A) if chosen else choices.set_ahead(A)
   car.builder.step()
-  assert car.remote.restart == restart and A in choices.held()
+  assert car.remote.sign() == restart and A in choices.held()
+
+
+def test_a_choice_taken_back_no_longer_restarts_the_server(car, monkeypatch):
+  monkeypatch.setattr(choices, 'ignition_off', lambda: False)
+  choices.set_ahead(A)
+  choices.schedule(A)
+  signs = []
+
+  def during(action):
+    if action == 'build':
+      choices.schedule(None)
+  car.remote.during = during
+  call = car.remote.call
+
+  def record(check, action, *args, sign=lambda: b'.', **more):
+    signs.append((action, sign()))
+    result = call(check, action, *args, sign=sign, **more)
+    signs.append((action, sign()))
+    return result
+  car.remote.call = record
+  car.builder.step()
+  assert signs[-2:] == [('build', b'r'), ('build', b'.')]
 
 
 def test_short_memory_is_tried_again_later(car, monkeypatch):
@@ -394,11 +416,51 @@ def test_short_memory_is_tried_again_later(car, monkeypatch):
   choices.set_ahead(A)
   car.remote.fail = {'build': 'later'}
   before = car.now
+  while car.remote.calls.count('build') < 2:
+    car.builder.step()
+  assert choices.ahead() == {A: ''} and 60 <= car.now - before < 90 and choices.builder_wanted() and 'later' in car.said
+  car.remote.fail = {}
+  while choices.builder_wanted():
+    car.builder.step()
+  assert A in choices.held()
+
+
+def test_short_memory_for_the_first_does_not_stop_the_others(car, monkeypatch):
+  monkeypatch.setattr(choices, 'ignition_off', lambda: False)
+  choices.set_ahead(A)
+  choices.set_ahead(B)
+  call = car.remote.call
+
+  def short(check, action, sha=None, *args, **more):
+    if action == 'build' and sha == A:
+      raise subject.Failed('later')
+    return call(check, action, sha, *args, **more)
+  car.remote.call = short
+  before = car.now
   car.builder.step()
-  assert choices.ahead() == {A: ''} and car.now - before >= 60 and choices.builder_wanted()
+  car.builder.step()
+  assert B in choices.held() and car.downloads == [A, B] and car.now - before < 30
+
+
+def test_a_model_that_waits_is_chosen(car, monkeypatch):
+  """jetlinkd hears at once that the builder is on it. Otherwise it would cut the present model off after 25 s."""
+  monkeypatch.setattr(choices, 'ignition_off', lambda: False)
+  choices.set_ahead(A)
+  car.remote.fail = {'build': 'later'}
+  car.builder.step()
+  chosen, sleep = [], car.builder.sleep
+
+  def choose(seconds):
+    sleep(seconds)
+    if not chosen:
+      choices.schedule(A)
+      chosen.append(car.now)
+  car.builder.sleep = choose
+  car.builder.step()
+  assert car.now - chosen[0] <= 1 and json.loads(choices.WORK.read_text())['request'] == choices.read('requested')['id']
   car.remote.fail = {}
   car.builder.step()
-  assert A in choices.held()
+  assert A in choices.held() and car.remote.sign() == b'r' and choices.ahead() == {}
 
 
 def test_what_a_broken_download_left_counts_as_room(car, monkeypatch):
@@ -477,7 +539,7 @@ def jetson(tmp_path, monkeypatch):
     (tools / name).chmod(0o755)
   text = subject.PROGRAM.read_text()
   for old, new in {'/mnt/data/jetlink': f'{root}/data/jetlink', '/opt/jetlink/current/bin/jetlink-server': f'{tools}/server',
-                   '/proc/meminfo': f'{root}/meminfo', '/run/hl-model-build': f'{root}/hl-model-build', 'time.sleep(10)': 'time.sleep(0)'}.items():
+                   '/proc/meminfo': f'{root}/meminfo', '/run/hl-model-build': f'{root}/hl-model-build', 'comma.listen(10)': 'comma.listen(.1)'}.items():
     assert old in text
     text = text.replace(old, new)
   program = tmp_path / 'build_model.py'
@@ -496,7 +558,7 @@ def test_a_model_is_built_beside_the_server(jetson):
   assert link.call('here', jetson.sha) == {'ok': True, 'here': False}
   link.call('receive', jetson.sha, len(jetson.data), data=[jetson.data[:1 << 20], jetson.data[1 << 20:]])
   assert link.call('here', jetson.sha) == {'ok': True, 'here': True}
-  link.call('build', jetson.sha, 0, said=said.append)
+  link.call('build', jetson.sha, said=said.append)
   assert said[0]['stage'] in ('parse', 'build')
   name = jetson.sha[:16] + '.trt10.3.0.Orin-sm87'
   assert sorted(p.name for p in (jetson.cache / 'engines').iterdir()) == sorted([name + '.json', name + '.plan', 'timing.trt10.cache'])
@@ -511,7 +573,7 @@ def test_a_damaged_upload_is_not_used(jetson):
     link.call('receive', jetson.sha, len(jetson.data), data=[jetson.data[:-1] + b'!'])
   assert error.value.stage == ('upload' if jetson.data[-1:] != b'!' else '')
   with pytest.raises(subject.Failed) as error:
-    link.call('build', jetson.sha, 0)
+    link.call('build', jetson.sha)
   assert error.value.stage == 'upload' and not list((jetson.work / 'models').iterdir())
 
 
@@ -525,7 +587,7 @@ def test_the_build_ends_with_the_connection(jetson):
     if seen:
       raise subject.Stopped
   with pytest.raises(subject.Stopped):
-    jetson.connect(check).call('build', jetson.sha, 0, said=seen.append)
+    jetson.connect(check).call('build', jetson.sha, said=seen.append)
   end = time.monotonic() + 10
   while 'stop' not in jetson.did().split('build')[-1] and time.monotonic() < end:
     time.sleep(.05)
@@ -538,8 +600,22 @@ def test_a_failed_build_says_why(jetson):
   link = jetson.connect()
   link.call('receive', jetson.sha, len(jetson.data), data=[jetson.data])
   with pytest.raises(subject.Failed, match='out of memory') as error:
-    link.call('build', jetson.sha, 0)
+    link.call('build', jetson.sha)
   assert error.value.stage == 'build'
+
+
+def test_it_reports_once_a_second(jetson):
+  """Not once for every sign of the other side."""
+  (jetson.root / 'hold').touch()
+  link, said = jetson.connect(), []
+  link.call('receive', jetson.sha, len(jetson.data), data=[jetson.data])
+
+  def heard(value):
+    said.append(time.monotonic())
+    if len(said) == 3:
+      (jetson.root / 'hold').unlink()
+  link.call('build', jetson.sha, said=heard)
+  assert 1.8 < said[2] - said[0] < 4 and len(said) < 7
 
 
 @pytest.mark.parametrize('leaky', [False, True])
@@ -553,11 +629,11 @@ def test_a_server_that_grew_is_restarted_once(jetson, leaky):
   for _ in range(3):
     if leaky:
       with pytest.raises(subject.Failed) as error:
-        link.call('build', jetson.sha, 1)
+        link.call('build', jetson.sha, sign=lambda: b'r')
       assert error.value.stage == 'memory'
     else:
       link.call('receive', jetson.sha, len(jetson.data), data=[jetson.data])
-      link.call('build', jetson.sha, 1)
+      link.call('build', jetson.sha, sign=lambda: b'r')
   assert jetson.did().split().count('restart') == 1
 
 
@@ -566,7 +642,7 @@ def test_the_server_stays_when_nobody_waits(jetson):
   link = jetson.connect()
   link.call('receive', jetson.sha, len(jetson.data), data=[jetson.data])
   with pytest.raises(subject.Failed) as error:
-    link.call('build', jetson.sha, 0)
+    link.call('build', jetson.sha)
   assert error.value.stage == 'later' and 'restart' not in jetson.did() and link.call('here', jetson.sha)['here']
 
 
@@ -581,7 +657,7 @@ def test_the_reason_of_a_refused_upload_arrives(jetson):
   assert error.value.stage == 'disk'
 
 
-@pytest.mark.parametrize('how', ['silence', 'term'])
+@pytest.mark.parametrize('how', ['silence', 'term', 'never', 'during the restart'])
 def test_no_build_without_the_comma(jetson, how):
   """A cable that is pulled closes nothing on the Jetson for a minute."""
   (jetson.root / 'hold').touch()
@@ -589,9 +665,20 @@ def test_no_build_without_the_comma(jetson, how):
   link.call('receive', jetson.sha, len(jetson.data), data=[jetson.data])
   text = subject.PROGRAM.read_text()
   assert text.count('SILENT = 5') == 1
-  process = subprocess.Popen([sys.executable, '-c', text.replace('SILENT = 5', 'SILENT = 1.5'), 'build', jetson.sha, '0'],
+  text = text.replace('SILENT = 5', 'SILENT = 1.5').replace('comma.listen(.1)', 'comma.listen(2)')
+  if how == 'during the restart':
+    (jetson.root / 'meminfo').write_text('MemAvailable: 1500000 kB\n')
+  process = subprocess.Popen([sys.executable, '-c', text, 'build', jetson.sha],
                              env={**os.environ, 'PATH': f'{jetson.root.parent}/bin:{os.environ["PATH"]}'}, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-  assert process.stdout.readline() and (jetson.root / 'pid').exists()
+  if how != 'never':
+    time.sleep(.5)
+    process.stdin.write(b'r')
+    process.stdin.flush()
+  line = json.loads(process.stdout.readline())
+  if how in ('never', 'during the restart'):
+    assert line['stage'] == 'build' and 'gone' in line['error'] and 'systemd-run' not in jetson.did() and 'server' not in jetson.did().split('restart')[-1]
+  else:
+    assert 'ok' not in line and (jetson.root / 'pid').exists()
   if how == 'term':
     process.terminate()
   try:

@@ -46,9 +46,13 @@ def parked():
 
 
 def ignition_off():
+  """True with the ignition off, None if the manager does not know or does not say."""
   from openpilot.system.manager.parked import read_state, WEB_STALE_S
   state = read_state(max_age=WEB_STALE_S)
-  return bool(state and state.get('started') is False and state.get('ignition') is False)
+  if state is None:
+    return None
+  off = state.get('started') is False and state.get('ignition') is False
+  return None if off and state.get('allowed') is not True else off
 
 
 def read(slot):
@@ -167,12 +171,14 @@ def jobs():
   return [row for row in rows if row[0] not in there]
 
 
-def next_job():
+def next_job(later=()):
   """The first one with something to do now: to download it, or in park to build it. Only a connected Jetson can say that it
-  lacks the choice, so nothing is downloaded for it before that."""
+  lacks the choice, so nothing is downloaded for it before that. later: those of the list that others go before."""
   online = connected()
   near = online and parked()
   for sha, request in jobs():
+    if request is None and sha in later:
+      continue
     if near if (FILES / (sha + '.onnx')).is_file() else (online or request is None):
       return sha, request
   return None, None

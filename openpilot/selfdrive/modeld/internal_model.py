@@ -321,7 +321,7 @@ def current_build_stamp() -> str:
 COMPILE_INPUTS = ("selfdrive/modeld/compile_internal.py", "selfdrive/modeld/compile_modeld.py",
                   "selfdrive/modeld/compile_modeld_state.py", "selfdrive/modeld/get_model_metadata.py",
                   "selfdrive/modeld/helpers.py", "selfdrive/modeld/constants.py",
-                  "system/camerad/cameras/nv12_info.py", "system/hardware/hw.py")
+                  "common/transformations/model.py", "system/camerad/cameras/nv12_info.py", "system/hardware/hw.py")
 COMPILE_FORMAT = 1
 SOURCES = Path(__file__).resolve().parents[2]
 

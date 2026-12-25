@@ -1926,9 +1926,35 @@ def test_selected_while_it_is_compiled_it_goes_on(ahead):
   ahead.status = lambda model, token, phase, **kw: (status(model, token, phase, **kw), seen.append((phase, im.read_json(im.status_path()).get("token"))))
   ahead.step()
   assert seen[-2:] == [("compiling", im.request_token()), ("ready", im.request_token())]   # the web page shows it as the work on the selection
+  assert im.read_json(im.ahead_status_path()).get("phase") is None   # else the SSD tool would wait for it
   assert [step for step, _ in ahead.calls] == ["download", "validate", "compile"] and im.prepared(RDF) and im.ahead() == {}
   ahead.step()
   assert im.read_json(im.status_path())["phase"] == "ready" and len(ahead.calls) == 3
+
+
+@pytest.mark.parametrize("code, tries", [("contract", 1), ("unavailable", 1), ("network", 2)])
+def test_a_selected_model_of_the_list_fails_once(ahead, monkeypatch, code, tries):
+  im.set_ahead(RDF)
+  im.write_request(RDF)
+
+  def fail(model, token):
+    ahead.calls.append(("download", model.id))
+    raise imm.StepError(code, "no")
+  monkeypatch.setattr(ahead, "download", fail)
+  for _ in range(4):
+    ahead.step()
+    if len(ahead.calls) == 1:
+      ahead.retry_at.clear()
+  assert len(ahead.calls) == tries and im.ahead() == {RDF.id: "" if code == "network" else code}
+  assert im.read_json(im.status_path())["error_code"] == code
+
+
+def test_a_model_that_is_ready_after_all_leaves_the_list(ahead):
+  im.set_ahead(RDF, "contract")
+  im.write_request(RDF)
+  ahead.step()
+  ahead.step()
+  assert im.prepared(RDF) and im.ahead() == {}
 
 
 def test_removed_from_the_list_it_stops(ahead):
@@ -1974,21 +2000,26 @@ def test_a_broken_model_is_not_tried_again_and_does_not_hold_up_the_others(ahead
   assert ahead.calls.count(("validate", RDF.id)) == 2
 
 
-@pytest.mark.parametrize("detail,again", [("HTTP Error 404: Not Found", False), ("HTTP Error 410: Gone", False),
+@pytest.mark.parametrize("selected", [False, True])
+@pytest.mark.parametrize("detail,again", [("HTTP Error 404: Not Found", False), ("HTTP Error 410: Gone", False), ("HTTP Error 403: Forbidden", False),
                                           ("HTTP Error 503: Service Unavailable", True), ("HTTP Error 429: Too Many Requests", True),
                                           ("HTTP Error 408: Request Timeout", True), ("timed out", True)])
-def test_a_file_that_is_gone_is_not_asked_for_again(ahead, monkeypatch, detail, again):
-  im.set_ahead(RDF)
+def test_a_file_that_is_gone_is_not_asked_for_again(ahead, monkeypatch, detail, again, selected):
+  from openpilot.selfdrive.modeld import big_model
+  im.write_request(RDF) if selected else im.set_ahead(RDF)
   asked = []
 
-  def download(model, token):
-    asked.append(model.id)
-    raise imm.StepError("network", detail)
-  monkeypatch.setattr(ahead, "download", download)
+  def download(manifest, *_, **__):
+    asked.append(manifest.model_id)
+    raise OSError(detail)
+  monkeypatch.setattr(big_model, "_download_model", download)
+  monkeypatch.setattr(ahead, "download", lambda model, token: imm.Manager.download(ahead, model, token))
   for _ in range(3):
     ahead.step()
     ahead.retry_at.clear()
-  assert im.ahead() == {RDF.id: "" if again else "network"} and len(asked) == (3 if again else 1)
+  code = "network" if again else "unavailable"
+  assert len(asked) == (3 if again else 1) and im.read_json(im.status_path() if selected else im.ahead_status_path())["error_code"] == code
+  assert im.ahead() == ({} if selected else {RDF.id: "" if again else code})
 
 
 def test_a_broken_selection_does_not_hold_up_the_list(ahead, monkeypatch):

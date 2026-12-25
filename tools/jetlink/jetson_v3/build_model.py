@@ -57,6 +57,38 @@ class Failed(Exception):
     self.stage = stage
 
 
+class Comma:
+  """The other end of the input. It says something twice a second: RESTART while the model server may be started anew for this
+  build, else anything else."""
+  RESTART = b'r'
+
+  def __init__(self, stream=None):
+    self.stream, self.heard = stream or sys.stdin.buffer, time.monotonic()
+
+  def _read(self, limit):
+    if not select.select([self.stream], [], [], limit)[0]:
+      return b''
+    if not (said := os.read(self.stream.fileno(), 4096)):
+      raise Failed('build', 'interrupted')
+    self.heard = time.monotonic()
+    return said[-1:]
+
+  def listen(self, seconds):
+    end = time.monotonic() + seconds
+    while (left := end - time.monotonic()) > 0:
+      self._read(left)
+    if time.monotonic() - self.heard > SILENT:
+      raise Failed('build', 'the comma is gone')
+
+  def now(self):
+    """What it says at this moment. Whatever came in during a longer step does not show that it is still there."""
+    while self._read(0):
+      pass
+    if not (said := self._read(SILENT)):
+      raise Failed('build', 'the comma is gone')
+    return said
+
+
 def receive(sha, size, stream=None):
   """The file comes in through stdin and counts only when its checksum is right."""
   target = WORK / 'models' / (sha + '.onnx')
@@ -79,19 +111,19 @@ def receive(sha, size, stream=None):
   return {}
 
 
-def start(sha, restart):
+def start(sha, comma):
   model = WORK / 'models' / (sha + '.onnx')
   if not model.is_file():
     raise Failed('upload', 'no model file')
   stop()
   if available() < MEMORY:
     # The comma sees the server go, and comes back to this point once it is connected again. Only once in ten minutes.
-    if not restart:
+    if comma.now() != comma.RESTART:
       raise Failed('later', f'{available()} MB')  # The present model may be at work, and nobody waits for the new one.
     if not RESTARTED.exists() or time.time() - RESTARTED.stat().st_mtime > 600:  # noqa: TID251 - the clock of file times
       RESTARTED.touch()
       subprocess.run(['systemctl', 'restart', SERVER], check=True, timeout=60)
-      time.sleep(10)  # It loads the present model again.
+      comma.listen(10)  # It loads the present model again.
     if available() < MEMORY:
       raise Failed('memory', f'{available()} MB')
   shutil.rmtree(WORK / 'engines', ignore_errors=True)
@@ -99,6 +131,7 @@ def start(sha, restart):
   for timing in (CACHE / 'engines').glob('timing*.cache'):
     shutil.copy(timing, WORK / 'engines')
   subprocess.run(['systemctl', 'reset-failed', UNIT], capture_output=True, timeout=30)
+  comma.now()
   properties = {'Nice': 19, 'IOSchedulingClass': 'idle', 'OOMScoreAdjust': 1000, 'LimitCORE': 1, 'RuntimeMaxSec': LONGEST,
                 'StandardOutput': f'truncate:{WORK}/log', 'StandardError': f'append:{WORK}/log'}
   subprocess.run(['systemd-run', '--quiet', '--unit', UNIT, *(f'--property={k}={v}' for k, v in properties.items()),
@@ -113,19 +146,12 @@ def log():
     return ''
 
 
-def watch(stream=None, say=lambda value: print(json.dumps(value), flush=True)):
+def watch(comma, say=lambda value: print(json.dumps(value), flush=True)):
   """One line a second until the build ends. The comma ends it by hanging up, for example to drive off, or by falling silent."""
-  stream = stream or sys.stdin.buffer
-  heard = time.monotonic()
   while active():
     found = PROGRESS.findall(log())
     say({'stage': found[-1][0], 'fraction': min(1., float(found[-1][1]) / 100)} if found else {'stage': 'parse', 'fraction': None})
-    if select.select([stream], [], [], 1)[0]:
-      if not os.read(stream.fileno(), 4096):
-        raise Failed('build', 'interrupted')
-      heard = time.monotonic()
-    elif time.monotonic() - heard > SILENT:
-      raise Failed('build', 'the comma is gone')
+    comma.listen(1)
 
 
 def finish(sha):
@@ -142,13 +168,14 @@ def finish(sha):
   return {}
 
 
-def build(sha, restart):
+def build(sha):
   """In one go: nothing here may build without somebody on the comma's side who can stop it."""
   for number in (signal.SIGTERM, signal.SIGHUP):
     signal.signal(number, signal.default_int_handler)
+  comma = Comma()
   try:
-    start(sha, bool(restart))
-    watch()
+    start(sha, comma)
+    watch(comma)
     return finish(sha)
   except BaseException:
     stop()
