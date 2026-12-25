@@ -491,3 +491,24 @@ def test_either_invalid_bit_counts(long_vel, yaw_rate):
   assert watch.update([long_vel], [yaw_rate])
   assert watch.update([], [])  # no frame keeps the answer
   assert not watch.update([0], [0])
+
+
+# The 0x308 of rlog 000000ea--e0b627d5e4--4 (2026-12-25): the fault began with the car standing, so its speed is held at
+# 0.25 m/s while the car drives at 90 km/h. In ASCM_PATH_INVALID it is held at 5.75 m/s.
+ASCM_PATH_INVALID_PARKED = bytes.fromhex("0e0040000080bf")
+
+
+def test_the_radar_told_that_the_car_stands_is_its_own_flag(runtime):
+  _, states = ascm_path_run(runtime, at_50hz(ASCM_PATH_INVALID_PARKED, 4))
+  assert [i for i, s in enumerate(states) if s.radarStandstillFault] == list(range(198, 400))
+  assert [s.radarStandstillFault for s in states] == [s.ascmPathDataInvalid for s in states]
+  # held at a driving speed, and valid at a standstill: the radar works as it should
+  _, states = ascm_path_run(runtime, at_50hz(ASCM_PATH_INVALID, 4))
+  assert states[-1].ascmPathDataInvalid and not any(s.radarStandstillFault for s in states)
+  _, states = ascm_path_run(runtime, at_50hz(ASCM_PATH_PARKED, 4))
+  assert not any(s.radarStandstillFault for s in states)
+  # a valid frame clears it, a quiet bus keeps it, and the stock ACC layout never has it
+  _, states = ascm_path_run(runtime, at_50hz(ASCM_PATH_INVALID_PARKED, 3) + [None] * 100 + at_50hz(ASCM_PATH_VALID, 0.1))
+  assert states[399].radarStandstillFault and not states[-1].radarStandstillFault
+  _, states = ascm_path_run(runtime, at_50hz(ASCM_PATH_INVALID_PARKED, 4), alpha=False)
+  assert not any(s.radarStandstillFault for s in states)

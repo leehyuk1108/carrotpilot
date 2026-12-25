@@ -43,7 +43,7 @@ def load_publisher(source=None):
 class Inputs(dict):
   def __init__(self):
     super().__init__(modelV2=SimpleNamespace(timestampEof=1_000_000_000),
-                     carState=SimpleNamespace(vEgo=10.0), livePose=SimpleNamespace())
+                     carState=SimpleNamespace(vEgo=10.0, radarStandstillFault=False), livePose=SimpleNamespace())
     self.logMonoTime = {'modelV2': 1_050_000_000, 'liveTracks': 1_000_000_000, 'carState': 1_000_000_000}
     self.valid = True
 

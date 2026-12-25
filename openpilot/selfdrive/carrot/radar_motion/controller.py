@@ -57,6 +57,7 @@ from openpilot.selfdrive.carrot.radar_motion.trajectory_cutin import (
   TrajectoryCutInDetector,
 )
 from openpilot.selfdrive.carrot.radar_motion.trajectory_cutout import TrajectoryCutOutTracker
+from openpilot.selfdrive.carrot.radar_motion.vision_gate import VisionGate
 from openpilot.selfdrive.carrot.radar_motion.stationary_lane import StoppingLaneCornerTracker
 from openpilot.selfdrive.carrot.radar_motion.in_lane import InLaneCornerTracker
 
@@ -615,6 +616,7 @@ class DPathRadarController:
     )
     self.scc_lead_two_tracker = DPathSccLeadTwoTracker()
     self.lead_dynamics = RadarLeadDynamics()
+    self.vision_gate = VisionGate()
     self._stationary_vision_range_mismatch_identity: (
       tuple[str, int] | None
     ) = None
@@ -1003,7 +1005,10 @@ class DPathRadarController:
     model: Any,
     yaw_rate_rad_s: float = 0.0,
     radar_to_model_time_s: float = 0.0,
+    radar_standstill_fault: bool = False,
   ) -> DPathRadarOutput:
+    if not radar_standstill_fault:
+      self.vision_gate.reset()
     path = _model_path(model)
     if len(path) < 2:
       self.stopping_lane_corner_tracker.reset()
@@ -1035,13 +1040,21 @@ class DPathRadarController:
     )
     self.lead_dynamics.update(points, time_s - radar_to_model_time_s)
     front_kinematic_matches = self.front_kinematic_associator.update(points)
+    # Tracks no lead, cut-in or center list may use (vision_gate.py); empty on every other car. The side lists keep
+    # them: those answer whether a lane is free.
+    unseen = self.vision_gate.update(time_s, v_ego, points, model) if radar_standstill_fault else frozenset()
+    primary_points = points if not unseen else tuple(
+      point for point in points if (point.source, point.track_id) not in unseen
+    )
+    if self.lead_two_tracker.active_identity is not None and self.lead_two_tracker.active_identity[:2] in unseen:
+      self.lead_two_tracker.reset()
 
     # This is intentionally first: model lead zero identifies leadOne with
     # front-first radar selection before independent CUT-IN prediction.
     primary_match = match_dpath_primary_lead(
       self.primary_matcher,
       model,
-      points,
+      primary_points,
       path,
       time_s=time_s,
       enable_radar_tracks=self.enable_radar_tracks,
@@ -1188,6 +1201,9 @@ class DPathRadarController:
       scoped_motion_points,
       estimate_identities,
     )
+    if unseen:
+      unseen_track_ids = {track_id for _, track_id in unseen}
+      leads_center = tuple(lead for lead in leads_center if lead["radarTrackId"] not in unseen_track_ids)
 
     active_identity = self.lead_two_tracker.active_identity
     candidates: list[DPathLeadCandidate] = []
@@ -1200,6 +1216,8 @@ class DPathRadarController:
     }
     for estimate in estimates:
       point = estimate.point
+      if (point.source, point.track_id) in unseen:
+        continue
       lead_point = prefer_front_radar_kinematics(
         point, points, front_kinematic_matches,
       )

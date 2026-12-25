@@ -590,7 +590,7 @@ def make_planner(need=-0.6, **kw):
 class SM(dict):
   def __init__(self, valid=True, alive=True, **cs):
     base = {'gasPressed': False, 'brakePressed': False, 'standstill': False, 'leftBlinker': False, 'rightBlinker': False, 'vEgo': 14.0,
-                'aEgo': 0.3}
+                'aEgo': 0.3, 'radarStandstillFault': False}
     super().__init__(carState=SimpleNamespace(**(base | cs)),
                      radarState=SimpleNamespace(liveTracksMonoTime=123_400_000_000))
     self.valid = {'radarState': valid}
@@ -653,6 +653,7 @@ def test_planner_passes_our_signal(sm, carrot, signal):
   (SM(gasPressed=True), False, None),
   (SM(brakePressed=True), False, None),
   (SM(standstill=True), False, None),
+  (SM(radarStandstillFault=True), False, None),
   (SM(), True, None),
   (SM(), False, 'cutin_early_enabled'),
 ])
