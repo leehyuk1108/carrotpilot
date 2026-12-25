@@ -393,6 +393,24 @@ def test_a_pedal_of_any_make(monkeypatch, gain, zero, out):
   assert -8. < min(more.values()) and max(more.values()) < 3., more
 
 
+def test_a_pedal_that_starts_above_zero_gets_to_the_floor(monkeypatch):
+  car, runner = make(monkeypatch, gain=619 * pedal_sim.MILLIVOLT)
+  car.zero, car.out = 12., 1.02
+  car.volts_at = lambda way: (.95 + 3.34 * way, .475 + 1.67 * way)
+  runner.act('start')
+  view, _ = go(car, runner)
+  assert view['step'] == 'done' and max(over(car, (0., .25, .5, .75, 1.)).values()) < 3., view
+
+
+def test_a_pedal_whose_input_ends_before_the_floor_is_refused(monkeypatch):
+  car, runner = make(monkeypatch, gain=985 * pedal_sim.MILLIVOLT)
+  car.zero, car.out = -5., .67
+  car.volts_at = lambda way: (.94 + 3.36 * way, .48 + 1.68 * way)      # 4230 counts, and the converter has 4095
+  runner.act('start')
+  view, _ = go(car, runner)
+  assert view['error']['code'] == 'output' and car.flashed == ['measure'], view
+
+
 def test_a_pedal_of_another_make_has_to_measure_the_same_twice(monkeypatch):
   car, runner = make(monkeypatch, gain=500 * pedal_sim.MILLIVOLT)
   car.zero, car.volts_at = 0., lambda way: (.94 + 3.3 * way, .48 + 1.65 * way)

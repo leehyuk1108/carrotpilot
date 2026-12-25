@@ -22,6 +22,7 @@ TABLES = -8 - 4 * KNOTS               # before the version at the end
 SWAP = ((0x414, '6769', 'a769'), (0x416, 'a669', '6669'),               # 0x201: which channel comes first
         (0x396, 'abf80c90', 'abf80e90'), (0x39a, 'abf80ec0', 'abf80cc0'))   # 0x200: the same for the command
 FULL_SCALE = 4095
+SEEN, READ = 4050, 252.               # counts and steps that are surely not the end of a converter
 
 MEASURE, FITTED = IMAGES = ('measure', 'fitted')   # for pedal_flash
 SESSION = Path('/data/hl-pedal-cal.json')           # how far it is, what was measured and the tables
@@ -49,8 +50,10 @@ BOARDS = ((400., -19.), (619., 0.))
 # Any other comma pedal is taken as it was measured. What tells a short press from a board is the pedal at rest: 0 V make no counts,
 # or a few less than none. So the line from there to the floor starts at zero or below. When a press says otherwise, or hardly less, it
 # is drawn from a little below zero: that makes a pedal at most 3% weaker, and one that was not pressed to the floor not stronger.
-ZERO = (-35., 12.)
-BELOW = 10.
+# A foot on the stock pedal at rest moves that start down by a quarter more than it pressed, and would stay in the finished pedal: so
+# it may not be further down than on the Bolt's board (-2.4), its spread and the engine computer's rounding.
+ZERO = (-3.8, 1.3)  # steps
+BELOW = 10.         # counts
 # A known board tells how far the pedal is up. When that is where a GM accelerator rests (0.94 V, and the board's own spread), and less
 # comes at the floor, it is rather a short press, whatever a foot made of the stock pedal at rest.
 LEAST_REST = 44.
@@ -247,9 +250,9 @@ def input_volts(stock, highs):
       return line(zero, 0., used), seen, True
     if -SHORT < seen / gain - 1 <= SPREAD and LEAST_REST < line(zero, 0., gain)(highs[0]) < rest + OVER_REST:
       raise CalError('travel' if seen / gain - 1 < -SPREAD else 'board', f'{said}: {gain:.0f} is known')
-  zero = highs[0] - seen * rest / VOLT
+  zero = highs[0] * VOLT / seen - rest
   if not inside(zero, ZERO):
-    raise CalError('board', f'{said}, {zero:.0f} at 0 V')
+    raise CalError('board', f'{said}, {zero:.1f} steps at 0 V')
   return line(highs[0], rest, max(seen, (highs[0] + BELOW) * VOLT / rest)), seen, False
 
 
@@ -267,6 +270,8 @@ def fit(stock, raw, high_first=True):
     if not inside(out[name][0], GAIN) or abs(out[name][1]) > OFFSET or any(abs(out[name][0] * x + out[name][1] - y) > MATCH for x, y in points):
       raise CalError('output', f'{name} = {out[name][0]:.4f} * out + {out[name][1]:.1f}')
   highs, lows = ((rest['x'][track], full['x'][track]) for track in (high, low))
+  if max(highs[1], full.get('most', 0), *(pair[high] for pair in raw['pairs'])) > SEEN or full['high'] > READ:   # it goes on where nobody sees it
+    raise CalError('output', f"{highs[1]:.0f} counts and {full['high']:.0f} steps at the floor")
   volts, per_volt, known = input_volts(stock, highs)
   seen = curve([(pair[low], pair[high]) for pair in raw['pairs']], lows, highs)
   targets = {high: ([(x, volts(x)) for x in highs], out['high']), low: ([(x, gain * volts(y) + offset) for x, y in seen], out['low'])}

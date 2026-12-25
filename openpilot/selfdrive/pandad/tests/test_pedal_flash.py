@@ -903,14 +903,16 @@ def test_the_firmwares_that_were_made_by_hand_come_out(stock, x, known):
 @pytest.mark.parametrize('out', [.0625, .082, .105])
 def test_a_pedal_of_any_make_is_fitted_from_what_is_measured(out):
   for gain in (290., 310., 430., 460., 500., 690., 745., 827.):
-    if not .75 < .082 / out * 619 / gain < 2.2:      # the table would be too steep or too flat
+    if not .75 < .082 / out * 619 / gain < 2.2 or out * gain * 219. / 51. > 250.:   # too steep or too flat, or more than a car reads
       continue
-    for zero in (-30., -12., 0.):
-      stock, raw, inputs, _ = synthetic(51., 168., gain, zero, out=out)
+    for zero in (-3.5, -1.5, 0.):      # steps
+      stock, raw, inputs, _ = synthetic(51., 168., gain, zero * gain / 51., out=out)
       made = pedal_cal.fit(stock, raw)
       over = list(stronger(made, 51., 168., inputs, out))
       assert -6. < min(over) and max(over) < (1. if not made['known'] else 9.), (gain, zero, made['input'], min(over), max(over))
   for gain in (360., 375., 585.):       # near a known one at rest, and less at the floor: that is how a short press looks
+    if out * gain * 219. / 51. > 250.:
+      continue
     with pytest.raises(pedal_cal.CalError) as error:
       pedal_cal.fit(*synthetic(51., 168., gain, 0., out=out)[:2])
     assert error.value.code == 'travel', gain
@@ -928,6 +930,34 @@ def test_the_table_ends_before_the_converter_does():
   assert made['top'] < max(made['tables'][1]) <= 4095
 
 
+def test_a_converter_at_its_end_is_not_a_measurement():
+  stock, raw, _, _ = synthetic(50., 169.3, 940., -15., out=.0552)      # 4027 counts at the floor
+  assert pedal_cal.fit(stock, raw)['tables']
+  for end in (4060., 4095.):      # it goes on there, and nobody sees how far: on the way, in the newest frames or at the floor
+    for change in (lambda raw, end=end: raw['pairs'].append((end / 2, end)), lambda raw, end=end: raw['full'].update(most=end),
+                   lambda raw, end=end: raw['full'].update(x=[end / 2, end], low=.0552 * end / 2, high=.0552 * end)):
+      raw = synthetic(50., 169.3, 940., -15., out=.0552)[1]
+      change(raw)
+      with pytest.raises(pedal_cal.CalError) as error:
+        pedal_cal.fit(stock, raw)
+      assert error.value.code == 'output'
+  with pytest.raises(pedal_cal.CalError) as error:      # nor is what the car does not read
+    pedal_cal.fit(*synthetic(50., 169.3, 700., 0., out=.085)[:2])
+  assert error.value.code == 'output'
+
+
+@pytest.mark.parametrize('gain, zero', [(290., 11.), (290., 0.), (500., 0.), (700., -10.)])
+def test_a_foot_on_the_stock_pedal_does_not_stay_in_the_finished_one(gain, zero):
+  for up in range(2, 9):
+    stock, raw, inputs, out = synthetic(48., 171., gain, zero, (up / 171., 1., 0., 1.), out=.0821)
+    try:
+      made = pedal_cal.fit(stock, raw)
+    except pedal_cal.CalError as error:
+      assert error.code in ('board', 'travel')
+      continue
+    assert up < 6 and next(stronger(made, 48., 171., inputs, out)) < 5.      # 0.1 V
+
+
 @pytest.mark.parametrize('gain, zero, foot, depth', [(388., -23., 54., .85), (394., -19., 55., .85), (400., -19., 55., .85), (619., 0., 55., .87)])
 def test_a_known_pedal_is_never_a_new_one(gain, zero, foot, depth):
   with pytest.raises(pedal_cal.CalError) as error:
@@ -940,13 +970,13 @@ def test_a_short_press_of_an_unknown_pedal_is_seen_at_rest_or_costs_little():
   for _ in range(6000):
     full = chance.uniform(209., 221.)
     rest = full * chance.uniform(.226, .244)
-    gain, zero, depth = chance.uniform(280., 860.), chance.uniform(-30., 3.), chance.uniform(.8, 1.)
-    stock, raw, inputs, out = synthetic(rest, full - rest, gain, zero, (0., 1., 0., depth))
+    gain, zero, depth = chance.uniform(280., 860.), chance.uniform(-3.5, .4), chance.uniform(.8, 1.)
+    stock, raw, inputs, out = synthetic(rest, full - rest, gain, zero * gain / 51., (0., 1., 0., depth))
     try:
       made = pedal_cal.fit(stock, raw)
     except pedal_cal.CalError as error:
       refused += 1
-      assert depth < .985 or gain > 800. or str(error).endswith(' is known'), (gain, zero, depth, str(error))
+      assert depth < .985 or str(error).endswith((' is known', ' at the floor')), (gain, zero, depth, str(error))
       continue
     if not made['known']:
       made_up += 1
