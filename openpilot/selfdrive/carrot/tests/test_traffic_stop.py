@@ -142,36 +142,62 @@ def test_traffic_stop_entry_is_blocked_at_or_above_50_degrees(steering_angle_deg
   assert not is_traffic_stop_entry_allowed(steering_angle_deg)
 
 
-# --- StandingLeadStop: a car standing just past the stop point takes a signal stop over (GM engine cars)
+# --- StandingLeadStop: a signal stop is made behind a car standing just past the stop point (GM engine cars)
 
 
-def standing(rule, *, approaching=True, detected=True, v_ego=8.0, stop_x=37.2, lead_prob=0.95,
+def standing(rule, *, stopping=True, detected=True, v_ego=0.4, stop_x=37.2, lead_prob=0.95,
              lead_x=46.0, lead_v=0.4, radar_v=0.6, radar_d=44.3, leads=1, n=1):
+  """Frames of 50 us each, so nothing is driven. m to the obstacle of a stop 20 m away, with nothing added for the plan."""
   model = NS(position=NS(x=[0.0] * 31 + [stop_x, 99.0]), leadsV3=[NS(prob=lead_prob, x=[lead_x], v=[lead_v])] * leads)
-  return [rule.update(approaching, detected, v_ego, model, NS(vLead=radar_v, dRel=radar_d)) for _ in range(n)]
+  far = []
+  for _ in range(n):
+    rule.update(stopping, detected, v_ego, model, NS(vLead=radar_v, dRel=radar_d), 5e-5)
+    far.append(round(rule.stop_distance(20.0, 60.0, 0.0, 8.0, 0.0), 1))
+  return far
 
 
-def test_a_standing_car_takes_the_stop_over_after_five_frames():
-  assert standing(StandingLeadStop(), n=6) == [False] * 4 + [True] * 2  # 0000034e 14:23:55, 8.8 m past the model's end
+def test_a_standing_car_moves_the_stop_after_five_frames():
+  assert standing(StandingLeadStop(), n=6) == [20.0] * 4 + [44.3] * 2  # 0000034e 14:23:55, 8.8 m past the model's end
 
 
 @pytest.mark.parametrize("other", [
-  dict(approaching=False), dict(detected=False), dict(v_ego=0.2), dict(radar_d=44.8), dict(radar_d=float("nan")), dict(leads=0),
+  dict(stopping=False), dict(detected=False), dict(v_ego=0.2), dict(radar_d=44.8), dict(radar_d=float("nan")), dict(leads=0),
   dict(lead_prob=0.89), dict(lead_v=1.1), dict(lead_v=-1.1), dict(radar_v=1.1), dict(radar_v=-1.1),
   dict(lead_x=46.3), dict(lead_x=37.1), dict(stop_x=45.0, lead_x=50.1),
   dict(lead_x=float("nan")), dict(stop_x=float("nan")), dict(lead_v=float("nan")), dict(lead_prob=float("nan"))])
-def test_a_moving_far_or_uncertain_car_keeps_the_signal_stop(other):
+def test_a_moving_far_or_uncertain_car_leaves_the_stop_where_it_is(other):
   rule = StandingLeadStop()
-  assert not any(standing(rule, **other, n=20))
+  assert set(standing(rule, **other, n=20)) == {20.0}
   standing(rule, n=4)
-  assert standing(rule, **other) == [False] and standing(rule, n=4) == [False] * 4  # one such frame starts over
+  assert standing(rule, **other) == [20.0] and standing(rule, n=4) == [20.0] * 4  # one such frame starts over
+
+
+def test_the_stop_is_moved_to_that_car_and_never_past_the_models_end():
+  rule = StandingLeadStop()
+  standing(rule, n=5)
+  for configured, v_ego, offset in ((-1.5, 8.0, 0.0), (-1.0, 0.05, 0.0), (-1.5, 8.0, 2.0)):
+    adjust = get_traffic_stop_distance_adjust(configured, v_ego, offset)  # what the plan adds
+    assert rule.stop_distance(20.0, 60.0, configured, v_ego, offset) + adjust == pytest.approx(44.3, abs=0.01)
+  assert rule.stop_distance(60.0, 60.0, 0.0, 8.0, 0.0) == 60.0  # it is never moved nearer
+  assert rule.stop_distance(20.0, 37.0, 0.0, 8.0, 0.0) == 36.5 and rule.stop_distance(20.0, 12.0, 0.0, 8.0, 0.0) == 20.0
+
+
+def test_the_place_of_that_car_is_driven_down_and_forgotten():
+  rule = StandingLeadStop()
+  standing(rule, n=5)
+  gone = NS(position=NS(x=[0.0] * 33), leadsV3=[])
+  for n in range(1, 100):
+    rule.update(True, False, 10.0, gone, NS(vLead=0.0, dRel=0.0), 0.05)
+    assert rule.stop_distance(0.0, 100.0, 0.0, 8.0, 0.0) == pytest.approx(max(44.3 - 0.5 * n, 0.0), abs=0.01)
+  standing(rule, n=5)
+  assert set(standing(rule, stopping=False)) == {20.0} == set(standing(rule, detected=False))  # another stop knows nothing of it
 
 
 @pytest.mark.parametrize("car, op_long, supported", [
   ("CHEVROLET_TRAVERSE", True, True), ("CHEVROLET_TRAILBLAZER", True, True), ("CHEVROLET_TRAVERSE", False, False),
   ("CADILLAC_CT6_ACC", True, True), ("CHEVROLET_BOLT_EUV", True, False), ("CHEVROLET_VOLT_2019", True, False), ("CHEVROLET_BOLT_CC", True, False),
   ("KIA_EV6", True, False)])
-def test_only_gm_engine_cars_hand_the_stop_over(car, op_long, supported):
+def test_only_gm_engine_cars_move_the_stop(car, op_long, supported):
   assert standing_lead_stop_supported(NS(carFingerprint=car, openpilotLongitudinalControl=op_long)) == supported
 
 
@@ -215,453 +241,179 @@ def frame(planner, *, v=8.0, stop_x=36.8, lead_x=44.0, lead_v=0.4, prob=0.97, le
   return states
 
 
-def test_the_planner_hands_a_signal_stop_to_the_car_standing_there(planner):
+STATE = ("xState", "trafficState", "mode", "actual_stop_distance", "trafficStopModelLeadOffset", "stopping_count", "traffic_starting_count",
+         "fakeCruiseDistance", "comfort_brake", "signal_green_active")
+
+
+class Pair:
+  """The planner beside the one without the rule, on the same frames: the same states, and a stop that is never nearer."""
+
+  def __init__(self, make):
+    self.p, self.never = make(), make()
+    self.never._standing_lead_stop = None
+    self.moved = 0
+
+  def obstacle(self, p, v):
+    return p.stop_dist + get_traffic_stop_distance_adjust(p.trafficStopDistanceAdjust, v, p.trafficStopModelLeadOffset)
+
+  def frame(self, *, v=8.0, n=1, **kw):
+    for _ in range(n):
+      state = frame(self.p, v=v, **kw)[0]
+      frame(self.never, v=v, **kw)
+      assert all(getattr(self.p, key) == getattr(self.never, key) for key in STATE)
+      assert self.p.stop_dist >= self.never.stop_dist and self.p.v_cruise >= self.never.v_cruise
+      if self.p.stop_dist > self.never.stop_dist:
+        self.moved += 1
+        assert state in (XState.e2eStop, XState.e2eStopped) and self.p.trafficState != carrot_functions.TrafficState.off
+        assert self.obstacle(self.p, v) <= self.p.xStop + self.p.stop_distance - 0.5 + 1e-6  # the car stops short of the model's end
+    return state
+
+
+@pytest.fixture
+def pair(planner):
+  return Pair(planner)
+
+
+def test_the_planner_stops_behind_the_car_standing_there(pair):
   """0000034e 14:23:52-14:24:04 (2026-12-25): the lead was lost at the red and came back; the car stopped 14.1 m behind."""
-  p = planner()
-  assert frame(p, lead=False, prob=0.2, n=30)[-1] == XState.e2eStop
-  assert frame(p, n=6) == [XState.e2eStop] * 4 + [XState.lead] * 2
+  assert pair.frame(lead=False, prob=0.2, n=30) == XState.e2eStop
+  pair.frame(n=4)
+  assert pair.moved == 0
+  assert pair.frame(n=40) == XState.e2eStop and pair.moved == 40
+  assert pair.obstacle(pair.p, 8.0) == pytest.approx(min(44.0 - 1.52, pair.p.xStop + pair.p.stop_distance - 0.5))
+  assert pair.obstacle(pair.never, 8.0) < 35.0
 
 
-def test_the_red_comes_back_when_that_car_drives_off(planner):
+def approach(pair, lead_at, v=8.0, a=-0.75, frames=300, start=30, **still):
+  """Drive up to a car that stands lead_at past the model's end, whose end falls back by a third of what is driven."""
+  end = v * v / 1.5
+  far = end + lead_at
+  pair.frame(v=v, stop_x=end, lead=False, prob=0.2, n=start)
+  for n in range(frames):
+    v = max(v + a * 0.05, 0.0)
+    far -= v * 0.05
+    end = max(end - v * 0.05 * 1.05, 0.0)
+    yield n, v, end, far
+
+
+def test_a_lead_lost_on_the_way_leaves_the_stop_behind_where_it_stood(pair):
+  last = None
+  for n, v, end, far in approach(pair, 7.0):
+    pair.frame(v=v, stop_x=end, lead_x=far, lead=n < 60, prob=0.97 if n < 60 else 0.1)
+    if n >= 60 and v > 0.1:
+      now = pair.obstacle(pair.p, v)
+      assert now <= far - 1.52 + 0.01 and (last is None or last - now < 0.75)  # nothing sudden
+      last = now
+  assert pair.p.xState == XState.e2eStopped and pair.p.v_cruise == 0.0 and pair.moved > 100
+
+
+def test_a_lead_that_drives_off_at_the_red_is_not_followed(pair):
   """Codex review 2026-12-25 R3: the lead ran the red, and nothing kept the car from following it."""
-  p = planner()
-  frame(p, lead=False, prob=0.2, n=30)
-  assert frame(p, n=6)[-1] == XState.lead
-  assert set(frame(p, stop_x=30.0, lead_x=37.0, radar_v=2.0, n=4)) == {XState.lead}  # a queue closing up
-  assert p.trafficState == carrot_functions.TrafficState.red
-  assert frame(p, stop_x=22.0, lead_x=33.0, lead_v=4.0, radar_v=4.0, n=8)[-1] == XState.e2eStop and p.stop_dist < 30.0
+  for n, v, end, far in approach(pair, 7.0):
+    away = max(n - 60, 0) * 0.05
+    pair.frame(v=v, stop_x=end, lead_x=far + away * away, lead_v=2 * away, radar_v=2 * away)
+    assert pair.p.xState in (XState.e2eStop, XState.e2eStopped) and pair.p.stop_dist < 1000.0
+    if n > 5:
+      assert pair.obstacle(pair.p, v) <= far - 1.52 + 0.3  # where it stood, with what it moved while it hardly did
 
 
-@pytest.mark.parametrize('steer', [49.0, 50.0, 90.0])
-def test_the_red_comes_back_on_a_turned_wheel(planner, steer):
-  """Codex review S2: a new signal stop does not begin at 50 degrees or more, but one under way goes on."""
-  p = planner()
-  frame(p, lead=False, prob=0.2, n=30)
-  assert frame(p, n=6)[-1] == XState.lead
-  frame(p, stop_x=30.0, lead_x=37.0, steer=steer, n=4)
-  assert p.trafficState == carrot_functions.TrafficState.red
-  assert frame(p, stop_x=22.0, lead_x=33.0, lead_v=4.0, radar_v=4.0, steer=steer, n=8)[-1] == XState.e2eStop and p.stop_dist < 30.0
+def test_the_two_metre_rule_and_the_green_are_as_before(pair):
+  pair.frame(lead=False, prob=0.2, n=30)
+  assert pair.frame(n=10) == XState.e2eStop and pair.moved
+  assert pair.frame(lead_x=39.0, n=20) == XState.lead and pair.p.stop_dist == 1000.0
+  pair.frame(lead=False, prob=0.2, n=30)
+  assert pair.p._standing_lead_stop._place is None
+  assert pair.frame(n=10) == XState.e2eStop
+  assert pair.frame(v=8.0, stop_x=120.0, v_end=12.0, n=20) == XState.lead and pair.p._standing_lead_stop._place is None
 
 
-def test_the_stop_that_comes_back_is_not_further_away(planner):
-  """Codex review T2: the model's end wandered 3.8 m out while the lead drove off, and the stop stayed 3.6 m further away."""
-  p, never = planner(), planner()
-  never._standing_lead_stop = None
-  end, v = 8.0, 2.0
-  for q in (p, never):
-    frame(q, v=v, stop_x=end, lead=False, prob=0.2, n=30)
-  far, back = [], None
-  for n in range(135):
-    v -= 0.0125
-    end -= v * 0.05
-    lead_v = min(max(n - 5, 0) * 0.1, 4.0)
-    kw = dict(v=v, stop_x=end + min(3.8, max(0.0, (n - 5) * 0.22), max(0.0, (52 - n) * 0.22)), lead_x=end + 8.6, lead_v=lead_v, radar_v=lead_v)
-    state = frame(p, **kw)[0]
-    frame(never, **kw)
-    if n > 4 and state == XState.e2eStop:
-      back = n if back is None else back
-      far.append(p.stop_dist - never.stop_dist)
-  assert 30 < back < 40 and max(far) < 0.5
+def test_a_stop_already_made_stays_made(pair):
+  pair.frame(stop_x=30.0, lead=False, prob=0.2, n=30)
+  assert pair.frame(v=0.0, stop_x=1.0, lead=False, prob=0.2, n=40) == XState.e2eStopped
+  assert pair.frame(v=0.0, stop_x=1.0, lead_x=8.0, n=40) == XState.e2eStopped and pair.moved == 0 and pair.p.v_cruise == 0.0
 
 
-def test_a_lead_that_drives_off_already_is_not_taken_again(planner):
-  """Codex review T5: the filtered end of two lost frames let the 2 m rule take it every six frames."""
-  p = planner()
-  frame(p, v=6.0, stop_x=31.0, lead=False, prob=0.2, n=30)
-  end, v, states, lead_x = 31.0, 6.0, [], 37.0
-  for n in range(62):
-    v -= 0.55 * 0.05
-    end -= v * 0.05
-    gone, lead_v = n in (34, 35), min(max(n - 9, 0) * 0.1, 4.0)
-    lead_x += (lead_v - v) * 0.05
-    states += frame(p, v=v, stop_x=160.0 if gone else end, lead_x=lead_x, lead=not gone, prob=0.1 if gone else 0.97, lead_v=lead_v, radar_v=lead_v)
-  assert XState.lead in states[:34] and set(states[36:]) == {XState.e2eStop}
-
-
-def test_a_stop_as_good_as_made_does_not_follow_the_lead_that_left(planner):
-  """Codex review U2: under 0.3 m/s the 2 m rule took the lead that drives off again, without the watch, and the red was
-  gone from the plan."""
-  p = planner()
-  frame(p, v=2.0, stop_x=9.2, lead=False, prob=0.2, n=30)
-  end, v, states, lead_x, lead_v = 9.2, 2.0, [], 14.0, 0.0
-  for n in range(218):
-    v = max(v - 0.0125, 0.21 if n <= 197 else 0.0)
-    end -= v * 0.05
-    lead_v = min(max(n - 148, 0) * 0.1, 4.0)
-    lead_x += (lead_v - v) * 0.05
-    states += frame(p, v=v, stop_x=end + min(4.0, max(0.0, (n - 139) * 0.22), max(0.0, (192 - n) * 0.22)), lead_x=lead_x,
-                    lead_v=lead_v, radar_v=lead_v)
-  back = next(n for n in range(149, 218) if states[n] != XState.lead)
-  assert back < 185 and XState.e2eStopped in states[back:] and XState.lead not in states[back:]
-  assert p.stop_dist < 2.0 and p.v_cruise == 0.0
-  frame(p, v=0.0, stop_x=160.0, v_end=10.0, lead_x=lead_x, lead_v=4.0, radar_v=4.0, n=10)  # the green lets it follow
-  assert p.trafficState == carrot_functions.TrafficState.green and p.xState == XState.lead and p.v_cruise > 10.0
-
-
-@pytest.mark.parametrize("ends, seen, green", [
-  (179, {189}, range(179, 183)),  # the lead shows up once more, in the last frame of a short green
-  (181, range(184), range(181, 187))])  # it is followed while the signal is not seen, and lost before the green
-def test_a_stop_as_good_as_made_comes_back_only_at_a_red(planner, ends, seen, green):
-  """Codex review V2: the lead lost at a green, or with no signal seen, put the car back into a stop that nothing ended."""
-  p = planner()
-  frame(p, v=2.0, stop_x=9.2, lead=False, prob=0.2, n=30)
-  end, v, states, lead_x, lead_v, signals = 9.2, 2.0, [], 14.0, 0.0, []
-  for n in range(260):
-    v = max(v - 0.0125, 0.21 if n <= 197 else 0.0)
-    end -= v * 0.05
-    lead_v = min(max(n - 148, 0) * 0.1, 4.0)
-    lead_x += (lead_v - v) * 0.05
-    on = n < 179 or n in seen
-    states += frame(p, v=v, stop_x=end if n < ends else 160.0, v_end=10.0 if n in green else 0.0, lead_x=lead_x, lead_v=lead_v,
-                    radar_v=lead_v, lead=on, prob=0.97 if on else 0.1)
-    signals.append(p.trafficState)
-  assert states[178] == XState.e2eStopped and carrot_functions.TrafficState.green in signals
-  assert carrot_functions.TrafficState.red not in signals[ends:]
-  assert states[192:] == [XState.e2eCruise] * 68 and p.v_cruise > 10.0
-
-
-def test_the_watch_outlasts_a_frame_without_lead_and_signal(planner):
-  """At a walking pace both lost for a frame are no reason to stop, nor to forget the stop: the next red without the lead is it."""
-  p = planner()
-  frame(p, v=2.0, stop_x=9.2, lead=False, prob=0.2, n=30)
-  assert frame(p, v=1.0, stop_x=5.0, lead_x=11.0, n=8)[-1] == XState.lead
-  frame(p, v=0.25, stop_x=1.0, lead_x=8.0, lead_v=0.0, radar_v=0.0, n=20)
-  assert frame(p, v=0.25, stop_x=160.0, lead=False, prob=0.1) == [XState.e2eCruise]
-  assert set(frame(p, v=0.25, stop_x=1.0, lead_x=8.0, lead_v=0.0, radar_v=0.0, n=20)) == {XState.lead}
-  frame(p, v=0.25, stop_x=160.0, lead=False, prob=0.1)
-  assert frame(p, v=0.25, stop_x=1.0, lead=False, prob=0.1, n=12)[-1] == XState.e2eStopped and p.v_cruise == 0.0
-
-
-def lost_near_the_end(planner, *, v0, rate, top, gone, stop_x, v_end, steer=0.0, n=301):
-  """A handed over stop at 2 m/s down to v0; from frame 156 on the lead is lost for good and the signal for `gone` frames."""
-  p = planner()
-  frame(p, v=2.0, stop_x=9.2, lead=False, prob=0.2, n=30)
-  end, v, out = 9.2, 2.0, []
-  for k in range(n):
-    v = max(v - 0.0125, v0) if k < 156 else min(max(v + rate * 0.05, 0.0), top)
-    end = max(end - v * 0.05, 0.0)
-    on, unseen = k < 156, 156 <= k < 156 + gone
-    state = frame(p, v=v, stop_x=stop_x if unseen else end, v_end=v_end if unseen else 0.0, lead_x=end + 6.0, lead_v=0.0, radar_v=0.0, lead=on,
-                  prob=0.97 if on else 0.1, steer=min(max(k - 125, 0) * 2.0, steer))[0]
-    out.append((state, p.trafficState, p.stop_dist, p.v_cruise))
-  return out
-
-
-@pytest.mark.parametrize("top", [0.299, 0.30, 0.36, 1.0])
-@pytest.mark.parametrize("gone", [1, 2, 4, 8])
-@pytest.mark.parametrize("stop_x", [30.0, 160.0])
-def test_a_stop_as_good_as_made_comes_back_where_it_was(planner, top, gone, stop_x):
-  """Codex review W1: the filtered model end of the frames without the red was taken as the stop point, 42 m instead of 1.2."""
-  out = lost_near_the_end(planner, v0=0.25, rate=0.4, top=top, gone=gone, stop_x=stop_x, v_end=0.0)
-  assert out[155][0] == XState.lead
-  back = next(k for k in range(156, 301) if out[k][1] == carrot_functions.TrafficState.red and out[k][0] != XState.lead)
-  assert back < 175 and out[-1][3] == 0.0
-  for state, _, distance, v_cruise in out[back:]:  # e2eStopped shows the filtered end, as it always did, and does not go there
-    assert (state == XState.e2eStop and distance < 1.3 and v_cruise < 1.0) or (state == XState.e2eStopped and v_cruise == 0.0)
-
-
-@pytest.mark.parametrize("steer", [0.0, 49.0, 50.0, 55.0, 90.0])
-@pytest.mark.parametrize("gone", [1, 4, 5, 6, 10, 40])
-def test_a_car_that_comes_to_stand_still_waits_for_the_red(planner, steer, gone):
-  """Codex review W2: the watch ended under 0.1 m/s, and with the wheel turned the red did not count as a new stop."""
-  out = lost_near_the_end(planner, v0=0.21, rate=-0.5, top=2.0, gone=gone, stop_x=22.0, v_end=1.8, steer=steer)
-  assert out[155][0] == XState.lead
-  back = next(k for k in range(156, 301) if out[k][1] == carrot_functions.TrafficState.red)
-  assert back < 156 + gone + 12 and {state for state, *_ in out[back + 1:]} == {XState.e2eStopped} and out[-1][3] == 0.0
-
-
-def two_planners(planner):
-  pair = planner(), planner()
-  for p in pair:
-    for k in range(30):
-      frame(p, v=2.0, stop_x=12.2 - 0.1 * k, lead=False, prob=0.2)
-  return pair
-
-
-def same_as_without_the_handover(p, plain, frames, back, nearer=1e-6, further=1e-6):
-  """frames: the arguments of frame() one after the other. From frame `back` on the stop is the one of a planner that never
-  hands it over. In frame `back` itself that one may begin anew, with the end as it is, before the ratio for the speed is
-  applied; and any stop takes its comfort brake from its second frame on.
-  nearer, further: m it may differ by."""
-  handed = False
-  for k, kw in enumerate(frames):
-    state, other = frame(p, **kw)[0], frame(plain, **kw)[0]
-    handed |= state == XState.lead and other == XState.e2eStop
-    if k >= back:
-      assert state == other and (state != XState.e2eStop or -further < plain.stop_dist - p.stop_dist < max(nearer, 0.7 if k == back else 0.0)), k
-      assert k == back or -1.5 * further < plain.v_cruise - p.v_cruise < 1.5 * nearer, k
-  assert handed and p.xState in (XState.e2eStop, XState.e2eStopped)
-
-
-@pytest.mark.parametrize("e", [round(11.5 + 0.05 * k, 2) for k in range(24)])
-def test_a_stop_that_comes_back_while_the_end_moves_is_no_nearer(planner, e):
-  """Codex review Z1: it took the end only once 17 frames were all beyond 10 m, and else stayed 4.5 m short of it."""
-  p, plain = planner(), planner()
-  plain._standing_lead_stop = None
-  frames = []
-  for i in range(-30, 116):
-    t = 0.05 * i
-    d, seen = 6 * t - 0.5 * max(t, 0)**2, 0 <= i < 14
-    frames.append(dict(v=6 - max(t, 0), a=-1.0 if i >= 0 else 0.0, stop_x=max(e - d + min(6.0, max(0.0, (i - 3) * 0.4)), 0.0), lead_x=e + 8.5 - d,
-                       lead=seen, prob=0.97 if seen else 0.1, lead_v=0.0, radar_v=0.0))
-  same_as_without_the_handover(p, plain, frames, back=30 + 14, nearer=0.35, further=0.35)  # one frame without the red
-
-
-@pytest.mark.parametrize("again", [(), (24,), (23, 24), (20,)])
-@pytest.mark.parametrize("wrong", [range(17, 25), range(17, 21), range(22, 30)])
-def test_a_stop_that_comes_back_twice_is_no_further(planner, again, wrong):
-  """Codex review Z2: ends of 30 m were kept for 16 frames after the lead was seen once more, and let go of within one."""
-  p, plain = planner(), planner()
-  plain._standing_lead_stop = None
-  frames = [dict(v=8.0, stop_x=32.0 - 0.4 * k, lead=False, prob=0.2) for k in range(30)]
-  for k in range(80):
-    t = 0.05 * k
-    v, d, seen = 8.0 - 1.6 * t, 8.0 * t - 0.8 * t * t, k < 14 or k in again
-    frames.append(dict(v=v, a=-1.6, stop_x=30.0 if k in wrong else max(20.0 - d, 0.0), lead_x=28.0 - d, lead=seen, prob=0.97 if seen else 0.1,
-                       lead_v=0.0, radar_v=0.0))
-  same_as_without_the_handover(p, plain, frames, back=30 + max(again, default=14) + 1, nearer=3.0 if again else 1e-6)
-
-
-@pytest.mark.parametrize("unseen, back, gap, wrong, seen_end", [
-  (range(30, 55), 94, 8.2, None, 0.0), (range(30, 55), 94, 8.2, None, 2.0), (range(60, 63), 94, 6.0, 30.0, 0.0), (range(60, 65), 94, 6.0, 30.0, 0.0),
-  (range(60, 65), 94, 6.0, 30.0, 1.6), (range(80, 85), 110, 6.0, 30.2, 1.6), (range(80, 85), 110, 6.0, 30.25, 1.6), (range(80, 85), 110, 6.0, 60.0, 1.6)])
-@pytest.mark.parametrize("leaves", [None, 3.0])
-def test_a_stop_after_a_lead_at_the_end_is_no_further_than_a_new_one(planner, unseen, back, gap, wrong, seen_end, leaves):
-  """Codex review 13 AA1, AA2: the end came near the lead while it was unseen, and the 2 m rule took it. When it was lost once
-  more, or drove off, the stop was the one of before, or the ends from before a gap in the red put it 10 m away."""
-  p, plain = planner(), planner()
-  plain._standing_lead_stop = None
-  handed, compared, away = False, 0, 0.0
-  for k in range(-30, 116):
-    t = 0.05 * k
-    v, x = 6.0 - max(t, 0.0), 18.0 - 6.0 * t + 0.5 * max(t, 0.0)**2
-    seen = 0 <= k < back and k not in unseen
-    end = x + (0.25 * max(0, min(k - 29, 69 - k)) if wrong is None else 0.0) + (seen_end if unseen[-1] < k < back else 0.0)
-    lead_v = 0.0 if leaves is None or k < back - 12 else min((k - back + 12) * 0.4, leaves)
-    away += lead_v * 0.05
-    kw = dict(v=v, a=-1.0 if k >= 0 else 0.0, stop_x=wrong if wrong and k in unseen else end, lead_x=x + gap + away, lead=seen,
-              prob=0.97 if seen else 0.1, lead_v=lead_v, radar_v=lead_v)
-    state, other = frame(p, **kw)[0], frame(plain, **kw)[0]
-    handed |= state == XState.lead and other == XState.e2eStop
-    if k >= back:
-      assert state in (XState.e2eStop, XState.e2eStopped)
-      if other == state and p.trafficState == plain.trafficState == carrot_functions.TrafficState.red:
-        compared += 1
-        assert p.stop_dist < plain.stop_dist + 1e-6 and p.v_cruise < plain.v_cruise + 0.3, k
-  assert handed and compared > 4 and (p.stop_dist < 4.0 or wrong == 60.0)  # that far off they reach over the gap in any filter
-
-
-@pytest.mark.parametrize("wrong_frames", [4, 5, 8])
-def test_a_lead_lost_again_while_rolling_leaves_no_stop_far_ahead(planner, wrong_frames):
-  """Codex review 13 AA1: five ends of 30 m at 0.3 m/s moved the stop point from 2 m to 11 m, and it stayed there."""
-  p, plain = two_planners(planner)
-  plain._standing_lead_stop = None
-  end, v, lead_x, lead_v = 9.2, 2.0, 15.2, 0.0
-  for k in range(206):
-    v = max(v - 0.0125, 0.25) if k < 170 else min(v + 0.02, 0.6)
-    lead_v = min(max(k - 159, 0) * 0.05, 0.6)
-    end = max(end - v * 0.05, 0.0)
-    lead_x += (lead_v - v) * 0.05
-    wrong, seen = 130 <= k < 130 + wrong_frames, k < 190 and not 130 <= k < 130 + wrong_frames
-    kw = dict(v=v, stop_x=30.0 if wrong else end, lead_x=lead_x, lead_v=lead_v, radar_v=lead_v, lead=seen, prob=0.97 if seen else 0.1)
-    frame(p, **kw)
-    frame(plain, **kw)
-    if k >= 190:
-      assert p.xState in (XState.e2eStop, XState.e2eStopped) and p.stop_dist < plain.stop_dist + 0.5 and p.stop_dist < 1.6, k
-
-
-@pytest.mark.parametrize("unseen", [range(130, 135), range(133, 135), range(132, 137), range(125, 130), range(128, 144), range(2)])
-@pytest.mark.parametrize("wrong", [60.0, 160.0])
-@pytest.mark.parametrize("lost", [60, 138, 145, 160])
-def test_a_red_missed_just_before_the_stop_was_made_leaves_the_stop_point(planner, unseen, wrong, lost):
-  """Codex review X1: the filtered end of those frames was taken as the stop point, 52 m, and kept from there on. Missed
-  just before the handover, it was handed over as 0 m."""
-  p, plain = two_planners(planner)
-  plain._standing_lead_stop = None
-  end, v, states = 9.2, 2.0, []
-  for k in range(301):
-    v = max(v - 0.0125, 0.25) if k < 140 else min(v + 0.02, 0.36)
-    end = max(end - v * 0.05, 0.0)
-    kw = dict(v=v, lead_x=end + 6.0, lead_v=0.0, radar_v=0.0, lead=k < lost, prob=0.97 if k < lost else 0.1)
-    states += frame(p, stop_x=wrong if k in unseen else end, **kw)
-    frame(plain, stop_x=wrong if k in unseen else end, **kw)
-    if k > max(lost, unseen[-1] + 1):
-      assert states[-1] in (XState.e2eStop, XState.e2eStopped)
-      as_without = wrong == 60.0 and abs(p.stop_dist - plain.stop_dist) < 1e-6  # the red stays seen with an end of 60 m
-      assert states[-1] == XState.e2eStopped or end - 0.6 < p.stop_dist < end + 1.0 or as_without
-  assert states[4] == XState.lead and states[-1] != XState.lead and p.v_cruise == 0.0
-
-
-@pytest.mark.parametrize("slow", [0.25, 0.35])
-@pytest.mark.parametrize("lost, again", [(175, ()), (190, ()), (205, ()), (235, ()), (190, range(210, 220)), (190, range(224, 230)), (190, (224,)),
-                                         (190, range(224, 243))])
-def test_the_red_after_the_place_of_that_car_is_another_one(planner, lost, again, slow):
-  """Codex review X2: the lead was lost with no signal seen, before its old place was passed, and the next red was 0 m away.
-  Y1: so it was when that lead, driving off, showed up again meanwhile."""
-  p, never = two_planners(planner)
-  never._standing_lead_stop = None
-  end, v, lead_x, lead_v, after = 9.2, 2.0, 15.2, 0.0, []
-  for k in range(301):
-    v = max(v - 0.0125, slow) if k < 156 else min(v + 0.04, 3.0)
-    lead_v = min(max(k - 139, 0) * 0.08, 2.0)
-    lead_x += (lead_v - v) * 0.05
-    end = 34.0 if k == 240 else end - v * 0.05
-    moving = 156 <= k < 240
-    seen = k < lost or k in again
-    frames = dict(v=v, stop_x=20.0 + 5.0 * v if moving else max(end, 0.0), v_end=min(4.7, v + 1.85) if moving else 0.0, lead_x=lead_x,
-                  lead_v=lead_v, radar_v=lead_v, lead=seen, prob=0.97 if seen else 0.1)
-    frame(p, **frames)
-    frame(never, **frames)
-    if k > 243:
-      after.append(abs(p.stop_dist - never.stop_dist))
-  assert p.trafficState == carrot_functions.TrafficState.red and p.xState == XState.e2eStop
-  assert max(after) < 0.1 and p.stop_dist > 20.0
-
-
-@pytest.mark.parametrize("wrong", [{}, {20: 60.0}, {20: 60.0, 24: 60.0, 28: 60.0}, {16: 1.0, 25: 5.0}, {14: 60.0}, {13: 60.0, 17: 0.0}])
-def test_one_wrong_end_at_the_red_does_not_move_the_stop(planner, wrong):
-  """Codex review Y2: the mean of the ends at the red took it in, and the stop was 2.6 m further away for 15 frames."""
-  p, never = planner(), planner()
-  never._standing_lead_stop = None
-  for q in (p, never):
-    frame(q, v=8.0, stop_x=20.0, lead=False, prob=0.2, n=30)
-  end, v, lead_x, states = 20.0, 8.0, 28.0, []
-  for k in range(45):
-    kw = dict(v=v, stop_x=wrong.get(k, end), lead_x=lead_x, lead_v=0.0, radar_v=0.0, lead=k < 14, prob=0.97 if k < 14 else 0.1)
-    states += frame(p, **kw)
-    frame(never, **kw)
-    if k >= 14:
-      assert states[-1] == XState.e2eStop and p.trafficState == carrot_functions.TrafficState.red
-      assert abs(p.stop_dist - never.stop_dist) < 0.7
-      assert k == 14 or abs(p.v_cruise - never.v_cruise) < 0.25  # the comfortable brake counts from the second frame of any stop
-    v -= 0.08
-    end -= v * 0.05
-    lead_x -= v * 0.05
-  assert XState.lead in states[:14]
-
-
-def test_the_next_signal_stop_keeps_its_own_distance(planner):
-  """The kept stop point ends with the watch: a red first seen where the lead stood is measured as any other."""
-  p, fresh = planner(), planner()
-  frame(p, v=2.0, stop_x=9.2, lead=False, prob=0.2, n=30)
-  assert frame(p, v=1.0, stop_x=5.0, lead_x=11.0, n=8)[-1] == XState.lead
-  frame(p, v=0.25, stop_x=1.0, lead_x=8.0, lead_v=0.0, radar_v=0.0, n=20)
-  for q in (p, fresh):
-    frame(q, v=4.0, stop_x=160.0, lead_x=30.0, lead_v=6.0, radar_v=6.0, n=60)  # 12 m on, no green seen
-  for k in range(40):
-    kw = dict(v=4.0, stop_x=40.0 - 0.2 * k, lead=False, prob=0.1)
-    assert frame(p, **kw) == frame(fresh, **kw) and p.stop_dist == pytest.approx(fresh.stop_dist, abs=0.01)
-  assert p.xState == XState.e2eStop and p.stop_dist > 10.0
-
-
-def test_the_two_metre_rule_keeps_the_watch(planner):
-  """Codex review S3: both lost for two frames put the filtered model end behind the lead; that lead then ran the red."""
-  p = planner()
-  frame(p, v=6.0, stop_x=31.0, lead=False, prob=0.2, n=30)
-  end, states = 31.0, []
-  for n in range(75):
-    end -= 0.3
-    gone, lead_v = n in (6, 7), min(max(n - 26, 0) * 0.1, 4.0)
-    states += frame(p, v=6.0, stop_x=160.0 if gone else end, lead_x=end + 6.0, lead=not gone, prob=0.1 if gone else 0.97, lead_v=lead_v, radar_v=lead_v)
-  assert states[5] == XState.lead and states[6] == XState.e2eStop and XState.lead in states[8:30]
-  assert states[-1] == XState.e2eStop and p.stop_dist < 15.0
-
-
-def test_the_red_comes_back_when_another_car_further_away_is_the_lead(planner):
-  p = planner()
-  frame(p, lead=False, prob=0.2, n=30)
-  assert frame(p, n=6)[-1] == XState.lead
-  assert frame(p, stop_x=34.0, lead_x=58.0, n=8)[-1] == XState.e2eStop
-
-
-def test_the_stop_comes_back_with_the_lead_lost_and_no_red(planner, monkeypatch):
-  """Codex reviews N3, Q3: both were missed in the same frame; from e2eCruise the red is not seen while the car brakes."""
-  p, never = planner(), planner()
-  never._standing_lead_stop = None
-  frame(p, lead=False, prob=0.2, n=30)
-  frame(never, lead=False, prob=0.2, n=30)
-  assert frame(p, n=6)[-1] == XState.lead and frame(never, n=6)[-1] == XState.e2eStop
-  gone = dict(lead=False, prob=0.1, a=-1.4)
-  assert frame(p, stop_x=160.0, **gone) == frame(never, stop_x=160.0, **gone) == [XState.e2eStop]
-  assert frame(p, stop_x=33.0, n=20, **gone) == frame(never, stop_x=33.0, n=20, **gone) == [XState.e2eStop] * 20
-  assert p.stop_dist == pytest.approx(never.stop_dist, abs=0.1) and p.stop_dist < 40.0
-  assert set(frame(p, stop_x=33.0, lead_x=40.0, n=20)) == {XState.e2eStop}  # and is not handed over again
-
-
-def test_the_handover_ends_where_the_lead_stood(planner):
-  """A green nobody saw: the lead of a red long passed brings no stop back at the next one."""
-  p = planner()
-  frame(p, lead=False, prob=0.2, n=30)
-  assert frame(p, n=6)[-1] == XState.lead
-  assert set(frame(p, stop_x=160.0, lead_v=12.0, radar_v=12.0, v=12.0, n=100)) == {XState.lead}  # 60 m on
-  assert set(frame(p, lead_v=12.0, radar_v=12.0, v=12.0, n=30)) == {XState.lead}
-
-
-def test_a_signal_stop_is_handed_over_once(planner):
-  """Codex review N4: two standing cars, 6 and 12 m past the stop point, taking turns as the lead every five frames."""
-  p = planner()
-  frame(p, v=6.0, stop_x=20.0, lead=False, prob=0.2, n=30)
-  states = []
-  for n in range(40):
-    stop = 20.0 - 0.3 * n
-    states += frame(p, v=6.0, stop_x=stop, lead_x=stop + (6.0 if n % 10 < 5 else 12.0))
-  assert states[4] == XState.lead and set(states[9:]) <= {XState.lead, XState.e2eStop}
-  assert sum(a != b for a, b in zip(states[4:], states[5:], strict=False)) <= 1
-
-
-def test_a_lost_lead_ends_the_handover_for_that_stop(planner):
-  """Codex review P9: the red still there and one frame in six without the lead, and the stop was handed over six times."""
-  p = planner()
-  frame(p, v=6.0, stop_x=20.0, lead=False, prob=0.2, n=30)
-  states = []
-  for n in range(40):
-    stop = 20.0 - 0.3 * n
-    seen = n % 6 != 5
-    states += frame(p, v=6.0, stop_x=stop, lead_x=stop + 6.0, lead=seen, prob=0.97 if seen else 0.1)
-  assert states[4] == XState.lead and set(states[5:]) == {XState.e2eStop}
-
-
-def test_the_drivers_gas_ends_the_handover(planner):
-  p = planner()
-  frame(p, lead=False, prob=0.2, n=30)
-  frame(p, n=6)
-  frame(p, gas=True)
-  assert set(frame(p, stop_x=33.0, lead_x=44.0, lead_v=4.0, radar_v=4.0, n=30)) == {XState.lead}
-
-
-def test_a_stop_made_behind_that_car_is_an_ordinary_one(planner):
-  p = planner()
-  frame(p, lead=False, prob=0.2, n=30)
-  assert frame(p, n=6)[-1] == XState.lead
-  frame(p, v=0.0, stop_x=1.0, lead_x=7.0, n=10)
-  assert set(frame(p, v=0.0, stop_x=1.0, lead_x=9.0, lead_v=3.0, radar_v=3.0, n=20)) == {XState.lead}
-
-
-def test_the_car_the_plan_follows_must_stand_there_too(planner):
-  """Codex review R4: the model's lead 8 m past the stop point, the radar's 13.5 m."""
-  p = planner()
-  frame(p, lead=False, prob=0.2, n=30)
-  assert set(frame(p, radar_d=50.0, n=40)) == {XState.e2eStop}
-
-
-def test_the_planner_keeps_the_signal_stop_for_a_car_far_past_it(planner):
-  p = planner()
-  frame(p, stop_x=30.0, lead=False, prob=0.2, n=30)
-  assert set(frame(p, stop_x=30.0, lead_x=45.0, n=40)) == {XState.e2eStop}
-
-
-def test_a_stop_already_made_is_not_handed_over(planner):
-  p = planner()
-  frame(p, lead=False, prob=0.2, n=30)
-  assert frame(p, n=4)[-1] == XState.e2eStop and frame(p, v=0.0)[-1] == XState.e2eStopped  # stopped on the fifth frame
-  p = planner()
-  frame(p, stop_x=30.0, lead=False, prob=0.2, n=30)
-  assert frame(p, v=0.0, stop_x=1.0, lead=False, prob=0.2, n=40)[-1] == XState.e2eStopped
-  assert set(frame(p, v=0.0, stop_x=1.0, lead_x=8.0, n=40)) == {XState.e2eStopped}
+def test_the_drivers_own_stop_is_not_moved(pair):
+  pair.frame(lead=False, prob=0.2, n=30)
+  pair.p.user_stop_distance = pair.never.user_stop_distance = 12.0
+  pair.frame(n=10)
+  assert pair.moved == 0 and pair.p.stop_dist < 12.0
 
 
 def test_electric_cars_keep_their_signal_stop(planner):
   p = planner("CHEVROLET_BOLT_EUV")
   assert p._standing_lead_stop is None
   frame(p, lead=False, prob=0.2, n=30)
-  assert set(frame(p, n=40)) == {XState.e2eStop}
+  assert set(frame(p, n=40)) == {XState.e2eStop} and p.stop_dist < 36.8
+
+
+def test_what_fourteen_reviews_found_leaves_no_nearer_stop(pair):
+  """Codex review AB1: the lead moves off while the model's end comes nearer for a second and goes back."""
+  away = 0.0
+  for k in range(-30, 115):
+    t = 0.05 * k
+    x = 18 - 6 * t + 0.5 * max(0.0, t) ** 2
+    end = x + min(1.5, 0.25 * max(0, min(k - 5, 19 - k))) - min(6.0, 0.35 * max(0, min(k - 19, 59 - k)))
+    u, seen = min(3.0, max(0.0, (k - 17) * 0.1)), 0 <= k < 75
+    pair.frame(v=6 - max(0.0, t), a=-1.0 if k >= 0 else 0.0, stop_x=end, lead_x=x + 5.8 + away, lead=seen, prob=0.97 if seen else 0.1,
+               lead_v=u, radar_v=u)
+    away += 0.05 * u
+
+
+def test_a_red_seen_again_far_away_is_no_nearer(pair):
+  """Codex review AB2: nearly stopped, off again, the lead lost, the light not seen for a second, then a red far away."""
+  def speed(k):
+    return min(2.0, max(0.25, 2.0 - 0.0125 * k)) if k <= 146 else min(3.0, 0.25 + 0.05 * (k - 146))
+  x, away, passed = 9.2, 0.0, 0.0
+  for k in range(-30, 223):
+    v = speed(k)
+    a = (speed(k + 1) - v) / 0.05
+    u = min(2.0, max(0.0, (k - 140) * 0.08))
+    lead = 9.2 - 0.1 * k if k < 0 else x + 7.5 + away
+    end, last = (lead if k < 0 else x), 0.0
+    if 130 <= k < 135:
+      end = 30.0
+    if 161 <= k < 191:
+      end, last = 20.0 + 5 * v, min(4.7, v + 1.85)
+    if k >= 191:
+      end = 26.0 - passed
+    seen = 0 <= k < 130 or 135 <= k < 160
+    pair.frame(v=v, a=a, stop_x=end, v_end=last, lead_x=lead, lead=seen, prob=0.97 if seen else 0.1, lead_v=u, radar_v=u)
+    if k >= 0:
+      x -= v * 0.05 + 0.5 * a * 0.05 ** 2
+      away += 0.05 * u
+    if k >= 191:
+      passed += v * 0.05 + 0.5 * a * 0.05 ** 2
+
+
+@pytest.mark.parametrize("seed", range(12))
+def test_any_red_is_as_without_the_rule_and_never_nearer(planner, seed):
+  """Ends that jump, reds and leads that come and go, cars that creep or drive off: Pair checks every frame."""
+  rng, moved = np.random.default_rng(seed), 0
+  for _ in range(10):
+    pair = Pair(planner)
+    v, a = float(rng.uniform(1.0, 14.0)), 0.0
+    end = float(v * v / rng.uniform(1.5, 3.5) + 3.0)
+    far, lead_v = end + float(rng.uniform(1.0, 11.0)), 0.0
+    lead = seen = False
+    jump = off = 0
+    for n in range(260):
+      if n == 30 or (n > 60 and rng.random() < 0.02):
+        lead = not lead
+      if rng.random() < 0.01:
+        jump, wrong = int(rng.integers(1, 9)), float(rng.choice([0.0, 5.0, 12.0, 30.0, 60.0, 160.0]))
+      if rng.random() < 0.01:
+        off = int(rng.integers(1, 30))
+      if rng.random() < 0.01:
+        a = float(rng.uniform(-2.5, 1.0))
+      if rng.random() < 0.02:
+        lead_v = float(rng.choice([0.0, 0.0, 0.8, 3.0]))
+      seen = lead and rng.random() > 0.03
+      pair.frame(v=v, a=a, stop_x=wrong if jump else max(end, 0.0), v_end=v + 3.0 if off else 0.0, lead_x=max(far, 2.0), lead=bool(seen),
+                 prob=0.97 if seen else 0.1, lead_v=lead_v, radar_v=lead_v, gas=bool(rng.random() < 0.002), steer=float(rng.choice([0.0, 0.0, 0.0, 55.0])))
+      jump, off = max(jump - 1, 0), max(off - 1, 0)
+      v = max(v + (a if n > 20 else 0.0) * 0.05, 0.0)
+      end -= v * 0.05 * float(rng.uniform(0.9, 1.2))
+      far += (lead_v - v) * 0.05
+    moved += pair.moved
+  assert moved

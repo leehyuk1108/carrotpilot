@@ -640,15 +640,10 @@ class CarrotPlanner:
       red=self.trafficState == TrafficState.red or self.xState in (XState.e2eStop, XState.e2eStopped, XState.e2eStopPrepare),
       v_ego=v_ego, stop_distance=stop_model_x_raw * np.interp(stop_model_x_raw, [0, 50], [1.0, np.interp(v_ego_kph, [0, 100], [1.0, 0.7])]))
 
-    # GM engine cars: a car standing just past the stop point takes the signal stop over (traffic_stop.py)
-    stop_behind_lead = self._standing_lead_stop is not None and self._standing_lead_stop.update(
-      self.xState == XState.e2eStop, lead_detected, v_ego, model, radarstate.leadOne, made=self.xState == XState.e2eStopped,
-      stop_place=self.actual_stop_distance)
-    lead_left_at_red = self._standing_lead_stop is not None and self._standing_lead_stop.lead_left(
-      self.trafficState == TrafficState.green or carstate.gasPressed or suspended or
-      self.xState not in (XState.lead, XState.e2eCruise),  # e2eCruise: that lead is lost, and no red is seen
-      lead_detected, v_ego, radarstate.leadOne, float(x[31]), self.trafficState == TrafficState.red, DT_MDL,
-      stop_model_x_raw, stop_model_x_rl)
+    # GM engine cars: a signal stop is made behind a car standing just past the stop point (traffic_stop.py)
+    if self._standing_lead_stop is not None:
+      self._standing_lead_stop.update(self.xState in (XState.e2eStop, XState.e2eStopped), lead_detected, v_ego, model,
+                                      radarstate.leadOne, DT_MDL)
 
     if signal_hold or start_hold:
       # Keep the stop even if a lead appears/moves. Radar obstacles remain in MPC.
@@ -667,12 +662,8 @@ class CarrotPlanner:
     elif self.xState == XState.e2eStopped:
       if carstate.gasPressed:
         self.xState = XState.e2eCruise #XState.e2ePrepare
-      elif lead_detected and (radarstate.leadOne.dRel - stop_model_x_raw) < 2.0 and \
-           (self._standing_lead_stop is None or self.trafficState != TrafficState.red or
-            self._standing_lead_stop.follows_again(radarstate.leadOne)):
+      elif lead_detected and (radarstate.leadOne.dRel - stop_model_x_raw) < 2.0:
         self.xState = XState.lead
-        if self._standing_lead_stop is not None and self._standing_lead_stop.stop_place is not None and self.trafficState != TrafficState.green:
-          self._standing_lead_stop.hand_over(radarstate.leadOne, made=True)  # it may still roll (U2)
       elif self.stopping_count == 0:
         if self.trafficState == TrafficState.green and not self.carrot_stay_stop and not carstate.leftBlinker and self.trafficLightDetectMode != 1:
           #self.xState = XState.e2ePrepare
@@ -686,15 +677,8 @@ class CarrotPlanner:
         #self.xState = XState.e2ePrepare
         self.xState = XState.e2eCruise
         self.traffic_starting_count = 10.0 / DT_MDL
-      elif lead_detected and (radarstate.leadOne.dRel - stop_model_x_raw) < 2.0 and \
-           (self._standing_lead_stop is None or self._standing_lead_stop.follows_again(radarstate.leadOne)):
+      elif lead_detected and (radarstate.leadOne.dRel - stop_model_x_raw) < 2.0:
         self.xState = XState.lead
-        if self._standing_lead_stop is not None and self._standing_lead_stop.stop_place is not None and self.trafficState != TrafficState.green:
-          self._standing_lead_stop.hand_over(radarstate.leadOne)  # still the lead of that stop
-      elif stop_behind_lead:
-        self.xState = XState.lead
-        if self.trafficState != TrafficState.green:
-          self._standing_lead_stop.hand_over(radarstate.leadOne)
       else:
         if self.trafficState == TrafficState.green:
           self.add_event(EventName.trafficSignGreen)
@@ -705,10 +689,7 @@ class CarrotPlanner:
           self.trafficStopAdjustRatio = np.interp(v_ego_kph, [0, 100], [1.0, 0.7])
           # 속도가 높을수록 먼 정지거리 추정값을 줄여 보정함.
           stop_dist = stop_model_x_rl * np.interp(stop_model_x_rl, [0, 50], [1.0, self.trafficStopAdjustRatio])
-          kept = self._standing_lead_stop.stop_place if self._standing_lead_stop is not None else None
-          if kept is not None:  # a stop that came back keeps its own (traffic_stop.py)
-            self.actual_stop_distance = kept
-          elif stop_dist > 10.0:  # 10m 이상일 때만 실제 정지거리를 갱신함.
+          if stop_dist > 10.0:  # 10m 이상일 때만 실제 정지거리를 갱신함.
             self.actual_stop_distance = stop_dist
           stop_model_x = 0
           self.fakeCruiseDistance = 0 if self.actual_stop_distance > 10.0 else 10.0
@@ -728,16 +709,10 @@ class CarrotPlanner:
         self.xState = XState.e2eCruise
     else: #XState.lead, XState.cruise, XState.e2eCruise
       self.traffic_starting_count = max(0, self.traffic_starting_count - 1)
-      signal_stop = self.trafficState == TrafficState.red and is_traffic_stop_entry_allowed(carstate.steeringAngleDeg) and \
-                    self.traffic_starting_count == 0 and not gas_waits_for_release
-      if lead_left_at_red and (self.trafficState == TrafficState.red or not lead_detected):
-        # back to the stop that car took over, as if it had never left it
-        self.xState = XState.e2eStop
-        self.actual_stop_distance = self._standing_lead_stop.take_back()
-        stop_model_x = 0
-      elif lead_detected:
+      if lead_detected:
         self.xState = XState.lead
-      elif signal_stop:
+      elif self.trafficState == TrafficState.red and is_traffic_stop_entry_allowed(carstate.steeringAngleDeg) and \
+           self.traffic_starting_count == 0 and not gas_waits_for_release:
         if self._gas_before_red is not None and carstate.gasPressed:
           # Traverse: an override on the frame the stop would begin is one, also when it is the last with the pedal down
           self.xState = XState.e2eCruise
@@ -807,6 +782,11 @@ class CarrotPlanner:
       lead_y_std=model_lead_y_std,
       lead_v_std=model_lead_v_std,
     )
+
+    if self._standing_lead_stop is not None and stopping_active and stop_model_x < 1000.0 and self.user_stop_distance < 0 and \
+       not (signal_hold or start_hold):
+      stop_dist = self._standing_lead_stop.stop_distance(stop_dist, stop_model_x_raw + self.stop_distance, self.trafficStopDistanceAdjust,
+                                                         v_ego, self.trafficStopModelLeadOffset)
 
     if stopping_active and stop_dist < 300.0:
       stop_dist_soft = max(stop_dist - 1.0, 0.0)
