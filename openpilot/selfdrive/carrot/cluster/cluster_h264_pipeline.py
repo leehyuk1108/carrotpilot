@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections import deque
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 import ctypes
 from dataclasses import dataclass
@@ -758,7 +758,7 @@ class H264UsbPipeline:
         dump_path: str,
         debug: bool,
         diagnose_interval_s: float = 0.0,
-        ffmpeg_nv12_input: bool = False,
+        ffmpeg_nv12_probe: Callable[[int, int, int, int], bool] | None = None,
     ) -> None:
         self.usb_display = usb_display
         self.width = int(width)
@@ -778,8 +778,9 @@ class H264UsbPipeline:
         self.ffmpeg_muxer_name = ""
         self.device_path = device_path
         self.input_format = input_format
-        # 4:2:0 needs even sides; otherwise the ffmpeg backend keeps RGBA input.
-        self.ffmpeg_nv12_input = bool(ffmpeg_nv12_input) and self.width % 2 == 0 and self.height % 2 == 0
+        # Called as (width, height, stride, byte count) once ffmpeg is the backend: can the renderer pack such frames?
+        self._ffmpeg_nv12_probe = ffmpeg_nv12_probe
+        self.ffmpeg_nv12_input = False
         self.slice_max_bytes = max(0, int(slice_max_bytes))
         self.rate_control = rate_control
         self.realtime_priority = realtime_priority
@@ -965,6 +966,7 @@ class H264UsbPipeline:
 
     def _start_ffmpeg(self) -> None:
         ffmpeg = self._ffmpeg_executable()
+        self.ffmpeg_nv12_input = self._ffmpeg_takes_nv12()
         self.ffmpeg_encoder_name = self._resolve_ffmpeg_encoder(ffmpeg)
         self.ffmpeg_muxer_name = self._resolve_ffmpeg_output_muxer(ffmpeg)
         command = self._ffmpeg_command(ffmpeg, self.ffmpeg_encoder_name, self.ffmpeg_muxer_name)
@@ -975,8 +977,7 @@ class H264UsbPipeline:
         print(
             "Starting H264 USB ffmpeg encoder: "
             f"{self.ffmpeg_encoder_name} {self.encoder_width}x{self.encoder_height}@{self.fps} "
-            f"input={'nv12' if self.ffmpeg_nv12_input else 'rgba'} "
-            f"bitrate={self.bitrate} gop={self.gop} muxer={self.ffmpeg_muxer_name} "
+            f"input={'nv12' if self.ffmpeg_nv12_input else 'rgba'} bitrate={self.bitrate} gop={self.gop} muxer={self.ffmpeg_muxer_name} "
             "packetize=access-unit "
             f"chunk_ack={'soft' if self.wait_for_ack and self.soft_ack else ('on' if self.wait_for_ack else 'off')}"
             f"{self._diagnose_text()}",
@@ -1011,6 +1012,12 @@ class H264UsbPipeline:
         )
         self._stdout_thread.start()
         self._stderr_thread.start()
+
+    def _ffmpeg_takes_nv12(self) -> bool:
+        if self._ffmpeg_nv12_probe is None or self.encoder_width % 2 or self.encoder_height % 2:  # 4:2:0 needs even sides
+            return False
+        layout = self.ffmpeg_nv12_render_layout()
+        return self._ffmpeg_nv12_probe(self.encoder_width, self.encoder_height, layout[0], layout[5])
 
     def submit_rgba(self, rgba: Any, width: int, height: int) -> None:
         self.check_error()

@@ -1386,11 +1386,8 @@ def run_demo(
                 usb_h264_debug,
                 usb_h264_diagnose_interval_s,
                 # Packing on the GPU halves ffmpeg's CPU time per frame.
-                ffmpeg_nv12_input=(
-                    usb_h264_backend != "native"
-                    and h264_portrait_upload
-                    and not usb_h264_test_pattern
-                    and renderer.nv12_pack_available()
+                ffmpeg_nv12_probe=(
+                    renderer.nv12_pack_available if h264_portrait_upload and not usb_h264_test_pattern else None
                 ),
             )
             profile_stage = time.perf_counter()
@@ -2195,7 +2192,8 @@ def run_demo(
                                     uv_offset,
                                     render_bytes,
                                     h264_render_nv12_buffer,
-                                    flip_x=not bool(active_hud_mirror_mode & 1),
+                                    # The ffmpeg path has never mirrored; its RGBA fallback does not either.
+                                    flip_x=h264_pipeline.backend_name != "native" or not bool(active_hud_mirror_mode & 1),
                                 ) as h264_render_nv12_frame:
                                     profile.add_elapsed("main.usb.render_nv12_total", profile_stage)
                                     if isinstance(h264_render_nv12_frame, bytearray):

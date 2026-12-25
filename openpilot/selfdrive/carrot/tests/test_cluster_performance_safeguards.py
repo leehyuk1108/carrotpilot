@@ -337,13 +337,15 @@ def _new_ffmpeg_pipeline(panel, *, nv12: bool, width=462, height=1920, ffmpeg="f
     usb_display=panel, width=width, height=height, encoder_align=16, fps=30, bitrate="7M", gop=1, backend="ffmpeg",
     library_path="", ffmpeg_path=ffmpeg, ffmpeg_encoder="libx264", device_path="", input_format="nv12",
     slice_max_bytes=0, rate_control="vbr-cfr", realtime_priority=False, requested_chunk_size=0, wait_for_ack=False,
-    soft_ack=False, dump_path="", debug=False, ffmpeg_nv12_input=nv12,
+    soft_ack=False, dump_path="", debug=False, ffmpeg_nv12_probe=(lambda *_layout: True) if nv12 else None,
   )
 
 
 @pytest.mark.parametrize("nv12", (False, True))
 def test_ffmpeg_x264_runs_one_thread_for_one_slice(nv12):
-  command = _new_ffmpeg_pipeline(_FakePanel(), nv12=nv12)._ffmpeg_command("ffmpeg", "libx264", "h264")
+  pipeline = _new_ffmpeg_pipeline(_FakePanel(), nv12=nv12)
+  pipeline.ffmpeg_nv12_input = pipeline._ffmpeg_takes_nv12()
+  command = pipeline._ffmpeg_command("ffmpeg", "libx264", "h264")
   assert "threads=1" in command[command.index("-x264-params") + 1].split(":")
   assert command[command.index("-pix_fmt") + 1] == ("nv12" if nv12 else "rgba")
   assert command[command.index("-s:v") + 1] == ("464x1920" if nv12 else "462x1920")
@@ -352,8 +354,15 @@ def test_ffmpeg_x264_runs_one_thread_for_one_slice(nv12):
 
 def test_ffmpeg_keeps_rgba_input_for_an_odd_sized_frame():
   pipeline = _new_ffmpeg_pipeline(_FakePanel(), nv12=True, width=461)
-  assert not pipeline.ffmpeg_nv12_input
-  assert "rgba" in pipeline._ffmpeg_command("ffmpeg", "libx264", "h264")
+  assert not pipeline._ffmpeg_takes_nv12()
+
+
+def test_ffmpeg_asks_the_renderer_about_nv12_only_when_ffmpeg_is_used():
+  asked = []
+  pipeline = _new_ffmpeg_pipeline(_FakePanel(), nv12=True)
+  pipeline._ffmpeg_nv12_probe = lambda *layout: asked.append(layout) or False
+  assert not asked and not pipeline._ffmpeg_takes_nv12()
+  assert asked == [(462, 1920, 464, 464 * 1920 * 3 // 2)]
 
 
 @pytest.mark.parametrize("nv12", (False, True))
@@ -393,7 +402,7 @@ def test_nv12_frame_matches_the_rgba_frame():
   stride, y_rows, uv_rows, uv_offset, _, byte_count, _ = pipeline.ffmpeg_nv12_render_layout()
   try:
     renderer.open(hidden=True)
-    assert renderer.nv12_pack_available()
+    assert renderer.nv12_pack_available(462, 1920, stride, byte_count)
     for _ in range(20):  # past the first-frame easing
       with renderer.render_to_rgba_buffer(standby_state(), portrait_upload=True, output_width=462, output_height=1920) as (data, width, height):
         rgba = np.frombuffer(bytes(data), np.uint8).reshape(height, width, 4)[..., :3].astype(float)
@@ -408,6 +417,33 @@ def test_nv12_frame_matches_the_rgba_frame():
   assert np.abs(luma - (16 + rgba @ (0.256788, 0.504129, 0.097906))).max() < 2
   assert np.abs(chroma[..., 0] - (128 + mean @ (-0.148223, -0.290993, 0.439216))).max() < 2
   assert np.abs(chroma[..., 1] - (128 + mean @ (0.439216, -0.367788, -0.071427))).max() < 2
+
+
+@pytest.mark.skipif(os.environ.get("CLUSTER_RENDER_TESTS") != "1", reason="needs a GL window; set CLUSTER_RENDER_TESTS=1")
+@pytest.mark.parametrize("failure", ("shader", "target", "readback", "colours"))
+def test_nv12_packing_that_fails_on_this_gpu_is_reported_every_time(monkeypatch, failure):
+  """ffmpeg's input format is fixed once it starts, so every way packing can fail has to show up in the check before."""
+  renderer = ClusterUiRenderer(1920, 462)
+  layout = (462, 1920, 464, 464 * 1920 * 3 // 2)
+  rl = cluster_renderer.rl
+  try:
+    renderer.open(hidden=True)
+    with monkeypatch.context() as patch:
+      if failure == "shader":
+        patch.setattr(cluster_renderer, "NV12_PACK_FRAGMENT_SHADER", "not a shader")
+      elif failure == "target":
+        def no_target(*_args):
+          raise RuntimeError("no render target")
+        patch.setattr(renderer, "_get_nv12_pack_target", no_target)
+      elif failure == "readback":
+        patch.setattr(rl, "load_image_from_texture", lambda _texture: rl.Image(rl.ffi.NULL, 0, 0, 1, 7))
+      else:
+        patch.setattr(renderer, "_render_nv12_pack_plane", lambda *_args, **_kwargs: None)
+      assert not renderer.nv12_pack_available(*layout)
+      assert not renderer.nv12_pack_available(*layout)
+    assert renderer.nv12_pack_available(*layout)
+  finally:
+    renderer.close()
 
 
 def test_desktop_core_glsl_leaves_no_removed_names():

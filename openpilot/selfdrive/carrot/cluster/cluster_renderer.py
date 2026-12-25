@@ -3143,28 +3143,57 @@ class ClusterUiRenderer(ScreensDrawMixin, ReverseDrawMixin, Layout3DrawMixin, La
             if rl.rl_get_version() in RAYLIB_DESKTOP_CORE_GL_VERSIONS:
                 vertex_shader = desktop_core_glsl(vertex_shader, vertex=True)
                 fragment_shader = desktop_core_glsl(fragment_shader, vertex=False)
-            self._nv12_pack_shader = rl.load_shader_from_memory(vertex_shader, fragment_shader)
+            shader = rl.load_shader_from_memory(vertex_shader, fragment_shader)
             self._profile_add("render_to_nv12.load_pack_shader", profile_stage)
-            if not rl.is_shader_valid(self._nv12_pack_shader):
+            if not rl.is_shader_valid(shader):
                 raise RuntimeError("failed to load NV12 pack shader")
             self._nv12_pack_shader_locations = {
-                "srcSize": rl.get_shader_location(self._nv12_pack_shader, "srcSize"),
-                "packedSize": rl.get_shader_location(self._nv12_pack_shader, "packedSize"),
-                "plane": rl.get_shader_location(self._nv12_pack_shader, "plane"),
-                "flipX": rl.get_shader_location(self._nv12_pack_shader, "flipX"),
+                name: rl.get_shader_location(shader, name) for name in ("srcSize", "packedSize", "plane", "flipX")
             }
+            self._nv12_pack_shader = shader
         return self._nv12_pack_shader
 
-    def nv12_pack_available(self) -> bool:
-        """Whether this GPU can pack frames as NV12 (render_to_nv12_buffer)."""
+    def nv12_pack_available(self, width: int, height: int, stride: int, byte_count: int) -> bool:
+        """Whether render_to_nv12_buffer works on this GPU: packs one red frame of this layout and reads it back."""
         self.open(hidden=self.hidden)
         try:
-            self._get_nv12_pack_shader()
-        except RuntimeError as exc:
+            self._check_nv12_pack(width, height, stride, byte_count)
+        except Exception as exc:
             print(f"Cluster NV12 packing unavailable: {exc}", flush=True)
             return False
+        return True
+
+    def _check_nv12_pack(self, width: int, height: int, stride: int, byte_count: int) -> None:
+        self._get_nv12_pack_shader()
         # raylib swaps in its default shader for a stage that failed to compile; that one has none of these.
-        return all(location >= 0 for location in self._nv12_pack_shader_locations.values())
+        if min(self._nv12_pack_shader_locations.values()) < 0:
+            raise RuntimeError("NV12 pack shader has no uniforms")
+        source = self._get_portrait_upload_target(width, height)
+        rl.begin_texture_mode(source)
+        rl.clear_background(rl_color((255, 0, 0)))
+        rl.end_texture_mode()
+        packed_width, rows, uv_rows = stride // 4, byte_count // stride, height // 2
+        target = self._get_nv12_pack_target("full", packed_width, rows)
+        for plane, plane_rows, dest_y in ((0, height, uv_rows), (1, uv_rows, 0)):
+            self._render_nv12_pack_plane(
+                source.texture, target, width, height, plane, True,
+                packed_width=packed_width, packed_height=plane_rows, dest_y=dest_y, clear_target=plane == 0,
+            )
+        image = rl.load_image_from_texture(target.texture)
+        try:
+            if (
+                image.data == rl.ffi.NULL
+                or (image.width, image.height) != (packed_width, rows)
+                or image.format != rl.PixelFormat.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8
+            ):
+                raise RuntimeError("NV12 readback returned no usable image")
+            packed = np.frombuffer(rl.ffi.buffer(image.data, byte_count), np.uint8).reshape(rows, stride).astype(int)
+            luma, chroma = packed[:height, :width], packed[height:, :width]
+            errors = (luma - 81, chroma[:, 0::2] - 90, chroma[:, 1::2] - 240)  # BT.601 red
+            if max(np.abs(error).max() for error in errors) > 2:
+                raise RuntimeError("NV12 readback has wrong colours")
+        finally:
+            rl.unload_image(image)
 
     def _render_nv12_pack_plane(
         self,
