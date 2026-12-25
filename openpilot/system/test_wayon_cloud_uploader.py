@@ -1862,3 +1862,30 @@ def test_worker_stop_lets_route_work_wind_down():
     assert not worker.thread.is_alive() and not uploader.route_summary_allowed()
   finally:
     uploader.ROUTE_WORK_STOP.clear()
+
+
+def test_only_a_drive_makes_the_parking_photos_due_again(tmp_path):
+  """12/25: every reboot at the same spot sent a new parking burst, used up the AI's readings of the day and left the
+  phone app with the words for the last place."""
+  path = tmp_path / "parking_burst.json"
+  burst = uploader.ParkingBurst(path)
+  assert burst.pending                               # nothing known yet: the first photos count as a parking
+  burst.uploaded()
+  assert not burst.pending
+  assert not uploader.ParkingBurst(path).pending     # a reboot where it stands
+  after = uploader.ParkingBurst(path)
+  after.driving()
+  assert after.pending and uploader.ParkingBurst(path).pending   # a reboot on the road, or before the photos went out
+  after.uploaded()
+  written = path.stat().st_mtime_ns
+  after.uploaded()                                   # the hourly photos do not touch the file
+  assert path.stat().st_mtime_ns == written
+  path.write_text("broken")
+  assert uploader.ParkingBurst(path).pending
+
+
+def test_the_main_loop_keeps_the_parking_photos_on_disk():
+  source = Path(uploader.__file__).read_text()
+  loop = source[source.index("def _main_loop("):source.index("def main():")]
+  assert "multiframe=parking_burst.pending" in loop and loop.count("parking_burst.uploaded()") == 1
+  assert "if started:\n      parking_burst.driving()" in loop

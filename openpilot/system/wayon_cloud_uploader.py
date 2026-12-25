@@ -92,6 +92,7 @@ DEFAULT_SNAPSHOT_INTERVAL_OFFROAD = 3600.0
 AMBIENT_OVERRIDE_PATH = Path(os.getenv("WAYON_AMBIENT_OVERRIDE_PATH", "/data/params/d/WayonAmbientOverride"))
 VEHICLE_CARE_PATH = Path(os.getenv("WAYON_VEHICLE_CARE_PATH", str(CONFIG_PATH.with_name("vehicle_care.json"))))
 VEHICLE_CARE_STORE = VehicleCareStore(VEHICLE_CARE_PATH)
+PARKING_BURST_PATH = CONFIG_PATH.with_name("parking_burst.json")
 CONFIG_RELOAD_INTERVAL = 60.0
 LOOP_SLEEP_ONROAD = 1.0
 LOOP_SLEEP_OFFROAD = 1.0
@@ -2195,6 +2196,26 @@ def upload_offroad_snapshot(config, device_id, multiframe=True, approach_frames=
     return False
 
 
+class ParkingBurst:
+  """Whether this stop still owes the burst of photos that the parking AI reads. Kept on disk: a comma that restarts where
+  the car already stands did not park anew. Each burst uses one of the AI's 24 readings a day, and until it is read the
+  phone app shows none for the photos."""
+
+  def __init__(self, path=PARKING_BURST_PATH):
+    self.path = Path(path)
+    self.pending = read_json_file(self.path).get("done") is not True
+
+  def driving(self):
+    if not self.pending:
+      self.pending = True
+      write_json_atomic(self.path, {"done": False})
+
+  def uploaded(self):
+    if self.pending:
+      self.pending = False
+      write_json_atomic(self.path, {"done": True})
+
+
 def capture_offroad_images():
   from openpilot.system.wayon_camera import capture_pair
   wide, driver = capture_pair(Params(), OFFROAD_SNAPSHOT_TIMEOUT_S)
@@ -2263,7 +2284,7 @@ def _main_loop(route_worker):
   next_telemetry = 0.0
   next_route_summary = 0.0
   next_snapshot = 0.0
-  parking_burst_pending = True
+  parking_burst = ParkingBurst()
   parking_approach = ApproachSession()
   pending_approach = []
   next_impact_upload = 0.0
@@ -2300,6 +2321,8 @@ def _main_loop(route_worker):
       continue
 
     started = bool(sm["deviceState"].started)
+    if started:
+      parking_burst.driving()
     approach_enabled = (config.get("parking_approach_enabled", False)
                         and config.get("parking_multiframe_enabled", False)
                         and config.get("snapshots_enabled", True))
@@ -2347,7 +2370,6 @@ def _main_loop(route_worker):
       next_telemetry = now
 
     if not started and previous_started:
-      parking_burst_pending = True
       next_telemetry = now
       route_summary_due = now + route_summary_grace_period
       next_route_summary = route_summary_due if next_route_summary <= now else min(next_route_summary, route_summary_due)
@@ -2392,9 +2414,9 @@ def _main_loop(route_worker):
       route_worker.start(config, device_id)
 
     if not started and config.get("snapshots_enabled", True) and now >= next_snapshot:
-      if upload_offroad_snapshot(config, device_id, multiframe=parking_burst_pending,
+      if upload_offroad_snapshot(config, device_id, multiframe=parking_burst.pending,
                                  approach_frames=pending_approach):
-        parking_burst_pending = False
+        parking_burst.uploaded()
         pending_approach = []
       next_snapshot = now + max(300.0, snapshot_interval)
 
