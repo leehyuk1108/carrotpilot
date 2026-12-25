@@ -156,14 +156,17 @@ def digest(made):
   return hashlib.sha256(json.dumps([made[name] for name in ('car', 'fit', 'stock', 'low_first')], sort_keys=True).encode()).hexdigest()[:16]
 
 
+def sound(value, name):
+  """Whether the kept one of this name is as it was written, with all it takes to compare it again."""
+  try:
+    return value['version'] == 1 and type(value['at']) is int and value['name'] == name == digest(value) and {'out', 'rest'} <= value['fit'].keys()
+  except (KeyError, TypeError):
+    return False
+
+
 def kept(car=None):
-  """The finished calibrations of this car, or of all, the newest first. One that is not as it was written is none."""
-  found = []
-  for path in KEPT.glob('*.json'):
-    value = read(path) or {}
-    with suppress(KeyError, TypeError):
-      if value['version'] == 1 and type(value['at']) is int and value['name'] == path.stem == digest(value) and {'out', 'rest'} <= value['fit'].keys():
-        found += [value] if car in (None, value['car']) else []
+  """The finished calibrations of this car, or of all, the newest first."""
+  found = [value for path in KEPT.glob('*.json') if sound(value := read(path), path.stem) and car in (None, value['car'])]
   return sorted(found, key=lambda value: value['at'], reverse=True)
 
 
@@ -173,14 +176,16 @@ def keep(session):
            'low_first': bool(session.get('low_first'))}
   value |= {'version': 1, 'name': digest(value), 'at': int(time.time())}  # noqa: TID251 - shown as a date
   KEPT.mkdir(parents=True, exist_ok=True)
-  path, new = KEPT / f"{value['name']}.json", False
+  path, there = KEPT / f"{value['name']}.json", {}
   try:
-    path.read_text()   # what cannot be read is not written over
+    there = json.loads(path.read_text())   # what cannot be read is not written over
   except FileNotFoundError:
-    new = True
-  if new or value['name'] not in [other['name'] for other in kept()]:
+    there = None
+  except ValueError:
+    pass
+  if not sound(there, value['name']):
     write(path, value, sync=True)
-  return value['name'], new
+  return value['name'], there is None
 
 
 def compared(was, name, session):
@@ -473,7 +478,8 @@ class Link:
     values, last = [], None
     while len(values) < skip + count:
       data = self.frame(SENSOR, max(0., end - time.monotonic()))
-      quiet = quiet or time.monotonic() - self.heard > QUIET_S
+      if time.monotonic() - self.heard > QUIET_S:
+        quiet, values, last = True, [], None   # what counts is what is there now
       self.heard = time.monotonic()
       if last is not None and data[4] & 15 == (last + 1) & 15:   # counts up while the app really runs
         values.append(struct.unpack('>HH', data[:4]))
@@ -609,6 +615,8 @@ def _flash(panda, key, code, tell, mark, late, of, rest):
     tracks = link.sensors()
   except LinkLost:
     raise PedalError('rejected' if link.wait_flasher(1.) else 'silent') from None
+  if not link.heard and key not in pedal_cal.IMAGES:   # it may be another one by now. After a calibration's the driver is asked, but this is the end
+    raise PedalError('silent', 'it was off in between')
   mark('done' if min(tracks) > pedal_cal.DEAD else 'loose')
   if loose(tracks):
     raise PedalError('absent', 'not on the accelerator any more')

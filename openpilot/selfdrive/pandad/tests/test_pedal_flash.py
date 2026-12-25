@@ -172,10 +172,13 @@ def test_flash(key):
   assert list(dict.fromkeys(order)) == ['find', ('unfinished', OLD), 'write', 'check', ('done', code)]
 
 
+@pytest.mark.parametrize('key', ('measure', 'traverse-2022'))
 @pytest.mark.parametrize('seconds', (0., 1.5, 2.65))
-@pytest.mark.parametrize('after', (1, 8, 60))
-def test_it_says_when_it_heard_the_pedal_last(clock, seconds, after):
-  """And that it did not, when the pedal was off since its new firmware began: before its first word, or later."""
+@pytest.mark.parametrize('after', (1, 8, 76))
+def test_it_says_when_it_heard_the_pedal_last(monkeypatch, tmp_path, clock, key, seconds, after):
+  """And that it did not, when the pedal was off since its new firmware began: before its first word, or later. A calibration asks
+  about that, but nothing comes after a verified one: that is not done then."""
+  vin, _, _ = session(monkeypatch, tmp_path)
   class Off(Pedal):
     reads, last = 0, 0.
     def can_recv(self):
@@ -184,12 +187,18 @@ def test_it_says_when_it_heard_the_pedal_last(clock, seconds, after):
         if self.reads == after:
           clock.now += seconds
           self.index -= after > 1    # the count goes on as if nothing had been
+          self.inputs = lambda: (640, 320)
         self.last = clock.now
       return super().can_recv()
   pedal = Off()
-  status, record = run(pedal)
+  pedal.car = (lambda: car(vin=vin)) if key == 'measure' else pedal.car
+  status, record = run(pedal, key)
+  if seconds > 2. and key != 'measure':
+    assert (status['state'], status['code'], record['state']) == ('error', 'silent', 'unfinished')
+    return
   assert (status['state'], record['state']) == ('done', 'done')
   assert status['heard'] == (0. if seconds > 2. else pytest.approx(pedal.last, abs=.01))
+  assert status['tracks'] == ([640, 320] if seconds > 2. or after < 60 else [617, 305])      # what is there now
 
 
 def test_a_request_that_could_not_be_written_is_not_waited_for(monkeypatch):
@@ -302,8 +311,8 @@ def test_messages_that_are_not_the_pedal_do_not_count():
     pedal_flash.Link(Frozen()).sensors()
 
 
-def run(pedal):
-  pedal_flash.ask('traverse-2022')
+def run(pedal, key='traverse-2022'):
+  pedal_flash.ask(key)
   pedal_flash.run(pedal_flash.request(), ['serial'], lambda serial: pedal)
   return pedal_flash.read(pedal_flash.STATUS), pedal_flash.read(pedal_flash.RECORD)
 

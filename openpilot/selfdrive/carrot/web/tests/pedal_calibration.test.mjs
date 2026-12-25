@@ -291,6 +291,25 @@ test("what was pressed before counts first when another one is put back", async 
   assert.equal(ui.element("btnPedalCalNext").disabled, false);
 });
 
+test("the one chosen last is put back, also when the press before arrives after it", async () => {
+  const ui = page({ ...BASE, step: "intro" });
+  const { requestJson } = ui.context;
+  let late = true;
+  ui.context.requestJson = async (url, options) => {
+    await requestJson(url, options);
+    if (late) ui.log.reply = { ...BASE, step: "power_pedal", index: 1, total: 6, confirm: true, turn: 42, restore: "A" };
+    if (late || JSON.parse(options.body).turn !== ui.log.reply.turn) {
+      late = false;
+      throw Object.assign(new Error("409"), { payload: { code: "step" } });
+    }
+    ui.log.reply = { ...ui.log.reply, turn: 43, restore: JSON.parse(options.body).kept };
+  };
+  await ui.context.restorePedalCal("B", "");
+  await ui.settle();
+  assert.deepEqual(ui.log.posts.map((post) => [post[2].kept, post[2].turn]), [["B", 41], ["B", 42]]);
+  assert.match(ui.text("pedalCalNote"), /date B/);
+});
+
 test("whatever goes wrong, a button that flashes says what it erases, or does nothing", async () => {
   const broken = page(at("measure", { error: { code: "storage" } }));
   await broken.open();

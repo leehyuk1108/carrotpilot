@@ -288,26 +288,29 @@ async function refreshPedalCal() {
   if (dialog.open) pedalCal.timer = setTimeout(refreshPedalCal, pedalCal.value?.busy ? PEDAL_CAL_LIVE_MS : PEDAL_CAL_WAIT_MS);
 }
 
+/* Returns why the comma refused, if it did. */
 async function actPedalCal(action, more = {}, turn = pedalCal.value.turn) {
-  if (pedalCal.acting) return;
+  if (pedalCal.acting) return "";
   const asked = [action, more, turn];   // for the page that is shown now, however late the answer is
   const round = pedalCal.round + 1;
   let failure = "";
+  let refused = "";
   let answered;
   Object.assign(pedalCal, { acting: true, failure, asked, loading: false, round, posting: new Promise((resolve) => { answered = resolve; }) });
   renderPedalCal();
   try {
     await pedalCalAnswer(requestJson(PEDAL_CAL_API, { method: "POST", headers: { "Content-Type": "application/json", "X-HL-CSRF": pedalCal.value.csrf }, body: JSON.stringify({ action, turn, ...more }) }));
   } catch (error) {
-    const code = error.payload?.code || "unexpected";
-    if (error.payload && code !== "step" && pedalCal.asked === asked) failure = code;   // else it went on meanwhile, or nobody answered: the next look shows it
+    if (error.payload) refused = error.payload.code || "unexpected";
+    if (refused !== "step" && pedalCal.asked === asked) failure = refused;   // else it went on meanwhile, or nobody answered: the next look shows it
   }
   pedalCal.acting = false;
   answered();
-  if (round !== pedalCal.round) return;   // it is being opened again
+  if (round !== pedalCal.round) return refused;   // it is being opened again
   Object.assign(pedalCal, { failure, loading: false, round: round + 1 });
   renderPedalCal();
   refreshPedalCal();
+  return refused;
 }
 
 /* Whether it opened. Of two presses only the later one does. */
@@ -319,7 +322,7 @@ async function openPedalCal() {
   const value = await getJson(PEDAL_CAL_API).catch(() => null);
   if (!value || round !== pedalCal.round) return false;
   pedalCal.value = value.step === "done" ? { ...value, step: "intro", index: 0 } : value;
-  dialog.showModal();
+  if (!dialog.open) dialog.showModal();
   renderPedalCal();
   if (pedalCal.value.step !== "intro") refreshPedalCal();
   return true;
@@ -329,7 +332,9 @@ async function restorePedalCal(kept, date) {
   const lines = [pedalText("kept_confirm", "Flashes the firmware made on {date} again.", { date }), pedalErased(), pedalText("kept_steps", "Then you press the accelerator a few times to see that it still matches the car's own. Do not drive before that is done."),
     pedalText("kept_same", "Only for the pedal it was made for, in this car.")];
   if (!await appConfirm(lines.join("\n\n"), { title: pedalText("kept_restore", "Put back"), confirmLabel: pedalText("kept_restore", "Put back") })) return;
-  if (await openPedalCal()) await actPedalCal("restore", { kept });
+  for (let time = 0; time < 3; time++) {   // what was pressed before may arrive only now, but this one was chosen last
+    if (!await openPedalCal() || await actPedalCal("restore", { kept }) !== "step" || !pedalCalNode("pedalCal").open) return;
+  }
 }
 
 function bindPedalCal() {

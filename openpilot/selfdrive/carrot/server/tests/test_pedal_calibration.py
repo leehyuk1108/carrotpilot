@@ -1034,6 +1034,26 @@ def test_what_is_put_back_is_never_deleted_for_it(monkeypatch):
   assert path.read_bytes() == content
 
 
+def test_the_same_one_keeps_its_date(monkeypatch):
+  car, runner, made = finished(monkeypatch)
+  path = pedal_flash.KEPT / f"{made['name']}.json"
+  content, read_text, reads = path.read_bytes(), type(path).read_text, []
+  def once(self):
+    if self == path:
+      reads.append(1)
+      if len(reads) > 1:
+        raise OSError(5, 'broken')
+    return read_text(self)
+  monkeypatch.setattr(pedal_flash.time, 'time', lambda: 5.)
+  session = {**runner.data, 'check': {**runner.data['check'], 'rest': {'x': [made['fit']['rest']]}}}
+  with monkeypatch.context() as patch:
+    patch.setattr(type(path), 'read_text', once)
+    assert pedal_flash.keep(session) == (made['name'], False)
+  assert path.read_bytes() == content
+  path.write_text('{')                  # but what is damaged is written again
+  assert pedal_flash.keep(session) == (made['name'], False) and pedal_flash.kept()[0]['at'] == 5
+
+
 def test_no_older_one_goes_before_the_new_one_is_done(monkeypatch):
   car, runner = make(monkeypatch)
   assert runner.act('start') == '' and go(car, runner, 'check_half')[0]['step'] == 'check_half'
