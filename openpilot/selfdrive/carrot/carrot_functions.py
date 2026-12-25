@@ -642,7 +642,9 @@ class CarrotPlanner:
 
     # GM engine cars: a car standing just past the stop point takes the signal stop over (traffic_stop.py)
     stop_behind_lead = self._standing_lead_stop is not None and self._standing_lead_stop.update(
-      self.xState == XState.e2eStop and lead_detected, model, radarstate.leadOne)
+      self.xState == XState.e2eStop and lead_detected, v_ego, model, radarstate.leadOne)
+    lead_left_at_red = self._standing_lead_stop is not None and self._standing_lead_stop.lead_left(
+      self.xState == XState.lead and lead_detected and self.trafficState != TrafficState.green, v_ego, radarstate.leadOne, DT_MDL)
 
     if signal_hold or start_hold:
       # Keep the stop even if a lead appears/moves. Radar obstacles remain in MPC.
@@ -676,8 +678,11 @@ class CarrotPlanner:
         #self.xState = XState.e2ePrepare
         self.xState = XState.e2eCruise
         self.traffic_starting_count = 10.0 / DT_MDL
-      elif lead_detected and ((radarstate.leadOne.dRel - stop_model_x_raw) < 2.0 or stop_behind_lead):
+      elif lead_detected and (radarstate.leadOne.dRel - stop_model_x_raw) < 2.0:
         self.xState = XState.lead
+      elif stop_behind_lead:
+        self.xState = XState.lead
+        self._standing_lead_stop.hand_over(radarstate.leadOne)
       else:
         if self.trafficState == TrafficState.green:
           self.add_event(EventName.trafficSignGreen)
@@ -708,10 +713,11 @@ class CarrotPlanner:
         self.xState = XState.e2eCruise
     else: #XState.lead, XState.cruise, XState.e2eCruise
       self.traffic_starting_count = max(0, self.traffic_starting_count - 1)
-      if lead_detected:
+      signal_stop = self.trafficState == TrafficState.red and is_traffic_stop_entry_allowed(carstate.steeringAngleDeg) and \
+                    self.traffic_starting_count == 0 and not gas_waits_for_release
+      if lead_detected and not (lead_left_at_red and signal_stop):
         self.xState = XState.lead
-      elif self.trafficState == TrafficState.red and is_traffic_stop_entry_allowed(carstate.steeringAngleDeg) and \
-           self.traffic_starting_count == 0 and not gas_waits_for_release:
+      elif signal_stop:
         if self._gas_before_red is not None and carstate.gasPressed:
           # Traverse: an override on the frame the stop would begin is one, also when it is the last with the pedal down
           self.xState = XState.e2eCruise

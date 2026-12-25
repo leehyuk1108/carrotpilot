@@ -9,8 +9,8 @@ import pytest
 from openpilot.common.realtime import DT_CTRL
 from openpilot.selfdrive.controls.lib import longcontrol
 from openpilot.selfdrive.controls.lib.creep_start import (
-  CONFIRM_TIME, CREEP_MAX_SPEED, FAR_GAP, LEAD_GAP, LEAD_LEAVING_SPEED, NO_LEAD_CONFIRM_TIME, NO_ROLL_TIME, RAMP_RATE,
-  RAMP_START, UPHILL_PITCH, creep_start_supported)
+  CONFIRM_TIME, FAR_GAP, LEAD_GAP, LEAD_LEAVING_SPEED, LEAD_SLOW_SPEED, NO_LEAD_CONFIRM_TIME, NO_ROLL_TIME, RAMP_RATE,
+  RAMP_START, ROLLING_SPEED, UPHILL_PITCH, creep_start_supported)
 from openpilot.selfdrive.controls.lib.longcontrol import LongControl, LongCtrlState
 
 VALUES = {'StoppingAccel': -50., 'LongTuningKpV': 0., 'LongTuningKiV': 0., 'LongTuningKf': 100.}
@@ -54,8 +54,8 @@ def test_the_brake_leaves_first_and_a_small_hop_needs_no_gas(control):
   lc = stopped(control())
   assert step(lc, n=frames(1.0), **NEAR) == [0.] * frames(1.0)
   assert lc.long_control_state == LongCtrlState.starting
-  for v in (0.1, 0.36, 0.75, 1.2, 1.4):  # the log's creep, through starting into pid
-    assert step(lc, v=v, n=100, **NEAR) == [0.] * 100
+  for v, seconds in ((0.1, 0.3), (0.36, 1.), (0.75, 1.), (1.2, 1.), (1.4, 1.)):  # the log's creep, through starting into pid
+    assert step(lc, v=v, n=frames(seconds), **NEAR) == [0.] * frames(seconds)
   assert lc.long_control_state == LongCtrlState.pid
   assert step(lc, -0.4, v=1.2, n=5, **NEAR) == pytest.approx([-0.4] * 5)  # the plan still brakes
   step(lc, -0.4, v=0.1, stop=True, n=5, **NEAR)
@@ -72,6 +72,23 @@ def test_the_gas_comes_after_the_wheels_when_the_lead_leaves(control):
   out = step(lc, 1.6, v=0.5, n=200, **LEAVING)
   assert lc.long_control_state == LongCtrlState.pid and out[-1] == pytest.approx(1.6)
   assert lc.creep_start.phase is None and step(lc, 1.9, v=3., **LEAVING) == pytest.approx([1.9])
+
+
+@pytest.mark.parametrize('v, state', [(0.32, LongCtrlState.starting), (0.75, LongCtrlState.pid)])
+def test_a_plan_that_brakes_without_its_stop_gets_no_gas(control, v, state):
+  """Codex review 2026-12-25 R1: starting asked for CP.startAccel whatever the plan wanted."""
+  for before in (0, 10, 200):  # still creeping, in the ramp, past it
+    lc = stopped(control())
+    step(lc, n=frames(0.3), **LEAVING)
+    step(lc, v=v, n=before, **LEAVING)
+    assert step(lc, -0.3, v=v, n=40, **LEAVING) == pytest.approx([-0.3] * 40) and lc.long_control_state == state
+    assert step(lc, 0.5, v=v, **NEAR)[0] <= (0. if before < 200 else 1.)
+
+
+def test_uphill_and_waiting_starts_brake_with_the_plan_too(control):
+  lc = stopped(control())
+  assert step(lc, pitch=0.03, **NEAR) == [1.0]
+  assert step(lc, -0.2, pitch=0.03, n=3, **NEAR) == pytest.approx([-0.2] * 3)
 
 
 def test_the_plan_decides_below_the_ramp(control):
@@ -100,6 +117,28 @@ def test_a_moment_of_a_fast_or_missing_lead_is_no_departure(control):
   assert step(lc, v=0.3, n=frames(NO_LEAD_CONFIRM_TIME), lead=False)[-1] == pytest.approx(RAMP_START)
 
 
+def test_a_lead_lost_as_the_start_begins_is_no_clear_road(control):
+  """Codex review R7: it was seen all through the stop and drops out for 50 ms on the first frames of the start."""
+  lc = control()
+  step(lc, -0.5, v=0.19, stop=True, n=60, **NEAR)
+  assert max(step(lc, v=0.19, n=5, lead=False) + step(lc, v=0.19, n=100, **NEAR)) == 0.
+
+
+@pytest.mark.parametrize('before', [1, 20])
+def test_a_lead_that_slows_again_closes_the_gas(control, before):
+  """Codex review R7: it looked like leaving for 0.2 s, and the gas went on with the car close and slow again."""
+  lc = stopped(control())
+  assert step(lc, v=0.3, n=frames(CONFIRM_TIME) - 1 + before, **LEAVING)[-1] >= RAMP_START
+  assert step(lc, v=0.3, n=50, d=6., vl=LEAD_SLOW_SPEED - 0.1) == [0.] * 50
+  assert step(lc, v=0.3, n=frames(CONFIRM_TIME), **LEAVING)[-1] == pytest.approx(RAMP_START)
+
+
+def test_the_gas_stays_while_the_lead_is_between_slow_and_leaving(control):
+  lc = stopped(control())
+  step(lc, v=0.3, n=30, **LEAVING)
+  assert min(step(lc, v=0.3, n=100, d=7., vl=LEAD_SLOW_SPEED)) > RAMP_START
+
+
 def test_uphill_starts_as_before(control):
   lc = stopped(control())
   assert step(lc, n=20, pitch=UPHILL_PITCH + 0.005, **NEAR) == [1.0] * 20
@@ -115,6 +154,42 @@ def test_a_creep_that_does_not_roll_gets_the_gas(control):
   lc = stopped(control())
   out = step(lc, n=frames(NO_ROLL_TIME) + 60, **NEAR)
   assert max(out[:frames(NO_ROLL_TIME) - 1]) == 0. and out[-1] == 1.0
+
+
+def test_time_already_rolled_is_no_failed_creep(control):
+  """Codex review R6: 1.5 s after the brake left, a car that had rolled and slowed down again got the gas at once."""
+  lc = stopped(control())
+  step(lc, n=frames(1.0), **NEAR)
+  step(lc, v=0.22, n=frames(0.8), **NEAR)
+  out = step(lc, v=0.04, n=frames(NO_ROLL_TIME) + 1, **NEAR)
+  assert max(out[:frames(NO_ROLL_TIME) - 1]) == 0. and out[-1] > 0.
+
+
+@pytest.mark.parametrize('v', [0.03, 0.07, ROLLING_SPEED - 0.01])
+def test_a_car_that_hardly_rolls_is_not_left_there(control, v):
+  """Codex review R6: 0.05-0.15 m/s was neither rolling nor standing, and the gas never came."""
+  lc = stopped(control())
+  out = step(lc, 0.4, v=v, n=frames(NO_ROLL_TIME) + 60, lead=False)
+  assert max(out[:frames(NO_ROLL_TIME) - 1]) == 0. and out[-1] > 0.
+  assert min(step(lc, v=0.3, n=20, **NEAR)) > 0.  # and it is not taken away as soon as it rolls
+
+
+def test_a_brake_in_between_begins_the_creep_again(control):
+  """Codex review R5: the creep was over before the brake had left, and the gas came with the release."""
+  lc = control()
+  step(lc, v=0.25, active=False, lead=False, n=100)
+  assert step(lc, -0.3, v=0.25, lead=False, n=frames(0.4)) == pytest.approx([-0.3] * frames(0.4))
+  assert step(lc, -0.3, d=6., vl=0.3, n=frames(1.2)) == pytest.approx([-0.3] * frames(1.2))
+  assert step(lc, 0.18, d=6., vl=0.3, n=frames(1.4)) == [0.] * frames(1.4)
+
+
+def test_the_road_is_read_when_the_brake_leaves(control):
+  """Codex review R15: the pitch of the first waiting frame decided, whatever it became."""
+  for first, then, gas in ((0., 0.022, True), (0.022, 0., False)):
+    lc = control()
+    step(lc, active=False, n=10)
+    assert step(lc, -0.35, pitch=first, n=100, **NEAR) == pytest.approx([-0.35] * 100)
+    assert (step(lc, 0.3, pitch=then, **NEAR)[0] > 0.) == gas
 
 
 def test_a_start_that_waits_on_the_brake_has_not_begun_to_creep(control):
@@ -140,10 +215,12 @@ def test_rolling_back_gets_the_gas_at_once(control):
   assert step(lc, v=-0.12, **NEAR) == pytest.approx([RAMP_START])
 
 
-def test_a_road_running_down_is_left_to_the_plan(control):
+def test_a_road_running_down_opens_no_gas_behind_a_near_lead(control):
+  """Codex review R8: at 2.5 m/s the lead no longer counted."""
   lc = stopped(control())
-  assert step(lc, v=1.5, n=50, **NEAR) == [0.] * 50
-  assert step(lc, 0.3, v=CREEP_MAX_SPEED, n=2, **NEAR) == pytest.approx([0.3] * 2)
+  for v in (1.5, 2.5, 3.5):
+    assert step(lc, 0.6, v=v, n=50, d=9., vl=1.8) == [0.] * 50
+  assert step(lc, 0.6, v=3.5, n=frames(CONFIRM_TIME) + 40, **LEAVING)[-1] == pytest.approx(0.6)
 
 
 def test_control_at_a_standstill_starts_the_same_way(control):
@@ -179,6 +256,7 @@ def test_the_integral_does_not_wind_up_while_held_back(control):
 @pytest.mark.parametrize('car, op_long, creeps', [
   ('CHEVROLET_TRAVERSE', True, True), ('CHEVROLET_TRAILBLAZER', True, True), ('CHEVROLET_EQUINOX', True, True),
   ('CHEVROLET_SILVERADO', True, True), ('CHEVROLET_MALIBU', True, True), ('CHEVROLET_TRAVERSE', False, False),
+  ('CADILLAC_CT6_ACC', True, True), ('CADILLAC_ESCALADE_ESV', True, True), ('CADILLAC_ESCALADE_ESV', False, False),
   ('CHEVROLET_BOLT_EUV', True, False), ('CHEVROLET_BOLT_ACC_PEDAL', True, False), ('CHEVROLET_VOLT', True, False),
   ('CHEVROLET_VOLT_2019', True, False), ('CHEVROLET_BOLT_CC', True, False), ('CHEVROLET_EQUINOX_CC', True, False),
   ('HYUNDAI_SANTAFE', True, False)])

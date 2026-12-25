@@ -10,29 +10,30 @@ after our brake left, so its gas comes about when the car has begun to roll. Tho
 (0.7 m/s^2) need no gas at all.
 
 limit() holds LongControl's request under a ceiling, a braking request passes as it is:
+- brake: the start has begun but the plan still brakes; the creep begins when that ends, also for a brake in between
 - creep: 0, so no gas and no brake
 - ramp: from RAMP_START up at RAMP_RATE, so the gas comes in smoothly instead of the start's fixed step; the plan and
-  CP.startAccel still decide below it
+  CP.startAccel still decide below it. A lead that is close and slow again closes it
 
-The creep is skipped uphill (the engine's creep carries about 3 %), and given up when the wheels have not turned
-NO_ROLL_TIME after the brake left or the car rolls back. Electric cars have no creep of their own and are never held back (user, same day)."""
+The creep is skipped uphill (the engine's creep carries about 3 %), and given up once the brake has been off for NO_ROLL_TIME
+without the car rolling, or when it rolls back. The lead is followed all the time (observe), so a lead lost while the start
+begins is no clear road. Electric cars have no creep of their own and are never held back (user, same day)."""
 import math
 
-from opendbc.car.gm.values import is_engine_acc_long
+from opendbc.car.gm.values import is_engine_car_long
 
 CREEP_REQUEST = 0.0  # m/s^2
 ROLLING_SPEED = 0.15  # m/s, the car rolls: the gas may follow
-MOVING_SPEED = 0.05  # m/s, the wheels turn at all
 ROLL_BACK_SPEED = -0.1  # m/s
-NO_ROLL_TIME = 1.5  # s without the brake and the wheels still stand: the creep is not enough here
-CREEP_MAX_SPEED = 2.5  # m/s: faster than any creep, the road runs down; the plan alone from here
+NO_ROLL_TIME = 1.8  # s without the brake and without rolling (the logs' creep rolls after 1.2 s): the creep is not enough
 UPHILL_PITCH = 0.01  # rad; the device read about 0.013 too low on that drive
 LEAD_LEAVING_SPEED = 2.5  # m/s
 LEAD_GAP = 10.0  # m: this far away and moving, creeping does not keep up
 LEAD_GAP_SPEED = 1.0  # m/s
 FAR_GAP = 15.0  # m: not a car to creep up to
+LEAD_SLOW_SPEED = 1.5  # m/s: slower than this and nearer than LEAD_GAP, the lead has not left after all
 CONFIRM_TIME = 0.2  # s of a lead that calls for the gas
-NO_LEAD_CONFIRM_TIME = 0.5  # s without the lead that was there when the brake left: a dropout is not a clear road
+NO_LEAD_CONFIRM_TIME = 0.5  # s without a lead: a dropout is not a clear road
 RAMP_START = 0.5  # m/s^2, a little over what the creep itself makes
 RAMP_RATE = 1.5  # m/s^3
 
@@ -42,51 +43,59 @@ def lead_calls_for_gas(lead) -> bool:
               (lead.dRel >= LEAD_GAP and lead.vLead >= LEAD_GAP_SPEED))
 
 
+def lead_is_near(lead) -> bool:
+  return bool(lead.status and lead.dRel < LEAD_GAP and lead.vLead < LEAD_SLOW_SPEED)
+
+
 class CreepStart:
   def __init__(self, dt: float):
     self._dt = float(dt)
+    self._leaving = self._no_lead = 0.0
     self.reset()
 
   def reset(self) -> None:
-    self.phase = None  # None, 'creep' or 'ramp'
-    self._time = self._confirm = self._no_lead = 0.0
-    self._had_lead = False
-    self._ceiling = 0.0
+    self.phase = None  # None, 'brake', 'creep' or 'ramp'
+    self._slow = self._ceiling = 0.0
+    self._creep_failed = False
 
-  def begin(self, pitch: float) -> None:
+  def begin(self) -> None:
     """A start from a stop begins in this frame."""
     self.reset()
-    if not (math.isfinite(pitch) and pitch > UPHILL_PITCH):
-      self.phase = 'creep'
+    self.phase = 'brake'
 
-  def limit(self, request: float, v_ego: float, lead, accel_max: float) -> float:
+  def observe(self, lead) -> None:
+    """Every control frame, stopped and disengaged ones too."""
+    self._no_lead = 0.0 if lead.status else self._no_lead + self._dt
+    self._leaving = self._leaving + self._dt if lead.status and lead_calls_for_gas(lead) else 0.0
+
+  def limit(self, request: float, v_ego: float, lead, accel_max: float, pitch: float) -> float:
+    if self.phase is None:
+      return request
+    if request < 0.0:
+      self.begin()
+      return request
+    if self.phase == 'brake':
+      if math.isfinite(pitch) and pitch > UPHILL_PITCH:
+        self.reset()
+        return request
+      self.phase = 'creep'
+    if self.phase == 'ramp' and not self._creep_failed and lead_is_near(lead):
+      self.phase = 'creep'
     if self.phase == 'creep':
-      # a start can still wait on the brake for its plan (longcontrol.py START_PLAN_MIN_ACCEL): only time without it counts
-      self._time = self._time + self._dt if request >= 0.0 else 0.0
-      if lead.status:
-        self._had_lead = True
-        self._no_lead = 0.0
-        self._confirm = self._confirm + self._dt if lead_calls_for_gas(lead) else 0.0
-        wanted = self._confirm >= CONFIRM_TIME - 1e-6
-      else:
-        self._confirm = 0.0
-        self._no_lead += self._dt
-        wanted = not self._had_lead or self._no_lead >= NO_LEAD_CONFIRM_TIME - 1e-6
-      rolling = v_ego >= ROLLING_SPEED
-      if v_ego <= ROLL_BACK_SPEED or v_ego >= CREEP_MAX_SPEED or (rolling and wanted) or \
-         (v_ego < MOVING_SPEED and self._time >= NO_ROLL_TIME - 1e-6):
-        self.phase = 'ramp'
-        self._ceiling = RAMP_START
-      else:
-        self._ceiling = CREEP_REQUEST
+      self._slow = self._slow + self._dt if v_ego < ROLLING_SPEED else 0.0
+      self._creep_failed = v_ego <= ROLL_BACK_SPEED or self._slow >= NO_ROLL_TIME - 1e-6
+      road_open = self._leaving >= CONFIRM_TIME - 1e-6 or self._no_lead >= NO_LEAD_CONFIRM_TIME - 1e-6
+      if not self._creep_failed and not (v_ego >= ROLLING_SPEED and road_open):
+        return min(request, CREEP_REQUEST)
+      self.phase = 'ramp'
+      self._ceiling = RAMP_START
       return min(request, self._ceiling)
-    if self.phase == 'ramp':
-      self._ceiling += RAMP_RATE * self._dt
-      if self._ceiling < accel_max:
-        return min(request, self._ceiling)
+    self._ceiling += RAMP_RATE * self._dt
+    if self._ceiling >= accel_max:
       self.reset()
-    return request
+      return request
+    return min(request, self._ceiling)
 
 
 def creep_start_supported(CP) -> bool:
-  return is_engine_acc_long(CP)
+  return is_engine_car_long(CP)

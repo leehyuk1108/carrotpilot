@@ -781,7 +781,7 @@ def test_other_starts_get_no_creep_brake(runtime, monkeypatch):
   assert set(brakes(d.run(-0.35, 0.4, state="starting", v=0.38))) == {35}
 
 
-def auto_resume_drive(runtime, blocks):
+def auto_resume_drive(runtime, blocks, plan_accel=0., start_guard=False):
   """(gas, brake) of every 25 Hz command and the RES presses of blocks (commands, state, accel, lead relative speed), at a
   standstill 7.5 m behind the lead with gas 100 and brake 10 asked for."""
   import opendbc.car.gm.auto_resume as auto_resume
@@ -791,7 +791,8 @@ def auto_resume_drive(runtime, blocks):
   resume.auto_resume_enabled, resume.accel_force, resume.resumeDelay_time = True, 1346, 0.06
   sent, frame = [], 1000
   for commands, state, accel, vrel in blocks:
-    resume._update_lead = lambda vrel=vrel: vars(resume).update(lead_present=True, lead_distance=7.5, lead_vrel=vrel)
+    resume._update_lead = lambda vrel=vrel: vars(resume).update(lead_present=True, lead_distance=7.5, lead_vrel=vrel,
+                                                                plan_accel=plan_accel, start_guard_hold=start_guard)
     for _ in range(commands):
       out = SimpleNamespace(vEgo=0., standstill=True, brakePressed=False, gasPressed=False,
                             cruiseState=SimpleNamespace(enabled=True, standstill=False))
@@ -810,6 +811,35 @@ def test_auto_resume_holds_res_and_the_gas_pulse_while_the_start_waits(runtime):
   assert set(waiting) == {(100, 10, 0)}
   started = auto_resume_drive(runtime, [stop, (20, "starting", 1.0, 0.6)])[40:]
   assert max(gas for gas, _, _ in started) == 1346 and sum(res for _, _, res in started) > 0  # as before
+
+
+def test_auto_resume_wakes_the_ecm_while_the_car_creeps(runtime):
+  """creep_start.py asks for 0 until the car rolls: the RES goes out, the gas pulse waits for the start's whole request."""
+  blocks = [(40, "stopping", -0.5, 0.), (20, "starting", 0., 0.6), (5, "starting", 0.6, 0.6)]
+  sent = auto_resume_drive(runtime, blocks, plan_accel=0.3)[40:]
+  assert {gas for gas, _, _ in sent} == {100} and sum(res for _, _, res in sent) > 0
+  # Codex review 2026-12-25 R11: no plan to go yet, or a red light just read
+  assert not sum(res for _, _, res in auto_resume_drive(runtime, blocks[:2], plan_accel=0.1)[40:])
+  assert not sum(res for _, _, res in auto_resume_drive(runtime, blocks, plan_accel=0.3, start_guard=True)[40:])
+
+
+def test_auto_resume_sends_no_gas_pulse_into_the_next_stop(runtime):
+  """Codex review 2026-12-25 R13: 1346 with the brake on, when the plan stopped again inside the resume window."""
+  sent = auto_resume_drive(runtime, [(40, "stopping", -0.5, 0.), (25, "starting", 0., 0.6), (20, "stopping", -0.5, 0.6)], plan_accel=0.3)
+  assert max(gas for gas, _, _ in sent) == 100
+
+
+def test_auto_resume_that_cannot_read_the_plan_does_not_start(runtime):
+  """Codex review 2026-12-25 R12."""
+  import opendbc.car.gm.auto_resume as auto_resume
+  CP = build_cp(runtime, CAR.CHEVROLET_TRAVERSE, True)
+  resume = auto_resume.GMAutoResume(CP, runtime.controller.CarControllerParams(CP))
+
+  def broken(timeout):
+    raise RuntimeError
+  resume.sm = SimpleNamespace(update=broken)
+  resume.refresh_plan(1)
+  assert resume.start_guard_hold and not resume.lead_present
 
 
 @pytest.mark.parametrize("wait", [1, 2, 3, 5, 9])

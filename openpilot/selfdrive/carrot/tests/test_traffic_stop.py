@@ -145,9 +145,9 @@ def test_traffic_stop_entry_is_blocked_at_or_above_50_degrees(steering_angle_deg
 # --- StandingLeadStop: a car standing just past the stop point takes a signal stop over (GM engine cars)
 
 
-def standing(rule, *, approaching=True, stop_x=37.2, lead_prob=0.95, lead_x=46.0, lead_v=0.4, radar_v=0.6, leads=1, n=1):
+def standing(rule, *, approaching=True, v_ego=8.0, stop_x=37.2, lead_prob=0.95, lead_x=46.0, lead_v=0.4, radar_v=0.6, radar_d=44.3, leads=1, n=1):
   model = NS(position=NS(x=[0.0] * 31 + [stop_x, 99.0]), leadsV3=[NS(prob=lead_prob, x=[lead_x], v=[lead_v])] * leads)
-  return [rule.update(approaching, model, NS(vLead=radar_v)) for _ in range(n)]
+  return [rule.update(approaching, v_ego, model, NS(vLead=radar_v, dRel=radar_d)) for _ in range(n)]
 
 
 def test_a_standing_car_takes_the_stop_over_after_five_frames():
@@ -155,7 +155,8 @@ def test_a_standing_car_takes_the_stop_over_after_five_frames():
 
 
 @pytest.mark.parametrize("other", [
-  dict(approaching=False), dict(leads=0), dict(lead_prob=0.89), dict(lead_v=1.1), dict(lead_v=-1.1), dict(radar_v=1.1), dict(radar_v=-1.1),
+  dict(approaching=False), dict(v_ego=0.2), dict(radar_d=44.8), dict(radar_d=float("nan")), dict(leads=0),
+  dict(lead_prob=0.89), dict(lead_v=1.1), dict(lead_v=-1.1), dict(radar_v=1.1), dict(radar_v=-1.1),
   dict(lead_x=46.3), dict(lead_x=37.1), dict(stop_x=45.0, lead_x=50.1),
   dict(lead_x=float("nan")), dict(stop_x=float("nan")), dict(lead_v=float("nan")), dict(lead_prob=float("nan"))])
 def test_a_moving_far_or_uncertain_car_keeps_the_signal_stop(other):
@@ -167,7 +168,7 @@ def test_a_moving_far_or_uncertain_car_keeps_the_signal_stop(other):
 
 @pytest.mark.parametrize("car, op_long, supported", [
   ("CHEVROLET_TRAVERSE", True, True), ("CHEVROLET_TRAILBLAZER", True, True), ("CHEVROLET_TRAVERSE", False, False),
-  ("CHEVROLET_BOLT_EUV", True, False), ("CHEVROLET_VOLT_2019", True, False), ("CHEVROLET_BOLT_CC", True, False),
+  ("CADILLAC_CT6_ACC", True, True), ("CHEVROLET_BOLT_EUV", True, False), ("CHEVROLET_VOLT_2019", True, False), ("CHEVROLET_BOLT_CC", True, False),
   ("KIA_EV6", True, False)])
 def test_only_gm_engine_cars_hand_the_stop_over(car, op_long, supported):
   assert standing_lead_stop_supported(NS(carFingerprint=car, openpilotLongitudinalControl=op_long)) == supported
@@ -177,7 +178,7 @@ def test_only_gm_engine_cars_hand_the_stop_over(car, op_long, supported):
 def planner(monkeypatch):
   """The real CarrotPlanner on default settings, fed one plan frame at a time."""
   keys = (Path(carrot_functions.__file__).resolve().parents[2] / "common/params_keys.h").read_text(encoding="utf-8")
-  defaults = {key: value for key, value in re.findall(r'\{"(\w+)",\s*\{[^,}]+,\s*\w+,\s*"([^"]*)"', keys)}
+  defaults = dict(re.findall(r'\{"(\w+)",\s*\{[^,}]+,\s*\w+,\s*"([^"]*)"', keys))
 
   def number(key, *args):
     return float(defaults.get(key) or 0)
@@ -196,9 +197,9 @@ def planner(monkeypatch):
   return make
 
 
-def frame(planner, *, v=8.0, stop_x=36.8, lead_x=44.0, lead_v=0.4, prob=0.97, lead=True, radar_v=0.6, gas=False, n=1):
+def frame(planner, *, v=8.0, stop_x=36.8, lead_x=44.0, lead_v=0.4, prob=0.97, lead=True, radar_v=0.6, radar_d=None, gas=False, n=1):
   model_lead = NS(x=[lead_x] * 6, v=[lead_v] * 6, prob=prob, xStd=[2.0] * 6, yStd=[0.3] * 6, vStd=[0.3] * 6)
-  one = NS(status=lead, dRel=lead_x if lead else 0.0, vRel=radar_v - v, vLead=radar_v if lead else 0.0)
+  one = NS(status=lead, dRel=(lead_x - 1.52 if radar_d is None else radar_d) if lead else 0.0, vRel=radar_v - v, vLead=radar_v if lead else 0.0)
   sm = dict(
     carState=NS(vCluRatio=1.0, vEgo=v, aEgo=0.0, vEgoCluster=v, brakePressed=False, gasPressed=gas, leftBlinker=False,
                 rightBlinker=False, steeringAngleDeg=0.0, softHoldActive=0, standstill=v < 0.1),
@@ -219,6 +220,38 @@ def test_the_planner_hands_a_signal_stop_to_the_car_standing_there(planner):
   assert frame(p, n=6) == [XState.e2eStop] * 4 + [XState.lead] * 2
 
 
+def test_the_red_comes_back_when_that_car_drives_off(planner):
+  """Codex review 2026-12-25 R3: the lead ran the red, and nothing kept the car from following it."""
+  p = planner()
+  frame(p, lead=False, prob=0.2, n=30)
+  assert frame(p, n=6)[-1] == XState.lead
+  assert set(frame(p, stop_x=30.0, lead_x=37.0, radar_v=2.0, n=4)) == {XState.lead}  # a queue closing up
+  assert p.trafficState == carrot_functions.TrafficState.red
+  assert frame(p, stop_x=22.0, lead_x=33.0, lead_v=4.0, radar_v=4.0, n=8)[-1] == XState.e2eStop and p.stop_dist < 30.0
+
+
+def test_the_red_comes_back_when_another_car_further_away_is_the_lead(planner):
+  p = planner()
+  frame(p, lead=False, prob=0.2, n=30)
+  assert frame(p, n=6)[-1] == XState.lead
+  assert frame(p, stop_x=34.0, lead_x=58.0, n=8)[-1] == XState.e2eStop
+
+
+def test_a_stop_made_behind_that_car_is_an_ordinary_one(planner):
+  p = planner()
+  frame(p, lead=False, prob=0.2, n=30)
+  assert frame(p, n=6)[-1] == XState.lead
+  frame(p, v=0.0, stop_x=1.0, lead_x=7.0, n=10)
+  assert set(frame(p, v=0.0, stop_x=1.0, lead_x=9.0, lead_v=3.0, radar_v=3.0, n=20)) == {XState.lead}
+
+
+def test_the_car_the_plan_follows_must_stand_there_too(planner):
+  """Codex review R4: the model's lead 8 m past the stop point, the radar's 13.5 m."""
+  p = planner()
+  frame(p, lead=False, prob=0.2, n=30)
+  assert set(frame(p, radar_d=50.0, n=40)) == {XState.e2eStop}
+
+
 def test_the_planner_keeps_the_signal_stop_for_a_car_far_past_it(planner):
   p = planner()
   frame(p, stop_x=30.0, lead=False, prob=0.2, n=30)
@@ -226,6 +259,9 @@ def test_the_planner_keeps_the_signal_stop_for_a_car_far_past_it(planner):
 
 
 def test_a_stop_already_made_is_not_handed_over(planner):
+  p = planner()
+  frame(p, lead=False, prob=0.2, n=30)
+  assert frame(p, n=4)[-1] == XState.e2eStop and frame(p, v=0.0)[-1] == XState.e2eStopped  # stopped on the fifth frame
   p = planner()
   frame(p, stop_x=30.0, lead=False, prob=0.2, n=30)
   assert frame(p, v=0.0, stop_x=1.0, lead=False, prob=0.2, n=40)[-1] == XState.e2eStopped

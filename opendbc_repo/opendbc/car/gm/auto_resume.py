@@ -11,6 +11,8 @@ LongCtrlState = structs.CarControl.Actuators.LongControlState
 
 # 정지 직후에는 레이더 앞차 속도가 흔들려 앞차 출발로 오검출된다 - 이 시간 동안 정지를 유지해야 Creep Release 허용
 CREEP_RELEASE_MIN_STANDSTILL = 1.0  # s
+PLAN_START_MIN_ACCEL = 0.1  # m/s^2: longcontrol.py START_PLAN_MIN_ACCEL, 계획이 출발을 원한다고 보는 가속
+GAS_PULSE_MIN_ACCEL = 1.0  # m/s^2: 출발 요청 전부(CP.startAccel 1.0이나 2.0). 구른 뒤 0.5부터 올라가는 가스에는 펄스를 얹지 않는다
 
 def no_button(btn):
   pass
@@ -56,6 +58,7 @@ class GMAutoResume:
     self.lead_distance = float('inf')
     self.lead_vrel = 0.0
     self.start_guard_hold = False
+    self.plan_accel = 0.0  # longitudinalPlan.aTarget
     self.plan_frame = -1  # the controller frame refresh_plan() last read the plan in
 
   def _update_params(self):
@@ -83,9 +86,12 @@ class GMAutoResume:
       lead = self.sm['radarState'].leadOne
       # 플래너의 신호 출발 가드가 정지를 유지 중인지 (1 = 출발 금지)
       self.start_guard_hold = self.sm['longitudinalPlan'].signalAssistAction == 1
+      self.plan_accel = float(self.sm['longitudinalPlan'].aTarget)
     except Exception:
+      # 출발해도 되는지 모르면 출발시키지 않는다 (Codex 2026-12-25 R12)
       lead = None
-      self.start_guard_hold = False
+      self.start_guard_hold = True
+      self.plan_accel = 0.0
     if lead is not None and lead.status:
       self.lead_present = True
       self.lead_distance = float(lead.dRel)
@@ -127,8 +133,10 @@ class GMAutoResume:
     # 계획이 출발을 원할 때까지 브레이크로 기다리는 starting: 창과 타이머는 출발과 똑같이 흐르고 RES와 가스 펄스만 내보내지 않는다.
     # 기다림을 starting에서 빼면 바로 이어진 정지에서 creep release가 늦게 열려 브레이크가 0.24초 비었다 (Codex 2026-12-24 R4)
     # 브레이크를 먼저 놓고 구르는 동안(creep_start.py, 요청 0)에는 RES는 보내 ECM을 깨우고 가스 펄스만 기다린다.
-    waiting = starting and actuators.accel < 0.0
+    # 계획이 아직 출발을 원하지 않거나 신호 대기를 막 읽었으면 RES도 보내지 않는다 (Codex 2026-12-25 R11)
     creeping = starting and actuators.accel < START_REQUEST_MIN_ACCEL
+    waiting = starting and (actuators.accel < 0.0 or self.start_guard_hold or
+                            (creeping and self.plan_accel <= PLAN_START_MIN_ACCEL + 1e-6))
     if waiting:
       send_btn = no_button
     auto_resume_window = (auto_resume_enabled and self.resume_frame != 0 and
@@ -335,8 +343,8 @@ class GMAutoResume:
                      not self.start_guard_hold and
                      (starting or CS.out.cruiseState.enabled) and (CS.out.standstill or CS.out.cruiseState.standstill))
 
-    # 2CB: 실제 가스 송신
-    if resume_active and not creeping:
+    # 2CB: 실제 가스 송신. 펄스는 출발 요청이 다 올라온 뒤에만, 다시 멈추는 동안에는 내지 않는다 (Codex 2026-12-25 R13)
+    if resume_active and starting and actuators.accel >= GAS_PULSE_MIN_ACCEL - 1e-3:
       send_gas = max(0, int(max(apply_gas, self.accel_force)))
       at_full_stop = False
     else:

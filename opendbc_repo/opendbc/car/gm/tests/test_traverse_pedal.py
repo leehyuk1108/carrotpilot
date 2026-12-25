@@ -10,7 +10,7 @@ from opendbc.car.gm.fingerprints import FINGERPRINTS
 from opendbc.car.gm.manual_auto_hold import manual_hold_supported
 from opendbc.car.gm.traverse_pedal import GAS_PRESSED_THRESHOLD, PEDAL_MAX_AGE_NS, TAP_COUNTS_PER_STEP, TAP_DEFAULT, \
   TAP_ENGAGE_WAIT_FRAMES, TAP_MAX, TAP_MAX_ABOVE_REST, TAP_MAX_COMMANDS, TAP_MAX_NANOS, TAP_MAX_SPEED, \
-  TAP_REQUEST_MIN_ACCEL, TAP_START_COUNTS, TraversePedalTap, \
+  TAP_REQUEST_MIN_ACCEL, TAP_START_COUNTS, TAP_WEAK_COMMANDS, TAP_WEAK_MIN_ACCEL, TraversePedalTap, \
   create_traverse_pedal_command, pedal_healthy, supports_traverse_pedal, tap_command, tap_strength
 from opendbc.car.gm.values import AccState, CAR, DBC, GMSafetyFlags
 from opendbc.car.gm.tests.test_display_speed import MemoryParams, controller_state, runtime  # noqa: F401
@@ -262,11 +262,52 @@ def test_the_wait_after_engaging_starts_over_with_each_engagement():
 def test_no_tap_while_the_start_creeps_or_waits_for_the_plan():
   """creep_start.py's creep asks for 0, a waiting start (longcontrol.py START_PLAN_MIN_ACCEL) for the plan: the tap stays
   for the gas that follows."""
-  for accel in (-1.1, -0.1, 0., 0.1, TAP_REQUEST_MIN_ACCEL - 0.01):
+  for accel in (-1.1, -0.1, 0., TAP_WEAK_MIN_ACCEL - 0.001):
     for state in ("starting", "pid"):
       tap = stopped_engaged()
       assert [press(tap, cc(state=state, accel=accel), cs(v=0.4)) for _ in range(100)] == [0.] * 100
       assert press(tap, cc(state=state, accel=0.3), cs(v=0.4)) == PRESS
+
+
+def test_a_weak_request_taps_after_a_second():
+  """Codex review 2026-12-25 R9: pid stayed at 0.23 behind a lead that drove off, and the ECM ignored that gas for 5 s."""
+  tap = stopped_engaged()
+  weak = cc(state="pid", accel=TAP_REQUEST_MIN_ACCEL - 0.02)
+  assert [press(tap, weak, cs(v=0.75)) for _ in range(TAP_WEAK_COMMANDS - 1)] == [0.] * (TAP_WEAK_COMMANDS - 1)
+  assert press(tap, cc(state="pid", accel=0.), cs(v=0.75)) == 0.  # starts over
+  assert [press(tap, weak, cs(v=0.75)) for _ in range(TAP_WEAK_COMMANDS)] == [0.] * (TAP_WEAK_COMMANDS - 1) + [PRESS]
+
+
+def test_engaging_again_at_the_same_stop_shares_the_second():
+  """Codex review 2026-12-25 R2: each engagement had its own 25 commands, 50 at one stop."""
+  tap = stopped_engaged()
+  now = pressed = 0
+  for n in range(6 * 300):  # on for 3 s, off for 0.2 s
+    now += 40_000_000
+    pressed += press(tap, cc(long_active=n % 80 < 75), now=now) > 0
+  assert pressed == TAP_MAX_COMMANDS
+  assert press(tap, cc(long_active=False), cs(pcm=AccState.OFF, v=3.), now=now) == 0.  # the driver drives on and stops
+  assert press(tap, cc(long_active=False), cs(pcm=AccState.OFF), now=now) == 0.
+  assert sum(press(tap, now=now + n * 40_000_000) > 0 for n in range(300)) == TAP_MAX_COMMANDS
+
+
+def test_slow_commands_share_the_second_over_engagements_too():
+  tap = stopped_engaged()
+  now, times = 0, []
+  for n in range(400):
+    now += 100_000_000
+    if press(tap, cc(long_active=n % 130 < 126), now=now):
+      times.append(now)
+  assert 0 < len(times) <= 12  # a command's hold more for the second engagement
+
+
+def test_no_tap_without_a_stop():
+  """Codex review 2026-12-25 R10: the ECM fell into its standstill at 0.7 m/s and pid's gas pressed the pedal."""
+  tap = TraversePedalTap()
+  tap.strength = TAP_DEFAULT
+  for v in (4., 2., 0.7):
+    assert press(tap, cc(state="pid", accel=0.4), cs(pcm=AccState.ACTIVE, v=v)) == 0.
+  assert [press(tap, cc(state="pid", accel=0.4), cs(v=0.7)) for _ in range(200)] == [0.] * 200
 
 
 @pytest.mark.parametrize("state", ["starting", "pid"])
@@ -326,10 +367,10 @@ def test_the_tap_never_presses_past_one_second(period_ms):
   assert len(pressed) == min(TAP_MAX_COMMANDS, -(-1000 // period_ms))
 
 
-def test_disengaging_forgets_the_stop():
+def test_disengaging_starts_the_wait_over():
   tap = stopped_engaged()
   assert press(tap, cc(long_active=False)) == 0.
-  assert all(press(tap) == 0. for _ in range(10))  # re-engaged at the same stop: the driver starts it
+  assert all(press(tap) == 0. for _ in range(10))  # re-engaged at the same stop: not at once
 
 
 @pytest.mark.parametrize("blocked", [

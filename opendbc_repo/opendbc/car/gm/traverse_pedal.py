@@ -25,14 +25,15 @@ Since 2026-12-25 the brake leaves first and the car rolls on its own creep (cont
 the gas after it, so usually on turning wheels and also in LongControl's pid. The driver's own presses had taken the ECM out
 of its standstill that way within 0.15 s, at 2.7 and 5.1 km/h (0000034e 14:25:57 and 14:22:02).
 
-One tap budget, at most TAP_MAX_COMMANDS commands and TAP_MAX_NANOS from the first press, per stop and per engagement
-(Codex review 2026-12-13 R1, R2). Until 2026-12-25 engaging at a standstill got none ("the driver starts it"): the user
-pressed RES while standing, the lead left and the car only crept, 2.7 km/h after 3 s (0000034e 14:21:54, 14:25:54), while the
-six starts with a tap that day woke the ECM within 0.17 s. Such an engagement gets its tap once the ECM has been in its
-standstill for TAP_ENGAGE_WAIT_FRAMES. A start that goes back to stopping and starting again at the same stop does not get a new
-budget, and once the ECM has left its standstill after a tap that stop is done, rolling or not. The stop is followed on every
-controller frame (observe), the press only on the 25 Hz commands (update). Only below TAP_MAX_SPEED and with a full,
-fault-free pedal sensor frame from the last PEDAL_MAX_AGE_NS of command time.
+One tap budget, at most TAP_MAX_COMMANDS commands and TAP_MAX_NANOS of pressing, per stop of the car, however often it is
+engaged there (Codex reviews 2026-12-13 R1, R2 and 2026-12-25 R2). Until 2026-12-25 engaging at a standstill got none ("the
+driver starts it"): the user pressed RES while standing, the lead left and the car only crept, 2.7 km/h after 3 s (0000034e
+14:21:54, 14:25:54), while the six starts with a tap that day woke the ECM within 0.17 s. Such an engagement gets its tap once
+the ECM has been in its standstill for TAP_ENGAGE_WAIT_FRAMES. A start that goes back to stopping and starting again at the
+same stop does not get a new budget, and once the ECM has left its standstill after a tap that engagement is done, rolling or
+not. The stop is followed on every controller frame (observe), the press only on the 25 Hz commands (update). Only after a
+stop the wheels have shown, below TAP_MAX_SPEED and with a full, fault-free pedal sensor frame from the last
+PEDAL_MAX_AGE_NS of command time.
 """
 from opendbc.car import crc8_pedal, structs
 from opendbc.car.gm.values import AccState, CAR
@@ -47,6 +48,8 @@ MOVED_SPEED = 0.5  # m/s: driving faster than this ends a stop; the next one get
 TAP_MAX_SPEED = 3.0  # m/s: the creep of a start whose brake has left (creep_start.py) stays well below
 TAP_ENGAGE_WAIT_FRAMES = 100  # 1 s in the ECM's standstill after engaging there, before the first press
 TAP_REQUEST_MIN_ACCEL = 0.25  # m/s^2: a request for gas. The creep asks for 0, the gas after it starts at 0.5
+TAP_WEAK_MIN_ACCEL = 0.1  # m/s^2: pid may stay between the two behind a lead that drives off slowly, which the ECM ignores as well
+TAP_WEAK_COMMANDS = 25  # so a second above this is a request too
 PEDAL_MAX_AGE_NS = 250_000_000  # a GAS_SENSOR frame older than this: the pedal is not trusted for a tap
 PEDAL_STATE_NO_FAULT = 0  # GAS_SENSOR STATE
 PEDAL_SENSOR_LEN = 6  # GAS_SENSOR: a shorter frame has no STATE (it would read as 0)
@@ -108,36 +111,48 @@ class TraversePedalTap:
   def __init__(self):
     self.strength = 0  # off until the setting has been read (the controller reads it on its first frame)
     self.commands = 0  # tap commands sent in this stop
-    self.first_press_nanos = 0
+    self.first_press_nanos = None  # of this engagement
+    self.last_press_nanos = 0
+    self.spent_nanos = 0  # pressed in this stop's earlier engagements
+    self.stood = False  # the wheels have stood still, and the car has not driven since
     self.moved = False  # driven since the last stop
-    self.done = False  # the ECM has left its standstill after this stop's tap
+    self.done = False  # the ECM has left its standstill after this engagement's tap
     self.wait_frames = TAP_ENGAGE_WAIT_FRAMES  # controller frames in the ECM's standstill still to wait after engaging
-
-  def _new_budget(self) -> None:
-    self.commands = 0
-    self.done = False
+    self.weak_commands = 0  # commands in a row with a request over TAP_WEAK_MIN_ACCEL
 
   def observe(self, CC, CS) -> None:
     """Every controller frame: follows the stop, so a single frame of disengagement or of the ECM leaving its
     standstill between two commands is not missed."""
     standing_by = CS.pcm_acc_status == AccState.STANDSTILL
+    if CS.out.standstill:
+      self.stood = True
+      if self.moved:  # the next stop, engaged or not: its own budget
+        self.moved = self.done = False
+        self.commands = self.spent_nanos = 0
+        self.first_press_nanos = None
+    elif CS.out.vEgo > MOVED_SPEED:
+      self.moved = True
+      if not standing_by:
+        self.stood = False  # driving, not the creep out of a stop
     if not CC.longActive:
-      self._new_budget()
-      self.moved = False
+      if self.first_press_nanos is not None:
+        self.spent_nanos += self.last_press_nanos - self.first_press_nanos
+        self.first_press_nanos = None
+      self.done = False
       self.wait_frames = TAP_ENGAGE_WAIT_FRAMES
       return
     if not standing_by:
-      if self.commands > 0:
-        self.done = True  # the ECM left its standstill after the tap, rolling or not: this stop is done
+      if self.first_press_nanos is not None:
+        self.done = True  # the ECM left its standstill after the tap, rolling or not
       if CS.out.vEgo > MOVED_SPEED:
         self.wait_frames = 0  # engaged driving: the next stop is an engaged one
     elif self.wait_frames > 0:
       self.wait_frames -= 1
-    if CS.out.vEgo > MOVED_SPEED and not CS.out.standstill:
-      self.moved = True
-    elif CS.out.standstill and self.moved:  # the next stop: its own budget
-      self.moved = False
-      self._new_budget()
+
+  def _asks_for_gas(self, CC) -> bool:
+    asks = CC.longActive and CC.actuators.longControlState in (LongCtrlState.starting, LongCtrlState.pid)
+    self.weak_commands = self.weak_commands + 1 if asks and CC.actuators.accel > TAP_WEAK_MIN_ACCEL else 0
+    return asks and (CC.actuators.accel >= TAP_REQUEST_MIN_ACCEL or self.weak_commands >= TAP_WEAK_COMMANDS)
 
   def update(self, CC, CS, stopping: bool, manual_hold: bool, start_guard: bool, pedal_ok: bool,
              now_nanos: int) -> int:
@@ -147,14 +162,14 @@ class TraversePedalTap:
     Only while LongControl asks for gas (starting or pid) in the ECM's standstill, at walking pace and with the pedal
     healthy, and never with the driver's gas or brake, the driver's hold, soft hold or the planner's start guard (a red
     light) holding the car."""
-    asks = (CC.longActive and CC.actuators.longControlState in (LongCtrlState.starting, LongCtrlState.pid) and
-            CC.actuators.accel >= TAP_REQUEST_MIN_ACCEL)
-    if (not asks or self.done or self.wait_frames > 0 or self.strength <= 0 or self.commands >= TAP_MAX_COMMANDS or
-        (self.commands > 0 and now_nanos - self.first_press_nanos >= TAP_MAX_NANOS) or stopping or manual_hold or
-        start_guard or not pedal_ok or abs(CS.out.vEgo) > TAP_MAX_SPEED or CS.pcm_acc_status != AccState.STANDSTILL or
+    spent = self.spent_nanos + (now_nanos - self.first_press_nanos if self.first_press_nanos is not None else 0)
+    if (not self._asks_for_gas(CC) or not self.stood or self.done or self.wait_frames > 0 or self.strength <= 0 or
+        self.commands >= TAP_MAX_COMMANDS or spent >= TAP_MAX_NANOS or stopping or manual_hold or start_guard or
+        not pedal_ok or abs(CS.out.vEgo) > TAP_MAX_SPEED or CS.pcm_acc_status != AccState.STANDSTILL or
         CS.out.gasPressed or CS.out.brakePressed):
       return 0
-    if self.commands == 0:
+    if self.first_press_nanos is None:
       self.first_press_nanos = now_nanos
+    self.last_press_nanos = now_nanos
     self.commands += 1
     return self.strength

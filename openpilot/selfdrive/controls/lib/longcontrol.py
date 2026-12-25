@@ -243,8 +243,8 @@ class LongControl:
       return request
     # a start from a stop: LongControl held it, or control came at a standstill or walking pace
     if prev_state == LongCtrlState.stopping or (prev_state == LongCtrlState.off and CS.vEgo < self.CP.vEgoStarting):
-      self.creep_start.begin(pitch)
-    return self.creep_start.limit(request, CS.vEgo, radarState.leadOne, accel_max)
+      self.creep_start.begin()
+    return self.creep_start.limit(request, CS.vEgo, radarState.leadOne, accel_max, pitch)
 
   def reset(self):
     if self.bolt_acc_pedal is not None:
@@ -278,6 +278,9 @@ class LongControl:
     """Update longitudinal control. This updates the state machine and runs a PID loop"""
     self.pid.neg_limit = accel_limits[0]
     self.pid.pos_limit = accel_limits[1]
+
+    if self.creep_start is not None:
+      self.creep_start.observe(radarState.leadOne)
 
     prev_long_control_state = self.long_control_state
     self.long_control_state = long_control_state_trans(self.CP, active, self.long_control_state, CS.vEgo,
@@ -319,7 +322,8 @@ class LongControl:
 
     elif self.long_control_state == LongCtrlState.starting:
       output_accel = self.CP.startAccel
-      if self.start_waits_for_plan:
+      if self.start_waits_for_plan or (self.creep_start is not None and a_target_ff < 0.0):
+        # also once a start has begun: a plan that brakes without its stop is no reason for the gas (Codex 2026-12-25 R1)
         output_accel = float(np.clip(a_target_ff, accel_limits[0], accel_limits[1]))
       if self.bolt_camera_long and getattr(long_plan, 'hasLead', False) and \
          a_target_ff <= BOLT_MODE_1_PLAN_START_MAX_ACCEL:

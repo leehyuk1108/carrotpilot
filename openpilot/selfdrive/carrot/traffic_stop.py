@@ -5,7 +5,8 @@ from statistics import median
 
 import numpy as np
 
-from opendbc.car.gm.values import is_engine_acc_long
+from opendbc.car.gm.values import is_engine_car_long
+from openpilot.selfdrive.controls.radar_constants import RADAR_TO_CAMERA
 
 
 TRAFFIC_STOP_ENTRY_STEERING_LIMIT_DEG = 50.0
@@ -101,34 +102,60 @@ class StandingLeadStop:
   model expects it fell further back: the car stopped 14.1 m behind (12.0 m on 2026-12-24 01:31).
 
   Up to MAX_GAP the stop is that car's: following it stops at most a few metres past the model's own point. A car further
-  past it may stand beyond the stop line or the crossing, and the signal stop stays. Both distances are the model's, so the
-  radar's offset to it does not count. Only while approaching: once stopped at a red, a car that comes to stand in front is
-  no reason to go on."""
+  past it may stand beyond the stop line or the crossing, and the signal stop stays; the car the plan would follow
+  (radarState) must be as near as the model's. Only while approaching: once stopped at a red, a car that comes to stand in
+  front is no reason to go on.
+
+  The red still counts until the car has stopped: when the lead drives off, or another one further away takes its place, the
+  signal stop comes back (Codex review 2026-12-25 R3)."""
   PROBABILITY_MIN = 0.9
   SPEED_MAX = 1.0  # m/s
-  MAX_GAP = 9.0  # m from the model's end to its lead (from the camera, the bumper is RADAR_TO_CAMERA further on)
+  MAX_GAP = 9.0  # m from the model's end to the lead, both from the camera
   DISTANCE_MAX = 50.0  # m, further away the model's end still moves by more than the gap
   CONFIRM_FRAMES = 5
+  STOPPED_SPEED = 0.3  # m/s, as carrot_functions.py takes a signal stop as made
+  LEFT_SPEED = 2.5  # m/s: the lead drives off, more than a queue closing up
+  LEFT_DISTANCE = 5.0  # m past where it stood at the handover
 
   def __init__(self):
     self._count = 0
+    self._left_count = 0
+    self._lead_place = None  # m to where the lead stood, after a handover
 
-  def update(self, approaching: bool, model, radar_lead) -> bool:
+  def update(self, approaching: bool, v_ego: float, model, radar_lead) -> bool:
     """approaching: a signal stop is under way, and radarState has a lead (radar_lead)."""
-    self._count = self._count + 1 if approaching and self._standing_at_stop(model, radar_lead) else 0
+    ready = approaching and v_ego >= self.STOPPED_SPEED and self._standing_at_stop(model, radar_lead)
+    self._count = self._count + 1 if ready else 0
     return self._count >= self.CONFIRM_FRAMES
+
+  def hand_over(self, radar_lead) -> None:
+    self._lead_place = float(radar_lead.dRel)
+    self._left_count = 0
+
+  def lead_left(self, following: bool, v_ego: float, radar_lead, dt: float) -> bool:
+    """following: the plan follows the lead that took a signal stop over, and no green has been seen since."""
+    if self._lead_place is None:
+      return False
+    if not following or v_ego < self.STOPPED_SPEED:
+      self._lead_place = None
+      return False
+    self._lead_place -= v_ego * dt
+    left = radar_lead.vLead >= self.LEFT_SPEED or radar_lead.dRel >= self._lead_place + self.LEFT_DISTANCE
+    self._left_count = self._left_count + 1 if left else 0
+    return self._left_count >= self.CONFIRM_FRAMES
 
   def _standing_at_stop(self, model, radar_lead) -> bool:
     if len(model.leadsV3) == 0 or len(model.leadsV3[0].x) == 0 or len(model.leadsV3[0].v) == 0:
       return False
     lead = model.leadsV3[0]
+    stop_x = model.position.x[31]
     return bool(lead.prob >= self.PROBABILITY_MIN and abs(lead.v[0]) <= self.SPEED_MAX and
                 abs(radar_lead.vLead) <= self.SPEED_MAX and lead.x[0] <= self.DISTANCE_MAX and
-                0.0 <= lead.x[0] - model.position.x[31] <= self.MAX_GAP)
+                0.0 <= lead.x[0] - stop_x <= self.MAX_GAP and radar_lead.dRel + RADAR_TO_CAMERA - stop_x <= self.MAX_GAP)
 
 
 def standing_lead_stop_supported(CP) -> bool:
-  return is_engine_acc_long(CP)
+  return is_engine_car_long(CP)
 
 
 def gas_before_red_supported(CP) -> bool:

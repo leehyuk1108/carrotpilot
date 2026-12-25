@@ -444,6 +444,7 @@ FW_QUERY_CONFIG = FwQueryConfig(
   extra_ecus=[(Ecu.fwdCamera, 0x24b, None)],
 )
 
+GM_CARS = set(CAR)
 EV_CAR = {CAR.CHEVROLET_VOLT, CAR.CHEVROLET_VOLT_2019, CAR.CHEVROLET_BOLT_EUV, CAR.CHEVROLET_VOLT_CC, CAR.CHEVROLET_BOLT_CC,
           CAR.CHEVROLET_BOLT_ACC_PEDAL}
 CC_ONLY_CAR = {CAR.CHEVROLET_VOLT_CC, CAR.CHEVROLET_BOLT_CC, CAR.CHEVROLET_EQUINOX_CC, CAR.CHEVROLET_SUBURBAN_CC, CAR.GMC_YUKON_CC, CAR.CADILLAC_CT6_CC, CAR.CHEVROLET_TRAILBLAZER_CC, CAR.CADILLAC_XT5_CC, CAR.CHEVROLET_MALIBU_CC}
@@ -458,6 +459,11 @@ def is_engine_acc_long(CP) -> bool:
   car = getattr(CP, "carFingerprint", "")
   return car in (CAMERA_ACC_CAR | SDGM_CAR | MALIBU_CLUSTER_CAR) and car not in EV_CAR and car not in CC_ONLY_CAR and \
     bool(CP.openpilotLongitudinalControl)
+
+def is_engine_car_long(CP) -> bool:
+  """Every GM engine car (no EV or plug-in) with its own ACC under openpilot long, the ASCM ones too."""
+  car = getattr(CP, "carFingerprint", "")
+  return car in GM_CARS and car not in EV_CAR and car not in CC_ONLY_CAR and bool(CP.openpilotLongitudinalControl)
 
 def is_bolt_acc_pedal_starpilot(CP) -> bool:
   """The Bolt ACC with pedal in StarPilot mode (BoltPedalLongMode 2): the interface sets PEDAL_LONG only then."""
