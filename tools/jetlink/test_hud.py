@@ -64,3 +64,31 @@ def test_drive_start_is_moved_to_the_clock_of_the_jetson(monkeypatch):
   sm.update()
   assert sm['deviceState'].startedMonoTime == int(1490e9)
   assert sm.logMonoTime['deviceState'] == int(1500e9)
+
+
+def test_after_a_gap_only_what_the_comma_still_says_is_there(monkeypatch):
+  from openpilot.cereal import log
+  from tools.jetlink import hud  # noqa: TID251 - top-level JetLink tools
+
+  def packet(received, **events):
+    names = {'carState': 'carState' in events, 'carOutput': 'carOutput' in events}
+    raw = {name: base64.b64encode(log.Event.new_message(**{name: value}).to_bytes()).decode() for name, value in events.items()}
+    return received, {'sent': received, 'valid': names, 'alive': names, 'received': dict.fromkeys(events, received),
+                      'mono': dict.fromkeys(events, int(7e9)), 'events': raw}
+  told = packet(10., carState={'vEgo': 22.}, carOutput={'actuatorsOutput': {'torque': .5}})
+  snapshot = [told]
+  monkeypatch.setattr(hud, 'read_snapshot', lambda: snapshot[0])
+  sm = hud.RemoteSubMaster(['carState', 'carOutput'])
+  sm.update()
+  assert sm['carOutput'].actuatorsOutput.torque == .5
+  snapshot[0] = None
+  sm.update()
+  sm.forget()
+  assert not any(sm.alive.values()) and sm['carOutput'].actuatorsOutput.torque == sm['carState'].vEgo == 0
+  snapshot[0] = packet(12., carState={'vEgo': 15.})  # a new connection, which has not heard carOutput yet
+  sm.update()
+  assert sm['carState'].vEgo == 15 and sm.updated['carState'] and sm['carOutput'].actuatorsOutput.torque == 0
+  sm.forget()
+  snapshot[0] = told  # the same connection only late: its packet has the messages from before as well
+  sm.update()
+  assert sm['carState'].vEgo == 22 and sm['carOutput'].actuatorsOutput.torque == .5

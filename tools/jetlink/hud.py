@@ -90,8 +90,14 @@ class RemoteSubMaster:
     self.logMonoTime = dict.fromkeys(services, 0)
     self.generations = {}
     self.last_received = 0.
-    for name in services:
-      self.data[name] = log.Event.new_message(**{name: {}}) if name != 'liveTracks' else log.Event.new_message(liveTracks={})
+    self.forget()
+
+  def forget(self):
+    """Nothing received yet. Every packet carries the last message of each service, so the next one brings back what still holds."""
+    self.generations = {}
+    self.last_received = 0.
+    for name in self.services:
+      self.data[name] = self.log.Event.new_message(**{name: {}}) if name != 'liveTracks' else self.log.Event.new_message(liveTracks={})
 
   def __getitem__(self, key):
     return getattr(self.data[key], key)

@@ -109,7 +109,7 @@ stop = Stop()
 def say_off(proc, vehicle):
   """The cluster was turned off. Without a word the Jetson takes it for a gap and keeps the panel on for cluster_host.HOLD."""
   vehicle.next_params = 0.
-  end = time.monotonic() + 1.
+  end = time.monotonic() + 2.  # the manager kills this program after 5 s
   while time.monotonic() < end:
     data = vehicle.packet()
     if data is None:

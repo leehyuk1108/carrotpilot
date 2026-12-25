@@ -174,9 +174,17 @@ def host(monkeypatch):
   class Live:
     def __init__(self):
       self._standby_state = cluster_live.standby_state()
+      self.alive, self.onroad, self.forgot = True, True, 0
+      self.sm = SimpleNamespace(forget=lambda: setattr(self, 'forgot', self.forgot + 1))
 
     def update(self):
-      return replace(self._standby_state, speed_kph=79., steering_output=111., onroad=True)
+      return replace(self._standby_state, speed_kph=79., steering_output=111., onroad=True) if self.alive else self._standby_state
+
+    def _service_alive(self, name):
+      return name == 'carState' and self.alive
+
+    def onroad_state(self):
+      return self.onroad
   cluster = SimpleNamespace(OpenpilotLiveSource=Live, ClusterScreenInputs=object, ClusterHudOutputGateParamReader=Gate, ClusterUsbFpsReader=object,
                             resolve_usb_output_rate=None)
   usb, bus = SimpleNamespace(TuringUsbDisplay=object), SimpleNamespace()
@@ -212,9 +220,22 @@ def test_a_gap_shows_no_speed_and_nothing_from_before_it(host):
   host.now[0] += .6
   state = host.source.update()
   assert not state.speed_known and state.steering_output is None and state.cruise_kph is None and host.source.last_state is state
+  host.source.update()
+  assert host.source.forgot == 1
+  # a new connection: the first packet has nothing of the car yet
   host.say()
-  host.now[0] += .1
-  assert host.source.update().speed_known
+  host.source.alive, host.source.onroad = False, None
+  assert not host.source.update().speed_known
+  host.source.onroad = True
+  assert not host.source.update().speed_known
+  host.source.onroad = False
+  assert host.source.update().speed_known  # the ignition is off: the standby screens as ever
+  host.source.alive = True
+  state = host.source.update()
+  assert state.speed_known and state.speed_kph == 79.
+  host.now[0] += .6
+  host.source.update()
+  assert host.source.forgot == 2
 
 
 def test_a_gap_in_the_data_does_not_end_the_panel_program(host):
@@ -241,7 +262,7 @@ def test_a_word_from_the_comma_turns_the_panel_off_at_once(host, off):
   assert not host.gate.allowed() and host.gate.off_reason() == 'IsOnroad=0'
 
 
-@pytest.mark.parametrize('answers, sent', [([b'0'], 1), ([b'2', b'2', b'0', b'2'], 3), ([b'2'] * 999, 50)])
+@pytest.mark.parametrize('answers, sent', [([b'0'], 1), ([b'2', b'2', b'0', b'2'], 3), ([b'2'] * 999, 100)])
 def test_turning_the_cluster_off_is_told_to_the_jetson(monkeypatch, answers, sent):
   from types import SimpleNamespace
   now, frames, answers = [100.], [], iter(answers)
@@ -255,7 +276,7 @@ def test_turning_the_cluster_off_is_told_to_the_jetson(monkeypatch, answers, sen
   vehicle.packet = packet
   monkeypatch.setattr(link, 'send_frame', lambda proc, data: frames.append(data) or next(answers))
   link.say_off(None, vehicle)
-  assert len(frames) in (sent, sent + 1) and now[0] < 101.1
+  assert len(frames) in (sent, sent + 1) and now[0] < 102.1
 
 
 @pytest.mark.parametrize('off', [True, False])

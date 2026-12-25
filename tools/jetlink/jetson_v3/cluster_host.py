@@ -63,11 +63,19 @@ def configure():
   cluster.read_door = lambda: current().get('door')
 
   class Source(cluster.OpenpilotLiveSource):
+    gap = False
+
     def update(self):
       state = super().update()
       if current():
-        return state
-      # The last messages are still in the SubMaster. Show neither them nor a standing car's 0 km/h.
+        self.gap = False
+        # The first packets of a new connection have no carState yet: still no reason to show a standing car's 0 km/h.
+        known = self._service_alive('carState') or self.onroad_state() is False
+        self.last_state = state if known else replace(state, speed_known=False)
+        return self.last_state
+      if not self.gap:   # some of what is drawn does not ask for its message's age
+        self.gap = True
+        self.sm.forget()
       self.last_state = replace(self._standby_state, speed_known=False)
       return self.last_state
 
