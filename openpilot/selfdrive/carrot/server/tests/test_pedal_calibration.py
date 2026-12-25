@@ -30,6 +30,8 @@ def quick(monkeypatch, tmp_path):
   for name, value in {'HOLD_S': 0.12, 'CONNECT_S': 0.5, 'BACK_S': 2., 'SILENT_S': 0.4, 'LOST_S': 0.3, 'READ_S': 0.01, 'IGNITION_S': 0.6,
                       'ABSENT_S': 0.1, 'OFF_S': 0.3, 'SETTLE_S': 0.02}.items():
     monkeypatch.setattr(cal, name, value)
+  monkeypatch.setattr(pedal_flash, 'REST_HOLD_S', 0.1)
+  monkeypatch.setattr(pedal_flash, 'REST_S', 0.4)
   yield
   while RUNNING:
     RUNNING.pop().stop()
@@ -91,21 +93,27 @@ def test_from_the_first_step_to_a_pedal_like_the_stock_one(monkeypatch, options)
   assert pedal_flash.read(pedal_flash.RECORD)['car'] == pedal_cal.session()['car']
 
 
-def test_an_output_that_spikes_is_no_other_pedal(monkeypatch):
-  """As a Traverse's did while it was recorded."""
-  car, runner = make(monkeypatch)
+def alter(car, change):
+  """change(pair, left): what the pedal says instead, where left more frames of it came in the same batch."""
   read = car._frames
   def frames(seconds):
     found = read(seconds)
     pedal = [index for index, frame in enumerate(found) if frame[1] == 0x201]
-    for index in pedal:
+    for left, index in enumerate(reversed(pedal)):
       now, address, data, bus = found[index]
-      pair = list(pedal_sim.struct.unpack('>HH', data[:4]))
-      off = random.choice((-21, -4, -2, -1, -1, -1, 0, 0, 0, 0, 0, 0, 1, 1, 1, 2, 7, 13, 20, 24, 36))
-      pair[pair.index(min(pair))] += 36 if index == pedal[-1] else 0 if index in pedal[-5:] else off
-      found[index] = now, address, pedal_sim.struct.pack('>HH', *pair) + data[4:], bus
+      found[index] = now, address, struct.pack('>HH', *change(list(struct.unpack('>HH', data[:4])), left)) + data[4:], bus
     return found
   car._frames = frames
+
+
+def test_an_output_that_spikes_is_no_other_pedal(monkeypatch):
+  """As a Traverse's did while it was recorded."""
+  car, runner = make(monkeypatch)
+  def spikes(pair, left):
+    off = random.choice((-21, -4, -2, -1, -1, -1, 0, 0, 0, 0, 0, 0, 1, 1, 1, 2, 7, 13, 20, 24, 36))
+    pair[pair.index(min(pair))] += 36 if not left else 0 if left < pedal_cal.NEAR else off
+    return pair
+  alter(car, spikes)
   runner.act('start')
   view, seen = go(car, runner)
   assert seen == [*cal.STEPS, 'done'] and not view['touched']
@@ -754,6 +762,39 @@ def finished(monkeypatch, **options):
   return car, runner, pedal_flash.kept()[0]
 
 
+@pytest.mark.parametrize('off', ('stronger', 'loose', 'low'))
+@pytest.mark.parametrize('ends', (True, False))
+def test_what_begins_after_the_last_press_is_still_seen(monkeypatch, off, ends):
+  """The newest one or two frames say so, and it is not called done before they are right for a while."""
+  car, runner, made = finished(monkeypatch)
+  codes, wrong = pedal_sim.Dongle.codes, []
+  def read(dongle):
+    if runner.data['step'] == 'check_half':
+      wrong.append(time.monotonic())
+    return codes(dongle)
+  monkeypatch.setattr(pedal_sim.Dongle, 'codes', read)
+  def change(pair, left):
+    if not wrong or ends and time.monotonic() > wrong[0] + .15 or left > (4 if off == 'low' else 1):
+      return pair
+    return [25, 57] if off == 'loose' else [round(value * (1.12 if off == 'stronger' or value == min(pair) else 1)) for value in pair]
+  alter(car, change)
+  assert runner.act('restore', kept=made['name']) == ''
+  view, _ = go(car, runner)
+  if ends and not view['error']:
+    assert view['step'] == 'done' and not view['touched']
+    return
+  assert view['step'] == 'check_half' and view['error']['code'] in ('rest', 'pedal_absent') and view['touched']
+  assert not (pedal_flash.read(pedal_flash.RECORD) or {}).get('checked')
+  wrong.clear()
+  monkeypatch.setattr(pedal_sim.Dongle, 'codes', codes)
+  assert runner.act('again') == ''
+  view, _ = go(car, runner)
+  if view['error'] and off == 'loose':          # it was off the accelerator: only the driver knows whether it is the same one
+    assert view['error']['code'] == 'replug' and runner.act('yes') == ''
+    view, _ = go(car, runner)
+  assert view['step'] == 'done' and car.flashed == ['fitted']
+
+
 def test_what_was_made_before_can_be_put_back(monkeypatch):
   car, runner, made = finished(monkeypatch)
   was, tables = pedal_cal.session(), [list(table) for table in car.tables]
@@ -1025,6 +1066,7 @@ def test_what_was_compared_twice_is_kept_once(monkeypatch):
   was, write = {**pedal_flash.read(pedal_flash.RECORD)}, pedal_flash.write
   del was['kept']
   write(pedal_flash.RECORD, was)
+  runner.data['check']['rest']['x'] = [value + 1 for value in runner.data['check']['rest']['x']]   # another one
   pedal_flash.keep(runner.data)
   before = pedal_flash.kept()
   monkeypatch.setattr(pedal_flash.time, 'time', lambda: 5.)

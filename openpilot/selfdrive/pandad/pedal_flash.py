@@ -315,6 +315,13 @@ def other_rest(now, then):
   return any(abs(a - b) > SAME_REST * b for a, b in zip(now, then, strict=True))
 
 
+def resting(near, then):
+  """Whether the pedal's newest frames give what it gives at rest. Only the low output may spike: the high one, which never did, and
+  that it is on the accelerator have to be right in every frame, or a fault that just began would hide behind the ones before."""
+  now, high = near[-1], then.index(max(then))
+  return min(now) > pedal_cal.DEAD and abs(now[high] - then[high]) <= SAME_REST * then[high] and not other_rest(pedal_cal.settled(near), then)
+
+
 # ***** the bootloader *****
 
 class Link:
@@ -355,10 +362,10 @@ class Link:
           self.inputs = since, struct.unpack('>HH', data[:4])
           self.near.append(self.inputs[1])
           if self.rest:
-            if other_rest(pedal_cal.settled(self.near), self.rest):
-              self.calm = None
-            else:
+            if resting(self.near, self.rest):
               self.calm = self.calm[0] if self.calm and read - self.calm[1] <= REST_GAP_S else read, since
+            else:
+              self.calm = None
       elif bus == self.bus and address in (GEAR, ENGINE, *VIN) and len(data) == 8:
         self.car[address] = (since, data)
 

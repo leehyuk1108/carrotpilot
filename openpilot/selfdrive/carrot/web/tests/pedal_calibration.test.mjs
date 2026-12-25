@@ -295,7 +295,7 @@ test("what was pressed before counts first when another one is put back", async 
 test("when nobody knows whether the chosen one is put back, it has to be chosen again", async () => {
   const words = "되돌리기가 시작되지 않았을 수 있어요. 되돌릴 펌웨어를 다시 골라 주세요.";
   const A = { ...BASE, step: "power_pedal", index: 1, total: 6, confirm: true, turn: 42, restore: "A" };
-  for (const how of ["late", "no answer", "no words", "empty", "closed", "chosen again", "retry"]) {
+  for (const how of ["late", "no answer", "no words", "other words", "empty", "closed", "chosen again", "retry"]) {
     const ui = page({ ...BASE, step: "intro" });
     const { requestJson } = ui.context;
     const refusal = (code) => Object.assign(new Error("409"), code ? { payload: { code } } : {});
@@ -306,6 +306,7 @@ test("when nobody knows whether the chosen one is put back, it has to be chosen 
       ui.log.reply = A;
       if (how === "chosen again" && refuse) return { ok: true };
       if (how === "no words") throw Object.assign(new Error("502"), { payload: { ok: false, error: "Bad Gateway", error_code: "INVALID_JSON_RESPONSE" } });
+      if (how === "other words") throw Object.assign(new Error("502"), { payload: { ok: false, code: "bad_gateway" } });
       if (how === "empty") return {};
       return new Promise((_, reject) => { refuse = () => reject(refusal(how === "no answer" ? "" : "step")); });
     };
@@ -329,11 +330,13 @@ test("when nobody knows whether the chosen one is put back, it has to be chosen 
 });
 
 test("a comma that does not even open the page for the chosen one is told", async () => {
-  const ui = page(new Error("502"));
-  await ui.context.restorePedalCal("B", "");
-  assert.equal(ui.element("pedalCal").open, false);
-  assert.equal(ui.log.posts.length, 0);
-  assert.equal(ui.log.alerts.length, 1);
+  for (const reply of [new Error("502"), {}, { ok: true }, { ok: true, step: "intro" }]) {
+    const ui = page(reply);
+    await ui.context.restorePedalCal("B", "");
+    assert.equal(ui.element("pedalCal").open, false);
+    assert.equal(ui.log.posts.length, 0);
+    assert.equal(ui.log.alerts.length, 1);
+  }
 });
 
 test("whatever goes wrong, a button that flashes says what it erases, or does nothing", async () => {

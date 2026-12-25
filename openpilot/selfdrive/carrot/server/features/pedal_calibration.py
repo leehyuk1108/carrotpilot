@@ -174,7 +174,6 @@ class Calibration:
     self.link = self.lease = None
     self.seen = 0.            # by a page
     self.buses, self.bus, self.pedal_at, self.pair = {}, None, 0., None
-    self.near = deque(maxlen=pedal_cal.NEAR)
     self.sure = None          # what ignition() found, while the car has been watched ever since
     self.same = None          # 'raw' while it is the pedal that got the measuring firmware here, 'check' while it is the one that got its own:
                               # it was never silent since
@@ -460,7 +459,6 @@ class Calibration:
       self.deepest, self.peak, self.depth = max(self.deepest, min(depth, self.depth)), max(self.peak, depth), depth
     if pairs:
       self.pedal_at, self.pair = pairs[-1][0], pairs[-1][1:]
-      self.near.extend(pair[1:] for pair in pairs)
     return pairs
 
   def still(self):
@@ -983,14 +981,28 @@ class Calibration:
       raise self.over('codes_back', 'codes', ' '.join(codes))
     self.fresh()
     self.compared()
+    rest = check['rest']['x']
+    last = self.settle(rest)
     silent = time.monotonic() - self.heard
     if self.holes != holes or silent > THIN_S:   # shorter than it takes to change it, but its cable may be loose
       raise self.over('lost', 'check_rest', f'{max(self.gap, silent):.2f} s without a frame')
-    rest = check['rest']['x']
-    if pedal_flash.other_rest(now := pedal_cal.settled(self.near), rest):
-      raise self.over('rest', 'check_rest', f'{now} instead of {rest}')
+    if last:
+      raise self.over('rest', 'check_rest', f'{last} instead of {rest}')
     self.data['result'] = {'gain': self.data['fit']['gain'], 'stock': self.data['stock'], 'check': check}
     return 'done'
+
+  def settle(self, rest):
+    """Until it has been at rest for a while, up to its newest frame. Returns what it gave last if it never was."""
+    near, calm, end = deque(maxlen=pedal_cal.NEAR), None, time.monotonic() + pedal_flash.REST_S + pedal_flash.REST_HOLD_S
+    while calm is None or self.pedal_at - calm < pedal_flash.REST_HOLD_S:
+      if time.monotonic() > end:
+        return near[-1] if near else self.pair
+      self.alive()
+      for when, *pair in self.look(self.eyes.frames(READ_S).result()):
+        near.append(pair)
+        calm = (when if calm is None else calm) if pedal_flash.resting(near, rest) else None
+      self.in_park()
+      self.same_car()
 
   def do_codes(self):
     """Unplugging and flashing left codes of the accelerator, and their warning light: they go. The others would go with them, so

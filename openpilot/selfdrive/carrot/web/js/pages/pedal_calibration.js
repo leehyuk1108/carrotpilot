@@ -265,6 +265,12 @@ function renderPedalCal() {
   }
 }
 
+/* What it is doing, null when nobody can tell. */
+async function askPedalCal() {
+  const value = await pedalCalAnswer(getJson(PEDAL_CAL_API)).catch(() => null);
+  return typeof value?.step === "string" && Number.isInteger(value.turn) ? value : null;
+}
+
 /* A comma that lost its power does not even refuse. */
 function pedalCalAnswer(answer) {
   return Promise.race([answer, new Promise((_, reject) => setTimeout(() => reject(new Error("no answer")), PEDAL_CAL_ANSWER_MS))]);
@@ -276,7 +282,7 @@ async function refreshPedalCal() {
   if (!dialog?.open || pedalCal.loading) return;
   pedalCal.loading = true;
   const { round } = pedalCal;
-  const value = await pedalCalAnswer(getJson(PEDAL_CAL_API)).catch(() => null);
+  const value = await askPedalCal();
   if (round !== pedalCal.round) return;   // it was opened again or something was pressed meanwhile: that is how it was before
   pedalCal.loading = false;
   if (!value) pedalCal.lost += 1;
@@ -303,7 +309,7 @@ async function actPedalCal(action, more = {}, turn = pedalCal.value.turn) {
     begun = answer?.ok === true;
   } catch (error) {
     const code = error.payload?.code || "unexpected";
-    begun = Boolean(error.payload?.code) && code !== "step";   // refused: it can be pressed again, and what was chosen still is
+    begun = ["running", "backup", "storage"].includes(code);   // refused: it can be pressed again, and what was chosen still is
     unsure = !error.payload || code === "step";   // nobody answered, or it went on meanwhile: the next look shows it
     if (!unsure && pedalCal.asked === asked) failure = code;
   }
@@ -329,7 +335,7 @@ async function openPedalCal() {
   const round = pedalCal.round + 1;
   Object.assign(pedalCal, { failure: "", asked: null, loading: false, round, step: "", lost: 0 });
   if (pedalCal.acting) await pedalCal.posting;   // what was pressed before counts first
-  const value = await pedalCalAnswer(getJson(PEDAL_CAL_API)).catch(() => null);
+  const value = await askPedalCal();
   if (round !== pedalCal.round) return false;
   if (!value) return null;
   pedalCal.value = value.step === "done" ? { ...value, step: "intro", index: 0 } : value;
