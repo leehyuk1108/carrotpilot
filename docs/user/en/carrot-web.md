@@ -421,6 +421,32 @@ Under **Tools → Driving model → Jetson**, choose the model the Jetson runs.
 - An update of the Jetson, heat and a lost link each have their own state. When the Jetson cannot be used, the internal model drives.
 - A Jetson from before V3 keeps the model it has, and it cannot be changed here.
 
+### Following the navigation route (NOO)
+
+A navigation model also sees the route of the phone's navigation and steers through intersections along it. In Korea this needs all four of these.
+
+1. **A navigation model.** For a Jetson choose one of the "Takes the navigation route" group under **Tools → Driving model → Jetson** (N16 Nav, N16 KR v8, N16 KR T6w5 (v9), LS2 Nav v2 A0), for an eGPU choose N16 Nav. The internal models and all others take no route.
+2. **The navigation input.** Under **Settings → Connected devices → Navigation & Navdy → Navigation Input** choose `Bluetooth` (phone only) or `Navdy HUD`. Reboot if it was the network. For pairing see [the Bluetooth navigation input](settings.md).
+3. **The phone apps.** From apps.hyuklee.cc, under the Bluetooth navigation, install the bridge and the app you use, TMAP or Naver Map, **from 2026-12-25 or later**. Older ones send the turn guidance but not the route for the model. Install them over the old ones.
+4. **The road map of Korea.** Press **Download** in the "Road map of Korea" card under **Tools → Map search**. It is about 82 MB, once. A comma set to Korean, or with Bluetooth or Navdy HUD as its navigation input, gets it by itself on unmetered Wi-Fi while parked, once a navigation model is chosen or an eGPU was used. Mobile data is used only after asking. A broken download goes on where it stopped, and one you asked for goes on slowly while driving.
+
+Then start guidance to a destination on the phone and engage openpilot. Safe-driving mode without a destination has no route.
+
+**The badge** appears on the comma's screen while openpilot steers: at the lower right on a comma 4; on a comma 3X above the NAV badge with New UI and at the upper right on the standard screen.
+
+- Green `NOO`: the model has the next turn of the route.
+- Blinking orange `NOO`: it is making a turn of the route within 35 m.
+- No badge: the model has no route. Choose the way yourself as usual.
+
+**When it does not work,** the upper card under **Tools → Map search** names what is missing.
+
+- "Current model does not support N16 navigation input" or "Navigation model inactive": the model of step 1 is not driving.
+- "Complete route unavailable": check that the phone is guiding and that the app is the one of step 3. A very long route of more than 8,192 points cannot be sent.
+- "Current turn guidance unavailable" or "Route guidance expired": the phone's guidance stopped for more than 2 seconds. It resumes by itself.
+- "Map data unavailable": the map of step 4 is missing or does not cover this place.
+
+**Please note.** This is an experimental driver assistance feature. Keep your hands on the wheel and your eyes on the road, and take over at once when it goes the wrong way. Signals, the choice of lane and pedestrians are up to the driver. In our test drive on December 22 left turns followed the route, but right turns did not work well. The Bluetooth apps pass only left, right and straight on to the model, not U-turns or roundabouts. The map is made from OpenStreetMap data (© OpenStreetMap contributors, ODbL) of 2026-12-22, so newer roads are missing.
+
 ### Checking the Jetson connection (address, temperature, display, SSH)
 
 **Tools → Jetson → Jetson connection** lists the link, device, temperature, address, shared internet, display and SSH in one place. Only a comma that has had a Jetson shows it.
@@ -537,7 +563,7 @@ With a paired Jetson, **Tools → Jetson** shows an update row. A comma update a
 - `Web Settings`: configure the Drive layout, video, HUD, AR, and other web-only display options.
 - `Info`: view and copy the device type, branch, commit, identifiers, and network information.
 - `Bluetooth` (remotes and phones): Bluetooth remote mappings, and pairing a phone for the Bluetooth navigation link (Navigation Input `Bluetooth`) that reads phone navigation without a Navdy. See [Bluetooth navigation input in the settings guide](settings.md) for the pairing steps.
-- `Map search`
+- `Map search`: find a destination, download the road map of Korea for the navigation models, and see whether the route reaches the model. See [Following the navigation route](#following-the-navigation-route-noo).
 - `Theme`: `Automatic (follow the phone)`, `Light` or `Dark`. The choice is saved in that browser only, so a phone and a PC can differ. Drive and Terminal always stay dark.
 
 ### Update

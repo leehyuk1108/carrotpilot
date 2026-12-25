@@ -1368,6 +1368,7 @@ window.CarrotTranslations.register("ko", {
     jetson_model_update_failed_detail: "젯슨 업데이트를 끝내지 못했습니다. 잠시 뒤 스스로 다시 시도합니다.",
     jetson_model_nav: "내비 경로 입력 지원",
     jetson_model_no_nav: "내비 경로 입력 없음",
+    jetson_model_road_map: "이 모델이 내비 경로를 보려면 한국 도로 지도가 필요합니다. 도구 › 지도 검색에서 받아 주세요.",
     jetson_model_size: "{size} MB",
     jetson_model_at_once: "젯슨에 있어 바로 전환",
     jetson_model_first_download: "처음 한 번 내려받고 변환",

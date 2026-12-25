@@ -1370,6 +1370,7 @@ window.CarrotTranslations.register("en", {
     jetson_model_update_failed_detail: "The Jetson update did not finish. It tries again by itself shortly.",
     jetson_model_nav: "Takes the navigation route",
     jetson_model_no_nav: "No navigation route",
+    jetson_model_road_map: "To see the navigation route this model needs the road map of Korea. Download it under Tools › Map search.",
     jetson_model_size: "{size} MB",
     jetson_model_at_once: "on the Jetson, switches at once",
     jetson_model_first_download: "downloaded and converted the first time",

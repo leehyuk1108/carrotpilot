@@ -101,6 +101,7 @@ function describeJetson(value, picked = "") {
   } else if (link.state === "ready" && !temperature) {
     view.state += ` · ${text("no_temperature")}`;
   }
+  if (value.road_map_missing && !view.detail && s.models.find((m) => m.sha === (s.active || s.ready || s.approved))?.nav) view.detail = text("road_map");
   return view;
 }
 

@@ -166,7 +166,7 @@
       map_navigation_source: value.map_navigation_source, map_route_id: value.map_route_id,
     };
     $("current").textContent = snapshot.destination?.place_name || tr("저장된 목적지 없음", "No saved destination");
-    const source = { network: tr("네트워크", "Network"), navdy: "Navdy" }[snapshot.navigation_source] || tr("알 수 없음", "Unknown");
+    const source = { network: tr("네트워크", "Network"), navdy: tr("Navdy · 폰 블루투스", "Navdy · phone Bluetooth") }[snapshot.navigation_source] || tr("알 수 없음", "Unknown");
     const mapVerified = value.map_provenance_verified === true && routeId(value.map_route_id)
       && sourceMatches(snapshot.navigation_source, value.map_navigation_source);
     const modelVerified = value.model_provenance_verified === true && routeId(value.model_route_id)

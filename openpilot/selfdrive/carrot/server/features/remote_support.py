@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 import psutil
 from aiohttp import web
 from openpilot.common import jetson_models
+from openpilot.selfdrive.carrot.server.services import road_map
 
 ROOT = Path(__file__).resolve().parents[5]
 HELPER = ROOT / 'tools/jetlink/remote_support.py'
@@ -152,7 +153,7 @@ async def get_jetson(request):
     if tailnet and operation.get('action') not in JETSON_ACTIONS:
       operation = {'state': 'running' if operation.get('state') == 'running' else 'idle'}
     return response({**value, 'csrf': state.jetson_csrf if tailnet else state.csrf, 'operation': operation, 'ssh': state.jetson,
-                     'selection': jetson_models.web_status()})
+                     'selection': jetson_models.web_status(), 'road_map_missing': road_map.missing()})
   except Exception as error:
     return response({'ok': False, 'error': str(error)}, 503)
 

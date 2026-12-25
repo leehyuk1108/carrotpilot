@@ -1305,6 +1305,7 @@ window.CarrotTranslations.register("zh", {
     jetson_model_update_failed_detail: "Jetson 更新未完成，稍后会自动重试。",
     jetson_model_nav: "支持导航路线输入",
     jetson_model_no_nav: "无导航路线输入",
+    jetson_model_road_map: "此模型需要韩国道路地图才能查看导航路线。请在工具 › 地图搜索中下载。",
     jetson_model_size: "{size} MB",
     jetson_model_at_once: "已在 Jetson 上，可立即切换",
     jetson_model_first_download: "首次需下载并转换",

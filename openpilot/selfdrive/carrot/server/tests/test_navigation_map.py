@@ -597,3 +597,68 @@ def test_the_map_follows_what_carrot_serv_reads_until_its_restart(feature, tmp_p
   feature.values['CarrotNaviSource'] = 2
   started.write_text('0')
   assert feature.navigation_source() == 'network' and feature.destination_write_error() is None
+
+
+class FakeRoadMap:
+  def __init__(self):
+    self.calls = []
+
+  def status(self):
+    return {'state': 'missing', 'calls': len(self.calls)}
+
+  def ask(self, mobile):
+    self.calls.append(('ask', mobile))
+
+  def cancel(self):
+    self.calls.append(('cancel',))
+
+
+def test_road_map_requests(feature, monkeypatch):
+  fake = FakeRoadMap()
+  monkeypatch.setattr(feature, 'ROAD_MAP', fake)
+  url = '/api/navigation/road-map'
+  async def run():
+    async with client_for(feature) as client:
+      response = await client.get(url)
+      assert (await response.json())['state'] == 'missing' and response.headers['Cache-Control'] == 'no-store'
+      assert (await client.post(url)).status == 200
+      assert (await client.post(url, json={'mobile': True})).status == 200
+      assert (await client.delete(url)).status == 200
+      assert fake.calls == [('ask', False), ('ask', True), ('cancel',)]
+      for body in ('{"mobile": 1}', '{"mobile": "yes"}', '[]', 'null', '{'):
+        assert (await client.post(url, data=body, headers={'Content-Type': 'application/json'})).status == 400, body
+      for method in ('GET', 'POST', 'DELETE'):
+        for headers in ({'Origin': 'https://elsewhere.example'}, {'Sec-Fetch-Site': 'cross-site'}):
+          assert (await client.request(method, url, headers=headers)).status == 403
+      assert len(fake.calls) == 3
+  asyncio.run(run())
+
+
+def test_road_map_comes_by_itself_only_for_a_navigation_model_in_korea(monkeypatch, tmp_path):
+  from openpilot.selfdrive.carrot.server.services import road_map
+  models = road_map.jetson_models
+  nav, other = (next(sha for sha, m in models.MODELS.items() if bool(m['nav']) is wanted) for wanted in (True, False))
+  values, chosen = {'LanguageSetting': 'main_ko'}, {}
+  monkeypatch.setattr(road_map, 'get_param_value', lambda key, default: values.get(key, default))
+  monkeypatch.setattr(models, 'read', lambda slot: chosen.get(slot))
+  monkeypatch.setattr(models.jetlink_status, 'MODEL_STATUS', tmp_path / 'model.json')
+  assert not road_map.automatic()
+  chosen['approved'] = {'sha': other}
+  assert not road_map.automatic()
+  chosen['requested'] = {'sha': nav}
+  assert road_map.automatic()
+  values['LanguageSetting'] = 'en'  # the default, which many keep
+  assert not road_map.automatic()
+  for source in (1, '2'):
+    values['CarrotNaviSource'] = source
+    assert road_map.automatic()
+  values['CarrotNaviSource'] = 0
+  assert not road_map.automatic()
+  chosen.clear()
+  values.update(LanguageSetting='main_ko', UsbGpuHardwareSeen=True)
+  assert road_map.automatic()
+  values['UsbGpuHardwareSeen'] = False
+  (tmp_path / 'model.json').write_text('[]')
+  assert not road_map.automatic()
+  (tmp_path / 'model.json').write_text('{"nav_model": true}')
+  assert road_map.automatic()

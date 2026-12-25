@@ -15,6 +15,7 @@ from openpilot.selfdrive.navigation import preview as nav_preview
 
 from ..config import WEB_DIR
 from ..services.params import get_param_value, set_param_value
+from ..services.road_map import ROAD_MAP
 
 MAX_RESPONSE = 1024 * 1024
 MAX_DESTINATION = 4096
@@ -377,6 +378,36 @@ async def preview(request):
   return web.Response(status=204, headers={**headers, 'X-Nav-Map-Status': reason})
 
 
+async def road_map(request):
+  same_origin(request)
+  return reply(await asyncio.to_thread(ROAD_MAP.status))
+
+
+async def get_road_map(request):
+  same_origin(request)
+  try:
+    body = await request.json() if request.can_read_body else {}
+    mobile = body.get('mobile', False)
+    if type(mobile) is not bool:
+      raise ValueError('invalid request')
+  except (ValueError, AttributeError):
+    return reply({'error': 'Invalid request.'}, 400)
+  try:
+    await asyncio.to_thread(ROAD_MAP.ask, mobile)
+  except OSError:
+    return reply({'error': 'Could not save the request.'}, 503)
+  return reply(await asyncio.to_thread(ROAD_MAP.status))
+
+
+async def cancel_road_map(request):
+  same_origin(request)
+  try:
+    await asyncio.to_thread(ROAD_MAP.cancel)
+  except OSError:
+    return reply({'error': 'Could not cancel the request.'}, 503)
+  return reply(await asyncio.to_thread(ROAD_MAP.status))
+
+
 def register(app):
   app[SEARCH_STATE] = SearchState()
   app.router.add_get('/navigation', page)
@@ -385,3 +416,6 @@ def register(app):
   app.router.add_post('/api/navigation/destination', set_destination)
   app.router.add_delete('/api/navigation/destination', clear_destination)
   app.router.add_get('/api/navigation/map.png', preview)
+  app.router.add_get('/api/navigation/road-map', road_map)
+  app.router.add_post('/api/navigation/road-map', get_road_map)
+  app.router.add_delete('/api/navigation/road-map', cancel_road_map)

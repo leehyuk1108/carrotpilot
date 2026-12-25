@@ -41,6 +41,13 @@
     #pipelineStatus { color: var(--md-warning); font-weight: 650; }
     #pipelineStatus[data-ready="true"] { color: var(--md-success); }
     .pipeline p { margin-bottom: 0; }
+    .road-map { margin-bottom: 12px; padding: 14px 18px; }
+    .road-map h2 { font-size: 16px; }
+    .road-map-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+    .road-map-actions:not(:empty) { margin-top: 12px; }
+    .road-map-actions button.is-main { background: var(--md-on-surface); color: var(--md-surface-cont); }
+    .road-map-progress { height: 6px; margin-top: 12px; border-radius: 999px; background: var(--c-fill); overflow: hidden; }
+    .road-map-progress div { width: 0; height: 100%; border-radius: inherit; background: var(--md-on-surface); }
     .layout { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 12px; align-items: start; }
     section { min-width: 0; padding: 18px; }
     form { display: flex; gap: 8px; margin-top: 14px; }
@@ -77,6 +84,13 @@
       <div><dt>Mapbox Public key</dt><dd><span id="keyStatus">Checking</span><a id="keySettings" href="/?navigation_settings=mapbox">Key settings</a></dd></div>
     </dl>
     <div class="pipeline" role="status" aria-live="polite"><div id="pipelineStatus">Checking navigation input</div><p id="pipelineReason" class="muted">Camera inference is independent of this optional navigation input.</p></div>
+    <section id="roadMap" class="road-map" aria-labelledby="roadMapTitle" hidden>
+      <div class="section-heading"><h2 id="roadMapTitle">Road map of Korea</h2><span id="roadMapState" class="muted" role="status"></span></div>
+      <div id="roadMapProgress" class="road-map-progress" hidden><div id="roadMapBar"></div></div>
+      <p id="roadMapDetail" class="muted"></p>
+      <div id="roadMapActions" class="road-map-actions"></div>
+      <p class="attribution">&copy; <a href="https://www.openstreetmap.org/copyright" rel="noreferrer">OpenStreetMap contributors</a> (ODbL)</p>
+    </section>
     <div class="layout">
       <section aria-labelledby="searchTitle">
         <h2 id="searchTitle">Find a destination</h2>
@@ -94,5 +108,6 @@
     <noscript>JavaScript is required for destination search and status.</noscript>
   </main>
   <script src="/js/pages/navigation_map.js" defer></script>
+  <script src="/js/pages/road_map.js" defer></script>
 </body>
 </html>
