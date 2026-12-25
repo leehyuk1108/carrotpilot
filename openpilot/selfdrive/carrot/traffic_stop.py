@@ -104,8 +104,9 @@ class StandingLeadStop:
   The signal stop stays as it is, with its own stop point. Only the obstacle the plan stops behind is moved up to where that
   car stood, never nearer than it was, so nothing changes hands when the lead is lost, drives off or comes back. That place is
   taken once for each stop, while still driving up to it, and is a place on the road: it only comes nearer, also when the car
-  there creeps on (Codex review AC1), another one is seen (AC2, AD2) or a nearer one comes and goes (AD1). The car still aims
-  short of the model's end (AC4, AD3): without this rule it stops a car's distance (StopDistanceCarrot) before it. A car further
+  there creeps on (Codex review AC1), another one is seen (AC2, AD2, AE2) or a nearer one comes and goes (AD1). The car still
+  aims well short of the model's end (AC4, AD3, AE3), which can come nearer on the way: without this rule it stops a car's
+  distance (StopDistanceCarrot) before it. A stop almost made or braked hard is left alone (AE1). A car further
   past the end may stand beyond the stop line or the crossing. The model must see it and the plan follow it (radarState),
   the same one all the time."""
   PROBABILITY_MIN = 0.9
@@ -113,8 +114,12 @@ class StandingLeadStop:
   MAX_GAP = 9.0  # m from the model's end to the lead, both from the camera
   DISTANCE_MAX = 50.0  # m, further away the model's end still moves by more than the gap, and the plan eases the stop in
   CONFIRM_FRAMES = 5
+  CONFIRM_SPEED_MIN = 5.0  # m/s, slower the stop has too little road left to be moved (AE1)
+  CONFIRM_DECEL_MAX = 2.0  # m/s^2, a stop that already has to brake harder is left alone
+  CONFIRM_STEP_MAX = 2.0  # m a standing car may be off the place it was seen at a frame before, else it is another one (AE2)
   SPEED_MIN = 3.0  # m/s, slower the stop is as good as made, and moving it would let the brake go
-  END_MARGIN = 1.0  # m, how far before the model's end the car aims to stop at the latest
+  END_MARGIN = 2.5  # m, how far before the model's end the car aims to stop at the latest: the plan runs 0.6-0.9 m past its aim, and
+  # the end can still come nearer (by up to 0.9 m below 3 m/s in six of the user's stops, AE3)
   END_LAG = 0.4  # s the filtered end is behind (update_stop_dist: median of 3, mean of 15, at 20 Hz)
   FIRM_DECEL = 1.0  # m/s^2, the plan brakes later than a stop that needs more than this, and ends further on than aimed
   FIRM_MARGIN = 2.0  # m more before the model's end for each m/s^2 above that
@@ -122,6 +127,7 @@ class StandingLeadStop:
   def __init__(self):
     self._count = 0
     self._track = None
+    self._last = 0.0  # m to the car in the last frame
     self._ends = deque(maxlen=3)  # m to the model's end in the last frames: one alone can be 3-10 m off
     self._seen = np.inf  # m to the nearest place the car was seen at while it is being confirmed
     self._place = None  # m to the obstacle for the plan, as radarState has it; None: no car confirmed in this stop, 0: passed
@@ -132,16 +138,21 @@ class StandingLeadStop:
     follow_distance: m the plan keeps to a standing car at this speed, stop_distance: the same once stopped."""
     self._ends.append(float(model.position.x[31]))
     self._seen -= v_ego * dt
+    self._last -= v_ego * dt
     if not stopping:
       self._place = None
     elif self._place is not None:
       self._place -= v_ego * dt
+    # The filtered end is behind, and the last frames' one alone can be off: the nearer of the two (AD3)
+    end = min(end - v_ego * self.END_LAG, float(np.median(self._ends)) - v_ego * dt)
+    decel = v_ego ** 2 / (2.0 * max(end, 0.1))  # m/s^2 to stop there
     lead = radar_state.leadOne
-    ready = stopping and red and lead.status and v_ego >= self.SPEED_MIN and self._standing_at_stop(model, lead)
+    easy = v_ego >= self.CONFIRM_SPEED_MIN and decel <= self.CONFIRM_DECEL_MAX
+    ready = stopping and red and lead.status and easy and self._standing_at_stop(model, lead)
     track = (lead.radar, lead.radarTrackId) if ready else None  # a lead only the camera sees has no number
-    if track is None or track != self._track:
+    if track is None or track != self._track or abs(lead.dRel - self._last) > self.CONFIRM_STEP_MAX:
       self._count, self._seen = 0, np.inf
-    self._track = track
+    self._track, self._last = track, float(lead.dRel)
     if ready:
       self._count += 1
       self._seen = min(self._seen, float(lead.dRel))
@@ -149,17 +160,11 @@ class StandingLeadStop:
         self._place = self._seen
     if self._place is not None:
       # Any car the plan sees nearer than that place moves it there for good, standing or not and at any speed (AD1)
+      firm = self.FIRM_MARGIN * max(0.0, decel - self.FIRM_DECEL) if v_ego >= self.SPEED_MIN else 0.0
       nearest = min((float(one.dRel) for one in (lead, radar_state.leadTwo) if one.status), default=np.inf)
-      self._place = max(0.0, min(self._place, nearest, self._latest(v_ego, end, dt) + stop_distance))
+      self._place = max(0.0, min(self._place, nearest, end - self.END_MARGIN - firm + stop_distance))
       if v_ego < self.SPEED_MIN:  # nearly there: the car may glide up to that place, but not let the brake go or speed up for it
         self._place = min(self._place, follow_distance)
-
-  def _latest(self, v_ego: float, end: float, dt: float) -> float:
-    """m to where the car may aim to stop at the latest: short of the model's end, both the filtered one and the median of the
-    last three frames, for when the model has just moved it nearer (AD3)."""
-    end = min(end - v_ego * self.END_LAG, float(np.median(self._ends)) - v_ego * dt)
-    decel = v_ego ** 2 / (2.0 * max(end, 0.1)) if v_ego >= self.SPEED_MIN else 0.0
-    return end - self.END_MARGIN - self.FIRM_MARGIN * max(0.0, decel - self.FIRM_DECEL)
 
   def stop_distance(self, stop_distance: float, configured_adjust: float, model_lead_offset: float) -> float:
     """m to the stop point for the plan, which adds its own adjustment to it."""
