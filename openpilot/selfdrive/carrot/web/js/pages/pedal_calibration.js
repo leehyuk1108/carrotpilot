@@ -130,8 +130,10 @@ function pedalCalView(value, failure = "", lost = false) {
     return view;
   }
   if (step === "measure" && value.back) view.text = pedalCalText(`measure_${value.back}`);
+  const back = step === "power_pedal" && value.restore;   // its button flashes
+  if (back) view.text = pedalCalText("restore_text", "", { date: pedalDate(value.restore) });
   const go = step === "measure" ? "write" : "next";
-  view.next = pedalCalText(confirm ? (step === "measure" ? "write" : "ready") : "again_button");
+  view.next = pedalCalText(confirm ? (step === "measure" || back ? "write" : "ready") : "again_button");
   view.action = confirm ? go : "again";
   view.restart = step !== "power";
   if (view.scene === "unplug" || view.scene === "refit") {
@@ -300,7 +302,7 @@ async function openPedalCal() {
 }
 
 async function restorePedalCal(kept, date) {
-  const lines = [pedalText("kept_confirm", "Flashes the firmware made on {date} again.", { date }), pedalText("kept_steps", "Then you press the accelerator a few times to see that it still matches the car's own. Do not drive before that is done."),
+  const lines = [pedalText("kept_confirm", "Flashes the firmware made on {date} again.", { date }), pedalErased(), pedalText("kept_steps", "Then you press the accelerator a few times to see that it still matches the car's own. Do not drive before that is done."),
     pedalText("kept_same", "Only for the pedal it was made for, in this car.")];
   if (!await appConfirm(lines.join("\n\n"), { title: pedalText("kept_restore", "Put back"), confirmLabel: pedalText("kept_restore", "Put back") })) return;
   await openPedalCal();

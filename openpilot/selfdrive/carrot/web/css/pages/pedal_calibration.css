@@ -4,7 +4,7 @@
 #pageTools .pedal-cal__kept { width: 100%; margin: 0; padding: 0; list-style: none; }
 #pageTools .pedal-cal__kept li { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; }
 #pageTools .pedal-cal__kept li + li { margin-top: 8px; }
-#pageTools .pedal-cal__kept em { color: var(--tl-ink3); font-style: normal; }
+#pageTools .pedal-cal__kept em { display: block; color: var(--tl-ink3); font-size: 13px; font-style: normal; }
 
 .pedal-cal {
   --pc-ink: var(--md-on-surface);

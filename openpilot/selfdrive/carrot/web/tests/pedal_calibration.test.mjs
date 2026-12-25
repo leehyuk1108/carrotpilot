@@ -45,6 +45,8 @@ function page(reply, { language = "ko", accept = true } = {}) {
   });
   context.appConfirm = async (message) => { log.confirms.push(message); return accept; };
   context.pedalText = (key, fallback, vars) => context.getUIText(`pedal_${key}`, fallback, vars);
+  context.pedalErased = () => "erased";
+  context.pedalDate = (at) => `date ${at}`;
   vm.runInContext(read("js/pages/pedal_calibration.js"), context);
   const settle = async () => { for (let i = 0; i < 20; i++) await null; };
   const open = async () => { await element("btnPedalCal").onclick(); await settle(); };
@@ -260,7 +262,7 @@ test("the end says to drive off gently, and the warning is gone", async () => {
 test("before the erase it says what can be put back", async () => {
   const ui = page(at("measure"));
   await ui.open();
-  for (const [back, words] of [["", /되돌릴 수 없어요/], ["verified", /검증된 펌웨어를 다시 구우면/], ["kept", /콤마에 보관돼 있어요/]]) {
+  for (const [back, words] of [["", /되돌릴 수 없어요/], ["verified", /검증된 펌웨어를 다시 구우면/], ["kept", /마지막으로 구운 것은 보관돼/]]) {
     await ui.show(at("measure", { back }));
     assert.match(ui.text("pedalCalText"), words);
     assert.match(ui.text("pedalCalText"), /주행하지 마세요/);
@@ -274,15 +276,16 @@ test("putting one back asks first, and then shows only the steps that are left",
   const ui = page({ ...BASE, step: "done" });
   await ui.context.restorePedalCal("ab", "어제");
   await ui.settle();
-  assert.match(ui.log.confirms[0], /^어제에 이 차에 맞춰 만든[^]*주행하지 마세요/);
+  assert.match(ui.log.confirms[0], /^어제에 이 차에 맞춰 만든[^]*erased[^]*바닥까지[^]*주행하지 마세요/);
   assert.deepEqual(ui.log.posts, [["/api/pedal/calibration", "token", { action: "restore", turn: 41, kept: "ab" }]]);
   const RESTORE = ["power_pedal", "fitted", ...STEPS.slice(-4)];
   assert.match(SERVER, /^RESTORE = \('power_pedal', 'fitted', \*STEPS\[-4:\]\)/m);
   assert.equal(vm.runInContext("PEDAL_CAL_RESTORE.reduce((sum, [, size]) => sum + size, 0)", ui.context), RESTORE.length);
-  await ui.show({ ...BASE, step: "power_pedal", index: 1, total: 6, restore: true, confirm: true });
-  assert.deepEqual([ui.text("pedalCalTitle"), ui.text("pedalCalGroup"), ui.text("pedalCalCount")], ["시동은 끄고 전원만 켜세요", "콤마 페달 연결", "1 / 6 단계"]);
-  await ui.show({ ...BASE, step: "fitted", index: 2, total: 6, restore: true, busy: true, phase: "flash" });
+  await ui.show({ ...BASE, step: "power_pedal", index: 1, total: 6, restore: 5, confirm: true });
+  assert.deepEqual([ui.text("pedalCalTitle"), ui.text("pedalCalGroup"), ui.text("pedalCalCount"), ui.text("btnPedalCalNext")], ["시동은 끄고 전원만 켜세요", "콤마 페달 연결", "1 / 6 단계", "굽기"]);
+  assert.match(ui.text("pedalCalText"), /date 5에 만든 펌웨어를 구워요.*지워져요/);      // also when it is opened again later
+  await ui.show({ ...BASE, step: "fitted", index: 2, total: 6, restore: 5, busy: true, phase: "flash" });
   assert.equal(ui.text("pedalCalGroup"), "펌웨어 굽기");
-  await ui.show({ ...BASE, step: "check_full", index: 5, total: 6, restore: true, busy: true, phase: "hold" });
+  await ui.show({ ...BASE, step: "check_full", index: 5, total: 6, restore: 5, busy: true, phase: "hold" });
   assert.deepEqual([ui.text("pedalCalGroup"), ui.element("pedalCalBar").children.length], ["잘 되는지 확인", 6]);
 });

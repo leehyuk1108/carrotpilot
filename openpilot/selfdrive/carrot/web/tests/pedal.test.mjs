@@ -86,11 +86,11 @@ test("flashing needs the popup and sends the image that was shown", async () => 
   const made = page({ ...fitted, calibration: { step: "done", touched: false, kept: [{ name: "ab", at: 1766640000 }] }, record: { image: "fitted", state: "done", checked: true, kept: "ab" } });
   await made.settle(); made.context.togglePedal(); await made.settle();
   await made.button().onclick();
-  assert.match(made.log.confirms[0][0], /콤마에 보관돼 있어요/);
+  assert.match(made.log.confirms[0][0], /마지막으로 구운 것은 .*보관돼 있어요/);
   const same = page({ ...fitted, record: { image: "bolt-2022", state: "done" } });
   await same.settle(); same.context.togglePedal(); await same.settle();
   await same.button().onclick();
-  assert.doesNotMatch(same.log.confirms[0][0], /보관/);
+  assert.match(same.log.confirms[0][0], /검증된 펌웨어는 언제든/);
 });
 
 test("no flashing with the car off, while driving, or without firmware for the car", async () => {
@@ -156,13 +156,13 @@ test("a car with a verified firmware offers both, and what was made before", asy
   const put = [];
   both.context.restorePedalCal = (...call) => put.push(call);
   await both.settle(); both.context.togglePedal(); await both.settle();
-  assert.equal(both.element("pedalSub").textContent, "이 차에 맞춘 펌웨어가 들어 있어요");
+  assert.equal(both.element("pedalSub").textContent, "이 차에 맞춘 펌웨어를 구웠어요");
   assert.equal(both.element("pedalCalRow").hidden, false);
   assert.equal(both.element("btnPedalCal").textContent, "다시 캘리브레이션하기");
   const buttons = both.element("pedalPanel").all().filter((item) => item.onclick);
-  assert.deepEqual(buttons.map((item) => item.textContent), ["펌웨어 굽기", "되돌리기"]);
-  assert.equal((both.element("pedalPanel").words().match(/지금 들어 있어요/g) || []).length, 1);
-  buttons[1].onclick();
+  assert.deepEqual(buttons.map((item) => item.textContent), ["펌웨어 굽기", "되돌리기", "되돌리기"]);      // nobody can read what is on it: even the last one
+  assert.equal((both.element("pedalPanel").words().match(/마지막으로 구웠어요/g) || []).length, 1);
+  buttons[2].onclick();
   assert.equal(put[0][0], "aa");
   const later = page({ ...fitted, calibration: { step: "done", touched: false, kept }, record: { image: "bolt-2022", state: "done" } });      // the verified one came after it
   await later.settle(); later.context.togglePedal(); await later.settle();

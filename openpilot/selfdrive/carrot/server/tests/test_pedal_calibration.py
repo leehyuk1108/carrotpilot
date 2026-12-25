@@ -739,10 +739,10 @@ def test_what_was_made_before_can_be_put_back(monkeypatch):
   assert runner.act('restore', kept='nothing') == 'backup' and runner.view()['step'] == 'done'
   assert runner.act('restore', kept=made['name']) == ''
   view = runner.view()
-  assert (view['step'], view['index'], view['total'], view['confirm'], view['restore']) == ('power_pedal', 1, 6, True, True)
+  assert (view['step'], view['index'], view['total'], view['confirm'], view['restore']) == ('power_pedal', 1, 6, True, made['at'])
   view, seen = go(car, runner)
   assert seen == [*cal.RESTORE, 'done'] and car.flashed == ['fitted'] and not view['touched'], view
-  assert [list(table) for table in car.tables] == tables and pedal_cal.session()['fit'] == was['fit']
+  assert [list(table) for table in car.tables] == tables and pedal_cal.session()['fit'] == made['fit'] == {**was['fit'], 'rest': max(was['check']['rest']['x'])}
   record = pedal_flash.read(pedal_flash.RECORD)
   assert record['checked'] and record['kept'] == made['name'] and [value['name'] for value in pedal_flash.kept()] == [made['name']]
 
@@ -755,7 +755,7 @@ def test_put_back_onto_another_pedal_it_is_found_out(monkeypatch):
   assert view['error']['again'] == 'measure' and view['touched'] and not pedal_flash.read(pedal_flash.RECORD).get('checked'), view
   assert runner.act('again') == ''      # it is measured: the stock pedal is known
   view = runner.view()
-  assert (view['step'], view['index'], view['total'], view['restore']) == ('measure', 12, 20, False)
+  assert (view['step'], view['index'], view['total'], view['restore']) == ('measure', 12, 20, None)
   view, _ = go(car, runner)
   assert view['error']['code'] == 'new_pedal' and view['touched']
   assert runner.act('again') == ''
@@ -806,12 +806,76 @@ def test_the_verified_one_flashed_in_between_is_not_taken_for_the_fitted_one(mon
   assert car.flashed == (['fitted'] if restore else ['measure', 'fitted']) and pedal_flash.read(pedal_flash.RECORD)['kept']
 
 
-def test_a_new_start_keeps_what_was_finished_before(monkeypatch):
+@pytest.mark.parametrize('depth', (.89, 1.))
+def test_a_pedal_that_makes_more_of_the_same_is_found_out_however_deep_it_is_pressed(monkeypatch, depth):
+  """What comes in is as on the pedal it was made for, what goes out is not. (Codex)"""
+  car, runner, made = finished(monkeypatch, vin=b'GNEV0000N0000000', gain=1.)
+  car.out, car.shift = 1.12, (.01 - 6 / 51, -.012 - 3 / 51)
+  assert runner.act('restore', kept=made['name']) == ''
+  view, _ = go(car, runner, change=lambda view: setattr(car, 'target', depth) if view['step'] == 'check_full' and view.get('phase') == 'hold' else None)
+  assert view['error']['code'] in ('mismatch', 'travel') and view['touched'] and not pedal_flash.read(pedal_flash.RECORD).get('checked'), view
+
+
+def test_a_kept_one_that_is_not_as_it_was_written_is_not_put_back(monkeypatch):
   car, runner, made = finished(monkeypatch)
-  for path in pedal_flash.KEPT.iterdir():      # finished before this was there
-    path.unlink()
-  assert runner.act('start') == '' and [value['name'] for value in pedal_flash.kept(made['car'])] == [made['name']]
-  assert runner.view()['step'] == 'power'
+  path = pedal_flash.KEPT / f"{made['name']}.json"
+  for spoil in (lambda value: value['fit'].update(top=value['fit']['top'] + 1000), lambda value: value['fit']['tables'][0].__setitem__(35, 5),
+                lambda value: value['stock']['full'].update(high=200.), lambda value: value.pop('at'), lambda value: value.pop('fit'),
+                lambda value: value.update(name='0' * 16), lambda value: value.update(low_first=not value['low_first'])):
+    value = json.loads(json.dumps(made))
+    spoil(value)
+    pedal_flash.write(path, value)
+    assert pedal_flash.kept() == [] and runner.view()['step'] == 'done' and runner.act('restore', kept=made['name']) == 'backup'
+  path.write_text('{')
+  assert pedal_flash.kept() == []
+  pedal_flash.write(path, made)
+  assert pedal_flash.kept() == [made]
+
+
+def test_a_flash_that_was_asked_for_meanwhile_is_not_called_compared(monkeypatch):
+  car, runner, made = finished(monkeypatch, vin=b'GNEV0000N0000000', gain=1.)
+  keep, unfinished = pedal_flash.keep, {'image': 'traverse-2022', 'state': 'unfinished', 'car': made['car']}
+  monkeypatch.setattr(pedal_flash, 'keep', lambda session: (pedal_flash.write(pedal_flash.RECORD, unfinished), keep(session))[1])
+  assert runner.act('start') == '' and go(car, runner)[0]['error']['code'] == 'same'      # it fits: whether it is off is asked
+  assert runner.act('again') == ''
+  view, _ = go(car, runner)
+  assert (view['step'], view['error']['code'], view['touched']) == ('check_half', 'lost', True)
+  assert pedal_flash.read(pedal_flash.RECORD) == unfinished
+  was = {'image': 'fitted', 'state': 'done', 'car': made['car']}
+  pedal_flash.write(pedal_flash.RECORD, was)
+  pedal_flash.write(pedal_flash.REQUEST, {'id': 'x', 't': time.monotonic()})
+  assert not pedal_flash.compared(was, 'x') and pedal_flash.read(pedal_flash.RECORD) == was      # asked for, not begun
+  pedal_flash.REQUEST.unlink()
+  assert pedal_flash.compared(was, 'x') and pedal_flash.read(pedal_flash.RECORD) == {**was, 'checked': True, 'kept': 'x'}
+
+
+def test_what_could_not_be_kept_is_not_finished(monkeypatch):
+  car, runner = make(monkeypatch)
+  write = pedal_flash.write
+  def full(path, *args, **kwargs):
+    if path.parent == pedal_flash.KEPT:
+      raise OSError(28, 'full')
+    write(path, *args, **kwargs)
+  monkeypatch.setattr(pedal_flash, 'write', full)
+  assert runner.act('start') == ''
+  view, _ = go(car, runner)
+  assert (view['step'], view['error']['code'], view['touched']) == ('check_half', 'unexpected', True)
+  assert not pedal_flash.read(pedal_flash.RECORD).get('checked')
+  monkeypatch.setattr(pedal_flash, 'write', write)
+  assert runner.act('again') == '' and go(car, runner)[0]['step'] == 'done' and len(pedal_flash.kept()) == 1
+
+
+def test_what_could_not_be_saved_was_not_asked_for(monkeypatch):
+  car, runner, made = finished(monkeypatch)
+  def full():
+    raise OSError(28, 'full')
+  for action, step in (('restore', 'done'), ('start', 'power_pedal')):
+    before = runner.view()
+    with monkeypatch.context() as patch:
+      patch.setattr(runner, 'save', full)
+      assert runner.act(action, before['turn'], kept=made['name']) == 'storage'
+    assert runner.view() == before and (before['step'], pedal_cal.session()['step']) == (step, step)
+    assert runner.act('restore', before['turn'], kept=made['name']) == ''
 
 
 def test_a_late_button_does_not_count_for_the_next_step(monkeypatch):

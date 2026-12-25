@@ -150,23 +150,42 @@ def unfit(session, record, car=None):
   return bool(session.get('touched') and of in (None, car) or car and car in session.get('left', ()))
 
 
+def digest(made):
+  """The name of what was kept: of everything in it that is flashed or compared."""
+  return hashlib.sha256(json.dumps([made[name] for name in ('car', 'fit', 'stock', 'low_first')], sort_keys=True).encode()).hexdigest()[:16]
+
+
 def kept(car=None):
-  """The finished calibrations of this car, or of all, the newest first."""
-  found = [value for path in KEPT.glob('*.json') if (value := read(path)) and value.get('version') == 1 and car in (None, value.get('car'))]
+  """The finished calibrations of this car, or of all, the newest first. One that is not as it was written is none."""
+  found = []
+  for path in KEPT.glob('*.json'):
+    value = read(path) or {}
+    with suppress(KeyError, TypeError):
+      if value['version'] == 1 and type(value['at']) is int and value['name'] == path.stem == digest(value) and car in (None, value['car']):
+        found.append(value)
   return sorted(found, key=lambda value: value['at'], reverse=True)
 
 
 def keep(session):
   """Notes a finished calibration, so that its firmware can be put back later. Returns its name."""
-  value = {name: session[name] for name in ('car', 'fit', 'stock')}
-  name = hashlib.sha256(json.dumps([value['car'], value['fit']['tables'], value['fit']['swap']]).encode()).hexdigest()[:12]
+  value = {'car': session['car'], 'fit': {**session['fit'], 'rest': max(session['check']['rest']['x'])}, 'stock': session['stock'],
+           'low_first': bool(session.get('low_first'))}
+  value |= {'version': 1, 'name': digest(value), 'at': int(time.time())}  # noqa: TID251 - shown as a date
   KEPT.mkdir(parents=True, exist_ok=True)
-  at = next((old['at'] for old in kept() if old['name'] == name), int(time.time()))  # noqa: TID251 - when it was made, shown as a date
-  value |= {'version': 1, 'name': name, 'at': at, 'low_first': bool(session.get('low_first'))}
-  write(KEPT / f'{name}.json', value, sync=True)
-  for old in [value for value in kept(value['car']) if value['name'] != name][KEEP - 1:]:   # the clock may be wrong
+  write(KEPT / f"{value['name']}.json", value, sync=True)
+  for old in [other for other in kept(value['car']) if other['name'] != value['name']][KEEP - 1:]:   # the clock may be wrong
     (KEPT / f"{old['name']}.json").unlink(missing_ok=True)
-  return name
+  return value['name']
+
+
+def compared(was, name):
+  """Notes that the pedal gives what the stock one does. was: the record of the flash it was compared after, which has to be the last
+  one still. name: of what was kept."""
+  with locked():
+    if request() or busy() or read(RECORD) != was:
+      return False
+    write(RECORD, {**was, 'checked': True, 'kept': name}, sync=True)
+  return True
 
 
 def load(key, session=None):

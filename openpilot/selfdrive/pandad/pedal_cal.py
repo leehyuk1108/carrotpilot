@@ -64,6 +64,7 @@ AT_REST = (-3., 2.)       # steps the board makes of the pedal at rest, over wha
 VOLT = 255 / 5            # steps
 ABOVE = 3.                # steps over the stock pedal's most, where the output stops, whatever comes in
 AT_FLOOR = -10., 3.       # steps the finished pedal may be off the stock one there
+BACK = 1.5                # steps more that it puts out at rest than when it was made: not the pedal it was made for
 DEEP = 2.5                # and that much the pedal itself may put out more. Where its output stops nobody knows how much stronger it
                           # is on the way: an unknown board, or it was not pressed as far when it was measured.
 # Only the low sensor goes further when it is shorted (255 steps, 2.3 times its most), and has to pass on as one: no press reads
@@ -291,13 +292,15 @@ def fit(stock, raw, high_first=True):
   top = (stock['full']['high'] + DEEP - out['high'][1]) / out['high'][0]
   if tables[high][-2] <= top:   # nor may the input's converter end before that, or judge() could not see a pedal that is pressed deeper
     raise CalError('output', f'{highs[1]:.0f} counts at the floor')
-  return {'tables': tables, 'swap': (high == 0) != high_first, 'high': high, 'input': round(per_volt, 1), 'known': known, 'top': round(top, 1),
+  return {'tables': tables, 'swap': (high == 0) != high_first, 'high': high, 'input': round(per_volt, 1), 'known': known, 'top': round(top, 1), 'out': out,
           'gain': round((volts(highs[1]) - volts(highs[0])) / (highs[1] - highs[0]) / out['high'][0], 3)}
 
 
 def judge(stock, now, made=None):
   """The finished pedal against the stock one, from 'rest', 'half' and 'full'. {} when it fits, else what is off and by how much.
-  made: what fit() made of it, to see in the pedal's own counts ('most') whether it ever got to where the output stops."""
+  made: what fit() made of it, to see in the pedal's own counts ('most') whether it ever got to where the output stops, and that it
+  still makes the same of them: another pedal would only show at the floor, and nobody sees whether it was pressed that far. 'rest'
+  in it is what it gave of those when it was finished, for one that is put back."""
   gain, offset = check_stock(stock)
   off = {}
   for name, limits in (('rest', AT_REST), ('full', AT_FLOOR)):
@@ -306,6 +309,13 @@ def judge(stock, now, made=None):
       off[name] = round(miss, 1)
   if made and (over := now['full']['most'] - made['top']) > 0:
     off['deep'] = round(over)
+  if made and 'rest' in made and (over := (max(now['rest']['x']) - made['rest']) * made['out']['high'][0]) > BACK:
+    off['rest'] = round(over, 1)
+  for name, (per_count, zero) in (made or {}).get('out', {}).items():
+    pick = max if name == 'high' else min
+    miss = max((value[name] - per_count * pick(value['x']) - zero for value in (now['rest'], now['half'], now['full']) if 'x' in value), key=abs, default=0.)
+    if abs(miss) > MATCH:
+      off[f'out_{name}'] = round(miss, 1)
   worst = max((now[name]['low'] - (gain * now[name]['high'] + offset) for name in ('rest', 'half', 'full')), key=abs)
   if abs(worst) > MATCH:
     off['pair'] = round(worst, 1)

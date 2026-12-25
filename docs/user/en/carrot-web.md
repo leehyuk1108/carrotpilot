@@ -561,7 +561,9 @@ Good to know:
 
 - Firmware that passed the last check is kept on the comma by itself. The opened pedal card lists it with its date, up to the last 5 for each car. Resetting the comma erases it too.
 - **Put back** flashes it again and has you press the accelerator to see that it still matches the car's own. The comma pedal stays in, and it takes 6 steps. You need the OBD scanner. Do not drive until the check is done.
-- Use it only for the pedal it was made for. With another pedal the last check says that it differs from the car's own, and you can go on to measure and fit that one.
+- Use it only for the pedal it was made for. With another pedal the last check says that it differs, and you can go on to measure and fit that one. The check needs a press to the floor: short of that, another pedal may not show and can end up a little stronger than the car's own.
+- **Flashed last** means the firmware this comma flashed most recently. The comma cannot tell whether the pedal was changed after that.
+- Firmware whose saved data is damaged is not listed.
 
 ### Jetson update
 

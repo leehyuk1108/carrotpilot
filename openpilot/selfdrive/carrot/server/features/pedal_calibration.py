@@ -209,11 +209,12 @@ class Calibration:
       return {'step': step or 'intro', 'index': steps.index(step) + 1 if step in steps else 0, 'total': len(steps),
               'confirm': step in CONFIRM, 'busy': running and not error and (step not in CONFIRM or self.go.is_set()),
               'error': error, 'touched': self.touched() or self.show.get('phase') == 'flash', 'turn': self.serial, 'codes': self.data.get('codes'),
-              'result': self.data.get('result'), 'back': self.back(), 'restore': steps is RESTORE,
+              'result': self.data.get('result'), 'back': self.back(), 'restore': (self.data.get('restore') or {}).get('at'),
               'scanner': bool(oc.saved_address(oc.ADDRESS_PATH)), **self.show}
 
   def back(self):
-    """What can be put back once the measuring firmware is on: 'kept', what is on it now, 'verified', what there is for this car, or ''."""
+    """What can be put back once the measuring firmware is on: 'kept', what this comma flashed last, 'verified', what there is for this
+    car, or ''."""
     record = pedal_flash.read(pedal_flash.RECORD) or {}
     if record.get('car') == self.data.get('car') and any(value['name'] == record.get('kept') for value in pedal_flash.kept()):
       return 'kept'
@@ -228,17 +229,17 @@ class Calibration:
         return 'step'
       if pedal_flash.busy() or pedal_flash.request() or self.go.is_set() and not self.error:
         return 'running'
-      consent = None
+      consent, before = None, (self.data, self.error, self.show, self.serial)
+      self.data = dict(self.data)
       if action in ('start', 'restore'):
         made = next((value for value in pedal_flash.kept() if value['name'] == kept), None)
         if action == 'restore' and not made:
           return 'backup'
-        if step == 'done' and self.data.get('fit') and self.data.get('car'):   # from before they were kept
-          pedal_flash.keep(self.data)
         self.data = {'version': 1, 'step': STEPS[0], 'touched': pedal_flash.unfit(self.data, pedal_flash.read(pedal_flash.RECORD)),
                      'owner': self.data.get('car') or self.data.get('owner'), 'left': self.data.get('left', [])}
         if action == 'restore':
-          self.data.update(step=RESTORE[0], restore=True, of=made['car'], **{name: made[name] for name in ('fit', 'stock', 'low_first')})
+          self.data.update(step=RESTORE[0], restore={name: made[name] for name in ('name', 'at')}, of=made['car'],
+                           **{name: made[name] for name in ('fit', 'stock', 'low_first')})
       elif action == 'again' and step in STEPS and (step not in CONFIRM or self.error and self.error.get('again')):
         begin = step if self.data.get('restore') and step == 'fitted' else AGAIN.get(step.split('_')[0], step)
         self.data['step'] = (self.error or {}).get('again') or begin
@@ -250,11 +251,16 @@ class Calibration:
         consent = set(self.data['codes'])
       elif step not in CONFIRM or action != ('write' if step == 'measure' else 'next'):   # what was on the pedal is gone after that one
         return 'step'
-      self.consent = consent
-      self.turn += 1
       self.serial += 1
       self.error, self.show = None, {}
-      self.save()
+      try:
+        self.save()
+      except OSError as error:   # after a restart it would go on with what was asked for before
+        cloudlog.warning(f'pedal calibration: {action}: {error}')
+        self.data, self.error, self.show, self.serial = before
+        return 'storage'
+      self.consent = consent
+      self.turn += 1
       if action in ('start', 'restore') or self.data['step'] != step and self.data['step'] in CONFIRM:   # its own button comes first
         self.go.clear()
         return ''
@@ -319,9 +325,13 @@ class Calibration:
             try:
               if following == 'done':
                 self.data['touched'] = False
-                pedal_flash.write(pedal_flash.RECORD, {'image': pedal_cal.FITTED, 'state': 'done', 'car': self.data['car'], 'checked': True,
-                                                       'kept': pedal_flash.keep(self.data)}, sync=True)
+                back = self.data.get('restore')
+                if not pedal_flash.compared(self.record, back['name'] if back else pedal_flash.keep(self.data)):
+                  raise self.over('lost', 'fitted' if back else 'measure')
               self.save()
+            except CalError:
+              self.data = was
+              raise
             except OSError as error:
               self.data = was
               raise CalError('unexpected', str(error)) from error
@@ -356,6 +366,7 @@ class Calibration:
 
   checked = 0.
   mine = 0
+  record = None   # of the flash that is compared
 
   def alive(self):
     if self.turn != self.mine or time.monotonic() - self.seen > IDLE_S:
@@ -885,8 +896,9 @@ class Calibration:
 
   def do_check_rest(self):
     self.certain(True)
-    if (pedal_flash.read(pedal_flash.RECORD) or {}).get('image') != pedal_cal.FITTED:   # the verified one was flashed in between
-      raise self.over('lost', 'fitted' if self.data.get('restore') else 'measure')
+    self.record = pedal_flash.read(pedal_flash.RECORD) or {}
+    if [self.record.get(name) for name in ('image', 'state', 'car')] != [pedal_cal.FITTED, 'done', self.data['car']]:
+      raise self.over('lost', 'fitted' if self.data.get('restore') else 'measure')   # the verified one was flashed in between
     self.heard, self.same = time.monotonic(), 'check'
     self.data['check'] = {}
     self.relation, self.jump = pedal_cal.check_stock(self.data['stock']), 0.
@@ -903,7 +915,7 @@ class Calibration:
     self.compared()
     check = self.data['check']
     self.keep('check', 'half', self.half(check['rest'], check['full']))
-    if 'x' not in check['full']:
+    if any('x' not in check[name] for name in ('rest', 'half', 'full')):
       raise CalError('pedal_absent')
     off = pedal_cal.judge(self.data['stock'], check, self.data['fit'])
     first, second = check['full']['x']

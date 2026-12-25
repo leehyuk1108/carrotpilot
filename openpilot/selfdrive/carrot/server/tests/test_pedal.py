@@ -255,17 +255,17 @@ def test_what_is_kept_is_listed_for_this_car_the_newest_first(comma, monkeypatch
   names = []
   for number in range(7):
     clock[0] += 60
-    session = {'car': 'other' if number == 0 else 'mine', 'fit': {'tables': [[number], [0]], 'swap': False}, 'stock': {}}
+    session = {'car': 'other' if number == 0 else 'mine', 'fit': {'tables': [[number], [0]]}, 'stock': {}, 'check': {'rest': {'x': [600., 300.]}}}
     names.append(pedal.pedal_flash.keep(session))
   assert [value['name'] for value in ask()[1]['calibration']['kept']] == names[:1:-1]      # five of each car
   assert ask()[1]['calibration']['kept'][0] == {'name': names[-1], 'at': 1420}
   clock[0] = 5                                                                             # the clock is not set: still not the one that goes
-  late = pedal.pedal_flash.keep({**session, 'fit': {'tables': [[9], [0]], 'swap': False}})
-  assert pedal.pedal_flash.keep({**session, 'fit': {'tables': [[5], [0]], 'swap': False}}) == names[5]                  # put back: when it was made stays
-  assert {value['name']: value['at'] for value in pedal.pedal_flash.kept('mine')}[names[5]] == 1360
+  late = pedal.pedal_flash.keep({**session, 'fit': {'tables': [[9], [0]]}})
   assert late in [value['name'] for value in pedal.pedal_flash.kept('mine')] and len(pedal.pedal_flash.kept('mine')) == 5
   assert [value['name'] for value in pedal.pedal_flash.kept('other')] == names[:1]
   (pedal.pedal_flash.KEPT / 'broken.json').write_text('{')
+  (pedal.pedal_flash.KEPT / 'older.json').write_text(json.dumps({'version': 1, 'car': 'mine', 'name': 'older'}))
+  assert ask()[1]['calibration']['touched'] is False                                       # the warning does not depend on them
   assert len(pedal.pedal_flash.kept()) == 6
 
 

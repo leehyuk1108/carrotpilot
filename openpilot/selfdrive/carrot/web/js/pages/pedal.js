@@ -41,7 +41,7 @@ function pedalView(value, failure) {
   if (job?.state === "done") return { kind: "done", title: pedalText("done", "The firmware is on the pedal") };
   if (value?.record?.state === "unfinished") return { kind: "error", title: pedalText("unfinished", "The firmware is not complete. Flash it again"), code: job?.code };
   if (job?.state === "error") return { kind: "error", title: pedalReason(job.code) };
-  if (calibration?.step === "done" && value.record?.image === "fitted") return { kind: "idle", title: pedalText("cal_fitted", "Has the firmware made for this car") };
+  if (calibration?.step === "done" && value.record?.image === "fitted") return { kind: "idle", title: pedalText("cal_fitted", "The firmware made for this car was flashed") };
   if (value?.known && !value.image) return { kind: "idle", title: pedalText("no_image", "There is no verified firmware") };
   return { kind: "idle", title: value?.live ? pedalText("connected", "Connected") : pedalText("known", "Fitted to this car") };
 }
@@ -92,20 +92,16 @@ function renderPedalPanel(panel) {
   }
   const kept = value.calibration?.kept || [];
   if (kept.length) {
-    const now = !value.calibration.touched && value.record?.image === "fitted" ? value.record.kept : "";
     const list = pedalElement("ul", "pedal-cal__kept");
     for (const { name, at } of kept) {
       const item = pedalElement("li", "", "");
-      const date = new Date(at * 1000).toLocaleString(typeof LANG !== "string" || LANG === "ko" ? "ko-KR" : undefined, { dateStyle: "medium", timeStyle: "short" });
-      item.append(pedalElement("span", "", date));
-      if (name === now) item.append(pedalElement("em", "", text("kept_now", "On the pedal now")));
-      else {
-        const button = pedalElement("button", "btn", text("kept_restore", "Put back"));
-        button.type = "button";
-        button.disabled = Boolean(acting || value.job?.state === "running");
-        button.onclick = () => restorePedalCal(name, date);
-        item.append(button);
-      }
+      const when = pedalElement("span", "", pedalDate(at));
+      if (name === value.record?.kept) when.append(pedalElement("em", "", text("kept_last", "Flashed last")));   // what is on it now nobody can read
+      const button = pedalElement("button", "btn", text("kept_restore", "Put back"));
+      button.type = "button";
+      button.disabled = Boolean(acting || value.job?.state === "running");
+      button.onclick = () => restorePedalCal(name, pedalDate(at));
+      item.append(when, button);
       list.append(item);
     }
     nodes.push(pedalElement("p", "", text("kept", "Firmware made for this car, kept on the comma")), list);
@@ -165,14 +161,22 @@ async function refreshPedal() {
   pedal.timer = setTimeout(refreshPedal, pedal.value?.job?.state === "running" ? PEDAL_BUSY_MS : pedal.open ? PEDAL_LOOK_MS : PEDAL_IDLE_MS);
 }
 
+function pedalDate(at) {
+  return new Date(at * 1000).toLocaleString(typeof LANG !== "string" || LANG === "ko" ? "ko-KR" : undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
+/* What becomes of what is on the pedal, which nobody can read: only what this comma flashed can be put back. */
+function pedalErased() {
+  const { image, record, calibration } = pedal.value;
+  if ((calibration?.kept || []).some(({ name }) => name === record?.kept)) return pedalText("confirm_kept", "What is on the pedal is erased. What this comma flashed last was made for this car and is kept: you can put it back later.");
+  if (record?.state === "done" && record.image === image) return pedalText("confirm_verified", "What is on the pedal is erased. The verified firmware can be flashed again at any time.");
+  return pedalText("confirm_lost", "What is on it now cannot be read, so it cannot be kept or put back from here.");
+}
+
 async function flashPedal() {
   const text = pedalText;
-  const { image, csrf, record, calibration } = pedal.value;
-  const kept = (calibration?.kept || []).some(({ name }) => name === record?.kept);
-  // A pedal does not tell what is on it: only what this comma made can be put back
-  const before = record?.state === "done" && record.image === image ? [] : [kept ? text("confirm_kept", "What is on it now was made for this car and is kept on the comma. You can put it back later.")
-    : text("confirm_lost", "What is on it now cannot be read, so it cannot be kept or put back from here.")];
-  const lines = [text("confirm", "Writes the {name} firmware to the pedal.", { name: text(`image_${image.replaceAll("-", "_")}`, image) }), ...before,
+  const { image, csrf } = pedal.value;
+  const lines = [text("confirm", "Writes the {name} firmware to the pedal.", { name: text(`image_${image.replaceAll("-", "_")}`, image) }), pedalErased(),
     text("confirm_car", "Stay in P with only the power on, engine off. The accelerator does nothing for about 20 seconds, and openpilot stops and starts again."),
     text("confirm_light", "A warning light may come on. It should go off after the power was off.")];
   if (!await appConfirm(lines.join("\n\n"), { title: text("firmware", "Pedal firmware"), confirmLabel: text("flash_yes", "Flash") })) return false;
