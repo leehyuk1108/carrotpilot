@@ -888,7 +888,7 @@ class CarController(CarControllerBase):
           rest_d = getattr(CS, "traverse_pedal_rest_d", None)  # no resting D learned yet: no tap
           pedal_ok = pedal_healthy(getattr(CS, "traverse_pedal_state", -1), getattr(CS, "traverse_pedal_ts_nanos", 0),
                                    now_nanos) and rest_d is not None
-          tap = self.traverse_pedal.update(CC, CS, stopping, bool(manual_brake), self.auto_resume.start_guard_hold,
+          tap = self.traverse_pedal.update(CC, CS, stopping, bool(manual_brake), self.auto_resume.start_blocked,
                                            pedal_ok, now_nanos)
           if tap > 0:
             # The press replaces the start's gas and brake until the ECM has left its standstill, so the start's gas

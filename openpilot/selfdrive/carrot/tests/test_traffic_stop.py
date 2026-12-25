@@ -145,9 +145,10 @@ def test_traffic_stop_entry_is_blocked_at_or_above_50_degrees(steering_angle_deg
 # --- StandingLeadStop: a car standing just past the stop point takes a signal stop over (GM engine cars)
 
 
-def standing(rule, *, approaching=True, v_ego=8.0, stop_x=37.2, lead_prob=0.95, lead_x=46.0, lead_v=0.4, radar_v=0.6, radar_d=44.3, leads=1, n=1):
+def standing(rule, *, approaching=True, detected=True, v_ego=8.0, stop_x=37.2, lead_prob=0.95,
+             lead_x=46.0, lead_v=0.4, radar_v=0.6, radar_d=44.3, leads=1, n=1):
   model = NS(position=NS(x=[0.0] * 31 + [stop_x, 99.0]), leadsV3=[NS(prob=lead_prob, x=[lead_x], v=[lead_v])] * leads)
-  return [rule.update(approaching, v_ego, model, NS(vLead=radar_v, dRel=radar_d)) for _ in range(n)]
+  return [rule.update(approaching, detected, v_ego, model, NS(vLead=radar_v, dRel=radar_d)) for _ in range(n)]
 
 
 def test_a_standing_car_takes_the_stop_over_after_five_frames():
@@ -155,7 +156,7 @@ def test_a_standing_car_takes_the_stop_over_after_five_frames():
 
 
 @pytest.mark.parametrize("other", [
-  dict(approaching=False), dict(v_ego=0.2), dict(radar_d=44.8), dict(radar_d=float("nan")), dict(leads=0),
+  dict(approaching=False), dict(detected=False), dict(v_ego=0.2), dict(radar_d=44.8), dict(radar_d=float("nan")), dict(leads=0),
   dict(lead_prob=0.89), dict(lead_v=1.1), dict(lead_v=-1.1), dict(radar_v=1.1), dict(radar_v=-1.1),
   dict(lead_x=46.3), dict(lead_x=37.1), dict(stop_x=45.0, lead_x=50.1),
   dict(lead_x=float("nan")), dict(stop_x=float("nan")), dict(lead_v=float("nan")), dict(lead_prob=float("nan"))])
@@ -235,6 +236,51 @@ def test_the_red_comes_back_when_another_car_further_away_is_the_lead(planner):
   frame(p, lead=False, prob=0.2, n=30)
   assert frame(p, n=6)[-1] == XState.lead
   assert frame(p, stop_x=34.0, lead_x=58.0, n=8)[-1] == XState.e2eStop
+
+
+def test_the_red_comes_back_over_a_frame_without_lead_and_red(planner, monkeypatch):
+  """Codex review N3: both were missed in the same frame, and the handover was forgotten."""
+  p = planner()
+  frame(p, lead=False, prob=0.2, n=30)
+  assert frame(p, n=6)[-1] == XState.lead
+  check = p.check_model_stopping
+  monkeypatch.setattr(p, "check_model_stopping", lambda *a: setattr(p, "trafficState", carrot_functions.TrafficState.off))
+  assert frame(p, lead=False, prob=0.1) == [XState.e2eCruise]
+  monkeypatch.setattr(p, "check_model_stopping", check)
+  assert frame(p, stop_x=35.0, lead_x=43.0, n=3)[-1] == XState.lead
+  assert frame(p, stop_x=33.0, lead_x=44.0, lead_v=4.0, radar_v=4.0, n=30)[-1] == XState.e2eStop
+
+
+@pytest.mark.parametrize("seconds, state", [(0.9, XState.e2eStop), (1.2, XState.lead)])
+def test_a_lead_gone_for_a_second_ends_the_handover(planner, monkeypatch, seconds, state):
+  p = planner()
+  frame(p, lead=False, prob=0.2, n=30)
+  frame(p, n=6)
+  check = p.check_model_stopping
+  monkeypatch.setattr(p, "check_model_stopping", lambda *a: setattr(p, "trafficState", carrot_functions.TrafficState.off))
+  frame(p, lead=False, prob=0.1, n=round(seconds * 20))
+  monkeypatch.setattr(p, "check_model_stopping", check)
+  assert frame(p, stop_x=33.0, lead_x=44.0, lead_v=4.0, radar_v=4.0, n=30)[-1] == state
+
+
+def test_a_signal_stop_is_handed_over_once(planner):
+  """Codex review N4: two standing cars, 6 and 12 m past the stop point, taking turns as the lead every five frames."""
+  p = planner()
+  frame(p, v=6.0, stop_x=20.0, lead=False, prob=0.2, n=30)
+  states = []
+  for n in range(40):
+    stop = 20.0 - 0.3 * n
+    states += frame(p, v=6.0, stop_x=stop, lead_x=stop + (6.0 if n % 10 < 5 else 12.0))
+  assert states[4] == XState.lead and set(states[9:]) <= {XState.lead, XState.e2eStop}
+  assert sum(a != b for a, b in zip(states[4:], states[5:], strict=False)) <= 1
+
+
+def test_the_drivers_gas_ends_the_handover(planner):
+  p = planner()
+  frame(p, lead=False, prob=0.2, n=30)
+  frame(p, n=6)
+  frame(p, gas=True)
+  assert set(frame(p, stop_x=33.0, lead_x=44.0, lead_v=4.0, radar_v=4.0, n=30)) == {XState.lead}
 
 
 def test_a_stop_made_behind_that_car_is_an_ordinary_one(planner):

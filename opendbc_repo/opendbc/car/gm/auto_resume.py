@@ -80,6 +80,12 @@ class GMAutoResume:
     self._update_lead()
     self.plan_frame = frame
 
+  @property
+  def start_blocked(self):
+    """신호 출발 대기 중이거나 최신 계획이 감속이다: 페달을 밟지 않는다 (Codex 2026-12-25 N2). 0~0.1의 작은 계획은
+    LongControl이 평지에서만 가속 요청을 막는다: 오르막에서는 페달이 있어야 뒤로 밀리지 않는다."""
+    return self.start_guard_hold or self.plan_accel < 0.0
+
   def _update_lead(self):
     try:
       self.sm.update(0)

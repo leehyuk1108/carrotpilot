@@ -10,7 +10,8 @@ after our brake left, so its gas comes about when the car has begun to roll. Tho
 (0.7 m/s^2) need no gas at all.
 
 limit() holds LongControl's request under a ceiling, a braking request passes as it is:
-- brake: the start has begun but the plan still brakes; the creep begins when that ends, also for a brake in between
+- brake: the start has begun but the plan still brakes or does not ask to go; the creep begins when it does, also after a
+  brake in between
 - creep: 0, so no gas and no brake
 - ramp: from RAMP_START up at RAMP_RATE, so the gas comes in smoothly instead of the start's fixed step; the plan and
   CP.startAccel still decide below it. A lead that is close and slow again closes it
@@ -25,13 +26,15 @@ from opendbc.car.gm.values import is_engine_car_long
 CREEP_REQUEST = 0.0  # m/s^2
 ROLLING_SPEED = 0.15  # m/s, the car rolls: the gas may follow
 ROLL_BACK_SPEED = -0.1  # m/s
+PLAN_MIN_ACCEL = 0.1  # m/s^2: the plan asks to go above this. In 20 starts of those days it did from its first frame on
+BRAKE_REQUEST = -0.05  # m/s^2: a real brake begins the creep again; a passing -0.01 does not start its time over
 NO_ROLL_TIME = 1.8  # s without the brake and without rolling (the logs' creep rolls after 1.2 s): the creep is not enough
 UPHILL_PITCH = 0.01  # rad; the device read about 0.013 too low on that drive
 LEAD_LEAVING_SPEED = 2.5  # m/s
 LEAD_GAP = 10.0  # m: this far away and moving, creeping does not keep up
 LEAD_GAP_SPEED = 1.0  # m/s
 FAR_GAP = 15.0  # m: not a car to creep up to
-LEAD_SLOW_SPEED = 1.5  # m/s: slower than this and nearer than LEAD_GAP, the lead has not left after all
+LEAD_SLOW_SPEED = 2.0  # m/s: slower than this and nearer than LEAD_GAP, the lead has not left after all
 CONFIRM_TIME = 0.2  # s of a lead that calls for the gas
 NO_LEAD_CONFIRM_TIME = 0.5  # s without a lead: a dropout is not a clear road
 RAMP_START = 0.5  # m/s^2, a little over what the creep itself makes
@@ -45,6 +48,14 @@ def lead_calls_for_gas(lead) -> bool:
 
 def lead_is_near(lead) -> bool:
   return bool(lead.status and lead.dRel < LEAD_GAP and lead.vLead < LEAD_SLOW_SPEED)
+
+
+def asks_to_go(plan_accel: float) -> bool:
+  return plan_accel > PLAN_MIN_ACCEL + 1e-6  # the plan is a Float32: its 0.1 is a little more than 0.1
+
+
+def is_uphill(pitch: float) -> bool:
+  return math.isfinite(pitch) and pitch > UPHILL_PITCH
 
 
 class CreepStart:
@@ -68,16 +79,20 @@ class CreepStart:
     self._no_lead = 0.0 if lead.status else self._no_lead + self._dt
     self._leaving = self._leaving + self._dt if lead.status and lead_calls_for_gas(lead) else 0.0
 
-  def limit(self, request: float, v_ego: float, lead, accel_max: float, pitch: float) -> float:
+  def limit(self, request: float, plan_accel: float, v_ego: float, lead, accel_max: float, pitch: float) -> float:
     if self.phase is None:
       return request
-    if request < 0.0:
+    if request < BRAKE_REQUEST:
       self.begin()
       return request
+    if request < 0.0:
+      return request
+    if self.phase == 'brake' and is_uphill(pitch):
+      self.reset()
+      return request
+    if plan_accel < 0.0 or (self.phase != 'ramp' and not asks_to_go(plan_accel)):
+      return min(request, CREEP_REQUEST)  # pid adds a speed error to its plan: no gas while the plan slows down
     if self.phase == 'brake':
-      if math.isfinite(pitch) and pitch > UPHILL_PITCH:
-        self.reset()
-        return request
       self.phase = 'creep'
     if self.phase == 'ramp' and not self._creep_failed and lead_is_near(lead):
       self.phase = 'creep'

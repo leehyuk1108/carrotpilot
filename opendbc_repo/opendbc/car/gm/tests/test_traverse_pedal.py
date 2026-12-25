@@ -3,6 +3,7 @@ and CAN codec, and the compiled panda hooks. No vehicle I/O."""
 # ruff: noqa: INP001
 import ctypes
 
+import numpy as np
 import pytest
 
 from opendbc.car import Bus, crc8_pedal, create_gas_interceptor_command, gen_empty_fingerprint, structs
@@ -293,12 +294,12 @@ def test_engaging_again_at_the_same_stop_shares_the_second():
 
 def test_slow_commands_share_the_second_over_engagements_too():
   tap = stopped_engaged()
-  now, times = 0, []
-  for n in range(400):
-    now += 100_000_000
-    if press(tap, cc(long_active=n % 130 < 126), now=now):
-      times.append(now)
-  assert 0 < len(times) <= 12  # a command's hold more for the second engagement
+  now, held, down = 0, 0, False
+  for n in range(400):  # 48 ms commands, on for 0.53 s of pressing at a time (Codex review N5: 1.056 s in all)
+    now += 48_000_000
+    held += 48_000_000 * down  # a press stays until the next command
+    down = press(tap, cc(long_active=n % 130 < 111 if n > 110 else n < 11), now=now) > 0
+  assert 0.9e9 < held <= TAP_MAX_NANOS + 48_000_000
 
 
 def test_no_tap_without_a_stop():
@@ -347,6 +348,17 @@ def test_the_stop_ends_when_the_ecm_wakes_while_creeping():
   assert press(tap) == PRESS
   assert press(tap, state=cs(pcm=AccState.ACTIVE, v=0.2)) == 0.
   assert all(press(tap) == 0. for _ in range(10))  # stopped again, the ECM back in 4: no second tap
+
+
+@pytest.mark.parametrize("v, frames, taps", [(0.45, 200, True), (0.1, 300, False), (0.02, 500, False)])
+def test_a_slow_move_is_a_new_stop_too(v, frames, taps):
+  """Codex review N6: 0.9 m at 0.45 m/s and a stop, and the next start had no tap left."""
+  tap = stopped_engaged()
+  assert press(tap) == PRESS
+  for _ in range(frames):
+    tap.observe(cc(state="pid"), cs(pcm=AccState.ACTIVE, v=v))
+  tap.observe(cc(state="stopping"), cs())
+  assert (press(tap) == PRESS) == taps
 
 
 @pytest.mark.parametrize("between", [dict(control=cc(long_active=False)), dict(state=cs(pcm=AccState.ACTIVE))])
@@ -420,7 +432,7 @@ def test_setting_is_registered_with_default_18():
 
 @pytest.fixture
 def settings(runtime, monkeypatch):
-  """Every Params() the controller and AutoResume make reads these (TraversePedalTap at its default)."""
+  """Every Params() the controller and AutoResume make reads these (TraversePedalTap at its default); the plan asks to go."""
   import opendbc.car.gm.auto_resume as auto_resume
   values = {"TraversePedalTap": TAP_DEFAULT}
 
@@ -431,6 +443,12 @@ def settings(runtime, monkeypatch):
 
   monkeypatch.setattr(runtime.controller, "Params", SettingParams)
   monkeypatch.setattr(auto_resume, "Params", SettingParams)
+  read = auto_resume.GMAutoResume._update_lead
+
+  def with_a_plan(self):
+    read(self)
+    self.plan_accel = 0.5
+  monkeypatch.setattr(auto_resume.GMAutoResume, "_update_lead", with_a_plan)
   return values
 
 
@@ -601,6 +619,21 @@ def test_auto_resume_gas_pulse_never_rides_the_pedal(runtime, settings):
   assert [r["regen"] for r in runs[2]] == [r["regen"] for r in without_pulse[2]]  # the pulse changes nothing
 
 
+@pytest.mark.parametrize("plan, taps", [(-0.1, 0), (-0.01, 0), (0., TAP_MAX_COMMANDS), (0.12, TAP_MAX_COMMANDS)])
+def test_real_controller_never_taps_against_a_plan_that_slows_down(runtime, settings, monkeypatch, plan, taps):
+  """Codex review 2026-12-25 N2: pid's speed error made a gas request of it."""
+  import opendbc.car.gm.auto_resume as auto_resume
+  monkeypatch.setattr(auto_resume.GMAutoResume, "_update_lead", lambda self: setattr(self, "plan_accel", plan))
+  _, runs = run_controller(runtime, traverse_cp(runtime), DRIVE_AND_STOP + [(4 * 40, control("pid", 0.4), cs(v=0.6))])
+  assert sum(tapped(r) for r in runs[2]) == taps
+
+
+def test_real_controller_does_not_tap_for_the_float32_of_a_tenth(runtime, settings):
+  """Codex review N1: LongControl waits for a plan over 0.1, and 25 commands of a Float32 0.1 pressed the pedal."""
+  _, runs = run_controller(runtime, traverse_cp(runtime), DRIVE_AND_STOP + [(4 * 80, control("starting", float(np.float32(0.1))), cs())])
+  assert all(released(r) for r in runs[2])
+
+
 def test_real_controller_reads_the_newest_start_guard(runtime, settings, monkeypatch):
   """A red-light start guard that arrives in this command holds this command's tap (Codex review 2026-12-13 R1)."""
   import opendbc.car.gm.auto_resume as auto_resume
@@ -611,6 +644,7 @@ def test_real_controller_reads_the_newest_start_guard(runtime, settings, monkeyp
   def update_lead(self):
     reads.append(guard["hold"])
     self.start_guard_hold = guard["hold"]
+    self.plan_accel = 0.5
   monkeypatch.setattr(auto_resume.GMAutoResume, "_update_lead", update_lead)
 
   cp = traverse_cp(runtime)

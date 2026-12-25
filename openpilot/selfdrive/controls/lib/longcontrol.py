@@ -9,7 +9,7 @@ from openpilot.common.params import Params
 from openpilot.selfdrive.controls.lib.cruise_coasting import (
   CruiseCoastingControl, MAX_PLAN_AGE, coasting_relief, no_coasting_lead,
 )
-from openpilot.selfdrive.controls.lib.creep_start import CreepStart, creep_start_supported
+from openpilot.selfdrive.controls.lib.creep_start import BRAKE_REQUEST, CreepStart, asks_to_go, creep_start_supported, is_uphill
 from openpilot.selfdrive.controls.lib.longcontrol_bolt_acc_pedal import BoltAccPedalLongControl, is_bolt_acc_pedal_long
 from opendbc.car.gm.values import is_bolt_camera_long
 
@@ -237,14 +237,15 @@ class LongControl:
     if a_target > START_PLAN_MIN_ACCEL + 1e-6:  # the plan is a Float32: its 0.1 is a little more than 0.1
       self.start_waits_for_plan = False
 
-  def _creep_start_limit(self, prev_state, request, CS, radarState, accel_max, pitch):
+  def _creep_start_limit(self, prev_state, request, plan_accel, CS, radarState, accel_max, pitch):
     if self.long_control_state not in (LongCtrlState.starting, LongCtrlState.pid):
       self.creep_start.reset()
       return request
-    # a start from a stop: LongControl held it, or control came at a standstill or walking pace
-    if prev_state == LongCtrlState.stopping or (prev_state == LongCtrlState.off and CS.vEgo < self.CP.vEgoStarting):
+    # a start from a stop: LongControl held it, or control came at a standstill or walking pace, or the plan braked in it
+    if prev_state == LongCtrlState.stopping or (prev_state == LongCtrlState.off and CS.vEgo < self.CP.vEgoStarting) or \
+       (self.long_control_state == LongCtrlState.starting and request < BRAKE_REQUEST):
       self.creep_start.begin()
-    return self.creep_start.limit(request, CS.vEgo, radarState.leadOne, accel_max, pitch)
+    return self.creep_start.limit(request, plan_accel, CS.vEgo, radarState.leadOne, accel_max, pitch)
 
   def reset(self):
     if self.bolt_acc_pedal is not None:
@@ -322,9 +323,12 @@ class LongControl:
 
     elif self.long_control_state == LongCtrlState.starting:
       output_accel = self.CP.startAccel
-      if self.start_waits_for_plan or (self.creep_start is not None and a_target_ff < 0.0):
-        # also once a start has begun: a plan that brakes without its stop is no reason for the gas (Codex 2026-12-25 R1)
+      if self.start_waits_for_plan:
         output_accel = float(np.clip(a_target_ff, accel_limits[0], accel_limits[1]))
+      if self.creep_start is not None and (a_target_ff < 0.0 or not (asks_to_go(a_target_ff) or is_uphill(pitch))):
+        # also once a start has begun: a plan that brakes without its stop, or holds still, is no reason for the gas; uphill
+        # the car would roll back without it (Codex 2026-12-25 R1, N8)
+        output_accel = float(np.clip(a_target_ff, accel_limits[0], 0.0))
       if self.bolt_camera_long and getattr(long_plan, 'hasLead', False) and \
          a_target_ff <= BOLT_MODE_1_PLAN_START_MAX_ACCEL:
         output_accel = float(np.clip(a_target_ff, BOLT_MODE_1_PLAN_START_MIN_ACCEL, self.CP.startAccel))
@@ -371,7 +375,7 @@ class LongControl:
           self.bolt_handoff_frames = 0  # past anything pid may ask: plain pid from here on
 
     if self.creep_start is not None:
-      limited = self._creep_start_limit(prev_long_control_state, output_accel, CS, radarState, accel_limits[1], pitch)
+      limited = self._creep_start_limit(prev_long_control_state, output_accel, a_target_ff, CS, radarState, accel_limits[1], pitch)
       if limited < output_accel and self.long_control_state == LongCtrlState.pid:
         self.pid.i = previous_integral  # no wind-up on what is held back
       output_accel = limited

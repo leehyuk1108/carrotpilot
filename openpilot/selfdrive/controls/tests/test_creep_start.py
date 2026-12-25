@@ -26,18 +26,19 @@ def frames(seconds):
 def control(monkeypatch):
   monkeypatch.setattr(longcontrol, 'Params', lambda: NS(get_float=lambda key: VALUES.get(key, 0.), get_bool=lambda key: False))
 
-  def make(car='CHEVROLET_TRAVERSE', op_long=True, ki=0.):
+  def make(car='CHEVROLET_TRAVERSE', op_long=True, ki=0., kp=0.):
     CP = NS(brand='gm', carFingerprint=car, openpilotLongitudinalControl=op_long, flags=0, startingState=True, startAccel=1.0,
             vEgoStarting=0.4, stopAccel=-0.5, stoppingDecelRate=2.0, enableGasInterceptorDEPRECATED=False,
             longitudinalTuning=NS(kpBP=[0.], kpV=[0.], kiBP=[0.], kiV=[ki], kf=1.))
+    monkeypatch.setitem(VALUES, 'LongTuningKpV', kp * 100.)
     return LongControl(CP)
   return make
 
 
-def step(lc, a_target=1.2, *, v=0., n=1, active=True, stop=False, gas=False, brake=False, lead=True, d=5.5, vl=1.0, pitch=0., soft_hold=0):
+def step(lc, a_target=1.2, *, v=0., v_target=None, n=1, active=True, stop=False, gas=False, brake=False, lead=True, d=5.5, vl=1.0, pitch=0., soft_hold=0):
   cs = NS(vEgo=v, aEgo=0., brakePressed=brake, gasPressed=gas, softHoldActive=soft_hold, standstill=abs(v) < 0.09,
           cruiseState=NS(standstill=False, enabled=True), carrotCruise=0, vCruise=40.)
-  plan = NS(aTarget=a_target, vTargetNow=v, jTargetNow=0., shouldStop=stop, hasLead=lead, fcw=False,
+  plan = NS(aTarget=a_target, vTargetNow=v if v_target is None else v_target, jTargetNow=0., shouldStop=stop, hasLead=lead, fcw=False,
             longitudinalPlanSource='lead0', cruiseCoastingTarget=0., cruiseCoastingPercent=0, cruiseTarget=40.)
   radar = NS(leadOne=NS(status=lead, dRel=d if lead else 0., vLead=vl if lead else 0.), leadTwo=NS(status=False))
   return [float(lc.update(active, cs, plan, (-3.5, 2.0), 0.01, radar, pitch)[0]) for _ in range(n)]
@@ -83,6 +84,45 @@ def test_a_plan_that_brakes_without_its_stop_gets_no_gas(control, v, state):
     step(lc, v=v, n=before, **LEAVING)
     assert step(lc, -0.3, v=v, n=40, **LEAVING) == pytest.approx([-0.3] * 40) and lc.long_control_state == state
     assert step(lc, 0.5, v=v, **NEAR)[0] <= (0. if before < 200 else 1.)
+
+
+def test_pid_gives_no_gas_for_a_speed_error_while_the_plan_slows_down(control):
+  """Codex review N2: plan -0.01, 0.15 m/s below its speed: pid asked for +0.14, and the pedal was pressed 21 times."""
+  lc = stopped(control(kp=1.))
+  step(lc, 0.6, v=0.6, n=20, **NEAR)
+  assert lc.long_control_state == LongCtrlState.pid
+  assert max(step(lc, -0.01, v=0.6, v_target=0.75, d=9., vl=2.8, n=200)) <= 0.
+  assert max(step(lc, -0.1, v=0.6, v_target=1.0, d=9., vl=2.8, n=200)) <= 0.
+  assert step(lc, 0.2, v=0.6, v_target=0.75, d=9., vl=2.8, n=30)[-1] == pytest.approx(0.35)
+
+
+@pytest.mark.parametrize('from_stopping', [False, True])
+@pytest.mark.parametrize('plan', [0., 0.05, float(np.float32(0.1))])
+def test_a_plan_that_does_not_ask_to_go_gets_no_gas_however_long(control, from_stopping, plan):
+  """Codex reviews N1, N8: the 1.8 s of the creep ran out behind a standing lead while the plan waited at 0 or 0.1."""
+  lc = control()
+  if from_stopping:
+    stopped(lc)
+  else:
+    step(lc, active=False, n=10)
+  assert step(lc, plan, d=4., vl=0., n=frames(4.)) == [0.] * frames(4.) and lc.long_control_state == LongCtrlState.starting
+  out = step(lc, 0.18, d=4., vl=0.2, n=frames(NO_ROLL_TIME) + 1)  # and the creep begins when it asks
+  assert max(out[:-2]) == 0. and out[-1] > 0.
+
+
+def test_a_passing_touch_of_brake_does_not_start_the_time_over(control):
+  """Codex review N7: -0.001 for 50 ms every 1.7 s, and neither gas nor tap ever came."""
+  lc = stopped(control())
+  out = []
+  for _ in range(3):
+    out += step(lc, 0.3, lead=False, n=165) + step(lc, -0.001, lead=False, n=5)
+  assert max(out[:frames(NO_ROLL_TIME)]) == 0. and max(out) >= RAMP_START
+
+
+def test_uphill_keeps_its_gas_while_the_plan_is_small(control):
+  """Without it the car would roll back; only a braking plan takes it away."""
+  lc = stopped(control())
+  assert step(lc, 0.05, pitch=0.03, n=20, **NEAR) == [1.0] * 20
 
 
 def test_uphill_and_waiting_starts_brake_with_the_plan_too(control):

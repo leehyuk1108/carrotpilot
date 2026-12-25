@@ -642,9 +642,10 @@ class CarrotPlanner:
 
     # GM engine cars: a car standing just past the stop point takes the signal stop over (traffic_stop.py)
     stop_behind_lead = self._standing_lead_stop is not None and self._standing_lead_stop.update(
-      self.xState == XState.e2eStop and lead_detected, v_ego, model, radarstate.leadOne)
+      self.xState == XState.e2eStop, lead_detected, v_ego, model, radarstate.leadOne)
     lead_left_at_red = self._standing_lead_stop is not None and self._standing_lead_stop.lead_left(
-      self.xState == XState.lead and lead_detected and self.trafficState != TrafficState.green, v_ego, radarstate.leadOne, DT_MDL)
+      self.trafficState == TrafficState.green or carstate.gasPressed or self.xState not in (XState.lead, XState.e2eCruise),
+      lead_detected, v_ego, radarstate.leadOne, DT_MDL)
 
     if signal_hold or start_hold:
       # Keep the stop even if a lead appears/moves. Radar obstacles remain in MPC.
@@ -726,6 +727,8 @@ class CarrotPlanner:
           self.add_event(EventName.trafficStopping)
           self.xState = XState.e2eStop
           self.actual_stop_distance = stop_model_x_raw if gas_waited else stop_model_x_rl
+          if lead_left_at_red:
+            self._standing_lead_stop.take_back()
       else:
         self.xState = XState.e2eCruise
 
