@@ -32,7 +32,7 @@ def comma(monkeypatch, tmp_path):
   monkeypatch.setattr(pedal, 'EYES', Eyes())
   monkeypatch.setattr(pedal.parked, 'read_state', lambda max_age=None: value.state)
   monkeypatch.setattr(pedal.pedal_cal, 'SESSION', tmp_path / 'session.json')
-  monkeypatch.setattr(pedal, 'CAL_ANY', str(tmp_path / 'any'))
+  monkeypatch.setattr(pedal.pedal_flash, 'KEPT', tmp_path / 'kept')
   monkeypatch.setattr(pedal.obd_control, 'lent', lambda: value.lent)
   return value
 
@@ -236,43 +236,56 @@ def test_a_flash_that_stopped_reporting_is_not_running(comma, monkeypatch):
   assert pedal.job()['state'] == 'running' and ask(FLASH)[1]['code'] == 'running'
 
 
-def test_the_calibration_can_be_locked(comma, monkeypatch):
-  monkeypatch.setattr(pedal, 'CAL_OPEN', False)
+def test_the_calibration_is_offered_in_every_gm_car(comma):
+  offered = {'step': None, 'touched': False, 'kept': []}
+  assert ask()[1]['calibration'] == offered and ask()[1]['image'] == 'bolt-2022'      # and its verified firmware too
+  comma.car, comma.says = ('CHEVROLET_BOLT_EUV', True), (False, None)                 # off
+  assert ask()[1]['calibration'] == offered
   comma.car, comma.says = ('CHEVROLET_MALIBU', True), (True, None)
-  assert ask()[1]['calibration'] is None
-  open(pedal.CAL_ANY, 'w').close()
-  assert ask()[1]['calibration'] == {'step': None, 'touched': False, 'trial': False}
-
-
-def test_the_calibration_is_offered_where_there_is_no_firmware(comma):
-  assert ask()[1]['calibration'] is None
-  comma.car, comma.says = ('CHEVROLET_MALIBU', True), (True, None)
-  assert ask()[1]['calibration'] == {'step': None, 'touched': False, 'trial': False}
+  assert ask()[1]['calibration'] == offered
   comma.car, comma.says = ('HYUNDAI_KONA', True), (False, None)
   assert ask()[1]['calibration'] is None
-  comma.car, comma.says = ('CHEVROLET_BOLT_EUV', True), (True, 'bolt-2022')
-  open(pedal.CAL_ANY, 'w').close()
-  assert ask()[1]['calibration'] == {'step': None, 'touched': False, 'trial': False}
+  comma.car, comma.says = ('CHEVROLET_MALIBU', False), (True, None)                   # no pedal
+  assert ask()[1]['calibration'] is None
 
 
-def test_an_unfinished_calibration_stays_visible_in_its_own_car(comma, monkeypatch):
-  monkeypatch.setattr(pedal, 'CAL_OPEN', True)
+def test_what_is_kept_is_listed_for_this_car_the_newest_first(comma, monkeypatch):
+  comma.mark, clock = 'mine', [1000]
+  monkeypatch.setattr(pedal.pedal_flash.time, 'time', lambda: clock[0])
+  names = []
+  for number in range(7):
+    clock[0] += 60
+    session = {'car': 'other' if number == 0 else 'mine', 'fit': {'tables': [[number], [0]], 'swap': False}, 'stock': {}}
+    names.append(pedal.pedal_flash.keep(session))
+  assert [value['name'] for value in ask()[1]['calibration']['kept']] == names[:1:-1]      # five of each car
+  assert ask()[1]['calibration']['kept'][0] == {'name': names[-1], 'at': 1420}
+  clock[0] = 5                                                                             # the clock is not set: still not the one that goes
+  late = pedal.pedal_flash.keep({**session, 'fit': {'tables': [[9], [0]], 'swap': False}})
+  assert pedal.pedal_flash.keep({**session, 'fit': {'tables': [[5], [0]], 'swap': False}}) == names[5]                  # put back: when it was made stays
+  assert {value['name']: value['at'] for value in pedal.pedal_flash.kept('mine')}[names[5]] == 1360
+  assert late in [value['name'] for value in pedal.pedal_flash.kept('mine')] and len(pedal.pedal_flash.kept('mine')) == 5
+  assert [value['name'] for value in pedal.pedal_flash.kept('other')] == names[:1]
+  (pedal.pedal_flash.KEPT / 'broken.json').write_text('{')
+  assert len(pedal.pedal_flash.kept()) == 6
+
+
+def test_an_unfinished_calibration_stays_visible_in_its_own_car(comma):
   comma.car, comma.says, comma.mark = ('CHEVROLET_MALIBU', False), (True, None), 'mine'   # unplugged in the middle of it
   pedal.pedal_cal.SESSION.write_text(json.dumps({'version': 1, 'step': 'refit', 'car': 'mine', 'touched': True}))
   pedal.pedal_flash.write(pedal.pedal_flash.RECORD, {'image': 'measure', 'state': 'done', 'car': 'mine'})
   value = ask()[1]
-  assert value['connected'] and value['calibration'] == {'step': 'refit', 'touched': True, 'trial': False} and value['record']['image'] == 'measure'
+  assert value['connected'] and value['calibration'] == {'step': 'refit', 'touched': True, 'kept': []} and value['record']['image'] == 'measure'
   comma.mark = 'other'
   value = ask()[1]
   assert not value['connected'] and value['calibration'] is None and value['record'] is None
 
 
-def test_a_trial_stays_on_the_card_until_the_verified_firmware_is_back(comma):
+def test_the_verified_firmware_ends_a_calibration_that_was_given_up(comma):
   comma.car, comma.says, comma.mark = ('CHEVROLET_BOLT_EUV', True), (True, 'bolt-2022'), 'mine'
-  pedal.pedal_cal.SESSION.write_text(json.dumps({'version': 1, 'step': 'done', 'car': 'mine', 'touched': True, 'trial': True}))
-  for image, state, touched in (('fitted', 'done', True), ('bolt-2022', 'unfinished', True), ('bolt-2022', 'done', False)):
+  pedal.pedal_cal.SESSION.write_text(json.dumps({'version': 1, 'step': 'raw_rest', 'car': 'mine', 'touched': True}))
+  for image, state, touched in (('measure', 'done', True), ('bolt-2022', 'unfinished', True), ('bolt-2022', 'done', False)):
     pedal.pedal_flash.write(pedal.pedal_flash.RECORD, {'image': image, 'state': state, 'car': 'mine'})
-    assert ask()[1]['calibration'] == ({'step': 'done', 'touched': True, 'trial': True} if touched else None)      # and its button goes
+    assert ask()[1]['calibration'] == {'step': 'raw_rest', 'touched': touched, 'kept': []}
 
 
 def test_the_card_does_not_read_the_can_of_a_running_calibration(comma):

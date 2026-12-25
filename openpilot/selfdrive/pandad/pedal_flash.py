@@ -38,6 +38,8 @@ STATUS = _SHM / 'hl-pedal-status.json'
 LOCK = _SHM / 'hl-pedal.lock'
 BUSY = _SHM / 'hl-pedal-busy.lock'     # held while a flash runs, gone with its process
 RECORD = Path('/data/hl-pedal.json')   # what this comma flashed last, and whether that is still to be finished
+KEPT = Path('/data/hl-pedal-backup')   # what it made and compared: a pedal does not tell what is on it, so nothing else can be put back
+KEEP = 5                               # of each car
 
 OFFROAD_WAIT_S = 15.
 START_S = 20.         # a request that pandad has not taken by then is void
@@ -148,6 +150,25 @@ def unfit(session, record, car=None):
   return bool(session.get('touched') and of in (None, car) or car and car in session.get('left', ()))
 
 
+def kept(car=None):
+  """The finished calibrations of this car, or of all, the newest first."""
+  found = [value for path in KEPT.glob('*.json') if (value := read(path)) and value.get('version') == 1 and car in (None, value.get('car'))]
+  return sorted(found, key=lambda value: value['at'], reverse=True)
+
+
+def keep(session):
+  """Notes a finished calibration, so that its firmware can be put back later. Returns its name."""
+  value = {name: session[name] for name in ('car', 'fit', 'stock')}
+  name = hashlib.sha256(json.dumps([value['car'], value['fit']['tables'], value['fit']['swap']]).encode()).hexdigest()[:12]
+  KEPT.mkdir(parents=True, exist_ok=True)
+  at = next((old['at'] for old in kept() if old['name'] == name), int(time.time()))  # noqa: TID251 - when it was made, shown as a date
+  value |= {'version': 1, 'name': name, 'at': at, 'low_first': bool(session.get('low_first'))}
+  write(KEPT / f'{name}.json', value, sync=True)
+  for old in [value for value in kept(value['car']) if value['name'] != name][KEEP - 1:]:   # the clock may be wrong
+    (KEPT / f"{old['name']}.json").unlink(missing_ok=True)
+  return name
+
+
 def load(key, session=None):
   if key in pedal_cal.IMAGES:
     try:
@@ -202,7 +223,7 @@ def ask(key, car=None):
   if key in pedal_cal.IMAGES:
     car = session.get('car')
   if key == pedal_cal.FITTED:
-    rest = session.get('raw', {}).get('rest', {}).get('x')   # of the pedal it was made for, without a foot
+    rest = session.get('raw', {}).get('rest', {}).get('x')   # of the pedal it was made for, without a foot. None when it is put back.
   with locked():
     if request() or busy():
       return False
@@ -464,7 +485,7 @@ def _flash(panda, key, code, tell, mark, late, of, rest):
       link.frame(SENSOR, 1.5)
   except LinkLost:
     link.entered = link.wait_flasher(1.)
-    if not link.entered or key == pedal_cal.FITTED:   # that one is only for the pedal that was just measured, and it ran
+    if not link.entered or key == pedal_cal.FITTED and rest:   # that one is only for the pedal that was just measured, and it ran
       raise PedalError('absent') from None
 
   def look():

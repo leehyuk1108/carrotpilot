@@ -1,12 +1,13 @@
 "use strict";
 
-// Tools › Comma pedal › calibration, for a car there is no pedal firmware for: one thing to do at a time. The comma decides what
+// Tools › Comma pedal › calibration, which makes the pedal firmware for this car: one thing to do at a time. The comma decides what
 // comes next (server/features/pedal_calibration.py); this shows it. The pedal in the picture moves with the real one.
 const PEDAL_CAL_API = "/api/pedal/calibration";
 const PEDAL_CAL_LIVE_MS = 250;
 const PEDAL_CAL_WAIT_MS = 1000;
 
 const PEDAL_CAL_GROUPS = [["prepare", 5], ["stock", 3], ["connect", 4], ["raw", 3], ["write", 1], ["check", 4]];
+const PEDAL_CAL_RESTORE = [["connect", 1], ["write", 1], ["check", 4]];  // what was made before, put back
 const PEDAL_CAL_SCENES = { intro: "intro", power: "power", power_stock: "power", power_pedal: "power", off: "off", off_pedal: "off", unplug: "unplug", direct: "direct", refit: "refit",
   measure: "flash", fitted: "flash", codes: "codes", done: "done" };
 const PEDAL_CAL_STUCK = ["absent", "pedal_absent", "refused", "bootloader", "rejected", "silent", "gone", "unexpected"];  // the pedal does not do it
@@ -81,7 +82,7 @@ function pedalCalView(value, failure = "", lost = false) {
   const { step, error, confirm, busy, phase, count, hint, codes } = value;
   const place = step.split("_").at(-1);
   const pressing = place in PEDAL_CAL_TARGETS;
-  const words = pressing ? place : step.replace("off_pedal", "off");
+  const words = pressing ? place : step === "power_pedal" && value.restore ? "power" : step.replace("off_pedal", "off");
   const checking = step.startsWith("check_") ? "check_" : "";
   const view = { scene: pressing ? "pedal" : PEDAL_CAL_SCENES[step] || "intro", target: PEDAL_CAL_TARGETS[place] ?? 0, press: (value.press || 0) / 100,
     title: pedalCalText(`${words}_title`), text: pedalCalText(`${checking}${words}_text`), note: "", list: [], numbered: false, kind: busy ? "busy" : "ready",
@@ -109,7 +110,6 @@ function pedalCalView(value, failure = "", lost = false) {
     const { stock, check } = value.result || {};
     if (stock && check) view.list = ["rest", "full"].map((key) => pedalCalText(`done_${key}`, "", { stock: volts(stock[key].high), now: volts(check[key].high) }));
     if (codes?.length) view.note = pedalCalText("done_codes", "", { codes: codes.join(", ") });
-    if (value.trial) view.text = pedalCalText("done_trial");  // a car with a verified firmware
     view.next = pedalCalText("close");
     view.action = "close";
     return view;
@@ -129,6 +129,7 @@ function pedalCalView(value, failure = "", lost = false) {
     view.note = hint && !view.lift ? pedalCalText(`hint_${hint}`) : pressing ? "" : pedalCalText(`phase_${phase || "car"}`);
     return view;
   }
+  if (step === "measure" && value.back) view.text = pedalCalText(`measure_${value.back}`);
   const go = step === "measure" ? "write" : "next";
   view.next = pedalCalText(confirm ? (step === "measure" ? "write" : "ready") : "again_button");
   view.action = confirm ? go : "again";
@@ -164,11 +165,11 @@ function pedalCalView(value, failure = "", lost = false) {
   return view;
 }
 
-function pedalCalBar(index, total) {
+function pedalCalBar(index, total, groups) {
   const bar = pedalCalNode("pedalCalBar");
   if (bar.children.length !== total) {
     const ends = new Set();
-    PEDAL_CAL_GROUPS.reduce((sum, [, size]) => { ends.add(sum + size); return sum + size; }, 0);
+    groups.reduce((sum, [, size]) => { ends.add(sum + size); return sum + size; }, 0);
     bar.replaceChildren(...Array.from({ length: total }, (_, number) => {
       const part = document.createElement("i");
       if (ends.has(number + 1) && number + 1 < total) part.className = "pedal-cal__end";
@@ -180,9 +181,9 @@ function pedalCalBar(index, total) {
   bar.setAttribute("aria-valuenow", String(index));
 }
 
-function pedalCalGroup(index) {
+function pedalCalGroup(index, groups) {
   let sum = 0;
-  return PEDAL_CAL_GROUPS.find(([, size]) => (sum += size) >= index)?.[0];
+  return groups.find(([, size]) => (sum += size) >= index)?.[0];
 }
 
 function renderPedalCal() {
@@ -192,11 +193,12 @@ function renderPedalCal() {
   const lost = pedalCal.lost >= PEDAL_CAL_LOST;
   const view = pedalCalView(value, failure, lost);
   const { step, total } = value;
+  const groups = value.restore ? PEDAL_CAL_RESTORE : PEDAL_CAL_GROUPS;
   const index = step === "done" ? total : value.index;
   dialog.dataset.kind = view.kind;
-  pedalCalNode("pedalCalGroup").textContent = index ? pedalCalText(`group_${pedalCalGroup(index)}`) : pedalCalText("name");
+  pedalCalNode("pedalCalGroup").textContent = index ? pedalCalText(`group_${pedalCalGroup(index, groups)}`) : pedalCalText("name");
   pedalCalNode("pedalCalCount").textContent = index ? pedalCalText("count", "{index} / {total}", { index, total }) : "";
-  pedalCalBar(step === "done" ? total + 1 : index, total);
+  pedalCalBar(step === "done" ? total + 1 : index, total, groups);
 
   const scene = pedalCalNode("pedalCalScene");
   if (pedalCal.scene !== view.scene) {
@@ -219,7 +221,7 @@ function renderPedalCal() {
   pedalCalNode("pedalCalNote").textContent = lost && (!PEDAL_CAL_AWAY[step] || value.error) ? pedalCalText("lost") : view.note;
   const warn = pedalCalNode("pedalCalWarn");
   warn.hidden = !value.touched;
-  warn.textContent = value.touched ? pedalCalText(step === "done" ? "warn_trial" : "warn") : "";
+  warn.textContent = value.touched ? pedalCalText("warn") : "";
   const list = pedalCalNode("pedalCalList");
   const lines = view.list.join("\n");
   list.hidden = !lines;
@@ -266,13 +268,13 @@ async function refreshPedalCal() {
   if (dialog.open) pedalCal.timer = setTimeout(refreshPedalCal, pedalCal.value?.busy ? PEDAL_CAL_LIVE_MS : PEDAL_CAL_WAIT_MS);
 }
 
-async function actPedalCal(action) {
+async function actPedalCal(action, more = {}) {
   if (pedalCal.acting) return;
   pedalCal.acting = true;
   pedalCal.failure = "";
   renderPedalCal();
   try {
-    await pedalCalAnswer(requestJson(PEDAL_CAL_API, { method: "POST", headers: { "Content-Type": "application/json", "X-HL-CSRF": pedalCal.value.csrf }, body: JSON.stringify({ action, turn: pedalCal.value.turn }) }));
+    await pedalCalAnswer(requestJson(PEDAL_CAL_API, { method: "POST", headers: { "Content-Type": "application/json", "X-HL-CSRF": pedalCal.value.csrf }, body: JSON.stringify({ action, turn: pedalCal.value.turn, ...more }) }));
   } catch (error) {
     pedalCal.failure = error.payload?.code || "unexpected";
     if (pedalCal.failure === "step" || !error.payload) pedalCal.failure = "";   // it went on meanwhile, or nobody answered: the next look shows it
@@ -295,6 +297,14 @@ async function openPedalCal() {
   dialog.showModal();
   renderPedalCal();
   if (pedalCal.value.step !== "intro") refreshPedalCal();
+}
+
+async function restorePedalCal(kept, date) {
+  const lines = [pedalText("kept_confirm", "Flashes the firmware made on {date} again.", { date }), pedalText("kept_steps", "Then you press the accelerator a few times to see that it still matches the car's own. Do not drive before that is done."),
+    pedalText("kept_same", "Only for the pedal it was made for, in this car.")];
+  if (!await appConfirm(lines.join("\n\n"), { title: pedalText("kept_restore", "Put back"), confirmLabel: pedalText("kept_restore", "Put back") })) return;
+  await openPedalCal();
+  if (pedalCalNode("pedalCal").open) await actPedalCal("restore", { kept });
 }
 
 function bindPedalCal() {

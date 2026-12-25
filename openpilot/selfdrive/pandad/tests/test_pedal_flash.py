@@ -653,7 +653,7 @@ def test_a_calibration_needs_the_pedal_on_the_accelerator(monkeypatch, tmp_path)
 def test_a_verified_one_goes_only_into_the_car_it_was_asked_for(monkeypatch, tmp_path):
   _, _, _ = session(monkeypatch, tmp_path)
   mine, his = (pedal_cal.car_mark({pedal_flash.VIN[0]: (0., vin[:8]), pedal_flash.VIN[1]: (0., vin[8:])}) for vin in (TRAVERSE, b'GNEV0000P0000001'))
-  trial = {'car': mine, 'touched': True, 'trial': True}
+  begun = {'car': mine, 'touched': True}
 
   def flash(of, inputs=(617, 305)):
     pedal = Pedal()
@@ -666,22 +666,22 @@ def test_a_verified_one_goes_only_into_the_car_it_was_asked_for(monkeypatch, tmp
 
   pedal, status, record = flash(his)
   assert status['code'] == 'car' and not pedal.erased and record is None
-  pedal, status, record = flash(mine, (25, 57))       # allowed on the harness box alone, but that does not end a trial
-  assert status['state'] == 'done' and record['loose'] and pedal_flash.unfit(trial, record) and not pedal_flash.unfit({}, record)
+  pedal, status, record = flash(mine, (25, 57))       # allowed on the harness box alone, but that does not end a calibration
+  assert status['state'] == 'done' and record['loose'] and pedal_flash.unfit(begun, record) and not pedal_flash.unfit({}, record)
   pedal, status, record = flash(mine)
-  assert status['state'] == 'done' and 'loose' not in record and not pedal_flash.unfit(trial, record)
+  assert status['state'] == 'done' and 'loose' not in record and not pedal_flash.unfit(begun, record)
   pedal, status, record = flash(None)
-  assert status['state'] == 'done' and pedal_flash.unfit(trial, record)       # nobody knows whose it was
+  assert status['state'] == 'done' and pedal_flash.unfit(begun, record)       # nobody knows whose it was
 
 
 def test_the_warning_never_ends_in_between(monkeypatch, tmp_path):
   _, _, _ = session(monkeypatch, tmp_path)
   mine = pedal_cal.car_mark({pedal_flash.VIN[0]: (0., TRAVERSE[:8]), pedal_flash.VIN[1]: (0., TRAVERSE[8:])})
-  trial, seen, write = {'car': mine, 'touched': True, 'trial': True}, [], pedal_flash.write
+  begun, seen, write = {'car': mine, 'touched': True}, [], pedal_flash.write
   def noted(path, value, *args, **kwargs):
     write(path, value, *args, **kwargs)
     if path == pedal_flash.RECORD:
-      seen.append(pedal_flash.unfit(trial, pedal_flash.read(path)))
+      seen.append(pedal_flash.unfit(begun, pedal_flash.read(path)))
   monkeypatch.setattr(pedal_flash, 'write', noted)
   pedal = Pedal()
   pedal.car, pedal.inputs = car, lambda: (25, 57)
@@ -694,8 +694,11 @@ def test_the_warning_never_ends_in_between(monkeypatch, tmp_path):
 
 
 def test_the_finished_one_goes_only_onto_a_pedal_that_runs(monkeypatch, tmp_path):
-  vin, _, _ = session(monkeypatch, tmp_path)
-  for key, state in (('fitted', 'error'), ('measure', 'done')):       # only the bootloader is left: it may be any pedal
+  vin, _, save = session(monkeypatch, tmp_path)
+  measured = {'rest': {'x': [309, 601]}}
+  # Only the bootloader is left: it may be any pedal. One that is put back was not measured just now, and is compared afterwards.
+  for key, state, raw in (('fitted', 'error', measured), ('measure', 'done', measured), ('fitted', 'done', {})):
+    save(raw=raw)
     pedal = Pedal(loader=True)
     pedal.car = lambda: car(vin=vin)
     assert pedal_flash.ask(key)

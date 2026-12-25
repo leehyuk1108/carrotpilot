@@ -82,7 +82,15 @@ test("flashing needs the popup and sends the image that was shown", async () => 
   await yes.settle(); yes.context.togglePedal(); await yes.settle();
   await yes.button().onclick();
   assert.deepEqual(JSON.parse(JSON.stringify(yes.log.posts)), [["/api/pedal", "token", { action: "flash", image: "bolt-2022", confirmed: true }]]);
-  assert.match(yes.log.confirms[0][0], /되돌릴 수 없어요/);
+  assert.match(yes.log.confirms[0][0], /보관하지 못해요/);
+  const made = page({ ...fitted, calibration: { step: "done", touched: false, kept: [{ name: "ab", at: 1766640000 }] }, record: { image: "fitted", state: "done", checked: true, kept: "ab" } });
+  await made.settle(); made.context.togglePedal(); await made.settle();
+  await made.button().onclick();
+  assert.match(made.log.confirms[0][0], /콤마에 보관돼 있어요/);
+  const same = page({ ...fitted, record: { image: "bolt-2022", state: "done" } });
+  await same.settle(); same.context.togglePedal(); await same.settle();
+  await same.button().onclick();
+  assert.doesNotMatch(same.log.confirms[0][0], /보관/);
 });
 
 test("no flashing with the car off, while driving, or without firmware for the car", async () => {
@@ -114,9 +122,6 @@ test("progress, the end and a flash that was cut off", async () => {
   const measuring = page({ ...fitted, image: null, calibration: { step: "measure", touched: true }, job: { state: "running", image: "measure", stage: "write", percent: 42, updated: 1 } });
   await measuring.settle();
   assert.equal(measuring.element("pedalSub").textContent, "캘리브레이션을 끝내지 않았어요. 주행하지 마세요 · 42%");
-  const trial = page({ ...fitted, calibration: { step: "done", touched: true, trial: true }, record: { image: "fitted", state: "done" } });
-  await trial.settle();
-  assert.equal(trial.element("pedalSub").textContent, "시험 펌웨어가 들어 있어요. 주행하지 마세요");
   const asked = page({ ...fitted, image: null, calibration: { step: "measure", touched: false }, job: { state: "running", image: "measure", stage: "waiting" } });
   await asked.settle();
   assert.match(asked.element("pedalSub").textContent, /주행하지 마세요/);
@@ -143,4 +148,23 @@ test("sensors that disagree are called out", async () => {
   const { context, element, settle } = page({ ...fitted, live: { low: 366, high: 617, off: 18.6 } });
   await settle(); context.togglePedal(); await settle();
   assert.ok(element("pedalPanel").words().includes("주행하지 마세요"));
+});
+
+test("a car with a verified firmware offers both, and what was made before", async () => {
+  const kept = [{ name: "bb", at: 1766640000 }, { name: "aa", at: 1766550000 }];
+  const both = page({ ...fitted, calibration: { step: "done", touched: false, kept }, record: { image: "fitted", state: "done", checked: true, kept: "bb" } });
+  const put = [];
+  both.context.restorePedalCal = (...call) => put.push(call);
+  await both.settle(); both.context.togglePedal(); await both.settle();
+  assert.equal(both.element("pedalSub").textContent, "이 차에 맞춘 펌웨어가 들어 있어요");
+  assert.equal(both.element("pedalCalRow").hidden, false);
+  assert.equal(both.element("btnPedalCal").textContent, "다시 캘리브레이션하기");
+  const buttons = both.element("pedalPanel").all().filter((item) => item.onclick);
+  assert.deepEqual(buttons.map((item) => item.textContent), ["펌웨어 굽기", "되돌리기"]);
+  assert.equal((both.element("pedalPanel").words().match(/지금 들어 있어요/g) || []).length, 1);
+  buttons[1].onclick();
+  assert.equal(put[0][0], "aa");
+  const later = page({ ...fitted, calibration: { step: "done", touched: false, kept }, record: { image: "bolt-2022", state: "done" } });      // the verified one came after it
+  await later.settle(); later.context.togglePedal(); await later.settle();
+  assert.deepEqual(later.element("pedalPanel").all().filter((item) => item.onclick).map((item) => item.textContent), ["다시 굽기", "되돌리기", "되돌리기"]);
 });

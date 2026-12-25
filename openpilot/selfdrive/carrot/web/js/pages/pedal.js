@@ -25,7 +25,7 @@ function pedalActive() {
 /* One description for both the row and the opened panel. */
 function pedalView(value, failure) {
   const calibration = value?.calibration;
-  const unfit = pedalText(calibration?.trial ? "cal_trial" : "cal_unfinished", "The calibration is not finished. Do not drive");
+  const unfit = pedalText("cal_unfinished", "The calibration is not finished. Do not drive");
   // What a calibration flashed is its own business (pedal_calibration.js) unless it runs, or left the panda open
   const job = ["measure", "fitted"].includes(value?.job?.image) && value.job.state !== "running" && value.job.code !== "open" ? null : value?.job;
   if (job?.state === "running") {
@@ -90,6 +90,26 @@ function renderPedalPanel(panel) {
     button.onclick = flashPedal;
     nodes.push(button);
   }
+  const kept = value.calibration?.kept || [];
+  if (kept.length) {
+    const now = !value.calibration.touched && value.record?.image === "fitted" ? value.record.kept : "";
+    const list = pedalElement("ul", "pedal-cal__kept");
+    for (const { name, at } of kept) {
+      const item = pedalElement("li", "", "");
+      const date = new Date(at * 1000).toLocaleString(typeof LANG !== "string" || LANG === "ko" ? "ko-KR" : undefined, { dateStyle: "medium", timeStyle: "short" });
+      item.append(pedalElement("span", "", date));
+      if (name === now) item.append(pedalElement("em", "", text("kept_now", "On the pedal now")));
+      else {
+        const button = pedalElement("button", "btn", text("kept_restore", "Put back"));
+        button.type = "button";
+        button.disabled = Boolean(acting || value.job?.state === "running");
+        button.onclick = () => restorePedalCal(name, date);
+        item.append(button);
+      }
+      list.append(item);
+    }
+    nodes.push(pedalElement("p", "", text("kept", "Firmware made for this car, kept on the comma")), list);
+  }
   panel.replaceChildren(...nodes);
 }
 
@@ -112,7 +132,7 @@ function renderPedal() {
   panel.hidden = !open;
   if (!open) return;
   // Rebuilding the panel would take the focus away from a button that is still the same.
-  const signature = JSON.stringify([value.job && { ...value.job, updated: 0 }, value.record, value.image, value.known, value.ready, value.live?.off, acting, failure, typeof LANG === "string" ? LANG : ""]);
+  const signature = JSON.stringify([value.job && { ...value.job, updated: 0 }, value.record, value.image, value.known, value.ready, value.live?.off, value.calibration?.kept, value.calibration?.touched, acting, failure, typeof LANG === "string" ? LANG : ""]);
   if (panel.dataset.signature === signature) return;
   panel.dataset.signature = signature;
   renderPedalPanel(panel);
@@ -147,8 +167,12 @@ async function refreshPedal() {
 
 async function flashPedal() {
   const text = pedalText;
-  const { image, csrf } = pedal.value;
-  const lines = [text("confirm", "Writes the {name} firmware to the pedal. What is on it now cannot be read back first.", { name: text(`image_${image.replaceAll("-", "_")}`, image) }),
+  const { image, csrf, record, calibration } = pedal.value;
+  const kept = (calibration?.kept || []).some(({ name }) => name === record?.kept);
+  // A pedal does not tell what is on it: only what this comma made can be put back
+  const before = record?.state === "done" && record.image === image ? [] : [kept ? text("confirm_kept", "What is on it now was made for this car and is kept on the comma. You can put it back later.")
+    : text("confirm_lost", "What is on it now cannot be read, so it cannot be kept or put back from here.")];
+  const lines = [text("confirm", "Writes the {name} firmware to the pedal.", { name: text(`image_${image.replaceAll("-", "_")}`, image) }), ...before,
     text("confirm_car", "Stay in P with only the power on, engine off. The accelerator does nothing for about 20 seconds, and openpilot stops and starts again."),
     text("confirm_light", "A warning light may come on. It should go off after the power was off.")];
   if (!await appConfirm(lines.join("\n\n"), { title: text("firmware", "Pedal firmware"), confirmLabel: text("flash_yes", "Flash") })) return false;

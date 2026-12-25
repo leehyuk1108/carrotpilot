@@ -1,6 +1,10 @@
 /* Tools › Comma pedal › calibration: one step at a time, over the whole screen on a phone. */
 .pedal-cal__row { padding: 0 var(--sp-lg) var(--sp-lg); }
 .pedal-cal__row .btn { width: 100%; min-height: 48px; }
+#pageTools .pedal-cal__kept { width: 100%; margin: 0; padding: 0; list-style: none; }
+#pageTools .pedal-cal__kept li { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; }
+#pageTools .pedal-cal__kept li + li { margin-top: 8px; }
+#pageTools .pedal-cal__kept em { color: var(--tl-ink3); font-style: normal; }
 
 .pedal-cal {
   --pc-ink: var(--md-on-surface);

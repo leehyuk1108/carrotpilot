@@ -3,7 +3,6 @@ import asyncio
 from concurrent.futures import ThreadPoolExecutor
 import hmac
 import json
-import os
 import struct
 import time
 
@@ -23,8 +22,6 @@ VIN_S = 2.5     # until the car has said what it is, the first time
 OLD_S = 0.5
 STUCK_S = 30.   # a running flash reports far more often
 BUSES = (0, 4, 8)   # bus 0 of each panda
-CAL_ANY = '/data/hl-pedal-cal-any'   # for testing: offers the calibration although there is a firmware
-CAL_OPEN = True    # False: only with that file, and nowhere for driving
 
 
 def boot_time():
@@ -133,10 +130,6 @@ def ready():
   return '' if state.get('parked') and state.get('allowed') else 'drive'
 
 
-def any_car(path=None):
-  return os.path.exists(path or CAL_ANY)
-
-
 async def status():
   running, record = job(), pedal_flash.read(pedal_flash.RECORD)
   live, code = None, ready()
@@ -156,13 +149,14 @@ async def status():
     record = record if mark and record.get('car') == mark else None
   elif record and known and record.get('image') != image:
     record = None   # from another car
-  step, testing = session.get('step'), await asyncio.to_thread(any_car)
+  step = session.get('step')
   there = bool(live or fitted or touched or step and step != 'done' or record and record.get('state') == 'unfinished')
-  offered = known and (there or EYES.seen) and (CAL_OPEN and not image and (EYES.known or obd_control.is_gm(name)) or testing)
+  offered = (there or EYES.seen) and (EYES.known or obd_control.is_gm(name))   # also where there is a verified firmware
   shown = offered or touched or step not in (None, 'done')
+  kept = [{'name': value['name'], 'at': value['at']} for value in await asyncio.to_thread(pedal_flash.kept, mark)] if shown and mark else []
   return {'connected': bool(there or running or EYES.seen), 'known': known, 'image': image, 'ready': code or ('' if there else 'absent'),
           'live': live, 'job': running, 'record': record,
-          'calibration': {'step': step, 'touched': touched, 'trial': step == 'done' and bool(session.get('trial'))} if shown else None}
+          'calibration': {'step': step, 'touched': touched, 'kept': kept} if shown else None}
 
 
 async def get_status(request):
