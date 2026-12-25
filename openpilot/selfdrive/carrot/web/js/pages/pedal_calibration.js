@@ -99,8 +99,9 @@ function pedalCalView(value, failure = "", lost = false) {
   const back = step === "power_pedal" && value.restore;
   const write = step === "measure" || back;   // its button flashes
   const erase = back ? pedalCalText("restore_erase", "", { date: pedalDate(value.restore) }) : write ? pedalCalText(`measure_${value.back || "text"}`) : "";
-  if (failure && !busy) {   // what was asked for did not even begin: only that is asked for again, or nothing
-    const again = pedalCal.asked?.[0] === "write";
+  const asked = pedalCal.asked?.[0];
+  if (failure && !busy && asked !== "yes") {   // what was asked for did not even begin: only that is asked for again, or nothing
+    const again = asked === "write";
     view.kind = "error";
     view.title = pedalCalText("stopped_title");
     view.text = pedalCalReason(failure);
@@ -173,10 +174,11 @@ function pedalCalView(value, failure = "", lost = false) {
       view.kind = "ready";
       view.title = pedalCalText("new_pedal_title");
       view.next = pedalCalText("new_pedal_yes");
-    } else if (confirm) view.next = pedalCalText(write ? "write_again" : "check_again");
+    } else if (confirm) view.next = pedalCalText(write ? "write_again" : "check_again"), view.note = error.again ? "" : erase;
     if (error.again) view.action = "again";
     if (value.touched && PEDAL_CAL_STUCK.includes(code)) view.note = pedalCalText("way_out");   // its own firmware is gone
   }
+  if (failure) view.note = pedalCalReason(failure);   // the question stays
   return view;
 }
 
@@ -248,7 +250,8 @@ function renderPedalCal() {
   const next = pedalCalNode("btnPedalCalNext");
   next.hidden = !view.next;
   next.textContent = view.next;
-  next.disabled = acting || !view.action;
+  const write = view.action === "write" || view.action === "retry" && pedalCal.asked[0] === "write";
+  next.disabled = acting || !view.action || lost && write;   // what it erases is not said now
   next.onclick = () => view.action === "close" ? dialog.close() : view.action === "retry" ? actPedalCal(...pedalCal.asked) : actPedalCal(view.action);
   const restart = pedalCalNode("btnPedalCalRestart");
   restart.hidden = !view.restart;
@@ -288,7 +291,7 @@ async function refreshPedalCal() {
 async function actPedalCal(action, more = {}, turn = pedalCal.value.turn) {
   if (pedalCal.acting) return;
   const asked = [action, more, turn];   // for the page that is shown now, however late the answer is
-  Object.assign(pedalCal, { acting: true, failure: "", asked });
+  Object.assign(pedalCal, { acting: true, failure: "", asked, loading: false, round: pedalCal.round + 1 });
   renderPedalCal();
   try {
     await pedalCalAnswer(requestJson(PEDAL_CAL_API, { method: "POST", headers: { "Content-Type": "application/json", "X-HL-CSRF": pedalCal.value.csrf }, body: JSON.stringify({ action, turn, ...more }) }));
@@ -302,26 +305,25 @@ async function actPedalCal(action, more = {}, turn = pedalCal.value.turn) {
   }
 }
 
+/* Whether it opened. Of two presses only the later one does. */
 async function openPedalCal() {
   const dialog = pedalCalNode("pedalCal");
-  Object.assign(pedalCal, { failure: "", asked: null, loading: false, round: pedalCal.round + 1, step: "", lost: 0 });
-  try {
-    pedalCal.value = await getJson(PEDAL_CAL_API);
-  } catch {
-    return;
-  }
-  if (pedalCal.value.step === "done") pedalCal.value = { ...pedalCal.value, step: "intro", index: 0 };
+  const round = pedalCal.round + 1;
+  Object.assign(pedalCal, { failure: "", asked: null, loading: false, round, step: "", lost: 0 });
+  const value = await getJson(PEDAL_CAL_API).catch(() => null);
+  if (!value || round !== pedalCal.round) return false;
+  pedalCal.value = value.step === "done" ? { ...value, step: "intro", index: 0 } : value;
   dialog.showModal();
   renderPedalCal();
   if (pedalCal.value.step !== "intro") refreshPedalCal();
+  return true;
 }
 
 async function restorePedalCal(kept, date) {
   const lines = [pedalText("kept_confirm", "Flashes the firmware made on {date} again.", { date }), pedalErased(), pedalText("kept_steps", "Then you press the accelerator a few times to see that it still matches the car's own. Do not drive before that is done."),
     pedalText("kept_same", "Only for the pedal it was made for, in this car.")];
   if (!await appConfirm(lines.join("\n\n"), { title: pedalText("kept_restore", "Put back"), confirmLabel: pedalText("kept_restore", "Put back") })) return;
-  await openPedalCal();
-  if (pedalCalNode("pedalCal").open) await actPedalCal("restore", { kept });
+  if (await openPedalCal()) await actPedalCal("restore", { kept });
 }
 
 function bindPedalCal() {

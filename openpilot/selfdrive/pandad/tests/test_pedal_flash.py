@@ -172,6 +172,33 @@ def test_flash(key):
   assert list(dict.fromkeys(order)) == ['find', ('unfinished', OLD), 'write', 'check', ('done', code)]
 
 
+@pytest.mark.parametrize('seconds, code', [(1.5, None), (2.65, 'silent')])
+def test_a_pedal_that_is_off_again_right_after_its_flash_is_not_done(clock, seconds, code):
+  class Off(Pedal):
+    heard = 0
+    def can_recv(self):
+      if self.erased and not self.loader:
+        self.heard += 1
+        if self.heard == 8:
+          clock.now += seconds
+          self.index -= 1    # the count goes on as if nothing had been
+      return super().can_recv()
+  status, record = run(Off())
+  assert (status.get('code'), record['state']) == (code, 'unfinished' if code else 'done')
+
+
+def test_a_request_that_could_not_be_written_is_not_waited_for(monkeypatch):
+  write = pedal_flash.write
+  def full(path, *args, **more):
+    if path == pedal_flash.REQUEST:
+      raise OSError(28, 'full')
+    write(path, *args, **more)
+  monkeypatch.setattr(pedal_flash, 'write', full)
+  with pytest.raises(OSError):
+    pedal_flash.ask('traverse-2022')
+  assert pedal_flash.read(pedal_flash.STATUS) is None and pedal_flash.request() is None
+
+
 def test_a_pedal_that_waits_in_its_bootloader_is_flashed_too():
   pedal = Pedal(loader=True)
   pedal_flash.flash(pedal, 'traverse-2022')

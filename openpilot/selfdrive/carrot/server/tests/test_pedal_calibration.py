@@ -915,15 +915,18 @@ def test_every_gap_is_asked_about(monkeypatch, when):
 
 
 @pytest.mark.parametrize('key', ('measure', 'fitted'))
-@pytest.mark.parametrize('missing', ('pedal', 'all'))
+@pytest.mark.parametrize('missing', ('pedal', 'all', 'late', 'very late'))
 def test_a_pedal_that_is_gone_right_after_its_flash_is_noticed(monkeypatch, key, missing):
-  """Before the car said again which one it is: only the pedal is silent, or it spoke and then nothing does. (Codex)"""
+  """Before the car said again which one it is: only the pedal is silent, it spoke and then nothing does, or the car itself comes late."""
   car, runner = make(monkeypatch)
   frames, gap = car._frames, []
   def interrupted(seconds):
     batch = frames(seconds)
     if car.flashed[-1:] != [key] or runner.show.get('phase') != 'back':
       return batch
+    if missing.endswith('late'):
+      gap.append(pedal.job()['updated'])
+      return [frame for frame in batch if frame[0] - gap[0] > (.8 if missing == 'very late' or frame[1] == pedal_flash.SENSOR else .4)]
     if not gap:
       gap.append(time.monotonic())
       return [frame for frame in batch if frame[1] not in (pedal_flash.VIN if missing == 'all' else (pedal_flash.SENSOR,))]
@@ -994,8 +997,9 @@ def test_what_was_compared_twice_is_kept_once(monkeypatch):
   was, write = {**pedal_flash.read(pedal_flash.RECORD)}, pedal_flash.write
   del was['kept']
   write(pedal_flash.RECORD, was)
-  name = pedal_flash.keep(runner.data)
+  pedal_flash.keep(runner.data)
   before = pedal_flash.kept()
+  monkeypatch.setattr(pedal_flash.time, 'time', lambda: 5.)
   def no_record(path, *args, **more):
     if path == pedal_flash.RECORD:
       raise OSError(28, 'full')
@@ -1003,18 +1007,47 @@ def test_what_was_compared_twice_is_kept_once(monkeypatch):
   monkeypatch.setattr(pedal_flash, 'write', no_record)
   with pytest.raises(OSError):
     pedal_flash.compared(was, None, runner.data)
-  assert name in [value['name'] for value in before] and [value['name'] for value in pedal_flash.kept()] == [value['name'] for value in before]
+  assert len(before) == 2 and pedal_flash.kept() == before
 
 
-def test_a_full_comma_is_not_called_a_lost_scanner(monkeypatch):
+def test_what_is_put_back_is_never_deleted_for_it(monkeypatch):
+  car, runner, made = finished(monkeypatch)
+  path = pedal_flash.KEPT / f"{made['name']}.json"
+  content, was = path.read_bytes(), {'image': 'fitted', 'state': 'done', 'car': made['car']}
+  pedal_flash.write(pedal_flash.RECORD, was)
+  monkeypatch.setattr(pedal_flash, 'kept', lambda car=None: [])      # it could not be read just then
+  monkeypatch.setattr(pedal_flash, 'write', lambda *args, **more: (_ for _ in ()).throw(OSError(5, 'broken')))
+  with pytest.raises(OSError):
+    pedal_flash.compared(was, made['name'], runner.data)
+  assert path.read_bytes() == content
+
+
+def test_no_older_one_goes_before_the_new_one_is_done(monkeypatch):
   car, runner = make(monkeypatch)
-  assert runner.act('start') == '' and go(car, runner, 'measure')[0]['step'] == 'measure'
-  save = runner.save
+  assert runner.act('start') == '' and go(car, runner, 'check_half')[0]['step'] == 'check_half'
+  for number in range(pedal_flash.KEEP):
+    pedal_flash.keep({**runner.data, 'fit': {**runner.data['fit'], 'gain': number}})
+  old, save = {value['name'] for value in pedal_flash.kept()}, runner.save
   def full():
-    if runner.show.get('phase') == 'flash':
+    if runner.data['step'] == 'done':
       raise OSError(28, 'full')
     save()
   monkeypatch.setattr(runner, 'save', full)
+  assert go(car, runner)[0]['error']['code'] == 'storage' and old < {value['name'] for value in pedal_flash.kept()}
+  monkeypatch.setattr(runner, 'save', save)
+  assert runner.act('again') == '' and go(car, runner)[0]['step'] == 'done' and len(pedal_flash.kept()) == pedal_flash.KEEP
+
+
+@pytest.mark.parametrize('what', ('session', 'request'))
+def test_a_full_comma_is_not_called_a_lost_scanner(monkeypatch, what):
+  car, runner = make(monkeypatch)
+  assert runner.act('start') == '' and go(car, runner, 'measure')[0]['step'] == 'measure'
+  save = runner.save
+  def full(*_):
+    if what == 'request' or runner.show.get('phase') == 'flash':
+      raise OSError(28, 'full')
+    save()
+  monkeypatch.setattr(*((runner, 'save', full) if what == 'session' else (pedal_flash, 'ask', full)))
   view, _ = go(car, runner)
   assert (view['step'], view['error']['code'], view['touched'], car.flashed) == ('measure', 'storage', False, []), view
 

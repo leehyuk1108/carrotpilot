@@ -53,6 +53,7 @@ FRESH_S = 0.5         # they come 40 and 80 times a second
 REST_S = 3.           # until the foot is off the pedal
 REST_HOLD_S = 0.6     # that long, in every frame: right after the power came, any pedal passes there on its way up
 REST_GAP_S = 0.2      # and nobody knows what it gave in a longer silence
+QUIET_S = 2.          # nor, once it runs again, whether it is still the same one after that
 SAME_REST = 0.06      # of what the pedal gives at rest: more off, and it is another one
 ENGINE_RPM = 100
 BL_IN, BL_OUT = 1, 2
@@ -172,7 +173,8 @@ def keep(session):
            'low_first': bool(session.get('low_first'))}
   value |= {'version': 1, 'name': digest(value), 'at': int(time.time())}  # noqa: TID251 - shown as a date
   KEPT.mkdir(parents=True, exist_ok=True)
-  write(KEPT / f"{value['name']}.json", value, sync=True)
+  if value['name'] not in [other['name'] for other in kept()]:
+    write(KEPT / f"{value['name']}.json", value, sync=True)
   return value['name']
 
 
@@ -182,18 +184,24 @@ def compared(was, name, session):
   with locked():
     if request() or busy() or read(RECORD) != was:
       return False
-    had = [value['name'] for value in kept()]
+    had = {path.stem for path in KEPT.glob('*.json')}
     if not name:   # or that flash was compared before
-      name = was['kept'] if was.get('kept') in had else keep(session)
+      name = was['kept'] if was.get('kept') in [value['name'] for value in kept()] else keep(session)
     try:
       write(RECORD, {**was, 'checked': True, 'kept': name}, sync=True)
     except OSError:
       if name not in had:   # it is not done
         (KEPT / f'{name}.json').unlink(missing_ok=True)
       raise
-    for old in [other for other in kept(session['car']) if other['name'] != name][KEEP - 1:]:   # the clock may be wrong
-      (KEPT / f"{old['name']}.json").unlink(missing_ok=True)
   return True
+
+
+def prune(car):
+  """Only the last few stay, once everything about the newest is noted."""
+  with suppress(OSError), locked():
+    last = (read(RECORD) or {}).get('kept')
+    for old in [value for value in kept(car) if value['name'] != last][KEEP - 1:]:   # the clock may be wrong
+      (KEPT / f"{old['name']}.json").unlink(missing_ok=True)
 
 
 def load(key, session=None):
@@ -256,7 +264,11 @@ def ask(key, car=None):
       return False
     report('waiting', image=key)
     job = {'id': secrets.token_hex(8), 't': time.monotonic(), 'image': key, 'sha256': hashlib.sha256(code).hexdigest()}
-    write(REQUEST, {**job, **({'car': car} if car else {}), **({'rest': rest} if rest else {})})
+    try:
+      write(REQUEST, {**job, **({'car': car} if car else {}), **({'rest': rest} if rest else {})})
+    except OSError:
+      STATUS.unlink(missing_ok=True)   # nobody will do it
+      raise
   return True
 
 
@@ -451,9 +463,12 @@ class Link:
   def sensors(self, skip=60, count=20, timeout=8.):
     """Both tracks as the restarted pedal reports them, past its averaging. Its state is not 0 while nobody commands it."""
     end = time.monotonic() + timeout
-    values, last = [], None
+    values, last, heard = [], None, None
     while len(values) < skip + count:
       data = self.frame(SENSOR, max(0., end - time.monotonic()))
+      if heard and time.monotonic() - heard > QUIET_S:   # it was off again, and nobody knows whether that is still the same one
+        raise LinkLost('quiet')
+      heard = time.monotonic()
       if last is not None and data[4] & 15 == (last + 1) & 15:   # counts up while the app really runs
         values.append(struct.unpack('>HH', data[:4]))
       last = data[4] & 15

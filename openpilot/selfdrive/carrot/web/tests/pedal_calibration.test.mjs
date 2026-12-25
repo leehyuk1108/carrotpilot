@@ -243,6 +243,58 @@ test("a look from before is not shown any more", async () => {
   }
 });
 
+test("of two presses only the later one opens it", async () => {
+  const late = { ...BASE, step: "power_pedal", index: 1, total: 6, restore: 5, confirm: true, turn: 41 };
+  const now = { ...late, restore: 6, turn: 42 };
+  const ui = page(late);
+  const get = ui.context.getJson;
+  let answer;
+  ui.context.getJson = () => new Promise((resolve) => { answer = resolve; });
+  const first = ui.context.restorePedalCal("A", "date 5");
+  await ui.settle();
+  ui.context.getJson = get;
+  ui.log.reply = now;
+  await ui.context.restorePedalCal("B", "date 6");
+  await ui.settle();
+  answer(late);
+  await first;
+  await ui.settle();
+  assert.match(ui.text("pedalCalNote"), /date 6/);
+  assert.deepEqual(ui.log.posts.map((post) => post[2].kept), ["B"]);
+});
+
+test("whatever goes wrong, a button that flashes says what it erases, or does nothing", async () => {
+  const broken = page(at("measure", { error: { code: "storage" } }));
+  await broken.open();
+  assert.equal(broken.text("btnPedalCalNext"), "다시 굽기");
+  assert.match(broken.text("pedalCalNote"), /지워지고/);
+  for (const refused of [false, true]) {
+    const ui = page({ ...BASE, step: "power_pedal", index: 1, total: 6, restore: 5, confirm: true });
+    await ui.open();
+    if (refused) {
+      ui.log.refuse = Object.assign(new Error("409"), { payload: { code: "storage" } });
+      await ui.element("btnPedalCalNext").onclick();
+      await ui.settle();
+    }
+    assert.equal(ui.element("btnPedalCalNext").disabled, false);
+    for (let time = 0; time < 3; time++) await ui.show(new Error("timeout"));
+    assert.equal(ui.element("btnPedalCalNext").disabled, true);
+  }
+});
+
+test("the question whether it is the same pedal stays when the answer could not be saved", async () => {
+  const ui = page(at("check_rest", { error: { code: "replug" }, touched: true }));
+  await ui.open();
+  ui.log.refuse = Object.assign(new Error("409"), { payload: { code: "storage" } });
+  await ui.element("btnPedalCalNext").onclick();
+  await ui.settle();
+  assert.equal(ui.text("pedalCalTitle"), "방금 구운 콤마 페달 그대로인가요?");
+  assert.match(ui.text("pedalCalNote"), /저장하지 못했어요/);
+  assert.deepEqual([ui.text("btnPedalCalNext"), ui.element("btnPedalCalRestart").hidden], ["네, 그대로예요", false]);
+  await ui.element("btnPedalCalNext").onclick();
+  assert.deepEqual(ui.log.posts.map((post) => post[2].action), ["yes", "yes"]);
+});
+
 test("another firmware meanwhile is not erased without a word, and which pedal it is is a question", async () => {
   const ui = page(at("check_rest", { error: { code: "replaced", again: "power_pedal" } }));
   await ui.open();
@@ -270,7 +322,7 @@ test("a pedal on which nothing runs leaves the way back to the car's own", async
     assert.match(ui.text("pedalCalNote"), /콤마 페달을 뺀 다음.*바로 꽂으세요/, code);
   }
   await ui.show(at("measure", { touched: false, error: { code: "bootloader" } }));
-  assert.equal(ui.text("pedalCalNote"), "");
+  assert.doesNotMatch(ui.text("pedalCalNote"), /콤마 페달을 뺀 다음/);
 });
 
 test("a pedal of a new kind is only measured once more", async () => {

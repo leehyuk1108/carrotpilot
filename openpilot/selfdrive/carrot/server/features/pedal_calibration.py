@@ -337,6 +337,8 @@ class Calibration:
                 if not pedal_flash.compared(self.record, back['name'] if back else None, self.data):
                   raise self.over('replaced', RESTORE[0] if back else 'measure')
               self.save()
+              if following == 'done':
+                pedal_flash.prune(self.data['car'])
             except CalError:
               self.data = was
               raise
@@ -818,7 +820,11 @@ class Calibration:
       self.data['touched'] = touched
       raise CalError('storage', str(error)) from error
     try:
-      if not pedal_flash.ask(key):
+      try:
+        asked = pedal_flash.ask(key)
+      except OSError as error:
+        raise CalError('storage', str(error)) from error
+      if not asked:
         raise CalError('running')
       while (status := pedal.job() or {}).get('state') == 'running':
         self.lend()
@@ -833,13 +839,12 @@ class Calibration:
         self.save()
       raise
     self.show = {'phase': 'back'}
-    start, self.pedal_at, self.buses, self.bus, back = time.monotonic(), 0., {}, None, False
+    # The flasher heard the pedal until then. The C++ pandad is back a tenth of a second later, so this is no different from any other silence.
+    self.heard, self.same = status['updated'], 'raw' if key == pedal_cal.MEASURE else 'check'
+    start, self.pedal_at, self.buses, self.bus = self.heard, 0., {}, None
     while not (self.pedal_at and not pedal_flash.blocked(self.car, time.monotonic()) and pedal_cal.car_mark(self.car)):
       self.lend()
-      frames = [frame for frame in self.eyes.frames(READ_S).result() if frame[0] >= start]
-      if frames and not back:   # the pedal spoke before the flash was called done: from the car's first word on it is there or was taken off
-        back, self.heard, self.same = True, frames[0][0], 'raw' if key == pedal_cal.MEASURE else 'check'
-      self.look(frames)
+      self.look([frame for frame in self.eyes.frames(READ_S).result() if frame[0] >= start])
       if time.monotonic() > start + BACK_S:
         raise CalError('pedal_absent')
     self.same_car()

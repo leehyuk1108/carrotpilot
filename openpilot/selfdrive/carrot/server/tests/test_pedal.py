@@ -256,6 +256,7 @@ def test_what_is_kept_is_listed_for_this_car_the_newest_first(comma, monkeypatch
   def keep(session):
     pedal.pedal_flash.write(pedal.pedal_flash.RECORD, was)
     assert pedal.pedal_flash.compared(was, None, session)
+    pedal.pedal_flash.prune(session['car'])
     return pedal.pedal_flash.read(pedal.pedal_flash.RECORD)['kept']
   for number in range(7):
     clock[0] += 60
