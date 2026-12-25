@@ -742,7 +742,7 @@ class TurnFlasher:
   """Whether each side's turn lamps are lit now, as the car flashes them. One flasher for both sides, as the car's: from
   the moment a signal comes on, the first flash lit at once, in the Traverse's rhythm. A side the OBD dongle flashes
   (state.obd_turn) is lit exactly when the dongle has it lit (state.obd_turn_lit): its own ON and OFF go out over
-  Bluetooth, not on this clock."""
+  Bluetooth, not on this clock. So are both for the board's reversing hazards (obd_turn "hazard")."""
 
   def __init__(self) -> None:
     self.since: float | None = None
@@ -757,8 +757,8 @@ class TurnFlasher:
     lit = (now - self.since) % (FLASH_ON_S + FLASH_OFF_S) < FLASH_ON_S
     obd = getattr(state, "obd_turn", None)
     obd_lit = bool(getattr(state, "obd_turn_lit", False))
-    return (signals[0] and (obd_lit if obd == "left" else lit),
-            signals[1] and (obd_lit if obd == "right" else lit))
+    return (signals[0] and (obd_lit if obd in ("left", "hazard") else lit),
+            signals[1] and (obd_lit if obd in ("right", "hazard") else lit))
 
 
 class Layout2Smoother:

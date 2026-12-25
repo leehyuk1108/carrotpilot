@@ -130,6 +130,28 @@ class RemoteSubMaster:
       self.updated[name] = True
 
 
+class RemoteTurnLamps:
+  """cluster_obd_turn.TurnLamps as the comma read it. The comma judges its age by its own clock."""
+  def read(self):
+    snapshot = read_snapshot()
+    side, lit = (snapshot[1].get('turn') if snapshot else None) or (None, False)
+    return side, bool(lit)
+
+
+class RemoteRearPark:
+  """cluster_rear_park.RearParkReader as the comma read it."""
+  def __init__(self):
+    self.told = self.value = None
+
+  def read(self):
+    snapshot = read_snapshot()
+    told = snapshot[1].get('rear') if snapshot else None
+    if told != self.told:
+      from cluster_models import HudRearPark
+      self.told, self.value = told, None if told is None else HudRearPark(told[0], tuple(told[1]))
+    return self.value
+
+
 def main():
   if '--help' not in sys.argv:
     from boot_update import wait_for_runtime
@@ -201,6 +223,8 @@ def configure(params_type):
     def read(self):
       return self.receiver.decode(read_snapshot())
   cluster_live.PhoneMediaReader = RemotePhoneMediaReader
+  cluster_live.TurnLamps = RemoteTurnLamps
+  cluster_live.RearParkReader = RemoteRearPark
   import main as cluster
   return cluster, display_metrics
 

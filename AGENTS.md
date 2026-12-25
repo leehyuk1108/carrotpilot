@@ -35,6 +35,10 @@
   켜진 도중에 브레이크를 밟거나 떼면 차가 등 상태를 새로 알리면서 계기판 표시를 지운다(좌·우 깜빡이도 같다). 막을 수 없으니 보드가 받은 자리에서 바로 다시 그린다(tx28). 밟은 동안 계기판만 0.1초 더 켜져 있던 것도
   tx28에서 맞췄다. 지워져 있던 가장 긴 시간은 `HAZARD off`의 `dark=`(ms)에 남는다. 이 값이 20을 넘으면 다시 본다.
   차가 받아 주지 않으면 보드가 네 번 만에 그만두고 기록에 `[live] HAZARD no_reaction`이 남는다. 잘 되면 `HAZARD lit`과 `HAZARD off sent=… seen=… drawn=…`이 남는다. `drawn`이 `seen`보다 적으면 계기판이 빠진 것이다.
+- **외장 계기판**(TURZX, 콤마나 젯슨이 그린다)에도 같은 깜빡이가 떠야 한다(차 주인, 2026-12-26). `cluster_obd_turn.TurnLamps`가 `obd-control.json`과
+  후진 비상등 파일(`/dev/shm/b1-hazard.json`, `b1_alerts.HazardTold`)을 읽는다. 이 파일들은 콤마에만 있으므로 젯슨이 그릴 때는 화면 자료(`tools/jetlink/hud_protocol.py`의
+  `turn`·`rear`)에 실어 보내고 `hud.py`의 `Remote…`가 받는다. 젯슨으로 바꾸자마자(12/25 21:56) 깜빡이와 후방 센서가 조용히 사라졌던 까닭이다. 콤마 파일을 읽는 것을 계기판에
+  더하면 젯슨 길도 같이 잇는다(시험 `test_every_comma_file_the_cluster_reads_is_replaced_on_the_jetson`).
 - 운전자가 레버나 차의 비상등을 쓰면 둘 다 바로 물러난다. 계기판만 켜서 등이 켜진 것처럼 보이게 하지도 않는다.
 - 시험: `test_obd_control.py`의 `test_every_flash_reaches_the_cluster_too`와 `beat`가 든 시험들. 깜빡이를 더하거나 고치면 여기에도 넣는다.
 - 보드가 있는 차(`/data/carrot-b1/key`)에서만 계기판에 뜬다. 왼쪽·오른쪽은 보드 펌웨어 tx13, 비상등은 tx15부터다.

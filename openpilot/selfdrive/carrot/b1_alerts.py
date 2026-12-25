@@ -14,6 +14,7 @@
 후진 비상등(차 주인 요청, 2026-12-25): R에 있는 동안 보드(tx25 이상)가 바깥 비상등을 스스로 깜빡인다. 계기판까지 켤지는 차 주인이 웹설정에서 고른다
 (LowCanReverseHazard: 0 꺼짐, 1 외부만, 2 내외부). 여기서는 고른 것과 끄기만 알린다.
 원격 요청(온스타) 신호를 쓰므로 OBD 동글이 없어도 되고, 운전자가 레버나 비상등을 쓰면 보드가 바로 물러난다.
+내외부를 고르면 외장 계기판(콤마나 젯슨이 그리는 것)에도 알린다(HazardTold).
 바깥 등과 계기판은 늘 한 세트다(차 주인 규칙, AGENTS.md). 차로 변경, 웹 리모컨의 좌·우 단추와 비상등이 모두 이 길을 탄다.
 차체 제어기의 깜빡이 상태(0x140)는 그대로라서 carState에는 나타나지 않고, 차로 변경 판단에 되돌아오지 않는다
 (2026-12-22 20:11 주행 기록에서 확인).
@@ -42,6 +43,7 @@ from openpilot.selfdrive.carrot.parking_floor import GPS, Motion, ParkingFloor
 
 HOME = Path('/data/carrot-b1')
 STATUS = '/dev/shm/b1-board.json'   # 당근웹 설정 화면이 읽는 연결 상태
+HUD_HAZARD = '/dev/shm/b1-hazard.json'   # 외장 계기판이 읽는 후진 비상등(cluster_obd_turn.BoardHazardReader)
 LEFT, RIGHT, BOTH = 1, 2, 3
 SIDES = {'left': LEFT, 'right': RIGHT, 'hazard': BOTH}   # obd_control이 알리는 이름. 비상등은 보드 tx15부터(앞 판은 받지 않는다)
 OP_SIGNAL, OP_SEAT, OP_BEAT, MIN_FIRMWARE, BEAT_FIRMWARE = 0x32, 0x33, 0x34, 13, 24
@@ -146,6 +148,29 @@ class ReverseHazard:
       return None
     self.now, self.at = now, t
     return OP_HAZARD, bytes([now]) + SIGNAL_TTL_MS.to_bytes(2, 'little')
+
+
+class HazardTold:
+  """후진 비상등을 외장 계기판에도 보이게 파일로 알린다. 차는 이 비상등을 carState에 알리지 않는다. 보드가 처음 켜졌다고 알린 때(since)를 적으면
+  외장 계기판이 그때부터 같은 박자로 그린다. 바뀐 때 바로, 켜져 있는 동안은 유효 시간이 지나기 전에 다시 적는다."""
+
+  def __init__(self, path=None):
+    self.path, self.since, self.at = path or HUD_HAZARD, None, -1e9
+
+  def update(self, t, since):
+    if since == self.since and (since is None or t - self.at < SIGNAL_REFRESH_S):
+      return
+    self.since, self.at = since, t
+    with suppress(OSError):
+      with open(self.path + '.tmp', 'w') as f:
+        json.dump({'mono': t, 'since': since}, f)
+      os.replace(self.path + '.tmp', self.path)
+
+
+def hazard_lit(text, t, before):
+  """보드의 소식([live] HAZARD …)으로 아는, 후진 비상등이 처음 켜진 때. 꺼졌거나 차가 받아 주지 않으면 None."""
+  what = text.removeprefix('[live] HAZARD ').split(' ')[0]
+  return t if what == 'lit' else before if what == 'plain' else None
 
 
 def near_line(model, limit=1.3):
@@ -311,6 +336,7 @@ async def drive(board, inputs, wanted, log, clock=time.monotonic, sleep=asyncio.
   remote가 있고 세워 둔 동안에는 천천히 돌며 연결만 지킨다. 앱 명령을 하는 중에는 끝까지 연결을 놓지 않는다."""
   rules, signal, hazard, lost, ready, tick, told, refused, old = SeatRules(), SignalSender(), ReverseHazard(), clock(), False, 0, None, False, False
   shown = 0, False   # 계기판에 보이는 것(쪽, 켜진 순간)
+  hud = HazardTold()
   while True:
     t = clock()
     refused = board.state != 'connected' and (refused or board.state == 'wrong key')
@@ -356,6 +382,8 @@ async def drive(board, inputs, wanted, log, clock=time.monotonic, sleep=asyncio.
     else:
       signal, hazard, old, shown = SignalSender(), ReverseHazard(), False, (0, False)
       ready = ready and getattr(board, 'firmware', None) is not None   # 업데이트하고 다시 붙으면 이름부터 다시 듣는다
+    # 계기판까지 켜기로 고른 때만. 외장 계기판도 계기판이다
+    hud.update(clock(), getattr(board, 'hazard_lit', None) if hazard.now == 2 else None)
     tick += 1
     if (parked or tick % 10 == 0) and wanted() and not (remote and remote.busy):
       return 'wanted'
@@ -418,6 +446,7 @@ async def hold(key, inputs, lock, log, remote, make, seat_on=lambda: True, updat
   def state(s):
     log(f'b1_alerts: {s}')
     if s != 'connected':
+      board.hazard_lit = None
       remote.lost()
       if updater:
         updater.lost()
@@ -434,11 +463,13 @@ async def hold(key, inputs, lock, log, remote, make, seat_on=lambda: True, updat
       updater.reply(op, code)
     if text.startswith('[live]'):
       log(f'b1_alerts: {text}')
+    if text.startswith('[live] HAZARD '):
+      board.hazard_lit = hazard_lit(text, time.monotonic(), board.hazard_lit)
 
   try:
     more = {'on_ota': updater.ota} if updater else {}
     board = make(key, on_frames=remote.frames, on_reply=reply, on_status=status, on_state=state, stream=False, **more)
-    board.firmware = None
+    board.firmware = board.hazard_lit = None
     remote.attach(board)
     if updater:
       updater.attach(board)

@@ -651,6 +651,7 @@ class ClusterUiState:
     hazard_lights: bool = False
     # The turn lamps the OBD dongle flashes (obd_control's turn-signal hold, not the lever): the side, None when it
     # flashes none, and whether it has them lit this moment. cluster_live also folds the side into left/right_signal.
+    # "hazard", both of them: the Carrot-B1 board's hazards while reversing.
     obd_turn: str | None = None
     obd_turn_lit: bool = False
     # layout 3's reversing screen (cluster_reverse), only in R: the sensors when they are on and heard (cluster_rear_park)

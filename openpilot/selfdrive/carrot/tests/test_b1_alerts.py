@@ -425,6 +425,50 @@ def test_the_commas_own_turn_signal_goes_before_the_reverse_hazards():
   assert [on for t, on in hazard if 2.5 <= t < 4.4] == [0] and any(on and t >= 4.4 for t, on in hazard)
 
 
+def hud_hazard(steps, until, lit=2, how=lambda: 2, gone=None):
+  """외장 계기판에 알린 것 [(때, since)]. lit 보드가 켜졌다고 알리는 때, gone 연결이 끊기는 때."""
+  clock, b, told = Clock(), Board(NEW), []
+  b.hazard_lit = None
+
+  def wanted():
+    if lit <= clock.t and b.hazard_lit is None and gone is None:
+      b.hazard_lit = b1.hazard_lit('[live] HAZARD lit gear=2 ms=93', lit, None)
+    return clock.t >= until
+
+  class Told(b1.HazardTold):
+    def update(self, t, since):
+      before = self.at
+      super().update(t, since)
+      if self.at != before:
+        told.append((round(t, 2), since, json.loads(open(self.path).read())['since']))
+  original, b1.HazardTold = b1.HazardTold, Told
+  try:
+    asyncio.run(b1.drive(b, Script(clock, steps), wanted, lambda s: None, clock, clock.sleep, reverse=how))
+  finally:
+    b1.HazardTold = original
+  assert all(since == written for _, since, written in told)
+  return [(t, since) for t, since, _ in told]
+
+
+def test_the_outer_cluster_hears_of_the_reverse_hazards():
+  """보드가 켜졌다고 한 때부터, 유효 시간이 지나기 전에 다시 알리고, R에서 나오면 바로 끝을 알린다."""
+  got = hud_hazard([(1, 6, {}, 'R')], 8)
+  assert 2 <= got[0][0] <= 2.6 and {since for _, since in got[:-1]} == {2}
+  assert max(b[0] - a[0] for a, b in zip(got, got[1:], strict=False)) <= .6 and got[-1][1] is None and 6 <= got[-1][0] <= 6.1
+
+
+@pytest.mark.parametrize('more', [{'how': lambda: 1}, {'how': lambda: 0}, {'lit': 99}])
+def test_the_outer_cluster_stays_dark_when_the_cars_own_would(more):
+  """외부만 고른 때, 끈 때, 차가 받아 주지 않아 등이 켜지지 않은 때."""
+  assert hud_hazard([(1, 6, {}, 'R')], 8, **more) == []
+
+
+def test_what_the_board_says_about_the_hazards():
+  lit = lambda text, before=5.: b1.hazard_lit('[live] HAZARD ' + text, 7., before)  # noqa: E731
+  assert lit('lit gear=2 ms=93') == 7 and lit('plain light=00C0261501') == 5
+  assert lit('off sent=14 seen=14') is lit('no_reaction gear=2 ms=900') is lit('stopped gear=2 ms=9') is None
+
+
 def test_reverse_hazards_come_back_after_a_failed_send():
   got = hazard_times([(1, 6, {}, 'R')], 8, fail=[True])
   assert got[0][1:] == ON and got[0][0] <= 2.2 and got[-1][1:] == END

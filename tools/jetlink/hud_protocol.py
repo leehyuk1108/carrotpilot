@@ -209,6 +209,10 @@ class SnapshotBuilder:
     from openpilot.selfdrive.carrot.cluster.cluster_phone_media import PhoneMediaReader
     self.phone_media = PhoneMediaReader()
     self.phone_encoder = PhoneMediaEncoder()
+    # Files other comma programs write under /dev/shm. The Jetson has none of them (RemoteTurnLamps, RemoteRearPark in hud.py).
+    from openpilot.selfdrive.carrot.cluster.cluster_obd_turn import TurnLamps
+    from openpilot.selfdrive.carrot.cluster.cluster_rear_park import RearParkReader
+    self.lamps, self.rear = TurnLamps(), RearParkReader()
 
   def close(self):
     if self.camera is not None:
@@ -270,6 +274,8 @@ class SnapshotBuilder:
               'received': self.sm.recv_time, 'mono': self.sm.logMonoTime,
               'valid': self.sm.valid, 'alive': self.sm.alive, 'cameras': self.camera_previews()}
     record['phone_media'] = self.phone_encoder.encode(self.phone_media.read())
+    rear = self.rear.read()
+    record.update(turn=self.lamps.read(), rear=None if rear is None else [rear.distance_m, rear.zones])
     self.extend(record)
     data = json.dumps(record, separators=(',', ':')).encode()
     if len(data) > self.limit:

@@ -29,7 +29,7 @@ from cluster_layout2 import (PhoneManeuverDistance, auto_hold_from_car_state, lo
                              road_labels_from_carrot_man, route_guidance_from_carrot_man, vehicle_info_from_car_state)
 from cluster_navi import fresh_carrot_navi, parse_carrot_navi, resolve_navi_speed_limit, safety_sign_ahead
 from cluster_navi_source import NaviIpcMediaSource
-from cluster_obd_turn import ObdTurnReader, with_obd_turn
+from cluster_obd_turn import TurnLamps, with_obd_turn
 from cluster_rear_park import RearParkReader
 from cluster_phone_media import PhoneMediaReader, PHONE_MEDIA_DEFAULT_PATHS
 from cluster_route_replay import RouteLogParser, finite_float, frame_to_state, safe_get, safe_optional_float
@@ -414,12 +414,12 @@ class OpenpilotLiveSource:
         return self.last_state
 
     def _with_obd_turn(self, state: ClusterUiState) -> ClusterUiState:
-        """The turn lamps the OBD dongle flashes (obd_control's turn-signal hold) shown as a turn signal on."""
+        """The lamps the OBD dongle or the Carrot-B1 board flashes for the comma, shown as turn signals on."""
         if self.parser.car_brand != "gm":
             return state
         reader = self.__dict__.get("_obd_turn_reader")
         if reader is None:
-            reader = self.__dict__["_obd_turn_reader"] = ObdTurnReader()
+            reader = self.__dict__["_obd_turn_reader"] = TurnLamps()
         return with_obd_turn(state, *reader.read())
 
     def _with_reversing(self, state: ClusterUiState) -> ClusterUiState:

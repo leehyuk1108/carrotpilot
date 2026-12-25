@@ -12,7 +12,7 @@ sys.path.insert(0, str(ROOT / 'openpilot/selfdrive/carrot/cluster'))
 sys.path.insert(0, str(Path(__file__).parent))
 import hud
 import hud_protocol as wire
-from cluster_models import PhoneMediaInfo
+from cluster_models import HudRearPark, PhoneMediaInfo
 from cluster_layout import extrapolated_media_position_ms
 from cluster_phone_media import PhoneMediaReader
 
@@ -131,11 +131,44 @@ def test_actual_snapshot_builder_keeps_cereal_and_navigation_media(monkeypatch):
   builder.camera_previews = lambda: {'road': 'a' * (96 * 1024)}
   builder.phone_media = SimpleNamespace(read=lambda: media())
   builder.phone_encoder = wire.PhoneMediaEncoder()
+  builder.lamps = SimpleNamespace(read=lambda: ("left", True))
+  builder.rear = SimpleNamespace(read=lambda: HudRearPark(.28, (1, 2, 0, 0)))
   packet = builder.packet()
   record = json.loads(packet)
   assert len(packet) <= 96 * 1024 and record['events'] == builder.cached
   assert record['cameras'] == {} and record['phone_media']['metadata']['title'] == media().title
+  assert record['turn'] == ['left', True] and record['rear'] == [.28, [1, 2, 0, 0]]
   assert 'media_socket.recv' in Path(wire.__file__).read_text()
+
+
+def test_what_only_the_comma_can_read_reaches_the_panel(monkeypatch):
+  """The turn arrows were gone from the panel once the Jetson drew it: they come from a file on the comma (2026-12-25 21:56)."""
+  now = [None]
+  monkeypatch.setattr(hud, 'read_snapshot', lambda: None if now[0] is None else (10., json.loads(json.dumps(now[0]))))
+  lamps, rear = hud.RemoteTurnLamps(), hud.RemoteRearPark()
+  assert lamps.read() == (None, False) and rear.read() is None   # no comma
+  now[0] = {'version': 1}
+  assert lamps.read() == (None, False) and rear.read() is None   # a comma from before this
+  now[0] = {'turn': ('hazard', True), 'rear': [.28, (1, 2, 0, 0)]}
+  assert lamps.read() == ('hazard', True) and rear.read() == HudRearPark(.28, (1, 2, 0, 0)) and rear.read() is rear.read()
+  now[0] = {'turn': (None, False), 'rear': [None, (0, 0, 0, 0)]}
+  assert lamps.read() == (None, False) and rear.read() == HudRearPark(None, (0, 0, 0, 0))
+  now[0] = None
+  assert rear.read() is None
+
+
+def test_every_comma_file_the_cluster_reads_is_replaced_on_the_jetson():
+  """A reader of a file under /dev/shm that another comma program writes finds nothing on the Jetson. Send it in the snapshot too."""
+  import ast
+  live = ast.parse((ROOT / 'openpilot/selfdrive/carrot/cluster/cluster_live.py').read_text())
+  readers = {alias.name for node in ast.walk(live) if isinstance(node, ast.ImportFrom)
+             and node.module in ('cluster_obd_turn', 'cluster_rear_park', 'cluster_phone_media')
+             for alias in node.names if alias.name[0].isupper() and not alias.name.isupper()}
+  configure = next(node for node in ast.parse(Path(hud.__file__).read_text()).body
+                   if isinstance(node, ast.FunctionDef) and node.name == 'configure')
+  replaced = {target.attr for node in ast.walk(configure) if isinstance(node, ast.Assign) for target in node.targets
+              if isinstance(target, ast.Attribute) and ast.unparse(target.value) == 'cluster_live'}
+  assert readers == {'TurnLamps', 'RearParkReader', 'PhoneMediaReader'} and readers <= replaced
 
 
 def test_sidecar_reader_is_bounded_and_clears_invalid_or_removed_content(tmp_path, monkeypatch):

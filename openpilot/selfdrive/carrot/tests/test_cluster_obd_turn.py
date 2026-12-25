@@ -9,10 +9,14 @@ CARROT_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(CARROT_DIR / "cluster"))
 
 from cluster_models import SimulatorInput
+import cluster_obd_turn as ct
+from cluster_layout2 import TurnFlasher
 from cluster_obd_turn import OBD_EDGE_LATE_S, OBD_FLASH_ON_S, OBD_STATUS_MAX_AGE_S, OBD_STATUS_PATH, OBD_STATUS_READ_S, ObdTurnReader, with_obd_turn
 from cluster_simulator import ClusterSimulator
+from openpilot.selfdrive.carrot import b1_alerts as b1
 from openpilot.selfdrive.carrot import obd_control as oc
 
+BOARD_HAZARD_WRITES = b1.HUD_HAZARD
 OBD_CONTROL_WRITES = oc.STATUS_PATH   # the real path: conftest.py moves it aside during a test
 
 
@@ -128,3 +132,59 @@ def test_the_flashing_side_counts_as_that_turn_signal_on():
   left = with_obd_turn(state, "left", True)
   assert left.left_signal and not left.right_signal and left.obd_turn == "left" and left.obd_turn_lit
   assert with_obd_turn(left, None, False).obd_turn is None
+
+
+# --- the board's hazards while reversing ------------------------------------------------------------------------------
+def base():
+  return replace(ClusterSimulator().update(SimulatorInput(), 0.05), left_signal=False, right_signal=False)
+
+
+def test_the_boards_hazards_are_drawn_in_its_rhythm(tmp_path):
+  assert ct.BOARD_HAZARD_PATH == BOARD_HAZARD_WRITES and ct.BOARD_HAZARD_MAX_AGE_S * 1000 == b1.SIGNAL_TTL_MS
+  c, path = Clock(), str(tmp_path / "b1-hazard.json")
+  told, r, f = b1.HazardTold(path), ct.BoardHazardReader(path, lambda: c.mono), TurnFlasher()
+  assert r.read() == (None, False)   # no board
+  start, seen = c.mono, []
+  for i in range(400):
+    c.mono = start + i * 0.01
+    told.update(c.mono, start)
+    side, lit = r.read()
+    if i < 6:
+      continue   # the first look at the new file
+    assert side == "hazard"
+    seen.append(lit)
+    assert f.update(with_obd_turn(base(), side, lit), c.mono) == (lit, lit), "both sides, lit as the board has them"
+  edges = [i + 6 for i in range(1, len(seen)) if seen[i] and not seen[i - 1]]
+  assert len(edges) == 4 and all(abs(e - 80 * n) <= 1 for n, e in enumerate(edges, 1)) and abs(sum(seen) / len(seen) - 5 / 8) < 0.03
+  told.update(c.mono, None)
+  c.mono += 0.05
+  assert r.read() == (None, False)
+
+
+def test_hazards_nobody_renews_go_off(tmp_path):
+  """b1_alerts gone, or the board out of reach: the board stops by itself after as long."""
+  c, path = Clock(), str(tmp_path / "b1-hazard.json")
+  r = ct.BoardHazardReader(path, lambda: c.mono)
+  b1.HazardTold(path).update(c.mono, c.mono)
+  assert r.read() == ("hazard", True)
+  c.mono += ct.BOARD_HAZARD_MAX_AGE_S + 0.01
+  assert r.read() == (None, False)
+  for broken in ("{not json", "[]", '{"mono": 50.0}', '{"since": "x", "mono": 1}'):
+    Path(path).write_text(broken)
+    c.mono += 1
+    assert r.read() == (None, False)
+
+
+def test_the_drivers_own_signal_comes_before_the_hazards():
+  left = replace(base(), left_signal=True)
+  got = with_obd_turn(left, "hazard", True)
+  assert got.left_signal and not got.right_signal and got.obd_turn is None and not got.obd_turn_lit
+
+
+def test_the_dongles_flash_comes_before_the_boards():
+  lamps = ct.TurnLamps()
+  lamps.board.read = lambda: ("hazard", True)
+  lamps.obd.read = lambda: ("left", False)
+  assert lamps.read() == ("left", False)
+  lamps.obd.read = lambda: (None, False)
+  assert lamps.read() == ("hazard", True)
