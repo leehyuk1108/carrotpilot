@@ -16,6 +16,7 @@ STORE = Path('/var/lib/hl-cluster/screens.json')
 # up anew (6 s), is not the ignition going off, but this program ended for it, and starting again takes 6 s at best.
 # Only what the comma asked for lasts this long: what the car says is gone from the screen at once (Source).
 HOLD = 10.
+CONTROL = ('carState', 'carControl', 'carOutput', 'controlsState', 'longitudinalPlan', 'selfdriveState')
 _last = None
 
 
@@ -65,6 +66,7 @@ def configure():
 
   class Source(cluster.OpenpilotLiveSource):
     gap = False
+    silent = frozenset()  # CONTROL services not heard since the gap: the comma repeats their last message, from before it
     car = None  # card sends carParams every 50 s, so a new connection may not have it for a while
 
     def update(self):
@@ -93,7 +95,27 @@ def configure():
       if self.car is not None:
         self.parser._update_car_params(self.car)
       self.parser.ego_model = before.ego_model
+      self.silent = frozenset(CONTROL)
       self.sm.forget()
+
+    def _is_silent(self, service):
+      if service in self.silent and self._service_alive(service):
+        self.silent -= {service}
+      return service in self.silent
+
+    def _service_data(self, service):
+      return None if self._is_silent(service) else super()._service_data(service)
+
+    def _apply_service_update(self, service, event_t):
+      if not self._is_silent(service):
+        super()._apply_service_update(service, event_t)
+
+    def _live_cluster_alert(self, current_alert, onroad):
+      silent, self.silent = self.silent, frozenset()  # whether openpilot was on as it stopped decides between two alerts
+      try:
+        return super()._live_cluster_alert(current_alert, onroad)
+      finally:
+        self.silent = silent
 
   class Inputs(cluster.ClusterScreenInputs):
     def __init__(self):

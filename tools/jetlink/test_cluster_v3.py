@@ -369,9 +369,11 @@ control = {'controlsState': {'lateralControlState': {'torqueState': {}}}, 'selfd
 who = {'carParams': {'brand': 'gm', 'carFingerprint': 'CHEVROLET_TRAVERSE'}}
 drive = say(**started, **car(79, True), **control, **who)
 seen = {'drive': drive, 'gap': gap(), 'empty': say(), 'ignition': say(**started), 'off': say(**started, **car(54, False)),
-        'all': say(**started, **car(54, True), **control), 'gap2': gap(),
-        'stopped': say(stopped=control, **started, **car(50, True), **control, **who),
-        'released': say(stopped=control, **started, **car(50, False), selfdriveState={'enabled': False}, carControl={'latActive': False})}
+        'all': say(**started, **car(54, True), **control),
+        'released': say(stopped=control, **started, **car(54, False), selfdriveState={'enabled': False}, carControl={'latActive': False}),
+        'again': say(**started, **car(54, True), **control), 'gap2': gap(),
+        'stopped': say(stopped=control, **started, **car(50, False), **control, **who),
+        'back': say(**started, **car(50, True), **control)}
 print(json.dumps(seen))
 """
 
@@ -387,8 +389,10 @@ def test_the_real_screen_state_through_a_gap():
   for name in ('gap', 'empty', 'ignition', 'gap2'):
     assert seen[name][:4] == ['--', None, False, None], name
   assert seen['off'][:3] == ['54', None, False] and not seen['off'][3]  # selfdriveState and carControl are not here yet
-  assert seen['all'][:4] == ['54', 111., True, True]
-  assert seen['stopped'][0] == '50' and seen['stopped'][6] == 'clusterSelfdriveTimeout'  # openpilot was on as it stopped: take over
+  assert seen['all'][:4] == seen['again'][:4] == ['54', 111., True, True]
   assert seen['released'][2:4] == [False, False]  # the last message before it stopped counts, however late
+  # Messages from before the gap: nothing is drawn as on, but openpilot was on as it stopped, so take over.
+  assert seen['stopped'][:3] == ['50', None, False] and not seen['stopped'][3] and seen['stopped'][6] == 'clusterSelfdriveTimeout'
+  assert seen['back'][:4] == ['50', 111., True, True]
   assert not any(value[6] for name, value in seen.items() if name not in ('stopped', 'released'))
   assert {name: value[4:6] for name, value in seen.items()} == dict.fromkeys(seen, ['gm', model])
