@@ -285,7 +285,7 @@ def test_the_picture_comes_and_goes(screen):
   assert np.abs(draw(state, 3) - plain).max() <= 1  # asked for, but none there yet
   withit = draw(replace(state, ar=seen(1)), 20, show=1)
   assert np.abs(withit - plain)[150:300, 700:1200].mean() > 20 and renderer._ar_amount() == 1.0
-  videos[0].frame = replace(videos[0].frame, arrived=time.monotonic() - 5.0)
+  videos[0].frame = replace(videos[0].frame, taken=time.monotonic() - 5.0)
   assert np.abs(draw(state, 20) - plain).max() <= 1  # no pictures any more: the drawn scene is back
   draw(replace(state, ar=seen(2)), 20, show=2)
   renderer.set_ar_mode(False)
@@ -487,10 +487,10 @@ def test_a_picture_that_stands_still_or_lags_is_not_shown_as_if_it_were_now(scre
   for n in range(20, 23):                           # 0.15 s without a new one, while the car ahead brakes hard
     draw(replace(state, ar=seen(n, lead=(12.0, 0.0, 0.0))))
     assert ar.on_road == 1.0 and ar.road.lead_m == 30
-  videos[0].frame = replace(videos[0].frame, arrived=time.monotonic() - 0.3)
+  videos[0].frame = replace(videos[0].frame, taken=time.monotonic() - 0.32)
   draw(replace(state, ar=seen(23, lead=(12.0, 0.0, 0.0))))
   assert renderer._ar_amount() == 1.0 and ar.on_road == 0.0 and not ar.marks           # at once
-  videos[0].frame = replace(videos[0].frame, arrived=time.monotonic() - 0.6)
+  videos[0].frame = replace(videos[0].frame, taken=time.monotonic() - 0.48)
   assert np.abs(draw(state, 10) - plain).max() <= 1
   for n in range(30, 60):                           # they come 0.4 s late: the road behind the panel, nothing drawn on it
     videos[0].show(n - 8)
@@ -575,7 +575,7 @@ def test_an_old_way_is_not_shown():
   import cluster_ar_draw as D
   road_map = MAP.RoadMap()
   view = D.ArView()
-  view.video, view.frame = SimpleNamespace(map=road_map), AR.Picture(1, 100.0, (1344, 760), (), (), arrived=0.0)
+  view.video, view.frame = SimpleNamespace(map=road_map), AR.Picture(1, 100.0, (1344, 760), (), (), taken=0.0)
   put_map(road_map)
   now = time.monotonic()
   state = SimpleNamespace(ar=seen(1), guiding=True, route_guidance=GUIDING)
@@ -590,7 +590,7 @@ def test_an_old_way_is_not_shown():
 def test_the_map_is_there_while_navigation_guides_and_only_then():
   import cluster_ar_draw as D
   road_map, view = MAP.RoadMap(), D.ArView()
-  view.video, view.frame = SimpleNamespace(map=road_map), AR.Picture(1, 100.0, (1344, 760), (), (), arrived=0.0)
+  view.video, view.frame = SimpleNamespace(map=road_map), AR.Picture(1, 100.0, (1344, 760), (), (), taken=0.0)
   put_map(road_map)
   now = time.monotonic()
 

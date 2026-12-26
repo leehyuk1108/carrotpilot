@@ -542,7 +542,7 @@ class ArView:
     frame = self.video.latest() if self.video is not None else None
     if state.ar is not None and (self.roads.last is None or state.ar.frame_id != self.roads.last.frame_id):
       self.roads.update(state.ar)
-    age = clock - frame.arrived if frame is not None else math.inf
+    age = clock - frame.taken if frame is not None else math.inf
     if frame is not None and self.roads.last is not None:
       age = max(age, self.roads.last.t - frame.t)      # the model is further already: the pictures come late
     fresh = age < AR.PICTURE_STALE_S and frame.size in AR.FOCAL and self._prepared(frame, clock)

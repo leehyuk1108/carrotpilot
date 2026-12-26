@@ -54,12 +54,20 @@ def recording():
   return [bytes(packet) for packet in packets]
 
 
+def until(condition, seconds=3.):
+  end = time.monotonic() + seconds
+  while not condition() and time.monotonic() < end:
+    time.sleep(.002)
+  return condition()
+
+
 @pytest.fixture
 def road(tmp_path):
-  hud_protocol.clock.__init__()
-  hud_protocol.clock.heard(time.monotonic() - 100.)      # the comma's clock shows 100 now
   address = f'/tmp/hud-road-{time.monotonic_ns()}'   # a Mac has no nameless ones, and tmp_path is too long for it
   video = hud_road.RoadVideo(tmp_path / 'road', address)
+  assert until((tmp_path / 'road').exists)            # the comma sends none before
+  hud_protocol.clock.__init__()
+  hud_protocol.clock.heard(time.monotonic() - 100.)      # the comma's clock shows 100 now
   forward = hud_navi.HostForwarder(address)
   forward.sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1 << 20)
   number = [0]
@@ -83,13 +91,6 @@ def road(tmp_path):
   forward.close()
   Path(address).unlink(missing_ok=True)
   hud_protocol.clock.__init__()
-
-
-def until(condition, seconds=3.):
-  end = time.monotonic() + seconds
-  while not condition() and time.monotonic() < end:
-    time.sleep(.002)
-  return condition()
 
 
 def shown(video, n):
@@ -131,7 +132,7 @@ def test_after_a_lost_or_damaged_one_it_waits_for_the_next_whole_picture(road, r
 def test_pictures_that_waited_too_long_are_not_shown(road, recording, monkeypatch):
   road.picture(recording, 0)
   assert shown(road.video, 0)
-  began = road.video.latest().arrived
+  began = road.video.latest().taken
   assert 0 <= time.monotonic() - began < 1
   monkeypatch.setattr(hud_road, 'LATE', -1.)
   for n in range(1, 9):
@@ -141,7 +142,7 @@ def test_pictures_that_waited_too_long_are_not_shown(road, recording, monkeypatc
   monkeypatch.undo()
   road.picture(recording, 9)                 # it needs a whole one now
   road.picture(recording, 16)
-  assert shown(road.video, 16) and road.video.latest().arrived > began
+  assert shown(road.video, 16) and road.video.latest().taken > began
 
 
 @pytest.mark.parametrize('which', ['receive', 'decode'])
@@ -188,6 +189,17 @@ def test_the_first_picture_too_can_be_late(road, recording, late):
   assert until(lambda: road.video.latest() is not None, .4) != late
 
 
+def test_a_picture_is_as_old_as_it_was_taken(road, recording):
+  """The time that it usually takes to come was left out, and one of 0.64 s ago was shown when the link slowed down."""
+  for n, age in ((0, .2), (8, .62)):
+    hud_protocol.clock.__init__()
+    hud_protocol.clock.heard(time.monotonic() - 100. - n * .05 - age + .05)     # the snapshot itself took .05
+    road.picture(recording, n)
+    time.sleep(.1)
+    assert road.video.latest().frame_id == 500
+  assert .3 <= time.monotonic() - road.video.latest().taken < 1.
+
+
 def test_without_the_commas_clock_nothing_is_shown(road, recording, monkeypatch):
   monkeypatch.setattr(hud_protocol.clock, 'shift', None)
   for n in range(3):
@@ -203,14 +215,14 @@ def test_without_the_commas_clock_nothing_is_shown(road, recording, monkeypatch)
 def test_pictures_that_were_held_up_are_not_shown(road, recording):
   road.picture(recording, 0)
   assert shown(road.video, 0)
-  time.sleep(1.)
+  time.sleep(.95)
   for n in range(1, 9):                            # taken .05 to .4 s after it
     road.picture(recording, n)
   time.sleep(.1)
   assert road.video.latest().frame_id == 500
   road.picture(recording, 16)                      # .8 s: the link has caught up
   assert shown(road.video, 16)
-  assert .15 < time.monotonic() - road.video.latest().arrived < 1.
+  assert .2 <= time.monotonic() - road.video.latest().taken < 1.
 
 
 def test_a_decoder_that_is_ready_too_late_asks_for_nothing(tmp_path, monkeypatch):

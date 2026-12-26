@@ -34,8 +34,8 @@ STOP_MAX_M = 60.0            # beyond, the model does not know yet where it will
 STOP_CONFIRM_S = 0.3
 BUMPER_M = 2.0               # the car's front, and with it the line it stops at, ahead of the camera
 STALE_S = 0.5                # the road is not drawn from a model older than this
-PICTURE_STALE_S = 0.5        # and a picture this old, or this far behind the model, gives way to the drawn scene
-PICTURE_PAUSE_S = 0.25       # on one older than this nothing is drawn
+PICTURE_STALE_S = 0.45       # and a picture taken this long ago, or this far behind the model, gives way to the drawn scene
+PICTURE_PAUSE_S = 0.3        # on one older than this nothing is drawn; it is up to 0.2 s old before the next one comes
 KEPT = 12                    # model frames, to draw on a picture only what was known of its moment
 # The brakes it takes to end up behind the car ahead. In 136 minutes of driving (2026-12) it never took over 1.5 m/s^2.
 CLOSE_GAP_M = 3.0
@@ -122,7 +122,7 @@ class Picture:
   strides: tuple[int, int, int]
   lift: float = 0.0                           # Steady.offset
   light: float = 128.0                        # how bright the road is, 0-255
-  arrived: float = 0.0                        # time.monotonic() when it was received, or should have been (tools/jetlink/hud_road.py)
+  taken: float = 0.0                          # t by this computer's time.monotonic()
 
 
 @dataclass(eq=False)

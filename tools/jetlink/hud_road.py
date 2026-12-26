@@ -12,8 +12,7 @@ from hud_protocol import clock
 ADDRESS = '\0carrot-jetlink-road'
 KEYFRAME = 8  # V4L2_BUF_FLAG_KEYFRAME
 WAITING = 40  # messages not read yet
-USUAL = .1  # s from the camera to here: the recording alone takes up to .05
-LATE = .4  # s more that a picture has been held up on its way or waited to be decoded: go on with the next whole one
+LATE = .5  # s from the camera to here: this one was held up on its way or waited to be decoded, so go on with the next whole one
 
 
 class RoadVideo:
@@ -105,8 +104,8 @@ class RoadVideo:
           if clock.shift is None:  # nobody can say how old it is
             codec = None
             continue
-          arrived = min(arrived, t + clock.shift + USUAL)
-          if time.monotonic() - arrived > LATE:
+          taken = min(arrived, t + clock.shift)
+          if time.monotonic() - taken > LATE:
             codec = None
             continue
           if len(road.data) != index.len:
@@ -130,7 +129,7 @@ class RoadVideo:
             lift = steady.update(luma, t - last_t)
             last_t = t
             light = float(luma[int(height * .26):int(height * .74):8, ::8].mean())
-            self.frame = Picture(int(index.frameId), t, (width, height), planes, strides, lift, light, arrived)
+            self.frame = Picture(int(index.frameId), t, (width, height), planes, strides, lift, light, taken)
       except Exception as exc:  # a damaged packet: go on with the next whole picture
         if not hud_map.is_map(raw):
           codec = None
