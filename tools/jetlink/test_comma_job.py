@@ -1,6 +1,7 @@
 """Long jobs on the comma without the memory limit that AGNOS gives every service."""
 import pytest
 
+from openpilot.common import jetson_nap
 from tools.jetlink import comma_job, jetson_disk, jetson_release  # noqa: TID251 - top-level JetLink tools
 
 
@@ -33,6 +34,7 @@ def test_both_long_jobs_start_like_that(monkeypatch, tmp_path):
     monkeypatch.setattr(module, 'running', lambda: False)
     monkeypatch.setattr(module, 'STATUS', tmp_path / 'status.json')
   monkeypatch.setattr(jetson_release, 'refusal', lambda: None)
+  monkeypatch.setattr(jetson_nap, 'setting', lambda: 0)
   jetson_release.start()
   for name, value in {'load_release': {'version': '1', 'manifest': 'a' * 64}, 'leaving': False, 'car_off': True, 'network': 'wifi',
                       'choose': {'vendor': 'x', 'model': 'y', 'size': 1 << 40}, 'look': [{'name': 'sdz', 'token': 'b' * 32}]}.items():

@@ -455,6 +455,10 @@ def test_web_reports_resident_engine_without_claiming_inference(monkeypatch):
   assert choices.web_status()['loaded'] is None
   link['state'] = 'retrying'
   assert not choices.web_status()['compatible']
+  for state, stage, usable in (('waiting', 'nap', True), ('connecting', 'wake', True), ('waiting', 'usb-role', False)):
+    link.update(state=state, peer=None, preparation={'stage': stage})
+    s = choices.web_status()
+    assert s['compatible'] is usable and s['loaded'] is s['ready'] is s['active'] is s['stage'] is None
 
 
 def test_web_distinguishes_approval_from_active_and_clears_stale(monkeypatch):

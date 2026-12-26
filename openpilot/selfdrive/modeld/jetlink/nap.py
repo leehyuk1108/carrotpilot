@@ -20,6 +20,7 @@ PROGRAM = Path(__file__).resolve().parents[4] / 'tools/jetlink/jetson_v3/nap.py'
 AGAIN, NEVER = 30., ('platform', 'firmware', 'failed', 'stuck')  # A no is for now, except for these.
 NOT_READY, LOADING, BUILD = 600., 2000., 1000.  # s to wait for a model link that does not get ready, for its model, and for the Jetson's work on one
 GONE = .3  # s without a Jetson on the cable, which a sleeping one still is. Another one may follow.
+AWAY = 120.  # s that the comma waits for one to come back to its work
 SHORT, VAIN = 120., 3  # s: longer naps without any sleep are worth telling, at once after an error, else after so many in a row
 LATE = 15.  # s after the last word the Jetson soon no longer waits for the comma to leave (LEAVE there)
 AGAIN_ON = (8., 20., 30., 60.)  # s after which the comma goes off and on the USB once more, the last one over and over. Usually it takes 3.2.
@@ -61,7 +62,7 @@ def ask(decide):
 
 def updating():
   from tools.jetlink import jetson_release  # noqa: TID251 - top-level JetLink tools
-  return jetson_release.running()
+  return jetson_release.working()
 
 
 class Nap:
@@ -70,9 +71,12 @@ class Nap:
   def __init__(self, state, attached, ask=ask, policy=None, minutes=None, clock=time.monotonic, off=jetson_models.ignition_off, updating=updating,
                stay=stay):
     self.state, self.attached, self.ask, self.clock, self.off, self.updating, self.stay = state, attached, ask, clock, off, updating, stay
-    self.policy = policy or jetson_nap.Policy(clock)
+    self.policy = policy or jetson_nap.Policy(clock, updating)
     self.minutes = minutes or self.setting
     self.asleep, self.left, self.why, self.since, self.next_ask, self.idle_since = False, False, None, None, 0., None
+    # Until it sleeps again. driver: awake for somebody at the car. errand: with nobody there, only for work that was asked for on the
+    # web page. busy: for such work, so the comma may not shut down (automatic_shutdown.py): only it can put the Jetson to sleep.
+    self.driver = self.errand = self.busy = False
     self.lost, self.missing = False, None  # another Jetson may be on the cable now; since when there is none
     self.loading_since = self.building_since = None
     self.length, self.vain = 0., 0  # s of the last nap; naps in a row without any sleep
@@ -88,19 +92,26 @@ class Nap:
     if minutes <= 0:
       self.policy.minutes = 0  # Its time begins when it is switched on again.
       self.why = self.why if self.why == 'failed' else None
+      self.driver = self.errand = self.busy = False
       if not self.asleep:
         return  # Off: nothing is read or done beside the setting.
     now = self.clock()
     self.missing = None if self.attached() else now if self.missing is None else self.missing
     if self.missing is not None and now - self.missing > GONE:  # Watched here: jetlinkd is busy while it leaves and comes back.
       return self.gone()
-    if self.policy.awake(minutes):
+    awake = self.policy.awake(minutes)
+    if awake:
+      self.driver = self.policy.driver
+      self.errand = not self.driver and (self.policy.busy or self.errand)
+      self.busy = self.policy.busy or self.busy and self.off() is not False
       if self.asleep and self.left:
         self.over()
       self.idle_since = self.loading_since = self.building_since = None
       return
     if self.idle_since is None:
       self.idle_since = now
+    if self.why in NEVER or now - self.idle_since > NOT_READY:
+      self.busy = False  # It may not sleep at all.
     if self.asleep or self.why in NEVER or not self.settled() or now < self.next_ask:
       return
     self.next_ask = now + AGAIN
@@ -117,6 +128,7 @@ class Nap:
         cloudlog.exception('The Jetson was not told that the comma stays')
     if answer.get('ok') is True:
       self.why, self.left, self.lost, self.asleep = None, False, False, True
+      self.driver = self.errand = self.busy = False
     else:
       self.why = str(answer.get('why') or 'error')
       if self.why == 'needed':
@@ -144,7 +156,7 @@ class Nap:
   def reason(self):
     """Why it has to stay awake, with everything looked up at this moment, or None."""
     self.read_at, self.policy.looked = None, -1.
-    if self.updating():
+    if self.policy.running() or self.policy.unread():
       return 'update'
     if self.policy.awake(self.minutes()) or self.off() is not True:
       return 'needed'
@@ -181,6 +193,9 @@ class Nap:
     """Its cable was pulled, or its power. The next Jetson is met like any other. One that did not wake is still not tried again."""
     self.asleep, self.lost, self.length, self.vain = False, True, 0., 0
     self.idle_since = self.loading_since = self.building_since = None
+    self.driver = self.errand = False
+    self.missing = self.clock() if self.missing is None else self.missing  # come_back() may see it first
+    self.busy = self.policy.running(sure=self.busy) or self.busy and self.clock() - self.missing < AWAY
     if self.why != 'failed':
       self.why = None
 

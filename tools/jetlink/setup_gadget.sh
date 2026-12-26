@@ -170,6 +170,7 @@ mountpoint -q "$FFS_MOUNT" || mount -t functionfs ${FFS_OPTS:+-o "$FFS_OPTS"} "$
 # the client binds the UDC as the openpilot user, so hand it that one attribute
 if [ -n "$FFS_OPTS" ]; then
   chown "$FFS_USER" "$GADGET/UDC" 2>/dev/null || true
+  chown "$FFS_USER" "$GADGET/configs/c.1/strings/0x409/configuration" 2>/dev/null || true  # daemon.name_driver
 fi
 
 if [[ "${1:-}" == "--management" ]]; then

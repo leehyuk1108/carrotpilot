@@ -46,6 +46,7 @@ MODEL = Path('/dev/shm/carrot-jetlink.json')
 CACHE = STATE / 'cache'
 LOCK = Path('/run/hl-jetson-update.lock')
 UNIT = 'hl-jetson-update'
+LIMIT = 3600  # s. It takes minutes. One that hangs would keep a Jetson awake that sleeps otherwise (common/jetson_nap.py).
 MEMORY = 300 << 20  # The files are 81 MB and held at once. A new model server comes on top of them.
 
 
@@ -373,6 +374,16 @@ def running():
   return subprocess.run(['systemctl', 'is-active', '--quiet', UNIT], capture_output=True, timeout=20).returncode == 0
 
 
+def working(locks=Path('/proc/locks')):
+  """The update's process lives, whatever systemd says or does not. Cheap, and it takes no lock itself."""
+  try:
+    held = LOCK.stat()
+  except FileNotFoundError:
+    return False
+  name = f' {os.major(held.st_dev):02x}:{os.minor(held.st_dev):02x}:{held.st_ino} '
+  return any(name in line and ' FLOCK ' in line for line in locks.read_text().splitlines())
+
+
 def read(path):
   try:
     return json.loads(path.read_text())
@@ -397,8 +408,10 @@ def start():
     raise UpdateError('running')
   if reason := refusal():
     raise UpdateError(reason)
+  from openpilot.common import jetson_nap
   report({'state': 'running', 'stage': 'connect'})
-  comma_job.start(UNIT, sys.executable, '-B', str(Path(__file__).resolve()), 'run')
+  comma_job.start(UNIT, sys.executable, '-B', str(Path(__file__).resolve()), 'run',
+                  properties=(f'RuntimeMaxSec={LIMIT}',) if jetson_nap.setting() > 0 else ())
   return {'started': True}
 
 

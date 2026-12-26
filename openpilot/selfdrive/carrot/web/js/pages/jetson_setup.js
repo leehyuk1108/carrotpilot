@@ -440,7 +440,7 @@ async function refreshJetsonSetup() {
   const { value, checked, blocked } = jetsonSetup;
   if (value?.paired && !value.asleep && !blocked && !checked && !value.seen?.fresh && value.update?.state !== "running") {
     jetsonSetup.checked = true;  // Once per visit. After that the owner asks.
-    checkJetsonUpdate();
+    checkJetsonUpdate({ auto: true });  // Nobody pressed anything, so it keeps no Jetson awake that is about to sleep.
   }
 }
 
@@ -466,15 +466,17 @@ async function jetsonSetupAction(action, body = {}) {
   }
 }
 
-function checkJetsonUpdate() {
-  return jetsonSetupAction("update-check");
+function checkJetsonUpdate(body) {
+  return jetsonSetupAction("update-check", body);
 }
 
 async function pressJetsonUpdate() {
   const view = jetsonUpdateView(jetsonSetup.value, jetsonSetup.acting, jetsonSetup.failure.update);
   const needed = jetsonSetup.value?.seen?.fresh && jetsonSetup.value.seen.needed && !jetsonSetup.value.seen.blockers?.length;
   if (view.kind !== "needed" && !(view.kind === "error" && needed)) return checkJetsonUpdate();
-  if (!await appConfirm(jetsonSetupText("update_confirm", "Replace the programs on the Jetson with the ones for this comma?"),
+  const words = [jetsonSetupText("update_confirm", "Replace the programs on the Jetson with the ones for this comma?"),
+    jetsonSetup.value?.asleep ? jetsonSetupText("model_asleep_work") : ""].filter(Boolean).join("\n\n");
+  if (!await appConfirm(words,
     { title: jetsonSetupText("update_title", "Jetson update"), confirmLabel: jetsonSetupText("update_get", "Get") })) return false;
   return jetsonSetupAction("update-start");
 }

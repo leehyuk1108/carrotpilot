@@ -347,7 +347,7 @@ class TestPowerMonitoring:
 
   def test_the_timer_waits_for_an_ssd_but_not_forever_and_low_voltage_does_not_wait(self, mocker):
     self.params.put_int("MaxTimeOffroadMin", 60)
-    making = mocker.patch("openpilot.system.hardware.power_monitoring.jetson_disk_running", return_value=True)
+    making = mocker.patch("openpilot.system.hardware.power_monitoring.jetson_busy", return_value=True)
     pm = PowerMonitoring()
     clock = mocker.patch("time.monotonic", return_value=3601.)
     assert pm.shutdown_reason(False, True, 0., True) is None

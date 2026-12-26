@@ -245,6 +245,50 @@ test("a sleeping Jetson is no lost one and can be woken", async () => {
   assert.equal(card().state.includes("절전"), false);
 });
 
+test("a sleeping Jetson can be asked for a model right away", async () => {
+  const { context, card, el, facts, pick, options, sent } = panel();
+  const nap = { minutes: 10, asleep: true, why: null, errand: false }, gone = { ready: null, loaded: null };
+  const show = (s = {}, more = {}) => { context.updateJetsonPanel(answer({ ...gone, ...s }, { state: "waiting" }, { nap: { ...nap, ...more } })); return card(); };
+  let asked = "";
+  context.appConfirm = async (words) => { asked = words; return true; };
+  context.syncJetsonPanel(true, { jetlink: { label: "jetSON", state: "waiting", severity: "unknown", asleep: true } });
+  assert.deepEqual([show().name, card().state, card().apply, el("jetsonModelChange").hidden], ["N16 Nav", "절전 중", "깨우기", false]);
+  assert.equal(options().length, 4);
+
+  pick("b");
+  assert.deepEqual([card().apply, el("btnJetsonModelAhead").hidden, card().detail], ["적용", false, strings.jetson_model_asleep_work]);
+  await el("btnJetsonModelAhead").onclick();
+  assert.ok(asked.endsWith(strings.jetson_model_asleep_work));
+  pick("b");
+  await el("btnJetsonModelApply").onclick();
+  assert.match(asked, /Springbok/);
+  assert.ok(asked.includes(strings.jetson_model_asleep_work) && !asked.includes(strings.jetson_model_confirm_when));
+  assert.deepEqual(sent.map(({ action, sha }) => [action, sha]), [["jetson-model-ahead", "b"], ["jetson-model", "b"]]);
+
+  assert.deepEqual([show({ pending: "b" }).name, card().state, card().tone, card().apply, card().cancel], ["Springbok", "깨우는 중", "running", "", "바꾸기 취소"]);
+  assert.match(show({ pending: "b", work: { sha: "b", stage: "download", fraction: 0.5 } }).state, /50%/);  // still downloading
+  assert.equal(el("btnJetsonModelWake").hidden, true);
+  vm.runInContext("var real = Date.now; Date.now = () => real() + 20000", context);  // An hour without progress, say: it does not wake for that again.
+  assert.deepEqual([show({ pending: "b" }).state, card().cancel, el("btnJetsonModelWake").hidden, el("btnJetsonModelWake").textContent], ["절전 중", "바꾸기 취소", false, "깨우기"]);
+  // Its download has been standing still for an hour, but the comma still tries.
+  assert.equal(show({ pending: "b", work: { sha: "b", stage: "download", fraction: .4 } }).cancel, "바꾸기 취소");
+  assert.equal(el("btnJetsonModelWake").hidden, false);
+  await el("btnJetsonModelWake").onclick();
+  assert.deepEqual(sent.pop().action, "jetson-wake");
+  vm.runInContext("Date.now = real", context);
+  assert.deepEqual([show({ failed: "b", failure: "build" }).state, card().apply, card().cancel, el("btnJetsonModelWake").hidden], ["준비 실패", "다시 시도", "실패 기록 지우기", false]);
+  await el("btnJetsonModelApply").onclick();
+  assert.deepEqual([sent.at(-1).action, sent.at(-1).sha], ["jetson-model", "b"]);
+  show();
+  await el("btnJetsonModelApply").onclick();
+  assert.equal(sent.at(-1).action, "jetson-wake");
+
+  el("btnJetsonLink").onclick();
+  context.updateJetsonPanel(answer({}, {}, { nap: { ...nap, asleep: false, errand: true } }));
+  assert.equal(facts()["절전"], "하던 일이 끝나면 다시 잠");
+  assert.equal(card().state, "준비 완료");
+});
+
 test("a comma that never saw a Jetson has no connection row", () => {
   const { context, el } = panel();
   context.syncJetsonPanel(false, { jetlink: { label: "iOS", state: "ready", severity: "ok" } });

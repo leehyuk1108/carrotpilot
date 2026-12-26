@@ -11,7 +11,9 @@ let jetsonLinkOpen = false;
 let jetsonPicked = "";         // Chosen in the list but not applied yet
 let jetsonChoiceBusy = false;
 let jetsonChoiceRevision = 0;
+let jetsonAskedAt = 0;         // When a model was applied here last
 
+const JETSON_WAKES_MS = 20000;  // A sleeping Jetson that was asked for a model is on its way
 const JETSON_STAGES = ["mirror", "download", "verify", "upload", "patch", "parse", "build", "load", "warmup"];
 const JETSON_FAILURES = [...JETSON_STAGES, "space", "disk", "memory"];
 const JETSON_WAITS = ["check", "offline", "pause", "login", "server", "later"];   // The comma's builder between its steps
@@ -78,7 +80,7 @@ function describeJetson(value, picked = "") {
   const s = value?.selection || { models: [] };
   const asked = s.pending || s.failed || s.approved || "";
   const view = { name: jetsonName(s, asked) || link.model || getUIText("tools_section_jetson", "Jetson"), state: "", tone: "", detail: "", fraction: null,
-    amount: jetsonModelNote(s, asked), apply: "", ahead: "", cancel: "" };
+    amount: jetsonModelNote(s, asked), apply: "", ahead: "", wakeUp: "", cancel: "" };
   if (link.state === "updating") {
     const { state, fraction } = link.update || {};
     const known = ["waiting_internet", "downloading", "verifying", "failed"].includes(state) ? state : "checking";
@@ -86,8 +88,13 @@ function describeJetson(value, picked = "") {
     return { ...view, state: text(`update_${known}`) + percent, tone: state === "failed" ? "error" : "running", fraction: state === "downloading" ? fraction : null,
       detail: text(state === "failed" ? "update_failed_detail" : "update_detail"), amount: "" };
   }
-  if (value?.nap?.asleep) return { ...view, state: text("asleep"), detail: text("asleep_detail"), amount: "", apply: text("wake") };
-  if (!link.fresh || !["loading", "ready"].includes(link.state)) {
+  const asleep = Boolean(value?.nap?.asleep);  // What is asked for wakes it. What failed before it slept again is still told.
+  // It wakes within seconds, but not again for a model that got nowhere for an hour.
+  const waking = asleep && Boolean(s.pending) && Date.now() - jetsonAskedAt < JETSON_WAKES_MS;
+  if (asleep && !(s.compatible && (picked || s.pending || s.failed))) {
+    return { ...view, state: text("asleep"), detail: text("asleep_detail"), amount: "", apply: text("wake"), wake: true };
+  }
+  if (!asleep && (!link.fresh || !["loading", "ready"].includes(link.state))) {
     if (link.fresh && link.state === "connecting") return { ...view, state: text("connecting"), tone: "running" };
     return { ...view, state: text("lost"), tone: "error", detail: text("lost_detail"), amount: (link.fresh && link.detail) || "" };
   }
@@ -99,7 +106,7 @@ function describeJetson(value, picked = "") {
     Object.assign(view, { name: link.model || view.name, state: text(active ? "active" : "connected"), detail: text("old"), amount: "" });
   } else if (picked) {
     return { ...view, state: getUIText("internal_model_pending", "", { name: jetsonName(s, picked) }), amount: jetsonModelNote(s, picked, true),
-      apply: getUIText("internal_model_apply"),
+      apply: getUIText("internal_model_apply"), detail: asleep ? text("asleep_work") : "",
       ahead: (s.cached || []).includes(picked) || (s.ahead || []).some((m) => m.sha === picked && !m.failed) ? "" : getUIText("models_ahead_add") };
   } else if (JETSON_STAGES.includes(s.stage)) {
     const percent = Number.isFinite(s.fraction) ? ` ${Math.round(s.fraction * 100)}%` : "";
@@ -115,6 +122,8 @@ function describeJetson(value, picked = "") {
     // Made ready beside the present model, which goes on driving.
     const now = jetsonName(s, s.active || s.ready);
     Object.assign(view, { ...jetsonWork(s.work), tone: "running", cancel: text("cancel"), detail: now ? text("meanwhile", { name: now }) : text("keep_power") });
+  } else if (s.pending && asleep) {
+    Object.assign(view, { state: text(waking ? "waking" : "asleep"), tone: waking ? "running" : "", detail: text("asleep_work"), cancel: text("cancel") });
   } else if (s.pending) {
     Object.assign(view, { state: text("queued"), detail: text("queued_detail"), cancel: text("cancel") });
   } else if (!s.approved && !s.ready) {
@@ -129,6 +138,7 @@ function describeJetson(value, picked = "") {
     Object.assign(view, { state: text("preparing"), tone: "running" });
   }
 
+  if (asleep && !waking) view.wakeUp = text("wake");
   if (temperature && ["warning", "error"].includes(health.severity)) {
     view.state += ` · ${temperature}`;
     view.tone ||= health.severity === "error" ? "error" : "warning";
@@ -236,6 +246,10 @@ function renderJetsonModel() {
   ahead.textContent = view.ahead;
   ahead.hidden = !view.ahead;
   ahead.disabled = busy;
+  const wake = document.getElementById("btnJetsonModelWake");
+  wake.textContent = view.wakeUp;
+  wake.hidden = !view.wakeUp;
+  wake.disabled = busy;
   renderModelsAhead("jetsonModelsAhead", value?.supported && !jetsonPanelError ? jetsonAheadRows(s) : [], setJetsonAhead);
   const cancel = document.getElementById("btnJetsonModelCancel");
   cancel.textContent = view.cancel;
@@ -283,6 +297,7 @@ function jetsonLinkSummary(status, value) {
 function jetsonNapFact(nap) {
   if (!nap?.minutes) return "";
   if (nap.asleep) return jetsonModelText("asleep");
+  if (nap.errand) return jetsonLinkText("nap_errand");
   if (!nap.why) return jetsonLinkText("nap_after", { minutes: nap.minutes });
   const known = ["platform", "firmware", "panel", "login", "update", "model", "failed", "stuck"].includes(nap.why) ? nap.why : "other";
   return jetsonLinkText(`nap_${known}`);
@@ -414,7 +429,7 @@ async function submitJetsonChoice(sha) {
   const row = s.models.find((m) => m.sha === sha);
   if (sha !== null && !row) return;
   const message = sha === null ? jetsonModelText(s.failed ? "forget_confirm" : "cancel_confirm")
-    : [jetsonModelText("confirm", { name: row.name }), jetsonModelText("confirm_when"),
+    : [jetsonModelText("confirm", { name: row.name }), jetsonModelText(jetsonPanelState.nap?.asleep ? "asleep_work" : "confirm_when"),
       jetsonModelText((s.cached || []).includes(sha) ? "confirm_cached" : "confirm_download", { size: (row.size / 1e6).toFixed(0) })].join("\n\n");
   jetsonChoiceBusy = true;
   renderJetsonModel();
@@ -425,6 +440,7 @@ async function submitJetsonChoice(sha) {
     const now = jetsonPanelState.selection;
     if (sha !== null && (!now?.compatible || jetsonSourceGone(now, now.models.find((m) => m.sha === sha)))) return;
     const result = await postJetson({ action: "jetson-model", sha });
+    if (sha !== null) jetsonAskedAt = Date.now();
     jetsonChoiceRevision++;
     jetsonPicked = "";
     updateJetsonPanel({ ...jetsonPanelState, selection: result.selection });
@@ -444,7 +460,7 @@ async function setJetsonAhead(sha, wanted) {
   renderJetsonModel();
   try {
     if (wanted && !await appConfirm([jetsonModelText("ahead_confirm", { name: row.name }), jetsonModelText("ahead_confirm_download", { size: (row.size / 1e6).toFixed(0) }),
-      jetsonModelText("ahead_confirm_build")].join("\n\n"), { title: getUIText("models_ahead_add"), confirmLabel: getUIText("models_ahead_add") })) return;
+      jetsonModelText("ahead_confirm_build"), ...(jetsonPanelState.nap?.asleep ? [jetsonModelText("asleep_work")] : [])].join("\n\n"), { title: getUIText("models_ahead_add"), confirmLabel: getUIText("models_ahead_add") })) return;
     const result = await postJetson({ action: "jetson-model-ahead", sha, wanted });
     jetsonChoiceRevision++;
     if (wanted) jetsonPicked = "";
@@ -480,9 +496,10 @@ function bindJetsonPanel() {
     select.blur();
     renderJetsonModel();
   };
-  document.getElementById("btnJetsonModelApply").onclick = () => (jetsonPanelState?.nap?.asleep ? jetsonAction("jetson-wake")
+  document.getElementById("btnJetsonModelApply").onclick = () => (describeJetson(jetsonPanelState, jetsonPicked).wake ? jetsonAction("jetson-wake")
     : submitJetsonChoice(jetsonPicked || jetsonPanelState?.selection?.failed));
   document.getElementById("btnJetsonModelAhead").onclick = () => setJetsonAhead(jetsonPicked, true);
+  document.getElementById("btnJetsonModelWake").onclick = () => jetsonAction("jetson-wake");
   document.getElementById("btnJetsonModelCancel").onclick = () => submitJetsonChoice(null);
   document.getElementById("btnJetsonLink").onclick = () => {
     jetsonLinkOpen = !jetsonLinkOpen;

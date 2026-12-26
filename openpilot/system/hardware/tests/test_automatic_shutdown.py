@@ -10,7 +10,8 @@ import pytest
 from openpilot.cereal import log
 from openpilot.common.logging_extra import SwagLogger
 from openpilot.system.hardware.automatic_shutdown import (LOW_VOLTAGE_KEY, LOW_VOLTAGE_MAX_MV, LOW_VOLTAGE_MIN_MV, LOW_VOLTAGE_MV, REQUEST_KEY,
-                                                           automatic_shutdown_reason, jetson_disk_running, low_voltage_mv, try_automatic_shutdown)
+                                                           automatic_shutdown_reason, jetson_busy, jetson_disk_running, jetson_working, low_voltage_mv,
+                                                           try_automatic_shutdown)
 
 PandaType = log.PandaState.PandaType
 HarnessStatus = log.PandaState.HarnessStatus
@@ -319,6 +320,22 @@ def test_invalid_request_does_not_notify():
   params.get.return_value = None
   assert try_automatic_shutdown(sm, params, shutdown, clock=lambda: 100., notify=notify) is None
   notify.assert_not_called()
+
+
+def test_a_jetson_that_woke_for_an_errand_is_put_to_sleep_first(tmp_path, monkeypatch):
+  """On permanent power it would stay awake without the comma until the battery is empty."""
+  status = tmp_path / "link.json"
+  assert not jetson_working(status, lambda: 1000.)
+  for value, expected in (({"busy": True, "updated": 881.}, True), ({"busy": True, "updated": 879.}, False), ({"busy": True, "updated": 1001.}, False),
+                          ({"updated": 999.}, False), ({"busy": False, "updated": 999.}, False), ({"busy": True}, False), ([], False)):
+    status.write_text(json.dumps(value))
+    assert jetson_working(status, lambda: 1000.) is expected
+  module = "openpilot.system.hardware.automatic_shutdown."
+  for disk, errand in ((False, False), (True, False), (False, True)):
+    monkeypatch.setattr(module + "jetson_disk_running", lambda disk=disk: disk)
+    monkeypatch.setattr(module + "jetson_working", lambda errand=errand: errand)
+    assert jetson_busy() is (disk or errand)
+    assert automatic_shutdown_reason(request("offroad_timeout"), Messages(), 100.) == (None if disk or errand else "offroad_timeout")
 
 
 def test_only_a_live_ssd_job_counts(tmp_path):

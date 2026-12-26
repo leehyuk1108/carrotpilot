@@ -15,6 +15,7 @@ LOW_VOLTAGE_KEY = "LowVoltageShutdown"   # volts, set in the web settings
 LOW_VOLTAGE_MV = 11000                   # its default
 LOW_VOLTAGE_MIN_MV, LOW_VOLTAGE_MAX_MV = 10500, 12500
 JETSON_DISK_START_S = 20
+JETSON_LINK_FRESH_S = 120  # as in tools/jetlink/jetson_release.preparing
 
 
 def jetson_disk_running(status=Path("/dev/shm/hl-jetson-disk.json"), proc=Path("/proc"), clock=time.monotonic):
@@ -30,6 +31,21 @@ def jetson_disk_running(status=Path("/dev/shm/hl-jetson-disk.json"), proc=Path("
     return b"jetson_disk.py\0run\0" in (proc / str(value["pid"]) / "cmdline").read_bytes()
   except (OSError, ValueError, KeyError, TypeError):
     return False
+
+
+def jetson_working(status=Path("/dev/shm/carrot-jetlink.json"), clock=time.monotonic):
+  """A Jetson on permanent power is awake for an update or a model (openpilot/common/jetson_nap.py). It sleeps again soon after that,
+  but only a comma that is on can tell it to: without one it stays awake until the car's battery is empty."""
+  try:
+    value = json.loads(status.read_text())
+    return value["busy"] is True and 0 <= clock() - value["updated"] < JETSON_LINK_FRESH_S
+  except (OSError, ValueError, KeyError, TypeError):
+    return False
+
+
+def jetson_busy():
+  """What the offroad timer waits for."""
+  return jetson_disk_running() or jetson_working()
 
 
 @contextlib.contextmanager
@@ -80,8 +96,8 @@ def automatic_shutdown_reason(request, sm, now, low_mv=LOW_VOLTAGE_MV):
   # Only in a car: on USB power (phone charger, laptop, bench) the device never powers itself off.
   if pandas[0].harnessStatus == log.PandaState.HarnessStatus.notConnected:
     return None
-  # The SSD was started after the timer decided. One that has waited long enough for an SSD, or with a low battery, says so.
-  if request["reason"] == "offroad_timeout" and not request.get("evenJetsonDisk") and jetson_disk_running():
+  # The SSD or the work was started after the timer decided. One that has waited long enough for an SSD, or with a low battery, says so.
+  if request["reason"] == "offroad_timeout" and not request.get("evenJetsonDisk") and jetson_busy():
     return None
   if request["reason"] == "low_voltage":
     if not message_is_fresh(sm, "peripheralState", now):

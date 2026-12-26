@@ -236,6 +236,7 @@ def web_status():
   approved, pending, failed = selection()
   _, _, link, model = jetlink_status._snapshot()
   v3 = link.get('state') in ('loading', 'ready') and compatible(link.get('peer'), link.get('transport'))
+  napping = (link.get('preparation') or {}).get('stage') in ('nap', 'wake')  # A request wakes it (jetson_nap.py).
   ready = link.get('sha256') if v3 and link.get('state') == 'ready' else None
   active = ready if ready and model.get('active') is True and model.get('sha256') == ready else None
   setup = link.get('preparation') if v3 and link.get('state') == 'loading' else None
@@ -250,7 +251,7 @@ def web_status():
   timing = link.get('timings')
   gpu_ms = timing[0] / 1000 if active and isinstance(timing, list) and timing and type(timing[0]) is int else None
   models = [{**{k: m[k] for k in ('sha', 'name', 'size', 'nav')}, **({'unavailable': True} if missing(m) else {})} for m in MODELS.values()]
-  return {'models': models, 'compatible': v3, 'approved': (approved or {}).get('sha'),
+  return {'models': models, 'compatible': v3 or napping, 'approved': (approved or {}).get('sha'),
           'pending': (pending or {}).get('sha'), 'failed': (failed or {}).get('sha'), 'failure': (failed or {}).get('stage'),
           'loaded': loaded, 'ready': ready, 'active': active, 'gpu_ms': gpu_ms, 'cached': cached,
           'stage': (setup or {}).get('stage'), 'fraction': (setup or {}).get('fraction'),

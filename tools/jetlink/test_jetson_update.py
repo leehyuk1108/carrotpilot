@@ -887,6 +887,41 @@ def test_too_little_memory_is_said_before_anything_is_read(monkeypatch):
     release.upgrade(state=None, connect=lambda state: (None, None), refusal=lambda: None)
 
 
+def test_the_updates_own_lock_says_whether_it_runs(monkeypatch, tmp_path):
+  import fcntl
+  held, lock = tmp_path / 'locks', tmp_path / 'lock'
+  monkeypatch.setattr(release, 'LOCK', lock)
+  assert release.working(held) is False  # none since the comma started
+  lock.touch()
+  me = lock.stat()
+  name = f'{os.major(me.st_dev):02x}:{os.minor(me.st_dev):02x}:{me.st_ino}'
+  for text, expected in ((f'1: FLOCK  ADVISORY  WRITE 38 00:14:9 0 EOF\n2: FLOCK  ADVISORY  WRITE 40 {name} 0 EOF\n', True),
+                         (f'1: POSIX  ADVISORY  WRITE 38 {name} 0 EOF\n', False), (f'1: FLOCK  ADVISORY  WRITE 38 {name}1 0 EOF\n', False), ('', False)):
+    held.write_text(text)
+    assert release.working(held) is expected
+  held.unlink()
+  with pytest.raises(OSError):  # Unknown is not no (jetson_nap.Policy.running).
+    release.working(held)
+  if Path('/proc/locks').exists():
+    assert not release.working()
+    with lock.open() as file:
+      fcntl.flock(file, fcntl.LOCK_EX)
+      assert release.working()
+
+
+@pytest.mark.parametrize('sleep', [0, 10])
+def test_an_update_that_hangs_is_ended(monkeypatch, tmp_path, sleep):
+  """It would keep a Jetson awake that sleeps otherwise."""
+  from openpilot.common import jetson_nap
+  monkeypatch.setattr(jetson_nap, 'setting', lambda: sleep)
+  started = []
+  monkeypatch.setattr(release, 'STATUS', tmp_path / 'status')
+  monkeypatch.setattr(release, 'running', lambda: False)
+  monkeypatch.setattr(release, 'refusal', lambda: None)
+  monkeypatch.setattr(release.comma_job, 'start', lambda unit, *command, properties=(): started.append((unit, command[-1], *properties)))
+  assert release.start() == {'started': True} and started == [('hl-jetson-update', 'run', *(['RuntimeMaxSec=3600'] if sleep else []))]
+
+
 def test_a_start_that_never_becomes_ready_goes_back(jetson, monkeypatch, tmp_path):
   finish(jetson, bundle())
   before = jetson.tree()

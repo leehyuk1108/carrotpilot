@@ -32,6 +32,7 @@ from jetlink.transport.base import LinkError, LinkTimeout
 from jetlink.transport.ffs import FfsTransport
 
 GADGET = '/sys/kernel/config/usb_gadget/jetlink'
+DRIVER = 'jetlink driver'  # name_driver()
 ROLE = Path('/sys/class/power_supply/usb/typec_mode')
 DATA_ROLE = Path('/sys/class/usbpd/usbpd0/current_dr')
 TRANSPORT_MODE = 'usb'
@@ -175,9 +176,12 @@ def progress_of(peer):
 def publish(status, spec=None, **extra):
   global STATE
   stage = (extra.get('preparation') or {}).get('stage')
-  STATE = 'building' if status == 'loading' and stage in ON_JETSON else status
+  # 'waiting' for the driver's choice: nothing is on its way into the Jetson, so nap.py has nothing to wait for either.
+  STATE = 'building' if status == 'loading' and stage in ON_JETSON else 'ready' if status == 'loading' and stage == 'waiting' else status
   if NAP is not None and NAP.why:
     extra['nap'] = NAP.why  # why the Jetson cannot sleep
+  if NAP is not None:
+    extra.update({name: True for name in ('driver', 'errand', 'busy') if getattr(NAP, name)})
   if SLEPT:
     extra['slept'] = True
   record = dict(state=status, updated=time.monotonic(), model=model_name(spec) if spec else 'App selection',
@@ -732,6 +736,15 @@ def main():
     publish('stopped')
 
 
+def name_driver(gadget=None):
+  """The Jetson wakes up for somebody at the car. It reads this name as soon as the comma is on its USB, and lights the panel seconds before
+  the first data (cluster_host.py). With the usual one, which setup_gadget.sh writes every time, it waits for that."""
+  try:
+    (Path(gadget or GADGET) / 'configs/c.1/strings/0x409/configuration').write_text(DRIVER)
+  except OSError:
+    log.warning('The Jetson was not told that it wakes for the driver', exc_info=True)
+
+
 def sit_out(nap):
   """Off the USB until the Jetson is needed: (owner, cable, cleanup error) for the next session. All but the signal on the bus is ready."""
   global SLEPT, SESSION_DETACHED
@@ -757,6 +770,8 @@ def sit_out(nap):
       if nap.lost:
         SLEPT = False
         return None, None, close_resources(owner)
+      if nap.driver:
+        name_driver()
       note('connecting', 'wake')
       cable, took = come_back(nap, owner, MobileCable, next(Path('/sys/class/udc').iterdir()).name, _role_attached,
                               lambda: note('connecting', 'wake', always=False))

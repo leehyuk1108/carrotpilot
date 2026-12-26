@@ -426,7 +426,7 @@ Under **Tools → Driving model → Jetson**, choose the model the Jetson runs.
 - The card shows each step (download, conversion, loading and so on) with its progress.
 - If preparation fails, the card names the step. Press **Try again**, or press **Clear the failure** and choose another model. The model used before stays in use.
 - An update of the Jetson, heat and a lost link each have their own state. When the Jetson cannot be used, the internal model drives.
-- A Jetson that sleeps (the `JetsonSleep` setting) shows "Asleep". **Wake up** brings it back in a few seconds and keeps it awake for about 3 minutes. See `JetsonSleep` in [Settings](settings.md).
+- A Jetson that sleeps (the `JetsonSleep` setting) shows "Asleep". You can still pick a model and press **Apply** or **Prepare ahead**: the Jetson wakes up for it and sleeps again about 30 seconds after it is done. The same goes for a **Jetson update**. **Wake up** only keeps it awake for about 3 minutes. See `JetsonSleep` in [Settings](settings.md).
 - A Jetson from before V3 keeps the model it has, and it cannot be changed here.
 
 ### Following the navigation route (NOO)

@@ -22,12 +22,13 @@ HERE = Path(__file__).parent
 
 @pytest.fixture
 def car(tmp_path, monkeypatch):
-  car = NS(now=1000., off=True, jobs=(), chosen=None)
-  for name in ('WAKE', 'DOOR', 'LOCK'):
+  car = NS(now=1000., off=True, jobs=(), chosen=None, updating=lambda: False, step=None)
+  for name in ('WAKE', 'ERRAND', 'DOOR', 'LOCK'):
     monkeypatch.setattr(jetson_nap, name, tmp_path / name)
   monkeypatch.setattr(jetson_nap.jetson_models, 'ignition_off', lambda: car.off)
   monkeypatch.setattr(jetson_nap, '_work', lambda: (car.jobs, car.chosen))
-  policy = jetson_nap.Policy(lambda: car.now)
+  monkeypatch.setattr(jetson_nap, '_progress', lambda: car.step)
+  policy = car.policy = jetson_nap.Policy(lambda: car.now, lambda: car.updating())
 
   def awake_for(minutes=10, limit=8000, step=.5):
     start = car.now
@@ -38,9 +39,14 @@ def car(tmp_path, monkeypatch):
     return None
   car.awake_for = awake_for
   car.awake = lambda minutes=10: policy.awake(minutes)
+  car.alone = lambda: policy.busy and not policy.driver  # as Nap.errand
   car.lock = lambda value: jetson_nap.LOCK.write_text(json.dumps({'locked': value}))
   car.door = lambda value: jetson_nap.DOOR.write_text(str(value))
-  car.wake = lambda number=[0]: (number.append(number.pop() + 1), jetson_nap.WAKE.touch(), os.utime(jetson_nap.WAKE, (number[0], number[0])))
+  def press(path, number=[0]):  # noqa: B006
+    number[0] += 1
+    path.touch()
+    os.utime(path, (number[0], number[0]))
+  car.wake, car.call = lambda: press(jetson_nap.WAKE), lambda: press(jetson_nap.ERRAND)
   return car
 
 
@@ -133,15 +139,352 @@ def test_models_to_prepare(car):
   assert car.awake_for() is not None
   car.now += 2
   car.jobs = ('a',)
-  assert car.awake_for() == pytest.approx(3600, abs=2)  # stuck
+  assert car.awake_for() == pytest.approx(3630, abs=2)  # stuck
   car.now += 2
   car.jobs = ('a', 'b')
   assert car.awake()
   car.jobs = ()
-  assert car.awake_for() < 200
+  assert car.awake_for() == pytest.approx(30, abs=2)
   car.now += 2
   car.chosen = 'new'
   assert car.awake()
+
+
+@pytest.mark.parametrize('jobs,chosen', [(('a',), None), ((), 'new'), (('a',), 'new')])
+def test_an_errand_ends_the_nap_only_for_as_long_as_it_takes(car, jobs, chosen):
+  car.awake_for()
+  car.now += 5000
+  assert not car.awake() and not car.alone()
+  car.jobs, car.chosen = jobs, chosen
+  car.now += 1
+  assert car.awake() and car.alone()
+  for _ in range(400):
+    car.now += 1
+    assert car.awake()
+  car.jobs, car.chosen = (), None  # done, failed or called off
+  car.now += 1
+  assert car.awake_for() == pytest.approx(30, abs=1.5)
+  assert not car.alone()
+  car.now += 9000
+  assert not car.awake()
+
+
+def test_a_download_that_took_too_long_wakes_it_for_the_rest(car):
+  car.awake_for()
+  car.now += 1
+  car.jobs = (('a', False),)
+  assert car.awake_for() == pytest.approx(3630, abs=3)
+  car.now += 600
+  assert not car.awake()
+  car.jobs = (('a', True),)
+  car.now += 1
+  assert car.awake()
+  car.awake_for()
+  car.now += 600
+  car.jobs = ()  # called off while it sleeps: nothing to wake up for
+  for _ in range(5):
+    car.now += 1
+    assert not car.awake()
+
+
+def test_what_was_pressed_before_jetlinkd_began_counts_no_more(car):
+  car.call()
+  car.wake()
+  assert car.awake_for(minutes=1) == pytest.approx(60, abs=1)
+
+
+def test_an_update_keeps_it_awake_until_it_is_done(car):
+  car.awake_for()
+  car.now += 5000
+  assert not car.awake()
+  car.updating = lambda: True  # also one that was started while the car was in use
+  car.now += 1
+  assert car.awake() and car.alone()
+  for _ in range(900):
+    car.now += 1
+    assert car.awake()
+  def unknown():
+    raise OSError
+  car.updating = unknown
+  car.now += 1
+  assert car.awake() and car.policy.working  # nothing new is known
+  car.updating = lambda: False
+  car.now += 1
+  assert car.awake_for() == pytest.approx(30, abs=1.5)
+
+
+def test_a_download_that_goes_on_after_a_long_wait_is_finished(car):
+  """Offline for an hour first. But not the same steps again and again, from a download that always fails."""
+  car.awake_for()
+  car.jobs = (('a', False),)
+  car.now += 1
+  for _ in range(3500):
+    car.now += 1
+    assert car.awake()
+  for step in range(20):
+    car.step = ('a', 'download'), step
+    for _ in range(400):
+      car.now += 1
+      assert car.awake() and car.alone()
+  slept = 0
+  for step in [*range(20)] * 2:
+    car.step = ('a', 'download'), step
+    for _ in range(400):
+      car.now += 1
+      slept += not car.awake()
+  assert slept > 2 * 8000 - 3700
+  car.jobs = (('a', False), ('b', False))  # asked for anew: everything counts again
+  for second in range(5000):
+    car.now += 1
+    car.step = ('a', 'download'), second // 3000
+    assert car.awake()
+
+
+@pytest.mark.parametrize('before', [10, 18])
+def test_a_download_that_begins_again_counts_only_from_where_it_was(car, before):
+  """Its first try may have been too fast for every step of it to be seen."""
+  car.awake_for()
+  car.now += 5000
+  car.jobs = (('a', False),)
+  car.awake()
+  car.now += 2
+  car.step = ('a', 'download'), 18
+  assert car.awake()
+  car.now += 100
+  car.step = ('a', 'download'), before
+  assert car.awake_for() == pytest.approx(3530, abs=3)
+  car.step = ('a', 'verify'), 0
+  car.now += 1
+  assert car.awake_for() == pytest.approx(3630, abs=3)
+
+
+@pytest.mark.parametrize('before,after,left', [(120, 5, 300), (5, 120, 7200), (10, 10, 540)])
+def test_another_setting_counts_from_now_on(car, before, after, left):
+  car.off = False
+  assert car.awake(before)
+  car.off = True
+  car.now += 60
+  assert car.awake(before) and car.awake(after)
+  start = car.now
+  while car.awake(after):
+    car.now += 1
+    assert car.now - start < 9000
+  assert car.now - start == pytest.approx(left, abs=2)
+
+
+@pytest.mark.parametrize('before,after', [(10, 5), (5, 10)])
+def test_another_setting_takes_nothing_from_a_driver_who_has_just_come(car, before, after):
+  car.lock(True)
+  car.awake(before)
+  car.awake_for(before)
+  car.lock(False)
+  assert car.awake(before) and car.policy.driver
+  car.now += 1
+  assert car.awake(after) and car.policy.driver
+  car.now += 100
+  assert car.awake(after) and car.policy.driver
+  car.now += 60
+  assert car.awake(after) and not car.policy.driver
+
+
+@pytest.mark.parametrize('between', ['drive', 'setting'])
+def test_another_update_has_its_own_time(car, between):
+  """The first one ended while nobody looked: in a drive, or with the setting off."""
+  car.awake_for()
+  car.now += 5000
+  car.updating = lambda: True
+  assert car.awake()
+  car.now += 20
+  if between == 'drive':
+    car.off = False
+    for _ in range(80):
+      assert car.awake()
+      car.now += 100
+    car.off = True
+  else:
+    car.now += 8000
+    car.policy.minutes = 0  # Nap.step
+  assert car.awake() and car.alone() is (between == 'setting')
+  assert car.awake_for(limit=8000) == pytest.approx(7230, abs=3)
+
+
+@pytest.mark.parametrize('asked', [False, True])
+def test_an_errand_whose_update_cannot_be_seen_holds_up_the_shutdown_as_long_as_the_nap(car, asked):
+  car.awake_for()
+  car.now += 5000
+  assert not car.awake()
+
+  def unknown():
+    raise OSError
+  car.updating = unknown
+  car.now += 1
+  assert not car.awake()  # Nobody has asked for anything: it is not woken for that.
+  if not asked:
+    return
+  car.call()
+  start = car.now
+  while car.awake():
+    assert car.alone() and car.now - start < 9000
+    car.now += 5
+  assert car.now - start == pytest.approx(7230, abs=10)
+
+
+@pytest.mark.parametrize('gap', [0, 75])
+def test_an_unknown_update_outlasts_a_cable_that_comes_off_when_the_time_for_its_beginning_ends(car, gap):
+  """Nobody looks meanwhile (Nap.gone)."""
+  car.awake_for()
+  car.now += 5000
+  assert not car.awake()
+
+  def unknown():
+    raise OSError
+  car.updating = unknown
+  car.call()
+  start = car.now
+  while car.now - start <= 61:
+    assert car.awake() and car.alone()
+    car.now += 1
+  car.now += gap
+  assert car.awake() and car.alone()
+  while car.awake():
+    assert car.alone() and car.now - start < 9000
+    car.now += 5
+  assert car.now - start == pytest.approx(7230, abs=10)
+
+
+def test_what_was_unknown_before_takes_nothing_from_an_update(car):
+  car.awake_for()
+
+  def unknown():
+    raise OSError
+  car.updating = unknown
+  for _ in range(100):
+    car.now += 100
+    assert not car.awake()
+  car.now += 1
+  car.call()
+  assert car.awake()
+  car.now += 9
+  car.updating = lambda: True
+  assert car.awake_for(limit=8000) == pytest.approx(7221, abs=3)
+  for _ in range(20):
+    car.now += 100
+    assert not car.awake()  # It hangs, and does not begin again by itself.
+
+
+def test_the_first_look_at_other_work_counts_too(car):
+  car.awake_for()
+  car.now += 5000
+  car.jobs, car.step = (('a', False),), (('a', 'download'), 18)
+  assert car.awake()
+  start = car.now
+  car.now += 100
+  car.step = ('a', 'download'), 2  # Once more from the beginning.
+  car.awake()
+  car.now += 1400
+  car.step = ('a', 'download'), 17
+  car.awake_for()
+  assert car.now - start == pytest.approx(3630, abs=5)
+
+
+def test_the_word_of_the_ignition_is_missing(car):
+  """It stays awake, but not for a driver: nobody is welcomed for it (cluster_host.start)."""
+  car.awake_for()
+  car.now += 5000
+  assert not car.awake()
+  car.off = None
+  assert not car.awake()
+  car.now += 1
+  assert not car.awake() and not car.policy.driver
+  car.now += 5
+  assert car.awake() and not car.policy.driver and not car.policy.busy
+  car.off = True
+  assert car.awake_for() == pytest.approx(600, abs=6)
+
+
+@pytest.mark.parametrize('sign', ['ignition', 'door', 'lock', 'press'])
+def test_who_is_awake_for_a_driver(car, sign):
+  car.lock(True)
+  car.awake()
+  assert not car.policy.driver  # This program has just started.
+  car.awake_for()
+  car.jobs = ('a',)
+  car.now += 1
+  assert car.awake() and car.alone()
+  if sign == 'ignition':
+    car.off = False
+  elif sign == 'door':
+    car.door(1)
+  elif sign == 'lock':
+    car.lock(False)
+  else:
+    car.wake()
+  assert car.awake() and car.policy.driver and car.policy.busy is (sign != 'ignition')
+
+
+def test_a_look_for_an_update_ends_by_itself(car):
+  car.awake_for()
+  car.now += 5000
+  assert not car.awake()
+  car.call()
+  assert car.awake_for() == pytest.approx(60, abs=1)
+
+
+def test_an_errand_takes_nothing_from_the_driver(car):
+  """The time after the ignition, an unlocked car and a press on Wake up count as before, during an errand and after it."""
+  car.lock(True)
+  car.jobs = ('a',)
+  car.awake()
+  car.jobs = ()
+  car.now += 1
+  assert car.awake() and not car.policy.driver and car.awake_for() == pytest.approx(599, abs=2)
+  car.now += 100
+  car.chosen = 'b'
+  car.now += 1
+  assert car.awake() and car.alone()
+  car.lock(False)
+  assert car.awake() and not car.alone()
+  car.chosen = None
+  car.now += 1
+  assert car.awake_for() == pytest.approx(119, abs=2)
+  car.now += 100
+  car.wake()
+  assert car.awake() and not car.alone() and car.awake_for() == pytest.approx(180, abs=1)
+
+
+def test_no_errand_with_the_ignition_on_or_without_the_setting(car):
+  car.jobs = ('a',)
+  assert car.awake(0) and not car.alone()
+  car.awake_for()
+  car.now += 4000
+  car.jobs = ('b',)
+  car.now += 1
+  assert car.awake() and car.alone()
+  car.off = False
+  assert car.awake() and not car.alone()
+
+
+def test_what_there_is_to_do(monkeypatch, tmp_path):
+  models = jetson_nap.jetson_models
+  monkeypatch.setattr(models, 'ROOT', tmp_path / 'choices')
+  monkeypatch.setattr(models, 'FILES', tmp_path / 'files')
+  (tmp_path / 'files').mkdir()
+  a, b = list(models.MODELS)[:2]
+  assert jetson_nap._work() == ((), None) and not any(jetson_nap._work())
+  models.set_ahead(a)
+  assert jetson_nap._work() == (((a, False),), None)
+  (tmp_path / 'files' / (a + '.onnx')).touch()
+  assert jetson_nap._work() == (((a, True),), None)
+  models.set_held([a, b])
+  models.schedule(b)
+  jobs, chosen = jetson_nap._work()
+  assert jobs == () and chosen == models.read('requested')['id']  # It is there, but has not been changed to yet.
+  models.save('approved', {**models.read('requested'), 'contract': 'x'})
+  assert not any(jetson_nap._work())
+  models.schedule(a)
+  assert any(jetson_nap._work())
+  models.save('failed', {**models.read('requested'), 'stage': 'load'})
+  assert not any(jetson_nap._work())
 
 
 def test_off_needs_the_managers_word(monkeypatch):
@@ -173,28 +516,69 @@ def test_a_panda_has_to_say_that_the_ignition_is_off(kinds, alive, valid, heard)
     assert parked.ignition_heard(sm) is (heard and all(device))
 
 
-def test_rouse_waits_until_it_is_back(tmp_path, monkeypatch):
-  monkeypatch.setattr(jetson_nap, 'WAKE', tmp_path / 'wake')
-  now, link_state = [0.], {'state': 'ready'}
-  monkeypatch.setattr(jetson_nap.jetlink_status, '_snapshot', lambda: (0, {}, link_state, {}))
+@pytest.mark.parametrize('states,takes,touched', [
+  ([(0, 'ready', None)], 0, [0]),  # Awake, and for the next minute, too.
+  ([(0, 'waiting', 'nap'), (.5, 'connecting', 'wake'), (3, 'connecting', None), (3.8, 'loading', None), (4, 'loading', 'load'), (4.5, 'loading', 'warmup'),
+    (9, 'ready', None)], 9, [0, 9]),
+  ([(0, 'connecting', 'wake'), (2, 'connecting', None), (6, 'ready', None)], 6, [0, 6]),  # Another press had just woken it.
+  ([(0, 'waiting', 'nap'), (3, 'connecting', None), (5, 'loading', 'upload')], 5, [0, 5]),  # Minutes of work: the page says so.
+  ([(0, 'waiting', 'nap'), (3, 'loading', 'waiting')], 3, [0, 3]), ([(0, 'loading', 'load'), (2, 'ready', None)], 2, [0, 2]),
+  ([(0, 'loading', 'download')], 0, [0]), ([(0, 'waiting', 'usb-role')], 0, [0]), ([(0, 'connecting', None)], 0, [0]), ([(0, None, None)], 0, [0]),
+  ([(0, 'waiting', 'nap')], 25, [0, 25])])
+def test_rouse_waits_until_something_can_be_done(monkeypatch, states, takes, touched):
+  """The Jetson's update is turned away while it loads its model, which is the first thing after a nap."""
+  now, calls = [0.], []
 
-  def sleep(seconds):
-    now[0] += seconds
-    if now[0] > back:
-      link_state.update(state='loading', preparation={})
-  back = 5.
-  jetson_nap.rouse(sleep=sleep, clock=lambda: now[0])
-  assert now[0] == 0 and jetson_nap.WAKE.exists()  # Awake, and for the next minutes, too.
-  link_state.update(state='waiting', preparation={'stage': 'nap'})
-  jetson_nap.rouse(sleep=sleep, clock=lambda: now[0])
-  assert 5 <= now[0] < 6 and jetson_nap.WAKE.exists()
-  link_state.update(state='waiting', preparation={'stage': 'nap'})
-  back, now[0] = 1e9, 0.
-  jetson_nap.rouse(sleep=sleep, clock=lambda: now[0])
-  assert 15 <= now[0] < 16
+  def link():
+    _, state, stage = [row for row in states if row[0] <= now[0] + 1e-6][-1]
+    return {'state': state, **({'preparation': {'stage': stage}} if stage else {})}
+  monkeypatch.setattr(jetson_nap.jetlink_status, '_snapshot', lambda: (0, {}, link(), {}))
+  monkeypatch.setattr(jetson_nap, 'wake', lambda errand=False: calls.append((round(now[0]), errand)))
+  monkeypatch.setattr(jetson_nap, 'setting', lambda: 10)
+  jetson_nap.rouse(sleep=lambda seconds: now.__setitem__(0, now[0] + seconds), clock=lambda: now[0])
+  assert now[0] == pytest.approx(takes, abs=.21) and [at for at, _ in calls] == touched and all(errand for _, errand in calls)
+
+
+@pytest.mark.parametrize('work,step', [({}, None), ({'sha': 'a', 'stage': 'offline', 'fraction': None}, None), ({'sha': 'a', 'stage': 'pause'}, None),
+  ({'sha': 'a', 'stage': 'download', 'fraction': .04}, (('a', 'download'), 0)), ({'sha': 'a', 'stage': 'download', 'fraction': .06}, (('a', 'download'), 1)),
+  ({'sha': 'a', 'stage': 'build', 'fraction': 1}, (('a', 'build'), 20))])
+def test_only_what_moves_counts_as_progress(monkeypatch, work, step):
+  monkeypatch.setattr(jetson_nap.jetson_models, 'work', lambda: work)
+  assert jetson_nap._progress() == step
+
+
+@pytest.mark.parametrize('stages,takes', [([(0, 'load'), (7, None)], 0), ([(0, 'nap'), (3, 'load'), (7, None)], 7)])
+def test_nobody_waits_for_a_jetson_that_does_not_sleep(monkeypatch, stages, takes):
+  """Unless it was switched off just now, during a nap."""
+  now = [0.]
+
+  def link():
+    stage = [name for at, name in stages if at <= now[0]][-1]
+    return {'state': 'ready' if stage is None else 'waiting' if stage == 'nap' else 'loading', 'preparation': {'stage': stage}}
+  monkeypatch.setattr(jetson_nap.jetlink_status, '_snapshot', lambda: (0, {}, link(), {}))
+  monkeypatch.setattr(jetson_nap, 'wake', lambda errand=False: None)
+  monkeypatch.setattr(jetson_nap, 'setting', lambda: 0)
+  jetson_nap.rouse(sleep=lambda seconds: now.__setitem__(0, now[0] + seconds), clock=lambda: now[0])
+  assert now[0] == pytest.approx(takes, abs=.21)
+
+
+def test_a_press_leaves_its_mark(tmp_path, monkeypatch):
+  monkeypatch.setattr(jetson_nap, 'WAKE', tmp_path / 'driver')
+  monkeypatch.setattr(jetson_nap, 'ERRAND', tmp_path / 'errand')
+  monkeypatch.setattr(jetson_nap, 'setting', lambda: 10)
+  monkeypatch.setattr(jetson_nap.jetlink_status, '_snapshot', lambda: (0, {}, {'state': 'ready'}, {}))
+  jetson_nap.rouse()
+  assert jetson_nap.ERRAND.exists() and not jetson_nap.WAKE.exists()
+  jetson_nap.ERRAND.unlink()
+  jetson_nap.wake()
+  assert jetson_nap.WAKE.exists() and not jetson_nap.ERRAND.exists()
 
 
 # ---- jetlinkd's thread
+
+def plan(awake, running=lambda: False):
+  return NS(awake=awake, busy=False, driver=False, running=lambda sure=False: running(), unread=lambda: False)
+
 
 @pytest.fixture
 def napper():
@@ -215,8 +599,8 @@ def napper():
   def stay():
     world.stayed += 1
     raise RuntimeError('The network is gone')
-  world.nap = link.Nap(lambda: world.state, lambda: world.attached, ask, NS(awake=lambda minutes: world.awake), lambda: world.minutes, lambda: world.now,
-                       lambda: world.off, lambda: world.updating, stay)
+  world.nap = link.Nap(lambda: world.state, lambda: world.attached, ask, plan(lambda minutes: world.awake, lambda: world.updating), lambda: world.minutes,
+                       lambda: world.now, lambda: world.off, lambda: world.updating, stay)
 
   def step(seconds=.5, left=True):
     world.now += seconds
@@ -287,7 +671,8 @@ def test_the_setting_counts_at_once(monkeypatch):
     now[0] += .1
     minutes[0] = 0
     return {'why': decide({'ok': True})}
-  nap = link.Nap(lambda: 'ready', lambda: True, ask, NS(awake=lambda minutes: minutes <= 0), clock=lambda: now[0], off=lambda: True, updating=lambda: False)
+  nap = link.Nap(lambda: 'ready', lambda: True, ask, plan(lambda minutes: minutes <= 0), clock=lambda: now[0],
+                 off=lambda: True, updating=lambda: False)
   nap.step()
   assert asked and not nap.asleep and nap.why is None
 
@@ -357,7 +742,7 @@ def test_builds_that_fail_over_and_over_do_not_keep_it_awake(napper):
 def test_what_counts_as_the_jetsons_work_on_a_model(monkeypatch, tmp_path):
   monkeypatch.setattr(daemon, 'STATUS', tmp_path / 'link.json')
   monkeypatch.setattr(daemon, 'STATE', None)
-  for state, stage, counts in (('loading', None, 'loading'), ('loading', 'download', 'loading'), ('loading', 'waiting', 'loading'),
+  for state, stage, counts in (('loading', None, 'loading'), ('loading', 'download', 'loading'), ('loading', 'waiting', 'ready'),
                                ('loading', 'verify', 'loading'), ('loading', 'build', 'building'),
                                ('loading', 'warmup', 'building'), ('ready', None, 'ready'), ('waiting', 'nap', 'waiting')):
     daemon.publish(state, **({'preparation': {'stage': stage}} if stage else {}))
@@ -496,7 +881,9 @@ def test_the_setting_is_read_now_and_then(monkeypatch):
   reads, now = [], [0.]
   from openpilot.common import params
   monkeypatch.setattr(params, 'Params', lambda: NS(get_int=lambda key: reads.append(key) or 15))
-  nap = link.Nap(lambda: True, lambda: True, clock=lambda: now[0])
+  updating = lambda: False  # noqa: E731
+  nap = link.Nap(lambda: True, lambda: True, clock=lambda: now[0], updating=updating)
+  assert nap.policy.updating is updating
   for _ in range(10):
     assert nap.minutes() == 15
     now[0] += .5
@@ -570,7 +957,7 @@ def out(tmp_path, monkeypatch):
   real = daemon.Path
   (tmp_path / 'udc/a600000').mkdir(parents=True)
   monkeypatch.setattr(daemon, 'Path', lambda value: tmp_path / 'udc' if str(value) == '/sys/class/udc' else real(value))
-  world.nap = link.Nap(lambda: None, daemon._role_attached, clock=lambda: world.now, policy=NS(awake=lambda minutes: False), minutes=lambda: 10)
+  world.nap = link.Nap(lambda: None, daemon._role_attached, clock=lambda: world.now, policy=plan(lambda minutes: False), minutes=lambda: 10)
   world.nap.asleep, world.nap.since = True, 0.
 
   def sleep(seconds):
@@ -590,6 +977,26 @@ def test_the_comma_stays_off_the_bus_and_says_so(out):
   assert set(out.said[:before]) == {('waiting', 'nap')} and set(out.said[before:]) == {('connecting', 'wake')}
   assert 3 <= before <= 5 and 4 <= len(out.said) - before <= 6 and out.nap.left  # A report counts for some seconds.
   assert owner.gadget == daemon.GADGET and daemon.SLEPT
+
+
+@pytest.mark.parametrize('driver', [False, True])
+def test_the_jetson_hears_for_whom_it_wakes_when_the_comma_is_on_its_usb(out, monkeypatch, tmp_path, driver):
+  """Its panel can be lit seconds before the first data (cluster_host.alone)."""
+  name = tmp_path / 'gadget/configs/c.1/strings/0x409/configuration'
+  name.parent.mkdir(parents=True)
+  monkeypatch.setattr(daemon, 'GADGET', str(tmp_path / 'gadget'))
+  real, seen = daemon.come_back, []
+  monkeypatch.setattr(daemon, 'setup_gadget', lambda mode: name.write_text('usual'))
+  monkeypatch.setattr(daemon, 'come_back', lambda *args: seen.append(name.read_text()) or real(*args))
+  out.nap.policy.driver = out.nap.driver = driver
+  out.nap.policy.busy = out.nap.errand = not driver
+  assert daemon.sit_out(out.nap)[1] == 'cable' and seen == ['jetlink driver' if driver else 'usual']
+
+
+def test_a_name_that_cannot_be_written_stops_nothing(out, monkeypatch, tmp_path):
+  monkeypatch.setattr(daemon, 'GADGET', str(tmp_path / 'none'))
+  out.nap.driver = True
+  assert daemon.sit_out(out.nap)[1] == 'cable'
 
 
 def test_a_sleeping_jetson_that_is_taken_away(out):
@@ -654,6 +1061,190 @@ def test_every_report_says_whose_nap_it_was(monkeypatch, tmp_path):
     monkeypatch.setattr(daemon, 'SLEPT', slept)
     daemon.publish('connecting', peer=None)
     assert json.loads((tmp_path / 'link.json').read_text()).get('slept', False) is slept
+
+
+@pytest.fixture
+def said(napper, monkeypatch, tmp_path):
+  monkeypatch.setattr(daemon, 'STATUS', tmp_path / 'link.json')
+  monkeypatch.setattr(daemon, 'NAP', napper.nap)
+
+  def said():
+    daemon.publish('ready', peer=None)
+    record = json.loads((tmp_path / 'link.json').read_text())
+    return {name for name in ('driver', 'errand', 'busy') if record.get(name) is True}
+  return said
+
+
+def test_reports_say_what_it_is_awake_for(napper, said):
+  """The display (cluster_host.py) and the shutdown of the comma (automatic_shutdown.py) go by it."""
+  policy = napper.nap.policy
+  assert napper.step() and said() == set()
+  napper.awake = policy.busy = True
+  assert not napper.step() and said() == {'errand', 'busy'}
+  policy.driver = True
+  napper.step()
+  assert said() == {'driver', 'busy'}  # The car is unlocked in the middle of it.
+  policy.busy = False
+  napper.step()
+  assert said() == {'driver', 'busy'}  # Done, but the comma still has to put it to sleep.
+  policy.driver, policy.busy = False, True
+  napper.step()
+  policy.busy = False
+  napper.step()
+  assert said() == {'errand', 'busy'}  # Awake for another reason now, but nobody has come.
+  napper.awake = False
+  napper.answers = [{'why': 'panel'}]
+  assert not napper.step(40) and napper.nap.why == 'panel' and said() == {'errand', 'busy'}
+  assert napper.step(40) and said() == set()
+  napper.awake = policy.driver = True
+  assert not napper.step() and said() == {'driver'}
+  policy.driver, policy.busy = False, True
+  napper.step()
+  napper.minutes = 0
+  napper.step()
+  assert said() == set()
+
+
+@pytest.mark.parametrize('off,busy', [(True, True), (None, True), (False, False)])
+def test_the_ignition_ends_the_need_to_put_it_to_sleep(napper, said, off, busy):
+  napper.awake = napper.nap.policy.busy = True
+  napper.step()
+  napper.nap.policy.busy, napper.nap.policy.driver, napper.off = False, True, off
+  napper.step()
+  assert ('busy' in said()) is busy
+
+
+@pytest.mark.parametrize('why,after', [('firmware', 31), ('panel', 640)])
+def test_one_that_does_not_sleep_holds_up_the_shutdown_no_longer(napper, said, why, after):
+  napper.awake = napper.nap.policy.busy = True
+  napper.step()
+  napper.awake = napper.nap.policy.busy = False
+  napper.answers = [{'why': why}] * 99
+  start = napper.now
+  while 'busy' in said():
+    napper.step()
+    assert napper.now - start < 700
+  assert napper.now - start == pytest.approx(after, abs=41 if why == 'panel' else 31)
+
+
+@pytest.mark.parametrize('updating', [False, True, None])
+def test_a_cable_that_does_not_come_back_holds_up_the_shutdown_no_longer(napper, said, updating):
+  """The Jetson starts anew in an update, and is gone for less than two minutes."""
+  napper.awake = napper.nap.policy.busy = True
+  napper.updating = updating
+  if updating is None:  # It cannot be read.
+    napper.nap.policy.running = lambda sure=False: sure and napper.updating is None
+  napper.step()
+  napper.attached = False
+  for _ in range(230):
+    napper.step()
+    assert said() >= {'busy'}
+  assert 'errand' not in said()
+  for _ in range(20):
+    napper.step()
+  assert said() == (set() if updating is False else {'busy'})
+  napper.updating = False
+  napper.step()
+  assert said() == set()
+
+
+def test_a_cable_that_comes_off_while_it_wakes(napper, said):
+  """come_back() sees that before the thread does."""
+  napper.awake = napper.nap.policy.busy = True
+  napper.step()
+  assert napper.nap.missing is None
+  napper.nap.gone()
+  assert said() == {'busy'} and napper.nap.missing == napper.now
+  napper.nap.policy.busy, napper.attached = False, False
+  napper.now += 119
+  napper.nap.gone()
+  assert said() == {'busy'}
+  napper.now += 1
+  napper.nap.gone()
+  assert said() == set()
+
+
+def test_an_update_whose_state_is_unknown_is_as_it_was(napper):
+  answers = iter([True, OSError, OSError, False, OSError, False])
+
+  def updating():
+    if isinstance(answer := next(answers), bool):
+      return answer
+    raise answer
+  policy = jetson_nap.Policy(lambda: napper.now, updating)
+  assert [policy.running() for _ in range(6)] == [True, True, True, False, False, False]
+
+
+@pytest.mark.parametrize('before', [False, True])
+def test_no_nap_as_long_as_nobody_knows_whether_there_is_an_update(napper, before):
+  """But not for good. before: what was last known, if anything is: this process may have started after the update."""
+  def updating():
+    if napper.now >= start:
+      raise OSError
+    return True
+  start = napper.now + 60 * before
+  policy = napper.nap.policy
+  real = jetson_nap.Policy(lambda: napper.now, updating)
+  policy.running, policy.unread, policy.awake = real.running, real.unread, lambda minutes: real.running()
+  told = set()
+  while not napper.step(20):
+    assert napper.now - start < 9000
+    told.add(napper.nap.why)
+  assert napper.now - start == pytest.approx(7200, abs=61) and told == ({None, 'update'} if before else {'update'})
+
+
+def test_every_time_without_an_answer_counts_for_itself(car):
+  answers = {'now': OSError}
+
+  def updating():
+    if answers['now'] is OSError:
+      raise OSError
+    return answers['now']
+  policy = jetson_nap.Policy(lambda: car.now, updating)
+  assert not policy.running() and policy.unread()
+  car.now += 7199
+  assert not policy.running() and policy.unread()
+  car.now += 1
+  assert not policy.running() and not policy.unread()
+  answers['now'] = False
+  assert not policy.running() and not policy.unread()
+  answers['now'] = OSError
+  assert not policy.running() and policy.unread()
+
+
+def test_an_update_after_one_whose_end_was_not_seen_is_another_one(car):
+  car.awake_for()
+  car.updating = lambda: True
+  car.now += 5000
+  assert car.awake()
+
+  def unknown():
+    raise OSError
+  car.updating = unknown
+  while car.awake():
+    car.now += 5
+  car.now += 400
+  assert not car.awake()
+  car.now += 1
+  car.call()
+  assert car.awake()
+  car.now += 9
+  car.updating = lambda: True
+  assert car.awake_for(limit=8000) == pytest.approx(7221, abs=3)
+
+
+def test_an_update_without_an_end_of_its_own_ends_for_the_nap(car):
+  """It was started with the setting off (jetson_release.start), and hangs."""
+  car.awake_for()
+  car.updating = lambda: True
+  car.now += 5000
+  assert car.awake() and car.awake_for() == pytest.approx(7230, abs=3)
+  car.updating = lambda: False
+  car.now += 1
+  assert not car.awake()
+  car.updating = lambda: True  # the next one
+  car.now += 1
+  assert car.awake() and car.alone()
 
 
 def test_asleep_counts_as_detached(monkeypatch):

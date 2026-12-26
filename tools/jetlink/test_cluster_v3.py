@@ -194,7 +194,7 @@ def host(monkeypatch, tmp_path):
                             resolve_usb_output_rate=None, ClusterUiRenderer=object)
   usb, bus = SimpleNamespace(TuringUsbDisplay=object), SimpleNamespace()
   monkeypatch.setattr(cluster_host.bridge, 'configure', lambda params: (cluster, {}))
-  monkeypatch.setitem(sys.modules, 'cluster_screens', SimpleNamespace())
+  monkeypatch.setitem(sys.modules, 'cluster_screens', SimpleNamespace(PanelFade=type('PanelFade', (), {'update': lambda self, now, lit: lit})))
   monkeypatch.setitem(sys.modules, 'cluster_usb_display', usb)
   monkeypatch.setitem(sys.modules, 'cluster_h264_pipeline', SimpleNamespace(H264UsbPipeline=SimpleNamespace()))
   monkeypatch.setitem(sys.modules, 'openpilot.common.usbgpu_bus_lock', bus)
@@ -220,6 +220,7 @@ def host(monkeypatch, tmp_path):
   configured = cluster_host.configure()
   source = configured.OpenpilotLiveSource()
   source.start_over = lambda: Live.start_over(source)
+  monkeypatch.setattr(cluster_host, '_dark_until', 0.)
   return SimpleNamespace(module=cluster_host, gate=configured.ClusterHudOutputGateParamReader(), source=source,
                          say=say, now=now)
 
@@ -403,16 +404,18 @@ def test_the_welcome_after_a_sleep_does_not_wait_for_the_drive_before(panel, mon
   from types import SimpleNamespace
   module, screens, quiet, held = panel.module, panel.screens, [999.], []
   monkeypatch.setattr(module, 'RUN', tmp_path)
+  monkeypatch.setattr(module, 'ALONE', tmp_path / 'alone')
   (tmp_path / 'boot-seen').touch()
   (tmp_path / 'WOKEN').touch()
   values = {'ClusterHud': 1, 'ClusterHudDisplayMode': 3, 'ClusterHudFps': 30}
   monkeypatch.setattr(module, 'Params', lambda: SimpleNamespace(get_int=lambda key: values.get(key, 0), get_bool=lambda key: False))
   doors, now = iter(doors), [100.]
-  monkeypatch.setattr(module, 'current', lambda: {} if (door := next(doors)) is None else {'door': door})
+  monkeypatch.setattr(module, 'since_nap', lambda woke: {} if (door := next(doors)) is None else {'door': door})
   monkeypatch.setattr(module, 'recent', dict)
   monkeypatch.setattr(module.time, 'monotonic', lambda: now[0], raising=False)
   told = iter([woken])
-  monkeypatch.setattr(module, 'woken', lambda: next(told, False))
+  monkeypatch.setattr(module, 'woken', lambda: 100. if next(told, False) else None)
+  monkeypatch.setattr(module, 'take_back', lambda screens, woke: None)
   for name, value in {'read_quiet': lambda: quiet[-1] > 5., 'write_quiet': quiet.append, 'read_hold': lambda: None, 'WELCOME_S': 9.,
                       'write_hold': lambda *hold: held.append(hold)}.items():
     monkeypatch.setattr(screens, name, value, raising=False)
@@ -423,6 +426,248 @@ def test_the_welcome_after_a_sleep_does_not_wait_for_the_drive_before(panel, mon
   monkeypatch.setattr(sys, 'argv', [])
   module.start(cluster)
   assert held == [(screens.WELCOME, 14.)] * held_times + ['main']
+  assert module._dark_until == 0.  # The data has come already.
+
+
+USUAL, DRIVER = 'jetlink inference link', 'jetlink driver'
+
+
+@pytest.fixture
+def back(panel, monkeypatch, tmp_path):
+  """take_back() with the comma's name on the USB and its data coming in at their times. (s, lit) whenever that changes, and the hold."""
+  module, screens = panel.module, panel.screens
+  now, hold, seen, fade = [0.], ['welcome'], [], panel.cluster.PanelFade()
+  monkeypatch.setattr(module, 'ALONE', tmp_path / 'alone')
+  monkeypatch.setattr(module, 'WOKEN', tmp_path / 'woken')
+  monkeypatch.setattr(screens, 'WELCOME_S', 45., raising=False)
+  monkeypatch.setattr(screens, 'read_hold', lambda: hold[0] and (hold[0], 45.), raising=False)
+  monkeypatch.setattr(screens, 'write_hold', lambda kind, until: hold.__setitem__(0, None), raising=False)
+
+  def look():
+    lit = fade.update(now[0], True)
+    if not seen or seen[-1][1] is not lit:
+      seen.append((round(now[0], 1), lit))
+
+  def sleep(seconds):
+    now[0] += seconds
+    look()
+  monkeypatch.setattr(module.time, 'monotonic', lambda: now[0], raising=False)
+  monkeypatch.setattr(module.time, 'sleep', sleep, raising=False)
+
+  def run(names=(), data=(), start='welcome'):
+    def at(rows):
+      return next((value for when, value in reversed(rows) if when <= now[0]), None)
+    monkeypatch.setattr(module, 'comma_name', lambda: at(names))
+    monkeypatch.setattr(module, 'since_nap', lambda woke: at(data) or {})
+    hold[0] = start
+    monkeypatch.setattr(module, '_dark_until', 45.)
+    module.WOKEN.touch()
+    look()
+    module.take_back(screens, 0.)
+    ended = now[0]
+    assert not module.WOKEN.exists()  # It is known now, for one that starts anew, too.
+    while now[0] < ended + 5:
+      sleep(.1)
+    return seen, hold[0], round(ended, 1), module.ALONE.exists()
+  return run
+
+
+@pytest.mark.parametrize('names,data,lit,hold,alone', [
+  # Nobody is there: dark until the welcome is off the screen. An errand, and a comma that does not know what the car does.
+  ([(1.1, USUAL)], [(4, {'errand': True, 'driver': False, 'door': False})], 7., None, True),
+  ([(1.1, USUAL)], [(4, {'errand': False, 'driver': False, 'door': False})], 7., None, True),
+  ([(1.1, USUAL)], [(4, {'errand': True})], 7., None, True), ([], [(4, {'driver': False})], 7., None, True),
+  # A driver: lit as soon as the comma is on the USB, also on a slow cable.
+  ([(1.1, DRIVER)], [(4, {'errand': False, 'driver': True})], 1.1, 'welcome', False),
+  ([(4, DRIVER)], [(6, {'driver': True})], 4., 'welcome', False),
+  # One who came in the meantime, and one whose name could not be written.
+  ([(1.1, USUAL)], [(4, {'errand': False, 'driver': True, 'door': False})], 4., 'welcome', False),
+  ([(1.1, USUAL)], [(4, {'errand': True, 'driver': False, 'door': True})], 4., 'welcome', False),
+  # A comma of before all this.
+  ([(1.1, USUAL)], [(4, {'door': False})], 4., 'welcome', False), ([], [(4, {'params': {}})], 4., 'welcome', False),
+  # The data has the last word.
+  ([(1.1, DRIVER)], [(4, {'errand': True, 'driver': False})], 1.1, None, True)])
+def test_the_welcome_waits_in_the_dark_until_it_is_known_for_whom(back, names, data, lit, hold, alone):
+  seen, held, ended, marked = back(names, data)
+  assert seen[0] == (0., False) and seen[1] == (pytest.approx(lit, abs=.11), True) and held == hold and marked is alone
+  assert ended == pytest.approx(data[0][0], abs=.1)
+  again = [(pytest.approx(4., abs=.11), False), (pytest.approx(7., abs=.11), True)] if lit == 1.1 and alone else []
+  assert seen[2:] == again
+
+
+def test_another_screen_is_not_taken_back(back):
+  assert back([], [(2, {'errand': True})], start='summary')[1] == 'summary'
+
+
+@pytest.mark.parametrize('names,lit', [([], 45.), ([(1.1, USUAL)], 45.), ([(1.1, DRIVER)], 1.1)])
+def test_a_comma_that_says_nothing(back, names, lit):
+  seen, hold, ended, marked = back(names)
+  assert seen == [(0., False), (pytest.approx(lit, abs=.11), True)] and hold == 'welcome' and ended == 45. and not marked
+
+
+@pytest.mark.parametrize('name,ids,said', [(DRIVER, ('1209', '0001'), DRIVER), (USUAL, ('1209', '0001'), USUAL), ('', ('1209', '0001'), None),
+                                           (DRIVER, ('1209', '0002'), None), (None, None, None)])
+def test_the_name_of_the_comma_on_the_usb(host, monkeypatch, tmp_path, name, ids, said):
+  module = host.module
+  monkeypatch.setattr(module, 'DEVICES', tmp_path / 'devices')
+  for entry in ('usb2', '2-2:1.0'):
+    (tmp_path / 'devices' / entry).mkdir(parents=True)
+  if ids:
+    device = tmp_path / 'devices/2-2'
+    device.mkdir()
+    for file, text in zip(('idVendor', 'idProduct', 'configuration'), (*ids, name), strict=True):
+      (device / file).write_text(text + '\n')
+  assert module.comma_name() == said
+  comma = (Path(__file__).resolve().parents[2] / 'openpilot/selfdrive/modeld/jetlink/daemon.py').read_text()
+  assert f"\nDRIVER = '{module.DRIVER}'  #" in comma and module.DRIVER == DRIVER
+
+
+def test_data_from_before_the_nap_says_nothing_about_the_reason(host, monkeypatch):
+  """The clock stands still while it sleeps, so the last packet looks new for half a second."""
+  record = [(9.9, {'errand': True})]
+  monkeypatch.setattr(host.module.hud, 'read_snapshot', lambda: record[0])
+  assert host.module.since_nap(10.) == {} and host.module.since_nap(-10.) == {'errand': True}
+  record[0] = 10.1, {'errand': False}
+  assert host.module.since_nap(10.) == {'errand': False}
+  record[0] = None
+  assert host.module.since_nap(-10.) == {}
+
+
+@pytest.fixture
+def program(panel, monkeypatch, tmp_path):
+  """start() with what the comma says at each look, until the panel program begins. The holds, and the looks for a driver."""
+  from types import SimpleNamespace
+  module, screens = panel.module, panel.screens
+  world = SimpleNamespace(module=module, hold=None, did=[], watched=[], boot=1000., monotonic=100., known=lambda: None)
+  for name, file in {'RUN': '', 'ALONE': 'alone', 'WOKEN': 'woken'}.items():
+    monkeypatch.setattr(module, name, tmp_path / file)
+  (tmp_path / 'boot-seen').touch()
+  values = {'ClusterHud': 1, 'ClusterHudDisplayMode': 3, 'ClusterHudFps': 30}
+  monkeypatch.setattr(module, 'Params', lambda: SimpleNamespace(get_int=lambda key: values.get(key, 0), get_bool=lambda key: False))
+  monkeypatch.setattr(module.time, 'monotonic', lambda: world.monotonic, raising=False)
+  monkeypatch.setattr(module.time, 'clock_gettime', lambda clock: world.boot, raising=False)
+  monkeypatch.setattr(module.time, 'CLOCK_BOOTTIME', 7, raising=False)
+  monkeypatch.setattr(module.time, 'sleep', lambda seconds: None, raising=False)
+  monkeypatch.setattr(module.time, 'time', lambda: 0., raising=False)
+  monkeypatch.setattr(module, 'take_back', lambda *args: world.watched.append(args))
+  monkeypatch.setattr(module, 'recent', lambda: {'params': {}})
+
+  def write_hold(kind, until):
+    world.did.append(kind if until else 'off')
+    world.hold = (kind, until) if until else None
+  for name, value in {'read_quiet': lambda: False, 'write_quiet': lambda until: None, 'read_hold': lambda: world.hold, 'WELCOME_S': 45.,
+                      'write_hold': write_hold}.items():
+    monkeypatch.setattr(screens, name, value, raising=False)
+
+  def run(*says):
+    says = iter(says)
+    left = [None]
+
+    def since_nap(woke):
+      left[0] = next(says)
+      return left[0]
+    monkeypatch.setattr(module, 'since_nap', since_nap)
+    monkeypatch.setattr(module, '_woken', None)  # started anew
+    monkeypatch.setattr(module, '_dark_until', 0.)
+    monkeypatch.setattr(sys, 'argv', [])
+    world.did.clear()
+    world.watched.clear()
+    says = iter(rest := list(says))
+    allowed = iter([False] * (len(rest) - 1) + [True])
+    module.start(SimpleNamespace(ClusterHudOutputGateParamReader=lambda: SimpleNamespace(allowed=lambda: next(allowed)), warm_up=lambda: None,
+                                 product_id_for_hud_mode=lambda mode: 1, find_supported_usb_product=lambda product: product, main=lambda **_: None))
+    return world.did
+  world.run = run
+  return world
+
+
+@pytest.mark.parametrize('data,held', [({'errand': True, 'driver': False, 'door': False}, []), ({'errand': True}, []),
+  ({'errand': True, 'door': True}, ['welcome']), ({'driver': True, 'door': False}, ['welcome']), ({'door': False}, ['welcome']),
+  ({'driver': False, 'door': False}, None), ({'driver': False, 'door': True}, ['welcome'])])
+@pytest.mark.parametrize('restarted', [False, True])
+def test_a_panel_that_comes_after_the_data_shows_none_at_all(program, data, held, restarted):
+  """restarted: with the Jetson, after an update. Only a comma that puts it to sleep knows of a driver, so without one that is no sign then."""
+  if restarted:
+    (program.module.RUN / 'boot-seen').unlink()
+  else:
+    program.module.WOKEN.write_text('999.5')
+  held = (['welcome'] if restarted else []) if held is None else held
+  assert program.run(data, data, data) == held and program.module.ALONE.exists() is not bool(held)
+  assert not program.watched and program.module._dark_until == 0. and not program.module.WOKEN.exists()  # It is known already.
+
+
+@pytest.mark.parametrize('nap', [True, False])
+def test_one_welcome_for_a_driver_who_wakes_it_after_an_errand(program, nap):
+  """What the comma said before the nap counts no longer."""
+  program.module.ALONE.touch()
+  if nap:
+    program.module.WOKEN.write_text('999.5')
+    assert program.run({}, {'driver': True}, {'driver': True}) == ['welcome'] and not program.module.ALONE.exists()
+  else:
+    assert program.run({'driver': False}, {'driver': False}) == [] and program.module.ALONE.exists()
+
+
+@pytest.mark.parametrize('later,held', [({'errand': True}, ['off']), ({'driver': False, 'door': False}, ['off']),
+                                        ({'driver': True}, ['welcome']), ({}, ['welcome'])])
+def test_a_panel_program_that_starts_anew_before_the_data_still_does_not_know(program, later, held):
+  program.module.WOKEN.write_text('999.5')
+  assert program.run({}) == ['welcome'] and program.watched[0][1] == 99.5 and program.module._dark_until == 145. and program.module.WOKEN.exists()
+  program.monotonic, program.boot = 106., 1006.
+  assert program.run(later, later) == held and bool(program.hold) is (held == ['welcome'])
+  if later:
+    assert not program.watched and program.module._dark_until == 0. and not program.module.WOKEN.exists()
+    program.hold = None
+    assert program.run(later, later) == [] and not program.watched
+  else:
+    assert program.watched[0][1] == 99.5 and program.module._dark_until == 151. and program.module.WOKEN.exists()  # still in the dark
+
+
+@pytest.mark.parametrize('record,errand,driver', [('{"errand": true}', True, False), ('{"driver": true, "busy": true}', False, True),
+  ('{"errand": 1}', False, False), ('{}', False, False), ('[]', False, False), ('', False, False), (None, False, False)])
+def test_the_comma_says_who_is_there(monkeypatch, tmp_path, record, errand, driver):
+  from types import SimpleNamespace
+  monkeypatch.setattr(link, 'LINK', tmp_path / 'link')
+  if record is not None:
+    link.LINK.write_text(record)
+  vehicle = SimpleNamespace(params=SimpleNamespace(get_bool=lambda key: False, get_int=lambda key: 0), snapshot='s', offroad=dict,
+                            screens=SimpleNamespace(read_preview=lambda params, onroad: 0, read_door=lambda: False))
+  data = {'params': {}}
+  link.Vehicle.extend(vehicle, data)
+  assert data['errand'] is errand and data['driver'] is driver and data['door'] is False
+
+
+@pytest.mark.parametrize('before', [None, 'here', 'nap'])
+@pytest.mark.parametrize('said,held', [
+  ([{'errand': True}, {'errand': True}, {'driver': True}, {'driver': True}, {'driver': True}], 1),  # unlocked in the middle of the work
+  ([{'errand': True}, {'errand': True}, {}, {}, {}], 0),  # The comma's program has just been started anew, and does not know yet.
+  ([{'errand': True}, {'driver': True}, {'driver': True}, {'errand': True}, {'driver': True}], 2),
+  ([{'driver': True}] * 5, 0)])  # awake for a driver anyway
+def test_a_driver_who_comes_during_an_errand_is_welcomed(panel, monkeypatch, tmp_path, said, held, before):
+  """before: this program ended with the errand's welcome and was started anew since, or the Jetson slept since."""
+  from types import SimpleNamespace
+  module, screens, did = panel.module, panel.screens, []
+  monkeypatch.setattr(module, 'RUN', tmp_path)
+  monkeypatch.setattr(module, 'ALONE', tmp_path / 'alone')
+  (tmp_path / 'boot-seen').touch()
+  if before:
+    (tmp_path / 'alone').touch()
+  values = {'ClusterHud': 1, 'ClusterHudDisplayMode': 3, 'ClusterHudFps': 30}
+  monkeypatch.setattr(module, 'Params', lambda: SimpleNamespace(get_int=lambda key: values.get(key, 0), get_bool=lambda key: False))
+  data, told = iter(said), iter([before == 'nap'])
+  monkeypatch.setattr(module, 'take_back', lambda *args: None)
+  monkeypatch.setattr(module, 'since_nap', lambda woke: {'door': False, **next(data)})
+  monkeypatch.setattr(module.time, 'monotonic', lambda: 100., raising=False)
+  monkeypatch.setattr(module.time, 'sleep', lambda seconds: None, raising=False)
+  monkeypatch.setattr(module, 'woken', lambda: 100. if next(told, False) else None)
+  for name, value in {'read_quiet': lambda: False, 'write_quiet': lambda until: None, 'read_hold': lambda: None, 'WELCOME_S': 9.,
+                      'write_hold': lambda kind, until: did.append(kind)}.items():
+    monkeypatch.setattr(screens, name, value, raising=False)
+  allowed = iter([False] * (len(said) - 1) + [True])
+  cluster = SimpleNamespace(ClusterHudOutputGateParamReader=lambda: SimpleNamespace(allowed=lambda: next(allowed)), warm_up=lambda: None,
+                            product_id_for_hud_mode=lambda mode: 1, find_supported_usb_product=lambda product: product, main=lambda **_: None)
+  monkeypatch.setattr(sys, 'argv', [])
+  module.start(cluster)
+  assert did == ['welcome'] * (held + (said[0].get('driver') is True and before is not None))
 
 
 def test_a_woken_jetson_goes_by_the_last_word_for_a_while(host, monkeypatch, tmp_path):
@@ -430,22 +675,25 @@ def test_a_woken_jetson_goes_by_the_last_word_for_a_while(host, monkeypatch, tmp
   monkeypatch.setattr(module, 'WOKEN', tmp_path / 'woken')
   boot = [5000.]
   module.time.clock_gettime, module.time.CLOCK_BOOTTIME = lambda clock: boot[0], 7
-  assert not module.woken()
+  assert module.woken() is None
   module.WOKEN.write_text('4999.5')
-  assert module.woken() and not module.WOKEN.exists() and module.recent() == {}  # It never heard from the comma: nothing to go by yet.
+  assert module.woken() == now[0] - .5 and module.recent() == {}  # It never heard from the comma: nothing to go by yet.
+  assert module.woken() is None and module.WOKEN.exists()  # once, but the next program sees it, too
   host.say(ClusterHudDisplayMode=3)
   assert module.recent()
   now[0] += 8000
   boot[0] += 90000  # time asleep counts only here
   assert module.recent() == {}
   module.WOKEN.write_text(repr(boot[0] - 1))
-  assert module.woken() and module.recent()['params'] and not module.woken()
+  assert module.woken() == now[0] - 1 and module.recent()['params'] and module.woken() is None
   assert module.Params().get('ClusterHudDisplayMode') is not None
   now[0] += module.HOLD
   assert module.recent() == {}
-  for text in (repr(boot[0] - 6), repr(boot[0] + 5), 'x'):
+  module.WOKEN.write_text(repr(boot[0] - 44))
+  assert module.woken() == now[0] - 44
+  for text in (repr(boot[0] - 46), repr(boot[0] + 5), 'x'):
     module.WOKEN.write_text(text)
-    assert not module.woken()
+    assert module.woken() is None
 
 
 def test_the_receiver_notes_when_the_data_began_to_come_without_a_gap(monkeypatch, tmp_path):

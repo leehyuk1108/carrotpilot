@@ -25,6 +25,7 @@ def paths(monkeypatch, tmp_path):
   monkeypatch.setattr(setup, 'STATE', tmp_path / 'state')
   (tmp_path / 'state').mkdir()
   monkeypatch.setattr(setup, 'paired', lambda: True)
+  monkeypatch.setattr(setup.jetson_nap, 'setting', lambda: 0)
   monkeypatch.setattr(setup.image_store, 'FOLDER', tmp_path / 'image')
   monkeypatch.setattr(setup.image_store, 'STATUS', tmp_path / 'image.json')
   return tmp_path
@@ -47,8 +48,9 @@ def serve(scenario, runner):
     setup.helper = old
 
 
-def test_actions_need_origin_token_confirmation_and_only_known_fields(paths):
-  calls = []
+def test_actions_need_origin_token_confirmation_and_only_known_fields(paths, monkeypatch):
+  calls, woken = [], []
+  monkeypatch.setattr(setup.jetson_nap, 'rouse', lambda: woken.append(1))
 
   async def runner(tool, action, body=None):
     calls.append((tool, action, body))
@@ -64,10 +66,13 @@ def test_actions_need_origin_token_confirmation_and_only_known_fields(paths):
       assert (await client.post(url, json=bad, headers=headers)).status == 400, bad
     assert calls == []
     assert (await client.post(url, json=good, headers=headers)).status == 200
-    assert calls == [('disk', 'start', {'disk': 'sdg', 'token': 'a' * 32, 'version': '1'})]
+    assert calls == [('disk', 'start', {'disk': 'sdg', 'token': 'a' * 32, 'version': '1'})] and not woken
     for name, expected in (('update-check', ('update', 'check', {})), ('update-start', ('update', 'start', {})), ('disk-cancel', ('disk', 'cancel', {}))):
       assert (await client.post(url, json={'action': name, 'confirmed': True}, headers=headers)).status == 200
       assert calls[-1] == expected
+    assert len(woken) == 2  # by a look for an update, and by an update
+    assert (await client.post(url, json={'action': 'update-check', 'confirmed': True, 'auto': True}, headers=headers)).status == 200
+    assert calls[-1] == ('update', 'check', {}) and len(woken) == 2  # The page looked by itself.
   serve(scenario, runner)
 
 

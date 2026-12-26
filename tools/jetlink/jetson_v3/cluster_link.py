@@ -76,7 +76,9 @@ class Vehicle(hud.SnapshotBuilder):
     onroad = self.params.get_bool('IsOnroad')
     preview = self.screens.read_preview(self.params, onroad=onroad)
     record['params']['ClusterScreenPreview'] = base64.b64encode(str(preview).encode()).decode()
-    record.update(door=self.screens.read_door(), saved=self.snapshot, readings=self.offroad())
+    link = jetlinkd()
+    record.update(door=self.screens.read_door(), saved=self.snapshot, readings=self.offroad(),
+                  errand=link.get('errand') is True, driver=link.get('driver') is True)
     active = onroad or self.params.get_int('ClusterHudDebug') > 0 or preview
     self.interval = 1 / min(20, max(5, self.params.get_int('ClusterHudFps'))) if active else .2
 
@@ -179,11 +181,16 @@ def session(command, params):
       params.put_bool('ClusterHudConnected', False)
 
 
-def napping():
+def jetlinkd():
   try:
-    return (json.loads(LINK.read_text()).get('preparation') or {}).get('stage') == 'nap'
-  except (OSError, ValueError, AttributeError):
-    return False
+    value = json.loads(LINK.read_text())
+    return value if isinstance(value, dict) else {}
+  except (OSError, ValueError):
+    return {}
+
+
+def napping():
+  return (jetlinkd().get('preparation') or {}).get('stage') == 'nap'
 
 
 def awake_again(command, limit=5.):

@@ -3,6 +3,7 @@ from dataclasses import replace
 import json
 from pathlib import Path
 import sys
+import threading
 import time
 
 from cluster_link import PACKET, RUN, hud
@@ -14,6 +15,10 @@ STORE = Path('/var/lib/hl-cluster/screens.json')
 RENDERER = STORE.with_name('renderer.json')  # what the renderer was last made with
 STREAM = RUN / 'stream.json'  # the panel that is set up for video
 WOKEN = RUN / 'woken'  # nap.py: when the comma woke this Jetson, normally because the car was unlocked
+DEVICES, COMMA, DRIVER = Path('/sys/bus/usb/devices'), ('1209', '0001'), 'jetlink driver'  # daemon.name_driver on the comma
+ALONE = RUN / 'alone'  # The comma has said that nobody is at the car, only an update or a model is to be done. For start() after main(), too.
+MARK = 45.  # s for which it counts (cluster_screens.WELCOME_S)
+GOING = 3.  # s for a welcome that was taken back to leave the screen
 WAKE_DARK = .15  # s the panel stays dark for the first frames when it needs no setup (cluster_screens.WAKE_DARK_S otherwise)
 
 
@@ -29,6 +34,8 @@ MEMORY = ('_deceleration_match', '_nav_signal', '_nav_signal_source', '_next_sig
           '_nav_route_model_path', '_nav_route_anchor', '_carrot_navi', '_carrot_navi_generation', '_carrot_navi_next_expiry_s',
           '_cached_live_debug', '_cached_navi_debug', '_cached_navi_image', '_next_debug_param_read_t', '_next_car_params_read_t')
 _last = None
+_woken = None  # the last mark that woken() has seen
+_dark_until = 0.  # time.monotonic()
 
 
 def event(message):
@@ -57,18 +64,70 @@ def recent():
 
 
 def woken():
-  """Whether the comma has just woken this Jetson. Its data is 2 s away, so go by what it last said until then."""
-  global _last
+  """When the comma has woken this Jetson (time.monotonic()), once, or None. Its data is 2 s away, so go by what it last said until then.
+  The mark stays until it is known for whom (take_back), because this program may be started anew before."""
+  global _last, _woken
   try:
     at = float(WOKEN.read_text())
-    WOKEN.unlink()
   except (OSError, ValueError):
-    return False
-  if not 0 <= time.clock_gettime(time.CLOCK_BOOTTIME) - at < 5:
-    return False
+    return None
+  ago = time.clock_gettime(time.CLOCK_BOOTTIME) - at
+  if at == _woken or not 0 <= ago < MARK:
+    return None
+  _woken = at
   if _last is not None:
     _last = time.monotonic(), _last[1]
-  return True
+  return time.monotonic() - ago
+
+
+def since_nap(woke):
+  """The comma's data, but none from before the nap: the clock stood still in it, so that may not look old yet."""
+  record = hud.read_snapshot()
+  return record[1] if record and record[0] > woke else {}
+
+
+def comma_name():
+  """What the comma calls itself on the USB, or None as long as it is not there."""
+  try:
+    for entry in DEVICES.glob('*-*'):
+      if ':' not in entry.name and ((entry / 'idVendor').read_text().strip(), (entry / 'idProduct').read_text().strip()) == COMMA:
+        return (entry / 'configuration').read_text().strip() or None
+  except OSError:  # It comes or goes just now.
+    pass
+  return None
+
+
+def nobody(data, woke=True):
+  """Whether the comma says that no driver is there. It does not know of one as long as its Jetson does not sleep. One of before is silent."""
+  return data.get('door') is not True and (data.get('errand') is True or woke and data.get('driver') is False)
+
+
+def dismiss(screens):
+  """No welcome, but one for the driver who comes later."""
+  ALONE.touch()
+  if (hold := screens.read_hold()) and hold[0] == screens.WELCOME:
+    screens.write_hold(screens.WELCOME, 0.)  # noqa: TID251
+
+
+def take_back(screens, woke):
+  """The welcome is made ready right after the nap, in the dark. It is lit when the comma has said that a driver is there: with its name on
+  the USB, or with its first data. That has the last word."""
+  global _dark_until
+  end = time.monotonic() + screens.WELCOME_S
+  try:
+    while (now := time.monotonic()) < end:
+      if data := since_nap(woke):
+        alone = nobody(data)
+        if alone:
+          event('nobody')
+          dismiss(screens)
+        _dark_until = now + GOING if alone else 0.
+        return
+      if comma_name() == DRIVER:
+        _dark_until = 0.
+      time.sleep(.02)
+  finally:
+    WOKEN.unlink(missing_ok=True)
 
 
 class Params(bridge.DisplayParams):
@@ -277,7 +336,12 @@ def configure():
   # This program only drives the panel in the Jetson's own USB port, and may not look into /data for a registered Wi-Fi display.
   cluster.load_wifi_config = lambda: None
   cluster.OpenpilotLiveSource = Source
+  class Fade(screens.PanelFade):
+    def update(self, now, lit):
+      return super().update(now, lit and now >= _dark_until)
+
   cluster.ClusterScreenInputs = Inputs
+  cluster.PanelFade = Fade
   cluster.ClusterHudOutputGateParamReader = Gate
   resolve = cluster.resolve_usb_output_rate
 
@@ -299,6 +363,7 @@ def arguments(encoder, fps):
 
 
 def start(cluster):
+  global _dark_until
   import cluster_screens as screens
   params = Params()
   gate = cluster.ClusterHudOutputGateParamReader()
@@ -309,11 +374,18 @@ def start(cluster):
   woke, greet = -HOLD, False
   cluster.warm_up()
   while True:
-    if woken():
+    if (at := woken()) is not None:
       event('woken')
-      woke, greet = time.monotonic(), True
+      woke, greet = at, True
+      ALONE.unlink(missing_ok=True)
       screens.write_quiet(0)  # It slept, so the driver has left. Whoever opens a door now arrives, also right after a drive.
-    data = current() or (recent() if time.monotonic() - woke < HOLD else {})
+    told = since_nap(woke)
+    if nobody(told, False):
+      ALONE.touch()
+    elif told.get('driver') is True and ALONE.exists():  # The car was unlocked meanwhile.
+      ALONE.unlink()
+      greet = True
+    data = told or (recent() if time.monotonic() - woke < HOLD else {})
     if not data or params.get_int('ClusterHud') != 1:
       time.sleep(.05)
       continue
@@ -334,11 +406,18 @@ def start(cluster):
       (RUN / 'boot-seen').touch()
     # After a nap the driver is coming. The door may be open already when the first data arrives, with none from before the nap.
     if first or (door is True and previous_door is False) or greet:
-      greet = False
+      alone, waits, greet = nobody(told, woke > 0), False, False  # after the restart of an update, too
+      if alone:
+        dismiss(screens)
       hold = screens.read_hold()
-      if (not onroad and params.get_int('ClusterHudDisplayMode') == 3 and not screens.read_quiet()
+      if (not alone and not onroad and params.get_int('ClusterHudDisplayMode') == 3 and not screens.read_quiet()
           and (hold is None or hold[0] == screens.WELCOME)):
         screens.write_hold(screens.WELCOME, time.time() + screens.WELCOME_S)  # noqa: TID251
+        if waits := woke > 0 and not told:
+          _dark_until = time.monotonic() + screens.WELCOME_S
+          threading.Thread(target=take_back, args=(screens, woke), daemon=True).start()
+      if not waits:
+        WOKEN.unlink(missing_ok=True)
     if door is not None:
       previous_door = door
     if gate.allowed():

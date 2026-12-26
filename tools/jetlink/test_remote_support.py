@@ -528,7 +528,8 @@ def test_a_sleeping_jetson_is_woken(monkeypatch, tmp_path, tailnet):
     state.runner = runner
     async with TestClient(TestServer(app)) as client:
       value = await (await client.get('/api/jetson')).json()
-      assert value['nap'] == {'minutes': 10, 'asleep': True, 'why': None}
+      assert value['nap'] == {'minutes': 10, 'asleep': True, 'why': None, 'errand': False}
+      assert value['selection']['compatible']  # A model can be asked for: that wakes it.
       headers, body = {'X-HL-CSRF': value['csrf']}, {'action': 'jetson-wake', 'confirmed': True}
       assert (await client.post('/api/remote_support', headers={'X-HL-CSRF': 'x'}, json=body)).status == 403
       assert (await client.post('/api/remote_support', headers=headers, json={**body, 'more': 1})).status == 400
