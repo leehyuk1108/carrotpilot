@@ -48,16 +48,26 @@ MPH = 1.609344 / 3.6
 # --- the car's readings ------------------------------------------------------------------------------------------------
 # carState.gas at rest and on the floor. With a comma pedal it is that board's reading: on the Traverse 12.8 and 323.4
 # (logs of Dec 2026); on the Bolts' at rest 4, and along the ECM's own 0..254 about 230 on the floor.
-GAS_SPAN = {**dict.fromkeys(("gm", "hyundai", "ford", "rivian", "subaru", "tesla", "toyota", "volkswagen"), (0.0, 1.0)),
+GAS_SPAN = {**dict.fromkeys(("gm", "hyundai", "ford", "rivian", "tesla", "toyota", "volkswagen"), (0.0, 1.0)),
             "chrysler": (0.0, 100.0)}
+HYUNDAI_HYBRID, HYUNDAI_CANFD = 1 << 10, 1 << 13     # HyundaiFlags
+GAS_SPAN_CANFD_HYBRID = (0.0, 0.25)                  # scaled twice: by its DBC, and as the 10 bits it comes in
 PEDAL_SPAN = {"CHEVROLET_TRAVERSE": (12.84, 323.4)}
 PEDAL_SPAN_GM = (4.0, 230.0)
 
 
+def hyundai_canfd(car: HudLaunchCar) -> bool:
+  return car.brand == "hyundai" and bool(car.flags & HYUNDAI_CANFD)
+
+
 def gas_fraction(gas: float | None, pressed: bool, car: HudLaunchCar) -> float | None:
-  """How far the foot is down; None where the car does not tell: its unit is not known here (a Honda's, a Mazda's), or it
+  """How far the foot is down; None where the car does not tell: its unit is not known here (a Honda's, a Subaru's), or it
   only says that the pedal is down (most Toyotas, Hyundai's CAN FD engines)."""
-  span = PEDAL_SPAN.get(car.model, PEDAL_SPAN_GM) if car.brand == "gm" and car.pedal_board else GAS_SPAN.get(car.brand)
+  span = GAS_SPAN.get(car.brand)
+  if car.brand == "gm" and car.pedal_board:
+    span = PEDAL_SPAN.get(car.model, PEDAL_SPAN_GM)
+  elif hyundai_canfd(car) and car.flags & HYUNDAI_HYBRID:
+    span = GAS_SPAN_CANFD_HYBRID
   if gas is None or not math.isfinite(gas) or span is None or (pressed and gas <= 0.0):
     return None
   return max(0.0, min(1.0, (gas - span[0]) / (span[1] - span[0])))
@@ -65,8 +75,10 @@ def gas_fraction(gas: float | None, pressed: bool, car: HudLaunchCar) -> float |
 
 def brake_down(car_state, car: HudLaunchCar) -> bool:
   """With both pedals down a Hyundai or Kia (CAN) reports the accelerator alone (TCS13 DriverOverride 1, in the Elantra's
-  logs); its brake lamp still tells the brake. The hold lights it too."""
-  return bool(car_state.brakePressed) or (car.brand == "hyundai" and bool(car_state.brakeLights) and not car_state.brakeHoldActive)
+  logs); its brake lamp still tells the brake. The hold lights it too, and with CAN FD carState lights it whenever the car
+  slows down."""
+  masked = car.brand == "hyundai" and not hyundai_canfd(car) and car_state.gasPressed
+  return bool(car_state.brakePressed) or (masked and bool(car_state.brakeLights) and not car_state.brakeHoldActive)
 
 
 def gear_of(car_state, car: HudLaunchCar) -> tuple[int, int]:
@@ -130,8 +142,9 @@ READY_KEEP_S = 1.5        # and the screen waits this long for a foot that let g
 HARD_GAS = 0.5
 # Where the car does not say how far the pedal is down, how hard it pulls away does: over PULL_S the full-throttle start
 # did 6.7 m/s2, of the 84 everyday ones on record (Traverse, Malibu, Bolt) one 3.8 and the others 2.7 at most. More than
-# PULL_MAX is no car: as card starts, a car on the move reads 0 km/h once and its speed the next moment.
-PULL_S, PULL_MPS2, PULL_MAX = 0.5, 3.0, 12.0
+# PULL_MAX is no car: as card starts, a car on the move reads 0 km/h once and its speed the next moment. From a stop the
+# wheels' own first reading may be PULL_STEP.
+PULL_S, PULL_MPS2, PULL_MAX, PULL_STEP = 0.5, 3.0, 12.0, 1.0
 HARD_WITHIN_S = 3.0
 ROLL_S, ROLL_MPS = 1.0, 3.0 * KPH   # the car may creep this much between the brake and the accelerator
 LIFT_S = 0.7              # off the accelerator this long ends a run
@@ -272,11 +285,14 @@ class LaunchTimer:
     if at.gas is not None:
       return at.gas > HARD_GAS
     line = self._speeds
+    if line and at.speed_mps - line[-1][1] > PULL_STEP + PULL_MAX * (at.t_s - line[-1][0]):
+      self._start = None
+      return False
     line.append((at.t_s, at.speed_mps))
     while at.t_s - line[0][0] > PULL_S and at.t_s - line[1][0] >= PULL_S:
       line.popleft()
     took = at.t_s - line[0][0]
-    return took >= PULL_S - 1e-6 and PULL_MPS2 <= (at.speed_mps - line[0][1]) / took < PULL_MAX
+    return took >= PULL_S - 1e-6 and PULL_MPS2 <= (at.speed_mps - line[0][1]) / took
 
   def _measure(self, prev: HudLaunchInput, at: HudLaunchInput, run: Record) -> Record:
     """The run after the next reading: when it passed a goal on the way to it."""

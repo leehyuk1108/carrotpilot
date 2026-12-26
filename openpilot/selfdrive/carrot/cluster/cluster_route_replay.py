@@ -2246,7 +2246,8 @@ class RouteLogParser:
         model = str(safe_get(car_params, "carFingerprint", ""))
         self.ego_model = ego_model(model)
         self.launch_car = HudLaunchCar(self.car_brand, model, bool(safe_get(car_params, "enableGasInterceptorDEPRECATED", False)),
-                                       str(safe_get(car_params, "transmissionType", "")) == "direct")
+                                       str(safe_get(car_params, "transmissionType", "")) == "direct",
+                                       safe_optional_int(car_params, "flags") or 0)
         wheelbase_m = safe_optional_float(car_params, "wheelbase")
         if wheelbase_m is not None and 1.5 <= wheelbase_m <= 5.0:
             self.wheelbase_m = wheelbase_m

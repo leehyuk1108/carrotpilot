@@ -465,6 +465,7 @@ class HudLaunchCar:
     model: str = ""
     pedal_board: bool = False    # a comma pedal: carState.gas is that board's reading
     single_speed: bool = False   # an electric car has no gear to tell
+    flags: int = 0               # the brand's own (HyundaiFlags)
 
 
 @dataclass(frozen=True, slots=True)

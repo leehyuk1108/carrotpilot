@@ -259,6 +259,7 @@ GM = HudLaunchCar("gm", "CHEVROLET_MALIBU_ASCM")
 TRAVERSE = HudLaunchCar("gm", "CHEVROLET_TRAVERSE", pedal_board=True)
 BOLT = HudLaunchCar("gm", "CHEVROLET_BOLT_ACC_PEDAL", pedal_board=True, single_speed=True)
 HYUNDAI = HudLaunchCar("hyundai", "HYUNDAI_ELANTRA")
+CANFD_HYBRID = HudLaunchCar("hyundai", flags=SP.HYUNDAI_CANFD | SP.HYUNDAI_HYBRID)
 
 
 def test_gas_fraction_in_every_unit():
@@ -270,9 +271,16 @@ def test_gas_fraction_in_every_unit():
   assert SP.gas_fraction(160.3, True, BOLT) == pytest.approx(0.69, abs=0.005)
   assert SP.gas_fraction(0.7, True, HYUNDAI) == 0.7 and SP.gas_fraction(70.0, True, HudLaunchCar("chrysler")) == 0.7
   assert SP.gas_fraction(1.0, True, HudLaunchCar("honda")) is None, "1 of 255 there, not the floor"
+  assert SP.gas_fraction(0.39, True, HudLaunchCar("subaru")) is None, "the floor on an older one, not on a newer one"
+  assert SP.gas_fraction(1022 * 0.25 / 1023, True, CANFD_HYBRID) == pytest.approx(1.0, abs=0.002)
   assert SP.gas_fraction(0.0, True, HudLaunchCar("toyota")) is None, "down, but not how far"
   assert SP.gas_fraction(0.0, False, HudLaunchCar("toyota")) == 0.0
   assert SP.gas_fraction(float("nan"), True, GM) is None
+
+
+def test_hyundai_flags():
+  from opendbc.car.hyundai.values import HyundaiFlags
+  assert (SP.HYUNDAI_HYBRID, SP.HYUNDAI_CANFD) == (HyundaiFlags.HYBRID, HyundaiFlags.CANFD)
 
 
 def test_both_pedals_on_a_hyundai():
@@ -280,6 +288,9 @@ def test_both_pedals_on_a_hyundai():
   both = car_state(gasPressed=True, brakePressed=False, brakeLights=True, brakeHoldActive=False)
   assert SP.launch_input(both, 7.0, HYUNDAI).brake_on
   assert not SP.launch_input(both, 7.0, GM).brake_on, "a GM's own switch is right"
+  assert not SP.launch_input(both, 7.0, CANFD_HYBRID).brake_on, "lit by slowing down alone there"
+  lifted = car_state(gasPressed=False, brakePressed=False, brakeLights=True, brakeHoldActive=False)
+  assert not SP.launch_input(lifted, 7.0, HYUNDAI).brake_on, "lit by regeneration"
   both.brakeHoldActive = True
   assert not SP.launch_input(both, 7.0, HYUNDAI).brake_on, "the hold lights the lamp too"
   both.brakePressed = True
@@ -313,12 +324,14 @@ def test_a_hard_start_without_knowing_the_pedal(hz, pull, comes):
   assert (timer.record.first_s is not None) == comes
 
 
-def test_a_jump_is_no_start():
+@pytest.mark.parametrize("speed", (2.0, 5.0, 22.0))
+@pytest.mark.parametrize("then", (0.0, 1.5))
+def test_a_jump_is_no_start(speed, then):
   """As card starts, a car on the move reads 0 km/h and the next moment its speed."""
   timer = SP.LaunchTimer()
   for i in range(80):
     t = i * 0.05
-    v = 0.0 if t < 1.0 else 22.0
+    v = 0.0 if t < 1.0 else speed + then * (t - 1.0)
     timer.update(HudLaunchInput(t, v, v == 0.0, t >= 0.9, False, None), "D", t)
     assert timer.phase == SP.OFF
 
