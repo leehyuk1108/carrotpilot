@@ -61,7 +61,7 @@ class AlertManager:
 
       # sort by priority first and then by start_frame
       greater = ae.alert is None or (v.alert.priority, v.start_frame) > (ae.alert.priority, ae.start_frame)
-      if v.active(frame) and greater:
+      if v.active(frame) and greater and not v.alert.hidden:
         ae = v
 
     self.current_alert = ae.alert if ae.alert is not None else EmptyAlert

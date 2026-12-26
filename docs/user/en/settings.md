@@ -319,7 +319,7 @@ These 162 settings can affect vehicle motion. Change one item at a time.
 - `AutoEngage`: `0` off, `1` lateral on, `2` lateral on with cruise ready.
 - `AutoCruiseControl` covers Hyundai/Kia auto-cruise and soft-hold behavior.
 - In the shared `WIP-FR` cruise logic, `AutoCruiseControl=0` also prevents automatic-activation speed selection from changing the set speed when a pedal is released. A gas tap while already engaged still increases the set speed to the next configured step; it does not enable automatic engagement. SET/RES buttons, the separate `AutoGasSyncSpeed` setting while holding the accelerator, paddles, and road/model speed features retain their existing behavior.
-- `DisableMinSteerSpeed` is vehicle-specific and relates to low-speed steering restrictions on SMDPS-equipped cars. GM cars such as Chevrolets ignore it, and the web page greys it out: below about 10 km/h the car takes no steering commands, so it would change nothing (seen in a Bolt EUV drive log). The low-speed steering notice shows only while the car moves, not at a standstill.
+- `DisableMinSteerSpeed` is vehicle-specific and relates to low-speed steering restrictions on SMDPS-equipped cars. GM cars such as Chevrolets ignore it and keep their own minimum steering speed, and the web page greys it out. In a drive log of a Bolt EUV with it on, requests at 2-8 km/h got no steering force. The low-speed steering notice shows only while the car moves, not at a standstill.
 
 ### Buttons & Presets — 13 settings
 

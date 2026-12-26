@@ -460,8 +460,8 @@ class CarInterfaceBase(ABC):
         print(f"NNFF loaded... {model}")
     
 
-    # Not on GM: its EPS puts out nothing for requests below about 8 km/h (Bolt EUV rlog 00000116, 2026-12-24: 9 s of
-    # them at 2-8 km/h, delivered torque 0, no fault), so without the limit only the alert that says so would be gone.
+    # Not on GM: a Bolt EUV with it on put out nothing for the requests at 2-8 km/h (rlog 00000116, 2026-12-24: 9 s,
+    # delivered torque 0, no fault), so all it did was take the alert away that says so.
     if Params().get_bool("DisableMinSteerSpeed") and ret.brand != "gm":
       ret.minSteerSpeed = 0.
 

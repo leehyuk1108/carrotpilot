@@ -107,8 +107,6 @@ class Events:
       self._steer_fault_frames = 0
     elif fault or self._steer_fault_frames > 0:
       self._steer_fault_frames = min(self._steer_fault_frames + 1, STEER_FAULT_CRITICAL_FRAMES)
-    if EventName.belowSteerSpeed not in self.events:
-      self._slow_steer_stopped = False
     self.event_counters = {k: (v + 1 if k in self.events else 0) for k, v in self.event_counters.items()}
     self.events = self.static_events.copy()
 
@@ -118,6 +116,12 @@ class Events:
   def create_alerts(self, event_types: list[str], callback_args=None):
     if callback_args is None:
       callback_args = []
+
+    # Whether the car stood since it got too slow to steer. Also while pre-enabled, before any warning is made.
+    if EventName.belowSteerSpeed not in self.events or not {ET.WARNING, ET.PRE_ENABLE} & set(event_types):
+      self._slow_steer_stopped = False
+    elif callback_args and callback_args[1].standstill:
+      self._slow_steer_stopped = True
 
     ret = []
     for e in self.events:
@@ -132,11 +136,10 @@ class Events:
             alert = alert(*callback_args)
 
           # Presentation only: too slow to steer is not shown at a standstill, and comes back without its sound when the
-          # car pulls away (it sounded on the way down). The event itself stays.
+          # car pulls away (it sounded on the way down). It is hidden, not left out: AlertManager puts the newer of two
+          # equals first, so one that starts again when the car pulls away would cover a steering fault from the stop.
           if e == EventName.belowSteerSpeed:
-            if callback_args[1].standstill:
-              self._slow_steer_stopped = True
-              continue
+            alert.hidden = callback_args[1].standstill
             if self._slow_steer_stopped:
               alert.audible_alert = AudibleAlert.none
 
@@ -211,6 +214,7 @@ class Alert:
 
     self.alert_type = ""
     self.event_type: str | None = None
+    self.hidden = False   # keeps its place in AlertManager, but another alert or none is shown
 
   def __str__(self) -> str:
     return f"{self.alert_text_1}/{self.alert_text_2} {self.priority} {self.visual_alert} {self.audible_alert}"

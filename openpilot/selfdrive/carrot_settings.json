@@ -4204,9 +4204,9 @@
             "vehicle": "brand",
             "eq": "gm"
           },
-          "ko": "쉐보레 같은 GM 차는 느릴 때(약 10km/h 아래) 차가 조향 명령을 받지 않아, 켜도 달라지지 않습니다.",
-          "en": "GM cars such as Chevrolets take no steering commands at low speed (below about 10 km/h), so this changes nothing.",
-          "zh": "雪佛兰等 GM 车辆在低速（约 10 km/h 以下）时不接受转向指令，开启也没有变化。"
+          "ko": "쉐보레 같은 GM 차는 이 설정을 켜도 차종별 최소 조향 속도를 그대로 지킵니다.",
+          "en": "GM cars such as Chevrolets keep their own minimum steering speed even with this on.",
+          "zh": "雪佛兰等 GM 车辆即使开启此项，仍保持各车型的最低转向速度。"
         }
       ]
     },

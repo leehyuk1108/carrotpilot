@@ -223,7 +223,7 @@ def alert_harness():
 
 
 def entry_alert(name, priority=3):
-  return SimpleNamespace(alert_type=name, event_type='noEntry', priority=priority, duration=100)
+  return SimpleNamespace(alert_type=name, event_type='noEntry', priority=priority, duration=100, hidden=False)
 
 
 def test_early_engage_shows_initializing_while_gear_still_blocks_enable():

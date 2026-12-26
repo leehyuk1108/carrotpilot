@@ -1,4 +1,4 @@
-"""DisableMinSteerSpeed does nothing on GM: the EPS puts out no torque below about 8 km/h (user request 2026-12-26)."""
+"""DisableMinSteerSpeed does nothing on GM; a Bolt EUV did not steer below 8 km/h with it (user request 2026-12-26)."""
 import pytest
 
 from opendbc.car import gen_empty_fingerprint
