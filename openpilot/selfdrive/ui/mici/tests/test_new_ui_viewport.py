@@ -62,6 +62,7 @@ def view():
   obj._hud_renderer.set_can_draw_top_icons = lambda *_: None
   obj._hud_renderer.set_wheel_critical_icon = lambda *_: None
   obj._hud_renderer.drawing_top_icons = lambda: False
+  obj._hud_renderer.draw_noo_status = lambda rect, alert: calls.append(('noo', rect))
   obj._hud_renderer.draw_jetlink_status = lambda rect, alert: calls.append(('jetlink', rect))
   obj._vision_renderer = widget('vision')
   obj._vision_renderer.set_status_timer_visible = lambda *_: None

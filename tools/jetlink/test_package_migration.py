@@ -120,7 +120,7 @@ def test_compact_status_yields_to_egpu_recovery_and_safety_alerts(active, recove
     return NS(x=x, y=y, width=width, height=height)
   state = NS(usbgpu_active=active, usbgpu_recovery_badge=recovery, jetlink_badge=('jetSON ERROR', 'error'),
              jetlink_detail='Link unavailable', jetlink_detail_since=100.)
-  scope = {'rl': NS(Rectangle=rectangle), 'ui_state': state, 'time': NS(monotonic=lambda: 101.),
+  scope = {'rl': NS(Rectangle=rectangle), 'ui_state': state, 'NooBadge': NS(HEIGHT=26), 'time': NS(monotonic=lambda: 101.),
            'draw_jetlink_badge': draw, 'draw_jetlink_detail': detail,
            'log': NS(SelfdriveState=NS(AlertStatus=NS(normal='normal'), AlertSize=NS(full='full')))}
   method = hud_method('openpilot/selfdrive/ui/mici/onroad/hud_renderer.py', 'draw_jetlink_status', scope)

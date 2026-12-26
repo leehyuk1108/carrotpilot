@@ -11,8 +11,10 @@ from openpilot.selfdrive.carrot.deceleration_source import (
   navigation_status_presentation,
   speed_camera_pick,
 )
+from openpilot.selfdrive.carrot.noo_display import steering_meta
 # from openpilot.selfdrive.ui.mici.onroad.torque_bar import TorqueBar # 아이콘에 토크 적용: 토크바 미사용
 from openpilot.selfdrive.ui.mici.onroad import blend_colors
+from openpilot.selfdrive.ui.mici.onroad.deceleration_badge import NooBadge
 from openpilot.selfdrive.ui.onroad.jetlink_badge import draw_jetlink_badge, draw_jetlink_detail
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
 from openpilot.system.hardware.usbgpu import usbgpu_badge_state
@@ -205,6 +207,7 @@ class HudRenderer(Widget):
     self._status_timer_visible = False
     self._new_ui_active = False
     self._wayon_hud = None
+    self._noo_badge = NooBadge()
     self._show_wheel_critical = False
 
     self._font_bold: rl.Font = gui_app.font(FontWeight.BOLD)
@@ -414,33 +417,34 @@ class HudRenderer(Widget):
       color,
     )
 
+  def draw_noo_status(self, rect: rl.Rectangle, alert=None) -> None:
+    """The Carrot layout's NOO badge, over the external computer's (the new layout draws its own in wayon_hud.py)."""
+    if self._new_ui_active or alert is not None or self._status_timer_visible:
+      self._noo_badge.reset()
+      return
+    top = 140 if ui_state.jetlink_badge and ui_state.jetlink_detail else 70
+    box = rl.Rectangle(rect.x + rect.width - 96, rect.y + rect.height - top, 90, NooBadge.HEIGHT)
+    self._noo_badge.draw_at(box, self._font_semi_bold, *steering_meta(ui_state.sm, ui_state.started_frame), rl.get_time())
+
   def draw_jetlink_status(self, rect: rl.Rectangle, alert=None) -> None:
     if getattr(self, "_new_ui_active", False) and (alert is not None or self._status_timer_visible):
       return  # Leave the full alert/timer region clear in the minimal layout.
     if ui_state.usbgpu_active or getattr(ui_state, 'usbgpu_recovery_badge', None):
       return
+    right, bottom = rect.x + rect.width, rect.y + rect.height
     if getattr(self, "_new_ui_active", False):
-      draw_jetlink_badge(ui_state.jetlink_badge, rl.Rectangle(rect.x + rect.width - 106, rect.y + 24, 80, 42),
-                        13, stacked=True)
-      if ui_state.jetlink_detail:
-        draw_jetlink_detail(ui_state.jetlink_detail, rl.Rectangle(rect.x + rect.width - 106, rect.y + 66, 80, 52),
-                           10, time.monotonic() - ui_state.jetlink_detail_since)
-      return
-    if alert is not None:
-      if alert.status != log.SelfdriveState.AlertStatus.normal or alert.size == log.SelfdriveState.AlertSize.full:
-        return
-      draw_jetlink_badge(ui_state.jetlink_badge, rl.Rectangle(rect.x + rect.width - 96, rect.y + rect.height - 110, 90, 58),
-                        18, stacked=True)
-      return
-    # Keep the clock, traffic countdown and speed/gear panel unobstructed.
-    if ui_state.jetlink_detail:
-      draw_jetlink_badge(ui_state.jetlink_badge, rl.Rectangle(rect.x + rect.width - 96, rect.y + rect.height - 114, 90, 42),
-                        13, stacked=True)
-      draw_jetlink_detail(ui_state.jetlink_detail, rl.Rectangle(rect.x + rect.width - 96, rect.y + rect.height - 70, 90, 52),
-                         10, time.monotonic() - ui_state.jetlink_detail_since)
+      width, x, y = 190, right - 26 - 190, rect.y + 24
+      detail = rl.Rectangle(right - 26 - 130, y + 30, 130, 52)
     else:
-      draw_jetlink_badge(ui_state.jetlink_badge, rl.Rectangle(rect.x + rect.width - 96, rect.y + rect.height - 76, 90, 58),
-                        18, stacked=True)
+      if alert is not None and (alert.status != log.SelfdriveState.AlertStatus.normal or alert.size == log.SelfdriveState.AlertSize.full):
+        return
+      # Beside the gear box, clear of the clock, traffic countdown and speed panel.
+      explained = bool(ui_state.jetlink_detail) and alert is None
+      width, x, y = 90, right - 96, bottom - (110 if explained else 40)
+      detail = rl.Rectangle(x, y + 30, 90, 62) if explained else None
+    draw_jetlink_badge(ui_state.jetlink_badge, rl.Rectangle(x, y, width, NooBadge.HEIGHT), 18, min_width=76 if width > 90 else 90, roundness=.3)
+    if ui_state.jetlink_detail and detail is not None:
+      draw_jetlink_detail(ui_state.jetlink_detail, detail, 10, time.monotonic() - ui_state.jetlink_detail_since)
 
   def _update_cruise_speed_animation(self, cruise_text: str) -> None:
     if self._cruise_speed_text_last == cruise_text:

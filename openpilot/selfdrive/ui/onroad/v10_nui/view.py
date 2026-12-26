@@ -3,11 +3,12 @@ import time
 
 import pyray as rl
 
+from openpilot.selfdrive.ui.onroad.jetlink_badge import draw_jetlink_badge, draw_jetlink_detail
 from openpilot.selfdrive.ui.onroad.v10_nui import draw as d
 from openpilot.selfdrive.ui.onroad.v10_nui import state as s
 from openpilot.selfdrive.ui.onroad.v10_nui.alerts import NuiAlerts
 from openpilot.selfdrive.ui.onroad.v10_nui.driver_monitor import NuiDriverMonitor
-from openpilot.selfdrive.ui.onroad.v10_nui.hud import NuiHud
+from openpilot.selfdrive.ui.onroad.v10_nui.hud import HUD_SIDE_MARGIN, NAV_BADGE_WIDTH, NuiHud
 from openpilot.selfdrive.ui.onroad.v10_nui.model import NuiModel
 
 CHROME_GRADIENT = ((0.0, (0x0E, 0x1C, 0x29, 0x34)), (0.30, (0x12, 0x2A, 0x3B, 0x18)), (1.0, (0x12, 0x2A, 0x3B, 0x00)))
@@ -20,6 +21,8 @@ PREWARM_BUDGET_S = 0.004  # per drawn frame while icons and glows are still bein
 SCREEN_CORNER_RADIUS = 60  # the stock C3 border's inner rounding (roundness 0.12 of a 1080px screen)
 SCREEN_CORNER_COLOR: s.RGBA = (0, 0, 0, 255)
 BLINDSPOT_GLOW: s.RGBA = (0xFF, 0x67, 0x4A, 255)
+JETLINK_TOP, JETLINK_HEIGHT, JETLINK_FONT = 52, 52, 30   # the size of the NAV and NOO badges
+JETLINK_DETAIL_WIDTH, JETLINK_DETAIL_HEIGHT, JETLINK_DETAIL_FONT = 780, 140, 26
 
 
 def blindspot_icon(name: str):
@@ -107,6 +110,7 @@ class NuiOnroad:
     self.hud.update(sm, ui.started_frame, status, ui.is_metric, now)
     self.hud.draw(rect)
     self._draw_blindspots(rect, sm, ui.started_frame)
+    self._draw_jetlink(rect, ui)
     timings['hud'] = (time.monotonic() - t) * 1000.0
 
     t = time.monotonic()
@@ -114,6 +118,20 @@ class NuiOnroad:
     self.alerts.render(rect, alert, now)
     timings['alert'] = (time.monotonic() - t) * 1000.0
     return timings
+
+  @staticmethod
+  def _draw_jetlink(rect: rl.Rectangle, ui) -> None:
+    """The external computer that drives, at the top right, and what is wrong with it. Alerts are drawn over it."""
+    if ui.usbgpu_active or ui.usbgpu_recovery_badge:
+      return
+    right = rect.x + rect.width - HUD_SIDE_MARGIN
+    left = max(rect.x + HUD_SIDE_MARGIN, right - 1100)
+    drawn = draw_jetlink_badge(ui.jetlink_badge, rl.Rectangle(left, rect.y + JETLINK_TOP, right - left, JETLINK_HEIGHT),
+                               JETLINK_FONT, min_width=NAV_BADGE_WIDTH, roundness=2 * 18 / JETLINK_HEIGHT, shadow=4)
+    if drawn is not None and ui.jetlink_detail:
+      width = min(JETLINK_DETAIL_WIDTH, right - left)
+      draw_jetlink_detail(ui.jetlink_detail, rl.Rectangle(right - width, drawn.y + drawn.height + 16, width, JETLINK_DETAIL_HEIGHT),
+                          JETLINK_DETAIL_FONT, time.monotonic() - ui.jetlink_detail_since)
 
   @staticmethod
   def draw_screen_corners(screen: rl.Rectangle) -> None:

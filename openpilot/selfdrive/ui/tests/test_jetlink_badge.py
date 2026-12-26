@@ -203,7 +203,7 @@ def test_both_huds_draw_current_badge(ui, monkeypatch, kind, detail):
     assert 30 <= detail_bounds.x < detail_bounds.x + detail_bounds.width <= 30 + width
     assert bounds.y + bounds.height <= detail_bounds.y < detail_bounds.y + detail_bounds.height <= 20 + height
   if kind == 'compact':
-    assert draw.call_args.kwargs == {'stacked': True}
+    assert bounds.height == ui.compact.NooBadge.HEIGHT            # as plain and as tall as the NOO badge
     # The existing gear box ends at x + 373; the header/traffic row is above y + 100.
     assert bounds.x >= 30 + 373 and bounds.y >= 20 + 100
     draw.reset_mock()
@@ -235,10 +235,46 @@ def test_compact_jetlink_survives_ordinary_alerts_but_yields_to_safety_alerts(ui
     bounds = draw.call_args.args[1]
     assert 30 + 373 <= bounds.x < bounds.x + bounds.width <= 506
     assert 20 + 120 <= bounds.y < bounds.y + bounds.height <= 260
-    assert draw.call_args.kwargs == {'stacked': True}
   else:
     draw.assert_not_called()
   detail.assert_not_called()
+
+
+@pytest.fixture
+def compact_noo(ui, monkeypatch):
+  """draw_noo_status with the real badge code, the model steering on the route's map (green, no blinking)."""
+  renderer = object.__new__(ui.compact.HudRenderer)
+  renderer._new_ui_active = renderer._status_timer_visible = False
+  renderer._font_semi_bold = None
+  renderer._noo_badge = ui.compact.NooBadge()
+  boxes = []
+  monkeypatch.setattr(ui.compact, 'steering_meta', lambda sm, started: ('meta', True))
+  monkeypatch.setattr(renderer._noo_badge, '_state', SimpleNamespace(update=lambda *args: (32, 216, 106, 255), reset=lambda: None))
+  monkeypatch.setattr(renderer._noo_badge, '_draw_pill', lambda box, font, label, color: boxes.append((label, box)))
+  monkeypatch.setattr(rl, 'get_time', lambda: 1.)
+  return SimpleNamespace(renderer=renderer, boxes=boxes, rect=rl.Rectangle(30, 20, 476, 240))
+
+
+@pytest.mark.parametrize('detail', ['', 'Link: IPC disconnected'])
+def test_compact_noo_badge_sits_right_over_the_jetson_badge(ui, compact_noo, monkeypatch, detail):
+  draw = Mock()
+  monkeypatch.setattr(ui.compact, 'draw_jetlink_badge', draw)
+  monkeypatch.setattr(ui.compact, 'draw_jetlink_detail', Mock())
+  ui.state.ui_state.jetlink_badge, ui.state.ui_state.jetlink_detail = ('jetSON', 'active'), detail
+  compact_noo.renderer.draw_noo_status(compact_noo.rect)
+  compact_noo.renderer.draw_jetlink_status(compact_noo.rect)
+  (label, noo), jetson = compact_noo.boxes[0], draw.call_args.args[1]
+  assert label == 'NOO' and (noo.x, noo.width, noo.height) == (jetson.x, jetson.width, jetson.height)
+  assert 0 <= jetson.y - (noo.y + noo.height) <= 8          # the two do not touch the gear box, the clock or each other
+  assert noo.x >= 30 + 373 and noo.y >= 20 + 100
+
+
+@pytest.mark.parametrize(('attr', 'alert'), [('_new_ui_active', None), ('_status_timer_visible', None), (None, 'alert')])
+def test_compact_noo_badge_yields_to_alerts_timers_and_the_new_layout(compact_noo, attr, alert):
+  if attr:
+    setattr(compact_noo.renderer, attr, True)
+  compact_noo.renderer.draw_noo_status(compact_noo.rect, alert)
+  assert compact_noo.boxes == []
 
 
 def test_compact_status_is_drawn_after_alert_in_real_view():
@@ -341,38 +377,48 @@ def test_detail_pages_preserve_all_lines(ui, monkeypatch):
   assert label.call_args_list[0].args[1] == lines[0]
 
 
-@pytest.mark.parametrize(('status', 'font_size'), [(('jetSON READY', 'ready'), 22), (('jetSON', 'active'), 38),
-                                                 (('jetSON ERROR', 'error'), 22), (('Jetson update pending', 'loading'), 22)])
-def test_badge_stays_inside_bounds_and_uses_status_color(ui, monkeypatch, status, font_size):
-  drawing = ui.drawing
-  monkeypatch.setattr(drawing.gui_app, 'font', lambda weight: None)
+@pytest.fixture
+def painted(ui, monkeypatch):
+  """The real badge drawing: every character 0.6 of the font size wide. Returns the calls and the drawing module."""
+  drawing, calls = ui.drawing, SimpleNamespace(pill=Mock(), text=Mock())
+  monkeypatch.setattr(drawing.gui_app, 'font', lambda weight: weight)
   monkeypatch.setattr(drawing, 'measure_text_cached', lambda font, text, size: rl.Vector2(len(text) * size * .6, size))
-  monkeypatch.setattr(rl, 'draw_rectangle_rounded', Mock())
-  border = Mock()
-  monkeypatch.setattr(rl, 'draw_rectangle_rounded_lines_ex', border)
-  label = Mock()
-  monkeypatch.setattr(drawing, 'gui_label', label)
-  bounds = rl.Rectangle(10, 20, 180, 50)
-  rect = drawing.draw_jetlink_badge(status, bounds, font_size)
-  assert 10 <= rect.x < rect.x + rect.width <= 190
-  assert rect.y == 20 and rect.height == 50
-  assert border.call_args.args[-1] == drawing.COLORS[status[1]]
-  assert label.call_args.kwargs['elide_right']
+  monkeypatch.setattr(rl, 'draw_rectangle_rounded', calls.pill)
+  monkeypatch.setattr(rl, 'draw_text_ex', calls.text)
+  return SimpleNamespace(badge=drawing.draw_jetlink_badge, colors=drawing.COLORS, **vars(calls))
 
 
-def test_compact_badge_keeps_host_and_status_on_separate_lines(ui, monkeypatch):
-  drawing = ui.drawing
-  monkeypatch.setattr(drawing.gui_app, 'font', lambda weight: None)
-  monkeypatch.setattr(drawing, 'measure_text_cached',
-                      lambda font, text, size: rl.Vector2(max(map(len, text.split('\n'))) * 8, len(text.split('\n')) * size))
-  monkeypatch.setattr(rl, 'draw_rectangle_rounded', Mock())
-  monkeypatch.setattr(rl, 'draw_rectangle_rounded_lines_ex', Mock())
-  label = Mock()
-  monkeypatch.setattr(drawing, 'gui_label', label)
-  rect = drawing.draw_jetlink_badge(('jetSON READY', 'ready'), rl.Rectangle(386, 164, 80, 58), 18, stacked=True)
-  assert rect is not None
-  assert label.call_args.args[1] == 'jetSON\nREADY'
-  assert label.call_args.kwargs['alignment'] == drawing.TextAlignment.CENTER
+@pytest.mark.parametrize(('status', 'text'), [(('jetSON READY', 'ready'), 'JETSON READY'), (('jetSON', 'active'), 'JETSON'),
+                                              (('jetSON ERROR', 'error'), 'JETSON ERROR'), (('Mac READY', 'ready'), 'Mac READY'),
+                                              (('jetSON 연결 대기', 'loading'), 'JETSON 연결 대기')])
+def test_badge_is_one_pill_in_its_state_color_at_the_right_end(painted, status, text):
+  rect = painted.badge(status, rl.Rectangle(10, 20, 190, 34), 18)
+  assert rect.x + rect.width == 200 and rect.x >= 10 and (rect.y, rect.height) == (20, 34)
+  painted.pill.assert_called_once()
+  assert painted.pill.call_args.args[-1] == painted.colors[status[1]]
+  font, label, at, size, *_ = painted.text.call_args.args
+  assert (label, size) == (text, 18)
+  assert rect.x < at.x and at.x + len(text) * 18 * .6 <= rect.x + rect.width
+  assert (at.x, at.y) == (round(at.x), round(at.y))        # on whole pixels, or the letters blur
+
+
+def test_the_name_alone_where_the_state_does_not_fit(painted):
+  for status in (('jetSON READY', 'ready'), ('jetSON 모델 준비 중', 'loading'), ('jetSON ERROR', 'error')):
+    rect = painted.badge(status, rl.Rectangle(410, 200, 90, 34), 18, min_width=90)
+    assert (rect.x, rect.width) == (410, 90)
+    assert painted.text.call_args.args[1] == 'JETSON'
+    assert painted.pill.call_args.args[-1] == painted.colors[status[1]]
+
+
+def test_the_badge_is_never_narrower_than_asked(painted):
+  assert painted.badge(('Mac', 'active'), rl.Rectangle(0, 0, 400, 52), 30, min_width=150).width == 150
+  assert painted.badge(('jetSON READY', 'ready'), rl.Rectangle(0, 0, 400, 52), 30, min_width=150).width == round(12 * 18 + 30)
+
+
+def test_a_shadow_only_where_asked(painted):
+  painted.badge(('jetSON', 'active'), rl.Rectangle(0, 0, 400, 52), 30, shadow=4)
+  shadow, pill = (call.args for call in painted.pill.call_args_list)
+  assert shadow[0].y == pill[0].y + 4 and shadow[-1].a < 255 == pill[-1].a
 
 
 @pytest.mark.parametrize(('status', 'bounds'), [(None, (0, 0, 180, 38)), (('', 'ready'), (0, 0, 180, 38)),

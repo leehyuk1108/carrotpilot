@@ -316,6 +316,8 @@ class AugmentedRoadView(CameraView):
       alert_ms += (time.monotonic() - _t) * 1000.0
 
     _t = time.monotonic()
+    if not clock_ui:
+      self._hud_renderer.draw_noo_status(self._content_rect, alert_to_render)
     self._hud_renderer.draw_jetlink_status(self._content_rect, alert_to_render)
     hud_ms += (time.monotonic() - _t) * 1000.0
 

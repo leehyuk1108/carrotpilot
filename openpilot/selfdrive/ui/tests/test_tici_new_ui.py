@@ -279,11 +279,13 @@ def nui(monkeypatch):
   ribbon = np.array([[900, 1000], [950, 600], [1000, 500], [1100, 500], [1150, 600], [1200, 1000]], dtype=np.float32)
   stubs = {
     "pyray": rl,
-    "openpilot.system.ui.lib.application": NS(gui_app=gui, FontWeight=NS(BOLD="bold", SEMI_BOLD="semi", NORMAL="normal"),
+    "openpilot.system.ui.lib.application": NS(gui_app=gui, FontWeight=NS(BOLD="bold", SEMI_BOLD="semi", NORMAL="normal", MEDIUM="medium",
+                                                                                         DISPLAY="display"),
                                               ASSETS_DIR=Path("/assets"), TextAlignment=NS(CENTER=1),
                                               TextAlignmentVertical=NS(TOP=0)),
     "openpilot.system.ui.lib.text_measure": NS(measure_text_cached=lambda f, t, size, spacing=0: rl.Vector2(len(t) * size / 2, size)),
-    "openpilot.system.ui.widgets.label": NS(Label=Label),
+    "openpilot.system.ui.lib.wrap_text": NS(wrap_text=lambda font, text, size, width: [text]),
+    "openpilot.system.ui.widgets.label": NS(Label=Label, gui_label=lambda rect, text, *a, **k: calls.append(("label", text, rect))),
     "openpilot.system.ui.lib.multilang": NS(tr=lambda text: text),
     "openpilot.system.ui.lib.shader_polygon": NS(draw_polygon=draw_polygon, Gradient=Gradient),
     "openpilot.system.ui.lib.native_geometry": NS(project_ribbon=lambda *a, **k: ribbon.copy()),
@@ -298,12 +300,14 @@ def nui(monkeypatch):
   }
   for name, value in stubs.items():
     monkeypatch.setitem(sys.modules, name, value)
+  monkeypatch.delitem(sys.modules, "openpilot.selfdrive.ui.onroad.jetlink_badge", raising=False)
   for name in [m for m in sys.modules if m.startswith("openpilot.selfdrive.ui.onroad.v10_nui.") and not m.endswith(".state")]:
     monkeypatch.delitem(sys.modules, name)
   modules = {name: importlib.import_module(f"openpilot.selfdrive.ui.onroad.v10_nui.{name}")
              for name in ("draw", "hud", "model", "alerts", "driver_monitor", "view")}
   for name in modules:
     monkeypatch.delitem(sys.modules, f"openpilot.selfdrive.ui.onroad.v10_nui.{name}")
+  monkeypatch.delitem(sys.modules, "openpilot.selfdrive.ui.onroad.jetlink_badge")
   monkeypatch.setattr(modules["draw"], "blink_ms", lambda: 0)  # every blink in its visible phase
   baked = []
 
@@ -403,6 +407,31 @@ def test_hud_noo_badge_sits_over_nav_and_follows_the_model(nui):
     assert draw(102.9)[0]
   sm.recv_frame['modelV2'] = STARTED - 1
   assert not draw(103.0)[0]
+
+
+def jetlink_ui(badge, detail="", egpu=False, recovery=None):
+  return NS(jetlink_badge=badge, jetlink_detail=detail, jetlink_detail_since=0.0, usbgpu_active=egpu, usbgpu_recovery_badge=recovery)
+
+
+def test_jetson_badge_is_a_plain_pill_at_the_top_right_with_its_reason_below(nui):
+  view, hud = nui.m["view"], nui.m["hud"]
+  view.NuiOnroad._draw_jetlink(nui.rect, jetlink_ui(("jetSON", "active")))
+  shadow, pill = (c for c in nui.calls if c[0] == "draw_rectangle_rounded")
+  assert texts(nui.calls) == ["JETSON"] and tuple(pill[-1]) == (32, 216, 106, 255) and shadow[1].y == pill[1].y + 4
+  assert pill[1].x + pill[1].width == 2160 - hud.HUD_SIDE_MARGIN and pill[1].width >= hud.NAV_BADGE_WIDTH
+  assert pill[1].height == view.JETLINK_HEIGHT
+  nui.calls.clear()
+  view.NuiOnroad._draw_jetlink(nui.rect, jetlink_ui(("jetSON ERROR", "error"), "Link: USB lost"))
+  _, pill, box = (c[1] for c in nui.calls if c[0] == "draw_rectangle_rounded")
+  assert texts(nui.calls) == ["JETSON ERROR"] and [c[1] for c in nui.calls if c[0] == "label"] == ["Link: USB lost"]
+  assert box.y > pill.y + pill.height and box.x + box.width == pill.x + pill.width
+
+
+@pytest.mark.parametrize("ui", [jetlink_ui(None), jetlink_ui(None, "old reason"), jetlink_ui(("jetSON", "active"), egpu=True),
+                                jetlink_ui(("jetSON", "active"), recovery=("eGPU RECOVER", "loading"))])
+def test_no_jetson_badge_without_one_or_while_an_egpu_drives(nui, ui):
+  nui.m["view"].NuiOnroad._draw_jetlink(nui.rect, ui)
+  assert nui.calls == []
 
 
 def test_hud_deceleration_badge_shows_reason_and_target(nui):

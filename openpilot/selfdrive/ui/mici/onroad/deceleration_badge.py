@@ -30,11 +30,14 @@ class _StatusBadge:
 
   def _draw_label(self, rect, font, label, color, *, right=False):
     x = rect.width - self.INSET - self.WIDTH if right else self.INSET
-    box = rl.Rectangle(rect.x + x, rect.y + rect.height - 78, self.WIDTH, self.HEIGHT)
+    self._draw_pill(rl.Rectangle(rect.x + x, rect.y + rect.height - 78, self.WIDTH, self.HEIGHT), font, label, color)
+
+  @staticmethod
+  def _draw_pill(box, font, label, color):
     rl.draw_rectangle_rounded(box, 0.3, 6, rl.Color(*color))
     size = 18
     measured = measure_text_cached(font, label, size)
-    size *= min(1, (self.WIDTH - 16) / max(1, measured.x))
+    size *= min(1, (box.width - 16) / max(1, measured.x))
     measured = measure_text_cached(font, label, size)
     color = rl.Color(8, 24, 14, 255)
     rl.draw_text_ex(font, label, rl.Vector2(box.x + (box.width - measured.x) / 2,
@@ -79,3 +82,9 @@ class NooBadge(_StatusBadge):
     color = self._state.update(meta, moving, now)
     if color is not None:
       self._draw_label(rect, font, 'NOO', color, right=True)
+
+  def draw_at(self, box: rl.Rectangle, font, meta, moving: bool, now: float):
+    """The same badge in a place of its own (the Carrot layout)."""
+    color = self._state.update(meta, moving, now)
+    if color is not None:
+      self._draw_pill(box, font, 'NOO', color)

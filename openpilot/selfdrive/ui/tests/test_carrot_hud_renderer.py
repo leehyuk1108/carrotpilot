@@ -600,6 +600,8 @@ def test_render_keeps_sampling_and_interactions_live(hud_module, monkeypatch, re
   renderer._font_display = object()
   renderer._overlay_state = None
   renderer._blink_timer = renderer._disp_timer = 0
+  renderer._noo_state = SimpleNamespace(update=lambda *args: None)
+  monkeypatch.setattr(module, "steering_meta", lambda *args: (None, False))
   renderer._overlay = SimpleNamespace(draw=lambda rect, callback, key, **kwargs: None if reuse else callback(rect))
   calls = []
 

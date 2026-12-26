@@ -27,7 +27,15 @@ CASES = ('carrot-engaged', 'carrot-disengaged',
          'nui-steer-limit', 'nui-fcw', 'nui-ldw', 'nui-mid-alert', 'nui-small-alert', 'nui-autohold', 'nui-lead-departed',
          'nui-parked', 'nui-sidebar', 'nui-mph', 'nui-experimental', 'nui-lane-mode', 'nui-newui2',
          'nui-decel-route', 'nui-decel-vturn', 'nui-decel-cam', 'nui-decel-cam-waiting', 'nui-decel-done',
-         'nui-nav', 'nui-nav-event', 'nui-noo', 'nui-noo-turn', 'carrot-noo', 'carrot-noo-turn')
+         'nui-nav', 'nui-nav-event', 'nui-noo', 'nui-noo-turn', 'carrot-noo', 'carrot-noo-turn',
+         'nui-jetson', 'nui-jetson-ready', 'nui-jetson-loading', 'nui-jetson-error', 'carrot-jetson-error')
+
+JETSON_CASES = {
+  'jetson': (('jetSON', 'active'), ''),
+  'jetson-ready': (('jetSON READY', 'ready'), ''),
+  'jetson-loading': (('jetSON 모델 준비 중', 'loading'), 'Model preparation in progress (load / warm-up).'),
+  'jetson-error': (('jetSON ERROR', 'error'), 'Link: USB connection lost while the model was running.'),
+}
 
 # (desiredSource, desiredSpeed, candidate source, cap, final target, distance m) for the deceleration badge cases
 DECEL_CASES = {
@@ -207,6 +215,7 @@ def apply_case(case: str, sm, ui, log, car):
   ui.new_ui = ui.new_ui_mode >= 1
   ui.status = status.ENGAGED if ss.enabled else status.DISENGAGED
   ui.is_metric = case != 'nui-mph'
+  ui.jetlink_badge, ui.jetlink_detail = None, ''
   ss.alertSize = 'none'
   ss.alertType = ''
   if case in ('carrot-disengaged', 'nui-disengaged'):
@@ -264,7 +273,10 @@ def apply_case(case: str, sm, ui, log, car):
     model.meta.laneChangeState = 'off'
     model.meta.navInputCommand, model.meta.navInputDistance = 10, 20. if case.endswith('turn') else 400.   # right
     model.meta.desireState = [0.1, 0., 0.9, 0., 0., 0., 0., 0.]
-    ui.jetlink_badge = ('N16 Nav', 'active')
+    ui.jetlink_badge = ('jetSON', 'active')
+  elif '-jetson' in case:
+    sm['carrotMan'].activeCarrot = 1
+    ui.jetlink_badge, ui.jetlink_detail = JETSON_CASES[case.split('-', 1)[1]]
   elif case in DECEL_CASES:
     selected, desired, source, cap, final, distance = DECEL_CASES[case]
     ss.enabled = True

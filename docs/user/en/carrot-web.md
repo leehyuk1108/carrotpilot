@@ -445,7 +445,7 @@ A navigation model also sees the route of the phone's navigation and steers thro
 
 Then start guidance to a destination on the phone and engage openpilot. Safe-driving mode without a destination has no route.
 
-**The badge** appears on the comma's screen while openpilot steers: at the lower right on a comma 4; on a comma 3X above the NAV badge with New UI and at the upper right on the standard screen.
+**The badge** appears on the comma's screen while openpilot steers: at the lower right on a comma 4 (on the standard screen since 2026-12-26); on a comma 3X above the NAV badge with New UI and at the upper right on the standard screen.
 
 - Green `NOO`: the model that is steering was given the map together with the next guidance.
 - Blinking orange `NOO`: moving within 35 m of the turn, the model predicts a turn to the side of the guidance. It does not guarantee the turn.
@@ -471,6 +471,15 @@ Then start guidance to a destination on the phone and engage openpilot. Safe-dri
 - **Check SSH** tries once whether the comma can log in to the Jetson.
 - **Open external HUD settings** goes to Settings → External HUD, the only place to turn the display on and to choose the device that draws it.
 - **USB management for older Jetsons** is needed only before V3. It shows only while it is on, or on a comma without a V3 Jetson.
+
+The driving screen shows a `JETSON` badge (or the name of the Mac or phone connected instead): on the comma 4 at the bottom right of the default screen and at the top right in New UI, on the comma 3X at the top right of both.
+
+- Green: the Jetson's model is driving.
+- White: connected and ready, but not driving yet.
+- Orange: connecting, preparing the model, running hot, or its state cannot be read.
+- Red: an error. The reason is shown under the badge.
+
+Where there is little room, as on the comma 4's default screen, only the name is shown and the color tells the state. There is no badge without a Jetson or while an eGPU drives.
 
 ### Make a Jetson SSD
 
