@@ -101,6 +101,32 @@ def test_a_car_followed_when_the_fault_begins_on_the_road_stays(seen_until):
   assert before == after
 
 
+def braking(d0, v_rel, start, brake, dur, v_ego=25.0):
+  """A real car at y -1 m that brakes, as the radar has it while we keep our speed."""
+  def car(t):
+    s = min(max(0.0, t - start), dur)
+    return [Point(7, d0 + v_rel * t - brake * s * s / 2 - brake * s * max(0.0, t - start - dur), -1.0,
+                  v_rel=v_rel - brake * s, trackState=2)]
+  return car
+
+
+def test_a_car_that_brakes_while_the_fault_is_found_stays():
+  # Codex review 12-26: the radar has it for 1.5 s, it went from +1.75 m/s to closing within 0.5 s and we brake for it.
+  car = braking(16.0, 1.75, 1.0, 7.0, 0.8)
+  before, after = (drive(lambda t: car(t - 0.5) if t >= 0.5 else [], empty_road, fault=f, seconds=2.4, fault_from=2.0)
+                   for f in (False, True))
+  assert before[41].lead_one
+  assert [o.lead_one for o in before] == [o.lead_one for o in after]
+
+
+def test_a_car_that_turned_at_once_is_lead_one_without_another_wait():
+  # Codex review 12-26: 6 m/s^2, closing from 1.54 s; leadOne waits 0.25 s by itself.
+  leads = drive(braking(16.0, 1.75, 1.0, 6.0, 1.0), empty_road, seconds=2.2)
+  first = next(i for i, o in enumerate(leads) if o.lead_one)
+  assert first * DT <= 1.85 + 1e-6
+  assert not any(o.lead_two or o.leads_cutin or o.lead_cutin_risk for o in leads[:first])
+
+
 def test_a_barrier_that_came_after_the_fault_began_is_not_known():
   # The fault is found 2 s after it began, so the radar already saw barriers as cars then.
   def later(t):
@@ -223,9 +249,16 @@ def test_the_speed_is_followed_through_frames_without_a_model_path():
 PATH = ((0.0, 0.0), (100.0, 0.0))
 
 
-def gate_step(gate, t, *, fault=True, d=20.0, y=0.0, v_rel=0.0, prob=0.0, vision_d=20.0, vision_y=0.0, v_ego=25.0, track=7, path=(), measured=None):
+def gate_step(gate, t, **kwargs):
+  """The tracks that are not followed, or only as leadOne."""
+  unseen, turned = gate_both(gate, t, **kwargs)
+  assert not unseen & turned
+  return unseen | turned
+
+
+def gate_both(gate, t, *, fault=True, d=20.0, y=0.0, v_rel=0.0, prob=0.0, vision_d=20.0, vision_y=0.0, v_ego=25.0, track=7, path=(), measured=None):
   point = SimpleNamespace(source="frontRadar", track_id=track, d_rel=d, y_rel=y, v_rel=v_rel)
-  gate.update_state(v_ego, fault)
+  gate.update_state(t, v_ego, fault)
   return gate.update(t, t if measured is None else measured, [point], model_with_lead(vision_d, vision_y, v_ego, probability=prob), path)
 
 
@@ -268,7 +301,8 @@ def test_a_track_that_turned_at_once_has_to_close_for_a_while(before, gap_s, wai
   for i in range(1, round(gap_s / DT)):
     assert gate_step(gate, i * DT) == {KEY}
   for i in range(n + 1):
-    assert bool(gate_step(gate, gap_s + i * DT, d=20.0 + CLOSING * i * DT, v_rel=CLOSING)) is (waits and i < n), i
+    unseen, turned = gate_both(gate, gap_s + i * DT, d=20.0 + CLOSING * i * DT, v_rel=CLOSING)
+    assert not unseen and bool(turned) is (waits and i < n), i  # leadOne may have it from the start
   assert not gate_step(gate, gap_s + (n + 1) * DT, d=20.0 + CLOSING * n * DT)
 
 
@@ -365,11 +399,19 @@ def test_it_works_above_45_kph_and_remembers_what_it_saw_below():
 def test_the_radar_is_believed_about_what_it_had_before_the_fault(age, known):
   gate = VisionGate()
   n = round(age / DT)
-  for i in range(n + 1):
+  for i in range(n):
+    assert not gate_step(gate, 10.0 + i * DT, fault=False), i
+  for i in range(n, n + 60):  # its age when the fault is found decides, also later
+    assert (not gate_step(gate, 10.0 + i * DT)) is known, i
+  gate_step(gate, 10.0 + (n + 60) * DT, fault=False)  # what it had during the fault is not from before the next one
+  assert gate_step(gate, 10.0 + (n + 61) * DT) == {KEY}
+
+
+def test_another_object_under_the_id_is_not_from_before_the_fault():
+  gate = VisionGate()
+  for i in range(60):
     assert not gate_step(gate, i * DT, fault=False), i
-  assert (not gate_step(gate, (n + 1) * DT)) is known
-  gate_step(gate, (n + 2) * DT, fault=False)  # what it had during the fault is not from before the next one
-  assert gate_step(gate, (n + 3) * DT) == {KEY}
+  assert gate_step(gate, 60 * DT, d=30.0) == {KEY}
 
 
 def test_a_car_that_cannot_tell_has_no_gate():

@@ -18,13 +18,16 @@ replayed; "seen" is leadsV3 at 0.5 or more near the track, from 3 s before to 3 
 With it held at a driving speed there are fewer (67 min in 000000fd and 14 older drives): 34 leads were never seen and 6 are
 left, among them a real car we closed on at 5 m/s. In 000000fd 5 slowdowns below -0.5 m/s^2 are all gone. The two hardest
 came from tracks that had moved away at 4-8 m/s, turned within a second and closed at 1.5-2.4 m/s for 0.15 s before they were
-gone. So a track that turned as fast as that has to close for longer before it counts. A car would have to brake at 5 m/s^2.
+gone, as leadTwo and cut-ins. leadOne waits 0.25 s for a track by itself. So a track that turned as fast as that may only be
+leadOne until it has closed for longer: a real car that brakes that hard is not followed later for it (Codex review 2026-12-26).
 So a track counts while it is closing, and for as long as the radar has it once it is known to be a real car: the camera
 has seen a car about there, it has closed for a while, it has come 3 m nearer, or it has been in the middle of our lane for
 2 s. Without the "as long as" a car we braked for would be dropped as soon as the braking worked. When the fault begins on
 the road, the cars the radar already had stay known. What is left is a real car
 that the camera does not see and that keeps its distance or closes slowly: it is followed later than before, and if it
 brakes hard then ours may not stop in time (simulated: 90 km/h, 12 m, seen 1.3 s late, 3 m/s^2: 2 m left before, 0 now).
+A cut-in that brakes like those walls turned and that the camera does not see is followed 0.3 s later than before 2026-12-26
+(simulated at 6-7 m/s^2: up to 1.5 m less left; nothing changes below 5 m/s^2 or for a car ahead of us).
 In 114 min without the fault the camera missed none of the 58 cars right ahead within 30 m for more than 1 s. That is the
 price in this state, and it ends with the next ignition cycle.
 """
@@ -48,9 +51,9 @@ VISION_D_RATIO = 0.35   # of the range: the camera's distance to a car it has ju
 CLOSING = -1.5          # m/s vRel: followed without the camera while it lasts, to CLOSING_OFF
 CLOSING_OFF = -1.0      # m/s
 CLOSING_S = 0.3         # closing this long without a break: a real car
-RECEDING = 1.5          # m/s vRel: a track that went from this to CLOSING within TURN_S (5 m/s^2) is followed only after
-TURN_S = 0.6            # CLOSING_S of closing. The two walls: 0.44 s and 0.51 s
-HEALTHY_S = 2.5         # the fault is only known 2 s after it began: a track older than this then is from before it
+RECEDING = 1.5          # m/s vRel: a track that went from this to CLOSING within TURN_S (5 m/s^2) is only leadOne until
+TURN_S = 0.6            # it has closed for CLOSING_S. The two walls: 0.44 s and 0.51 s
+HEALTHY_S = 2.1         # the fault is only known 2 s after it began: a track older than this then is from before it
 CLOSED_D = 3.0          # m nearer than it once was, however slowly: a real car
 CENTER_Y = 0.6          # m from our path
 CENTER_S = 2.0          # there this long without a break: a real car (the barriers: 1.8 s at most in 164 min)
@@ -104,25 +107,24 @@ class VisionGate:
 
   def reset(self) -> None:
     self.tracks: dict[Identity, _Track] = {}
-    self.fault = False
+    self.fault_s: float | None = None  # when the fault was found
     self.active = False
 
-  def update_state(self, v_ego: float, fault: bool) -> None:
+  def update_state(self, time_s: float, v_ego: float, fault: bool) -> None:
     """Every frame before update(), also one without a model path."""
-    if self.fault and not fault:
+    if fault and self.fault_s is None:
+      self.fault_s = time_s
+    elif not fault and self.fault_s is not None:
       self.reset()
-    elif fault and not self.fault:
-      for track in self.tracks.values():
-        track.known = track.known or track.measured_s - track.first_s >= HEALTHY_S
-    self.fault = fault
     self.active = v_ego >= (SPEED_OFF if self.active else SPEED_ON)
 
   def update(self, time_s: float, measured_s: float, points: Iterable[RadarPointSnapshot], model: Any,
-             path: tuple[tuple[float, float], ...]) -> frozenset[Identity]:
+             path: tuple[tuple[float, float], ...]) -> tuple[frozenset[Identity], frozenset[Identity]]:
     """Every frame, also one without a path, so no track is forgotten that the radar still has. The points are moved to
-    time_s; measured_s is when the radar sent them, the same again when a frame comes before the next measurement."""
+    time_s; measured_s is when the radar sent them, the same again when a frame comes before the next measurement.
+    Returns the tracks that are no lead at all and those that may only be leadOne."""
     cars = _vision_cars(model)
-    unseen = set()
+    unseen, turned = set(), set()
     for point in points:
       if point.source != "frontRadar":
         continue
@@ -147,8 +149,14 @@ class VisionGate:
       track.center = len(path) >= 2 and abs(project_to_model_path(path, point.d_rel, point.y_rel).d_path) <= CENTER_Y
       track.center_s = track.center_s + step if track.center and was_center else 0.0
       track.known = (track.known or _seen(cars, point) or track.far_d - point.d_rel >= CLOSED_D
-                     or track.closing_s >= CLOSING_S - 1e-6 or track.center_s >= CENTER_S - 1e-6)
-      if not (track.known or track.closing and not track.turned):
-        unseen.add(identity)
+                     or track.closing_s >= CLOSING_S - 1e-6 or track.center_s >= CENTER_S - 1e-6
+                     or self.fault_s is not None and self.fault_s - track.first_s >= HEALTHY_S - 1e-6)
+      if not track.known:
+        if not track.closing:
+          unseen.add(identity)
+        elif track.turned:
+          turned.add(identity)
     self.tracks = {identity: track for identity, track in self.tracks.items() if 0.0 <= measured_s - track.measured_s <= TRACK_GAP_S}
-    return frozenset(unseen) if self.fault and self.active else frozenset()
+    if self.fault_s is None or not self.active:
+      return frozenset(), frozenset()
+    return frozenset(unseen), frozenset(turned)
