@@ -246,6 +246,9 @@ def test_a_car_beside_a_line_that_stops_or_pulls_away_is_not_warned(y, heading, 
   (0.375, 2.2, 9, 0.0, 36),        # over the line and back again with the wheel turned the other way
   (0.395, 0.45, 9, 0.0, 0),        # slowly
   (0.390, 3.0, 6, -1.45, 0),       # in the last metre before it stops
+  (0.405, 0.45, 4, 0.0, 0),        # at a crawl, 2.6 cm in 3 s (Codex review 3, 7)
+  (0.410, 0.45, 4, 0.0, 0),
+  (0.415, 0.35, 3.2, 0.0, 0),
 ])
 def test_a_touch_on_the_way_a_slow_one_and_one_while_stopping_are_warned_about(side, y, heading, kph, a, angle):
   # Codex review 2026-12-26 L1, L2
@@ -259,6 +262,12 @@ def test_it_looks_no_further_than_3_s_or_until_openpilot_steers_when_braking(y, 
   warned, touched = Drive(y, heading, kph, a).drive(5)
   assert touched is not None and (warned is None or touched - warned <= m.AHEAD_S)
   assert kph < 10 or warned >= (13 - 10) / 3.6 / 0.4   # openpilot steers until it is too slow for that again
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+def test_a_touch_after_openpilot_steers_again_is_not_warned_about(side):
+  """Gently gaining speed: steering is back after 0.93 s, with its ramp after 1.93 s, the touch 2.23 s (Codex review 3, 8)."""
+  assert Drive(side * 0.365, side * 0.55, 9.5, 0.15).drive(5)[0] is None
 
 
 def test_how_far_it_goes_without_steering():

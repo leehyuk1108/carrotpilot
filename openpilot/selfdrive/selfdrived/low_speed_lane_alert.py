@@ -50,10 +50,10 @@ REARM_LOST_S = 3.0          # a line not seen this long (while the model is curr
 MODEL_MAX_AGE_S = 0.15      # modelV2 comes at 20 Hz: an older sample is not taken as the line now
 AHEAD_S = 3.0
 STEPS = 8                   # the way ahead is looked at in this many places: turning back later does not undo a touch
-PULLING_AWAY = 0.2          # m/s^2: gaining more than this the car gets to the minimum steering speed
+PULLING_AWAY = 0.1          # m/s^2: gaining more than this the car gets to the minimum steering speed
 TOUCH_M = 0.075             # past the near threshold: 1.075 m from the centre is the inner edge of a 15 cm line
-CLOSING_M = 0.03
 HEADING = 0.0052            # 0.3 degrees: less is what the model's lines waver by
+CLOSING_M = 0.013           # HEADING for AHEAD_S at MIN_SPEED: more asked of the last metre before a stop, no less seen at a crawl
 LINE_STD = 0.3
 
 
