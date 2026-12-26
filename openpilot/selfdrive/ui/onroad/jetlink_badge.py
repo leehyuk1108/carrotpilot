@@ -17,19 +17,15 @@ TEXT_COLOR = rl.Color(8, 24, 14, 255)
 
 def draw_jetlink_badge(status: tuple[str, str] | None, bounds: rl.Rectangle, font_size: int,
                        *, min_width: int = 0, roundness: float = .35, shadow: int = 0, edge: int = 0) -> rl.Rectangle | None:
-  """At the right end of `bounds`. Where the state's words do not fit, the name alone: the color tells it.
+  """At the right end of `bounds`: the name alone, the color tells the state (the web settings have the words).
   `edge`: the width of a dark rim, without which the white badge is lost in a bright sky."""
   if status is None or not status[0] or status[1] not in COLORS:
     return None
-  name, _, words = status[0].partition(' ')
-  name = 'JETSON' if name.lower() == 'jetson' else name
-  pad = round(font_size * .5)
-  for text in (f'{name} {words}'.strip(), name):
-    font = gui_app.font(FontWeight.SEMI_BOLD if text.isascii() else FontWeight.DISPLAY)
-    size = measure_text_cached(font, text, font_size)
-    if size.x + 2 * pad <= bounds.width and size.y <= bounds.height:
-      break
-  else:
+  name = status[0].split()[0]
+  text = 'JETSON' if name.lower() == 'jetson' else name
+  font, pad = gui_app.font(FontWeight.SEMI_BOLD), round(font_size * .5)
+  size = measure_text_cached(font, text, font_size)
+  if size.x + 2 * pad > bounds.width or size.y > bounds.height:
     return None
   width = max(min_width, round(size.x + 2 * pad))
   rect = rl.Rectangle(round(bounds.x + bounds.width - width), bounds.y, width, bounds.height)

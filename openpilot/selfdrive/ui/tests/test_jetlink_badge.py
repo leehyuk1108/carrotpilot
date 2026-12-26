@@ -414,12 +414,14 @@ def painted(ui, monkeypatch):
   return SimpleNamespace(badge=drawing.draw_jetlink_badge, colors=drawing.COLORS, **vars(calls))
 
 
-@pytest.mark.parametrize(('status', 'text'), [(('jetSON READY', 'ready'), 'JETSON READY'), (('jetSON', 'active'), 'JETSON'),
-                                              (('jetSON ERROR', 'error'), 'JETSON ERROR'), (('Mac READY', 'ready'), 'Mac READY'),
-                                              (('jetSON 연결 대기', 'loading'), 'JETSON 연결 대기')])
-def test_badge_is_one_pill_in_its_state_color_at_the_right_end(painted, status, text):
-  rect = painted.badge(status, rl.Rectangle(10, 20, 190, 34), 18)
-  assert rect.x + rect.width == 200 and rect.x >= 10 and (rect.y, rect.height) == (20, 34)
+@pytest.mark.parametrize(('status', 'text'), [(('jetSON READY', 'ready'), 'JETSON'), (('jetSON', 'active'), 'JETSON'),
+                                              (('jetSON ERROR', 'error'), 'JETSON'), (('Mac READY', 'ready'), 'Mac'),
+                                              (('jetSON 모델 준비 중', 'loading'), 'JETSON'),
+                                              (('Jetson 업데이트 다운로드 중 50%', 'loading'), 'JETSON')])
+def test_badge_is_one_pill_with_the_name_alone_in_its_state_color_at_the_right_end(painted, status, text):
+  # User request 2026-12-26: no words on the driving screens, on the comma 3X neither, where they would fit
+  rect = painted.badge(status, rl.Rectangle(10, 20, 490, 34), 18)
+  assert rect.x + rect.width == 500 and rect.width == round(len(text) * 18 * .6 + 18) and (rect.y, rect.height) == (20, 34)
   painted.pill.assert_called_once()
   assert painted.pill.call_args.args[-1] == painted.colors[status[1]]
   font, label, at, size, *_ = painted.text.call_args.args
@@ -428,17 +430,9 @@ def test_badge_is_one_pill_in_its_state_color_at_the_right_end(painted, status, 
   assert (at.x, at.y) == (round(at.x), round(at.y))        # on whole pixels, or the letters blur
 
 
-def test_the_name_alone_where_the_state_does_not_fit(painted):
-  for status in (('jetSON READY', 'ready'), ('jetSON 모델 준비 중', 'loading'), ('jetSON ERROR', 'error')):
-    rect = painted.badge(status, rl.Rectangle(410, 200, 90, 34), 18, min_width=90)
-    assert (rect.x, rect.width) == (410, 90)
-    assert painted.text.call_args.args[1] == 'JETSON'
-    assert painted.pill.call_args.args[-1] == painted.colors[status[1]]
-
-
 def test_the_badge_is_never_narrower_than_asked(painted):
   assert painted.badge(('Mac', 'active'), rl.Rectangle(0, 0, 400, 52), 30, min_width=150).width == 150
-  assert painted.badge(('jetSON READY', 'ready'), rl.Rectangle(0, 0, 400, 52), 30, min_width=150).width == round(12 * 18 + 30)
+  assert painted.badge(('Android READY', 'ready'), rl.Rectangle(0, 0, 400, 52), 30, min_width=150).width == round(7 * 18 + 30)
 
 
 def test_a_shadow_only_where_asked(painted):

@@ -423,7 +423,7 @@ def test_jetson_badge_is_a_plain_pill_at_the_top_right(nui):
   nui.calls.clear()
   view.NuiOnroad._draw_jetlink(nui.rect, jetlink_ui(("jetSON ERROR", "error")))
   assert len([c for c in nui.calls if c[0] == "draw_rectangle_rounded"]) == 2   # the web settings tell the reason
-  assert texts(nui.calls) == ["JETSON ERROR"] and not [c for c in nui.calls if c[0] == "label"]
+  assert texts(nui.calls) == ["JETSON"] and not [c for c in nui.calls if c[0] == "label"]
 
 
 @pytest.mark.parametrize("ui", [jetlink_ui(None), jetlink_ui(("jetSON", "active"), egpu=True),
