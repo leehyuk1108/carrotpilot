@@ -654,14 +654,35 @@ async def test_second_control_cannot_invalidate_active_navigation_and_release_al
       await asyncio.sleep(.005)
     third = await client.ws_connect('/api/navi/ws/v2/control/third')
     sockets.append(third)
+    assert receiver.cereal_snapshot()['connected'] is False
     await third.send_json(requirements_query())
     replacement = await third.receive_json()
     assert replacement['type'] == 'subscription_manifest'
     assert replacement['session_id'] != session_id
+    assert receiver.cereal_snapshot()['connected'] is True
   finally:
     for ws in sockets:
       await ws.close()
     await client.close()
+
+
+def test_a_phone_that_comes_back_counts_from_its_negotiation_on():
+  receiver = CarrotNaviReceiver()
+  connected = lambda: receiver.cereal_snapshot()['connected']  # noqa: E731
+  receiver.control_connected()
+  assert connected() is False
+  receiver.negotiate(requirements_query(), 'test-app')
+  assert connected() is True
+  receiver.control_connected()                     # the phone's next socket, up before the old one is gone
+  receiver.control_disconnected()                  # a socket that never negotiated
+  assert connected() is True
+  receiver.control_connected()
+  receiver.control_disconnected(owner=True)        # the session's own: what it said is over
+  assert connected() is False
+  receiver.negotiate(requirements_query(), 'test-app')
+  assert connected() is True
+  receiver.control_disconnected()
+  assert connected() is False
 
 
 @pytest.mark.asyncio

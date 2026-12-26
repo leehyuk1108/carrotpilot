@@ -36,7 +36,6 @@ from openpilot.selfdrive.carrot.carrot_serv import CarrotServ, NAVI_SOURCE_NETWO
 from openpilot.selfdrive.carrot.curve_speed import VisionCurveSpeed, curve_speed
 from openpilot.selfdrive.carrot.route_preview_speed import FrozenPreviewGuard, RoutePreviewCurveSpeed, RouteSpeedMap
 from openpilot.common.swaglog import cloudlog
-from openpilot.selfdrive.carrot.carrot_navi_control import CarrotNaviControl, parse_carrot_navi_control
 from openpilot.selfdrive.carrot.server.services.web_settings import read_web_settings
 from openpilot.selfdrive.carrot.web_upload import (
   carrot_logs_web_target,
@@ -63,6 +62,7 @@ NAVI_DEBUG_PARAM = "CarrotNaviDebug"
 NAVI_IMAGE_PARAM = "CarrotNaviImage"
 NAVI_IMAGE_BASE64_MAX_CHARS = 6 * 1024 * 1024
 NAVI_ROUTE_MAX_POINTS = 4096
+NETWORK_ROUTES = ('network-v1', 'network-v2')  # the curve slowdown takes these; Navdy has its own road preview
 NAVI_ROUTE_SUMMARY_MAX_SCAN = 20000
 AUTO_ONROAD_DIAGNOSTICS = os.environ.get("CARROT_AUTO_ONROAD_DIAGNOSTICS", "1").strip().lower() in ("1", "true", "yes", "on")
 BROADCAST_INTERVAL = 1.0
@@ -340,16 +340,9 @@ class CarrotMan:
     self.carrot_curve_speed_params()
 
     self.is_running = True
+    self.navi_route = None  # the route in use (RoutePublication.selected) and its (lon, lat) points
     self.navi_points = []
     self.navi_points_start_index = 0
-    self.navi_points_active = False
-    self.phone_route_active = False
-    self.phone_connected = False
-    self.carrot_navi_route_session_id = ""
-    self.carrot_navi_route_sequence = -1
-    self.carrot_navi_route_owned = False
-
-    self.active_carrot_last = False
 
     self._rgdata_ts_lock = threading.Lock()
     self._last_rgdata_timestamp_ms = 0
@@ -413,12 +406,6 @@ class CarrotMan:
     while self.is_running:
       try:
         self.sm.update(0)
-        carrot_navi_service_active = self.sm.alive['carrotNavi'] and self.sm.valid['carrotNavi']
-        if self.carrot_serv.accepts_navigation(NAVI_SOURCE_NETWORK) and (
-          self.sm.updated['carrotNavi'] or (self.carrot_navi_route_session_id and not carrot_navi_service_active)
-        ):
-          carrot_navi = parse_carrot_navi_control(self.sm['carrotNavi']) if carrot_navi_service_active else None
-          self._update_carrot_navi_route(carrot_navi)
         remote_addr = self.remote_addr
         remote_ip = remote_addr[0] if remote_addr is not None else ""
         vturn_speed = self.carrot_curve_speed(self.sm)
@@ -432,7 +419,6 @@ class CarrotMan:
                                     route_preview_speed=route_preview_speed,
                                     route_preview_target=self.route_preview_display_target,
                                     route_preview_curve=self.route_preview_map.number)
-        self._drop_route_of_lost_phone()
 
         now = time.monotonic()
         if now >= next_broadcast_time:
@@ -459,13 +445,6 @@ class CarrotMan:
             #  new_ip = ip_tuple[:-1] + bytes([i])
             #  address = (socket.inet_ntoa(new_ip), self.broadcast_port)
             #  sock.sendto(dat, address)
-
-            if remote_addr is None:
-              #print(f"Broadcasting: {self.broadcast_ip}") #:{msg}")
-              if not self.phone_route_active:
-                #print("clear path_points: phone_route_active: ", self.phone_route_active)
-                self.navi_points = []
-                self.navi_points_active = False
 
           except OSError as e:
             if e.errno in (errno.ENETUNREACH, errno.EHOSTUNREACH, errno.ENETDOWN):
@@ -503,63 +482,17 @@ class CarrotMan:
         time.sleep(1)
 
 
-  def _update_carrot_navi_route(self, navi: CarrotNaviControl | None):
-    previous_session = self.carrot_navi_route_session_id
-    route_owned = self.carrot_navi_route_owned
-    if navi is None:
-      if not previous_session:
-        return
-      self.carrot_navi_route_session_id = ""
-      self.carrot_navi_route_sequence = -1
-      if not route_owned:
-        return
-      points = ()
-    else:
-      new_session = navi.session_id != previous_session
-      route = navi.route
-      if not new_session and route.sequence == self.carrot_navi_route_sequence:
-        route_available = route.present and bool(route.polyline)
-        if not route_available or self.navi_points_active or not self.params.get_bool("IsOnroad"):
-          return
-      self.carrot_navi_route_session_id = navi.session_id
-      self.carrot_navi_route_sequence = route.sequence
-      points = route.polyline if route.present else ()
-      if not points and not route_owned:
-        return
-
-    coords = [
-      {"latitude": latitude, "longitude": longitude}
-      for latitude, longitude in points
-    ]
-    self.navi_points = [(point["longitude"], point["latitude"]) for point in coords]
-    self.navi_points_start_index = 0
-    self.navi_points_active = bool(self.navi_points)
-    self.carrot_navi_route_owned = self.navi_points_active
-    self.phone_route_active = self.navi_points_active
-    self.send_routes(coords, route_source='network-v2')
-
-  def _drop_route_of_lost_phone(self):
-    """The curves of a route bind only while the phone that sent it is there; back again, it has to send one."""
-    connected = self.carrot_serv.external_navigation_active
-    if self.phone_connected and not connected and self.navi_points_active:
-      self.navi_points = []
-      self.navi_points_start_index = 0
-      self.navi_points_active = self.phone_route_active = False
-    self.phone_connected = connected
-
   def carrot_navi_route(self):
     self.route_display_target = 0.0
-    is_onroad = self.params.get_bool("IsOnroad")
-    if (not is_onroad or not self.navi_points_active or not SHAPELY_AVAILABLE
-        or (self.carrot_serv.active_carrot <= 1 and not self.phone_route_active)):
-      #print(f"navi_points_active: {self.navi_points_active}, active_carrot: {self.carrot_serv.active_carrot}")
-      if self.navi_points_active:
-        print("navi_points_active: ", self.navi_points_active, "active_carrot: ", self.carrot_serv.active_carrot, "phone_route_active: ", self.phone_route_active)
-        #haversine_cache.clear()
-        #curvature_cache.clear()
-        self.navi_points = []
-        self.navi_points_active = False
-      self.active_carrot_last = self.carrot_serv.active_carrot
+    route = self.carrot_serv.model_routes.selected  # the one the model gets, for as long as the phone that sent it is there
+    if route is not self.navi_route:
+      self.navi_route = route
+      self.navi_points = [(lon, lat) for lat, lon in route.dense or route.points] if route.source in NETWORK_ROUTES else []
+      self.navi_points_start_index = 0
+    if not self.params.get_bool("IsOnroad"):
+      self.navi_points_start_index = 0
+      return [],[],300
+    if not self.navi_points or not SHAPELY_AVAILABLE:
       return [],[],300
 
     current_position = (self.carrot_serv.vpPosPointLon, self.carrot_serv.vpPosPointLat)
@@ -658,7 +591,7 @@ class CarrotMan:
     msg['Carrot2'] = self.params.get("Version")
     isOnroad = self.params.get_bool("IsOnroad")
     msg['IsOnroad'] = isOnroad
-    msg['CarrotRouteActive'] = self.navi_points_active
+    msg['CarrotRouteActive'] = self.carrot_serv.model_routes.holds(NETWORK_ROUTES)
     msg['ip'] = self.ip_address
     msg['port'] = self.carrot_man_port
     msg['navi_debug'] = 0
@@ -1331,15 +1264,14 @@ class CarrotMan:
     return struct.unpack('!f', float_data)[0]
 
 
-  def send_routes(self, coords, *, route_source='network-v1'):
-    original_count = len(coords)
-    coords = limit_route_points(coords, NAVI_ROUTE_MAX_POINTS)
-    if original_count > len(coords):
-      print(f"Route points limited: {original_count} -> {len(coords)}")
-
-    # The main publisher chooses one source and emits paired route heartbeats.
-    if route_source == 'network-v1':
-      self.carrot_serv.model_routes.offer('network-v1', coords)
+  def send_routes(self, coords):
+    """A route over 7709 or 7713, [] for none. The main publisher chooses one source and emits paired route heartbeats."""
+    points = limit_route_points(coords, NAVI_ROUTE_MAX_POINTS)
+    dense = ()
+    if len(points) < len(coords):
+      print(f"Route points limited: {len(coords)} -> {len(points)}")
+      dense = [(point["latitude"], point["longitude"]) for point in coords]
+    self.carrot_serv.model_routes.offer('network-v1', points, dense=dense)
 
   def carrot_route(self):
     if not self.carrot_serv.accepts_navigation(NAVI_SOURCE_NETWORK):
@@ -1373,16 +1305,11 @@ class CarrotMan:
                   print("Connection closed or incomplete data received")
                   continue
 
-              self.navi_points = []
               coords = []
               for i in range(0, len(all_data), 8):
                 x, y = struct.unpack('!ff', all_data[i:i+8])
-                self.navi_points.append((x, y))
                 coords.append({"latitude": y, "longitude": x})
-              self.navi_points_start_index = 0
-              self.navi_points_active = len(coords) > 0
-              print("Received points:", len(self.navi_points))
-              #print("Received points:", self.navi_points)
+              print("Received points:", len(coords))
 
               self.send_routes(coords)
               """
@@ -1401,9 +1328,6 @@ class CarrotMan:
               #msg.navRoute.coordinates = coords
               #self.pm.send('navRoute', msg)
               """
-
-              if not coords:
-                self.phone_route_active = False
 
             except Exception as e:
               print(e)
@@ -1609,26 +1533,18 @@ class CarrotMan:
     arr = [{"x": lon, "y": lat, "valid": True} for lon, lat in points]
     if not arr:
       print("Received route: 0")
-      self.navi_points = []
-      self.navi_points_start_index = 0
-      self.navi_points_active = False
-      self.phone_route_active = False
+      self.send_routes([])
       return
 
     # valid만 필터 (필요 없으면 제거)
     valid_pts = [p for p in arr if isinstance(p, dict) and p.get("valid", True)]
     if not valid_pts:
       print("Received route: 0 valid")
-      self.navi_points = []
-      self.navi_points_start_index = 0
-      self.navi_points_active = False
-      self.phone_route_active = False
+      self.send_routes([])
       return
 
     # x=lon, y=lat
     coords = []
-    navi_points = []
-
     for p in valid_pts:
       try:
         lon = float(p.get("x"))
@@ -1636,16 +1552,9 @@ class CarrotMan:
       except Exception:
         continue
 
-      navi_points.append((lon, lat))
       coords.append({"latitude": lat, "longitude": lon})
 
-    self.navi_points = navi_points
-    self.navi_points_start_index = 0
-    self.navi_points_active = True
-    self.phone_route_active = True
-
-    print("Received points:", len(self.navi_points))
-
+    print("Received points:", len(coords))
     self.send_routes(coords)
 
   def _put_traffic_light(self, lamp: str, remain: Any, distance: Any = 0, lat: Any = None, lon: Any = None):

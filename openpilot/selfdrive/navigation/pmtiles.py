@@ -1,6 +1,8 @@
 """PMTiles v3 reader for the gzip-compressed Protomaps MVT basemap, over any byte-range source."""
 import gzip
+import json
 import struct
+import zlib
 from bisect import bisect_right
 from functools import lru_cache
 
@@ -72,7 +74,8 @@ class PMTiles:
       header = self.read(0, 127)
       if header[:8] != b'PMTiles\x03':
         raise ValueError("Expected a PMTiles v3 archive")
-      self.root_offset, self.root_length, _, _, self.leaf_offset, self.leaf_length, self.data_offset, self.data_length = struct.unpack_from('<8Q', header, 8)
+      self.root_offset, self.root_length, self.info_offset, self.info_length = struct.unpack_from('<4Q', header, 8)
+      self.leaf_offset, self.leaf_length, self.data_offset, self.data_length = struct.unpack_from('<4Q', header, 40)
       compression, tile_type, self.min_zoom, self.max_zoom = header[97:99], header[99], header[100], header[101]
       if compression != b'\x02\x02' or tile_type != 1:
         raise ValueError("Expected gzip-compressed MVT vector tiles")
@@ -94,6 +97,14 @@ class PMTiles:
     if len(data) != length:
       raise ValueError("Truncated PMTiles archive")
     return data
+
+  def layers(self) -> set[str] | None:
+    """The layers the archive says its tiles have, None when it says nothing."""
+    try:
+      info = json.loads(gzip.decompress(self.read(self.info_offset, self.info_length)))
+      return {str(layer['id']) for layer in info['vector_layers']} or None
+    except (OSError, ValueError, EOFError, KeyError, TypeError, zlib.error):
+      return None
 
   def _read_directory(self, offset: int, length: int):
     return decode_directory(gzip.decompress(self.read(offset, length)))

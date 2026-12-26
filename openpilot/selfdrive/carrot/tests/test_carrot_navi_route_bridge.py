@@ -1,121 +1,295 @@
-from types import SimpleNamespace
+"""One phone route feeds two things: the curve slowdown (carrot_man's points) and the model (navRoute with guidance).
 
+These tests run the real 20 Hz cycle of carrot_man and carrot_serv on a virtual clock and hold, every cycle, that the
+curves are measured on the very route that was published to the model (Codex review of the Mapbox removal, 2026-12-26).
+"""
+from types import SimpleNamespace as NS
+
+import numpy as np
+import pytest
+
+from openpilot.selfdrive.carrot import carrot_man, carrot_serv
 from openpilot.selfdrive.carrot.carrot_man import CarrotMan
-from openpilot.selfdrive.carrot.carrot_navi_control import parse_carrot_navi_control
+from openpilot.selfdrive.carrot.tests.test_deceleration_candidates import make_serv
+from openpilot.selfdrive.navigation.provenance import ROUTE_WAIT_NS, context_ready
+
+LAT, LON = 37.5, 127.0
+NORTH, EAST = 1 / 111_195, 1 / 88_200    # degrees in a metre here
+CURVE = [(LON, LAT), (LON, LAT + 50 * NORTH), (LON + 200 * EAST, LAT + 50 * NORTH)]     # a right angle 50 m ahead
+STRAIGHT = [(LON, LAT), (LON, LAT + 400 * NORTH)]
 
 
-class _Params:
-  def __init__(self):
-    self.onroad = True
-    self.values = {}
+class Line:
+  """shapely's LineString, as far as carrot_man uses it."""
+  def __init__(self, points):
+    self.points = np.array(points, float)
+    self.at = np.concatenate([[0.], np.cumsum(np.hypot(*np.diff(self.points, axis=0).T))])
+    self.length = self.at[-1]
 
-  def get_bool(self, key):
-    assert key == "IsOnroad"
-    return self.onroad
-
-  def put(self, key, value):
-    self.values[key] = value
+  def interpolate(self, distance):
+    return NS(x=np.interp(distance, self.at, self.points[:, 0]), y=np.interp(distance, self.at, self.points[:, 1]))
 
 
-def _control(sequence=1, present=True):
-  return parse_carrot_navi_control({
-    "schemaVersion": 1,
-    "connected": True,
-    "sessionId": "session",
-    "speed": {"meta": {"present": False, "sequence": 0}},
-    "guidanceCurrent": {"meta": {"present": False, "sequence": 0}},
-    "guidanceNext": {"meta": {"present": False, "sequence": 0}},
-    "laneCurrent": {"meta": {"present": False, "sequence": 0}},
-    "navigationStatus": {"meta": {"present": True, "sequence": 1}, "guidanceActive": True},
-    "route": {
-      "meta": {"present": present, "sequence": sequence},
-      "polyline": [
-        {"latitude": 37.5, "longitude": 127.1},
-        {"latitude": 37.6, "longitude": 127.2},
-      ] if present else [],
-    },
-  })
+def guidance(distance=120):
+  return {'nRoadLimitSpeed': 60, 'nSdiType': -1, 'nTBTTurnType': 12, 'nTBTDist': distance, 'szTBTMainText': 'Turn left'}
 
 
-def _man():
-  man = CarrotMan.__new__(CarrotMan)
-  man.params = _Params()
-  man.carrot_navi_route_session_id = ""
-  man.carrot_navi_route_sequence = -1
-  man.carrot_navi_route_owned = False
-  man.navi_points = []
-  man.navi_points_start_index = 0
-  man.navi_points_active = False
-  man.phone_route_active = False
-  man.phone_connected = False
-  man.carrot_serv = SimpleNamespace(external_navigation_active=False)
-  man.sent_routes = []
-  man.send_routes = lambda coords, **kwargs: man.sent_routes.append(coords)
-  return man
+def v2(points, *, sequence=1, stamp=0, off_route=False, session='s1', connected=True):
+  meta = {'present': True, 'sequence': sequence, 'receivedMonoTimeNanos': stamp}
+  return {'schemaVersion': 1, 'connected': connected, 'sessionId': session,
+          'navigationStatus': {'meta': {'present': True, 'sequence': 1}, 'offRoute': off_route, 'guidanceActive': True},
+          'guidanceCurrent': {'meta': meta, 'turnType': 12, 'distanceM': 120},
+          'route': {'meta': {**meta, 'present': bool(points)},
+                    'polyline': [{'latitude': lat, 'longitude': lon} for lon, lat in points]}}
 
 
-def test_7714_route_updates_existing_route_consumer_and_clears_on_tombstone():
-  man = _man()
-  control = _control()
-  assert control is not None
-
-  man._update_carrot_navi_route(control)
-  assert man.navi_points == [(127.1, 37.5), (127.2, 37.6)]
-  assert man.navi_points_active and man.phone_route_active
-  assert man.carrot_navi_route_owned
-  assert man.sent_routes[-1][0] == {"latitude": 37.5, "longitude": 127.1}
-
-  man._update_carrot_navi_route(control)
-  assert len(man.sent_routes) == 1
-
-  man.navi_points = []
-  man.navi_points_active = False
-  man._update_carrot_navi_route(control)
-  assert len(man.sent_routes) == 2
-  assert man.navi_points_active
-
-  tombstone = _control(sequence=2, present=False)
-  assert tombstone is not None
-  man._update_carrot_navi_route(tombstone)
-  assert not man.navi_points_active
-  assert not man.phone_route_active
-  assert not man.carrot_navi_route_owned
-  assert man.sent_routes[-1] == []
+def same(route, other):
+  return len(route) == len(other) and np.allclose(np.array(route), np.array(other), rtol=0, atol=1e-5)  # navRoute is 32-bit
 
 
-def test_a_lost_phone_takes_its_route_with_it_and_brings_it_back():
-  """Nothing else empties the route of the 7713 path: without this its curves would slow the car for the rest of the drive."""
-  man = _man()
-  man.handle_route([{"x": 126.9, "y": 37.4}, {"x": 127.0, "y": 37.5}])
-  man._drop_route_of_lost_phone()
-  assert man.navi_points_active, "a route may arrive before the first guidance"
-  man.carrot_serv.external_navigation_active = True
-  for _ in range(400):  # 20 s: it stays for as long as the phone is there
-    man._drop_route_of_lost_phone()
-  assert man.navi_points == [(126.9, 37.4), (127.0, 37.5)] and man.phone_route_active
-  man.carrot_serv.external_navigation_active = False
-  man._drop_route_of_lost_phone()
-  assert man.navi_points == [] and not man.navi_points_active and not man.phone_route_active
-
-  man.carrot_serv.external_navigation_active = True
-  control = _control()
-  man._update_carrot_navi_route(control)
-  man._drop_route_of_lost_phone()
-  man.carrot_serv.external_navigation_active = False
-  man._drop_route_of_lost_phone()
-  assert not man.navi_points_active
-  man._update_carrot_navi_route(control)  # the 7714 phone is back with the same session and route
-  assert man.navi_points == [(127.1, 37.5), (127.2, 37.6)] and man.phone_route_active
+def published(event):
+  return [(point.longitude, point.latitude) for point in event.navRoute.coordinates]
 
 
-def test_legacy_7713_route_path_remains_operational():
-  man = _man()
-  man.handle_route([
-    {"x": 126.9, "y": 37.4, "valid": True},
-    {"x": 127.0, "y": 37.5, "valid": True},
-  ])
+class Car:
+  def __init__(self, monkeypatch, **settings):
+    self.clock = 100.
+    monkeypatch.setattr('time.monotonic', lambda: self.clock)
+    monkeypatch.setattr('time.monotonic_ns', lambda: int(self.clock * 1e9))
+    monkeypatch.setattr(carrot_man, 'LineString', Line, raising=False)
+    monkeypatch.setattr(carrot_man, 'SHAPELY_AVAILABLE', True)
+    serv, self.sm, _, _ = make_serv(monkeypatch, TurnSpeedControlMode=3, **settings)
+    for name in ('_update_carrot_navi', '_publish_model_route', '_update_navigation_source'):
+      monkeypatch.setattr(serv, name, getattr(carrot_serv.CarrotServ, name).__get__(serv))
+    serv.vpPosPointLon, serv.vpPosPointLat = LON, LAT
+    self.serv, self.onroad = serv, True
+    self.sm.alive = {**self.sm.alive, 'carrotNavi': False}
+    self.sm.valid, self.sm.updated = {'carrotNavi': True}, {'carrotNavi': False}
+    self.events, self.times = {}, {}
+    man = self.man = CarrotMan.__new__(CarrotMan)
+    man.carrot_serv, man.sm, man.params = serv, self.sm, NS(get_bool=lambda _key: self.onroad)
+    man.navi_route, man.navi_points, man.navi_points_start_index = None, [], 0
+    self.before = []
 
-  assert man.navi_points == [(126.9, 37.4), (127.0, 37.5)]
-  assert man.navi_points_active and man.phone_route_active
-  assert man.sent_routes[-1][0] == {"latitude": 37.4, "longitude": 126.9}
-  assert not man.params.values
+  def send(self, topic, event):
+    self.events[topic], self.times[topic] = event, self.clock
+
+  def step(self, message=None):
+    """One cycle of broadcast_version_info(); message: a new carrotNavi (7714) for it."""
+    self.clock += .05
+    if message is not None:
+      self.sm['carrotNavi'], self.sm.alive['carrotNavi'] = message, True
+    self.sm.updated['carrotNavi'] = message is not None
+    path, distances, speed = self.man.carrot_navi_route()
+    self.serv.update_navi('', self.sm, NS(send=self.send), 250., path, distances, speed, 'gpsLocationExternal')
+    assert same(self.man.navi_points, self.before), 'the curves and the model are on different routes'
+    self.before = published(self.events['navRoute'])
+    return self
+
+  def run(self, seconds, *, phone=None, every=.5):
+    """phone: called every `every` seconds, before the cycle."""
+    cycles = round(seconds * 20)
+    for i in range(cycles):
+      if phone is not None and i % round(every * 20) == 0:
+        phone()
+      self.step()
+    return self
+
+  def guide(self):
+    self.serv.update(guidance())
+
+  @property
+  def slows(self):
+    result = self.events['carrotMan'].carrotMan
+    return result.desiredSource == 'route' and bool(result.naviPaths)
+
+  @property
+  def model(self):
+    """The model may take this route now."""
+    context = {name: getattr(self.events[name], name) for name in ('navRoute', 'navInstructionCarrot')}
+    sm = NS(valid={name: self.events[name].valid for name in context}, recv_time=self.times, __getitem__=None)
+    return context_ready(type('SM', (dict,), {'valid': sm.valid, 'recv_time': sm.recv_time})(context), self.clock)
+
+
+@pytest.fixture
+def navi(monkeypatch):
+  return Car(monkeypatch)
+
+
+def points(route):
+  return [{'x': lon, 'y': lat} for lon, lat in route]
+
+
+def assert_uses(navi, route):
+  assert same(navi.man.navi_points, route) and navi.slows == (route is CURVE) and navi.model
+
+
+def assert_no_route(navi):
+  assert navi.man.navi_points == [] and not navi.slows and not navi.model
+  assert not navi.events['navRoute'].navRoute.carrotRouteId
+
+
+def test_a_phone_that_keeps_guiding_keeps_its_route(navi):
+  navi.man.handle_route(points(CURVE))
+  navi.guide()
+  navi.run(1, phone=navi.guide)
+  assert_uses(navi, CURVE)
+  route = navi.events['navRoute'].navRoute.carrotRouteId
+  navi.run(30, phone=navi.guide)
+  assert_uses(navi, CURVE)
+  assert navi.events['navRoute'].navRoute.carrotRouteId == route
+
+
+def test_a_route_ahead_of_the_first_guidance_waits_for_it(navi):
+  navi.man.handle_route(points(CURVE))
+  for _ in range(100):  # 5 s: nobody guides yet, so nothing slows for it either
+    assert_no_route(navi.step())
+  assert navi.man.carrot_serv.model_routes.holds(carrot_man.NETWORK_ROUTES)
+  navi.run(1, phone=navi.guide)
+  assert_uses(navi, CURVE)
+
+
+def test_a_route_no_guidance_ever_came_for_is_dropped(navi):
+  navi.man.handle_route(points(CURVE))
+  navi.run(ROUTE_WAIT_NS / 1e9 + .1)
+  assert not navi.man.carrot_serv.model_routes.holds(carrot_man.NETWORK_ROUTES)
+  navi.run(1, phone=navi.guide)  # guidance alone does not bring it back
+  assert_no_route(navi)
+
+
+def test_waze_data_does_not_keep_the_route_of_a_lost_phone(navi):
+  navi.man.handle_route(points(CURVE))
+  navi.run(1, phone=navi.guide)
+  assert_uses(navi, CURVE)
+
+  def waze():
+    navi.serv.active_kisa_count = 100
+  navi.run(3, phone=waze)
+  assert navi.slows  # the phone is given 4 s
+  navi.run(2, phone=waze)
+  assert_no_route(navi)
+  assert navi.serv.external_navigation_active  # Waze itself is there as before
+
+
+def test_a_legacy_route_does_not_replace_the_one_of_a_7714_phone(navi):
+  stamp = int(navi.clock * 1e9)
+  navi.step(v2(CURVE, stamp=stamp)).step()
+  assert_uses(navi, CURVE)
+  navi.man.handle_route(points(STRAIGHT))
+  for _ in range(2, 9):
+    navi.step(v2(CURVE, stamp=int(navi.clock * 1e9), sequence=1)).run(1)
+    assert same(navi.man.navi_points, CURVE) and navi.slows
+  navi.step({**v2(CURVE), 'connected': False}).step()
+  assert_no_route(navi)
+  navi.run(1, phone=navi.guide)  # the 7713 phone's own route, now that it is the one that guides
+  assert_uses(navi, STRAIGHT)
+
+
+@pytest.mark.parametrize('silent', range(78, 84))
+def test_guidance_back_around_the_moment_the_phone_counts_as_lost(navi, silent):
+  """The route is either there for both or gone for both, whichever cycle the guidance comes back in."""
+  navi.man.handle_route(points(CURVE))
+  navi.guide()
+  for _ in range(silent):
+    navi.step()
+  navi.guide()
+  navi.step().step()
+  assert navi.man.navi_points in ([], CURVE)
+  assert navi.model == bool(navi.man.navi_points) == navi.slows
+
+
+@pytest.mark.parametrize('silent', range(78, 84))
+@pytest.mark.parametrize('route', [STRAIGHT, CURVE], ids=['another', 'the same'])
+def test_a_new_route_around_the_moment_the_phone_counts_as_lost_is_kept(navi, silent, route):
+  navi.man.handle_route(points(CURVE))
+  navi.guide()
+  for _ in range(silent):
+    navi.step()
+  navi.man.handle_route(points(route))
+  navi.step()
+  navi.guide()
+  navi.step().step()
+  assert_uses(navi, route)
+
+
+@pytest.mark.parametrize('payload', [[], {'route': []}, {'vrtx': []}, [{'nothing': 1}]])
+def test_an_empty_route_cancels_it_for_the_model_as_well(navi, payload):
+  navi.man.handle_route(points(CURVE))
+  navi.run(1, phone=navi.guide)
+  assert_uses(navi, CURVE)
+  navi.man.handle_route(payload)
+  navi.run(3, phone=navi.guide)
+  assert_no_route(navi)
+
+
+def test_a_route_over_7709_works_like_one_over_7713(navi):
+  navi.man.send_routes([{'latitude': lat, 'longitude': lon} for lon, lat in CURVE])
+  assert_no_route(navi.step())
+  navi.run(1, phone=navi.guide)
+  assert_uses(navi, CURVE)
+  navi.man.send_routes([])
+  assert_no_route(navi.run(1, phone=navi.guide))
+
+
+def test_the_curves_are_measured_on_every_point_of_a_long_route(navi):
+  long = [(LON, LAT + i * NORTH) for i in range(5000)]
+  navi.man.send_routes([{'latitude': lat, 'longitude': lon} for lon, lat in long])
+  navi.guide()
+  navi.clock += .05
+  navi.serv.update_navi('', navi.sm, NS(send=navi.send), 250., [], [], 300., 'gpsLocationExternal')
+  navi.man.carrot_navi_route()
+  assert navi.man.navi_points == long and len(navi.events['navRoute'].navRoute.coordinates) == 4096
+
+
+def test_a_route_received_before_the_drive_is_there_when_it_starts(navi):
+  navi.onroad = False
+  navi.man.handle_route(points(CURVE))
+  navi.run(5, phone=navi.guide)
+  assert not navi.events['carrotMan'].carrotMan.naviPaths
+  navi.onroad = True
+  navi.run(1, phone=navi.guide)
+  assert_uses(navi, CURVE)
+
+
+def test_a_7714_phone_off_its_route_does_not_slow_for_its_curves(navi):
+  navi.step(v2(CURVE, stamp=int(navi.clock * 1e9))).step()
+  assert_uses(navi, CURVE)
+  navi.step(v2(CURVE, stamp=int(navi.clock * 1e9), off_route=True)).step()
+  assert_no_route(navi)
+  navi.step(v2(CURVE, stamp=int(navi.clock * 1e9), sequence=2)).step()
+  assert_uses(navi, CURVE)
+
+
+def test_a_7714_phone_that_ends_its_route_or_leaves(navi):
+  navi.step(v2(CURVE, stamp=int(navi.clock * 1e9))).step()
+  assert_uses(navi, CURVE)
+  navi.step(v2([], stamp=int(navi.clock * 1e9), sequence=2)).step()
+  assert_no_route(navi)
+  navi.step(v2(CURVE, stamp=int(navi.clock * 1e9), sequence=3)).step()
+  assert_uses(navi, CURVE)
+  navi.sm.alive['carrotNavi'] = False  # the receiver itself died
+  assert_no_route(navi.step().step())
+  navi.step(v2(CURVE, stamp=int(navi.clock * 1e9), sequence=3)).step()  # back with the same session and route
+  assert_uses(navi, CURVE)
+
+
+def test_navdy_navigation_gives_the_curves_no_points(navi):
+  navi.serv.navi_source = carrot_serv.NAVI_SOURCE_NAVDY
+  state = NS(identity='r', session='s', observed=navi.clock, points=tuple((lat, lon) for lon, lat in CURVE),
+             position=None, distance=100., maneuver_type='turn', modifier='left')
+  navi.serv.navdy_navigation = NS(read=lambda: None, model_read=lambda: state)
+  navi.serv.update_navi('', navi.sm, NS(send=navi.send), 250., [], [], 300., 'gpsLocationExternal')
+  assert same(published(navi.events['navRoute']), CURVE)
+  assert navi.man.carrot_navi_route() == ([], [], 300) and navi.man.navi_points == []
+
+
+def test_a_bump_of_the_cars_own_navigation_does_not_publish_a_lost_phones_guidance(navi):
+  navi.man.handle_route(points(CURVE))
+  navi.run(1, phone=navi.guide)
+  assert navi.events['navInstructionCarrot'].navInstructionCarrot.maneuverDistance == 120
+  cs = navi.sm['carState']
+  cs.vehicleNaviActive, cs.speedBumpDistance = True, 200
+  navi.run(5)
+  assert navi.serv.active_carrot > 1  # the bump is braked for as before
+  instruction = navi.events['navInstructionCarrot'].navInstructionCarrot
+  assert instruction.maneuverDistance == 0 and instruction.maneuverPrimaryText == ''

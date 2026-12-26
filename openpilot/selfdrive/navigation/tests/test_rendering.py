@@ -36,13 +36,13 @@ def road_tile(crossing=None):
   roads += field(3, b'kind') + field(3, f'is_{crossing}'.encode()) + field(4, field(1, b'minor_road')) + field(4, field(7, 1)) + field(5, 4096)
   return field(3, field(1, b'buildings')) + field(3, roads)
 
-def make_archive(payload=None, leaf=False, run=1):
+def make_archive(payload=None, leaf=False, run=1, metadata=b'{"vector_layers":[{"id":"roads"}]}'):
   """A PMTiles archive with one zoom-zero tile, in the root directory or in a leaf directory."""
   tile = gzip.compress(road_tile() if payload is None else payload)
   directory = gzip.compress(varint(1) + varint(0) + varint(run) + varint(len(tile)) + varint(1))
   child = directory if leaf else b''
   root = gzip.compress(varint(1) + varint(0) + varint(0) + varint(len(child)) + varint(1)) if leaf else directory
-  metadata = gzip.compress(b'{"vector_layers":[{"id":"roads"}]}')
+  metadata = gzip.compress(metadata)
   header = bytearray(127)
   header[:8] = b'PMTiles\x03'
   offsets = [127, 127 + len(root), 127 + len(root) + len(metadata), 127 + len(root) + len(metadata) + len(child)]
@@ -80,6 +80,13 @@ class TestTiles(unittest.TestCase):
     with self.assertRaises(ValueError), local_archive(make_archive()[:-1]):
       pass
 
+  def test_layers_named_by_the_archive(self):
+    with local_archive(make_archive()) as archive:
+      self.assertEqual(archive.layers(), {'roads'})
+    for metadata in (b'{}', b'{"vector_layers":[]}', b'{"vector_layers":3}', b'[1]', b'no json'):
+      with local_archive(make_archive(metadata=metadata)) as archive:
+        self.assertIsNone(archive.layers())
+
   def test_vector_tiles(self):
     roads = decode_roads(road_tile())
     self.assertEqual((len(roads), roads[0].kind, roads[0].extent), (1, 'minor_road', 4096))
@@ -90,6 +97,10 @@ class TestTiles(unittest.TestCase):
     for data in (b'\x1a\xff', b'\x00', b'\x1a\x02\x0a\x04'):
       with self.assertRaises(ValueError):
         decode_roads(data)
+    # Mapbox's tiles call the layer 'road': not a tile without roads (a field, the sea) but one that cannot be read
+    self.assertEqual(decode_roads(field(3, field(1, b'buildings'))), [])
+    with self.assertRaises(ValueError):
+      decode_roads(field(3, field(1, b'road')) + field(3, field(1, b'building')))
     for commands in ([10, 1, 1], [9, 0], [9, 0, 0, 15]):
       with self.assertRaises(ValueError):
         decode_lines(commands)

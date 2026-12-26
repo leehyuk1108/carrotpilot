@@ -90,8 +90,8 @@ def readable(path):
   except ValueError:
     return False
   try:
-    PMTiles(tiles)
-    return True
+    layers = PMTiles(tiles).layers()
+    return layers is None or 'roads' in layers
   except (ValueError, EOFError, zlib.error):
     return False
   finally:

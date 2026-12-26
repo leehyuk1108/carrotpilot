@@ -460,6 +460,7 @@ class CarrotNaviReceiver:
     if not MAP_SCREEN_CENTER_Y_RATIO_MIN <= self._screen_center_y_ratio <= MAP_SCREEN_CENTER_Y_RATIO_MAX:
       raise ValueError(f"unsupported map screen center ratio: {screen_center_y_ratio}")
     self._session_id: str | None = None
+    self._negotiated = False  # the session's phone still holds its control socket
     self._app_version = ""
     self._manifest: dict[str, Any] | None = None
     self._manifest_by_key: dict[str, dict[str, Any]] = {}
@@ -513,6 +514,7 @@ class CarrotNaviReceiver:
         screen_center_y_ratio=self._screen_center_y_ratio,
       )
       self._session_id = session_id
+      self._negotiated = True
       self._app_version = app_version
       self._manifest = manifest
       self._manifest_by_key = {
@@ -575,9 +577,12 @@ class CarrotNaviReceiver:
       self._control_connections += 1
       self._mark_state_changed_locked()
 
-  def control_disconnected(self) -> None:
+  def control_disconnected(self, owner: bool = False) -> None:
+    """owner: the phone that negotiated the session. The next one's socket is up before it negotiates: not connected."""
     with self._lock:
       self._control_connections = max(0, self._control_connections - 1)
+      if owner or not self._control_connections:
+        self._negotiated = False
       self._mark_state_changed_locked()
 
   def record_control(self, payload: dict[str, Any], peer: str) -> None:
@@ -795,7 +800,7 @@ class CarrotNaviReceiver:
       return {
         "generation": self._state_generation,
         "session_id": self._session_id or "",
-        "connected": self._control_connections > 0 and self._session_id is not None,
+        "connected": self._control_connections > 0 and self._negotiated,
         "items": items,
       }
 
@@ -1138,9 +1143,10 @@ async def ws_control(request: web.Request) -> web.WebSocketResponse:
         if not await _safe_send_json(ws, _protocol_error("invalid_control_message", str(exc))):
           break
   finally:
-    if owner.socket is ws:
+    owned = owner.socket is ws
+    if owned:
       owner.socket = None
-    receiver.control_disconnected()
+    receiver.control_disconnected(owned)
     _untrack_websocket(request, ws)
     print(f"[carrot_navi][WS] control disconnected peer={peer} app={app_version}", flush=True)
   return ws

@@ -1930,6 +1930,9 @@ class CarrotServ:
       self.active_carrot = 2 if self.active_sdi_count > 0 else 1
     else:
       self.active_carrot = 0
+      # The lost phone's last guidance: a bump or school zone of the car's own navigation publishes navInstructionCarrot.
+      self.nTBTDist = self.nTBTDistNext = 0
+      self.szTBTMainText = self.szNearDirName = self.szFarDirName = ""
 
     limit_speed = 200
     road_limit_valid = self.carrot_navi_road_limit_valid if self.accepts_navigation(NAVI_SOURCE_NAVDY) else (
@@ -2439,7 +2442,8 @@ class CarrotServ:
       source = 'navdy'
       self.model_routes.offer(source, ())
     else:
-      source = 'network-v1' if self._external_navigation_connected() else ''  # none: a route does not outlive its phone
+      # None without the phone itself: a route does not outlive it, and Waze or KISA data does not stand in for it.
+      source = 'network-v1' if self.active_count > 0 else ''
     return self.model_routes.publish(source, pm)
 
   def set_time(self, epoch_time, timezone):

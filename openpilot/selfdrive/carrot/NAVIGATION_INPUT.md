@@ -2,7 +2,8 @@
 
 Carrot Web: Settings -> Connected devices -> Navigation & Navdy -> Navigation Input.
 `CarrotNaviSource` is a persistent integer: `0` (default) retains network
-navigation, `1` selects Navdy USB, directly or through a paired Jetson. The navigation process reads this once
+navigation, `1` selects Navdy, directly or through a paired Jetson, and `2` the phone over Bluetooth without a
+Navdy; `2` uses the same bridge and feedback as `1` below. The navigation process reads this once
 at startup. Restart comma after changing it; saving does not switch a running
 drive or carry the old source's guidance into the new session.
 
@@ -24,13 +25,17 @@ HUD v157 adds `navigationFeedback` to the existing camera/road-preview ACK.
 The comma reader maps camera limits, road limits, TBT, remaining distance/time,
 speed bumps and traffic signals into the latest `CarrotNaviControl` adapter.
 Existing Carrot maneuver mapping and speed-control settings remain authoritative.
-No route polyline, intersection image or vehicle CAN navigation data is invented.
+Whole routes come from the phone through the same bridge (up to 8,192 points). Only
+one whose geometry was checked is published, for the driving model's map input;
+without it there is no route. The curve slowdown does not use it. No intersection
+image or vehicle CAN navigation data is invented.
 An old APK can still provide its existing camera and road-limit fields, but not
 TBT/signals. Source selection does not silently fall back to network navigation.
 
-Network mode retains UDP 7706, KISA, TCP 7712, HTTP 7713 and the legacy route
-socket 7709. Navdy mode rejects their navigation inputs, clears old
-traffic-light/intersection-image state at startup, and publishes an empty route.
+Network mode retains UDP 7706, KISA, TCP 7712, HTTP 7713, the legacy route
+socket 7709 and WebSocket 7714 (Carrot Navi v2, which has priority while connected). Navdy
+mode rejects their navigation inputs and routes and clears old
+traffic-light/intersection-image state at startup.
 Phone GPS, clock synchronization, non-navigation commands, discovery and the
 separate phone-media service remain available. The phone's `DETECT` command is
 navigation input and is excluded. OEM carState speed limits and model-based

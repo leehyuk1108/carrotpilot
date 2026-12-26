@@ -8,7 +8,7 @@ from openpilot.cereal import log
 from openpilot.selfdrive.carrot.tests.test_navigation_source import services as services, packet
 from openpilot.selfdrive.carrot.carrot_navi_control import parse_carrot_navi_control
 from openpilot.selfdrive.navigation.helpers import navigation_input
-from openpilot.selfdrive.navigation.provenance import RoutePublication, context_ready
+from openpilot.selfdrive.navigation.provenance import ROUTE_WAIT_NS, RoutePublication, context_ready
 from openpilot.selfdrive.navigation.tests.test_map_client import setup as setup, assert_zero
 
 
@@ -59,6 +59,62 @@ def test_geometry_and_session_generations_are_stable_on_heartbeat(monkeypatch):
   assert routes.choose('network-v2').generation != original.generation
   routes.choose('navdy')
   assert not routes.choose('network-v2').generation
+
+
+@pytest.fixture
+def routes(monkeypatch):
+  """A publication on its own clock: routes.wait(seconds)."""
+  clock = [10_000_000_000]
+  monkeypatch.setattr('time.monotonic_ns', lambda: clock[0])
+  publication = RoutePublication()
+  publication.wait = lambda seconds: clock.__setitem__(0, clock[0] + int(seconds * 1e9))
+  return publication
+
+
+def test_a_route_sent_ahead_of_the_guidance_waits_for_it(routes):
+  routes.offer('network-v1', POINTS)
+  for _ in range(20):                              # another source, or none, is chosen meanwhile
+    assert routes.choose('').points == () and routes.holds(('network-v1',))
+    routes.wait(1.)
+  assert len(routes.choose('network-v1').points) == 2
+
+
+def test_a_waiting_route_is_dropped_after_a_minute(routes):
+  routes.offer('network-v1', POINTS)
+  routes.wait(ROUTE_WAIT_NS / 1e9 - 1)
+  routes.choose('')
+  assert routes.holds(('network-v1',))
+  routes.wait(1.)
+  routes.choose('')
+  assert not routes.holds(('network-v1',)) and routes.choose('network-v1').points == ()
+
+
+def test_a_used_route_goes_with_its_phone_but_a_newer_one_stays(routes):
+  routes.offer('network-v1', POINTS)
+  assert routes.choose('network-v1').points
+  routes.choose('')                                # the phone is gone: its old route never comes back
+  assert routes.choose('network-v1').points == ()
+  routes.offer('network-v1', POINTS)
+  assert routes.choose('network-v1').points
+  routes.offer('network-v1', POINTS[::-1])         # a new one in the very moment the phone counts as gone
+  routes.choose('')
+  assert routes.choose('network-v1').points[0] == (37.01, 127.01)
+
+
+def test_the_same_route_sent_again_counts_as_new(routes):
+  routes.offer('network-v1', POINTS)
+  generation = routes.choose('network-v1').generation
+  routes.offer('network-v1', POINTS)               # the phone restarts guidance with an unchanged route
+  routes.choose('')
+  assert routes.choose('network-v1').generation == generation
+
+
+def test_every_point_of_a_long_route_is_kept_beside_the_model_s(routes):
+  dense = [(37. + i * 1e-5, 127.) for i in range(5000)]
+  routes.offer('network-v1', POINTS, dense=dense)
+  assert routes.choose('network-v1').dense == tuple(dense) and len(routes.selected.points) == 2
+  routes.offer('network-v1', [], dense=dense)      # cancelled
+  assert routes.choose('network-v1').dense == ()
 
 
 def test_a_route_does_not_outlive_the_phone_that_sent_it(publisher):

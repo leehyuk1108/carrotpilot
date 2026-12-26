@@ -9,6 +9,7 @@ ROUTE_MAX_AGE = 3.
 TBT_MAX_AGE = 2.
 SOURCES = frozenset(('network-v1', 'network-v2', 'navdy'))
 NAVDY_ROUTE_MAX_POINTS = 8192
+ROUTE_WAIT_NS = 60 * 10**9  # a route the phone sends ahead of its guidance is kept this long
 
 
 def route_point_limit(source):
@@ -40,18 +41,25 @@ class SelectedRoute:
   observed: int = 0
   points: tuple = ()
   session: str = ''
+  dense: tuple = ()  # every point, when the route has more than the model takes: the curves are measured on these
 
 
 class RoutePublication:
-  """Only the main publisher emits routes; network threads offer immutable data."""
+  """One route for everything: navRoute (the model) and the curve slowdown (carrot_man) both take `selected`.
+
+  Only the main publisher chooses and emits; network threads offer immutable data. A route stays as long as its source
+  is chosen, i.e. the phone that sent it is there, and goes with it. One that came since the last choice, or whose phone
+  has not been heard yet, waits up to ROUTE_WAIT_NS for that phone's guidance.
+  """
   def __init__(self):
     self.lock = threading.Lock()
     self.candidates = {}
+    self.offers = {}  # source: (number, monotonic_ns) of its last offer
+    self.count = self.chosen = 0
     self.selected = SelectedRoute()
     self.next_publish = 0.
-    self.previous_source = ''
 
-  def offer(self, source, points, *, session='', observed=0):
+  def offer(self, source, points, *, session='', observed=0, dense=()):
     if source not in SOURCES:
       return
     values = []
@@ -65,20 +73,32 @@ class RoutePublication:
           break
         values.append((float(lat), float(lon)))
     points = tuple(values) if len(values) >= 2 else ()
+    dense = tuple(dense) if points else ()
     with self.lock:
-      old = self.candidates.get(source)
-      if old and old.points == points and old.session == session:
-        return
       now = time.monotonic_ns()
+      self.count += 1
+      self.offers[source] = (self.count, now)
+      old = self.candidates.get(source)
+      if old and old.points == points and old.session == session and old.dense == dense:
+        return
       self.candidates[source] = SelectedRoute(source, now if points else 0,
-                                              observed if 0 < observed <= now else now, points, session)
+                                              observed if 0 < observed <= now else now, points, session, dense)
+
+  def holds(self, sources):
+    """Whether a route of one of these sources is in use or waiting."""
+    with self.lock:
+      return any(name in sources and route.points for name, route in self.candidates.items())
 
   def choose(self, source):
     with self.lock:
-      # An external disconnect must not resurrect an old route on reconnection.
-      if self.previous_source and self.previous_source != source:
-        self.candidates.pop(self.previous_source, None)
-      self.previous_source = source
+      now = time.monotonic_ns()
+      for name in [name for name in self.candidates if name != source]:
+        number, offered = self.offers[name]
+        # An external disconnect must not resurrect an old route on reconnection.
+        used = name == self.selected.source and number <= self.chosen
+        if used or now - offered >= ROUTE_WAIT_NS:
+          del self.candidates[name]
+      self.chosen = self.count
       self.selected = self.candidates.get(source, SelectedRoute(source=source))
       return self.selected
 

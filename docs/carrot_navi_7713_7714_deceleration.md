@@ -496,7 +496,13 @@ secondary SDI/route 확장은 이 primary gate 문제를 고치지 않는다.
 
 ### route
 
-- 7713 route와 7714 route bridge는 같은 route consumer를 갱신한다. 폰 연결이 끊기면(8초 무응답) 그 경로도 지운다.
+- 곡선 감속(`carrot_man.carrot_navi_route`)과 모델의 `navRoute`는 같은 경로 하나를 쓴다. `CarrotServ._publish_model_route`가
+  20 Hz마다 `navigation/provenance.py`의 `RoutePublication`에서 고르고, 감속은 그 직전에 고른 것을 읽는다.
+- 7714가 연결돼 있으면 7714 경로만 쓴다. 7714가 경로를 보내지 않거나 off-route면 경로가 없는 것이고, 7713 경로로 대신하지 않는다.
+  7714가 없으면 7713 rgdata가 살아 있는 동안 7713/7709 경로를 쓴다.
+- 경로는 보낸 폰과 함께 사라진다. 7713은 새 rgdata 없이 약 4초, 7714는 control WebSocket이 끊기거나 `connected=false`가 되는
+  즉시다. 끊긴 폰의 옛 경로는 다시 연결돼도 되살리지 않는다. 안내보다 먼저 온 경로는 60초까지 안내를 기다린다.
+- Navdy·블루투스에서 온 경로는 모델에만 쓰고 곡선 감속에는 쓰지 않는다.
 - 두 경로 모두 실제 route 감속은 공통 곡률 계산을 사용하므로 설정이 허용하고 route candidate가
   최솟값일 때만 `desiredSource=route`가 된다.
 

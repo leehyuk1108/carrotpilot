@@ -493,6 +493,14 @@ def test_an_older_map_of_ours_is_used_until_the_new_one_is_there(car, monkeypatc
   assert car.later()['state'] == 'ready' and car.path.read_bytes() == DATA
 
 
+@pytest.mark.parametrize('metadata,usable', [(b'{"vector_layers":[{"id":"roads"},{"id":"water"}]}', True), (b'{}', True),
+                                             (b'{"vector_layers":[{"id":"road"},{"id":"building"}]}', False)])
+def test_a_map_whose_roads_cannot_be_read_is_not_one(tmp_path, metadata, usable):
+  path = tmp_path / 'kr-roads.pmtiles'
+  path.write_bytes(make_archive(metadata=metadata))
+  assert road_map.readable(path) is usable
+
+
 def test_the_map_somebody_put_there_stays(car):
   """Codex review R07: a map of another size was taken for an older one and replaced by itself."""
   theirs = make_archive(leaf=True)

@@ -218,11 +218,11 @@ def test_route_endpoint_tracks_selected_downstream_target_and_clears_offroad(cur
     'np': np, 'SHAPELY_AVAILABLE': True, 'LineString': lambda _p: line,
     'get_path_after_distance': lambda *_a: ([(0, 0), (300, 0)], 0, (0, 0)),
     'gps_to_relative_xy': lambda *a: a[0], 'calculate_curvature': lambda *_a: next(curves),
-    'V_CURVE_LOOKUP_BP': [0., 1.], 'V_CRUVE_LOOKUP_VALS': [100., 20.],
+    'V_CURVE_LOOKUP_BP': [0., 1.], 'V_CRUVE_LOOKUP_VALS': [100., 20.], 'NETWORK_ROUTES': ('network-v1',),
   })
-  man = NS(params=NS(get_bool=lambda _k: True), phone_route_active=True, navi_points_active=True,
-           navi_points=[], navi_points_start_index=0, active_carrot_last=2, sm={'carState': NS(vEgo=0.)},
-           carrot_serv=NS(active_carrot=2, vpPosPointLon=0., vpPosPointLat=0., bearing=0.,
+  route = NS(source='network-v1', points=((0., 0.), (0., 300.)), dense=())
+  man = NS(params=NS(get_bool=lambda _k: True), navi_route=None, navi_points=[], navi_points_start_index=0, sm={'carState': NS(vEgo=0.)},
+           carrot_serv=NS(model_routes=NS(selected=route), vpPosPointLon=0., vpPosPointLat=0., bearing=0.,
                           nRoadLimitSpeed=0, autoNaviSpeedDecelRate=1., autoNaviSpeedCtrlEnd=2.))
   _, _, cap = method(man)
   assert man.route_display_target == 20.

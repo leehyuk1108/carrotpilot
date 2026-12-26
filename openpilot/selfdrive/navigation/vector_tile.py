@@ -92,11 +92,13 @@ def decode_lines(commands: list[int]) -> list[np.ndarray]:
 
 def decode_roads(data: bytes) -> list[Road]:
   roads = []
+  names = set()
   for number, wire, layer in fields(data):
     if number != 3 or wire != 2:
       continue
     layer_fields = list(fields(layer))
     name = next((v.decode('utf-8') for n, w, v in layer_fields if n == 1 and w == 2), '')
+    names.add(name)
     if name != 'roads':
       continue
     version = next((v for n, w, v in layer_fields if n == 15 and w == 0), 1)
@@ -131,4 +133,6 @@ def decode_roads(data: bytes) -> list[Road]:
       if kind in ('highway', 'major_road', 'minor_road', 'other'):
         roads.extend(Road(points, kind, extent, properties.get('kind_detail', ''), properties.get('is_tunnel') is True,
                           properties.get('is_bridge') is True) for points in decode_lines(geometry))
+  if 'road' in names and 'roads' not in names:  # Mapbox's layers: the tile is there, its roads cannot be read
+    raise ValueError("Tiles of an unsupported kind")
   return roads
