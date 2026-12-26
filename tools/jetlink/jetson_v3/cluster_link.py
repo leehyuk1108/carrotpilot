@@ -92,9 +92,21 @@ def enabled(params):
           and params.get_int('ClusterHudDisplayMode') != 0)
 
 
+def put(pipe, data, limit=1.):
+  """All of it, or an error: a Jetson that takes nothing must not keep this program from ending when the manager says so."""
+  end, data = time.monotonic() + limit, memoryview(data)
+  os.set_blocking(pipe.fileno(), False)
+  while data:
+    if not select.select([], [pipe], [], max(0., end - time.monotonic()))[1]:
+      raise TimeoutError('HUD data')
+    try:
+      data = data[os.write(pipe.fileno(), data):]
+    except BlockingIOError:
+      pass
+
+
 def send_frame(proc, data):
-  proc.stdin.write(SIZE.pack(len(data)) + data)
-  proc.stdin.flush()
+  put(proc.stdin, SIZE.pack(len(data)) + data)
   if not select.select([proc.stdout], [], [], 1.5)[0]:
     raise TimeoutError('HUD response')
   response = proc.stdout.read(1)
@@ -113,21 +125,59 @@ class Road:
     self.epoch, self.seq = time.monotonic_ns(), 0
     self.map = hud_map.MapSource()
 
-  def send(self, pipe, wait=0.):
+  def ready(self, wait=0.):
     """What is there, or the first that comes within wait s."""
     seen = self.poller.poll(int(wait * 1000))
     ready = [raw for _ in range(8 if seen else 0) if (raw := self.sock.receive(non_blocking=True)) is not None]
     if (raw := self.map.take()) is not None:
       ready.append(raw)
+    return ready
+
+  def send(self, pipe, ready, patience=.05):
+    end = time.monotonic() + patience
     for raw in ready:
       self.seq += 1
       for fragment in hud_navi.fragments(raw, self.epoch, self.seq):
-        pipe.write(SIZE.pack(ROAD | len(fragment)) + fragment)
-    if ready:
-      pipe.flush()
+        if not select.select([], [pipe], [], max(0., end - time.monotonic()))[1]:
+          break  # The link is behind, and what the car says goes first. The pictures go on with the next whole one.
+        put(pipe, SIZE.pack(ROAD | len(fragment)) + fragment)
 
   def close(self):
     self.map.close()
+
+
+class RoadLink:
+  """Road while the Jetson shows it. It is an extra: when it fails, the rest of the cluster goes on without it."""
+  def __init__(self):
+    self.road, self.retry = None, 0.
+
+  def want(self, wanted):
+    if not wanted:
+      self.close()
+    elif self.road is None and time.monotonic() >= self.retry:
+      self._try(self._open)
+
+  def pump(self, proc, wait=0.):
+    ready = self._try(lambda: self.road.ready(wait)) if self.road is not None else None
+    if ready:
+      self.road.send(proc.stdin, ready)  # An error here is one of the link itself.
+    return ready is not None
+
+  def _open(self):
+    self.road = Road()
+
+  def _try(self, action):
+    try:
+      return action()
+    except Exception as exc:
+      print(f'Road camera for the Jetson: {exc!r}', flush=True)
+      self.close()
+      self.retry = time.monotonic() + 10.
+
+  def close(self):
+    road, self.road = self.road, None
+    if road is not None:
+      road.close()
 
 
 class Stop:
@@ -157,9 +207,9 @@ def say_off(proc, vehicle):
 
 def session(command, params):
   vehicle = None
-  media = road = None
+  media, road = None, RoadLink()
   connected = False
-  proc = subprocess.Popen([*command, REMOTE], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+  proc = subprocess.Popen([*command, REMOTE], stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0)
   try:
     stop.busy = True
     while enabled(params) and not stop.asked:
@@ -172,9 +222,7 @@ def session(command, params):
       data = vehicle.packet()
       if data is None:
         wait = max(.001, min(.02, vehicle.next_send - time.monotonic()))
-        if road is not None:
-          road.send(proc.stdin, wait)
-        else:
+        if not road.pump(proc, wait):
           time.sleep(wait)
         continue
       # At most one outstanding snapshot. Never replay an old SSH backlog after a disconnect.
@@ -184,14 +232,8 @@ def session(command, params):
         params.put_bool('ClusterHudConnected', connected)
       if state == b'0':
         return
-      if state != b'3':
-        if road is not None:
-          road.close()
-        road = None
-      elif road is None:
-        road = Road()
-      if road is not None:
-        road.send(proc.stdin)
+      road.want(state == b'3' and params.get_int('ClusterHudDisplayMode') == 4)
+      road.pump(proc)
       need_media = connected and (params.get_bool('IsOnroad') or params.get_int('ClusterHudDebug') > 0)
       if need_media and media is None:
         from openpilot.cereal import messaging
@@ -206,8 +248,7 @@ def session(command, params):
             break
           seq += 1
           for fragment in hud_navi.fragments(raw, epoch, seq):
-            proc.stdin.write(SIZE.pack(MEDIA | len(fragment)) + fragment)
-        proc.stdin.flush()
+            put(proc.stdin, SIZE.pack(MEDIA | len(fragment)) + fragment)
     if vehicle is not None and not enabled(params):
       say_off(proc, vehicle)
   finally:
@@ -218,8 +259,7 @@ def session(command, params):
     except subprocess.TimeoutExpired:
       proc.kill()
       proc.wait()
-    if road is not None:
-      road.close()
+    road.close()
     if vehicle:
       vehicle.close()
     if params.get_int('ClusterHudOutput') == 1:

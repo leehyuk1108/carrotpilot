@@ -451,9 +451,11 @@ class OpenpilotLiveSource:
             return state
         if held is None or held.frame_id != int(model.frameId):
             speed = safe_optional_float(self.sm["carState"], "vEgo") or 0.0
+            control = self._ar_service("carControl")
+            noo = control is not None and bool(control.latActive and model.meta.navInputCommand)   # as in carrot/noo_display.py
             held = self._ar_input = cluster_ar.read_input(
                 model, self._ar_service("radarState"), self._ar_service("liveCalibration"),
-                self._ar_service("cameraOdometry"), self._ar_service("longitudinalPlan"), speed)
+                self._ar_service("cameraOdometry"), self._ar_service("longitudinalPlan"), speed, noo)
         return replace(state, ar=held) if held is not None else state
 
     def _ar_service(self, name: str):

@@ -66,10 +66,11 @@ def road(tmp_path):
       forward.send(fragment)
       time.sleep(.0005)
 
-  def picture(packets, n, data=None):
+  def picture(packets, n, data=None, length=None):
     event = log.Event.new_message()
     encoded = event.init('roadEncodeData')
     encoded.data = packets[n] if data is None else data
+    encoded.idx.len = len(encoded.data) if length is None else length
     encoded.idx.frameId, encoded.idx.encodeId, encoded.idx.flags = 500 + n, n, 8 if n % 8 == 0 else 0
     encoded.idx.timestampEof = int((100 + n * .05) * 1e9)
     send(event.to_bytes())
@@ -111,15 +112,31 @@ def test_after_a_lost_or_damaged_one_it_waits_for_the_next_whole_picture(road, r
   assert shown(road.video, 9)
   road.picture(recording, 16)
   assert shown(road.video, 16)
-  road.picture(recording, 17, b'\0\0\0\1\x02\x01' + bytes(40))
+  road.picture(recording, 17, recording[17][:len(recording[17]) // 2], len(recording[17]))
   road.picture(recording, 18)
   time.sleep(.1)
-  assert road.video.latest().frame_id in (516, 517, 518)
+  assert road.video.latest().frame_id == 516
   road.send(b'\0\0\0\0no event')
   road.send(hud_map.TILE + b'x')
   for n in range(16, 19):
     road.picture(recording, n)
   assert shown(road.video, 18)
+
+
+def test_pictures_that_waited_too_long_are_not_shown(road, recording, monkeypatch):
+  road.picture(recording, 0)
+  assert shown(road.video, 0)
+  began = road.video.latest().arrived
+  assert 0 <= time.monotonic() - began < 1
+  monkeypatch.setattr(hud_road, 'LATE', -1.)
+  for n in range(1, 9):
+    road.picture(recording, n)
+  time.sleep(.1)
+  assert road.video.latest().frame_id == 500
+  monkeypatch.undo()
+  road.picture(recording, 9)                 # it needs a whole one now
+  road.picture(recording, 16)
+  assert shown(road.video, 16) and road.video.latest().arrived > began
 
 
 def test_the_map_between_the_pictures_takes_none_of_them(road, recording):

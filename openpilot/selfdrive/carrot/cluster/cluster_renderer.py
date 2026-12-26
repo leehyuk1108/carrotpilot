@@ -1837,6 +1837,8 @@ class ClusterUiRenderer(ScreensDrawMixin, ReverseDrawMixin, SportDrawMixin, ArDr
         if signal_lights is None:
             signal_lights = self._turn_signal_lights(state)
         profile_stage = self._profile_start()
+        if "_ar" in self.__dict__ and not (self._layout2_active() and self.display_layout == CLUSTER_DISPLAY_MODE_LAYOUT3):
+            self._ar_close()   # another layout or a debug screen: the comma need not send its camera's picture
         if self._layout2_active():
             # Layouts 2 and 3 draw their own alert banner (cluster_layout2_draw._l2_alert).
             if self.display_layout == CLUSTER_DISPLAY_MODE_LAYOUT3:

@@ -162,7 +162,7 @@ def read(raw, road_map, now):
       points = np.frombuffer(body, '<f8').reshape(-1, 2)
       if not np.isfinite(points).all() or (np.abs(points) > (180, 85)).any():
         raise ValueError('Route')
-      road_map.way(np.array([tile_place(latitude, longitude) for longitude, latitude in points]).reshape(-1, 2))
+      road_map.way(np.array([tile_place(latitude, longitude) for longitude, latitude in points]).reshape(-1, 2), now)
     elif kind == TILE:
       from openpilot.selfdrive.navigation.vector_tile import decode_roads
       place, data = TILE_HEAD.unpack_from(body), body[TILE_HEAD.size:]

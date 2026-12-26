@@ -33,7 +33,8 @@ STOP_MAX_M = 60.0            # beyond, the model does not know yet where it will
 STOP_CONFIRM_S = 0.3
 BUMPER_M = 2.0               # the car's front, and with it the line it stops at, ahead of the camera
 STALE_S = 0.5                # the road is not drawn from a model older than this
-PICTURE_STALE_S = 1.0        # and the picture gives way to the drawn scene
+PICTURE_STALE_S = 0.5        # and a picture this old, or this far behind the model, gives way to the drawn scene
+PICTURE_PAUSE_S = 0.25       # nothing is drawn on one that stands still
 # The brakes it takes to end up behind the car ahead. In 136 minutes of driving (2026-12) it never took over 1.5 m/s^2.
 CLOSE_GAP_M = 3.0
 CLOSE_ON, CLOSE_OFF = 2.0, 1.3
@@ -107,6 +108,7 @@ class ArInput:
   side_speed: float = 0.0                     # m/s, to the right: the camera never points quite where the car goes
   lead: tuple | None = None                   # distance from the bumper, to the left, closing speed (negative)
   stop: float | None = None                   # how far it goes until it stops for a red light
+  noo: bool = False                           # it steers by the navigation's route, as the green NOO badge of the comma's screen says
 
 
 @dataclass(eq=False)
@@ -119,7 +121,7 @@ class Picture:
   strides: tuple[int, int, int]
   lift: float = 0.0                           # Steady.offset
   light: float = 128.0                        # how bright the road is, 0-255
-  arrived: float = 0.0                        # time.monotonic()
+  arrived: float = 0.0                        # time.monotonic() when it was received, before it was decoded
 
 
 @dataclass(eq=False)
@@ -414,7 +416,7 @@ class Ease:
     return float(smoothstep(self.values.get(name, 0.0)))
 
 
-def read_input(model, radar, calibration, odometry, plan, speed: float) -> ArInput | None:
+def read_input(model, radar, calibration, odometry, plan, speed: float, noo: bool = False) -> ArInput | None:
   """An ArInput from openpilot's messages, or None while they say nothing usable."""
   try:
     path = tuple(np.array(list(v), float) for v in (model.position.x, model.position.y, model.position.z))
@@ -434,7 +436,7 @@ def read_input(model, radar, calibration, odometry, plan, speed: float) -> ArInp
       lead = float(radar.leadOne.dRel), float(radar.leadOne.yRel), float(radar.leadOne.vRel)
     stop = float(path[0][31]) if plan is not None and int(plan.trafficState) == 1 and len(path[0]) > 31 else None
     new = ArInput(int(model.frameId), int(model.timestampEof) / 1e9, path, lanes, probs, rpy, height[0] if height else 1.36,
-                  float(speed), yaw, side, lead, None if stop is None else max(0.0, stop))
+                  float(speed), yaw, side, lead, None if stop is None else max(0.0, stop), noo)
     numbers = [*rpy, new.height, new.speed, yaw, side, *(lead or ()), *([] if stop is None else [stop]), *probs]
     if not all(math.isfinite(v) for v in numbers) or not all(np.isfinite(v).all() for line in (path, *lanes) for v in line):
       return None

@@ -31,6 +31,9 @@ AMBER, ORANGE, RED, WHITE = (255, 166, 38), (255, 150, 30), (255, 64, 58), (255,
 HORIZON_Y = 176.0        # where the road's vanishing point stands on the panel
 MAX_VERTICES = 30000
 FADE_S = 0.5             # the picture coming over the drawn scene, and going
+FADE_STALE_S = 0.2       # and going because it stands still
+NOO_HOLD_S = 4.0         # the route misses from the model for up to 3.7 s while it steers by it (2026-12)
+ROUTE_STALE_S = 7.0      # the way on comes every 2 s (tools/jetlink/hud_map.py)
 TURN_FROM_M = 120.0      # the arrows at a turn
 MAP_CX, MAP_CY = 1650.0, 340.0     # the car on the map
 MAP_EYE_M = 170.0                  # the map is seen from this far behind the car
@@ -174,18 +177,20 @@ class Canvas:
   def draw(self, alpha: float = 1.0) -> None:
     if not self.points:
       return
-    points, colors = np.concatenate(self.points)[:MAX_VERTICES], np.concatenate(self.colors)[:MAX_VERTICES]
+    points, colors = np.concatenate(self.points), np.concatenate(self.colors)
     self.points, self.colors = [], []
-    n = len(points) // 3 * 3
-    xyz = np.zeros((n, 3), np.float32)
-    xyz[:, :2] = points[:n]
-    colors = colors[:n]
     colors[:, 3] *= alpha
-    paint = colors.astype(np.uint8)
     if self.mesh is None:
       self._make()
-    ffi = rl.ffi
     rl.rl_draw_render_batch_active()      # what was drawn before stays below
+    for first in range(0, len(points), MAX_VERTICES):
+      self._draw(points[first:first + MAX_VERTICES], colors[first:first + MAX_VERTICES].astype(np.uint8))
+
+  def _draw(self, points: np.ndarray, paint: np.ndarray) -> None:
+    n = len(points)
+    xyz = np.zeros((n, 3), np.float32)
+    xyz[:, :2] = points
+    ffi = rl.ffi
     rl.update_mesh_buffer(self.mesh, 0, ffi.cast("void *", xyz.ctypes.data), xyz.nbytes, 0)
     rl.update_mesh_buffer(self.mesh, 3, ffi.cast("void *", paint.ctypes.data), paint.nbytes, 0)
     self.mesh.vertexCount, self.mesh.triangleCount = n, n // 3
@@ -209,7 +214,8 @@ class Canvas:
   def close(self) -> None:
     if self.mesh is not None:
       rl.unload_mesh(self.mesh)
-      self.mesh = None
+      rl.unload_material(self.material)
+      self.mesh = self.material = None
 
 
 def behind(road: ArRoad, x, y):
@@ -420,12 +426,15 @@ class CameraPicture:
     self.frame_id = None
     self.gamma = None
 
-  def show(self, picture: AR.Picture, view: View, alpha: float) -> None:
+  def prepare(self, picture: AR.Picture) -> None:
     self._upload(picture)
-    want = 1.0 if picture.light > 70.0 else 0.62 + 0.38 * picture.light / 70.0
-    self.gamma = want if self.gamma is None else self.gamma + 0.05 * (want - self.gamma)
     if self.shader is None:
       self._make_shader()
+
+  def show(self, picture: AR.Picture, view: View, alpha: float) -> None:
+    """picture: the one last prepared."""
+    want = 1.0 if picture.light > 70.0 else 0.62 + 0.38 * picture.light / 70.0
+    self.gamma = want if self.gamma is None else self.gamma + 0.05 * (want - self.gamma)
     x, y, w, h = view.picture()
     width, height = picture.size
     rl.begin_shader_mode(self.shader)
@@ -467,6 +476,7 @@ class CameraPicture:
     shader = rl.load_shader_from_memory(vertex, fragment)
     self.places = {name: rl.get_shader_location(shader, name) for name in ("texture1", "texture2", "night")}
     if not rl.is_shader_valid(shader) or min(self.places.values()) < 0:
+      rl.unload_shader(shader)
       raise RuntimeError("no shader for the camera picture")
     self.shader = shader
 
@@ -482,6 +492,9 @@ class CameraPicture:
       self.shader = None
 
 
+NO_ROUTE = np.empty((0, 2))
+
+
 class ArView:
   """What the mode keeps between frames."""
 
@@ -494,14 +507,21 @@ class ArView:
     self.shown = 0.0                         # the picture's share
     self.over = 0.0                          # that of the driving screen over the reversing and the sport one
     self.last: float | None = None
-    self.retry = 0.0
+    self.retry = self.broken = 0.0
     self.turn: tuple[float, float] | None = None   # how far the turn is by now, and as last told
     self.car = MAP.CarOnMap()
     self.map_shown = 0.0
+    self.noo_at = -math.inf                  # when openpilot last steered by the route
+    self.route = NO_ROUTE
 
   @property
   def amount(self) -> float:
     return float(smoothstep(self.shown)) * self.over
+
+  @property
+  def on_road(self) -> float:
+    """How much of what is drawn on the road is there."""
+    return self.ease["road"] if self.road is not None else 0.0
 
   def update(self, state, now: float, wanted: bool) -> None:
     dt = 0.0 if self.last is None else max(0.0, min(0.2, now - self.last))
@@ -518,13 +538,18 @@ class ArView:
       self.video = self.frame = None
       self.map_shown = 0.0
     frame = self.video.latest() if self.video is not None else None
-    fresh = frame is not None and clock - frame.arrived < AR.PICTURE_STALE_S and frame.size in AR.FOCAL
-    if fresh:
-      self.frame = frame
-    self.shown = min(1.0, self.shown + dt / FADE_S) if wanted and fresh else max(0.0, self.shown - dt / FADE_S)
     if state.ar is not None and (self.roads.last is None or state.ar.frame_id != self.roads.last.frame_id):
       self.roads.update(state.ar)
-    road = self.roads.at(self.frame.t) if self.frame is not None else None
+    age = clock - frame.arrived if frame is not None else math.inf
+    behind_model = self.roads.last.t - frame.t if frame is not None and self.roads.last is not None else 0.0
+    fresh = max(age, behind_model) < AR.PICTURE_STALE_S and frame.size in AR.FOCAL and self._prepared(frame, clock)
+    if fresh:
+      self.frame = frame
+    if wanted and fresh:
+      self.shown = min(1.0, self.shown + dt / FADE_S)
+    else:
+      self.shown = max(0.0, self.shown - dt / (FADE_S if fresh else FADE_STALE_S))
+    road = self.roads.at(self.frame.t) if self.frame is not None and age < AR.PICTURE_PAUSE_S else None
     if road is not None:
       self.road = road
     self._turn(state, dt)
@@ -536,13 +561,31 @@ class ArView:
                      left_danger=state.left_blindspot and state.left_signal, right_danger=state.right_blindspot and state.right_signal,
                      close=has and self.road.close, crash=light == "red", driver=light == "orange")
 
+  def _prepared(self, frame, clock: float) -> bool:
+    """On the graphics card, ready to be drawn. While that fails the drawn scene stays."""
+    if clock < self.broken:
+      return False
+    try:
+      self.picture.prepare(frame)
+    except Exception as exc:
+      print(f"No camera picture: {exc!r}", flush=True)
+      self.picture.close()
+      self.frame, self.shown, self.broken = None, 0.0, clock + 30.0
+      return False
+    return True
+
   def _map(self, state, clock: float, dt: float) -> None:
+    """Shown only while navigation guides and openpilot steers by its route."""
+    if state.ar is not None and state.ar.noo:
+      self.noo_at = clock
+    wanted = L2.guidance_visible(state.route_guidance) and clock - self.noo_at < NOO_HOLD_S
     roads = getattr(self.video, "map", None)
     there = False
     if roads is not None and self.frame is not None:
       speed, yaw = (state.ar.speed, state.ar.yaw_rate) if state.ar is not None else (0.0, 0.0)
       there = self.car.update(roads.at, self.frame.t, clock, speed, yaw) and roads.known(self.car.place)
-    self.map_shown = min(1.0, self.map_shown + dt / FADE_S) if there else max(0.0, self.map_shown - dt / FADE_S)
+      self.route = roads.route if clock - roads.route_at < ROUTE_STALE_S else NO_ROUTE
+    self.map_shown = min(1.0, self.map_shown + dt / FADE_S) if there and wanted else max(0.0, self.map_shown - dt / FADE_S)
 
   def _turn(self, state, dt: float) -> None:
     """Navigation tells the distance in steps; the arrows stand still on the road in between."""
@@ -587,6 +630,10 @@ class ArDrawMixin:
     """How much of the screen is the camera's: 0 in every other mode."""
     ar = self.__dict__.get("_ar")
     return ar.amount if ar is not None else 0.0
+
+  def _ar_curtain(self, collision: bool) -> bool:
+    """Whether the light along the top is drawn: over the picture only for a car we would hit, when the road cannot show it."""
+    return self._ar_amount() < 0.5 or (collision and self.__dict__["_ar"].on_road < 0.5)
 
   def _ar_leave(self, driving: float) -> None:
     """The reversing or the sport screen takes over; driving is what is left of the driving screen."""
@@ -641,6 +688,8 @@ class ArDrawMixin:
       canvas.draw(amount * seen)
     shade(canvas, L3.BG)
     canvas.draw(amount)
+    if (lost := 1.0 - ar.on_road) > 0.0:   # no road to show a car beside us on: the lights of the custom cluster do
+      self._l3_bsd(state, replace(view, bsd_left=view.bsd_left * lost * amount, bsd_right=view.bsd_right * lost * amount))
     self._ar_map(ar, amount)
     if crash > 0.0:
       side_light(canvas, RED, crash * (0.62 + 0.26 * pulse))
@@ -663,7 +712,7 @@ class ArDrawMixin:
     if roads is None:
       return
     map_roads(canvas, ar.car, roads.roads)
-    map_route(canvas, ar.car, roads.route)
+    map_route(canvas, ar.car, ar.route)
     canvas.draw(alpha)
     self._l3_radial(MAP_CX, MAP_CY, 40.0, 29.0, [(0.0, (*MAP_ROUTE, 120)), (1.0, (*MAP_ROUTE, 0))], 0.0, 360.0, alpha)
     map_car(canvas)

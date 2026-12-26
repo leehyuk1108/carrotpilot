@@ -77,18 +77,83 @@ def test_the_road_pictures_are_asked_for_only_while_they_are_shown(monkeypatch, 
 
 def test_the_road_is_sent_as_long_as_the_jetson_asks_for_it(monkeypatch):
   from types import SimpleNamespace
-  said, answers, on = [], iter([b'2', b'2', b'3', b'3', b'2', b'3']), iter([True] * 5 + [False] * 2)
+  said, answers, on, mode = [], iter([b'2', b'2', b'3', b'3', b'2', b'3', b'3']), iter([True] * 6 + [False] * 2), iter([4, 4, 4, 3])
   proc = SimpleNamespace(terminate=lambda: None, wait=lambda timeout: None, stdin='pipe')
-  params = SimpleNamespace(get_int=lambda key: 0, get_bool=lambda key: False, put_bool=lambda *a: None)
+  params = SimpleNamespace(get_int=lambda key: next(mode) if key == 'ClusterHudDisplayMode' else 0, get_bool=lambda key: False, put_bool=lambda *a: None)
   monkeypatch.setattr(link.subprocess, 'Popen', lambda *a, **k: proc)
   monkeypatch.setattr(link, 'enabled', lambda params: next(on))
   monkeypatch.setattr(link, 'Vehicle', lambda: SimpleNamespace(packet=lambda: b'x', close=lambda: None))
   monkeypatch.setattr(link, 'send_frame', lambda proc, data: next(answers))
   monkeypatch.setattr(link, 'say_off', lambda proc, vehicle: None)
-  monkeypatch.setattr(link, 'Road', lambda: said.append('open') or SimpleNamespace(send=lambda pipe, wait=0.: said.append(pipe),
-                                                                                  close=lambda: said.append('close')))
+  monkeypatch.setattr(link, 'Road', lambda: said.append('open') or SimpleNamespace(
+    ready=lambda wait: [b'picture'], send=lambda pipe, ready: said.append((pipe, *ready)), close=lambda: said.append('close')))
   link.session([], params)
-  assert said == ['open', 'pipe', 'pipe', 'close', 'open', 'pipe', 'close']
+  sent = 'pipe', b'picture'
+  assert said == ['open', sent, sent, 'close', 'open', sent, 'close']   # the last time another mode has been chosen
+
+
+def test_a_camera_that_cannot_be_read_leaves_the_rest_as_it_is(monkeypatch, capsys):
+  from types import SimpleNamespace
+  now, opened, closed = [100.], [], []
+
+  def ready(wait):
+    raise RuntimeError('no such stream')
+  monkeypatch.setattr(link.time, 'monotonic', lambda: now[0])
+  monkeypatch.setattr(link, 'Road', lambda: opened.append(now[0]) or SimpleNamespace(ready=ready, close=lambda: closed.append(now[0])))
+  road = link.RoadLink()
+  for _ in range(120):
+    road.want(True)
+    assert not road.pump(None, .01)
+    now[0] += .1
+  assert len(opened) == 2 == len(closed) and opened[1] >= opened[0] + 10. and 'no such stream' in capsys.readouterr().out
+
+  def broken():
+    raise OSError('no memory')
+  monkeypatch.setattr(link, 'Road', broken)
+  now[0] += 20.
+  road.want(True)
+  assert not road.pump(None)
+  road.close()
+
+
+def test_a_link_that_takes_nothing_does_not_hold_this_program():
+  """The manager kills it 5 s after it has asked it to end."""
+  import os
+  import time
+  from types import SimpleNamespace
+  read, write = os.pipe()
+  pipe = os.fdopen(write, 'wb', 0)
+  road = SimpleNamespace(epoch=1, seq=0)
+  try:
+    began = time.monotonic()
+    with pytest.raises(TimeoutError):        # it ends the session, whichever of the two has to wait
+      link.Road.send(road, pipe, [bytes(20_000)] * 8, patience=.01)
+      link.put(pipe, bytes(1 << 20))
+    assert .9 <= time.monotonic() - began < 1.5
+    began = time.monotonic()                 # with no room at all a picture is left out at once
+    link.Road.send(road, pipe, [bytes(20_000)] * 8, patience=.01)
+    assert time.monotonic() - began < .5
+  finally:
+    pipe.close()
+    os.close(read)
+
+
+def test_everything_arrives_whole_through_a_slow_link():
+  import os
+  import threading
+  read, write = os.pipe()
+  pipe, got, data = os.fdopen(write, 'wb', 0), [], os.urandom(700_000)
+
+  def reader():
+    while part := os.read(read, 50_000):
+      got.append(part)
+  thread = threading.Thread(target=reader)
+  thread.start()
+  link.put(pipe, data)
+  pipe.close()
+  thread.join()
+  os.close(read)
+  assert b''.join(got) == data
 
 
 HOLD = """import sys

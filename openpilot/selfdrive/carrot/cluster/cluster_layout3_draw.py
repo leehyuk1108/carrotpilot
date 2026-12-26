@@ -1099,7 +1099,7 @@ class Layout3DrawMixin:
 
   def _l3_curtain(self, state: ClusterUiState, view: L3.Layout3View) -> None:
     side = view.lane_side
-    if side is None or self._ar_amount() >= 0.5:   # over the camera's picture it would end in the middle of nothing
+    if side is None or not self._ar_curtain(view.collision):
       return
     left = side == "left"
     if view.collision:

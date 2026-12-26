@@ -10,7 +10,8 @@ from hud_navi import CHUNK, HEADER, Assembler
 
 ADDRESS = '\0carrot-jetlink-road'
 KEYFRAME = 8  # V4L2_BUF_FLAG_KEYFRAME
-WAITING = 40  # pictures not decoded yet, 2 s of them: this computer is too slow just now, so go on with the next whole one
+WAITING = 40  # messages not read yet
+LATE = .4  # s that a picture has waited to be decoded: this computer is too slow just now, so go on with the next whole one
 
 
 class RoadVideo:
@@ -50,11 +51,12 @@ class RoadVideo:
         continue
       except OSError:
         return
-      complete = assembler.feed(packet, time.monotonic())
+      now = time.monotonic()
+      complete = assembler.feed(packet, now)
       if complete is None:
         continue
       try:
-        self.pending.put_nowait(complete)
+        self.pending.put_nowait((*complete, now))
       except queue.Full:
         pass  # The gap makes the decoder wait for the next whole picture.
 
@@ -67,12 +69,12 @@ class RoadVideo:
     steady, last_t = Steady(), 0.
     while not self.stopped.is_set():
       try:
-        epoch, _, raw = self.pending.get(timeout=.2)
+        epoch, _, raw, arrived = self.pending.get(timeout=.2)
       except queue.Empty:
         continue
       try:
         if hud_map.is_map(raw):
-          hud_map.read(raw, self.map, time.monotonic())
+          hud_map.read(raw, self.map, arrived)
           continue
         with log.Event.from_bytes(raw) as event:
           if event.which() != 'roadEncodeData':
@@ -82,6 +84,11 @@ class RoadVideo:
           if last != (epoch, index.encodeId - 1):
             codec = None
           last = epoch, index.encodeId
+          if time.monotonic() - arrived > LATE:
+            codec = None
+            continue
+          if len(road.data) != index.len:
+            raise ValueError('Length')
           if key and codec is None:
             codec = av.CodecContext.create('hevc', 'r')
             codec.thread_count = 1
@@ -91,6 +98,8 @@ class RoadVideo:
           packet.pts = index.frameId
           t = index.timestampEof / 1e9
           for picture in codec.decode(packet):
+            if picture.is_corrupt:
+              raise ValueError('Damaged')
             if picture.format.name != 'yuv420p':
               picture = picture.reformat(format='yuv420p')
             planes = tuple(np.frombuffer(plane, np.uint8) for plane in picture.planes)
@@ -100,7 +109,7 @@ class RoadVideo:
             lift = steady.update(luma, t - last_t)
             last_t = t
             light = float(luma[int(height * .26):int(height * .74):8, ::8].mean())
-            self.frame = Picture(int(index.frameId), t, (width, height), planes, strides, lift, light, time.monotonic())
+            self.frame = Picture(int(index.frameId), t, (width, height), planes, strides, lift, light, arrived)
       except Exception as exc:  # a damaged packet: go on with the next whole picture
         if not hud_map.is_map(raw):
           codec = None

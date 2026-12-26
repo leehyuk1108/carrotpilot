@@ -28,7 +28,8 @@ def seen(n: int, *, curve=0.0, side=0.0, speed=15.0, noise=None, lead=None, stop
   xs = XS * end / 192.0
   wiggle = (lambda: noise.normal(0.0, 0.05) + noise.normal(0.0, 0.004) * xs) if noise is not None else (lambda: 0.0)
   middle = curve * xs ** 2 / 2.0 - side
-  line = lambda off: (xs, middle + off + wiggle(), np.zeros_like(xs))
+  def line(off):
+    return (xs, middle + off + wiggle(), np.zeros_like(xs))
   return AR.ArInput(n, 100.0 + n * dt, (xs, middle + side + wiggle(), np.zeros_like(xs)), tuple(line(off) for off in (-5.1, -1.7, 1.7, 5.1)),
                     probs, (0.0, 0.03, 0.0), 1.36, speed, curve * speed, 0.0, lead, stop)
 
@@ -51,7 +52,9 @@ def test_the_lines_are_not_late_into_a_curve():
   roads, worst = AR.RoadFilter(), 0.0
   for n in range(200):                              # and it goes on bending: nothing may add up on the way
     begin = 60.0 - n * 20.0 * 0.05
-    bend = lambda x: 0.004 * np.maximum(0.0, x - begin) ** 2 / 2.0 - 0.004 * max(0.0, -begin) ** 2 / 2.0 - 0.004 * max(0.0, -begin) * x
+
+    def bend(x, begin=begin):
+      return 0.004 * np.maximum(0.0, x - begin) ** 2 / 2.0 - 0.004 * max(0.0, -begin) ** 2 / 2.0 - 0.004 * max(0.0, -begin) * x
     yaw = 0.004 * 20.0 if begin < 0.0 else 0.0
     new = replace(seen(n, speed=20.0), path=(XS, bend(XS), 0 * XS), lanes=tuple((XS, bend(XS) + off, 0 * XS) for off in (-5.1, -1.7, 1.7, 5.1)),
                   yaw_rate=yaw)
@@ -138,12 +141,13 @@ def test_no_alert_no_light():
 
 # --- from openpilot's messages -----------------------------------------------------------------------------------------------
 def messages(**changes):
-  line = lambda y: SimpleNamespace(x=list(XS), y=[y] * 33, z=[1.2] * 33)
-  parts = dict(model=SimpleNamespace(frameId=7, timestampEof=5_000_000_000, position=line(0.0), laneLines=[line(y) for y in (-5.0, -1.7, 1.7, 5.0)],
+  def line(y):
+    return SimpleNamespace(x=list(XS), y=[y] * 33, z=[1.2] * 33)
+  parts = {"model": SimpleNamespace(frameId=7, timestampEof=5_000_000_000, position=line(0.0), laneLines=[line(y) for y in (-5.0, -1.7, 1.7, 5.0)],
                                      laneLineProbs=[0.1, 0.9, 0.9, 0.1]),
-               radar=SimpleNamespace(leadOne=SimpleNamespace(status=True, dRel=20.0, yRel=0.4, vRel=-1.0)),
-               calibration=SimpleNamespace(rpyCalib=[0.0, 0.03, 0.01], height=[1.4]),
-               odometry=SimpleNamespace(trans=[15.0, 0.1, 0.0], rot=[0.0, 0.0, 0.02]), plan=SimpleNamespace(trafficState=0), speed=15.0)
+               "radar": SimpleNamespace(leadOne=SimpleNamespace(status=True, dRel=20.0, yRel=0.4, vRel=-1.0)),
+               "calibration": SimpleNamespace(rpyCalib=[0.0, 0.03, 0.01], height=[1.4]),
+               "odometry": SimpleNamespace(trans=[15.0, 0.1, 0.0], rot=[0.0, 0.0, 0.02]), "plan": SimpleNamespace(trafficState=0), "speed": 15.0}
   return {**parts, **changes}
 
 
@@ -159,8 +163,8 @@ def test_messages_that_say_nothing_usable():
   model = messages()["model"]
   bad = SimpleNamespace(**{**vars(model), "laneLineProbs": [0.1, math.nan, 0.9, 0.1]})
   empty = SimpleNamespace(**{**vars(model), "position": SimpleNamespace(x=[], y=[], z=[])})
-  for changes in (dict(calibration=None), dict(calibration=SimpleNamespace(rpyCalib=[], height=[])), dict(model=bad), dict(model=empty),
-                  dict(speed=math.nan), dict(radar=SimpleNamespace(leadOne=SimpleNamespace(status=True, dRel=math.inf, yRel=0.0, vRel=0.0)))):
+  for changes in ({"calibration": None}, {"calibration": SimpleNamespace(rpyCalib=[], height=[])}, {"model": bad}, {"model": empty},
+                  {"speed": math.nan}, {"radar": SimpleNamespace(leadOne=SimpleNamespace(status=True, dRel=math.inf, yRel=0.0, vRel=0.0))}):
     assert AR.read_input(**messages(**changes)) is None
 
 
@@ -190,7 +194,9 @@ def test_the_messages_are_read_only_in_that_mode(monkeypatch):
   live = object.__new__(OpenpilotLiveSource)
   parts = messages()
   live.sm = {"modelV2": parts["model"], "radarState": parts["radar"], "liveCalibration": parts["calibration"],
-             "cameraOdometry": parts["odometry"], "longitudinalPlan": parts["plan"], "carState": SimpleNamespace(vEgo=15.0)}
+             "cameraOdometry": parts["odometry"], "longitudinalPlan": parts["plan"], "carState": SimpleNamespace(vEgo=15.0),
+             "carControl": SimpleNamespace(latActive=True)}
+  parts["model"].meta = SimpleNamespace(navInputCommand=10)
   alive = dict.fromkeys(live.sm, True)
   live._service_alive = live._service_valid = alive.get
   state = base_state()
@@ -200,6 +206,9 @@ def test_the_messages_are_read_only_in_that_mode(monkeypatch):
   monkeypatch.setattr(AR, "open_video", lambda: None)
   assert live._with_ar(state).ar.frame_id == 7
   assert live._with_ar(state).ar is live._with_ar(state).ar   # read once per frame of the model
+  for n, (command, steering, noo) in enumerate([(10, True, True), (0, True, False), (10, False, False)], 8):
+    parts["model"].frameId, parts["model"].meta.navInputCommand, live.sm["carControl"].latActive = n, command, steering
+    assert live._with_ar(state).ar.noo is noo
   alive["modelV2"] = False
   assert live._with_ar(state).ar is None
 
@@ -318,11 +327,11 @@ def test_every_state_draws_over_the_picture(screen):
   turn = HudRouteGuidance(60, 2, "국제대로", 12466, 1127, "navdy", turn_type=13)
   draw(base_state())
   for n, changes in enumerate((
-      dict(ar=None), dict(ar=seen(1, probs=(0.0, 0.0, 0.0, 0.0))), dict(ar=seen(2, end=0.5, stop=0.0, speed=0.0)),
-      dict(ar=seen(3, stop=25.0)), dict(ar=seen(4, lead=(0.0, 0.0, 0.0))), dict(ar=seen(5, lead=(150.0, 9.0, -30.0))),
-      dict(ar=seen(6), route_guidance=turn), dict(ar=seen(7, lead=(15.0, 0.0, 0.0)), route_guidance=replace(turn, turn_info=1, turn_distance_m=1)),
-      dict(ar=seen(8, curve=0.03), left_signal=True, right_signal=True, left_blindspot=True, right_blindspot=True),
-      dict(ar=replace(seen(9), rpy=(0.1, 0.3, -0.3))), dict(ar=seen(10), gear_text="R"), dict(ar=seen(11), lane_change="left"))):
+      {"ar": None}, {"ar": seen(1, probs=(0.0, 0.0, 0.0, 0.0))}, {"ar": seen(2, end=0.5, stop=0.0, speed=0.0)},
+      {"ar": seen(3, stop=25.0)}, {"ar": seen(4, lead=(0.0, 0.0, 0.0))}, {"ar": seen(5, lead=(150.0, 9.0, -30.0))},
+      {"ar": seen(6), "route_guidance": turn}, {"ar": seen(7, lead=(15.0, 0.0, 0.0)), "route_guidance": replace(turn, turn_info=1, turn_distance_m=1)},
+      {"ar": seen(8, curve=0.03), "left_signal": True, "right_signal": True, "left_blindspot": True, "right_blindspot": True},
+      {"ar": replace(seen(9), rpy=(0.1, 0.3, -0.3))}, {"ar": seen(10), "gear_text": "R"}, {"ar": seen(11), "lane_change": "left"})):
     draw(base_state(speed_kph=40.0, **changes), 4, show=n + 1)
 
 
@@ -350,11 +359,18 @@ def crossing():
   return [road([(2048, 0), (2048, 4096)]), road([(0, 1600), (4096, 1600)], detail="residential"), road([(0, 0), (4096, 4096)], detail="service")]
 
 
+GUIDING = HudRouteGuidance(900, 2, "국제대로", 12466, 1127, "navdy")
+
+
+def by_route(n):
+  return replace(seen(n), noo=True)
+
+
 def put_map(road_map, route=True):
   road_map.tile((27941, 12689), b"x", crossing())
   road_map.here(100.0, tuple(PLACE), LATITUDE, 0.0, 10.0, time.monotonic())
   if route:
-    road_map.way(PLACE + np.array([(0, 60), (0, -106), (400, -106)]) * METRE)
+    road_map.way(PLACE + np.array([(0, 60), (0, -106), (400, -106)]) * METRE, time.monotonic())
 
 
 def test_the_car_goes_steadily_over_the_map():
@@ -382,6 +398,14 @@ def test_without_a_position_it_goes_on_for_a_while():
   assert car.update(replace(here, t=40.0, arrived=40.0), 40.0, 40.0, 20.0, 0.0) and np.allclose(car.place, PLACE)
 
 
+def test_after_a_gap_without_a_position_it_does_not_go_back_to_the_last():
+  car, here = MAP.CarOnMap(), MAP.Here(0.0, tuple(PLACE), LATITUDE, 90.0, 20.0, 0.0)
+  for n in range(200):
+    assert car.update(here, n * 0.05, n * 0.05, 20.0, 0.0)
+  assert not car.update(here, 12.0, 12.0, 20.0, 0.0) and not car.update(here, 12.05, 12.05, 20.0, 0.0)
+  assert car.update(replace(here, t=12.1, arrived=12.1001), 12.1, 12.1, 20.0, 0.0)   # it came while this frame was made
+
+
 def test_the_way_ahead_begins_at_the_car():
   car = MAP.CarOnMap()
   car.update(MAP.Here(0.0, tuple(PLACE), LATITUDE, 0.0, 0.0, 0.0), 0.0, 0.0, 0.0, 0.0)
@@ -405,11 +429,11 @@ def test_the_roads_of_a_tile():
 
 @RENDER
 def test_the_map_leaves_the_row_over_it_clear(screen):
-  state = base_state(speed_kph=50.0, ar=seen(1))
+  state = base_state(speed_kph=50.0, ar=by_route(1), route_guidance=GUIDING)
   renderer, draw, videos = screen()
   renderer.set_ar_mode(True)
   draw(state)
-  plain = draw(state, 20, show=1)
+  plain = draw(state, 60, show=1)
   put_map(videos[0].map)
   withit = draw(state, 20, show=1)
   assert renderer._ar_map_amount() == 1.0
@@ -423,16 +447,151 @@ def test_the_map_leaves_the_row_over_it_clear(screen):
 
 
 @RENDER
+def test_a_picture_that_stands_still_or_lags_is_not_shown_as_if_it_were_now(screen):
+  state = base_state(speed_kph=50.0)
+  renderer, draw, videos = screen()
+  plain = draw(state, 30)
+  renderer.set_ar_mode(True)
+  draw(state)
+  for n in range(20):
+    draw(replace(state, ar=seen(n, lead=(30.0, 0.0, 0.0))), show=n)
+  ar = renderer._ar
+  assert renderer._ar_amount() == 1.0 and ar.on_road == 1.0
+  videos[0].frame = replace(videos[0].frame, arrived=time.monotonic() - 0.3)     # 0.3 s without a new one
+  for n in range(20, 28):
+    draw(replace(state, ar=seen(n, lead=(12.0, 0.0, 0.0))))
+  assert renderer._ar_amount() == 1.0 and ar.on_road == 0.0 and ar.road.lead_m == 30    # nothing new is drawn on the old one
+  videos[0].frame = replace(videos[0].frame, arrived=time.monotonic() - 0.6)
+  assert np.abs(draw(state, 10) - plain).max() <= 1
+  for n in range(60, 90):                           # they come, but 1.75 s late
+    videos[0].show(n - 35)
+    draw(replace(state, ar=seen(n)))
+  assert renderer._ar_amount() == 0.0
+
+
+@RENDER
+def test_a_car_beside_us_is_shown_without_the_model_too(screen):
+  renderer, draw, _ = screen()
+  renderer.set_ar_mode(True)
+  state = base_state(speed_kph=50.0)
+  draw(state)
+  free = draw(state, 30, show=1)
+  beside = draw(replace(state, left_blindspot=True), 30, show=1)
+  assert (beside - free)[200:280, 5:60, 0].mean() > 15 and np.abs(beside - free)[200:280, 1800:].max() <= 1
+  hit = draw(replace(state, left_blindspot=True, left_signal=True), 30, show=1)
+  assert (hit - free)[0:5, 200:900, 0].mean() > 40
+
+
+@RENDER
+def test_another_layout_ends_the_camera(screen):
+  renderer, draw, videos = screen()
+  renderer.set_ar_mode(True)
+  state = base_state(speed_kph=50.0, ar=seen(1))
+  draw(state)
+  draw(state, 15, show=1)
+  renderer.set_display_layout(2)
+  draw(state)
+  assert videos[0].closed and "_ar" not in vars(renderer)
+  renderer.set_display_layout(3)
+  draw(state)
+  draw(state, 15, show=1)
+  assert len(videos) == 2 and renderer._ar_amount() == 1.0
+
+
+@RENDER
+def test_a_graphics_card_that_cannot_draw_it_keeps_the_drawn_road(screen, monkeypatch):
+  import cluster_ar_draw as D
+  state = base_state(speed_kph=50.0, ar=seen(1))
+  renderer, draw, videos = screen()
+  plain = draw(state, 30)
+  renderer.set_ar_mode(True)
+  draw(state)
+  draw(state, 15, show=1)
+  assert renderer._ar_amount() == 1.0
+  renderer._ar.picture.close()
+  monkeypatch.setattr(D, "PICTURE_FRAGMENT", D.PICTURE_FRAGMENT.replace("night", "other"))
+  assert np.abs(draw(state, 5, show=2) - plain).max() <= 1
+  monkeypatch.undo()
+  renderer._ar.broken = 0.0
+  draw(state, 15, show=3)
+  assert renderer._ar_amount() == 1.0
+
+
+@RENDER
+def test_more_than_one_buffer_of_triangles_is_drawn_to_the_last(screen):
+  import cluster_ar_draw as D
+  import pyray as rl
+  renderer, draw, _ = screen(video=False)
+  draw(base_state())
+  canvas = D.Canvas()
+
+  def scene(state, view):
+    y = np.linspace(0.0, 100.0, 2 * D.MAX_VERTICES // 6 + 2)
+    canvas.grid(np.stack(np.meshgrid([0.0, 100.0], y), axis=2), np.full((len(y), 2, 4), (9.0, 9.0, 9.0, 255.0)))
+    canvas.grid(np.array([[[300.0, 200.0], [400.0, 200.0]], [[300.0, 300.0], [400.0, 300.0]]]), np.full((2, 2, 4), (255.0, 0.0, 0.0, 255.0)))
+    canvas.draw()
+  renderer._l3_alert = scene
+  assert tuple(draw(base_state())[250, 350]) == (255, 0, 0)
+  canvas.close()
+  del renderer._l3_alert
+  draw(base_state())
+  assert rl.is_window_ready()
+
+
+def test_an_old_way_is_not_shown():
+  import cluster_ar_draw as D
+  road_map = MAP.RoadMap()
+  view = D.ArView()
+  view.video, view.frame = SimpleNamespace(map=road_map), AR.Picture(1, 100.0, (1344, 760), (), (), arrived=0.0)
+  put_map(road_map)
+  now = time.monotonic()
+  state = SimpleNamespace(ar=by_route(1), route_guidance=GUIDING)
+  view._map(state, now, 0.05)
+  assert len(view.route) == 3
+  road_map.here(101.0, tuple(PLACE), LATITUDE, 0.0, 10.0, now + 8.0)
+  view.frame = replace(view.frame, t=101.0)
+  view._map(state, now + 8.0, 0.05)
+  assert not len(view.route) and view.map_shown > 0.0
+
+
+def test_the_map_is_there_only_while_openpilot_steers_by_the_route():
+  import cluster_ar_draw as D
+  road_map, view, shown = MAP.RoadMap(), D.ArView(), []
+  view.video, view.frame = SimpleNamespace(map=road_map), AR.Picture(1, 100.0, (1344, 760), (), (), arrived=0.0)
+  put_map(road_map)
+  now = time.monotonic()
+
+  def drive(seconds, noo, guidance=GUIDING):
+    nonlocal now
+    for _ in range(round(seconds * 20)):
+      now += 0.05
+      road_map.here(100.0, tuple(PLACE), LATITUDE, 0.0, 10.0, now)
+      view._map(SimpleNamespace(ar=replace(seen(1, speed=0.0), noo=noo), route_guidance=guidance), now, 0.05)
+      shown.append(view.map_shown)
+    return view.map_shown
+  assert drive(3.0, False) == 0.0 and max(shown) == 0.0            # guiding, but openpilot does not steer by it
+  assert drive(3.0, True, None) == 0.0 and max(shown) == 0.0       # and the other way round
+  assert drive(1.0, True) == 1.0
+  shown.clear()
+  for _ in range(4):                                               # the route misses for a moment
+    drive(3.7, False)
+    drive(0.05, True)
+  assert min(shown) == 1.0
+  assert drive(3.0, False) == 1.0 and drive(2.0, False) == 0.0     # it has ended
+  assert drive(1.0, True) == 1.0 and drive(0.6, True, None) == 0.0 # the guidance has: at once
+
+
+@RENDER
 def test_the_map_through_the_other_screens(screen):
   """Reversing, no route, no song, another place: nothing raises, and without the camera there is no map."""
   renderer, draw, videos = screen()
   renderer.set_ar_mode(True)
-  state = base_state(speed_kph=30.0, ar=seen(1))
+  state = base_state(speed_kph=30.0, ar=by_route(1), route_guidance=GUIDING)
   draw(state)
   put_map(videos[0].map, route=False)
   draw(state, 20, show=1)
-  turn = HudRouteGuidance(60, 2, "국제대로", 12466, 1127, "navdy")
-  for changes in ({"gear_text": "R"}, {"phone_media": None}, {"ar": None}, {"route_guidance": turn}):
+  assert renderer._ar_map_amount() == 1.0
+  for changes in ({"gear_text": "R"}, {"phone_media": None}, {"ar": None}, {"route_guidance": None}, {}):
     draw(replace(state, **changes), 25, show=1)
   videos[0].map.here(100.0, (100.5, 100.5), LATITUDE, 0.0, 10.0, time.monotonic())   # no tile of it yet
   draw(state, 20, show=1)

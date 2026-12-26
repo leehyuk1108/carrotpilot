@@ -16,6 +16,8 @@ from openpilot.selfdrive.modeld.jetlink import daemon, nap as link
 from openpilot.system.manager import parked
 
 HERE = Path(__file__).parent
+sys.path.insert(0, str(HERE / 'jetson_v3'))
+import cluster_link
 
 
 # ---- When it may sleep
@@ -1420,6 +1422,9 @@ SESSION = f'''1 0 /sbin/init
   ('', '90 50 sshd: jetlink [priv]\n91 90 sshd: jetlink@notty\n92 91 tar -C /opt -xf -\n', True),
   ('', '90 50 sshd: jetlink [priv]\n91 90 sshd: jetlink@internal-sftp\n', True),
   ('', '90 50 sshd: jetlink [priv]\n91 90 sshd: jetlink@notty\n92 91 sh -c /usr/bin/python3 -IB /opt/x/jetson_v3/cluster_link.py\n', False),
+  ('', f'90 50 sshd: jetlink [priv]\n91 90 sshd: jetlink@notty\n92 91 {cluster_link.REMOTE}\n', False),
+  ('', f'90 50 sshd: jetlink [priv]\n91 90 sshd: jetlink@notty\n92 91 sh -c {cluster_link.REMOTE}\n', False),
+  ('', f'90 50 sshd: jetlink [priv]\n91 90 sshd: jetlink@notty\n92 91 {cluster_link.REMOTE} x\n', True),
   ('', '90 50 sshd: jetlink [priv]\n91 90 sshd: jetlink@notty\n92 91 tail -f /tmp/cluster_link.log\n', True),
   ('', '90 50 sshd: jetlink [priv]\n91 90 sshd: jetlink@notty\n92 91 cat /opt/hl-cluster/tools/jetlink/jetson_v3/cluster_link.py\n', True),
   ('', '90 50 sshd: jetlink [priv]\n91 90 sshd: jetlink@notty\n', False)])  # The rest of a session that has ended
@@ -1781,8 +1786,6 @@ def test_an_answer_is_one_line_of_json(action):
 
 def test_the_display_comes_back_without_a_new_login(monkeypatch, tmp_path):
   import socket
-  sys.path.insert(0, str(HERE / 'jetson_v3'))
-  import cluster_link
   monkeypatch.setattr(cluster_link, 'LINK', tmp_path / 'link')
   command = ['ssh', '-p', '2222', '-b', '192.168.60.1', 'jetlink@192.168.60.2']
   assert not cluster_link.awake_again(command)

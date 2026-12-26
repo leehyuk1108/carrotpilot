@@ -97,21 +97,23 @@ class RoadMap:
     self.roads: Roads = NO_ROADS
     self.at: Here | None = None
     self.route: np.ndarray = np.empty((0, 2))     # places
+    self.route_at = 0.0      # when it was told, on this computer's clock
 
   def here(self, t, place, latitude, bearing, speed, arrived) -> None:
     self.at = Here(t, place, latitude, bearing, speed, arrived)
 
-  def way(self, places: np.ndarray) -> None:
-    self.route = places
+  def way(self, places: np.ndarray, arrived: float) -> None:
+    self.route, self.route_at = places, arrived
 
   def has(self, place, packed: bytes) -> bool:
     return place in self.tiles and self.tiles[place][0] == packed
 
   def tile(self, place, packed: bytes, roads) -> None:
     self.tiles[place] = packed, tile_roads(place, roads)
-    at = self.at.place if self.at is not None else place
-    for old in [old for old in self.tiles if max(abs(old[0] + 0.5 - at[0]), abs(old[1] + 0.5 - at[1])) > 2.0 and old != place]:
-      del self.tiles[old]
+    if self.at is not None:
+      x, y = self.at.place
+      for old in [old for old in self.tiles if max(abs(old[0] + 0.5 - x), abs(old[1] + 0.5 - y)) > 2.0]:
+        del self.tiles[old]
     self.roads = Roads.join([part for _, part in self.tiles.values()])
 
   def known(self, place) -> bool:
@@ -129,7 +131,7 @@ class CarOnMap:
 
   def update(self, here: Here | None, t: float, now: float, speed: float, yaw_rate: float) -> bool:
     """t: the picture's time. False: nobody knows where the car is."""
-    if here is None or not 0.0 <= now - here.arrived < HOLD_S:
+    if here is None or now - here.arrived >= HOLD_S:   # it may have come since now was read
       self.place = self.last = None
       return False
     dt = t - self.last if self.last is not None else 0.0
@@ -144,6 +146,8 @@ class CarOnMap:
       self.heading += yaw_rate * dt
       self.place = self.place + max(0.0, speed) * dt * metre * np.array([math.sin(self.heading), -math.cos(self.heading)])
     fresh = t - here.t < 1.5
+    if self.place is None and not fresh:   # where it went on since then is not known any more
+      return False
     if self.place is None or (fresh and np.hypot(*(target - self.place)) > JUMP_M * metre):
       self.place, self.heading = target, bearing
     elif fresh:

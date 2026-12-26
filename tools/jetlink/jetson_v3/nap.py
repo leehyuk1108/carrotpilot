@@ -104,7 +104,7 @@ def strangers():
   while pid in rows and pid not in mine:
     mine.add(pid)
     pid = rows[pid][0]
-  session, taker = re.compile(r'sshd: \S+@'), re.compile(r'(\S*sh -c )?\S*/python3 -IB \S+/jetson_v3/cluster_link[.]py')  # cluster_link.REMOTE
+  session, taker = re.compile(r'sshd: \S+@'), re.compile(r'(\S*sh -c )?\S*/python3 -IB \S+/jetson_v3/cluster_link[.]py( video)?')  # cluster_link.REMOTE
   return any(pid not in mine and session.match(rows.get(parent, (0, ''))[1]) and not taker.fullmatch(args) or args.endswith('@internal-sftp')
              for pid, (parent, args) in rows.items())
 
