@@ -3,6 +3,7 @@
 These tests run the real 20 Hz cycle of carrot_man and carrot_serv on a virtual clock and hold, every cycle, that the
 curves are measured on the very route that was published to the model (Codex review of the Mapbox removal, 2026-12-26).
 """
+import math
 import threading
 from types import SimpleNamespace as NS
 
@@ -475,6 +476,52 @@ def test_the_curves_are_measured_on_every_point_of_a_long_route(navi):
   navi.serv.update_navi('', navi.sm, NS(send=navi.send), 250., [], [], 300., 'gpsLocationExternal')
   navi.man.carrot_navi_route()
   assert navi.man.navi_points == long and len(navi.events['navRoute'].navRoute.coordinates) == 4096
+
+
+def walk_to_the_nearest_segment(points, start, position):
+  """nearest_segment() one segment after the other."""
+  nearest, index, closest = float('inf'), -1, None
+  for i in range(start, len(points) - 1):
+    (x, y), (x2, y2) = points[i], points[i + 1]
+    dx, dy = x2 - x, y2 - y
+    t = max(0., min(1., ((position[0] - x) * dx + (position[1] - y) * dy) / (dx * dx + dy * dy))) if dx or dy else 0.
+    place = x + t * dx, y + t * dy
+    distance = carrot_man.haversine(*position, *place)
+    if distance < nearest:
+      nearest, index, closest = distance, i, place
+    elif distance > nearest and nearest < 10:
+      break
+  return index, closest
+
+
+@pytest.mark.parametrize('count', [2, 3, 256, 257, 258, 1281, 3000])
+@pytest.mark.parametrize('beside', [0., 4., 15., 400.])
+def test_the_nearest_place_on_a_route_is_found_as_by_walking_along_it(count, beside):
+  """Off a route of 75,000 points that took longer than a cycle of carrot_man (Codex review 7)."""
+  points = [(LON + math.sin(i / 40) * NORTH * 30, LAT + i * NORTH) for i in range(count)]
+  points[count // 2] = points[count // 2 - 1]   # the same place twice
+  for at in (0, 1, count // 2, count - 1):
+    for start in (0, max(0, at - 2), count - 2, count - 1):
+      position = points[at][0] + beside / 88800, points[at][1]
+      index, closest = carrot_man.nearest_segment(np.array(points), start, position)
+      expected, place = walk_to_the_nearest_segment(points, start, position)
+      assert index == expected and (closest is None if place is None else closest == pytest.approx(place, abs=1e-10))
+
+
+@pytest.mark.parametrize('north', [1, -1])
+def test_of_two_places_that_are_as_near_the_first_on_the_route_counts(north):
+  points = [(127., 37.5 - north * 1e-4), (127.001, 37.5 - north * 1e-4), (127.001, 37.5 + north * 1e-4), (127., 37.5 + north * 1e-4)]
+  assert carrot_man.nearest_segment(np.array(points), 0, (127.0005, 37.5))[0] == 0   # Codex review 8
+
+
+@pytest.mark.parametrize('at', range(253, 260))
+def test_a_route_that_comes_back_the_same_way_is_followed_from_where_the_car_is(at):
+  out = [(LON, LAT + i * 20 * NORTH) for i in range(400)]
+  points = out + [(LON + 6 * EAST, lat) for _, lat in reversed(out)]   # the way back is nearer: 1 m, not 5
+  position = LON + 5 * EAST, points[at][1]
+  for start in (0, at - 2, at):
+    assert carrot_man.nearest_segment(np.array(points), start, position) == walk_to_the_nearest_segment(points, start, position)
+    assert carrot_man.nearest_segment(np.array(points), start, position)[0] in (at - 1, at)
 
 
 def test_a_sharp_bend_of_a_long_route_reaches_the_model(navi):

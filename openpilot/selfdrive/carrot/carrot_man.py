@@ -185,50 +185,43 @@ def haversine(lon1, lat1, lon2, lat2):
     return distance
 
 
-# Get the closest point on a segment between two coordinates
-def closest_point_on_segment(p1, p2, current_position):
-    x1, y1 = p1
-    x2, y2 = p2
+NEAREST_BLOCK = 256  # segments looked at first; four times as many each time after that
+
+
+def nearest_segment(points, start_index, current_position):
+    """(index, closest point) of the segment nearest to the position from start_index on, (-1, None) without one. It ends where the
+    route leads away from a place within 10 m. points: an array of lon, lat; whole routes of a phone can have 100,000 of them."""
     px, py = current_position
-
-    dx = x2 - x1
-    dy = y2 - y1
-    if dx == 0 and dy == 0:
-        return p1  # p1 and p2 are the same point
-
-    # Parameter t is the projection factor onto the line segment
-    t = ((px - x1) * dx + (py - y1) * dy) / (dx * dx + dy * dy)
-    t = max(0, min(1, t))  # Clamp t to the segment
-
-    closest_x = x1 + t * dx
-    closest_y = y1 + t * dy
-
-    return (closest_x, closest_y)
+    nearest, index, closest = float('inf'), -1, None
+    begin, block = start_index, NEAREST_BLOCK
+    while begin < len(points) - 1:
+        stop = min(begin + block, len(points) - 1)
+        a, b = points[begin:stop], points[begin + 1:stop + 1]
+        way = b - a
+        length = (way ** 2).sum(axis=1)
+        t = np.clip(((px - a[:, 0]) * way[:, 0] + (py - a[:, 1]) * way[:, 1]) / np.where(length > 0, length, 1.), 0., 1.)
+        x, y = a[:, 0] + t * way[:, 0], a[:, 1] + t * way[:, 1]
+        # haversine(), the same steps, so that two places that are as far as each other are so here, too
+        h = np.sin(np.radians(y - py) / 2) ** 2 + math.cos(math.radians(py)) * np.cos(np.radians(y)) * np.sin(np.radians(x - px) / 2) ** 2
+        distance = 2 * 6371000 * np.arctan2(np.sqrt(h), np.sqrt(1 - h))
+        so_far = np.minimum(np.minimum.accumulate(distance), nearest)
+        leaves = np.flatnonzero((distance > so_far) & (so_far < 10))
+        if len(leaves):
+            distance = distance[:leaves[0]]
+        if len(distance) and distance[best := int(np.argmin(distance))] < nearest:
+            nearest, index, closest = float(distance[best]), begin + best, (float(x[best]), float(y[best]))
+        if len(leaves):
+            break
+        begin, block = stop, block * 4
+    return index, closest
 
 
 # Get path after a certain distance from the current position
-def get_path_after_distance(start_index, coordinates, current_position, distance_m):
+def get_path_after_distance(start_index, coordinates, current_position, distance_m, points=None):
     total_distance = 0
     path_after_distance = []
-    closest_index = -1
-    closest_point = None
-    min_distance = float('inf')
-
-    start_index = max(0, start_index - 2)
-
-    # 가까운 점만 탐색하도록 수정
-    for i in range(start_index, len(coordinates) - 1):
-        p1 = coordinates[i]
-        p2 = coordinates[i + 1]
-        candidate_point = closest_point_on_segment(p1, p2, current_position)
-        distance = haversine(current_position[0], current_position[1], candidate_point[0], candidate_point[1])
-
-        if distance < min_distance:
-            min_distance = distance
-            closest_point = candidate_point
-            closest_index = i
-        elif distance > min_distance and min_distance < 10:
-            break
+    points = np.array(coordinates) if points is None else points
+    closest_index, closest_point = nearest_segment(points, max(0, start_index - 2), current_position)
 
     start_index = closest_index
     # Start from the closest point and calculate the path after the specified distance
@@ -346,6 +339,7 @@ class CarrotMan:
     self.is_running = True
     self.navi_route = None  # the route in use (RoutePublication.selected) and its (lon, lat) points
     self.navi_points = []
+    self.navi_array = np.array([])
     self.navi_points_start_index = 0
 
     self._phone_lock = threading.Lock()  # one 7712/7713 message at a time: compared with the last one and applied
@@ -504,6 +498,7 @@ class CarrotMan:
     if route is not self.navi_route:
       self.navi_route = route
       self.navi_points = [(lon, lat) for lat, lon in route.dense or route.points] if route.source in NETWORK_ROUTES else []
+      self.navi_array = np.array(self.navi_points)
       self.navi_points_start_index = 0
     if not self.params.get_bool("IsOnroad"):
       self.navi_points_start_index = 0
@@ -516,7 +511,8 @@ class CarrotMan:
 
     distance_interval = 10.0
     out_speed = 300
-    path, self.navi_points_start_index, start_point = get_path_after_distance(self.navi_points_start_index, self.navi_points, current_position, 300)
+    path, self.navi_points_start_index, start_point = get_path_after_distance(
+                self.navi_points_start_index, self.navi_points, current_position, 300, self.navi_array)
     relative_coords = []
     if path:
         #relative_coords = gps_to_relative_xy(path, current_position, heading_deg)
