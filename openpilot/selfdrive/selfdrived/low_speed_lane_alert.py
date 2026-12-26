@@ -53,7 +53,7 @@ STEPS = 8                   # the way ahead is looked at in this many places: tu
 PULLING_AWAY = 0.1          # m/s^2: gaining more than this the car gets to the minimum steering speed
 TOUCH_M = 0.075             # past the near threshold: 1.075 m from the centre is the inner edge of a 15 cm line
 HEADING = 0.0052            # 0.3 degrees: less is what the model's lines waver by
-CLOSING_M = 0.013           # HEADING for AHEAD_S at MIN_SPEED: more asked of the last metre before a stop, no less seen at a crawl
+CLOSING_M = 0.025           # sideways: 0.45 degrees at 4 km/h for AHEAD_S, more than the lines waver by while it pulls away
 LINE_STD = 0.3
 
 

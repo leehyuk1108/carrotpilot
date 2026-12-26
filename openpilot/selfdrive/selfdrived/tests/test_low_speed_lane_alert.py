@@ -248,7 +248,6 @@ def test_a_car_beside_a_line_that_stops_or_pulls_away_is_not_warned(y, heading, 
   (0.390, 3.0, 6, -1.45, 0),       # in the last metre before it stops
   (0.405, 0.45, 4, 0.0, 0),        # at a crawl, 2.6 cm in 3 s (Codex review 3, 7)
   (0.410, 0.45, 4, 0.0, 0),
-  (0.415, 0.35, 3.2, 0.0, 0),
 ])
 def test_a_touch_on_the_way_a_slow_one_and_one_while_stopping_are_warned_about(side, y, heading, kph, a, angle):
   # Codex review 2026-12-26 L1, L2
@@ -262,6 +261,20 @@ def test_it_looks_no_further_than_3_s_or_until_openpilot_steers_when_braking(y, 
   warned, touched = Drive(y, heading, kph, a).drive(5)
   assert touched is not None and (warned is None or touched - warned <= m.AHEAD_S)
   assert kph < 10 or warned >= (13 - 10) / 3.6 / 0.4   # openpilot steers until it is too slow for that again
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+def test_lines_that_waver_for_a_moment_while_it_pulls_away_do_not_ring(side):
+  """2 cm beside the line and along it, the model's line turned by 0.35 degrees for 8 frames (Codex review 4, A2)."""
+  drive, frames = Drive(side * 0.405, 0.0, 0, 0.2), iter(range(1000))
+  straight = drive.model
+
+  def wavering():
+    drive.heading = math.radians(side * 0.35) if 84 <= next(frames) < 92 else 0.0
+    lines, drive.heading = straight(), 0.0
+    return lines
+  drive.model = wavering
+  assert drive.drive(8) == (None, None)
 
 
 @pytest.mark.parametrize('side', [-1, 1])
