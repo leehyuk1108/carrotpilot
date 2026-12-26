@@ -32,6 +32,13 @@ def road_file():
   return st.st_ino, st.st_size, st.st_mtime_ns
 
 
+def driven(sm, now, elapsed):
+  """Meters since the last turn of the loop, from the wheels: the GPS may be gone."""
+  if not sm.valid['carState'] or not 0 <= now - sm.recv_time['carState'] < 1.:
+    return 0.
+  return sm['carState'].vEgo * min(elapsed, 1.)
+
+
 def main():
   from openpilot.selfdrive.navigation.tiles import RemoteTiles
   import openpilot.cereal.messaging as messaging
@@ -65,6 +72,7 @@ def main():
   roads = road_file()
   was_ready = False
   route_id = 0
+  moved_at = None
   image = np.zeros((SIZE, SIZE), np.uint8)
   try:
     while True:
@@ -76,6 +84,9 @@ def main():
         tracker = RouteTracker(route) if (route_id and 2 <= len(route) <= route_point_limit(sm['navRoute'].navigationSource)
                                          and np.isfinite(route).all()) else None
         next_render = 0.
+      if tracker is not None and moved_at is not None:
+        tracker.travel(driven(sm, now, now - moved_at))
+      moved_at = now
       gps = position.update(sm)
       fresh_tbt = context_ready(sm, now)
       # Navigation without usable position/instruction immediately publishes black.
@@ -110,7 +121,7 @@ def main():
                 archive = PMTiles(RemoteTiles())
               archive_created = now
               renderer = MapRenderer(archive)
-            pose = tracker.update_pose(gps.longitude, gps.latitude, gps.speed * (now - gps.time))
+            pose = tracker.update_pose(gps.longitude, gps.latitude, gps.speed * (now - gps.time), fix=gps.fix_time)
             # Fetch only the current view; do not prefetch a whole country/route.
             if pose is not None:
               lon, lat, bearing = pose

@@ -16,7 +16,7 @@ def test_renderer_diagnostics_use_post_render_context_without_changing_model_fra
   context = Context()
   context['navRoute'].navigationSource = context['navInstructionCarrot'].navigationSource = 'navdy'
   context['navRoute'].coordinates *= 2823
-  frames, diagnostics, renders = [], [], []
+  frames, diagnostics, renders, fixes = [], [], [], []
   class Done(Exception):
     pass
   def stop():
@@ -45,8 +45,8 @@ def test_renderer_diagnostics_use_post_render_context_without_changing_model_fra
     RuntimeDiagnostics=lambda *_args, **_kw: NS(record=lambda **record: diagnostics.append(record))))
   monkeypatch.setitem(sys.modules, 'openpilot.common.swaglog', NS(cloudlog=NS(event=lambda *_: None, warning=lambda *_: None)))
   monkeypatch.setitem(sys.modules, 'openpilot.selfdrive.navigation.tiles', NS(RemoteTiles=lambda: None))
-  monkeypatch.setattr(mapsd, 'ParkedPosition', lambda: NS(held=False, update=lambda _: NS(longitude=127., latitude=37., speed=0., time=10.)))
-  monkeypatch.setattr(mapsd, 'RouteTracker', lambda _: NS(update_pose=lambda *_: (127., 37., 0.)))
+  monkeypatch.setattr(mapsd, 'ParkedPosition', lambda: NS(held=False, update=lambda _: NS(longitude=127., latitude=37., speed=0., time=10., fix_time=9.5)))
+  monkeypatch.setattr(mapsd, 'RouteTracker', lambda _: NS(update_pose=lambda *_, fix: fixes.append(fix) or (127., 37., 0.)))
   monkeypatch.setattr(mapsd, 'PMTiles', lambda _: NS(close=lambda: None))
   def render(_position, route):
     renders.append(len(route))
@@ -61,7 +61,7 @@ def test_renderer_diagnostics_use_post_render_context_without_changing_model_fra
   with pytest.raises(Done):
     mapsd.main()
   metadata = json.loads(path.with_name(preview.STATUS_PATH.name).read_text())
-  assert renders == [5646]
+  assert renders == [5646] and fixes == [9.5]
   assert metadata['rendered_at'] == 10.
   assert metadata['reason'] == ('ready' if replacement is None else 'route' if replacement == 'cancel' else 'context_changed')
   if replacement == 'cancel':
@@ -108,8 +108,12 @@ def test_local_roads_that_miss_the_area_give_way_to_the_hosted_map(monkeypatch, 
   monkeypatch.setitem(sys.modules, 'openpilot.common.runtime_diagnostics', NS(RuntimeDiagnostics=lambda *_args, **_kw: NS(record=lambda **_: None)))
   monkeypatch.setitem(sys.modules, 'openpilot.common.swaglog', NS(cloudlog=NS(event=lambda *_: None, warning=lambda *_: None)))
   monkeypatch.setitem(sys.modules, 'openpilot.selfdrive.navigation.tiles', NS(RemoteTiles=lambda: None))
-  monkeypatch.setattr(mapsd, 'ParkedPosition', lambda: NS(held=False, update=lambda _: NS(longitude=127., latitude=37., speed=0., time=now[0])))
-  monkeypatch.setattr(mapsd, 'RouteTracker', lambda _: NS(update_pose=lambda *_: (127., 37., 0.)))
+  monkeypatch.setattr(mapsd, 'ParkedPosition', lambda: NS(held=False, update=lambda _: NS(
+    longitude=127., latitude=37., speed=0., time=now[0], fix_time=now[0])))
+  ways = []
+  monkeypatch.setattr(mapsd, 'RouteTracker', lambda _: NS(update_pose=lambda *_, **__: (127., 37., 0.), travel=ways.append))
+  context.valid['carState'], context.recv_time['carState'] = True, 12.
+  context['carState'] = NS(vEgo=20.)
   monkeypatch.setattr(mapsd, 'context_ready', lambda *_: True)
   source = lambda name: NS(name=name, close=lambda: closed.append(name))  # noqa: E731
   monkeypatch.setattr(mapsd, 'local_roads', lambda *_: source('local'))
@@ -134,6 +138,7 @@ def test_local_roads_that_miss_the_area_give_way_to_the_hosted_map(monkeypatch, 
   assert used == ['local', 'hosted'] + (['local'] * 3 if arrives else ['hosted'] * 3)
   assert closed == (['local', 'hosted', 'local'] if arrives else ['local', 'hosted'])
   assert not frames[0] and all(frames[1:])
+  assert ways == [0., 20., 0., 0.]  # 1 s at 20 m/s, only while carState is new
 
 
 def test_the_page_may_ask_less_often_than_the_map_ages(tmp_path):
@@ -144,3 +149,15 @@ def test_the_page_may_ask_less_often_than_the_map_ages(tmp_path):
   assert not preview.preview_fresh(path) and preview.preview_fresh(path, preview.WEB_DEMAND_MAX_AGE)
   os.utime(path, (stamp - 3., stamp - 3.))
   assert not preview.preview_fresh(path, preview.WEB_DEMAND_MAX_AGE)
+
+
+@pytest.mark.parametrize('valid, age, elapsed, meters', [
+  (True, 0., .1, 2.), (True, .9, .1, 2.), (True, 1.1, .1, 0.), (True, -.1, .1, 0.), (False, 0., .1, 0.),
+  (True, 0., 5., 20.),  # a loop that hung: the speed of now is not that of all the time
+])
+def test_way_driven_needs_the_speed_of_now(valid, age, elapsed, meters):
+  class Context(dict):
+    pass
+  sm = Context(carState=NS(vEgo=20.))
+  sm.valid, sm.recv_time = {'carState': valid}, {'carState': 100. - age}
+  assert mapsd.driven(sm, 100., elapsed) == pytest.approx(meters)
