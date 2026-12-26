@@ -95,19 +95,18 @@ def test_wait_and_model_preparation_preserve_web_and_display_details(reports, st
 ])
 def test_real_error_overrides_startup_progress_and_keeps_details(reports, state, model_error):
   reports(state, error='link failed', model_error=model_error)
-  badge, detail = status.display_status()
-  assert badge == ('jetSON ERROR', 'error')
-  assert 'Link: link failed' in detail
-  if model_error:
-    assert f'Model: {model_error}' in detail
   web = status.web_status()
-  assert (web['badge'], web['style'], web['detail']) == (*badge, detail)
+  assert (web['badge'], web['style']) == ('jetSON ERROR', 'error')
+  assert 'Link: link failed' in web['detail']
+  if model_error:
+    assert f'Model: {model_error}' in web['detail']
+  assert status.display_status() == (('jetSON ERROR', 'error'), '')   # the reason is for the web settings alone
 
 
 def test_stale_progress_does_not_claim_current_connection(reports):
   reports('connecting', updated=17.)
   assert status.badge() == ('jetSON ERROR', 'error')
-  assert 'stale' in status.display_status()[1]
+  assert 'stale' in status.web_status()['detail']
   assert not status.web_status()['fresh']
 
 

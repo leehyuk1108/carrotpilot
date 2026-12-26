@@ -108,7 +108,8 @@ def hud_method(relative, name, scope):
   tree = ast.parse((ROOT / relative).read_text())
   cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'HudRenderer')
   method = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == name)
-  exec(compile(ast.Module(body=[method], type_ignores=[]), relative, 'exec'), scope)
+  layout = [n for n in tree.body if isinstance(n, ast.Assign) and 'TOP_BADGE_' in ast.unparse(n.targets[0])]
+  exec(compile(ast.Module(body=[*layout, method], type_ignores=[]), relative, 'exec'), scope)
   return scope[name]
 
 
@@ -118,8 +119,8 @@ def test_compact_status_yields_to_egpu_recovery_and_safety_alerts(active, recove
   draw, detail = Mock(), Mock()
   def rectangle(x, y, width, height):
     return NS(x=x, y=y, width=width, height=height)
-  state = NS(usbgpu_active=active, usbgpu_recovery_badge=recovery, jetlink_badge=('jetSON ERROR', 'error'),
-             jetlink_detail='Link unavailable', jetlink_detail_since=100.)
+  state = NS(usbgpu_active=active, usbgpu_recovery_badge=recovery, jetlink_badge=('jetSON HOT', 'loading'),
+             jetlink_detail='Host: 95.0C', jetlink_detail_since=100., share_data=False)
   scope = {'rl': NS(Rectangle=rectangle), 'ui_state': state, 'NooBadge': NS(HEIGHT=26), 'time': NS(monotonic=lambda: 101.),
            'draw_jetlink_badge': draw, 'draw_jetlink_detail': detail,
            'log': NS(SelfdriveState=NS(AlertStatus=NS(normal='normal'), AlertSize=NS(full='full')))}
@@ -131,8 +132,9 @@ def test_compact_status_yields_to_egpu_recovery_and_safety_alerts(active, recove
   assert detail.called == (visible and alert is None)
   if draw.called:
     bounds = draw.call_args.args[1]
-    assert 30 + 373 <= bounds.x < bounds.x + bounds.width <= 506
-    assert 20 + 120 <= bounds.y < bounds.y + bounds.height <= 260
+    assert 30 + 341 <= bounds.x < bounds.x + bounds.width <= 506
+    # At the top right; an alert's text goes there, and the badge to where the driver monitoring then is not
+    assert (20 < bounds.y < bounds.y + bounds.height <= 60) if alert is None else (140 <= bounds.y < bounds.y + bounds.height <= 260)
 
 
 def test_compact_detail_is_uncached_and_after_alerts():

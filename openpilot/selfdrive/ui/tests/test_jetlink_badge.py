@@ -255,6 +255,7 @@ def compact_noo(ui, monkeypatch):
   monkeypatch.setattr(ui.compact, 'steering_meta', lambda sm, started: ('meta', True))
   monkeypatch.setattr(renderer._noo_badge, '_state', SimpleNamespace(update=lambda *args: (32, 216, 106, 255), reset=lambda: None))
   monkeypatch.setattr(renderer._noo_badge, '_draw_pill', lambda box, font, label, color: boxes.append((label, box)))
+  monkeypatch.setattr(rl, 'draw_rectangle_rounded', Mock())
   monkeypatch.setattr(rl, 'get_time', lambda: 1.)
   return SimpleNamespace(renderer=renderer, boxes=boxes, rect=rl.Rectangle(30, 20, 476, 240))
 
@@ -292,6 +293,39 @@ def test_compact_badges_cover_nothing_of_the_screen(ui, compact_noo, monkeypatch
   for number, box in enumerate(drawn):
     assert 30 <= box.x < box.x + box.width <= 506 and 20 <= box.y < box.y + box.height <= 260
     assert not any(overlap(box, other) for other in there + drawn[number + 1:])
+
+
+@pytest.mark.parametrize('timer', [False, True])
+def test_new_ui_badge_stays_beside_the_stop_timers_and_clear_of_them(ui, compact_noo, monkeypatch, timer):
+  """In P, where the Jetson's preparation is watched, the parking timer hid it."""
+  draw, draw_detail, state = Mock(), Mock(), ui.state.ui_state
+  monkeypatch.setattr(ui.compact, 'draw_jetlink_badge', draw)
+  monkeypatch.setattr(ui.compact, 'draw_jetlink_detail', draw_detail)
+  state.jetlink_badge, state.jetlink_detail = ('jetSON 모델 준비 중', 'loading'), 'warmup 42%'
+  compact_noo.renderer._new_ui_active, compact_noo.renderer._status_timer_visible = True, timer
+  screen = rl.Rectangle(0, 0, 536, 240)
+  compact_noo.renderer.draw_jetlink_status(screen)
+  badge, detail = draw.call_args.args[1], draw_detail.call_args.args[1]
+  there = [rl.Rectangle(0, 94, 536, 146), rl.Rectangle(212, 16, 106, 48), rl.Rectangle(0, 0, 200, 160)]  # timer and BSM, countdown, MAX
+  for box in (badge, detail):
+    assert 0 <= box.x < box.x + box.width <= 536 - 24 and box.y >= 8 and not any(overlap(box, other) for other in there)
+  assert not overlap(badge, detail) and draw_detail.call_args.args[2] >= 13
+  compact_noo.renderer.draw_jetlink_status(screen, SimpleNamespace(status='normal', size='small'))
+  draw.assert_called_once()
+
+
+def test_white_badges_have_a_dark_rim(ui, compact_noo, monkeypatch):
+  # Without it they were lost in a bright sky
+  shapes = Mock()
+  monkeypatch.setattr(ui.drawing.rl, 'draw_rectangle_rounded', shapes)
+  monkeypatch.setattr(ui.drawing.rl, 'draw_text_ex', Mock())
+  monkeypatch.setattr(ui.drawing, 'gui_app', SimpleNamespace(font=lambda _weight: None))
+  monkeypatch.setattr(ui.drawing, 'measure_text_cached', lambda *_args: SimpleNamespace(x=60, y=18))
+  drawn = ui.drawing.draw_jetlink_badge(('jetSON', 'ready'), rl.Rectangle(300, 16, 190, 26), 18, edge=2)
+  rim, fill = (call.args[0] for call in shapes.call_args_list)
+  assert (rim.x, rim.y, rim.width, rim.height) == (drawn.x - 2, drawn.y - 2, drawn.width + 4, drawn.height + 4)
+  assert (fill.x, fill.y, fill.width, fill.height) == (drawn.x, drawn.y, drawn.width, drawn.height)
+  assert shapes.call_args_list[0].args[3].a > 90 and shapes.call_args_list[0].args[3].r == 0
 
 
 @pytest.mark.parametrize('name', ['JETSON', 'Android', 'Jetlink', 'MAC', 'iOS', 'NOO'])

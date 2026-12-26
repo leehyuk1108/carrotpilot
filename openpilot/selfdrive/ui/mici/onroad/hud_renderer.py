@@ -439,14 +439,14 @@ class HudRenderer(Widget):
     self._noo_badge.draw_at(box, self._font_semi_bold, *steering_meta(ui_state.sm, ui_state.started_frame), rl.get_time())
 
   def draw_jetlink_status(self, rect: rl.Rectangle, alert=None) -> None:
-    if getattr(self, "_new_ui_active", False) and (alert is not None or self._status_timer_visible):
-      return  # Leave the full alert/timer region clear in the minimal layout.
+    if getattr(self, "_new_ui_active", False) and alert is not None:
+      return  # Leave the full alert region clear in the minimal layout. The parking and hold timers are below the badge.
     if ui_state.usbgpu_active or getattr(ui_state, 'usbgpu_recovery_badge', None):
       return
     right, bottom = rect.x + rect.width, rect.y + rect.height
     if getattr(self, "_new_ui_active", False):
-      width, x, y = 190, right - 26 - 190, rect.y + 24
-      detail = rl.Rectangle(right - 26 - 130, y + 30, 130, 52)
+      width, x, y = 190, right - 26 - 190, rect.y + 16
+      detail, detail_font = rl.Rectangle(x, y + 32, width, 44), 13  # over the timer's digits (from y + 94) and the blind spot icon
     else:
       if alert is not None and (alert.status != log.SelfdriveState.AlertStatus.normal or alert.size == log.SelfdriveState.AlertSize.full):
         return
@@ -455,9 +455,11 @@ class HudRenderer(Widget):
       width, x = TOP_BADGE_WIDTH, right - TOP_BADGE_RIGHT - TOP_BADGE_WIDTH
       y = rect.y + TOP_BADGE_Y if alert is None else bottom - 40
       detail = rl.Rectangle(right - TOP_BADGE_RIGHT - 144, y + 30, 144, 40) if alert is None and not ui_state.share_data else None
-    draw_jetlink_badge(ui_state.jetlink_badge, rl.Rectangle(x, y, width, NooBadge.HEIGHT), 18, min_width=76 if width > 90 else width, roundness=.3)
+      detail_font = 10
+    draw_jetlink_badge(ui_state.jetlink_badge, rl.Rectangle(x, y, width, NooBadge.HEIGHT), 18,
+                       min_width=76 if width > 90 else width, roundness=.3, edge=2)
     if ui_state.jetlink_detail and detail is not None:
-      draw_jetlink_detail(ui_state.jetlink_detail, detail, 10, time.monotonic() - ui_state.jetlink_detail_since)
+      draw_jetlink_detail(ui_state.jetlink_detail, detail, detail_font, time.monotonic() - ui_state.jetlink_detail_since)
 
   def _update_cruise_speed_animation(self, cruise_text: str) -> None:
     if self._cruise_speed_text_last == cruise_text:

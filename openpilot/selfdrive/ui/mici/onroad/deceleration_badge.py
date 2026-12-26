@@ -87,4 +87,6 @@ class NooBadge(_StatusBadge):
     """The same badge in a place of its own (the Carrot layout)."""
     color = self._state.update(meta, moving, now)
     if color is not None:
+      # The rim of the badge beside it (jetlink_badge.py): white is lost in a bright sky without
+      rl.draw_rectangle_rounded(rl.Rectangle(box.x - 2, box.y - 2, box.width + 4, box.height + 4), 0.3, 6, rl.Color(0, 0, 0, 120))
       self._draw_pill(box, font, 'NOO', color)

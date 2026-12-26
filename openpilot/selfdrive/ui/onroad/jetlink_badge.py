@@ -18,8 +18,9 @@ TEXT_COLOR = rl.Color(8, 24, 14, 255)
 
 
 def draw_jetlink_badge(status: tuple[str, str] | None, bounds: rl.Rectangle, font_size: int,
-                       *, min_width: int = 0, roundness: float = .35, shadow: int = 0) -> rl.Rectangle | None:
-  """At the right end of `bounds`. Where the state's words do not fit, the name alone: the color tells it, the detail explains."""
+                       *, min_width: int = 0, roundness: float = .35, shadow: int = 0, edge: int = 0) -> rl.Rectangle | None:
+  """At the right end of `bounds`. Where the state's words do not fit, the name alone: the color tells it, the detail explains.
+  `edge`: the width of a dark rim, without which the white badge is lost in a bright sky."""
   if status is None or not status[0] or status[1] not in COLORS:
     return None
   name, _, words = status[0].partition(' ')
@@ -36,6 +37,9 @@ def draw_jetlink_badge(status: tuple[str, str] | None, bounds: rl.Rectangle, fon
   rect = rl.Rectangle(round(bounds.x + bounds.width - width), bounds.y, width, bounds.height)
   if shadow:
     rl.draw_rectangle_rounded(rl.Rectangle(rect.x, rect.y + shadow, rect.width, rect.height), roundness, 8, rl.Color(0, 0, 0, 86))
+  if edge:
+    rl.draw_rectangle_rounded(rl.Rectangle(rect.x - edge, rect.y - edge, rect.width + 2 * edge, rect.height + 2 * edge),
+                              roundness, 8, rl.Color(0, 0, 0, 120))
   rl.draw_rectangle_rounded(rect, roundness, 8, COLORS[status[1]])
   rl.draw_text_ex(font, text, rl.Vector2(round(rect.x + (rect.width - size.x) / 2), round(rect.y + (rect.height - size.y) / 2)), font_size, 0, TEXT_COLOR)
   return rect
