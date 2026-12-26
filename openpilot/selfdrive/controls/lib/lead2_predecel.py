@@ -363,14 +363,14 @@ class PredecelCap:
     self.cap = None
     self.set_last = False
 
-  def apply(self, target: float, previous: float, need: float | None) -> float:
+  def apply(self, target: float, previous: float, need: float | None, jerk: float = JERK) -> float:
     if not _finite(target, previous):
       self.cap, self.set_last = None, False
       return target
     binding = self.cap is not None and self.set_last and previous >= self.cap - self.BIND_EPS
     if need is not None and math.isfinite(need):
       ref = previous if self.cap is None else min(self.cap, previous)
-      cap = max(need, ref - JERK * self.dt)
+      cap = max(need, ref - jerk * self.dt)
       if binding:
         cap = min(cap, self.cap + RELEASE_JERK * self.dt)
       self.cap = cap

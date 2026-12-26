@@ -25,11 +25,13 @@ from openpilot.selfdrive.controls.lib.lead2_predecel import (
   LEAD2_PREDECEL_PARAM,
   RADAR_UNSURE_V,
   Lead2Predecel,
+  JERK as PREDECEL_JERK,
   PredecelCap,
   lead2_predecel_supported,
 )
 from openpilot.selfdrive.controls.lib.cutin_early_brake import (CUTIN_EARLY_PARAM, DEFAULT_PROFILE, TRAVERSE_PROFILE,
                                                                  CutInEarlyBrake)
+from openpilot.selfdrive.controls.lib.lead_model_stop import GAS_OFF_JERK, SPEED_MARGIN, LeadModelStop, lead_model_stop_supported
 from openpilot.selfdrive.controls.lib.lead_stop_early import STOP_ACCEL, LeadStopEarly, lead_stop_early_supported
 from openpilot.selfdrive.controls.lib.longitudinal_preview import (
   apply_preview_target,
@@ -162,6 +164,12 @@ class LongitudinalPlanner:
     self.cutin_early_previous = None
     self.cutin_early_live = False
     self.cutin_early_cut = 0.0
+    # No gas behind a lead while the model already sees the stop (lead_model_stop.py, user report 2026-12-26)
+    self.lead_model_stop_supported = lead_model_stop_supported(CP)
+    self.lead_model_stop = LeadModelStop()
+    self.lead_model_stop_cap = PredecelCap(dt)
+    self.lead_model_stop_previous = None
+
     # Brake for the last stop a little earlier behind a standing lead (lead_stop_early.py, user request 2026-12-24)
     self.lead_stop_early_supported = lead_stop_early_supported(CP)
     self.lead_stop_early = LeadStopEarly(dt)
@@ -507,6 +515,7 @@ class LongitudinalPlanner:
     if not self.e2e_1p0:   # the model decides when to go
       self.apply_signal_start_guard(carrot)
       self.apply_e2e_handover_stop(sm, carrot)
+    self.apply_lead_model_stop(sm, carrot, reset_state, force_slow_decel)
     self.apply_lead_stop_early(sm, carrot, reset_state)
     if self.bolt_camera_long:
       if self.bolt_low_speed_brake_count % 20 == 0:
@@ -525,6 +534,7 @@ class LongitudinalPlanner:
           self.output_a_target = min(self.output_a_target, early)
     self.lead2_predecel_previous = float(self.output_a_target) if self.lead2_predecel_live else None
     self.cutin_early_previous = float(self.output_a_target) if self.cutin_early_live else None
+    self.lead_model_stop_previous = float(self.output_a_target) if self.lead_model_stop_supported else None
     if self.e2e_1p0:
       self.v_desired_filter.x = self.v_desired_filter.x + self.dt * (self.output_a_target + a_target_prev) / 2.0
       self.a_desired = float(self.output_a_target)
@@ -650,6 +660,37 @@ class LongitudinalPlanner:
     self.output_should_stop = True
     self.output_v_target_now = 0.0
     self.output_a_target = min(self.output_a_target, 0.0)
+
+  def apply_lead_model_stop(self, sm, carrot, reset_state, force_slow_decel, now=None):
+    """Cap the final target behind a lead while the model ends its path in a stop (lead_model_stop.py), as
+    apply_cutin_early does: after the plan, only lowering aTarget, vTargetNow, jTargetNow and the MPC's next start."""
+    if not self.lead_model_stop_supported:
+      return
+    cs, model = sm['carState'], sm['modelV2']
+    if self.e2e_1p0 or reset_state or cs.gasPressed or cs.brakePressed or cs.standstill or not len(model.velocity.x):
+      self.lead_model_stop.reset()
+      self.lead_model_stop_cap.reset()
+      return
+    allowed = self.mpc.mode == 'acc' and not carrot.lane_change_active and not self.output_should_stop
+    # a forced slowdown, as for a frame without communication, brakes by itself and forgets nothing
+    valid = not force_slow_decel and all(sm.valid[s] and sm.alive[s] for s in ('radarState', 'modelV2'))
+    need = self.lead_model_stop.update(allowed=allowed, v_ego=cs.vEgo, lead=sm['radarState'].leadOne if valid else None,
+                                       model_accel=model.action.desiredAcceleration, model_end_speed=model.velocity.x[-1],
+                                       now=time.monotonic() if now is None else now)
+    previous = cs.aEgo if self.lead_model_stop_previous is None else self.lead_model_stop_previous
+    uncapped = self.output_a_target
+    self.output_a_target = self.lead_model_stop_cap.apply(self.output_a_target, previous, need, GAS_OFF_JERK if previous > 0. else PREDECEL_JERK)
+    if need is not None:  # also behind a plan that slows down by itself: a speed target above the car's speed is gas, and
+      # LongControl reads the car's speed anew until the next plan is there
+      slowing = min(self.output_a_target, max(cs.aEgo, -2.), 0.)
+      self.output_v_target_now = min(self.output_v_target_now, max(0., cs.vEgo + slowing * 2 * self.dt - SPEED_MARGIN))
+    if self.output_a_target < uncapped:
+      self.coasting_target = 0.0
+      self.coasting.reset()
+      self.output_v_target_now = min(self.output_v_target_now, max(0., cs.vEgo + self.output_a_target * self.dt))
+      self.output_j_target_now = (self.output_a_target - previous) / self.dt
+      # the MPC starts its next plan from what was commanded, so it takes the car over from there
+      self.a_desired = min(self.a_desired, self.output_a_target)
 
   def apply_lead_stop_early(self, sm, carrot, reset_state, now=None):
     """Lower the final target for the last metre behind a standing lead (lead_stop_early.py), as apply_lead2_predecel

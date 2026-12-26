@@ -835,9 +835,11 @@ def test_planner_applies_it_after_the_plan_and_leaves_the_cutin_path():
   assert 'mpc_init_a = float(self.output_a_target) if self.e2e_1p0 else self.a_desired' in src
   assert 'force_slow_decel, coasting_turn_blocked, cutin_predecel_limit)' in src
   # the final output, after the signal prepare and the Bolt hook, is what the next plan eases from (CutInEarlyBrake's
-  # previous is the same final output, set on the very last line)
-  last = ast.unparse(update.body[-3])
+  # and lead_model_stop's previous are the same final output, set right after it)
+  last = ast.unparse(update.body[-4])
   assert last == 'self.lead2_predecel_previous = float(self.output_a_target) if self.lead2_predecel_live else None'
-  assert ast.unparse(update.body[-2]) == 'self.cutin_early_previous = float(self.output_a_target) if self.cutin_early_live else None'
+  assert ast.unparse(update.body[-3]) == 'self.cutin_early_previous = float(self.output_a_target) if self.cutin_early_live else None'
+  assert ast.unparse(update.body[-2]) == \
+    'self.lead_model_stop_previous = float(self.output_a_target) if self.lead_model_stop_supported else None'
   # then the 1.0 structure integrates the same final output into its own state (ACC is untouched)
   assert isinstance(update.body[-1], ast.If) and ast.unparse(update.body[-1].test) == 'self.e2e_1p0'
