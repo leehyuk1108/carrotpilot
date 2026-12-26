@@ -14,7 +14,8 @@ b1_alerts writes BOARD_HAZARD_PATH: "since", when the board first saw them lit (
 lamps only), renewed while they go on. From there the HUD keeps the board's rhythm on its own clock.
 
 Both files are on the comma. A HUD drawn on a Jetson gets TurnLamps' answer in the display snapshot
-(tools/jetlink/hud_protocol.py), as its own /dev/shm has neither.
+(tools/jetlink/hud_protocol.py), as its own /dev/shm has neither. A snapshot goes out every 0.1 s only: lamps drawn as the
+last one had them stay lit 0.4, 0.5 or 0.6 s by turns. So the rhythm goes along, and the Jetson keeps it on its own clock.
 """
 from __future__ import annotations
 
@@ -26,6 +27,8 @@ from dataclasses import replace
 OBD_STATUS_PATH = "/dev/shm/obd-control.json"
 OBD_STATUS_MAX_AGE_S = 2.0    # a flash edge goes out every 0.35-0.4 s; a request waits up to 1 s for its answer
 OBD_FLASH_ON_S = 0.4          # obd_control's BLINK_ON_S
+OBD_FLASH_OFF_S = 0.35        # obd_control's BLINK_OFF_S
+OBD_SURE_S = 0.08             # obd_control's BLINK_COMMIT_S: a flash not taken back this long before it goes on does go on
 OBD_EDGE_LATE_S = 0.35        # an edge this late: the lamps have left their rhythm (a request waits for its answer)
 OBD_STATUS_READ_S = 0.05      # the HUD draws ~10-30 frames a second: stat the file at most this often
 BOARD_HAZARD_PATH = "/dev/shm/b1-hazard.json"
@@ -112,10 +115,23 @@ class TurnLamps:
 
   def __init__(self) -> None:
     self.obd, self.board = ObdTurnReader(), BoardHazardReader()
+    self.side: str | None = None
 
   def read(self) -> tuple[str | None, bool]:
     flash = self.obd.read()
-    return flash if flash[0] is not None else self.board.read()
+    if flash[0] is None:
+      flash = self.board.read()
+    self.side = flash[0]
+    return flash
+
+  def rhythm(self) -> tuple[float, float, float, float] | None:
+    """What read() just told, for a HUD that hears of it every 0.1 s: when the lamps go on (time.monotonic, any flash), how
+    often, how long they stay lit, and how long before a flash it is certain. None: they are out of their rhythm, or off."""
+    if self.side == "hazard":
+      return self.board.since, HAZARD_BEAT_S, HAZARD_ON_S, HAZARD_BEAT_S
+    if self.side is None or self.obd.beat is None:
+      return None
+    return self.obd.beat, OBD_FLASH_ON_S + OBD_FLASH_OFF_S, OBD_FLASH_ON_S, OBD_SURE_S
 
 
 def with_obd_turn(state, side: str | None, lit: bool):

@@ -188,3 +188,41 @@ def test_the_dongles_flash_comes_before_the_boards():
   assert lamps.read() == ("left", False)
   lamps.obd.read = lambda: (None, False)
   assert lamps.read() == ("hazard", True)
+
+
+# --- the rhythm a HUD on a Jetson is told ------------------------------------------------------------------------------
+def test_a_jetson_is_told_the_rhythm_only_while_the_lamps_keep_it(tmp_path):
+  assert (ct.OBD_FLASH_ON_S, ct.OBD_FLASH_OFF_S, ct.OBD_SURE_S) == (oc.BLINK_ON_S, oc.BLINK_OFF_S, oc.BLINK_COMMIT_S)
+  c, lamps = Clock(), ct.TurnLamps()
+  lamps.obd, obd_path, _ = reader(tmp_path)
+  lamps.obd.mono = lambda: c.mono
+  hazard = str(tmp_path / "b1-hazard.json")
+  lamps.board = ct.BoardHazardReader(hazard, lambda: c.mono)
+
+  def look():
+    c.mono += OBD_STATUS_READ_S
+    return lamps.read(), lamps.rhythm()
+  assert look() == ((None, False), None)
+  told = b1.HazardTold(hazard)
+  told.update(c.mono, c.mono)
+  (side, lit), rhythm = look()
+  assert (side, lit) == ("hazard", True) and rhythm == (told.since, ct.HAZARD_BEAT_S, ct.HAZARD_ON_S, ct.HAZARD_BEAT_S)
+  write(obd_path, c, turn="left", flash=True, beat=c.mono)   # the dongle's flash comes first
+  (side, lit), rhythm = look()
+  assert (side, lit) == ("left", True) and rhythm[1:] == (0.75, 0.4, 0.08) and (c.mono - rhythm[0]) % rhythm[1] < rhythm[2]
+  write(obd_path, c, turn="left", flash=False)   # out of its rhythm: no beat
+  assert look() == (("left", False), None)
+  write(obd_path, c, turn=None, flash=False)
+  assert look()[1][0] == told.since
+  told.update(c.mono, None)
+  assert look() == ((None, False), None)
+
+
+def test_no_rhythm_of_hazards_nobody_renews(tmp_path):
+  c, lamps = Clock(), ct.TurnLamps()
+  lamps.obd, lamps.board = reader(tmp_path)[0], ct.BoardHazardReader(str(tmp_path / "b1-hazard.json"), lambda: c.mono)
+  b1.HazardTold(lamps.board.path).update(c.mono, c.mono)
+  assert lamps.read() == ("hazard", True) and lamps.rhythm() is not None
+  c.mono += ct.BOARD_HAZARD_MAX_AGE_S + 0.01
+  assert lamps.read() == (None, False)
+  assert lamps.rhythm() is None

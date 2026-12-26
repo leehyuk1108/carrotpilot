@@ -275,7 +275,7 @@ class SnapshotBuilder:
               'valid': self.sm.valid, 'alive': self.sm.alive, 'cameras': self.camera_previews()}
     record['phone_media'] = self.phone_encoder.encode(self.phone_media.read())
     rear = self.rear.read()
-    record.update(turn=self.lamps.read(), rear=None if rear is None else [rear.distance_m, rear.zones])
+    record.update(turn=self.lamps.read(), turn_rhythm=self.lamps.rhythm(), rear=None if rear is None else [rear.distance_m, rear.zones])
     self.extend(record)
     data = json.dumps(record, separators=(',', ':')).encode()
     if len(data) > self.limit:

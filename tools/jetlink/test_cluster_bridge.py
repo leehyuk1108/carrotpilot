@@ -131,13 +131,13 @@ def test_actual_snapshot_builder_keeps_cereal_and_navigation_media(monkeypatch):
   builder.camera_previews = lambda: {'road': 'a' * (96 * 1024)}
   builder.phone_media = SimpleNamespace(read=lambda: media())
   builder.phone_encoder = wire.PhoneMediaEncoder()
-  builder.lamps = SimpleNamespace(read=lambda: ("left", True))
+  builder.lamps = SimpleNamespace(read=lambda: ("left", True), rhythm=lambda: (9.9, .75, .4, .08))
   builder.rear = SimpleNamespace(read=lambda: HudRearPark(.28, (1, 2, 0, 0)))
   packet = builder.packet()
   record = json.loads(packet)
   assert len(packet) <= 96 * 1024 and record['events'] == builder.cached
   assert record['cameras'] == {} and record['phone_media']['metadata']['title'] == media().title
-  assert record['turn'] == ['left', True] and record['rear'] == [.28, [1, 2, 0, 0]]
+  assert record['turn'] == ['left', True] and record['rear'] == [.28, [1, 2, 0, 0]] and record['turn_rhythm'] == [9.9, .75, .4, .08]
   assert 'media_socket.recv' in Path(wire.__file__).read_text()
 
 
@@ -155,6 +155,72 @@ def test_what_only_the_comma_can_read_reaches_the_panel(monkeypatch):
   assert lamps.read() == (None, False) and rear.read() == HudRearPark(None, (0, 0, 0, 0))
   now[0] = None
   assert rear.read() is None
+
+
+def panel_flashes(monkeypatch, status, seconds, seed):
+  """The panel's (time, lit) edges, 30 frames a second, by the comma's clock. status(t): what the comma's files say (turn, rhythm).
+  Snapshots leave every 0.1 s and a little more, and take 5 to 40 ms. The Jetson's clock is another one."""
+  import random
+  r, ahead = random.Random(seed), 1234.5
+  sent, t = [], 100. + r.random() * .1
+  while t < 100. + seconds:
+    side, lit, rhythm = status(t)
+    sent.append((t + r.uniform(.005, .04), json.loads(json.dumps({'version': 1, 'sent': t, 'turn': (side, lit), 'turn_rhythm': rhythm}))))
+    t += .1 + r.uniform(0., .02)
+  now = [0.]
+  monkeypatch.setattr(hud.time, 'monotonic', lambda: now[0] + ahead)
+  monkeypatch.setattr(hud, 'read_snapshot', lambda: next(((at + ahead, value) for at, value in reversed(sent) if at <= now[0]), None))
+  lamps, edges, last = hud.RemoteTurnLamps(), [], False
+  for frame in range(int(seconds * 30)):
+    now[0] = 100. + frame / 30
+    side, lit = lamps.read()
+    assert side is not None or not lit
+    if lit != last:
+      edges.append((now[0], lit))
+      last = lit
+  return edges
+
+
+@pytest.mark.parametrize('seed', range(12))
+def test_the_panel_keeps_the_reversing_hazards_rhythm(monkeypatch, seed):
+  """Drawn as each snapshot had them, a third of the flashes came 0.1 s early or late (2026-12-26, the owner saw them stutter)."""
+  since = 100.33
+  edges = panel_flashes(monkeypatch, lambda t: ('hazard', (t - since) % .8 < .5, (since, .8, .5, .8)) if t >= since else (None, False, None), 40., seed)
+  assert len(edges) > 90
+  on = [t for t, lit in edges if lit][1:]   # the first one waits for the snapshot that tells of it
+  off = [t for t, lit in edges if not lit][1:]
+  assert all(abs((t - since + .4) % .8 - .4) < .07 for t in on)
+  assert all(abs(b - a - .8) < .04 for a, b in zip(on[1:], on[2:], strict=False))
+  assert all(abs(b - a - .5) < .04 for a, b in zip(on[1:], off[1:], strict=False))
+
+
+@pytest.mark.parametrize('seed', range(40))
+def test_the_panel_ends_a_lane_change_without_one_more_blink(monkeypatch, seed):
+  """The dongle's flashes: the comma knows of the next one 0.08 s ahead. The last one is whole and nothing blinks up after it."""
+  first, count, on = 100.4, 4 + seed % 3, .4
+  over = first + count * .75 - (.08 + (seed % 7) * .04)   # the hold ends in the dark before a flash that never comes
+
+  def status(t):
+    if not first - .05 <= t < over:
+      return None, False, None
+    lit = 0 <= (t - first) % .75 < on and t >= first
+    beat = first + max(0, int((t - first) // .75) + (0 if lit else 1)) * .75 if t >= first else first
+    return 'left', lit, (beat, .75, on, .08)
+  edges = panel_flashes(monkeypatch, status, 8., seed)
+  ons, offs = [t for t, lit in edges if lit], [t for t, lit in edges if not lit]
+  assert len(ons) == len(offs) == count
+  assert all(-.001 <= t - (first + n * .75) < .11 for n, t in enumerate(ons)), "never ahead of the comma's word"
+  assert all(-.001 <= t - (first + n * .75 + on) < .08 for n, t in enumerate(offs))
+
+
+def test_lamps_out_of_their_rhythm_are_drawn_as_told(monkeypatch):
+  """An edge that waits for the dongle's answer, and a comma from before the rhythm was sent."""
+  now = [{'version': 1, 'sent': 5., 'turn': ('left', True), 'turn_rhythm': None}]
+  monkeypatch.setattr(hud, 'read_snapshot', lambda: (10., now[0]))
+  lamps = hud.RemoteTurnLamps()
+  assert lamps.read() == ('left', True)
+  now[0] = {'version': 1, 'sent': 5., 'turn': ('left', False)}
+  assert lamps.read() == ('left', False) and lamps.shift is None
 
 
 def test_every_comma_file_the_cluster_reads_is_replaced_on_the_jetson():

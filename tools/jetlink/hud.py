@@ -133,11 +133,29 @@ class RemoteSubMaster:
 
 
 class RemoteTurnLamps:
-  """cluster_obd_turn.TurnLamps as the comma read it. The comma judges its age by its own clock."""
+  """cluster_obd_turn.TurnLamps as the comma read it. The comma judges its age by its own clock. A snapshot comes every 0.1 s
+  and a little late or early, so while the lamps keep a rhythm it is kept here: every flash is as long as the car's."""
+  LATE = .3  # s a snapshot may take longer than the fastest one. More: the clocks are not those of before
+
+  def __init__(self):
+    self.shift = None  # this clock less the comma's, by the snapshot that came fastest since the lamps began to flash
+
   def read(self):
     snapshot = read_snapshot()
-    side, lit = (snapshot[1].get('turn') if snapshot else None) or (None, False)
-    return side, bool(lit)
+    received, value = snapshot or (0., {})
+    side, lit = value.get('turn') or (None, False)
+    rhythm = value.get('turn_rhythm')  # None from a comma of before too
+    if side is None or rhythm is None:
+      self.shift = None
+      return side, bool(lit)
+    shift = received - value['sent']
+    if self.shift is None or not self.shift <= shift <= self.shift + self.LATE:
+      self.shift = shift
+    since, beat, on, sure = rhythm
+    now = time.monotonic() - self.shift
+    into = (now - since) % beat
+    # The end of a hold is known only so long before the next flash: no lamp that blinks up once more after it
+    return side, into < on and value['sent'] >= now - into - sure
 
 
 class RemoteRearPark:
