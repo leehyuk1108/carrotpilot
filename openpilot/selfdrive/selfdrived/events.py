@@ -117,8 +117,8 @@ class Events:
     if callback_args is None:
       callback_args = []
 
-    # Whether the car stood since it got too slow to steer. Also while pre-enabled, before any warning is made.
-    if EventName.belowSteerSpeed not in self.events or not {ET.WARNING, ET.PRE_ENABLE} & set(event_types):
+    # Whether the car stood since it got too slow to steer. Also from enabling on, before any warning is made.
+    if EventName.belowSteerSpeed not in self.events or not {ET.WARNING, ET.PRE_ENABLE, ET.ENABLE} & set(event_types):
       self._slow_steer_stopped = False
     elif callback_args and callback_args[1].standstill:
       self._slow_steer_stopped = True

@@ -81,6 +81,14 @@ def test_silent_after_enabling_with_the_brake_held(still_after):
   assert all(shown and not sound for shown, sound in drive.run(1, SLOW))
 
 
+def test_silent_when_the_car_moves_right_after_the_frame_that_enabled_it():
+  drive = Drive(State.disabled)
+  drive.run(0.01, SLOW, True, EventName.preEnableStandstill, EventName.buttonEnable)
+  assert drive.machine.state == State.preEnabled
+  shown = [sound for shown, sound in drive.run(3, SLOW) if shown]
+  assert shown and not any(shown)
+
+
 def test_a_stop_while_disengaged_does_not_silence_the_first_notice():
   drive = Drive(State.disabled)
   drive.run(2, SLOW, True)
