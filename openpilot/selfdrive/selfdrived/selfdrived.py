@@ -24,7 +24,7 @@ from openpilot.selfdrive.selfdrived.events import Events, ET, EmptyAlert
 from openpilot.selfdrive.selfdrived.always_lateral_notice import always_lateral_change
 from openpilot.selfdrive.selfdrived.brake_response_alert import BrakeResponseAlert
 from openpilot.selfdrive.selfdrived.fast_car_warning import FAST_CAR_DEFAULT_KPH, blind_spot_alerts, fast_car_side
-from openpilot.selfdrive.selfdrived.low_speed_lane_alert import LowSpeedLaneAlert, line_gaps
+from openpilot.selfdrive.selfdrived.low_speed_lane_alert import LowSpeedLaneAlert, gaps_ahead, line_gaps, wheel_curvature
 from openpilot.selfdrive.selfdrived.pass_advisory import PassAdvisory
 from openpilot.selfdrive.selfdrived.stop_depart_notice import StopDepartNotice, read_stop_depart_mode
 from openpilot.selfdrive.selfdrived.helpers import ExcessiveActuationCheck
@@ -465,7 +465,7 @@ class SelfdriveD:
     for name in blind_spot_alerts(self.sm['modelV2'].meta.laneChangeBsmAbort, fast_car[0] if fast_car else None):
       self.events.add(getattr(EventName, name))
 
-    # Below the minimum steering speed openpilot does not steer: hands off the wheel and close to a lane line, warn
+    # Below the minimum steering speed openpilot does not steer: hands off the wheel and drifting over a lane line, warn
     # (user request 2026-12-16; low_speed_lane_alert.py). Alert only.
     md = self.sm['modelV2']
     now = self.car_state_time_s if REPLAY else time.monotonic()
@@ -479,7 +479,8 @@ class SelfdriveD:
         steering_pressed=bool(CS.steeringPressed),
         model_ok=self.sm.valid['modelV2'] and self.sm.alive['modelV2'] and self.sm.recv_frame['modelV2'] > 0,
         model_age=now - self.sm.logMonoTime['modelV2'] * 1e-9,
-        gaps=line_gaps(md.laneLines, md.laneLineProbs)):
+        gaps=line_gaps(md.laneLines, md.laneLineProbs), a_ego=float(CS.aEgo),
+        ahead=lambda distance: gaps_ahead(md.laneLines, md.laneLineStds, distance, wheel_curvature(self.CP, CS, self.sm))):
       self.events.add(EventName.lowSpeedLaneDeparture)
 
     # The friction brake is asked for and the car does not slow down: tell the driver to brake (user request 2026-12-22;

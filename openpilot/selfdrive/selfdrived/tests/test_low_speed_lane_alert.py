@@ -1,5 +1,6 @@
 """lowSpeedLaneDeparture (user request 2026-12-16): below the minimum steering speed openpilot does not steer; hands off
 the wheel and close to a lane line, selfdrived warns with sound. Alert only."""
+import math
 from types import SimpleNamespace
 
 import pytest
@@ -7,7 +8,7 @@ import pytest
 from openpilot.cereal import car, log
 from openpilot.selfdrive.selfdrived import low_speed_lane_alert as m
 from openpilot.selfdrive.selfdrived.events import EVENTS, ET, Priority
-from openpilot.selfdrive.selfdrived.low_speed_lane_alert import LowSpeedLaneAlert, line_gaps
+from openpilot.selfdrive.selfdrived.low_speed_lane_alert import LowSpeedLaneAlert, gaps_ahead, line_gaps, wheel_curvature
 
 EventName = log.OnroadEvent.EventName
 AudibleAlert = car.CarControl.HUDControl.AudibleAlert
@@ -15,13 +16,15 @@ VisualAlert = car.CarControl.HUDControl.VisualAlert
 TRAVERSE_MIN = 10 / 3.6
 NEAR = (-0.05, 0.4)     # the left line 5 cm inside the threshold
 FAR = (0.4, 0.4)
+TRAVERSE = SimpleNamespace(steerRatio=17.9, wheelbase=3.07)
 
 
 def frame(**kw):
   args = {'lat_expected': True, 'lat_active': False, 'v_ego': 7 / 3.6, 'min_steer_speed': TRAVERSE_MIN,
           'standstill': False, 'drive': True, 'blinker': False, 'lane_change': False, 'steering_pressed': False,
-          'model_ok': True, 'model_age': 0.02, 'gaps': NEAR}
+          'model_ok': True, 'model_age': 0.02, 'gaps': NEAR, 'a_ego': 0.0}
   args.update(kw)
+  args.setdefault('ahead', lambda _distance: tuple(None if gap is None else gap - 0.2 for gap in args['gaps']))  # drifting
   return args
 
 
@@ -94,9 +97,10 @@ def test_minimum_on_time_unless_the_driver_steers():
   assert len(run(a, 100.0, 100.32)) == 1
   on = run(a, 100.32, 102.5, gaps=FAR)          # the line moved away at once: still shown to 1.5 s
   assert on[-1] == at(101.8)
-  a = warm(LowSpeedLaneAlert())
-  run(a, 100.0, 100.32)
-  assert a.update(100.4, **frame(steering_pressed=True)) is False   # the driver steers: it ends at once
+  for kw in ({'steering_pressed': True}, {'standstill': True}):     # the driver steers, or the car stands: at once
+    a = warm(LowSpeedLaneAlert())
+    run(a, 100.0, 100.32)
+    assert a.update(100.4, **frame(**kw)) is False
 
 
 def test_a_one_frame_dropout_of_the_near_line_does_not_re_arm():
@@ -176,6 +180,91 @@ def test_line_gaps_from_the_car_s_centre_with_the_stock_ldw_camera_offset():
   assert line_gaps([], []) == (None, None)
 
 
+class Drive:
+  """A straight 3 m lane, and the car in it with the wheel held: what the model would see and what the alert makes of it."""
+  def __init__(self, y, heading_deg, kph, a=0.0, angle=0.0, std=0.1, width=3.0):
+    # y: right of the lane's centre, heading_deg: to the right
+    self.y, self.heading, self.v, self.a = y, math.radians(heading_deg), kph / 3.6, a
+    self.angle, self.std, self.width = angle, std, width
+    self.curvature = wheel_curvature(TRAVERSE, SimpleNamespace(steeringAngleDeg=angle), self.sm(0.0))
+
+  @staticmethod
+  def sm(offset, valid=True):
+    return type('SM', (dict,), {'valid': {'liveParameters': valid}})(liveParameters=SimpleNamespace(angleOffsetDeg=offset))
+
+  def model(self):
+    x = [192 * (i / 32) ** 2 for i in range(33)]
+    ll = [SimpleNamespace(x=x, y=[side * self.width / 2 - self.y - math.tan(self.heading) * d for d in x]) for side in (-3, -1, 1, 3)]
+    for line in ll:
+      line.y = [y - m.CAMERA_OFFSET for y in line.y]   # the camera sits 4 cm right of the car's centre
+    return ll
+
+  def drive(self, seconds, alert=None, steer_kph=10.0):
+    """(first warning, body over the line's inner edge), in seconds, None for never."""
+    alert, warned, touched, gaps, ll = warm(alert or LowSpeedLaneAlert()), None, None, None, None
+    for i in range(round(seconds * 100)):
+      if i % 5 == 0:
+        ll = self.model()
+        gaps = line_gaps(ll, [0.9] * 4)
+      on = alert.update(100.0 + i / 100, **frame(
+        v_ego=self.v, a_ego=self.a, standstill=self.v == 0, lat_active=self.v * 3.6 >= steer_kph, gaps=gaps,
+        ahead=lambda distance, ll=ll: gaps_ahead(ll, [self.std] * 4, distance, self.curvature)))
+      warned = i / 100 if on and warned is None else warned
+      touched = i / 100 if touched is None and abs(self.y) + 1.0 > self.width / 2 - 0.075 else touched
+      self.heading -= self.curvature * self.v / 100
+      self.y += math.sin(self.heading) * self.v / 100
+      self.v = max(0.0, self.v + self.a / 100)
+    return warned, touched
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+@pytest.mark.parametrize('kph', [4, 6, 9])
+@pytest.mark.parametrize('heading', [0.7, 1.5, 3.0])
+def test_a_car_that_drifts_over_a_line_is_warned_before_it_gets_there(side, kph, heading):
+  warned, touched = Drive(side * 0.1, side * heading, kph).drive(40)
+  assert touched is not None and warned is not None and warned < touched
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+def test_a_wheel_left_turned_is_warned_about_as_well(side):
+  warned, touched = Drive(side * 0.1, 0.0, 6, angle=-side * 12).drive(20)
+  assert warned is not None and warned < touched
+  assert Drive(side * 0.38, 0.0, 6, angle=side * 12).drive(5)[0] is None   # turned away from the line next to it
+
+
+@pytest.mark.parametrize('y', [-0.4, -0.37, 0.37, 0.4])
+@pytest.mark.parametrize('heading', [-0.2, 0.0, 0.2])
+@pytest.mark.parametrize('kph,a', [(13, -2.6), (13, -1.0), (13, -0.5), (3, 1.0), (3, 0.5), (0, 0.3)])
+def test_a_car_beside_a_line_that_stops_or_pulls_away_is_not_warned(y, heading, kph, a):
+  # user report 2026-12-26: it rang while stopping and on pulling away with no line coming closer
+  assert Drive(y, heading, kph, a).drive(8)[0] is None
+
+
+def test_the_stop_of_12_25_that_rang():
+  """00000353 segment 67: 13 to 3 km/h at -2.6 m/s2 left in the lane, the line 1.05-1.10 m away and no closer ahead."""
+  x = [0, 3, 12, 27, 48]
+  for kph, left in ((11.5, (-1.07, -1.08, -1.09, -1.09, -1.10)), (9.5, (-1.06, -1.06, -1.08, -1.11, -1.20)),
+                    (7.4, (-1.08, -1.08, -1.11, -1.17, -1.28)), (5.6, (-1.09, -1.09, -1.11, -1.19, -1.36))):
+    ll = [SimpleNamespace(x=x, y=left)] * 2 + [SimpleNamespace(x=x, y=[1.78] * 5)] * 2
+    a = warm(LowSpeedLaneAlert())
+    curvature = wheel_curvature(TRAVERSE, SimpleNamespace(steeringAngleDeg=-2.0), Drive.sm(0.0))
+    assert line_gaps(ll, [0.8] * 4)[0] < 0
+    assert run(a, 100.0, 101.0, v_ego=kph / 3.6, a_ego=-2.6, gaps=line_gaps(ll, [0.8] * 4),
+               ahead=lambda distance, ll=ll, k=curvature: gaps_ahead(ll, [0.12] * 4, distance, k)) == []
+
+
+def test_a_line_the_model_is_not_sure_of_does_not_count():
+  assert Drive(0.1, 1.5, 6, std=0.31).drive(20)[0] is None
+  assert gaps_ahead([], [], 3.0, 0.0) == (None, None)
+
+
+def test_wheel_curvature_is_left_positive_and_without_the_learned_offset():
+  cs = SimpleNamespace(steeringAngleDeg=10.0)
+  assert wheel_curvature(TRAVERSE, cs, Drive.sm(0.0)) == pytest.approx(math.radians(10) / (17.9 * 3.07))
+  assert wheel_curvature(TRAVERSE, cs, Drive.sm(10.0)) == 0.0
+  assert wheel_curvature(TRAVERSE, cs, Drive.sm(10.0, valid=False)) > 0.0
+
+
 def test_event_is_a_permanent_take_the_wheel_warning_with_sound():
   assert set(EVENTS[EventName.lowSpeedLaneDeparture]) == {ET.PERMANENT}
   alert = EVENTS[EventName.lowSpeedLaneDeparture][ET.PERMANENT]
@@ -191,5 +280,6 @@ def test_selfdrived_feeds_it_from_carcontrol_and_the_model():
   block = src[src.index('self.low_speed_lane.update('):src.index('self.events.add(EventName.lowSpeedLaneDeparture)')]
   for part in ("(self.active or CS.alwaysLateral) and CS.latEnabled", "self.sm['carControl'].latActive",
                "self.CP.minSteerSpeed", "CS.steeringPressed", "line_gaps(md.laneLines, md.laneLineProbs)",
-               "self.sm.valid['modelV2'] and self.sm.alive['modelV2']", "model_age=now - self.sm.logMonoTime['modelV2']"):
+               "self.sm.valid['modelV2'] and self.sm.alive['modelV2']", "model_age=now - self.sm.logMonoTime['modelV2']",
+               "a_ego=float(CS.aEgo)", "gaps_ahead(md.laneLines, md.laneLineStds, distance, wheel_curvature(self.CP, CS, self.sm))"):
     assert part in block, part
