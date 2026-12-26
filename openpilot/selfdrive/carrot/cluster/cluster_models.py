@@ -470,6 +470,7 @@ class HudLaunchInput:
     lateral_g: float | None = None   # + turning right
     gear: int = 0            # 1 to 9, 0 when the car does not tell
     gear_told: int = 0       # and the one its transmission was told to go to
+    engaged: bool = False    # selfdriveState.enabled: cruise_display_state is "off" while no speed is set
 
 
 @dataclass(frozen=True, slots=True)

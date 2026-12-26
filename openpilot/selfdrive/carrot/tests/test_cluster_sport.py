@@ -310,6 +310,9 @@ def test_the_commas_own_stamp_is_used_on_a_jetson():
   assert source._with_launch(base_state()).launch.lateral_g == pytest.approx(1.0 / SP.G)
   source.sm.alive = {"livePose": False}
   assert source._with_launch(base_state()).launch.lateral_g is None, "an old one says nothing about now"
+  assert not source._with_launch(base_state()).launch.engaged
+  source.parser.selfdrive_enabled = True
+  assert source._with_launch(base_state(cruise_display_state="off")).launch.engaged, "also with no speed set"
   source.sm.generations = {"carState": 4_000_000_000}
   assert source._with_launch(base_state()).launch.t_s == 4.0
   source.sm.valid = {"carState": False}
@@ -326,13 +329,14 @@ class Show:
   def __init__(self):
     self.anim, self.now, self.view = SP.SportAnimator(), 10.0, None
 
-  def to(self, end, speed=0.0, gas=0.0, brake=False, metric=True, lateral=0.0, gears=(1, 1), rpm=3500.0, **changes):
+  def to(self, end, speed=0.0, gas=0.0, brake=False, metric=True, lateral=0.0, gears=(1, 1), rpm=3500.0, engaged=False,
+         **changes):
     while self.now + 1 / 30 <= 10.0 + end + 1e-9:
       self.now += 1 / 30
       t = math.floor((self.now - 10.0) * 20.0 + 1e-6) / 20.0
       v, b = speed(t) if callable(speed) else speed, brake(t) if callable(brake) else brake
       state = base_state(**{"gear_text": "D", "vehicle_info": HudVehicleInfo(engine_rpm=rpm), **changes})
-      reading = HudLaunchInput(t, v, v == 0.0, gas > 0.03, b, gas, lateral, *gears)
+      reading = HudLaunchInput(t, v, v == 0.0, gas > 0.03, b, gas, lateral, *gears, engaged)
       self.view = self.anim.update(replace(state, launch=reading), self.now, metric)
     return self.view
 
@@ -410,15 +414,15 @@ def test_engaging_openpilot_brings_the_driving_layout_back_at_once(end, phase):
   view = show.to(end, **moves) if end > 2.0 else show.view
   assert (view.phase, view.progress) == (phase, 1.0)
   assert show.to(end + 0.5, **moves, lfa_active=True).progress == 1.0, "steering alone is not engaged"
-  view = show.to(end + 0.5 + SP.SPORT_S + 0.1, **moves, cruise_display_state="engaged")
+  view = show.to(end + 0.5 + SP.SPORT_S + 0.1, **moves, engaged=True)
   assert view.progress == 0.0 and show.anim.timer.phase == SP.OFF
   assert show.to(end + 3.0, **moves).progress == 0.0, "and it does not come back with the accelerator still down"
 
 
 def test_it_does_not_come_up_while_openpilot_drives():
   show = Show()
-  show.to(2.0, brake=True, cruise_display_state="engaged")
-  assert show.to(6.0, speed=steady(4.0, 2.0), gas=1.0, cruise_display_state="engaged").progress == 0.0
+  show.to(2.0, brake=True, engaged=True)
+  assert show.to(6.0, speed=steady(4.0, 2.0), gas=1.0, engaged=True).progress == 0.0
 
 
 def test_the_g_meter_is_round():

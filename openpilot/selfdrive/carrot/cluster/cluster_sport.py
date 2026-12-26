@@ -77,7 +77,7 @@ def lateral_g(pose, speed: float) -> float | None:
   return rate.z * speed / G
 
 
-def launch_input(car_state, t_s: float, brand: str, pose=None) -> HudLaunchInput | None:
+def launch_input(car_state, t_s: float, brand: str, pose=None, op_engaged: bool = False) -> HudLaunchInput | None:
   """From a carState and the time it was stamped; pose is the livePose at hand."""
   try:
     wheels = car_state.wheelSpeeds
@@ -88,7 +88,7 @@ def launch_input(car_state, t_s: float, brand: str, pose=None) -> HudLaunchInput
     engaged, told = (gear.engaged, gear.commanded) if gear is not None and gear.valid else (0, 0)
     return HudLaunchInput(t_s, max(0.0, speed), bool(car_state.standstill), bool(car_state.gasPressed),
                           bool(car_state.brakePressed), gas_fraction(car_state.gas, brand), lateral_g(pose, speed),
-                          engaged, told)
+                          engaged, told, op_engaged)
   except (AttributeError, TypeError, ValueError):
     return None
 
@@ -161,11 +161,11 @@ class LaunchTimer:
     """When the run began, or the start that may still turn into one."""
     return self._start
 
-  def update(self, reading: HudLaunchInput | None, gear: str, now: float, goals: Goals = METRIC, engaged: bool = False) -> None:
+  def update(self, reading: HudLaunchInput | None, gear: str, now: float, goals: Goals = METRIC) -> None:
     if goals is not self._goals:    # the units were changed: what was timed is not to these goals
       self._goals = goals
       self._clear()
-    if engaged or gear in ("P", "R", "N"):
+    if gear in ("P", "R", "N") or (reading is not None and reading.engaged):
       self._clear()
       return
     prev = self._prev
@@ -419,7 +419,7 @@ class SportAnimator:
     dt = 0.0 if self._last is None else min(L3.MAX_DT_S, max(0.0, now - self._last))
     self._last = now
     timer, goals, reading = self.timer, METRIC if is_metric else IMPERIAL, state.launch
-    timer.update(reading, RV.gear_slot(state), now, goals, state.cruise_display_state == "engaged")
+    timer.update(reading, RV.gear_slot(state), now, goals)
     self.meter.update(reading, now, dt)
     self._keep_peak(timer)
     self._engine(state, reading, now, dt)
