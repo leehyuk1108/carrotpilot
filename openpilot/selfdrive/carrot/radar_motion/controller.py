@@ -1044,15 +1044,16 @@ class DPathRadarController:
     self.lead_dynamics.update(points, time_s - radar_to_model_time_s)
     front_kinematic_matches = self.front_kinematic_associator.update(points)
     # Tracks no lead, cut-in or center list may use (vision_gate.py); empty on every other car. The side lists keep
-    # them: those answer whether a lane is free. leadOne may use the turned ones: it waits 0.25 s for a track by itself.
+    # them: those answer whether a lane is free. leadOne may use the turned ones where it needs no camera: there it waits
+    # 0.25 s for a track by itself. With the camera it takes one at once, up to 15 m from the car the camera sees.
     unseen, turned = (
       self.vision_gate.update(time_s, time_s - radar_to_model_time_s, points, model, path)
       if radar_speed_fault is not None else (frozenset(), frozenset())
     )
+    unseen |= turned
     primary_points = points if not unseen else tuple(
       point for point in points if (point.source, point.track_id) not in unseen
     )
-    unseen |= turned
     if self.lead_two_tracker.active_identity is not None and self.lead_two_tracker.active_identity[:2] in unseen:
       self.lead_two_tracker.reset()
 
@@ -1066,6 +1067,7 @@ class DPathRadarController:
       time_s=time_s,
       enable_radar_tracks=self.enable_radar_tracks,
       yaw_rate_rad_s=yaw_rate_rad_s,
+      radar_only_points=tuple(point for point in points if (point.source, point.track_id) in turned),
     )
     vision = self.primary_matcher.vision_fallback
     if self.enable_radar_tracks in (-1, 0):

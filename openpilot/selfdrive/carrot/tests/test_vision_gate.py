@@ -42,7 +42,7 @@ def test_a_barrier_the_camera_never_sees_is_not_a_lead():
   assert not any(out.leads_cutin or out.lead_cutin_risk or out.leads_center for out in after)
 
 
-@pytest.mark.parametrize("track", [
+WALLS = [
   # 000000fd--5836e54c59 (2026-12-26), the fault begun at 82 km/h: a wall on the right, the two hardest slowdowns (-2.6 and
   # -2.2 m/s^2). It goes away from us, turns and is gone after 0.15 s of closing at 1.5 m/s or more. (dRel, yRel, vRel)
   [(10.75, -2.92, 8.5), (11.38, -2.92, 8.25), (11.88, -2.87, 8.12), (12.25, -2.57, 6.62), (12.5, -2.3, 5.88),
@@ -53,7 +53,10 @@ def test_a_barrier_the_camera_never_sees_is_not_a_lead():
   [(9.62, -2.67, 4.25), (10, -2.69, 3.88), (10.25, -2.67, 3.5), (10.25, -2.61, 3.12), (10.38, -2.31, 2.25),
    (10.5, -2.25, 1.75), (10.62, -2.19, 1.38), (10.62, -2.12, 0.88), (10.75, -2.1, 0.38), (10.75, -2.03, 0),
    (10.75, -1.98, -0.5), (10.62, -1.91, -1), (10.62, -1.87, -1.38), (10.5, -1.8, -1.88), (10.38, -1.76, -2.38)],
-])
+]
+
+
+@pytest.mark.parametrize("track", WALLS)
 def test_a_wall_that_closes_only_just_before_it_vanishes_is_not_a_lead(track):
   def wall(t):
     i = round(t / DT) - 20
@@ -61,6 +64,20 @@ def test_a_wall_that_closes_only_just_before_it_vanishes_is_not_a_lead(track):
   before, after = (drive(wall, empty_road, fault=f, v_ego=22.0) for f in (False, True))
   assert radar_leads(before)
   assert not radar_leads(after) and not any(out.leads_cutin or out.lead_cutin_risk or out.leads_center for out in after)
+
+
+@pytest.mark.parametrize("prob, distance", [(0.45, 15.0), (0.95, 24.0)])
+def test_the_camera_does_not_vouch_for_such_a_wall_with_another_car(prob, distance):
+  # Codex review 12-26: leadOne takes a track at once if the camera sees a car within 15 m of it, or is not sure of one.
+  def wall(t):
+    i = round(t / DT) - 20
+    return [Point(7, *WALLS[1][i][:2], v_rel=WALLS[1][i][2], trackState=2)] if 0 <= i < len(WALLS[1]) else []
+
+  def far_car(_):
+    return model_with_lead(distance, 0.0, 24.0, probability=prob)
+  before, after = (drive(wall, far_car, fault=f, v_ego=22.0) for f in (False, True))
+  assert radar_leads(before)
+  assert not radar_leads(after)
 
 
 def test_the_side_lists_keep_it():

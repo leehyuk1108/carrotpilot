@@ -18,8 +18,9 @@ replayed; "seen" is leadsV3 at 0.5 or more near the track, from 3 s before to 3 
 With it held at a driving speed there are fewer (67 min in 000000fd and 14 older drives): 34 leads were never seen and 6 are
 left, among them a real car we closed on at 5 m/s. In 000000fd 5 slowdowns below -0.5 m/s^2 are all gone. The two hardest
 came from tracks that had moved away at 4-8 m/s, turned within a second and closed at 1.5-2.4 m/s for 0.15 s before they were
-gone, as leadTwo and cut-ins. leadOne waits 0.25 s for a track by itself. So a track that turned as fast as that may only be
-leadOne until it has closed for longer: a real car that brakes that hard is not followed later for it (Codex review 2026-12-26).
+gone, as leadTwo and cut-ins. leadOne waits 0.25 s for a track by itself unless the camera sees something ahead. So a track
+that turned as fast as that may only be leadOne, and only after that wait, until it has closed for longer: a real car that
+brakes that hard is not followed later for it (Codex reviews 2026-12-26).
 So a track counts while it is closing, and for as long as the radar has it once it is known to be a real car: the camera
 has seen a car about there, it has closed for a while, it has come 3 m nearer, or it has been in the middle of our lane for
 2 s. Without the "as long as" a car we braked for would be dropped as soon as the braking worked. When the fault begins on
@@ -27,7 +28,8 @@ the road, the cars the radar already had stay known. What is left is a real car
 that the camera does not see and that keeps its distance or closes slowly: it is followed later than before, and if it
 brakes hard then ours may not stop in time (simulated: 90 km/h, 12 m, seen 1.3 s late, 3 m/s^2: 2 m left before, 0 now).
 A cut-in that brakes like those walls turned and that the camera does not see is followed 0.3 s later than before 2026-12-26
-(simulated at 6-7 m/s^2: up to 1.5 m less left; nothing changes below 5 m/s^2 or for a car ahead of us).
+(simulated at 6-7 m/s^2: up to 1.5 m less left; also at 4.5 m/s^2 while we speed up). A car ahead of us is not,
+except by 0.25 s when the camera sees only another one beyond it (up to 0.6 m less left).
 In 114 min without the fault the camera missed none of the 58 cars right ahead within 30 m for more than 1 s. That is the
 price in this state, and it ends with the next ignition cycle.
 """
@@ -122,7 +124,7 @@ class VisionGate:
              path: tuple[tuple[float, float], ...]) -> tuple[frozenset[Identity], frozenset[Identity]]:
     """Every frame, also one without a path, so no track is forgotten that the radar still has. The points are moved to
     time_s; measured_s is when the radar sent them, the same again when a frame comes before the next measurement.
-    Returns the tracks that are no lead at all and those that may only be leadOne."""
+    Returns the tracks that are no lead at all and those that may only be leadOne, by the radar alone."""
     cars = _vision_cars(model)
     unseen, turned = set(), set()
     for point in points:

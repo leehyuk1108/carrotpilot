@@ -3808,7 +3808,9 @@ class VisionRadarMatcher:
     prefer_primary_stationary: bool = False,
     yaw_rate_rad_s: float = 0.0,
     allowed_output_sources: frozenset[str] | None = None,
+    radar_only_points: Iterable[RadarPointSnapshot] = (),
   ) -> VisionRadarMatch | None:
+    """radar_only_points are in no other list: only the radar-only match may use them, after its own confirmation."""
     vision = vision_lead_from_model(model)
     self._update_vision_fallback(vision)
     point_values = tuple(points)
@@ -3966,7 +3968,10 @@ class VisionRadarMatcher:
     else:
       regular = stationary if stationary is not None else moving
     radar_moving = self._match_radar_only_moving(
-      output_values,
+      output_values + tuple(
+        point for point in radar_only_points
+        if allowed_output_sources is None or point.source in allowed_output_sources
+      ),
       path,
       time_s,
     )
@@ -4065,6 +4070,7 @@ def match_dpath_primary_lead(
   enable_radar_tracks: int,
   stationary_points: Iterable[RadarPointSnapshot] | None = None,
   yaw_rate_rad_s: float = 0.0,
+  radar_only_points: Iterable[RadarPointSnapshot] = (),
 ) -> VisionRadarMatch | None:
   """Apply dPath vision-present and no-vision primary fallback orders."""
   point_values = tuple(points)
@@ -4103,6 +4109,9 @@ def match_dpath_primary_lead(
     prefer_primary_stationary=True,
     yaw_rate_rad_s=yaw_rate_rad_s,
     allowed_output_sources=allowed_output_sources,
+    radar_only_points=select_dpath_fallback_radar_points(
+      radar_only_points, enable_radar_tracks,
+    ),
   )
 
 
