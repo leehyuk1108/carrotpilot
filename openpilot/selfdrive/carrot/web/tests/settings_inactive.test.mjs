@@ -136,6 +136,14 @@ test("every named condition and inactive_when rule in carrot_settings.json is we
   assert.ok(rules > 0);
 });
 
+test("the low-speed steering limit cannot be lifted on GM cars, whose steering takes nothing there", () => {
+  const item = catalog.params.find((entry) => entry.name === "DisableMinSteerSpeed");
+  const inactive = (vehicle) => evaluateSettingInactive(item, context({ DisableMinSteerSpeed: 1 }, vehicle, conditions));
+  assert.match(inactive({ car: "CHEVROLET_BOLT_EUV", brand: "gm" }).reason, /약 10km\/h/);
+  assert.equal(inactive({ car: "HYUNDAI_SONATA", brand: "hyundai" }), null);
+  assert.equal(inactive({}), null);
+});
+
 test("NNFF is listed in its menu, not only found by search", () => {
   const nnff = catalog.params.find((item) => item.name === "NNFF");
   assert.notEqual(nnff.search_only, true);

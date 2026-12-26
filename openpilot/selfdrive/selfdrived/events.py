@@ -76,6 +76,7 @@ class Events:
     self._steer_warning_clear_frames = 0
     self._steer_fault_frames = 0
     self._steer_fault_clear_frames = 0
+    self._slow_steer_stopped = False
 
   @property
   def names(self) -> list[int]:
@@ -106,6 +107,8 @@ class Events:
       self._steer_fault_frames = 0
     elif fault or self._steer_fault_frames > 0:
       self._steer_fault_frames = min(self._steer_fault_frames + 1, STEER_FAULT_CRITICAL_FRAMES)
+    if EventName.belowSteerSpeed not in self.events:
+      self._slow_steer_stopped = False
     self.event_counters = {k: (v + 1 if k in self.events else 0) for k, v in self.event_counters.items()}
     self.events = self.static_events.copy()
 
@@ -127,6 +130,15 @@ class Events:
             alert = STEER_FAULT_QUIET_ALERT
           if not isinstance(alert, Alert):
             alert = alert(*callback_args)
+
+          # Presentation only: too slow to steer is not shown at a standstill, and comes back without its sound when the
+          # car pulls away (it sounded on the way down). The event itself stays.
+          if e == EventName.belowSteerSpeed:
+            if callback_args[1].standstill:
+              self._slow_steer_stopped = True
+              continue
+            if self._slow_steer_stopped:
+              alert.audible_alert = AudibleAlert.none
 
           # Presentation only: keep fault events, no-entry and the state-machine
           # deadline immediate. Critical takeover alerts always bypass the delay.

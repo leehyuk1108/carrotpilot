@@ -47,7 +47,7 @@ def callback_args(soft_time=100, metric=True):
     roadCameraState=SimpleNamespace(), driverCameraState=SimpleNamespace(), wideRoadCameraState=SimpleNamespace(),
   )
   return [SimpleNamespace(minSteerSpeed=10., minEnableSpeed=5., brand="mock", flags=0),
-          SimpleNamespace(vEgo=10.), sm, metric, soft_time, "standard"]
+          SimpleNamespace(vEgo=10., standstill=False), sm, metric, soft_time, "standard"]
 
 
 def load_events(device="mici"):

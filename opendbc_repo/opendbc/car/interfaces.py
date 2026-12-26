@@ -460,7 +460,9 @@ class CarInterfaceBase(ABC):
         print(f"NNFF loaded... {model}")
     
 
-    if Params().get_bool("DisableMinSteerSpeed"):
+    # Not on GM: its EPS puts out nothing for requests below about 8 km/h (Bolt EUV rlog 00000116, 2026-12-24: 9 s of
+    # them at 2-8 km/h, delivered torque 0, no fault), so without the limit only the alert that says so would be gone.
+    if Params().get_bool("DisableMinSteerSpeed") and ret.brand != "gm":
       ret.minSteerSpeed = 0.
 
     # Vehicle mass is published curb weight plus assumed payload such as a human driver; notCars have no assumed payload
