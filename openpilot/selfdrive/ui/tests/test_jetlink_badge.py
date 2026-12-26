@@ -231,7 +231,7 @@ def compact_noo(ui, monkeypatch):
   """draw_noo_status with the real badge code, the model steering on the route's map (green, no blinking)."""
   renderer = object.__new__(ui.compact.HudRenderer)
   renderer._new_ui_active = renderer._status_timer_visible = False
-  renderer._font_semi_bold = None
+  renderer._font_semi_bold = renderer._egpu_badge_bottom = None
   renderer._noo_badge = ui.compact.NooBadge()
   boxes = []
   monkeypatch.setattr(ui.compact, 'steering_meta', lambda sm, started: ('meta', True))
@@ -247,29 +247,42 @@ def overlap(a, b):
 
 
 @pytest.mark.parametrize('share_data', [False, True])
-@pytest.mark.parametrize('computer', ['jetson', 'egpu', None])
+@pytest.mark.parametrize('computer', ['jetson', 'egpu', 'egpu loading', 'egpu failed', 'egpu recovery', None])
 def test_compact_badges_cover_nothing_of_the_screen(ui, compact_noo, monkeypatch, computer, share_data):
-  # Codex review U1, U2: the driver monitoring and the VISION card were under them
-  draw, state = Mock(), ui.state.ui_state
+  # Codex review U1, U2: the driver monitoring, the VISION card, the traffic countdown and the eGPU badge were under them
+  draw, frames, state, renderer = Mock(), [], ui.state.ui_state, compact_noo.renderer
   monkeypatch.setattr(ui.compact, 'draw_jetlink_badge', draw)
+  monkeypatch.setattr(ui.compact.gui_app, 'font', lambda _weight: None)
+  monkeypatch.setattr(ui.compact, 'measure_text_cached', lambda _font, text, size: SimpleNamespace(x=len(text) * size * .6, y=size * 1.2))
+  monkeypatch.setattr(rl, 'draw_rectangle_rounded_lines_ex', lambda box, *_args: frames.append(box))
+  monkeypatch.setattr(rl, 'draw_text_ex', Mock())
   state.share_data, state.usbgpu_active = share_data, computer == 'egpu'
+  state.usbgpu_loading, state.usbgpu_startup_failed = computer == 'egpu loading', computer == 'egpu failed'
+  state.usbgpu_recovery_badge = ('eGPU RECOVER', 'loading') if computer == 'egpu recovery' else None
+  state.usbgpu_present = 'egpu' in (computer or '')
+  state.usbgpu_compiled = state.usbgpu_compile_pending = state.usbgpu_delivery_badge = None
   state.jetlink_badge = ('jetSON', 'loading') if computer == 'jetson' else None
-  compact_noo.renderer._egpu_badge_x = 30 + 382.
-  compact_noo.renderer.draw_noo_status(compact_noo.rect)
-  compact_noo.renderer.draw_jetlink_status(compact_noo.rect)
+  renderer._draw_egpu_badge(compact_noo.rect)
+  assert len(frames) == state.usbgpu_present
+  renderer.draw_noo_status(compact_noo.rect)
+  renderer.draw_jetlink_status(compact_noo.rect)
   label, noo = compact_noo.boxes[0]
   assert label == 'NOO'
   drawn = [noo] + ([draw.call_args.args[1]] if computer == 'jetson' else [])
   there = {'clock': rl.Rectangle(0, 0, 230, 80), 'driver monitoring': rl.Rectangle(382, 144, 84, 84), 'gear box': rl.Rectangle(0, 166, 374, 74),
-           'BSD': rl.Rectangle(431, 84, 45, 50)}
+           'BSD': rl.Rectangle(431, 84, 45, 50), 'traffic light and countdown by the large clock': rl.Rectangle(253, 19, 100, 48)}
   if share_data:
     there['VISION card'] = rl.Rectangle(382, 56, 84, 78)
-  if computer == 'egpu':
-    there['eGPU badge'] = rl.Rectangle(382, 12, 70, 32)
   there = [rl.Rectangle(box.x + 30, box.y + 20, box.width, box.height) for box in there.values()]
   for number, box in enumerate(drawn):
     assert 30 <= box.x < box.x + box.width <= 506 and 20 <= box.y < box.y + box.height <= 260
-    assert not any(overlap(box, other) for other in there + drawn[number + 1:])
+    assert not any(overlap(box, other) for other in there + frames + drawn[number + 1:])
+  # The eGPU badge gone again: back to its place at the top
+  state.usbgpu_present = state.usbgpu_active = state.usbgpu_loading = state.usbgpu_startup_failed = False
+  state.usbgpu_recovery_badge = state.jetlink_badge = None
+  renderer._draw_egpu_badge(compact_noo.rect)
+  renderer.draw_noo_status(compact_noo.rect)
+  assert (compact_noo.boxes[-1][1].x, compact_noo.boxes[-1][1].y) == (30 + 382, 20 + 12)
 
 
 @pytest.mark.parametrize('timer', [False, True])

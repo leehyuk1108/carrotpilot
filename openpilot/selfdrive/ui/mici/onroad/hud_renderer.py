@@ -211,7 +211,7 @@ class HudRenderer(Widget):
     self._new_ui_active = False
     self._wayon_hud = None
     self._noo_badge = NooBadge()
-    self._egpu_badge_x = float('inf')  # the left edge of the eGPU badge as last drawn
+    self._egpu_badge_bottom: float | None = None  # of the eGPU badge as last drawn, None without one
     self._show_wheel_critical = False
 
     self._font_bold: rl.Font = gui_app.font(FontWeight.BOLD)
@@ -367,6 +367,7 @@ class HudRenderer(Widget):
 
 
   def _draw_egpu_badge(self, rect: rl.Rectangle) -> None:
+    self._egpu_badge_bottom = None
     if (getattr(ui_state, 'jetlink_badge', None) and not ui_state.usbgpu_active and
         not getattr(ui_state, 'usbgpu_recovery_badge', None)):
       return  # Jetlink is drawn after the cached HUD and ordinary alerts.
@@ -402,7 +403,7 @@ class HudRenderer(Widget):
       badge_w,
       text_size.y + pad_y * 2,
     )
-    self._egpu_badge_x = badge.x
+    self._egpu_badge_bottom = badge.y + badge.height
     color = {
       "active": rl.Color(0, 255, 0, 230),
       "loading": rl.Color(255, 255, 0, 230),
@@ -423,18 +424,17 @@ class HudRenderer(Widget):
     )
 
   def draw_noo_status(self, rect: rl.Rectangle, alert=None) -> None:
-    """The Carrot layout's NOO badge, by the badge of the computer it steers with (the new layout draws its own in
+    """The Carrot layout's NOO badge, under the badge of the computer the model runs on (the new layout draws its own in
     wayon_hud.py)."""
     if self._new_ui_active or alert is not None or self._status_timer_visible:
       self._noo_badge.reset()
       return
     right, y, width = rect.x + rect.width - TOP_BADGE_RIGHT, rect.y + TOP_BADGE_Y, TOP_BADGE_WIDTH
-    if ui_state.usbgpu_active:
-      right, width = min(right, self._egpu_badge_x - TOP_BADGE_GAP), NARROW_BADGE_WIDTH
-    elif ui_state.jetlink_badge and ui_state.share_data:  # the VISION card is below
-      right, width = right - TOP_BADGE_WIDTH - TOP_BADGE_GAP, NARROW_BADGE_WIDTH
-    elif ui_state.jetlink_badge:
-      y += NooBadge.HEIGHT + TOP_BADGE_GAP
+    if self._egpu_badge_bottom is not None or ui_state.jetlink_badge:
+      if ui_state.share_data:  # the VISION card is there: beside it, under the traffic light and its countdown
+        right, y, width = right - TOP_BADGE_WIDTH - TOP_BADGE_GAP, rect.y + 70, NARROW_BADGE_WIDTH
+      else:
+        y = (y + NooBadge.HEIGHT if self._egpu_badge_bottom is None else self._egpu_badge_bottom) + TOP_BADGE_GAP
     box = rl.Rectangle(right - width, y, width, NooBadge.HEIGHT)
     self._noo_badge.draw_at(box, self._font_semi_bold, *steering_meta(ui_state.sm, ui_state.started_frame), rl.get_time())
 

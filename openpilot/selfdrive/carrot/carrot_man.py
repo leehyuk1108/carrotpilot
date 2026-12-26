@@ -348,7 +348,7 @@ class CarrotMan:
     self.navi_points_start_index = 0
 
     self._phone_lock = threading.Lock()  # one 7712/7713 message at a time: compared with the last one and applied
-    self._last_sent: Dict[tuple, int] = {}  # (rgdata or route, phone): the time on its last one
+    self._last_sent: dict[tuple, int] = {}  # (rgdata or route, phone): the time on its last one
     self._navi_event_lock = threading.Lock()
     self._last_navi_event: Optional[Dict[str, Any]] = None
     self._last_navi_event_by_type: Dict[str, Dict[str, Any]] = {}
