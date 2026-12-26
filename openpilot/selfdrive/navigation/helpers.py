@@ -27,6 +27,13 @@ def finite_number(value):
     return False
 
 
+def guidance_speed(speed):
+  """The speed to carry a guidance distance forward with, or None for a car that rolls back (or a bad value).
+  The filtered speed of a standing car swings around zero (-0.07 m/s at the most in the logs): that is no rolling back."""
+  if not finite_number(speed) or speed < -.1:
+    return None
+  return max(0., speed)
+
 
 def valhalla_type(maneuver_type, modifier):
   if maneuver_type in VALHALLA_SIDED_TYPES:

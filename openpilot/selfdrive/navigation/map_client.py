@@ -3,7 +3,7 @@ import time
 
 import numpy as np
 
-from openpilot.selfdrive.navigation.helpers import finite_number, navigation_input
+from openpilot.selfdrive.navigation.helpers import guidance_speed, navigation_input
 from openpilot.selfdrive.navigation.provenance import context_ready, fresh, route_point_limit
 from openpilot.selfdrive.navigation.preview import diagnostic_provenance
 
@@ -117,6 +117,7 @@ class MapInput:
     self.navigation.fill(0)
     result = {'nav_map': self.map, 'navigation': self.navigation}
     self._status(True, 'navigation_not_yet_available')
+    speed = guidance_speed(speed)
     now = time.monotonic()
     try:
       if self.sm is None:
@@ -144,7 +145,7 @@ class MapInput:
       if (not sm.valid['navInstructionCarrot']
           or not fresh(sm.recv_time['navInstructionCarrot'], now, TBT_MAX_AGE)
           or not context_ready(sm, now)
-          or not finite_number(speed) or speed < 0):
+          or speed is None):
         self.image = None
         return result
       self._read_map(now)

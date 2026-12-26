@@ -2364,9 +2364,10 @@ class CarrotServ:
     pm.send('navInstructionCarrot', inst)
 
   def _stamp_model_instruction(self, inst, model_route, speed=0.):
-    from openpilot.selfdrive.navigation.helpers import finite_number, valhalla_type
+    from openpilot.selfdrive.navigation.helpers import finite_number, guidance_speed, valhalla_type
     from openpilot.selfdrive.navigation.provenance import TBT_MAX_AGE
 
+    speed = guidance_speed(speed)
     if self.accepts_navigation(NAVI_SOURCE_NAVDY):
       instruction = inst.navInstructionCarrot
       instruction.carrotRouteId = instruction.instructionMonoTime = instruction.distanceMonoTime = 0
@@ -2375,7 +2376,7 @@ class CarrotServ:
       now = time.monotonic()
       if (state is not None and model_route.generation and model_route.source == 'navdy'
           and model_route.session == state.session and 0 <= now - state.observed < TBT_MAX_AGE
-          and finite_number(speed) and speed >= 0 and state.distance >= speed * (now - state.observed)):
+          and speed is not None and state.distance >= speed * (now - state.observed)):
         inst.valid = True
         instruction.carrotRouteId = model_route.generation
         instruction.navigationSource = 'navdy'
@@ -2388,7 +2389,7 @@ class CarrotServ:
     instruction = inst.navInstructionCarrot
     instruction.carrotRouteId = instruction.instructionMonoTime = instruction.distanceMonoTime = 0
     instruction.navigationSource = ''
-    if not inst.valid or not model_route.generation or not finite_number(speed) or speed < 0:
+    if not inst.valid or not model_route.generation or speed is None:
       return
     now_ns = time.monotonic_ns()
     # Shared display/control fields can be updated by either network protocol.

@@ -417,6 +417,16 @@ def test_invalid_speed_zeros_navigation(setup, speed):
   assert_zero(reader.update(model, speed))
 
 
+@pytest.mark.parametrize('speed', [-9.65e-9, -3.22e-4, -.069])
+def test_a_standing_car_gets_what_it_gets_at_zero(setup, speed):
+  _, _, _, model, reader = setup
+  still = {name: value.copy() for name, value in reader.update(model, 0.).items()}
+  assert still['nav_map'].any() and still['navigation'].any()
+  swinging = reader.update(model, speed)
+  assert all(np.array_equal(swinging[name], still[name]) for name in still)
+  assert reader.status['nav_input_reason'] == 'ready'
+
+
 def test_real_n16_packer_gets_upstream_inputs_then_zeros(setup):
   from openpilot.selfdrive.modeld.jetlink.inputs import fill_inputs
   clock, _, _, model, reader = setup

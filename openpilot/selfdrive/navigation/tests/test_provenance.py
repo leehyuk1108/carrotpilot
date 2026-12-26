@@ -312,6 +312,25 @@ def test_navdy_native_observation_expires_without_renewal_by_route_publication(p
   assert not svc._publish_model_route(sm, pm).generation
 
 
+@pytest.mark.parametrize('source', ['navdy', 'network'])
+@pytest.mark.parametrize('speed,guided', [(0., True), (-9.65e-9, True), (-3.22e-4, True), (-.069, True), (-.2, False), (float('nan'), False)])
+def test_a_standing_car_keeps_its_guidance(publisher, monkeypatch, source, speed, guided):
+  """Its filtered speed swings around zero, which cut the guidance off every 0.3 s; rolling back still does."""
+  if source == 'navdy':
+    from openpilot.selfdrive.navdy.tests.test_model_navigation import tracker
+    clock, svc, sm, pm, _, _ = publisher
+    svc.navi_source = 1
+    state = tracker()
+    monkeypatch.setattr(svc.navdy_navigation, 'model_read', lambda: state.snapshot(clock[0]))
+    route = svc._publish_model_route(sm, pm)
+  else:
+    route = start_external(publisher, control(stamp=9_500_000_000))
+  instruction, _ = instruction_context(publisher, route, speed)
+  assert bool(instruction.carrotRouteId) == guided
+  if guided:
+    assert instruction.carrotRouteId == route.generation and len(instruction.allManeuvers) == 1
+
+
 def start_external(publisher, navi):
   _, svc, sm, pm, _, _ = publisher
   svc.carrot_navi_active = True
