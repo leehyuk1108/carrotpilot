@@ -122,7 +122,7 @@ class Picture:
   strides: tuple[int, int, int]
   lift: float = 0.0                           # Steady.offset
   light: float = 128.0                        # how bright the road is, 0-255
-  arrived: float = 0.0                        # time.monotonic() when it was received, before it was decoded
+  arrived: float = 0.0                        # time.monotonic() when it was received, or should have been (tools/jetlink/hud_road.py)
 
 
 @dataclass(eq=False)

@@ -11,7 +11,24 @@ from hud_navi import CHUNK, HEADER, Assembler
 ADDRESS = '\0carrot-jetlink-road'
 KEYFRAME = 8  # V4L2_BUF_FLAG_KEYFRAME
 WAITING = 40  # messages not read yet
-LATE = .4  # s that a picture has waited to be decoded: this computer is too slow just now, so go on with the next whole one
+LATE = .4  # s that a picture has been held up on its way or waited to be decoded: go on with the next whole one
+
+
+class Delay:
+  """When a picture would have arrived had nothing held it up. The two computers' clocks have nothing to do with each other, so this
+  goes by the quickest picture so far; how late that one was at most, the comma knows (cluster_link.LATE)."""
+  DRIFT = 1e-5  # s a picture, 200 millionths: more than two clocks drift apart
+  ANEW = 5.     # s, longer than a session lives with a link that is held up: one of the two has slept or started anew
+
+  def __init__(self):
+    self.least = None
+
+  def due(self, taken, arrived):
+    took = arrived - taken
+    if self.least is None or abs(took - self.least) > self.ANEW:
+      self.least = took
+    self.least = min(took, self.least + self.DRIFT)
+    return taken + self.least
 
 
 class RoadVideo:
@@ -22,7 +39,7 @@ class RoadVideo:
     self.frame = None
     self.failed = False  # it has ended by itself and has to be made anew
     self.map = RoadMap()
-    self.stopped = threading.Event()
+    self.stopped, self.lock = threading.Event(), threading.Lock()
     self.pending = queue.Queue(WAITING)
     self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
     self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1024 * 1024)
@@ -45,7 +62,8 @@ class RoadVideo:
       print(f'Road camera: {exc!r}', flush=True)
     if not self.stopped.is_set():
       self.failed = True
-      self.wanted.unlink(missing_ok=True)
+      with self.lock:
+        self.wanted.unlink(missing_ok=True)
 
   def latest(self):
     """The newest cluster_ar.Picture or None. It stays the same until the next one."""
@@ -75,9 +93,12 @@ class RoadVideo:
     from cluster_ar import Picture, Steady
     from openpilot.cereal import log
     av.CodecContext.create('hevc', 'r')  # an error if this computer cannot read them
-    self.wanted.touch()
+    with self.lock:
+      if self.stopped.is_set() or self.failed:
+        return
+      self.wanted.touch()
     codec = last = said = None
-    steady, last_t = Steady(), 0.
+    steady, last_t, delay = Steady(), 0., Delay()
     while not self.stopped.is_set():
       try:
         epoch, _, raw, arrived = self.pending.get(timeout=.2)
@@ -95,6 +116,8 @@ class RoadVideo:
           if last != (epoch, index.encodeId - 1):
             codec = None
           last = epoch, index.encodeId
+          t = index.timestampEof / 1e9
+          arrived = delay.due(t, arrived)
           if time.monotonic() - arrived > LATE:
             codec = None
             continue
@@ -107,7 +130,6 @@ class RoadVideo:
             continue
           packet = av.Packet((bytes(road.header) if key else b'') + bytes(road.data))
           packet.pts = index.frameId
-          t = index.timestampEof / 1e9
           for picture in codec.decode(packet):
             if picture.is_corrupt:
               raise ValueError('Damaged')
@@ -132,5 +154,6 @@ class RoadVideo:
     self.stopped.set()
     for thread in self.threads:
       thread.join(timeout=2)
-    self.wanted.unlink(missing_ok=True)
+    with self.lock:  # a decoder that is only now ready must not ask for pictures any more
+      self.wanted.unlink(missing_ok=True)
     self.sock.close()

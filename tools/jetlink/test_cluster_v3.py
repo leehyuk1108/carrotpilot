@@ -86,7 +86,7 @@ def test_the_road_is_sent_as_long_as_the_jetson_asks_for_it(monkeypatch):
   monkeypatch.setattr(link, 'send_frame', lambda proc, data, limit=0: next(answers))
   monkeypatch.setattr(link, 'say_off', lambda proc, vehicle: None)
   monkeypatch.setattr(link, 'Road', lambda: said.append('open') or SimpleNamespace(
-    ready=lambda wait: [b'picture'], send=lambda pipe, ready: said.append((pipe, *ready)), close=lambda: said.append('close')))
+    ready=lambda wait, way: [b'picture'], send=lambda pipe, ready: said.append((pipe, *ready)), close=lambda: said.append('close')))
   link.session([], params)
   sent = 'pipe', b'picture'
   assert said == ['open', sent, sent, 'close', 'open', sent, 'close']   # the last time another mode has been chosen
@@ -96,7 +96,7 @@ def test_a_camera_that_cannot_be_read_leaves_the_rest_as_it_is(monkeypatch, caps
   from types import SimpleNamespace
   now, opened, closed = [100.], [], []
 
-  def ready(wait):
+  def ready(wait, way):
     raise RuntimeError('no such stream')
   monkeypatch.setattr(link.time, 'monotonic', lambda: now[0])
   monkeypatch.setattr(link, 'Road', lambda: opened.append(now[0]) or SimpleNamespace(ready=ready, close=lambda: closed.append(now[0])))
@@ -129,7 +129,7 @@ def test_a_link_that_takes_nothing_does_not_hold_this_program():
     with pytest.raises(TimeoutError):        # it ends the session, whichever of the two has to wait
       link.Road.send(road, pipe, [bytes(20_000)] * 8)
       link.put(pipe, bytes(1 << 20))
-    assert .9 <= time.monotonic() - began < 1.5
+    assert .35 <= time.monotonic() - began < 1.5
     began = time.monotonic()                 # with no room at all a picture is left out at once
     link.Road.send(road, pipe, [bytes(20_000)] * 8)
     assert time.monotonic() - began < .5 and road.seq == 16
@@ -201,14 +201,11 @@ def test_old_pictures_are_not_sent():
   road.sock = SimpleNamespace(receive=lambda non_blocking: waiting.pop(0) if waiting else None)
   road.map = SimpleNamespace(take=lambda: None)
   assert road.ready() == [now] and not waiting
-
-  sent, held = [], link.RoadLink()                 # and none while the panel answers late: this one would be old there
-  held.road = SimpleNamespace(ready=lambda wait: [now], send=lambda pipe, ready: sent.append(ready), close=lambda: None)
-  proc = SimpleNamespace(stdin=None)
-  held.late = True
-  assert held.pump(proc) and not sent
-  held.late = False
-  assert held.pump(proc) and sent == [[now]]
+  waiting[:] = [picture(.27)]                      # not old yet, but it will be when it gets there
+  assert road.ready(way=.26) == [] and not waiting
+  asked, held = [], link.RoadLink()
+  held.road, held.way = SimpleNamespace(ready=lambda wait, way: asked.append((wait, way)) or []), .26
+  assert held.pump(None, .01) and asked == [(.01, .26)]
 
 
 def test_everything_arrives_whole_through_a_slow_link():

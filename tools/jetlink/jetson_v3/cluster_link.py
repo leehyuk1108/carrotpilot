@@ -29,7 +29,7 @@ MEDIA, ROAD = 0x80000000, 0x40000000  # added to the size of what is no snapshot
 # a model preparation and the comma set its USB up anew. Before the first frame it may still be loading its own side.
 SILENT = 3.
 STARTING = 15.
-LATE = .3  # s after the camera took it: a picture for the panel is not sent any more
+LATE = .4  # s after the camera took it, with the way to the panel: a picture this late is not sent any more
 GAP = .5  # s between two packets: the display takes one this old for no data (hud_protocol.read_snapshot)
 EXTRA = ('ClusterHudOutput', 'ClusterHudDisplayMode', 'ClusterHudEncoder', 'ClusterHudFps',
          'ClusterScreenPreview', 'ClusterNaviMapTheme', 'ClusterNaviMapType', 'ClusterNaviMapFps',
@@ -115,7 +115,7 @@ def put_messages(pipe, kind, messages, patience):
       left = end - time.monotonic()
       if stop.asked or left <= 0. or not select.select([], [pipe], [], left)[1]:
         return
-      put(pipe, SIZE.pack(kind | len(fragment)) + fragment)
+      put(pipe, SIZE.pack(kind | len(fragment)) + fragment, max(left, .4))  # one that has begun has to be finished
 
 
 def send_frame(proc, data, limit=1.5):
@@ -139,20 +139,20 @@ class Road:
     self.epoch, self.seq = time.monotonic_ns(), 0
     self.map = hud_map.MapSource()
 
-  def ready(self, wait=0.):
-    """What is there, or the first that comes within wait s."""
+  def ready(self, wait=0., way=0.):
+    """What is there, or the first that comes within wait s. way: s that it takes to the panel at present."""
     seen = self.poller.poll(int(wait * 1000))
-    ready = [raw for _ in range(8 if seen else 0) if (raw := self.sock.receive(non_blocking=True)) is not None and not self.old(raw)]
+    ready = [raw for _ in range(8 if seen else 0) if (raw := self.sock.receive(non_blocking=True)) is not None and not self.old(raw, way)]
     if (raw := self.map.take()) is not None:
       ready.append(raw)
     return ready
 
   @staticmethod
-  def old(raw):
-    """Only this side can tell: the panel does not know the comma's clock."""
+  def old(raw, way):
+    """The panel does not know the comma's clock, and can only tell when one takes longer than others (hud_road.Delay)."""
     from openpilot.cereal import log
     with log.Event.from_bytes(raw) as event:
-      return time.monotonic_ns() - event.roadEncodeData.idx.timestampEof > LATE * 1e9
+      return time.monotonic_ns() - event.roadEncodeData.idx.timestampEof > (LATE - way) * 1e9
 
   def send(self, pipe, ready):
     first, self.seq = self.seq + 1, self.seq + len(ready)
@@ -166,7 +166,7 @@ class RoadLink:
   """Road while the Jetson shows it. It is an extra: when it fails, the rest of the cluster goes on without it."""
   def __init__(self):
     self.road, self.retry = None, 0.
-    self.late = False  # what is sent now takes longer than LATE to get there
+    self.way = 0.  # s that the last snapshot and its answer took
 
   def want(self, wanted):
     if not wanted:
@@ -175,8 +175,8 @@ class RoadLink:
       self._try(self._open)
 
   def pump(self, proc, wait=0.):
-    ready = self._try(lambda: self.road.ready(wait)) if self.road is not None else None
-    if ready and not self.late:
+    ready = self._try(lambda: self.road.ready(wait, self.way)) if self.road is not None else None
+    if ready:
       self.road.send(proc.stdin, ready)  # An error here is one of the link itself.
     return ready is not None
 
@@ -245,7 +245,7 @@ def session(command, params):
       # At most one outstanding snapshot. Never replay an old SSH backlog after a disconnect.
       began = time.monotonic()
       state = send_frame(proc, data)
-      road.late = time.monotonic() - began > LATE
+      road.way = time.monotonic() - began
       if (state in (b'2', b'3')) != connected:
         vehicle.connected = connected = state in (b'2', b'3')
         params.put_bool('ClusterHudConnected', connected)

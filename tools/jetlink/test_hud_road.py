@@ -3,6 +3,7 @@ import gzip
 from pathlib import Path
 import socket
 import sys
+import threading
 import time
 from types import SimpleNamespace
 
@@ -159,6 +160,49 @@ def test_a_reader_that_ends_says_so_and_asks_for_no_more(tmp_path, monkeypatch, 
     video.close()
     Path(address).unlink(missing_ok=True)
   assert not any(thread.is_alive() for thread in video.threads) and not wanted.exists()
+
+
+def test_how_late_a_picture_is():
+  """After a link that hung for 1.3 s its pictures came as if they were new, for as long as it took to catch up."""
+  delay, clock = hud_road.Delay(), 5000.           # the comma's clock is another one
+  for n in range(200):
+    taken = 100. + n * .05
+    held_up = max(0., 1.3 - (n - 100) * .02) if n >= 100 else .02 * (n % 3 == 1)
+    arrived = clock + taken + .08 + held_up
+    assert arrived - delay.due(taken, arrived) == pytest.approx(held_up, abs=.003)
+  slow = hud_road.Delay()                          # two clocks that drift apart, for three hours
+  assert max(arrived - slow.due(n * .05, arrived) for n in range(216_000) for arrived in [n * .05 * 1.0001 + .08]) < .01
+  assert delay.due(3., 9000.) == 9000. and delay.due(3.05, 9000.35) == pytest.approx(9000.05, abs=.001)   # the comma has started anew
+
+
+def test_pictures_that_were_held_up_are_not_shown(road, recording):
+  road.picture(recording, 0)
+  assert shown(road.video, 0)
+  time.sleep(.9)
+  for n in range(1, 9):                            # taken .05 to .4 s after it
+    road.picture(recording, n)
+  time.sleep(.1)
+  assert road.video.latest().frame_id == 500
+  road.picture(recording, 16)                      # .8 s: the link has caught up
+  assert shown(road.video, 16)
+  assert .15 < time.monotonic() - road.video.latest().arrived < 1.
+
+
+def test_a_decoder_that_is_ready_too_late_asks_for_nothing(tmp_path, monkeypatch):
+  import av
+  closed = threading.Event()
+  monkeypatch.setattr(av, 'CodecContext', SimpleNamespace(create=lambda *_: closed.wait(5)))
+  address, wanted = f'/tmp/hud-road-{time.monotonic_ns()}', tmp_path / 'road'
+  video = hud_road.RoadVideo(wanted, address)
+  for thread in video.threads:
+    monkeypatch.setattr(thread, 'join', lambda timeout: None)
+  video.close()
+  closed.set()
+  monkeypatch.undo()
+  for thread in video.threads:
+    thread.join(timeout=2)
+  Path(address).unlink(missing_ok=True)
+  assert not wanted.exists()
 
 
 def test_the_map_between_the_pictures_takes_none_of_them(road, recording):
