@@ -342,6 +342,28 @@ def test_dashcam_upload_report_links_public_segment_and_quotes_storage_directory
   assert "### Open & Analyze" not in report
 
 
+def test_dashcam_upload_report_names_the_picked_car_before_the_code_name():
+  # One code name covers the Bolt EUV and the Bolt EV (user request 2026-12-26).
+  meta = {"carName": "CHEVROLET_BOLT_ACC_PEDAL", "carModel": "Chevrolet Bolt EUV 2022-23 - ACC w Pedal"}
+  report = dashcam_upload_report.upload_share_text({"meta": meta, "results": []})
+  assert "- Car name: Chevrolet Bolt EUV 2022-23 - ACC w Pedal (CHEVROLET_BOLT_ACC_PEDAL)" in report
+  report = dashcam_upload_report.upload_share_text({"meta": {**meta, "carModel": ""}, "results": []})
+  assert "- Car name: CHEVROLET_BOLT_ACC_PEDAL\n" in report
+
+
+@pytest.mark.parametrize("selected, name, model", [
+  (b"Chevrolet Bolt EUV 2022-23 - ACC w Pedal", "CHEVROLET_BOLT_ACC_PEDAL", "Chevrolet Bolt EUV 2022-23 - ACC w Pedal"),
+  ("Chevrolet Bolt EV 2022-23 - ACC w Pedal", "CHEVROLET_BOLT_ACC_PEDAL", "Chevrolet Bolt EV 2022-23 - ACC w Pedal"),
+  ("Chevrolet Traverse 2022-23", "CHEVROLET_BOLT_ACC_PEDAL", ""),   # picked another car, not started yet
+  ("MOCK", "CHEVROLET_BOLT_EUV", ""),                               # nothing picked, the car was recognized
+  ("CHEVROLET_TRAVERSE", "CHEVROLET_TRAVERSE", ""),
+  (None, None, ""),
+])
+def test_the_picked_car_goes_along_when_it_is_the_car_that_ran(selected, name, model):
+  # Checked against the CarName that is sent, not against one read again: a start can change it in between.
+  assert upload.car_model({"CarSelected3": selected, "CarName": "CHEVROLET_TRAVERSE"}, name) == model
+
+
 def test_dashcam_upload_report_adds_one_slice_link_for_consecutive_segments():
   base = "https://upload.example/routes/TEST CAR 0123456789abcdef"
   results = [
@@ -1045,6 +1067,7 @@ def test_the_note_reaches_only_the_wip_fr_receiver(monkeypatch, tmp_path, base_u
   monkeypatch.setattr(upload_jobs, "HAS_PARAMS", False)
   monkeypatch.setattr(upload, "upload_target_settings", lambda: (base_url, ""))
   monkeypatch.setattr(upload, "upload_metadata", lambda params: {"carName": "TEST_CAR", "dongleId": "0123456789abcdef"})
+  monkeypatch.setattr(upload, "car_model", lambda params, car_name: "Test Car 2022" if car_name == "TEST_CAR" else "")
   monkeypatch.setattr(upload, "upload_share_text", lambda payload: "")
   monkeypatch.setattr(upload, "discord_webhook_url", lambda params, base_url=None: "")
   monkeypatch.setattr(upload, "send_discord_webhook", fake_discord)
@@ -1062,6 +1085,7 @@ def test_the_note_reaches_only_the_wip_fr_receiver(monkeypatch, tmp_path, base_u
       assert meta["carName"] == "TEST_CAR"
       assert (meta.get("reason") == "핸들" and meta.get("reasonTags") == "steer") is sent
       assert sent or not any(key.startswith("reason") for key in meta)
+      assert meta.get("carModel") == ("Test Car 2022" if sent else None)
   finally:
     upload_jobs.jobs().clear()
 

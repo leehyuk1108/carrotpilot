@@ -97,6 +97,9 @@ def upload_message_lines(payload: dict[str, Any], max_results: int | None = None
     if commit and commit != "unknown"
     else "unknown"
   )
+  car = str(meta.get("carName") or "none")
+  if meta.get("carModel"):
+    car = f"{meta['carModel']} ({car})"
   uploaded = [item for item in payload.get("results") or [] if item.get("ok")]
   failed = [item for item in payload.get("results") or [] if not item.get("ok")]
   result_items = uploaded + failed
@@ -108,7 +111,7 @@ def upload_message_lines(payload: dict[str, Any], max_results: int | None = None
     f"- Time: {payload.get('uploadedAt') or ''}",
     f"- Path: {public_upload_url(payload.get('remoteBasePath'))}",
     "### Device",
-    f"- Car name: {meta.get('carName') or 'none'}",
+    f"- Car name: {car}",
     f"- DongleId: {meta.get('dongleId') or 'unknown'}",
     f"- Serial: {meta.get('serial') or 'unknown'}",
     f"- Branch: {meta.get('branch') or 'unknown'}",

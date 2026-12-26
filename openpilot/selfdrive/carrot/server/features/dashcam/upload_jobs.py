@@ -345,8 +345,9 @@ async def run_upload_segments(
   params = Params() if HAS_PARAMS else None
   base_url, token = upload.upload_target_settings()
   meta = upload.upload_metadata(params)
-  if reason_meta and reason_supported(base_url):   # only the WIP-FR receiver reads the uploader's note
-    meta = {**meta, **reason_meta}
+  if reason_supported(base_url):   # only the WIP-FR receiver reads the picked car and the uploader's note
+    model = await asyncio.to_thread(upload.car_model, params, meta.get("carName"))
+    meta = {**meta, **({"carModel": model} if model else {}), **(reason_meta or {})}
   device_id = upload_device_id(meta)
   car_selected = meta.get("carName") or "none"
   storage_directory = f"{car_selected} {device_id}".strip()

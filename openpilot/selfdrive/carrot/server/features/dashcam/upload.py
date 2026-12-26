@@ -85,6 +85,18 @@ def upload_metadata(params: Any) -> dict[str, str]:
   }
 
 
+def car_model(params: Any, car_name: Any) -> str:
+  """The car picked in the car list, for a reader of the upload report: one CarName can cover several cars, the Bolt EUV
+  and the Bolt EV share CHEVROLET_BOLT_ACC_PEDAL. Empty when it is not car_name, the car of the last start."""
+  selected = param_text(params, "CarSelected3", "")
+  try:
+    from opendbc.car.selected_car import get_selected_car_platform   # loads every brand's cars
+    platform = get_selected_car_platform(selected) if selected else None
+  except Exception:
+    return ""
+  return selected if platform is not None and str(platform) == car_name else ""
+
+
 def current_upload_metadata() -> dict[str, str]:
   return upload_metadata(Params() if HAS_PARAMS else None)
 
