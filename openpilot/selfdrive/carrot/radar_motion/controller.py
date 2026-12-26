@@ -1005,15 +1005,15 @@ class DPathRadarController:
     model: Any,
     yaw_rate_rad_s: float = 0.0,
     radar_to_model_time_s: float = 0.0,
-    radar_standstill_fault: bool = False,
+    radar_speed_fault: bool = False,
   ) -> DPathRadarOutput:
-    if radar_standstill_fault:
+    if radar_speed_fault:
       self.vision_gate.update_speed(v_ego)
     else:
       self.vision_gate.reset()
     path = _model_path(model)
     if len(path) < 2:
-      if radar_standstill_fault:
+      if radar_speed_fault:
         points = self._points_at_model_time(radar_points, v_ego, radar_to_model_time_s)
         self.vision_gate.update(time_s, time_s - radar_to_model_time_s, points, model, path)
       self.stopping_lane_corner_tracker.reset()
@@ -1049,7 +1049,7 @@ class DPathRadarController:
     # them: those answer whether a lane is free.
     unseen = (
       self.vision_gate.update(time_s, time_s - radar_to_model_time_s, points, model, path)
-      if radar_standstill_fault else frozenset()
+      if radar_speed_fault else frozenset()
     )
     primary_points = points if not unseen else tuple(
       point for point in points if (point.source, point.track_id) not in unseen

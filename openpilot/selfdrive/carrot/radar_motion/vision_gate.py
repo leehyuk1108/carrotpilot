@@ -1,13 +1,13 @@
-"""Ask the camera before following a radar track, for a radar whose own car says it is parked.
+"""Ask the camera before following a radar track, for a radar that its own car tells a wrong speed.
 
-The Malibu ASCM harness can start a drive with the ASCM in its fault (carState.radarStandstillFault): the speed it gives
-the radar is held at 0-1 km/h. The radar then works in the mode it otherwise shows only at a standstill, and on the road
-it reports barriers and noise walls as cars 7-30 m ahead, 1-2 m to the side, moving about as fast as we do. radard took
-them for cut-ins and leads and the car braked on an empty road (000000ea--e0b627d5e4, 2026-12-25: 95 -> 82 km/h and
-86 -> 77 km/h).
+When the ASCM of the Malibu harness falls into its fault (carState.ascmPathDataInvalid), the speed it gives the radar stops
+following the car until the next ignition cycle. The radar then reports barriers and noise walls as cars 7-30 m ahead, 1-2 m
+to the side, moving about as fast as we do. radard took them for cut-ins and leads and the car braked on an empty road:
+000000ea--e0b627d5e4 (2026-12-25, the fault begun with the car standing, held at 0.9 km/h: 95 -> 82 km/h and 86 -> 77 km/h)
+and 000000fd--5836e54c59 (2026-12-26, begun at 82 km/h, held at 67 km/h: 79 -> 70 km/h and 95 -> 85 km/h).
 
-Measured on 5 drives of that car in this state (2026-12, 164 min above 45 km/h, the same controller replayed; "seen" is
-leadsV3 at 0.5 or more near the track, from 3 s before to 3 s after):
+Measured on 5 drives of that car with the speed held at 0-1 km/h (2026-12, 164 min above 45 km/h, the same controller
+replayed; "seen" is leadsV3 at 0.5 or more near the track, from 3 s before to 3 s after):
 - 119 leads and cut-ins were never seen. With the real MPC and the car's motion on top, 16 slowdowns below -0.5 m/s^2 came
   from them; 1 is left, a guardrail that seemed to close at 3.6 m/s (000000d9 segment 50).
 - 71 were seen: 32 are followed from the start, 21 later (0.5 s median, 1.3 s at most) and 18 not at all. None of the
@@ -15,6 +15,10 @@ leadsV3 at 0.5 or more near the track, from 3 s before to 3 s after):
 - Of the 102 never-seen tracks that became leads, 4 closed faster than 1.5 m/s: that guardrail, a real car in the next lane
   and two that braked by 0.2 m/s^2 at most. At -1.25 m/s two more would brake the car (-1.1 and -1.6 m/s^2). None stayed
   within 0.6 m of our path for 2 s. How long a track lasts says nothing: barriers stayed for up to 35 s.
+With it held at a driving speed there are fewer (67 min in 000000fd and 14 older drives): 34 leads were never seen and 6 are
+left, among them a real car we closed on at 5 m/s. In 000000fd 5 slowdowns below -0.5 m/s^2 are all gone. The two hardest
+came from tracks that had moved away at 4-8 m/s, turned within a second and closed at 1.5-2.4 m/s for 0.15 s before they were
+gone. So a track that was moving away once has to close for longer before it counts.
 So a track counts while it is closing, and for as long as the radar has it once it is known to be a real car: the camera
 has seen a car about there, it has closed for a while, it has come 3 m nearer, or it has been in the middle of our lane for
 2 s. Without the "as long as" a car we braked for would be dropped as soon as the braking worked. What is left is a real car
@@ -42,6 +46,7 @@ VISION_D_RATIO = 0.35   # of the range: the camera's distance to a car it has ju
 CLOSING = -1.5          # m/s vRel: followed without the camera while it lasts, to CLOSING_OFF
 CLOSING_OFF = -1.0      # m/s
 CLOSING_S = 0.3         # closing this long without a break: a real car
+RECEDING = 1.5          # m/s vRel: a track once this much faster than us is followed only after CLOSING_S of closing
 CLOSED_D = 3.0          # m nearer than it once was, however slowly: a real car
 CENTER_Y = 0.6          # m from our path
 CENTER_S = 2.0          # there this long without a break: a real car (the barriers: 1.8 s at most in 164 min)
@@ -63,6 +68,7 @@ class _Track:
   far_d: float            # the furthest it has been
   closing: bool = False
   closing_s: float = 0.0  # how long it has been closing without a break
+  receded: bool = False   # it was moving away from us before
   center: bool = False
   center_s: float = 0.0
   known: bool = False     # a real car: followed until the radar loses it, also after our own braking stopped the closing
@@ -85,7 +91,7 @@ def _seen(cars: list[tuple[float, float]], point: RadarPointSnapshot) -> bool:
 
 
 class VisionGate:
-  """The front radar tracks not to follow. Only used while the radar thinks it is parked."""
+  """The front radar tracks not to follow. Only used while the radar is told a wrong speed."""
 
   def __init__(self) -> None:
     self.reset()
@@ -121,11 +127,12 @@ class VisionGate:
       was_closing, was_center = (track.closing, track.center) if step <= STEP_S else (False, False)
       track.closing = point.v_rel <= (CLOSING_OFF if was_closing else CLOSING)
       track.closing_s = track.closing_s + step if track.closing and was_closing else 0.0
+      track.receded = track.receded or point.v_rel >= RECEDING
       track.center = len(path) >= 2 and abs(project_to_model_path(path, point.d_rel, point.y_rel).d_path) <= CENTER_Y
       track.center_s = track.center_s + step if track.center and was_center else 0.0
       track.known = (track.known or _seen(cars, point) or track.far_d - point.d_rel >= CLOSED_D
                      or track.closing_s >= CLOSING_S - 1e-6 or track.center_s >= CENTER_S - 1e-6)
-      if not (track.known or track.closing):
+      if not (track.known or track.closing and not track.receded):
         unseen.add(identity)
     self.tracks = {identity: track for identity, track in self.tracks.items() if 0.0 <= measured_s - track.measured_s <= TRACK_GAP_S}
     return frozenset(unseen) if self.active else frozenset()

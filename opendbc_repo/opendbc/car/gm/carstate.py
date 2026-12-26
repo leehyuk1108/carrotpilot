@@ -504,8 +504,7 @@ class CarState(CarStateBase):
 
     if self.ascm_path_watch is not None:
       path = can_parsers[Bus.radar].vl_all["ASCMAccSpeedStatus"]
-      ret.ascmPathDataInvalid = self.ascm_path_watch.update(path["LongVelInvalid"], path["YawRateInvalid"], path["VehicleSpeed"])
-      ret.radarStandstillFault = self.ascm_path_watch.radar_standstill
+      ret.ascmPathDataInvalid = self.ascm_path_watch.update(path["LongVelInvalid"], path["YawRateInvalid"])
 
     return ret
 

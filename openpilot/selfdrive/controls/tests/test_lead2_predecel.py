@@ -679,7 +679,7 @@ def make_planner(need=-0.6, **kw):
 class SM(dict):
   def __init__(self, valid=True, alive=True, **cs):
     base = dict(gasPressed=False, brakePressed=False, standstill=False, leftBlinker=False, rightBlinker=False, vEgo=V,
-                aEgo=0.3, radarStandstillFault=False)
+                aEgo=0.3, ascmPathDataInvalid=False)
     super().__init__(carState=SimpleNamespace(**(base | cs)),
                      radarState=SimpleNamespace(liveTracksMonoTime=123_400_000_000))
     self.valid = {'radarState': valid}
@@ -717,13 +717,13 @@ def test_planner_caps_the_final_target():
   assert self.lead2_predecel_cut == 0.0
 
 
-def test_planner_rests_while_the_radar_thinks_the_car_is_parked():
+def test_planner_rests_while_the_radar_is_told_a_wrong_speed():
   # radard takes the car ahead of the lead out then: nothing may hold on to its last need (Codex review 12-25 #7)
   step, self = planner_hook(), make_planner()
-  step(self, SM(vEgo=l2.RADAR_UNSURE_V - 0.1, radarStandstillFault=True))
+  step(self, SM(vEgo=l2.RADAR_UNSURE_V - 0.1, ascmPathDataInvalid=True))
   assert self.lead2_predecel_live and self.output_a_target < 0.4
   plan(self)
-  step(self, SM(vEgo=l2.RADAR_UNSURE_V, radarStandstillFault=True))
+  step(self, SM(vEgo=l2.RADAR_UNSURE_V, ascmPathDataInvalid=True))
   assert not self.lead2_predecel_live and self.output_a_target == 0.4
   assert self.lead2_predecel.resets == 1 and self.lead2_predecel_cut == 0.0
 

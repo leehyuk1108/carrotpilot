@@ -1,11 +1,12 @@
-"""The camera has to confirm a radar track while the car tells its radar that it is parked (vision_gate.py)."""
+"""The camera has to confirm a radar track while the car tells its radar a wrong speed (vision_gate.py)."""
 from types import SimpleNamespace
 
 import pytest
 
 from openpilot.selfdrive.carrot.radar_motion.controller import DPathRadarController
 from openpilot.selfdrive.carrot.radar_motion.vision_gate import (
-  CENTER_S, CENTER_Y, CLOSED_D, CLOSING, CLOSING_OFF, CLOSING_S, SPEED_OFF, SPEED_ON, STEP_S, TRACK_GAP_S, VisionGate,
+  CENTER_S, CENTER_Y, CLOSED_D, CLOSING, CLOSING_OFF, CLOSING_S, RECEDING, SPEED_OFF, SPEED_ON, STEP_S, TRACK_GAP_S,
+  VisionGate,
 )
 from openpilot.selfdrive.carrot.tests.test_radar_motion_predictor import Point, model_with_lead
 
@@ -16,7 +17,7 @@ KEY = ("frontRadar", 7)
 def drive(point_at, model_at, *, fault=True, v_ego=25.0, seconds=3.0):
   """The real controller over 20 Hz frames; point_at(t) -> the radar points, model_at(t) -> the model."""
   controller = DPathRadarController(enable_radar_tracks=1, cut_in_sensitivity=3, production_live_tracks=False)
-  return [controller.update(i * DT, v_ego, point_at(i * DT), model_at(i * DT), radar_standstill_fault=fault)
+  return [controller.update(i * DT, v_ego, point_at(i * DT), model_at(i * DT), radar_speed_fault=fault)
           for i in range(int(seconds / DT))]
 
 
@@ -39,6 +40,27 @@ def test_a_barrier_the_camera_never_sees_is_not_a_lead():
   after = drive(barrier, empty_road)
   assert not radar_leads(after)
   assert not any(out.leads_cutin or out.lead_cutin_risk or out.leads_center for out in after)
+
+
+@pytest.mark.parametrize("track", [
+  # 000000fd--5836e54c59 (2026-12-26), the fault begun at 82 km/h: a wall on the right, the two hardest slowdowns (-2.6 and
+  # -2.2 m/s^2). It goes away from us, turns and is gone after 0.15 s of closing at 1.5 m/s or more. (dRel, yRel, vRel)
+  [(10.75, -2.92, 8.5), (11.38, -2.92, 8.25), (11.88, -2.87, 8.12), (12.25, -2.57, 6.62), (12.5, -2.3, 5.88),
+   (13, -2.17, 5.38), (13.25, -2.04, 4.88), (13.62, -1.96, 4.25), (13.88, -1.84, 3.75), (14.12, -1.72, 3.25),
+   (14.25, -1.61, 2.62), (14.5, -1.52, 2.12), (14.62, -1.4, 1.5), (14.75, -1.48, 1.12), (15, -1.83, 1),
+   (15.12, -1.78, 0.5), (15.12, -1.71, 0), (15.12, -1.65, -0.5), (15, -1.57, -1), (14.88, -1.49, -1.5),
+   (14.75, -1.45, -2.12)],
+  [(9.62, -2.67, 4.25), (10, -2.69, 3.88), (10.25, -2.67, 3.5), (10.25, -2.61, 3.12), (10.38, -2.31, 2.25),
+   (10.5, -2.25, 1.75), (10.62, -2.19, 1.38), (10.62, -2.12, 0.88), (10.75, -2.1, 0.38), (10.75, -2.03, 0),
+   (10.75, -1.98, -0.5), (10.62, -1.91, -1), (10.62, -1.87, -1.38), (10.5, -1.8, -1.88), (10.38, -1.76, -2.38)],
+])
+def test_a_wall_that_closes_only_just_before_it_vanishes_is_not_a_lead(track):
+  def wall(t):
+    i = round(t / DT) - 20
+    return [Point(7, *track[i][:2], v_rel=track[i][2], trackState=2)] if 0 <= i < len(track) else []
+  before, after = (drive(wall, empty_road, fault=f, v_ego=22.0) for f in (False, True))
+  assert radar_leads(before)
+  assert not radar_leads(after) and not any(out.leads_cutin or out.lead_cutin_risk or out.leads_center for out in after)
 
 
 def test_the_side_lists_keep_it():
@@ -166,9 +188,9 @@ def test_frames_without_a_model_path_do_not_forget_a_car():
 def test_the_speed_is_followed_through_frames_without_a_model_path():
   controller = DPathRadarController(enable_radar_tracks=1, cut_in_sensitivity=3, production_live_tracks=False)
   no_path = SimpleNamespace(position=SimpleNamespace(x=(), y=()), leadsV3=())
-  controller.update(0.0, SPEED_ON, barrier(0.0), no_path, radar_standstill_fault=True)
+  controller.update(0.0, SPEED_ON, barrier(0.0), no_path, radar_speed_fault=True)
   assert controller.vision_gate.active
-  controller.update(DT, SPEED_OFF - 0.1, barrier(DT), no_path, radar_standstill_fault=True)
+  controller.update(DT, SPEED_OFF - 0.1, barrier(DT), no_path, radar_speed_fault=True)
   assert not controller.vision_gate.active
 
 
@@ -208,6 +230,23 @@ def test_closing_counts_while_it_lasts_and_is_a_real_car_after_a_while():
   t, d = closing_for(gate, CLOSING_S, t + 2 * DT, d)
   for i in range(1, 200):
     assert not gate_step(gate, t + i * DT, d=d), i
+
+
+def test_a_track_that_was_moving_away_has_to_close_for_a_while():
+  # The walls of 000000fd turned from +8 m/s to -2 m/s within a second and were gone.
+  n = round(CLOSING_S / DT)
+  for before, waits in ((RECEDING, True), (RECEDING - 0.1, False)):
+    gate = VisionGate()
+    assert gate_step(gate, 0.0, v_rel=before) == {KEY}
+    for i in range(n + 1):
+      assert bool(gate_step(gate, 0.05 + i * DT, d=20.0 + CLOSING * i * DT, v_rel=CLOSING)) is (waits and i < n), (before, i)
+    assert not gate_step(gate, 0.10 + n * DT, d=20.0 + CLOSING * n * DT)
+  # as long as the radar has it, however slowly it turned
+  gate = VisionGate()
+  assert gate_step(gate, 0.0, v_rel=RECEDING) == {KEY}
+  for i in range(1, 100):
+    assert gate_step(gate, i * DT) == {KEY}
+  assert gate_step(gate, 100 * DT, v_rel=CLOSING - 5.0) == {KEY}
 
 
 def test_a_hole_in_the_radar_is_not_time_spent_closing():
@@ -292,7 +331,7 @@ def test_it_works_above_45_kph_and_remembers_what_it_saw_below():
 
 def test_the_memory_does_not_outlive_the_fault():
   controller = DPathRadarController(enable_radar_tracks=1, cut_in_sensitivity=3, production_live_tracks=False)
-  controller.update(0.0, 25.0, barrier(0.0), empty_road(0.0), radar_standstill_fault=True)
+  controller.update(0.0, 25.0, barrier(0.0), empty_road(0.0), radar_speed_fault=True)
   assert controller.vision_gate.tracks and controller.vision_gate.active
   controller.update(DT, 25.0, barrier(DT), empty_road(DT))
   assert not controller.vision_gate.tracks and not controller.vision_gate.active

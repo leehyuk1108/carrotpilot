@@ -537,7 +537,7 @@ class LongitudinalPlanner:
     self.lead2_predecel_cut = 0.0
     self.lead2_predecel_live = (self.lead2_predecel_enabled and not self.e2e_1p0 and not reset_state and not cs.gasPressed
                                 and not cs.brakePressed and not cs.standstill and math.isfinite(cs.vEgo)
-                                and not (cs.radarStandstillFault and cs.vEgo >= RADAR_UNSURE_V))
+                                and not (cs.ascmPathDataInvalid and cs.vEgo >= RADAR_UNSURE_V))
     if not self.lead2_predecel_live:
       self.lead2_predecel.reset()
       self.lead2_predecel_cap.reset()
@@ -578,7 +578,7 @@ class LongitudinalPlanner:
     now = time.monotonic() if now is None else now
     self.cutin_early_live = (self.cutin_early_enabled and not self.e2e_1p0 and not reset_state and not cs.gasPressed
                              and not cs.brakePressed and not cs.standstill and math.isfinite(cs.vEgo)
-                             and not (cs.radarStandstillFault and cs.vEgo >= RADAR_UNSURE_V))
+                             and not (cs.ascmPathDataInvalid and cs.vEgo >= RADAR_UNSURE_V))
     if not self.cutin_early_live:
       self.cutin_early.reset()
       self.cutin_early_cap.reset()

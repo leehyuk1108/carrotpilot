@@ -354,7 +354,9 @@ struct CarState {
   }
 
   # GM Malibu ASCM harness on openpilot longitudinal: the ASCM has marked its own speed and yaw rate for the radar invalid
-  # (object bus 0x308) for 2 s. Its stock ACC, forward-collision alert and automatic braking are then off until restart.
+  # (object bus 0x308) for 2 s. Its stock ACC, forward-collision alert and automatic braking are then off until restart,
+  # and the radar, told a speed that no longer follows the car, reports barriers as cars: radard then asks the camera first
+  # (carrot/radar_motion/vision_gate.py).
   ascmPathDataInvalid @109 :Bool;
 
   blindspotApproach @110 :BlindspotApproach; # alert/display-only GM 0x142 side-zone target speed (Traverse)
@@ -382,9 +384,7 @@ struct CarState {
 
   hazardLights @112 :Bool; # display-only BCM 0x140 byte2 bit7 hazard switch (Traverse); left/rightBlinker stay 0 during hazards
   brakeLightsValid @113 :Bool; # display-only: brakeLights is the car's own brake lamp (Traverse BCM 0x140 byte0 bit6, fresh)
-  # ascmPathDataInvalid with the speed the ASCM gives the radar held under 0.5 m/s: the radar works as if parked and
-  # reports barriers as cars. radard then asks the camera first (carrot/radar_motion/vision_gate.py).
-  radarStandstillFault @118 :Bool;
+  radarStandstillFaultDEPRECATED @118 :Bool; # written 2026-12-25 to 26; radard and the planner go by ascmPathDataInvalid
 
   exteriorLamps @117 :ExteriorLamps; # display-only Traverse BCM 0x140 lamps (the cluster's own car: tail lamps, beams)
 

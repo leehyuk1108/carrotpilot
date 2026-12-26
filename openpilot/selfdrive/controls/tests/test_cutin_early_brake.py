@@ -590,7 +590,7 @@ def make_planner(need=-0.6, **kw):
 class SM(dict):
   def __init__(self, valid=True, alive=True, **cs):
     base = {'gasPressed': False, 'brakePressed': False, 'standstill': False, 'leftBlinker': False, 'rightBlinker': False, 'vEgo': 14.0,
-                'aEgo': 0.3, 'radarStandstillFault': False}
+                'aEgo': 0.3, 'ascmPathDataInvalid': False}
     super().__init__(carState=SimpleNamespace(**(base | cs)),
                      radarState=SimpleNamespace(liveTracksMonoTime=123_400_000_000))
     self.valid = {'radarState': valid}
@@ -653,7 +653,7 @@ def test_planner_keeps_it_below_the_speed_the_radar_is_doubted_from():
   from openpilot.selfdrive.carrot.radar_motion.vision_gate import SPEED_OFF
   assert l2.RADAR_UNSURE_V == SPEED_OFF
   self = make_planner()
-  step_planner(self, SM(radarStandstillFault=True, vEgo=l2.RADAR_UNSURE_V - 0.1))
+  step_planner(self, SM(ascmPathDataInvalid=True, vEgo=l2.RADAR_UNSURE_V - 0.1))
   assert self.cutin_early_live and self.output_a_target < 0.4
 
 
@@ -661,8 +661,8 @@ def test_planner_keeps_it_below_the_speed_the_radar_is_doubted_from():
   (SM(gasPressed=True), False, None),
   (SM(brakePressed=True), False, None),
   (SM(standstill=True), False, None),
-  (SM(radarStandstillFault=True), False, None),
-  (SM(radarStandstillFault=True, vEgo=l2.RADAR_UNSURE_V), False, None),
+  (SM(ascmPathDataInvalid=True), False, None),
+  (SM(ascmPathDataInvalid=True, vEgo=l2.RADAR_UNSURE_V), False, None),
   (SM(), True, None),
   (SM(), False, 'cutin_early_enabled'),
 ])
