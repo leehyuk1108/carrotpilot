@@ -480,7 +480,7 @@ class SelfdriveD:
         model_ok=self.sm.valid['modelV2'] and self.sm.alive['modelV2'] and self.sm.recv_frame['modelV2'] > 0,
         model_age=now - self.sm.logMonoTime['modelV2'] * 1e-9,
         gaps=line_gaps(md.laneLines, md.laneLineProbs), a_ego=float(CS.aEgo),
-        ahead=lambda distance: gaps_ahead(md.laneLines, md.laneLineStds, distance, wheel_curvature(self.CP, CS, self.sm))):
+        ahead=lambda distances: gaps_ahead(md.laneLines, md.laneLineStds, distances, wheel_curvature(self.CP, CS, self.sm))):
       self.events.add(EventName.lowSpeedLaneDeparture)
 
     # The friction brake is asked for and the car does not slow down: tell the driver to brake (user request 2026-12-22;
