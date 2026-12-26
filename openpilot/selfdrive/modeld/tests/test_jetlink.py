@@ -262,3 +262,83 @@ def test_ipc_reuses_storage_without_overwriting_retained_output(tmp_path):
     worker.join()
     listener.close()
   assert not errors
+
+
+@pytest.mark.parametrize('within, longest', [(None, .1), (.02, .02)])
+def test_sending_a_frame_takes_no_longer_than_the_caller_allows(monkeypatch, within, longest):
+  client = object.__new__(link.Client)
+  client.spec, client.timeout, client.sock = link.SPEC, .1, NS(settimeout=lambda t: None)
+  sent = []
+  monkeypatch.setattr(link, 'send_parts', lambda sock, *parts, deadline: sent.append(deadline - time.monotonic()))
+  client.submit(np.zeros(link.SPEC.warped_shape, np.uint8), np.zeros(link.SPEC.packed_nelem, np.float32), 1, within=within)
+  assert longest - .01 < sent[0] <= longest and client.deadline - time.monotonic() > .08  # the reply has its own time
+
+
+@pytest.mark.parametrize('ready', [False, True])
+def test_reply_that_waited_while_the_caller_was_busy_is_not_too_late(tmp_path, ready):
+  if not hasattr(socket, 'AF_UNIX'):
+    pytest.skip('Unix sockets unavailable')
+  path = str(tmp_path / 's')
+  listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+  listener.bind(path)
+  listener.listen(1)
+  image = np.zeros(link.SPEC.warped_shape, np.uint8)
+  packed = np.zeros(link.SPEC.packed_nelem, np.float32)
+  go, replied, read = threading.Event(), threading.Event(), threading.Event()
+
+  def server():
+    with listener.accept()[0] as conn:
+      link.send(conn, json.dumps({'spec': link.SPEC.to_dict()}).encode())
+      conn.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4 << 20)
+      link.PacketReader(link.REQUEST.size + image.nbytes + packed.nbytes).receive(conn, time.monotonic() + 1)
+      go.wait(1)
+      replied.set()
+      try:
+        link.send_parts(conn, link.REPLY.pack(1, 1, 2, 3), np.ones(link.SPEC.output_nelem, np.float32), deadline=time.monotonic() + 1)
+      except (OSError, TimeoutError):
+        pass  # the caller has given up
+      read.wait(1)
+  worker = threading.Thread(target=server)
+  worker.start()
+  client = link.Client(path, timeout=.1)
+  try:
+    client.submit(image, packed, 1, reset=True)
+    assert not client.ready()
+    go.set()
+    assert replied.wait(1) and (not ready or client.ready(1.))
+    time.sleep(.12)  # the internal model ran longer than the reply may take
+    if ready:
+      assert client.ready() and np.all(client.result(1, ready=True) == 1)
+    else:
+      with pytest.raises((TimeoutError, OSError)):
+        client.result(1)
+  finally:
+    read.set()
+    client.close()
+    worker.join()
+    listener.close()
+
+
+def test_a_reply_that_comes_in_parts_keeps_nobody_waiting():
+  """Codex 2026-12-26: one byte was a reply, and the internal model waited another 20 ms for the rest of it."""
+  ours, theirs = socket.socketpair()
+  ours.settimeout(1.)
+  reader, packet = link.PacketReader(64), b'\x05\x00\x00\x00abcde'
+  try:
+    for part in (packet[:1], packet[1:4], packet[4:7]):
+      theirs.sendall(part)
+      started = time.monotonic()
+      assert not reader.poll(ours, .002) and time.monotonic() - started < .015
+    theirs.sendall(packet[7:] + packet)
+    assert reader.poll(ours) and reader.poll(ours) and bytes(reader.take()) == b'abcde'
+    assert bytes(reader.receive(ours, time.monotonic() + 1)) == b'abcde' and not reader.poll(ours)
+    theirs.sendall(b'\x41\x00\x00\x00')
+    with pytest.raises(ValueError, match='size'):
+      reader.poll(ours)
+    reader.got = 0
+    theirs.close()
+    with pytest.raises(ConnectionError):
+      reader.poll(ours)
+  finally:
+    ours.close()
+    theirs.close()

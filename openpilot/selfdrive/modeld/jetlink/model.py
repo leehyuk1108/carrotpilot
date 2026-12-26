@@ -10,12 +10,18 @@ import numpy as np
 
 from openpilot.common import jetson_models
 from openpilot.selfdrive.modeld.jetlink.link import ClientConnection, SPEC, FAULT, FAULT_HOLD_SECONDS, state
-from openpilot.selfdrive.modeld.jetlink.prepare import WarpPreparation
+from openpilot.selfdrive.modeld.jetlink.prepare import WarpPreparation, background, confirm_prepared, try_prepared
 from openpilot.selfdrive.modeld.jetlink.contracts import model_name, parse_outputs
 from openpilot.selfdrive.modeld.jetlink.inputs import fill_inputs
-from openpilot.selfdrive.modeld.model_join import may_join
+from openpilot.selfdrive.modeld.model_join import disengaged, fresh_vehicle, may_join
 
 MODEL_STATUS = Path('/dev/shm/carrot-jetlink-model.json')
+# A V3 model that joins a moving car runs beside the internal model first: its history starts empty.
+WARM_FRAMES = 40  # 2 s
+SEND_TIME, MIN_SEND_TIME = .02, .005  # s after the start of a frame: its images are sent, and the internal model has its 30 ms
+COLLECT_TIME = .018  # s for the reply to the frame before: an idle Jetson needs up to 64 ms for its first ones (2026-12-26)
+SWITCH_TIME = .055  # s after the start of the frame that switches: its whole reply is there, or the next frame tries again
+WARM_RETRY = 1.  # s after the driver engaged meanwhile
 
 
 def make_warp_inputs():
@@ -126,6 +132,17 @@ class JoiningModel:
     self.join_allowed = False
     self.orin_v3 = False
     self.orin_stopped = False
+    self.rolling = False  # the first join, the car moves already and openpilot does not drive
+    # An external model has driven since this process started: a link that comes and goes does not switch a moving car's
+    # model again. A modeld that had to start anew has nothing to go back to and may join once more, on the same terms.
+    self.joined = False
+    self.beside = False  # it runs beside the internal model until it may take over
+    self.warm = 0  # frames until its history is filled, without a gap
+    self.waiting = None  # the frame its reply is due for, and whether that one counts
+    self.sm = None
+    self.warp_kept = None  # the key of the warp in the cache, until it has worked here
+    self.warp_aside = False  # its file is set aside: the next start would build a new one
+    self.warp_file = None  # the thread that moves it
     self.next_join = 0.
     self.next_status = 0.
     self.nav_input_status = {}
@@ -141,10 +158,12 @@ class JoiningModel:
     return time.monotonic() >= self.fault_until
 
   def update(self, sm, metadata):
+    self.sm = sm
     self.source_sof = metadata.timestamp_sof if self.phase_enabled else 0
     now = time.monotonic()
-    self.join_allowed = may_join(now, {k: sm[k] for k in ('carState', 'selfdriveState', 'carControl')},
-                                {k: sm.valid[k] and sm.alive[k] for k in ('carState', 'selfdriveState', 'carControl')}, sm.recv_time)
+    messages = {k: sm[k] for k in ('carState', 'selfdriveState', 'carControl')}
+    valid = {k: sm.valid[k] and sm.alive[k] for k in messages}
+    self.join_allowed = may_join(now, messages, valid, sm.recv_time)
     if now >= self.next_status:
       link = state()
       self.ready = link.get('state') == 'ready'
@@ -156,11 +175,12 @@ class JoiningModel:
           with suppress(OSError):
             self.client.close()
           self.client = None
+          self.beside = False
           if self.active:
             self._reset_small()
           self.active = False
           self.small_runs = 0
-      record = {'active': self.active, 'ready': self.ready, 'model': model_name(self.spec), 'sha256': self.spec.sha256,
+      record = {'active': self.active, 'warming': self.beside, 'ready': self.ready, 'model': model_name(self.spec), 'sha256': self.spec.sha256,
                 'nav_model': 'nav_map' in self.spec.input_shapes,
                 'error': self.error, 'updated': now, **self.nav_input_status}
       tmp = MODEL_STATUS.with_suffix('.tmp')
@@ -172,15 +192,16 @@ class JoiningModel:
         cloudlog.warning('Jetlink status unavailable; retaining inference and in-memory fault state')
       self.next_status = now + 1
     self.orin_stopped = self.orin_v3 and self._stopped(sm)
+    self.rolling = (self.orin_v3 and not self.orin_stopped and not self.joined and
+                    fresh_vehicle(now, valid, sm.recv_time) and disengaged(messages))
     if self.orin_v3:
-      self.join_allowed = self.orin_stopped
+      self.join_allowed = self.orin_stopped or self.rolling
 
   def _stopped(self, sm):
     # may_join already checked all three message ages. A V3 model may
     # never take over merely because the driver touched the steering wheel.
     return (self.join_allowed and sm['carState'].standstill and abs(sm['carState'].vEgo) < .01
-            and not (sm['selfdriveState'].enabled or sm['selfdriveState'].active or sm['carControl'].enabled
-                     or sm['carControl'].latActive or sm['carControl'].longActive))
+            and disengaged(sm))
 
   def _reset_small(self):
     if hasattr(self.small, 'reset'):
@@ -204,10 +225,11 @@ class JoiningModel:
         if self.preparation is None:
           cloudlog.warning('Jetlink warp preparation starting after %d internal outputs', self.small_runs)
           self.preparation = WarpPreparation(*self.warp_size)
-        if self.preparation.future.done():
+        if self.preparation.future.done() and (self.preparation.future.exception() is not None or self.preparation.set_aside()):
           prepared, seconds = self.preparation.future.result()
           started = time.monotonic()
           self.warp = Warp(*self.warp_size, prepared=prepared, input_buffers=self.warp_inputs)
+          self.warp_kept, self.warp_aside = self.preparation.kept, True
           self.preparation = None
           cloudlog.warning('Jetlink warp prepared in %.3fs; installed in %.3fs', seconds, time.monotonic() - started)
           cloudlog.warning('Jetlink warp install input/restore/cpu seconds: %s', getattr(self.warp, 'init_timings', ()))
@@ -226,14 +248,18 @@ class JoiningModel:
       try:
         if self.connection is None:
           self.connection = ClientConnection()
-        if self.connection.future.done():
+        if self._set_warp_aside(True) and self.connection.future.done():
           self.client = self.connection.future.result()
           self.connection = None
-          if getattr(self.client, 'orin_v3', False) is True and not self.orin_stopped:
+          if getattr(self.client, 'orin_v3', False) is True and not (self.orin_stopped or self.rolling):
             with suppress(OSError):
               self.client.close()
             self.client = None
-            raise ValueError('Orin V3 requires a stopped, disengaged vehicle')
+            raise ValueError('Orin V3 requires a disengaged vehicle, and a stopped one after its first join')
+          self.beside = getattr(self.client, 'orin_v3', False) is True
+          self.warm = WARM_FRAMES
+          self.waiting = None
+          self.next_status = 0  # the renderer has the map ready by the time this model takes over
           self.spec = self.client.spec
           self.packed = np.zeros(self.spec.packed_nelem, np.float32)
           self.views = {name: a.reshape(shape) for (name, shape), a in zip(
@@ -244,12 +270,16 @@ class JoiningModel:
         self.connection = None
         self.error = str(exc)
         self.next_join = time.monotonic() + 5
+    if self.warp is not None and self.client is None and self.connection is None:
+      self._set_warp_aside(False)  # installed, and not about to be used: nothing is wrong with it
+    if self.client is not None and self.beside:
+      return self._run_beside(bufs, transforms, inputs, prepare_only)
     if self.client is not None:
       try:
         fill_inputs(self.views, inputs, self.prev_desire)
         self.frame = (self.frame + 1) & 0xFFFFFFFF
         started = time.monotonic()
-        images = self.warp(bufs, transforms)
+        images = self._images(bufs, transforms)
         warped = time.monotonic()
         result = self.client.infer(images, self.packed, self.frame, self.reset, source_sof=self.source_sof)
         replied = time.monotonic()
@@ -257,10 +287,7 @@ class JoiningModel:
         if 'prev_feat' in self.views:
           self.views['prev_feat'][:] = result[self.spec.output_slices['hidden_state']]
         if not self.active:
-          cloudlog.warning('Jetlink active: %s %s', model_name(self.spec), self.spec.sha256)
-          self.active = True
-          self.error = ''
-          self.next_status = 0
+          self._joined()
         # As in the generic eGPU runtime, run the full recurrent graph for each
         # received pair. Camera gaps still propagate unchanged into pose validity.
         raw = result.copy() if os.getenv('SEND_RAW_PRED') else None
@@ -298,6 +325,131 @@ class JoiningModel:
           cloudlog.exception('Jetlink fault marker unavailable; IPC remains invalid during native fallback')
         if was_active:
           self._reset_small()
+    return self._run_small(bufs, transforms, inputs, prepare_only)
+
+  def _set_warp_aside(self, aside):
+    """True once its file is where it belongs: ask again with the next frame, the realtime thread does not wait for the disk."""
+    if self.warp_file is not None and self.warp_file.is_alive():
+      return False
+    if self.warp_kept is None or aside == self.warp_aside:
+      return True
+    self.warp_aside = aside
+    self.warp_file = background(try_prepared if aside else confirm_prepared, self.warp_kept)
+    return False
+
+  def _images(self, bufs, transforms):
+    """The camera images for the external model. The first ones decide whether the next drive may have this warp too."""
+    try:
+      images = self.warp(bufs, transforms)
+    except Exception:
+      if self.warp_kept is not None:
+        self.warp = self.warp_kept = None  # its file stays aside: build a new one
+      raise
+    self._set_warp_aside(False)
+    self.warp_kept = None
+    return images
+
+  def _joined(self):
+    from openpilot.common.swaglog import cloudlog
+    cloudlog.warning('Jetlink active: %s %s', model_name(self.spec), self.spec.sha256)
+    self.active = self.joined = True
+    self.beside = False
+    self.error = ''
+    self.next_status = 0
+
+  def _still_disengaged(self):
+    """By messages that came after update() read them at the start of this frame, some 40 ms ago."""
+    from openpilot.cereal import messaging
+    received: dict = {}
+    for _ in range(3):  # until a round brings nothing: which of them says it first depends on who begins to control
+      new = {k: m for k in ('carControl', 'selfdriveState') if (m := messaging.recv_one_or_none(self.sm.sock[k])) is not None}
+      received.update(new)
+      if not new:
+        break
+    return (len(received) == 2 and all(m.valid for m in received.values()) and
+            disengaged({k: getattr(m, k) for k, m in received.items()}))
+
+  def _collect(self, wait):
+    """The reply to the frame sent last, or None while it is still due."""
+    frame, counts = self.waiting
+    if not self.client.ready(wait):
+      if time.monotonic() >= self.client.deadline:
+        raise TimeoutError('no reply from the Jetson')
+      return None
+    output = self.client.result(frame, ready=True)
+    self.waiting = None
+    if not counts:
+      return None  # of a history that has been given up
+    self.reset = False
+    if 'prev_feat' in self.views:
+      self.views['prev_feat'][:] = output[self.spec.output_slices['hidden_state']]
+    self.warm -= 1
+    return output
+
+  def _new_history(self):
+    """A frame is missing in it, from the camera or for want of a reply."""
+    self.warm, self.reset = WARM_FRAMES, True
+    if self.waiting is not None:
+      self.waiting = (self.waiting[0], False)
+    if 'prev_feat' in self.views:
+      self.views['prev_feat'][:] = 0
+
+  def _run_beside(self, bufs, transforms, inputs, prepare_only):
+    """Fill the external model's history while the internal model still drives the outputs. A standing car needs none.
+
+    A reply is collected with the next frame, which waits up to COLLECT_TIME for it: nobody is engaged, and with the
+    internal model's 30 ms it still ends in time. One that is not whole by then costs the external model that frame, and with
+    it the history. The frame that switches waits for its own reply, up to SWITCH_TIME, and has the internal result as well:
+    whatever goes wrong or whoever engages until then, that one is used."""
+    from openpilot.common.swaglog import cloudlog
+    started = time.monotonic()
+    error = None
+    switch = False
+    if not (self.ready and self.join_allowed):
+      error = 'the driver engaged, or the link is not ready'
+    else:
+      try:
+        if self.waiting is not None:
+          self._collect(COLLECT_TIME)
+        if self.waiting is not None or prepare_only:
+          self._new_history()
+        if self.waiting is None:
+          fill_inputs(self.views, inputs, self.prev_desire)
+          self.frame = (self.frame + 1) & 0xFFFFFFFF
+          images = self._images(bufs, transforms)
+          self.client.submit(images, self.packed, self.frame, self.reset, source_sof=self.source_sof,
+                             within=max(started + SEND_TIME - time.monotonic(), MIN_SEND_TIME))
+          self.waiting = (self.frame, True)
+          switch = (self.warm <= 0 or self.orin_stopped) and not prepare_only
+      except Exception as exc:
+        error = exc
+    result = self._run_small(bufs, transforms, inputs, prepare_only)
+    if switch and error is None:
+      try:
+        output = self._collect(started + SWITCH_TIME - time.monotonic())
+        if output is not None and time.monotonic() - started <= SWITCH_TIME:  # it may have become whole after its time
+          raw = output.copy() if os.getenv('SEND_RAW_PRED') else None
+          parsed = parse_outputs(self.parser, self.spec, output)
+          if raw is not None:
+            parsed['raw_pred'] = raw
+          if self._still_disengaged():
+            self._joined()
+            return parsed
+      except Exception as exc:
+        error = exc
+    if error is not None:
+      # Nothing used this model yet: no fault, only another try.
+      cloudlog.warning('Jetlink left before its first output: %s', error)
+      with suppress(Exception):
+        self.client.close()
+      self.client = None
+      self.beside = False
+      self.error = str(error) if isinstance(error, Exception) else ''
+      self.next_join = time.monotonic() + (5 if isinstance(error, Exception) else WARM_RETRY)
+      self.next_status = 0
+    return result
+
+  def _run_small(self, bufs, transforms, inputs, prepare_only):
     result = self.small.run(bufs, transforms, inputs, prepare_only)
     if result is not None:
       # Loading the PKL alone leaves its first execution cold (~0.8 s on C4).

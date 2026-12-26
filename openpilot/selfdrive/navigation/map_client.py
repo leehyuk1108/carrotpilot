@@ -38,7 +38,8 @@ def _supports(model):
     # original N16 takes a byte map and 47 commands, the RL export a float map and (1, 47).
     return (getattr(views.get('nav_map'), 'shape', None) == MAP_SHAPE
             and getattr(views.get('navigation'), 'shape', None) in EGPU_NAVIGATION_SHAPES)
-  if not getattr(model, 'active', False) or not all(
+  # beside: about to take over from the internal model, its history needs the map as well (Codex 2026-12-26)
+  if not (getattr(model, 'active', False) or getattr(model, 'beside', False)) or not all(
       getattr(views.get(name), 'shape', None) == shape
       for name, shape in (('nav_map', MAP_SHAPE), ('navigation', NAVIGATION_SHAPE))):
     return False

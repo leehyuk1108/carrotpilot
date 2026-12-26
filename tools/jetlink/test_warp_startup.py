@@ -71,7 +71,7 @@ def test_completed_preparation_obeys_current_join_permission(monkeypatch):
   m.warp = None
   future = Future()
   future.set_result((b'validated', 6.8))
-  m.preparation = NS(future=future)
+  m.preparation = NS(future=future, kept=None, set_aside=lambda: True)
   m.join_allowed = False
   installed = []
   def install(*args, prepared, input_buffers):
@@ -142,6 +142,8 @@ def test_worker_is_bounded_reaped_and_cleans_private_artifacts(monkeypatch, tmp_
       calls.append('reaped')
       return self.returncode
   monkeypatch.setattr(prepare.subprocess, 'Popen', Process)
+  monkeypatch.setattr(prepare, 'CACHE', tmp_path / 'kept')
+  monkeypatch.setattr(prepare, 'cache_key', lambda *a: 'key')
   if hasattr(prepare.os, 'sched_setscheduler'):
     monkeypatch.setattr(prepare.os, 'sched_setscheduler', lambda *a: None)
     monkeypatch.setattr(prepare.os, 'sched_setaffinity', lambda *a: None)
@@ -157,7 +159,8 @@ def test_worker_is_bounded_reaped_and_cleans_private_artifacts(monkeypatch, tmp_
     worker.thread.join(2)
     assert not worker.thread.is_alive() and not calls[0].exists()
     if outcome == 'success':
-      assert worker.future.result()[0] == b'executable'
+      assert worker.future.result()[0] == b'executable' and worker.kept == 'key'
+      assert prepare.read_prepared('key') == b'executable'
     elif outcome == 'failure':
       with pytest.raises(RuntimeError, match='compiler failed'):
         worker.future.result()
@@ -166,9 +169,181 @@ def test_worker_is_bounded_reaped_and_cleans_private_artifacts(monkeypatch, tmp_
         worker.future.result()
     else:
       assert worker.future.cancelled()
+    if outcome != 'success':
+      assert prepare.read_prepared('key') is None
     if outcome in ('cancel', 'timeout'):
       assert calls[-2:] == ['killed', 'reaped']
   finally:
     release.set()
     worker.close()
     worker.thread.join(2)
+
+
+def test_kept_adapter_is_used_once_per_start_and_kept_only_after_it_worked(monkeypatch, tmp_path):
+  monkeypatch.setattr(prepare, 'CACHE', tmp_path / 'kept')
+  assert prepare.read_prepared('a') is None
+  assert prepare.write_prepared('a', b'adapter')
+  assert prepare.read_prepared('a') == b'adapter' == prepare.read_prepared('a')  # read, not used
+  prepare.try_prepared('a')
+  assert prepare.read_prepared('a') is None  # modeld died with it: the next start builds it anew
+  prepare.confirm_prepared('a')
+  assert prepare.read_prepared('a') == b'adapter'
+  prepare.write_prepared('b', b'newer')
+  assert prepare.read_prepared('a') is None and prepare.read_prepared('b') == b'newer'
+  prepare.write_prepared('b', b'newer')
+  assert [p.name for p in (tmp_path / 'kept').iterdir()] == ['b']
+
+
+def test_an_adapter_that_cannot_be_set_aside_is_not_read_again_until_it_worked(monkeypatch, tmp_path):
+  """Codex 2026-12-26: on a full or read-only disk modeld would have died with the same file at every start."""
+  monkeypatch.setattr(prepare, 'CACHE', tmp_path / 'kept')
+  monkeypatch.setattr(prepare, 'IN_PLACE', tmp_path / 'in-place')
+  prepare.write_prepared('a', b'adapter')
+
+  def full(*_):
+    raise OSError('read-only')
+  with monkeypatch.context() as m:
+    m.setattr(prepare.os, 'replace', full)
+    prepare.try_prepared('a')
+    assert (tmp_path / 'kept' / 'a').exists() and prepare.read_prepared('a') is None
+    prepare.confirm_prepared('a')
+  assert prepare.read_prepared('a') == b'adapter'
+  prepare.IN_PLACE.write_text('b')
+  assert prepare.read_prepared('a') == b'adapter'  # another one
+  prepare.IN_PLACE.write_text('a')
+  assert prepare.read_prepared('a') is None and prepare.write_prepared('a', b'newer') and prepare.read_prepared('a') == b'newer'
+
+
+def test_an_adapter_built_anew_is_set_aside_too_where_the_old_one_could_not_be(monkeypatch, tmp_path):
+  """Codex 2026-12-26: what blocked the first one was still there, so the new file was in use without anyone keeping track of it."""
+  monkeypatch.setattr(prepare, 'CACHE', tmp_path / 'kept')
+  monkeypatch.setattr(prepare, 'IN_PLACE', tmp_path / 'in-place')
+  prepare.write_prepared('a', b'adapter')
+  (tmp_path / 'kept' / prepare.TRYING).mkdir()
+  prepare.try_prepared('a')
+  assert prepare.read_prepared('a') is None
+  assert prepare.write_prepared('a', b'newer') and prepare.read_prepared('a') == b'newer'
+  prepare.try_prepared('a')
+  assert prepare.read_prepared('a') is None
+  prepare.confirm_prepared('a')
+  assert prepare.read_prepared('a') == b'newer'
+
+
+@pytest.mark.parametrize('damage', [lambda b: b[:-1], lambda b: b[:20], lambda b: b'', lambda b: b[:40] + b'x' + b[41:]])
+def test_damaged_adapter_is_built_again(monkeypatch, tmp_path, damage):
+  monkeypatch.setattr(prepare, 'CACHE', tmp_path)
+  prepare.write_prepared('a', bytes(100))
+  (tmp_path / 'a').write_bytes(damage((tmp_path / 'a').read_bytes()))
+  assert prepare.read_prepared('a') is None
+
+
+def test_oversized_adapter_is_not_read(monkeypatch, tmp_path):
+  monkeypatch.setattr(prepare, 'CACHE', tmp_path)
+  prepare.write_prepared('a', bytes(100))
+  monkeypatch.setattr(prepare, 'CACHE_MAX_BYTES', 50)
+  assert prepare.read_prepared('a') is None
+
+
+def fake_versions(monkeypatch, root, os_version='20'):
+  (root / 'engine').mkdir(parents=True, exist_ok=True)
+  (root / '__init__.py').write_text('')
+  monkeypatch.setitem(sys.modules, 'tinygrad', NS(__file__=str(root / '__init__.py')))
+  monkeypatch.setitem(sys.modules, 'openpilot.system.hardware',
+                      NS(HARDWARE=NS(get_device_type=lambda: 'mici', get_os_version=lambda: os_version)))
+
+
+def test_key_follows_everything_the_adapter_depends_on(monkeypatch, tmp_path):
+  fake_versions(monkeypatch, tmp_path)
+  (tmp_path / 'engine' / 'jit.py').write_text('a')
+  first = prepare.cache_key(1344, 760)
+  assert prepare.cache_key(1344, 760) == first and prepare.cache_key(1928, 1208) != first
+  (tmp_path / 'engine' / 'jit.py').write_text('b')
+  changed = prepare.cache_key(1344, 760)
+  assert changed != first
+  fake_versions(monkeypatch, tmp_path, os_version='21')
+  assert prepare.cache_key(1344, 760) != changed
+
+
+def test_kept_adapter_needs_no_compiler(monkeypatch, tmp_path):
+  fake_versions(monkeypatch, tmp_path / 'tinygrad')
+  monkeypatch.setattr(prepare, 'CACHE', tmp_path / 'kept')
+  if hasattr(prepare.os, 'sched_setscheduler'):
+    monkeypatch.setattr(prepare.os, 'sched_setscheduler', lambda *a: None)
+    monkeypatch.setattr(prepare.os, 'sched_setaffinity', lambda *a: None)
+  key = prepare.cache_key(1344, 760)
+  prepare.write_prepared(key, b'adapter')
+  monkeypatch.setattr(prepare.subprocess, 'Popen', lambda *a, **k: pytest.fail('compiled a kept adapter'))
+  worker = prepare.WarpPreparation(1344, 760)
+  assert worker.future.result(2)[0] == b'adapter' and worker.kept == key
+  worker.thread.join(2)
+  while not worker.set_aside():
+    worker.trial.join(2)
+  assert prepare.read_prepared(key) is None and (tmp_path / 'kept' / prepare.TRYING).exists() and worker.set_aside()
+
+
+def test_working_kept_adapter_is_confirmed_once(monkeypatch):
+  m = joining_model(monkeypatch)
+  m.warp = None
+  future = Future()
+  future.set_result((b'kept', .3))
+  aside = [False, True]
+  m.preparation = NS(future=future, kept='key', set_aside=lambda: aside.pop(0))
+  monkeypatch.setattr(model, 'Warp', lambda *a, **k: lambda *a: None)
+  confirmed, done = [], threading.Event()
+  monkeypatch.setattr(model, 'confirm_prepared', lambda key: (confirmed.append(key), done.set()))
+  client = Future()
+  monkeypatch.setattr(model, 'ClientConnection', lambda: NS(future=client))
+  assert m.run({}, {}, {}, False) == 'local' and m.warp is None  # its file is not set aside yet
+  assert m.run({}, {}, {}, False) == 'local' and not confirmed and m.warp_kept == 'key'
+  client.set_result(NS(spec=model.SPEC, close=lambda: None, infer=lambda *a, **k: model.np.ones(model.SPEC.output_nelem, model.np.float32)))
+  inputs = {'desire_pulse': model.np.zeros(8), 'traffic_convention': [1, 0], 'action_t': [.2, .3]}
+  assert m.run({}, {}, inputs, False) == 'external'
+  assert done.wait(2) and confirmed == ['key'] and m.warp_kept is None
+  assert m.run({}, {}, inputs, False) == 'external' and confirmed == ['key']
+
+
+def test_adapter_is_built_when_its_key_cannot_be_read(monkeypatch, tmp_path):
+  monkeypatch.setattr(prepare, 'CACHE', tmp_path / 'kept')
+  if hasattr(prepare.os, 'sched_setscheduler'):
+    monkeypatch.setattr(prepare.os, 'sched_setscheduler', lambda *a: None)
+    monkeypatch.setattr(prepare.os, 'sched_setaffinity', lambda *a: None)
+
+  def unreadable(*a):
+    raise OSError('no version')
+  monkeypatch.setattr(prepare, 'cache_key', unreadable)
+
+  class Process:
+    returncode = 0
+    def __init__(self, args, **kwargs):
+      Path(args[-1]).write_bytes(b'executable')
+    def poll(self):
+      return 0
+  monkeypatch.setattr(prepare.subprocess, 'Popen', Process)
+  worker = prepare.WarpPreparation(1344, 760)
+  assert worker.future.result(2)[0] == b'executable' and worker.kept is None and worker.set_aside() and worker.trial is None
+  worker.thread.join(2)
+  assert not (tmp_path / 'kept').exists()
+
+
+def test_modeld_does_not_use_the_adapter_before_it_is_set_aside(monkeypatch):
+  moved = threading.Event()
+  monkeypatch.setattr(prepare, 'leave_realtime', lambda: None)
+  monkeypatch.setattr(prepare, 'try_prepared', lambda key: moved.wait(2))
+  worker = object.__new__(prepare.WarpPreparation)
+  worker.kept, worker.trial = 'key', None
+  assert not worker.set_aside() and not worker.set_aside()
+  moved.set()
+  worker.trial.join(2)
+  assert worker.set_aside()
+
+
+def test_the_disk_is_not_touched_with_modelds_priority(monkeypatch):
+  order = []
+  monkeypatch.setattr(prepare, 'leave_realtime', lambda: order.append('left'))
+  prepare.background(order.append, 'file').join(2)
+  assert order == ['left', 'file']
+
+
+def test_adapter_that_cannot_be_kept_is_used_all_the_same(monkeypatch, tmp_path):
+  monkeypatch.setattr(prepare, 'CACHE', tmp_path / 'missing' / 'kept')
+  assert not prepare.write_prepared('a', b'adapter')

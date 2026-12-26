@@ -45,6 +45,10 @@ def joining_model(monkeypatch):
   m.preparation = None
   m.warp_size = (1344, 760)
   m.warp_inputs = object()
+  m.warp_kept, m.warp_aside, m.warp_file = None, False, None
+  m.waiting = None
+  m.orin_v3 = m.orin_stopped = m.rolling = m.joined = m.beside = False
+  m.warm = 0
   m.small_runs = 3
   m.ready = m.join_allowed = True
   m.next_join = m.next_status = 0

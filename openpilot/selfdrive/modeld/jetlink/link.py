@@ -3,6 +3,7 @@ import json
 from concurrent.futures import Future, InvalidStateError
 import os
 from pathlib import Path
+import select
 import socket
 import struct
 import time
@@ -78,6 +79,32 @@ class PacketReader:
       raise ValueError('invalid IPC receive capacity')
     self.header = bytearray(4)
     self.payload = bytearray(capacity)
+    self.got = 0  # bytes of a packet that poll() has begun to read
+
+  def poll(self, sock, wait=0.):
+    """Read what comes within `wait` seconds. True once the packet is whole; a part of one is kept for the next call."""
+    deadline = time.monotonic() + wait
+    while True:
+      if self.got < 4:
+        part = memoryview(self.header)[self.got:]
+      else:
+        size, = struct.unpack('<I', self.header)
+        if not 0 < size <= len(self.payload):
+          raise ValueError('invalid IPC packet size')
+        if self.got == 4 + size:
+          return True
+        part = memoryview(self.payload)[self.got - 4:size]
+      if not select.select([sock], [], [], max(deadline - time.monotonic(), 0.))[0]:
+        return False
+      n = sock.recv_into(part)
+      if not n:
+        raise ConnectionError('IPC disconnected')
+      self.got += n
+
+  def take(self):
+    """The packet of a poll() that said True."""
+    size, self.got = self.got - 4, 0
+    return memoryview(self.payload)[:size]
 
   def receive(self, sock, deadline=None):
     read_into(sock, memoryview(self.header), deadline)
@@ -155,17 +182,32 @@ class Client:
       self.sock.close()
       raise
     self.timings = (0, 0, 0)
+    self.deadline = 0.
     self.reader = PacketReader(REPLY.size + self.spec.output_nbytes)
 
   def infer(self, image, packed, frame, reset=False, source_sof=0):
+    self.submit(image, packed, frame, reset, source_sof)
+    return self.result(frame)
+
+  def submit(self, image, packed, frame, reset=False, source_sof=0, within=None):
+    """Send one frame, in at most `within` seconds. The caller may do other work before result()."""
     if image.dtype != np.uint8 or image.shape != self.spec.warped_shape or not image.flags.c_contiguous:
       raise ValueError('invalid warped image')
     if packed.dtype != np.float32 or packed.size != self.spec.packed_nelem or not packed.flags.c_contiguous or not np.all(np.isfinite(packed)):
       raise ValueError('invalid recurrent input')
-    deadline = time.monotonic() + self.timeout
+    now = time.monotonic()
+    self.deadline = now + self.timeout
     self.sock.settimeout(self.timeout)
-    send_parts(self.sock, REQUEST.pack(frame, int(reset), source_sof), image, packed, deadline=deadline)
-    reply = self.reader.receive(self.sock, deadline)
+    send_parts(self.sock, REQUEST.pack(frame, int(reset), source_sof), image, packed,
+               deadline=self.deadline if within is None else now + within)
+
+  def ready(self, wait=0.):
+    """The whole reply is here."""
+    return self.reader.poll(self.sock, max(wait, 0.))
+
+  def result(self, frame, ready=False):
+    """ready: for a reply that is ready(), however long ago it was asked for."""
+    reply = self.reader.take() if ready else self.reader.receive(self.sock, self.deadline)
     if len(reply) != REPLY.size + self.spec.output_nbytes:
       raise ValueError('invalid inference reply size')
     fid, *self.timings = REPLY.unpack_from(reply)

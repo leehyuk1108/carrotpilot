@@ -281,8 +281,8 @@ def test_joining_model_uses_selected_buffers_parser_and_recurrence(tmp_path, mon
   # This test substitutes camera/GPU work; keep that preparation substituted too.
   monkeypatch.setattr(model, 'make_warp_inputs', lambda: ({}, {}))
   monkeypatch.setattr(model, 'WarpPreparation', lambda *a: SimpleNamespace(
-    future=SimpleNamespace(done=lambda: True, result=lambda: (b'validated', .01)),
-    close=lambda: None))
+    future=SimpleNamespace(done=lambda: True, exception=lambda: None, result=lambda: (b'validated', .01)),
+    set_aside=lambda: True, kept=None, close=lambda: None))
   closed = []
   class Remote:
     timings = (0, 0, 0)

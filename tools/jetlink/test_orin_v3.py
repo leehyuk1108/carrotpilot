@@ -8,6 +8,8 @@ import socket
 import struct
 import sys
 import tempfile
+import threading
+import threading
 from threading import Event
 import time
 from types import SimpleNamespace as NS
@@ -530,6 +532,9 @@ def test_daemon_to_modeld_over_local_socket(tmp_path, monkeypatch, fault):
         joining.connection = NS(future=NS(done=lambda: True, result=lambda: local))
         joining.warp = lambda *a: np.zeros(spec.warped_shape, np.uint8)
         joining.warp.timings = (0., 0., 0.)
+        monkeypatch.setattr(model, 'SWITCH_TIME', 2.)
+        monkeypatch.setattr(model, 'SEND_TIME', 2.)
+        monkeypatch.setattr(joining, '_still_disengaged', lambda: True)
         inputs = {'desire_pulse': np.zeros(8, np.float32), 'traffic_convention': [1, 0], 'action_t': [.2, .3]}
         assert joining.run({}, {}, inputs, False)['plan'].shape == (1, 33, 15)
         assert joining.active and joining.spec == spec
@@ -556,7 +561,7 @@ def test_live_switch_only_when_parked_and_disengaged(monkeypatch, tmp_path):
   j = model.JoiningModel.__new__(model.JoiningModel)
   j.phase_enabled, j.client, j.spec, j.active = False, NS(orin_v3=True, close=lambda: calls.append('close')), NAV[2], True
   j.small = NS(reset=lambda: calls.append('reset'))
-  j.error, j.nav_input_status, j.small_runs = '', {}, 20
+  j.error, j.nav_input_status, j.small_runs, j.joined, j.beside = '', {}, 20, True, False
 
   class State(dict):
     pass
@@ -569,7 +574,400 @@ def test_live_switch_only_when_parked_and_disengaged(monkeypatch, tmp_path):
   j.update(sm, None)
   assert j.active and not calls
   sm['selfdriveState'].enabled = sm['selfdriveState'].active = False
+  j.beside = True
   j.next_status = 0
   j.update(sm, None)
   assert calls == ['close', 'reset'] and not j.active and j.small_runs == 0
-  assert not j.ready and j.client is None
+  assert not j.ready and j.client is None and not j.beside
+
+
+def moving_join(monkeypatch, tmp_path, *, v_ego=8., enabled=False):
+  """A V3 model that became ready after the car had driven off, and everything that ran, in order."""
+  from openpilot.selfdrive.modeld.jetlink import link
+  monkeypatch.setattr(model, 'MODEL_STATUS', tmp_path / 'status')
+  monkeypatch.setattr(model, 'FAULT', tmp_path / 'fault')
+  monkeypatch.setattr(model, 'state', lambda: {'transport': 'usb', 'peer': PEER, 'state': 'ready'})
+  monkeypatch.setattr(model.jetson_models, 'compatible', lambda *_: True)
+  monkeypatch.setitem(sys.modules, 'openpilot.common.swaglog', NS(cloudlog=NS(warning=lambda *a: None, exception=lambda *a: None)))
+  monkeypatch.setattr(model, 'parse_outputs', lambda parser, spec, result: 'external')
+  calls = []
+  output = np.ones(link.SPEC.output_nelem, np.float32)
+  client = NS(orin_v3=True, spec=link.SPEC, timings=(0, 0, 0), close=lambda: calls.append('close'))
+  client.submit = lambda images, packed, frame, reset, source_sof, within: (
+    calls.append(('submit', frame, reset)), setattr(client, 'within', within))
+  client.ready = lambda wait=0.: not client.late
+  client.late, client.deadline = False, float('inf')
+  client.result = lambda frame, ready: calls.append(('result', frame)) or output.copy()
+  client.infer = lambda images, packed, frame, reset, source_sof: calls.append(('infer', frame, reset)) or output
+  monkeypatch.setattr(model, 'ClientConnection', lambda: NS(future=NS(done=lambda: True, result=lambda: client), close=lambda: None))
+  small = NS(run=lambda *a: calls.append('small') or 'local', reset=lambda: calls.append('reset'))
+  monkeypatch.setitem(sys.modules, 'openpilot.selfdrive.modeld.parse_model_outputs', NS(Parser=lambda: None))
+  monkeypatch.setitem(sys.modules, 'openpilot.system.hardware', NS(HARDWARE=NS(get_device_type=lambda: 'mici')))
+  monkeypatch.setattr(model, 'make_warp_inputs', lambda: None)
+  j = model.JoiningModel(small, 1344, 760)
+  j.small_runs, j.warp = 3, lambda *a: None
+  j.warp.timings = (0., 0., 0.)
+
+  class State(dict):
+    pass
+
+  sm = State(carState=NS(standstill=v_ego == 0, vEgo=v_ego, steeringPressed=False),
+             selfdriveState=NS(enabled=enabled, active=enabled),
+             carControl=NS(enabled=enabled, latActive=enabled, longActive=enabled))
+  sm.valid = sm.alive = dict.fromkeys(sm, True)
+  inputs = {'desire_pulse': np.zeros(8, np.float32), 'traffic_convention': [1, 0], 'action_t': [.2, .3]}
+  # what comes over the sockets while a frame runs; the frame has read its own messages before
+  sm.sock = {k: k for k in sm}
+  sm.newest, sm.invalid = {k: sm[k] for k in sm}, set()
+  monkeypatch.setitem(sys.modules, 'openpilot.cereal', NS(messaging=NS(
+    recv_one_or_none=lambda k: None if sm.newest[k] is None else NS(valid=k not in sm.invalid, **{k: sm.newest[k]}))))
+
+  def frame(prepare_only=False):
+    sm.recv_time = dict.fromkeys(sm, time.monotonic())
+    j.next_status = 0
+    j.update(sm, NS(timestamp_sof=0))
+    return j.run({}, {}, inputs, prepare_only)
+  return j, sm, frame, calls
+
+
+def test_first_join_of_a_moving_car_fills_its_history_before_it_drives(monkeypatch, tmp_path):
+  j, sm, frame, calls = moving_join(monkeypatch, tmp_path)
+  for i in range(model.WARM_FRAMES):
+    assert frame() == 'local' and not j.active and j.beside
+    # the internal result waits for nothing: a reply is read with the next frame, and only the first starts from nothing
+    assert calls[-2:] == [('submit', i + 1, i == 0), 'small'] and (i == 0 or calls[-3] == ('result', i))
+    assert model.SEND_TIME - .015 < j.client.within <= model.SEND_TIME and (j.next_status == 0) == (i == 0)  # the renderer is told at once
+  assert j.views['prev_feat'].all()
+  assert frame() == 'external' and j.active and j.joined and not j.beside
+  last = model.WARM_FRAMES + 1  # this one waits for its own reply, and has the internal result as well
+  assert calls[-4:] == [('result', last - 1), ('submit', last, False), 'small', ('result', last)] and 'close' not in calls
+  sm['selfdriveState'].enabled = sm['carControl'].latActive = True
+  assert frame() == 'external' and calls[-1] == ('infer', last + 1, False)  # once joined it stays
+
+
+@pytest.mark.parametrize('name, field', [
+  ('selfdriveState', 'enabled'), ('selfdriveState', 'active'), ('carControl', 'latActive'), ('carControl', 'longActive')])
+def test_engaging_during_the_frame_that_switches_keeps_the_internal_model(monkeypatch, tmp_path, name, field):
+  """Codex 2026-12-26: the driver engaged 12 ms into it, and the first frames of openpilot changed the model."""
+  j, sm, frame, calls = moving_join(monkeypatch, tmp_path)
+  for _ in range(model.WARM_FRAMES):
+    frame()
+  sm.newest[name] = NS(**{**vars(sm[name]), field: True})
+  assert frame() == 'local' and calls[-1] == ('result', model.WARM_FRAMES + 1) and not j.active and not j.joined
+  sm[name] = sm.newest[name]
+  assert frame() == 'local' and j.client is None and j.output_valid and not (tmp_path / 'fault').exists()
+
+
+@pytest.mark.parametrize('message', [None, 'invalid'])
+def test_no_newer_message_is_no_permission(monkeypatch, tmp_path, message):
+  j, sm, frame, calls = moving_join(monkeypatch, tmp_path)
+  for _ in range(model.WARM_FRAMES):
+    frame()
+  if message:
+    sm.invalid.add('carControl')
+  else:
+    sm.newest['carControl'] = None
+  assert frame() == 'local' and not j.active and j.client is not None
+  sm.invalid.clear()
+  sm.newest['carControl'] = sm['carControl']
+  assert frame() == 'external'  # the next frame asks again
+
+
+def test_a_late_reply_costs_the_external_model_a_frame_and_not_the_internal_one(monkeypatch, tmp_path):
+  j, sm, frame, calls = moving_join(monkeypatch, tmp_path)
+  frame()
+  waits = []
+  j.client.ready = lambda wait=0.: waits.append(wait) or False
+  warm = j.warm
+  for _ in range(3):
+    assert frame() == 'local'
+  assert waits == [model.COLLECT_TIME] * 3 and calls.count('small') == 4  # nothing is sent on top of it
+  assert [c for c in calls if c[0] == 'submit'] == [('submit', 1, True)]
+  j.client.ready = lambda wait=0.: True
+  assert frame() == 'local' and calls[-3:] == [('result', 1), ('submit', 2, True), 'small']  # the Jetson forgets it as well
+  assert warm == j.warm == model.WARM_FRAMES and j.reset  # and its history begins again
+  assert frame() == 'local' and calls[-2] == ('submit', 3, False) and j.warm == warm - 1
+  j.client.ready, j.client.deadline = lambda wait=0.: False, time.monotonic() - 1
+  assert frame() == 'local' and j.client is None and j.output_valid and not (tmp_path / 'fault').exists()  # none came at all
+
+
+def test_the_frame_that_switches_waits_only_so_long(monkeypatch, tmp_path):
+  j, sm, frame, calls = moving_join(monkeypatch, tmp_path)
+  for _ in range(model.WARM_FRAMES):
+    frame()
+  waits = []
+  j.client.ready = lambda wait=0.: waits.append(wait) or len(waits) != 2
+  assert frame() == 'local' and not j.active and 0 < waits[1] <= model.SWITCH_TIME
+  assert frame() == 'external'  # it was there with the next frame: no gap
+
+
+def test_frames_the_jetson_missed_are_no_history(monkeypatch, tmp_path):
+  """Codex 2026-12-26: with replies after 105 ms the model took over on every third image of 6 s."""
+  j, sm, frame, calls = moving_join(monkeypatch, tmp_path)
+  frame()
+  for i in range(3 * model.WARM_FRAMES):
+    j.client.ready = lambda wait=0., i=i: i % 3 == 2
+    assert frame() == 'local' and not j.active
+  j.client.ready = lambda wait=0.: True
+  for _ in range(model.WARM_FRAMES - 1):  # the last frame above began a new history
+    assert frame() == 'local'
+  assert frame() == 'external' and j.active
+
+
+@pytest.mark.parametrize('broken', ['result', 'parse'])
+def test_failure_of_the_first_external_output_is_no_fault(monkeypatch, tmp_path, broken):
+  """Codex 2026-12-26: the internal model's outputs were invalid for 5 s, though nothing had used the other one."""
+  j, sm, frame, calls = moving_join(monkeypatch, tmp_path)
+  for _ in range(model.WARM_FRAMES):
+    frame()
+  frame_id = j.frame
+
+  def fails(*a, **k):
+    raise ValueError('broken')
+  if broken == 'parse':
+    monkeypatch.setattr(model, 'parse_outputs', fails)
+  else:
+    result = j.client.result
+    j.client.result = lambda frame, ready: result(frame, ready) if frame == frame_id else fails()
+  assert frame() == 'local' and not j.active and not j.joined and j.client is None
+  assert j.output_valid and not (tmp_path / 'fault').exists() and 'reset' not in calls
+
+
+def test_frames_the_camera_dropped_are_no_history(monkeypatch, tmp_path):
+  """Codex 2026-12-26: it took over with two pictures 450 ms apart in place of 200."""
+  j, sm, frame, calls = moving_join(monkeypatch, tmp_path)
+  frame()
+  for _ in range(5):
+    frame(prepare_only=True)
+    assert calls[-2] == ('submit', j.frame, True) and j.warm == model.WARM_FRAMES and not j.views['prev_feat'].any()
+  for _ in range(model.WARM_FRAMES - 1):
+    assert frame() == 'local'
+  assert frame(prepare_only=True) == 'local' and not j.active  # and it does not switch on one
+  for _ in range(model.WARM_FRAMES - 1):
+    assert frame() == 'local' and calls[-2] == ('submit', j.frame, False)
+  assert frame() == 'external'
+
+
+def test_the_images_have_a_little_time_even_after_a_slow_warp(monkeypatch, tmp_path):
+  j, sm, frame, calls = moving_join(monkeypatch, tmp_path)
+  frame()
+  warp = j.warp
+  j.warp = lambda *a: time.sleep(model.SEND_TIME)
+  j.warp.timings = warp.timings
+  assert frame() == 'local' and j.client.within == model.MIN_SEND_TIME and j.client is not None
+
+
+def test_a_reply_after_the_internal_model_took_too_long_is_not_used(monkeypatch, tmp_path):
+  """Codex 2026-12-26: the internal result came after 86 ms, and the reply that had come after 60 took over."""
+  j, sm, frame, calls = moving_join(monkeypatch, tmp_path)
+  for _ in range(model.WARM_FRAMES):
+    frame()
+  run, model_time = j.small.run, model.SWITCH_TIME + .01
+  j.small.run = lambda *a: time.sleep(model_time) or run(*a)
+  assert frame() == 'local' and not j.active
+  j.small.run = run
+  assert frame() == 'external'
+
+
+def test_a_reply_that_becomes_whole_after_its_time_is_not_used(monkeypatch, tmp_path):
+  """Codex 2026-12-26: its first bytes after 48 ms, the others after 67, and it took over with the internal result at hand."""
+  j, sm, frame, calls = moving_join(monkeypatch, tmp_path)
+  for _ in range(model.WARM_FRAMES):
+    frame()
+  ready = j.client.ready
+  j.client.ready = lambda wait=0.: time.sleep(max(wait, 0.) + .005) or True
+  assert frame() == 'local' and not j.active and j.beside
+  j.client.ready = ready
+  assert frame() == 'external'  # it was late, but no frame is missing
+
+
+def test_control_that_begins_while_the_messages_are_read(monkeypatch, tmp_path):
+  """Codex 2026-12-26: always-on lateral began after carControl had been read, and selfdriveState never says so."""
+  j, sm, frame, calls = moving_join(monkeypatch, tmp_path)
+  for _ in range(model.WARM_FRAMES):
+    frame()
+  off, on = sm['carControl'], NS(enabled=False, latActive=True, longActive=False)
+  queue = {'carControl': [off], 'selfdriveState': [sm['selfdriveState']]}
+
+  def receive(k):
+    message = queue[k].pop(0) if queue[k] else None
+    if k == 'carControl' and message is off:
+      queue[k].append(on)
+    return None if message is None else NS(valid=True, **{k: message})
+  monkeypatch.setitem(sys.modules, 'openpilot.cereal', NS(messaging=NS(recv_one_or_none=receive)))
+  assert frame() == 'local' and not j.active
+
+
+def test_the_map_is_asked_for_and_read_before_the_model_takes_over(monkeypatch, tmp_path):
+  from openpilot.selfdrive.navigation import jetlink_demand, map_client
+  j, sm, frame, calls = moving_join(monkeypatch, tmp_path)
+  frame()
+  frame()
+  status = json.loads((tmp_path / 'status').read_text())
+  assert status['warming'] is True and status['active'] is False
+  value = {**status, 'nav_model': True}
+  (tmp_path / 'status').write_text(json.dumps(value))
+  assert jetlink_demand.jetlink_map_demand(tmp_path / 'status', status['updated'] + 1)
+  assert not jetlink_demand.jetlink_map_demand(tmp_path / 'status', status['updated'] + 3)
+  from openpilot.selfdrive.modeld.jetlink import contracts
+  monkeypatch.setattr(contracts, 'navigation_spec', lambda spec: True)
+  views = {'nav_map': np.zeros(map_client.MAP_SHAPE), 'navigation': np.zeros(map_client.NAVIGATION_SHAPE)}
+  assert map_client._supports(NS(active=False, beside=True, views=views, spec=None))
+  assert not map_client._supports(NS(active=False, beside=False, views=views, spec=None))
+
+
+def test_moving_car_never_changes_its_model_while_openpilot_drives(monkeypatch, tmp_path):
+  j, sm, frame, calls = moving_join(monkeypatch, tmp_path, enabled=True)
+  sm['carState'].steeringPressed = True  # touching the wheel is not letting go of the car
+  for _ in range(5):
+    assert frame() == 'local'
+  assert calls == ['small'] * 5 and j.client is None
+
+
+@pytest.mark.parametrize('state', ['enabled', 'latActive', 'longActive'])
+@pytest.mark.parametrize('frames', [0, 10, model.WARM_FRAMES - 1])
+def test_engaging_before_the_first_output_keeps_the_internal_model(monkeypatch, tmp_path, state, frames):
+  j, sm, frame, calls = moving_join(monkeypatch, tmp_path)
+  for _ in range(frames + 1):
+    assert frame() == 'local'
+  setattr(sm['selfdriveState' if state == 'enabled' else 'carControl'], state, True)
+  for _ in range(3):
+    assert frame() == 'local'
+  assert not j.active and not j.joined and j.client is None and calls.count('close') == 1 and calls[-1] == 'small'
+  assert not (tmp_path / 'fault').exists() and j.output_valid and 'reset' not in calls  # nothing used it: no fault
+  setattr(sm['selfdriveState' if state == 'enabled' else 'carControl'], state, False)
+  j.next_join = 0
+  assert frame() == 'local' and calls[-2][2] is True  # a new try fills an empty history again
+
+
+def test_only_the_first_join_may_happen_while_moving(monkeypatch, tmp_path):
+  j, sm, frame, calls = moving_join(monkeypatch, tmp_path)
+  j.joined = True  # an external model has driven already and was lost
+  for _ in range(5):
+    assert frame() == 'local'
+  assert calls == ['small'] * 5
+  sm['carState'].standstill, sm['carState'].vEgo = True, 0.
+  assert frame() == 'external' and calls[-3:] == [('submit', 1, True), 'small', ('result', 1)]
+
+
+def test_standing_car_joins_at_once_as_before(monkeypatch, tmp_path):
+  j, sm, frame, calls = moving_join(monkeypatch, tmp_path, v_ego=0.)
+  assert frame() == 'external' and calls == [('submit', 1, True), 'small', ('result', 1)] and j.active
+  assert frame() == 'external' and calls[-1] == ('infer', 2, False)
+
+
+@pytest.mark.parametrize('name, field', [('selfdriveState', 'enabled'), ('carControl', 'latActive')])
+def test_engaging_a_standing_car_during_the_frame_that_switches(monkeypatch, tmp_path, name, field):
+  """Codex 2026-12-26: only a moving car asked again."""
+  j, sm, frame, calls = moving_join(monkeypatch, tmp_path, v_ego=0.)
+  sm.newest[name] = NS(**{**vars(sm[name]), field: True})
+  assert frame() == 'local' and not j.active and not j.joined
+  sm[name] = sm.newest[name]
+  assert frame() == 'local' and j.client is None and j.output_valid and not (tmp_path / 'fault').exists()
+
+
+@pytest.mark.parametrize('broken', ['no reply', 'parse'])
+def test_first_failure_of_a_standing_car_is_no_fault(monkeypatch, tmp_path, broken):
+  """Codex 2026-12-26: the internal model's outputs were invalid for 5 s, though nothing had used the other one."""
+  j, sm, frame, calls = moving_join(monkeypatch, tmp_path, v_ego=0.)
+
+  def fails(*a, **k):
+    raise ValueError('broken')
+  if broken == 'parse':
+    monkeypatch.setattr(model, 'parse_outputs', fails)
+    assert frame() == 'local'
+  else:
+    client = model.ClientConnection().future.result()
+    client.late, client.deadline = True, 0.
+    assert frame() == 'local'
+  assert not j.active and not j.joined and j.client is None
+  assert j.output_valid and not (tmp_path / 'fault').exists() and 'reset' not in calls
+
+
+def test_a_car_that_drives_off_before_the_switch_needs_the_history(monkeypatch, tmp_path):
+  j, sm, frame, calls = moving_join(monkeypatch, tmp_path, v_ego=0.)
+  client = model.ClientConnection().future.result()
+  client.late = True
+  assert frame() == 'local' and j.beside
+  client.late = False
+  sm['carState'].standstill, sm['carState'].vEgo = False, 1.
+  for _ in range(model.WARM_FRAMES - 1):
+    assert frame() == 'local'
+  assert frame() == 'external'
+
+
+def test_failure_beside_the_internal_model_is_no_fault(monkeypatch, tmp_path):
+  j, sm, frame, calls = moving_join(monkeypatch, tmp_path)
+  assert frame() == 'local'
+
+  def lost(frame, ready):
+    raise ConnectionError('unplugged')
+  j.client.result = lost
+  assert frame() == 'local'
+  assert j.client is None and not j.active and j.error == 'unplugged' and j.next_join > time.monotonic() + 4
+  assert not (tmp_path / 'fault').exists() and j.output_valid
+
+
+def test_old_vehicle_messages_stop_a_moving_join(monkeypatch, tmp_path):
+  j, sm, frame, calls = moving_join(monkeypatch, tmp_path)
+  sm.recv_time = dict.fromkeys(sm, time.monotonic() - 1)
+  j.update(sm, NS(timestamp_sof=0))
+  assert not j.join_allowed and not j.rolling
+
+
+def test_kept_warp_is_confirmed_by_its_first_image_beside_the_internal_model(monkeypatch, tmp_path):
+  j, sm, frame, calls = moving_join(monkeypatch, tmp_path)
+  confirmed, done = [], threading.Event()
+  monkeypatch.setattr(model, 'confirm_prepared', lambda key: (confirmed.append(key), done.set()))
+  j.warp_kept, j.warp_aside = 'key', True
+  assert frame() == 'local' and done.wait(2) and not j.active
+  assert frame() == 'local' and confirmed == ['key'] and j.warp_kept is None
+
+
+@pytest.mark.parametrize('why', ['engaged', 'no connection'])
+def test_kept_warp_that_was_not_used_stays_kept(monkeypatch, tmp_path, why):
+  """No image of it yet: the next drive must not build it again. It is set aside anew before it is used after all."""
+  j, sm, frame, calls = moving_join(monkeypatch, tmp_path, enabled=why == 'engaged')
+  files = []
+  monkeypatch.setattr(model, 'background', lambda target, *args: files.append((target, *args)))
+  j.warp_kept, j.warp_aside, connect = 'key', True, model.ClientConnection
+  if why == 'no connection':
+    def gone():
+      raise OSError('gone')
+    monkeypatch.setattr(model, 'ClientConnection', lambda: NS(future=NS(done=lambda: True, result=gone), close=lambda: None))
+  for _ in range(3):
+    assert frame() == 'local' and files == [(model.confirm_prepared, 'key')]
+  for message in (sm['selfdriveState'], sm['carControl']):
+    vars(message).update(dict.fromkeys(vars(message), False))
+  monkeypatch.setattr(model, 'ClientConnection', connect)
+  j.next_join = 0.
+  assert frame() == 'local' and j.client is None  # not before its file is aside
+  assert frame() == 'local' and files[1:] == [(model.try_prepared, 'key'), (model.confirm_prepared, 'key')]  # used, and it works
+  assert j.beside and j.warp_kept is None
+
+
+def test_the_file_is_aside_before_the_warp_is_used_again(monkeypatch, tmp_path):
+  """Codex 2026-12-26: the second try did not wait for the disk, and a warp that breaks modeld would have been kept."""
+  j, sm, frame, calls = moving_join(monkeypatch, tmp_path)
+  moves, disk = [], NS(is_alive=lambda: disk.busy, busy=True)
+  monkeypatch.setattr(model, 'background', lambda target, *args: moves.append(target) or disk)
+  j.warp_kept, j.warp_aside = 'key', False
+  for _ in range(3):
+    assert frame() == 'local' and j.client is None and moves == [model.try_prepared]
+  disk.busy = False
+  assert frame() == 'local' and j.beside and moves == [model.try_prepared, model.confirm_prepared] and j.warp_kept is None
+
+
+@pytest.mark.parametrize('v_ego', [0., 8.])
+def test_a_warp_that_fails_at_once_is_built_anew(monkeypatch, tmp_path, v_ego):
+  """Codex 2026-12-26: its file was put back, and the next drive would have read it again."""
+  j, sm, frame, calls = moving_join(monkeypatch, tmp_path, v_ego=v_ego)
+  files = []
+  monkeypatch.setattr(model, 'background', lambda target, *args: files.append(target))
+
+  def broken(*a):
+    raise RuntimeError('broken')
+  j.warp, j.warp_kept, j.warp_aside = broken, 'key', True
+  monkeypatch.setattr(model, 'WarpPreparation', lambda *a: NS(future=NS(done=lambda: False), close=lambda: None))
+  assert frame() == 'local' and j.warp is None and j.warp_kept is None and j.output_valid
+  assert frame() == 'local' and files == []
