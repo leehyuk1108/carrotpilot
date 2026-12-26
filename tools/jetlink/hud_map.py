@@ -141,7 +141,7 @@ class MapSource:
   def close(self):
     self.stopped.set()
     if self.thread.is_alive():
-      self.thread.join(timeout=2)
+      self.thread.join(timeout=.3)  # it may be at a long route, and ends by itself then
 
 
 def is_map(raw):

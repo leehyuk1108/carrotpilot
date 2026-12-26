@@ -703,6 +703,7 @@ class ClusterUiState:
     nav_signal: HudTrafficSignal | None = None
     speed_known: bool = True   # False while the panel at the Jetson has no data from the comma: "--", not a standing car's 0
     ar: object | None = None   # cluster_ar.ArInput, in ClusterHudDisplayMode 4 on a Jetson
+    guiding: bool = False      # navigation has a way to go: route_guidance is None for up to 1.3 s in the middle of a turn
 
 
 @dataclass(frozen=True, slots=True)

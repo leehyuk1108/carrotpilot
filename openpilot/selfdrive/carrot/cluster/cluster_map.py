@@ -89,6 +89,9 @@ class Here:
   arrived: float           # on this computer's clock
 
 
+MAX_TILES = 25     # all that are at most two from the last one
+
+
 class RoadMap:
   """What has come of the map. One thread feeds it; what it hands out is never changed afterwards."""
 
@@ -110,10 +113,8 @@ class RoadMap:
 
   def tile(self, place, packed: bytes, roads) -> None:
     self.tiles[place] = packed, tile_roads(place, roads)
-    if self.at is not None:
-      x, y = self.at.place
-      for old in [old for old in self.tiles if max(abs(old[0] + 0.5 - x), abs(old[1] + 0.5 - y)) > 2.0]:
-        del self.tiles[old]
+    while len(self.tiles) > MAX_TILES:       # every new one is next to the car (tools/jetlink/hud_map.py)
+      del self.tiles[max(self.tiles, key=lambda old: max(abs(old[0] - place[0]), abs(old[1] - place[1])))]
     self.roads = Roads.join([part for _, part in self.tiles.values()])
 
   def known(self, place) -> bool:

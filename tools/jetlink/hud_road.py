@@ -20,6 +20,7 @@ class RoadVideo:
     from cluster_map import RoadMap
     self.wanted = wanted
     self.frame = None
+    self.failed = False  # it has ended by itself and has to be made anew
     self.map = RoadMap()
     self.stopped = threading.Event()
     self.pending = queue.Queue(WAITING)
@@ -28,15 +29,23 @@ class RoadVideo:
     try:
       self.sock.bind(address)
       self.sock.settimeout(.2)
-      self.wanted.touch()
     except OSError:
       self.sock.close()
       raise
     # The socket holds only a few packets, fewer than a whole picture takes, so nothing else may keep its reader.
-    self.threads = [threading.Thread(target=run, name=name, daemon=True)
+    self.threads = [threading.Thread(target=self._run, args=(run,), name=name, daemon=True)
                     for run, name in ((self._receive, 'road-receive'), (self._decode, 'road-decode'))]
     for thread in self.threads:
       thread.start()
+
+  def _run(self, work):
+    try:
+      work()
+    except Exception as exc:
+      print(f'Road camera: {exc!r}', flush=True)
+    if not self.stopped.is_set():
+      self.failed = True
+      self.wanted.unlink(missing_ok=True)
 
   def latest(self):
     """The newest cluster_ar.Picture or None. It stays the same until the next one."""
@@ -65,6 +74,8 @@ class RoadVideo:
     import numpy as np
     from cluster_ar import Picture, Steady
     from openpilot.cereal import log
+    av.CodecContext.create('hevc', 'r')  # an error if this computer cannot read them
+    self.wanted.touch()
     codec = last = said = None
     steady, last_t = Steady(), 0.
     while not self.stopped.is_set():
@@ -118,8 +129,8 @@ class RoadVideo:
           print(f'Road picture: {exc!r}', flush=True)
 
   def close(self):
-    self.wanted.unlink(missing_ok=True)
     self.stopped.set()
     for thread in self.threads:
       thread.join(timeout=2)
+    self.wanted.unlink(missing_ok=True)
     self.sock.close()

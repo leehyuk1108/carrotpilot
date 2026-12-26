@@ -32,7 +32,6 @@ HORIZON_Y = 176.0        # where the road's vanishing point stands on the panel
 MAX_VERTICES = 30000
 FADE_S = 0.5             # the picture coming over the drawn scene, and going
 FADE_STALE_S = 0.2       # and going because it stands still
-NOO_HOLD_S = 4.0         # the route misses from the model for up to 3.7 s while it steers by it (2026-12)
 ROUTE_STALE_S = 7.0      # the way on comes every 2 s (tools/jetlink/hud_map.py)
 TURN_FROM_M = 120.0      # the arrows at a turn
 MAP_CX, MAP_CY = 1650.0, 340.0     # the car on the map
@@ -503,7 +502,8 @@ class ArView:
     self.canvas, self.picture = Canvas(), CameraPicture()
     self.roads, self.ease = AR.RoadFilter(), AR.Ease()
     self.frame: AR.Picture | None = None
-    self.road: ArRoad | None = None          # as it lies in this picture
+    self.road: ArRoad | None = None          # as it lies in this picture; None: nothing is drawn on it
+    self.rpy = (0.0, 0.0, 0.0)
     self.shown = 0.0                         # the picture's share
     self.over = 0.0                          # that of the driving screen over the reversing and the sport one
     self.last: float | None = None
@@ -511,7 +511,6 @@ class ArView:
     self.turn: tuple[float, float] | None = None   # how far the turn is by now, and as last told
     self.car = MAP.CarOnMap()
     self.map_shown = 0.0
-    self.noo_at = -math.inf                  # when openpilot last steered by the route
     self.route = NO_ROUTE
 
   @property
@@ -527,6 +526,9 @@ class ArView:
     dt = 0.0 if self.last is None else max(0.0, min(0.2, now - self.last))
     self.last, self.over = now, 1.0
     clock = time.monotonic()
+    if self.video is not None and getattr(self.video, "failed", False):
+      self.video.close()
+      self.video, self.retry = None, clock + 10.0
     if wanted and self.video is None and AR.open_video is not None and clock >= self.retry:
       try:
         self.video = AR.open_video()
@@ -541,8 +543,9 @@ class ArView:
     if state.ar is not None and (self.roads.last is None or state.ar.frame_id != self.roads.last.frame_id):
       self.roads.update(state.ar)
     age = clock - frame.arrived if frame is not None else math.inf
-    behind_model = self.roads.last.t - frame.t if frame is not None and self.roads.last is not None else 0.0
-    fresh = max(age, behind_model) < AR.PICTURE_STALE_S and frame.size in AR.FOCAL and self._prepared(frame, clock)
+    if frame is not None and self.roads.last is not None:
+      age = max(age, self.roads.last.t - frame.t)      # the model is further already: the pictures come late
+    fresh = age < AR.PICTURE_STALE_S and frame.size in AR.FOCAL and self._prepared(frame, clock)
     if fresh:
       self.frame = frame
     if wanted and fresh:
@@ -550,8 +553,9 @@ class ArView:
     else:
       self.shown = max(0.0, self.shown - dt / (FADE_S if fresh else FADE_STALE_S))
     road = self.roads.at(self.frame.t) if self.frame is not None and age < AR.PICTURE_PAUSE_S else None
+    self.road = road
     if road is not None:
-      self.road = road
+      self.rpy = road.rpy
     self._turn(state, dt)
     self._map(state, clock, dt)
     light = AR.alert_light(state.alert)
@@ -560,6 +564,8 @@ class ArView:
                      left=state.left_blindspot, right=state.right_blindspot,
                      left_danger=state.left_blindspot and state.left_signal, right_danger=state.right_blindspot and state.right_signal,
                      close=has and self.road.close, crash=light == "red", driver=light == "orange")
+    if not has:      # at once: a distance must not stand on a picture it is not true of
+      self.ease.values["road"] = 0.0
 
   def _prepared(self, frame, clock: float) -> bool:
     """On the graphics card, ready to be drawn. While that fails the drawn scene stays."""
@@ -575,10 +581,8 @@ class ArView:
     return True
 
   def _map(self, state, clock: float, dt: float) -> None:
-    """Shown only while navigation guides and openpilot steers by its route."""
-    if state.ar is not None and state.ar.noo:
-      self.noo_at = clock
-    wanted = L2.guidance_visible(state.route_guidance) and clock - self.noo_at < NOO_HOLD_S
+    """Shown while navigation guides, and only then."""
+    wanted = state.guiding or L2.guidance_visible(state.route_guidance)
     roads = getattr(self.video, "map", None)
     there = False
     if roads is not None and self.frame is not None:
@@ -647,8 +651,7 @@ class ArDrawMixin:
     now = self._l2_now()
     pulse = 0.5 + 0.5 * math.sin(now * 2.0 * math.pi * 1.5)
     ar.marks = []
-    rpy = road.rpy if road is not None else (0.0, 0.0, 0.0)
-    lens = View(rpy, AR.FOCAL[frame.size], *frame.size, frame.lift)
+    lens = View(ar.rpy, AR.FOCAL[frame.size], *frame.size, frame.lift)
     ar.picture.show(frame, lens, amount)
     close, crash, driver = ease["close"], ease["crash"], ease["driver"]
     if road is not None and (seen := ease["road"]) > 0.0:

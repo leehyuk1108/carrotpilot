@@ -29,6 +29,7 @@ MEDIA, ROAD = 0x80000000, 0x40000000  # added to the size of what is no snapshot
 # a model preparation and the comma set its USB up anew. Before the first frame it may still be loading its own side.
 SILENT = 3.
 STARTING = 15.
+LATE = .3  # s after the camera took it: a picture for the panel is not sent any more
 GAP = .5  # s between two packets: the display takes one this old for no data (hud_protocol.read_snapshot)
 EXTRA = ('ClusterHudOutput', 'ClusterHudDisplayMode', 'ClusterHudEncoder', 'ClusterHudFps',
          'ClusterScreenPreview', 'ClusterNaviMapTheme', 'ClusterNaviMapType', 'ClusterNaviMapFps',
@@ -105,9 +106,22 @@ def put(pipe, data, limit=1.):
       pass
 
 
-def send_frame(proc, data):
-  put(proc.stdin, SIZE.pack(len(data)) + data)
-  if not select.select([proc.stdout], [], [], 1.5)[0]:
+def put_messages(pipe, kind, messages, patience):
+  """(raw, epoch, sequence) of the extras. What does not go through in time, or before this program has to end, is left out: the
+  car's data go first, and a receiver goes on with the next message that is whole."""
+  end = time.monotonic() + patience
+  for message in messages:
+    for fragment in hud_navi.fragments(*message):
+      left = end - time.monotonic()
+      if stop.asked or left <= 0. or not select.select([], [pipe], [], left)[1]:
+        return
+      put(pipe, SIZE.pack(kind | len(fragment)) + fragment)
+
+
+def send_frame(proc, data, limit=1.5):
+  end = time.monotonic() + limit
+  put(proc.stdin, SIZE.pack(len(data)) + data, limit)
+  if not select.select([proc.stdout], [], [], max(0., end - time.monotonic()))[0]:
     raise TimeoutError('HUD response')
   response = proc.stdout.read(1)
   if response not in (b'0', b'1', b'2', b'3'):  # no display wanted, not connected, connected, and it shows the road camera
@@ -128,19 +142,21 @@ class Road:
   def ready(self, wait=0.):
     """What is there, or the first that comes within wait s."""
     seen = self.poller.poll(int(wait * 1000))
-    ready = [raw for _ in range(8 if seen else 0) if (raw := self.sock.receive(non_blocking=True)) is not None]
+    ready = [raw for _ in range(8 if seen else 0) if (raw := self.sock.receive(non_blocking=True)) is not None and not self.old(raw)]
     if (raw := self.map.take()) is not None:
       ready.append(raw)
     return ready
 
-  def send(self, pipe, ready, patience=.05):
-    end = time.monotonic() + patience
-    for raw in ready:
-      self.seq += 1
-      for fragment in hud_navi.fragments(raw, self.epoch, self.seq):
-        if not select.select([], [pipe], [], max(0., end - time.monotonic()))[1]:
-          break  # The link is behind, and what the car says goes first. The pictures go on with the next whole one.
-        put(pipe, SIZE.pack(ROAD | len(fragment)) + fragment)
+  @staticmethod
+  def old(raw):
+    """Only this side can tell: the panel does not know the comma's clock."""
+    from openpilot.cereal import log
+    with log.Event.from_bytes(raw) as event:
+      return time.monotonic_ns() - event.roadEncodeData.idx.timestampEof > LATE * 1e9
+
+  def send(self, pipe, ready):
+    first, self.seq = self.seq + 1, self.seq + len(ready)
+    put_messages(pipe, ROAD, ((raw, self.epoch, first + n) for n, raw in enumerate(ready)), .1)
 
   def close(self):
     self.map.close()
@@ -150,6 +166,7 @@ class RoadLink:
   """Road while the Jetson shows it. It is an extra: when it fails, the rest of the cluster goes on without it."""
   def __init__(self):
     self.road, self.retry = None, 0.
+    self.late = False  # what is sent now takes longer than LATE to get there
 
   def want(self, wanted):
     if not wanted:
@@ -159,7 +176,7 @@ class RoadLink:
 
   def pump(self, proc, wait=0.):
     ready = self._try(lambda: self.road.ready(wait)) if self.road is not None else None
-    if ready:
+    if ready and not self.late:
       self.road.send(proc.stdin, ready)  # An error here is one of the link itself.
     return ready is not None
 
@@ -196,12 +213,12 @@ stop = Stop()
 def say_off(proc, vehicle):
   """The cluster was turned off. Without a word the Jetson takes it for a gap and keeps the panel on for cluster_host.HOLD."""
   vehicle.next_params = 0.
-  end = time.monotonic() + 2.  # the manager kills this program after 5 s
+  end = time.monotonic() + 1.5  # The manager kills this program after 5 s, and the frame before takes up to 1.5 s, as does closing.
   while time.monotonic() < end:
     data = vehicle.packet()
     if data is None:
       time.sleep(.02)
-    elif send_frame(proc, data) == b'0':
+    elif send_frame(proc, data, max(.1, end - time.monotonic())) == b'0':
       return
 
 
@@ -226,12 +243,16 @@ def session(command, params):
           time.sleep(wait)
         continue
       # At most one outstanding snapshot. Never replay an old SSH backlog after a disconnect.
+      began = time.monotonic()
       state = send_frame(proc, data)
+      road.late = time.monotonic() - began > LATE
       if (state in (b'2', b'3')) != connected:
         vehicle.connected = connected = state in (b'2', b'3')
         params.put_bool('ClusterHudConnected', connected)
       if state == b'0':
         return
+      if stop.asked:
+        continue
       road.want(state == b'3' and params.get_int('ClusterHudDisplayMode') == 4)
       road.pump(proc)
       need_media = connected and (params.get_bool('IsOnroad') or params.get_int('ClusterHudDebug') > 0)
@@ -242,13 +263,11 @@ def session(command, params):
       elif not need_media:
         media = None
       if media is not None:
-        for _ in range(8):
-          raw = media.receive(non_blocking=True)
-          if raw is None:
-            break
+        messages = []
+        while len(messages) < 8 and (raw := media.receive(non_blocking=True)) is not None:
           seq += 1
-          for fragment in hud_navi.fragments(raw, epoch, seq):
-            put(proc.stdin, SIZE.pack(MEDIA | len(fragment)) + fragment)
+          messages.append((raw, epoch, seq))
+        put_messages(proc.stdin, MEDIA, messages, .5)
     if vehicle is not None and not enabled(params):
       say_off(proc, vehicle)
   finally:

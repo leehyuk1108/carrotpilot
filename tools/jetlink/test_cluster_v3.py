@@ -83,7 +83,7 @@ def test_the_road_is_sent_as_long_as_the_jetson_asks_for_it(monkeypatch):
   monkeypatch.setattr(link.subprocess, 'Popen', lambda *a, **k: proc)
   monkeypatch.setattr(link, 'enabled', lambda params: next(on))
   monkeypatch.setattr(link, 'Vehicle', lambda: SimpleNamespace(packet=lambda: b'x', close=lambda: None))
-  monkeypatch.setattr(link, 'send_frame', lambda proc, data: next(answers))
+  monkeypatch.setattr(link, 'send_frame', lambda proc, data, limit=0: next(answers))
   monkeypatch.setattr(link, 'say_off', lambda proc, vehicle: None)
   monkeypatch.setattr(link, 'Road', lambda: said.append('open') or SimpleNamespace(
     ready=lambda wait: [b'picture'], send=lambda pipe, ready: said.append((pipe, *ready)), close=lambda: said.append('close')))
@@ -127,15 +127,88 @@ def test_a_link_that_takes_nothing_does_not_hold_this_program():
   try:
     began = time.monotonic()
     with pytest.raises(TimeoutError):        # it ends the session, whichever of the two has to wait
-      link.Road.send(road, pipe, [bytes(20_000)] * 8, patience=.01)
+      link.Road.send(road, pipe, [bytes(20_000)] * 8)
       link.put(pipe, bytes(1 << 20))
     assert .9 <= time.monotonic() - began < 1.5
     began = time.monotonic()                 # with no room at all a picture is left out at once
-    link.Road.send(road, pipe, [bytes(20_000)] * 8, patience=.01)
-    assert time.monotonic() - began < .5
+    link.Road.send(road, pipe, [bytes(20_000)] * 8)
+    assert time.monotonic() - began < .5 and road.seq == 16
   finally:
     pipe.close()
     os.close(read)
+
+
+def test_a_link_that_takes_little_by_little_does_not_hold_this_program_either(monkeypatch):
+  """Every piece went through within its second, and the pictures went on for 6 s after the manager had asked."""
+  import os
+  import threading
+  import time
+  read, write = os.pipe()
+  pipe, over = os.fdopen(write, 'wb', 0), threading.Event()
+
+  def reader():
+    while not over.wait(.3):
+      os.read(read, 65536)
+  thread = threading.Thread(target=reader)
+  thread.start()
+  monkeypatch.setattr(link.stop, 'asked', False)
+  try:
+    messages = [(bytes(256 * 1024), 1, 1)] + [(bytes(32 * 1024), 1, n) for n in range(2, 9)]
+    began = time.monotonic()
+    link.put_messages(pipe, link.ROAD, messages, .1)
+    assert time.monotonic() - began < .8
+    monkeypatch.setattr(link.stop, 'asked', True)
+    began = time.monotonic()
+    link.put_messages(pipe, link.MEDIA, messages, 5.)
+    assert time.monotonic() - began < .05
+  finally:
+    over.set()
+    thread.join()
+    pipe.close()
+    os.close(read)
+
+
+def test_the_answer_has_only_what_the_frame_has_left(monkeypatch):
+  import os
+  import time
+  from types import SimpleNamespace
+  read, write = os.pipe()
+  answer, _ = os.pipe()
+  proc = SimpleNamespace(stdin=os.fdopen(write, 'wb', 0), stdout=os.fdopen(answer, 'rb', 0))
+  began = time.monotonic()
+  with pytest.raises(TimeoutError):
+    link.send_frame(proc, b'x', .2)
+  assert .15 < time.monotonic() - began < .5
+  proc.stdin.close()
+  proc.stdout.close()
+  os.close(read)
+  os.close(_)
+
+
+def test_old_pictures_are_not_sent():
+  import time
+  from types import SimpleNamespace
+  from openpilot.cereal import log
+
+  def picture(age):
+    event = log.Event.new_message()
+    event.init('roadEncodeData').idx.timestampEof = time.monotonic_ns() - int(age * 1e9)
+    return event.to_bytes()
+  now, before = picture(.08), picture(1.75)
+  waiting = [before, now, before]
+  road = link.Road.__new__(link.Road)
+  road.poller = SimpleNamespace(poll=lambda ms: [1])
+  road.sock = SimpleNamespace(receive=lambda non_blocking: waiting.pop(0) if waiting else None)
+  road.map = SimpleNamespace(take=lambda: None)
+  assert road.ready() == [now] and not waiting
+
+  sent, held = [], link.RoadLink()                 # and none while the panel answers late: this one would be old there
+  held.road = SimpleNamespace(ready=lambda wait: [now], send=lambda pipe, ready: sent.append(ready), close=lambda: None)
+  proc = SimpleNamespace(stdin=None)
+  held.late = True
+  assert held.pump(proc) and not sent
+  held.late = False
+  assert held.pump(proc) and sent == [[now]]
 
 
 def test_everything_arrives_whole_through_a_slow_link():
@@ -943,7 +1016,7 @@ def test_a_word_from_the_comma_turns_the_panel_off_at_once(host, off):
   assert not host.gate.allowed() and host.gate.off_reason() == 'IsOnroad=0'
 
 
-@pytest.mark.parametrize('answers, sent', [([b'0'], 1), ([b'2', b'2', b'0', b'2'], 3), ([b'2'] * 999, 100)])
+@pytest.mark.parametrize('answers, sent', [([b'0'], 1), ([b'2', b'2', b'0', b'2'], 3), ([b'2'] * 999, 75)])
 def test_turning_the_cluster_off_is_told_to_the_jetson(monkeypatch, answers, sent):
   from types import SimpleNamespace
   now, frames, answers = [100.], [], iter(answers)
@@ -955,9 +1028,9 @@ def test_turning_the_cluster_off_is_told_to_the_jetson(monkeypatch, answers, sen
     vehicle.ready = not vehicle.ready
     return None if vehicle.ready else b'frame'
   vehicle.packet = packet
-  monkeypatch.setattr(link, 'send_frame', lambda proc, data: frames.append(data) or next(answers))
+  monkeypatch.setattr(link, 'send_frame', lambda proc, data, limit=0: frames.append(data) or next(answers))
   link.say_off(None, vehicle)
-  assert len(frames) in (sent, sent + 1) and now[0] < 102.1
+  assert len(frames) in (sent, sent + 1) and now[0] < 101.6
 
 
 @pytest.mark.parametrize('off', [True, False])
@@ -979,7 +1052,7 @@ def test_the_managers_sigint_does_not_cut_off_the_last_word(monkeypatch, off):
     monkeypatch.setattr(link.subprocess, 'Popen', lambda *a, **k: proc)
     monkeypatch.setattr(link, 'enabled', lambda params: on[0])
     monkeypatch.setattr(link, 'Vehicle', lambda: SimpleNamespace(packet=packet, close=lambda: said.append('close')))
-    monkeypatch.setattr(link, 'send_frame', lambda proc, data: b'1')
+    monkeypatch.setattr(link, 'send_frame', lambda proc, data, limit=0: b'1')
     monkeypatch.setattr(link, 'say_off', lambda proc, vehicle: said.append('off'))
     link.session([], params)
     assert said == ['packet', *(['off'] if off else []), 'end', 'close'] and link.stop.asked
@@ -997,7 +1070,7 @@ def test_a_session_that_ends_because_the_cluster_is_off_says_so(monkeypatch):
   monkeypatch.setattr(link.subprocess, 'Popen', lambda *a, **k: proc)
   monkeypatch.setattr(link, 'enabled', lambda params: next(on))
   monkeypatch.setattr(link, 'Vehicle', lambda: SimpleNamespace(packet=lambda: b'x', close=lambda: said.append('close')))
-  monkeypatch.setattr(link, 'send_frame', lambda proc, data: said.append(data) or b'1')
+  monkeypatch.setattr(link, 'send_frame', lambda proc, data, limit=0: said.append(data) or b'1')
   monkeypatch.setattr(link, 'say_off', lambda proc, vehicle: said.append('off'))
   link.session([], params)
   assert said == [b'', b'x', b'x', 'off', 'end', 'close']

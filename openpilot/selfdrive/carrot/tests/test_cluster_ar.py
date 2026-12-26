@@ -91,6 +91,19 @@ def test_the_road_is_moved_to_the_time_of_the_picture():
 
 def test_a_road_that_is_not_there_yet_or_no_more():
   assert AR.RoadFilter().at(100.0) is None
+
+
+def test_on_an_older_picture_only_what_was_known_then():
+  """The model goes on while the picture stands still or lags: a car it sees later is not in that picture."""
+  roads = AR.RoadFilter()
+  for n in range(20):
+    roads.update(seen(n, lead=(15.0, 0.0, 0.0) if n > 9 else None))
+  assert roads.at(100.0 + 19 * 0.05).lead_m == 15
+  old = roads.at(100.0 + 9 * 0.05)
+  assert old.lead is None and old.lead_alpha == 0.0
+  between = roads.at(100.0 + 9.4 * 0.05)            # by the frame before, moved on
+  assert between.lead is None
+  assert roads.at(100.0) is None                    # longer ago than it is kept
   roads = AR.RoadFilter()
   roads.update(seen(0))
   road = roads.update(replace(seen(400), rpy=(0.0, 0.06, 0.0)))   # after 20 s it begins anew
@@ -194,9 +207,7 @@ def test_the_messages_are_read_only_in_that_mode(monkeypatch):
   live = object.__new__(OpenpilotLiveSource)
   parts = messages()
   live.sm = {"modelV2": parts["model"], "radarState": parts["radar"], "liveCalibration": parts["calibration"],
-             "cameraOdometry": parts["odometry"], "longitudinalPlan": parts["plan"], "carState": SimpleNamespace(vEgo=15.0),
-             "carControl": SimpleNamespace(latActive=True)}
-  parts["model"].meta = SimpleNamespace(navInputCommand=10)
+             "cameraOdometry": parts["odometry"], "longitudinalPlan": parts["plan"], "carState": SimpleNamespace(vEgo=15.0)}
   alive = dict.fromkeys(live.sm, True)
   live._service_alive = live._service_valid = alive.get
   state = base_state()
@@ -206,9 +217,6 @@ def test_the_messages_are_read_only_in_that_mode(monkeypatch):
   monkeypatch.setattr(AR, "open_video", lambda: None)
   assert live._with_ar(state).ar.frame_id == 7
   assert live._with_ar(state).ar is live._with_ar(state).ar   # read once per frame of the model
-  for n, (command, steering, noo) in enumerate([(10, True, True), (0, True, False), (10, False, False)], 8):
-    parts["model"].frameId, parts["model"].meta.navInputCommand, live.sm["carControl"].latActive = n, command, steering
-    assert live._with_ar(state).ar.noo is noo
   alive["modelV2"] = False
   assert live._with_ar(state).ar is None
 
@@ -362,10 +370,6 @@ def crossing():
 GUIDING = HudRouteGuidance(900, 2, "국제대로", 12466, 1127, "navdy")
 
 
-def by_route(n):
-  return replace(seen(n), noo=True)
-
-
 def put_map(road_map, route=True):
   road_map.tile((27941, 12689), b"x", crossing())
   road_map.here(100.0, tuple(PLACE), LATITUDE, 0.0, 10.0, time.monotonic())
@@ -406,6 +410,21 @@ def test_after_a_gap_without_a_position_it_does_not_go_back_to_the_last():
   assert car.update(replace(here, t=12.1, arrived=12.1001), 12.1, 12.1, 20.0, 0.0)   # it came while this frame was made
 
 
+def test_a_reader_that_has_ended_is_made_anew(monkeypatch):
+  import cluster_ar_draw as D
+  made, now = [], [500.0]
+  monkeypatch.setattr(AR, "open_video", lambda: made.append(Video()) or made[-1])
+  monkeypatch.setattr(D.time, "monotonic", lambda: now[0])
+  view, state = D.ArView(), base_state()
+  view.update(state, 1.0, True)
+  made[0].failed = True
+  for n in range(210):
+    now[0] += 0.05
+    view.update(state, 1.0 + n * 0.05, True)
+    assert made[0].closed and (len(made) == 1 or now[0] > 509.9)
+  assert len(made) == 2 and view.video is made[1] and not made[1].closed
+
+
 def test_the_way_ahead_begins_at_the_car():
   car = MAP.CarOnMap()
   car.update(MAP.Here(0.0, tuple(PLACE), LATITUDE, 0.0, 0.0, 0.0), 0.0, 0.0, 0.0, 0.0)
@@ -422,14 +441,22 @@ def test_the_roads_of_a_tile():
   assert set(roads.widths) == {7.0, 2.6, 8.0} and roads.widths[roads.first[0]] == 2.6   # not the service road; thin ones below
   assert (np.hypot(*(roads.places[roads.first + 1] - roads.places[roads.first]).T) < 30.0 * METRE).all()
   assert road_map.has((27941, 12689), b"x") and not road_map.has((27941, 12689), b"y")
-  road_map.here(0.0, (27949.5, 12689.5), LATITUDE, 0.0, 0.0, 0.0)
-  road_map.tile((27949, 12689), b"z", [])
-  assert set(road_map.tiles) == {(27949, 12689)} and not len(road_map.roads.first)
+
+
+def test_the_tiles_around_the_car_stay_wherever_it_was_last_told_to_be():
+  road_map = MAP.RoadMap()
+  road_map.here(0.0, (100.5, 100.5), LATITUDE, 0.0, 0.0, 0.0)        # and then none comes for a while
+  for x in range(200, 300):
+    around = [(x + dx, y) for dx in (-1, 0, 1) for y in (99, 100, 101)]
+    for place in around:
+      if not road_map.known(place):
+        road_map.tile(place, b"z", [])
+    assert all(map(road_map.known, around)) and len(road_map.tiles) <= MAP.MAX_TILES
 
 
 @RENDER
 def test_the_map_leaves_the_row_over_it_clear(screen):
-  state = base_state(speed_kph=50.0, ar=by_route(1), route_guidance=GUIDING)
+  state = base_state(speed_kph=50.0, ar=seen(1), route_guidance=GUIDING)
   renderer, draw, videos = screen()
   renderer.set_ar_mode(True)
   draw(state)
@@ -457,12 +484,18 @@ def test_a_picture_that_stands_still_or_lags_is_not_shown_as_if_it_were_now(scre
     draw(replace(state, ar=seen(n, lead=(30.0, 0.0, 0.0))), show=n)
   ar = renderer._ar
   assert renderer._ar_amount() == 1.0 and ar.on_road == 1.0
-  videos[0].frame = replace(videos[0].frame, arrived=time.monotonic() - 0.3)     # 0.3 s without a new one
-  for n in range(20, 28):
+  for n in range(20, 23):                           # 0.15 s without a new one, while the car ahead brakes hard
     draw(replace(state, ar=seen(n, lead=(12.0, 0.0, 0.0))))
-  assert renderer._ar_amount() == 1.0 and ar.on_road == 0.0 and ar.road.lead_m == 30    # nothing new is drawn on the old one
+    assert ar.on_road == 1.0 and ar.road.lead_m == 30
+  videos[0].frame = replace(videos[0].frame, arrived=time.monotonic() - 0.3)
+  draw(replace(state, ar=seen(23, lead=(12.0, 0.0, 0.0))))
+  assert renderer._ar_amount() == 1.0 and ar.on_road == 0.0 and not ar.marks           # at once
   videos[0].frame = replace(videos[0].frame, arrived=time.monotonic() - 0.6)
   assert np.abs(draw(state, 10) - plain).max() <= 1
+  for n in range(30, 60):                           # they come 0.4 s late: the road behind the panel, nothing drawn on it
+    videos[0].show(n - 8)
+    draw(replace(state, ar=seen(n, lead=(12.0, 0.0, 0.0))))
+  assert renderer._ar_amount() == 1.0 and ar.on_road == 0.0 and not ar.marks
   for n in range(60, 90):                           # they come, but 1.75 s late
     videos[0].show(n - 35)
     draw(replace(state, ar=seen(n)))
@@ -545,7 +578,7 @@ def test_an_old_way_is_not_shown():
   view.video, view.frame = SimpleNamespace(map=road_map), AR.Picture(1, 100.0, (1344, 760), (), (), arrived=0.0)
   put_map(road_map)
   now = time.monotonic()
-  state = SimpleNamespace(ar=by_route(1), route_guidance=GUIDING)
+  state = SimpleNamespace(ar=seen(1), guiding=True, route_guidance=GUIDING)
   view._map(state, now, 0.05)
   assert len(view.route) == 3
   road_map.here(101.0, tuple(PLACE), LATITUDE, 0.0, 10.0, now + 8.0)
@@ -554,31 +587,35 @@ def test_an_old_way_is_not_shown():
   assert not len(view.route) and view.map_shown > 0.0
 
 
-def test_the_map_is_there_only_while_openpilot_steers_by_the_route():
+def test_the_map_is_there_while_navigation_guides_and_only_then():
   import cluster_ar_draw as D
-  road_map, view, shown = MAP.RoadMap(), D.ArView(), []
+  road_map, view = MAP.RoadMap(), D.ArView()
   view.video, view.frame = SimpleNamespace(map=road_map), AR.Picture(1, 100.0, (1344, 760), (), (), arrived=0.0)
   put_map(road_map)
   now = time.monotonic()
 
-  def drive(seconds, noo, guidance=GUIDING):
+  def drive(seconds, guiding, guidance=None):
     nonlocal now
+    least = view.map_shown
     for _ in range(round(seconds * 20)):
       now += 0.05
       road_map.here(100.0, tuple(PLACE), LATITUDE, 0.0, 10.0, now)
-      view._map(SimpleNamespace(ar=replace(seen(1, speed=0.0), noo=noo), route_guidance=guidance), now, 0.05)
-      shown.append(view.map_shown)
-    return view.map_shown
-  assert drive(3.0, False) == 0.0 and max(shown) == 0.0            # guiding, but openpilot does not steer by it
-  assert drive(3.0, True, None) == 0.0 and max(shown) == 0.0       # and the other way round
-  assert drive(1.0, True) == 1.0
-  shown.clear()
-  for _ in range(4):                                               # the route misses for a moment
-    drive(3.7, False)
-    drive(0.05, True)
-  assert min(shown) == 1.0
-  assert drive(3.0, False) == 1.0 and drive(2.0, False) == 0.0     # it has ended
-  assert drive(1.0, True) == 1.0 and drive(0.6, True, None) == 0.0 # the guidance has: at once
+      view._map(SimpleNamespace(ar=None, guiding=guiding, route_guidance=guidance), now, 0.05)
+      least = min(least, view.map_shown)
+    return least, view.map_shown
+  assert drive(3.0, False) == (0.0, 0.0)
+  assert drive(1.0, True, GUIDING)[1] == 1.0
+  assert drive(1.3, True) == (1.0, 1.0)            # in the middle of a turn
+  assert drive(0.6, False)[1] == 0.0
+
+
+def test_a_route_is_told_by_its_length():
+  """An app that only warns of speed cameras is active too (2026-12)."""
+  from cluster_layout2 import route_guiding
+  man = SimpleNamespace(externalNavigationActive=True, activeCarrot=3, nGoPosDist=0, xDistToTurn=0)
+  assert not route_guiding(man) and not route_guiding(None)
+  man.nGoPosDist = 5809
+  assert route_guiding(man)
 
 
 @RENDER
@@ -586,7 +623,7 @@ def test_the_map_through_the_other_screens(screen):
   """Reversing, no route, no song, another place: nothing raises, and without the camera there is no map."""
   renderer, draw, videos = screen()
   renderer.set_ar_mode(True)
-  state = base_state(speed_kph=30.0, ar=by_route(1), route_guidance=GUIDING)
+  state = base_state(speed_kph=30.0, ar=seen(1), route_guidance=GUIDING)
   draw(state)
   put_map(videos[0].map, route=False)
   draw(state, 20, show=1)

@@ -27,7 +27,7 @@ from cluster_models import (
     PhoneMediaInfo,
 )
 from cluster_layout2 import (PhoneManeuverDistance, auto_hold_from_car_state, longitudinal_actuator,
-                             road_labels_from_carrot_man, route_guidance_from_carrot_man, vehicle_info_from_car_state)
+                             road_labels_from_carrot_man, route_guidance_from_carrot_man, route_guiding, vehicle_info_from_car_state)
 from cluster_navi import fresh_carrot_navi, parse_carrot_navi, resolve_navi_speed_limit, safety_sign_ahead
 from cluster_navi_source import NaviIpcMediaSource
 from cluster_obd_turn import TurnLamps, with_obd_turn
@@ -451,11 +451,9 @@ class OpenpilotLiveSource:
             return state
         if held is None or held.frame_id != int(model.frameId):
             speed = safe_optional_float(self.sm["carState"], "vEgo") or 0.0
-            control = self._ar_service("carControl")
-            noo = control is not None and bool(control.latActive and model.meta.navInputCommand)   # as in carrot/noo_display.py
             held = self._ar_input = cluster_ar.read_input(
                 model, self._ar_service("radarState"), self._ar_service("liveCalibration"),
-                self._ar_service("cameraOdometry"), self._ar_service("longitudinalPlan"), speed, noo)
+                self._ar_service("cameraOdometry"), self._ar_service("longitudinalPlan"), speed)
         return replace(state, ar=held) if held is not None else state
 
     def _ar_service(self, name: str):
@@ -666,6 +664,7 @@ class OpenpilotLiveSource:
             vehicle_info=vehicle_info,
             auto_hold=auto_hold,
             route_guidance=route_guidance,
+            guiding=self._service_alive("carrotMan") and route_guiding(carrot_man),
             road_labels=road_labels,
             long_actuator=long_actuator,
             long_actuator_level=long_actuator_level,

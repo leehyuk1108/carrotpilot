@@ -9,7 +9,8 @@ Everything here is in the model's frame: x metres ahead of the camera, y to the 
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from collections import deque
+from dataclasses import dataclass, field, replace
 import math
 
 import numpy as np
@@ -34,7 +35,8 @@ STOP_CONFIRM_S = 0.3
 BUMPER_M = 2.0               # the car's front, and with it the line it stops at, ahead of the camera
 STALE_S = 0.5                # the road is not drawn from a model older than this
 PICTURE_STALE_S = 0.5        # and a picture this old, or this far behind the model, gives way to the drawn scene
-PICTURE_PAUSE_S = 0.25       # nothing is drawn on one that stands still
+PICTURE_PAUSE_S = 0.25       # on one older than this nothing is drawn
+KEPT = 12                    # model frames, to draw on a picture only what was known of its moment
 # The brakes it takes to end up behind the car ahead. In 136 minutes of driving (2026-12) it never took over 1.5 m/s^2.
 CLOSE_GAP_M = 3.0
 CLOSE_ON, CLOSE_OFF = 2.0, 1.3
@@ -108,7 +110,6 @@ class ArInput:
   side_speed: float = 0.0                     # m/s, to the right: the camera never points quite where the car goes
   lead: tuple | None = None                   # distance from the bumper, to the left, closing speed (negative)
   stop: float | None = None                   # how far it goes until it stops for a red light
-  noo: bool = False                           # it steers by the navigation's route, as the green NOO badge of the comma's screen says
 
 
 @dataclass(eq=False)
@@ -176,6 +177,8 @@ class RoadFilter:
   stop_alpha: float = 0.0
   stop_seen: float = 0.0
 
+  kept: deque = field(default_factory=lambda: deque(maxlen=KEPT))   # (ArInput, ArRoad), the last ones
+
   def reset(self) -> None:
     self.__init__()
 
@@ -187,7 +190,7 @@ class RoadFilter:
     dt = new.t - self.last.t if self.last is not None else 1e9
     if self.last is None or not 0.0 < dt <= MAX_DT_S:
       if dt == 0.0:
-        return self._road()
+        return self.kept[-1][1]
       self.reset()
       self.path, self.z, self.lanes, self.probs = path, z, lanes, probs
       self.rpy, self.height = np.asarray(new.rpy, float), new.height
@@ -217,8 +220,9 @@ class RoadFilter:
       self.left, self.right = self.left + a * (left - self.left), self.right + a * (right - self.right)
     self._lead(new, min(dt, MAX_DT_S))
     self._stop(new, min(dt, MAX_DT_S))
-    self.last = new
-    return self._road()
+    self.last, road = new, self._road()
+    self.kept.append((new, road))
+    return road
 
   def _same_lines(self, lanes: np.ndarray, probs: np.ndarray) -> None:
     """Crossing a line makes the model's third line its second. The lines keep their places; only their numbers change."""
@@ -315,11 +319,12 @@ class RoadFilter:
     self.stop_alpha = min(1.0, self.stop_alpha + dt / 0.35) if on else max(0.0, self.stop_alpha - dt / 0.35)
 
   def at(self, t: float) -> ArRoad | None:
-    """The road as it lies at another picture's time: the pictures are there before what the model makes of them."""
-    if self.last is None or not -STALE_S <= t - self.last.t <= STALE_S:
+    """The road as it lies in the picture of time t, by what the model had made of the pictures until then: they are there before
+    its answer. A car that it sees only later is not drawn into an old picture."""
+    last, road = next((pair for pair in reversed(self.kept) if pair[0].t <= t + 1e-3), (None, None))
+    if last is None or t - last.t > STALE_S:
       return None
-    dt, last = t - self.last.t, self.last
-    road = self._road()
+    dt, road = max(0.0, t - last.t), replace(road)
     if dt == 0.0:
       return road
     step = max(0.0, last.speed) * dt, last.yaw_rate * dt, last.side_speed * dt
@@ -416,7 +421,7 @@ class Ease:
     return float(smoothstep(self.values.get(name, 0.0)))
 
 
-def read_input(model, radar, calibration, odometry, plan, speed: float, noo: bool = False) -> ArInput | None:
+def read_input(model, radar, calibration, odometry, plan, speed: float) -> ArInput | None:
   """An ArInput from openpilot's messages, or None while they say nothing usable."""
   try:
     path = tuple(np.array(list(v), float) for v in (model.position.x, model.position.y, model.position.z))
@@ -436,7 +441,7 @@ def read_input(model, radar, calibration, odometry, plan, speed: float, noo: boo
       lead = float(radar.leadOne.dRel), float(radar.leadOne.yRel), float(radar.leadOne.vRel)
     stop = float(path[0][31]) if plan is not None and int(plan.trafficState) == 1 and len(path[0]) > 31 else None
     new = ArInput(int(model.frameId), int(model.timestampEof) / 1e9, path, lanes, probs, rpy, height[0] if height else 1.36,
-                  float(speed), yaw, side, lead, None if stop is None else max(0.0, stop), noo)
+                  float(speed), yaw, side, lead, None if stop is None else max(0.0, stop))
     numbers = [*rpy, new.height, new.speed, yaw, side, *(lead or ()), *([] if stop is None else [stop]), *probs]
     if not all(math.isfinite(v) for v in numbers) or not all(np.isfinite(v).all() for line in (path, *lanes) for v in line):
       return None

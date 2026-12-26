@@ -1764,6 +1764,12 @@ def route_guidance_from_carrot_man(carrot_man, phone_distance_m: int = 0) -> Hud
   )
 
 
+def route_guiding(carrot_man) -> bool:
+  """Whether navigation guides along a route. Its app also counts as active when it only warns of cameras, so this goes by the
+  distance to the destination."""
+  return carrot_man is not None and int(_field(carrot_man, "nGoPosDist", 0) or 0) > 0
+
+
 ROAD_LABEL_PERIOD_S = 5.0   # how long the road pill shows each name
 ROAD_LABEL_FADE_S = 0.35    # and how long it fades between them
 

@@ -92,7 +92,7 @@ def shown(video, n):
 
 
 def test_the_pictures_come_with_their_own_time(road, recording):
-  assert road.wanted.exists() and road.video.latest() is None
+  assert until(road.wanted.exists) and road.video.latest() is None
   for n in range(3):
     road.picture(recording, n)
     assert shown(road.video, n)
@@ -137,6 +137,28 @@ def test_pictures_that_waited_too_long_are_not_shown(road, recording, monkeypatc
   road.picture(recording, 9)                 # it needs a whole one now
   road.picture(recording, 16)
   assert shown(road.video, 16) and road.video.latest().arrived > began
+
+
+@pytest.mark.parametrize('which', ['receive', 'decode'])
+def test_a_reader_that_ends_says_so_and_asks_for_no_more(tmp_path, monkeypatch, which):
+  """The comma sends for as long as the file is there."""
+  if which == 'decode':
+    import av
+
+    def none(*_):
+      raise ValueError('no such decoder')
+    monkeypatch.setattr(av, 'CodecContext', SimpleNamespace(create=none))
+  address, wanted = f'/tmp/hud-road-{time.monotonic_ns()}', tmp_path / 'road'
+  video = hud_road.RoadVideo(wanted, address)
+  try:
+    if which == 'receive':
+      assert until(wanted.exists) and not video.failed
+      video.sock.close()
+    assert until(lambda: video.failed) and until(lambda: not wanted.exists())
+  finally:
+    video.close()
+    Path(address).unlink(missing_ok=True)
+  assert not any(thread.is_alive() for thread in video.threads) and not wanted.exists()
 
 
 def test_the_map_between_the_pictures_takes_none_of_them(road, recording):
