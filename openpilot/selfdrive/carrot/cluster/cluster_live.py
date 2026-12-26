@@ -446,7 +446,7 @@ class OpenpilotLiveSource:
             return state
         pose = self.sm["livePose"] if self._service_alive("livePose") and self._service_valid("livePose") else None
         engaged = bool(getattr(self.parser, "selfdrive_enabled", False))
-        return replace(state, launch=launch_input(self.sm["carState"], stamp / 1e9, self.parser.car_brand, pose, engaged))
+        return replace(state, launch=launch_input(self.sm["carState"], stamp / 1e9, self.parser.launch_car, pose, engaged))
 
     def _read_gm_camera_objects(self) -> None:
         """On a GM, what the front camera says each nearby object is (layout 2 draws people and motorcycles as such).

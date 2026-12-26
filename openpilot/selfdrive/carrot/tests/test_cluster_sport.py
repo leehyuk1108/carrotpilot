@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import cluster_layout3 as L3
 import cluster_reverse as RV
 import cluster_sport as SP
-from cluster_models import ClusterAlert, HudLaunchInput, HudVehicleInfo
+from cluster_models import ClusterAlert, HudLaunchCar, HudLaunchInput, HudVehicleInfo
 from test_cluster_layout3 import base_state, renderer_class  # noqa: F401  (the fixture)
 
 RENDER = pytest.mark.skipif(os.environ.get("CLUSTER_RENDER_TESTS") != "1", reason="needs a GL window; set CLUSTER_RENDER_TESTS=1")
@@ -248,15 +248,6 @@ def test_a_gap_in_the_cars_data():
 
 
 # --- the car's readings ------------------------------------------------------------------------------------------------------
-def test_gas_fraction_in_every_unit():
-  assert SP.gas_fraction(0.4, "gm") == 0.4, "AcceleratorPedal2"
-  assert SP.gas_fraction(12.84, "gm") == 0.0 and SP.gas_fraction(323.4, "gm") == 1.0, "a comma pedal"
-  assert SP.gas_fraction(137.6, "gm") == pytest.approx(0.40, abs=0.005), "the hardest everyday start"
-  assert SP.gas_fraction(0.7, "hyundai") == 0.7
-  assert SP.gas_fraction(1.0, "honda") is None, "1 of 255 there, not the floor"
-  assert SP.gas_fraction(float("nan"), "gm") is None
-
-
 def car_state(wheels=(0.0,) * 4, raw=0.0, **changes):
   fl, fr, rl, rr = wheels
   return SimpleNamespace(**{"wheelSpeeds": SimpleNamespace(fl=fl, fr=fr, rl=rl, rr=rr), "vEgoRaw": raw, "vEgo": raw,
@@ -264,17 +255,85 @@ def car_state(wheels=(0.0,) * 4, raw=0.0, **changes):
                             "gasPressed": True, "brakePressed": False, "gas": 0.5, **changes})
 
 
+GM = HudLaunchCar("gm", "CHEVROLET_MALIBU_ASCM")
+TRAVERSE = HudLaunchCar("gm", "CHEVROLET_TRAVERSE", pedal_board=True)
+BOLT = HudLaunchCar("gm", "CHEVROLET_BOLT_ACC_PEDAL", pedal_board=True, single_speed=True)
+HYUNDAI = HudLaunchCar("hyundai", "HYUNDAI_ELANTRA")
+
+
+def test_gas_fraction_in_every_unit():
+  assert SP.gas_fraction(0.4, True, GM) == 0.4, "AcceleratorPedal2"
+  assert SP.gas_fraction(12.84, False, TRAVERSE) == 0.0 and SP.gas_fraction(323.4, True, TRAVERSE) == 1.0, "a comma pedal"
+  assert SP.gas_fraction(137.6, True, TRAVERSE) == pytest.approx(0.40, abs=0.005), "the hardest everyday start"
+  for rest in (-15.7, 0.6, 1.4, 3.8, 9.3):   # as its logs read with the foot off
+    assert SP.gas_fraction(rest, False, BOLT) < 0.03, "a Bolt's board at rest is not the floor"
+  assert SP.gas_fraction(160.3, True, BOLT) == pytest.approx(0.69, abs=0.005)
+  assert SP.gas_fraction(0.7, True, HYUNDAI) == 0.7 and SP.gas_fraction(70.0, True, HudLaunchCar("chrysler")) == 0.7
+  assert SP.gas_fraction(1.0, True, HudLaunchCar("honda")) is None, "1 of 255 there, not the floor"
+  assert SP.gas_fraction(0.0, True, HudLaunchCar("toyota")) is None, "down, but not how far"
+  assert SP.gas_fraction(0.0, False, HudLaunchCar("toyota")) == 0.0
+  assert SP.gas_fraction(float("nan"), True, GM) is None
+
+
+def test_both_pedals_on_a_hyundai():
+  """Its TCS13 says accelerator while both are down; the brake lamp says the rest."""
+  both = car_state(gasPressed=True, brakePressed=False, brakeLights=True, brakeHoldActive=False)
+  assert SP.launch_input(both, 7.0, HYUNDAI).brake_on
+  assert not SP.launch_input(both, 7.0, GM).brake_on, "a GM's own switch is right"
+  both.brakeHoldActive = True
+  assert not SP.launch_input(both, 7.0, HYUNDAI).brake_on, "the hold lights the lamp too"
+  both.brakePressed = True
+  assert SP.launch_input(both, 7.0, HYUNDAI).brake_on
+
+
+def test_the_gear_of_every_car():
+  gear = SimpleNamespace(valid=True, engaged=3, commanded=4)
+  at = SP.launch_input(car_state(transmissionGear=gear, gearStep=2), 7.0, GM)
+  assert (at.gear, at.gear_told) == (3, 4)
+  at = SP.launch_input(car_state(transmissionGear=gear), 7.0, BOLT)
+  assert (at.gear, at.gear_told) == (0, 0), "electric"
+  gear.valid = False
+  at = SP.launch_input(car_state(transmissionGear=gear, gearStep=2), 7.0, GM)
+  assert (at.gear, at.gear_told) == (2, 0), "carState.gearStep"
+  for step in (0, -1, 14):
+    assert SP.launch_input(car_state(gearStep=step), 7.0, GM).gear == 0
+
+
+@pytest.mark.parametrize("hz", (10, 20, 100))
+@pytest.mark.parametrize("pull, comes", ((2.7, False), (3.3, True), (6.7, True)))
+def test_a_hard_start_without_knowing_the_pedal(hz, pull, comes):
+  """Most Toyotas, Hyundai's CAN FD engines: the pedal is down, but not how far."""
+  timer = SP.LaunchTimer()
+  for i in range(10 * hz):
+    t = i / hz
+    v = min(28.0, max(0.0, pull * (t - 1.3)))
+    timer.update(HudLaunchInput(t, v, v == 0.0, t >= 1.0, False, None), "D", t)
+    if timer.phase == SP.RUN and timer.record.final_s is None:
+      assert timer.start == pytest.approx(1.0, abs=0.06), "timed from the first touch, not from when it came up"
+  assert (timer.record.first_s is not None) == comes
+
+
+def test_a_jump_is_no_start():
+  """As card starts, a car on the move reads 0 km/h and the next moment its speed."""
+  timer = SP.LaunchTimer()
+  for i in range(80):
+    t = i * 0.05
+    v = 0.0 if t < 1.0 else 22.0
+    timer.update(HudLaunchInput(t, v, v == 0.0, t >= 0.9, False, None), "D", t)
+    assert timer.phase == SP.OFF
+
+
 def test_the_times_go_by_the_cluster():
   """User, 2026-12-26. The Traverse's reads 100 at 95 by the wheels; the g stays the car's."""
   kph = 1 / 3.6
-  at = SP.launch_input(car_state((95 * kph,) * 4, 95 * kph, vEgoCluster=100 * kph), 7.0, "gm")
+  at = SP.launch_input(car_state((95 * kph,) * 4, 95 * kph, vEgoCluster=100 * kph), 7.0, GM)
   assert at.cluster_mps == pytest.approx(100 * kph) and at.speed_mps == pytest.approx(95 * kph)
-  at = SP.launch_input(car_state((97 * kph, 97 * kph, 95 * kph, 95 * kph), 96 * kph, vEgoCluster=101 * kph), 7.0, "gm")
+  at = SP.launch_input(car_state((97 * kph, 97 * kph, 95 * kph, 95 * kph), 96 * kph, vEgoCluster=101 * kph), 7.0, GM)
   assert at.cluster_mps == pytest.approx(101 * kph), "pulling hard: still the number on the screen"
-  at = SP.launch_input(car_state((17.9, 17.9, 13.6, 13.5), 15.7, vEgoCluster=16.8), 7.0, "gm")
+  at = SP.launch_input(car_state((17.9, 17.9, 13.6, 13.5), 15.7, vEgoCluster=16.8), 7.0, GM)
   assert at.cluster_mps == pytest.approx(13.55 * SP.SLIP * 16.8 / 15.7), "00000312--24: the front wheels spin"
-  assert SP.launch_input(car_state((10.0,) * 4, 10.0, vEgoCluster=0.0), 7.0, "gm").cluster_mps == 10.0, "a car without one"
-  assert SP.launch_input(car_state((10.0,) * 4, 10.0, vEgoCluster=float("nan")), 7.0, "gm") is None
+  assert SP.launch_input(car_state((10.0,) * 4, 10.0, vEgoCluster=0.0), 7.0, GM).cluster_mps == 10.0, "a car without one"
+  assert SP.launch_input(car_state((10.0,) * 4, 10.0, vEgoCluster=float("nan")), 7.0, GM) is None
   timer = SP.LaunchTimer()
   for i in range(200):
     t = i * 0.05
@@ -299,12 +358,12 @@ def test_the_time_stands_when_the_screen_reads_it(top, shown):
 
 def test_spinning_wheels_do_not_count():
   """00000312--24 at 45.7 s: the front wheels at 64 km/h, the rear ones and the car at 49."""
-  at = SP.launch_input(car_state((17.9, 17.9, 13.6, 13.5), 15.7), 7.0, "gm")
+  at = SP.launch_input(car_state((17.9, 17.9, 13.6, 13.5), 15.7), 7.0, GM)
   assert at.speed_mps == pytest.approx(13.55) and at.t_s == 7.0
-  assert SP.launch_input(car_state((8.0, 8.0, 0.0, 0.0), 4.0), 7.0, "gm").speed_mps == 0.0, "only the front ones turn"
-  assert SP.launch_input(car_state((0.0,) * 4, 12.0), 7.0, "gm").speed_mps == 12.0, "a car without wheel speeds"
-  assert SP.launch_input(car_state((float("nan"),) * 4), 7.0, "gm") is None
-  assert SP.launch_input(SimpleNamespace(), 7.0, "gm") is None
+  assert SP.launch_input(car_state((8.0, 8.0, 0.0, 0.0), 4.0), 7.0, GM).speed_mps == 0.0, "only the front ones turn"
+  assert SP.launch_input(car_state((0.0,) * 4, 12.0), 7.0, GM).speed_mps == 12.0, "a car without wheel speeds"
+  assert SP.launch_input(car_state((float("nan"),) * 4), 7.0, GM) is None
+  assert SP.launch_input(SimpleNamespace(), 7.0, GM) is None
 
 
 def pose(rate, valid=True):
@@ -313,15 +372,15 @@ def pose(rate, valid=True):
 
 def test_the_g_sideways_and_the_gear():
   """In the Dec 2026 logs a left turn has a negative rate about the device's z, which points down."""
-  at = SP.launch_input(car_state((10.0,) * 4), 7.0, "gm", pose(-0.3))
+  at = SP.launch_input(car_state((10.0,) * 4), 7.0, GM, pose(-0.3))
   assert at.lateral_g == pytest.approx(-3.0 / SP.G) and (at.gear, at.gear_told) == (0, 0)
   for bad in (None, pose(-0.3, valid=False), pose(float("nan")), SimpleNamespace()):
-    assert SP.launch_input(car_state((10.0,) * 4), 7.0, "gm", bad).lateral_g is None
+    assert SP.launch_input(car_state((10.0,) * 4), 7.0, GM, bad).lateral_g is None
   gear = SimpleNamespace(valid=True, engaged=2, commanded=4)
-  at = SP.launch_input(car_state(transmissionGear=gear), 7.0, "gm")
+  at = SP.launch_input(car_state(transmissionGear=gear), 7.0, GM)
   assert (at.gear, at.gear_told) == (2, 4)
   gear.valid = False
-  assert SP.launch_input(car_state(transmissionGear=gear), 7.0, "gm").gear == 0
+  assert SP.launch_input(car_state(transmissionGear=gear), 7.0, GM).gear == 0
 
 
 def test_the_commas_own_stamp_is_used_on_a_jetson():
@@ -335,7 +394,7 @@ def test_the_commas_own_stamp_is_used_on_a_jetson():
   class Sm(dict):
     logMonoTime = {"carState": 9_050_000_000}
   source = object.__new__(OpenpilotLiveSource)
-  source.parser = SimpleNamespace(car_brand="gm")
+  source.parser = SimpleNamespace(launch_car=GM)
   source.sm = Sm(carState=car_state((5.0,) * 4, 5.0, gas=323.4))
   state = source._with_launch(base_state())
   assert state.launch == HudLaunchInput(9.05, 5.0, False, True, False, 1.0, cluster_mps=5.0), "drawn on the comma"

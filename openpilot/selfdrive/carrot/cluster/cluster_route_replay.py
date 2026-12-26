@@ -41,6 +41,7 @@ from cluster_models import (
     ClusterUiState,
     CruiseDisplayState,
     DetectedVehicle,
+    HudLaunchCar,
     LaneMarking,
     ModelPathPoint,
     ModelRiskPoint,
@@ -1622,6 +1623,7 @@ class RouteLogParser:
         self.adrv_lane_changing_t = -999.0
         self.corner_radar_supported = False
         self.car_brand = ""
+        self.launch_car = HudLaunchCar()
         self.ego_model = "generic"
         self.gm_camera = GmCameraObjects()
         self.corner_radar_tracks_seen = False
@@ -2241,7 +2243,10 @@ class RouteLogParser:
 
     def _update_car_params(self, car_params: Any) -> None:
         self.car_brand = str(safe_get(car_params, "brand", "") or "").lower()
-        self.ego_model = ego_model(str(safe_get(car_params, "carFingerprint", "")))
+        model = str(safe_get(car_params, "carFingerprint", ""))
+        self.ego_model = ego_model(model)
+        self.launch_car = HudLaunchCar(self.car_brand, model, bool(safe_get(car_params, "enableGasInterceptorDEPRECATED", False)),
+                                       str(safe_get(car_params, "transmissionType", "")) == "direct")
         wheelbase_m = safe_optional_float(car_params, "wheelbase")
         if wheelbase_m is not None and 1.5 <= wheelbase_m <= 5.0:
             self.wheelbase_m = wheelbase_m

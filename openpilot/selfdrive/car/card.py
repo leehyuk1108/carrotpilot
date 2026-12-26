@@ -21,7 +21,7 @@ from opendbc.car.carlog import carlog
 from opendbc.car.fw_versions import ObdCallback
 from opendbc.car.car_helpers import get_car
 from opendbc.car.gm.values import CAR as GM_CAR
-from opendbc.car.hyundai.values import CAR as HYUNDAI_CAR
+from opendbc.car.hyundai.values import CAR as HYUNDAI_CAR, HyundaiFlags
 from opendbc.car.interfaces import CarInterfaceBase
 from openpilot.selfdrive.pandad import can_capnp_to_list, can_list_to_can_capnp
 from openpilot.selfdrive.car.alternative_experience import get_alternative_experience
@@ -39,7 +39,7 @@ from openpilot.selfdrive.car.vehicle_care import RPM_KEY, ElantraVehicleCare, Ma
 from openpilot.selfdrive.car.blindspot_approach import TraverseBlindspotApproach, fill_blindspot_approach
 from openpilot.selfdrive.car.auto_hold_session import AutoHoldSessionTracker, fill_auto_hold_session
 from openpilot.selfdrive.car.hazard_lights import TraverseHazardLights
-from openpilot.selfdrive.car.transmission_gear import TraverseTransmissionGear, fill_transmission_gear
+from openpilot.selfdrive.car.transmission_gear import fill_transmission_gear, gm_transmission_gear, hyundai_transmission_gear
 from openpilot.selfdrive.controls.lib.lateral_readiness import LateralStartupGate
 from openpilot.selfdrive.carrot.xiaoge.xiaoge_vision import (
   XiaogeVisionResult,
@@ -218,7 +218,9 @@ class Car:
       MalibuVehicleCare() if self.CP.carFingerprint == GM_CAR.CHEVROLET_MALIBU_ASCM else \
       ElantraVehicleCare() if self.CP.carFingerprint == HYUNDAI_CAR.HYUNDAI_ELANTRA else None
     self.blindspot_approach = TraverseBlindspotApproach() if self.CP.carFingerprint == GM_CAR.CHEVROLET_TRAVERSE else None
-    self.transmission_gear = TraverseTransmissionGear() if self.CP.carFingerprint == GM_CAR.CHEVROLET_TRAVERSE else None
+    # A Hyundai or Kia with CAN FD tells its gear in carState.gearStep.
+    self.transmission_gear = gm_transmission_gear() if self.CP.brand == 'gm' else \
+      hyundai_transmission_gear() if self.CP.brand == 'hyundai' and not self.CP.flags & HyundaiFlags.CANFD else None
     self.auto_hold_session = AutoHoldSessionTracker() if self.CP.carFingerprint == GM_CAR.CHEVROLET_TRAVERSE else None
     # Every GM: the four-byte 0x140 (Traverse, Bolt) carries the hazard switch and lamps; any other length (Malibu's three
     # bytes, unchecked eight-byte ones) is ignored, so the lamps stay unknown there (hazard_lights.FRAME_LEN).
@@ -363,8 +365,12 @@ class Car:
         CS.exteriorLamps.valid = False
     if self.transmission_gear is not None:
       try:
-        gears = self.transmission_gear.update(can_list, can_list[-1][0] if REPLAY and can_list else lane_boottime_ns())
-        fill_transmission_gear(CS.transmissionGear, gears if CS.canValid and not CS.canTimeout else None)
+        gear_now_ns = can_list[-1][0] if REPLAY and can_list else lane_boottime_ns()
+        gears, can_ok = self.transmission_gear.update(can_list, gear_now_ns), CS.canValid and not CS.canTimeout
+        fill_transmission_gear(CS.transmissionGear, gears if can_ok else None)
+        rpm = self.transmission_gear.rpm(gear_now_ns)
+        if rpm is not None and can_ok:   # Hyundai's carState does not read it
+          CS.engineRpm = rpm
       except Exception:
         # Display-only field: never let it stop card. Log once, then stop decoding.
         cloudlog.exception("transmission gear decode failed; disabled for this card run")

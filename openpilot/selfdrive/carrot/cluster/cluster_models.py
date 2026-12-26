@@ -459,6 +459,15 @@ class HudAutoHold:
 
 
 @dataclass(frozen=True, slots=True)
+class HudLaunchCar:
+    """What of carParams it takes to read a car's pedals and gear (cluster_sport.launch_input)."""
+    brand: str = ""
+    model: str = ""
+    pedal_board: bool = False    # a comma pedal: carState.gas is that board's reading
+    single_speed: bool = False   # an electric car has no gear to tell
+
+
+@dataclass(frozen=True, slots=True)
 class HudLaunchInput:
     """One carState as layout 3's sport screen times it (cluster_sport.launch_input)."""
     t_s: float             # when the comma stamped it, on the comma's own clock

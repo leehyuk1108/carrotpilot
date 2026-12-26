@@ -33,12 +33,12 @@ try:
   import cluster_layout2 as L2
   import cluster_layout3 as L3
   import cluster_reverse as RV
-  from cluster_models import ClusterUiState, HudLaunchInput
+  from cluster_models import ClusterUiState, HudLaunchCar, HudLaunchInput
 except ModuleNotFoundError:
   from openpilot.selfdrive.carrot.cluster import cluster_layout2 as L2
   from openpilot.selfdrive.carrot.cluster import cluster_layout3 as L3
   from openpilot.selfdrive.carrot.cluster import cluster_reverse as RV
-  from openpilot.selfdrive.carrot.cluster.cluster_models import ClusterUiState, HudLaunchInput
+  from openpilot.selfdrive.carrot.cluster.cluster_models import ClusterUiState, HudLaunchCar, HudLaunchInput
 
 Color = tuple[int, int, int, int]
 G = 9.80665
@@ -46,19 +46,38 @@ KPH = 1.0 / 3.6
 MPH = 1.609344 / 3.6
 
 # --- the car's readings ------------------------------------------------------------------------------------------------
-# carState.gas is 0..1 on a GM until it has a comma pedal (gas interceptor); then it is that board's reading: 12.8 at
-# rest, 323.4 on the floor (Traverse logs of Dec 2026).
-PEDAL_REST, PEDAL_FLOOR = 12.84, 323.4
-GAS_UNIT_MAX = 1.5
+# carState.gas at rest and on the floor. With a comma pedal it is that board's reading: on the Traverse 12.8 and 323.4
+# (logs of Dec 2026); on the Bolts' at rest 4, and along the ECM's own 0..254 about 230 on the floor.
+GAS_SPAN = {**dict.fromkeys(("gm", "hyundai", "ford", "rivian", "subaru", "tesla", "toyota", "volkswagen"), (0.0, 1.0)),
+            "chrysler": (0.0, 100.0)}
+PEDAL_SPAN = {"CHEVROLET_TRAVERSE": (12.84, 323.4)}
+PEDAL_SPAN_GM = (4.0, 230.0)
 
 
-def gas_fraction(gas: float | None, brand: str) -> float | None:
-  """None for a brand whose unit is not known here (a Honda's is 0..255): only both pedals bring the screen up there."""
-  if gas is None or not math.isfinite(gas) or brand not in ("gm", "hyundai"):
+def gas_fraction(gas: float | None, pressed: bool, car: HudLaunchCar) -> float | None:
+  """How far the foot is down; None where the car does not tell: its unit is not known here (a Honda's, a Mazda's), or it
+  only says that the pedal is down (most Toyotas, Hyundai's CAN FD engines)."""
+  span = PEDAL_SPAN.get(car.model, PEDAL_SPAN_GM) if car.brand == "gm" and car.pedal_board else GAS_SPAN.get(car.brand)
+  if gas is None or not math.isfinite(gas) or span is None or (pressed and gas <= 0.0):
     return None
-  if brand == "gm" and gas > GAS_UNIT_MAX:
-    gas = (gas - PEDAL_REST) / (PEDAL_FLOOR - PEDAL_REST)
-  return max(0.0, min(1.0, gas))
+  return max(0.0, min(1.0, (gas - span[0]) / (span[1] - span[0])))
+
+
+def brake_down(car_state, car: HudLaunchCar) -> bool:
+  """With both pedals down a Hyundai or Kia (CAN) reports the accelerator alone (TCS13 DriverOverride 1, in the Elantra's
+  logs); its brake lamp still tells the brake. The hold lights it too."""
+  return bool(car_state.brakePressed) or (car.brand == "hyundai" and bool(car_state.brakeLights) and not car_state.brakeHoldActive)
+
+
+def gear_of(car_state, car: HudLaunchCar) -> tuple[int, int]:
+  """The gear it is in and the one it was told to go to; 0 where the car does not tell."""
+  if car.single_speed:
+    return 0, 0
+  gear = getattr(car_state, "transmissionGear", None)
+  if gear is not None and gear.valid and gear.engaged:
+    return gear.engaged, gear.commanded
+  step = int(getattr(car_state, "gearStep", 0))
+  return (step, 0) if 1 <= step <= 10 else (0, 0)
 
 
 def ground_speed(wheels: tuple[float, float, float, float], mean: float) -> float:
@@ -86,7 +105,7 @@ def cluster_speed(cluster: float, filtered: float, ground: float) -> float:
   return min(cluster, ground * SLIP * cluster / filtered)
 
 
-def launch_input(car_state, t_s: float, brand: str, pose=None, op_engaged: bool = False) -> HudLaunchInput | None:
+def launch_input(car_state, t_s: float, car: HudLaunchCar, pose=None, op_engaged: bool = False) -> HudLaunchInput | None:
   """From a carState and the time it was stamped; pose is the livePose at hand."""
   try:
     wheels = car_state.wheelSpeeds
@@ -94,11 +113,10 @@ def launch_input(car_state, t_s: float, brand: str, pose=None, op_engaged: bool 
     cluster = cluster_speed(car_state.vEgoCluster, car_state.vEgo, speed)
     if not math.isfinite(speed) or not math.isfinite(t_s) or not math.isfinite(cluster):
       return None
-    gear = getattr(car_state, "transmissionGear", None)
-    engaged, told = (gear.engaged, gear.commanded) if gear is not None and gear.valid else (0, 0)
-    return HudLaunchInput(t_s, max(0.0, speed), bool(car_state.standstill), bool(car_state.gasPressed),
-                          bool(car_state.brakePressed), gas_fraction(car_state.gas, brand), lateral_g(pose, speed),
-                          engaged, told, op_engaged, max(0.0, cluster))
+    gas_on = bool(car_state.gasPressed)
+    return HudLaunchInput(t_s, max(0.0, speed), bool(car_state.standstill), gas_on, brake_down(car_state, car),
+                          gas_fraction(car_state.gas, gas_on, car), lateral_g(pose, speed), *gear_of(car_state, car),
+                          op_engaged, max(0.0, cluster))
   except (AttributeError, TypeError, ValueError):
     return None
 
@@ -110,6 +128,10 @@ READY_KEEP_S = 1.5        # and the screen waits this long for a foot that let g
 # Of the 90 times the Traverse pulled away in its logs since it has a comma pedal, half took 0.14 of it or less and the
 # hardest everyday one 0.40. The full-throttle one passed 0.5 1.3 s after its first touch.
 HARD_GAS = 0.5
+# Where the car does not say how far the pedal is down, how hard it pulls away does: over PULL_S the full-throttle start
+# did 6.7 m/s2, of the 84 everyday ones on record (Traverse, Malibu, Bolt) one 3.8 and the others 2.7 at most. More than
+# PULL_MAX is no car: as card starts, a car on the move reads 0 km/h once and its speed the next moment.
+PULL_S, PULL_MPS2, PULL_MAX = 0.5, 3.0, 12.0
 HARD_WITHIN_S = 3.0
 ROLL_S, ROLL_MPS = 1.0, 3.0 * KPH   # the car may creep this much between the brake and the accelerator
 LIFT_S = 0.7              # off the accelerator this long ends a run
@@ -157,6 +179,7 @@ class LaunchTimer:
     self._start_here = 0.0                # the same moment on this screen's clock
     self._lifted: float | None = None
     self._hidden = Record()               # of a start that may still turn into a run
+    self._speeds: deque[tuple[float, float]] = deque()    # and its speeds over the last PULL_S
     self._until = 0.0
     self._goals = METRIC
 
@@ -220,6 +243,7 @@ class LaunchTimer:
     if (go and not (prev.gas_on and not prev.brake_on) and self.phase != RUN and gear == "D" and
         (prev.standing or (at.t_s - self._stood <= ROLL_S and at.speed_mps <= ROLL_MPS))):
       self._start, self._start_here = moment, now - (at.t_s - moment)
+      self._speeds.clear()
       self._lifted = None
       run = Record(off_s=at.t_s - moment)
       if self.phase == READY:
@@ -237,12 +261,22 @@ class LaunchTimer:
         self._start = None
         return
       self._hidden = run
-      if at.gas is None or at.gas <= HARD_GAS:
+      if not self._hard(at):
         return
       self.phase = RUN
     self.record = run
     if run.final_s is not None or at.brake_on or ran > MAX_RUN_S or (ran > NO_MOVE_S and at.speed_mps < 1.0 * KPH):
       self._end(at, now)
+
+  def _hard(self, at: HudLaunchInput) -> bool:
+    if at.gas is not None:
+      return at.gas > HARD_GAS
+    line = self._speeds
+    line.append((at.t_s, at.speed_mps))
+    while at.t_s - line[0][0] > PULL_S and at.t_s - line[1][0] >= PULL_S:
+      line.popleft()
+    took = at.t_s - line[0][0]
+    return took >= PULL_S - 1e-6 and PULL_MPS2 <= (at.speed_mps - line[0][1]) / took < PULL_MAX
 
   def _measure(self, prev: HudLaunchInput, at: HudLaunchInput, run: Record) -> Record:
     """The run after the next reading: when it passed a goal on the way to it."""
@@ -304,7 +338,7 @@ READY_PULSE_S = 1.85
 SHIFT_SOON_RPM = 1000.0
 SHIFT_SETTLE_S = 0.45                    # not right after a change, while the engine's speed still falls
 SHIFT_FADE_S = 0.06
-TOP_GEAR = 9
+TOP_GEAR = 9                # a guess goes no further: a 10-speed says itself when it goes there
 GEAR_IN_S, BURST_S = 0.2, 0.55           # a new gear slides in, and light runs outwards when it is a higher one
 
 ARROW, HINT, PEAK, UNSURE = " → ", "브레이크를 떼면 시작", "최대 ", "초"
