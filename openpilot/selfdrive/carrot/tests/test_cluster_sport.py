@@ -175,7 +175,7 @@ def test_braking_or_lifting_before_60_ends_it_without_a_result():
     car = Drive().armed().to(4.0, speed=steady(4.0, 2.0), gas=0.9).to(5.0, speed=7.0, **ending)
     assert car.timer.phase == SP.STOPPED, ending
     assert car.timer.record.first_s is None
-    assert car.to(9.0, speed=7.0).timer.phase == SP.OFF, "back by itself"
+    assert car.to(5.0 + SP.RESULT_S, speed=7.0).timer.phase == SP.OFF, "back by itself"
 
 
 def test_a_short_lift_does_not_end_it():
@@ -196,19 +196,16 @@ def test_a_held_car_and_a_slow_one_do_not_run_for_ever():
   assert slow.timer.phase == SP.STOPPED
 
 
-def test_the_result_stays_then_goes_and_longer_at_a_standstill():
-  def done():
-    return Drive().armed().to(9.0, speed=steady(4.0, 2.0), gas=0.9)
+def test_ten_seconds_after_a_run_the_driving_layout_is_back():
   end = 2.0 + 100 / 3.6 / 4.0
-  car = done()
-  assert car.to(end + SP.RESULT_S - 0.5, speed=25.0).timer.phase == SP.DONE
-  assert car.to(end + SP.RESULT_S + 0.5, speed=25.0).timer.phase == SP.OFF
-  car = done().to(15.0, speed=20.0, brake=True).to(50.0, brake=True)
-  assert car.timer.phase == SP.DONE, "stopped to read it"
-  assert car.to(53.0, speed=3.0, gas=0.2).timer.phase == SP.OFF, "and drove on"
-  car = done().to(12.0, speed=20.0, brake=True).to(13.0, brake=True).to(14.5, speed=steady(1.5, 13.0), gas=0.2)
-  assert car.t < end + SP.RESULT_S and car.timer.phase == SP.OFF, "also within the first seconds"
-  assert done().to(15.0, speed=20.0, brake=True).to(end + SP.RESULT_STANDING_S + 1.0, brake=True).timer.phase == SP.OFF
+  for after in ({"speed": 25.0}, {"brake": True}, {"speed": 3.0, "gas": 0.2}):   # driving on, stopped, pulling away
+    car = Drive().armed().to(9.0, speed=steady(4.0, 2.0), gas=0.9)
+    assert car.to(end + SP.RESULT_S - 0.2, **after).timer.phase == SP.DONE
+    assert car.to(end + SP.RESULT_S + 0.2, **after).timer.phase == SP.OFF
+  car = Drive().armed().to(4.0, speed=steady(4.0, 2.0), gas=0.9).to(4.5, speed=6.0, brake=True)
+  assert car.timer.phase == SP.STOPPED, "short of the first goal"
+  assert car.to(13.8, speed=6.0).timer.phase == SP.STOPPED and car.to(14.3, speed=6.0).timer.phase == SP.OFF
+  assert SP.RESULT_S == 10.0
 
 
 def test_a_second_run_starts_over():
@@ -406,6 +403,24 @@ def test_changing_the_units_drops_what_was_timed():
   assert show.to(10.5, speed=20.0, metric=False).progress == 0.0
 
 
+@pytest.mark.parametrize("end, phase", ((2.0, SP.READY), (5.0, SP.RUN), (9.5, SP.DONE)))
+def test_engaging_openpilot_brings_the_driving_layout_back_at_once(end, phase):
+  show, moves = Show(), {"speed": steady(4.0, 2.0), "gas": 1.0}
+  show.to(2.0, gas=0.6, brake=True)
+  view = show.to(end, **moves) if end > 2.0 else show.view
+  assert (view.phase, view.progress) == (phase, 1.0)
+  assert show.to(end + 0.5, **moves, lfa_active=True).progress == 1.0, "steering alone is not engaged"
+  view = show.to(end + 0.5 + SP.SPORT_S + 0.1, **moves, cruise_display_state="engaged")
+  assert view.progress == 0.0 and show.anim.timer.phase == SP.OFF
+  assert show.to(end + 3.0, **moves).progress == 0.0, "and it does not come back with the accelerator still down"
+
+
+def test_it_does_not_come_up_while_openpilot_drives():
+  show = Show()
+  show.to(2.0, brake=True, cruise_display_state="engaged")
+  assert show.to(6.0, speed=steady(4.0, 2.0), gas=1.0, cruise_display_state="engaged").progress == 0.0
+
+
 def test_the_g_meter_is_round():
   """Speeding up rolls the ball down, turning right rolls it left; the rim is G_FULL and holds it."""
   show = Show()
@@ -520,6 +535,38 @@ def test_the_running_clock_never_shows_what_it_has_not_reached():
 
 
 # --- drawn --------------------------------------------------------------------------------------------------------------------
+def raylib_55_atlas(file_name, characters, base, padding=4):
+  """GenImageFontAtlas of raylib 5.5, the Jetson's: the atlas it makes and whether every glyph gets a place in it. It
+  sizes the atlas by area first; what is left over once the rows are full keeps a rectangle of uninitialised memory.
+  (6.0, the comma's, makes the atlas larger.)"""
+  from PIL import ImageFont
+  import cluster_sport_draw as D
+  font = ImageFont.truetype(str(D.FONT_DIR / file_name), base / D.EM_TO_RAYLIB)
+  boxes = [font.getmask(ch).getbbox() for ch in characters]
+  widths = [right - left for left, _top, right, _bottom in boxes]
+  row = base + 2 * padding
+  area = (sum(widths) + 2 * padding * len(widths)) * row * 1.2
+  side = 2 ** math.ceil(math.log2(math.sqrt(area)))
+  height = side // 2 if area < side * side / 2 else side
+  x = y = padding
+  for width in widths:
+    if x >= side - width - 2 * padding:
+      x, y = padding, y + row
+      if y > height - base - padding:
+        return (side, height), False
+    x += width + 2 * padding
+  return (side, height), True
+
+
+def test_every_figure_fits_the_atlas():
+  """Seen on the Jetson, 2026-12-26: the decimal point was a thin line."""
+  import cluster_sport_draw as D
+  assert raylib_55_atlas("Inter-SemiBold.ttf", "0123456789.", 200) == ((512, 512), False), "what was seen"
+  assert raylib_55_atlas("Inter-SemiBold.ttf", "0123456789-", 440) == ((2048, 1024), True), "and measured there"
+  for file_name, characters, base in D.FACES.values():
+    assert raylib_55_atlas(file_name, characters, base)[1], (file_name, base)
+
+
 @RENDER
 def test_the_sport_screen_draws_over_the_layout_and_reverse_over_it(renderer_class, monkeypatch):  # noqa: F811
   renderer = renderer_class()

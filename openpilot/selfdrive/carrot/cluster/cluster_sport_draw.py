@@ -24,10 +24,11 @@ except ModuleNotFoundError:
   from openpilot.selfdrive.carrot.cluster.cluster_models import ClusterUiState
 
 FONT_DIR = Path(__file__).resolve().parents[2] / "assets" / "fonts"
-# face -> (file, characters, the size it is rasterised at)
+# face -> (file, characters, the size it is rasterised at). The Jetson's raylib 5.5 leaves out, unsaid, what does not fit
+# in the atlas it sized (test_every_figure_fits_the_atlas).
 FACES = {
   "speed": ("Inter-SemiBold.ttf", "0123456789-", 440),
-  "bold": ("Inter-SemiBold.ttf", "0123456789.", 200),
+  "bold": ("Inter-SemiBold.ttf", "0123456789.", 240),
   "lever": ("Inter-Medium.ttf", "ABCDEFGHIJKLMNOPQRSTUVWXYZ", 200),
 }
 ASCENT, EM_TO_RAYLIB = 0.96875, 0.96875 + 0.2412   # Inter's; raylib sizes a font so ascent + descent fill it

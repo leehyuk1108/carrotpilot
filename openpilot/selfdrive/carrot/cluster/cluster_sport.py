@@ -3,8 +3,9 @@
 Standing in D, both pedals down arm it: the screen comes up and waits, and the moment the brake is let go the clock
 runs. Flooring the accelerator from a standstill without the brake brings it up as well, timed from that press. Either
 way the start is the same moment: the accelerator is down and the brake is not. The clock stops at 100 km/h and keeps
-the 0-60 on the way. Lifting off or braking before that ends the run, with 0-60 as its result if it got there. In P, R
-and N, and while a critical alert is up, the driving layout shows.
+the 0-60 on the way. Lifting off or braking before that ends the run, with 0-60 as its result if it got there. Ten
+seconds after a run the driving layout is back; engaging openpilot brings it back at once, as do P, R and N, and a
+critical alert covers this screen with it.
 
 The screen (user, 2026-12-26, after some twenty drafts): the speed large and slanted in the middle, a round g meter on
 the left, the time on the right, the gear by the speed, and along the panel's bottom edge the engine's speed as light that
@@ -104,9 +105,7 @@ ROLL_S, ROLL_MPS = 1.0, 3.0 * KPH   # the car may creep this much between the br
 LIFT_S = 0.7              # off the accelerator this long ends a run
 MAX_RUN_S = 40.0
 NO_MOVE_S = 5.0           # down, and the car does not go (the parking brake)
-RESULT_S = 10.0
-RESULT_STANDING_S = 60.0  # a car that stops meanwhile keeps the result up this long
-STOPPED_S = 2.5
+RESULT_S = 10.0           # a run that ended stays up this long, whatever came of it (user)
 STALE_S = 0.6             # without the car's data
 EDGE_S = 0.1              # how long a pedal was held counts at most this much of the gap it changed in
 OFF_SHOWN_S = 0.06        # a start less certain than this is shown with the result
@@ -147,8 +146,7 @@ class LaunchTimer:
     self._start_here = 0.0                # the same moment on this screen's clock
     self._lifted: float | None = None
     self._hidden = Record()               # of a start that may still turn into a run
-    self._ended = self._until = 0.0
-    self._stopped = False                 # the car stopped while its result was up
+    self._until = 0.0
     self._goals = METRIC
 
   def elapsed(self, now: float) -> float:
@@ -163,11 +161,11 @@ class LaunchTimer:
     """When the run began, or the start that may still turn into one."""
     return self._start
 
-  def update(self, reading: HudLaunchInput | None, gear: str, now: float, goals: Goals = METRIC) -> None:
+  def update(self, reading: HudLaunchInput | None, gear: str, now: float, goals: Goals = METRIC, engaged: bool = False) -> None:
     if goals is not self._goals:    # the units were changed: what was timed is not to these goals
       self._goals = goals
       self._clear()
-    if gear in ("P", "R", "N"):
+    if engaged or gear in ("P", "R", "N"):
       self._clear()
       return
     prev = self._prev
@@ -184,13 +182,8 @@ class LaunchTimer:
       if prev is not None:
         self._step(prev, reading, gear, now)
       self._prev = reading
-    if self.phase in (DONE, STOPPED):
-      at = self._prev
-      if self.phase == DONE and at is not None and at.standing:
-        self._stopped = True
-        self._until = max(self._until, min(now + 1.0, self._ended + RESULT_STANDING_S))
-      if now >= self._until or (self._stopped and at is not None and at.speed_mps > ROLL_MPS):
-        self.phase = OFF
+    if self.phase in (DONE, STOPPED) and now >= self._until:
+      self.phase = OFF
 
   def _step(self, prev: HudLaunchInput, at: HudLaunchInput, gear: str, now: float) -> None:
     moment = (prev.t_s + at.t_s) * 0.5          # of a pedal that changed between the two
@@ -250,11 +243,8 @@ class LaunchTimer:
     return replace(run, first_s=passed(self._goals.first, run.first_s), final_s=passed(self._goals.final, run.final_s))
 
   def _end(self, at: HudLaunchInput, now: float) -> None:
-    self._ended, self._stopped = now, False
-    if self.record.first_s is None:
-      self.phase, self.stopped_s, self._until = STOPPED, at.t_s - self._start, now + STOPPED_S
-    else:
-      self.phase, self._until = DONE, now + RESULT_S
+    self.phase, self._until = STOPPED if self.record.first_s is None else DONE, now + RESULT_S
+    self.stopped_s = at.t_s - self._start
     self._start = None
 
 
@@ -429,7 +419,7 @@ class SportAnimator:
     dt = 0.0 if self._last is None else min(L3.MAX_DT_S, max(0.0, now - self._last))
     self._last = now
     timer, goals, reading = self.timer, METRIC if is_metric else IMPERIAL, state.launch
-    timer.update(reading, RV.gear_slot(state), now, goals)
+    timer.update(reading, RV.gear_slot(state), now, goals, state.cruise_display_state == "engaged")
     self.meter.update(reading, now, dt)
     self._keep_peak(timer)
     self._engine(state, reading, now, dt)
