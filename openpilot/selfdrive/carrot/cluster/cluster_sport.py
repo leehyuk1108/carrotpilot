@@ -18,11 +18,10 @@ the two readings around it crosses. A pedal has no such line; its moment is the 
 most half their distance off: 25 ms at 20 a second. At ClusterHudFps 5, or when readings go missing just then, it is
 more, and the result says how much.
 
-Speed. The car's real one, from the wheels: on the Traverse they agree with GPS within 0.13 % from 30 to 125 km/h (3865
-steady moments of its Dec 2026 logs), while its cluster, and this layout's number, read 5 km/h more from 50 on.
-The slower axle counts. In the one full-throttle start on record (00000312--24, 2026-12-17) the front wheels spun: at
-45.7 s the mean of all four said 56.7 km/h, the rear axle 48.8, and carState.aEgo peaked at 10.2 m/s2 where the car did
-about 4.
+Speed. The goals are the cluster's 60 and 100 (user, 2026-12-26), the number this layout shows: on the Traverse 100 there
+is 95 by the wheels, which agree with GPS. The g go by the wheels. Spinning ones do not count for either: in the one
+full-throttle start on record (00000312--24, 2026-12-17) the front ones spun, at 45.7 s the mean of all four said
+56.7 km/h, the rear axle 48.8, and carState.aEgo peaked at 10.2 m/s2 where the car did about 4.
 """
 from __future__ import annotations
 
@@ -77,18 +76,29 @@ def lateral_g(pose, speed: float) -> float | None:
   return rate.z * speed / G
 
 
+SLIP = 1.03               # the driven wheels run this much ahead when the car pulls hard without spinning them
+
+
+def cluster_speed(cluster: float, filtered: float, ground: float) -> float:
+  """What the cluster reads (carState.vEgoCluster, made from vEgo, the mean of the wheels), less what a spin adds."""
+  if cluster <= 0.0 or filtered <= 0.0:
+    return ground
+  return min(cluster, ground * SLIP * cluster / filtered)
+
+
 def launch_input(car_state, t_s: float, brand: str, pose=None, op_engaged: bool = False) -> HudLaunchInput | None:
   """From a carState and the time it was stamped; pose is the livePose at hand."""
   try:
     wheels = car_state.wheelSpeeds
     speed = ground_speed((wheels.fl, wheels.fr, wheels.rl, wheels.rr), car_state.vEgoRaw)
-    if not math.isfinite(speed) or not math.isfinite(t_s):
+    cluster = cluster_speed(car_state.vEgoCluster, car_state.vEgo, speed)
+    if not math.isfinite(speed) or not math.isfinite(t_s) or not math.isfinite(cluster):
       return None
     gear = getattr(car_state, "transmissionGear", None)
     engaged, told = (gear.engaged, gear.commanded) if gear is not None and gear.valid else (0, 0)
     return HudLaunchInput(t_s, max(0.0, speed), bool(car_state.standstill), bool(car_state.gasPressed),
                           bool(car_state.brakePressed), gas_fraction(car_state.gas, brand), lateral_g(pose, speed),
-                          engaged, told, op_engaged)
+                          engaged, told, op_engaged, max(0.0, cluster))
   except (AttributeError, TypeError, ValueError):
     return None
 
@@ -235,10 +245,11 @@ class LaunchTimer:
 
   def _measure(self, prev: HudLaunchInput, at: HudLaunchInput, run: Record) -> Record:
     """The run after the next reading: when it passed a goal on the way to it."""
+    was, now = (r.speed_mps if r.cluster_mps is None else r.cluster_mps for r in (prev, at))
     def passed(goal: float, before: float | None) -> float | None:
-      if before is not None or not prev.speed_mps < goal <= at.speed_mps:
+      if before is not None or not was < goal <= now:
         return before
-      share = (goal - prev.speed_mps) / (at.speed_mps - prev.speed_mps)
+      share = (goal - was) / (now - was)
       return prev.t_s + (at.t_s - prev.t_s) * share - self._start
     return replace(run, first_s=passed(self._goals.first, run.first_s), final_s=passed(self._goals.final, run.final_s))
 

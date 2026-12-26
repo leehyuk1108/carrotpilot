@@ -259,8 +259,30 @@ def test_gas_fraction_in_every_unit():
 
 def car_state(wheels=(0.0,) * 4, raw=0.0, **changes):
   fl, fr, rl, rr = wheels
-  return SimpleNamespace(**{"wheelSpeeds": SimpleNamespace(fl=fl, fr=fr, rl=rl, rr=rr), "vEgoRaw": raw, "standstill": False,
+  return SimpleNamespace(**{"wheelSpeeds": SimpleNamespace(fl=fl, fr=fr, rl=rl, rr=rr), "vEgoRaw": raw, "vEgo": raw,
+                            "vEgoCluster": raw, "standstill": False,
                             "gasPressed": True, "brakePressed": False, "gas": 0.5, **changes})
+
+
+def test_the_times_go_by_the_cluster():
+  """User, 2026-12-26. The Traverse's reads 100 at 95 by the wheels; the g stays the car's."""
+  kph = 1 / 3.6
+  at = SP.launch_input(car_state((95 * kph,) * 4, 95 * kph, vEgoCluster=100 * kph), 7.0, "gm")
+  assert at.cluster_mps == pytest.approx(100 * kph) and at.speed_mps == pytest.approx(95 * kph)
+  at = SP.launch_input(car_state((97 * kph, 97 * kph, 95 * kph, 95 * kph), 96 * kph, vEgoCluster=101 * kph), 7.0, "gm")
+  assert at.cluster_mps == pytest.approx(101 * kph), "pulling hard: still the number on the screen"
+  at = SP.launch_input(car_state((17.9, 17.9, 13.6, 13.5), 15.7, vEgoCluster=16.8), 7.0, "gm")
+  assert at.cluster_mps == pytest.approx(13.55 * SP.SLIP * 16.8 / 15.7), "00000312--24: the front wheels spin"
+  assert SP.launch_input(car_state((10.0,) * 4, 10.0, vEgoCluster=0.0), 7.0, "gm").cluster_mps == 10.0, "a car without one"
+  assert SP.launch_input(car_state((10.0,) * 4, 10.0, vEgoCluster=float("nan")), 7.0, "gm") is None
+  timer = SP.LaunchTimer()
+  for i in range(200):
+    t = i * 0.05
+    v = max(0.0, 4.0 * (t - 2.0))
+    timer.update(HudLaunchInput(t, v, v == 0.0, t >= 1.0, t < 2.0, 1.0 if t >= 1.0 else 0.0, cluster_mps=v / 0.95), "D", t)
+    if timer.phase == SP.DONE:
+      break
+  assert timer.record.final_s == pytest.approx(95 * kph / 4.0, abs=0.026) and timer.record.first_s == pytest.approx(57 * kph / 4.0, abs=0.026)
 
 
 def test_spinning_wheels_do_not_count():
@@ -304,7 +326,7 @@ def test_the_commas_own_stamp_is_used_on_a_jetson():
   source.parser = SimpleNamespace(car_brand="gm")
   source.sm = Sm(carState=car_state((5.0,) * 4, 5.0, gas=323.4))
   state = source._with_launch(base_state())
-  assert state.launch == HudLaunchInput(9.05, 5.0, False, True, False, 1.0), "drawn on the comma"
+  assert state.launch == HudLaunchInput(9.05, 5.0, False, True, False, 1.0, cluster_mps=5.0), "drawn on the comma"
   source.sm.update(livePose=pose(0.2))
   source.sm.alive = {"livePose": True}
   assert source._with_launch(base_state()).launch.lateral_g == pytest.approx(1.0 / SP.G)

@@ -462,7 +462,7 @@ class HudAutoHold:
 class HudLaunchInput:
     """One carState as layout 3's sport screen times it (cluster_sport.launch_input)."""
     t_s: float             # when the comma stamped it, on the comma's own clock
-    speed_mps: float       # the slower axle's: a spinning one reads fast
+    speed_mps: float       # the car's, from the slower axle: a spinning one reads fast
     standing: bool
     gas_on: bool
     brake_on: bool
@@ -471,6 +471,7 @@ class HudLaunchInput:
     gear: int = 0            # 1 to 9, 0 when the car does not tell
     gear_told: int = 0       # and the one its transmission was told to go to
     engaged: bool = False    # selfdriveState.enabled: cruise_display_state is "off" while no speed is set
+    cluster_mps: float | None = None   # as the car's cluster reads, what the times go by; None: speed_mps
 
 
 @dataclass(frozen=True, slots=True)
