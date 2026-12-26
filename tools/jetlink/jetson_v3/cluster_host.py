@@ -8,6 +8,7 @@ import time
 
 from cluster_link import PACKET, RUN, hud
 import hud as bridge
+import socket_power
 
 hud.HUD_PACKET = PACKET
 CONNECTED = RUN / 'connected'
@@ -19,6 +20,7 @@ DEVICES, COMMA, DRIVER = Path('/sys/bus/usb/devices'), ('1209', '0001'), 'jetlin
 ALONE = RUN / 'alone'  # The comma has said that nobody is at the car, only an update or a model is to be done. For start() after main(), too.
 MARK = 45.  # s for which it counts (cluster_screens.WELCOME_S)
 GOING = 3.  # s for a welcome that was taken back to leave the screen
+MISSING = 4., 15., 60.  # s that the panel is not on the USB, with the comma's data there, when the sockets are switched off and on
 WAKE_DARK = .15  # s the panel stays dark for the first frames when it needs no setup (cluster_screens.WAKE_DARK_S otherwise)
 
 
@@ -36,6 +38,7 @@ MEMORY = ('_deceleration_match', '_nav_signal', '_nav_signal_source', '_next_sig
 _last = None
 _woken = None  # the last mark that woken() has seen
 _dark_until = 0.  # time.monotonic()
+_sockets = ''  # what sockets_on() said last
 
 
 def event(message):
@@ -362,6 +365,35 @@ def arguments(encoder, fps):
           '--fps', str(fps), '--usb-display-fps', str(fps), *codec]
 
 
+def look_for_panel(missing, tries):
+  """One that hangs is not on the USB until it has lost its power for a moment. Takes 2 s."""
+  if tries and time.monotonic() - missing >= tries[0]:
+    tries.pop(0)
+    try:
+      event('sockets off and on: ' + (' '.join(socket_power.cycle()) or 'none'))
+    except (OSError, ValueError) as exc:
+      event(f'sockets not switched: {exc!r}')
+
+
+def sockets_on():
+  """Those that were left without power: this program was ended in between, or the hub did not take it."""
+  global _sockets
+  try:
+    said = 'sockets on again' if socket_power.switch_on() else 'sockets still off'
+  except (OSError, ValueError) as exc:
+    said = f'sockets still off: {exc!r}'
+  if said != _sockets:
+    event(said)
+  _sockets = said
+
+
+def keep_on_trying():
+  """The same while the panel shows something: start() has ended then."""
+  while socket_power.LEFT_OFF.exists():
+    sockets_on()
+    time.sleep(5)
+
+
 def start(cluster):
   global _dark_until
   import cluster_screens as screens
@@ -369,14 +401,17 @@ def start(cluster):
   gate = cluster.ClusterHudOutputGateParamReader()
   connected = False
   previous_door = None
-  waiting = False
+  waiting, missing, tries, look_again = False, None, [], 0.
   product = cluster.product_id_for_hud_mode(1)
   woke, greet = -HOLD, False
   cluster.warm_up()
   while True:
+    if time.monotonic() >= look_again and socket_power.LEFT_OFF.exists():
+      sockets_on()
+      look_again = time.monotonic() + 5
     if (at := woken()) is not None:
       event('woken')
-      woke, greet = at, True
+      woke, greet, waiting = at, True, False
       ALONE.unlink(missing_ok=True)
       screens.write_quiet(0)  # It slept, so the driver has left. Whoever opens a door now arrives, also right after a drive.
     told = since_nap(woke)
@@ -387,6 +422,7 @@ def start(cluster):
       greet = True
     data = told or (recent() if time.monotonic() - woke < HOLD else {})
     if not data or params.get_int('ClusterHud') != 1:
+      waiting = False
       time.sleep(.05)
       continue
     if not connected:
@@ -396,9 +432,18 @@ def start(cluster):
     if cluster.find_supported_usb_product(product) is None:
       if not waiting:
         event('waiting_for_turzx')
-        waiting = True
+        waiting, missing = True, None
+      if not told:  # What the comma said before a nap is no word that it needs the panel now.
+        missing = None
+      elif missing is None or (since() or 0.) > missing:  # Its data may have stopped for less than a turn of this.
+        missing, tries = time.monotonic(), list(MISSING)
+      else:
+        look_for_panel(missing, tries)
       time.sleep(.2)
       continue
+    if waiting:
+      event('turzx')
+      waiting = False
     onroad = params.get_bool('IsOnroad')
     door = data.get('door')
     first = not (RUN / 'boot-seen').exists()
@@ -426,6 +471,7 @@ def start(cluster):
 
   sys.argv = arguments(params.get_int('ClusterHudEncoder'), params.get_int('ClusterHudFps') or 10)
   event('render_start')
+  threading.Thread(target=keep_on_trying, daemon=True).start()
   try:
     cluster.main(exit_on_error=False)
   finally:

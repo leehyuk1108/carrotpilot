@@ -745,7 +745,7 @@ Everything that connects to the comma is here: the OBD scanner and ESP32 board (
 <a id="external-hud"></a>
 ### External HUD
 
-Enable `ClusterHud`, then choose **Connected devices → External HUD → Basic → Display host** (`ClusterHudOutput`). While parked, select comma (`0`, default) or Jetson (`1`) and connect the TURZX 9.2-inch USB cable to that device. Use comma for ESP32-S3 Wi-Fi displays. Turn signals the comma keeps on during a lane change and the rear sensors on the reversing screen were missing with Jetson output; from 2026-12-26 they appear as with comma output. After updating the comma, also update the Jetson in Tools › Jetson.
+Enable `ClusterHud`, then choose **Connected devices → External HUD → Basic → Display host** (`ClusterHudOutput`). While parked, select comma (`0`, default) or Jetson (`1`) and connect the TURZX 9.2-inch USB cable to that device. Use comma for ESP32-S3 Wi-Fi displays. Turn signals the comma keeps on during a lane change and the rear sensors on the reversing screen were missing with Jetson output; from 2026-12-26 they appear as with comma output. After updating the comma, also update the Jetson in Tools › Jetson. If a monitor on the Jetson hangs and disappears from the USB, the Jetson switches its empty USB sockets off for 2 s after 4 s to bring it back (since 2026-12-26, again after 15 and 60 s if that did not help). Something that only draws power from a USB socket of the Jetson goes off and on with them.
 
 When one hub carries both the TURZX and the Jetson (the comma is the USB host), keep this on **comma**. That wiring is not a menu setting: change it while parked with the commands in the [comma-host wiring guide](../../jetlink_comma_host.md) (Korean).
 

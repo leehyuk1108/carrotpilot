@@ -38,7 +38,9 @@ SERVER_FILES = {'bin/jetlink-server': 0o755, 'bin/JetlinkKit_JetlinkStatusPage.r
                 'LICENSE': 0o644, 'VERSION': 0o644}
 ENVIRONMENT = 'JETLINK_CACHE_DIR=/mnt/data/jetlink\nJETLINK_SLEEP_AFTER=0\nJETLINK_STATUS_PORT=0\n'
 DISPLAY_RULE = ('SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="1cbe", ATTR{idProduct}=="0092", GROUP="plugdev", '
-                'MODE="0660", TAG+="systemd", ENV{SYSTEMD_WANTS}+="hl-cluster.service"\n')
+                'MODE="0660", TAG+="systemd", ENV{SYSTEMD_WANTS}+="hl-cluster.service"\n'
+                # Its hub, for jetson_v3/socket_power.py. Not the ones that are part of the USB controller.
+                'SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{bDeviceClass}=="09", ATTR{idVendor}!="1d6b", GROUP="plugdev", MODE="0660"\n')
 STATE = Path('/data/hl-jetson')
 STATUS = Path('/dev/shm/hl-jetson-update.json')
 SEEN = Path('/dev/shm/hl-jetson-seen.json')

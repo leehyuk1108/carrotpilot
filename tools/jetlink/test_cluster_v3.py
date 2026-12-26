@@ -670,6 +670,109 @@ def test_a_driver_who_comes_during_an_errand_is_welcomed(panel, monkeypatch, tmp
   assert did == ['welcome'] * (held + (said[0].get('driver') is True and before is not None))
 
 
+@pytest.mark.parametrize('back,woken,data,switched', [
+  (3.8, None, None, []),                               # it is there soon enough by itself
+  (7., None, None, [4]),
+  (300., None, None, [4, 15, 60]),                     # none is plugged in
+  (100., 30., None, [4, 15, 34, 45, 90]),              # the comma woke this Jetson: from the beginning
+  (100., 30., (30., 100.), [4, 15]),                   # it did, but says nothing after that: only what it said before is known
+  (100., 30., (31., 100.), [4, 15]),                   # nor does it after 1 s
+  (100., None, (20., 25.), [4, 15, 29, 40, 85]),       # so it is after the comma was away
+  ((7., 50., 58.), None, None, [4, 54]),               # it was there, and hangs again before anything is shown
+  (12., None, 3.95, [7.95]),                           # the comma's data stopped for a moment that is too short to be seen here
+  (4.1, None, 3.95, []),                               # and the panel was only late (Codex review 9)
+])
+def test_a_panel_that_is_not_there_loses_its_power_for_a_moment(panel, monkeypatch, tmp_path, back, woken, data, switched):
+  """It hung on 2026-12-26, for a whole drive and a restart of the Jetson before it."""
+  from types import SimpleNamespace
+  module, screens, now, times = panel.module, panel.screens, [0.], []
+  monkeypatch.setattr(module, 'RUN', tmp_path)
+  monkeypatch.setattr(module, 'ALONE', tmp_path / 'alone')
+  (tmp_path / 'boot-seen').touch()
+  values = {'ClusterHud': 1, 'ClusterHudFps': 30}
+  monkeypatch.setattr(module, 'Params', lambda: SimpleNamespace(get_int=lambda key: values.get(key, 0), get_bool=lambda key: False))
+  away = data if isinstance(data, tuple) else (0., 0.)
+  monkeypatch.setattr(module, 'since', lambda: data if isinstance(data, float) and now[0] >= data else 0.)
+  monkeypatch.setattr(module, 'since_nap', lambda woke: {} if away[0] <= now[0] < away[1] else {'door': False})
+  monkeypatch.setattr(module, 'recent', lambda: {'door': False} if woken else {})
+  monkeypatch.setattr(module, 'take_back', lambda *args: None)
+  mark = [woken]
+
+  def was_woken():
+    if mark[0] is None or now[0] < mark[0]:
+      return None
+    mark[0] = None
+    return now[0]
+  monkeypatch.setattr(module, 'woken', was_woken)
+  monkeypatch.setattr(module.time, 'monotonic', lambda: now[0], raising=False)
+  monkeypatch.setattr(module.time, 'sleep', lambda seconds: now.__setitem__(0, now[0] + seconds), raising=False)
+
+  def cycle():
+    times.append(now[0])
+    if len(times) == 2:
+      raise OSError('busy')
+    return ['1-2.4', '2-1.4']
+  monkeypatch.setattr(module.socket_power, 'cycle', cycle)
+  monkeypatch.setattr(module.socket_power, 'LEFT_OFF', tmp_path / 'sockets-off')
+  for name, value in {'read_quiet': lambda: False, 'write_quiet': lambda until: None, 'read_hold': lambda: None, 'WELCOME_S': 9.,
+                      'write_hold': lambda *hold: None}.items():
+    monkeypatch.setattr(screens, name, value, raising=False)
+  first, gone, last = back if isinstance(back, tuple) else (back, 1000., back)
+  kept = []
+  monkeypatch.setattr(module, 'keep_on_trying', lambda: kept.append(now[0]))
+  monkeypatch.setattr(module, 'threading', SimpleNamespace(Thread=lambda target, **_: SimpleNamespace(start=target)))
+
+  def there():
+    return first <= now[0] < gone or now[0] >= last
+  cluster = SimpleNamespace(ClusterHudOutputGateParamReader=lambda: SimpleNamespace(allowed=lambda: now[0] >= last), warm_up=lambda: None,
+                            product_id_for_hud_mode=lambda mode: 1, find_supported_usb_product=lambda product: product if there() else None,
+                            main=lambda **_: None)
+  monkeypatch.setattr(sys, 'argv', [])
+  module.start(cluster)
+  assert times == [pytest.approx(at, abs=.4) for at in switched] and len(kept) == 1
+
+
+def test_sockets_that_were_left_off_get_their_power_without_the_comma(panel, monkeypatch, tmp_path):
+  """The program was ended while they were off, or the hub did not take it (Codex review 8)."""
+  from types import SimpleNamespace
+  module, now, times = panel.module, [0.], []
+  monkeypatch.setattr(module, 'RUN', tmp_path)
+  monkeypatch.setattr(module, 'Params', lambda: SimpleNamespace(get_int=lambda key: 1, get_bool=lambda key: False))
+  monkeypatch.setattr(module, 'since_nap', lambda woke: {})
+  monkeypatch.setattr(module, 'recent', dict)
+  monkeypatch.setattr(module, 'woken', lambda: None)
+  monkeypatch.setattr(module.time, 'monotonic', lambda: now[0], raising=False)
+
+  class Over(Exception):
+    pass
+
+  def sleep(seconds):
+    now[0] += seconds
+    if now[0] > 60:
+      raise Over
+  monkeypatch.setattr(module.time, 'sleep', sleep, raising=False)
+  left = tmp_path / 'sockets-off'
+  left.touch()
+  monkeypatch.setattr(module.socket_power, 'LEFT_OFF', left)
+
+  def switch_on():
+    times.append(now[0])
+    if len(times) == 1:
+      raise OSError('gone')
+    if len(times) == 3:
+      left.unlink()
+    return len(times) == 3
+  monkeypatch.setattr(module.socket_power, 'switch_on', switch_on)
+  with pytest.raises(Over):
+    module.start(SimpleNamespace(ClusterHudOutputGateParamReader=lambda: None, warm_up=lambda: None, product_id_for_hud_mode=lambda mode: 1))
+  assert times == [pytest.approx(at, abs=.2) for at in (0, 5, 10)]
+  del times[1:]
+  now[0] = 0.
+  left.touch()
+  module.keep_on_trying()  # what start() leaves behind while the panel shows something
+  assert len(times) == 3 and not left.exists()
+
+
 def test_a_woken_jetson_goes_by_the_last_word_for_a_while(host, monkeypatch, tmp_path):
   module, now = host.module, host.now
   monkeypatch.setattr(module, 'WOKEN', tmp_path / 'woken')

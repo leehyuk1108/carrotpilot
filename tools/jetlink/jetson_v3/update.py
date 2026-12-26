@@ -564,6 +564,7 @@ def apply(files, identity, wanted=lambda: True):
     run('systemctl', 'daemon-reload')
     ok('systemd-tmpfiles', '--create', '/etc/tmpfiles.d/hl-cluster.conf')
     ok('udevadm', 'control', '--reload-rules')
+    ok('udevadm', 'trigger', '--action=change', '--subsystem-match=usb', '--attr-match=bDeviceClass=09')  # 73-hl-cluster.rules: the hub is there already
     if start:
       files.put(UNCONFIRMED, json.dumps({**note, 'start': True}))  # Complete now, so the next start may try it once.
       later(2, 'systemctl', 'reboot')
