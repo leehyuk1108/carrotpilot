@@ -84,7 +84,7 @@ class Car:
     self.sm.updated['carrotNavi'] = message is not None
     path, distances, speed = self.man.route_curves()
     self.serv.update_navi('', self.sm, NS(send=self.send), 250., path, distances, speed, 'gpsLocationExternal')
-    assert same(self.man.navi_points, self.before), 'the curves and the model are on different routes'
+    assert same(carrot_man.limit_route_points(self.man.navi_points), self.before), 'the curves and the model are on different routes'
     self.before = published(self.events['navRoute'])
     return self
 
@@ -279,17 +279,20 @@ def test_a_route_sent_again_does_not_wait_for_a_guidance_it_had(navi, phones, se
 
 
 @pytest.mark.parametrize('order', [(3, 5), (5, 3)], ids=['7713 first', '7709 first'])
-def test_a_route_sent_again_on_the_other_port_is_the_same_one(navi, phones, order):
-  """7709 has 32 bits for a coordinate, a third of a metre: that made it a new route (Codex review 5)."""
-  rounded = [{'latitude': float(np.float32(lat)), 'longitude': float(np.float32(lon))} for lon, lat in CURVE]
-  assert [(point['longitude'], point['latitude']) for point in rounded] != CURVE
-  phones('10.0.0.2', route=points(CURVE), rgdata=guidance())
+@pytest.mark.parametrize('count', [3, 4096, 4097, 5000])
+def test_a_route_sent_again_on_the_other_port_is_the_same_one(navi, phones, order, count):
+  """7709 has 32 bits for a coordinate, a third of a metre: that made it a new route (Codex review 5), and with more
+  points than the model takes only one port gave the curves all of them (6)."""
+  route = CURVE if count == 3 else [(LON + 20 * EAST * np.sin(i / 60), LAT + i * NORTH) for i in range(count)]
+  rounded = [{'latitude': float(np.float32(lat)), 'longitude': float(np.float32(lon))} for lon, lat in route]
+  assert [(point['longitude'], point['latitude']) for point in rounded] != route
+  phones('10.0.0.2', route=points(route), rgdata=guidance())
   navi.step().step()
   used = navi.serv.model_routes.selected
   for second in range(1, 11):
     navi.run(1)
     if second == order[0]:
-      phones('10.0.0.2', route=points(CURVE))
+      phones('10.0.0.2', route=points(route))
     if second == order[1]:
       navi.man.send_routes(rounded, '10.0.0.2')
     if second <= 3:

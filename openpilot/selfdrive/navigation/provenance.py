@@ -103,7 +103,7 @@ class RoutePublication:
         phone.offered, old = now, phone.route
       else:
         phone, old = None, self.candidates.get(source)
-      if old and old.session == session and same_points(old.points, points) and same_points(old.dense, dense):
+      if old and old.session == session and same_points(old.dense or old.points, dense or points):
         return
       route = SelectedRoute(source, now if points else 0, observed if 0 < observed <= now else now, points, session, dense)
       if phone is not None:

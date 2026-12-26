@@ -1478,9 +1478,6 @@ class CarrotMan:
       return []  # joining the points around a bad one would make a road that is not there
     return points
 
-  def _limited_route_points(self, points: List[tuple]):
-    return limit_route_points(points, NAVI_ROUTE_MAX_POINTS)
-
   def _route_payload_for_summary(self, payload: Any, depth: int = 0):
     if payload is None or depth > 8:
       return None
@@ -1531,7 +1528,6 @@ class CarrotMan:
     if points is None:
       print(f"Received route: unsupported payload type={type(payload).__name__}")
       return
-    points = self._limited_route_points(points)
 
     arr = [{"x": lon, "y": lat, "valid": True} for lon, lat in points]
     if not arr:
