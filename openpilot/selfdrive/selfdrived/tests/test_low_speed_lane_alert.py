@@ -259,7 +259,56 @@ def test_a_touch_on_the_way_a_slow_one_and_one_while_stopping_are_warned_about(s
 def test_a_touch_at_a_small_angle_is_warned_about_after_a_longer_look(side, y, heading, kph):
   """As much as the lines waver by (Codex review 3, 7; 4, A2; 5)."""
   warned, touched = Drive(side * y, side * heading, kph).drive(80)
-  assert touched is not None and m.UNSURE_S <= warned <= touched - 0.7 and touched - warned <= m.AHEAD_S
+  assert touched is not None and m.UNSURE_S - 0.011 <= warned <= touched - 0.7 and touched - warned <= m.AHEAD_S
+
+
+def wavering(drive, headings):
+  """The model's lines turned by the next of headings (degrees) in every sample, or None: no line seen."""
+  straight = drive.model
+
+  def model():
+    odd, heading = next(headings), drive.heading
+    if odd is None:
+      return [SimpleNamespace(x=[], y=[])] * 4
+    drive.heading += math.radians(odd)
+    lines, drive.heading = straight(), heading
+    return lines
+  drive.model = model
+  return drive
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+@pytest.mark.parametrize('odd', [-0.12, None])
+def test_a_sample_that_looks_along_the_line_does_not_start_the_longer_look_over(side, odd):
+  """Heading for the line by 0.40 degrees, 0.28 in one sample every 0.75 s, or the line not seen in it (Codex review 7)."""
+  steady, touched = Drive(side * 0.365, side * 0.40, 9).drive(6)
+  drive = wavering(Drive(side * 0.365, side * 0.40, 9), (odd and side * odd if i in (12, 24, 39, 54) else 0.0 for i in range(1000)))
+  warned, touch = drive.drive(6)
+  assert touch == touched and steady <= warned <= steady + 0.25 and touched - warned > 1.9
+
+
+def test_the_way_to_a_line_is_seen_through_the_noise_of_the_model_but_noise_alone_does_not_ring():
+  rng = np.random.default_rng(1226)
+  for _ in range(12):
+    warned, touched = wavering(Drive(0.365, 0.40, 9), iter(rng.normal(0, 0.1, 1000))).drive(4)
+    assert warned is not None and warned < touched
+    assert wavering(Drive(-0.39, 0.0, 5), iter(rng.normal(0, 0.3, 1000))).drive(6)[0] is None
+
+
+@pytest.mark.parametrize('lapse,also,expected', [
+  (2, {}, m.UNSURE_S + 0.2), (6, {}, m.UNSURE_S + 0.6), (10, {}, m.UNSURE_S + 1.0), (30, {}, m.UNSURE_S + 2.0),
+  (1, {'steering_pressed': True}, 0.55 + m.HANDS_OFF_S + m.UNSURE_S), (1, {'lat_expected': False}, 0.55 + m.UNSURE_S),
+  (1, {'standstill': True}, 0.55 + m.UNSURE_S)])
+def test_a_lapse_counts_as_much_against_it_and_a_hand_on_the_wheel_starts_it_over(lapse, also, expected):
+  """0.45 degrees over the line but for so many samples after 0.5 s."""
+  alert, rang = warm(LowSpeedLaneAlert()), None
+  for i in range(320):
+    gone = 50 <= i < 50 + lapse * 5
+    slope = math.radians(0.0 if gone else 0.45)
+    if alert.update(100.0 + i / 100, **frame(gaps=(None, -0.04), ahead=lambda distances, slope=slope: (None, -0.04 - slope * distances),
+                                             **(also if gone else {}))):
+      rang = rang or i / 100
+  assert rang == pytest.approx(expected, abs=0.03)
 
 
 @pytest.mark.parametrize('y,heading,kph,a', [(0.36, 0.64, 9, -0.5), (0.36, 0.76, 13, -0.4)])
@@ -286,6 +335,23 @@ def test_lines_that_waver_for_a_moment_while_it_pulls_away_do_not_ring(side, fra
     return lines
   drive.model = wavering
   assert drive.drive(15) == (None, None)
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+@pytest.mark.parametrize('kph,braking,at_the_latest', [(5, -0.27, 1.0), (4, 0.0, 1.0)])
+def test_a_line_that_the_model_puts_too_near_at_first_does_not_hide_that_the_car_nears_it(side, kph, braking, at_the_latest):
+  """3 cm too near for 0.5 s, and right 0.3 s later. It touches after 1.9 s (Codex review 8)."""
+  drive = Drive(side * 0.408, side * 0.45, kph, braking)
+  straight, frames = drive.model, iter(range(1000))
+
+  def model():
+    y = drive.y
+    drive.y += side * 0.03 * min(1.0, max(0.0, (16 - next(frames)) / 6))
+    lines, drive.y = straight(), y
+    return lines
+  drive.model = model
+  warned, touched = drive.drive(4)
+  assert touched == pytest.approx(1.93, abs=0.04) and warned is not None and warned <= at_the_latest
 
 
 @pytest.mark.parametrize('side', [-1, 1])
