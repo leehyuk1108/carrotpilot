@@ -156,19 +156,13 @@ def _diagnostics(now, saved, link, model):
 
 
 def badge():
-  return display_status()[0]
-
-
-def display_status():
-  """The driving screen's badge, and what it is waiting for. An error is the red badge alone: the web settings tell why."""
+  """The driving screens show this alone; the web settings add what it is waiting for or what is wrong (web_status)."""
   now, saved, link, model = _snapshot()
-  health = _diagnostics(now, saved, link, model)
-  status = _badge(link, model, health)
-  return status, '' if status is not None and status[1] == 'error' else _detail(status, link, model, health)
+  return _badge(link, model, _diagnostics(now, saved, link, model))
 
 
 def web_status():
-  """Current web diagnostics from the same snapshot as the native HUD badge."""
+  """Current web diagnostics, the native HUD badge and its explanation among them, from one snapshot."""
   now, saved, link, model = _snapshot()
   health = _diagnostics(now, saved, link, model)
   status = _badge(link, model, health)

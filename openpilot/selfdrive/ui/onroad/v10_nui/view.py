@@ -3,7 +3,7 @@ import time
 
 import pyray as rl
 
-from openpilot.selfdrive.ui.onroad.jetlink_badge import draw_jetlink_badge, draw_jetlink_detail
+from openpilot.selfdrive.ui.onroad.jetlink_badge import draw_jetlink_badge
 from openpilot.selfdrive.ui.onroad.v10_nui import draw as d
 from openpilot.selfdrive.ui.onroad.v10_nui import state as s
 from openpilot.selfdrive.ui.onroad.v10_nui.alerts import NuiAlerts
@@ -22,7 +22,6 @@ SCREEN_CORNER_RADIUS = 60  # the stock C3 border's inner rounding (roundness 0.1
 SCREEN_CORNER_COLOR: s.RGBA = (0, 0, 0, 255)
 BLINDSPOT_GLOW: s.RGBA = (0xFF, 0x67, 0x4A, 255)
 JETLINK_TOP, JETLINK_HEIGHT, JETLINK_FONT = 52, 52, 30   # the size of the NAV and NOO badges
-JETLINK_DETAIL_WIDTH, JETLINK_DETAIL_HEIGHT, JETLINK_DETAIL_FONT = 780, 140, 26
 
 
 def blindspot_icon(name: str):
@@ -121,17 +120,13 @@ class NuiOnroad:
 
   @staticmethod
   def _draw_jetlink(rect: rl.Rectangle, ui) -> None:
-    """The external computer that drives, at the top right, and what is wrong with it. Alerts are drawn over it."""
+    """The external computer that drives, at the top right. Alerts are drawn over it."""
     if ui.usbgpu_active or ui.usbgpu_recovery_badge:
       return
     right = rect.x + rect.width - HUD_SIDE_MARGIN
     left = max(rect.x + HUD_SIDE_MARGIN, right - 1100)
-    drawn = draw_jetlink_badge(ui.jetlink_badge, rl.Rectangle(left, rect.y + JETLINK_TOP, right - left, JETLINK_HEIGHT),
-                               JETLINK_FONT, min_width=NAV_BADGE_WIDTH, roundness=2 * 18 / JETLINK_HEIGHT, shadow=4)
-    if drawn is not None and ui.jetlink_detail:
-      width = min(JETLINK_DETAIL_WIDTH, right - left)
-      draw_jetlink_detail(ui.jetlink_detail, rl.Rectangle(right - width, drawn.y + drawn.height + 16, width, JETLINK_DETAIL_HEIGHT),
-                          JETLINK_DETAIL_FONT, time.monotonic() - ui.jetlink_detail_since)
+    draw_jetlink_badge(ui.jetlink_badge, rl.Rectangle(left, rect.y + JETLINK_TOP, right - left, JETLINK_HEIGHT),
+                       JETLINK_FONT, min_width=NAV_BADGE_WIDTH, roundness=2 * 18 / JETLINK_HEIGHT, shadow=4)
 
   @staticmethod
   def draw_screen_corners(screen: rl.Rectangle) -> None:

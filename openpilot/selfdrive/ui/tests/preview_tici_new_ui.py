@@ -31,10 +31,10 @@ CASES = ('carrot-engaged', 'carrot-disengaged',
          'nui-jetson', 'nui-jetson-ready', 'nui-jetson-loading', 'nui-jetson-error', 'carrot-jetson-error')
 
 JETSON_CASES = {
-  'jetson': (('jetSON', 'active'), ''),
-  'jetson-ready': (('jetSON READY', 'ready'), ''),
-  'jetson-loading': (('jetSON 모델 준비 중', 'loading'), 'Model preparation in progress (load / warm-up).'),
-  'jetson-error': (('jetSON ERROR', 'error'), ''),   # the web settings tell why
+  'jetson': ('jetSON', 'active'),
+  'jetson-ready': ('jetSON READY', 'ready'),
+  'jetson-loading': ('jetSON 모델 준비 중', 'loading'),
+  'jetson-error': ('jetSON ERROR', 'error'),
 }
 
 # (desiredSource, desiredSpeed, candidate source, cap, final target, distance m) for the deceleration badge cases
@@ -215,7 +215,7 @@ def apply_case(case: str, sm, ui, log, car):
   ui.new_ui = ui.new_ui_mode >= 1
   ui.status = status.ENGAGED if ss.enabled else status.DISENGAGED
   ui.is_metric = case != 'nui-mph'
-  ui.jetlink_badge, ui.jetlink_detail = None, ''
+  ui.jetlink_badge = None
   ss.alertSize = 'none'
   ss.alertType = ''
   if case in ('carrot-disengaged', 'nui-disengaged'):
@@ -276,7 +276,7 @@ def apply_case(case: str, sm, ui, log, car):
     ui.jetlink_badge = ('jetSON', 'active')
   elif '-jetson' in case:
     sm['carrotMan'].activeCarrot = 1
-    ui.jetlink_badge, ui.jetlink_detail = JETSON_CASES[case.split('-', 1)[1]]
+    ui.jetlink_badge = JETSON_CASES[case.split('-', 1)[1]]
   elif case in DECEL_CASES:
     selected, desired, source, cap, final, distance = DECEL_CASES[case]
     ss.enabled = True
@@ -323,8 +323,8 @@ def main():
     new_ui_mode=1, new_ui=True, params=sys.modules['openpilot.common.params'].Params(), params_memory=None,
     lat_active=True, always_on_dm=True, show_camera_with_cluster=False, engaged=True, has_longitudinal_control=True,
     usbgpu_active=False, usbgpu_loading=False, usbgpu_startup_failed=False, usbgpu_recovery_badge=None, usbgpu_present=False,
-    usbgpu_delivery_badge=None, usbgpu_compiled=False, usbgpu_compile_pending=False, jetlink_badge=None, jetlink_detail=None,
-    jetlink_detail_since=0.0, UIStatus=UIStatus, recording_audio=False, panda_type=None,
+    usbgpu_delivery_badge=None, usbgpu_compiled=False, usbgpu_compile_pending=False, jetlink_badge=None,
+    UIStatus=UIStatus, recording_audio=False, panda_type=None,
     add_offroad_transition_callback=lambda cb: None, is_onroad=lambda: True, update=lambda: None,
     add_compile_now_callback=lambda cb: None, compile_now=False,
   )

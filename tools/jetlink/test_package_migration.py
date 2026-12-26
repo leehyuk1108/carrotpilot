@@ -47,12 +47,11 @@ def test_display_and_web_take_one_snapshot_each(tmp_path, monkeypatch):
   monkeypatch.setattr(status.time, 'monotonic', lambda: 100.)
   read = Mock(wraps=status._read)
   monkeypatch.setattr(status, '_read', read)
-  badge, detail = status.display_status()
-  assert badge == ('jetSON 모델 준비 중', 'loading') and detail == 'download 50%: Test model'
+  assert status.badge() == ('jetSON 모델 준비 중', 'loading')
   assert [call.args[0] for call in read.call_args_list] == [link, model]
   read.reset_mock()
   value = status.web_status()
-  assert value['detail'] == detail and value['fresh']
+  assert value['detail'] == 'download 50%: Test model' and value['fresh']
   assert [call.args[0] for call in read.call_args_list] == [link, model]
 
 
@@ -116,20 +115,17 @@ def hud_method(relative, name, scope):
 @pytest.mark.parametrize('active,recovery', [(False, None), (True, None), (False, ('eGPU RECOVER', 'loading'))])
 @pytest.mark.parametrize('alert_status,size', [(None, None), ('normal', 'small'), ('normal', 'full'), ('critical', 'small')])
 def test_compact_status_yields_to_egpu_recovery_and_safety_alerts(active, recovery, alert_status, size):
-  draw, detail = Mock(), Mock()
+  draw = Mock()
   def rectangle(x, y, width, height):
     return NS(x=x, y=y, width=width, height=height)
-  state = NS(usbgpu_active=active, usbgpu_recovery_badge=recovery, jetlink_badge=('jetSON HOT', 'loading'),
-             jetlink_detail='Host: 95.0C', jetlink_detail_since=100., share_data=False)
-  scope = {'rl': NS(Rectangle=rectangle), 'ui_state': state, 'NooBadge': NS(HEIGHT=26), 'time': NS(monotonic=lambda: 101.),
-           'draw_jetlink_badge': draw, 'draw_jetlink_detail': detail,
+  state = NS(usbgpu_active=active, usbgpu_recovery_badge=recovery, jetlink_badge=('jetSON HOT', 'loading'))
+  scope = {'rl': NS(Rectangle=rectangle), 'ui_state': state, 'NooBadge': NS(HEIGHT=26), 'draw_jetlink_badge': draw,
            'log': NS(SelfdriveState=NS(AlertStatus=NS(normal='normal'), AlertSize=NS(full='full')))}
   method = hud_method('openpilot/selfdrive/ui/mici/onroad/hud_renderer.py', 'draw_jetlink_status', scope)
   alert = NS(status=alert_status, size=size) if alert_status else None
   method(None, rectangle(30, 20, 476, 240), alert)
   visible = not (active or recovery or alert_status == 'critical' or size == 'full')
   assert draw.called == visible
-  assert detail.called == (visible and alert is None)
   if draw.called:
     bounds = draw.call_args.args[1]
     assert 30 + 341 <= bounds.x < bounds.x + bounds.width <= 506
@@ -137,7 +133,7 @@ def test_compact_status_yields_to_egpu_recovery_and_safety_alerts(active, recove
     assert (20 < bounds.y < bounds.y + bounds.height <= 60) if alert is None else (140 <= bounds.y < bounds.y + bounds.height <= 260)
 
 
-def test_compact_detail_is_uncached_and_after_alerts():
+def test_compact_badge_is_uncached_and_after_alerts():
   source = (ROOT / 'openpilot/selfdrive/ui/mici/onroad/augmented_road_view.py').read_text()
   assert source.index('self._alert_renderer.render(self._content_rect)') < source.index(
     'self._hud_renderer.draw_jetlink_status(self._content_rect, alert_to_render)')

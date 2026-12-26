@@ -81,13 +81,12 @@ def reports(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize('state,label', [('connecting', '연결 대기'), ('loading', '모델 준비 중')])
-def test_wait_and_model_preparation_preserve_web_and_display_details(reports, state, label):
+def test_wait_and_model_preparation_preserve_web_details(reports, state, label):
   reports(state, error='last unanswered initial HELLO')
-  badge, detail = status.display_status()
-  assert badge == (f'jetSON {label}', 'loading')
-  assert 'last unanswered initial HELLO' in detail
+  assert status.badge() == (f'jetSON {label}', 'loading')
   web = status.web_status()
-  assert (web['badge'], web['style'], web['detail']) == (*badge, detail)
+  assert (web['badge'], web['style']) == status.badge()
+  assert 'last unanswered initial HELLO' in web['detail']
 
 
 @pytest.mark.parametrize('state,model_error', [
@@ -100,7 +99,7 @@ def test_real_error_overrides_startup_progress_and_keeps_details(reports, state,
   assert 'Link: link failed' in web['detail']
   if model_error:
     assert f'Model: {model_error}' in web['detail']
-  assert status.display_status() == (('jetSON ERROR', 'error'), '')   # the reason is for the web settings alone
+  assert status.badge() == ('jetSON ERROR', 'error')
 
 
 def test_stale_progress_does_not_claim_current_connection(reports):

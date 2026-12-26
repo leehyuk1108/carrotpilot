@@ -143,8 +143,8 @@ def test_real_files_flow_through_ui_update(ui, status_files, monkeypatch):
 
 
 def test_status_polling_is_limited_to_four_reads_per_second(ui, monkeypatch):
-  read = Mock(return_value=(('jetSON READY', 'ready'), ''))
-  monkeypatch.setattr(ui.state, 'read_jetlink_status', read)
+  read = Mock(return_value=('jetSON READY', 'ready'))
+  monkeypatch.setattr(ui.state, 'read_jetlink_badge', read)
   for now in (100., 100.05, 100.20, 100.25):
     monkeypatch.setattr(ui.state.time, 'monotonic', lambda now=now: now)
     ui.state.ui_state._update_jetlink_status()
@@ -154,16 +154,14 @@ def test_status_polling_is_limited_to_four_reads_per_second(ui, monkeypatch):
 @pytest.mark.parametrize('error', [OSError(), ValueError(), TypeError(), KeyError(), OverflowError()])
 def test_status_errors_clear_old_badge_without_crashing(ui, monkeypatch, error):
   ui.state.ui_state.jetlink_badge = ('jetSON', 'active')
-  ui.state.ui_state.jetlink_detail = 'Old error'
-  monkeypatch.setattr(ui.state, 'read_jetlink_status', Mock(side_effect=error))
+  monkeypatch.setattr(ui.state, 'read_jetlink_badge', Mock(side_effect=error))
   ui.state.ui_state._update_jetlink_status()
   assert ui.state.ui_state.jetlink_badge is None
-  assert ui.state.ui_state.jetlink_detail == ''
 
 
 @pytest.mark.parametrize('kind', ['wide', 'compact'])
-@pytest.mark.parametrize('detail', ['', 'Link: IPC disconnected'])
-def test_both_huds_draw_current_badge(ui, monkeypatch, kind, detail):
+@pytest.mark.parametrize('badge', [('jetSON READY', 'ready'), ('jetSON 모델 준비 중', 'loading'), ('jetSON ERROR', 'error')])
+def test_both_huds_draw_current_badge(ui, monkeypatch, kind, badge):
   module = getattr(ui, kind)
   renderer = object.__new__(module.HudRenderer)
   renderer._can_draw_top_icons = True
@@ -185,11 +183,7 @@ def test_both_huds_draw_current_badge(ui, monkeypatch, kind, detail):
   monkeypatch.setattr(rl, 'draw_rectangle_gradient_v', Mock())
   draw = Mock()
   monkeypatch.setattr(module, 'draw_jetlink_badge', draw)
-  draw_detail = Mock()
-  monkeypatch.setattr(module, 'draw_jetlink_detail', draw_detail)
-  ui.state.ui_state.jetlink_badge = ('jetSON 모델 준비 중', 'loading') if detail else ('jetSON READY', 'ready')
-  ui.state.ui_state.share_data = False
-  ui.state.ui_state.jetlink_detail = detail
+  ui.state.ui_state.jetlink_badge = badge
   width, height = (2160, 1080) if kind == 'wide' else (476, 240)
   renderer._render(rl.Rectangle(30, 20, width, height))
   if kind == 'compact':
@@ -198,23 +192,14 @@ def test_both_huds_draw_current_badge(ui, monkeypatch, kind, detail):
   bounds = draw.call_args.args[1]
   assert 30 <= bounds.x < bounds.x + bounds.width <= 30 + width
   assert 20 <= bounds.y < bounds.y + bounds.height <= 20 + height
-  if detail:
-    assert draw_detail.call_args.args[0] == detail
-    detail_bounds = draw_detail.call_args.args[1]
-    assert 30 <= detail_bounds.x < detail_bounds.x + detail_bounds.width <= 30 + width
-    assert bounds.y + bounds.height <= detail_bounds.y < detail_bounds.y + detail_bounds.height <= 20 + height
   if kind == 'compact':
     assert bounds.height == ui.compact.NooBadge.HEIGHT            # as plain and as tall as the NOO badge
-    # Right of the traffic countdown (x + 341 at the most), over the driver monitoring (from y + 144) and, with the detail,
-    # the BSD warning (from y + 78).
-    assert bounds.x >= 30 + 341
-    assert (detail_bounds if detail else bounds).y + (detail_bounds if detail else bounds).height <= 20 + (84 if detail else 144)
+    # Right of the traffic countdown (x + 341 at the most), over the BSD warning (from y + 78)
+    assert bounds.x >= 30 + 341 and bounds.y + bounds.height <= 20 + 78
     draw.reset_mock()
-    draw_detail.reset_mock()
     renderer.set_can_draw_top_icons(False)
     renderer._render(rl.Rectangle(0, 0, width, height))
     draw.assert_not_called()
-    draw_detail.assert_not_called()
     renderer.draw_jetlink_status(rl.Rectangle(0, 0, width, height))
     draw.assert_called_once()
 
@@ -228,11 +213,9 @@ def test_both_huds_draw_current_badge(ui, monkeypatch, kind, detail):
 def test_compact_jetlink_survives_ordinary_alerts_but_yields_to_safety_alerts(ui, monkeypatch, status, size):
   """An alert's text is at the top; the driver monitoring is not drawn then, so the badge takes its place."""
   renderer = object.__new__(ui.compact.HudRenderer)
-  draw, detail = Mock(), Mock()
+  draw = Mock()
   monkeypatch.setattr(ui.compact, 'draw_jetlink_badge', draw)
-  monkeypatch.setattr(ui.compact, 'draw_jetlink_detail', detail)
   ui.state.ui_state.jetlink_badge = ('jetSON READY', 'ready')
-  ui.state.ui_state.jetlink_detail = 'Connection details'
   renderer.draw_jetlink_status(rl.Rectangle(30, 20, 476, 240), SimpleNamespace(status=status, size=size))
   if status == log.SelfdriveState.AlertStatus.normal and size != log.SelfdriveState.AlertSize.full:
     draw.assert_called_once()
@@ -241,7 +224,6 @@ def test_compact_jetlink_survives_ordinary_alerts_but_yields_to_safety_alerts(ui
     assert 20 + 120 <= bounds.y < bounds.y + bounds.height <= 260
   else:
     draw.assert_not_called()
-  detail.assert_not_called()
 
 
 @pytest.fixture
@@ -265,24 +247,19 @@ def overlap(a, b):
 
 
 @pytest.mark.parametrize('share_data', [False, True])
-@pytest.mark.parametrize('detail', ['', 'warmup 42%'])
 @pytest.mark.parametrize('computer', ['jetson', 'egpu', None])
-def test_compact_badges_cover_nothing_of_the_screen(ui, compact_noo, monkeypatch, computer, detail, share_data):
+def test_compact_badges_cover_nothing_of_the_screen(ui, compact_noo, monkeypatch, computer, share_data):
   # Codex review U1, U2: the driver monitoring and the VISION card were under them
-  draw, draw_detail, state = Mock(), Mock(), ui.state.ui_state
+  draw, state = Mock(), ui.state.ui_state
   monkeypatch.setattr(ui.compact, 'draw_jetlink_badge', draw)
-  monkeypatch.setattr(ui.compact, 'draw_jetlink_detail', draw_detail)
   state.share_data, state.usbgpu_active = share_data, computer == 'egpu'
-  state.jetlink_badge, state.jetlink_detail = (('jetSON', 'loading'), detail) if computer == 'jetson' else (None, '')
+  state.jetlink_badge = ('jetSON', 'loading') if computer == 'jetson' else None
   compact_noo.renderer._egpu_badge_x = 30 + 382.
   compact_noo.renderer.draw_noo_status(compact_noo.rect)
   compact_noo.renderer.draw_jetlink_status(compact_noo.rect)
   label, noo = compact_noo.boxes[0]
   assert label == 'NOO'
   drawn = [noo] + ([draw.call_args.args[1]] if computer == 'jetson' else [])
-  if draw_detail.called:
-    drawn.append(draw_detail.call_args.args[1])
-  assert draw_detail.called == (computer == 'jetson' and bool(detail) and not share_data)
   there = {'clock': rl.Rectangle(0, 0, 230, 80), 'driver monitoring': rl.Rectangle(382, 144, 84, 84), 'gear box': rl.Rectangle(0, 166, 374, 74),
            'BSD': rl.Rectangle(431, 84, 45, 50)}
   if share_data:
@@ -298,18 +275,15 @@ def test_compact_badges_cover_nothing_of_the_screen(ui, compact_noo, monkeypatch
 @pytest.mark.parametrize('timer', [False, True])
 def test_new_ui_badge_stays_beside_the_stop_timers_and_clear_of_them(ui, compact_noo, monkeypatch, timer):
   """In P, where the Jetson's preparation is watched, the parking timer hid it."""
-  draw, draw_detail, state = Mock(), Mock(), ui.state.ui_state
+  draw, state = Mock(), ui.state.ui_state
   monkeypatch.setattr(ui.compact, 'draw_jetlink_badge', draw)
-  monkeypatch.setattr(ui.compact, 'draw_jetlink_detail', draw_detail)
-  state.jetlink_badge, state.jetlink_detail = ('jetSON 모델 준비 중', 'loading'), 'warmup 42%'
+  state.jetlink_badge = ('jetSON 모델 준비 중', 'loading')
   compact_noo.renderer._new_ui_active, compact_noo.renderer._status_timer_visible = True, timer
   screen = rl.Rectangle(0, 0, 536, 240)
   compact_noo.renderer.draw_jetlink_status(screen)
-  badge, detail = draw.call_args.args[1], draw_detail.call_args.args[1]
+  badge = draw.call_args.args[1]
   there = [rl.Rectangle(0, 94, 536, 146), rl.Rectangle(212, 16, 106, 48), rl.Rectangle(0, 0, 200, 160)]  # timer and BSM, countdown, MAX
-  for box in (badge, detail):
-    assert 0 <= box.x < box.x + box.width <= 536 - 24 and box.y >= 8 and not any(overlap(box, other) for other in there)
-  assert not overlap(badge, detail) and draw_detail.call_args.args[2] >= 13
+  assert 0 <= badge.x < badge.x + badge.width <= 536 - 24 and badge.y >= 8 and not any(overlap(badge, other) for other in there)
   compact_noo.renderer.draw_jetlink_status(screen, SimpleNamespace(status='normal', size='small'))
   draw.assert_called_once()
 
@@ -377,25 +351,23 @@ def test_wait_and_error_details_use_reported_reasons(status_files, values, fragm
   assert web['style'] in ('error', 'loading')
   assert all(fragment in web['detail'] for fragment in fragments)
   assert 'Old link error' not in web['detail']
-  status, detail = jetlink_status.display_status()
-  assert status == (web['badge'], web['style'])
-  assert detail == ('' if web['style'] == 'error' else web['detail'])   # on the driving screen an error is the red badge alone
+  assert jetlink_status.badge() == (web['badge'], web['style'])
 
 
 @pytest.mark.parametrize('preparation', [None, [], 'nap', 3, {}, {'stage': 'nap'}])
 def test_a_broken_preparation_report_does_not_hide_a_model_error(status_files, preparation):
   # Codex review U3: it raised, and the driving screen then showed no badge
   status_files(state='waiting', error='IPC disconnected', link_fields={'preparation': preparation})
-  assert jetlink_status.display_status() == (('jetSON ERROR', 'error'), '')
+  assert jetlink_status.badge() == ('jetSON ERROR', 'error')
   status_files(state='waiting', link_fields={'preparation': preparation})
-  assert jetlink_status.display_status() == (None, '')
+  assert jetlink_status.badge() is None
   assert jetlink_status.web_status()['health']['asleep'] == (preparation == {'stage': 'nap'})
 
 
 @pytest.mark.parametrize('values', [{}, {'active': True}, {'state': 'waiting'}])
 def test_healthy_or_absent_host_has_no_detail(status_files, values):
   status_files(**values)
-  assert jetlink_status.display_status()[1] == ''
+  assert jetlink_status.web_status()['detail'] == ''
 
 
 def test_stale_model_error_is_not_reported_as_current(status_files):
@@ -408,7 +380,7 @@ def test_badge_and_detail_share_one_snapshot(status_files, monkeypatch):
   status_files(state='loading')
   read = Mock(wraps=jetlink_status._read)
   monkeypatch.setattr(jetlink_status, '_read', read)
-  jetlink_status.display_status()
+  jetlink_status.web_status()
   assert [call.args[0] for call in read.call_args_list] == [jetlink_status.LINK_STATUS, jetlink_status.MODEL_STATUS]
 
 
@@ -416,45 +388,6 @@ def test_details_are_bounded_and_control_characters_removed(status_files):
   status_files(state='retrying', link_fields={'error': 'bad\n\t\x00\x1b' + 'x' * 1000})
   detail = jetlink_status.web_status()['detail']
   assert 300 <= len(detail) <= 306 and detail.isprintable()
-
-
-def test_detail_page_timer_resets_only_on_changed_status(ui, monkeypatch):
-  state = ui.state.ui_state
-  read = Mock(return_value=(('jetSON HOT', 'loading'), 'Host: 95.0C'))
-  monkeypatch.setattr(ui.state, 'read_jetlink_status', read)
-  for now in (100., 101., 105.):
-    monkeypatch.setattr(ui.state.time, 'monotonic', lambda now=now: now)
-    state._update_jetlink_status()
-    assert state.jetlink_detail_since == 100.
-  read.return_value = (('jetSON READY', 'ready'), '')
-  monkeypatch.setattr(ui.state.time, 'monotonic', lambda: 106.)
-  state._update_jetlink_status()
-  assert state.jetlink_detail == '' and state.jetlink_detail_since == 106.
-
-
-def test_detail_pages_preserve_all_lines(ui, monkeypatch):
-  drawing = ui.drawing
-  monkeypatch.setattr(drawing.gui_app, 'font', lambda weight: None)
-  monkeypatch.setattr(drawing, 'measure_text_cached', lambda *args: rl.Vector2(12, 12))
-  lines = [f'line {i}' for i in range(8)]
-  monkeypatch.setattr(drawing, 'wrap_text', lambda *args: lines)
-  monkeypatch.setattr(rl, 'draw_rectangle_rounded', Mock())
-  label = Mock()
-  monkeypatch.setattr(drawing, 'gui_label', label)
-  seen = []
-  for elapsed in (0., 4., 8.):
-    label.reset_mock()
-    drawing.draw_jetlink_detail('error', rl.Rectangle(386, 170, 80, 52), 11, elapsed)
-    seen.extend(call.args[1] for call in label.call_args_list)
-    for call in label.call_args_list:
-      bounds = call.args[0]
-      assert 386 <= bounds.x and bounds.x + bounds.width <= 466
-      assert 170 <= bounds.y and bounds.y + bounds.height <= 222
-      assert call.kwargs['elide_right'] is False
-  assert seen == lines
-  label.reset_mock()
-  drawing.draw_jetlink_detail('error', rl.Rectangle(386, 170, 80, 52), 11, 12.)
-  assert label.call_args_list[0].args[1] == lines[0]
 
 
 @pytest.fixture

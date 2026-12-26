@@ -409,11 +409,11 @@ def test_hud_noo_badge_sits_over_nav_and_follows_the_model(nui):
   assert not draw(103.0)[0]
 
 
-def jetlink_ui(badge, detail="", egpu=False, recovery=None):
-  return NS(jetlink_badge=badge, jetlink_detail=detail, jetlink_detail_since=0.0, usbgpu_active=egpu, usbgpu_recovery_badge=recovery)
+def jetlink_ui(badge, egpu=False, recovery=None):
+  return NS(jetlink_badge=badge, usbgpu_active=egpu, usbgpu_recovery_badge=recovery)
 
 
-def test_jetson_badge_is_a_plain_pill_at_the_top_right_with_its_reason_below(nui):
+def test_jetson_badge_is_a_plain_pill_at_the_top_right(nui):
   view, hud = nui.m["view"], nui.m["hud"]
   view.NuiOnroad._draw_jetlink(nui.rect, jetlink_ui(("jetSON", "active")))
   shadow, pill = (c for c in nui.calls if c[0] == "draw_rectangle_rounded")
@@ -421,13 +421,12 @@ def test_jetson_badge_is_a_plain_pill_at_the_top_right_with_its_reason_below(nui
   assert pill[1].x + pill[1].width == 2160 - hud.HUD_SIDE_MARGIN and pill[1].width >= hud.NAV_BADGE_WIDTH
   assert pill[1].height == view.JETLINK_HEIGHT
   nui.calls.clear()
-  view.NuiOnroad._draw_jetlink(nui.rect, jetlink_ui(("jetSON ERROR", "error"), "Link: USB lost"))
-  _, pill, box = (c[1] for c in nui.calls if c[0] == "draw_rectangle_rounded")
-  assert texts(nui.calls) == ["JETSON ERROR"] and [c[1] for c in nui.calls if c[0] == "label"] == ["Link: USB lost"]
-  assert box.y > pill.y + pill.height and box.x + box.width == pill.x + pill.width
+  view.NuiOnroad._draw_jetlink(nui.rect, jetlink_ui(("jetSON ERROR", "error")))
+  assert len([c for c in nui.calls if c[0] == "draw_rectangle_rounded"]) == 2   # the web settings tell the reason
+  assert texts(nui.calls) == ["JETSON ERROR"] and not [c for c in nui.calls if c[0] == "label"]
 
 
-@pytest.mark.parametrize("ui", [jetlink_ui(None), jetlink_ui(None, "old reason"), jetlink_ui(("jetSON", "active"), egpu=True),
+@pytest.mark.parametrize("ui", [jetlink_ui(None), jetlink_ui(("jetSON", "active"), egpu=True),
                                 jetlink_ui(("jetSON", "active"), recovery=("eGPU RECOVER", "loading"))])
 def test_no_jetson_badge_without_one_or_while_an_egpu_drives(nui, ui):
   nui.m["view"].NuiOnroad._draw_jetlink(nui.rect, ui)

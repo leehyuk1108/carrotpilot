@@ -6,7 +6,7 @@ from collections.abc import Callable
 from enum import Enum
 from openpilot.cereal import messaging, car, log
 from openpilot.common.filter_simple import FirstOrderFilter
-from openpilot.common.jetlink_status import display_status as read_jetlink_status
+from openpilot.common.jetlink_status import badge as read_jetlink_badge
 from openpilot.common.params import Params
 from openpilot.common.swaglog import cloudlog
 from openpilot.common.egpu_recovery_status import read_status as read_egpu_recovery, recovery_badge
@@ -132,8 +132,6 @@ class UIState:
     self.light_sensor: float = -1.0
     self._param_update_time: float = 0.0
     self.jetlink_badge: tuple[str, str] | None = None
-    self.jetlink_detail: str = ''
-    self.jetlink_detail_since: float = 0.
     self._jetlink_update_time: float = float('-inf')
 
     # Callbacks
@@ -208,13 +206,10 @@ class UIState:
       return
     self._jetlink_update_time = now
     try:
-      badge, detail = read_jetlink_status()
+      self.jetlink_badge = read_jetlink_badge()
     except (OSError, ValueError, TypeError, KeyError, OverflowError):
       # Optional accelerator diagnostics must not interrupt the driving UI.
-      badge, detail = None, ''
-    if (badge, detail) != (self.jetlink_badge, self.jetlink_detail):
-      self.jetlink_detail_since = now
-    self.jetlink_badge, self.jetlink_detail = badge, detail
+      self.jetlink_badge = None
 
   def _update_state(self) -> None:
     # Handle panda states updates

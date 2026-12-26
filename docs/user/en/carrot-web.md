@@ -477,7 +477,9 @@ The driving screen shows a `JETSON` badge (or the name of the Mac or phone conne
 - Green: the Jetson's model is driving.
 - White: connected and ready, but not driving yet.
 - Orange: connecting, preparing the model, running hot, or its state cannot be read.
-- Red: an error. The screen does not show the reason; see **Tools → Jetson** in the web settings.
+- Red: an error.
+
+The screen shows the badge alone. What went wrong, or how far the preparation is, is under **Tools → Jetson** in the web settings.
 
 Where there is little room, as on the comma 4's default screen, only the name is shown and the color tells the state. There is no badge without a Jetson or while an eGPU drives.
 

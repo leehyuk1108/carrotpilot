@@ -15,7 +15,7 @@ from openpilot.selfdrive.carrot.noo_display import steering_meta
 # from openpilot.selfdrive.ui.mici.onroad.torque_bar import TorqueBar # 아이콘에 토크 적용: 토크바 미사용
 from openpilot.selfdrive.ui.mici.onroad import blend_colors
 from openpilot.selfdrive.ui.mici.onroad.deceleration_badge import NooBadge
-from openpilot.selfdrive.ui.onroad.jetlink_badge import draw_jetlink_badge, draw_jetlink_detail
+from openpilot.selfdrive.ui.onroad.jetlink_badge import draw_jetlink_badge
 from openpilot.selfdrive.ui.ui_state import ui_state, UIStatus
 from openpilot.system.hardware.usbgpu import usbgpu_badge_state
 from openpilot.system.ui.lib.application import gui_app, FontWeight
@@ -431,7 +431,7 @@ class HudRenderer(Widget):
     right, y, width = rect.x + rect.width - TOP_BADGE_RIGHT, rect.y + TOP_BADGE_Y, TOP_BADGE_WIDTH
     if ui_state.usbgpu_active:
       right, width = min(right, self._egpu_badge_x - TOP_BADGE_GAP), NARROW_BADGE_WIDTH
-    elif ui_state.jetlink_badge and (ui_state.share_data or ui_state.jetlink_detail):  # the VISION card or the detail is below
+    elif ui_state.jetlink_badge and ui_state.share_data:  # the VISION card is below
       right, width = right - TOP_BADGE_WIDTH - TOP_BADGE_GAP, NARROW_BADGE_WIDTH
     elif ui_state.jetlink_badge:
       y += NooBadge.HEIGHT + TOP_BADGE_GAP
@@ -445,8 +445,7 @@ class HudRenderer(Widget):
       return
     right, bottom = rect.x + rect.width, rect.y + rect.height
     if getattr(self, "_new_ui_active", False):
-      width, x, y = 190, right - 26 - 190, rect.y + 16
-      detail, detail_font = rl.Rectangle(x, y + 32, width, 44), 13  # over the timer's digits (from y + 94) and the blind spot icon
+      width, x, y = 190, right - 26 - 190, rect.y + 24
     else:
       if alert is not None and (alert.status != log.SelfdriveState.AlertStatus.normal or alert.size == log.SelfdriveState.AlertSize.full):
         return
@@ -454,12 +453,8 @@ class HudRenderer(Widget):
       # monitoring makes room at the bottom right then.
       width, x = TOP_BADGE_WIDTH, right - TOP_BADGE_RIGHT - TOP_BADGE_WIDTH
       y = rect.y + TOP_BADGE_Y if alert is None else bottom - 40
-      detail = rl.Rectangle(right - TOP_BADGE_RIGHT - 144, y + 30, 144, 40) if alert is None and not ui_state.share_data else None
-      detail_font = 10
     draw_jetlink_badge(ui_state.jetlink_badge, rl.Rectangle(x, y, width, NooBadge.HEIGHT), 18,
                        min_width=76 if width > 90 else width, roundness=.3, edge=2)
-    if ui_state.jetlink_detail and detail is not None:
-      draw_jetlink_detail(ui_state.jetlink_detail, detail, detail_font, time.monotonic() - ui_state.jetlink_detail_since)
 
   def _update_cruise_speed_animation(self, cruise_text: str) -> None:
     if self._cruise_speed_text_last == cruise_text:
