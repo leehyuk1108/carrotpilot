@@ -262,6 +262,37 @@ def test_the_guidance_of_another_phone_does_not_use_the_route(navi, phones):
   assert_uses(navi, STRAIGHT)
 
 
+@pytest.mark.parametrize(('sent', 'uses'), [({}, None), ({3: CURVE}, None), ({3: CURVE, 5: CURVE}, None), ({5: CURVE}, CURVE),
+                                            ({3: CURVE, 5: STRAIGHT}, STRAIGHT), ({3: STRAIGHT, 5: STRAIGHT}, None)])
+def test_a_route_sent_again_does_not_wait_for_a_guidance_it_had(navi, phones, sent, uses):
+  """The last guidance at 0 s, the next one at 10 s: a route used before is gone, one sent since is not (Codex review 4, A1)."""
+  phones('10.0.0.2', route=points(CURVE), rgdata=guidance())
+  navi.step().step()
+  assert_uses(navi, CURVE)
+  for second in range(1, 11):
+    navi.run(1)
+    if second in sent:
+      phones('10.0.0.2', route=points(sent[second]))
+  phones('10.0.0.2', rgdata=guidance())
+  navi.step().step()
+  assert_no_route(navi) if uses is None else assert_uses(navi, uses)
+
+
+@pytest.mark.parametrize('kind', ['sinf', 'ssinf'])
+def test_the_traffic_light_of_the_phone_that_guides(navi, phones, monkeypatch, kind):
+  # Codex review 4, B1: the light on the way of another phone was shown beside the guidance of the first one
+  lights = []
+  monkeypatch.setattr(navi.man, '_put_traffic_light', lambda lamp, remain, *_args: lights.append((lamp, remain)), raising=False)
+  monkeypatch.setattr(navi.man, 'handle_traffic_light_detail', navi.man.handle_traffic_light, raising=False)
+  green, red = {'greenLightOn': True, 'greenLightRemainTime': 31}, {'redLightOn': True, 'redLightRemainTime': 18}
+  phones('10.0.0.2', route=points(CURVE), rgdata=guidance(), **{kind: green})
+  phones('10.0.0.3', route=points(STRAIGHT), rgdata=guidance(220), **{kind: red})
+  assert lights == [('green', 31)]
+  navi.run(5)
+  phones('10.0.0.3', rgdata=guidance(220), **{kind: red})
+  assert lights == [('green', 31), ('red', 18)]
+
+
 @pytest.mark.parametrize('route', [[], STRAIGHT], ids=['none', 'another'])
 def test_the_route_of_another_phone_leaves_the_one_in_use_alone(navi, phones, route):
   # Codex review 3, 2: there was one place for the route of every phone
@@ -305,7 +336,8 @@ def test_a_7713_phone_that_kept_guiding_takes_over_from_a_7714_one(navi, phones)
   assert_uses(navi, STRAIGHT)
 
 
-@pytest.mark.parametrize('bad', [{'x': 400, 'y': 37}, {'x': 'east', 'y': 37}, {}, {'x': LON, 'y': LAT, 'valid': False}, None])
+@pytest.mark.parametrize('bad', [{'x': 400, 'y': 37}, {'x': 'east', 'y': 37}, {}, {'x': LON, 'y': LAT, 'valid': False}, None,
+                                 {'x': False, 'y': False}, [True, 37], {'x': LON, 'y': 89}, {'x': float('nan'), 'y': 37}, {'x': 10**400, 'y': 37}])
 def test_a_route_with_a_bad_point_in_it_is_no_route(navi, bad):
   # Codex review 3, 3: the points around it were joined
   first, *rest = points(CURVE)

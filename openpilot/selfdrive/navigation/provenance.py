@@ -52,15 +52,15 @@ class Phone:
   guided: int = 0
   offered: int = 0
   route: SelectedRoute = SelectedRoute()
+  used: bool = False  # it guided on this route, or was guiding when it sent it
 
   def there(self, now):
     return self.guided > 0 and now - self.guided < PHONE_GONE_NS
 
   def expired(self, now):
-    """Whether its route is over. Once it guided on the route, that goes with the phone; until then the route waits."""
-    if self.guided > 0 and self.offered - self.guided < PHONE_GONE_NS:
-      return now - max(self.guided, self.offered) >= PHONE_GONE_NS
-    return now - self.offered >= ROUTE_WAIT_NS
+    """Whether its route is over. Once used, that goes with the phone; until then the route waits. The same route sent again
+    keeps it, but does not make it a new one."""
+    return now - max(self.guided, self.offered) >= (PHONE_GONE_NS if self.used else ROUTE_WAIT_NS)
 
 
 class RoutePublication:
@@ -102,7 +102,7 @@ class RoutePublication:
         return
       route = SelectedRoute(source, now if points else 0, observed if 0 < observed <= now else now, points, session, dense)
       if phone is not None:
-        phone.route = route
+        phone.route, phone.used = route, phone.there(now)
       else:
         self.candidates[source] = route
 
@@ -117,12 +117,21 @@ class RoutePublication:
     with self.lock:
       now = time.monotonic_ns()
       self._expire(now)                            # after a silence it does not bring its old route back
-      self.phones.setdefault(session, Phone()).guided = now
-      lead = self.phones.get(self.lead)
-      if self.lead != session and lead is not None and lead.route.points and lead.there(now):
+      phone = self.phones.setdefault(session, Phone())
+      phone.guided, phone.used = now, True
+      if self._other_leads(session, now):
         return False
       self.lead = session
       return True
+
+  def other_leads(self, session=''):
+    """Whether a network-v1 phone other than this one guides on its route."""
+    with self.lock:
+      return self._other_leads(session, time.monotonic_ns())
+
+  def _other_leads(self, session, now):
+    lead = self.phones.get(self.lead)
+    return self.lead != session and lead is not None and bool(lead.route.points) and lead.there(now)
 
   def _expire(self, now):
     for session, phone in list(self.phones.items()):

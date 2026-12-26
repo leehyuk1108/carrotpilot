@@ -37,6 +37,7 @@ from openpilot.selfdrive.carrot.curve_speed import VisionCurveSpeed, curve_speed
 from openpilot.selfdrive.carrot.route_preview_speed import FrozenPreviewGuard, RoutePreviewCurveSpeed, RouteSpeedMap
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.carrot.server.services.web_settings import read_web_settings
+from openpilot.selfdrive.navigation.route import MAX_LATITUDE
 from openpilot.selfdrive.carrot.web_upload import (
   carrot_logs_web_target,
   create_web_upload_session_sync,
@@ -1433,42 +1434,23 @@ class CarrotMan:
     if isinstance(point, dict):
       if not point.get("valid", True):
         return None
+      lon, lat = point.get("x"), point.get("y")
+      if lon is None:
+        lon = point.get("lon", point.get("longitude"))
+      if lat is None:
+        lat = point.get("lat", point.get("latitude"))
+    elif isinstance(point, (list, tuple)) and len(point) >= 2:
+      lon, lat = point[:2]
+    else:
+      return None
 
-      lon_value = point.get("x")
-      lat_value = point.get("y")
-
-      if lon_value is None:
-        lon_value = point.get("lon", point.get("longitude"))
-      if lat_value is None:
-        lat_value = point.get("lat", point.get("latitude"))
-
-      if lon_value is None or lat_value is None:
-        return None
-
-      try:
-        lon = float(lon_value)
-        lat = float(lat_value)
-      except Exception:
-        return None
-      if not math.isfinite(lon) or not math.isfinite(lat):
-        return None
-      if not -180.0 <= lon <= 180.0 or not -90.0 <= lat <= 90.0:
-        return None
-      return lon, lat
-
-    if isinstance(point, (list, tuple)) and len(point) >= 2:
-      try:
-        lon = float(point[0])
-        lat = float(point[1])
-      except Exception:
-        return None
-      if not math.isfinite(lon) or not math.isfinite(lat):
-        return None
-      if not -180.0 <= lon <= 180.0 or not -90.0 <= lat <= 90.0:
-        return None
-      return lon, lat
-
-    return None
+    if isinstance(lon, bool) or isinstance(lat, bool):
+      return None
+    try:
+      lon, lat = float(lon), float(lat)
+    except (TypeError, ValueError, OverflowError):
+      return None
+    return (lon, lat) if abs(lon) <= 180 and abs(lat) <= MAX_LATITUDE else None  # nan is neither
 
   def _extract_route_points(self, payload: Any, depth: int = 0):
     if payload is None:
@@ -2104,15 +2086,12 @@ class CarrotMan:
               self._safe_dispatch_handler(name, self.handle_route, obj[name], sender)
       handled = True
 
-    if "ssinf" in obj:
-      print(f"[NAVI ssinf RX] {json.dumps(obj['ssinf'], ensure_ascii=False)}", flush=True)
-      self._safe_dispatch_handler("ssinf", self.handle_traffic_light_detail, obj["ssinf"])
-      handled = True
-
-    if "sinf" in obj:
-      print(f"[NAVI sinf RX] {json.dumps(obj['sinf'], ensure_ascii=False)}", flush=True)
-      self._safe_dispatch_handler("sinf", self.handle_traffic_light, obj["sinf"])
-      handled = True
+    for name, handler in (("ssinf", self.handle_traffic_light_detail), ("sinf", self.handle_traffic_light)):
+      if name in obj:
+        print(f"[NAVI {name} RX] {json.dumps(obj[name], ensure_ascii=False)}", flush=True)
+        if not self.carrot_serv.model_routes.other_leads(sender):  # or the light is on the way of another phone
+          self._safe_dispatch_handler(name, handler, obj[name])
+        handled = True
 
     if handled:
       self._write_navi_debug_param(obj, event_type, event_time_ms)
