@@ -93,6 +93,7 @@
   // route is over or another one (routeOver), from whichever of the renderer and the model knows it first and with
   // whichever answer, the status or the map, it comes.
   const HOLD_MS = 3000;
+  const ANSWER_MAX_MS = 2000;  // an answer that took longer says nothing about now
   const passingInput = new Set(["model_status_stale", "context_expired", "tbt_unavailable", "map_not_yet_available",
     "navigation_not_yet_available", "provenance_unverified"]);
   const passingMap = new Set(["position", "instruction", "route_position", "context_changed", "slow", "stale",
@@ -109,6 +110,10 @@
   // Whose route an answer is about, "" while it does not say or it is not of the configured source.
   const identity = (configured, actual, route) => sourceMatches(configured, actual)
     && typeof route === "string" && /^[1-9][0-9]{0,19}$/.test(route) ? `${actual}/${route}` : "";
+
+  const sourceName = (configured) => ({
+    network: tr("네트워크", "Network", "网络"), navdy: tr("Navdy · 폰 블루투스", "Navdy · phone Bluetooth", "Navdy · 手机蓝牙"),
+  })[configured] || tr("알 수 없음", "Unknown");
 
   const offline = tr("서비스에 연결할 수 없습니다. 잠시 후 다시 시도하세요.", "Service unavailable. Check the connection and try again.");
 
@@ -179,31 +184,36 @@
     const configured = value.navigation_source;
     const key = identity(configured, value.map_navigation_source, value.map_route_id);
     const modelKey = identity(configured, value.model_navigation_source, value.model_route_id);
+    // The model may name the next route while the renderer says nothing. That verifies nothing, it only ends the old one.
+    const named = identity(configured, value.model_named_source, value.model_named_route_id);
+    const another = named !== "" && named !== key && [shownInput, shownMap, shownRoute].some((shown) => shown && shown.key !== named);
     snapshot = { navigation_source: configured, key,
-      over: routeOver.get(value.pipeline_status) || (value.map_reason === "route" ? "route" : ""),
-      name: { network: tr("네트워크", "Network", "网络"), navdy: tr("Navdy · 폰 블루투스", "Navdy · phone Bluetooth", "Navdy · 手机蓝牙") }[configured] || tr("알 수 없음", "Unknown") };
+      over: routeOver.get(value.pipeline_status) || (value.map_reason === "route" ? "route" : another ? "context_changed" : ""),
+      name: sourceName(configured) };
     const modelVerified = value.model_provenance_verified === true && key !== "" && modelKey === key;
-    const holding = !snapshot.over && passingInput.has(value.pipeline_status) && held(shownInput, configured, key);
-    renderRoute(!snapshot.over && key !== "" && (value.map_provenance_verified === true || modelVerified));
+    const good = Math.min(ANSWER_MAX_MS, Number(value.map_provenance_valid_for_ms) || 0);  // it may run out on its way here
+    renderRoute(!snapshot.over && key !== "" && elapsed < good && (value.map_provenance_verified === true || modelVerified));
     // The picture on the screen is of the route and source it was drawn for: the next one may be slow to come.
     if (shownMap && (snapshot.over || shownMap.source !== configured || (key && key !== shownMap.key))) {
       waiting(mapReasons.get(snapshot.over || "context_changed"));
     }
     // A ready PNG or model selection alone must never promote inference status.
-    const lifetime = typeof value.model_input_valid_for_ms === "number" && Number.isFinite(value.model_input_valid_for_ms)
-      && value.model_input_valid_for_ms <= 2500 ? value.model_input_valid_for_ms - elapsed : 0;
-    const ready = lifetime > 0 && value.model_input_ready === true && value.model_status_fresh === true
+    const lifetime = value.model_input_valid_for_ms;
+    const complete = typeof lifetime === "number" && lifetime > 0 && lifetime <= 2500
+      && value.model_input_ready === true && value.model_status_fresh === true
       && value.model_active === true && value.nav_model === true && value.nav_input_supported === true
       && value.nav_route_available === true && value.nav_tbt_available === true && value.nav_map_available === true
-      && value.pipeline_status === "ready" && modelVerified;
-    const reason = value.pipeline_status === "ready" && !ready ? "model_status_unavailable" : value.pipeline_status;
+      && value.pipeline_status === "ready" && modelVerified && !snapshot.over;
+    const ready = complete && lifetime > elapsed;
+    const reason = ready || value.pipeline_status !== "ready" ? value.pipeline_status
+      : complete ? "model_status_stale" : "model_status_unavailable";  // complete: it ran out on its way here
     if (ready) {
       clearTimeout(modelExpiryTimer);
       shownInput = { source: configured, key, at: performance.now(), why: "model_status_stale" };
       $("pipelineStatus").textContent = inputReasons.get("ready");
       $("pipelineStatus").setAttribute("data-ready", "true");
       modelExpiryTimer = setTimeout(() => inputOver(inputReasons.get(shownInput.why)), HOLD_MS);
-    } else if (holding) {
+    } else if (!snapshot.over && passingInput.has(reason) && held(shownInput, configured, key)) {
       shownInput.why = reason;
     } else {
       inputOver(inputReasons.get(reason) || unavailable);
@@ -236,9 +246,14 @@
     try {
       const { reason, blob, configured, source, route, lifetime } = await request("map.png", mapController, "map");
       if (!alive || generation !== mapGeneration || !snapshot) return;
+      if (configured && configured !== snapshot.navigation_source) {
+        // Nothing is known of the other source yet but its name; the next status brings the rest.
+        snapshot = { navigation_source: configured, key: "", over: "", name: sourceName(configured) };
+        routeIsOver("route_changed");
+        return;
+      }
       const key = identity(snapshot.navigation_source, source, route), matched = key !== "" && key === snapshot.key;
-      const changed = (configured && configured !== snapshot.navigation_source)
-        || (key && [shownInput, shownMap, shownRoute].some((shown) => shown && shown.key !== key));
+      const changed = key && [shownInput, shownMap, shownRoute].some((shown) => shown && shown.key !== key);
       if (snapshot.over) {
         waiting(mapReasons.get(snapshot.over));  // asked for all the same: that keeps the renderer at work
       } else if (reason === "route" || changed) {

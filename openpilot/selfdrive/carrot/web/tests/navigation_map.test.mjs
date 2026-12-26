@@ -15,7 +15,7 @@ const deferred = () => {
 const initial = {
   map_ready: false, model_input_ready: false,
   pipeline_status: "model_status_missing", navigation_source: "network", source_scope: "configured",
-  reason: "model_status_missing", map_navigation_source: "network-v2", map_route_id: "123",
+  reason: "model_status_missing", map_navigation_source: "network-v2", map_route_id: "123", map_provenance_valid_for_ms: 1500,
 };
 function response(value, status = 200, headers = {}, blob = { size: 12 }) {
   if (headers["X-Nav-Map-Status"] === "ready") {
@@ -378,6 +378,106 @@ test("a route that is over or changed takes the old map away, whoever knows it f
     assert.match(p.element("sourceStatus").textContent, /runtime unverified/);
     assert.equal(p.requests.at(-1).url, "/api/navigation/map.png", "the renderer is kept at work");
   }
+});
+
+test("a renderer that says nothing leaves the old map only while the model names no other route", async () => {
+  const silent = { pipeline_status: "provenance_unverified", map_reason: "stale", map_provenance_verified: false,
+    map_navigation_source: "", map_route_id: "", model_input_ready: false, model_provenance_verified: false,
+    model_navigation_source: "", model_route_id: "", nav_route_available: false, nav_tbt_available: false, nav_map_available: false };
+  for (const [named, kept] of [["", true], ["123", true], ["124", false]]) {
+    let next = png;
+    const p = await page({ state: { ...ready, map_provenance_verified: true }, fetcher: (url) => url.endsWith("map.png") ? next() : undefined });
+    next = () => response(null, 204, { "X-Nav-Map-Status": "stale", "X-Nav-Map-Input": "network" });
+    p.setSaved({ ...silent, model_named_source: named && "network-v2", model_named_route_id: named });
+    p.pass(300);
+    await p.refresh();
+    assert.equal(p.element("map").hidden, !kept, named);
+    assert.equal(p.element("pipelineStatus").attributes["data-ready"], String(kept));
+    assert.match(p.element("sourceStatus").textContent, kept ? /current route verified/ : /runtime unverified/);
+    if (!kept) assert.match(p.element("mapStatus").textContent, /source changed/);
+    // Naming it is no verification: nothing comes on, and nothing stays longer than from its last good answer.
+    await p.refresh();
+    assert.equal(p.element("pipelineStatus").attributes["data-ready"], String(kept));
+    for (const { fn, delay } of [...p.timers.values()]) if (delay === 3000) fn();
+    assert.equal(p.element("map").hidden, true);
+    assert.match(p.element("sourceStatus").textContent, /runtime unverified/);
+    assert.equal(p.element("pipelineStatus").attributes["data-ready"], "false");
+  }
+});
+
+test("a map answer from another configured source shows that source's name at once", async () => {
+  for (const [configured, name] of [["navdy", /^Navdy/], ["unknown", /^Unknown/]]) {
+    let next = png;
+    const p = await page({ state: { ...ready, map_provenance_verified: true }, fetcher: (url) => url.endsWith("map.png") ? next() : undefined });
+    assert.match(p.element("sourceStatus").textContent, /^Network . current route verified/);
+    next = () => response(null, 204, { "X-Nav-Map-Status": "waiting", "X-Nav-Map-Input": configured });
+    p.pass(300);
+    await p.refresh();
+    assert.match(p.element("sourceStatus").textContent, name);
+    assert.match(p.element("sourceStatus").textContent, /runtime unverified/);
+    assert.equal(p.element("map").hidden, true);
+    assert.match(p.element("mapStatus").textContent, /source changed/);
+  }
+});
+
+test("an answer that ran out on its way neither blinks nor holds what is shown any longer", async () => {
+  let slow = null;
+  const p = await page({ state: { ...ready, map_provenance_verified: true },
+    fetcher: (url) => url.endsWith("map.png") ? png() : slow?.promise });
+  const deadline = (delay) => [...p.timers.entries()].filter(([, timer]) => timer.delay === delay).map(([id]) => id);
+  const [route, input] = deadline(3000);
+  slow = deferred();
+  p.pass(400);
+  p.refresh();
+  p.pass(2200);  // longer than the 1500 ms it was good for
+  slow.resolve(response({ ...initial, ...ready, map_provenance_verified: true }));
+  slow = null;
+  await settle();
+  assert.equal(p.element("pipelineStatus").attributes["data-ready"], "true");
+  assert.match(p.element("sourceStatus").textContent, /current route verified/);
+  assert.ok(p.timers.has(route) && p.timers.has(input), "their deadlines are still those of the last good answer");
+  p.timers.get(input).fn();
+  assert.equal(p.element("pipelineStatus").attributes["data-ready"], "false");
+  assert.match(p.element("pipelineStatus").textContent, /Model status expired/);
+});
+
+test("the same late answer turns nothing on", async () => {
+  const late = deferred();
+  const p = await page({ fetcher: (url) => url.endsWith("status") ? late.promise : undefined });
+  p.pass(2200);
+  late.resolve(response({ ...initial, ...ready, map_provenance_verified: true }));
+  await settle();
+  assert.equal(p.element("pipelineStatus").attributes["data-ready"], "false");
+  assert.match(p.element("sourceStatus").textContent, /runtime unverified/);
+});
+
+test("a route whose verification ran out on its way is not said to be verified", async () => {
+  // Codex 2026-12-26: seen 1.7 s ago, 299 ms left, and 1.3 s on its way
+  const late = deferred();
+  const p = await page({ fetcher: (url) => url.endsWith("status") ? late.promise : undefined });
+  p.pass(1300);
+  late.resolve(response({ ...initial, ...ready, map_provenance_verified: true, map_provenance_valid_for_ms: 299, model_input_valid_for_ms: 299 }));
+  await settle();
+  assert.match(p.element("sourceStatus").textContent, /runtime unverified/);
+  assert.equal(p.element("pipelineStatus").attributes["data-ready"], "false");
+  assert.ok(![...p.timers.values()].some((timer) => timer.delay === 3000));
+});
+
+test("the next route that renderer and model both have is shown at once", async () => {
+  // Codex 2026-12-26: everything went away for a second first
+  const next = { map_route_id: "124", model_route_id: "124", model_named_source: "network-v2", model_named_route_id: "124" };
+  let route = "123";
+  const p = await page({ state: { ...ready, map_provenance_verified: true, model_named_source: "network-v2", model_named_route_id: "123" },
+    fetcher: (url) => url.endsWith("map.png") ? response(null, 200, { "Content-Type": "image/png", "X-Nav-Map-Status": "ready",
+      "X-Nav-Map-Input": "network", "X-Nav-Map-Route": route }) : undefined });
+  assert.equal(p.element("map").hidden, false);
+  route = "124";
+  p.setSaved(next);
+  await p.refresh();
+  await settle();
+  assert.equal(p.element("pipelineStatus").attributes["data-ready"], "true");
+  assert.equal(p.element("map").hidden, false);
+  assert.match(p.element("sourceStatus").textContent, /current route verified/);
 });
 
 test("the old picture does not wait for the next one beside another source or route", async () => {

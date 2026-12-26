@@ -243,6 +243,7 @@ def test_matching_selected_route_can_show_map_and_model(feature, source, configu
     async with client_for(feature) as client:
       status = await (await client.get('/api/navigation/status')).json()
       assert status['model_input_ready'] and status['map_ready']
+      assert 0 < status['map_provenance_valid_for_ms'] <= 2000
       assert status['model_provenance_verified'] and status['map_provenance_verified']
       assert status['model_navigation_source'] == status['map_navigation_source'] == source
       assert status['model_route_id'] == status['map_route_id'] == route['route_id']
@@ -468,6 +469,22 @@ def test_another_route_is_told_from_a_gap(feature, model, preview_reason, reason
   status = feature.navigation_status('navdy')
   assert status['pipeline_status'] == reason and not status['model_input_ready']
   assert not status['model_provenance_verified'] and not status['nav_route_available']
+
+
+@pytest.mark.parametrize('changes,route', [
+  ({}, '124'), ({'nav_model': False}, ''), ({'active': False}, ''), ({'nav_input_supported': False}, ''), ({'updated': 1.}, ''),
+  ({'nav_provenance': {**provenance('network-v2', '124')}}, ''), ({'nav_provenance': {}}, ''),
+])
+def test_model_names_its_route_while_the_renderer_is_silent(feature, changes, route):
+  """It verifies nothing: the page only takes another route's map away with it."""
+  feature.values['CarrotNaviSource'] = 1
+  write_preview(feature, provenance=provenance('navdy'))
+  feature.nav_preview.STATUS_PATH.unlink()
+  write_model(feature, **{'nav_provenance': provenance('navdy', '124'), **changes})
+  status = feature.navigation_status('navdy')
+  assert status['model_named_route_id'] == route and status['model_named_source'] == ('navdy' if route else '')
+  assert not status['model_input_ready'] and not status['model_provenance_verified'] and not status['model_route_id']
+  assert not status['map_ready'] and not status['nav_route_available']
 
 
 @pytest.mark.parametrize('settles', [True, False])

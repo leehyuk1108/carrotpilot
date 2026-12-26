@@ -216,6 +216,9 @@ def navigation_status(source):
                           metadata['provenance']['updated'] + nav_preview.PREVIEW_MAX_AGE) if verified and reason == 'ready' else 0
   if reason == 'ready' and not lifetime:
     reason = 'context_expired'
+  # Which route the running model names itself, also while the renderer's status is missing and nothing can be verified: the
+  # page may only take another route's display away with it.
+  named = model_key if fresh and flags['active'] and flags['nav_model'] and flags['nav_input_supported'] else None
   # Preview and inference travel independently. No PNG
   # proves that a live N16 model has accepted route, guidance and map inputs.
   return {
@@ -223,9 +226,12 @@ def navigation_status(source):
     'model_input_ready': reason == 'ready', 'pipeline_status': reason, 'reason': reason,
     'model_status_fresh': fresh, 'model_active': flags.pop('active'), **flags,
     'map_provenance_verified': current_context is not None,
+    'map_provenance_valid_for_ms': valid_for_ms(metadata['updated'] + nav_preview.PREVIEW_MAX_AGE,
+                                                metadata['provenance']['updated'] + nav_preview.PREVIEW_MAX_AGE) if current_context else 0,
     'map_navigation_source': current_key[0] if current_key else '', 'map_route_id': current_key[1] if current_key else '',
     'model_provenance_verified': verified,
     'model_navigation_source': model_key[0] if verified else '', 'model_route_id': model_key[1] if verified else '',
+    'model_named_source': named[0] if named else '', 'model_named_route_id': named[1] if named else '',
     'model_input_valid_for_ms': lifetime,
   }
 
