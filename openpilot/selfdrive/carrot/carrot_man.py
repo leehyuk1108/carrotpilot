@@ -82,22 +82,25 @@ EXCEPTION_DISCORD_WEBHOOK_OBFUSCATED = (
 
 
 def limit_route_points(points, max_points=NAVI_ROUTE_MAX_POINTS):
+    """max_points of them at most: every so many over the whole route, and those where it bends most."""
     if max_points <= 0:
         return []
     count = len(points)
     if count <= max_points:
         return list(points)
 
-    limited = []
-    last_index = count - 1
-    previous_index = -1
-    for i in range(max_points):
-        source_index = round(i * last_index / max(1, max_points - 1))
-        if source_index == previous_index:
-            continue
-        limited.append(points[source_index])
-        previous_index = source_index
-    return limited
+    at = np.array([(p["longitude"], p["latitude"]) if isinstance(p, dict) else p[:2] for p in points], dtype=float)
+    keep = np.zeros(count, dtype=bool)
+    keep[np.linspace(0, count - 1, max(min(2, max_points), max_points // 2)).round().astype(int)] = True
+    with np.errstate(all="ignore"):
+        at[:, 0] *= math.cos(math.radians(at[0, 1])) if math.isfinite(at[0, 1]) else 1.0
+        before, after = at[1:-1] - at[:-2], at[2:] - at[1:-1]
+        # How far each point is off the straight line between its neighbours
+        bend = np.zeros(count)
+        bend[1:-1] = np.abs(before[:, 0] * after[:, 1] - before[:, 1] * after[:, 0]) / np.hypot(*(before + after).T)
+    bend[keep] = -1.0
+    keep[np.argsort(-np.nan_to_num(bend, posinf=0.0), kind="stable")[:max_points - int(keep.sum())]] = True
+    return [points[i] for i in np.flatnonzero(keep)]
 
 _carrot_exception_tmux_send_lock = threading.Lock()
 _carrot_exception_tmux_send_queued = False
@@ -346,6 +349,7 @@ class CarrotMan:
 
     self._rgdata_ts_lock = threading.Lock()
     self._last_rgdata_timestamp_ms = 0
+    self._last_route = ("", 0)  # the phone and the time of the last 7712/7713 route
     self._navi_event_lock = threading.Lock()
     self._last_navi_event: Optional[Dict[str, Any]] = None
     self._last_navi_event_by_type: Dict[str, Dict[str, Any]] = {}
@@ -410,7 +414,7 @@ class CarrotMan:
         remote_ip = remote_addr[0] if remote_addr is not None else ""
         vturn_speed = self.carrot_curve_speed(self.sm)
         route_preview_speed = self.carrot_route_preview_speed(self.sm)
-        coords, distances, route_speed = self.carrot_navi_route()
+        coords, distances, route_speed = self.route_curves()
 
         #print("coords=", coords)
         #print("curvatures=", curvatures)
@@ -481,6 +485,18 @@ class CarrotMan:
         queue_carrot_exception_tmux_send("broadcast_version_info")
         time.sleep(1)
 
+
+  def route_curves(self):
+    """carrot_navi_route(), without a route it fails on until the next one: an error there must not keep carrot_serv from
+    taking that next one."""
+    try:
+      return self.carrot_navi_route()
+    except Exception as e:
+      print(f"route curves left out: {e}")
+      traceback.print_exc()
+      self.navi_points = []
+      self.route_display_target = 0.0
+      return [], [], 300
 
   def carrot_navi_route(self):
     self.route_display_target = 0.0
@@ -666,7 +682,7 @@ class CarrotMan:
                 self.remote_addr = remote_addr
                 try:
                   json_obj = json.loads(data.decode())
-                  self.carrot_serv.update(json_obj)
+                  self.carrot_serv.update(json_obj, sender=self.sender_of(remote_addr))
                 except Exception as e:
                   print(f"carrot_man_thread: json error...: {e}")
                   print(data)
@@ -1264,14 +1280,20 @@ class CarrotMan:
     return struct.unpack('!f', float_data)[0]
 
 
-  def send_routes(self, coords):
-    """A route over 7709 or 7713, [] for none. The main publisher chooses one source and emits paired route heartbeats."""
+  @staticmethod
+  def sender_of(address) -> str:
+    """The phone behind a socket address: its IP, whichever port it uses."""
+    return str(address[0]).removeprefix("::ffff:") if isinstance(address, tuple) and address else ""
+
+  def send_routes(self, coords, sender=''):
+    """A route over 7709 or 7713, [] for none, and the phone it is from. The main publisher chooses one source and emits
+    paired route heartbeats."""
     points = limit_route_points(coords, NAVI_ROUTE_MAX_POINTS)
     dense = ()
     if len(points) < len(coords):
       print(f"Route points limited: {len(coords)} -> {len(points)}")
       dense = [(point["latitude"], point["longitude"]) for point in coords]
-    self.carrot_serv.model_routes.offer('network-v1', points, dense=dense)
+    self.carrot_serv.model_routes.offer('network-v1', points, session=sender, dense=dense)
 
   def carrot_route(self):
     if not self.carrot_serv.accepts_navigation(NAVI_SOURCE_NETWORK):
@@ -1311,7 +1333,7 @@ class CarrotMan:
                 coords.append({"latitude": y, "longitude": x})
               print("Received points:", len(coords))
 
-              self.send_routes(coords)
+              self.send_routes(coords, self.sender_of(addr))
               """
               try:
                 module_name = "route_engine"
@@ -1523,7 +1545,7 @@ class CarrotMan:
       summary["truncated"] = True
     return summary
 
-  def handle_route(self, payload: Any):
+  def handle_route(self, payload: Any, sender: str = ""):
     points = self._extract_route_points(payload)
     if points is None:
       print(f"Received route: unsupported payload type={type(payload).__name__}")
@@ -1533,14 +1555,14 @@ class CarrotMan:
     arr = [{"x": lon, "y": lat, "valid": True} for lon, lat in points]
     if not arr:
       print("Received route: 0")
-      self.send_routes([])
+      self.send_routes([], sender)
       return
 
     # valid만 필터 (필요 없으면 제거)
     valid_pts = [p for p in arr if isinstance(p, dict) and p.get("valid", True)]
     if not valid_pts:
       print("Received route: 0 valid")
-      self.send_routes([])
+      self.send_routes([], sender)
       return
 
     # x=lon, y=lat
@@ -1555,7 +1577,7 @@ class CarrotMan:
       coords.append({"latitude": lat, "longitude": lon})
 
     print("Received points:", len(coords))
-    self.send_routes(coords)
+    self.send_routes(coords, sender)
 
   def _put_traffic_light(self, lamp: str, remain: Any, distance: Any = 0, lat: Any = None, lon: Any = None):
     try:
@@ -1779,9 +1801,9 @@ class CarrotMan:
       print(f"navi image param error: {e}")
 
 
-  def handle_carrot_state(self, d: dict):
+  def handle_carrot_state(self, d: dict, sender: str = ""):
     try:
-      self.carrot_serv.update(d)
+      self.carrot_serv.update(d, sender=sender)
     except Exception as e:
       print("carrot_state update error:", e)
 
@@ -2030,7 +2052,17 @@ class CarrotMan:
       self._last_rgdata_timestamp_ms = timestamp_ms
       return False, last_ts
 
-  def _dispatch_obj(self, obj: Any):
+  def _is_stale_route(self, timestamp_ms: int, sender: str) -> bool:
+    """Whether this phone sent a newer route before this one. A clock set back by more than a minute starts again."""
+    if timestamp_ms <= 0:
+      return False
+    last_sender, last_ts = self._last_route
+    if sender == last_sender and 0 < last_ts - timestamp_ms < 60_000:
+      return True
+    self._last_route = (sender, timestamp_ms)
+    return False
+
+  def _dispatch_obj(self, obj: Any, sender: str = ""):
     if obj is None:
       return
 
@@ -2051,7 +2083,7 @@ class CarrotMan:
     if not self.carrot_serv.accepts_navigation(NAVI_SOURCE_NETWORK):
       rgdata = obj.get("rgdata")
       if isinstance(rgdata, dict):
-        self.carrot_serv.update(self._normalize_rgdata(rgdata))
+        self.carrot_serv.update(self._normalize_rgdata(rgdata), sender=sender)
       return False
 
     event_type = self._detect_navi_event_type(obj)
@@ -2072,11 +2104,15 @@ class CarrotMan:
       if stale:
         print(f"[STALE DROP] rgdata ts={event_time_ms} <= last={last_ts}")
       else:
-        self._safe_dispatch_handler("rgdata", self.handle_carrot_state, self._normalize_rgdata(obj["rgdata"]))
+        self._safe_dispatch_handler("rgdata", self.handle_carrot_state, self._normalize_rgdata(obj["rgdata"]), sender)
       handled = True
 
+    stale_route = ("vrtx" in obj or "route" in obj) and self._is_stale_route(event_time_ms, sender)
+    if stale_route:
+      print(f"[STALE DROP] route ts={event_time_ms} < last={self._last_route[1]}")
     if "vrtx" in obj:
-      self._safe_dispatch_handler("vrtx", self.handle_route, obj["vrtx"])
+      if not stale_route:
+        self._safe_dispatch_handler("vrtx", self.handle_route, obj["vrtx"], sender)
       handled = True
 
     if "ssinf" in obj:
@@ -2090,7 +2126,8 @@ class CarrotMan:
       handled = True
 
     if "route" in obj:
-      self._safe_dispatch_handler("route", self.handle_route, obj["route"])
+      if not stale_route:
+        self._safe_dispatch_handler("route", self.handle_route, obj["route"], sender)
       handled = True
 
     if handled:
@@ -2153,7 +2190,7 @@ class CarrotMan:
             obj = s
 
           try:
-            self._dispatch_obj(obj)
+            self._dispatch_obj(obj, self.sender_of(addr))
           except Exception as e:
             print("dispatch error:", e, "raw:", repr(s[:200]))
 
@@ -2199,7 +2236,7 @@ class CarrotMan:
       self.remote_addr = (peer[0], self.broadcast_port)
 
     try:
-      accepted = self._dispatch_obj(obj)
+      accepted = self._dispatch_obj(obj, self.sender_of(peer))
       #print(f"[HTTP] dispatch ok version={tmap_version}")
       #print(obj)
       return web.json_response({

@@ -1896,7 +1896,6 @@ class CarrotServ:
     self.debugText = ""
     self.update_params()
     carrot_navi_active = self._update_carrot_navi(sm)
-    model_route = self._publish_model_route(sm, pm)
     if sm.alive['carState'] and sm.alive['selfdriveState']:
       CS = sm['carState']
       v_ego = CS.vEgo
@@ -1919,6 +1918,7 @@ class CarrotServ:
     self.active_sdi_count = max(self.active_sdi_count - 1, 0)
     self.active_kisa_count = max(self.active_kisa_count - 1, 0)
     navigation_source_changed = self._update_navigation_source()
+    model_route = self._publish_model_route(sm, pm)  # with the connection as it was just found: a lost phone's route goes now
     if not self.external_navigation_active and CS is not None and CS.speedLimit > 0:
       self.nRoadLimitSpeed = CS.speedLimit
     road_speed_limit_changed = self.nRoadLimitSpeed != self.nRoadLimitSpeed_last
@@ -1931,7 +1931,7 @@ class CarrotServ:
     else:
       self.active_carrot = 0
       # The lost phone's last guidance: a bump or school zone of the car's own navigation publishes navInstructionCarrot.
-      self.nTBTDist = self.nTBTDistNext = 0
+      self.nTBTDist = self.nTBTDistNext = self.nGoPosTime = 0
       self.szTBTMainText = self.szNearDirName = self.szFarDirName = ""
 
     limit_speed = 200
@@ -2465,7 +2465,8 @@ class CarrotServ:
     except subprocess.CalledProcessError:
       print("timed.failed_setting_time")
 
-  def update(self, json, *, source=NAVI_SOURCE_NETWORK):
+  def update(self, json, *, source=NAVI_SOURCE_NETWORK, sender=''):
+    """sender: the phone's address, which its route is known by as well."""
     def _i(v, default=0):
       return default if v is None else int(v)
     def _f(v, default=0.0):
@@ -2509,6 +2510,8 @@ class CarrotServ:
 
     if selected and any(key in json for key in ('nRoadLimitSpeed', 'nTBTTurnType', 'goalPosX')):
       self.active_count = 80
+      if source == NAVI_SOURCE_NETWORK:
+        self.model_routes.heard(sender)
     now = time.monotonic()
 
     if "goalPosX" in json:
@@ -2617,9 +2620,9 @@ class CarrotServ:
       self._update_sdi()
       source_name = 'network-v1' if source == NAVI_SOURCE_NETWORK else 'navdy'
       observed = int(now * 1e9)
-      self.model_guidance_current = (source_name, '', observed, int(json.get('nTBTTurnType', -1)),
+      self.model_guidance_current = (source_name, sender, observed, int(json.get('nTBTTurnType', -1)),
                                      int(json.get('nTBTDist', 0)))
-      self.model_guidance_next = (source_name, '', observed, int(json.get('nTBTTurnTypeNext', -1)),
+      self.model_guidance_next = (source_name, sender, observed, int(json.get('nTBTTurnTypeNext', -1)),
                                   int(json.get('nTBTDistNext', 0)))
       print(
         f"sdi = {self.nSdiType}, {self.nSdiSpeedLimit}, {self.nSdiPlusType}, " +

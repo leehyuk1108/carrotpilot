@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 from openpilot.common.constants import CV
 from openpilot.selfdrive.carrot.carrot_serv import CarrotServ
+from openpilot.selfdrive.navigation.provenance import RoutePublication
 
 
 def _meta(sequence, present=True):
@@ -37,6 +38,7 @@ class _MemoryParams:
 def _serv():
   serv = CarrotServ.__new__(CarrotServ)
   serv.navi_source = 0
+  serv.model_routes = RoutePublication()
   serv.carrot_navi_session_id = ""
   serv.carrot_navi_speed_sequence = -1
   serv.carrot_navi_current_sequence = -1

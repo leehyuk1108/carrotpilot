@@ -227,7 +227,7 @@ def test_navdy_blocks_all_network_dispatch_types(manager, field):
 def test_network_dispatch_still_works(manager):
   mgr = manager(0)
   assert mgr._dispatch_obj({"rgdata": packet()}) is True
-  mgr._safe_dispatch_handler.assert_called_once_with("rgdata", mgr.handle_carrot_state, packet())
+  mgr._safe_dispatch_handler.assert_called_once_with("rgdata", mgr.handle_carrot_state, packet(), "")
 
 
 def test_navdy_suppresses_the_legacy_route_socket(manager):

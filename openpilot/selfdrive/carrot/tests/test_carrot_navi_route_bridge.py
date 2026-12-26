@@ -3,6 +3,7 @@
 These tests run the real 20 Hz cycle of carrot_man and carrot_serv on a virtual clock and hold, every cycle, that the
 curves are measured on the very route that was published to the model (Codex review of the Mapbox removal, 2026-12-26).
 """
+import threading
 from types import SimpleNamespace as NS
 
 import numpy as np
@@ -31,7 +32,8 @@ class Line:
 
 
 def guidance(distance=120):
-  return {'nRoadLimitSpeed': 60, 'nSdiType': -1, 'nTBTTurnType': 12, 'nTBTDist': distance, 'szTBTMainText': 'Turn left'}
+  return {'goalPosX': LON, 'goalPosY': LAT + 1, 'nGoPosDist': 4300, 'nGoPosTime': 400,
+          'nRoadLimitSpeed': 60, 'nSdiType': -1, 'nTBTTurnType': 12, 'nTBTDist': distance, 'szTBTMainText': 'Turn left'}
 
 
 def v2(points, *, sequence=1, stamp=0, off_route=False, session='s1', connected=True):
@@ -80,7 +82,7 @@ class Car:
     if message is not None:
       self.sm['carrotNavi'], self.sm.alive['carrotNavi'] = message, True
     self.sm.updated['carrotNavi'] = message is not None
-    path, distances, speed = self.man.carrot_navi_route()
+    path, distances, speed = self.man.route_curves()
     self.serv.update_navi('', self.sm, NS(send=self.send), 250., path, distances, speed, 'gpsLocationExternal')
     assert same(self.man.navi_points, self.before), 'the curves and the model are on different routes'
     self.before = published(self.events['navRoute'])
@@ -187,29 +189,86 @@ def test_a_legacy_route_does_not_replace_the_one_of_a_7714_phone(navi):
 
 @pytest.mark.parametrize('silent', range(78, 84))
 def test_guidance_back_around_the_moment_the_phone_counts_as_lost(navi, silent):
-  """The route is either there for both or gone for both, whichever cycle the guidance comes back in."""
+  """Gone for both once external navigation counted as gone, there for both before (Codex review R1)."""
   navi.man.handle_route(points(CURVE))
   navi.guide()
   for _ in range(silent):
     navi.step()
+  assert navi.serv.external_navigation_active == (silent < 80)
   navi.guide()
   navi.step().step()
-  assert navi.man.navi_points in ([], CURVE)
-  assert navi.model == bool(navi.man.navi_points) == navi.slows
+  if silent < 80:
+    assert_uses(navi, CURVE)
+  else:
+    assert_no_route(navi)
 
 
 @pytest.mark.parametrize('silent', range(78, 84))
+@pytest.mark.parametrize('later', [1, 2, 5, 600])
 @pytest.mark.parametrize('route', [STRAIGHT, CURVE], ids=['another', 'the same'])
-def test_a_new_route_around_the_moment_the_phone_counts_as_lost_is_kept(navi, silent, route):
+def test_a_new_route_around_the_moment_the_phone_counts_as_lost_is_kept(navi, silent, later, route):
   navi.man.handle_route(points(CURVE))
   navi.guide()
   for _ in range(silent):
     navi.step()
   navi.man.handle_route(points(route))
-  navi.step()
+  for _ in range(later):
+    navi.step()
   navi.guide()
   navi.step().step()
   assert_uses(navi, route)
+
+
+@pytest.fixture
+def phones(navi):
+  """post(ip, **what it sends): one 7713 request from that phone."""
+  navi.man._last_rgdata_timestamp_ms, navi.man._rgdata_ts_lock, navi.man._last_route = 0, threading.Lock(), ('', 0)
+  navi.man._store_navi_event = navi.man._write_navi_debug_param = lambda *_args: None
+
+  def post(ip, **obj):
+    assert navi.man._dispatch_obj(obj, CarrotMan.sender_of((ip, 40000)))
+  return post
+
+
+def test_the_guidance_of_another_phone_does_not_use_the_route(navi, phones):
+  # Codex review R2: a phone sends its route, or guides on it, and leaves; another one guides within 4 s
+  phones('10.0.0.2', route=points(CURVE))
+  navi.run(2)
+  navi.run(5, phone=lambda: phones('10.0.0.3', rgdata=guidance(200)))
+  assert_no_route(navi)
+  phones('10.0.0.2', route=points(CURVE))
+  navi.run(2, phone=lambda: phones('10.0.0.2', rgdata=guidance()))
+  assert_uses(navi, CURVE)
+  navi.run(5, phone=lambda: phones('10.0.0.3', rgdata=guidance(200)))
+  assert_no_route(navi)
+  phones('10.0.0.3', route=points(STRAIGHT))
+  navi.run(1, phone=lambda: phones('10.0.0.3', rgdata=guidance(200)))
+  assert_uses(navi, STRAIGHT)
+
+
+def test_an_address_names_the_phone_whatever_the_port():
+  assert CarrotMan.sender_of(('10.0.0.2', 1)) == CarrotMan.sender_of(('::ffff:10.0.0.2', 2, 0, 0)) == '10.0.0.2'
+  assert CarrotMan.sender_of(None) == CarrotMan.sender_of('') == ''
+
+
+def test_a_late_request_does_not_bring_an_older_route_back(navi, phones):
+  # Codex review R6
+  phones('10.0.0.2', route=points(CURVE), rgdata=guidance(), timestamp_ms=1_000_103)
+  navi.step().step()
+  phones('10.0.0.2', route=points(STRAIGHT), rgdata=guidance(), timestamp_ms=1_000_099)
+  navi.step().step()
+  assert_uses(navi, CURVE)
+  phones('10.0.0.2', route=points(STRAIGHT), timestamp_ms=1_000_104)
+  phones('10.0.0.2', rgdata=guidance(), timestamp_ms=1_000_200)
+  navi.step().step()
+  assert_uses(navi, STRAIGHT)
+  phones('10.0.0.2', route=points(CURVE), timestamp_ms=900_000)          # its clock was set back
+  navi.step().step()
+  assert same(navi.man.navi_points, CURVE)
+  phones('10.0.0.3', route=points(STRAIGHT), timestamp_ms=899_000)       # another phone has its own clock
+  phones('10.0.0.3', rgdata=guidance(), timestamp_ms=1_000_300)
+  navi.step().step()
+  assert_uses(navi, STRAIGHT)
 
 
 @pytest.mark.parametrize('payload', [[], {'route': []}, {'vrtx': []}, [{'nothing': 1}]])
@@ -239,6 +298,55 @@ def test_the_curves_are_measured_on_every_point_of_a_long_route(navi):
   navi.serv.update_navi('', navi.sm, NS(send=navi.send), 250., [], [], 300., 'gpsLocationExternal')
   navi.man.carrot_navi_route()
   assert navi.man.navi_points == long and len(navi.events['navRoute'].navRoute.coordinates) == 4096
+
+
+def test_a_sharp_bend_of_a_long_route_reaches_the_model(navi):
+  # Codex review R7: the one point beside the road was among those left out
+  metres = [(0, 0), (0, 5), (0, 10), (20, 50), (0, 90)] + [(0, 90 + 5 * i) for i in range(1, 4996)]
+  long = [(LON + east * EAST, LAT + north * NORTH) for east, north in metres]
+  navi.man.send_routes([{'latitude': lat, 'longitude': lon} for lon, lat in long])
+  navi.guide()
+  navi.step()
+  route = published(navi.events['navRoute'])
+  assert len(route) == 4096 and max(lon for lon, _ in route) == pytest.approx(LON + 20 * EAST, abs=1e-5)
+  assert route[0] == pytest.approx(long[0], abs=1e-5) and route[-1] == pytest.approx(long[-1], abs=1e-5)
+
+
+def test_fewer_points_keep_their_order_the_ends_and_the_bends():
+  limit = carrot_man.limit_route_points
+  bend = [(LON, LAT + i * NORTH) for i in range(500)] + [(LON + i * EAST, LAT + 499 * NORTH) for i in range(1, 500)]
+  for count in (2, 3, 10, 100, 998):
+    few = limit(bend, count)
+    assert len(few) == count and few[0] == bend[0] and few[-1] == bend[-1]
+    assert [bend.index(point) for point in few] == sorted({bend.index(point) for point in few})
+    assert count == 2 or bend[499] in few
+  assert limit(bend, 0) == [] and limit(bend, 1) == bend[:1] and limit(bend, 5000) == bend
+  assert len(limit([bend[0]] * 50, 20)) == 20                             # all the same point: no bend, no error
+
+
+@pytest.mark.parametrize('bad', [float('inf'), float('nan'), 500.])
+def test_one_bad_point_of_a_long_route_does_not_stop_the_next_route(navi, bad):
+  # Codex review R4: point 3 of 5000 was only looked at for the curves, and failed there in every cycle
+  long = [{'latitude': LAT + i * NORTH, 'longitude': LON} for i in range(5000)]
+  navi.man.send_routes([*long[:3], {'latitude': LAT, 'longitude': bad}, *long[4:]])
+  navi.run(1, phone=navi.guide)
+  assert_no_route(navi)
+  navi.man.handle_route(points(CURVE))
+  navi.run(1, phone=navi.guide)
+  assert_uses(navi, CURVE)
+
+
+def test_an_error_measuring_the_curves_leaves_the_route_out_and_takes_the_next(navi, monkeypatch):
+  navi.man.handle_route(points(CURVE))
+  navi.run(1, phone=navi.guide)
+  with monkeypatch.context() as patch:
+    patch.setattr(carrot_man, 'get_path_after_distance', lambda *_args: 1 / 0)
+    assert navi.man.route_curves() == ([], [], 300)
+  assert navi.man.route_curves() == ([], [], 300)                     # not tried again in every cycle
+  navi.man.handle_route(points(STRAIGHT))
+  navi.before = STRAIGHT
+  navi.serv.update_navi('', navi.sm, NS(send=navi.send), 250., [], [], 300., 'gpsLocationExternal')
+  assert navi.man.route_curves()[0] and same(navi.man.navi_points, STRAIGHT)
 
 
 def test_a_route_received_before_the_drive_is_there_when_it_starts(navi):
@@ -293,3 +401,4 @@ def test_a_bump_of_the_cars_own_navigation_does_not_publish_a_lost_phones_guidan
   assert navi.serv.active_carrot > 1  # the bump is braked for as before
   instruction = navi.events['navInstructionCarrot'].navInstructionCarrot
   assert instruction.maneuverDistance == 0 and instruction.maneuverPrimaryText == ''
+  assert instruction.distanceRemaining == instruction.timeRemaining == instruction.timeRemainingTypical == 0  # R9

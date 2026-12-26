@@ -8,7 +8,7 @@ from openpilot.cereal import log
 from openpilot.selfdrive.carrot.tests.test_navigation_source import services as services, packet
 from openpilot.selfdrive.carrot.carrot_navi_control import parse_carrot_navi_control
 from openpilot.selfdrive.navigation.helpers import navigation_input
-from openpilot.selfdrive.navigation.provenance import ROUTE_WAIT_NS, RoutePublication, context_ready
+from openpilot.selfdrive.navigation.provenance import PHONE_GONE_NS, ROUTE_WAIT_NS, RoutePublication, context_ready
 from openpilot.selfdrive.navigation.tests.test_map_client import setup as setup, assert_zero
 
 
@@ -76,42 +76,102 @@ def test_a_route_sent_ahead_of_the_guidance_waits_for_it(routes):
   for _ in range(20):                              # another source, or none, is chosen meanwhile
     assert routes.choose('').points == () and routes.holds(('network-v1',))
     routes.wait(1.)
+  assert routes.choose('network-v1').points == ()  # the count alone says no more than that some phone is there
+  routes.heard()
   assert len(routes.choose('network-v1').points) == 2
 
 
-def test_a_waiting_route_is_dropped_after_a_minute(routes):
+@pytest.mark.parametrize('chosen', [True, False])
+def test_a_waiting_route_is_dropped_after_a_minute(routes, chosen):
   routes.offer('network-v1', POINTS)
   routes.wait(ROUTE_WAIT_NS / 1e9 - 1)
   routes.choose('')
   assert routes.holds(('network-v1',))
   routes.wait(1.)
-  routes.choose('')
-  assert not routes.holds(('network-v1',)) and routes.choose('network-v1').points == ()
+  if chosen:
+    routes.choose('')
+  routes.heard()                                   # no cycle in between: it is too old all the same (Codex review R8)
+  assert routes.choose('network-v1').points == () and not routes.holds(('network-v1',))
 
 
 def test_a_used_route_goes_with_its_phone_but_a_newer_one_stays(routes):
   routes.offer('network-v1', POINTS)
+  routes.heard()
   assert routes.choose('network-v1').points
   routes.choose('')                                # the phone is gone: its old route never comes back
+  routes.heard()
   assert routes.choose('network-v1').points == ()
   routes.offer('network-v1', POINTS)
+  routes.heard()
+  routes.wait(3.9)
   assert routes.choose('network-v1').points
   routes.offer('network-v1', POINTS[::-1])         # a new one in the very moment the phone counts as gone
-  routes.choose('')
   assert routes.choose('network-v1').points[0] == (37.01, 127.01)
+  routes.choose('')
+  routes.wait(30.)
+  routes.heard()
+  assert routes.choose('network-v1').points[0] == (37.01, 127.01)
+
+
+def test_guidance_after_a_silence_does_not_bring_the_old_route_back(routes):
+  routes.offer('network-v1', POINTS)
+  routes.heard()
+  assert routes.choose('network-v1').points
+  routes.wait(PHONE_GONE_NS / 1e9)                 # no cycle saw the phone gone (Codex review R1)
+  routes.heard()
+  assert routes.choose('network-v1').points == ()
+
+
+def test_the_guidance_of_another_phone_does_not_use_the_route(routes):
+  # Codex review R2: phone A sends a route and leaves, phone B only guides
+  routes.offer('network-v1', POINTS, session='10.0.0.2')
+  for _ in range(3):
+    routes.heard('10.0.0.3')
+    assert routes.choose('network-v1').points == ()
+    routes.wait(1.)
+  routes.heard('10.0.0.2')
+  assert routes.choose('network-v1').points
+  for _ in range(4):
+    routes.wait(1.)
+    routes.heard('10.0.0.3')
+  assert routes.choose('network-v1').points == () and not routes.holds(('network-v1',))
+
+
+def test_the_route_of_a_guiding_7713_phone_waits_behind_a_7714_one(routes):
+  routes.offer('network-v1', POINTS, session='10.0.0.2')
+  for _ in range(90):
+    routes.heard('10.0.0.2')
+    routes.offer('network-v2', POINTS[::-1])
+    assert routes.choose('network-v2').points[0] == (37.01, 127.01)
+    routes.wait(1.)
+  assert routes.choose('network-v1').points[0] == (37., 127.)
+  assert not routes.holds(('network-v2',))
 
 
 def test_the_same_route_sent_again_counts_as_new(routes):
   routes.offer('network-v1', POINTS)
+  routes.heard()
   generation = routes.choose('network-v1').generation
+  routes.wait(.1)
   routes.offer('network-v1', POINTS)               # the phone restarts guidance with an unchanged route
   routes.choose('')
+  routes.heard()
   assert routes.choose('network-v1').generation == generation
+
+
+@pytest.mark.parametrize('bad', [(37., float('inf')), (float('nan'), 127.), (37., 181.)])
+def test_a_long_route_with_one_bad_point_is_no_route(routes, bad):
+  # Codex review R4: the points beyond the model's limit were not looked at
+  routes.offer('network-v1', POINTS, dense=[(37., 127.), bad, (37.01, 127.01)])
+  routes.heard()
+  selected = routes.choose('network-v1')
+  assert (selected.generation, selected.points, selected.dense) == (0, (), ())
 
 
 def test_every_point_of_a_long_route_is_kept_beside_the_model_s(routes):
   dense = [(37. + i * 1e-5, 127.) for i in range(5000)]
   routes.offer('network-v1', POINTS, dense=dense)
+  routes.heard()
   assert routes.choose('network-v1').dense == tuple(dense) and len(routes.selected.points) == 2
   routes.offer('network-v1', [], dense=dense)      # cancelled
   assert routes.choose('network-v1').dense == ()
@@ -121,6 +181,7 @@ def test_a_route_does_not_outlive_the_phone_that_sent_it(publisher):
   _, svc, sm, pm, events, _ = publisher
   svc.active_count = 80
   svc.model_routes.offer('network-v1', POINTS)
+  svc.model_routes.heard()
   assert svc._publish_model_route(sm, pm).generation
   svc.active_count = 0
   assert svc._publish_model_route(sm, pm).points == ()
