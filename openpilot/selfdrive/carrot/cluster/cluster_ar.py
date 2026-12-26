@@ -52,7 +52,8 @@ open_video = None
 
 
 def smoothstep(x):
-  x = np.clip(x, 0.0, 1.0)
+  # np.clip takes ten times as long
+  x = min(1.0, max(0.0, float(x))) if isinstance(x, (float, int)) else np.minimum(np.maximum(x, 0.0), 1.0)
   return x * x * (3.0 - 2.0 * x)
 
 
@@ -85,8 +86,8 @@ def resample(xs, values) -> np.ndarray:
 
 
 def moved(y: np.ndarray, ds: float, dyaw: float, side: float = 0.0) -> np.ndarray:
-  """A line on the ground after the car went ds metres on and side metres to the right, and turned dyaw to the right."""
-  return _cubic(X + ds) @ (TO_CUBIC @ y) - X * dyaw - side
+  """A line on the ground, or several (L x N), after the car went ds metres on and side metres to the right, and turned dyaw to the right."""
+  return y @ (_cubic(X + ds) @ TO_CUBIC).T - X * dyaw - side
 
 
 def along(x, y) -> tuple[np.ndarray, float]:
@@ -160,6 +161,7 @@ class ArInput:
   lead: tuple | None = None                   # distance from the bumper, to the left, closing speed (negative)
   lead_middle: float | None = None            # where the model sees the middle of that car, to the right
   stop: float | None = None                   # how far it goes until it stops for a red light
+  yaw_known: bool = True                      # else yaw_rate is 0 because nobody told it
 
 
 @dataclass(eq=False)
@@ -239,7 +241,7 @@ class RoadFilter:
   def update(self, new: ArInput) -> ArRoad:
     way, length = along(new.path[0], new.path[1])
     z = FIT @ (resample(new.path[0], new.path[2]) + new.height)
-    lanes = np.stack([FIT @ resample(line[0], line[1]) for line in new.lanes])
+    lanes = np.stack([resample(line[0], line[1]) for line in new.lanes]) @ FIT.T
     probs = np.asarray(new.probs, float)
     dt = new.t - self.last.t if self.last is not None else 1e9
     if self.last is None or not 0.0 < dt <= MAX_DT_S:
@@ -251,8 +253,8 @@ class RoadFilter:
       self.left, self.right = self._edges()
     else:
       step = max(0.0, new.speed) * dt, new.yaw_rate * dt, new.side_speed * dt
-      self.left, self.right = moved(self.left, *step), moved(self.right, *step)
-      self.lanes = np.stack([moved(line, *step) for line in self.lanes])
+      lines = moved(np.concatenate([[self.left, self.right], self.lanes]), *step)
+      self.left, self.right, self.lanes = lines[0], lines[1], lines[2:]
       self._same_lines(lanes, probs)
       self.probs = self.probs + gain(dt, PROB_TAU_S) * (probs - self.probs)
       for i in range(4):
@@ -292,13 +294,14 @@ class RoadFilter:
   def _same_lines(self, lanes: np.ndarray, probs: np.ndarray) -> None:
     """Crossing a line makes the model's third line its second. The lines keep their places; only their numbers change."""
     k = 8
+    apart = np.abs((lanes[:, None, :k] - self.lanes[None, :, :k]).sum(axis=2) / k)
     def cost(shift):
       total = weight = 0.0
       for i in range(4):
         j = i + shift
         if 0 <= j < 4:
           w = float(min(probs[i], self.probs[j])) + 0.02
-          total += w * min(2.0, abs(float(np.mean(lanes[i][:k] - self.lanes[j][:k]))))
+          total += w * min(2.0, float(apart[i, j]))
           weight += w
       return total / weight if weight else 9.0
     stay = cost(0)
@@ -397,8 +400,8 @@ class RoadFilter:
       return road
     step = max(0.0, last.speed) * dt, last.yaw_rate * dt, last.side_speed * dt
     road.way, road.length = driven(road.way, *step), max(0.0, road.length - step[0])
-    road.path, road.left, road.right = over_x(road.way), moved(road.left, *step), moved(road.right, *step)
-    road.lanes = np.stack([moved(line, *step) for line in road.lanes])
+    lines = moved(np.concatenate([[road.left, road.right], road.lanes]), *step)
+    road.path, road.left, road.right, road.lanes = over_x(road.way), lines[0], lines[1], lines[2:]
     if road.lead is not None:
       road.lead = max(0.5, road.lead[0] + road.lead_v * dt), road.lead[1] - road.lead[0] * last.yaw_rate * dt
     road.stop = max(0.0, road.stop - step[0])
@@ -513,7 +516,7 @@ def read_input(model, radar, calibration, odometry, plan, speed: float) -> ArInp
     if len(rpy) != 3:
       return None
     side = yaw = 0.0
-    if odometry is not None and len(odometry.trans) == 3 and len(odometry.rot) == 3:
+    if yaw_known := odometry is not None and len(odometry.trans) == 3 and len(odometry.rot) == 3:
       side, yaw = float(odometry.trans[1]), float(odometry.rot[2])
     lead = middle = None
     if radar is not None and radar.leadOne.status:
@@ -521,7 +524,7 @@ def read_input(model, radar, calibration, odometry, plan, speed: float) -> ArInp
       middle = lead_middle(lead[0], lead[1], getattr(model, "leadsV3", ()))
     stop = float(path[0][31]) if plan is not None and int(plan.trafficState) == 1 and len(path[0]) > 31 else None
     new = ArInput(int(model.frameId), int(model.timestampEof) / 1e9, path, lanes, probs, rpy, height[0] if height else 1.36,
-                  float(speed), yaw, side, lead, middle, None if stop is None else max(0.0, stop))
+                  float(speed), yaw, side, lead, middle, None if stop is None else max(0.0, stop), yaw_known)
     numbers = [*rpy, new.height, new.speed, yaw, side, *(lead or ()), *([] if stop is None else [stop]), *probs]
     if not all(math.isfinite(v) for v in numbers) or not all(np.isfinite(v).all() for line in (path, *lanes) for v in line):
       return None

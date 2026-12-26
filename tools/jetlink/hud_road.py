@@ -1,7 +1,22 @@
 """The comma's road camera on the display host: its recording (HEVC) as cluster_link receives it, decoded for cluster_ar_draw,
-and the roads around the car (hud_map.py), which come between the pictures."""
+and the roads around the car (hud_map.py), which come between the pictures.
+
+Both are read in a program of their own (this file). In the panel's, a tile of a city took 50 ms from its drawing whenever one came,
+and the drawing took them from the pictures (2026-12).
+"""
+from dataclasses import replace
+import json
+import math
+import mmap
+from multiprocessing.connection import Connection
+import os
+from pathlib import Path
 import queue
+import select
 import socket
+import subprocess
+import sys
+import tempfile
 import threading
 import time
 
@@ -15,14 +30,117 @@ WAITING = 40  # messages not read yet
 LATE = .5  # s from the camera to here: this one was held up on its way or waited to be decoded, so go on with the next whole one
 
 
+SLOTS, SLOT = 6, 4 << 20  # pictures at a time in the shared memory, bytes for one: 1928x1208 takes 3.6 MB
+TOLD = SLOTS * SLOT       # after them numbers: what this computer's clock shows more than the comma's, the place that the panel draws
+SHARED = TOLD + mmap.PAGESIZE  # from, and which picture is in each place
+START = 'import json, sys; *given, sys.path[:] = json.loads(sys.argv[1]); import hud_road; hud_road.serve(*given)'
+FORGET = 10.  # s after which a tile is told again, should the panel's program not have it any more
+
+
 class RoadVideo:
-  """While it is open, wanted exists: cluster_link asks the comma for the pictures by it."""
+  """cluster_ar_draw's side of the reader's program. While it is open, wanted exists: cluster_link asks the comma for the pictures
+  by it. Starting and ending the program is the thread's work, as the drawing must not wait for it."""
+  newest = None  # its thread: a new one begins when the one before has ended
+
   def __init__(self, wanted, address=ADDRESS):
+    from cluster_map import RoadMap
+    self.wanted = Path(wanted)
+    self.held = self.given = None, -1, 0  # the newest picture, its place and its number; and the one that latest() gave
+    self.failed = False   # it has ended by itself and has to be made anew
+    self.map = RoadMap()
+    self.closing, self.process = False, None
+    file = tempfile.TemporaryFile(dir='/dev/shm' if os.path.isdir('/dev/shm') else None)
+    try:
+      file.truncate(SHARED)
+      self.memory = mmap.mmap(file.fileno(), SHARED)
+      self.told = memoryview(self.memory)[TOLD:TOLD + 8 * (2 + SLOTS)].cast('d')
+      self.told[0], self.told[1] = math.nan, -1.
+      self.thread = threading.Thread(target=self._run, args=(RoadVideo.newest, address, file), name='road-listen', daemon=True)
+      self.thread.start()
+    except RuntimeError as exc:
+      file.close()
+      raise OSError(str(exc)) from exc
+    except OSError:
+      file.close()
+      raise
+    RoadVideo.newest = self.thread
+
+  @property
+  def shift(self):
+    """What this computer's clock shows more than the comma's, or None."""
+    return clock.shift
+
+  def latest(self):
+    """The newest cluster_ar.Picture or None. It stays as it is until the next call."""
+    self.told[0] = math.nan if clock.shift is None else clock.shift
+    held = self.held
+    self.told[1] = held[1]
+    if held[0] is not None and self.told[2 + held[1]] != held[2]:  # another one is there already, and will be told in a moment
+      self.told[1] = self.given[1]
+    else:
+      self.given = held
+    return self.given[0]
+
+  def _run(self, before, address, file):
+    try:
+      with file:
+        if before is not None:
+          before.join(timeout=5)
+        ours, theirs = os.pipe()
+        with Connection(ours, writable=False) as pipe:
+          try:
+            if self.closing:
+              return
+            self.process = subprocess.Popen(
+              [sys.executable, '-Bsuc', START, json.dumps([str(self.wanted), address, file.fileno(), theirs, sys.path])],
+              stdin=subprocess.PIPE, pass_fds=(file.fileno(), theirs))
+            if self.closing:  # and close() has not seen it yet
+              return
+          finally:
+            os.close(theirs)
+          self._listen(pipe)
+    except EOFError:
+      pass
+    except Exception as exc:
+      print(f'Road camera: {exc!r}', flush=True)
+    finally:
+      self._end()
+      self.failed = not self.closing
+
+  def _listen(self, pipe):
+    import numpy as np
+    while True:
+      kind, *what = pipe.recv()
+      if kind == 'picture':
+        picture, place, number = what
+        sizes = [stride * rows for stride, rows in zip(picture.strides, (picture.size[1], *[picture.size[1] // 2] * 2), strict=True)]
+        planes = tuple(np.frombuffer(self.memory, np.uint8, size, place * SLOT + sum(sizes[:n])) for n, size in enumerate(sizes))
+        self.held = replace(picture, planes=planes), place, number
+      elif kind != 'put' or not self.map.has(*what[:2]):
+        getattr(self.map, kind)(*what)
+
+  def _end(self):
+    if self.process is not None:
+      self.process.kill()
+      self.process.wait()
+      self.process.stdin.close()
+    self.wanted.unlink(missing_ok=True)
+
+  def close(self):
+    self.closing = True
+    if self.process is not None:
+      self.process.kill()  # it has nothing to save, and _end takes the rest away
+
+
+class RoadReader:
+  """Reads them, in the program of its own."""
+  def __init__(self, wanted, address=ADDRESS, road_map=None, shift=lambda: clock.shift):
     from cluster_map import RoadMap
     self.wanted = wanted
     self.frame = None
-    self.failed = False  # it has ended by itself and has to be made anew
-    self.map = RoadMap()
+    self.failed = False  # it has ended by itself
+    self.map = road_map or RoadMap()
+    self.shift = shift
     self.stopped, self.lock = threading.Event(), threading.Lock()
     self.pending = queue.Queue(WAITING)
     self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
@@ -49,9 +167,8 @@ class RoadVideo:
       with self.lock:
         self.wanted.unlink(missing_ok=True)
 
-  def latest(self):
-    """The newest cluster_ar.Picture or None. It stays the same until the next one."""
-    return self.frame
+  def show(self, picture):
+    self.frame = picture
 
   def _receive(self):
     assembler = Assembler()
@@ -101,10 +218,10 @@ class RoadVideo:
             codec = None
           last = epoch, index.encodeId
           t = index.timestampEof / 1e9
-          if clock.shift is None:  # nobody can say how old it is
+          if (shift := self.shift()) is None:  # nobody can say how old it is
             codec = None
             continue
-          taken = min(arrived, t + clock.shift)
+          taken = min(arrived, t + shift)
           if time.monotonic() - taken > LATE:
             codec = None
             continue
@@ -129,7 +246,7 @@ class RoadVideo:
             lift = steady.update(luma, t - last_t)
             last_t = t
             light = float(luma[int(height * .26):int(height * .74):8, ::8].mean())
-            self.frame = Picture(int(index.frameId), t, (width, height), planes, strides, lift, light, taken)
+            self.show(Picture(int(index.frameId), t, (width, height), planes, strides, lift, light, taken))
       except Exception as exc:  # a damaged packet: go on with the next whole picture
         if not hud_map.is_map(raw):
           codec = None
@@ -144,3 +261,67 @@ class RoadVideo:
     with self.lock:  # a decoder that is only now ready must not ask for pictures any more
       self.wanted.unlink(missing_ok=True)
     self.sock.close()
+
+
+class Sender(Connection):
+  """The pictures and the map come from two threads."""
+  def __init__(self, pipe):
+    super().__init__(pipe, readable=False)
+    self.lock = threading.Lock()
+
+  def send(self, what):
+    with self.lock:
+      super().send(what)
+
+
+class Teller:
+  """A RoadMap for the other program: hands on what comes, but not every tile again."""
+  def __init__(self, tell):
+    self.tell, self.tiles = tell, {}
+
+  def here(self, *what):
+    self.tell(('here', *what))
+
+  def way(self, *what):
+    self.tell(('way', *what))
+
+  def has(self, place, packed):
+    known, since = self.tiles.get(place, (None, 0.))
+    return known == packed and time.monotonic() - since < FORGET
+
+  def tile(self, place, packed, roads):
+    from cluster_map import tile_roads
+    now = time.monotonic()
+    self.tiles = {old: tile for old, tile in self.tiles.items() if now - tile[1] < FORGET}
+    self.tiles[place] = packed, now
+    self.tell(('put', place, packed, tile_roads(place, roads)))
+
+
+def serve(wanted, address, memory, pipe):
+  """The reader's program: ends with the one that has started it."""
+  shared = mmap.mmap(memory, SHARED)
+  told, out, place, number = memoryview(shared)[TOLD:TOLD + 8 * (2 + SLOTS)].cast('d'), Sender(pipe), 0, 0
+
+  def show(picture):
+    nonlocal place, number
+    number += 1
+    while True:  # latest() first takes a place and then looks at its number, so one of the two sees the other
+      place = (place + 1) % SLOTS
+      was, told[2 + place] = told[2 + place], 0
+      if told[1] != place:
+        break
+      told[2 + place] = was
+    at = place * SLOT
+    if sum(map(len, picture.planes)) > SLOT:
+      raise ValueError('Size')
+    rows = picture.size[1], picture.size[1] // 2, picture.size[1] // 2
+    for plane, stride, high in zip(picture.planes, picture.strides, rows, strict=True):
+      shared[at:at + stride * high] = plane[:stride * high].data
+      at += stride * high
+    told[2 + place] = number
+    out.send(('picture', replace(picture, planes=()), place, number))
+  reader = RoadReader(Path(wanted), address, Teller(out.send), lambda: None if math.isnan(told[0]) else told[0])
+  reader.show = show
+  while not reader.failed and not select.select([sys.stdin], [], [], .2)[0]:
+    pass
+  reader.close()

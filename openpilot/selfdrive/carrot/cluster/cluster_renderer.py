@@ -25,7 +25,7 @@ from openpilot.selfdrive.carrot.signal_display import SignalDisplayReader, proje
 
 import cluster_fastray
 from cluster_gles_dmabuf import DirectNv12DmabufError, create_tici_nv12_dmabuf_pool
-from cluster_gles_readback import DirectNv12ReadbackError, create_tici_direct_readback
+from cluster_gles_readback import DirectNv12ReadbackError, LateReadback, create_tici_direct_readback
 from cluster_display import (
     CLUSTER_LANGUAGE_KO,
     cluster_text,
@@ -1233,6 +1233,8 @@ class ClusterUiRenderer(ScreensDrawMixin, ReverseDrawMixin, SportDrawMixin, ArDr
         self._direct_nv12_readback = None
         self._direct_nv12_readback_checked = False
         self._direct_nv12_readback_disabled = False
+        self._late_nv12_readback: LateReadback | None = None
+        self._late_nv12_readback_disabled = False
         self._nv12_dmabuf_pool = None
         self._nv12_dmabuf_pool_checked = False
         self._nv12_dmabuf_pool_disabled = False
@@ -1480,6 +1482,32 @@ class ClusterUiRenderer(ScreensDrawMixin, ReverseDrawMixin, SportDrawMixin, ArDr
         self._profile_add("render_to_nv12.readback_pbo_copy", profile_stage)
         return copied
 
+    def late_nv12_readback_available(self) -> bool:
+        """Only over the camera's picture, on the display host."""
+        if not self.ar_possible or self._late_nv12_readback_disabled:
+            return False
+        if self._late_nv12_readback is None:
+            try:
+                self._late_nv12_readback = LateReadback()
+            except DirectNv12ReadbackError:
+                self._late_nv12_readback_disabled = True
+        return self._late_nv12_readback is not None
+
+    def late_nv12_frame(self, byte_count: int) -> bytearray | None:
+        profile_stage = self._profile_start()
+        frame = self._late_nv12_readback.take(byte_count)
+        self._profile_add("render_to_nv12.readback_late", profile_stage)
+        return frame
+
+    def late_nv12_can_enqueue(self) -> bool:
+        return self._late_nv12_readback.async_can_enqueue()
+
+    def disable_late_nv12_readback(self) -> None:
+        if self._late_nv12_readback is not None:
+            self._late_nv12_readback.close()
+        self._late_nv12_readback = None
+        self._late_nv12_readback_disabled = True
+
     def disable_async_nv12_readback(self) -> None:
         if self._direct_nv12_readback is not None:
             self._direct_nv12_readback.disable_async()
@@ -1578,6 +1606,9 @@ class ClusterUiRenderer(ScreensDrawMixin, ReverseDrawMixin, SportDrawMixin, ArDr
             self._direct_nv12_readback.close()
             self._direct_nv12_readback = None
             self._direct_nv12_readback_checked = False
+        if self._late_nv12_readback is not None:
+            self._late_nv12_readback.close()
+            self._late_nv12_readback = None
         self.release_nv12_dmabuf_output()
         if self._capture_target is not None:
             rl.unload_render_texture(self._capture_target)
@@ -2704,6 +2735,7 @@ class ClusterUiRenderer(ScreensDrawMixin, ReverseDrawMixin, SportDrawMixin, ArDr
         destination_size: int = 0,
         async_readback: bool = False,
         destination_dmabuf_fd: int | None = None,
+        late_readback: bool = False,
     ) -> Iterator[object]:
         self.open(hidden=self.hidden)
         output_width = int(output_width)
@@ -2721,6 +2753,7 @@ class ClusterUiRenderer(ScreensDrawMixin, ReverseDrawMixin, SportDrawMixin, ArDr
             raise RuntimeError("NV12 render target byte layout is inconsistent")
 
         self._prepare_trip_report_cache(state)
+        drawing_began = time.monotonic()
         profile_stage = self._profile_start()
         target = self._render_into_capture_target(state)
         self._profile_add("render_to_nv12.draw_to_target", profile_stage)
@@ -2829,6 +2862,18 @@ class ClusterUiRenderer(ScreensDrawMixin, ReverseDrawMixin, SportDrawMixin, ArDr
                     full_target.texture.height,
                 )
                 self._profile_add("render_to_nv12.readback_pbo_enqueue", profile_stage)
+                yield enqueued
+                return
+
+            if late_readback:
+                profile_stage = self._profile_start()
+                enqueued = self._late_nv12_readback.enqueue_drawn(
+                    full_target.id,
+                    full_target.texture.width,
+                    full_target.texture.height,
+                    drawing_began,
+                )
+                self._profile_add("render_to_nv12.readback_late_enqueue", profile_stage)
                 yield enqueued
                 return
 

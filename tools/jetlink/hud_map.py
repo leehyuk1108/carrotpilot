@@ -5,6 +5,7 @@ car as they are in the file, a few KB each; unpacking them is the display host's
 pictures (hud_road.py), so a lost one is sent again in its turn.
 """
 from collections import deque
+from dataclasses import replace
 import math
 import struct
 import threading
@@ -14,10 +15,25 @@ import zlib
 TILE, HERE, WAY = b'Tile', b'Here', b'Way '  # a camera picture begins with four zeros (one capnp segment)
 TILE_HEAD, HERE_BODY = struct.Struct('<2I'), struct.Struct('<5d')
 ZOOM = 15  # the only one in the file, 970 m wide in Korea
+METRES = 6371000. * math.pi / 180.  # a degree of latitude, as carrot_serv.estimate_position has it
 MAX_TILE = 4 << 20
 AGAIN_S = 2.  # the way, and one of the tiles
 BEHIND_M, AHEAD_M = 60., 1500.
-SERVICES = ('carrotMan', 'gpsLocation', 'gpsLocationExternal', 'navRoute')
+SERVICES = ('carrotMan', 'gpsLocation', 'gpsLocationExternal', 'navRoute', 'carState', 'cameraOdometry')
+LOST = 600.  # s without a position (a tunnel) that the car is taken to go on along its route
+GAP = 1.  # s without its speed or its turning after which nobody knows where it went
+BESIDE_M = 25.  # further from its route it is not on it
+ASTRAY, ASTRAY_S = math.radians(55.), 5.  # it heads so much elsewhere than its route, and for so long: it goes somewhere else
+FORGIVEN_S = 20.  # so slowly a small difference adds up to nothing
+
+
+def taken(position):
+  """Where it was when it was seen. Carrot moves the position on by its last bearing, in a turn to the side of the road, while the
+  panel knows how the car went since."""
+  back = min(3., max(0., position.time - position.fix_time)) * position.speed
+  bearing = math.radians(position.bearing)
+  return replace(position, time=position.fix_time, latitude=position.latitude - back * math.cos(bearing) / METRES,
+                 longitude=position.longitude - back * math.sin(bearing) / (METRES * math.cos(math.radians(position.latitude))))
 
 
 def tile_place(latitude, longitude):
@@ -33,6 +49,12 @@ class MapSource:
     self.archive, self.archive_file, self.open_at = None, None, 0.
     self.sent, self.told, self.again_at, self.turn = set(), None, 0., 0
     self.route_id, self.tracker, self.way_at = 0, None, 0.
+    self.seen, self.fixed = None, 0.  # the last position, and when it was taken
+    self.base, self.since = None, 0.  # the last place known, by it or along the route since, and how far it had gone there
+    self.path, self.heard_at = deque(), 0.  # when, how far it had gone, how much it had turned to the right, its speed and turning
+    self.heading, self.turned = None, 0.  # where it headed (radians) when it had turned so much. None: nobody knows
+    self.along_at = 0.  # when that was along its route
+    self.on, self.progress = None, None  # the route on which the base is, and where. None: beside it
     self.stopped = threading.Event()
     self.thread = threading.Thread(target=self._run, name='hud-map', daemon=True)
     if start:
@@ -64,12 +86,94 @@ class MapSource:
   def step(self, sm, now):
     from openpilot.selfdrive.navigation.helpers import navigation_position
     position = navigation_position(sm)
+    self._move(sm, now)
+    if position is not None:
+      position = taken(position)
+      if position.time != self.fixed:  # the last one goes on being told for 2 s when no more come
+        self.fixed, self.base, self.on, self.along_at = position.time, None, None, now
+        if (then := self._then(position.time)) is not None:
+          self.base = position = replace(position, speed=then[2])  # Carrot tells the speed of now with it
+          self.since = then[0]
+          if position.speed > 2.5:  # else its bearing means nothing, and it heads where its turning says
+            self.heading, self.turned = math.radians(position.bearing), then[1]
+        elif self.seen is not None and 0. < position.time - self.seen.time < 3.:
+          north = (position.latitude - self.seen.latitude) * METRES
+          east = (position.longitude - self.seen.longitude) * METRES * math.cos(math.radians(position.latitude))
+          position = replace(position, speed=min(position.speed, math.hypot(north, east) / (position.time - self.seen.time)))
+        self.seen = position
+    self._route(sm, now)
+    if position is None:
+      position = self._lost(now)
     if position is not None:
       if position.time != self.told:
         self.told = position.time
         self.ready.append(HERE + HERE_BODY.pack(position.time, position.latitude, position.longitude, position.bearing, position.speed))
       self._tiles(position, now)
-    self._way(sm, position, now)
+    self._way(position, now)
+
+  def _move(self, sm, now):
+    car, turn, heard = sm['carState'], sm['cameraOdometry'].rot, min(sm.recv_time['carState'], sm.recv_time['cameraOdometry'])
+    if now - self.heard_at >= GAP:
+      self.path.clear()
+      self.base = self.heading = None
+    if (heard > self.heard_at and sm.valid['carState'] and sm.valid['cameraOdometry'] and len(turn) == 3
+        and math.isfinite(car.vEgo) and math.isfinite(turn[2])):
+      rates = max(0., car.vEgo), turn[2]
+      at, went, turned, *before = self.path[-1] if self.path else (now, 0., 0., *rates)
+      speed, turning = (sum(pair) / 2. for pair in zip(before, rates, strict=True))
+      if speed > .3:  # it does not turn where it stands
+        turned += turning * (now - at)
+      self.path.append((now, went + speed * (now - at), turned, *rates))
+      self.heard_at = heard
+      while now - self.path[0][0] > 5.:
+        self.path.popleft()
+
+  def _then(self, t):
+    """How far it had gone, how much it had turned and its speed at t, as a position comes up to 2 s after it was taken. None:
+    nobody knows."""
+    if not self.path or t < self.path[0][0] - GAP:
+      return None
+    before = self.path[0]
+    if t < before[0]:
+      return before[1] - before[3] * (before[0] - t), before[2] - before[4] * (before[0] - t), before[3]
+    for one in self.path:
+      if one[0] > t:
+        k = (t - before[0]) / (one[0] - before[0])
+        return tuple(a + (b - a) * k for a, b in zip(before[1:4], one[1:4], strict=True))
+      before = one
+    return before[1:4]
+
+  def _lost(self, now):
+    """Where it is by the way it went along its route since the last place known, or None. The route goes with the navigation app."""
+    if now - self.fixed >= LOST:
+      self.base = None
+    if self.base is None or self.heading is None or self.tracker is None or self.path[-1][0] != now:
+      return None
+    went, heading = self.path[-1][1] - self.since, self.heading + self.path[-1][2] - self.turned
+    if self.base.time == self.fixed and went < 2.:  # it stands where it was seen
+      return None
+    if self.on is not self.tracker:
+      self.on, self.progress = self.tracker, None
+      for progress in (self.tracker.progress, -math.inf):  # near where it was on it, else anywhere
+        self.tracker.progress = progress
+        if self.tracker.update_pose(self.base.longitude, self.base.latitude, max_distance=BESIDE_M) is not None:
+          self.progress = self.tracker.progress
+          break
+    if self.progress is None or self.progress + went >= self.tracker.distance[-1]:
+      return None
+    self.progress += went
+    self.since += went
+    longitude, latitude, bearing = self.tracker.pose(self.progress)
+    speed = went / max(.05, now - self.base.time)
+    self.base = replace(self.base, latitude=latitude, longitude=longitude, bearing=bearing, speed=speed, time=now)
+    astray = math.remainder(heading - math.radians(bearing), 2. * math.pi)
+    if abs(astray) < ASTRAY:
+      self.heading -= astray * (1. - math.exp(-.1 / FORGIVEN_S))
+      self.along_at = now
+      return self.base
+    if now - self.along_at >= ASTRAY_S:
+      self.base = None
+    return None
 
   def _tiles(self, position, now):
     px, py = tile_place(position.latitude, position.longitude)
@@ -114,7 +218,7 @@ class MapSource:
       self.archive.close()
     self.archive = None
 
-  def _way(self, sm, position, now):
+  def _route(self, sm, now):
     from openpilot.selfdrive.navigation.provenance import ROUTE_MAX_AGE, fresh, route_point_limit
     from openpilot.selfdrive.navigation.route import RouteTracker, route_coordinates
     import numpy as np
@@ -125,6 +229,9 @@ class MapSource:
       points = route_coordinates(route) if route_id else None
       self.tracker = RouteTracker(points) if points is not None and np.isfinite(points).all() else None
       self.route_id, self.way_at = route_id, 0.
+
+  def _way(self, position, now):
+    import numpy as np
     if now < self.way_at:
       return
     self.way_at = now + AGAIN_S

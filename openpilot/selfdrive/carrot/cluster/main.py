@@ -2190,6 +2190,44 @@ def run_demo(
                                         flush=True,
                                     )
 
+                            if (
+                                not native_frame_handled
+                                and h264_pipeline.backend_name != "native"
+                                # A slower display would show the picture and its lines a whole frame later than they may be.
+                                and 0.0 < frame_interval <= 0.051
+                                and renderer.late_nv12_readback_available()
+                            ):
+                                try:
+                                    late_frame = renderer.late_nv12_frame(render_bytes)
+                                    if late_frame is not None:
+                                        profile_stage = time.perf_counter()
+                                        h264_pipeline.submit_nv12(
+                                            late_frame,
+                                            h264_pipeline.encoder_width,
+                                            h264_pipeline.encoder_height,
+                                        )
+                                        profile.add_elapsed("main.usb_h264.submit_nv12", profile_stage)
+                                    if renderer.late_nv12_can_enqueue():
+                                        profile_stage = time.perf_counter()
+                                        with renderer.render_to_nv12_buffer(
+                                            state,
+                                            h264_pipeline.encoder_width,
+                                            h264_pipeline.encoder_height,
+                                            stride,
+                                            y_scanlines,
+                                            uv_scanlines,
+                                            uv_offset,
+                                            render_bytes,
+                                            flip_x=True,
+                                            late_readback=True,
+                                        ):
+                                            pass
+                                        profile.add_elapsed("main.usb.render_nv12_total", profile_stage)
+                                    native_frame_handled = True
+                                except DirectNv12ReadbackError as exc:
+                                    renderer.disable_late_nv12_readback()
+                                    print(f"H264 late readback unavailable; waiting for every frame: {exc}", flush=True)
+
                             if not native_frame_handled:
                                 profile_stage = time.perf_counter()
                                 with renderer.render_to_nv12_buffer(

@@ -1423,6 +1423,136 @@ def test_gles_async_readback_uses_nonblocking_fence_and_copies_ready_pbo():
   assert ("delete_buffers", (31, 32, 33)) in calls
 
 
+class LateGles:
+  """A GPU whose frames are done only when the test says so. Every read copies what the panel shows then."""
+  def __init__(self):
+    self.shown, self.buffers, self.bound, self.fences, self.done, self.waits, self.made = b"", {}, 0, 0, set(), [], 0
+
+  def glGetIntegerv(self, name, value_out):
+    ctypes.cast(value_out, ctypes.POINTER(ctypes.c_int))[0] = 0
+
+  def glGetError(self):
+    return 0
+
+  def glGenBuffers(self, count, buffers):
+    for index in range(count):
+      self.made += 1
+      buffers[index] = self.made
+
+  def glDeleteBuffers(self, count, buffers):
+    for index in range(count):
+      del self.buffers[buffers[index]]
+
+  def glBindBuffer(self, _target, buffer):
+    self.bound = buffer
+
+  def glBufferData(self, _target, size, _data, _usage):
+    self.buffers[self.bound] = ctypes.create_string_buffer(size)
+
+  def glReadPixels(self, *_):
+    ctypes.memmove(self.buffers[self.bound], self.shown, len(self.shown))
+
+  def glFenceSync(self, *_):
+    self.fences += 1
+    return self.fences
+
+  def glClientWaitSync(self, fence, _flags, timeout):
+    self.waits.append(timeout)
+    return cluster_gles_readback.GL_ALREADY_SIGNALED if fence.value in self.done else cluster_gles_readback.GL_TIMEOUT_EXPIRED
+
+  def glMapBufferRange(self, *_):
+    return ctypes.addressof(self.buffers[self.bound])
+
+  def glUnmapBuffer(self, _target):
+    return True
+
+  def glBindFramebuffer(self, *_):
+    pass
+
+  glPixelStorei = glFlush = glDeleteSync = glBindFramebuffer
+
+
+@pytest.fixture
+def late(monkeypatch):
+  now = [100.0]
+  monkeypatch.setattr(cluster_gles_readback.time, "monotonic", lambda: now[0])
+  readback = object.__new__(cluster_gles_readback.LateReadback)
+  readback._gles, readback._async_supported = LateGles(), True
+  readback._pbo_slots, readback._pbo_free, readback._pbo_pending = [], deque(), deque()
+  readback._pbo_byte_count, readback._frame, readback._missed = 0, bytearray(), 0
+
+  def draw(letter, done=True, took=.02):
+    now[0] += 1 / 30
+    readback._gles.shown = letter * 16
+    assert readback.enqueue_drawn(23, 2, 2, now[0] - took)
+    if done:
+      readback._gles.done.add(readback._gles.fences)
+  return readback, draw, now
+
+
+def test_the_late_readback_hands_out_the_frame_before(late):
+  readback, draw, _ = late
+  assert readback.take(16) is None
+  for letter in (b"a", b"b", b"c", b"d", b"e"):          # more than the ring holds
+    draw(letter)
+    assert bytes(readback.take(16)) == letter * 16
+  assert readback.take(16) is None and len(readback._pbo_free) == cluster_gles_readback.ASYNC_READBACK_RING_SIZE
+
+
+def test_after_a_frame_that_took_too_long_the_newest_one_is_shown(late):
+  readback, draw, _ = late
+  draw(b"a", done=False)
+  assert readback.take(16) is None and readback._gles.waits[-1] == int(readback.WAIT_S * 1e9)
+  draw(b"b")
+  readback._gles.done.add(1)
+  assert bytes(readback.take(16)) == b"b" * 16           # and not one frame late from then on
+  assert not readback._pbo_pending
+
+
+def test_a_frame_from_before_something_else_was_shown_is_left_out(late):
+  readback, draw, now = late
+  draw(b"a")
+  now[0] += 5
+  assert readback.take(16) is None
+  draw(b"b")
+  assert readback.take(32) is None                       # the panel has another size now
+  draw(b"c")
+  assert bytes(readback.take(16)) == b"c" * 16
+
+
+def test_a_frame_whose_drawing_was_held_up_is_left_out(late):
+  readback, draw, now = late
+  draw(b"a", took=.15)
+  assert readback.take(16) is None
+  draw(b"b", took=.07)
+  wait = readback._gles.glClientWaitSync
+
+  def slowly(*args):
+    now[0] += .04
+    return wait(*args)
+  readback._gles.glClientWaitSync = slowly               # it was still good when the waiting began
+  assert readback.take(16) is None and not readback._pbo_pending
+  readback._gles.glClientWaitSync = wait
+  draw(b"c", took=.09)
+  place = readback._gles.glMapBufferRange
+
+  def mapped(*args):
+    now[0] += .02
+    return place(*args)
+  readback._gles.glMapBufferRange = mapped               # or the copying
+  assert readback.take(16) is None and not readback._pbo_pending
+
+
+def test_a_gpu_that_gives_nothing_back_is_said_and_not_waited_for_for_ever(late):
+  readback, draw, now = late
+  with pytest.raises(cluster_gles_readback.DirectNv12ReadbackError):
+    for _ in range(readback.MISSES + 1):
+      if readback.async_can_enqueue():
+        draw(b"a", done=False)
+      now[0] += .02
+      readback.take(16)
+
+
 def test_runtime_profile_flag(monkeypatch, tmp_path):
   cluster_main = importlib.import_module("main")
   monkeypatch.setattr(cluster_main, "PROFILE_FLAG_PATH", tmp_path / "cluster_profile")

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import replace
+from functools import lru_cache
 from pathlib import Path
 
 import pyray as rl
@@ -61,10 +62,15 @@ def _oy(y: float) -> float:
   return y + L3.CONTENT_Y
 
 
+@lru_cache(maxsize=512)
+def _codepoints(text: str) -> frozenset:
+  return frozenset(ord(ch) for ch in text if ord(ch) >= 0x20)
+
+
 class Layout3DrawMixin:
   # --- fonts -------------------------------------------------------------------------------------------------------
   def _l3_font(self, weight: str, text: str, big: bool = False):
-    codepoints = {ord(ch) for ch in text if ord(ch) >= 0x20}
+    codepoints = _codepoints(text)
     file_name, full = L3_FONT_FILES.get(weight, L3_FONT_FILES["regular"])
     if not full and not codepoints <= LATIN:
       weight = "semibold" if weight in ("semibold_num", "bold") else "regular"
@@ -200,6 +206,8 @@ class Layout3DrawMixin:
 
   def _l3_radial(self, cx, cy, rx, ry, stops, a0: float, a1: float, alpha: float = 1.0, segments: int = 40) -> None:
     """A CSS radial-gradient ellipse (stops along the radius) over the angles a0..a1 (degrees, y down)."""
+    if self._ar_glow(cx, cy, rx, ry, stops, alpha, a0, a1, segments):
+      return
     fracs = sorted({0.0, 1.0, *(f for f, _ in stops)})
     angles = [math.radians(a0 + (a1 - a0) * i / segments) for i in range(segments + 1)]
     rings = [[(cx + rx * f * math.cos(a), cy + ry * f * math.sin(a)) for a in angles] for f in fracs]
@@ -393,6 +401,8 @@ class Layout3DrawMixin:
       self._l3_drawn_scene(state)
     if camera > 0.0:
       self._ar_scene(state, view, camera)
+    else:
+      self._ar_map_alone()
 
   def _l3_drawn_scene(self, state: ClusterUiState) -> None:
     pal = L2.layout2_palette(True)

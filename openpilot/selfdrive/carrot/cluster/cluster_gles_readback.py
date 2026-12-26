@@ -286,6 +286,14 @@ class GlesDirectReadback:
     self._pbo_free.append(slot_index)
     return True
 
+  def _forget_oldest(self) -> None:
+    slot_index = self._pbo_pending.popleft()
+    slot = self._pbo_slots[slot_index]
+    if slot.fence is not None:
+      self._gles.glDeleteSync(ctypes.c_void_p(slot.fence))
+    slot.fence, slot.byte_count, slot.submitted_s = None, 0, 0.0
+    self._pbo_free.append(slot_index)
+
   def read_rgba(
     self,
     framebuffer: int,
@@ -336,6 +344,64 @@ class GlesDirectReadback:
 
     if readback_error != GL_NO_ERROR:
       raise DirectNv12ReadbackError(f"GLES direct NV12 readback failed with GL error 0x{readback_error:04x}")
+
+
+class LateReadback(GlesDirectReadback):
+  """Reads the frame before while the next one is drawn.
+
+  The display host's GPU also runs the driving model. Waiting for it to finish the panel's own frame held one in five up past
+  its time (2026-12); this way it has until the next one begins.
+  """
+  WAIT_S = 0.02     # for a frame that is not there when the next one begins
+  STALE_S = 0.1     # after its drawing began it is not shown: what it draws on the road is not true any more
+  MISSES = 10       # in a row, and the caller reads its frames as before
+
+  def __init__(self) -> None:
+    super().__init__()
+    if not self.async_supported:
+      raise DirectNv12ReadbackError("GLES has no asynchronous readback")
+    self._frame = bytearray()
+    self._missed = 0
+
+  def enqueue_drawn(self, framebuffer: int, width: int, height: int, began: float) -> bool:
+    """began: when its drawing did, by time.monotonic()."""
+    enqueued = self.enqueue_rgba(framebuffer, width, height)
+    if enqueued:
+      self._pbo_slots[self._pbo_pending[-1]].submitted_s = began
+    return enqueued
+
+  def _there(self, slot: _PboSlot, seconds: float) -> bool:
+    result = int(self._gles.glClientWaitSync(ctypes.c_void_p(slot.fence), 0, int(seconds * 1e9)))
+    if result == GL_WAIT_FAILED:
+      raise DirectNv12ReadbackError(f"GLES NV12 fence wait failed with GL error 0x{int(self._gles.glGetError()):04x}")
+    return result in (GL_ALREADY_SIGNALED, GL_CONDITION_SATISFIED)
+
+  def take(self, byte_count: int) -> bytearray | None:
+    """The newest frame that is there. It stays as it is until the next call."""
+    while self._pbo_pending:
+      slot = self._pbo_slots[self._pbo_pending[0]]
+      if slot.byte_count != byte_count or time.monotonic() - slot.submitted_s > self.STALE_S:
+        self._forget_oldest()
+        continue
+      if not self._there(slot, self.WAIT_S):
+        break
+      if time.monotonic() - slot.submitted_s > self.STALE_S:   # it has waited
+        continue
+      if len(self._pbo_pending) > 1 and self._there(self._pbo_slots[self._pbo_pending[1]], 0.0):
+        self._forget_oldest()
+        continue
+      if len(self._frame) != byte_count:
+        self._frame = bytearray(byte_count)
+      began = slot.submitted_s
+      self.copy_ready(ctypes.addressof(ctypes.c_char.from_buffer(self._frame)), byte_count)
+      if time.monotonic() - began > self.STALE_S:
+        continue
+      self._missed = 0
+      return self._frame
+    self._missed += 1
+    if self._missed > self.MISSES:
+      raise DirectNv12ReadbackError("no frame has come back from the GPU")
+    return None
 
 
 def create_tici_direct_readback() -> GlesDirectReadback | None:

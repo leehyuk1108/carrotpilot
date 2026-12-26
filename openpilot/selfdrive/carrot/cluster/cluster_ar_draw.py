@@ -6,6 +6,7 @@ layout 3's scene, its side lights for the blind spots and its lane-change curtai
 from __future__ import annotations
 
 from dataclasses import replace
+from functools import lru_cache
 import math
 import time
 
@@ -17,12 +18,14 @@ try:
   import cluster_layout2 as L2
   import cluster_layout3 as L3
   import cluster_map as MAP
+  import cluster_reverse as RV
   from cluster_ar import S, X, ArRoad, smoothstep
 except ModuleNotFoundError:
   from openpilot.selfdrive.carrot.cluster import cluster_ar as AR
   from openpilot.selfdrive.carrot.cluster import cluster_layout2 as L2
   from openpilot.selfdrive.carrot.cluster import cluster_layout3 as L3
   from openpilot.selfdrive.carrot.cluster import cluster_map as MAP
+  from openpilot.selfdrive.carrot.cluster import cluster_reverse as RV
   from openpilot.selfdrive.carrot.cluster.cluster_ar import S, X, ArRoad, smoothstep
 
 W, H = L3.DESIGN_W, L3.PANEL_H
@@ -33,6 +36,7 @@ MAX_VERTICES = 30000
 FADE_S = 0.5             # the picture coming over the drawn scene, and going
 FADE_STALE_S = 0.2       # and going because it stands still
 ROUTE_STALE_S = 7.0      # the way on comes every 2 s (tools/jetlink/hud_map.py)
+GUIDED_S, THERE_S = 3.0, 2.0       # the map does not go for less than this without guidance, or without a known place
 TURN_FROM_M = 120.0      # the arrows at a turn
 MAP_CX, MAP_CY = 1650.0, 340.0     # the car on the map
 MAP_EYE_M = 170.0                  # the map is seen from this far behind the car
@@ -94,6 +98,7 @@ class View:
   def __init__(self, rpy, focal: float, width: int, height: int, lift: float = 0.0) -> None:
     view = np.array([[0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]])
     self.m = np.array([[focal, 0.0, width / 2], [0.0, focal, height / 2], [0.0, 0.0, 1.0]]) @ view @ rotation(*rpy)
+    self.rows = self.m.tolist()
     ahead = self.m @ np.array([1.0, 0.0, 0.0])
     self.u0, self.v0 = float(ahead[0] / ahead[2]), float(ahead[1] / ahead[2])
     slack = height * 0.05          # for Steady
@@ -107,10 +112,12 @@ class View:
 
   def points(self, x, y, z) -> np.ndarray:
     """... x 2 panel coordinates; x is at least a few metres ahead."""
-    x, y, z = np.broadcast_arrays(np.asarray(x, float), np.asarray(y, float), np.asarray(z, float))
-    q = np.stack([x, y, z], axis=-1) @ self.m.T
-    deep = np.maximum(q[..., 2], 0.5)
-    return np.stack([W * 0.5 + (q[..., 0] / deep - self.u0) * self.k, HORIZON_Y + (q[..., 1] / deep - self.v0) * self.k], axis=-1)
+    x, y, z = np.asarray(x, float), np.asarray(y, float), np.asarray(z, float)
+    across, down, deep = (a * x + b * y + c * z for a, b, c in self.rows)
+    deep = np.maximum(deep, 0.5)
+    out = np.empty((*deep.shape, 2))
+    out[..., 0], out[..., 1] = W * 0.5 + (across / deep - self.u0) * self.k, HORIZON_Y + (down / deep - self.v0) * self.k
+    return out
 
   def metre(self, x):
     """How many panel pixels a metre is, x metres ahead."""
@@ -126,6 +133,14 @@ def rgba(color, alpha) -> np.ndarray:
   return out
 
 
+@lru_cache(maxsize=256)
+def corners(rows: int, cols: int, count: int = 1) -> np.ndarray:
+  """The two triangles of every field of a grid of points, or of several grids one after the other."""
+  at = np.arange(count * rows * cols).reshape(count, rows, cols)
+  p00, p01, p10, p11 = at[:, :-1, :-1], at[:, :-1, 1:], at[:, 1:, :-1], at[:, 1:, 1:]
+  return np.stack([p00, p01, p11, p00, p11, p10], axis=-1).reshape(-1)
+
+
 class Canvas:
   """Collects coloured surfaces and hands them to the GPU at once: thousands of single rlgl calls from Python would take
   longer than the frame."""
@@ -133,52 +148,85 @@ class Canvas:
   def __init__(self) -> None:
     self.points: list[np.ndarray] = []
     self.colors: list[np.ndarray] = []
+    self.alpha = 1.0
     self.mesh = None
     self.material = None
 
+  def at(self, alpha: float) -> None:
+    """How much is seen of what comes from now on."""
+    if alpha != self.alpha:
+      self.draw()
+      self.alpha = alpha
+
+  def add(self, triangles: tuple[np.ndarray, np.ndarray]) -> None:
+    self.points.append(triangles[0])
+    self.colors.append(triangles[1])
+
   def grid(self, points: np.ndarray, colors: np.ndarray) -> None:
-    """R x C points and their colours, a surface between neighbours."""
-    r, c = points.shape[:2]
+    """(L x) R x C points and their colours, a surface between neighbours."""
+    *count, r, c = points.shape[:-1]
     if r < 2 or c < 2 or colors[..., 3].max() < 0.5:
       return
-    p00, p01, p10, p11 = points[:-1, :-1], points[:-1, 1:], points[1:, :-1], points[1:, 1:]
-    c00, c01, c10, c11 = colors[:-1, :-1], colors[:-1, 1:], colors[1:, :-1], colors[1:, 1:]
-    seen = np.maximum(np.maximum(c00[..., 3], c01[..., 3]), np.maximum(c10[..., 3], c11[..., 3])) >= 0.5
-    self.points.append(np.stack([p00, p01, p11, p00, p11, p10], axis=2)[seen].reshape(-1, 2))
-    self.colors.append(np.stack([c00, c01, c11, c00, c11, c10], axis=2)[seen].reshape(-1, 4))
+    index = corners(r, c, math.prod(count))
+    self.points.append(points.reshape(-1, 2)[index])
+    self.colors.append(colors.reshape(-1, 4)[index])
 
   def strips(self, points: np.ndarray, colors: np.ndarray, first: np.ndarray) -> None:
     """Many lines at once: R x C points as in grid, with a surface only from the rows in first to the next one."""
-    a, b = points[first], points[first + 1]
-    p, q = colors[first], colors[first + 1]
-    seen = np.maximum(np.maximum(p[:, :-1, 3], p[:, 1:, 3]), np.maximum(q[:, :-1, 3], q[:, 1:, 3])) >= 0.5
-    self.points.append(np.stack([a[:, :-1], a[:, 1:], b[:, 1:], a[:, :-1], b[:, 1:], b[:, :-1]], axis=2)[seen].reshape(-1, 2))
-    self.colors.append(np.stack([p[:, :-1], p[:, 1:], q[:, 1:], p[:, :-1], q[:, 1:], q[:, :-1]], axis=2)[seen].reshape(-1, 4))
+    seen = colors[..., 3].max(axis=1) >= 0.5
+    first = first[seen[first] | seen[first + 1]]
+    c = points.shape[1]
+    index = (first[:, None] * c + corners(2, c)).reshape(-1)
+    self.points.append(points.reshape(-1, 2)[index])
+    self.colors.append(colors.reshape(-1, 4)[index])
 
-  def stroke(self, points: np.ndarray, width, colors: np.ndarray, glow=0.0, glow_alpha: float = 0.38, feather: float = 1.0) -> None:
-    """A line of its own width at each point, with soft edges and, if asked, light around it."""
-    n = len(points)
+  def stroke(self, points: np.ndarray, width, colors: np.ndarray, glow=0.0, glow_alpha=0.38, feather: float = 1.0) -> None:
+    """A line (or L x n x 2: several) of its own width at each point, with soft edges and, if asked, light around it.
+    glow_alpha: one, or L of them."""
+    n = points.shape[-2]
     if n < 2:
       return
-    d = np.gradient(points, axis=0)
-    size = np.hypot(d[:, 0], d[:, 1])
-    normal = np.stack([-d[:, 1], d[:, 0]], axis=1) / np.maximum(size, 1e-6)[:, None]
-    half, glow = np.broadcast_to(np.asarray(width, float) * 0.5, n), np.broadcast_to(np.asarray(glow, float), n)
-    steps = [(-half - feather - glow, 0.0), (-half - feather, glow_alpha if glow.any() else 0.0), (-half, 1.0),
-             (half, 1.0), (half + feather, glow_alpha if glow.any() else 0.0), (half + feather + glow, 0.0)]
-    if not glow.any():
-      steps = steps[1:-1]
-    p = np.stack([points + normal * off[:, None] for off, _ in steps], axis=1)
-    c = np.repeat(colors[:, None, :], len(steps), axis=1).astype(float)
-    c[..., 3] *= np.array([a for _, a in steps])
+    d = np.empty_like(points)
+    d[..., 1:-1, :] = points[..., 2:, :] - points[..., :-2, :]
+    d[..., 0, :], d[..., -1, :] = points[..., 1, :] - points[..., 0, :], points[..., -1, :] - points[..., -2, :]
+    size = np.maximum(np.hypot(d[..., 0], d[..., 1]), 1e-6)
+    half, glow = np.asarray(width, float) * 0.5, np.asarray(glow, float)
+    lit = bool(glow.any())
+    off = np.empty((*points.shape[:-1], 6 if lit else 4))
+    off[..., -2 if lit else -1], off[..., -3 if lit else -2] = half + feather, half
+    if lit:
+      off[..., -1] = half + feather + glow
+    k = off.shape[-1] // 2
+    off[..., :k] = -off[..., :k - 1:-1]
+    ramp = np.zeros((*np.shape(glow_alpha), 2 * k))
+    ramp[..., k - 1:k + 1] = 1.0
+    if lit:
+      ramp[..., 1] = ramp[..., 4] = glow_alpha
+    p = np.empty((*off.shape, 2))
+    p[..., 0] = points[..., 0, None] - (d[..., 1] / size)[..., None] * off
+    p[..., 1] = points[..., 1, None] + (d[..., 0] / size)[..., None] * off
+    c = np.empty((*off.shape, 4))
+    c[...] = colors[..., None, :]
+    c[..., 3] *= ramp[..., None, :] if ramp.ndim > 1 else ramp
     self.grid(p, c)
 
-  def draw(self, alpha: float = 1.0) -> None:
+  def glow(self, cx: float, cy: float, rx: float, ry: float, stops, alpha: float = 1.0, a0: float = 0.0, a1: float = 360.0,
+           segments: int = 40) -> None:
+    """_l3_radial of the custom cluster."""
+    fracs = tuple(sorted({0.0, 1.0, *(f for f, _ in stops)}))
+    points, ring = ellipse(fracs, a0, a1, segments)
+    paint = np.array([L3.with_alpha(L3.stop_color(stops, f), alpha) for f in fracs], float)
+    if paint[:, 3].max() > 0.0:
+      self.points.append(points * (rx, ry) + (cx, cy))
+      self.colors.append(paint[ring])
+
+  def draw(self) -> None:
     if not self.points:
       return
     points, colors = np.concatenate(self.points), np.concatenate(self.colors)
     self.points, self.colors = [], []
-    colors[:, 3] *= alpha
+    if self.alpha < 1.0:
+      colors[:, 3] *= self.alpha
     if self.mesh is None:
       self._make()
     rl.rl_draw_render_batch_active()      # what was drawn before stays below
@@ -217,6 +265,15 @@ class Canvas:
       self.mesh = self.material = None
 
 
+@lru_cache(maxsize=32)
+def ellipse(fracs: tuple, a0: float, a1: float, segments: int) -> tuple[np.ndarray, np.ndarray]:
+  """The triangles of rings around 0, 0 with the radii fracs, and the ring that each corner lies on."""
+  a = np.radians(np.linspace(a0, a1, segments + 1))
+  points = np.asarray(fracs)[:, None, None] * np.stack([np.cos(a), np.sin(a)], axis=1)
+  index = corners(len(fracs), segments + 1)
+  return points.reshape(-1, 2)[index], np.repeat(np.arange(len(fracs)), segments + 1)[index]
+
+
 def behind(road: ArRoad, x, y):
   """0 where the car ahead covers the road: beyond it, and seen past neither of its sides."""
   if road.lead is None:
@@ -226,16 +283,22 @@ def behind(road: ArRoad, x, y):
   return 1.0 - road.lead_alpha * smoothstep((x - d + 0.3) / 0.8) * smoothstep((1.35 - beside) / 0.35)
 
 
+OWN = np.array([False, True, True, False])           # of the model's four lines, those of the car's lane
+LINES_FAR = 1.0 - smoothstep((X - 28.0) / 45.0)
+
+
 def lane_lines(c: Canvas, view: View, road: ArRoad, tint=None, dim=(1.0, 1.0, 1.0, 1.0)) -> None:
-  for i in range(4):
-    own = i in (1, 2)
-    p = smoothstep((road.probs[i] - 0.18) / 0.35) * dim[i]
-    if p <= 0.02:
-      continue
-    y = road.lanes[i]
-    alpha = p * (0.92 if own else 0.42) * (1.0 - smoothstep((X - 28.0) / 45.0)) * behind(road, X, y)
-    width = np.clip(view.metre(X) * (0.10 if own else 0.06), 1.1, 5.0 if own else 3.0)
-    c.stroke(view.points(X, y, road.z), width, rgba(tint or WHITE, alpha), glow=np.clip(width * 2.2, 0, 11) if own else 0.0, glow_alpha=0.20)
+  p = smoothstep((np.asarray(road.probs) - 0.18) / 0.35) * dim
+  shown = np.flatnonzero(p > 0.02)
+  if not len(shown):
+    return
+  own, y, metre = OWN[shown][:, None], road.lanes[shown], view.metre(X)
+  alpha = p[shown][:, None] * np.where(own, 0.92, 0.42) * LINES_FAR * behind(road, X, y)
+  width = np.minimum(np.maximum(metre * np.where(own, 0.10, 0.06), 1.1), np.where(own, 5.0, 3.0))
+  c.stroke(view.points(X, y, road.z), width, rgba(tint or WHITE, alpha), glow=np.minimum(width * 2.2, 11.0) * own, glow_alpha=0.20 * own[:, 0])
+
+
+PATH_CROSS, PATH_ALPHA = np.array([-0.95, -0.55, -0.2, 0.2, 0.55, 0.95]), np.array([0.40, 0.17, 0.09, 0.09, 0.17, 0.40])
 
 
 def path_band(c: Canvas, view: View, road: ArRoad, near, far, k: float = 1.0, end: float | None = None) -> None:
@@ -253,14 +316,16 @@ def path_band(c: Canvas, view: View, road: ArRoad, near, far, k: float = 1.0, en
   forth, right = np.gradient(x), np.gradient(y)
   size = np.maximum(np.hypot(forth, right), 1e-6)
   out_x, out_y = -right / size, forth / size        # a metre to the right of it
-  mixed = np.stack([np.asarray(mix(near, far, float(smoothstep((v - 6.0) / max(1.0, stop - 6.0))))) for v in s]).astype(float)
-  cross, a = np.array([-0.95, -0.55, -0.2, 0.2, 0.55, 0.95]), np.array([0.40, 0.17, 0.09, 0.09, 0.17, 0.40])
-  colors = np.concatenate([np.repeat(mixed[:, None], 6, axis=1), (a[None, :] * f[:, None] * 255.0)[..., None]], axis=2)
-  c.grid(view.points(x[:, None] + out_x[:, None] * cross, y[:, None] + out_y[:, None] * cross, z[:, None]), colors)
+  near, far = np.asarray(near, float), np.asarray(far, float)
+  mixed = np.floor(near + (far - near) * smoothstep((s - 6.0) / max(1.0, stop - 6.0))[:, None])
+  colors = np.empty((len(s), 6, 4))
+  colors[..., :3], colors[..., 3] = mixed[:, None], PATH_ALPHA * f[:, None] * 255.0
+  points = view.points(x[:, None] + out_x[:, None] * PATH_CROSS, y[:, None] + out_y[:, None] * PATH_CROSS, z[:, None])
+  c.grid(points, colors)
   bright = np.concatenate([mixed + (255.0 - mixed) * 0.42, (f * 255.0)[:, None]], axis=1)
-  for side in (-0.95, 0.95):
-    c.stroke(view.points(x + out_x * side, y + out_y * side, z), np.clip(view.metre(x) * 0.05, 1.0, 3.4), bright,
-             glow=9.0 * np.clip(view.metre(x) / 90.0, 0.2, 1.0))
+  metre = view.metre(x)
+  c.stroke(points[:, (0, -1)].swapaxes(0, 1), np.minimum(np.maximum(metre * 0.05, 1.0), 3.4), bright,
+           glow=9.0 * np.minimum(np.maximum(metre / 90.0, 0.2), 1.0))
 
 
 def blind_side(c: Canvas, view: View, road: ArRoad, side: int, color, alpha: float, danger: float, pulse: float) -> None:
@@ -328,8 +393,10 @@ def side_light(c: Canvas, color, alpha: float, width: float = 430.0) -> None:
     c.grid(np.stack(np.meshgrid(x, [0.0, H]), axis=2), paint)
 
 
-def shade(c: Canvas, background) -> None:
+@lru_cache(maxsize=2)
+def shade(background) -> tuple[np.ndarray, np.ndarray]:
   """Darkens the picture where the speed, the guidance and the clock stand."""
+  c = Canvas()
   t = np.linspace(0.0, 1.0, 14)
   paint = np.stack([rgba(background, 0.80 * (1.0 - t) ** 1.25)] * 2)
   for x in (t * 640.0, W - t * 640.0):
@@ -337,6 +404,7 @@ def shade(c: Canvas, background) -> None:
   t = np.linspace(0.0, 1.0, 9)
   c.grid(np.stack(np.meshgrid([0.0, W], t * 150.0), axis=2), rgba(background, np.stack([0.56 * (1.0 - t) ** 1.6] * 2, axis=1)))
   c.grid(np.stack(np.meshgrid([0.0, W], H - t * 84.0), axis=2), rgba(background, np.stack([0.5 * (1.0 - t) ** 1.3] * 2, axis=1)))
+  return np.concatenate(c.points), np.concatenate(c.colors)
 
 
 def turn_arrows(c: Canvas, view: View, road: ArRoad, distance: float, right: bool, phase: float, alpha: float) -> None:
@@ -381,23 +449,21 @@ def map_roads(c: Canvas, car: MAP.CarOnMap, roads: MAP.Roads) -> None:
   first = roads.first[near[roads.first] | near[roads.first + 1]]
   if not len(first):
     return
-  used = np.union1d(first, first + 1)
-  place = np.zeros(len(near), int)
-  place[used] = np.arange(len(used))
-  first = place[first]
-  ahead, right = ahead[used], right[used]
+  roads = MAP.part_of(roads, first)
+  first = roads.first
+  ahead, right = car.flat(roads.places)
   points, size, seen = on_map(ahead, right)
   # the road's own right-hand side as it looks there, a metre of it
   s, k = math.sin(car.heading), math.cos(car.heading)
-  nx, ny = roads.normals[used].T
+  nx, ny = roads.normals.T
   side = on_map(ahead + nx * s - ny * k, right + nx * k + ny * s)[0] - points
   side /= np.maximum(np.hypot(side[:, 0], side[:, 1]), 1e-6)[:, None]
-  half = roads.widths[used] * np.clip(size * 1.25, 0.35, 2.0) * 0.5
+  half = roads.widths * np.clip(size * 1.25, 0.35, 2.0) * 0.5
   across = np.stack([-half - 1.0, -half, half, half + 1.0], axis=1)
   grid = points[:, None, :] + side[:, None, :] * across[:, :, None]
-  light = roads.lights[used][:, None]
+  light = roads.lights[:, None]
   color = np.asarray(L3.BG[:3], float) + (np.asarray(MAP_ROAD, float) - L3.BG[:3]) * light   # mixed here, not by the GPU: no knots at the crossings
-  paint = np.empty((len(used), 4, 4))
+  paint = np.empty((len(points), 4, 4))
   paint[:, :, :3], paint[:, :, 3] = color[:, None, :], 255.0 * seen[:, None] * np.array([0.0, 1.0, 1.0, 0.0])
   c.strips(grid, paint, first)
 
@@ -412,13 +478,16 @@ def map_route(c: Canvas, car: MAP.CarOnMap, route: np.ndarray) -> None:
     c.stroke(points[:last], 11.0 * size, rgba(MAP_ROUTE, seen[:last]), glow=9.0 * size, glow_alpha=0.28)
 
 
-def map_car(c: Canvas) -> None:
+@lru_cache(maxsize=1)
+def map_car() -> tuple[np.ndarray, np.ndarray]:
+  c = Canvas()
   tip, right, notch, left = np.array([[0.0, -15.0], [11.0, 12.0], [0.0, 6.0], [-11.0, 12.0]]) * 1.35 * (1.0, 0.72) + (MAP_CX, MAP_CY)
   c.grid(np.array([[tip, right], [left, notch]]), np.full((2, 2, 4), 255.0))
   for a, b in ((tip, right), (right, notch), (notch, left), (left, tip)):     # its soft edge
     way = (b - a) / np.hypot(*(b - a))
     out = np.array([way[1], -way[0]]) * 1.2
     c.grid(np.array([[a, b], [a + out, b + out]]), np.array([[[255.0] * 4] * 2, [[255.0, 255.0, 255.0, 0.0]] * 2]))
+  return np.concatenate(c.points), np.concatenate(c.colors)
 
 
 class CameraPicture:
@@ -515,8 +584,11 @@ class ArView:
     self.last: float | None = None
     self.retry = self.broken = 0.0
     self.turn: tuple[float, float] | None = None   # how far the turn is by now, and as last told
-    self.car = MAP.CarOnMap()
+    self.car, self.near = MAP.CarOnMap(), MAP.Nearby()
+    self.ground: MAP.RoadMap | None = None       # what is known of the roads: longer than a video, which may have to be opened anew
+    self.shift: float | None = None              # of this computer's clock from the comma's
     self.map_shown = 0.0
+    self.guided = self.there = -math.inf         # when it last was so
     self.route = NO_ROUTE
 
   @property
@@ -538,13 +610,14 @@ class ArView:
     if wanted and self.video is None and AR.open_video is not None and clock >= self.retry:
       try:
         self.video = AR.open_video()
+        if self.ground is not None:
+          self.video.map = self.ground
       except OSError as exc:
         self.retry = clock + 5.0
         print(f"No camera picture: {exc!r}", flush=True)
-    elif not wanted and self.video is not None and self.shown <= 0.0:
+    elif not wanted and self.video is not None and self.shown <= 0.0 and self.map_shown <= 0.0:
       self.video.close()
-      self.video = self.frame = None
-      self.map_shown = 0.0
+      self.video = self.frame = self.ground = None
     frame = self.video.latest() if self.video is not None else None
     if state.ar is not None and (self.roads.last is None or state.ar.frame_id != self.roads.last.frame_id):
       self.roads.update(state.ar)
@@ -563,7 +636,7 @@ class ArView:
     if road is not None:
       self.rpy = road.rpy
     self._turn(state, dt)
-    self._map(state, clock, dt)
+    self._map(state, wanted, clock, dt)
     light = AR.alert_light(state.alert)
     has = self.road is not None
     self.ease.update(dt, road=road is not None, engaged=state.cruise_display_state == "engaged",
@@ -586,16 +659,23 @@ class ArView:
       return False
     return True
 
-  def _map(self, state, clock: float, dt: float) -> None:
-    """Shown while navigation guides, and only then."""
-    wanted = state.guiding or L2.guidance_visible(state.route_guidance)
-    roads = getattr(self.video, "map", None)
-    there = False
-    if roads is not None and self.frame is not None:
-      speed, yaw = (state.ar.speed, state.ar.yaw_rate) if state.ar is not None else (0.0, 0.0)
-      there = self.car.update(roads.at, self.frame.t, clock, speed, yaw) and roads.known(self.car.place)
+  def _map(self, state, wanted: bool, clock: float, dt: float) -> None:
+    """Shown while navigation guides, and only then. It goes by the clock and not by the pictures, so it stays when they do not come."""
+    if state.guiding or L2.guidance_visible(state.route_guidance):
+      self.guided = clock
+    self.ground = roads = getattr(self.video, "map", None) or self.ground
+    shift = getattr(self.video, "shift", None)
+    if shift is None and self.shift is None and self.frame is not None:
+      shift = self.frame.taken - self.frame.t
+    self.shift = self.shift if shift is None else shift
+    if roads is not None and self.shift is not None:
+      speed, yaw = (state.ar.speed, state.ar.yaw_rate if state.ar.yaw_known else None) if state.ar is not None else (state.speed_kph / 3.6, None)
       self.route = roads.route if clock - roads.route_at < ROUTE_STALE_S else NO_ROUTE
-    self.map_shown = min(1.0, self.map_shown + dt / FADE_S) if there and wanted else max(0.0, self.map_shown - dt / FADE_S)
+      if (self.car.update(roads.at, clock - self.shift, clock, -speed if RV.reversing(state) else speed, yaw, self.route)
+          and roads.known(self.car.place)):
+        self.there = clock
+    shown = wanted and clock - self.guided < GUIDED_S and clock - self.there < THERE_S
+    self.map_shown = min(1.0, self.map_shown + dt / FADE_S) if shown else max(0.0, self.map_shown - dt / FADE_S)
 
   def _turn(self, state, dt: float) -> None:
     """Navigation tells the distance in steps; the arrows stand still on the road in between."""
@@ -620,13 +700,17 @@ class ArView:
 class ArDrawMixin:
   ar_mode = False          # ClusterHudDisplayMode 4
 
+  @property
+  def ar_possible(self) -> bool:
+    return self.ar_mode and AR.open_video is not None
+
   def set_ar_mode(self, on: bool) -> None:
     self.ar_mode = bool(on)
 
   def _ar_begin(self, state) -> None:
     ar = self.__dict__.get("_ar")
     if ar is None:
-      if not self.ar_mode or AR.open_video is None:
+      if not self.ar_possible:
         return
       ar = self.__dict__["_ar"] = ArView()
     ar.update(state, self._l2_now(), self.ar_mode)
@@ -661,6 +745,7 @@ class ArDrawMixin:
     ar.picture.show(frame, lens, amount)
     close, crash, driver = ease["close"], ease["crash"], ease["driver"]
     if road is not None and (seen := ease["road"]) > 0.0:
+      canvas.at(amount * seen)
       base = mix(ICE, GREEN, ease["engaged"])
       stop, hot = road.stop_alpha, max(close, crash)
       near, far = mix(base, RED, crash), mix(mix(base, RED if stop > close else AMBER, max(close, stop)), RED, crash)
@@ -694,38 +779,53 @@ class ArDrawMixin:
         if "right" in icon or "left" in icon:
           near = float(smoothstep((TURN_FROM_M - ar.turn[0]) / 15.0))
           turn_arrows(canvas, lens, road, ar.turn[0], "right" in icon, now * 0.83 % 1.0, near * view.nav * (1.0 - crash))
-      canvas.draw(amount * seen)
-    shade(canvas, L3.BG)
-    canvas.draw(amount)
+    canvas.at(amount)
+    canvas.add(shade(L3.BG))
     if (lost := 1.0 - ar.on_road) > 0.0:   # no road to show a car beside us on: the lights of the custom cluster do
+      canvas.draw()
       self._l3_bsd(state, replace(view, bsd_left=view.bsd_left * lost * amount, bsd_right=view.bsd_right * lost * amount))
-    self._ar_map(ar, amount)
+    self._ar_map()
+    canvas.at(amount)
     if crash > 0.0:
       side_light(canvas, RED, crash * (0.62 + 0.26 * pulse))
     if driver > 0.0:
       side_light(canvas, ORANGE, driver * (0.44 + 0.20 * pulse))
-    canvas.draw(amount)
+    canvas.draw()
 
   def _ar_map_amount(self) -> float:
     ar = self.__dict__.get("_ar")
-    return float(smoothstep(ar.map_shown)) * float(smoothstep(ar.shown)) if ar is not None else 0.0
+    return float(smoothstep(ar.map_shown)) * ar.over if ar is not None and ar.car.place is not None else 0.0
 
-  def _ar_map(self, ar: ArView, amount: float) -> None:
+  def _ar_glow(self, *glow) -> bool:
+    """Draws an _l3_radial while the camera's picture is there, which leaves no time to do it a triangle at a time."""
+    if self._ar_amount() <= 0.0:
+      return False
+    canvas = self.__dict__["_ar"].canvas
+    canvas.at(1.0)
+    canvas.glow(*glow)
+    canvas.draw()
+    return True
+
+  def _ar_map_alone(self) -> None:
+    """While there is no picture."""
+    self._ar_map()
+    if (ar := self.__dict__.get("_ar")) is not None:
+      ar.canvas.draw()
+
+  def _ar_map(self) -> None:
     """The roads around on a dark ground without an edge. The row of fuel, temperature and time over it is drawn later."""
-    shown = float(smoothstep(ar.map_shown))
-    if shown <= 0.0 or ar.car.place is None:
+    alpha = self._ar_map_amount()
+    if alpha <= 0.0:
       return
-    dark, alpha = L3.BG[:3], amount * shown
-    self._l3_radial(MAP_CX, MAP_CY - 50.0, 430.0, 340.0, [(0.0, (*dark, 225)), (0.5, (*dark, 190)), (1.0, (*dark, 0))], 0.0, 360.0, alpha)
-    canvas, roads = ar.canvas, ar.video.map if ar.video is not None else None
-    if roads is None:
-      return
-    map_roads(canvas, ar.car, roads.roads)
+    ar, dark = self.__dict__["_ar"], L3.BG[:3]
+    canvas = ar.canvas
+    canvas.at(alpha)
+    canvas.glow(MAP_CX, MAP_CY - 50.0, 430.0, 340.0, [(0.0, (*dark, 225)), (0.5, (*dark, 190)), (1.0, (*dark, 0))])
+    if ar.ground is not None:
+      map_roads(canvas, ar.car, ar.near.find(ar.car, ar.ground.roads))
     map_route(canvas, ar.car, ar.route)
-    canvas.draw(alpha)
-    self._l3_radial(MAP_CX, MAP_CY, 40.0, 29.0, [(0.0, (*MAP_ROUTE, 120)), (1.0, (*MAP_ROUTE, 0))], 0.0, 360.0, alpha)
-    map_car(canvas)
-    canvas.draw(alpha)
+    canvas.glow(MAP_CX, MAP_CY, 40.0, 29.0, [(0.0, (*MAP_ROUTE, 120)), (1.0, (*MAP_ROUTE, 0))])
+    canvas.add(map_car())
 
   def _ar_music(self, state, view, song, small: float) -> None:
     """The song on its way from its own place to one line under the map (small 1)."""
@@ -776,6 +876,7 @@ class ArDrawMixin:
     crash, driver = ease["crash"], ease["driver"]
     warn = max(crash, driver)
     self._l3_engage_light(replace(view, engage=view.engage * (1.0 - warn * amount)))
+    canvas.at(amount)
     if warn > 0.0:
       y = np.linspace(0.0, 1.0, 5)
       paint = rgba(mix(ORANGE, RED, crash), np.stack([warn * (0.38 + 0.2 * pulse) * y ** 1.3] * 2, axis=1))
@@ -786,7 +887,7 @@ class ArDrawMixin:
         across = 0.6 * smoothstep((x - 230.0) / 260.0) * (1.0 - 0.45 * smoothstep((x - 420.0) / 540.0))
         paint = rgba(mix(ORANGE, RED, ease[f"{name}_danger"]), alpha * across[None, :] * (y ** 1.4)[:, None])
         canvas.grid(np.stack(np.meshgrid(W * 0.5 + q * x, H - 92.0 + 92.0 * y), axis=2), paint)
-    canvas.draw(amount)
+    canvas.draw()
     for cx, y, metres, size, color, alpha in getattr(ar, "marks", ()):
       self._ar_distance(cx, y, metres, size, color, alpha * amount, H - 22.0 + (L3.ROUTE_Y - 6.0 - H) * view.nav)
 

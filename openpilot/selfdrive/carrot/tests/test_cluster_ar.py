@@ -330,7 +330,7 @@ def test_the_messages_are_read_only_in_that_mode(monkeypatch):
 # --- drawn --------------------------------------------------------------------------------------------------------------------
 class Video:
   def __init__(self):
-    self.frame, self.closed, self.map = None, False, MAP.RoadMap()
+    self.frame, self.closed, self.map, self.shift = None, False, MAP.RoadMap(), None
 
   def latest(self):
     return self.frame
@@ -504,16 +504,74 @@ def test_without_a_position_it_goes_on_for_a_while():
   for n in range(500):                              # a tunnel that bends to the right by 45 degrees
     assert car.update(here, n * 0.05, n * 0.05, 20.0, math.radians(45.0) / 25.0)
   assert (car.place - PLACE)[0] / METRE > 300.0 and math.degrees(car.heading) == pytest.approx(135.0, abs=3.0)
-  assert not car.update(here, 31.0, 31.0, 20.0, 0.0)
+  assert not car.update(here, 61.0, 61.0, 20.0, 0.0)
   assert car.update(replace(here, t=40.0, arrived=40.0), 40.0, 40.0, 20.0, 0.0) and np.allclose(car.place, PLACE)
+
+
+def test_without_its_turning_nobody_knows_where_it_heads():
+  car, here = MAP.CarOnMap(), MAP.Here(0.0, tuple(PLACE), LATITUDE, 90.0, 20.0, 0.0)
+  went = [car.update(here, n * 0.05, n * 0.05, 10.0, None if 20 < n < 48 else 0.0) for n in range(60)]
+  assert all(went)                                             # for a moment it is taken to go straight on
+  went = [car.update(here, n * 0.05, n * 0.05, 10.0, None if n < 145 else 0.0) for n in range(60, 200)]
+  assert all(went[:39]) and not any(went[41:])                 # the turn that it missed is not made good
+  assert not car.update(replace(here, t=10.0, speed=1.0, arrived=10.0), 10.0, 10.0, 1.0, 0.0)
+  assert car.update(replace(here, t=10.1, bearing=0.0, arrived=10.1), 10.1, 10.1, 10.0, 0.0) and car.heading == pytest.approx(0.0, abs=0.01)
+  for n in range(400):                                         # with a position every second it is there all the time, in a bend too
+    t = 10.15 + n * 0.05
+    bearing = 10.0 * max(0, int(t - 0.7) - 10)
+    assert car.update(replace(here, t=max(10.1, float(int(t - 0.7))), bearing=bearing, arrived=t), t, t, 10.0, None)
+    assert abs(math.remainder(math.degrees(car.heading) - bearing, 360.0)) < 12.0
+  here = replace(here, t=t, arrived=t)
+  assert all(car.update(here, t + n * 0.05, t + n * 0.05, 0.0, None) for n in range(400))      # it stands
+
+
+def test_the_map_begins_where_the_car_is_by_now():
+  """At 90 km/h, with positions every second and 0.7 s late: it stood 18 m back from the second one on."""
+  car, track, here = MAP.CarOnMap(), [], None
+  for n in range(150):
+    t = n / 30.0
+    if n % 30 == 0:
+      here = MAP.Here(t - 0.7, tuple(PLACE + np.array([25.0 * (t - 0.7), 0.0]) * METRE), LATITUDE, 90.0, 25.0, t)
+    assert car.update(here, t, t, 25.0, 0.0)
+    track.append((car.place - PLACE)[0] / METRE - 25.0 * t)
+  assert np.abs(track).max() < 0.5
+
+
+def test_a_late_position_does_not_shorten_the_time_without_its_turning():
+  car, here, shown = MAP.CarOnMap(), MAP.Here(0.0, tuple(PLACE), LATITUDE, 90.0, 10.0, 0.0), []
+  for n in range(120):
+    t = n * 0.05
+    if n == 44:
+      here = replace(here, t=1.5, arrived=t)
+    shown.append(car.update(here, t, t, 10.0, None if 1.0 < t < 3.95 else 0.0))
+  assert all(shown[:60]) and not any(shown[80:])
+
+
+def test_a_position_from_before_its_turning_was_missed_does_not_tell_where_it_heads():
+  car, here = MAP.CarOnMap(), MAP.Here(0.0, tuple(PLACE), LATITUDE, 90.0, 10.0, 0.0)
+  for n in range(120):
+    t = n * 0.05
+    if t == 3.0:
+      here = replace(here, t=1.9, arrived=t)
+    shown = car.update(here, t, t, 10.0, None if 2.0 < t < 4.1 else 0.0)
+  assert not shown
+
+
+def test_a_message_without_the_turning_says_so():
+  view = [SimpleNamespace(x=XS, y=0 * XS, z=0 * XS) for _ in range(4)]
+  model = SimpleNamespace(position=view[0], laneLines=view, laneLineProbs=[1.0] * 4, frameId=1, timestampEof=10**9)
+  calibration, odometry = SimpleNamespace(rpyCalib=[0.0] * 3, height=[1.3]), SimpleNamespace(trans=[10.0, 0.0, 0.0], rot=[0.0, 0.0, 0.1])
+  told, not_told = (AR.read_input(model, None, calibration, one, None, 10.0) for one in (odometry, None))
+  assert (told.yaw_rate, told.yaw_known) == (0.1, True) and (not_told.yaw_rate, not_told.yaw_known) == (0.0, False)
 
 
 def test_after_a_gap_without_a_position_it_does_not_go_back_to_the_last():
   car, here = MAP.CarOnMap(), MAP.Here(0.0, tuple(PLACE), LATITUDE, 90.0, 20.0, 0.0)
   for n in range(200):
     assert car.update(here, n * 0.05, n * 0.05, 20.0, 0.0)
-  assert not car.update(here, 12.0, 12.0, 20.0, 0.0) and not car.update(here, 12.05, 12.05, 20.0, 0.0)
-  assert car.update(replace(here, t=12.1, arrived=12.1001), 12.1, 12.1, 20.0, 0.0)   # it came while this frame was made
+  assert car.update(here, 12.0, 12.0, 20.0, 0.0) and (car.place - PLACE)[0] / METRE == pytest.approx(240.0, abs=8.0)   # held up for 2 s
+  assert not car.update(here, 16.0, 16.0, 20.0, 0.0) and not car.update(here, 16.05, 16.05, 20.0, 0.0)
+  assert car.update(replace(here, t=16.1, arrived=16.1001), 16.1, 16.1, 20.0, 0.0)   # it came while this frame was made
 
 
 def test_a_reader_that_has_ended_is_made_anew(monkeypatch):
@@ -576,6 +634,7 @@ def test_the_map_leaves_the_row_over_it_clear(screen):
   assert bright.sum() > 300 and withit[36:76, 1470:1840].min(axis=2)[bright].min() > 185       # the edges of the letters lie over a road
   assert np.abs(withit - plain)[:, :1200].max() <= 1                              # nothing else moves
   videos[0].map.at = replace(videos[0].map.at, arrived=time.monotonic() - MAP.HOLD_S)
+  renderer.__dict__["_ar"].there -= 10.0
   assert np.abs(draw(state, 20, show=1) - plain).max() <= 1
 
 
@@ -677,42 +736,158 @@ def test_more_than_one_buffer_of_triangles_is_drawn_to_the_last(screen):
   assert rl.is_window_ready()
 
 
-def test_an_old_way_is_not_shown():
+def map_view():
   import cluster_ar_draw as D
-  road_map = MAP.RoadMap()
   view = D.ArView()
-  view.video, view.frame = SimpleNamespace(map=road_map), AR.Picture(1, 100.0, (1344, 760), (), (), taken=0.0)
+  view.video = SimpleNamespace(map=MAP.RoadMap(), shift=0.0)
+  return view, view.video.map
+
+
+def driving(guiding=True, guidance=GUIDING, **more):
+  return base_state(speed_kph=36.0, ar=seen(1, speed=10.0), guiding=guiding, route_guidance=guidance, **more)
+
+
+def test_an_old_way_is_not_shown():
+  view, road_map = map_view()
   put_map(road_map)
   now = time.monotonic()
-  state = SimpleNamespace(ar=seen(1), guiding=True, route_guidance=GUIDING)
-  view._map(state, now, 0.05)
+  road_map.here(now, tuple(PLACE), LATITUDE, 0.0, 10.0, now)
+  view._map(driving(), True, now, 0.05)
   assert len(view.route) == 3
-  road_map.here(101.0, tuple(PLACE), LATITUDE, 0.0, 10.0, now + 8.0)
-  view.frame = replace(view.frame, t=101.0)
-  view._map(state, now + 8.0, 0.05)
+  road_map.here(now + 8.0, tuple(PLACE), LATITUDE, 0.0, 10.0, now + 8.0)
+  view._map(driving(), True, now + 8.0, 0.05)
   assert not len(view.route) and view.map_shown > 0.0
 
 
 def test_the_map_is_there_while_navigation_guides_and_only_then():
-  import cluster_ar_draw as D
-  road_map, view = MAP.RoadMap(), D.ArView()
-  view.video, view.frame = SimpleNamespace(map=road_map), AR.Picture(1, 100.0, (1344, 760), (), (), taken=0.0)
+  view, road_map = map_view()
   put_map(road_map)
   now = time.monotonic()
 
-  def drive(seconds, guiding, guidance=None):
+  def drive(seconds, guiding, guidance=None, wanted=True):
     nonlocal now
     least = view.map_shown
     for _ in range(round(seconds * 20)):
       now += 0.05
-      road_map.here(100.0, tuple(PLACE), LATITUDE, 0.0, 10.0, now)
-      view._map(SimpleNamespace(ar=None, guiding=guiding, route_guidance=guidance), now, 0.05)
+      road_map.here(now, tuple(PLACE), LATITUDE, 0.0, 10.0, now)
+      view._map(driving(guiding, guidance), wanted, now, 0.05)
       least = min(least, view.map_shown)
     return least, view.map_shown
   assert drive(3.0, False) == (0.0, 0.0)
   assert drive(1.0, True, GUIDING)[1] == 1.0
   assert drive(1.3, True) == (1.0, 1.0)            # in the middle of a turn
-  assert drive(0.6, False)[1] == 0.0
+  assert drive(2.5, False) == (1.0, 1.0)           # the app says nothing for a moment
+  assert drive(1.2, False)[1] == 0.0
+  assert drive(1.0, True)[1] == 1.0
+  assert drive(0.6, True, wanted=False)[1] == 0.0  # another mode
+
+
+def test_the_map_stays_without_pictures_and_without_a_position():
+  """The friend's drive of 2026-12-26: it went and came back whenever the camera's pictures were held up."""
+  view, road_map = map_view()
+  put_map(road_map)
+  now = time.monotonic()
+  road_map.here(now, tuple(PLACE), LATITUDE, 0.0, 10.0, now)
+  for n in range(600):                    # 30 s and 300 m, no picture at all, positions for the first 5 s only
+    if n < 100 and n % 20 == 0:
+      road_map.here(now, tuple(PLACE + np.array([0.0, -0.5 * n]) * METRE), LATITUDE, 0.0, 10.0, now)
+    road_map.route_at = now
+    view._map(driving(), True, now, 0.05)
+    now += 0.05
+    assert n < 12 or view.map_shown == 1.0
+  assert view.frame is None and (PLACE - view.car.place)[1] / METRE == pytest.approx(300.0, abs=15.0)
+  road = view.ground
+  view.video = SimpleNamespace(map=MAP.RoadMap(), shift=0.0, latest=lambda: None, close=lambda: None, failed=True)   # its reader ends
+  view.video.map = road
+  view.last = 0.0
+  view.update(driving(), 0.05, True)
+  assert view.video is None and view.map_shown == 1.0 and view.ground is road
+
+
+# --- the car on the map ----------------------------------------------------------------------------------------------------------
+def drive_on_map(turns, speed, bearing_late=1.0, every=1.0, late=0.7, noise=0.0, route=None, start_bearing=None):
+  """A car over (seconds, degrees per second) with positions as a phone gives them: once a second, late, the bearing older still.
+  Returns for every picture the error of the heading, the slip sideways as an angle, and how far it is from where it is."""
+  rng, dt = np.random.default_rng(1), 1.0 / 30.0
+  rates = np.concatenate([np.full(round(s / dt), math.radians(r)) for s, r in turns])
+  speeds = np.asarray([speed(n * dt) for n in range(len(rates))])
+  headings = np.cumsum(rates) * dt
+  places = np.cumsum(np.stack([np.sin(headings), -np.cos(headings)], axis=1) * speeds[:, None] * dt, axis=0) * METRE + PLACE
+  car, here, out, last = MAP.CarOnMap(), None, [], None
+  back = lambda n, s: max(0, n - round(s / dt))  # noqa: E731
+  for n in range(len(rates)):
+    t = n * dt
+    if n % round(every / dt) == 0:
+      at = back(n, late)
+      bearing = math.degrees(headings[back(at, bearing_late)]) if start_bearing is None or speeds[at] > 1.0 else start_bearing
+      here = MAP.Here(at * dt, tuple(places[at] + rng.normal(0.0, noise, 2) * METRE), LATITUDE, bearing % 360.0, float(speeds[at]), t)
+    assert car.update(here, t, t, float(speeds[n]), float(rates[n]), route)
+    slip = 0.0
+    if last is not None and speeds[n] > 1.0:
+      went = (car.place - last) / METRE
+      ahead, right = went @ (math.sin(car.heading), -math.cos(car.heading)), went @ (math.cos(car.heading), math.sin(car.heading))
+      slip = math.degrees(math.atan2(abs(right), max(1e-6, abs(ahead))))
+    last = car.place
+    out.append((math.degrees(abs((car.heading - headings[n] + math.pi) % (2.0 * math.pi) - math.pi)), slip,
+                float(np.hypot(*(car.place - places[n]))) / METRE))
+  return np.array(out)
+
+
+def test_the_map_turns_with_the_car_and_does_not_slide():
+  """A crossing at 25 km/h with a phone's position. Going by its bearing, the map lagged 60 degrees behind and slid sideways."""
+  error, slip, away = drive_on_map([(20, 0), (5, 18), (15, 0), (5, -18), (15, 0)], lambda t: 7.0, noise=2.0)[90:].T
+  assert error.max() < 6.0 and slip.max() < 12.0 and away.max() < 8.0
+
+
+def test_the_map_stands_while_the_car_stands():
+  noisy = drive_on_map([(20, 0), (20, 0)], lambda t: 10.0 if t < 10.0 else 0.0, noise=4.0)
+  car, here = MAP.CarOnMap(), MAP.Here(0.0, tuple(PLACE), LATITUDE, 30.0, 0.0, 0.0)
+  assert noisy[-600:, 2].max() < 8.0 and np.ptp(noisy[-540:, 2]) < 0.01
+  car.update(here, 0.0, 0.0, 0.0, 0.0)
+  for n in range(1, 200):                 # its bearing goes round while it stands
+    car.update(replace(here, t=n * 0.1, bearing=(30.0 + 47.0 * n) % 360.0, arrived=n * 0.1), n * 0.1, n * 0.1, 0.0, 0.0)
+  assert math.degrees(car.heading) == pytest.approx(30.0, abs=0.1)
+
+
+def test_a_wrong_bearing_at_the_start_is_gone_once_it_drives():
+  error = drive_on_map([(30, 0)], lambda t: min(8.0, max(0.0, t - 5.0) * 1.5), start_bearing=170.0)[:, 0]
+  assert error[:30].min() > 160.0 and error[round(9.5 * 30):].max() < 3.0
+
+
+def test_before_it_drives_the_map_lies_along_the_route():
+  way = PLACE + np.array([(0, 100), (0, -300)]) * METRE
+  error = drive_on_map([(10, 0)], lambda t: 0.0, start_bearing=170.0, route=way)[:, 0]
+  assert error[-1] < 1.0
+
+
+def test_the_car_is_on_its_route_and_not_beside_it():
+  way = PLACE + np.array([(0, 100), (0, -900)]) * METRE
+  car = MAP.CarOnMap()
+  for n in range(1200):                   # 9 m beside it all the time
+    t = n * 0.05
+    here = MAP.Here(t, tuple(PLACE + np.array([9.0, -15.0 * t]) * METRE), LATITUDE, 0.0, 15.0, t)
+    car.update(here, t, t, 15.0, 0.0, way)
+  assert abs((car.place - PLACE)[0] / METRE) < 1.0
+  car = MAP.CarOnMap()
+  for n in range(400):                    # and another road that crosses it is not its route
+    t = n * 0.05
+    here = MAP.Here(t, tuple(PLACE + np.array([15.0 * (t - 10.0), -200.0]) * METRE), LATITUDE, 90.0, 15.0, t)
+    car.update(here, t, t, 15.0, 0.0, way)
+    assert abs((car.place - PLACE)[1] / METRE + 200.0) < 0.5
+
+
+def test_far_off_for_a_while_it_goes_there_at_once():
+  car = MAP.CarOnMap()
+  for n in range(600):
+    t = n * 0.05
+    away = 300.0 if t >= 15.0 else 60.0 if 9.95 < t < 10.4 else 0.0      # half a second of nonsense, then really elsewhere
+    here = MAP.Here(t, tuple(PLACE + np.array([away, -15.0 * t]) * METRE), LATITUDE, 0.0, 15.0, t)
+    assert car.update(here, t, t, 15.0, 0.0)
+    right = (car.place - PLACE)[0] / METRE
+    if t < 15.0:
+      assert right < 2.0
+    elif t > 16.5:
+      assert right == pytest.approx(300.0, abs=2.0)
 
 
 def test_a_route_is_told_by_its_length():
@@ -736,6 +911,8 @@ def test_the_map_through_the_other_screens(screen):
   assert renderer._ar_map_amount() == 1.0
   for changes in ({"gear_text": "R"}, {"phone_media": None}, {"ar": None}, {"route_guidance": None}, {}):
     draw(replace(state, **changes), 25, show=1)
+  renderer.__dict__["_ar"].car.reset()
+  renderer.__dict__["_ar"].there -= 10.0
   videos[0].map.here(100.0, (100.5, 100.5), LATITUDE, 0.0, 10.0, time.monotonic())   # no tile of it yet
   draw(state, 20, show=1)
   assert renderer._ar_map_amount() == 0.0
