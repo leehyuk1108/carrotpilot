@@ -292,6 +292,22 @@ body[data-page="carrot"] #driveHudCard.is-vision-hud-suppressed {
   display: none !important;
 }
 
+/* Remote access pages (js/pages/remote_mode.js): the views cannot be started there. */
+.carrot-remote-access .vision-start-overlay > :not(.vision-start-overlay__remote) {
+  display: none !important;
+}
+
+.vision-start-overlay__remote {
+  max-width: min(28rem, 86%);
+  margin: 0;
+  color: #fff;
+  font-size: 14px;
+  line-height: 1.5;
+  text-align: center;
+  text-wrap: balance;
+  word-break: keep-all;
+}
+
 .vision-start-overlay__message {
   position: absolute;
   top: 50%;

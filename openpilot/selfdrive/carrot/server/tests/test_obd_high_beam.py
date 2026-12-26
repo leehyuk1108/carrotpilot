@@ -109,9 +109,7 @@ def test_paths_match_obd_control(monkeypatch):
 
 def test_remote_tunnel_may_press_and_turn_it_on():
   from openpilot.selfdrive.carrot.server import remote_gate
-  assert remote_gate.REMOTE_ROUTES[("POST", "/api/obd/high_beam")] == remote_gate.WRITE   # session + exact Origin
-  assert ("GET", "/api/obd/high_beam") not in remote_gate.REMOTE_ROUTES
-  assert "ObdHighBeamButton" not in remote_gate.REMOTE_DENY_WRITE_PARAMS
+  assert "/api/obd/high_beam" not in remote_gate.REMOTE_BLOCKED   # session + exact Origin
 
 
 
@@ -207,8 +205,7 @@ def test_lamp_bad_writes_are_refused(lamp, headers, data, code):
 
 def test_remote_tunnel_may_switch_the_held_high_beam():
   from openpilot.selfdrive.carrot.server import remote_gate
-  assert remote_gate.REMOTE_ROUTES[("GET", "/api/obd/high_beam/lamp")] == remote_gate.READ
-  assert remote_gate.REMOTE_ROUTES[("POST", "/api/obd/high_beam/lamp")] == remote_gate.WRITE
+  assert "/api/obd/high_beam/lamp" not in remote_gate.REMOTE_BLOCKED
 
 
 def test_lamp_on_needs_a_connected_dongle_but_off_goes_through(lamp, tmp_path):

@@ -73,7 +73,7 @@ def test_other_requests_are_not_logged(monkeypatch, capsys):
 def test_every_remote_window_button_is_covered():
   from openpilot.selfdrive.carrot.server import remote_gate
   for path in press_log.PRESS_PATHS:
-    assert ("POST", path) in remote_gate.REMOTE_ROUTES
+    assert path not in remote_gate.REMOTE_BLOCKED
 
 
 def test_a_body_the_handler_did_not_read_is_never_awaited(monkeypatch, capsys):

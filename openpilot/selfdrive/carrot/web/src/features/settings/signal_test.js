@@ -7,7 +7,7 @@ const text = {
     unavailable: "연결 안 됨", old: "펌웨어가 낮음", running: "켜는 중", ok: "성공", failed: "실패", skipped: "시험 안 함",
     hint: "누르면 바깥 깜빡이와 계기판이 같이 네 번 깜빡여요.", needBoth: "두 기기를 모두 연결하면 시험할 수 있어요.", needObd: "위에서 OBD 스캐너를 등록하면 시험할 수 있어요.",
     needBoard: "위에서 ESP32 보드를 연결하면 시험할 수 있어요.", needControl: "위의 'OBD 제어 켜기'를 켜면 시험할 수 있어요.",
-    needIgnition: "시동을 켜고 P에 두면 시험할 수 있어요.", needWait: "기기 상태를 확인하고 있어요.", local: "콤마의 로컬 당근웹에서 시험할 수 있어요.",
+    needIgnition: "시동을 켜고 P에 두면 시험할 수 있어요.", needWait: "기기 상태를 확인하고 있어요.",
     car: "GM 차에서만 사용할 수 있어요.", testing: "같이 켜고 있어요. 동글을 새로 연결하면 20초쯤 걸릴 수 있어요…",
     linked: "연동 성공! 차가 두 신호를 모두 받았어요. 바깥과 계기판이 같은 박자로 깜빡였는지 눈으로도 확인해 주세요.", error: "연결을 확인하고 다시 눌러 주세요.",
     obd_off: "OBD 제어가 꺼져 있어요. 위의 'OBD 제어 켜기'를 켜고 다시 눌러 주세요.", obd_unregistered: "OBD 스캐너가 등록되지 않았어요. 위에서 먼저 등록하세요.",
@@ -27,7 +27,7 @@ const text = {
     needBoard: "Connect the ESP32 board above to run this test.",
     needControl: "Turn on 'OBD control' above to run this test.",
     needIgnition: "Turn the ignition on and shift to Park to run this test.", needWait: "Checking the devices.",
-    local: "Run this test in the local Carrot web interface.", car: "Only available on a GM car.",
+    car: "Only available on a GM car.",
     testing: "Flashing both. Connecting the dongle first can take about 20 seconds…",
     linked: "Linked! The car took both signals. Check with your own eyes that the lamps and the cluster flashed in step.",
     error: "Check your connection and try again.", obd_off: "OBD control is off. Turn it on above and try again.",
@@ -48,7 +48,7 @@ const text = {
     old: "固件过旧", running: "正在点亮", ok: "成功", failed: "失败", skipped: "未测试", hint: "点按后车外转向灯和仪表会一起闪四次。",
     needBoth: "连接两个设备后即可测试。", needObd: "请先在上方注册 OBD 扫描仪。", needBoard: "请先在上方连接 ESP32 板。",
     needControl: "请先打开上方的“启用 OBD 控制”。", needIgnition: "启动车辆并挂入 P 挡后即可测试。", needWait: "正在确认设备状态。",
-    local: "请在本地 Carrot 网页测试。", car: "仅适用于 GM 车型。", testing: "正在同时点亮。若需重新连接适配器，可能需要约 20 秒…",
+    car: "仅适用于 GM 车型。", testing: "正在同时点亮。若需重新连接适配器，可能需要约 20 秒…",
     linked: "联动成功！车辆已接收两个信号。请再目视确认车外转向灯与仪表是否同步闪烁。", error: "请检查连接并重试。", obd_off: "OBD 控制已关闭，请在上方打开后再试。",
     obd_unregistered: "尚未注册 OBD 扫描仪，请先在上方注册。", no_dongle: "无法连接 OBD 适配器，未能点亮转向灯。请检查适配器电源及其他应用的连接。",
     not_parked: "请停车并挂入 P 挡后再试。", driver: "转向拨杆或双闪已打开，请关闭后再试。", lamps_busy: "comma 正在使用其他车灯，请稍后再试。",
@@ -87,10 +87,9 @@ function boardState(board, loaded) {
 
 /** The card from what the two panels above know and how the last press went: a state for each device, the line under the
  * buttons ({key, tone}) and whether the buttons can be pressed. */
-export function signalTestView({ obd = null, board = null, obdLoaded = false, boardLoaded = false, running = false, result = "", remote = false } = {}) {
+export function signalTestView({ obd = null, board = null, obdLoaded = false, boardLoaded = false, running = false, result = "" } = {}) {
   let outside = obdState(obd, obdLoaded), inside = boardState(board, boardLoaded);
   const idle = (key) => ({ outside, inside, line: { key, tone: "" }, enabled: false, linked: false });
-  if (remote) return { ...idle("local"), outside: "", inside: "" };
   if (running) return { outside: "running", inside: "running", line: { key: "testing", tone: "busy" }, enabled: false, linked: false };
   if ((obd && !obd.supported) || (board && !board.supported)) return { ...idle("car"), outside: "", inside: "" };
   let need = "";
@@ -117,7 +116,6 @@ async function request(side) {
       method: "POST", cache: "no-store", signal: controller.signal,
       headers: { "Content-Type": "application/json" }, body: JSON.stringify({ side }),
     });
-    if (response.status === 403) return "local";
     const data = await response.json();
     return response.ok && data.ok ? "linked" : data.error || "error";
   } catch {
@@ -174,7 +172,7 @@ export function mountSignalTest(parent, language) {
   root.append(pair, sides, line);
   parent.append(root);
 
-  const now = { remote: Boolean(globalThis.__CARROT_BOOTSTRAP__?.remoteAccess), running: false, result: "" };
+  const now = { running: false, result: "" };
 
   function render() {
     const view = signalTestView(now);

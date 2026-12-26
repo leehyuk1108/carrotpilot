@@ -7,7 +7,7 @@ holds it lit in every CPID 02 frame until switched off; switching it on needs th
 master switch), the car on and the dongle connected (so it never lights by itself later), switching off always goes through. Every switch-on also leaves
 its time in HB_LAMP_PATH, so obd_control sees an off-and-on quicker than its settings read (after the BCM refused it). The press carries time.monotonic(), the clock obd_control
 reads on the same device, so a press it cannot start within 2 s is dropped there. The remote tunnel lets it through
-too (remote_gate.REMOTE_ROUTES, session + exact Origin).
+too (remote_gate, session + exact Origin).
 """
 from __future__ import annotations
 

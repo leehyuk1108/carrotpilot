@@ -47,9 +47,6 @@ window.CarrotReplayClient = (() => {
   }
 
   async function fetchSource(segment, signal) {
-    if (typeof CARROT_REMOTE_ACCESS !== "undefined" && CARROT_REMOTE_ACCESS) {
-      throw new Error(typeof CARROT_REMOTE_REPLAY_TEXT === "string" ? CARROT_REMOTE_REPLAY_TEXT : "원격 접속에서는 리플레이를 볼 수 없습니다.");
-    }
     const response = await fetch(`/api/dashcam/replay-source/${encodeURIComponent(segment)}`, {
       cache: "no-store",
       signal,

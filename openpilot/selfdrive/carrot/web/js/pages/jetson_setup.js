@@ -210,7 +210,7 @@ function jetsonUpdateView(value, acting, failure) {
 
 /* Why this page got no answer. The section says so: hidden, its owner would never find out how to set up a first Jetson. */
 function jetsonSetupBlocked(error) {
-  if (error?.status === 403) return typeof CARROT_REMOTE_ACCESS !== "undefined" && CARROT_REMOTE_ACCESS ? "remote" : "address";
+  if (error?.status === 403) return "address";
   if (error?.status === 404) return "restart";  // Updated, but the server from before the update still runs.
   return jetsonSetup.value ? "" : "answer";
 }
@@ -435,7 +435,7 @@ async function refreshJetsonSetup() {
     refreshJetsonSetup();
     return;
   }
-  if (["remote", "address"].includes(jetsonSetup.blocked)) return;  // The address of this page does not change.
+  if (jetsonSetup.blocked === "address") return;  // The address of this page does not change.
   jetsonSetup.timer = setTimeout(refreshJetsonSetup, jetsonSetupDelay());
   const { value, checked, blocked } = jetsonSetup;
   if (value?.paired && !value.asleep && !blocked && !checked && !value.seen?.fresh && value.update?.state !== "running") {

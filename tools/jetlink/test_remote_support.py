@@ -320,7 +320,7 @@ def test_jetson_check_uses_pinned_usb_first(monkeypatch):
 
 
 def request(peer='192.168.0.2', host='192.168.0.10:7000', local='192.168.0.10', port=7000, **headers):
-  return SimpleNamespace(remote=peer, host=host, scheme='http', headers=headers,
+  return SimpleNamespace(remote=peer, host=host, scheme='http', headers=headers, get={}.get,
     transport=SimpleNamespace(get_extra_info=lambda key: (local, port)))
 
 

@@ -289,10 +289,9 @@ test("a comma that never had a Jetson or its files offers to make the SSD", asyn
 });
 
 test("a page that gets no answer keeps the section and says why", async () => {
-  const cases = [["address", 403, false], ["remote", 403, true], ["restart", 404, false], ["answer", 503, false], ["answer", undefined, false]];
-  for (const [reason, status, remote] of cases) {
+  const cases = [["address", 403], ["restart", 404], ["answer", 503], ["answer", undefined]];
+  for (const [reason, status] of cases) {
     const { context, element, log, words, settle } = page({ replies: [Object.assign(new Error("no"), { status })] });
-    context.CARROT_REMOTE_ACCESS = remote;
     await settle();
     assert.equal(element("jetsonSetup").hidden, false, reason);
     assert.equal(element("btnJetsonUpdate").hidden, true, reason);

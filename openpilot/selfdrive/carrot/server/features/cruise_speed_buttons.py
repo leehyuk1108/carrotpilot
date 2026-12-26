@@ -14,7 +14,7 @@ is numbered no higher than one the page already sent, or that was made before th
 previous server may already have passed on) is refused, so the set speed never moves seconds after the tap, twice for
 one tap, or from a press the driver already followed with another. The journal entry keeps press_mono: VCruiseCarrot
 drops a press made before the current engagement began. GET answers {"mono"}, the device clock the page estimates press
-times on. Both routes work through the remote tunnel too (remote_gate.REMOTE_ROUTES), like the lane-change buttons.
+times on. Both routes work through the remote tunnel too (remote_gate), like the lane-change buttons.
 """
 from __future__ import annotations
 

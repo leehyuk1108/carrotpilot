@@ -46,6 +46,8 @@ def reply(payload, status=200):
 
 
 def same_origin(request):
+  if request.get('carrot_remote_session'):  # The gate has checked it (remote_gate.py); behind the tunnel the scheme is http.
+    return
   origin = request.headers.get('Origin')
   if request.headers.get('Sec-Fetch-Site', 'same-origin') not in ('same-origin', 'none'):
     raise web.HTTPForbidden(text='same-origin requests only')

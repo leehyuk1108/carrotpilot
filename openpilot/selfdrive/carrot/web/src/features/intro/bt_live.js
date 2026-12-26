@@ -34,7 +34,6 @@ globalThis.CarrotIntroBt = (() => {
 
   function failure(error) {
     if (!error) return null;
-    if (error.status === 403 || /not_available_remotely/.test(String(error.message))) return { kind: "remote" };
     return { kind: "error", message: String(error.message || error).slice(0, 160) };
   }
 
@@ -111,7 +110,6 @@ globalThis.CarrotIntroBt = (() => {
 
   function messageFor(view, t, br) {
     switch (view.kind) {
-      case "remote": return `<p class="intro-live__msg is-warn">${br(t("btRemote"))}</p>`;
       case "error": return `<p class="intro-live__msg is-warn">${esc(t("btError").replace("{msg}", view.message))}</p>`;
       case "loading": return `<p class="intro-live__msg intro-lead--wait">${t("btLoading")}</p>`;
       case "unavailable": return `<p class="intro-live__msg is-warn">${br(t("btUnavailable"))}</p>`;

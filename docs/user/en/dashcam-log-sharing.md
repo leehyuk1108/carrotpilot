@@ -121,7 +121,6 @@ To show someone a moment from a drive, you can share a stretch of the dashcam vi
 
 - Links you made stay under `My shared clips` in the same sheet, where you can copy them again or `Delete` them. A deleted clip may still open for a few minutes.
 - Sharing stops at once if the car is turned on, and does not start while driving. One share runs at a time.
-- It is not available through the remote access address (hyuklee.cc); connect to the device directly on the same Wi-Fi or over Tailscale.
 - Anyone with the link can watch it. Location (GPS) and the device ID are not sent, but the video can show licence plates, signs and surroundings. Check the range before sharing.
 
 ## Include a screen recording when useful

@@ -12,7 +12,7 @@ press_mono is the press time on this device's monotonic clock as the page estima
 time the page counted since that answer arrived. The estimate is never later than the true time (the answer was already
 on its way), so a press that took more than LANE_PRESS_MAX_AGE_S to get here (a slow phone network through the remote
 tunnel, say) is refused instead of moving the car seconds after the tap. The route works through the remote tunnel too
-(remote_gate.REMOTE_ROUTES, the owner's choice on 2026-12-16).
+(remote_gate, the owner's choice on 2026-12-16).
 
 Presses carry {"page", "seq"} (the page's own number for each press): an older press from a page arriving after a
 newer one (a slow network) is refused, so a lane change the driver already took back (pressing the other side) or a late

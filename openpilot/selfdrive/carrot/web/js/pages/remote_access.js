@@ -1,8 +1,8 @@
 "use strict";
 
-// Remote access (https://<dongle_id>.hyuklee.cc). The password and the switch can only be changed on the local
-// listener (same network or tailnet); a page opened through the tunnel gets 403 from /api/remote_access/*
-// and only shows how it is reached. See docs/carrot_remote_access_20261129.md.
+// Remote access (https://<dongle_id>.hyuklee.cc). A page opened through the tunnel can manage it too: a new password and
+// logging out everywhere lead it back to the login, and after turning it off the address no longer answers. See
+// docs/carrot_remote_access_20261129.md.
 
 const REMOTE_ACCESS_POLL_MS = 2000;
 let remoteAccessTimer = null;
@@ -27,12 +27,12 @@ const REMOTE_ACCESS_ERRORS = {
 function renderRemoteAccessPanel() {
   return `<section id="remoteAccessPanel" class="remote-support" aria-label="원격 접속">
     <div class="remote-support__heading"><h3>원격 접속</h3><span id="remoteAccessState" role="status">확인 중</span></div>
-    <p class="remote-support__message">켜 두면 테일스케일이나 핫스팟 없이 어디서든 아래 주소로 이 기기의 웹설정을 열 수 있습니다. 원격으로 열면 원격 비밀번호를 물어보고, 설정 바꾸기·블랙박스 영상·로그 전송은 원격에서도 되고, 터미널·업데이트·재부팅·RC 원격제어처럼 위험한 기능과 비전 실시간·리플레이는 막힙니다. 설정은 주행 중에도 바뀌니 운전자가 모르는 변경이 없게 조심하세요.</p>
+    <p class="remote-support__message">켜 두면 테일스케일이나 핫스팟 없이 어디서든 아래 주소로 이 기기의 웹설정을 열 수 있습니다. 원격으로 열면 원격 비밀번호를 물어보고, 그 뒤에는 주행 탭의 비전·3D 뷰·이쁘니 모드만 빼고 터미널·업데이트·재부팅까지 모두 됩니다. 비밀번호를 아는 사람은 누구나 그렇게 할 수 있으니 남이 짐작하기 어려운 것으로 정하세요. 설정은 주행 중에도 바뀌니 운전자가 모르는 변경이 없게 조심하세요.</p>
     <dl class="remote-support__details">
       <div><dt>주소</dt><dd id="remoteAccessShortUrl">-</dd></div>
       <div><dt>로그인 중</dt><dd id="remoteAccessSessions">-</dd></div>
     </dl>
-    <div id="remoteAccessLocal">
+    <div id="remoteAccessManage">
       <label class="remote-support__field" for="remoteAccessPassword">원격 비밀번호 (8자 이상)</label>
       <input id="remoteAccessPassword" type="password" autocomplete="new-password" minlength="8" maxlength="128">
       <label class="remote-support__field" for="remoteAccessPassword2">한 번 더</label>
@@ -57,6 +57,15 @@ function renderRemoteAccessPanel() {
 function remoteAccessSetText(id, value) {
   const element = document.getElementById(id);
   if (element) element.textContent = value || "-";
+}
+
+// Nothing here can be changed from this page any more: say why instead of leaving a form that only fails.
+function remoteAccessCloseForm(state, text) {
+  const form = document.getElementById("remoteAccessManage");
+  if (form) form.hidden = true;
+  remoteAccessSetText("remoteAccessState", state);
+  remoteAccessSetText("remoteAccessMessage", text);
+  remoteAccessSetText("remoteAccessError", " ");
 }
 
 function remoteAccessSetLink(id, url) {
@@ -121,11 +130,8 @@ async function refreshRemoteAccess(generation = remoteAccessGeneration) {
     if (status.busy) scheduleRemoteAccessRefresh(generation, REMOTE_ACCESS_POLL_MS);
   } catch (error) {
     if (generation !== remoteAccessGeneration) return;
-    if (error && error.status === 403) {
-      remoteAccessSetText("remoteAccessState", "원격으로 보는 중");
-      const local = document.getElementById("remoteAccessLocal");
-      if (local) local.hidden = true;
-      remoteAccessSetText("remoteAccessMessage", "원격 비밀번호와 켜고 끄기는 기기와 같은 망(와이파이·테일스케일)에서 연 웹설정에서만 바꿀 수 있습니다.");
+    if (error?.payload?.error === "local_only") {
+      remoteAccessCloseForm("여기서는 바꿀 수 없음", "원격 비밀번호와 켜고 끄기는 콤마의 IP 주소로 연 웹설정이나, 원격 접속으로 로그인한 웹설정에서 바꿀 수 있습니다.");
       return;
     }
     remoteAccessSetText("remoteAccessState", "확인 실패");
@@ -141,6 +147,10 @@ async function remoteAccessPost(url, body) {
   });
   updateRemoteAccessPanel(result);
   return result;
+}
+
+function remoteAccessLoginAgain() {
+  if (CARROT_REMOTE_ACCESS) setTimeout(() => window.location.replace("/remote/login"), 1500);
 }
 
 function bindRemoteAccessPanel(container) {
@@ -162,6 +172,7 @@ function bindRemoteAccessPanel(container) {
       pw.value = "";
       pw2.value = "";
       message("원격 비밀번호를 저장했습니다. 원격으로 로그인해 있던 곳은 모두 끊겼습니다.");
+      remoteAccessLoginAgain();
     } catch (error) {
       fail(error);
     }
@@ -172,8 +183,10 @@ function bindRemoteAccessPanel(container) {
     const turningOff = event.currentTarget.dataset.enabled === "1";
     try {
       if (turningOff) {
+        if (CARROT_REMOTE_ACCESS && !await appConfirm("지금 이 화면도 원격 접속이라 바로 끊깁니다. 다시 켜려면 콤마와 같은 와이파이나 테일스케일에서 웹설정을 열어야 합니다. 끌까요?", { title: "원격 접속 끄기", confirmLabel: "끄기" })) return;
         await remoteAccessPost("/api/remote_access/disable");
-        message("원격 접속을 껐습니다.");
+        if (CARROT_REMOTE_ACCESS) remoteAccessCloseForm("꺼짐", "원격 접속을 껐습니다. 다시 켜려면 콤마와 같은 와이파이나 테일스케일에서 웹설정을 여세요.");
+        else message("원격 접속을 껐습니다.");
       } else {
         await remoteAccessPost("/api/remote_access/enable");
         message("등록하고 연결 프로그램을 준비하는 중입니다. 처음에는 몇 분 걸릴 수 있습니다.");
@@ -189,6 +202,7 @@ function bindRemoteAccessPanel(container) {
     try {
       await remoteAccessPost("/api/remote_access/logout_all");
       message("원격 로그인을 모두 끊었습니다.");
+      remoteAccessLoginAgain();
     } catch (error) {
       fail(error);
     }

@@ -94,6 +94,17 @@ def test_binary_download_is_verified(tmp_path, pinned):
   assert e.value.code == "unsupported_arch"
 
 
+def test_a_connector_that_cannot_be_read_is_not_ready_and_loses_no_answer(tmp_path, pinned, monkeypatch):
+  store = RemoteStore(str(tmp_path))
+  rt.ensure_binary(store, opener=fake_opener(binary=pinned), machine="aarch64")
+
+  def broken(path, *args, **kwargs):
+    if str(path).endswith("cloudflared"):
+      raise OSError(5, "Input/output error")
+    return open(path, *args, **kwargs)
+  monkeypatch.setattr(rt, "open", broken, raising=False)
+  assert not rt.status(store, DONGLE)["binary_ready"]
+
 def test_enable_needs_password_then_registers_downloads_and_flags(tmp_path, pinned):
   store = RemoteStore(str(tmp_path))
   opener = fake_opener({"hostname": f"{DONGLE}.hyuklee.cc", "tunnel_token": "T"}, binary=pinned)

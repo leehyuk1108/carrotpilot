@@ -6,7 +6,7 @@ back with AE 00. ObdReverseLamp is cleared at both transitions; switching it on 
 switching off always goes through (the button setting only gates on). GET answers the button state and whether
 obd_control has them lit (STATUS_PATH "reverse"). POST /api/obd/reverse_lamp/blink asks obd_control for five fast
 flashes (the press time goes to REV_BLINK_PATH, read like the high-beam button's). The remote tunnel lets all of them
-through (remote_gate.REMOTE_ROUTES, session + exact Origin).
+through (remote_gate, session + exact Origin).
 """
 from __future__ import annotations
 

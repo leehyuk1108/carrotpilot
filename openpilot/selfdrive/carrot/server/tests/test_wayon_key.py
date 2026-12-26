@@ -130,7 +130,7 @@ def test_status_refuses_a_foreign_host_name(feature):
 
 def fake_request(peer, local, host):
   return NS(remote=peer, transport=NS(get_extra_info=lambda name: (local, 7000)), host=host,
-            headers={}, scheme="http")
+            headers={}, scheme="http", get={}.get)
 
 
 @pytest.mark.parametrize("peer,local,host,allowed", [

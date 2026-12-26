@@ -94,6 +94,8 @@ def bad_request(text: str) -> web.HTTPBadRequest:
 
 
 def validate_request(request: web.Request, mutate: bool = False) -> None:
+  if request.get("carrot_remote_session"):  # the gate has checked the login, the address and the origin (remote_gate.py)
+    return
   try:
     peer = address(request.remote)
     local = address(request.transport.get_extra_info("sockname")[0])

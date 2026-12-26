@@ -51,41 +51,24 @@ no device, no real tunnel yet. Off by default on every device.
   lock the change holds), and requests already running are cancelled within about
   a second, including files aiohttp sends after the handler returned (their prepare() is watched). Login bodies are
   read whole however they are split.
-- With a session: `REMOTE_ROUTES` only, matched on aiohttp's resolved route. Writes need the exact Origin. Settings:
-  `/api/params_bulk` reads only catalog settings plus a short list of device fields (no serial, no keys);
-  `/api/param_set` writes only catalog settings, also while driving, like the local page (owner's choice,
-  2026-11-29), but never `REMOTE_DENY_WRITE_PARAMS`: keys that start or widen control (`AlwaysLateral`, `AutoEngage`,
-  `AutoCruiseControl`, `SoftHoldOnCancel`, `DisableMinSteerSpeed`, RC 2/joystick/maneuver, alpha, camera-SCC and
-  pedal long), loosen driver monitoring or the door/seatbelt no-entry checks (`DriverMonitoringEnabled`,
-  `DriverMonitoringMode`, `SimulationIgnorePhoneDM`, `MuteDoor`, `MuteSeatbelt`), inject test CAN, alerts or
-  auto-stop presses or hide cluster faults (`CruiseButtonTest1-3`, `FcwWarningTest`, `AutoStopOff`, `CanfdDebug`),
-  or change radar/hardware/CAN bus or camera/model setup (`UseWideCamera`, `InternalModelLiveSwitch`, ...; Codex
-  review4 R2, review5 #1). Heavy media
-  (thumbnails, previews, videos) is offroad only: IsOffroad true and IsOnroad not true (the device's Params returns
-  bool; "1"/"0" also read), anything else counts as driving. Snapshot, web settings and the index page bootstrap are trimmed the same way
-  (`services/remote_filters.py`: network, SSH, profiles, upload/support/map URLs). Live state: `/ws/compact_state`
-  only; the camera video uses WebRTC (`POST /stream`), which stays local, so no live video remotely. Dashcam: lists,
-  thumbnails and video (a remux of qcamera, no re-encode) also while driving; previews (re-encode) offroad only. Log
-  upload goes only to the server saved in web settings, and remote pages cannot change upload/support/auto-update
-  web settings. Every upload answer (upload, start, job, cancel, summary, test) goes through an allow-list of fields
-  (`filter_upload_answer`): job progress, counts and per-segment outcome stay; the saved URL in `remoteBasePath`,
-  `remotePath`, `shareText`, the job log, `meta` (serial) and webComplete/Discord answers go, and errors other than the
-  routes' own fixed messages become `upload_failed` / `upload_test_failed` (review4 R3). The polled status reads
-  (`/api/vision_test/status`, `/api/egpu/model`, `/api/internal_model`) are trimmed the same way: states, codes,
-  progress and model names stay; download error details (a custom manifest URL can carry credentials), Jetson
-  errors and addresses, log paths and pids go (review5 #2). Device page toggles
-  (experimental mode, personality, LDW, recording, units, language) are writable too, each only with a value of its
-  own type and range (`REMOTE_EXTRA_WRITE_VALUES`: 0/1, personality 0-3, a code from languages.json; else 400
-  `bad_value`); `api_param_set` itself refuses a personality outside 0-3 for local pages too, since selfdrived looks it
-  up without a range check (review4 R1). SSH/ADB and control-path keys are not writable. Every refused remote request,
-  including the early ones (no session, remote off or wrong Host, bad path), logs one line (status, reason, method,
-  route pattern; at most once a minute per kind). Raw rlog/qlog downloads are refused: initData carries Params values.
-  Everything else (terminals, tools, update, reboot, SSH keys, restore, Mapbox keys, uploads, raw WebSockets,
-  profiles, history, Navi state) is refused remotely. Every private answer is `no-store, private`, set when headers
-  go out, so streams are covered too.
-- Management (password, on/off, log out all) is local only: private peer address, a Host that is an IP, a single
-  label, `localhost` or `*.ts.net` (so a DNS-rebinding page fails), JSON, and an Origin equal to that Host. A
-  disable while an enable is still running wins: the final "turn on" and "turn off" take the same lock.
+- With a session (owner's choice, 2026-12-26; before that a list of allowed routes, refused settings and trimmed
+  answers): the page does what the local page does. Only `REMOTE_BLOCKED` is refused: the drive tab's live views, that is
+  Carrot Vision (`POST /stream`, `/ws/camera/*`; WebRTC media does not pass the tunnel), the 3D view and the pretty mode
+  (`/ws/viz`, `/ws/viz_can`) and the raw streams that only these read (`/ws/raw/*`, `/ws/raw_multiplex`). A new route is
+  therefore open remotely unless it is added there.
+- Every device is a subdomain of one site, so a SameSite=Strict cookie also goes along with requests from another device's
+  page. All requests but GET/HEAD and all WebSockets therefore need the exact Origin, and a GET whose `Sec-Fetch-Site` is
+  same-site or cross-site is refused unless it is a navigation.
+- Features that check the address themselves (`remote_support.validate_request`, `wayon_key.validate_request`,
+  `navigation.same_origin`) take a request that carries `carrot_remote_session`, which only the gate sets, after the login.
+  Behind the tunnel the peer is 127.0.0.1 and the scheme http, so their own checks could not pass.
+- Every refused remote request, including the early ones (no session, remote off or wrong Host, bad path), logs one line
+  (status, reason, method, route pattern; at most once a minute per kind). Every private answer is `no-store, private`, set
+  when headers go out, so streams are covered too.
+- Management (password, on/off, log out all) works from the device's own network or with a session. Locally: private peer
+  address, a Host that is an IP, a single label, `localhost` or `*.ts.net` (so a DNS-rebinding page fails), JSON, and an
+  Origin equal to that Host. A disable while an enable is still running wins: the final "turn on" and "turn off" take the
+  same lock.
 - State lives in `/data/carrot/remote/` (0700, files 0600), not in Params, so it never reaches params backups, QR
   backups, history or the settings snapshot.
 
@@ -124,13 +107,13 @@ no device, no real tunnel yet. Off by default on every device.
   owner and could put up a fake login page. Device identity proof is a follow-up.
 - `tunnel_token` lets its holder run a connector for that hostname (impersonation). `device_secret` lets its holder
   fetch the token again. Both are only on the device, readable by its own user and root.
-- Remote login holders see settings and dashcam, and change catalog settings, also while driving (owner's choice, 2026-11-29; control-path keys stay refused).
+- Remote login holders operate the device: every setting (control and driver monitoring too, also while driving), terminals
+  (a shell on the comma), updates, reboot, SSH keys, backups, raw logs, stored keys, the phone that opens the doors and the
+  remote password (owner's choice, 2026-12-26). The remote password is all that stands between the internet and these.
 
 ## Not done
 
 - No device, Cloudflare or browser-on-phone test yet; the fork hang and LTE behaviour only show on the device.
 - No operator reset tool for a registry record (see the Worker README).
 - Device identity proof at registration; per-uid firewall so the connector can reach nothing but 7001.
-- Remote replay and change history (raw logs and history are refused), Navi state, popular values.
-- Commit-time offroad recheck (the gate checks right before the handler runs) and resource budgets measured on a
-  device.
+- Resource budgets measured on a device.

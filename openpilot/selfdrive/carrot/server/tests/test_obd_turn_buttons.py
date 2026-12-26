@@ -260,9 +260,7 @@ def test_hazard_write_that_did_not_stick_is_an_error(feature, monkeypatch):
 
 def test_lane_change_and_hazard_work_through_the_remote_tunnel():
   from openpilot.selfdrive.carrot.server import remote_gate
-  assert ("POST", "/api/obd/lane_change") in remote_gate.REMOTE_ROUTES
-  assert ("POST", "/api/obd/hazard") in remote_gate.REMOTE_ROUTES
-  assert ("GET", "/api/obd/hazard") in remote_gate.REMOTE_ROUTES
+  assert not {"/api/obd/lane_change", "/api/obd/hazard"} & remote_gate.REMOTE_BLOCKED
 
 
 def test_hazard_switch_never_comes_back_from_a_backup():

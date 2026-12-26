@@ -50,7 +50,7 @@ def _file_sha256(path: str) -> str | None:
       for chunk in iter(lambda: f.read(1 << 20), b""):
         h.update(chunk)
     return h.hexdigest()
-  except FileNotFoundError:
+  except OSError:  # Missing or unreadable: not ready, and never a reason to lose the answer to a change already made.
     return None
 
 

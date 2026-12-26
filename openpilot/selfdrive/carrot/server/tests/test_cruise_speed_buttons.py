@@ -218,5 +218,4 @@ def test_the_journal_takes_only_set_speed_actions_on_its_channel(tmp_path):
 
 def test_steps_work_through_the_remote_tunnel():
   from openpilot.selfdrive.carrot.server import remote_gate
-  assert remote_gate.REMOTE_ROUTES[("POST", "/api/cruise/speed_step")] == remote_gate.WRITE
-  assert remote_gate.REMOTE_ROUTES[("GET", "/api/cruise/speed_step")] == remote_gate.READ
+  assert "/api/cruise/speed_step" not in remote_gate.REMOTE_BLOCKED

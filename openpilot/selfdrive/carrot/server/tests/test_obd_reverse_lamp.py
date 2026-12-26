@@ -271,7 +271,7 @@ def test_blink_path_matches_obd_control(monkeypatch):
 
 def test_remote_tunnel_may_blink_the_reverse_lamps():
   from openpilot.selfdrive.carrot.server import remote_gate
-  assert remote_gate.REMOTE_ROUTES[("POST", "/api/obd/reverse_lamp/blink")] == remote_gate.WRITE
+  assert "/api/obd/reverse_lamp/blink" not in remote_gate.REMOTE_BLOCKED
 
 
 def test_new_lamp_keys_are_cleared_at_both_transitions_and_left_out_of_backups():

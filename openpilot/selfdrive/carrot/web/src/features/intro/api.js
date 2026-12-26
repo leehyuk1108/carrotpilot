@@ -69,8 +69,7 @@ globalThis.CarrotIntroApi = (() => {
      변경 기록에는 출처 "intro" 로 남는다(services/param_changes.py). */
   const setParamValue = (name, value) => postJson("/api/param_set", { name, value, source: "intro" });
 
-  /* 롱컨 켜기 — 현대·기아·제네시스가 아닌 차만. 원격 화면은 이 값을 못 쓰지만
-     (remote_gate REMOTE_DENY_WRITE_PARAMS) 인트로 자체가 원격에서는 끝나지 않는다. */
+  /* 롱컨 켜기 — 현대·기아·제네시스가 아닌 차만. */
   const setLong = (on) => isPreview()
     ? previewResult("set_long")
     : setParamValue("AlphaLongitudinalEnabled", on ? 1 : 0);

@@ -28,7 +28,7 @@ const text = {
     sending: "보드를 업데이트하고 있어요 · {percent}%", restarting: "보드가 새 펌웨어로 켜지고 있어요…",
     failed: "업데이트가 안 됐어요. 보드는 전에 쓰던 펌웨어로 그대로 동작해요.",
     updating: "업데이트를 시작했어요. 1분쯤 걸려요.", latest: "이미 최신이에요.", driving: "시동을 끄고 세운 뒤에 업데이트할 수 있어요.",
-    storage: "등록 정보를 저장하지 못했어요.", local: "콤마의 로컬 웹설정에서 관리할 수 있어요.", error: "연결을 확인하고 다시 시도하세요.",
+    storage: "등록 정보를 저장하지 못했어요.", error: "연결을 확인하고 다시 시도하세요.",
   },
   en: {
     title: "ESP32 board", unregistered: "Not registered", connected: "Connected", searching: "Searching", resting: "Board not found",
@@ -55,7 +55,7 @@ const text = {
     sending: "Updating the board · {percent}%", restarting: "The board is starting its new firmware…",
     failed: "The update did not go through. The board keeps working on its previous firmware.",
     updating: "Update started. It takes about a minute.", latest: "Already up to date.", driving: "Park and switch the car off to update.",
-    storage: "Could not save registration.", local: "Manage the board in the local Carrot web interface.", error: "Check your connection and try again.",
+    storage: "Could not save registration.", error: "Check your connection and try again.",
   },
   zh: {
     title: "ESP32 板", unregistered: "未注册", connected: "已连接", searching: "正在查找", resting: "未找到板子",
@@ -82,7 +82,7 @@ const text = {
     sending: "正在更新板子 · {percent}%", restarting: "板子正在启动新固件…",
     failed: "更新未成功。板子仍以之前的固件正常工作。",
     updating: "已开始更新，大约需要一分钟。", latest: "已经是最新。", driving: "请熄火停车后再更新。",
-    storage: "无法保存注册信息。", local: "请在本地 Carrot 网页管理板子。", error: "请检查连接并重试。",
+    storage: "无法保存注册信息。", error: "请检查连接并重试。",
   },
 };
 
@@ -96,7 +96,6 @@ async function request(operation, body = {}) {
       cache: "no-store", signal: controller.signal,
       ...(operation ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
     });
-    if (response.status === 403) throw new Error("local");
     const data = await response.json();
     if (!response.ok || !data.ok) throw new Error(data.error === "offline" ? "offlineBoard" : data.error || "error");
     return data;
@@ -289,10 +288,6 @@ export function mountLowCanBoard(parent, language, onStatus = () => {}) {
     if (!root.isConnected) return;
     refresh();
     setTimeout(poll, 2000);
-  }
-  if (globalThis.__CARROT_BOOTSTRAP__?.remoteAccess) {
-    note(row(t.title, ""), "local");
-    return;
   }
   render();
   requestAnimationFrame(poll);

@@ -103,7 +103,6 @@ In mode `2`, a long cancel press (`CruiseButtonLongDelay` plus 0.3 s, about 0.7 
 - If openpilot's car process restarts during a drive (rare, after an error), Always Lateral stays off until the next long press, even when the saved setting is on: the restarted process cannot know what an earlier long press set. Modes `0` and `1` keep the saved setting.
 - It also works in P. A cancel press in P no longer shuts the device down (2026-12-05).
 - Nothing changes if the car's CAN signal or the wheel-button frames (GM 0x1E1, more than 0.1 s apart) dropped out or were invalid at any point while the button was held, so a missed release cannot turn a short press into a long one. Release and hold it again.
-- A remote Carrot Web session cannot pick `2` (only `0` and `1`), for the same reason it cannot change Always Lateral. Pick it in Carrot Web opened on the same network as the device. A `2` already set still shows as `2` remotely and can only be changed to `0` or `1` there.
 - A Bluetooth remote's long cancel (`cancelLong`) does the same.
 
 #### Cancel twice: Navdy ambient light off and on

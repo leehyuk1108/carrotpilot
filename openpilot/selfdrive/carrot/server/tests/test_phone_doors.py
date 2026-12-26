@@ -200,9 +200,10 @@ def test_state_follows_the_live_signal(rig):
   assert rig.snapshots == 0   # 화면이 1초마다 읽으므로 블루투스에는 묻지 않는다
 
 
-def test_it_is_not_reachable_from_outside():
+def test_it_is_reachable_through_the_remote_tunnel():
+  # 사용자가 고른 것(2026-12-26). 등록은 원격에서도 시동을 켜고 P에 세워 둔 동안에만 되고, 그 폰이 곁에서 답해야 한다.
   from openpilot.selfdrive.carrot.server import remote_gate
-  assert not [r for r in remote_gate.REMOTE_ROUTES if "phone-doors" in str(r)]
+  assert not [r for r in remote_gate.REMOTE_BLOCKED if "phone-doors" in r]
 
 
 def test_standing_is_the_managers_word(rig, tmp_path, monkeypatch):

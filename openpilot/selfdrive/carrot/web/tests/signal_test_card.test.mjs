@@ -24,7 +24,6 @@ test("the buttons wait for both devices and the ignition, and say which one is m
   assert.deepEqual(brief({ ...both, obd: { ...obd, started: false } }), ["waiting", "ready", "needIgnition", false]);
   assert.deepEqual(brief({ ...both, board: { ...board, started: false } }), ["ready", "ready", "needIgnition", false]);
   assert.deepEqual(brief({ ...both, obd: { ...obd, started: false, enabled: false } }), ["off", "ready", "needControl", false]);
-  assert.deepEqual(brief({ ...both, remote: true }), ["", "", "local", false]);
   assert.deepEqual(brief({ ...both, board: { ...board, supported: false } }), ["", "", "car", false]);
 });
 
@@ -51,7 +50,7 @@ test("every state, line and server error has its words in all three languages", 
   for (const error of errors.filter((e) => !e.startsWith("cluster_"))) assert.ok(server.includes(`"${error}"`), error);
   const keys = Object.keys(text.ko);
   for (const key of [...errors, "ready", "waiting", "loading", "unregistered", "off", "searching", "unavailable", "old", "running", "ok", "failed", "skipped",
-    "hint", "needBoth", "needObd", "needBoard", "needControl", "needIgnition", "needWait", "local", "car", "testing", "linked"]) assert.ok(keys.includes(key), key);
+    "hint", "needBoth", "needObd", "needBoard", "needControl", "needIgnition", "needWait", "car", "testing", "linked"]) assert.ok(keys.includes(key), key);
   for (const language of ["en", "zh"]) assert.deepEqual(Object.keys(text[language]), keys);
   assert.equal(signalTestTitle("ko"), "깜빡이 연동 시험");
 });

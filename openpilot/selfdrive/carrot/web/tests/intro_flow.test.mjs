@@ -366,8 +366,6 @@ const btState = (over = {}) => ({
 
 test("the pairing page shows one thing to do, read from the comma's real Bluetooth state", () => {
   const { CarrotIntroBt: bt } = loadIntro();
-  const remote = Object.assign(new Error("not_available_remotely"), { status: 403 });
-  assert.equal(bt.pairView(null, { error: remote }).kind, "remote");
   assert.equal(bt.pairView(null).kind, "loading");
   assert.equal(bt.pairView(btState({ available: false })).kind, "unavailable");
   assert.equal(bt.pairView(btState({ radioEnabled: false })).kind, "radioOff");

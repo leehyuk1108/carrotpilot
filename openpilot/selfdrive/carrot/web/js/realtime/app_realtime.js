@@ -132,6 +132,7 @@ function activateCarrotVisionForRunningTest() {
     !isCarrotPageActive()
     || !isCarrotVisionTestActive()
     || isCarrotVisionActive()
+    || (typeof carrotRemoteVisionBlocked === "function" && carrotRemoteVisionBlocked())
   ) return false;
   window.CarrotVisionRtc?.prepareOwnershipRetry?.("camera test active");
   setCarrotVisionActive(true, {

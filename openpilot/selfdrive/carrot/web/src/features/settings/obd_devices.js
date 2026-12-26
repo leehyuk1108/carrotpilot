@@ -20,7 +20,7 @@ const text = {
     forgotten: "등록을 해제했어요.", probe: "ELM327 응답을 받지 못했어요. ELM327 동글인지, 전원과 다른 앱의 연결을 확인하세요.",
     expired: "검색 결과가 만료됐어요. 다시 검색하세요.", changed: "등록 정보가 바뀌었어요. 다시 확인하세요.",
     bluetooth: "웹설정 도구 → 블루투스에서 콤마의 블루투스를 켜고 다시 검색하세요.", busy: "다른 블루투스 작업이 끝나면 다시 시도하세요.",
-    storage: "등록 정보를 저장하지 못했어요.", local: "콤마의 로컬 웹설정에서 관리할 수 있어요.",
+    storage: "등록 정보를 저장하지 못했어요.",
     error: "연결을 확인하고 다시 시도하세요.",
   },
   en: {
@@ -43,7 +43,7 @@ const text = {
     forgotten: "Registration removed.", probe: "No ELM327 answer. Check it is an ELM327 adapter, its power, and disconnect other OBD apps.",
     expired: "Results expired. Search again.", changed: "Registration changed. Check the current scanner.",
     bluetooth: "Enable Bluetooth under Tools → Bluetooth and try again.", busy: "Bluetooth is busy. Try again shortly.",
-    storage: "Could not save registration.", local: "Manage scanners in the local Carrot web interface.",
+    storage: "Could not save registration.",
     error: "Check your connection and try again.",
   },
   zh: {
@@ -64,7 +64,7 @@ const text = {
     forgotten: "已取消注册。", probe: "未收到 ELM327 响应。请确认是 ELM327 适配器，并检查电源、断开其他 OBD 应用。",
     expired: "结果已过期，请重新搜索。", changed: "注册信息已变更，请重新确认。",
     bluetooth: "请在工具 → 蓝牙中打开蓝牙后重试。", busy: "蓝牙正忙，请稍后再试。",
-    storage: "无法保存注册信息。", local: "请在本地 Carrot 网页管理扫描仪。", error: "请检查连接并重试。",
+    storage: "无法保存注册信息。", error: "请检查连接并重试。",
   },
 };
 
@@ -76,7 +76,6 @@ async function request(operation, body) {
       cache: "no-store", signal: controller.signal,
       ...(operation ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
     });
-    if (response.status === 403) throw new Error("local");
     const data = await response.json();
     if (!response.ok || !data.ok) throw new Error(data.error || "error");
     return data;
@@ -279,10 +278,6 @@ export function mountObdDevices(parent, language, onStatus = () => {}) {
     if (!root.isConnected) return;
     refresh();
     setTimeout(poll, 2000);
-  }
-  if (globalThis.__CARROT_BOOTSTRAP__?.remoteAccess) {
-    note(row(null, ""), "local");
-    return;
   }
   render();
   requestAnimationFrame(poll);

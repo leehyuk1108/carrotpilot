@@ -36,6 +36,8 @@ def _direct_tailnet(peer, local, port):
 
 
 def validate_request(request, mutate=False, *, jetson=False):
+  if request.get('carrot_remote_session'):  # The gate has checked the login, the address and the origin (remote_gate.py).
+    return False
   try:
     peer = ipaddress.ip_address(request.remote)
     address, port = request.transport.get_extra_info('sockname')[:2]

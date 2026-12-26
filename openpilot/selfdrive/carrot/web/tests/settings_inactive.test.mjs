@@ -90,10 +90,8 @@ const VEHICLE_FACTS = new Set([
   "comma_nn_first",
 ]);
 const OPS = ["eq", "ne", "in", "not_in", "lt", "le", "gt", "ge", "prefix", "not_prefix"];
-// Device toggles outside the catalogue a rule may read (params_bulk reads any param). Each must also be readable over
-// remote access (services/remote_filters.py REMOTE_EXTRA_READ_PARAMS), or remotely the rule could never decide.
+// Device toggles outside the catalogue a rule may read (params_bulk reads any param).
 const DEVICE_PARAMS = new Set(["ExperimentalMode"]);
-const remoteFilters = readFileSync(resolve(here, "../../server/services/remote_filters.py"), "utf8");
 
 function checkCondition(condition, where) {
   assert.ok(condition && typeof condition === "object" && !Array.isArray(condition), `${where}: condition object`);
@@ -141,10 +139,6 @@ test("every named condition and inactive_when rule in carrot_settings.json is we
 test("NNFF is listed in its menu, not only found by search", () => {
   const nnff = catalog.params.find((item) => item.name === "NNFF");
   assert.notEqual(nnff.search_only, true);
-});
-
-test("device toggles a rule reads stay readable over remote access", () => {
-  DEVICE_PARAMS.forEach((name) => assert.ok(remoteFilters.includes(`"${name}"`), `${name} is not remotely readable`));
 });
 
 // E2E longitudinal control (ExperimentalAutospeed, the openpilot 1.0 planner) leaves the ACC-only settings unused, but
