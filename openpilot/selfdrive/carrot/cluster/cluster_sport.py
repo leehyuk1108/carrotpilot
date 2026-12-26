@@ -416,6 +416,7 @@ class SportAnimator:
     self._progress = 0.0
     self._view = SportView()
     self._start: float | None = None
+    self._running = False
     self._run_peak = self._peak = 0.0     # the highest g since the start now followed, and of the run shown
     self._rpm: float | None = None        # None on a car that never told it
     self._rev_alpha = self._shift = 0.0
@@ -444,11 +445,14 @@ class SportAnimator:
 
   def _keep_peak(self, timer: LaunchTimer) -> None:
     """From the start on, also before that brought the screen up; braking after the run is not its."""
-    if timer.start != self._start:
-      self._start, self._run_peak = timer.start, 0.0
-    if self._start is not None:
+    running, self._running = self._running, timer.phase == RUN
+    reached = running and timer.phase == DONE and timer.record.final_s is not None   # the last goal, just now: still its
+    if timer.start is not None and timer.start != self._start:
+      self._run_peak = 0.0
+    self._start = timer.start
+    if self._start is not None or reached:
       self._run_peak = max(self._run_peak, self.meter.total)
-    if timer.phase == RUN:
+    if self._running or reached:
       self._peak = self._run_peak
     elif timer.phase == READY:
       self._peak = 0.0

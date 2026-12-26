@@ -431,6 +431,13 @@ def test_the_highest_g_is_the_runs():
   assert peak in ("최대 0.41", "최대 0.42")
   view = show.to(10.5, speed=lambda t: 28.0 - 7.0 * (t - 9.0), brake=True)
   assert view.phase == SP.DONE and float(view.g_text) > 0.6 and view.g_peak == peak, "braking after it is not"
+  # still pulling harder as it gets there: the moment it does counts
+  show, seen = Show(), []
+  show.to(2.0, gas=0.6, brake=True)
+  while show.view.phase != SP.DONE:
+    show.to(show.now - 10.0 + 1 / 30, speed=lambda t: 0.6 * max(0.0, t - 2.0) ** 2, gas=1.0)
+    seen.append(show.anim.meter.total)
+  assert len(seen) > 100 and seen[-1] == max(seen) and show.view.g_peak == f"최대 {seen[-1]:.2f}"
   # floored on the way: the time is from the press, and so is this
   show = Show()
   show.to(1.0, brake=True)
