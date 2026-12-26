@@ -145,12 +145,11 @@ def test_network_detection_cannot_supply_traffic_state_in_navdy_mode(services):
   assert svc.carrotCmd == "" and svc.traffic_state == 0
 
 
-def test_navdy_does_not_fall_back_to_kisa_or_navd(services):
+def test_navdy_does_not_fall_back_to_kisa(services):
   cls, values = services
   values["CarrotNaviSource"] = 1
   svc = cls()
   svc.update_kisa({"kisawazeroadspdlimit": 100})
-  svc.update_nav_instruction(None)  # Must return without even consulting navd.
   assert svc.nRoadLimitSpeed == 30 and svc.active_kisa_count == 0
   assert svc.xTurnInfo == -1
 
@@ -231,10 +230,8 @@ def test_network_dispatch_still_works(manager):
   mgr._safe_dispatch_handler.assert_called_once_with("rgdata", mgr.handle_carrot_state, packet())
 
 
-def test_navdy_suppresses_legacy_route_socket_and_navd_routes(manager):
+def test_navdy_suppresses_the_legacy_route_socket(manager):
   mgr = manager(1)
-  # No publisher/coordinates attributes: rejection must precede all processing.
-  mgr.send_routes([object()], from_navd=True)
   mgr.send_routes = Mock()
   mgr.carrot_route()
   mgr.send_routes.assert_called_once_with([])

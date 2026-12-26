@@ -436,7 +436,7 @@ A navigation model also sees the route of the phone's navigation and steers thro
 1. **A navigation model.** For a Jetson choose one of the "Takes the navigation route" group under **Tools → Driving model → Jetson**, **N16 Nav** when in doubt. N16 KR v8, N16 KR T6w5 (v9) and LS2 Nav v2 A0 can be chosen only when a source for them is registered or the Jetson has them ready. For an eGPU choose N16 Nav. The internal models and all others take no route.
 2. **The navigation input.** Under **Settings → Connected devices → Navigation & Navdy → Navigation Input** choose `Bluetooth` (phone only) or `Navdy HUD`. Reboot if it was the network. For pairing see [the Bluetooth navigation input](settings.md).
 3. **The phone apps.** From apps.hyuklee.cc, under the Bluetooth navigation, install the bridge and the app you use, TMAP or Naver Map, **from 2026-12-25 or later**. Older ones send the turn guidance but not the route for the model. Install them over the old ones.
-4. **The road map of Korea.** Press **Download** in the "Road map of Korea" card under **Tools → Map search**. It is about 82 MB, once. You do not need it when the comma already draws the map, from a file you put there yourself or with a Mapbox key.
+4. **The road map of Korea.** Press **Download** in the "Road map of Korea" card under **Tools → Navigation map**. It is about 82 MB, once. You do not need it when you put a map file on the comma yourself.
    - It asks before using mobile data or a Wi-Fi that may be a phone's hotspot, and when the storage is so full that the oldest drives may be deleted. When the space runs that low during the download, it stops and asks.
    - A broken download goes on where it stopped, slowly also while driving. If such a connection would have to bring it from the start again, it asks once more.
    - **Only on Wi-Fi** leaves out Wi-Fi marked as metered, or of which the comma cannot tell. A phone's hotspot that looks like any other Wi-Fi is used.
@@ -451,7 +451,7 @@ Then start guidance to a destination on the phone and engage openpilot. Safe-dri
 - Blinking orange `NOO`: moving within 35 m of the turn, the model predicts a turn to the side of the guidance. It does not guarantee the turn.
 - Depending on the steering state, alerts and the kind of screen it may be missing although there is a route. Without the badge, choose the way yourself as usual.
 
-**When it does not work,** look at **Tools → Map search**. The upper card is about the input of the model, the "Map preview" below about whether the comma can draw the map. They are reported separately.
+**When it does not work,** look at **Tools → Navigation map**. The upper card is about the input of the model, the "Map preview" below about whether the comma can draw the map. They are reported separately.
 
 - "Current model does not support N16 navigation input" or "Navigation model inactive": the model of step 1 is not driving.
 - "Model status unavailable": the state of the Jetson's model has not been read yet. With a Jetson, look at its connection under **Tools → Jetson**. It also says so with an eGPU, because the upper card reads only the Jetson's state. With an eGPU go by the `NOO` badge on the screen.
@@ -589,7 +589,7 @@ With a paired Jetson, **Tools → Jetson** shows an update row. A comma update a
 - `Web Settings`: configure the Drive layout, video, HUD, AR, and other web-only display options.
 - `Info`: view and copy the device type, branch, commit, identifiers, and network information.
 - `Bluetooth` (remotes and phones): Bluetooth remote mappings, and pairing a phone for the Bluetooth navigation link (Navigation Input `Bluetooth`) that reads phone navigation without a Navdy. See [Bluetooth navigation input in the settings guide](settings.md) for the pairing steps.
-- `Map search`: find a destination, download the road map of Korea for the navigation models, and see whether the route reaches the model. See [Following the navigation route](#following-the-navigation-route-noo).
+- `Navigation map`: download the road map of Korea for the navigation models, and see whether the route reaches the model. The destination is set in the navigation app of the phone. See [Following the navigation route](#following-the-navigation-route-noo).
 - `Theme`: `Automatic (follow the phone)`, `Light` or `Dark`. The choice is saved in that browser only, so a phone and a PC can differ. Drive and Terminal always stay dark.
 
 ### Update

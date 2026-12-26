@@ -691,7 +691,7 @@ function syncToolsShortcutDetails() {
   set("toolsWebSettingsSub", getUIText("tools_web_settings_sub", "Screen and start page"));
   set("toolsDeviceInfoSub", getUIText("tools_info_sub", "Version and network"));
   set("toolsBluetoothSub", getUIText("tools_bluetooth_sub", "Remote buttons"));
-  set("toolsNavigationSub", getUIText("tools_nav_sub", "Find a destination"));
+  set("toolsNavigationSub", getUIText("tools_nav_sub", "Route input · road map"));
   set("toolsBranchValue", String(values.GitBranch || "").trim());
 }
 

@@ -35,7 +35,7 @@ def setup_7714(monkeypatch, **settings):
   monkeypatch.setattr(serv, '_update_carrot_navi', carrot_serv.CarrotServ._update_carrot_navi.__get__(serv))
   sm.alive = {**sm.alive, 'carrotNavi': True}
   sm.valid = {'carrotNavi': True}
-  sm.updated = {**sm.updated, 'carrotNavi': False}
+  sm.updated = {'carrotNavi': False}
   return serv, sm, pm, sent, clock
 
 

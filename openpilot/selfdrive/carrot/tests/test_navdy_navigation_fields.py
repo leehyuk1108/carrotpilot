@@ -21,7 +21,6 @@ def navigation_publication(services):
   svc._update_gps = Mock(return_value=0.)
   svc._publish_model_route = Mock()
   svc._stamp_model_instruction = Mock()
-  svc.update_nav_instruction = Mock()
   svc.update_auto_turn = Mock(return_value=(250., 'none', 250., 0.))
   scope = cls.update_navi.__globals__
   scope['messaging'] = SimpleNamespace(new_message=lambda service, **kw:

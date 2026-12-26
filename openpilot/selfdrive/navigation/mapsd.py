@@ -34,7 +34,6 @@ def road_file():
 
 def main():
   from openpilot.selfdrive.navigation.tiles import RemoteTiles
-  from openpilot.selfdrive.navigation.mapbox_tiles import MapboxTiles
   import openpilot.cereal.messaging as messaging
   from openpilot.common.params import Params
   from msgq.visionipc import VisionIpcServer, VisionStreamType
@@ -57,7 +56,6 @@ def main():
   server.start_listener()
   params = Params()
   demand_checked, demand = 0., False
-  mapbox_token = ''
   archive_created = 0.
   diagnostics = RuntimeDiagnostics('mapsd', cloudlog.event, interval=5.)
   rk = Ratekeeper(10., print_delay_threshold=None)
@@ -84,21 +82,17 @@ def main():
       if now >= demand_checked:
         demand = (params.get_bool('UsbGpuActive') or jetlink_map_demand(now=now) or
                   params.get_int('ClusterHudScreenMode') == 7 or preview_fresh(WEB_DEMAND_PATH))
-        token = os.environ.get('MAPBOX_TOKEN') or params.get('MapboxPublicKey') or ''
-        if isinstance(token, bytes):
-          token = token.decode('utf-8')
         file = road_file()
         if file != roads:
           roads, local_after = file, 0.
           renew = True
         else:
           renew = archive is not None and now - archive_created >= 3600
-        if token != mapbox_token or renew:
+        if renew:
           if archive is not None:
             archive.close()
           archive = renderer = None
           retry_at = next_render = 0.
-          mapbox_token = token
         demand_checked = now + 1.
       ready = demand and tracker is not None and gps is not None and fresh_tbt
       if now >= next_render or (was_ready and not ready):
@@ -113,7 +107,7 @@ def main():
               archive = local_roads(gps.latitude, gps.longitude) if now >= local_after else None
               local = archive is not None
               if archive is None:
-                archive = MapboxTiles(mapbox_token) if mapbox_token else PMTiles(RemoteTiles())
+                archive = PMTiles(RemoteTiles())
               archive_created = now
               renderer = MapRenderer(archive)
             pose = tracker.update_pose(gps.longitude, gps.latitude, gps.speed * (now - gps.time))

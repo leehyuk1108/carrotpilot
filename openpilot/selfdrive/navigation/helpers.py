@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-# convert mapbox steps to valhalla enums the model was trained on
+# convert the type and modifier of a maneuver (carrot_serv.py nav_type_mapping) to the valhalla enums the model was trained on
 VALHALLA_COMMAND_COUNT = 46
 VALHALLA_SIDED_TYPES = {  # (straight, right, left)
   'depart': (1, 2, 3), 'arrive': (4, 5, 6),

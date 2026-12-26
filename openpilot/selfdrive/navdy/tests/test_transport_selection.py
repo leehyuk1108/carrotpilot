@@ -646,7 +646,7 @@ def test_only_the_bridge_keeps_a_link_and_only_under_navdy_input(tmp_path):
   assert read('CarrotNaviSource') == '0'
 
 
-def test_mapbox_and_the_web_map_follow_what_carrot_serv_reads(tmp_path):
+def test_the_web_map_follows_what_carrot_serv_reads(tmp_path):
   from openpilot.selfdrive.navdy import policy
   _settings(tmp_path / 'd', '0', '0')
   params, started = FileParams(tmp_path / 'd'), tmp_path / 'started'
@@ -785,7 +785,7 @@ def test_nothing_reads_the_navigation_pair_with_the_native_get_int():
   """Codex review 2026-12-11: the native get_int ends the process on a damaged value (std::stoi, no except +)."""
   from pathlib import Path
   root = Path(__file__).resolve().parents[3]
-  for path in ('selfdrive/navd/navd.py', 'selfdrive/carrot/carrot_man.py', 'selfdrive/carrot/carrot_serv.py'):
+  for path in ('selfdrive/carrot/carrot_man.py', 'selfdrive/carrot/carrot_serv.py'):
     source = (root / path).read_text()
     for key in ('CarrotNaviSource', 'NavdyConnectionMode'):
       assert f'get_int("{key}")' not in source and f"get_int('{key}')" not in source, (path, key)

@@ -199,8 +199,8 @@ def read_started_source(path=None):
 
 
 def guidance_source(params=None, *, started_path=None) -> int:
-  """The input carrot_serv takes guidance from: what it started with, or the saved one before it says. Mapbox and
-  the Carrot Web map follow this, not the saved input. Never raises."""
+  """The input carrot_serv takes guidance from: what it started with, or the saved one before it says. The
+  Carrot Web map follows this, not the saved input. Never raises."""
   started = read_started_source(started_path)
   return started if started is not None else read_navigation_source(params)
 

@@ -309,7 +309,7 @@ test("late answers do not touch another page", () => {
 test("a navigation model without a road map says where to get it", () => {
   const { context, card } = panel();
   const show = (s, rest) => { context.updateJetsonPanel(answer(s, {}, rest)); return card().detail; };
-  assert.match(show({ active: "a" }, { road_map_missing: true }), /도로 지도.*지도 검색/);
+  assert.match(show({ active: "a" }, { road_map_missing: true }), /도로 지도.*내비 지도/);
   assert.equal(show({ active: "a" }, { road_map_missing: false }), "");
   assert.equal(show({ active: "b", ready: "b", approved: "b" }, { road_map_missing: true }), "");
   assert.doesNotMatch(show({ pending: "b" }, { road_map_missing: true }), /도로 지도/);

@@ -18,7 +18,6 @@ from openpilot.common.filter_simple import MyMovingAverage
 from openpilot.system.hardware import PC, TICI
 from openpilot.system.timezone_helper import apply_timezone
 from openpilot.system.zone_file import LOCALTIME_PATH
-from openpilot.selfdrive.navd.helpers import Coordinate
 from openpilot.common.constants import CV
 from openpilot.common.gps import get_gps_location_service
 from openpilot.selfdrive.carrot.gps_sources import GPSSources
@@ -1847,28 +1846,6 @@ class CarrotServ:
   def accepts_navigation(self, source):
     return self.navi_source == source
 
-  def update_nav_instruction(self, sm):
-    if not self.accepts_navigation(NAVI_SOURCE_NETWORK) or self._external_navigation_connected():
-      return
-    if sm.alive['navInstruction'] and sm.valid['navInstruction']:
-      msg_nav = sm['navInstruction']
-
-      self.nGoPosDist = int(msg_nav.distanceRemaining)
-      self.nGoPosTime = int(msg_nav.timeRemaining)
-      if self.active_kisa_count <= 0 and msg_nav.speedLimit > 0:
-        self.nRoadLimitSpeed = max(30, round(msg_nav.speedLimit * CV.MS_TO_KPH))
-      self.xDistToTurn = int(msg_nav.maneuverDistance)
-      self.szTBTMainText = msg_nav.maneuverPrimaryText
-      self.xTurnInfo = -1
-      for key, value in nav_type_mapping.items():
-        if value[0] == msg_nav.maneuverType and value[1] == msg_nav.maneuverModifier:
-          self.xTurnInfo = value[2]
-          break
-
-      self.debugText = f"{self.nRoadLimitSpeed if self.is_metric else self.nRoadLimitSpeed * CV.KPH_TO_MPH:.0f},{msg_nav.maneuverType},{msg_nav.maneuverModifier} "
-      #print(msg_nav)
-      #print(f"navInstruction: {self.xTurnInfo}, {self.xDistToTurn}, {self.szTBTMainText}")
-
   def update_kisa(self, data):
     if not self.accepts_navigation(NAVI_SOURCE_NETWORK):
       return
@@ -1970,8 +1947,6 @@ class CarrotServ:
       self.nTBTTurnType = self.nTBTTurnTypeNext = -1
       self.roadcate = 8
       self.nGoPosDist = 0
-    if self.active_carrot <= 1 or self.active_kisa_count > 0:
-      self.update_nav_instruction(sm)
 
     rear_camera_speed, rear_camera_remaining = self._rear_camera_speed(CS, delta_dist)
     camera_pass_speed, camera_pass_remaining_m, camera_pass_remaining_s = self._camera_pass_speed(CS, delta_dist)
@@ -2381,10 +2356,6 @@ class CarrotServ:
           maneuvers.append(maneuver)
 
       instruction.allManeuvers = maneuvers
-    elif (self.accepts_navigation(NAVI_SOURCE_NETWORK) and not self._external_navigation_connected()
-          and sm.alive['navInstruction'] and sm.valid['navInstruction']):
-      inst.valid = True
-      inst.navInstructionCarrot = sm['navInstruction']
 
     self._stamp_model_instruction(inst, model_route, v_ego)
     pm.send('navInstructionCarrot', inst)
@@ -2458,10 +2429,6 @@ class CarrotServ:
       self.navdy_model_route_key = route_key
       return self.model_routes.publish('navdy', pm)
     self.navdy_model_route_key = None
-    if sm.updated['navRouteNavd'] and self.accepts_navigation(NAVI_SOURCE_NETWORK):
-      route = sm['navRouteNavd']
-      self.model_routes.offer('mapbox', route.coordinates if sm.valid['navRouteNavd'] else (),
-                              generation=route.carrotRouteId)
     navi = self.carrot_navi_control if self.carrot_navi_active else None
     if navi is not None:
       source = 'navdy' if self.accepts_navigation(NAVI_SOURCE_NAVDY) else 'network-v2'
@@ -2472,7 +2439,7 @@ class CarrotServ:
       source = 'navdy'
       self.model_routes.offer(source, ())
     else:
-      source = 'network-v1' if self._external_navigation_connected() else 'mapbox'
+      source = 'network-v1' if self._external_navigation_connected() else ''  # none: a route does not outlive its phone
     return self.model_routes.publish(source, pm)
 
   def set_time(self, epoch_time, timezone):

@@ -1023,15 +1023,6 @@
                 "NavdyAmbientModule",
                 "NavdyAmbientDarkOff"
               ]
-            },
-            {
-              "id": "NAVI_MAP",
-              "ko": "맵박스 지도",
-              "en": "Mapbox Map",
-              "zh": "Mapbox 地图",
-              "params": [
-                "MapboxStyle"
-              ]
             }
           ]
         },
@@ -4153,33 +4144,6 @@
           "ko": "이 차는 오픈파일럿이 가감속을 맡지 않습니다(지난 시동 기준).",
           "en": "openpilot does not control this car's speed (as of the last start).",
           "zh": "openpilot 不控制此车的加减速（以上次启动为准）。"
-        }
-      ]
-    },
-    {
-      "group": "시작",
-      "name": "MapboxStyle",
-      "title": "맵박스 스타일",
-      "descr": "지도 배경(기본·어두운 배경·위성 지도)을 고르려던 설정입니다. 지금 버전에서는 어디서도 이 값을 읽지 않아 바꿔도 아무것도 달라지지 않습니다.",
-      "egroup": "START",
-      "etitle": "MapboxStyle",
-      "edescr": "Meant to pick the map background (default, dark or satellite). In this version nothing reads this value, so changing it has no effect.",
-      "cgroup": "启动设置",
-      "ctitle": "Mapbox 样式",
-      "cdescr": "原本用于选择地图背景（默认、深色或卫星地图）。当前版本没有任何地方读取此值，更改后没有任何效果。",
-      "min": 0,
-      "max": 2,
-      "default": 0,
-      "unit": 1,
-      "options": {"ko": ["0 기본", "1 어두운 배경", "2 위성 지도"], "en": ["0 Default", "1 Dark", "2 Satellite"], "zh": ["0 默认", "1 深色", "2 卫星地图"]},
-      "inactive_when": [
-        {
-          "when": {
-            "always": true
-          },
-          "ko": "지금 코드에서 이 값을 읽는 곳이 없습니다.",
-          "en": "Nothing in the current code reads this value.",
-          "zh": "当前代码中没有读取此值的地方。"
         }
       ]
     },

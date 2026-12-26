@@ -48,32 +48,18 @@
     .road-map-actions button.is-main { background: var(--md-on-surface); color: var(--md-surface-cont); }
     .road-map-progress { height: 6px; margin-top: 12px; border-radius: 999px; background: var(--c-fill); overflow: hidden; }
     .road-map-progress div { width: 0; height: 100%; border-radius: inherit; background: var(--md-on-surface); }
-    .layout { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 12px; align-items: start; }
     section { min-width: 0; padding: 18px; }
-    form { display: flex; gap: 8px; margin-top: 14px; }
-    input, button { font: inherit; color: inherit; border: 0; min-height: 44px; }
-    input { width: 100%; min-width: 0; padding: 10px 14px; border-radius: 14px; background: var(--c-fill); }
-    input:focus-visible { outline: 0; box-shadow: inset 0 0 0 1.5px var(--md-on-surface); }
+    button { font: inherit; color: inherit; border: 0; min-height: 44px; }
     button { padding: 10px 18px; border-radius: 999px; background: var(--c-fill); font-weight: 600; cursor: pointer; overflow-wrap: anywhere; }
     button:active:not(:disabled) { background: var(--c-fill-press); }
     button:disabled { opacity: .45; cursor: not-allowed; }
-    #search { flex: 0 0 auto; background: var(--md-on-surface); color: var(--md-surface-cont); }
-    #results { padding: 0; list-style: none; margin: 12px 0; max-height: 360px; overflow-y: auto; }
-    #results li + li { margin-top: 8px; }
-    #results button { width: 100%; padding: 12px 14px; border-radius: 14px; font-weight: 500; text-align: left; }
-    #status { overflow-wrap: anywhere; color: var(--md-on-surface-var); }
-    #status:empty { margin: 0; }
-    .destination { margin-top: 16px; border-top: 1px solid var(--c-line); padding-top: 16px; }
-    #current { overflow-wrap: anywhere; }
-    #clear { margin-top: 8px; }
-    #editStatus { color: var(--md-on-surface-var); font-size: 14px; }
     figure { margin: 14px 0 0; }
     .map-frame { position: relative; aspect-ratio: 1; width: 100%; max-width: 420px; background: var(--c-fill); border-radius: 16px; overflow: hidden; }
     #map { display: block; width: 100%; height: 100%; object-fit: contain; }
     #mapStatus { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; padding: 24px; text-align: center; overflow-wrap: anywhere; color: var(--md-on-surface-var); }
     figcaption { margin-top: 8px; }
     .attribution { font-size: 12px; margin-top: 12px; }
-    @media (max-width: 700px) { .layout { grid-template-columns: minmax(0, 1fr); } .map-frame { max-width: 100%; } }
+    @media (max-width: 700px) { .map-frame { max-width: 100%; } }
   </style>
 </head>
 <body>
@@ -81,7 +67,6 @@
     <header><h1 id="title">HL Pilot Navigation</h1><a href="/">HL Pilot</a></header>
     <dl class="status-strip">
       <div><dt id="sourceLabel">Configured source</dt><dd><span id="sourceStatus">Checking</span><a id="sourceSettings" href="/?navigation_settings=source">Source settings</a></dd></div>
-      <div><dt>Mapbox Public key</dt><dd><span id="keyStatus">Checking</span><a id="keySettings" href="/?navigation_settings=mapbox">Key settings</a></dd></div>
     </dl>
     <div class="pipeline" role="status" aria-live="polite"><div id="pipelineStatus">Checking navigation input</div><p id="pipelineReason" class="muted">Camera inference is independent of this optional navigation input.</p></div>
     <section id="roadMap" class="road-map" aria-labelledby="roadMapTitle" hidden>
@@ -91,21 +76,12 @@
       <div id="roadMapActions" class="road-map-actions"></div>
       <p class="attribution">&copy; <a href="https://www.openstreetmap.org/copyright" rel="noreferrer">OpenStreetMap contributors</a> (ODbL)</p>
     </section>
-    <div class="layout">
-      <section aria-labelledby="searchTitle">
-        <h2 id="searchTitle">Find a destination</h2>
-        <form id="form" role="search"><input id="query" type="search" maxlength="200" minlength="2" required autocomplete="off" aria-label="Destination"><button id="search" type="submit">Search</button></form>
-        <ul id="results" aria-label="Search results" aria-busy="false"></ul>
-        <p id="status" role="status" aria-live="polite"></p>
-        <div class="destination"><h2 id="currentTitle">Saved destination</h2><p id="current">Checking</p><p id="editStatus"></p><button id="clear" type="button" disabled>Clear destination</button></div>
-      </section>
-      <section aria-labelledby="previewTitle">
-        <div class="section-heading"><h2 id="previewTitle">Map preview</h2><button id="refresh" type="button">Refresh status</button></div>
-        <figure><div class="map-frame"><img id="map" alt="Route map preview" hidden><p id="mapStatus" role="status">Checking map availability.</p></div><figcaption id="previewNote">Map preview · Model input status checked separately</figcaption></figure>
-        <p class="attribution" id="attribution" hidden>&copy; <a href="https://www.mapbox.com/about/maps/" rel="noreferrer">Mapbox</a> &middot; &copy; <a href="https://www.openstreetmap.org/copyright" rel="noreferrer">OpenStreetMap</a> &middot; <a href="https://protomaps.com/" rel="noreferrer">Protomaps</a></p>
-      </section>
-    </div>
-    <noscript>JavaScript is required for destination search and status.</noscript>
+    <section aria-labelledby="previewTitle">
+      <div class="section-heading"><h2 id="previewTitle">Map preview</h2><button id="refresh" type="button">Refresh status</button></div>
+      <figure><div class="map-frame"><img id="map" alt="Route map preview" hidden><p id="mapStatus" role="status">Checking map availability.</p></div><figcaption id="previewNote">Map preview · Model input status checked separately</figcaption></figure>
+      <p class="attribution" id="attribution" hidden>&copy; <a href="https://www.openstreetmap.org/copyright" rel="noreferrer">OpenStreetMap</a> &middot; <a href="https://protomaps.com/" rel="noreferrer">Protomaps</a></p>
+    </section>
+    <noscript>JavaScript is required for the status and the map.</noscript>
   </main>
   <script src="/js/pages/navigation_map.js" defer></script>
   <script src="/js/pages/road_map.js" defer></script>

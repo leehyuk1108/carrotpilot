@@ -61,14 +61,16 @@ def test_geometry_and_session_generations_are_stable_on_heartbeat(monkeypatch):
   assert not routes.choose('network-v2').generation
 
 
-def test_mapbox_resend_keeps_id_but_missing_provenance_cannot_enable_model():
-  routes = RoutePublication()
-  routes.offer('mapbox', POINTS, generation=123)
-  assert routes.choose('mapbox').generation == 123
-  routes.offer('mapbox', POINTS, generation=123)
-  assert routes.choose('mapbox').generation == 123
-  routes.offer('mapbox', POINTS)
-  assert not routes.choose('mapbox').points
+def test_a_route_does_not_outlive_the_phone_that_sent_it(publisher):
+  _, svc, sm, pm, events, _ = publisher
+  svc.active_count = 80
+  svc.model_routes.offer('network-v1', POINTS)
+  assert svc._publish_model_route(sm, pm).generation
+  svc.active_count = 0
+  assert svc._publish_model_route(sm, pm).points == ()
+  assert not events['navRoute'].navRoute.carrotRouteId and events['navRoute'].navRoute.navigationSource == ''
+  svc.active_count = 80
+  assert not svc._publish_model_route(sm, pm).generation
 
 
 @pytest.fixture
@@ -89,7 +91,7 @@ def publisher(monkeypatch, services):
   svc = cls()
   events = {}
   pm = NS(send=lambda topic, event: events.__setitem__(topic, event))
-  sm = NS(updated={'navRouteNavd': False})
+  sm = NS()
   return clock, svc, sm, pm, events, new_message
 
 
@@ -136,7 +138,7 @@ def test_new_route_does_not_take_previous_guidance_or_other_source(publisher):
 
 def test_navdy_without_whole_route_does_not_substitute_network_route(publisher):
   _, svc, sm, pm, _, _ = publisher
-  svc.model_routes.offer('mapbox', POINTS, generation=123)
+  svc.model_routes.offer('network-v1', POINTS)
   svc.navi_source = 1
   navi = control()
   svc.carrot_navi_active = True
@@ -324,7 +326,7 @@ def test_update_navi_preserves_display_and_controls_while_gating_model(publisher
   monkeypatch.setattr(svc, '_update_gps', lambda *_args: 0.)
   monkeypatch.setattr(svc, 'update_auto_turn', lambda *_args: (250., 'none', 250., 0.))
   monkeypatch.setitem(svc.update_navi.__globals__, 'messaging', NS(new_message=new_message))
-  sm = NS(updated={'navRouteNavd': False}, alive={'carState': False, 'selfdriveState': False, 'navInstruction': False})
+  sm = NS(alive={'carState': False, 'selfdriveState': False})
   display = (svc.nTBTTurnType, svc.nTBTDist, svc.xDistToTurn, svc.xTurnInfo)
   svc.update_navi('', sm, pm, 200., [], [], 200., 'gpsLocationExternal')
   instruction = events['navInstructionCarrot'].navInstructionCarrot
@@ -351,7 +353,7 @@ def test_rejected_producer_guidance_zeros_real_model_adapter(setup, publisher, m
   assert_zero(reader.update(model, 10.))
 
 
-def test_phone_gps_only_does_not_suppress_mapbox_or_renew_navigation(services):
+def test_phone_gps_only_does_not_renew_navigation(services):
   cls, _ = services
   svc = cls()
   svc.update({'latitude': 37., 'longitude': 127., 'heading': 0., 'accuracy': 5.})

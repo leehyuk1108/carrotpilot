@@ -7,7 +7,7 @@ from openpilot.selfdrive.navigation.helpers import finite_number
 
 ROUTE_MAX_AGE = 3.
 TBT_MAX_AGE = 2.
-SOURCES = frozenset(('mapbox', 'network-v1', 'network-v2', 'navdy'))
+SOURCES = frozenset(('network-v1', 'network-v2', 'navdy'))
 NAVDY_ROUTE_MAX_POINTS = 8192
 
 
@@ -51,7 +51,7 @@ class RoutePublication:
     self.next_publish = 0.
     self.previous_source = ''
 
-  def offer(self, source, points, *, session='', observed=0, generation=0):
+  def offer(self, source, points, *, session='', observed=0):
     if source not in SOURCES:
       return
     values = []
@@ -67,12 +67,10 @@ class RoutePublication:
     points = tuple(values) if len(values) >= 2 else ()
     with self.lock:
       old = self.candidates.get(source)
-      if old and old.points == points and old.session == session and (source != 'mapbox' or old.generation == generation):
+      if old and old.points == points and old.session == session:
         return
       now = time.monotonic_ns()
-      if source == 'mapbox' and not generation:
-        points = ()
-      self.candidates[source] = SelectedRoute(source, (generation or now) if points else 0,
+      self.candidates[source] = SelectedRoute(source, now if points else 0,
                                               observed if 0 < observed <= now else now, points, session)
 
   def choose(self, source):

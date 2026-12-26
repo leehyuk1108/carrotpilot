@@ -16,8 +16,8 @@ from openpilot.selfdrive.navigation.map_client import MAP_SHAPE, NAVIGATION_SHAP
 class Context(dict):
   def __init__(self):
     super().__init__(
-      navRoute=NS(carrotRouteId=123, navigationSource='mapbox', coordinates=[NS(latitude=37., longitude=127.), NS(latitude=37.01, longitude=127.01)]),
-      navInstructionCarrot=NS(carrotRouteId=123, navigationSource='mapbox', instructionMonoTime=9700000000,
+      navRoute=NS(carrotRouteId=123, navigationSource='network-v2', coordinates=[NS(latitude=37., longitude=127.), NS(latitude=37.01, longitude=127.01)]),
+      navInstructionCarrot=NS(carrotRouteId=123, navigationSource='network-v2', instructionMonoTime=9700000000,
                              distanceMonoTime=9700000000, allManeuvers=[NS(type='turn', modifier='left', distance=120.)]))
     self.valid = {'navRoute': True, 'navInstructionCarrot': True}
     self.recv_time = {'navRoute': 9.6, 'navInstructionCarrot': 9.7}
@@ -99,7 +99,7 @@ def test_prediction_metadata_follows_actual_inputs_and_fallback(setup, backend):
 
 
 @pytest.mark.parametrize('source,count,ready', [('navdy', 5627, True), ('navdy', 5646, True), ('navdy', 8192, True),
-                                               ('navdy', 8193, False), ('mapbox', 4097, False),
+                                               ('navdy', 8193, False), ('network-v1', 4097, False),
                                                ('network-v2', 4097, False)])
 def test_full_navdy_route_has_separate_bounded_capacity(setup, source, count, ready):
   _, context, _, model, reader = setup
@@ -118,7 +118,7 @@ def test_full_navdy_route_has_separate_bounded_capacity(setup, source, count, re
 def test_diagnostic_provenance_tracks_route_replacement_expiry_and_model_exit(setup):
   clock, context, client, model, reader = setup
   reader.update(model)
-  assert reader.status['nav_provenance'] == {'source': 'mapbox', 'route_id': '123', 'updated': 10.,
+  assert reader.status['nav_provenance'] == {'source': 'network-v2', 'route_id': '123', 'updated': 10.,
                                           'route_expires': 12.6, 'context_expires': 11.7}
   context['navRoute'].navigationSource = context['navInstructionCarrot'].navigationSource = 'navdy'
   context['navRoute'].carrotRouteId = context['navInstructionCarrot'].carrotRouteId = 2**64 - 1

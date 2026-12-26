@@ -1,6 +1,6 @@
 """The Korean road map of the driving model's navigation input (local_roads.py), downloaded once from our public release.
 
-Without it mapsd falls back to a Mapbox key or comma's hosted map, and most commas have neither. The file is made from
+Without it mapsd falls back to comma's hosted map, which most commas may not read. The file is made from
 OpenStreetMap (ODbL, © OpenStreetMap contributors); its hash is fixed here, so a new map is a new version of this file.
 """
 import contextlib

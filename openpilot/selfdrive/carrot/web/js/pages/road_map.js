@@ -1,6 +1,6 @@
 "use strict";
 
-// The Korean road map of the navigation models, on the Map search page. Server: /api/navigation/road-map (navigation/road_map.py).
+// The Korean road map of the navigation models, on the navigation map page. Server: /api/navigation/road-map (navigation/road_map.py).
 (() => {
   const $ = (id) => document.getElementById(id);
   let language = navigator.language || "en";

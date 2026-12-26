@@ -11,7 +11,6 @@ from . import (
   intro,
   jetson_setup,
   lowcan,
-  mapbox_tokens,
   navigation,
   obd_devices,
   obd_high_beam,
@@ -86,7 +85,6 @@ def register_all(app: web.Application) -> None:
   tools.register(app)
   tuning_advice.register(app)
   xiaoge.register(app)
-  mapbox_tokens.register(app)
   navigation.register(app)
   vision_test.register(app)
   vision_diag.register(app)

@@ -45,7 +45,6 @@ def test_renderer_diagnostics_use_post_render_context_without_changing_model_fra
     RuntimeDiagnostics=lambda *_args, **_kw: NS(record=lambda **record: diagnostics.append(record))))
   monkeypatch.setitem(sys.modules, 'openpilot.common.swaglog', NS(cloudlog=NS(event=lambda *_: None, warning=lambda *_: None)))
   monkeypatch.setitem(sys.modules, 'openpilot.selfdrive.navigation.tiles', NS(RemoteTiles=lambda: None))
-  monkeypatch.setitem(sys.modules, 'openpilot.selfdrive.navigation.mapbox_tiles', NS(MapboxTiles=lambda _: None))
   monkeypatch.setattr(mapsd, 'ParkedPosition', lambda: NS(held=False, update=lambda _: NS(longitude=127., latitude=37., speed=0., time=10.)))
   monkeypatch.setattr(mapsd, 'RouteTracker', lambda _: NS(update_pose=lambda *_: (127., 37., 0.)))
   monkeypatch.setattr(mapsd, 'PMTiles', lambda _: NS(close=lambda: None))
@@ -57,7 +56,6 @@ def test_renderer_diagnostics_use_post_render_context_without_changing_model_fra
   monkeypatch.setattr(mapsd, 'write_frame', lambda *_: None)
   monkeypatch.setattr(mapsd.time, 'monotonic', lambda: 10.)
   monkeypatch.delattr(mapsd.os, 'sched_setaffinity', raising=False)
-  monkeypatch.delenv('MAPBOX_TOKEN', raising=False)
   path = tmp_path / 'map.png'
   monkeypatch.setattr(mapsd, 'write_preview', lambda image, **kwargs: preview.write_preview(image, path, **kwargs))
   with pytest.raises(Done):
@@ -110,7 +108,6 @@ def test_local_roads_that_miss_the_area_give_way_to_the_hosted_map(monkeypatch, 
   monkeypatch.setitem(sys.modules, 'openpilot.common.runtime_diagnostics', NS(RuntimeDiagnostics=lambda *_args, **_kw: NS(record=lambda **_: None)))
   monkeypatch.setitem(sys.modules, 'openpilot.common.swaglog', NS(cloudlog=NS(event=lambda *_: None, warning=lambda *_: None)))
   monkeypatch.setitem(sys.modules, 'openpilot.selfdrive.navigation.tiles', NS(RemoteTiles=lambda: None))
-  monkeypatch.setitem(sys.modules, 'openpilot.selfdrive.navigation.mapbox_tiles', NS(MapboxTiles=lambda _: None))
   monkeypatch.setattr(mapsd, 'ParkedPosition', lambda: NS(held=False, update=lambda _: NS(longitude=127., latitude=37., speed=0., time=now[0])))
   monkeypatch.setattr(mapsd, 'RouteTracker', lambda _: NS(update_pose=lambda *_: (127., 37., 0.)))
   monkeypatch.setattr(mapsd, 'context_ready', lambda *_: True)
@@ -131,7 +128,6 @@ def test_local_roads_that_miss_the_area_give_way_to_the_hosted_map(monkeypatch, 
   monkeypatch.setattr(mapsd, 'write_preview', lambda *_, **__: None)
   monkeypatch.setattr(mapsd.time, 'monotonic', lambda: now[0])
   monkeypatch.delattr(mapsd.os, 'sched_setaffinity', raising=False)
-  monkeypatch.delenv('MAPBOX_TOKEN', raising=False)
   with pytest.raises(Done):
     mapsd.main()
   # A road map that arrives meanwhile is used at once, not at the next hour (Codex review F02)

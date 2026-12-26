@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 from openpilot.selfdrive.carrot.carrot_man import CarrotMan
 from openpilot.selfdrive.carrot.carrot_navi_control import parse_carrot_navi_control
 
@@ -44,7 +46,9 @@ def _man():
   man.navi_points = []
   man.navi_points_start_index = 0
   man.navi_points_active = False
-  man.navd_active = False
+  man.phone_route_active = False
+  man.phone_connected = False
+  man.carrot_serv = SimpleNamespace(external_navigation_active=False)
   man.sent_routes = []
   man.send_routes = lambda coords, **kwargs: man.sent_routes.append(coords)
   return man
@@ -57,7 +61,7 @@ def test_7714_route_updates_existing_route_consumer_and_clears_on_tombstone():
 
   man._update_carrot_navi_route(control)
   assert man.navi_points == [(127.1, 37.5), (127.2, 37.6)]
-  assert man.navi_points_active and man.navd_active
+  assert man.navi_points_active and man.phone_route_active
   assert man.carrot_navi_route_owned
   assert man.sent_routes[-1][0] == {"latitude": 37.5, "longitude": 127.1}
 
@@ -74,62 +78,34 @@ def test_7714_route_updates_existing_route_consumer_and_clears_on_tombstone():
   assert tombstone is not None
   man._update_carrot_navi_route(tombstone)
   assert not man.navi_points_active
-  assert not man.navd_active
+  assert not man.phone_route_active
   assert not man.carrot_navi_route_owned
   assert man.sent_routes[-1] == []
 
 
-def test_7714_absent_route_does_not_clear_native_nav_route():
+def test_a_lost_phone_takes_its_route_with_it_and_brings_it_back():
+  """Nothing else empties the route of the 7713 path: without this its curves would slow the car for the rest of the drive."""
   man = _man()
-  tombstone = _control(sequence=1, present=False)
-  assert tombstone is not None
+  man.handle_route([{"x": 126.9, "y": 37.4}, {"x": 127.0, "y": 37.5}])
+  man._drop_route_of_lost_phone()
+  assert man.navi_points_active, "a route may arrive before the first guidance"
+  man.carrot_serv.external_navigation_active = True
+  for _ in range(400):  # 20 s: it stays for as long as the phone is there
+    man._drop_route_of_lost_phone()
+  assert man.navi_points == [(126.9, 37.4), (127.0, 37.5)] and man.phone_route_active
+  man.carrot_serv.external_navigation_active = False
+  man._drop_route_of_lost_phone()
+  assert man.navi_points == [] and not man.navi_points_active and not man.phone_route_active
 
-  man._update_carrot_navi_route(tombstone, force=True)
-  assert man.sent_routes == []
-  assert not man.carrot_navi_route_owned
-
-
-def test_native_route_update_wins_when_owned_7714_route_is_no_longer_available():
-  man = _man()
+  man.carrot_serv.external_navigation_active = True
   control = _control()
-  assert control is not None
   man._update_carrot_navi_route(control)
-  assert man.carrot_navi_route_owned
-
-  native_points = [(126.9, 37.4)]
-  man.navi_points = native_points.copy()
-  man.navi_points_active = True
-  man.navd_active = True
-  sent_count = len(man.sent_routes)
-
-  tombstone = _control(sequence=2, present=False)
-  assert tombstone is not None
-  man._update_carrot_navi_route(tombstone, force=True)
-
-  assert man.navi_points == native_points
-  assert man.navi_points_active and man.navd_active
-  assert not man.carrot_navi_route_owned
-  assert len(man.sent_routes) == sent_count
-
-
-def test_native_route_update_wins_when_7714_disconnects():
-  man = _man()
-  control = _control()
-  assert control is not None
-  man._update_carrot_navi_route(control)
-
-  native_points = [(126.9, 37.4)]
-  man.navi_points = native_points.copy()
-  man.navi_points_active = True
-  man.navd_active = True
-  sent_count = len(man.sent_routes)
-
-  man._update_carrot_navi_route(None, force=True)
-
-  assert man.navi_points == native_points
-  assert man.navi_points_active and man.navd_active
-  assert not man.carrot_navi_route_owned
-  assert len(man.sent_routes) == sent_count
+  man._drop_route_of_lost_phone()
+  man.carrot_serv.external_navigation_active = False
+  man._drop_route_of_lost_phone()
+  assert not man.navi_points_active
+  man._update_carrot_navi_route(control)  # the 7714 phone is back with the same session and route
+  assert man.navi_points == [(127.1, 37.5), (127.2, 37.6)] and man.phone_route_active
 
 
 def test_legacy_7713_route_path_remains_operational():
@@ -140,6 +116,6 @@ def test_legacy_7713_route_path_remains_operational():
   ])
 
   assert man.navi_points == [(126.9, 37.4), (127.0, 37.5)]
-  assert man.navi_points_active and man.navd_active
+  assert man.navi_points_active and man.phone_route_active
   assert man.sent_routes[-1][0] == {"latitude": 37.4, "longitude": 126.9}
-  assert "NavDestination" in man.params.values
+  assert not man.params.values

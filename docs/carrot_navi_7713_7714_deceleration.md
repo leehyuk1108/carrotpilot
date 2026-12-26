@@ -496,8 +496,7 @@ secondary SDI/route 확장은 이 primary gate 문제를 고치지 않는다.
 
 ### route
 
-- 7713 route는 `NavDestination`도 마지막 점으로 갱신한다.
-- 7714 route bridge는 기존 route consumer만 갱신하고 `NavDestination`은 쓰지 않는다.
+- 7713 route와 7714 route bridge는 같은 route consumer를 갱신한다. 폰 연결이 끊기면(8초 무응답) 그 경로도 지운다.
 - 두 경로 모두 실제 route 감속은 공통 곡률 계산을 사용하므로 설정이 허용하고 route candidate가
   최솟값일 때만 `desiredSource=route`가 된다.
 

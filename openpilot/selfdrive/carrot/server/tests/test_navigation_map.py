@@ -11,7 +11,7 @@ import time
 from types import SimpleNamespace as NS
 
 import pytest
-from aiohttp import ClientError, web
+from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
 from openpilot.selfdrive.navigation.tests.test_map_client import setup as setup
@@ -26,7 +26,6 @@ def feature(monkeypatch, tmp_path):
   spec.loader.exec_module(module)
   values = {}
   monkeypatch.setattr(module, 'get_param_value', lambda key, default: values.get(key, default))
-  monkeypatch.setattr(module, 'set_param_value', lambda key, value: values.__setitem__(key, value))
   module.values = values
   for key, filename in [('PREVIEW_PATH', 'map.png'), ('STATUS_PATH', 'status.json'), ('WEB_DEMAND_PATH', 'web-demand')]:
     monkeypatch.setattr(module.nav_preview, key, tmp_path / filename)
@@ -47,109 +46,21 @@ async def client_for(feature, http=None):
     yield client
 
 
-def test_destination_roundtrip_clears_waypoints_without_changing_source(feature):
-  feature.values.update(CarrotNaviSource=0, NavDestinationWaypoints='[[1,2]]')
-  place = {'latitude': 37., 'longitude': 127., 'place_name': 'Test <script>name</script>'}
-  async def run():
-    async with client_for(feature) as client:
-      assert (await client.post('/api/navigation/destination', json=place)).status == 200
-      assert json.loads(feature.values['NavDestination']) == place
-      assert feature.values['NavDestinationWaypoints'] == ''
-      response = await client.get('/api/navigation/destination')
-      body = await response.json()
-      assert body['destination'] == place
-      assert body['navigation_source'] == 'network' and body['destination_editable']
-      assert not body['map_ready'] and not body['model_input_ready']
-      assert body['pipeline_status'] == 'model_status_missing'
-      assert response.headers['Cache-Control'] == 'no-store'
-      assert (await client.delete('/api/navigation/destination')).status == 200
-      assert feature.values['NavDestination'] == ''
-      assert feature.values['CarrotNaviSource'] == 0
-  asyncio.run(run())
-
-
-@pytest.mark.parametrize('payload', [
-  [], {}, None, {'latitude': 91, 'longitude': 127}, {'latitude': 0, 'longitude': 181},
-  {'latitude': None, 'longitude': 0}, {'latitude': True, 'longitude': 0},
-  {'latitude': '37', 'longitude': 127}, {'latitude': float('nan'), 'longitude': 0},
-  {'latitude': 0, 'longitude': float('inf')}, {'latitude': 0, 'longitude': 0, 'place_name': {}},
-  {'latitude': 0, 'longitude': 0, 'place_name': 'x' * 257},
-  {'latitude': 0, 'longitude': 0, 'place_name': '\nname'},
-  {'latitude': 0, 'longitude': 0, 'place_name': 'External Navi'},
-])
-def test_rejects_invalid_destination_without_writing(feature, payload):
-  async def run():
-    async with client_for(feature) as client:
-      assert (await client.post('/api/navigation/destination', data=json.dumps(payload),
-                                headers={'Content-Type': 'application/json'})).status == 400
-      assert feature.values == {}
-      assert not feature.nav_preview.WEB_DEMAND_PATH.exists()
-  asyncio.run(run())
-
-
-@pytest.mark.parametrize('values', [
-  {'CarrotNaviSource': 1}, {'CarrotNaviSource': 'invalid'},
-  {'NavDestination': json.dumps({'latitude': 37, 'longitude': 127, 'place_name': 'External Navi'})},
-])
-def test_preserves_navdy_and_external_destination(feature, values):
-  feature.values.update(values)
-  async def run():
-    async with client_for(feature) as client:
-      status = await (await client.get('/api/navigation/destination')).json()
-      assert not status['destination_editable']
-      assert (await client.post('/api/navigation/destination', json={'latitude': 0, 'longitude': 0})).status == 409
-      assert (await client.delete('/api/navigation/destination')).status == 409
-      assert feature.values == values
-  asyncio.run(run())
-
-
 @pytest.mark.parametrize('headers', [{'Origin': 'http://example.invalid'}, {'Origin': 'null'},
                                     {'Sec-Fetch-Site': 'cross-site'}, {'Sec-Fetch-Site': 'same-site'}])
 def test_rejects_cross_origin_operations(feature, headers):
   async def run():
     async with client_for(feature) as client:
-      for method, path in [('GET', 'destination'), ('POST', 'destination'), ('DELETE', 'destination'),
-                           ('GET', 'search?q=Seoul'), ('GET', 'map.png')]:
-        assert (await client.request(method, '/api/navigation/' + path, headers=headers)).status == 403
+      for path in ('status', 'map.png', 'road-map'):
+        assert (await client.get('/api/navigation/' + path, headers=headers)).status == 403
       assert feature.values == {}
-  asyncio.run(run())
-
-
-def test_request_size_type_json_and_storage_errors(feature, monkeypatch):
-  async def run():
-    async with client_for(feature) as client:
-      url = '/api/navigation/destination'
-      assert (await client.post(url, data='{}')).status == 415
-      assert (await client.post(url, data='{', headers={'Content-Type': 'application/json'})).status == 400
-      assert (await client.post(url, json={'latitude': 0, 'longitude': 0, 'extra': 'x' * 4096})).status == 413
-      def fail(*args):
-        raise OSError('private path')
-      monkeypatch.setattr(feature, 'set_param_value', fail)
-      for response in [await client.post(url, json={'latitude': 0, 'longitude': 0}), await client.delete(url)]:
-        assert response.status == 503
-        assert 'private path' not in await response.text()
-  asyncio.run(run())
-
-
-def test_malformed_saved_destination_and_missing_key(feature):
-  feature.values['NavDestination'] = '{'
-  async def run():
-    async with client_for(feature) as client:
-      assert (await (await client.get('/api/navigation/destination')).json())['destination'] is None
-      assert (await client.get('/api/navigation/search?q=Seoul')).status == 409
-      for query in ('', 'a', 'x' * 201):
-        assert (await client.get('/api/navigation/search', params={'q': query})).status == 400
-      response = await client.get('/api/navigation/map.png')
-      assert response.status == 204
-      assert response.headers['X-Nav-Map-Status'] == 'waiting'
-      assert feature.nav_preview.WEB_DEMAND_PATH.exists()
   asyncio.run(run())
 
 
 PNG = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aMZkAAAAASUVORK5CYII=')
 
 
-def provenance(source='mapbox', route_id='123', *, now=None):
+def provenance(source='network-v2', route_id='123', *, now=None):
   now = time.monotonic() if now is None else now
   return {'source': source, 'route_id': route_id, 'updated': now, 'route_expires': now + 3., 'context_expires': now + 2.}
 
@@ -175,11 +86,11 @@ def test_live_n16_status_and_real_png_without_parameter_writes(feature):
   write_model(feature)
   async def run():
     async with client_for(feature) as client:
-      status = await (await client.get('/api/navigation/destination')).json()
+      status = await (await client.get('/api/navigation/status')).json()
       assert status['map_ready'] and status['map_status_fresh']
       assert status['model_input_ready'] and status['model_status_fresh'] and status['model_active']
       assert status['pipeline_status'] == status['reason'] == 'ready'
-      assert status['destination'] is None
+      assert status['navigation_source'] == 'network' and status['source_scope'] == 'configured'
       response = await client.get('/api/navigation/map.png')
       assert response.status == 200 and await response.read() == PNG
       assert response.headers['Content-Type'] == 'image/png'
@@ -205,7 +116,7 @@ def test_live_n16_status_and_real_png_without_parameter_writes(feature):
 def test_model_requires_all_live_input_flags_not_a_preview_or_selection(feature, changes, reason):
   write_preview(feature)
   write_model(feature, **changes)
-  feature.values.update(NavDestination=json.dumps({'latitude': 37, 'longitude': 127}), JetlinkModel='N16')
+  feature.values['JetlinkModel'] = 'N16'
   status = feature.navigation_status('network')
   assert status['map_ready']
   assert not status['model_input_ready']
@@ -252,7 +163,7 @@ def test_nonready_preview_returns_reason_without_placeholder_png(feature, reason
   write_preview(feature, reason)
   async def run():
     async with client_for(feature) as client:
-      status = await (await client.get('/api/navigation/destination')).json()
+      status = await (await client.get('/api/navigation/status')).json()
       assert not status['map_ready'] and not status['model_input_ready']
       response = await client.get('/api/navigation/map.png')
       assert response.status == 204 and not await response.read()
@@ -274,7 +185,7 @@ def test_preview_needs_both_fresh_image_and_fresh_reason(feature, filename, cond
     os.utime(path, (stamp, stamp))
   async def run():
     async with client_for(feature) as client:
-      status = await (await client.get('/api/navigation/destination')).json()
+      status = await (await client.get('/api/navigation/status')).json()
       assert not status['map_ready'] and not status['map_status_fresh']
       response = await client.get('/api/navigation/map.png')
       assert response.status == 204
@@ -301,46 +212,40 @@ def test_readonly_preview_allowed_but_previous_network_route_cannot_authorize_na
   feature.values['CarrotNaviSource'] = source
   async def run():
     async with client_for(feature) as client:
-      status = await (await client.get('/api/navigation/destination')).json()
-      assert not status['destination_editable'] and not status['model_input_ready'] and not status['map_ready']
+      status = await (await client.get('/api/navigation/status')).json()
+      assert not status['model_input_ready'] and not status['map_ready']
       response = await client.get('/api/navigation/map.png')
       assert response.status == 204 and response.headers['X-Nav-Map-Status'] == reason
       assert feature.nav_preview.WEB_DEMAND_PATH.exists()
-      assert (await client.post('/api/navigation/destination', json={'latitude': 0, 'longitude': 0})).status == 409
-      assert (await client.delete('/api/navigation/destination')).status == 409
       assert feature.values == {'CarrotNaviSource': source}
   asyncio.run(run())
 
 
-def test_external_destination_allows_preview_without_taking_ownership(feature, monkeypatch):
+def test_the_map_is_shown_when_the_request_for_it_cannot_be_kept(feature, monkeypatch):
   write_preview(feature)
-  feature.values['NavDestination'] = json.dumps({'latitude': 37, 'longitude': 127, 'place_name': 'External Navi'})
-  original = feature.values.copy()
   monkeypatch.setattr(feature.nav_preview, 'WEB_DEMAND_PATH', feature.nav_preview.PREVIEW_PATH / 'not-a-directory')
   async def run():
     async with client_for(feature) as client:
-      status = await (await client.get('/api/navigation/destination')).json()
-      assert status['map_ready'] and not status['destination_editable']
-      assert not status['model_input_ready']
+      status = await (await client.get('/api/navigation/status')).json()
+      assert status['map_ready'] and not status['model_input_ready']
       assert (await client.get('/api/navigation/map.png')).status == 200
-      assert feature.values == original
+      assert feature.values == {}
   asyncio.run(run())
 
 
-@pytest.mark.parametrize('source,configured', [('navdy', 1), ('mapbox', 0), ('network-v1', 0), ('network-v2', 0)])
-def test_matching_selected_route_can_show_map_and_model_without_destination_ownership(feature, source, configured):
+@pytest.mark.parametrize('source,configured', [('navdy', 1), ('navdy', 2), ('network-v1', 0), ('network-v2', 0)])
+def test_matching_selected_route_can_show_map_and_model(feature, source, configured):
   route = provenance(source, '18446744073709551615')
   write_preview(feature, provenance=route)
   write_model(feature, nav_provenance=route)
   feature.values['CarrotNaviSource'] = configured
   async def run():
     async with client_for(feature) as client:
-      status = await (await client.get('/api/navigation/destination')).json()
+      status = await (await client.get('/api/navigation/status')).json()
       assert status['model_input_ready'] and status['map_ready']
       assert status['model_provenance_verified'] and status['map_provenance_verified']
       assert status['model_navigation_source'] == status['map_navigation_source'] == source
       assert status['model_route_id'] == status['map_route_id'] == route['route_id']
-      assert status['destination_editable'] == (configured == 0)
       response = await client.get('/api/navigation/map.png')
       assert response.status == 200 and await response.read() == PNG
       assert response.headers['X-Nav-Map-Source'] == source
@@ -442,7 +347,7 @@ def test_navdy_model_must_match_current_renderer_context_without_renewing_deadli
 @pytest.mark.parametrize('source', ['network', 'navdy'])
 @pytest.mark.parametrize('legacy', ['preview', 'model', 'both'])
 def test_unproven_legacy_metadata_never_authorizes_current_inputs(feature, source, legacy):
-  actual = 'navdy' if source == 'navdy' else 'mapbox'
+  actual = 'navdy' if source == 'navdy' else 'network-v2'
   write_preview(feature, provenance=provenance(actual))
   write_model(feature, nav_provenance=provenance(actual))
   if legacy in ('preview', 'both'):
@@ -460,7 +365,7 @@ def test_current_navdy_preview_provenance_is_bounded_and_bound_to_png(feature, c
   current = provenance('navdy')
   changes = {'provenance': current}
   if condition == 'source':
-    current['source'] = 'mapbox'
+    current['source'] = 'network-v2'
   elif condition == 'generation':
     current['route_id'] = ''
   elif condition == 'expired':
@@ -474,7 +379,7 @@ def test_current_navdy_preview_provenance_is_bounded_and_bound_to_png(feature, c
   write_preview(feature, **changes)
   async def run():
     async with client_for(feature) as client:
-      assert not (await (await client.get('/api/navigation/destination')).json())['map_ready']
+      assert not (await (await client.get('/api/navigation/status')).json())['map_ready']
       assert (await client.get('/api/navigation/map.png')).status == 204
   asyncio.run(run())
 
@@ -504,85 +409,16 @@ def test_preview_rechecks_source_route_and_bytes_after_read(feature, monkeypatch
   asyncio.run(run())
 
 
-def test_status_does_not_read_secret_token_or_forward_private_model_fields(feature, monkeypatch):
-  feature.values['MapboxPublicKey'] = 'pk.test-private'
+def test_status_reads_one_setting_and_does_not_forward_private_model_fields(feature, monkeypatch):
   write_model(feature, error='sk.secret', access_token='sk.secret', model='sk.secret')
   def read(key, default):
-    assert key in {'CarrotNaviSource', 'NavDestination', 'MapboxPublicKey'}
+    assert key == 'CarrotNaviSource'
     return feature.values.get(key, default)
   monkeypatch.setattr(feature, 'get_param_value', read)
   async def run():
     async with client_for(feature) as client:
-      response = await client.get('/api/navigation/destination')
-      body = await response.text()
-      assert 'pk.test-private' not in body and 'sk.secret' not in body
-      assert json.loads(body)['key_configured']
-  asyncio.run(run())
-
-
-def mock_search(*, payload=None, status=200, error=None, block=None):
-  async def chunks(_):
-    for i in range(0, len(payload), 7):
-      yield payload[i:i + 7]
-  @asynccontextmanager
-  async def get(url, **kwargs):
-    assert url == 'https://api.mapbox.com/search/geocode/v6/forward'
-    assert kwargs['params']['access_token'] == 'pk.test-private'
-    assert kwargs['params']['permanent'] == 'true'
-    assert kwargs['timeout'].total == 8
-    assert not kwargs['allow_redirects']
-    if block:
-      await block.wait()
-    if error:
-      raise error
-    yield NS(status=status, content=NS(iter_chunked=chunks))
-  return NS(get=get)
-
-
-def test_search_fragmented_response_and_rate_limit_without_token_disclosure(feature):
-  feature.values['MapboxPublicKey'] = 'pk.test-private'
-  payload = json.dumps({'features': [{'geometry': {'coordinates': [127., 37.]},
-                                     'properties': {'full_address': 'Test destination'}}]}).encode()
-  async def run():
-    async with client_for(feature, mock_search(payload=payload)) as client:
-      response = await client.get('/api/navigation/search?q=Seoul')
-      body = await response.text()
-      assert response.status == 200 and 'pk.test-private' not in body
-      assert json.loads(body)['results'][0]['latitude'] == 37.
-      assert (await client.get('/api/navigation/search?q=Seoul')).status == 429
-  asyncio.run(run())
-
-
-@pytest.mark.parametrize('kwargs', [
-  {'payload': b'{bad json'}, {'payload': b'{"features": {}}'},
-  {'payload': b'{"features":[{"geometry":{"coordinates":[true,37]}}]}'},
-  {'payload': b'x' * (1024 * 1024 + 1)}, {'status': 401}, {'status': 302},
-  {'error': ClientError('URL contains pk.test-private')}, {'error': TimeoutError()},
-])
-def test_bad_search_is_bounded_and_redacted(feature, kwargs):
-  feature.values['MapboxPublicKey'] = 'pk.test-private'
-  async def run():
-    async with client_for(feature, mock_search(**kwargs)) as client:
-      response = await client.get('/api/navigation/search?q=Seoul')
-      assert response.status == 502
-      assert 'pk.test-private' not in await response.text()
-  asyncio.run(run())
-
-
-def test_search_concurrency_limit(feature):
-  feature.values['MapboxPublicKey'] = 'pk.test-private'
-  async def run():
-    event = asyncio.Event()
-    async with client_for(feature, mock_search(payload=b'{"features":[]}', block=event)) as client:
-      first = asyncio.create_task(client.get('/api/navigation/search?q=Seoul'))
-      for _ in range(100):
-        if client.app[feature.SEARCH_STATE].lock.locked():
-          break
-        await asyncio.sleep(.005)
-      assert client.app[feature.SEARCH_STATE].lock.locked()
-      assert (await client.get('/api/navigation/search?q=Busan')).status == 429
-      event.set()
-      assert (await first).status == 200
+      response = await client.get('/api/navigation/status')
+      assert 'sk.secret' not in await response.text()
   asyncio.run(run())
 
 
@@ -593,10 +429,9 @@ def test_the_map_follows_what_carrot_serv_reads_until_its_restart(feature, tmp_p
   assert feature.navigation_source() == 'network'   # before carrot_serv says: the saved input
   started.write_text('2')
   assert feature.navigation_source() == 'navdy'
-  assert feature.destination_write_error() is not None, 'Mapbox waits for the restart too'
   feature.values['CarrotNaviSource'] = 2
   started.write_text('0')
-  assert feature.navigation_source() == 'network' and feature.destination_write_error() is None
+  assert feature.navigation_source() == 'network'
 
 
 class FakeRoadMap:
@@ -686,19 +521,14 @@ def test_the_page_asks_for_the_map_only_where_it_helps(monkeypatch):
   from openpilot.selfdrive.carrot.server.services import road_map
   values = {'LanguageSetting': 'main_ko'}
   monkeypatch.setattr(road_map, 'get_param_value', lambda key, default: values.get(key, default))
-  monkeypatch.delenv('MAPBOX_TOKEN', raising=False)
   for have, wanted in ((None, True), ('broken', True), ('ready', False), ('older', False), ('other', False), ('unchecked', False)):
     monkeypatch.setattr(road_map, 'ROAD_MAP', NS(installed=lambda have=have: have))
     assert road_map.missing() is wanted, have
   monkeypatch.setattr(road_map, 'ROAD_MAP', NS(installed=lambda: None))
   values['LanguageSetting'] = 'en'
   assert not road_map.missing()  # the file has no other country
-  values.update(CarrotNaviSource=2, MapboxPublicKey='key')
-  assert not road_map.missing()
-  values['MapboxPublicKey'] = ''
+  values['CarrotNaviSource'] = 2
   assert road_map.missing()
-  monkeypatch.setenv('MAPBOX_TOKEN', 'key')  # mapsd.py takes it as well
-  assert not road_map.missing()
 
 
 @pytest.mark.parametrize('kind, metered, expected', [

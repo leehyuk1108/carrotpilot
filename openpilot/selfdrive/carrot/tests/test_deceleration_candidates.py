@@ -73,15 +73,13 @@ def make_serv(monkeypatch, cls=None, **settings):
     '_update_carrot_navi': lambda _sm: False,
     '_publish_model_route': lambda *_a: NS(generation=0),
     '_update_gps': lambda *_a: 0.,
-    'update_nav_instruction': lambda *_a: None,
     '_update_navigation_source': lambda: False,
     '_road_limit_speed_valid': lambda: True,
   }.items():
     monkeypatch.setattr(serv, name, replacement)
 
   class SubMaster(dict):
-    alive = {'carState': True, 'selfdriveState': True, 'navInstruction': False}
-    updated = {'navRouteNavd': False}
+    alive = {'carState': True, 'selfdriveState': True}
 
   cs = car.CarState.new_message(vEgo=30., vCruise=120.)
   sm = SubMaster(carState=cs, selfdriveState=NS(distanceTraveled=0.))
@@ -222,7 +220,7 @@ def test_route_endpoint_tracks_selected_downstream_target_and_clears_offroad(cur
     'gps_to_relative_xy': lambda *a: a[0], 'calculate_curvature': lambda *_a: next(curves),
     'V_CURVE_LOOKUP_BP': [0., 1.], 'V_CRUVE_LOOKUP_VALS': [100., 20.],
   })
-  man = NS(params=NS(get_bool=lambda _k: True), navd_active=True, navi_points_active=True,
+  man = NS(params=NS(get_bool=lambda _k: True), phone_route_active=True, navi_points_active=True,
            navi_points=[], navi_points_start_index=0, active_carrot_last=2, sm={'carState': NS(vEgo=0.)},
            carrot_serv=NS(active_carrot=2, vpPosPointLon=0., vpPosPointLat=0., bearing=0.,
                           nRoadLimitSpeed=0, autoNaviSpeedDecelRate=1., autoNaviSpeedCtrlEnd=2.))

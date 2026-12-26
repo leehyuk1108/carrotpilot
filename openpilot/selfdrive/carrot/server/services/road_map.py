@@ -1,6 +1,5 @@
 """The road map of the navigation models on this comma (navigation/road_map.py): when it comes by itself, and its state."""
 import json
-import os
 from pathlib import Path
 import subprocess
 import threading
@@ -59,8 +58,8 @@ def automatic():
 
 
 def missing():
-  """A driver in Korea has neither this map nor the Mapbox key mapsd.py takes instead."""
-  return korea() and ROAD_MAP.installed() in (None, 'broken') and not (os.environ.get('MAPBOX_TOKEN') or get_param_value('MapboxPublicKey', ''))
+  """A driver in Korea without this map."""
+  return korea() and ROAD_MAP.installed() in (None, 'broken')
 
 
 ROAD_MAP = RoadMap(network=network, route=route, driving=driving, automatic=automatic)

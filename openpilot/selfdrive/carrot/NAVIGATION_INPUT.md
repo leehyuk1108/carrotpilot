@@ -28,8 +28,8 @@ No route polyline, intersection image or vehicle CAN navigation data is invented
 An old APK can still provide its existing camera and road-limit fields, but not
 TBT/signals. Source selection does not silently fall back to network navigation.
 
-Network mode retains UDP 7706, KISA, TCP 7712, HTTP 7713, the legacy route socket
-7709 and navd fallback. Navdy mode rejects their navigation inputs, clears old
+Network mode retains UDP 7706, KISA, TCP 7712, HTTP 7713 and the legacy route
+socket 7709. Navdy mode rejects their navigation inputs, clears old
 traffic-light/intersection-image state at startup, and publishes an empty route.
 Phone GPS, clock synchronization, non-navigation commands, discovery and the
 separate phone-media service remain available. The phone's `DETECT` command is

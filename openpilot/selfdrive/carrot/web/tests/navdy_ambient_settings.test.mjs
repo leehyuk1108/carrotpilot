@@ -33,7 +33,7 @@ test("the Bluetooth input's ambient module is an off-by-default None/Installed s
   const findGroup = (groups, id) => groups.find((group) => group.id === id)
     || groups.map((group) => findGroup(group.groups || [], id)).find(Boolean);
   assert.deepEqual(findGroup(catalog.menu, "SYS_NAVI").groups.map((group) => group.params),
-    [["CarrotNaviSource", "NavdyConnectionMode"], [setting.name, "NavdyAmbientDarkOff"], ["MapboxStyle"]]);
+    [["CarrotNaviSource", "NavdyConnectionMode"], [setting.name, "NavdyAmbientDarkOff"]]);
   assert.equal(setting.title, "앰비언트 모듈");
   assert.match(keys, /\{"NavdyAmbientModule", \{PERSISTENT, BOOL, "0"\}\}/);
 });
