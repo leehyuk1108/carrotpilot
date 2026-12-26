@@ -22,7 +22,7 @@ RADAR_TO_CAMERA_M = 1.52     # radarState measures from the front bumper's radar
 MAX_DT_S = 0.25              # a longer gap starts anew
 LANE_TAU_S = 0.55
 PATH_TAU_S = 0.12            # with 0.55 it came 0.2 to 0.7 s late into a turn or another lane; this leaves a quarter of the shaking
-PATH_JUMP_S = 0.11           # in a turn the model says "straight on" for a frame or two at times: only what stays longer counts
+PATH_JUMP_S = 0.08           # in a turn the model says "straight on" for a frame or two at times: only what stays longer counts
 ROAD_TAU_S = 0.9             # the road's height ahead
 PROB_TAU_S = 0.6
 EDGE_TAU_S = 0.28            # the lane's edges, when the lines they lean on come and go
@@ -119,6 +119,15 @@ def driven(way: np.ndarray, ds: float, dyaw: float, side: float = 0.0) -> np.nda
   return np.stack([out[:, 0] * c + out[:, 1] * n, out[:, 1] * c - out[:, 0] * n], axis=1)
 
 
+def nearest(way: np.ndarray, x: float, y: float) -> tuple[float, float]:
+  """How far a place is from the path, and how far along the path it is."""
+  a, d = way[:-1], np.diff(way, axis=0)
+  k = np.clip(((x - a[:, 0]) * d[:, 0] + (y - a[:, 1]) * d[:, 1]) / np.maximum((d ** 2).sum(axis=1), 1e-9), 0.0, 1.0)
+  away = np.hypot(*(a + d * k[:, None] - (x, y)).T)
+  i = int(np.argmin(away))
+  return float(away[i]), float(S[i] + k[i] * (S[i + 1] - S[i]))
+
+
 def over_x(way: np.ndarray) -> np.ndarray:
   """A path as a line on X, as far as it goes ahead."""
   turned = np.flatnonzero(np.diff(way[:, 0]) <= 0.02)
@@ -149,6 +158,7 @@ class ArInput:
   yaw_rate: float = 0.0                       # rad/s, to the right
   side_speed: float = 0.0                     # m/s, to the right: the camera never points quite where the car goes
   lead: tuple | None = None                   # distance from the bumper, to the left, closing speed (negative)
+  lead_middle: float | None = None            # where the model sees the middle of that car, to the right
   stop: float | None = None                   # how far it goes until it stops for a red light
 
 
@@ -191,6 +201,7 @@ class ArRoad:
 class _Lead:
   d: float = 0.0
   y: float = 0.0
+  middle: float = 0.0                         # from y to the middle of the car: only for drawing, the radar alone says which car it is
   v: float = 0.0
   alpha: float = 0.0
   shown: float = 0.0
@@ -211,7 +222,7 @@ class RoadFilter:
   right: np.ndarray | None = None
   width: float = 3.3
   off: list = field(default_factory=lambda: [0.0] * 4)   # for how long the model has seen them elsewhere
-  path_off: float = 0.0
+  path_off: float | None = None               # for how long the model's path has been somewhere else
   z_off: float = 0.0
   lead: _Lead = field(default_factory=_Lead)
   rpy: np.ndarray | None = None
@@ -270,8 +281,9 @@ class RoadFilter:
     miss = new - before
     size = np.hypot(miss[:, 0], miss[:, 1]) / (1.0 + S / 20.0)
     jump = float(size[S <= max(4.0, length)].max()) > MAX_STEP_M
-    self.path_off = self.path_off + dt if jump else 0.0
-    if jump and self.path_off <= PATH_JUMP_S:
+    # counted from the first one: the time before it, however long, says nothing
+    self.path_off = None if not jump else 0.0 if self.path_off is None else self.path_off + dt
+    if jump and self.path_off < PATH_JUMP_S:
       self.way = before
       return
     self.way = before + float(smoothstep((length - 1.0) / 6.0)) * gain(dt, PATH_TAU_S) * miss
@@ -323,9 +335,10 @@ class RoadFilter:
     seen = new.lead is not None
     if seen:
       d, y, v = new.lead[0] + RADAR_TO_CAMERA_M, -new.lead[1], new.lead[2]
+      middle = new.lead_middle - y if new.lead_middle is not None else 0.0
       far = abs(d - lead.d) > max(4.0, 0.18 * d) or abs(y - lead.y) > 1.8
       if lead.alpha <= 0.02 or dt >= MAX_DT_S:
-        lead.d, lead.y, lead.v, lead.away, lead.shown = d, y, v, 0.0, new.lead[0]
+        lead.d, lead.y, lead.v, lead.away, lead.shown, lead.middle = d, y, v, 0.0, new.lead[0], middle
         far = False
       if far:
         lead.away += dt
@@ -338,6 +351,7 @@ class RoadFilter:
         lead.d += gain(dt, LEAD_TAU_S) * (d - lead.d)
         lead.y -= lead.d * new.yaw_rate * dt
         lead.y += gain(dt, LEAD_SIDE_TAU_S) * (y - lead.y)
+        lead.middle += gain(dt, LEAD_SIDE_TAU_S) * (middle - lead.middle)
     else:
       lead.d += lead.v * dt
     lead.alpha = min(1.0, lead.alpha + dt / 0.25) if seen else max(0.0, lead.alpha - dt / 0.25)
@@ -393,7 +407,7 @@ class RoadFilter:
   def _road(self) -> ArRoad:
     lead = self.lead
     return ArRoad(self.way, self.length, over_x(self.way), self.z, self.lanes, self.probs, self.left, self.right, tuple(self.rpy), self.height,
-                  (lead.d, lead.y) if lead.alpha > 0.0 else None, lead.alpha, max(0, int(round(lead.shown))), lead.v,
+                  (lead.d, lead.y + lead.middle) if lead.alpha > 0.0 else None, lead.alpha, max(0, int(round(lead.shown))), lead.v,
                   lead.close, self.stop, self.stop_alpha)
 
 
@@ -476,14 +490,14 @@ class Ease:
     return float(smoothstep(self.values.get(name, 0.0)))
 
 
-def lead_side(distance: float, left: float, seen) -> float:
-  """How far to the left the car ahead is. The radar tells the place of what reflects, up to 1.3 m from the car's middle (2026-12);
-  the model sees the whole car, when it is the same one."""
+def lead_middle(distance: float, left: float, seen) -> float | None:
+  """How far to the right the middle of the car ahead is, when the model sees the car the radar tells of. The radar tells the place
+  of what reflects, up to 1.3 m from there (2026-12)."""
   if len(seen) and float(seen[0].prob) > 0.5:
     ahead, right = float(seen[0].x[0]) - RADAR_TO_CAMERA_M, float(seen[0].y[0])
     if abs(ahead - distance) < max(4.0, 0.2 * distance) and abs(right + left) < 2.5:
-      return -right
-  return left
+      return right
+  return None
 
 
 def read_input(model, radar, calibration, odometry, plan, speed: float) -> ArInput | None:
@@ -501,13 +515,13 @@ def read_input(model, radar, calibration, odometry, plan, speed: float) -> ArInp
     side = yaw = 0.0
     if odometry is not None and len(odometry.trans) == 3 and len(odometry.rot) == 3:
       side, yaw = float(odometry.trans[1]), float(odometry.rot[2])
-    lead = None
+    lead = middle = None
     if radar is not None and radar.leadOne.status:
-      ahead, left = float(radar.leadOne.dRel), float(radar.leadOne.yRel)
-      lead = ahead, lead_side(ahead, left, getattr(model, "leadsV3", ())), float(radar.leadOne.vRel)
+      lead = float(radar.leadOne.dRel), float(radar.leadOne.yRel), float(radar.leadOne.vRel)
+      middle = lead_middle(lead[0], lead[1], getattr(model, "leadsV3", ()))
     stop = float(path[0][31]) if plan is not None and int(plan.trafficState) == 1 and len(path[0]) > 31 else None
     new = ArInput(int(model.frameId), int(model.timestampEof) / 1e9, path, lanes, probs, rpy, height[0] if height else 1.36,
-                  float(speed), yaw, side, lead, None if stop is None else max(0.0, stop))
+                  float(speed), yaw, side, lead, middle, None if stop is None else max(0.0, stop))
     numbers = [*rpy, new.height, new.speed, yaw, side, *(lead or ()), *([] if stop is None else [stop]), *probs]
     if not all(math.isfinite(v) for v in numbers) or not all(np.isfinite(v).all() for line in (path, *lanes) for v in line):
       return None

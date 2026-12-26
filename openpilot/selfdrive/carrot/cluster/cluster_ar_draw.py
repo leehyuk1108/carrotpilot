@@ -242,9 +242,8 @@ def path_band(c: Canvas, view: View, road: ArRoad, near, far, k: float = 1.0, en
   """Where the car is about to go: the model's path, as far as the model says, with the shape it has in a turn."""
   stop = float(min(60.0, end if end is not None else road.length))
   if road.lead is not None and end is None:
-    away = np.hypot(*(road.way - road.lead).T)
-    if away.min() < 1.6:
-      stop += (min(stop, float(S[int(np.argmin(away))]) - 0.5) - stop) * road.lead_alpha
+    away, at = AR.nearest(road.way, *road.lead)
+    stop += (min(stop, at - 0.5) - stop) * road.lead_alpha * float(smoothstep((1.9 - away) / 0.6))
   if stop < 7.0:
     return
   s = np.linspace(2.2, math.sqrt(stop), 34) ** 2

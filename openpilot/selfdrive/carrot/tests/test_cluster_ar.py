@@ -31,7 +31,7 @@ def seen(n: int, *, curve=0.0, side=0.0, speed=15.0, noise=None, lead=None, stop
   def line(off):
     return (xs, middle + off + wiggle(), np.zeros_like(xs))
   return AR.ArInput(n, 100.0 + n * dt, (xs, middle + side + wiggle(), np.zeros_like(xs)), tuple(line(off) for off in (-5.1, -1.7, 1.7, 5.1)),
-                    probs, (0.0, 0.03, 0.0), 1.36, speed, curve * speed, 0.0, lead, stop)
+                    probs, (0.0, 0.03, 0.0), 1.36, speed, curve * speed, 0.0, lead, stop=stop)
 
 
 # --- steady, and not late ---------------------------------------------------------------------------------------------------
@@ -132,6 +132,24 @@ def test_a_path_that_jumps_for_a_frame_or_two_is_not_followed():
   assert abs(ahead(road, 10.0)[1]) < 0.1
 
 
+def test_one_wrong_path_after_a_gap_is_not_followed():
+  """The time without pictures before it does not make it last."""
+  roads = AR.RoadFilter()
+  for n in range(60):
+    road = roads.update(turning(n))
+  before = ahead(road, 10.0)
+  road = roads.update(turning(62, straight=True))   # 150 ms later
+  assert np.hypot(*(ahead(road, 10.0) - before)) < 0.3
+
+
+def test_how_far_a_place_is_from_the_path():
+  """Between two of its points as well as at one: the path ends at the car ahead in both."""
+  way = np.stack([AR.S, 0.0 * AR.S], axis=1)
+  for x in np.linspace(5.0, 40.0, 71):
+    away, at = AR.nearest(way, x, 1.3)
+    assert away == pytest.approx(1.3) and at == pytest.approx(x)
+
+
 def test_a_car_that_stands_has_a_path_too():
   roads = AR.RoadFilter()
   for n in range(20):
@@ -191,6 +209,21 @@ def test_coming_too_fast_at_the_car_ahead():
   assert not any(flags)
 
 
+def test_the_middle_of_the_car_changes_its_mark_and_no_warning():
+  """The model begins to see the car while we close in on it: its mark moves over, and the warning comes when it would have."""
+  def drive(middle):
+    roads, out = AR.RoadFilter(), []
+    for n in range(60):
+      d = 45.0 - 10.0 * n * 0.05
+      new = replace(seen(n, speed=22.0, lead=(d, 1.0, -10.0)), lead_middle=middle if d < 30.0 else None)
+      out.append(roads.update(new))
+    return out
+  plain, moved = drive(None), drive(1.0)
+  assert [road.close for road in plain] == [road.close for road in moved] and any(road.close for road in plain)
+  assert [road.lead_alpha for road in plain] == [road.lead_alpha for road in moved]
+  assert plain[-1].lead[1] == pytest.approx(-1.0, abs=0.05) and moved[-1].lead[1] == pytest.approx(1.0, abs=0.15)
+
+
 def test_the_stop_line_is_where_the_plan_stops():
   roads = AR.RoadFilter()
   for n in range(40):
@@ -236,11 +269,13 @@ def test_what_is_read_from_the_messages():
 
 def test_the_car_ahead_is_where_the_model_sees_its_middle():
   """The radar tells the place of what reflects, often a corner of the car."""
-  def side(**lead):
+  def middle(**lead):
     model = SimpleNamespace(**vars(messages()["model"]), leadsV3=[SimpleNamespace(**{"prob": 0.95, "x": [21.5], "y": [0.5], **lead})])
-    return AR.read_input(**messages(model=model)).lead
-  assert side() == (20.0, -0.5, -1.0)               # the distance and the speed stay the radar's
-  assert side(prob=0.3) == side(x=[30.0]) == side(y=[3.0]) == side(y=[math.nan]) == (20.0, 0.4, -1.0)   # not seen, or another car
+    new = AR.read_input(**messages(model=model))
+    assert new.lead == (20.0, 0.4, -1.0)            # what the radar says stays as it is
+    return new.lead_middle
+  assert middle() == 0.5
+  assert middle(prob=0.3) is middle(x=[30.0]) is middle(y=[3.0]) is middle(y=[math.nan]) is None   # not seen, or another car
 
 
 def test_messages_that_say_nothing_usable():
