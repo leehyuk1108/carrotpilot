@@ -129,8 +129,9 @@ class Goals:
   final_text: str
 
 
-METRIC = Goals(60.0 * KPH, 100.0 * KPH, "60", "100")
-IMPERIAL = Goals(30.0 * MPH, 60.0 * MPH, "30", "60")
+# Half a unit less: from there the number on the screen reads it (cluster_layout3.display_speed rounds).
+METRIC = Goals(59.5 * KPH, 99.5 * KPH, "60", "100")
+IMPERIAL = Goals(29.5 * MPH, 59.5 * MPH, "30", "60")
 
 
 @dataclass(frozen=True)
