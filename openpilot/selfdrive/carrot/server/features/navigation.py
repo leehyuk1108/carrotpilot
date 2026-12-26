@@ -27,6 +27,7 @@ MAP_REASONS = frozenset(('ready', 'idle', 'route', 'position', 'instruction', 't
 INPUT_REASONS = frozenset(('ready', 'unsupported_model', 'navigation_not_yet_available',
                            'route_unavailable', 'tbt_unavailable', 'context_expired',
                            'map_not_yet_available', 'navigation_unavailable'))
+PREVIEW_READS = 3  # the renderer replaces the picture and its status one after the other
 
 
 def reply(payload, status=200):
@@ -82,9 +83,10 @@ def recent(stamp, now, limit):
     return False
 
 
-def provenance_key(value, source, *, max_age=nav_preview.PREVIEW_MAX_AGE, context=False):
-  # A new file timestamp cannot renew route/TBT observations. Legacy identity-
-  # free metadata remains unverified, including when the selected source is Navdy.
+def provenance_key(value, source, written, *, max_age=nav_preview.PREVIEW_MAX_AGE, context=False):
+  # The route and the guidance must have been good when the file was written, and that must be recent (max_age). They are not
+  # held against the clock of now: the phone guides once a second and the model reports once a second, so good guidance
+  # would look run out in every other answer. Legacy identity-free metadata remains unverified, also with Navdy selected.
   if not isinstance(value, dict):
     return None
   actual, route_id = value.get('source'), value.get('route_id')
@@ -94,12 +96,14 @@ def provenance_key(value, source, *, max_age=nav_preview.PREVIEW_MAX_AGE, contex
       or not 1 <= len(route_id) <= 20 or not 0 < int(route_id) < 2**64 or str(int(route_id)) != route_id
       or not recent(updated, now, max_age)):
     return None
-  route_expires = value.get('route_expires')
-  if type(route_expires) not in (int, float) or not now < route_expires <= updated + 3.:
+  if not recent(written, now, max_age):
+    return None
+  used, route_expires = max(updated, written), value.get('route_expires')
+  if type(route_expires) not in (int, float) or not used < route_expires <= updated + 3.:
     return None
   if context:
     expires = value.get('context_expires')
-    if type(expires) not in (int, float) or not now < expires <= min(route_expires, updated + 2.):
+    if type(expires) not in (int, float) or not used < expires <= min(route_expires, updated + 2.):
       return None
   return actual, route_id
 
@@ -131,7 +135,7 @@ def map_snapshot(source):
     if not nav_preview.preview_fresh(nav_preview.PREVIEW_PATH):
       return 'stale', False, metadata, None
     if reason == 'ready':
-      if not provenance_key(metadata.get('provenance'), source, context=True):
+      if not provenance_key(metadata.get('provenance'), source, metadata.get('updated'), context=True):
         return 'provenance_unverified', fresh, metadata, None
       if not recent(metadata.get('rendered_at'), time.monotonic(), nav_preview.PREVIEW_MAX_AGE):
         return 'stale', False, metadata, None
@@ -155,8 +159,8 @@ def valid_for_ms(*deadlines):
 
 def navigation_status(source):
   map_reason, map_fresh, metadata, _ = map_snapshot(source)
-  current_key = provenance_key(metadata.get('provenance'), source)
-  current_context = provenance_key(metadata.get('provenance'), source, context=True)
+  current_key = provenance_key(metadata.get('provenance'), source, metadata.get('updated'))
+  current_context = provenance_key(metadata.get('provenance'), source, metadata.get('updated'), context=True)
   model, fresh = {}, False
   reason = 'model_status_missing'
   try:
@@ -188,13 +192,14 @@ def navigation_status(source):
           reason = 'tbt_unavailable'
         elif not flags['nav_map_available']:
           reason = 'map_not_yet_available'
-  model_key = provenance_key(model.get('nav_provenance'), source, max_age=MODEL_STATUS_MAX_AGE)
-  model_context = provenance_key(model.get('nav_provenance'), source, max_age=MODEL_STATUS_MAX_AGE, context=True)
+  model_key = provenance_key(model.get('nav_provenance'), source, model.get('updated'), max_age=MODEL_STATUS_MAX_AGE)
+  model_context = provenance_key(model.get('nav_provenance'), source, model.get('updated'), max_age=MODEL_STATUS_MAX_AGE, context=True)
   matched = current_key is not None and current_key == model_key
   context_matched = current_context is not None and current_context == model_context
   if fresh and flags['active'] and flags['nav_model'] and flags['nav_input_supported']:
     if flags['nav_route_available'] and not matched:
-      reason = 'provenance_unverified'
+      # One of the two already has the next route, or none: that is no gap between two messages.
+      reason = 'route_changed' if model_key and current_key else 'route_unavailable' if map_reason == 'route' else 'provenance_unverified'
     elif (flags['nav_tbt_available'] or flags['nav_map_available']) and not context_matched:
       reason = 'context_expired'
     if source not in SOURCE_INPUTS:
@@ -207,9 +212,8 @@ def navigation_status(source):
   verified = fresh and flags['active'] and flags['nav_model'] and flags['nav_input_supported'] and context_matched
   lifetime = valid_for_ms(model['updated'] + MODEL_STATUS_MAX_AGE,
                           model['nav_provenance']['updated'] + MODEL_STATUS_MAX_AGE,
-                          model['nav_provenance']['context_expires'], metadata['updated'] + nav_preview.PREVIEW_MAX_AGE,
-                          metadata['provenance']['updated'] + nav_preview.PREVIEW_MAX_AGE,
-                          metadata['provenance']['context_expires']) if verified and reason == 'ready' else 0
+                          metadata['updated'] + nav_preview.PREVIEW_MAX_AGE,
+                          metadata['provenance']['updated'] + nav_preview.PREVIEW_MAX_AGE) if verified and reason == 'ready' else 0
   if reason == 'ready' and not lifetime:
     reason = 'context_expired'
   # Preview and inference travel independently. No PNG
@@ -233,27 +237,36 @@ async def preview(request):
     nav_preview.WEB_DEMAND_PATH.touch()
   except OSError:
     pass
-  source = navigation_source()
-  reason, _, metadata, image = map_snapshot(source)
+  for attempt in range(PREVIEW_READS):
+    source = navigation_source()
+    reason, _, metadata, image = map_snapshot(source)
+    if reason != 'unavailable' or attempt == PREVIEW_READS - 1:
+      break
+    await asyncio.sleep(.03)
   headers = {'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'}
   if reason == 'ready':
     # Two files are replaced independently. Bind the bytes to the status, then
     # recheck source/generation after reading; never relabel an earlier PNG.
     current, _, current_reason = read_preview_status()
-    key = provenance_key(metadata.get('provenance'), source, context=True)
-    if (navigation_source() == source and current_reason == 'ready' and key is not None
-        and provenance_key(current.get('provenance'), source, context=True) == key
+    now_source = navigation_source()
+    key = provenance_key(metadata.get('provenance'), source, metadata.get('updated'), context=True)
+    if (now_source == source and current_reason == 'ready' and key is not None
+        and provenance_key(current.get('provenance'), source, current.get('updated'), context=True) == key
         and current.get('png_sha256') == metadata.get('png_sha256')
         and recent(metadata.get('rendered_at'), time.monotonic(), nav_preview.PREVIEW_MAX_AGE)):
       lifetime = valid_for_ms(metadata['updated'] + nav_preview.PREVIEW_MAX_AGE,
                               metadata['rendered_at'] + nav_preview.PREVIEW_MAX_AGE,
-                              metadata['provenance']['updated'] + nav_preview.PREVIEW_MAX_AGE,
-                              metadata['provenance']['context_expires'])
+                              metadata['provenance']['updated'] + nav_preview.PREVIEW_MAX_AGE)
       if lifetime:
         return web.Response(body=image, content_type='image/png', headers={**headers, 'X-Nav-Map-Status': reason,
-                            'X-Nav-Map-Source': key[0], 'X-Nav-Map-Route': key[1], 'X-Nav-Map-Valid-For-Ms': str(lifetime)})
-    reason = 'context_changed'
-  return web.Response(status=204, headers={**headers, 'X-Nav-Map-Status': reason})
+                            'X-Nav-Map-Input': source, 'X-Nav-Map-Source': key[0], 'X-Nav-Map-Route': key[1],
+                            'X-Nav-Map-Valid-For-Ms': str(lifetime)})
+    reason, source, metadata = 'route' if current_reason == 'route' else 'context_changed', now_source, current
+  # Without a picture too: whose route it is now, so that the page can tell another one from a gap between two messages.
+  key = provenance_key(metadata.get('provenance'), source, metadata.get('updated'))
+  if key:
+    headers.update({'X-Nav-Map-Source': key[0], 'X-Nav-Map-Route': key[1]})
+  return web.Response(status=204, headers={**headers, 'X-Nav-Map-Status': reason, 'X-Nav-Map-Input': source})
 
 
 async def road_map(request):

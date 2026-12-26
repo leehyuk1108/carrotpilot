@@ -63,7 +63,7 @@ def test_renderer_diagnostics_use_post_render_context_without_changing_model_fra
   metadata = json.loads(path.with_name(preview.STATUS_PATH.name).read_text())
   assert renders == [5646]
   assert metadata['rendered_at'] == 10.
-  assert metadata['reason'] == ('ready' if replacement is None else 'context_changed')
+  assert metadata['reason'] == ('ready' if replacement is None else 'route' if replacement == 'cancel' else 'context_changed')
   if replacement == 'cancel':
     assert metadata['provenance'] == {}
   else:
@@ -134,3 +134,13 @@ def test_local_roads_that_miss_the_area_give_way_to_the_hosted_map(monkeypatch, 
   assert used == ['local', 'hosted'] + (['local'] * 3 if arrives else ['hosted'] * 3)
   assert closed == (['local', 'hosted', 'local'] if arrives else ['local', 'hosted'])
   assert not frames[0] and all(frames[1:])
+
+
+def test_the_page_may_ask_less_often_than_the_map_ages(tmp_path):
+  path = tmp_path / 'web-demand'
+  path.touch()
+  stamp = path.stat().st_mtime - 3.
+  os.utime(path, (stamp, stamp))
+  assert not preview.preview_fresh(path) and preview.preview_fresh(path, preview.WEB_DEMAND_MAX_AGE)
+  os.utime(path, (stamp - 3., stamp - 3.))
+  assert not preview.preview_fresh(path, preview.WEB_DEMAND_MAX_AGE)

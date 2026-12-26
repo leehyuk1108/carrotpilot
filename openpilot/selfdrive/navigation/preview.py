@@ -9,12 +9,13 @@ import time
 PREVIEW_PATH = Path('/dev/shm/carrot_nav_map.png')
 PREVIEW_MAX_AGE = 2.
 WEB_DEMAND_PATH = Path('/dev/shm/carrot_nav_web')
+WEB_DEMAND_MAX_AGE = 5.  # the page asks about once a second, over a slow connection less often
 STATUS_PATH = Path('/dev/shm/carrot_nav_status.json')
 
 
-def preview_fresh(path=PREVIEW_PATH):
+def preview_fresh(path=PREVIEW_PATH, max_age=PREVIEW_MAX_AGE):
   try:
-    return 0 <= time.time() - path.stat().st_mtime < PREVIEW_MAX_AGE  # noqa: TID251 - filesystem mtime is wall clock
+    return 0 <= time.time() - path.stat().st_mtime < max_age  # noqa: TID251 - filesystem mtime is wall clock
   except OSError:
     return False
 

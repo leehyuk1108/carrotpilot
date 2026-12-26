@@ -10,7 +10,7 @@ from openpilot.selfdrive.navigation.helpers import ParkedPosition
 from openpilot.selfdrive.navigation.jetlink_demand import jetlink_map_demand
 from openpilot.selfdrive.navigation.local_roads import KOREA_ROADS, local_roads
 from openpilot.selfdrive.navigation.pmtiles import PMTiles
-from openpilot.selfdrive.navigation.preview import diagnostic_provenance, write_preview, preview_fresh, WEB_DEMAND_PATH
+from openpilot.selfdrive.navigation.preview import diagnostic_provenance, write_preview, preview_fresh, WEB_DEMAND_MAX_AGE, WEB_DEMAND_PATH
 from openpilot.selfdrive.navigation.renderer import SIZE, MapRenderer, Position
 from openpilot.selfdrive.navigation.route import RouteTracker, route_coordinates
 from openpilot.selfdrive.navigation.provenance import context_ready, route_point_limit
@@ -81,7 +81,7 @@ def main():
       # Navigation without usable position/instruction immediately publishes black.
       if now >= demand_checked:
         demand = (params.get_bool('UsbGpuActive') or jetlink_map_demand(now=now) or
-                  params.get_int('ClusterHudScreenMode') == 7 or preview_fresh(WEB_DEMAND_PATH))
+                  params.get_int('ClusterHudScreenMode') == 7 or preview_fresh(WEB_DEMAND_PATH, WEB_DEMAND_MAX_AGE))
         file = road_file()
         if file != roads:
           roads, local_after = file, 0.
@@ -136,7 +136,7 @@ def main():
         if not context_ready(sm, time.monotonic()) or sm['navRoute'].carrotRouteId != route_id:
           image.fill(0)
           valid = False
-          reason = 'context_changed'
+          reason = 'context_changed' if sm['navRoute'].carrotRouteId else 'route'
         if finished - started >= .5:
           image.fill(0)
           valid = False
@@ -153,7 +153,8 @@ def main():
         if finished >= next_preview:
           current_context = diagnostic_provenance(sm, time.monotonic())
           same_context = all(rendered_context.get(key) == current_context.get(key) for key in ('source', 'route_id'))
-          write_preview(image, reason=reason if same_context else 'context_changed',
+          # A route that was cancelled meanwhile is over, not between two messages: say so.
+          write_preview(image, reason=reason if same_context else 'context_changed' if sm['navRoute'].carrotRouteId else 'route',
                         provenance=current_context, rendered_at=started)
           next_preview = finished + .5
         diagnostics.record(render_ms=(finished - started) * 1000, cpu_ms=cpu * 1000,

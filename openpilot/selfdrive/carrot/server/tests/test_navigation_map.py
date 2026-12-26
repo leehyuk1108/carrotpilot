@@ -12,7 +12,7 @@ from types import SimpleNamespace as NS
 
 import pytest
 from aiohttp import web
-from aiohttp.test_utils import TestClient, TestServer
+from aiohttp.test_utils import TestClient, TestServer, make_mocked_request
 
 from openpilot.selfdrive.navigation.tests.test_map_client import setup as setup
 
@@ -314,7 +314,7 @@ def test_real_map_input_and_preview_writer_metadata_roundtrip_for_full_navdy_rou
   status = feature.navigation_status('navdy')
   assert status['map_ready'] and status['model_input_ready']
   assert status['model_route_id'] == '123' and status['model_navigation_source'] == 'navdy'
-  assert status['model_input_valid_for_ms'] == 1699 or status['model_input_valid_for_ms'] == 1700
+  assert status['model_input_valid_for_ms'] in (1999, 2000)
   model.active = False
   reader.update(model)
   write_model(feature, **reader.status, active=False)
@@ -369,7 +369,7 @@ def test_current_navdy_preview_provenance_is_bounded_and_bound_to_png(feature, c
   elif condition == 'generation':
     current['route_id'] = ''
   elif condition == 'expired':
-    current['context_expires'] = time.monotonic()
+    current['context_expires'] = current['updated']  # it had run out when this was written
   elif condition == 'future':
     current['updated'] += 10.
   elif condition == 'render_old':
@@ -386,6 +386,7 @@ def test_current_navdy_preview_provenance_is_bounded_and_bound_to_png(feature, c
 
 @pytest.mark.parametrize('change', ['source', 'generation', 'png', 'legacy', 'cancel'])
 def test_preview_rechecks_source_route_and_bytes_after_read(feature, monkeypatch, change):
+  cancelled = change == 'cancel'
   feature.values['CarrotNaviSource'] = 1
   write_preview(feature, provenance=provenance('navdy'))
   read = feature.read_bounded
@@ -397,16 +398,95 @@ def test_preview_rechecks_source_route_and_bytes_after_read(feature, monkeypatch
       elif change == 'legacy':
         feature.nav_preview.STATUS_PATH.write_text('{"reason":"ready"}')
       else:
-        write_preview(feature, reason='route' if change == 'cancel' else 'ready',
-                      provenance=provenance('navdy', '124' if change == 'generation' else '123'),
+        write_preview(feature, reason='route' if cancelled else 'ready',
+                      provenance={} if cancelled else provenance('navdy', '124' if change == 'generation' else '123'),
                       png_sha256='0' * 64 if change == 'png' else hashlib.sha256(PNG).hexdigest())
     return result
   monkeypatch.setattr(feature, 'read_bounded', replace_after_read)
   async def run():
     async with client_for(feature) as client:
       response = await client.get('/api/navigation/map.png')
-      assert response.status == 204 and response.headers['X-Nav-Map-Status'] == 'context_changed'
+      headers = response.headers
+      assert response.status == 204 and headers['X-Nav-Map-Status'] == ('route' if cancelled else 'context_changed')
+      # whose route it is now: the page tells another one from a gap by this
+      assert headers['X-Nav-Map-Input'] == ('network' if change == 'source' else 'navdy')
+      assert headers.get('X-Nav-Map-Route') == {'generation': '124', 'png': '123'}.get(change)
   asyncio.run(run())
+
+
+def test_a_map_that_is_not_drawn_says_whose_route_it_is(feature):
+  feature.values['CarrotNaviSource'] = 1
+  async def run():
+    async with client_for(feature) as client:
+      for reason, value, expected in (('instruction', {**provenance('navdy'), 'context_expires': 0.}, ('navdy', '123')), ('route', {}, (None, None))):
+        write_preview(feature, reason=reason, provenance=value)
+        headers = (await client.get('/api/navigation/map.png')).headers
+        assert headers['X-Nav-Map-Status'] == reason and headers['X-Nav-Map-Input'] == 'navdy'
+        assert (headers.get('X-Nav-Map-Source'), headers.get('X-Nav-Map-Route')) == expected
+  asyncio.run(run())
+
+
+def test_guidance_that_runs_out_until_the_next_report_does_not_blink(feature, monkeypatch):
+  """The phone guides once a second, the model reports once a second: a report of guidance that was 1.9 s old when it was
+  written says so for 0.1 s only, and the next report is up to a second away."""
+  feature.values['CarrotNaviSource'] = 1
+  old = {**provenance('navdy', now=100.), 'route_expires': 100.3, 'context_expires': 100.1}
+  write_preview(feature, provenance=old, updated=100., rendered_at=99.95)
+  write_model(feature, updated=100., nav_provenance=old)
+  for now, model, shown in ((100.05, True, True), (101., True, True), (101.94, True, True), (101.99, True, False), (102., False, False), (102.5, False, False)):
+    monkeypatch.setattr(feature.time, 'monotonic', lambda now=now: now)
+    status = feature.navigation_status('navdy')
+    assert (status['model_input_ready'], status['map_ready']) == (model, shown), now
+    assert (status['model_input_valid_for_ms'] > 0) == model
+
+
+@pytest.mark.parametrize('expiry', ['route_expires', 'context_expires'])
+@pytest.mark.parametrize('file', ['model', 'preview'])
+def test_guidance_must_last_until_the_file_is_written(feature, monkeypatch, expiry, file):
+  """The model writes what it saw a frame before, the renderer saves the picture first."""
+  feature.values['CarrotNaviSource'] = 1
+  good = provenance('navdy', now=30.)
+  short = {**good, 'context_expires': 30.01, 'route_expires': 30.01 if expiry == 'route_expires' else 33.}
+  write_preview(feature, provenance=short if file == 'preview' else good, updated=30.04, rendered_at=30.)
+  write_model(feature, updated=30.04, nav_provenance=short if file == 'model' else good)
+  monkeypatch.setattr(feature.time, 'monotonic', lambda: 30.1)
+  status = feature.navigation_status('navdy')
+  assert not status['model_input_ready'] and not status['model_input_valid_for_ms']
+  assert status['map_ready'] == (file == 'model')
+
+
+@pytest.mark.parametrize('model,preview_reason,reason', [
+  (provenance('navdy', '124'), 'ready', 'route_changed'),
+  (provenance('navdy', '123'), 'route', 'route_unavailable'),
+  (provenance('navdy', '123'), 'instruction', 'provenance_unverified'),
+])
+def test_another_route_is_told_from_a_gap(feature, model, preview_reason, reason):
+  now = time.monotonic()
+  model = {**model, 'updated': now, 'route_expires': now + 3., 'context_expires': now + 2.}
+  write_preview(feature, reason=preview_reason, provenance=provenance('navdy') if preview_reason == 'ready' else {})
+  write_model(feature, nav_provenance=model)
+  status = feature.navigation_status('navdy')
+  assert status['pipeline_status'] == reason and not status['model_input_ready']
+  assert not status['model_provenance_verified'] and not status['nav_route_available']
+
+
+@pytest.mark.parametrize('settles', [True, False])
+def test_a_picture_read_while_it_is_replaced_is_read_again(feature, monkeypatch, settles):
+  write_preview(feature, png_sha256='0' * 64)  # the new picture beside the status of the last one
+  reads = []
+  async def wait(_seconds):
+    reads.append(1)
+    if settles:
+      write_preview(feature)
+  monkeypatch.setattr(feature.asyncio, 'sleep', wait)
+  request = make_mocked_request('GET', '/api/navigation/map.png')
+  monkeypatch.setattr(feature, 'same_origin', lambda _request: None)
+  coroutine = feature.preview(request)
+  with pytest.raises(StopIteration) as done:
+    while True:
+      coroutine.send(None)
+  response = done.value.value
+  assert (response.status, len(reads)) == ((200, 1) if settles else (204, feature.PREVIEW_READS - 1))
 
 
 def test_status_reads_one_setting_and_does_not_forward_private_model_fields(feature, monkeypatch):

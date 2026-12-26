@@ -53,6 +53,8 @@
 
   const unavailable = tr("내비 모델 입력 상태 미확인", "Navigation model input unverified");
   const checking = tr("내비 입력 상태 확인 중", "Checking navigation input");
+  const checkingRoute = tr("확인 중", "Checking");
+  const checkingMap = tr("지도 상태 확인 중", "Checking map status");
   const optionalInput = tr("카메라 추론과 별개의 선택적 내비 입력입니다.", "Camera inference is independent of this optional navigation input.");
   const inputReasons = new Map([
     ["ready", tr("N16 내비 입력 준비됨", "N16 navigation input ready")],
@@ -62,6 +64,7 @@
     ["model_inactive", tr("내비 모델 비활성", "Navigation model inactive")],
     ["unsupported_model", tr("현재 모델은 N16 내비 입력 미지원", "Current model does not support N16 navigation input")],
     ["route_unavailable", tr("전체 경로 없음", "Complete route unavailable")],
+    ["route_changed", tr("경로 또는 입력 소스 변경됨", "Route or navigation source changed")],
     ["tbt_unavailable", tr("현재 경로 안내 없음", "Current turn guidance unavailable")],
     ["context_expired", tr("경로 안내 만료", "Route guidance expired")],
     ["map_not_yet_available", tr("모델 지도 입력 대기 중", "Waiting for model map input")],
@@ -85,13 +88,27 @@
     ["offroad", tr("현재 지도 미리보기 없음", "Map preview currently unavailable")],
     ["tiles", tr("지도 데이터 없음", "Map data unavailable")],
   ]);
-  let snapshot = null, alive = true;
+  // Answers that come and go between two messages of the phone or of the model. What is on the screen stays through
+  // them for HOLD_MS, so that a map that works does not blink; every other answer is shown at once, above all that the
+  // route is over or another one (routeOver), from whichever of the renderer and the model knows it first and with
+  // whichever answer, the status or the map, it comes.
+  const HOLD_MS = 3000;
+  const passingInput = new Set(["model_status_stale", "context_expired", "tbt_unavailable", "map_not_yet_available",
+    "navigation_not_yet_available", "provenance_unverified"]);
+  const passingMap = new Set(["position", "instruction", "route_position", "context_changed", "slow", "stale",
+    "provenance_unverified", "idle", "waiting"]);
+  const routeOver = new Map([["route_unavailable", "route"], ["route_changed", "context_changed"]]);
+  let snapshot = null, alive = true, answered = false;
+  // {source, key, at, why}: the last good answer, while it is on the screen, and what has been wrong since
+  let shownInput = null, shownMap = null, shownRoute = null;
   let statusGeneration = 0, mapGeneration = 0;
-  let statusController, mapController, imageUrl, refreshTimer, modelExpiryTimer, mapExpiryTimer;
+  let statusController, mapController, imageUrl, refreshTimer, modelExpiryTimer, mapExpiryTimer, routeExpiryTimer;
   const requests = new Set();
   const sourceMatches = (configured, actual) => configured === "navdy" ? actual === "navdy"
     : configured === "network" && ["network-v1", "network-v2"].includes(actual);
-  const routeId = (value) => typeof value === "string" && /^[1-9][0-9]{0,19}$/.test(value);
+  // Whose route an answer is about, "" while it does not say or it is not of the configured source.
+  const identity = (configured, actual, route) => sourceMatches(configured, actual)
+    && typeof route === "string" && /^[1-9][0-9]{0,19}$/.test(route) ? `${actual}/${route}` : "";
 
   const offline = tr("서비스에 연결할 수 없습니다. 잠시 후 다시 시도하세요.", "Service unavailable. Check the connection and try again.");
 
@@ -110,7 +127,8 @@
         const blob = response.status === 200 && reason === "ready" && type.split(";")[0] === "image/png"
           ? await response.blob() : null;
         const lifetime = Number(response.headers.get("X-Nav-Map-Valid-For-Ms"));
-        return { reason, blob, source: response.headers.get("X-Nav-Map-Source"), route: response.headers.get("X-Nav-Map-Route"),
+        return { reason, blob, configured: response.headers.get("X-Nav-Map-Input"),
+          source: response.headers.get("X-Nav-Map-Source"), route: response.headers.get("X-Nav-Map-Route"),
           lifetime: Number.isFinite(lifetime) && lifetime > 0 && lifetime <= 2000 ? lifetime - (performance.now() - started) : 0 };
       }
       return await response.json();
@@ -120,18 +138,57 @@
     }
   }
 
-  function renderSnapshot(value, elapsed) {
+  const held = (shown, source, key) => shown !== null && performance.now() - shown.at < HOLD_MS
+    && source === shown.source && (!key || key === shown.key);
+
+  function inputOver(message) {
     clearTimeout(modelExpiryTimer);
-    snapshot = { navigation_source: value.navigation_source,
-      map_navigation_source: value.map_navigation_source, map_route_id: value.map_route_id };
-    const source = { network: tr("네트워크", "Network", "网络"), navdy: tr("Navdy · 폰 블루투스", "Navdy · phone Bluetooth", "Navdy · 手机蓝牙") }[snapshot.navigation_source] || tr("알 수 없음", "Unknown");
-    const mapVerified = value.map_provenance_verified === true && routeId(value.map_route_id)
-      && sourceMatches(snapshot.navigation_source, value.map_navigation_source);
-    const modelVerified = value.model_provenance_verified === true && routeId(value.model_route_id)
-      && sourceMatches(snapshot.navigation_source, value.model_navigation_source)
-      && value.model_navigation_source === value.map_navigation_source && value.model_route_id === value.map_route_id;
-    $("sourceStatus").textContent = `${source} · ${mapVerified || modelVerified
-      ? tr("현재 경로 확인됨", "current route verified") : tr("실행 상태 미확인", "runtime unverified")}`;
+    shownInput = null;
+    $("pipelineStatus").textContent = message;
+    $("pipelineStatus").setAttribute("data-ready", "false");
+  }
+
+  function forgetRoute(message) {
+    clearTimeout(routeExpiryTimer);
+    shownRoute = null;
+    $("sourceStatus").textContent = message;
+  }
+
+  const routeText = (verified) => `${snapshot.name} · ${verified
+    ? tr("현재 경로 확인됨", "current route verified") : tr("실행 상태 미확인", "runtime unverified")}`;
+
+  function renderRoute(verified) {
+    if (verified) {
+      clearTimeout(routeExpiryTimer);
+      shownRoute = { source: snapshot.navigation_source, key: snapshot.key, at: performance.now() };
+      const expired = routeText(false);
+      routeExpiryTimer = setTimeout(() => forgetRoute(expired), HOLD_MS);
+      $("sourceStatus").textContent = routeText(true);
+    } else if (snapshot.over || !held(shownRoute, snapshot.navigation_source, snapshot.key)) {
+      forgetRoute(routeText(false));
+    }
+  }
+
+  function routeIsOver(reason) {
+    waiting(mapReasons.get(routeOver.get(reason)));
+    forgetRoute(routeText(false));
+    if (shownInput) inputOver(inputReasons.get(reason));  // what is wrong with the model anyway stays
+  }
+
+  function renderSnapshot(value, elapsed) {
+    const configured = value.navigation_source;
+    const key = identity(configured, value.map_navigation_source, value.map_route_id);
+    const modelKey = identity(configured, value.model_navigation_source, value.model_route_id);
+    snapshot = { navigation_source: configured, key,
+      over: routeOver.get(value.pipeline_status) || (value.map_reason === "route" ? "route" : ""),
+      name: { network: tr("네트워크", "Network", "网络"), navdy: tr("Navdy · 폰 블루투스", "Navdy · phone Bluetooth", "Navdy · 手机蓝牙") }[configured] || tr("알 수 없음", "Unknown") };
+    const modelVerified = value.model_provenance_verified === true && key !== "" && modelKey === key;
+    const holding = !snapshot.over && passingInput.has(value.pipeline_status) && held(shownInput, configured, key);
+    renderRoute(!snapshot.over && key !== "" && (value.map_provenance_verified === true || modelVerified));
+    // The picture on the screen is of the route and source it was drawn for: the next one may be slow to come.
+    if (shownMap && (snapshot.over || shownMap.source !== configured || (key && key !== shownMap.key))) {
+      waiting(mapReasons.get(snapshot.over || "context_changed"));
+    }
     // A ready PNG or model selection alone must never promote inference status.
     const lifetime = typeof value.model_input_valid_for_ms === "number" && Number.isFinite(value.model_input_valid_for_ms)
       && value.model_input_valid_for_ms <= 2500 ? value.model_input_valid_for_ms - elapsed : 0;
@@ -140,17 +197,23 @@
       && value.nav_route_available === true && value.nav_tbt_available === true && value.nav_map_available === true
       && value.pipeline_status === "ready" && modelVerified;
     const reason = value.pipeline_status === "ready" && !ready ? "model_status_unavailable" : value.pipeline_status;
-    $("pipelineStatus").textContent = inputReasons.get(reason) || unavailable;
-    $("pipelineStatus").setAttribute("data-ready", String(ready));
-    if (ready) modelExpiryTimer = setTimeout(() => {
-      $("pipelineStatus").textContent = inputReasons.get("model_status_stale");
-      $("pipelineStatus").setAttribute("data-ready", "false");
-    }, lifetime);
+    if (ready) {
+      clearTimeout(modelExpiryTimer);
+      shownInput = { source: configured, key, at: performance.now(), why: "model_status_stale" };
+      $("pipelineStatus").textContent = inputReasons.get("ready");
+      $("pipelineStatus").setAttribute("data-ready", "true");
+      modelExpiryTimer = setTimeout(() => inputOver(inputReasons.get(shownInput.why)), HOLD_MS);
+    } else if (holding) {
+      shownInput.why = reason;
+    } else {
+      inputOver(inputReasons.get(reason) || unavailable);
+    }
     $("pipelineReason").textContent = optionalInput;
   }
 
   function waiting(message) {
     clearTimeout(mapExpiryTimer);
+    shownMap = null;
     $("map").hidden = true;
     $("map").removeAttribute("src");
     if (imageUrl) URL.revokeObjectURL(imageUrl);
@@ -163,27 +226,38 @@
   function invalidateMap() {
     mapGeneration += 1;
     mapController?.abort();
-    waiting(tr("지도 상태 확인 중", "Checking map status"));
+    waiting(checkingMap);
   }
 
   async function preview() {
-    invalidateMap();
-    const generation = mapGeneration;
+    const generation = ++mapGeneration;
+    mapController?.abort();
     mapController = new AbortController();
     try {
-      const { reason, blob, source, route, lifetime } = await request("map.png", mapController, "map");
-      if (!alive || generation !== mapGeneration) return;
-      const matched = sourceMatches(snapshot?.navigation_source, source) && routeId(route)
-        && source === snapshot?.map_navigation_source && route === snapshot?.map_route_id;
-      if (blob?.size && matched && lifetime > 0) {
+      const { reason, blob, configured, source, route, lifetime } = await request("map.png", mapController, "map");
+      if (!alive || generation !== mapGeneration || !snapshot) return;
+      const key = identity(snapshot.navigation_source, source, route), matched = key !== "" && key === snapshot.key;
+      const changed = (configured && configured !== snapshot.navigation_source)
+        || (key && [shownInput, shownMap, shownRoute].some((shown) => shown && shown.key !== key));
+      if (snapshot.over) {
+        waiting(mapReasons.get(snapshot.over));  // asked for all the same: that keeps the renderer at work
+      } else if (reason === "route" || changed) {
+        routeIsOver(reason === "route" ? "route_unavailable" : "route_changed");
+      } else if (blob?.size && matched && lifetime > 0) {
+        clearTimeout(mapExpiryTimer);
+        const previous = imageUrl;
         imageUrl = URL.createObjectURL(blob);
-        $("map").src = imageUrl;
+        $("map").src = imageUrl;  // the old picture stays until the new one is decoded
+        if (previous) URL.revokeObjectURL(previous);
         $("map").hidden = false;
         $("mapStatus").hidden = true;
         $("attribution").hidden = false;
-        mapExpiryTimer = setTimeout(() => waiting(mapReasons.get("stale")), lifetime);
+        shownMap = { source: snapshot.navigation_source, key, at: performance.now(), why: "stale" };
+        mapExpiryTimer = setTimeout(() => waiting(mapReasons.get(shownMap.why)), HOLD_MS);
       } else {
-        waiting(mapReasons.get(blob?.size ? (matched ? "stale" : "context_changed") : reason) || tr("지도 미리보기 없음", "Map preview unavailable"));
+        const why = blob?.size ? (matched ? "stale" : "context_changed") : reason;
+        if (passingMap.has(why) && held(shownMap, snapshot.navigation_source, key || snapshot.key)) shownMap.why = why;
+        else waiting(mapReasons.get(why) || tr("지도 미리보기 없음", "Map preview unavailable"));
       }
     } catch (_) {
       if (alive && generation === mapGeneration) waiting(offline);
@@ -196,21 +270,23 @@
     const generation = ++statusGeneration;
     statusController?.abort();
     statusController = new AbortController();
-    snapshot = null;
-    clearTimeout(modelExpiryTimer);
-    invalidateMap();
-    $("pipelineStatus").textContent = checking;
-    $("pipelineStatus").setAttribute("data-ready", "false");
+    if (!answered) {
+      invalidateMap();
+      forgetRoute(checkingRoute);
+      inputOver(checking);
+    }
     try {
       const started = performance.now();
       const value = await request("status", statusController);
       if (!alive || generation !== statusGeneration) return;
+      answered = true;
       renderSnapshot(value, performance.now() - started);
       await preview();
     } catch (_) {
       if (!alive || generation !== statusGeneration) return;
-      $("sourceStatus").textContent = tr("알 수 없음", "Unknown");
-      $("pipelineStatus").textContent = unavailable;
+      snapshot = null;
+      forgetRoute(tr("알 수 없음", "Unknown"));
+      inputOver(unavailable);
       $("pipelineReason").textContent = offline;
       waiting(offline);
     } finally {
@@ -225,13 +301,12 @@
   $("refresh").addEventListener("click", refresh);
   $("map").addEventListener("error", () => waiting(tr("지도 이미지를 읽을 수 없습니다.", "Map image could not be decoded.")));
   window.addEventListener("pagehide", () => {
-    alive = false;
+    alive = answered = false;
     clearTimeout(refreshTimer);
-    clearTimeout(modelExpiryTimer);
     statusGeneration += 1; mapGeneration += 1;
     requests.forEach((controller) => controller.abort());
-    $("pipelineStatus").textContent = unavailable;
-    $("pipelineStatus").setAttribute("data-ready", "false");
+    forgetRoute(checkingRoute);
+    inputOver(unavailable);
     waiting(tr("지도 미리보기 없음", "Map preview unavailable"));
   });
   window.addEventListener("pageshow", (event) => {
@@ -240,13 +315,13 @@
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) {
       clearTimeout(refreshTimer);
-      clearTimeout(modelExpiryTimer);
       statusGeneration += 1;
       statusController?.abort();
       invalidateMap();
       snapshot = null;
-      $("pipelineStatus").textContent = unavailable;
-      $("pipelineStatus").setAttribute("data-ready", "false");
+      answered = false;
+      forgetRoute(checkingRoute);
+      inputOver(unavailable);
     } else if (alive) refresh();
   });
   refresh();
