@@ -412,7 +412,7 @@ def test_the_g_meter_is_round():
   show.to(2.0, gas=0.6, brake=True)
   view = show.to(5.0, speed=steady(4.0, 2.0), gas=1.0)
   assert view.g == pytest.approx((0.0, 4.0 / SP.G / SP.G_FULL), abs=0.02)
-  assert float(view.g_text) == pytest.approx(0.41, abs=0.02) and view.g_peak == f"최대 {show.anim.meter.peak:.2f}"
+  assert float(view.g_text) == pytest.approx(0.41, abs=0.02) and view.g_peak == f"최대 {show.anim._peak:.2f}"
   view = show.to(6.0, speed=12.0, gas=1.0, lateral=0.3)
   assert view.g == pytest.approx((-0.5, 0.0), abs=0.02)
   view = show.to(6.5, speed=12.0, gas=1.0, lateral=-2.0)
@@ -422,6 +422,22 @@ def test_the_g_meter_is_round():
   assert view.g[1] < -0.7, "slowing down rolls it up"
   show.to(9.0, brake=True)
   assert show.to(10.0, gas=0.6, brake=True).g_peak == "", "each run its own"
+
+
+def test_the_highest_g_is_the_runs():
+  show = Show()
+  show.to(2.0, gas=0.6, brake=True)
+  peak = show.to(9.0, speed=steady(4.0, 2.0), gas=1.0).g_peak
+  assert peak in ("최대 0.41", "최대 0.42")
+  view = show.to(10.5, speed=lambda t: 28.0 - 7.0 * (t - 9.0), brake=True)
+  assert view.phase == SP.DONE and float(view.g_text) > 0.6 and view.g_peak == peak, "braking after it is not"
+  # floored on the way: the time is from the press, and so is this
+  show = Show()
+  show.to(1.0, brake=True)
+  assert show.to(2.0, speed=steady(3.5, 1.0), gas=0.45).progress == 0.0
+  show.to(2.4, speed=lambda t: 3.5 + 1.0 * (t - 2.0), gas=0.45)
+  view = show.to(4.0, speed=lambda t: 3.9 + 2.0 * (t - 2.4), gas=0.7)
+  assert view.phase == SP.RUN and float(view.g_peak.removeprefix("최대 ")) == pytest.approx(3.5 / SP.G, abs=0.02)
 
 
 def test_the_g_meter_ignores_a_gap_and_another_clock():
@@ -539,7 +555,7 @@ def test_the_sport_screen_draws_over_the_layout_and_reverse_over_it(renderer_cla
     assert renderer._ambient_step_errors_logged == set()
   finally:
     renderer.close()
-  assert "_sp_anim" not in renderer.__dict__ and "_sp_kit" not in renderer.__dict__
+  assert not {"_sp_anim", "_sp_kit", "_l3_warm"} & set(renderer.__dict__), "opened again it loads them ahead again"
 
 
 def test_the_two_screens_change_the_same_way():

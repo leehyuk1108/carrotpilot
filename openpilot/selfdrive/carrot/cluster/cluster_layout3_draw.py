@@ -127,7 +127,7 @@ class Layout3DrawMixin:
           pass
     self._sp_close()
     for key in ("_l3_anim", "_l3_turn_width", "_l3_road_scroll", "_rv_anim", "_rv_view", "_rv_pictures",
-                "_sp_anim", "_sp_view"):
+                "_sp_anim", "_sp_view", "_l3_warm"):
       self.__dict__.pop(key, None)
     self._close_screen_resources()
 

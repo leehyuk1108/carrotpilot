@@ -158,6 +158,11 @@ class LaunchTimer:
     self.phase = OFF
     self._both = self._start = self._prev = None
 
+  @property
+  def start(self) -> float | None:
+    """When the run began, or the start that may still turn into one."""
+    return self._start
+
   def update(self, reading: HudLaunchInput | None, gear: str, now: float, goals: Goals = METRIC) -> None:
     if goals is not self._goals:    # the units were changed: what was timed is not to these goals
       self._goals = goals
@@ -375,7 +380,7 @@ class GMeter:
     self._prev: HudLaunchInput | None = None
     self._along = 0.0                     # speeding up +, from the timed speeds
     self.at = (0.0, 0.0)                  # right, down
-    self.peak = 0.0
+    self.total = 0.0
     self._trail: deque[tuple[float, float, float]] = deque()
     self.text, self._text_at = "0.00", -1e9
 
@@ -388,10 +393,9 @@ class GMeter:
       self._along += ((reading.speed_mps - prev.speed_mps) / gap / G - self._along) * (1.0 - math.exp(-gap / G_READING_S))
     to = (-(reading.lateral_g or 0.0), self._along) if reading is not None else (0.0, 0.0)
     self.at = tuple(RV.follow(at, end, dt, G_FOLLOW_S, 0.002) for at, end in zip(self.at, to, strict=True))
-    total = math.hypot(*self.at)
-    self.peak = max(self.peak, total)
+    self.total = math.hypot(*self.at)
     if now - self._text_at >= G_TEXT_S - 1e-6 or now < self._text_at:
-      self.text, self._text_at = f"{total:.2f}", now
+      self.text, self._text_at = f"{self.total:.2f}", now
     self._trail.append((now, *self.place()))
     while now - self._trail[0][0] > G_TRAIL_S or self._trail[0][0] > now:
       self._trail.popleft()
@@ -411,7 +415,8 @@ class SportAnimator:
     self._last: float | None = None
     self._progress = 0.0
     self._view = SportView()
-    self._phase = OFF
+    self._start: float | None = None
+    self._run_peak = self._peak = 0.0     # the highest g since the start now followed, and of the run shown
     self._rpm: float | None = None        # None on a car that never told it
     self._rev_alpha = self._shift = 0.0
     self._full_since: float | None = None
@@ -424,10 +429,8 @@ class SportAnimator:
     self._last = now
     timer, goals, reading = self.timer, METRIC if is_metric else IMPERIAL, state.launch
     timer.update(reading, RV.gear_slot(state), now, goals)
-    if timer.phase != self._phase and (timer.phase == READY or (timer.phase == RUN and self._phase != READY)):
-      self.meter.peak = 0.0               # each run its own
-    self._phase = timer.phase
     self.meter.update(reading, now, dt)
+    self._keep_peak(timer)
     self._engine(state, reading, now, dt)
     shown = timer.phase != OFF and (state.alert is None or state.alert.status < CRITICAL)
     self._progress = L2.approach(self._progress, 1.0 if shown else 0.0, dt, SPORT_S)
@@ -438,6 +441,17 @@ class SportAnimator:
     else:
       self._view = self._content(timer, state, now, goals)
     return self._view
+
+  def _keep_peak(self, timer: LaunchTimer) -> None:
+    """From the start on, also before that brought the screen up; braking after the run is not its."""
+    if timer.start != self._start:
+      self._start, self._run_peak = timer.start, 0.0
+    if self._start is not None:
+      self._run_peak = max(self._run_peak, self.meter.total)
+    if timer.phase == RUN:
+      self._peak = self._run_peak
+    elif timer.phase == READY:
+      self._peak = 0.0
 
   def _engine(self, state: ClusterUiState, reading: HudLaunchInput | None, now: float, dt: float) -> None:
     gear, told = (reading.gear, reading.gear_told) if reading is not None else (0, 0)
@@ -487,7 +501,7 @@ class SportAnimator:
       self._progress, phase, f"0{ARROW}{reached}", seconds_text(seconds),
       phase == DONE and record.final_s is not None, "  ".join(first),
       self.meter.place(), self.meter.trail(now), self.meter.text,
-      f"{PEAK}{self.meter.peak:.2f}" if self.meter.peak > 0.05 else "",
+      f"{PEAK}{self._peak:.2f}" if self._peak > 0.05 else "",
       lever if lever.isascii() and lever.isalpha() else "D", str(self._gear) if self._gear else "",
       min(1.0, (now - self._changed) / GEAR_IN_S), str(self._next) if self._next else "", self._shift,
       1.0 if full else max(0.0, min(1.0, ((self._rpm or 0.0) - lo) / (hi - lo))), self._rev_alpha, full,
