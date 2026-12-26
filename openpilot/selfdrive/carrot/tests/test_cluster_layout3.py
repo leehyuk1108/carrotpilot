@@ -1320,6 +1320,9 @@ def test_the_driving_layout_is_drawn_once_under_a_settled_welcome(monkeypatch):
     def _sp_warm(self):
       calls.append("sport screen's fonts")
 
+    def _ar_begin(self, state):
+      pass
+
   r = Draw()
   r.__dict__["_l3_anim"] = types.SimpleNamespace(update=lambda *a: None)
   r.__dict__["_l2_smoother"] = types.SimpleNamespace(update=lambda *a: None)

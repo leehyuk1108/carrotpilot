@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import {
   evaluateSettingCondition,
   evaluateSettingInactive,
+  evaluateSettingOptionInactive,
   normalizeSettingRuleValue,
   settingInactiveDependencies,
 } from "../src/features/settings/inactive.js";
@@ -183,4 +184,31 @@ test("E2E longitudinal control greys out the ACC-only settings only while Experi
   const toggle = catalog.params.find((item) => item.name === "ExperimentalAutospeed");
   assert.equal(toggle.title, "E2E 가감속 제어(0)");
   assert.ok(!/실험 모드:/.test(toggle.title) && !/Experimental mode:/.test(toggle.etitle));
+});
+
+test("the display mode over the camera picture can be chosen only with the Jetson as the display host", () => {
+  const item = catalog.params.find((entry) => entry.name === "ClusterHudDisplayMode");
+  const blocked = (value, values) => evaluateSettingOptionInactive(item, value, context(values, {}, conditions));
+  assert.equal(blocked(4, { ClusterHudOutput: 0 }).reason, "젯슨 출력 전용");
+  assert.equal(blocked("4", { ClusterHudOutput: "0" }).reason, "젯슨 출력 전용");
+  assert.equal(blocked(4, { ClusterHudOutput: 1 }), null);
+  assert.equal(blocked(4, {}), null);   // not read yet
+  assert.equal(blocked(3, { ClusterHudOutput: 0 }), null);
+  assert.equal(evaluateSettingInactive(item, context({ ClusterHudOutput: 0 }, {}, conditions)), null);
+  assert.ok(settingInactiveDependencies(item, conditions).includes("ClusterHudOutput"));
+});
+
+test("every option_inactive_when rule is well formed and names a choice there is", () => {
+  const items = catalog.params.filter((item) => item.option_inactive_when);
+  assert.ok(items.length > 0);
+  items.forEach((item) => {
+    Object.entries(item.option_inactive_when).forEach(([value, rules]) => {
+      assert.ok(Number(value) >= item.min && Number(value) <= item.max && item.options, `${item.name}: choice ${value}`);
+      assert.ok(Array.isArray(rules) && rules.length > 0);
+      rules.forEach((rule, index) => {
+        checkCondition(rule.when, `${item.name}.option_inactive_when.${value}[${index}]`);
+        ["ko", "en", "zh"].forEach((language) => assert.ok(String(rule[language] || "").trim(), `${item.name} needs a ${language} reason`));
+      });
+    });
+  });
 });

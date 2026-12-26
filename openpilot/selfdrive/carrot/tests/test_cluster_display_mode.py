@@ -49,7 +49,7 @@ def test_display_mode_is_0_to_6_and_defaults_to_the_current_layout(value, mode):
 
 def test_slots_without_a_layout_draw_the_current_one():
   assert cluster_display_layout(0) == CLUSTER_DISPLAY_MODE_OFF
-  assert [cluster_display_layout(m) for m in range(1, 7)] == [1, 2, 3, 1, 1, 1]
+  assert [cluster_display_layout(m) for m in range(1, 7)] == [1, 2, 3, 3, 1, 1]
   assert cluster_display_layout(None) == 1
 
 

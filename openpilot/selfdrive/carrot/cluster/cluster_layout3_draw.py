@@ -268,6 +268,7 @@ class Layout3DrawMixin:
       self.__dict__["_l3_drawing"] = False
 
   def _l3_layout_steps(self, state: ClusterUiState, view: L3.Layout3View) -> None:
+    self._draw_ambient_step("l3.ar", lambda: self._ar_begin(state))
     for name, key in (("reverse", "_rv_view"), ("sport", "_sp_view")):   # reversing goes first
       screen = self.__dict__.get(key)
       if screen is not None and screen.progress > 0.0:
@@ -290,6 +291,7 @@ class Layout3DrawMixin:
     if screen.driving > 0.0:
       self._l3_steps(tuple(step for step in L3_STEPS if step not in shared), state, view)
       self._l2_rect(0.0, 0.0, L3.DESIGN_W, L3.PANEL_H, L3.with_alpha(L3.BG, 1.0 - screen.driving))
+    self._ar_leave(screen.driving)
     self._draw_ambient_step(f"l3.{name}", lambda: getattr(self, f"_draw_{name}")(state, screen, view))
     self._l3_steps(shared, state, view)
 
@@ -319,6 +321,7 @@ class Layout3DrawMixin:
     x0 = L3.DESIGN_W * 0.5 - w * 0.5
     has_next = view.guidance is not None and L2.next_turn(view.guidance) is not None
     y0 = L3.alert_top(w, view.nav, has_next) - 10.0 * (1.0 - a)
+    y0 -= (y0 - L3.ALERT_AR_Y) * self._ar_amount() * (1.0 - view.nav)   # off the car ahead in the camera's picture
     if status >= 2:
       self._l2_ellipse_gradient(L3.DESIGN_W * 0.5, y0 + h * 0.5, w * 0.62, h * 1.1, L3.with_alpha(tone, 0.28 * a),
                                 L3.with_alpha(tone, 0.0), 48)
@@ -385,6 +388,13 @@ class Layout3DrawMixin:
 
   def _l3_scene(self, state: ClusterUiState, view: L3.Layout3View) -> None:
     """Keep the road and all vehicles fixed while navigation cards fade in and out."""
+    camera = self._ar_amount()
+    if camera < 1.0:
+      self._l3_drawn_scene(state)
+    if camera > 0.0:
+      self._ar_scene(state, view, camera)
+
+  def _l3_drawn_scene(self, state: ClusterUiState) -> None:
     pal = L2.layout2_palette(True)
     scale = L3.SCENE_SCALE
     rl.rl_push_matrix()
@@ -523,7 +533,12 @@ class Layout3DrawMixin:
     if guidance is None or a <= 0.0:
       return
     x0, y0, w, h = L3.ROUTE_CX - L3.ROUTE_W * 0.5, _oy(L3.ROUTE_Y), L3.ROUTE_W, L3.ROUTE_H
-    self._l3_card(x0, y0, w, h, 0.0, L3.ROUTE_R, a)
+    camera = self._ar_amount()
+    self._l3_card(x0, y0, w, h, 0.0, L3.ROUTE_R, a * (1.0 - camera))
+    if camera > 0.0:   # no card over the camera's road, only a shade that lets the text be read on a white marking
+      self._l3_radial(L3.ROUTE_CX, y0 + h * 0.5, w * 0.62, h * 1.05,
+                      [(0.0, L3.with_alpha(L3.BG, 0.66 * a * camera)), (0.6, L3.with_alpha(L3.BG, 0.45 * a * camera)),
+                       (1.0, L3.with_alpha(L3.BG, 0.0))], 0.0, 360.0)
     bar = L2.traffic_bar(guidance)
     cy = _oy(L3.ROUTE_TEXT_CY) if bar is not None else y0 + h * 0.5
     if bar is not None:
@@ -562,6 +577,13 @@ class Layout3DrawMixin:
     return text[:low] + "…"
 
   def _l3_engage(self, state: ClusterUiState, view: L3.Layout3View) -> None:
+    camera = self._ar_amount()
+    if camera > 0.0:
+      self._ar_engage(state, view, camera)
+    else:
+      self._l3_engage_light(view)
+
+  def _l3_engage_light(self, view: L3.Layout3View) -> None:
     if view.engage <= 0.0:
       return
     bottom = L3.PANEL_H
@@ -974,6 +996,9 @@ class Layout3DrawMixin:
     song = L3.music(state)
     if song is None:
       return
+    if (small := self._ar_map_amount()) > 0.0:   # the map of cluster_ar_draw has its place
+      self._ar_music(state, view, song, small)
+      return
     title, artist = song
     cx = L3.MUSIC_CX
     x, y, size = cx - L3.COVER * 0.5, _oy(L3.COVER_Y), L3.COVER
@@ -1074,7 +1099,7 @@ class Layout3DrawMixin:
 
   def _l3_curtain(self, state: ClusterUiState, view: L3.Layout3View) -> None:
     side = view.lane_side
-    if side is None:
+    if side is None or self._ar_amount() >= 0.5:   # over the camera's picture it would end in the middle of nothing
       return
     left = side == "left"
     if view.collision:

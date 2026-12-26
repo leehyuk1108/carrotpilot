@@ -174,6 +174,7 @@ NEXT_TURN_LABEL_SIZE, NEXT_TURN_SIZE, NEXT_TURN_UNIT_SIZE = 20.0, 30.0, 19.0
 # the 9.2-inch panel) and drawn with soft edges, since the panel's frames have no multisampling and a 1.5 px rounded
 # outline and the icon's circle came out jagged (user, 2026-12-12). Its text is the layout's Wanted Sans.
 ALERT_Y = 82.0
+ALERT_AR_Y = 18.0           # over the camera's picture (cluster_ar_draw)
 ALERT_TITLE_SIZE, ALERT_TITLE_SIZE_BIG, ALERT_TITLE_MIN = 36.0, 40.0, 28.0
 ALERT_DETAIL_SIZE = 25.0
 ALERT_ICON, ALERT_ICON_BIG = 48.0, 54.0

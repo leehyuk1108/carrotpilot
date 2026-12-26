@@ -12,14 +12,18 @@ import time
 
 TOOLS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(TOOLS))
+import hud_map
 import hud_navi
 import hud_protocol as hud
+import hud_road
 
-REMOTE = '/usr/bin/python3 -IB /opt/hl-cluster/tools/jetlink/jetson_v3/cluster_link.py'
+# 'video' says that this comma can send the camera's pictures. A Jetson of before that takes no notice of it, and never answers b'3'.
+REMOTE = '/usr/bin/python3 -IB /opt/hl-cluster/tools/jetlink/jetson_v3/cluster_link.py video'
 RUN = Path('/run/hl-cluster')
 LINK = Path('/dev/shm/carrot-jetlink.json')  # jetlinkd
 PACKET = RUN / 'snapshot'
 SIZE = struct.Struct('!I')
+MEDIA, ROAD = 0x80000000, 0x40000000  # added to the size of what is no snapshot: the navigation app's pictures, the road camera's
 # s without a word from the comma, which normally sends every 0.2 s or faster: its cable is gone. sshd ends such a session only after
 # 60-90 s, and until then every new one was turned away with the panel dark: 92 s on 2026-12-25, when the gear left P during
 # a model preparation and the comma set its USB up anew. Before the first frame it may still be loading its own side.
@@ -94,9 +98,36 @@ def send_frame(proc, data):
   if not select.select([proc.stdout], [], [], 1.5)[0]:
     raise TimeoutError('HUD response')
   response = proc.stdout.read(1)
-  if response not in (b'0', b'1', b'2'):
+  if response not in (b'0', b'1', b'2', b'3'):  # no display wanted, not connected, connected, and it shows the road camera
     raise ConnectionError('HUD disconnected')
   return response
+
+
+class Road:
+  """The road camera's recording, sent on as encoderd makes it for the drive: no more work here than to pass it on. And the
+  roads around the car (hud_map.py)."""
+  def __init__(self):
+    from openpilot.cereal import messaging
+    self.poller = messaging.Poller()
+    self.sock = messaging.sub_sock('roadEncodeData', self.poller, conflate=False)
+    self.epoch, self.seq = time.monotonic_ns(), 0
+    self.map = hud_map.MapSource()
+
+  def send(self, pipe, wait=0.):
+    """What is there, or the first that comes within wait s."""
+    seen = self.poller.poll(int(wait * 1000))
+    ready = [raw for _ in range(8 if seen else 0) if (raw := self.sock.receive(non_blocking=True)) is not None]
+    if (raw := self.map.take()) is not None:
+      ready.append(raw)
+    for raw in ready:
+      self.seq += 1
+      for fragment in hud_navi.fragments(raw, self.epoch, self.seq):
+        pipe.write(SIZE.pack(ROAD | len(fragment)) + fragment)
+    if ready:
+      pipe.flush()
+
+  def close(self):
+    self.map.close()
 
 
 class Stop:
@@ -126,7 +157,7 @@ def say_off(proc, vehicle):
 
 def session(command, params):
   vehicle = None
-  media = None
+  media = road = None
   connected = False
   proc = subprocess.Popen([*command, REMOTE], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
   try:
@@ -140,15 +171,27 @@ def session(command, params):
         vehicle = Vehicle()
       data = vehicle.packet()
       if data is None:
-        time.sleep(max(.001, min(.02, vehicle.next_send - time.monotonic())))
+        wait = max(.001, min(.02, vehicle.next_send - time.monotonic()))
+        if road is not None:
+          road.send(proc.stdin, wait)
+        else:
+          time.sleep(wait)
         continue
       # At most one outstanding snapshot. Never replay an old SSH backlog after a disconnect.
       state = send_frame(proc, data)
-      if (state == b'2') != connected:
-        vehicle.connected = connected = state == b'2'
+      if (state in (b'2', b'3')) != connected:
+        vehicle.connected = connected = state in (b'2', b'3')
         params.put_bool('ClusterHudConnected', connected)
       if state == b'0':
         return
+      if state != b'3':
+        if road is not None:
+          road.close()
+        road = None
+      elif road is None:
+        road = Road()
+      if road is not None:
+        road.send(proc.stdin)
       need_media = connected and (params.get_bool('IsOnroad') or params.get_int('ClusterHudDebug') > 0)
       if need_media and media is None:
         from openpilot.cereal import messaging
@@ -163,7 +206,7 @@ def session(command, params):
             break
           seq += 1
           for fragment in hud_navi.fragments(raw, epoch, seq):
-            proc.stdin.write(SIZE.pack(0x80000000 | len(fragment)) + fragment)
+            proc.stdin.write(SIZE.pack(MEDIA | len(fragment)) + fragment)
         proc.stdin.flush()
     if vehicle is not None and not enabled(params):
       say_off(proc, vehicle)
@@ -175,6 +218,8 @@ def session(command, params):
     except subprocess.TimeoutExpired:
       proc.kill()
       proc.wait()
+    if road is not None:
+      road.close()
     if vehicle:
       vehicle.close()
     if params.get_int('ClusterHudOutput') == 1:
@@ -236,18 +281,19 @@ def publish():
     time.sleep(.4)
 
 
-def receive(source, output):
+def receive(source, output, video=False):
+  """video: the comma can send the road camera's pictures, and does when it is answered b'3'."""
   import fcntl
   with (RUN / 'receiver.lock').open('w') as lock:
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    media = hud_navi.HostForwarder()
+    media, road = hud_navi.HostForwarder(), hud_navi.HostForwarder(hud_road.ADDRESS, patience=.02)
     first = True
     last = 0.
     try:
       signal.setitimer(signal.ITIMER_REAL, STARTING)  # its signal ends this program
       while raw := source.read(SIZE.size):
         length, = SIZE.unpack(raw)
-        size = length & 0x7fffffff
+        size = length & ~(MEDIA | ROAD)
         if size > hud.MAX_HUD_BYTES:
           raise ValueError('HUD size')
         data = source.read(size)
@@ -255,7 +301,7 @@ def receive(source, output):
           raise ValueError('short HUD frame')
         signal.setitimer(signal.ITIMER_REAL, STARTING if first and not data else SILENT)
         if length != size:
-          media.send(data)
+          (media if length & MEDIA else road).send(data)
           continue
         if data:
           tmp = PACKET.with_suffix('.tmp')
@@ -269,13 +315,15 @@ def receive(source, output):
             (RUN / 'received').write_text(str(time.clock_gettime(time.CLOCK_BOOTTIME)))
             first = False
         active = (RUN / 'active').exists()
-        output.write((b'2' if (RUN / 'connected').exists() else b'1') if active else b'0')
+        connected = (RUN / 'connected').exists()
+        output.write(b'0' if not active else b'1' if not connected else b'3' if video and (RUN / 'road').exists() else b'2')
         output.flush()
     finally:
       signal.setitimer(signal.ITIMER_REAL, 0)
       PACKET.unlink(missing_ok=True)
       media.close()
+      road.close()
 
 
 if __name__ == '__main__':
-  receive(sys.stdin.buffer, sys.stdout.buffer)
+  receive(sys.stdin.buffer, sys.stdout.buffer, 'video' in sys.argv[1:])

@@ -7,6 +7,7 @@ import vm from "node:vm";
 import {
   resolveSettingChoiceLayout,
 } from "../src/features/settings/choice_dialog.js";
+import { evaluateSettingOptionInactive } from "../src/features/settings/inactive.js";
 import { createDialogController } from "../src/ui/components/dialog/dialog.js";
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -74,9 +75,9 @@ test("the navigation input chooses network, the Navdy HUD or Bluetooth by name",
   }
 });
 
-function navdyChoiceRenderer(language, current) {
+function navdyChoiceRenderer(language, current, settingName = "NavdyConnectionMode", values = {}) {
   const source = fs.readFileSync(path.join(root, "js/pages/setting.js"), "utf8");
-  const mode = settings.params.find((item) => item.name === "NavdyConnectionMode");
+  const mode = settings.params.find((item) => item.name === settingName);
   const makeNode = () => ({
     hidden: true, children: [], attributes: {}, listeners: {},
     style: { removeProperty() {}, setProperty() {} },
@@ -108,6 +109,8 @@ function navdyChoiceRenderer(language, current) {
     escapeHtml: (text) => String(text),
     clamp: (value, min, max) => Math.max(min, Math.min(value, max)),
     openAppDialog: dialog.openAppDialog,
+    carrotSettingsRuntime: { inactive: { evaluateOption: evaluateSettingOptionInactive } },
+    getSettingInactiveContext: () => ({ language, conditions: {}, getValue: (name) => values[name] }),
     commitSettingValue: async (value) => { committed.push(value); },
   });
   // Run the shipped page's choice construction/formatting and shared renderer.
@@ -155,6 +158,18 @@ test("actual Navdy choice renderer never writes on cancel or unchanged choice", 
     else nodes.appDialogChoices.children[2].listeners.click();
     await completion;
     assert.deepEqual(committed, []);
+  }
+});
+
+test("a choice that only the Jetson can show is there but cannot be pressed on the comma", async () => {
+  for (const [host, disabled] of [[0, true], [1, false], [undefined, false]]) {
+    const { context, nodes, dialog, mode } = navdyChoiceRenderer("en", "3", "ClusterHudDisplayMode", { ClusterHudOutput: host });
+    const completion = context.promptSettingChoice();
+    const buttons = nodes.appDialogChoices.children;
+    assert.deepEqual(buttons.map((button) => button.disabled), [0, 1, 2, 3, 4, 5, 6].map((value) => disabled && value === 4));
+    assert.equal(buttons[4].textContent, mode.options.en[4] + (disabled ? " (Jetson output only)" : ""));
+    await dialog.cancelAppDialog();
+    await completion;
   }
 });
 

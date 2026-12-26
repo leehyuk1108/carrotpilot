@@ -58,6 +58,39 @@ def test_handshake_does_not_report_an_unplugged_panel(monkeypatch, tmp_path, sta
   assert not link.PACKET.exists()
 
 
+@pytest.mark.parametrize('video, wanted, answer', [(True, True, b'3'), (True, False, b'2'), (False, True, b'2')])
+def test_the_road_pictures_are_asked_for_only_while_they_are_shown(monkeypatch, tmp_path, video, wanted, answer):
+  """And only of a comma that can send them. They go to the panel program, apart from the navigation app's pictures."""
+  from types import SimpleNamespace
+  sent = []
+  monkeypatch.setattr(link, 'RUN', tmp_path)
+  monkeypatch.setattr(link, 'PACKET', tmp_path / 'snapshot')
+  monkeypatch.setattr(link.hud_navi, 'HostForwarder', lambda address=link.hud_navi.ADDRESS, patience=0.: SimpleNamespace(
+    send=lambda data: sent.append((address, data)), close=lambda: None))
+  for name in ('active', 'connected', *(['road'] if wanted else [])):
+    (tmp_path / name).touch()
+  output = BytesIO()
+  link.receive(BytesIO(link.SIZE.pack(link.ROAD | 4) + b'road' + link.SIZE.pack(link.MEDIA | 4) + b'navi' + link.SIZE.pack(0)), output, video)
+  assert output.getvalue() == answer
+  assert sent == [(link.hud_road.ADDRESS, b'road'), (link.hud_navi.ADDRESS, b'navi')]
+
+
+def test_the_road_is_sent_as_long_as_the_jetson_asks_for_it(monkeypatch):
+  from types import SimpleNamespace
+  said, answers, on = [], iter([b'2', b'2', b'3', b'3', b'2', b'3']), iter([True] * 5 + [False] * 2)
+  proc = SimpleNamespace(terminate=lambda: None, wait=lambda timeout: None, stdin='pipe')
+  params = SimpleNamespace(get_int=lambda key: 0, get_bool=lambda key: False, put_bool=lambda *a: None)
+  monkeypatch.setattr(link.subprocess, 'Popen', lambda *a, **k: proc)
+  monkeypatch.setattr(link, 'enabled', lambda params: next(on))
+  monkeypatch.setattr(link, 'Vehicle', lambda: SimpleNamespace(packet=lambda: b'x', close=lambda: None))
+  monkeypatch.setattr(link, 'send_frame', lambda proc, data: next(answers))
+  monkeypatch.setattr(link, 'say_off', lambda proc, vehicle: None)
+  monkeypatch.setattr(link, 'Road', lambda: said.append('open') or SimpleNamespace(send=lambda pipe, wait=0.: said.append(pipe),
+                                                                                  close=lambda: said.append('close')))
+  link.session([], params)
+  assert said == ['open', 'pipe', 'pipe', 'close', 'open', 'pipe', 'close']
+
+
 HOLD = """import sys
 from pathlib import Path
 import subprocess
@@ -66,7 +99,7 @@ import cluster_link as link
 link.RUN, link.PACKET = Path(sys.argv[2]), Path(sys.argv[2]) / 'snapshot'
 link.SILENT, link.STARTING = float(sys.argv[3]), float(sys.argv[4])
 link.time.CLOCK_BOOTTIME = getattr(link.time, 'CLOCK_BOOTTIME', link.time.CLOCK_MONOTONIC)  # not on a Mac
-link.hud_navi.HostForwarder = type('Forwarder', (), dict(send=lambda *_: None, close=lambda *_: None))
+link.hud_navi.HostForwarder = type('Forwarder', (), dict(__init__=lambda *_, **__: None, send=lambda *_: None, close=lambda *_: None))
 link.receive(sys.stdin.buffer, sys.stdout.buffer)
 """
 
@@ -805,7 +838,7 @@ def test_the_receiver_notes_when_the_data_began_to_come_without_a_gap(monkeypatc
   monkeypatch.setattr(link, 'RUN', tmp_path)
   monkeypatch.setattr(link, 'PACKET', tmp_path / 'snapshot')
   monkeypatch.setattr(link.time, 'CLOCK_BOOTTIME', getattr(link.time, 'CLOCK_BOOTTIME', link.time.CLOCK_MONOTONIC), raising=False)
-  monkeypatch.setattr(link.hud_navi, 'HostForwarder', lambda: SimpleNamespace(send=lambda *_: None, close=lambda: None))
+  monkeypatch.setattr(link.hud_navi, 'HostForwarder', lambda *_, **__: SimpleNamespace(send=lambda *_: None, close=lambda: None))
 
   class Answers(BytesIO):
     def write(self, data):

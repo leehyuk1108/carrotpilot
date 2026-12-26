@@ -154,16 +154,26 @@ class Assembler:
 
 
 class HostForwarder:
-  def __init__(self):
+  """patience: s to wait for a receiver that is behind, once; after that it gets nothing until it takes something again."""
+  def __init__(self, address=ADDRESS, patience=0.):
+    self.address, self.patience = address, patience
     self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
     self.sock.setblocking(False)
+    if patience:
+      self.sock.settimeout(patience)
 
   def send(self, packet):
     if HEADER.size < len(packet) <= HEADER.size + CHUNK:
       try:
-        self.sock.sendto(packet, ADDRESS)
+        self.sock.sendto(packet, self.address)
+      except (TimeoutError, BlockingIOError):
+        if self.patience:
+          self.sock.settimeout(0.)
       except OSError:
         pass  # Missing/slow renderer cannot block inference.
+      else:
+        if self.patience:
+          self.sock.settimeout(self.patience)
 
   def close(self):
     self.sock.close()

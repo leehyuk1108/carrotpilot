@@ -7,6 +7,9 @@
  * cannot be changed (user request 2026-12-18: settings that make no difference
  * for this car, or that another setting such as NNFF turns into dead values).
  *
+ * One choice of a select can be out of reach the same way, by its value:
+ * `"option_inactive_when": { "4": [{ "when": ..., "ko": ..., "en": ..., "zh": ... }] }`.
+ *
  * Conditions are evaluated with three values: true, false and unknown. A row
  * is disabled only when its condition is definitely true, so a missing value,
  * a car that has not been fingerprinted yet (no CarParams) or a fact the server
@@ -150,6 +153,11 @@ export function evaluateSettingInactive(item, context = {}) {
   return null;
 }
 
+/** The same for one choice of a select. */
+export function evaluateSettingOptionInactive(item, value, context = {}) {
+  return evaluateSettingInactive({ inactive_when: item?.option_inactive_when?.[String(value)] }, context);
+}
+
 function collectParams(condition, conditions, names, seen, depth) {
   if (!isPlainObject(condition) || depth > MAX_REF_DEPTH) return;
   if (typeof condition.param === "string") names.add(condition.param);
@@ -169,8 +177,8 @@ function collectParams(condition, conditions, names, seen, depth) {
 export function settingInactiveDependencies(item, conditions = {}) {
   const names = new Set();
   const seen = new Set();
-  (Array.isArray(item?.inactive_when) ? item.inactive_when : []).forEach((rule) => {
-    collectParams(rule?.when, conditions, names, seen, 0);
+  [item?.inactive_when, ...Object.values(item?.option_inactive_when || {})].forEach((rules) => {
+    (Array.isArray(rules) ? rules : []).forEach((rule) => collectParams(rule?.when, conditions, names, seen, 0));
   });
   return [...names];
 }

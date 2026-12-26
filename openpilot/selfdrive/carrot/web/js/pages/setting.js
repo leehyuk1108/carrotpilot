@@ -298,7 +298,7 @@ function withSettingInactiveDependencies(names) {
   const extra = new Set();
   names.forEach((name) => {
     const item = findSettingItemByName(name)?.item;
-    if (!item?.inactive_when) return;
+    if (!item?.inactive_when && !item?.option_inactive_when) return;
     carrotSettingsRuntime.inactive.dependencies(item, conditions).forEach((dep) => {
       if (!names.includes(dep)) extra.add(dep);
     });
@@ -4224,10 +4224,14 @@ async function renderItems(group, options = {}) {
       const choices = getSettingOptionValues(name, controlConfig).map((optionValue) => {
         const optionText = String(optionValue);
         const isCurrent = optionText === current;
+        const label = getSettingOptionLabel(name, optionValue);
+        const blocked = p.option_inactive_when
+          ? carrotSettingsRuntime.inactive.evaluateOption(p, optionValue, getSettingInactiveContext()) : null;
         return {
-          label: getSettingOptionLabel(name, optionValue),
+          label: blocked ? `${label} (${blocked.reason})` : label,
           value: optionText,
           selected: isCurrent,
+          disabled: Boolean(blocked),
           className: "setting-choice-option",
         };
       });

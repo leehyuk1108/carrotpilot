@@ -8242,25 +8242,38 @@
       "group": "외부 HUD",
       "name": "ClusterHudDisplayMode",
       "title": "외부 HUD 표시 모드(1)",
-      "descr": "외부 HUD(9.2인치)에 띄울 화면 레이아웃을 고릅니다.\n0: 끄기(시동이 꺼졌을 때처럼 화면을 끔)\n1: 지금 레이아웃\n2: 속도·도로 장면·내비 데이터(또는 차량 상태) 3단 화면\n3: 커스텀 클러스터(속도·설정 속도·종류별 안전 표지판·시계·음악, 인게이지 초록 빛·사각지대 주황 빛·깜빡이 흰 빛)\n4~6: 새 레이아웃 자리(지금은 1과 같음)\n바꾸면 실행 중인 HUD에 바로 적용됩니다.",
+      "descr": "외부 HUD(9.2인치)에 띄울 화면 레이아웃을 고릅니다.\n0: 끄기(시동이 꺼졌을 때처럼 화면을 끔)\n1: 지금 레이아웃\n2: 속도·도로 장면·내비 데이터(또는 차량 상태) 3단 화면\n3: 커스텀 클러스터(속도·설정 속도·종류별 안전 표지판·시계·음악, 인게이지 초록 빛·사각지대 주황 빛·깜빡이 흰 빛)\n4: 커스텀 클러스터 + AR(3에서 가운데 도로 그림 대신 콤마 전방 카메라 영상을 화면 전체에 깔고, 그 위에 차선·주행 경로·앞차 거리·사각지대·추돌 경고를 그림. 오른쪽에는 주변 도로와 안내 경로를 보여 주는 작은 지도. 화면 출력 기기가 젯슨일 때만. 콤마 출력이면 3과 같음)\n5~6: 새 레이아웃 자리(지금은 1과 같음)\n바꾸면 실행 중인 HUD에 바로 적용됩니다.",
       "egroup": "CLUSTER HUD",
       "etitle": "External HUD Display Mode(1)",
-      "edescr": "Chooses the screen layout of the external HUD (9.2 inch).\n0: Off (the screen stays dark, as with the ignition off)\n1: Current layout\n2: Speed, road scene and navigation data (or car status) in three columns\n3: Custom cluster (speed, set speed, safety signs by kind, clock and music, with a green engaged glow, an orange blind-spot glow and a white turn-signal glow)\n4-6: Slots for new layouts (same as 1 for now)\nApplies right away while the HUD is running.",
+      "edescr": "Chooses the screen layout of the external HUD (9.2 inch).\n0: Off (the screen stays dark, as with the ignition off)\n1: Current layout\n2: Speed, road scene and navigation data (or car status) in three columns\n3: Custom cluster (speed, set speed, safety signs by kind, clock and music, with a green engaged glow, an orange blind-spot glow and a white turn-signal glow)\n4: Custom cluster + AR (as 3, with the comma's road camera across the whole screen instead of the drawn road, and the lane lines, planned path, distance to the car ahead, blind spots and collision warnings drawn on it, and a small map of the roads around and the route on the right; only with the Jetson as the display host, on the comma it is the same as 3)\n5-6: Slots for new layouts (same as 1 for now)\nApplies right away while the HUD is running.",
       "cgroup": "外部 HUD",
       "ctitle": "外部 HUD 显示模式(1)",
-      "cdescr": "选择外部 HUD(9.2 英寸)显示的画面布局。\n0: 关闭(像熄火时一样关闭屏幕)\n1: 当前布局\n2: 车速·道路场景·导航数据(或车辆状态)三栏画面\n3: 自定义仪表(车速·设定车速·分类安全标志·时钟·音乐,接管时底部绿光、盲区橙光、转向灯白光)\n4~6: 新布局预留(目前与 1 相同)\n运行中的 HUD 会立即生效。",
+      "cdescr": "选择外部 HUD(9.2 英寸)显示的画面布局。\n0: 关闭(像熄火时一样关闭屏幕)\n1: 当前布局\n2: 车速·道路场景·导航数据(或车辆状态)三栏画面\n3: 自定义仪表(车速·设定车速·分类安全标志·时钟·音乐,接管时底部绿光、盲区橙光、转向灯白光)\n4: 自定义仪表 + AR(与 3 相同,但用 comma 前方摄像头画面铺满屏幕代替中间的道路图,并在画面上绘制车道线·行驶路径·前车距离·盲区·碰撞警告,右侧显示周边道路与导航路线的小地图。仅在屏幕输出设备为 Jetson 时可用,由 comma 输出时与 3 相同)\n5~6: 新布局预留(目前与 1 相同)\n运行中的 HUD 会立即生效。",
       "min": 0,
       "max": 6,
       "default": 1,
       "unit": 1,
       "control": "select",
+      "option_inactive_when": {
+        "4": [
+          {
+            "when": {
+              "param": "ClusterHudOutput",
+              "ne": 1
+            },
+            "ko": "젯슨 출력 전용",
+            "en": "Jetson output only",
+            "zh": "仅限 Jetson 输出"
+          }
+        ]
+      },
       "options": {
         "ko": [
           "끄기",
           "지금 레이아웃",
           "속도·도로·내비 3단",
           "커스텀 클러스터",
-          "새 레이아웃 4",
+          "커스텀 클러스터 + AR",
           "새 레이아웃 5",
           "새 레이아웃 6"
         ],
@@ -8269,7 +8282,7 @@
           "Current layout",
           "Speed, road, navigation",
           "Custom cluster",
-          "New layout 4",
+          "Custom cluster + AR",
           "New layout 5",
           "New layout 6"
         ],
@@ -8278,7 +8291,7 @@
           "当前布局",
           "车速·道路·导航",
           "自定义仪表",
-          "新布局 4",
+          "自定义仪表 + AR",
           "新布局 5",
           "新布局 6"
         ]

@@ -702,6 +702,7 @@ class ClusterUiState:
     cruise_deceleration: tuple[float, str] | None = None
     nav_signal: HudTrafficSignal | None = None
     speed_known: bool = True   # False while the panel at the Jetson has no data from the comma: "--", not a standing car's 0
+    ar: object | None = None   # cluster_ar.ArInput, in ClusterHudDisplayMode 4 on a Jetson
 
 
 @dataclass(frozen=True, slots=True)

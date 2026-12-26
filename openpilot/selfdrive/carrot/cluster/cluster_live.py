@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+import cluster_ar
 from cluster_config import BLUE, DEFAULT_LANE_WIDTH_M, SHOW_PLOT_MODE_PARAM
 from cluster_ego import ego_model
 from cluster_gm_camera import GmCameraCanReader
@@ -400,8 +401,8 @@ class OpenpilotLiveSource:
             state = frame_to_state(frame)
             self._profile_add("source.live.frame_to_state", profile_stage)
 
-            self.last_state = self._with_launch(self._with_reversing(self._with_obd_turn(
-                self._with_phone_media(self._with_live_hud_state(self._with_debug_state(state))))))
+            self.last_state = self._with_ar(self._with_launch(self._with_reversing(self._with_obd_turn(
+                self._with_phone_media(self._with_live_hud_state(self._with_debug_state(state)))))))
             self.frames += 1
             return self.last_state
 
@@ -437,6 +438,26 @@ class OpenpilotLiveSource:
         if state.rear_park is rear and state.door_open is door and state.parking_brake is brake:
             return state
         return replace(state, rear_park=rear, door_open=door, parking_brake=brake)
+
+    ar_mode = False   # ClusterHudDisplayMode 4, set by main
+
+    def _with_ar(self, state: ClusterUiState) -> ClusterUiState:
+        """What is drawn on the road in the comma's camera picture. The model's own time goes with it, to match the picture's."""
+        if not self.ar_mode or cluster_ar.open_video is None:
+            return state
+        held = self.__dict__.get("_ar_input")
+        model = self._ar_service("modelV2")
+        if model is None:
+            return state
+        if held is None or held.frame_id != int(model.frameId):
+            speed = safe_optional_float(self.sm["carState"], "vEgo") or 0.0
+            held = self._ar_input = cluster_ar.read_input(
+                model, self._ar_service("radarState"), self._ar_service("liveCalibration"),
+                self._ar_service("cameraOdometry"), self._ar_service("longitudinalPlan"), speed)
+        return replace(state, ar=held) if held is not None else state
+
+    def _ar_service(self, name: str):
+        return self.sm[name] if self._service_alive(name) and self._service_valid(name) else None
 
     def _with_launch(self, state: ClusterUiState) -> ClusterUiState:
         """What the sport screen times and shows. On a Jetson logMonoTime is moved to its clock by each message's own delay, which

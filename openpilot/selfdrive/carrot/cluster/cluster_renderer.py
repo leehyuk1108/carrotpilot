@@ -87,6 +87,7 @@ from cluster_layout3_draw import Layout3DrawMixin
 from cluster_reverse_draw import ReverseDrawMixin
 from cluster_screens_draw import ScreensDrawMixin
 from cluster_sport_draw import SportDrawMixin
+from cluster_ar_draw import ArDrawMixin
 from cluster_models import (
     ClusterAlert,
     ClusterUiState,
@@ -1173,7 +1174,7 @@ def format_duration_ms(value: int | None) -> str:
     return f"{minutes:02d}:{seconds:02d}"
 
 
-class ClusterUiRenderer(ScreensDrawMixin, ReverseDrawMixin, SportDrawMixin, Layout3DrawMixin, Layout2DrawMixin):
+class ClusterUiRenderer(ScreensDrawMixin, ReverseDrawMixin, SportDrawMixin, ArDrawMixin, Layout3DrawMixin, Layout2DrawMixin):
     # Class defaults also keep lightweight object.__new__ render probes on the
     # original Korean/metric presentation without running the GPU-heavy init.
     language = CLUSTER_LANGUAGE_KO
@@ -1670,6 +1671,7 @@ class ClusterUiRenderer(ScreensDrawMixin, ReverseDrawMixin, SportDrawMixin, Layo
             rl.unload_shader(self._navi_yuv_shader)
             self._navi_yuv_shader = None
             self._navi_yuv_shader_locations = {}
+        self._ar_close()
         if self._owns_font and self._font is not None:
             rl.unload_font(self._font)
         if self._owns_korean_font and self._korean_font is not None:

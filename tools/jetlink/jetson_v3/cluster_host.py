@@ -8,6 +8,7 @@ import time
 
 from cluster_link import PACKET, RUN, hud
 import hud as bridge
+import hud_road
 import socket_power
 
 hud.HUD_PACKET = PACKET
@@ -169,12 +170,15 @@ def remember(path, text):
 
 def configure():
   cluster, _ = bridge.configure(Params)
+  import cluster_ar
   import cluster_h264_pipeline as video
   import cluster_live as live
   import cluster_screens as screens
   import cluster_usb_display as usb
   from openpilot.common import usbgpu_bus_lock as bus
   bus.USBGPU_BUS_LOCK_PATH = str(RUN / 'usb.lock')
+  (RUN / 'road').unlink(missing_ok=True)
+  cluster_ar.open_video = lambda: hud_road.RoadVideo(RUN / 'road')
   usb._usbgpu_reset_protected = lambda: True
   cluster.usbgpu_startup_expected = lambda: False
   cluster.read_door = lambda: current().get('door')
@@ -455,7 +459,7 @@ def start(cluster):
       if alone:
         dismiss(screens)
       hold = screens.read_hold()
-      if (not alone and not onroad and params.get_int('ClusterHudDisplayMode') == 3 and not screens.read_quiet()
+      if (not alone and not onroad and params.get_int('ClusterHudDisplayMode') in (3, 4) and not screens.read_quiet()
           and (hold is None or hold[0] == screens.WELCOME)):
         screens.write_hold(screens.WELCOME, time.time() + screens.WELCOME_S)  # noqa: TID251
         if waits := woke > 0 and not told:

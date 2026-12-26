@@ -471,6 +471,7 @@ export function createDialogController(environment = {}) {
         if (choice.labelHtml) button.innerHTML = choice.labelHtml;
         else button.textContent = String(choice.label);
         if (choice.current || choice.selected) button.setAttribute("aria-current", "true");
+        button.disabled = choice.disabled === true;
         button.addEventListener("click", () => resolveAppDialog(choice.value));
         return button;
       };

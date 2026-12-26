@@ -89,12 +89,15 @@ CLUSTER_SCREEN_MODE_PARAM = "ClusterHudScreenMode"
 # ClusterHudDisplayMode (same name and range as huni6 cluster_egpu): which external HUD layout to show. 0 off (the
 # panel stays dark, as with ignition off), 1 the current layout (default), 2 the 9.2-inch speed / road scene /
 # navigation-or-vehicle card layout (cluster_layout2.py), 3 the "custom cluster v13.2" speed / speed camera / clock /
-# music layout (cluster_layout3.py); 4-6 are kept for later layouts and show layout 1 until they exist.
+# music layout (cluster_layout3.py), 4 the same with the comma's camera for the road scene (cluster_ar_draw.py; only a
+# Jetson shows the camera, so with the panel on the comma it is 3); 5-6 are kept for later layouts and show layout 1
+# until they exist.
 CLUSTER_DISPLAY_MODE_PARAM = "ClusterHudDisplayMode"
 CLUSTER_DISPLAY_MODE_OFF = 0
 CLUSTER_DISPLAY_MODE_CURRENT = 1
 CLUSTER_DISPLAY_MODE_LAYOUT2 = 2
 CLUSTER_DISPLAY_MODE_LAYOUT3 = 3
+CLUSTER_DISPLAY_MODE_AR = 4
 CLUSTER_DISPLAY_MODE_MAX = 6
 CLUSTER_DISPLAY_MODE_DEFAULT = CLUSTER_DISPLAY_MODE_CURRENT
 # Display modes that have their own layout so far; the others fall back to CLUSTER_DISPLAY_MODE_CURRENT.
@@ -387,6 +390,8 @@ def cluster_display_layout(mode: object) -> int:
     mode = normalize_cluster_display_mode(mode)
     if mode == CLUSTER_DISPLAY_MODE_OFF:
         return CLUSTER_DISPLAY_MODE_OFF
+    if mode == CLUSTER_DISPLAY_MODE_AR:
+        return CLUSTER_DISPLAY_MODE_LAYOUT3
     return mode if mode in CLUSTER_DISPLAY_LAYOUTS else CLUSTER_DISPLAY_MODE_CURRENT
 
 

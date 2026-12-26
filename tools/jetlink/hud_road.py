@@ -1,0 +1,116 @@
+"""The comma's road camera on the display host: its recording (HEVC) as cluster_link receives it, decoded for cluster_ar_draw,
+and the roads around the car (hud_map.py), which come between the pictures."""
+import queue
+import socket
+import threading
+import time
+
+import hud_map
+from hud_navi import CHUNK, HEADER, Assembler
+
+ADDRESS = '\0carrot-jetlink-road'
+KEYFRAME = 8  # V4L2_BUF_FLAG_KEYFRAME
+WAITING = 40  # pictures not decoded yet, 2 s of them: this computer is too slow just now, so go on with the next whole one
+
+
+class RoadVideo:
+  """While it is open, wanted exists: cluster_link asks the comma for the pictures by it."""
+  def __init__(self, wanted, address=ADDRESS):
+    from cluster_map import RoadMap
+    self.wanted = wanted
+    self.frame = None
+    self.map = RoadMap()
+    self.stopped = threading.Event()
+    self.pending = queue.Queue(WAITING)
+    self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+    self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1024 * 1024)
+    try:
+      self.sock.bind(address)
+      self.sock.settimeout(.2)
+      self.wanted.touch()
+    except OSError:
+      self.sock.close()
+      raise
+    # The socket holds only a few packets, fewer than a whole picture takes, so nothing else may keep its reader.
+    self.threads = [threading.Thread(target=run, name=name, daemon=True)
+                    for run, name in ((self._receive, 'road-receive'), (self._decode, 'road-decode'))]
+    for thread in self.threads:
+      thread.start()
+
+  def latest(self):
+    """The newest cluster_ar.Picture or None. It stays the same until the next one."""
+    return self.frame
+
+  def _receive(self):
+    assembler = Assembler()
+    while not self.stopped.is_set():
+      try:
+        packet = self.sock.recv(CHUNK + HEADER.size + 1)
+      except TimeoutError:
+        continue
+      except OSError:
+        return
+      complete = assembler.feed(packet, time.monotonic())
+      if complete is None:
+        continue
+      try:
+        self.pending.put_nowait(complete)
+      except queue.Full:
+        pass  # The gap makes the decoder wait for the next whole picture.
+
+  def _decode(self):
+    import av
+    import numpy as np
+    from cluster_ar import Picture, Steady
+    from openpilot.cereal import log
+    codec = last = said = None
+    steady, last_t = Steady(), 0.
+    while not self.stopped.is_set():
+      try:
+        epoch, _, raw = self.pending.get(timeout=.2)
+      except queue.Empty:
+        continue
+      try:
+        if hud_map.is_map(raw):
+          hud_map.read(raw, self.map, time.monotonic())
+          continue
+        with log.Event.from_bytes(raw) as event:
+          if event.which() != 'roadEncodeData':
+            continue
+          road = event.roadEncodeData
+          index, key = road.idx, bool(road.idx.flags & KEYFRAME)
+          if last != (epoch, index.encodeId - 1):
+            codec = None
+          last = epoch, index.encodeId
+          if key and codec is None:
+            codec = av.CodecContext.create('hevc', 'r')
+            codec.thread_count = 1
+          if codec is None:
+            continue
+          packet = av.Packet((bytes(road.header) if key else b'') + bytes(road.data))
+          packet.pts = index.frameId
+          t = index.timestampEof / 1e9
+          for picture in codec.decode(packet):
+            if picture.format.name != 'yuv420p':
+              picture = picture.reformat(format='yuv420p')
+            planes = tuple(np.frombuffer(plane, np.uint8) for plane in picture.planes)
+            strides = tuple(plane.line_size for plane in picture.planes)
+            width, height = picture.width, picture.height
+            luma = planes[0][:strides[0] * height].reshape(height, strides[0])[:, :width]
+            lift = steady.update(luma, t - last_t)
+            last_t = t
+            light = float(luma[int(height * .26):int(height * .74):8, ::8].mean())
+            self.frame = Picture(int(index.frameId), t, (width, height), planes, strides, lift, light, time.monotonic())
+      except Exception as exc:  # a damaged packet: go on with the next whole picture
+        if not hud_map.is_map(raw):
+          codec = None
+        if str(exc) != said:
+          said = str(exc)
+          print(f'Road picture: {exc!r}', flush=True)
+
+  def close(self):
+    self.wanted.unlink(missing_ok=True)
+    self.stopped.set()
+    for thread in self.threads:
+      thread.join(timeout=2)
+    self.sock.close()
