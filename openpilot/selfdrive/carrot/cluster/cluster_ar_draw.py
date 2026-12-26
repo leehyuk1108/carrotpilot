@@ -17,13 +17,13 @@ try:
   import cluster_layout2 as L2
   import cluster_layout3 as L3
   import cluster_map as MAP
-  from cluster_ar import X, ArRoad, smoothstep
+  from cluster_ar import S, X, ArRoad, smoothstep
 except ModuleNotFoundError:
   from openpilot.selfdrive.carrot.cluster import cluster_ar as AR
   from openpilot.selfdrive.carrot.cluster import cluster_layout2 as L2
   from openpilot.selfdrive.carrot.cluster import cluster_layout3 as L3
   from openpilot.selfdrive.carrot.cluster import cluster_map as MAP
-  from openpilot.selfdrive.carrot.cluster.cluster_ar import X, ArRoad, smoothstep
+  from openpilot.selfdrive.carrot.cluster.cluster_ar import S, X, ArRoad, smoothstep
 
 W, H = L3.DESIGN_W, L3.PANEL_H
 GREEN, ICE = (48, 209, 140), (190, 215, 240)
@@ -239,22 +239,29 @@ def lane_lines(c: Canvas, view: View, road: ArRoad, tint=None, dim=(1.0, 1.0, 1.
 
 
 def path_band(c: Canvas, view: View, road: ArRoad, near, far, k: float = 1.0, end: float | None = None) -> None:
-  """Where the car is about to go."""
-  stop = float(min(X[-1], end if end is not None else 60.0))
-  if road.lead is not None and end is None and abs(float(np.interp(road.lead[0], X, road.path)) - road.lead[1]) < 1.6:
-    stop = min(stop, X[-1] + (road.lead[0] - 0.5 - X[-1]) * road.lead_alpha)
+  """Where the car is about to go: the model's path, as far as the model says, with the shape it has in a turn."""
+  stop = float(min(60.0, end if end is not None else road.length))
+  if road.lead is not None and end is None:
+    away = np.hypot(*(road.way - road.lead).T)
+    if away.min() < 1.6:
+      stop += (min(stop, float(S[int(np.argmin(away))]) - 0.5) - stop) * road.lead_alpha
   if stop < 7.0:
     return
-  x = np.linspace(2.2, math.sqrt(stop), 34) ** 2
-  y, z = np.interp(x, X, road.path), np.interp(x, X, road.z)
-  f = k * smoothstep((x - 5.0) / 3.5) * (1.0 - smoothstep((x - stop * 0.4) / (stop * 0.6)))
-  mixed = np.stack([np.asarray(mix(near, far, float(smoothstep((v - 6.0) / max(1.0, stop - 6.0))))) for v in x]).astype(float)
+  s = np.linspace(2.2, math.sqrt(stop), 34) ** 2
+  x, y = np.interp(s, S, road.way[:, 0]), np.interp(s, S, road.way[:, 1])
+  z = np.interp(x, X, road.z)
+  f = k * smoothstep((s - 5.0) / 3.5) * (1.0 - smoothstep((s - stop * 0.4) / (stop * 0.6))) * np.cumprod(x > 3.0)
+  forth, right = np.gradient(x), np.gradient(y)
+  size = np.maximum(np.hypot(forth, right), 1e-6)
+  out_x, out_y = -right / size, forth / size        # a metre to the right of it
+  mixed = np.stack([np.asarray(mix(near, far, float(smoothstep((v - 6.0) / max(1.0, stop - 6.0))))) for v in s]).astype(float)
   cross, a = np.array([-0.95, -0.55, -0.2, 0.2, 0.55, 0.95]), np.array([0.40, 0.17, 0.09, 0.09, 0.17, 0.40])
   colors = np.concatenate([np.repeat(mixed[:, None], 6, axis=1), (a[None, :] * f[:, None] * 255.0)[..., None]], axis=2)
-  c.grid(view.points(x[:, None], y[:, None] + cross[None, :], z[:, None]), colors)
+  c.grid(view.points(x[:, None] + out_x[:, None] * cross, y[:, None] + out_y[:, None] * cross, z[:, None]), colors)
   bright = np.concatenate([mixed + (255.0 - mixed) * 0.42, (f * 255.0)[:, None]], axis=1)
   for side in (-0.95, 0.95):
-    c.stroke(view.points(x, y + side, z), np.clip(view.metre(x) * 0.05, 1.0, 3.4), bright, glow=9.0 * np.clip(view.metre(x) / 90.0, 0.2, 1.0))
+    c.stroke(view.points(x + out_x * side, y + out_y * side, z), np.clip(view.metre(x) * 0.05, 1.0, 3.4), bright,
+             glow=9.0 * np.clip(view.metre(x) / 90.0, 0.2, 1.0))
 
 
 def blind_side(c: Canvas, view: View, road: ArRoad, side: int, color, alpha: float, danger: float, pulse: float) -> None:

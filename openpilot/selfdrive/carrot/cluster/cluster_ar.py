@@ -17,10 +17,12 @@ import numpy as np
 
 NEAR_M, FAR_M, POINTS = 4.0, 90.0, 40
 X = np.linspace(math.sqrt(NEAR_M), math.sqrt(FAR_M), POINTS) ** 2
+S = np.linspace(0.0, math.sqrt(72.0), POINTS) ** 2     # m driven on the path: in a turn it goes sideways, and even back, so it is not a line over X
 RADAR_TO_CAMERA_M = 1.52     # radarState measures from the front bumper's radar, this far ahead of the camera
 MAX_DT_S = 0.25              # a longer gap starts anew
 LANE_TAU_S = 0.55
-PATH_TAU_S = 0.55
+PATH_TAU_S = 0.12            # with 0.55 it came 0.2 to 0.7 s late into a turn or another lane; this leaves a quarter of the shaking
+PATH_JUMP_S = 0.11           # in a turn the model says "straight on" for a frame or two at times: only what stays longer counts
 ROAD_TAU_S = 0.9             # the road's height ahead
 PROB_TAU_S = 0.6
 EDGE_TAU_S = 0.28            # the lane's edges, when the lines they lean on come and go
@@ -87,6 +89,44 @@ def moved(y: np.ndarray, ds: float, dyaw: float, side: float = 0.0) -> np.ndarra
   return _cubic(X + ds) @ (TO_CUBIC @ y) - X * dyaw - side
 
 
+def along(x, y) -> tuple[np.ndarray, float]:
+  """The model's path on S, x and y of each point, and how long it is. Beyond its end it goes straight on."""
+  p = np.stack([np.asarray(x, float), np.asarray(y, float)], axis=1)
+  s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(p, axis=0).T))])
+  length = float(s[-1])
+  if length < 0.5:                      # the car stands
+    return np.stack([S, np.zeros_like(S)], axis=1), length
+  new = np.concatenate([[True], np.diff(s) > 1e-6])
+  s, p = s[new], p[new]
+  out = np.stack([np.interp(S, s, p[:, k]) for k in (0, 1)], axis=1)
+  back = max(0.0, length - max(3.0, length * 0.3))
+  way = p[-1] - [np.interp(back, s, p[:, k]) for k in (0, 1)]
+  size = float(np.hypot(*way))
+  beyond = S > length
+  out[beyond] = p[-1] + (S[beyond] - length)[:, None] * (way / size if size > 1e-3 else (1.0, 0.0))
+  return out, length
+
+
+def driven(way: np.ndarray, ds: float, dyaw: float, side: float = 0.0) -> np.ndarray:
+  """A path on S after the car moved, as moved() does it for a line."""
+  s = S + ds
+  out = np.stack([np.interp(s, S, way[:, k]) for k in (0, 1)], axis=1)
+  end = way[-1] - way[-4]
+  beyond = s > S[-1]
+  out[beyond] = way[-1] + (s[beyond] - S[-1])[:, None] * end / max(1e-3, float(np.hypot(*end)))
+  out -= (ds, side)
+  c, n = math.cos(dyaw), math.sin(dyaw)
+  return np.stack([out[:, 0] * c + out[:, 1] * n, out[:, 1] * c - out[:, 0] * n], axis=1)
+
+
+def over_x(way: np.ndarray) -> np.ndarray:
+  """A path as a line on X, as far as it goes ahead."""
+  turned = np.flatnonzero(np.diff(way[:, 0]) <= 0.02)
+  n = max(4, int(turned[0]) + 1 if len(turned) else len(way))
+  xs = np.maximum.accumulate(way[:n, 0]) + np.arange(n) * 1e-6
+  return resample(xs, way[:n, 1])
+
+
 def held(miss: np.ndarray, since: float, dt: float) -> tuple[np.ndarray, float]:
   """What to count of the difference to the newest line, and for how long it has been too large to believe. The whole line is
   taken back, not its far end alone: that would bend it, and driving on brings the bend nearer."""
@@ -128,7 +168,9 @@ class Picture:
 @dataclass(eq=False)
 class ArRoad:
   """What to draw, on X."""
-  path: np.ndarray
+  way: np.ndarray                             # where the car goes, on S: x, y
+  length: float                               # m, as far as the model says
+  path: np.ndarray                            # the same as a line, as far as it goes ahead
   z: np.ndarray                               # the road surface
   lanes: np.ndarray                           # 4 x N
   probs: np.ndarray
@@ -160,7 +202,8 @@ class _Lead:
 @dataclass
 class RoadFilter:
   last: ArInput | None = None
-  path: np.ndarray | None = None
+  way: np.ndarray | None = None
+  length: float = 0.0
   z: np.ndarray | None = None
   lanes: np.ndarray | None = None
   probs: np.ndarray | None = None
@@ -183,7 +226,7 @@ class RoadFilter:
     self.__init__()
 
   def update(self, new: ArInput) -> ArRoad:
-    path = FIT @ resample(new.path[0], new.path[1])
+    way, length = along(new.path[0], new.path[1])
     z = FIT @ (resample(new.path[0], new.path[2]) + new.height)
     lanes = np.stack([FIT @ resample(line[0], line[1]) for line in new.lanes])
     probs = np.asarray(new.probs, float)
@@ -192,21 +235,20 @@ class RoadFilter:
       if dt == 0.0:
         return self.kept[-1][1]
       self.reset()
-      self.path, self.z, self.lanes, self.probs = path, z, lanes, probs
+      self.way, self.length, self.z, self.lanes, self.probs = way, length, z, lanes, probs
       self.rpy, self.height = np.asarray(new.rpy, float), new.height
       self.left, self.right = self._edges()
     else:
       step = max(0.0, new.speed) * dt, new.yaw_rate * dt, new.side_speed * dt
-      self.path, self.left, self.right = (moved(v, *step) for v in (self.path, self.left, self.right))
+      self.left, self.right = moved(self.left, *step), moved(self.right, *step)
       self.lanes = np.stack([moved(line, *step) for line in self.lanes])
       self._same_lines(lanes, probs)
       self.probs = self.probs + gain(dt, PROB_TAU_S) * (probs - self.probs)
       for i in range(4):
         self._correct(i, lanes[i], probs[i], dt)
+      self._way(driven(self.way, *step), way, length, dt)
       # about to stop, the path is a few metres long and says little about the road beyond
       sure = float(smoothstep((float(new.path[0][-1]) - 3.0) / 15.0))
-      miss, self.path_off = held(path - self.path, self.path_off, dt)
-      self.path = self.path + sure * gain(dt, PATH_TAU_S) * miss
       miss, self.z_off = held(z - self.z, self.z_off, dt)
       self.z = self.z + sure * gain(dt, ROAD_TAU_S) * miss
       slow = gain(dt, 2.0)
@@ -223,6 +265,17 @@ class RoadFilter:
     self.last, road = new, self._road()
     self.kept.append((new, road))
     return road
+
+  def _way(self, before: np.ndarray, new: np.ndarray, length: float, dt: float) -> None:
+    miss = new - before
+    size = np.hypot(miss[:, 0], miss[:, 1]) / (1.0 + S / 20.0)
+    jump = float(size[S <= max(4.0, length)].max()) > MAX_STEP_M
+    self.path_off = self.path_off + dt if jump else 0.0
+    if jump and self.path_off <= PATH_JUMP_S:
+      self.way = before
+      return
+    self.way = before + float(smoothstep((length - 1.0) / 6.0)) * gain(dt, PATH_TAU_S) * miss
+    self.length += gain(dt, 0.2) * (length - self.length)
 
   def _same_lines(self, lanes: np.ndarray, probs: np.ndarray) -> None:
     """Crossing a line makes the model's third line its second. The lines keep their places; only their numbers change."""
@@ -258,7 +311,8 @@ class RoadFilter:
   def _edges(self) -> tuple[np.ndarray, np.ndarray]:
     """The car's two lines, or as wide around the one that is there, or around the path."""
     left, right, lp, rp = self.lanes[1], self.lanes[2], self.probs[1], self.probs[2]
-    from_path = self.path - self.width * 0.5, self.path + self.width * 0.5
+    path = over_x(self.way)
+    from_path = path - self.width * 0.5, path + self.width * 0.5
     lw, rw = float(smoothstep((lp - 0.15) / 0.3)), float(smoothstep((rp - 0.15) / 0.3))
     other_l = (right - self.width) * rw + from_path[0] * (1.0 - rw)
     other_r = (left + self.width) * lw + from_path[1] * (1.0 - lw)
@@ -328,7 +382,8 @@ class RoadFilter:
     if dt == 0.0:
       return road
     step = max(0.0, last.speed) * dt, last.yaw_rate * dt, last.side_speed * dt
-    road.path, road.left, road.right = (moved(v, *step) for v in (road.path, road.left, road.right))
+    road.way, road.length = driven(road.way, *step), max(0.0, road.length - step[0])
+    road.path, road.left, road.right = over_x(road.way), moved(road.left, *step), moved(road.right, *step)
     road.lanes = np.stack([moved(line, *step) for line in road.lanes])
     if road.lead is not None:
       road.lead = max(0.5, road.lead[0] + road.lead_v * dt), road.lead[1] - road.lead[0] * last.yaw_rate * dt
@@ -337,7 +392,7 @@ class RoadFilter:
 
   def _road(self) -> ArRoad:
     lead = self.lead
-    return ArRoad(self.path, self.z, self.lanes, self.probs, self.left, self.right, tuple(self.rpy), self.height,
+    return ArRoad(self.way, self.length, over_x(self.way), self.z, self.lanes, self.probs, self.left, self.right, tuple(self.rpy), self.height,
                   (lead.d, lead.y) if lead.alpha > 0.0 else None, lead.alpha, max(0, int(round(lead.shown))), lead.v,
                   lead.close, self.stop, self.stop_alpha)
 
@@ -421,6 +476,16 @@ class Ease:
     return float(smoothstep(self.values.get(name, 0.0)))
 
 
+def lead_side(distance: float, left: float, seen) -> float:
+  """How far to the left the car ahead is. The radar tells the place of what reflects, up to 1.3 m from the car's middle (2026-12);
+  the model sees the whole car, when it is the same one."""
+  if len(seen) and float(seen[0].prob) > 0.5:
+    ahead, right = float(seen[0].x[0]) - RADAR_TO_CAMERA_M, float(seen[0].y[0])
+    if abs(ahead - distance) < max(4.0, 0.2 * distance) and abs(right + left) < 2.5:
+      return -right
+  return left
+
+
 def read_input(model, radar, calibration, odometry, plan, speed: float) -> ArInput | None:
   """An ArInput from openpilot's messages, or None while they say nothing usable."""
   try:
@@ -438,7 +503,8 @@ def read_input(model, radar, calibration, odometry, plan, speed: float) -> ArInp
       side, yaw = float(odometry.trans[1]), float(odometry.rot[2])
     lead = None
     if radar is not None and radar.leadOne.status:
-      lead = float(radar.leadOne.dRel), float(radar.leadOne.yRel), float(radar.leadOne.vRel)
+      ahead, left = float(radar.leadOne.dRel), float(radar.leadOne.yRel)
+      lead = ahead, lead_side(ahead, left, getattr(model, "leadsV3", ())), float(radar.leadOne.vRel)
     stop = float(path[0][31]) if plan is not None and int(plan.trafficState) == 1 and len(path[0]) > 31 else None
     new = ArInput(int(model.frameId), int(model.timestampEof) / 1e9, path, lanes, probs, rpy, height[0] if height else 1.36,
                   float(speed), yaw, side, lead, None if stop is None else max(0.0, stop))

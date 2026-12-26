@@ -78,6 +78,68 @@ def test_a_lane_change_keeps_every_line_in_its_place():
     last = road.lanes[2][4]
 
 
+def ahead(road, s):
+  """Where the drawn path is, s metres on."""
+  return np.array([np.interp(s, AR.S, road.way[:, k]) for k in (0, 1)])
+
+
+def test_the_path_is_not_late_into_another_lane():
+  """The model's path swings over to the next lane within 2 s. It is what the comma's own screen shows, and shows at once."""
+  roads, worst = AR.RoadFilter(), 0.0
+  for n in range(100):
+    over = 3.4 * float(np.clip((n - 20) / 40.0, 0.0, 1.0))
+    path = over * AR.smoothstep(XS / 25.0)
+    road = roads.update(replace(seen(n), path=(XS, path, 0 * XS)))
+    worst = max(worst, abs(float(ahead(road, 25.5)[1]) - float(np.interp(25.0, XS, path))))
+  assert worst < 0.35
+
+
+def test_the_path_shakes_less_than_the_model_s():
+  noise, roads, raw, steady = np.random.default_rng(6), AR.RoadFilter(), [], []
+  for n in range(200):
+    new = seen(n, noise=noise)
+    raw.append(np.interp(20.0, *new.path[:2]))
+    steady.append(ahead(roads.update(new), 20.0)[1])
+  assert np.std(np.diff(steady[40:], 2)) < 0.35 * np.std(np.diff(raw[40:], 2))
+
+
+def turning(n, *, radius=8.0, straight=False):
+  """On a circle to the left at 4 m/s: the path the model sees goes sideways and then back."""
+  s = np.linspace(0.0, 20.0, 33)
+  arc = (s, 0 * s, 0 * s) if straight else (radius * np.sin(s / radius), -radius * (1.0 - np.cos(s / radius)), 0 * s)
+  return replace(seen(n, speed=4.0), path=arc, yaw_rate=-4.0 / radius)
+
+
+def test_a_sharp_turn_keeps_its_shape():
+  roads = AR.RoadFilter()
+  for n in range(40):
+    road = roads.update(turning(n))
+  for s in (4.0, 9.0, 15.0, 19.0):
+    assert np.hypot(*(ahead(road, s) - (8.0 * math.sin(s / 8.0), -8.0 * (1.0 - math.cos(s / 8.0))))) < 0.25
+  assert road.length == pytest.approx(20.0, abs=0.3) and np.isfinite(road.path).all()
+
+
+def test_a_path_that_jumps_for_a_frame_or_two_is_not_followed():
+  """Turning at a crossing, the model now and then says "straight on" for a moment."""
+  roads = AR.RoadFilter()
+  for n in range(60):
+    before = roads.way
+    road = roads.update(turning(n, straight=n in (30, 31, 40)))
+    if before is not None:
+      assert np.hypot(*(ahead(road, 10.0) - (8.0 * math.sin(1.25), -8.0 * (1.0 - math.cos(1.25))))) < 0.4
+  for n in range(60, 80):                           # and what stays is followed
+    road = roads.update(replace(turning(n, straight=True), yaw_rate=0.0))
+  assert abs(ahead(road, 10.0)[1]) < 0.1
+
+
+def test_a_car_that_stands_has_a_path_too():
+  roads = AR.RoadFilter()
+  for n in range(20):
+    road = roads.update(replace(seen(n, speed=0.0), path=(0 * XS, 0 * XS, 0 * XS)))
+  assert np.isfinite(road.way).all() and np.isfinite(road.path).all() and road.length == 0.0
+  assert np.isfinite(roads.at(roads.last.t + 0.05).way).all()
+
+
 def test_the_road_is_moved_to_the_time_of_the_picture():
   roads = AR.RoadFilter()
   for n in range(30):
@@ -170,6 +232,15 @@ def test_what_is_read_from_the_messages():
   assert AR.read_input(**messages(plan=SimpleNamespace(trafficState=1))).stop == pytest.approx(XS[31])
   alone = AR.read_input(**messages(radar=None, odometry=None, plan=None))
   assert alone.lead is None and alone.yaw_rate == 0.0
+
+
+def test_the_car_ahead_is_where_the_model_sees_its_middle():
+  """The radar tells the place of what reflects, often a corner of the car."""
+  def side(**lead):
+    model = SimpleNamespace(**vars(messages()["model"]), leadsV3=[SimpleNamespace(**{"prob": 0.95, "x": [21.5], "y": [0.5], **lead})])
+    return AR.read_input(**messages(model=model)).lead
+  assert side() == (20.0, -0.5, -1.0)               # the distance and the speed stay the radar's
+  assert side(prob=0.3) == side(x=[30.0]) == side(y=[3.0]) == side(y=[math.nan]) == (20.0, 0.4, -1.0)   # not seen, or another car
 
 
 def test_messages_that_say_nothing_usable():
