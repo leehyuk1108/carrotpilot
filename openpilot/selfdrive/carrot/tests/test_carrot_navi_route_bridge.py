@@ -278,6 +278,27 @@ def test_a_route_sent_again_does_not_wait_for_a_guidance_it_had(navi, phones, se
   assert_no_route(navi) if uses is None else assert_uses(navi, uses)
 
 
+@pytest.mark.parametrize('order', [(3, 5), (5, 3)], ids=['7713 first', '7709 first'])
+def test_a_route_sent_again_on_the_other_port_is_the_same_one(navi, phones, order):
+  """7709 has 32 bits for a coordinate, a third of a metre: that made it a new route (Codex review 5)."""
+  rounded = [{'latitude': float(np.float32(lat)), 'longitude': float(np.float32(lon))} for lon, lat in CURVE]
+  assert [(point['longitude'], point['latitude']) for point in rounded] != CURVE
+  phones('10.0.0.2', route=points(CURVE), rgdata=guidance())
+  navi.step().step()
+  used = navi.serv.model_routes.selected
+  for second in range(1, 11):
+    navi.run(1)
+    if second == order[0]:
+      phones('10.0.0.2', route=points(CURVE))
+    if second == order[1]:
+      navi.man.send_routes(rounded, '10.0.0.2')
+    if second <= 3:
+      assert navi.serv.model_routes.selected is used
+  phones('10.0.0.2', rgdata=guidance())
+  navi.step().step()
+  assert_no_route(navi)
+
+
 @pytest.mark.parametrize('kind', ['sinf', 'ssinf'])
 def test_the_traffic_light_of_the_phone_that_guides(navi, phones, monkeypatch, kind):
   # Codex review 4, B1: the light on the way of another phone was shown beside the guidance of the first one

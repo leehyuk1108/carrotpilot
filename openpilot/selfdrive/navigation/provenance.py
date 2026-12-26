@@ -22,6 +22,11 @@ def fresh(stamp, now, limit):
   return finite_number(stamp) and stamp > 0 and 0 <= now - stamp < limit
 
 
+def same_points(one, other):
+  """The same points, but for the rounding on another port of the phone (7709 has 32 bits for each, a third of a metre)."""
+  return len(one) == len(other) and all(abs(a - c) <= 1e-5 and abs(b - d) <= 1e-5 for (a, b), (c, d) in zip(one, other, strict=True))
+
+
 def context_ready(sm, now):
   route, instruction = sm['navRoute'], sm['navInstructionCarrot']
   return bool(sm.valid['navRoute'] and sm.valid['navInstructionCarrot']
@@ -98,7 +103,7 @@ class RoutePublication:
         phone.offered, old = now, phone.route
       else:
         phone, old = None, self.candidates.get(source)
-      if old and old.points == points and old.session == session and old.dense == dense:
+      if old and old.session == session and same_points(old.points, points) and same_points(old.dense, dense):
         return
       route = SelectedRoute(source, now if points else 0, observed if 0 < observed <= now else now, points, session, dense)
       if phone is not None:
