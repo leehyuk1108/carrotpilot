@@ -187,10 +187,12 @@ def test_traffic_segments_publish_then_clear_with_guidance(navigation_publicatio
   _, _, apply = navigation_publication
   value = packet()
   value['navigationFeedback']['guidance'].update(
-    trafficTotalMeters=1500, trafficSegments=[{'endM': 500, 'status': 'G'}, {'endM': 1500, 'status': 'R'}])
+    trafficTotalMeters=1500, trafficSegments=[{'endM': 500, 'status': 'G'}, {'endM': 1200, 'status': 'R'},
+                                              {'endM': 1500, 'status': 'U'}])
   cm, _ = apply(value, 10)
   assert cm.routeTrafficTotalMeters == 1500
-  assert cm.routeTrafficSegments == [{'endM': 500, 'status': 'G'}, {'endM': 1500, 'status': 'R'}]
+  assert cm.routeTrafficSegments == [{'endM': 500, 'status': 'G'}, {'endM': 1200, 'status': 'R'},
+                                     {'endM': 1500, 'status': 'U'}]
   cm, _ = apply(packet(sequence=2, active=False), 11)
   assert cm.routeTrafficSegments == [] and cm.routeTrafficTotalMeters == 0
 

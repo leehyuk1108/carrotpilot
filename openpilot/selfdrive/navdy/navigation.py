@@ -120,6 +120,8 @@ def display_name(value):
 
 
 def route_traffic(guidance):
+  """The route ahead as (length, ((end m, status), ...)): G free, O slow, R jammed, U not known. Naver has no traffic
+  for small roads, so nearly every route has a U stretch (at least the last one to the destination)."""
   total = guidance.get('trafficTotalMeters')
   items = guidance.get('trafficSegments')
   if type(total) is not int or not 1 <= total <= 10000000 or not isinstance(items, list) or not 1 <= len(items) <= 64:
@@ -130,7 +132,7 @@ def route_traffic(guidance):
     if not isinstance(item, dict):
       return 0, ()
     end, status = item.get('endM'), item.get('status')
-    if type(end) is not int or not previous < end <= total or status not in ('G', 'O', 'R'):
+    if type(end) is not int or not previous < end <= total or status not in ('G', 'O', 'R', 'U'):
       return 0, ()
     segments.append((end, status))
     previous = end

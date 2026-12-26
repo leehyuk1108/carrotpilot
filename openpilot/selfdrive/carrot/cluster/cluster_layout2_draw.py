@@ -1171,12 +1171,12 @@ class Layout2DrawMixin:
       x += between
 
   def _l2_traffic_bar(self, bar, x, y, w, h, pal: L2.Layout2Palette, alpha: float = 1.0, ring=None) -> None:
-    """The route's traffic sections along a thin bar (free green, slow orange, jammed red), what is behind the car
-    faded, and the car as a dot where it is (the Navdy HUD's traffic bar). ring: the colour around the dot (the
+    """The route's traffic sections along a thin bar (free green, slow orange, jammed red, not known grey), what is
+    behind the car faded, and the car as a dot where it is (the Navdy HUD's traffic bar). ring: the colour around the dot (the
     background behind the bar)."""
     passed, sections = bar
     colours = {k: _with_alpha(c, alpha) for k, c in
-               (("G", pal.traffic_free), ("O", pal.traffic_slow), ("R", pal.traffic_jam))}
+               (("G", pal.traffic_free), ("O", pal.traffic_slow), ("R", pal.traffic_jam), ("U", pal.traffic_unknown))}
     r, cy = h / 2, y + h / 2
     car_x = x + passed * w
     self._l2_pill(x, y, w, h, fill=_with_alpha(pal.line, alpha))   # stretches the bar does not cover

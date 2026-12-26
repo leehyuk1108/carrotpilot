@@ -227,6 +227,18 @@ def test_the_traffic_bar_puts_the_car_where_the_remaining_distance_says():
   assert L2.traffic_bar(replace(g, traffic_total_m=0)) is None and L2.traffic_bar(replace(g, traffic=())) is None
 
 
+def test_a_stretch_without_traffic_information_does_not_take_the_bar_away():
+  g = HudRouteGuidance(420, 1, "국제여객터미널", 1000, 1777, "navdy", traffic_total_m=1000,
+                       traffic=((200, "U"), (600, "R"), (1000, "U")))
+  assert L2.traffic_bar(g) == (0.0, [(0.0, 0.2, "U"), (0.2, 0.6, "R"), (0.6, 1.0, "U")])
+  # nothing known at all: no bar, rather than a grey one
+  assert L2.traffic_bar(replace(g, traffic=((1000, "U"),))) is None
+  # grey on both backgrounds, unlike free, slow and jammed, and to be told from the bar's own background
+  for pal in (L2.DARK, L2.LIGHT):
+    assert len({pal.traffic_free, pal.traffic_slow, pal.traffic_jam, pal.traffic_unknown, pal.line}) == 5
+    assert pal.traffic_unknown[3] >= 2 * pal.line[3]
+
+
 def test_times_round_like_the_car_and_use_the_cluster_clock_form():
   assert L2.display_speed(60.5, True) == 61 and L2.display_speed(100.0, False) == 62
   assert L2.remaining_minutes_text(1777) == "30분" and L2.remaining_minutes_text(3900) == "1시간 5분"
@@ -405,6 +417,9 @@ def test_route_guidance_only_while_a_route_runs():
   jam = L2.route_guidance_from_carrot_man(replace_ns(navdy, routeTrafficTotalMeters=25000,
                                                      routeTrafficSegments=[seg(6000, "G"), seg(9000, "R"), seg(25000, "O")]))
   assert (jam.traffic_total_m, jam.traffic) == (25000, ((6000, "G"), (9000, "R"), (25000, "O")))
+  small_road = L2.route_guidance_from_carrot_man(replace_ns(navdy, routeTrafficTotalMeters=25000,
+                                                            routeTrafficSegments=[seg(6000, "G"), seg(25000, "U")]))
+  assert (small_road.traffic_total_m, small_road.traffic) == (25000, ((6000, "G"), (25000, "U")))
   assert (old.traffic_total_m, old.traffic) == (0, ())
   for bad in ([seg(6000, "G"), seg(6000, "R")], [seg(6000, "X")], [seg(26000, "G")], []):
     broken = L2.route_guidance_from_carrot_man(replace_ns(navdy, routeTrafficTotalMeters=25000, routeTrafficSegments=bad))

@@ -289,6 +289,8 @@ def test_preview_bump_clear_and_frozen_sequence(clear):
 @pytest.mark.parametrize('segments,total', [
   ([{'endM': 1500, 'status': 'G'}], 1500),
   ([{'endM': 500, 'status': 'G'}, {'endM': 1500, 'status': 'R'}], 1500),
+  # Naver has nothing for small roads: the stretch is told as unknown, and the rest of the bar stays
+  ([{'endM': 90, 'status': 'U'}, {'endM': 1200, 'status': 'O'}, {'endM': 1500, 'status': 'U'}], 1500),
 ])
 def test_route_traffic_is_preserved(segments, total):
   value = packet()
