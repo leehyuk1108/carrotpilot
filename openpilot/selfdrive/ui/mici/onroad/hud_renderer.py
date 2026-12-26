@@ -44,6 +44,9 @@ def kst_datetime() -> datetime:
 
 SET_SPEED_PERSISTENCE = 2.5  # seconds
 DEFAULT_MAX_LAT_ACCEL = 3.0  # m/s^2
+# The Carrot layout's badges in the top right corner: the external computer's, and NOO below it or, narrower, left of it
+TOP_BADGE_RIGHT, TOP_BADGE_Y, TOP_BADGE_GAP = 6, 12, 4
+TOP_BADGE_WIDTH, NARROW_BADGE_WIDTH = 88, 58  # JETSON and NOO with their margins
 CRUISE_SPEED_ANIMATION_START = 120
 CRUISE_SPEED_ANIMATION_MAX = 100
 CRUISE_SPEED_ANIMATION_STEP = 12
@@ -208,6 +211,7 @@ class HudRenderer(Widget):
     self._new_ui_active = False
     self._wayon_hud = None
     self._noo_badge = NooBadge()
+    self._egpu_badge_x = float('inf')  # the left edge of the eGPU badge as last drawn
     self._show_wheel_critical = False
 
     self._font_bold: rl.Font = gui_app.font(FontWeight.BOLD)
@@ -398,6 +402,7 @@ class HudRenderer(Widget):
       badge_w,
       text_size.y + pad_y * 2,
     )
+    self._egpu_badge_x = badge.x
     color = {
       "active": rl.Color(0, 255, 0, 230),
       "loading": rl.Color(255, 255, 0, 230),
@@ -418,12 +423,19 @@ class HudRenderer(Widget):
     )
 
   def draw_noo_status(self, rect: rl.Rectangle, alert=None) -> None:
-    """The Carrot layout's NOO badge, over the external computer's (the new layout draws its own in wayon_hud.py)."""
+    """The Carrot layout's NOO badge, by the badge of the computer it steers with (the new layout draws its own in
+    wayon_hud.py)."""
     if self._new_ui_active or alert is not None or self._status_timer_visible:
       self._noo_badge.reset()
       return
-    top = 140 if ui_state.jetlink_badge and ui_state.jetlink_detail else 70
-    box = rl.Rectangle(rect.x + rect.width - 96, rect.y + rect.height - top, 90, NooBadge.HEIGHT)
+    right, y, width = rect.x + rect.width - TOP_BADGE_RIGHT, rect.y + TOP_BADGE_Y, TOP_BADGE_WIDTH
+    if ui_state.usbgpu_active:
+      right, width = min(right, self._egpu_badge_x - TOP_BADGE_GAP), NARROW_BADGE_WIDTH
+    elif ui_state.jetlink_badge and (ui_state.share_data or ui_state.jetlink_detail):  # the VISION card or the detail is below
+      right, width = right - TOP_BADGE_WIDTH - TOP_BADGE_GAP, NARROW_BADGE_WIDTH
+    elif ui_state.jetlink_badge:
+      y += NooBadge.HEIGHT + TOP_BADGE_GAP
+    box = rl.Rectangle(right - width, y, width, NooBadge.HEIGHT)
     self._noo_badge.draw_at(box, self._font_semi_bold, *steering_meta(ui_state.sm, ui_state.started_frame), rl.get_time())
 
   def draw_jetlink_status(self, rect: rl.Rectangle, alert=None) -> None:
@@ -438,11 +450,12 @@ class HudRenderer(Widget):
     else:
       if alert is not None and (alert.status != log.SelfdriveState.AlertStatus.normal or alert.size == log.SelfdriveState.AlertSize.full):
         return
-      # Beside the gear box, clear of the clock, traffic countdown and speed panel.
-      explained = bool(ui_state.jetlink_detail) and alert is None
-      width, x, y = 90, right - 96, bottom - (110 if explained else 40)
-      detail = rl.Rectangle(x, y + 30, 90, 62) if explained else None
-    draw_jetlink_badge(ui_state.jetlink_badge, rl.Rectangle(x, y, width, NooBadge.HEIGHT), 18, min_width=76 if width > 90 else 90, roundness=.3)
+      # At the top right, over the VISION card and the driver monitoring. An alert's text goes there; the driver
+      # monitoring makes room at the bottom right then.
+      width, x = TOP_BADGE_WIDTH, right - TOP_BADGE_RIGHT - TOP_BADGE_WIDTH
+      y = rect.y + TOP_BADGE_Y if alert is None else bottom - 40
+      detail = rl.Rectangle(right - TOP_BADGE_RIGHT - 144, y + 30, 144, 40) if alert is None and not ui_state.share_data else None
+    draw_jetlink_badge(ui_state.jetlink_badge, rl.Rectangle(x, y, width, NooBadge.HEIGHT), 18, min_width=76 if width > 90 else width, roundness=.3)
     if ui_state.jetlink_detail and detail is not None:
       draw_jetlink_detail(ui_state.jetlink_detail, detail, 10, time.monotonic() - ui_state.jetlink_detail_since)
 

@@ -121,7 +121,7 @@ def _diagnostics(now, saved, link, model):
   # Keep current model failures/active-session conflicts and stale link state
   # visible; only explicit, fresh absence is quiet.
   if link.get('state') == 'waiting' and not model.get('active') and not model_error:
-    result.update(reason='Host not connected', asleep=(link.get('preparation') or {}).get('stage') == 'nap')
+    result.update(reason='Host not connected', asleep=_stage(link) == 'nap')
     return result
   if result['state'] in ('retrying', 'stopped', 'disconnected', 'waiting', 'blocked'):
     result.update(severity='error', reason=str(link.get('error') or 'Host connection unavailable')[:240])
@@ -160,11 +160,11 @@ def badge():
 
 
 def display_status():
-  """Badge and explanation from one snapshot, without changing the badge API."""
+  """The driving screen's badge, and what it is waiting for. An error is the red badge alone: the web settings tell why."""
   now, saved, link, model = _snapshot()
   health = _diagnostics(now, saved, link, model)
   status = _badge(link, model, health)
-  return status, _detail(status, link, model, health)
+  return status, '' if status is not None and status[1] == 'error' else _detail(status, link, model, health)
 
 
 def web_status():
@@ -197,6 +197,11 @@ def _update(value):
   fraction = value.get('fraction')
   return {'state': value.get('state') if isinstance(value.get('state'), str) else None,
           'fraction': fraction if isinstance(fraction, (int, float)) and 0 <= fraction <= 1 else None}
+
+
+def _stage(link):
+  preparation = link.get('preparation')
+  return preparation.get('stage') if isinstance(preparation, dict) else None
 
 
 def _badge(link, model, health):

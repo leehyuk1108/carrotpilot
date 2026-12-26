@@ -472,12 +472,12 @@ Then start guidance to a destination on the phone and engage openpilot. Safe-dri
 - **Open external HUD settings** goes to Settings → External HUD, the only place to turn the display on and to choose the device that draws it.
 - **USB management for older Jetsons** is needed only before V3. It shows only while it is on, or on a comma without a V3 Jetson.
 
-The driving screen shows a `JETSON` badge (or the name of the Mac or phone connected instead): on the comma 4 at the bottom right of the default screen and at the top right in New UI, on the comma 3X at the top right of both.
+The driving screen shows a `JETSON` badge (or the name of the Mac or phone connected instead), at the top right on the comma 4 and the comma 3X, on the default screen and in New UI.
 
 - Green: the Jetson's model is driving.
 - White: connected and ready, but not driving yet.
 - Orange: connecting, preparing the model, running hot, or its state cannot be read.
-- Red: an error. The reason is shown under the badge.
+- Red: an error. The screen does not show the reason; see **Tools → Jetson** in the web settings.
 
 Where there is little room, as on the comma 4's default screen, only the name is shown and the color tells the state. There is no badge without a Jetson or while an eGPU drives.
 

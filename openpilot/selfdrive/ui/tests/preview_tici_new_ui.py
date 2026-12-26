@@ -34,7 +34,7 @@ JETSON_CASES = {
   'jetson': (('jetSON', 'active'), ''),
   'jetson-ready': (('jetSON READY', 'ready'), ''),
   'jetson-loading': (('jetSON 모델 준비 중', 'loading'), 'Model preparation in progress (load / warm-up).'),
-  'jetson-error': (('jetSON ERROR', 'error'), 'Link: USB connection lost while the model was running.'),
+  'jetson-error': (('jetSON ERROR', 'error'), ''),   # the web settings tell why
 }
 
 # (desiredSource, desiredSpeed, candidate source, cap, final target, distance m) for the deceleration badge cases
