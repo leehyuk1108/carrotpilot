@@ -14,7 +14,8 @@ sound) while all of these hold:
   from the line's centre, 8 cm from its inner edge) fired 4 times there, at 6-11 km/h, each 0.8-1.6 s;
 - the car is heading over that line (user request 2026-12-26): as it is steered now, its body reaches the line's inner edge
   (TOUCH_M) somewhere on the way it still travels without steering, AHEAD_S or less if it stops or openpilot steers before
-  that, at HEADING or more to the line and CLOSING_M closer than when this began. A car that keeps its place beside a line
+  that, at HEADING or more to the line and CLOSING_M closer than when this began. Where it comes less than SLOWLY_M closer,
+  this has to hold for SLOWLY_S: the model's lines waver by as much for a moment. A car that keeps its place beside a line
   while it stops or pulls away is not drifting: the one warning in the 12/23-12/26 logs was that (left of the lane's
   centre, braking from 13 to 3 km/h, the line no closer at the end), and it is gone with this. Lines the model is unsure
   of (LINE_STD) do not count either: at a stop they moved by 40 cm.
@@ -53,7 +54,8 @@ STEPS = 8                   # the way ahead is looked at in this many places: tu
 PULLING_AWAY = 0.1          # m/s^2: gaining more than this the car gets to the minimum steering speed
 TOUCH_M = 0.075             # past the near threshold: 1.075 m from the centre is the inner edge of a 15 cm line
 HEADING = 0.0052            # 0.3 degrees: less is what the model's lines waver by
-CLOSING_M = 0.025           # sideways: 0.45 degrees at 4 km/h for AHEAD_S, more than the lines waver by while it pulls away
+CLOSING_M = 0.013           # HEADING for AHEAD_S at MIN_SPEED: more asked of the last metre before a stop, no less seen at a crawl
+SLOWLY_M, SLOWLY_S = 0.045, 0.8   # coming less close than this, the line has to hold for longer than NEAR_S: it may just waver
 LINE_STD = 0.3
 
 
@@ -117,13 +119,15 @@ class LowSpeedLaneAlert:
       seconds = min(seconds, max(min_steer_speed - v_ego, 0.0) / a_ego + LAT_RAMP_S)
     return v_ego * seconds + a_ego * seconds ** 2 / 2
 
-  def heading_over(self, side: int, gap: float, distances: np.ndarray, later: np.ndarray | None) -> bool:
-    """Whether the body reaches that side's line on the way ahead (gap: now, later: gaps_ahead() at the distances)."""
+  def heading_over(self, side: int, gap: float, distances: np.ndarray, later: np.ndarray | None) -> float:
+    """How much closer that side's line comes on the way ahead, in metres, 0 if the body does not reach it (gap: now,
+    later: gaps_ahead() at the distances)."""
     if later is None:
-      return False
+      return 0.0
     began = self.near_from[side] if self.near_since is not None else None
-    return bool(np.any((later <= -TOUCH_M) & (gap - later >= HEADING * distances) &
-                       ((gap if began is None else began) - later >= CLOSING_M)))
+    closer = (gap if began is None else began) - later
+    over = (later <= -TOUCH_M) & (gap - later >= HEADING * distances) & (closer >= CLOSING_M)
+    return float(closer[over].max()) if over.any() else 0.0
 
   def update(self, now: float, *, lat_expected: bool, lat_active: bool, v_ego: float, min_steer_speed: float,
              standstill: bool, drive: bool, blinker: bool, lane_change: bool, steering_pressed: bool,
@@ -162,10 +166,12 @@ class LowSpeedLaneAlert:
     quiet = now - self.blinker_at >= BLINKER_HOLD_S and not lane_change
     near_sides = [i for i, gap in enumerate(sides) if gap is not None and gap <= 0.0]
     holds = lat_expected and steering_off and slow and drive and hands_off and quiet and bool(near_sides)
+    closer = 0.0
     if holds:
       distances = self.reach(now, v_ego, a_ego, min_steer_speed) * np.arange(1, STEPS + 1) / STEPS
       later = ahead(distances)
-      near_sides = [i for i in near_sides if self.heading_over(i, sides[i], distances, later[i])]
+      over = {i: self.heading_over(i, sides[i], distances, later[i]) for i in near_sides}
+      near_sides, closer = [i for i in near_sides if over[i]], max(over.values())
       holds = bool(near_sides)
 
     if self.on:
@@ -181,7 +187,7 @@ class LowSpeedLaneAlert:
       return False
     if self.near_since is None:
       self.near_since, self.near_from = now, sides
-    if (any(self.armed[i] for i in near_sides) and now - self.near_since >= NEAR_S and
+    if (any(self.armed[i] for i in near_sides) and now - self.near_since >= (NEAR_S if closer >= SLOWLY_M else SLOWLY_S) and
         now - self.ended_at >= COOLDOWN_S):
       self.on, self.on_at = True, now
       for i in near_sides:

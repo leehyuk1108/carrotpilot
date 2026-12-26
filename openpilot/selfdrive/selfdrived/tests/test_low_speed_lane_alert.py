@@ -25,7 +25,7 @@ def frame(**kw):
           'standstill': False, 'drive': True, 'blinker': False, 'lane_change': False, 'steering_pressed': False,
           'model_ok': True, 'model_age': 0.02, 'gaps': NEAR, 'a_ego': 0.0}
   args.update(kw)
-  args.setdefault('ahead', lambda _distances: tuple(None if gap is None else gap - 0.2 for gap in args['gaps']))  # drifting
+  args.setdefault('ahead', lambda distances: tuple(None if gap is None else gap - 0.2 * np.ones(len(distances)) for gap in args['gaps']))  # drifting
   return args
 
 
@@ -246,13 +246,19 @@ def test_a_car_beside_a_line_that_stops_or_pulls_away_is_not_warned(y, heading, 
   (0.375, 2.2, 9, 0.0, 36),        # over the line and back again with the wheel turned the other way
   (0.395, 0.45, 9, 0.0, 0),        # slowly
   (0.390, 3.0, 6, -1.45, 0),       # in the last metre before it stops
-  (0.405, 0.45, 4, 0.0, 0),        # at a crawl, 2.6 cm in 3 s (Codex review 3, 7)
-  (0.410, 0.45, 4, 0.0, 0),
 ])
 def test_a_touch_on_the_way_a_slow_one_and_one_while_stopping_are_warned_about(side, y, heading, kph, a, angle):
   # Codex review 2026-12-26 L1, L2
   warned, touched = Drive(side * y, side * heading, kph, a=a, angle=side * angle).drive(5)
   assert touched is not None and warned == at(0.31) and warned < touched
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+@pytest.mark.parametrize('y,heading,kph', [(0.405, 0.45, 4), (0.410, 0.45, 4), (0.415, 0.35, 3.2), (0.365, 0.40, 4), (0.1, 0.35, 3.2)])
+def test_a_touch_at_a_crawl_is_warned_about_after_a_longer_look(side, y, heading, kph):
+  """2 or 3 cm in 3 s: as much as the lines waver by (Codex review 3, 7; 4, A2; 5)."""
+  warned, touched = Drive(side * y, side * heading, kph).drive(80)
+  assert touched is not None and m.SLOWLY_S <= warned <= touched - 0.9 and touched - warned <= m.AHEAD_S
 
 
 @pytest.mark.parametrize('y,heading,kph,a', [(0.36, 0.64, 9, -0.5), (0.36, 0.76, 13, -0.4)])
@@ -264,13 +270,14 @@ def test_it_looks_no_further_than_3_s_or_until_openpilot_steers_when_braking(y, 
 
 
 @pytest.mark.parametrize('side', [-1, 1])
-def test_lines_that_waver_for_a_moment_while_it_pulls_away_do_not_ring(side):
-  """2 cm beside the line and along it, the model's line turned by 0.35 degrees for 8 frames (Codex review 4, A2)."""
+@pytest.mark.parametrize('frame', [60, 84, 108, 132, 156])
+def test_lines_that_waver_for_a_moment_while_it_pulls_away_do_not_ring(side, frame):
+  """2 cm beside the line and along it, the model's line turned by 0.35 degrees for 8 frames (Codex review 4, A2; 5)."""
   drive, frames = Drive(side * 0.405, 0.0, 0, 0.2), iter(range(1000))
   straight = drive.model
 
   def wavering():
-    drive.heading = math.radians(side * 0.35) if 84 <= next(frames) < 92 else 0.0
+    drive.heading = math.radians(side * 0.35) if frame <= next(frames) < frame + 8 else 0.0
     lines, drive.heading = straight(), 0.0
     return lines
   drive.model = wavering
