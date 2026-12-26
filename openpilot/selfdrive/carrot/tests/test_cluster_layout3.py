@@ -1317,6 +1317,9 @@ def test_the_driving_layout_is_drawn_once_under_a_settled_welcome(monkeypatch):
     def _draw_cluster_screen(self, state, screen, view):
       calls.append("screen")
 
+    def _sp_warm(self):
+      calls.append("sport screen's fonts")
+
   r = Draw()
   r.__dict__["_l3_anim"] = types.SimpleNamespace(update=lambda *a: None)
   r.__dict__["_l2_smoother"] = types.SimpleNamespace(update=lambda *a: None)
@@ -1334,7 +1337,8 @@ def test_the_driving_layout_is_drawn_once_under_a_settled_welcome(monkeypatch):
   settled = S.Screen(S.WELCOME, 1.0, None, t=S.LAYOUT_WARM_AFTER_S + 0.5)
   assert frame(rising) == ["screen"], "nothing drawn under the welcome while it rises in"
   first = frame(settled)
-  assert first[-1] == "screen" and first[:2] == ["bsd", "scene"] and len(first) == 17, "the layout, then the welcome"
+  assert first[-1] == "screen" and first[:2] == ["bsd", "scene"] and len(first) == 18, "the layout, then the welcome"
+  assert first[-2] == "sport screen's fonts"
   assert frame(settled) == ["screen"], "once"
   r2 = Draw()
   r2.__dict__.update({k: r.__dict__[k] for k in ("_l3_anim", "_l2_smoother")})

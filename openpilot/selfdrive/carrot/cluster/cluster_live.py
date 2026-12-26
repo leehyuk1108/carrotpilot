@@ -439,12 +439,13 @@ class OpenpilotLiveSource:
         return replace(state, rear_park=rear, door_open=door, parking_brake=brake)
 
     def _with_launch(self, state: ClusterUiState) -> ClusterUiState:
-        """What the sport screen times. On a Jetson logMonoTime is moved to its clock by each message's own delay, which
+        """What the sport screen times and shows. On a Jetson logMonoTime is moved to its clock by each message's own delay, which
         would shake the times; the comma's stamp is in generations there (tools/jetlink/hud.py)."""
         stamp = getattr(self.sm, "generations", self.sm.logMonoTime).get("carState")
         if not stamp or not self._service_valid("carState"):
             return state
-        return replace(state, launch=launch_input(self.sm["carState"], stamp / 1e9, self.parser.car_brand))
+        pose = self.sm["livePose"] if self._service_alive("livePose") and self._service_valid("livePose") else None
+        return replace(state, launch=launch_input(self.sm["carState"], stamp / 1e9, self.parser.car_brand, pose))
 
     def _read_gm_camera_objects(self) -> None:
         """On a GM, what the front camera says each nearby object is (layout 2 draws people and motorcycles as such).

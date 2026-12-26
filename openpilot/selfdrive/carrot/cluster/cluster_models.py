@@ -467,6 +467,9 @@ class HudLaunchInput:
     gas_on: bool
     brake_on: bool
     gas: float | None = None   # how far the driver's foot is down, 0..1; None on a car whose unit is not known
+    lateral_g: float | None = None   # + turning right
+    gear: int = 0            # 1 to 9, 0 when the car does not tell
+    gear_told: int = 0       # and the one its transmission was told to go to
 
 
 @dataclass(frozen=True, slots=True)

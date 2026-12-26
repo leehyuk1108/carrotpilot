@@ -394,6 +394,13 @@ struct CarState {
     lowBeam @2 :Bool;       # byte0 bit4 (likely: on in 99.5 % of night driving, in the day only in rain and tunnels)
     highBeam @3 :Bool;      # byte0 bit7 (confirmed: follows the camera's high-beam advice)
   }
+  transmissionGear @119 :TransmissionGear; # display-only ECM 0x1F5 gear (Traverse): the custom cluster's sport screen
+
+  struct TransmissionGear {
+    valid @0 :Bool;      # false: unsupported car, no fresh frame, or CAN invalid
+    engaged @1 :UInt8;   # 1..9; 0 in P, R and N
+    commanded @2 :UInt8; # the gear it was told to go to, about a second ahead of engaged; 0 in P, R and N
+  }
   autoHoldSession @111 :AutoHoldSession; # display-only hold timer and parking-brake hand-off (Traverse; Wayon tracker)
 
   struct AutoHoldSession {

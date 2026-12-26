@@ -50,10 +50,10 @@ LATIN = frozenset(range(0x20, 0x7F))
 # the engage wash over the scene: the road is solid down to the bottom edge, where the wash lies on it
 L3_STEPS = ("bsd", "scene", "engage", "left", "hold", "pedals", "sign", "clock", "turn", "route", "music", "curtain",
             "shift", "arrows", "nav_signal", "alert")
-# in R (cluster_reverse) and on the sport screen (cluster_sport) these stay and the rest gives way; the blind spots are
-# lit beside the car in R
-L3_SHARED_STEPS = ("hold", "clock", "curtain", "arrows", "alert")
-L3_DRIVING_STEPS = tuple(name for name in L3_STEPS if name not in L3_SHARED_STEPS)
+# on the reversing (cluster_reverse) and the sport screen (cluster_sport) these stay and the rest gives way: the blind spots
+# are lit beside the car in R, and the auto hold stands beside the speed's place, which the sport screen gives to the g meter
+L3_SHARED_STEPS = {"reverse": ("hold", "clock", "curtain", "arrows", "alert"),
+                   "sport": ("clock", "turn", "curtain", "arrows", "alert")}
 
 
 def _oy(y: float) -> float:
@@ -125,6 +125,7 @@ class Layout3DrawMixin:
           rl.unload_texture(texture)
         except Exception:
           pass
+    self._sp_close()
     for key in ("_l3_anim", "_l3_turn_width", "_l3_road_scroll", "_rv_anim", "_rv_view", "_rv_pictures",
                 "_sp_anim", "_sp_view"):
       self.__dict__.pop(key, None)
@@ -273,6 +274,8 @@ class Layout3DrawMixin:
         self._l3_screen_steps(state, view, name, screen)
         return
     self._l3_steps(L3_STEPS, state, view)
+    if not self.__dict__.get("_l3_warm"):
+      self._draw_ambient_step("l3.sport_warm", self._sp_warm)   # the first press of the pedal must not wait for it
     self.__dict__["_l3_warm"] = True
 
   def _l3_steps(self, names, state: ClusterUiState, view: L3.Layout3View) -> None:
@@ -281,12 +284,14 @@ class Layout3DrawMixin:
 
   def _l3_screen_steps(self, state: ClusterUiState, view: L3.Layout3View, name: str, screen) -> None:
     """The driving layout darkens out, then the reversing or the sport screen comes in; what both show stays throughout."""
-    view = replace(view, nav=view.nav * screen.driving)   # the alert banner goes back up where the turn pill was
+    shared = L3_SHARED_STEPS[name]
+    if "turn" not in shared:
+      view = replace(view, nav=view.nav * screen.driving)   # the alert banner goes back up where the turn pill was
     if screen.driving > 0.0:
-      self._l3_steps(L3_DRIVING_STEPS, state, view)
+      self._l3_steps(tuple(step for step in L3_STEPS if step not in shared), state, view)
       self._l2_rect(0.0, 0.0, L3.DESIGN_W, L3.PANEL_H, L3.with_alpha(L3.BG, 1.0 - screen.driving))
     self._draw_ambient_step(f"l3.{name}", lambda: getattr(self, f"_draw_{name}")(state, screen, view))
-    self._l3_steps(L3_SHARED_STEPS, state, view)
+    self._l3_steps(shared, state, view)
 
   def _l3_alert(self, state: ClusterUiState, view: L3.Layout3View) -> None:
     """The alert banner over the far road, centred on the panel; under the turn pill while navigating."""
@@ -747,8 +752,6 @@ class Layout3DrawMixin:
 
   def _l3_pedals(self, state: ClusterUiState, view: L3.Layout3View) -> None:
     """Draw the brake and accelerator together to the left of the set speed (L3.pedals)."""
-    for name, _cx in L3.PEDAL_CENTERS:   # also while they are not shown: the sport screen must not wait for the files
-      self._l3_icon_texture(f"navdy_{name}_pedal.png")
     cy = _oy(L3.PEDAL_CY)
     for pedal in L3.pedals(state):
       if pedal.disc is not None:
