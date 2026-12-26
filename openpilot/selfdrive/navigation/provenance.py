@@ -46,18 +46,36 @@ class SelectedRoute:
   dense: tuple = ()  # every point, when the route has more than the model takes: the curves are measured on these
 
 
+@dataclass
+class Phone:
+  """A network-v1 phone. It has no connection, only the times (monotonic_ns) of its last guidance and of its last route."""
+  guided: int = 0
+  offered: int = 0
+  route: SelectedRoute = SelectedRoute()
+
+  def there(self, now):
+    return self.guided > 0 and now - self.guided < PHONE_GONE_NS
+
+  def expired(self, now):
+    """Whether its route is over. Once it guided on the route, that goes with the phone; until then the route waits."""
+    if self.guided > 0 and self.offered - self.guided < PHONE_GONE_NS:
+      return now - max(self.guided, self.offered) >= PHONE_GONE_NS
+    return now - self.offered >= ROUTE_WAIT_NS
+
+
 class RoutePublication:
   """One route for everything: navRoute (the model) and the curve slowdown (carrot_man) both take `selected`.
 
   Only the main publisher chooses and emits; network threads offer immutable data. A network-v2 or navdy route is there
-  while its source is chosen and offers it. A network-v1 route has no connection to tell by: it is used while the phone
-  that sent it (its session) is heard() guiding, goes with it, and waits up to ROUTE_WAIT_NS for its first guidance.
+  while its source is chosen and offers it. A network-v1 route belongs to the phone that sent it (its session): it is used
+  while that phone is heard() guiding, goes with it, and waits up to ROUTE_WAIT_NS for its first guidance. A phone guiding
+  on its route leads until it is gone or cancels the route; the others neither guide nor touch it meanwhile.
   """
   def __init__(self):
     self.lock = threading.Lock()
-    self.candidates = {}
-    self.offered = 0      # monotonic_ns of the last network-v1 offer
-    self.phones = {}      # network-v1 session: monotonic_ns of its last guidance
+    self.candidates = {}  # network-v2 and navdy
+    self.phones = {}      # network-v1: session: Phone
+    self.lead = ''        # the session of the phone that guides
     self.selected = SelectedRoute()
     self.next_publish = 0.
 
@@ -75,51 +93,58 @@ class RoutePublication:
     with self.lock:
       now = time.monotonic_ns()
       if source == 'network-v1':
-        self.offered = now
-      old = self.candidates.get(source)
+        self._expire(now)
+        phone = self.phones.setdefault(session, Phone())
+        phone.offered, old = now, phone.route
+      else:
+        phone, old = None, self.candidates.get(source)
       if old and old.points == points and old.session == session and old.dense == dense:
         return
-      self.candidates[source] = SelectedRoute(source, now if points else 0,
-                                              observed if 0 < observed <= now else now, points, session, dense)
+      route = SelectedRoute(source, now if points else 0, observed if 0 < observed <= now else now, points, session, dense)
+      if phone is not None:
+        phone.route = route
+      else:
+        self.candidates[source] = route
 
   def holds(self, sources):
     """Whether a route of one of these sources is in use or waiting."""
     with self.lock:
-      return any(name in sources and route.points for name, route in self.candidates.items())
+      return any(route.source in sources and route.points
+                 for route in chain(self.candidates.values(), (phone.route for phone in self.phones.values())))
 
   def heard(self, session=''):
-    """Guidance from a network-v1 phone. After a silence it does not bring its old route back."""
+    """Guidance from a network-v1 phone. False: another one leads on its route, so this one is not to be followed."""
     with self.lock:
       now = time.monotonic_ns()
-      self._expire(now)
-      self.phones = {name: at for name, at in self.phones.items() if now - at < PHONE_GONE_NS}
-      self.phones[session] = now
+      self._expire(now)                            # after a silence it does not bring its old route back
+      self.phones.setdefault(session, Phone()).guided = now
+      lead = self.phones.get(self.lead)
+      if self.lead != session and lead is not None and lead.route.points and lead.there(now):
+        return False
+      self.lead = session
+      return True
 
-  def _expire(self, now, gone=False):
-    """Drops the network-v1 route whose phone left after guiding on it, or never guided on it."""
-    route = self.candidates.get('network-v1')
-    if route is None:
-      return
-    guided = self.phones.get(route.session, 0)
-    if guided >= self.offered:
-      over = gone or now - guided >= PHONE_GONE_NS
-    else:
-      over = now - self.offered >= ROUTE_WAIT_NS
-    if over:
-      del self.candidates['network-v1']
+  def _expire(self, now):
+    for session, phone in list(self.phones.items()):
+      if phone.route.points and phone.expired(now):
+        phone.route = SelectedRoute()
+      if not phone.route.points and not phone.there(now):
+        del self.phones[session]
 
   def choose(self, source):
     """source: '' once no phone is there."""
     with self.lock:
       now = time.monotonic_ns()
-      self._expire(now, gone=not source)
-      for name in [name for name in self.candidates if name not in (source, 'network-v1')]:
+      self._expire(now)
+      for name in [name for name in self.candidates if name != source]:
         del self.candidates[name]   # a disconnected phone sends its route again
-      route = self.candidates.get(source)
-      if route is None or source == 'network-v1' and now - self.phones.get(route.session, 0) >= PHONE_GONE_NS:
-        route = SelectedRoute(source=source)
-      self.selected = route
-      return route
+      if source == 'network-v1':
+        lead = self.phones.get(self.lead)
+        route = lead.route if lead is not None and lead.route.points and lead.there(now) else None
+      else:
+        route = self.candidates.get(source)
+      self.selected = route or SelectedRoute(source=source)
+      return self.selected
 
   def publish(self, source, pm):
     from openpilot.cereal import messaging

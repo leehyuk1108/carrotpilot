@@ -2476,6 +2476,9 @@ class CarrotServ:
     if json is None:
       return
     selected = self.accepts_navigation(source)
+    guides = selected and any(key in json for key in ('nRoadLimitSpeed', 'nTBTTurnType', 'goalPosX'))
+    if guides and source == NAVI_SOURCE_NETWORK and not self.model_routes.heard(sender):
+      selected = guides = False  # another phone guides on its route
     if not selected:
       # UDP also carries clock sync, phone GPS and non-navigation commands.
       # Do not let those packets refresh the selected navigation heartbeat.
@@ -2508,10 +2511,8 @@ class CarrotServ:
       self.carrotArg = json.get("carrotArg")
       print(f"carrotCmd = {self.carrotCmd}, {self.carrotArg}")
 
-    if selected and any(key in json for key in ('nRoadLimitSpeed', 'nTBTTurnType', 'goalPosX')):
+    if guides:
       self.active_count = 80
-      if source == NAVI_SOURCE_NETWORK:
-        self.model_routes.heard(sender)
     now = time.monotonic()
 
     if "goalPosX" in json:

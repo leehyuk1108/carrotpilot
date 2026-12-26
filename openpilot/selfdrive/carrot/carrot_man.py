@@ -347,9 +347,8 @@ class CarrotMan:
     self.navi_points = []
     self.navi_points_start_index = 0
 
-    self._rgdata_ts_lock = threading.Lock()
-    self._last_rgdata_timestamp_ms = 0
-    self._last_route = ("", 0)  # the phone and the time of the last 7712/7713 route
+    self._phone_lock = threading.Lock()  # one 7712/7713 message at a time: compared with the last one and applied
+    self._last_sent: Dict[tuple, int] = {}  # (rgdata or route, phone): the time on its last one
     self._navi_event_lock = threading.Lock()
     self._last_navi_event: Optional[Dict[str, Any]] = None
     self._last_navi_event_by_type: Dict[str, Dict[str, Any]] = {}
@@ -1489,12 +1488,12 @@ class CarrotMan:
     if not isinstance(payload, list):
       return None
 
-    points = []
-    for point in payload:
-      lon_lat = self._route_point_to_lon_lat(point)
-      if lon_lat is not None:
-        points.append(lon_lat)
-
+    points = [self._route_point_to_lon_lat(point) for point in payload]
+    used = [i for i, point in enumerate(points) if point is not None]
+    points = points[used[0]:used[-1] + 1] if used else []
+    if None in points:
+      print(f"Received route: left out, {len(points) - len(used)} bad points in it")
+      return []  # joining the points around a bad one would make a road that is not there
     return points
 
   def _limited_route_points(self, points: List[tuple]):
@@ -2040,27 +2039,19 @@ class CarrotMan:
     return merged
 
 
-  def _is_stale_rgdata(self, timestamp_ms: int):
-    if timestamp_ms <= 0:
-      return False, 0
-
-    with self._rgdata_ts_lock:
-      last_ts = self._last_rgdata_timestamp_ms
-      if timestamp_ms <= last_ts:
-        return True, last_ts
-
-      self._last_rgdata_timestamp_ms = timestamp_ms
-      return False, last_ts
-
-  def _is_stale_route(self, timestamp_ms: int, sender: str) -> bool:
-    """Whether this phone sent a newer route before this one. A clock set back by more than a minute starts again."""
+  def _is_stale(self, kind: str, timestamp_ms: int, sender: str) -> bool:
+    """Whether this phone sent a newer one before (of rgdata: or this one already). Every phone has its own clock, and one
+    set back by more than a minute starts again."""
     if timestamp_ms <= 0:
       return False
-    last_sender, last_ts = self._last_route
-    if sender == last_sender and 0 < last_ts - timestamp_ms < 60_000:
-      return True
-    self._last_route = (sender, timestamp_ms)
-    return False
+    last = self._last_sent.pop((kind, sender), 0)
+    stale = 0 <= last - timestamp_ms <= 60_000 and (kind == "rgdata" or timestamp_ms < last)
+    if stale:
+      print(f"[STALE DROP] {kind} ts={timestamp_ms} last={last}")
+    self._last_sent[(kind, sender)] = last if stale else timestamp_ms
+    if len(self._last_sent) > 32:
+      del self._last_sent[next(iter(self._last_sent))]  # the phone not heard for the longest time
+    return stale
 
   def _dispatch_obj(self, obj: Any, sender: str = ""):
     if obj is None:
@@ -2100,19 +2091,17 @@ class CarrotMan:
       handled = True
 
     if "rgdata" in obj:
-      stale, last_ts = self._is_stale_rgdata(event_time_ms)
-      if stale:
-        print(f"[STALE DROP] rgdata ts={event_time_ms} <= last={last_ts}")
-      else:
-        self._safe_dispatch_handler("rgdata", self.handle_carrot_state, self._normalize_rgdata(obj["rgdata"]), sender)
+      with self._phone_lock:
+        if not self._is_stale("rgdata", event_time_ms, sender):
+          self._safe_dispatch_handler("rgdata", self.handle_carrot_state, self._normalize_rgdata(obj["rgdata"]), sender)
       handled = True
 
-    stale_route = ("vrtx" in obj or "route" in obj) and self._is_stale_route(event_time_ms, sender)
-    if stale_route:
-      print(f"[STALE DROP] route ts={event_time_ms} < last={self._last_route[1]}")
-    if "vrtx" in obj:
-      if not stale_route:
-        self._safe_dispatch_handler("vrtx", self.handle_route, obj["vrtx"], sender)
+    if "vrtx" in obj or "route" in obj:
+      with self._phone_lock:
+        if not self._is_stale("route", event_time_ms, sender):
+          for name in ("vrtx", "route"):
+            if name in obj:
+              self._safe_dispatch_handler(name, self.handle_route, obj[name], sender)
       handled = True
 
     if "ssinf" in obj:
@@ -2123,11 +2112,6 @@ class CarrotMan:
     if "sinf" in obj:
       print(f"[NAVI sinf RX] {json.dumps(obj['sinf'], ensure_ascii=False)}", flush=True)
       self._safe_dispatch_handler("sinf", self.handle_traffic_light, obj["sinf"])
-      handled = True
-
-    if "route" in obj:
-      if not stale_route:
-        self._safe_dispatch_handler("route", self.handle_route, obj["route"], sender)
       handled = True
 
     if handled:

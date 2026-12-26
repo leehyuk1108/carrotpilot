@@ -98,6 +98,7 @@ def test_a_used_route_goes_with_its_phone_but_a_newer_one_stays(routes):
   routes.offer('network-v1', POINTS)
   routes.heard()
   assert routes.choose('network-v1').points
+  routes.wait(PHONE_GONE_NS / 1e9)
   routes.choose('')                                # the phone is gone: its old route never comes back
   routes.heard()
   assert routes.choose('network-v1').points == ()
@@ -108,9 +109,15 @@ def test_a_used_route_goes_with_its_phone_but_a_newer_one_stays(routes):
   routes.offer('network-v1', POINTS[::-1])         # a new one in the very moment the phone counts as gone
   assert routes.choose('network-v1').points[0] == (37.01, 127.01)
   routes.choose('')
-  routes.wait(30.)
+  routes.wait(3.9)
   routes.heard()
   assert routes.choose('network-v1').points[0] == (37.01, 127.01)
+  routes.wait(PHONE_GONE_NS / 1e9)
+  routes.offer('network-v1', POINTS)               # and one it sends after that waits for its guidance again
+  routes.choose('')
+  routes.wait(30.)
+  routes.heard()
+  assert routes.choose('network-v1').points[0] == (37., 127.)
 
 
 def test_guidance_after_a_silence_does_not_bring_the_old_route_back(routes):
@@ -178,7 +185,7 @@ def test_every_point_of_a_long_route_is_kept_beside_the_model_s(routes):
 
 
 def test_a_route_does_not_outlive_the_phone_that_sent_it(publisher):
-  _, svc, sm, pm, events, _ = publisher
+  clock, svc, sm, pm, events, _ = publisher
   svc.active_count = 80
   svc.model_routes.offer('network-v1', POINTS)
   svc.model_routes.heard()
@@ -186,6 +193,7 @@ def test_a_route_does_not_outlive_the_phone_that_sent_it(publisher):
   svc.active_count = 0
   assert svc._publish_model_route(sm, pm).points == ()
   assert not events['navRoute'].navRoute.carrotRouteId and events['navRoute'].navRoute.navigationSource == ''
+  clock[0] += PHONE_GONE_NS / 1e9
   svc.active_count = 80
   assert not svc._publish_model_route(sm, pm).generation
 

@@ -197,7 +197,7 @@ def test_guidance_back_around_the_moment_the_phone_counts_as_lost(navi, silent):
   assert navi.serv.external_navigation_active == (silent < 80)
   navi.guide()
   navi.step().step()
-  if silent < 80:
+  if silent < 80 or silent == 80 and navi.man.navi_points:   # at the very 4 s either will do, for both alike
     assert_uses(navi, CURVE)
   else:
     assert_no_route(navi)
@@ -216,13 +216,29 @@ def test_a_new_route_around_the_moment_the_phone_counts_as_lost_is_kept(navi, si
     navi.step()
   navi.guide()
   navi.step().step()
-  assert_uses(navi, route)
+  if silent <= 80 and later == 600:
+    assert_no_route(navi)   # it was in use when the phone left (Codex review 3, 1), not waiting for a first guidance
+  else:
+    assert_uses(navi, route)
+
+
+def test_a_route_right_behind_the_guidance_does_not_come_back_either(navi):
+  """One request with both: the guidance is heard some microseconds before the route is there (Codex review 3, 1)."""
+  navi.guide()
+  navi.clock += 5e-5
+  navi.man.handle_route(points(CURVE))
+  navi.step().step()
+  assert same(navi.man.navi_points, CURVE) and navi.slows
+  navi.run(4.2)
+  assert_no_route(navi)
+  navi.run(2, phone=navi.guide)
+  assert_no_route(navi)
 
 
 @pytest.fixture
 def phones(navi):
   """post(ip, **what it sends): one 7713 request from that phone."""
-  navi.man._last_rgdata_timestamp_ms, navi.man._rgdata_ts_lock, navi.man._last_route = 0, threading.Lock(), ('', 0)
+  navi.man._last_sent, navi.man._phone_lock = {}, threading.Lock()
   navi.man._store_navi_event = navi.man._write_navi_debug_param = lambda *_args: None
 
   def post(ip, **obj):
@@ -246,6 +262,61 @@ def test_the_guidance_of_another_phone_does_not_use_the_route(navi, phones):
   assert_uses(navi, STRAIGHT)
 
 
+@pytest.mark.parametrize('route', [[], STRAIGHT], ids=['none', 'another'])
+def test_the_route_of_another_phone_leaves_the_one_in_use_alone(navi, phones, route):
+  # Codex review 3, 2: there was one place for the route of every phone
+  phones('10.0.0.2', route=points(CURVE), rgdata=guidance())
+  navi.run(.5)
+  phones('10.0.0.3', route=points(route))
+  navi.run(3, phone=lambda: phones('10.0.0.2', rgdata=guidance()))
+  assert_uses(navi, CURVE)
+
+
+@pytest.mark.parametrize('ending', ['leaves', 'cancels'])
+def test_one_phone_guides_at_a_time(navi, phones, ending):
+  """Two phones guiding in turn: the screen, the curves and the model stay with the first one until it is through."""
+  phones('10.0.0.2', route=points(CURVE), rgdata=guidance(120))
+  phones('10.0.0.3', route=points(STRAIGHT))
+  for i in range(140):                     # longer than a route waits for its guidance: the second phone is there all along
+    phones(f'10.0.0.{2 + i % 2}', rgdata=guidance(120 + 100 * (i % 2)))
+    navi.run(.5)
+    assert_uses(navi, CURVE)
+    assert navi.serv.nTBTDist == 120
+  if ending == 'cancels':
+    phones('10.0.0.2', route=[])
+  navi.run(1 if ending == 'cancels' else 5, phone=lambda: phones('10.0.0.3', rgdata=guidance(220)))
+  assert_uses(navi, STRAIGHT)
+  assert navi.serv.nTBTDist == 220
+
+
+def test_a_7713_phone_that_kept_guiding_takes_over_from_a_7714_one(navi, phones):
+  # Codex review 3, 4: its route went with the connection of the other
+  phones('10.0.0.3', route=points(STRAIGHT), rgdata=guidance(220))
+  for sequence in range(1, 9):
+    phones('10.0.0.3', rgdata=guidance(220))
+    navi.step(v2(CURVE, stamp=int(navi.clock * 1e9), sequence=sequence)).run(1)
+    assert same(navi.man.navi_points, CURVE) and navi.slows
+  phones('10.0.0.3', rgdata=guidance(220))
+  navi.run(.2)
+  navi.step({**v2(CURVE), 'connected': False}).step()
+  assert_no_route(navi)
+  phones('10.0.0.3', rgdata=guidance(220))
+  navi.step().step()
+  assert_uses(navi, STRAIGHT)
+
+
+@pytest.mark.parametrize('bad', [{'x': 400, 'y': 37}, {'x': 'east', 'y': 37}, {}, {'x': LON, 'y': LAT, 'valid': False}, None])
+def test_a_route_with_a_bad_point_in_it_is_no_route(navi, bad):
+  # Codex review 3, 3: the points around it were joined
+  first, *rest = points(CURVE)
+  navi.man.handle_route([first, bad, *rest])
+  navi.run(1, phone=navi.guide)
+  assert_no_route(navi)
+  navi.man.handle_route([bad, first, *rest, bad, bad])   # at the ends there is nothing to join
+  navi.run(1, phone=navi.guide)
+  assert_uses(navi, CURVE)
+
+
 def test_an_address_names_the_phone_whatever_the_port():
   assert CarrotMan.sender_of(('10.0.0.2', 1)) == CarrotMan.sender_of(('::ffff:10.0.0.2', 2, 0, 0)) == '10.0.0.2'
   assert CarrotMan.sender_of(None) == CarrotMan.sender_of('') == ''
@@ -265,8 +336,58 @@ def test_a_late_request_does_not_bring_an_older_route_back(navi, phones):
   phones('10.0.0.2', route=points(CURVE), timestamp_ms=900_000)          # its clock was set back
   navi.step().step()
   assert same(navi.man.navi_points, CURVE)
-  phones('10.0.0.3', route=points(STRAIGHT), timestamp_ms=899_000)       # another phone has its own clock
-  phones('10.0.0.3', rgdata=guidance(), timestamp_ms=1_000_300)
+
+
+def test_every_phone_has_its_own_clock(navi, phones):
+  # Codex review 3, 5 and 6: the time of the last route or guidance was one for all phones
+  phones('10.0.0.2', route=points(CURVE), timestamp_ms=1_000_100)
+  phones('10.0.0.3', route=points(STRAIGHT), timestamp_ms=990_000)
+  phones('10.0.0.2', route=points(STRAIGHT), timestamp_ms=1_000_000)
+  phones('10.0.0.2', rgdata=guidance(), timestamp_ms=1_000_110)
+  navi.step().step()
+  assert_uses(navi, CURVE)
+  navi.run(4.5)
+  phones('10.0.0.3', rgdata=guidance(220), timestamp_ms=990_010)
+  navi.step().step()
+  assert_uses(navi, STRAIGHT)
+
+
+@pytest.mark.parametrize(('back', 'taken'), [(60_000, False), (60_001, True), (100_100, True)])
+def test_a_phone_clock_set_back_by_more_than_a_minute_starts_again(navi, phones, back, taken):
+  phones('10.0.0.2', route=points(CURVE), rgdata=guidance(), timestamp_ms=300_100)
+  navi.step().step()
+  phones('10.0.0.2', route=points(STRAIGHT), rgdata=guidance(80), timestamp_ms=300_100 - back)
+  navi.step().step()
+  assert same(navi.man.navi_points, STRAIGHT if taken else CURVE) and navi.serv.nTBTDist == (80 if taken else 120)
+  if taken:
+    later = iter(range(300_100 - back + 1000, 300_100, 1000))
+    navi.run(6, every=1, phone=lambda: phones('10.0.0.2', rgdata=guidance(), timestamp_ms=next(later)))
+    assert_uses(navi, STRAIGHT)
+
+
+@pytest.mark.parametrize('kind', ['route', 'rgdata'])
+def test_a_message_overtaken_on_the_other_port_does_not_undo_the_newer_one(navi, phones, monkeypatch, kind):
+  """7712 and 7713 have a thread each: what is compared must be applied before the next one (Codex review 3, 5)."""
+  handler = 'handle_route' if kind == 'route' else 'handle_carrot_state'
+  apply, begun, done = getattr(navi.man, handler), threading.Event(), threading.Event()
+  old, new = (points(CURVE), points(STRAIGHT)) if kind == 'route' else (guidance(120), guidance(80))
+
+  def slow(payload, sender):
+    if payload in (old, navi.man._normalize_rgdata(old)):
+      begun.set()
+      done.wait(.3)
+    return apply(payload, sender)
+  monkeypatch.setattr(navi.man, handler, slow, raising=False)
+  first = threading.Thread(target=phones, args=('10.0.0.2',), kwargs={kind: old, 'timestamp_ms': 200_000})
+  first.start()
+  assert begun.wait(5)
+  phones('10.0.0.2', **{kind: new, 'timestamp_ms': 200_001})
+  done.set()
+  first.join(5)
+  if kind == 'rgdata':
+    assert navi.serv.nTBTDist == 80
+    return
+  phones('10.0.0.2', rgdata=guidance(80), timestamp_ms=200_002)
   navi.step().step()
   assert_uses(navi, STRAIGHT)
 

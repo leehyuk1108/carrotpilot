@@ -206,7 +206,7 @@ def manager(services):
     mgr._detect_navi_event_type = Mock(return_value="rgdata")
     mgr._get_timestamp_ms = Mock(return_value=1)
     mgr._store_navi_event = Mock()
-    mgr._is_stale_rgdata = Mock(return_value=(False, 0))
+    mgr._phone_lock, mgr._last_sent = threading.Lock(), {}
     mgr._safe_dispatch_handler = Mock()
     mgr._write_navi_debug_param = Mock()
     mgr.broadcast_port = 7705
