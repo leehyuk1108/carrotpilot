@@ -16,7 +16,8 @@ class EndOfInputs(Exception):
   pass
 
 
-def run_planner_events(mocker, brand, configured_mode, radar_period_ms, *, stopping=False, gas_pressed=False):
+def run_planner_events(mocker, brand, configured_mode, radar_period_ms, *, stopping=False, gas_pressed=False,
+                       hold=None, experimental=False, mode='acc', invalid=()):
   model_times = list(range(0, 1000, 50))
   radar_times = list(range(20, 1000, radar_period_ms))
   events = iter(sorted(set(model_times + radar_times)))
@@ -33,7 +34,7 @@ def run_planner_events(mocker, brand, configured_mode, radar_period_ms, *, stopp
       self.now = 10.0
       self.seen = dict.fromkeys(services, False)
       self.updated = dict.fromkeys(services, False)
-      self.valid = dict.fromkeys(services, True)
+      self.valid = {service: service not in invalid for service in services}
       self.alive = dict.fromkeys(services, True)
       self.recv_time = dict.fromkeys(services, 0.0)
       self.logMonoTime = dict.fromkeys(services, 0)
@@ -54,12 +55,12 @@ def run_planner_events(mocker, brand, configured_mode, radar_period_ms, *, stopp
 
     def __getitem__(self, service):
       return {
-        'selfdriveState': SimpleNamespace(experimentalMode=False),
+        'selfdriveState': SimpleNamespace(experimentalMode=experimental),
         'carState': SimpleNamespace(vEgo=0.05 if stopping else 10.0, gasPressed=gas_pressed),
         'controlsState': SimpleNamespace(longControlState=(
           car.CarControl.Actuators.LongControlState.stopping if stopping else car.CarControl.Actuators.LongControlState.pid)),
         'radarState': radar_state,
-        'modelV2': SimpleNamespace(frameId=round((self.now - 10.0) * 20)),
+        'modelV2': SimpleNamespace(frameId=round((self.now - 10.0) * 20), leadsV3=['lead now', 'lead in 2 s']),
       }.get(service, SimpleNamespace())
 
     def all_checks(self, _services):
@@ -91,8 +92,10 @@ def run_planner_events(mocker, brand, configured_mode, radar_period_ms, *, stopp
     'FastRadarOverlay': mocker.Mock(return_value=fast_radar),
     'RadarStateOverride': RadarStateOverride,
     'StoppingLeadFilter': StoppingLeadFilter,
+    'lost_lead_hold_supported': lambda CP: hold is not None,
+    'LostLeadHold': lambda: hold,
     'LaneDepartureWarning': mocker.Mock(),
-    'CarrotPlanner': lambda CP=None: SimpleNamespace(mode='acc'),
+    'CarrotPlanner': lambda CP=None: SimpleNamespace(mode=mode),
     'effective_radar_track_mode': effective_radar_track_mode,
     'front_radar_distance_delay_s': front_radar_distance_delay_s,
     'messaging': SimpleNamespace(
@@ -162,3 +165,21 @@ def test_stopping_conditions_final_planner_input_on_model_and_fast_radar_clocks(
 def test_driver_gas_override_bypasses_stopping_input_filter(mocker):
   _, _, _, planner = run_planner_events(mocker, 'hyundai', 1, 50, stopping=True, gas_pressed=True)
   assert all(call.args[0]['radarState'].leadOne.vLead == pytest.approx(0.217) for call in planner.update.call_args_list)
+
+
+@pytest.mark.parametrize('changes,allowed,valid', [
+  ({}, True, True), ({'experimental': True}, False, True), ({'mode': 'blended'}, False, True), ({'gas_pressed': True}, False, True),
+  ({'invalid': ('radarState',)}, True, False), ({'invalid': ('carState',)}, True, False), ({'invalid': ('modelV2',)}, True, True),
+])
+def test_planner_alone_gets_the_lead_kept_through_a_dropout(mocker, changes, allowed, valid):
+  kept = SimpleNamespace(leadOne='kept')
+  hold = mocker.Mock()
+  hold.update.return_value = kept
+  calls, _, _, planner = run_planner_events(mocker, 'gm', 0, 50, stopping=True, hold=hold, **changes)
+  assert hold.update.call_count == planner.update.call_count == len(calls)
+  assert all(call.args[0]['radarState'] is kept for call in planner.update.call_args_list)
+  for call, (now, _) in zip(hold.update.call_args_list, calls, strict=True):
+    model_lead = None if 'modelV2' in changes.get('invalid', ()) else 'lead now'
+    assert call.kwargs == {'allowed': allowed, 'valid': valid, 'v_ego': 0.05, 'model_lead': model_lead, 'now': now}
+  # The plan says what it was made from; whoever reads radarState itself (LongControl, screens, alerts) gets the radar's.
+  assert planner.publish.call_args.args[0]['radarState'] is kept

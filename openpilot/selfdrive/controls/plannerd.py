@@ -13,6 +13,7 @@ from openpilot.selfdrive.controls.lib.longitudinal_fast_radar import (
   RadarStateOverride,
 )
 from openpilot.selfdrive.controls.lib.longitudinal_stopping_lead import StoppingLeadFilter
+from openpilot.selfdrive.controls.lib.lost_lead_hold import LostLeadHold, lost_lead_hold_supported
 from openpilot.selfdrive.controls.lib.lateral_planner import LateralPlanner
 import openpilot.cereal.messaging as messaging
 from openpilot.selfdrive.carrot.carrot_functions import CarrotPlanner
@@ -52,6 +53,7 @@ def main():
     front_radar_delay_s=front_radar_distance_delay_s(CP),
   )
   stopping_lead_filter = StoppingLeadFilter()
+  lost_lead_hold = LostLeadHold() if lost_lead_hold_supported(CP) else None
 
   pm = messaging.PubMaster(['longitudinalPlan', 'driverAssistance', 'lateralPlan'])
   # One process owns both planners to avoid another ~100 MB Python runtime.
@@ -147,6 +149,20 @@ def main():
           and (not use_live_tracks_trigger or (sm.valid['liveTracks'] and sm.alive['liveTracks']))
         ),
       )
+      if lost_lead_hold is not None:
+        stopping_radar_state = lost_lead_hold.update(
+          stopping_radar_state,
+          allowed=(
+            sm['controlsState'].longControlState != car.CarControl.Actuators.LongControlState.off
+            and not sm['selfdriveState'].experimentalMode
+            and getattr(carrot, 'mode', 'acc') == 'acc'
+            and not sm['carState'].gasPressed
+          ),
+          valid=all(sm.valid[s] and sm.alive[s] for s in ('radarState', 'carState')),
+          v_ego=sm['carState'].vEgo,
+          model_lead=(sm['modelV2'].leadsV3[0] if sm.valid['modelV2'] and sm.alive['modelV2'] and len(sm['modelV2'].leadsV3) else None),
+          now=time.monotonic(),
+        )
       planner_sm = RadarStateOverride(planner_sm, stopping_radar_state)
 
       longitudinal_planner.update(planner_sm, carrot)
