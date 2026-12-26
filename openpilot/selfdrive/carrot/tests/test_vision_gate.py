@@ -5,8 +5,8 @@ import pytest
 
 from openpilot.selfdrive.carrot.radar_motion.controller import DPathRadarController
 from openpilot.selfdrive.carrot.radar_motion.vision_gate import (
-  CENTER_S, CENTER_Y, CLOSED_D, CLOSING, CLOSING_OFF, CLOSING_S, RECEDING, SPEED_OFF, SPEED_ON, STEP_S, TRACK_GAP_S,
-  VisionGate,
+  CENTER_S, CENTER_Y, CLOSED_D, CLOSING, CLOSING_OFF, CLOSING_S, HEALTHY_S, RECEDING, SPEED_OFF, SPEED_ON, STEP_S,
+  TRACK_GAP_S, TURN_S, VisionGate,
 )
 from openpilot.selfdrive.carrot.tests.test_radar_motion_predictor import Point, model_with_lead
 
@@ -14,10 +14,10 @@ DT = 0.05
 KEY = ("frontRadar", 7)
 
 
-def drive(point_at, model_at, *, fault=True, v_ego=25.0, seconds=3.0):
+def drive(point_at, model_at, *, fault=True, v_ego=25.0, seconds=3.0, fault_from=0.0):
   """The real controller over 20 Hz frames; point_at(t) -> the radar points, model_at(t) -> the model."""
   controller = DPathRadarController(enable_radar_tracks=1, cut_in_sensitivity=3, production_live_tracks=False)
-  return [controller.update(i * DT, v_ego, point_at(i * DT), model_at(i * DT), radar_speed_fault=fault)
+  return [controller.update(i * DT, v_ego, point_at(i * DT), model_at(i * DT), radar_speed_fault=fault and i * DT >= fault_from - 1e-6)
           for i in range(int(seconds / DT))]
 
 
@@ -82,6 +82,32 @@ def test_a_lead_the_camera_sees_is_followed_as_before():
   before, after = drive(car, seen, fault=False), drive(car, seen)
   assert before[-1].lead_one["radar"] and before[-1].lead_one["radarTrackId"] == 7
   assert before == after
+
+
+@pytest.mark.parametrize("seen_until", [2.95, -1.0])
+def test_a_car_followed_when_the_fault_begins_on_the_road_stays(seen_until):
+  # Codex review 12-26: 90 km/h, a real car 12 m ahead; the camera has just lost it when the fault is found, or never saw it
+  # and the radar alone did, long before the fault. It brakes a second later.
+  def gap(t):
+    return 12.0 - 2.25 * max(0.0, t - 4.0) ** 2
+
+  def car(t):
+    return [Point(7, gap(t), 0.7, v_rel=-4.5 * max(0.0, t - 4.0), trackState=2)]
+
+  def seen(t):
+    return model_with_lead(12.0, 0.7, 25.0, probability=0.95) if t <= seen_until else empty_road(t)
+  before, after = (drive(car, seen, fault=f, seconds=5.5, fault_from=3.0) for f in (False, True))
+  assert after[-1].lead_one and after[-1].lead_one["radarTrackId"] == 7
+  assert before == after
+
+
+def test_a_barrier_that_came_after_the_fault_began_is_not_known():
+  # The fault is found 2 s after it began, so the radar already saw barriers as cars then.
+  def later(t):
+    return barrier(t - 3.0) if t >= 3.0 else []
+  before, after = (drive(later, empty_road, fault=f, seconds=6.0, fault_from=3.5) for f in (False, True))
+  assert radar_leads(before[70:])
+  assert not radar_leads(after[70:])
 
 
 def test_a_car_closing_fast_needs_no_camera():
@@ -197,9 +223,9 @@ def test_the_speed_is_followed_through_frames_without_a_model_path():
 PATH = ((0.0, 0.0), (100.0, 0.0))
 
 
-def gate_step(gate, t, *, d=20.0, y=0.0, v_rel=0.0, prob=0.0, vision_d=20.0, vision_y=0.0, v_ego=25.0, track=7, path=(), measured=None):
+def gate_step(gate, t, *, fault=True, d=20.0, y=0.0, v_rel=0.0, prob=0.0, vision_d=20.0, vision_y=0.0, v_ego=25.0, track=7, path=(), measured=None):
   point = SimpleNamespace(source="frontRadar", track_id=track, d_rel=d, y_rel=y, v_rel=v_rel)
-  gate.update_speed(v_ego)
+  gate.update_state(v_ego, fault)
   return gate.update(t, t if measured is None else measured, [point], model_with_lead(vision_d, vision_y, v_ego, probability=prob), path)
 
 
@@ -232,21 +258,27 @@ def test_closing_counts_while_it_lasts_and_is_a_real_car_after_a_while():
     assert not gate_step(gate, t + i * DT, d=d), i
 
 
-def test_a_track_that_was_moving_away_has_to_close_for_a_while():
-  # The walls of 000000fd turned from +8 m/s to -2 m/s within a second and were gone.
-  n = round(CLOSING_S / DT)
-  for before, waits in ((RECEDING, True), (RECEDING - 0.1, False)):
-    gate = VisionGate()
-    assert gate_step(gate, 0.0, v_rel=before) == {KEY}
-    for i in range(n + 1):
-      assert bool(gate_step(gate, 0.05 + i * DT, d=20.0 + CLOSING * i * DT, v_rel=CLOSING)) is (waits and i < n), (before, i)
-    assert not gate_step(gate, 0.10 + n * DT, d=20.0 + CLOSING * n * DT)
-  # as long as the radar has it, however slowly it turned
+@pytest.mark.parametrize("before, gap_s, waits", [
+  (RECEDING, TURN_S, True), (RECEDING, TURN_S + DT, False), (RECEDING - 0.1, DT, False), (8.0, 0.4, True),
+])
+def test_a_track_that_turned_at_once_has_to_close_for_a_while(before, gap_s, waits):
+  # The walls of 000000fd went from +8 m/s to -2 m/s within a second and were gone. A car would have to brake at 5 m/s^2.
+  gate, n = VisionGate(), round(CLOSING_S / DT)
+  assert gate_step(gate, 0.0, v_rel=before) == {KEY}
+  for i in range(1, round(gap_s / DT)):
+    assert gate_step(gate, i * DT) == {KEY}
+  for i in range(n + 1):
+    assert bool(gate_step(gate, gap_s + i * DT, d=20.0 + CLOSING * i * DT, v_rel=CLOSING)) is (waits and i < n), i
+  assert not gate_step(gate, gap_s + (n + 1) * DT, d=20.0 + CLOSING * n * DT)
+
+
+def test_a_track_that_turned_long_ago_counts_at_once_again():
   gate = VisionGate()
   assert gate_step(gate, 0.0, v_rel=RECEDING) == {KEY}
-  for i in range(1, 100):
+  assert gate_step(gate, 0.05, v_rel=CLOSING) == {KEY}
+  for i in range(2, 40):
     assert gate_step(gate, i * DT) == {KEY}
-  assert gate_step(gate, 100 * DT, v_rel=CLOSING - 5.0) == {KEY}
+  assert not gate_step(gate, 40 * DT, v_rel=CLOSING)
 
 
 def test_a_hole_in_the_radar_is_not_time_spent_closing():
@@ -329,9 +361,27 @@ def test_it_works_above_45_kph_and_remembers_what_it_saw_below():
   assert not gate_step(gate, 0.25, v_ego=SPEED_ON)
 
 
+@pytest.mark.parametrize("age, known", [(HEALTHY_S, True), (HEALTHY_S - DT, False)])
+def test_the_radar_is_believed_about_what_it_had_before_the_fault(age, known):
+  gate = VisionGate()
+  n = round(age / DT)
+  for i in range(n + 1):
+    assert not gate_step(gate, i * DT, fault=False), i
+  assert (not gate_step(gate, (n + 1) * DT)) is known
+  gate_step(gate, (n + 2) * DT, fault=False)  # what it had during the fault is not from before the next one
+  assert gate_step(gate, (n + 3) * DT) == {KEY}
+
+
+def test_a_car_that_cannot_tell_has_no_gate():
+  controller = DPathRadarController(enable_radar_tracks=1, cut_in_sensitivity=3, production_live_tracks=False)
+  controller.update(0.0, 25.0, barrier(0.0), empty_road(0.0))
+  assert not controller.vision_gate.tracks
+
+
 def test_the_memory_does_not_outlive_the_fault():
   controller = DPathRadarController(enable_radar_tracks=1, cut_in_sensitivity=3, production_live_tracks=False)
   controller.update(0.0, 25.0, barrier(0.0), empty_road(0.0), radar_speed_fault=True)
-  assert controller.vision_gate.tracks and controller.vision_gate.active
-  controller.update(DT, 25.0, barrier(DT), empty_road(DT))
-  assert not controller.vision_gate.tracks and not controller.vision_gate.active
+  controller.vision_gate.tracks[KEY].known = True
+  controller.update(DT, 25.0, barrier(DT), empty_road(DT), radar_speed_fault=False)
+  track = controller.vision_gate.tracks[KEY]
+  assert not track.known and track.first_s == DT

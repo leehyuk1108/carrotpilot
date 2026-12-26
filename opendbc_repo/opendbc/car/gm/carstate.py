@@ -6,7 +6,7 @@ import numpy as np
 from opendbc.car import Bus, DT_CTRL, create_button_events, structs
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.gm import gmcan
-from opendbc.car.gm.ascm_fault import AscmPathDataWatch
+from opendbc.car.gm.ascm_fault import AscmPathDataWatch, ascm_path_watch_supported
 from opendbc.car.gm.cluster_speed import gm_bolt_cluster_ratio, gm_bolt_cluster_speed_from_raw_ms, \
   gm_cluster_cruise_speed_from_raw_ms, gm_malibu_cluster_speed_from_raw_ms, \
   MALIBU_CLUSTER_RATIO
@@ -59,11 +59,6 @@ BOLT_ACC_PEDAL_GAS_RELEASE_MARGIN = 35
 # logged segments the pedal rests at 0 with the switch off, and 8 or more without the switch came only while a foot
 # pressed or left the pedal (140 runs replayed through this check, 121 then reaching the switch).
 ASCM_INT_BRAKE_PEDAL_POSITION = 8
-
-
-def ascm_path_watch_supported(CP) -> bool:
-  # Only with openpilot longitudinal: on the stock ACC the ASCM's own ACC drops out with the fault and the driver sees it.
-  return CP.carFingerprint in ASCM_INT_CAR and CP.openpilotLongitudinalControl
 
 
 def interceptor_raw_average(gas, gas2):

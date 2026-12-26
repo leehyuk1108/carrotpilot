@@ -12,6 +12,7 @@ from openpilot.common.realtime import Priority, config_realtime_process
 from openpilot.common.runtime_diagnostics import RuntimeDiagnostics
 from openpilot.selfdrive.carrot.radar_motion.native import BACKEND as MOTION_BACKEND
 from openpilot.common.swaglog import cloudlog
+from opendbc.car.gm.ascm_fault import ascm_path_watch_supported
 from opendbc.car.hyundai.values import HyundaiExtFlags
 from openpilot.selfdrive.carrot.radar import effective_radar_track_mode
 from openpilot.selfdrive.carrot.radar_motion.coordinates import device_yaw_to_radar
@@ -135,6 +136,7 @@ class DPathRadarD:
       front_radar_measurement_delay_s=front_radar_distance_delay_s(CP),
       production_live_tracks=True,
     )
+    self.radar_speed_watched = ascm_path_watch_supported(CP)
     self.radar_state = log.RadarState.new_message()
     self.radar_state_valid = False
 
@@ -163,7 +165,7 @@ class DPathRadarD:
       model=sm["modelV2"],
       yaw_rate_rad_s=_yaw_rate(sm["livePose"]),
       radar_to_model_time_s=model_time_s - radar_time_s,
-      radar_speed_fault=bool(sm["carState"].ascmPathDataInvalid),
+      radar_speed_fault=bool(sm["carState"].ascmPathDataInvalid) if self.radar_speed_watched else None,
     )
     self.radar_state.leadOne = output.lead_one or empty_lead()
     self.radar_state.leadTwo = output.lead_two or empty_lead()

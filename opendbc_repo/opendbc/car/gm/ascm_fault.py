@@ -15,8 +15,14 @@ in six drives of the same car where the fault began with the car standing (2026-
 it began at 82 km/h, it fell to 67 km/h within 0.6 s and stayed there (2026-12-26). radard goes by this too
 (carrot/radar_motion/vision_gate.py).
 """
+from opendbc.car.gm.values import ASCM_INT_CAR
 
 ASCM_PATH_INVALID_FRAMES = 100  # 0x308 runs at 50 Hz: 2 s of invalid frames in a row
+
+
+def ascm_path_watch_supported(CP) -> bool:
+  # Only with openpilot longitudinal: on the stock ACC the ASCM's own ACC drops out with the fault and the driver sees it.
+  return CP.carFingerprint in ASCM_INT_CAR and CP.openpilotLongitudinalControl
 
 
 class AscmPathDataWatch:

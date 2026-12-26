@@ -59,7 +59,19 @@ def publisher_fixture(source=None):
   radar.controller = SimpleNamespace(update=lambda **kwargs: output)
   radar.radar_state = log.RadarState.new_message()
   radar.radar_state_valid = False
+  radar.radar_speed_watched = False
   return radar, output, Inputs(), car.RadarData.new_message(), empty_lead
+
+
+@pytest.mark.parametrize('watched, invalid, told', ((False, False, None), (False, True, None), (True, False, False), (True, True, True)))
+def test_only_a_car_that_can_tell_says_whether_its_radar_is_wrong(watched, invalid, told):
+  radar, output, sm, rr, _ = publisher_fixture()
+  calls = []
+  radar.controller = SimpleNamespace(update=lambda **kwargs: calls.append(kwargs) or output)
+  radar.radar_speed_watched = watched
+  sm['carState'].ascmPathDataInvalid = invalid
+  radar.update(sm, rr)
+  assert calls[0]['radar_speed_fault'] is told
 
 
 @pytest.mark.parametrize('count', (0, 1, 16))
