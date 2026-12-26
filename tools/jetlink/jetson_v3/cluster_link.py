@@ -149,7 +149,7 @@ class Road:
 
   @staticmethod
   def old(raw, way):
-    """The panel does not know the comma's clock, and can only tell when one takes longer than others (hud_road.Delay)."""
+    """Or it will be when it gets there. What is held up only after this, the panel leaves out (hud_road)."""
     from openpilot.cereal import log
     with log.Event.from_bytes(raw) as event:
       return time.monotonic_ns() - event.roadEncodeData.idx.timestampEof > (LATE - way) * 1e9

@@ -15,6 +15,7 @@ sys.path[:0] = [str(ROOT / 'tools/jetlink'), str(ROOT / 'openpilot/selfdrive/car
 import cluster_map as MAP
 import hud_map
 import hud_navi
+import hud_protocol
 import hud_road
 from openpilot.cereal import log
 from openpilot.selfdrive.navigation import helpers, local_roads
@@ -55,6 +56,8 @@ def recording():
 
 @pytest.fixture
 def road(tmp_path):
+  hud_protocol.clock.__init__()
+  hud_protocol.clock.heard(time.monotonic() - 100.)      # the comma's clock shows 100 now
   address = f'/tmp/hud-road-{time.monotonic_ns()}'   # a Mac has no nameless ones, and tmp_path is too long for it
   video = hud_road.RoadVideo(tmp_path / 'road', address)
   forward = hud_navi.HostForwarder(address)
@@ -79,6 +82,7 @@ def road(tmp_path):
   video.close()
   forward.close()
   Path(address).unlink(missing_ok=True)
+  hud_protocol.clock.__init__()
 
 
 def until(condition, seconds=3.):
@@ -162,23 +166,44 @@ def test_a_reader_that_ends_says_so_and_asks_for_no_more(tmp_path, monkeypatch, 
   assert not any(thread.is_alive() for thread in video.threads) and not wanted.exists()
 
 
-def test_how_late_a_picture_is():
-  """After a link that hung for 1.3 s its pictures came as if they were new, for as long as it took to catch up."""
-  delay, clock = hud_road.Delay(), 5000.           # the comma's clock is another one
+def test_the_commas_clock_by_the_quickest_of_the_last_snapshots():
+  clock = hud_protocol.Clock()
   for n in range(200):
-    taken = 100. + n * .05
-    held_up = max(0., 1.3 - (n - 100) * .02) if n >= 100 else .02 * (n % 3 == 1)
-    arrived = clock + taken + .08 + held_up
-    assert arrived - delay.due(taken, arrived) == pytest.approx(held_up, abs=.003)
-  slow = hud_road.Delay()                          # two clocks that drift apart, for three hours
-  assert max(arrived - slow.due(n * .05, arrived) for n in range(216_000) for arrived in [n * .05 * 1.0001 + .08]) < .01
-  assert delay.due(3., 9000.) == 9000. and delay.due(3.05, 9000.35) == pytest.approx(9000.05, abs=.001)   # the comma has started anew
+    clock.heard(5000. + (1.3 if n % 10 else .004))             # nine of ten are held up
+    assert clock.shift == pytest.approx(5000.004)
+  for _ in range(clock.LAST):                                  # one of the clocks has stood still for a second
+    clock.heard(5001.004)
+  assert clock.shift == pytest.approx(5001.004)
+  clock.heard(4999.)
+  assert clock.shift == 4999.
+  clock.heard(9000.5)                                          # the comma has started anew
+  assert clock.shift == 9000.5 and len(clock.shifts) == 1
+
+
+@pytest.mark.parametrize('late', [True, False])
+def test_the_first_picture_too_can_be_late(road, recording, late):
+  """It was taken for the measure of all others, and a link that hung as it came showed the road of 1.8 s ago."""
+  hud_protocol.clock.heard(time.monotonic() - 100. - (1.27 if late else .05))
+  road.picture(recording, 0)
+  assert until(lambda: road.video.latest() is not None, .4) != late
+
+
+def test_without_the_commas_clock_nothing_is_shown(road, recording, monkeypatch):
+  monkeypatch.setattr(hud_protocol.clock, 'shift', None)
+  for n in range(3):
+    road.picture(recording, n)
+  time.sleep(.1)
+  assert road.video.latest() is None
+  hud_protocol.clock.heard(time.monotonic() - 100.4)
+  road.picture(recording, 3)                                   # it needs a whole one now
+  road.picture(recording, 8)
+  assert shown(road.video, 8)
 
 
 def test_pictures_that_were_held_up_are_not_shown(road, recording):
   road.picture(recording, 0)
   assert shown(road.video, 0)
-  time.sleep(.9)
+  time.sleep(1.)
   for n in range(1, 9):                            # taken .05 to .4 s after it
     road.picture(recording, n)
   time.sleep(.1)

@@ -10,7 +10,7 @@ import types
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'openpilot/selfdrive/carrot/cluster'))
-from hud_protocol import read_snapshot, SERVICES, PhoneMediaReceiver
+from hud_protocol import clock, read_snapshot, SERVICES, PhoneMediaReceiver
 
 
 def require_usb_display(scan, expected):
@@ -110,6 +110,7 @@ class RemoteSubMaster:
       return
     self.last_received = received
     shift = received - value['sent']
+    clock.heard(shift)
     for name in self.services:
       if name not in SERVICES:
         continue

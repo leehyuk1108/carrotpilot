@@ -7,28 +7,13 @@ import time
 
 import hud_map
 from hud_navi import CHUNK, HEADER, Assembler
+from hud_protocol import clock
 
 ADDRESS = '\0carrot-jetlink-road'
 KEYFRAME = 8  # V4L2_BUF_FLAG_KEYFRAME
 WAITING = 40  # messages not read yet
-LATE = .4  # s that a picture has been held up on its way or waited to be decoded: go on with the next whole one
-
-
-class Delay:
-  """When a picture would have arrived had nothing held it up. The two computers' clocks have nothing to do with each other, so this
-  goes by the quickest picture so far; how late that one was at most, the comma knows (cluster_link.LATE)."""
-  DRIFT = 1e-5  # s a picture, 200 millionths: more than two clocks drift apart
-  ANEW = 5.     # s, longer than a session lives with a link that is held up: one of the two has slept or started anew
-
-  def __init__(self):
-    self.least = None
-
-  def due(self, taken, arrived):
-    took = arrived - taken
-    if self.least is None or abs(took - self.least) > self.ANEW:
-      self.least = took
-    self.least = min(took, self.least + self.DRIFT)
-    return taken + self.least
+USUAL = .1  # s from the camera to here: the recording alone takes up to .05
+LATE = .4  # s more that a picture has been held up on its way or waited to be decoded: go on with the next whole one
 
 
 class RoadVideo:
@@ -98,7 +83,7 @@ class RoadVideo:
         return
       self.wanted.touch()
     codec = last = said = None
-    steady, last_t, delay = Steady(), 0., Delay()
+    steady, last_t = Steady(), 0.
     while not self.stopped.is_set():
       try:
         epoch, _, raw, arrived = self.pending.get(timeout=.2)
@@ -117,7 +102,10 @@ class RoadVideo:
             codec = None
           last = epoch, index.encodeId
           t = index.timestampEof / 1e9
-          arrived = delay.due(t, arrived)
+          if clock.shift is None:  # nobody can say how old it is
+            codec = None
+            continue
+          arrived = min(arrived, t + clock.shift + USUAL)
           if time.monotonic() - arrived > LATE:
             codec = None
             continue

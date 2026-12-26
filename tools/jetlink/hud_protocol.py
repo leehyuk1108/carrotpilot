@@ -297,6 +297,23 @@ class SnapshotBuilder:
     pass
 
 
+class Clock:
+  """What this computer's clock shows more than the comma's, by the time that the snapshots bear. The quickest of the last ones
+  counts, as the others were held up on their way. When all of them are, the comma knows it and sends no picture that would be
+  old here (cluster_link.LATE)."""
+  LAST = 50   # snapshots, 2.5 to 10 s: after a change of one of the clocks it is right again by then
+  ANEW = 5.   # s, longer than a link that hangs is waited for: another start of the comma
+
+  def __init__(self):
+    self.shifts, self.shift = (), None
+
+  def heard(self, shift):
+    last = self.shifts[1 - self.LAST:] if self.shift is not None and abs(shift - self.shift) < self.ANEW else ()
+    self.shifts = *last, shift
+    self.shift = min(self.shifts)
+
+
+clock = Clock()
 _cached_snapshot = None
 _next_snapshot_read = 0.
 

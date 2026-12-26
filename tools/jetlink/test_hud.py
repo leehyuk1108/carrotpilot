@@ -64,6 +64,7 @@ def test_drive_start_is_moved_to_the_clock_of_the_jetson(monkeypatch):
   sm.update()
   assert sm['deviceState'].startedMonoTime == int(1490e9)
   assert sm.logMonoTime['deviceState'] == int(1500e9)
+  assert p.clock.shift == -3500.  # the camera's pictures go by it (hud_road.py)
 
 
 def test_after_a_gap_only_what_the_comma_still_says_is_there(monkeypatch):
