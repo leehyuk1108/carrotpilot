@@ -370,6 +370,7 @@ class RearPark:
 
   def clear(self):
     self.data, self.at, self.told = None, -1e9, (None, -1e9)   # at: 보드가 그 값을 받은 때(보드 시계 ms)
+    self.lit = {}   # 물체가 잡힌 구역마다 (횟수, 가장 가까운 단계)
     with suppress(OSError):
       os.unlink(self.path)
 
@@ -379,6 +380,10 @@ class RearPark:
       if f.extended and not f.remote and f.address & 0x03FFFF00 == REAR_ID and len(f.data) == 4 and \
          (not snapshot or f.board_ms > self.at + 100):
         self.data, self.at = bytes(f.data), f.board_ms
+        for zone, level in enumerate((f.data[2] & 15, f.data[2] >> 4, f.data[3] & 15, f.data[3] >> 4), 1):
+          if level:
+            n, near = self.lit.get(zone, (0, 15))
+            self.lit[zone] = n + 1, min(near, level)
     now = self.mono()
     if self.data is None or self.told[0] == self.data and now - self.told[1] < REAR_AGAIN_S:
       return
@@ -1124,6 +1129,8 @@ class Remote:
     """R에 있는 동안만 실시간으로 받는다. R에서 나오면 watch가 1초 안에 다시 끈다. 휴대폰 앱 스위치와는 상관없다."""
     if reversing != self.reversing:
       self.reversing = reversing
+      if self.rear.lit:   # 어느 쪽이 안 보인다고 할 때 차가 보냈는지 가린다(1 오른쪽, 2 가운데, 3 왼쪽)
+        self.log('b1_remote: 후방 센서 ' + ' '.join(f'{z}번={n}회·단계{near}' for z, (n, near) in sorted(self.rear.lit.items())))
       self.rear.clear()
     if reversing and self.streaming is not True:
       await self.stream(True)

@@ -69,17 +69,20 @@ STEER_MAX_DEG = 620.0
 STEER_FOLLOW_S = 0.06
 STRAIGHT_DEG = 5.0          # the wheel this close to its middle reads "straight"
 
-# the rear parking sensors' line. The car counts the zones from the right: with zones 1 and 2 lit its own cluster
-# showed the centre and the right (2026-12-23 13:03, reversing). It sends the nearest object's distance and each zone's
-# level, which changes at 30, 60 and 100 cm (all 95 readings recorded 12-22 and 12-23); nothing came beyond 180 cm.
-ZONES_LEFT_TO_RIGHT = (3, 2, 1, 0)          # indices into HudRearPark.zones
+# the rear parking sensors' line. The message has room for four zones, but the Traverse fills three, as its own cluster
+# shows (the owner, 2026-12-26), counted from the right: 1 the right, 2 the centre, 3 the left. In the 237 readings
+# with something near (12-22 to 12-24) 4 was never lit, not even against a wall with 1 to 3 all at one level. Until
+# 12-26 this was drawn as four, which put the left next to the centre and left the left end always empty. A fourth
+# zone, should a car have one, counts as the left. The car sends the nearest object's distance and each zone's level,
+# which changes at 30, 60 and 100 cm; nothing came beyond 200 cm.
+ZONES_LEFT_TO_RIGHT = ((3, 2), (1,), (0,))  # indices into HudRearPark.zones
 LEVEL_CM = (22.0, 45.0, 80.0, 130.0)        # where a zone other than the nearest is drawn, by its level 1..4
 CLEAR_CM = 200.0                            # where the line lies with nothing in a zone
 LINE_CY = BUMPER_Y - 44.0                   # the ellipses' centre, inside the car's rear
 LINE_NEAR, LINE_FAR = (68.0, 58.0), (178.0, 160.0)   # their x and y radius at 0 cm and at CLEAR_CM
 REACH_POWER = 0.7                           # < 1: the last half metre gets more of the room
 LINE_FROM, LINE_TO = 176.0, 4.0             # degrees, 90 straight behind
-ZONE_DEG = 38.0                             # from one zone's middle to the next
+ZONE_DEG = 57.0                             # from one zone's middle to the next
 ZONE_HOLD = 0.15                            # of it, on each side of a middle, at the zone's own reach
 END_DEG = 22.0                              # the line fades out over this much at both ends
 LINE_POINTS = 44
@@ -208,7 +211,7 @@ def zone_reach(rear: HudRearPark | None) -> tuple[float, ...]:
   at the nearest level are drawn at it and the others at the middle of their own level."""
   if rear is None:
     return CLEAR
-  levels = [rear.zones[i] for i in ZONES_LEFT_TO_RIGHT]
+  levels = [min((rear.zones[i] for i in places if rear.zones[i]), default=0) for places in ZONES_LEFT_TO_RIGHT]
   nearest = min((z for z in levels if z), default=0)
   cm = [LEVEL_CM[z - 1] if z else CLEAR_CM for z in levels]
   if rear.distance_m is not None:

@@ -150,6 +150,22 @@ def test_the_stream_runs_in_reverse_and_stops_after(tmp_path, monkeypatch, phone
   asyncio.run(drive())
 
 
+def test_the_log_tells_which_zones_the_car_sent(tmp_path):
+  r, said = remote(tmp_path), []
+  r.log = said.append
+
+  async def drive():
+    await r.follow_reverse(True)
+    r.frames([frame(d, 1000 + 100 * i) for i, d in enumerate(("1fff0000", "10c00004", "109c4004", "10633003", "1fff0000"))], False)
+    await r.follow_reverse(False)
+    assert said == ["b1_remote: 후방 센서 2번=2회·단계3 3번=3회·단계3"]
+    await r.follow_reverse(True)
+    r.frames([frame(NOTHING, 9000)], False)
+    await r.follow_reverse(False)
+    assert len(said) == 1, "nothing near, nothing to tell"
+  asyncio.run(drive())
+
+
 def test_a_lost_link_drops_the_distance_and_asks_again(tmp_path):
   r = remote(tmp_path)
 
@@ -313,7 +329,7 @@ def test_the_line_slides_to_a_new_reading():
   start = run(anim, 1.0, rear_park=HudRearPark(1.5, (4, 4, 4, 4))).zones
   near = HudRearPark(0.2, (1, 1, 1, 1))
   mid = anim.update(state(gear_text="R", rear_park=near), 1.05).zones
-  assert all(RV.zone_reach(near)[i] < mid[i] < start[i] for i in range(4))
+  assert all(n < m < s for n, m, s in zip(RV.zone_reach(near), mid, start, strict=True))
   assert run(anim, 1.0, at=1.1, rear_park=near).zones == RV.zone_reach(near), "and arrives"
 
 
@@ -321,13 +337,37 @@ def test_zones_1_and_2_bend_the_right_and_the_centre():
   # 2026-12-23 13:03 the car sent this while its own cluster showed the centre and the right
   rear = decode_rear_park(bytes.fromhex("101b1100"))
   zones = RV.zone_reach(rear)
-  assert zones == (1.0, 1.0, RV.reach(27.0), RV.reach(27.0))
+  assert zones == (1.0, RV.reach(27.0), RV.reach(27.0))
   points, _normals, _away, colors = RV.sensor_line(zones)
   assert [p[0] for p in points] == sorted(p[0] for p in points), "left to right on the screen"
-  quarter = len(points) // 4
+  quarter = len(points) // 6
   assert colors[quarter][:3] == (255, 255, 255) and colors[-quarter][:3] == RV.L3.DANGER[:3]
   gap = [math.hypot(x - RV.CAR_CX, y - RV.LINE_CY) for x, y in points]
   assert gap[-quarter] < gap[quarter] - 60.0
+
+
+def side(points, colors, level_cm):
+  """Where on the screen the line has the colour of this distance, against the car's middle."""
+  xs = [x - RV.CAR_CX for (x, _y), c in zip(points, colors, strict=True) if c[:3] == RV.line_color(RV.reach(level_cm))[:3]]
+  return min(xs), max(xs)
+
+
+def test_zone_3_is_the_left_and_as_far_out_as_zone_1():
+  # 2026-12-23 19:25 (zone 3 alone, 192 cm), 22:57 (zone 1 alone, 186 cm), 19:25 (all three, 42 cm), near ones made up
+  def line(zones, cm):
+    points, _normals, _away, colors = RV.sensor_line(RV.zone_reach(HudRearPark(cm / 100.0, zones)))
+    return points, colors
+  left, right, centre = side(*line((0, 0, 1, 0), 28), 28), side(*line((1, 0, 0, 0), 28), 28), side(*line((0, 1, 0, 0), 28), 28)
+  assert left[1] < -20.0 and left[0] < -80.0, "beside the left corner, not next to the centre"
+  assert right == pytest.approx((-left[1], -left[0])), "the right is its mirror"
+  assert centre[0] < 0.0 < centre[1] and centre[0] == pytest.approx(-centre[1])
+  wall = RV.zone_reach(decode_rear_park(bytes.fromhex("102a2202")))
+  assert wall == (RV.reach(42.0),) * 3, "a wall: one even line, no empty end on the left"
+
+
+def test_a_fourth_zone_counts_as_the_left():
+  assert RV.zone_reach(HudRearPark(0.28, (0, 0, 0, 1))) == RV.zone_reach(HudRearPark(0.28, (0, 0, 1, 0)))
+  assert RV.zone_reach(HudRearPark(0.28, (0, 0, 3, 1))) == (RV.reach(28.0), 1.0, 1.0)
 
 
 @pytest.mark.parametrize("cm, level", [(28, 1), (45, 2), (80, 3)])
@@ -339,7 +379,8 @@ def test_one_near_zone_alone_has_the_numbers_colour(zone, cm, level):
 
 
 def test_the_distance_is_drawn_for_the_nearest_zones_only():
-  assert RV.zone_reach(HudRearPark(0.33, (0, 2, 4, 2))) == (RV.reach(33.0), RV.reach(130.0), RV.reach(33.0), 1.0)
+  assert RV.zone_reach(HudRearPark(0.33, (2, 4, 2, 0))) == (RV.reach(33.0), RV.reach(130.0), RV.reach(33.0))
+  assert RV.zone_reach(HudRearPark(0.33, (2, 4, 0, 0))) == (1.0, RV.reach(130.0), RV.reach(33.0))
   assert RV.zone_reach(HudRearPark(None, (0, 0, 0, 0))) == RV.zone_reach(None) == RV.CLEAR
 
 
