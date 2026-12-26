@@ -29,7 +29,7 @@ that the camera does not see and that keeps its distance or closes slowly: it is
 brakes hard then ours may not stop in time (simulated: 90 km/h, 12 m, seen 1.3 s late, 3 m/s^2: 2 m left before, 0 now).
 A cut-in that brakes like those walls turned and that the camera does not see is followed 0.3 s later than before 2026-12-26
 (simulated at 6-7 m/s^2: up to 1.5 m less left; also at 4.5 m/s^2 while we speed up). A car ahead of us is not,
-except by 0.25 s when the camera sees only another one beyond it (up to 0.6 m less left).
+except by 0.25 s when the camera is not sure of it (up to 0.1 m less left) or sees only another one beyond it (0.6 m).
 In 114 min without the fault the camera missed none of the 58 cars right ahead within 30 m for more than 1 s. That is the
 price in this state, and it ends with the next ignition cycle.
 """
