@@ -370,7 +370,7 @@ class SafetySign:
 # Carrot/TMAP SDI codes (carrot_serv's sdi map) -> (caption under the limit sign). The cameras and section enforcement.
 LIMIT_SIGNS: dict[int, str] = {
   0: "신호·과속", 1: "과속단속", 2: "구간단속 시작", 3: "구간단속 끝", 4: "구간단속 중", 7: "이동식 단속",
-  8: "박스형 단속", 75: "후면 단속", 76: "후면 신호·과속",
+  8: "박스형 단속", 75: "후면 단속", 76: "후면 신호·과속", 86: "구간단속 시작", 87: "구간단속 끝",
 }
 _ACCIDENT = ("caution", "사고다발", "!", "")
 # the other kinds, as the Navdy HUD drew them: (style, label, icon, caption). Kinds not here have no sign.

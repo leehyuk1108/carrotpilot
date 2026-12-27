@@ -39,6 +39,13 @@ def setup_7714(monkeypatch, **settings):
   return serv, sm, pm, sent, clock
 
 
+def sdi_section(seq, sdi_type, distance, block_type, block_distance, limit=60):
+  """A section TMAP reports through its safety item only, sectionPresent false."""
+  message = v2(seq, camera=(sdi_type, distance, limit))
+  message['speed'].update(sdiSectionType=2, sdiBlockType=block_type, sdiBlockSpeedKph=limit, sdiBlockDistanceM=block_distance)
+  return message
+
+
 def step(serv, sm, pm, sent, clock, t, travelled, message=None, position='none'):
   """message None: a heartbeat frame (no new carrotNavi). position: the fresh fix this frame."""
   clock[0] = t
@@ -338,3 +345,59 @@ def test_turning_speed_control_back_on_resumes_a_navdy_camera_at_its_distance(mo
   mode[0] = 3
   result = step(serv, sm, pm, sent, clock, 102, 200)
   assert serv.xSpdType == 1 and serv.xSpdDist == 400
+
+
+def test_section_codes_86_and_87_cap_from_the_start_to_the_very_end(monkeypatch):
+  """As recorded in a 60 km/h section: 86 was ignored, and the cap ended with 87, 289 m early."""
+  serv, sm, pm, sent, clock = setup_7714(monkeypatch, AutoNaviSpeedSafetyFactor=105)
+  result = step(serv, sm, pm, sent, clock, 100, 0, sdi_section(1, 86, 297, 1, 3226), position='device')
+  assert (result.xSpdType, result.xSpdLimit) == (86, 63) and result.desiredSource == 'cam', 'slowing for the start'
+  assert (result.sdiType, result.sdiDist, result.sdiSpeedLimit) == (86, 297, 60)
+  running = [(86, 0, 2, 3214), (4, 0, 2, 3119), (4, 0, 2, 300), (87, 289, 3, 289), (87, 20, 3, 20)]
+  for i, (kind, distance, block, left) in enumerate(running):
+    result = step(serv, sm, pm, sent, clock, 101 + i, 0, sdi_section(2 + i, kind, distance, block, left), position='device')
+    assert (result.desiredSource, result.desiredSpeed, result.xSpdType, result.xSpdDist) == ('section', 63, 4, left)
+  result = step(serv, sm, pm, sent, clock, 107, 0, sdi_section(8, 87, 0, -1, 0), position='device')
+  assert result.desiredSource != 'section' and result.sdiType == -1, 'passed'
+
+
+def start_sdi_section(monkeypatch, distance=2000, **settings):
+  """Inside a section TMAP reports by its safety item only (type 4, block type 2)."""
+  serv, sm, pm, sent, clock = setup_7714(monkeypatch, **settings)
+  result = step(serv, sm, pm, sent, clock, 100.0, 0.0, sdi_section(1, 4, 0, 2, distance), position='device')
+  factor = settings.get('AutoNaviSpeedSafetyFactor', 100) / 100
+  assert_held(result, int(60 * factor))
+  assert serv.network_section_hold is None
+  return serv, sm, pm, sent, clock
+
+
+@pytest.mark.parametrize('dropout', ['fixed camera at the end', 'nothing', 'no block', 'no new item'])
+def test_tunnel_dropout_holds_a_section_sent_by_the_safety_item(monkeypatch, dropout):
+  serv, sm, pm, sent, clock = start_sdi_section(monkeypatch, AutoNaviSpeedSafetyFactor=105)
+  for i in range(1, 150):  # no satellite fix from here on
+    travelled = i * 13.0
+    message = {'fixed camera at the end': v2(1 + i, camera=(1, int(2000 - travelled + 13), 60)), 'nothing': v2(1 + i),
+               'no block': sdi_section(1 + i, 4, 0, -1, 0), 'no new item': None}[dropout]
+    result = step(serv, sm, pm, sent, clock, 100 + i, travelled, message)
+    assert_held(result, 63)
+    assert result.xSpdDist == pytest.approx(2000 - travelled, abs=1)
+    assert (result.sdiType, result.sdiSpeedLimit) == (4, 60) or dropout == 'no new item', 'the sign stays too'
+  result = step(serv, sm, pm, sent, clock, 260, 2000 + 1, v2(200))
+  assert_released(serv, result)
+
+
+def test_a_section_left_early_is_released_once_satellites_confirm_it(monkeypatch):
+  serv, sm, pm, sent, clock = start_sdi_section(monkeypatch)
+  sources = [step(serv, sm, pm, sent, clock, 101 + i * .5, 13 + i * 6, v2(2 + i), position='device').desiredSource
+             for i in range(12)]
+  held = [source for source in sources if source == 'section']
+  assert sources[:len(held)] == held and 6 <= len(held) <= 8 and serv.network_section_hold is None
+
+
+def test_a_section_item_that_ends_or_has_not_begun_is_not_held(monkeypatch):
+  serv, sm, pm, sent, clock = start_sdi_section(monkeypatch, 60)
+  assert_held(step(serv, sm, pm, sent, clock, 101, 13, sdi_section(2, 87, 40, 3, 40)), 60)
+  assert_released(serv, step(serv, sm, pm, sent, clock, 102, 26, sdi_section(3, 87, 0, -1, 0)))
+  serv, sm, pm, sent, clock = setup_7714(monkeypatch)
+  step(serv, sm, pm, sent, clock, 100, 0, sdi_section(1, 86, 297, 1, 3226))  # on the way to its start
+  assert_released(serv, step(serv, sm, pm, sent, clock, 101, 13, v2(2)))

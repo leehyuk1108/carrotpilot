@@ -114,10 +114,12 @@ SECTION_HOLD_MIN_SPEED_KPH = 30.0
 # by dead reckoning inside a tunnel, so they cannot release a network section hold.
 SECTION_HOLD_GNSS_SOURCES = ('phone', 'device')
 SECTION_HOLD_GNSS_FRESH_S = 3.0
-SDI_SPEED_TYPES = (0, 1, 2, 3, 4, 7, 8, 75, 76)  # SDI types whose speed limit _update_sdi uses
-# Point cameras held after the pass (AutoNaviCameraPassHoldTime), section start/end (2/3) included; not inside a
-# section (4, its own hold), bumps (22) or police/Waze reports (100/101).
-CAMERA_PASS_HOLD_TYPES = (0, 1, 2, 3, 7, 8, 75, 76)
+# SDI types whose speed limit _update_sdi uses. 86/87: the start and end of a section as TMAP also sends them (recorded
+# once: 86 with block type 1 then 2, 4 inside, 87 with block type 3 for the last 289 m); TMAP gives them no name.
+SDI_SPEED_TYPES = (0, 1, 2, 3, 4, 7, 8, 75, 76, 86, 87)
+# Point cameras held after the pass (AutoNaviCameraPassHoldTime), section start/end (2/3, 86/87) included; not
+# inside a section (4, its own hold), bumps (22) or police/Waze reports (100/101).
+CAMERA_PASS_HOLD_TYPES = (0, 1, 2, 3, 7, 8, 75, 76, 86, 87)
 CAMERA_PASS_ARM_M = 50.0  # the final approach, as for the rear-camera hold
 CAMERA_PASS_MAX_S = 10
 
@@ -932,7 +934,9 @@ class CarrotServ:
         0: "신호과속",
         1: "과속 (고정식)",
         2: "구간단속 시작",
+        86: "구간단속 시작",
         3: "구간단속 끝",
+        87: "구간단속 끝",
         4: "구간단속중",
         5: "꼬리물기단속카메라",
         6: "신호 단속",
@@ -1004,7 +1008,9 @@ class CarrotServ:
         0: "Signal speed enforcement",
         1: "Speed camera (fixed)",
         2: "Section control start",
+        86: "Section control start",
         3: "Section control end",
+        87: "Section control end",
         4: "Under section control",
         5: "Block-the-box camera",
         6: "Signal violation enforcement",
@@ -1076,7 +1082,9 @@ class CarrotServ:
         0: "信号测速/闯灯拍照",
         1: "固定测速摄像头",
         2: "区间测速开始",
+        86: "区间测速开始",
         3: "区间测速结束",
+        87: "区间测速结束",
         4: "区间测速中",
         5: "路口压线摄像头",
         6: "闯红灯拍照",
@@ -1352,6 +1360,9 @@ class CarrotServ:
     when it loses its position in a tunnel), as for the Navdy hold. Neither is an active section at
     0 m: the cereal message gives 0 for a missing or invalid distance too, so it cannot tell them
     apart, and a section that really ends is reported within 50 m of its end before that.
+
+    TMAP may leave the section fields empty and report the section by its safety item only (recorded: 86, 4 and 87
+    with block type 2/3); that item is the report then, as _update_sdi takes it.
     """
     item = (session_id, speed.sequence)
     if item == getattr(self, '_carrot_navi_section_item', None):
@@ -1359,11 +1370,15 @@ class CarrotServ:
     self._carrot_navi_section_item = item
     counter = self._carrot_navi_section_counter = getattr(self, '_carrot_navi_section_counter', 0) + 1
     key = ('7714', counter)
+    limit = distance = 0
+    if speed.section_active:
+      limit, distance = speed.section_speed_limit_kph, speed.section_remaining_distance_m
+    elif speed.sdi_present and speed.sdi_type in SDI_SPEED_TYPES and speed.sdi_block_type in (2, 3):
+      limit, distance = speed.sdi_speed_limit_kph, speed.sdi_block_distance_m
     if speed.section_off_route:
       self._carrot_navi_last_section = None
-    elif speed.section_active and speed.section_remaining_distance_m > 0 and self.autoNaviSpeedCtrlMode > 0:
-      self._carrot_navi_last_section = (key, speed.section_speed_limit_kph * self.autoNaviSpeedSafetyFactor,
-                                        speed.section_remaining_distance_m)
+    elif limit > 0 and distance > 0 and self.autoNaviSpeedCtrlMode > 0:
+      self._carrot_navi_last_section = (key, limit * self.autoNaviSpeedSafetyFactor, distance)
     self.carrot_navi_section_report = (key, getattr(self, '_carrot_navi_last_section', None))
 
   def _release_network_section_hold(self, reason):

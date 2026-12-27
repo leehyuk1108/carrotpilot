@@ -13,7 +13,7 @@
       "kind": "bundle",
       "source": "src/entries/drive.js",
       "path": "js/generated/drive.js",
-      "hash": "167d7362e896789e5d71716059decec2a99c7c845c72b91e5ae7e46856fa0cb2"
+      "hash": "c0babd4a8772ca2686ae187633a990266dde997a0eb72fa42f8defcb9915c67f"
     },
     {
       "id": "drive.traverse-live",
@@ -178,7 +178,7 @@
       "id": "drive.vision.ar.worker",
       "kind": "worker",
       "path": "js/realtime/drive_contents/vision/ar/worker.js",
-      "hash": "cac13c14439a3c89590ff7f6e529e02e17c7fd449bb65c9fa3554000f933a7b7"
+      "hash": "801235352323a64d64ac415c3ae7a948745e110dff60f47892dab5702a8a74dd"
     },
     {
       "id": "replay.sensor.worker",
