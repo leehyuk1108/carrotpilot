@@ -1360,6 +1360,9 @@ class CarrotServ:
     when it loses its position in a tunnel), as for the Navdy hold. Neither is an active section at
     0 m: the cereal message gives 0 for a missing or invalid distance too, so it cannot tell them
     apart, and a section that really ends is reported within 50 m of its end before that.
+
+    TMAP may leave the section fields empty and report the section by its safety item only (recorded: 86, 4 and 87
+    with block type 2/3); that item is the report then, as _update_sdi takes it.
     """
     item = (session_id, speed.sequence)
     if item == getattr(self, '_carrot_navi_section_item', None):
@@ -1367,11 +1370,15 @@ class CarrotServ:
     self._carrot_navi_section_item = item
     counter = self._carrot_navi_section_counter = getattr(self, '_carrot_navi_section_counter', 0) + 1
     key = ('7714', counter)
+    limit = distance = 0
+    if speed.section_active:
+      limit, distance = speed.section_speed_limit_kph, speed.section_remaining_distance_m
+    elif speed.sdi_present and speed.sdi_type in SDI_SPEED_TYPES and speed.sdi_block_type in (2, 3):
+      limit, distance = speed.sdi_speed_limit_kph, speed.sdi_block_distance_m
     if speed.section_off_route:
       self._carrot_navi_last_section = None
-    elif speed.section_active and speed.section_remaining_distance_m > 0 and self.autoNaviSpeedCtrlMode > 0:
-      self._carrot_navi_last_section = (key, speed.section_speed_limit_kph * self.autoNaviSpeedSafetyFactor,
-                                        speed.section_remaining_distance_m)
+    elif limit > 0 and distance > 0 and self.autoNaviSpeedCtrlMode > 0:
+      self._carrot_navi_last_section = (key, limit * self.autoNaviSpeedSafetyFactor, distance)
     self.carrot_navi_section_report = (key, getattr(self, '_carrot_navi_last_section', None))
 
   def _release_network_section_hold(self, reason):

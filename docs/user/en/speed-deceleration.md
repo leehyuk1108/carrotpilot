@@ -83,7 +83,7 @@ With Navdy navigation, phone navigation can briefly stop reporting the section a
 
 Without a comma GPS fix and without an explicit report from navigation, the limit can stay for the remaining distance even if the route leaves the section road early.
 
-Network input (`CarrotNaviSource=0`, phone TMAP) behaves the same way, over both the legacy JSON and the 7714 connection. When TMAP loses its position, for example in a tunnel, it drops the section or reports it as suspended, and reports the end camera as a plain fixed camera; the last section limit is still kept for the remaining distance, counted down by vehicle travel. A section that disappears within 50 m of its end is not held, and a fresh section report replaces the hold. The hold ends when:
+Network input (`CarrotNaviSource=0`, phone TMAP) behaves the same way, over both the legacy JSON and the 7714 connection, also when TMAP leaves the 7714 section fields empty and reports the section by its safety item only (types 4, 86 and 87). When TMAP loses its position, for example in a tunnel, it drops the section or reports it as suspended, and reports the end camera as a plain fixed camera; the last section limit is still kept for the remaining distance, counted down by vehicle travel. A section that disappears within 50 m of its end is not held, and a fresh section report replaces the hold. The hold ends when:
 
 - the remaining distance is used up.
 - the same time bound as above is exceeded.
