@@ -841,7 +841,7 @@ class CarController(CarControllerBase):
             if self.bolt_cc_paddle is not None:
               paddle_frames, paddle_pressed = self.bolt_cc_paddle.update(
                 self.packer_pt, CanBus.POWERTRAIN, self.CP, CC.enabled, CC.longActive, CS.out.gearShifter,
-                CS.out.regenBraking, CS.out.vEgo, actuators.accel)
+                CS.out.regenBraking, CS.out.vEgo, CS.out.aEgo, actuators.aTarget, interceptor_gas_cmd <= 0.)
               if paddle_pressed:
                 interceptor_gas_cmd = 0.  # no gas while openpilot holds the paddle
               can_sends.extend(paddle_frames)

@@ -11,8 +11,15 @@ gmcan.py create_bolt_regen_gear / create_bolt_regen_paddle, values.py bolt_pedal
   panda buffers both and sends them right after the stock frames (safety_gm.h, gm_paddle_spoof_path);
 - while enabled, and for two commands after, so the last frames the panda holds are releases;
 - never while the driver pulls the real paddle.
-StarPilot's press and release also look at the measured acceleration and have extra stop and hold rules; only its
-commanded-acceleration hysteresis is ported here.
+
+When to press is not StarPilot's. Its thresholds (-0.65 to -0.90) are for its own command and for the measured
+acceleration; here the command (actuators.accel) is a quarter of the plan's target (longitudinalTuning.kf = 0.25 on this
+car), so it never got there: no press in 44 minutes of driving. Lifting the pedal in L already slows this car by about
+2 m/s^2 (LIFTED_ACCEL), and the paddle by about 2.2 to 2.7, so the paddle is only for what the lifted pedal does not give:
+- the plan (actuators.aTarget) asks for as much as the lifted pedal gives, or more; or
+- the pedal has been up for a while and the car still slows by clearly less than asked (downhill, limited regen).
+It is let go once little is asked, once openpilot wants the pedal again, or once the lifted pedal is enough and the car
+slows by more than asked.
 """
 import numpy as np
 
@@ -29,16 +36,24 @@ PADDLE_GEAR_GEN1 = 7    # PRNDL2 while the paddle is pressed on a 2017-21 Bolt (
 MIN_SPEED = 2.68        # m/s, StarPilot's floor for the paddle spoof
 HANDOFF_COMMANDS = 2    # release commands after disengaging
 
-SPEED_BP = [0., 4., 12., 25.]
-PRESS_ACCEL = [-0.90, -0.82, -0.72, -0.65]
-RELEASE_ACCEL = [-0.10, -0.17, -0.24, -0.30]
-PRESS_COMMANDS = [8., 6., 5., 4.]
-RELEASE_COMMANDS = [18., 15., 12., 10.]
-MIN_ON_COMMANDS = [34., 27., 20., 16.]
-MIN_OFF_COMMANDS = [16., 14., 12., 10.]
-# StarPilot's extra press commands in the mid speeds
-BOOST_BP = [0., 6., 8., 20., 25.]
-BOOST_V = [0., 0., 3., 3., 0.]
+# m/s^2 with the pedal fully lifted in L, without the paddle: medians of a 2019 Bolt on the road from 10 to 60 km/h
+# (-2.0 up to 43 km/h, -1.8 above). Above 60 km/h there was nothing to measure: the last value is an estimate.
+SPEED_BP = [0., 8., 14., 25.]
+LIFTED_ACCEL = [-2.0, -2.0, -1.8, -1.6]
+
+SHORT_ACCEL = 0.5            # m/s^2 less slowing than asked, with the pedal up, that calls for the paddle
+SHORT_MIN_TARGET = -1.0      # not for less than this
+SHORT_LIFTED_COMMANDS = 10   # the pedal has to be up this long first: the car follows it by about 0.4 s
+SHORT_PRESS_COMMANDS = 12
+
+RELEASE_TARGET = -0.8        # little is asked: let go
+RELEASE_MARGIN = 0.4         # the lifted pedal is enough again: asked this much less than it gives...
+RELEASE_OVER = 0.3           # ...and slowing by this much more than asked
+
+PRESS_COMMANDS = 5           # 0.2 s
+RELEASE_COMMANDS = 8
+MIN_ON_COMMANDS = 20
+MIN_OFF_COMMANDS = 12
 
 
 def is_bolt_cc_gen1(fingerprint) -> bool:
@@ -56,36 +71,44 @@ class BoltCcRegenPaddle:
   def reset(self):
     self.pressed = False
     self.press_count = 0
+    self.short_count = 0
     self.release_count = 0
+    self.lifted_count = 0
     self.min_on = 0
     self.min_off = 0
 
-  def decide(self, accel: float, v_ego: float) -> bool:
-    speed = max(v_ego, 0.)
-    press_accel = np.interp(speed, SPEED_BP, PRESS_ACCEL)
-    release_accel = np.interp(speed, SPEED_BP, RELEASE_ACCEL)
-    press_commands = int(round(np.interp(speed, SPEED_BP, PRESS_COMMANDS) + np.interp(speed, BOOST_BP, BOOST_V)))
-    release_commands = int(round(np.interp(speed, SPEED_BP, RELEASE_COMMANDS)))
+  def decide(self, a_target: float, a_ego: float, v_ego: float, pedal_lifted: bool) -> bool:
+    lifted_accel = np.interp(max(v_ego, 0.), SPEED_BP, LIFTED_ACCEL)
+    self.lifted_count = self.lifted_count + 1 if pedal_lifted else 0
 
-    self.press_count = self.press_count + 1 if accel <= press_accel else max(self.press_count - 1, 0)
-    self.release_count = self.release_count + 1 if accel >= release_accel else max(self.release_count - 1, 0)
+    # Never while openpilot still presses the pedal
+    beyond_pedal = pedal_lifted and a_target <= lifted_accel
+    too_little = self.lifted_count > SHORT_LIFTED_COMMANDS and a_target <= SHORT_MIN_TARGET and \
+      a_ego >= a_target + SHORT_ACCEL
+    let_go = a_target >= RELEASE_TARGET or not pedal_lifted or \
+      (a_target >= lifted_accel + RELEASE_MARGIN and a_ego <= a_target - RELEASE_OVER)
+
+    self.press_count = self.press_count + 1 if beyond_pedal else 0
+    self.short_count = self.short_count + 1 if too_little else 0
+    self.release_count = self.release_count + 1 if let_go else 0
     self.min_on = max(self.min_on - 1, 0)
     self.min_off = max(self.min_off - 1, 0)
 
     if self.pressed:
-      if self.min_on == 0 and self.release_count >= release_commands:
+      if self.min_on == 0 and self.release_count >= RELEASE_COMMANDS:
         self.pressed = False
-        self.min_off = int(round(np.interp(speed, SPEED_BP, MIN_OFF_COMMANDS)))
-        self.release_count = 0
-    elif self.min_off == 0 and self.press_count >= press_commands:
+        self.min_off = MIN_OFF_COMMANDS
+        self.lifted_count = 0
+    elif self.min_off == 0 and (self.press_count >= PRESS_COMMANDS or self.short_count >= SHORT_PRESS_COMMANDS):
       self.pressed = True
-      self.min_on = int(round(np.interp(speed, SPEED_BP, MIN_ON_COMMANDS)))
-      self.press_count = 0
+      self.min_on = MIN_ON_COMMANDS
     return self.pressed
 
   def update(self, packer, bus, CP, enabled: bool, long_active: bool, gear, driver_regen: bool, v_ego: float,
-             accel: float) -> tuple[list, bool]:
-    """Returns the frames to send this command and whether the paddle is pressed (openpilot then sends no gas)."""
+             a_ego: float, a_target: float, pedal_lifted: bool) -> tuple[list, bool]:
+    """Returns the frames to send this command and whether the paddle is pressed (openpilot then sends no gas).
+
+    a_target is the plan's (actuators.aTarget), not the pedal command; pedal_lifted: openpilot sends no gas now."""
     if enabled:
       self.handoff = HANDOFF_COMMANDS
       feed = True
@@ -95,7 +118,7 @@ class BoltCcRegenPaddle:
 
     in_regen_gear = gear == GearShifter.low
     if long_active and in_regen_gear and not driver_regen:
-      self.decide(accel, v_ego)
+      self.decide(a_target, a_ego, v_ego, pedal_lifted)
     else:
       self.reset()
     spoof_pressed = self.pressed and v_ego > MIN_SPEED
