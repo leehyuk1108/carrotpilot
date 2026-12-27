@@ -39,6 +39,13 @@ def setup_7714(monkeypatch, **settings):
   return serv, sm, pm, sent, clock
 
 
+def sdi_section(seq, sdi_type, distance, block_type, block_distance, limit=60):
+  """A section TMAP reports through its safety item only, sectionPresent false."""
+  message = v2(seq, camera=(sdi_type, distance, limit))
+  message['speed'].update(sdiSectionType=2, sdiBlockType=block_type, sdiBlockSpeedKph=limit, sdiBlockDistanceM=block_distance)
+  return message
+
+
 def step(serv, sm, pm, sent, clock, t, travelled, message=None, position='none'):
   """message None: a heartbeat frame (no new carrotNavi). position: the fresh fix this frame."""
   clock[0] = t
@@ -338,3 +345,17 @@ def test_turning_speed_control_back_on_resumes_a_navdy_camera_at_its_distance(mo
   mode[0] = 3
   result = step(serv, sm, pm, sent, clock, 102, 200)
   assert serv.xSpdType == 1 and serv.xSpdDist == 400
+
+
+def test_section_codes_86_and_87_cap_from_the_start_to_the_very_end(monkeypatch):
+  """As recorded in a 60 km/h section: 86 was ignored, and the cap ended with 87, 289 m early."""
+  serv, sm, pm, sent, clock = setup_7714(monkeypatch, AutoNaviSpeedSafetyFactor=105)
+  result = step(serv, sm, pm, sent, clock, 100, 0, sdi_section(1, 86, 297, 1, 3226), position='device')
+  assert (result.xSpdType, result.xSpdLimit) == (86, 63) and result.desiredSource == 'cam', 'slowing for the start'
+  assert (result.sdiType, result.sdiDist, result.sdiSpeedLimit) == (86, 297, 60)
+  running = [(86, 0, 2, 3214), (4, 0, 2, 3119), (4, 0, 2, 300), (87, 289, 3, 289), (87, 20, 3, 20)]
+  for i, (kind, distance, block, left) in enumerate(running):
+    result = step(serv, sm, pm, sent, clock, 101 + i, 0, sdi_section(2 + i, kind, distance, block, left), position='device')
+    assert (result.desiredSource, result.desiredSpeed, result.xSpdType, result.xSpdDist) == ('section', 63, 4, left)
+  result = step(serv, sm, pm, sent, clock, 107, 0, sdi_section(8, 87, 0, -1, 0), position='device')
+  assert result.desiredSource != 'section' and result.sdiType == -1, 'passed'

@@ -114,10 +114,12 @@ SECTION_HOLD_MIN_SPEED_KPH = 30.0
 # by dead reckoning inside a tunnel, so they cannot release a network section hold.
 SECTION_HOLD_GNSS_SOURCES = ('phone', 'device')
 SECTION_HOLD_GNSS_FRESH_S = 3.0
-SDI_SPEED_TYPES = (0, 1, 2, 3, 4, 7, 8, 75, 76)  # SDI types whose speed limit _update_sdi uses
-# Point cameras held after the pass (AutoNaviCameraPassHoldTime), section start/end (2/3) included; not inside a
-# section (4, its own hold), bumps (22) or police/Waze reports (100/101).
-CAMERA_PASS_HOLD_TYPES = (0, 1, 2, 3, 7, 8, 75, 76)
+# SDI types whose speed limit _update_sdi uses. 86/87: the start and end of a section as TMAP also sends them (recorded
+# once: 86 with block type 1 then 2, 4 inside, 87 with block type 3 for the last 289 m); TMAP gives them no name.
+SDI_SPEED_TYPES = (0, 1, 2, 3, 4, 7, 8, 75, 76, 86, 87)
+# Point cameras held after the pass (AutoNaviCameraPassHoldTime), section start/end (2/3, 86/87) included; not
+# inside a section (4, its own hold), bumps (22) or police/Waze reports (100/101).
+CAMERA_PASS_HOLD_TYPES = (0, 1, 2, 3, 7, 8, 75, 76, 86, 87)
 CAMERA_PASS_ARM_M = 50.0  # the final approach, as for the rear-camera hold
 CAMERA_PASS_MAX_S = 10
 
@@ -932,7 +934,9 @@ class CarrotServ:
         0: "신호과속",
         1: "과속 (고정식)",
         2: "구간단속 시작",
+        86: "구간단속 시작",
         3: "구간단속 끝",
+        87: "구간단속 끝",
         4: "구간단속중",
         5: "꼬리물기단속카메라",
         6: "신호 단속",
@@ -1004,7 +1008,9 @@ class CarrotServ:
         0: "Signal speed enforcement",
         1: "Speed camera (fixed)",
         2: "Section control start",
+        86: "Section control start",
         3: "Section control end",
+        87: "Section control end",
         4: "Under section control",
         5: "Block-the-box camera",
         6: "Signal violation enforcement",
@@ -1076,7 +1082,9 @@ class CarrotServ:
         0: "信号测速/闯灯拍照",
         1: "固定测速摄像头",
         2: "区间测速开始",
+        86: "区间测速开始",
         3: "区间测速结束",
+        87: "区间测速结束",
         4: "区间测速中",
         5: "路口压线摄像头",
         6: "闯红灯拍照",

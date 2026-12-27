@@ -62,6 +62,9 @@ def test_a_speed_camera_shows_its_limit():
 def test_each_kind_gets_its_own_sign_like_the_navdy():
   section = L3.safety_sign(sign_state(4, 3240, 100))
   assert (section.style, section.limit, section.distance_m, section.caption) == ("limit", 100, 3240, "구간단속 중")
+  # the start and end of a section as TMAP also sends them
+  assert L3.safety_sign(sign_state(86, 297, 60)) == L3.SafetySign(86, "limit", 297, 60, caption="구간단속 시작")
+  assert L3.safety_sign(sign_state(87, 289, 60)) == L3.SafetySign(87, "limit", 289, 60, caption="구간단속 끝")
   assert L3.safety_sign(sign_state(0, 200, 60)).caption == "신호·과속"
   bus = L3.safety_sign(sign_state(9, 210))
   assert (bus.style, bus.label, bus.icon, bus.caption, bus.limit) == ("enforce", "BUS", "camera", "버스전용차로", None)

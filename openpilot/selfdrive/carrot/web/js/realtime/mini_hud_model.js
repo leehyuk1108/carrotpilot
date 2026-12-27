@@ -2,7 +2,7 @@
 
 (function () {
   const WAZE_TYPES = new Set([100, 101]);
-  const SECTION_TYPES = new Set([2, 3, 4]);
+  const SECTION_TYPES = new Set([2, 3, 4, 86, 87]);
   const CAMERA_TYPES = new Set([0, 1, 7, 8, 75, 76, 101]);
 
   function finite(value) {

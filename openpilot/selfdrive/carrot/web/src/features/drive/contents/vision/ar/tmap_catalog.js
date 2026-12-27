@@ -99,7 +99,7 @@ export const SDI_FAMILY = Object.freeze({
 });
 
 const SDI_CAMERA = new Set([0, 1, 7, 8, 75, 76]);
-const SDI_SECTION = new Set([2, 3, 4]);
+const SDI_SECTION = new Set([2, 3, 4, 86, 87]);
 const SDI_POLICE = new Set([100, 101]);
 
 export function classifySdiType(sdiType) {

@@ -72,6 +72,8 @@ The related settings are `AutoNaviSpeedCtrlMode`, `AutoNaviSpeedCtrlEnd`, `AutoN
 
 The event type, limit, and distance must all be valid. An average-speed zone retains its target until the end distance; mobile-camera events are used only in mode `3`.
 
+A section whose start and end TMAP reports as types 86 and 87 is handled as a section too: the car slows for its start and keeps the limit to its end.
+
 With Navdy navigation, phone navigation can briefly stop reporting the section and the road limit when it loses GPS, for example in a tunnel. The last section limit is then kept for the remaining distance, which is counted down by vehicle travel. The hold ends when:
 
 - the remaining distance is used up.
