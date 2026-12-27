@@ -387,6 +387,8 @@ top UI icons visible when source data is missing, and `3` also shows the navi
 debug UI before navi data has arrived. Normal mode checks the onroad gate every
 100 ms; when output is gated off, `cluster_autorun` sends TURZX brightness `0`
 so a stale HUD frame does not remain visible.
+A stop from outside does the same before the rest of the cleanup: SIGTERM, or
+the hangup when `comma.service` ends at a restart or power-off (`cluster_stop.py`).
 The autorun watcher normalizes locale before this dim-only USB path too, so
 vendor USB initialization does not fail before the renderer is launched.
 Manager autostart and `cluster_run` use normal `SCHED_OTHER` scheduling, so
