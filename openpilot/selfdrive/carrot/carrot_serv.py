@@ -26,7 +26,9 @@ from openpilot.selfdrive.carrot.carrot_navi_control import CarrotNaviControl, pa
 from openpilot.selfdrive.carrot.deceleration_source import deceleration_candidates, e2e_speed_camera_cap
 from openpilot.selfdrive.navdy.navigation import NavigationReader
 from openpilot.selfdrive.navdy.policy import read_navigation_pair
+from openpilot.selfdrive.carrot.atc_highway import TYPES as HIGHWAY_TYPES, HighwayAtc
 from openpilot.selfdrive.carrot.lane_index import LaneIndexEstimator, fill_lane_estimate
+from openpilot.selfdrive.carrot.road_view import road_view
 from openpilot.selfdrive.navigation.provenance import RoutePublication
 
 NAVI_SOURCE_NETWORK = 0
@@ -136,7 +138,10 @@ class CarrotServ:
     self.configured_navi_source = configured   # carrot_man main() tells the Navdy bridge (navdy/policy.py)
     self.navi_source = NAVI_SOURCE_NAVDY if configured == NAVI_SOURCE_BLUETOOTH else configured
     self.navdy_navigation = NavigationReader()
-    self.lane_estimator = LaneIndexEstimator()  # log-only current-lane estimate
+    self.lane_estimator = LaneIndexEstimator()  # current-lane estimate, for logs and AutoTurnControl 4
+    self.lane_estimate = None
+    self.highway_atc = HighwayAtc()
+    self.highway_atc_failed = False
     self.model_routes = RoutePublication()
     self.model_guidance_current = self.model_guidance_next = None
 
@@ -1632,16 +1637,43 @@ class CarrotServ:
     if not next_changed:
       self.xDistToTurnNext = old_next_dist
 
+  def _highway_atc_type(self, sm, CS, v_ego):
+    """AutoTurnControl 4: the side to change lanes to next for the route on a motorway (atc_highway.py), else "none"."""
+    if CS is None:
+      return "none"
+    try:
+      now, navdy = time.monotonic(), self.accepts_navigation(NAVI_SOURCE_NAVDY)
+      active = self.carrot_navi_active and self.carrot_navi_has_control if navdy else self.external_navigation_active
+      model = sm['modelV2']
+      changing = 0
+      if str(model.meta.laneChangeState) in ("laneChangeStarting", "laneChangeFinishing"):
+        changing = {"left": -1, "right": 1}.get(str(model.meta.laneChangeDirection), 0)
+      view = road_view(sm['roadMarks'] if sm.seen['roadMarks'] else None, model.timestampEof)
+      side = self.highway_atc.update(
+        now, v_ego, active and self._current_highway_time(time.monotonic_ns()) > 0, self.xTurnInfo, self.xDistToTurn,
+        self.navdy_navigation.lane() if navdy else None,
+        # (what navigation and the radar's road edge make of it counts the shoulder as a lane)
+        self.lane_estimate.lane_from_left if self.lane_estimate and self.lane_estimate.left_source == 'camera' else 0,
+        view, view.lines if view is not None else (-1, -1), changing)
+      return HIGHWAY_TYPES[side]
+    except Exception:
+      if not self.highway_atc_failed:
+        self.highway_atc_failed = True
+        traceback.print_exc()
+      self.highway_atc.reset()
+      return "none"
+
   def _publish_lane_estimate(self, carrot_man, CS, navdy_selected):
-    """Log-only current-lane estimate (lane_index.py). A failure disables it for this run, never the publish."""
+    """Current-lane estimate (lane_index.py), for logs and AutoTurnControl 4. A failure disables it for this run, never the publish."""
     if self.lane_estimator is None:
       return
     try:
       navi = self.navdy_navigation.lane() if navdy_selected else None
-      fill_lane_estimate(carrot_man.laneEstimate, self.lane_estimator.update(time.monotonic(), CS, navi))
+      self.lane_estimate = self.lane_estimator.update(time.monotonic(), CS, navi)
+      fill_lane_estimate(carrot_man.laneEstimate, self.lane_estimate)
     except Exception:
       # Stop first, publish an empty estimate rather than a half-written one; neither step nor the report may raise.
-      self.lane_estimator = None
+      self.lane_estimator = self.lane_estimate = None
       try:
         carrot_man.init('laneEstimate')
       except Exception:
@@ -2041,7 +2073,7 @@ class CarrotServ:
       atc_desired = atc_desired_next = 250
 
     if self.autoTurnControl not in [1,2]:    # auto turn control
-      self.atcType = "none"
+      self.atcType = self._highway_atc_type(sm, CS, v_ego) if self.autoTurnControl == 4 else "none"
 
 
     rear_camera_holding = rear_camera_speed < 250 and rear_camera_speed <= sdi_speed

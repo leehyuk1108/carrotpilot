@@ -1,6 +1,6 @@
 """Who drives in the lane right beside us, seen through the front doors' windows in the driver camera's recording
 (selfdrive/carrot/road_marks/windows.py): for a car whose blind spots nobody watches, and beside our doors, where no radar and no other
-camera looks. Drawing only.
+camera looks. For drawing, and for AutoTurnControl 4 to wait while somebody is there (selfdrive/carrot/road_view.py).
 
 A program of its own beside hud_marks.py, which tells it how fast we are, reads what it has found (run/sides) and goes on without it when
 it has failed. While run/sides-ready is there, the comma is asked for the pictures (RoadMarks.driverCamera). They stay in this program's

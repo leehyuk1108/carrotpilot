@@ -225,7 +225,9 @@ def test_two_looks_of_one_moment_change_nothing():
 def test_what_goes_out_says_how_fast_the_ground_goes():
   """The finder's metre is not quite that of the wheels; marks and ground would drift apart on a screen that takes theirs."""
   marks = SimpleNamespace(speed=20., scale=.9, turn=.1, plan=None, signal=0,
-                          road=SimpleNamespace(count=3, index=1), tidy=SimpleNamespace(tell=lambda marks: {'lines': []}),
+                          road=SimpleNamespace(count=3, index=1), tidy=SimpleNamespace(tell=lambda marks: {'lines': [], 'laneWidth': 3.4}),
+                          time=1., colors=SimpleNamespace(tell=lambda now, width: ([], [False, True])),
                           calm=lambda told, marks, along: told)
   said = RoadMarks.message(marks)
   assert said['speed'] == pytest.approx(18.) and said['yawRate'] == .1 and said['laneCount'] == 3
+  assert (said['guides'], said['leftPosts'], said['rightPosts']) == ([], False, True)

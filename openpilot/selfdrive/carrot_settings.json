@@ -3487,18 +3487,18 @@
       "group": "조향일반",
       "name": "AutoTurnControl",
       "title": "ATC: AutoTurnControl(0)",
-      "descr": "내비 안내(갈림길, 교차로 회전)에 맞춰 차가 스스로 차로를 옮기거나 속도를 줄이는 기능(ATC)입니다. 내비 안내가 들어올 때만 동작합니다.\n0: 사용 안 함\n1: 회전·갈림길 쪽으로 방향지시등을 켜고 차로 변경\n2: 차로 변경 + 감속\n3: 감속만\n왼쪽으로 옮기는 차로 변경은 운전자가 핸들을 살짝 돌려야 시작합니다.",
+      "descr": "내비 안내(갈림길, 교차로 회전)에 맞춰 차가 스스로 차로를 옮기거나 속도를 줄이는 기능(ATC)입니다. 내비 안내가 들어올 때만 동작합니다.\n0: 사용 안 함\n1: 회전·갈림길 쪽으로 방향지시등을 켜고 차로 변경\n2: 차로 변경 + 감속\n3: 감속만\n4: 고속도로 차로 변경(젯슨 필요). 고속도로·도시고속도로·자동차전용도로에서만 진출·분기·합류에 맞춰 한 차로씩 스스로 옮깁니다. 깜빡이를 2초 먼저 켜고, 옆에 차가 있으면 기다립니다. 선은 젯슨이 본 것만 믿으며 점선일 때만 넘습니다. 핸들을 밀지 않아도 시작하니 손을 핸들에 두고 주변을 직접 확인하세요. 감속은 하지 않습니다.\n1·2에서 왼쪽으로 옮기는 차로 변경은 운전자가 핸들을 살짝 돌려야 시작합니다.",
       "egroup": "LATSET",
       "etitle": "ATC: AutoTurnControl",
-      "edescr": "Auto Turn Control (ATC): follows navigation guidance (forks, turns at intersections) to change lanes or slow down by itself. Works only while navigation guidance is coming in.\n0: Off\n1: Signal and change lanes toward the turn or fork\n2: Lane change + slow down\n3: Slow down only\nA lane change to the left starts only after the driver turns the wheel slightly.",
+      "edescr": "Auto Turn Control (ATC): follows navigation guidance (forks, turns at intersections) to change lanes or slow down by itself. Works only while navigation guidance is coming in.\n0: Off\n1: Signal and change lanes toward the turn or fork\n2: Lane change + slow down\n3: Slow down only\n4: Motorway lane changes (needs a Jetson). Only on motorways, urban expressways and roads for motor vehicles: one lane at a time for the route's exits, forks and merges. It signals for 2 s first and waits while a car is beside you. It trusts only the lines the Jetson has seen, and crosses dashed ones alone. It starts without a push on the wheel, so keep your hands on it and look for yourself. It does not slow down.\nWith 1 and 2 a lane change to the left starts only after the driver turns the wheel slightly.",
       "cgroup": "转向设置",
       "ctitle": "ATC: 自动转向控制",
-      "cdescr": "自动转向控制(ATC)：按导航提示（岔路、路口转弯）自动变道或减速。只有收到导航提示时才工作。\n0: 不使用\n1: 向转弯或岔路一侧打转向灯并变道\n2: 变道 + 减速\n3: 只减速\n向左变道要驾驶员轻轻转动方向盘后才会开始。",
+      "cdescr": "自动转向控制(ATC)：按导航提示（岔路、路口转弯）自动变道或减速。只有收到导航提示时才工作。\n0: 不使用\n1: 向转弯或岔路一侧打转向灯并变道\n2: 变道 + 减速\n3: 只减速\n4: 高速变道（需要 Jetson）。仅在高速公路、城市快速路和汽车专用路上，按路线的出口、岔路和汇入逐条自动变道。先打 2 秒转向灯，旁边有车时等待。只相信 Jetson 看到的车道线，只跨越虚线。不推方向盘也会开始，请手扶方向盘并自行确认周围。不减速。\n1 和 2 中向左变道要驾驶员轻轻转动方向盘后才会开始。",
       "min": 0,
-      "max": 3,
+      "max": 4,
       "default": 0,
       "unit": 1,
-      "options": {"ko": ["0 끔", "1 차로 변경", "2 차로 변경 + 감속", "3 감속만"], "en": ["0 Off", "1 Lane change", "2 Lane change + slow down", "3 Slow down only"], "zh": ["0 关闭", "1 变道", "2 变道 + 减速", "3 仅减速"]}
+      "options": {"ko": ["0 끔", "1 차로 변경", "2 차로 변경 + 감속", "3 감속만", "4 고속도로 차로 변경"], "en": ["0 Off", "1 Lane change", "2 Lane change + slow down", "3 Slow down only", "4 Motorway lane changes"], "zh": ["0 关闭", "1 变道", "2 变道 + 减速", "3 仅减速", "4 高速变道"]}
     },
     {
       "group": "조향일반",

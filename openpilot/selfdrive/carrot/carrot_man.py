@@ -309,7 +309,7 @@ class CarrotMan:
     self.gps_location_service = get_gps_location_service(self.params)
     self.sm = messaging.SubMaster([
       'deviceState', 'carState', 'controlsState', 'radarState', 'longitudinalPlan', 'modelV2',
-      'selfdriveState', 'carControl', self.gps_location_service, 'carrotNavi',
+      'selfdriveState', 'carControl', self.gps_location_service, 'carrotNavi', 'roadMarks',
     ])
     self.pm = messaging.PubMaster(['carrotMan', "navRoute", "navInstructionCarrot"])
 

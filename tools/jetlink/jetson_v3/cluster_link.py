@@ -175,7 +175,8 @@ class Vehicle(hud.SnapshotBuilder):
     preview = self.screens.read_preview(self.params, onroad=onroad)
     record['params']['ClusterScreenPreview'] = base64.b64encode(str(preview).encode()).decode()
     link = jetlinkd()
-    marks = hud_marks.wanted(onroad, self.params.get_int('ClusterHudDisplayMode'), self.connected)
+    marks = hud_marks.wanted(onroad, self.params.get_int('ClusterHudDisplayMode'), self.connected,
+                             self.params.get_int('AutoTurnControl'))
     record.update(door=self.screens.read_door(), saved=self.snapshot, readings=self.offroad(),
                   errand=link.get('errand') is True, driver=link.get('driver') is True,
                   road_marks=marks, junctions=self.junctions(marks), gm_camera=self.gm_camera(onroad),

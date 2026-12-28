@@ -261,7 +261,7 @@ v10-nui 브랜치는 경고 문구·크기·소리(selfdrived 이벤트)와 화�
 |  | 중앙 보정 | `PathOffset`, `CameraYawTrimDeg`, `ClampEnable`, `ClampMinDistLane`, `ClampMinDistEdge`, `ClampSteerGain`, `ClampSteerAlert` | 경로의 좌우 위치, 카메라 YAW 미세 보정, 차선·도로경계 최소거리 클램프(레인모드·레인리스) |
 |  | 레인모드 | `UseLaneLineSpeed`, `UseLaneLineCurveSpeed`, `AdjustLaneOffset` | 차선을 따라가기 시작하는 속도와 차선 기준 옵셋 |
 | 차로 변경·자동 턴 | [차로 변경](lane-change.md) | `LaneChangeNeedTorque`, `LaneChangeDelay`, `LaneChangeMinSpeed`, `LaneLineCheck`, `LaneChangeBsd`, `LaneChangeBsmAbort`, `LaneChangeFastCarWarn`, `TraversePassNudge`, `BlinkerLatchedTurn`, `LaneChangeLeverWait` | 차로 변경 진입 조건, OBD 연결과 내비의 고속도로·도시고속도로·자동차전용도로 확인이 필요한 트래버스 반자동 추월·복귀, 뒤 빠른 차 경고 |
-|  | 자동 턴 (ATC) | `AutoTurnControl`, `AutoTurnControlSpeedTurn`, `AutoTurnControlTurnEnd`, `AutoTurnMapChange` | 내비 안내에 맞춘 자동 턴의 종류, 속도와 시점(`AutoTurnMapChange`는 지금 쓰이지 않음) |
+|  | 자동 턴 (ATC) | `AutoTurnControl`, `AutoTurnControlSpeedTurn`, `AutoTurnControlTurnEnd`, `AutoTurnMapChange` | 내비 안내에 맞춘 자동 턴의 종류, 속도와 시점. `AutoTurnControl` 4는 [고속도로 차로 변경](lane-change.md)(젯슨 필요)(`AutoTurnMapChange`는 지금 쓰이지 않음) |
 | 조향 고급 튜닝 | 토크 계수 | `NNFF`, `ChevroletSteerFF`, `LateralTorqueCustom`, `LateralTorqueAccelFactor`, `LateralTorqueFriction`, `LateralTorqueKpV`, `LateralTorqueKiV`, `LateralTorqueKf`, `LateralTorqueKd` | NNFF(토크 조향의 신경망 피드포워드), 쉐보레 앞먹임과 커스텀 토크 제어 계수 |
 |  | 조향 제한 | `CustomSteerMax`, `CustomSteerDeltaUp`, `CustomSteerDeltaDown`, `CustomSteerDeltaUpLC`, `CustomSteerDeltaDownLC` | 최대 조향 토크와 토크 변화율 제한 |
 |  | 조향 계획 (LatMPC) | `LatMpcPathCost`, `LatMpcMotionCost`, `LatMpcAccelCost`, `LatMpcJerkCost`, `LatMpcSteeringRateCost`, `LatMpcInputOffset` | 조향 경로를 계산하는 MPC 가중치 |

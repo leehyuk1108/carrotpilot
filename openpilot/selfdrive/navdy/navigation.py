@@ -393,7 +393,7 @@ class FeedbackTracker:
 
   def lane(self, now):
     """Navi lane guidance (TMAP or Naver) from Navdy's laneFeedback (NaviLaneState), or None: link or lanes not fresh,
-    guidance not active, or no lane export. Log-only (carrotMan.laneEstimate)."""
+    guidance not active, or no lane export. For carrotMan.laneEstimate and AutoTurnControl 4 (carrot/atc_highway.py)."""
     if not 0 <= now - self.received_at < LINK_TTL or self.lanes is None:
       return None
     _, _, lanes, captured, deadline = self.lanes

@@ -49,8 +49,8 @@ def read_turn_status(now, path=OBD_STATUS):
 
 
 class WebLaneRequest:
-  def __init__(self, clock=time.monotonic, status=read_turn_status):
-    self.clock, self.status = clock, status
+  def __init__(self, clock=time.monotonic, status=read_turn_status, wait=WEB_LANE_REQUEST_S, name="web lane change"):
+    self.clock, self.status, self.wait, self.name = clock, status, wait, name
     self.reset()
 
   def reset(self):
@@ -59,22 +59,23 @@ class WebLaneRequest:
     self.confirmed = False
     self.ready = False    # this frame: the lamp is seen flashing that side with the BCM's answer (a start may follow)
     self.lamp_lost = None
+    self.before = None    # the side another request had the dongle flash when this one took over from it
     self.why = ""
 
   @property
   def active(self):
     return self.side != BLINKER_NONE
 
-  def take(self, action, delay):
+  def take(self, action, delay, before=BLINKER_NONE):
     t = self.clock()
     self.side = BLINKER_LEFT if action == "laneLeft" else BLINKER_RIGHT
-    self.taken, self.deadline = t, t + WEB_LANE_REQUEST_S + max(0.0, float(delay))
-    self.confirmed, self.ready, self.lamp_lost, self.why = False, False, None, ""
-    cloudlog.info(f"desire_helper: web lane change {_NAMES[self.side]} asked")
+    self.taken, self.deadline = t, t + self.wait + max(0.0, float(delay))
+    self.confirmed, self.ready, self.lamp_lost, self.before, self.why = False, False, None, _NAMES.get(before), ""
+    cloudlog.info(f"desire_helper: {self.name} {_NAMES[self.side]} asked")
 
   def drop(self, why):
     if self.active:
-      cloudlog.info(f"desire_helper: web lane change {_NAMES[self.side]} ended ({why})")
+      cloudlog.info(f"desire_helper: {self.name} {_NAMES[self.side]} ended ({why})")
     self.reset()
 
   def update(self):
@@ -89,7 +90,7 @@ class WebLaneRequest:
       if s.get("connected") is not True or s.get("error") != "":
         return self._end("the dongle is not ready")
       turn = s.get("turn")
-      if turn not in (None, name):
+      if turn not in (None, name) and (self.confirmed or turn != self.before):
         return self._end(f"the dongle flashes {turn}")
       answered = turn == name and s.get("turn_ack") == name
       if not self.confirmed:
@@ -102,7 +103,7 @@ class WebLaneRequest:
         if type(ack) not in (int, float) or not math.isfinite(ack) or not self.taken <= ack <= now:
           return True
         self.confirmed = True
-        cloudlog.info(f"desire_helper: web lane change {name} confirmed by the dongle {now - self.taken:.2f} s after it")
+        cloudlog.info(f"desire_helper: {self.name} {name} confirmed by the dongle {now - self.taken:.2f} s after it")
       elif turn == name and not answered:
         return self._end("the BCM refused a turn-on")
       if answered:

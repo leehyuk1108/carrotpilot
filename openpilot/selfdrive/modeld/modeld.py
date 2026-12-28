@@ -23,6 +23,7 @@ from openpilot.common.transformations.camera import DEVICE_CAMERAS
 from openpilot.system.camerad.cameras.nv12_info import get_nv12_info
 from openpilot.common.transformations.model import get_warp_matrix
 from openpilot.selfdrive.car.stock_lane_markings import stock_lane_sample_fresh
+from openpilot.selfdrive.carrot.road_view import road_view
 from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper
 from openpilot.selfdrive.controls.lib.desire_lib.pass_nudge import PassNudge
 from openpilot.selfdrive.controls.lib.drive_helpers import get_accel_from_plan, smooth_value, get_curvature_from_plan
@@ -663,7 +664,7 @@ def main(demo=False):
   # messaging
   pm = PubMaster(["modelV2", "drivingModelData", "cameraOdometry"])
   sm = SubMaster(["deviceState", "carState", "roadCameraState", "liveCalibration", "driverMonitoringState", "carControl", "selfdriveState", "liveDelay", "carrotMan", "radarState",
-                  "onroadEvents"])
+                  "onroadEvents", "roadMarks"])
 
   publish_state = PublishState()
   from openpilot.selfdrive.navigation.map_client import MapInput
@@ -925,7 +926,9 @@ def main(demo=False):
       if DH.pass_nudge is not None:
         DH.pass_nudge.model_valid = model_output_valid and not vipc_dropped_frames
       DH.update(car_state, modelv2_send.modelV2, sm['carControl'].latActive, lane_change_prob,
-                sm['carrotMan'], sm['radarState'], stock_sample_fresh=stock_sample_fresh)
+                sm['carrotMan'], sm['radarState'], stock_sample_fresh=stock_sample_fresh,
+                carrot_fresh=sm.seen['carrotMan'] and time.monotonic() - sm.recv_time['carrotMan'] < .5,
+                road_view=road_view(sm['roadMarks'] if sm.seen['roadMarks'] else None, meta_main.timestamp_eof))
       if DH.bsm_aborted:
         # the model's next run must not see the lane-change pulse, or it keeps changing lanes (the desire is a pulse)
         try:
@@ -946,6 +949,9 @@ def main(demo=False):
         DH.pass_nudge.write_meta(modelv2_send.modelV2.meta)
       modelv2_send.modelV2.meta.leverTurn = DH.lever_turn
       modelv2_send.modelV2.meta.laneChangeBsmAbort = DH.bsm_abort_alert
+      modelv2_send.modelV2.meta.autoLaneChange = DH.auto_change
+      modelv2_send.modelV2.meta.autoLaneChangeWaits = DH.auto_change_waits
+      modelv2_send.modelV2.meta.autoLaneChangePosts = DH.posts_ahead or DH.bsm_abort_posts and DH.bsm_abort_alert != log.LaneChangeDirection.none
       drivingdata_send.drivingModelData.meta.laneChangeState = DH.lane_change_state
       drivingdata_send.drivingModelData.meta.laneChangeDirection = DH.lane_change_direction
 

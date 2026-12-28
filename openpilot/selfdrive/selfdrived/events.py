@@ -362,6 +362,15 @@ def lane_change_fast_car_alert(CP: car.CarParams, CS: car.CarState, sm: messagin
     Priority.MID, VisualAlert.none, AudibleAlert.warningSoft, .5)
 
 
+def auto_lane_change_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int, personality) -> Alert:
+  side = "왼쪽" if str(sm['modelV2'].meta.autoLaneChange) == "left" else "오른쪽"
+  return Alert(
+    "차선변경합니다",
+    f"{side} 차로로 옮겨요",
+    AlertStatus.normal, AlertSize.mid,
+    Priority.LOW, VisualAlert.none, AudibleAlert.none, .2)   # its sound: audioLaneChange, once
+
+
 def below_steer_speed_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int, personality) -> Alert:
   return Alert(
     tr("Steer Assist Unavailable Below {speed}").format(speed=get_display_speed(CP.minSteerSpeed, metric)),
@@ -905,6 +914,33 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
       "사각지대에 차가 있어 원래 차로로 돌아가요",
       AlertStatus.userPrompt, AlertSize.mid,
       Priority.MID, VisualAlert.none, AudibleAlert.bsdWarning, .3),
+  },
+
+  # AutoTurnControl 4 (desire_lib/highway_lane.py): the lamp flashes, the change comes next, or waits for a car on that side.
+  EventName.autoLaneChange: {
+    ET.WARNING: auto_lane_change_alert,
+  },
+  EventName.autoLaneChangeWaiting: {
+    ET.WARNING: Alert(
+      "차선변경 대기중입니다",
+      "측면에 차량이 사라지면 차선변경합니다",
+      AlertStatus.userPrompt, AlertSize.mid,
+      Priority.LOW, VisualAlert.none, AudibleAlert.prompt, .2),
+  },
+
+  EventName.autoLaneChangePosts: {
+    ET.PERMANENT: Alert(
+      "차로 변경 취소",
+      "차선에 봉이 서 있어 원래 차로로 돌아가요",
+      AlertStatus.userPrompt, AlertSize.mid,
+      Priority.MID, VisualAlert.none, AudibleAlert.prompt, .3),
+  },
+  EventName.autoLaneChangePostsAhead: {
+    ET.PERMANENT: Alert(
+      "핸들을 잡으세요",
+      "옮기는 차선에 봉이 서 있어요",
+      AlertStatus.critical, AlertSize.mid,
+      Priority.HIGH, VisualAlert.steerRequired, AudibleAlert.warningImmediate, .5),
   },
 
   EventName.laneChange: {
