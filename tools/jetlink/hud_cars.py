@@ -230,15 +230,17 @@ class Rest:
   ONE_GO = .0012   # s without another time: that was all
   LEAST_WORK = .008  # s from a picture until it can be done with it
   EVERY, NEAR = .05, .008  # s from one picture to the next, and how unevenly it is done with them
+  HALF = .0105     # s that a half takes at most, and until it is seen that it can begin
   LONGEST = .1     # s until we look all the same: a driving model that is at work is done in less
   COUNTED = .12    # s in which a thread must have been woken up
   LEAST = 6        # times: a driving model is at work, and this one serves it
-  AGAIN = 5.       # s until its program is searched for once more
+  AGAIN = 1.       # s until its program is searched for once more
 
   def __init__(self, proc='/proc'):
     self.proc, self.server, self.before, self.retry = Path(proc), None, {}, 0.
     self.thread, self.counted = None, -math.inf  # who serves a driving model, and when that was looked up
-    self.last = -math.inf  # when it was last done with a picture
+    self.last = self.came = -math.inf  # when it was last done with a picture, and when one last came in
+    self.slow = False  # whether it was done with that one too late for a half before the next one
 
   def _find(self):
     for path in self.proc.iterdir():
@@ -253,12 +255,18 @@ class Rest:
   def _woken(self):
     """{thread: how often it has been woken up so far}"""
     for _ in range(2):
+      counts = {}
       try:
-        if self.server is not None:
-          return {path: int((path / 'schedstat').read_text().split()[2]) for path in self.server.iterdir()}
-      except (OSError, ValueError, IndexError):
-        self.server, self.retry = None, 0.  # it has been started anew
-      self.before = {}
+        for path in self.server.iterdir() if self.server is not None else ():
+          try:
+            counts[path] = int((path / 'schedstat').read_text().split()[2])
+          except (OSError, ValueError, IndexError):  # this thread has just ended
+            pass
+      except OSError:  # all of it has
+        pass
+      if counts:
+        return counts
+      self.server = None
       if time.monotonic() < self.retry:
         break
       self.retry = time.monotonic() + self.AGAIN
@@ -270,12 +278,12 @@ class Rest:
 
   def wait(self):
     """returns as soon as the driving model is done with a picture, and at once if none is at work"""
-    if not self.before:
-      self.before = self._woken()
-      if self.before:
-        time.sleep(self.COUNTED)
     if time.monotonic() - self.counted > self.COUNTED:
-      before, self.before, self.counted = self.before, self._woken(), time.monotonic()
+      before, self.before = self.before, self._woken()
+      if self.before and not before.keys() & self.before.keys():  # its program has just been started, or we have
+        time.sleep(self.COUNTED)
+        before, self.before = self.before, self._woken()
+      self.counted = time.monotonic()
       often = {path: count - before[path] for path, count in self.before.items() if path in before}
       busiest = max(often, key=often.get, default=None)
       self.thread = busiest if busiest and often[busiest] >= self.LEAST else None
@@ -289,6 +297,7 @@ class Rest:
     with open(thread / 'schedstat', 'rb', buffering=0) as file:
       last, end = int(os.pread(file.fileno(), 64, 0).split()[2]), time.monotonic() + self.LONGEST
       woken, since, came = 0, 0., None  # came: when a picture has while we wait
+      late = False
       while (now := time.monotonic()) < end:
         count = int(os.pread(file.fileno(), 64, 0).split()[2])
         if count != last:
@@ -296,16 +305,21 @@ class Rest:
           woken, latest, last = woken + count - last, now, count
         elif woken and now - latest > self.ONE_GO:
           if woken >= self.MANY:
-            came = latest
+            came = self.came = latest
           elif since - came > self.LEAST_WORK if came is not None else self._due(since):
-            self.last = since
-            return
+            self.last, was = since, self.slow
+            if since - self.came < 1:  # else it is as it was: a slow one's pictures come in while we are at work
+              self.slow = (since - self.came) % self.EVERY > self.EVERY - self.HALF - was * .004
+            if was or late or not self.slow:  # one that always takes so long leaves no better time
+              return
+            late, came, end = True, now, now + self.LONGEST  # the next picture would find us at work
           woken = 0  # or the first part of a picture, whose others are late
         time.sleep(.0005)
 
   def _due(self, at):
-    """whether it should be done with one about then, by when it was with one of the last"""
-    return at - self.last < 1 and abs((at - self.last + self.EVERY / 2) % self.EVERY - self.EVERY / 2) < self.NEAR
+    """whether it should be done with one about then, by when it was with one of the last. The next picture comes in soon after a slow one."""
+    off = abs((at - self.last + self.EVERY / 2) % self.EVERY - self.EVERY / 2)
+    return at - self.last < 1 and off < self.NEAR - self.slow * .004
 
 
 def serve(memory, out):
@@ -355,10 +369,10 @@ def serve(memory, out):
 
   def look():
     host['yuv'][0] = shared
-    good(cuda.cudaMemcpyAsync(there['yuv'], host['yuv'].ctypes.data, host['yuv'].nbytes, cuda.cudaMemcpyKind.cudaMemcpyHostToDevice, stream))
-    good(cuda.cudaStreamSynchronize(stream))
     for context in contexts:  # one half fits into what the driving model leaves free of 50 ms on an Orin Nano too
       rest.wait()
+      if context is contexts[0]:
+        good(cuda.cudaMemcpyAsync(there['yuv'], host['yuv'].ctypes.data, host['yuv'].nbytes, cuda.cudaMemcpyKind.cudaMemcpyHostToDevice, stream))
       if not context.execute_async_v3(int(stream)):
         raise RuntimeError('It cannot look')
       good(cuda.cudaStreamSynchronize(stream))

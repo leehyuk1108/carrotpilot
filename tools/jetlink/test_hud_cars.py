@@ -247,7 +247,8 @@ class Jetson:
   def woken(self):
     """how often so far: the first thread never, the one that serves the driving model, and one that tells of the temperature"""
     rounds, at = divmod(self.now - 1000., .05)
-    served = rounds * (27 if self.twice else 26) + self.parts(rounds, at) + (at >= self.busy) + (self.twice and at >= self.busy + .0017)
+    busy = self.busy(rounds) if callable(self.busy) else self.busy
+    served = rounds * (27 if self.twice else 26) + self.parts(rounds, at) + (at >= busy) + (self.twice and at >= busy + .0017)
     return {self.pid: 5, '7': 900 + int(served) * self.runs, '8': 70 + int((self.now - 1000. + .004) / .09)}
 
   def sleep(self, seconds):
@@ -283,7 +284,8 @@ def test_it_looks_once_the_driving_model_is_done_with_a_picture(jetson, busy, tw
   rest = H.Rest(jetson.proc)
   looks = [jetson.look(rest) for _ in range(300)]
   assert all(.001 < after < .0045 for _, after in looks)            # from the first one on
-  assert max(waited for waited, _ in looks[1:]) < .056              # and no longer than one more picture
+  waited = [waited for waited, _ in looks[1:]]
+  assert max(waited) < .106 and sum(one > .056 for one in waited) < (busy > .038) + 1  # and hardly ever longer than one more picture
 
 
 @pytest.mark.parametrize('parts', [lambda n, at: 2 * (at >= .0) + 23 * (at >= .003), lambda n, at: 24 * (at >= .0) + (at >= .002),
@@ -327,6 +329,41 @@ def test_it_follows_the_driving_models_program_when_that_starts_anew(jetson):
   assert all(after > 0 for _, after in [jetson.look(rest) for _ in range(20)])
 
 
+def test_it_waits_again_within_a_second_of_the_programs_return(jetson):
+  jetson.start()
+  rest = H.Rest(jetson.proc)
+  for n in range(12):
+    for _ in range(5):
+      jetson.look(rest)
+    jetson.stop()
+    for _ in range(3 + n):                                           # looked for and not found, at any time before it is there
+      jetson.look(rest)
+    jetson.start(str(5000 + n))
+    back, looks = jetson.now, []
+    while jetson.now < back + 3:
+      came = jetson.now
+      looks.append((came - back, jetson.look(rest)[1]))
+    assert all(.001 < after < .0045 for came, after in looks if came > H.Rest.AGAIN)
+
+
+def test_a_half_that_would_reach_into_the_next_picture_waits_for_that_ones_end(jetson):
+  jetson.start()
+  rest, ends = H.Rest(jetson.proc), []
+  jetson.busy = lambda picture: .031 if picture % 7 else .043        # it takes long now and then
+  for _ in range(300):
+    rest.wait()
+    ends.append((jetson.now - 1000.) % .05 + .009)
+    jetson.sleep(.009 + float(jetson.rng.uniform(0, .05)))
+  assert max(ends[1:]) < .05
+  jetson.busy = .043                                                 # and always: to wait would be of no use
+  looks = [jetson.look(rest, .009) for _ in range(1000)][1:]
+  assert max(waited for waited, _ in looks) < .056 and all(.001 < after < .0045 for _, after in looks)  # nor is a picture's end taken for it
+  jetson.busy = .031                                                 # and no more
+  for _ in range(20):
+    jetson.look(rest, .009)
+  assert not rest.slow
+
+
 def test_a_driving_model_that_stops_amid_a_picture_holds_nobody_up_for_long(jetson):
   jetson.start()
   rest = H.Rest(jetson.proc)
@@ -342,11 +379,21 @@ def test_it_goes_on_without_what_it_cannot_read(jetson, tmp_path):
   jetson.start()
   rest = H.Rest(jetson.proc)
   jetson.look(rest)
-  jetson.told = jetson.woken()                                       # nothing is written any more
+  told = jetson.told = jetson.woken()
+  jetson.woken = lambda: told                                        # nothing is written any more
   for thread in ('7', '8', jetson.pid):
     (jetson.proc / jetson.pid / 'task' / thread / 'schedstat').write_text('')
-  assert all(jetson.look(rest)[0] < .001 for _ in range(5))
+  searched, find = [], rest._find
+  rest._find = lambda: searched.append(jetson.now) or find()
+  assert all(jetson.look(rest)[0] < .001 for _ in range(20)) and len(searched) < 6
   assert jetson.look(H.Rest(tmp_path / 'none'))[0] < .001            # a Mac
+
+
+def test_a_thread_that_cannot_be_read_does_not_hide_the_others(jetson):
+  jetson.start()
+  (jetson.proc / jetson.pid / 'task' / '9').mkdir()
+  rest = H.Rest(jetson.proc)
+  assert all(.001 < after < .0045 for _, after in [jetson.look(rest) for _ in range(50)])
 
 
 def test_it_does_not_take_the_memory_a_driving_model_is_built_with(monkeypatch, tmp_path):
