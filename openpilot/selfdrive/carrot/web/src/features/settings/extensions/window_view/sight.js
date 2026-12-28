@@ -41,6 +41,7 @@ export function sightOf(corners, size, lens) {
   return Object.freeze({ turn, left: (left + right - wide) / 2, top: (top + bottom - high) / 2, wide, high, aspect: wide / high });
 }
 
+const NO_SIDE = 0.0025;   // of the card's width, as in cluster/cluster_window.py
 /** The four sides of the glass on a card of width x height px: how far a point is within each is a * x + b * y + c */
 export function glassOf(corners, size, lens, sight, width, height) {
   const [cos, sin] = [Math.cos(sight.turn), Math.sin(sight.turn)];
@@ -49,13 +50,13 @@ export function glassOf(corners, size, lens, sight, width, height) {
     const far = Math.max(0.05, ahead * cos + right * sin);
     return [(((right * cos - ahead * sin) / far - sight.left) / sight.wide) * width, ((down / far - sight.top) / sight.high) * height];
   });
-  const middle = [0, 1].map((n) => points.reduce((sum, point) => sum + point[n], 0) / points.length);
+  const middle = [0, 1].map((n) => points.reduce((sum, point) => sum + point[n], 0) / points.length), near = width * NO_SIDE;
   return points.map(([x0, y0], n) => {
     const [x1, y1] = points[(n + 1) % points.length];
     const [a, b] = [y0 - y1, x1 - x0];
     const c = -(a * x0 + b * y0);
     const long = Math.hypot(a, b), inside = a * middle[0] + b * middle[1] + c;
-    if (long < 1 || Math.abs(inside) < long) return [0, 0, 1e4];     // two corners in one place, or it goes through the middle: no side
+    if (long < near || Math.abs(inside) < near * long) return [0, 0, 1e4];     // two corners in one place, or it goes through the middle: no side
     return [a, b, c].map((value) => value / (inside < 0 ? -long : long));
   });
 }

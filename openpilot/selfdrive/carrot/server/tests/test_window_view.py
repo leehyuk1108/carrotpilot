@@ -131,7 +131,7 @@ def test_a_picture_that_never_comes_is_given_up_and_the_camera_goes_off(feature,
   monkeypatch.setattr(feature.api, "PHOTO", tmp_path / "photo.py")
   monkeypatch.setattr(feature.api, "PHOTO_S", 1.0)
   (status, _, _), = feature.call(("POST", "/api/window_view/photo"))
-  assert status == 503 and off.exists() and not feature.params.puts
+  assert status == 503 and off.exists()
 
 
 @pytest.mark.parametrize("viewed", [False, True])
@@ -189,11 +189,35 @@ def clock():
   return {"clock": read, "sleep": sleep}
 
 
-@pytest.mark.parametrize("values, switched", [({}, True), ({"IsOnroad": True}, False), ({P.VIEW: True}, False)])
-def test_the_camera_is_left_as_it_was(values, switched):
+def test_the_program_is_told_whether_the_view_was_on(feature, monkeypatch, tmp_path):
+  """Only one of the two asks: they found it differently when the driver just then closed it, and it was left on (Codex, 2026-12-28)"""
+  (tmp_path / "photo.py").write_text("import json, sys\nprint(json.dumps({'size': [len(sys.argv), 1]}))\n")
+  monkeypatch.setattr(feature.api, "PHOTO", tmp_path / "photo.py")
+  for viewed, told in ((False, "1x1"), (True, "2x1")):
+    feature.params.values["IsDriverViewEnabled"] = viewed
+    (status, _, headers), = feature.call(("POST", "/api/window_view/photo"))
+    assert status == 200 and headers["X-Camera-Size"] == told and not feature.params.puts
+
+
+@pytest.mark.parametrize("puts", [1, 2])                                 # on, and off again
+def test_the_camera_goes_off_when_the_program_is_ended_while_it_switches_it(puts):
+  params = FakeParams()
+
+  def ended(key, value):
+    FakeParams.put_bool(params, key, value)
+    if len(params.puts) == puts:
+      raise SystemExit(1)                                               # what SIGTERM does
+  params.put_bool = ended
+  with pytest.raises(SystemExit):
+    P.take(params, lambda: Camera(params), **clock())
+  assert params.puts == [(P.VIEW, True), (P.VIEW, False)]
+
+
+@pytest.mark.parametrize("values, viewed, switched", [({}, False, True), ({"IsOnroad": True}, False, False), ({P.VIEW: True}, True, False)])
+def test_the_camera_is_left_as_it_was(values, viewed, switched):
   params = FakeParams(**values)
   camera = Camera(params)
-  y, uv, width, height = P.take(params, lambda: camera, **clock())
+  y, uv, width, height = P.take(params, lambda: camera, viewed=viewed, **clock())
   assert (width, height) == (64, 32) and y.shape == (32, 64) and uv.shape == (16, 64) and int(y.max()) == 90
   assert params.puts == ([(P.VIEW, True), (P.VIEW, False)] if switched else [])
   assert (len(camera.seen) > 5) is switched                             # its light has settled

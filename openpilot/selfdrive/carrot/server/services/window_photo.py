@@ -56,18 +56,19 @@ def grab(client, clock=time.monotonic, sleep=time.sleep, settle: float = SETTLE_
   raise TimeoutError("no picture from the driver camera")
 
 
-def take(params, make_client, ignited=lambda: False, **timing):
+def take(params, make_client, ignited=lambda: False, viewed: bool = False, **timing):
   """The picture, with the camera left as it was. ignited: whether the car is switched on. The drive does not begin while the driver view is on
-  (hardwared's not_driver_view), so it is no use to wait for IsOnroad: it is given up as soon as the car is."""
-  if params.get_bool("IsOnroad") or params.get_bool(VIEW):   # it runs: for the driving, or for the device's own screen
+  (hardwared's not_driver_view), so it is no use to wait for IsOnroad: it is given up as soon as the car is. viewed: the driver view was on
+  before, as the one who started this found it: he switches it off should this be killed, so the two must not find it differently."""
+  if params.get_bool("IsOnroad") or viewed:   # it runs: for the driving, or for the device's own screen
     return grab(make_client(), **{"settle": 0.0, **timing})
 
   def check():                               # begun in the same moment: driver monitoring must not take it for the driver view
     if params.get_bool("IsOnroad") or ignited():
       raise RuntimeError("the drive begins")
   check()
-  params.put_bool(VIEW, True)
-  try:
+  try:                                       # one who ends it does so at any moment
+    params.put_bool(VIEW, True)
     check()
     return grab(make_client(), check=check, **timing)
   finally:
@@ -84,8 +85,9 @@ def main() -> None:
   def ignited() -> bool:                     # as hardwared tells it
     sm.update(0)
     return any(panda.ignitionLine or panda.ignitionCan for panda in sm["pandaStates"])
-  sm.update(300)
-  y, uv, width, height = take(Params(), lambda: VisionIpcClient("camerad", VisionStreamType.VISION_STREAM_DRIVER, True), ignited)
+  sm.update(1000)                            # ten a second come; without any hardwared does not let the drive begin either
+  y, uv, width, height = take(Params(), lambda: VisionIpcClient("camerad", VisionStreamType.VISION_STREAM_DRIVER, True), ignited,
+                              viewed="viewed" in sys.argv[1:])
   picture, gain = jpeg(y, uv, width, height)
   sys.stdout.buffer.write(json.dumps({"size": [width, height], "gain": round(gain, 3)}).encode() + b"\n" + picture)
 

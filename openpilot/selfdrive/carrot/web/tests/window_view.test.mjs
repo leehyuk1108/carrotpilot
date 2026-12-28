@@ -42,6 +42,11 @@ test("the glass and its colours are the panel's", () => {
   for (const flat of [[[0.75, 0.3], [0.75, 0.3], [0.95, 0.6], [0.95, 0.6]], [[0.1, 0.2], [0.3, 0.6], [0.3, 0.6], [0.1, 0.2]]]) {
     assert.deepEqual(glassOf(flat, size, lens, sightOf(flat, size, lens), 400, 300), Array(4).fill([0, 0, 1e4]));
   }
+  for (const more of [0.0017, 0.004, 0.02]) {
+    const thin = [[0.75, 0.3], [0.75 + more, 0.3], [0.95 + more, 0.6], [0.95, 0.6]], sight = sightOf(thin, size, lens);
+    const kinds = [150, 416, 640, 1100].map((wide) => glassOf(thin, size, lens, sight, wide, wide * 0.75).map((side) => side[2] === 1e4).join());
+    assert.equal(new Set(kinds).size, 1, kinds.join(" / "));
+  }
 });
 
 test("the preview takes each point from its place and leaves out the lamp's purple", () => {

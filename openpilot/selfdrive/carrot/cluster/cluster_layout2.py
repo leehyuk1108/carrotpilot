@@ -579,6 +579,7 @@ BSM_BESIDE_TAU_S = 1.2
 BSM_COVER_FORWARD_M = 12.0  # a tracked car in that lane nearer than this is the zone's car: no stand-in
 BSM_TAKEOVER_FORWARD_M = 9.0  # a zone car and a tracked car this far apart are the same car
 BSM_TAKEOVER_LATERAL_M = 2.2
+UNSEEN_VIS = 0.2             # a tracked car that is drawn no stronger than this has not been seen on the panel yet
 BSM_LANE_M = 3.5            # the next lane's centre when no lane line is seen
 ACCEL_TAU_S = 0.2
 ALERT_FADE_IN_S = 0.18
@@ -907,9 +908,10 @@ class Layout2Smoother:
     return sign * width
 
   def _drawn(self, c: CarCandidate) -> bool:
-    """Whether it is one to draw: what the radar says stands still hides nobody whom we see"""
+    """Whether it is one to draw: what the radar says stands still, or has only begun to tell of, hides nobody whom we see"""
     known = self.cars.get(self.alias.get(c.key, c.key))
-    return c.lead or c.seen or (known.moving if known is not None else abs(c.speed_mps) >= MOVING_SHOW_MPS)
+    moving = abs(c.speed_mps) >= (MOVING_HIDE_MPS if known is not None and known.moving else MOVING_SHOW_MPS)
+    return c.lead or (c.seen or moving) and (c.confirmed or known is not None and known.confirmed)
 
   def _bsm_candidates(self, state: ClusterUiState, candidates: list[CarCandidate], dt: float) -> list[CarCandidate]:
     """A stand-in car for each lit blind-spot zone, and for who is seen beside us through our windows (beside_us), that no
@@ -927,9 +929,14 @@ class Layout2Smoother:
     for index, (lamp, zone_state, kph) in enumerate(zones):
       sign, lit = -1.0 if index == 0 else 1.0, lamp or window[index]
       cover = BESIDE_COVER_FORWARD_M if window[index] else BSM_COVER_FORWARD_M
-      covered = any(not c.zone and c.kind != "ped" and 1.6 < sign * c.lateral_m < 6.0 and -8.0 < c.forward_m < cover
-                    and (lamp or self._drawn(c)) for c in candidates)
-      if not lit or covered:
+      covers = [c for c in candidates if not c.zone and c.kind != "ped" and 1.6 < sign * c.lateral_m < 6.0 and -8.0 < c.forward_m < cover
+                and (not window[index] or self._drawn(c))]
+      if not lit or covers:
+        if lit and self.zone_forward[index] is not None:       # he goes on as that one, who was there before without being drawn
+          for key in {self.alias.get(c.key, c.key) for c in covers}:
+            if key in self.cars and self.cars[key].vis < UNSEEN_VIS:
+              del self.cars[key]
+              self.alias = {a: b for a, b in self.alias.items() if b != key}
         self.zone_forward[index] = None
         continue
       lateral = self._next_lane_lateral(sign, float(state.lane_width_m or 0.0))

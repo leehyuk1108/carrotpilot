@@ -1712,6 +1712,18 @@ def test_the_custom_cluster_shows_who_is_beside_us(monkeypatch):
   for i in range(30):
     view = both.update(stands, 100.0 + i * 0.05)
   assert len(view.cars) == 1 and abs(view.cars[0].forward_m - L2.BSM_BESIDE_M) < 1.0
+  for lamp in (False, True):                                                       # with the lamp as well, and what was a post drives off with us
+    both = L2.Layout2Smoother()
+    for i in range(90):
+      point = RadarPoint("T7", 1.0, 3.4, "liveTracks", relative_speed_mps=(-60.0 if i < 40 else 0.0) / 3.6)
+      view = both.update(replace(state, radar_points=(point,), right_blindspot=lamp, right_blindspot_state="beside" if lamp else "none"), 100.0 + i / 30)
+      seen = [car for car in view.cars if car.opacity > 0.1]
+      assert len(seen) == 1 if i > 10 else len(seen) < 2, (lamp, i, view.cars)
+  first = L2.Layout2Smoother()                                                     # the radar has only begun to tell of him: he does not go meanwhile
+  for i in range(90):
+    new = RadarPoint("T8", 1.0, 3.4, "liveTracks", relative_speed_mps=0.0)
+    view = first.update(replace(state, radar_points=(new,) if i > 30 else ()), 100.0 + i / 30)
+    assert i < 20 or [car.opacity for car in view.cars if car.opacity > 0.1] == [1.0], (i, view.cars)
   assert not M.read_message(say | {"besideEof": round(49.0e9)}, 50.0, 0.1, 50.0).beside[1]
   old = replace(state, road_marks=M.read_message(say | {"timestampEof": round(49.5e9), "besideEof": round(49.1e9)}, 50.0, 0.5, 50.0))
   assert old.road_marks.beside[1] and L2.beside_us(old) == (False, False)          # 0.9 s ago, though the road's picture is newer

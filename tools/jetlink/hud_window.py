@@ -198,7 +198,7 @@ class WindowReader(hud_road.RoadReader):
   def _show(self, side, area):
     """What came since the last time, as fast as it goes, but only the newest is told: at first that may be a second of them"""
     if side is None:
-      self.codec, self.done, self.light, self.left_out = None, 0, None, None
+      self.codec, self.done, self.light = None, 0, None
       return
     import av
     if not self.kept or self.done >= len(self.kept):

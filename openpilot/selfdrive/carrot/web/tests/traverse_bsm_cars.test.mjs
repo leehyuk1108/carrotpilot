@@ -193,6 +193,10 @@ test("what the driver camera shows holds only for as long as it is new", () => {
   assert.deepEqual(seenBeside(st, 10.8), [false, false]);
   st.rm = say({ timestampEof: eof, madeAt: eof + 300_000_000n });       // the message was long in the making: by when he was seen, not by it
   assert.deepEqual([seenBeside(st, 10.1), seenBeside(st, 10.3)], [[true, false], [false, false]]);
+  const slow = new LiveState();                                         // and long on its way: the others came sooner
+  slow.onRoadMarks(say({ timestampEof: eof - 1_000_000_000n, madeAt: eof - 1_000_000_000n, besideEof: 0n }), 9);
+  slow.onRoadMarks(say({}), 10.4);
+  assert.deepEqual([seenBeside(slow, 10.45), seenBeside(slow, 10.55)], [[true, false], [false, false]]);
   for (const old of [{ besideEof: 0n }, { besideEof: eof - 900_000_000n }, { valid: false }, { besideEof: undefined, leftBeside: undefined }]) {
     st.rm = say(old);
     assert.deepEqual(seenBeside(st, 10.1), [false, false]);

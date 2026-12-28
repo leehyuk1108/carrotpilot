@@ -148,18 +148,21 @@ def sight(corners, size) -> Sight:
   return Sight(turn, (left + right - wide) * 0.5, (top + bottom - high) * 0.5, wide, high)
 
 
+NO_SIDE = 0.0025                          # of the card's width: the same whatever that is, for the editor's preview is of another one
+
+
 def glass(corners, size, seen: Sight, width: float, height: float) -> list[tuple[float, float, float]]:
   """The four sides of the glass on a card that shows this: (x, y) px from its corner is a * x + b * y + c px within each"""
   cos, sin, points, sides = math.cos(seen.turn), math.sin(seen.turn), [], []
   for right, down, ahead in (ray(x, y, size) for x, y in corners):
     far = max(0.05, ahead * cos + right * sin)
     points.append((((right * cos - ahead * sin) / far - seen.left) / seen.wide * width, (down / far - seen.top) / seen.high * height))
-  middle = [sum(values) * 0.25 for values in zip(*points, strict=True)]
+  middle, near = [sum(values) * 0.25 for values in zip(*points, strict=True)], width * NO_SIDE
   for (x0, y0), (x1, y1) in zip(points, points[1:] + points[:1], strict=True):
     a, b = y0 - y1, x1 - x0
     c, long = -(a * x0 + b * y0), math.hypot(a, b)
     inside = a * middle[0] + b * middle[1] + c
-    if long < 1.0 or abs(inside) < long:  # two corners in one place, or it goes through the middle: no side
+    if long < near or abs(inside) < near * long:  # two corners in one place, or it goes through the middle: no side
       sides.append((0.0, 0.0, 1e4))
       continue
     long = math.copysign(long, inside)

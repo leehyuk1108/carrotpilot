@@ -3,6 +3,7 @@
 // World frame everywhere: x forward (m, from the comma camera), y left, z up.
 
 import { changeOf } from './lane_change.js';
+import { CommaTime } from './ffsd_clock.js';
 
 const GEAR = { park: 'P', drive: 'D', reverse: 'R', neutral: 'N', sport: 'D', low: 'D', manumatic: 'D', eco: 'D', brake: 'D' };
 
@@ -74,6 +75,7 @@ export class LiveState {
     this.dist = 0; this.lastT = null;
     this.maneuver = null;
     this.rx = { raw: -99, can: -99, model: -99, carrotMan: -99, carrotNavi: -99, roadMarks: -99, plan: -99, selfdrive: -99, control: -99 };
+    this.rmTime = new CommaTime();        // the comma's clock on ours, as its roadMarks tell it
     this.rmLate = 0; this.mdEof = 0;      // roadMarks' pictures from long before the last one; the newest picture of modelV2
     this.rm = null; this.plan = null;     // pretty mode: what is painted on the road, the plan's traffic light state
     // FFSD mode (ffsd_motion.js): when the comma sent the last carState, modelV2 and radarState (`made`, seconds of its own clock, 0
@@ -144,7 +146,7 @@ export class LiveState {
     if (eof > 0 && this.rmEof > 0 && back >= 0 && (back < 1e9 || ++this.rmLate < ANOTHER_FOR)) return;
     this.rmLate = 0;
     if (eof > 0) this.rmEof = eof;
-    this.rm = m; this.rx.roadMarks = t;
+    this.rm = m; this.rx.roadMarks = t; this.rmTime.hear(Number(m.madeAt) * 1e-9, t);
   }
   onLongitudinalPlan(p, t, made = 0) {
     if (!p) return;
@@ -272,7 +274,8 @@ export function othersSeenAt(m) {
 export function seenBeside(st, t) {
   const m = st.rm, eof = Number(m?.besideEof || 0);
   if (!m?.valid || !(eof > 0) || !(Math.abs(Number(m.timestampEof) - eof) < 0.7e9)) return [false, false];
-  if (!(t - st.rx.roadMarks + ((Number(m.madeAt) || Number(m.timestampEof)) - eof) * 1e-9 < 0.7)) return [false, false];     // since then
+  const by = st.rx.roadMarks - ((Number(m.madeAt) || Number(m.timestampEof)) - eof) * 1e-9;     // when, by our clock, or before that if it was
+  if (!(t - st.rmTime.ours(eof * 1e-9, by) < 0.7)) return [false, false];                       // longer on its way than others
   return [!!m.leftBeside, !!m.rightBeside];
 }
 /** Whom only the Jetson sees, in the road camera's picture (roadMarks.others): in a car without a radar and a camera of its own that is

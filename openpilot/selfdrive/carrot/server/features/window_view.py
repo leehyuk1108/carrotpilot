@@ -90,7 +90,7 @@ async def api_window_area(request: web.Request) -> web.Response:
 async def _take_photo() -> bytes:
   viewed = await asyncio.to_thread(lambda: _params().get_bool(VIEW))
   path = os.pathsep.join(filter(None, (str(ROOT / "pydeps"), str(ROOT), os.environ.get("PYTHONPATH"))))
-  process = await asyncio.create_subprocess_exec(sys.executable, "-P", str(PHOTO), stdout=asyncio.subprocess.PIPE,
+  process = await asyncio.create_subprocess_exec(sys.executable, "-P", str(PHOTO), *["viewed"] * viewed, stdout=asyncio.subprocess.PIPE,
                                                  env={**os.environ, "PYTHONPATH": path})
   try:
     out, _ = await asyncio.wait_for(process.communicate(), PHOTO_S)
@@ -103,8 +103,8 @@ async def _take_photo() -> bytes:
       await process.wait()
     raise
   finally:
-    if not viewed and (process.returncode is None or process.returncode < 0):      # killed, by us or for its memory: it could not switch it
-      await asyncio.to_thread(lambda: _params().put_bool(VIEW, False))             # off, and the car would not start to drive (hardwared)
+    if not viewed and process.returncode != 0:   # killed, for its memory or by us, or ended while it did: left on, the car would not start
+      await asyncio.to_thread(lambda: _params().put_bool(VIEW, False))             # to drive (hardwared)
   if process.returncode != 0:
     raise RuntimeError("the driver camera gave no picture")
   return out

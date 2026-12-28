@@ -216,6 +216,16 @@ def test_a_slow_computer_waits_for_one_whole_picture_but_not_for_ever(recording)
     if n % 2:
       reader._show('left', None)
   assert told == [11, 13, 15, 17, 19]
+  reader.cost, reader.wholes, reader.left_out, reader.kept, reader.last, reader.codec, told[:] = .048, 0, None, None, None, None, []
+  for n in range(20):                                       # looked at for one moment in every whole picture's time, and never long enough
+    event = log.Event.new_message()
+    encoded = event.init('driverEncodeData')
+    encoded.data = recording[n]
+    encoded.idx.len, encoded.idx.encodeId, encoded.idx.flags, encoded.idx.timestampEof = len(recording[n]), n, 8 if n % 10 == 0 else 0, n * 10_000_000
+    reader._keep(7, n, event.to_bytes(), 0.)
+    if n % 2:
+      reader._show('left' if n % 10 in (3, 5) else None, None)
+  assert told == [13, 15]
 
 
 def test_the_area_that_was_set_is_the_one_shown(panel):

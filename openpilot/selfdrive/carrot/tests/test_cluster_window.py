@@ -121,6 +121,9 @@ def test_the_glass_is_within_its_four_sides_whichever_way_they_go():
   assert (np.array(W.glass((corners[0], corners[0], *corners[2:]), size, sight, 400.0, 300.0)) @ (200.0, 180.0, 1.0)).min() > 0.0
   for flat in LINES:                                                    # only a line of it is left: it has no inside
     assert W.glass(flat, size, W.sight(flat, size), 400.0, 300.0) == [(0.0, 0.0, 1e4)] * 4
+  for more in (0.0017, 0.004, 0.02):                                    # and nearly so: as on the editor's card, which is of another width
+    thin = (0.75, 0.3), (0.75 + more, 0.3), (0.95 + more, 0.6), (0.95, 0.6)
+    assert len({tuple(side[2] == 1e4 for side in W.glass(thin, size, W.sight(thin, size), wide, wide * 0.75)) for wide in (150, 416, 640, 1100)}) == 1
 
 
 def test_the_page_shows_the_same_as_the_panel():
