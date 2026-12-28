@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { BsmCars, bsmReading, sideLaneY } from "../src/features/drive/contents/traverse_live/bsm_cars.js";
-import { LiveState } from "../src/features/drive/contents/traverse_live/state.js";
+import { LiveState, seenBeside } from "../src/features/drive/contents/traverse_live/state.js";
 import { LaneFilter } from "../src/features/drive/contents/traverse_live/lanes.js";
 import { Tracker } from "../src/features/drive/contents/traverse_live/tracker.js";
 
@@ -158,4 +158,51 @@ test("pretty mode: the estimated car joins the cars with the blind spot glow and
   assert.deepEqual(o.h, [[1, 5, 3], [1.3, 4, 3]]);
   withHistory(hist, 2.5, []);
   assert.equal(hist.size, 0);
+});
+
+// Seen through our windows by the driver camera (roadMarks.leftBeside / rightBeside, tools/jetlink/hud_sides.py)
+test("somebody seen through our window is drawn beside us, also in a car without blind spot lamps, and without their red", () => {
+  const cars = new BsmCars();
+  let out = [];
+  for (let t = 0; t <= 1; t += 0.1) out = cars.update(t, null, [3.6, -3.6], [], [true, false]);
+  assert.deepEqual(out.map((c) => [c.side, c.x, c.y, c.kph, c.lamp]), [[0, -4, 3.6, null, false]]);
+  out = cars.update(1.1, frame(true, false, 0x80), [3.6, -3.6], [], [true, false]);   // the lamp too: the same car
+  assert.deepEqual(out.map((c) => [c.key, c.lamp]), [["bsm0-1", true]]);
+  for (let t = 1.2; t <= 2; t += 0.1) out = cars.update(t, null, [3.6, -3.6], [], [false, false]);
+  assert.equal(out.length, 0);
+  // the lamp's speed counts for more than being seen
+  const both = new BsmCars();
+  both.update(0, frame(true, false, kph(20)), [3.6, -3.6], [], [true, false]);
+  assert.ok(both.g[0].x < -15);
+});
+
+test("what the driver camera shows holds only for as long as it is new", () => {
+  const st = new LiveState(), eof = 5_000_000_000n;
+  const say = (more) => ({ valid: true, timestampEof: eof, madeAt: eof, speed: 0, yawRate: 0, laneWidth: 0, besideEof: eof - 200_000_000n, leftBeside: true, rightBeside: false, ...more });
+  assert.deepEqual(seenBeside(st, 10), [false, false]);
+  st.rm = say({}); st.rx.roadMarks = 10;
+  assert.deepEqual(seenBeside(st, 10.3), [true, false]);
+  assert.deepEqual(seenBeside(st, 10.8), [false, false]);
+  for (const old of [{ besideEof: 0n }, { besideEof: eof - 900_000_000n }, { valid: false }, { besideEof: undefined, leftBeside: undefined }]) {
+    st.rm = say(old);
+    assert.deepEqual(seenBeside(st, 10.1), [false, false]);
+  }
+});
+
+test("pretty mode: who is seen through our window stands there without the blind spot glow", async () => {
+  const { prettyInput } = await import("../src/features/drive/contents/traverse_live/pretty_view.js");
+  const st = new LiveState(), memo = { cars: new BsmCars(), hist: new Map() };
+  const xs = Array.from({ length: 33 }, (_, i) => i * 3), line = (y) => ({ x: xs, y: xs.map(() => y) });
+  let input;
+  for (let i = 0; i <= 10; i++) {
+    const t = 10 + i * 0.1;
+    st.onCarState({ vEgo: 25, gearShifter: "drive" }, t);
+    st.onModel({ laneLines: [line(-5.4), line(-1.8), line(1.8), line(5.4)], laneLineProbs: [0.6, 0.9, 0.9, 0.6], roadEdges: [line(-7), line(7)], position: line(0) }, t);
+    st.rm = { valid: true, timestampEof: 5e9, besideEof: 5e9, leftBeside: false, rightBeside: true }; st.rx.roadMarks = t;
+    input = prettyInput(st, t, [0, 0, 0, 0], Date.now(), {}, memo);
+  }
+  const car = input.cars.find((c) => c.key.startsWith("bsm1-"));
+  assert.ok(car, JSON.stringify(input.cars));
+  assert.equal(car.blindspot, false);
+  assert.ok(car.lateral > 2 && car.forward === -4);
 });

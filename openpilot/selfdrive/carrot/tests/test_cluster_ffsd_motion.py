@@ -1636,3 +1636,45 @@ def test_a_line_told_badly_does_not_stop_the_road(bad):
   drive = Drive()
   drive.run(1.0, **PLAIN, marks=lambda _t: message(lines=[said_line(0, **bad), said_line(1)]))
   assert sound(drive.scene) and [line.course is None for line in drive.scene.ground.lines if line.place in (0, 1)][:2] == [True, True]
+
+
+# --- who is right beside us, seen through our windows ----------------------------------------------------------------
+def through_the_window(left=False, right=False):
+  return lambda at: message() | {"besideEof": round((at - 0.2) * 1e9), "leftBeside": left, "rightBeside": right}
+
+
+def test_who_is_seen_through_our_window_drives_beside_us_without_the_lamps_glow():
+  drive = Drive(speed=15.0)
+  drive.run(1.0)
+  drive.run(2.0, marks=through_the_window(left=True))
+  car, = (car for car in drive.scene.cars if car.alpha > 0.9)
+  assert -5.0 < car.x < -1.0 and car.y == pytest.approx(-3.4, abs=0.5) and car.glow == 0.0
+  drive.run(1.0, marks=through_the_window(left=True), state=dict(left_blindspot=True, left_blindspot_state="beside"))
+  again, = (car for car in drive.scene.cars if car.alpha > 0.9)
+  assert again.uid == car.uid and again.glow > 0.9                     # the lamp tells of the same one
+  assert not shown(drive.run(2.0, marks=through_the_window()))
+  assert not shown(drive.run(2.0, marks=lambda at: through_the_window(right=True)(at) | {"besideEof": round((at - 1.5) * 1e9)}))       # long ago
+
+
+def test_a_car_that_a_sensor_knows_is_not_drawn_again_for_our_window():
+  drive = Drive(speed=15.0)
+  drive.run(3.0, liveTracks=lambda t: NS(), marks=through_the_window(right=True),
+            state=dict(radar_points=(RadarPoint("T7", 3.0, 3.4, "liveTracks", relative_speed_mps=0.0),)))
+  assert len([car for car in drive.scene.cars if car.alpha > 0.5]) == 1
+
+
+def test_the_custom_cluster_shows_who_is_beside_us(monkeypatch):
+  """ClusterHudDisplayMode 3"""
+  monkeypatch.setattr(L2, "time", NS(monotonic=lambda: 50.0))
+  say = message() | {"timestampEof": round(49.9e9), "besideEof": round(49.8e9), "leftBeside": False, "rightBeside": True}
+  state = replace(BLANK, speed_kph=60.0, lane_width_m=3.4, detected_vehicles=(), radar_points=(), road_marks=M.read_message(say, 50.0, 0.1, 50.0))
+  smoother = L2.Layout2Smoother()
+  for i in range(20):
+    view = smoother.update(state, 100.0 + i * 0.05)
+  car, = view.cars
+  assert car.lateral_m > 2.0 and abs(car.forward_m - L2.BSM_BESIDE_M) < 1.0 and not car.blindspot
+  assert not M.read_message(say | {"besideEof": round(49.0e9)}, 50.0, 0.1, 50.0).beside[1]
+  before = {key: value for key, value in say.items() if not key.endswith(("Beside", "besideEof"))}
+  assert M.read_message(before, 50.0, 0.1, 50.0).beside == (False, False)          # a recording of before
+  monkeypatch.setattr(L2, "time", NS(monotonic=lambda: 51.0))
+  assert L2.beside_us(state) == (False, False)

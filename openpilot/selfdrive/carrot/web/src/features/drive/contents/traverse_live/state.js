@@ -267,6 +267,13 @@ export function othersSeenAt(m) {
   const eof = Number(m?.othersEof) || 0, before = (Number(m?.timestampEof) || 0) - eof;
   return eof > 0 && before > -1e3 && before <= OTHERS_MOST_NS ? eof : 0;
 }
+
+/** Whether somebody drives in the lane right beside us, [left, right], as the Jetson sees through our windows in the driver camera's picture. */
+export function seenBeside(st, t) {
+  const m = st.rm, eof = Number(m?.besideEof || 0);
+  if (!m?.valid || !(eof > 0) || !(t - st.rx.roadMarks < 0.7) || !(Math.abs(Number(m.timestampEof) - eof) < 0.7e9)) return [false, false];
+  return [!!m.leftBeside, !!m.rightBeside];
+}
 /** Whom only the Jetson sees, in the road camera's picture (roadMarks.others): in a car without a radar and a camera of its own that is
  * everybody. Its directions are good, its distances a tenth off: whoever is in line with a known one, and about as far, is him. */
 function seenByJetson(st, t, known) {

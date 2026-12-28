@@ -226,6 +226,12 @@ class Finder:
     """now: by the comma's clock. Whether what is known of this picture is still true."""
     return max(abs(now - t) for t in (picture.t, self.heard, self.modelled)) <= FRESH
 
+  def drives(self):
+    """What hud_sides.py has to know: how fast we are and how the camera looks, or None"""
+    if time.monotonic() - self.stood >= FRESH or not self.wheels or self.angles is None:
+      return None
+    return abs(self.wheels[-1][1]), float(self.angles[1]), self.height
+
   def _to(self, t, speed, turn):
     marks = self.marks
     if marks.time is None or not 0 <= marks.time - t < 1:
@@ -313,6 +319,7 @@ def serve(run):
   import hud_cars
   import hud_protocol
   import hud_road
+  import hud_sides
   from openpilot.cereal import log
   from openpilot.selfdrive.carrot.road_marks.marks import library
   os.nice(5)
@@ -320,7 +327,7 @@ def serve(run):
   finder, sm, pictures = Finder(library()), hud.RemoteSubMaster(SERVICES), deque(maxlen=8)
   reader = hud_road.RoadReader(run / 'marks-ready', ADDRESS, plain=True)
   reader.show = pictures.append
-  temporary, said, eye = run / 'marks.tmp', None, hud_cars.Eye()
+  temporary, said, eye, sides = run / 'marks.tmp', None, hud_cars.Eye(), hud_sides.Sides(run)
 
   def say(exc):
     nonlocal said
@@ -333,6 +340,8 @@ def serve(run):
       try:
         sm.update()
         finder.car(sm)
+        if sm.updated['carState'] and (drives := finder.drives()) is not None and hud_protocol.clock.shift is not None:
+          sides.car(*drives, hud_protocol.clock.shift)
         snapshot = hud_protocol.read_snapshot()
         finder.junctions(snapshot[1].get('junctions') if snapshot else None)
       except Exception as exc:
@@ -359,6 +368,9 @@ def serve(run):
         answer = finder.picture(picture)
         made = time.monotonic()
         if answer is not None and finder.fresh(picture, made - hud_protocol.clock.shift):
+          answer['driverCamera'] = sides.ready
+          if (beside := sides.found()) is not None and abs(picture.t - beside[0]) < FRESH:
+            answer.update(besideEof=round(beside[0] * 1e9), leftBeside=beside[1], rightBeside=beside[2])
           event = log.Event.new_message(logMonoTime=round((made - hud_protocol.clock.shift) * 1e9), valid=True, roadMarks=answer)
           if len(raw := event.to_bytes()) > MOST:
             raise ValueError(f'{len(raw)} bytes')
@@ -369,6 +381,7 @@ def serve(run):
         say(exc)
   finally:
     eye.close()
+    sides.close()
     reader.close()
     temporary.unlink(missing_ok=True)
 

@@ -20,6 +20,7 @@ import hud_marks
 import hud_navi
 import hud_protocol as hud
 import hud_road
+import hud_sides
 
 # 'video' says that this comma can send the camera's pictures. A Jetson of before that takes no notice of it, and never answers b'3'.
 # That it takes back what was found on the road in them is in its snapshots (hud_marks.ASKED), not here: a Jetson with an older nap.py
@@ -29,7 +30,9 @@ RUN = Path('/run/hl-cluster')
 LINK = Path('/dev/shm/carrot-jetlink.json')  # jetlinkd
 PACKET = RUN / 'snapshot'
 SIZE = struct.Struct('!I')
-MEDIA, ROAD = 0x80000000, 0x40000000  # added to the size of what is no snapshot: the navigation app's pictures, the road camera's
+# Added to the size of what is no snapshot: the navigation app's pictures, the road camera's, the driver camera's. A Jetson of before the
+# last does not know it, and never asks for them (RoadMarks.driverCamera).
+MEDIA, ROAD, DRIVER = 0x80000000, 0x40000000, 0x20000000
 # s without a word from the comma, which normally sends every 0.2 s or faster: its cable is gone. sshd ends such a session only after
 # 60-90 s, and until then every new one was turned away with the panel dark: 92 s on 2026-12-25, when the gear left P during
 # a model preparation and the comma set its USB up anew. Before the first frame it may still be loading its own side.
@@ -259,7 +262,7 @@ class Road:
     """Or it will be when it gets there. What is held up only after this, the panel leaves out (hud_road)."""
     from openpilot.cereal import log
     with log.Event.from_bytes(raw) as event:
-      return time.monotonic_ns() - event.roadEncodeData.idx.timestampEof > (LATE - way) * 1e9
+      return time.monotonic_ns() - getattr(event, event.which()).idx.timestampEof > (LATE - way) * 1e9
 
   def send(self, pipe, ready):
     first, self.seq = self.seq + 1, self.seq + len(ready)
@@ -314,19 +317,56 @@ class RoadLink:
       road.close()
 
 
+class DriverCamera:
+  """The driver camera's recording, as encoderd makes it, while the Jetson looks through our windows in it (hud_sides.py). An extra, and the
+  last of all: what does not go through in time is left out, and with a slow link (no cable) there is none of it."""
+  SLOW = .1  # s for a snapshot and its answer
+
+  def __init__(self):
+    self.sock, self.retry = None, 0.
+    self.epoch, self.seq = time.monotonic_ns(), 0
+
+  def want(self, wanted):
+    if not wanted:
+      self.sock = None
+    elif self.sock is None and time.monotonic() >= self.retry:
+      try:
+        from openpilot.cereal import messaging
+        self.sock = messaging.sub_sock(hud_sides.STREAM, conflate=False, timeout=0)
+      except Exception as exc:
+        print(f'Driver camera for the Jetson: {exc!r}', flush=True)
+        self.retry = time.monotonic() + 10.
+
+  def send(self, proc, way):
+    """way: s that it takes to the panel at present"""
+    messages = []
+    while self.sock is not None and len(messages) < 8 and (raw := self.sock.receive(non_blocking=True)) is not None:
+      if way < self.SLOW and not Road.old(raw, way):
+        self.seq += 1
+        messages.append((raw, self.epoch, self.seq))
+    if messages:
+      put_messages(proc.stdin, DRIVER, messages, .1)
+
+
 class Marks:
   """What the Jetson has found on the road, for the programs here (the web page): as if it had been found here."""
   def __init__(self):
-    self.pub, self.said = None, None
+    self.pub, self.said, self.asked = None, None, -1e9
 
   def __call__(self, raw):
-    if not raw:
-      return
+    """Whether the Jetson looks for who is beside us, for which it needs the driver camera's pictures"""
+    if raw:
+      self._publish(raw)
+    return time.monotonic() - self.asked < 1.
+
+  def _publish(self, raw):
     try:
       from openpilot.cereal import log, messaging
       with log.Event.from_bytes(raw) as event:
         if event.which() != 'roadMarks':
           raise ValueError(event.which())
+        if event.roadMarks.driverCamera:
+          self.asked = time.monotonic()
       if self.pub is None:
         self.pub = messaging.PubMaster(['roadMarks'])
       self.pub.send('roadMarks', raw)
@@ -366,7 +406,7 @@ def say_off(proc, vehicle):
 
 def session(command, params):
   vehicle = None
-  media, road = None, RoadLink()
+  media, road, inside = None, RoadLink(), DriverCamera()
   connected = False
   proc = subprocess.Popen([*command, REMOTE], stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0)
   try:
@@ -396,11 +436,13 @@ def session(command, params):
         return
       if stop.asked:
         continue
-      publish_marks(answer[1:])
+      driver = publish_marks(answer[1:])
       shown = looks or state == b'3'
       mode = params.get_int('ClusterHudDisplayMode') if shown else 0
       road.want(looks or shown and mode == 4, shown and mode in (4, 5))
       road.pump(proc)
+      inside.want(looks and driver)
+      inside.send(proc, road.way)
       need_media = connected and (params.get_bool('IsOnroad') or params.get_int('ClusterHudDebug') > 0)
       if need_media and media is None:
         from openpilot.cereal import messaging
@@ -532,10 +574,10 @@ def road_forwarder(video, address=hud_road.ADDRESS):
   return hud_navi.HostForwarder(address, patience=.02)
 
 
-def marks_forwarder():
+def marks_forwarder(address=hud_marks.ADDRESS):
   """None: it cannot be. The panel gets all else."""
   try:
-    return road_forwarder(True, hud_marks.ADDRESS)
+    return road_forwarder(True, address)
   except OSError as exc:
     print(f'Road marks: {exc!r}', file=sys.stderr, flush=True)
     return None
@@ -548,20 +590,26 @@ def receive(source, output, video=False):
   with (RUN / 'receiver.lock').open('w') as lock:
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     media, road = hud_navi.HostForwarder(), road_forwarder(video)
-    keeper, seer = hud_marks.Keeper(RUN), None
+    keeper, seer, sides = hud_marks.Keeper(RUN), None, None
     first = True
     last = 0.
     try:
       signal.setitimer(signal.ITIMER_REAL, STARTING)  # its signal ends this program
       while raw := source.read(SIZE.size):
         length, = SIZE.unpack(raw)
-        size = length & ~(MEDIA | ROAD)
+        size = length & ~(MEDIA | ROAD | DRIVER)
         if size > hud.MAX_HUD_BYTES:
           raise ValueError('HUD size')
         data = source.read(size)
         if len(data) != size:
           raise ValueError('short HUD frame')
         signal.setitimer(signal.ITIMER_REAL, STARTING if first and not data else SILENT)
+        if length & DRIVER:
+          if sides is None and seer is not None:
+            sides = marks_forwarder(hud_sides.ADDRESS)
+          if sides is not None:
+            sides.send(data)
+          continue
         if length != size:
           (media if length & MEDIA else road).send(data)
           if seer is not None and not length & MEDIA:
@@ -577,6 +625,9 @@ def receive(source, output, video=False):
             else:
               seer.close()
               seer = None
+              if sides is not None:
+                sides.close()
+                sides = None
           tmp = PACKET.with_suffix('.tmp')
           now = time.monotonic()
           if now - last >= GAP:
@@ -601,8 +652,9 @@ def receive(source, output, video=False):
       keeper.close()
       media.close()
       road.close()
-      if seer is not None:
-        seer.close()
+      for one in (seer, sides):
+        if one is not None:
+          one.close()
 
 
 if __name__ == '__main__':

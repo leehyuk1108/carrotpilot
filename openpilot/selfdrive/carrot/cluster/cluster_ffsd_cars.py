@@ -219,15 +219,16 @@ class Traffic:
   # --- what the messages say ---
   def _zones(self, state, ground: Ground, dt: float) -> list[tuple[str, float, float, float]]:
     """A blind spot's lamp tells that there is somebody, and how fast he closes in, but not where: beside us then, in the middle of
-    his lane. The same rule as cluster_layout2._bsm_candidates. (name, x, y, how fast he closes in)"""
-    out = []
+    his lane. So does who is seen through our windows. The same rule as cluster_layout2._bsm_candidates. (name, x, y, how fast he closes in)"""
+    out, marks = [], getattr(state, "road_marks", None)
+    window = marks.beside if marks is not None and -AHEAD_S < self.motion.t - marks.eof < L2.BESIDE_MAX_S else (False, False)
     lanes, self.zone_lanes = ground.shifted - self.zone_lanes, ground.shifted
     self.zone_over = [(over + lanes * ground.width if abs(lanes) == 1 else 0.0 if lanes else over) * math.exp(-ZONE_OVER_RATE * dt) for over in self.zone_over]
     for i, name in enumerate(("left", "right")):
       sign, said = (-1.0, 1.0)[i], getattr(state, f"{name}_blindspot_state", "none")
       beside = [track for track in self.tracks if FAMILY[track.kind] != "ped" and 1.6 < sign * track.place[1] < 6.0 and -9.0 < track.place[0] < ZONE_COVER_M]
       seen = any(self.motion.t - max(track.measured, track.seen_t) < 0.5 and track.shown for track in beside)
-      lit = getattr(state, f"{name}_blindspot")
+      lit = getattr(state, f"{name}_blindspot") or window[i]
       if lit:
         self.zone_lit[i] = self.motion.t
       if seen or self.motion.t - self.zone_lit[i] > ZONE_GAP_S:

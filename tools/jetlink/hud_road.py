@@ -136,9 +136,10 @@ class RoadVideo:
 
 class RoadReader:
   """Reads them, in the program of its own."""
-  def __init__(self, wanted, address=ADDRESS, road_map=None, shift=lambda: clock.shift, plain=False, pictures=True):
-    """plain: only the pictures (hud_marks.py), not what it takes to show them, nor the map. pictures: or only the map"""
-    self.wanted = wanted
+  def __init__(self, wanted, address=ADDRESS, road_map=None, shift=lambda: clock.shift, plain=False, pictures=True,
+               stream='roadEncodeData'):
+    """plain: only the pictures (hud_marks.py), not what it takes to show them, nor the map. pictures: or only the map. stream: whose pictures"""
+    self.wanted, self.stream = wanted, stream
     self.frame = None
     self.failed = False  # it has ended by itself
     self.plain = plain
@@ -239,9 +240,9 @@ class RoadReader:
             hud_map.read(raw, self.map, arrived)
           continue
         with log.Event.from_bytes(raw) as event:
-          if event.which() != 'roadEncodeData':
+          if event.which() != self.stream:
             continue
-          road = event.roadEncodeData
+          road = getattr(event, self.stream)
           index, key = road.idx, bool(road.idx.flags & KEYFRAME)
           if last != (epoch, index.encodeId - 1):
             codec = None

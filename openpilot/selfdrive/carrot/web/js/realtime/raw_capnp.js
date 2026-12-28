@@ -713,6 +713,9 @@ carrotRawCapnpGlobal.CarrotRawCapnp = (() => {
         } },
       },
       othersEof: { kind: "uint64", offset: 4 },     // when the picture was taken that shows them, 0: nobody looks
+      besideEof: { kind: "uint64", offset: 5 },     // and the driver camera's that shows through the windows who is right beside us
+      leftBeside: { kind: "bool", offset: 33 },
+      rightBeside: { kind: "bool", offset: 34 },
       others: {   // who else is on the road, as the Jetson sees them in the road camera's picture
         kind: "list<struct>",
         offset: 12,

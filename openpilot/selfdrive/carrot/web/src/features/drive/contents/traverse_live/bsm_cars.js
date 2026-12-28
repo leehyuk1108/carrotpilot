@@ -75,14 +75,17 @@ export class BsmCars {
 
   /**
    * t: seconds; frame: the latest 0x142 bytes (or null when stale); laneY: [left, right] lane centres;
-   * objs: the cars this view draws (tracker output: x, y, alpha, h). Returns the estimated cars to draw.
+   * objs: the cars this view draws (tracker output: x, y, alpha, h); windows: [left, right], somebody is seen there through our
+   * windows (state.js seenBeside), which counts as a lamp that knows no speed. Returns the estimated cars to draw.
    */
-  update(t, frame, laneY, objs) {
+  update(t, frame, laneY, objs, windows = null) {
     const dt = this.t === null ? 0.1 : clamp(t - this.t, 0, 0.5); this.t = t;
     const out = [];
     for (const side of [0, 1]) {
       const y = laneY?.[side] ?? (side === 0 ? DEFAULT_LANE_Y : -DEFAULT_LANE_Y);
-      const r = bsmReading(frame, side);
+      let r = bsmReading(frame, side);
+      const lamp = r.kind !== 'off';
+      if (windows?.[side] && (r.kind === 'off' || r.kind === 'gone')) r = { kind: 'beside', kph: null };
       const near = nearestInLane(objs, y);
       if (near && near.v < -0.3 && near.v > PASSED_V && near.x < 15) this.mem[side] = { t, x: near.x, v: near.v };
       let g = this.g[side];
@@ -95,6 +98,7 @@ export class BsmCars {
         g = this.g[side] = this.start(t, r, null);
       }
       if (!g) continue;
+      if (!g.ended) g.lamp = lamp;
       if (!g.ended && r.kind === 'speed') {
         const v = r.kph / 3.6;
         g.v = g.fresh ? v : g.v + (v - g.v) * Math.min(1, dt / 0.3);
@@ -125,7 +129,7 @@ export class BsmCars {
   draw(g, side, t) {
     if (g.alpha <= 0) return [];
     const a = g.alpha;
-    return [{ key: `bsm${side}-${g.uid}`, uid: 1000 + g.uid, side, x: g.x, y: g.y, alpha: a * a * (3 - 2 * a),
+    return [{ key: `bsm${side}-${g.uid}`, uid: 1000 + g.uid, side, x: g.x, y: g.y, alpha: a * a * (3 - 2 * a), lamp: g.lamp !== false,
       kph: !g.ended && t - g.kphT <= SPEED_FRESH_S ? g.kph : null }];
   }
 

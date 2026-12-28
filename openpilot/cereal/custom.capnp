@@ -350,6 +350,10 @@ struct RoadMarks @0xcb9fd56c7057593a {
   roadEnd @20 :Float32;              # so far ahead the road ends at the far kerb of the one it meets, 0: it goes on
   others @21 :List(Other);           # who else is on the road, as a small network has found them in one picture (tools/jetlink/hud_cars.py).
   othersEof @22 :UInt64;             # The same ones come again until it has looked at the next one. When that one was taken, 0: it does not look
+  besideEof @23 :UInt64;             # who drives in the lane right beside us, seen through the windows in the driver camera's picture
+  leftBeside @24 :Bool;              # (tools/jetlink/hud_sides.py): when that one was taken, 0: it is not known
+  rightBeside @25 :Bool;
+  driverCamera @26 :Bool;            # the Jetson takes the driver camera's pictures (cluster_link.py sends them only then)
 
   struct Other {
     id @0 :UInt32;           # stays the same while he is followed
