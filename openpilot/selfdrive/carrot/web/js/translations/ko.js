@@ -511,6 +511,7 @@ window.CarrotTranslations.register("ko", {
     window_area_note: "주차 중에는 실내 카메라가 몇 초 켜졌다 꺼집니다. 사진은 저장하지 않습니다.",
     window_area_saved: "창문 범위를 저장했습니다",
     window_area_save_failed: "창문 범위를 저장하지 못했습니다",
+    window_area_no_window: "점 네 개가 창문 모양이 아닙니다. 창문 모서리로 벌려 맞춰 주세요.",
     window_area_load_failed: "창문 범위를 읽지 못했습니다",
     window_area_busy: "이미 사진을 찍는 중입니다",
     window_area_photo_failed: "실내 카메라 사진을 받지 못했습니다. 잠시 뒤 다시 눌러 주세요.",

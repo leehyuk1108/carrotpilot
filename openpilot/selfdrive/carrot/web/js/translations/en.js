@@ -511,6 +511,7 @@ window.CarrotTranslations.register("en", {
     window_area_note: "In a parked car the driver camera comes on for a few seconds. The picture is not kept.",
     window_area_saved: "Window area saved",
     window_area_save_failed: "Could not save the window area",
+    window_area_no_window: "These four points make no window. Drag them apart onto its corners.",
     window_area_load_failed: "Could not read the window area",
     window_area_busy: "A picture is already being taken",
     window_area_photo_failed: "The driver camera gave no picture. Try again in a moment.",

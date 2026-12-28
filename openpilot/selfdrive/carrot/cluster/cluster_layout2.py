@@ -907,11 +907,24 @@ class Layout2Smoother:
       return line.lateral[i] + sign * width * 0.5
     return sign * width
 
-  def _drawn(self, c: CarCandidate) -> bool:
-    """Whether it is one to draw: what the radar says stands still, or has only begun to tell of, hides nobody whom we see"""
-    known = self.cars.get(self.alias.get(c.key, c.key))
-    moving = abs(c.speed_mps) >= (MOVING_HIDE_MPS if known is not None and known.moving else MOVING_SHOW_MPS)
-    return c.lead or (c.seen or moving) and (c.confirmed or known is not None and known.confirmed)
+  def _is_him(self, c: CarCandidate, stand: SmoothCar | None) -> bool:
+    """Whether this one is whom a stand-in stands for. Is it drawn already? What the radar says stands still hides nobody whom we see through our
+    windows, nor does one that it has only begun to tell of, unless that is where the stand-in is: there it goes on as this one, at once
+    (_update_cars, whose rules for that these are), as if it had not been told of before."""
+    key = self.alias.get(c.key, c.key)
+    known = self.cars.get(key)
+    if c.lead:
+      return True
+    if not c.seen and abs(c.speed_mps) < (MOVING_HIDE_MPS if known is not None and known.moving else MOVING_SHOW_MPS):
+      return False
+    if (stand is not None and known is not stand and KIND_FAMILY.get(stand.kind) == KIND_FAMILY.get(c.kind) and not stand.lead
+        and abs(stand.forward - c.forward_m) < BSM_TAKEOVER_FORWARD_M and abs(stand.lateral - c.lateral_m) < BSM_TAKEOVER_LATERAL_M
+        and (known is None or known.vis <= UNSEEN_VIS)):
+      if known is not None:
+        del self.cars[key]
+        self.alias = {a: b for a, b in self.alias.items() if b != key}
+      return True
+    return c.confirmed or known is not None and known.confirmed
 
   def _bsm_candidates(self, state: ClusterUiState, candidates: list[CarCandidate], dt: float) -> list[CarCandidate]:
     """A stand-in car for each lit blind-spot zone, and for who is seen beside us through our windows (beside_us), that no
@@ -929,14 +942,9 @@ class Layout2Smoother:
     for index, (lamp, zone_state, kph) in enumerate(zones):
       sign, lit = -1.0 if index == 0 else 1.0, lamp or window[index]
       cover = BESIDE_COVER_FORWARD_M if window[index] else BSM_COVER_FORWARD_M
-      covers = [c for c in candidates if not c.zone and c.kind != "ped" and 1.6 < sign * c.lateral_m < 6.0 and -8.0 < c.forward_m < cover
-                and (not window[index] or self._drawn(c))]
-      if not lit or covers:
-        if lit and self.zone_forward[index] is not None:       # he goes on as that one, who was there before without being drawn
-          for key in {self.alias.get(c.key, c.key) for c in covers}:
-            if key in self.cars and self.cars[key].vis < UNSEEN_VIS:
-              del self.cars[key]
-              self.alias = {a: b for a, b in self.alias.items() if b != key}
+      stand = self.cars.get(self.zone_key[index]) if self.zone_forward[index] is not None else None
+      if not lit or any(not c.zone and c.kind != "ped" and 1.6 < sign * c.lateral_m < 6.0 and -8.0 < c.forward_m < cover
+                        and (not window[index] or self._is_him(c, stand)) for c in candidates):
         self.zone_forward[index] = None
         continue
       lateral = self._next_lane_lateral(sign, float(state.lane_width_m or 0.0))

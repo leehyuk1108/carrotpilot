@@ -82,7 +82,8 @@ def test_an_area_is_saved_as_the_panel_reads_it_and_taken_back(feature):
 
 
 @pytest.mark.parametrize("body", [b"", b"[]", b"{}", {"left": AREA["left"]}, {**AREA, "right": [[0, 0]]}, {**AREA, "right": [[0, 0]] * 4},
-                                  {**AREA, "right": [[0, 0], [2, 0], [1, 1], [0, 1]]}, {"reset": 1}])
+                                  {**AREA, "right": [[0, 0], [2, 0], [1, 1], [0, 1]]}, {"reset": 1},
+                                  {**AREA, "right": [[0.1, 0.1], [0.4, 0.4], [0.4, 0.1], [0.1, 0.4]]}])            # crosswise
 def test_what_is_no_area_is_refused(feature, body):
   (status, answer, _), = feature.call(("POST", "/api/window_view/area", body))
   assert status == 400 and answer["error_code"] == "window_view_area" and not feature.params.puts

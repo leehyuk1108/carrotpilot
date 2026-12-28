@@ -212,8 +212,9 @@ export function mountWindowAreaPanel({ setting, lifecycle }) {
       state.saved = (await saveWindowArea(usual ? null : area)).area;
       state.dirty = JSON.stringify(area) !== JSON.stringify(state.area); // moved again while it was being saved
       toast(text("window_area_saved", "Window area saved"));
-    } catch {
-      toast(text("window_area_save_failed", "Could not save the window area"), { tone: "error" });
+    } catch (error) {
+      toast(error?.code === "window_view_area" ? text("window_area_no_window", "These four points make no window. Drag them apart onto its corners.")
+        : text("window_area_save_failed", "Could not save the window area"), { tone: "error" });
     }
     if (!lifecycle.destroyed) render();
   }

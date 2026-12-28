@@ -449,6 +449,7 @@ window.CarrotTranslations.register("zh", {
     window_area_note: "停车时车内摄像头会开启几秒后关闭。照片不会保存。",
     window_area_saved: "已保存车窗范围",
     window_area_save_failed: "无法保存车窗范围",
+    window_area_no_window: "这四个点不构成窗户，请把它们拖到窗户的四个角。",
     window_area_load_failed: "无法读取车窗范围",
     window_area_busy: "正在拍摄照片",
     window_area_photo_failed: "未能获取车内摄像头照片。请稍后再试。",

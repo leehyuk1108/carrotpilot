@@ -26,6 +26,7 @@ DEFAULT_AREA = {
                  "right": ((0.100, 0.312), (0.329, 0.287), (0.296, 0.461), (0.102, 0.617))},
 }
 SMALLEST = 0.03                          # of the picture's width and height: less is no window
+LEAST_FILLED = 0.2                      # so much of what is between its outermost points is window: 0.6 of it is in ours
 MARGIN = 6                               # px around it that are read too
 WIDE_TAN, SHAPES = 1.2, (0.7, 2.2)       # the most it takes in to a side, 50 degrees; its least and greatest width to its height
 CLOSER = 0.4                             # a window's sides lean: how far from its outer corner to its inner one the card's edge is
@@ -50,7 +51,7 @@ open_video = None                        # tools/jetlink/hud_window.py puts its 
 
 # --- where the windows are ---------------------------------------------------------------------------------------------
 def valid_corners(corners) -> bool:
-  """Four corners in the picture that are not all in one place"""
+  """Four corners in the picture, in their order round a window: not all in one place, nor on a line, nor crosswise"""
   try:
     points = [(float(x), float(y)) for x, y in corners]
   except (TypeError, ValueError):
@@ -58,7 +59,9 @@ def valid_corners(corners) -> bool:
   if len(points) != 4 or not all(math.isfinite(v) and 0.0 <= v <= 1.0 for p in points for v in p):
     return False
   xs, ys = zip(*points, strict=True)
-  return max(xs) - min(xs) >= SMALLEST and max(ys) - min(ys) >= SMALLEST
+  wide, high = max(xs) - min(xs), max(ys) - min(ys)
+  area = abs(sum(x0 * y1 - x1 * y0 for (x0, y0), (x1, y1) in zip(points, points[1:] + points[:1], strict=True))) * 0.5
+  return wide >= SMALLEST and high >= SMALLEST and area >= wide * high * LEAST_FILLED
 
 
 def read_area(text) -> dict | None:
