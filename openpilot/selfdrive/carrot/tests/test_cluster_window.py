@@ -41,24 +41,24 @@ def test_what_is_straight_outside_is_straight_on_the_panel(size, side):
   """The point of it all (user, 2026-12-28): no bending, and nothing wider than it is"""
   corners = W.DEFAULT_AREA[size][side]
   sight = W.sight(corners, size)
-  middle, across = np.array([math.sin(sight.turn), 0.0, math.cos(sight.turn)]), np.array([math.cos(sight.turn), 0.0, -math.sin(sight.turn)])
-  down = np.array([0.0, 1.0, 0.0])
+  middle, aside = np.array([math.sin(sight.turn), 0.0, math.cos(sight.turn)]), np.array([math.cos(sight.turn), 0.0, -math.sin(sight.turn)])
+  upright, cos, sin = np.array([0.0, 1.0, 0.0]), math.cos(sight.lean), math.sin(sight.lean)
+  across, down = aside * cos + upright * sin, upright * cos - aside * sin       # leaned, for the ground outside to be level
   for i, j in ((0.0, 0.0), (0.3, 0.8), (0.5, 0.5), (1.0, 0.2)):       # a flat board facing that way keeps its shape
     x, y = sight.left + i * sight.wide, sight.top + j * sight.high
-    assert sight.at(i, j, size) == pytest.approx(seen(5.0 * (middle + across * x + down * y), size), abs=0.01)
-  rays = np.array([W.ray(*corner, size) for corner in corners])
-  rays /= (rays @ middle)[:, None]
-  for told, start, long in ((rays @ across, sight.left, sight.wide), (rays @ down, sight.top, sight.high)):
-    at = np.sort((told - start) / long)                                # each edge is between the two corners on its side
-    assert at[0] <= 1e-6 and at[1] >= -1e-6 and at[2] <= 1 + 1e-6 and at[3] >= 1 - 1e-6 and at[0] > -0.35 and at[3] < 1.35
-  assert (sight.turn > 0) == (side == "left")
+    ray = 5.0 * (middle + across * x + down * y)
+    assert sight.at(i, j, size) == pytest.approx(seen(ray, size), abs=0.01) and sight.place(ray) == pytest.approx((x, y))
+  sides, spots = np.array(W.glass(corners, size, sight, 660.0, 372.0)), np.stack(np.meshgrid(np.linspace(0, 660, 23), np.linspace(0, 372, 23), [1.0]), -1)
+  assert ((spots @ sides.T).min(axis=-1) > 0.0).mean() > 0.75 and (sides @ (330.0, 186.0, 1.0)).min() > 100.0       # nearly all of it is the window
+  hand = 1 if side == "left" else -1
+  assert sight.turn == hand * W.TURN and sight.lean == hand * W.LEANS[size]
 
 
-@pytest.mark.parametrize("corners, aspect", [
-  (((0.80, 0.1), (0.84, 0.1), (0.84, 0.9), (0.80, 0.9)), 0.7), (((0.1, 0.48), (0.9, 0.48), (0.9, 0.52), (0.1, 0.52)), 2.2)])
-def test_a_slit_shows_what_is_around_it_rather_than_being_stretched(corners, aspect):
+@pytest.mark.parametrize("corners", [((0.80, 0.1), (0.84, 0.1), (0.84, 0.9), (0.80, 0.9)), ((0.1, 0.48), (0.9, 0.48), (0.9, 0.52), (0.1, 0.52)),
+                                     *(W.DEFAULT_AREA[size][side] for size in SIZES for side in W.SIDES)])
+def test_the_card_is_the_same_whatever_was_set_and_nothing_is_stretched(corners):
   sight = W.sight(corners, SIZES[0])
-  assert sight.aspect == pytest.approx(aspect) and max(sight.wide, sight.high) < 5.0
+  assert sight.wide / sight.high == pytest.approx(W.ASPECT) and max(sight.wide, sight.high) < 5.0
 
 
 @pytest.mark.parametrize("size", [*SIZES, (1000, 600)])
@@ -126,7 +126,7 @@ def test_the_glass_is_within_its_four_sides_whichever_way_they_go():
   for more in (0.0017, 0.004, 0.02):                                    # and nearly so: as on the editor's card, which is of another width
     thin = (0.75, 0.3), (0.75 + more, 0.3), (0.95 + more, 0.6), (0.95, 0.6)
     assert not W.valid_corners(thin)
-    assert len({tuple(side[2] == 1e4 for side in W.glass(thin, size, W.sight(thin, size), wide, wide * 0.75)) for wide in (150, 416, 640, 1100)}) == 1
+    assert len({tuple(side[2] == 1e4 for side in W.glass(thin, size, W.sight(thin, size), wide, wide * 0.75)) for wide in (150, 416, 660, 1100)}) == 1
 
 
 def test_the_page_shows_the_same_as_the_panel():
@@ -136,7 +136,7 @@ def test_the_page_shows_the_same_as_the_panel():
     for side in W.SIDES:
       corners = W.DEFAULT_AREA[size][side]
       sight = W.sight(corners, size)
-      cases.append({"size": size, "lens": W.LENSES[size], "corners": corners, "sight": sight, "aspect": sight.aspect,
+      cases.append({"size": size, "lens": W.LENSES[size], "corners": corners, "sight": sight,
                     "at": [[i, j, *sight.at(i, j, size)] for i, j in ((0, 0), (1, 0), (0.25, 0.6), (1, 1))],
                     "glass": W.glass(corners, size, sight, 400.0, 300.0),
                     "looks": [[rgb, gain, glass, look(rgb, gain, glass).tolist()] for rgb, gain, glass in LOOKS]})
@@ -145,7 +145,7 @@ def test_the_page_shows_the_same_as_the_panel():
     SHARED.write_text(json.dumps(now, indent=1) + "\n")
   for one, before in zip(now, json.loads(SHARED.read_text()), strict=True):
     assert one["corners"] == before["corners"] and one["lens"] == before["lens"]
-    assert np.ravel([*one["sight"], one["aspect"]]) == pytest.approx(np.ravel([*before["sight"], before["aspect"]]))
+    assert one["sight"] == pytest.approx(before["sight"])
     assert np.array(one["at"]) == pytest.approx(np.array(before["at"])) and np.array(one["glass"]) == pytest.approx(np.array(before["glass"]))
     assert all(np.array(a[3]) == pytest.approx(np.array(b[3])) for a, b in zip(one["looks"], before["looks"], strict=True))
 
@@ -166,23 +166,10 @@ def test_what_was_saved_comes_back_and_the_other_side_stays_the_usual_one():
   assert W.corners_of(None, "left", (640, 480)) is None
 
 
-def right_of(aspect):
-  return W.place("right", aspect, 3)
-
-
-@pytest.mark.parametrize("layout", W.PLACES)
-@pytest.mark.parametrize("aspect", [0.7, 1.33, 2.2])
-def test_the_left_one_is_on_the_left_and_the_right_one_as_far_from_the_right(layout, aspect):
-  left, right = (W.place(side, aspect, layout) for side in W.SIDES)
-  assert left[0] == pytest.approx(1920 - right[0] - right[2]) and left[0] + left[2] < 960 < right[0]
-  assert left[1:] == right[1:] and left[2] / left[3] == pytest.approx(aspect) and W.TOP <= left[1] and left[1] + left[3] <= W.BOTTOM
-  x, y, wide, high = W.place("left", aspect, 3, 1.0)                    # between the sign and our car, as large but less of it
-  assert x == W.BESIDE_SIGN and x + wide <= 886.0 and (y, high) == W.place("left", aspect, 3)[1::2] and W.place("right", aspect, 3, 1.0) == right_of(aspect)
-  assert W.sight(W.DEFAULT_AREA[SIZES[0]]["left"], SIZES[0]).narrower(1.0).aspect == pytest.approx(1.0)
-  for top, bottom in ((150.0, 464.0), (206.0, 464.0), (112.0, 389.0), (278.0, 389.0)):       # under the other cards, but never tiny
-    x, y, wide, high = W.place("right", aspect, layout, 0.0, top, bottom)
-    assert min(top, bottom - W.LEAST) - 1e-6 <= y and y + high <= bottom + 1e-6 and wide / high == pytest.approx(aspect)
-    assert high >= min(W.LEAST, W.place("right", aspect, layout)[3]) - 1e-6
+def test_the_left_one_is_on_the_left_and_the_right_one_as_far_from_the_right():
+  """The square the user chose (2026-12-29), the same in every display mode, clear of the car drawn as ours"""
+  assert W.place("left") == pytest.approx((20.0, 90.0, 660.0, 372.0)) and W.place("right") == pytest.approx((1240.0, 90.0, 660.0, 372.0))
+  assert list(W.MODES) == [1, 2, 3, 4, 5, 6]
 
 
 def test_it_comes_with_the_signal_stays_between_two_flashes_and_goes():
@@ -203,9 +190,9 @@ def test_it_comes_with_the_signal_stays_between_two_flashes_and_goes():
   assert view.shown == 1.0                                              # a flash apart
   run(0.6, None, True)
   assert view.shown == 0.0 and not view.looks
-  run(0.3, "left", True, danger=True)
+  run(0.3, "left", True)
   run(0.05, "right", True)
-  assert view.side == "right" and view.shown == view.danger == 0.0      # never the other window as this one
+  assert view.side == "right" and view.shown == 0.0      # never the other window as this one
   run(0.3, "right", True)
   assert view.shown == 1.0
   run(0.3, "right", False)
@@ -260,8 +247,8 @@ def test_the_shader_does_what_the_sight_says(side):
   renderer = CR.ClusterUiRenderer(1920, 480, theme_mode="dark")
   renderer.open(hidden=True)
 
-  def drawn(luma, u, v, light, danger=0.0):
-    """400 px wide, with as much around it as its light reaches"""
+  def drawn(luma, u, v, light):
+    """400 px wide, with 50 around it"""
     planes = luma, np.full((height // 2, width // 2), u, np.uint8), np.full((height // 2, width // 2), v, np.uint8)
     picture = SimpleNamespace(corners=corners, crop=(x, y, width, height), whole=size, light=light, size=(width, height),
                               strides=(width, width // 2, width // 2), planes=tuple(memoryview(p.tobytes()) for p in planes))
@@ -269,7 +256,7 @@ def test_the_shader_does_what_the_sight_says(side):
     window.prepare(picture)
     pyray.begin_texture_mode(target)
     pyray.clear_background(pyray.BLACK)
-    window.show(picture, (50.0, 50.0, 400.0, 400.0 / sight.aspect), 1.0, (255, 152, 88), danger)
+    window.show(picture, (50.0, 50.0, 400.0, 400.0 / W.ASPECT), 1.0)
     pyray.end_texture_mode()
     image = pyray.load_image_from_texture(target.texture)
     pixels = np.frombuffer(pyray.ffi.buffer(image.data, 500 * 500 * 4), np.uint8).reshape(500, 500, 4)[::-1, :, :3].astype(float) / 255
@@ -285,17 +272,67 @@ def test_the_shader_does_what_the_sight_says(side):
       for i, j in ((0.2, 0.2), (0.5, 0.5), (0.8, 0.3), (0.3, 0.85)):
         at = (np.array(sight.at(i, j, size)) - (x, y))[axis] / (width, height)[axis]
         light = 1.164383 * (np.interp(at, (0, 1), (40, 200)) / 255 - 0.062745)
-        px = i * 400, j * 400 / sight.aspect
-        within = np.clip((np.array(W.glass(corners, size, sight, 400, 400 / sight.aspect)) @ (*px, 1.0) + 16) / 22, 0, 1)
+        px = i * 400, j * 400 / W.ASPECT
+        within = np.clip((np.array(W.glass(corners, size, sight, 400, 400 / W.ASPECT)) @ (*px, 1.0) + 16) / 22, 0, 1)
         glass = np.prod(within * within * (3 - 2 * within))
         assert pixels[50 + int(px[1]), 50 + int(px[0])] == pytest.approx(look([light] * 3, 1.0, glass), abs=0.025)
-    middle, under = (50 + int(200 / sight.aspect), 250), (int(50 + 400 / sight.aspect) + 8, 250)
+    middle, under = (50 + int(200 / W.ASPECT), 250), (int(50 + 400 / W.ASPECT) + 3, 250)
     for (luma, u, v), light in (((90, 150, 160), 90.0), ((120, 90, 200), 200.0), ((160, 60, 160), 255.0)):      # purple, red, amber
       told = 1.164383 * (luma / 255 - 0.062745) + np.array((1.596027 * (v / 255 - 0.501961), -0.391762 * (u / 255 - 0.501961) - 0.812968 * (v / 255 - 0.501961),
                                                              2.017232 * (u / 255 - 0.501961)))
-      pixels = drawn(np.full((height, width), luma, np.uint8), u, v, light, 1.0)
+      pixels = drawn(np.full((height, width), luma, np.uint8), u, v, light)
       assert pixels[middle] == pytest.approx(look(np.clip(told, 0, 1), 255 / light), abs=0.025)
-      assert pixels[under][0] > 0.2 and pixels[under][0] > 2 * pixels[under][2] and pixels[42, 250].max() < 0.02       # light under it, none over it
-    assert drawn(np.full((height, width), 90, np.uint8), 128, 128, 200.0)[under].max() < 0.02
+      assert pixels[under].max() < 0.02 and pixels[46, 250].max() < 0.02
+  finally:
+    renderer.close()
+
+
+@pytest.mark.skipif(not os.environ.get("CLUSTER_RENDER_TESTS"), reason="needs a graphics card")
+@pytest.mark.parametrize("mode, screen, swapped", [(1, 0, 0), (1, -1, 0), (1, 5, 0), (1, 5, 1), (1, 6, 0), (1, 6, 1),
+                                                   (2, 0, 0), (3, 0, 0), (4, 0, 0), (5, 0, 0)])
+def test_every_display_mode_shows_it_and_the_speed_it_hides(mode, screen, swapped, monkeypatch):
+  """(user, 2026-12-29) The small speed is there only while the left window hides the large one"""
+  pytest.importorskip("pyray")
+  import cluster_renderer as CR
+  import cluster_window_draw as D
+  from test_cluster_layout3 import base_state
+  size, luma = SIZES[0], 200
+
+  def window(side):
+    corners = W.DEFAULT_AREA[size][side]
+    x, y, width, height = crop = W.crop(corners, size)
+    planes = tuple(memoryview(bytes([value]) * n) for value, n in ((luma, width * height), (128, width * height // 4), (128, width * height // 4)))
+    return SimpleNamespace(side=side, corners=corners, crop=crop, whole=size, light=200.0, size=(width, height), strides=(width, width // 2, width // 2),
+                           planes=planes, taken=0.0)
+  windows = {side: window(side) for side in W.SIDES}
+  renderer = CR.ClusterUiRenderer(1920, 480, theme_mode="dark")
+  renderer.set_display_layout(3 if mode in (4, 5) else mode)
+  renderer.set_ar_mode(mode == 4)
+  renderer.set_ffsd_mode(mode == 5)
+  renderer.screen_mode, renderer.panel_layout = screen, swapped
+  renderer.open(hidden=True)
+  monkeypatch.setattr(W, "open_video", lambda: None)
+  quiet = SimpleNamespace(get=lambda *_, **__: None, get_bool=lambda *_: False, get_int=lambda *_: 0)      # as on a computer it is not built on
+  monkeypatch.setitem(sys.modules, "openpilot.common.params", SimpleNamespace(Params=lambda *_: quiet))
+  shown = SimpleNamespace(view=W.WindowView(), picture=D.WindowPicture(), frame=None, update=lambda *_: None, close=lambda: shown.picture.close())
+  renderer.__dict__["_window_shown"] = shown
+
+  def drawn(speed, side, whole=1.0):
+    shown.view.side, shown.view.shown, shown.frame = side, whole, windows[side]
+    shown.picture.prepare(shown.frame)
+    with renderer.render_to_rgba_buffer(base_state(speed_kph=speed, display_speed_kph=speed, onroad=True, gear_text="D")) as (data, w, h):
+      return np.frombuffer(data, np.uint8, w * h * 4).reshape(h, w, 4)[..., :3].astype(int)
+  try:
+    for side in W.SIDES:
+      x, y, width, height = (round(v) for v in W.place(side))
+      drawn(62.0, side)
+      pixels = drawn(62.0, side)
+      lit = pixels[y + 120:y + 250, x + 200:x + 460]
+      assert lit.min() > 100 and np.ptp(lit, axis=2).max() < 40, "the window's picture, with nothing over it"
+      changed = np.abs(pixels - drawn(88.0, side)).max(axis=2) > 60
+      above = changed[:y, 20:680].any()
+      hides = side == "left" and not (swapped and screen != 6)
+      assert above == hides and changed[y + 6:y + height - 6, x + 6:x + width - 6].sum() == 0, (side, above)
+    assert not renderer._ambient_step_errors_logged
   finally:
     renderer.close()

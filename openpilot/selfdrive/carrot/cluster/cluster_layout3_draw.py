@@ -49,8 +49,9 @@ L3_EM_TO_RAYLIB = (1950 + 494) / 2048
 L3_ASCENT = 1950 / (1950 + 494)
 LATIN = frozenset(range(0x20, 0x7F))
 # the engage wash over the scene: the road is solid down to the bottom edge, where the wash lies on it
-L3_STEPS = ("bsd", "scene", "engage", "window", "left", "hold", "pedals", "sign", "clock", "turn", "route", "music", "curtain",
-            "shift", "arrows", "nav_signal", "alert")
+# the window on the side of the turn signal lies over the speed or the music; the speed is then small above it
+L3_STEPS = ("bsd", "scene", "engage", "left", "hold", "pedals", "music", "window", "sign", "clock", "turn", "route", "curtain",
+            "small_speed", "shift", "arrows", "nav_signal", "alert")
 # on the reversing (cluster_reverse) and the sport screen (cluster_sport) these stay and the rest gives way: the blind spots
 # are lit beside the car in R, and the auto hold stands beside the speed's place, which the sport screen gives to the g meter
 L3_SHARED_STEPS = {"reverse": ("hold", "clock", "curtain", "arrows", "alert"),
@@ -748,12 +749,16 @@ class Layout3DrawMixin:
   def _l3_hold(self, state: ClusterUiState, view: L3.Layout3View) -> None:
     """The auto hold beside the speed (L3.hold_badge): the lamp and the time left on one line over a 2-minute bar whose
     bottom is the speed's baseline; after the hand-off, the red parking-brake lamp alone on that baseline."""
-    badge, a = view.hold, view.hold_alpha
+    self._l3_hold_beside(state, view, L3.LEFT_CX, _oy(L3.SPEED_CY), 156.0, 1.0)
+
+  def _l3_hold_beside(self, state: ClusterUiState, view: L3.Layout3View, cx: float, cy: float, size: float, alpha: float) -> None:
+    """cx, cy, size: the speed's"""
+    badge, a = view.hold, view.hold_alpha * alpha
     if badge is None or a <= 0.0:
       return
     speed = str(L3.display_speed(state, bool(getattr(self, "is_metric", True))))
-    x = L3.LEFT_CX + self._l3_measure(speed, 156.0, "regular", -0.04)[0] * 0.5 + L3.HOLD_GAP
-    base = _oy(L3.SPEED_CY) + 156.0 * L3_EM_TO_RAYLIB * (L3_ASCENT - 0.5)
+    x = cx + self._l3_measure(speed, size, "regular", -0.04)[0] * 0.5 + L3.HOLD_GAP
+    base = cy + size * L3_EM_TO_RAYLIB * (L3_ASCENT - 0.5)
     if badge.parked:
       self._l3_lamp("parkingsign_brakesignal.png", x, base - L3.HOLD_PARK_ICON_H, L3.HOLD_PARK_ICON_H,
                     L3.with_alpha(L3.HOLD_PARK_RED, a))
@@ -808,14 +813,18 @@ class Layout3DrawMixin:
     if sign is None or a <= 0.0:
       return
     cx, cy = L3.CAM_CX, _oy(L3.SPEED_CY)
-    if sign.style == "caution":
-      self._l3_caution(sign, cx, cy, a)
-    else:
-      self._l3_round_sign(sign, cx, cy, a)
     value, unit = L3.distance_text(sign.distance_m, metric)
     big_w, _ = self._l3_measure(value, 48.0, "semibold_num", -0.025)
     unit_w, _ = self._l3_measure(unit, 34.0, "medium")
     gap = 2.0
+    under = self._l3_measure(sign.caption, L3.CAPTION_SIZE, "semibold")[0] if sign.caption else 0.0
+    bottom = _oy(L3.CAPTION_CY) + 11.0 if sign.caption else _oy(L3.CRUISE_CY) + 20.0
+    self._l3_sign_card(cx, cy + (L3.TRI_TOP if sign.style == "caution" else -L3.SIGN_R), bottom,
+                       max(2.0 * L3.SIGN_R, 2.0 * L3.TRI_HALF_W if sign.style == "caution" else 0.0, big_w + gap + unit_w, under), a)
+    if sign.style == "caution":
+      self._l3_caution(sign, cx, cy, a)
+    else:
+      self._l3_round_sign(sign, cx, cy, a)
     x = cx - (big_w + gap + unit_w) * 0.5
     baseline = _oy(L3.CRUISE_CY) + (L3_ASCENT - 0.5) * 48.0 * L3_EM_TO_RAYLIB
     white = L3.over_bg(L3.WHITE, a)

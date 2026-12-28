@@ -2,7 +2,7 @@
 camera picture each front window is (ClusterHudWindowArea, set in the web), and where and when its picture stands on the panel.
 
 A window is four corners in the camera's picture, 0..1 of its width and height, in the order top left, top right, bottom right, bottom left.
-What is shown is the glass between them, without the wide lens's bending and stretching: as a camera turned to that window sees it (Sight).
+What is shown is the glass between them, without the wide lens's bending and stretching: as a level camera turned to that side sees it (Sight).
 The comma's looks back, so the car's left is on the right of its picture; what one sees is not mirrored: as if one turned the head there. Drawing
 only: nothing here says that the lane beside is free.
 
@@ -16,35 +16,38 @@ import math
 from typing import NamedTuple
 
 ON_PARAM, AREA_PARAM = "ClusterHudBlinkerWindow", "ClusterHudWindowArea"
-MODES = (2, 3, 4, 5)                     # ClusterHudDisplayMode with a place for it
+MODES = range(1, 7)                      # ClusterHudDisplayMode: all but off
 SIDES = ("left", "right")
 # where the front doors' windows are for a comma in the middle of the windshield, by the size of the camera's picture (comma 4, comma 3X)
 DEFAULT_AREA = {
   (1344, 760): {"left": ((0.753, 0.321), (0.920, 0.345), (0.964, 0.711), (0.771, 0.542)),
-                "right": ((0.089, 0.345), (0.318, 0.297), (0.292, 0.516), (0.074, 0.684))},
+                "right": ((0.100, 0.338), (0.318, 0.297), (0.292, 0.516), (0.100, 0.660))},
   (1928, 1208): {"left": ((0.727, 0.287), (0.918, 0.312), (0.941, 0.617), (0.747, 0.478)),
                  "right": ((0.100, 0.312), (0.329, 0.287), (0.296, 0.461), (0.102, 0.617))},
 }
 SMALLEST = 0.03                          # of the picture's width and height: less is no window
 LEAST_FILLED = 0.2                      # so much of what is between its outermost points is window: 0.6 of it is in ours
 MARGIN = 6                               # px around it that are read too
-WIDE_TAN, SHAPES = 1.2, (0.7, 2.2)       # the most it takes in to a side, 50 degrees; its least and greatest width to its height
-CLOSER = 0.4                             # a window's sides lean: how far from its outer corner to its inner one the card's edge is
+WIDE_TAN = 1.5                           # the most it takes in to a side, 56 degrees
+ASPECT = 660.0 / 372.0                   # its width to its height, whatever window was set
+# A window's sides lean: how far from its outer corner to its inner one the card's edge is, at the rear, at the front, and at its top and bottom
+REAR, FRONT, CLOSER = 0.45, 0.8, 0.4
+TALLEST = 0.8                            # so much of a tall window's height is seen at least, with more beside it
+# To where the car beside us is as long as it is, and level: 90 degrees would be straight aside, with the rear of the window far out of the
+# middle. The driver's camera looks down, so what is level outside leans the more the farther one turns: by eye, from the doors and the roofs of
+# cars beside a Traverse with a comma 4 (user, 2026-12-28) and a Trailblazer with a comma 3X.
+TURN, LEANS = math.radians(75.0), {(1344, 760): math.radians(15.0), (1928, 1208): math.radians(17.0)}
 # The comma's wide lens is a fisheye: a point at an angle a from its axis (rad) is focal * a * (1 - bend * a^2) px from the middle. Measured on
 # the comma 4 from two drives of the Traverse, by how what is outside moves while the car turns at the gyro's rate: 451 px, half the error of the
 # 425 px pinhole in common/transformations/camera.py. The driver's camera has the same circle of light. The comma 3X's by that circle's size.
 LENSES = {(1344, 760): (451.0, 0.028), (1928, 1208): (590.0, 0.028)}
 
-# On the panel, 1920 x 480. Between the speed and the car, where only the road is drawn; the limit sign needs its place there.
-TOP, BOTTOM = 84.0, 464.0
-# by layout: px from the panel's edge, its greatest width, and its middle: in layout 2 it hides the car that is drawn there with the line under it
-PLACES = {2: (512.0, 365.0, 296.0), 3: (470.0, 416.0, 274.0)}
-BESIDE_SIGN, LEAST = 636.0, 200.0        # what is above it leaves it so much height: an alert's banner is then over its upper end
-RADIUS = 24.0                            # as round as the turn pill
+# On the panel, 1920 x 480: px from its edge and from its top, and the width. The same in every display mode: over the speed, which is then small
+# above it, or over the music, up to the car that is drawn beside ours (user, 2026-12-29).
+OUTER, TOP, WIDE = 20.0, 90.0, 660.0
+RADIUS = 16.0
 FADE_S, HOLD_S, SLIDE = 0.2, 0.6, 10.0   # as the other cards; it stays so long after the signal, which may only be between two flashes
-WARM_S = 0.35                            # the light under it, as that under a car in the blind spot (cluster_layout2.GLOW_FADE_S)
 STALE_S = 0.5                            # a picture this old is not shown
-MOVE_TAU_S = 0.12
 
 open_video = None                        # tools/jetlink/hud_window.py puts its receiver here: only a Jetson decodes the camera's recording
 
@@ -108,47 +111,49 @@ def ray(x: float, y: float, size) -> tuple[float, float, float]:
 
 
 class Sight(NamedTuple):
-  """A camera with an ordinary lens, turned about the upright from the comma's to the window: straight lines are straight, upright ones
-  stand, and nothing is wider than it is. What it takes in, as tangents: right of and below its middle."""
+  """A camera with an ordinary lens, turned about the upright from the comma's to the side and then leaned, so that the ground is level: what is
+  straight stays so, and nothing is wider than it is. What it takes in, as tangents: right of and below its middle."""
   turn: float
+  lean: float
   left: float
   top: float
   wide: float
   high: float
 
-  @property
-  def aspect(self) -> float:
-    return self.wide / self.high
-
-  def narrower(self, aspect: float) -> Sight:
-    """Less of it at its right, which of the left window is what is ahead"""
-    return self._replace(wide=min(self.wide, self.high * aspect))
-
   def at(self, across: float, down: float, size) -> tuple[float, float]:
     """The pixel of the camera's picture for a point of this one (0..1). The panel's shader does the same (cluster_window_draw.py)."""
     focal, bend = lens_of(size)
-    x, y, sin, cos = self.left + across * self.wide, self.top + down * self.high, math.sin(self.turn), math.cos(self.turn)
+    x, y, sin, cos = self.left + across * self.wide, self.top + down * self.high, math.sin(self.lean), math.cos(self.lean)
+    x, y = x * cos - y * sin, x * sin + y * cos
+    sin, cos = math.sin(self.turn), math.cos(self.turn)
     right, ahead = x * cos + sin, cos - x * sin
     out = max(math.hypot(right, y), 1e-9)
     angle = math.atan2(out, ahead)
     scale = focal * angle * (1.0 - bend * angle * angle) / out
     return size[0] * 0.5 + right * scale, size[1] * 0.5 + y * scale
 
+  def place(self, ray) -> tuple[float, float]:
+    """Where it sees what lies there: tangents right of and below its middle"""
+    right, down, ahead = ray
+    sin, cos = math.sin(self.turn), math.cos(self.turn)
+    far = max(0.05, ahead * cos + right * sin)
+    x, y, sin, cos = (right * cos - ahead * sin) / far, down / far, math.sin(self.lean), math.cos(self.lean)
+    return x * cos + y * sin, y * cos - x * sin
+
 
 def sight(corners, size) -> Sight:
-  """The camera that takes in what is between the four corners, and more only as its picture's shape asks for it"""
+  """The camera that takes in what is between the four corners, and more only as the card's shape asks for it"""
   rays = [ray(x, y, size) for x, y in corners]
   sides = [math.atan2(x, z) for x, _, z in rays]
-  turn = (min(sides) + max(sides)) * 0.5
-  xs = sorted(max(-WIDE_TAN, min(WIDE_TAN, math.tan(max(-1.5, min(1.5, side - turn))))) for side in sides)
-  ys = sorted(max(-WIDE_TAN, min(WIDE_TAN, y / max(0.05, z * math.cos(turn) + x * math.sin(turn)))) for x, y, z in rays)
-  left, right, top, bottom = (a + (b - a) * CLOSER for v in (xs, ys) for a, b in ((v[0], v[1]), (v[3], v[2])))
-  wide, high = max(0.04, right - left), max(0.04, bottom - top)
-  if wide < high * SHAPES[0]:
-    wide = high * SHAPES[0]
-  elif wide > high * SHAPES[1]:
-    high = wide / SHAPES[1]
-  return Sight(turn, (left + right - wide) * 0.5, (top + bottom - high) * 0.5, wide, high)
+  hand = 1.0 if min(sides) + max(sides) >= 0.0 else -1.0             # the car's left is on the right of the picture
+  seen = Sight(hand * TURN, hand * LEANS.get(tuple(size), LEANS[(1344, 760)]), 0.0, 0.0, 1.0, 1.0)
+  xs, ys = (sorted(max(-WIDE_TAN, min(WIDE_TAN, v)) for v in values) for values in zip(*(seen.place(one) for one in rays), strict=True))
+  first, last = (REAR, FRONT) if hand > 0.0 else (FRONT, REAR)       # what is behind is outward on the panel, on either side
+  left, right = xs[0] + (xs[1] - xs[0]) * first, xs[3] + (xs[2] - xs[3]) * last
+  top, bottom = ys[0] + (ys[1] - ys[0]) * CLOSER, ys[3] + (ys[2] - ys[3]) * CLOSER
+  high = max(0.04, (right - left) / ASPECT, (bottom - top) * TALLEST)
+  wide = high * ASPECT
+  return seen._replace(left=(left + right - wide) * 0.5, top=(top + bottom - high) * 0.5, wide=wide, high=high)
 
 
 NO_SIDE = 0.0025                          # of the card's width: the same whatever that is, for the editor's preview is of another one
@@ -156,10 +161,9 @@ NO_SIDE = 0.0025                          # of the card's width: the same whatev
 
 def glass(corners, size, seen: Sight, width: float, height: float) -> list[tuple[float, float, float]]:
   """The four sides of the glass on a card that shows this: (x, y) px from its corner is a * x + b * y + c px within each"""
-  cos, sin, points, sides = math.cos(seen.turn), math.sin(seen.turn), [], []
-  for right, down, ahead in (ray(x, y, size) for x, y in corners):
-    far = max(0.05, ahead * cos + right * sin)
-    points.append((((right * cos - ahead * sin) / far - seen.left) / seen.wide * width, (down / far - seen.top) / seen.high * height))
+  points, sides = [], []
+  for x, y in (seen.place(ray(*corner, size)) for corner in corners):
+    points.append(((x - seen.left) / seen.wide * width, (y - seen.top) / seen.high * height))
   middle, near = [sum(values) * 0.25 for values in zip(*points, strict=True)], width * NO_SIDE
   for (x0, y0), (x1, y1) in zip(points, points[1:] + points[:1], strict=True):
     a, b = y0 - y1, x1 - x0
@@ -185,20 +189,9 @@ def crop(corners, size) -> tuple[int, int, int, int]:
   return x0, y0, max(16, x1 - x0), max(2, y1 - y0)
 
 
-def place(side: str, aspect: float, layout: int, sign: float = 0.0, top: float = TOP, bottom: float = BOTTOM) -> tuple[float, float, float, float]:
-  """x, y, width, height on the panel: the left window on its left, the right one as far from its right. sign: 0..1, the limit sign is there,
-  between which and our car it is narrower, but no smaller: less of it is seen (Sight.narrower). It stays between top and bottom."""
-  outer, widest, middle = PLACES[layout]
-  top = min(top, bottom - LEAST)
-  high = min(bottom - top, widest / aspect)
-  y = min(max(top, middle - high * 0.5), bottom - high)
-  wide = high * aspect
-  if side == "right":
-    return 1920.0 - outer - wide, y, wide, high
-  if layout != 2:
-    left = outer + (BESIDE_SIGN - outer) * sign
-    wide, outer = min(wide, outer + widest - left), left
-  return outer, y, wide, high
+def place(side: str) -> tuple[float, float, float, float]:
+  """x, y, width, height on the panel: the left window on its left, the right one as far from its right"""
+  return OUTER if side == "left" else 1920.0 - OUTER - WIDE, TOP, WIDE, WIDE / ASPECT
 
 
 # --- when it is there ---------------------------------------------------------------------------------------------------
@@ -207,19 +200,16 @@ class WindowView:
   """What stays from frame to frame."""
   side: str | None = None                # whose picture is there, or fades
   shown: float = 0.0
-  sign: float = 0.0
-  danger: float = 0.0                    # somebody is in the blind spot there
   until: float = -math.inf
   last: float | None = None
 
-  def update(self, now: float, wanted: str | None, ready: bool, sign: bool = False, danger: bool = False, ends: bool = False) -> None:
+  def update(self, now: float, wanted: str | None, ready: bool, ends: bool = False) -> None:
     """wanted: the side the car goes to; ready: a new picture of self.side is there; ends: it goes without waiting for another flash"""
     dt = 0.0 if self.last is None else max(0.0, min(0.2, now - self.last))
     self.last = now
     if wanted is not None:
       if self.side != wanted:            # the other side's goes at once: it must not be taken for this one's
-        self.side, self.shown, self.danger = wanted, 0.0, 0.0
-        self.sign = float(sign)
+        self.side, self.shown = wanted, 0.0
         ready = False
       self.until = now + HOLD_S
     elif ends:
@@ -230,8 +220,6 @@ class WindowView:
       self.shown = min(1.0, self.shown + dt / FADE_S)
     else:
       self.shown = max(0.0, self.shown - dt / FADE_S)
-    self.danger = max(0.0, min(1.0, self.danger + (dt if danger else -dt) / WARM_S))
-    self.sign += (float(sign) - self.sign) * (1.0 - math.exp(-dt / MOVE_TAU_S))
     if self.shown <= 0.0 and now >= self.until:
       self.side = None
 

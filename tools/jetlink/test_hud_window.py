@@ -27,8 +27,8 @@ SIZE = (1344, 760)
 # --- the comma asks, the Jetson says when it wants them -----------------------------------------------------------------------
 @pytest.mark.parametrize('on, mode, onroad, connected, asks', [
   (True, 3, True, True, True), (True, 2, True, True, True), (True, 5, True, True, True), (False, 3, True, True, False),
-  (True, 1, True, True, False), (True, 0, True, True, False), (True, 3, False, True, False), (True, 3, True, False, False)])
-def test_the_comma_offers_them_only_for_a_panel_that_has_a_place_for_it(on, mode, onroad, connected, asks):
+  (True, 1, True, True, True), (True, 6, True, True, True), (True, 0, True, True, False), (True, 3, False, True, False), (True, 3, True, False, False)])
+def test_the_comma_offers_them_for_every_display_mode_but_off(on, mode, onroad, connected, asks):
   params = SimpleNamespace(get_bool=lambda key: {W.ON_PARAM: on}[key], get_int=lambda key: {'ClusterHudDisplayMode': mode}[key])
   assert link.Vehicle.window_view(SimpleNamespace(params=params, connected=connected), onroad) is asks
 

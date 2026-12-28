@@ -12,10 +12,10 @@ const near = (value, expected, by, what) => assert.ok(Math.abs(value - expected)
 
 test("the preview shows what the panel shows (tests/test_cluster_window.py writes the numbers)", () => {
   assert.equal(cases.length, 4);
-  for (const { size, lens, corners, sight, aspect, at } of cases) {
+  for (const { size, lens, corners, sight, at } of cases) {
     const seen = sightOf(corners, size, lens);
-    ["turn", "left", "top", "wide", "high"].forEach((name, index) => near(seen[name], sight[index], 1e-9, name));
-    near(seen.aspect, aspect, 1e-9, "aspect");
+    ["turn", "lean", "left", "top", "wide", "high"].forEach((name, index) => near(seen[name], sight[index], 1e-9, name));
+    near(seen.aspect, seen.wide / seen.high, 1e-9, "aspect");
     for (const [across, down, x, y] of at) {
       const pixel = pixelAt(seen, across, down, size, lens);
       near(pixel[0], x, 1e-6, "x");
@@ -44,7 +44,7 @@ test("the glass and its colours are the panel's", () => {
   }
   for (const more of [0.0017, 0.004, 0.02]) {
     const thin = [[0.75, 0.3], [0.75 + more, 0.3], [0.95 + more, 0.6], [0.95, 0.6]], sight = sightOf(thin, size, lens);
-    const kinds = [150, 416, 640, 1100].map((wide) => glassOf(thin, size, lens, sight, wide, wide * 0.75).map((side) => side[2] === 1e4).join());
+    const kinds = [150, 416, 660, 1100].map((wide) => glassOf(thin, size, lens, sight, wide, wide * 0.75).map((side) => side[2] === 1e4).join());
     assert.equal(new Set(kinds).size, 1, kinds.join(" / "));
   }
 });

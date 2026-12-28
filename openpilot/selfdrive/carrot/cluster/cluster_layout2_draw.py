@@ -388,8 +388,8 @@ class Layout2DrawMixin:
     rl.rl_scalef(sx, sy, 1.0)
     try:
       for name, fn in (("l2.background", self._l2_background), ("l2.scene", self._l2_scene),
-                       ("l2.lead_label", self._l2_lead_label), ("l2.window", self._l2_window), ("l2.left", self._l2_left), ("l2.chip", self._l2_chip),
-                       ("l2.road_info", self._l2_road_info), ("l2.status", self._l2_status), ("l2.card", self._l2_card),
+                       ("l2.lead_label", self._l2_lead_label), ("l2.left", self._l2_left), ("l2.card", self._l2_card), ("l2.window", self._l2_window),
+                       ("l2.chip", self._l2_chip), ("l2.road_info", self._l2_road_info), ("l2.status", self._l2_status),
                        ("l2.alert", self._l2_alert)):
         self._draw_ambient_step(name, lambda fn=fn: fn(state, pal))
     finally:
@@ -400,10 +400,12 @@ class Layout2DrawMixin:
     self._l2_ellipse_gradient(960.0, 552.0, 840.0, 364.0, pal.bg1, pal.bg0, 64)
 
   # --- left: speed -------------------------------------------------------------------------------------------------
-  def _l2_left(self, state: ClusterUiState, pal: L2.Layout2Palette) -> None:
+  def _l2_speed(self, state: ClusterUiState) -> str:
     speed_kph = state.display_speed_kph if state.display_speed_kph is not None else state.speed_kph
-    speed = str(L2.display_speed(speed_kph, self.is_metric)) if state.speed_known else "--"
-    self._l2_text(speed, 395.0, 194.0, 196.0, pal.fg, "extralight", anchor="right", spacing=-5.0)
+    return str(L2.display_speed(speed_kph, self.is_metric)) if state.speed_known else "--"
+
+  def _l2_left(self, state: ClusterUiState, pal: L2.Layout2Palette) -> None:
+    self._l2_text(self._l2_speed(state), 395.0, 194.0, 196.0, pal.fg, "extralight", anchor="right", spacing=-5.0)
     self._l2_text(L2.speed_unit(self.is_metric), 384.0, 317.0, 22.0, pal.fg2, "medium", anchor="right", spacing=1.0)
     limit = state.speed_limit_kph
     if limit is not None and limit > 0:
@@ -970,6 +972,8 @@ class Layout2DrawMixin:
   def _l2_card(self, state: ClusterUiState, pal: L2.Layout2Palette) -> None:
     """The right column: the car's card; while navigating, a small turn card (as the Navdy HUD kept the turn apart)
     over the arrival / remaining card."""
+    if self._window_there("right") >= 1.0:   # its edge would look out behind the window
+      return
     x0, y0, w, h = 1432.0, 84.0, 448.0, 352.0
     if not L2.guidance_visible(state.route_guidance):
       self._l2_card_frame(x0, y0, w, h, pal)

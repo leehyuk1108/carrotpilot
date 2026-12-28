@@ -6,14 +6,16 @@ import time
 
 import pyray as rl
 
-import cluster_layout2 as L2
 import cluster_layout3 as L3
 import cluster_reverse as RV
 import cluster_window as W
+from cluster_config import CLUSTER_SCREEN_MODE_NAVI
 from cluster_ar_draw import CameraPicture
 
 SETTINGS_S, RETRY_S, BROKEN_S = 0.5, 10.0, 30.0
-L2_ALERT_H, CLEAR = 84.0, 10.0          # the highest banner of layout 2; px between cards
+SPEED_CY, SPEED_SIZE = 46.0, 78.0       # px: above the left window that hides the speed, half as large as that
+HUD_SPEED_W = 168.0                      # px: the small speed's card on the screens with the road or the map of display mode 1
+SPEED_GAP, SIGN_PAD = 20.0, 12.0        # after the traffic light's card; around the limit sign over the window
 # Each point's place in the camera's picture is cluster_window.Sight.at. The light of the comma's infrared lamp, and what of the sun's the camera
 # sees as such, looks purple: more of red and of blue than of green. It is taken away, a red light has no blue. What is left has hardly any
 # colour but that of lamps, goes from the panel's dark to a white that does not dazzle, and is dark outside of the glass.
@@ -29,13 +31,14 @@ uniform sampler2D texture2;
 uniform vec4 span;
 uniform vec4 lens;
 uniform vec4 turn;
+uniform vec4 lean;
 uniform vec4 card;
 uniform vec4 grain;
 uniform vec4 fill;
-uniform vec4 warm;
 uniform vec4 edge[4];
 void main() {
     vec2 p = span.xy + fragTexCoord * span.zw;
+    p = vec2(p.x * lean.x - p.y * lean.y, p.x * lean.y + p.y * lean.x);
     vec2 aside = vec2(p.x * turn.x + turn.y, p.y);
     float r = max(length(aside), 0.0001);
     float angle = atan(r, turn.x - p.x * turn.y);
@@ -69,29 +72,28 @@ void main() {
     float off = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - card.z;
     float inside = clamp(0.5 - off, 0.0, 1.0);
     vec3 shown = mix(fill.rgb, seen, mix(0.10, 1.0, glass));
-    float glow = clamp(1.0 - max(off, 0.0) / card.w, 0.0, 1.0);
-    glow = warm.a * 0.50 * glow * glow * smoothstep(0.30, 1.0, px.y / card.y);
-    float whole = inside + (1.0 - inside) * glow;
-    gl_FragColor = vec4((shown * inside + warm.rgb * (1.0 - inside) * glow) / max(whole, 0.001), fragColor.a * whole);
+    gl_FragColor = vec4(shown, fragColor.a * inside);
 }
 """
-GLOW = 46.0                              # px around it that the light under it reaches
+DARKEST = 65.0                           # its brightest parts are not made brighter than from this: what is left is noise
+AROUND = 1.0                             # px drawn around it, for its edge to be smooth
 
 
 class WindowPicture(CameraPicture):
   def _make_shader(self) -> None:
-    super()._make_shader(FRAGMENT, ("texture1", "texture2", "span", "lens", "turn", "card", "grain", "fill", "warm", "edge"))
+    super()._make_shader(FRAGMENT, ("texture1", "texture2", "span", "lens", "turn", "lean", "card", "grain", "fill", "edge"))
 
-  def show(self, picture, place, alpha: float, warm, danger: float) -> None:
+  def show(self, picture, place, alpha: float) -> None:
     """picture: the one last prepared, tools/jetlink/hud_window.py's Window"""
     x, y, width, height = place
     left, top, wide, high = picture.crop
-    seen, (focal, bend) = W.sight(picture.corners, picture.whole).narrower(width / height), W.lens_of(picture.whole)
-    gain = 255.0 / max(90.0, picture.light)
+    seen, (focal, bend) = W.sight(picture.corners, picture.whole), W.lens_of(picture.whole)
+    gain = 255.0 / max(DARKEST, picture.light)
     values = {"span": (seen.left, seen.top, seen.wide, seen.high), "turn": (math.cos(seen.turn), math.sin(seen.turn), bend, gain),
+              "lean": (math.cos(seen.lean), math.sin(seen.lean), 0.0, 0.0),
               "lens": (focal / wide, focal / high, (picture.whole[0] * 0.5 - left) / wide, (picture.whole[1] * 0.5 - top) / high),
-              "card": (width, height, W.RADIUS, GLOW), "grain": (1.3 / wide, 1.3 / high, min(1.0, max(0.0, (gain - 1.1) / 1.0)), 0.0),
-              "fill": [c / 255.0 for c in L3.CARD_FILL], "warm": (*(c / 255.0 for c in warm[:3]), danger),
+              "card": (width, height, W.RADIUS, 0.0), "grain": (1.3 / wide, 1.3 / high, min(1.0, max(0.0, (gain - 1.1) / 1.0)), 0.0),
+              "fill": [c / 255.0 for c in L3.CARD_FILL],
               "edge": [v for one in W.glass(picture.corners, picture.whole, seen, width, height) for v in (*one, 0.0)]}
     rl.begin_shader_mode(self.shader)
     try:
@@ -100,9 +102,9 @@ class WindowPicture(CameraPicture):
       for name, numbers in values.items():
         held = rl.ffi.new("float[]", numbers)     # by name: pyray keeps only its address
         rl.set_shader_value_v(self.shader, self.places[name], held, rl.ShaderUniformDataType.SHADER_UNIFORM_VEC4, len(numbers) // 4)
-      across, down = GLOW * wide / width, GLOW * high / height
+      across, down = AROUND * wide / width, AROUND * high / height
       rl.draw_texture_pro(self.textures[0], rl.Rectangle(-across, -down, wide + 2.0 * across, high + 2.0 * down),
-                          rl.Rectangle(x - GLOW, y - GLOW, width + 2.0 * GLOW, height + 2.0 * GLOW), rl.Vector2(0.0, 0.0),
+                          rl.Rectangle(x - AROUND, y - AROUND, width + 2.0 * AROUND, height + 2.0 * AROUND), rl.Vector2(0.0, 0.0),
                           0.0, rl.Color(255, 255, 255, int(255 * alpha)))
     finally:
       rl.end_shader_mode()
@@ -133,7 +135,7 @@ class Shown:
     held = goes != self.lamp[0] and clock - self.lamp[1] < W.HOLD_S
     return (None if held or goes == self.against else goes), False
 
-  def update(self, state, now: float, fits: bool) -> None:
+  def update(self, state, now: float) -> None:
     clock = time.monotonic()
     if clock - self.read >= SETTINGS_S:
       self.read = clock
@@ -141,7 +143,7 @@ class Shown:
         self.on, self.area = self.params.get_bool(W.ON_PARAM), W.read_area(self.params.get(W.AREA_PARAM))
       except Exception:      # not built since these settings are there
         self.on = False
-    wanted = self.on and fits and state.onroad
+    wanted = self.on and state.onroad
     if self.video is not None and (self.video.failed or not wanted):
       if self.video.failed:
         self.retry = clock + RETRY_S
@@ -158,9 +160,7 @@ class Shown:
     fresh = frame is not None and frame.side == (side or self.view.side) and clock - frame.taken < W.STALE_S
     if fresh and frame is not self.frame:
       fresh = self._prepared(frame, clock)
-    beside = L2.beside_us(state)
-    danger = {"left": state.left_blindspot or beside[0], "right": state.right_blindspot or beside[1]}.get(side or self.view.side, False)
-    self.view.update(now, side, fresh, bool(state.safety_sign_type is not None and L3.safety_sign(state) is not None), danger, ends)
+    self.view.update(now, side, fresh, ends)
     if self.video is not None:
       self.video.look(self.view.side, self.area)
 
@@ -186,11 +186,11 @@ class Shown:
 
 
 class WindowDrawMixin:
-  def _window_begin(self, state, fits: bool) -> None:
-    """fits: the layout has a place for it. Every frame, before anything is drawn"""
+  def _window_begin(self, state) -> None:
+    """Every frame, before anything is drawn"""
     if W.open_video is None:
       return
-    self._draw_ambient_step("window.begin", lambda: self._window().update(state, self._l2_now(), fits))
+    self._draw_ambient_step("window.begin", lambda: self._window().update(state, self._l2_now()))
 
   def _window(self) -> Shown:
     if "_window_shown" not in self.__dict__:
@@ -202,38 +202,75 @@ class WindowDrawMixin:
     if shown is not None:
       shown.close()
 
-  def _l2_window(self, _state, _palette) -> None:
-    scene = self._l2_view
-    alert = float(L3.smoothstep(scene.alert_opacity)) if scene.alert is not None else 0.0
-    self._draw_window(2, W.TOP + (L2.ALERT_TOP_Y + L2_ALERT_H + CLEAR - W.TOP) * alert)
+  def _l3_window(self, _state, _view) -> None:
+    self._draw_window()
 
-  def _l3_window(self, _state, view) -> None:
-    self._draw_window(3, self._window_top(view), W.BOTTOM + (L3.CONTENT_Y + L3.ROUTE_Y - CLEAR - W.BOTTOM) * float(L3.smoothstep(view.nav)))
+  def _l2_window(self, state, pal) -> None:
+    self._draw_window()
+    alpha = self._window_there("left")
+    if alpha > 0.0:
+      self._l2_text(self._l2_speed(state), L3.LEFT_CX, SPEED_CY, SPEED_SIZE, L3.with_alpha(pal.fg, alpha), "light", anchor="center", spacing=-2.0)
 
-  def _window_top(self, view) -> float:
-    """Under the turn card, the shift light and an alert's banner, when they are there"""
-    after = view.guidance is not None and L2.next_turn(view.guidance) is not None
-    under = L3.CONTENT_Y + L3.TBT_Y + L3.TBT_H + (L3.NEXT_TAB_H if after else 0.0)
-    top = W.TOP + max(0.0, under + CLEAR - W.TOP) * float(L3.smoothstep(view.nav))
-    if view.shift > 0:
-      top += max(0.0, L3.CONTENT_Y + L3.shift_cy(view.nav, after) + L3.SHIFT_H * 0.5 + CLEAR - top) * float(L3.smoothstep(view.shift_alpha))
-    scene = self._l2_view
-    if scene.alert is not None:
-      banner = L3.alert_top(L3.DESIGN_W, view.nav, after)
-      banner -= (banner - L3.ALERT_AR_Y) * self._ar_amount() * (1.0 - view.nav)
-      big = int(getattr(scene.alert, "size", 1) or 1) >= 2
-      top += max(0.0, banner + L3.ALERT_H[(big, True)] + CLEAR - top) * float(L3.smoothstep(scene.alert_opacity))
-    return top
+  def _ambient_window(self, state) -> None:
+    self._draw_window()
+    self._window_speed(self._ambient_speed_text(state), "medium", L3.LEFT_CX)
 
-  def _draw_window(self, layout: int, top: float, bottom: float = W.BOTTOM) -> None:
-    shown = self.__dict__.get("_window_shown")
-    if shown is None or shown.frame is None or shown.view.shown <= 0.0 or shown.frame.side != shown.view.side:
+  def _hud_window(self, state) -> None:
+    """Over the screens of display mode 1 with the road or the map"""
+    if not self._window_there("left") and not self._window_there("right"):
       return
-    view, frame = shown.view, shown.frame
-    alpha = float(L3.smoothstep(view.shown))
-    x, y, width, height = W.place(view.side, W.sight(frame.corners, frame.whole).aspect, layout, float(L3.smoothstep(view.sign)), top, bottom)
-    x += (1.0 - alpha) * (-W.SLIDE if view.side == "left" else W.SLIDE)
-    danger, warm = float(L3.smoothstep(view.danger)), L2.layout2_palette(True).bsm
-    shown.picture.show(frame, (x, y, width, height), alpha, warm, danger)
-    line = tuple(int(a + (b - a) * danger) for a, b in zip(L3.CARD_LINE, (*warm[:3], 130), strict=True))
-    self._l3_soft_rounded(x, y, width, height, W.RADIUS, line=L3.with_alpha(line, alpha), line_w=1.5)
+    rl.rl_push_matrix()
+    rl.rl_scalef(self.width / 1920.0, self.height / 480.0, 1.0)
+    try:
+      self._draw_window()
+      mode = self._effective_screen_mode(state)
+      if mode == CLUSTER_SCREEN_MODE_NAVI or self._driving_hud_offset_design_x(mode) <= 0.0:       # else the speed is not under it
+        left, wide = W.OUTER + W.WIDE - HUD_SPEED_W, HUD_SPEED_W     # beside the clock and the lamps, or the turn, on a card: over any map
+        self._l3_soft_rounded(left, W.OUTER * 0.5, wide, W.TOP - W.OUTER, W.RADIUS, fill=L3.with_alpha(L3.CARD_FILL, self._window_there("left")))
+        self._window_speed(self._hud_speed_text(state), "bold", left + wide * 0.5)
+    finally:
+      rl.rl_pop_matrix()
+
+  def _window_speed(self, text: str, weight: str, x: float) -> None:
+    alpha = self._window_there("left")
+    if alpha > 0.0:
+      self._l3_text(text, x, SPEED_CY, SPEED_SIZE, L3.with_alpha(L3.WHITE, alpha), weight)
+
+  def _window_there(self, side: str) -> float:
+    """0..1: how much of that side's window is on the panel"""
+    shown = self.__dict__.get("_window_shown")
+    if shown is None or shown.frame is None or shown.view.shown <= 0.0 or not side == shown.view.side == shown.frame.side:
+      return 0.0
+    return float(L3.smoothstep(shown.view.shown))
+
+  def _l3_small_speed(self, state, view) -> None:
+    """The speed and the auto hold beside it, above the left window that hides them (user, 2026-12-29)"""
+    alpha = self._window_there("left")
+    if alpha <= 0.0:
+      return
+    metric = bool(getattr(self, "is_metric", True))
+    text, x = L3.speed_text(state, metric), L3.LEFT_CX
+    signal = state.nav_signal
+    if signal is not None and signal.lamp in L3.SIGNAL_SLOT and signal.remaining(view.t):
+      x = L3.SIGNAL_X + L3.SIGNAL_W + SPEED_GAP + self._l3_measure(text, SPEED_SIZE, "regular", -0.04)[0] * 0.5
+    color = L3.OVERSPEED if L3.overspeed(state, metric) else L3.WHITE
+    self._l3_text(text, x, SPEED_CY, SPEED_SIZE, L3.with_alpha(color, alpha), "regular", spacing_em=-0.04)
+    self._l3_hold_beside(state, view, x, SPEED_CY, SPEED_SIZE, alpha)
+
+  def _l3_sign_card(self, cx: float, top: float, bottom: float, width: float, alpha: float) -> None:
+    """The limit sign stays where it is, over the left window: on a card, for its distance to be read"""
+    alpha *= self._window_there("left")
+    if alpha > 0.0:
+      wide = width + 2.0 * SIGN_PAD
+      self._l3_soft_rounded(cx - wide * 0.5, top - SIGN_PAD, wide, bottom - top + 2.0 * SIGN_PAD, W.RADIUS, fill=L3.with_alpha(L3.CARD_FILL, alpha))
+
+  def _draw_window(self) -> None:
+    shown = self.__dict__.get("_window_shown")
+    alpha = self._window_there(shown.view.side) if shown is not None and shown.view.side is not None else 0.0
+    if alpha <= 0.0:
+      return
+    side, frame = shown.view.side, shown.frame
+    x, y, width, height = W.place(side)
+    x += (1.0 - alpha) * (-W.SLIDE if side == "left" else W.SLIDE)
+    shown.picture.show(frame, (x, y, width, height), alpha)
+    self._l3_soft_rounded(x, y, width, height, W.RADIUS, line=L3.with_alpha(L3.CARD_LINE, alpha), line_w=1.5)

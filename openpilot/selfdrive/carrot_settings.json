@@ -8477,17 +8477,17 @@
     {
       "group": "외부 HUD",
       "name": "ClusterHudBlinkerWindow",
-      "title": "깜빡이 창문 화면(0)",
-      "descr": "깜빡이를 켜면 그쪽 앞문 창문으로 보이는 바깥을 외부 HUD(9.2인치)에 띄웁니다. 왼쪽 깜빡이는 왼쪽에, 오른쪽 깜빡이는 오른쪽에 나오고, 옆에 차가 있으면 아래쪽에 주황빛이 켜집니다. 비상등과 후진 때는 안 나옵니다.\n0: 끄기\n1: 켜기\n콤마 실내 카메라 영상을 젯슨이 받아 그리므로 화면 출력 기기가 젯슨이고 표시 모드가 2~5일 때만 나옵니다. 창문이 보이는 자리는 차와 콤마 위치마다 달라서, 아래 '창문 범위'에서 실내 사진을 찍고 네 모서리를 끌어 맞추세요. 영상은 저장하지 않습니다. 보이는 범위가 좁으니 사이드미러와 고개 돌려 보기를 대신하지 않습니다.",
+      "title": "깜빡이 창문 화면 · 젯슨 전용(1)",
+      "descr": "깜빡이를 켜면 그쪽 앞문 창문으로 보이는 바깥을 외부 HUD(9.2인치)에 띄웁니다. 왼쪽 깜빡이는 왼쪽에, 오른쪽 깜빡이는 오른쪽에 크게 나오고, 왼쪽 화면에 속도가 가려지는 동안에는 속도가 그 위에 작게 나옵니다. 비상등과 후진 때는 안 나옵니다.\n0: 끄기\n1: 켜기\n젯슨 전용입니다. 콤마 실내 카메라 영상을 젯슨이 받아 그리므로 화면 출력 기기가 젯슨일 때만 나옵니다. 표시 모드는 모두 됩니다. 창문이 보이는 자리는 차와 콤마 위치마다 달라서, 아래 '창문 범위'에서 실내 사진을 찍고 네 모서리를 끌어 맞추세요. 영상은 저장하지 않습니다. 보이는 범위가 좁으니 사이드미러와 고개 돌려 보기를 대신하지 않습니다.",
       "egroup": "CLUSTER HUD",
-      "etitle": "Turn Signal Window View(0)",
-      "edescr": "With a turn signal on, the external HUD (9.2 inch) shows what is outside the front window on that side: on the left for the left signal, on the right for the right one, with an orange light under it while a car is beside you. Not with the hazard lights or in reverse.\n0: Off\n1: On\nThe Jetson draws it from the comma's driver camera, so it needs the Jetson as the display host and display mode 2 to 5. Where the windows are differs by car and mount: take a picture under 'Window area' below and drag the four corners. The video is not kept. It shows little of the lane beside you and does not replace the mirrors or a look over the shoulder.",
+      "etitle": "Turn Signal Window View · Jetson only(1)",
+      "edescr": "With a turn signal on, the external HUD (9.2 inch) shows what is outside the front window on that side: large on the left for the left signal, on the right for the right one. While the left one covers the speed, the speed is small above it. Not with the hazard lights or in reverse.\n0: Off\n1: On\nJetson only: the Jetson draws it from the comma's driver camera, so it needs the Jetson as the display host. It works in every display mode. Where the windows are differs by car and mount: take a picture under 'Window area' below and drag the four corners. The video is not kept. It shows little of the lane beside you and does not replace the mirrors or a look over the shoulder.",
       "cgroup": "外部 HUD",
-      "ctitle": "转向灯车窗画面(0)",
-      "cdescr": "打开转向灯时,在外部 HUD(9.2 英寸)上显示该侧前车窗外的画面。左转向灯显示在左侧,右转向灯显示在右侧,旁边有车时下方亮起橙色光。双闪和倒车时不显示。\n0: 关闭\n1: 开启\n画面由 Jetson 使用 comma 车内摄像头绘制,因此仅在屏幕输出设备为 Jetson 且显示模式为 2~5 时可用。车窗位置因车型和安装位置而异,请在下方“车窗范围”中拍一张车内照片并拖动四个角对齐。视频不会保存。可见范围有限,不能代替后视镜和转头确认。",
+      "ctitle": "转向灯车窗画面 · 仅限 Jetson(1)",
+      "cdescr": "打开转向灯时,在外部 HUD(9.2 英寸)上显示该侧前车窗外的画面。左转向灯在左侧、右转向灯在右侧以大画面显示,左侧画面遮住车速时,车速以小字显示在其上方。双闪和倒车时不显示。\n0: 关闭\n1: 开启\n仅限 Jetson: 画面由 Jetson 使用 comma 车内摄像头绘制,因此仅在屏幕输出设备为 Jetson 时可用。所有显示模式均支持。车窗位置因车型和安装位置而异,请在下方“车窗范围”中拍一张车内照片并拖动四个角对齐。视频不会保存。可见范围有限,不能代替后视镜和转头确认。",
       "min": 0,
       "max": 1,
-      "default": 0,
+      "default": 1,
       "unit": 1,
       "control": "toggle",
       "inactive_when": [
@@ -8496,23 +8496,9 @@
             "param": "ClusterHudOutput",
             "ne": 1
           },
-          "ko": "화면 출력 기기(ClusterHudOutput)가 젯슨일 때만 나옵니다.",
-          "en": "Shown only with the Jetson as the display host (ClusterHudOutput).",
-          "zh": "仅在屏幕输出设备(ClusterHudOutput)为 Jetson 时显示。"
-        },
-        {
-          "when": {
-            "param": "ClusterHudDisplayMode",
-            "not_in": [
-              2,
-              3,
-              4,
-              5
-            ]
-          },
-          "ko": "외부 HUD 표시 모드(ClusterHudDisplayMode)가 2~5일 때만 나옵니다.",
-          "en": "Shown only in display modes 2 to 5 (ClusterHudDisplayMode).",
-          "zh": "仅在外部 HUD 显示模式(ClusterHudDisplayMode)为 2~5 时显示。"
+          "ko": "젯슨 전용입니다. 화면 출력 기기(ClusterHudOutput)가 젯슨일 때만 나옵니다.",
+          "en": "Jetson only: shown with the Jetson as the display host (ClusterHudOutput).",
+          "zh": "仅限 Jetson: 屏幕输出设备(ClusterHudOutput)为 Jetson 时显示。"
         }
       ]
     },

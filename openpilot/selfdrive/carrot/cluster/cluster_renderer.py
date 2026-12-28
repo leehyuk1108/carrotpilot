@@ -1874,7 +1874,7 @@ class ClusterUiRenderer(WindowDrawMixin, ScreensDrawMixin, ReverseDrawMixin, Spo
         profile_stage = self._profile_start()
         if "_ar" in self.__dict__ and not (self._layout2_active() and self.display_layout == CLUSTER_DISPLAY_MODE_LAYOUT3):
             self._ar_close()   # another layout or a debug screen: the comma need not send its camera's picture
-        self._window_begin(state, self._layout2_active())
+        self._window_begin(state)
         if self._layout2_active():
             # Layouts 2 and 3 draw their own alert banner (cluster_layout2_draw._l2_alert).
             if self.display_layout == CLUSTER_DISPLAY_MODE_LAYOUT3:
@@ -1899,6 +1899,7 @@ class ClusterUiRenderer(WindowDrawMixin, ScreensDrawMixin, ReverseDrawMixin, Spo
             profile_stage = self._profile_start()
             self._draw_hud(state, signal_lights)
             self._profile_add("render.hud", profile_stage)
+            self._draw_ambient_step("window", lambda: self._hud_window(state))
         profile_stage = self._profile_start()
         self._draw_alert_overlay(getattr(state, "alert", None))
         self._profile_add("render.alert", profile_stage)
@@ -7665,11 +7666,14 @@ class ClusterUiRenderer(WindowDrawMixin, ScreensDrawMixin, ReverseDrawMixin, Spo
             rl_color(outline, 210),
         )
 
-    def _draw_speed_block(self, state: ClusterUiState, *, tpms_offset_x: float = 0.0) -> None:
-        theme = self._current_theme()
+    def _hud_speed_text(self, state: ClusterUiState) -> str:
         display_speed_kph = state.display_speed_kph if state.display_speed_kph is not None else state.speed_kph
         speed_value = int(round(display_speed(clamp(display_speed_kph, 0.0, MAX_SPEED_KPH), self.is_metric)))
-        speed_text = str(speed_value) if state.speed_known else "--"
+        return str(speed_value) if state.speed_known else "--"
+
+    def _draw_speed_block(self, state: ClusterUiState, *, tpms_offset_x: float = 0.0) -> None:
+        theme = self._current_theme()
+        speed_text = self._hud_speed_text(state)
         speed_font_size = SPEED_VALUE_FONT_SIZE if len(speed_text) <= 2 else SPEED_VALUE_FONT_SIZE * 0.86
         self._draw_speed_panel_bg()
         self._draw_text_with_stroke(
@@ -8896,11 +8900,13 @@ class ClusterUiRenderer(WindowDrawMixin, ScreensDrawMixin, ReverseDrawMixin, Spo
             except Exception as exc:
                 self._append_ambient_diag("ambient reference image failed", exc)
             self._draw_ambient_step("background", self._draw_ambient_background)
-            self._draw_ambient_step("power_meter", lambda: self._draw_ambient_power_meter(state))
+            if self._window_there("left") < 1.0:   # its ends would look out behind the window
+                self._draw_ambient_step("power_meter", lambda: self._draw_ambient_power_meter(state))
             self._draw_ambient_step("speed", lambda: self._draw_ambient_speed(state))
+            self._draw_ambient_step("phone_media", lambda: self._draw_phone_media_panel(state.phone_media, ambient=True))
+            self._draw_ambient_step("window", lambda: self._ambient_window(state))
             self._draw_ambient_step("drive_status", lambda: self._draw_ambient_drive_status(state))
             self._draw_ambient_step("clock", lambda: self._draw_ambient_clock(state))
-            self._draw_ambient_step("phone_media", lambda: self._draw_phone_media_panel(state.phone_media, ambient=True))
             self._draw_ambient_step("bsm_edges", lambda: self._draw_ambient_bsm_edges(state))
         finally:
             rl.rl_pop_matrix()
@@ -9109,11 +9115,14 @@ class ClusterUiRenderer(WindowDrawMixin, ScreensDrawMixin, ReverseDrawMixin, Spo
             x1 = int(round(center_x + half_w))
             rl.draw_rectangle(x0, int(round(y)), max(1, x1 - x0), 1, rl_color(color))
 
-    def _draw_ambient_speed(self, state: ClusterUiState) -> None:
+    @staticmethod
+    def _ambient_speed_text(state: ClusterUiState) -> str:
         display_speed_kph = state.display_speed_kph if state.display_speed_kph is not None else state.speed_kph
-        speed_value = int(round(clamp(display_speed_kph, 0.0, MAX_SPEED_KPH)))
+        return str(int(round(clamp(display_speed_kph, 0.0, MAX_SPEED_KPH)))) if state.speed_known else "--"
+
+    def _draw_ambient_speed(self, state: ClusterUiState) -> None:
         self._draw_ambient_text_with_stroke(
-            str(speed_value) if state.speed_known else "--",
+            self._ambient_speed_text(state),
             AMBIENT_SPEED_CENTER_X,
             AMBIENT_SPEED_CENTER_Y,
             AMBIENT_SPEED_SIZE,

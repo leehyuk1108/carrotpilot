@@ -587,6 +587,9 @@ def test_external_hud_brightness_and_orientation_use_catalog_controls(settings, 
   assert (preview["min"], preview["max"], preview["default"], preview["control"]) == (0, 3, 0, "select")
   assert preview["options"]["ko"] == ["끄기", "환영", "주행 요약", "주차"]
   assert '{"ClusterScreenPreview", {CLEAR_ON_MANAGER_START, INT, "0"}}' in params_keys
+  window = by_name["ClusterHudBlinkerWindow"]                  # on at first, in every display mode, for a Jetson alone (user, 2026-12-29)
+  assert (window["default"], window["control"]) == (1, "toggle") and '{"ClusterHudBlinkerWindow", {PERSISTENT, BOOL, "1"}}' in params_keys
+  assert [one["when"] for one in window["inactive_when"]] == [{"param": "ClusterHudOutput", "ne": 1}] and "젯슨 전용" in window["title"]
 
 
 

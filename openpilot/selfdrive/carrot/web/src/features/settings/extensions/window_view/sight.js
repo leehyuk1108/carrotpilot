@@ -3,10 +3,13 @@
  * cluster/cluster_window_draw.py, so that the preview here is what the monitor will show. Corners are 0..1 of the driver camera's
  * picture; the picture is a fisheye's, and this takes its bending out.
  */
-const WIDE_TAN = 1.2;
-const SHAPES = Object.freeze([0.7, 2.2]);
-const CLOSER = 0.4;
-const CARD_PX = 416;
+const WIDE_TAN = 1.5;
+const ASPECT = 660 / 372;
+const [REAR, FRONT, CLOSER, TALLEST] = [0.45, 0.8, 0.4, 0.8];
+const TURN = (75 * Math.PI) / 180;
+const leanOf = (size) => ((size[0] === 1928 ? 17 : 15) * Math.PI) / 180;
+const CARD_PX = 660;
+const DARKEST = 65;
 const CARD = Object.freeze([17 / 255, 20 / 255, 27 / 255]);
 const WHITE = Object.freeze([0.8, 0.835, 0.89]);
 
@@ -24,31 +27,34 @@ export function rayOf([x, y], size, [focal, bend]) {
   return [right * side, down * side, Math.cos(angle)];
 }
 
+/** Where a turned and leaned camera sees what lies there: tangents right of and below its middle */
+function placeOf({ turn, lean }, [right, down, ahead]) {
+  const far = Math.max(0.05, ahead * Math.cos(turn) + right * Math.sin(turn));
+  const [x, y] = [(right * Math.cos(turn) - ahead * Math.sin(turn)) / far, down / far];
+  return [x * Math.cos(lean) + y * Math.sin(lean), y * Math.cos(lean) - x * Math.sin(lean)];
+}
+
 export function sightOf(corners, size, lens) {
   const rays = corners.map((corner) => rayOf(corner, size, lens));
   const sides = rays.map(([x, , z]) => Math.atan2(x, z));
-  const turn = (Math.min(...sides) + Math.max(...sides)) / 2;
-  const between = (values) => {
-    const [a, b, c, d] = values.map((value) => clamp(value, -WIDE_TAN, WIDE_TAN)).sort((one, other) => one - other);
-    return [a + (b - a) * CLOSER, d + (c - d) * CLOSER];
-  };
-  const [left, right] = between(sides.map((side) => Math.tan(clamp(side - turn, -1.5, 1.5))));
-  const [top, bottom] = between(rays.map(([x, y, z]) => y / Math.max(0.05, z * Math.cos(turn) + x * Math.sin(turn))));
-  let wide = Math.max(0.04, right - left);
-  let high = Math.max(0.04, bottom - top);
-  if (wide < high * SHAPES[0]) wide = high * SHAPES[0];
-  else if (wide > high * SHAPES[1]) high = wide / SHAPES[1];
-  return Object.freeze({ turn, left: (left + right - wide) / 2, top: (top + bottom - high) / 2, wide, high, aspect: wide / high });
+  const hand = Math.min(...sides) + Math.max(...sides) >= 0 ? 1 : -1;
+  const [turn, lean] = [hand * TURN, hand * leanOf(size)];
+  const seen = rays.map((ray) => placeOf({ turn, lean }, ray));
+  const [xs, ys] = [0, 1].map((n) => seen.map((point) => clamp(point[n], -WIDE_TAN, WIDE_TAN)).sort((one, other) => one - other));
+  const [first, last] = hand > 0 ? [REAR, FRONT] : [FRONT, REAR];
+  const [left, right] = [xs[0] + (xs[1] - xs[0]) * first, xs[3] + (xs[2] - xs[3]) * last];
+  const [top, bottom] = [ys[0] + (ys[1] - ys[0]) * CLOSER, ys[3] + (ys[2] - ys[3]) * CLOSER];
+  const high = Math.max(0.04, (right - left) / ASPECT, (bottom - top) * TALLEST);
+  const wide = high * ASPECT;
+  return Object.freeze({ turn, lean, left: (left + right - wide) / 2, top: (top + bottom - high) / 2, wide, high, aspect: ASPECT });
 }
 
 const NO_SIDE = 0.0025;   // of the card's width, as in cluster/cluster_window.py
 /** The four sides of the glass on a card of width x height px: how far a point is within each is a * x + b * y + c */
 export function glassOf(corners, size, lens, sight, width, height) {
-  const [cos, sin] = [Math.cos(sight.turn), Math.sin(sight.turn)];
   const points = corners.map((corner) => {
-    const [right, down, ahead] = rayOf(corner, size, lens);
-    const far = Math.max(0.05, ahead * cos + right * sin);
-    return [(((right * cos - ahead * sin) / far - sight.left) / sight.wide) * width, ((down / far - sight.top) / sight.high) * height];
+    const [x, y] = placeOf(sight, rayOf(corner, size, lens));
+    return [((x - sight.left) / sight.wide) * width, ((y - sight.top) / sight.high) * height];
   });
   const middle = [0, 1].map((n) => points.reduce((sum, point) => sum + point[n], 0) / points.length), near = width * NO_SIDE;
   return points.map(([x0, y0], n) => {
@@ -88,8 +94,9 @@ export function lookOf([r, g, b], gain, glass = 1, shown = [0, 0, 0]) {
 
 /** The pixel of the camera's picture for a point (0..1) of what is shown */
 export function pixelAt(sight, across, down, size, [focal, bend]) {
-  const x = sight.left + across * sight.wide;
-  const y = sight.top + down * sight.high;
+  const [level, below] = [sight.left + across * sight.wide, sight.top + down * sight.high];
+  const x = level * Math.cos(sight.lean) - below * Math.sin(sight.lean);
+  const y = level * Math.sin(sight.lean) + below * Math.cos(sight.lean);
   const right = x * Math.cos(sight.turn) + Math.sin(sight.turn);
   const ahead = Math.cos(sight.turn) - x * Math.sin(sight.turn);
   const out = Math.max(Math.hypot(right, y), 1e-9);
@@ -148,7 +155,7 @@ export function drawSight(photo, out, corners, sight, size, lens, brighter = 1) 
       }
     }
   }
-  const gain = 255 / Math.max(90, lightOf(seen));
+  const gain = 255 / Math.max(DARKEST, lightOf(seen));
   const scale = CARD_PX / out.width;
   const sides = glassOf(corners, size, lens, sight, CARD_PX, out.height * scale);
   const [colour, shown] = [[0, 0, 0], [0, 0, 0]];
