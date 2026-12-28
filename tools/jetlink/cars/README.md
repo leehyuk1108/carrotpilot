@@ -10,25 +10,35 @@ YOLOX-tiny of Megvii, https://github.com/Megvii-BaseDetection/YOLOX, release 0.1
 (sha256 `427cc366d34e27ff7a03e2899b5e3671425c262ea2291f88bb942bc1cc70b0f7`), trained on COCO, under the Apache License 2.0 (`LICENSE`).
 `make_engine.py` is all that was changed: the picture's size and colours, the kinds it tells of, and weights in half precision.
 
-`yolox_tiny.trt10.3.0.engine` was built from it with TensorRT 10.3.0, the one of L4T 36.4, on an Orin NX 8 GB. With another TensorRT nothing is
-looked for, and the rest goes on. It has not been loaded on an Orin Nano yet, which has the same chip (T234, 1024 cores).
+`yolox_tiny.1.trt10.3.0.engine` and `yolox_tiny.2.trt10.3.0.engine`, its first and its second half, were built from it with TensorRT
+10.3.0, the one of L4T 36.4, on an Orin NX 8 GB. In 400 pictures of a drive the halves found the 1023 of the whole one, 1022 of them within
+3 pixels, 0.03 on average. With another TensorRT nothing is looked for, and the rest goes on. It has not been loaded on an Orin Nano yet,
+which has the same chip (T234, 1024 cores).
 
 A Jetson does not build it by itself: that took 90 s and 1.7 GB, and beside the driving model slowed it from 26.4 to 32.7 ms, 54 at worst.
 
 ## What it takes (2026-12-28)
 
-Orin NX 8 GB in MAXN_SUPER; the driving model at 20 Hz, the HLV cluster at 30 pictures a second with its map, the finder of road marks, and a
-real drive's recording. "As a Nano" is the same Jetson at the clocks of an Orin Nano Super (GPU 1020 MHz, CPU 1.728 GHz), 34 s each:
+Orin NX 8 GB in MAXN_SUPER; the driving model (Springbok NOO v8) asked 20 times a second by a parked comma four over the real USB link, the
+HLV cluster at 30 pictures a second with its map, the finder of road marks, and a real drive's recording. "As a Nano" is the same Jetson at
+the clocks of an Orin Nano Super (GPU 1020 MHz, CPU 1.728 GHz). 400 pictures each, in ms, once everything has started; p99 is what 1 in 100
+exceeds:
 
-| driving model, ms | mean | p99 | max | max after the first 10 s |
-|---|---|---|---|---|
-| NX, without this | 28.0 | 30.2 | 30.9 | 30.5 |
-| NX, with it (the worst of three runs) | 28.3 | 41.9 | 44.6 | 44.6 |
-| as a Nano, without | 30.4 | 35.3 | 36.5 | 33.2 |
-| as a Nano, with it (the worst of three runs) | 31.4 | 47.0 | 49.1 | 49.1 |
+| driving model | on the Jetson: mean | p99 | max | with the way there and back: mean | p99 | max |
+|---|---|---|---|---|---|---|
+| NX, with this (the worse of two runs) | 29.6 | 32.7 | 34.9 | 36.8 | 42.4 | 48.9 |
+| as a Nano, without | 31.1 | 33.2 | 34.8 | 37.9 | 42.8 | 44.7 |
+| as a Nano, with it | 31.5 | 33.3 | 35.0 | 38.6 | 42.6 | 49.0 |
 
-A look takes 12 ms on the NX and 13 ms as a Nano. In its first 15 seconds the program tries out when the driving model leaves the GPU
-alone (`Turns`), which is where the greatest times come from. It needs 400 MB. More than 50 ms would cost the driving model a picture.
+More than 50 ms there and back costs the driving model a picture. In the first two seconds, while the programs start, it took 41.6 ms at most on
+the Jetson.
+
+A look takes 11 ms on the NX and 13 ms as a Nano, up to 17 while the cluster draws. The driving model must not find us at work: it had 45 ms at
+worst then. So a look begins when it has just finished a picture (`Rest`), which shows in how often that thread of `jetlink-server` has been
+woken up. As a Nano some 17 ms are left until the next picture, too little for a whole look, so the network is cut into two halves of 6 to 9 ms
+that look after two pictures in a row. Of 324 halves none reached into the driving model's time. When it was done with a picture too late for
+a half before the next one, the half waits for that one; if it always takes so long (from some 37 ms), there is no better time, and they
+overlap. It needs 400 MB. Not tried: a real Orin Nano.
 
 ## How well it does
 

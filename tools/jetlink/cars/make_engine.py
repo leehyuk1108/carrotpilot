@@ -2,7 +2,8 @@
     /opt/carrot-jetlink/venv/bin/python3 make_engine.py yolox_tiny.onnx .
 The file is that of the YOLOX release 0.1.1rc0 (Megvii, Apache-2.0, sha256 427cc366d34e27ff...), with onnx 1.23.0. The weights are the same,
 kept in half precision. It takes the camera's Y, U and V instead of B, G and R, a picture of 672 x 384, and tells only of what is on a road:
-a person, a bicycle, a car, a motorcycle, a bus and a truck. An engine is for one version of TensorRT and one kind of chip."""
+a person, a bicycle, a car, a motorcycle, a bus and a truck. It is cut into two halves that take equally long, where only three tensors go
+from one to the other. An engine is for one version of TensorRT and one kind of chip."""
 from pathlib import Path
 import sys
 
@@ -12,6 +13,7 @@ import tensorrt as trt
 from onnx import TensorProto, helper, numpy_helper
 
 WIDE, HIGH = 672, 384
+BETWEEN = ['577', '621', '662']  # what the first half tells the second
 theirs, folder = sys.argv[1], Path(sys.argv[2])
 model = onnx.load(theirs)
 graph = model.graph
@@ -44,16 +46,18 @@ del graph.node[:]
 graph.node.extend(nodes)
 model.producer_name = 'YOLOX-tiny (Megvii, Apache-2.0), changed for HL Pilot: tools/jetlink/cars/make_engine.py'
 onnx.checker.check_model(model)
+model = onnx.shape_inference.infer_shapes(model)
 
 log = trt.Logger(trt.Logger.WARNING)
-builder = trt.Builder(log)
-net = builder.create_network()
-if not trt.OnnxParser(net, log).parse(model.SerializeToString()):
-  sys.exit('The model cannot be read')
-config = builder.create_builder_config()
-config.set_flag(trt.BuilderFlag.FP16)
-config.builder_optimization_level = 1  # of 5: as fast as the one that takes twice as long to build
-raw = builder.build_serialized_network(net, config)
-if raw is None:
-  sys.exit('The model cannot be built')
-(folder / f'yolox_tiny.trt{trt.__version__}.engine').write_bytes(bytes(raw))
+for half, ends in enumerate(((['yuv'], BETWEEN), (BETWEEN, ['found'])), 1):
+  builder = trt.Builder(log)
+  net = builder.create_network()
+  if not trt.OnnxParser(net, log).parse(onnx.utils.Extractor(model).extract_model(*ends).SerializeToString()):
+    sys.exit('The model cannot be read')
+  config = builder.create_builder_config()
+  config.set_flag(trt.BuilderFlag.FP16)
+  config.builder_optimization_level = 1  # of 5: as fast as the one that takes twice as long to build
+  raw = builder.build_serialized_network(net, config)
+  if raw is None:
+    sys.exit('The model cannot be built')
+  (folder / f'yolox_tiny.{half}.trt{trt.__version__}.engine').write_bytes(bytes(raw))

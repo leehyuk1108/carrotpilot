@@ -1,4 +1,5 @@
 from pathlib import Path
+import shutil
 import sys
 import time
 from types import SimpleNamespace
@@ -100,7 +101,7 @@ if how.startswith("exit"): sys.exit(int(how[4:]))
 if how == "never": time.sleep(60)
 if how == "slow": os.close(1); time.sleep(1.4); os._exit(0)
 say(struct.pack("<i", -1))
-while len(sys.stdin.buffer.read(8)) == 8:
+while sys.stdin.buffer.read(1):
   if how == "hang": time.sleep(60)
   if how == "half": say(struct.pack("<i", 1)); time.sleep(60)
   if how == "rubbish": say(struct.pack("<i", 9999)); continue
@@ -211,86 +212,188 @@ def test_nobody_is_left_behind(eye):
 
 def test_the_jetson_gets_the_network_with_its_licence():
   from tools.jetlink.build_host_bundle import PATHS  # noqa: TID251 - top-level JetLink tools
-  engine, = H.ENGINES.glob('*.engine')
-  assert engine.name == 'yolox_tiny.trt10.3.0.engine' and engine.read_bytes()[:4] == b'ftrt' and engine.stat().st_size > 15e6
-  assert any(engine.relative_to(ROOT).is_relative_to(path) for path in PATHS)
+  halves = sorted(H.ENGINES.glob('*.engine'))
+  assert [half.name for half in halves] == ['yolox_tiny.1.trt10.3.0.engine', 'yolox_tiny.2.trt10.3.0.engine']
+  for half in halves:
+    assert half.read_bytes()[:4] == b'ftrt' and half.stat().st_size > 8e6
+    assert any(half.relative_to(ROOT).is_relative_to(path) for path in PATHS)
   assert 'Apache License' in (H.ENGINES / 'LICENSE').read_text() and (H.ENGINES / 'README.md').is_file()
 
 
-@pytest.mark.parametrize('busy, late', [(.026, .0), (.026, .02), (.030, .041), (.0, .0)])
-def test_it_looks_while_the_driving_model_does_not(busy, late):
-  """the driving model begins `late` after every picture is there and takes `busy`; a look takes 9 ms, longer when the two are at it"""
-  turns, rng, held, number = H.Turns(), np.random.default_rng(3), [], 0
-  for n in range(400):
-    number += H.APART
-    taken = 500. + number * .05
-    now = 70. + number * .05 + .08 + abs(rng.normal(0, .004))      # another clock, and it comes unevenly
-    start = turns.start(taken, now)
-    assert now - 1e-9 <= start <= now + .05 + 1e-9
-    begins = 70. + number * .05 + .08 + late
-    phase = (start - begins) % .05                                  # into the driving model's round
-    common = max(0, min(phase + .009, busy) - phase) + max(0, min(phase + .009 - .05, busy))
-    turns.done(.009 + common + abs(rng.normal(0, .0005)))
-    held.append(common)
-  assert np.mean(np.array(held[40:]) > .001) < (.05 if busy else .01)        # only when it tries whether it is still so
+class Jetson:
+  """/proc and the time of a Jetson. The driving model gets a picture every 50 ms, in some 25 parts, and is done with it `busy` later."""
+  def __init__(self, proc, monkeypatch):
+    self.proc, self.now, self.pid, self.told = proc, 1000., None, {}
+    self.busy, self.twice, self.runs, self.parts = .027, True, True, lambda n, at: min(25, 1 + at // .00004)
+    monkeypatch.setattr(H, 'time', SimpleNamespace(monotonic=lambda: self.now, sleep=self.sleep))
+    for pid, line in (('88', b'/bin/bash\0-c\0jetlink-server --usb'), ('99', b''), ('101', b'/usr/bin/python3\0x')):
+      (proc / pid).mkdir(parents=True)
+      (proc / pid / 'cmdline').write_bytes(line)
+    (proc / 'meminfo').write_text('')
+
+  def start(self, pid='4242'):
+    self.stop()
+    self.pid, self.told = pid, {}
+    for thread in (pid, '7', '8'):
+      (self.proc / pid / 'task' / thread).mkdir(parents=True)
+    (self.proc / pid / 'cmdline').write_bytes(b'/opt/jetlink/current/bin/jetlink-server\0--usb')
+    self.sleep(0)
+
+  def stop(self):
+    if self.pid is not None:
+      shutil.rmtree(self.proc / self.pid)
+      self.pid = None
+
+  def woken(self):
+    """how often so far: the first thread never, the one that serves the driving model, and one that tells of the temperature"""
+    rounds, at = divmod(self.now - 1000., .05)
+    busy = self.busy(rounds) if callable(self.busy) else self.busy
+    served = rounds * (27 if self.twice else 26) + self.parts(rounds, at) + (at >= busy) + (self.twice and at >= busy + .0017)
+    return {self.pid: 5, '7': 900 + int(served) * self.runs, '8': 70 + int((self.now - 1000. + .004) / .09)}
+
+  def sleep(self, seconds):
+    self.now += max(seconds, 0) + 2e-5
+    for thread, count in (self.woken() if self.pid else {}).items():
+      if self.told.get(thread) != count:
+        (self.proc / self.pid / 'task' / thread / 'schedstat').write_text(f'123456 789 {count}\n')
+        self.told[thread] = count
+
+  def look(self, rest, takes=.007):
+    """how long it has waited before one of the halves, and how long after the driving model was done with a picture that was, at worst"""
+    self.sleep(.15 - (self.now - 1000.) % .15 + float(self.rng.uniform(0, .05)))  # its picture is there
+    came, halves = self.now, []
+    for _ in range(2):
+      rest.wait()
+      halves.append((self.now - came, (self.now - 1000.) % .05 - self.busy))
+      self.sleep(takes)
+      came = self.now
+    return max(halves, key=lambda half: half[0])[0], max((after for _, after in halves), key=lambda after: abs(after - .002))
 
 
-@pytest.mark.parametrize('apart', [0., 1e-4, -1e-4])
-def test_it_learns_only_once_however_late_the_pictures_are(apart):
-  """two clocks that run apart by 0.1 ms a second, for ten minutes, and pictures that wait up to 40 ms for the one that takes them"""
-  turns, rng, tried, held = H.Turns(), np.random.default_rng(2), 0, []
-  for n in range(4000):
-    due = n * .15
-    now = 70. + due + .08 + rng.choice([0., .003, .02, .04])
-    begin = turns.start(500. + due * (1 + apart), now)
-    tried += n >= 16 and turns.count % turns.AGAIN == 0 and turns.count % turns.SELDOM > 0 and turns.part == turns.count // turns.AGAIN % 8
-    phase = (begin - 70. - due - .08) % .05
-    common = max(0, .031 - phase) + max(0, phase + .012 - .05)
-    turns.done(.012 + min(common, .012))
-    held.append(common > .002)
-  assert np.mean(held[16:]) < .02 and sum(held[:40]) < 19
+@pytest.fixture
+def jetson(tmp_path, monkeypatch):
+  made = Jetson(tmp_path / 'proc', monkeypatch)
+  made.rng = np.random.default_rng(3)
+  return made
 
 
-@pytest.mark.parametrize('unlucky', range(16))
-def test_bad_luck_in_its_first_looks_is_not_for_ever(unlucky):
-  """the driving model takes 30 ms and a look 13: only one part is free. The display holds up one of the first looks, maybe the one there"""
-  turns, rng, held = H.Turns(), np.random.default_rng(3), []
-  for n in range(1200):
-    now = 70. + n * .15 + .08 + abs(rng.normal(0, .001))
-    phase = (turns.start(500. + n * .15, now) - 70. - n * .15 - .08) % .05
-    common = max(0, .030 - phase) + max(0, phase + .013 - .05)
-    turns.done(.013 + min(common, .013) + abs(rng.normal(0, .0003)) + .008 * (n == unlucky))
-    held.append(common > .001)
-  assert np.mean(held[500:]) < .05
+@pytest.mark.parametrize('busy, twice', [(.027, True), (.027, False), (.031, True), (.012, True), (.04, False)])
+def test_it_looks_once_the_driving_model_is_done_with_a_picture(jetson, busy, twice):
+  jetson.busy, jetson.twice = busy, twice
+  jetson.start()
+  rest = H.Rest(jetson.proc)
+  looks = [jetson.look(rest) for _ in range(300)]
+  assert all(.001 < after < .0045 for _, after in looks)            # from the first one on
+  waited = [waited for waited, _ in looks[1:]]
+  assert max(waited) < .106 and sum(one > .056 for one in waited) < (busy > .038) + 1  # and hardly ever longer than one more picture
 
 
-@pytest.mark.parametrize('part', range(8))
-def test_bad_luck_in_both_first_looks_of_a_part_is_over_soon(part):
-  """the display holds up both looks for a start that fall into one part, maybe the free one"""
-  turns, rng, held = H.Turns(), np.random.default_rng(4), []
+@pytest.mark.parametrize('parts', [lambda n, at: 2 * (at >= .0) + 23 * (at >= .003), lambda n, at: 24 * (at >= .0) + (at >= .002),
+                                   lambda n, at: 2 * (at >= .0) + 23 * (at >= .003 * (n % 7 == 0))])
+def test_a_picture_that_comes_in_pieces_is_not_taken_for_one_it_is_done_with(jetson, parts):
+  jetson.parts = parts
+  jetson.start()
+  rest = H.Rest(jetson.proc)
+  looks = [jetson.look(rest) for _ in range(300)]
+  assert all(.001 < after < .0045 for _, after in looks) and max(waited for waited, _ in looks[1:]) < .056
+
+
+def test_it_keeps_to_a_driving_model_that_takes_longer_now_and_then(jetson):
+  jetson.start()
+  rest, after = H.Rest(jetson.proc), []
   for n in range(300):
-    now = 70. + n * .15 + .08 + abs(rng.normal(0, .001))
-    phase = (turns.start(500. + n * .15, now) - 70. - n * .15 - .08) % .05
-    common = max(0, .030 - phase) + max(0, phase + .013 - .05)
-    turns.done(.013 + min(common, .013) + abs(rng.normal(0, .0003)) + .008 * (n < 16 and turns.part == part))
-    held.append(common > .001)
-  assert np.mean(held[120:]) < .1
+    jetson.busy = .027 + (n % 9 == 0) * .012 + (n > 200) * .004
+    after.append(jetson.look(rest)[1])
+  assert all(.001 < one < .0045 for one in after)
 
 
-@pytest.mark.parametrize('jump, late, begins', [(8500., .023, 0), (0., 0., 300), (0., .0, 0)])
-def test_it_finds_the_gap_again(jump, late, begins):
-  """the comma's clock is set anew, or the driving model begins only later"""
-  turns, held, rng = H.Turns(), [], np.random.default_rng(5)
-  for n in range(600):
-    taken, now = 500. + n * .15 + jump * (n >= 300), 70. + n * .15 + late * (n >= 300)
-    if n == 0:
-      now += .04                                                    # the first picture is late
-    phase = (turns.start(taken, now + abs(rng.normal(0, .002))) - 70. - n * .15) % .05
-    common = (max(0, .026 - phase) + max(0, phase + .009 - .05)) * (n >= begins)
-    turns.done(.009 + min(common, .009))
-    held.append(common > .001)
-  assert np.mean(held[40:300]) < .05 and np.mean(held[340:]) < .05
+def test_without_a_driving_model_at_work_it_looks_at_once(jetson):
+  rest = H.Rest(jetson.proc)
+  assert all(jetson.look(rest)[0] < .001 for _ in range(50))        # its program does not run
+  jetson.runs = False
+  jetson.start()
+  jetson.sleep(H.Rest.AGAIN)
+  assert all(waited < .001 for waited, _ in [jetson.look(rest) for _ in range(50)][1:])
 
+
+def test_it_follows_the_driving_models_program_when_that_starts_anew(jetson):
+  jetson.start()
+  rest = H.Rest(jetson.proc)
+  assert all(after > 0 for _, after in [jetson.look(rest) for _ in range(20)])
+  jetson.start('5151')
+  assert all(after > 0 for _, after in [jetson.look(rest) for _ in range(20)][1:])  # at first nobody knows which thread serves it
+  jetson.stop()
+  assert all(jetson.look(rest)[0] < .001 for _ in range(20))
+  jetson.start('6161')
+  jetson.sleep(H.Rest.AGAIN)
+  assert all(after > 0 for _, after in [jetson.look(rest) for _ in range(20)])
+
+
+def test_it_waits_again_within_a_second_of_the_programs_return(jetson):
+  jetson.start()
+  rest = H.Rest(jetson.proc)
+  for n in range(12):
+    for _ in range(5):
+      jetson.look(rest)
+    jetson.stop()
+    for _ in range(3 + n):                                           # looked for and not found, at any time before it is there
+      jetson.look(rest)
+    jetson.start(str(5000 + n))
+    back, looks = jetson.now, []
+    while jetson.now < back + 3:
+      came = jetson.now
+      looks.append((came - back, jetson.look(rest)[1]))
+    assert all(.001 < after < .0045 for came, after in looks if came > H.Rest.AGAIN)
+
+
+def test_a_half_that_would_reach_into_the_next_picture_waits_for_that_ones_end(jetson):
+  jetson.start()
+  rest, ends = H.Rest(jetson.proc), []
+  jetson.busy = lambda picture: .031 if picture % 7 else .043        # it takes long now and then
+  for _ in range(300):
+    rest.wait()
+    ends.append((jetson.now - 1000.) % .05 + .009)
+    jetson.sleep(.009 + float(jetson.rng.uniform(0, .05)))
+  assert max(ends[1:]) < .05
+  jetson.busy = .043                                                 # and always: to wait would be of no use
+  looks = [jetson.look(rest, .009) for _ in range(1000)][1:]
+  assert max(waited for waited, _ in looks) < .056 and all(.001 < after < .0045 for _, after in looks)  # nor is a picture's end taken for it
+  jetson.busy = .031                                                 # and no more
+  for _ in range(20):
+    jetson.look(rest, .009)
+  assert not rest.slow
+
+
+def test_a_driving_model_that_stops_amid_a_picture_holds_nobody_up_for_long(jetson):
+  jetson.start()
+  rest = H.Rest(jetson.proc)
+  jetson.look(rest)
+  counts = jetson.woken()
+  jetson.sleep(.1)
+  jetson.woken = lambda: {thread: count + 60 for thread, count in counts.items()}
+  assert H.Rest.LONGEST - .001 < jetson.look(rest)[0] < H.Rest.LONGEST + .002
+  assert all(jetson.look(rest)[0] < .001 for _ in range(5))
+
+
+def test_it_goes_on_without_what_it_cannot_read(jetson, tmp_path):
+  jetson.start()
+  rest = H.Rest(jetson.proc)
+  jetson.look(rest)
+  told = jetson.told = jetson.woken()
+  jetson.woken = lambda: told                                        # nothing is written any more
+  for thread in ('7', '8', jetson.pid):
+    (jetson.proc / jetson.pid / 'task' / thread / 'schedstat').write_text('')
+  searched, find = [], rest._find
+  rest._find = lambda: searched.append(jetson.now) or find()
+  assert all(jetson.look(rest)[0] < .001 for _ in range(20)) and len(searched) < 6
+  assert jetson.look(H.Rest(tmp_path / 'none'))[0] < .001            # a Mac
+
+
+def test_a_thread_that_cannot_be_read_does_not_hide_the_others(jetson):
+  jetson.start()
+  (jetson.proc / jetson.pid / 'task' / '9').mkdir()
+  rest = H.Rest(jetson.proc)
+  assert all(.001 < after < .0045 for _, after in [jetson.look(rest) for _ in range(50)])
 
 
 def test_it_does_not_take_the_memory_a_driving_model_is_built_with(monkeypatch, tmp_path):
@@ -318,15 +421,20 @@ class Runtime:
   def __init__(self, log): pass
   def deserialize_cuda_engine(self, raw):
     os.write(1, b"[12/28/2026-14:33:00] [TRT] [E] something is said where the boxes go\\n")
-    if raw != b"good": raise RuntimeError("Failed to deserialize")
-    return self
-  num_io_tensors = 2
-  def get_tensor_name(self, i): return ("yuv", "found")[i]
-  def get_tensor_shape(self, name): return {"yuv": (1, 3, 384, 672), "found": (1, 5292, 11)}[name]
+    if raw[:4] != b"good": raise RuntimeError("Failed to deserialize")
+    return Half({b"good1": ("yuv", "7", "9"), b"good2": ("9", "7", "found")}[raw])
+class Half:
+  def __init__(self, names): self.names, self.num_io_tensors = names, 3
+  def get_tensor_name(self, i): return self.names[i]
+  def get_tensor_shape(self, name): return {"yuv": (1, 3, 384, 672), "7": (1, 2, 3, 4), "9": (1, 5), "found": (1, 5292, 11)}[name]
   def create_execution_context(self): self.at = {}; return self
   def set_tensor_address(self, name, at): self.at[name] = at
   def execute_async_v3(self, stream):
-    seen = np.ctypeslib.as_array((ctypes.c_float * (3 * 384 * 672)).from_address(self.at["yuv"]))
+    between = np.ctypeslib.as_array((ctypes.c_float * 24).from_address(self.at["7"]))
+    if "yuv" in self.names:
+      between[:] = np.ctypeslib.as_array((ctypes.c_float * (3 * 384 * 672)).from_address(self.at["yuv"]))[0]
+      return True
+    seen = between[23:]
     found = np.ctypeslib.as_array((ctypes.c_float * (5292 * 11)).from_address(self.at["found"])).reshape(5292, 11)
     found[:] = 0
     found[84 * 20 + 30] = [.5, .5, np.log(10), np.log(5), .9, 0, 0, seen[0] / 255, 0, 0, 0]  # a car as sure as the first pixel is bright
@@ -351,14 +459,14 @@ H.main(int(sys.argv[-1]))
 '''
 
 
-@pytest.mark.parametrize('kept', [b'good', b'cut off', None])
+@pytest.mark.parametrize('kept', [(b'good1', b'good2'), (b'good1', b'cut off'), (b'good1',), ()])
 def test_the_program_itself_looks_and_what_tensorrt_says_is_no_box(kept, tmp_path, capfd):
   """with a TensorRT and a CUDA that only pretend"""
   (tmp_path / 'cuda/bindings').mkdir(parents=True)
   (tmp_path / 'tensorrt.py').write_text(TENSORRT)
   (tmp_path / 'cuda/bindings/runtime.py').write_text(CUDA)
-  if kept:
-    (tmp_path / 'yolox_tiny.trt10.3.0.engine').write_bytes(kept)
+  for half, raw in enumerate(kept, 1):
+    (tmp_path / f'yolox_tiny.{half}.trt10.3.0.engine').write_bytes(raw)
   python = tmp_path / 'python'
   python.write_text(WRAPPER.format(python=sys.executable, run=str(tmp_path), here=str(H.HERE)))
   python.chmod(0o755)
@@ -373,7 +481,7 @@ def test_the_program_itself_looks_and_what_tensorrt_says_is_no_box(kept, tmp_pat
     time.sleep(.005)
   code, said = first.poll(), capfd.readouterr().err
   eye.close()
-  if kept == b'good':
+  if kept[1:] == (b'good2',):
     assert len(answers) == 12 and all(len(found) == 1 and found[0][0] == 'car' and np.isfinite(found[0][1:]).all() for _, _, found in answers)
   else:
     assert not answers and code == H.BUSY and 'no engine here for TensorRT 10.3.0' in said and 'boxes\'' not in said
