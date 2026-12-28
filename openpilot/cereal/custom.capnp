@@ -358,7 +358,7 @@ struct RoadMarks @0xcb9fd56c7057593a {
   leftBeside @24 :Bool;              # (tools/jetlink/hud_sides.py): when that one was taken, 0: it is not known
   rightBeside @25 :Bool;
   driverCamera @26 :Bool;            # the Jetson takes the driver camera's pictures (cluster_link.py sends them only then)
-  guides @27 :List(Guide);           # the colored bands along the middle of a lane that lead to an exit or fork, by day
+  guides @27 :List(Guide);           # the colored bands along the middle of a lane that lead to an exit or fork
   leftPosts @28 :Bool;               # orange posts stand along our lane's left line farther ahead (up to 60 m), before each one of them
   rightPosts @29 :Bool;              # can be told (posts); by day
 
