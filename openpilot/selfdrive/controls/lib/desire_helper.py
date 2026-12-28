@@ -4,6 +4,7 @@ from openpilot.common.realtime import DT_MDL
 from openpilot.common.params import Params
 from openpilot.selfdrive.car.stock_lane_markings import UNKNOWN_LANES, stock_lane_codes
 from openpilot.selfdrive.carrot.bluetooth.model import WEB_RUNTIME, CommandReader
+from openpilot.selfdrive.carrot.road_view import NO_LANE_M, road_edges
 
 from openpilot.selfdrive.controls.lib.desire_lib.constants import (
   LaneChangeState, LaneChangeDirection, TurnDirection,
@@ -243,9 +244,13 @@ class DesireHelper:
     else:
       self.highway_lane.drop(why)
 
-  def _highway_line(self, side, view):
-    """0 (dashed) when AutoTurnControl 4 may cross the line there: by the Jetson's look at the road alone, see road_view.py"""
+  def _highway_line(self, side, view, carstate):
+    """0 (dashed) when AutoTurnControl 4 may cross the line there: by the Jetson's look at the road alone, see road_view.py. However it
+    looks, not where the radar has the edge of the road too near for a lane."""
     if self.frame - self.posts_at[side] < POSTS_S / DT_MDL:
+      return 1
+    edge = road_edges(carstate)[0 if side == BLINKER_LEFT else 1]
+    if edge is not None and edge < NO_LANE_M:
       return 1
     return view.lines[0 if side == BLINKER_LEFT else 1] if view is not None else -1
 
@@ -258,7 +263,7 @@ class DesireHelper:
     asker = lane.side if lane.active else wanted
     line_ok = opens = False
     if asker != BLINKER_NONE:
-      line, side = self._highway_line(asker, view), self._get_selected_side(asker)
+      line, side = self._highway_line(asker, view, carstate), self._get_selected_side(asker)
       line_ok = line == 0 and (side.lane_available or side.edge_available)
       opens = line == -1 and view is not None and view.opens[0 if asker == BLINKER_LEFT else 1]
     if lane.active:
@@ -646,7 +651,7 @@ class DesireHelper:
       if there:
         self.posts_at[side] = self.frame
     if stock_codes is not None and self.highway_lane.active:
-      line = self._highway_line(self.highway_lane.side, road_view)
+      line = self._highway_line(self.highway_lane.side, road_view, carstate)
       stock_codes = (line, stock_codes[1]) if self.highway_lane.side == BLINKER_LEFT else (stock_codes[0], line)
     self._process_sides(carstate, modeldata, radarState, stock_codes=stock_codes)
     if trailer_maneuver_blocked:

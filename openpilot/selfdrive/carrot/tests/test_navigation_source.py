@@ -23,7 +23,7 @@ from openpilot.selfdrive.carrot.pass_conditions import ROAD_MAX_NS
 from openpilot.selfdrive.carrot.gps_sources import GPSSources
 from openpilot.selfdrive.carrot.deceleration_source import deceleration_candidates, e2e_speed_camera_cap
 from openpilot.selfdrive.carrot.lane_index import LaneIndexEstimator, fill_lane_estimate
-from openpilot.selfdrive.carrot.road_view import road_view
+from openpilot.selfdrive.carrot.road_view import road_edges, road_view
 from openpilot.selfdrive.navigation.provenance import RoutePublication
 from openpilot.selfdrive.navdy.navigation import FeedbackTracker, NavigationReader
 from openpilot.selfdrive.navdy.policy import stored_int
@@ -70,7 +70,7 @@ def services(tmp_path):
            "GPSSources": GPSSources, "RoutePublication": RoutePublication,
            "parse_carrot_navi_control": parse_carrot_navi_control, "ROAD_MAX_NS": ROAD_MAX_NS,
            "LaneIndexEstimator": LaneIndexEstimator, "fill_lane_estimate": fill_lane_estimate,
-           "HighwayAtc": HighwayAtc, "HIGHWAY_TYPES": HIGHWAY_TYPES, "road_view": road_view,
+           "HighwayAtc": HighwayAtc, "HIGHWAY_TYPES": HIGHWAY_TYPES, "road_view": road_view, "road_edges": road_edges,
            "deceleration_candidates": deceleration_candidates, "e2e_speed_camera_cap": e2e_speed_camera_cap, "os": os,
            "read_navigation_pair": lambda params: (params.get_int("CarrotNaviSource"),
                                                    params.get_int("NavdyConnectionMode"))}

@@ -11,6 +11,8 @@ import numpy as np
 
 FRESH_NS = 600_000_000   # the picture it was made from, against the one asked about (10 Hz, 0.1-0.3 s on the way)
 AHEAD_M = 45.            # a lane that opens is seen up to 40 m ahead
+NO_LANE_M = 4.6          # the edge of the road that near our middle: no lane fits in there. Where the driver went over (2026-12-16, 31 times) it
+                         # was 4.8 m or farther
 LEFT, RIGHT = 0, 1
 UNKNOWN, DASHED, SOLID = -1, 0, 1
 
@@ -45,6 +47,15 @@ def _posts(marks) -> tuple:
   off = y - np.interp(x, center[:, 0], center[:, 1]) if len(center) else y
   # up to those on the far line of the next lane, which are in nobody's way
   return tuple(bool(row or ((width / 2 - 1. < sign * off) & (sign * off < 1.5 * width - .8)).any()) for row, sign in zip(far, (-1, 1), strict=True))
+
+
+def road_edges(car_state) -> tuple:
+  """m from our middle to the left and right edge of the road, by the car's radar: day and night, rain or not. None: not known."""
+  road = getattr(car_state, 'laneContext', None)
+  if not getattr(road, 'valid', False):
+    return None, None
+  left, right = (road.leftRoadEdgeM if road.leftRoadEdgeValid else -1.), (-road.rightRoadEdgeM if road.rightRoadEdgeValid else -1.)
+  return left if left > 0 else None, right if right > 0 else None
 
 
 def road_view(marks, now_ns) -> RoadView | None:

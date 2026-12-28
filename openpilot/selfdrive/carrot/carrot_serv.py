@@ -28,7 +28,7 @@ from openpilot.selfdrive.navdy.navigation import NavigationReader
 from openpilot.selfdrive.navdy.policy import read_navigation_pair
 from openpilot.selfdrive.carrot.atc_highway import TYPES as HIGHWAY_TYPES, HighwayAtc
 from openpilot.selfdrive.carrot.lane_index import LaneIndexEstimator, fill_lane_estimate
-from openpilot.selfdrive.carrot.road_view import road_view
+from openpilot.selfdrive.carrot.road_view import road_edges, road_view
 from openpilot.selfdrive.navigation.provenance import RoutePublication
 
 NAVI_SOURCE_NETWORK = 0
@@ -1648,13 +1648,16 @@ class CarrotServ:
       changing = 0
       if str(model.meta.laneChangeState) in ("laneChangeStarting", "laneChangeFinishing"):
         changing = {"left": -1, "right": 1}.get(str(model.meta.laneChangeDirection), 0)
+        if str(model.meta.laneChangeState) == "laneChangeFinishing":
+          changing *= 2   # over the line
       view = road_view(sm['roadMarks'] if sm.seen['roadMarks'] else None, model.timestampEof)
       side = self.highway_atc.update(
         now, v_ego, active and self._current_highway_time(time.monotonic_ns()) > 0, self.xTurnInfo, self.xDistToTurn,
         self.navdy_navigation.lane() if navdy else None,
         # (what navigation and the radar's road edge make of it counts the shoulder as a lane)
         self.lane_estimate.lane_from_left if self.lane_estimate and self.lane_estimate.left_source == 'camera' else 0,
-        view, view.lines if view is not None else (-1, -1), changing)
+        view, view.lines if view is not None else (-1, -1), changing,
+        road_edges(CS)[1])
       return HIGHWAY_TYPES[side]
     except Exception:
       if not self.highway_atc_failed:

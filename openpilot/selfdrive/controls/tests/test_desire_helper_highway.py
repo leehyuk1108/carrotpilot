@@ -32,13 +32,15 @@ class TestDesireHelperHighway:
     self.carrot_man.atcType = f"highway {side}" if side else "none"
 
   def update(self, web=None, lane_change_prob=0.5, v_kph=100.0, lateral=True, left=False, right=False, torque=0.0,
-             stock=(1, 1), hazard=False, stock_fresh=True):
+             stock=(1, 1), hazard=False, stock_fresh=True, edges=(None, None)):
     self.t += DT_MDL
     self.pending["web"], self.pending["bt"] = web, None
     car = SimpleNamespace(canValid=True, canTimeout=False, leftBlinker=left, rightBlinker=right, hazardLights=hazard,
                           vEgo=v_kph / 3.6, aEgo=0.0, trailerConnected=False, steeringTorque=torque, steeringPressed=torque != 0.0,
                           blinkerLever=0, leftBlinkerStalkCount=0, rightBlinkerStalkCount=0, leftLaneLine=0, rightLaneLine=0,
-                          stockLaneMarkings=SimpleNamespace(supported=True, left=stock[0], right=stock[1]))
+                          stockLaneMarkings=SimpleNamespace(supported=True, left=stock[0], right=stock[1]),
+                          laneContext=SimpleNamespace(valid=True, leftRoadEdgeValid=edges[0] is not None, leftRoadEdgeM=edges[0] or 0.,
+                                                      rightRoadEdgeValid=edges[1] is not None, rightRoadEdgeM=-(edges[1] or 0.)))
     self.helper.update(car, SimpleNamespace(), lateral, lane_change_prob, self.carrot_man, SimpleNamespace(),
                        stock_sample_fresh=stock_fresh, carrot_fresh=self.fresh, road_view=self.road)
     self._dongle_step()
@@ -58,6 +60,24 @@ class TestDesireHelperHighway:
   def finish(self, **kw):
     assert self.until(LCS.laneChangeFinishing, lane_change_prob=0.0, **kw) is not None
     assert self.until(LCS.off, lane_change_prob=0.0, **kw) is not None
+
+  # --- there has to be room for a lane, whatever the line looks like ---
+
+  @pytest.mark.parametrize("side, edges", [("right", (9., 4.)), ("left", (4., 9.))])
+  def test_not_where_the_edge_of_the_road_is_too_near(self, side, edges):
+    self.run(1, edges=edges)
+    self.ask(side)
+    states = self.run(6, edges=edges)
+    assert set(states) == {LCS.off} and self.helper.blinker_hold_direction == LCD.none   # not even the lamp
+    assert self.until(LCS.laneChangeStarting, edges=(9., 9.)) is not None
+
+  def test_goes_on_as_the_edge_comes_nearer_on_the_way_over(self):
+    self.run(1, edges=(9., 5.4))
+    self.ask("right")
+    assert self.until(LCS.laneChangeStarting, edges=(9., 5.4)) is not None
+    states = self.run(1.5, edges=(11., 3.), lane_change_prob=.9)
+    assert set(states) == {LCS.laneChangeStarting}
+    self.finish(edges=(12., 2.))
 
   # --- the lamp and the message come first ---
 

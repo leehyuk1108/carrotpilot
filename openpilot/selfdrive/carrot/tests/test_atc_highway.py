@@ -25,17 +25,27 @@ class Drive:
     self.atc, self.now, self.v, self.highway = HighwayAtc(), 100., v_kph / 3.6, highway
     self.info, self.ahead = -1, 0.
     self.lanes, self.view, self.estimate, self.lines, self.changing = None, None, 0, (DASHED, DASHED), 0
+    self.edge = None
 
   def go(self, metres=30.):
     side, end = STAY, metres
     while end > 0:
       navi = guidance(distance=max(self.ahead, 0.), **self.lanes) if self.lanes and self.ahead <= 1000. else None
-      side = self.atc.update(self.now, self.v, self.highway, self.info, self.ahead, navi, self.estimate, self.view, self.lines, self.changing)
+      side = self.atc.update(self.now, self.v, self.highway, self.info, self.ahead, navi, self.estimate, self.view, self.lines, self.changing,
+                             self.edge)
       self.now, self.ahead, end = self.now + DT, self.ahead - self.v * DT, end - self.v * DT
     return side
 
   def at(self, metres):
     return self.go(self.ahead - metres)
+
+  def change(self, side, over=True):
+    self.changing = side
+    self.go(60.)
+    if over:
+      self.changing = 2 * side
+      self.go(20.)
+    self.changing = 0
 
 
 def test_the_words_mean_the_same_to_both():
@@ -54,6 +64,7 @@ def test_the_lane_at_the_point():
   assert lane_at_point(go, 2, 5) == 2           # they are all there
   assert lane_at_point(go, 2, 4) == 0           # one of them: which?
   assert lane_at_point(go, 2, 6) == 0
+  assert lane_at_point(Goable(4, 0, 0, (3, 4), 600.), 1, 2) == 0   # two lanes of a ramp, and those of another road join before the point
   assert lane_at_point(Goable(4, 0, 1, (4,), 900.), 2, 0) == 2   # numbered from the left, nothing opens there
   assert lanes_to_go(Goable(5, 0, 0, (1, 5), 900.), 3) in (-2, 2)
   assert lanes_to_go(Goable(5, 0, 0, (4, 5), 900.), 2) == 2 and lanes_to_go(Goable(5, 0, 0, (1,), 900.), 2) == -1
@@ -257,3 +268,78 @@ def test_after_the_change_the_band_is_looked_for_anew():
   d.ahead = 100.
   d.see(('green', 1))
   assert d.go(20.) == STAY                                         # too late for one more
+
+
+# --- what it took for wrong on the drives of 2026-12-16: nine times it wanted to the right and the driver was right to stay ---
+
+def settled(left=DASHED, **lanes):
+  d = Drive()
+  d.lines = left, DASHED
+  d.go(1500.)              # no junction near
+  d.lanes, d.ahead = lanes, 900.
+  return d
+
+
+def test_stays_in_the_outermost_lane_when_its_number_is_lost():
+  d = settled(SOLID, count=2, lanes=(2,))
+  d.estimate = 1
+  assert d.at(700.) == RIGHT
+  d.change(RIGHT)
+  d.estimate, d.lines = 0, (DASHED, SOLID)
+  assert {d.at(m) for m in range(550, 150, -20)} == {STAY}
+
+
+def test_the_solid_line_beside_an_exit_lane_is_not_the_left_edge_of_the_road():
+  d = settled(SOLID, count=4, lanes=(3,), right=2)
+  d.estimate = 1
+  assert d.at(700.) == RIGHT
+  d.change(RIGHT)
+  d.estimate, d.lines = 0, (DASHED, DASHED)
+  assert d.go() == RIGHT
+  d.change(RIGHT)
+  d.estimate, d.lines = 1, (SOLID, SOLID)     # so the car's own camera says
+  assert {d.at(m) for m in range(int(d.ahead), 150, -20)} == {STAY}
+
+
+def test_no_first_lane_right_of_a_dashed_line():
+  d = settled(count=6, lanes=(4, 5), right=2)
+  d.lines = DASHED, SOLID
+  d.at(300.)
+  d.estimate, d.lines = 1, (SOLID, DASHED)
+  d.go()
+  assert '+3' not in d.atc.why and d.atc.number.value != 1
+
+
+def test_the_lanes_after_a_junction_are_others():
+  d = settled(count=6, lanes=(6,), right=2)
+  d.estimate, d.lines = 1, (SOLID, SOLID)
+  d.at(5.)
+  d.lanes, d.ahead = dict(count=4, lanes=(3, 4)), 610.    # past the exit, with no turn_info of its own
+  d.go()
+  assert d.atc.since_join < 50. and d.atc.number.value == 0
+
+
+def test_signs_before_the_same_exit_are_no_junction():
+  d = settled(count=6, lanes=(6,), right=2)
+  d.at(30.)
+  d.ahead = 380.
+  d.go()
+  assert d.atc.since_join > 1500.
+
+
+def test_no_lane_fits_before_the_edge_of_the_road():
+  d = settled(count=4, lanes=(4,))
+  d.edge = 4.
+  assert d.at(600.) == STAY and d.atc.why == 'outermost lane'
+  d.edge = 8.
+  assert d.at(300.) == RIGHT
+
+
+def test_a_change_that_was_called_off_leaves_the_lane_not_known():
+  d = settled(count=4, lanes=(4,))
+  d.estimate = 3
+  d.at(700.)
+  d.change(RIGHT, over=False)
+  d.estimate = 0
+  d.go()
+  assert d.atc.number.value == 0
