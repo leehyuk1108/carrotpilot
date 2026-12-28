@@ -1226,27 +1226,19 @@ def test_auto_hold_reads_the_cars_hold_session():
   assert L2.auto_hold_from_car_state(NS()) is None and L2.auto_hold_from_car_state(None) is None
 
 
-def test_hold_badge_counts_down_to_the_two_minute_parking_brake_hand_off():
-  assert L3.hold_badge(base_state()) is None
-  def badge(elapsed, epb=False):
-    return L3.hold_badge(base_state(auto_hold=HudAutoHold(elapsed, epb)))
-  start = badge(0.1)
-  assert (start.text, start.warn, start.parked) == ("2:00", False, False) and start.fraction == pytest.approx(1, abs=1e-3)
-  assert badge(23.0).text == "1:37" and badge(23.0).fraction == pytest.approx(97 / 120)
-  assert (badge(104.9).text, badge(104.9).warn) == ("0:16", False)
-  assert (badge(105.0).text, badge(105.0).warn) == ("0:15", True)
-  late = badge(130.0)
-  assert (late.text, late.fraction, late.warn) == ("0:00", 0.0, True)
-  assert badge(120.0, epb=True) == L3.HoldBadge(True)
+def test_hold_lamp_is_the_holds_then_the_parking_brakes():
+  assert L3.hold_lamp(base_state()) is None
+  assert L3.hold_lamp(base_state(auto_hold=HudAutoHold(0.1))) == "hold" == L3.hold_lamp(base_state(auto_hold=HudAutoHold(130.0)))
+  assert L3.hold_lamp(base_state(auto_hold=HudAutoHold(120.0, True))) == "park"
 
 
-def test_hold_fades_in_and_keeps_the_last_badge_while_fading_out():
+def test_hold_fades_in_and_keeps_the_last_lamp_while_fading_out():
   anim = L3.Layout3Animator()
   held = base_state(auto_hold=HudAutoHold(10.0))
   free = base_state()
   assert anim.update(free, 0.0).hold is None
   half = anim.update(held, L3.HOLD_FADE_S * 0.5)
-  assert half.hold.text == "1:50" and 0 < half.hold_alpha < 1
+  assert half.hold == "hold" and 0 < half.hold_alpha < 1
   full = anim.update(held, L3.HOLD_FADE_S * 1.5)
   assert full.hold_alpha == 1
   leaving = anim.update(free, L3.HOLD_FADE_S * 2.0)
@@ -1256,7 +1248,7 @@ def test_hold_fades_in_and_keeps_the_last_badge_while_fading_out():
 
 
 @pytest.mark.skipif(os.environ.get("CLUSTER_RENDER_TESTS") != "1", reason="needs a GL window; set CLUSTER_RENDER_TESTS=1")
-def test_hold_sits_beside_the_speed_on_its_baseline(renderer_class):
+def test_hold_lamp_stands_where_the_speeds_zero_is(renderer_class):
   import io
   import numpy as np
   from PIL import Image
@@ -1266,34 +1258,39 @@ def test_hold_sits_beside_the_speed_on_its_baseline(renderer_class):
   renderer._l2_now = lambda: clock[0]
   state = base_state(speed_kph=0.0, cruise_kph=60, gear_text="D")
 
-  def frame(t, hold):
+  def frame(t, hold, kph=0.0):
     clock[0] = t
-    png = renderer.render_to_png_bytes(replace(state, auto_hold=hold))
+    png = renderer.render_to_png_bytes(replace(state, auto_hold=hold, speed_kph=kph))
     return np.asarray(Image.open(io.BytesIO(png)).convert("RGB")).astype(int)
 
   try:
     renderer.open(hidden=True)
     bare = frame(0.0, None)
     held = frame(1.0, HudAutoHold(23.0))
-    warn = frame(2.0, HudAutoHold(111.0))
+    late = frame(2.0, HudAutoHold(119.0))
     parked = frame(3.0, HudAutoHold(120.0, True))
+    moving = frame(4.0, HudAutoHold(5.0), 3.0)
+    three = frame(6.0, None, 3.0)
     assert not renderer._ambient_step_errors_logged
   finally:
     renderer.close()
-  speed_ink = np.where((bare[:, 200:330].min(axis=2) > 200).any(axis=1))[0]
-  speed_top, speed_bottom = speed_ink.min(), speed_ink[speed_ink < 250].max()
-  for img in (held, warn, parked):
-    diff = np.abs(img - bare).max(axis=2) > 40
-    ys, xs = np.where(diff)
-    assert xs.min() > 320 and xs.max() < 486, "right of the speed, short of the sign module"
-    assert ys.min() > speed_top and abs(ys.max() - speed_bottom) <= 2, "within the speed's height, on its baseline"
-  green = (held[..., 1] > 150) & (held[..., 0] < 120)
-  amber = (warn[..., 0] > 200) & (warn[..., 1] > 120) & (warn[..., 2] < 60)
-  assert green[:, 330:490].sum() > 300 and amber[:, 330:490].sum() > 200
-  assert not ((parked[..., 1] > 150) & (parked[..., 0] < 120))[:, 330:490].any()
-  red = (parked[..., 0] > 200) & (parked[..., 1] < 90) & (parked[..., 2] < 90)
-  assert red[:, 330:490].sum() > 200, "the parking-brake lamp is red"
-  assert not (parked[:, 330:490].min(axis=2) > 150).any(), "no white or grey name under it"
+  left = (slice(100, 285), slice(100, 486))     # the speed and what was beside it, above the set speed
+
+  def ink(img):
+    ys, xs = np.where(np.abs(img[left] - bare[5, 5]).max(axis=2) > 60)
+    return xs.min() + 100, xs.max() + 100, ys.min() + 100, ys.max() + 100
+
+  zero = ink(bare)
+  for img in (held, parked):
+    x0, x1, y0, y1 = ink(img)
+    assert abs((x0 + x1) - (zero[0] + zero[1])) <= 6 and abs((y0 + y1) - (zero[2] + zero[3])) <= 6, "centred on the 0"
+    assert x0 < zero[0] and x1 > zero[1] and 0.9 < (y1 - y0) / (zero[3] - zero[2]) < 1.15, "as tall as the 0, nothing beside it"
+  lit = held[left][held[left].max(axis=2) > 150]
+  assert len(lit) > 1000 and (lit.max(axis=1) - lit.min(axis=1)).max() < 30, "grey, no green"
+  assert (np.abs(late[left] - held[left]) <= 2).all(), "no countdown and no amber"
+  red = (parked[left][..., 0] > 200) & (parked[left][..., 1] < 90) & (parked[left][..., 2] < 90)
+  assert red.sum() > 1000, "the parking-brake lamp is red"
+  assert (np.abs(moving[left] - three[left]) <= 2).all(), "a moving car shows its speed, whatever the hold says"
 
 
 def test_the_driving_layout_is_drawn_once_under_a_settled_welcome(monkeypatch):

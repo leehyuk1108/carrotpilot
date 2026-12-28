@@ -47,14 +47,15 @@ L3_FONT_MAX_CODEPOINTS = 1200
 # raylib sizes a font so ascent+descent fills the size; CSS sizes the em. Wanted Sans: (1950+494)/2048.
 L3_EM_TO_RAYLIB = (1950 + 494) / 2048
 L3_ASCENT = 1950 / (1950 + 494)
+L3_DIGIT_H = 0.71   # em
 LATIN = frozenset(range(0x20, 0x7F))
 # the engage wash over the scene: the road is solid down to the bottom edge, where the wash lies on it
 # the window on the side of the turn signal lies over the speed or the music; the speed is then small above it
-L3_STEPS = ("bsd", "scene", "engage", "left", "hold", "pedals", "music", "window", "sign", "clock", "turn", "route", "curtain",
+L3_STEPS = ("bsd", "scene", "engage", "left", "pedals", "music", "window", "sign", "clock", "turn", "route", "curtain",
             "small_speed", "shift", "arrows", "nav_signal", "alert")
 # on the reversing (cluster_reverse) and the sport screen (cluster_sport) these stay and the rest gives way: the blind spots
-# are lit beside the car in R, and the auto hold stands beside the speed's place, which the sport screen gives to the g meter
-L3_SHARED_STEPS = {"reverse": ("hold", "clock", "curtain", "arrows", "alert"),
+# are lit beside the car in R
+L3_SHARED_STEPS = {"reverse": ("clock", "curtain", "arrows", "alert"),
                    "sport": ("clock", "turn", "curtain", "arrows", "alert")}
 
 
@@ -698,17 +699,35 @@ class Layout3DrawMixin:
     self._l3_text_baseline(value, tx, baseline, size, L3.WHITE, "semibold_num")
     self._l3_text_baseline("s", tx + width + 3.0, baseline, 21.0, L3.TEXT_MUTED, "medium")
 
-  def _l3_speed(self, state: ClusterUiState) -> None:
+  def _l3_speed(self, state: ClusterUiState, view: L3.Layout3View) -> None:
+    self._l3_speed_at(state, view, L3.LEFT_CX, _oy(L3.SPEED_CY), 156.0, 1.0)
+
+  def _l3_speed_at(self, state: ClusterUiState, view: L3.Layout3View, cx: float, cy: float, size: float, alpha: float) -> None:
+    """The speed, or the auto hold's lamp where its 0 is. Only a 0 gives way: the speed is there from the first km/h, held or not."""
     metric = bool(getattr(self, "is_metric", True))
-    self._l3_text(L3.speed_text(state, metric), L3.LEFT_CX, _oy(L3.SPEED_CY), 156.0,
-                  L3.OVERSPEED if L3.overspeed(state, metric) else L3.WHITE, "regular", spacing_em=-0.04)
+    text = L3.speed_text(state, metric)
+    held = view.hold_alpha if view.hold is not None and text == "0" else 0.0
+    color = L3.OVERSPEED if L3.overspeed(state, metric) else L3.WHITE
+    self._l3_text(text, cx, cy, size, L3.with_alpha(color, alpha * (1.0 - held)), "regular", spacing_em=-0.04)
+    if held * alpha > 0.0:
+      name, tint = ("parkingsign_brakesignal.png", L3.HOLD_PARK_RED) if view.hold == "park" else ("hold_brakesignal.png", L3.HOLD_GREY)
+      icon = self._rv_picture(name)
+      if icon is None:   # the 0 then, never nothing
+        self._l3_text(text, cx, cy, size, L3.with_alpha(color, alpha * held), "regular", spacing_em=-0.04)
+        return
+      h = size * L3.HOLD_H
+      w = icon.width * h / icon.height
+      middle = cy + size * (L3_EM_TO_RAYLIB * (L3_ASCENT - 0.5) - L3_DIGIT_H * 0.5)   # of the digits
+      rl.draw_texture_pro(icon, rl.Rectangle(0.0, 0.0, float(icon.width), float(icon.height)),
+                          rl.Rectangle(cx - w * 0.5, middle - h * 0.5, w, h), rl.Vector2(0.0, 0.0), 0.0,
+                          rl.Color(*L3.with_alpha(tint, alpha * held)))
 
   def _l3_left(self, state: ClusterUiState, view: L3.Layout3View) -> None:
     metric = bool(getattr(self, "is_metric", True))
     speed = L3.display_speed(state, metric)
     sign = L3.safety_sign(state, metric)
     over = L3.overspeed(state, metric)
-    self._l3_speed(state)
+    self._l3_speed(state, view)
 
     on = L3.cruise_on(state)
     cruise = L3.to_display(state.cruise_kph, metric)
@@ -745,44 +764,6 @@ class Layout3DrawMixin:
 
     for (px, py, pw, ph), active in zip(L3.pill_rects(), L3.gap_pills(state), strict=True):
       self._l2_pill(px, _oy(py), pw, ph, fill=L3.ACCENT if active else L3.TRACK)
-
-  def _l3_hold(self, state: ClusterUiState, view: L3.Layout3View) -> None:
-    """The auto hold beside the speed (L3.hold_badge): the lamp and the time left on one line over a 2-minute bar whose
-    bottom is the speed's baseline; after the hand-off, the red parking-brake lamp alone on that baseline."""
-    self._l3_hold_beside(state, view, L3.LEFT_CX, _oy(L3.SPEED_CY), 156.0, 1.0)
-
-  def _l3_hold_beside(self, state: ClusterUiState, view: L3.Layout3View, cx: float, cy: float, size: float, alpha: float) -> None:
-    """cx, cy, size: the speed's"""
-    badge, a = view.hold, view.hold_alpha * alpha
-    if badge is None or a <= 0.0:
-      return
-    speed = str(L3.display_speed(state, bool(getattr(self, "is_metric", True))))
-    x = cx + self._l3_measure(speed, size, "regular", -0.04)[0] * 0.5 + L3.HOLD_GAP
-    base = cy + size * L3_EM_TO_RAYLIB * (L3_ASCENT - 0.5)
-    if badge.parked:
-      self._l3_lamp("parkingsign_brakesignal.png", x, base - L3.HOLD_PARK_ICON_H, L3.HOLD_PARK_ICON_H,
-                    L3.with_alpha(L3.HOLD_PARK_RED, a))
-      return
-    tint = L3.with_alpha(L3.HOLD_AMBER if badge.warn else L3.HOLD_GREEN, a)
-    bar_y = base - L3.HOLD_BAR_H
-    line = bar_y - L3.HOLD_LINE_GAP
-    w = self._l3_lamp("hold_brakesignal.png", x, line + 1.0 - L3.HOLD_ICON_H, L3.HOLD_ICON_H, tint)
-    tx = x + w + L3.HOLD_ICON_GAP
-    self._l3_text_baseline(badge.text, tx, line, L3.HOLD_TEXT, L3.with_alpha(L3.WHITE, a), "medium")
-    bar_w = tx + self._l3_measure("0:00", L3.HOLD_TEXT, "medium")[0] - x   # fixed: m:ss digits are tabular
-    self._l2_pill(x, bar_y, bar_w, L3.HOLD_BAR_H, fill=L3.with_alpha(L3.TRACK, a))
-    if badge.fraction > 0.0:
-      self._l2_pill(x, bar_y, max(L3.HOLD_BAR_H, bar_w * badge.fraction), L3.HOLD_BAR_H, fill=tint)
-
-  def _l3_lamp(self, name: str, x: float, top: float, h: float, color) -> float:
-    """A white SF Symbol lamp from assets/images tinted color, h tall at (x, top); its width (h if it cannot load)."""
-    icon = self._l3_icon_texture(name)
-    if icon is None:
-      return h
-    w = icon.width * h / icon.height
-    rl.draw_texture_pro(icon, rl.Rectangle(0.0, 0.0, float(icon.width), float(icon.height)),
-                        rl.Rectangle(x, top, w, h), rl.Vector2(0.0, 0.0), 0.0, rl.Color(*color))
-    return w
 
   def _l3_deceleration(self, speed: int, label: str, progress: float) -> None:
     """Fade the adjusted speed and C4 label together without changing the driver's setting."""

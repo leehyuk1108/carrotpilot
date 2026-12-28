@@ -244,7 +244,7 @@ class WindowDrawMixin:
     return float(L3.smoothstep(shown.view.shown))
 
   def _l3_small_speed(self, state, view) -> None:
-    """The speed and the auto hold beside it, above the left window that hides them (user, 2026-12-29)"""
+    """The speed, or the auto hold's lamp for its 0, above the left window that hides them (user, 2026-12-29)"""
     alpha = self._window_there("left")
     if alpha <= 0.0:
       return
@@ -252,10 +252,9 @@ class WindowDrawMixin:
     text, x = L3.speed_text(state, metric), L3.LEFT_CX
     signal = state.nav_signal
     if signal is not None and signal.lamp in L3.SIGNAL_SLOT and signal.remaining(view.t):
-      x = L3.SIGNAL_X + L3.SIGNAL_W + SPEED_GAP + self._l3_measure(text, SPEED_SIZE, "regular", -0.04)[0] * 0.5
-    color = L3.OVERSPEED if L3.overspeed(state, metric) else L3.WHITE
-    self._l3_text(text, x, SPEED_CY, SPEED_SIZE, L3.with_alpha(color, alpha), "regular", spacing_em=-0.04)
-    self._l3_hold_beside(state, view, x, SPEED_CY, SPEED_SIZE, alpha)
+      wide = SPEED_SIZE * L3.HOLD_H * L3.HOLD_ASPECT if view.hold is not None else self._l3_measure(text, SPEED_SIZE, "regular", -0.04)[0]
+      x = L3.SIGNAL_X + L3.SIGNAL_W + SPEED_GAP + wide * 0.5
+    self._l3_speed_at(state, view, x, SPEED_CY, SPEED_SIZE, alpha)
 
   def _l3_sign_card(self, cx: float, top: float, bottom: float, width: float, alpha: float) -> None:
     """The limit sign stays where it is, over the left window: on a card, for its distance to be read"""

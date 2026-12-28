@@ -15,7 +15,7 @@ except ModuleNotFoundError:
 
 class ReverseDrawMixin:
   def _draw_reverse(self, state: ClusterUiState, view: RV.ReverseView, layout: L3.Layout3View) -> None:
-    self._l3_speed(state)
+    self._l3_speed(state, layout)
     a = view.alpha
     if a <= 0.0:
       return
