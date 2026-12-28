@@ -9,7 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
-from openpilot.selfdrive.carrot.road_marks import calm, colors, posts, road, tidy
+from openpilot.selfdrive.carrot.road_marks import calm, colors, dashes, posts, road, tidy
 from openpilot.selfdrive.carrot.road_marks.shapes import CELL as FINE, COLS, ROWS, Finder
 
 CELL, X0, X1, SIDE = .1, 7., 43., 10.
@@ -68,9 +68,11 @@ class LaneLine:
     self.black, self.mate, self.met = 0., 0., None          # along(): white and black dashes in turn; how sure a broken line beside it is, and
     self.stood = -1e3                             # on which side and how far off that is; how far the car had come then
     self.shown, self.other, self.since = {}, {}, {}
+    self.dashes = dashes.Dashes()
 
   def forget(self):
     """what it looked like"""
+    self.dashes.forget()
     self.full, self.age, self.color, self.double, self.sides, self.close, self.tint = None, 0, np.zeros(2), 0., np.ones(2), 0, 0.
     self.shown, self.other, self.since = {}, {}, {}
     self.black, self.mate, self.met, self.stood = 0., 0., None, -1e3
@@ -285,6 +287,9 @@ class RoadMarks:
       line.full = full if line.full is None else line.full + f * (full - line.full)
       line.waits += 1
     self.lines = found
+    for n in (1, 2):                      # the lines of our own lane: is it certain that they are dashed? By day only of a worn one
+      if found[n].on is not None and found[n].prob > .4 and (self.light < colors.DAY or (found[n].full or 0.) < .15):
+        found[n].dashes.look(self.gone, self.even(x, lines[n]))
     # one of them a look, the one that waits longest
     todo = [n for n, line in enumerate(found) if line.prob > .4 and line.on is not None and line.waits]
     if todo:
@@ -295,6 +300,18 @@ class RoadMarks:
     if own and self.light > 25:                               # in the dark a wet road has streaks of all kinds
       line = min(own, key=lambda line: line.stood)
       self.follow_along(line, x, lines[found.index(line)], picture)
+
+  def even(self, x, y):
+    at = np.arange(dashes.FROM, dashes.TO, dashes.STEP)
+    way = np.interp(at, x, y)
+    way[at < 0] += at[at < 0] * (np.interp(6., x, y) - np.interp(0., x, y)) / 6
+    slope = np.gradient(way, dashes.STEP)
+    n = 1 / np.sqrt(1 + slope * slope)
+    got = self.read(self.world(at[:, None] - slope[:, None] * n[:, None] * dashes.ACROSS, way[:, None] + n[:, None] * dashes.ACROSS))
+    got = got.reshape(len(at), len(dashes.ACROSS), 4)
+    paint = got[..., 0]
+    top, wide = paint.max(1), (paint > .5 * np.maximum(paint.max(1), .3)[:, None]).sum(1) * .08
+    return dashes.even(np.where(wide < .62, top, 0.), dashes.ACROSS[paint.argmax(1)], got[..., 3].mean(1) > .5)
 
   def follow_along(self, line, x, y, picture):
     """what along() says of it, from several looks at several places"""
@@ -845,7 +862,7 @@ class RoadMarks:
 
   def lane(self, line):
     """what kind of line it is, and its color"""
-    if line.on is None or line.full is None or line.age < 4 or line.full < .10:
+    if line.on is None or line.full is None or line.age < 4 or line.full < .10 and not line.dashes.sure(self.gone):
       return None
     was, now = line.shown.get('style'), self.time or 0.
     solid = line.full > (.7 if was is None else .78 if was == 'dashed' else .62)      # dashes smear into .6 and more at speed
@@ -860,6 +877,10 @@ class RoadMarks:
     elif solid and line.double > (.6 if was == 'solid' else .4 if was in PAIRS else .5):
       style = 'solidDashed' if line.sides[1] < .7 < line.sides[0] else 'dashedSolid' if line.sides[0] < .7 < line.sides[1] else 'doubleSolid'
     return line.hold('style', style, now), color
+
+  def sure(self, line, style):
+    """whether it is what it looks like. In the dark pieces of a solid line show between snow and slush, and streaks side by side"""
+    return style in ('solid', 'doubleSolid') or self.light >= colors.DAY or style == 'dashed' and line.dashes.sure(self.gone)
 
 
 def in_step(across):

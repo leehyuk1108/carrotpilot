@@ -398,7 +398,9 @@ struct RoadMarks @0xcb9fd56c7057593a {
     end @6 :Float32;         # up to there, as far as a lane begins or ends; both 0: all along
     bends @7 :List(Float32); # x0, x1, y0, y1, ...: up to x0 it runs y0 metres to the right of its place, from x1 on y1, and straight over
                              # in between, as where a lane opens beside it; the next four go on from there. Empty: always in its place
-    seen @8 :Bool;           # its paint was seen within the last second: style and color are not assumed
+    seen @8 :Bool;           # its paint was seen within the last second: style and color are not assumed. In the dark, of a
+                             # dashed one beside our lane: its strokes come at even steps, as snow lets a solid one show in pieces, too.
+                             # Of the others nobody looks at that
   }
   struct Post {
     id @0 :UInt32;           # stays the same while the post is followed

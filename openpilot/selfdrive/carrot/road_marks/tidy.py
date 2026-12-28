@@ -491,7 +491,7 @@ class Tidy:
     return out
 
   def road_lines(self, marks, x, probs, lines, edges, stds, road, now, moved):
-    seen = {}
+    seen, sure = {}, set()
     self.goes_over(road, marks)
     for (side, n), (_, yellow, share, on) in road.shown.items():
       if on > .45:
@@ -502,6 +502,8 @@ class Tidy:
         look = marks.lane(line)
         if look:
           seen[n - 1] = look
+          if marks.sure(line, look[0]):
+            sure.add(n - 1)
         else:
           seen.setdefault(n - 1, None)
     first, last = (1 - road.index, 1 + road.count - road.index) if road.count else (0, 1)
@@ -577,7 +579,7 @@ class Tidy:
         line = self.lines[k] = Line(look)
       if line is None:                            # neither the picture nor the model knows of one there
         continue
-      if seen.get(k):
+      if seen.get(k) and (k in sure or seen[k][0] in ('solid', 'doubleSolid') or seen[k][1] != 'white'):
         line.seen = now
       if seen.get(k) and not line.known:
         line.known = True

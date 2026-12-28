@@ -35,6 +35,9 @@ class Drive:
   def lane(self, line):
     return line
 
+  def sure(self, line, style):
+    return True
+
   def side(self, t):
     """m to the left that the car is of where it was, at t s of the change"""
     if self.back:                                 # as far as onto the line, and back; not that far when nobody tells of it

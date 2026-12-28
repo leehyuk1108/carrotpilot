@@ -111,7 +111,7 @@ It starts without a push on the wheel. Steering the other way or signalling to t
 **When, and to which side**
 
 - Before an exit or fork it starts at the speed in km/h times 10 m (1 km at 100 km/h), earlier when several lanes have to be crossed, and never within the last 5 s. This follows what the driver did in the motorway log of 2026-12-16 (91 min: 607 m at 58 km/h, 1049 m at 107 km/h), which is a small sample.
-- The Jetson sees the colored guide lines on the road (pink, green). When the band of the color Naver Map gives for the route is in the car's lane, it stays there; when it is in a lane beside, it goes there. By day only.
+- The Jetson sees the colored guide lines on the road (pink, green). When the band of the color Naver Map gives for the route is in the car's lane, it stays there; when it is in a lane beside, it goes there. At night too, but where amber lamps color the whole road, in the glow of the car ahead or on a wet road no color can be told, and it counts as not there.
 - Without one it goes by Naver's recommended lanes and the number of the car's lane as the Jetson counts it. A pocket lane that opens before the exit is entered only within 500 m of it.
 - Merging: within 1 km after a ramp, in the outermost lane, once the solid line on its left has become dashed, it changes to the left.
 
@@ -128,7 +128,8 @@ It starts without a push on the wheel. Steering the other way or signalling to t
 
 **Good to know**
 
-- When the Jetson takes a solid line for a dashed one, nothing else holds the car back. At night, in rain or snow, against the sun and on worn paint it can miss lines, posts and bands.
+- In the dark a line counts as dashed only once its strokes have been seen several times to come at even steps. On a dry road that is most of the time. Under snow, or in rain with lamps shining on the road, it often is not, and then the car stays in its lane.
+- By day there is no such check: when the Jetson takes a solid line for a dashed one, nothing else holds the car back. At night, in rain or snow, against the sun and on worn paint it can miss lines, posts and bands.
 - The look through the windows has a car right beside in 62% of the moments only, and BSM can be late for a fast one. Always look for yourself.
 - It does not choose a lane at toll gates.
 
