@@ -201,6 +201,23 @@ def test_many_that_wait_are_left_out_when_the_next_whole_one_comes_first(cost, b
   assert whole is (catching_up > (between - waiting) * H.EVERY)
 
 
+def test_a_slow_computer_waits_for_one_whole_picture_but_not_for_ever(recording):
+  """What it costs is known only by doing it: two at a time and a guess that is too high kept it from ever beginning (Codex, 2026-12-28)"""
+  reader, told = H.WindowReader.__new__(H.WindowReader), []
+  reader.stream, reader.kept, reader.last, reader.codec, reader.done, reader.light = H.STREAM, None, None, None, 0, None
+  reader.cost, reader.between, reader.wholes, reader.left_out = .048, 10, 0, None
+  reader._tell = lambda side, area, picture, t, arrived: told.append(round(t * 100))
+  for n in range(20):
+    event = log.Event.new_message()
+    encoded = event.init('driverEncodeData')
+    encoded.data = recording[n]
+    encoded.idx.len, encoded.idx.encodeId, encoded.idx.flags, encoded.idx.timestampEof = len(recording[n]), n, 8 if n % 10 == 0 else 0, n * 10_000_000
+    reader._keep(7, n, event.to_bytes(), 0.)
+    if n % 2:
+      reader._show('left', None)
+  assert told == [11, 13, 15, 17, 19]
+
+
 def test_the_area_that_was_set_is_the_one_shown(panel):
   area = {'left': [[.55, .2], [.7, .2], [.7, .5], [.55, .5]]}
   panel.picture(0)

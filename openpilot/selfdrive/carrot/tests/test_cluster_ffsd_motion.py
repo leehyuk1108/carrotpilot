@@ -1654,6 +1654,8 @@ def test_who_is_seen_through_our_window_drives_beside_us_without_the_lamps_glow(
   assert again.uid == car.uid and again.glow > 0.9                     # the lamp tells of the same one
   assert not shown(drive.run(2.0, marks=through_the_window()))
   assert not shown(drive.run(2.0, marks=lambda at: through_the_window(right=True)(at) | {"besideEof": round((at - 1.5) * 1e9)}))       # long ago
+  late = {"timestampEof": round(49.5e9), "besideEof": round(49.1e9), "leftBeside": False, "rightBeside": True}
+  assert M.read_message(message() | late, 50.0, 0.5, 50.0).beside_at == pytest.approx(49.1)      # by when he was seen, not by the road's picture
 
 
 def test_a_car_that_a_sensor_knows_is_not_drawn_again_for_our_window():
@@ -1705,7 +1707,14 @@ def test_the_custom_cluster_shows_who_is_beside_us(monkeypatch):
       view = both.update(state if i < 30 else near, 100.0 + i / 30)
       if i > 30 + 30 * (L2.RADAR_HOLD_S + L2.CAR_FADE_IN_S) + 1:
         assert sorted(round(car.opacity, 1) for car in view.cars) == [1.0, 1.0], (forward, i, view.cars)
+  stands = replace(state, radar_points=(RadarPoint("T7", 3.0, 3.4, "liveTracks", relative_speed_mps=-60.0 / 3.6),))      # a post: it is not
+  both = L2.Layout2Smoother()                                                      # drawn, and hides nobody (Codex, 2026-12-28)
+  for i in range(30):
+    view = both.update(stands, 100.0 + i * 0.05)
+  assert len(view.cars) == 1 and abs(view.cars[0].forward_m - L2.BSM_BESIDE_M) < 1.0
   assert not M.read_message(say | {"besideEof": round(49.0e9)}, 50.0, 0.1, 50.0).beside[1]
+  old = replace(state, road_marks=M.read_message(say | {"timestampEof": round(49.5e9), "besideEof": round(49.1e9)}, 50.0, 0.5, 50.0))
+  assert old.road_marks.beside[1] and L2.beside_us(old) == (False, False)          # 0.9 s ago, though the road's picture is newer
   before = {key: value for key, value in say.items() if not key.endswith(("Beside", "besideEof"))}
   assert M.read_message(before, 50.0, 0.1, 50.0).beside == (False, False)          # a recording of before
   monkeypatch.setattr(L2, "time", NS(monotonic=lambda: 51.0))

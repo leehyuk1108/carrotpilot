@@ -144,6 +144,7 @@ export function mountWindowAreaPanel({ setting, lifecycle }) {
     const context = preview.getContext("2d");
     context.putImageData(drawSight(
       state.photo.pixels, context.createImageData(preview.width, preview.height), state.area[state.side], sight, state.size, lens,
+      state.photo.gain,
     ), 0, 0);
   }
 
@@ -181,10 +182,10 @@ export function mountWindowAreaPanel({ setting, lifecycle }) {
     state.busy = true;
     render();
     try {
-      const { blob, size } = await takeWindowPhoto({ signal: lifecycle.signal });
+      const { blob, size, gain } = await takeWindowPhoto({ signal: lifecycle.signal });
       const usual = state.usual[size.join("x")];
       if (!usual || !state.lenses[size.join("x")]) throw new Error("unknown camera");
-      const photo = await pixelsOf(blob);
+      const photo = { ...await pixelsOf(blob), gain };
       if (lifecycle.destroyed) return;
       state.photo?.canvas.remove();
       photo.canvas.className = "window-area__photo";

@@ -2,7 +2,8 @@
 
 GET /api/window_view: the saved windows ("area", null when none are), and the usual ones and the lens by the camera's picture size.
 POST /api/window_view/photo: one picture of the driver camera as it is now (services/window_photo.py), with the camera's size in
-X-Camera-Size. In a parked car it switches the camera on for some seconds, so it is a POST, and one at a time. The picture is not kept.
+X-Camera-Size and in X-Camera-Gain how much brighter it has been made. In a parked car it switches the camera on for some seconds, so it
+is a POST, and one at a time. The picture is not kept.
 POST /api/window_view/area {"left": [[x, y] x 4], "right": [...]} saves them, {"reset": true} goes back to the usual ones.
 """
 from __future__ import annotations
@@ -99,9 +100,11 @@ async def _take_photo() -> bytes:
       await asyncio.wait_for(process.wait(), STOP_S)
     except TimeoutError:
       process.kill()
-      if not viewed:                           # it could not: left on, the car would not start to drive (hardwared's not_driver_view)
-        await asyncio.to_thread(lambda: _params().put_bool(VIEW, False))
+      await process.wait()
     raise
+  finally:
+    if not viewed and (process.returncode is None or process.returncode < 0):      # killed, by us or for its memory: it could not switch it
+      await asyncio.to_thread(lambda: _params().put_bool(VIEW, False))             # off, and the car would not start to drive (hardwared)
   if process.returncode != 0:
     raise RuntimeError("the driver camera gave no picture")
   return out
@@ -115,13 +118,14 @@ async def api_window_photo(request: web.Request) -> web.Response:
   _photo["busy"] = True
   try:
     head, _, picture = (await _take_photo()).partition(b"\n")
-    width, height = json.loads(head)["size"]
+    told = json.loads(head)
+    (width, height), gain = told["size"], float(told.get("gain", 1.0))
   except (TimeoutError, RuntimeError, OSError, ValueError, KeyError, TypeError) as exc:
     return _refuse(str(exc) or "the driver camera gave no picture", "window_view_photo", 503)
   finally:
     _photo["busy"] = False
   return web.Response(body=picture, content_type="image/jpeg",
-                      headers={"Cache-Control": "no-store", "X-Camera-Size": f"{int(width)}x{int(height)}"})
+                      headers={"Cache-Control": "no-store", "X-Camera-Size": f"{int(width)}x{int(height)}", "X-Camera-Gain": f"{gain:.3f}"})
 
 
 def register(app: web.Application) -> None:

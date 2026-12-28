@@ -271,7 +271,8 @@ export function othersSeenAt(m) {
 /** Whether somebody drives in the lane right beside us, [left, right], as the Jetson sees through our windows in the driver camera's picture. */
 export function seenBeside(st, t) {
   const m = st.rm, eof = Number(m?.besideEof || 0);
-  if (!m?.valid || !(eof > 0) || !(t - st.rx.roadMarks < 0.7) || !(Math.abs(Number(m.timestampEof) - eof) < 0.7e9)) return [false, false];
+  if (!m?.valid || !(eof > 0) || !(Math.abs(Number(m.timestampEof) - eof) < 0.7e9)) return [false, false];
+  if (!(t - st.rx.roadMarks + ((Number(m.madeAt) || Number(m.timestampEof)) - eof) * 1e-9 < 0.7)) return [false, false];     // since then
   return [!!m.leftBeside, !!m.rightBeside];
 }
 /** Whom only the Jetson sees, in the road camera's picture (roadMarks.others): in a car without a radar and a camera of its own that is

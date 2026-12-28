@@ -54,8 +54,9 @@ export function glassOf(corners, size, lens, sight, width, height) {
     const [x1, y1] = points[(n + 1) % points.length];
     const [a, b] = [y0 - y1, x1 - x0];
     const c = -(a * x0 + b * y0);
-    const long = Math.hypot(a, b) * (a * middle[0] + b * middle[1] + c < 0 ? -1 : 1);
-    return Math.abs(long) < 1 ? [0, 0, 1e4] : [a / long, b / long, c / long];
+    const long = Math.hypot(a, b), inside = a * middle[0] + b * middle[1] + c;
+    if (long < 1 || Math.abs(inside) < long) return [0, 0, 1e4];     // two corners in one place, or it goes through the middle: no side
+    return [a, b, c].map((value) => value / (inside < 0 ? -long : long));
   });
 }
 
@@ -122,8 +123,8 @@ function lightOf(seen) {
   return all ? light : 0;
 }
 
-/** photo, out: { width, height, data (RGBA) }. As on the monitor, whose card is CARD_PX wide. */
-export function drawSight(photo, out, corners, sight, size, lens) {
+/** photo, out: { width, height, data (RGBA) }; brighter: how much the photo has been made so. As on the monitor, whose card is CARD_PX wide. */
+export function drawSight(photo, out, corners, sight, size, lens, brighter = 1) {
   const sx = photo.width / size[0];
   const sy = photo.height / size[1];
   const from = photo.data;
@@ -142,7 +143,7 @@ export function drawSight(photo, out, corners, sight, size, lens) {
       const i = (y0 * photo.width + x0) * 4;
       const j = i + photo.width * 4;
       for (let n = 0; n < 3; n += 1) {
-        seen[at + n] = mix(mix(from[i + n], from[i + 4 + n], x - x0), mix(from[j + n], from[j + 4 + n], x - x0), y - y0) / 255;
+        seen[at + n] = mix(mix(from[i + n], from[i + 4 + n], x - x0), mix(from[j + n], from[j + 4 + n], x - x0), y - y0) / (255 * brighter);
       }
     }
   }

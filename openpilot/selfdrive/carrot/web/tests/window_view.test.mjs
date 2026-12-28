@@ -38,6 +38,10 @@ test("the glass and its colours are the panel's", () => {
     glass.flat().forEach((value, index) => near(sides.flat()[index], value, 1e-6, "glass"));
     for (const [rgb, gain, inside, shown] of looks) lookOf(rgb, gain, inside).forEach((value, n) => near(value, shown[n], 1e-6, `${rgb}`));
   }
+  const { size, lens } = cases[0];
+  for (const flat of [[[0.75, 0.3], [0.75, 0.3], [0.95, 0.6], [0.95, 0.6]], [[0.1, 0.2], [0.3, 0.6], [0.3, 0.6], [0.1, 0.2]]]) {
+    assert.deepEqual(glassOf(flat, size, lens, sightOf(flat, size, lens), 400, 300), Array(4).fill([0, 0, 1e4]));
+  }
 });
 
 test("the preview takes each point from its place and leaves out the lamp's purple", () => {
@@ -55,6 +59,12 @@ test("the preview takes each point from its place and leaves out the lamp's purp
   const gains = [...Array(200).keys()].map((n) => 1 + n / 100);          // of the brightest parts: whichever it is, this point fits it
   assert.ok(gains.some((gain) => Math.abs(lookOf([light, light, light], gain)[1] * 255 - out.data[at + 1]) < 1.5));
   assert.equal(out.data[at + 3], 255);
+  const dim = { width, height, data: photo.data.map((value, index) => (index % 4 === 3 ? 255 : 30)) };           // brightened for the photo: dark
+  const lighter = { ...dim, data: dim.data.map((value, index) => (index % 4 === 3 ? 255 : value * 4)) };         // on the monitor all the same
+  const shown = (picture, brighter) => drawSight(picture, { width: 40, height: 30, data: new Uint8ClampedArray(40 * 30 * 4) },
+    corners, sight, size, lens, brighter).data.slice(at, at + 3);
+  assert.deepEqual(shown(lighter, 4), shown(dim, 1));
+  assert.ok(shown(lighter, 1)[1] > shown(lighter, 4)[1] + 60);
   const purple = { width: 8, height: 8, data: new Uint8ClampedArray(8 * 8 * 4).map((_, index) => [200, 80, 180, 255][index % 4]) };
   const [red, green, blue] = drawn(purple).data.slice(at, at + 3);
   assert.ok(Math.abs(red - green) < 12 && blue >= red, `${red} ${green} ${blue}`);
@@ -83,11 +93,11 @@ test("the requests, and what went wrong in the page's own words", async () => {
     ok, statusText: "Conflict", headers: new Map(Object.entries(headers)), json: async () => body, blob: async () => body,
   });
   const target = { answers: [], fetch: async (url, options) => { asked.push([url, options]); return target.answers.shift(); } };
-  target.answers = [answer({ area: null }), answer({ area: 1 }), answer({ area: null }), answer("picture", { "X-Camera-Size": "1344x760" })];
+  target.answers = [answer({ area: null }), answer({ area: 1 }), answer({ area: null }), answer("picture", { "X-Camera-Size": "1344x760", "X-Camera-Gain": "2.500" })];
   assert.deepEqual(await loadWindowView({}, target), { area: null });
   await saveWindowArea({ left: [[0, 0]], right: [[1, 1]], other: 1 }, target);
   await saveWindowArea(null, target);
-  assert.deepEqual(await takeWindowPhoto({}, target), { blob: "picture", size: [1344, 760] });
+  assert.deepEqual(await takeWindowPhoto({}, target), { blob: "picture", size: [1344, 760], gain: 2.5 });
   assert.deepEqual(asked.map(([url, { method }]) => [url, method || "GET"]), [["/api/window_view", "GET"], ["/api/window_view/area", "POST"],
     ["/api/window_view/area", "POST"], ["/api/window_view/photo", "POST"]]);
   assert.deepEqual(asked.slice(1, 3).map(([, { body }]) => JSON.parse(body)), [{ left: [[0, 0]], right: [[1, 1]] }, { reset: true }]);

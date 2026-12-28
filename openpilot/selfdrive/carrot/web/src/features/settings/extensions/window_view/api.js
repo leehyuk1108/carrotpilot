@@ -23,10 +23,10 @@ export async function saveWindowArea(area, target = globalThis) {
   return (await request(WINDOW_VIEW_AREA_ENDPOINT, { method: "POST", headers, body }, target)).json();
 }
 
-/** A picture of the driver camera now, and the size its corners are counted in */
+/** A picture of the driver camera now, the size its corners are counted in, and how much brighter it has been made */
 export async function takeWindowPhoto({ signal } = {}, target = globalThis) {
   const response = await request(WINDOW_VIEW_PHOTO_ENDPOINT, { method: "POST", signal }, target);
   const size = String(response.headers.get("X-Camera-Size") || "").split("x").map(Number);
   if (size.length !== 2 || !size.every((side) => side > 0)) throw new Error("no camera size");
-  return { blob: await response.blob(), size };
+  return { blob: await response.blob(), size, gain: Number(response.headers.get("X-Camera-Gain")) || 1 };
 }

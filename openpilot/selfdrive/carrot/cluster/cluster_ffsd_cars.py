@@ -221,7 +221,7 @@ class Traffic:
     """A blind spot's lamp tells that there is somebody, and how fast he closes in, but not where: beside us then, in the middle of
     his lane. So does who is seen through our windows. The same rule as cluster_layout2._bsm_candidates. (name, x, y, how fast he closes in)"""
     out, marks = [], getattr(state, "road_marks", None)
-    window = marks.beside if marks is not None and -AHEAD_S < self.motion.t - marks.eof < L2.BESIDE_MAX_S else (False, False)
+    window = marks.beside if marks is not None and -AHEAD_S < self.motion.t - marks.beside_t < L2.BESIDE_MAX_S else (False, False)
     lanes, self.zone_lanes = ground.shifted - self.zone_lanes, ground.shifted
     self.zone_over = [(over + lanes * ground.width if abs(lanes) == 1 else 0.0 if lanes else over) * math.exp(-ZONE_OVER_RATE * dt) for over in self.zone_over]
     for i, name in enumerate(("left", "right")):

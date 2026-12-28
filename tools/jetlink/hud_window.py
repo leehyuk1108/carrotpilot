@@ -146,6 +146,7 @@ class WindowReader(hud_road.RoadReader):
       return
     said, self.kept, self.last, self.codec, self.done, self.light = None, None, None, None, 0, None
     self.cost, self.between = COST, 30  # pictures from one whole one to the next
+    self.wholes, self.left_out = 0, None  # how many whole ones have come, and which one's was left out for the next
     while not self.stopped.is_set():
       try:
         for message in self._came():
@@ -183,6 +184,7 @@ class WindowReader(hud_road.RoadReader):
         if follows and self.kept:
           self.between = len(self.kept)
         self.kept, self.done = [], 0
+        self.wholes += 1
       elif not follows or self.kept is not None and len(self.kept) >= KEPT:
         self.kept = None
       if self.kept is not None:
@@ -196,15 +198,18 @@ class WindowReader(hud_road.RoadReader):
   def _show(self, side, area):
     """What came since the last time, as fast as it goes, but only the newest is told: at first that may be a second of them"""
     if side is None:
-      self.codec, self.done, self.light = None, 0, None
+      self.codec, self.done, self.light, self.left_out = None, 0, None, None
       return
     import av
     if not self.kept or self.done >= len(self.kept):
       return
     if self.codec is None:
-      if len(self.kept) > 1 and self._whole_is_sooner():
+      if self.left_out == self.wholes:
         return
-      self.codec, self.done = av.CodecContext.create('hevc', 'r'), 0
+      if self.left_out is None and len(self.kept) > 1 and self._whole_is_sooner():  # once: what it costs is known only by doing it
+        self.left_out = self.wholes
+        return
+      self.codec, self.done, self.left_out = av.CodecContext.create('hevc', 'r'), 0, None
       self.codec.thread_count = 1  # with more PyAV can hang for good
       self.codec.options = {'skip_loop_filter': 'all'}  # a fifth less work, and nothing of it is seen in so small a picture
     newest, began, before = None, time.monotonic(), self.done

@@ -105,12 +105,13 @@ def test_a_write_that_fails_is_told(feature, monkeypatch):
 def test_one_picture_at_a_time(feature, monkeypatch):
   async def slow():
     await asyncio.sleep(0.2)
-    return b'{"size": [1344, 760]}\n\xff\xd8picture\nmore'
+    return b'{"size": [1344, 760], "gain": 2.5}\n\xff\xd8picture\nmore'
   monkeypatch.setattr(feature.api, "_take_photo", slow)
   answers = sorted(feature.call(*[("POST", "/api/window_view/photo")] * 2), key=lambda answer: answer[0])
   assert [answer[0] for answer in answers] == [200, 409]
   _, picture, headers = answers[0]
   assert picture == b"\xff\xd8picture\nmore" and headers["X-Camera-Size"] == "1344x760" and headers["Cache-Control"] == "no-store"
+  assert float(headers["X-Camera-Gain"]) == 2.5
   assert not feature.api._photo["busy"]
 
 
@@ -140,6 +141,16 @@ def test_the_camera_goes_off_after_a_program_that_had_to_be_killed(feature, monk
   monkeypatch.setattr(feature.api, "PHOTO", tmp_path / "photo.py")
   monkeypatch.setattr(feature.api, "PHOTO_S", 1.0)
   monkeypatch.setattr(feature.api, "STOP_S", 0.3)
+  feature.params.values["IsDriverViewEnabled"] = viewed
+  (status, _, _), = feature.call(("POST", "/api/window_view/photo"))
+  assert status == 503 and feature.params.puts == ([] if viewed else [("IsDriverViewEnabled", False)])
+
+
+@pytest.mark.parametrize("viewed", [False, True])
+def test_the_camera_goes_off_after_a_program_that_was_killed_by_others(feature, monkeypatch, tmp_path, viewed):
+  """For its memory, or it crashed: it had no time to switch it off"""
+  (tmp_path / "photo.py").write_text("import os, signal\nos.kill(os.getpid(), signal.SIGKILL)\n")
+  monkeypatch.setattr(feature.api, "PHOTO", tmp_path / "photo.py")
   feature.params.values["IsDriverViewEnabled"] = viewed
   (status, _, _), = feature.call(("POST", "/api/window_view/photo"))
   assert status == 503 and feature.params.puts == ([] if viewed else [("IsDriverViewEnabled", False)])
@@ -211,12 +222,31 @@ def test_a_drive_that_begins_meanwhile_gets_its_camera_back(starts):
   assert params.puts == [(P.VIEW, True), (P.VIEW, False)] and len(camera.seen) == 0 and camera.starts >= starts - 1
 
 
+@pytest.mark.parametrize("starts, pictures", [(10 ** 6, 100), (0, 10 ** 6)])
+def test_the_camera_goes_off_as_soon_as_the_car_is_switched_on(starts, pictures):
+  """The drive does not begin while the driver view is on, so IsOnroad never tells: Codex, 2026-12-28"""
+  params, times, on = FakeParams(), clock(), []
+
+  def ignited():
+    on.append(times["clock"]())
+    return len(on) > 4
+  with pytest.raises(RuntimeError):
+    P.take(params, lambda: Camera(params, starts=starts, pictures=pictures), ignited, **{**times, "settle": 60.0})
+  assert params.puts == [(P.VIEW, True), (P.VIEW, False)] and len(on) == 5 and on[-1] < 2.0
+  params = FakeParams()
+  with pytest.raises(RuntimeError):
+    P.take(params, lambda: pytest.fail("no camera is needed"), lambda: True, **clock())
+  assert not params.puts                                                # it is on already, and the drive about to begin
+
+
 def test_the_picture_has_its_colours_and_a_dark_one_is_made_lighter():
   image = pytest.importorskip("PIL.Image")
   y, uv = np.full((32, 64), 40, np.uint8), np.full((16, 64), 128, np.uint8)
   uv[:, 1::2] = 150                                                     # V: red
-  picture = image.open(io.BytesIO(P.jpeg(y, uv, 64, 32)))
+  data, gain = P.jpeg(y, uv, 64, 32)
+  picture = image.open(io.BytesIO(data))
+  assert gain == 4.0
   red, green, blue = np.asarray(picture)[16, 32].astype(int)
   assert picture.size == (64, 32) and red > 150 and red > green + 60 and red > blue + 60
-  wide = image.open(io.BytesIO(P.jpeg(np.full((1208, 1928), 200, np.uint8), np.full((604, 1928), 128, np.uint8), 1928, 1208)))
+  wide = image.open(io.BytesIO(P.jpeg(np.full((1208, 1928), 200, np.uint8), np.full((604, 1928), 128, np.uint8), 1928, 1208)[0]))
   assert wide.size == (1400, 877)

@@ -16,8 +16,9 @@ START_S, SETTLE_S, FRAME_MS = 15.0, 1.6, 500   # until the camera is there; for 
 WIDEST = 1400
 
 
-def jpeg(y, uv, width: int, height: int) -> bytes:
-  """y, uv: the rows of an NV12 picture, BT.601 in limited range. A dark one is brightened: it is there to find the windows' edges in."""
+def jpeg(y, uv, width: int, height: int) -> tuple[bytes, float]:
+  """y, uv: the rows of an NV12 picture, BT.601 in limited range. A dark one is brightened: it is there to find the windows' edges in.
+  And how much brighter it is than it was."""
   import numpy as np
   from PIL import Image
   luma = (y.astype(np.float32) - 16.0) * (255.0 / 219.0)
@@ -30,7 +31,7 @@ def jpeg(y, uv, width: int, height: int) -> bytes:
     picture = picture.resize((WIDEST, round(height * WIDEST / width)))
   out = io.BytesIO()
   picture.save(out, "JPEG", quality=85)
-  return out.getvalue()
+  return out.getvalue(), gain
 
 
 def grab(client, clock=time.monotonic, sleep=time.sleep, settle: float = SETTLE_S, check=lambda: None):
@@ -55,14 +56,16 @@ def grab(client, clock=time.monotonic, sleep=time.sleep, settle: float = SETTLE_
   raise TimeoutError("no picture from the driver camera")
 
 
-def take(params, make_client, **timing):
-  """The picture, with the camera left as it was."""
+def take(params, make_client, ignited=lambda: False, **timing):
+  """The picture, with the camera left as it was. ignited: whether the car is switched on. The drive does not begin while the driver view is on
+  (hardwared's not_driver_view), so it is no use to wait for IsOnroad: it is given up as soon as the car is."""
   if params.get_bool("IsOnroad") or params.get_bool(VIEW):   # it runs: for the driving, or for the device's own screen
     return grab(make_client(), **{"settle": 0.0, **timing})
 
-  def check():                               # the drive has begun in the same moment: driver monitoring must not take it for the driver view
-    if params.get_bool("IsOnroad"):
-      raise RuntimeError("the drive has begun")
+  def check():                               # begun in the same moment: driver monitoring must not take it for the driver view
+    if params.get_bool("IsOnroad") or ignited():
+      raise RuntimeError("the drive begins")
+  check()
   params.put_bool(VIEW, True)
   try:
     check()
@@ -74,9 +77,17 @@ def take(params, make_client, **timing):
 def main() -> None:
   signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))      # through the finally above
   from msgq.visionipc import VisionIpcClient, VisionStreamType
+  from openpilot.cereal import messaging
   from openpilot.common.params import Params
-  y, uv, width, height = take(Params(), lambda: VisionIpcClient("camerad", VisionStreamType.VISION_STREAM_DRIVER, True))
-  sys.stdout.buffer.write(json.dumps({"size": [width, height]}).encode() + b"\n" + jpeg(y, uv, width, height))
+  sm = messaging.SubMaster(["pandaStates"])
+
+  def ignited() -> bool:                     # as hardwared tells it
+    sm.update(0)
+    return any(panda.ignitionLine or panda.ignitionCan for panda in sm["pandaStates"])
+  sm.update(300)
+  y, uv, width, height = take(Params(), lambda: VisionIpcClient("camerad", VisionStreamType.VISION_STREAM_DRIVER, True), ignited)
+  picture, gain = jpeg(y, uv, width, height)
+  sys.stdout.buffer.write(json.dumps({"size": [width, height], "gain": round(gain, 3)}).encode() + b"\n" + picture)
 
 
 if __name__ == "__main__":

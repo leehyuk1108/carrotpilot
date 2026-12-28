@@ -523,7 +523,7 @@ def _seen_candidates(state: ClusterUiState, known: list[CarCandidate], ego_mps: 
 def beside_us(state: ClusterUiState) -> tuple[bool, bool]:
   """Whether somebody drives in the lane right beside us, left and right: seen through our windows by the driver camera (tools/jetlink/hud_sides.py)"""
   marks = getattr(state, "road_marks", None)
-  return marks.beside if marks is not None and 0.0 <= time.monotonic() - marks.at < BESIDE_MAX_S else (False, False)
+  return marks.beside if marks is not None and 0.0 <= time.monotonic() - marks.beside_at < BESIDE_MAX_S else (False, False)
 
 
 def scene_cars(state: ClusterUiState) -> list[SceneCar]:
@@ -906,6 +906,11 @@ class Layout2Smoother:
       return line.lateral[i] + sign * width * 0.5
     return sign * width
 
+  def _drawn(self, c: CarCandidate) -> bool:
+    """Whether it is one to draw: what the radar says stands still hides nobody whom we see"""
+    known = self.cars.get(self.alias.get(c.key, c.key))
+    return c.lead or c.seen or (known.moving if known is not None else abs(c.speed_mps) >= MOVING_SHOW_MPS)
+
   def _bsm_candidates(self, state: ClusterUiState, candidates: list[CarCandidate], dt: float) -> list[CarCandidate]:
     """A stand-in car for each lit blind-spot zone, and for who is seen beside us through our windows (beside_us), that no
     tracked car covers. It starts where a tracked car on that
@@ -923,7 +928,7 @@ class Layout2Smoother:
       sign, lit = -1.0 if index == 0 else 1.0, lamp or window[index]
       cover = BESIDE_COVER_FORWARD_M if window[index] else BSM_COVER_FORWARD_M
       covered = any(not c.zone and c.kind != "ped" and 1.6 < sign * c.lateral_m < 6.0 and -8.0 < c.forward_m < cover
-                    for c in candidates)
+                    and (lamp or self._drawn(c)) for c in candidates)
       if not lit or covered:
         self.zone_forward[index] = None
         continue

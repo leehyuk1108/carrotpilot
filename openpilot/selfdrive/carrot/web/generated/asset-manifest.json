@@ -27,7 +27,7 @@
       "kind": "bundle",
       "source": "src/entries/traverse_pretty.js",
       "path": "js/generated/traverse-pretty.js",
-      "hash": "29ccab6cae07fab09e6144aa23b765b506a9a4e12671c7ccfebbd37e88a851cc"
+      "hash": "ec1cf003e4246b53fb4081b8581f2a372fe92f8c927672dd89d728e3c1a9f58d"
     },
     {
       "id": "drive.traverse-ffsd3d",
@@ -48,7 +48,7 @@
       "kind": "bundle",
       "source": "src/entries/settings.js",
       "path": "js/generated/settings.js",
-      "hash": "2f11ec6c9d0f5ee4bbd6861e98c5e15c6e4c2cc6634fe8516b7536a3c31f02ea"
+      "hash": "3d6a3fe78a687e924a4530a3d4fdd4c830d29b0e17d2589f6cf82b6745e1126a"
     },
     {
       "id": "tools.runtime",

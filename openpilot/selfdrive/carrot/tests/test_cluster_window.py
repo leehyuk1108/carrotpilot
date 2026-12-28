@@ -82,6 +82,7 @@ def test_all_that_is_shown_is_read(size, side):
         assert x <= px <= x + width and y <= py <= y + height
 
 
+LINES = ((0.75, 0.30), (0.75, 0.30), (0.95, 0.60), (0.95, 0.60)), ((0.1, 0.2), (0.3, 0.6), (0.3, 0.6), (0.1, 0.2))
 LOOKS = (((0.5, 0.5, 0.5), 1.0, 1.0), ((0.8, 0.45, 0.75), 1.0, 1.0), ((0.3, 0.05, 0.28), 2.8, 1.0), ((0.9, 0.1, 0.1), 1.6, 1.0),
          ((0.35, 0.22, 0.02), 2.8, 1.0), ((1.0, 1.0, 1.0), 1.2, 0.0), ((0.1, 0.12, 0.1), 2.0, 0.4))
 
@@ -118,6 +119,8 @@ def test_the_glass_is_within_its_four_sides_whichever_way_they_go():
     sides = np.array(W.glass(order, size, sight, 400.0, 300.0))
     assert (sides @ (200.0, 150.0, 1.0)).min() > 40.0 and (sides @ (200.0, 400.0, 1.0)).min() < 0.0
   assert (np.array(W.glass((corners[0], corners[0], *corners[2:]), size, sight, 400.0, 300.0)) @ (200.0, 180.0, 1.0)).min() > 0.0
+  for flat in LINES:                                                    # only a line of it is left: it has no inside
+    assert W.glass(flat, size, W.sight(flat, size), 400.0, 300.0) == [(0.0, 0.0, 1e4)] * 4
 
 
 def test_the_page_shows_the_same_as_the_panel():
@@ -216,10 +219,11 @@ def test_the_lamp_says_which_window(monkeypatch):
   pytest.importorskip("pyray")
   import cluster_window_draw as D
   shown = D.Shown.__new__(D.Shown)
-  shown.lamp = None, -1e9
+  shown.lamp, shown.against = (None, -1e9), None
 
   def side(at, **what):
-    quiet = {"left_signal": False, "right_signal": False, "hazard_lights": False, "lane_change": None, "gear_text": "D", "rear_park": None}
+    quiet = {"left_signal": False, "right_signal": False, "hazard_lights": False, "lane_change": None, "lane_change_phase": "changing",
+             "gear_text": "D", "rear_park": None}
     return shown._side(SimpleNamespace(**{**quiet, **what}), at)
   assert side(0.0) == (None, False)
   assert side(1.0, left_signal=True) == ("left", False)
@@ -227,6 +231,11 @@ def test_the_lamp_says_which_window(monkeypatch):
   assert side(6.0, lane_change="left", right_signal=True) == ("right", False)
   assert side(6.3, lane_change="left") == (None, False)                # its lamp is dark for a moment
   assert side(6.4, lane_change="left", right_signal=True) == ("right", False)
+  for at in (6.5, 7.1, 8.0):                                           # however long that lasts, and what is drawn after it (Codex, 2026-12-28)
+    assert side(at, lane_change="left") == (None, False)
+  assert side(8.1, lane_change="left", lane_change_phase="recentering") == (None, False) == side(8.2)
+  assert side(8.5, lane_change="left") == ("left", False)              # a new one, without a lamp
+  assert side(8.6, lane_change="left", lane_change_phase="recentering") == (None, False)        # the car is over
   for what in ({"hazard_lights": True}, {"left_signal": True, "right_signal": True}, {"left_signal": True, "gear_text": "R"}):
     assert side(9.0, lane_change="left", **what) == (None, True)
 

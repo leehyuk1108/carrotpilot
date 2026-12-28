@@ -38,7 +38,7 @@ LENSES = {(1344, 760): (451.0, 0.028), (1928, 1208): (590.0, 0.028)}
 TOP, BOTTOM = 84.0, 464.0
 # by layout: px from the panel's edge, its greatest width, and its middle: in layout 2 it hides the car that is drawn there with the line under it
 PLACES = {2: (512.0, 365.0, 296.0), 3: (470.0, 416.0, 274.0)}
-BESIDE_SIGN, LEAST = 636.0, 200.0        # and no lower than that for what is above it: an alert's banner is then over its upper end
+BESIDE_SIGN, LEAST = 636.0, 200.0        # what is above it leaves it so much height: an alert's banner is then over its upper end
 RADIUS = 24.0                            # as round as the turn pill
 FADE_S, HOLD_S, SLIDE = 0.2, 0.6, 10.0   # as the other cards; it stays so long after the signal, which may only be between two flashes
 WARM_S = 0.35                            # the light under it, as that under a car in the blind spot (cluster_layout2.GLOW_FADE_S)
@@ -158,10 +158,11 @@ def glass(corners, size, seen: Sight, width: float, height: float) -> list[tuple
   for (x0, y0), (x1, y1) in zip(points, points[1:] + points[:1], strict=True):
     a, b = y0 - y1, x1 - x0
     c, long = -(a * x0 + b * y0), math.hypot(a, b)
-    if long < 1.0:                       # two corners in one place: no side
+    inside = a * middle[0] + b * middle[1] + c
+    if long < 1.0 or abs(inside) < long:  # two corners in one place, or it goes through the middle: no side
       sides.append((0.0, 0.0, 1e4))
       continue
-    long = math.copysign(long, a * middle[0] + b * middle[1] + c)
+    long = math.copysign(long, inside)
     sides.append((a / long, b / long, c / long))
   return sides
 

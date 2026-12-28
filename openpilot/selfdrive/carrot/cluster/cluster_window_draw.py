@@ -116,18 +116,22 @@ class Shown:
     self.view, self.picture = W.WindowView(), WindowPicture()
     self.video = self.frame = None
     self.retry = self.broken = 0.0
-    self.lamp = None, -1e9
+    self.lamp, self.against = (None, -1e9), None
 
   def _side(self, state, clock: float):
-    """(the side whose window is wanted, whether none is from now on). The lamp says it. A lane change goes on after its own is off, but
-    not against the other one, nor while that is between two flashes."""
+    """(the side whose window is wanted, whether none is from now on). The lamp says it. A lane change goes on after its own is off, until
+    the car is over, but not once the other one was on in the midst of it, nor while that is between two flashes."""
     if state.hazard_lights or (state.left_signal and state.right_signal) or RV.reversing(state):
       return None, True
+    goes = state.lane_change if state.lane_change in W.SIDES and state.lane_change_phase != "recentering" else None
     if state.left_signal or state.right_signal:
       self.lamp = "left" if state.left_signal else "right", clock
+      self.against = goes if goes != self.lamp[0] else None
       return self.lamp[0], False
-    side = L3.signal_side(state)
-    return (None if side != self.lamp[0] and clock - self.lamp[1] < W.HOLD_S else side), False
+    if goes != self.against:
+      self.against = None
+    held = goes != self.lamp[0] and clock - self.lamp[1] < W.HOLD_S
+    return (None if held or goes == self.against else goes), False
 
   def update(self, state, now: float, fits: bool) -> None:
     clock = time.monotonic()
