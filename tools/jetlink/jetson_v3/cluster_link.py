@@ -1,5 +1,6 @@
 """WIP-FR display data over the enrolled USB SSH connection, independent of model inference."""
 from collections import deque
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -10,6 +11,7 @@ import socket
 import struct
 import subprocess
 import sys
+import termios
 import threading
 import time
 
@@ -189,14 +191,26 @@ def put(pipe, data, limit=1.):
       pass
 
 
-def put_messages(pipe, kind, messages, patience):
+def drained(pipe, end):
+  """Whether ssh has taken all that was put there, by end"""
+  while any(fcntl.ioctl(pipe, termios.FIONREAD, bytes(4))):
+    if time.monotonic() >= end:
+      return False
+    time.sleep(.001)
+  return True
+
+
+def put_messages(pipe, kind, messages, patience, last=False):
   """(raw, epoch, sequence) of the extras. What does not go through in time, or before this program has to end, is left out: the
-  car's data go first, and a receiver goes on with the next message that is whole."""
+  car's data go first, and a receiver goes on with the next message that is whole. last: only into an empty pipe, which takes a whole
+  fragment at once: one that is stuck in it would end the session, and the car's data with it."""
   end = time.monotonic() + patience
   for message in messages:
     for fragment in hud_navi.fragments(*message):
       left = end - time.monotonic()
       if stop.asked or left <= 0. or not select.select([], [pipe], [], left)[1]:
+        return
+      if last and not drained(pipe, end):
         return
       put(pipe, SIZE.pack(kind | len(fragment)) + fragment, max(left, .4))  # one that has begun has to be finished
 
@@ -345,7 +359,7 @@ class DriverCamera:
         self.seq += 1
         messages.append((raw, self.epoch, self.seq))
     if messages:
-      put_messages(proc.stdin, DRIVER, messages, .1)
+      put_messages(proc.stdin, DRIVER, messages, .1, last=True)
 
 
 class Marks:

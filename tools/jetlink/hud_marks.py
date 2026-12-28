@@ -230,7 +230,7 @@ class Finder:
     """What hud_sides.py has to know: how fast we are and how the camera looks, or None"""
     if time.monotonic() - self.stood >= FRESH or not self.wheels or self.angles is None:
       return None
-    return abs(self.wheels[-1][1]), float(self.angles[1]), self.height
+    return self.wheels[-1][1], float(self.angles[1]), self.height
 
   def _to(self, t, speed, turn):
     marks = self.marks

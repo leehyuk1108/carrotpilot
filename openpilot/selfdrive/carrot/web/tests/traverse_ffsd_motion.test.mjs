@@ -10,6 +10,7 @@ import { AutoView, curveAhead } from "../src/features/drive/contents/traverse_li
 import { ffsdLayout } from "../src/features/drive/contents/traverse_live/ffsd_layout.js";
 import { FFSD_SHAPE } from "../src/features/drive/contents/traverse_live/ffsd_look.js";
 import { FfsdMotion } from "../src/features/drive/contents/traverse_live/ffsd_motion.js";
+import { BsmCars } from "../src/features/drive/contents/traverse_live/bsm_cars.js";
 import { Tracks } from "../src/features/drive/contents/traverse_live/ffsd_tracks.js";
 import { eventTime } from "../src/features/drive/contents/traverse_live/link.js";
 import { changeOf } from "../src/features/drive/contents/traverse_live/lane_change.js";
@@ -24,8 +25,8 @@ const XS = Array.from({ length: 33 }, (_, i) => 192 * (i / 32) ** 2), line = (y)
 const LINES = [-1, 0, 1, 2, 3].map((place) => ({ place, style: "dashed", color: "white", alpha: 1, edge: false }));
 /** Drives for `seconds`: messages every 0.05 or 0.1 s, a picture 60 times a second. told(t): what roadMarks says besides, or null for none;
  * car(t): the same for carState; silent(t): the services that do not come then; also(st, now, t): what comes besides; stamped: carState
- * tells when it was sent. */
-function drive(seconds, { v = 15, told = () => ({}), model = () => ({}), car = () => ({}), late = () => 0, each = () => {}, silent = () => [], also = () => {}, types = () => [2, 2, 2, 1], stamped = false } = {}) {
+ * tells when it was sent; bsm: what is kept of the cars beside us. */
+function drive(seconds, { v = 15, told = () => ({}), model = () => ({}), car = () => ({}), late = () => 0, each = () => {}, silent = () => [], also = () => {}, types = () => [2, 2, 2, 1], stamped = false, bsm = null } = {}) {
   const st = new LiveState(), motion = new FfsdMotion(), due = [], memo = {};
   let next = 0;
   for (let i = 0; i <= seconds * FPS; i++) {
@@ -43,7 +44,7 @@ function drive(seconds, { v = 15, told = () => ({}), model = () => ({}), car = (
     }
     while (due.length && due[0][0] <= t) due.shift()[1](t);
     st.advance(t);
-    const kinds = types(t - 50), input = prettyInput(st, t, kinds, 0, memo, null), view = motion.update(input, st, t, kinds);
+    const kinds = types(t - 50), input = prettyInput(st, t, kinds, 0, memo, bsm), view = motion.update(input, st, t, kinds);
     each(view, t - 50, motion, input, st);
   }
 }
@@ -317,6 +318,14 @@ test("the model's lanes may turn off as sharply as they like: every line has an 
     delete lines.ahead; frames++; most = Math.max(most, dashes);
   } });
   assert.ok(frames > 60 && most > 8 && most < 100, `${frames} frames, ${most} dashes`);
+});
+
+test("who is seen through our window stands beside us without the red of the blind spot lamp", () => {
+  const run = (lamp) => { let last; drive(3, { bsm: { cars: new BsmCars(), hist: new Map() }, told: (t) => ({ besideEof: (50 + t - 0.1) * 1e9, leftBeside: true, rightBeside: false }),
+    also: (st, now) => { if (lamp) st.onCanFrames([{ bus: 0, addr: 0x142, age: 0, d: new Uint8Array([0x40, 0, 0, 0, 0x80, 0, 0, 0]) }], now); }, each: (view) => { last = view.cars.filter((c) => c.opacity > 0.9); } }); return last; };
+  const [seen, ...more] = run(false), [lit] = run(true);
+  assert.ok(seen && !more.length && seen.lateral < -2.5 && seen.forward < 0, JSON.stringify(seen)); assert.equal(seen.glow, 0);
+  assert.ok(lit?.glow > 0.9, "the lamp's is red");
 });
 
 test("each service counts only while it comes itself: with nothing but the model left we stand, unwarned and not driven", () => {

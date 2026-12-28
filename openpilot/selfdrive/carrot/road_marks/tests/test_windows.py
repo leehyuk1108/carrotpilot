@@ -89,6 +89,16 @@ def test_he_is_gone_soon_after_he_has_gone(learned):
   assert not look(window, 2, begin=2.)[25:].any()
 
 
+def test_after_a_while_without_pictures_he_is_not_told_any_more(learned):
+  window, still = W.Window(learned=learned), np.zeros((W.HIGH, W.WIDE), np.float32)
+  assert look(window, 2, car=(.1, .25, SILL, .7))[-1]
+  window.forget(.2)                                           # some pictures were lost
+  assert window.beside and window.step(still, still, SPEED, DT)
+  window.forget(10.)
+  assert not window.beside and not window.somebody
+  assert not any(window.step(still, still, 0., DT) for _ in range(20))
+
+
 def test_two_lanes_over_is_not_beside_us(learned):
   """he stands on his wheels above the sill, and the road is seen below him"""
   window = W.Window(learned=learned)
@@ -157,6 +167,19 @@ def test_the_pieces_are_found_where_they_have_gone():
     there = max(cv2.matchTemplate(now[row + up:row + up + len(piece), column + gone:column + gone + W.CELL_W], piece, cv2.TM_CCOEFF_NORMED)[0, 0]
                 for up in range(-W.SEEK, W.SEEK + 1))
     assert alike[i, j, gone + W.REACH] == pytest.approx(there, abs=1e-3)
+
+
+def test_where_there_is_nothing_to_be_seen_nothing_is_found():
+  """single precision is not enough for a bright even piece: it was as much alike as 2.3"""
+  before = np.random.default_rng(12).normal(50, 5, (W.HIGH, W.WIDE)).astype(np.float32)
+  now = np.random.default_rng(14).normal(0, 5, before.shape).astype(np.float32)
+  now[:, 80:116] = 150.
+  everywhere = 0, len(W.ROWS) - 1, 0, len(W.COLUMNS) - 1
+  for one, other in ((before, now), (now, before), (now, now), (now * 0, now), (now * 0, now * 0)):
+    alike, _ = W.compare(one, other, everywhere)
+    assert np.isfinite(alike).all() and np.abs(alike).max() < 1 + 1e-3
+  alike, _ = W.compare(before, now, everywhere)
+  assert np.array([alike[:, j, W.GONE == 80 - column] for j, column in enumerate(W.COLUMNS) if abs(80 - column) <= W.REACH]).max() < .1
 
 
 def test_the_whole_way_from_the_cameras_picture(learned):

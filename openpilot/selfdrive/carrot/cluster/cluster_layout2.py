@@ -131,6 +131,7 @@ CAMERA_MATCH_LATERAL_M = 1.8
 CAMERA_ONLY_SPEED_MPS = 10.0   # the camera gives no speed: moving with traffic (oncoming: toward us), as in the web
 SEEN_ROUND_S = 0.5            # it has to say for so long that he goes the other way
 SEEN_STILL_MPS = 4.0          # what the Jetson says of the speed of one that stands still is seldom more
+BESIDE_COVER_FORWARD_M = 6.0  # who is seen through our windows is right beside us: one farther ahead is another
 BESIDE_MAX_S = 0.7
 SEEN_MAX_S, SEEN_BUMPER_M = 0.5, 1.52          # the Jetson says how far ahead of the camera somebody is, the radar how far ahead of the bumper
 KIND_HOLD_S = 0.6              # a drawn object changes kind only once the camera keeps the new class this long
@@ -920,7 +921,8 @@ class Layout2Smoother:
     window = beside_us(state)
     for index, (lamp, zone_state, kph) in enumerate(zones):
       sign, lit = -1.0 if index == 0 else 1.0, lamp or window[index]
-      covered = any(not c.zone and c.kind != "ped" and 1.6 < sign * c.lateral_m < 6.0 and -8.0 < c.forward_m < BSM_COVER_FORWARD_M
+      cover = BESIDE_COVER_FORWARD_M if window[index] else BSM_COVER_FORWARD_M
+      covered = any(not c.zone and c.kind != "ped" and 1.6 < sign * c.lateral_m < 6.0 and -8.0 < c.forward_m < cover
                     for c in candidates)
       if not lit or covered:
         self.zone_forward[index] = None
@@ -932,7 +934,7 @@ class Layout2Smoother:
         self.zone_count += 1
         self.zone_key[index] = f"z{'LR'[index]}{self.zone_count}"
         passing = [car.forward for car in self.cars.values()
-                   if 1.6 < sign * car.lateral < 6.0 and -8.0 < car.forward < BSM_COVER_FORWARD_M and not car.lead]
+                   if 1.6 < sign * car.lateral < 6.0 and -8.0 < car.forward < cover and not car.lead]
         if passing:
           forward = min(passing, key=abs)
         elif zone_state == "approaching":

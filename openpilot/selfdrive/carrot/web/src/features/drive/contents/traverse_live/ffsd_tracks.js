@@ -303,7 +303,7 @@ export class Tracks {
       let o = this.beside.get(b.key);
       if (!o) { o = { x: b.forward, speed: 0, show: 0, glow: 0, follow: new Follow(b.forward), last: b.forward, taken: false, side: b.side, over: new Follow(0) }; this.beside.set(b.key, o); }
       if (dt > 0) o.speed += ((b.forward - o.last) / dt - o.speed) * Math.min(1, dt / 0.3);
-      o.last = b.forward; o.x = o.follow.to(b.forward, 3, dt, 12);
+      o.last = b.forward; o.x = o.follow.to(b.forward, 3, dt, 12); o.lamp = b.lamp !== false;   // (or he is seen through our window)
     }
     for (const [key, o] of this.beside) {
       const side = o.side ? 1 : -1, x = o.x, w = lines?.width || 3.4;
@@ -311,7 +311,7 @@ export class Tracks {
       o.road = lines; o.lanes = lines?.lanes;
       o.y = side * Math.max(CLEAR_M, side * ((lines ? lines.at(lines.lat, Math.max(-20, x + 2)) + side * w / lines.at(lines.cos, Math.max(-20, x + 2)) : side * w) + o.over.to(0, 3, dt)));
       if (o.taken) { this.beside.delete(key); continue; }
-      o.show = approach(o.show, heard.has(key) ? 1 : 0, dt, FADE_S); o.glow = approach(o.glow, heard.has(key) ? 1 : 0, dt, 0.25);
+      o.show = approach(o.show, heard.has(key) ? 1 : 0, dt, FADE_S); o.glow = approach(o.glow, heard.has(key) && o.lamp ? 1 : 0, dt, 0.25);
       if (o.show <= 0 && !heard.has(key)) { this.beside.delete(key); continue; }
       out.push({ key, lateral: o.y, forward: x, depth: Z_NEAR + x, lead: false, oncoming: false, glow: o.glow, opacity: o.show * o.show * (3 - 2 * o.show), heading: lines ? Math.atan(lines.slopeAt(Math.max(-20, x + 2))) : 0, kind: 'car', speed: clock.v, rush: 0, radar: false });
     }

@@ -38,13 +38,15 @@ def test_a_picture_is_looked_at_only_when_it_is_known_how_fast_we_are(tmp_path, 
   assert watch.picture(picture(1.05)) == (True, False)
   assert watch.picture(picture(1.05)) is None                 # the same one again
   forgot = []
-  monkeypatch.setattr(W.Windows, 'forget', lambda self: forgot.append(1))
-  assert watch.picture(picture(1.3)) and forgot == [1]        # some were lost
+  monkeypatch.setattr(W.Windows, 'forget', lambda self, gone=None: forgot.append(gone))
+  assert watch.picture(picture(1.3)) and forgot == [pytest.approx(.25)]        # some were lost
   assert steps == [(20., .05), (20., .05), (20., .05)]
   watch.car = 20., .02, 1.3, 0., time.monotonic() - 1
   assert watch.picture(picture(1.35)) is None                 # and it is not known any more
-  watch.car = float('nan'), .02, 1.3, 0., time.monotonic()
-  assert watch.picture(picture(1.4)) is None
+  assert forgot[1:] == [None]                                 # and nobody is beside us then
+  for speed in (float('nan'), -2.):                           # when we go back the road streams the other way, as a car would
+    watch.car = speed, .02, 1.3, 0., time.monotonic()
+    assert watch.picture(picture(1.4)) is None
   with pytest.raises(ValueError):
     watch.car = 20., .02, 1.3, 0., time.monotonic()
     watch.picture(picture(1.45, size=(640, 480)))
@@ -134,7 +136,7 @@ def test_the_program_runs_answers_and_ends_with_the_one_that_has_started_it(tmp_
     process = sides.process
     sides.close()
     assert not sides.ready and sides.found() is None
-    assert process.wait(5) == 0
+    assert process.wait(5) == 0 and not (tmp_path / 'sides').exists()
     assert S.Glass(tmp_path / 'windows.json').of(SIZE)[0] is not None and not (tmp_path / 'sides-ready').exists()
   finally:
     for process in [sides.process, *sides.ending]:
@@ -142,6 +144,20 @@ def test_the_program_runs_answers_and_ends_with_the_one_that_has_started_it(tmp_
         process.kill()
         process.wait()
     shutil.rmtree(short)
+
+
+def test_nothing_of_one_that_was_killed_counts(tmp_path):
+  def left():
+    (tmp_path / 'sides').write_bytes(S.TOLD.pack(100., 1, 0))
+  left()
+  (tmp_path / 'sides-ready').touch()
+  sides = S.Sides(tmp_path)
+  assert not list(tmp_path.iterdir())
+  left()                                                      # the one before was slower to end
+  sides.process = SimpleNamespace()
+  assert sides.found() is None                                # until the new one takes pictures
+  (tmp_path / 'sides-ready').touch()
+  assert sides.found() == (100., True, False)
 
 
 def test_one_that_fails_is_left_alone_for_a_while(tmp_path, monkeypatch, capfd):
@@ -199,14 +215,36 @@ def test_the_driver_cameras_pictures_go_after_all_else_with_a_number_of_their_ow
   camera.want(True)
   camera.want(True)
   assert asked == [S.STREAM]
-  monkeypatch.setattr(link, 'put_messages', lambda pipe, kind, messages, patience: sent.append((kind, list(messages), patience)))
+  monkeypatch.setattr(link, 'put_messages', lambda pipe, kind, messages, patience, last: sent.append((kind, list(messages), patience, last)))
   camera.send(SimpleNamespace(stdin=None), 0.)
-  assert sent == [(link.DRIVER, [(now, camera.epoch, 1)], .1)]
+  assert sent == [(link.DRIVER, [(now, camera.epoch, 1)], .1, True)]
   waiting.append(one(.05))
   camera.send(SimpleNamespace(stdin=None), .15)               # the car's data have trouble enough
   assert len(sent) == 1 and not waiting
   camera.want(False)
   assert camera.sock is None
+
+
+def test_a_link_that_takes_nothing_for_a_while_is_not_ended_by_them(monkeypatch):
+  """what has begun has to be finished, and the session ends when it cannot be: so nothing begins that the pipe does not take at once"""
+  monkeypatch.setattr(link.hud_navi, 'CHUNK', 8192)                           # a Mac's pipe takes 16 KB at once, the comma's 64
+  out, into = os.pipe()
+  if sys.platform == 'darwin':                                                # and tells only its reader what is in it
+    ioctl = link.fcntl.ioctl
+    monkeypatch.setattr(link.fcntl, 'ioctl', lambda pipe, *what: ioctl(out, *what))
+  with open(out, 'rb', buffering=0) as end, open(into, 'wb', buffering=0) as pipe:
+    pictures = [(bytes(65536), 1, n) for n in range(1, 4)]
+    began = time.monotonic()
+    link.put_messages(pipe, link.DRIVER, pictures, .1, last=True)             # nobody reads: one fragment, and no error
+    assert time.monotonic() - began < .3
+    header = link.SIZE.unpack(end.read(link.SIZE.size))[0]
+    size = header & ~link.DRIVER
+    assert header & link.DRIVER and len(end.read(size)) == size
+    os.set_blocking(end.fileno(), False)
+    assert end.read(1) is None
+    link.put(pipe, b'the car', .1)                                            # and what follows is whole
+    link.put_messages(pipe, link.DRIVER, pictures, 0.02, last=True)
+    assert end.read(1 << 17) == b'the car'
 
 
 def test_the_receiver_hands_them_to_the_program_while_the_marks_are_looked_for(monkeypatch, tmp_path):
@@ -255,6 +293,6 @@ def test_the_message_says_who_is_beside_us():
   import hud_marks
   finder = hud_marks.Finder.__new__(hud_marks.Finder)
   finder.stood, finder.wheels, finder.angles, finder.height = time.monotonic(), [(1., -3.)], (0., .02, 0.), 1.3
-  assert finder.drives() == (3., .02, 1.3)
+  assert finder.drives() == (-3., .02, 1.3)                   # and which way
   finder.angles = None
   assert finder.drives() is None

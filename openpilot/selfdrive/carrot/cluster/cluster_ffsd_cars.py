@@ -226,7 +226,8 @@ class Traffic:
     self.zone_over = [(over + lanes * ground.width if abs(lanes) == 1 else 0.0 if lanes else over) * math.exp(-ZONE_OVER_RATE * dt) for over in self.zone_over]
     for i, name in enumerate(("left", "right")):
       sign, said = (-1.0, 1.0)[i], getattr(state, f"{name}_blindspot_state", "none")
-      beside = [track for track in self.tracks if FAMILY[track.kind] != "ped" and 1.6 < sign * track.place[1] < 6.0 and -9.0 < track.place[0] < ZONE_COVER_M]
+      cover = L2.BESIDE_COVER_FORWARD_M if window[i] else ZONE_COVER_M
+      beside = [track for track in self.tracks if FAMILY[track.kind] != "ped" and 1.6 < sign * track.place[1] < 6.0 and -9.0 < track.place[0] < cover]
       seen = any(self.motion.t - max(track.measured, track.seen_t) < 0.5 and track.shown for track in beside)
       lit = getattr(state, f"{name}_blindspot") or window[i]
       if lit:

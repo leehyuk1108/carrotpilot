@@ -42,6 +42,7 @@ BACKGROUND_S = 5.0
 
 ALIKE, CLEAR = 0.65, 0.07                             # how well a piece must be found again, and how much better than elsewhere
 CONTRAST, SOME_CONTRAST = 4.0, 1.5
+EVEN = 0.5                                            # contrast up to which there is nothing a piece could be found by
 SLOWER = 0.7                                          # of the speed at which the road would stream by there: he drives
 STANDING, SLOW, WALK = 1.5, 2.5, 5.0                  # m/s. While we stand nothing is told: who walks by looks the same
 LOOKS = 2                                             # the pieces of these are averaged
@@ -97,7 +98,7 @@ def compare(before: np.ndarray, now: np.ndarray, box: tuple[int, int, int, int])
   old = before[top:top + tall]
   a, aa = (sums(p, high)[at][:, columns] for p in (old, old * old))
   spread = np.maximum(aa - a * a / count, 0.0)
-  best = np.full((len(rows), len(columns), len(GONE)), -1.0)
+  best, least = np.full((len(rows), len(columns), len(GONE)), -1.0), count * EVEN ** 2
   to = columns[:, None] + GONE
   there = (to >= 0) & (to <= WIDE - CELL_W)
   to = np.clip(to, 0, WIDE - CELL_W)
@@ -109,7 +110,7 @@ def compare(before: np.ndarray, now: np.ndarray, box: tuple[int, int, int, int])
     each = (old[:, None, first:first + across] * moved).reshape(tall, len(GONE), blocks, STEP_X).sum(3)
     both = each[..., :-1] + each[..., 1:]                    # two blocks are as wide as a piece
     both = sum(both[at + i] for i in range(high)).transpose(0, 2, 1)
-    alike = (both - a[..., None] * b / count) / np.sqrt(spread[..., None] * np.maximum(bb - b * b / count, 0.0) + 1e-3)
+    alike = (both - a[..., None] * b / count) / np.sqrt(np.maximum(spread, least)[..., None] * np.maximum(bb - b * b / count, least))
     best = np.maximum(best, np.where(there, alike, -1.0))
   return best, np.sqrt(spread / count)
 
@@ -137,9 +138,13 @@ class Window:
     """For each piece in how many looks something moved there, in how many there was anything, and how much of the time that never moves"""
     return np.stack([self.moved, self.looked, self.still])
 
-  def forget(self):
-    """The next picture does not follow this one"""
+  def forget(self, gone: float = np.inf):
+    """The next picture does not follow the one before, but comes so many s after it: whoever was beside us then may have left"""
     self.past, self.pieces = [], []
+    self.hold -= gone
+    if self.hold <= 0:
+      self.coming, self.along, self.hold, self.sill = [0] * LOOKS, [0] * LOOKS, 0.0, 0.0
+      self.somebody = self.beside = False
 
   def step(self, light: np.ndarray, own: np.ndarray, speed: float, dt: float = 0.05) -> bool:
     """light, own: from outside(), HIGH x WIDE; speed: ours in m/s"""
@@ -248,9 +253,9 @@ class Windows:
     self.sides = [Window(height, one, turn) for turn, one in enumerate(learned)]
     self.night = False
 
-  def forget(self):
+  def forget(self, gone: float = np.inf):
     for window in self.sides:
-      window.forget()
+      window.forget(gone)
 
   def step(self, y: np.ndarray, u: np.ndarray, v: np.ndarray, speed: float, dt: float = 0.05) -> tuple[bool, bool]:
     """y, u, v: YUV 4:2:0 as bytes in a row. Returns whether there is somebody (on the left, on the right)"""

@@ -20,7 +20,8 @@ import time
 ADDRESS = '\0carrot-jetlink-sides'
 STREAM = 'driverEncodeData'
 STORE = Path('/var/lib/hl-cluster/windows.json')  # hl-cluster.service's
-CAR = struct.Struct('<5d')  # m/s; rad the road camera looks down; its height in m; what this computer's clock shows more than the comma's; when
+# m/s, below 0 when it goes back; rad the road camera looks down; its height in m; what this computer's clock shows more than the comma's; when
+CAR = struct.Struct('<5d')
 TOLD = struct.Struct('<d2B')  # when the picture was taken, by the comma's clock; whether somebody is on the left, on the right
 FRESH = .5       # s that what is known of the car is true
 GAP = .12        # s from one picture to the next: more, and one was lost
@@ -35,6 +36,7 @@ class Sides:
   def __init__(self, run, python=sys.executable):
     self.run, self.python = Path(run), python
     self.process, self.retry, self.wait, self.since, self.ending = None, 0., AGAIN, 0., []
+    self._clear()  # of one that was killed
 
   def car(self, speed, pitch, height, shift):
     """What the car does, as often as it is heard."""
@@ -65,7 +67,7 @@ class Sides:
 
   def found(self):
     """(when the picture was taken, whether somebody is on the left, on the right) or None"""
-    if self.process is None:
+    if not self.ready:
       return None
     try:
       t, left, right = TOLD.unpack((self.run / 'sides').read_bytes())
@@ -92,6 +94,9 @@ class Sides:
     except OSError:
       pass
     self.ending.append(process)
+    self._clear()
+
+  def _clear(self):
     for name in ('sides-ready', 'sides'):
       try:
         (self.run / name).unlink(missing_ok=True)
@@ -137,7 +142,7 @@ class Watch:
     self.car = None, 0., 0., None, -math.inf
 
   def picture(self, picture):
-    """(left, right), or None: it is not known how fast we are, or this one is late"""
+    """(left, right), or None: it is not known how fast we are, we go back, or this one is late"""
     from openpilot.selfdrive.carrot.road_marks.windows import FOCAL, Windows
     speed, pitch, height, _shift, at = self.car
     if speed is None or not abs(picture.taken - at) < FRESH or not (0 <= speed < 90 and abs(pitch) < .3):
@@ -156,7 +161,7 @@ class Watch:
     if self.last is not None and -1 < dt <= 0:
       return None
     if not 0 < dt < GAP:
-      self.windows.forget()
+      self.windows.forget(dt if dt > 0 else math.inf)
       dt = .05
     self.last = picture.t
     return self.windows.step(*picture.planes, speed, dt)
@@ -172,6 +177,7 @@ def serve(run):
   os.nice(3)  # with hud_marks's: behind all else here
   pictures, watch, temporary = deque(maxlen=4), Watch(Glass()), run / 'sides.tmp'
   heard, said, saved = b'', None, time.monotonic()
+  (run / 'sides').unlink(missing_ok=True)
   reader = hud_road.RoadReader(run / 'sides-ready', ADDRESS, plain=True, stream=STREAM, shift=lambda: watch.car[3])
   reader.show = pictures.append
 
@@ -206,7 +212,8 @@ def serve(run):
         say(exc)
   finally:
     reader.close()
-    temporary.unlink(missing_ok=True)
+    for path in (temporary, run / 'sides'):  # also when the one that has started it was killed
+      path.unlink(missing_ok=True)
     try:
       watch.save()
     except Exception as exc:

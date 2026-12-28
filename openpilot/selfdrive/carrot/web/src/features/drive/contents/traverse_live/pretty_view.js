@@ -193,7 +193,7 @@ export function prettyInput(st, t, types, nowMs = Date.now(), leadMemo = {}, bsm
       input.bsmCars = [];
       for (const g of est) {
         if (g.alpha < 0.3) continue;   // fading: the smoother fades it out
-        input.bsmCars.push({ key: g.key, side: g.side, kph: g.kph, forward: g.x, lateral: -g.y });
+        input.bsmCars.push({ key: g.key, side: g.side, kph: g.kph, forward: g.x, lateral: -g.y, lamp: g.lamp });
         if (g.x > -8) {
           input.cars.push({ key: g.key, forward: g.x, lateral: -g.y, speed: Math.max(10, v + (g.kph ?? 0) / 3.6), blindspot: g.lamp,
             kind: 'car' });
