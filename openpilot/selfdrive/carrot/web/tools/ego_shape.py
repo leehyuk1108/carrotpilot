@@ -237,7 +237,7 @@ def placed(sizes, side):
   return out
 
 
-def atlas(v, f, n, size, finer, room, pad=3):
+def atlas(v, f, n, size, finer, room, pad=10):
   """Unfolds it onto a picture of size x size. finer: how much larger each way is drawn (WAYS), room: a box (w, h) that is left free.
   Returns corners (index into v), where each is in the picture (px), triangles, and the corner of the free box."""
   way, number, _ = pieces(v, f, n)

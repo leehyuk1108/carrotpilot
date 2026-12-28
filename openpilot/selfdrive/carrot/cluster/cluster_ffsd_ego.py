@@ -145,6 +145,10 @@ def shade(part: Part, eye: np.ndarray, level: float = 0.0) -> np.ndarray:
   return out
 
 
+# A frame is drawn at twice its size, and a Jetson's GPU reads a picture seen at a slant (the roof's rails) from its smallest copies, where the
+# parts beside each other in it run together, whatever filter is asked for: read it this many copies larger.
+SHARPER = -1.75
+
 # --- a model with pictures: on the GPU ---------------------------------------------------------------------------------
 SKIN_VERTEX = """
 attribute vec3 vertexPosition;
@@ -178,8 +182,8 @@ uniform vec3 eye;
 uniform float level;
 uniform vec4 quick;         // how much of a wheel's blur there is, and where: the scale and the way from its place
 void main() {{
-    vec3 paint = texture2D(texture0, spot).rgb;
-    if (quick.x > 0.0) paint = mix(paint, texture2D(texture0, spot * quick.y + quick.zw).rgb, quick.x);
+    vec3 paint = texture2D(texture0, spot, {SHARPER}).rgb;
+    if (quick.x > 0.0) paint = mix(paint, texture2D(texture0, spot * quick.y + quick.zw, {SHARPER}).rgb, quick.x);
     vec3 look = normalize(eye - place);
     vec3 n = normalize(normal);
     float facing = dot(n, look);
