@@ -212,9 +212,11 @@ def test_nobody_is_left_behind(eye):
 
 def test_the_jetson_gets_the_network_with_its_licence():
   from tools.jetlink.build_host_bundle import PATHS  # noqa: TID251 - top-level JetLink tools
-  engine, = H.ENGINES.glob('*.engine')
-  assert engine.name == 'yolox_tiny.trt10.3.0.engine' and engine.read_bytes()[:4] == b'ftrt' and engine.stat().st_size > 15e6
-  assert any(engine.relative_to(ROOT).is_relative_to(path) for path in PATHS)
+  halves = sorted(H.ENGINES.glob('*.engine'))
+  assert [half.name for half in halves] == ['yolox_tiny.1.trt10.3.0.engine', 'yolox_tiny.2.trt10.3.0.engine']
+  for half in halves:
+    assert half.read_bytes()[:4] == b'ftrt' and half.stat().st_size > 8e6
+    assert any(half.relative_to(ROOT).is_relative_to(path) for path in PATHS)
   assert 'Apache License' in (H.ENGINES / 'LICENSE').read_text() and (H.ENGINES / 'README.md').is_file()
 
 
@@ -255,14 +257,16 @@ class Jetson:
         (self.proc / self.pid / 'task' / thread / 'schedstat').write_text(f'123456 789 {count}\n')
         self.told[thread] = count
 
-  def look(self, rest, takes=.013):
-    """how long it has waited, and how long after the driving model was done with a picture that was"""
+  def look(self, rest, takes=.007):
+    """how long it has waited before one of the halves, and how long after the driving model was done with a picture that was, at worst"""
     self.sleep(.15 - (self.now - 1000.) % .15 + float(self.rng.uniform(0, .05)))  # its picture is there
-    came = self.now
-    rest.wait()
-    waited, after = self.now - came, (self.now - 1000.) % .05 - self.busy
-    self.sleep(takes)
-    return waited, after
+    came, halves = self.now, []
+    for _ in range(2):
+      rest.wait()
+      halves.append((self.now - came, (self.now - 1000.) % .05 - self.busy))
+      self.sleep(takes)
+      came = self.now
+    return max(halves, key=lambda half: half[0])[0], max((after for _, after in halves), key=lambda after: abs(after - .002))
 
 
 @pytest.fixture
@@ -370,15 +374,20 @@ class Runtime:
   def __init__(self, log): pass
   def deserialize_cuda_engine(self, raw):
     os.write(1, b"[12/28/2026-14:33:00] [TRT] [E] something is said where the boxes go\\n")
-    if raw != b"good": raise RuntimeError("Failed to deserialize")
-    return self
-  num_io_tensors = 2
-  def get_tensor_name(self, i): return ("yuv", "found")[i]
-  def get_tensor_shape(self, name): return {"yuv": (1, 3, 384, 672), "found": (1, 5292, 11)}[name]
+    if raw[:4] != b"good": raise RuntimeError("Failed to deserialize")
+    return Half({b"good1": ("yuv", "7", "9"), b"good2": ("9", "7", "found")}[raw])
+class Half:
+  def __init__(self, names): self.names, self.num_io_tensors = names, 3
+  def get_tensor_name(self, i): return self.names[i]
+  def get_tensor_shape(self, name): return {"yuv": (1, 3, 384, 672), "7": (1, 2, 3, 4), "9": (1, 5), "found": (1, 5292, 11)}[name]
   def create_execution_context(self): self.at = {}; return self
   def set_tensor_address(self, name, at): self.at[name] = at
   def execute_async_v3(self, stream):
-    seen = np.ctypeslib.as_array((ctypes.c_float * (3 * 384 * 672)).from_address(self.at["yuv"]))
+    between = np.ctypeslib.as_array((ctypes.c_float * 24).from_address(self.at["7"]))
+    if "yuv" in self.names:
+      between[:] = np.ctypeslib.as_array((ctypes.c_float * (3 * 384 * 672)).from_address(self.at["yuv"]))[0]
+      return True
+    seen = between[23:]
     found = np.ctypeslib.as_array((ctypes.c_float * (5292 * 11)).from_address(self.at["found"])).reshape(5292, 11)
     found[:] = 0
     found[84 * 20 + 30] = [.5, .5, np.log(10), np.log(5), .9, 0, 0, seen[0] / 255, 0, 0, 0]  # a car as sure as the first pixel is bright
@@ -403,14 +412,14 @@ H.main(int(sys.argv[-1]))
 '''
 
 
-@pytest.mark.parametrize('kept', [b'good', b'cut off', None])
+@pytest.mark.parametrize('kept', [(b'good1', b'good2'), (b'good1', b'cut off'), (b'good1',), ()])
 def test_the_program_itself_looks_and_what_tensorrt_says_is_no_box(kept, tmp_path, capfd):
   """with a TensorRT and a CUDA that only pretend"""
   (tmp_path / 'cuda/bindings').mkdir(parents=True)
   (tmp_path / 'tensorrt.py').write_text(TENSORRT)
   (tmp_path / 'cuda/bindings/runtime.py').write_text(CUDA)
-  if kept:
-    (tmp_path / 'yolox_tiny.trt10.3.0.engine').write_bytes(kept)
+  for half, raw in enumerate(kept, 1):
+    (tmp_path / f'yolox_tiny.{half}.trt10.3.0.engine').write_bytes(raw)
   python = tmp_path / 'python'
   python.write_text(WRAPPER.format(python=sys.executable, run=str(tmp_path), here=str(H.HERE)))
   python.chmod(0o755)
@@ -425,7 +434,7 @@ def test_the_program_itself_looks_and_what_tensorrt_says_is_no_box(kept, tmp_pat
     time.sleep(.005)
   code, said = first.poll(), capfd.readouterr().err
   eye.close()
-  if kept == b'good':
+  if kept[1:] == (b'good2',):
     assert len(answers) == 12 and all(len(found) == 1 and found[0][0] == 'car' and np.isfinite(found[0][1:]).all() for _, _, found in answers)
   else:
     assert not answers and code == H.BUSY and 'no engine here for TensorRT 10.3.0' in said and 'boxes\'' not in said

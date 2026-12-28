@@ -2,7 +2,7 @@
 sensors tell nothing of them (a Bolt EUV knows only the one it follows), and those that a radar or a stock camera has missed. Drawing only.
 
 A program of its own beside hud_marks.py, which gives it every third picture, gets boxes back and goes on without them when this one has
-failed. It looks when the driving model has just finished. How well it does and what it takes: see cars/README.md.
+failed. It looks in two halves, each when the driving model has just finished a picture. How well it does and what it takes: see cars/README.md.
 """
 import math
 import mmap
@@ -213,17 +213,12 @@ def leave(why):
 
 
 def network(trt, log):
-  """The engine was built on an Orin NX beforehand (cars/make_engine.py). Doing that here would slow the driving model down for a minute and
-  a half, by 5 ms for a picture and at worst by 27."""
-  engine, path = None, ENGINES / f'yolox_tiny.trt{trt.__version__}.engine'
-  if path.is_file():
-    try:
-      engine = trt.Runtime(log).deserialize_cuda_engine(path.read_bytes())
-    except RuntimeError:
-      pass
-  if engine is None:
+  """The network's two halves were built on an Orin NX beforehand (cars/make_engine.py). Doing that here would slow the driving model down for
+  a minute and a half, by 5 ms for a picture and at worst by 27."""
+  try:
+    return [trt.Runtime(log).deserialize_cuda_engine((ENGINES / f'yolox_tiny.{half}.trt{trt.__version__}.engine').read_bytes()) for half in (1, 2)]
+  except (OSError, RuntimeError):
     leave(f'no engine here for TensorRT {trt.__version__}')
-  return engine
 
 
 class Rest:
@@ -236,11 +231,13 @@ class Rest:
   LEAST_WORK = .008  # s from a picture until it can be done with it
   EVERY, NEAR = .05, .008  # s from one picture to the next, and how unevenly it is done with them
   LONGEST = .1     # s until we look all the same: a driving model that is at work is done in less
-  LEAST = 6        # times from one look to the next, three pictures later: a driving model is at work
+  COUNTED = .12    # s in which a thread must have been woken up
+  LEAST = 6        # times: a driving model is at work, and this one serves it
   AGAIN = 5.       # s until its program is searched for once more
 
   def __init__(self, proc='/proc'):
     self.proc, self.server, self.before, self.retry = Path(proc), None, {}, 0.
+    self.thread, self.counted = None, -math.inf  # who serves a driving model, and when that was looked up
     self.last = -math.inf  # when it was last done with a picture
 
   def _find(self):
@@ -276,15 +273,17 @@ class Rest:
     if not self.before:
       self.before = self._woken()
       if self.before:
-        time.sleep(.15)
-    before, now = self.before, self._woken()
-    self.before = now
-    often = {path: count - before[path] for path, count in now.items() if path in before}
-    if often and often[thread := max(often, key=often.get)] >= self.LEAST:
+        time.sleep(self.COUNTED)
+    if time.monotonic() - self.counted > self.COUNTED:
+      before, self.before, self.counted = self.before, self._woken(), time.monotonic()
+      often = {path: count - before[path] for path, count in self.before.items() if path in before}
+      busiest = max(often, key=often.get, default=None)
+      self.thread = busiest if busiest and often[busiest] >= self.LEAST else None
+    if self.thread is not None:
       try:
-        self._done(thread)
+        self._done(self.thread)
       except (OSError, ValueError, IndexError):  # it has ended meanwhile
-        pass
+        self.thread = None
 
   def _done(self, thread):
     with open(thread / 'schedstat', 'rb', buffering=0) as file:
@@ -338,16 +337,18 @@ def serve(memory, out):
     return answer[1] if len(answer) > 1 else None
 
   log = trt.Logger(trt.Logger.ERROR)
-  engine = network(trt, log)
-  context, stream = engine.create_execution_context(), good(cuda.cudaStreamCreate())
-  shapes = {name: tuple(engine.get_tensor_shape(name)) for name in map(engine.get_tensor_name, range(engine.num_io_tensors))}
+  halves = network(trt, log)
+  contexts, stream = [half.create_execution_context() for half in halves], good(cuda.cudaStreamCreate())
+  shapes = [{name: tuple(half.get_tensor_shape(name)) for name in map(half.get_tensor_name, range(half.num_io_tensors))} for half in halves]
   places = sum(WIDE // s * (HIGH // s) for s in (8, 16, 32))
-  if shapes != {'yuv': (1, 3, HIGH, WIDE), 'found': (1, places, 11)}:
+  between = shapes[0].keys() & shapes[1].keys()
+  if shapes != [{'yuv': (1, 3, HIGH, WIDE), **(same := {name: shapes[0][name] for name in between})}, {'found': (1, places, 11), **same}]:
     raise RuntimeError(f'{shapes}')
-  host = {name: np.zeros(shape, np.float32) for name, shape in shapes.items()}
-  there = {name: good(cuda.cudaMalloc(array.nbytes)) for name, array in host.items()}
-  for name, at in there.items():
-    context.set_tensor_address(name, int(at))
+  host = {name: np.zeros((shapes[0] | shapes[1])[name], np.float32) for name in ('yuv', 'found')}
+  there = {name: good(cuda.cudaMalloc(4 * math.prod(shape))) for name, shape in (shapes[0] | shapes[1]).items()}
+  for context, its in zip(contexts, shapes, strict=True):
+    for name in its:
+      context.set_tensor_address(name, int(there[name]))
   shared = np.frombuffer(mmap.mmap(memory, SIZE, prot=mmap.PROT_READ), np.uint8).reshape(3, HIGH, WIDE)
 
   rest = Rest()
@@ -356,9 +357,11 @@ def serve(memory, out):
     host['yuv'][0] = shared
     good(cuda.cudaMemcpyAsync(there['yuv'], host['yuv'].ctypes.data, host['yuv'].nbytes, cuda.cudaMemcpyKind.cudaMemcpyHostToDevice, stream))
     good(cuda.cudaStreamSynchronize(stream))
-    rest.wait()
-    if not context.execute_async_v3(int(stream)):
-      raise RuntimeError('It cannot look')
+    for context in contexts:  # one half fits into what the driving model leaves free of 50 ms on an Orin Nano too
+      rest.wait()
+      if not context.execute_async_v3(int(stream)):
+        raise RuntimeError('It cannot look')
+      good(cuda.cudaStreamSynchronize(stream))
     good(cuda.cudaMemcpyAsync(host['found'].ctypes.data, there['found'], host['found'].nbytes, cuda.cudaMemcpyKind.cudaMemcpyDeviceToHost, stream))
     good(cuda.cudaStreamSynchronize(stream))
     return boxes(host['found'][0])
