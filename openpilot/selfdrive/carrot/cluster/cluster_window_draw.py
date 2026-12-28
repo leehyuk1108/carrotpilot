@@ -157,12 +157,13 @@ class Shown:
         print(f"No window picture: {exc!r}", flush=True)
     side, ends = self._side(state, clock) if wanted else (None, True)
     frame = self.video.latest() if self.video is not None else None
-    fresh = frame is not None and frame.side == (side or self.view.side) and clock - frame.taken < W.STALE_S
+    leaves = self.view.leaves(side)          # what is there now is drawn until it is gone, the other side's asked for meanwhile
+    fresh = not leaves and frame is not None and frame.side == (side or self.view.side) and clock - frame.taken < W.STALE_S
     if fresh and frame is not self.frame:
       fresh = self._prepared(frame, clock)
     self.view.update(now, side, fresh, ends)
     if self.video is not None:
-      self.video.look(self.view.side, self.area)
+      self.video.look(side if leaves else self.view.side, self.area)
 
   def _prepared(self, frame, clock: float) -> bool:
     """On the graphics card, ready to be drawn"""
@@ -270,6 +271,5 @@ class WindowDrawMixin:
       return
     side, frame = shown.view.side, shown.frame
     x, y, width, height = W.place(side)
-    x += (1.0 - alpha) * (-W.SLIDE if side == "left" else W.SLIDE)
     shown.picture.show(frame, (x, y, width, height), alpha)
     self._l3_soft_rounded(x, y, width, height, W.RADIUS, line=L3.with_alpha(L3.CARD_LINE, alpha), line_w=1.5)

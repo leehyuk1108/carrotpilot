@@ -8901,7 +8901,7 @@ class ClusterUiRenderer(WindowDrawMixin, ScreensDrawMixin, ReverseDrawMixin, Spo
             except Exception as exc:
                 self._append_ambient_diag("ambient reference image failed", exc)
             self._draw_ambient_step("background", self._draw_ambient_background)
-            if self._window_there("left") < 1.0:   # its ends would look out behind the window
+            if self._window_there("left") < 1.0:   # its upper end looks out behind the window: it goes as that comes
                 self._draw_ambient_step("power_meter", lambda: self._draw_ambient_power_meter(state))
             self._draw_ambient_step("speed", lambda: self._draw_ambient_speed(state))
             self._draw_ambient_step("phone_media", lambda: self._draw_phone_media_panel(state.phone_media, ambient=True))
@@ -9055,7 +9055,8 @@ class ClusterUiRenderer(WindowDrawMixin, ScreensDrawMixin, ReverseDrawMixin, Spo
         top_h = fill_h * 0.5
         bottom_h = fill_h * 0.5
 
-        self._draw_ambient_text("+", AMBIENT_POWER_CENTER_X, 85.0, 32.0, (96, 165, 250), weight="regular", anchor="center")
+        plus = (96, 165, 250, int(round(255.0 * (1.0 - self._window_there("left")))))
+        self._draw_ambient_text("+", AMBIENT_POWER_CENTER_X, 85.0, 32.0, plus, weight="regular", anchor="center")
         self._draw_ambient_text("-", AMBIENT_POWER_CENTER_X, 394.0, 32.0, (248, 113, 113), weight="regular", anchor="center")
         self._draw_power_gradient()
 

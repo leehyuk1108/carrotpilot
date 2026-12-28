@@ -46,7 +46,8 @@ LENSES = {(1344, 760): (451.0, 0.028), (1928, 1208): (590.0, 0.028)}
 # above it, or over the music, up to the car that is drawn beside ours (user, 2026-12-29).
 OUTER, TOP, WIDE = 20.0, 90.0, 660.0
 RADIUS = 16.0
-FADE_S, HOLD_S, SLIDE = 0.2, 0.6, 10.0   # as the other cards; it stays so long after the signal, which may only be between two flashes
+IN_S, OUT_S, LOST_S = 0.35, 0.45, 0.2     # it fades in and out (user, 2026-12-29); sooner if what it shows is old or the other side is wanted
+HOLD_S = 0.6                             # it stays so long after the signal, which may only be between two flashes
 STALE_S = 0.5                            # a picture this old is not shown
 
 open_video = None                        # tools/jetlink/hud_window.py puts its receiver here: only a Jetson decodes the camera's recording
@@ -207,21 +208,24 @@ class WindowView:
     """wanted: the side the car goes to; ready: a new picture of self.side is there; ends: it goes without waiting for another flash"""
     dt = 0.0 if self.last is None else max(0.0, min(0.2, now - self.last))
     self.last = now
-    if wanted is not None:
-      if self.side != wanted:            # the other side's goes at once: it must not be taken for this one's
-        self.side, self.shown = wanted, 0.0
-        ready = False
+    if self.leaves(wanted):              # the other side's goes first: it must not be taken for this one's
+      wanted, ready, self.until = None, False, -math.inf
+    elif wanted is not None:
+      if self.side != wanted:
+        self.side, ready = wanted, False
       self.until = now + HOLD_S
     elif ends:
       self.until = -math.inf
-    if not ready:                        # one that stands still must not be taken for what is there now
-      self.shown = 0.0
-    elif self.side is not None and now < self.until and (wanted is not None or self.shown > 0.0):   # none comes in after the signal
-      self.shown = min(1.0, self.shown + dt / FADE_S)
-    else:
-      self.shown = max(0.0, self.shown - dt / FADE_S)
+    if ready and self.side is not None and now < self.until and (wanted is not None or self.shown > 0.0):   # none comes in after the signal
+      self.shown = min(1.0, self.shown + dt / IN_S)
+    else:                                # one that stands still goes soon: it must not be taken for what is there now
+      self.shown = max(0.0, self.shown - dt / (OUT_S if ready else LOST_S))
     if self.shown <= 0.0 and now >= self.until:
       self.side = None
+
+  def leaves(self, wanted: str | None) -> bool:
+    """Whether the other side's is still there"""
+    return wanted is not None and self.side not in (None, wanted) and self.shown > 0.0
 
   @property
   def looks(self) -> bool:

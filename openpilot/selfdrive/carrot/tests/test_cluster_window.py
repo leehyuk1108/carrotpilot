@@ -1,6 +1,7 @@
 """The window on the side of the turn signal: where it is in the driver camera's picture, how it is shown, and when."""
 import json
 import math
+import itertools
 import os
 from pathlib import Path
 import sys
@@ -172,39 +173,73 @@ def test_the_left_one_is_on_the_left_and_the_right_one_as_far_from_the_right():
   assert list(W.MODES) == [1, 2, 3, 4, 5, 6]
 
 
-def test_it_comes_with_the_signal_stays_between_two_flashes_and_goes():
+def test_it_fades_in_with_the_signal_stays_between_two_flashes_and_fades_out():
   view, now = W.WindowView(), 10.0
 
   def run(seconds, *what, **more):
+    """What was there frame by frame: never a jump, in no case"""
     nonlocal now
-    for _ in range(round(seconds / 0.05)):
-      now += 0.05
+    seen = [view.shown]
+    for _ in range(round(seconds / 0.02)):
+      now += 0.02
       view.update(now, *what, **more)
+      seen.append(view.shown)
+    assert max((abs(b - a) for a, b in itertools.pairwise(seen)), default=0.0) <= 0.02 / W.LOST_S + 1e-9
+    return seen
   run(0.5, None, True)
   assert not view.looks and view.shown == 0.0
   run(0.5, "left", False)
   assert view.looks and view.side == "left" and view.shown == 0.0       # asked for, but no picture yet
-  run(0.3, "left", True)
-  assert view.shown == 1.0
+  seen = run(W.IN_S + 0.04, "left", True)
+  assert view.shown == 1.0 and sum(0.0 < s < 1.0 for s in seen) >= 15
   run(0.4, None, True)
   assert view.shown == 1.0                                              # a flash apart
-  run(0.6, None, True)
-  assert view.shown == 0.0 and not view.looks
-  run(0.3, "left", True)
-  run(0.05, "right", True)
-  assert view.side == "right" and view.shown == 0.0      # never the other window as this one
-  run(0.3, "right", True)
+  seen = run(0.2 + W.OUT_S + 0.04, None, True)
+  assert view.shown == 0.0 and not view.looks and sum(0.0 < s < 1.0 for s in seen) >= 15
+  run(0.4, "left", True)
+  run(0.1, "right", True)
+  assert view.side == "left" and 0.0 < view.shown < 1.0 and view.leaves("right")        # never the other window as this one: it goes first
+  run(W.LOST_S, "right", True)
+  assert view.side == "right" and view.shown < 0.4
+  run(0.4, "right", True)
   assert view.shown == 1.0
-  run(0.3, "right", False)
-  assert view.shown == 0.0                                              # its pictures are old
-  run(0.3, "right", True)
-  run(0.05, "right", False)
-  assert view.shown == 0.0                                              # at once: it stands still
+  run(W.LOST_S + 0.04, "right", False)
+  assert view.shown == 0.0                                              # its pictures are old: it stands still, and goes sooner
   run(0.1, None, True)
   assert view.shown == 0.0 and view.looks                               # and one that comes after the signal is not shown any more
-  run(0.3, "right", True)
-  run(0.2, None, True, ends=True)
+  run(0.4, "right", True)
+  run(0.1, None, True, ends=True)
+  assert 0.0 < view.shown < 1.0
+  run(W.OUT_S, None, True, ends=True)
   assert view.shown == 0.0 and not view.looks                           # the hazard lights, reverse: not as after a flash
+
+
+def test_the_other_sides_pictures_are_asked_for_while_the_one_that_is_there_goes(monkeypatch):
+  pytest.importorskip("pyray")
+  import cluster_window_draw as D
+  clock, asked = [100.0], []
+  video = SimpleNamespace(failed=False, latest=lambda: SimpleNamespace(side=asked[-1] if asked else None, taken=clock[0]),
+                          look=lambda side, _area: asked.append(side), close=lambda: None)
+  monkeypatch.setattr(D.time, "monotonic", lambda: clock[0])
+  shown = D.Shown.__new__(D.Shown)
+  shown.params = SimpleNamespace(get_bool=lambda _: True, get=lambda _: None)
+  shown.on, shown.area, shown.read = True, None, clock[0]
+  shown.view, shown.video, shown.frame = W.WindowView(), video, None
+  shown.picture = SimpleNamespace(prepare=lambda _frame: None, close=lambda: None)
+  shown.retry = shown.broken = 0.0
+  shown.lamp, shown.against = (None, -1e9), None
+
+  def run(seconds, side):
+    for _ in range(round(seconds / 0.02)):
+      clock[0] += 0.02
+      shown.update(SimpleNamespace(onroad=True, hazard_lights=False, left_signal=side == "left", right_signal=side == "right", lane_change=None,
+                                   lane_change_phase=None, gear_text="D", rear_park=None), clock[0])
+  run(0.6, "left")
+  assert shown.view.shown == 1.0 and shown.frame.side == "left"
+  run(0.1, "right")
+  assert asked[-1] == "right" and shown.view.side == shown.frame.side == "left" and 0.0 < shown.view.shown < 1.0       # what is drawn is still its own
+  run(0.6, "right")
+  assert shown.view.shown == 1.0 and shown.view.side == shown.frame.side == "right"
 
 
 def test_the_lamp_says_which_window(monkeypatch):

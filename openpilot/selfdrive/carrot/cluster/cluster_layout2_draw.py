@@ -9,6 +9,7 @@ from __future__ import annotations
 import math
 import sys
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import NamedTuple
 
@@ -972,8 +973,11 @@ class Layout2DrawMixin:
   def _l2_card(self, state: ClusterUiState, pal: L2.Layout2Palette) -> None:
     """The right column: the car's card; while navigating, a small turn card (as the Navdy HUD kept the turn apart)
     over the arrival / remaining card."""
-    if self._window_there("right") >= 1.0:   # its edge would look out behind the window
+    covered = self._window_there("right")
+    if covered >= 1.0:
       return
+    if covered > 0.0:                        # its edge looks out behind the window: it goes as that comes
+      pal = replace(pal, **{name: (*color[:3], round(color[3] * (1.0 - covered))) for name, color in (("card", pal.card), ("card_line", pal.card_line))})
     x0, y0, w, h = 1432.0, 84.0, 448.0, 352.0
     if not L2.guidance_visible(state.route_guidance):
       self._l2_card_frame(x0, y0, w, h, pal)
