@@ -20,7 +20,8 @@ from openpilot.selfdrive.carrot.cluster import cluster_window
 
 ROOT = Path(__file__).resolve().parents[5]
 PHOTO = Path(__file__).resolve().parents[1] / "services/window_photo.py"
-PHOTO_S = 35.0
+PHOTO_S, STOP_S = 30.0, 5.0
+VIEW = "IsDriverViewEnabled"
 _photo = {"busy": False}
 
 
@@ -86,6 +87,7 @@ async def api_window_area(request: web.Request) -> web.Response:
 
 
 async def _take_photo() -> bytes:
+  viewed = await asyncio.to_thread(lambda: _params().get_bool(VIEW))
   path = os.pathsep.join(filter(None, (str(ROOT / "pydeps"), str(ROOT), os.environ.get("PYTHONPATH"))))
   process = await asyncio.create_subprocess_exec(sys.executable, "-P", str(PHOTO), stdout=asyncio.subprocess.PIPE,
                                                  env={**os.environ, "PYTHONPATH": path})
@@ -94,9 +96,11 @@ async def _take_photo() -> bytes:
   except (TimeoutError, asyncio.CancelledError):
     process.terminate()                        # it switches the camera off again
     try:
-      await asyncio.wait_for(process.wait(), 5.0)
+      await asyncio.wait_for(process.wait(), STOP_S)
     except TimeoutError:
       process.kill()
+      if not viewed:                           # it could not: left on, the car would not start to drive (hardwared's not_driver_view)
+        await asyncio.to_thread(lambda: _params().put_bool(VIEW, False))
     raise
   if process.returncode != 0:
     raise RuntimeError("the driver camera gave no picture")

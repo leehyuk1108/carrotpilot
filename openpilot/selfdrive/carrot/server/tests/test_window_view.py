@@ -130,7 +130,19 @@ def test_a_picture_that_never_comes_is_given_up_and_the_camera_goes_off(feature,
   monkeypatch.setattr(feature.api, "PHOTO", tmp_path / "photo.py")
   monkeypatch.setattr(feature.api, "PHOTO_S", 1.0)
   (status, _, _), = feature.call(("POST", "/api/window_view/photo"))
-  assert status == 503 and off.exists()
+  assert status == 503 and off.exists() and not feature.params.puts
+
+
+@pytest.mark.parametrize("viewed", [False, True])
+def test_the_camera_goes_off_after_a_program_that_had_to_be_killed(feature, monkeypatch, tmp_path, viewed):
+  """Left on, the car would not start to drive. Not when it was on before: the device's own driver view is open."""
+  (tmp_path / "photo.py").write_text("import signal, time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\ntime.sleep(30)\n")
+  monkeypatch.setattr(feature.api, "PHOTO", tmp_path / "photo.py")
+  monkeypatch.setattr(feature.api, "PHOTO_S", 1.0)
+  monkeypatch.setattr(feature.api, "STOP_S", 0.3)
+  feature.params.values["IsDriverViewEnabled"] = viewed
+  (status, _, _), = feature.call(("POST", "/api/window_view/photo"))
+  assert status == 503 and feature.params.puts == ([] if viewed else [("IsDriverViewEnabled", False)])
 
 
 # --- the program that takes it ------------------------------------------------------------------------------------------------
@@ -182,6 +194,21 @@ def test_a_camera_without_a_picture_goes_off_as_well(camera):
   with pytest.raises(TimeoutError):
     P.take(params, lambda: Camera(params, **camera), **clock())
   assert params.puts[-1] == (P.VIEW, False)
+
+
+@pytest.mark.parametrize("starts", [0, 30])
+def test_a_drive_that_begins_meanwhile_gets_its_camera_back(starts):
+  """Driver monitoring does not watch the driver while the driver view is on"""
+  params = FakeParams()
+
+  class Starts(Camera):
+    def connect(self, blocking):
+      params.values["IsOnroad"] = True
+      return super().connect(blocking)
+  camera = Starts(params, starts=starts)
+  with pytest.raises(RuntimeError):
+    P.take(params, lambda: camera, **clock())
+  assert params.puts == [(P.VIEW, True), (P.VIEW, False)] and len(camera.seen) == 0 and camera.starts >= starts - 1
 
 
 def test_the_picture_has_its_colours_and_a_dark_one_is_made_lighter():

@@ -174,8 +174,8 @@ class WindowView:
   until: float = -math.inf
   last: float | None = None
 
-  def update(self, now: float, wanted: str | None, ready: bool, sign: bool = False, danger: bool = False) -> None:
-    """wanted: the side the car goes to; ready: a new picture of self.side is there"""
+  def update(self, now: float, wanted: str | None, ready: bool, sign: bool = False, danger: bool = False, ends: bool = False) -> None:
+    """wanted: the side the car goes to; ready: a new picture of self.side is there; ends: it goes without waiting for another flash"""
     dt = 0.0 if self.last is None else max(0.0, min(0.2, now - self.last))
     self.last = now
     if wanted is not None:
@@ -184,8 +184,14 @@ class WindowView:
         self.sign = float(sign)
         ready = False
       self.until = now + HOLD_S
-    here = self.side is not None and ready and now < self.until
-    self.shown = min(1.0, self.shown + dt / FADE_S) if here else max(0.0, self.shown - dt / FADE_S)
+    elif ends:
+      self.until = -math.inf
+    if not ready:                        # one that stands still must not be taken for what is there now
+      self.shown = 0.0
+    elif self.side is not None and now < self.until and (wanted is not None or self.shown > 0.0):   # none comes in after the signal
+      self.shown = min(1.0, self.shown + dt / FADE_S)
+    else:
+      self.shown = max(0.0, self.shown - dt / FADE_S)
     self.danger = max(0.0, min(1.0, self.danger + (dt if danger else -dt) / FADE_S))
     self.sign += (float(sign) - self.sign) * (1.0 - math.exp(-dt / MOVE_TAU_S))
     if self.shown <= 0.0 and now >= self.until:

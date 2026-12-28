@@ -12,7 +12,7 @@ import sys
 import time
 
 VIEW = "IsDriverViewEnabled"
-START_S, SETTLE_S, FRAME_MS = 20.0, 1.6, 500   # until the camera is there; for its exposure; for one picture
+START_S, SETTLE_S, FRAME_MS = 15.0, 1.6, 500   # until the camera is there; for its exposure; for one picture
 WIDEST = 1400
 
 
@@ -33,16 +33,18 @@ def jpeg(y, uv, width: int, height: int) -> bytes:
   return out.getvalue()
 
 
-def grab(client, clock=time.monotonic, sleep=time.sleep, settle: float = SETTLE_S):
-  """(rows of Y, rows of UV, width, height) of the first picture after settle seconds of them"""
+def grab(client, clock=time.monotonic, sleep=time.sleep, settle: float = SETTLE_S, check=lambda: None):
+  """(rows of Y, rows of UV, width, height) of the first picture after settle seconds of them. check: asked all along, ends it by an error"""
   import numpy as np
   end = clock() + START_S
   while not client.connect(False):
+    check()
     if clock() > end:
       raise TimeoutError("the driver camera did not start")
     sleep(0.1)
   end, ready = clock() + settle + START_S / 4, clock() + settle
   while clock() < end:
+    check()
     buf = client.recv(FRAME_MS)
     if buf is None or clock() < ready:
       continue
@@ -57,9 +59,14 @@ def take(params, make_client, **timing):
   """The picture, with the camera left as it was."""
   if params.get_bool("IsOnroad") or params.get_bool(VIEW):   # it runs: for the driving, or for the device's own screen
     return grab(make_client(), **{"settle": 0.0, **timing})
+
+  def check():                               # the drive has begun in the same moment: driver monitoring must not take it for the driver view
+    if params.get_bool("IsOnroad"):
+      raise RuntimeError("the drive has begun")
   params.put_bool(VIEW, True)
   try:
-    return grab(make_client(), **timing)
+    check()
+    return grab(make_client(), check=check, **timing)
   finally:
     params.put_bool(VIEW, False)
 

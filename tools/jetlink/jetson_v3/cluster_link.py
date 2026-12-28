@@ -371,14 +371,16 @@ class DriverCamera:
         self.retry = time.monotonic() + 10.
 
   def send(self, proc, way):
-    """way: s that it takes to the panel at present"""
+    """way: s that it takes to the panel at present. Returns the s this took: the car's next data wait so long"""
     messages = []
     while self.sock is not None and len(messages) < 8 and (raw := self.sock.receive(non_blocking=True)) is not None:
       if way < self.SLOW and not Road.old(raw, way):
         self.seq += 1
         messages.append((raw, self.epoch, self.seq))
+    began = time.monotonic()
     if messages:
       put_messages(proc.stdin, DRIVER, messages, .1)
+    return time.monotonic() - began
 
 
 class Marks:
@@ -475,7 +477,7 @@ def session(command, params):
       road.want(looks or shown and mode == 4, shown and mode in (4, 5))
       road.pump(proc)
       inside.want(looks and driver or getattr(answer, 'window', False))
-      inside.send(proc, road.way)
+      taken = inside.send(proc, road.way)
       need_media = connected and (params.get_bool('IsOnroad') or params.get_int('ClusterHudDebug') > 0)
       if need_media and media is None:
         from openpilot.cereal import messaging
@@ -488,7 +490,7 @@ def session(command, params):
         while len(messages) < 8 and (raw := media.receive(non_blocking=True)) is not None:
           seq += 1
           messages.append((raw, epoch, seq))
-        put_messages(proc.stdin, MEDIA, messages, .5)
+        put_messages(proc.stdin, MEDIA, messages, .5 - taken)
     if vehicle is not None and not enabled(params):
       say_off(proc, vehicle)
   finally:

@@ -81,6 +81,18 @@ class Shown:
     self.view, self.picture = W.WindowView(), WindowPicture()
     self.video = self.frame = None
     self.retry = self.broken = 0.0
+    self.lamp = None, -1e9
+
+  def _side(self, state, clock: float):
+    """(the side whose window is wanted, whether none is from now on). The lamp says it. A lane change goes on after its own is off, but
+    not against the other one, nor while that is between two flashes."""
+    if state.hazard_lights or (state.left_signal and state.right_signal) or RV.reversing(state):
+      return None, True
+    if state.left_signal or state.right_signal:
+      self.lamp = "left" if state.left_signal else "right", clock
+      return self.lamp[0], False
+    side = L3.signal_side(state)
+    return (None if side != self.lamp[0] and clock - self.lamp[1] < W.HOLD_S else side), False
 
   def update(self, state, now: float, fits: bool) -> None:
     clock = time.monotonic()
@@ -102,14 +114,14 @@ class Shown:
       except OSError as exc:
         self.retry = clock + RETRY_S
         print(f"No window picture: {exc!r}", flush=True)
-    side = L3.signal_side(state) if wanted and not RV.reversing(state) else None
+    side, ends = self._side(state, clock) if wanted else (None, True)
     frame = self.video.latest() if self.video is not None else None
     fresh = frame is not None and frame.side == (side or self.view.side) and clock - frame.taken < W.STALE_S
     if fresh and frame is not self.frame:
       fresh = self._prepared(frame, clock)
     beside = L2.beside_us(state)
     danger = {"left": state.left_blindspot or beside[0], "right": state.right_blindspot or beside[1]}.get(side or self.view.side, False)
-    self.view.update(now, side, fresh, bool(state.safety_sign_type is not None and L3.safety_sign(state) is not None), danger)
+    self.view.update(now, side, fresh, bool(state.safety_sign_type is not None and L3.safety_sign(state) is not None), danger, ends)
     if self.video is not None:
       self.video.look(self.view.side, self.area)
 

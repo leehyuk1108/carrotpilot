@@ -149,6 +149,34 @@ def test_it_comes_with_the_signal_stays_between_two_flashes_and_goes():
   assert view.shown == 1.0
   run(0.3, "right", False)
   assert view.shown == 0.0                                              # its pictures are old
+  run(0.3, "right", True)
+  run(0.05, "right", False)
+  assert view.shown == 0.0                                              # at once: it stands still
+  run(0.1, None, True)
+  assert view.shown == 0.0 and view.looks                               # and one that comes after the signal is not shown any more
+  run(0.3, "right", True)
+  run(0.2, None, True, ends=True)
+  assert view.shown == 0.0 and not view.looks                           # the hazard lights, reverse: not as after a flash
+
+
+def test_the_lamp_says_which_window(monkeypatch):
+  """And not a lane change to the other side that has just ended (it lasts some time in the drawing)"""
+  pytest.importorskip("pyray")
+  import cluster_window_draw as D
+  shown = D.Shown.__new__(D.Shown)
+  shown.lamp = None, -1e9
+
+  def side(at, **what):
+    quiet = {"left_signal": False, "right_signal": False, "hazard_lights": False, "lane_change": None, "gear_text": "D", "rear_park": None}
+    return shown._side(SimpleNamespace(**{**quiet, **what}), at)
+  assert side(0.0) == (None, False)
+  assert side(1.0, left_signal=True) == ("left", False)
+  assert side(5.0, lane_change="left") == ("left", False)              # the car goes on to there after the driver's flash
+  assert side(6.0, lane_change="left", right_signal=True) == ("right", False)
+  assert side(6.3, lane_change="left") == (None, False)                # its lamp is dark for a moment
+  assert side(6.4, lane_change="left", right_signal=True) == ("right", False)
+  for what in ({"hazard_lights": True}, {"left_signal": True, "right_signal": True}, {"left_signal": True, "gear_text": "R"}):
+    assert side(9.0, lane_change="left", **what) == (None, True)
 
 
 # --- on the graphics card ----------------------------------------------------------------------------------------------------
