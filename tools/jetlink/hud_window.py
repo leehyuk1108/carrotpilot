@@ -25,6 +25,8 @@ ASKED = b'"window_view":true'  # in the comma's snapshot. No other text in it ca
 STREAM = 'driverEncodeData'
 START = 'import json, sys; *given, sys.path[:] = json.loads(sys.argv[1]); import hud_window; hud_window.serve(*given)'
 TELL = .25      # s after which the program is told again what to look at
+EVERY = .05     # s from one picture to the next
+COST = .03      # s that one takes to be decoded, until that is known: 15 ms of a comma 4's on an Orin NX, 33 of a comma 3X's
 KEPT = 90       # pictures since the last whole one: more, and something is wrong with them
 LIGHT_TAU = .5  # s
 AGAIN = 10.     # s until it is started once more
@@ -143,6 +145,7 @@ class WindowReader(hud_road.RoadReader):
     if not self._ready():
       return
     said, self.kept, self.last, self.codec, self.done, self.light = None, None, None, None, 0, None
+    self.cost, self.between = COST, 30  # pictures from one whole one to the next
     while not self.stopped.is_set():
       try:
         for message in self._came():
@@ -177,14 +180,21 @@ class WindowReader(hud_road.RoadReader):
       if not follows:
         self.codec = None
       if key:
+        if follows and self.kept:
+          self.between = len(self.kept)
         self.kept, self.done = [], 0
       elif not follows or self.kept is not None and len(self.kept) >= KEPT:
         self.kept = None
       if self.kept is not None:
         self.kept.append(((bytes(road.header) if key else b'') + bytes(road.data), index.frameId, index.timestampEof / 1e9, arrived))
 
+  def _whole_is_sooner(self):
+    """Whether it is quicker to wait for the next whole picture than to go through all since the last one while more come"""
+    waiting = len(self.kept)
+    return waiting * self.cost > (self.between - waiting) * (EVERY - self.cost)
+
   def _show(self, side, area):
-    """What came since the last time, as fast as it goes, but only the newest is told: at first that is up to 1.5 s of them"""
+    """What came since the last time, as fast as it goes, but only the newest is told: at first that may be a second of them"""
     if side is None:
       self.codec, self.done, self.light = None, 0, None
       return
@@ -192,9 +202,12 @@ class WindowReader(hud_road.RoadReader):
     if not self.kept or self.done >= len(self.kept):
       return
     if self.codec is None:
+      if len(self.kept) > 1 and self._whole_is_sooner():
+        return
       self.codec, self.done = av.CodecContext.create('hevc', 'r'), 0
-      self.codec.thread_count = 1
-    newest = None
+      self.codec.thread_count = 1  # with more PyAV can hang for good
+      self.codec.options = {'skip_loop_filter': 'all'}  # a fifth less work, and nothing of it is seen in so small a picture
+    newest, began, before = None, time.monotonic(), self.done
     while self.done < len(self.kept):
       data, frame, t, arrived = self.kept[self.done]
       self.done += 1
@@ -204,6 +217,8 @@ class WindowReader(hud_road.RoadReader):
         if picture.is_corrupt:
           raise ValueError('Damaged')
         newest = picture, t, arrived
+    count = self.done - before
+    self.cost += ((time.monotonic() - began) / count - self.cost) * min(1., count / 10)
     if newest is not None:
       self._tell(side, area, *newest)
 

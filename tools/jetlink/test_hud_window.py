@@ -1,5 +1,6 @@
 """The window view's pictures: from the comma's setting, over the cable, to the part of the driver camera's picture the panel draws."""
 from io import BytesIO
+import math
 import os
 from pathlib import Path
 import socket
@@ -187,6 +188,17 @@ def test_the_window_is_there_as_soon_as_the_signal_is(panel):
   assert window.side == 'right' and min(abs(luma(window).mean() - (60 + 4 * n)) for n in (7, 8, 9)) < 3
   panel.video.look(None)
   assert panel.video.latest() is None
+
+
+@pytest.mark.parametrize('cost, between, waiting, whole', [(.015, 20, 5, False), (.015, 20, 13, False), (.015, 20, 15, True),    # a comma 4
+                                                           (.04, 30, 3, False), (.04, 30, 10, True), (.06, 30, 2, True)])  # a comma 3X
+def test_many_that_wait_are_left_out_when_the_next_whole_one_comes_first(cost, between, waiting, whole):
+  """While they are decoded more come: with a comma 3X's pictures the window came one to two and a half seconds after the signal"""
+  reader = H.WindowReader.__new__(H.WindowReader)
+  reader.cost, reader.between, reader.kept = cost, between, [None] * waiting
+  assert reader._whole_is_sooner() is whole
+  catching_up = math.inf if cost >= H.EVERY else waiting * cost / (1 - cost / H.EVERY)
+  assert whole is (catching_up > (between - waiting) * H.EVERY)
 
 
 def test_the_area_that_was_set_is_the_one_shown(panel):
