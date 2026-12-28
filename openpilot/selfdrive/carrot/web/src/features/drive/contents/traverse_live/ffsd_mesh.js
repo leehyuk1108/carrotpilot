@@ -1,4 +1,4 @@
-// Vehicles as meshes for FFSD mode's 3D road: reads assets/pretty/*_mesh.bin (tools/gen_clay_mesh.py, tools/gen_ego_mesh.py).
+// Vehicles as meshes for FFSD mode's 3D road: reads assets/pretty/*_mesh.bin (tools/gen_clay_mesh.py, tools/gen_ego_traverse.py, tools/gen_ego_bolt.py).
 // 'HLM1', uint32 header length, JSON header, data; x ahead, y left, z up in steps of `unit`, from the middle of the car on the road.
 
 const ROLL_MOST = 0.42, QUICK_MPS = [2.5, 8];      // rad a picture: with more the spokes would seem to turn back

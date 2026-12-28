@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The user's 2023 Traverse Redline as a light 3D model for the FFSD views, from the detailed one that was made for it
-(Traverse-Redline-2023.glb and .blend, 1,420,902 triangles, not in the repository).
+(Traverse-Redline-2023.glb and .blend, 1,420,902 triangles, not in the repository). Its surfaces came out uneven, so gen_ego_traverse.py
+makes the Traverse now, into the same files: this is kept for how it was done.
 
   python3 openpilot/selfdrive/carrot/web/tools/gen_ego_mesh.py <folder with both files> <python that has bpy 4.3>
 (needs numpy, cv2 and clang++; two minutes)

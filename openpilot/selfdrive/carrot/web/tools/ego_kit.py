@@ -1,13 +1,17 @@
-"""What gen_ego_traverse.py and gen_ego_bolt.py have in common: cameras like those of photographs, moving a mesh until it lies where
-they have it, painting onto it, wheels that can turn, and the file. x ahead, y left, z up, metres, from the ground under the middle.
-(needs numpy, scipy and Pillow)"""
+"""What gen_ego_traverse.py and gen_ego_bolt.py have in common: cameras like those of photographs, painting, wheels that can turn, and the
+file. x ahead, y left, z up, metres, from the ground under the middle. (needs numpy, scipy, Pillow and clang++)
+
+ego_x_mesh.bin: 'HLM1', the length of the header (uint32), the header (JSON: unit, length, width, height, skin, glow, quick, stamp, parts)
+and the data that the header points into. A part has a lamp (None: the whole car, or a wheel) and pos (int16 x4, times unit), nrm (int8 x4
+/ 127), uv (uint16 x2 / 65535, from the pictures' top left), shine (uint8 / 255) and idx (uint16 x3 per triangle).
+ego_x_skin.jpg: its colours, light and shade included. ego_x_glow.png: what its lamps add; a part with a lamp is the triangles where it is."""
 import hashlib
 import json
 
 import numpy as np
+import ego_shape
 from PIL import Image, ImageDraw
 from scipy import ndimage
-from scipy.interpolate import RBFInterpolator
 
 UNIT = .0001
 
@@ -32,131 +36,6 @@ class Camera:
     d = np.asarray(p, float) - self.eye
     z = d @ self.ahead
     return np.stack([self.c[0] + self.f * (d @ self.right) / z, self.c[1] - self.f * (d @ self.up) / z], -1), z
-
-
-def inside(q):
-  """The pixels in a triangle: columns, rows and the share of each corner."""
-  (x0, y0), (x1, y1) = np.floor(q.min(0)).astype(int), np.ceil(q.max(0)).astype(int) + 1
-  x, y = (a.ravel() for a in np.meshgrid(np.arange(x0, x1), np.arange(y0, y1)))
-  (ax, ay), (bx, by), (cx, cy) = q
-  area = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay)
-  if abs(area) < 1e-9:
-    return x[:0], y[:0], np.zeros((3, 0))
-  b = ((x - ax) * (cy - ay) - (cx - ax) * (y - ay)) / area
-  c = ((bx - ax) * (y - ay) - (x - ax) * (by - ay)) / area
-  share = np.stack([1. - b - c, b, c])
-  on = (share > -1e-6).all(0)
-  return x[on], y[on], share[:, on]
-
-
-def places(camera, v, f, box, k=2.):
-  """The place on the car behind each k-th pixel of box (x0, y0, x1, y1), NaN: none; and its distance."""
-  q, depth = camera(v)
-  q = (q - box[:2]) / k
-  w, h = int((box[2] - box[0]) / k), int((box[3] - box[1]) / k)
-  near, where = np.full((h, w), np.inf), np.full((h, w, 3), np.nan)
-  for t in f:
-    if depth[t].min() < .2 or q[t].max() < 0:
-      continue
-    x, y, share = inside(q[t])
-    on = (x >= 0) & (y >= 0) & (x < w) & (y < h)
-    x, y, share = x[on], y[on], share[:, on]
-    z = share.T @ depth[t]
-    first = z < near[y, x]
-    near[y[first], x[first]], where[y[first], x[first]] = z[first], share[:, first].T @ v[t]
-  return where, near
-
-
-def shifts(camera, v, f, pairs, box, reach=24.):
-  """For pairs (there, here) of pixels, the photograph's and the model's: places on the model and how they have to move across the view."""
-  k = 2.
-  where, _ = places(camera, v, f, box, k)
-  known = np.argwhere(np.isfinite(where[..., 0]))
-  at, by = [], []
-  for (u, w), (a, b) in pairs:
-    row = np.array([(b - box[1]) / k, (a - box[0]) / k])
-    d = np.linalg.norm(known - row, axis=1)
-    i = d.argmin()
-    if d[i] * k > reach:
-      raise ValueError(f'nothing at {a}, {b}: {d[i] * k:.0f} px')
-    p = where[tuple(known[i])]
-    z = (p - camera.eye) @ camera.ahead
-    at.append(p)
-    by.append(((u - a) * camera.right - (w - b) * camera.up / np.dot(camera.up, (0, 0, 1))**2) * z / camera.f)
-  return np.array(at), np.array(by)
-
-
-def field(at, by, weights, smoothing=1.5e-3):
-  """One number for each place, from those at `at`; the same on both sides of the car."""
-  k = np.array(weights)
-  p = np.concatenate([at, at * (1, -1, 1)]) * k
-  p, first = np.unique(np.round(p, 3), axis=0, return_index=True)
-  return RBFInterpolator(p, np.concatenate([by, by])[first], kernel='linear', smoothing=smoothing), k
-
-
-def hidden(v, f, back):
-  """Triangles that nobody sees: once the car is moved they would come through what lies over them."""
-  out, step = np.ones(len(f), bool), .006
-  views = [(y, d) for y in ((-80, -40, 0, 40, 80) if back else (100, 140, 180, 220, 260)) for d in (4, 40)] + [(0, 85)]
-  for yaw, down in views:
-    y, d = np.radians(yaw), np.radians(down)
-    ahead = np.array([np.cos(y) * np.cos(d), np.sin(y) * np.cos(d), -np.sin(d)])
-    side = np.array([np.sin(y), -np.cos(y), 0.])
-    q, deep = np.stack([v @ side, v @ np.cross(side, ahead)], 1), v @ ahead
-    q = (q - q.min(0)) / step + 2.
-    first = np.full(tuple(np.ceil(q.max(0)).astype(int)[::-1] + 3), np.inf)
-    spots = []
-    for t in f:
-      x, y, share = inside(q[t])
-      if not len(x):
-        (x, y), share = np.round(q[t].mean(0)).astype(int)[:, None], np.full((3, 1), 1 / 3)
-      z = share.T @ deep[t]
-      first[y, x] = np.minimum(first[y, x], z)
-      spots.append((x, y, z))
-    out &= np.array([not (z < first[y, x] + .004).any() for x, y, z in spots])
-  return out
-
-
-def facing(v, f):
-  """The triangles, each with its corners in the order that has its front outside: as most of those who see it have it."""
-  votes, step = np.zeros(len(f)), .008
-  for yaw, down in [(y, 12) for y in range(0, 360, 45)] + [(0, 50), (180, 50), (0, 88)]:
-    y, d = np.radians(yaw), np.radians(down)
-    ahead = np.array([np.cos(y) * np.cos(d), np.sin(y) * np.cos(d), -np.sin(d)])
-    side = np.array([np.sin(y), -np.cos(y), 0.])
-    q, deep = np.stack([v @ side, v @ np.cross(side, ahead)], 1), v @ ahead
-    q = (q - q.min(0)) / step + 2.
-    first, spots = np.full(tuple(np.ceil(q.max(0)).astype(int)[::-1] + 3), np.inf), []
-    for t in f:
-      x, y, share = inside(q[t])
-      z = share.T @ deep[t]
-      first[y, x] = np.minimum(first[y, x], z)
-      spots.append((x, y, z))
-    away = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]]) @ ahead
-    votes -= np.sign(away) * [(z < first[y, x] + .004).sum() for x, y, z in spots]
-  return np.where((votes < 0)[:, None], f[:, ::-1], f)
-
-
-def normals(v, f):
-  _, same = np.unique(np.round(v, 4), axis=0, return_inverse=True)
-  same = same.ravel()
-  across = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
-  n = np.zeros((same.max() + 1, 3))
-  for k in range(3):
-    np.add.at(n, same[f[:, k]], across)
-  return (n / np.maximum(np.linalg.norm(n, axis=1), 1e-12)[:, None])[same]
-
-
-def read(path):
-  """(header, corners, places in the pictures 0..1, shine, triangles) of the whole car."""
-  raw = path.read_bytes()
-  size = int(np.frombuffer(raw, '<u4', 1, 4)[0])
-  head, data = json.loads(raw[8:8 + size]), raw[8 + size:]
-  part = next(p for p in head['parts'] if p['lamp'] is None)
-  n = part['vertices']
-  return (head, np.frombuffer(data, '<i2', 4 * n, part['pos']).reshape(-1, 4)[:, :3] * head['unit'],
-          np.frombuffer(data, '<u2', 2 * n, part['uv']).reshape(-1, 2) / 65535., np.frombuffer(data, np.uint8, n, part['shine']) / 255.,
-          np.frombuffer(data, '<u2', 3 * part['triangles'], part['idx']).reshape(-1, 3).astype(int))
 
 
 def write(path, head, parts):
@@ -250,32 +129,9 @@ def wheel(hub, radius, rim, width, patch, tread, steps=36):
       f.append(np.concatenate([np.stack([a, a + 1, b + 1], 1), np.stack([a, b + 1, b], 1)]))
   add(outer, True)
   add(across, False)
-  return np.concatenate(v), np.concatenate(n), np.concatenate(uv), np.concatenate(f)
-
-
-def liner(hubs, y, radius, low):
-  """Dark discs behind the wheels: one does not see through the car there."""
-  v, n, f = [], [], []
-  turn = np.linspace(0, 2 * np.pi, 25)[:-1]
-  for x, z in hubs:
-    for side in (-1, 1):
-      first = sum(len(a) for a in v)
-      ring = np.stack([x + radius * np.cos(turn), np.full(24, side * y), np.maximum(z + radius * np.sin(turn), low)], 1)
-      v.append(np.concatenate([[(x, side * y, z)], ring]))
-      n.append(np.tile((0., side, 0.), (25, 1)))
-      f.append(first + np.stack([np.zeros(24, int), 1 + np.arange(24), 1 + (np.arange(24) + 1) % 24], 1))
-  return np.concatenate(v), np.concatenate(n), np.concatenate(f)
-
-
-def free_square(taken, w, h, step=4):
-  """The upper left corner of w x h pixels that nothing uses."""
-  sums = np.pad(taken.astype(np.int64).cumsum(0).cumsum(1), ((1, 0), (1, 0)))
-  y, x = np.arange(0, taken.shape[0] - h, step), np.arange(0, taken.shape[1] - w, step)
-  used = sums[np.ix_(y + h, x + w)] - sums[np.ix_(y, x + w)] - sums[np.ix_(y + h, x)] + sums[np.ix_(y, x)]
-  found = np.argwhere(used == 0)
-  if not len(found):
-    raise ValueError(f'no room for {w} x {h}, the best has {used.min()} px in use')
-  return int(x[found[0, 1]]), int(y[found[0, 0]])
+  v, f = np.concatenate(v), np.concatenate(f)
+  f = f[np.linalg.norm(np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]]), axis=1) > 1e-9]      # but for those without a face, at the axle
+  return v, np.concatenate(n), np.concatenate(uv), f if side > 0 else f[:, ::-1]      # all are seen from outside: the web draws no others
 
 
 def spun(picture):
@@ -290,23 +146,21 @@ def spun(picture):
   return .88 * mean + .12 * picture
 
 
-def wheels_on(skin, taken, keep, face, tread):
-  """Puts the wheels' picture where the skin has room, and a smaller one of them turning fast. Returns the boxes (0..1) of the face and
-  the tread, and how to go from a place in the first to that in the second: (scale, dx, dy)."""
+def wheels_in(skin, known, corner, face, tread):
+  """Puts the wheels' picture at that corner of the skin, and right of it a smaller one of them turning fast. Returns the boxes (0..1) of the
+  face and the tread, and how to go from a place in the first to that in the second: (scale, dx, dy)."""
   size, w, h = len(skin), len(face), len(face) + 6 + len(tread)
   sheets = []
   for a, b in ((face, tread), (spun(face), np.broadcast_to(tread.mean(1, keepdims=True), tread.shape))):
     sheet = np.full((h + 8, w + 8, 3), .12)
     sheet[4:4 + w, 4:4 + w], sheet[h + 4 - len(b):h + 4, 4:4 + w] = a, b
     sheets.append(sheet)
-  small = np.asarray(Image.fromarray(np.uint8(sheets[1] * 255)).resize(((w + 8) // 2, (h + 8) // 2), Image.Resampling.BOX)).astype(float) / 255.
-  at = []
-  for sheet in (sheets[0], small):
-    x, y = free_square(taken, sheet.shape[1], sheet.shape[0], 2)
-    box = slice(y, y + sheet.shape[0]), slice(x, x + sheet.shape[1])
-    skin[box], taken[box], keep[box] = sheet, True, True
-    at.append((x, y))
-  (x, y), (qx, qy) = at
+  sheets[1] = np.asarray(Image.fromarray(np.uint8(sheets[1] * 255)).resize(((w + 8) // 2, (h + 8) // 2), Image.Resampling.BOX)).astype(float) / 255.
+  x, y = corner
+  qx, qy = x + w + 12, y
+  for sheet, (a, b) in zip(sheets, ((x, y), (qx, qy)), strict=True):
+    box = slice(b, b + sheet.shape[0]), slice(a, a + sheet.shape[1])
+    skin[box], known[box] = sheet, True
   spots = np.array([[x + 4, y + 4, x + 4 + w, y + 4 + w], [x + 5, y + h + 5 - len(tread), x + 3 + w, y + h + 3]]) / size
   return spots, [.5, (qx - x / 2) / size, (qy - y / 2) / size]
 
@@ -332,3 +186,126 @@ def around(skin, known, wide):
   _, (r, c) = ndimage.distance_transform_edt(~known, return_indices=True)
   rim = ~known & ndimage.binary_dilation(known, iterations=wide)
   skin[rim] = skin[r[rim], c[rim]]
+
+
+def full(half, middle):
+  """Both sides of what is drawn up to the middle."""
+  half = [p for p in half if p[0] < middle]
+  return half + [(2 * middle - x, y) for x, y in half[::-1]]
+
+
+def mirrored(shapes, middle):
+  return shapes + [(kind, [(2 * middle - x, y) for x, y in p], *more) for kind, p, *more in shapes]
+
+
+def bowtie(x, y, w, h, colour):
+  p = [(-.42, -.22), (-.17, -.22), (-.15, -.5), (.17, -.5), (.15, -.22), (.5, -.22), (.42, .22), (.17, .22), (.15, .5), (-.17, .5), (-.15, .22), (-.5, .22)]
+  return ('poly', [(x + a * w, y + b * h) for a, b in p], colour)
+
+
+def sample(sheet, x, y):
+  return np.stack([ndimage.map_coordinates(sheet[..., i], [y, x], order=1, mode='nearest') for i in range(sheet.shape[-1])], -1)
+
+
+def tread_picture(w, h):
+  shapes = [('poly', [(0, 0), (w, 0), (w, h), (0, h)], (33, 34, 37))]
+  shapes += [('line', [(x, 0), (x + 5, h * .28)], (17, 18, 20), 2.5) for x in range(0, w, 11)] + [('line', [(x, h), (x + 5, h * .72)], (17, 18, 20),
+    2.5) for x in range(5, w, 11)]
+  shapes += [('line', [(0, h * y), (w, h * y)], (14, 15, 17), h * .06) for y in (.30, .50, .70)]
+  return np.asarray(drawing((w, h), 4, shapes).convert('RGB')).astype(float) / 255.
+
+
+NIGHT = .86                                       # what the clusters draw the skin with: what is painted on shall look as it is drawn
+WHEEL_PX, TREAD_PX = 330, 26                      # how large the wheels' picture is in the skin
+
+
+def white(n, sky):
+  """White paint: what it mirrors of a bright sky, a dark horizon and the ground. sky: how much of it is free"""
+  up = np.interp(n[:, 2], [-1., -.5, -.22, -.06, .03, .16, .35, .6, .85, 1.], [104., 126., 143., 156., 164., 184., 197., 211., 226., 231.])
+  up += 14. * soft(np.abs(n[:, 0]), .3, .8) * (1. - soft(n[:, 2], .1, .55))
+  up *= .42 + .58 * sky**.8
+  return np.clip(up[:, None] + (-6., 0., 8.), 0., 255.) / 255.
+
+
+class Skin:
+  """The colours (0..1), the light of the lamps and the shine of some places, painted over and over."""
+
+  def __init__(self, colour, sky):
+    self.colour, self.sky, self.glow, self.shine = colour, sky, np.zeros_like(colour), np.full(len(colour), .42)
+
+  def lay(self, colour, much, shine=.12, shaded=True):
+    """much: 0..1. shaded: it is as it is drawn in the open; else as the paint is."""
+    much = np.clip(np.broadcast_to(np.asarray(much, float), len(self.sky)), 0., 1.)
+    colour = np.asarray(colour) * ((.5 + .5 * self.sky)[:, None] / NIGHT if shaded else 1.)
+    self.colour += (colour - self.colour) * much[:, None]
+    self.shine = np.where(much > .5, shine, self.shine)
+
+  def blend(self, layers, shine=.12, shaded=True):
+    """Several (colour, much) that take turns where their edges meet: together at most 1."""
+    much = np.sum([m for _, m in layers], 0)
+    self.lay(np.sum([c * m[:, None] for c, m in layers], 0) / np.maximum(much, 1e-6)[:, None], much, shine, shaded)
+
+  def light(self, glow):
+    self.glow = np.maximum(self.glow, glow)
+
+  def pictures(self, p, views, shine):
+    """views: (what gives the pixels of places, (what is drawn there, what its lamps add, (its left, its top, pixels per pixel)), how much)"""
+    layers, light = [], np.zeros((len(p), 3))
+    for camera, (sheet, lit, (x0, y0, k)), much in views:
+      here, layer, alpha = np.flatnonzero(much > 0.), np.zeros((len(p), 3)), np.zeros(len(p))
+      x, y = ((camera(p[here])[0] - (x0, y0)) / k).T
+      c = sample(sheet, x, y)
+      layer[here], alpha[here] = c[:, :3], c[:, 3] * much[here]
+      layers.append((layer, alpha))
+      light[here] = np.maximum(light[here], sample(lit, x, y) * much[here, None])
+    self.blend(layers, shine)
+    self.light(light)
+
+
+def model(out, name, shape, box, paint, sizes, wheels, wheel_picture, lamps, size=2048, h=.0125, off=.0008):
+  """Writes ego_<name>_mesh.bin, _skin.jpg and _glow.png. paint(places, facing, sky) returns a Skin, lamps(x, y, z) which triangles are whose
+  if they are lit."""
+  hubs, wheel_y, hub_z, radius, rim, width = wheels
+  v, f = ego_shape.surface(shape, box, h)
+  many = len(f)
+  v, f = ego_shape.fewer(v, f, off)
+  v[:, 1] = np.where(v[:, 1] < .003, 0., v[:, 1])
+  v, f = ego_shape.whole(v, f)
+  n = ego_shape.gradient(shape, v)
+  n /= np.maximum(np.linalg.norm(n, axis=1), 1e-9)[:, None]
+  print(f'{2 * many} -> {len(f)} triangles')
+  # what is black all over needs no picture: under the car and in its wheel houses
+  middle, facing = v[f].mean(1), n[f].mean(1)
+  hub = np.min([np.hypot(middle[:, 0] - x, middle[:, 2] - hub_z) for x in hubs], 0)
+  bare = (hub < radius + .12) & (np.abs(middle[:, 1]) < wheel_y - .10) | (facing[:, 2] < -.75) & (middle[:, 2] < .45)
+  shown = f[~bare]
+  face, tread = wheel_picture(WHEEL_PX), tread_picture(WHEEL_PX, TREAD_PX)
+  w, tall = WHEEL_PX + 8, WHEEL_PX + 6 + TREAD_PX + 8
+  corners, spots, tris, (bx, by) = ego_shape.atlas(v, shown, n, size, np.array([1.05, 1.35, 1., 1., .85, .5]), (w + w // 2 + 4, tall))
+  y, x, p, _ = ego_shape.texels(v, spots, tris, corners, size)
+  p, facing, sky = ego_shape.shaded(shape, p)
+  painted = paint(p, facing, sky)
+  skin, glow, known, shine = np.zeros((size, size, 3)), np.zeros((size, size, 3)), np.zeros((size, size), bool), np.zeros((size, size))
+  skin[y, x], glow[y, x], known[y, x], shine[y, x] = painted.colour, painted.glow, True, painted.shine
+  places, quick = wheels_in(skin, known, (bx, by), face, tread)
+  for picture in (skin, glow):
+    around(picture, known, 6)
+  black = np.array([bx + w + 6, by + tall // 2 + 12])
+  skin[black[1] - 4:black[1] + 5, black[0] - 4:black[0] + 5] = .035
+  picture, lamp = out / f'ego_{name}_skin.jpg', out / f'ego_{name}_glow.png'
+  Image.fromarray(np.uint8(np.round(np.clip(skin, 0, 1) * 255))).save(picture, quality=91, subsampling=0, optimize=True)
+  Image.fromarray(np.uint8(np.round(np.clip(glow, 0, 1) * 255))).save(lamp, optimize=True)
+
+  at = np.clip(spots.astype(int), 0, size - 1)
+  rest, index = np.unique(f[bare], return_inverse=True)
+  body = {'v': np.concatenate([v[corners], v[rest]]), 'n': np.concatenate([n[corners], n[rest]]),
+          'uv': np.concatenate([spots, np.tile(black + .5, (len(rest), 1))]) / size, 'shine': np.concatenate([shine[at[:, 1], at[:, 0]], np.zeros(len(rest))])}
+  parts = [{**body, 'name': 'body', 'f': np.concatenate([tris, index.reshape(-1, 3) + len(corners)])}]
+  steps = np.array([(a, b, 8 - a - b) for a in range(9) for b in range(9 - a)]) / 8
+  at = np.clip(np.einsum('kc,tcd->tkd', steps, spots[tris]).astype(int), 0, size - 1)
+  lit = glow.max(2)[at[..., 1], at[..., 0]].max(1) > .03
+  for lamp_name, mine in lamps(*v[shown].mean(1).T).items():
+    parts.append({**body, 'name': lamp_name, 'lamp': lamp_name, 'shine': np.zeros(len(body['v'])), 'f': tris[lit & mine]})      # only its own light
+  parts += wheel_parts(hubs, wheel_y, hub_z, radius, rim, width, places)
+  listed = write(out / f'ego_{name}_mesh.bin', {**sizes, 'skin': picture.name, 'glow': lamp.name, 'quick': quick, 'stamp': stamp(picture, lamp)}, parts)
+  print({p['name']: p['triangles'] for p in listed}, *((q.name, q.stat().st_size) for q in sorted(out.glob(f'ego_{name}_[msg]*'))))

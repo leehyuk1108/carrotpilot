@@ -1,138 +1,146 @@
 #!/usr/bin/env python3
-"""Makes our Traverse's model as the real 2023 Redline is, and its wheels able to turn. Run it once on what gen_ego_mesh.py has written:
+"""Makes our Traverse, a 2023 Redline, as a light 3D model: smooth surfaces through what was measured on photographs of the real one.
 
-  python3 openpilot/selfdrive/carrot/web/tools/gen_ego_traverse.py <picture.png>
-(needs numpy, scipy and Pillow; half a minute. The picture is the user's own of its back, 2000 x 2000, as gen_layout2_ego_sprite.py has it.)
+  python3 openpilot/selfdrive/carrot/web/tools/gen_ego_traverse.py
+(needs numpy, scipy, Pillow and clang++; under a minute)
 
-Points of the car were read off photographs of it from the side, from behind and from ahead (press photographs of a 2022 RS and a High
-Country, whose bodies are the same; none of them is in here), and where the model has them in the same view. With the wheelbase, the
-length, the height and the width of the car (3.073, 5.23, 1.78 and 2.00 m) the views are known to 1 to 3 cm.
+Where its lines run was read off photographs of it from the side, from behind, from ahead and from three corners (press photographs of a
+2022 RS and a High Country, whose bodies are the same, and the maker's pictures of a Redline; none of them is in here). With the wheelbase,
+the length, the height and the width of the car (3.073, 5.23, 1.78 and 2.00 m) the views are known to 1 to 2 cm. Its back is drawn as the
+clusters have always shown it (ego_traverse.png).
 """
-import sys
 from pathlib import Path
 
+import ego_shape
 import numpy as np
-from ego_kit import Camera, around, drawing, field, hidden, inside, liner, normals, read, shifts, smooth, soft, stamp, wheel_parts, wheels_on, write
-from PIL import Image, ImageFont, ImageDraw
-from scipy import ndimage
-from scipy.interpolate import RBFInterpolator
+from ego_kit import Camera, Skin, bowtie, drawing, full, mirrored, model, sample, smooth, soft, white
+from ego_shape import ball, both, curve, either, gradient, inside_of, step
+from PIL import Image, ImageDraw, ImageFont
 
 OUT = Path(__file__).resolve().parent.parent / 'assets/pretty'
 SIDE = Camera((.0585, 13.27, 1.446), -90, 0, 3802., 950, 633)           # 1900 px wide
 REAR = Camera((-6.97, 0, 1.71), 0, 8.46, 4530., 1505, 1000)             # 3000 px wide
 FRONT = Camera((7.47, 0, 1.43), 180, 4.44, 4760., 1497, 1000)
-HUBS, HUBS_WERE, HUB_Z = (1.595, -1.478), (1.627, -1.446), .39
-# (where the photograph has it), (where the model had it)
-SIDE_PAIRS = [
-  ((400, 724), (400, 711)), ((300, 747), (300, 739)), ((500, 711), (500, 701)), ((246, 770), (246, 762)), ((583, 698), (574, 691)),
-  ((700, 627), (690, 630)), ((832, 570), (840, 567)), ((1000, 552), (1000, 558)), ((1610, 576), (1637, 581)), ((1658, 677), (1657, 684)),
-  ((1692, 710), (1716, 714)), ((1692, 746), (1718, 763)), ((1550, 704), (1558, 714)), ((1640, 750), (1634, 763)), ((1698, 800), (1717, 832)),
-  ((1688, 860), (1719, 889)), ((1600, 898), (1592, 926)), ((1705, 908), (1731, 918)), ((1690, 950), (1724, 980)), ((1565, 975), (1562, 997)),
-  ((375, 768), (371, 757)), ((300, 806), (300, 796)), ((288, 864), (263, 854)), ((288, 944), (262, 934)), ((213, 900), (216, 905)),
-  ((242, 992), (247, 993)), ((345, 857), (331, 848)), ((632, 800), (625, 800)), ((630, 930), (625, 935)), ((975, 800), (967, 800)), ((978, 702), (975, 705)),
-  ((975, 915), (967, 918)), ((1327, 760), (1315, 760)), ((1232, 569), (1232, 572)), ((1290, 650), (1289, 656)), ((1200, 692), (1212, 695)),
-  ((1325, 571), (1323, 574)), ((1440, 673), (1449, 681)), ((918, 747), (908, 742)), ((1267, 733), (1256, 732)), ((475, 801), (465, 798)),
-  ((1425, 789), (1415, 799)), ((975, 552), (957, 555)), ((1513, 555), (1527, 557)), ((1200, 536), (1200, 532)), ((1475, 737), (1468, 740)),
-  ((707, 694), (690, 690)), ((332, 900), (326, 900)), ((620, 900), (618, 900)), ((1283, 900), (1262, 905)), ((1570, 890), (1566, 900))]
-REAR_PAIRS = [
-  ((945, 384), (882, 414)), ((1500, 387), (1500, 409)), ((1200, 390), (1200, 414)), ((960, 336), (902, 377)), ((1500, 293), (1500, 313)),
-  ((1003, 335), (1005, 338)), ((1062, 270), (1068, 262)), ((782, 714), (750, 741)), ((1500, 739), (1500, 742)), ((1000, 732), (1000, 745)), ((872, 560),
-  (822, 560)),
-  ((1500, 838), (1500, 857)), ((1500, 903), (1500, 952)), ((1135, 838), (1097, 860)), ((1080, 903), (1050, 953)), ((960, 955), (885, 1008)),
-  ((735, 800), (700, 802)), ((705, 945), (690, 1000)), ((825, 815), (762, 835)), ((820, 958), (751, 1012)), ((805, 1150), (752, 1190)), ((805, 1290), (753,
-  1393)),
-  ((1500, 1353), (1500, 1444)), ((845, 1331), (780, 1412)), ((1165, 905), (1120, 955)), ((1065, 1080), (1005, 1185)), ((1200, 1120), (1200, 1190)),
-  ((1500, 1197), (1500, 1254)), ((740, 1296), (722, 1409)), ((690, 1338), (672, 1440)), ((775, 1395), (755, 1498)), ((1500, 1420), (1500, 1522)),
-  ((925, 1490), (832, 1606)), ((1105, 1506), (1045, 1629)), ((925, 1612), (848, 1735)), ((1000, 1552), (900, 1666)), ((1125, 1552), (1045, 1672)),
-  ((1125, 1612), (1055, 1745)), ((1500, 1650), (1500, 1728))]
-FRONT_PAIRS = [
-  ((1025, 488), (1036, 480)), ((1500, 487), (1500, 457)), ((880, 795), (858, 807)), ((1500, 817), (1500, 772)), ((1200, 812), (1200, 776)),
-  ((810, 1040), (806, 1019)), ((735, 1005), (722, 1003)), ((975, 1092), (962, 1030)), ((690, 1125), (692, 1104)), ((915, 1165), (864, 1130)),
-  ((1500, 1107), (1500, 1029)), ((1500, 1215), (1500, 1150)), ((925, 1175), (874, 1152)), ((1050, 1420), (1015, 1408)), ((1500, 1458), (1500, 1438)),
-  ((700, 1291), (690, 1286)), ((848, 1405), (843, 1405)), ((800, 1491), (800, 1514)), ((700, 1491), (693, 1508)), ((1000, 1506), (985, 1507)),
-  ((1500, 1530), (1500, 1512)), ((1500, 1743), (1500, 1757)), ((930, 1567), (930, 1577)), ((790, 700), (790, 688)), ((705, 757), (700, 754))]
-STILL = np.array([(x, .97, z) for x in (-1., 0., 1.) for z in (.4, .7, 1.0)])      # the doors are as wide as they are
+HUBS, HUB_Z, RADIUS, RIM = (1.595, -1.478), .39, .390, .262             # 255/55 R20
+BOX = (-2.75, 0, .12), (2.8, 1.25, 1.9)
+
+# --- its lines, metres ---------------------------------------------------------------------------------------------------
+# seen from the side, down its middle: the bonnet (and, under the windows, what goes on from it), the windscreen and the roof
+BONNET = curve([(-2.6, 1.34), (-1.6, 1.345), (-.8, 1.335), (0, 1.305), (.5, 1.275), (1.0, 1.25), (1.34, 1.218), (1.63, 1.176), (1.98, 1.126), (2.33, 1.044),
+                (2.47, .992), (2.535, .945), (2.58, .885), (2.62, .80)], .03)
+ROOF = curve([(-2.4, 1.655), (-2.2, 1.683), (-2.0, 1.704), (-1.5, 1.729), (-.8, 1.739), (-.1, 1.730), (.233, 1.708), (.47, 1.664), (.739, 1.566),
+              (.931, 1.463), (1.339, 1.217), (1.5, 1.115)], .05)
+# how far ahead its nose is at a height, how far back its tail; and how much less towards the sides
+NOSE = curve([(.10, 2.40), (.18, 2.54), (.25, 2.615), (.44, 2.638), (.56, 2.628), (.70, 2.590), (.80, 2.566), (.88, 2.546), (.95, 2.520), (1.05, 2.46)], .012)
+TAIL = curve([(.20, 2.30), (.28, 2.44), (.36, 2.54), (.444, 2.583), (.60, 2.587), (.645, 2.568), (.68, 2.536), (.80, 2.550), (.88, 2.555), (.96, 2.538),
+              (1.04, 2.528), (1.16, 2.528), (1.215, 2.510), (1.27, 2.458), (1.31, 2.412), (1.45, 2.322), (1.6, 2.222), (1.72, 2.140)], .010)
+NOSE_SIDE = curve([(0, 0), (.2, .006), (.4, .034), (.6, .098), (.75, .185), (.85, .28), (.95, .42)], .02)
+TAIL_SIDE = curve([(0, 0), (.3, .012), (.6, .055), (.75, .108), (.85, .165), (.95, .25)], .02)
+# half its width; the line along its shoulder; and how much less that is above that line and near the ground
+WIDTH = curve([(-2.6, .76), (-2.45, .80), (-2.2, .872), (-1.9, .930), (-1.48, .968), (-1, .960), (0, .953), (1.0, .955), (1.6, .965), (1.9, .945),
+               (2.2, .888), (2.4, .83), (2.64, .75)], .06)
+SHOULDER = curve([(-2.4, 1.22), (-1.9, 1.215), (-1.14, 1.19), (-.02, 1.157), (1.1, 1.095), (1.85, 1.033), (2.3, .99)], .06)
+ABOVE = curve([(-.6, .016), (-.40, .004), (-.20, .0), (-.02, .004), (0, .007), (.03, .019), (.07, .040), (.12, .066), (.2, .10), (.35, .17)], .006)
+BELOW = curve([(.15, .12), (.22, .045), (.27, .012), (.34, .004), (.42, .006), (.475, .018), (.55, .013), (.72, 0), (2, 0)], .012)
+# half the width of its cabin, 1.20 m and 1.64 m up
+CABIN_LOW = curve([(-2.4, .765), (-2.0, .828), (-1.5, .868), (-.8, .892), (0, .896), (.5, .892), (1.0, .872), (1.5, .80)], .08)
+CABIN_HIGH = curve([(-2.4, .575), (-2.0, .630), (-1.5, .678), (-.8, .705), (0, .715), (.5, .705), (1.0, .66), (1.5, .60)], .08)
+# the wheel houses (front, rear), and the edge of the black lips around them: how far ahead, behind and above the hub
+HOUSES = ((.448, .440, .488), (.440, .446, .518)), ((.495, .498, .540), (.486, .490, .579))
+# in the front photograph: what lies deeper there
+GRILLE = [(1490, 1462), (1200, 1452), (1075, 1440), (1036, 1428), (1000, 1370), (960, 1275), (922, 1176), (915, 1166), (982, 1092), (1020, 1097), (1200,
+  1102),
+          (1490, 1109)]
+INTAKE = [(1490, 1704), (1130, 1692), (1094, 1656), (1104, 1636), (1490, 1640)]
 
 
-def shaped(v, f):
-  """The corners where the real car has them."""
-  v = v + (HUBS[0] - HUBS_WERE[0], 0, 0)
-  moved = v
-  for turn in range(3):                           # what one view moves is seen elsewhere in the next
-    at, by, of = [], [], []
-    for i, (camera, pairs, box) in enumerate(((SIDE, SIDE_PAIRS, (150, 480, 1800, 1120)), (REAR, REAR_PAIRS, (560, 200, 2450, 1800)), (FRONT, FRONT_PAIRS,
-      (560, 360, 2450, 1820)))):
-      a, b = shifts(camera, v, f, pairs, box)
-      at.append(a)
-      # that far it has come already
-      now, z = camera(a if turn == 0 else push(a))
-      want = np.array([p for p, _ in pairs], float)
-      off = want - now
-      by.append((off[:, :1] * camera.right - off[:, 1:] * camera.up / camera.up[2]**2) * z[:, None] / camera.f + (0 if turn == 0 else push(a) - a))
-      of.append(np.full(len(a), i))
-      print(('side', 'rear', 'front')[i], f'{np.abs(off).mean():.1f} px off, at most {np.abs(off).max():.0f}', end='; ')
-    print()
-    at, by, of = np.concatenate(at), np.concatenate(by), np.concatenate(of)
-    fields = [field(np.concatenate([at[m], more]), np.concatenate([by[m, k], np.zeros(len(more))]), w)
-              for k, m, w, more in ((0, of == 0, (1., .15, 1.), at[:0]), (1, of > 0, (.6, 1., 1.), STILL), (2, of >= 0, (1., .45, 1.), at[:0]))]
+def arch(x, z, sizes):
+  return ego_shape.arch(x, z, HUBS, HUB_Z, sizes)
 
-    def push(p, fields=fields):
-      d = np.stack([g(p * k) for g, k in fields], 1)
-      d[:, 1] *= soft(np.abs(p[:, 1]), 0., .12)
-      return p + d
-    moved = push(v)
-  return moved
+
+def lower(x, y, z, whole=True):
+  """All below its windows; whole: with what is let into its back."""
+  side = y - WIDTH(x) + ABOVE(z - SHOULDER(x)) + BELOW(z)
+  up = z - BONNET(x + (.10 + .10 * step(x, 1.6, 2.4)) * y * y) + (.125 - .050 * step(x, 1.3, 2.0)) * y * y
+  up = up - .016 * step(x, 1.15, 1.6) * (1. - step(y - .10 * (x - 1.3), .30, .44))      # its bonnet is higher in the middle
+  car = both(side, up, .030 + .035 * step(x, .9, 1.5) - .02 * step(x, 2.0, 2.5))
+  car = both(car, (x - NOSE(z) + NOSE_SIDE(y)) * .97, .07)
+  hollow = whole * .034 * step(z, .80, .90) * (1. - step(z, 1.092, 1.112)) * (1. - step(y, .38 + .12 * (z - .8),
+    .47 + .12 * (z - .8)))      # for its number plate
+  car = both(car, -x - TAIL(z) + TAIL_SIDE(y) + hollow, .085)
+  ground = np.interp(x, [-2.5, -1.9, -1., 1.2, 2.2], [.335, .275, .235, .235, .20]) + .25 * np.maximum(y - .8, 0.) * step(-x, 1.9, 2.1)
+  return both(car, ground - z, .03), up
+
+
+def glass_side(x, y, z):
+  u = np.maximum((z - 1.2) / .44, 0.)
+  return (y - CABIN_LOW(x) - (CABIN_HIGH(x) - CABIN_LOW(x)) * u - .072 * u * (1. - u)) * .90
+
+
+def glass_up(x, y, z):
+  up = z - ROOF(x + (.03 + .22 * step(x, .55, 1.25)) * y * y) + .05 * y * y
+  return up / np.interp(x, [.2, .9], [1., 1.17])
+
+
+def rail(x, y, z):
+  middle = np.interp(x, [-1.95, -1.5, -.8, 0., .3], [.555, .598, .628, .632, .620])
+  t = np.clip(np.minimum(x + 1.96, .16 - x) / .34, 0., 1.)
+  up = ROOF(x) - .05 * middle**2 - .035 + .073 * (1. - (1. - t)**2.4)
+  bar = np.hypot(np.maximum(np.abs(y - middle) - .007, 0.), np.maximum(z - up - .010, 0.)) - .013      # down to the roof: the slit under it is not seen
+  bar = np.maximum(bar, 1.5 - z)
+  return np.maximum(bar, np.maximum(-1.97 - x, x - .17))
+
+
+def mirror(x, y, z):
+  q = np.stack([x, y, z], 1)
+  case = both(ball(q, (.862, 1.012, 1.252), (.080, .118, .076), .055), .55 * (z - 1.252) + (x - .862) - .075, .03)
+  return either(case, ball(q, (.862, .92, 1.198), (.045, .08, .016), .014), .02)
+
+
+def aerial(x, y, z):
+  return ego_shape.fin(x, y, z, -1.815, 1.73)
+
+
+def shape(p):
+  """The whole car but for its wheels."""
+  x, y, z = p[:, 0], np.abs(p[:, 1]), p[:, 2]
+  car, _ = lower(x, y, z)
+  ahead = np.flatnonzero((x > 2.) & (car < .1) & (car > -.1))      # what lies deeper in its face
+  if len(ahead):
+    q = FRONT(np.stack([x, -y, z], 1)[ahead])[0]
+    for deep, edge in ((.022, full(GRILLE, 1497)), (.026, full(INTAKE, 1497))):
+      car[ahead] += deep * step(-inside_of(edge, q), -4., 26.)
+  over = glass_up(x, y, z)
+  cabin = both(glass_side(x, y, z), over, .045)
+  cabin = both(cabin, (-x - TAIL(z) + TAIL_SIDE(y)) * np.interp(z, [1.2, 1.3], [.97, .84]) + .08 * (1. - step(z, 1.18, 1.30)), .05)
+  car = either(car, both(cabin, 1.07 - z, .01), .018)
+  spoiler = both(both(over, -over - .034, .012), both(-x - 2.262 + .10 * y * y, y - .600 + .10 * step(-x, 2.0, 2.3), .03), .012)
+  car = either(car, np.maximum(spoiler, x + 1.9), .012)
+  car = np.where(z > .15, np.minimum(car, np.maximum(both(arch(x, z, HOUSES[1]), car - .010, .010), .78 - y)), car)
+  car = both(car, -np.maximum(arch(x, z, HOUSES[0]), .60 - y), .008)
+  car = either(np.minimum(car, mirror(x, y, z)), rail(x, y, z), .008)
+  return np.minimum(car, aerial(x, y, z))
 
 
 # --- what it looks like --------------------------------------------------------------------------------------------------
-NIGHT = .86                                       # what the clusters draw the skin with: what is new shall look as it is drawn
-PAINT = 1.10, np.array([1., 1.03, 1.075])          # the model's paint was a little dark, and its white is the picture's
-FACE_LIGHT, TINT = (.90, .62), np.array([.94, .97, 1.03])      # the light on its back, as in gen_layout2_ego_sprite.py
-LENS_OFF = np.array([.30, .19, .21])
-# (in the rear photograph), (in the user's picture, 1932 px wide), left half
-PICTURE = [
-  ((942, 372), (549, 630)), ((975, 387), (585, 655)), ((1130, 390), (670, 662)), ((1300, 389), (800, 665)), ((1500, 388), (966, 666)), ((1500, 420), (966,
-  692)), ((1200, 420), (735, 692)), ((780, 715), (443, 885)), ((1500, 740), (966, 924)), ((1500, 838), (966, 1001)), ((1500, 903), (966, 1050)),
-  ((1135, 838), (690, 998)), ((960, 955), (565, 1077)), ((735, 800), (391, 908)), ((703, 945), (378, 1050)), ((825, 815), (474, 970)), ((820, 958), (471,
-  1075)),
-  ((1080, 903), (655, 1043)), ((805, 1290), (470, 1305)), ((845, 1331), (495, 1325)), ((1500, 1355), (966, 1347)), ((1365, 1357), (860, 1350)), ((1400,
-  1405), (885, 1383)),
-  ((1165, 905), (720, 1048)), ((1065, 1080), (650, 1180)), ((1120, 1165), (690, 1220)), ((1500, 1195), (966, 1245)), ((805, 1155), (470, 1215)), ((1500,
-  1120), (966, 1190)),
-  ((690, 1338), (365, 1325)), ((740, 1297), (408, 1300)), ((925, 1490), (540, 1430)), ((1105, 1508), (675, 1445)), ((925, 1550), (535, 1475)), ((1125,
-  1615), (675, 1528)),
-  ((1500, 1650), (966, 1526)), ((740, 1590), (400, 1470)), ((676, 1080), (330, 1090)), ((655, 1330), (340, 1300)), ((660, 1480), (365, 1440)), ((905, 480),
-  (513, 712)), ((872, 560), (472, 775)), ((830, 640), (450, 832))]
-FIN = np.array([(-1.85, -.06, 1.71), (-1.65, .06, 1.85)])      # m, where the model had it
-WHEEL_PX, TREAD_PX = 212, 18                      # how large the wheels' picture is in the skin
-DARK, GLOSS, TRIM, LED = (24, 25, 28), (30, 32, 36), (52, 55, 61), (206, 210, 216)
-
-
-def mirrored(shapes, middle):
-  return shapes + [(kind, [(2 * middle - x, y) for x, y in p], *more) for kind, p, *more in shapes]
-
-
-def bowtie(x, y, w, h, colour):
-  p = [(-.42, -.22), (-.17, -.22), (-.15, -.5), (.17, -.5), (.15, -.22), (.5, -.22), (.42, .22), (.17, .22), (.15, .5), (-.17, .5), (-.15, .22), (-.5, .22)]
-  return ('poly', [(x + a * w, y + b * h) for a, b in p], colour)
+DARK, GLOSS, TRIM, LED, BUMPER = (24, 25, 28), (30, 32, 36), (48, 51, 56), (206, 210, 216), (40, 43, 47)
+SEAM, GLASS = (84, 88, 96, 215), (34, 37, 42)
 
 
 def front_sheet():
   """(what is drawn on its face in the front photograph's pixels, what its lamps add)"""
   m = 1497
-  white = [('poly', [(600, 1000), (735, 1004), (812, 1040), (930, 1081), (1000, 1097), (1200, 1102), (m + 1, 1109), (m + 1, 1540), (600, 1540)], (182, 187,
-    195)), ('poly', [(600, 1440), (m + 1, 1440), (m + 1, 1540), (600, 1540)], (166, 171, 179))]
   face = [
     # headlamp: a dark case, silver inside, a band of light along its outer and lower edge
     ('poly', [(735, 1003), (760, 1019), (812, 1040), (870, 1061), (930, 1080), (982, 1092), (958, 1118), (922, 1160), (915, 1170), (850, 1158), (760, 1138),
     (690, 1126), (696, 1098), (712, 1048), (727, 1010)], DARK),
-    ('poly', [(742, 1018), (800, 1049), (880, 1077), (948, 1088), (902, 1136), (850, 1131), (780, 1118), (728, 1106), (728, 1080)], (138, 143, 150)),
+    ('poly', [(730, 1012), (800, 1049), (880, 1077), (948, 1088), (902, 1136), (850, 1131), (780, 1118), (690, 1100), (704, 1056)], (138, 143, 150)),
     ('poly', [(766, 1052), (822, 1072), (912, 1087), (884, 1117), (800, 1103)], (92, 97, 104)),
     ('line', [(790, 1068), (850, 1086), (905, 1090)], (190, 195, 202), 4),
     # grille: all black, a bar with the badge, honeycomb above and below it
     ('poly', [(982, 1092), (1020, 1097), (1200, 1102), (m + 1, 1109), (m + 1, 1462), (1200, 1452), (1075, 1440), (1036, 1428), (1000, 1370), (960, 1275),
     (922, 1176), (915, 1166)], (15, 16, 19))]
-  lamps = [('line', [(735, 1020), (737, 1072), (752, 1099), (800, 1113), (892, 1129), (942, 1088)], LED, 13)]
+  lamps = [('line', [(700, 1094), (752, 1101), (800, 1113), (892, 1129), (942, 1088)], LED, 13)]
   def comb(top, count, left, right, high):
     out = []
     for j in range(count + 1):
@@ -164,78 +172,127 @@ def front_sheet():
   plate = [('round', [(m - 262, 1512), (m + 262, 1622)], (204, 207, 211), 8)]
   badge = [bowtie(m, 1212, 246, 88, (196, 200, 206)), bowtie(m, 1212, 216, 62, (18, 19, 22))]
   size = (2994, 2000)
-  sheet = drawing(size, 1, mirrored(white + low + face + grille + bar + fog + lamps, m) + plate + badge)
+  sheet = drawing(size, 1, mirrored(low + face + grille + bar + fog + lamps, m) + plate + badge)
   lit = drawing(size, 1, mirrored([(k, p, (255, 255, 255), w) for k, p, _, w in lamps], m))
-  return smooth(sheet, 1.6), smooth(lit, 1.6)[..., 3:] * (1., 1., .97)
+  return smooth(sheet, 1.6), smooth(lit, 1.6)[..., 3:] * (1., 1., .97), (0, 0, 1.)
 
 
 def side_sheet():
-  """The lamps from the side, and what they add."""
+  """What is on its left side, as the photograph has it, what its lamps add, its fuel door and its name."""
+  window = [(638, 726), (645, 721), (655, 709), (680, 683), (712, 656), (750, 632), (800, 604), (850, 585), (900, 573), (950, 567), (990, 564), (1050, 563),
+            (1150, 563), (1215, 564), (1232, 566), (1245, 576), (1270, 609), (1290, 639), (1294, 648), (1290, 655), (1255, 674), (1225, 690), (1205, 694),
+            (1100, 700), (985, 705), (800, 714), (700, 720)]
+  panes = [[(714, 664), (750, 641), (800, 612), (850, 593), (900, 581), (950, 575), (970, 574), (950, 700), (800, 708), (742, 712), (736, 700), (716, 690)],
+           [(1014, 572), (1184, 571), (1187, 690), (1017, 697)],
+           [(1197, 572), (1217, 573), (1225, 578), (1264, 640), (1266, 650), (1261, 656), (1224, 681), (1205, 688), (1198, 689)]]
+  back = [(1324, 574), (1330, 569), (1552, 571), (1660, 573), (1690, 610), (1725, 676), (1458, 675), (1446, 673), (1437, 667), (1330, 582)]
+  glass = [('poly', window, DARK), ('poly', back, DARK), *[('poly', p, GLASS) for p in panes],
+           ('poly', [(1332, 573), (1548, 575), (1634, 671), (1458, 671), (1448, 669), (1440, 663)], GLASS),
+           ('poly', [(1185, 570), (1194, 570), (1197, 691), (1189, 691)], (92, 91, 90)), ('line', [(992, 566), (984, 704)], (10, 11, 13), 1.6),
+           ('line', [(1553, 571), (1641, 675)], (82, 84, 88), 1.2), ('line', [(1437, 667), (1330, 582), (1324, 574)], (70, 73, 78), 1.)]
+  seams = [('line', p, SEAM, 1.3) for p in (
+    [(638, 727), (631, 742), (629, 780), (630, 840), (633, 880), (640, 936)], [(984, 705), (982, 712), (975, 722), (971, 780), (969, 900), (973, 915)],
+    [(1294, 652), (1306, 668), (1313, 680), (1318, 700), (1322, 725), (1326, 770), (1328, 800)], [(1636, 752), (1530, 802)], [(314, 809), (350, 824), (372,
+    824)])]
+  black = (24, 25, 27)
+  seams += [('line', p, black, 1.4) for p in ([(640, 936), (643, 955), (650, 968), (660, 975), (676, 977)], [(973, 915), (978, 965), (982, 970)],
+                                              [(1240, 964), (1258, 961), (1268, 950), (1275, 918)])]
+  sill = [('poly', [(600, 939), (660, 938), (690, 930), (720, 926), (800, 921), (970, 914), (1100, 909), (1135, 908), (1170, 912), (1220, 917), (1310, 916),
+                    (1310, 1080), (600, 1080)], (44, 46, 51)),
+          ('poly', [(660, 939), (690, 930), (720, 926), (800, 921), (971, 914), (1135, 909), (1170, 912), (1220, 918), (1135, 922), (971, 929), (700, 939)],
+          (27, 28, 32)),
+          ('line', [(664, 937), (690, 930), (720, 926), (800, 921), (971, 914), (1135, 909), (1170, 912), (1216, 917)], (96, 100, 108), 1.),
+          ('line', [(676, 978), (980, 970), (1240, 965)], (74, 77, 83), 1.1)]
+  bumpers = [('poly', [(1530, 901), (1578, 899), (1600, 898), (1615, 895), (1640, 884), (1675, 863), (1692, 857), (1800, 857), (1800, 1080), (1530, 1080)],
+    BUMPER),
+             ('poly', [(150, 905), (205, 905), (211, 915), (225, 942), (270, 948), (286, 950), (292, 954), (360, 954), (360, 1080), (150, 1080)], GLOSS)]
+  handles = []
+  for x0, y0, x1, y1 in ((880, 741, 954, 754), (1230, 726.5, 1304, 739.5)):
+    m, h = (x0 + x1) / 2 - 6, (y0 + y1) / 2
+    handles += [('dot', [(m - 16, h - 13.5), (m + 16, h + 13.5)], (128, 132, 140)), ('dot', [(m - 14, h - 9), (m + 14, h + 13)], (150, 155, 163)),
+                ('round', [(x0, y0), (x1, y1)], (22, 23, 26), 6), ('line', [(x0 + 6, y0 + 2.6), (x1 - 6, y0 + 2.2)], (116, 121, 129), 1.6)]
   red, off = (255, 46, 40), (96, 17, 20)
-  upper = [(1580, 706), (1648, 706), (1665, 710), (1682, 715), (1700, 720), (1700, 727), (1668, 722), (1655, 720), (1645, 714), (1588, 713)]
-  lower = [(1632, 742), (1645, 738), (1655, 729), (1668, 727), (1700, 731), (1700, 740), (1670, 742), (1642, 746)]
-  tail = [('poly', [(1548, 706), (1560, 700), (1620, 699), (1662, 700), (1688, 705), (1704, 712), (1704, 744), (1680, 746), (1650, 749), (1636, 752), (1620,
-    738), (1600, 730), (1570, 721), (1553, 712)], (30, 18, 21)),
-          ('poly', upper, off), ('poly', lower, off), ('poly', [(1603, 720), (1622, 720), (1638, 729), (1644, 735), (1630, 732)], (62, 15, 18))]
-  led = [('line', [(262, 803), (302, 801), (345, 785), (370, 770)], LED, 4), ('line', [(284, 866), (285, 940)], LED, 6), ('line', [(258, 866), (284, 865)],
-    LED, 4)]
-  head = [('poly', [(205, 806), (240, 806), (310, 812), (330, 830), (322, 944), (205, 944)], (168, 173, 180)), ('poly', [(228, 810), (238, 795), (290, 778),
-    (377, 765), (364, 782), (342, 796), (306, 809)], DARK), ('poly', [(268, 797), (300, 783), (366, 770), (350, 784), (308, 799)], (138, 143, 150)),
-          ('poly', [(248, 864), (288, 861), (290, 946), (262, 946), (250, 930)], DARK), *led, ('poly', [(343, 842), (353, 840), (345, 872), (331, 876)],
-          (214, 118, 30))]
-  size, k = (1900, 1267), 4
-  sheet = smooth(drawing((size[0] * k, size[1] * k), 1, [(n, [(x * k, y * k) for x, y in p], c, *[w * k for w in more]) for n, p, c, *more in tail + head]),
-    2.5)
-  lit = drawing((size[0] * k, size[1] * k), 1, [('poly', [(x * k, y * k) for x, y in p], red) for p in (upper, lower)] + [('line', [(x * k, y * k) for x,
-    y in p], (255, 255, 248), w * k) for _, p, _, w in led])
-  lit = smooth(lit, 5.)
-  return sheet, lit[..., :3] * lit[..., 3:]
+  upper = [(1580, 706), (1660, 706), (1684, 710), (1720, 711), (1720, 726), (1690, 724), (1668, 721), (1655, 719), (1645, 714), (1588, 713)]
+  below = [(1636, 745), (1650, 731), (1660, 728), (1684, 732), (1720, 733), (1720, 743), (1690, 743), (1660, 745)]
+  tail = [('poly', [(1548, 706), (1556, 701), (1620, 700), (1662, 699), (1688, 698), (1720, 698), (1720, 747), (1680, 746), (1650, 749), (1636, 752), (1622,
+    742),
+                    (1605, 732), (1565, 719), (1553, 712)], (30, 18, 21)),
+          ('poly', upper, off), ('poly', below, off), ('poly', [(1603, 720), (1622, 720), (1638, 729), (1644, 735), (1630, 732)], (62, 15, 18))]
+  led = [('line', [(250, 802), (300, 800), (340, 787), (368, 770)], LED, 4), ('line', [(284, 868), (283, 940)], LED, 5)]
+  head = [('poly', [(215, 806), (238, 789), (262, 779), (300, 770.5), (340, 766.5), (378, 764.5), (377, 772), (364, 782), (342, 796), (314, 809), (306,
+    809)], DARK),
+          ('poly', [(250, 794), (300, 778), (362, 769), (338, 784), (300, 795)], (138, 143, 150)),
+          ('poly', [(236, 870), (262, 861), (286, 863), (290, 870), (287, 946), (262, 946), (240, 936)], DARK), ('poly', [(215, 940), (270, 933), (288,
+          933), (287, 949), (215, 947)], (186, 190, 197)), *led,
+          ('poly', [(342, 842), (353, 840), (345, 858), (335, 874), (327, 873), (333, 858)], (214, 118, 30))]
+  size, k = (1900, 1267), 3
+  at = lambda shapes: [(n, [(x * k, y * k) for x, y in p], c, *[w * k for w in more]) for n, p, c, *more in shapes]
+  sheet = drawing((size[0] * k, size[1] * k), 1, at(seams[:5] + sill + bumpers + seams[5:] + glass + handles + tail + head))
+  sheet = smooth(sheet, 1.5)
+  word = Image.new('L', (900, 160), 0)
+  ImageDraw.Draw(word).text((20, 10), 'TRAVERSE', font=ImageFont.truetype('/System/Library/Fonts/Supplemental/Arial Bold.ttf', 110), fill=255)
+  word = np.asarray(word.crop(word.getbbox()).resize((143 * k, 11 * k), Image.Resampling.LANCZOS)).astype(float) / 255.
+  lit = smooth(drawing((size[0] * k, size[1] * k), 1, at([('poly', p, red) for p in (upper, below)] + [('line', p, (255, 255, 248), w) for _, p, _,
+    w in led])), 4.)
+  fuel = smooth(drawing((size[0] * k, size[1] * k), 1, at([('round', [(1444.5, 715.5), (1502.5, 757.5)], SEAM, 15), ('round', [(1445.8, 716.8), (1501.2,
+    756.2)], (0, 0, 0, 0), 14)])), 1.5)
+  return sheet, lit[..., :3] * lit[..., 3:], (0, 0, 1. / k), fuel, np.pad(word, 3)[..., None]
 
 
-def rear_sheet(picture):
-  """The user's picture as the rear photograph would have it, its lamps off; and what they add."""
-  a = np.asarray(picture.convert('RGBA')).astype(float) / 255.
-  rgb, alpha = a[..., :3], a[..., 3]
-  labels, _ = ndimage.label(alpha > .03)
-  alpha = np.where(labels == labels[1000, 1000], alpha, 0.)
-  red = np.clip(rgb[..., 0] - np.maximum(rgb[..., 1], rgb[..., 2]), 0., 1.)
-  found, count = ndimage.label((red > .09) & (alpha > .5))
-  sizes = ndimage.sum(np.ones_like(found), found, range(1, count + 1))
-  lens = np.isin(found, 1 + np.argsort(sizes)[::-1][:2])
-  lens = ndimage.gaussian_filter(ndimage.binary_dilation(ndimage.binary_fill_holes(lens), iterations=3).astype(float), 1.5)[..., None]
-  t = np.clip((np.arange(2000.) - 675.) / 955., 0., 1.)
-  light = FACE_LIGHT[0] + (FACE_LIGHT[1] - FACE_LIGHT[0]) * t
-  shade = ((1. - light) / (1. - FACE_LIGHT[1]))[:, None, None]
-  off = rgb * light[:, None, None] * (1. + (TINT - 1.) * shade) * (1. - lens) + rgb * LENS_OFF * lens
-  glow = np.clip(rgb - off, 0., 1.) * lens * (red[..., None] > .05)
-  stop = ndimage.gaussian_filter((red[690:712, 880:1120] > .10).astype(float), 1.)[..., None]
-  glow[690:712, 880:1120] = np.maximum(glow[690:712, 880:1120], stop * np.array([1., .16, .13]))
-  # beyond its outline the picture goes on as it is at the edge
-  firm = ndimage.binary_erosion(alpha > .99, iterations=4)
-  r, c = ndimage.distance_transform_edt(~firm, return_distances=False, return_indices=True)
-  off, glow = off[r, c], glow[r, c]
-  p = np.array(PICTURE, float)
-  p = np.concatenate([p, np.stack([np.stack([3010 - p[:, 0, 0], p[:, 0, 1]], 1), np.stack([1932 - p[:, 1, 0], p[:, 1, 1]], 1)], 1)])
-  p[:, 1] *= 2000 / 1932
-  _, first = np.unique(p[:, 0], axis=0, return_index=True)
-  way = RBFInterpolator(p[first, 0], p[first, 1], kernel='thin_plate_spline', smoothing=4.)
-  k = 1.5
-  x, y = np.meshgrid(np.arange(560 / k, 2450 / k), np.arange(360 / k, 1800 / k))
-  coarse = way(np.stack([x[::12, ::12].ravel(), y[::12, ::12].ravel()], 1) * k).reshape(*x[::12, ::12].shape, 2)
-  at = np.stack([ndimage.map_coordinates(coarse[..., i], [(y - y[0, 0]) / 12, (x - x[0, 0]) / 12], order=1, mode='nearest') for i in (1, 0)])
-  sheets = [np.stack([ndimage.map_coordinates(s[..., i], at, order=1, mode='nearest') for i in range(3)], -1) for s in (off, glow)]
-  # its names, black with a red rim
-  im = Image.fromarray(np.uint8(np.clip(sheets[0], 0, 1) * 255))
-  d = ImageDraw.Draw(im)
-  for text, left, right, y0 in (('TRAVERSE', 858, 1066, 1243), ('AWD', 2070, 2146, 1250)):
+def rear_sheet():
+  """(what is on its back in the rear photograph's pixels, its lamps off; what they add)"""
+  m, k, (x0, y0), (w, h) = 1505, .8, (600, 300), (1810, 1500)
+  glass = [('poly', [(740, 706), (782, 714), (1000, 731), (985, 330), (930, 355), (820, 560)], (21, 23, 26)),
+           ('poly', [(782, 714), (872, 560), (958, 372), (985, 330), (m, 325), (m, 741), (1250, 737), (1000, 731)], (21, 23, 26)),
+           ('poly', [(797, 706), (884, 556), (962, 392), (985, 392), (925, 556), (842, 709)], (52, 57, 63)),
+           ('poly', [(858, 707), (932, 560), (968, 452), (1000, 440), (1250, 446), (m, 448), (m, 733), (1250, 729), (1000, 722)], (34, 38, 42))]
+  case = [(1135, 837), (1000, 819), (890, 807), (800, 801), (735, 799), (690, 796), (670, 860), (680, 946), (706, 951), (950, 960), (975, 951), (1030, 907),
+    (1080, 902)]
+  bars = [[(690, 832), (728, 836), (762, 865), (819, 857), (819, 885), (737, 890), (690, 884)],
+          [(831, 855), (890, 849), (960, 854), (995, 842), (1095, 851), (1057, 886), (1000, 885), (890, 876), (831, 882)],
+          [(690, 906), (725, 905), (819, 896), (819, 912), (757, 917), (737, 936), (690, 938)],
+          [(831, 895), (900, 891), (1000, 900), (952, 938), (860, 935), (880, 914), (831, 914)]]
+  lamp = [('poly', case, (30, 13, 16)), *[('poly', p, (92, 17, 20)) for p in bars],
+          ('poly', [(762, 868), (819, 860), (819, 866), (764, 873)], (128, 30, 31)), ('poly', [(831, 857), (890, 852), (960, 857), (995, 846), (1088, 853),
+          (1084, 858), (960, 863), (831, 863)], (128, 30, 31))]
+  bar = [('poly', [(1080, 902), (1135, 837), (m, 833), (m, 906)], (28, 31, 34)), ('poly', [(1112, 864), (1135, 838), (m, 834), (m, 866)], (58, 62, 67)),
+         ('poly', [(1080, 902), (1112, 865), (1168, 852), (1190, 872), (1160, 904)], (36, 39, 43)), ('line', [(1135, 837), (m, 833)], (92, 97, 103), 2.5)]
+  shut = [('line', [(825, 802), (821, 960), (806, 1120), (803, 1210), (806, 1300), (822, 1326), (852, 1338), (1165, 1353), (m, 1354)], (78, 83, 91), 3.)]
+  bumper = [('poly', [(560, 1338), (690, 1338), (742, 1295), (806, 1293), (822, 1326), (852, 1339), (1165, 1355), (m, 1356), (m, 1900), (560, 1900)], (27,
+    29, 32)),
+            ('poly', [(748, 1303), (802, 1302), (820, 1333), (852, 1346), (1165, 1362), (1366, 1363), (1392, 1404), (1165, 1418), (900, 1416), (800, 1402)],
+            (48, 52, 57)),
+            ('line', [(690, 1412), (800, 1405), (900, 1420), (1165, 1423), (1396, 1409), (m, 1411)], (84, 89, 95), 3.),
+            ('poly', [(1366, 1359), (m, 1360), (m, 1404), (1400, 1402)], (13, 14, 16)), ('line', [(1366, 1360), (1398, 1404), (m, 1406)], (58, 62, 67), 3.),
+            ('poly', [(1275, 1500), (m, 1500), (m, 1900), (1275, 1900)], (22, 24, 27)), ('line', [(700, 1530), (860, 1560), (905, 1640), (1140, 1650),
+            (1275, 1610)], (44, 48, 52), 4.),
+            ('poly', [(926, 1484), (936, 1480), (1090, 1490), (1104, 1504), (1100, 1511), (930, 1499)], (112, 23, 25)),
+            ('poly', [(900, 1555), (930, 1535), (1110, 1538), (1136, 1562), (1140, 1625), (896, 1622)], (12, 13, 14)),
+            ('poly', [(912, 1562), (934, 1546), (1104, 1549), (1124, 1564), (1130, 1617), (906, 1614)], (132, 138, 146)), ('poly', [(924, 1569), (940,
+            1557), (1098, 1560), (1112, 1571),
+                                                                                                                (1117, 1607), (918, 1604)], (15, 16, 18))]
+  wiper = [('poly', [(1168, 662), (1184, 651), (1300, 648), (1480, 661), (1534, 676), (1541, 694), (1520, 706), (1478, 704), (1440, 690), (1300, 679),
+    (1180, 676)], (15, 16, 18)),
+           ('line', [(1186, 656), (1300, 653), (1480, 666), (1528, 679)], (56, 60, 65), 3.)]
+  plate = [('round', [(1317, 930), (1690, 1077)], (150, 155, 163), 14), ('round', [(1320, 932), (1687, 1074)], (201, 205, 212), 12)]
+  badge = [bowtie(m, 871, 266, 78, (166, 173, 182)), bowtie(m, 871, 240, 56, (24, 26, 29))]
+  stop = [('poly', [(1355, 397), (1655, 397), (1650, 411), (1360, 411)], (74, 17, 19))]
+  at = lambda shapes: [(n, [((x - x0) * k, (y - y0) * k) for x, y in p], c, *[t * k for t in more]) for n, p, c, *more in shapes]
+  size = round(w * k), round(h * k)
+  sheet = drawing(size, 2, at(mirrored(shut + bumper + glass + bar + lamp + [('line', [(825, 802), (823, 958)], (12, 8, 9), 4.)],
+    m) + stop + wiper + plate + badge))
+  for text, left, right, top in (('TRAVERSE', 858, 1066, 1243), ('AWD', 2070, 2146, 1250)):      # its names, black with a red rim
     word = Image.new('L', (900, 160), 0)
     ImageDraw.Draw(word).text((20, 10), text, font=ImageFont.truetype('/System/Library/Fonts/Supplemental/Arial Bold.ttf', 110), fill=255)
-    word = word.crop(word.getbbox()).resize((round((right - left) / k), round(27 / k)), Image.Resampling.LANCZOS)
-    spot = round((left - 560) / k), round((y0 - 360) / k)
-    ring = Image.fromarray(np.uint8(np.clip(ndimage.grey_dilation(np.asarray(word), size=(3, 3)), 0, 255)))
-    d.bitmap(spot, ring, fill=(112, 34, 37))
-    d.bitmap(spot, word, fill=(28, 28, 32))
-  return np.asarray(im).astype(float) / 255., sheets[1], (560, 360, k)
+    word = word.crop(word.getbbox()).resize((round((right - left) * k), round(27 * k)), Image.Resampling.LANCZOS)
+    spot = round((left - x0) * k), round((top - y0) * k)
+    d = ImageDraw.Draw(sheet)
+    for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+      d.bitmap((spot[0] + dx, spot[1] + dy), word, fill=(112, 34, 37, 255))
+    d.bitmap(spot, word, fill=(28, 28, 32, 255))
+  lit = smooth(drawing(size, 2, at(mirrored([('poly', p, (255, 46, 40)) for p in bars], m) + [(*stop[0][:2], (255, 46, 40))])), 1.5)
+  around = smooth(drawing(size, 2, at(mirrored([('poly', case, (255, 40, 36))], m))), 2.)
+  return smooth(sheet, .9), np.maximum(lit[..., :3] * lit[..., 3:], .16 * around[..., :3] * around[..., 3:]), (x0, y0, 1. / k)
 
 
 def wheel_picture(size):
@@ -251,7 +308,7 @@ def wheel_picture(size):
   for k in range(6):
     a = 60 * k + 30
     for side in (-1, 1):
-      by = lambda r, w: at(rim * np.hypot(r, w), a + side * np.degrees(np.arctan2(w, r)))
+      by = lambda r, w, a=a, side=side: at(rim * np.hypot(r, w), a + side * np.degrees(np.arctan2(w, r)))
       shapes += [('line', [by(.28, .16), by(.94, .175)], (56, 59, 66), size * .040), ('line', [by(.40, .125), by(.93, .145)], (116, 121, 130), size * .008)]
     shapes.append(('line', [at(rim * .28, a), at(rim * .46, a)], (46, 49, 54), size * .07))
   shapes += [dot(rim * .36, (46, 49, 54)), dot(rim * .33, (38, 40, 45))]
@@ -260,108 +317,75 @@ def wheel_picture(size):
   return np.asarray(drawing((size, size), 4, shapes).convert('RGB')).astype(float) / 255.
 
 
-def tread_picture(w, h):
-  shapes = [('poly', [(0, 0), (w, 0), (w, h), (0, h)], (33, 34, 37))]
-  shapes += [('line', [(x, 0), (x + 5, h * .28)], (17, 18, 20), 2.5) for x in range(0, w, 11)] + [('line', [(x, h), (x + 5, h * .72)], (17, 18, 20),
-    2.5) for x in range(5, w, 11)]
-  shapes += [('line', [(0, h * y), (w, h * y)], (14, 15, 17), h * .06) for y in (.30, .50, .70)]
-  return np.asarray(drawing((w, h), 4, shapes).convert('RGB')).astype(float) / 255.
+def paint(p, n, sky):
+  """The colours of its places p, facing n, with so much sky over them; what its lamps add there; and how it shines."""
+  x, y, z = p.T
+  wide, beside, flat = np.abs(y), np.abs(n[:, 1]), np.stack([x, np.abs(y), z], 1)
+  own = white(n, sky)
+  skin = Skin(own.copy(), sky)
+  house, lip = arch(x, z, HOUSES[0]), arch(x, z, HOUSES[1])
+  near = np.minimum(np.abs(x - HUBS[0]), np.abs(x - HUBS[1])) < .56
+
+  # its glass above
+  top, side = glass_up(x, wide, z), glass_side(x, wide, z)
+  screen = (x > .3) & (np.abs(top) < .012) & (lower(x, wide, z)[1] > .012)
+  skin.lay(np.array(DARK) / 255., screen * soft(x, .505, .515) * soft(-side, .050, .058), .16)
+  skin.lay(np.array(GLASS) / 255., screen * soft(x, .545, .555) * soft(-side, .095, .105) * soft(z, 1.245, 1.255), .16)
+  for ahead, behind in ((.36, -.46), (-.72, -1.42)):      # and in its roof
+    edge = np.minimum(np.minimum(ahead - x, x - behind), .53 - wide)
+    skin.lay(np.array((27, 29, 33)) / 255., (np.abs(top) < .012) * soft(edge, -.004, .004), .16)
+  for d, line in ((wide - np.interp(x, [1.15, 1.6, 2.0, 2.3], [.80, .80, .765, .68]), (x > 1.2) & (x < 2.28) & (n[:, 2] > .5)),
+                  (x + 2.02, (np.abs(top) < .012) & (wide < .60))):      # the edges of its bonnet and of its tailgate
+    skin.lay(np.array(SEAM[:3]) / 255., line * .8 * (1. - soft(np.abs(d), .0015, .0045)))
+
+  # its sides, its face and its back: they take turns where the car itself turns, whatever is let into it
+  end = np.abs(x) > 1.7
+  turned = n.copy()
+  turned[end] = gradient(lambda p: lower(p[:, 0], np.abs(p[:, 1]), p[:, 2], False)[0], p[end], .004)
+  turned /= np.maximum(np.linalg.norm(turned, axis=1), 1e-9)[:, None]
+  low = z < 1.16
+  turned = np.where((x < 0)[:, None] & ~low[:, None], n, turned)
+  face, back = soft(turned[:, 0], .36, .46) * (x > 1.75), soft(-turned[:, 0], .44, .58) * soft(-x, 1.90, 2.05)
+  round_ = np.maximum(1. - back, soft(np.abs(REAR(p)[0][:, 0] - 1505.), 785., 800.) * (x > -2.45) * (z > .9))      # its tail lamps go around the corner
+  sheet, _, (_, _, k), fuel, name = SHEETS['side']
+  k = 1. / k
+  q = SIDE(flat)[0]
+  c = sample(sheet, q[:, 0] * k, q[:, 1] * k)
+  beside = np.maximum(beside, np.abs(turned[:, 1]))
+  much = np.where(x < 0, round_, 1. - face) * (wide > .55) * soft(beside, .20, .34)
+  glass = (q[:, 1] < 727) & (c[:, :3].max(1) < .2) & (z > 1.15) & (x > -2.3) & ~((q[:, 0] > 1548) & (q[:, 1] > 700))
+  skin.pictures(p, ((lambda p: SIDE(p * (1, 0, 1) + np.abs(p) * (0, 1, 0)), SHEETS['side'][:3], much), (FRONT, SHEETS['front'], face * (x > 1.9)),
+                    (REAR, SHEETS['rear'], (1. - round_) * (x < -1.75) * (z < 1.72))), np.where(glass | (x < -1.9) & (z > 1.31), .16, .12))
+  c = sample(fuel, q[:, 0] * k, q[:, 1] * k)
+  skin.lay(c[:, :3], c[:, 3] * (y > .5) * soft(beside, .4, .6))
+  along = np.where(y > 0, q[:, 0] - 648, 791 - q[:, 0])
+  c = sample(name, along * k + 3, (q[:, 1] - 807.5 + (q[:, 0] - 648) * .045) * k + 3)[:, 0]
+  skin.lay(np.array((62, 20, 23)) / 255., c * (wide > .9) * (x > 0))
+  # the lips of its wheel houses
+  skin.lay(np.array(TRIM) / 255. * (.80 + .45 * soft(n[:, 2:], -.2, .7)), near * (wide > .78) * (1. - soft(lip, .003, .009)) * (z > .22))
+
+  # what stands out: its rails, its mirrors and its aerial
+  black = (np.array([.085, .09, .10]) + .13 * soft(n[:, 2:], .1, 1.)) * (.6 + .4 * sky[:, None])
+  skin.lay(black, 1. * (rail(x, wide, z) < .009), .3)
+  seen = mirror(x, wide, z) < .004
+  skin.lay(black, 1. * seen, .5)
+  skin.lay(np.array((150, 156, 165)) / 255., seen * soft(-n[:, 0], .80, .90) * (z > 1.19), .3)
+  skin.lay(np.array((196, 30, 30)) / 255., seen * (x > .862) * (1. - soft(np.abs(z - 1.268), .004, .007)) * (wide > .93), .3)
+  skin.lay(own, 1. * (aerial(x, wide, z) < .003), .42, False)
+  # what nobody shall see
+  dark = near * (wide < WIDTH(x) + .02) * np.maximum(1. - soft(house, .003, .008), 0.) * (wide > .55) * (z < 1.) + (n[:, 2] < -.6) * (z < .42)
+  skin.lay(np.full(3, .035), np.clip(dark, 0., 1.), 0.)
+  return skin
 
 
-def sample(sheet, x, y):
-  return np.stack([ndimage.map_coordinates(sheet[..., i], [y, x], order=1, mode='nearest') for i in range(sheet.shape[-1])], -1)
-
-
-def geometry(v, f):
-  """(corners, triangles) without the old wheels and what nobody sees."""
-  hub = np.stack([np.hypot(v[:, 0] - x, v[:, 2] - HUB_Z) for x in HUBS_WERE])
-  old = ((hub.min(0) < .408) & (np.abs(v[:, 1]) > .66))[f].all(1)
-  f = f[~old]
-  back = v[f][..., 0].max(1) < 0
-  gone = np.where(back, hidden(v, f, True), hidden(v, f, False))
-  print('wheels', old.sum(), 'nobody sees', gone.sum(), 'of', len(f))
-  f = f[~gone]
-  return shaped(v, f), f
+SHEETS = {}
 
 
 def main():
-  head, v, uv, shine, f = read(OUT / 'ego_traverse_mesh.bin')
-  new, f = geometry(v, f)
-  n = normals(new, f)
-
-  size = Image.open(OUT / 'ego_traverse_skin.jpg').size[0]
-  skin = np.asarray(Image.open(OUT / 'ego_traverse_skin.jpg').convert('RGB')).astype(float) / 255.
-  grey, much = skin.mean(2)[..., None], (soft(skin.min(2), .30, .55) * (np.ptp(skin, axis=2) < .12))[..., None]
-  skin = np.clip(skin * (1. - much) + grey * PAINT[0] * PAINT[1] / PAINT[1].mean() * much, 0., 1.)
-  glow, known, plain = np.zeros_like(skin), np.zeros((size, size), bool), np.zeros((size, size))
-  front, front_lit = front_sheet()
-  side, side_lit = side_sheet()
-  rear, rear_lit, (rx, ry, rk) = rear_sheet(Image.open(sys.argv[1]))
-  hubs = np.array([(x, HUB_Z) for x in HUBS])
-  for t in f:
-    x, y, share = inside(uv[t] * size - .5)
-    on = (x >= 0) & (y >= 0) & (x < size) & (y < size)
-    x, y, share = x[on], y[on], share[:, on]
-    if not len(x):
-      continue
-    known[y, x] = True
-    p, out = share.T @ new[t], share.T @ n[t]
-    out /= np.maximum(np.linalg.norm(out, axis=1), 1e-9)[:, None]
-    if (v[t] > FIN[0]).all() and (v[t] < FIN[1]).all() and v[t, 2].max() > 1.727:
-      skin[y, x], plain[y, x] = np.array([.10, .11, .125]) + .08 * np.clip(out[:, 2:], 0., 1.), 1.
-      continue
-    house = np.hypot(p[:, :1] - hubs[:, 0], p[:, 2:] - hubs[:, 1]).min(1) < .478
-    skin[y[house], x[house]] = .035
-    if new[t, 0].min() > 1.75:                    # its face
-      q, _ = FRONT(p)
-      c = sample(front, q[:, 0], q[:, 1])
-      much = soft(np.abs(out[:, 0]), .30, .50) * ~house       # also what is turned away, just under it
-      a = (c[:, 3] * much)[:, None]
-      skin[y, x] = skin[y, x] * (1. - a) + np.clip(c[:, :3] / NIGHT, 0., 1.) * a
-      glow[y, x] = np.maximum(glow[y, x], sample(front_lit, q[:, 0], q[:, 1]) * much[:, None])
-      plain[y, x] = np.maximum(plain[y, x], a[:, 0])
-    if new[t, 0].max() < -1.75:                   # its back
-      q, _ = REAR(p)
-      u, w = (q[:, 0] - rx) / rk, (q[:, 1] - ry) / rk
-      much = (soft(np.abs(out[:, 0]), .42, .60) * soft(-p[:, 0], 1.90, 2.05) * ~house)[:, None]
-      skin[y, x] = skin[y, x] * (1. - much) + np.clip(sample(rear, u, w) / NIGHT, 0., 1.) * much
-      glow[y, x] = np.maximum(glow[y, x], sample(rear_lit, u, w) * much)
-      plain[y, x] = np.maximum(plain[y, x], much[:, 0])
-    if new[t, 0].min() > 1.5 or new[t, 0].max() < -1.5:      # its lamps go around its corners
-      q, _ = SIDE(p * (1, 0, 1) + np.abs(p) * (0, 1, 0))
-      c = sample(side, q[:, 0] * 4, q[:, 1] * 4)
-      # from behind the tail lamps end there and the car goes on
-      ends = np.where(p[:, 0] < 0, np.maximum(1. - soft(np.abs(out[:, 0]), .42, .60), soft(np.abs(REAR(p)[0][:, 0] - 1505.), 785., 800.) * (p[:,
-        0] > -2.45)), 1. - soft(np.abs(out[:, 0]), .30, .50))
-      a = (c[:, 3] * ends * (np.abs(p[:, 1]) > .6) * (np.abs(out[:, 2]) < .85) * ~house)[:, None]
-      skin[y, x] = skin[y, x] * (1. - a) + np.clip(c[:, :3] / NIGHT, 0., 1.) * a
-      glow[y, x] = np.maximum(glow[y, x], sample(side_lit, q[:, 0] * 4, q[:, 1] * 4) * a)
-
-  # the wheels and their treads have places that nothing uses
-  taken, keep = ndimage.binary_dilation(known, iterations=3), known.copy()
-  spots, quick = wheels_on(skin, taken, keep, wheel_picture(WHEEL_PX), tread_picture(WHEEL_PX, TREAD_PX))
-  for picture in (skin, glow):
-    around(picture, keep, 5)
-  Image.fromarray(np.uint8(np.round(np.clip(skin, 0, 1) * 255))).save(OUT / 'ego_traverse_skin.jpg', quality=90, subsampling=0, optimize=True)
-  Image.fromarray(np.uint8(np.round(np.clip(glow, 0, 1) * 255))).save(OUT / 'ego_traverse_glow.png', optimize=True)
-
-  spot = np.clip((uv * size).astype(int), 0, size - 1)
-  shine = np.where(plain[spot[:, 1], spot[:, 0]] > .5, .10, shine)
-  steps = np.array([(a, b, 8 - a - b) for a in range(9) for b in range(9 - a)]) / 8
-  at = np.clip((np.einsum('kc,tcd->tkd', steps, uv[f]) * size).astype(int), 0, size - 1)
-  lit = glow.max(2)[at[..., 1], at[..., 0]].max(1) > .03
-  x, y, z = new[f].mean(1).T
-  tail = lit & (x < -1.4) & (z < 1.4)
-  black = spots[1][:2] - 1.5 / size
-  lv, ln, lf = liner(hubs, .72, .455, .17)
-  body = {'v': np.concatenate([new, lv]), 'n': np.concatenate([n, ln]), 'uv': np.concatenate([uv, np.tile(black, (len(lv), 1))]),
-    'shine': np.concatenate([shine, np.zeros(len(lv))])}
-  parts = [{**body, 'name': 'body', 'f': np.concatenate([f, lf + len(new)])}]
-  for name, mine in (('left', tail & (y > 0)), ('right', tail & (y < 0)), ('brake', lit & (x < -1.4) & (z > 1.4)), ('head', lit & (x > 1.4))):
-    parts.append({**body, 'name': name, 'lamp': name, 'f': f[mine]})
-  parts += wheel_parts(HUBS, .978, HUB_Z, .390, .262, .25, spots)
-  listed = write(OUT / 'ego_traverse_mesh.bin', {**head, 'quick': quick, 'stamp': stamp(OUT / 'ego_traverse_skin.jpg', OUT / 'ego_traverse_glow.png')}, parts)
-  print({p['name']: p['triangles'] for p in listed}, *((p.name, p.stat().st_size) for p in sorted(OUT.glob('ego_traverse_[msg]*'))))
+  SHEETS.update(side=side_sheet(), front=front_sheet(), rear=rear_sheet())
+  model(OUT, 'traverse', shape, BOX, paint, {'length': 5.23, 'width': 2., 'height': 1.8}, (HUBS, .972, HUB_Z, RADIUS, RIM, .25), wheel_picture,
+        lambda x, y, z: {'left': (x < -1.4) & (z < 1.4) & (y > 0), 'right': (x < -1.4) & (z < 1.4) & (y < 0), 'brake': (x < -1.4) & (z > 1.4),
+          'head': x > 1.4})
 
 
 if __name__ == '__main__':

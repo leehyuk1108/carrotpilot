@@ -407,6 +407,21 @@ test("the vehicles' files: our Traverse and our Bolt with their lamps, four kind
   }
   assert.throws(() => readMesh(new ArrayBuffer(16)), /not a vehicle mesh/);
 });
+test("every face of our car is seen from outside, its right wheels too: the 3D road draws no others", () => {
+  for (const name of ["ego_traverse", "ego_bolt"]) {
+    const b = readFileSync(new URL(`../assets/pretty/${name}_mesh.bin`, import.meta.url)), m = readMesh(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
+    for (const part of [m.body, ...m.wheels]) {
+      const at = (i) => [0, 1, 2].map((k) => part.position[i * 4 + k]), sides = { left: [0, 0], right: [0, 0] };
+      for (let i = 0; i < part.index.length; i += 3) {
+        const c = [0, 1, 2].map((k) => part.index[i + k]), [p, q, r] = c.map(at), u = q.map((v, k) => v - p[k]), w = r.map((v, k) => v - p[k]);
+        const face = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
+        const side = sides[p[1] + q[1] + r[1] > 0 ? "left" : "right"];
+        side[0] += 1; side[1] += face.reduce((sum, v, k) => sum + v * c.reduce((all, j) => all + part.normal[j * 4 + k], 0), 0) > 0;
+      }
+      for (const [all, out] of Object.values(sides)) assert.ok(!all || out > 0.98 * all, `${name}: ${out} of ${all}`);
+    }
+  }
+});
 test("wheels turn as far as the car drives, blur when it is fast, and never seem to turn back", () => {
   let roll = rolled(undefined, 2, 0.05, 0.4); assert.ok(near(roll.angle, 0.25, 1e-9) && roll.blur === 0);
   assert.ok(near(rolled(roll, -2, 0.05, 0.4).angle, 0, 1e-9));
