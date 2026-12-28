@@ -774,6 +774,25 @@ def test_stroked_text_texture_rasterizes_once_and_reuses_cached_draw(monkeypatch
   assert len(renderer._stroked_text_texture_cache) == 1
 
 
+def test_a_text_queued_with_a_font_that_was_reloaded_since_is_not_drawn_from_it(monkeypatch):
+  renderer = object.__new__(ClusterUiRenderer)
+  freed = object()
+  renderer._font, renderer._korean_font = object(), object()
+  renderer._stroked_text_texture_cache = OrderedDict()
+  renderer._stroked_text_texture_cache_enabled = True
+  renderer.profile_enabled = False
+  renderer._profile_samples = []
+  made = []
+  monkeypatch.setattr(renderer, "_create_stroked_text_texture", lambda pending: made.append(pending.font) or object())
+  renderer._pending_stroked_text_textures = OrderedDict(
+    (i, types.SimpleNamespace(font=font)) for i, font in enumerate((freed, renderer._font, renderer._korean_font)))
+
+  renderer._flush_pending_stroked_text_textures()
+
+  assert made == [renderer._font, renderer._korean_font]
+  assert list(renderer._stroked_text_texture_cache) == [1, 2] and not renderer._pending_stroked_text_textures
+
+
 def test_fast_changing_stroked_text_can_bypass_texture_cache(monkeypatch):
   renderer = object.__new__(ClusterUiRenderer)
   renderer._stroked_text_texture_cache_enabled = True

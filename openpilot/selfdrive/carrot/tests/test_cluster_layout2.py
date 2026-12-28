@@ -1113,6 +1113,31 @@ def test_cluster_glyphs_leave_default_alone_and_release_owned_pixels_once(monkey
 
 
 @pytest.mark.skipif(os.environ.get("CLUSTER_RENDER_TESTS") != "1", reason="needs a GL window; set CLUSTER_RENDER_TESTS=1")
+def test_an_alert_in_the_first_layout_is_there_for_as_long_as_it_lasts(renderer_class):
+  """From 12-15 it was there for one frame: its cached texture was drawn from glyph pictures already given back."""
+  import io
+  import numpy as np
+  from PIL import Image
+  from cluster_models import ClusterAlert
+  renderer = renderer_class()
+  state = base_state(speed_kph=60.0)
+
+  def frame(alert):
+    return np.asarray(Image.open(io.BytesIO(renderer.render_to_png_bytes(replace(state, alert=alert)))).convert("RGB")).astype(int)
+
+  try:
+    renderer.open(hidden=True)
+    for _ in range(3):
+      bare = frame(None)
+    for title in ("차로 변경 중", "Lane change", "앞차가 출발했습니다"):     # the last one loads the Korean font anew
+      alert = ClusterAlert(title, "주위를 확인하세요", size=2, status=1)
+      ink = [int((np.abs(frame(alert) - bare).max(axis=2) > 60).sum()) for _ in range(4)]
+      assert min(ink) > 0.8 * max(ink) > 1000, (title, ink)
+  finally:
+    renderer.close()
+
+
+@pytest.mark.skipif(os.environ.get("CLUSTER_RENDER_TESTS") != "1", reason="needs a GL window; set CLUSTER_RENDER_TESTS=1")
 def test_ego_switch_replaces_only_its_own_texture_and_bolt_lights(renderer_class):
   renderer = renderer_class()
   renderer.set_display_layout(2)

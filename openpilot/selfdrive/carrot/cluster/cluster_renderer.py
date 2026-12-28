@@ -3316,7 +3316,7 @@ class ClusterUiRenderer(WindowDrawMixin, ScreensDrawMixin, ReverseDrawMixin, Spo
                     rl.set_trace_log_level(rl.TraceLogLevel.LOG_WARNING)
                     if font.texture.id > 0:
                         rl.set_texture_filter(font.texture, rl.TextureFilter.TEXTURE_FILTER_BILINEAR)
-                        release_cluster_glyphs(font)
+                        # Its glyph pictures stay (about 2 MB with the Korean ones): the cached texts are drawn from them.
                         self._owns_font = True
                         return font
                 except Exception as exc:
@@ -3338,7 +3338,6 @@ class ClusterUiRenderer(WindowDrawMixin, ScreensDrawMixin, ReverseDrawMixin, Spo
                 rl.set_trace_log_level(rl.TraceLogLevel.LOG_WARNING)
                 if font.texture.id > 0:
                     rl.set_texture_filter(font.texture, rl.TextureFilter.TEXTURE_FILTER_BILINEAR)
-                    release_cluster_glyphs(font)
                     self._owns_korean_font = True
                     self._korean_codepoints = frozenset(codepoints)
                     return font
@@ -8458,6 +8457,8 @@ class ClusterUiRenderer(WindowDrawMixin, ScreensDrawMixin, ReverseDrawMixin, Spo
         for cache_key, pending in pending_textures.items():
             if cache_key in self._stroked_text_texture_cache:
                 continue
+            if pending.font is not self._font and pending.font is not self._korean_font:
+                continue  # reloaded with more glyphs since (_korean_font_for) and freed: the next frame asks again
             cached_text = self._create_stroked_text_texture(pending)
             if cached_text is None:
                 continue
