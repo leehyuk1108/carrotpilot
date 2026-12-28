@@ -1027,6 +1027,8 @@ class Layout2Smoother:
       if car is not None:
         far_x = max(4.0, 0.15 * abs(c.forward_m)) if not c.lead else LEAD_SNAP_FORWARD_M
         far_y = 1.5 + 0.02 * abs(c.forward_m) if not c.lead else LEAD_SNAP_LATERAL_M
+        if car.zone:       # it was a stand-in, whose place was a guess: it goes over to the tracked car's from as far as that may take it over
+          far_x, far_y = max(far_x, BSM_TAKEOVER_FORWARD_M), max(far_y, BSM_TAKEOVER_LATERAL_M)
         if abs(car.forward - c.forward_m) > far_x or abs(car.lateral - c.lateral_m) > far_y:
           # the sensor re-used this id for something else: the old car fades where it is, a new one starts
           self.cars[f"old{car.uid}"] = car

@@ -1724,8 +1724,9 @@ def test_the_custom_cluster_shows_who_is_beside_us(monkeypatch):
     new = RadarPoint("T8", 1.0, 3.4, "liveTracks", relative_speed_mps=0.0)
     view = first.update(replace(state, radar_points=(new,) if i > 30 else ()), 100.0 + i / 30)
     assert i < 20 or [car.opacity for car in view.cars if car.opacity > 0.1] == [1.0], (i, view.cars)
-  for lateral, forward, rate in ((5.7, 3.0, 30.0), (5.7, 1.0, 8.0), (3.4, 4.0, 8.0), (4.4, -2.0, 30.0)):      # and nobody comes and goes again and
-    wide, shown, keys, at = L2.Layout2Smoother(), [], set(), 100.0                  # again, wherever the radar has him and however late a picture is
+  # and nobody comes and goes again and again, wherever the radar has him and however late a picture is
+  for lateral, forward, rate in ((5.5, 3.0, 30.0), (5.7, 3.0, 30.0), (5.7, 1.0, 8.0), (3.4, 4.0, 8.0), (4.4, -2.0, 30.0)):
+    wide, shown, keys, at = L2.Layout2Smoother(), [], set(), 100.0
     for i in range(round(12 * rate)):
       point = RadarPoint("T9", forward, lateral, "liveTracks", relative_speed_mps=0.0)
       at += 1.0 / rate + (0.12 if i % 7 == 0 else 0.0)
