@@ -9,6 +9,7 @@ import time
 from cluster_link import PACKET, RUN, hud
 import hud as bridge
 import hud_road
+import hud_window
 import socket_power
 
 hud.HUD_PACKET = PACKET
@@ -175,10 +176,13 @@ def configure():
   import cluster_live as live
   import cluster_screens as screens
   import cluster_usb_display as usb
+  import cluster_window
   from openpilot.common import usbgpu_bus_lock as bus
   bus.USBGPU_BUS_LOCK_PATH = str(RUN / 'usb.lock')
-  (RUN / 'road').unlink(missing_ok=True)
+  for name in ('road', 'window'):
+    (RUN / name).unlink(missing_ok=True)
   cluster_ar.open_video = lambda pictures=True: hud_road.RoadVideo(RUN / 'road', pictures=pictures)
+  cluster_window.open_video = lambda: hud_window.WindowVideo(RUN / 'window')
   usb._usbgpu_reset_protected = lambda: True
   cluster.usbgpu_startup_expected = lambda: False
   cluster.read_door = lambda: current().get('door')

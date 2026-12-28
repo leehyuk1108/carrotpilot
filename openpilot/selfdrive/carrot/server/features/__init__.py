@@ -42,6 +42,7 @@ from . import (
   web_sound,
   viz_can,
   web_settings,
+  window_view,
   ws,
   xiaoge,
 )
@@ -91,3 +92,4 @@ def register_all(app: web.Application) -> None:
   vision_test.register(app)
   vision_diag.register(app)
   web_sound.register(app)
+  window_view.register(app)

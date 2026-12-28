@@ -23,6 +23,7 @@ import hud_navi
 import hud_protocol as hud
 import hud_road
 import hud_sides
+import hud_window
 
 # 'video' says that this comma can send the camera's pictures. A Jetson of before that takes no notice of it, and never answers b'3'.
 # That it takes back what was found on the road in them is in its snapshots (hud_marks.ASKED), not here: a Jetson with an older nap.py
@@ -33,8 +34,9 @@ LINK = Path('/dev/shm/carrot-jetlink.json')  # jetlinkd
 PACKET = RUN / 'snapshot'
 SIZE = struct.Struct('!I')
 # Added to the size of what is no snapshot: the navigation app's pictures, the road camera's, the driver camera's. A Jetson of before the
-# last does not know it, and never asks for them (RoadMarks.driverCamera).
+# last does not know it, and never asks for them (RoadMarks.driverCamera, WINDOW).
 MEDIA, ROAD, DRIVER = 0x80000000, 0x40000000, 0x20000000
+WINDOW = b'6'  # before an answer to a snapshot that asks for it (hud_window.ASKED): the panel's window view takes the driver camera's pictures
 # s without a word from the comma, which normally sends every 0.2 s or faster: its cable is gone. sshd ends such a session only after
 # 60-90 s, and until then every new one was turned away with the panel dark: 92 s on 2026-12-25, when the gear left P during
 # a model preparation and the comma set its USB up anew. Before the first frame it may still be loading its own side.
@@ -46,7 +48,7 @@ GAP = .5  # s between two packets: the display takes one this old for no data (h
 EXTRA = ('ClusterHudOutput', 'ClusterHudDisplayMode', 'ClusterHudEncoder', 'ClusterHudFps',
          'ClusterScreenPreview', 'ClusterNaviMapTheme', 'ClusterNaviMapType', 'ClusterNaviMapFps',
          'ClusterHudVehicleSlot1', 'ClusterHudVehicleSlot2', 'ClusterHudVehicleSlot3', 'ClusterHudVehicleSlot4',
-         'NavdyAmbientDarkOff', 'IsOffroad', 'JetsonSleep')
+         'NavdyAmbientDarkOff', 'IsOffroad', 'JetsonSleep', 'ClusterHudBlinkerWindow', 'ClusterHudWindowArea')
 
 
 class FrontCamera:
@@ -134,6 +136,14 @@ class Vehicle(hud.SnapshotBuilder):
     except Exception:  # the panel goes on without it, as with the map
       return None
 
+  def window_view(self, onroad):
+    """Whether the panel is to show the window on the side of the turn signal (cluster_window.py)"""
+    from cluster_window import MODES, ON_PARAM
+    try:
+      return onroad and self.connected and self.params.get_bool(ON_PARAM) and self.params.get_int('ClusterHudDisplayMode') in MODES
+    except Exception:  # not built since the setting is there
+      return False
+
   def camera_previews(self):
     # In normal Layout 3 no camera frames need to be resized or encoded on the comma.
     if self.connected and self.params.get_int('ClusterHudCameraViewMode') in (2, 3, 4):
@@ -168,7 +178,8 @@ class Vehicle(hud.SnapshotBuilder):
     marks = hud_marks.wanted(onroad, self.params.get_int('ClusterHudDisplayMode'), self.connected)
     record.update(door=self.screens.read_door(), saved=self.snapshot, readings=self.offroad(),
                   errand=link.get('errand') is True, driver=link.get('driver') is True,
-                  road_marks=marks, junctions=self.junctions(marks), gm_camera=self.gm_camera(onroad))
+                  road_marks=marks, junctions=self.junctions(marks), gm_camera=self.gm_camera(onroad),
+                  window_view=self.window_view(onroad))
     active = onroad or self.params.get_int('ClusterHudDebug') > 0 or preview
     self.interval = 1 / min(20, max(5, self.params.get_int('ClusterHudFps'))) if active else .2
 
@@ -224,12 +235,19 @@ def take(pipe, size, end):
   return data
 
 
+class Answer(bytes):
+  """The Jetson's. window: its panel takes the driver camera's pictures for the window view"""
+  window = False
+
+
 def send_frame(proc, data, limit=1.5):
   """b'0': no display wanted, b'1': not connected, b'2': connected, b'3': and it shows the road camera, or in mode 5 the roads
   around. b'4' and b'5' are b'2' and b'1' with what is on the road, if there is something new: the road camera's pictures are looked at."""
   end = time.monotonic() + limit
   put(proc.stdin, SIZE.pack(len(data)) + data, limit)
   response = take(proc.stdout, 1, end)
+  if window := response == WINDOW:
+    response = take(proc.stdout, 1, end)
   if response not in (b'0', b'1', b'2', b'3', b'4', b'5'):
     raise ConnectionError('HUD disconnected')
   if response in (b'4', b'5'):
@@ -237,7 +255,9 @@ def send_frame(proc, data, limit=1.5):
     if size > hud.MAX_HUD_BYTES:
       raise ValueError('HUD size')
     response += take(proc.stdout, size, end)
-  return response
+  answer = Answer(response)
+  answer.window = window
+  return answer
 
 
 class Road:
@@ -330,8 +350,9 @@ class RoadLink:
 
 
 class DriverCamera:
-  """The driver camera's recording, as encoderd makes it, while the Jetson looks through our windows in it (hud_sides.py). An extra, and the
-  last of all: what does not go through in time is left out, and with a slow link (no cable) there is none of it."""
+  """The driver camera's recording, as encoderd makes it, while the Jetson looks through our windows in it (hud_sides.py) or its panel
+  shows the window on the side of the turn signal (hud_window.py). An extra, and the last of all: what does not go through in time is left
+  out, and with a slow link (no cable) there is none of it."""
   SLOW = .1  # s for a snapshot and its answer
 
   def __init__(self):
@@ -453,7 +474,7 @@ def session(command, params):
       mode = params.get_int('ClusterHudDisplayMode') if shown else 0
       road.want(looks or shown and mode == 4, shown and mode in (4, 5))
       road.pump(proc)
-      inside.want(looks and driver)
+      inside.want(looks and driver or getattr(answer, 'window', False))
       inside.send(proc, road.way)
       need_media = connected and (params.get_bool('IsOnroad') or params.get_int('ClusterHudDebug') > 0)
       if need_media and media is None:
@@ -597,12 +618,12 @@ def marks_forwarder(address=hud_marks.ADDRESS):
 
 def receive(source, output, video=False):
   """video: the comma can send the road camera's pictures, and does when it is answered b'3'. One whose snapshots ask for what is found in
-  them (hud_marks.ASKED) gets that with b'4', or b'5' without a panel."""
+  them (hud_marks.ASKED) gets that with b'4', or b'5' without a panel. For WINDOW before it see there."""
   import fcntl
   with (RUN / 'receiver.lock').open('w') as lock:
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     media, road = hud_navi.HostForwarder(), road_forwarder(video)
-    keeper, seer, sides = hud_marks.Keeper(RUN), None, None
+    keeper, seer, sides, view = hud_marks.Keeper(RUN), None, None, None
     first = True
     last = 0.
     try:
@@ -617,10 +638,11 @@ def receive(source, output, video=False):
           raise ValueError('short HUD frame')
         signal.setitimer(signal.ITIMER_REAL, STARTING if first and not data else SILENT)
         if length & DRIVER:
-          if sides is None and seer is not None:
+          if sides is None and seer is not None and (RUN / 'sides-ready').exists():
             sides = marks_forwarder(hud_sides.ADDRESS)
-          if sides is not None:
-            sides.send(data)
+          for one in (sides, view):
+            if one is not None:
+              one.send(data)
           continue
         if length != size:
           (media if length & MEDIA else road).send(data)
@@ -652,6 +674,14 @@ def receive(source, output, video=False):
             first = False
         active = (RUN / 'active').exists()
         connected = (RUN / 'connected').exists()
+        looks = active and connected and hud_window.ASKED in data and (RUN / 'window').exists()
+        if looks and view is None:
+          view = marks_forwarder(hud_window.ADDRESS)
+        elif not looks and view is not None and data:
+          view.close()
+          view = None
+        if looks and view is not None:
+          output.write(WINDOW)
         if active and keeper.ready:
           found = keeper.answer()
           output.write((b'4' if connected else b'5') + SIZE.pack(len(found)) + found)
@@ -664,7 +694,7 @@ def receive(source, output, video=False):
       keeper.close()
       media.close()
       road.close()
-      for one in (seer, sides):
+      for one in (seer, sides, view):
         if one is not None:
           one.close()
 

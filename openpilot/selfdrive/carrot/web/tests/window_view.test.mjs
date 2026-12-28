@@ -1,0 +1,107 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+
+import { loadWindowView, saveWindowArea, takeWindowPhoto } from "../src/features/settings/extensions/window_view/api.js";
+import { registerWindowViewSettingsExtension } from "../src/features/settings/extensions/window_view/index.js";
+import { movedCorner, stageOffset, startingArea } from "../src/features/settings/extensions/window_view/panel.js";
+import { drawSight, outlineOf, pixelAt, sightOf } from "../src/features/settings/extensions/window_view/sight.js";
+
+const cases = JSON.parse(await readFile(new URL("./fixtures/window_sight.json", import.meta.url)));
+const near = (value, expected, by, what) => assert.ok(Math.abs(value - expected) < by, `${what}: ${value} is not ${expected}`);
+
+test("the preview shows what the panel shows (tests/test_cluster_window.py writes the numbers)", () => {
+  assert.equal(cases.length, 4);
+  for (const { size, lens, corners, sight, aspect, at } of cases) {
+    const seen = sightOf(corners, size, lens);
+    ["turn", "left", "top", "wide", "high"].forEach((name, index) => near(seen[name], sight[index], 1e-9, name));
+    near(seen.aspect, aspect, 1e-9, "aspect");
+    for (const [across, down, x, y] of at) {
+      const pixel = pixelAt(seen, across, down, size, lens);
+      near(pixel[0], x, 1e-6, "x");
+      near(pixel[1], y, 1e-6, "y");
+    }
+  }
+});
+
+test("the outline goes once around what is shown", () => {
+  const { size, lens, corners, at } = cases[0];
+  const line = outlineOf(sightOf(corners, size, lens), size, lens, 4);
+  assert.equal(line.length, 16);
+  near(line[0][0] * size[0], at[0][2], 1e-6, "first corner");
+  near(line[8][1] * size[1], at[3][3], 1e-6, "opposite corner");
+});
+
+test("the preview takes each point from its place and leaves out the lamp's purple", () => {
+  const { size, lens, corners } = cases[0];
+  const [width, height] = [size[0] / 4, size[1] / 4];
+  const photo = { width, height, data: new Uint8ClampedArray(width * height * 4) };
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) photo.data.set([(x / width) * 200 + 40, (x / width) * 200, 40, 255], (y * width + x) * 4);
+  }
+  const sight = sightOf(corners, size, lens);
+  const out = drawSight(photo, { width: 40, height: 30, data: new Uint8ClampedArray(40 * 30 * 4) }, sight, size, lens);
+  const [x] = pixelAt(sight, 20.5 / 40, 15.5 / 30, size, lens);
+  const at = (15 * 40 + 20) * 4;
+  near(out.data[at + 1], (x / size[0]) * 200, 2, "green");
+  assert.equal(out.data[at + 3], 255);
+  const purple = { width: 8, height: 8, data: new Uint8ClampedArray(8 * 8 * 4).map((_, index) => [200, 80, 180, 255][index % 4]) };
+  const grey = drawSight(purple, { width: 2, height: 2, data: new Uint8ClampedArray(16) }, sight, size, lens);
+  assert.deepEqual([...grey.data.slice(0, 4)], [100, 80, 80, 255]);
+});
+
+test("corners stay in the picture, and each window's half of it is on the stage", () => {
+  assert.deepEqual(movedCorner([0.5, 0.5], 0.1, -0.7), [0.6, 0]);
+  assert.deepEqual(movedCorner([0.98, 0.2], 0.1, 0.00004), [1, 0.2]);
+  for (const { corners } of cases) {
+    const side = corners[0][0] > 0.5 ? "left" : "right";
+    for (const [x] of corners) assert.ok(x >= stageOffset(side) && x <= stageOffset(side) + 1 / 1.8, `${side} ${x}`);
+  }
+});
+
+test("a saved side is taken, the other one is the usual", () => {
+  const usual = { left: [[1, 1]], right: [[2, 2]] };
+  const area = startingArea({ left: [[3, 3]] }, usual);
+  assert.deepEqual(area, { left: [[3, 3]], right: [[2, 2]] });
+  area.right[0][0] = 9;
+  assert.equal(usual.right[0][0], 2);
+});
+
+test("the requests, and what went wrong in the page's own words", async () => {
+  const asked = [];
+  const answer = (body, headers = {}, ok = true) => ({
+    ok, statusText: "Conflict", headers: new Map(Object.entries(headers)), json: async () => body, blob: async () => body,
+  });
+  const target = { answers: [], fetch: async (url, options) => { asked.push([url, options]); return target.answers.shift(); } };
+  target.answers = [answer({ area: null }), answer({ area: 1 }), answer({ area: null }), answer("picture", { "X-Camera-Size": "1344x760" })];
+  assert.deepEqual(await loadWindowView({}, target), { area: null });
+  await saveWindowArea({ left: [[0, 0]], right: [[1, 1]], other: 1 }, target);
+  await saveWindowArea(null, target);
+  assert.deepEqual(await takeWindowPhoto({}, target), { blob: "picture", size: [1344, 760] });
+  assert.deepEqual(asked.map(([url, { method }]) => [url, method || "GET"]), [["/api/window_view", "GET"], ["/api/window_view/area", "POST"],
+    ["/api/window_view/area", "POST"], ["/api/window_view/photo", "POST"]]);
+  assert.deepEqual(asked.slice(1, 3).map(([, { body }]) => JSON.parse(body)), [{ left: [[0, 0]], right: [[1, 1]] }, { reset: true }]);
+  target.answers = [answer({ error_code: "window_view_busy", error: "x" }, {}, false), answer("picture", {})];
+  await assert.rejects(takeWindowPhoto({}, target), { code: "window_view_busy" });
+  await assert.rejects(takeWindowPhoto({}, target), /no camera size/);
+});
+
+test("the editor stands only on the setting's own page", () => {
+  let extension = null;
+  registerWindowViewSettingsExtension({ register: (value) => { extension = value; } });
+  const root = { querySelector: (query) => (query === '[data-setting-name="ClusterHudBlinkerWindow"]' ? {} : null) };
+  const at = (detailMode, detailName) => Boolean(extension.matches({ detailMode, detailName, root }));
+  assert.equal(at(true, "ClusterHudBlinkerWindow"), true);
+  assert.equal(at(false, "ClusterHudBlinkerWindow"), false);
+  assert.equal(at(true, "ClusterHud"), false);
+});
+
+test("every line of the editor is there in all three languages", async () => {
+  const panel = await readFile(new URL("../src/features/settings/extensions/window_view/panel.js", import.meta.url), "utf8");
+  const keys = [...new Set(panel.match(/window_area_[a-z_]+/g))];
+  assert.ok(keys.length > 15);
+  for (const language of ["ko", "en", "zh"]) {
+    const words = await readFile(new URL(`../js/translations/${language}.js`, import.meta.url), "utf8");
+    for (const key of keys) assert.ok(words.includes(`    ${key}: "`), `${language} ${key}`);
+  }
+});

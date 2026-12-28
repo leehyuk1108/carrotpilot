@@ -542,13 +542,13 @@ class CameraPicture:
     for texture, plane in zip(self.textures, picture.planes, strict=True):
       rl.update_texture(texture, rl.ffi.cast("void *", rl.ffi.from_buffer("const unsigned char[]", plane)))
 
-  def _make_shader(self) -> None:
+  def _make_shader(self, fragment: str | None = None, names=("texture1", "texture2", "night")) -> None:
     from cluster_renderer import RAYLIB_DESKTOP_CORE_GL_VERSIONS, desktop_core_glsl
-    vertex, fragment = PICTURE_VERTEX, PICTURE_FRAGMENT
+    vertex, fragment = PICTURE_VERTEX, fragment or PICTURE_FRAGMENT
     if rl.rl_get_version() in RAYLIB_DESKTOP_CORE_GL_VERSIONS:
       vertex, fragment = desktop_core_glsl(vertex, vertex=True), desktop_core_glsl(fragment, vertex=False)
     shader = rl.load_shader_from_memory(vertex, fragment)
-    self.places = {name: rl.get_shader_location(shader, name) for name in ("texture1", "texture2", "night")}
+    self.places = {name: rl.get_shader_location(shader, name) for name in names}
     if not rl.is_shader_valid(shader) or min(self.places.values()) < 0:
       rl.unload_shader(shader)
       raise RuntimeError("no shader for the camera picture")

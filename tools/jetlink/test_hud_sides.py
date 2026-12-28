@@ -261,6 +261,7 @@ def test_the_receiver_hands_them_to_the_program_while_the_marks_are_looked_for(m
 
     def close(self):
       closed.append(self.address)
+  (tmp_path / 'sides-ready').touch()
   monkeypatch.setattr(link, 'RUN', tmp_path)
   monkeypatch.setattr(link, 'PACKET', tmp_path / 'snapshot')
   monkeypatch.setattr(link, 'road_forwarder', lambda video, address=link.hud_road.ADDRESS: Forwarder(address))

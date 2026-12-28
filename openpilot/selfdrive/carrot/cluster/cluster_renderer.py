@@ -88,6 +88,7 @@ from cluster_reverse_draw import ReverseDrawMixin
 from cluster_screens_draw import ScreensDrawMixin
 from cluster_sport_draw import SportDrawMixin
 from cluster_ar_draw import ArDrawMixin
+from cluster_window_draw import WindowDrawMixin
 from cluster_road_draw import RoadDrawMixin
 from cluster_ffsd_draw import FfsdDrawMixin
 from cluster_models import (
@@ -1176,7 +1177,8 @@ def format_duration_ms(value: int | None) -> str:
     return f"{minutes:02d}:{seconds:02d}"
 
 
-class ClusterUiRenderer(ScreensDrawMixin, ReverseDrawMixin, SportDrawMixin, ArDrawMixin, FfsdDrawMixin, RoadDrawMixin, Layout3DrawMixin, Layout2DrawMixin):
+class ClusterUiRenderer(WindowDrawMixin, ScreensDrawMixin, ReverseDrawMixin, SportDrawMixin, ArDrawMixin, FfsdDrawMixin,
+                        RoadDrawMixin, Layout3DrawMixin, Layout2DrawMixin):
     # Class defaults also keep lightweight object.__new__ render probes on the
     # original Korean/metric presentation without running the GPU-heavy init.
     language = CLUSTER_LANGUAGE_KO
@@ -1872,6 +1874,7 @@ class ClusterUiRenderer(ScreensDrawMixin, ReverseDrawMixin, SportDrawMixin, ArDr
         profile_stage = self._profile_start()
         if "_ar" in self.__dict__ and not (self._layout2_active() and self.display_layout == CLUSTER_DISPLAY_MODE_LAYOUT3):
             self._ar_close()   # another layout or a debug screen: the comma need not send its camera's picture
+        self._window_begin(state, self._layout2_active())
         if self._layout2_active():
             # Layouts 2 and 3 draw their own alert banner (cluster_layout2_draw._l2_alert).
             if self.display_layout == CLUSTER_DISPLAY_MODE_LAYOUT3:
@@ -1903,6 +1906,7 @@ class ClusterUiRenderer(ScreensDrawMixin, ReverseDrawMixin, SportDrawMixin, ArDr
     def _close_ambient_resources(self) -> None:
         self._close_layout2_resources()
         self._close_layout3_resources()
+        self._window_close()
         for name in ("_phone_media_art_texture", "_ambient_reference_texture",
                      "_ambient_cruise_icon_texture", "_ambient_lane_assist_icon_texture"):
             texture = getattr(self, name)

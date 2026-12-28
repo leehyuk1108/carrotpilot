@@ -13,6 +13,7 @@
 @import "./styles/item_chrome.css";
 @import "./styles/device_tab.css";
 @import "./extensions/onnx_vision/style.css";
+@import "./extensions/window_view/style.css";
 @import "./styles/change_history.css";
 @import "./styles/documentation.css";
 @import "./styles/context_panel.css";

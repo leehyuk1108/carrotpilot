@@ -388,7 +388,7 @@ class Layout2DrawMixin:
     rl.rl_scalef(sx, sy, 1.0)
     try:
       for name, fn in (("l2.background", self._l2_background), ("l2.scene", self._l2_scene),
-                       ("l2.lead_label", self._l2_lead_label), ("l2.left", self._l2_left), ("l2.chip", self._l2_chip),
+                       ("l2.lead_label", self._l2_lead_label), ("l2.window", self._l2_window), ("l2.left", self._l2_left), ("l2.chip", self._l2_chip),
                        ("l2.road_info", self._l2_road_info), ("l2.status", self._l2_status), ("l2.card", self._l2_card),
                        ("l2.alert", self._l2_alert)):
         self._draw_ambient_step(name, lambda fn=fn: fn(state, pal))

@@ -651,7 +651,7 @@ Carrot Vision에는 `carrot_settings.json` 카탈로그와 별도로 **AR 표시
 | 화면 | 세부 구역 | 파라미터 | 용도 |
 |---|---|---|---|
 | 외부 HUD | 기본 | `ClusterHud`, `ClusterHudOutput`, `ClusterHudBrightness`, `ClusterHudOrientation`, `ClusterHudMirror`, `ClusterHudTheme` | TURZX 외부 HUD, 화면을 그릴 기기, 밝기, 화면 회전, 미러링과 테마 |
-|  | 화면·카메라 | `ClusterHudDisplayMode`, `ClusterScreenPreview`, `ClusterHudScreenMode`, `ClusterHudPanelLayout`, `ClusterHudCameraViewMode`, `ShowCameraWithCluster` | 표시 모드(레이아웃), 화면·카메라·좌우 패널 구성, 외부 HUD 연결 중 본체 카메라 표시 |
+|  | 화면·카메라 | `ClusterHudDisplayMode`, `ClusterScreenPreview`, `ClusterHudScreenMode`, `ClusterHudPanelLayout`, `ClusterHudCameraViewMode`, `ClusterHudBlinkerWindow`, `ShowCameraWithCluster` | 표시 모드(레이아웃), 화면·카메라·좌우 패널 구성, 깜빡이 쪽 창문 화면, 외부 HUD 연결 중 본체 카메라 표시 |
 |  | 차량 카드 | `ClusterHudVehicleSlot1`, `ClusterHudVehicleSlot2`, `ClusterHudVehicleSlot3`, `ClusterHudVehicleSlot4` | 표시 모드 2 오른쪽 차량 카드의 칸별 표시 값. 웹설정 이쁘니 모드의 차량 칸도 같은 값을 씁니다(5초마다 읽음) |
 |  | 내비 지도 | `ClusterNaviMapTheme`, `ClusterNaviMapType`, `ClusterNaviMapFps` | 외부 HUD 내비 지도의 테마, 종류와 갱신 속도 |
 |  | 레이더 표시 | `ClusterHudRadarInfo`, `ClusterHudRadarDisplay`, `ClusterHudRadarSourceColor` | 외부 HUD의 레이더 정보와 색상 |
@@ -700,6 +700,10 @@ Onroad에서는 본체 UI가 CPU 6번, 외부 HUD가 CPU 7번을 일반 스케�
 `3`의 운전 화면은 2026-12-16부터 오토홀드로 서 있는 동안 속도 숫자 오른쪽에 초록 오토홀드 등과 남은 시간을 띄웁니다(트래버스). 시간은 GM이 보통 오토홀드를 주차 브레이크로 넘기는 2분까지 거꾸로 세고, 그 아래 얇은 막대가 함께 줄어듭니다. 마지막 15초는 주황으로 바뀌고, 주차 브레이크로 넘어가면 4초 동안 빨간 주차 브레이크 등만 나옵니다. 묶음 아래쪽은 속도 숫자의 바닥선에 맞춥니다. 2분은 보통 값이라 실제로 넘어가는 시점은 몇 초 다를 수 있습니다. 화면 표시만 바뀌고 오토홀드·제동 동작은 그대로입니다.
 
 `ClusterScreenPreview`(외부 HUD 새 화면 미리보기, `0`~`3`, 기본 `0`)는 이 세 화면을 시험 삼아 바로 띄웁니다. `1` 환영, `2` 주행 요약, `3` 주차입니다. `ClusterHudDisplayMode`가 `3`이나 `4`일 때만 나옵니다. 시동이 꺼져 있어도 외부 HUD를 켜서 보여 주고, 켠 지 10분이 지나면 시동이 꺼진 동안은 다시 꺼집니다. 주행 중에는 P일 때만 보이고 D·R에서는 운전 화면을 가리지 않습니다. 보여 줄 실제 값이 아직 없으면 예시 값으로 채웁니다. 기기를 다시 켜면 `0`으로 돌아갑니다.
+
+`ClusterHudBlinkerWindow`(깜빡이 창문 화면, `0` 끔(기본), `1` 켬)는 깜빡이를 켰을 때 그쪽 앞문 창문으로 보이는 바깥을 외부 HUD에 띄웁니다. 왼쪽 깜빡이는 화면 왼쪽에, 오른쪽 깜빡이는 오른쪽에 나오고, 사각지대 경고가 켜졌거나 실내 카메라가 옆 차로의 차를 찾으면 테두리가 빨개집니다. 깜빡이를 끄고 약 0.6초 뒤에 사라지며 비상등과 후진 때는 나오지 않습니다. 콤마 실내 카메라 영상을 젯슨이 받아 그리므로 `ClusterHudOutput=1`(젯슨)이고 `ClusterHudDisplayMode`가 `2`~`5`일 때만 나오고, 콤마와 젯슨을 둘 다 업데이트해야 합니다. 광각 렌즈의 휘어짐을 풀어 카메라를 그 창문 쪽으로 돌려 찍은 것처럼 보여 줍니다.
+
+창문이 보이는 자리는 차와 콤마를 단 위치마다 다릅니다. 이 설정을 누르면 나오는 **창문 범위**에서 **실내 사진 찍기**를 누르고, 왼쪽 창문과 오른쪽 창문의 노란 점 네 개를 각각 창문 모서리로 끌어 맞춘 뒤 **저장**을 누릅니다. 흰 점선 안쪽이 모니터에 나오고, 아래에 모니터에 나올 모습이 바로 보입니다. 카메라가 뒤를 보고 있어서 왼쪽 창문은 사진의 오른쪽에 있습니다. 주차 중에는 사진을 찍는 몇 초 동안만 실내 카메라가 켜집니다. 사진과 영상은 저장하지 않습니다. **처음 범위로**는 콤마4·콤마3X의 기본 범위로 되돌립니다(저장을 눌러야 적용). 보이는 범위가 좁고 화면이 조금 늦을 수 있으니 사이드미러와 고개 돌려 보기를 대신하지 않습니다. 조향·제동·차로 변경에는 쓰지 않습니다.
 
 `ClusterHudVehicleSlot1`~`ClusterHudVehicleSlot4`(외부 HUD 차량 칸 1~4, `0`~`12`, 기본 `0`)는 표시 모드 `2` 오른쪽 카드 아래쪽 차량 칸 네 개에 띄울 값을 고릅니다. 값은 `0` 자동, `1` 비움, `2` 배터리 전압, `3` 냉각수 온도, `4` 흡기 온도, `5` 발전기 부하(충전을 얼마나 세게 하는지), `6` 연료, `7` 오일 수명, `8` 바깥 온도, `9` 엔진 회전수, `10` 이번 주행 최고 속도, `11` 이번 주행 급가속 횟수, `12` 이번 주행 급제동 횟수입니다. 네 칸이 모두 `0`이면 예전처럼 차가 보내는 값을 연료·오일 수명·배터리·냉각수·흡기·발전기·엔진 회전 순서로 최대 네 개 띄우고, 하나도 없으면 이번 주행 기록을 띄웁니다. 하나라도 바꾸면 칸마다 고른 값을 1번부터 차례로 띄웁니다. 고른 값을 차가 보내지 않으면 `--`로 보이고, `1` 비움은 그 칸을 빼며(세 칸 이하이면 세 칸 폭으로 그림), `0` 자동인 칸은 다른 칸에서 고르지 않은 값 중 차가 보내는 다음 값으로 채웁니다(채울 값이 없으면 칸을 뺌). 차량 값이 하나라도 있으면 제목이 `차량`, 이번 주행 값만 있으면 `이번 주행 기록`입니다. 바꾸면 약 0.5초 안에 실행 중인 HUD에 적용됩니다.
 

@@ -49,7 +49,7 @@ L3_EM_TO_RAYLIB = (1950 + 494) / 2048
 L3_ASCENT = 1950 / (1950 + 494)
 LATIN = frozenset(range(0x20, 0x7F))
 # the engage wash over the scene: the road is solid down to the bottom edge, where the wash lies on it
-L3_STEPS = ("bsd", "scene", "engage", "left", "hold", "pedals", "sign", "clock", "turn", "route", "music", "curtain",
+L3_STEPS = ("bsd", "scene", "engage", "window", "left", "hold", "pedals", "sign", "clock", "turn", "route", "music", "curtain",
             "shift", "arrows", "nav_signal", "alert")
 # on the reversing (cluster_reverse) and the sport screen (cluster_sport) these stay and the rest gives way: the blind spots
 # are lit beside the car in R, and the auto hold stands beside the speed's place, which the sport screen gives to the g meter
