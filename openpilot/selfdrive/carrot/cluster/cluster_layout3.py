@@ -246,11 +246,19 @@ BSD_FADE_S = 0.24
 ENGAGE_FADE_S = 0.32
 SIGN_FADE_S = 0.2
 # auto hold (carState.autoHoldSession, Traverse): its lamp in grey where the speed's 0 is, as in a Tesla (asked for 12-29; since 12-16
-# it was a green lamp and a countdown beside the 0); for the 4 s after the hand-off, the parking-brake lamp in red
+# it was a green lamp beside the 0). The lamp's own ring empties, back to 12 o'clock, over the 2 minutes GM usually holds before it hands over to
+# the parking brake, with the time left beside it; amber for the last 15 s. For the 4 s after the hand-off, the parking-brake lamp in red
+HOLD_LIMIT_S = 120.0       # auto_hold_session.AUTO_HOLD_EPB_EXPECTED_SECONDS
+HOLD_WARN_S = 15.0
 HOLD_FADE_S = 0.2
-HOLD_H = 0.74            # of the speed's size: a little over its digits' height, as a round letter is
+HOLD_H = 0.74              # of the speed's size: a little over its digits' height, as a round letter is
 HOLD_ASPECT = 287 / 196
+HOLD_RING_R, HOLD_RING_W = 95.5 / 196, 16.3 / 196      # of the lamp's height: the symbol's ring, which hold_brakesignal_letter.png leaves out
+HOLD_GAP, HOLD_TEXT = 0.14, 0.27                       # of the speed's size: from the lamp to the time, and the time
+HOLD_TEXT_MIN = 30.0
 HOLD_GREY: Color = (190, 194, 202, 255)
+HOLD_TRACK: Color = (190, 194, 202, 56)
+HOLD_AMBER: Color = SHIFT_ORANGE
 HOLD_PARK_RED: Color = SHIFT_RED         # the parking-brake lamp's red
 MAX_DT_S = 0.25          # use elapsed frame time, bounded across a stall
 SIGNAL_HOLD_S = 0.7      # bridges the gaps of a flashing turn-signal input
@@ -679,10 +687,24 @@ def signal_side(state: ClusterUiState) -> str | None:
   return None
 
 
-def hold_lamp(state: ClusterUiState) -> str | None:
-  """The lamp that stands for the speed's 0 (state.auto_hold): "hold", "park" once the parking brake has taken the hold over (4 s), or None."""
+@dataclass(frozen=True, slots=True)
+class HoldLamp:
+  parked: bool               # the parking brake has just taken the hold over (4 s)
+  text: str = ""             # the time left to the 2-minute hand-off, m:ss
+  fraction: float = 0.0      # of the 2 minutes left, 0..1
+  warn: bool = False         # the last 15 s
+
+
+def hold_lamp(state: ClusterUiState) -> HoldLamp | None:
+  """The lamp that stands for the speed's 0 (state.auto_hold), or None when nothing is held."""
   hold = getattr(state, "auto_hold", None)
-  return None if hold is None else "park" if hold.epb_transferred else "hold"
+  if hold is None:
+    return None
+  if hold.epb_transferred:
+    return HoldLamp(True)
+  left = max(0.0, HOLD_LIMIT_S - max(0.0, hold.elapsed_s))
+  seconds = int(math.ceil(left))
+  return HoldLamp(False, f"{seconds // 60}:{seconds % 60:02d}", left / HOLD_LIMIT_S, left <= HOLD_WARN_S)
 
 
 @dataclass(frozen=True, slots=True)
@@ -704,7 +726,7 @@ class Layout3View:
   arrows: tuple[bool, bool] = (False, False)   # the left / right turn arrow lit this frame
   target: tuple[int, str] | None = None       # last visible reduction, retained only during fade-out
   target_progress: float = 0.0
-  hold: str | None = None                      # hold_lamp, the last one while it fades out
+  hold: HoldLamp | None = None                 # hold_lamp, the last one while it fades out
   hold_alpha: float = 0.0
 
 
@@ -731,7 +753,7 @@ class Layout3Animator:
     self._flasher = L2.TurnFlasher()
     self._target: tuple[int, str] | None = None
     self._target_progress = 0.0
-    self._hold: str | None = None
+    self._hold: HoldLamp | None = None
     self._hold_alpha = 0.0
 
   @staticmethod

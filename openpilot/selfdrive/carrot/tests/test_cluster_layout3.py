@@ -1226,10 +1226,18 @@ def test_auto_hold_reads_the_cars_hold_session():
   assert L2.auto_hold_from_car_state(NS()) is None and L2.auto_hold_from_car_state(None) is None
 
 
-def test_hold_lamp_is_the_holds_then_the_parking_brakes():
+def test_hold_lamp_counts_down_to_the_two_minute_parking_brake_hand_off():
   assert L3.hold_lamp(base_state()) is None
-  assert L3.hold_lamp(base_state(auto_hold=HudAutoHold(0.1))) == "hold" == L3.hold_lamp(base_state(auto_hold=HudAutoHold(130.0)))
-  assert L3.hold_lamp(base_state(auto_hold=HudAutoHold(120.0, True))) == "park"
+  def lamp(elapsed, epb=False):
+    return L3.hold_lamp(base_state(auto_hold=HudAutoHold(elapsed, epb)))
+  start = lamp(0.1)
+  assert (start.text, start.warn, start.parked) == ("2:00", False, False) and start.fraction == pytest.approx(1, abs=1e-3)
+  assert lamp(23.0).text == "1:37" and lamp(23.0).fraction == pytest.approx(97 / 120)
+  assert (lamp(104.9).text, lamp(104.9).warn) == ("0:16", False)
+  assert (lamp(105.0).text, lamp(105.0).warn) == ("0:15", True)
+  late = lamp(130.0)
+  assert (late.text, late.fraction, late.warn) == ("0:00", 0.0, True)
+  assert lamp(120.0, epb=True) == L3.HoldLamp(True)
 
 
 def test_hold_fades_in_and_keeps_the_last_lamp_while_fading_out():
@@ -1238,7 +1246,7 @@ def test_hold_fades_in_and_keeps_the_last_lamp_while_fading_out():
   free = base_state()
   assert anim.update(free, 0.0).hold is None
   half = anim.update(held, L3.HOLD_FADE_S * 0.5)
-  assert half.hold == "hold" and 0 < half.hold_alpha < 1
+  assert half.hold.text == "1:50" and 0 < half.hold_alpha < 1
   full = anim.update(held, L3.HOLD_FADE_S * 1.5)
   assert full.hold_alpha == 1
   leaving = anim.update(free, L3.HOLD_FADE_S * 2.0)
@@ -1267,27 +1275,39 @@ def test_hold_lamp_stands_where_the_speeds_zero_is(renderer_class):
     renderer.open(hidden=True)
     bare = frame(0.0, None)
     held = frame(1.0, HudAutoHold(23.0))
-    late = frame(2.0, HudAutoHold(119.0))
-    parked = frame(3.0, HudAutoHold(120.0, True))
-    moving = frame(4.0, HudAutoHold(5.0), 3.0)
-    three = frame(6.0, None, 3.0)
+    later = frame(2.0, HudAutoHold(60.0))
+    warn = frame(3.0, HudAutoHold(111.0))
+    parked = frame(4.0, HudAutoHold(120.0, True))
+    moving = frame(5.0, HudAutoHold(5.0), 3.0)
+    three = frame(7.0, None, 3.0)
     assert not renderer._ambient_step_errors_logged
   finally:
     renderer.close()
-  left = (slice(100, 285), slice(100, 486))     # the speed and what was beside it, above the set speed
+  middle = int(L3.LEFT_CX)
+  lamp_w = int(156.0 * L3.HOLD_H * L3.HOLD_ASPECT * 0.5) + 6
+  left = (slice(100, 285), slice(100, 486))                                 # the speed and what is beside it, above the set speed
+  lamp = (slice(100, 285), slice(middle - lamp_w, middle + lamp_w))
+  time = (slice(100, 285), slice(middle + lamp_w, 520))
 
-  def ink(img):
-    ys, xs = np.where(np.abs(img[left] - bare[5, 5]).max(axis=2) > 60)
-    return xs.min() + 100, xs.max() + 100, ys.min() + 100, ys.max() + 100
+  def ink(img, where):
+    ys, xs = np.where(np.abs(img[where] - bare[5, 5]).max(axis=2) > 60)
+    return xs.min() + where[1].start, xs.max() + where[1].start, ys.min() + 100, ys.max() + 100
 
-  zero = ink(bare)
+  zero = ink(bare, left)
   for img in (held, parked):
-    x0, x1, y0, y1 = ink(img)
+    x0, x1, y0, y1 = ink(img, lamp)
     assert abs((x0 + x1) - (zero[0] + zero[1])) <= 6 and abs((y0 + y1) - (zero[2] + zero[3])) <= 6, "centred on the 0"
-    assert x0 < zero[0] and x1 > zero[1] and 0.9 < (y1 - y0) / (zero[3] - zero[2]) < 1.15, "as tall as the 0, nothing beside it"
+    assert x0 < zero[0] and x1 > zero[1] and 0.9 < (y1 - y0) / (zero[3] - zero[2]) < 1.15, "as tall as the 0"
+  for img in (held, later, warn):
+    x0, x1, y0, y1 = ink(img, time)
+    assert x1 < 486 and abs((y0 + y1) - (zero[2] + zero[3])) <= 6, "the time is level with it, short of the sign module"
+  assert (np.abs(parked[time] - bare[time]) <= 2).all(), "no time once the parking brake holds"
   lit = held[left][held[left].max(axis=2) > 150]
   assert len(lit) > 1000 and (lit.max(axis=1) - lit.min(axis=1)).max() < 30, "grey, no green"
-  assert (np.abs(late[left] - held[left]) <= 2).all(), "no countdown and no amber"
+  ring = [int((img[lamp].max(axis=2) > 150).sum()) for img in (held, later, warn)]
+  assert ring[0] > ring[1] + 500 > ring[2] + 1000, f"the ring empties: {ring}"
+  amber = (warn[left][..., 0] > 200) & (warn[left][..., 1] > 120) & (warn[left][..., 2] < 60)
+  assert amber.sum() > 1000, "the last 15 s are amber"
   red = (parked[left][..., 0] > 200) & (parked[left][..., 1] < 90) & (parked[left][..., 2] < 90)
   assert red.sum() > 1000, "the parking-brake lamp is red"
   assert (np.abs(moving[left] - three[left]) <= 2).all(), "a moving car shows its speed, whatever the hold says"

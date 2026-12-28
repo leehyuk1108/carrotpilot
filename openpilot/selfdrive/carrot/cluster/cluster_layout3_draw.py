@@ -710,17 +710,23 @@ class Layout3DrawMixin:
     color = L3.OVERSPEED if L3.overspeed(state, metric) else L3.WHITE
     self._l3_text(text, cx, cy, size, L3.with_alpha(color, alpha * (1.0 - held)), "regular", spacing_em=-0.04)
     if held * alpha > 0.0:
-      name, tint = ("parkingsign_brakesignal.png", L3.HOLD_PARK_RED) if view.hold == "park" else ("hold_brakesignal.png", L3.HOLD_GREY)
-      icon = self._rv_picture(name)
-      if icon is None:   # the 0 then, never nothing
-        self._l3_text(text, cx, cy, size, L3.with_alpha(color, alpha * held), "regular", spacing_em=-0.04)
-        return
-      h = size * L3.HOLD_H
-      w = icon.width * h / icon.height
       middle = cy + size * (L3_EM_TO_RAYLIB * (L3_ASCENT - 0.5) - L3_DIGIT_H * 0.5)   # of the digits
+      self._l3_hold(view.hold, cx, middle, size, alpha * held)
+
+  def _l3_hold(self, hold: L3.HoldLamp, cx: float, cy: float, size: float, alpha: float) -> None:
+    """The auto hold's lamp centred at (cx, cy) for a speed of that size, its ring the 2 minutes left, and the time beside it."""
+    h = size * L3.HOLD_H
+    w = h * L3.HOLD_ASPECT
+    tint = L3.HOLD_PARK_RED if hold.parked else L3.HOLD_AMBER if hold.warn else L3.HOLD_GREY
+    icon = self._rv_picture("parkingsign_brakesignal.png" if hold.parked else "hold_brakesignal_letter.png")
+    if icon is not None:
       rl.draw_texture_pro(icon, rl.Rectangle(0.0, 0.0, float(icon.width), float(icon.height)),
-                          rl.Rectangle(cx - w * 0.5, middle - h * 0.5, w, h), rl.Vector2(0.0, 0.0), 0.0,
-                          rl.Color(*L3.with_alpha(tint, alpha * held)))
+                          rl.Rectangle(cx - w * 0.5, cy - h * 0.5, w, h), rl.Vector2(0.0, 0.0), 0.0, rl.Color(*L3.with_alpha(tint, alpha)))
+    if hold.parked:
+      return
+    self._l3_ring_gauge(cx, cy, h * L3.HOLD_RING_R, h * L3.HOLD_RING_W, hold.fraction, L3.with_alpha(L3.HOLD_TRACK, alpha), L3.with_alpha(tint, alpha))
+    self._l3_text(hold.text, cx + w * 0.5 + size * L3.HOLD_GAP, cy, max(L3.HOLD_TEXT_MIN, size * L3.HOLD_TEXT), L3.with_alpha(tint, alpha),
+                  "medium", anchor="left")
 
   def _l3_left(self, state: ClusterUiState, view: L3.Layout3View) -> None:
     metric = bool(getattr(self, "is_metric", True))
@@ -957,23 +963,27 @@ class Layout3DrawMixin:
   def _l3_fuel(self, cx: float, cy: float, percent: float) -> None:
     """fuelpump.circle with its ring as a progress bar: a dim full track, the level clockwise from 12 o'clock."""
     outer = L3.FUEL_D * 0.5
-    inner = outer - L3.FUEL_RING_W
-    centre = rl.Vector2(cx, cy)
-    rl.draw_ring(centre, inner, outer, 0.0, 360.0, 48, rl.Color(*L3.FUEL_TRACK))
-    sweep = 360.0 * percent / 100.0
-    if sweep > 0.0:
-      colour = rl.Color(*L3.fuel_ring_color(percent))
-      rl.draw_ring(centre, inner, outer, -90.0, -90.0 + sweep, max(2, int(math.ceil(sweep / 6.0))), colour)
-      if sweep < 360.0:   # round ends, as the Navdy gauge's arc
-        mid = (inner + outer) * 0.5
-        for angle in (-90.0, -90.0 + sweep):
-          a = math.radians(angle)
-          rl.draw_circle_v(rl.Vector2(cx + mid * math.cos(a), cy + mid * math.sin(a)), L3.FUEL_RING_W * 0.5, colour)
+    self._l3_ring_gauge(cx, cy, outer, L3.FUEL_RING_W, percent / 100.0, L3.FUEL_TRACK, L3.fuel_ring_color(percent))
     pump = self._l3_icon_texture("fuelpump_circle_pump.png")
     if pump is not None:
       rl.draw_texture_pro(pump, rl.Rectangle(0.0, 0.0, float(pump.width), float(pump.height)),
                           rl.Rectangle(cx - outer, cy - outer, L3.FUEL_D, L3.FUEL_D), rl.Vector2(0.0, 0.0), 0.0,
                           rl.Color(*L3.STATUS_ICON))
+
+  def _l3_ring_gauge(self, cx: float, cy: float, outer: float, width: float, fraction: float, track, color) -> None:
+    """A symbol's ring as a progress bar: a dim full track, the level clockwise from 12 o'clock."""
+    inner, centre, colour = outer - width, rl.Vector2(cx, cy), rl.Color(*color)
+    whole = max(48, int(outer * 2.0))
+    rl.draw_ring(centre, inner, outer, 0.0, 360.0, whole, rl.Color(*track))
+    sweep = 360.0 * fraction
+    if sweep <= 0.0:
+      return
+    rl.draw_ring(centre, inner, outer, -90.0, -90.0 + sweep, max(2, int(math.ceil(sweep / 360.0 * max(60, whole)))), colour)
+    if sweep < 360.0 and color[3] == 255:   # round ends, as the Navdy gauge's arc; not while it fades, where they would lie over it
+      mid = (inner + outer) * 0.5
+      for angle in (-90.0, -90.0 + sweep):
+        a = math.radians(angle)
+        rl.draw_circle_v(rl.Vector2(cx + mid * math.cos(a), cy + mid * math.sin(a)), width * 0.5, colour)
 
   def _l3_icon_texture(self, name: str):
     """An SF Symbol PNG from assets/images, loaded once; None (drawn without it) if it cannot be loaded."""
