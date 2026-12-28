@@ -58,7 +58,7 @@ MARK_UNDER = 0.32              # as much of a mark shows through the way that we
 EDGE_ACROSS, EDGE_LIGHT = np.array([-0.35, 0.05, 0.45, 0.8, 1.5]), np.array([0.0, 0.62, 1.0, 0.55, 0.0])
 CAR, LEAD = (190, 179, 164), (232, 222, 208)       # matt clay
 # our way, by who drives it (cluster_layout3.way_kind): its color near us, far away, and how much of it there is
-WAYS = {"engaged": (120, 214, 255, 74, 182, 255, 0.98), "lateral": (124, 240, 208, 56, 206, 172, 0.92), "manual": (255, 255, 255, 240, 243, 250, 0.96)}
+WAYS = {"engaged": (78, 168, 232, 46, 140, 218, 0.92), "lateral": (124, 240, 208, 56, 206, 172, 0.92), "manual": (255, 255, 255, 240, 243, 250, 0.96)}
 WAY_FADE_S = 0.35
 SHADOW = 0.75
 POST, POST_WHITE, POST_PLAIN = (226, 72, 36), (255, 252, 244), (142, 138, 132)
