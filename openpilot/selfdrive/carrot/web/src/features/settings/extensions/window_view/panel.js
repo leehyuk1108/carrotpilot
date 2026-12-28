@@ -142,7 +142,9 @@ export function mountWindowAreaPanel({ setting, lifecycle }) {
     preview.width = PREVIEW_WIDTH;
     preview.height = Math.round(PREVIEW_WIDTH / sight.aspect);
     const context = preview.getContext("2d");
-    context.putImageData(drawSight(state.photo.pixels, context.createImageData(preview.width, preview.height), sight, state.size, lens), 0, 0);
+    context.putImageData(drawSight(
+      state.photo.pixels, context.createImageData(preview.width, preview.height), state.area[state.side], sight, state.size, lens,
+    ), 0, 0);
   }
 
   function render() {

@@ -1,9 +1,14 @@
 /**
- * What the external HUD shows of a window: the same as cluster/cluster_window.py (lens, ray, Sight, sight), so that the preview here is what
- * the monitor will show. Corners are 0..1 of the driver camera's picture; the picture is a fisheye's, and this takes its bending out.
+ * What the external HUD shows of a window: the same as cluster/cluster_window.py (lens, ray, Sight, sight, glass) and the shader of
+ * cluster/cluster_window_draw.py, so that the preview here is what the monitor will show. Corners are 0..1 of the driver camera's
+ * picture; the picture is a fisheye's, and this takes its bending out.
  */
 const WIDE_TAN = 1.2;
 const SHAPES = Object.freeze([0.7, 2.2]);
+const CLOSER = 0.4;
+const CARD_PX = 416;
+const CARD = Object.freeze([17 / 255, 20 / 255, 27 / 255]);
+const WHITE = Object.freeze([0.8, 0.835, 0.89]);
 
 function clamp(value, low, high) {
   return Math.min(high, Math.max(low, value));
@@ -23,15 +28,60 @@ export function sightOf(corners, size, lens) {
   const rays = corners.map((corner) => rayOf(corner, size, lens));
   const sides = rays.map(([x, , z]) => Math.atan2(x, z));
   const turn = (Math.min(...sides) + Math.max(...sides)) / 2;
-  const across = clamp(Math.max(...sides.map((side) => Math.tan(Math.min(1.5, Math.abs(side - turn))))), 0.02, WIDE_TAN);
-  const downs = rays.map(([x, y, z]) => clamp(y / Math.max(0.05, z * Math.cos(turn) + x * Math.sin(turn)), -WIDE_TAN, WIDE_TAN));
-  const top = Math.min(...downs);
-  const bottom = Math.max(...downs);
-  let wide = across * 2;
+  const between = (values) => {
+    const [a, b, c, d] = values.map((value) => clamp(value, -WIDE_TAN, WIDE_TAN)).sort((one, other) => one - other);
+    return [a + (b - a) * CLOSER, d + (c - d) * CLOSER];
+  };
+  const [left, right] = between(sides.map((side) => Math.tan(clamp(side - turn, -1.5, 1.5))));
+  const [top, bottom] = between(rays.map(([x, y, z]) => y / Math.max(0.05, z * Math.cos(turn) + x * Math.sin(turn))));
+  let wide = Math.max(0.04, right - left);
   let high = Math.max(0.04, bottom - top);
   if (wide < high * SHAPES[0]) wide = high * SHAPES[0];
   else if (wide > high * SHAPES[1]) high = wide / SHAPES[1];
-  return Object.freeze({ turn, left: -wide / 2, top: (top + bottom - high) / 2, wide, high, aspect: wide / high });
+  return Object.freeze({ turn, left: (left + right - wide) / 2, top: (top + bottom - high) / 2, wide, high, aspect: wide / high });
+}
+
+/** The four sides of the glass on a card of width x height px: how far a point is within each is a * x + b * y + c */
+export function glassOf(corners, size, lens, sight, width, height) {
+  const [cos, sin] = [Math.cos(sight.turn), Math.sin(sight.turn)];
+  const points = corners.map((corner) => {
+    const [right, down, ahead] = rayOf(corner, size, lens);
+    const far = Math.max(0.05, ahead * cos + right * sin);
+    return [(((right * cos - ahead * sin) / far - sight.left) / sight.wide) * width, ((down / far - sight.top) / sight.high) * height];
+  });
+  const middle = [0, 1].map((n) => points.reduce((sum, point) => sum + point[n], 0) / points.length);
+  return points.map(([x0, y0], n) => {
+    const [x1, y1] = points[(n + 1) % points.length];
+    const [a, b] = [y0 - y1, x1 - x0];
+    const c = -(a * x0 + b * y0);
+    const long = Math.hypot(a, b) * (a * middle[0] + b * middle[1] + c < 0 ? -1 : 1);
+    return Math.abs(long) < 1 ? [0, 0, 1e4] : [a / long, b / long, c / long];
+  });
+}
+
+const step = (low, high, value) => {
+  const t = clamp((value - low) / (high - low), 0, 1);
+  return t * t * (3 - 2 * t);
+};
+const mix = (a, b, t) => a + (b - a) * t;
+
+/** A colour (0..1) as the monitor shows it, on its card: the shader of cluster/cluster_window_draw.py. glass: 0..1. Written to shown */
+export function lookOf([r, g, b], gain, glass = 1, shown = [0, 0, 0]) {
+  const grain = clamp(gain - 1.1, 0, 1);
+  const lamp = Math.max(0, Math.min(r, b) - g);
+  const indoors = grain * step(0.15, 0.45, lamp / Math.max(r, b, 0.05));
+  const lit = gain * (1 - 0.6 * indoors);
+  const [red, green, blue] = [(r - lamp) * lit, g * lit, (b - lamp) * lit];
+  const light = red * 0.25 + green * 0.62 + blue * 0.13;
+  const colour = mix(0.08, 0.62, step(0.3, 0.75, Math.max(red, green, blue) - Math.min(red, green, blue)) * (1 - indoors));
+  const dark = 0.05 + 0.035 * grain;
+  let tone = clamp((light - dark) / (1 - dark), 0, 1) ** 0.75;
+  tone = mix(tone, step(0, 1, tone), 0.5);
+  const through = mix(0.1, 1, glass);
+  shown[0] = clamp(mix(CARD[0], mix(CARD[0], WHITE[0], tone) + (red - light) * colour, through), 0, 1);
+  shown[1] = clamp(mix(CARD[1], mix(CARD[1], WHITE[1], tone) + (green - light) * colour, through), 0, 1);
+  shown[2] = clamp(mix(CARD[2], mix(CARD[2], WHITE[2], tone) + (blue - light) * colour, through), 0, 1);
+  return shown;
 }
 
 /** The pixel of the camera's picture for a point (0..1) of what is shown */
@@ -58,37 +108,60 @@ export function outlineOf(sight, size, lens, steps = 12) {
   return points;
 }
 
-/** photo, out: { width, height, data (RGBA) }. The infrared lamp's purple is taken away as on the monitor. */
-export function drawSight(photo, out, sight, size, lens) {
+/** How bright its brightest parts are, 0..255 as the recording has it (tools/jetlink/hud_window.py's Window.light) */
+function lightOf(seen) {
+  const count = new Uint32Array(256);
+  let all = 0;
+  for (let at = 0; at < seen.length; at += 3) {
+    if (Number.isNaN(seen[at])) continue;
+    count[Math.round(16 + 255 * (seen[at] * 0.257 + seen[at + 1] * 0.504 + seen[at + 2] * 0.098))] += 1;
+    all += 1;
+  }
+  let light = 0;
+  for (let below = count[0]; light < 255 && below <= all * 0.97; below += count[light]) light += 1;
+  return all ? light : 0;
+}
+
+/** photo, out: { width, height, data (RGBA) }. As on the monitor, whose card is CARD_PX wide. */
+export function drawSight(photo, out, corners, sight, size, lens) {
   const sx = photo.width / size[0];
   const sy = photo.height / size[1];
   const from = photo.data;
-  const to = out.data;
-  for (let row = 0; row < out.height; row += 1) {
-    for (let column = 0; column < out.width; column += 1) {
-      const [px, py] = pixelAt(sight, (column + 0.5) / out.width, (row + 0.5) / out.height, size, lens);
-      const x = px * sx - 0.5;
-      const y = py * sy - 0.5;
-      const at = (row * out.width + column) * 4;
-      to[at + 3] = 255;
+  const seen = new Float32Array(out.width * out.height * 3);
+  for (let row = 0, at = 0; row < out.height; row += 1) {
+    for (let column = 0; column < out.width; column += 1, at += 3) {
+      const pixel = pixelAt(sight, (column + 0.5) / out.width, (row + 0.5) / out.height, size, lens);
+      const x = pixel[0] * sx - 0.5;
+      const y = pixel[1] * sy - 0.5;
       if (x < 0 || y < 0 || x > photo.width - 1 || y > photo.height - 1) {
-        to[at] = to[at + 1] = to[at + 2] = 0;
+        seen[at] = NaN;
         continue;
       }
       const x0 = Math.min(photo.width - 2, Math.floor(x));
       const y0 = Math.min(photo.height - 2, Math.floor(y));
-      const a = x - x0;
-      const b = y - y0;
       const i = (y0 * photo.width + x0) * 4;
       const j = i + photo.width * 4;
-      const mix = (n) => (from[i + n] * (1 - a) + from[i + 4 + n] * a) * (1 - b) + (from[j + n] * (1 - a) + from[j + 4 + n] * a) * b;
-      const red = mix(0);
-      const green = mix(1);
-      const blue = mix(2);
-      const lamp = Math.max(0, Math.min(red, blue) - green);
-      to[at] = red - lamp;
-      to[at + 1] = green;
-      to[at + 2] = blue - lamp;
+      for (let n = 0; n < 3; n += 1) {
+        seen[at + n] = mix(mix(from[i + n], from[i + 4 + n], x - x0), mix(from[j + n], from[j + 4 + n], x - x0), y - y0) / 255;
+      }
+    }
+  }
+  const gain = 255 / Math.max(90, lightOf(seen));
+  const scale = CARD_PX / out.width;
+  const sides = glassOf(corners, size, lens, sight, CARD_PX, out.height * scale);
+  const [colour, shown] = [[0, 0, 0], [0, 0, 0]];
+  for (let row = 0, at = 0, to = 0; row < out.height; row += 1) {
+    for (let column = 0; column < out.width; column += 1, at += 3, to += 4) {
+      const there = !Number.isNaN(seen[at]);
+      let glass = there ? 1 : 0;
+      for (let n = 0; n < 4 && glass > 0; n += 1) {
+        const side = sides[n];
+        glass *= step(-16, 6, side[0] * (column + 0.5) * scale + side[1] * (row + 0.5) * scale + side[2]);
+      }
+      for (let n = 0; n < 3; n += 1) colour[n] = there ? seen[at + n] : 0;
+      lookOf(colour, gain, glass, shown);
+      for (let n = 0; n < 3; n += 1) out.data[to + n] = shown[n] * 255;
+      out.data[to + 3] = 255;
     }
   }
   return out;

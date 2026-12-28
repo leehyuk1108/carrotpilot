@@ -2,8 +2,8 @@
 camera picture each front window is (ClusterHudWindowArea, set in the web), and where and when its picture stands on the panel.
 
 A window is four corners in the camera's picture, 0..1 of its width and height, in the order top left, top right, bottom right, bottom left.
-What is shown takes in all four, without the wide lens's bending and stretching: as a camera turned to that window sees it (Sight). The
-comma's looks back, so the car's left is on the right of its picture; what one sees is not mirrored: as if one turned the head there. Drawing
+What is shown is the glass between them, without the wide lens's bending and stretching: as a camera turned to that window sees it (Sight).
+The comma's looks back, so the car's left is on the right of its picture; what one sees is not mirrored: as if one turned the head there. Drawing
 only: nothing here says that the lane beside is free.
 
 The web's server reads this too: nothing but the standard library.
@@ -28,6 +28,7 @@ DEFAULT_AREA = {
 SMALLEST = 0.03                          # of the picture's width and height: less is no window
 MARGIN = 6                               # px around it that are read too
 WIDE_TAN, SHAPES = 1.2, (0.7, 2.2)       # the most it takes in to a side, 50 degrees; its least and greatest width to its height
+CLOSER = 0.4                             # a window's sides lean: how far from its outer corner to its inner one the card's edge is
 # The comma's wide lens is a fisheye: a point at an angle a from its axis (rad) is focal * a * (1 - bend * a^2) px from the middle. Measured on
 # the comma 4 from two drives of the Traverse, by how what is outside moves while the car turns at the gyro's rate: 451 px, half the error of the
 # 425 px pinhole in common/transformations/camera.py. The driver's camera has the same circle of light. The comma 3X's by that circle's size.
@@ -35,10 +36,12 @@ LENSES = {(1344, 760): (451.0, 0.028), (1928, 1208): (590.0, 0.028)}
 
 # On the panel, 1920 x 480. Between the speed and the car, where only the road is drawn; the limit sign needs its place there.
 TOP, BOTTOM = 84.0, 464.0
-PLACES = {2: (512.0, 365.0), 3: (470.0, 430.0)}   # by layout: px from the panel's edge, and its greatest width
-BESIDE_SIGN = 640.0
-RADIUS = 26.0
-FADE_S, HOLD_S, SLIDE = 0.2, 0.6, 24.0   # it stays so long after the signal, which may only be between two flashes; px it comes in from
+# by layout: px from the panel's edge, its greatest width, and its middle: in layout 2 it hides the car that is drawn there with the line under it
+PLACES = {2: (512.0, 365.0, 296.0), 3: (470.0, 416.0, 274.0)}
+BESIDE_SIGN, LEAST = 636.0, 200.0        # and no lower than that for what is above it: an alert's banner is then over its upper end
+RADIUS = 24.0                            # as round as the turn pill
+FADE_S, HOLD_S, SLIDE = 0.2, 0.6, 10.0   # as the other cards; it stays so long after the signal, which may only be between two flashes
+WARM_S = 0.35                            # the light under it, as that under a car in the blind spot (cluster_layout2.GLOW_FADE_S)
 STALE_S = 0.5                            # a picture this old is not shown
 MOVE_TAU_S = 0.12
 
@@ -114,6 +117,10 @@ class Sight(NamedTuple):
   def aspect(self) -> float:
     return self.wide / self.high
 
+  def narrower(self, aspect: float) -> Sight:
+    """Less of it at its right, which of the left window is what is ahead"""
+    return self._replace(wide=min(self.wide, self.high * aspect))
+
   def at(self, across: float, down: float, size) -> tuple[float, float]:
     """The pixel of the camera's picture for a point of this one (0..1). The panel's shader does the same (cluster_window_draw.py)."""
     focal, bend = lens_of(size)
@@ -126,19 +133,37 @@ class Sight(NamedTuple):
 
 
 def sight(corners, size) -> Sight:
-  """The camera that takes in all of the four corners, and no more than its picture's shape asks for"""
+  """The camera that takes in what is between the four corners, and more only as its picture's shape asks for it"""
   rays = [ray(x, y, size) for x, y in corners]
   sides = [math.atan2(x, z) for x, _, z in rays]
   turn = (min(sides) + max(sides)) * 0.5
-  across = max(0.02, min(WIDE_TAN, max(math.tan(min(1.5, abs(side - turn))) for side in sides)))
-  downs = [max(-WIDE_TAN, min(WIDE_TAN, y / max(0.05, z * math.cos(turn) + x * math.sin(turn)))) for x, y, z in rays]
-  top, bottom = min(downs), max(downs)
-  wide, high = across * 2.0, max(0.04, bottom - top)
+  xs = sorted(max(-WIDE_TAN, min(WIDE_TAN, math.tan(max(-1.5, min(1.5, side - turn))))) for side in sides)
+  ys = sorted(max(-WIDE_TAN, min(WIDE_TAN, y / max(0.05, z * math.cos(turn) + x * math.sin(turn)))) for x, y, z in rays)
+  left, right, top, bottom = (a + (b - a) * CLOSER for v in (xs, ys) for a, b in ((v[0], v[1]), (v[3], v[2])))
+  wide, high = max(0.04, right - left), max(0.04, bottom - top)
   if wide < high * SHAPES[0]:
     wide = high * SHAPES[0]
   elif wide > high * SHAPES[1]:
     high = wide / SHAPES[1]
-  return Sight(turn, -wide * 0.5, (top + bottom - high) * 0.5, wide, high)
+  return Sight(turn, (left + right - wide) * 0.5, (top + bottom - high) * 0.5, wide, high)
+
+
+def glass(corners, size, seen: Sight, width: float, height: float) -> list[tuple[float, float, float]]:
+  """The four sides of the glass on a card that shows this: (x, y) px from its corner is a * x + b * y + c px within each"""
+  cos, sin, points, sides = math.cos(seen.turn), math.sin(seen.turn), [], []
+  for right, down, ahead in (ray(x, y, size) for x, y in corners):
+    far = max(0.05, ahead * cos + right * sin)
+    points.append((((right * cos - ahead * sin) / far - seen.left) / seen.wide * width, (down / far - seen.top) / seen.high * height))
+  middle = [sum(values) * 0.25 for values in zip(*points, strict=True)]
+  for (x0, y0), (x1, y1) in zip(points, points[1:] + points[:1], strict=True):
+    a, b = y0 - y1, x1 - x0
+    c, long = -(a * x0 + b * y0), math.hypot(a, b)
+    if long < 1.0:                       # two corners in one place: no side
+      sides.append((0.0, 0.0, 1e4))
+      continue
+    long = math.copysign(long, a * middle[0] + b * middle[1] + c)
+    sides.append((a / long, b / long, c / long))
+  return sides
 
 
 def crop(corners, size) -> tuple[int, int, int, int]:
@@ -153,14 +178,20 @@ def crop(corners, size) -> tuple[int, int, int, int]:
   return x0, y0, max(16, x1 - x0), max(2, y1 - y0)
 
 
-def place(side: str, aspect: float, layout: int, sign: float = 0.0) -> tuple[float, float, float, float]:
-  """x, y, width, height on the panel: the left window on its left, the right one as far from its right. sign: 0..1, the limit sign is there"""
-  outer, widest = PLACES[layout]
-  high = min(BOTTOM - TOP, widest / aspect)
+def place(side: str, aspect: float, layout: int, sign: float = 0.0, top: float = TOP, bottom: float = BOTTOM) -> tuple[float, float, float, float]:
+  """x, y, width, height on the panel: the left window on its left, the right one as far from its right. sign: 0..1, the limit sign is there,
+  between which and our car it is narrower, but no smaller: less of it is seen (Sight.narrower). It stays between top and bottom."""
+  outer, widest, middle = PLACES[layout]
+  top = min(top, bottom - LEAST)
+  high = min(bottom - top, widest / aspect)
+  y = min(max(top, middle - high * 0.5), bottom - high)
   wide = high * aspect
-  if side == "left" and layout != 2:
-    outer += (BESIDE_SIGN - outer) * sign
-  return outer if side == "left" else 1920.0 - outer - wide, (TOP + BOTTOM - high) * 0.5, wide, high
+  if side == "right":
+    return 1920.0 - outer - wide, y, wide, high
+  if layout != 2:
+    left = outer + (BESIDE_SIGN - outer) * sign
+    wide, outer = min(wide, outer + widest - left), left
+  return outer, y, wide, high
 
 
 # --- when it is there ---------------------------------------------------------------------------------------------------
@@ -192,7 +223,7 @@ class WindowView:
       self.shown = min(1.0, self.shown + dt / FADE_S)
     else:
       self.shown = max(0.0, self.shown - dt / FADE_S)
-    self.danger = max(0.0, min(1.0, self.danger + (dt if danger else -dt) / FADE_S))
+    self.danger = max(0.0, min(1.0, self.danger + (dt if danger else -dt) / WARM_S))
     self.sign += (float(sign) - self.sign) * (1.0 - math.exp(-dt / MOVE_TAU_S))
     if self.shown <= 0.0 and now >= self.until:
       self.side = None

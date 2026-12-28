@@ -5,7 +5,7 @@ import test from "node:test";
 import { loadWindowView, saveWindowArea, takeWindowPhoto } from "../src/features/settings/extensions/window_view/api.js";
 import { registerWindowViewSettingsExtension } from "../src/features/settings/extensions/window_view/index.js";
 import { movedCorner, stageOffset, startingArea } from "../src/features/settings/extensions/window_view/panel.js";
-import { drawSight, outlineOf, pixelAt, sightOf } from "../src/features/settings/extensions/window_view/sight.js";
+import { drawSight, glassOf, lookOf, outlineOf, pixelAt, sightOf } from "../src/features/settings/extensions/window_view/sight.js";
 
 const cases = JSON.parse(await readFile(new URL("./fixtures/window_sight.json", import.meta.url)));
 const near = (value, expected, by, what) => assert.ok(Math.abs(value - expected) < by, `${what}: ${value} is not ${expected}`);
@@ -32,22 +32,32 @@ test("the outline goes once around what is shown", () => {
   near(line[8][1] * size[1], at[3][3], 1e-6, "opposite corner");
 });
 
+test("the glass and its colours are the panel's", () => {
+  for (const { size, lens, corners, glass, looks } of cases) {
+    const sides = glassOf(corners, size, lens, sightOf(corners, size, lens), 400, 300);
+    glass.flat().forEach((value, index) => near(sides.flat()[index], value, 1e-6, "glass"));
+    for (const [rgb, gain, inside, shown] of looks) lookOf(rgb, gain, inside).forEach((value, n) => near(value, shown[n], 1e-6, `${rgb}`));
+  }
+});
+
 test("the preview takes each point from its place and leaves out the lamp's purple", () => {
   const { size, lens, corners } = cases[0];
   const [width, height] = [size[0] / 4, size[1] / 4];
   const photo = { width, height, data: new Uint8ClampedArray(width * height * 4) };
   for (let y = 0; y < height; y += 1) {
-    for (let x = 0; x < width; x += 1) photo.data.set([(x / width) * 200 + 40, (x / width) * 200, 40, 255], (y * width + x) * 4);
+    for (let x = 0; x < width; x += 1) photo.data.set([...Array(3).fill((x / width) * 255), 255], (y * width + x) * 4);
   }
   const sight = sightOf(corners, size, lens);
-  const out = drawSight(photo, { width: 40, height: 30, data: new Uint8ClampedArray(40 * 30 * 4) }, sight, size, lens);
-  const [x] = pixelAt(sight, 20.5 / 40, 15.5 / 30, size, lens);
+  const drawn = (picture) => drawSight(picture, { width: 40, height: 30, data: new Uint8ClampedArray(40 * 30 * 4) }, corners, sight, size, lens);
+  const out = drawn(photo);
   const at = (15 * 40 + 20) * 4;
-  near(out.data[at + 1], (x / size[0]) * 200, 2, "green");
+  const light = pixelAt(sight, 20.5 / 40, 15.5 / 30, size, lens)[0] / size[0];
+  const gains = [...Array(200).keys()].map((n) => 1 + n / 100);          // of the brightest parts: whichever it is, this point fits it
+  assert.ok(gains.some((gain) => Math.abs(lookOf([light, light, light], gain)[1] * 255 - out.data[at + 1]) < 1.5));
   assert.equal(out.data[at + 3], 255);
   const purple = { width: 8, height: 8, data: new Uint8ClampedArray(8 * 8 * 4).map((_, index) => [200, 80, 180, 255][index % 4]) };
-  const grey = drawSight(purple, { width: 2, height: 2, data: new Uint8ClampedArray(16) }, sight, size, lens);
-  assert.deepEqual([...grey.data.slice(0, 4)], [100, 80, 80, 255]);
+  const [red, green, blue] = drawn(purple).data.slice(at, at + 3);
+  assert.ok(Math.abs(red - green) < 12 && blue >= red, `${red} ${green} ${blue}`);
 });
 
 test("corners stay in the picture, and each window's half of it is on the stage", () => {
