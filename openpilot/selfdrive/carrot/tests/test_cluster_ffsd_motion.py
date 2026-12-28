@@ -1669,6 +1669,16 @@ def test_who_is_beside_us_and_another_ahead_of_him_are_two():
   drive.run(3.0, liveTracks=lambda t: NS(), marks=through_the_window(right=True), state=ahead)
   cars = sorted(car.x for car in drive.scene.cars if car.alpha > 0.5)
   assert len(cars) == 2 and cars[0] < -1.0 and cars[1] > 6.0
+  for forward in (6.5, 8.0, 10.0):                                                # he comes later: neither takes the other's place
+    drive = Drive(speed=15.0)
+    drive.run(2.0, marks=through_the_window(right=True))
+    behind, = (car.uid for car in drive.scene.cars if car.alpha > 0.9)
+    state = dict(radar_points=(RadarPoint("T7", forward, 3.4, "liveTracks", relative_speed_mps=0.0),))
+    drive.run(1.5, liveTracks=lambda t: NS(), marks=through_the_window(right=True), state=state)
+    for _ in range(20):
+      drive.run(0.05, liveTracks=lambda t: NS(), marks=through_the_window(right=True), state=state)
+      seen = {car.uid: car.x for car in drive.scene.cars if car.alpha > 0.9}
+      assert len(seen) == 2 and seen[behind] < -1.0, (forward, seen)
   drive = Drive(speed=15.0)
   drive.run(3.0, liveTracks=lambda t: NS(), state=ahead | dict(right_blindspot=True, right_blindspot_state="beside"))
   assert len([car for car in drive.scene.cars if car.alpha > 0.5]) == 1
@@ -1689,6 +1699,12 @@ def test_the_custom_cluster_shows_who_is_beside_us(monkeypatch):
     for i in range(20):
       view = both.update(near, 100.0 + i * 0.05)
     assert len(view.cars) == many, view.cars
+  for forward in (6.5, 8.0, 10.0):                                                # he comes later: neither takes the other's place
+    near, both = replace(state, radar_points=(RadarPoint("T7", forward, 3.4, "liveTracks", relative_speed_mps=0.0),)), L2.Layout2Smoother()
+    for i in range(120):
+      view = both.update(state if i < 30 else near, 100.0 + i / 30)
+      if i > 30 + 30 * (L2.RADAR_HOLD_S + L2.CAR_FADE_IN_S) + 1:
+        assert sorted(round(car.opacity, 1) for car in view.cars) == [1.0, 1.0], (forward, i, view.cars)
   assert not M.read_message(say | {"besideEof": round(49.0e9)}, 50.0, 0.1, 50.0).beside[1]
   before = {key: value for key, value in say.items() if not key.endswith(("Beside", "besideEof"))}
   assert M.read_message(before, 50.0, 0.1, 50.0).beside == (False, False)          # a recording of before

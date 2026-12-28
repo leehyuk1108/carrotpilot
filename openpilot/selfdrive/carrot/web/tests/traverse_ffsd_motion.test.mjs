@@ -328,6 +328,15 @@ test("who is seen through our window stands beside us without the red of the bli
   assert.ok(lit?.glow > 0.9, "the lamp's is red");
 });
 
+test("a car farther ahead does not take the place of who is seen through our window, as it does of whom only the lamp tells", () => {
+  for (const [window, forward, taken] of [[true, 6.5, false], [true, 4, true], [false, 6.5, true]]) {
+    const tracks = new Tracks(), lines = { width: 3.4, lanes: 0, lat: 0, cos: 1, at: (value) => value, slopeAt: () => 0 }, one = [{ key: "b", side: 1, forward: -4, lamp: !window, window }];
+    for (let i = 0; i < 60; i++) tracks.behind(one, { v: 15 }, i / 60, i ? 1 / 60 : 0, lines);
+    tracks.adopt({ key: "k", kind: "car", left: [0, 0] }, { cos: 1, sin: 0 }, 1, one, lines, [forward, 3.4]);
+    assert.equal(tracks.beside.get("b").taken, taken, `${window} ${forward}`);
+  }
+});
+
 test("each service counts only while it comes itself: with nothing but the model left we stand, unwarned and not driven", () => {
   const all = ["carState", "carControl", "selfdriveState"], seen = {};
   const run = (silent) => { let last = null; drive(8, { v: 12, car: () => ({ leftBlindspot: true, cruiseState: { enabled: true } }), told: () => null, silent: (t) => (t > 2 ? silent : []), each: (view, t, { clock }, input) => {

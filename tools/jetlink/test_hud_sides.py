@@ -31,7 +31,7 @@ def picture(t, taken=None, size=SIZE):
 
 def test_a_picture_is_looked_at_only_when_it_is_known_how_fast_we_are(tmp_path, monkeypatch):
   watch, steps = S.Watch(S.Glass(tmp_path / 'windows.json')), []
-  assert watch.picture(picture(1.)) is None
+  assert watch.picture(picture(1.)) == (False, False)
   monkeypatch.setattr(W.Windows, 'step', lambda self, y, u, v, speed, dt: steps.append((speed, round(dt, 3))) or (True, False))
   watch.car = 20., .02, 1.3, 0., time.monotonic()
   assert watch.picture(picture(1.)) == (True, False)
@@ -42,11 +42,11 @@ def test_a_picture_is_looked_at_only_when_it_is_known_how_fast_we_are(tmp_path, 
   assert watch.picture(picture(1.3)) and forgot == [pytest.approx(.25)]        # some were lost
   assert steps == [(20., .05), (20., .05), (20., .05)]
   watch.car = 20., .02, 1.3, 0., time.monotonic() - 1
-  assert watch.picture(picture(1.35)) is None                 # and it is not known any more
+  assert watch.picture(picture(1.35)) == (False, False)       # and it is not known any more
   assert forgot[1:] == [None]                                 # and nobody is beside us then
-  for speed in (float('nan'), -2.):                           # when we go back the road streams the other way, as a car would
+  for speed in (float('nan'), -2., -0.):                           # when we go back the road streams the other way, as a car would
     watch.car = speed, .02, 1.3, 0., time.monotonic()
-    assert watch.picture(picture(1.4)) is None
+    assert watch.picture(picture(1.4)) == (False, False)      # and what was told before does not stay
   with pytest.raises(ValueError):
     watch.car = 20., .02, 1.3, 0., time.monotonic()
     watch.picture(picture(1.45, size=(640, 480)))
@@ -215,9 +215,9 @@ def test_the_driver_cameras_pictures_go_after_all_else_with_a_number_of_their_ow
   camera.want(True)
   camera.want(True)
   assert asked == [S.STREAM]
-  monkeypatch.setattr(link, 'put_messages', lambda pipe, kind, messages, patience, last: sent.append((kind, list(messages), patience, last)))
+  monkeypatch.setattr(link, 'put_messages', lambda pipe, kind, messages, patience: sent.append((kind, list(messages), patience)))
   camera.send(SimpleNamespace(stdin=None), 0.)
-  assert sent == [(link.DRIVER, [(now, camera.epoch, 1)], .1, True)]
+  assert sent == [(link.DRIVER, [(now, camera.epoch, 1)], .1)]
   waiting.append(one(.05))
   camera.send(SimpleNamespace(stdin=None), .15)               # the car's data have trouble enough
   assert len(sent) == 1 and not waiting
@@ -235,15 +235,17 @@ def test_a_link_that_takes_nothing_for_a_while_is_not_ended_by_them(monkeypatch)
   with open(out, 'rb', buffering=0) as end, open(into, 'wb', buffering=0) as pipe:
     pictures = [(bytes(65536), 1, n) for n in range(1, 4)]
     began = time.monotonic()
-    link.put_messages(pipe, link.DRIVER, pictures, .1, last=True)             # nobody reads: one fragment, and no error
-    assert time.monotonic() - began < .3
+    link.put_messages(pipe, link.DRIVER, pictures, .1)                        # nobody reads: one fragment, and no error
+    for kind in (link.MEDIA, link.ROAD):                                      # nor with what comes after them
+      link.put_messages(pipe, kind, pictures, .1)
+    assert time.monotonic() - began < .5
     header = link.SIZE.unpack(end.read(link.SIZE.size))[0]
     size = header & ~link.DRIVER
     assert header & link.DRIVER and len(end.read(size)) == size
     os.set_blocking(end.fileno(), False)
     assert end.read(1) is None
     link.put(pipe, b'the car', .1)                                            # and what follows is whole
-    link.put_messages(pipe, link.DRIVER, pictures, 0.02, last=True)
+    link.put_messages(pipe, link.DRIVER, pictures, .02)
     assert end.read(1 << 17) == b'the car'
 
 

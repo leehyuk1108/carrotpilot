@@ -140,10 +140,10 @@ class Window:
 
   def forget(self, gone: float = np.inf):
     """The next picture does not follow the one before, but comes so many s after it: whoever was beside us then may have left"""
-    self.past, self.pieces = [], []
+    self.past, self.pieces, self.coming, self.along = [], [], [0] * LOOKS, [0] * LOOKS
     self.hold -= gone
     if self.hold <= 0:
-      self.coming, self.along, self.hold, self.sill = [0] * LOOKS, [0] * LOOKS, 0.0, 0.0
+      self.hold = self.sill = 0.0
       self.somebody = self.beside = False
 
   def step(self, light: np.ndarray, own: np.ndarray, speed: float, dt: float = 0.05) -> bool:

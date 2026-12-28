@@ -142,14 +142,14 @@ class Watch:
     self.car = None, 0., 0., None, -math.inf
 
   def picture(self, picture):
-    """(left, right), or None: it is not known how fast we are, we go back, or this one is late"""
+    """(left, right): nobody while it is not known how fast we are, or we go back. None: this one was there before"""
     from openpilot.selfdrive.carrot.road_marks.windows import FOCAL, Windows
     speed, pitch, height, _shift, at = self.car
-    if speed is None or not abs(picture.taken - at) < FRESH or not (0 <= speed < 90 and abs(pitch) < .3):
+    if speed is None or not abs(picture.taken - at) < FRESH or not (math.copysign(1, speed) > 0 and speed < 90 and abs(pitch) < .3):
       if self.windows is not None:
         self.windows.forget()
       self.last = None
-      return None
+      return False, False
     if picture.size not in FOCAL or picture.strides[1] != picture.strides[2]:
       raise ValueError(f'Camera {picture.size}, {picture.strides}')
     height = height if 1 < height < 2 else 1.33

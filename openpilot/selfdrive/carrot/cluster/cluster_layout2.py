@@ -1000,6 +1000,7 @@ class Layout2Smoother:
 
   def _update_cars(self, candidates: list[CarCandidate], dt: float, snap: bool) -> None:
     now, seen = self.now, set()
+    told = {self.alias.get(c.key, c.key) for c in candidates if c.zone}
     for c in candidates:
       k = self.alias.get(c.key, c.key)
       car = self.cars.get(k)
@@ -1016,8 +1017,8 @@ class Layout2Smoother:
         # a car the sensor just gave a new id (or radar <-> camera): take over the nearby fading track
         best = None
         for kk, o in self.cars.items():
-          if kk in seen or o.last_t >= now or o.lead != c.lead:
-            continue
+          if kk in seen or kk in told or o.last_t >= now or o.lead != c.lead:
+            continue  # nor of one beside us who is still there
           if not c.lead and KIND_FAMILY.get(o.kind) != KIND_FAMILY.get(c.kind):
             continue  # a person never takes over a car's fading track
           dx, dy = abs(o.forward - c.forward_m), abs(o.lateral - c.lateral_m)

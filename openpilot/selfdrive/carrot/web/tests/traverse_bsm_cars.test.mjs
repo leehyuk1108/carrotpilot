@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { BsmCars, bsmReading, sideLaneY } from "../src/features/drive/contents/traverse_live/bsm_cars.js";
+import { BsmCars, bsmReading, sideLaneY, withHistory } from "../src/features/drive/contents/traverse_live/bsm_cars.js";
 import { LiveState, seenBeside } from "../src/features/drive/contents/traverse_live/state.js";
 import { LaneFilter } from "../src/features/drive/contents/traverse_live/lanes.js";
 import { Tracker } from "../src/features/drive/contents/traverse_live/tracker.js";
@@ -127,7 +127,6 @@ test("buildFrame draws the estimated car next to us from the CAN 0x142 the view 
 
 test("pretty mode: the estimated car joins the cars with the blind spot glow and a speed label entry", async () => {
   const { prettyInput } = await import("../src/features/drive/contents/traverse_live/pretty_view.js");
-  const { withHistory } = await import("../src/features/drive/contents/traverse_live/bsm_cars.js");
   const st = new LiveState();
   const xs = Array.from({ length: 33 }, (_, i) => i * 3);
   const line = (y) => ({ x: xs, y: xs.map(() => y) });
@@ -174,6 +173,15 @@ test("somebody seen through our window is drawn beside us, also in a car without
   const both = new BsmCars();
   both.update(0, frame(true, false, kph(20)), [3.6, -3.6], [], [true, false]);
   assert.ok(both.g[0].x < -15);
+});
+
+test("somebody seen through our window is drawn also when another one is ahead of him in that lane", () => {
+  const cars = new BsmCars(), hist = new Map();
+  let out = [];
+  for (let i = 0; i <= 20; i++) { const t = i / 10; out = cars.update(t, null, [3.6, -3.6], withHistory(hist, t, [{ key: "r1", x: 10.8 - 0.4 * t, y: 3.6 }]), [t > 0.5, false]); }
+  assert.deepEqual(out.map((c) => [c.x, c.alpha, c.window]), [[-4, 1, true]]);
+  for (let i = 21; i <= 30; i++) { const t = i / 10; out = cars.update(t, null, [3.6, -3.6], withHistory(hist, t, [{ key: "r1", x: 3, y: 3.6 }]), [true, false]); }
+  assert.equal(out.length, 0);   // that is himself
 });
 
 test("what the driver camera shows holds only for as long as it is new", () => {

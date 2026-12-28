@@ -94,6 +94,9 @@ def test_after_a_while_without_pictures_he_is_not_told_any_more(learned):
   assert look(window, 2, car=(.1, .25, SILL, .7))[-1]
   window.forget(.2)                                           # some pictures were lost
   assert window.beside and window.step(still, still, SPEED, DT)
+  assert not any([window.step(still, still, SPEED, DT) for _ in range(20)][10:])                     # no longer than without the gap
+  window = W.Window(learned=learned)
+  assert look(window, 2, car=(.1, .25, SILL, .7))[-1]
   window.forget(10.)
   assert not window.beside and not window.somebody
   assert not any(window.step(still, still, 0., DT) for _ in range(20))
