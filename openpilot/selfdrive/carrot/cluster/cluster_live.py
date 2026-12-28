@@ -15,6 +15,7 @@ import cluster_roadmarks
 from cluster_config import BLUE, DEFAULT_LANE_WIDTH_M, SHOW_PLOT_MODE_PARAM
 from cluster_ego import ego_model
 from cluster_gm_camera import GmCameraCanReader, decode_gm_camera_object
+from cluster_lanes import navi_lanes
 from cluster_models import (
     ClusterAlert,
     ClusterUiState,
@@ -28,7 +29,7 @@ from cluster_models import (
     NaviTrafficLightInfo,
     PhoneMediaInfo,
 )
-from cluster_layout2 import (PhoneManeuverDistance, auto_hold_from_car_state, longitudinal_actuator,
+from cluster_layout2 import (PhoneManeuverDistance, auto_hold_from_car_state, gear_letter, longitudinal_actuator,
                              road_labels_from_carrot_man, route_guidance_from_carrot_man, route_guiding, vehicle_info_from_car_state)
 from cluster_navi import fresh_carrot_navi, parse_carrot_navi, resolve_navi_speed_limit, safety_sign_ahead
 from cluster_navi_source import NaviIpcMediaSource
@@ -540,6 +541,7 @@ class OpenpilotLiveSource:
         now, held, shown = time.monotonic(), self.__dict__.setdefault("_ffsd_vouched", {}), {}
         cruise = "off" if state.cruise_display_state == "engaged" else state.cruise_display_state
         for services, nobody in ((("selfdriveState",), {"cruise_display_state": cruise}), (("carControl",), {"lfa_active": None}),
+                                 (("carState", "carControl", "selfdriveState"), {"steer_assist": "off"}),
                                  (("selfdriveState", "carControl", "carOutput"), {"long_actuator": "none", "long_actuator_level": 0.0})):
             told_by = [name for name in services if name in self.services]
             if all(self._service_alive(name) and self._service_valid(name) for name in told_by):
@@ -551,6 +553,23 @@ class OpenpilotLiveSource:
 
     def _ar_service(self, name: str):
         return self.sm[name] if self._service_alive(name) and self._service_valid(name) else None
+
+    def _steer_assist(self, car_state: Any, gear_text: str | None) -> str:
+        """"on" while openpilot steers, engaged or by Always Lateral, also while it only waits for the car to move off again;
+        "ready" while it could be engaged or is held back (too slow, a steering fault); else "off"."""
+        if not self._service_alive("carState"):
+            return "off"
+        selfdrive = self._service_data("selfdriveState") if self._service_alive("selfdriveState") else None
+        control = self._service_data("carControl") if self._service_alive("carControl") else None
+        if bool(safe_get(control, "latActive", False)):
+            return "on"
+        enabled = bool(safe_get(selfdrive, "enabled", False))
+        always = bool(safe_get(car_state, "alwaysLateral", False)) and gear_letter(gear_text) not in ("", "P", "R", "N")
+        allowed = (enabled or always) and bool(safe_get(car_state, "latEnabled", False))
+        fault = any(bool(safe_get(car_state, name, False)) for name in ("steerFaultTemporary", "steerFaultPermanent", "lateralSensorsNotReady"))
+        if control is not None and allowed and not fault and bool(safe_get(car_state, "standstill", False)):
+            return "on"
+        return "ready" if enabled or allowed or bool(safe_get(selfdrive, "engageable", False)) else "off"
 
     def _with_launch(self, state: ClusterUiState) -> ClusterUiState:
         """What the sport screen times and shows. On a Jetson logMonoTime is moved to its clock by each message's own delay, which
@@ -756,8 +775,10 @@ class OpenpilotLiveSource:
             cruise_deceleration=cruise_deceleration,
             vehicle_info=vehicle_info,
             auto_hold=auto_hold,
+            steer_assist=self._steer_assist(car_state, state.gear_text),
             route_guidance=route_guidance,
             guiding=self._service_alive("carrotMan") and route_guiding(carrot_man),
+            navi_lanes=navi_lanes(carrot_man) if self._service_alive("carrotMan") else None,
             road_labels=road_labels,
             long_actuator=long_actuator,
             long_actuator_level=long_actuator_level,

@@ -31,13 +31,14 @@ except ModuleNotFoundError:
   from openpilot.selfdrive.carrot.cluster.cluster_ffsd_road import BUMPER_M
   from openpilot.selfdrive.carrot.cluster.cluster_road_draw import CLAY_LENGTH_M, ClayModels, draw_deep, upload
 
-# where our rear bumper and the horizon are on the panel: without navigation, with its turn pill at the top and its arrival card
-# at the bottom, and as much lower with the turn after the next one under the pill
-BUMPER_Y, HORIZON_Y = (408.0, 370.0), (46.0, 78.0, 30.0)
+# where our rear bumper and the horizon are on the panel: without navigation, and with its arrows of the lanes at the top and its
+# arrival card at the bottom
+BUMPER_Y, HORIZON_Y = (408.0, 370.0), (46.0, 70.0)
 HORIZON_UP, HORIZON_DOWN = (16.0, 2.0), 14.0       # what the speed makes of that, at most
 # at a stop: from high up, some 18 m of the road ahead of our car on the panel
 OVER = Pose(0.14, math.radians(50.0), 0.0)
 OVER_NAV = Pose(0.22, math.radians(47.0), 0.0)
+TURN_DARK_Y = 98.0, 138.0      # _ffsd_behind_turn
 FIELD_EDGE = 4.0               # what the soft edges of lines need beside the field
 FIELD_FADE = 56.0              # over so many pixels at its sides everything on the road goes over into the dark beside it
 CROSS_M, CROSS_Y = 60.0, (70.0, 128.0)       # the middle of a junction that is nearer than that is no higher on the panel then, if that will do
@@ -251,15 +252,13 @@ class FfsdDrawMixin:
       camera = self.__dict__["_ffsd_view"] = AutoView()
     ground, nav = scene.ground, L3.smoothstep(view.nav)
     over = mix(OVER, OVER_NAV, nav)
-    tab = nav if view.guidance is not None and L2.next_turn(view.guidance) is not None else 0.0
     bumper = BUMPER_Y[0] + (BUMPER_Y[1] - BUMPER_Y[0]) * nav
-    horizon = HORIZON_Y[0] + (HORIZON_Y[1] - HORIZON_Y[0]) * nav + HORIZON_Y[2] * tab
     cross = ground.crossing() if ground.amount > 0.0 else None
     see = R.to_see(over, bumper, cross, CROSS_Y[0] + (CROSS_Y[1] - CROSS_Y[0]) * nav) - over.ln if cross is not None and cross < CROSS_M else -math.inf
     route = ground.route
     turn = bend_turn(route.at, route.length if route.known(scene.motion.t) else 0.0, abs(scene.motion.speed), ground.changes)
     camera.update(self._l2_now(), state.speed_kph if state.speed_known else None, road_width(ground), road_bend(state, ground), see, turn)
-    up = HORIZON_UP[0] + (HORIZON_UP[1] - HORIZON_UP[0]) * nav
+    horizon, up = (v[0] + (v[1] - v[0]) * nav for v in (HORIZON_Y, HORIZON_UP))
     pitch, least, most = (R.pitch_for(bumper, y) for y in (horizon, horizon + HORIZON_DOWN, horizon - up))
     pose = camera.pose(Pose(0.0, pitch, 0.0), over, (least, most))
     return R.Sight(Pose(pose.ln, pose.pitch, pose.yaw + scene.sway.value), bumper)
@@ -267,19 +266,33 @@ class FfsdDrawMixin:
   def _ffsd_road(self, state, eye: R.Sight, scene: SC.Scene) -> None:
     """The whole drawn road, in panel coordinates."""
     canvas, ground = self._road_canvas_held(), scene.ground
+    lit = SC.lane_light(scene, eye, self._l2_now())
+    if lit is not None:
+      canvas.grid(*lit)
     for surface in SC.road_lines(scene, eye):
       canvas.strips(*surface)
     painted = SC.marks(scene, eye)
     if painted is not None:
       canvas.grid(*painted[:2])
-    way = SC.route(scene, eye, self._l2_view.path_opacity)
+    way = SC.route(scene, eye, self._l2_view.path_opacity, self._road_way_paint(state))
     if way is not None:
       canvas.strips(*way)
       if painted is not None and painted[2].any():          # a little of the paint under it is seen through it
         canvas.grid(painted[0][painted[2]], painted[1][painted[2]] * (1.0, 1.0, 1.0, R.MARK_UNDER))
     self._ffsd_things(canvas, eye, state, scene)
-    if ground.strip.alpha > 0.0:
-      self._road_lane_strip(canvas, ground.strip, eye.bumper + R.LANES_Y)
+    self._ffsd_behind_turn(canvas, eye)
+
+  def _ffsd_behind_turn(self, canvas, eye: R.Sight) -> None:
+    """At a stop, seen from above, the road would run on behind the turn and the row of lanes: it goes over into the dark below them."""
+    view = self.__dict__.get("_road_l3_view")
+    far = float(eye.project(R.FAR_M, 0.0)[1])
+    a = L3.smoothstep(view.nav) * (1.0 - float(R.smooth(far, 50.0, 90.0))) if view is not None and view.guidance is not None else 0.0
+    if a > 0.0:
+      y = np.linspace(*TURN_DARK_Y, 6)
+      dark = a * (1.0 - R.smooth(y, *TURN_DARK_Y))
+      points = np.stack(np.meshgrid([eye.left - FIELD_EDGE, eye.right + FIELD_EDGE], np.concatenate([[0.0], y])), axis=-1)
+      canvas.grid(points, R.rgba(L3.BG[:3], np.repeat(np.concatenate([[a], dark])[:, None], 2, axis=1)))
+      canvas.draw()
 
   def _ffsd_things(self, canvas, eye: R.Sight, state, scene: SC.Scene) -> None:
     """What stands on the road, the furthest first."""

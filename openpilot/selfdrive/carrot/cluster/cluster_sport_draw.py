@@ -179,9 +179,8 @@ class SportDrawMixin:
     if alert is not None:
       title, detail = self._cluster_alert_text(alert)
       alert_h = L3.ALERT_H[(int(getattr(alert, "size", 1) or 1) >= 2, bool(title and detail))]
-    has_next = layout.guidance is not None and L2.next_turn(layout.guidance) is not None
-    cy, k = SP.speed_place(layout.nav if layout.guidance is not None else 0.0, has_next,
-                           scene.alert_opacity if alert is not None else 0.0, alert_h)
+    pill, has_next, beside = self._l3_turn_room(layout)
+    cy, k = SP.speed_place(pill, has_next, scene.alert_opacity if alert is not None else 0.0, alert_h, beside)
     white, muted = L3.with_alpha(L3.WHITE, a), L3.with_alpha(L3.TEXT_MUTED, a)
     speed = L3.speed_text(state, metric)
     side = SP.SPEED_CX + SP.SIDE_GAP + 0.5 * self._sp_figures(speed, SP.SPEED_CX, cy, SP.SPEED_SIZE * k, white, "speed", "center",

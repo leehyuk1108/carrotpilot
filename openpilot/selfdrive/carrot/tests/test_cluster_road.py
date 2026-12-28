@@ -975,20 +975,12 @@ def test_a_colour_without_its_seconds_is_one_too(ahead):
 
 
 # --- which lane ------------------------------------------------------------------------------------------------------
-def test_the_lane_is_shown_only_when_both_numbers_are_known():
-  strip = M.LaneStrip()
-  assert not strip.update(0, 0, 0.1)
-  for _ in range(20):
-    strip.update(4, 2, 0.05)
-  assert strip.alpha == 1.0 and strip.words[1] == "2차로 / 4" and strip.fields[:4] == [1.0] * 4 and strip.place == pytest.approx(1.0)
-  strip.update(4, 3, 0.1)
-  assert 1.0 < strip.place < 2.0                                          # it goes over in 0.3 s
-  for _ in range(5):
-    strip.update(4, 3, 0.1)
-  assert strip.place == pytest.approx(2.0) and strip.words[1] == "3차로 / 4"
-  for _ in range(5):
-    strip.update(0, 0, 0.1)
-  assert strip.alpha == 0.0
+def test_which_lane_is_ours_is_known_while_it_is_told():
+  view = M.RoadMarksView()
+  assert view.lane == (0, 0)
+  for i in range(12):
+    view.update(replace(base_state(), road_marks=told(0.05 * i, center=middle(), lines=[line(-1, "solid"), line(0, "dashed"), line(1, "solid")], count=2, index=2)), 0.05 * i)
+  assert view.lane == (2, 2)
 
 
 # --- posts, and the way it is projected ------------------------------------------------------------------------------

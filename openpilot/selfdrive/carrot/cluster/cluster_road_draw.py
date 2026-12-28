@@ -197,6 +197,13 @@ class RoadDrawMixin:
       canvas = self.__dict__["_road_canvas"] = Canvas()
     return canvas
 
+  def _road_way_paint(self, state):
+    """The color of our way, in this mode and in the FFSD cluster."""
+    held = self.__dict__.get("_road_way_held")
+    if held is None:
+      held = self.__dict__["_road_way_held"] = R.WayPaint()
+    return held.update(L3.way_kind(state), self._l2_now())
+
   def _road_signal_rule(self) -> SignalRule:
     """Who told of the light last: the same for this road and the FFSD cluster's, so that a red one stays red from one to the other."""
     rule = self.__dict__.get("_road_signal_held")
@@ -231,6 +238,7 @@ class RoadDrawMixin:
       if not united:
         self._road_told_ground(canvas, eye, middle, marks, told)
       self._road_told_ends(canvas, eye, middle, marks, told)
+      self._road_lane_light(canvas, eye, middle, marks, told, now)
     if painted and marks.roads:
       self._road_sides(canvas, eye, marks)
     if lamps >= 2:
@@ -246,33 +254,19 @@ class RoadDrawMixin:
     if under is not None:
       canvas.add(under)
     self._road_things(canvas, eye, state, view, light, marks if painted else None)
-    if painted and marks.strip.alpha > 0.0:
-      self._road_lane_strip(canvas, marks.strip, eye.bumper + R.LANES_Y)
 
-  def _road_lane_strip(self, canvas, strip, cy: float) -> None:
-    """Under our car: a field for each lane of our way, ours filled, and which one it is in words."""
-    a = strip.alpha
-    size, gap = 15.0, 9.0
-    word_w = [self._l3_measure(word, size, "semibold")[0] for word in strip.words]
-    text_w = word_w[0] + (word_w[1] - word_w[0]) * strip.turn if strip.words[0] else word_w[1]
-    pitch, field, h = 17.0, 14.0, 8.0
-    fields_w = sum(strip.fields) * pitch - (pitch - field)
-    width = fields_w + gap + text_w
-    x0 = R.CENTER_X - width * 0.5
-    back, plain, words = (6, 9, 15), (98, 104, 114), (226, 229, 234)
-    canvas.add(R.box(x0 + width * 0.5, cy, width + 18.0, 22.0, 11.0, back, 0.75 * a))
-    x = x0
-    for i, shown in enumerate(strip.fields):
-      if shown > 0.02:
-        mine = max(0.0, 1.0 - abs(strip.place - i))
-        color = [p + (q - p) * mine for p, q in zip(plain, R.PATH, strict=True)]
-        canvas.add(R.box(x + field * shown * 0.5, cy, field * shown, h, 2.4 * shown, color, a * shown))
-      x += pitch * shown
-    canvas.draw()
-    tx = x0 + fields_w + gap
-    for word, seen in zip(strip.words, (1.0 - strip.turn, strip.turn), strict=True):
-      if word and seen > 0.0:
-        self._l3_text(word, tx, cy, size, (*words, int(255 * a * seen)), "semibold", anchor="left")
+  def _road_lane_light(self, canvas, eye, middle, marks, told: float, now: float) -> None:
+    """The light on the lanes that the navigation wants us in."""
+    end = marks.end_now()
+    for lane, alpha in marks.lit.now():
+      off = (lane + R.LIGHT_ACROSS) * marks.width
+      s = np.repeat(eye.grid[:, None], len(off), axis=1)
+      x, y, seen = middle.beside(s, np.broadcast_to(off, s.shape))
+      points = R.on_ground(eye, np.stack([x, y], axis=-1))
+      light = R.light_along(eye.grid, now) * alpha * told
+      if end is not None:
+        light = light * (1.0 - end[1] * R.smooth(eye.grid, end[0] - 4.0, end[0]))
+      canvas.grid(points, R.rgba(marks.lit.color, light[:, None] * seen * R.LIGHT_SOFT * eye.side_fade(points[..., 0])))
 
   # --- the ground: as the message has the road, or without one from the model's own lines and edges ------------------
   def _road_union(self, canvas, eye, draw) -> None:
@@ -497,7 +491,7 @@ class RoadDrawMixin:
       wanted = min(wanted, max(R.PATH_MIN_M, lead.forward_m + R.FRONT_M + 1.0))    # it ends under the car we follow
     end = self.__dict__.get("_road_path_end")
     end = self.__dict__["_road_path_end"] = wanted if end is None else end + (wanted - end) * L2.ease(dt, 0.35)
-    canvas.grid(*R.path_strip(eye, way, end, view.path_opacity, stop))
+    canvas.grid(*R.path_strip(eye, way, end, view.path_opacity, stop, self._road_way_paint(state)))
 
   # --- what stands on the road -------------------------------------------------------------------------------------
   def _road_things(self, canvas, eye, state, view, light: SignalView | None, marks) -> None:
@@ -615,7 +609,7 @@ class RoadDrawMixin:
   def _road_light(self, canvas, eye, light: SignalView, view) -> None:
     """A Korean traffic light: red, yellow and green side by side."""
     a = light.alpha
-    # the turn pill ends there; without one there is room above it when we stand nearer
+    # the turn pill, or the row of lanes, ends there; without one there is room above it when we stand nearer
     top = 117.0 if not eye.moves else 40.0 + 77.0 * L3.smoothstep(self.__dict__["_road_l3_view"].nav)
     cx, cy, w = R.signal_box(eye, light.forward, light.lateral, top, L3.NEXT_TAB_W * 0.5 * self._road_next_turn())
     h, r = w * 0.37, w * 0.125
@@ -640,8 +634,9 @@ class RoadDrawMixin:
 
   def _road_next_turn(self) -> float:
     """1 while the turn after the next one hangs under the turn pill."""
-    guidance = getattr(self.__dict__.get("_road_l3_view"), "guidance", None)
-    return self.__dict__["_road_l3_view"].nav if guidance is not None and L2.next_turn(guidance) is not None else 0.0
+    view = self.__dict__.get("_road_l3_view")
+    pill, has_next, _beside = self._l3_turn_room(view) if view is not None else (0.0, False, 0.0)
+    return pill if has_next else 0.0
 
   # --- resources -----------------------------------------------------------------------------------------------------
   def _close_road_ego(self) -> None:

@@ -227,7 +227,7 @@ def test_our_rear_bumper_is_always_on_its_row(pose):
 
 
 def test_from_behind_the_horizon_is_where_it_should_be_and_the_axis_as_far_down_as_an_fsd_screens():
-  for bumper, horizon in ((F.BUMPER_Y[0], F.HORIZON_Y[0]), (F.BUMPER_Y[1], F.HORIZON_Y[1]), (F.BUMPER_Y[1], F.HORIZON_Y[1] + F.HORIZON_Y[2])):
+  for bumper, horizon in ((F.BUMPER_Y[0], F.HORIZON_Y[0]), (F.BUMPER_Y[1], F.HORIZON_Y[1])):
     eye = R.Sight(C.Pose(0.0, R.pitch_for(bumper, horizon), 0.0), bumper)
     assert eye.project(1e7, 0.0)[1] == pytest.approx(horizon, abs=0.01)
     assert math.degrees(math.asin(-eye.axis[2])) == pytest.approx(23.0)

@@ -17,8 +17,10 @@ import numpy as np
 
 try:
   import cluster_layout2 as L2
+  from cluster_lanes import LaneLight
 except ModuleNotFoundError:
   from openpilot.selfdrive.carrot.cluster import cluster_layout2 as L2
+  from openpilot.selfdrive.carrot.cluster.cluster_lanes import LaneLight
 
 STALE_S = 0.5            # without a message for this long only the model's own lines are drawn
 FADE_S = 0.3             # what comes, goes or gets another style
@@ -62,7 +64,6 @@ CENTER_STEP_M = 2.5
 LANE_CHANGE_AT_M = 10.0  # where a new message's lane is compared with the one before
 OPEN_SAME_M = 4.0
 RUN_MIN_M = 0.15
-LANE_CHANGE_S = 0.3      # the strip of lanes going over to other numbers
 
 SIGNAL_FADE_S = 0.3
 SIGNAL_GREEN_S = 2.0     # after red; the C4's screen shows green as long (ui/mici/onroad/traffic_light.py)
@@ -822,34 +823,6 @@ class Gap:
   opened: float = 0.0
 
 
-# --- which lane -------------------------------------------------------------------------------------------------------
-class LaneStrip:
-  """The strip of lanes under our car: how much of it, of each of its fields and of its words is seen."""
-
-  def __init__(self) -> None:
-    self.alpha = 0.0
-    self.place = 0.0                    # of the filled field, 0 the leftmost
-    self.fields = [0.0] * MAX_LANE_COUNT
-    self.words = ("", "")               # before, now
-    self.turn = 1.0
-
-  def update(self, count: int, index: int, dt: float) -> bool:
-    shown = count > 0 and index > 0
-    if shown:
-      word = f"{index}차로 / {count}"
-      if self.alpha <= 0.0:
-        self.place, self.words, self.turn = float(index - 1), ("", word), 1.0
-        self.fields = [float(i < count) for i in range(MAX_LANE_COUNT)]
-      elif word != self.words[1]:
-        self.words, self.turn = (self.words[1], word), 0.0
-      step = max(1.0, abs(index - 1 - self.place))
-      self.place = L2.approach(self.place / step, (index - 1) / step, dt, LANE_CHANGE_S) * step
-      self.fields = [L2.approach(v, float(i < count), dt, LANE_CHANGE_S) for i, v in enumerate(self.fields)]
-      self.turn = L2.approach(self.turn, 1.0, dt, LANE_CHANGE_S)
-    self.alpha = L2.approach(self.alpha, float(shown), dt, LANE_CHANGE_S)
-    return self.alpha > 0.0
-
-
 # --- the traffic light -----------------------------------------------------------------------------------------------
 class Said(NamedTuple):
   """When something was told: by this computer's clock, and by the comma's own (0: not known)."""
@@ -1050,7 +1023,8 @@ class Layer:
 class RoadMarksView:
   def __init__(self, rule: SignalRule | None = None) -> None:
     self.signal = Signal(rule)
-    self.strip = LaneStrip()
+    self.lane = 0, 0                 # which one ours is, 1 the leftmost, and how many there are; 0: not known
+    self.lit = LaneLight()
     self.last: float | None = None
     self.amount = 0.0
     self.heard: RoadMarksInput | None = None     # the last picture's message as it first came
@@ -1076,6 +1050,7 @@ class RoadMarksView:
     self.paint: Layer | None = None
     self.posts: Posts | None = None
     self.shift: float | None = None
+    self.shifted = 0             # as many lanes to the left as we are now of where we were at first
 
   def update(self, state, now: float) -> bool:
     """One frame. False: nothing of this is on the screen."""
@@ -1084,7 +1059,7 @@ class RoadMarksView:
     self.last = now
     if not 0.0 <= dt <= RESET_S:
       self._forget()
-      self.signal, self.strip, self.amount, dt = Signal(self.signal.rule), LaneStrip(), 0.0, 0.0
+      self.signal, self.lane, self.lit, self.amount, dt = Signal(self.signal.rule), (0, 0), LaneLight(), 0.0, 0.0
     if message is not None:
       # the same picture sent again, or one from before it, is nothing new and does not keep what is shown alive
       if self.heard is not None and -RESET_S <= message.eof - self.heard.eof <= 0.0:
@@ -1094,7 +1069,7 @@ class RoadMarksView:
     if not fresh and self.amount <= 0.0:
       if self.message is not None:
         self._forget()
-        self.strip = LaneStrip()
+        self.lane, self.lit = (0, 0), LaneLight()
       return False
     if fresh and (self.message is None or message.eof != self.message.eof):
       self._take(message)
@@ -1131,7 +1106,8 @@ class RoadMarksView:
       side.off *= math.exp(-dt / KERB_S)
       if name in self.going and side.shown < 0.01:
         del self.roads[name]
-    self.strip.update(known.lane_count if fresh else 0, known.lane_index if fresh else 0, dt)
+    self.lane = (known.lane_index, known.lane_count) if fresh else (0, 0)
+    self.lit.update(getattr(state, "navi_lanes", None), *self.lane, self.shifted, dt)
     return True
 
   def _take(self, message: RoadMarksInput) -> None:
@@ -1298,6 +1274,7 @@ class RoadMarksView:
         slide += lanes * message.lane_width * np.hypot(1.0, np.gradient(new[:, 1], new[:, 0]))
         self.lines = {place - lanes: line for place, line in self.lines.items()}
         self.sides = [side - lanes for side in self.sides]
+        self.shifted -= lanes
     else:
       self.lines, self.width, kerbs = {}, message.lane_width, [None, None]
       # in front of a crosswalk no line may be seen

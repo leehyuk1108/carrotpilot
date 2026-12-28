@@ -689,6 +689,8 @@ class ClusterUiState:
     rear_park: HudRearPark | None = None
     door_open: bool = False
     parking_brake: bool = False
+    # layout 3's steering wheel: "on" while openpilot steers, engaged or by Always Lateral, "ready" while it could, else "off"
+    steer_assist: str = "off"
     launch: HudLaunchInput | None = None   # layout 3's sport screen (cluster_sport); None without the car's data
     # What openpilot's longitudinal control does to the car now, as Navdy shows it (cluster_layout2
     # longitudinal_actuator): "accelerator", "brake" or "coast" with its strength 0..1, "none" while it does not drive
@@ -707,6 +709,7 @@ class ClusterUiState:
     cruise_deceleration: tuple[float, str] | None = None
     nav_signal: HudTrafficSignal | None = None
     road_marks: object | None = None          # what is painted on the road (cluster_roadmarks.RoadMarksInput)
+    navi_lanes: object | None = None          # the lanes at the navigation's next lane guidance point (cluster_lanes.NaviLanes)
     road_signal: tuple[int, int] = (0, 0)     # longitudinalPlan.trafficState and signalObservationColor
     road_signal_at: tuple[float, float] | None = None       # when it said so, by this computer's clock and by the comma's own; None: now
     ffsd: object | None = None                # what moves on the road, each with its time (cluster_ffsd_world.Told), in ClusterHudDisplayMode 5

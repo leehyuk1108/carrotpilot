@@ -38,7 +38,6 @@ FEATHER_PX = 1.5
 DASH_ROWS = np.array([-1.0, -0.66, -0.36, -0.08, 0.2, 0.52, 1.0])       # of a dash's end, as shares of half of its length
 DASH_ROWS_FAR = np.array([-1.0, -0.35, 0.3, 1.0])
 DASH_FAR_M = 34.0
-PATH_FADE, PATH_FADE_MAX_M = 0.38, 14.0
 STOP_OVER_M = 3.0, 14.0        # as near as this the road's end no longer hides our way beyond it
 PATH_STEPS = np.linspace(0.0, 1.0, 30)
 TRAIL_MPS, TRAIL_S, TRAIL_MAX_M, TRAIL_ALPHA = (7.0, 16.0), 1.0 / 24.0, 1.5, 0.25
@@ -383,6 +382,27 @@ def road_lines(scene: Scene, eye: R.Sight) -> list[tuple[np.ndarray, np.ndarray,
   return drawn.surfaces(scene, eye)
 
 
+def lane_light(scene: Scene, eye: R.Sight, now: float) -> tuple[np.ndarray, np.ndarray] | None:
+  """The light on the lanes to be in, L x R x C: under all that is painted there, and no further than to where our road ends."""
+  ground = scene.ground
+  lit = ground.lit.now()
+  if not lit or ground.known <= 0.0 or not len(ground.point):
+    return None
+  s = ground.at + eye.grid
+  seen = ground.sample(s)
+  lane, alpha = (np.array(v, float) for v in zip(*lit, strict=True))
+  off = ((lane[:, None] + R.LIGHT_ACROSS) * ground.width)[:, None]                      # L x 1 x C
+  k = R.clip((1.0 - seen.bend[:, None] * off - 0.05) / 0.25, 0.0, 1.0)
+  p = seen.p[:, None] + seen.n[:, None] * off[..., None]
+  along = R.light_along(seen.p[:, 0], now) * seen.clear * ground.known
+  end = ground.end_now()
+  if end is not None:
+    along = along * (1.0 - end[1] * R.smooth(s, end[0] - 4.0, end[0]))
+  points = R.on_ground(eye, p)
+  light = alpha[:, None, None] * along[:, None] * k * k * (3.0 - 2.0 * k) * R.LIGHT_SOFT * eye.side_fade(points[..., 0])
+  return points, R.rgba(ground.lit.color, light)
+
+
 MARK_ROWS = np.array([0.0, 0.34, 0.66, 1.0])
 MARKS_FAR_FADE = (30.0, 74.0)
 
@@ -453,7 +473,7 @@ def marks(scene: Scene, eye: R.Sight) -> tuple[np.ndarray, np.ndarray, np.ndarra
   return points, colors, on_way
 
 
-def route(scene: Scene, eye: R.Sight, opacity: float) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
+def route(scene: Scene, eye: R.Sight, opacity: float, paint=R.WAYS["engaged"]) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
   """The way that we are going to drive: a band from our bumper on that dissolves at its end."""
   ground, look = scene.ground, eye.look
   if opacity <= 0.0 or scene.end is None or ground.route.told is None:
@@ -462,14 +482,13 @@ def route(scene: Scene, eye: R.Sight, opacity: float) -> tuple[np.ndarray, np.nd
   s = PATH_STEPS ** 1.35 * end
   p, rows = ground.route.at(s), Rows([len(s)])
   n = rows.across(p, True)
-  fade = min(PATH_FADE * end, PATH_FADE_MAX_M)
-  alpha = opacity * scene.way * look.path_alpha * (1.0 - R.smooth(s, end - fade, end)) * R.smooth(s, -0.1, 0.9)
+  alpha = opacity * scene.way * paint[6] * R.way_left(s / end) * R.smooth(s, -0.1, 0.9)
   stop = ground.end_now()
   if stop is not None and stop[1] > 0.0:
     # where we are about to go over it, it is no end of ours
     x = float(ground.sample(np.array([stop[0]])).p[0, 0])
     alpha = alpha * (1.0 - stop[1] * float(R.smooth(x, *STOP_OVER_M)) * R.smooth(p[:, 0], x - R.PATH_STOP_M, x))
-  color = np.array(look.path, float) + (np.array(look.path_far, float) - np.array(look.path, float)) * R.smooth(p[:, 0], *look.path_near_m)[:, None]
+  color = np.array(paint[:3]) + (np.array(paint[3:6]) - np.array(paint[:3])) * R.smooth(p[:, 0], *look.path_near_m)[:, None]
   points, colors = strands(eye, rows, p, n, 2.0 * look.path_half_m, color, alpha, side_blur(aside_speed(scene.motion, p, n)) * 0.5, 4.0)
   # it does not fade towards the horizon as paint does
   colors[..., 3] = alpha[:, None] * RAMP * eye.side_fade(points[..., 0]) * 255.0

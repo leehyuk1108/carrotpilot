@@ -903,13 +903,12 @@ class ArDrawMixin:
       rl.draw_rectangle_rec(rl.Rectangle(x + 23.0 * k, y + 13.0 * k, 8.5 * k, 3.0 * k), note)
 
   def _ar_engage(self, state, view, amount: float) -> None:
-    """The light along the bottom, in the colour of what is wrong, and the distances written on the road."""
+    """A light along the bottom, in the colour of what is wrong, and the distances written on the road."""
     ar = self.__dict__["_ar"]
     ease, canvas = ar.ease, ar.canvas
     pulse = 0.5 + 0.5 * math.sin(self._l2_now() * 2.0 * math.pi * 1.5)
     crash, driver = ease["crash"], ease["driver"]
     warn = max(crash, driver)
-    self._l3_engage_light(replace(view, engage=view.engage * (1.0 - warn * amount)))
     canvas.at(amount)
     if warn > 0.0:
       y = np.linspace(0.0, 1.0, 5)

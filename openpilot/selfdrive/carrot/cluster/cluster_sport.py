@@ -399,13 +399,13 @@ def seconds_text(seconds: float) -> str:
   return f"{math.floor(max(0.0, seconds) * 100.0 + 1e-6) / 100.0:.2f}"
 
 
-def speed_place(nav: float, has_next: bool, alert: float, alert_h: float) -> tuple[float, float]:
+def speed_place(nav: float, has_next: bool, alert: float, alert_h: float, beside: float = 0.0) -> tuple[float, float]:
   """The speed's middle and how large it is (1: SPEED_SIZE): in its place, or as far down as the turn pill (nav:
-  how much of it shows) and an alert banner (likewise) need. It moves as they come and go."""
+  how much of it shows) and an alert banner (likewise) need. It moves as they come and go. beside: L3.alert_top"""
   def share(bottom: float, shown: float) -> float:
     return MID_CY - SPEED_SIZE * CAP * 0.5 + max(0.0, bottom + SPEED_GAP - (MID_CY - SPEED_SIZE * CAP * 0.5)) * shown
   pill = L3.CONTENT_Y + L3.TBT_Y + L3.TBT_H + (L3.NEXT_TAB_H if has_next else 0.0)
-  top = max(share(pill, nav), share(L3.alert_top(L3.DESIGN_W, nav, has_next) + alert_h, alert))
+  top = max(share(pill, nav), share(L3.alert_top(L3.DESIGN_W, nav, has_next, beside) + alert_h, alert))
   scale = min(1.0, (SPEED_FLOOR - top) / (SPEED_SIZE * CAP))
   return top + SPEED_SIZE * CAP * scale * 0.5, scale
 

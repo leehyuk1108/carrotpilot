@@ -26,7 +26,6 @@ EYE_M = 7.0                    # the eye over the road
 EGO_BEHIND_M = 13.2            # and behind our rear bumper: our picture is one from 28 degrees above
 EGO_Y = 370.0                  # where our rear bumper stands on the panel
 FOCAL = (EGO_Y - HORIZON_Y) * EGO_BEHIND_M / EYE_M
-LANES_Y = 385.5 - EGO_Y        # the strip of lanes, between our car and the arrival pill (from 399)
 REAR_M, FRONT_M = -3.2, 2.0    # our bumpers from the camera in the car
 EYE_X = REAR_M - EGO_BEHIND_M
 NEAR_M, FAR_M = -7.4, 130.0    # the road from under the panel's lower edge to where it is gone
@@ -58,7 +57,9 @@ LINE_ALPHA, MARK_ALPHA = 0.95, 0.944
 MARK_UNDER = 0.32              # as much of a mark shows through the way that we are going to drive
 EDGE_ACROSS, EDGE_LIGHT = np.array([-0.35, 0.05, 0.45, 0.8, 1.5]), np.array([0.0, 0.62, 1.0, 0.55, 0.0])
 CAR, LEAD = (190, 179, 164), (232, 222, 208)       # matt clay
-PATH, PATH_FAR, PATH_ALPHA = (20, 112, 255), (26, 104, 236), 0.96
+# our way, by who drives it (cluster_layout3.way_kind): its color near us, far away, and how much of it there is
+WAYS = {"engaged": (120, 214, 255, 74, 182, 255, 0.98), "lateral": (124, 240, 208, 56, 206, 172, 0.92), "manual": (255, 255, 255, 240, 243, 250, 0.96)}
+WAY_FADE_S = 0.35
 SHADOW = 0.75
 POST, POST_WHITE, POST_PLAIN = (226, 72, 36), (255, 252, 244), (142, 138, 132)
 
@@ -99,9 +100,6 @@ class Look:
   band_light: tuple = tuple(EDGE_LIGHT)
   band_alpha: float = EDGE_ALPHA
   band_px: tuple[float, float] | None = None           # it goes where it is no wider than this
-  path: tuple = PATH
-  path_far: tuple = PATH_FAR
-  path_alpha: float = PATH_ALPHA
   path_half_m: float = PATH_HALF_M
   path_near_m: tuple[float, float] | None = None       # from one colour to the other between these; None: along all of it
   car: tuple = CAR
@@ -117,7 +115,7 @@ FFSD = Look({"white": (214, 202, 186), "yellow": (224, 164, 22), "blue": (70, 14
             aside=(9.0, 18.0, 0.5),
             kerb=(72, 65, 58), kerb_alpha=1.0, kerb_m=0.10,
             band_across=(0.0, 0.12, 0.45, 0.9), band_light=(0.0, 1.0, 0.45, 0.0), band_alpha=EDGE_ALPHA * 0.4, band_px=(8.0, 24.0),
-            path=(18, 150, 255), path_far=(8, 118, 250), path_alpha=1.0, path_half_m=0.75, path_near_m=(2.6, 8.0),
+            path_half_m=0.75, path_near_m=(2.6, 8.0),
             car=(202, 184, 162), lead=(202, 184, 162), car_scale=0.90, ego_scale=0.90)
 
 
@@ -420,6 +418,26 @@ def surface(eye: Eye, a: np.ndarray, b: np.ndarray, color, alpha: np.ndarray) ->
   return np.stack([px, py], axis=-1), rgba(color, alpha[:, None] * eye.side_fade(px))
 
 
+LIGHT_ALPHA, LIGHT_HALF = 0.80, 0.44         # the light on a lane to be in, and how far to its sides it goes, lanes
+LIGHT_REST, LIGHT_SWEEP_S = 0.30, 1.6        # what of it is always there, and how long the rest takes from beside our car to far ahead
+LIGHT_FRONT, LIGHT_TAIL = 0.16, 0.72         # of a sweep: how it comes up, and how long it goes on behind
+LIGHT_ACROSS = LIGHT_HALF * np.concatenate([[-1.0], np.linspace(-0.92, 0.92, 14), [1.0]])       # as many for the fade at the field's sides
+LIGHT_SOFT = np.concatenate([[0.0], np.ones(14), [0.0]])
+
+
+def light_sweep(x: np.ndarray, now: float) -> np.ndarray:
+  """How bright the light on a lane is that far ahead at that time: one wave after the other runs ahead of us, as fast near as far
+  to the eye."""
+  since = (now / LIGHT_SWEEP_S - np.log1p(np.maximum(x + 3.0, 0.0) / 14.0) / math.log1p(110.0 / 14.0)) % 1.0
+  wave = np.maximum(smooth(since, 1.0 - LIGHT_FRONT, 1.0), clip(1.0 - since / LIGHT_TAIL, 0.0, 1.0) ** 1.6)
+  return LIGHT_REST + (1.0 - LIGHT_REST) * wave
+
+
+def light_along(x: np.ndarray, now: float) -> np.ndarray:
+  """How much of the light on a lane there is that far ahead: from beside our car on, less far away."""
+  return LIGHT_ALPHA * light_sweep(x, now) * clip((x + 3.0) / 9.0, 0.0, 1.0) ** 1.3 * (1.0 - 0.75 * clip((x - 20.0) / 75.0, 0.0, 1.0)) * (1.0 - smooth(x, 88.0, 118.0))
+
+
 SOFT = np.array([0.0, 1.0, 1.0, 0.0])
 
 
@@ -576,7 +594,27 @@ def dash_runs(travel: float) -> list[tuple[float, float, float]]:
   return [(k * DASH_PERIOD_M - travel, k * DASH_PERIOD_M - travel + DASH_M, 1.0) for k in range(first, last)]
 
 
-def path_strip(eye: Eye, way: Way, end: float, opacity: float, stop: tuple[float, float] | None = None) -> tuple[np.ndarray, np.ndarray]:
+def way_left(along: np.ndarray) -> np.ndarray:
+  """How much of our way is seen that far along it, 0..1: it goes from our bonnet on, clear there and nothing at its end."""
+  return (1.0 - smooth(along, 0.05, 1.0)) ** 0.8
+
+
+class WayPaint:
+  """WAYS, on its way from one to the next when somebody else drives."""
+
+  def __init__(self) -> None:
+    self.last: float | None = None
+    self.paint = np.array(WAYS["engaged"])
+
+  def update(self, kind: str, now: float) -> np.ndarray:
+    dt = 1.0 if self.last is None else now - self.last
+    self.last = now
+    k = 1.0 - math.exp(-3.0 * dt / WAY_FADE_S) if 0.0 <= dt < 1.0 else 1.0
+    self.paint = self.paint + (np.array(WAYS[kind]) - self.paint) * k
+    return self.paint
+
+
+def path_strip(eye: Eye, way: Way, end: float, opacity: float, stop: tuple[float, float] | None = None, paint=WAYS["engaged"]) -> tuple[np.ndarray, np.ndarray]:
   """The way we are going to drive: a band half a lane wide that dissolves at its end. stop: (where the road ends before that, how
   much of that is seen)."""
   last = end if stop is None or stop[1] < 1.0 else max(PATH_FROM_M + 1.0, min(end, stop[0]))
@@ -587,13 +625,13 @@ def path_strip(eye: Eye, way: Way, end: float, opacity: float, stop: tuple[float
   soft = 0.9 / k
   ys = way.at(xs)[:, None] + np.stack([-half - soft, -half, half, half + soft], axis=1)
   along = (xs - PATH_FROM_M) / (end - PATH_FROM_M)
-  alpha = opacity * look.path_alpha * (1.0 - smooth(along, 0.62, 1.0)) * smooth(xs, PATH_FROM_M - 0.1, PATH_FROM_M + 1.0)
+  alpha = opacity * paint[6] * way_left(along) * smooth(xs, PATH_FROM_M - 0.1, PATH_FROM_M + 1.0)
   if stop is not None:
     alpha *= 1.0 - stop[1] * smooth(xs, stop[0] - PATH_STOP_M, stop[0])
   points = eye.project(xs[:, None], ys)
-  colors = rgba(look.path, alpha[:, None] * np.array([0.0, 1.0, 1.0, 0.0]) * eye.side_fade(points[..., 0]))
+  colors = rgba(paint[:3], alpha[:, None] * np.array([0.0, 1.0, 1.0, 0.0]) * eye.side_fade(points[..., 0]))
   far = smooth(along, 0.1, 0.9) if look.path_near_m is None else smooth(xs, *look.path_near_m)
-  colors[..., :3] += (np.array(look.path_far, float) - np.array(look.path, float)) * far[:, None, None]
+  colors[..., :3] += (np.array(paint[3:6]) - np.array(paint[:3])) * far[:, None, None]
   return points, colors
 
 

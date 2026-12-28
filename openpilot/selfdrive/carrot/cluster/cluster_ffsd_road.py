@@ -19,12 +19,14 @@ try:
   import cluster_roadmarks as M
   from cluster_ffsd_camera import Spring
   from cluster_ffsd_world import AHEAD_S, KEEP_S, ModelTold, Motion, settle
+  from cluster_lanes import LaneLight
   from cluster_road import clip, steady
 except ModuleNotFoundError:
   from openpilot.selfdrive.carrot.cluster import cluster_layout2 as L2
   from openpilot.selfdrive.carrot.cluster import cluster_roadmarks as M
   from openpilot.selfdrive.carrot.cluster.cluster_ffsd_camera import Spring
   from openpilot.selfdrive.carrot.cluster.cluster_ffsd_world import AHEAD_S, KEEP_S, ModelTold, Motion, settle
+  from openpilot.selfdrive.carrot.cluster.cluster_lanes import LaneLight
   from openpilot.selfdrive.carrot.cluster.cluster_road import clip, steady
 
 STEP_M, BACK_M, AHEAD_M = 2.5, 25.0, 130.0
@@ -563,7 +565,8 @@ class Ground:
     self._forget()
 
   def _forget(self) -> None:
-    self.strip = M.LaneStrip()
+    self.lane = 0, 0                         # which one ours is, 1 the leftmost, and how many there are; 0: not known
+    self.lit = LaneLight()
     self.signal = Light(self.rule)
     self.route = Route()
     self.message: M.RoadMarksInput | None = None
@@ -652,7 +655,8 @@ class Ground:
       spans[:] = [span for span in spans if span.told is not None or span.opened > 0.0]
     heard = self.message
     self.joined = L2.approach(self.joined, float(fresh and heard.center is None and heard.end is not None), dt, FADE_S)
-    self.strip.update(heard.lane_count if fresh else 0, heard.lane_index if fresh else 0, dt)
+    self.lane = (heard.lane_index, heard.lane_count) if fresh else (0, 0)
+    self.lit.update(getattr(state, "navi_lanes", None), *self.lane, self.shifted, dt)
 
   def _drive(self, dt: float) -> None:
     """The stations go by, new ones come far ahead, and what is not where it was told to be gets there."""

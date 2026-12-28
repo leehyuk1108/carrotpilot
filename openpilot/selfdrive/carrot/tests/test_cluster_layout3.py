@@ -14,7 +14,7 @@ sys.path.insert(0, str(CARROT_DIR / "cluster"))
 import cluster_layout2 as L2
 import cluster_layout3 as L3
 from cluster_config import CLUSTER_DISPLAY_MODE_LAYOUT3, cluster_display_layout
-from cluster_models import (ClusterAlert, DetectedVehicle, HudAutoHold, HudRouteGuidance, HudVehicleInfo, PhoneMediaInfo,
+from cluster_models import (ClusterAlert, DetectedVehicle, HudAutoHold, HudRouteGuidance, HudVehicleInfo, ModelPathPoint, PhoneMediaInfo,
                             SimulatorInput)
 from cluster_navi import safety_sign_ahead
 from cluster_simulator import ClusterSimulator
@@ -425,15 +425,26 @@ def test_animator_fades_bsd_and_engage_and_pulses_a_collision():
   t += 0.05
   view = anim.update(base_state(right_blindspot=True, left_signal=True), t)
   assert not view.collision, "signalling away from the occupied side"
-  engaged = base_state(cruise_display_state="engaged", cruise_kph=100)
-  for _ in range(4):
-    t += 0.05
-    view = anim.update(engaged, t)
-  assert 0.5 < view.engage < 1.0, "0.32 s fade in"
-  for _ in range(4):
-    t += 0.05
-    view = anim.update(base_state(lfa_active=True), t)
-  assert view.engage == 1.0, "lateral only still counts as engaged"
+
+
+def test_the_steering_wheel_is_green_while_openpilot_steers_white_while_it_could_and_grey_else():
+  assert L3.wheel_color(base_state()) == L3.WHEEL_OFF
+  assert L3.wheel_color(base_state(steer_assist="ready")) == L3.WHITE
+  assert L3.wheel_color(base_state(steer_assist="on")) == L3.wheel_color(base_state(lfa_active=True)) == L3.ARROW_GREEN
+  anim = L3.Layout3Animator()
+  assert anim.update(base_state(), 0.0).wheel == L3.WHEEL_OFF
+  between = anim.update(base_state(steer_assist="on"), 0.05).wheel
+  assert L3.WHEEL_OFF[0] > between[0] > L3.ARROW_GREEN[0]
+  for i in range(20):
+    last = anim.update(base_state(steer_assist="on"), 0.1 + 0.05 * i).wheel
+  assert last == L3.ARROW_GREEN
+
+
+def test_our_way_has_the_color_of_who_drives():
+  assert L3.way_kind(base_state(cruise_display_state="engaged", lfa_active=True)) == "engaged"
+  assert L3.way_kind(base_state(lfa_active=True)) == L3.way_kind(base_state(steer_assist="on")) == "lateral"
+  assert L3.way_kind(base_state(steer_assist="ready")) == "manual"
+  assert [L3.way_by_hand(base_state(gear_text=gear)) for gear in ("D", "L", "P", "R", "N", None)] == [True, True, False, False, False, False]
 
 
 def test_animator_fades_the_sign_out_with_its_last_value():
@@ -695,6 +706,7 @@ def test_layout3_turn_pill_fits_its_text_and_scrolls_a_long_road(renderer_class)
   long_road = replace(road, main_text="서울외곽순환고속도로 판교 방향 일산 방면 연결로")
   renderer = renderer_class()
   renderer.set_display_layout(3)
+  renderer.set_ar_mode(True)                # the pill is mode 4's: beside a drawn road the turn stands bare
   clock = [0.0]
   renderer._l2_now = lambda: clock[0]
   texts = []
@@ -876,8 +888,10 @@ def test_layout3_draws_every_section(renderer_class):
     assert image.getpixel((1400, 2))[0] < 60, "no curtain on the right half"
     r, g, b = image.getpixel((1915, 240))
     assert r > 120 and b < 60, ("the orange blind-spot wash on the right", (r, g, b))
-    r, g, b = image.getpixel((960, 476))
-    assert g > r + 40, ("the green engage wash along the bottom", (r, g, b))
+    assert max(image.getpixel((300, 476))) < 40, "nothing along the bottom while engaged"
+    green = lambda p: p[1] > 150 and p[0] < 110 and p[2] < 140
+    assert sum(green(image.getpixel((x, y))) for y in range(260, 305) for x in range(225, 320)) > 150, "the set speed is green while engaged"
+    assert sum(green(image.getpixel((x, y))) for y in range(255, 310) for x in range(368, 422)) > 300, "the steering wheel, too"
 
     # a quiet frame (no blind-spot wash on the right): the clock in the top right corner, the temperature beside it
     quiet = base_state(phone_media=music, vehicle_info=HudVehicleInfo(outside_temp_c=-3.5, fuel_percent=55.0))
@@ -922,21 +936,13 @@ def test_layout3_draws_every_section(renderer_class):
       assert Image.open(io.BytesIO(png)).convert("RGB").crop(car_box).tobytes() == car_pixels
     image = Image.open(io.BytesIO(renderer.render_to_png_bytes(replace(quiet, route_guidance=guide)))).convert("RGB")
     assert renderer._ambient_step_errors_logged == set()
-    pill_w = renderer._l3_turn_target_w(guide)
-    pill = (int(L3.DESIGN_W * 0.5 - pill_w * 0.5), pill[1], int(L3.DESIGN_W * 0.5 + pill_w * 0.5), pill[3])
-    x0, y0, x1, y1 = pill
-    cy = (y0 + y1) // 2
-    icon_x = int(x0 + L3.TBT_PAD)
-    assert ink((icon_x, cy - 30, icon_x + int(L3.TBT_ICON), cy + 26)) > 150, "the turn icon"
-    assert ink((icon_x + int(L3.TBT_ICON) + 8, cy - 26, icon_x + int(L3.TBT_ICON) + 120, cy + 22)) > 120, "the distance"
-    assert ink((x0 + 250, cy - 28, x0 + 450, cy + 26)) > 80, "the road over the maneuver"
-    tab = (int(L3.DESIGN_W * 0.5 - L3.NEXT_TAB_W * 0.5), y1, int(L3.DESIGN_W * 0.5 + L3.NEXT_TAB_W * 0.5),
-           int(y1 + L3.NEXT_TAB_H))
-    assert ink((tab[0] + 8, tab[1] + 4, tab[2] - 8, tab[3] - 4)) > 60, "the turn after it, in the tab under the pill"
-    # the pill stands apart from the background: its fill is lighter than BG, the tab under it darker than the pill
-    card = image.getpixel((x0 + 40, y0 + 8))
-    tab_px = image.getpixel((tab[0] + 6, tab[3] - 12))
-    assert sum(card) > sum(bg) + 25 and sum(tab_px) < sum(card) and sum(tab_px) > sum(bg)
+    x, cy = int(L3.TURN_X), int(L3.TURN_CY + L3.CONTENT_Y)
+    assert ink((x, cy - 28, x + int(L3.TURN_ICON), cy + 28)) > 100, "the turn icon beside the road's far end"
+    assert ink((x + 76, cy - 22, x + 190, cy + 22)) > 120, "the distance"
+    under = int(L3.TURN_ROAD_CY + L3.CONTENT_Y)
+    assert ink((x, under - 14, x + 100, under + 14)) > 60, "the road under it"
+    assert ink((int(L3.TURN_RIGHT) - 90, under - 14, int(L3.TURN_RIGHT), under + 14)) > 40, "and the turn after it"
+    assert image.getpixel((x + 40, cy + 36)) == bg, "no card under them"
     # the arrival card at the bottom centre: its text, and the traffic bar with green, orange and red sections
     route_x0 = int(L3.ROUTE_CX - L3.ROUTE_W * 0.5)
     text_cy = int(L3.ROUTE_TEXT_CY + L3.CONTENT_Y)
@@ -1029,8 +1035,8 @@ def test_layout3_draws_a_lit_turn_arrow_in_green_and_nothing_while_dark(renderer
   clock = [0.0]
   renderer._l2_now = lambda: clock[0]
 
-  def green(img, side, width=0.0):
-    cx, cy = L3.arrow_cx(side, width), L3.ARROW_CY
+  def green(img, side, beside=0.0):
+    cx, cy = L3.arrow_cx(side, 0.0, beside), L3.ARROW_CY
     x = int(cx - L3.ARROW_W / 2)
     y = int(L3.CONTENT_Y + cy - L3.ARROW_H / 2)
     box = img[y:y + int(L3.ARROW_H), x:x + int(L3.ARROW_W)]
@@ -1058,10 +1064,8 @@ def test_layout3_draws_a_lit_turn_arrow_in_green_and_nothing_while_dark(renderer
     for i in range(12):
       frame(1.0 + i * 0.05, route_guidance=guide)
     guided = frame(1.65, route_guidance=guide, hazard_lights=True)
-    width = renderer._l3_turn_width[0]
-    assert width > 420
     for side in ("left", "right"):
-      assert green(guided, side, width).mean() > 0.40
+      assert green(guided, side, 1.0).mean() > 0.40
     assert renderer._l3_icons["arrowshape_right_fill.png"] is symbol
   finally:
     renderer.close()
@@ -1103,7 +1107,7 @@ def test_deceleration_fades_only_on_presence_and_reverses_without_resetting(fps)
 
 
 @pytest.mark.skipif(os.environ.get("CLUSTER_RENDER_TESTS") != "1", reason="needs a GL window; set CLUSTER_RENDER_TESTS=1")
-def test_deceleration_draws_white_speed_and_orange_reason_clear_of_set_speed_and_gauge(renderer_class):
+def test_deceleration_draws_white_speed_and_orange_reason_above_the_speed(renderer_class):
   import io
   import numpy as np
   from PIL import Image
@@ -1128,19 +1132,18 @@ def test_deceleration_draws_white_speed_and_orange_reason_clear_of_set_speed_and
     assert not renderer._ambient_step_errors_logged
   finally:
     renderer.close()
-  y = int(L3.CRUISE_CY + L3.CONTENT_Y)
-  box = shown[y-32:y+35, 344:450]
-  assert (box[:40].min(axis=2) > 220).sum() > 200
-  assert ((box[43:, :, 0] > 220) & (box[43:, :, 2] < 70)).sum() > 650
-  def white(img, left, right):
-    return int(img[y-26:y+10, left:right, 2].max())
+  y, x = int(L3.TARGET_CY + L3.CONTENT_Y), int(L3.LEFT_CX)
+  box = shown[y - 16:y + 13, x - 110:x + 110]
+  assert (box.min(axis=2) > 220).sum() > 200
+  assert ((box[..., 0] > 220) & (box[..., 2] < 70)).sum() > 650
 
-  assert white(bare, 344, 450) < white(entering, 344, 450) < white(shown, 344, 450)
-  assert white(shown, 344, 450) > white(leaving, 344, 450) > white(cleared, 344, 450)
+  def white(img):
+    return int(img[y - 16:y + 13, x - 110:x + 110, 2].max())
+
+  assert white(bare) < white(entering) < white(shown) and white(shown) > white(leaving) > white(cleared)
   for img in (entering, shown, leaving, cleared):
-    assert np.array_equal(img[y-32:y+35, 90:344], bare[y-32:y+35, 90:344]), "pedals and set speed stay fixed"
-  assert np.array_equal(shown[y+35:y+65, 90:450], bare[y+35:y+65, 90:450])
-  assert np.array_equal(cleared[y-32:y+35, 205:450], bare[y-32:y+35, 205:450])
+    assert np.array_equal(img[y + 18:450, 90:450], bare[y + 18:450, 90:450]), "the speed under it and all below stay as they are"
+  assert np.array_equal(cleared[:450, 90:450], bare[:450, 90:450])
 
 
 def test_pedals_stay_together_left_of_the_centred_set_speed():
@@ -1285,9 +1288,9 @@ def test_hold_lamp_stands_where_the_speeds_zero_is(renderer_class):
     renderer.close()
   middle = int(L3.LEFT_CX)
   lamp_w = int(156.0 * L3.HOLD_H * L3.HOLD_ASPECT * 0.5) + 6
-  left = (slice(100, 285), slice(100, 486))                                 # the speed and what is beside it, above the set speed
-  lamp = (slice(100, 285), slice(middle - lamp_w, middle + lamp_w))
-  time = (slice(100, 285), slice(middle + lamp_w, 520))
+  left = (slice(100, 250), slice(100, 486))                                 # the speed and what is beside it, above the set speed
+  lamp = (slice(100, 250), slice(middle - lamp_w, middle + lamp_w))
+  time = (slice(100, 250), slice(middle + lamp_w, 520))
 
   def ink(img, where):
     ys, xs = np.where(np.abs(img[where] - bare[5, 5]).max(axis=2) > 60)
@@ -1367,3 +1370,50 @@ def test_the_driving_layout_is_drawn_once_under_a_settled_welcome(monkeypatch):
   r2._draw_layout3(base_state())
   assert r2.__dict__.get("_l3_warm"), "a layout already drawn needs no early drawing"
 
+
+
+def test_a_bare_turn_leaves_room_between_the_lanes_and_the_status_row():
+  assert L3.arrow_cx("right", 0.0, 1.0) + L3.ARROW_W * 0.5 < L3.TURN_X and L3.TURN_RIGHT < L3.DESIGN_W - 460.0
+  for count in range(2, 10):
+    for own in range(count):
+      x0, pitch = L3.lanes_place(count, own, 1.0)
+      assert x0 + pitch * own == pytest.approx(L3.DESIGN_W * 0.5), "the arrow of our lane is over our car"
+      assert L3.LANES_PITCH_MIN <= pitch <= L3.LANES_PITCH
+  x0, pitch = L3.lanes_place(5, 0.0, 0.0)
+  assert x0 + pitch * 2 == pytest.approx(L3.DESIGN_W * 0.5), "in the middle while ours is not known"
+
+
+@pytest.mark.skipif(os.environ.get("CLUSTER_RENDER_TESTS") != "1", reason="needs a GL window; set CLUSTER_RENDER_TESTS=1")
+def test_layout3_draws_the_lanes_to_be_in_and_our_way_driven_by_hand(renderer_class):
+  import io
+  import numpy as np
+  from PIL import Image
+  import cluster_lanes as N
+  known = N.NaviLanes((N.Lane(N.FORWARD), N.Lane(N.FORWARD), N.Lane(N.RIGHT, N.RIGHT, True)), 300, "pink")
+  guide = HudRouteGuidance(420, 1, "국제대로", 19921, 1777, "navdy", turn_type=13)
+  ahead = tuple(ModelPathPoint(float(x), 0.0) for x in range(0, 101, 5))
+  renderer = renderer_class()
+  renderer.set_display_layout(3)
+  clock = [0.0]
+  renderer._l2_now = lambda: clock[0]
+
+  def frame(**changes):
+    for _ in range(24):
+      clock[0] += 0.05
+      png = renderer.render_to_png_bytes(base_state(gear_text="D", model_path=ahead, **changes))
+    return np.asarray(Image.open(io.BytesIO(png)).convert("RGB")).astype(int)
+
+  try:
+    renderer.open(hidden=True)
+    lanes = frame(route_guidance=guide, navi_lanes=known)
+    bare = frame(route_guidance=guide)
+    assert renderer._ambient_step_errors_logged == set()
+  finally:
+    renderer.close()
+  x0, pitch = L3.lanes_place(3, 0.0, 0.0)
+  bars = [lanes[int(L3.LANES_BAR_CY), int(x0 + pitch * i)] for i in range(3)]
+  assert bars[2][0] > 200 and bars[2][1] < 110 and max(bars[0]) < 60 and max(bars[1]) < 60
+  top = slice(int(L3.LANES_CY - 24), int(L3.LANES_CY + 22)), slice(int(x0 - 20), int(x0 + pitch * 2 + 26))
+  assert (lanes[top].min(axis=-1) > 200).sum() > 60 and bare[top].max() < 60
+  way = bare[230:290, 950:970].reshape(-1, 3)
+  assert way.min() > 120 and np.ptp(way, axis=1).max() < 40, "white while the driver drives"

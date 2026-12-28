@@ -843,8 +843,9 @@ class Layout2Smoother:
     self.zone_key = ["", ""]                               # its key: a new one for every car the zone reports
     self.zone_count = 0
 
-  def update(self, state: ClusterUiState, now: float, scene: bool = True) -> Layout2View:
-    """scene: False when somebody else follows the lines and the cars (the FFSD cluster's road): only how much is seen of our way then."""
+  def update(self, state: ClusterUiState, now: float, scene: bool = True, by_hand: bool = False) -> Layout2View:
+    """scene: False when somebody else follows the lines and the cars (the FFSD cluster's road): only how much is seen of our way then.
+    by_hand: our way is seen while the driver drives, too."""
     dt = 0.0 if self.last_t is None else now - self.last_t
     snap = self.last_t is None or dt < 0.0 or dt > RESET_GAP_S
     if snap:
@@ -864,7 +865,7 @@ class Layout2Smoother:
       targets = {key: (pts, style) for key, (pts, style) in lane_keys(state.lanes).items()}
       targets["EL"] = (state.left_road_edge_points, "solid")
       targets["ER"] = (state.right_road_edge_points, "solid")
-    targets["P"] = (state.model_path if engaged and len(state.model_path) >= 2 else (), "solid")
+    targets["P"] = (state.model_path if (engaged or by_hand) and len(state.model_path) >= 2 else (), "solid")
     self._update_lines(targets, dt, snap)
     lead = lead_one(state)
     if lead is not None:

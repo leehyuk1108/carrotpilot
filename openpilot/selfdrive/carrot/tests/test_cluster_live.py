@@ -469,3 +469,26 @@ def test_screen_inputs_take_the_ignition_time():
   assert source.screen_inputs()["ignition_s"] == 636.4
   source._service_data = lambda service: SimpleNamespace(startedMonoTime=0)
   assert "ignition_s" not in source.screen_inputs()
+
+
+@pytest.mark.parametrize(("told", "expected"), [
+  ({}, "off"),                                                                                 # it could not be engaged
+  ({"engageable": True}, "ready"),
+  ({"enabled": True, "latEnabled": True, "latActive": True}, "on"),
+  ({"alwaysLateral": True, "latEnabled": True, "latActive": True}, "on"),                      # Always Lateral alone
+  ({"enabled": True, "latEnabled": True}, "ready"),                                            # engaged but too slow to steer
+  ({"enabled": True, "latEnabled": True, "standstill": True}, "on"),                           # it only waits
+  ({"alwaysLateral": True, "latEnabled": True, "standstill": True}, "on"),
+  ({"alwaysLateral": True, "latEnabled": True, "standstill": True, "gear": "P"}, "off"),
+  ({"alwaysLateral": True, "standstill": True}, "off"),                                        # switched off for this drive
+  ({"enabled": True, "latEnabled": True, "standstill": True, "steerFaultPermanent": True}, "ready"),
+])
+def test_the_steering_wheel_tells_whether_openpilot_steers(decel_source, told, expected):
+  for service, names in (("selfdriveState", ("enabled", "engageable")), ("carControl", ("latActive",)),
+                         ("carState", ("alwaysLateral", "latEnabled", "standstill", "steerFaultTemporary", "steerFaultPermanent", "lateralSensorsNotReady"))):
+    for name in names:
+      setattr(decel_source._service_data(service), name, told.get(name, False))
+  state = replace(standby_state(), gear_text=told.get("gear", "D"))
+  assert decel_source._with_live_hud_state(state).steer_assist == expected
+  decel_source.sm.alive = dict.fromkeys(decel_source.sm.alive, False)
+  assert decel_source._with_live_hud_state(state).steer_assist == "off", "nobody tells"

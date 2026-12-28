@@ -15,6 +15,7 @@ import pyray as rl
 try:
   import cluster_layout2 as L2
   import cluster_layout3 as L3
+  import cluster_lanes as N
   import cluster_reverse as RV
   import cluster_sport as SP
   import cluster_screens as S
@@ -23,6 +24,7 @@ try:
 except ModuleNotFoundError:
   from openpilot.selfdrive.carrot.cluster import cluster_layout2 as L2
   from openpilot.selfdrive.carrot.cluster import cluster_layout3 as L3
+  from openpilot.selfdrive.carrot.cluster import cluster_lanes as N
   from openpilot.selfdrive.carrot.cluster import cluster_reverse as RV
   from openpilot.selfdrive.carrot.cluster import cluster_sport as SP
   from openpilot.selfdrive.carrot.cluster import cluster_screens as S
@@ -49,10 +51,10 @@ L3_EM_TO_RAYLIB = (1950 + 494) / 2048
 L3_ASCENT = 1950 / (1950 + 494)
 L3_DIGIT_H = 0.71   # em
 LATIN = frozenset(range(0x20, 0x7F))
-# the engage wash over the scene: the road is solid down to the bottom edge, where the wash lies on it
+# engage: only what the camera's picture has at the bottom (mode 4)
 # the window on the side of the turn signal lies over the speed or the music; the speed is then small above it
-L3_STEPS = ("bsd", "scene", "engage", "left", "pedals", "music", "window", "sign", "clock", "turn", "route", "curtain",
-            "small_speed", "shift", "arrows", "nav_signal", "alert")
+L3_STEPS = ("bsd", "scene", "engage", "left", "pedals", "wheel", "music", "window", "sign", "clock", "turn", "route", "curtain",
+            "small_speed", "lanes", "shift", "arrows", "nav_signal", "alert")
 # on the reversing (cluster_reverse) and the sport screen (cluster_sport) these stay and the rest gives way: the blind spots
 # are lit beside the car in R
 L3_SHARED_STEPS = {"reverse": ("clock", "curtain", "arrows", "alert"),
@@ -135,7 +137,7 @@ class Layout3DrawMixin:
           pass
     self._sp_close()
     self._close_road()
-    for key in ("_l3_anim", "_l3_turn_width", "_l3_road_scroll", "_rv_anim", "_rv_view", "_rv_pictures",
+    for key in ("_l3_anim", "_l3_turn_width", "_l3_road_scroll", "_l3_lane_row", "_l3_lanes_at", "_rv_anim", "_rv_view", "_rv_pictures",
                 "_sp_anim", "_sp_view", "_l3_warm"):
       self.__dict__.pop(key, None)
     self._close_screen_resources()
@@ -252,7 +254,9 @@ class Layout3DrawMixin:
     smoother = self.__dict__.get("_l2_smoother")
     if smoother is None:
       smoother = self.__dict__["_l2_smoother"] = L2.Layout2Smoother()
-    self._l2_view = smoother.update(state, now, not self._ffsd_drives(now))
+    # layout 2's road, which mode 4 and a road that failed fall back to, has no color of its own for a way driven by hand
+    own_road = not getattr(self, "ar_mode", False) and now >= self.__dict__.get("_road_off_until", -math.inf)
+    self._l2_view = smoother.update(state, now, not self._ffsd_drives(now), own_road and L3.way_by_hand(state))
     rl.clear_background(rl.Color(*L3.BG))
     k = float(getattr(self, "_render_scale", 1.0) or 1.0)   # supersampled frames: the target is k times the panel
     self._l3_scale = (self.width * k / L3.DESIGN_W, self.height * k / L3.PANEL_H)
@@ -311,7 +315,7 @@ class Layout3DrawMixin:
     self._l3_steps(shared, state, view)
 
   def _l3_alert(self, state: ClusterUiState, view: L3.Layout3View) -> None:
-    """The alert banner over the far road, centred on the panel; under the turn pill while navigating."""
+    """The alert banner over the far road, centred on the panel; under the turn while navigating."""
     scene = self._l2_view
     alert, a = scene.alert, scene.alert_opacity
     if alert is None or a <= 0.0:
@@ -334,8 +338,7 @@ class Layout3DrawMixin:
     w = max(L3.ALERT_MIN_W, L3.ALERT_PAD_L + icon + L3.ALERT_GAP + text_w + L3.ALERT_PAD_R)
     h = L3.ALERT_H[(big, bool(detail))]
     x0 = L3.DESIGN_W * 0.5 - w * 0.5
-    has_next = view.guidance is not None and L2.next_turn(view.guidance) is not None
-    y0 = L3.alert_top(w, view.nav, has_next) - 10.0 * (1.0 - a)
+    y0 = L3.alert_top(w, *self._l3_turn_room(view)) - 10.0 * (1.0 - a)
     y0 -= (y0 - L3.ALERT_AR_Y) * self._ar_amount() * (1.0 - view.nav)   # off the car ahead in the camera's picture
     if status >= 2:
       self._l2_ellipse_gradient(L3.DESIGN_W * 0.5, y0 + h * 0.5, w * 0.62, h * 1.1, L3.with_alpha(tone, 0.28 * a),
@@ -439,6 +442,112 @@ class Layout3DrawMixin:
     self._l2_rect(x0 + 1.0, y0 + main_h, w - 2.0, 1.0, L3.with_alpha(L3.CARD_LINE, a))
     self._l2_rounded(x0, y0, w, h, r, line=L3.with_alpha(L3.CARD_LINE, a), line_width=1.5)
 
+  def _l3_turn_room(self, view: L3.Layout3View) -> tuple[float, bool, float]:
+    """(how much of the turn pill hangs at the top centre, whether with the next turn's tab, how much of the turn stands bare
+    beside the road): what else is up there makes room for it."""
+    if view.guidance is None:
+      return 0.0, False, 0.0
+    if not getattr(self, "ar_mode", False):
+      return 0.0, False, view.nav
+    return view.nav, L2.next_turn(view.guidance) is not None, 0.0
+
+  def _l3_turn_beside(self, view: L3.Layout3View) -> None:
+    """The coming turn beside the drawn road's far end, without a card: icon and distance, the road and the turn after it."""
+    guidance, a = view.guidance, view.nav
+    pal = L2.layout2_palette(True)
+    white, muted, soft = (L3.with_alpha(c, a) for c in (L3.WHITE, L3.TEXT_MUTED, L3.TURN_ROAD))
+    lift = self._window_there("right")            # that picture's upper edge is where the road's name stands
+    x, cy = L3.TURN_X, _oy(L3.TURN_CY) - L3.TURN_LIFT * lift
+    self._l2_turn_icon(guidance, x + L3.TURN_ICON * 0.5, cy, L3.TURN_ICON, pal, alpha=a)
+    x += L3.TURN_ICON + 14.0
+    value, unit = L2.format_turn_distance(guidance.turn_distance_m, self.is_metric)
+    x += self._l3_text(value, x, cy, L3.TURN_VALUE_SIZE, white, "semibold", anchor="left", spacing_em=-0.01) + 4.0
+    self._l3_text(unit, x, cy + L3.TURN_VALUE_SIZE * 0.17, L3.TURN_UNIT_SIZE, muted, "regular", anchor="left")
+    x, cy, after = L3.TURN_X + 4.0, _oy(L3.TURN_ROAD_CY) - L3.TURN_ROAD_LIFT * lift, L2.next_turn(guidance)
+    room = L3.TURN_RIGHT - x
+    if after is not None:
+      room -= 22.0 + self._l3_next_turn_w(after)
+    road, label = L2.turn_road_and_label(guidance)
+    road = road or label
+    scroll = self.__dict__.get("_l3_road_scroll")
+    if scroll is None or scroll[0] != road:
+      scroll = self.__dict__["_l3_road_scroll"] = (road, view.t)
+    self._l3_marquee(road, x, cy, L3.TURN_ROAD_SIZE, soft, "medium", view.t - scroll[1], box_w=room, align="left")
+    if after is not None:
+      width = min(room, self._l3_measure(road, L3.TURN_ROAD_SIZE, "medium")[0])
+      self._l3_next_turn(after, x + width + 22.0, cy, white, muted, a)
+
+  def _l3_lanes(self, state: ClusterUiState, view: L3.Layout3View) -> None:
+    """The arrows on the lanes at the navigation's next lane guidance point, over the drawn road's far end, each as far to the side
+    of our car's as its lane is: those of the lanes to be in bright over their color."""
+    row, before = self.__dict__.setdefault("_l3_lane_row", N.LaneRow()), self.__dict__.get("_l3_lanes_at")
+    self.__dict__["_l3_lanes_at"] = view.t
+    known = getattr(state, "navi_lanes", None) if view.guidance is not None and not getattr(self, "ar_mode", False) else None
+    dt = 0.0 if before is None else min(0.25, max(0.0, view.t - before))
+    if not row.update(known, *self._l3_own_lane(), dt):
+      return
+    a, lanes, take, tint = L3.smoothstep(row.alpha), row.known.lanes, row.known.take, row.known.tint
+    x0, pitch = L3.lanes_place(len(lanes), row.place, row.sure)
+    size, bar = min(L3.LANES_SIZE, pitch * 1.25), min(L3.LANES_BAR_W, pitch * 0.62)
+    for i, (lane, to_be_in) in enumerate(zip(lanes, take, strict=True)):
+      x = x0 + pitch * i
+      go = lane.go or (lane.arrows if to_be_in else 0)
+      self._l3_lane_arrows(lane.arrows & ~go, lane.arrows, x, size, L3.LANES_OTHER * a)
+      self._l3_lane_arrows(go, lane.arrows, x, size, (255 if to_be_in else L3.LANES_LEADS) * a)
+      if to_be_in:
+        self._l2_rounded(x - bar * 0.5, L3.LANES_BAR_CY - L3.LANES_BAR_H * 0.5, bar, L3.LANES_BAR_H, L3.LANES_BAR_H * 0.5,
+                         fill=(*tint, round(255 * a)))
+
+  def _l3_own_lane(self) -> tuple[int, int]:
+    """Which lane ours is and how many there are on the road below; 0: not known."""
+    scene, marks = self.__dict__.get("_ffsd_held"), self.__dict__.get("_road_marks")
+    road = scene.ground if getattr(self, "ffsd_mode", False) and scene is not None else marks
+    return road.lane if road is not None else (0, 0)
+
+  def _l3_lane_arrows(self, arrows: int, all_of_them: int, cx: float, size: float, alpha: float) -> None:
+    texture = self._l3_lane_atlas() if arrows and alpha >= 1.0 else None
+    if texture is None:
+      return
+    # one that only turns has its shaft on the other side: it looks to be in the middle of its lane then
+    cx += size * N.LEANS.get(all_of_them, 0.0)
+    row, side = float(bool(all_of_them & N.FORWARD)), texture.height * 0.5
+    wide = size * L3.LANES_CELL
+    for i in range(8):
+      if arrows >> i & 1:
+        rl.draw_texture_pro(texture, rl.Rectangle(i * side, row * side, side, side), rl.Rectangle(cx - wide * 0.5, L3.LANES_CY - wide * 0.5, wide, wide),
+                            rl.Vector2(0.0, 0.0), 0.0, rl.Color(255, 255, 255, round(alpha)))
+
+  def _l3_lane_atlas(self):
+    icons = self.__dict__.setdefault("_l3_icons", {})
+    if "lanes" not in icons:
+      try:
+        texture = rl.load_texture(str(L3.LANES_ATLAS))
+        if not rl.is_texture_valid(texture):
+          raise RuntimeError("no texture")
+        held = rl.ffi.new("Texture2D *", texture)
+        rl.gen_texture_mipmaps(held)
+        rl.set_texture_filter(held[0], rl.TextureFilter.TEXTURE_FILTER_TRILINEAR)
+        icons["lanes"] = held[0]
+      except Exception as exc:
+        print(f"Layout 3 lane arrows unavailable: {exc}")
+        icons["lanes"] = None
+    return icons["lanes"]
+
+  def _l3_next_turn_w(self, after: tuple[int, int]) -> float:
+    value, unit = L2.format_turn_distance(after[1], self.is_metric)
+    return (self._l3_measure("다음", L3.TURN_NEXT_LABEL_SIZE, "regular")[0] + 8.0 + L3.TURN_NEXT_ICON + 6.0
+            + self._l3_measure(value, L3.TURN_NEXT_SIZE, "semibold")[0] + 3.0 + self._l3_measure(unit, L3.TURN_NEXT_UNIT_SIZE, "regular")[0])
+
+  def _l3_next_turn(self, after: tuple[int, int], x: float, cy: float, white, muted, a: float) -> None:
+    pal, side = L2.layout2_palette(True), L3.TURN_NEXT_ICON
+    x += self._l3_text("다음", x, cy, L3.TURN_NEXT_LABEL_SIZE, muted, "regular", anchor="left") + 8.0
+    if not self._l2_tbt(after[0], x + side * 0.5, cy, side, pal, small=True, alpha=a):
+      self._l2_turn_arrow(L2.turn_icon(L2.TBT_COARSE.get(after[0], 0)), x + side * 0.5, cy, 0.74 * side / 98.0, L3.with_alpha(pal.fg, a))
+    x += side + 6.0
+    value, unit = L2.format_turn_distance(after[1], self.is_metric)
+    x += self._l3_text(value, x, cy, L3.TURN_NEXT_SIZE, white, "semibold", anchor="left") + 3.0
+    self._l3_text(unit, x, cy + 3.0, L3.TURN_NEXT_UNIT_SIZE, muted, "regular", anchor="left")
+
   def _l3_turn_distance_slot(self, unit: str) -> float:
     """The distance's fixed width in the pill: the widest value in that unit, so counting down never resizes it."""
     widest = {"m": "888", "km": "88.8", "ft": "880", "mi": "88.8"}.get(unit, "888")
@@ -472,11 +581,16 @@ class Layout3DrawMixin:
     return w
 
   def _l3_turn(self, state: ClusterUiState, view: L3.Layout3View) -> None:
-    """The coming turn in its dark pill at the top centre while navigating, fading with view.nav."""
+    """The coming turn while navigating, fading with view.nav: beside the drawn road, or in its dark pill at the top centre
+    over the camera's picture."""
     guidance, a = view.guidance, view.nav
     if guidance is None or a <= 0.0:
       self.__dict__.pop("_l3_turn_width", None)
       self.__dict__.pop("_l3_road_scroll", None)
+      return
+    if not getattr(self, "ar_mode", False):
+      self.__dict__.pop("_l3_turn_width", None)
+      self._l3_turn_beside(view)
       return
     pal = L2.layout2_palette(True)
     after = L2.next_turn(guidance)
@@ -598,18 +712,6 @@ class Layout3DrawMixin:
     camera = self._ar_amount()
     if camera > 0.0:
       self._ar_engage(state, view, camera)
-    else:
-      self._l3_engage_light(view)
-
-  def _l3_engage_light(self, view: L3.Layout3View) -> None:
-    if view.engage <= 0.0:
-      return
-    bottom = L3.PANEL_H
-    top = bottom - L3.ENGAGE_H
-    self._l3_linear(0.0, top, L3.DESIGN_W, L3.ENGAGE_H, L3.ENGAGE_LINEAR, horizontal=False, reverse=True,
-                    alpha=view.engage)
-    self._l3_radial(L3.DESIGN_W * 0.5, bottom, *L3.ENGAGE_RADII, L3.ENGAGE_RADIAL, 180.0, 360.0, view.engage, 64)
-    self._l3_linear(0.0, bottom - 2.0, L3.DESIGN_W, 2.0, L3.ENGAGE_LINE, horizontal=True, alpha=view.engage)
 
   def _l3_bsd(self, state: ClusterUiState, view: L3.Layout3View) -> None:
     for side, opacity in (("left", view.bsd_left), ("right", view.bsd_right)):
@@ -630,15 +732,14 @@ class Layout3DrawMixin:
         self._l3_radial(edge, cy, *L3.BSD_HORIZON_RADII, L3.BSD_HORIZON_RADIAL, *angles, opacity)
 
   def _l3_shift(self, state: ClusterUiState, view: L3.Layout3View) -> None:
-    """The shift light at the top centre (under the turn pill while navigating), over the curtain: lit blocks in their
+    """The shift light at the top centre (lower while navigating), over the curtain: lit blocks in their
     colour, the dark ones as faint slots (L3.shift_colors), fading out after the rpm drops. An alert banner takes its
     place: the light fades as the banner fades in."""
     scene = self._l2_view
     alpha = view.shift_alpha * (1.0 - (scene.alert_opacity if scene.alert is not None else 0.0))
     if view.shift <= 0 or alpha <= 0.0:
       return
-    has_next = view.guidance is not None and L2.next_turn(view.guidance) is not None
-    blocks = L3.shift_blocks(L3.shift_cy(view.nav, has_next))
+    blocks = L3.shift_blocks(L3.shift_cy(*self._l3_turn_room(view)))
     for color, (x, y, w, h) in zip(L3.shift_colors(view.shift, view.t), blocks, strict=True):
       self._l2_rounded(x, _oy(y), w, h, L3.SHIFT_R, fill=L3.with_alpha(color or L3.SHIFT_SLOT, alpha))
 
@@ -648,18 +749,18 @@ class Layout3DrawMixin:
       return
     icon = self._l3_icon_texture("arrowshape_right_fill.png")
     pill = self.__dict__.get("_l3_turn_width")
-    turn_width = pill[0] if pill else 0.0
+    turn_width, beside = pill[0] if pill else 0.0, self._l3_turn_room(view)[2]
     for side, lit in zip(("left", "right"), view.arrows, strict=True):
       if not lit:
         continue
       if icon is not None:
         # A negative source width flips the symbol horizontally in raylib.
         src = rl.Rectangle(0, 0, -icon.width if side == "left" else icon.width, icon.height)
-        dst = rl.Rectangle(L3.arrow_cx(side, turn_width) - L3.ARROW_W * 0.5, _oy(L3.ARROW_CY) - L3.ARROW_H * 0.5,
+        dst = rl.Rectangle(L3.arrow_cx(side, turn_width, beside) - L3.ARROW_W * 0.5, _oy(L3.ARROW_CY) - L3.ARROW_H * 0.5,
                            L3.ARROW_W, L3.ARROW_H)
         rl.draw_texture_pro(icon, src, dst, rl.Vector2(0, 0), 0.0, rl.Color(*L3.ARROW_GREEN))
         continue
-      head, (x, y, w, h) = L3.arrow_shape(side, turn_width)
+      head, (x, y, w, h) = L3.arrow_shape(side, turn_width, beside)
       self._l3_polygon([(px, _oy(py)) for px, py in head], L3.ARROW_GREEN)
       self._l2_rounded(x, _oy(y), w, h, L3.ARROW_SHAFT_R, fill=L3.ARROW_GREEN)
 
@@ -673,7 +774,8 @@ class Layout3DrawMixin:
     if not seconds or slot is None:
       return
 
-    x, cy, h = L3.SIGNAL_X, _oy(L3.SIGNAL_CY), L3.SIGNAL_H
+    x, h = L3.SIGNAL_X, L3.SIGNAL_H
+    cy = _oy(L3.SIGNAL_CY) - L3.TARGET_SIGNAL_UP * L3.smoothstep(view.target_progress) * (1.0 - self._window_there("left"))
     self._l2_pill(x, cy - h * 0.5, L3.SIGNAL_W, h, fill=L3.CARD_FILL, line=L3.CARD_LINE, line_width=1.5)
     color = L3.SIGNAL_RED if slot == 0 else L3.SIGNAL_GREEN
     for i in range(3):
@@ -738,7 +840,7 @@ class Layout3DrawMixin:
     on = L3.cruise_on(state)
     cruise = L3.to_display(state.cruise_kph, metric)
     self._l3_text(str(cruise) if cruise is not None else "--", L3.LEFT_CX, _oy(L3.CRUISE_CY), 52.0,
-                  L3.ACCENT if on else L3.CRUISE_OFF, "medium", spacing_em=-0.02)
+                  L3.ARROW_GREEN if on else L3.CRUISE_OFF, "medium", spacing_em=-0.02)
     if view.target is not None and view.target_progress > 0.0:
       self._l3_deceleration(*view.target, view.target_progress)
 
@@ -772,13 +874,28 @@ class Layout3DrawMixin:
       self._l2_pill(px, _oy(py), pw, ph, fill=L3.ACCENT if active else L3.TRACK)
 
   def _l3_deceleration(self, speed: int, label: str, progress: float) -> None:
-    """Fade the adjusted speed and C4 label together without changing the driver's setting."""
-    cx, cy = L3.TARGET_CX, _oy(L3.CRUISE_CY)
-    alpha = L3.smoothstep(progress)
-    self._l3_text(str(speed), cx, cy - 9.0, 42.0, L3.with_alpha(L3.WHITE, alpha), "medium", spacing_em=-0.02)
-    width = max(66.0, self._l3_measure(label, 16.0, "semibold")[0] + 16.0)
-    self._l2_rounded(cx - width * 0.5, cy + 11.0, width, 22.0, 7.0, fill=L3.with_alpha(L3.TARGET_BADGE, alpha))
-    self._l3_text(label, cx, cy + 22.0, 16.0, L3.over_bg(L3.TARGET_INK, alpha), "semibold")
+    """The adjusted speed and its C4 label above the speed; they fade together and leave the driver's setting as it is."""
+    alpha = L3.smoothstep(progress) * (1.0 - self._window_there("left"))   # that window hides the speed under it
+    if alpha <= 0.0:
+      return
+    text, cy = str(speed), _oy(L3.TARGET_CY)
+    text_w = self._l3_measure(text, L3.TARGET_SIZE, "medium", -0.02)[0]
+    tag_w = self._l3_measure(label, 16.0, "semibold")[0] + 16.0
+    x = L3.LEFT_CX - (text_w + L3.TARGET_GAP + tag_w) * 0.5
+    self._l3_text(text, x, cy, L3.TARGET_SIZE, L3.with_alpha(L3.WHITE, alpha), "medium", spacing_em=-0.02, anchor="left")
+    x += text_w + L3.TARGET_GAP
+    self._l2_rounded(x, cy - L3.TARGET_TAG_H * 0.5, tag_w, L3.TARGET_TAG_H, 7.0, fill=L3.with_alpha(L3.TARGET_BADGE, alpha))
+    self._l3_text(label, x + tag_w * 0.5, cy, 16.0, L3.over_bg(L3.TARGET_INK, alpha), "semibold")
+
+  def _l3_wheel(self, state: ClusterUiState, view: L3.Layout3View) -> None:
+    """The steering wheel beside the set speed, turned as the car's own is."""
+    icon = self._rv_picture("steeringwheel.png")
+    if icon is None:
+      return
+    d, angle = L3.WHEEL_D, state.steering_angle_deg
+    rl.draw_texture_pro(icon, rl.Rectangle(0.0, 0.0, float(icon.width), float(icon.height)),
+                        rl.Rectangle(L3.WHEEL_CX, _oy(L3.CRUISE_CY), d, d), rl.Vector2(d * 0.5, d * 0.5),
+                        -float(angle) if angle is not None and math.isfinite(angle) else 0.0, rl.Color(*view.wheel))
 
   def _l3_pedals(self, state: ClusterUiState, view: L3.Layout3View) -> None:
     """Draw the brake and accelerator together to the left of the set speed (L3.pedals)."""
