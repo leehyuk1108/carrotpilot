@@ -15,9 +15,11 @@ from pathlib import Path
 
 import numpy as np
 
-MESH = Path(__file__).resolve().parents[1] / "web" / "assets" / "pretty" / "ego_traverse_mesh.bin"
-SIDES = {"left": 0, "brake": 1, "right": 2}           # which of the lamps' levels a part has (cluster_layout2 ego_lamps)
-HEAD = 3                                              # and the headlamps, which only a model with pictures has apart
+PRETTY = Path(__file__).resolve().parents[1] / "web" / "assets" / "pretty"
+MESHES = {name: PRETTY / f"ego_{name}_mesh.bin" for name in ("traverse", "bolt")}       # by cluster_ego.ego_model()
+# which of the lamps' levels a part has (cluster_layout2_draw._l2_ego_lamp_levels; a Bolt has its running and reversing lights apart)
+SIDES = {"left": 0, "brake": 1, "right": 2, "tail": 3, "reverse": 4}
+HEAD = 5                                              # and the headlamps, which only a model with pictures has apart
 NIGHT = 0.86                                          # the skin is as bright as by day
 SUN = np.array([-0.24, 0.90, -0.36], np.float32)      # where the light comes from: above, behind us and a little to the left
 SUN /= np.linalg.norm(SUN)
@@ -25,6 +27,9 @@ SKY, UP, SUNNY, SHINE, RIM = 0.74, 0.08, 0.15, 0.08, 0.05
 SHADE, SHADE_LIGHT = 0.55, 0.45                       # what is left where it sees no sky, and from how much of it on there is all
 LOW, LOW_M = 0.80, (0.25, 1.05)                       # and near the road
 LIT = np.array([1.0, 0.035, 0.03], np.float32)        # a lamp's own light
+ROLL_MOST = 0.42                                      # rad a picture: with more the spokes would seem to turn back
+QUICK_MPS = (2.5, 8.0)                                # from here on, and all at, one sees no spokes any more
+STEER_RATIO, STEER_MOST = 16.0, 32.0                  # the steering wheel's angle to the front wheels', and those at most, degrees
 
 
 @dataclass(slots=True)
@@ -38,13 +43,39 @@ class Part:
   faces: np.ndarray       # 3 m, uint16
   lamp: int | None = None
   places: np.ndarray | None = None      # n x 2, 0..1 in the pictures; there is no colour and no light then
+  hub: np.ndarray | None = None         # a wheel's middle: it turns about that
+  radius: float = 0.0
+  steers: bool = False
 
 
 @dataclass(slots=True)
 class Model:
-  parts: list[Part]       # the car's body first, then its lamps
+  parts: list[Part]       # the car's body first, then its wheels and its lamps
   skin: Path | None = None
   glow: Path | None = None
+  quick: tuple[float, float, float] | None = None       # from a wheel's place in the skin to that of it turning fast: scale, right, down
+
+
+class Rolling:
+  """How far our wheels have turned."""
+
+  def __init__(self) -> None:
+    self.angle = self.blur = 0.0          # rad, and how much of them is only a blur, 0..1
+
+  def step(self, speed: float, dt: float, radius: float) -> None:
+    """m/s, backwards below 0; s"""
+    turn = min(ROLL_MOST, max(-ROLL_MOST, speed * dt / radius))
+    self.angle = (self.angle + turn) % (2.0 * np.pi)
+    self.blur = float(soft(np.float64(abs(speed)), *QUICK_MPS))
+
+  def matrix(self, part: Part, steering: float) -> np.ndarray:
+    """4 x 4, where a wheel's corners are now. steering: the steering wheel's angle, degrees to the left."""
+    a, d = self.angle, np.radians(min(STEER_MOST, max(-STEER_MOST, steering / STEER_RATIO))) if part.steers else 0.0
+    roll = np.array([[1, 0, 0], [0, np.cos(a), -np.sin(a)], [0, np.sin(a), np.cos(a)]])              # what is up goes ahead
+    way = np.array([[np.cos(d), 0, -np.sin(d)], [0, 1, 0], [np.sin(d), 0, np.cos(d)]]) @ roll        # what is ahead goes to the left
+    out = np.eye(4)
+    out[:3, :3], out[:3, 3] = way, part.hub - way @ part.hub
+    return out
 
 
 def soft(v: np.ndarray, lo: float, hi: float) -> np.ndarray:
@@ -58,7 +89,7 @@ def open_to(sky: np.ndarray, up: np.ndarray) -> np.ndarray:
   return (SHADE + (1.0 - SHADE) * soft(sky, 0.0, SHADE_LIGHT)) * (LOW + (1.0 - LOW) * soft(up, *LOW_M))
 
 
-def read(path: Path = MESH) -> Model:
+def read(path: Path) -> Model:
   """An error if the file is not there or not sound."""
   data = path.read_bytes()
   if data[:4] != b"HLM1":
@@ -67,7 +98,7 @@ def read(path: Path = MESH) -> Model:
   head, rest = json.loads(data[8:8 + size]), data[8 + size:]
   pictures = [path.with_name(Path(head[name]).name) for name in ("skin", "glow") if head.get(name)]
   skinned = len(pictures) == 2
-  body, lamps = [], []
+  body, wheels, lamps = [], [], []
   for p in head["parts"]:
     n = int(p["vertices"])
     turn = np.array([[0, 0, 1], [-1, 0, 0], [0, 1, 0]], np.float32)      # ahead, left, up -> right, up, ahead
@@ -84,14 +115,16 @@ def read(path: Path = MESH) -> Model:
     else:
       part = Part(points, normals, np.tile(np.asarray(p["color"], np.float32) ** 2.2, (n, 1)), np.full(n, p["gloss"], np.float32),
                   open_to(np.frombuffer(rest, np.uint8, n, p["light"]).astype(np.float32) / 255.0, points[:, 1]), faces, SIDES.get(p["lamp"]))
-    (body if part.lamp is None else lamps).append(part)
+    if skinned and "hub" in p:
+      part.hub, part.radius, part.steers = np.asarray(p["hub"], np.float32) @ turn, float(p["radius"]), bool(p.get("steer"))
+    (lamps if part.lamp is not None else body if part.hub is None else wheels).append(part)
   first = np.cumsum([0, *(len(p.points) for p in body)])
   if first[-1] > 65535:
     raise ValueError("too many corners")
   whole = Part(*(np.concatenate([getattr(p, name) for p in body]) for name in ("points", "normals", "color", "gloss", "light")),
                np.concatenate([p.faces + at for p, at in zip(body, first, strict=False)]).astype(np.uint16),
                places=np.concatenate([p.places for p in body]) if skinned else None)
-  return Model([whole, *lamps], *(pictures if skinned else ()))
+  return Model([whole, *wheels, *lamps], *(pictures if skinned else (None, None)), tuple(map(float, head["quick"])) if "quick" in head else None)
 
 
 def shade(part: Part, eye: np.ndarray, level: float = 0.0) -> np.ndarray:
@@ -143,13 +176,16 @@ varying float gloss;
 uniform sampler2D texture0;
 uniform vec3 eye;
 uniform float level;
+uniform vec4 quick;         // how much of a wheel's blur there is, and where: the scale and the way from its place
 void main() {{
+    vec3 paint = texture2D(texture0, spot).rgb;
+    if (quick.x > 0.0) paint = mix(paint, texture2D(texture0, spot * quick.y + quick.zw).rgb, quick.x);
     vec3 look = normalize(eye - place);
     vec3 n = normalize(normal);
     float facing = dot(n, look);
     float sky = smoothstep(-0.2, 1.0, 2.0 * facing * n.y - look.y);
     float rim = pow(1.0 - clamp(facing, 0.0, 1.0), 4.0);
-    vec3 c = pow(texture2D(texture0, spot).rgb, vec3(2.2)) + gloss * ({SHINE} * sky + {RIM} * rim);
+    vec3 c = pow(paint, vec3(2.2)) + gloss * ({SHINE} * sky + {RIM} * rim);
     gl_FragColor = vec4(level * pow(c, vec3(1.0 / 2.2)), 1.0);
 }}
 """

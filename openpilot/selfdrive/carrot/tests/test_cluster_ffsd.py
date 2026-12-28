@@ -236,14 +236,12 @@ def test_from_behind_the_horizon_is_where_it_should_be_and_the_axis_as_far_down_
 
 def car_box(eye):
   """Our car's (left, right, top, bottom) on the panel."""
-  points = np.concatenate([part.points for part in EGO.read().parts]) * R.EGO_SCALE
+  points = np.concatenate([part.points for part in EGO.read(EGO.MESHES["traverse"]).parts]) * R.EGO_SCALE
   p = eye.project(R.EGO_MIDDLE_M + points[:, 2], points[:, 0], points[:, 1])
   return p[:, 0].min(), p[:, 0].max(), p[:, 1].min(), p[:, 1].max()
 
 
 def test_our_car_is_large_enough():
-  if not EGO.MESH.is_file():
-    pytest.skip("our car's model is not there")
   left, right, *_ = car_box(R.Sight(BASE, F.BUMPER_Y[0]))
   assert 115.0 < right - left < 150.0
   left, right, *_ = car_box(R.Sight(replace(BASE, ln=math.log(C.ZOOM_MAX)), F.BUMPER_Y[0]))
@@ -280,13 +278,22 @@ def test_the_width_is_the_messages_or_the_models():
   assert F.road_width(NS(message=None, amount=0.0, **seen | {"kerb_told": [False, True]})) is None
 
 
-def test_our_car_file_is_read_and_lit():
-  if not EGO.MESH.is_file():
-    pytest.skip("our car's model is not there")
-  model = EGO.read()
+# each car's length, its width with the mirrors, its height with the aerial (m) and the lamps that light up
+CARS = {"traverse": (5.23, 2.25, 1.85, {0, 1, 2, EGO.HEAD}), "bolt": (4.31, 2.0, 1.66, {0, 1, 2, 3, 4, EGO.HEAD})}
+
+
+@pytest.mark.parametrize("name", CARS)
+def test_our_car_file_is_read_and_lit(name):
+  model = EGO.read(EGO.MESHES[name])
   points = np.concatenate([part.points for part in model.parts])
-  assert 1.7 < np.ptp(points[:, 0]) < 2.4 and 4.8 < np.ptp(points[:, 2]) < 5.5
-  assert model.parts[0].lamp is None and {0, 1, 2} <= {part.lamp for part in model.parts[1:]}
+  length, width, height, lamps = CARS[name]
+  assert np.ptp(points, axis=0) == pytest.approx([width, height, length], abs=0.12)
+  assert model.parts[0].lamp is None and {part.lamp for part in model.parts[1:]} - {None} == lamps
+  assert model.skin.name == f"ego_{name}_skin.jpg"
+  for part in model.parts:                        # left is left, and all but the headlamps are at its back
+    if part.lamp is not None:
+      middle = part.points[np.unique(part.faces)].mean(axis=0)
+      assert (middle[2] > 1.5) == (part.lamp == EGO.HEAD) and {0: middle[0] < -0.4, 2: middle[0] > 0.4}.get(part.lamp, abs(middle[0]) < 0.15)
   assert (model.skin is None) == (model.glow is None) == (model.parts[0].places is None)
   for part in model.parts:
     if model.skin is not None:
@@ -330,6 +337,32 @@ def test_a_file_with_pictures_and_an_older_one(tmp_path):
     EGO.read(tmp_path / "bad.bin")
 
 
+@pytest.mark.parametrize("name", CARS)
+def test_the_wheels_turn_as_far_as_we_drive(name):
+  model = EGO.read(EGO.MESHES[name])
+  wheels = [part for part in model.parts if part.hub is not None]
+  assert [part.steers for part in wheels] == [True, True, False] and all(part.lamp is None for part in wheels) and len(model.quick) == 3
+  rolling, front = EGO.Rolling(), wheels[0]
+  top = front.hub + [0.0, front.radius, 0.0]
+  at = lambda part, point, steering=0.0: (rolling.matrix(part, steering) @ [*point, 1.0])[:3]       # noqa: E731
+  assert at(front, top) == pytest.approx(top)
+  rolling.step(2.0, 0.05, front.radius)                              # 10 cm
+  assert rolling.angle * front.radius == pytest.approx(0.1) and rolling.blur == 0.0
+  assert at(front, top)[2] > top[2] + 0.09 and at(front, front.hub) == pytest.approx(front.hub)      # its top goes ahead
+  rolling.step(-2.0, 0.05, front.radius)
+  assert rolling.angle == pytest.approx(0.0, abs=1e-9)
+  # the wheel turned to the left takes only the front wheels there, no further than they can
+  nose = front.hub + [0.0, 0.0, front.radius]
+  assert at(front, nose, 160.0)[0] < nose[0] - 0.05 and at(front, nose, 5000.0) == pytest.approx(at(front, nose, 700.0))
+  assert at(wheels[2], nose, 160.0) == pytest.approx(nose)
+  # fast they are a blur, and never seem to turn back
+  for speed in (3.0, 5.0, 30.0):
+    before = rolling.angle
+    rolling.step(speed, 0.05, front.radius)
+    assert 0.0 < (rolling.angle - before) % (2.0 * math.pi) < EGO.ROLL_MOST + 1e-9
+  assert rolling.blur == 1.0
+
+
 # --- how it looks ----------------------------------------------------------------------------------------------------
 def test_a_picture_that_cannot_be_loaded_leaves_none_behind(monkeypatch):
   held = []
@@ -341,7 +374,7 @@ def test_a_picture_that_cannot_be_loaded_leaves_none_behind(monkeypatch):
   monkeypatch.setattr(F, "picture", picture)
   monkeypatch.setattr(F.rl, "unload_texture", held.remove)
   with pytest.raises(RuntimeError):
-    F.SkinnedEgo(SimpleNamespace(parts=(), skin="skin", glow="glow"))
+    F.SkinnedEgo(SimpleNamespace(parts=(), skin="skin", glow="glow", quick=None))
   assert held == []
 
 
@@ -542,8 +575,6 @@ def test_the_ground_is_as_dark_as_beside_the_road_and_the_lamps_shine_only_when_
 
 @RENDER
 def test_our_white_car_is_white_without_blotches(screen):  # noqa: F811
-  if not EGO.MESH.is_file():
-    pytest.skip("our car's model is not there")
   renderer, draw = screen()
   renderer.set_ffsd_mode(True)
   got = draw(road(speed_kph=50.0, model_path=(), ego_model="traverse"), 30)
@@ -559,13 +590,29 @@ def test_another_car_and_a_missing_file_are_clay(screen, monkeypatch, capsys):  
   renderer, draw = screen()
   renderer.set_ffsd_mode(True)
   clay = draw(lambda now: crossing(now, ego_model="another"), 20)
-  assert "_ffsd_car" not in vars(renderer)
-  monkeypatch.setattr(EGO, "MESH", Path("/nowhere/at/all.bin"))
-  monkeypatch.setattr(EGO.read, "__defaults__", (Path("/nowhere/at/all.bin"),))
+  assert vars(renderer)["_ffsd_car"] is None and not capsys.readouterr().out.count("unavailable")
+  monkeypatch.setitem(EGO.MESHES, "traverse", Path("/nowhere/at/all.bin"))
   renderer, draw = screen()
   renderer.set_ffsd_mode(True)
   got = draw(lambda now: crossing(now, ego_model="traverse"), 20)
   assert np.abs(got - clay).max() <= 1 and capsys.readouterr().out.count("our car's model is unavailable") == 1
+
+
+@RENDER
+def test_a_bolt_is_a_bolt_with_its_own_lamps(screen):  # noqa: F811
+  renderer, draw = screen()
+  renderer.set_ffsd_mode(True)
+  still = dict(speed_kph=50.0, model_path=())
+  traverse = draw(road(**still, ego_model="traverse"), 20)
+  first = renderer._ffsd_car
+  dark = draw(road(**still, ego_model="bolt", exterior_lamps=0, brake_lights=False), 20)
+  assert renderer._ffsd_car is not first and np.abs(dark.astype(int) - traverse).max() > 60      # as soon as it is known which car it is
+  held = renderer._ffsd_car
+  red = lambda state: np.argwhere((draw(state, 20)[..., 0].astype(int) - dark[..., 0]) > 60)     # noqa: E731
+  tail, stop = red(road(**still, ego_model="bolt", exterior_lamps=1, brake_lights=False)), red(road(**still, ego_model="bolt", exterior_lamps=0, brake_lights=True))
+  assert renderer._ffsd_car is held and len(tail) > 20 and len(stop) > 10
+  low = stop[stop[:, 0] > tail[:, 0].max()]       # it brakes with the lamps below those it drives with, and the one above its window
+  assert len(low) > 6 and np.ptp(low[:, 1]) > 80 and (stop[:, 0] < tail[:, 0].min()).any()
 
 
 @RENDER

@@ -13,11 +13,12 @@ import { CAR_SCALE, CLEAR_M, EDGE_RISE, EDGE_WIDE_M, EGO_LENGTH_M, FFSD_SHAPE, K
 import { DASH_GLSL, SHUTTER_S, dashSoft, edgeSoft, sweep, tailOf } from './ffsd_blur.js';
 import { rounded } from './ffsd_lines.js';
 import { alongEnds } from './lane_ends.js';
-import { readMesh } from './ffsd_mesh.js';
+import { readMesh, rolled } from './ffsd_mesh.js';
 import { PATH_ENDS_M, mouth, pathStop, softly } from './pretty_sides.js';
 
 export const BEHIND_M = -46;                                // how far behind us the road is drawn
 const HATCH_SOFT_M = 0.05;       // the ends of the bars of hatched ground
+const OWN = ['traverse', 'bolt'];      // our cars that have a model
 const KINDS = ['car', 'truck', 'moto', 'ped'], CHEVRON_MPS = 3.2, POST_MAX = 80;
 const EDGE_IN_M = 0, EDGE_OUT_M = EDGE_WIDE_M, { dash: DASH, width: WIDTH, kerb: KERB, path: PATH_HALF_M, least: LEAST } = FFSD_SHAPE.dark;
 const SMEAR_MOST_M = 0.8, KERB_SMEAR_MOST_M = 1.2, BEND_SMEAR_MOST_M = 0.06, SMEAR_LEAST = 0.45, MANY = 40;       // how far a line is drawn out sideways (one that runs aside keeps its colour), and what is left of it then at least; corners of an outline that is painted as it is
@@ -209,11 +210,14 @@ void main() {
 }`;
 const SKIN = `
 uniform sampler2D uSkin; uniform vec3 uEye; uniform float uGain;
+uniform vec4 uQuick;         // how much of a wheel's blur there is, and where: the scale and the way from its place
 varying vec3 vNormal_, vPlace; varying vec2 vUv_; varying float vShine;
 void main() {
   vec3 n = normalize(vNormal_), eye = normalize(uEye - vPlace), h = normalize(eye + normalize(vec3(-0.35, 0.25, 0.9)));
   float shine = vShine * (0.22 * pow(max(dot(n, h), 0.0), 24.0) + 0.12 * pow(1.0 - max(dot(n, eye), 0.0), 4.0));
-  gl_FragColor = vec4(uGain * pow(pow(texture2D(uSkin, vUv_).rgb, vec3(2.2)) + shine, vec3(1.0 / 2.2)), 1.0);
+  vec3 paint = texture2D(uSkin, vUv_).rgb;
+  if (uQuick.x > 0.0) paint = mix(paint, texture2D(uSkin, vUv_ * uQuick.y + uQuick.zw).rgb, uQuick.x);
+  gl_FragColor = vec4(uGain * pow(pow(paint, vec3(2.2)) + shine, vec3(1.0 / 2.2)), 1.0);
 }`;
 const LIT_VERTEX = `
 attribute float lamp;
@@ -221,10 +225,10 @@ varying vec2 vUv_; varying float vLamp;
 void main() { vUv_ = uv; vLamp = lamp; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
 `;
 const LIT = `
-uniform sampler2D uGlow; uniform vec4 uLamps;
+uniform sampler2D uGlow; uniform vec4 uLamps; uniform vec2 uMore;        // uMore: running and reversing lights that are apart
 varying vec2 vUv_; varying float vLamp;
 void main() {
-  float on = vLamp < 1.5 ? uLamps.x : vLamp < 2.5 ? uLamps.y : vLamp < 3.5 ? uLamps.z : uLamps.w;
+  float on = vLamp < 1.5 ? uLamps.x : vLamp < 2.5 ? uLamps.y : vLamp < 3.5 ? uLamps.z : vLamp < 4.5 ? uLamps.w : vLamp < 5.5 ? uMore.x : uMore.y;
   gl_FragColor = vec4(texture2D(uGlow, vUv_).rgb * on, 1.0);
 }`;
 // Lamps that are on glow into the air around them.
@@ -383,8 +387,8 @@ export class Road3d {
       g.setIndex(new THREE.BufferAttribute(part.index, 1));
       return g;
     };
-    const [skin, glow] = m.skin ? await Promise.all([m.skin, m.glow].map(async (name) => this.texture(await this.picture(name)))) : [null, null];
-    return { geometry: shape(m.body), over: m.over ? shape(m.over) : null, skin, glow, scale: m.scale, length: m.length, width: m.width, height: m.height, lamps: m.lamps, full: !!m.body.normal };
+    const [skin, glow] = m.skin ? await Promise.all([m.skin, m.glow].map(async (name) => this.texture(await this.picture(m.stamp ? `${name}?v=${m.stamp}` : name)))) : [null, null];
+    return { geometry: shape(m.body), over: m.over ? shape(m.over) : null, wheels: m.wheels.map((one) => ({ geometry: shape(one), hub: one.hub, radius: one.radius })), quick: m.quick, skin, glow, scale: m.scale, length: m.length, width: m.width, height: m.height, lamps: m.lamps, full: !!m.body.normal };
   }
   /** A picture as it is, smaller ones of it for further away, and sharp where one looks along it. */
   texture(image) {
@@ -441,14 +445,15 @@ export class Road3d {
       },
       hide() { body.visible = first.visible = false; } };
   }
-  /** Our own car: the Traverse as it is, any other one in white clay with two lamps. */
+  /** Our own car: a Traverse or a Bolt as it is, any other one in white clay with two lamps. */
   drawEgo(view, pal, state, sight) {
-    const own = state?.model === 'traverse' ? this.want('ego_traverse') : null, mesh = own || this.want('clay_car'), forward = M.REAR_M;
+    const own = OWN.includes(state?.model) ? this.want(`ego_${state.model}`) : null, mesh = own || this.want('clay_car'), forward = M.REAR_M;
     const size = own ? CAR_SCALE : EGO_LENGTH_M * 0.94 / (mesh?.length || 4.1);
     this.patch(0, forward, 0, (mesh?.length ?? 5) * size, M.CAR_WIDTH_M * CAR_SCALE, [0, 0, 0], pal.scene.shadow, 0.25, 0.5);
     const E = this.ego ||= this.egoSlot(), body = !mesh ? null : own?.skin ? E.skin : own ? E.full : E.clay;
     for (const one of [E.skin, E.full, E.clay]) one.visible = one === body;
     E.glow.visible = !!mesh; E.lit.visible = !!own?.over;
+    for (const [i, wheel] of E.wheels.entries()) wheel.visible = i < (own?.wheels.length || 0);
     if (!mesh) return;
     const s = view.signals, l = own ? lampLevels(state, s) : { left: 0.45, right: 0.45, stop: 0, tail: 0.45 };
     if (!own) { l.left = Math.max(l.left, (s?.left.lit || 0) * (s?.left.show || 0)); l.right = Math.max(l.right, (s?.right.lit || 0) * (s?.right.show || 0)); }
@@ -460,7 +465,8 @@ export class Road3d {
       E.eye.value.set((sight.eye[2] - middle) / size, -sight.eye[0] / size, sight.eye[1] / size);
       E.lamps.value.set(l.left, l.right, l.stop, pal.dark && state?.lamps >= 2 ? 0.9 : 0);
       if (own.skin) { E.picture.value = own.skin; E.light.value = own.glow; }
-      if (own.over) { E.lit.geometry = own.over; E.lit.matrixWorld.copy(body.matrixWorld); }
+      if (own.over) { E.lit.geometry = own.over; E.lit.matrixWorld.copy(body.matrixWorld); E.more.value.set(l.tail, l.reverse || 0); }
+      if (own.wheels.length) this.roll(E, own, body.matrixWorld, (view.speed || 0) * (state.reverse ? -1 : 1), view.now);
     } else set4(E.tone, pal.ego, 0);
     // the lamps' glow
     const g = E.glow.geometry, at = own ? mesh.lamps : { left: [-mesh.length / 2 - 0.02, 0.66, 0.86], right: [-mesh.length / 2 - 0.02, -0.66, 0.86] }, k = 1 / mesh.scale;
@@ -472,17 +478,29 @@ export class Road3d {
     for (const name of ['position', 'glow', 'reach']) g.attributes[name].needsUpdate = true;
     E.glow.matrixWorld.copy(body.matrixWorld);
   }
+  /** Its wheels, turned as far as it has driven. */
+  roll(E, own, place, speed, now) {
+    E.roll = rolled(E.roll, speed, Math.max(0, Math.min(0.1, now - (E.rolledAt ?? now))) || 0, own.wheels[0].radius); E.rolledAt = now;
+    if (own.quick) E.quick.value.set(E.roll.blur, ...own.quick);
+    const c = Math.cos(E.roll.angle), s = Math.sin(E.roll.angle);
+    for (const [i, { geometry, hub: [x, , z] }] of own.wheels.entries()) {
+      const wheel = E.wheels[i]; wheel.geometry = geometry;
+      wheel.matrixWorld.set(c, 0, s, x - c * x - s * z, 0, 1, 0, 0, -s, 0, c, z + s * x - c * z, 0, 0, 0, 1).premultiply(place);        // what is up goes ahead
+    }
+  }
   egoSlot() {
-    const solid = { depthTest: true, depthWrite: true, side: THREE.FrontSide }, added = { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor }, one = { value: 1 }, slot = { tone: { value: new THREE.Vector4() }, unit: { value: 1 }, eye: { value: new THREE.Vector3() }, lamps: { value: new THREE.Vector4() }, gain: { value: 1 }, picture: { value: null }, light: { value: null } };
+    const solid = { depthTest: true, depthWrite: true, side: THREE.FrontSide }, added = { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor }, one = { value: 1 }, slot = { tone: { value: new THREE.Vector4() }, unit: { value: 1 }, eye: { value: new THREE.Vector3() }, lamps: { value: new THREE.Vector4() }, gain: { value: 1 }, picture: { value: null }, light: { value: null }, more: { value: new THREE.Vector2() }, still: { value: new THREE.Vector4(0, 1, 0, 0) }, quick: { value: new THREE.Vector4(0, 1, 0, 0) } };
     slot.clay = new THREE.Mesh(undefined, this.material(CLAY_VERTEX, CLAY, [], solid, { uTone: slot.tone, uOpacity: one }));
     slot.full = new THREE.Mesh(undefined, this.material(EGO_VERTEX, EGO, [], solid, { uUnit: slot.unit, uEye: slot.eye, uLamps: slot.lamps, uGain: slot.gain }));
-    slot.skin = new THREE.Mesh(undefined, this.material(SKIN_VERTEX, SKIN, [], solid, { uUnit: slot.unit, uEye: slot.eye, uGain: slot.gain, uSkin: slot.picture }));
-    slot.lit = new THREE.Mesh(undefined, this.material(LIT_VERTEX, LIT, [], { ...solid, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2, ...added }, { uLamps: slot.lamps, uGlow: slot.light }));
+    slot.skin = new THREE.Mesh(undefined, this.material(SKIN_VERTEX, SKIN, [], solid, { uUnit: slot.unit, uEye: slot.eye, uGain: slot.gain, uSkin: slot.picture, uQuick: slot.still }));
+    const turning = this.material(SKIN_VERTEX, SKIN, [], solid, { uUnit: slot.unit, uEye: slot.eye, uGain: slot.gain, uSkin: slot.picture, uQuick: slot.quick });
+    slot.wheels = [0, 1, 2, 3].map(() => new THREE.Mesh(undefined, turning));
+    slot.lit = new THREE.Mesh(undefined, this.material(LIT_VERTEX, LIT, [], { ...solid, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2, ...added }, { uLamps: slot.lamps, uMore: slot.more, uGlow: slot.light }));
     const g = new THREE.BufferGeometry();
     for (const [name, n] of [['position', 3], ['glow', 4], ['reach', 1]]) g.setAttribute(name, new THREE.BufferAttribute(new Float32Array(3 * n), n).setUsage(THREE.DynamicDrawUsage));
     slot.glow = new THREE.Points(g, this.material(GLOW_VERTEX, GLOW, ['uFocal'], { depthTest: true, ...added }));
-    slot.clay.renderOrder = slot.full.renderOrder = slot.skin.renderOrder = 400; slot.lit.renderOrder = 410; slot.glow.renderOrder = 420;
-    for (const m of [slot.clay, slot.full, slot.skin, slot.lit, slot.glow]) { m.frustumCulled = false; this.scene.add(m); }
+    for (const m of [slot.clay, slot.full, slot.skin, ...slot.wheels]) m.renderOrder = 400; slot.lit.renderOrder = 410; slot.glow.renderOrder = 420;
+    for (const m of [slot.clay, slot.full, slot.skin, ...slot.wheels, slot.lit, slot.glow]) { m.frustumCulled = false; this.scene.add(m); }
     return slot;
   }
   /** A soft patch under something `length` long from (lateral, forward) on. */
@@ -697,7 +715,7 @@ export class Road3d {
   dispose() {
     for (const [name, on] of this.listens) this.canvas.removeEventListener(name, on);
     this.lost = true;
-    for (const one of Object.values(this.meshes)) for (const part of [one.geometry, one.over, one.skin, one.glow]) part?.dispose();
+    for (const one of Object.values(this.meshes)) for (const part of [one.geometry, one.over, one.skin, one.glow, ...one.wheels.map((wheel) => wheel.geometry)]) part?.dispose();
     this.scene.traverse((o) => { o.geometry?.dispose?.(); o.material?.dispose?.(); });
     this.renderer.dispose(); this.renderer.forceContextLoss();
   }

@@ -6,7 +6,7 @@ import * as M from "../src/features/drive/contents/traverse_live/pretty_model.js
 import { AutoView, Camera, EGO_LENGTH_M, EGO_MIDDLE_M, HAND, Sight, ZOOM, basePose, curveAhead, driveZoom, carShare, hushed, junctionAhead, roadWidth, topPoses, viewBase } from "../src/features/drive/contents/traverse_live/ffsd_camera.js";
 import { ffsdLayout } from "../src/features/drive/contents/traverse_live/ffsd_layout.js";
 import { CAR_SCALE } from "../src/features/drive/contents/traverse_live/ffsd_look.js";
-import { LAMPS, readMesh } from "../src/features/drive/contents/traverse_live/ffsd_mesh.js";
+import { LAMPS, readMesh, rolled } from "../src/features/drive/contents/traverse_live/ffsd_mesh.js";
 import { followFingers } from "../src/features/drive/contents/traverse_live/ffsd_touch.js";
 import { FfsdRenderer } from "../src/features/drive/contents/traverse_live/ffsd_view.js";
 import { loadFfsdRoad3d } from "../src/features/drive/contents/traverse_live/content.js";
@@ -377,9 +377,9 @@ test("the road and the cars go only where the words are: what is under them and 
     for (const [x, y] of [[vp.right - 1, q.y + 20], [q.x - 1, q.top + 60 + q.soft + 1], [card.x + 60, q.y + 100 - q.soft / 2 - 1]]) assert.ok(car(x, y) > 0.99, `${name}: a car at ${x}, ${y}: ${car(x, y)}`);
   }
 });
-test("the vehicles' files: our Traverse with its lamps, four kinds of clay ones, all inside their size", () => {
+test("the vehicles' files: our Traverse and our Bolt with their lamps, four kinds of clay ones, all inside their size", () => {
   const open = (name) => { const b = readFileSync(new URL(`../assets/pretty/${name}_mesh.bin`, import.meta.url)); return readMesh(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength)); };
-  for (const [name, own] of [["ego_traverse", true], ["clay_car"], ["clay_truck"], ["clay_moto"], ["clay_ped"]]) {
+  for (const [name, own] of [["ego_traverse", true], ["ego_bolt", true], ["clay_car"], ["clay_truck"], ["clay_moto"], ["clay_ped"]]) {
     const m = open(name), half = [m.length / 2, m.width / 2 * 1.35, m.height];
     assert.equal(!!m.skin, !!own); assert.equal(!!m.over, !!own, "only ours has lamps that light up");
     for (const part of [m.body, m.over]) {
@@ -393,11 +393,25 @@ test("the vehicles' files: our Traverse with its lamps, four kinds of clay ones,
       }
     }
   }
-  const ego = open("ego_traverse");
-  assert.ok(ego.lamps.left[1] > 0.4 && ego.lamps.right[1] < -0.4 && ego.lamps.left[0] < -2 && ego.lamps.brake[2] > 1, "left is left, at the back");
-  assert.ok([LAMPS.left, LAMPS.right, LAMPS.brake, LAMPS.head].every((lamp) => ego.over.lamp.includes(lamp)) && ego.body.lamp.every((lamp) => !lamp));
-  for (const name of [ego.skin, ego.glow]) assert.ok(readFileSync(new URL(`../assets/pretty/${name}`, import.meta.url)).length > 1e4, `${name} is there`);
+  assert.equal(open("clay_car").wheels.length, 0);
+  for (const [name, more] of [["ego_traverse", []], ["ego_bolt", [LAMPS.tail, LAMPS.reverse]]]) {
+    const ego = open(name);
+    assert.ok(ego.lamps.left[1] > 0.4 && ego.lamps.right[1] < -0.4 && ego.lamps.left[0] < -1.8 && ego.lamps.brake[2] > 1, "left is left, at the back");
+    assert.ok([LAMPS.left, LAMPS.right, LAMPS.brake, LAMPS.head, ...more].every((lamp) => ego.over.lamp.includes(lamp)) && ego.body.lamp.every((lamp) => !lamp));
+    for (const name of [ego.skin, ego.glow]) assert.ok(readFileSync(new URL(`../assets/pretty/${name}`, import.meta.url)).length > 1e4, `${name} is there`);
+    assert.equal(ego.wheels.length, 3); assert.equal(ego.quick.length, 3);
+    for (const wheel of ego.wheels) {
+      assert.ok(wheel.radius > 0.3 && wheel.radius < 0.45 && wheel.lamp.every((lamp) => !lamp));
+      for (let i = 0; i < wheel.count; i += 7) assert.ok(Math.hypot(wheel.position[i * 4] - wheel.hub[0], wheel.position[i * 4 + 2] - wheel.hub[2]) * ego.scale < wheel.radius + 0.01, "round about its hub");
+    }
+  }
   assert.throws(() => readMesh(new ArrayBuffer(16)), /not a vehicle mesh/);
+});
+test("wheels turn as far as the car drives, blur when it is fast, and never seem to turn back", () => {
+  let roll = rolled(undefined, 2, 0.05, 0.4); assert.ok(near(roll.angle, 0.25, 1e-9) && roll.blur === 0);
+  assert.ok(near(rolled(roll, -2, 0.05, 0.4).angle, 0, 1e-9));
+  for (const speed of [3, 5, 30]) { const next = rolled(roll, speed, 0.05, 0.4), turn = (next.angle - roll.angle + 2 * Math.PI) % (2 * Math.PI); assert.ok(turn > 0 && turn < 0.45); roll = next; }
+  assert.equal(roll.blur, 1);
 });
 
 // ---------- without WebGL ----------

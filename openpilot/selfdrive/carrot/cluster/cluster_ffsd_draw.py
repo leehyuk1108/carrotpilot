@@ -107,12 +107,12 @@ class SkinnedEgo:
 
   def __init__(self, model: EGO.Model) -> None:
     self.held, self.pictures, self.shader = [], [], None
-    self.lamps = [part.lamp for part in model.parts]
+    self.parts, self.quick, self.rolling = model.parts, model.quick, EGO.Rolling()
     try:
       for path in (model.skin, model.glow):
         self.pictures.append(picture(path))
       self.shader = skin_shader()
-      self.places = {name: rl.get_shader_location(self.shader, name) for name in ("eye", "level", "over")}
+      self.places = {name: rl.get_shader_location(self.shader, name) for name in ("eye", "level", "over", "quick")}
       if min(self.places.values()) < 0:
         raise RuntimeError("no shader for our car")
       self.material = rl.load_material_default()
@@ -126,20 +126,33 @@ class SkinnedEgo:
       raise
 
   def _set(self, name: str, *values: float) -> None:
-    kind = rl.ShaderUniformDataType.SHADER_UNIFORM_VEC3 if len(values) == 3 else rl.ShaderUniformDataType.SHADER_UNIFORM_FLOAT
+    kinds = rl.ShaderUniformDataType
+    kind = {1: kinds.SHADER_UNIFORM_FLOAT, 3: kinds.SHADER_UNIFORM_VEC3, 4: kinds.SHADER_UNIFORM_VEC4}[len(values)]
     held = rl.ffi.new("float[]", values)          # by name: pyray keeps only its address
     rl.set_shader_value(self.shader, self.places[name], held, kind)
 
-  def draw(self, eye: R.Sight, lamps, head: float) -> None:
+  def roll(self, speed: float, dt: float) -> None:
+    radius = max((part.radius for part in self.parts), default=0.0)
+    if radius > 0.0:
+      self.rolling.step(speed, dt, radius)
+
+  def draw(self, eye: R.Sight, lamps, head: float, steering: float = 0.0) -> None:
     scale = eye.look.ego_scale
     ex, ey, ez = eye.eye
     self._set("eye", ey / scale, ez / scale, (ex - R.EGO_MIDDLE_M) / scale)
-    matrix = rl.Matrix(*eye.matrix(R.EGO_MIDDLE_M, 0.0, 0.0, 1.0, scale))
+    self._set("quick", 0.0, 1.0, 0.0, 0.0)
+    where = eye.matrix(R.EGO_MIDDLE_M, 0.0, 0.0, 1.0, scale)
+    whole = rl.Matrix(*where)
     skin, glow = self.pictures
-    for held, lamp in zip(self.held, self.lamps, strict=True):
-      level = EGO.NIGHT if lamp is None else head if lamp == EGO.HEAD else float(lamps[lamp])
+    for held, part in zip(self.held, self.parts, strict=True):
+      lamp, matrix = part.lamp, whole
+      level = EGO.NIGHT if lamp is None else head if lamp == EGO.HEAD else float(lamps[lamp]) if lamp < len(lamps) else 0.0
       if level <= 0.004:
         continue
+      if self.quick is not None:
+        self._set("quick", self.rolling.blur if part.hub is not None else 0.0, *self.quick)
+      if part.hub is not None:
+        matrix = rl.Matrix(*(np.reshape(where, (4, 4)) @ self.rolling.matrix(part, steering)).ravel().tolist())
       self._set("level", level)
       self._set("over", 0.0 if lamp is None else LAMP_OVER_M)
       self.material.maps[0].texture = skin if lamp is None else glow
@@ -188,7 +201,10 @@ class PaintedEgo:
     self.eye: np.ndarray | None = None
     self.levels: list[float] = []
 
-  def draw(self, eye: R.Sight, lamps, _head: float) -> None:
+  def roll(self, _speed: float, _dt: float) -> None:
+    pass
+
+  def draw(self, eye: R.Sight, lamps, _head: float, _steering: float = 0.0) -> None:
     scale = eye.look.ego_scale
     ex, ey, ez = eye.eye
     at = np.array([ey, ez, ex - R.EGO_MIDDLE_M]) / scale
@@ -363,7 +379,7 @@ class FfsdDrawMixin:
         canvas.grid(*thing)
         canvas.draw()
       else:
-        self._ffsd_ego(eye, state, clay, lamps)
+        self._ffsd_ego(eye, state, clay, lamps, scene)
     for side in FIELD_SIDES:
       rl.draw_rectangle_gradient_h(*side)
 
@@ -378,26 +394,32 @@ class FfsdDrawMixin:
         clay.draw(eye, kind, car.x, car.y, car.right, car.ahead, color, alpha * (1.0 if share == most and most > 0.5 else share * 2.0 if share < 0.5 else 1.0),
                   car.ahead < 0.0, KIND_SCALE.get(kind, eye.look.car_scale))
 
-  def _ffsd_ego(self, eye, state, clay, lamps) -> None:
-    model = self._ffsd_model() if state.ego_model == "traverse" else None
+  def _ffsd_ego(self, eye, state, clay, lamps, scene: SC.Scene) -> None:
+    model = self._ffsd_model(state.ego_model)
     if model is None:
       self._road_clay_ego(eye, clay, lamps)
     else:
-      model.draw(eye, lamps, HEAD_LEVEL if self._l2_exterior_lamps(state) >= 2 else 0.0)
+      model.roll(scene.motion.speed, scene.dt)
+      model.draw(eye, lamps, HEAD_LEVEL if self._l2_exterior_lamps(state) >= 2 else 0.0, state.steering_angle_deg or 0.0)
 
-  def _ffsd_model(self) -> SkinnedEgo | PaintedEgo | None:
-    """None: there is no such file, or it cannot be read."""
-    if "_ffsd_car" not in self.__dict__:
-      try:
-        model = EGO.read()
-        self.__dict__["_ffsd_car"] = PaintedEgo(model) if model.skin is None else SkinnedEgo(model)
-      except Exception as exc:
-        print(f"HLV cluster: our car's model is unavailable: {exc}", flush=True)
-        self.__dict__["_ffsd_car"] = None
+  def _ffsd_model(self, name: str) -> SkinnedEgo | PaintedEgo | None:
+    """None: there is none of this car, or its file cannot be read."""
+    if self.__dict__.get("_ffsd_car_name") != name:
+      before = self.__dict__.pop("_ffsd_car", None)
+      if before is not None:
+        before.close()
+      self.__dict__.update(_ffsd_car=None, _ffsd_car_name=name)
+      if name in EGO.MESHES:
+        try:
+          model = EGO.read(EGO.MESHES[name])
+          self.__dict__["_ffsd_car"] = PaintedEgo(model) if model.skin is None else SkinnedEgo(model)
+        except Exception as exc:
+          print(f"HLV cluster: our car's model is unavailable: {exc}", flush=True)
     return self.__dict__["_ffsd_car"]
 
   def _ffsd_close(self) -> None:
     self.__dict__.pop("_ffsd_held", None)
+    self.__dict__.pop("_ffsd_car_name", None)
     model = self.__dict__.pop("_ffsd_car", None)
     if model is not None:
       model.close()

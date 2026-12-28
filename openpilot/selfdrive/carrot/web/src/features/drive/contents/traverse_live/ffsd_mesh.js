@@ -1,7 +1,8 @@
 // Vehicles as meshes for FFSD mode's 3D road: reads assets/pretty/*_mesh.bin (tools/gen_clay_mesh.py, tools/gen_ego_mesh.py).
 // 'HLM1', uint32 header length, JSON header, data; x ahead, y left, z up in steps of `unit`, from the middle of the car on the road.
 
-export const LAMPS = Object.freeze({ left: 1, right: 2, brake: 3, head: 4 });
+const ROLL_MOST = 0.42, QUICK_MPS = [2.5, 8];      // rad a picture: with more the spokes would seem to turn back
+export const LAMPS = Object.freeze({ left: 1, right: 2, brake: 3, head: 4, tail: 5, reverse: 6 });
 
 /** Several parts as one: { position (Int16 x 4), normal (Int8 x 4) | null, light, shine (Uint8), paint (Uint8 x 4: colour, gloss),
  * uv (Uint16 x 2, from the picture's upper left corner) | null, lamp (Uint8: LAMPS), index }. */
@@ -25,8 +26,15 @@ function joined(buffer, from, parts) {
   return out;
 }
 
+/** How far wheels have turned { angle (rad), blur (0..1: one sees no spokes any more) } `dt` s later at `speed` m/s, backwards below 0. */
+export function rolled({ angle = 0 } = {}, speed, dt, radius) {
+  const turn = Math.max(-ROLL_MOST, Math.min(ROLL_MOST, speed * dt / radius)), t = Math.max(0, Math.min(1, (Math.abs(speed) - QUICK_MPS[0]) / (QUICK_MPS[1] - QUICK_MPS[0])));
+  return { angle: (angle + turn) % (2 * Math.PI), blur: t * t * (3 - 2 * t) };
+}
+
 /** { scale (metres to a step), length, width, height, skin, glow (names of its pictures, or null), body, over (joined() of its parts; with a
- * skin the lamps are apart, to be drawn over the body in the light of `glow`), lamps: { left: [x, y, z], ... } in metres }. */
+ * skin the lamps are apart, to be drawn over the body in the light of `glow`), lamps: { left: [x, y, z], ... } in metres,
+ * wheels: joined()s with their hub in steps of `scale` and their radius in metres, quick: from a place on them to that of them turning fast }. */
 export function readMesh(buffer) {
   const head = new DataView(buffer);
   if (buffer.byteLength < 8 || head.getUint32(0, false) !== 0x484C4D31) throw new Error('not a vehicle mesh');
@@ -37,6 +45,7 @@ export function readMesh(buffer) {
     for (let k = 0; k < p.vertices; k++) for (let a = 0; a < 3; a++) sum[a] += places[k * 4 + a];
     lamps[p.lamp] = sum.map((s) => s / p.vertices * info.unit);
   }
-  return { scale: info.unit, length: info.length, width: info.width, height: info.height, skin, glow: skin ? info.glow : null, lamps,
-    body: joined(buffer, from, skin ? info.parts.filter((p) => !p.lamp) : info.parts), over: skin ? joined(buffer, from, info.parts.filter((p) => p.lamp)) : null };
+  const turns = (p) => !!skin && !!p.hub, wheels = info.parts.filter(turns).map((p) => ({ ...joined(buffer, from, [p]), hub: p.hub.map((v) => v / info.unit), radius: p.radius }));
+  return { wheels, quick: info.quick || null, scale: info.unit, length: info.length, width: info.width, height: info.height, skin, glow: skin ? info.glow : null, stamp: info.stamp || "", lamps,
+    body: joined(buffer, from, skin ? info.parts.filter((p) => !p.lamp && !turns(p)) : info.parts), over: skin ? joined(buffer, from, info.parts.filter((p) => p.lamp)) : null };
 }
