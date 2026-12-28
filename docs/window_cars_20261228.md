@@ -7,7 +7,7 @@
 1. 젯슨 `hud_marks.py`가 `hud_sides.py`를 따로 띄우고, 준비되면 `RoadMarks.driverCamera`로 콤마에 알린다.
 2. 콤마 `cluster_link.DriverCamera`가 그때만 `driverEncodeData`(녹화용으로 이미 만든 영상)를 USB로 넘긴다. 옛 젯슨은 달라고 하지 않으므로 보내지 않는다. 실내 영상 녹화 설정(`RecordFront`)과 상관없다.
 3. 젯슨이 영상을 풀어 `road_marks/windows.py`로 왼쪽·오른쪽 창문을 번갈아 본다. 영상은 메모리에만 있고 저장하거나 내보내지 않는다.
-4. 답은 `RoadMarks.leftBeside/rightBeside`로 나간다. FFSD·커스텀 클러스터와 웹의 FFSD·예쁜 모드가 순정 사각지대 경고와 같은 자리에 차를 그린다. 붉은 경고 빛은 켜지 않는다. 웹의 3D 화면은 `roadMarks`를 받지 않아 그대로다.
+4. 답은 `RoadMarks.leftBeside/rightBeside`로 나간다. HLV·커스텀 클러스터와 웹의 HLV·이쁘니 모드가 순정 사각지대 경고와 같은 자리에 차를 그린다. 붉은 경고 빛은 켜지 않는다. 웹의 3D 화면은 `roadMarks`를 받지 않아 그대로다.
 
 ## 방법
 
