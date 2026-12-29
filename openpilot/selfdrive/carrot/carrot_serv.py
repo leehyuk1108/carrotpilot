@@ -95,7 +95,7 @@ import collections
 
 COUNTDOWN_NEW_TARGET_MIN_JUMP_M = 20.0
 SCHOOL_ZONE_GAS_OVERRIDE_TIMEOUT_S = 3.0
-# Intersection-turn speed cap (_turn_desire_speed). GM lateral drops out below 10-11 km/h (minSteerSpeed), so a turn
+# Intersection-turn speed cap (_turn_desire_speed). GM lateral drops out below 10-12 km/h (minSteerSpeed), so a turn
 # cap (this one and ATC's) never asks for less than 15 km/h whatever AutoTurnControlSpeedTurn says (user, 2026-12-17).
 TURN_CAP_MIN_KPH = 15.0
 TURN_CAP_ENTRY_MAX_KPH = 40.0  # a turn starts the cap only below this; blinker turns start below 30-40 km/h

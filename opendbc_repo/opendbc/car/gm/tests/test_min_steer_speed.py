@@ -27,3 +27,10 @@ def test_other_cars_still_drop_theirs(runtime, monkeypatch):  # noqa: F811
   from opendbc.car.chrysler.values import CAR as CHRYSLER
   off, on = min_speeds(CarInterface, CHRYSLER.CHRYSLER_PACIFICA_2018, monkeypatch)
   assert off > 0 and on == 0
+
+
+def test_the_bolt_without_acc_steers_from_12(runtime, monkeypatch):  # noqa: F811
+  """User request 2026-12-30. The other Bolts share its steering module but had no permanent fault, and keep 10."""
+  assert min_speeds(runtime.interface.CarInterface, CAR.CHEVROLET_BOLT_CC, monkeypatch) == pytest.approx([12, 12])
+  for candidate in (CAR.CHEVROLET_BOLT_EUV, CAR.CHEVROLET_BOLT_ACC_PEDAL, CAR.CHEVROLET_TRAVERSE):
+    assert min_speeds(runtime.interface.CarInterface, candidate, monkeypatch) == pytest.approx([10, 10])

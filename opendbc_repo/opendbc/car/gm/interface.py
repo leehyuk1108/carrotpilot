@@ -389,6 +389,10 @@ class CarInterface(CarInterfaceBase):
     elif candidate in (CAR.CHEVROLET_BOLT_EUV, CAR.CHEVROLET_BOLT_CC, CAR.CHEVROLET_BOLT_ACC_PEDAL):
       ret.steerActuatorDelay = 0.2
       CarInterfaceBase.configure_torque_tune(candidate, ret.lateralTuning)
+      if candidate == CAR.CHEVROLET_BOLT_CC:
+        # User request 2026-12-30: 10 km/h is where the Bolt's EPS ends LKA by itself (9.4 to 11.9 in the logs), so
+        # steering went on and off right at its edge. The alerts and the steering fade follow this value.
+        ret.minSteerSpeed = 12 * CV.KPH_TO_MS
 
       if ret.enableGasInterceptorDEPRECATED and (candidate != CAR.CHEVROLET_BOLT_ACC_PEDAL or bolt_acc_pedal_long):
         # ACC Bolts use pedal for full longitudinal control, not just sng
