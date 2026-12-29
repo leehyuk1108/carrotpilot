@@ -493,6 +493,7 @@ class JoiningModel:
     try:
       images = self.warp(bufs, transforms, fill)
     except Exception:
+      refused.clear()
       if self.warp_kept is not None:
         self.warp = self.warp_kept = None  # its file stays aside: build a new one
       raise

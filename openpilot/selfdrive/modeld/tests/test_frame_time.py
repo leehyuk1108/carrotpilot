@@ -301,3 +301,22 @@ def test_inputs_that_are_refused_say_nothing_against_the_warp(refused):
   else:
     assert joining._images({}, {}, inputs) == 'images' and (joining.views['action_t'] == 2).all()
   assert joining.warp is warp and joining.warp_kept is None and aside == [False]  # it has worked: the next start may have it
+
+
+def test_nothing_is_kept_when_the_gpu_fails_with_the_inputs():
+  joining = model.JoiningModel.__new__(model.JoiningModel)
+  joining.views, joining.prev_desire, joining.warp_kept = {}, np.zeros(8), 'key'
+
+  class Broken:
+    def __call__(self, bufs, transforms, meanwhile):
+      meanwhile()
+      raise OSError('ioctl')
+  joining.warp = Broken()
+  kept = weakref.ref(joining.warp)
+  gc.disable()
+  try:
+    with pytest.raises(OSError):
+      joining._images({}, {}, {})
+    assert joining.warp is None and joining.warp_kept is None and kept() is None
+  finally:
+    gc.enable()
