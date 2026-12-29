@@ -324,8 +324,9 @@ def test_the_panel_reads_them_as_a_message_of_the_car(monkeypatch, tmp_path):
 def test_the_jetson_gets_what_the_program_needs():
   from tools.jetlink.build_host_bundle import PATHS  # noqa: TID251 - top-level JetLink tools
   assert 'openpilot/selfdrive/carrot/road_marks' in PATHS
-  car = cluster_ffsd_ego.read()                                       # with its pictures: without them it is drawn as clay
-  assert car.skin and car.glow and all(path.is_file() and str(path.relative_to(ROOT)) in PATHS for path in (cluster_ffsd_ego.MESH, car.skin, car.glow))
+  for mesh in cluster_ffsd_ego.MESHES.values():
+    car = cluster_ffsd_ego.read(mesh)                                 # with its pictures: without them it is drawn as clay
+    assert car.skin and car.glow and all(path.is_file() and str(path.relative_to(ROOT)) in PATHS for path in (mesh, car.skin, car.glow))
   assert set(hud_marks.SERVICES) <= set(hud_protocol.SERVICES) and 'roadMarks' not in hud_protocol.SERVICES
   assert link.REMOTE.endswith('/cluster_link.py video')               # a Jetson's nap.py of before knows only this one
   assert hud_marks.PYTHON in (ROOT / 'tools/jetlink/jetson_v3/hl-cluster.service').read_text()
