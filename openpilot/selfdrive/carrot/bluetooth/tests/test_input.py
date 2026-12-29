@@ -344,3 +344,34 @@ def test_extended_mappings_and_device_limit():
   devices['00:00:00:00:00:FF'] = devices['00:00:00:00:00:00']
   with pytest.raises(ValueError, match='16'):
     validate_config({'devices': devices})
+
+
+def test_a_journal_without_anything_new_is_not_opened_again(tmp_path, monkeypatch):
+  from openpilot.selfdrive.carrot.bluetooth import model
+  opened, real = [], model.read_json
+  monkeypatch.setattr(model, 'read_json', lambda path, default=None: opened.append(Path(path).name) or real(path, default))
+  reader, writer = CommandReader('lane', tmp_path), CommandWriter(tmp_path)
+  now = reader.started
+  poll = lambda: reader.read(now=now)  # noqa: E731
+  for _ in range(5):
+    now += .05
+    assert poll() is None
+  assert opened == []  # there is none
+  for action in ('laneLeft', 'laneRight', 'laneLeft'):
+    writer.send('AA:BB:CC:DD:EE:FF', action, now)
+  taken = []
+  for _ in range(3):
+    now += .05
+    taken.append(poll())
+  assert taken == ['laneLeft', 'laneRight', 'laneLeft']  # one at a time: what waits is still looked for
+  for _ in range(3):
+    now += .05
+    assert poll() is None
+  opened.clear()
+  for _ in range(5):
+    now += .05
+    assert poll() is None
+  assert opened == []
+  writer.send('AA:BB:CC:DD:EE:FF', 'laneRight', now)
+  now += .05
+  assert poll() == 'laneRight' and opened == ['lane.json', 'learn.json', 'cancelled.json']

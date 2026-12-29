@@ -35,10 +35,11 @@ def test_prepared_warp_never_discovers_default_gpu(monkeypatch):
   identity = (1344, 760, get_nv12_info(1344, 760)[3], model.SPEC.sha256)
   monkeypatch.setitem(sys.modules, 'tinygrad', NS(Device=Device()))
   monkeypatch.setitem(sys.modules, 'openpilot.selfdrive.modeld.helpers',
-                      NS(load_oob=lambda _: {'identity': identity, 'warp': executable}))
+                      NS(load_oob=lambda _: {'identity': identity, 'warp': executable, 'cached': True}))
   monkeypatch.setattr(model, 'make_warp_inputs', lambda: pytest.fail('late buffer allocation'))
   warp = model.Warp(1344, 760, prepared=b'captured', input_buffers=(transforms, inputs))
   assert warp.run_warp is executable and warp.transforms is transforms and warp.inputs is inputs
+  assert warp.images is None  # not a warp whose output it knows: it is read as before
 
 
 @pytest.mark.parametrize('ready,allowed,outputs', [(False, True, 3), (True, False, 3), (True, True, 0), (True, True, 2)])

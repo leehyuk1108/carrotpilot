@@ -321,6 +321,15 @@ class CommandReader:
     self.seen = deque(maxlen=128)
     self.last_check = 0.0
     self.is_repeat = False
+    self.done = None  # the journal, as _version() tells it, when nothing new was left in it
+
+  def _version(self):
+    """Tells one journal from the next without opening it: atomic_json() puts a new file in its place."""
+    try:
+      stat = os.stat(self.path)
+    except OSError:
+      return None
+    return stat.st_ino, stat.st_mtime_ns, stat.st_size
 
   def read(self, allowed=True, now=None):
     self.is_repeat = False
@@ -328,14 +337,16 @@ class CommandReader:
     if now - self.last_check < 0.02:
       return None
     self.last_check = now
+    version = self._version()
+    if version is None or version == self.done:  # as nearly always: modeld asks with every picture, and read three files each time (0.3 ms)
+      return None
     payload = read_json(self.path, {})
     if not isinstance(payload, dict):
       return None
     messages = payload.get('events', [payload])
     if not isinstance(messages, list):
       return None
-    learning = read_json(self.path.parent / 'learn.json', {})
-    cancelled = read_json(self.path.parent / 'cancelled.json', {})
+    learning = cancelled = None
     for message in messages[-64:]:
       if not isinstance(message, dict) or not isinstance(message.get('id'), str) or message['id'] in self.seen:
         continue
@@ -344,6 +355,8 @@ class CommandReader:
       created = message.get('time', 0)
       if not isinstance(created, (int, float)) or not self.started <= created <= now or now - created > COMMAND_TTL:
         continue
+      if cancelled is None:
+        learning, cancelled = (read_json(self.path.parent / name, {}) for name in ('learn.json', 'cancelled.json'))
       cutoff = cancelled.get(message.get('address'), 0) if isinstance(cancelled, dict) else 0
       if isinstance(cutoff, (int, float)) and created <= cutoff:
         continue
@@ -354,6 +367,7 @@ class CommandReader:
       if allowed and message.get('action') in self.actions:
         self.is_repeat = bool(message.get('repeat', False))
         return message['action']
+    self.done = version
     return None
 
   def take(self, allowed=True, now=None):

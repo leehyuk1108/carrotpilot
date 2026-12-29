@@ -1,5 +1,6 @@
 """Native camera warp and a guarded switch between local and Jetlink inference."""
 from contextlib import suppress
+import gc
 import io
 import json
 import os
@@ -31,7 +32,56 @@ def make_warp_inputs():
   return transforms, {k: Tensor(v, device='NPY').realize() for k, v in transforms.items()}
 
 
+class CachedImages:
+  """Memory for what the warp writes that the CPU reads through its cache. tinygrad's own is write-combined, and to copy a frame's
+  384 KB out of that took 1.4 ms, more than the GPU needs to make them."""
+  def __init__(self, buffer):
+    from tinygrad import Device
+    from tinygrad.device import BufferSpec
+    from tinygrad.helpers import to_mv
+    from tinygrad.runtime.autogen import kgsl
+    from tinygrad.runtime.ops_qcom import flag
+    self.device, self.kgsl, self.written = Device['QCOM'], kgsl, False
+    memory = self.device._gpu_alloc(buffer.nbytes, flag('KGSL_CACHEMODE', kgsl.KGSL_CACHEMODE_WRITEBACK))
+    self.id = memory.meta[0].id
+    self.view = np.frombuffer(to_mv(memory.va_addr, buffer.nbytes), np.uint8).reshape(SPEC.warped_shape)
+    if buffer.is_allocated():
+      buffer.deallocate()
+    buffer.options = BufferSpec(nolru=True)  # not for another buffer after this one: that would be read without what read() does
+    buffer.allocate(memory)
+
+  @classmethod
+  def of(cls, run_warp):
+    """Those of a warp that was loaded, before its first run writes the address into the GPU's commands."""
+    from tinygrad.engine.realize import graph_cache
+    captured = run_warp.captured
+    result = captured.ret.uop
+    buffer = result.base.buffer
+    if captured.ret.shape != SPEC.warped_shape or buffer.nbytes != SPEC.warped_nbytes or buffer._base is not None or \
+       not result.has_buffer_identity():
+      raise ValueError('unexpected camera warp output')
+    # While anything still holds the warp of an earlier load, tinygrad gives out that one again, with its memory and commands.
+    if getattr(buffer, 'cached_images', None) is None:
+      if any(call.src[0] in graph_cache for call in captured.linear.src):
+        raise ValueError('the GPU already writes this camera warp elsewhere')
+      buffer.cached_images = cls(buffer)
+    return buffer.cached_images
+
+  def read(self):
+    self.device.synchronize()
+    # The GPU writes past the CPU's cache, and nobody else tells the cache: without this it could be a frame from before.
+    self.kgsl.IOCTL_KGSL_GPUMEM_SYNC_CACHE(self.device.fd, id=self.id, op=self.kgsl.KGSL_GPUMEM_CACHE_FROM_GPU)
+    images = self.view.copy()
+    if not self.written:
+      if not images.any():  # not even a dark night is 0 in its colors
+        raise RuntimeError('the camera warp wrote nothing')
+      self.written = True
+    return images
+
+
 class Warp:
+  images = None  # CachedImages
+
   def __init__(self, width, height, prepared=None, input_buffers=None):
     started, cpu_started = time.monotonic(), time.thread_time()
     from tinygrad import Device
@@ -42,7 +92,7 @@ class Warp:
       raise RuntimeError('Jetlink camera adapter requires the native QCOM device')
     self.size = get_nv12_info(width, height)[3]
     self.transforms, self.inputs = input_buffers if input_buffers is not None else make_warp_inputs()
-    self.blobs = {}
+    self.blobs, self.prepared = {}, {}
     self.timings = (0., 0., 0.)
     if prepared is not None:
       inputs_ready = time.monotonic()
@@ -51,6 +101,12 @@ class Warp:
       if value['identity'] != (width, height, self.size, SPEC.sha256):
         raise ValueError('prepared Jetlink warp contract mismatch')
       self.run_warp = value['warp']
+      if value['cached']:
+        try:
+          self.images = CachedImages.of(self.run_warp)
+        except Exception:
+          from openpilot.common.swaglog import cloudlog
+          cloudlog.exception('Jetlink camera images are read without the cache')
       self.init_timings = (inputs_ready - started, time.monotonic() - inputs_ready, time.thread_time() - cpu_started)
       return
     from tinygrad import Tensor, TinyJit
@@ -67,22 +123,63 @@ class Warp:
                                    self.transforms, self.inputs, SPEC.frame_skip, HARDWARE.get_device_type())
 
   def save_prepared(self, path, width, height):
+    """And check what a later drive will load. Ends this warp: while it is there, tinygrad gives it out again instead of the loaded one."""
     from tinygrad import Tensor
     from openpilot.selfdrive.modeld.helpers import dump_oob
-    with path.open('wb') as output:
-      dump_oob({'identity': (width, height, self.size, SPEC.sha256), 'warp': self.run_warp}, output)
-    # Verify serialization before handing the executable to modeld. The existing
-    # 27-probe exact GPU validation has already selected the implementation.
-    restored = Warp(width, height, path.read_bytes())
-    rng = np.random.default_rng(7527)
-    frames = {k: Tensor(rng.integers(0, 256, self.size, dtype=np.uint8), device='QCOM').realize() for k in ('frame', 'big_frame')}
-    expected = self.run_warp(**self.inputs, **frames).numpy()
-    for _ in range(3):
-      actual = restored.run_warp(**restored.inputs, **frames).numpy()
-      if actual.shape != expected.shape or actual.dtype != expected.dtype or not np.array_equal(actual, expected):
-        raise ValueError('prepared Jetlink warp serialization changed pixels')
+    def frames():
+      rng = np.random.default_rng(7527)
+      for _ in range(8):
+        yield {k: Tensor(rng.integers(0, 256, self.size, dtype=np.uint8), device='QCOM').realize() for k in ('frame', 'big_frame')}
+    # The existing 27-probe exact GPU validation has already selected the implementation.
+    expected = [self.run_warp(**self.inputs, **pair).numpy() for pair in frames()]
+    files = []
+    for cached in (True, False):  # images that are not right through the cache are read without it on this comma
+      output = io.BytesIO()
+      dump_oob({'identity': (width, height, self.size, SPEC.sha256), 'warp': self.run_warp, 'cached': cached}, output)
+      files.append(output.getvalue())
+    self.run_warp = None
+    for data in files:
+      gc.collect()
+      restored = Warp(width, height, data)
+      right = True
+      for pair, images in zip(frames(), expected, strict=True):
+        if restored.images is not None:
+          restored.images.view.sum()  # the cache holds the pair before
+        try:
+          actual = restored._read(restored.run_warp(**restored.inputs, **pair))
+        except RuntimeError:
+          right = False
+          break
+        right = right and actual.shape == images.shape and actual.dtype == images.dtype and np.array_equal(actual, images)
+      restored = None
+      if right:
+        path.write_bytes(data)
+        return
+    raise ValueError('prepared Jetlink warp serialization changed pixels')
 
-  def __call__(self, bufs, transforms):
+  def _read(self, result):
+    return self.images.read() if self.images is not None else result.numpy()
+
+  def _run(self, frames):
+    """self.run_warp(**self.inputs, **frames). What tinygrad works out about its inputs, for .9 ms each time, stays the same for a pair of
+    camera buffers, and those come round again and again."""
+    captured = getattr(self.run_warp, 'captured', None)
+    if captured is None or self.run_warp.cnt < 2:
+      return self.run_warp(**self.inputs, **frames)
+    key = tuple(map(id, frames.values()))
+    if key not in self.prepared:
+      from tinygrad.engine.jit import JitError, _prepare_jit_inputs
+      buffers, variables, names, info = _prepare_jit_inputs((), {**self.inputs, **frames})
+      if names != captured.expected_names or info != captured.expected_input_info:  # as it would say itself
+        raise JitError('the camera images are not what the warp was made for')
+      if len(self.prepared) >= 64:
+        self.prepared.clear()
+      self.prepared[key] = buffers, variables, tuple(frames.values())  # which keeps them, so that no other gets their id
+    buffers, variables, _ = self.prepared[key]
+    return captured(buffers, dict(variables))
+
+  def __call__(self, bufs, transforms, meanwhile=None):
+    """meanwhile: what the CPU can do in the 2 ms that the GPU takes."""
     from tinygrad import Tensor
     started = time.monotonic()
     frames = {}
@@ -99,9 +196,13 @@ class Warp:
     self.transforms['tfm'][:] = transforms['img']
     self.transforms['big_tfm'][:] = transforms['big_img']
     prepared = time.monotonic()
-    result = self.run_warp(**self.inputs, **frames)
+    result = self._run(frames)
     submitted = time.monotonic()
-    output = result.numpy()
+    try:
+      if meanwhile is not None:
+        meanwhile()
+    finally:
+      output = self._read(result)  # nobody goes on before the GPU is done with the camera's images
     self.timings = (prepared - started, submitted - prepared, time.monotonic() - submitted)
     return output
 
@@ -288,10 +389,9 @@ class JoiningModel:
       return self._run_beside(bufs, transforms, inputs, prepare_only)
     if self.client is not None:
       try:
-        fill_inputs(self.views, inputs, self.prev_desire)
         self.frame = (self.frame + 1) & 0xFFFFFFFF
         started = time.monotonic()
-        images = self._images(bufs, transforms)
+        images = self._images(bufs, transforms, inputs)
         self._prepare_noo(bufs)
         warped = time.monotonic()
         if self.parallax is not None and self.parallax.wanted:
@@ -380,10 +480,11 @@ class JoiningModel:
     self.warp_file = background(try_prepared if aside else confirm_prepared, self.warp_kept)
     return False
 
-  def _images(self, bufs, transforms):
-    """The camera images for the external model. The first ones decide whether the next drive may have this warp too."""
+  def _images(self, bufs, transforms, inputs):
+    """The camera images for the external model, and the rest of what it gets in self.views. The first ones decide whether the next
+    drive may have this warp too."""
     try:
-      images = self.warp(bufs, transforms)
+      images = self.warp(bufs, transforms, lambda: fill_inputs(self.views, inputs, self.prev_desire))
     except Exception:
       if self.warp_kept is not None:
         self.warp = self.warp_kept = None  # its file stays aside: build a new one
@@ -459,9 +560,8 @@ class JoiningModel:
         if self.waiting is not None or prepare_only:
           self._new_history()
         if self.waiting is None:
-          fill_inputs(self.views, inputs, self.prev_desire)
           self.frame = (self.frame + 1) & 0xFFFFFFFF
-          images = self._images(bufs, transforms)
+          images = self._images(bufs, transforms, inputs)
           self._prepare_noo(bufs)
           self.client.submit(images, self.packed, self.frame, self.reset, source_sof=self.source_sof,
                              within=max(started + SEND_TIME - time.monotonic(), MIN_SEND_TIME))

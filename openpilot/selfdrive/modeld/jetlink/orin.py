@@ -9,6 +9,7 @@ import numpy as np
 
 from openpilot.common import jetson_models as choices
 from openpilot.selfdrive.modeld.jetlink.contracts import contract_id, validate_model_spec
+from openpilot.selfdrive.modeld.jetlink.inputs import finite
 from openpilot.selfdrive.modeld.jetlink.mac import PreparationDeferred, PreparationTransport
 from openpilot.selfdrive.modeld.jetlink.selection import check_loaded
 from jetlink import protocol as P
@@ -65,16 +66,23 @@ class OrinClient(JetlinkClient):
       raise LinkError('V3 navigation session unavailable')
     # IPC carries 12 scalars, float pixels and 47 guidance values. V3 carries
     # 59 floats followed by an optional byte map.
-    images = _as_bytes(warped, self.spec.warped_nbytes, 'warped')
     data = np.frombuffer(_as_bytes(packed, self.spec.packed_nbytes, 'packed'), np.float32)
     pixels = data[12:-47]
-    if pixels.size != 65536 or not np.isfinite(data).all() or pixels.min() < 0 or pixels.max() > 255:
+    if pixels.size != 65536 or not (pixels.min() >= 0 and pixels.max() <= 255):
       raise LinkError('Invalid Orin navigation input')
-    current = pixels.astype(np.uint8).tobytes()
+    return self.infer_begin_map(warped, data[:12], data[-47:], pixels.astype(np.uint8).tobytes(), frame_id, reset, want_state, deadline)
+
+  def infer_begin_map(self, warped, scalars, guidance, current, frame_id=0, reset=False, want_state=False, deadline=None):
+    """current: the road map in bytes, the same object as long as it is the same map."""
+    if self.dead or not self.orin_v3 or self._protocol_version() != 3:
+      raise LinkError('V3 navigation session unavailable')
+    images = _as_bytes(warped, self.spec.warped_nbytes, 'warped')
+    if scalars.size != 12 or guidance.size != 47 or len(current) != 65536 or not (finite(scalars) and finite(guidance)):
+      raise LinkError('Invalid Orin navigation input')
     reuse = not reset and current == self._last_map
     flags = (P.Flag.RESET_QUEUES if reset else 0) | (P.Flag.WANT_STATE if want_state else 0) | self._hidden_flag()
     flags |= REUSE_MAP if reuse else NAV_MAP
-    parts = (P.pack_infer_req(frame_id, flags), images, data[:12].tobytes(), data[-47:].tobytes())
+    parts = (P.pack_infer_req(frame_id, flags), images, scalars.tobytes(), guidance.tobytes())
     if not reuse:
       parts += (current,)
     seq = self._next_seq()

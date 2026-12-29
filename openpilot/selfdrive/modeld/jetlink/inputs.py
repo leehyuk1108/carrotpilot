@@ -2,6 +2,29 @@
 import numpy as np
 
 
+def finite(values):
+  """np.isfinite(values).all() in less than half of the time. A NaN makes itself the least and the greatest, and is above and below nothing."""
+  return values.size == 0 or bool(values.min() > -np.inf and values.max() < np.inf)
+
+
+def accepted(name, value):
+  """What the driver's map or guidance is to the model, as float32. Raises ValueError for anything else."""
+  value = np.asarray(value)
+  shapes = ((256, 256), (1, 1, 256, 256)) if name == 'nav_map' else ((47,), (1, 47))
+  if value.shape not in shapes or value.dtype.kind not in 'iuf':
+    raise ValueError(f'Invalid Jetlink {name} input')
+  low, high = value.min(), value.max()  # once for all there is to know, with every camera frame
+  if not (low > -np.inf and high < np.inf):
+    raise ValueError(f'Invalid Jetlink {name} input')
+  if name == 'nav_map' and (low < 0 or high > 255):
+    raise ValueError('Jetlink map pixels must remain in 0..255')
+  with np.errstate(over='ignore'):
+    single = value.astype(np.float32, copy=False)
+  if single is not value and not finite(single):
+    raise ValueError(f'Invalid Jetlink {name} float32 input')
+  return single
+
+
 def fill_inputs(views, inputs, prev_desire):
   desire = inputs['desire_pulse'].copy()
   desire[0] = 0
@@ -14,17 +37,9 @@ def fill_inputs(views, inputs, prev_desire):
   for name in ('nav_map', 'navigation'):
     if name not in views:
       continue
-    views[name].fill(0)
-    if name in inputs:
-      value = np.asarray(inputs[name])
-      accepted = ((256, 256), (1, 1, 256, 256)) if name == 'nav_map' else ((47,), (1, 47))
-      if value.shape not in accepted or value.dtype.kind not in 'iuf' or not np.isfinite(value).all():
-        raise ValueError(f'Invalid Jetlink {name} input')
-      if name == 'nav_map' and (np.any(value < 0) or np.any(value > 255)):
-        raise ValueError('Jetlink map pixels must remain in 0..255')
-      with np.errstate(over='ignore'):
-        value = value.astype(np.float32, copy=False)
-      if not np.isfinite(value).all():
-        raise ValueError(f'Invalid Jetlink {name} float32 input')
+    try:
       # RL nav takes float32 pixels in 0..255; its graph divides by 255.
-      views[name][...] = value
+      views[name][...] = accepted(name, inputs[name]) if name in inputs else 0
+    except ValueError:
+      views[name].fill(0)
+      raise

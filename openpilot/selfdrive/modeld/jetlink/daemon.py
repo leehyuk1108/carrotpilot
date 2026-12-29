@@ -14,7 +14,8 @@ import numpy as np
 
 from openpilot.common.jetlink_peer import classify_auto_peer, may_provision
 from openpilot.selfdrive.modeld.jetlink import VENDOR
-from openpilot.selfdrive.modeld.jetlink.link import (SOCKET, STATUS, REQUEST, RESET, WANT_HIDDEN, REPLY, PacketReader, send, send_parts)
+from openpilot.selfdrive.modeld.jetlink.link import (SOCKET, STATUS, REQUEST, RESET, WANT_HIDDEN, SPLIT_MAP, NEW_MAP, SCALARS, VALUES, MAP_PIXELS,
+                                                     REPLY, PacketReader, has_map, send, send_parts)
 from openpilot.selfdrive.modeld.jetlink.phase import Publisher as PhasePublisher
 from openpilot.selfdrive.modeld.jetlink.mac import prepare, PreparationDeferred
 from openpilot.selfdrive.modeld.jetlink.compat import ProtocolChoice
@@ -22,6 +23,7 @@ from openpilot.selfdrive.modeld.jetlink.mobile import transport_mode, setup_gadg
 from openpilot.selfdrive.modeld.jetlink.mobile import initialize_management, activate_management, deactivate_management
 from openpilot.selfdrive.modeld.jetlink.contracts import model_name
 from openpilot.selfdrive.modeld.jetlink.host import HostLink, host_link
+from openpilot.selfdrive.modeld.jetlink.inputs import finite
 from openpilot.selfdrive.modeld.jetlink.nap import Nap, come_back
 from openpilot.selfdrive.modeld.jetlink.selection import ModelChanged, check_loaded
 from openpilot.selfdrive.modeld.jetlink.startup import (CAPABILITY as BOOT_UPDATE_CAPABILITY, CONNECTION_GRACE,
@@ -194,6 +196,14 @@ def publish(status, spec=None, **extra):
 
 
 class CarrotTransport(FfsTransport):
+  # A reply is 23.5 KB. In two reads of 16 KB, .4 ms went by before the second one was asked for. This is as much as the kernel
+  # finds in one piece without giving up (order 3), and where it cannot, _shrink() goes back to 16 KB.
+  read_chunk = 32 * 1024
+
+  def _prepare(self, mount, gadget):
+    super()._prepare(mount, gadget)
+    self._read_size = self.read_chunk
+
   def send_json(self, msg_type, seq, obj, flags=0):
     if TRANSPORT_MODE in ('usb', 'auto'):
       obj = usb_hello(self.protocol_version, msg_type, obj)
@@ -332,7 +342,8 @@ def _serve_local(listener, client, peer, publisher, phase, wifi=None):
           if result.to_dict() != spec.to_dict():
             raise ModelChanged('Jetlink model contract changed before local inference')
           requested = True
-        send(connection, json.dumps({'spec': spec.to_dict(), 'peer': peer, 'orin_v3': orin_v3}).encode())
+        bytes_map, road_map = orin_v3 and has_map(spec), None
+        send(connection, json.dumps({'spec': spec.to_dict(), 'peer': peer, 'orin_v3': orin_v3, 'bytes_map': bytes_map}).encode())
         while host_attached():
           loop_started, cpu_started = time.monotonic(), time.thread_time()
           if time.monotonic() - last_status >= 1:
@@ -356,18 +367,29 @@ def _serve_local(listener, client, peer, publisher, phase, wifi=None):
             telemetry_updated = time.monotonic()
             continue
           received = time.monotonic()
-          if len(request) != REQUEST.size + spec.warped_nbytes + spec.packed_nbytes:
+          if len(request) < REQUEST.size:
             raise ValueError('invalid local inference request')
           frame, flags, source_sof = REQUEST.unpack_from(request)
-          if flags & ~(RESET | WANT_HIDDEN):
+          if flags & ~(RESET | WANT_HIDDEN | (SPLIT_MAP | NEW_MAP if bytes_map else 0)):
             raise ValueError('invalid request flags')
+          split, new_map = bool(flags & SPLIT_MAP), bool(flags & NEW_MAP)
+          values = REQUEST.size + spec.warped_nbytes
+          size = values + (VALUES + new_map * MAP_PIXELS if split else spec.packed_nbytes)
+          if new_map and not split or len(request) != size:
+            raise ValueError('invalid local inference request')
           images = np.frombuffer(request, np.uint8, spec.warped_nbytes, REQUEST.size).reshape(spec.warped_shape)
-          packed = np.frombuffer(request, np.float32, spec.packed_nelem, REQUEST.size + spec.warped_nbytes)
-          if not np.all(np.isfinite(packed)):
+          packed = np.frombuffer(request, np.float32, VALUES // 4 if split else spec.packed_nelem, values)
+          if new_map:
+            road_map = bytes(request[values + VALUES:])
+          if split and road_map is None or not finite(packed):
             raise ValueError('invalid local model context')
           started = time.monotonic()
           client.want_hidden = bool(flags & WANT_HIDDEN)
-          seq = client.infer_begin(images, packed, frame, reset=bool(flags & RESET), want_state=(frame % 20 == 0))
+          when = {'reset': bool(flags & RESET), 'want_state': frame % 20 == 0}
+          if split:
+            seq = client.infer_begin_map(images, packed[:SCALARS], packed[SCALARS:], road_map, frame, **when)
+          else:
+            seq = client.infer_begin(images, packed, frame, **when)
           sent = time.monotonic()
           if orin_v3 or peer.get('carrot_host') == 'jetson':
             phase.sent(source_sof)

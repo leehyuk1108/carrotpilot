@@ -16,6 +16,7 @@ from openpilot.common.jetlink_status import badge  # noqa: F401
 from openpilot.common import jetson_models
 from jetlink.spec import ModelSpec
 from openpilot.selfdrive.modeld.jetlink.contracts import DEFAULT_SPEC, contract_id, validate_model_spec
+from openpilot.selfdrive.modeld.jetlink.inputs import finite
 
 SPEC = DEFAULT_SPEC
 SOCKET = '/dev/shm/carrot-jetlink.sock'
@@ -24,6 +25,11 @@ FAULT = Path('/dev/shm/carrot-jetlink-fault')
 FAULT_HOLD_SECONDS = 5.
 REQUEST = struct.Struct('<IIQ')  # frame, flags, source sof
 RESET, WANT_HIDDEN = 1, 2  # flags
+# For a navigation model on a V3 Jetson, when jetlinkd says bytes_map: the 59 floats alone, and the road map only when it is another
+# one (NEW_MAP), in bytes as the Jetson gets it. As floats it was 262 of the 655 KB of every frame, and jetlinkd checked it anew.
+SPLIT_MAP, NEW_MAP = 4, 8
+SCALARS, GUIDANCE, MAP_PIXELS = 12, 47, 256 * 256
+VALUES = (SCALARS + GUIDANCE) * 4  # bytes
 REPLY = struct.Struct('<I3I')
 MAX_PACKET = 1 << 20
 
@@ -156,6 +162,10 @@ def validate_spec(spec):
     raise ValueError('Jetlink model identity or input/output contract mismatch')
 
 
+def has_map(spec):
+  return 'nav_map' in spec.input_shapes and spec.packed_nelem == SCALARS + MAP_PIXELS + GUIDANCE
+
+
 def fault_active():
   try:
     return 0 <= time.monotonic() - float(FAULT.read_text()) < FAULT_HOLD_SECONDS
@@ -164,6 +174,9 @@ def fault_active():
 
 
 class Client:
+  split_map = False
+  map = None  # that jetlinkd has, as in `packed`
+
   def __init__(self, path=SOCKET, timeout=.15):
     self.timeout = timeout
     self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -185,6 +198,7 @@ class Client:
     self.timings = (0, 0, 0)
     self.deadline = 0.
     self.reader = PacketReader(REPLY.size + self.spec.output_nbytes)
+    self.split_map = hello.get('bytes_map') is True and self.orin_v3 and has_map(self.spec)
 
   def infer(self, image, packed, frame, reset=False, source_sof=0):
     self.submit(image, packed, frame, reset, source_sof)
@@ -195,13 +209,26 @@ class Client:
     hidden: a V3 Jetson sends hidden_state with this frame too, which is zeros otherwise."""
     if image.dtype != np.uint8 or image.shape != self.spec.warped_shape or not image.flags.c_contiguous:
       raise ValueError('invalid warped image')
-    if packed.dtype != np.float32 or packed.size != self.spec.packed_nelem or not packed.flags.c_contiguous or not np.all(np.isfinite(packed)):
+    if packed.dtype != np.float32 or packed.size != self.spec.packed_nelem or not packed.flags.c_contiguous:
+      raise ValueError('invalid recurrent input')
+    flags, parts, pixels = (RESET if reset else 0) | (WANT_HIDDEN if hidden else 0), (packed,), self.map
+    if self.split_map:
+      flat = packed.reshape(-1)
+      parts = flat[:SCALARS], flat[-GUIDANCE:]
+      flags |= SPLIT_MAP
+      if self.map is None or not np.array_equal(flat[SCALARS:-GUIDANCE], self.map):
+        pixels = flat[SCALARS:-GUIDANCE].copy()
+        if not (pixels.min() >= 0 and pixels.max() <= 255):
+          raise ValueError('invalid map input')
+        parts += (pixels.astype(np.uint8),)
+        flags |= NEW_MAP
+    if not all(finite(part) for part in parts[:2]):
       raise ValueError('invalid recurrent input')
     now = time.monotonic()
     self.deadline = now + self.timeout
     self.sock.settimeout(self.timeout)
-    send_parts(self.sock, REQUEST.pack(frame, (RESET if reset else 0) | (WANT_HIDDEN if hidden else 0), source_sof), image, packed,
-               deadline=self.deadline if within is None else now + within)
+    send_parts(self.sock, REQUEST.pack(frame, flags, source_sof), image, *parts, deadline=self.deadline if within is None else now + within)
+    self.map = pixels
 
   def ready(self, wait=0.):
     """The whole reply is here."""
@@ -216,7 +243,7 @@ class Client:
     if fid != frame:
       raise ValueError('stale inference reply')
     output = np.frombuffer(reply, np.float32, self.spec.output_nelem, REPLY.size).copy()
-    if not np.all(np.isfinite(output)):
+    if not finite(output):
       raise ValueError('nonfinite inference reply')
     return output
 

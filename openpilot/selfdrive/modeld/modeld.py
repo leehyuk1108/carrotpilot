@@ -973,14 +973,15 @@ def main(demo=False):
       mt3 = time.perf_counter()
       drivingdata_send.drivingModelData.modelExecutionTime = mt3 - mt1
 
-      fill_driving_model_data(drivingdata_send, modelv2_send)
       # Slow PC inference can exceed locationd's rewind window. The simulator
       # pose represents current simulated motion, so timestamp it at publish.
       pose_timestamp_eof = time.monotonic_ns() if SIMULATION else meta_main.timestamp_eof
       fill_pose_msg(posenet_send, model_output, meta_main.frame_id, vipc_dropped_frames, pose_timestamp_eof, model_output_valid)
       pm.send('modelV2', modelv2_send)
-      pm.send('drivingModelData', drivingdata_send)
       pm.send('cameraOdometry', posenet_send)
+      # only a summary of modelV2, so what planning and localization wait for goes out first
+      fill_driving_model_data(drivingdata_send, modelv2_send, model_output['plan'])
+      pm.send('drivingModelData', drivingdata_send)
       internal_health.publish(model is small_model or (getattr(model, 'small', None) is small_model
                                                        and not getattr(model, 'active', False)))
       if usbgpu_startup_pending:

@@ -1,4 +1,5 @@
 import os
+from functools import cache
 import capnp
 import numpy as np
 import math
@@ -43,9 +44,14 @@ def fill_xyvat(builder, t, x, y, v, a, x_std=None, y_std=None, v_std=None, a_std
   if a_std is not None:
     builder.aStd = a_std.tolist()
 
+@cache
+def path_fit(degree):
+  """The least squares fit is linear, and T_IDXS never change: it is solved once, not for .6 ms with every picture. This times the points is
+  polyfit(T_IDXS, points, degree)."""
+  return np.polynomial.polynomial.polyfit(ModelConstants.T_IDXS, np.eye(ModelConstants.IDX_N), deg=degree)
+
 def fill_xyz_poly(builder, degree, x, y, z):
-  xyz = np.stack([x, y, z], axis=1)
-  coeffs = np.polynomial.polynomial.polyfit(ModelConstants.T_IDXS, xyz, deg=degree)
+  coeffs = path_fit(degree) @ np.stack([x, y, z], axis=1)
   builder.xCoefficients = coeffs[:, 0].tolist()
   builder.yCoefficients = coeffs[:, 1].tolist()
   builder.zCoefficients = coeffs[:, 2].tolist()
@@ -56,7 +62,8 @@ def fill_lane_line_meta(builder, lane_lines, lane_line_probs):
   builder.rightY = lane_lines[2].y[0]
   builder.rightProb = lane_line_probs[2]
 
-def fill_driving_model_data(msg: capnp._DynamicStructBuilder, modelv2_send: capnp._DynamicStructBuilder) -> None:
+def fill_driving_model_data(msg: capnp._DynamicStructBuilder, modelv2_send: capnp._DynamicStructBuilder, plan: np.ndarray | None = None) -> None:
+  """plan: the one that modelv2_send was filled from, which is much faster than its lists. The numbers are the same."""
   msg.valid = modelv2_send.valid
   modelV2 = modelv2_send.modelV2
   driving_model_data = msg.drivingModelData
@@ -68,7 +75,8 @@ def fill_driving_model_data(msg: capnp._DynamicStructBuilder, modelv2_send: capn
   driving_model_data.meta.laneChangeState = modelV2.meta.laneChangeState
   driving_model_data.meta.laneChangeDirection = modelV2.meta.laneChangeDirection
   fill_lane_line_meta(driving_model_data.laneLineMeta, modelV2.laneLines, modelV2.laneLineProbs)
-  fill_xyz_poly(driving_model_data.path, ModelConstants.POLY_PATH_DEGREE, modelV2.position.x, modelV2.position.y, modelV2.position.z)
+  xyz = (modelV2.position.x, modelV2.position.y, modelV2.position.z) if plan is None else plan[0, :, Plan.POSITION].T.astype(np.float32).astype(np.float64)
+  fill_xyz_poly(driving_model_data.path, ModelConstants.POLY_PATH_DEGREE, *xyz)
 
 def fill_model_msg(msg: capnp._DynamicStructBuilder, net_output_data: dict[str, np.ndarray], action: log.ModelDataV2.Action,
                    publish_state: PublishState, vipc_frame_id: int, vipc_frame_id_extra: int,
@@ -104,8 +112,8 @@ def fill_model_msg(msg: capnp._DynamicStructBuilder, net_output_data: dict[str, 
   LINE_T_IDXS[0] = 0.0
   plan_x = net_output_data['plan'][0, :, Plan.POSITION][:, 0].tolist()
   Tmax = ModelConstants.T_IDXS[ModelConstants.IDX_N - 1]
+  tidx = 0  # X_IDXS only grows, so the element for one is never before the one for the last
   for xidx in range(1, ModelConstants.IDX_N):
-    tidx = 0
     # increment tidx until we find an element that's further away than the current xidx
     while tidx < ModelConstants.IDX_N - 1 and plan_x[tidx + 1] < ModelConstants.X_IDXS[xidx]:
       tidx += 1

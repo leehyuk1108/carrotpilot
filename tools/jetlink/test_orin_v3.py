@@ -255,6 +255,36 @@ def test_navigation_wire_map_replace_reuse_and_clear(spec):
     contracts.validate_model_spec(replace(spec, nbytes=1), orin_v3=True)
 
 
+@pytest.mark.parametrize('place', [0, 11, 12, 40000, -48, -47, -1])
+@pytest.mark.parametrize('value', [np.nan, np.inf, -np.inf])
+def test_nothing_else_than_numbers_goes_to_the_jetson(place, value):
+  """The daemon relies on this (checked), so that the whole map is looked at once."""
+  spec = NAV[0]
+  server = Jetson(spec)
+  client = orin.OrinClient(server)
+  client.spec, client.orin_v3 = spec, True
+  packed = np.zeros(spec.packed_nelem, np.float32)
+  client.infer(bytes(spec.warped_nbytes), packed)
+  packed[place] = value
+  with pytest.raises(LinkError):
+    client.infer_begin(bytes(spec.warped_nbytes), packed, 1)
+  for outside in (-1, 256):
+    packed[:] = 0
+    packed[12 + 40000] = outside
+    with pytest.raises(LinkError):
+      client.infer_begin(bytes(spec.warped_nbytes), packed, 1)
+  assert len(server.frames) == 1
+
+
+def test_a_reply_is_read_at_once_and_in_two_where_memory_is_short():
+  link = daemon.CarrotTransport.__new__(daemon.CarrotTransport)
+  daemon.CarrotTransport._prepare(link, '/nowhere', None)
+  replies = [P.HEADER_SIZE + P.INFER_RESP_SIZE + spec.output_nbytes - 65536 for spec in NAV]  # without the hidden state
+  assert 16 * 1024 < max(replies) < link._read_size == link.read_chunk == 32 * 1024
+  assert link._shrink('_read_size') and link._read_size == 16 * 1024  # what the kernel always finds
+  assert not link._shrink('_read_size') and link._read_size == 16 * 1024
+
+
 @pytest.mark.parametrize('spec', NAV)
 def test_hidden_state_stays_on_the_jetson(spec, monkeypatch):
   """64 KB less in every reply. The other outputs keep their places, and a log of the raw ones still gets them all."""
@@ -605,6 +635,97 @@ def test_daemon_to_modeld_over_local_socket(tmp_path, monkeypatch, fault):
     else:
       with pytest.raises(LinkError):
         task.result(timeout=2)
+
+
+@pytest.fixture
+def local_link(monkeypatch):
+  """jetlinkd as it serves modeld, with a Jetson that keeps what it gets."""
+  from openpilot.selfdrive.modeld.jetlink import link
+  stop = Event()
+  monkeypatch.setattr(daemon, 'host_attached', lambda: not stop.is_set())
+  monkeypatch.setattr(daemon, 'update_affinity', lambda: None)
+  monkeypatch.setattr(daemon, 'publish', lambda *a, **kw: None)
+  monkeypatch.setitem(sys.modules, 'openpilot.common.params', NS(Params=lambda: NS()))
+  logs = NS(event=lambda *a, **kw: None, warning=lambda *a: None, exception=lambda *a: None)
+  monkeypatch.setitem(sys.modules, 'openpilot.common.swaglog', NS(cloudlog=logs))
+  monkeypatch.setitem(sys.modules, 'openpilot.common.runtime_diagnostics', NS(RuntimeDiagnostics=lambda *a: NS(record=lambda **kw: None)))
+  spec = NAV[-1]
+  choices.schedule(spec.sha256)
+  server = Jetson(spec)
+  client = prepare(server)
+  with tempfile.TemporaryDirectory(dir='/tmp') as root, socket.socket(socket.AF_UNIX) as listener, ThreadPoolExecutor(1) as pool:
+    listener.settimeout(.05)
+    listener.bind(root + '/modeld')
+    listener.listen(1)
+    task = pool.submit(daemon._serve_local, listener, client, PEER, None, NS(sent=lambda _: None))
+    try:
+      yield NS(link=link, server=server, spec=spec, connect=lambda: link.Client(root + '/modeld', timeout=2))
+    finally:
+      stop.set()
+    task.result(timeout=2)
+
+
+@pytest.mark.parametrize('split', [True, False])
+def test_the_jetson_gets_the_same_with_the_map_apart(local_link, monkeypatch, split):
+  link, server, spec = local_link.link, local_link.server, local_link.spec
+  client, direct = local_link.connect(), Jetson(spec)
+  plain = orin.OrinClient(direct)
+  plain.spec, plain.orin_v3 = spec, True
+  assert client.split_map
+  client.split_map = split
+  sent, send_parts = [], link.send_parts
+  monkeypatch.setattr(link, 'send_parts', lambda sock, *parts, **kw: sent.append(sum(memoryview(p).nbytes for p in parts)) or send_parts(sock, *parts, **kw))
+  rng = np.random.default_rng(3)
+  packed = np.zeros(spec.packed_nelem, np.float32)
+  before = len(server.frames)
+  #        a map, the same, another, none, none, one again after a reset
+  changes = [1, 0, 1, 2, 0, 1, 0]
+  for frame, change in enumerate(changes, 1):
+    images = rng.integers(0, 256, spec.warped_shape, dtype=np.uint8)
+    packed[:12], packed[-47:] = rng.random(12), rng.random(47)
+    if change:
+      packed[12:-47] = rng.integers(0, 256, 65536) if change == 1 else 0
+    for reset in (False, True) if frame == 6 else (frame == 1,):
+      client.infer(images, packed, frame, reset=reset)
+      plain.want_hidden = False
+      plain.infer(images, packed, frame, reset=reset, want_state=frame % 20 == 0)
+      images[:] = 0  # modeld may use its own at once for something else
+  assert server.frames[before:] == direct.frames[-len(changes) - 1:]
+  if split:
+    assert sent == [link.REQUEST.size + spec.warped_nbytes + 59 * 4 + 65536 * new for new in (1, 0, 1, 1, 0, 1, 0, 0)]
+  else:
+    assert set(sent) == {link.REQUEST.size + spec.warped_nbytes + spec.packed_nbytes}
+  client.close()
+
+
+@pytest.mark.parametrize('flags,extra', [(8, 65536), (4, -4), (4 | 8, 0), (4, 0), (4 | 16, 0)])
+def test_a_wrong_request_ends_the_connection_and_not_jetlinkd(local_link, flags, extra):
+  """A map without the short form, a wrong size, no map yet, an unknown flag."""
+  link, spec = local_link.link, local_link.spec
+  client, before = local_link.connect(), len(local_link.server.frames)
+  size = spec.warped_nbytes + 59 * 4 + extra
+  link.send_parts(client.sock, link.REQUEST.pack(1, flags, 0), bytes(size))
+  client.deadline = time.monotonic() + 2
+  with pytest.raises(ConnectionError):
+    client.result(1)
+  assert len(local_link.server.frames) == before
+  client.close()
+  again = local_link.connect()  # and the next modeld is served
+  assert again.infer(np.ones(spec.warped_shape, np.uint8), np.zeros(spec.packed_nelem, np.float32), 1, True).size == spec.output_nelem
+  again.close()
+
+
+@pytest.mark.parametrize('place,value', [(12 + 40000, np.nan), (12, -1), (-48, 256), (0, np.inf), (-1, np.nan)])
+def test_modeld_hands_over_no_map_that_is_none(local_link, place, value):
+  client = local_link.connect()
+  images, packed = np.zeros(local_link.spec.warped_shape, np.uint8), np.zeros(local_link.spec.packed_nelem, np.float32)
+  client.infer(images, packed, 1, reset=True)
+  packed[place] = value
+  with pytest.raises(ValueError, match='invalid'):
+    client.submit(images, packed, 2)
+  packed[place] = 0
+  assert client.infer(images, packed, 2).size == local_link.spec.output_nelem  # nothing of it was sent
+  client.close()
 
 
 def test_live_switch_only_when_parked_and_disengaged(monkeypatch, tmp_path):

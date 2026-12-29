@@ -115,7 +115,8 @@ def test_joining_adapter_nav_clear_and_usb_fault_fallback(monkeypatch, tmp_path)
   class Warp:
     timings = (0, 0, 0)
 
-    def __call__(self, *args):
+    def __call__(self, bufs, transforms, meanwhile):
+      meanwhile()
       return np.zeros(SPEC.warped_shape, np.uint8)
 
   joining.warp = Warp()
@@ -158,7 +159,8 @@ def test_raw_prediction_is_copied_before_destructive_parser(monkeypatch):
   joining.packed, joining.views = buffers()
   class Warp:
     timings = (0, 0, 0)
-    def __call__(self, *args):
+    def __call__(self, bufs, transforms, meanwhile):
+      meanwhile()
       return np.zeros(SPEC.warped_shape, np.uint8)
   joining.warp = Warp()
   def parse(parser, spec, values):
