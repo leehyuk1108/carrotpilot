@@ -283,6 +283,7 @@ class TuringUsbDisplay:
         self._h264_chunk_gap_s = 0.0
         self._h264_sent_at: float | None = None
         self._h264_acked = False
+        self.h264_waiting: int | None = None     # frames in the panel, by its last answer to a chunk; 0 comes after 255
         self._brightness_waits = False
         # Keep sync + setting atomic with frame writes.
         self._usb_lock = threading.RLock()
@@ -304,6 +305,11 @@ class TuringUsbDisplay:
     def _profile_add(self, name: str, start_time: float) -> None:
         if self.profile_enabled:
             self._profile_samples.append((name, (time.perf_counter() - start_time) * 1000.0))
+
+    @property
+    def tells_what_waits(self) -> bool:
+        """The answers to the chunks say how many frames wait, and PanelClock's numbers are of this panel."""
+        return self.expected_product_id == 0x0092
 
     def _load_protocol_helpers(self) -> None:
         if not VENDOR_LIBRARY.exists():
@@ -992,7 +998,9 @@ class TuringUsbDisplay:
         for _ in range(attempts):
             try:
                 with usbgpu_bus_lock():
-                    self._ep_in.read(512, timeout_ms)
+                    answer = self._ep_in.read(512, timeout_ms)
+                if len(answer) > 8 and answer[0] == CMD_PLAY_H264_CHUNK:
+                    self.h264_waiting = answer[8]
             except Exception:
                 return
 

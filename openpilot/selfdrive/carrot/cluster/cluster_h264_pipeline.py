@@ -254,6 +254,49 @@ class SendBeat:
         return max(ready, beat + self.hold_s)
 
 
+class PanelClock:
+    """Times the frames by the refresh of the TURZX 9.2 itself, which each answer to a chunk tells of: how many wait there.
+
+    Told to show 30 a second it takes one every 33.42 ms by a timer of its own. Its glass is refreshed every 17.17 ms, as
+    it seems: told to show 60 or 100, it takes 58.25 a second. So 1.6 times a second a frame was there for one refresh
+    instead of two, however even they came. And 30.00 a second were sent: one more waited every 11 s, which is 1.7 s late
+    after ten minutes (measured 2026-12-30). Told to show 60 it takes one with each refresh. So each frame is sent once for every refresh that it is to be seen in, and the next one is
+    started so much later or earlier that the panel always has the same few left."""
+
+    SETTING_FPS = 60     # what the panel is told: from there on it takes one with every refresh, 58.25 a second
+    SPARE = 1.5          # that wait besides the frame just sent: it may come 25 ms late
+    SMOOTH = 15          # frames
+    PULL, MOST_PULL = 0.01, 0.02         # of the interval, for each one that waits too many
+    DRIFT, MOST_DRIFT = 0.00005, (-0.03, 0.25)       # the same that stays, a frame
+
+    def __init__(self, fps: float) -> None:
+        self.copies = max(1, round(self.SETTING_FPS / max(1.0, fps)))
+        self.waiting = self._wanted = self.copies + self.SPARE
+        self._drift = 0.03
+        self.interval_s = self._interval(0.0)
+
+    def _interval(self, pull: float) -> float:
+        return self.copies / self.SETTING_FPS * (1.0 + self._drift + pull)
+
+    @property
+    def refresh_hz(self) -> float:
+        return self.copies / self._interval(0.0)
+
+    def answered(self, waiting: int | None) -> int:
+        """How many waited, the last copy of a frame included, when that had come to the panel. Says how many more copies
+        of the next frame, which has just been sent once, are to go: one less while far too many wait, after it hung."""
+        more = self.copies - 1
+        if waiting is None:
+            return more
+        if waiting > self._wanted + self.copies:
+            waiting, more = self._wanted + self.copies, max(0, more - 1)
+        self.waiting += (waiting - self.waiting) / self.SMOOTH
+        over = self.waiting - self._wanted
+        self._drift = min(self.MOST_DRIFT[1], max(self.MOST_DRIFT[0], self._drift + self.DRIFT * over))
+        self.interval_s = self._interval(min(self.MOST_PULL, max(-self.MOST_PULL, self.PULL * over)))
+        return more
+
+
 def _h264_start_code_len(data: bytes, index: int) -> int:
     if index + 4 <= len(data) and data[index:index + 4] == b"\x00\x00\x00\x01":
         return 4
@@ -833,6 +876,7 @@ class H264UsbPipeline:
         debug: bool,
         diagnose_interval_s: float = 0.0,
         ffmpeg_nv12_probe: Callable[[int, int, int, int], bool] | None = None,
+        panel_clock: PanelClock | None = None,
     ) -> None:
         self.usb_display = usb_display
         self.width = int(width)
@@ -911,6 +955,7 @@ class H264UsbPipeline:
         self._sent_at: float | None = None
         self._next_beat: float | None = None
         self._send_beat = SendBeat()
+        self.panel_clock = panel_clock      # needs a gop of 1: a frame that is sent again must stand by itself
         self._longest_gap_s = 0.0
         self._debug_dropped_access_units = 0
         self._debug_dropped_chunks = 0
@@ -2325,8 +2370,7 @@ class H264UsbPipeline:
                     self._record_h264_unit(self.backend_name, chunk, chunks)
                     if chunk.startswith(H264_START_CODES):
                         self._wait_for_beat()
-                    for packet_chunk in chunks:
-                        self._send_h264_chunk(packet_chunk, chunk_size, source=self.backend_name)
+                    self._send_frame(chunks, chunk_size)
                     self.usb_display.h264_frame_sent()
         except BaseException as exc:
             with self._condition:
@@ -2338,6 +2382,16 @@ class H264UsbPipeline:
                         flush=True,
                     )
                 self._condition.notify_all()
+
+    def _send_frame(self, chunks: list[bytes], chunk_size: int) -> None:
+        self._send_chunks(chunks, chunk_size)
+        if self.panel_clock is not None:     # What is read before a write are the answers to the frame before.
+            for _ in range(self.panel_clock.answered(self.usb_display.h264_waiting)):
+                self._send_chunks(chunks, chunk_size)
+
+    def _send_chunks(self, chunks: list[bytes], chunk_size: int) -> None:
+        for packet_chunk in chunks:
+            self._send_h264_chunk(packet_chunk, chunk_size, source=self.backend_name)
 
     @staticmethod
     def _widen_pipe(fd: int) -> int:

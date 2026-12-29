@@ -10,6 +10,7 @@ class S3WifiDisplay(TuringUsbDisplay):
     # The bridge expires idle TCP clients after two seconds. Graphics/font
     # initialization can exceed that, so connect only once the renderer is ready.
     open_after_renderer = True
+    tells_what_waits = False     # to the bridge, not to the one that sends the frames
 
     def __init__(self, config: dict, **kwargs):
         super().__init__(**kwargs)

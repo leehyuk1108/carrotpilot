@@ -76,6 +76,7 @@ from cluster_h264_pipeline import (
     DEFAULT_H264_SLICE_MAX_BYTES,
     H264UsbPipeline,
     NATIVE_RATE_CONTROLS,
+    PanelClock,
 )
 from cluster_live import OpenpilotLiveSource
 from cluster_models import RouteOverlay, SimulatorInput
@@ -1043,6 +1044,7 @@ def run_demo(
         initial_usb_brightness = 0
         print("cluster HUD woken offroad for a screen: panel fades in", flush=True)
     usb_camera_brightness = cluster_camera_brightness()
+    panel_clock: PanelClock | None = None
     if output_mode in ("usb", "both"):
         usb_display = create_display(
             brightness=initial_usb_brightness,
@@ -1063,6 +1065,11 @@ def run_demo(
         # mandatory sync transaction immediately after USB initialization.
         usb_display.set_orientation(active_orientation)
         usb_display.set_profile_enabled(profile_render)
+        # The comma's own encoder is left as it was: it has frames that need the one before, and sends 10 a second.
+        if (usb_codec == "h264" and usb_h264_backend == "ffmpeg" and usb_h264_gop == 1 and not usb_h264_wait_ack
+                and usb_display.tells_what_waits):
+            panel_clock = PanelClock(resolved_h264_encoder_fps(target_fps, usb_h264_fps))
+            usb_display.display_fps = PanelClock.SETTING_FPS
         if not getattr(usb_display, "open_after_renderer", False):
             profile_stage = time.perf_counter()
             try:
@@ -1408,6 +1415,7 @@ def run_demo(
                 ffmpeg_nv12_probe=(
                     renderer.nv12_pack_available if h264_portrait_upload and not usb_h264_test_pattern else None
                 ),
+                panel_clock=panel_clock,
             )
             profile_stage = time.perf_counter()
             h264_pipeline.start()
@@ -1685,7 +1693,7 @@ def run_demo(
                     renderer.set_target_fps(max(0, int(round(target_fps))))
                     fps_text = "uncapped" if target_fps == 0 else f"{target_fps:.1f} Hz"
                     print(f"USB display FPS updated: {fps_text}", flush=True)
-                    if usb_display is not None and usb_display_fps_auto:
+                    if usb_display is not None and usb_display_fps_auto and panel_clock is None:
                         next_display_fps = int(target_fps)
                         if usb_display.set_display_fps(next_display_fps):
                             print(f"TURZX display FPS updated: {next_display_fps}", flush=True)
@@ -2218,7 +2226,7 @@ def run_demo(
                                 not native_frame_handled
                                 and h264_pipeline.backend_name != "native"
                                 # A slower display would show the picture and its lines a whole frame later than they may be.
-                                and 0.0 < frame_interval <= 0.051
+                                and 0.0 < frame_interval <= 0.055
                                 and renderer.late_nv12_readback_available()
                             ):
                                 try:
@@ -2328,6 +2336,8 @@ def run_demo(
             report_frames += 1
             profile.add_elapsed("main.frame_active", frame_start_time)
 
+            if panel_clock is not None:
+                frame_interval = panel_clock.interval_s
             if frame_interval > 0.0:
                 now = time.perf_counter()
                 frame_deadline = next_frame_due(frame_deadline, frame_start_time, now, frame_interval)
@@ -2369,6 +2379,7 @@ def run_demo(
                     f"view_yaw={state.surround_yaw_deg:+.0f} "
                     f"frame_max={longest_frame * 1000.0:.0f}ms "
                     f"{f'sent_max={h264_pipeline.take_longest_gap_ms():.0f}ms ' if h264_pipeline is not None else ''}"
+                    f"{f'panel={panel_clock.refresh_hz:.2f}Hz/{panel_clock.waiting:.1f} ' if panel_clock is not None else ''}"
                     f"{source_status}"
                 )
                 report_frames, longest_frame = 0, 0.0
