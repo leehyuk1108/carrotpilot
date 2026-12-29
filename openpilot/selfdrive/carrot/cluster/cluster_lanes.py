@@ -32,7 +32,6 @@ MAX_DISTANCE_M = 1000                 # TMAP shows its own from here on at most
 BLUE = (20, 112, 255)                 # deeper than our own way (cluster_road.WAYS): where to go
 TINTS = {"pink": (236, 72, 140), "green": (22, 160, 92)}      # as they are painted on the road
 FADE_S = 0.35
-PLACE_S = 0.12                        # time constant: the row goes over when we get into the next lane
 HOLD_S = 1.0                          # so long the light stays where it lies on the road while our lane is not known
 
 
@@ -151,23 +150,13 @@ class LaneRow:
 
   def __init__(self) -> None:
     self.known: NaviLanes | None = None
-    self.alpha = self.unknown = 0.0
-    self.place = self.sure = 0.0          # which lane our car is in, 0 the leftmost, and how much that is known
+    self.alpha = 0.0
 
-  def update(self, known: NaviLanes | None, index: int, count: int, dt: float) -> bool:
+  def update(self, known: NaviLanes | None, dt: float) -> bool:
     same = known is not None and self.known is not None and (known.lanes, known.color) == (self.known.lanes, self.known.color)
     self.alpha = approach(self.alpha, float(same), dt, FADE_S)
     if self.alpha <= 0.0 and not same:
-      self.known, self.sure = known, 0.0
-    own = our_lane(self.known, index, count) if self.known is not None and count > 0 else 0
-    if own:
-      self.unknown = 0.0
-      self.place = own - 1.0 if self.sure <= 0.0 else self.place + (own - 1.0 - self.place) * ease(dt, PLACE_S)
-      if self.alpha <= 0.0:
-        self.sure = 1.0                   # it comes where it belongs
-    else:
-      self.unknown += dt
-    self.sure = approach(self.sure, float(self.unknown <= HOLD_S and self.sure > 0.0 or own > 0), dt, FADE_S)
+      self.known = known
     return self.known is not None and self.alpha > 0.0
 
 

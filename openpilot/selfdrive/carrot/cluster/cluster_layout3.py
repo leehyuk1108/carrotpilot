@@ -12,8 +12,8 @@ Top right, one status row: fuel ring, outside temperature, 12-hour clock. Under 
 phone's music (cover, title, artist). While navigating, a dark pill with the coming turn (TMAP's icon, distance, road,
 maneuver, progress; the turn after it on its right) fades in at the top centre, another card with the arrival and the
 route's traffic bar at the bottom centre. The road and vehicles stay in place as the cards fade. The pill is that of
-mode 4, over the camera's picture; beside a drawn road the turn stands bare at its upper right (TURN_X), so that nothing
-covers the road.
+mode 4, over the camera's picture; with a drawn road the turn stands bare on the right under the status row (TURN_X), so that
+nothing covers the road, and the music under it makes room (or the map of mode 5 does).
 While openpilot steers, the steering wheel beside the set speed is green, white while it could and grey while not; the set
 speed is green while engaged. A blind spot lights an orange "horizon" wash on its side, and the
 turn signal (or a lane change) an "ambient" curtain along the top half on its side, white. Signalling into an
@@ -179,23 +179,30 @@ NEXT_TAB_W, NEXT_TAB_H, NEXT_TAB_R = 214.0, 50.0, 16.0   # the part showing unde
 NEXT_TURN_ICON = 34.0
 NEXT_TURN_LABEL_SIZE, NEXT_TURN_SIZE, NEXT_TURN_UNIT_SIZE = 20.0, 30.0, 19.0
 
-# Beside a drawn road (modes 3 and 5) the same without a card, right of the road's far end and left of the status row (user,
-# 2026-12-29: every card looked put on top of the screen): the icon and the distance, under them the road, or the maneuver
-# where it has no name, and the turn after it.
-TURN_X, TURN_RIGHT = 1196.0, 1448.0
-TURN_CY, TURN_ROAD_CY = 38.0, 88.0
-TURN_ICON, TURN_VALUE_SIZE, TURN_UNIT_SIZE, TURN_ROAD_SIZE = 62.0, 50.0, 23.0, 25.0
+# Over a drawn road (modes 3 and 5) the same without a card (user, 2026-12-29: every card looked put on top of the screen), in the
+# column on the right, between the status row and the map or the music: the icon, beside it the distance and the turn after it,
+# under those the road, or the maneuver where it has no name (panel px).
+TURN_X, TURN_RIGHT = 1470.0, DESIGN_W - 90.0
+TURN_ICON, TURN_ICON_CY, TURN_TEXT_X = 70.0, 127.0, TURN_X + 82.0
+TURN_CY, TURN_ROAD_CY = 114.0, 157.0
+TURN_VALUE_SIZE, TURN_UNIT_SIZE, TURN_ROAD_SIZE = 56.0, 24.0, 26.0
 TURN_ROAD: Color = (255, 255, 255, 215)
 TURN_NEXT_ICON, TURN_NEXT_LABEL_SIZE, TURN_NEXT_SIZE, TURN_NEXT_UNIT_SIZE = 26.0, 19.0, 26.0, 17.0
-TURN_BOTTOM = TURN_ROAD_CY + 14.0
-TURN_LIFT, TURN_ROAD_LIFT = 15.0, 22.0      # over the right window's picture
+TURN_NEXT_CY, TURN_NEXT_GAP = 119.0, 12.0
+TURN_BOTTOM = 172.0
+# While the right window's picture or the sport screen's time is in that column: left of the longest status row, over that picture,
+# without the turn after it
+ASIDE_X, ASIDE_RIGHT = 1196.0, 1390.0
+ASIDE_CY, ASIDE_ROAD_CY = 32.0, 75.0
+ASIDE_ICON, ASIDE_VALUE_SIZE, ASIDE_UNIT_SIZE, ASIDE_ROAD_SIZE = 62.0, 50.0, 23.0, 25.0
 
-# The lanes at the next lane guidance point, over the road's far end between the turn arrows: the arrows painted on each, ours
-# always over our car, those to be in white over their color (panel px)
-LANES_CY, LANES_SIZE = 64.0, 46.0
-LANES_PITCH, LANES_PITCH_MIN = 52.0, 20.0
-LANES_SIDE, LANES_SIDE_MAX = 160.0, 222.0   # they reach so far to a side: up to the lamps, very many of them to the turn
-LANES_BAR_CY, LANES_BAR_W, LANES_BAR_H = 94.0, 28.0, 4.0
+# The lanes at the next lane guidance point, in the middle over the road's far end between the turn arrows: the arrows painted on
+# each, those to be in white on a box of their color (panel px)
+LANES_CY, LANES_SIZE = 48.0, 46.0
+LANES_PITCH, LANES_PITCH_MIN = 60.0, 20.0
+LANES_SIDE = 148.0                          # they reach so far to each side, up to the lamps; very many of them farther
+LANES_BOX_W, LANES_BOX_H, LANES_BOX_R = 0.92, 1.32, 0.26   # the box: of the pitch, and of the arrow's size
+LANES_BOTTOM = LANES_CY + LANES_SIZE * LANES_BOX_H * 0.5
 LANES_ATLAS, LANES_CELL = Path(__file__).resolve().parent / "assets" / "lane_arrows.png", 72.0 / 64.0      # its cells have a margin
 LANES_OTHER, LANES_LEADS = 84, 150          # alpha: arrows the route does not take, and those it could but not best
 
@@ -267,6 +274,13 @@ MUSIC_CY = (CLOCK_CY + STATUS_SIZE * 0.5 + DESIGN_H) * 0.5
 COVER_Y = MUSIC_CY - MUSIC_H * 0.5
 TITLE_CY = COVER_Y + COVER + 14.0 + TITLE_SIZE * 1.15 * 0.5
 ARTIST_CY = COVER_Y + COVER + 14.0 + TITLE_SIZE * 1.15 + 6.0 + ARTIST_SIZE * 1.15 * 0.5
+MUSIC_TURN_Y, MUSIC_TURN_SCALE = 194.0, 0.88     # under a turn that stands bare: the cover's top on the panel, and how large it all is
+
+
+def music_place(beside: float = 0.0) -> tuple[float, float]:
+  """(the cover's top on the panel, how large the cover and the texts are)"""
+  k = smoothstep(beside)
+  return CONTENT_Y + COVER_Y + (MUSIC_TURN_Y - CONTENT_Y - COVER_Y) * k, 1.0 + (MUSIC_TURN_SCALE - 1.0) * k
 
 BSD_W = 320.0
 CURTAIN_H = 80.0
@@ -562,7 +576,7 @@ def shift_light(rpm: float | None, t: float) -> tuple[Color | None, ...]:
 # spacing unless the animated pill needs more room.
 ARROW_GREEN: Color = (48, 209, 88, 255)     # #30D158
 ARROW_DX = 270.0
-ARROW_DX_TURN = 186.0                       # between the row of lanes and a turn that stands bare at TURN_X
+ARROW_DX_TURN = 190.0                       # between the row of lanes and a turn at ASIDE_X
 ARROW_CY = TBT_Y + TBT_H * 0.5
 ARROW_GAP = 34.0
 ARROW_W, ARROW_H = 56.0, 48.0
@@ -575,29 +589,30 @@ def arrow_cx(side: str, turn_width: float = 0.0, beside: float = 0.0) -> float:
   return DESIGN_W * 0.5 + (-dx if side == "left" else dx)
 
 
-def lanes_place(count: int, own: float, sure: float) -> tuple[float, float]:
-  """(x of the first lane's middle, from one to the next), ours (own, 0: the first) over our car as far as it is known (sure: 0..1)."""
-  last = count - 1.0
-  middle = last * 0.5 + (own - last * 0.5) * smoothstep(sure)
-  pitch = max(LANES_PITCH_MIN, min(LANES_PITCH, LANES_SIDE / (max(middle, last - middle) + 0.5)))
-  room = LANES_SIDE_MAX / pitch - 0.5
-  middle = min(room, max(last - room, middle)) if last <= 2.0 * room else last * 0.5
-  return DESIGN_W * 0.5 - pitch * middle, pitch
+def arrow_cy(beside: float = 0.0) -> float:
+  """Design y; in line with the row of lanes while the turn stands bare."""
+  return ARROW_CY + (LANES_CY - CONTENT_Y - ARROW_CY) * smoothstep(beside)
+
+
+def lanes_place(count: int) -> tuple[float, float, float]:
+  """(x of the first lane's middle, from one to the next, how large an arrow is)"""
+  pitch = max(LANES_PITCH_MIN, min(LANES_PITCH, 2.0 * LANES_SIDE / count))
+  return DESIGN_W * 0.5 - pitch * (count - 1) * 0.5, pitch, min(LANES_SIZE, pitch * 0.95)
 
 
 def alert_top(width: float, nav: float, has_next: bool, beside: float = 0.0) -> float:
   """Reserve the lamp row for wide banners throughout their 10 px entrance, including between flashes. nav: how much of the
-  turn pill shows, beside: of the turn that stands bare beside the road."""
+  turn pill shows, beside: of the turn that stands bare, with the row of lanes in the middle."""
   top = ALERT_Y + alert_nav_shift(has_next) * smoothstep(nav)
   if width * 0.5 + 12.0 > ARROW_DX - ARROW_W * 0.5:
     top = max(top, CONTENT_Y + ARROW_CY + ARROW_H * 0.5 + 18.0)
-  return top + max(0.0, CONTENT_Y + TURN_BOTTOM + 18.0 - top) * smoothstep(beside)
+  return top + max(0.0, LANES_BOTTOM + 18.0 - top) * smoothstep(beside)
 
 
 def arrow_shape(side: str, turn_width: float = 0.0, beside: float = 0.0) -> tuple[list[tuple[float, float]], tuple[float, float, float, float]]:
   """Fallback when the symbol is unavailable. The shaft overlaps the head to avoid a seam."""
   sign = -1.0 if side == "left" else 1.0
-  cx, cy = arrow_cx(side, turn_width, beside), ARROW_CY
+  cx, cy = arrow_cx(side, turn_width, beside), arrow_cy(beside)
   tip = cx + sign * ARROW_W * 0.5
   back = tip - sign * ARROW_HEAD_W
   head = [(tip, cy), (back, cy - ARROW_H * 0.5), (back, cy + ARROW_H * 0.5)]
@@ -608,9 +623,9 @@ def arrow_shape(side: str, turn_width: float = 0.0, beside: float = 0.0) -> tupl
 
 def shift_cy(nav: float, has_next: bool, beside: float = 0.0) -> float:
   """The light's centre line, design px: the clock's row, sliding under the turn pill (or its tab) with nav, and under the
-  row of lanes with a turn beside the road."""
+  row of lanes with a turn that stands bare."""
   under = TBT_Y + TBT_H + (NEXT_TAB_H if has_next else 0.0) + SHIFT_NAV_GAP + SHIFT_H * 0.5
-  lanes = TBT_Y + TBT_H + SHIFT_NAV_GAP + SHIFT_H * 0.5
+  lanes = LANES_BOTTOM - CONTENT_Y + SHIFT_NAV_GAP + SHIFT_H * 0.5
   return SHIFT_CY + (under - SHIFT_CY) * smoothstep(nav) + (lanes - SHIFT_CY) * smoothstep(beside)
 
 

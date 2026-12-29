@@ -801,9 +801,8 @@ def test_layout3_draws_the_shift_light_from_the_engine_rpm(renderer_class):
 
 
 @pytest.mark.skipif(os.environ.get("CLUSTER_RENDER_TESTS") != "1", reason="needs a GL window; set CLUSTER_RENDER_TESTS=1")
-def test_layout3_alert_keeps_its_gap_under_the_turn_pill_and_hides_the_shift_light(renderer_class):
-  """The banner is placed in panel px, the pill in design px shifted by CONTENT_Y: measured on the frame, a clear 10 px
-  gap stays above the banner (it was 1 px before 2026-12-12). The shift light, which shares that spot, hides while a
+def test_layout3_alert_keeps_its_gap_under_the_lanes_and_hides_the_shift_light(renderer_class):
+  """Measured on the frame, a clear gap stays between the row of lanes and the banner. The shift light, which shares that spot, hides while a
   banner shows (stacked on it, it read as part of the banner: user, 2026-12-12)."""
   import io
   from PIL import Image
@@ -833,19 +832,18 @@ def test_layout3_alert_keeps_its_gap_under_the_turn_pill_and_hides_the_shift_lig
     return y - upper_bottom
 
   def lit(image):
-    blocks = L3.shift_blocks(L3.shift_cy(1.0, False))
+    blocks = L3.shift_blocks(L3.shift_cy(0.0, False, 1.0))
     return [any(sum(abs(a - b) for a, b in zip(image.getpixel((int(x + w * 0.5), int(y + h * 0.5 + L3.CONTENT_Y))),
                                                colour[:3], strict=True)) < 40 for colour in (L3.SHIFT_ORANGE, L3.SHIFT_RED))
             for x, y, w, h in blocks]
 
   try:
     renderer.open(hidden=True)
-    pill_bottom = L3.TBT_Y + L3.TBT_H + L3.CONTENT_Y
-    assert gap_above_banner(frame(700.0), pill_bottom) >= 8.0
-    assert all(lit(frame(5200.0, with_alert=False))), "the light shows under the pill without a banner"
+    assert gap_above_banner(frame(700.0), L3.LANES_BOTTOM) >= 8.0
+    assert all(lit(frame(5200.0, with_alert=False))), "the light shows under the lanes without a banner"
     with_banner = frame(5200.0)
     assert not any(lit(with_banner)), "hidden while the banner shows"
-    assert gap_above_banner(with_banner, pill_bottom) >= 8.0, "the banner stays in its place"
+    assert gap_above_banner(with_banner, L3.LANES_BOTTOM) >= 8.0, "the banner stays in its place"
     assert renderer._ambient_step_errors_logged == set()
   finally:
     renderer.close()
@@ -936,13 +934,15 @@ def test_layout3_draws_every_section(renderer_class):
       assert Image.open(io.BytesIO(png)).convert("RGB").crop(car_box).tobytes() == car_pixels
     image = Image.open(io.BytesIO(renderer.render_to_png_bytes(replace(quiet, route_guidance=guide)))).convert("RGB")
     assert renderer._ambient_step_errors_logged == set()
-    x, cy = int(L3.TURN_X), int(L3.TURN_CY + L3.CONTENT_Y)
-    assert ink((x, cy - 28, x + int(L3.TURN_ICON), cy + 28)) > 100, "the turn icon beside the road's far end"
-    assert ink((x + 76, cy - 22, x + 190, cy + 22)) > 120, "the distance"
-    under = int(L3.TURN_ROAD_CY + L3.CONTENT_Y)
-    assert ink((x, under - 14, x + 100, under + 14)) > 60, "the road under it"
-    assert ink((int(L3.TURN_RIGHT) - 90, under - 14, int(L3.TURN_RIGHT), under + 14)) > 40, "and the turn after it"
-    assert image.getpixel((x + 40, cy + 36)) == bg, "no card under them"
+    x, cy, text = int(L3.TURN_X), int(L3.TURN_ICON_CY), int(L3.TURN_TEXT_X)
+    assert ink((x, cy - 32, x + int(L3.TURN_ICON), cy + 32)) > 100, "the turn icon under the status row"
+    assert ink((text, int(L3.TURN_CY) - 22, text + 110, int(L3.TURN_CY) + 22)) > 120, "the distance"
+    under, after = int(L3.TURN_ROAD_CY), int(L3.TURN_NEXT_CY)
+    assert ink((text, under - 12, text + 100, under + 14)) > 60, "the road under it"
+    assert ink((int(L3.TURN_RIGHT) - 90, after - 12, int(L3.TURN_RIGHT), after + 14)) > 40, "and the turn after it"
+    assert image.getpixel((x + 40, cy + 42)) == bg, "no card under them"
+    assert ink((1180, 0, 1390, 90)) == 0, "nothing left of the status row"
+    assert ink((1500, int(L3.TURN_BOTTOM) + 2, 1800, int(L3.MUSIC_TURN_Y) - 2)) == 0, "the music is clear of it"
     # the arrival card at the bottom centre: its text, and the traffic bar with green, orange and red sections
     route_x0 = int(L3.ROUTE_CX - L3.ROUTE_W * 0.5)
     text_cy = int(L3.ROUTE_TEXT_CY + L3.CONTENT_Y)
@@ -953,7 +953,7 @@ def test_layout3_draws_every_section(renderer_class):
     assert any(p[0] > 200 and p[1] < 110 for p in row), "a jammed (red) stretch"
     assert any(p[0] > 200 and 120 < p[1] < 200 and p[2] < 100 for p in row), "a slow (orange) stretch"
     assert ink(car_box) > 300, "the ego car stays above the arrival card"
-    assert ink((1560, 140, 1740, 320)) > 300, "the music cover stays"
+    assert ink((1575, 200, 1725, 340)) > 300, "the music cover stays, under the turn"
 
     def frame(kind, limit=None):
       sign = replace(state, safety_sign_type=kind, safety_sign_distance_m=300, safety_sign_limit_kph=limit,
@@ -1036,7 +1036,7 @@ def test_layout3_draws_a_lit_turn_arrow_in_green_and_nothing_while_dark(renderer
   renderer._l2_now = lambda: clock[0]
 
   def green(img, side, beside=0.0):
-    cx, cy = L3.arrow_cx(side, 0.0, beside), L3.ARROW_CY
+    cx, cy = L3.arrow_cx(side, 0.0, beside), L3.arrow_cy(beside)
     x = int(cx - L3.ARROW_W / 2)
     y = int(L3.CONTENT_Y + cy - L3.ARROW_H / 2)
     box = img[y:y + int(L3.ARROW_H), x:x + int(L3.ARROW_W)]
@@ -1372,15 +1372,19 @@ def test_the_driving_layout_is_drawn_once_under_a_settled_welcome(monkeypatch):
 
 
 
-def test_a_bare_turn_leaves_room_between_the_lanes_and_the_status_row():
-  assert L3.arrow_cx("right", 0.0, 1.0) + L3.ARROW_W * 0.5 < L3.TURN_X and L3.TURN_RIGHT < L3.DESIGN_W - 460.0
-  for count in range(2, 10):
-    for own in range(count):
-      x0, pitch = L3.lanes_place(count, own, 1.0)
-      assert x0 + pitch * own == pytest.approx(L3.DESIGN_W * 0.5), "the arrow of our lane is over our car"
-      assert L3.LANES_PITCH_MIN <= pitch <= L3.LANES_PITCH
-  x0, pitch = L3.lanes_place(5, 0.0, 0.0)
-  assert x0 + pitch * 2 == pytest.approx(L3.DESIGN_W * 0.5), "in the middle while ours is not known"
+def test_a_bare_turn_leaves_room_for_the_lanes_the_lamps_and_the_music():
+  lamp = L3.arrow_cx("right", 0.0, 1.0)
+  assert lamp + L3.ARROW_W * 0.5 < L3.ASIDE_X and L3.arrow_cy(1.0) + L3.CONTENT_Y == L3.LANES_CY and L3.arrow_cy() == L3.ARROW_CY
+  for count in range(1, 15):
+    x0, pitch, size = L3.lanes_place(count)
+    last = x0 + pitch * (count - 1)
+    assert (x0 + last) * 0.5 == pytest.approx(L3.DESIGN_W * 0.5), "always in the middle"
+    assert last + pitch * 0.5 < lamp - L3.ARROW_W * 0.5 and size < pitch, "up to the lamps, apart from each other"
+  for beside in (0.0, 1.0):
+    top, k = L3.music_place(beside)
+    assert top + L3.MUSIC_H * k < L3.PANEL_H - 10.0
+  assert L3.music_place()[0] == L3.CONTENT_Y + L3.COVER_Y and L3.music_place(1.0)[0] > L3.TURN_BOTTOM
+  assert L3.alert_top(L3.ALERT_MIN_W, 0.0, False, 1.0) - 10.0 > L3.LANES_BOTTOM
 
 
 @pytest.mark.skipif(os.environ.get("CLUSTER_RENDER_TESTS") != "1", reason="needs a GL window; set CLUSTER_RENDER_TESTS=1")
@@ -1410,9 +1414,9 @@ def test_layout3_draws_the_lanes_to_be_in_and_our_way_driven_by_hand(renderer_cl
     assert renderer._ambient_step_errors_logged == set()
   finally:
     renderer.close()
-  x0, pitch = L3.lanes_place(3, 0.0, 0.0)
-  bars = [lanes[int(L3.LANES_BAR_CY), int(x0 + pitch * i)] for i in range(3)]
-  assert bars[2][0] > 200 and bars[2][1] < 110 and max(bars[0]) < 60 and max(bars[1]) < 60
+  x0, pitch, _size = L3.lanes_place(3)
+  boxes = [lanes[int(L3.LANES_BOTTOM) - 4, int(x0 + pitch * i)] for i in range(3)]
+  assert boxes[2][0] > 200 and boxes[2][1] < 110 and max(boxes[0]) < 60 and max(boxes[1]) < 60
   top = slice(int(L3.LANES_CY - 24), int(L3.LANES_CY + 22)), slice(int(x0 - 20), int(x0 + pitch * 2 + 26))
   assert (lanes[top].min(axis=-1) > 200).sum() > 60 and bare[top].max() < 60
   way = bare[230:290, 950:970].reshape(-1, 3)

@@ -100,21 +100,19 @@ def test_the_light_stays_on_its_lane_while_we_go_over_to_another():
 
 def test_the_row_of_arrows_comes_and_goes_with_its_lanes():
   row = N.LaneRow()
-  assert not row.update(None, 2, 4, 0.05)
-  row.update(TURN, 2, 4, 0.05)
+  assert not row.update(None, 0.05)
+  row.update(TURN, 0.05)
   for _ in range(20):
-    assert row.update(TURN, 2, 4, 0.05)
-  assert row.alpha == 1.0 and row.sure == 1.0 and row.place == pytest.approx(1.0)
-  row.update(TURN, 3, 4, 0.05)
-  assert 1.0 < row.place < 2.0
+    assert row.update(TURN, 0.05)
+  assert row.alpha == 1.0
   other = NaviLanes((L, F), 200)
-  row.update(other, 1, 2, 0.05)
+  row.update(other, 0.05)
   assert row.known is TURN and row.alpha < 1.0, "those before go first"
   for _ in range(20):
-    row.update(other, 1, 2, 0.05)
-  assert row.known is other and row.alpha == 1.0 and row.place == pytest.approx(0.0)
+    row.update(other, 0.05)
+  assert row.known is other and row.alpha == 1.0
   for _ in range(20):
-    row.update(None, 1, 2, 0.05)
+    row.update(None, 0.05)
   assert row.alpha == 0.0
 
 

@@ -681,6 +681,15 @@ def test_the_tiles_around_the_car_stay_wherever_it_was_last_told_to_be():
     assert all(map(road_map.known, around)) and len(road_map.tiles) <= MAP.MAX_TILES
 
 
+def test_the_map_is_lower_under_a_turn_that_stands_bare():
+  import cluster_ar_draw as D
+  ahead, right = np.linspace(-30.0, 480.0, 100), np.zeros(100)
+  high, low = (D.on_map(ahead, right, share) for share in (0.0, 1.0))
+  assert low[0][low[2] > 0.02][:, 1].min() > D.L3.TURN_BOTTOM > high[0][high[2] > 0.5][:, 1].min()
+  assert D.on_map(np.array([270.0]), np.zeros(1), 1.0)[2][0] > 0.6, "a turn 270 m ahead is on it"
+  assert D.on_map(np.zeros(1), np.zeros(1), 1.0)[0][0] == pytest.approx((D.MAP_CX, D.MAP_CY)), "the car stays"
+
+
 @RENDER
 def test_the_map_leaves_the_row_over_it_clear(screen):
   state = base_state(speed_kph=50.0, ar=seen(1), route_guidance=GUIDING)

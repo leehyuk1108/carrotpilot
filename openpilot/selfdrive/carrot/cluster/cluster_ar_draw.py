@@ -40,6 +40,8 @@ TOLD_S = 1.0             # what the car does is taken from mode 5's words for no
 GUIDED_S, THERE_S = 3.0, 2.0       # the map does not go for less than this without guidance, or without a known place
 TURN_FROM_M = 120.0      # the arrows at a turn
 MAP_CX, MAP_CY = 1650.0, 340.0     # the car on the map
+MAP_RISE, MAP_TOP, MAP_FADE = (345.0, 225.0), (78.0, 178.0), (40.0, 24.0)   # how high it goes, where it begins and is all there:
+                                                                            # alone, and under a turn that stands bare
 MAP_EYE_M = 170.0                  # the map is seen from this far behind the car
 MAP_ROAD = (206, 216, 232)
 MAP_ROUTE = (92, 170, 255)
@@ -435,16 +437,18 @@ def turn_arrows(c: Canvas, view: View, road: ArRoad, distance: float, right: boo
     c.grid(points, rgba((120, 190, 255), np.stack([ramp * lit * alpha] * 3)))
 
 
-def on_map(ahead: np.ndarray, right: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-  """Panel points of places on the leaning map, how large things are there (1 at the car) and how much of them is seen."""
+def on_map(ahead: np.ndarray, right: np.ndarray, low: float = 0.0) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+  """Panel points of places on the leaning map, how large things are there (1 at the car) and how much of them is seen.
+  low: 1 under a turn that stands bare."""
+  rise, top, fade = (a + (b - a) * low for a, b in (MAP_RISE, MAP_TOP, MAP_FADE))
   size = MAP_EYE_M / np.maximum(MAP_EYE_M + ahead, 20.0)
-  x, y = MAP_CX + right * size * 1.35, MAP_CY - (1.0 - size) * 345.0
-  seen = ((1.0 - smoothstep((ahead - 230.0) / 260.0)) * smoothstep((y - 78.0) / 40.0) * smoothstep((ahead + 34.0) / 30.0)
+  x, y = MAP_CX + right * size * 1.35, MAP_CY - (1.0 - size) * rise
+  seen = ((1.0 - smoothstep((ahead - 230.0) / 260.0)) * smoothstep((y - top) / fade) * smoothstep((ahead + 34.0) / 30.0)
           * (1.0 - smoothstep((np.abs(x - MAP_CX) - 130.0) / 115.0)))
   return np.stack([x, y], axis=1), size, seen
 
 
-def map_roads(c: Canvas, car: MAP.CarOnMap, roads: MAP.Roads) -> None:
+def map_roads(c: Canvas, car: MAP.CarOnMap, roads: MAP.Roads, low: float = 0.0) -> None:
   if not len(roads.first):
     return
   ahead, right = car.flat(roads.places)
@@ -455,11 +459,11 @@ def map_roads(c: Canvas, car: MAP.CarOnMap, roads: MAP.Roads) -> None:
   roads = MAP.part_of(roads, first)
   first = roads.first
   ahead, right = car.flat(roads.places)
-  points, size, seen = on_map(ahead, right)
+  points, size, seen = on_map(ahead, right, low)
   # the road's own right-hand side as it looks there, a metre of it
   s, k = math.sin(car.heading), math.cos(car.heading)
   nx, ny = roads.normals.T
-  side = on_map(ahead + nx * s - ny * k, right + nx * k + ny * s)[0] - points
+  side = on_map(ahead + nx * s - ny * k, right + nx * k + ny * s, low)[0] - points
   side /= np.maximum(np.hypot(side[:, 0], side[:, 1]), 1e-6)[:, None]
   half = roads.widths * np.clip(size * 1.25, 0.35, 2.0) * 0.5
   across = np.stack([-half - 1.0, -half, half, half + 1.0], axis=1)
@@ -471,11 +475,11 @@ def map_roads(c: Canvas, car: MAP.CarOnMap, roads: MAP.Roads) -> None:
   c.strips(grid, paint, first)
 
 
-def map_route(c: Canvas, car: MAP.CarOnMap, route: np.ndarray) -> None:
+def map_route(c: Canvas, car: MAP.CarOnMap, route: np.ndarray, low: float = 0.0) -> None:
   line = MAP.route_ahead(car, route)
   if line is None:
     return
-  points, size, seen = on_map(line[:, 0], line[:, 1])
+  points, size, seen = on_map(line[:, 0], line[:, 1], low)
   if (last := int(np.count_nonzero(np.cumsum(seen <= 0.0) == 0))) >= 2:
     size = np.clip(size, 0.3, 2.0)[:last]
     c.stroke(points[:last], 11.0 * size, rgba(MAP_ROUTE, seen[:last]), glow=9.0 * size, glow_alpha=0.28)
@@ -849,6 +853,7 @@ class ArDrawMixin:
     if alpha <= 0.0:
       return
     ar, dark = self.__dict__["_ar"], L3.BG[:3]
+    low = 1.0 - float(smoothstep(ar.dark))          # mode 4 has its turn at the top centre
     canvas = ar.canvas
     canvas.at(alpha)
     if ar.dark > 0.0:
@@ -856,29 +861,28 @@ class ArDrawMixin:
       canvas.glow(MAP_CX, MAP_CY - 50.0, 430.0, 340.0, [(0.0, (*dark, 225)), (0.5, (*dark, 190)), (1.0, (*dark, 0))])
       canvas.at(alpha)
     if ar.ground is not None:
-      map_roads(canvas, ar.car, ar.near.find(ar.car, ar.ground.roads))
-    map_route(canvas, ar.car, ar.route)
+      map_roads(canvas, ar.car, ar.near.find(ar.car, ar.ground.roads), low)
+    map_route(canvas, ar.car, ar.route, low)
     canvas.glow(MAP_CX, MAP_CY, 40.0, 29.0, [(0.0, (*MAP_ROUTE, 120)), (1.0, (*MAP_ROUTE, 0))])
     canvas.add(map_car())
 
-  def _ar_music(self, state, view, song, small: float) -> None:
-    """The song on its way from its own place to one line under the map (small 1)."""
+  def _ar_music(self, state, view, song, small: float, top: float, scale: float) -> None:
+    """The song on its way from its own place (L3.music_place) to one line under the map (small 1)."""
     title, artist = song
     cx, k = L3.MUSIC_CX, float(small)
 
     def between(a, b):
       return a + (b - a) * k
-    top = L3.CONTENT_Y
     title_w, artist_w = (self._l3_measure(text, size, weight)[0]
                          for text, size, weight in ((title, MUSIC_TITLE, "semibold"), (artist, MUSIC_ARTIST, "regular")))
     text_w = min(MUSIC_TEXT_W, max(title_w, artist_w))
     left = cx - (MUSIC_COVER + MUSIC_GAP + text_w) * 0.5
-    size = between(L3.COVER, MUSIC_COVER)
-    x, y = between(cx - L3.COVER * 0.5, left), between(L3.COVER_Y + top, MUSIC_Y)
+    size = between(L3.COVER * scale, MUSIC_COVER)
+    x, y = between(cx - L3.COVER * scale * 0.5, left), between(top, MUSIC_Y)
     self._ar_cover(state, x, y, size, 1.0 - k)
     for text, weight, color, big, line, end, cy, end_cy in (
-        (title, "semibold", L3.WHITE, L3.TITLE_SIZE, title_w, MUSIC_TITLE, L3.TITLE_CY + top, MUSIC_Y + 13.0),
-        (artist, "regular", L3.TEXT_MUTED, L3.ARTIST_SIZE, artist_w, MUSIC_ARTIST, L3.ARTIST_CY + top, MUSIC_Y + 37.0)):
+        (title, "semibold", L3.WHITE, L3.TITLE_SIZE * scale, title_w, MUSIC_TITLE, top + (L3.TITLE_CY - L3.COVER_Y) * scale, MUSIC_Y + 13.0),
+        (artist, "regular", L3.TEXT_MUTED, L3.ARTIST_SIZE * scale, artist_w, MUSIC_ARTIST, top + (L3.ARTIST_CY - L3.COVER_Y) * scale, MUSIC_Y + 37.0)):
       box = between(L3.MUSIC_W, MUSIC_TEXT_W)
       now = between(big, end)
       wide = min(box, line * now / end)
