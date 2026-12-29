@@ -20,7 +20,7 @@ export const TRAVERSE_LIVE_SUPPORTED_SOURCES = Object.freeze(["live"]);
 export const TRAVERSE_LIVE_BUNDLE_ID = "drive.traverse-live";
 export const TRAVERSE_LIVE_MODELS_URL = "/assets/traverse_live/models_kenney.json";
 // Workers pin older copies with their own ?v=. This version includes the route's traffic (carrotMan routeTraffic*).
-export const TRAVERSE_LIVE_DECODER_URL = "/js/realtime/raw_capnp.js?v=traverse-live-7";
+export const TRAVERSE_LIVE_DECODER_URL = "/js/realtime/raw_capnp.js?v=traverse-live-8";
 export const TRAVERSE_LIVE_START_BUTTON_ID = "btnStartTraverseLive";
 export const TRAVERSE_PRETTY_BUNDLE_ID = "drive.traverse-pretty";
 export const TRAVERSE_FFSD3D_BUNDLE_ID = "drive.traverse-ffsd3d";

@@ -3435,7 +3435,7 @@ class RouteLogParser:
 
     def _update_lane_styles_from_car_state(self, car_state: Any) -> None:
         markings = safe_get(car_state, "stockLaneMarkings")
-        if bool(safe_get(markings, "supported", False)):
+        if bool(safe_get(markings, "supported", False)) or bool(safe_get(markings, "displayOnly", False)):
             # The car's own camera classifies our two lines (Traverse 0x352, stock_lane_markings.py): 1 solid,
             # 0 dashed, -1 not classified, drawn dashed as Navdy does; the model's line and probability stay. Such a
             # car leaves leftLaneLine / rightLaneLine at 0 (12/14: 0 in every frame), which drew both lines dashed.

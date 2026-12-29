@@ -306,6 +306,9 @@ struct CarState {
     rightCurvatureValid @7 :Bool;
     leftCurvatureMonoTime @8 :UInt64;   # that line's newest camera frame in the publisher's boot clock (0: none);
     rightCurvatureMonoTime @9 :UInt64;  # a reader checks the age again when it uses the value
+    # left and right are for the screens only (Elantra AD camera): supported stays false and sampleMonoTime 0, so that no
+    # lane change is decided by them
+    displayOnly @10 :Bool;
   }
 
   outsideAirTemp @106 :OutsideAirTemp; # display-only ECM outside air temperature (the value the cluster shows)

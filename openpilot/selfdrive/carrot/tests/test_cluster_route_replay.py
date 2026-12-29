@@ -516,6 +516,11 @@ def test_lane_styles_come_from_the_cars_own_camera_when_it_has_one():
   parser._update_lane_styles_from_car_state(traverse)
   assert (parser.left_lane_style, parser.right_lane_style) == ("dashed", "solid"), "not classified: dashed, as Navdy"
   assert parser.left_lane_prob == prob, "the model's line stays"
+  # the Elantra AD's camera, whose lines are for the screens only
+  elantra = SimpleNamespace(leftLaneLine=0, rightLaneLine=0,
+                            stockLaneMarkings=SimpleNamespace(supported=False, displayOnly=True, left=1, right=0))
+  parser._update_lane_styles_from_car_state(elantra)
+  assert (parser.left_lane_style, parser.right_lane_style) == ("solid", "dashed")
   # a car without the camera's classification keeps the codes it publishes
   hyundai = SimpleNamespace(leftLaneLine=11, rightLaneLine=20, stockLaneMarkings=SimpleNamespace(supported=False))
   parser._update_lane_styles_from_car_state(hyundai)

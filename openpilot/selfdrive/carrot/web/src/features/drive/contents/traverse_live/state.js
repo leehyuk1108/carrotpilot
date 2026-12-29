@@ -95,7 +95,7 @@ export class LiveState {
       sa: Number.isFinite(Number(c.steeringAngleDeg)) ? Number(c.steeringAngleDeg) : 0,
       gas: !!c.gasPressed, steerPressed: !!c.steeringPressed, standstill: !!c.standstill,
       // stock camera own-lane markings as card publishes them for Navdy: [left, right], -1 unknown / 0 dashed / 1 solid
-      slm: c.stockLaneMarkings?.supported ? [c.stockLaneMarkings.left, c.stockLaneMarkings.right] : null,
+      slm: c.stockLaneMarkings?.supported || c.stockLaneMarkings?.displayOnly ? [c.stockLaneMarkings.left, c.stockLaneMarkings.right] : null,
       // pretty mode: the cluster speed and the car's own follow-gap setting (1..4, 0 unknown)
       vc: Number.isFinite(Number(c.vEgoCluster)) && Number(c.vEgoCluster) > 0 ? Number(c.vEgoCluster) : null,
       gap: Number(c.pcmCruiseGap) >= 1 && Number(c.pcmCruiseGap) <= 4 ? Number(c.pcmCruiseGap) : 0,
@@ -105,6 +105,8 @@ export class LiveState {
       hz: !!c.hazardLights,
       canReady: c.canValid !== false && !c.canTimeout,
       brakeLamp: c.brakeLightsValid ? !!c.brakeLights : null,
+      // our lamps as the external HUD has them: 0 off, 1 tail lamps, 2 low beam, 3 high beam, null where card does not know them
+      lamps: c.exteriorLamps?.valid ? (c.exteriorLamps.highBeam ? 3 : c.exteriorLamps.lowBeam ? 2 : c.exteriorLamps.parkingLights ? 1 : 0) : null,
     };
     this.rx.raw = t;
   }

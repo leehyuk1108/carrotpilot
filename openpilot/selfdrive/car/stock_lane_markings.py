@@ -1,4 +1,4 @@
-"""Receive-only Traverse stock camera lane classification."""
+"""Receive-only stock camera lane classification: the Traverse's, and the Elantra AD's for the screens only."""
 
 import math
 import time
@@ -91,6 +91,54 @@ class TraverseStockLaneMarkings:
     if self.sample_ns > 0 and 0 <= age <= STOCK_LANE_MAX_AGE_NS:
       return max(0, publisher_now_ns - age)
     return 0
+
+
+# Hyundai Elantra AD (HYUNDAI_ELANTRA) stock front camera, its own bus 1, 25 Hz: 0x766 our left line, 0x768 our right one.
+# bits0-3 the kind of line, bits4-5 how sure it is (3 best), bits6-18 how far to our right it is (signed, 0.0025 m).
+# From 2026-12-24/29 logs: 1 is solid and 3 dashed in 25 of 27 pictures looked at (one wrong, one not to be told), 0 is no
+# line, 2 and 6 the road's edge, 4 and 5 not known; the place agrees with the model's line to 0.1 m in 90% of the frames.
+ELANTRA_LANE_BUS = 1
+ELANTRA_LANE_ADDRESSES = (0x766, 0x768)
+ELANTRA_LANE_KINDS = {1: 1, 3: 0}
+ELANTRA_LANE_SURE = 3
+ELANTRA_LANE_FRAMES = 5       # a line is what it was until 0.2 s say otherwise
+
+
+def decode_elantra_lane(data: bytes) -> int | None:
+  """1 solid, 0 dashed, -1 anything else or not sure."""
+  if len(data) != 8:
+    return None
+  return ELANTRA_LANE_KINDS.get(data[0] & 0x0F, -1) if data[0] >> 4 & 3 == ELANTRA_LANE_SURE else -1
+
+
+class ElantraStockLaneMarkings:
+  """For the screens only: published without `supported`, so that no lane change is decided by it."""
+  def __init__(self):
+    self.codes = list(UNKNOWN_LANES)
+    self.sample_ns = [-1, -1]
+    self.new = [(-1, 0), (-1, 0)]      # per line: another code than its own, and for how many frames now
+
+  def update(self, can_packets, now_ns: int) -> tuple[int, int] | None:
+    """(left, right), None while the camera is silent (a car without it)."""
+    for sample_ns, frames in can_packets:
+      if not 0 <= now_ns - sample_ns <= STOCK_LANE_MAX_AGE_NS:
+        continue
+      for address, data, bus in frames:
+        if bus != ELANTRA_LANE_BUS or address not in ELANTRA_LANE_ADDRESSES:
+          continue
+        i, code = ELANTRA_LANE_ADDRESSES.index(address), decode_elantra_lane(data)
+        if code is None or sample_ns < self.sample_ns[i]:
+          continue
+        self.sample_ns[i] = sample_ns
+        count = 0 if code == self.codes[i] else self.new[i][1] + 1 if code == self.new[i][0] else 1
+        self.new[i] = code, count
+        if count >= ELANTRA_LANE_FRAMES:
+          self.codes[i], self.new[i] = code, (code, 0)
+    fresh = [0 <= now_ns - at <= STOCK_LANE_MAX_AGE_NS for at in self.sample_ns]
+    for i in (0, 1):
+      if not fresh[i]:
+        self.codes[i], self.new[i] = -1, (-1, 0)
+    return (self.codes[0], self.codes[1]) if any(fresh) else None
 
 
 def stock_lane_codes(car_state) -> tuple[int, int] | None:

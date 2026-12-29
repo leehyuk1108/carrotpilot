@@ -410,7 +410,7 @@ const TRAFFIC_BASE64 = "AAAAADUAAAAAAAAAAgABAAEAAAAAAAAAaQAAAAAAAAAAAAAAEgARAAAA
 const decode = (base64) => globalThis.CarrotRawCapnp.decodeHudEvent("carrotMan", Uint8Array.from(Buffer.from(base64, "base64")));
 
 test("the route's traffic comes with carrotMan as it is, and is left out when it does not hold together", () => {
-  assert.match(TRAVERSE_LIVE_DECODER_URL, /traverse-live-7$/, "the decoder's address changes with its table");
+  assert.match(TRAVERSE_LIVE_DECODER_URL, /traverse-live-8$/, "the decoder's address changes with its table");
   const cm = decode(TRAFFIC_BASE64);
   assert.equal(cm.routeTrafficTotalMeters, 12000);
   assert.deepEqual(cm.routeTrafficSegments, [{ endM: 3000, status: "G" }, { endM: 6000, status: "O" }, { endM: 7500, status: "R" }, { endM: 12000, status: "U" }]);

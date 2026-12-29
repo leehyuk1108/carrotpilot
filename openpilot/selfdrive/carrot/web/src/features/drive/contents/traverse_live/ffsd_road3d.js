@@ -466,7 +466,8 @@ export class Road3d {
     for (const [i, wheel] of E.wheels.entries()) wheel.visible = i < (own?.wheels.length || 0);
     if (!mesh) return;
     const s = view.signals, l = own ? lampLevels(state, s, TAIL_LEVEL[state.model]) : { left: 0.45, right: 0.45, stop: 0, tail: 0.45 };
-    if (!own) { l.left = Math.max(l.left, (s?.left.lit || 0) * (s?.left.show || 0)); l.right = Math.max(l.right, (s?.right.lit || 0) * (s?.right.show || 0)); }
+    if (!own && state) Object.assign(l, lampLevels(state, s));
+    else if (!own) { l.left = Math.max(l.left, (s?.left.lit || 0) * (s?.left.show || 0)); l.right = Math.max(l.right, (s?.right.lit || 0) * (s?.right.show || 0)); }
     body.geometry = mesh.geometry;
     this.stand(body.matrixWorld, mesh, 0, forward, 0, size, false);
     if (own) {

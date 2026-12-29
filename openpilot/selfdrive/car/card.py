@@ -30,7 +30,7 @@ from openpilot.selfdrive.car.controls_swap_bridge import ControlsSwapBridge, ina
 from openpilot.selfdrive.car.cruise import ALWAYS_LATERAL_PARAM, VCruiseCarrot
 from openpilot.selfdrive.car.car_specific import MockCarState
 from openpilot.selfdrive.car.openpilot_toggle import CruiseMainOpenpilotToggle
-from openpilot.selfdrive.car.stock_lane_markings import TraverseStockLaneMarkings, UNKNOWN_LANES, lane_boottime_ns
+from openpilot.selfdrive.car.stock_lane_markings import ElantraStockLaneMarkings, TraverseStockLaneMarkings, UNKNOWN_LANES, lane_boottime_ns
 from openpilot.selfdrive.car.outside_air_temp import ElantraOutsideAirTemp, TraverseOutsideAirTemp
 from openpilot.selfdrive.car.ambient_light import TraverseAmbientLight, TraverseCameraLights
 from openpilot.selfdrive.car.lane_context import TraverseLaneContext, clear_lane_context, fill_lane_context
@@ -39,6 +39,7 @@ from openpilot.selfdrive.car.vehicle_care import RPM_KEY, ElantraVehicleCare, Ma
 from openpilot.selfdrive.car.blindspot_approach import TraverseBlindspotApproach, fill_blindspot_approach
 from openpilot.selfdrive.car.auto_hold_session import AutoHoldSessionTracker, fill_auto_hold_session
 from openpilot.selfdrive.car.hazard_lights import TraverseHazardLights
+from openpilot.selfdrive.car.elantra_lamps import ElantraLamps
 from openpilot.selfdrive.car.transmission_gear import fill_transmission_gear, gm_transmission_gear, hyundai_transmission_gear
 from openpilot.selfdrive.controls.lib.lateral_readiness import LateralStartupGate
 from openpilot.selfdrive.carrot.xiaoge.xiaoge_vision import (
@@ -211,6 +212,7 @@ class Car:
     self.can_parser_result = None  # None: also clears what a card before this one left
     self.xiaoge_vision_result: XiaogeVisionResult | None = None
     self.stock_lane_markings = TraverseStockLaneMarkings() if self.CP.carFingerprint == GM_CAR.CHEVROLET_TRAVERSE else None
+    self.display_lane_markings = ElantraStockLaneMarkings() if self.CP.carFingerprint == HYUNDAI_CAR.HYUNDAI_ELANTRA else None
     self.outside_air_temp = TraverseOutsideAirTemp() if self.CP.carFingerprint in \
       (GM_CAR.CHEVROLET_TRAVERSE, GM_CAR.CHEVROLET_MALIBU_ASCM) else \
       ElantraOutsideAirTemp() if self.CP.carFingerprint == HYUNDAI_CAR.HYUNDAI_ELANTRA else None
@@ -226,7 +228,9 @@ class Car:
     self.auto_hold_session = AutoHoldSessionTracker() if self.CP.carFingerprint == GM_CAR.CHEVROLET_TRAVERSE else None
     # Every GM: the four-byte 0x140 (Traverse, Bolt) carries the hazard switch and lamps; any other length (Malibu's three
     # bytes, unchecked eight-byte ones) is ignored, so the lamps stay unknown there (hazard_lights.FRAME_LEN).
-    self.hazard_lights = TraverseHazardLights() if self.CP.brand == 'gm' else None
+    # The Elantra AD has them in other frames (elantra_lamps.py).
+    self.hazard_lights = TraverseHazardLights() if self.CP.brand == 'gm' else \
+      ElantraLamps() if self.CP.carFingerprint == HYUNDAI_CAR.HYUNDAI_ELANTRA else None
     self.lane_context = TraverseLaneContext() if self.CP.carFingerprint == GM_CAR.CHEVROLET_TRAVERSE else None
     self.xiaoge_blindspot_sources = (False, False, False, False)
     self.xiaoge_blindspot_sources_published = None
@@ -307,6 +311,17 @@ class Car:
       left_ns, right_ns = self.stock_lane_markings.curvature_publisher_ns(input_ns, publisher_ns)
       stock.leftCurvatureMonoTime = left_ns if stock.leftCurvatureValid else 0
       stock.rightCurvatureMonoTime = right_ns if stock.rightCurvatureValid else 0
+    if self.display_lane_markings is not None:
+      try:
+        codes = self.display_lane_markings.update(can_list, can_list[-1][0] if REPLAY and can_list else lane_boottime_ns())
+        stock = CS.stockLaneMarkings
+        stock.displayOnly = codes is not None and CS.canValid and not CS.canTimeout
+        stock.left, stock.right = codes if stock.displayOnly else UNKNOWN_LANES
+      except Exception:
+        # Display-only field: never let it stop card. Log once, then stop decoding.
+        cloudlog.exception("display lane markings decode failed; disabled for this card run")
+        self.display_lane_markings = None
+        CS.stockLaneMarkings.displayOnly = False
     if self.outside_air_temp is not None:
       oat_now_ns = can_list[-1][0] if REPLAY and can_list else lane_boottime_ns()
       celsius = self.outside_air_temp.update(can_list, oat_now_ns)

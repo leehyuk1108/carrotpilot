@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { egoModel, egoState, lampLevels } from "../src/features/drive/contents/traverse_live/pretty_ego.js";
-import { LiveState } from "../src/features/drive/contents/traverse_live/state.js";
+import { LiveState, laneTypes } from "../src/features/drive/contents/traverse_live/state.js";
+import "../js/realtime/raw_capnp.js";
 
 function sample(flags, turn = 0, car = {}, bus = 0) {
   const st = new LiveState();
@@ -57,4 +58,29 @@ test("stale data, bus echoes and invalid CAN cannot keep lamps on", () => {
   }
   st.onCarState({ canValid: true, brakeLightsValid: true, brakeLights: true }, 14);
   assert.deepEqual(lampLevels(egoState(st, 14)), { left: 1, right: 1, stop: 1, tail: 0, reverse: 0 });
+});
+
+// cereal.Event(carState) from pycapnp with an Elantra AD's lamps and lines: brakeLights, tail lamps and low beam on, the
+// stock camera's lines for the screens only (stockLaneMarkings.displayOnly, not supported): left solid, right dashed
+const ELANTRA_BASE64 = "AAAAADsAAAAAAAAAAgABAAAAAAAAAAAAFQAAAAAAAAAAAAAAHAAVAAAAoEEAAAAAEAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACgAAAAFAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAAAAEAAAAAAAAAAAAAAAAAAAAAAAAABwAAAAAAAAAIAP7///8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
+test("an Elantra's lamps and lines come from what card reads of them", () => {
+  const car = globalThis.CarrotRawCapnp.decodeHudEvent("carState", Uint8Array.from(Buffer.from(ELANTRA_BASE64, "base64")));
+  assert.deepEqual(car.exteriorLamps, { valid: true, parkingLights: true, lowBeam: true, highBeam: false });
+  assert.deepEqual([car.stockLaneMarkings.supported, car.stockLaneMarkings.displayOnly], [false, true]);
+  const st = new LiveState();
+  st.egoModel = egoModel("HYUNDAI_ELANTRA");
+  st.onCarState(car, 10);
+  assert.deepEqual(laneTypes(st, 10), [0, 1, 2, 0]);
+  const state = egoState(st, 10);
+  assert.deepEqual([state.model, state.lamps, state.brake, state.hazard], ["generic", 2, true, false]);
+  assert.deepEqual(lampLevels(state), { left: 1, right: 1, stop: 1, tail: 0.38, reverse: 0 });
+  for (const [lamps, level] of [[{}, 0], [{ parkingLights: true }, 1], [{ parkingLights: true, lowBeam: true, highBeam: true }, 3]]) {
+    st.onCarState({ canValid: true, brakeLightsValid: true, exteriorLamps: { valid: true, ...lamps } }, 11);
+    assert.deepEqual([egoState(st, 11).lamps, egoState(st, 11).brake], [level, false]);
+  }
+  assert.equal(egoState(st, 13), null, "nothing is known of it when the car falls silent");
+  st.onCarState({ canValid: true, exteriorLamps: { valid: false } }, 14);
+  assert.equal(egoState(st, 14), null, "nor of a car whose lamps card does not know");
+  assert.equal(st.cs.slm, null);
 });

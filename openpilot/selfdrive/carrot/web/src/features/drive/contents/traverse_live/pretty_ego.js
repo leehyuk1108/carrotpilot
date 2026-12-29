@@ -10,7 +10,11 @@ export function egoModel(name) {
 
 export function egoState(st, t) {
   const cs = st.cs, model = st.egoModel;
-  if (!model || model === 'generic') return null;
+  if (!model) return null;
+  if (model === 'generic') {      // any other car, where card knows its lamps (carState.exteriorLamps: an Elantra AD)
+    if (cs.lamps == null || cs.canReady === false || t - st.rx.raw >= 1.5) return null;
+    return { model, brake: !!(cs.brakeLamp ?? cs.brake), lamps: cs.lamps, reverse: cs.gear === 'R', hazard: !!cs.hz, left: !!cs.lb, right: !!cs.rb };
+  }
   if (t - st.rx.raw >= 1.5 || cs.canReady === false) {
     return { model, brake: false, lamps: 0, reverse: false, hazard: false, left: false, right: false };
   }

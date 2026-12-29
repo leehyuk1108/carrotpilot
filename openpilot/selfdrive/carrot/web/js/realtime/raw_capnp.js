@@ -66,6 +66,7 @@ carrotRawCapnpGlobal.CarrotRawCapnp = (() => {
           offset: 11,
           schema: { fields: {
             supported: { kind: "bool", offset: 0 },
+            displayOnly: { kind: "bool", offset: 3 },      // the Elantra AD's camera: for the screens, never for a lane change
             left: { kind: "int16", offset: 1, xorDefault: -1 },
             right: { kind: "int16", offset: 2, xorDefault: -1 },
             sampleMonoTime: { kind: "uint64", offset: 1 },
@@ -95,6 +96,15 @@ carrotRawCapnpGlobal.CarrotRawCapnp = (() => {
         // Traverse hazard switch (display only, card from BCM 0x140): @112 bool bit 1360 (pycapnp on car.capnp @ e63a6860)
         hazardLights: { kind: "bool", offset: 1360 },
         brakeLightsValid: { kind: "bool", offset: 1361 },
+        // our own lamps as card reads them (@117 = pointer slot 18, pycapnp on car.capnp @ 4721777b)
+        exteriorLamps: {
+          kind: "struct",
+          offset: 18,
+          schema: { fields: {
+            valid: { kind: "bool", offset: 0 }, parkingLights: { kind: "bool", offset: 1 },
+            lowBeam: { kind: "bool", offset: 2 }, highBeam: { kind: "bool", offset: 3 },
+          } },
+        },
         leftBlindspot: { kind: "bool", offset: 352 },
         rightBlindspot: { kind: "bool", offset: 353 },
         steerFaultTemporary: { kind: "bool", offset: 354 },
