@@ -138,16 +138,16 @@ class Warp:
       dump_oob({'identity': (width, height, self.size, SPEC.sha256), 'warp': self.run_warp, 'cached': cached}, output)
       files.append(output.getvalue())
     self.run_warp = None
-    for data in files:
+    for cached, data in zip((True, False), files, strict=True):
       gc.collect()
       restored = Warp(width, height, data)
-      right = True
+      right = (restored.images is not None) == cached  # or the cache was not looked at, and a drive might get it after all
       for pair, images in zip(frames(), expected, strict=True):
         if restored.images is not None:
           restored.images.view.sum()  # the cache holds the pair before
         try:
           actual = restored._read(restored.run_warp(**restored.inputs, **pair))
-        except RuntimeError:
+        except (OSError, RuntimeError):
           right = False
           break
         right = right and actual.shape == images.shape and actual.dtype == images.dtype and np.array_equal(actual, images)
@@ -389,9 +389,9 @@ class JoiningModel:
       return self._run_beside(bufs, transforms, inputs, prepare_only)
     if self.client is not None:
       try:
-        self.frame = (self.frame + 1) & 0xFFFFFFFF
         started = time.monotonic()
         images = self._images(bufs, transforms, inputs)
+        self.frame = (self.frame + 1) & 0xFFFFFFFF
         self._prepare_noo(bufs)
         warped = time.monotonic()
         if self.parallax is not None and self.parallax.wanted:
@@ -483,14 +483,23 @@ class JoiningModel:
   def _images(self, bufs, transforms, inputs):
     """The camera images for the external model, and the rest of what it gets in self.views. The first ones decide whether the next
     drive may have this warp too."""
+    refused = []
+
+    def fill():
+      try:
+        fill_inputs(self.views, inputs, self.prev_desire)
+      except Exception as exc:  # says nothing about the warp
+        refused.append(exc)
     try:
-      images = self.warp(bufs, transforms, lambda: fill_inputs(self.views, inputs, self.prev_desire))
+      images = self.warp(bufs, transforms, fill)
     except Exception:
       if self.warp_kept is not None:
         self.warp = self.warp_kept = None  # its file stays aside: build a new one
       raise
     self._set_warp_aside(False)
     self.warp_kept = None
+    if refused:
+      raise refused[0]
     return images
 
   def _joined(self):
@@ -560,8 +569,8 @@ class JoiningModel:
         if self.waiting is not None or prepare_only:
           self._new_history()
         if self.waiting is None:
-          self.frame = (self.frame + 1) & 0xFFFFFFFF
           images = self._images(bufs, transforms, inputs)
+          self.frame = (self.frame + 1) & 0xFFFFFFFF
           self._prepare_noo(bufs)
           self.client.submit(images, self.packed, self.frame, self.reset, source_sof=self.source_sof,
                              within=max(started + SEND_TIME - time.monotonic(), MIN_SEND_TIME))

@@ -232,8 +232,14 @@ def test_the_cache_is_told_before_each_read(monkeypatch):
   assert model.CachedImages.of(warp) is images and len(gpu.memory) == 1  # the same warp once more
 
 
-@pytest.mark.parametrize('stale,broken,kept', [(False, False, b'cached'), (True, False, b'plain'), (False, True, None)])
-def test_a_comma_whose_cache_shows_old_images_reads_without_it(monkeypatch, tmp_path, stale, broken, kept):
+@pytest.mark.parametrize('cache,broken,kept', [
+  ('works', False, b'cached'),
+  ('is stale', False, b'plain'),
+  ('is not there', False, b'plain'),  # just now, for want of memory: a drive might get it, and nobody had looked at it
+  ('is refused', False, b'plain'),
+  ('works', True, None),
+])
+def test_a_comma_whose_cache_is_not_known_to_be_right_reads_without_it(monkeypatch, tmp_path, cache, broken, kept):
   tinygrad = pytest.importorskip('tinygrad')
   monkeypatch.setattr(tinygrad, 'Tensor', lambda values, device: NS(realize=lambda: values))
   monkeypatch.setattr('openpilot.selfdrive.modeld.helpers.dump_oob', lambda value, output: output.write(b'cached' if value['cached'] else b'plain'))
@@ -243,13 +249,15 @@ def test_a_comma_whose_cache_shows_old_images_reads_without_it(monkeypatch, tmp_
 
     def __init__(self, width, height, data):
       self.cached, self.before = data == b'cached', np.zeros(4, np.uint8)
-      self.images = NS(view=self.before) if self.cached else None
+      self.images = NS(view=self.before) if self.cached and cache != 'is not there' else None
 
     def run_warp(self, frame, big_frame):
       return frame[:4] + broken
 
     def _read(self, result):
-      shown, self.before = (self.before if stale and self.cached else result), result
+      if self.cached and cache == 'is refused':
+        raise OSError('ioctl')
+      shown, self.before = (self.before if cache == 'is stale' and self.cached else result), result
       return shown
 
   warp = model.Warp.__new__(model.Warp)
@@ -262,3 +270,20 @@ def test_a_comma_whose_cache_shows_old_images_reads_without_it(monkeypatch, tmp_
   else:
     warp.save_prepared(tmp_path / 'warp', 8, 8)
     assert (tmp_path / 'warp').read_bytes() == kept
+
+
+@pytest.mark.parametrize('refused', [False, True])
+def test_inputs_that_are_refused_say_nothing_against_the_warp(refused):
+  joining = model.JoiningModel.__new__(model.JoiningModel)
+  joining.views, joining.prev_desire = {name: np.zeros(8, np.float32) for name in ('desire', 'traffic_convention', 'action_t')}, np.zeros(8)
+  joining.warp = warp = lambda bufs, transforms, meanwhile: meanwhile() or 'images'
+  joining.warp_kept, aside = 'key', []
+  joining._set_warp_aside = aside.append
+  inputs = {'desire_pulse': np.zeros(8), 'traffic_convention': 1, 'action_t': 2}
+  if refused:
+    del inputs['action_t']
+    with pytest.raises(KeyError):
+      joining._images({}, {}, inputs)
+  else:
+    assert joining._images({}, {}, inputs) == 'images' and (joining.views['action_t'] == 2).all()
+  assert joining.warp is warp and joining.warp_kept is None and aside == [False]  # it has worked: the next start may have it

@@ -822,6 +822,8 @@ NANO_SUPER = ((0, '15W'), (1, '25W'), (2, 'MAXN_SUPER'), (3, '7W'))
   (NANO_SUPER, '0001', 918000000, True, None),     # its owner wants it so
   (((0, 'MAXN'), (1, '10W'), (2, '15W')), '0002', 612000000, False, '-m 0'),   # an Orin NX before "Super"
   (((0, 'MAXN_SUPER'), (1, '10W'), (4, '40W')), '0004', 1020000000, False, '-m 0'),
+  (((0, 'MAXN_SUPER'), (1, 'MAXN'), (2, '15W')), '0002', 612000000, False, '-m 0'),  # whichever comes first
+  (((0, 'MAXN'), (1, 'MAXN_SUPER'), (2, '15W')), '0002', 612000000, False, '-m 1'),
   (((0, '15W'), (1, '7W')), '0001', 612000000, False, None),  # an Orin Nano before "Super" has no such mode
 ])
 def test_the_jetson_is_put_in_its_fastest_mode(tmp_path, modes, now, limit, keep, asked):

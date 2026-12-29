@@ -340,7 +340,7 @@ class CommandReader:
     version = self._version()
     if version is None or version == self.done:  # as nearly always: modeld asks with every picture, and read three files each time (0.3 ms)
       return None
-    payload = read_json(self.path, {})
+    payload = read_json(self.path)  # None as well when it could not be read just now: it is not done with then
     if not isinstance(payload, dict):
       return None
     messages = payload.get('events', [payload])

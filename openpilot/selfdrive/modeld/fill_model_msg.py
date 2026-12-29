@@ -47,7 +47,7 @@ def fill_xyvat(builder, t, x, y, v, a, x_std=None, y_std=None, v_std=None, a_std
 @cache
 def path_fit(degree):
   """The least squares fit is linear, and T_IDXS never change: it is solved once, not for .6 ms with every picture. This times the points is
-  polyfit(T_IDXS, points, degree)."""
+  polyfit(T_IDXS, points, degree) but for the last bit or two of a float32."""
   return np.polynomial.polynomial.polyfit(ModelConstants.T_IDXS, np.eye(ModelConstants.IDX_N), deg=degree)
 
 def fill_xyz_poly(builder, degree, x, y, z):
@@ -63,7 +63,7 @@ def fill_lane_line_meta(builder, lane_lines, lane_line_probs):
   builder.rightProb = lane_line_probs[2]
 
 def fill_driving_model_data(msg: capnp._DynamicStructBuilder, modelv2_send: capnp._DynamicStructBuilder, plan: np.ndarray | None = None) -> None:
-  """plan: the one that modelv2_send was filled from, which is much faster than its lists. The numbers are the same."""
+  """plan: the one that modelv2_send was filled from, which is much faster than its lists."""
   msg.valid = modelv2_send.valid
   modelV2 = modelv2_send.modelV2
   driving_model_data = msg.drivingModelData

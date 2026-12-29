@@ -375,3 +375,21 @@ def test_a_journal_without_anything_new_is_not_opened_again(tmp_path, monkeypatc
   writer.send('AA:BB:CC:DD:EE:FF', 'laneRight', now)
   now += .05
   assert poll() == 'laneRight' and opened == ['lane.json', 'learn.json', 'cancelled.json']
+
+
+@pytest.mark.parametrize('broken', ['', None])
+def test_a_command_that_could_not_be_read_at_once_still_comes(tmp_path, monkeypatch, broken):
+  """Too many files open, or half a file."""
+  reader = CommandReader('cruise', tmp_path)
+  now = reader.started + .05
+  CommandWriter(tmp_path).send('AA:BB:CC:DD:EE:FF', 'cancel', now)
+  real = Path.read_text
+
+  def read_text(self, **kwargs):
+    if broken is None:
+      raise OSError(24, 'Too many open files')
+    return broken
+  monkeypatch.setattr(Path, 'read_text', read_text)
+  assert reader.read(now=now) is None
+  monkeypatch.setattr(Path, 'read_text', real)
+  assert reader.read(now=now + .05) == 'cancel'
