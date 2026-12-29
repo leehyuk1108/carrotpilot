@@ -445,7 +445,7 @@ class CarState(CarStateBase):
       # kans: use cluster speed & vCluRatio(longitudialPlanner)
       # Not on the Bolts, which take the measured table below in every direction: reading 0x260 would also make it a
       # required message, so a Bolt that stopped sending it would lose canValid for a speed it no longer uses (Codex R2).
-      self.is_metric = Params().get_bool("IsMetric")
+      self.is_metric = (getattr(self, 'control_params', None) or Params()).get_bool("IsMetric")
       speed_conv = CV.MPH_TO_MS if self.is_metric else CV.KPH_TO_MS
       cluSpeed = pt_cp.vl["SPEED_RELATED"]["ClusterSpeed"]
       ret.vEgoCluster = cluSpeed * speed_conv

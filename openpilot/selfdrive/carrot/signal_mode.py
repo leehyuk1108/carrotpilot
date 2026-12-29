@@ -19,6 +19,11 @@ def read_mode(params):
     return 0
 
 
+def read_from(params):
+  global _params
+  _params = params
+
+
 def signal_mode():
   global _params, _mode, _next_read
   now = time.monotonic()

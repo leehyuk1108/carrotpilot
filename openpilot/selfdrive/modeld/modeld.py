@@ -15,6 +15,7 @@ from opendbc.car.car_helpers import get_demo_car_params
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.modeld.egpu_events import log_event
 from openpilot.common.runtime_diagnostics import RuntimeDiagnostics
+from openpilot.common.control_io import ControlIO, Tuning
 from openpilot.common.params import Params
 from openpilot.common.stopping_params import get_stopping_speed
 from openpilot.common.filter_simple import FirstOrderFilter
@@ -25,6 +26,7 @@ from openpilot.common.transformations.model import get_warp_matrix
 from openpilot.selfdrive.car.stock_lane_markings import stock_lane_sample_fresh
 from openpilot.selfdrive.carrot.road_view import road_view
 from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper
+from openpilot.selfdrive.modeld.device_status import DeviceStatus
 from openpilot.selfdrive.controls.lib.desire_lib.pass_nudge import PassNudge
 from openpilot.selfdrive.controls.lib.drive_helpers import get_accel_from_plan, smooth_value, get_curvature_from_plan
 from openpilot.selfdrive.controls.lib.longcontrol_bolt_acc_pedal import bolt_acc_pedal_long_actuator_delay
@@ -714,6 +716,16 @@ def main(demo=False):
   lat_delay_dynamic = lat_smooth_seconds
   lat_delay_base = 0.0  # the steering delay alone (SteerActuatorDelay, or the learned delay when that is 0)
   diagnostics = RuntimeDiagnostics('modeld', cloudlog.event)
+  # Settings, and what is on the USB hub, are read by threads of ordinary priority: a frame does not wait for them.
+  io = ControlIO()
+  DH.params = Tuning(io, DH.params, interval=1., raw=('LaneChangeMinSpeed',), floats=('LaneChangeDelay',),
+                     ints=('LaneChangeNeedTorque', 'LaneChangeBsd', 'LaneLineCheck', 'BlinkerLatchedTurn', 'AutoTurnControl',
+                           'AutoTurnControlRightLaneChange'),
+                     bools=('LaneChangeLeverWait', 'LaneChangeBsmAbort', 'ObdControl', 'ObdTurnSignalHold'))
+  params = Tuning(io, params, interval=1., floats=('SteerActuatorDelay', 'LatSmoothSec', 'LongActuatorDelay', 'CameraYawTrimDeg'),
+                  live_floats=('VEgoStopping',))   # get_stopping_speed() writes it back when it is out of range
+  io.start()
+  status_poll = DeviceStatus(Params, usbgpu_present, usbgpu_compiled_path)
   while True:
     loop_start, cpu_start = time.monotonic(), time.thread_time()
     frame += 1
@@ -726,11 +738,7 @@ def main(demo=False):
       camera_yaw_trim_deg = params.get_float("CameraYawTrimDeg") * 0.01
       # eGPU power follows ignition on the vehicle. Keep UI state current when
       # the shared USB hub is connected or removed after modeld starts.
-      usbgpu_present_now = usbgpu_present()
-      params.put_bool_nonblocking("UsbGpuPresent", usbgpu_present_now)
-      if usbgpu_present_now:
-        params.put_bool_nonblocking("UsbGpuHardwareSeen", True)
-      params.put_bool_nonblocking("UsbGpuCompiled", usbgpu_compiled_path() is not None)
+      status_poll.request()
 
     frames = receive_camera_pair(vipc_client_main, vipc_client_extra if use_extra_client else None)
     if frames is None:

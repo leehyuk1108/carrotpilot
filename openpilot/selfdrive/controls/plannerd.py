@@ -2,11 +2,17 @@
 import time
 
 from openpilot.cereal import car
+from openpilot.common.control_io import ControlIO, Tuning
 from openpilot.common.params import Params
 from openpilot.common.realtime import Priority, config_realtime_process
 from openpilot.common.swaglog import cloudlog
 from openpilot.common.runtime_diagnostics import RuntimeDiagnostics
+from openpilot.selfdrive.carrot import signal_mode
+from openpilot.selfdrive.controls.lib import parallax
+from openpilot.selfdrive.controls.lib.autospeed import AUTOSPEED_PARAM
+from openpilot.selfdrive.controls.lib.cutin_early_brake import CUTIN_EARLY_PARAM
 from openpilot.selfdrive.controls.lib.ldw import LaneDepartureWarning
+from openpilot.selfdrive.controls.lib.lead2_predecel import LEAD2_PREDECEL_PARAM
 from openpilot.selfdrive.controls.lib.longitudinal_planner import LongitudinalPlanner
 from openpilot.selfdrive.controls.lib.longitudinal_fast_radar import (
   FastRadarOverlay,
@@ -68,6 +74,27 @@ def main():
   model_frame = 0
   last_longitudinal_trigger_mono_ns = 0
   diagnostics = RuntimeDiagnostics('plannerd', cloudlog.event)
+
+  # The settings are read by a thread of ordinary priority: the loop does not wait for a file. What the traffic-light detector
+  # sees is in memory (/dev/shm) and still read right where it is used, never a frame late.
+  io = ControlIO()
+  tuning = Tuning(io, params, bools=(parallax.SETTING,),
+                  ints=('AdjustLaneOffset', 'PathOffset', 'UseLaneLineSpeed', 'CruiseCoastingPercent', LEAD2_PREDECEL_PARAM,
+                        CUTIN_EARLY_PARAM, AUTOSPEED_PARAM, signal_mode.PARAM),
+                  floats=('LatMpcInputOffset', 'LatMpcPathCost', 'LatMpcMotionCost', 'LatMpcAccelCost',
+                          'LatMpcJerkCost', 'LatMpcSteeringRateCost', 'LongActuatorDelay', 'StoppingAccel'),
+                  live_floats=('VEgoStopping',))   # get_stopping_speed() writes it back when it is out of range
+  longitudinal_planner.params = lateral_planner.params = lateral_planner.LP.params = tuning
+  signal_mode.read_from(tuning)
+  carrot.params = Tuning(io, carrot.params, interval=.5,
+                         ints=('MyDrivingMode', 'MyDrivingModeAuto', 'TrafficLightDetectMode',
+                               'LeadAccelResponse', 'LeadAccelResponseTF1', 'LeadAccelResponseTF2', 'LeadAccelResponseTF3',
+                               'LeadAccelResponseTF4', 'SpeedTFFactor', 'CruiseEcoControl', 'AutoNaviSpeedDecelRate'),
+                         floats=('TFollowGap1', 'TFollowGap2', 'TFollowGap3', 'TFollowGap4', 'DynamicTFollowLC', 'TFollowDecelBoost',
+                                 'CruiseMaxVals0', 'CruiseMaxVals1', 'CruiseMaxVals2', 'CruiseMaxVals3', 'CruiseMaxVals4',
+                                 'CruiseMaxVals5', 'CruiseMaxVals6', 'StopDistanceCarrot', 'AChangeCostStarting',
+                                 'TrafficStopDistanceAdjust'))
+  io.start()
 
   while True:
     wait_start = time.monotonic()

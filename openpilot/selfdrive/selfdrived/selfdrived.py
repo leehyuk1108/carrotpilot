@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 import os
 import time
-import threading
 
 import openpilot.cereal.messaging as messaging
 
@@ -10,6 +9,7 @@ from msgq.visionipc import VisionIpcClient, VisionStreamType
 from opendbc.safety import ALTERNATIVE_EXPERIENCE
 
 
+from openpilot.common.control_io import ControlIO, Tuning
 from openpilot.common.params import Params
 from openpilot.common.impact_dashcam import ImpactDashcam
 from openpilot.common.realtime import config_realtime_process, Priority, Ratekeeper, DT_CTRL
@@ -957,26 +957,24 @@ class SelfdriveD:
     except (ValueError, TypeError):
       return log.LongitudinalPersonality.standard
 
-  def params_thread(self, evt):
-    while not evt.is_set():
-      self.is_metric = self.params.get_bool("IsMetric")
-      self.experimental_mode = self.params.get_bool("ExperimentalMode") and self.CP.openpilotLongitudinalControl
-      self.personality = self.read_personality_param()
-      self.fast_car_warn_kph = self.read_fast_car_warn_param()
-      self.stop_depart_mode = read_stop_depart_mode(self.params)
-      time.sleep(0.1)
+  def _refresh_params(self):
+    self.is_metric = self.params.get_bool("IsMetric")
+    self.experimental_mode = self.params.get_bool("ExperimentalMode") and self.CP.openpilotLongitudinalControl
+    self.personality = self.read_personality_param()
+    self.fast_car_warn_kph = self.read_fast_car_warn_param()
+    self.stop_depart_mode = read_stop_depart_mode(self.params)
 
   def run(self):
-    e = threading.Event()
-    t = threading.Thread(target=self.params_thread, args=(e, ))
+    io = ControlIO()
+    self.params = Tuning(io, self.params, live=('UsbGpuLoading', 'UsbGpuActive', 'DisengageOnAccelerator', 'InternalModelSwitching'))
+    io.every(self._refresh_params, .1)
+    io.start()
     try:
-      t.start()
       while True:
         self.step()
         self.rk.monitor_time()
     finally:
-      e.set()
-      t.join()
+      io.close()
 
 
 def main():

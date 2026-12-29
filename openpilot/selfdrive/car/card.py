@@ -3,12 +3,12 @@ import json
 import math
 import os
 import time
-import threading
 
 import openpilot.cereal.messaging as messaging
 
 from openpilot.cereal import car, log
 
+from openpilot.common.control_io import ControlIO, Tuning
 from openpilot.common.params import Params
 from openpilot.common.realtime import config_realtime_process, Priority, Ratekeeper
 from openpilot.common.runtime_diagnostics import RuntimeDiagnostics
@@ -25,9 +25,9 @@ from opendbc.car.hyundai.values import CAR as HYUNDAI_CAR, HyundaiFlags
 from opendbc.car.interfaces import CarInterfaceBase
 from openpilot.selfdrive.pandad import can_capnp_to_list, can_list_to_can_capnp
 from openpilot.selfdrive.car.alternative_experience import get_alternative_experience
-from openpilot.selfdrive.car.card_diagnostics import invalid_can_messages, should_log_card_diagnostics
+from openpilot.selfdrive.car.card_diagnostics import invalid_can_messages, report_card_stages, should_log_card_diagnostics
 from openpilot.selfdrive.car.controls_swap_bridge import ControlsSwapBridge, inactive_control
-from openpilot.selfdrive.car.cruise import VCruiseCarrot
+from openpilot.selfdrive.car.cruise import ALWAYS_LATERAL_PARAM, VCruiseCarrot
 from openpilot.selfdrive.car.car_specific import MockCarState
 from openpilot.selfdrive.car.openpilot_toggle import CruiseMainOpenpilotToggle
 from openpilot.selfdrive.car.stock_lane_markings import TraverseStockLaneMarkings, UNKNOWN_LANES, lane_boottime_ns
@@ -201,6 +201,7 @@ class Car:
     self.rk = Ratekeeper(100, print_delay_threshold=None)
     self.card_diag_recv_ns = 0
     self.card_diag_prev_recv_ns = 0
+    self.report_stages = report_card_stages
     self.card_diag_frames = 0
     self.card_diag_loop_max_us = 0
     self.card_diag_process_max_us = 0
@@ -626,29 +627,9 @@ class Car:
       self.card_diag_frames += 1
       if self.card_diag_frames >= 100:
         if should_log_card_diagnostics(self.card_diag_loop_max_us, self.card_diag_process_max_us, self.card_diag_can_timeouts):
-          print(f"card_sendcan_diag: can_timeouts={self.card_diag_can_timeouts}, "
-                f"loop_max_us={self.card_diag_loop_max_us}, process_max_us={self.card_diag_process_max_us}, "
-                f"loop_over_12ms={self.card_diag_slow_loop}, process_over_5ms={self.card_diag_slow_process}")
-          print(f"card_stage_state_diag: decode_avg_us={self.card_diag_stage_sum_us['decode'] // self.card_diag_frames}, "
-                f"decode_max_us={self.card_diag_stage_max_us['decode']}, "
-                f"ci_avg_us={self.card_diag_stage_sum_us['ci_update'] // self.card_diag_frames}, "
-                f"ci_max_us={self.card_diag_stage_max_us['ci_update']}, "
-                f"sm_avg_us={self.card_diag_stage_sum_us['sm_update'] // self.card_diag_frames}, "
-                f"sm_max_us={self.card_diag_stage_max_us['sm_update']}, "
-                f"vision_avg_us={self.card_diag_stage_sum_us['vision'] // self.card_diag_frames}, "
-                f"vision_max_us={self.card_diag_stage_max_us['vision']}, "
-                f"tail_avg_us={self.card_diag_stage_sum_us['state_tail'] // self.card_diag_frames}, "
-                f"tail_max_us={self.card_diag_stage_max_us['state_tail']}, "
-                f"state_avg_us={self.card_diag_stage_sum_us['state_total'] // self.card_diag_frames}, "
-                f"state_max_us={self.card_diag_stage_max_us['state_total']}")
-          print(f"card_stage_send_diag: publish_avg_us={self.card_diag_stage_sum_us['publish'] // self.card_diag_frames}, "
-                f"publish_max_us={self.card_diag_stage_max_us['publish']}, "
-                f"apply_avg_us={self.card_diag_stage_sum_us['apply'] // self.card_diag_frames}, "
-                f"apply_max_us={self.card_diag_stage_max_us['apply']}, "
-                f"sendcan_avg_us={self.card_diag_stage_sum_us['sendcan'] // self.card_diag_frames}, "
-                f"sendcan_max_us={self.card_diag_stage_max_us['sendcan']}, "
-                f"total_avg_us={self.card_diag_stage_sum_us['total'] // self.card_diag_frames}, "
-                f"total_max_us={self.card_diag_stage_max_us['total']}")
+          self.report_stages((self.card_diag_can_timeouts, self.card_diag_loop_max_us, self.card_diag_process_max_us,
+                              self.card_diag_slow_loop, self.card_diag_slow_process, self.card_diag_frames,
+                              self.card_diag_stage_sum_us, self.card_diag_stage_max_us))
         self.card_diag_frames = 0
         self.card_diag_loop_max_us = 0
         self.card_diag_process_max_us = 0
@@ -691,27 +672,78 @@ class Car:
       **{f'{name}_ms': value / 1000 for name, value in self.card_diag_stage_current.items()},
     )
 
-  def params_thread(self, evt):
-    while not evt.is_set():
-      self.is_metric = self.params.get_bool("IsMetric")
-      self.experimental_mode = self.params.get_bool("ExperimentalMode") and self.CP.openpilotLongitudinalControl
-      time.sleep(0.1)
+  def _refresh_params(self):
+    self.is_metric = self.params.get_bool("IsMetric")
+    self.experimental_mode = self.params.get_bool("ExperimentalMode") and self.CP.openpilotLongitudinalControl
+
+  def _vehicle_tuning(self, io):
+    """What the car's own carstate and carcontroller read as they run, from the I/O thread."""
+    brand, CC = self.CP.brand, self.CI.CC
+    auto_resume = getattr(CC, 'auto_resume', None) if brand == 'gm' else None
+    ints = ('CustomSteerMax', 'CustomSteerDeltaUp', 'CustomSteerDeltaDown')
+    floats = bools = raw = ()
+    if brand == 'gm':
+      ints += ('GmClusterTakeSteering',)
+      if auto_resume is not None:
+        ints += ('AutoStopOff', 'AutoEngage', 'AccelForce')
+        floats = ('CruiseDelay', 'ResumeDelay')
+      bools = ('LongPitch', 'EVTable', 'IsMetric')
+      raw = ('TraverseCoastBrake', 'BoltLowSpeedBrake', 'TraversePedalTap', 'StopBrakeEase', 'StopBrakeEaseSpeed', 'StopCreepBrake',
+             'StopBrakeSettleTime')
+    elif brand == 'hyundai':
+      ints += ('MaxAngleFrames', 'CustomSteerDeltaUpLC', 'CustomSteerDeltaDownLC', 'HDPuse', 'HapticFeedbackWhenSpeedCamera',
+               'CruiseButtonTest1', 'CruiseButtonTest2', 'CruiseButtonTest3', 'CanfdDebug', 'VehicleSpeedCameraDistanceTime',
+               'AutoNaviSpeedBumpSpeed', 'AutoNaviSpeedBumpTime', 'AutoNaviSpeedBumpEndDistance', 'AutoNaviSpeedDecelRate',
+               'AutoNaviSpeedSafetyFactor', 'CruiseButtonLongDelay')
+      floats = ('CarrotCruiseDecel', 'CarrotCruiseAtcDecel')
+      ints += ('VehicleNaviCanControl', 'VehicleNaviCurveSpeedFactor', 'AutoCurveSpeedLowerLimit', 'VehicleNaviCurveCtrlEnd',
+               'AutoNaviSpeedCtrlMode', 'EnableCornerRadar', 'CanfdBlinkerKickMode', 'HyundaiCameraSCC',
+               'AutoCruiseControl', 'SpeedFromPCM', 'PaddleMode', 'LaneLineCheck', 'CcncClusterDisplay',
+               'CcncTrafficBackground')
+      bools = ('VehicleNaviSchoolZoneControl', 'VehicleNaviRampCurveControl', 'VehicleNaviDecelCancel', 'VehicleNaviDecelCancelBox',
+               'VehicleNaviDecelCancelMobileZone', 'VehicleNaviDecelCancelBump', 'VehicleNaviDecelCancelUnknown',
+               'VehicleNaviDecelCancelEarlyWarning', 'VehicleNaviSectionAvgControl')
+    elif brand == 'mazda':
+      ints = ('SpeedFromPCM',)
+    elif brand not in ('toyota', 'honda'):
+      return None
+    vehicle = Tuning(io, self.params, ints=ints, floats=floats, bools=bools, raw=raw)
+    self.CI.CS.control_params = vehicle
+    if brand == 'hyundai':
+      self.CI.CS.op_params = vehicle
+      if CC is not None:
+        CC.hyundai_jerk.params = vehicle
+    elif brand == 'gm' and CC is not None:
+      CC.params_ = CC._params_rw = vehicle
+      if auto_resume is not None:
+        auto_resume.params_ = vehicle
+    return vehicle
 
   def card_thread(self):
-    e = threading.Event()
-    t = threading.Thread(target=self.params_thread, args=(e, ))
+    # Nothing below waits for a file: the settings are read, and the reports written, by a thread of ordinary priority.
+    io = ControlIO()
+    self.params = Tuning(io, self.params, live=('Rc2ControlsSwap', 'ImpactDashcamReboot', 'InternalModelSwitching'))
+    helper = self.v_cruise_helper
+    io.every(self._refresh_params, .1)
+    helper.params = Tuning(io, helper.params, live=(ALWAYS_LATERAL_PARAM, 'SoftHoldOnCancel', 'DisengageOnAccelerator', 'ActivateCruiseAfterBrake'),
+                           bools=('NavigationSetSpeed',),
+                           ints=('AutoCruiseControl', 'AutoGasTokSpeed', 'AutoGasCancelSpeed', 'AutoGasSyncSpeed', 'ExperimentalAutospeed',
+                                 'UseLaneLineSpeed', 'SpeedFromPCM', 'CruiseSpeedUnit', 'CruiseButtonLongDelay', 'CruiseSpeedUnitBasic',
+                                 'PaddleMode', 'CruiseButtonMode', 'CancelButtonMode', 'LfaButtonMode', 'AutoRoadSpeedLimitOffset'),
+                           floats=('ApplyModelSpeed', 'AutoSpeedUptoRoadSpeedLimit', 'AutoRoadSpeedAdjust', 'AutoNaviSpeedSafetyFactor',
+                                   'CruiseOnDist', 'CruiseSpeed1', 'CruiseSpeed2', 'CruiseSpeed3', 'CruiseSpeed4', 'CruiseSpeed5'))
+    self._vehicle_tuning(io)
+    self.report_stages = io.writer(report_card_stages)
+    self.runtime_diagnostics.defer_reports(io)
+    io.start()
     try:
-      t.start()
       while True:
-        #start = time.monotonic()
         self.step()
-        #if self.sm.frame % 100 == 0:
-        #  print(f"elapsed time = {(self.t1 - start)*1000.:.2f}, {(self.t2 - self.t1)*1000.:.2f}, {(self.t3 - self.t1)*1000.:.2f}, {(time.monotonic() - self.t1)*1000.:.2f}")
         self.rk.monitor_time()
     finally:
-      e.set()
-      t.join()
-    
+      io.close()
+
+
 def main():
   # Share core5 with lower-priority radard, leaving isolated core6 for camera work.
   config_realtime_process(5, Priority.CTRL_HIGH)

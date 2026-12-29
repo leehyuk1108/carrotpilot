@@ -115,6 +115,7 @@ def make_car():
   c.controls_swap_bridge = ControlsSwapBridge()
   c.CC_prev = car.CarControl.new_message()
   c.card_diag_recv_ns = 0
+  c.report_stages = lambda report: None
   for k in ('frames', 'loop_max_us', 'process_max_us', 'slow_loop', 'slow_process', 'can_timeouts'):
     setattr(c, f'card_diag_{k}', 0)
   c.card_diag_stage_names = ('decode', 'ci_update', 'sm_update', 'vision', 'state_tail',

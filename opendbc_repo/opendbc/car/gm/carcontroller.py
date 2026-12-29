@@ -540,8 +540,8 @@ class CarController(CarControllerBase):
     if self.traverse_pedal is not None:
       self.traverse_pedal.observe(CC, CS)  # every frame; the press itself only on the longitudinal commands below
 
+    params = getattr(CS, 'control_params', None) or Params()  # card's, read outside its loop
     if self.frame % 50 == 0:
-      params = Params()
       steerMax = params.get_int("CustomSteerMax")
       steerDeltaUp = params.get_int("CustomSteerDeltaUp")
       steerDeltaDown = params.get_int("CustomSteerDeltaDown")
@@ -581,8 +581,8 @@ class CarController(CarControllerBase):
     # stood still on gas 100-370 while the stock camera asked for 1070-1500 (user report: "slight uphill, no restart",
     # "lurched off"), and carrot's speed PID (LongTuningKiV 0 there) has no integral to make up a grade. StarPilot's mode 2
     # runs its own acceleration PID with a narrower grade feed-forward instead.
-    self.long_pitch = Params().get_bool("LongPitch") or self.bolt_camera_long
-    self.use_ev_tables = Params().get_bool("EVTable")
+    self.long_pitch = params.get_bool("LongPitch") or self.bolt_camera_long
+    self.use_ev_tables = params.get_bool("EVTable")
 
     actuators = CC.actuators
     accel = brake_accel = actuators.accel

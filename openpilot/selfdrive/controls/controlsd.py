@@ -6,6 +6,7 @@ from numbers import Number
 from openpilot.cereal import car, log
 import openpilot.cereal.messaging as messaging
 from openpilot.common.constants import CV
+from openpilot.common.control_io import ControlIO, Tuning
 from openpilot.common.params import Params
 from openpilot.common.pid import MultiplicativeUnwindPID
 from openpilot.common.realtime import config_realtime_process, Priority, Ratekeeper
@@ -29,7 +30,7 @@ from openpilot.selfdrive.car.stock_lane_markings import lane_boottime_ns
 from openpilot.selfdrive.controls.lib.latcontrol import LatControl, MIN_LATERAL_CONTROL_SPEED
 from openpilot.selfdrive.controls.lib.latcontrol_pid import LatControlPID
 from openpilot.selfdrive.controls.lib.latcontrol_angle import LatControlAngle, STEER_ANGLE_SATURATION_THRESHOLD
-from openpilot.selfdrive.controls.lib.latcontrol_torque import LatControlTorque
+from openpilot.selfdrive.controls.lib.latcontrol_torque import CURVE_SMOOTH_PARAM, LOW_SPEED_SMOOTH_PARAM, TURN_EXIT_DAMP_PARAM, LatControlTorque
 from openpilot.selfdrive.controls.lib.longcontrol import LongControl
 from openpilot.selfdrive.controls.lib.steer_ratio import resolve_vehicle_model_steer_ratio
 from openpilot.selfdrive.controls.lib.lateral_readiness import LateralStartupGate, lateral_vehicle_parameters
@@ -653,6 +654,20 @@ class Controls:
     self.pm.send('carControl', cc_send)
 
   def run(self):
+    # The settings below come from a thread of ordinary priority: the loop does not wait for a file.
+    io = ControlIO()
+    self.params = Tuning(io, self.params, live=('InternalModelSwitching', 'ImpactDashcamReboot'),
+                         ints=('UseLaneLineCurveSpeed', 'LatSuspendAngleDeg', 'AutoTurnControlSpeedTurn', 'SpeedFromPCM', 'LateralTorqueCustom'),
+                         floats=('SteerRatioRate', 'CustomSR', 'LatSmoothSec', 'SteerActuatorDelay', 'StoppingAccel',
+                                 'LongTuningKpV', 'LongTuningKiV', 'LongTuningKf', 'LateralTorqueAccelFactor', 'LateralTorqueFriction',
+                                 'LateralTorqueKpV', 'LateralTorqueKiV', 'LateralTorqueKf', 'LateralTorqueKd'),
+                         raw=('LateralAccelLimit', 'LatJerkMax', 'GmCurveHold', parallax.STEER_SETTING, 'ClampEnable', 'ClampSteerAlert',
+                              'ClampMinDistLane', 'ClampMinDistEdge', 'ClampSteerGain', CURVE_SMOOTH_PARAM, LOW_SPEED_SMOOTH_PARAM,
+                              TURN_EXIT_DAMP_PARAM, 'LatTorqueLimitPFilter'))
+    self.carrot_controls.params = self.LoC.params = self.params
+    if isinstance(self.LaC, LatControlTorque):
+      self.LaC.params = self.params
+    io.start()
     rk = Ratekeeper(100, print_delay_threshold=None)
     while True:
       self.update()

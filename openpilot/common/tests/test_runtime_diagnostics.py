@@ -86,3 +86,29 @@ def test_communication_snapshot_distinguishes_ignored_service_and_real_low_rate(
   assert snapshot['driverMonitoringState']['avg_hz'] is None
   assert snapshot['driverMonitoringState']['recv_age_ms'] is None
   assert 'notSubscribed' not in snapshot
+
+
+def test_card_deferred_reports_preserve_peaks_and_bound_pending_work(monkeypatch):
+  from openpilot.common.control_io import ControlIO
+
+  now = [0.]
+  monkeypatch.setattr(diagnostics.time, "monotonic", lambda: now[0])
+  io = ControlIO(split=True)
+  events, reads = [], []
+  timing = diagnostics.RuntimeDiagnostics("card", lambda *a, **kw: events.append(kw), peak_metric="work_ms")
+  monkeypatch.setattr(timing, "_schedstat", lambda: reads.append(now[0]) or ())
+  timing.defer_reports(io.background)
+  for i in range(1, 4):
+    now[0] = float(i)
+    timing.record(work_ms=i, context={"frame": i})
+    io.service()  # the urgent half must never run the logging job
+  assert not reads and not events
+  timing.record(work_ms=9)
+  now[0] += .01
+  io.background.service()
+  assert reads == [now[0]]
+  assert len(events) == 1
+  assert events[0]["metrics"]["work_ms"] == {"mean": 3, "max": 3, "count": 1}
+  assert events[0]["peak_sample"]["context"] == {"frame": 3}
+  assert events[0]["scheduler_sample_delay_ms"] == 10
+  assert timing.samples["work_ms"][1] == 9
