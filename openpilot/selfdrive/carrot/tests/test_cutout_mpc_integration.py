@@ -55,7 +55,7 @@ def run_update(*, confidence=0., mode="acc", reset=False, enabled=True, second_d
   if lane_change is not None:
     carrot.lane_change_gap = lane_change
     carrot.dynamicTFollowLC = .9
-  self = NS(dt=.05, lead_response_state=LeadAccelResponseState(), x0=np.array([0., 15., 0.]), source="lead0", mode=mode, max_a=1.5, cruise_min_a=-1.2,
+  self = NS(dt=.05, j_ego_cost=namespace['J_EGO_COST'], lead_response_state=LeadAccelResponseState(), x0=np.array([0., 15., 0.]), source="lead0", mode=mode, max_a=1.5, cruise_min_a=-1.2,
             lead_gap_states=(LeadGapState(), LeadGapState()), lead_gap_margins=np.zeros((13,2)),
             lead_comfort_states=(LeadComfortState(), LeadComfortState()),
             params=np.zeros((13,8)), prev_a=np.zeros(13), yref=np.zeros((13,6)),

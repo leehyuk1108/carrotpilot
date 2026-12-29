@@ -1336,6 +1336,12 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
     ET.NO_ENTRY: NoEntryAlert("Harness Relay Malfunction"),
   },
 
+  EventName.pandaCanFault: {
+    ET.IMMEDIATE_DISABLE: ImmediateDisableAlert("CAN Controller Fault"),
+    ET.NO_ENTRY: NoEntryAlert("CAN Controller Fault: Check Connections"),
+    ET.PERMANENT: NormalPermanentAlert("CAN Controller Fault: Check Connections"),
+  },
+
   EventName.speedTooLow: {
     ET.IMMEDIATE_DISABLE: Alert(
       "openpilot Canceled",

@@ -6,10 +6,12 @@ from openpilot.cereal import car
 from openpilot.common.constants import CV
 from openpilot.selfdrive.carrot.carrot_man_input import get_carrot_man
 from openpilot.selfdrive.carrot.deceleration_source import speed_camera_kph
+from openpilot.selfdrive.carrot.lead_entry import LeadEntryPreview, fresh as entry_fresh, preview_vehicle
 from openpilot.selfdrive.carrot.cruise_gap import cruise_gap_levels, next_gap_personality, supported_gap_levels
 from openpilot.selfdrive.carrot.bluetooth.model import BLUETOOTH_CANCEL, CommandReader, REMOTE_BUTTONS, WEB_RUNTIME, \
   WEB_SPEED_ACTIONS
 from openpilot.selfdrive.car.toyota_pcm_speed import ToyotaPcmSetSpeedSync
+from openpilot.selfdrive.controls.lib.upstream_long import uses_upstream_long
 
 from opendbc.car import structs
 from opendbc.car.gm.values import CAR as GM_CAR, GMFlags, is_bolt_camera_long
@@ -221,9 +223,21 @@ class VCruiseCarrot:
   # there); _restart_off: the first drive it learns is that drive, so it cannot know what a long cancel set before
   _card_restarted = False
   _restart_off = False
+  # Hyundai, Kia and Genesis: upstream's set speed, gap and paddle handling (controls/lib/upstream_long.py)
+  _upstream_long = False
+  _road_limit_live = False
+  _speed_up_limit = 0
+  lead_entry = None
+  _preview_accel = None
+  stock_adopt_pending = False  # set by card: that hand-over may still come (also before the camera's first SCC frame)
+  stock_adopt_kph = 0.  # set by card from Hyundai CAN-FD carstate: stock SCC set speed while a restart hand-over waits
+  _paddle_resume_kph = 0  # PaddleMode 2: set speed to restore after a rolling hand-off to a stop (0 = none)
+  _paddle_resume_cnt = 0
 
   def __init__(self, CP, card_restarted=False):
     self.CP = CP
+    self._upstream_long = uses_upstream_long(CP)
+    self.lead_entry = LeadEntryPreview() if preview_vehicle(CP) and not CP.pcmCruise else None
     self._card_restarted = card_restarted
     self.bluetooth_commands = CommandReader('cruise')
     self.web_speed_commands = CommandReader('speed', root=WEB_RUNTIME, actions=WEB_SPEED_ACTIONS)
@@ -442,6 +456,8 @@ class VCruiseCarrot:
     if self.frame % 10 == 0:
       self.navigation_set_speed = self.params.get_bool("NavigationSetSpeed")
       self.autoCruiseControl = self.params.get_int("AutoCruiseControl") * unit_factor
+      if self._upstream_long:
+        self.autoCruiseControl = self.params.get_int("AutoCruiseControl")  # mode index, independent of speed units
       # 트래버스 SDGM 롱컨: 합성 SET이 ECM에 닿지 않고 2CB apply만으로 켜면 0.5초 뒤 크루즈 폴트. 자동 체결 금지
       if getattr(self.CP, 'carFingerprint', None) == GM_CAR.CHEVROLET_TRAVERSE and getattr(self.CP, 'openpilotLongitudinalControl', False):
         self.autoCruiseControl = 0
@@ -489,6 +505,11 @@ class VCruiseCarrot:
     self._set_speed_road_limit = 0
     if carrot_man is not None:
       self.nRoadLimitSpeed = carrot_man.nRoadLimitSpeed
+      # Navigation app (1, 2 with SDI) or KISA (2) keeps the limit fresh. 3-6 are stock-navi events (decel, section, bump,
+      # limit) that leave carrot_serv's last value in place: tester route 505 (12-15) seg 2 held boot 30 under a bump
+      # event while the sign showed 50, seg 25 held an old 60 on a 30 road.
+      self._road_limit_live = (getattr(carrot_man, 'activeCarrot', 0) in (1, 2) or
+                               bool(getattr(carrot_man, 'externalNavigationActive', False) and getattr(carrot_man, 'roadLimitSpeedValid', False)))
       if getattr(carrot_man, 'externalNavigationActive', False) and getattr(carrot_man, 'roadLimitSpeedValid', False):
         self._set_speed_road_limit = self.nRoadLimitSpeed
       # E2E: the only slowdown the planner keeps is a speed camera's, so it alone may auto-engage (Codex review 2026-12-21)
@@ -498,6 +519,7 @@ class VCruiseCarrot:
       self.carrot_arg = carrot_man.carrotArg
     else:
       self.nRoadLimitSpeed = 0
+      self._road_limit_live = False
       self.desiredSpeed = 250
       self.carrot_cmd = ""
       self.carrot_arg = ""
@@ -528,6 +550,7 @@ class VCruiseCarrot:
     plan_e2e = bool(sm.alive['longitudinalPlan'] and getattr(sm['longitudinalPlan'], 'e2eLong', False))
     self.e2e_long = plan_e2e or bool(getattr(self, 'e2e_long_enabled', False) and sm['selfdriveState'].experimentalMode)
     self._update_carrot_man(sm)
+    self._speed_up_limit = self._live_road_limit(CS)  # 0 = carrot_serv's limit may be stale: no model speed-up raise
     if sm.alive['longitudinalPlan']:
       lp = sm['longitudinalPlan']
       self.xState = lp.xState
@@ -563,6 +586,13 @@ class VCruiseCarrot:
       self._cruise_ready = False
       self._paddle_decel_active = False
       self._soft_hold_active = 0
+    if self.lead_entry is not None:
+      now = time.monotonic()
+      allowed = (self.autoCruiseControl == 1 and not CC.enabled and not CC.longActive and CC.latActive and not self.e2e_long
+                 and self.cruiseOnDist > 0. and not self._cruise_cancel_state and not self._cancel_timer
+                 and not self.autoCruiseControl_cancel_timer and not self._soft_hold_active and not self._paddle_decel_active
+                 and not self.carrot_cruise_active and entry_fresh(sm, 'carControl', now))
+      self._preview_accel = self.lead_entry.update(sm, CS, now, allowed)
     self._prepare_brake_gas(CS, CC)
     if CC.enabled:
       self._cruise_ready = False
@@ -584,6 +614,7 @@ class VCruiseCarrot:
         self._lat_enabled = True
         if not self._navigation_set_applied:
           v_cruise_kph = self.v_ego_kph_set
+      v_cruise_kph = self._adopt_stock_cruise(CC, v_cruise_kph)
       if not self.CP.pcmCruise:
         # if stock cruise is completely disabled, then we can use our own set speed logic
         self.v_cruise_kph = np.clip(v_cruise_kph, self._cruise_speed_min, self._cruise_speed_max)
@@ -799,8 +830,12 @@ class VCruiseCarrot:
       target = (-(-shown // WEB_SPEED_STEP) - 1) * WEB_SPEED_STEP
     return float(np.clip(target, self._cruise_speed_min, self._cruise_speed_max))
 
-  @staticmethod
-  def _long_button_speed(speed, button):
+  def _long_button_speed(self, speed, button):
+    if self._upstream_long and not self.is_metric:
+      # The stored/control speed stays km/h; snap in the driver's selected unit.
+      selected = round(speed / CV.MPH_TO_KPH, 6)
+      tens = math.floor(selected / 10) + 1 if button == ButtonType.accelCruise else math.ceil(selected / 10) - 1
+      return tens * 10 * CV.MPH_TO_KPH
     step = 10
     remainder = speed % step
     return speed + step - remainder if button == ButtonType.accelCruise else speed - step + (-remainder % step)
@@ -812,6 +847,10 @@ class VCruiseCarrot:
       if self.carrot_cmd == "CRUISE":
         if self.carrot_arg == "OFF":
           self._cruise_control(-2, -1, "Cruise off (carrot command)")
+          if self.stock_adopt_pending:
+            # OFF while a stock SCC hand-over waits counts as a CANCEL press: it ends the wait (carstate), and no
+            # automatic engagement of this or a later frame may take the car over until SET/RES.
+            self._cruise_cancel_state = True
         elif self.carrot_arg == "ON":
           self._cruise_control(1, -1, "Cruise on (carrot command)")
         elif self.carrot_arg == "GO":
@@ -888,6 +927,7 @@ class VCruiseCarrot:
 
     if button_type in [ButtonType.accelCruise, ButtonType.decelCruise, ButtonType.setCruise, ButtonType.resumeCruise]:
       self._paddle_decel_active = False
+      self._paddle_resume_kph = 0
       if self.autoCruiseControl_cancel_timer > 0:
         self._add_log(f"AutoCruiseControl cancel timer RESET {button_type}")
         self.autoCruiseControl_cancel_timer = 0
@@ -982,7 +1022,12 @@ class VCruiseCarrot:
         gap_levels = cruise_gap_levels(self.params.get_int("CruiseGapLevels"), longitudinalPersonalityMax)
         if not self.CP.openpilotLongitudinalControl:
           gap_levels = longitudinalPersonalityMax
-        if remote == 'gapAdjustCruise' or CS.pcmCruiseGap == 0 or gap_levels < longitudinalPersonalityMax:
+        # Upstream: openpilot long cycles its own gap. CAN-FD op long reports the camera's stock SCC gap as pcmCruiseGap,
+        # but the camera changes it 64-90 ms after the button release (Ioniq 5 PE, 11-08/09 rlogs, 15/15 presses) while
+        # this runs on the release frame: it read the old gap, so the press was lost and CameraGapSync then pulled the
+        # camera back. The camera follows our bars through CameraGapSync. Stock ACC still follows the car's gap.
+        if ((self._upstream_long and self.CP.openpilotLongitudinalControl) or remote == 'gapAdjustCruise' or
+            CS.pcmCruiseGap == 0 or gap_levels < longitudinalPersonalityMax):
           personality = next_gap_personality(self.params.get_int('LongitudinalPersonality'), gap_levels)
         else:
           personality = int(np.clip(CS.pcmCruiseGap - 1, 0, longitudinalPersonalityMax - 1))
@@ -1097,6 +1142,17 @@ class VCruiseCarrot:
           break
     return v_cruise_kph
 
+  def _live_road_limit(self, CS):
+    # carrot_serv keeps its last limit (boot 30, or an old road's) when the stock navigation sends 0. Trust it only while
+    # a source is live: the car reports a limit this cycle (carrot_serv copies CS.speedLimit), or the navigation app / KISA.
+    if self.nRoadLimitSpeed <= 0:
+      return 0
+    if self._road_limit_live:
+      return self.nRoadLimitSpeed
+    # The stock CAN limit can change before the next carrotMan publication.
+    stock = getattr(CS, 'speedLimit', 0)
+    return min(stock, self.nRoadLimitSpeed) if stock > 0 else 0
+
   def _auto_speed_up(self, v_cruise_kph):
     if getattr(self, 'e2e_long', False):   # helpers built without __init__ in the tests
       # E2E longitudinal control (2026-12-21, the owner): the model drives and the set speed is the driver's alone,
@@ -1111,11 +1167,13 @@ class VCruiseCarrot:
     #  return v_cruise_kph
     if not self._pause_auto_speed_up and self.applyModelSpeed != 0.0:
       model_kph = self.model_v_kph * abs(self.applyModelSpeed)
-      apply_speed = min(model_kph, self.nRoadLimitSpeed * 1.1)
+      # Upstream: raise only up to a live limit, never a stale one. The model lowering the cruise is unchanged.
+      raise_limit = self._speed_up_limit if self._upstream_long and self.applyModelSpeed > 0.0 else self.nRoadLimitSpeed
+      apply_speed = min(model_kph, raise_limit * 1.1)
 
       if self.applyModelSpeed < 0.0:
         v_cruise_kph = min(model_kph, apply_speed)
-      elif v_cruise_kph < apply_speed:
+      elif raise_limit > 0 and v_cruise_kph < apply_speed:
         v_cruise_kph = apply_speed
 
     road_limit_kph = self.nRoadLimitSpeed * self.autoSpeedUptoRoadSpeedLimit
@@ -1139,6 +1197,17 @@ class VCruiseCarrot:
     self.road_limit_kph = road_limit_kph
     self.nRoadLimitSpeed_last = self.nRoadLimitSpeed
     return v_cruise_kph
+
+  def _adopt_stock_cruise(self, CC, v_cruise_kph):
+    # The device (re)started while the camera's stock SCC was cruising: take it over at the driver's stock set speed.
+    # Interlocks and the cancel latch in _cruise_control still apply (the latch starts False after a restart, so it
+    # only blocks a cancel the driver gave since). Re-request every 0.5 s: engage needs a rising edge, and an early one
+    # can fall on a no-entry frame (e.g. still initializing). carstate ends the wait on any cancel / off request.
+    if self.stock_adopt_kph <= 0 or CC.enabled:
+      return v_cruise_kph
+    if self.frame % 50 == 0:
+      self._cruise_control(1, -1, "Cruise on (stock SCC)", manual=True)
+    return self.stock_adopt_kph
 
   def _cruise_control(self, enable, cancel_timer, reason, allow_cancel_state=False, manual=False):
     # The panda of these cars (driver_button_engage_only) allows longitudinal control only after the driver's own
@@ -1203,6 +1272,7 @@ class VCruiseCarrot:
     # Disabling automatic activation also disables its re-engagement speed selection.
     auto_cruise_enabled = self.autoCruiseControl != 0
     if not CC.enabled:
+      self._paddle_resume_kph = 0
       #self._pause_auto_speed_up = False
       if self._brake_pressed_count == -1 and self._soft_hold_active > 0:
         #self.autoCruiseControl_cancel_timer = 0
@@ -1274,6 +1344,8 @@ class VCruiseCarrot:
             self._cruise_control(1, -1, "Cruise on (fcw)")
           elif self.d_rel < self.cruiseOnDist:
             self._cruise_control(1, 0, "Cruise on (fcw dist)")
+          elif self._preview_accel is not None and not self._activate_cruise:
+            self._cruise_control(1, 0, "Cruise on (lead preview)")
           else:
             self._add_log(f"leadCar d={self.d_rel:.1f},v={self.v_rel:.1f},{CS.vEgo:.1f}, {safe_dist:.1f}")
             #self.events.append(EventName.stopStop)
@@ -1287,6 +1359,19 @@ class VCruiseCarrot:
               self._cruise_control(1, 0, "Cruise on (traffic sign)")
             elif self.d_rel > 0:
               self._cruise_control(1, 0, "Cruise on (lead car)")
+      elif self._paddle_decel_active and self._upstream_long and self._paddle_mode == 2:
+        # PaddleMode 2 paddle stop: hand it to the traffic-light stop (xState 3 slowing, 5 stopped) or to a lead that is
+        # (nearly) stopped, and keep the driver's set speed. The other paddle modes keep the hand-off below unchanged.
+        # The hand-off below sets the current speed, so a hand-off at a stop leaves the 5 km/h floor (Ioniq 5 PE drive,
+        # engaged at 30 km/h, paddle, stopped: set speed 5 km/h for 33 s until RES+), and any detected lead, even a
+        # moving one, cancels the stop request (a 60 km/h set speed synced to 36 behind a moving lead).
+        if self.xState in [3, 5] or (self.d_rel > 0 and CS.vEgo + self.v_rel < 1.0):
+          self._paddle_decel_active = False
+          if CS.vEgo > 0.5:
+            # Still rolling: hold the current speed into the stop; the set speed returns once stopped.
+            self._paddle_resume_kph = v_cruise_kph
+            self._paddle_resume_cnt = 0
+            v_cruise_kph = self.v_ego_kph_set
       elif self._paddle_decel_active:
         if self.xState in [3]:
           self._paddle_decel_active = False
@@ -1294,6 +1379,13 @@ class VCruiseCarrot:
         elif self.d_rel > 0:
           self._paddle_decel_active = False
           v_cruise_kph = self.v_ego_kph_set
+      elif self._paddle_resume_kph > 0:
+        # PaddleMode 2 after a rolling hand-off: give the set speed back once stopped, or when the light stops asking
+        # for a stop for 1 s (green before we stopped); otherwise the speed at hand-off (e.g. 30 of 60) would stick.
+        self._paddle_resume_cnt = self._paddle_resume_cnt + 1 if self.xState not in [3, 5] else 0
+        if CS.vEgo < 0.1 or self._paddle_resume_cnt > int(1.0 / 0.01):
+          v_cruise_kph = max(v_cruise_kph, self._paddle_resume_kph)
+          self._paddle_resume_kph = 0
           
 
     if self._gas_pressed_count > self._gas_tok_timer:
@@ -1318,6 +1410,7 @@ class VCruiseCarrot:
         self._gas_rest_frames = -self._gas_pressed_count  # 0: the foot was on the pedal from the first frame
       cancel_soft_hold = gas_pressed_start and self._soft_hold_active > 0 and self._cruise_cancel_state
       self._paddle_decel_active = False
+      self._paddle_resume_kph = 0
       self._gas_pressed_count = max(1, self._gas_pressed_count + 1)
       self._gas_pressed_count_last = self._gas_pressed_count
       self._gas_pressed_value = max(CS.gas, self._gas_pressed_value) if self._gas_pressed_count > 1 else CS.gas
@@ -1343,6 +1436,7 @@ class VCruiseCarrot:
     if CS.brakePressed:
       self._cruise_ready = False
       self._paddle_decel_active = False
+      self._paddle_resume_kph = 0
       self._brake_pressed_count = max(1, self._brake_pressed_count + 1)
       if self._brake_pressed_count == 1 and self.enabled_last:
         self._v_cruise_kph_at_brake = self.v_cruise_kph

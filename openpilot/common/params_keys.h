@@ -270,6 +270,9 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"AutoNaviSpeedCtrlMode", {PERSISTENT, INT, "2"}},
     {"VehicleNaviCanControl", {PERSISTENT, INT, "0"}},
     {"VehicleNaviSchoolZoneControl", {PERSISTENT, BOOL, "0"}},
+    {"VehicleNaviRampCurveControl", {PERSISTENT, BOOL, "1"}},  // these three are read by the Hyundai carstate only
+    {"VehicleNaviCurveSpeedFactor", {PERSISTENT, INT, "100"}},
+    {"VehicleNaviCurveCtrlEnd", {PERSISTENT, INT, "3"}},
     {"VehicleNaviDecelCancel", {PERSISTENT, BOOL, "0"}},
     {"VehicleNaviDecelCancelBox", {PERSISTENT, BOOL, "1"}},
     {"VehicleNaviDecelCancelMobileZone", {PERSISTENT, BOOL, "1"}},
@@ -335,6 +338,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"CruiseSpeed5", {PERSISTENT, INT, "130"}},
 
     {"PaddleMode", {PERSISTENT, INT, "0"}},
+    {"ModeLimiterSync", {PERSISTENT, INT, "0"}},
     {"MyDrivingMode", {PERSISTENT, INT, "3"}},
     {"MyDrivingModeAuto", {PERSISTENT, INT, "0"}},
     {"TrafficLightDetectMode", {PERSISTENT, INT, "2"}},
@@ -380,6 +384,13 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"IsLdwsCar", {PERSISTENT, INT, "0"}},
     {"CanfdHDA2", {PERSISTENT, INT, "0"}},
     {"CanfdDebug", {PERSISTENT, INT, "0"}},
+    {"CcncClusterDisplay", {PERSISTENT, INT, "0"}},
+    {"CcncTrafficBackground", {PERSISTENT, INT, "0"}},
+    {"NaviLimitDisplay", {PERSISTENT, INT, "0"}},
+    {"CommaPedalEnabled", {PERSISTENT, INT, "0"}},  // Hyundai without ACC: no menu entry, not offered yet
+    {"CanfdBlinkerControl", {PERSISTENT, BOOL, "0"}},  // Retired upstream: blocks unintended external-output fallback
+    {"CanfdBlinkerKick", {PERSISTENT, BOOL, "0"}},  // Hyundai turn-signal output through panda: no menu entry, not offered yet
+    {"CanfdBlinkerKickMode", {PERSISTENT, INT, "1"}},
 
     {"SoundVolumeAdjust", {PERSISTENT, INT, "100"}},
     {"SoundVolumeAdjustEngage", {PERSISTENT, INT, "10"}},

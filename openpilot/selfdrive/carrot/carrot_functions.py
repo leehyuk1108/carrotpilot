@@ -1,4 +1,5 @@
 import time
+from dataclasses import replace
 from enum import Enum
 
 from openpilot.cereal import log
@@ -17,6 +18,7 @@ from openpilot.selfdrive.carrot.driving_mode import DrivingMode, DrivingModeDete
 from openpilot.selfdrive.carrot.traffic_stop import (GasBeforeRed, SignalStopLine, StandingLeadStop, TrafficStopModelLeadMatcher,
                                                      gas_before_red_supported, is_traffic_stop_entry_allowed,
                                                      standing_lead_stop_supported)
+from openpilot.selfdrive.controls.lib.upstream_long import uses_upstream_long
 from openpilot.selfdrive.controls.radar_constants import RADAR_TO_CAMERA
 from openpilot.selfdrive.selfdrived.events import Events
 
@@ -74,6 +76,10 @@ class CarrotPlanner:
         self._signal_runtime = runtime
         self.signal_assist = runtime.assist
     self.signal_decision = None
+    # Hyundai, Kia and Genesis: upstream's signal stop and lead following (see its uses below)
+    self.upstream_long = uses_upstream_long(CP)
+    self.signal_lead_present = False
+    self._signal_stop_owned = False
     from openpilot.selfdrive.carrot.signal_start_guard import SignalStartRuntime
     self._start_runtime = SignalStartRuntime() if start_guard is None else None
     self.start_guard = start_guard if start_guard is not None else self._start_runtime.guard
@@ -82,6 +88,10 @@ class CarrotPlanner:
     self._prepare_runtime = SignalPrepareRuntime() if stop_prepare is None else None
     self.stop_prepare = stop_prepare if stop_prepare is not None else self._prepare_runtime.prepare
     self.prepare_decision = None
+    if self.upstream_long:
+      for guard in (self.signal_assist, self.start_guard):
+        if guard is not None:
+          guard.retire_after_departure = True
     self.prepare_control_active = False
     self.signal_detection_suspended = False
     self.signal_logic_suspended = False
@@ -419,7 +429,7 @@ class CarrotPlanner:
 
       if trigger_start:
         if self.soft_hold_active > 0:
-          self.add_event(EventName.trafficSignChanged)
+          self.add_signal_event(EventName.trafficSignChanged)
         elif self.xState in [XState.e2eStop, XState.e2eStopped]:
           self.xState = XState.e2eCruise
           self.traffic_starting_count = 10.0 / DT_MDL
@@ -466,12 +476,39 @@ class CarrotPlanner:
       self.events.add(event_name)
       self.last_event_time = now
 
+  def add_signal_event(self, event_name, *, immediate=False):
+    # Upstream: a lead at any distance mutes signal notices, independently of control.
+    if self.upstream_long and self.signal_lead_present:
+      return
+    if immediate:
+      self.events.add(event_name)
+    else:
+      self.add_event(event_name)
+
   def _update_driving_mode(self, sm):
     self.drivingModeDetector.update_data(
       sm['carState'], sm['radarState'].leadOne, valid=sm.all_checks(['carState', 'radarState']),
     )
     if self.myDrivingModeAuto > 0 and not self.myDrivingMode_disable_auto:
       self.myDrivingMode = self.drivingModeDetector.get_mode(self.myDrivingModeAuto)
+
+  def _retire_departed_signal_stop(self, v_ego):
+    # Both auxiliary guards may have injected e2eStopped on the previous cycle.
+    # Retiring their latch must retire that injected state too, before the normal
+    # model/lead state machine runs again. Explicit driver holds retain ownership.
+    from openpilot.selfdrive.carrot.signal_assist import departed_signal_stop
+    if self.xState != XState.e2eStopped:
+      self._signal_stop_owned = False
+    departed_hold = departed_signal_stop(v_ego) and (
+      self._signal_stop_owned
+      or (self.start_guard is not None and self.start_guard.hold)
+      or (self.signal_assist is not None and self.signal_assist.hold))
+    if (departed_hold and self.xState == XState.e2eStopped
+        and self.soft_hold_active == 0 and self.user_stop_distance < 0 and not self.carrot_stay_stop):
+      self.xState = XState.e2eCruise
+      self.actual_stop_distance = 0.0
+      self.stopping_count = 0
+      self._signal_stop_owned = False
 
   def update(self, sm, v_cruise_kph, mode, *, signal_observation=None, signal_context=None,
              start_observation=None, start_context=None, prepare_observation=None, prepare_context=None,
@@ -501,7 +538,7 @@ class CarrotPlanner:
     self._update_driving_mode(sm)
     self.leadAccelResponse = get_mode_lead_response(get_lead_response_for_gap(
       self.leadAccelResponseBase, self.leadAccelResponseTF, sm['selfdriveState'].personality,
-    ), self.myDrivingMode)
+    ), self.myDrivingMode, safe_ceiling=5 if self.upstream_long else 3)
     self._update_model_desire(sm)
 
     self.events = Events()
@@ -509,6 +546,7 @@ class CarrotPlanner:
     vCluRatio = carstate.vCluRatio
     #controlsState = sm['controlsState']
     radarstate = sm['radarState']
+    self.signal_lead_present = bool(radarstate.leadOne.status)
     model = sm['modelV2']
 
     #self.soft_hold_active = sm['carControl'].hudControl.softHoldActive # carrot 1
@@ -523,10 +561,17 @@ class CarrotPlanner:
     v_ego_cluster = carstate.vEgoCluster
     v_ego_cluster_kph = v_ego_cluster * CV.MS_TO_KPH
 
+    if self.upstream_long:
+      self._retire_departed_signal_stop(v_ego)
+
     self.mySafeFactor, self.myTFollowFactor = get_driving_mode_factors(
       self.myDrivingMode, self.myEcoModeFactor, self.mySafeModeFactor,
     )
 
+    # Upstream's red-light slow-roll hold: while a red stop rolls to the line below 3 m/s, a green/off frame does not end
+    # it. In a night drive log the model planned "go" 2 m before a red stop line and the car accelerated 1.4 -> 10 km/h.
+    # Once stopped (e2eStopped) a green starts the car as before.
+    stop_hold = self.upstream_long and self.xState == XState.e2eStop and v_ego < 3.0
 
     v_cruise_kph = self.cruise_eco_control(v_ego_cluster_kph, v_cruise_kph)
     v_cruise_kph, atc_active = self._update_carrot_man(sm, v_ego_kph, v_cruise_kph)
@@ -560,6 +605,13 @@ class CarrotPlanner:
 
     stop_model_x = self._stop_x_rl
     stop_model_x_rl = self._stop_x_rl
+    # Share the existing stop-to-lead boundary with auxiliary departure vetoes.
+    # This is lead following, not evidence that the traffic light turned green.
+    lead_in_stop_range = lead_detected and (radarstate.leadOne.dRel - stop_model_x_raw) < 2.0
+    if self.upstream_long:
+      lead_in_stop_range = bool(lead_in_stop_range and np.isfinite(radarstate.leadOne.dRel)
+                                and radarstate.leadOne.dRel > 0 and np.isfinite(stop_model_x_raw))
+    signal_follows_lead = self.upstream_long and lead_in_stop_range
 
     trafficState_last = self.trafficState
     #self.check_model_stopping(v, v_ego, self.xStop, y)
@@ -589,6 +641,12 @@ class CarrotPlanner:
         drive=context['drive'], gas=carstate.gasPressed, speed=v_ego,
         departure=self.trafficState == TrafficState.green or lead_detected or
                   self.xState not in (XState.e2eStop, XState.e2eStopped))
+      if signal_follows_lead and self.start_decision.hold:
+        self.start_guard.warned = False  # no refusal was emitted while following
+        # Preserve red memory during stop/creep only. The guard retires it above
+        # that scope, so lead loss after departure cannot resurrect this stop.
+        self.start_decision = replace(self.start_decision, hold=False, warn=False,
+                                      released=False, green_confirmed=False, reason='lead_follow')
       start_hold = self.start_decision.hold
       # A fresh transition from the same previously red signal supplies the
       # normal green input. It does not set acceleration or bypass driver holds.
@@ -604,9 +662,16 @@ class CarrotPlanner:
           # The stopped red guard already confirmed >=700ms of fresh green.
           # Do not add its repeatedly rearmed 0.5s stop timer after release.
           self.stopping_count = 0
+      # Upstream: the color guard does not classify protected arrows. Announce the edge
+      # once without granting a turn, shortening a stop or changing its owner.
+      if (self.upstream_long and carstate.leftBlinker and not carstate.rightBlinker and getattr(carstate, 'standstill', False)
+          and self.xState == XState.e2eStopped and not self.soft_hold_active and not lead_detected
+          and self.signal_observation_color == 2 and not suspended
+          and self.start_decision.released and self.start_decision.green_confirmed):
+        self.add_signal_event(EventName.trafficSignChanged, immediate=True)
       if self.start_decision.warn:
         # Bypass unrelated navigation-event cooldown. refuse.wav plays once.
-        self.events.add(EventName.audioRefuse)
+        self.add_signal_event(EventName.audioRefuse, immediate=True)
       if self._start_runtime is not None:
         self._start_runtime.record(self.start_decision, v_ego, stop_model_x_rl)
 
@@ -623,6 +688,9 @@ class CarrotPlanner:
         model_y=y[-1], comfort_brake=mode_comfort_brake, lead=lead_detected,
         entry_allowed=is_traffic_stop_entry_allowed(carstate.steeringAngleDeg) and self.traffic_starting_count == 0,
         turning=carstate.leftBlinker or carstate.rightBlinker)
+      if signal_follows_lead:
+        self.signal_decision = replace(self.signal_decision, hold=False, red_sign=False,
+                                       released=False, reason='lead_follow')
       signal_hold = self.signal_decision.hold
       if self.signal_decision.red_sign:
         self.trafficState = TrafficState.red
@@ -651,6 +719,7 @@ class CarrotPlanner:
     if signal_hold or start_hold:
       # Keep the stop even if a lead appears/moves. Radar obstacles remain in MPC.
       # Unknown retains this override; only a confirmed transition can remove it.
+      self._signal_stop_owned = True
       self.xState = XState.e2eStopped
       self.actual_stop_distance = 0.0
       stop_model_x = 0.0
@@ -659,19 +728,20 @@ class CarrotPlanner:
       if start_hold:
         self.trafficState = TrafficState.red
     elif self.soft_hold_active > 0:
+      self._signal_stop_owned = False
       self.xState = XState.e2eStopped
       if trafficState_last in [TrafficState.off, TrafficState.red] and self.trafficState == TrafficState.green:
-        self.add_event(EventName.trafficSignChanged)
+        self.add_signal_event(EventName.trafficSignChanged)
     elif self.xState == XState.e2eStopped:
       if carstate.gasPressed:
         self.xState = XState.e2eCruise #XState.e2ePrepare
-      elif lead_detected and (radarstate.leadOne.dRel - stop_model_x_raw) < 2.0:
+      elif lead_in_stop_range:
         self.xState = XState.lead
       elif self.stopping_count == 0:
         if self.trafficState == TrafficState.green and not self.carrot_stay_stop and not carstate.leftBlinker and self.trafficLightDetectMode != 1:
           #self.xState = XState.e2ePrepare
           self.xState = XState.e2eCruise  # 실험모드를 거치지 않고 바로 출발.
-          self.add_event(EventName.trafficSignGreen)
+          self.add_signal_event(EventName.trafficSignGreen)
       self.stopping_count = max(0, self.stopping_count - 1)
       v_cruise = 0
     elif self.xState == XState.e2eStop:
@@ -680,11 +750,11 @@ class CarrotPlanner:
         #self.xState = XState.e2ePrepare
         self.xState = XState.e2eCruise
         self.traffic_starting_count = 10.0 / DT_MDL
-      elif lead_detected and (radarstate.leadOne.dRel - stop_model_x_raw) < 2.0:
+      elif lead_in_stop_range:
         self.xState = XState.lead
       else:
-        if self.trafficState == TrafficState.green:
-          self.add_event(EventName.trafficSignGreen)
+        if self.trafficState == TrafficState.green and not stop_hold:
+          self.add_signal_event(EventName.trafficSignGreen)
           self.xState = XState.e2eCruise
         else:
           self.comfort_brake = min(mode_comfort_brake, self.comfortBrake * 0.9)
@@ -692,7 +762,13 @@ class CarrotPlanner:
           self.trafficStopAdjustRatio = np.interp(v_ego_kph, [0, 100], [1.0, 0.7])
           # 속도가 높을수록 먼 정지거리 추정값을 줄여 보정함.
           stop_dist = stop_model_x_rl * np.interp(stop_model_x_rl, [0, 50], [1.0, self.trafficStopAdjustRatio])
-          if stop_dist > 10.0:  # 10m 이상일 때만 실제 정지거리를 갱신함.
+          if stop_hold:
+            # A green/off frame carries the model's go plan (~140 m) into xStopFilter and _stop_x_rl for ~1 s. Track
+            # only frames that plan a stop, so the target dead-reckons through them and still converges on the line.
+            if self.actual_stop_distance > 10.0 and v[-1] < max(3.0, v[0] * 0.7):
+              hold_x = x[31] * np.interp(x[31], [0, 50], [1.0, self.trafficStopAdjustRatio])
+              self.actual_stop_distance += 0.1 * (hold_x - self.actual_stop_distance)
+          elif stop_dist > 10.0:  # 10m 이상일 때만 실제 정지거리를 갱신함.
             self.actual_stop_distance = stop_dist
           stop_model_x = 0
           self.fakeCruiseDistance = 0 if self.actual_stop_distance > 10.0 else 10.0
@@ -721,16 +797,19 @@ class CarrotPlanner:
           self.xState = XState.e2eCruise
           self.traffic_starting_count = 10.0 / DT_MDL
         else:
-          self.add_event(EventName.trafficStopping)
+          self.add_signal_event(EventName.trafficStopping)
           self.xState = XState.e2eStop
           self.actual_stop_distance = stop_model_x_raw if gas_waited else stop_model_x_rl
       else:
         self.xState = XState.e2eCruise
 
-    if self.trafficState in [TrafficState.off, TrafficState.green] or self.xState not in [XState.e2eStop, XState.e2eStopped]:
+    # The slow-roll hold keeps its stop target through off/green frames.
+    if ((self.trafficState in [TrafficState.off, TrafficState.green] and not stop_hold)
+        or self.xState not in [XState.e2eStop, XState.e2eStopped]):
       stop_model_x = 1000.0
 
     if self.user_stop_distance >= 0 and not start_hold:
+      self._signal_stop_owned = False
       if suspended:
         stop_model_x = 0.0  # highway policy must not cancel an explicit user stop
       self.user_stop_distance = max(0, self.user_stop_distance - v_ego * DT_MDL)
@@ -825,7 +904,7 @@ class CarrotPlanner:
       if self.prepare_control_active:
         self.xState = XState.e2eStopPrepare
       if self.prepare_decision.entered:
-        self.events.add(EventName.trafficSignChanged)
+        self.add_signal_event(EventName.trafficSignChanged, immediate=True)
       if self._prepare_runtime is not None:
         self._prepare_runtime.record_prepare(self.prepare_decision)
     #return v_cruise, stop_dist, mode

@@ -243,7 +243,7 @@ def test_e2e_keeps_carrots_caps_out_of_the_lead_mpc_and_the_output():
   assert 'jerk_factor=spacing.jerk_factor' in src and 'a_change_cost_starting=spacing.aChangeCostStarting' in src
   # no cut-in ceiling on the MPC, and Carrot's red-light start hold never vetoes the model's departure
   assert 'if not reset_state and not sm[\'carState\'].gasPressed and not self.e2e_1p0' in src
-  assert 'if not self.e2e_1p0:   # the model decides when to go\n      self.apply_signal_start_guard(carrot)' in src
+  assert 'if not self.e2e_1p0:   # the model decides when to go\n      self.apply_signal_start_guard(carrot, v_ego)' in src
   # GM's Lead2Predecel and CutInEarlyBrake let go at once, with no cap left easing out (Codex review 2026-12-21)
   assert 'self.lead2_predecel_enabled and not self.e2e_1p0 and not reset_state' in src
   assert 'self.cutin_early_enabled and not self.e2e_1p0 and not reset_state' in src

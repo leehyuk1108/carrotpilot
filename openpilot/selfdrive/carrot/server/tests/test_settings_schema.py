@@ -503,8 +503,10 @@ def test_vehicle_navi_curve_control_settings_are_removed(settings):
   speed = next(group for group in driving["groups"] if group["id"] == "SPEED")
   curve = next(group for group in speed["groups"] if group["id"] == "SPEED_CURVE")
   assert not any(name.startswith("VehicleNaviCurve") for name in curve["params"])
+  # Not offered anywhere. Only the keys the Hyundai carstate reads exist (an unregistered key would stop card).
+  assert "VehicleNaviCurve" not in json.dumps(settings) and "VehicleNaviRampCurveControl" not in json.dumps(settings)
   params_keys = PARAMS_KEYS_PATH.read_text(encoding="utf-8")
-  assert "VehicleNaviCurve" not in params_keys
+  assert sorted(re.findall(r'"(VehicleNaviCurve\w*)"', params_keys)) == ["VehicleNaviCurveCtrlEnd", "VehicleNaviCurveSpeedFactor"]
 
 
 def test_tpms_position_setting_matches_device_support(params):

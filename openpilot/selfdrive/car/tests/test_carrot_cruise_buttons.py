@@ -10,7 +10,21 @@ from openpilot.selfdrive.car.cruise import GAS_TAP_MIN_FRAMES, GAS_TAP_MIN_REST_
   has_gm_gap_menu, is_hold_interlock_active
 from openpilot.selfdrive.carrot.cruise_gap import cruise_gap_levels
 from openpilot.selfdrive.carrot.bluetooth.model import BLUETOOTH_CANCEL
+from openpilot.common.constants import CV
 from opendbc.car.gm.carstate import create_stock_long_cancel_button_events
+
+
+@pytest.mark.parametrize('metric', [True, False])
+@pytest.mark.parametrize('speed,button,target', [
+  (63, ButtonType.accelCruise, 70), (63, ButtonType.decelCruise, 60),
+  (60, ButtonType.accelCruise, 70), (60, ButtonType.decelCruise, 50),
+])
+def test_long_press_snaps_in_selected_unit_without_conversion_drift(metric, speed, button, target):
+  helper = VCruiseCarrot.__new__(VCruiseCarrot)
+  helper._upstream_long = True
+  helper.is_metric = metric
+  factor = 1 if metric else CV.MPH_TO_KPH
+  assert helper._long_button_speed(speed * factor, button) == pytest.approx(target * factor)
 
 
 def make_cruise_helper(button_kph, cruise_button_mode, carrot_cruise_active, cruise_enabled,
@@ -539,6 +553,18 @@ def test_remote_gap_long_cycles_driving_mode_without_changing_gap():
   helper.params = SimpleNamespace(get_int=values.__getitem__, put_int_nonblocking=values.__setitem__)
   assert helper._update_cruise_buttons(CS, CC, 80) == 80
   assert values == {'MyDrivingMode': 1, 'LongitudinalPersonality': 2}
+
+
+@pytest.mark.parametrize('button_mode', [2, 3])
+def test_legacy_carrot_down_selects_and_up_exits_at_current_speed(button_mode):
+  helper, CS, CC = make_remote_helper(None, enabled=True)
+  helper._lfa_button_mode = 2
+  helper._cruise_button_mode = button_mode
+  for button, expected in [('decelCruise', True), ('accelCruise', False)]:
+    for pressed in (True, False):
+      CS.buttonEvents = [{'type': button, 'pressed': pressed}]
+      assert helper._update_cruise_buttons(CS, CC, 70) == 70
+    assert helper.carrot_cruise_active == expected
 
 
 def test_remote_lfa_short_and_long_follow_existing_distinct_handlers():
@@ -1306,13 +1332,15 @@ def test_gap_button_cycles_selected_levels(maximum, requested, pcm_gap, expected
 
 @pytest.mark.parametrize("openpilot_long,requested,pcm_gap,current,expected", [
   (True, 2, 4, 3, 1),  # Reducing from TF4 enters TF2 on the next press.
-  (True, 4, 3, 0, 2),  # Default preserves the vehicle-reported gap.
+  (True, 4, 3, 0, 3),  # openpilot long cycles its own gap: the camera's gap is still old on the release frame (12-12).
+  (True, 4, 4, 3, 2),  # pressed at TF4 with the camera still at 4: one step down, not lost.
   (False, 2, 4, 0, 3),  # Stock ACC owns its gap cycle.
   (False, 2, 0, 0, 3),
   (True, 4, 9, 0, 3),  # Invalid OEM values cannot create an invalid enum.
 ])
 def test_gap_button_reduction_and_oem_gap(openpilot_long, requested, pcm_gap, current, expected):
   helper, CS, CC = make_cruise_helper(80, 0, False, True)
+  helper._upstream_long = True  # Hyundai, Kia and Genesis
   helper._prepare_buttons = lambda CS, speed, remote=None: (speed, ButtonType.gapAdjustCruise, False)
   helper.CP = SimpleNamespace(openpilotLongitudinalControl=openpilot_long)
   values = {"LongitudinalPersonalityMax": 4, "CruiseGapLevels": requested, "LongitudinalPersonality": current}
@@ -1320,6 +1348,16 @@ def test_gap_button_reduction_and_oem_gap(openpilot_long, requested, pcm_gap, cu
   CS.pcmCruiseGap = pcm_gap
   helper._update_cruise_buttons(CS, CC, 80)
   assert values["LongitudinalPersonality"] == expected
+
+
+def test_other_brands_keep_the_vehicle_reported_gap():
+  helper, CS, CC = make_cruise_helper(80, 0, False, True)
+  helper._prepare_buttons = lambda CS, speed, remote=None: (speed, ButtonType.gapAdjustCruise, False)
+  values = {"LongitudinalPersonalityMax": 4, "CruiseGapLevels": 4, "LongitudinalPersonality": 0}
+  helper.params = SimpleNamespace(get_int=values.__getitem__, put_int_nonblocking=values.__setitem__)
+  CS.pcmCruiseGap = 3
+  helper._update_cruise_buttons(CS, CC, 80)
+  assert values["LongitudinalPersonality"] == 2
 
 
 def test_gap_long_press_still_changes_driving_mode():
@@ -2293,3 +2331,183 @@ def test_e2e_is_the_plans_or_the_drivers_mode_with_the_toggle(plan_alive, plan_e
   ns = {'self': helper, 'sm': SM(data)}
   exec(compile(ast.Module(body=stmts, type_ignores=[]), 'cruise', 'exec'), ns)
   assert helper.e2e_long is expected
+
+
+def make_paddle_stop_helper(v_ego, x_state=2, d_rel=0., v_rel=0., resume=0, paddle_mode=2):
+  helper, CS, CC = make_cruise_helper(30, 0, False, True)
+  helper._upstream_long = True  # Hyundai, Kia and Genesis (controls/lib/upstream_long.py)
+  helper._paddle_mode = paddle_mode
+  del helper._update_cruise_state  # the real one, not the button-test stub
+  helper._paddle_decel_active = resume == 0
+  helper._paddle_resume_kph, helper._paddle_resume_cnt = resume, 0
+  helper._brake_pressed_count = helper._gas_pressed_count = -2
+  helper._gas_tok, helper._gas_tok_timer, helper.disengage_on_accelerator = False, 100, False
+  helper.xState, helper.d_rel, helper.v_rel = x_state, d_rel, v_rel
+  helper.v_ego_kph_set = round(v_ego * 3.6)
+  helper._auto_speed_up = lambda v_cruise_kph: v_cruise_kph
+  CS.vEgo = v_ego
+  return helper, CS, CC
+
+
+@pytest.mark.parametrize("v_ego, x_state, d_rel, v_rel, active, speed, resume", [
+  (0.3, 5, 0., 0., False, 30, 0),       # stopped at the light: keep the set speed (11-02 19:22 went to 5 km/h)
+  (0.3, 2, 8., -0.3, False, 30, 0),     # stopped behind a stopped lead
+  (0.3, 2, 0., 0., True, 30, 0),        # nothing to hand off to: stay stopped by the paddle
+  (8.0, 3, 0., 0., False, 29, 30),      # slowing for the light: hold current speed, restore once stopped
+  (8.0, 2, 30., 0., True, 30, 0),       # a moving lead does not cancel the stop request
+])
+def test_paddle_stop_hands_off_and_keeps_set_speed(v_ego, x_state, d_rel, v_rel, active, speed, resume):
+  helper, CS, CC = make_paddle_stop_helper(v_ego, x_state, d_rel, v_rel)
+  assert helper._update_cruise_state(CS, CC, 30) == speed
+  assert (helper._paddle_decel_active, helper._paddle_resume_kph) == (active, resume)
+
+
+@pytest.mark.parametrize("x_state, d_rel, v_rel", [(3, 0., 0.), (2, 30., 0.)])
+def test_paddle_stop_hand_off_unchanged_outside_paddle_mode_2(x_state, d_rel, v_rel):
+  # A remote / SET- paddle stop with PaddleMode 0: carrot-wip hand-off (current speed, any lead cancels)
+  helper, CS, CC = make_paddle_stop_helper(8.0, x_state, d_rel, v_rel, paddle_mode=0)
+  assert helper._update_cruise_state(CS, CC, 30) == 29
+  assert (helper._paddle_decel_active, helper._paddle_resume_kph) == (False, 0)
+
+
+def test_paddle_stop_restores_set_speed_once_stopped():
+  helper, CS, CC = make_paddle_stop_helper(0.0, x_state=5, resume=30)
+  assert helper._update_cruise_state(CS, CC, 5) == 30
+  assert helper._paddle_resume_kph == 0
+
+
+def test_paddle_stop_restores_set_speed_when_the_light_turns_green_before_stopping():
+  helper, CS, CC = make_paddle_stop_helper(8.0, x_state=3, resume=60)
+  assert helper._update_cruise_state(CS, CC, 29) == 29  # still asked to stop: hold
+  helper.xState = 2
+  speeds = [helper._update_cruise_state(CS, CC, 29) for _ in range(101)]
+  assert speeds[:100] == [29] * 100 and speeds[100] == 60 and helper._paddle_resume_kph == 0
+
+
+@pytest.mark.parametrize("frame, cancel_latched, requested", [(50, False, True), (51, False, False), (50, True, False)])
+def test_stock_cruise_adopt_engages_at_the_stock_set_speed(frame, cancel_latched, requested):
+  helper, CS, CC = make_cruise_helper(70, 0, carrot_cruise_active=False, cruise_enabled=False)
+  helper.autoCruiseControl = 0  # restart hand-over does not depend on automatic engage settings
+  helper._cruise_cancel_state = cancel_latched  # a cancel given since the restart blocks the hand-over
+  helper.frame, helper.stock_adopt_kph = frame, 87.
+  assert helper._adopt_stock_cruise(CC, 70) == 87.
+  assert helper._activate_cruise == (1 if requested else 0)
+
+
+def test_stock_cruise_adopt_respects_interlocks_and_stops_once_engaged():
+  helper, CS, CC = make_cruise_helper(70, 0, carrot_cruise_active=False, cruise_enabled=False)
+  helper.frame, helper.stock_adopt_kph = 50, 87.
+  helper._steering_interlock_active = True
+  helper._adopt_stock_cruise(CC, 70)
+  assert helper._activate_cruise == 0
+  CC = car.CarControl(enabled=True)
+  helper._steering_interlock_active = False
+  assert helper._adopt_stock_cruise(CC, 70) == 70 and helper._activate_cruise == 0
+
+
+@pytest.mark.parametrize("off", [None, 10, 60, 99, 100])  # 10: before the camera's first SCC frame, 100: a request's frame
+@pytest.mark.parametrize("cause", ["nothing", "desired speed", "lead", "gas released"])
+@pytest.mark.parametrize("auto_cruise", [0, 1])
+def test_carrot_cruise_off_ends_the_stock_cruise_adopt(monkeypatch, off, cause, auto_cruise):
+  """The real update_v_cruise and the real carstate wait, linked as card links them: OFF outranks every engagement."""
+  from opendbc.car.hyundai.carstate import CarState
+  from opendbc.car.hyundai.values import HyundaiFlags
+  from openpilot.selfdrive.car import cruise
+  from openpilot.selfdrive.car.tests.test_toyota_pcm_mode0 import MemoryParams, MemoryReader, SubMaster
+
+  monkeypatch.setattr(cruise, 'Params', MemoryParams)
+  monkeypatch.setattr(cruise, 'CommandReader', MemoryReader)
+  helper = VCruiseCarrot(car.CarParams(brand='hyundai', carFingerprint='HYUNDAI_IONIQ_5', pcmCruise=False,
+                                      flags=int(HyundaiFlags.CANFD | HyundaiFlags.CAMERA_SCC), openpilotLongitudinalControl=True))
+  helper.params.values['AutoCruiseControl'] = auto_cruise
+  helper.autoCruiseControl = auto_cruise
+  helper.cruise_state_available_last = True
+  helper._gas_pressed_count = helper._brake_pressed_count = -200
+  helper._update_carrot_man = lambda *args: None
+  CS = car.CarState(canValid=True, gearShifter='drive', vEgo=20., vEgoCluster=20., cruiseState={'available': True})
+  sm = SubMaster(CS)
+  sm['carControl'].enabled = False
+  state = CarState.__new__(CarState)
+  state.stock_adopt_pending, state.stock_adopt_frames, state.MainMode_ACC, state.ACCMode = True, 0, True, 1
+
+  requests = []
+  for frame in range(1, 160):
+    state._update_stock_adopt(frame >= 52, 87 / 3.6, bool(CS.cruiseCancelState or CS.activateCruise < 0))
+    if frame == off:
+      helper.carrot_cmd, helper.carrot_arg = "CRUISE", "OFF"
+      helper.carrot_cmd_index += 1
+    if frame >= (off or 60):
+      helper.desiredSpeed = 50 if cause == "desired speed" else 250
+      CS.gasPressed = cause == "gas released" and frame < (off or 60) + 5
+      if cause == "lead":
+        helper.cruiseOnDist = 50.
+        sm.alive['radarState'] = sm.valid['radarState'] = True
+        sm['radarState'] = SimpleNamespace(leadOne=SimpleNamespace(status=True, dRel=45., vRel=0., vLeadK=20., vLead=20.,
+                                                                  aLeadK=0., yRel=0., dPath=0., radar=True, modelProb=1.))
+    helper.stock_adopt_pending, helper.stock_adopt_kph = state.stock_adopt_pending, state.stock_adopt_kph
+    helper.update_v_cruise(CS, sm, True)
+    CS.activateCruise, CS.cruiseCancelState = helper._activate_cruise, helper._cruise_cancel_state
+    requests.append(helper._activate_cruise)
+  if off is None:
+    assert max(requests) == 1  # the hand-over itself works
+  else:
+    assert max(requests[off - 1:]) <= 0 and not state.stock_adopt_pending
+
+
+def make_auto_speed_helper(limit, upstream_long=True):
+  helper = VCruiseCarrot.__new__(VCruiseCarrot)
+  helper._upstream_long = upstream_long
+  helper._add_log = lambda log: None
+  helper._pause_auto_speed_up = False
+  helper.autoSpeedUptoRoadSpeedLimit, helper.autoRoadSpeedAdjust = 0., 0.
+  helper.autoRoadSpeedLimitOffset, helper.autoNaviSpeedSafetyFactor = -1, 1.
+  helper.v_lead_kph, helper.d_rel = 0, 0
+  helper.nRoadLimitSpeed_last = helper.nRoadLimitSpeed = limit
+  return helper
+
+
+@pytest.mark.parametrize("active, external, live", [
+  (0, False, False), (1, False, True), (2, False, True),  # navigation app (1, 2 with SDI) / KISA (2)
+  (3, False, False), (4, False, False), (5, False, False), (6, False, False),  # stock-navi events keep an old value
+  (5, True, True),  # an external route owns the limit even while a bump event is shown
+])
+def test_only_navigation_or_kisa_make_carrot_road_limit_live(monkeypatch, active, external, live):
+  import openpilot.selfdrive.car.cruise as cruise
+  helper = VCruiseCarrot.__new__(VCruiseCarrot)
+  monkeypatch.setattr(cruise, "get_carrot_man", lambda sm: SimpleNamespace(
+    nRoadLimitSpeed=30, activeCarrot=active, externalNavigationActive=external, roadLimitSpeedValid=external, desiredSpeed=250,
+    carrotCmdIndex=0, carrotCmd="", carrotArg=""))
+  helper._update_carrot_man(None)
+  assert helper._road_limit_live is live
+
+
+@pytest.mark.parametrize("road, live, car_limit, model_speed, expected", [
+  (30, False, 0, 1.1, 20),   # 505 seg 2: a stale boot 30 no longer raises the cruise (was 33)
+  (60, False, 0, 1.1, 20),   # 505 seg 25: a stale 60 on a 30 road no longer raises to 66
+  (60, False, 30, 1.1, 33),  # stock limit fell before carrotMan refreshed
+  (30, False, 60, 1.1, 33),  # no premature increase while waiting for confirmation
+  (40, True, 0, 1.1, 44),    # live navigation / KISA limit: unchanged
+  (40, False, 40, 1.1, 44),  # the car reports a limit this cycle: unchanged
+  (60, False, 0, -1.1, 66),  # model-lowers mode keeps carrot_serv's value as before
+])
+def test_model_speed_up_raises_only_to_a_live_limit(road, live, car_limit, model_speed, expected):
+  helper = make_auto_speed_helper(road)
+  helper.applyModelSpeed, helper.model_v_kph = model_speed, 100.
+  helper._road_limit_live = live
+  helper._speed_up_limit = helper._live_road_limit(car.CarState(speedLimit=car_limit))
+  assert helper._auto_speed_up(20) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("road", [30, 60])
+def test_other_brands_keep_raising_to_the_last_road_limit(road):
+  helper = make_auto_speed_helper(road, upstream_long=False)
+  helper.applyModelSpeed, helper.model_v_kph = 1.1, 100.
+  helper._road_limit_live = False
+  helper._speed_up_limit = helper._live_road_limit(car.CarState())
+  assert helper._auto_speed_up(20) == pytest.approx(road * 1.1)
+
+
+def test_other_brands_keep_the_paddle_stop_hand_off():
+  helper, CS, CC = make_paddle_stop_helper(0.3, x_state=3)
+  helper._upstream_long = False
+  assert helper._update_cruise_state(CS, CC, 30) == helper.v_ego_kph_set and helper._paddle_resume_kph == 0

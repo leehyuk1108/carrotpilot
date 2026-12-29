@@ -31,12 +31,14 @@ def test_planner_uses_current_mpc_or_model_stop_without_early_override(mode, mpc
   start = next(i for i, n in enumerate(update.body) if isinstance(n, ast.If)
                and any(isinstance(x, ast.Assign) and any(ast.unparse(t) == 'self.output_should_stop' for t in x.targets)
                        for x in n.body))
-  state = SimpleNamespace(mpc=SimpleNamespace(mode=mode))
+  state = SimpleNamespace(mpc=SimpleNamespace(mode=mode), upstream_long=False, e2e_1p0=False)
   ns = {'self': state, 'output_should_stop_mpc': mpc_stop, 'output_should_stop_e2e': model_stop,
         'output_a_target_mpc': -.3, 'output_a_target_e2e': -.5, 'output_a_target_base': -.3,
         'output_v_target_mpc': .6, 'output_v_target_now_e2e': .4}
   state.j_desired_trajectory = [0.]
-  exec(compile(ast.Module(body=update.body[start:], type_ignores=[]), str(path), 'exec'), ns)
+  end = next(i for i, n in enumerate(update.body) if isinstance(n, ast.Expr) and isinstance(n.value, ast.Call)
+             and ast.unparse(n.value.func) == "self.update_coasting")
+  exec(compile(ast.Module(body=update.body[start:end], type_ignores=[]), str(path), 'exec'), ns)
   assert state.output_should_stop == (mpc_stop if mode == 'acc' else mpc_stop or model_stop)
 
 
@@ -51,12 +53,14 @@ def test_controlsd_publishes_new_longitudinal_state_in_same_cycle():
   end = next(i for i in range(start, len(method.body)) if isinstance(method.body[i], ast.Assign)
              and any(ast.unparse(t) == 'actuators.accel' for t in method.body[i].targets))
   control = SimpleNamespace(long_control_state='pid')
-  def update(*args):
+  def update(*args, entry_accel):
+    assert entry_accel is None
     control.long_control_state = 'stopping'
     return -.5, -.5, 0.
   control.update = update
   actuators = SimpleNamespace(longControlState='pid')
-  ns = {'self': SimpleNamespace(LoC=control, sm={'radarState': None}), 'CC': SimpleNamespace(longActive=True),
+  ns = {'self': SimpleNamespace(LoC=control, sm={'radarState': None}, lead_entry_accel=lambda *a: None), 'now': 0.,
+        'parallax_action': None, 'CC': SimpleNamespace(longActive=True),
         'CS': None, 'long_plan': None, 'pid_accel_limits': None, 't_since_plan': 0., 'pitch': 0., 'actuators': actuators}
   exec(compile(ast.Module(body=method.body[start:end+1], type_ignores=[]), str(path), 'exec'), ns)
   assert actuators.longControlState == 'stopping'

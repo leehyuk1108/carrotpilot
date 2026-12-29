@@ -1576,3 +1576,9 @@ msgstr "NNFF 사용 불가"
 #: openpilot/selfdrive/selfdrived/events.py
 msgid "No model for this car yet"
 msgstr "이 차종용 모델이 아직 없습니다"
+
+msgid "CAN Controller Fault"
+msgstr "CAN 제어기 오류"
+
+msgid "CAN Controller Fault: Check Connections"
+msgstr "CAN 제어기 오류: 연결 상태를 확인하세요"

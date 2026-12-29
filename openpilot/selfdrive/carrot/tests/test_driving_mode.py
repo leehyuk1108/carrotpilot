@@ -21,6 +21,8 @@ def advance(detector, seconds, *, ego=0., lead_speed=0., distance=8., status=Tru
 @pytest.mark.parametrize('requested', range(6))
 def test_mode_never_increases_or_enables_user_response(mode, ceiling, requested):
   assert get_mode_lead_response(requested, mode) == min(requested, ceiling)
+  # Hyundai, Kia and Genesis follow upstream: Safe has no ceiling of its own
+  assert get_mode_lead_response(requested, mode, safe_ceiling=5) == min(requested, 5 if mode == DrivingMode.Safe else ceiling)
 
 
 @pytest.mark.parametrize('dt', [.025, .05, .1])

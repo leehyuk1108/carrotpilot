@@ -43,7 +43,7 @@
 <a id="button-modes"></a>
 ## 1. 버튼 모드
 
-관련 설정은 `CruiseButtonMode`, `CancelButtonMode`, `LfaButtonMode`, `PaddleMode`입니다.
+관련 설정은 `CruiseButtonMode`, `CancelButtonMode`, `LfaButtonMode`, `PaddleMode`, `ModeLimiterSync`입니다.
 
 ### `CruiseButtonMode`
 
@@ -146,6 +146,12 @@ LFA 버튼을 **길게 누르면** `LfaButtonMode`와 무관하게 레인모드 
 > 실행 코드는 `PaddleMode > 0`일 때만 패들 분기로 들어가므로 `0`은 **패들 기능 미사용**입니다. 예전 설정 설명의 `0: 크루즈ON`은 틀린 내용이라 2026-11-27에 고쳤습니다. 패들은 현대·기아·제네시스 CAN-FD 차에서만 쓰이고, `1`·`2`는 `AutoCruiseControl`이 켜져 있어야 동작합니다.
 
 패들 이벤트를 전달하지 않는 차종에서는 값을 바꿔도 반응하지 않습니다. 좌·우 패들은 현재 같은 모드 동작을 사용합니다.
+
+`2`는 정지 신호나 거의 멈춘 앞차가 잡히면 감속 상태를 넘겨주고, 멈춘 뒤(또는 멈추기 전에 신호가 풀리면) 원래 설정속도로 돌아갑니다. 달리는 앞차가 보이는 것만으로는 감속 상태가 풀리지 않습니다.
+
+### `ModeLimiterSync`
+
+일반 CAN 현대·기아 차에서 오픈파일럿이 가감속을 맡을 때, MODE 버튼으로 순정 속도 제한(리미트)을 고르면 크루즈 전원도 함께 끕니다. 조향 보조도 같이 꺼질 수 있습니다. 기본값은 꺼짐이고, 다음 시동부터 적용됩니다.
 
 ### 길게 누르기의 공통 동작
 

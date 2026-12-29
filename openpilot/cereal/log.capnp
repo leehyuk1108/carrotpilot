@@ -193,6 +193,7 @@ struct OnroadEvent @0xc4fa6047f024e718 {
     autoLaneChange @154;  # carrot: AutoTurnControl 4 signals and is about to change lanes for the route (modelV2.meta.autoLaneChange)
     autoLaneChangePosts @156;  # carrot: ... turned its change back, as posts stand in the way (meta.autoLaneChangePosts)
     autoLaneChangePostsAhead @157;  # carrot: ... and cannot turn its change back from posts in the way (meta.autoLaneChangePosts): critical with sound
+    pandaCanFault @158;  # Hyundai/Kia: a CAN bus of the panda keeps failing for 0.5 s (selfdrived/vehicle_faults.py)
     autoLaneChangeWaiting @155;  # carrot: ... and waits, as somebody is beside or behind on that side (meta.autoLaneChangeWaits)
   }
 }

@@ -6,6 +6,23 @@ import threading
 import time
 
 
+class PhaseTiming:
+  """One frame's wall/thread-CPU phase durations, without logging or file I/O."""
+
+  def __init__(self):
+    self.reset()
+
+  def reset(self):
+    self.metrics = {}
+    self.wall_ns, self.cpu_ns = time.monotonic_ns(), time.thread_time_ns()
+
+  def mark(self, name):
+    wall_ns, cpu_ns = time.monotonic_ns(), time.thread_time_ns()
+    self.metrics[f'{name}_ms'] = (wall_ns - self.wall_ns) / 1e6
+    self.metrics[f'{name}_cpu_ms'] = (cpu_ns - self.cpu_ns) / 1e6
+    self.wall_ns, self.cpu_ns = wall_ns, cpu_ns
+
+
 class RuntimeDiagnostics:
   def __init__(self, component, emit, interval=1.0, *, peak_metric=None):
     self.component, self.emit, self.interval = component, emit, interval

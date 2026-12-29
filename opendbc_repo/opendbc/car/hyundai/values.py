@@ -7,6 +7,8 @@ from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.structs import CarParams
 from opendbc.car.docs_definitions import CarFootnote, CarHarness, CarDocs, CarParts, Column
 from opendbc.car.fw_query_definitions import FwQueryConfig, Request, p16
+from opendbc.car.hyundai.pedal_interceptor import RAY_PEDAL_INTERCEPTOR_PARAMS
+from opendbc.car.pedal_interceptor import PedalInterceptorParams
 
 Ecu = CarParams.Ecu
 
@@ -84,6 +86,10 @@ class HyundaiSafetyFlags(IntFlag):
   FCEV_GAS = 256
   ALT_LIMITS_2 = 512
   CANFD_CLUSTER_DIRECT_TX = 2048
+  CANFD_SPAS_BLINKERS = 4096  # Retired; reserved, never enable
+  PEDAL_INTERCEPTOR = 8192
+  PEDAL_INTERCEPTOR_RAY = 16384
+  CANFD_BLINKER_KICK = 32768  # Observed SPAS + stalk contract on the camera-SCC harness
 
 
 class HyundaiFlags(IntFlag):
@@ -140,9 +146,14 @@ class HyundaiFlags(IntFlag):
   ALT_LIMITS_2 = 2 ** 26
   CANFD_CLUSTER_DIRECT_TX = 2 ** 27
 
+  CANFD_SPAS_BLINKERS = 2 ** 28  # Retired; reserved for recorded CarParams
+
+  PEDAL_INTERCEPTOR = 2 ** 29
+
   CC_ONLY_CAR = 2 ** 31
 
 class HyundaiExtFlags(IntFlag):
+  NAVI_LIMIT_DISPLAY = 2 ** 1  # Classic CAN, 4-byte LFAHDA_MFC + camera SCC11 + Navi_HU
   NAVI_CLUSTER = 2 ** 2
   HAS_LFAHDA = 2 ** 4
   CANFD_GEARS_NONE = 2 ** 6
@@ -156,6 +167,8 @@ class HyundaiExtFlags(IntFlag):
   EV_MODE_STATUS_230 = 2 ** 16  # ECAN 0x230/DLC32 exposes the hybrid power-flow mode used for the EV indicator
   BOSCH_RADAR = 2 ** 17  # passive Bosch MRRevo14F 0x601-0x612 receive provider (see BOSCH_MRREVO14F_CAR)
   BOSCH_RADAR_BUS1 = 2 ** 18  # Observed receive src=1; otherwise use LKAS camera CAN (src=2)
+  CANFD_INDICATOR_HOLD = 2 ** 19  # Observed camera ADRV_0x1EA/DLC32 for an external indicator hold
+  CANFD_ALT_BLINKER_STALKS = 2 ** 20  # ECAN 0x417/DLC8 lever, selected instead of 0x3C1/DLC8
 
 class Footnote(Enum):
   CANFD = CarFootnote(
@@ -730,6 +743,14 @@ class CAR(Platforms):
     CarSpecs(mass=2258, wheelbase=2.95, steerRatio=14.14),
     flags=HyundaiFlags.RADAR_SCC,
   )
+  GENESIS_GV80_PE = HyundaiCanFDPlatformConfig(
+    # 2027MY KOR facelift (JX1 PE, ccIC, CAN FD, HDA2, 0x0CB angle steering).
+    # Camera/radar firmware distinguishes PE from GV80. The ADAS ECU
+    # (0x730) is queried separately as a logging-only ECU.
+    [HyundaiCarDocs("Genesis GV80 PE (with HDA II) 2027", "Highway Driving Assist II", car_parts=CarParts.common([CarHarness.hyundai_p]))],
+    GENESIS_GV80.specs,
+    flags=HyundaiFlags.ANGLE_CONTROL,
+  )
   GENESIS_GV70_EV_1ST_GEN = HyundaiCanFDPlatformConfig(
     [HyundaiCarDocs("Genesis GV70 EV 2020-2023", "All", car_parts=CarParts.common([CarHarness.hyundai_m]))],
     CarSpecs(mass=2230, wheelbase=2.87, steerRatio=14.6),
@@ -1029,7 +1050,7 @@ CAN_GEARS = {
   "use_cluster_gears": CAR.with_flags(HyundaiFlags.CLUSTER_GEARS),
   "use_tcu_gears": CAR.with_flags(HyundaiFlags.TCU_GEARS),
   # K7 PE also needs camera-side MDPS feedback to avoid LKAS/FCA faults during external steering.
-  "send_mdps12": {CAR.GENESIS_G90, CAR.GENESIS_G90_2019, CAR.KIA_K9, CAR.KIA_K7, CAR.KIA_K7_PE},
+  "send_mdps12": {CAR.GENESIS_G90, CAR.GENESIS_G90_2019, CAR.KIA_K9, CAR.KIA_K7, CAR.KIA_K7_PE, CAR.KIA_K7_HEV, CAR.KIA_K7_HEV_PE},
 }
 
 CANFD_CAR = CAR.with_flags(HyundaiFlags.CANFD)
@@ -1080,6 +1101,24 @@ def bosch_mrrevo14f_bus(candidate, flags: int, fingerprint: dict, buses) -> int 
 
 
 DBC = CAR.create_dbc_map()
+
+# Calibration availability is separate from road-validation status. Other
+# vehicle adapters can supply their own profile without changing the protocol.
+PEDAL_INTERCEPTOR_PARAMS: dict[str, PedalInterceptorParams] = {
+  CAR.KIA_RAY_EV: RAY_PEDAL_INTERCEPTOR_PARAMS,
+}
+
+
+def get_pedal_interceptor_params(CP) -> PedalInterceptorParams | None:
+  required_flags = HyundaiFlags.CC_ONLY_CAR | HyundaiFlags.PEDAL_INTERCEPTOR
+  return PEDAL_INTERCEPTOR_PARAMS.get(CP.carFingerprint) if CP.flags & required_flags == required_flags else None
+
+
+def is_ray_pedal_control(CP) -> bool:
+  return (CP.brand == "hyundai" and CP.openpilotLongitudinalControl
+          and getattr(CP, "carFingerprint", "") == CAR.KIA_RAY_EV
+          and get_pedal_interceptor_params(CP) is not None)
+
 
 if __name__ == "__main__":
   cars = []

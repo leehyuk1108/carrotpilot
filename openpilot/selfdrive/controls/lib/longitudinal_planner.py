@@ -3,6 +3,7 @@ import math
 import time
 import numpy as np
 
+from openpilot.cereal import log
 import openpilot.cereal.messaging as messaging
 from opendbc.car.interfaces import ACCEL_MIN, ACCEL_MAX
 from openpilot.common.constants import CV
@@ -14,7 +15,8 @@ from openpilot.selfdrive.controls.lib.longcontrol_bolt_acc_pedal import bolt_acc
 from opendbc.car.gm.bolt_low_speed_brake import BOLT_LOW_SPEED_BRAKE_EARLY, BOLT_LOW_SPEED_BRAKE_DEFAULT, \
   early_brake_target, read_low_speed_brake_mode
 from opendbc.car.gm.values import is_bolt_camera_long
-from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import LongitudinalMpc, N, StockLeadSpacing
+from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import (J_EGO_COST, J_EGO_COST_UPSTREAM, LongitudinalMpc, N,
+                                                                                     StockLeadSpacing)
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import T_IDXS as T_IDXS_MPC
 from openpilot.selfdrive.controls.lib.drive_helpers import CONTROL_N, get_accel_from_plan, is_volkswagen_meb
 from openpilot.selfdrive.controls.lib.cutin_predecel import (
@@ -32,6 +34,9 @@ from openpilot.selfdrive.controls.lib.lead2_predecel import (
 from openpilot.selfdrive.controls.lib.cutin_early_brake import (CUTIN_EARLY_PARAM, DEFAULT_PROFILE, TRAVERSE_PROFILE,
                                                                  CutInEarlyBrake)
 from openpilot.selfdrive.controls.lib.lead_model_stop import GAS_OFF_JERK, SPEED_MARGIN, LeadModelStop, lead_model_stop_supported
+from openpilot.selfdrive.controls.lib.lead_margin import LeadMargin
+from openpilot.selfdrive.controls.lib.queue_follow import QueueFollow
+from openpilot.selfdrive.controls.lib.upstream_long import uses_upstream_long
 from openpilot.selfdrive.controls.lib.lead_stop_early import STOP_ACCEL, LeadStopEarly, lead_stop_early_supported
 from openpilot.selfdrive.controls.lib.longitudinal_preview import (
   apply_preview_target,
@@ -93,7 +98,11 @@ def get_coast_accel(pitch):
 class LongitudinalPlanner:
   def __init__(self, CP, init_v=0.0, init_a=0.0, dt=DT_MDL):
     self.CP = CP
-    self.mpc = LongitudinalMpc(dt=dt)
+    # Hyundai, Kia and Genesis: upstream's jerk cost, moving lead margin, queue following and lead margin trim
+    self.upstream_long = uses_upstream_long(CP)
+    self.mpc = LongitudinalMpc(dt=dt, j_ego_cost=J_EGO_COST_UPSTREAM if self.upstream_long else J_EGO_COST)
+    self.lead_margin = LeadMargin()
+    self.queue_follow = QueueFollow()
     self.fcw = False
     # VW MEB(ID.4/ID.5)에서만 True. 가속 오버라이드 중 출발 FCW 오탐을 끄기 위한 게이트.
     self.is_vw_meb = is_volkswagen_meb(CP)
@@ -354,6 +363,7 @@ class LongitudinalPlanner:
     )
     self.mpc.set_accel_limits(accel_limits_turns[0], accel_limits_turns[1])
     self.mpc.set_cur_state(self.v_desired_filter.x, mpc_init_a)
+    rolling_relief = self.update_queue_follow(sm, carrot, reset_state, force_slow_decel, cutin_predecel_limit, accel_limits_turns[1])
     spacing = StockLeadSpacing(carrot, sm['selfdriveState'].personality) if self.e2e_1p0 else carrot
     self.mpc.update(
       spacing, reset_state, sm['radarState'], v_cruise, x, v, a, j,
@@ -372,6 +382,15 @@ class LongitudinalPlanner:
       ),
       lead_track_frames=lead_track_frames,
       measured_a_ego=sm['carState'].aEgo,
+      rolling_relief=rolling_relief,
+      moving_lead_enabled=(
+        self.upstream_long and not self.e2e_1p0
+        and self.CP.openpilotLongitudinalControl and sm['carControl'].longActive
+        and not reset_state and not force_slow_decel and not self.output_should_stop
+        and not sm['carState'].gasPressed and not sm['carState'].brakePressed
+        and sm.all_checks(service_list=['carControl', 'carState', 'radarState'])
+        and abs(sm.logMonoTime['radarState'] - sm.logMonoTime['carState']) <= 150_000_000
+      ),
     )
 
     self.v_desired_trajectory = np.interp(CONTROL_N_T_IDX, T_IDXS_MPC, self.mpc.v_solution)
@@ -462,6 +481,18 @@ class LongitudinalPlanner:
       output_a_target_preview,
       carrot.myDrivingMode,
     ) if preview_enabled else output_a_target_base
+    if self.upstream_long:
+      # Only bias the already-braking lead0 feedforward within the current MPC
+      # acceleration limits. Keep the MPC trajectory, stop state and FCW untouched.
+      margin_enabled = (
+        not rolling_relief and preview_enabled and self.CP.openpilotLongitudinalControl and self.mpc.source == 'lead0'
+        and self.mpc.solution_status == 0 and not self.fcw and not output_should_stop_mpc
+        and self.reset_decel_timer == 0 and not force_slow_decel and not carrot.lane_change_active
+      )
+      output_a_target_mpc = self.lead_margin.apply(
+        sm, time.monotonic(), output_a_target_mpc, self.mpc.desired_distance,
+        margin_enabled, accel_limits_turns[0],
+      )
     output_a_target_e2e = sm['modelV2'].action.desiredAcceleration
     if self.e2e_1p0 and not reset_state:
       # openpilot 1.0 Autospeed: curve speed and accel boost on the model's candidate (autospeed.py)
@@ -517,7 +548,7 @@ class LongitudinalPlanner:
     self.apply_cutin_early(sm, carrot, reset_state, force_slow_decel)
     self.apply_signal_stop_prepare(sm, carrot, reset_state)
     if not self.e2e_1p0:   # the model decides when to go
-      self.apply_signal_start_guard(carrot)
+      self.apply_signal_start_guard(carrot, v_ego)
       self.apply_e2e_handover_stop(sm, carrot)
     self.apply_lead_model_stop(sm, carrot, reset_state, force_slow_decel)
     self.apply_lead_stop_early(sm, carrot, reset_state)
@@ -543,6 +574,28 @@ class LongitudinalPlanner:
     if self.e2e_1p0:
       self.v_desired_filter.x = self.v_desired_filter.x + self.dt * (self.output_a_target + a_target_prev) / 2.0
       self.a_desired = float(self.output_a_target)
+
+  def update_queue_follow(self, sm, carrot, reset_state, force_slow_decel, cutin_predecel_limit, max_accel):
+    """Upstream's shorter gap while a queue crawls (queue_follow.py), in metres; 0 on every other car."""
+    if not self.upstream_long:
+      return 0.
+    enabled = bool(
+      carrot.leadAccelResponse == 5 and sm['selfdriveState'].personality == log.LongitudinalPersonality.aggressive
+      and self.mpc.mode == 'acc' and not reset_state and not force_slow_decel and not carrot.lane_change_active
+      and sm['carControl'].longActive and not self.fcw and not self.mpc.solution_status and not carrot.soft_hold_active
+      and not sm['radarState'].leadTwo.status and not sm['radarState'].leadCutInRisk.status
+      and len(sm['radarState'].leadsCutIn) == 0 and cutin_predecel_limit is None and max_accel > 0.
+      and carrot.stop_dist >= 1000. and carrot.v_cruise > 0. and carrot.xState.name == 'lead'
+      and not carrot.carrot_stay_stop and carrot.user_stop_distance < 0
+      and not carrot.prepare_control_active and not (carrot.start_decision and carrot.start_decision.hold)
+      and carrot.signal_observation_color not in (1, 3)
+      and sm.all_checks(service_list=['carControl', 'carState', 'radarState', 'modelV2', 'controlsState', 'selfdriveState'])
+      and abs(sm.logMonoTime['radarState'] - sm.logMonoTime['carState']) <= 150_000_000
+    )
+    return self.queue_follow.update(
+      sm['carState'], sm['radarState'].leadOne, sm.logMonoTime['radarState'] * 1e-9, carrot.stop_distance,
+      enabled=enabled, stopping=self.output_should_stop,
+    )
 
   def apply_lead2_predecel(self, sm, carrot, reset_state, force_slow_decel, now=None):
     """Cap the final target when the car ahead of the lead brakes (lead2_predecel.py). After the plan, like the signal
@@ -643,7 +696,10 @@ class LongitudinalPlanner:
         self.output_j_target_now = min(self.output_j_target_now, (self.output_a_target-previous)/elapsed)
       # No shouldStop or go request: the existing model owns stopping/handover.
 
-  def apply_signal_start_guard(self, carrot):
+  def apply_signal_start_guard(self, carrot, v_ego=0.0):
+    from openpilot.selfdrive.carrot.signal_assist import departed_signal_stop
+    if self.upstream_long and departed_signal_stop(v_ego):
+      return  # upstream: a stopped-car veto ends once the car has left the stop
     if carrot.start_decision is not None and carrot.start_decision.hold:
       # Explicit departure veto, including the first constrained MPC cycle.
       # Preserve any stronger braking and normal longitudinal/Panda gating.

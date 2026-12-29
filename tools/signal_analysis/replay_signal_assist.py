@@ -8,6 +8,7 @@ import argparse
 import ast
 import bisect
 import collections
+from dataclasses import replace
 from enum import Enum
 import importlib.util
 import json
@@ -45,7 +46,8 @@ class Events:
     self.events.append(name)
 
 
-def planner_class(source):
+def planner_class(source, upstream_long=False):
+  """upstream_long: the planner as Hyundai, Kia and Genesis run it (controls/lib/upstream_long.py)."""
   helpers = load_file(REPO / 'openpilot/selfdrive/carrot/t_follow.py', 'replay_tf')
   stop = load_file(REPO / 'openpilot/selfdrive/carrot/traffic_stop.py', 'replay_stop')
   filters = load_file(REPO / 'openpilot/common/filter_simple.py', 'replay_filters')
@@ -54,7 +56,8 @@ def planner_class(source):
             DrivingMode=driving, DrivingModeDetector=NS, LaneChangeGapPlan=NS, LaneChangeGapTracker=NS,
             Params=lambda: NS(get_int=lambda name: 2 if name == 'MyDrivingMode' else 0),
             Events=Events, EventName=EventNames(), log=NS(LongitudinalPersonality=NS(standard=1)),
-            get_carrot_man=lambda sm: None, get_mode_lead_response=lambda requested, mode: requested,
+            get_carrot_man=lambda sm: None, get_mode_lead_response=lambda requested, mode, safe_ceiling=3: requested,
+            uses_upstream_long=lambda CP: upstream_long, replace=replace,
             RADAR_TO_CAMERA=1.52, MyMovingAverage=filters.MyMovingAverage,
             TrafficStopModelLeadMatcher=stop.TrafficStopModelLeadMatcher,
             GasBeforeRed=stop.GasBeforeRed, gas_before_red_supported=stop.gas_before_red_supported,

@@ -41,6 +41,7 @@ from openpilot.selfdrive.carrot.radar_motion.primary import (
   VISION_LEAD_MIN_PROB,
   VisionLead,
   VisionRadarMatcher,
+  VisionRadarMatch,
   lead_from_vision,
   lead_from_radar_point,
   match_dpath_primary_lead,
@@ -117,6 +118,7 @@ MOVING_FRONT_RANGE_MAX_GAP_S = 0.15
 MOVING_FRONT_RANGE_MAX_POSITION_ERROR_M = 2.5
 MOVING_FRONT_RANGE_MAX_LATERAL_ERROR_M = 0.75
 MOVING_FRONT_RANGE_MAX_SPEED_JUMP_MPS = 3.0
+VISION_TRANSITION_CONFIRM_S = 0.20
 CORROBORATED_STATIONARY_VISION_RANGE_MISMATCH_HOLD_S = 0.15
 SCC_PRIMARY_DUPLICATE_MAX_VLEAD_DELTA_MPS = 3.0
 SCC_PRIMARY_CLOSER_MARGIN_M = 1.0
@@ -586,9 +588,11 @@ class DPathRadarController:
     front_radar_measurement_delay_s: float = 0.0,
     corner_radar_measurement_delay_s: float = CORNER_RADAR_MEASUREMENT_DELAY_S,
     production_live_tracks: bool = False,
+    upstream_lead: bool = False,  # cars on upstream's longitudinal behavior (controls/lib/upstream_long.py)
   ) -> None:
-    self.primary_matcher = VisionRadarMatcher()
-    self.scc_primary_fallback_matcher = VisionRadarMatcher()
+    self.upstream_lead = bool(upstream_lead)
+    self.primary_matcher = VisionRadarMatcher(upstream_lead=self.upstream_lead)
+    self.scc_primary_fallback_matcher = VisionRadarMatcher(upstream_lead=self.upstream_lead)
     self.forced_scc_rejected_s: float | None = None  # last frame mode 3 refused a beside-path SCC body
     self._forced_scc_previous: tuple[float, RadarPointSnapshot] | None = None
     # time_s, dRel, yRel, vRel of the last leadOne chosen without _keeps_near_vision_lead
@@ -626,6 +630,88 @@ class DPathRadarController:
     self._stationary_range_last_point: RadarPointSnapshot | None = None
     self._stationary_range_last_time_s: float | None = None
     self._stationary_range_anchor_time_s: float | None = None
+    self._vision_transition_radar: tuple[float, RadarPointSnapshot] | None = None
+    self._vision_transition_previous: tuple[float, dict[str, Any]] | None = None
+    self._vision_transition_since_s = 0.0
+
+  def _confirm_vision_transition(
+    self,
+    match: VisionRadarMatch | None,
+    vision_lead: dict[str, Any] | None,
+    points: tuple[RadarPointSnapshot, ...],
+    path: tuple[tuple[float, float], ...],
+    time_s: float,
+  ) -> VisionRadarMatch | None:
+    """Retain a measured front lead until its visual replacement is coherent."""
+    # Count camera time even while the ordinary matcher still accepts radar.
+    # This avoids adding another wait after existing confirmation/hold paths.
+    # Use published visual velocity, including the model ego-speed correction.
+    if vision_lead is None:
+      self._vision_transition_previous = None
+      self._vision_transition_since_s = 0.0
+    else:
+      previous_vision = self._vision_transition_previous
+      continuous = False
+      if previous_vision is not None:
+        previous_s, lead = previous_vision
+        dt = time_s - previous_s
+        continuous = (
+          0.0 <= dt <= RADAR_MOTION_MAX_TIME_SKEW_S
+          and abs(vision_lead["dRel"] - (lead["dRel"] + lead["vRel"] * dt)) <= MOVING_FRONT_RANGE_MAX_POSITION_ERROR_M
+          and abs(vision_lead["yRel"] - lead["yRel"]) <= MOVING_FRONT_RANGE_MAX_LATERAL_ERROR_M
+          and abs(vision_lead["vLead"] - lead["vLead"]) <= MOVING_FRONT_RANGE_MAX_SPEED_JUMP_MPS
+        )
+      if not continuous:
+        self._vision_transition_since_s = time_s
+      self._vision_transition_previous = (time_s, vision_lead)
+    previous = self._vision_transition_radar
+    self._vision_transition_radar = None
+    point = None
+    if previous is not None:
+      previous_s, previous_point = previous
+      point = next((
+        candidate for candidate in points
+        if (candidate.source, candidate.track_id) == (previous_point.source, previous_point.track_id)
+      ), None)
+      dt = time_s - previous_s
+      if not (
+        point is not None and point.measured
+        and 0.0 <= dt <= RADAR_MOTION_MAX_TIME_SKEW_S
+        and 0.5 < point.d_rel < 180.0
+        and abs(point.d_rel - (previous_point.d_rel + previous_point.v_rel * dt)) <= MOVING_FRONT_RANGE_MAX_POSITION_ERROR_M
+        and abs(point.y_rel - (previous_point.y_rel + previous_point.yv_rel * dt)) <= MOVING_FRONT_RANGE_MAX_LATERAL_ERROR_M
+        and abs(point.v_lead - previous_point.v_lead) <= (
+          STATIONARY_FRONT_ANCHOR_MAX_SPEED_JUMP_MPS
+          if abs(previous_point.v_lead) <= STATIONARY_MAX_ABS_VLEAD_MPS
+          else MOVING_FRONT_RANGE_MAX_SPEED_JUMP_MPS
+        )
+        and (
+          point.v_lead > STATIONARY_MAX_ABS_VLEAD_MPS
+          or self.primary_matcher.stationary_identity == (point.source, point.track_id)
+        )
+        and abs(project_to_model_path(path, point.d_rel, point.y_rel).d_path) <= RADAR_VISION_FALLBACK_MAX_ABS_DPATH_M
+      ):
+        point = None
+    if match is not None or vision_lead is None or point is None or self.enable_radar_tracks <= 0:
+      if (
+        match is not None and self.enable_radar_tracks > 0
+        and match.point.source == "frontRadar" and match.point.measured
+        and abs(match.d_path) <= RADAR_VISION_FALLBACK_MAX_ABS_DPATH_M
+      ):
+        self._vision_transition_radar = (time_s, match.point)
+      return match
+
+    # Both histories are current. A visual jump restarts confirmation while
+    # the retained radar supplies its latest measured distance and kinematics.
+    if time_s - self._vision_transition_since_s >= VISION_TRANSITION_CONFIRM_S - 1e-6:
+      self._vision_transition_previous = None
+      self._vision_transition_since_s = 0.0
+      return None
+    self._vision_transition_radar = (time_s, point)
+    return VisionRadarMatch(
+      point=point, probability=0.0, score=0.0,
+      d_path=project_to_model_path(path, point.d_rel, point.y_rel).d_path,
+    )
 
   def _reset_stationary_range_history(self) -> None:
     self._stationary_range_last_point = None
@@ -699,7 +785,7 @@ class DPathRadarController:
     return kept
 
   def _reset_motion_pipeline(self) -> None:
-    self.trajectory_cutin = TrajectoryCutInDetector(self.cut_in_sensitivity)
+    self.trajectory_cutin = TrajectoryCutInDetector(self.cut_in_sensitivity, radar_pair_entry=self.upstream_lead)
     self._same_row_suppressed_until: dict[tuple[str, int, int], float] = {}
 
   def _reset_stationary_vision_range_mismatch(self) -> None:
@@ -1032,6 +1118,9 @@ class DPathRadarController:
       self._moving_range_last_point = None
       self._moving_range_last_time_s = None
       self._reset_stationary_range_history()
+      self._vision_transition_radar = None
+      self._vision_transition_previous = None
+      self._vision_transition_since_s = 0.0
       return DPathRadarOutput(
         None, None, None, None, (), (), (), (), (), (), None,
       )
@@ -1118,6 +1207,20 @@ class DPathRadarController:
       )
     else:
       self.scc_primary_fallback_matcher.reset()
+    vision_allowed = vision is not None and (
+      vision_only_lead_allowed(self.enable_radar_tracks)
+      or _central_vision_fallback_allowed(vision, path)
+    )
+    vision_lead = lead_from_vision(
+      vision,
+      path,
+      v_ego,
+      model_v_ego=_model_ego_speed(model, v_ego),
+    ) if vision is not None and (primary_match is None or self.upstream_lead) else None
+    if self.upstream_lead:
+      primary_match = self._confirm_vision_transition(
+        primary_match, vision_lead if vision_allowed else None, points, path, time_s,
+      )
     lead_one = None
     chosen = primary_match is not None
     if primary_match is not None:
@@ -1128,18 +1231,10 @@ class DPathRadarController:
         primary_match.score,
       )
     else:
-      vision_lead = lead_from_vision(
-        vision,
-        path,
-        v_ego,
-        model_v_ego=_model_ego_speed(model, v_ego),
-      ) if vision is not None else None
-      chosen = vision is not None and (
-        vision_only_lead_allowed(self.enable_radar_tracks)
-        or _central_vision_fallback_allowed(vision, path)
-      )
+      chosen = vision_allowed
       if vision_lead is not None and (
-        chosen or self._keeps_near_vision_lead(vision, path, time_s, v_ego, vision_lead["vRel"])
+        chosen or (not self.upstream_lead and
+                   self._keeps_near_vision_lead(vision, path, time_s, v_ego, vision_lead["vRel"]))
       ):
         lead_one = vision_lead
     if chosen:

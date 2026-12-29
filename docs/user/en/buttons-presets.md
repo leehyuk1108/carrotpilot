@@ -145,6 +145,12 @@ A **long LFA press** temporarily toggles the speed condition used by lane mode, 
 
 Vehicles that do not report paddle events will not respond. Left and right paddles currently use the same mode behavior.
 
+Mode `2` hands the slowdown over once a stop signal or an almost stopped lead is detected, and returns to your set speed after the stop (or when the signal clears before the stop). A moving lead alone no longer ends the slowdown.
+
+### `ModeLimiterSync`
+
+On classic CAN Hyundai/Kia cars with openpilot longitudinal control, choosing the stock speed limiter with the MODE button also turns the cruise main switch off. Steering assistance may turn off too. Off by default; applies from the next drive.
+
 ### Common long-press behavior
 
 | Button | Long press |

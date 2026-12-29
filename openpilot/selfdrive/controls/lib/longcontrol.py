@@ -12,7 +12,10 @@ from openpilot.selfdrive.controls.lib.cruise_coasting import (
 from openpilot.selfdrive.controls.lib.creep_start import BRAKE_REQUEST, CreepStart, creep_start_supported
 from openpilot.selfdrive.controls.lib.longcontrol_bolt_acc_pedal import BoltAccPedalLongControl, is_bolt_acc_pedal_long
 from openpilot.selfdrive.controls.lib.parallax import NO_FIXED_GAS, STAY
+from openpilot.selfdrive.controls.lib.upstream_long import uses_upstream_long
+from openpilot.selfdrive.carrot.lead_entry import MAX_ENTRY_BRAKE
 from opendbc.car.gm.values import is_bolt_camera_long
+from opendbc.car.hyundai.values import is_ray_pedal_control
 
 CONTROL_N_T_IDX = ModelConstants.T_IDXS[:CONTROL_N]
 
@@ -121,6 +124,8 @@ class LongControl:
                              (CP.longitudinalTuning.kiBP, CP.longitudinalTuning.kiV),
                              k_f=CP.longitudinalTuning.kf, rate=1 / DT_CTRL)
     self.last_output_accel = 0.0
+    self.upstream_long = uses_upstream_long(CP)
+    self.recent_gas_time = 0.0  # upstream_long only
     self.coasting = CruiseCoastingControl()
 
 
@@ -129,9 +134,12 @@ class LongControl:
     self._refresh_stopping_accel()
     self.j_lead = 0.0
 
-    self.hyundai_fixed_longitudinal_tuning = CP.brand == "hyundai"
+    ray_pedal_control = is_ray_pedal_control(CP)
+    self.hyundai_fixed_longitudinal_tuning = CP.brand == "hyundai" and not ray_pedal_control
     if self.hyundai_fixed_longitudinal_tuning:
       self._apply_hyundai_longitudinal_tuning()
+    elif ray_pedal_control:
+      self._refresh_longitudinal_tuning()
     elif CP.brand == "toyota":
       self._apply_toyota_longitudinal_tuning()
 
@@ -250,13 +258,32 @@ class LongControl:
       request = max(request, self.CP.startAccel)  # pid's speed error alone is too little to catch the car (Codex Q4)
     return self.creep_start.limit(request, go, CS.vEgo, radarState.leadOne, pitch)
 
+  def _upstream_lead_handover(self, output_accel, active, CS, should_stop, t_since_plan, radarState, entry_accel):
+    """Upstream's no gas toward a close, slower lead just after the driver's gas, and its brake while a closing lead's
+    plan settles after engaging (carrot/lead_entry.py)."""
+    # On re-entry the reset plan can still contain the driver's positive aEgo.
+    # Never add propulsion toward a close, slowing lead during that handover.
+    self.recent_gas_time = 1.0 if getattr(CS, "gasPressed", False) else max(0., self.recent_gas_time - DT_CTRL)
+    pid = self.long_control_state == LongCtrlState.pid
+    if (self.hyundai_fixed_longitudinal_tuning and self.recent_gas_time > 0. and pid and output_accel > 0.
+        and not CS.gasPressed and 0.3 < CS.vEgo < 3.0):
+      lead = radarState.leadOne
+      if lead.status and lead.radar and 0. < lead.dRel < 8. and lead.vRel < -0.2:
+        output_accel = 0.
+
+    # A preview may replace stale propulsion, never soften an MPC braking request.
+    if (entry_accel is not None and active and pid and not should_stop and not CS.gasPressed and not CS.brakePressed
+        and 0. <= t_since_plan <= .12 and -MAX_ENTRY_BRAKE <= entry_accel <= 0.):
+      output_accel = min(output_accel, entry_accel)
+    return output_accel
+
   def reset(self):
     if self.bolt_acc_pedal is not None:
       self.bolt_acc_pedal.reset()
     self.pid.reset()
     self.coasting.reset()
 
-  def update(self, active, CS, long_plan, accel_limits, t_since_plan, radarState, pitch=0.0):
+  def update(self, active, CS, long_plan, accel_limits, t_since_plan, radarState, pitch=0.0, *, entry_accel=None):
 
     soft_hold_active = CS.softHoldActive > 0
     a_target_ff = long_plan.aTarget
@@ -395,6 +422,9 @@ class LongControl:
       if limited != output_accel and self.long_control_state == LongCtrlState.pid:
         self.pid.i = previous_integral  # no wind-up on what is held back
       output_accel = limited
+
+    if self.upstream_long:
+      output_accel = self._upstream_lead_handover(output_accel, active, CS, should_stop, t_since_plan, radarState, entry_accel)
 
     self.last_output_accel = np.clip(output_accel, accel_limits[0], accel_limits[1])
     return self.last_output_accel, a_target_ff, j_target_now

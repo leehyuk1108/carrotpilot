@@ -143,7 +143,10 @@ void process_can(uint8_t can_number) {
 
     if ((FDCANx->TXFQS & FDCAN_TXFQS_TFQF) == 0U) {
       CANPacket_t to_send;
-      if (can_pop(can_queues[bus_number], &to_send)) {
+      #ifdef PANDA
+      can_tx_slot_free(bus_number);
+      #endif
+      if (can_tx_pop(bus_number, &to_send)) {
         if (can_check_checksum(&to_send)) {
           can_health[can_number].total_tx_cnt += 1U;
 
@@ -170,6 +173,9 @@ void process_can(uint8_t can_number) {
           }
 
           FDCANx->TXBAR = (1UL << tx_index);
+          #ifdef PANDA
+          can_tx_requested(bus_number, to_send.addr);
+          #endif
 
           // Send back to USB
           CANPacket_t to_push;
@@ -271,6 +277,12 @@ void can_rx(uint8_t can_number) {
 
     safety_rx_invalid += safety_rx_hook(&to_push) ? 0U : 1U;
     ignition_can_hook(&to_push);
+
+    // a frame the safety model held back to send right behind this one (same bus, same id: Hyundai CAN-FD SPAS)
+    CANPacket_t to_tx;
+    if (safety_rx_tx_hook(&to_push, &to_tx)) {
+      can_send(&to_tx, bus_number, true);
+    }
 
     led_set(LED_BLUE, true);
     rx_buffer_overflow += can_push(&can_rx_q, &to_push) ? 0U : 1U;

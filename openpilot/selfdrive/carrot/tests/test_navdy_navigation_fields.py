@@ -378,7 +378,7 @@ def test_unknown_road_limit_keeps_cruise_setting(cruise_auto_speed, model_speed_
 
 @pytest.mark.parametrize(('factor', 'expected'), [(-1., 66.), (0., 65.), (1., 66.)])
 def test_valid_road_limit_keeps_existing_model_speed_behavior(cruise_auto_speed, factor, expected):
-  state = SimpleNamespace(nRoadLimitSpeed=60, nRoadLimitSpeed_last=60, _pause_auto_speed_up=False,
+  state = SimpleNamespace(_upstream_long=False, nRoadLimitSpeed=60, nRoadLimitSpeed_last=60, _pause_auto_speed_up=False,
                           applyModelSpeed=factor, model_v_kph=80., autoSpeedUptoRoadSpeedLimit=1.,
                           autoRoadSpeedAdjust=0., autoRoadSpeedLimitOffset=-1, v_lead_kph=0., d_rel=100.)
   assert cruise_auto_speed(state, 65.) == pytest.approx(expected)

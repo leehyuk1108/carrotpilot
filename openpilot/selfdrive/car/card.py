@@ -25,7 +25,7 @@ from opendbc.car.hyundai.values import CAR as HYUNDAI_CAR, HyundaiFlags
 from opendbc.car.interfaces import CarInterfaceBase
 from openpilot.selfdrive.pandad import can_capnp_to_list, can_list_to_can_capnp
 from openpilot.selfdrive.car.alternative_experience import get_alternative_experience
-from openpilot.selfdrive.car.card_diagnostics import should_log_card_diagnostics
+from openpilot.selfdrive.car.card_diagnostics import invalid_can_messages, should_log_card_diagnostics
 from openpilot.selfdrive.car.controls_swap_bridge import ControlsSwapBridge, inactive_control
 from openpilot.selfdrive.car.cruise import VCruiseCarrot
 from openpilot.selfdrive.car.car_specific import MockCarState
@@ -207,6 +207,7 @@ class Car:
     self.card_diag_slow_loop = 0
     self.card_diag_slow_process = 0
     self.card_diag_can_timeouts = 0
+    self.can_parser_result = None  # None: also clears what a card before this one left
     self.xiaoge_vision_result: XiaogeVisionResult | None = None
     self.stock_lane_markings = TraverseStockLaneMarkings() if self.CP.carFingerprint == GM_CAR.CHEVROLET_TRAVERSE else None
     self.outside_air_temp = TraverseOutsideAirTemp() if self.CP.carFingerprint in \
@@ -260,6 +261,12 @@ class Car:
     if self.CP.brand == 'mock':
       CS = self.mock_carstate.update(CS)
     ci_done_ns = time.monotonic_ns()
+    if self.CP.brand == 'hyundai':
+      # canError alert text2 (events.car_parser_result) names the timed-out messages
+      can_result = "" if CS.canValid else invalid_can_messages(self.CI.can_parsers.values())
+      if can_result != self.can_parser_result:
+        self.can_parser_result = can_result
+        self.params.put_nonblocking("CanParserResult", can_result)
 
     self.sm.update(0)
     sm_done_ns = time.monotonic_ns()
@@ -433,6 +440,9 @@ class Car:
     self.v_cruise_helper.button_frame_ts = getattr(self.CI.CS, "cruise_button_ts", None)
     resume_allowed = getattr(self.CI.CS, 'resume_allowed', None)
     self.v_cruise_helper.resume_allowed = resume_allowed() if callable(resume_allowed) else True
+    # Hyundai CAN-FD: the stock SCC set speed to take over after a restart while it was cruising (carstate)
+    self.v_cruise_helper.stock_adopt_pending = getattr(self.CI.CS, "stock_adopt_pending", False)
+    self.v_cruise_helper.stock_adopt_kph = getattr(self.CI.CS, "stock_adopt_kph", 0.)
     self.v_cruise_helper.update_v_cruise(CS, self.sm, self.is_metric)
     #self.t3 = time.monotonic()
     if self.sm['carControl'].enabled and not self.CC_prev.enabled:
@@ -451,6 +461,7 @@ class Car:
     CS.vCruiseCluster = float(v_cruise_cluster_kph)
     CS.softHoldActive = self.v_cruise_helper._soft_hold_active
     CS.activateCruise = self.v_cruise_helper._activate_cruise
+    CS.cruiseCancelState = self.v_cruise_helper._cruise_cancel_state
     CS.latEnabled = self.v_cruise_helper._lat_enabled
     CS.alwaysLateral = self.v_cruise_helper.always_lateral_now()  # controlsd's Always Lateral (cruise.py)
     CS.useLaneLineSpeed = self.v_cruise_helper.useLaneLineSpeedApply

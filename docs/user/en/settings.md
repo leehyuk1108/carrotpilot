@@ -330,7 +330,7 @@ Select a section title for the code-based state machine, units, and application 
 
 | Section | Parameters | Purpose |
 |---|---|---|
-| [Button Modes](buttons-presets.md#button-modes) | `CruiseButtonMode`, `NavigationSetSpeed`, `CancelButtonMode`, `LfaButtonMode`, `PaddleMode` | Cruise, SET engagement speed, cancel, LFA, and paddle-button behavior |
+| [Button Modes](buttons-presets.md#button-modes) | `CruiseButtonMode`, `NavigationSetSpeed`, `CancelButtonMode`, `LfaButtonMode`, `PaddleMode`, `ModeLimiterSync` | Cruise, SET engagement speed, cancel, LFA, paddle-button, and MODE limiter behavior |
 | [Speed Steps & Long Press](buttons-presets.md#speed-units) | `CruiseSpeedUnitBasic`, `CruiseSpeedUnit`, `CruiseButtonLongDelay` | Short/long-press increments and long-press timing |
 | [Speed Presets](buttons-presets.md#speed-presets) | `CruiseSpeed1`, `CruiseSpeed2`, `CruiseSpeed3`, `CruiseSpeed4`, `CruiseSpeed5` | Speed table used by custom mode 3 |
 
@@ -658,12 +658,14 @@ These settings describe the car, harness, and device hardware configuration. Do 
 |  | Chevrolet | `AutoStopOff`, `BoltPedalLongMode` | Traverse auto stop off, and the Bolt ACC w Pedal longitudinal mode |
 |  | Doors & Seatbelt | `MuteDoor`, `MuteSeatbelt` | Ignoring door and seatbelt signals |
 | Driver Monitor | Driver Monitor | `DriverMonitoringEnabled`, `DriverMonitoringMode`, `GmClusterTakeSteering`, `SimulationIgnorePhoneDM` | Monitoring criteria, the GM cluster steering alert, and ignoring phone-only detection (test). `DriverMonitoringEnabled` shows up in search only |
-| Hyundai·Kia | Car Type & Wiring | `HyundaiCameraSCC`, `CanfdHDA2`, `IsLdwsCar` | SCC connection, HDA2 cars, and LDWS-only cars |
+| Hyundai·Kia | Car Type & Wiring | `HyundaiCameraSCC`, `CanfdHDA2`, `IsLdwsCar`, `NaviLimitDisplay` | SCC connection, HDA2 cars, LDWS-only cars, and the green cluster AUTO display |
 |  | Steering Wheel | `MaxAngleFrames`, `HapticFeedbackWhenSpeedCamera` | The wait before briefly dropping a held large steering angle to avoid an EPS fault, and speed-event haptics (currently never sent) |
-|  | Cluster (CAN-FD) | `HDPuse`, `HyundaiCanfdClusterDirectTx`, `CanfdDebug` | HDP, cluster direct send, and CAN FD diagnostics |
+|  | Cluster (CAN-FD) | `HDPuse`, `HyundaiCanfdClusterDirectTx`, `CanfdDebug`, `CcncClusterDisplay`, `CcncTrafficBackground` | HDP, cluster direct send, CAN FD diagnostics, and the CCNC cluster's stock-style display and traffic-light background |
 
 > [!CAUTION]
 > Incorrect `HyundaiCameraSCC`, `CanfdHDA2`, `EnableRadarTracks`, or `SpeedFromPCM` values can change vehicle identification, SCC, radar, or longitudinal behavior. Confirm the vehicle, model year, HDA generation, harness location, and whether stock ACC is retained.
+
+`NaviLimitDisplay` turns AUTO and the number on the cluster green when the set speed matches the stock navigation limit, and only AUTO while slowing for a camera. It works only on classic CAN camera-SCC cars with the stock AUTO display, openpilot longitudinal control and km/h, from the next drive. `CcncClusterDisplay` shows lane lines, steering status, following gap and alerts the stock way on supported CCNC clusters, and `CcncTrafficBackground` changes the background with the traffic light (red while detected, green for 2 seconds after the change). The items shown depend on the car.
 
 `DriverMonitoringEnabled` defaults to ON and is available only through Carrot Web setting search. Search for the parameter name to find it. The OFF option is intended for an absent or failed DM camera; leaving the default ON unchanged is recommended. Turning it off stops normal-driving driver-monitoring alerts, monitoring-triggered force deceleration, and lockout, and may violate applicable laws or driving requirements depending on where and how the vehicle is used. Driver View keeps face preview with neutral enforcement. A Web OFF persists across drives and restarts until you manually turn the setting back ON. File and QR backups, restores and setting profiles exclude this value, so a backup from another device cannot turn monitoring off.
 

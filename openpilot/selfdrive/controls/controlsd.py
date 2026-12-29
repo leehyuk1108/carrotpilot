@@ -16,12 +16,13 @@ from collections import deque
 
 from opendbc.car.car_helpers import interfaces
 from opendbc.car.gm.values import CAR as GM_CAR
+from opendbc.car.hyundai.stop_object import signal_stop_object_requested
 from opendbc.car.vehicle_model import VehicleModel
 from opendbc.car.volkswagen.values import MEB_CURVATURE_PID_KP, MEB_CURVATURE_PID_KI, MEB_CURVATURE_PID_KF, MEB_CURVATURE_MAX
 
 from openpilot.selfdrive.controls.lib.drive_helpers import clip_curvature, get_lag_adjusted_curvature, is_volkswagen_meb, \
                                                        lateral_accel_limit, lateral_jerk_limit, MAX_LATERAL_ACCEL_NO_ROLL, \
-                                                       MAX_LATERAL_JERK
+                                                       MAX_LATERAL_JERK, laneless_curvature_smooth_tau
 from openpilot.selfdrive.controls.lib.min_distance_clamp import ClampSettings, ClampSteerCorrector, read_clamp_settings
 from openpilot.selfdrive.controls.lib.gm_curve_hold import CameraCurve, GmCurveHold, camera_curve, model_lane_prob
 from openpilot.selfdrive.car.stock_lane_markings import lane_boottime_ns
@@ -34,6 +35,7 @@ from openpilot.selfdrive.controls.lib.steer_ratio import resolve_vehicle_model_s
 from openpilot.selfdrive.controls.lib.lateral_readiness import LateralStartupGate, lateral_vehicle_parameters
 from openpilot.selfdrive.controls.lib.eps_fault_hold import EpsTemporaryFaultHold
 from openpilot.selfdrive.controls.lib import parallax
+from openpilot.selfdrive.controls.lib.upstream_long import uses_upstream_long
 
 
 from openpilot.common.realtime import DT_CTRL, DT_MDL
@@ -44,7 +46,9 @@ from openpilot.selfdrive.locationd.helpers import PoseCalibrator, Pose
 
 from openpilot.selfdrive.carrot.carrot_controls import CarrotControls
 from openpilot.selfdrive.carrot.carrot_man_input import get_carrot_man
+from openpilot.selfdrive.carrot.lead_entry import CRAWL_LIMIT, LeadEntryPreview, fresh as entry_fresh, preview_vehicle
 from openpilot.selfdrive.monitoring.dm_alerts import driver_monitoring_hud_alert
+from openpilot.selfdrive.selfdrived.vehicle_faults import inhibit_faulted_controls
 
 State = log.SelfdriveState.OpenpilotState
 LaneChangeState = log.LaneChangeState
@@ -107,6 +111,9 @@ class Controls:
     }
 
     self.LoC = LongControl(self.CP)
+    self.upstream_long = uses_upstream_long(self.CP)
+    self.lead_entry = LeadEntryPreview(controller=True) if preview_vehicle(self.CP) else None
+    self.lat_err_frames = 0
     self.VM = VehicleModel(self.CP)
     self.LaC: LatControl
     if self.CP.steerControlType == car.CarParams.SteerControlType.angle:
@@ -232,6 +239,8 @@ class Controls:
     # Wait only for the first readiness confirmation, including AlwaysLateral.
     CC.latActive = CC.latActive and lateral_ready
     CC.longActive = CC.enabled and not any(e.overrideLongitudinal for e in self.sm['onroadEvents']) and self.CP.openpilotLongitudinalControl
+    if self.upstream_long:
+      inhibit_faulted_controls(CC, self.sm['onroadEvents'])
 
     # AlwaysLateral must also stop while manager drains workers for this reboot.
     if self.params.get_bool("ImpactDashcamReboot"):
@@ -262,7 +271,8 @@ class Controls:
     pid_accel_limits = self.CI.get_pid_accel_limits(self.CP, CS.vEgo, CS.vCruise * CV.KPH_TO_MS)
     t_since_plan = (self.sm.frame - self.sm.recv_frame['longitudinalPlan']) * DT_CTRL
     pitch = 0. if self.calibrated_pose is None else float(self.calibrated_pose.orientation.xyz[1])
-    accel, aTarget, jerk = self.LoC.update(CC.longActive, CS, long_plan, pid_accel_limits, t_since_plan, self.sm['radarState'], pitch)
+    accel, aTarget, jerk = self.LoC.update(CC.longActive, CS, long_plan, pid_accel_limits, t_since_plan, self.sm['radarState'], pitch,
+                                           entry_accel=self.lead_entry_accel(CS, CC))
     actuators.longControlState = self.LoC.long_control_state
     actuators.accel = float(accel)
     actuators.aTarget = float(aTarget)
@@ -319,7 +329,9 @@ class Controls:
       model_ok = self.sm.valid['modelV2'] and self.sm.alive['modelV2']
       clamp_kappa = self.clamp_steer.update(model_v2, CS.vEgo, clamp_lane_changing, self.clamp_settings, usable=model_ok)
       self.clamp_steer_ran = True
-      new_desired_curvature = smooth_value(model_v2.action.desiredCurvature + clamp_kappa, self.desired_curvature, 0.1)
+      target_curvature = model_v2.action.desiredCurvature + clamp_kappa
+      laneless_tau = laneless_curvature_smooth_tau(CS.vEgo, target_curvature, self.desired_curvature) if self.upstream_long else 0.1
+      new_desired_curvature = smooth_value(target_curvature, self.desired_curvature, laneless_tau)
       # a drop of the filtered request in the middle of a curve may not go below what the car's camera still sees
       # (a ramp split misread in rain, 2026-12-16); not in a lane change or with a blinker, never against the clamp
       hold_on = self.gm_curve_hold_enabled and model_ok and self.sm.valid['carState'] and self.sm.alive['carState'] and \
@@ -394,6 +406,35 @@ class Controls:
         setattr(actuators, p, 0.0)
 
     return CC, lac_log
+
+  def lead_entry_accel(self, CS, CC):
+    """Upstream's lead preview (carrot/lead_entry.py): a small brake at an engagement behind a closing lead."""
+    if self.lead_entry is None:
+      return None
+    now = time.monotonic()
+    # A moving pedal override can supply measurements, never a command.
+    moving = CS.vEgo >= CRAWL_LIMIT
+    allowed = ((moving or (CC.latActive and not self.CP.pcmCruise))
+               and (not CC.enabled or CC.longActive or (moving and (CS.gasPressed or self.LoC.recent_gas_time > .90)))
+               and parallax.request(self.sm, CS, CC.longActive, now) is None and not CS.cruiseCancelState
+               and CS.activateCruise >= 0 and entry_fresh(self.sm, 'carState', now)
+               and not getattr(self.sm['longitudinalPlan'], 'e2eLong', False))
+    preview = self.lead_entry.update(self.sm, CS, now, allowed, CC.longActive)
+    return preview if CC.longActive else None
+
+  def lat_hud_state(self, lat_active, lac_log):
+    # HUDControl.latHudState for the Hyundai CAN-FD CCNC cluster (CcncClusterDisplay) lane highlight: 0 lat off,
+    # 1 laneless, 2 lane mode, 3 angle error over the saturation threshold for 0.3 s, 4 controller saturated.
+    # Other brands' carcontrollers do not read it.
+    err = abs(getattr(lac_log, 'steeringAngleDesiredDeg', 0.) - getattr(lac_log, 'steeringAngleDeg', 0.))
+    self.lat_err_frames = self.lat_err_frames + 1 if lat_active and err > STEER_ANGLE_SATURATION_THRESHOLD else 0
+    if not lat_active:
+      return 0
+    if lac_log.saturated:
+      return 4
+    if self.lat_err_frames >= int(0.3 / DT_CTRL):
+      return 3
+    return 2 if self.lanefull_mode_enabled else 1
 
   def update_steer_limited(self, CC, CS):
     # Whether the car side cut this frame's steering request; it freezes the lateral integrator next frame. Also
@@ -526,6 +567,19 @@ class Controls:
     hudControl.leadRelSpeed = leadOne.vRel if leadOne.status else 0
     hudControl.leadRadar = 1 if leadOne.radar else 0
     hudControl.leadDPath = leadOne.dPath
+    if self.upstream_long:
+      # Read only by the Hyundai CAN-FD CCNC cluster (CcncClusterDisplay / CcncTrafficBackground): traffic-light
+      # background, lane highlight, target ring at the gap openpilot keeps, and stock texts for openpilot alerts.
+      hudControl.trafficState = self.sm['longitudinalPlan'].trafficState
+      hudControl.latHudState = self.lat_hud_state(CC.latActive, lac_log)
+      hudControl.desiredDistance = self.sm['longitudinalPlan'].desiredDistance
+      hudControl.alertType = self.sm['selfdriveState'].alertType
+      hudControl.signalStopObject = signal_stop_object_requested(
+        self.CP, CS, CC, lp, radarState,
+        inputs_ready=self.sm.all_checks(['longitudinalPlan', 'radarState']) and
+                     0 <= (self.sm.frame - self.sm.recv_frame['longitudinalPlan']) * DT_CTRL <= 0.2 and
+                     0 <= (self.sm.frame - self.sm.recv_frame['radarState']) * DT_CTRL <= 0.2,
+      )
 
     meta = self.sm['modelV2'].meta
     if False: # command
