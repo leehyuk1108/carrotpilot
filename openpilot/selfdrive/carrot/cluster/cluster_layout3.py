@@ -181,15 +181,17 @@ NEXT_TURN_LABEL_SIZE, NEXT_TURN_SIZE, NEXT_TURN_UNIT_SIZE = 20.0, 30.0, 19.0
 
 # Over a drawn road (modes 3 and 5) the same without a card (user, 2026-12-29: every card looked put on top of the screen), in the
 # column on the right, between the status row and the map or the music: the icon, beside it the distance and the turn after it,
-# under those the road, or the maneuver where it has no name (panel px).
+# under those the road, or the maneuver where it has no name (panel px). Well under the row, which steps back while the turn is
+# there: close together and both white they read as one (user, 2026-12-29).
 TURN_X, TURN_RIGHT = 1470.0, DESIGN_W - 90.0
-TURN_ICON, TURN_ICON_CY, TURN_TEXT_X = 70.0, 127.0, TURN_X + 82.0
-TURN_CY, TURN_ROAD_CY = 114.0, 157.0
+TURN_ICON, TURN_ICON_CY, TURN_TEXT_X = 70.0, 157.0, TURN_X + 82.0
+TURN_CY, TURN_ROAD_CY = 144.0, 187.0
 TURN_VALUE_SIZE, TURN_UNIT_SIZE, TURN_ROAD_SIZE = 56.0, 24.0, 26.0
 TURN_ROAD: Color = (255, 255, 255, 215)
 TURN_NEXT_ICON, TURN_NEXT_LABEL_SIZE, TURN_NEXT_SIZE, TURN_NEXT_UNIT_SIZE = 26.0, 19.0, 26.0, 17.0
-TURN_NEXT_CY, TURN_NEXT_GAP = 119.0, 12.0
-TURN_BOTTOM = 172.0
+TURN_NEXT_CY, TURN_NEXT_GAP = 149.0, 12.0
+TURN_BOTTOM = 202.0
+TURN_STATUS = 0.58           # the row's strength over it, but for a low tank's color
 # While the right window's picture or the sport screen's time is in that column: left of the longest status row, over that picture,
 # without the turn after it
 ASIDE_X, ASIDE_RIGHT = 1196.0, 1390.0
@@ -289,7 +291,7 @@ MUSIC_CY = (CLOCK_CY + STATUS_SIZE * 0.5 + DESIGN_H) * 0.5
 COVER_Y = MUSIC_CY - MUSIC_H * 0.5
 TITLE_CY = COVER_Y + COVER + 14.0 + TITLE_SIZE * 1.15 * 0.5
 ARTIST_CY = COVER_Y + COVER + 14.0 + TITLE_SIZE * 1.15 + 6.0 + ARTIST_SIZE * 1.15 * 0.5
-MUSIC_TURN_Y, MUSIC_TURN_SCALE = 194.0, 0.88     # under a turn that stands bare: the cover's top on the panel, and how large it all is
+MUSIC_TURN_Y, MUSIC_TURN_SCALE = 222.0, 0.82     # under a turn that stands bare: the cover's top on the panel, and how large it all is
 
 
 def music_place(beside: float = 0.0) -> tuple[float, float]:

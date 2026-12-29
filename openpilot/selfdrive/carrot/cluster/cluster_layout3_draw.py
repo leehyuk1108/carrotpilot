@@ -492,8 +492,7 @@ class Layout3DrawMixin:
 
   def _l3_turn_bare(self, view: L3.Layout3View) -> None:
     """The coming turn without a card, over the map or the music; left of the status row while something else is there."""
-    sport = self.__dict__.get("_sp_view")
-    aside = max(self._window_there("right"), 1.0 - sport.driving if sport is not None and sport.progress > 0.0 else 0.0)
+    aside = self._l3_turn_away()
     road, label = L2.turn_road_and_label(view.guidance)
     road = road or label
     scroll = self.__dict__.get("_l3_road_scroll")
@@ -503,6 +502,11 @@ class Layout3DrawMixin:
       self._l3_turn_column(view.guidance, road, view.t - scroll[1], view.nav * (1.0 - aside))
     if aside > 0.0:
       self._l3_turn_aside(view.guidance, road, view.t - scroll[1], view.nav * aside)
+
+  def _l3_turn_away(self) -> float:
+    """How much of a bare turn is not in its column but left of the status row."""
+    sport = self.__dict__.get("_sp_view")
+    return max(self._window_there("right"), 1.0 - sport.driving if sport is not None and sport.progress > 0.0 else 0.0)
 
   def _l3_turn_far(self, guidance, x: float, cy: float, size: float, unit_size: float, a: float) -> float:
     """The distance to the turn; where it ends."""
@@ -1091,47 +1095,53 @@ class Layout3DrawMixin:
     rl.draw_rectangle_rec(rl.Rectangle(cx - 44.0, base, 88.0, 5.0), rl.Color(*ink))
 
   def _l3_clock(self, state: ClusterUiState, view: L3.Layout3View) -> None:
-    """The top-right status row, right to left: the clock, the outside temperature, the fuel, dividers between."""
+    """The top-right status row, right to left: the clock, the outside temperature, the fuel, dividers between. It steps back
+    while a turn stands under it."""
     cy = _oy(L3.CLOCK_CY)
     x = L3.CLOCK_RIGHT
-    x -= self._l3_status_text(L3.clock_text(self._l3_epoch()), x, cy, L3.WHITE)
+    reverse = self.__dict__.get("_rv_view")
+    under = self._l3_turn_room(view)[2] * (1.0 - self._l3_turn_away()) * (reverse.driving if reverse is not None and reverse.progress > 0.0 else 1.0)
+    a = 1.0 - (1.0 - L3.TURN_STATUS) * under
+    white = L3.with_alpha(L3.WHITE, a)
+    x -= self._l3_status_text(L3.clock_text(self._l3_epoch()), x, cy, white)
     temp = L3.outside_temp_text(state)
     if temp is not None:
-      x = self._l3_status_divider(x, cy)
-      x -= self._l3_status_text(temp, x, cy, L3.WHITE) + L3.STATUS_ICON_GAP
+      x = self._l3_status_divider(x, cy, a)
+      x -= self._l3_status_text(temp, x, cy, white) + L3.STATUS_ICON_GAP
       thermo = self._l3_icon_texture("thermometer_medium.png")
       if thermo is not None:
         w = L3.STATUS_ICON_H * thermo.width / thermo.height
         rl.draw_texture_pro(thermo, rl.Rectangle(0.0, 0.0, float(thermo.width), float(thermo.height)),
                             rl.Rectangle(x - w, cy - L3.STATUS_ICON_H * 0.5, w, L3.STATUS_ICON_H), rl.Vector2(0.0, 0.0),
-                            0.0, rl.Color(*L3.STATUS_ICON))
+                            0.0, rl.Color(*L3.with_alpha(L3.STATUS_ICON, a)))
         x -= w
     fuel = L3.fuel_percent(state)
     if fuel is not None:
-      x = self._l3_status_divider(x, cy)
+      x = self._l3_status_divider(x, cy, a)
       level = L3.fuel_ring_color(fuel)
+      level = white if level == L3.WHITE else level
       x -= self._l3_status_text(L3.fuel_text(fuel), x, cy, level) + L3.STATUS_ICON_GAP
-      self._l3_fuel(x - L3.FUEL_D * 0.5, cy, fuel)
+      self._l3_fuel(x - L3.FUEL_D * 0.5, cy, fuel, level, a)
 
   def _l3_status_text(self, text: str, right: float, cy: float, color) -> float:
     return self._l3_text(text, right, cy, L3.STATUS_SIZE, color, "regular", anchor="right", spacing_em=0.03)
 
-  def _l3_status_divider(self, x: float, cy: float) -> float:
+  def _l3_status_divider(self, x: float, cy: float, a: float = 1.0) -> float:
     """A thin vertical line STATUS_GAP left of x; returns the x STATUS_GAP left of it."""
     x -= L3.STATUS_GAP + L3.STATUS_DIVIDER_W
     rl.draw_rectangle_rec(rl.Rectangle(x, cy - L3.STATUS_DIVIDER_H * 0.5, L3.STATUS_DIVIDER_W, L3.STATUS_DIVIDER_H),
-                          rl.Color(*L3.STATUS_DIVIDER))
+                          rl.Color(*L3.with_alpha(L3.STATUS_DIVIDER, a)))
     return x - L3.STATUS_GAP
 
-  def _l3_fuel(self, cx: float, cy: float, percent: float) -> None:
+  def _l3_fuel(self, cx: float, cy: float, percent: float, level, a: float) -> None:
     """fuelpump.circle with its ring as a progress bar: a dim full track, the level clockwise from 12 o'clock."""
     outer = L3.FUEL_D * 0.5
-    self._l3_ring_gauge(cx, cy, outer, L3.FUEL_RING_W, percent / 100.0, L3.FUEL_TRACK, L3.fuel_ring_color(percent))
+    self._l3_ring_gauge(cx, cy, outer, L3.FUEL_RING_W, percent / 100.0, L3.with_alpha(L3.FUEL_TRACK, a), level)
     pump = self._l3_icon_texture("fuelpump_circle_pump.png")
     if pump is not None:
       rl.draw_texture_pro(pump, rl.Rectangle(0.0, 0.0, float(pump.width), float(pump.height)),
                           rl.Rectangle(cx - outer, cy - outer, L3.FUEL_D, L3.FUEL_D), rl.Vector2(0.0, 0.0), 0.0,
-                          rl.Color(*L3.STATUS_ICON))
+                          rl.Color(*L3.with_alpha(L3.STATUS_ICON, a)))
 
   def _l3_ring_gauge(self, cx: float, cy: float, outer: float, width: float, fraction: float, track, color) -> None:
     """A symbol's ring as a progress bar: a dim full track, the level clockwise from 12 o'clock."""

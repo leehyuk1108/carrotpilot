@@ -39,13 +39,12 @@ ROUTE_STALE_S = 7.0      # the way on comes every 2 s (tools/jetlink/hud_map.py)
 TOLD_S = 1.0             # what the car does is taken from mode 5's words for no longer than this
 GUIDED_S, THERE_S = 3.0, 2.0       # the map does not go for less than this without guidance, or without a known place
 TURN_FROM_M = 120.0      # the arrows at a turn
-MAP_CX, MAP_CY = 1650.0, 340.0     # the car on the map
-MAP_RISE, MAP_TOP, MAP_FADE = (345.0, 225.0), (78.0, 178.0), (40.0, 24.0)   # how high it goes, where it begins and is all there:
-                                                                            # alone, and under a turn that stands bare
+MAP_CX, MAP_CY = 1650.0, (340.0, 356.0)     # the car on the map: alone, and under a turn that stands bare
+MAP_RISE, MAP_TOP, MAP_FADE = (345.0, 215.0), (78.0, 208.0), (40.0, 24.0)   # likewise how high it goes, where it begins and is all there
 MAP_EYE_M = 170.0                  # the map is seen from this far behind the car
 MAP_ROAD = (206, 216, 232)
 MAP_ROUTE = (92, 170, 255)
-MUSIC_Y, MUSIC_COVER, MUSIC_GAP = 404.0, 46.0, 14.0    # the song in one line under the map
+MUSIC_Y, MUSIC_COVER, MUSIC_GAP = 412.0, 46.0, 14.0    # the song in one line under the map
 MUSIC_TITLE, MUSIC_ARTIST, MUSIC_TEXT_W = 26.0, 20.0, 300.0
 
 PICTURE_VERTEX = """
@@ -440,9 +439,9 @@ def turn_arrows(c: Canvas, view: View, road: ArRoad, distance: float, right: boo
 def on_map(ahead: np.ndarray, right: np.ndarray, low: float = 0.0) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
   """Panel points of places on the leaning map, how large things are there (1 at the car) and how much of them is seen.
   low: 1 under a turn that stands bare."""
-  rise, top, fade = (a + (b - a) * low for a, b in (MAP_RISE, MAP_TOP, MAP_FADE))
+  cy, rise, top, fade = (a + (b - a) * low for a, b in (MAP_CY, MAP_RISE, MAP_TOP, MAP_FADE))
   size = MAP_EYE_M / np.maximum(MAP_EYE_M + ahead, 20.0)
-  x, y = MAP_CX + right * size * 1.35, MAP_CY - (1.0 - size) * rise
+  x, y = MAP_CX + right * size * 1.35, cy - (1.0 - size) * rise
   seen = ((1.0 - smoothstep((ahead - 230.0) / 260.0)) * smoothstep((y - top) / fade) * smoothstep((ahead + 34.0) / 30.0)
           * (1.0 - smoothstep((np.abs(x - MAP_CX) - 130.0) / 115.0)))
   return np.stack([x, y], axis=1), size, seen
@@ -487,14 +486,22 @@ def map_route(c: Canvas, car: MAP.CarOnMap, route: np.ndarray, low: float = 0.0)
 
 @lru_cache(maxsize=1)
 def map_car() -> tuple[np.ndarray, np.ndarray]:
+  """The car's arrow, around (0, 0)."""
   c = Canvas()
-  tip, right, notch, left = np.array([[0.0, -15.0], [11.0, 12.0], [0.0, 6.0], [-11.0, 12.0]]) * 1.35 * (1.0, 0.72) + (MAP_CX, MAP_CY)
+  tip, right, notch, left = np.array([[0.0, -15.0], [11.0, 12.0], [0.0, 6.0], [-11.0, 12.0]]) * 1.35 * (1.0, 0.72)
   c.grid(np.array([[tip, right], [left, notch]]), np.full((2, 2, 4), 255.0))
   for a, b in ((tip, right), (right, notch), (notch, left), (left, tip)):     # its soft edge
     way = (b - a) / np.hypot(*(b - a))
     out = np.array([way[1], -way[0]]) * 1.2
     c.grid(np.array([[a, b], [a + out, b + out]]), np.array([[[255.0] * 4] * 2, [[255.0, 255.0, 255.0, 0.0]] * 2]))
   return np.concatenate(c.points), np.concatenate(c.colors)
+
+
+def map_place(c: Canvas, low: float = 0.0) -> None:
+  cy = MAP_CY[0] + (MAP_CY[1] - MAP_CY[0]) * low
+  c.glow(MAP_CX, cy, 40.0, 29.0, [(0.0, (*MAP_ROUTE, 120)), (1.0, (*MAP_ROUTE, 0))])
+  points, colors = map_car()
+  c.add((points + (MAP_CX, cy), colors))
 
 
 class CameraPicture:
@@ -858,13 +865,12 @@ class ArDrawMixin:
     canvas.at(alpha)
     if ar.dark > 0.0:
       canvas.at(alpha * float(smoothstep(ar.dark)))
-      canvas.glow(MAP_CX, MAP_CY - 50.0, 430.0, 340.0, [(0.0, (*dark, 225)), (0.5, (*dark, 190)), (1.0, (*dark, 0))])
+      canvas.glow(MAP_CX, MAP_CY[0] - 50.0, 430.0, 340.0, [(0.0, (*dark, 225)), (0.5, (*dark, 190)), (1.0, (*dark, 0))])
       canvas.at(alpha)
     if ar.ground is not None:
       map_roads(canvas, ar.car, ar.near.find(ar.car, ar.ground.roads), low)
     map_route(canvas, ar.car, ar.route, low)
-    canvas.glow(MAP_CX, MAP_CY, 40.0, 29.0, [(0.0, (*MAP_ROUTE, 120)), (1.0, (*MAP_ROUTE, 0))])
-    canvas.add(map_car())
+    map_place(canvas, low)
 
   def _ar_music(self, state, view, song, small: float, top: float, scale: float) -> None:
     """The song on its way from its own place (L3.music_place) to one line under the map (small 1)."""

@@ -1388,6 +1388,43 @@ def test_a_bare_turn_leaves_room_for_the_lanes_the_lamps_and_the_music():
     top, k = L3.music_place(beside)
     assert top + L3.MUSIC_H * k < L3.PANEL_H - 10.0
   assert L3.music_place()[0] == L3.CONTENT_Y + L3.COVER_Y and L3.music_place(1.0)[0] > L3.TURN_BOTTOM
+  row = L3.CONTENT_Y + L3.CLOCK_CY + L3.STATUS_SIZE * 0.5
+  assert L3.TURN_CY - L3.TURN_VALUE_SIZE * 0.5 - row > 40.0, "well under the status row (user, 2026-12-29)"
+
+
+@pytest.mark.skipif(os.environ.get("CLUSTER_RENDER_TESTS") != "1", reason="needs a GL window; set CLUSTER_RENDER_TESTS=1")
+def test_the_status_row_steps_back_over_a_bare_turn(renderer_class):
+  """Close together and both white, the two read as one (user, 2026-12-29). A low tank keeps its color, and the row all of its
+  light when nothing stands under it."""
+  import io
+  import numpy as np
+  from PIL import Image
+  guide = HudRouteGuidance(130, 2, "국제대로", 38900, 2820, "navdy", turn_type=13)
+  renderer = renderer_class()
+  renderer.set_display_layout(3)
+  clock = [0.0]
+  renderer._l2_now = lambda: clock[0]
+
+  def row(fuel=60.0, ar=False, **changes):
+    renderer.set_ar_mode(ar)
+    for _ in range(30):
+      clock[0] += 0.05
+      png = renderer.render_to_png_bytes(base_state(vehicle_info=HudVehicleInfo(outside_temp_c=2.0, fuel_percent=fuel), **changes))
+    return np.asarray(Image.open(io.BytesIO(png)).convert("RGB")).astype(int)[36:76, 1450:1840]
+
+  try:
+    renderer.open(hidden=True)
+    alone, under, low = row(), row(route_guidance=guide), row(8.0, route_guidance=guide)
+    reverse, pill = row(route_guidance=guide, gear_text="R"), row(route_guidance=guide, ar=True)
+    assert renderer._ambient_step_errors_logged == set()
+  finally:
+    renderer.close()
+  assert alone.min(axis=2).max() > 245
+  ring = int(np.flatnonzero((alone.min(axis=2) > 100).any(axis=0))[0]) + int(L3.FUEL_D) + 2      # its level lies on its track
+  assert under[:, ring:].min(axis=2).max() == pytest.approx(255 * L3.TURN_STATUS, abs=8)
+  assert under.min(axis=2).max() < 200
+  assert ((low[..., 0] > 230) & (low[..., 1] < 110)).sum() > 100, "a low tank stays red"
+  assert reverse.min(axis=2).max() > 245 and pill.min(axis=2).max() > 245, "no turn under it there"
 
 
 @pytest.mark.skipif(os.environ.get("CLUSTER_RENDER_TESTS") != "1", reason="needs a GL window; set CLUSTER_RENDER_TESTS=1")

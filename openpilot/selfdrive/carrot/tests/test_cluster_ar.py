@@ -687,7 +687,14 @@ def test_the_map_is_lower_under_a_turn_that_stands_bare():
   high, low = (D.on_map(ahead, right, share) for share in (0.0, 1.0))
   assert low[0][low[2] > 0.02][:, 1].min() > D.L3.TURN_BOTTOM > high[0][high[2] > 0.5][:, 1].min()
   assert D.on_map(np.array([270.0]), np.zeros(1), 1.0)[2][0] > 0.6, "a turn 270 m ahead is on it"
-  assert D.on_map(np.zeros(1), np.zeros(1), 1.0)[0][0] == pytest.approx((D.MAP_CX, D.MAP_CY)), "the car stays"
+  tail = low[0][low[2] > 0.02][:, 1].max()
+  assert tail < D.MUSIC_Y + 4.0 and D.MUSIC_Y + D.MUSIC_COVER < D.L3.PANEL_H - 10.0, "clear of the song under it"
+  for share, cy in zip((0.0, 1.0), D.MAP_CY, strict=True):
+    assert D.on_map(np.zeros(1), np.zeros(1), share)[0][0] == pytest.approx((D.MAP_CX, cy)), "the car"
+    c = D.Canvas()
+    D.map_place(c, share)
+    arrow = c.points[-1]
+    assert (arrow.min(axis=0) + arrow.max(axis=0)) * 0.5 == pytest.approx((D.MAP_CX, cy), abs=4.0)
 
 
 @RENDER
