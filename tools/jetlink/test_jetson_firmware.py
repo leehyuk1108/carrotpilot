@@ -516,20 +516,22 @@ def test_a_damaged_copy_was_not_in_the_size_that_the_page_named(world, files):
   assert job.updates is None and not world.nvidia
 
 
-def test_files_that_cannot_be_looked_at_do_not_end_the_job(world, files, monkeypatch):
-  stored_here, real, stat = world.source.store.folder, Path.open, Path.stat
-  stored_here.mkdir()
-  stored(files, stored_here)
+@pytest.mark.parametrize('link', ['none', 'metered', 'mobile'])
+def test_files_that_cannot_be_looked_at_do_not_end_the_job(world, files, monkeypatch, link):
+  """The page took them for good ones and named no size, so they do not come over LTE either."""
+  folder = world.source.store.folder
+  folder.mkdir()
+  stored(files, folder)
 
   def broken(function):
     def call(path, *args, **kw):
-      if path.suffix == '.cap':
+      if str(path).endswith('.cap'):
         raise OSError(5, 'Input/output error')
       return function(path, *args, **kw)
     return call
-  monkeypatch.setattr(Path, 'open', broken(real))
-  monkeypatch.setattr(Path, 'stat', broken(stat))
-  job = world.job(link=lambda: 'none')
+  monkeypatch.setattr(Path, 'open', broken(Path.open))
+  monkeypatch.setattr(os, 'stat', broken(os.stat))
+  job = world.job(link=lambda: link, data='mobile')
   job.firmware()
   assert job.updates is None and not world.nvidia
 

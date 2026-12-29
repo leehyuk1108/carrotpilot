@@ -332,6 +332,14 @@ class Left(Exception):
   """The disk may not be used any more, in the middle of a piece. The piece is done again from its start later."""
 
 
+def gone(path):
+  try:
+    path.stat()
+  except OSError as error:
+    return isinstance(error, FileNotFoundError)  # Else nobody knows.
+  return False
+
+
 class Source:
   """What this comma already has, else the public release. Every byte is checked against the hashes in this repository."""
 
@@ -929,7 +937,7 @@ class Job:
           owner = store.folder.parent.stat()
           os.chown(store.folder, owner.st_uid, owner.st_gid)
       self.limit, barred = self.clock() + FIRMWARE_LIMIT, {'none', *self.refused}
-      if any(os.path.exists(store.path(capsule)) for capsule in missing):  # A damaged copy. The page took it for a good one when it named the size.
+      if not all(gone(store.path(capsule)) for capsule in missing):  # A damaged copy. The page took it for a good one when it named the size.
         barred.update(('metered', 'mobile'))
       for capsule in missing:
         if self.crowded(store, sum(row['size'] for row in missing if not store.has(row))) or not self.bring(capsule, barred):
