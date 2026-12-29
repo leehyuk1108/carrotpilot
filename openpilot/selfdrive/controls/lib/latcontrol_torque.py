@@ -229,14 +229,16 @@ TURN_EXIT_EASE_FREE = 0.1          # s and back
 # holds it, with 1 Nm and more left. For that the command also gathers torque, 0.3 of the full command per second and
 # 0.4 at most, while the wheel is more than 5% short of the request (all of the rate from 15%), 0.35 s on as above, and
 # does not turn fast either way. It stays while the wheel is within 5% and is let go within 0.07 s when the wheel is at
-# the request or will be, the request falls, or the driver steers; it goes with the speed and with a small request as
-# the push does. Same closed loop: 8.5 -> 6.1 deg short where the request changes slowly, 12.3 -> 10.8 at 40-70 deg and
-# 24.9 -> 23.6 at 70-150 deg asked, no more past it (4.4 and 6.1), a steady request of 35-90 deg missed by 4.0 instead
-# of 8.4 on average (three wheel models, friction, damping and dead time varied). With half the friction and damping,
-# twice the dead time and the older, too light wheel one of 252 of these swung much further (standard deviation 7 deg
-# before all of this, 3, now 29). A wheel at the request when that suddenly falls passes it by more degrees than one
-# that was short of it (100 deg/s at once from the peak: 6 more on average, 11 at most); it is half way out ~0.1 s
-# later. Not confirmed on the road either.
+# the request or will be, the request falls by more than ~5 deg/s, or the driver steers; it goes with the speed and with
+# a small request as the push does. A driver who holds the wheel back with less than steeringPressed takes (1 Nm) stops
+# it from 0.4 Nm on and has it let go beyond: the car cuts the command from 0.65 Nm on, and all that had gathered
+# meanwhile came at once when the driver let go (review; hands off the sensor shows 0.1 to 0.25 Nm that way while the
+# wheel stands). Same closed loop: 8.5 -> 6.1 deg short where the request changes slowly, 12.3 -> 10.8 at 40-70 deg and
+# 24.9 -> 23.6 at 70-150 deg asked, no more past it (4.4 and 6.1), a steady request of 35-90 deg missed by 5.2 instead
+# of 9.5 on average (252 cases: three wheel models, friction, damping and dead time varied; no new swinging, 2 deg more
+# in two that swung by 8-13 before). A wheel at the request when that suddenly falls passes it by more degrees than one
+# that was short of it (100 deg/s at once from the peak: 6 more on average, 11 at most); it is half way out 0.05 s later
+# at most after standing there, ~0.1 s from the peak. Not confirmed on the road either.
 NNFF_LOW_SPEED_PUSH_CARS = ("CHEVROLET_TRAVERSE",)
 LOW_SPEED_PUSH_BP = [4.4, 4.8]                # m/s; some time for the GM command before the integrator works again (5)
 LOW_SPEED_PUSH_SETPOINT_BP = [0.9, 1.2]       # m/s^2 of the further of the two, the low-speed factor in
@@ -254,7 +256,9 @@ LOW_SPEED_HOLD_OUT = 6.0                      # the same, let go
 LOW_SPEED_HOLD_MAX = 0.4                      # of the full command
 LOW_SPEED_HOLD_SHORT_BP = [0.05, 0.15]        # share of the target the wheel is short of it: nothing more, the full rate
 LOW_SPEED_HOLD_WHEEL_BP = [-40., -10., 25., 50.]   # deg/s toward the target: nothing more at either end, the full rate between
-LOW_SPEED_HOLD_FALL = 0.15                    # m/s^2 per s (~5 deg/s) of a request that falls: let go
+LOW_SPEED_HOLD_FALL = 0.15                    # m/s^2 per s (~5 deg/s) of a request that falls faster: let go
+LOW_SPEED_HOLD_HAND_BP = [0.25, 0.4, 0.6]     # Nm of the driver against it: the full rate, nothing more, let go at HAND_OUT
+LOW_SPEED_HOLD_HAND_OUT = 2.0                 # of the full command per second
 
 
 def low_speed_push(v_ego: float, setpoint: float, measurement: float, short_bp: list[float] | None = None,
@@ -283,14 +287,18 @@ def low_speed_ahead(setpoint: float, measurement: float, setpoint_rate: float, m
   return target, wheel
 
 
-def low_speed_hold_step(setpoint: float, measurement: float, target: float, wheel: float, setpoint_rate: float, wheel_deg_rate: float) -> float:
+def low_speed_hold_step(setpoint: float, measurement: float, target: float, wheel: float, setpoint_rate: float, wheel_deg_rate: float,
+                        hand: float = 0.0) -> float:
   """How fast the torque gathered for a wheel that stays short of the target grows (of the full command per second; below 0 it
-  is let go). target and wheel: low_speed_ahead; wheel_deg_rate: deg/s toward the target."""
+  is let go). target and wheel: low_speed_ahead; wheel_deg_rate: deg/s toward the target; hand: Nm of the driver toward it, who
+  holds the wheel with up to 1 Nm before steeringPressed, and the car takes less than the command from 0.65 on."""
   s = sign(setpoint)
-  if not (math.isfinite(wheel) and math.isfinite(target) and math.isfinite(wheel_deg_rate)) or s * target <= 0.0 or \
+  if not all(math.isfinite(x) for x in (wheel, target, wheel_deg_rate, hand)) or s * target <= 0.0 or \
      s * measurement >= abs(setpoint) or s * wheel >= abs(target) or s * setpoint_rate < -LOW_SPEED_HOLD_FALL:
     return -LOW_SPEED_HOLD_OUT
-  return float(LOW_SPEED_HOLD_IN * np.interp(1.0 - wheel / target, LOW_SPEED_HOLD_SHORT_BP, [0.0, 1.0]) *
+  if -hand > LOW_SPEED_HOLD_HAND_BP[1]:
+    return float(np.interp(-hand, LOW_SPEED_HOLD_HAND_BP[1:], [0.0, -LOW_SPEED_HOLD_HAND_OUT]))
+  return float(np.interp(-hand, LOW_SPEED_HOLD_HAND_BP[:2], [LOW_SPEED_HOLD_IN, 0.0]) * np.interp(1.0 - wheel / target, LOW_SPEED_HOLD_SHORT_BP, [0.0, 1.0]) *
                np.interp(wheel_deg_rate, LOW_SPEED_HOLD_WHEEL_BP, [0.0, 1.0, 1.0, 0.0]))
 
 
@@ -879,7 +887,8 @@ class LatControlTorque(LatControl):
           rates = (self.desired_curvature_rate * per_curvature, wheel_rate)
           target, wheel = low_speed_ahead(setpoint, measurement, *rates, self.desired_curvature_climb * per_curvature)
           share, toward = low_speed_push(CS.vEgo, target, wheel), sign(setpoint)
-          hold_toward, hold_step = -toward, low_speed_hold_step(setpoint, measurement, target, wheel, rates[0], -toward * CS.steeringRateDeg)
+          hold_toward = -toward   # left positive, like the wheel's rate and the driver's torque
+          hold_step = low_speed_hold_step(setpoint, measurement, target, wheel, rates[0], hold_toward * CS.steeringRateDeg, hold_toward * CS.steeringTorque)
           hold_most = LOW_SPEED_HOLD_MAX * low_speed_push(CS.vEgo, target, 0.0)   # gone with the speed and a small request
           if share > 0.0:   # less against a wheel on its way back (the rate is left positive, the setpoint right)
             push_fade = float(np.interp(toward * CS.steeringRateDeg, LOW_SPEED_PUSH_BACK_BP, [1.0, 0.0]))

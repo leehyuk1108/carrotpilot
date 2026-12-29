@@ -59,12 +59,12 @@ class Rig:
       self(60, 0, 0, active=False)
     self.lc.frame = 0
 
-  def __call__(self, v_kph, target, wheel, rate=0.0, pressed=False, active=True, limited=False):
+  def __call__(self, v_kph, target, wheel, rate=0.0, pressed=False, active=True, limited=False, hand=0.0):
     from openpilot.cereal import car
     v = v_kph / 3.6
     curvature = -self.VM.calc_curvature(math.radians(target), v, 0.0)
     model = NS(orientation=NS(x=[0.0] * 33, y=[0.0] * 33), acceleration=NS(y=[curvature * v ** 2] * 33))
-    CS = car.CarState.new_message(vEgo=v, steeringAngleDeg=wheel, steeringRateDeg=rate, steeringPressed=pressed)
+    CS = car.CarState.new_message(vEgo=v, steeringAngleDeg=wheel, steeringRateDeg=rate, steeringPressed=pressed, steeringTorque=hand)
     self.torque, _, pid_log = self.lc.update(active, CS, self.VM, self.params, limited, curvature,
                                              NS(angularVelocity=[], orientationNED=[]), False, model_data=model)
     assert pid_log.output == pytest.approx(self.torque, rel=1e-6, abs=1e-7, nan_ok=True)
@@ -389,12 +389,14 @@ def test_a_steady_request_whatever_the_speed_does(gain):
   assert on.last > min(off.last + 0.1, 0.999)
 
 
-def limits(last, torque):
-  """The GM port's: 20 up and 25 down per 3 updates (CustomSteerDeltaUp/Down on the car), of 300."""
+def limits(last, torque, hand=0.0):
+  """The GM port's: 20 up and 25 down per 3 updates (CustomSteerDeltaUp/Down on the car), of 300; less against a driver of more than
+  0.65 Nm (left positive), 4 per 0.01 Nm."""
   up, down = 20, 25
   lo = max(last - down, -up) if last > 0 else last - up
   hi = last + up if last > 0 else min(last + down, up)
-  return int(np.clip(int(round(torque * 300)), max(lo, -300), min(hi, 300)))
+  most, least = (max(0.0, min(300.0, 300 + 4 * (65 + s * 100 * hand))) for s in (1, -1))
+  return int(np.clip(int(round(torque * 300)), max(lo, -least), min(hi, most)))
 
 
 def test_no_speed_is_no_trouble():
@@ -537,22 +539,24 @@ def test_no_letting_go_and_taking_hold_for_a_swinging_request(v_kph, target):
   assert np.abs(th - asked)[300:].mean() < np.abs(th0 - asked)[300:].mean() + 0.2
 
 
-def heavy_loop(push, v_kph, request, seconds=8.0, light=1.0):
+def heavy_loop(push, v_kph, request, seconds=8.0, light=1.0, hand=lambda t: 0.0):
   """Closed loop on the wheel fitted again (2026-12-29) to 767 hands-off stretches of 1.5 s from 312-32a and 35e-36b:
-  0.63 Nm of friction near the centre, a spring steep at first, 0.06 s of its own lag. `light` scales friction and damping."""
+  0.63 Nm of friction near the centre, a spring steep at first, 0.06 s of its own lag. `light` scales friction and damping,
+  `hand` is the driver's torque on the wheel over time (Nm, left positive)."""
   rig = Rig(push)
   A0, A1, T, G, F0, F1, TF, B0, B1, TAU = 0.722, 0.366, 18.32, 0.542, 0.164, 0.471, 138.3, 0.007, 0.004, 0.06
   v, th, w, lag, last, hist, limited, out = v_kph / 3.6, 0.0, 0.0, 0.0, 0, [0.0] * 2, False, []
   for k in range(int(seconds * 100)):
     asked = request(k / 100)
-    torque = rig(v_kph, asked, th, w, limited=limited)
+    driver = float(hand(k / 100))
+    torque = rig(v_kph, asked, th, w, abs(driver) > 1.0, limited=limited, hand=driver)
     if k % 3 == 0:
-      last = limits(last, torque)
+      last = limits(last, torque, driver)
     limited = abs(torque - last / 300) > 1e-2
     hist.append(last / 300)
     lag += (1 - math.exp(-0.01 / 0.03)) * (2.957 * hist.pop(0) - lag)
     near = math.exp(-abs(th) / TF)
-    left = lag - (A0 + A1 * (v / 5) ** 2) * math.tanh(th / T) - G * th / 100
+    left = lag + driver - (A0 + A1 * (v / 5) ** 2) * math.tanh(th / T) - G * th / 100
     speed = math.copysign(max(abs(left) - light * (F0 + F1 * near), 0.0) / (light * (B0 + B1 * near)), left)
     w += (1 - math.exp(-0.01 / TAU)) * (speed - w)
     th += 0.01 * w
@@ -603,7 +607,7 @@ def test_a_sharp_turn_goes_little_further_past_the_request(v_kph, peak, rise, ho
   (5.0, 4.5, 5.0, 4.5, 0.0, 0, 0.15), (5.0, 4.75, 5.0, 4.75, 0.0, 0, 0.0),       # 10%, 5%: what there is stays
   (5.0, 4.0, 5.0, 4.0, 0.0, 25, 0.3), (5.0, 4.0, 5.0, 4.0, 0.0, 37.5, 0.15), (5.0, 4.0, 5.0, 4.0, 0.0, 50, 0.0),   # turning well
   (5.0, 4.0, 5.0, 4.0, 0.0, -10, 0.3), (5.0, 4.0, 5.0, 4.0, 0.0, -25, 0.15), (5.0, 4.0, 5.0, 4.0, 0.0, -40, 0.0),  # turning back
-  (5.0, 4.0, 5.0, 4.0, 3.0, 0, 0.3), (5.0, 4.0, 4.97, 4.0, -0.1, 0, 0.3),        # rising, all but steady
+  (5.0, 4.0, 5.0, 4.0, 3.0, 0, 0.3), (5.0, 4.0, 4.97, 4.0, -0.1, 0, 0.3),        # rising, falling by ~3 deg/s: still short
   (5.0, 4.0, 4.9, 4.0, -0.2, 0, -6.0),                                          # falling
   (5.0, 4.5, 5.0, 5.0, 0.0, 30, -6.0), (5.0, 5.0, 5.0, 5.0, 0.0, 0, -6.0), (5.0, 6.0, 5.0, 6.0, 0.0, 0, -6.0),     # there, soon or already
   (5.0, 4.0, 0.0, 4.0, 0.0, 0, -6.0), (0.0, 1.0, 0.0, 1.0, 0.0, 0, -6.0),
@@ -612,6 +616,44 @@ def test_a_sharp_turn_goes_little_further_past_the_request(v_kph, peak, rise, ho
 def test_how_fast_the_torque_gathers(s, setpoint, measurement, target, wheel, rate, wheel_deg, expect):
   got = lt.low_speed_hold_step(s * setpoint, s * measurement, s * target, s * wheel, s * rate, wheel_deg)
   assert got == pytest.approx(expect, abs=1e-9)
+
+
+@pytest.mark.parametrize("hand, expect", [
+  (1.0, 0.3), (0.0, 0.3), (-0.25, 0.3), (-0.325, 0.15), (-0.4, 0.0), (-0.5, -1.0), (-0.6, -2.0), (-1.5, -2.0), (math.nan, -6.0)])
+def test_how_fast_it_gathers_against_the_driver(hand, expect):
+  """-0.1 to -0.25 Nm is what the sensor shows hands off while the wheel stands (316-32a, 35e-36b)."""
+  assert lt.low_speed_hold_step(5.0, 4.0, 5.0, 4.0, 0.0, 0, hand) == pytest.approx(expect, abs=1e-9)
+
+
+@pytest.mark.parametrize("side", [1, -1])
+@pytest.mark.parametrize("first", [0, 300])
+def test_nothing_is_kept_for_when_the_driver_lets_go(side, first):
+  """Review, 2026-12-30: 0.99 Nm against it for 3 s is not steeringPressed, the car took 164 of 300 while the command went to 300,
+  and once the driver let go the car's followed within 0.2 s."""
+  on, off = pair()
+  for r in (on, off):
+    for _ in range(first):
+      r(13, side * 60, side * 49)
+    for _ in range(300):
+      r.last = r(13, side * 60, side * 49, hand=side * -0.99, limited=True)
+    assert r.lc.low_speed_hold == 0.0
+    for _ in range(18):
+      r.last = r(13, side * 60, side * 49)
+  assert on.last * side <= off.last * side + 0.35     # the push itself is the rest
+  assert 0.0 <= on.lc.low_speed_hold * side < 0.06
+
+
+@pytest.mark.parametrize("v_kph, target", [(11, 45), (13, 60), (15, -90)])
+@pytest.mark.parametrize("hand", [0.4, 0.5, 0.65, 0.98])
+def test_the_wheel_does_not_jump_when_the_driver_lets_go(v_kph, target, hand, monkeypatch):
+  side = math.copysign(1, target)
+  def fastest():
+    th = side * heavy_loop(True, v_kph, lambda t: target * min(t / 1.5, 1.0), 5.0,
+                           hand=lambda t: -side * hand * float(np.interp(t, [0.8, 0.9, 3.8, 3.9], [0, 1, 1, 0])))[0]
+    return np.diff(th[380:]).max() * 100
+  now = fastest()
+  monkeypatch.setattr(lt, "LOW_SPEED_HOLD_MAX", 0.0)
+  assert now < fastest() + 5.0
 
 
 def gathered(side=1, wheel=54, target=60, v_kph=13, n=100):
@@ -701,18 +743,21 @@ def test_a_heavy_wheel_ends_up_at_the_request(v_kph, target, light):
 
 @pytest.mark.parametrize("plant", [loop, heavy_loop])
 @pytest.mark.parametrize("v_kph, target", [(11, 60), (12, 120), (14, -90), (15, 45)])
-def test_the_wheel_is_hardly_later_out_of_the_turn(plant, v_kph, target):
+def test_the_wheel_is_hardly_later_out_of_the_turn(plant, v_kph, target, monkeypatch):
   """A wheel that is at the request when that falls at 100 deg/s passes it by more degrees than one that was 10-15 short
   (nothing can turn it round at once: 20-28 deg at the least). What counts: half way out at nearly the same time, and
-  hardly further to the other side (the first wheel is too light at small angles and swings there anyway: 24 -> 28 deg)."""
+  hardly further to the other side (the first wheel is too light at small angles and swings there anyway: 23 -> 28 deg)."""
   half, other = [], []
-  for push in (True, False):
+  for most in (lt.LOW_SPEED_HOLD_MAX, 0.0):
+    monkeypatch.setattr(lt, "LOW_SPEED_HOLD_MAX", most)
     if plant is loop:
-      th = loop(push, v_kph, target, out=4.0)[0]
+      th = loop(True, v_kph, target, out=4.0)[0]
     else:
-      th = heavy_loop(push, v_kph, lambda t: target * max(0.0, min(t / 1.5, 1.0, 1.0 - (t - 4.0) * 100 / abs(target))), 7.0)[0]
+      th = heavy_loop(True, v_kph, lambda t: target * max(0.0, min(t / 1.5, 1.0, 1.0 - (t - 4.0) * 100 / abs(target))), 7.0)[0]
       th = th * math.copysign(1, target)
-    half.append(np.argmax(th[400:] < abs(target) / 2) / 100)
+    out = np.flatnonzero(th[400:] < abs(target) / 2)
+    assert len(out) and th[400] > abs(target) / 2
+    half.append(out[0] / 100)
     other.append(-min(0.0, th[400:].min()))
-  assert half[0] < half[1] + 0.12
-  assert other[0] < other[1] + (5.0 if plant is loop else 2.0)
+  assert half[0] < half[1] + 0.08
+  assert other[0] < other[1] + (6.0 if plant is loop else 2.0)
