@@ -118,7 +118,7 @@ This sound policy applies to modes 0 and 1 with camera or interaction monitoring
 
 ## Hands off and close to a lane line at low speed (no setting)
 
-Each car has a minimum speed for openpilot steering (the Traverse: 10 km/h actual, about 10.5 km/h on the cluster). Below it openpilot does not steer, even while engaged. On the Traverse the actual torque also takes about 0.45 s on average (0.1 to 0.8 s) to reach 80% of openpilot's command once steering turns on, so when pulling away steering can seem absent up to about 12 km/h on the cluster (measured over 50 starts in the drive logs, 2026-12-16).
+Each car has a minimum speed for openpilot steering (the Traverse: 10 km/h actual, about 10.5 km/h on the cluster; the Bolt without ACC, `CHEVROLET_BOLT_CC`: 12 km/h actual since 2026-12-30, and slowing down to it the steering torque is taken out beforehand so that it is zero there). Below it openpilot does not steer, even while engaged. On the Traverse the actual torque also takes about 0.45 s on average (0.1 to 0.8 s) to reach 80% of openpilot's command once steering turns on, so when pulling away steering can seem absent up to about 12 km/h on the cluster (measured over 50 starts in the drive logs, 2026-12-16).
 
 Then, when all of these hold, a `핸들을 잡으세요 / 저속 조향 꺼짐, 차선에 가까워요` ("Take the wheel / low speed, no steering, close to the line") warning shows with a warning sound:
 

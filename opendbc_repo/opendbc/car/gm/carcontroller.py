@@ -8,6 +8,7 @@ import numpy as np
 from opendbc.can.packer import CANPacker
 from opendbc.car import Bus, DT_CTRL, apply_driver_steer_torque_limits, structs, create_gas_interceptor_command
 from opendbc.car.gm import gmcan
+from opendbc.car.gm.steer_fade import LowSpeedSteerFade
 from opendbc.car.gm.torque_rt_guard import PandaRtGuard
 from opendbc.car.gm.auto_resume import GMAutoResume
 from opendbc.car.gm.auto_stop_off import AutoStopOff, BUTTON_MAX_AGE_NS, LATCH_MAX_AGE_NS, feature_now_ns, fresh
@@ -261,8 +262,11 @@ class CarController(CarControllerBase):
     # Bolt No-ACC (user request 2026-12-25): when steering turns off, send the first inactive command at the active rate.
     # At the inactive rate the bus is silent for up to 100 ms after an active command with torque, whenever the counter
     # happens to be in sync with the camera's. A Bolt EV latched its LKA fault 9 s after such a gap (log #100); that the
-    # gap causes the fault is not proven. The minimum steer speed and the torque are unchanged.
+    # gap causes the fault is not proven.
     self.prompt_steer_off = CP.carFingerprint == CAR.CHEVROLET_BOLT_CC
+    # Same car (user request 2026-12-29): slowing down to the minimum steer speed, the torque is back at zero when the
+    # steering ends there.
+    self.steer_fade = LowSpeedSteerFade(CP.minSteerSpeed, DT_CTRL) if CP.carFingerprint == CAR.CHEVROLET_BOLT_CC else None
     self.last_button_frame = 0
     self.cancel_counter = 0
     self.pedal_steady = 0.
@@ -596,6 +600,8 @@ class CarController(CarControllerBase):
     # controlsd already holds latActive off then; this also covers a carControl made before that carState and the
     # joystick path. The command goes out inactive, as for any latActive off.
     lat_active = CC.latActive and not CS.out.lateralSensorsNotReady
+    if self.steer_fade is not None:
+      self.steer_fade.update(CS.out.vEgo, CS.out.aEgo)
 
     # Steering (Active: 50Hz, inactive: 10Hz)
     steer_step = self.params.STEER_STEP if lat_active else self.params.INACTIVE_STEER_STEP
@@ -625,7 +631,12 @@ class CarController(CarControllerBase):
       if lat_active:
         new_torque = int(round(actuators.torque * self.params.STEER_MAX))
         limits = self.joystick_steer_params if self.joystick_mode else self.params
-        if driver_overrides(self.apply_torque_last, CS.out.steeringTorque, limits):
+        faded = False
+        if self.steer_fade is not None and not self.joystick_mode:
+          allowed = self.steer_fade.allowed
+          new_torque = int(max(-allowed, min(allowed, new_torque)))
+          faded = abs(self.apply_torque_last) > allowed  # a slower custom down step would miss the fade
+        if faded or driver_overrides(self.apply_torque_last, CS.out.steeringTorque, limits):
           limits = DriverOverrideRelease(limits)
         apply_torque = apply_driver_steer_torque_limits(new_torque, self.apply_torque_last, CS.out.steeringTorque, limits)
       else:
