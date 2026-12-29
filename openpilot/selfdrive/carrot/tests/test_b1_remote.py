@@ -963,19 +963,22 @@ def test_the_temperature_the_driver_set():
   c.take([dial(i, 13 if i in (3, 4) else 99) for i in range(1, 98)], False, 1000, None)  # 화면이 켜질 때 97가지가 이어서 온다
   assert shown() == {}  # 두 온도를 따로 기억하지 않는 보드
   c.dials = True
-  assert shown() == {'setLeftC': 22, 'setRightC': 22}
+  assert shown() == {'setLeftC': 23, 'setRightC': 23}  # 차 화면에서 본 짝: 13이 23도, 15가 24도
   c.take([dial(3, 11), dial(4, 15), dial(3, 1, page=4), dial(79, 1)], False, 1001, None)
-  assert shown() == {'setLeftC': 21, 'setRightC': 23}
+  assert shown() == {'setLeftC': 22, 'setRightC': 24}
   c.take([frame(0x242000, '00')], False, 1002, None)
-  assert shown() == {'setLeftC': 21, 'setRightC': 23}  # 시동을 꺼도 맞춰 둔 온도는 남는다
+  assert shown() == {'setLeftC': 22, 'setRightC': 24}  # 시동을 꺼도 맞춰 둔 온도는 남는다
   c.take([frame(0x390000, '03')], False, 1002, None)
-  assert shown() == {}                                                                                                # 원격시동 중에는 차가 스스로 정한다
+  assert shown() == {'setLeftC': 22, 'setRightC': 24}  # 원격시동 중에도 마지막에 맞춘 온도를 말한다
   c.take([frame(0x390000, '00')], False, 1002, None)
-  for value in (38, 0, 19, 32):  # 38은 공조 꺼짐, 나머지는 몇 도인지 모르는 번호
+  for value, want in ((5, 19), (27, 30)):  # 기록에 있는 번호의 양 끝
     c.take([dial(3, value)], False, 1003, None)
-    assert shown() == {'setRightC': 23}
+    assert shown() == {'setLeftC': want, 'setRightC': 24}
+  for value in (38, 0, 4, 28, 32):  # 38은 공조 꺼짐, 나머지는 몇 도인지 모르는 번호
+    c.take([dial(3, value)], False, 1003, None)
+    assert shown() == {'setRightC': 24}
   c.take([NS(**vars(dial(4, 9)) | {'data': b'\0\6\7'}), NS(**vars(dial(4, 9)) | {'remote': True})], False, 1004, None)
-  assert shown() == {'setRightC': 23}
+  assert shown() == {'setRightC': 24}
 
 
 def test_the_set_temperature_from_what_the_board_remembers(tmp_path):
@@ -983,17 +986,17 @@ def test_the_set_temperature_from_what_the_board_remembers(tmp_path):
   c = car(**RUN)
   c.dials, c.path = True, tmp_path / 'car.json'
   c.take([dial(3, 9, 40_000), dial(4, 9, 40_001), dial(97, 0, 90_000)], True, 2000, 100)
-  assert c.data(False)['details']['climate']['setLeftC'] == 20 and c.seen[b1.DIALS + 3][0] == 1940
+  assert c.data(False)['details']['climate']['setLeftC'] == 21 and c.seen[b1.DIALS + 3][0] == 1940
   c.save()
   again = CarState(c.path)
   again.dials = True
-  assert again.data(True)['details']['climate']['setRightC'] == 20
+  assert again.data(True)['details']['climate']['setRightC'] == 21
   again.take([dial(3, 13, 30_000)], True, 2000, 100)  # 이미 아는 것보다 옛 값
-  assert again.data(True)['details']['climate']['setLeftC'] == 20
+  assert again.data(True)['details']['climate']['setLeftC'] == 21
 
 
 def test_only_a_board_that_keeps_both_dials_is_trusted(tmp_path):
-  for firmware, want in (('tx31-20261227', None), ('tx32-20261227', 22), ('ble3-20261222', None), (None, None)):
+  for firmware, want in (('tx31-20261227', None), ('tx32-20261227', 23), ('ble3-20261222', None), (None, None)):
     r = make(tmp_path)
     r.board.firmware = firmware
     r.car.take([dial(3, 13), dial(4, 13)], False, r.clock(), None)
