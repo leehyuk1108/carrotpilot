@@ -347,14 +347,13 @@ class Source:
     self.admit()
 
   def blocks(self, name, limit):
-    return self.stream(FILES.format(version=self.release['version']) + name, limit)
-
-  def stream(self, url, limit):
     self.allowed()
-    with self.opener(url) as response:
+    with self.opener(FILES.format(version=self.release['version']) + name) as response:
       size = 0
       while True:
-        block = self.block(response)
+        if self.halt:
+          raise Paused('Paused')
+        block = response.read(1 << 18)
         if not block:
           return
         size += len(block)
@@ -362,20 +361,30 @@ class Source:
           raise ValueError('Oversized reply')
         yield block
 
-  def block(self, response):
-    """Up to 256 KB. From a slow server it is what came in a second: nothing that ends the download may wait for the rest."""
-    read, parts, size, started = getattr(response, 'read1', response.read), [], 0, time.monotonic()
-    while size < BLOCK and time.monotonic() - started < 1:
-      if self.halt:
-        raise Paused('Paused')
-      part = read(BLOCK - size)
-      if not part:
-        break
-      parts.append(part)
-      size += len(part)
-    if self.halt:
-      raise Paused('Paused')
-    return b''.join(parts)
+  def stream(self, url, limit):
+    """Of another server, for files that the job does without rather than wait: a slow one gives a smaller block every second."""
+    self.allowed()
+    with self.opener(url) as response:
+      size, read = 0, getattr(response, 'read1', response.read)
+      while True:
+        block, part, started = bytearray(), True, time.monotonic()
+        while part and len(block) < BLOCK and not (block and time.monotonic() - started >= 1):
+          if self.halt:
+            raise Paused('Paused')
+          part = read(BLOCK - len(block))
+          block += part
+        if self.halt:
+          raise Paused('Paused')
+        if not block:
+          return
+        size += len(block)
+        if size > limit:
+          raise ValueError('Oversized reply')
+        yield bytes(block)
+
+  def apart(self):
+    """For a download that can be ended without the others."""
+    return Source(self.release, self.opener, self.store)
 
   def get(self, name, limit):
     return b''.join(self.blocks(name, limit))
@@ -930,18 +939,10 @@ class Job:
           store.folder.mkdir(mode=0o755, parents=True)
           owner = store.folder.parent.stat()
           os.chown(store.folder, owner.st_uid, owner.st_gid)
-      with ThreadPoolExecutor(1) as pool:
-        try:
-          left = FIRMWARE_LIMIT
-          for capsule in missing:
-            if self.crowded(store, sum(row['size'] for row in missing if not store.has(row))):
-              break
-            left = self.bring(pool, capsule, left)
-            if left <= 0:
-              break
-        finally:
-          self.source.halt = True  # The pool waits for the thread.
-      self.source.halt = False
+      self.limit = self.clock() + FIRMWARE_LIMIT
+      for capsule in missing:
+        if self.crowded(store, sum(row['size'] for row in missing if not store.has(row))) or not self.bring(capsule):
+          break
     if front and all(store.has(capsule) for capsule in capsules):
       self.updates = [store.path(capsule) for capsule in capsules], front
     self.story.add('firmware', here=self.updates is not None)
@@ -953,42 +954,50 @@ class Job:
     except OSError:
       return True
 
-  def bring(self, pool, capsule, left):
-    """Returns the seconds that are left, 0 when it is not to be had."""
+  def bring(self, capsule):
+    """Whether it is here now. Ends for good at the time limit, on a network that was not agreed to, and at the second failure. Only a car
+    that leaves P is waited for, outside of the limit."""
+    failures, future = 0, None
+
     def paced(blocks):
       for block in blocks:
         self.done = min(self.done + len(block), self.total)
         yield block
-    failures = 0
-    while left > 0 and failures < 2:  # The first file has 115 MB. A car that leaves P is not a failure of the server.
-      self.gate()
-      link = self.connection()
-      if link is None and self.car():
-        continue
-      if link in ('none', None, *self.refused):
-        return 0
-      self.source.halt, started, before = False, self.clock(), self.done
-      future, waited, ended, looked = pool.submit(firmware.fetch, self.source, self.source.store, capsule, paced), 0, False, started
-      while not ended:
-        ended, value = self.fetched(future)
-        if not ended:
-          waited += self.gate()  # Ends the download when the car leaves P.
-          self.publish()
-          if self.clock() - looked >= LINK_LOOK:  # The comma may have gone from Wi-Fi to LTE in the middle of the file.
-            link, looked = self.connection(), self.clock()
-          if link in self.refused or self.clock() - started - waited > left:
-            self.source.halt = True
-      left -= self.clock() - started - waited
-      if not isinstance(value, Exception):
-        return left
+
+    def usable():
+      link = self.connection()  # None: the car left P meanwhile
+      return link is not None and link != 'none' and link not in self.refused
+
+    def going():
+      nonlocal looked
+      self.publish()
+      if self.stopping or self.car() or self.clock() > self.limit:
+        return False
+      if self.clock() - looked < LINK_LOOK:
+        return True
+      looked = self.clock()
+      return usable()
+    while failures < 2:
+      self.limit += self.gate()
+      if self.clock() > self.limit or future and not wait([future], timeout=15).done:  # It still writes to the same file.
+        return False
+      if not usable():
+        if self.car():
+          continue
+        return False
+      before, looked, source = self.done, self.clock(), self.source.apart()
+      source.admit = self.admit
+      future = firmware.fetch_apart(source, self.source.store, capsule, paced, going)
+      error = future.exception() if future.done() else None
+      if future.done() and error is None:
+        self.failed(None)
+        return True
       self.done = before
-      if not isinstance(value, Paused):
+      if not source.halt:
         failures += 1
-        self.failed(value)
-      if failures < 2 and left > 0:
+        self.failed(error)
         self.sleep(2)
-        left -= 2
-    return 0
+    return False
 
   def patiently(self, download, online=lambda: True):
     """Before anything is erased. A server that does not answer at all ends the job soon. What arrives during a wait is
@@ -1322,8 +1331,13 @@ def remember(value, owner=as_comma):
 
 def source_for(release):
   from openpilot.selfdrive.modeld.jetlink import orin_download as download
-  source = Source(release, lambda url: download._open(url, check=source.allowed), image_store.Store(writer=image_store.SSD))
-  return source
+  store = image_store.Store(writer=image_store.SSD)
+
+  def source():
+    value = Source(release, lambda url: download._open(url, check=value.allowed), store)
+    value.apart = source  # With its own check, also for the request after a redirect
+    return value
+  return source()
 
 
 def look(sys_root=SYS):

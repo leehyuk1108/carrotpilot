@@ -230,6 +230,11 @@ class CarrotTransport(FfsTransport):
     """Whether the other side has set up this USB device since it was connected."""
     return self._had_host
 
+  @property
+  def heard(self):
+    """Whether any byte arrived for the message that was waited for last."""
+    return any(self.last_receive.values())
+
   def _configured(self):
     deadline = getattr(self, '_probe_deadline', None)
     if deadline is not None and time.monotonic() >= deadline:
@@ -749,7 +754,10 @@ def main():
         else:
           log.exception('Jetlink connection failed')
           # Not for a phone on the network of the cable, and not for a wrong answer.
-          silent = handshaking and transport is not None and transport is owner and no_answer(exc)
+          greeted = handshaking and transport is not None and transport is owner
+          if greeted and transport.heard:
+            quiet_since = None  # Something runs there, even when it is not what was expected.
+          silent = greeted and quiet_since is not None and no_answer(exc)
           publish('retrying', peer=peer, error=str(exc)[:300], **(unanswered(udc, quiet_since, transport.used) if silent else {}))
       finally:
         ACTIVE_UDC = ACTIVE_HOST = None

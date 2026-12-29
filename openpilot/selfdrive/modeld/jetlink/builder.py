@@ -21,7 +21,8 @@ from openpilot.common import jetlink_status, jetson_models as choices
 from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.modeld.jetlink import orin_download
 from tools.jetlink import v3_usb  # noqa: TID251 - top-level JetLink tools
-from tools.jetlink.image_download import DRIVING_RATE, SPARE, SPARE_PERCENT, driving, low_priority  # noqa: TID251
+from tools.jetlink.image_download import DRIVING_RATE, driving, low_priority  # noqa: TID251
+from tools.jetlink.image_store import SPARE, SPARE_PERCENT  # noqa: TID251
 from tools.jetlink.jetson_disk import network  # noqa: TID251
 
 PROGRAM = Path(v3_usb.__file__).with_name('jetson_v3') / 'build_model.py'

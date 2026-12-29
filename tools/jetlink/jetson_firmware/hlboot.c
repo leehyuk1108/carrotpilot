@@ -233,7 +233,8 @@ static void look(facts_t *facts, file_t *root) {
   for (u64 i = 0; i < sys->config_count; i++) {
     if (!same(&sys->config[i].guid, &RESOURCES, 16)) continue;
     const resources_t *table = sys->config[i].table;
-    for (u32 n = 0; table && n < table->count && n < 128; n++) {
+    if (!table || table->version != 1 || table->count > 128) continue;  // Not a table that anybody can count on
+    for (u32 n = 0; n < table->count; n++) {
       const resource_t *entry = &table->entries[n];
       if (!same(&entry->class_, &NVIDIA_FIRMWARE, 16)) continue;
       facts->version = entry->version, facts->lowest = entry->lowest;
@@ -322,7 +323,7 @@ static int copy(handle_t device, file_t *root, const capsule_t *capsule, u8 *buf
 
 // Returns why it could not, with everything as it was. The request itself comes last, after the copy was read back and is right.
 static u32 prepare(handle_t device, file_t *root, const facts_t *facts, u32 capsule) {
-  u8 *buffer;
+  u8 *buffer = 0;
   u64 wishes = 0, supported = 0;
   tries_t tries = {{0}, {0}};
   status_t status = get(u"OsIndications", &GLOBAL, &wishes, 8);
@@ -331,26 +332,32 @@ static u32 prepare(handle_t device, file_t *root, const facts_t *facts, u32 caps
   if (wishes & CAPSULE_ON_DISK) return WHY_BUSY;  // The UEFI would have done it before it came here. Not our request.
   // A UEFI without support would start again and again for a request that it never takes back.
   if (get(u"OsIndicationsSupported", &GLOBAL, &supported, 8) != OK || !(supported & CAPSULE_ON_DISK)) return WHY_LOWEST;
-  if (!alone(device)) return WHY_DISKS;
-  if (!only(root, 0)) return WHY_BUSY;
-  if (FAILED(boot->allocate(4, CHUNK, (void **)&buffer))) return WHY_DISK;
-  // Counted before the long work: the UEFI ends a program that takes more than five minutes, and that has to end some day, too.
+  // Counted before everything that takes long or could hang: the UEFI ends a program after five minutes, and that has to end some day, too.
   for (u32 i = 0; i < 8; i++) tries.disk[i] = facts->disk[i];
   for (u32 i = 0; i < CAPSULES; i++) tries.count[i] = tried(facts, i) + (i == capsule);
   u32 why = WHY_NONE;
+  int asked = 0;
   if (!set(u"HlFirmwareTries", &OURS, &tries, sizeof(tries))) why = WHY_SETTING;
+  else if (!alone(device)) why = WHY_DISKS;
+  else if (!only(root, 0)) why = WHY_BUSY;
+  else if (FAILED(boot->allocate(4, CHUNK, (void **)&buffer))) buffer = 0, why = WHY_DISK;
   else if (!complete(device, root, capsule, buffer)) why = WHY_FILE;
   else if (!copy(device, root, &capsules[capsule], buffer)) why = WHY_DISK;
   else if (!set(u"TegraPlatformCompatSpec", &NVIDIA, BOARD_VALUE, sizeof(BOARD_VALUE))) why = WHY_SETTING;
   else {
     u64 more = wishes | CAPSULE_ON_DISK;
-    if (!set(u"OsIndications", &GLOBAL, &more, 8)) why = WHY_SETTING, rt->set(u"OsIndications", &GLOBAL, STORED, 8, &wishes);
+    if (!set(u"OsIndications", &GLOBAL, &more, 8)) {
+      why = WHY_SETTING;
+      rt->set(u"OsIndications", &GLOBAL, STORED, 8, &wishes);
+      asked = get(u"OsIndications", &GLOBAL, &more, 8) != OK || (more & CAPSULE_ON_DISK);
+    }
   }
-  boot->release(buffer);
+  if (buffer) boot->release(buffer);
   if (!why) return WHY_NONE;
   gone(root, UPDATE_FILE);
   // As it was, also when nothing was there
   if (why == WHY_SETTING) rt->set(u"TegraPlatformCompatSpec", &NVIDIA, board_size ? STORED : 0, board_size, board_size ? board_value : 0);
+  if (asked) return why;  // The request may still be there and cost one more start, so this one counts.
   u32 before = 0;  // It was not tried. The reason that is shown stays the true one.
   tries.count[capsule]--;
   for (u32 i = 0; i < CAPSULES; i++) before += tries.count[i];
@@ -363,7 +370,7 @@ static void check(handle_t device, file_t *root) {
   static facts_t facts;
   look(&facts, root);
   plan_t plan = decide(&facts);
-  if (plan.state == STATE_READY) unset(u"HlFirmwareTries", &OURS);
+  // The tries stay when the board is ready: if Linux does not start with the new firmware, the board goes back to the old one.
   // A copy that no UEFI took. Whoever asks for another update one day must not get this one with it.
   if (!gone(root, UPDATE_FILE) && plan.state == STATE_UPDATE) plan = refuse(WHY_DISK);
   write_status(root, &facts, &plan);  // Before an update: a reset in the middle leaves a trace.

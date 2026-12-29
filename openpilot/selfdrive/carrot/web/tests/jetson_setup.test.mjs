@@ -119,16 +119,17 @@ test("what the last Jetson said about its boot firmware is on the card of its SS
     assert.equal(board({ last: null, earlier: [] }), words.jetson_board_never);
     assert.match(board(last("ready", "36.4.3")), /36\.4\.3/);
     const step = (firmware, target, rest) => ({ state: "updating", board: "3767-0005", firmware, target, ...rest });
-    const after = (...earlier) => board({ ...last("ready", "36.4.3"), earlier });
+    const after = (...earlier) => board({ ...last("ready", "36.4.3", { try: "1" }), earlier });
     const raised = after(step("35.5.0", "36.4.3"), step("35.3.1", "35.5.0"), step("35.3.1", "35.5.0"));
     assert.match(raised, /35\.3\.1.*36\.4\.3/);
     assert.match(after(step("35.5.0", "36.4.3"), { state: "refused", firmware: "35.1.0", board: "3767-0005" }, step("35.3.1", "35.5.0")), /35\.5\.0.*36\.4\.3/);
     // The updates of another board, and one that never came to its end
     const plain = board(last("ready", "36.4.3"));
+    assert.equal(board({ ...last("ready", "36.4.3", { try: "0" }), earlier: [step("35.5.0", "36.4.3")] }), plain);  // This one had it from the start.
     for (const earlier of [[step("35.5.0", "36.4.3", { board: "3767-0000" })], [{ state: "refused", reason: "gave-up", firmware: "35.5.0", board: "3767-0005" }, step("35.5.0", "36.4.3")]]) {
       assert.equal(after(...earlier), plain);
     }
-    assert.equal(board({ ...last("ready", "36.5.0"), earlier: [step("35.5.0", "36.4.3")] }), board(last("ready", "36.5.0")));
+    assert.equal(board({ ...last("ready", "36.5.0", { try: "1" }), earlier: [step("35.5.0", "36.4.3")] }), board(last("ready", "36.5.0")));
     assert.match(board(last("updating", "35.3.1", { target: "35.5.0" })), /35\.3\.1.*35\.5\.0/);
     for (const reason of ["version-other", "board-other", "not-allowed", "gave-up", "file", "disk", "setting", "board-unknown", "carrier-other", "other-disk", "other-update"]) {
       const shown = board(last("refused", "35.3.1", { reason }));
@@ -356,7 +357,7 @@ test("a comma that answers again shows its rows again, and one lost answer chang
 const getting = { state: "running", version: "1", done: 1.5e9, total: 3.7e9, rate: 8e5, reason: null };
 
 test("the files can be downloaded ahead, after one popup that names LTE and the drive recordings", async () => {
-  const none = { ...getting, state: "none", done: 0, rate: null };
+  const none = { ...getting, state: "none", done: 0, rate: null, firmware: 1.2e8 };
   const { context, element, log, settle } = page({ replies: [{ ...idle, image: none }, { ...idle, image: none, look: { ...look, disks: [] } }, { ...idle, image: getting, look: { ...look, disks: [] } }] });
   await settle();
   context.toggleJetsonDisk();
@@ -365,8 +366,8 @@ test("the files can be downloaded ahead, after one popup that names LTE and the 
   assert.match(element("jetsonDiskPanel").words(), /3\.7 GB/);
   await button("파일 미리 받기").onclick();
   await settle();
-  assert.match(log.confirms[0][0], /3\.7 GB[^]*주행 중에도[^]*핫스팟으로[^]*오래된 주행 녹화부터/);
-  assert.deepEqual(log.posts, [{ action: "image-get", confirmed: true, version: "1" }]);
+  assert.match(log.confirms[0][0], /3\.8 GB[^]*주행 중에도[^]*핫스팟으로[^]*오래된 주행 녹화부터/);
+  assert.deepEqual(log.posts, [{ action: "image-get", confirmed: true, version: "1", firmware: 1.2e8 }]);  // What the popup has named
   assert.match(element("jetsonDiskSub").textContent, /파일을 미리 받는 중 · 40%/);
   assert.match(element("jetsonDiskPanel").words(), /1\.5 GB \/ 3\.7 GB · 1 MB\/s · 약 46분 남음/);
   assert.equal(log.timers.at(-1)[1], 2000);

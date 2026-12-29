@@ -74,7 +74,7 @@ function jetsonDiskBoard(entry) {
   if (!last) return text("board_never", "No Jetson has started from this SSD yet. If one was turned on with it, its boot firmware (QSPI) is missing or it cannot read the SSD");
   const words = { version: last.firmware, target: last.target, board: last.board };
   if (last.state === "ready") {
-    const before = jetsonBoardBefore(last, report.earlier || []);
+    const before = Number(last.try) > 0 ? jetsonBoardBefore(last, report.earlier || []) : "";  // 0: not this board, but one of its kind
     return before ? text("board_updated", "This SSD updated the boot firmware (QSPI) of the last Jetson from {before} to {version}", { ...words, before })
       : text("board_ready", "The boot firmware (QSPI) of the last Jetson is {version}, which is fine", words);
   }
@@ -518,12 +518,13 @@ async function pressJetsonUpdate() {
 async function getJetsonImage() {
   const text = jetsonSetupText;
   const { version } = jetsonSetup.value.image;  // The one that the popup tells the size of
+  const firmware = Number(jetsonSetup.value.image.firmware) || 0;
   const view = jetsonImageView(jetsonSetup.value, null);
-  const lines = [text("image_confirm", "Downloads about {size}. It goes on while you drive, and continues after the comma was off.", { size: jetsonSetupBytes(view.total - view.done + (Number(jetsonSetup.value.image.firmware) || 0)) }),
+  const lines = [text("image_confirm", "Downloads about {size}. It goes on while you drive, and continues after the comma was off.", { size: jetsonSetupBytes(view.total - view.done + firmware) }),
     text("image_confirm_mobile", "Without Wi-Fi it uses LTE or a phone hotspot, and up to that much data."),
     text("image_confirm_space", "When the comma runs out of space, its oldest drive recordings are deleted first.")];
   if (!await appConfirm(lines.join("\n\n"), { title: text("image_title", "Download the Jetson SSD files"), confirmLabel: text("update_get", "Get") })) return false;
-  return jetsonSetupAction("image-get", { version });
+  return jetsonSetupAction("image-get", { version, firmware });
 }
 
 function stopJetsonImage() {

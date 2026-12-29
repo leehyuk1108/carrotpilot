@@ -20,7 +20,7 @@ SEEN = Path('/dev/shm/hl-jetson-seen.json')
 STATE = Path('/data/hl-jetson')
 ACTIONS = {'disk-start': ('disk', 'start', {'disk', 'token', 'version', 'metered', 'mobile', 'in_p'}), 'disk-cancel': ('disk', 'cancel', set()),
            'update-check': ('update', 'check', {'auto'}), 'update-start': ('update', 'start', set()),
-           'image-get': ('image', 'get', {'version'}), 'image-stop': ('image', 'stop', set()), 'image-delete': ('image', 'delete', set())}
+           'image-get': ('image', 'get', {'version', 'firmware'}), 'image-stop': ('image', 'stop', set()), 'image-delete': ('image', 'delete', set())}
 RELEASE = ROOT / 'tools/jetlink/jetson_image.json'
 FRESH = 600
 LAST_DAYS = 7
@@ -89,7 +89,7 @@ def job(tool, proc=Path('/proc')):
   return value
 
 
-def image(action, version=None):
+def image(action, version=None, firmware=0):
   """The comma's own copy of the image. Only files are touched here: the manager runs the download."""
   store = image_store.Store()
   if action == 'get':
@@ -98,7 +98,7 @@ def image(action, version=None):
       raise HelperError('image', 'not released')
     if version != release['version']:
       raise HelperError('version', 'The page showed another version')
-    store.ask(release)
+    store.ask(release, firmware if type(firmware) is int and 0 <= firmware < 1 << 30 else 0)
   elif action == 'stop':
     store.cancel()
   else:

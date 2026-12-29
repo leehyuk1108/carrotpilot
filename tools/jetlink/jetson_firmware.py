@@ -4,13 +4,14 @@ NVIDIA's two update files come from NVIDIA's own server, pinned by hash, and are
 the image that nothing uses, and a small program in front of the normal boot program (jetson_firmware/hlboot.c) hands them to the
 UEFI of the Jetson when its firmware is too old. An SSD without all this works as before on every board with a newer firmware.
 """
+from concurrent.futures import Future, wait
 import contextlib
 import hashlib
 import json
 from pathlib import Path
-import re
 import struct
 import tarfile
+import threading
 
 CONFIG = Path(__file__).with_name('jetson_firmware.json')
 PROGRAM = Path(__file__).with_name('jetson_firmware') / 'hlboot.efi'
@@ -18,7 +19,6 @@ SPARE = 'esp_alt'  # The partition for the update files. No program and no firmw
 BOOT, LAUNCHER = 'EFI/BOOT/BOOTAA64.EFI', 'EFI/HL/LAUNCHER.EFI'
 STATUS, DISK = 'EFI/HL/STATUS.TXT', 'EFI/HL/DISK.ID'
 BLOCK, HISTORY = 512, 8  # The same as in decide.h and hlboot.c
-SOURCE = re.compile(rb'program=[0-9a-f]{12}\n')  # In the program, see build.py
 SECTOR = 512
 PAGE = 4096
 LAUNCHER_MAX = 4 << 20
@@ -89,6 +89,27 @@ def unpack(blocks, capsule):
 
 def fetch(source, store, capsule, paced=lambda blocks: blocks):
   store.save(capsule, unpack(paced(source.stream(capsule['package'], PACKAGE_MAX)), capsule))
+
+
+def fetch_apart(source, store, capsule, paced, going):
+  """In a thread of its own, so that nothing a server does can hold up the caller. "going" is asked every second and ends the download by
+  saying no. Returns the future of it. One that is not done then still has its unfinished file open for a while."""
+  future = Future()
+
+  def work():
+    try:
+      fetch(source, store, capsule, paced)
+      future.set_result(None)
+    except BaseException as error:  # For the one who asked
+      future.set_exception(error)
+  threading.Thread(target=work, daemon=True).start()
+  try:
+    while not wait([future], timeout=1).done and going():
+      pass
+  finally:
+    if not future.done():
+      source.halt = True
+  return future
 
 
 def drop(store):
@@ -273,10 +294,11 @@ def arm_program(data):
 
 
 def program():
-  """The one in front of NVIDIA's boot program, or None when this comma does not have it whole."""
-  with contextlib.suppress(OSError):
-    data = PROGRAM.read_bytes()
-    if len(data) <= PROGRAM_MAX and arm_program(data) and SOURCE.search(data):
+  """The one in front of NVIDIA's boot program, or None when this comma does not have it as it was built."""
+  with contextlib.suppress(OSError, UnicodeError):
+    with PROGRAM.open('rb') as stream:
+      data = stream.read(PROGRAM_MAX + 1)
+    if arm_program(data) and hashlib.sha256(data).hexdigest() == PROGRAM.with_suffix('.sha256').read_text().strip():
       return data
   return None
 

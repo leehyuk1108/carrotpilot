@@ -82,8 +82,8 @@ for (const language of ["ko", "en", "zh"]) {
     const host = { label: "Jetlink", severity: "error", reason: "HELLO timeout" };
     for (const why of ["off", "silent"]) {
       const view = describeHost({ ...host, unanswered: why });
-      assert.deepEqual([view.state, view.detail, view.tone], [strings[`egpu_model_host_${why}`], strings[`egpu_model_host_${why}_detail`], "error"]);
-      assert.match(view.detail, /QSPI/);
+      assert.deepEqual([view.state, view.detail, view.note, view.tone], [strings[`egpu_model_host_${why}`], "", strings[`egpu_model_host_${why}_detail`], "error"]);
+      assert.match(view.note, /QSPI/);
       assert.equal(view.amount, "HELLO timeout");
       assert.equal(describeHost({ ...host, severity: "unknown", unanswered: why }).tone, "error");
     }

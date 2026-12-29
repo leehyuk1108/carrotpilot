@@ -22,7 +22,7 @@ import jetson_firmware as firmware
 SIZE = 4 << 30
 ESP = 'c12a7328-f81f-11d2-ba4b-00a0c93ec93b'
 (NO_TABLE, NO_MODULE, FAILS, POWER_CUT, SUPER, NO_BOARD_VALUE, LEFTOVER, FALLS_BACK, UNSUPPORTED, OTHER_BOARD,
- OTHER_TRIES) = (1 << n for n in range(11))
+ OTHER_TRIES, LINUX_FAILS) = (1 << n for n in range(12))
 NANO, NANO_4GB, NX, FOREIGN = '699-13767-0005-300 K.2', '699-13767-0004-300 K.2', '699-13767-0000-300 K.2', '900-83767-0005-000 A.1'
 TWO, ONE = ['35.5.0', '36.4.3'], ['36.4.3']
 # name: firmware, flags, module, what is written, starts, state, reason, further checks
@@ -38,6 +38,7 @@ SCENES = {
   'power-cut': ('35.4.1', POWER_CUT, NANO, TWO, 7, 'ready', ''),
   'always-fails': ('35.3.1', FAILS, NANO, [], 7, 'refused', 'gave-up'),
   'falls-back': ('35.3.1', FALLS_BACK, NANO, ['35.5.0'] * 3, 13, 'refused', 'gave-up'),
+  'linux-fails': ('35.5.0', LINUX_FAILS, NANO, ONE * 3, 10, 'refused', 'gave-up'),
   'leftover': ('35.3.1', LEFTOVER, NANO, [], 1, 'refused', 'other-update'),
   'other-disk': ('35.3.1', 0, NANO, [], 1, 'refused', 'other-disk'),
   'unsupported': ('35.3.1', UNSUPPORTED, NANO, [], 1, 'refused', 'not-allowed'),
@@ -189,19 +190,21 @@ def play(name, args, manifest):
   report = firmware.report(disk, [row])
   last = report and report['last'] or {}
   launched = [line for line in lines if line.startswith('LAUNCHER ')]
-  end = version if name == 'falls-back' else written[-1] if written else '0.0.0' if name == 'no-version' else version
+  end = version if name in ('falls-back', 'linux-fails') else written[-1] if written else '0.0.0' if name == 'no-version' else version
   checks = {
     'written': [line.split()[-1] for line in lines if line.startswith('FAKE written')] == written,
-    'starts': sum(line.startswith('FAKE start') for line in lines) == starts,
+    'starts': sum(line.startswith('FAKE start ') for line in lines) == starts,
     # With what is left behind on the board and on the SSD
     'launched': launched == ([] if name == 'launcher-missing' else [
       f'LAUNCHER disk=1 options=52 wishes=0 board={0 if flags & NO_BOARD_VALUE and not written else 2 if written or reason == "gave-up" else 1}' +
-      f' tries={int(reason == "gave-up")} folder={3 if name == "leftover" else 2 if written or reason in ("gave-up", "disk") else 0}']),
+      f' tries={int(bool(written) or reason == "gave-up")} folder={3 if name == "leftover" else 2 if written or reason in ("gave-up", "disk") else 0}'] * (4 if name == 'linux-fails' else 1)),
     'returned': f'FAKE returned {14 if name == "launcher-missing" else 0}' in lines,
-    'requests': all('type=1 wishes=4' in line for line in lines if line.startswith('FAKE reset')),
+    'requests': all('type=1 wishes=4 connects=1' in line for line in lines if line.startswith('FAKE reset')),
     'refused by the firmware': not any('refused' in line or 'unknown' in line or 'no folder' in line for line in lines if line.startswith('FAKE')),
     'state': state is None or (last.get('state'), last.get('reason')) == (state, reason),
     'version': state is None or last.get('firmware') == end,
+    # Whether it was this SSD that has updated this board, for the web settings
+    'try': state != 'ready' or last.get('try') == ('1' if written else '0'),
   }
   failed = [key for key, good in checks.items() if not good]
   disk.stream.close()

@@ -103,6 +103,8 @@ static void describe(char block[STATUS_BLOCK], const facts_t *facts, const plan_
   if (plan->state == STATE_UPDATE) {
     add_version(&text, capsules[plan->capsule].version);
     add(&text, "\ntry="), add_number(&text, tried(facts, plan->capsule) + 1);
+  } else if (plan->state == STATE_READY) {
+    add(&text, "\ntry="), add_number(&text, tried(facts, CAPSULES - 1));  // Not 0: this SSD has updated this very board.
   }
   add(&text, "\nlast="), add_version(&text, facts->last_version), add(&text, ":"), add_number(&text, facts->last_status);
   add(&text, "\nend\n");

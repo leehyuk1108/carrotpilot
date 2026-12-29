@@ -59,7 +59,9 @@ def main():
   parser.add_argument('--output', type=Path, default=OUTPUT)
   args = parser.parse_args()
   build(HERE / 'hlboot.c', args.output, json.loads(CONFIG.read_text()), args.clang, args.lld)
-  print(hashlib.sha256(args.output.read_bytes()).hexdigest(), args.output.stat().st_size)
+  digest = hashlib.sha256(args.output.read_bytes()).hexdigest()
+  args.output.with_suffix('.sha256').write_text(digest + '\n')  # The comma compares it before it puts the program on an SSD.
+  print(digest, args.output.stat().st_size)
 
 
 if __name__ == '__main__':

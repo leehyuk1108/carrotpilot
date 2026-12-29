@@ -203,17 +203,22 @@ class Store:
     """With a release: whether the yes was for this one. Another one can be another 3.7 GB over LTE."""
     return (self.folder / REQUEST).exists() and (release is None or self.request().get('manifest') == release['manifest'])
 
-  def ask(self, release):
+  def ask(self, release, firmware=0):
+    """"firmware": the bytes that the page has named for the boot firmware files. Only that much of them comes over LTE."""
     self.folder.mkdir(mode=0o755, parents=True, exist_ok=True)
     write_json(self.folder / REQUEST, {'format': 1, 'id': uuid.uuid4().hex, 'version': release['version'], 'manifest': release['manifest'],
-                                      'firmware': True})  # The page has named the size of those files as well.
+                                      'firmware': firmware})
 
   def cancel(self):
     with contextlib.suppress(FileNotFoundError):
       (self.folder / REQUEST).unlink()
 
-  def finish(self, release):
+  def seal(self, release):
+    """Everything of the image is here and right. An SSD can be made from it now, also while this goes on with other files."""
     write_json(self.folder / COMPLETE, {'version': release['version'], 'manifest': release['manifest']})
+
+  def finish(self, release):
+    self.seal(release)
     if self.wanted(release):
       self.cancel()
 

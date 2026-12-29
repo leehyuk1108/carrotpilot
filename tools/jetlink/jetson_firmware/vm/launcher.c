@@ -34,7 +34,9 @@ status_t efi_main(handle_t self, system_t *sys) {
   if (sys->runtime->get(u"TegraPlatformCompatSpec", &NVIDIA, 0, &left, value) == OK) kind = value[5] == '0' ? 2 : 1;
   left = 64;
   int tries = sys->runtime->get(u"HlFirmwareTries", &OURS, 0, &left, value) != NOT_FOUND;
-  say(sys, "LAUNCHER disk=", (u32)disk), say(sys, " options=", own->options_size), say(sys, " wishes=", (u32)wishes);
+  static const u16 given[] = u"options-of-the-boot-order";
+  int whole = own->options && own->options_size == sizeof(given) && same(own->options, given, sizeof(given));
+  say(sys, "LAUNCHER disk=", (u32)disk), say(sys, " options=", whole ? own->options_size : 0), say(sys, " wishes=", (u32)wishes);
   say(sys, " board=", kind), say(sys, " tries=", (u32)tries);
   static u64 buffer[128];
   u32 files = 0;

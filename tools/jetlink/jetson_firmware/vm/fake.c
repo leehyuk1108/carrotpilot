@@ -6,7 +6,7 @@
 
 typedef struct { u32 version, lowest, flags; char part[32], carrier[32]; } scene_t;
 enum { NO_TABLE = 1, NO_MODULE = 2, FAILS = 4, POWER_CUT = 8, SUPER = 16, NO_BOARD_VALUE = 32, LEFTOVER = 64, FALLS_BACK = 128,
-       UNSUPPORTED = 256, OTHER_BOARD = 512, OTHER_TRIES = 1024 };
+       UNSUPPORTED = 256, OTHER_BOARD = 512, OTHER_TRIES = 1024, LINUX_FAILS = 2048 };
 static const guid_t LOADED = {0x5b1b31a1, 0x9562, 0x11d2, {0x8e, 0x3f, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b}};
 static const guid_t DEVICE_PATH = {0x09576e91, 0x6d3f, 0x11d2, {0x8e, 0x39, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b}};
 static const guid_t FILE_SYSTEM = {0x964e5b22, 0x6459, 0x11d2, {0x8e, 0x39, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b}};
@@ -68,11 +68,20 @@ static status_t get_supported(const u16 *name, const guid_t *vendor, u32 *attrib
   return status;
 }
 
+static status_t (*real_connect)(handle_t, handle_t *, devpath_t *, u8);
+static u32 connects;
+
+// Here all disks are there already. On a Jetson the program has to ask for them to see the others.
+static status_t connect(handle_t handle, handle_t *drivers, devpath_t *path, u8 recursive) {
+  connects = 1;
+  return real_connect(handle, drivers, path, recursive);
+}
+
 static void reset(u32 type, status_t status, u64 size, void *data) {
   u64 wishes = 0;
   rt->reset = real_reset;
   get(u"OsIndications", &GLOBAL, &wishes, 8);
-  say_number("FAKE reset type=", type), say_number(" wishes=", (u32)wishes), say("\n");
+  say_number("FAKE reset type=", type), say_number(" wishes=", (u32)wishes), say_number(" connects=", connects), say("\n");
   rt->set(u"FakeWishes", &FAKE, 7, 8, &wishes);  // The UEFI of the virtual machine clears the real one at its start.
   real_reset(type, status, size, data);
 }
@@ -113,7 +122,8 @@ static file_t *first_boot_partition(handle_t own) {
   return 0;
 }
 
-// As in CapsuleOnDisk of edk2: every file of the folder into memory, deleted, and only then written.
+// As in CapsuleOnDisk of edk2: the request is taken back, every file of the folder is read into memory and deleted, and only then written.
+// "Power cut" is a start on the old half after that, without an end of the writing. No power is cut here.
 static void update(file_t *root, u32 *version, u32 *last, const scene_t *scene) {
   static u64 info_buffer[128];
   static u32 round;
@@ -121,6 +131,10 @@ static void update(file_t *root, u32 *version, u32 *last, const scene_t *scene) 
   u64 size, wishes = 0;
   u8 digest[32], *data;
   sha_t sha;
+  get(u"OsIndications", &GLOBAL, &wishes, 8);
+  wishes &= ~4ull;
+  rt->set(u"OsIndications", &GLOBAL, 7, 8, &wishes);
+  rt->set(u"FakeWishes", &FAKE, 7, 8, &wishes);
   if (FAILED(root->open(root, &folder, u"\\EFI\\UpdateCapsule", MODE_READ | MODE_WRITE, 0))) { say("FAKE no folder\n"); return; }
   while (1) {
     file_info_t *info = (file_info_t *)info_buffer;
@@ -153,10 +167,6 @@ static void update(file_t *root, u32 *version, u32 *last, const scene_t *scene) 
   say_number("FAKE files=", round), say("\n");
   rt->set(u"FakeVersion", &FAKE, 7, 4, version);
   rt->set(u"FakeLast", &FAKE, 7, 8, last);
-  get(u"OsIndications", &GLOBAL, &wishes, 8);
-  wishes &= ~4ull;
-  rt->set(u"OsIndications", &GLOBAL, 7, 8, &wishes);
-  rt->set(u"FakeWishes", &FAKE, 7, 8, &wishes);
   real_reset(0, OK, 0, 0);
 }
 
@@ -236,7 +246,7 @@ status_t efi_main(handle_t self, system_t *system) {
     handle_t handle = 0;
     ((status_t(*)(handle_t *, const guid_t *, u32, void *))boot->install[0])(&handle, &NVIDIA_CARRIER, 0, carrier);
   }
-  rt->reset = reset;
+  rt->reset = reset, real_connect = boot->connect, boot->connect = connect;
 
   const devpath_t *path;
   static u8 whole[512];
@@ -256,6 +266,11 @@ status_t efi_main(handle_t self, system_t *system) {
   loaded->options = (void *)OPTIONS, loaded->options_size = sizeof(OPTIONS);
   status = boot->start(child, 0, 0);
   say_number("FAKE returned ", (u32)status), say("\n");
+  if (scene.flags & LINUX_FAILS && version != scene.version) {
+    say("FAKE Linux does not start, back to the other half\n");
+    rt->set(u"FakeVersion", &FAKE, 7, 4, &scene.version);
+    real_reset(0, OK, 0, 0);
+  }
   real_reset(2, OK, 0, 0);
   return OK;
 }

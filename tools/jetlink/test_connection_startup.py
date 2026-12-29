@@ -149,7 +149,7 @@ def run_daemon(tmp_path, monkeypatch):
   client = NS(last_state=None, spec=NS(warped_shape=(1,), packed_nelem=1),
               infer=lambda *a, **kw: step('warmup'), close=close)
   monkeypatch.setattr(daemon, 'setup_gadget', lambda *a, **kw: step('setup'))
-  monkeypatch.setattr(daemon, 'CarrotTransport', lambda *a, **kw: NS(bound_udc='controller', close=Mock(), used=current.get('used', False)))
+  monkeypatch.setattr(daemon, 'CarrotTransport', lambda *a, **kw: NS(bound_udc='controller', close=Mock(), used=current.get('used', False), heard=current.get('heard', False)))
   monkeypatch.setattr(daemon, 'JetlinkClient', lambda *a, **kw: client)
   monkeypatch.setattr(daemon, 'greet', lambda *a, **kw: step('hello') or peer)
   monkeypatch.setattr(daemon, 'wait_for_boot_update', lambda *a, **kw: step('gate'))
@@ -208,6 +208,24 @@ def test_a_wrong_answer_is_not_called_silence(run_daemon, tmp_path, error):
   reports = run_daemon([{'at': 0.}, {'at': 1., 'stage': 'hello', 'error': LinkTimeout('HELLO timeout')},
                         {'at': 300., 'stage': 'hello', 'error': error, 'used': True}])
   assert [r.get('unanswered') for r in reports if r['state'] == 'retrying'] == [None, None]
+
+
+@pytest.mark.parametrize('error', [LinkError('server selected invalid protocol value 9'), LinkError('protocol error, link unusable'),
+                                   LinkTimeout('only 9 of 40 bytes')])
+def test_after_a_wrong_answer_it_takes_two_minutes_again(run_daemon, tmp_path, error):
+  """Something runs on the other side. Only when it stays quiet from then on is that worth a word."""
+  (tmp_path / 'udc/controller/state').write_text('configured\n')
+  quiet = {'stage': 'hello', 'error': LinkTimeout('HELLO timeout'), 'used': True}
+  reports = run_daemon([{'at': 0., **quiet}, {'at': 121., **quiet}, {'at': 125., 'stage': 'hello', 'error': error, 'used': True, 'heard': True},
+                        {'at': 130., **quiet}, {'at': 249., **quiet}, {'at': 251., **quiet}])
+  assert [r.get('unanswered') for r in reports if r['state'] == 'retrying'] == ['silent', None, None, None, 'silent']
+
+
+def test_a_transport_tells_whether_anything_arrived():
+  transport = daemon.CarrotTransport.__new__(daemon.CarrotTransport)
+  for value, heard in (({}, False), ({'prepare': 0., 'read_wait': 0., 'handoff': 0.}, False), ({'prepare': 0., 'read_wait': .2, 'handoff': 0.}, True)):
+    transport.last_receive = value
+    assert transport.heard is heard
 
 
 def test_a_jetson_that_answered_before_is_not_called_unstarted(run_daemon, tmp_path):

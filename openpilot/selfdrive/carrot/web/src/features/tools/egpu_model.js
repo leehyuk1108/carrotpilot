@@ -178,11 +178,12 @@ function describeHost(host) {
   const why = ["off", "silent"].includes(host.unanswered) ? host.unanswered : "";
   const temperature = Number.isFinite(host.temp_c) ? `${host.temp_c.toFixed(1)} °C` : "";
   const state = blocked ? t("host_usb_error") : why ? t(`host_${why}`) : severity === "ok" && host.active ? t("active") : t(`host_${severity}`);
-  const reason = why && !blocked ? t(`host_${why}_detail`) : hostReason(host.reason) || "";
+  const help = why && !blocked ? t(`host_${why}_detail`) : "";  // Several sentences: small, like the other advice on this card
+  const reason = help ? "" : hostReason(host.reason) || "";
   return {
     name: (host.fresh === true && typeof host.model === "string" && host.model.trim()) || t("checking"),
-    tone: severity === "error" || why ? "error" : "", state: [state, temperature].filter(Boolean).join(" · "), detail: reason,
-    amount: [reason && reason !== host.reason ? host.reason : "", host.addresses?.length ? `${t("host_ip")} ${host.addresses.join(", ")}` : ""].filter(Boolean).join(" · "),
+    tone: severity === "error" || why ? "error" : "", state: [state, temperature].filter(Boolean).join(" · "), detail: reason, note: help,
+    amount: [help || (reason && reason !== host.reason) ? host.reason : "", host.addresses?.length ? `${t("host_ip")} ${host.addresses.join(", ")}` : ""].filter(Boolean).join(" · "),
   };
 }
 
