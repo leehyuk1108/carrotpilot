@@ -160,8 +160,14 @@ class Logs:
     return any(name in files and files[name].st_size > 0 for name in names)
 
   def locked(self, segment: str) -> bool:
-    """loggerd has not closed it: it still writes, or the power was cut."""
+    """loggerd has not closed it: it still writes, or the power was cut in this boot (system/loggerd/boot_cleanup.py)."""
     return any(name.endswith(".lock") for name in self.files(segment))
+
+  def lost(self, segment: str) -> bool:
+    """A power cut left nothing in its log: loggerd writes to it as soon as it opens it."""
+    files = self.files(segment)
+    logs = [files[name] for name in RLOG_SOURCE_NAMES if name in files]
+    return bool(logs) and not any(log.st_size for log in logs)
 
   def complete(self, segment: str) -> bool:
     return not self.locked(segment) and self.has(segment, RLOG_SOURCE_NAMES)
@@ -183,8 +189,8 @@ def ready(record: dict, logs: Logs) -> bool:
 
 
 def unsent(record: dict, records: list[dict], logs: Logs) -> list[str]:
-  """Those with a finished log: one cut off by a power loss stays locked for good and is left out. Without what went before, also
-  with another bookmark of the drive a little earlier; the bookmarked minute itself always goes."""
+  """Those with a finished log: one cut off by a power loss is left out until the next boot, then it goes with what it has. Without
+  what went before, also with another bookmark of the drive a little earlier; the bookmarked minute itself always goes."""
   gone = {segment for other in records if other["id"] != record["id"] for segment in other["sent"]} - {record["segment"]}
   return [segment for segment in bookmarks.around(record["segment"])
           if segment not in gone and segment not in record["sent"] and logs.complete(segment)]
@@ -234,7 +240,7 @@ def settle(records: list[dict], logs: Logs) -> None:
         continue
       if record["segment"] in record["sent"]:
         change(record["id"], state=bookmarks.SENT)
-      elif logs.locked(record["segment"]):
+      elif logs.locked(record["segment"]) or logs.lost(record["segment"]):
         change(record["id"], state=bookmarks.DISMISSED)
     except OSError:
       continue

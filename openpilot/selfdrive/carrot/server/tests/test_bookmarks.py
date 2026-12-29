@@ -13,6 +13,7 @@ from aiohttp.test_utils import TestClient, TestServer
 
 from openpilot.selfdrive.carrot import bookmarks
 from openpilot.selfdrive.carrot.server.features.dashcam import bookmark_upload, catalog, paths, upload_jobs
+from openpilot.system.loggerd.boot_cleanup import clear_recording_locks
 
 ROUTE = "00000360--5f03f24c4b"
 
@@ -262,6 +263,24 @@ def test_a_first_minute_cut_off_gives_its_place_free(comma):
   comma.segment(f"{LATER}--0")
   comma.look()
   assert state(bookmark)[0] == "dismissed"
+
+
+@pytest.mark.parametrize("left", [0, 500])                        # of the log of the bookmarked minute, after a power cut
+def test_a_cut_off_minute_after_the_next_boot(comma, monkeypatch, left):
+  Sent(monkeypatch)
+  comma.drive(9)
+  comma.segment(f"{ROUTE}--9", locked=True)
+  (comma.logs / f"{ROUTE}--9" / "rlog.zst").write_bytes(b"x" * left)
+  bookmark = comma.tap(9)
+  assert comma.look() is None and state(bookmark)[0] == "waiting"
+  shm = comma.logs.parent / "shm"
+  shm.mkdir()
+  assert clear_recording_locks(str(comma.logs), str(shm)) == 1
+  then = time.time() - 100.  # noqa: TID251 -- file times are wall-clock time
+  os.utime(comma.logs / f"{ROUTE}--9" / "rlog.zst", (then, then))
+  assert comma.look() == [*range(4, 9), *([9] if left else [])]    # what the log holds up to the cut goes along
+  asyncio.run(send(comma))
+  assert state(bookmark)[0] == ("sent" if left else "dismissed") and bookmarks.kept_segments() == set()
 
 
 def test_a_closed_minute_without_a_log_is_not_put_away(comma):
