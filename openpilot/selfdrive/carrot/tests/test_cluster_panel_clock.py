@@ -66,7 +66,7 @@ def test_every_frame_is_there_for_two_refreshes(glass_hz):
   assert clock.refresh_hz == pytest.approx(glass_hz, rel=0.004)
 
 
-@pytest.mark.parametrize("fps, copies", ((60, 1), (30, 2), (20, 3), (15, 4), (10, 6)))
+@pytest.mark.parametrize("fps, copies", ((60, 1), (45, 2), (40, 2), (30, 2), (25, 3), (20, 3), (10, 6), (5, 12)))
 def test_the_other_rates(fps, copies):
   assert PanelClock(fps).copies == copies
   assert set(times(shown(fps=fps)[0], 30.0)) == {copies}

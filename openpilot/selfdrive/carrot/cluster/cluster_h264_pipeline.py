@@ -5,6 +5,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 import ctypes
 from dataclasses import dataclass
+import math
 import os
 from pathlib import Path
 import queue
@@ -270,7 +271,7 @@ class PanelClock:
     DRIFT, MOST_DRIFT = 0.00005, (-0.03, 0.25)       # the same that stays, a frame
 
     def __init__(self, fps: float) -> None:
-        self.copies = max(1, round(self.SETTING_FPS / max(1.0, fps)))
+        self.copies = max(1, math.ceil(self.SETTING_FPS / max(1.0, fps) - 0.1))      # not faster than was asked for
         self.waiting = self._wanted = self.copies + self.SPARE
         self._drift = 0.03
         self.interval_s = self._interval(0.0)
