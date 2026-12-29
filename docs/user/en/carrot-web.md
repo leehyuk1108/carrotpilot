@@ -443,6 +443,7 @@ Under **Tools → Driving model → Jetson**, choose the model the Jetson runs.
 - If preparation fails, the card names the step. Press **Try again**, or press **Clear the failure** and choose another model. The model used before stays in use.
 - An update of the Jetson, heat and a lost link each have their own state. When the Jetson cannot be used, the internal model drives.
 - A Jetson that sleeps (the `JetsonSleep` setting) shows "Asleep". You can still pick a model and press **Apply** or **Prepare ahead**: the Jetson wakes up for it and sleeps again about 30 seconds after it is done. The same goes for a **Jetson update**. **Wake up** only keeps it awake for about 3 minutes. See `JetsonSleep` in [Settings](settings.md).
+- The Jetson puts itself in its fastest power mode when it starts (MAXN, on an Orin Nano Super the super mode; from 2026-12-29). In the 25 W mode an Orin Nano Super comes with, each picture took the model about 3 ms longer. It draws more power and gets warmer; with a weak supply, make an empty file `/etc/jetlink/keep-power-mode` on the Jetson and it stays in the mode you chose.
 - A Jetson from before V3 keeps the model it has, and it cannot be changed here.
 
 ### Following the navigation route (NOO)
