@@ -7,6 +7,9 @@ the 0-60 on the way. Lifting off or braking before that ends the run, with 0-60 
 seconds after a run the driving layout is back; engaging openpilot brings it back at once, as do P, R and N, and a
 critical alert covers this screen with it.
 
+Flooring the accelerator on the move brings it up too (user, 2026-12-30), for the speed, the g and the engine: there is no
+goal then, the time runs from that press until the foot eases off, and stays with the speeds it went from and to.
+
 The screen (user, 2026-12-26, after some twenty drafts): the speed large and slanted in the middle, a round g meter on
 the left, the time on the right, the gear by the speed, and along the panel's bottom edge the engine's speed as light that
 runs in from both ends. The turn pill stays; the arrival does not. Nothing moves when a digit changes: every figure has
@@ -154,6 +157,15 @@ RESULT_S = 10.0           # a run that ended stays up this long, whatever came o
 STALE_S = 0.6             # without the car's data
 EDGE_S = 0.1              # how long a pedal was held counts at most this much of the gap it changed in
 OFF_SHOWN_S = 0.06        # a start less certain than this is shown with the result
+# On the move it is HARD_GAS as well: in 167 minutes of the Traverse's logs the foot went past it 7 times, and 0.48 was the
+# most of the others; no other press of the Bolts (63 minutes, one past it) and the Malibu (85, none) passed 0.44. It has to
+# stay there ROLL_HOLD_S, so that no single reading brings the screen up, and the foot is off it again under ROLL_EASE_GAS:
+# a driver who has passed goes on with some of the pedal down.
+ROLL_HOLD_S = 0.1
+ROLL_EASE_GAS = 0.3
+# Where the car does not say how far the pedal is down: PULL_MPS2 up to this speed and less over it, as the same power
+# pulls less there.
+ROLL_PULL_MPS = 45.0 * KPH
 
 
 @dataclass(frozen=True)
@@ -176,6 +188,19 @@ class Record:
   off_s: float = 0.0              # how far off the start may be
 
 
+@dataclass(frozen=True)
+class Press:
+  """The accelerator going far down on the move."""
+  t_s: float                      # when
+  mps: float                      # how fast the car then was, on the cluster
+  off_s: float                    # how far off that may be
+  seen_s: float                   # the first reading that said so
+
+
+def shown_mps(at: HudLaunchInput) -> float:
+  return at.speed_mps if at.cluster_mps is None else at.cluster_mps
+
+
 class LaunchTimer:
   """Follows the pedals and the speed, one carState at a time."""
 
@@ -195,13 +220,27 @@ class LaunchTimer:
     self._speeds: deque[tuple[float, float]] = deque()    # and its speeds over the last PULL_S
     self._until = 0.0
     self._goals = METRIC
+    # a run that began on the move
+    self.from_mps: float | None = None    # how fast it went then, on the cluster; None: the run shown is from a standstill
+    self.to_mps = 0.0                     # and as the foot eased off
+    self._eased: tuple[float, float] | None = None        # when that was, and the speed
+    self._pressed: Press | None = None    # far down, and perhaps not for ROLL_HOLD_S yet
+    self._off = False                     # the foot is off it, or nearly
+    self._fresh = False                   # and was since the last such press, or since the data came
+    self._pulls: deque[tuple[float, float, float]] = deque()    # the speeds over the last PULL_S, and the cluster's
 
   def elapsed(self, now: float) -> float:
-    return max(0.0, now - self._start_here) if self.phase == RUN else 0.0
+    if self.phase != RUN:
+      return 0.0
+    if self._eased is not None and self._start is not None:
+      return self._eased[0] - self._start
+    return max(0.0, now - self._start_here)
 
   def _clear(self) -> None:
     self.phase = OFF
-    self._both = self._start = self._prev = None
+    self._both = self._start = self._prev = self._eased = self._pressed = None
+    self._off = self._fresh = False
+    self._pulls.clear()
 
   @property
   def start(self) -> float | None:
@@ -240,8 +279,14 @@ class LaunchTimer:
       self._both = since
     if self._both is not None and (at.t_s if both else until) - self._both >= READY_HOLD_S:
       self.phase, self._start, self._ready = READY, None, at.t_s
+      self.from_mps = self._eased = None
     if not both:
       self._both = None
+
+    pressed = self._press(prev, at, gear, moment)
+    if self.phase == RUN and self.from_mps is not None:
+      self._roll(prev, at, moment, now)
+      return
 
     if self.phase == RUN:
       if not at.gas_on and self._lifted is None:
@@ -262,7 +307,11 @@ class LaunchTimer:
       if self.phase == READY:
         self.phase = RUN
     elif self._start is None:
-      if self.phase == READY and at.t_s - self._ready > READY_KEEP_S:
+      if pressed is not None:
+        self.phase, self.record, self._eased = RUN, Record(off_s=pressed.off_s), None
+        self._start, self.from_mps = pressed.t_s, pressed.mps
+        self._start_here = now - (at.t_s - self._start)
+      elif self.phase == READY and at.t_s - self._ready > READY_KEEP_S:
         self.phase = OFF
       return
     else:
@@ -276,10 +325,52 @@ class LaunchTimer:
       self._hidden = run
       if not self._hard(at):
         return
-      self.phase = RUN
+      self.phase, self.from_mps = RUN, None
     self.record = run
     if run.final_s is not None or at.brake_on or ran > MAX_RUN_S or (ran > NO_MOVE_S and at.speed_mps < 1.0 * KPH):
       self._end(at, now)
+
+  def _press(self, prev: HudLaunchInput, at: HudLaunchInput, gear: str, moment: float) -> Press | None:
+    """The accelerator far down and kept there: told once for each time."""
+    press = Press(moment, (shown_mps(prev) + shown_mps(at)) * 0.5, at.t_s - moment, at.t_s)
+    if not at.gas_on or at.brake_on or gear != "D":
+      hard, self._off = False, True
+      self._pulls.clear()
+    elif at.gas is not None:
+      hard, self._off = at.gas > HARD_GAS, at.gas < ROLL_EASE_GAS
+    else:
+      pull, enough = self._pull(at), PULL_MPS2 * min(1.0, ROLL_PULL_MPS / max(at.speed_mps, 0.1))
+      hard, self._off = pull is not None and pull >= enough, pull is not None and pull < enough * 0.5
+      if hard:                      # it began somewhere in these PULL_S
+        press = Press(self._pulls[0][0], self._pulls[0][2], PULL_S * 0.5, at.t_s)
+    self._fresh = self._fresh or self._off
+    self._pressed = (self._pressed or press) if hard and self._fresh else None
+    if self._pressed is None or at.t_s - self._pressed.seen_s < ROLL_HOLD_S - 1e-6:
+      return None
+    press, self._pressed, self._fresh = self._pressed, None, False
+    return press
+
+  def _pull(self, at: HudLaunchInput) -> float | None:
+    """How hard it pulled over the last PULL_S (m/s^2); None until there is that much of it."""
+    line = self._pulls
+    if line and at.speed_mps - line[-1][1] > PULL_STEP + PULL_MAX * (at.t_s - line[-1][0]):
+      line.clear()
+    line.append((at.t_s, at.speed_mps, shown_mps(at)))
+    while at.t_s - line[0][0] > PULL_S and at.t_s - line[1][0] >= PULL_S:
+      line.popleft()
+    took = at.t_s - line[0][0]
+    return (at.speed_mps - line[0][1]) / took if took >= PULL_S - 1e-6 else None
+
+  def _roll(self, prev: HudLaunchInput, at: HudLaunchInput, moment: float, now: float) -> None:
+    """A run on the move goes on until the foot has been off for LIFT_S, and lasted until it eased."""
+    if not self._off:
+      self._eased = None
+    elif self._eased is None:
+      self._eased = moment, (shown_mps(prev) + shown_mps(at)) * 0.5
+    if at.brake_on or at.t_s - self._start > MAX_RUN_S or (self._eased is not None and at.t_s - self._eased[0] > LIFT_S + 1e-6):
+      ended, self.to_mps = self._eased or (at.t_s, shown_mps(at))
+      self.phase, self._until, self.stopped_s = DONE, now + RESULT_S, ended - self._start
+      self._start = self._eased = None
 
   def _hard(self, at: HudLaunchInput) -> bool:
     if at.gas is not None:
@@ -296,7 +387,7 @@ class LaunchTimer:
 
   def _measure(self, prev: HudLaunchInput, at: HudLaunchInput, run: Record) -> Record:
     """The run after the next reading: when it passed a goal on the way to it."""
-    was, now = (r.speed_mps if r.cluster_mps is None else r.cluster_mps for r in (prev, at))
+    was, now = shown_mps(prev), shown_mps(at)
     def passed(goal: float, before: float | None) -> float | None:
       if before is not None or not was < goal <= now:
         return before
@@ -307,7 +398,8 @@ class LaunchTimer:
   def _end(self, at: HudLaunchInput, now: float) -> None:
     self.phase, self._until = STOPPED if self.record.first_s is None else DONE, now + RESULT_S
     self.stopped_s = at.t_s - self._start
-    self._start = None
+    self._start = self._pressed = None
+    self._fresh = self._off               # the press that made this run does not begin one on the move
 
 
 # --- the screen --------------------------------------------------------------------------------------------------------
@@ -357,15 +449,15 @@ SHIFT_FADE_S = 0.06
 TOP_GEAR = 9                # a guess goes no further: a 10-speed says itself when it goes there
 GEAR_IN_S, BURST_S = 0.2, 0.55           # a new gear slides in, and light runs outwards when it is a higher one
 
-ARROW, HINT, PEAK, UNSURE = " → ", "브레이크를 떼면 시작", "최대 ", "초"
-CODEPOINTS = frozenset(map(ord, "".join((ARROW, HINT, PEAK, UNSURE, "±"))))
+ARROW, HINT, PEAK, UNSURE, SINCE = " → ", "브레이크를 떼면 시작", "최대 ", "초", ("km/h부터", "mph부터")
+CODEPOINTS = frozenset(map(ord, "".join((ARROW, HINT, PEAK, UNSURE, *SINCE, "±"))))
 
 
 @dataclass(frozen=True)
 class SportView:
   progress: float = 0.0            # 0 the driving layout, 1 this screen
   phase: str = OFF
-  goal: str = ""                   # over the time: 0 to what
+  goal: str = ""                   # over the time: 0 to what; on the move from what, and once it is over to what
   time: str = ""
   reached: bool = False            # the last goal
   first: str = ""                  # under it: the first goal's time on the way to the last, how far off the start may be
@@ -536,8 +628,12 @@ class SportAnimator:
 
   def _content(self, timer: LaunchTimer, state: ClusterUiState, now: float, goals: Goals) -> SportView:
     phase, record, reached = timer.phase, timer.record, goals.final_text
-    seconds, first = 0.0, []
-    if phase == RUN:
+    seconds, first, goal = 0.0, [], ""
+    if timer.from_mps is not None:        # on the move
+      metric = goals is METRIC
+      since, to = (L3.round_half_up(mps / (KPH if metric else MPH)) for mps in (timer.from_mps, timer.to_mps))
+      seconds, goal = (timer.elapsed(now), f"{since} {SINCE[not metric]}") if phase == RUN else (timer.stopped_s, f"{since}{ARROW}{to}")
+    elif phase == RUN:
       seconds = timer.elapsed(now)
     elif phase == STOPPED:
       seconds = timer.stopped_s
@@ -554,7 +650,7 @@ class SportAnimator:
     full = self._full_since is not None
     lever = L2.gear_letter(state.gear_text)
     return SportView(
-      self._progress, phase, f"0{ARROW}{reached}", seconds_text(seconds),
+      self._progress, phase, goal or f"0{ARROW}{reached}", seconds_text(seconds),
       phase == DONE and record.final_s is not None, "  ".join(first),
       self.meter.place(), self.meter.trail(now), self.meter.text,
       f"{PEAK}{self._peak:.2f}" if self._peak > 0.05 else "",

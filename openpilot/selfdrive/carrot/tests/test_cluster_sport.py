@@ -105,11 +105,13 @@ def test_flooring_it_from_a_standstill_is_timed_from_the_press():
 
 
 def test_an_everyday_start_shows_nothing():
-  """The hardest one of 90 recorded took 0.40 of the pedal; flooring it later, on the move, is not a start either."""
+  """The hardest one of 90 recorded took 0.40 of the pedal; flooring it later, on the move, is not a start from a
+  standstill: it is timed from there."""
   assert Drive().to(1.0, brake=True).to(9.0, speed=steady(1.5, 1.2), gas=0.40).phases == [SP.OFF]
-  car = Drive().to(1.0, brake=True).to(5.0, speed=steady(1.5, 1.2), gas=0.2).to(12.0, speed=steady(1.5, 1.2), gas=1.0)
+  car = Drive().to(1.0, brake=True).to(5.0, speed=steady(1.5, 1.2), gas=0.2)
   assert car.phases == [SP.OFF]
-  assert Drive().to(5.0, speed=8.0).to(9.0, speed=lambda t: 8.0 + 3.0 * (t - 5.0), gas=1.0).phases == [SP.OFF]
+  car.to(12.0, speed=steady(1.5, 1.2), gas=1.0)
+  assert car.timer.from_mps == pytest.approx(1.5 * 3.825, abs=0.1) and car.timer.elapsed(12.0) == pytest.approx(7.0, abs=0.03)
 
 
 def test_a_slow_display_still_times_a_start():
@@ -247,6 +249,99 @@ def test_a_gap_in_the_cars_data():
   assert car.timer.phase == SP.OFF
 
 
+# --- on the move --------------------------------------------------------------------------------------------------------------
+def rolling(accel: float, at: float, of: float = 60 / 3.6):
+  return lambda t: of + accel * max(0.0, t - at)
+
+
+@pytest.mark.parametrize("hz", (5.0, 10.0, 20.0, 100.0))
+def test_flooring_it_on_the_move_is_timed_until_the_foot_eases(hz):
+  car = Drive(hz).to(5.0, speed=rolling(3.0, 5.0), gas=0.15)
+  assert car.phases == [SP.OFF]
+  car.to(5.4, speed=rolling(3.0, 5.0), gas=0.9)
+  assert car.timer.phase == SP.RUN, "it comes up at once"
+  car.to(9.0, speed=rolling(3.0, 5.0), gas=0.9)
+  assert car.timer.from_mps * 3.6 == pytest.approx(60.0, abs=1.5)
+  assert car.timer.elapsed(9.0) == pytest.approx(4.0, abs=0.5 / hz + 0.002)
+  car.to(9.6, speed=28.67, gas=0.2)
+  assert car.timer.phase == SP.RUN and car.timer.elapsed(9.6) == pytest.approx(4.0, abs=1.0 / hz + 0.002), "the clock stands"
+  car.to(10.0, speed=28.67, gas=0.2)
+  assert car.phases == [SP.OFF, SP.RUN, SP.DONE]
+  assert car.timer.stopped_s == pytest.approx(4.0, abs=1.0 / hz + 0.002)
+  assert car.timer.to_mps == pytest.approx(28.67, abs=0.35)
+  assert (car.timer.record.first_s, car.timer.record.final_s) == (None, None), "no goal"
+  assert car.to(19.4, speed=28.0, gas=0.2).timer.phase == SP.DONE and car.to(20.6, speed=28.0, gas=0.2).timer.phase == SP.OFF
+
+
+def test_everyday_driving_on_the_move_shows_nothing():
+  """The most of the pedal in 5 hours of logs but for 8 presses: 0.48. And a single reading over it is none."""
+  assert Drive().to(5.0, speed=25.0, gas=0.15).to(15.0, speed=rolling(1.8, 5.0, 25.0), gas=0.48).phases == [SP.OFF]
+  car = Drive().to(5.0, speed=25.0, gas=0.15).to(5.05, speed=25.0, gas=1.0).to(8.0, speed=25.0, gas=0.15)
+  assert car.phases == [SP.OFF]
+  assert Drive().to(5.0, speed=25.0).to(8.0, speed=25.0, gas=1.0, brake=True).phases == [SP.OFF], "both pedals on the move"
+
+
+def test_braking_ends_a_run_on_the_move_at_once():
+  car = Drive().to(5.0, speed=20.0, gas=0.1).to(7.0, speed=rolling(3.0, 5.0, 20.0), gas=0.9).to(7.1, speed=26.0, brake=True)
+  assert car.timer.phase == SP.DONE and car.timer.stopped_s == pytest.approx(2.0, abs=0.06)
+
+
+def test_a_short_lift_on_the_move_goes_on():
+  car = Drive().to(5.0, speed=20.0, gas=0.1).to(7.0, speed=rolling(3.0, 5.0, 20.0), gas=0.9).to(7.5, speed=26.0, gas=0.1)
+  car.to(9.0, speed=27.0, gas=0.9)
+  assert car.phases == [SP.OFF, SP.RUN] and car.timer.elapsed(9.0) == pytest.approx(4.0, abs=0.03)
+
+
+def test_every_press_on_the_move_is_its_own_and_none_goes_on_for_ever():
+  car = Drive().to(5.0, speed=20.0, gas=0.1).to(7.0, speed=rolling(3.0, 5.0, 20.0), gas=0.9).to(9.0, speed=26.0, gas=0.1)
+  assert car.timer.phase == SP.DONE
+  car.to(10.0, speed=rolling(3.0, 9.0, 26.0), gas=0.9)
+  assert car.timer.phase == SP.RUN and car.timer.from_mps == pytest.approx(26.0, abs=0.1), "the next one, over the last one's result"
+  car.to(9.0 + SP.MAX_RUN_S + SP.RESULT_S + 1.0, speed=50.0, gas=0.9)
+  assert car.timer.phase == SP.OFF
+  assert car.to(car.t + 20.0, speed=50.0, gas=0.9).timer.phase == SP.OFF, "the same press does not begin another"
+
+
+def test_the_result_of_a_start_stays_while_the_foot_stays_down():
+  car = Drive().armed().to(12.0, speed=steady(4.0, 2.0), gas=0.9)
+  assert car.phases == [SP.OFF, SP.READY, SP.RUN, SP.DONE] and car.timer.from_mps is None
+  assert car.to(30.0, speed=45.0, gas=0.9).timer.phase == SP.OFF
+  # and the next start from a standstill is one again
+  car = Drive().to(5.0, speed=20.0, gas=0.1).to(7.0, speed=rolling(3.0, 5.0, 20.0), gas=0.9).to(9.0, brake=True).to(10.0, gas=0.6, brake=True)
+  assert (car.timer.phase, car.timer.from_mps) == (SP.READY, None)
+  assert car.to(18.0, speed=steady(4.0, 10.0), gas=0.9).timer.record.final_s == pytest.approx(99.5 / 3.6 / 4.0, abs=0.026)
+  car = Drive().to(5.0, speed=20.0, gas=0.1).to(7.0, speed=rolling(3.0, 5.0, 20.0), gas=0.9).to(9.0, brake=True)
+  car.to(17.0, speed=steady(4.0, 9.0), gas=0.9)
+  assert car.timer.from_mps is None and car.timer.record.final_s == pytest.approx(99.5 / 3.6 / 4.0, abs=0.026), "without the brake"
+
+
+@pytest.mark.parametrize("gear", ("P", "R", "N", ""))
+def test_never_on_the_move_out_of_d(gear):
+  assert Drive(gear=gear).to(5.0, speed=20.0, gas=0.1).to(8.0, speed=20.0, gas=0.9).phases == [SP.OFF]
+
+
+def test_it_needs_a_fresh_press_on_the_move():
+  """After a gap in the car's data the foot may have been down for long."""
+  car = Drive().to(5.0, speed=20.0, gas=0.1).to(6.0, speed=20.0, gas=0.1, reading=False).to(9.0, speed=22.0, gas=0.9)
+  assert car.phases == [SP.OFF]
+  assert car.to(10.0, speed=22.0, gas=0.1).to(11.0, speed=22.0, gas=0.9).timer.phase == SP.RUN
+
+
+@pytest.mark.parametrize("hz", (10, 20, 100))
+@pytest.mark.parametrize("kph, pull, comes", ((30, 2.7, False), (30, 3.3, True), (90, 1.3, False), (90, 1.8, True)))
+def test_a_hard_pull_on_the_move_without_knowing_the_pedal(hz, kph, pull, comes):
+  """The same power pulls less at speed: 3 m/s^2 up to 45 km/h, 1.5 at 90."""
+  timer, of = SP.LaunchTimer(), kph / 3.6
+  for i in range(8 * hz):
+    t = i / hz
+    v = of + pull * min(1.5, max(0.0, t - 3.0))
+    timer.update(HudLaunchInput(t, v, False, t < 6.0, False, None), "D", t)
+  assert (timer.from_mps is not None) == comes
+  if comes:
+    assert timer.phase == SP.DONE and timer.from_mps * 3.6 == pytest.approx(kph, abs=2.0)
+    assert timer.stopped_s == pytest.approx(1.7, abs=0.4) and timer.record.off_s == 0.25
+
+
 # --- the car's readings ------------------------------------------------------------------------------------------------------
 def car_state(wheels=(0.0,) * 4, raw=0.0, **changes):
   fl, fr, rl, rr = wheels
@@ -319,13 +414,13 @@ def test_a_hard_start_without_knowing_the_pedal(hz, pull, comes):
     t = i / hz
     v = min(28.0, max(0.0, pull * (t - 1.3)))
     timer.update(HudLaunchInput(t, v, v == 0.0, t >= 1.0, False, None), "D", t)
-    if timer.phase == SP.RUN and timer.record.final_s is None:
+    if timer.phase == SP.RUN and timer.from_mps is None and timer.record.final_s is None:
       assert timer.start == pytest.approx(1.0, abs=0.06), "timed from the first touch, not from when it came up"
   assert (timer.record.first_s is not None) == comes
 
 
 @pytest.mark.parametrize("speed", (2.0, 5.0, 22.0))
-@pytest.mark.parametrize("then", (0.0, 1.5))
+@pytest.mark.parametrize("then", (0.0, 1.2))
 def test_a_jump_is_no_start(speed, then):
   """As card starts, a car on the move reads 0 km/h and the next moment its speed."""
   timer = SP.LaunchTimer()
@@ -464,6 +559,23 @@ def test_what_the_screen_says():
   assert (view.phase, view.time, view.first, view.reached) == (SP.READY, "0.00", "", False)
 
 
+def test_what_it_says_on_the_move():
+  show = Show()
+  assert show.to(3.0, speed=62 / 3.6, gas=0.15).progress == 0.0
+  view = show.to(6.0, speed=rolling(3.0, 3.0, 62 / 3.6), gas=1.0)
+  assert (view.progress, view.phase, view.goal, view.first, view.reached, view.ready) == (1.0, SP.RUN, "62 km/h부터", "", False, 0.0)
+  assert float(view.time) == pytest.approx(3.0, abs=0.06)
+  show.to(7.0, speed=rolling(3.0, 3.0, 62 / 3.6), gas=1.0)
+  view = show.to(9.0, speed=105.2 / 3.6, gas=0.1)
+  assert (view.phase, view.goal, view.first, view.reached) == (SP.DONE, "62 → 105", "", False)
+  assert float(view.time) == pytest.approx(4.0, abs=0.06)
+  assert show.to(18.5, speed=100 / 3.6).progress == 0.0, "ten seconds after"
+  show = Show()
+  show.to(3.0, speed=62 / 3.6, gas=0.15, metric=False)
+  assert show.to(5.0, speed=rolling(3.0, 3.0, 62 / 3.6), gas=1.0, metric=False).goal == "39 mph부터"
+  assert set(map(ord, "km/h부터mph부터")) <= SP.CODEPOINTS
+
+
 def test_a_result_short_of_100():
   show = Show()
   show.to(2.0, gas=0.6, brake=True)
@@ -523,6 +635,16 @@ def test_engaging_openpilot_brings_the_driving_layout_back_at_once(end, phase):
   view = show.to(end + 0.5 + SP.SPORT_S + 0.1, **moves, engaged=True)
   assert view.progress == 0.0 and show.anim.timer.phase == SP.OFF
   assert show.to(end + 3.0, **moves).progress == 0.0, "and it does not come back with the accelerator still down"
+
+
+def test_on_the_move_openpilot_goes_before_it():
+  show = Show()
+  show.to(3.0, speed=20.0, gas=0.1, engaged=True)
+  assert show.to(6.0, speed=22.0, gas=1.0, engaged=True).progress == 0.0, "stepping on it while openpilot drives"
+  assert show.to(8.0, speed=24.0, gas=1.0).progress == 0.0, "nor when it lets go meanwhile"
+  show.to(9.0, speed=24.0, gas=0.1)
+  assert show.to(10.0, speed=25.0, gas=1.0).progress == 1.0
+  assert show.to(10.5, speed=26.0, gas=1.0, engaged=True).progress == 0.0
 
 
 def test_it_does_not_come_up_while_openpilot_drives():
