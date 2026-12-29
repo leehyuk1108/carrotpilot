@@ -267,6 +267,8 @@ class LaunchTimer:
         self._stood = reading.t_s
       if prev is not None:
         self._step(prev, reading, gear, now)
+      else:                         # the first one may already say that the foot is off it
+        self._off = self._fresh = not reading.gas_on or (reading.gas is not None and reading.gas < ROLL_EASE_GAS)
       self._prev = reading
     if self.phase in (DONE, STOPPED) and now >= self._until:
       self.phase = OFF
@@ -311,6 +313,8 @@ class LaunchTimer:
         self.phase, self.record, self._eased = RUN, Record(off_s=pressed.off_s), None
         self._start, self.from_mps = pressed.t_s, pressed.mps
         self._start_here = now - (at.t_s - self._start)
+        if self._stood >= pressed.t_s - EDGE_S:   # it still stood, a little pedal long down: that is a start
+          self.from_mps = self._lifted = None
       elif self.phase == READY and at.t_s - self._ready > READY_KEEP_S:
         self.phase = OFF
       return
@@ -333,8 +337,8 @@ class LaunchTimer:
   def _press(self, prev: HudLaunchInput, at: HudLaunchInput, gear: str, moment: float) -> Press | None:
     """The accelerator far down and kept there: told once for each time."""
     press = Press(moment, (shown_mps(prev) + shown_mps(at)) * 0.5, at.t_s - moment, at.t_s)
-    if not at.gas_on or at.brake_on or gear != "D":
-      hard, self._off = False, True
+    if not at.gas_on or at.brake_on or gear != "D":   # the brake alone says nothing of the foot on the accelerator
+      hard, self._off = False, not at.gas_on or (at.gas is not None and at.gas < ROLL_EASE_GAS)
       self._pulls.clear()
     elif at.gas is not None:
       hard, self._off = at.gas > HARD_GAS, at.gas < ROLL_EASE_GAS
@@ -363,11 +367,12 @@ class LaunchTimer:
 
   def _roll(self, prev: HudLaunchInput, at: HudLaunchInput, moment: float, now: float) -> None:
     """A run on the move goes on until the foot has been off for LIFT_S, and lasted until it eased."""
-    if not self._off:
-      self._eased = None
-    elif self._eased is None:
+    if self._eased is None and self._off:
       self._eased = moment, (shown_mps(prev) + shown_mps(at)) * 0.5
-    if at.brake_on or at.t_s - self._start > MAX_RUN_S or (self._eased is not None and at.t_s - self._eased[0] > LIFT_S + 1e-6):
+    away = self._eased is not None and (at.t_s if self._off else moment) - self._eased[0] > LIFT_S + 1e-6
+    if not self._off and not away:
+      self._eased = None
+    if at.brake_on or at.t_s - self._start > MAX_RUN_S or away:
       ended, self.to_mps = self._eased or (at.t_s, shown_mps(at))
       self.phase, self._until, self.stopped_s = DONE, now + RESULT_S, ended - self._start
       self._start = self._eased = None
@@ -585,7 +590,9 @@ class SportAnimator:
     self._run_peak = self._peak = 0.0     # the highest g since the start now followed, and of the run shown
     self._rpm: float | None = None        # None on a car that never told it
     self._trail = self._flash = self._shift = 0.0
-    self._full_since: float | None = None
+    self._lit, self._pulse = False, 1.0
+    self._full = False                    # in the red zone
+    self._flash_at = -1e9                 # when the last flash began
     self._limit = REV_LIMIT
     self._gear, self._next = 0, 0
     self._changed = self._up = -1e9       # when the gear last changed, and to a higher one
@@ -638,12 +645,12 @@ class SportAnimator:
     self._limit = limit = REV_LIMIT_DIESEL if getattr(info, "diesel", False) else REV_LIMIT
     at = self._rpm or 0.0
     self._trail = max(at, RV.follow(self._trail, at, dt, TACH_TRAIL_S, 20.0))
-    if at < limit - (L3.SHIFT_HYSTERESIS_RPM if self._full_since is not None else 0.0):
-      self._full_since = None
-    elif self._full_since is None:
-      self._full_since = now
-    lit = self._full_since is not None and int((now - self._full_since) / REV_BLINK_S) % 2 == 0
-    self._flash = RV.follow(self._flash, 1.0 if lit else 0.0, dt, FLASH_IN_S if lit else FLASH_OUT_S, 0.02)
+    self._full = at >= limit - (L3.SHIFT_HYSTERESIS_RPM if self._full else 0.0)
+    if self._full and now - self._flash_at >= 2.0 * REV_BLINK_S:
+      self._flash_at = now          # and it goes to its end, however often the engine leaves the zone and comes back
+    since = now - self._flash_at
+    self._lit, self._pulse = since < REV_BLINK_S, REV_BLINK_LOW if REV_BLINK_S <= since < 2.0 * REV_BLINK_S else 1.0
+    self._flash = RV.follow(self._flash, 1.0 if self._lit else 0.0, dt, FLASH_IN_S if self._lit else FLASH_OUT_S, 0.02)
     wanted = next_gear(self._gear, told, self._rpm, now - self._changed, limit)
     if wanted:
       self._next = wanted
@@ -670,7 +677,6 @@ class SportAnimator:
     if phase == DONE and record.off_s > OFF_SHOWN_S:
       first.append(f"±{math.ceil(record.off_s * 10.0 - 1e-6) / 10.0:.1f}{UNSURE}")   # never less than it may be
     scale = TACH_ZONE / self._limit
-    full = self._full_since is not None
     lever = L2.gear_letter(state.gear_text)
     return SportView(
       self._progress, phase, goal or f"0{ARROW}{reached}", seconds_text(seconds),
@@ -679,7 +685,7 @@ class SportAnimator:
       f"{PEAK}{self._peak:.2f}" if self._peak > 0.05 else "",
       lever if lever.isascii() and lever.isalpha() else "D", str(self._gear) if self._gear else "",
       min(1.0, (now - self._changed) / GEAR_IN_S), str(self._next) if self._next else "", self._shift,
-      None if self._rpm is None else min(1.0, self._rpm * scale), min(1.0, self._trail * scale), self._limit, full,
-      1.0 if not full or int((now - self._full_since) / REV_BLINK_S) % 2 == 0 else REV_BLINK_LOW, self._flash,
+      None if self._rpm is None else min(1.0, self._rpm * scale), min(1.0, self._trail * scale), self._limit, self._full,
+      self._pulse, self._flash,
       0.675 + 0.325 * math.sin(now / READY_PULSE_S * 2.0 * math.pi) if phase == READY else 0.0,
       min(1.0, (now - self._up) / BURST_S))

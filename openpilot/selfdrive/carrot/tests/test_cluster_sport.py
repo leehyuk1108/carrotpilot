@@ -292,6 +292,38 @@ def test_a_short_lift_on_the_move_goes_on():
   assert car.phases == [SP.OFF, SP.RUN] and car.timer.elapsed(9.0) == pytest.approx(4.0, abs=0.03)
 
 
+@pytest.mark.parametrize("hz", (5.0, 20.0, 100.0))
+def test_a_long_lift_on_the_move_ends_the_run_however_few_the_readings(hz):
+  """Found in review: at 5 Hz the press after 0.8 s off it took the old run on."""
+  car = Drive(hz).to(2.0, speed=20.0)
+  car.to(8.0, speed=20.0, gas=lambda t: 0.0 if 4.01 < t < 4.81 else 0.9)
+  assert car.phases == [SP.OFF, SP.RUN, SP.DONE, SP.RUN]
+
+
+def test_the_brake_is_not_a_foot_off_the_accelerator():
+  """Found in review: held down past openpilot's end, a touch of the brake made it a new press."""
+  car = Drive().to(3.0, speed=20.0, gas=0.9)
+  car.to(3.5, speed=20.0, gas=0.9, brake=True).to(6.0, speed=20.0, gas=0.9)
+  assert car.phases == [SP.OFF]
+  car.to(6.2, speed=20.0).to(6.6, speed=20.0, gas=0.9)
+  assert car.phases == [SP.OFF, SP.RUN]
+
+
+def test_the_first_reading_may_say_that_the_foot_is_off():
+  """Found in review: after N, a gap or openpilot the press right after the first reading was not a fresh one."""
+  car = Drive().to(1.0, speed=20.0, gear="N").to(1.05, speed=20.0, gear="D").to(2.0, speed=20.0, gas=0.9)
+  assert car.phases == [SP.OFF, SP.RUN] and car.timer.from_mps == pytest.approx(20.0)
+
+
+def test_pushed_down_after_a_long_light_press_at_a_standstill_it_is_a_start():
+  """Found in review: it said "from 0 km/h", and went on for ever with the parking brake on."""
+  car = Drive().to(1.0).to(5.0, gas=0.15).to(8.0, speed=steady(4.0, 5.1), gas=0.9)
+  assert car.phases == [SP.OFF, SP.RUN] and car.timer.from_mps is None
+  assert car.timer.elapsed(8.0) == pytest.approx(3.0, abs=0.05)
+  car = Drive().to(1.0).to(5.0, gas=0.15).to(5.0 + SP.NO_MOVE_S + 0.5, gas=0.9)
+  assert car.phases[:3] == [SP.OFF, SP.RUN, SP.STOPPED], "the car does not go"
+
+
 def test_every_press_on_the_move_is_its_own_and_none_goes_on_for_ever():
   car = Drive().to(5.0, speed=20.0, gas=0.1).to(7.0, speed=rolling(3.0, 5.0, 20.0), gas=0.9).to(9.0, speed=26.0, gas=0.1)
   assert car.timer.phase == SP.DONE
@@ -721,6 +753,23 @@ def test_the_needle_goes_with_the_engine_and_the_red_zone_flashes_with_it_inside
   view = show.to(5.6, speed=steady(4.0, 2.0), gas=1.0, rpm=5200.0)
   assert not view.rev_full and view.pulse == 1.0 and view.flash == 0.0
   assert show.to(5.7, speed=steady(4.0, 2.0), gas=1.0, rpm=9000.0).tach <= 1.0
+
+
+@pytest.mark.parametrize("swing", (0.05, 0.1, 0.17, 0.25, 0.4))
+def test_it_never_flashes_more_than_three_times_a_second(swing):
+  """Found in review: coming back into the red zone began the blinking anew, five times a second."""
+  show, starts, blinks, was = Show(), [], [], False
+  show.to(1.0, brake=True, rpm=700.0)
+  show.to(2.0, speed=steady(4.0, 1.0), gas=1.0, rpm=4000.0)
+  for i in range(150):
+    end = 2.0 + (i + 1) / 30
+    view = show.to(end, speed=steady(4.0, 1.0), gas=1.0, rpm=6200.0 if int((end - 2.0) / swing) % 2 == 0 else 4600.0)
+    if view.flash > 0.3 and not was:
+      starts.append(end)
+    was = view.flash > 0.3
+    blinks.append(view.pulse)
+  assert len(starts) >= 5 and all(b - a > 1.0 for a, b in zip(starts, starts[3:], strict=False)), starts
+  assert sum(a < b for a, b in zip(blinks, blinks[1:], strict=False)) <= 15, "nor does the gear to change up to, in 5 s"
 
 
 def test_light_falls_behind_the_needle_after_a_change_up():

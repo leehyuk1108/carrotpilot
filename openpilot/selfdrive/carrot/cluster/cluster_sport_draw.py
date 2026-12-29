@@ -6,6 +6,7 @@ press of the pedal waits for nothing."""
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 from pathlib import Path
 
 import pyray as rl
@@ -197,6 +198,8 @@ class SportDrawMixin:
     if a <= 0.0:
       self._l3_bsd(state, layout)
       return
+    if layout.collision:           # nothing else blinks while the side says not to change lanes
+      view = replace(view, flash=0.0, pulse=1.0)
     metric = bool(getattr(self, "is_metric", True))
     scene = self._l2_view
     alert, alert_h, low = scene.alert, 0.0, self._l3_alert_low()
@@ -282,8 +285,8 @@ class SportDrawMixin:
   # --- the engine ----------------------------------------------------------------------------------------------------
   def _sp_tach(self, view: SP.SportView, a: float, layout: L3.Layout3View, figures) -> None:
     """The panel as a tachometer (SP.TACH_X): the red zone, the light the needle has run over, the marks of each 1000 rpm
-    and the needle, which goes behind the figures (their places). In the zone that flashes. All of it makes room
-    for a warning from the side, and nothing flashes while one says not to change lanes."""
+    and the needle, which goes behind the figures (their places). In the zone that flashes, with some light just
+    before it. All of it makes room for a warning from the side."""
     x, zone = (SP.TACH_X + SP.TACH_W * at for at in (view.tach, SP.TACH_ZONE))
     near = view.tach / SP.TACH_ZONE
     fill, hot = SP.tach_tone(SP.TACH_FILLS, view.tach), max(0.0, min(1.0, (near - 0.80) / 0.185))
@@ -303,7 +306,7 @@ class SportDrawMixin:
     if fallen > x + 2.0:
       tone = SP.tach_tone(SP.TACH_FILLS, view.tach_trail)
       self._sp_slant([(x, _rgba(tone, 0.34 * a)), (fallen, _rgba(tone, 0.0))])
-    if view.flash > 0.0 and not layout.collision:
+    if view.flash > 0.0:
       lit = view.flash * (FLASH_REACHED if view.reached else 1.0)
       band([(zone, FLASH, 0.95 * lit), (END, FLASH, 0.95 * lit)])
       band([(zone - out, FLASH, share * lit) for out, share in FLASH_GLOW])
