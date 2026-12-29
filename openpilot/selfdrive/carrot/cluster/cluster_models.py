@@ -487,6 +487,8 @@ class HudLaunchInput:
     gear_told: int = 0       # and the one its transmission was told to go to
     engaged: bool = False    # selfdriveState.enabled: cruise_display_state is "off" while no speed is set
     cluster_mps: float | None = None   # as the car's cluster reads, what the times go by; None: speed_mps
+    spin_mps: float = 0.0    # how far a wheel runs ahead of the others, more than a turn makes it (cluster_sport.wheel_spin)
+    car: str = ""            # carParams.carFingerprint: its best times are its own
 
 
 @dataclass(frozen=True, slots=True)

@@ -225,6 +225,8 @@ class SportDrawMixin:
          cy + SP.GEAR_DY * k + 24.0),
         (SP.G_CX - SP.G_R, SP.MID_CY - SP.G_R, SP.G_X + 190.0, SP.MID_CY + SP.G_R),
         (SP.TIME_RIGHT - 230.0, SP.GOAL_CY - 12.0, SP.TIME_RIGHT, SP.TIME_CY + 36.0),
+        *([(SP.TIME_RIGHT - 200.0, SP.FIRST_CY - 12.0, SP.TIME_RIGHT, SP.FIRST_CY + SP.LINE_H + 12.0)] if view.best else []),
+        *([(SP.SPIN_CX - 32.0, cy + SP.GEAR_DY * k - 32.0, SP.SPIN_CX + 32.0, cy + SP.GEAR_DY * k + 32.0)] if view.spin > 0.0 else []),
         (SP.TIME_RIGHT - 80.0, L3.CLOCK_CY - 14.0, SP.TIME_RIGHT, L3.CLOCK_CY + 14.0),
         *([(SP.SPEED_CX - 100.0, 0.0, SP.SPEED_CX + 110.0, 104.0)] if pill or bare else [])))
     self._l3_bsd(state, layout)
@@ -238,12 +240,26 @@ class SportDrawMixin:
         self._l3_text(SP.HINT, SP.SPEED_CX, hint, SP.HINT_SIZE, L3.with_alpha((255, 255, 255, 225), a * (1.0 - low)), "regular")
     else:
       self._sp_gear(view, side, cy + SP.GEAR_DY * k, a)
+      self._sp_spin(view, SP.SPIN_CX, cy + SP.GEAR_DY * k, a)
     self._sp_g_meter(view, a, white, muted)
 
     self._l3_text(view.goal, SP.TIME_RIGHT, SP.GOAL_CY, SP.GOAL_SIZE, muted, "regular", anchor="right")
     tone = SP.REACHED if view.reached else SP.WAITING if view.phase in (SP.READY, SP.STOPPED) else L3.WHITE
     self._sp_figures(view.time, SP.TIME_RIGHT - 4.0, SP.TIME_CY, SP.TIME_SIZE, L3.with_alpha(tone, a), anchor="right")
-    self._l3_text(view.first, SP.TIME_RIGHT, SP.FIRST_CY, SP.FIRST_SIZE, muted, "regular", anchor="right")
+    best = view.best, L3.with_alpha(SP.REACHED, a) if view.best_new else muted
+    lines = [line for line in (((view.first, muted), best) if view.best_last else (best, (view.first, muted))) if line[0]]
+    for i, (text, color) in enumerate(lines):
+      self._l3_text(text, SP.TIME_RIGHT, SP.FIRST_CY + i * SP.LINE_H, SP.FIRST_SIZE, color, "regular", anchor="right")
+
+  def _sp_spin(self, view: SP.SportView, cx: float, cy: float, a: float) -> None:
+    """The lamp of a car whose wheels spin, an SF Symbol as the pedals' and the pump's are."""
+    icon = self._l3_icon_texture("car_rear_and_tire_marks.png") if view.spin > 0.0 else None
+    if icon is None:
+      return
+    h, w = SP.SPIN_SIZE, SP.SPIN_SIZE * icon.width / icon.height
+    rl.draw_texture_pro(icon, rl.Rectangle(0.0, 0.0, float(icon.width), float(icon.height)),
+                        rl.Rectangle(cx - w * 0.5, cy - h * 0.5, w, h), rl.Vector2(0.0, 0.0), 0.0,
+                        rl.Color(*L3.with_alpha(SP.SPIN_AMBER, a * view.spin)))
 
   def _sp_gear(self, view: SP.SportView, x: float, cy: float, a: float) -> None:
     """The lever, and the transmission's gear; when it is time, a red mark and the gear to change up to."""

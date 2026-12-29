@@ -2,6 +2,7 @@
 import math
 import os
 import sys
+import time
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -198,7 +199,7 @@ def test_a_held_car_and_a_slow_one_do_not_run_for_ever():
   assert slow.timer.phase == SP.STOPPED
 
 
-def test_ten_seconds_after_a_run_the_driving_layout_is_back():
+def test_half_a_minute_after_a_run_the_driving_layout_is_back():
   end = 2.0 + 99.5 / 3.6 / 4.0
   for after in ({"speed": 25.0}, {"brake": True}, {"speed": 3.0, "gas": 0.2}):   # driving on, stopped, pulling away
     car = Drive().armed().to(9.0, speed=steady(4.0, 2.0), gas=0.9)
@@ -206,8 +207,20 @@ def test_ten_seconds_after_a_run_the_driving_layout_is_back():
     assert car.to(end + SP.RESULT_S + 0.2, **after).timer.phase == SP.OFF
   car = Drive().armed().to(4.0, speed=steady(4.0, 2.0), gas=0.9).to(4.5, speed=6.0, brake=True)
   assert car.timer.phase == SP.STOPPED, "short of the first goal"
-  assert car.to(13.8, speed=6.0).timer.phase == SP.STOPPED and car.to(14.3, speed=6.0).timer.phase == SP.OFF
-  assert SP.RESULT_S == 10.0
+  assert car.to(33.8, speed=6.0).timer.phase == SP.STOPPED and car.to(34.3, speed=6.0).timer.phase == SP.OFF
+  assert SP.RESULT_S == 30.0
+
+
+def test_a_new_hard_press_while_the_result_is_up_starts_the_clock_from_0():
+  """Asked for by the user (2026-12-30), and then it is up for its own half a minute."""
+  car = Drive().armed().to(9.0, speed=steady(4.0, 2.0), gas=0.9).to(30.0, speed=20.0, gas=0.1)
+  assert car.timer.phase == SP.DONE and car.timer.run == 1
+  car.to(30.5, speed=20.0, gas=0.9)
+  assert car.timer.phase == SP.RUN and car.timer.run == 2 and car.timer.elapsed(30.5) == pytest.approx(0.5, abs=0.05)
+  car.to(33.0, speed=20.0, gas=0.9).to(60.0, speed=20.0)
+  assert car.timer.phase == SP.DONE and car.to(64.5, speed=20.0).timer.phase == SP.OFF
+  car = Drive().armed().to(9.0, speed=steady(4.0, 2.0), gas=0.9).to(20.0, brake=True).to(20.5).to(21.5, speed=steady(4.0, 20.5), gas=0.9)
+  assert car.timer.phase == SP.RUN and car.timer.from_mps is None and car.timer.elapsed(21.5) == pytest.approx(1.0, abs=0.05)
 
 
 def test_a_second_run_starts_over():
@@ -270,7 +283,7 @@ def test_flooring_it_on_the_move_is_timed_until_the_foot_eases(hz):
   assert car.timer.stopped_s == pytest.approx(4.0, abs=1.0 / hz + 0.002)
   assert car.timer.to_mps == pytest.approx(28.67, abs=0.35)
   assert (car.timer.record.first_s, car.timer.record.final_s) == (None, None), "no goal"
-  assert car.to(19.4, speed=28.0, gas=0.2).timer.phase == SP.DONE and car.to(20.6, speed=28.0, gas=0.2).timer.phase == SP.OFF
+  assert car.to(39.4, speed=28.0, gas=0.2).timer.phase == SP.DONE and car.to(40.6, speed=28.0, gas=0.2).timer.phase == SP.OFF
 
 
 def test_everyday_driving_on_the_move_shows_nothing():
@@ -337,7 +350,7 @@ def test_every_press_on_the_move_is_its_own_and_none_goes_on_for_ever():
 def test_the_result_of_a_start_stays_while_the_foot_stays_down():
   car = Drive().armed().to(12.0, speed=steady(4.0, 2.0), gas=0.9)
   assert car.phases == [SP.OFF, SP.READY, SP.RUN, SP.DONE] and car.timer.from_mps is None
-  assert car.to(30.0, speed=45.0, gas=0.9).timer.phase == SP.OFF
+  assert car.to(50.0, speed=45.0, gas=0.9).timer.phase == SP.OFF
   # and the next start from a standstill is one again
   car = Drive().to(5.0, speed=20.0, gas=0.1).to(7.0, speed=rolling(3.0, 5.0, 20.0), gas=0.9).to(9.0, brake=True).to(10.0, gas=0.6, brake=True)
   assert (car.timer.phase, car.timer.from_mps) == (SP.READY, None)
@@ -537,7 +550,7 @@ def test_the_commas_own_stamp_is_used_on_a_jetson():
   source.parser = SimpleNamespace(launch_car=GM)
   source.sm = Sm(carState=car_state((5.0,) * 4, 5.0, gas=323.4))
   state = source._with_launch(base_state())
-  assert state.launch == HudLaunchInput(9.05, 5.0, False, True, False, 1.0, cluster_mps=5.0), "drawn on the comma"
+  assert state.launch == HudLaunchInput(9.05, 5.0, False, True, False, 1.0, cluster_mps=5.0, car=GM.model), "drawn on the comma"
   source.sm.update(livePose=pose(0.2))
   source.sm.alive = {"livePose": True}
   assert source._with_launch(base_state()).launch.lateral_g == pytest.approx(1.0 / SP.G)
@@ -559,17 +572,17 @@ def test_the_commas_own_stamp_is_used_on_a_jetson():
 class Show:
   """Runs the animator 30 frames a second over readings 20 a second."""
 
-  def __init__(self):
-    self.anim, self.now, self.view = SP.SportAnimator(), 10.0, None
+  def __init__(self, bests=None):
+    self.anim, self.now, self.view, self.car = SP.SportAnimator(bests), 10.0, None, "CAR"
 
   def to(self, end, speed=0.0, gas=0.0, brake=False, metric=True, lateral=0.0, gears=(1, 1), rpm=3500.0, engaged=False,
-         **changes):
+         spin=0.0, **changes):
     while self.now + 1 / 30 <= 10.0 + end + 1e-9:
       self.now += 1 / 30
       t = math.floor((self.now - 10.0) * 20.0 + 1e-6) / 20.0
       v, b = speed(t) if callable(speed) else speed, brake(t) if callable(brake) else brake
       state = base_state(**{"gear_text": "D", "vehicle_info": HudVehicleInfo(engine_rpm=rpm), **changes})
-      reading = HudLaunchInput(t, v, v == 0.0, gas > 0.03, b, gas, lateral, *gears, engaged)
+      reading = HudLaunchInput(t, v, v == 0.0, gas > 0.03, b, gas, lateral, *gears, engaged, spin_mps=spin, car=self.car)
       self.view = self.anim.update(replace(state, launch=reading), self.now, metric)
     return self.view
 
@@ -595,17 +608,180 @@ def test_what_it_says_on_the_move():
   show = Show()
   assert show.to(3.0, speed=62 / 3.6, gas=0.15).progress == 0.0
   view = show.to(6.0, speed=rolling(3.0, 3.0, 62 / 3.6), gas=1.0)
-  assert (view.progress, view.phase, view.goal, view.first, view.reached, view.ready) == (1.0, SP.RUN, "62 km/h부터", "", False, 0.0)
+  assert (view.progress, view.phase, view.goal, view.first, view.reached, view.ready) == (1.0, SP.RUN, "62 km/h부터", view.first, False, 0.0)
   assert float(view.time) == pytest.approx(3.0, abs=0.06)
+  assert float(view.first.removeprefix("80 → 120  ")) == pytest.approx(3.0 - 17.5 / 3.6 / 3.0, abs=0.06), "on its way"
   show.to(7.0, speed=rolling(3.0, 3.0, 62 / 3.6), gas=1.0)
   view = show.to(9.0, speed=105.2 / 3.6, gas=0.1)
   assert (view.phase, view.goal, view.first, view.reached) == (SP.DONE, "62 → 105", "", False)
   assert float(view.time) == pytest.approx(4.0, abs=0.06)
-  assert show.to(18.5, speed=100 / 3.6).progress == 0.0, "ten seconds after"
+  assert show.to(36.0, speed=100 / 3.6).progress == 1.0 and show.to(38.5, speed=100 / 3.6).progress == 0.0
   show = Show()
   show.to(3.0, speed=62 / 3.6, gas=0.15, metric=False)
   assert show.to(5.0, speed=rolling(3.0, 3.0, 62 / 3.6), gas=1.0, metric=False).goal == "39 mph부터"
   assert set(map(ord, "km/h부터mph부터")) <= SP.CODEPOINTS
+
+
+def test_the_times_between_two_speeds_on_the_move():
+  """From 50 at 3 m/s^2: 60 to 100 and 80 to 120 take 3.70 s each, whatever the foot did before."""
+  show = Show()
+  show.to(3.0, speed=50 / 3.6, gas=0.15)
+  pull = rolling(3.0, 3.0, 50 / 3.6)
+  view = show.to(6.0, speed=pull, gas=1.0)
+  assert view.goal == "50 km/h부터" and view.first.startswith("60 → 100  ") and not view.reached
+  view = show.to(8.0, speed=pull, gas=1.0)
+  assert (view.phase, view.goal, view.reached) == (SP.RUN, "60 → 100", True)
+  assert float(view.time) == pytest.approx(40 / 3.6 / 3.0, abs=0.011), "between two crossings: exact"
+  assert view.first.startswith("80 → 120  "), "the next one is on its way"
+  view = show.to(10.0, speed=pull, gas=1.0)
+  assert (view.goal, view.reached) == ("80 → 120", True) and float(view.time) == pytest.approx(3.70, abs=0.011)
+  assert float(view.first.removeprefix("60 → 100  ")) == pytest.approx(3.70, abs=0.011)
+  view = show.to(12.0, speed=120 / 3.6)
+  assert (view.phase, view.goal, view.reached) == (SP.DONE, "80 → 120", True)
+
+
+def test_one_time_between_two_speeds_keeps_the_whole_press_under_it():
+  show = Show()
+  show.to(3.0, speed=62 / 3.6, gas=0.15)
+  show.to(9.0, speed=rolling(3.0, 3.0, 62 / 3.6), gas=1.0)
+  view = show.to(12.0, speed=126.8 / 3.6)
+  assert (view.phase, view.goal) == (SP.DONE, "80 → 120") and view.first.startswith("62 → 127  6.0")
+  show = Show()
+  show.to(3.0, speed=30 / 2.237, gas=0.15, metric=False)
+  view = show.to(8.0, speed=rolling(3.0, 3.0, 28 / 2.237), gas=1.0, metric=False)
+  assert view.goal == "30 → 50" and view.first.startswith("50 → 70  ")
+
+
+def test_slowing_down_under_the_lower_speed_begins_it_again():
+  car = Drive(100.0).to(2.0, speed=21.0).to(3.0, speed=lambda t: 21.0 + 2.0 * (t - 2.0), gas=0.9)
+  assert [p.low_text for p in car.timer.passing] == ["80"]
+  car.to(4.0, speed=lambda t: 23.0 - 2.0 * (t - 3.0), gas=0.9)
+  assert not car.timer.passing and car.timer.phase == SP.RUN
+  car.to(12.0, speed=lambda t: 21.0 + 2.0 * (t - 4.0), gas=0.9)
+  assert [(p.low_text, took) for p, took in car.timer.passed.items()] == [("80", pytest.approx(40 / 3.6 / 2.0, abs=0.01))]
+
+
+# --- the best times ------------------------------------------------------------------------------------------------------------
+def run_to_100(show, pull, at=0.0, car="CAR"):
+  """A start held against the brake, floored `at` + 2 s, until it is over 100."""
+  show.car = car
+  show.to(at + 1.0, brake=True)
+  show.to(at + 2.0, gas=0.6, brake=True)
+  waiting = show.view
+  return waiting, show.to(at + 2.2 + 99.5 / 3.6 / pull, speed=steady(pull, at + 2.0), gas=1.0)
+
+
+def test_a_run_is_held_against_the_best_before_it(tmp_path):
+  path = tmp_path / "state" / "bests.json"
+  show = Show(SP.Bests(path))
+  waiting, view = run_to_100(show, 4.0)
+  assert waiting.best == "" and (view.best, view.best_new, view.best_last) == ("신기록", True, True)
+  first = float(view.time)
+  waiting, view = run_to_100(show, 3.9, 20.0)
+  assert waiting.best == f"최고 {first:.2f}" and not waiting.best_new
+  assert view.best == f"최고 {first:.2f}  +{float(view.time) - first:.2f}" and not (view.best_new or view.best_last)
+  waiting, view = run_to_100(show, 4.2, 40.0)
+  assert waiting.best == f"최고 {first:.2f}" and (view.best, view.best_new) == (f"신기록  -{first - float(view.time):.2f}", True)
+  best = float(view.time)
+  waiting, view = run_to_100(show, 4.0, 60.0, "OTHER")
+  assert waiting.best == "" and view.best == "신기록", "another car's are its own"
+  for _ in range(200):
+    kept = SP.Bests(path)
+    if kept.get("OTHER", "0-100 km/h"):
+      break
+    time.sleep(0.01)
+  assert kept.get("CAR", "0-100 km/h") == pytest.approx(best, abs=0.011) and kept.get("CAR", "0-60 km/h") < kept.get("CAR", "0-100 km/h")
+  assert [p.name for p in path.parent.iterdir()] == ["bests.json"]
+  waiting, view = run_to_100(Show(kept), 4.0)
+  assert waiting.best == f"최고 {best:.2f}", "also after the ignition was off"
+
+
+def test_the_best_between_two_speeds():
+  show, start = Show(), 62 / 3.6
+  for at, pull, best in ((0.0, 3.0, "신기록"), (20.0, 3.2, "신기록  -0.2"), (40.0, 2.5, "최고 3.47  +0.9")):
+    show.car = "CAR"
+    show.to(at + 3.0, speed=start, gas=0.15)
+    assert show.to(at + 4.0, speed=rolling(pull, at + 3.0, start), gas=1.0).best == "", "nothing to beat is known yet"
+    view = show.to(at + 3.3 + 58 / 3.6 / pull, speed=rolling(pull, at + 3.0, start), gas=1.0)
+    assert view.goal == "80 → 120" and view.best.startswith(best), view.best
+
+
+def test_what_cannot_be_a_best(tmp_path):
+  bests = SP.Bests(tmp_path / "bests.json")
+  show = Show(bests)
+  assert run_to_100(show, 13.0)[1].best == "" and bests.get("CAR", "0-100 km/h") is None, "no car does that: a jump of the readings"
+  show = Show(bests)
+  assert run_to_100(show, 4.0, car="")[1].best == "", "which car it is was not told"
+  timer = Drive(5.0, offset=0.1).to(1.0, brake=True)
+  timer.to(12.0, speed=steady(4.0, 2.0), gas=0.9, brake=lambda t: t < 2.0)
+  assert timer.timer.record.off_s > SP.OFF_SHOWN_S and not any(result.sure for result in timer.timer.results()), "the start is not certain"
+  bests.offer("CAR", "0-60 km/h", 3.0)
+  bests.offer("CAR", "0-60 km/h", 3.004)
+  bests.offer("CAR", "0-60 km/h", 3.5)
+  assert bests.get("CAR", "0-60 km/h") == 3.0
+
+
+@pytest.mark.parametrize("text", ("", "{", "[]", "3",
+                                  '{"CAR": 3}', '{"CAR": {"0-100 km/h": "x"}}', '{"CAR": {"0-100 km/h": -1}}', '{"CAR": {"0-100 km/h": NaN}}'))
+def test_a_file_that_cannot_be_read_begins_anew(tmp_path, text):
+  path = tmp_path / "bests.json"
+  path.write_text(text)
+  assert SP.Bests(path).get("CAR", "0-100 km/h") is None
+
+
+def test_a_place_that_cannot_be_written_only_loses_the_file(tmp_path, capsys):
+  (tmp_path / "file").write_text("")
+  bests = SP.Bests(tmp_path / "file" / "bests.json")
+  bests.offer("CAR", "0-60 km/h", 3.0)
+  bests._write()
+  assert bests.get("CAR", "0-60 km/h") == 3.0 and "could not be kept" in capsys.readouterr().out
+
+
+# --- wheels that spin ----------------------------------------------------------------------------------------------------------
+def test_a_wheel_that_spins_is_told_from_a_turn():
+  """Readings of the Traverse's and the Bolts' logs, km/h, fl fr rl rr."""
+  def spin(*kph):
+    return SP.wheel_spin(tuple(v / 3.6 for v in kph))
+  assert spin(44.8, 36.3, 25.1, 25.5) > 4.0, "the Traverse floored from a standstill"
+  assert spin(29.8, 4.9, 5.4, 5.1) > 6.0, "one front wheel"
+  for turn in ((13.6, 17.3, 11.6, 15.6), (18.4, 22.9, 18.3, 20.7), (8.8, 11.4, 6.7, 9.9), (25.6, 22.4, 24.9, 21.8), (11.1, 14.2, 9.3, 12.1), (0, 0, 0, 0)):
+    assert spin(*turn) < SP.SPIN_OFF + 0.05, turn
+  for wheels in ((20, 20, 40, 40), (20, 20, 20, 40), (20, 20, 40, 20), (40, 20, 40, 20), (40, 20, 20, 40)):
+    assert spin(*wheels) > 2.0, "the rear ones, one of them, both of a side, two across"
+  assert spin(5, 15, 15, 15) == 0.0 and spin(15, 15, 15, 5) == 0.0, "one that a brake slows"
+
+
+def test_the_lamp_of_a_spinning_wheel():
+  show = Show()
+  show.to(1.0, brake=True)
+  show.to(2.0, gas=0.6, brake=True)
+  assert show.view.spin == 0.0
+  seen = []
+  for i in range(70):
+    seen.append(show.to(2.0 + (i + 1) / 30, speed=steady(4.0, 2.0), gas=1.0, spin=5.0 if i < 30 else 0.0).spin)
+  on = [i for i in range(1, 70) if seen[i] > 0.5 >= seen[i - 1]]
+  assert 3 <= len(on) <= 5 and all(b - a >= 11 for a, b in zip(on, on[1:], strict=False)), "two and a half times a second"
+  assert min(seen[on[0]:on[1]]) == 0.0 and seen[-1] == 0.0, "it goes out in between, and in the end"
+  assert max(seen[31:50]) > 0.9, "a little longer than the spin, so that a short one is seen"
+
+
+@pytest.mark.parametrize("readings, lit", (((0.0, 5.0, 0.0, 0.0), False), ((0.0, 5.0, 5.0, 0.0), True), ((0.9, 0.9, 0.9, 0.9), False),
+                                           ((1.3, 0.7, 0.7, 0.7), False), ((1.3, 1.3, 0.7, 0.7), True)))
+def test_it_takes_two_readings_in_a_row(readings, lit):
+  anim, seen = SP.SportAnimator(), 0.0
+  for i, spin in enumerate(readings):
+    for k in range(2):
+      anim._wheels(HudLaunchInput(i * 0.05, 5.0, False, True, False, 1.0, spin_mps=spin), i * 0.05 + k * 0.025, 0.025)
+      seen = max(seen, anim._spin)
+  assert (seen > 0.3) is lit
+
+
+def test_no_lamp_while_braking_or_off_the_accelerator():
+  for gas, brake in ((False, False), (True, True), (False, True)):
+    anim = SP.SportAnimator()
+    for i in range(20):
+      anim._wheels(HudLaunchInput(i * 0.05, 5.0, False, gas, brake, 0.0, spin_mps=5.0), i * 0.05, 0.05)
+    assert anim._spin == 0.0, "wheels that brake differ too"
 
 
 def test_a_result_short_of_100():
@@ -980,6 +1156,44 @@ def test_only_the_red_zone_flashes_and_not_over_a_warning(renderer_class):  # no
         on.append(i)
       was = drawn[-1]
     assert len(on) >= 3 and all(b - a > 30 for a, b in zip(on, on[3:], strict=False)), on
+    assert renderer._ambient_step_errors_logged == set()
+  finally:
+    renderer.close()
+
+
+@RENDER
+def test_the_lamp_stays_where_it_is(renderer_class):  # noqa: F811
+  """Amber at its own place while a wheel spins, whether the speed has one digit or three, and nowhere without."""
+  renderer = renderer_class()
+  renderer.set_display_layout(3)
+  clock = [0.0]
+  renderer._l2_now = lambda: clock[0]
+
+  def amber(n, kph, spin):
+    """Where it is seen in n frames: left, top, right, bottom in panel px."""
+    seen = []
+    for _ in range(n):
+      clock[0] += 1.0 / 30.0
+      state = base_state(speed_kph=kph, gear_text="D", vehicle_info=HudVehicleInfo(engine_rpm=1500.0))
+      reading = HudLaunchInput(clock[0], kph / 3.6, False, True, False, 0.1 if clock[0] < 1.0 else 1.0, spin_mps=spin, car="CAR")
+      raw, width, height = renderer.render_to_rgba_bytes(replace(state, launch=reading))[:3]
+      k = width // 1920
+      for y in range(260, 430, 2):
+        for x in range(520, 1400, 2):
+          r, g, b = raw[(y * k * width + x * k) * 4:(y * k * width + x * k) * 4 + 3]
+          if r > 200 and 130 < g < 210 and b < 90:
+            seen.append((x, y))
+    return (min(x for x, _ in seen), min(y for _, y in seen), max(x for x, _ in seen), max(y for _, y in seen)) if seen else None
+
+  try:
+    renderer.open(hidden=True)
+    assert amber(50, 8.0, 0.0) is None
+    first = amber(14, 8.0, 5.0)
+    assert first is not None and all(abs(a - b) <= 6 for a, b in zip(
+      first, (SP.SPIN_CX - 28, SP.MID_CY + SP.GEAR_DY - 32, SP.SPIN_CX + 28, SP.MID_CY + SP.GEAR_DY + 32), strict=True)), first
+    assert amber(14, 208.0, 5.0) == first
+    amber(40, 8.0, 0.0)
+    assert amber(6, 8.0, 0.0) is None
     assert renderer._ambient_step_errors_logged == set()
   finally:
     renderer.close()
