@@ -244,7 +244,7 @@ def test_beyond_a_crossing_the_next_lanes_are_seen_anew():
   """Before it there is a lane for turning beside ours, and the yellow line is beyond that; after it the yellow line is the next one, and at first
   a car hides it."""
   drive, far, told, forgot = Drive(1, speed=10.), np.full(33, 40.), {}, []
-  drive.beyond = lambda: forgot.append(drive.time)
+  drive.beyond = lambda turned: forgot.append(drive.time)
   lines = [np.full(33, (1.5 - k) * WIDTH) for k in range(4)]
   for n in range(110):
     drive.stand(n * STEP - 100.)

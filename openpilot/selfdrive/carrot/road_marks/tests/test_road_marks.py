@@ -129,12 +129,12 @@ def plain(value):
   return all(map(plain, value)) if isinstance(value, (list, tuple)) else type(value) in (int, float, str, bool)
 
 
-def drive(road, finder, frames=130):
+def drive(road, finder, frames=130, edge=None):
   """What it says in 6.5 s, with the way at that time."""
   said = []
   for n in range(0, frames, 2):                              # the other pictures are not looked at, so do not draw them
     t = 100 + n * .05
-    finder.car(Car(t, edge=LANE / 2 + (.6 if road.gutter else 7.5)))
+    finder.car(Car(t, edge=LANE / 2 + (edge or (.6 if road.gutter else 7.5))))
     answer = finder.picture(road.picture(n, t, SPEED * n * .05))
     if answer is not None:
       assert plain(answer)
@@ -880,3 +880,92 @@ def test_the_change_of_lanes_is_the_models(core):
     finder.car(car)
     said.append(finder.changes)
   assert said == [0, 0, 1, -1, 0]
+
+
+BARE = [('solid', 'white'), ('solid', 'white'), ('solid', 'yellow'), None]
+
+
+@pytest.mark.parametrize('style, paint, right', [('solid', (-3.1,), -2.8), ('solid', (-1.7, -3.1), -1.7), ('dashed', (-3.1,), -1.7), ('solid', (), -1.7)])
+def test_a_line_is_where_it_is_painted(core, style, paint, right):
+  """On a wide worn road the model has a lane of the usual width: with nothing painted at its line, but farther out. A broken one may have
+  a gap there, and where nothing is painted at all it knows best."""
+  road = Straight()
+  road.road.found = [(1.7, .3, False), *((d, .25, True) for d in paint)]
+  told = road.go(12., [.1, .8, .8, 0.], [None, ('dashed', 'white'), (style, 'white'), None], moved=2.)
+  assert -told['center'][9] - told['laneWidth'] / 2 == pytest.approx(right, abs=.25)
+
+
+@pytest.mark.parametrize('edge, style', [(2.6, 'solid'), (6., 'dashed')])
+def test_nobody_goes_over_a_line_beside_the_curb(core, edge, style):
+  """Also when it is not known how many lanes there are: the pieces of a worn line look like dashes."""
+  told = Straight().go(6., [.1, .9, .9, .1], [None, ('dashed', 'white'), ('dashed', 'white'), None], moved=2., edge=edge, doubt=.3)
+  assert {line['place']: line['style'] for line in told['lines']} == {0: style, 1: style}
+
+
+@pytest.mark.parametrize('edge, color', [(.6, 'white'), (3.7, 'blue')])
+def test_snow_along_the_curb_is_no_blue_line(core, edge, color):
+  """In the shade it is as blue as the paint of a bus lane is. That is never right beside the curb"""
+  road = Road(min(FOCAL), crosswalk=900., arrow=900.)
+  road.yellow, road.double = (150, 160, 96), 0.
+  last = drive(road, hud_marks.Finder(core), edge=edge)[-1][1]
+  assert {line['color'] for line in last['lines'] if line['place'] == 0 and line['alpha'] > .5} == {color}
+
+
+class Lit(Road):
+  """from `since` to `until` (m) a tunnel's yellow lamps are over the road, as bright as the day: what is brighter is more yellow by far"""
+  def __init__(self, since, until):
+    super().__init__(min(FOCAL), crosswalk=900., arrow=900.)
+    self.since, self.until = since, until
+
+  def picture(self, frame, t, way):
+    shown = super().picture(frame, t, way)
+    if not self.since < way < self.until:
+      return shown
+    width, height = self.size
+    light = np.maximum(shown.planes[0].reshape(height, width)[::2, ::2].astype(np.float32).ravel() - 60, 0)
+    u, v = (np.clip(p + k * light, 0, 255).astype(np.uint8) for p, k in zip(shown.planes[1:], (-.35, .07), strict=True))
+    return replace(shown, planes=(shown.planes[0], u, v))
+
+
+def test_white_lines_under_yellow_lamps_are_white(core):
+  colors = [{line['place']: line['color'] for line in answer['lines'] if line['alpha'] > .5} for _, answer in drive(Lit(20., 900.), hud_marks.Finder(core))]
+  assert all(said.get(1, 'white') == 'white' and said.get(2, 'white') == 'white' for said in colors) and len(colors[-1]) >= 3
+
+
+def test_after_a_turn_the_lines_of_the_road_before_are_forgotten(core):
+  finder = hud_marks.Finder(core)
+  drive(Road(min(FOCAL), crosswalk=900., arrow=900.), finder, 80)
+  marks = finder.marks
+  assert all(line.color[0] > .5 or line.close for line in marks.lines[1:3])
+  own = [line.close for line in marks.lines[1:3]]
+  marks.beyond()
+  assert [line.close for line in marks.lines[1:3]] == own and not marks.lines[0].close and not marks.lines[3].close
+  marks.beyond(True)
+  assert not any(line.close or line.age or line.color.any() for line in marks.lines)
+
+
+def post(x, y, red=.6, **more):
+  return SimpleNamespace(**dict(dict(name=round(x * 10), p=np.array([x, y]), red=red, high=.8, alpha=1.), **more))
+
+
+def test_orange_posts_in_a_row_stand_whether_their_line_is_known_or_not(core):
+  def stands(*posts):
+    road = Straight()
+    road.posts.posts = list(posts)
+    road.go(3., [.1, .9, .9, .1], [None, ('solid', 'white'), ('solid', 'white'), None])
+    road.tidy.standing(road)
+    return sorted(road.tidy.stand, key=lambda q: q[1][0])
+  row = [post(x, 6.4 + .3 * (n % 2)) for n, x in enumerate((8., 11., 14., 17.))]
+  assert [k for _, _, k, *_ in stands(*row)] == [-1] * 4                     # nothing is known of a line there
+  assert not stands(row[0], row[3]) and not stands(*(post(x, 6.4, red=0.) for x in (8., 11., 14., 17.)))
+  assert len(stands(*row, post(11.6, 6.5), post(14.5, 6.3))) == 4              # and nobody plants them so close
+
+
+def test_a_white_post_has_to_stay_where_it_is_while_we_come_nearer():
+  from openpilot.selfdrive.carrot.road_marks.posts import Post
+  white, orange = (Post(n, np.array([20., 3.]), 1., .8, red, 20.) for n, red in enumerate((0., .6)))
+  for one in (white, orange):
+    one.hits = 5
+  assert orange.sure and not white.sure
+  white.last = 17.
+  assert white.sure

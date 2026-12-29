@@ -18,6 +18,7 @@ HOLD = .8                             # s something must look otherwise before i
 TWIN = .3                             # and one yellow line two, or two one: that is known from some looks by then
 SEEN = 1.                             # s after it was last looked at a line still counts as seen
 KEEP = 6., 80.                        # s and m a line stays without a sign of it: for as long as the car stands
+BESIDE = 9.                           # m to the side: posts there still stand on this road
 PITCH = .9                            # from one bar of a crosswalk to the next
 APART = 8.                            # two crosswalks closer than this are one, placed anew: from further away it was placed worse
 ODD = 3                               # of the model's looks in a row see the way in the same other place, before that is believed
@@ -35,6 +36,8 @@ SLANTS = np.linspace(-.12, .12, 49)   # how much the lines may run across ours, 
 EVENLY = np.arange(-6., 26.)          # m ahead, where that is seen
 PLAIN = 1.25                          # they stand out so much more that way than as we have them
 ASIDE = -4., 50.                      # m ahead, where a line that goes over to another place is not followed
+# m from a line of the model's there is no paint at all; and up to so much farther out there is: how much, and how sure the model is at most
+PAINTED = .5, 2., .12, .95
 PAINT = .3, .1                        # lanes: a painted line that is nearer to one of ours is that one; and how much paint there has to be
 
 
@@ -87,7 +90,12 @@ class Line:
     if look == self.look:
       self.other = None
     elif look != self.other:
-      self.other, self.since = look, now
+      # one color, now with one stripe and now with two: the color has been told all that time
+      if self.other is None or look[1] == self.look[1] or look[1] != self.other[1]:
+        self.since = now
+      self.other = look
+      if now - self.since > HOLD:
+        self.look, self.other = look, None
     elif now - self.since > (TWIN if look[1] == self.look[1] == 'yellow' and {look[0], self.look[0]} == {'solid', 'doubleSolid'} else HOLD):
       self.look, self.other = look, None
 
@@ -121,6 +129,7 @@ class Tidy:
     self.still = self.quiet = False               # nobody but the signal says that we go there; and we do not
     self.unseen = self.since = 0.                 # s for which nothing told of the lines, and since the look before this one
     self.driven = 0.                              # m between the last two looks
+    self.bare = [0., 0.]                          # m for which there is no paint where the model has our lines, but some farther out
     self.gone = 0.                                # how far to the left the middle was beside the car at the last look
     self.way, self.crossed = 0, False             # and to which side we go, once it is known: 1 left, -1 right; and whether we went over the line
 
@@ -227,6 +236,8 @@ class Tidy:
       self.shift(done)
     here = [float(np.interp(0., x, y)) for y in lines]
     p1, p2 = float(probs[1]), float(probs[2])
+    if not self.over and self.middle is not None:
+      self.painted(here, probs, found)
     if self.way and leaves[self.way < 0] and self.middle is not None:
       # into a lane that begins there: the model has the lines lean across, our way does so too late
       lean_, w = float(np.interp(20., ALONG, self.middle) - self.at(0.)[0]) / 20, np.array(probs) ** 2
@@ -239,7 +250,7 @@ class Tidy:
       self.quiet = self.still and min(p1, p2) > QUIET[2] and aside < QUIET[1] and \
         abs(mid) < QUIET[0] * self.width and abs(self.at(0.)[0] - mid) < QUIET[3] * self.width
     if min(p1, p2) > .5:
-      self.width += .06 * (min(max(here[1] - here[2], 2.8), 3.9) - self.width)
+      self.width += .06 * (min(max(here[1] - here[2], 2.8), 4.4 if max(self.bare) > 10. else 3.9) - self.width)
     if max(p1, p2) < (.35 if self.middle is None or self.blind else .22):
       self.unseen += self.since
       self.blind += min(moved * .3, DIM[0] * step) if self.over and self.unseen < DIM[1] else moved * 1.2
@@ -297,6 +308,20 @@ class Tidy:
     self.middle = self.middle + min(.35 + .25 * off, .8) * (new - self.middle)
     return done + n
 
+  def painted(self, here, probs, found):
+    """where the road is wide and worn the model has a lane of the usual width in it: its line is where one is painted"""
+    none, most, least, sure = PAINTED
+    found = [(d, v) for d, v, _ in found if v is not None]
+    for n, side in ((1, 1), (2, -1)):
+      by, line = [(d - here[n]) * side for d, _ in found], self.lines.get(n - 1)
+      near = min((k for k, (_, v) in zip(by, found, strict=True) if none < k < most and v >= least), default=0.)
+      if near and probs[n] < sure and min(map(abs, by)) > none and not (line and line.look and line.look[0] == 'dashed'):
+        self.bare[n - 1] = min(self.bare[n - 1] + self.driven, 20.)
+        if self.bare[n - 1] > 10.:
+          here[n] += side * near
+      else:
+        self.bare[n - 1] = max(self.bare[n - 1] - 2 * self.driven, 0.)
+
   def recount(self, marks, n):
     """what is not square to the road is placed by where it is in the middle of the lane: that is n lanes farther to the left now"""
     for r in self.rows:
@@ -335,7 +360,7 @@ class Tidy:
     if self.middle is None or n is None:
       return 0
     if (self.anew or lost and not self.lost) and hasattr(marks, 'beyond'):
-      marks.beyond()                              # there may be more lanes there, or fewer: only our own goes on
+      marks.beyond(self.anew)                     # there may be more lanes there, or fewer: only our own goes on, unless we have turned
       for k, line in self.lines.items():
         if k not in (0, 1):
           line.known, line.met, line.pairs, line.tried, line.twin = False, (-1e3, 1e3), 0, 0, min(line.twin, 1.)
@@ -570,7 +595,9 @@ class Tidy:
         want[first - k] = 'solid' if k == more else 'dashed', 'white', k == more
     if not road.count:
       for k, end, std, sign in ((first - more, ends[0], stds[0], 1), (last, ends[1], stds[1], -1)):
-        want[k] = (*want[k][:2], bool(want[k][2] or std < .9 and sign * (end - self.side(k)) < .5 * self.width))
+        style, color, last_one = want[k]
+        last_one = bool(last_one or std < .9 and sign * (end - self.side(k)) < .5 * self.width)
+        want[k] = 'solid' if last_one and style == 'dashed' else style, color, last_one      # nobody goes over it: there is the curb
     self.span, self.want = (min(want), max(want)), set()
     for k, look in want.items():
       # not for being kept: that would be for good. The lane that we just went into has two lines, seen or not
@@ -723,8 +750,26 @@ class Tidy:
     near = np.round(place).astype(int)
     off = (place - near) * self.width
     low, high = self.span[0] - 1.2 / self.width, self.span[1] + 1.2 / self.width
+    rows, order = [], np.argsort(q[:, 0])
+    red = np.array([b.red > .3 for b in posts]) & (np.abs(q[:, 1]) < BESIDE)
+    told = red.copy()
+    for left in (True, False):                    # orange ones in a row are at the same line all of them, and there whether it is known or not
+      row = [n for n in order if red[n] and (q[n, 1] > 0) == left]
+      row = [n for n in row if abs(q[n, 1] - np.median(q[row, 1])) < 1.2]
+      if len(row) < 2:
+        continue
+      k = round(float(np.median(place[row])))
+      if self.span[0] <= k <= self.span[1] or len(row) >= 3 and np.ptp(q[row, 0]) > 4:
+        off[row] = (place[row] - k) * self.width
+        apart = [row[0]]
+        for n in row[1:]:                         # and nobody plants them so close
+          if q[n, 0] - q[apart[-1], 0] > 1.2:
+            apart.append(n)
+        rows.append((k, apart))
+        red[row] = False
     for k in sorted(set(near)):
-      row = [n for n in np.argsort(q[:, 0]) if near[n] == k and abs(off[n]) < .9 and low < place[n] < high]
+      rows.append((k, [n for n in order if near[n] == k and abs(off[n]) < .9 and low < place[n] < high and not (told[n] and not red[n])]))
+    for k, row in rows:
       if not row:
         continue
       if len(row) > 1:

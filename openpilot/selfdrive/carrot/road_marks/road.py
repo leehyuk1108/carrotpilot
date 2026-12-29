@@ -21,7 +21,7 @@ def bind(lib):
 
 class Road:
   def __init__(self, lib):
-    self.lib = lib
+    self.lib, self.day = lib, True                # day: neither the dark nor lamps color white paint
     self.reset()
 
   def reset(self):
@@ -120,7 +120,7 @@ class Road:
     around = np.sort([np.roll(p, k) for k in (-10, -8, -6, 6, 8, 10)], 0)[2:4].mean(0)      # the median
     for d in self.here[1:3]:
       k = abs(AT - d) < .35
-      if self.light > 25 and k.any() and p[k].max() > .08:
+      if self.day and k.any() and p[k].max() > .08:
         i = np.flatnonzero(k)[p[k].argmax()]
         if tint[i] < .08 * p[i]:
           self.pale += .1 * (max(float(tint[i] / p[i]), -.25) - self.pale)
@@ -128,14 +128,14 @@ class Road:
     for i in np.flatnonzero((p[2:-2] >= p[1:-3]) & (p[2:-2] > p[3:-1])) + 2:
       ground = float(around[i])
       if p[i] > .055 and p[i] > 1.7 * ground + .02 and p[max(i - 4, 0):i + 5].max() == p[i] and self.known[i] > .5:
-        out.append((float(AT[i]), float(p[i]), bool(tint[i] > (YELLOW + min(self.pale, 0.) if self.light > 25 else .33) * p[i])))
+        out.append((float(AT[i]), float(p[i]), bool(tint[i] > (YELLOW + min(self.pale, 0.) if self.day else .33) * p[i])))
         self.hues.append((float(AT[i]), float(tint[i] / p[i]) - min(self.pale, 0.)))
     return out
 
   def count_lanes(self, x, probs, edges, stds, own_lines, posts, light, way, turn):
     """own_lines: for the model's four, the painted share, yellow or not, and whether it may be; posts: x, y (left positive) of posts"""
     lines = self.peaks()
-    self.white = light > 25 or any(v > .1 and not yellow for _, v, yellow in lines)      # under some lamps all paint is yellow
+    self.white = self.day or any(v > .1 and not yellow for _, v, yellow in lines)      # under some lamps all paint is yellow
     self.found = lines if self.white else []
     for n in (0, 3):
       if probs[n] > .5 and not any(abs(d - self.here[n]) < .7 for d, _, _ in lines):
@@ -166,7 +166,7 @@ class Road:
       yellow = here[1] and may if here else yellow
       while True:
         solid = share is not None and share > .5
-        if sum(abs(sign * f - at) < .8 for f in fenced) >= 2 or yellow and self.white and (solid or not side and light > 25):
+        if sum(abs(sign * f - at) < .8 for f in fenced) >= 2 or yellow and self.white and (solid or not side and self.day):
           sure = True                                   # the center line, or posts nobody drives through
           break
         near = [(sign * d, v, tint) for d, v, tint in lines

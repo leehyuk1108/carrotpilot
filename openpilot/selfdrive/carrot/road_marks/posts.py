@@ -11,6 +11,7 @@ import numpy as np
 STEPS, STEP = 11, .13               # as in rm_posts: one step under the foot, ten above it
 FAR, SIDE = 34., 9.
 APART = 1.1                         # nobody plants them closer
+NEARER = 2.                         # m
 floats = np.ctypeslib.ndpointer(np.float32, flags='C')
 
 
@@ -28,7 +29,8 @@ class Post:
 
   @property
   def sure(self):
-    return self.red > .3 and (self.hits >= 2 or self.last < 14) or self.hits >= 3
+    # a white one has to stay where it is while we come nearer: until then it may be the edge of a car, or a bar of a crosswalk
+    return self.red > .3 and (self.hits >= 2 or self.last < 14) or self.hits >= 3 and self.first - self.last > NEARER
 
 
 class Posts:
@@ -69,8 +71,10 @@ class Posts:
     for n, (fx, fy, *_) in enumerate(found):
       d = ahead - (fx, fy)
       gate = np.minimum(np.where(orange, .6, .3) + .0025 * fx * fx, 1.3)
-      ok = np.flatnonzero((np.abs(d[:, 0]) < gate) & (np.abs(d[:, 1]) < .25 + .012 * fx))
-      pairs += [(abs(d[k, 0]) / gate[k] + 2 * abs(d[k, 1]), n, k) for k in ok]
+      # orange ones stand in a row along the road: which of them it is tells how far off it is, not so well how far aside
+      aside = np.where(orange, .4 + .035 * fx, .25 + .012 * fx)
+      ok = np.flatnonzero((np.abs(d[:, 0]) < gate) & (np.abs(d[:, 1]) < aside))
+      pairs += [(abs(d[k, 0]) / gate[k] + (.7 if orange[k] else 2) * abs(d[k, 1]), n, k) for k in ok]
     used, met = set(), set()
     for _, n, k in sorted(pairs):
       if n in used or k in met:
@@ -103,7 +107,8 @@ class Posts:
       return
     p, rank = marks.ahead(np.array([b.p for b in self.posts])), np.array([b.miss * -1e3 + b.trust * 1e4 + b.hits for b in self.posts])
     d = np.abs(p[None] - p[:, None])
-    worse = ((d[..., 0] < APART) & (d[..., 1] < .7) & (rank > rank[:, None])).any(1)
+    orange = np.array([b.red > .3 for b in self.posts])
+    worse = ((d[..., 0] < APART) & (d[..., 1] < np.where(orange & orange[:, None], 1.2, .7)) & (rank > rank[:, None])).any(1)
     self.posts = [b for b, w in zip(self.posts, worse, strict=True) if not w]
 
   def in_view(self, x, y):
