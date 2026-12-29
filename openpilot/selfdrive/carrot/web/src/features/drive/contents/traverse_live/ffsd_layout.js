@@ -73,7 +73,7 @@ export function ffsdLayout(w, h, { cards = 0, insets = {} } = {}) {
   L.scene.floor = L.info.y;
   // seen from above the road would run under the words at the top left and out of the picture's top: it melts away there
   L.scene.quiet = { x: left + C.size * 1.5, y: top + C.size * 2.75, soft: C.size * 0.6, top: upright ? H * 0.1 : 0, from: upright ? H * 0.2 : H * 0.09 };
-  L.alert = { cx: W / 2, top: floor - row };                // an alert takes the cards' place, never the road's
+  L.alert = { cx: W / 2, top: floor - row, below: H - floor, over: H * 0.14 };                // an alert takes the cards' place, never the road's; in reverse it is over the car
   // the map melts into the background on all sides; upright it hangs under the next turn, over the road's far end
   const mw = W * (upright ? 0.42 : aspect <= 1.3 ? 0.3 : 0.26), mx = W - mw - Math.max(0, Number(insets.right) || 0) / scale, my = top + (upright ? 90 : 20);
   const mh = upright ? Math.min(L.scene.horizon + 34 - my, mw * 1.25) : H * 0.55;

@@ -5,11 +5,11 @@
 // World: x to the right, y up, z backward (three.js), in metres; the comma camera is at the middle of it on the road.
 import * as THREE from 'three';
 import * as M from './pretty_model.js';
-import { lampLevels } from './pretty_ego.js';
+import { BEAM_SPREAD, HIGH_BEAM, LOW_BEAM, lampLevels } from './pretty_ego.js';
 import { CHEVRON_STEP_M } from './ffsd_layout.js';
 import { EGO_MIDDLE_M, carShare, hushed } from './ffsd_camera.js';
 import { warnAt, warnLines } from './ffsd_bsm.js';
-import { CAR_SCALE, CLEAR_M, EDGE_RISE, EDGE_WIDE_M, EGO_LENGTH_M, FFSD_SHAPE, KIND_SCALE, LAMP, NOSE_M, TURN_M } from './ffsd_look.js';
+import { CAR_SCALE, CLEAR_M, EDGE_RISE, EDGE_WIDE_M, EGO_LENGTH_M, FFSD_SHAPE, FRONT_LIGHT, KIND_SCALE, NOSE_M, TAIL_LEVEL, TURN_M } from './ffsd_look.js';
 import { DASH_GLSL, SHUTTER_S, dashSoft, edgeSoft, sweep, tailOf } from './ffsd_blur.js';
 import { rounded } from './ffsd_lines.js';
 import { alongEnds } from './lane_ends.js';
@@ -154,21 +154,28 @@ void main() {
   gl_FragColor = vec4(vTint.rgb, vTint.a * (1.0 - soft((d + vBlur.x) / (vBlur.x + vBlur.y))) * sides());
 }`;
 // The headlamps: a short bright light at either front corner of our car, no cone.
-const LAMP_VERTEX = `
+// The light of our headlamps on the road (pretty_ego.js beamLight, cluster_road.beams).
+const BEAM_VERTEX = `
 attribute vec2 at;
 varying vec2 vAt;
-void main() { vAt = at; gl_Position = projectionMatrix * viewMatrix * vec4(at.x, ${LAMP.up.toFixed(2)}, -at.y, 1.0); }
+void main() { vAt = at; gl_Position = projectionMatrix * viewMatrix * vec4(at.x, 0.0, -at.y, 1.0); }
 `;
-const LAMPS = `
-uniform float uShare;     // how much of our path is there
-uniform vec4 uField;     // the corner (to the side, ahead), how far the light goes to the side and ahead
+const BEAM = `
+uniform vec4 uField;      // how far the light goes, how strong it is, and where a lamp is: ahead, to the side
+uniform vec3 uLight;
 varying vec2 vAt;
-void main() {
-  vec2 p = vec2(abs(vAt.x) - uField.x, vAt.y - uField.y), q = p / vec2(p.x > 0.0 ? uField.z : 0.75 * uField.x, p.y > 0.0 ? uField.w : ${LAMP.back.toFixed(2)});
-  float r = 1.0 - min(1.0, length(q)), a = min(1.0, 2.1 * r * r) * soft((p.y - 0.7 * max(p.x, 0.0) + 0.6) / 0.6);
-  a *= mix(${LAMP.inside.toFixed(2)}, 1.0, soft((abs(vAt.x) - ${(PATH_HALF_M - 0.12).toFixed(2)}) / 0.12) * uShare + 1.0 - uShare);
-  gl_FragColor = vec4(mix(${rgb(LAMP.far)}, ${rgb(LAMP.color)}, min(1.0, 2.4 * r * r)), a * ${LAMP.alpha.toFixed(2)} * sides());
-}`;
+float spread(float a) {     // how light it is at an angle to the outside, degrees
+  ${BEAM_SPREAD.slice(1).map(([b, lb], i) => { const [a, la] = BEAM_SPREAD[i]; return `if (a < ${b.toFixed(1)}) return a < ${a.toFixed(1)} ? 0.0 : mix(${la.toFixed(2)}, ${lb.toFixed(2)}, (a - ${a.toFixed(1)}) / ${(b - a).toFixed(1)});`; }).join('\n  ')}
+  return 0.0;
+}
+float beam(float side) {
+  vec2 d = vec2(vAt.y - uField.z, side * vAt.x - uField.w);
+  float t = max(0.0, length(d) - 0.15) / uField.x, level = 0.0;
+  if (d.x <= 0.0 || t >= 1.0) return 0.0;
+  for (int again = 0; again < 3; again++) level = spread(degrees(atan(d.y - 0.12 * level, d.x)));
+  return uField.y * pow(1.0 - t, 2.6) * level * smoothstep(0.0, 1.6, d.x);
+}
+void main() { gl_FragColor = vec4(uLight, (1.0 - (1.0 - beam(-1.0)) * (1.0 - beam(1.0))) * sides()); }`;
 const CLAY_VERTEX = `
 attribute float light;
 varying float vLight;
@@ -226,12 +233,14 @@ void main() { vUv_ = uv; vLamp = lamp; gl_Position = projectionMatrix * modelVie
 `;
 const LIT = `
 uniform sampler2D uGlow; uniform vec4 uLamps; uniform vec2 uMore;        // uMore: running and reversing lights that are apart
+uniform vec3 uFront;      // of the headlamps: the running lights, the low beam and the high beam; their glow is no colour but has one of them in each
 varying vec2 vUv_; varying float vLamp;
 void main() {
   float on = vLamp < 1.5 ? uLamps.x : vLamp < 2.5 ? uLamps.y : vLamp < 3.5 ? uLamps.z : vLamp < 4.5 ? uLamps.w : vLamp < 5.5 ? uMore.x : uMore.y;
-  gl_FragColor = vec4(texture2D(uGlow, vUv_).rgb * on, 1.0);
+  vec3 c = texture2D(uGlow, vUv_).rgb, f = c * uFront;
+  gl_FragColor = vec4(on * (vLamp > 3.5 && vLamp < 4.5 ? min(vec3(1.0), f.r * vec3(1.0, 1.0, 0.98) + f.g * vec3(1.0, 0.97, 0.90) + f.b * vec3(0.93, 0.97, 1.0)) : c), 1.0);
 }`;
-// Lamps that are on glow into the air around them.
+// The two lamps of a car in white clay glow; our own have theirs in their picture (LIT), nothing spreads around them.
 const GLOW_VERTEX = `
 uniform float uFocal;
 attribute vec4 glow;         // colour, strength
@@ -328,7 +337,7 @@ export class Road3d {
     this.camera = new THREE.Camera(); this.camera.matrixAutoUpdate = this.camera.matrixWorldAutoUpdate = false;
     const v = (n) => ({ value: n === 1 ? 0 : n === 2 ? new THREE.Vector2() : n === 3 ? new THREE.Vector3() : new THREE.Vector4() }), U = this.uniforms = {
       uSide: v(3), uQuiet: v(3), uTop: v(2), uScreen: v(2), uHair: v(1), uFocal: v(1), uFar: v(3), uNear: v(3), uGround: v(3), uRoad: v(4), uEdge: v(4), uRise: v(4),
-      uPath: v(3), uPathFar: v(3), uChevron: v(4), uWay: v(4), uStop: v(2), uShare: v(1), uField: v(4), uSoft: v(1), uHush: v(1), uCard: v(4), uCardShow: v(1), uRed: v(3), uBand: v(3), uGrey: v(3),
+      uPath: v(3), uPathFar: v(3), uChevron: v(4), uWay: v(4), uStop: v(2), uField: v(4), uLight: v(3), uSoft: v(1), uHush: v(1), uCard: v(4), uCardShow: v(1), uRed: v(3), uBand: v(3), uGrey: v(3),
     };
     this.material = (vertexShader, fragmentShader, names, more = {}, own = {}) => new THREE.ShaderMaterial({ vertexShader, fragmentShader: COMMON + fragmentShader,
       uniforms: { uSide: U.uSide, uQuiet: U.uQuiet, uHush: U.uHush, uTop: U.uTop, uCard: U.uCard, uCardShow: U.uCardShow, ...Object.fromEntries(names.map((n) => [n, U[n]])), ...own }, transparent: true, depthTest: false, depthWrite: false, side: THREE.DoubleSide, ...more });
@@ -355,7 +364,7 @@ export class Road3d {
     this.through = new THREE.Mesh(this.marks.geometry, this.material(MARK_VERTEX, MARK, [], { ...kept, stencilFunc: THREE.EqualStencilFunc }, { uStrength: { value: 0.33 } }));
     this.through.frustumCulled = false; this.through.renderOrder = 6;
     this.patches = new Sheet([['at', 2], ['box', 4], ['blur', 2], ['tint', 4]], this.material(PATCH_VERTEX, PATCH, []), 7);
-    this.beam = quad(this.material(LAMP_VERTEX, LAMPS, ['uShare', 'uField']), 8);      // over our path and our shadow
+    this.beam = quad(this.material(BEAM_VERTEX, BEAM, ['uField', 'uLight']), 2);      // on the road, under all that is painted on it
     this.sheets = [this.inside, this.floor, this.rim, this.area, this.lines, this.marks, this.path, this.patches];
     this.scene.add(this.inside.mesh, this.floor.mesh, this.rim.mesh, this.area.mesh, this.lines.mesh, this.marks.mesh, this.path.mesh, this.through, this.patches.mesh);
     this.makePosts(); this.cut = new WeakMap();
@@ -445,17 +454,18 @@ export class Road3d {
       },
       hide() { body.visible = first.visible = false; } };
   }
+  own(state) { return OWN.includes(state?.model) ? this.want(`ego_${state.model}`) : null; }
   /** Our own car: a Traverse or a Bolt as it is, any other one in white clay with two lamps. */
   drawEgo(view, pal, state, sight) {
-    const own = OWN.includes(state?.model) ? this.want(`ego_${state.model}`) : null, mesh = own || this.want('clay_car'), forward = M.REAR_M;
+    const own = this.own(state), mesh = own || this.want('clay_car'), forward = M.REAR_M;
     const size = own ? CAR_SCALE : EGO_LENGTH_M * 0.94 / (mesh?.length || 4.1);
     this.patch(0, forward, 0, (mesh?.length ?? 5) * size, M.CAR_WIDTH_M * CAR_SCALE, [0, 0, 0], pal.scene.shadow, 0.25, 0.5);
     const E = this.ego ||= this.egoSlot(), body = !mesh ? null : own?.skin ? E.skin : own ? E.full : E.clay;
     for (const one of [E.skin, E.full, E.clay]) one.visible = one === body;
-    E.glow.visible = !!mesh; E.lit.visible = !!own?.over;
+    E.glow.visible = !!mesh && !own; E.lit.visible = !!own?.over;
     for (const [i, wheel] of E.wheels.entries()) wheel.visible = i < (own?.wheels.length || 0);
     if (!mesh) return;
-    const s = view.signals, l = own ? lampLevels(state, s) : { left: 0.45, right: 0.45, stop: 0, tail: 0.45 };
+    const s = view.signals, l = own ? lampLevels(state, s, TAIL_LEVEL[state.model]) : { left: 0.45, right: 0.45, stop: 0, tail: 0.45 };
     if (!own) { l.left = Math.max(l.left, (s?.left.lit || 0) * (s?.left.show || 0)); l.right = Math.max(l.right, (s?.right.lit || 0) * (s?.right.show || 0)); }
     body.geometry = mesh.geometry;
     this.stand(body.matrixWorld, mesh, 0, forward, 0, size, false);
@@ -463,18 +473,17 @@ export class Road3d {
       const middle = forward + mesh.length / 2 * size;
       E.unit.value = mesh.scale; E.gain.value = own.skin ? (pal.dark ? NIGHT : 1) : pal.dark ? 0.92 : 1.12;
       E.eye.value.set((sight.eye[2] - middle) / size, -sight.eye[0] / size, sight.eye[1] / size);
-      E.lamps.value.set(l.left, l.right, l.stop, pal.dark && state?.lamps >= 2 ? 0.9 : 0);
+      E.lamps.value.set(l.left, l.right, l.stop, state.lamps > 0 ? 1 : 0); E.front.value.set(...FRONT_LIGHT[Math.max(0, Math.min(3, Math.floor(state.lamps) || 0))]);
       if (own.skin) { E.picture.value = own.skin; E.light.value = own.glow; }
       if (own.over) { E.lit.geometry = own.over; E.lit.matrixWorld.copy(body.matrixWorld); E.more.value.set(l.tail, l.reverse || 0); }
       if (own.wheels.length) this.roll(E, own, body.matrixWorld, (view.speed || 0) * (state.reverse ? -1 : 1), view.now);
     } else set4(E.tone, pal.ego, 0);
-    // the lamps' glow
-    const g = E.glow.geometry, at = own ? mesh.lamps : { left: [-mesh.length / 2 - 0.02, 0.66, 0.86], right: [-mesh.length / 2 - 0.02, -0.66, 0.86] }, k = 1 / mesh.scale;
-    [['left', l.left, own ? 0.55 : 0.4], ['right', l.right, own ? 0.55 : 0.4], ['brake', l.stop, 0.4]].forEach(([name, level, reach], i) => {
-      const p = at[name] || [0, 0, 0], on = at[name] ? level : 0;
-      g.attributes.position.setXYZ(i, (p[0] - 0.05) * k, p[1] * k, p[2] * k); g.attributes.reach.setX(i, reach * size);
-      g.attributes.glow.setXYZW(i, 1, 0.16, 0.14, on * (own ? 0.5 : 0.95) * (pal.dark ? 1 : 0.6));
-    });
+    if (own) return;
+    const g = E.glow.geometry, k = 1 / mesh.scale;      // its two lamps
+    for (const [i, y, level] of [[0, 0.66, l.left], [1, -0.66, l.right]]) {
+      g.attributes.position.setXYZ(i, (-mesh.length / 2 - 0.07) * k, y * k, 0.86 * k); g.attributes.reach.setX(i, 0.4 * size);
+      g.attributes.glow.setXYZW(i, 1, 0.16, 0.14, level * 0.95 * (pal.dark ? 1 : 0.6));
+    }
     for (const name of ['position', 'glow', 'reach']) g.attributes[name].needsUpdate = true;
     E.glow.matrixWorld.copy(body.matrixWorld);
   }
@@ -489,15 +498,15 @@ export class Road3d {
     }
   }
   egoSlot() {
-    const solid = { depthTest: true, depthWrite: true, side: THREE.FrontSide }, added = { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor }, one = { value: 1 }, slot = { tone: { value: new THREE.Vector4() }, unit: { value: 1 }, eye: { value: new THREE.Vector3() }, lamps: { value: new THREE.Vector4() }, gain: { value: 1 }, picture: { value: null }, light: { value: null }, more: { value: new THREE.Vector2() }, still: { value: new THREE.Vector4(0, 1, 0, 0) }, quick: { value: new THREE.Vector4(0, 1, 0, 0) } };
+    const solid = { depthTest: true, depthWrite: true, side: THREE.FrontSide }, added = { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor }, one = { value: 1 }, slot = { tone: { value: new THREE.Vector4() }, unit: { value: 1 }, eye: { value: new THREE.Vector3() }, lamps: { value: new THREE.Vector4() }, gain: { value: 1 }, picture: { value: null }, light: { value: null }, front: { value: new THREE.Vector3() }, more: { value: new THREE.Vector2() }, still: { value: new THREE.Vector4(0, 1, 0, 0) }, quick: { value: new THREE.Vector4(0, 1, 0, 0) } };
     slot.clay = new THREE.Mesh(undefined, this.material(CLAY_VERTEX, CLAY, [], solid, { uTone: slot.tone, uOpacity: one }));
     slot.full = new THREE.Mesh(undefined, this.material(EGO_VERTEX, EGO, [], solid, { uUnit: slot.unit, uEye: slot.eye, uLamps: slot.lamps, uGain: slot.gain }));
     slot.skin = new THREE.Mesh(undefined, this.material(SKIN_VERTEX, SKIN, [], solid, { uUnit: slot.unit, uEye: slot.eye, uGain: slot.gain, uSkin: slot.picture, uQuick: slot.still }));
     const turning = this.material(SKIN_VERTEX, SKIN, [], solid, { uUnit: slot.unit, uEye: slot.eye, uGain: slot.gain, uSkin: slot.picture, uQuick: slot.quick });
     slot.wheels = [0, 1, 2, 3].map(() => new THREE.Mesh(undefined, turning));
-    slot.lit = new THREE.Mesh(undefined, this.material(LIT_VERTEX, LIT, [], { ...solid, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2, ...added }, { uLamps: slot.lamps, uMore: slot.more, uGlow: slot.light }));
+    slot.lit = new THREE.Mesh(undefined, this.material(LIT_VERTEX, LIT, [], { ...solid, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2, ...added }, { uLamps: slot.lamps, uMore: slot.more, uFront: slot.front, uGlow: slot.light }));
     const g = new THREE.BufferGeometry();
-    for (const [name, n] of [['position', 3], ['glow', 4], ['reach', 1]]) g.setAttribute(name, new THREE.BufferAttribute(new Float32Array(3 * n), n).setUsage(THREE.DynamicDrawUsage));
+    for (const [name, n] of [['position', 3], ['glow', 4], ['reach', 1]]) g.setAttribute(name, new THREE.BufferAttribute(new Float32Array(2 * n), n).setUsage(THREE.DynamicDrawUsage));
     slot.glow = new THREE.Points(g, this.material(GLOW_VERTEX, GLOW, ['uFocal'], { depthTest: true, ...added }));
     for (const m of [slot.clay, slot.full, slot.skin, ...slot.wheels]) m.renderOrder = 400; slot.lit.renderOrder = 410; slot.glow.renderOrder = 420;
     for (const m of [slot.clay, slot.full, slot.skin, ...slot.wheels, slot.lit, slot.glow]) { m.frustumCulled = false; this.scene.add(m); }
@@ -658,15 +667,13 @@ export class Road3d {
     U.uWay.value.set(near, end, view.pathOpacity, ((view.now || 0) * CHEVRON_MPS) % CHEVRON_STEP_M);
     this.line(this.path, rounded(view.path, near, end), () => 0, PATH_HALF_M, [0, 0, 0, 1], () => 1);
   }
-  /** path: how much of our path is there. */
-  drawBeam(lamps, color, path) {
-    const on = !!color && lamps >= 2, U = this.uniforms;
+  drawBeam(ego, color) {
+    const lamps = ego ? ego.lamps : 2, on = !!color && lamps >= 2, U = this.uniforms;
     this.beam.mesh.visible = on;
     if (!on) return;
-    U.uShare.value = Math.max(0, Math.min(1, path || 0));
-    const ahead = lamps >= 3 ? LAMP.high : LAMP.ahead, half = LAMP.apart + LAMP.side;
-    U.uField.value.set(LAMP.apart, NOSE_M, LAMP.side, ahead);
-    this.beam.place(-half, NOSE_M - LAMP.back, half, NOSE_M + ahead);
+    const [reach, strength] = lamps >= 3 ? HIGH_BEAM : LOW_BEAM, own = this.own(ego), x = (own ? M.REAR_M + own.length * CAR_SCALE : NOSE_M) - 0.3, y = 0.66 * CAR_SCALE, half = y + reach * 0.45;       // from its lamps on
+    U.uField.value.set(reach, strength, x, y); set3(U.uLight, color);
+    this.beam.place(-half, x, half, x + reach + 0.2);
   }
 
   // --- a frame ---
@@ -697,7 +704,7 @@ export class Road3d {
     this.drawLines(view, roads, look, pal.red);
     if (road) this.drawMarks(road.marks, look, (x) => { const p = sight.at(0, x), q = sight.at(0, x + 1); return p.seen && q.seen ? Math.min(3, 1 / (scale * Math.max(0.01, Math.hypot(q.x - p.x, q.y - p.y)))) : 0; });
     this.drawPath(view, vp, pal);
-    this.drawBeam(ego ? ego.lamps : 2, look.beam, view.path.length > 1 ? view.pathOpacity : 0);
+    this.drawBeam(ego, look.beam);
     this.drawCars(view, pal, sight, vp);
     this.drawEgo(view, pal, ego, sight);
     this.drawPosts(road?.posts || [], pal);

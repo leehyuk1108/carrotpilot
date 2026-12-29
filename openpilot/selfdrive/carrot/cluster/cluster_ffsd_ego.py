@@ -5,7 +5,8 @@ The file: b"HLM1", the header's length (uint32), the header (JSON) and the parts
 the middle of the car on the road; here a corner is (right, up, ahead), as the clay models' are.
 
 What it looks like is in two pictures beside it: the "skin", with the light and the shade on it, and the "glow" of its lamps when
-they are fully on, to be added over it. An older file has no pictures but a colour for each part, which is lit here (shade()).
+they are fully on, to be added over it. Of the headlamps the glow has no colour but, in red, green and blue, what shines with the
+running lights, what the low beam adds and what the high beam adds. An older file has no pictures but a colour for each part, which is lit here (shade()).
 """
 from __future__ import annotations
 
@@ -180,10 +181,13 @@ varying float gloss;
 uniform sampler2D texture0;
 uniform vec3 eye;
 uniform float level;
+uniform vec3 front;         // of the headlamps: the running lights, the low beam and the high beam, 0..1 (else 0)
 uniform vec4 quick;         // how much of a wheel's blur there is, and where: the scale and the way from its place
 void main() {{
     vec3 paint = texture2D(texture0, spot, {SHARPER}).rgb;
     if (quick.x > 0.0) paint = mix(paint, texture2D(texture0, spot * quick.y + quick.zw, {SHARPER}).rgb, quick.x);
+    if (front.x > 0.0) paint = min(vec3(1.0), paint.r * front.x * vec3(1.0, 1.0, 0.98)
+                                                       + paint.g * front.y * vec3(1.0, 0.97, 0.90) + paint.b * front.z * vec3(0.93, 0.97, 1.0));
     vec3 look = normalize(eye - place);
     vec3 n = normalize(normal);
     float facing = dot(n, look);

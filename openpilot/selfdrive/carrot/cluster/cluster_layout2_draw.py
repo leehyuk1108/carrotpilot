@@ -626,14 +626,14 @@ class Layout2DrawMixin:
       return 0
     return 2 if bool(self._current_theme().is_dark) else 0
 
-  def _l2_ego_lamp_levels(self, state: ClusterUiState, view) -> tuple[float, ...]:
+  def _l2_ego_lamp_levels(self, state: ClusterUiState, view, tail_level: float | None = None) -> tuple[float, ...]:
     """The ego's left lamp, high stop lamp and right lamp, 0..1 of the brake-lit glow: the smoother's brake and
-    turn-signal levels (the red North American signal flashes the brake section), never below the tail lamps."""
-    tail = EGO_TAIL_LEVEL if self._l2_exterior_lamps(state) >= 1 else 0.0
+    turn-signal levels (the red North American signal flashes the brake section), never below the tail lamps (tail_level, else as on these pictures)."""
+    tail = (tail_level or EGO_TAIL_LEVEL) if self._l2_exterior_lamps(state) >= 1 else 0.0
     left, stop, right = getattr(view, "ego_lamps", (0.0, 0.0, 0.0))
     if getattr(state, "ego_model", None) == "bolt":
       # The hatch strips are running lights only. Stop/turn share the two lower red lamps.
-      return left, stop, right, (0.72 if tail else 0.0), float(state.gear_text == "R")
+      return left, stop, right, ((tail_level or 0.72) if tail else 0.0), float(state.gear_text == "R")
     return max(tail, left), stop, max(tail, right)
 
   def _l2_ego_beams(self, lamps: int, view=None) -> None:

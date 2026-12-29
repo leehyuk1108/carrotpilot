@@ -4,7 +4,8 @@ file. x ahead, y left, z up, metres, from the ground under the middle. (needs nu
 ego_x_mesh.bin: 'HLM1', the length of the header (uint32), the header (JSON: unit, length, width, height, skin, glow, quick, stamp, parts)
 and the data that the header points into. A part has a lamp (None: the whole car, or a wheel) and pos (int16 x4, times unit), nrm (int8 x4
 / 127), uv (uint16 x2 / 65535, from the pictures' top left), shine (uint8 / 255) and idx (uint16 x3 per triangle).
-ego_x_skin.jpg: its colours, light and shade included. ego_x_glow.png: what its lamps add; a part with a lamp is the triangles where it is."""
+ego_x_skin.jpg: its colours, light and shade included. ego_x_glow.png: what its lamps add; a part with a lamp is the triangles where it is.
+Of the lamps in front (head) it is no colour: red is what shines with the running lights, green what the low beam adds, blue the high beam."""
 import hashlib
 import json
 
@@ -83,6 +84,23 @@ def drawing(size, scale, shapes, back=(0, 0, 0, 0)):
     elif kind == 'round':
       d.rounded_rectangle((*p[0], *p[1]), radius=more[0] * scale, fill=colour)
   return big.convert('RGBa').resize(size, Image.Resampling.BOX).convert('RGBA')
+
+
+def bright(level):
+  """What drawing() paints a lamp's part with that is so bright, 0..1; three() reads it."""
+  return 255, 255, 255, round(255 * level)
+
+
+def three(size, sigma, *lamps):
+  """The lamps in front for the glow: shapes for the running lights, those that the low beam adds and those of the high beam."""
+  return np.stack([ndimage.gaussian_filter(np.asarray(drawing(size, 1, shapes))[..., 3] / 255., sigma) for shapes in lamps], -1)
+
+
+def lens(box, ring):
+  """A round lamp that is on: its lens, a dark gap and a thin bright ring. box: the lens; ring: how far out the ring goes, of its size"""
+  (x0, y0), (x1, y1) = box
+  grown = lambda k: [(x0 - (x1 - x0) * k, y0 - (y1 - y0) * k), (x1 + (x1 - x0) * k, y1 + (y1 - y0) * k)]
+  return [('dot', grown(ring), bright(.7)), ('dot', grown(ring * .55), bright(.1)), ('dot', box, bright(1.))]
 
 
 def smooth(sheet, sigma):

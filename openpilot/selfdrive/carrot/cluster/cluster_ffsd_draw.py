@@ -15,7 +15,6 @@ try:
   import cluster_layout2 as L2
   import cluster_layout3 as L3
   import cluster_ffsd_scene as SC
-  import cluster_layout2_draw as L2D
   import cluster_road as R
   from cluster_ffsd_camera import AutoView, Pose, bend_turn, mix
   from cluster_ffsd_road import BUMPER_M
@@ -25,7 +24,6 @@ except ModuleNotFoundError:
   from openpilot.selfdrive.carrot.cluster import cluster_layout2 as L2
   from openpilot.selfdrive.carrot.cluster import cluster_layout3 as L3
   from openpilot.selfdrive.carrot.cluster import cluster_ffsd_scene as SC
-  from openpilot.selfdrive.carrot.cluster import cluster_layout2_draw as L2D
   from openpilot.selfdrive.carrot.cluster import cluster_road as R
   from openpilot.selfdrive.carrot.cluster.cluster_ffsd_camera import AutoView, Pose, bend_turn, mix
   from openpilot.selfdrive.carrot.cluster.cluster_ffsd_road import BUMPER_M
@@ -45,7 +43,10 @@ CROSS_M, CROSS_Y = 60.0, (70.0, 128.0)       # the middle of a junction that is 
 BEND_AT_M, BEND_FULL_M = 30.0, 5.0     # as far to the side as this there: all of what the camera turns for a bend
 KIND_SCALE = {"moto": 1.15, "ped": 1.25}       # as big as they are they would hardly be seen; cars are as our own is
 SHADE_TURN = math.radians(1.5)         # our car is lit anew when it is seen from this much elsewhere (without its pictures)
-LAMP_OVER_M, HEAD_LEVEL = 0.003, 0.9   # a lamp's light lies just over the lamp; the headlamps are not looked into
+LAMP_OVER_M = 0.003                    # a lamp's light lies just over the lamp
+TAIL_LEVEL = {"traverse": 0.55, "bolt": 0.9}       # the tail lamps of the light they brake with; a Bolt has them apart
+# the lamps in front for what the car reports (_l2_exterior_lamps): the running lights, the low beam and the high beam
+FRONT_LIGHT = (0.0, 0.0, 0.0), (0.9, 0.0, 0.0), (1.0, 1.0, 0.0), (1.0, 1.0, 1.0)
 
 
 def field_sides() -> list[tuple]:
@@ -112,7 +113,7 @@ class SkinnedEgo:
       for path in (model.skin, model.glow):
         self.pictures.append(picture(path))
       self.shader = skin_shader()
-      self.places = {name: rl.get_shader_location(self.shader, name) for name in ("eye", "level", "over", "quick")}
+      self.places = {name: rl.get_shader_location(self.shader, name) for name in ("eye", "level", "over", "quick", "front")}
       if min(self.places.values()) < 0:
         raise RuntimeError("no shader for our car")
       self.material = rl.load_material_default()
@@ -136,7 +137,8 @@ class SkinnedEgo:
     if radius > 0.0:
       self.rolling.step(speed, dt, radius)
 
-  def draw(self, eye: R.Sight, lamps, head: float, steering: float = 0.0) -> None:
+  def draw(self, eye: R.Sight, lamps, front, steering: float = 0.0) -> None:
+    """lamps: _l2_ego_lamp_levels(); front: one of FRONT_LIGHT."""
     scale = eye.look.ego_scale
     ex, ey, ez = eye.eye
     self._set("eye", ey / scale, ez / scale, (ex - R.EGO_MIDDLE_M) / scale)
@@ -146,7 +148,7 @@ class SkinnedEgo:
     skin, glow = self.pictures
     for held, part in zip(self.held, self.parts, strict=True):
       lamp, matrix = part.lamp, whole
-      level = EGO.NIGHT if lamp is None else head if lamp == EGO.HEAD else float(lamps[lamp]) if lamp < len(lamps) else 0.0
+      level = EGO.NIGHT if lamp is None else front[0] and 1.0 if lamp == EGO.HEAD else float(lamps[lamp]) if lamp < len(lamps) else 0.0
       if level <= 0.004:
         continue
       if self.quick is not None:
@@ -155,6 +157,7 @@ class SkinnedEgo:
         matrix = rl.Matrix(*(np.reshape(where, (4, 4)) @ self.rolling.matrix(part, steering)).ravel().tolist())
       self._set("level", level)
       self._set("over", 0.0 if lamp is None else LAMP_OVER_M)
+      self._set("front", *(front if lamp == EGO.HEAD else FRONT_LIGHT[0]))
       self.material.maps[0].texture = skin if lamp is None else glow
       if lamp is None:
         draw_deep([(held[0], self.material)], matrix, False)
@@ -204,7 +207,7 @@ class PaintedEgo:
   def roll(self, _speed: float, _dt: float) -> None:
     pass
 
-  def draw(self, eye: R.Sight, lamps, _head: float, _steering: float = 0.0) -> None:
+  def draw(self, eye: R.Sight, lamps, _front, _steering: float = 0.0) -> None:
     scale = eye.look.ego_scale
     ex, ey, ez = eye.eye
     at = np.array([ey, ez, ex - R.EGO_MIDDLE_M]) / scale
@@ -281,7 +284,10 @@ class FfsdDrawMixin:
 
   def _ffsd_road(self, state, eye: R.Sight, scene: SC.Scene) -> None:
     """The whole drawn road, in panel coordinates."""
-    canvas, ground = self._road_canvas_held(), scene.ground
+    canvas = self._road_canvas_held()
+    on = self._l2_exterior_lamps(state)
+    if on >= 2:
+      canvas.grid(*R.beams(eye, on))
     lit = SC.lane_light(scene, eye, self._l2_now())
     if lit is not None:
       canvas.grid(*lit)
@@ -360,14 +366,6 @@ class FfsdDrawMixin:
     clay = self.__dict__.get("_road_clay")
     if clay is None:
       clay = self.__dict__["_road_clay"] = ClayModels()
-    lamps, on = self._l2_ego_lamp_levels(state, self._l2_view), self._l2_exterior_lamps(state)
-    spill = L2D.EGO_LAMP_SPILL * max(lamps[0], lamps[2])
-    if spill > 0.0:                   # the red of our lamps on the road
-      k = float(eye.metre(R.REAR_M)) * look.ego_scale
-      canvas.glow(R.CENTER_X, eye.bumper + k * 0.11, k * 1.3, float(eye.project(R.REAR_M - 0.9, 0.0)[1]) - eye.bumper,
-                  ((0.0, (*L2D.TAIL_LIGHT[:3], int(255 * spill))), (1.0, (*L2D.TAIL_LIGHT[:3], 0))))
-    if on >= 2:
-      canvas.grid(*R.corner_lights(eye, on))
     canvas.draw()
     rl.rl_draw_render_batch_active()
     for _x, name, thing in sorted(things, key=lambda item: -item[0]):
@@ -379,7 +377,7 @@ class FfsdDrawMixin:
         canvas.grid(*thing)
         canvas.draw()
       else:
-        self._ffsd_ego(eye, state, clay, lamps, scene)
+        self._ffsd_ego(eye, state, clay, scene)
     for side in FIELD_SIDES:
       rl.draw_rectangle_gradient_h(*side)
 
@@ -394,13 +392,14 @@ class FfsdDrawMixin:
         clay.draw(eye, kind, car.x, car.y, car.right, car.ahead, color, alpha * (1.0 if share == most and most > 0.5 else share * 2.0 if share < 0.5 else 1.0),
                   car.ahead < 0.0, KIND_SCALE.get(kind, eye.look.car_scale))
 
-  def _ffsd_ego(self, eye, state, clay, lamps, scene: SC.Scene) -> None:
+  def _ffsd_ego(self, eye, state, clay, scene: SC.Scene) -> None:
     model = self._ffsd_model(state.ego_model)
+    lamps = self._l2_ego_lamp_levels(state, self._l2_view, TAIL_LEVEL[state.ego_model] if model is not None else None)
     if model is None:
       self._road_clay_ego(eye, clay, lamps)
     else:
       model.roll(scene.motion.speed, scene.dt)
-      model.draw(eye, lamps, HEAD_LEVEL if self._l2_exterior_lamps(state) >= 2 else 0.0, state.steering_angle_deg or 0.0)
+      model.draw(eye, lamps, FRONT_LIGHT[min(3, max(0, self._l2_exterior_lamps(state)))], state.steering_angle_deg or 0.0)
 
   def _ffsd_model(self, name: str) -> SkinnedEgo | PaintedEgo | None:
     """None: there is none of this car, or its file cannot be read."""

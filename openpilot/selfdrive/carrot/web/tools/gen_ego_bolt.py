@@ -12,7 +12,7 @@ from pathlib import Path
 
 import ego_shape
 import numpy as np
-from ego_kit import Camera, Skin, bowtie, drawing, full, mirrored, model, sample, smooth, soft, white
+from ego_kit import Camera, Skin, bowtie, bright, drawing, full, lens, mirrored, model, sample, smooth, soft, three, white
 from ego_shape import ball, both, curve, either, gradient, inside_of, step
 from PIL import Image, ImageDraw, ImageFont
 
@@ -167,8 +167,8 @@ def side_sheet():
   red = [[(1200, 433), (1222, 429), (1256, 429), (1272, 431), (1300, 431.5), (1300, 437.5), (1270, 437), (1254, 433.5), (1222, 433.5), (1206, 437)], [(1300,
     443), (1300, 449.5), (1275, 450), (1262, 454), (1249, 454), (1258, 446.5), (1270, 443.5)]]
   tail += [('poly', [(1199, 439), (1219, 437), (1240, 453), (1222, 453.5)], (66, 15, 18)), ('poly', [(1219, 437), (1250, 437), (1256, 443), (1243, 453)],
-    (58, 48, 52)), *[('poly', p, (104, 18, 22)) for p in red]]
-  low = [('poly', [(1262, 556), (1276, 546), (1290, 541.5), (1312, 540), (1312, 555), (1290, 554)], (92, 14, 18))]
+    (58, 48, 52)), *[('poly', p, (60, 14, 18)) for p in red]]
+  low = [('poly', [(1262, 556), (1276, 546), (1290, 541.5), (1312, 540), (1312, 555), (1290, 554)], (60, 13, 17))]
   day = [('line', [(198, 516.5), (232, 511), (260, 503)], LED, 4.2)]
   head = [('poly', [(190, 511), (222, 499), (259, 487.5), (316, 482.5), (317, 487), (283, 507.5), (199, 520)], BLACK), ('poly', [(203, 510), (262, 491),
     (306, 486), (262, 499), (203, 513)], (112, 117, 125)), ('poly', [(261, 509), (279, 495), (307, 487), (286, 505)], (196, 104, 26)), *day,
@@ -179,9 +179,11 @@ def side_sheet():
   everything = seams + glass + bonnet + handles + tail + low + under + head
   port = drawing(size, 1, shapes_at(k, [('round', [(408.6, 482.6), (466.4, 540.4)], (110, 114, 122, 200), 15), ('round', [(410, 484), (465, 539)], (0, 0, 0,
     0), 13.6)]))
-  lit = drawing(size, 1, shapes_at(k, [('poly', p, (255, 46, 40)) for p in red] + [(n, p, (255, 255, 248), w) for n, p, _, w in day]))
-  light = smooth(lit, 3.)
-  return smooth(drawing(size, 1, shapes_at(k, everything)), 1.8), light[..., :3] * light[..., 3:], (0, 0, 1. / k), smooth(port, 1.5)
+  light = smooth(drawing(size, 1, shapes_at(k, [('poly', p, (255, 46, 40)) for p in red])), 3.)
+  inside = head[1][1]
+  front = three(size, 3., *(shapes_at(k, one) for one in ([(n, p, bright(1.), w) for n, p, _, w in day], [('poly', inside, bright(.35))], [('poly', inside,
+    bright(.8))])))
+  return smooth(drawing(size, 1, shapes_at(k, everything)), 1.8), light[..., :3] * light[..., 3:] + front, (0, 0, 1. / k), smooth(port, 1.5)
 
 
 def front_sheet():
@@ -211,8 +213,13 @@ def front_sheet():
            ('line', [(306, 881), (398, 892), (454, 872), (600, 880), (m + 1, 889)], (196, 199, 205), 3.)]
   middle = [('round', [(578, 702), (912, 776)], (204, 207, 211), 5), bowtie(m, 550, 126, 47, CHROME), bowtie(m, 550, 111, 33, (18, 19, 22))]
   sheet = drawing(size, 1, shapes_at(k, mirrored(body + drl + lamp + grille + below, m) + middle))
-  lit = drawing(size, 1, shapes_at(k, mirrored([(n, p, (255, 255, 255), w) for n, p, _, w in day + low], m)))
-  return smooth(sheet, 1.8), smooth(lit, 3.)[..., 3:] * (1., 1., .97), (0, 0, 1. / k)
+  # the low beam is the lens in the bumper and the reflectors above it half lit, the high beam all of them
+  inside, cells = drl[1][1], [[(322, 477), (346, 481), (346, 494), (324, 490)], [(354, 484), (380, 490), (378, 502), (354, 497)], [(388, 492), (412, 497),
+    (420, 505), (386, 504)]]
+  low_ = [('poly', inside, bright(.22)), *[('poly', p, bright(.55)) for p in cells], *lens([(317, 614), (349, 642)], .30)]
+  high_ = [('poly', inside, bright(.2)), *[('poly', p, bright(1.)) for p in cells], *lens([(317, 614), (349, 642)], .30)]
+  lit = three(size, 3., *(shapes_at(k, mirrored(one, m)) for one in ([(n, p, bright(1.), w) for n, p, _, w in day + low], low_, high_)))
+  return smooth(sheet, 1.8), lit, (0, 0, 1. / k)
 
 
 def rear_sheet():
@@ -238,17 +245,17 @@ def rear_sheet():
             ('line', [(326, 884), (345, 850), (372, 822), (400, 812), (m, 816)], (104, 109, 118), 3.),
             ('poly', [(392, 838), (648, 838), (676, 862), (m, 867), (m, 1000), (380, 1000)], (38, 40, 45)), ('line', [(640, 836), (676, 861), (m, 866)],
             (96, 101, 110), 2.5),
-            ('poly', outer, (44, 12, 15)), ('poly', low, (104, 18, 22))]
+            ('poly', outer, (44, 12, 15)), ('poly', low, (72, 15, 19))]
   wiper = [('poly', [(578, 325), (600, 318), (640, 312), (700, 308), (750, 308), (760, 316), (756, 330), (740, 331), (640, 330), (585, 333)], (14, 15, 17)),
            ('line', [(582, 324), (640, 313), (700, 309), (750, 309)], (62, 66, 72), 2.)]
   plate = [('round', [(657, 451), (847, 533)], (150, 155, 163), 8), ('round', [(658.5, 452.5), (845.5, 531.5)], (201, 205, 212), 7)]
   badge = [('poly', [(738, 414), (766, 414), (762, 446), (742, 446)], (12, 13, 15)), bowtie(m, 394, 120, 43, (166, 173, 182)), bowtie(m, 394, 104, 29, (24,
     26, 29))]
-  stop = [('poly', [(662, 180), (842, 180), (838, 187), (666, 187)], (92, 17, 20))]
+  stop = [('poly', [(662, 160), (842, 160), (838, 194), (666, 194)], (60, 14, 18))]
   back = [('line', [(650, 852), (700, 859), (m, 861)], (118, 123, 131), 9.)]
   at = lambda shapes: shapes_at(k, [(n, [(x - x0, y - y0) for x, y in p], *more) for n, p, *more in shapes])
   size = w * k, h * k
-  sheet = drawing(size, 1, at(mirrored(shut + bumper + glass + case + [('poly', p, (108, 17, 22)) for p in bars] + back, m) + stop + wiper + plate + badge))
+  sheet = drawing(size, 1, at(mirrored(shut + bumper + glass + case + [('poly', p, (60, 14, 18)) for p in bars] + back, m) + stop + wiper + plate + badge))
   word = Image.new('L', (1400, 170), 0)
   ImageDraw.Draw(word).text((20, 10), 'BOLT EUV', font=ImageFont.truetype('/System/Library/Fonts/Supplemental/Arial Bold Italic.ttf', 120), fill=255)
   word = word.crop(word.getbbox()).resize((157 * k, 13 * k), Image.Resampling.LANCZOS)

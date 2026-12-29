@@ -5,7 +5,8 @@ import test from "node:test";
 import * as M from "../src/features/drive/contents/traverse_live/pretty_model.js";
 import { PrettyRenderer, networkNavi, prettyInput } from "../src/features/drive/contents/traverse_live/pretty_view.js";
 import { CHEVRON_STEP_M, FFSD_CARD, FFSD_DARK, FFSD_LIGHT, ffsdLayout, ffsdPalette, pathChevrons } from "../src/features/drive/contents/traverse_live/ffsd_layout.js";
-import { ASIDE, FFSD_SHAPE, LAMP, aside, edgeLight, roadFade } from "../src/features/drive/contents/traverse_live/ffsd_look.js";
+import { beamLight, lampLevels } from "../src/features/drive/contents/traverse_live/pretty_ego.js";
+import { ASIDE, FFSD_SHAPE, FRONT_LIGHT, TAIL_LEVEL, aside, edgeLight, roadFade } from "../src/features/drive/contents/traverse_live/ffsd_look.js";
 import { FFSD_WORDS, WayAhead, WayDone, ffsdFeeds, ffsdWords, routeTraffic, stateWord, timeParts, turnWord } from "../src/features/drive/contents/traverse_live/ffsd_data.js";
 import { FfsdRenderer, createFfsdView, edgeInsets } from "../src/features/drive/contents/traverse_live/ffsd_view.js";
 import { warnAt, warnLines } from "../src/features/drive/contents/traverse_live/ffsd_bsm.js";
@@ -139,18 +140,16 @@ test("HLV paints its own shapes on the road and gives the paint back to pretty m
   assert.equal(new PrettyRenderer(canvas, {}).shape, M.SHAPE); assert.ok(at(FfsdRenderer, pal, 0) >= 0);
 });
 
-test("headlamps are a short light at our front corners, none without them, further with the high beam", () => {
-  const { canvas } = screen(), r = new FfsdRenderer(canvas, {}); r.resize(1170, 540, 1);
-  const drawn = (lamps, path = 1) => {
-    const out = []; let place = [0, 0], size = [1, 1];
-    r.lctx = { createRadialGradient: () => ({ addColorStop() {} }), save() {}, restore() {}, beginPath() {}, closePath() {}, fill() { out.push(this.globalAlpha); }, translate: (...p) => { place = p; }, scale: (...p) => { size = p; }, moveTo: (u, v) => at.push([place[0] + u * size[0], place[1] + v * size[1]]), lineTo: (u, v) => at.push([place[0] + u * size[0], place[1] + v * size[1]]) };
-    const at = []; r.drawFlares(r.layout.scene, lamps, path); return { alphas: out, at };
-  };
-  assert.deepEqual(drawn(0).alphas.concat(drawn(1).alphas), []);
-  const low = drawn(2), high = drawn(3), top = ({ at }) => Math.min(...at.map(([, y]) => y)), { cx, focal } = r.layout.scene, k = focal / M.EGO_DEPTH;
-  assert.deepEqual(low.alphas, [1, LAMP.inside, 1, LAMP.inside]); assert.deepEqual(drawn(2, 0).alphas, [1, 1, 1, 1]);
-  assert.ok(top(high) < top(low)); assert.ok(low.at.every(([x]) => Math.abs(x - cx) < (LAMP.apart + LAMP.side) * k), "no cone");
-  assert.equal(r.drawBeam(r.layout.scene, 2, [255, 255, 255]), undefined);
+test("the headlamps light the road as in pretty mode, the high beam further; the lamps in front come on in steps and the tail lamps are plain to see", () => {
+  assert.equal(FfsdRenderer.prototype.drawBeam, PrettyRenderer.prototype.drawBeam);
+  for (const [x, y] of [[8, 1.8], [16, 3.5]]) assert.ok(beamLight(3, x, y) > beamLight(2, x, y) + 0.04, `${x}`);
+  assert.ok(beamLight(2, 8, 1.8) > 0.15); assert.equal(beamLight(2, 30, 3), 0); assert.ok(beamLight(3, 30, 3) > 0);
+  assert.deepEqual(FRONT_LIGHT[0], [0, 0, 0]); assert.equal(FRONT_LIGHT.length, 4);
+  for (let i = 1; i < 4; i++) assert.ok(FRONT_LIGHT[i].reduce((a, b) => a + b) > FRONT_LIGHT[i - 1].reduce((a, b) => a + b));
+  for (const model of ["traverse", "bolt"]) {
+    const state = { model, lamps: 1, brake: false }, tail = lampLevels(state, null, TAIL_LEVEL[model]);
+    assert.ok(tail.tail > lampLevels(state).tail && tail.tail < 1); assert.equal(lampLevels({ ...state, brake: true }, null, TAIL_LEVEL[model]).left, 1);
+  }
 });
 
 test("a car in the blind spot does not colour the ground of its lane, only the line between it and us", () => {
@@ -347,6 +346,29 @@ test("an alert takes the cards' place and stays off our car", () => {
     assert.ok(texts.includes("Take control") && !r.boxes.music && !r.boxes.drive, `${size}`);
     const L = r.layout, vp = L.scene;
     assert.ok(L.alert.top > vp.horizon + vp.focal / M.EGO_DEPTH * vp.camH, `${size}: below our car`);
+  }
+});
+test("an alert stands without a box: a sign and the title, the detail under it, a critical one larger on red; in reverse over our car", () => {
+  for (const size of [[1170, 540], [390, 844], [880, 800], [420, 260], [320, 568]]) for (const pal of [FFSD_DARK, FFSD_LIGHT]) {
+    const { canvas } = screen(), r = new FfsdRenderer(canvas, {}); r.resize(...size, 1); r.dark = pal.dark; r.layout = r.place();
+    const L = r.layout, u = L.ui || 1, long = "Take control immediately, the road ahead cannot be seen any more";
+    const seen = (alert, reverse = false, alertOpacity = 1) => {
+      const out = { words: [], shade: null };
+      r.p = { measure: (text, px) => wide(text, px), ellipsize: (text, px, _w, most) => (wide(text, px) <= most ? text : `${text.slice(0, Math.floor(most / px))}…`), circle: (x, y, d) => { out.sign = [x, y, d]; },
+        ellipseShade: (x, y, w, h, stops) => { out.shade = [x, y, w, h, stops]; }, text: (text, x, y, px, _color, _weight, anchor) => out.words.push({ text, x, y, px, anchor }) };       // (a box would need more than these)
+      r.withUi(() => r.drawAlert({ alert, alertOpacity }, pal, reverse)); return out;
+    };
+    const plain = seen({ text1: "Gap 2", status: 0 }), warn = seen({ text1: long, text2: "Watch the road", status: 1 }), critical = seen({ text1: "Brake", text2: "Collision risk", status: 2 });
+    const [, title, detail] = critical.words;
+    assert.equal(plain.words.length, 2); assert.equal(plain.words[1].text, "Gap 2"); assert.ok(title.px > plain.words[1].px && detail.y > title.y + title.px / 2);
+    assert.notDeepEqual(critical.shade[4], plain.shade[4]);
+    for (const { words } of [plain, warn, critical]) for (const { x, y, px, anchor, text } of words) {
+      const w = wide(text, px), left = (anchor === "center" ? x - w / 2 : x) * u;
+      assert.ok(y * u - px * u / 2 >= L.alert.top - 1 && y * u + px * u / 2 <= L.H, `${size} ${text} ${y * u}`); assert.ok(left >= 0 && left + w * u <= L.W + 0.5, `${size} ${text}`);
+    }
+    const back = seen({ text1: "Brake", text2: "Collision risk", status: 2 }, true);
+    assert.ok(back.words.every(({ y }) => y * u < L.H * 0.35), `${size}: over our car`);
+    assert.equal(seen({ text1: "", text2: "Only this", status: 1 }).words[1].text, "Only this"); assert.deepEqual(seen({ text1: "x" }, false, 0).words, []);
   }
 });
 

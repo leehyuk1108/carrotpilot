@@ -64,11 +64,6 @@ SHADOW = 0.75
 POST, POST_WHITE, POST_PLAIN = (226, 72, 36), (255, 252, 244), (142, 138, 132)
 
 
-LAMP, LAMP_RIM, LAMP_ALPHA, LAMP_UP_M = (255, 252, 246), (255, 232, 204), 0.95, 0.7       # as high as they are on our car, which hides the road there
-LAMP_AT_M, LAMP_ASIDE_M, LAMP_IN_M, LAMP_AHEAD_M, LAMP_BACK_M = (1.55, 0.86), 1.3, 0.6, (2.6, 4.2), 0.4
-LAMP_RINGS, LAMP_LIGHT = np.array([0.0, 0.2, 0.4, 0.6, 0.8, 1.0]), np.array([1.0, 0.96, 0.72, 0.36, 0.10, 0.0])
-
-
 def clip(v, lo, hi):
   """np.clip, which takes three times as long for as few numbers as we have."""
   return np.minimum(np.maximum(v, lo), hi)
@@ -712,27 +707,6 @@ def beam_field(lamps: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
   x = FRONT_M - 0.7 + r[None, :, None] * np.cos(angle)
   y = side * (0.66 + r[None, :, None] * np.sin(angle) + 0.12 * level)
   return x + np.zeros_like(y), y, strength * ((1.0 - t) ** 2.6)[None, :, None] * level * np.ones(y.shape)
-
-
-@lru_cache(maxsize=4)
-def lamp_field(lamps: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-  """The light at our front corners, for each side rings around the lamp: ahead, right, and how bright."""
-  ahead = LAMP_AHEAD_M[0 if lamps < 3 else 1]
-  a = np.linspace(0.0, 2.0 * math.pi, 25)
-  c, s = np.cos(a), np.sin(a)
-  ring = LAMP_RINGS[:, None]
-  x = LAMP_AT_M[0] + ring * c * np.where(c > 0.0, ahead, LAMP_BACK_M)
-  y = LAMP_AT_M[1] + ring * s * np.where(s > 0.0, LAMP_ASIDE_M, LAMP_IN_M)
-  level = np.repeat(LAMP_LIGHT[:, None], len(a), axis=1) * LAMP_ALPHA
-  side = np.array([-1.0, 1.0])[:, None, None]
-  return np.stack([x, x]), y * side, np.stack([level, level])
-
-
-def corner_lights(eye: Eye, lamps: int) -> tuple[np.ndarray, np.ndarray]:
-  x, y, alpha = lamp_field(lamps)
-  colors = rgba(LAMP, alpha)
-  colors[..., :3] += (np.array(LAMP_RIM, float) - np.array(LAMP, float)) * LAMP_RINGS[:, None, None]
-  return eye.project(x, y, LAMP_UP_M), colors
 
 
 def beams(eye: Eye, lamps: int) -> tuple[np.ndarray, np.ndarray]:

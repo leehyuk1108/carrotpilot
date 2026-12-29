@@ -301,14 +301,15 @@ class Painter {
     const ctx = this.ctx;
     ctx.beginPath(); ctx.arc(cx, cy, Math.max(0, r), 0, Math.PI * 2); ctx.fillStyle = M.css(color); ctx.fill();
   }
-  ellipseGradient(cx, cy, rx, ry, inner, outer) {
+  ellipseGradient(cx, cy, rx, ry, inner, outer) { this.ellipseShade(cx, cy, rx, ry, [[0, inner], [1, outer]]); }
+  /** stops: [[where from the middle (0) to the edge (1), colour]] */
+  ellipseShade(cx, cy, rx, ry, stops) {
     if (rx <= 0 || ry <= 0) return;
     const ctx = this.ctx;
     ctx.save();
     ctx.translate(cx, cy); ctx.scale(1, ry / rx);
     const g = ctx.createRadialGradient(0, 0, 0, 0, 0, rx);
-    g.addColorStop(0, typeof inner === 'string' ? inner : M.css(inner));
-    g.addColorStop(1, typeof outer === 'string' ? outer : M.css(outer));
+    for (const [at, color] of stops) g.addColorStop(at, typeof color === 'string' ? color : M.css(color));
     ctx.fillStyle = g;
     ctx.beginPath(); ctx.arc(0, 0, rx, 0, Math.PI * 2); ctx.fill();
     ctx.restore();
@@ -471,7 +472,7 @@ export class PrettyRenderer {
     if (u === 1) return fn();
     const div = (o) => (o ? Object.fromEntries(Object.entries(o).map(([k, v]) => [k, typeof v === 'number' ? v / u : v])) : o);
     const Lu = { ...L, W: L.W / u, H: L.H / u, scale: L.scale * u, chip: div(L.chip), status: div(L.status), info: div(L.info),
-      alert: L.alert && { cx: L.alert.cx / u, top: L.alert.top == null ? null : L.alert.top / u }, scene: div(L.scene) };
+      alert: div(L.alert), scene: div(L.scene) };
     const ctx = this.ctx;
     ctx.save(); ctx.scale(u, u);
     this.layout = Lu;
@@ -533,7 +534,6 @@ export class PrettyRenderer {
     this.drawBsmLines(vp, view, plain, told, pal);
     if (road) this.drawMarks(road.marks, paint, pal);
     if (view.pathOpacity > 0) this.drawPath(vp, view, look, road ? () => this.drawMarks(road.marks, paint, pal, PATH_SHOWS) : null);
-    if (look.beam) this.drawFlares(vp, ego ? ego.lamps : 2, view.pathOpacity);
     // the road melts away at its left and right ends
     ctx.globalCompositeOperation = 'destination-out';
     const bottom = vp.y + vp.h;
@@ -625,8 +625,6 @@ export class PrettyRenderer {
     ctx.globalAlpha = 1;
   }
   drawBeam(vp, lamps, color) { drawBeams(this.lctx, vp, lamps, color, this.doc); }
-  /** What FFSD mode has instead, over our path. */
-  drawFlares() {}
   /** Blind spot: the neighbouring lane glows red beside us, as in the 3D view. */
   drawBsm(vp, view, lines, told, pal) {
     const ctx = this.lctx, p = this.lp;

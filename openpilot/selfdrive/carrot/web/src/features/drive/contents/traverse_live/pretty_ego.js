@@ -23,10 +23,11 @@ export function egoState(st, t) {
     reverse: cs.gear === 'R', hazard: !!(bcm?.[2] & 0x80) || !!cs.hz, left: !!cs.lb, right: !!cs.rb };
 }
 
-export function lampLevels(state, signals) {
+/** tailLevel: how bright the tail lamps are, else as on these pictures. */
+export function lampLevels(state, signals, tailLevel) {
   const [left, right] = signalSides(state);
   const brake = Number(state.brake), bolt = state.model === 'bolt';
-  const tail = state.lamps > 0 ? (bolt ? 0.72 : 0.38) : 0;
+  const tail = state.lamps > 0 ? tailLevel ?? (bolt ? 0.72 : 0.38) : 0;
   // The rear red turn signal takes over only its own side, never the high stop lamp.
   const side = (on, light) => Math.max(bolt ? 0 : tail, on ? (light?.lit ?? 0) : brake);
   return { left: side(left, signals?.left), right: side(right, signals?.right), stop: brake,
@@ -84,10 +85,11 @@ export function drawEgo(ctx, vp, sprite, state, signals) {
 
 /** The light in front of our headlamps, as cluster_road.beams spreads it: [reach (m), strength]; how light at an angle to
  * the outside (degrees). */
-const LOW = [22, 0.6], HIGH = [36, 0.72], LAMP_X = FRONT_M - 0.7, LAMP_Y = 0.66;
-const SPREAD = [[-16, 0], [-9, 0.42], [-2, 0.85], [6, 1], [13, 0.5], [20, 0]];
+export const LOW_BEAM = [22, 0.6], HIGH_BEAM = [36, 0.72];
+const LAMP_X = FRONT_M - 0.7, LAMP_Y = 0.66;
+export const BEAM_SPREAD = [[-16, 0], [-9, 0.42], [-2, 0.85], [6, 1], [13, 0.5], [20, 0]];
 export function beamLight(lamps, x, y) {
-  const [reach, strength] = lamps >= 3 ? HIGH : LOW;
+  const [reach, strength] = lamps >= 3 ? HIGH_BEAM : LOW_BEAM;
   let dark = 1;
   for (const side of [-1, 1]) {
     const dx = x - LAMP_X, dy = side * y - LAMP_Y, t = Math.max(0, Math.hypot(dx, dy) - 0.15) / reach;
@@ -95,8 +97,8 @@ export function beamLight(lamps, x, y) {
     for (let again = 0; again < 3; again++) {      // the brighter it is, the further out it is spread
       const angle = Math.atan2(dy - 0.12 * level, dx) * 180 / Math.PI;
       level = 0;
-      for (let i = 1; i < SPREAD.length; i++) {
-        const [a, la] = SPREAD[i - 1], [b, lb] = SPREAD[i];
+      for (let i = 1; i < BEAM_SPREAD.length; i++) {
+        const [a, la] = BEAM_SPREAD[i - 1], [b, lb] = BEAM_SPREAD[i];
         if (angle >= a && angle < b) level = la + (lb - la) * (angle - a) / (b - a);
       }
     }
@@ -108,7 +110,7 @@ const beamArt = new Map();
 /** Our beams on the road: worked out once for a picture's size, then one small image a frame. */
 export function drawBeams(ctx, vp, lamps, color, doc) {
   if (!(lamps >= 2) || !doc) return;
-  const reach = lamps >= 3 ? HIGH[0] : LOW[0], half = vp.focal * 0.24, top = project(vp, 0, LAMP_X + reach)[1], bottom = project(vp, 0, LAMP_X)[1];
+  const reach = lamps >= 3 ? HIGH_BEAM[0] : LOW_BEAM[0], half = vp.focal * 0.24, top = project(vp, 0, LAMP_X + reach)[1], bottom = project(vp, 0, LAMP_X)[1];
   const key = `${lamps >= 3}|${vp.focal}|${vp.horizon}|${color}`;
   let art = beamArt.get(key);
   if (art === undefined) {

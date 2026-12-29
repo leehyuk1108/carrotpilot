@@ -567,10 +567,38 @@ def test_the_ground_is_as_dark_as_beside_the_road_and_the_lamps_shine_only_when_
   eye = renderer._ffsd_eye(road(**bare), renderer._road_l3_view, renderer._ffsd_now())
   px, py = eye.project(9.0, 3.5)
   assert np.abs(pictures[0][int(py), int(px)] - np.array(BG[:3])).max() <= 3
-  left, top = eye.project(R.LAMP_AT_M[0] + 0.3, -1.25, R.LAMP_UP_M)
-  at = int(top), int(left)
-  assert pictures[0][at].max() < 40 < 170 < pictures[2][at].min()
-  assert pictures[3].astype(int).sum() > pictures[2].astype(int).sum()
+  seen = lambda lamps, x, y: int(pictures[lamps][tuple(int(v) for v in eye.project(x, y))[::-1]].min())     # noqa: E731
+  assert seen(0, 8.0, -2.4) < 12 and seen(2, 8.0, -2.4) > 25 and seen(3, 8.0, -2.4) > seen(2, 8.0, -2.4) + 15      # on the road beside our way
+  assert seen(3, 18.0, -4.0) > seen(2, 18.0, -4.0) + 20 and seen(2, 30.0, -4.0) < 20       # the high beam goes further
+
+
+@RENDER
+@pytest.mark.parametrize("car", ["traverse", "bolt"])
+def test_our_lamps_light_up_as_they_are_and_nothing_glows_around_them(car, screen):  # noqa: F811
+  renderer, draw = screen()
+  renderer.set_ffsd_mode(True)
+  shown = lambda lamps, brake: draw(road(speed_kph=50.0, model_path=(), ego_model=car, exterior_lamps=lamps, brake_lights=brake), 20).astype(int)     # noqa: E731
+  dark, tail, stop = shown(0, False), shown(1, False), shown(1, True)
+  red = lambda picture: np.argwhere((picture[..., 0] - dark[..., 0]) > 60)     # noqa: E731
+  driving, braking = red(tail), red(stop)
+  assert len(driving) > 60 and len(braking) > len(driving) and stop[..., 0].sum() > tail[..., 0].sum() + 2000
+  eye = renderer._ffsd_eye(road(speed_kph=50.0), renderer._road_l3_view, renderer._ffsd_now())
+  under = slice(int(eye.bumper) + 12, None)       # the road behind it stays as it is
+  assert np.abs(stop[under] - dark[under]).max() <= 2
+
+
+def test_the_glow_of_the_headlamps_tells_the_running_lights_from_the_beams():
+  image = pytest.importorskip("PIL.Image")
+  for path in EGO.MESHES.values():
+    model = EGO.read(path)
+    glow = np.asarray(image.open(model.glow).convert("RGB")).astype(float) / 255.0
+    high, wide = glow.shape[:2]
+    within = np.array([(i, j, 6 - i - j) for i in range(7) for j in range(7 - i)]) / 6.0       # all over each of its faces
+    x, y = np.concatenate([(within @ part.places[part.faces.reshape(-1, 3)]).reshape(-1, 2) for part in model.parts if part.lamp == EGO.HEAD]).T
+    on = glow[(y * (high - 1)).astype(int), (x * (wide - 1)).astype(int)]
+    day, low, beam = on.T
+    assert min(day.max(), low.max(), beam.max()) > 0.6 and (low > day + 0.2).any() and (day > low + 0.5).any() and (beam > low + 0.2).any()
+  assert [sum(light) for light in F.FRONT_LIGHT] == sorted(sum(light) for light in F.FRONT_LIGHT) and not any(F.FRONT_LIGHT[0])
 
 
 @RENDER

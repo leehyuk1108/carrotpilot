@@ -33,6 +33,7 @@ const shape = (dark) => Object.freeze({
 });
 export const FFSD_SHAPE = Object.freeze({ dark: shape(true), light: shape(false) });
 
-/** The light at our front corners, `apart` metres from our middle and `up` over the road, as the lamps are: a wing that opens forward and
- * outward, white at the corner, gone so far to the side and ahead (low and high beam); over our path only `inside` of it is left. */
-export const LAMP = Object.freeze({ color: [255, 252, 246], far: [255, 214, 160], alpha: 0.95, side: 1.35, ahead: 3, high: 4.6, back: 0.6, up: 0.7, apart: 0.74, inside: 0.35 });
+/** Our tail lamps, of the light they brake with (a Bolt has them apart), and the lamps in front, for what the car reports (egoState): the
+ * running lights, the low beam and the high beam. As on the external HUD, cluster_ffsd_draw.py. */
+export const TAIL_LEVEL = Object.freeze({ traverse: 0.55, bolt: 0.9 });
+export const FRONT_LIGHT = Object.freeze([[0, 0, 0], [0.9, 0, 0], [1, 1, 0], [1, 1, 1]].map(Object.freeze));

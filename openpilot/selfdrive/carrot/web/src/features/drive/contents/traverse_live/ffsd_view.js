@@ -11,13 +11,19 @@ import { Camera, HAND, bendAhead, curveAhead, junctionAhead, roadWidth } from '.
 import { followFingers } from './ffsd_touch.js';
 import { rounded } from './ffsd_lines.js';
 import { FfsdMotion } from './ffsd_motion.js';
-import { CAR_SCALE, EGO_LENGTH_M, FFSD_SHAPE, KIND_SCALE, LAMP } from './ffsd_look.js';
+import { CAR_SCALE, EGO_LENGTH_M, FFSD_SHAPE, KIND_SCALE } from './ffsd_look.js';
 
 const CHEVRON_MPS = 3.2;             // how fast they drift forward
 const WAY_SPAN_M = 700;              // how much of the way ahead the line shows from top to bottom
 const TRAFFIC = { slow: [255, 181, 71, 1], jam: [240, 68, 56, 1] };
 const TRIP_SHOWN_M = 100;
 const plainWords = ffsdWords(null);
+// an alert: its title (a critical one's), least, what is under it; between the sign and the title, the title and the detail; the ground under it goes so far beyond the text and up
+const ALERT = Object.freeze({ size: 28, critical: 33, least: 20, detail: 19, gap: 11, under: 7, beyond: 110, tall: 62 });
+const ALERT_SHADE = Object.freeze({      // the critical one's: [beyond, tall, [[where, colour, how much]]]
+  red: [230, 100, [[0, [40, 8, 13], 0.95], [0.32, [50, 10, 15], 0.86], [0.55, [66, 12, 18], 0.54], [0.78, [84, 15, 21], 0.18], [1, [96, 16, 23], 0]]],
+  pink: [230, 100, [[0, [255, 226, 226], 0.96], [0.32, [255, 219, 219], 0.88], [0.55, [255, 208, 208], 0.56], [0.78, [255, 196, 196], 0.2], [1, [255, 190, 190], 0]]],
+});
 const BESIDE_S = 0.3, CORNER_S = 0.2, CARD_S = 0.3;  // the distance over to another side of the car ahead; the clock out of the buttons' way and back; the road away from under the next turn's card
 
 export class FfsdRenderer extends PrettyRenderer {
@@ -59,7 +65,28 @@ export class FfsdRenderer extends PrettyRenderer {
     if (data.music && slots.length) this.drawPlaying(slots.shift(), data.music, pal);
     if (drive && slots.length) this.drawDrive(slots.shift(), data, way ? g : null, pal);
     this.chipBottom = -99;
-    this.withUi(() => this.drawAlert(view, pal));
+    this.withUi(() => this.drawAlert(view, pal, data.gear === 'R'));
+  }
+  /** Without a box under our car, in the cards' place, so that it hides nothing of the road ahead, as on the external HUD (cluster_layout3_draw.py
+   * _l3_alert_bare). A critical one is larger, on a red glow. In reverse, with the road behind us there, it stands over the car. */
+  drawAlert(view, pal, reverse = false) {
+    const { alert, alertOpacity: a } = view, { p, layout: L } = this;
+    if (!alert || !(a > 0)) return;
+    const [first, second] = [alert.text1, alert.text2].map((text) => String(text || '')), status = Math.max(0, Math.min(2, alert.status || 0)), critical = status >= 2;
+    let size = critical ? ALERT.critical : ALERT.size;
+    const tone = [pal.accent, pal.warn, pal.red][status], most = Math.min(700, L.W - 60) - ALERT.gap - size, fit = (text, px, weight) => p.ellipsize(text, px, weight, most);
+    while (size > ALERT.least && p.measure(first || second, size, 'semibold') > most) size -= 1;
+    const title = fit(first || second, size, 'semibold'), detail = first && second ? fit(second, ALERT.detail, 'regular') : '';
+    const icon = size * 0.94, wide = icon + ALERT.gap + p.measure(title, size, 'semibold'), half = Math.max(wide, detail ? p.measure(detail, ALERT.detail, 'regular') : 0) / 2;
+    const high = size + (detail ? ALERT.under + ALERT.detail : 0), row = L.H - L.alert.top - (L.alert.below || 0), cx = L.alert.cx;
+    const top = (reverse ? L.alert.over : L.alert.top + Math.max(0, row - high) / 2) + 10 * (1 - a), cy = top + size / 2, under = top + size + ALERT.under + ALERT.detail / 2, middle = top + high / 2;
+    const [beyond, tall, shade] = critical ? ALERT_SHADE[pal.dark ? 'red' : 'pink'] : [ALERT.beyond, ALERT.tall, [[0, 0.95], [0.6, 0.86], [1, 0]].map(([at, much]) => [at, pal.bg0, much])];
+    p.ellipseShade(cx, middle, half + beyond, tall, shade.map(([at, color, much]) => [at, M.css([...color.slice(0, 3), 1], much * a)]));
+    const x = cx - wide / 2;
+    p.circle(x + icon / 2, cy, icon / 2, [...tone.slice(0, 3), a]);
+    p.text(status ? '!' : 'i', x + icon / 2, cy, icon * 0.66, pal.alertIconText, 'bold', 'center', 0, a);
+    p.text(title, x + icon + ALERT.gap, cy, size, pal.fg, 'semibold', 'left', 0, a);
+    if (detail) p.text(detail, cx, under, ALERT.detail, pal.fg2, 'regular', 'center', 0, a);
   }
 
   /** Where the road is flat too a dash is whole only in its middle and thins out toward both ends (ffsd_blur.js). */
@@ -92,22 +119,6 @@ export class FfsdRenderer extends PrettyRenderer {
     ctx.fillStyle = g;
     for (const { off, strength } of list) { ctx.beginPath(); lines.strokeRun(ctx, vp, off, WARN_FROM_M, WARN_TO_M, solid); ctx.globalAlpha = strength; ctx.fill(); }
     ctx.globalAlpha = 1;
-  }
-  // --- headlamps: no cone, a short bright light at either front corner of our car ---
-  drawBeam() {}
-  drawFlares(vp, lamps, path = 0) {       // at the upper corners of its picture: the road before them is behind it
-    if (!(lamps >= 2)) return;
-    const ctx = this.lctx, k = vp.focal / M.EGO_DEPTH, car = this.egoSprite ? M.spriteRect(vp, this.egoSprite, 0, M.EGO_DEPTH, M.EGO_SCALE) : null, y = (car ? car[1] : vp.horizon + k * (vp.camH - M.CAR_HEIGHT_M)) + 0.12 * k;
-    const wide = LAMP.side * k * 0.8, high = (lamps >= 3 ? LAMP.high : LAMP.ahead) * k * 0.36, x = LAMP.apart * k, edge = (v) => (Math.max(0, y + v * high - vp.horizon) / vp.camH * this.shape.path - x) / wide;       // our path's side
-    const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1), over = path > 0 ? 1 - (1 - LAMP.inside) * Math.min(1, path) : 1;
-    for (const r of [0, 0.15, 0.3, 0.45, 0.6, 0.8, 1]) { const a = Math.min(1, 2.1 * (1 - r) ** 2), near = Math.min(1, 2.4 * (1 - r) ** 2); g.addColorStop(r, M.css([...LAMP.far.map((v, i) => Math.round(v + (LAMP.color[i] - v) * near)), LAMP.alpha], a)); }
-    for (const side of [-1, 1]) {
-      ctx.save(); ctx.translate(vp.cx + side * x, y); ctx.scale(side * wide, high); ctx.fillStyle = g;
-      const fill = (way, alpha) => { ctx.globalAlpha = alpha; ctx.beginPath(); way.forEach(([u, v], i) => (i ? ctx.lineTo(u, v) : ctx.moveTo(u, v))); ctx.closePath(); ctx.fill(); };
-      fill([[edge(0.2), 0.2], [0.18, 0.14], [0.6, -0.12], [1, -0.45], [1, -1], [edge(-1), -1]], 1);
-      fill([[edge(0.2), 0.2], [edge(-1), -1], [-x / wide, -1], [-x / wide, 0.2]], over);
-      ctx.restore();
-    }
   }
   // --- the 3D road (ffsd_road3d.js) and what is written over it: places come from its camera, `sight` ---
   /** Returns whether it was drawn; without it the road is drawn flat, from behind. */
