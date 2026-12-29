@@ -230,10 +230,10 @@ class Finder:
     return max(abs(now - t) for t in (picture.t, self.heard, self.modelled)) <= FRESH
 
   def drives(self):
-    """What hud_sides.py has to know: how fast we are and how the camera looks, or None"""
+    """What hud_sides.py has to know: how fast we are and turn, and how the camera looks, or None"""
     if time.monotonic() - self.stood >= FRESH or not self.wheels or self.angles is None:
       return None
-    return self.wheels[-1][1], float(self.angles[1]), self.height
+    return self.wheels[-1][1], self.way[-1][2] if self.way else self.marks.turn, float(self.angles[1]), self.height
 
   def _to(self, t, speed, turn):
     marks = self.marks

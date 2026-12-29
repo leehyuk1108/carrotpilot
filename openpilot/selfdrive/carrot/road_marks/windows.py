@@ -15,6 +15,8 @@ behind it, which neither the road camera nor the radar covers. The network that 
 """
 from __future__ import annotations
 
+from collections import deque
+
 import numpy as np
 
 FOCAL = {(1928, 1208): 567.0, (1344, 760): 425.25}    # px per rad: the driver camera's lens is as wide as a half circle (r = f * angle)
@@ -43,12 +45,20 @@ BACKGROUND_S = 5.0
 ALIKE, CLEAR = 0.65, 0.07                             # how well a piece must be found again, and how much better than elsewhere
 CONTRAST, SOME_CONTRAST = 4.0, 1.5
 EVEN = 0.5                                            # contrast up to which there is nothing a piece could be found by
-SLOWER = 0.7                                          # of the speed at which the road would stream by there: he drives
+SLOWER, STREAMS = 0.7, 0.8                            # of the speed at which the ground streams by there: he drives; it stands
+# How fast the ground does, of what the camera's height and a level car make of it: at first, at least and at most. A camera that is not quite
+# level or higher up than it is said to be has the ground slower on one side, up to a quarter. So that is learned: a quarter of all that
+# streams by is slower, since who stands on the ground does so nearer to us than the ground that is seen beside his head
+GROUND, GROUND_PART, GROUND_STEP = (0.8, 0.55, 1.1), 0.25, 0.001
 STANDING, SLOW, WALK = 1.5, 2.5, 5.0                  # m/s. While we stand nothing is told: who walks by looks the same
 LOOKS = 2                                             # the pieces of these are averaged
 BEGIN, STAY = 2.5, 1.5                                # pieces to begin with and to go on
 COMES = 1.5                                           # columns a frame: to begin with he has to come along the glass, then he may stay beside us
 HOLD_S = 0.6
+SAME, AGAIN = 3, 3                                    # columns a frame he may have become faster or slower since he was last found, and how
+#                                                       many looks ago that may be: what a pattern looks like by chance does not come again
+RESTS_S, RESTS = 0.8, 0.5                             # what looks this much the same after so long lies on the glass or is mirrored in it: nobody
+#                                                       keeps beside us to the centimetre
 SILL_TAU, SILL_ON, SILL_OFF = 0.28, 0.6, 0.35         # how often he has reached down to the sill lately
 
 INFRARED = 2.6, 2.05                                  # the driver camera's own light: red and blue for one of green
@@ -117,15 +127,18 @@ def compare(before: np.ndarray, now: np.ndarray, box: tuple[int, int, int, int])
 
 class Window:
   """One side's. step() with every picture, then `beside` says whether somebody drives in the lane right beside us"""
-  def __init__(self, height: float = HEIGHT, learned=None, turn: int = 0):
-    """learned: what another drive has; turn: at which of TURNS pictures it looks"""
-    self.height = height
+  def __init__(self, height: float = HEIGHT, learned=None, turn: int = 0, side: int = 1):
+    """learned: what another drive has; turn: at which of TURNS pictures it looks; side: 1 left, -1 right"""
+    self.height, self.side = height, side
     shape = len(ROWS), len(COLUMNS)
-    self.moved, self.looked, self.still = (np.zeros(shape), np.zeros(shape), np.full(shape, 0.25)) if learned is None else np.array(learned, float)
+    self.moved, self.looked, self.still, ground = (np.zeros(shape), np.zeros(shape), np.full(shape, 0.25), np.full(shape, GROUND[0])) \
+      if learned is None else np.array(learned, float)
+    self.ground = np.clip(ground.mean(1), *GROUND[1:])          # for each of ROWS
     if self.moved.shape != shape:
       raise ValueError('Glass')
     self.glass = self._glass()
     self.background, self.past, self.count, self.since = np.zeros((HIGH, WIDE), np.float32), [], turn, 0.0
+    self.seen, self.went = deque(), (None, 0)                   # the pictures of the last RESTS_S; how fast he went, and looks since
     self.coming, self.along = [0] * LOOKS, [0] * LOOKS
     self.hold = self.sill = 0.0
     self.pieces, self.somebody, self.beside = [], False, False
@@ -135,19 +148,22 @@ class Window:
 
   @property
   def learned(self) -> np.ndarray:
-    """For each piece in how many looks something moved there, in how many there was anything, and how much of the time that never moves"""
-    return np.stack([self.moved, self.looked, self.still])
+    """For each piece in how many looks something moved there, in how many there was anything, how much of the time that never moves, and
+    how fast the ground streams by"""
+    return np.stack([self.moved, self.looked, self.still, np.broadcast_to(self.ground[:, None], self.moved.shape)])
 
   def forget(self, gone: float = np.inf):
     """The next picture does not follow the one before, but comes so many s after it: whoever was beside us then may have left"""
     self.past, self.pieces, self.coming, self.along = [], [], [0] * LOOKS, [0] * LOOKS
+    self.seen.clear()
+    self.went = None, 0
     self.hold -= gone
     if self.hold <= 0:
       self.hold = self.sill = 0.0
       self.somebody = self.beside = False
 
-  def step(self, light: np.ndarray, own: np.ndarray, speed: float, dt: float = 0.05) -> bool:
-    """light, own: from outside(), HIGH x WIDE; speed: ours in m/s"""
+  def step(self, light: np.ndarray, own: np.ndarray, speed: float, dt: float = 0.05, turn: float = 0.0) -> bool:
+    """light, own: from outside(), HIGH x WIDE; speed: ours in m/s; turn: how fast we turn to the left, rad/s"""
     lit = max(4.0, float(np.median(light)))
     inside = np.zeros((HIGH, WIDE), bool)
     if float(own.mean()) > 6.0:          # hands and faces before the glass are much brighter in it than what the glass sends back
@@ -161,6 +177,9 @@ class Window:
     now = np.where(inside, 0.0, detail - self.background * lit).astype(np.float32)
     self.background += (detail / lit - self.background) * min(1.0, dt / BACKGROUND_S)
     self.past = [*self.past[-4:], now]
+    self.seen.append((detail.astype(np.float32), dt))
+    while sum(d for _, d in self.seen) - self.seen[0][1] > RESTS_S:
+      self.seen.popleft()
     self.count += 1
     self.since += dt
     if self.count % TURNS:
@@ -168,12 +187,21 @@ class Window:
     back = 1 if speed > WALK else 2 if speed > SLOW else 4
     self.glass = self._glass()
     known = len(self.past) > back and speed >= STANDING
-    self.pieces = self._match(self.past[-1 - back], now, inside, speed * dt * back, speed) if known else []
+    self.pieces = self._match(self.past[-1 - back], now, inside, speed * dt * back, speed, turn * dt * back, back) if known else []
     self._decide(self.since)
     self.since = 0.0
     return self.beside
 
-  def _match(self, before, now, inside, went, speed):
+  def _rests(self, rows, columns):
+    """Which pieces look as they did RESTS_S ago"""
+    old, new = self.seen[0][0], self.seen[-1][0]
+    if sum(d for _, d in self.seen) < 0.8 * RESTS_S:
+      return np.ones((len(rows), len(columns)), bool)           # not known yet
+    at, count = np.ix_(rows, columns), CELL_H * CELL_W
+    a, b, aa, bb, ab = (sums(p, CELL_H)[at] for p in (old, new, old * old, new * new, old * new))
+    return ab - a * b / count >= RESTS * np.sqrt(np.maximum(aa - a * a / count, count * EVEN ** 2) * np.maximum(bb - b * b / count, count * EVEN ** 2))
+
+  def _match(self, before, now, inside, went, speed, turned, back):
     """[(row, column, columns to the rear)] of the pieces that are his"""
     whole, glass = self.count // TURNS % LEARN_EVERY == 0, self.glass
     if whole:
@@ -187,40 +215,60 @@ class Window:
     alike, contrast = compare(before, now, box)
     clear = sums(inside, CELL_H)[np.ix_(rows, columns)] <= CELL_W / 4
     shift, sure = GONE[alike.argmax(2)], alike.max(2)
-    road = (went / self.height * (rows + CELL_H / 2 - HORIZON) * 2)[:, None]       # columns the road there has gone to the rear
+    # as we turn everything goes round us, on the plane the more the farther along: only what is left of the way tells how it moves itself
+    round_us = np.rint(-self.side * turned * PX * (1 + (ALONG[0] + (columns + CELL_W / 2) / PX) ** 2)).astype(int)
+    slid = shift - round_us
+    level = (went / self.height * (rows + CELL_H / 2 - HORIZON) * 2)[:, None]      # columns the ground there would have gone to the rear
+    road = level * self.ground[part[0], None]                                      # and has gone
 
     def most(where):
       return np.where(where, alike, -1.0).max(2)
     seen = clear & (contrast >= SOME_CONTRAST)
     fast = speed > SLOW
+    streams = slid >= STREAMS * road
     times = np.where(glass, 1, LEARN_EVERY if whole else 0) * (seen & fast)
     if fast:
       self.still[part] += (((np.abs(shift) <= 1) & (sure > 0.5)) - self.still[part]) * np.minimum(1.0, times * self.since / STILL_S)
       self.looked[part] += times
-      self.moved[part] += times * ((road > 5) & (shift >= 0.8 * road) & (sure > 0.6))
+      self.moved[part] += times * ((road > 5) & streams & (sure > 0.6))
       if self.looked.max() > MOST:
         self.moved /= 2
         self.looked /= 2
     found = seen & glass & (contrast >= CONTRAST) & (sure >= ALIKE) & (sure - most(np.abs(GONE - shift[..., None]) > 6) >= CLEAR)
-    drives = found & (road >= 3) & (shift < SLOWER * road) & (sure - most(GONE >= 0.85 * road[..., None]) >= CLEAR)
+    if fast:                                                    # what is slower than the ground can be drives, or is on the glass
+      told = found & (level > 5) & (np.abs(shift) > 1) & (np.abs(shift) < REACH) & (slid > (GROUND[1] - 0.15) * level)
+      slow = (slid < road) & told
+      self.ground[part[0]] = np.clip(self.ground[part[0]] + GROUND_STEP * (GROUND_PART * told.sum(1) - slow.sum(1)), *GROUND[1:])
+    drives = found & (road >= 3) & (slid < SLOWER * road) & (sure - most(GONE - round_us[:, None] >= 0.85 * road[..., None]) >= CLEAR)
+    if drives.any():
+      drives &= ~(rests := self._rests(rows, columns))
     # he slides along as one piece: those that drive for certain say how fast, and what goes with them is his too
-    certain = shift[drives]
+    certain, (last, ago) = slid[drives], self.went
+    self.went = (last, ago + 1) if ago < AGAIN else (None, 0)
     if len(certain) < 2:
       return []
     together = (np.abs(certain[:, None] - certain) <= 2).sum(1)
     if together.max() < 2:
       return []
     his_shift = certain[together.argmax()]
-    his = found & (np.abs(shift - his_shift) <= 1 + drives)
+    his = found & ~rests & (np.abs(slid - his_shift) <= 1 + drives)
+    # he hides the road and what stands beside it: where that is seen to stream by, he is not
+    across = np.flatnonzero(his.any(0))
+    if (found & streams & (road >= 3))[:, across[0]:across[-1] + 1].sum() >= his.sum():
+      return []
+    self.went = his_shift / back, 1
+    if last is None or abs(self.went[0] - last) > SAME:
+      return []
     if abs(his_shift) > 1:                                      # there is glass wherever he is seen to go by, down to the end of it
-      self.moved[part] += times * ((np.abs(shift - his_shift) <= 1) & (np.abs(shift) > 1) & (contrast >= CONTRAST) & (sure >= ALIKE))
+      self.moved[part] += times * ((np.abs(slid - his_shift) <= 1) & (np.abs(shift) > 1) & (contrast >= CONTRAST) & (sure >= ALIKE))
     return [(int(rows[i]), int(columns[j]), int(shift[i, j])) for i, j in np.argwhere(his)]
 
   def _reaches(self) -> bool:
     """Whether he is seen down to the end of the glass. A column may not know yet how far that goes, so its neighbours are asked too"""
     lowest = np.pad(np.where(self.glass, ROWS[:, None], -1).max(0), 2, mode='edge')
     lowest = np.lib.stride_tricks.sliding_window_view(lowest, 5).max(1)
-    return any(row >= lowest[column // STEP_X] - STEP_Y for row, column, _ in self.pieces)
+    # farther down than the last row there may be glass as well. Then only that row shows no wheels of who is two lanes over
+    return any(row >= min(lowest[column // STEP_X] - STEP_Y, ROWS[-1]) + STEP_Y * (lowest[column // STEP_X] == ROWS[-1]) for row, column, _ in self.pieces)
 
   def _decide(self, dt):
     count = len(self.pieces)
@@ -250,15 +298,15 @@ class Windows:
         flat = np.clip(y, 0, tall // half - 1) * stride + np.clip(x, 0, width // half - 1)
         taps.append(flat.reshape(HIGH, fine, WIDE, fine).transpose(1, 3, 0, 2).reshape(-1, HIGH, WIDE).astype(np.intp))
       self.taps.append(taps)
-    self.sides = [Window(height, one, turn) for turn, one in enumerate(learned)]
+    self.sides = [Window(height, one, turn, side) for turn, (one, side) in enumerate(zip(learned, (1, -1), strict=True))]
     self.night = False
 
   def forget(self, gone: float = np.inf):
     for window in self.sides:
       window.forget(gone)
 
-  def step(self, y: np.ndarray, u: np.ndarray, v: np.ndarray, speed: float, dt: float = 0.05) -> tuple[bool, bool]:
-    """y, u, v: YUV 4:2:0 as bytes in a row. Returns whether there is somebody (on the left, on the right)"""
+  def step(self, y: np.ndarray, u: np.ndarray, v: np.ndarray, speed: float, dt: float = 0.05, turn: float = 0.0) -> tuple[bool, bool]:
+    """y, u, v: YUV 4:2:0 as bytes in a row; turn: how fast we turn to the left, rad/s. Returns whether there is somebody (on the left, on the right)"""
     seen = []
     for bright, colour in self.taps:
       luma, cb, cr = (plane.take(taps).sum(0, dtype=np.uint16).astype(np.float32) / len(taps) for plane, taps in ((y, bright), (u, colour), (v, colour)))
@@ -270,5 +318,5 @@ class Windows:
     self.night = red > (STILL_NIGHT if self.night else NIGHT) and min(float(np.median(one[1][:HORIZON + 20])) for one in seen) < NIGHT_LIGHT
     for window, (blue, green, red_) in zip(self.sides, seen, strict=True):
       light, own = outside(blue, green, red_) if self.night else (np.clip(green, 0, 255), np.zeros_like(green))
-      window.step(light, own, speed, dt)
+      window.step(light, own, speed, dt, turn)
     return self.sides[0].beside, self.sides[1].beside

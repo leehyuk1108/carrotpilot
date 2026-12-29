@@ -20,8 +20,9 @@ import time
 ADDRESS = '\0carrot-jetlink-sides'
 STREAM = 'driverEncodeData'
 STORE = Path('/var/lib/hl-cluster/windows.json')  # hl-cluster.service's
-# m/s, below 0 when it goes back; rad the road camera looks down; its height in m; what this computer's clock shows more than the comma's; when
-CAR = struct.Struct('<5d')
+# m/s, below 0 when it goes back; rad/s it turns to the left; rad the road camera looks down; its height in m; what this computer's clock shows
+# more than the comma's; when
+CAR = struct.Struct('<6d')
 TOLD = struct.Struct('<d2B')  # when the picture was taken, by the comma's clock; whether somebody is on the left, on the right
 FRESH = .5       # s that what is known of the car is true
 GAP = .12        # s from one picture to the next: more, and one was lost
@@ -38,7 +39,7 @@ class Sides:
     self.process, self.retry, self.wait, self.since, self.ending = None, 0., AGAIN, 0., []
     self._clear()  # of one that was killed
 
-  def car(self, speed, pitch, height, shift):
+  def car(self, speed, turn, pitch, height, shift):
     """What the car does, as often as it is heard."""
     now = time.monotonic()
     self.ending = [process for process in self.ending if process.poll() is None]
@@ -56,7 +57,7 @@ class Sides:
     try:
       if self.process.poll() is not None:
         raise OSError(f'ended with {self.process.returncode}')
-      os.write(self.process.stdin.fileno(), CAR.pack(speed, pitch, height, shift, now))  # so short a one is written as a whole or not
+      os.write(self.process.stdin.fileno(), CAR.pack(speed, turn, pitch, height, shift, now))  # so short a one is written as a whole or not
     except OSError as exc:  # also when it does not read them any more
       self._failed(exc)
 
@@ -118,10 +119,12 @@ class Glass:
   def of(self, size):
     """What windows.Windows takes: for the left and the right one"""
     import numpy as np
-    from openpilot.selfdrive.carrot.road_marks.windows import COLUMNS, ROWS
+    from openpilot.selfdrive.carrot.road_marks.windows import COLUMNS, GROUND, ROWS
     try:
       learned = np.array(self.kept['x'.join(map(str, size))], float)
-      if learned.shape != (2, 3, len(ROWS), len(COLUMNS)) or not (np.isfinite(learned).all() and (learned >= 0).all() and (learned[:, 2] <= 1).all()):
+      if learned.shape == (2, 3, len(ROWS), len(COLUMNS)):  # of before how fast the ground streams by was learned
+        learned = np.concatenate([learned, np.full((2, 1, len(ROWS), len(COLUMNS)), GROUND[0])], 1)
+      if learned.shape != (2, 4, len(ROWS), len(COLUMNS)) or not (np.isfinite(learned).all() and (learned >= 0).all() and (learned[:, 2] <= 1).all()):
         return None, None
       learned[:, :2] *= np.minimum(1, SURE / np.maximum(1, learned[:, 1].max((1, 2))))[:, None, None, None]
       return tuple(learned)
@@ -139,13 +142,13 @@ class Watch:
   """Pictures and what the car does in, who is beside us out"""
   def __init__(self, glass):
     self.glass, self.windows, self.key, self.last = glass, None, None, None
-    self.car = None, 0., 0., None, -math.inf
+    self.car = None, 0., 0., 0., None, -math.inf
 
   def picture(self, picture):
     """(left, right): nobody while it is not known how fast we are, or we go back. None: this one was there before"""
     from openpilot.selfdrive.carrot.road_marks.windows import FOCAL, Windows
-    speed, pitch, height, _shift, at = self.car
-    if speed is None or not abs(picture.taken - at) < FRESH or not (math.copysign(1, speed) > 0 and speed < 90 and abs(pitch) < .3):
+    speed, turn, pitch, height, _shift, at = self.car
+    if speed is None or not abs(picture.taken - at) < FRESH or not (math.copysign(1, speed) > 0 and speed < 90 and abs(turn) < 3 and abs(pitch) < .3):
       if self.windows is not None:
         self.windows.forget()
       self.last = None
@@ -164,7 +167,7 @@ class Watch:
       self.windows.forget(dt if dt > 0 else math.inf)
       dt = .05
     self.last = picture.t
-    return self.windows.step(*picture.planes, speed, dt)
+    return self.windows.step(*picture.planes, speed, dt, turn)
 
   def save(self):
     if self.windows is not None:
@@ -178,7 +181,7 @@ def serve(run):
   pictures, watch, temporary = deque(maxlen=4), Watch(Glass()), run / 'sides.tmp'
   heard, said, saved = b'', None, time.monotonic()
   (run / 'sides').unlink(missing_ok=True)
-  reader = hud_road.RoadReader(run / 'sides-ready', ADDRESS, plain=True, stream=STREAM, shift=lambda: watch.car[3])
+  reader = hud_road.RoadReader(run / 'sides-ready', ADDRESS, plain=True, stream=STREAM, shift=lambda: watch.car[4])
   reader.show = pictures.append
 
   def say(exc):

@@ -10,6 +10,7 @@ SPEED, DT = 14., .05
 SILL = W.HORIZON + 26        # the plane's row where the glass ends
 PATTERN = np.random.default_rng(3)
 ROAD = cv2.GaussianBlur(PATTERN.uniform(-1, 1, (40, 6000)).astype(np.float32), (9, 3), 0) * 90 + 90
+FIELD = cv2.GaussianBlur(np.random.default_rng(5).uniform(-1, 1, (1500, 1500)).astype(np.float32), (5, 5), 0) * 160 + 90
 SIDE = cv2.GaussianBlur(PATTERN.uniform(-1, 1, (W.HIGH, 900)).astype(np.float32), (9, 3), 0) * 130 + 120
 
 
@@ -121,6 +122,62 @@ def test_what_sticks_to_the_glass_is_no_car():
   for i in range(500):
     told.append(window.step(plane(i * DT) * (dirt == 0) + dirt, np.zeros((W.HIGH, W.WIDE)), SPEED, DT))
   assert not np.any(told)
+
+
+def test_who_keeps_beside_us_to_the_centimetre_is_mirrored_in_the_glass(learned):
+  window, told = W.Window(learned=learned), []
+  for i in range(120):
+    light = plane(i * DT)
+    light[W.HORIZON - 25:SILL] = plane(min(i, 30) * DT, car=(.1, .25, SILL, .7))[W.HORIZON - 25:SILL]  # he comes, and then nothing moves
+    told.append(window.step(light, np.zeros_like(light), SPEED, DT))
+  assert any(told[20:40]) and not any(told[70:])
+
+
+def test_what_looks_like_a_car_by_chance_goes_now_fast_now_slowly(learned):
+  window, told, gone = W.Window(learned=learned), [], 0.
+  for i in range(80):
+    gone += (2 if i // 2 % 2 else 10) / W.PX                  # columns to the next picture
+    light = plane(i * DT, car=(gone % .6, 0., SILL, .8))
+    told.append(window.step(light, np.zeros_like(light), SPEED, DT))
+  assert not any(told)
+
+
+def turning(t, speed, turn):
+  """The ground on our left while we turn to the left, 8 cm for each of FIELD's pixels"""
+  row, column = np.mgrid[W.HORIZON + 1:W.HIGH, 0:W.WIDE].astype(np.float32)
+  left = W.HEIGHT / ((row - W.HORIZON) / W.PX * 2)
+  ahead, angle = -(W.ALONG[0] + column / W.PX) * left, turn * t
+  x = speed / turn * np.sin(angle) + ahead * np.cos(angle) - left * np.sin(angle)
+  y = speed / turn * (1 - np.cos(angle)) + ahead * np.sin(angle) + left * np.cos(angle)
+  out = np.full((W.HIGH, W.WIDE), 150., np.float32)
+  out[W.HORIZON + 1:] = cv2.remap(FIELD, (x / .08).astype(np.float32), (y / .08).astype(np.float32), cv2.INTER_LINEAR, borderMode=cv2.BORDER_WRAP)
+  out[SILL:] = 20.
+  return out
+
+
+def test_as_we_turn_the_ground_goes_round_us(learned):
+  told = {}
+  for known in (0., .4):
+    window = W.Window(learned=learned, side=1)
+    told[known] = [window.step(light := turning(i * DT, 6., .4), np.zeros_like(light), 6., DT, known) for i in range(100)]
+  assert not any(told[.4])
+
+
+def test_the_ground_streams_by_slower_when_the_camera_is_higher_up(learned):
+  glass = np.array(learned)
+  glass[3:] = W.GROUND[0]
+  window = W.Window(learned=glass)
+  told = [window.step(light := plane(i * DT, .62 * SPEED), np.zeros_like(light), SPEED, DT) for i in range(400)]
+  assert not any(told)
+  assert window.learned[3][1:].max() < .65 and learned[3][1:].min() > .85  # but for the first row, where hardly anything can be told
+
+
+@pytest.mark.parametrize('bottom, beside', [(W.HIGH - 5, False), (W.HIGH, True)])
+def test_where_the_glass_goes_on_below_the_picture_he_has_to_fill_it(bottom, beside):
+  window = W.Window()
+  look(window, 12, sill=W.HIGH)
+  assert window.glass[-1].mean() > .8
+  assert look(window, 3, car=(.1, .25, bottom, .7), sill=W.HIGH).any() == beside
 
 
 def test_a_hand_before_the_glass_is_left_out(learned):

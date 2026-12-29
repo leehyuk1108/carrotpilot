@@ -1,5 +1,6 @@
 """The program that looks through our windows, and what hud_marks.py and the link have to do with it."""
 from io import BytesIO
+import json
 import os
 from pathlib import Path
 import shutil
@@ -32,30 +33,30 @@ def picture(t, taken=None, size=SIZE):
 def test_a_picture_is_looked_at_only_when_it_is_known_how_fast_we_are(tmp_path, monkeypatch):
   watch, steps = S.Watch(S.Glass(tmp_path / 'windows.json')), []
   assert watch.picture(picture(1.)) == (False, False)
-  monkeypatch.setattr(W.Windows, 'step', lambda self, y, u, v, speed, dt: steps.append((speed, round(dt, 3))) or (True, False))
-  watch.car = 20., .02, 1.3, 0., time.monotonic()
+  monkeypatch.setattr(W.Windows, 'step', lambda self, y, u, v, speed, dt, turn: steps.append((speed, round(dt, 3), turn)) or (True, False))
+  watch.car = 20., .1, .02, 1.3, 0., time.monotonic()
   assert watch.picture(picture(1.)) == (True, False)
   assert watch.picture(picture(1.05)) == (True, False)
   assert watch.picture(picture(1.05)) is None                 # the same one again
   forgot = []
   monkeypatch.setattr(W.Windows, 'forget', lambda self, gone=None: forgot.append(gone))
   assert watch.picture(picture(1.3)) and forgot == [pytest.approx(.25)]        # some were lost
-  assert steps == [(20., .05), (20., .05), (20., .05)]
-  watch.car = 20., .02, 1.3, 0., time.monotonic() - 1
+  assert steps == [(20., .05, .1)] * 3
+  watch.car = 20., .1, .02, 1.3, 0., time.monotonic() - 1
   assert watch.picture(picture(1.35)) == (False, False)       # and it is not known any more
   assert forgot[1:] == [None]                                 # and nobody is beside us then
   for speed in (float('nan'), -2., -0.):                           # when we go back the road streams the other way, as a car would
-    watch.car = speed, .02, 1.3, 0., time.monotonic()
+    watch.car = speed, .1, .02, 1.3, 0., time.monotonic()
     assert watch.picture(picture(1.4)) == (False, False)      # and what was told before does not stay
   with pytest.raises(ValueError):
-    watch.car = 20., .02, 1.3, 0., time.monotonic()
+    watch.car = 20., .1, .02, 1.3, 0., time.monotonic()
     watch.picture(picture(1.45, size=(640, 480)))
 
 
 def test_what_was_learned_is_there_on_the_next_drive_and_a_broken_file_is_none(tmp_path):
   path = tmp_path / 'windows.json'
   watch = S.Watch(S.Glass(path))
-  watch.car = 20., 0., 1.3, 0., time.monotonic()
+  watch.car = 20., 0., 0., 1.3, 0., time.monotonic()
   watch.picture(picture(1.))
   watch.windows.sides[0].moved[2, 3:9], watch.windows.sides[0].looked[2, 3:9] = 1600., 4000.
   watch.windows.sides[1].still[1, 1] = .9
@@ -64,6 +65,11 @@ def test_what_was_learned_is_there_on_the_next_drive_and_a_broken_file_is_none(t
   assert left[1].max() == S.SURE and left[0].max() == 400. and (left[0] > 0).sum() == 6 and right[2, 1, 1] == pytest.approx(.9)
   assert W.Window(learned=left).glass[2, 3:9].all()
   assert S.Glass(path).of((1928, 1208)) == (None, None)       # another camera, another window
+  kept = json.loads(path.read_text())
+  kept['1344x760'] = [side[:3] for side in kept['1344x760']]  # of before it was learned how fast the ground streams by
+  path.write_text(json.dumps(kept))
+  again = S.Glass(path).of(SIZE)[0]
+  assert (again[:3] == left[:3]).all() and (again[3] == W.GROUND[0]).all()
   for broken in ('', '[]', '{"1344x760": 3}', '{"1344x760": [[NaN]]}'):
     path.write_text(broken)
     assert S.Glass(path).of(SIZE) == (None, None)
@@ -71,14 +77,14 @@ def test_what_was_learned_is_there_on_the_next_drive_and_a_broken_file_is_none(t
 
 def test_when_the_camera_is_turned_the_glass_stays_known(tmp_path):
   watch = S.Watch(S.Glass(tmp_path / 'windows.json'))
-  watch.car = 20., 0., 1.3, 0., time.monotonic()
+  watch.car = 20., 0., 0., 1.3, 0., time.monotonic()
   watch.picture(picture(1.))
   first = watch.windows
   first.sides[0].moved[2, 3:9] = 50.
-  watch.car = 20., .001, 1.3, 0., time.monotonic()
+  watch.car = 20., 0., .001, 1.3, 0., time.monotonic()
   watch.picture(picture(1.05))
   assert watch.windows is first
-  watch.car = 20., .02, 1.3, 0., time.monotonic()
+  watch.car = 20., 0., .02, 1.3, 0., time.monotonic()
   watch.picture(picture(1.1))
   assert watch.windows is not first and watch.windows.sides[0].moved[2, 3] == 50.
 
@@ -112,7 +118,7 @@ def test_the_program_runs_answers_and_ends_with_the_one_that_has_started_it(tmp_
   sides = S.Sides(tmp_path)
   try:
     def ready():
-      sides.car(20., 0., 1.3, 0.)
+      sides.car(20., 0., 0., 1.3, 0.)
       return sides.ready or sides.process is None
     assert until(ready) and sides.ready
     assert sides.found() is None
@@ -120,7 +126,7 @@ def test_the_program_runs_answers_and_ends_with_the_one_that_has_started_it(tmp_
     forward.sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1 << 20)
     times = []
     for n, packet in enumerate(packets):
-      sides.car(20., 0., 1.3, 0.)
+      sides.car(20., 0., 0., 1.3, 0.)
       event = log.Event.new_message()
       road, data = event.init(S.STREAM), bytes(packet)
       now = time.monotonic_ns()
@@ -163,12 +169,12 @@ def test_nothing_of_one_that_was_killed_counts(tmp_path):
 def test_one_that_fails_is_left_alone_for_a_while(tmp_path, monkeypatch, capfd):
   monkeypatch.setattr(S, '__file__', str(tmp_path / 'none.py'))
   sides = S.Sides(tmp_path)
-  sides.car(1., 0., 1.3, 0.)
+  sides.car(1., 0., 0., 1.3, 0.)
   first = sides.process
   first.wait()
-  sides.car(1., 0., 1.3, 0.)
+  sides.car(1., 0., 0., 1.3, 0.)
   assert sides.process is None and sides.retry > time.monotonic() + S.AGAIN / 2 and sides.wait == 2 * S.AGAIN
-  sides.car(1., 0., 1.3, 0.)
+  sides.car(1., 0., 0., 1.3, 0.)
   assert sides.process is None and 'ended with' in capfd.readouterr().err
 
 
@@ -178,7 +184,7 @@ def test_one_that_does_not_listen_is_ended(tmp_path, monkeypatch):
   monkeypatch.setattr(S, '__file__', str(program))
   sides = S.Sides(tmp_path)
   for _ in range(5000):
-    sides.car(1., 0., 1.3, 0.)
+    sides.car(1., 0., 0., 1.3, 0.)
     if sides.process is None:
       break
   assert sides.process is None and until(lambda: sides.ending[0].poll() is not None, 5)
@@ -296,6 +302,9 @@ def test_the_message_says_who_is_beside_us():
   import hud_marks
   finder = hud_marks.Finder.__new__(hud_marks.Finder)
   finder.stood, finder.wheels, finder.angles, finder.height = time.monotonic(), [(1., -3.)], (0., .02, 0.), 1.3
-  assert finder.drives() == (-3., .02, 1.3)                   # and which way
+  finder.way, finder.marks = [(1., 3., .1), (1.05, 3., .2)], SimpleNamespace(turn=.3)
+  assert finder.drives() == (-3., .2, .02, 1.3)               # and which way, and how fast we turn
+  finder.way = []
+  assert finder.drives() == (-3., .3, .02, 1.3)
   finder.angles = None
   assert finder.drives() is None
