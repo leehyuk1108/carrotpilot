@@ -157,6 +157,21 @@ def test_turn_candidates_use_their_own_final_targets_and_setting_gate(monkeypatc
     assert candidates == {}
 
 
+@pytest.mark.parametrize('hipass', [0, 1])
+def test_hi_pass_leaves_out_the_toll_gate_slowdown_and_nothing_else(monkeypatch, hipass):
+  serv, sm, pm, sent = make_serv(monkeypatch, AutoTurnControl=2, UseHiPass=hipass)
+  serv.nRoadLimitSpeed = 50
+  kinds = {info: serv.update_auto_turn(90., sm, info, 60., True) for info in range(1, 9)}
+  toll, _type, toll_speed, _dist = kinds.pop(6)
+  assert _type == 'straight' and toll_speed == (0 if hipass else 50) and (toll == 250) == bool(hipass)
+  assert all(desired < 250 for desired, *_ in kinds.values())    # forks, turns, roundabouts and the arrival still slow down
+  external_event(serv)
+  serv.xSpdDist = 0
+  serv.xTurnInfo, serv.xDistToTurn = 6, 60
+  result = publish(serv, sm, pm, sent)
+  assert ('atc' in {c.source for c in result.decelerationCandidates}) == (not hipass)
+
+
 def test_road_and_curve_sentinels_are_hidden_but_real_road_limit_is_published(monkeypatch):
   serv, sm, pm, sent = make_serv(monkeypatch, AutoRoadSpeedLimitOffset=10, TurnSpeedControlMode=2)
   assert not list(publish(serv, sm, pm, sent).decelerationCandidates)

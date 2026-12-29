@@ -375,7 +375,8 @@
                 "AutoTurnControl",
                 "AutoTurnControlSpeedTurn",
                 "AutoTurnControlTurnEnd",
-                "AutoTurnMapChange"
+                "AutoTurnMapChange",
+                "UseHiPass"
               ]
             }
           ]
@@ -3583,6 +3584,23 @@
           "zh": "当前版本没有任何地方接收此信号，画面不会切换。"
         }
       ]
+    },
+    {
+      "group": "조향일반",
+      "name": "UseHiPass",
+      "title": "ATC: 하이패스 사용(0)",
+      "descr": "하이패스로 톨게이트를 지날 때, 내비 안내에 맞춘 자동 감속(ATC 모드 2·3)을 하지 않게 합니다.\n끔: 톨게이트 앞에서 도로 제한속도까지 줄입니다.\n켬: 톨게이트 때문에 줄이지 않습니다. 과속 카메라·앞차·커브 감속과 갈림길·회전 감속은 그대로입니다.\n하이패스 차로에도 제한속도가 있으니 속도는 직접 확인하세요.",
+      "egroup": "LATSET",
+      "etitle": "ATC: Use Hi-Pass(0)",
+      "edescr": "For passing toll gates with Hi-Pass: leaves out the slowdown that Auto Turn Control (ATC modes 2 and 3) does for a toll gate in the navigation guidance.\nOff: slows to the road speed limit before a toll gate.\nOn: does not slow down for a toll gate. Slowing for speed cameras, the car ahead, curves, forks and turns stays the same.\nHi-Pass lanes have a speed limit too, so watch your speed.",
+      "cgroup": "转向设置",
+      "ctitle": "ATC: 使用 ETC(0)",
+      "cdescr": "用 ETC 通过收费站时，不执行自动转向(ATC 模式 2、3)按导航提示对收费站的减速。\n关闭: 在收费站前减速到道路限速。\n开启: 不因收费站减速。测速摄像头、前车、弯道、岔路和转弯的减速保持不变。\nETC 车道也有限速，请自行注意车速。",
+      "min": 0,
+      "max": 1,
+      "default": 0,
+      "unit": 1,
+      "control": "toggle"
     },
     {
       "group": "버튼설정",
