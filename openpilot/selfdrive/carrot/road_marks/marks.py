@@ -9,7 +9,7 @@ from pathlib import Path
 
 import numpy as np
 
-from openpilot.selfdrive.carrot.road_marks import calm, posts, road, tidy
+from openpilot.selfdrive.carrot.road_marks import calm, colors, dashes, posts, road, tidy
 from openpilot.selfdrive.carrot.road_marks.shapes import CELL as FINE, COLS, ROWS, Finder
 
 CELL, X0, X1, SIDE = .1, 7., 43., 10.
@@ -65,12 +65,17 @@ class LaneLine:
     self.y, self.full, self.age, self.on = y, None, 0, None
     self.color, self.double, self.sides, self.close, self.tint, self.waits = np.zeros(2), 0., np.ones(2), 0, 0., 0
     self.where = 0.                               # how far the car had come when it was last looked at closely
+    self.black, self.mate, self.met = 0., 0., None          # along(): white and black dashes in turn; how sure a broken line beside it is, and
+    self.stood = -1e3                             # on which side and how far off that is; how far the car had come then
     self.shown, self.other, self.since = {}, {}, {}
+    self.dashes = dashes.Dashes()
 
   def forget(self):
     """what it looked like"""
+    self.dashes.forget()
     self.full, self.age, self.color, self.double, self.sides, self.close, self.tint = None, 0, np.zeros(2), 0., np.ones(2), 0, 0.
     self.shown, self.other, self.since = {}, {}, {}
+    self.black, self.mate, self.met, self.stood = 0., 0., None, -1e3
 
   def hold(self, what, value, now):
     """what is shown: another value only once it has been told for a while"""
@@ -88,7 +93,7 @@ class RoadMarks:
   def __init__(self, lib):
     self.lib, self.core, self.finder, self.posts = lib, None, Finder(), posts.Posts(lib)
     self.road = road.Road(lib)
-    self.tidy, self.calm = tidy.Tidy(), calm.Calm()
+    self.tidy, self.calm, self.colors = tidy.Tidy(), calm.Calm(), colors.Colors()
     self.rows, self.cols = round((X1 - X0) / CELL), round(2 * SIDE / CELL)
     self.pose = np.zeros(3)
     self.time, self.speed, self.turn = None, 0., 0.
@@ -113,6 +118,7 @@ class RoadMarks:
     self.core = self.lib.rm_new(self.rows, self.cols, CELL, X0, SIDE)
     self.things, self.lines, self.looks = [], [], 0
     self.posts.posts = []
+    self.colors.reset()
     self.road.reset()
     self.tidy.reset()
     self.tidy.crossroads.reset()                        # their places were in the world of before
@@ -205,6 +211,7 @@ class RoadMarks:
     self.looks += 1
     self.lanes(x, lines, probs, picture, uv_offset)
     self.posts.see(picture, uv_offset, self.stride, self.uv_stride, self, x, lines, probs, edges, stds, cars)
+    self.colors.see(self, picture, uv_offset, x, lines, probs, cars)
     own = [(line.full, line.close > 3 and line.color[0] > .5, line.close < 4 or line.tint > .08) for line in self.lines]
     standing = [tuple(self.ahead(b.p)) for b in self.posts.posts if b.alpha > 0]
     moved = min(abs(way), 10.)
@@ -280,12 +287,50 @@ class RoadMarks:
       line.full = full if line.full is None else line.full + f * (full - line.full)
       line.waits += 1
     self.lines = found
+    for n in (1, 2):                      # the lines of our own lane: is it certain that they are dashed? By day only of a worn one
+      if found[n].on is not None and found[n].prob > .4 and (self.light < colors.DAY or (found[n].full or 0.) < .15):
+        found[n].dashes.look(self.gone, self.even(x, lines[n]))
     # one of them a look, the one that waits longest
     todo = [n for n, line in enumerate(found) if line.prob > .4 and line.on is not None and line.waits]
     if todo:
       n = max(todo, key=lambda n: (found[n].close < 4) * 2 * (n in (1, 2)) + found[n].waits)
       found[n].waits = 0
       self.close_up(found[n], x, lines[n], picture, uv_offset)
+    own = [line for line in found[1:3] if line.prob > .4]      # and one of our lane's two all along
+    if own and self.light > 25:                               # in the dark a wet road has streaks of all kinds
+      line = min(own, key=lambda line: line.stood)
+      self.follow_along(line, x, lines[found.index(line)], picture)
+
+  def even(self, x, y):
+    at = np.arange(dashes.FROM, dashes.TO, dashes.STEP)
+    way = np.interp(at, x, y)
+    way[at < 0] += at[at < 0] * (np.interp(6., x, y) - np.interp(0., x, y)) / 6
+    slope = np.gradient(way, dashes.STEP)
+    n = 1 / np.sqrt(1 + slope * slope)
+    got = self.read(self.world(at[:, None] - slope[:, None] * n[:, None] * dashes.ACROSS, way[:, None] + n[:, None] * dashes.ACROSS))
+    got = got.reshape(len(at), len(dashes.ACROSS), 4)
+    paint = got[..., 0]
+    top, wide = paint.max(1), (paint > .5 * np.maximum(paint.max(1), .3)[:, None]).sum(1) * .08
+    return dashes.even(np.where(wide < .62, top, 0.), dashes.ACROSS[paint.argmax(1)], got[..., 3].mean(1) > .5)
+
+  def follow_along(self, line, x, y, picture):
+    """what along() says of it, from several looks at several places"""
+    got = self.along(x, y, picture)
+    if got is None:
+      return
+    new, line.stood = min(abs(self.gone - line.stood) / 2., 1.), self.gone
+    black, side, _, off = got
+    line.black += .35 * new * (black - line.black)
+    if side and line.color[0] < .5:       # beside a yellow line there is a gutter or a second yellow one
+      if line.met is not None and line.met[0] == side and abs(line.met[1] - off) < .12:
+        line.met = side, line.met[1] + .3 * (off - line.met[1])
+        line.mate = min(line.mate + new, 5.)
+      else:
+        line.mate -= new
+        if line.mate <= 0:
+          line.met, line.mate = (side, off), new
+    else:
+      line.mate = max(line.mate - .5 * new, 0.)
 
   def close_up(self, line, x, y, picture, uv_offset):
     """the line's pixels nearby, 2 cm apart: its color, one stripe or two and which of them is broken"""
@@ -667,7 +712,9 @@ class RoadMarks:
   def message(self):
     """the drawing as plain values, as of the last move()"""
     told = self.calm(dict(self.tidy.tell(self)), self, tidy.ALONG)
-    return dict(told, laneCount=self.road.count, laneIndex=self.road.index, speed=self.speed * self.scale, yawRate=self.turn)
+    guides, (left, right) = self.colors.tell(self.time or 0., told['laneWidth'])
+    return dict(told, laneCount=self.road.count, laneIndex=self.road.index, speed=self.speed * self.scale, yawRate=self.turn,
+                guides=guides, leftPosts=left, rightPosts=right)
 
   def twins(self, picture, uv_offset):
     """One yellow line of the road a look: is it two? From farther off than close_up(), also those of the lanes beyond, and where one of the two is worn"""
@@ -744,19 +791,96 @@ class RoadMarks:
         return 1.
     return 0.
 
+  def along(self, x, y, picture):
+    """The line there, 14 m of it, row by row. (black, side, painted, off): black: white dashes and black ones in turn, as on concrete, which
+    makes no solid line of it. side: beside a solid line a broken one, 1 to the left of it, -1 to the right, 0 none; so much of that is
+    painted, and so far off it is. None: too little is seen. close_up() goes by what most of the rows have, and dashes are in fewer."""
+    ahead, across = np.arange(8.2, 22.2, .25), np.arange(-1., 1.01, .02)
+    way = np.interp(ahead, x, y)
+    slope = np.gradient(way, .25)
+    m, px, py = self.view, ahead[:, None] - slope[:, None] * across, way[:, None] + across
+    u, v, w = (m[i, 0] * px + m[i, 1] * py + m[i, 3] for i in range(3))
+    u, v = (u / w).astype(int), (v / w).astype(int)
+    good = ((u > 2) & (u < self.limits[0] - 3) & (v > 2) & (v < self.limits[1])).all(1)
+    if good.sum() < 30:
+      return None
+    light = picture[v[good] * self.stride + u[good]].astype(np.float32) - 16
+    light = np.clip((light - np.median(light, 1)[:, None]) / (self.light + 7), -1, 1)
+    light[:, 1:-1] = (light[:, :-2] + light[:, 1:-1] + light[:, 2:]) / 3
+    rows, n = np.arange(len(light)), len(across)
+
+    def fitted(of, far):              # each row moved by up to 20 cm, so that what the rows have in common is one straight line
+      windows, shift = np.lib.stride_tricks.sliding_window_view(np.pad(of, ((0, 0), (10, 10))), n, 1), np.full(len(rows), 10)
+      for _ in range(4):
+        mean = windows[rows, shift].mean(0)
+        mean[:n // 2 - far] = mean[n // 2 + far + 1:] = 0
+        main = int(mean.argmax())
+        box = slice(max(main - 8, 0), main + 9)
+        shift = (windows[:, :, box] @ (mean[box] - mean[box].mean())).argmax(1)
+      return np.lib.stride_tricks.sliding_window_view(np.pad(light, ((0, 0), (10, 10))), n, 1)[rows, shift], main
+
+    def dashes(fit, k, level):        # where there is some of it: from row to row
+      on = closed(closed(fit[:, k - 2:k + 3].mean(1) > level, 3, True), 3, False)
+      return on, np.flatnonzero(np.diff(np.concatenate([[0], on.astype(int), [0]]))).reshape(-1, 2)
+
+    def narrow(profile, k, level):
+      a = b = k
+      while a > 0 and profile[a - 1] > level:
+        a -= 1
+      while b < n - 1 and profile[b + 1] > level:
+        b += 1
+      return 2 < b - a < 20
+
+    fit, main = fitted(np.abs(light), 15)
+    dark = -np.percentile(fit, 25, axis=0)
+    k = max(range(max(main - 8, 3), min(main + 9, n - 3)), key=lambda k: dark[k])
+    if dark[k] > .12 and narrow(dark, k, .5 * dark[k]):
+      on, ends = dashes(-fit, k, .5 * dark[k])
+      ground = fit[:, [q for q in (*range(k - 17, k - 9), *range(k + 10, k + 18)) if 0 <= q < n]].mean(1)
+      white = fit[:, max(k - 6, 0):k + 7].max(1) > ground + .1                # what is not black is white, not the bare road
+      if .15 < on.mean() < .85 and np.diff(ends, axis=1).max() >= 5 and len(ends) <= 3 and white[~on].mean() > .6:
+        return True, 0, 0., 0.
+    fit, main = fitted(np.maximum(light, 0), 32)
+    usual = np.median(fit, 0)
+    main = max(range(max(main - 3, 3), min(main + 4, n - 3)), key=lambda k: usual[k])
+    top = float(usual[main])
+    if top < .12 or not narrow(usual, main, .5 * top) or dashes(fit, main, .4 * top)[0].mean() < .85:
+      return False, 0, 0., 0.
+    high, best = np.percentile(fit, 80, axis=0), (0, 0., 0.)
+    for sign in (-1, 1):
+      band = [k for k in main + sign * np.arange(8, 38) if 5 <= k < n - 5 and high[k] > max(.4 * top, .1) and high[k] >= .98 * high[k - 5:k + 6].max()]
+      if not band:
+        continue
+      k = max(band, key=lambda k: high[k])
+      between, beyond = high[min(main, k):max(main, k) + 1].min(), high[np.clip(k + sign * np.arange(10, 16), 0, n - 1)].max()
+      if max(between, beyond) > .6 * high[k] or not narrow(high, k, .6 * high[k]):      # the edge of something, or all of it bright
+        continue
+      on, ends = dashes(fit, k, .5 * high[k])
+      if len(ends) and .1 < on.mean() < .8 and np.diff(ends, axis=1).max() >= 4 and len(ends) <= 4 and on.mean() > best[1]:
+        best = sign, float(on.mean()), float(across[k] - across[main])
+    return False, *best
+
   def lane(self, line):
     """what kind of line it is, and its color"""
-    if line.on is None or line.full is None or line.age < 4 or line.full < .10:
+    if line.on is None or line.full is None or line.age < 4 or line.full < .10 and not line.dashes.sure(self.gone):
       return None
     was, now = line.shown.get('style'), self.time or 0.
     solid = line.full > (.7 if was is None else .78 if was == 'dashed' else .62)      # dashes smear into .6 and more at speed
     solid |= line.double > .7 and line.close > 2 and line.sides.max() > .7     # from afar the two of a double line hide each other
+    if line.black > (.3 if was == 'dashed' else .6):
+      solid = False
     color = line.shown.get('color', 'white')
     color = line.hold('color', COLORS[1 + int(line.color.argmax())] if line.color.max() > (.45 if color == 'white' else .3) else 'white', now)
     style = 'solid' if solid else 'dashed'
-    if solid and line.double > (.6 if was == 'solid' else .4 if was in PAIRS else .5):
+    if color == 'white' and line.mate > (1. if was in PAIRS else 2.4):
+      style = 'dashedSolid' if line.met[0] > 0 else 'solidDashed'
+    elif solid and line.double > (.6 if was == 'solid' else .4 if was in PAIRS else .5):
       style = 'solidDashed' if line.sides[1] < .7 < line.sides[0] else 'dashedSolid' if line.sides[0] < .7 < line.sides[1] else 'doubleSolid'
     return line.hold('style', style, now), color
+
+  def sure(self, line, style):
+    """whether it is what it looks like. In the dark pieces of a solid line show between snow and slush, and streaks side by side"""
+    return style in ('solid', 'doubleSolid') or self.light >= colors.DAY or style == 'dashed' and line.dashes.sure(self.gone)
 
 
 def in_step(across):

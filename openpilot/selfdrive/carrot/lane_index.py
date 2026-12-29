@@ -44,6 +44,7 @@ NAVI_MIN_M = 100           # closer, the turn pockets open and the car may be in
 PROVIDER_NAVER = 'naver'
 POCKET_SHIFT = 12          # Naver etcInfo: lane type bits | pocket << 12 (0 none, 1 left, 2 right, ...)
 POCKET_LEFT, POCKET_RIGHT = 1, 2
+COLOR_SHIFT = 16           # ... | bits of the colored guide line along that lane << 16 (1 pink, 2 green, 4 yellow green, 8 yellow, 16 blue, 32 hipass)
 INT32 = (-2**31, 2**31 - 1)
 
 
@@ -60,6 +61,7 @@ class NaviLane:
   turn_info: tuple = ()
   etc_info: tuple = ()
   provider: str = ''                # 'naver' from the Naver Map export; TMAP lane4 sends none
+  guide_color: int = 0              # TMAP: the colored guide line of the route there (1 pink, 2 green, ...), 0 none or not sent
 
 
 @dataclass(frozen=True)
@@ -112,7 +114,8 @@ def parse_navi_lane(value) -> NaviLane | None:
                   -1 if turn_code is None else turn_code, -1 if road_category is None else road_category,
                   value.get('visible') is True, value.get('lanePlay') is True,
                   _int_list(value.get('available'), count), _int_list(value.get('turnInfo'), count),
-                  _int_list(value.get('etcInfo'), count), _provider(value.get('provider')))
+                  _int_list(value.get('etcInfo'), count), _provider(value.get('provider')),
+                  _int(value.get('guideColor'), 0, 100) or 0)
 
 
 def through_lanes(lane: NaviLane) -> int:
@@ -244,6 +247,7 @@ def _fill_navi_lane(builder, lane: NaviLane) -> None:
   builder.turnInfo = list(lane.turn_info)
   builder.etcInfo = list(lane.etc_info)
   builder.provider = lane.provider
+  builder.guideColor = lane.guide_color
 
 
 def fill_lane_estimate(builder, estimate: LaneEstimate | None) -> None:

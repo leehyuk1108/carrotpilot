@@ -81,7 +81,8 @@ struct CarrotMan @0x81c2f05a394cf4af {
 	speedCameraKph @53 : Float32;
 	speedCameraSource @54 : Text;
 
-	# Log-only current-lane estimate (selfdrive/carrot/lane_index.py); never an input to control. 0 means unknown.
+	# Current-lane estimate (selfdrive/carrot/lane_index.py), for logs; of control only AutoTurnControl 4 looks at laneFromLeft and at
+	# the lane guidance it is made from (selfdrive/carrot/atc_highway.py). 0 means unknown.
 	struct LaneEstimate {
 		laneFromLeft @0 : Int8;      # 1 = leftmost lane (3 s vote)
 		laneFromRight @1 : Int8;     # 1 = rightmost lane
@@ -113,6 +114,7 @@ struct CarrotMan @0x81c2f05a394cf4af {
 		etcInfo @9 : List(Int32);
 		hasCurrentLane @10 : Bool;
 		provider @11 : Text;         # 'naver' from the Naver Map export; '' when not sent (TMAP lane4 sends none)
+		guideColor @12 : Int8;       # TMAP: the route's colored guide line there: 0 none, 1 pink, 2 green, 3 blue, 4 yellow, 5 light green, ... (Naver: etcInfo >> 16)
 	}
 
 	# Display-only observations; never inputs to speed control.
@@ -325,7 +327,9 @@ struct CustomReserved9 @0xa1680744031fdb2d {
 
 struct RoadMarks @0xcb9fd56c7057593a {
   # The road as a tidy drawing, made on the Jetson from the road camera's recording (tools/jetlink/hud_marks.py): parallel lanes
-  # of one width, and what is painted or stands on the road set straight into them. Drawing only: no control code reads it.
+  # of one width, and what is painted or stands on the road set straight into them. For drawing. For control AutoTurnControl 4 alone
+  # reads lines, laneCount, laneIndex, posts, guides and beside (selfdrive/carrot/road_view.py): where the car is, which line it may cross,
+  # and to hold a lane change back.
   # Positions are in modelV2's frame (metres; x forward from the camera, y to the right) at timestampEof.
   frameId @0 :UInt32;
   timestampEof @1 :UInt64;
@@ -354,6 +358,18 @@ struct RoadMarks @0xcb9fd56c7057593a {
   leftBeside @24 :Bool;              # (tools/jetlink/hud_sides.py): when that one was taken, 0: it is not known
   rightBeside @25 :Bool;
   driverCamera @26 :Bool;            # the Jetson takes the driver camera's pictures (cluster_link.py sends them only then)
+  guides @27 :List(Guide);           # the colored bands along the middle of a lane that lead to an exit or fork
+  leftPosts @28 :Bool;               # orange posts stand along our lane's left line farther ahead (up to 60 m), before each one of them
+  rightPosts @29 :Bool;              # can be told (posts); by day
+
+  struct Guide {
+    id @0 :UInt32;           # stays the same while it is followed
+    color @1 :GuideColor;
+    y @2 :Float32;           # metres to the right of the middle of our lane
+    lane @3 :Int8;           # it is painted in: 0 ours, 1 the next one to the right, -1 to the left
+    alpha @4 :Float32;       # 0..1, fades in and out
+  }
+  enum GuideColor { pink @0; green @1; }
 
   struct Other {
     id @0 :UInt32;           # stays the same while he is followed
@@ -382,6 +398,9 @@ struct RoadMarks @0xcb9fd56c7057593a {
     end @6 :Float32;         # up to there, as far as a lane begins or ends; both 0: all along
     bends @7 :List(Float32); # x0, x1, y0, y1, ...: up to x0 it runs y0 metres to the right of its place, from x1 on y1, and straight over
                              # in between, as where a lane opens beside it; the next four go on from there. Empty: always in its place
+    seen @8 :Bool;           # its paint was seen within the last second: style and color are not assumed. In the dark, of a
+                             # dashed one beside our lane: its strokes come at even steps, as snow lets a solid one show in pieces, too.
+                             # Of the others nobody looks at that
   }
   struct Post {
     id @0 :UInt32;           # stays the same while the post is followed

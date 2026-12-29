@@ -40,7 +40,7 @@ def callback_args(soft_time=100, metric=True):
     deviceState=SimpleNamespace(memoryUsagePercent=93, cpuTempC=[76], gpuTempC=[72], memoryTempC=65,
                                freeSpacePercent=12, cpuUsagePercent=[22, 45]),
     carControl=SimpleNamespace(actuators=SimpleNamespace(accel=-2., torque=.25)),
-    modelV2=SimpleNamespace(frameDropPerc=12.3, velocity=SimpleNamespace(x=[10.])),
+    modelV2=SimpleNamespace(frameDropPerc=12.3, velocity=SimpleNamespace(x=[10.]), meta=SimpleNamespace(autoLaneChange="left")),
     audioFeedback=SimpleNamespace(blockNum=1),
     managerState=SimpleNamespace(processes=[SimpleNamespace(name="testd", running=False, shouldBeRunning=True)]),
     alertDebug=SimpleNamespace(alertText1="Active maneuver", alertText2="Keep clear"),
@@ -224,8 +224,9 @@ class TestAlertPresentation(unittest.TestCase):
     self.assertEqual(presentation.get_override("driverDistracted2", "permanent")["titleFontPx"], 60)
 
   def test_asset_counts_and_unsupported_entries_are_not_events(self):
-    self.assertEqual(len(presentation.load_overrides()), 115)
+    self.assertEqual(len(presentation.load_overrides()), 116)
     supported = supported_configs(self.module)
+    self.assertIn("EVENTS.autoLaneChangeWaiting.WARNING", supported)  # AutoTurnControl 4: two long lines, smaller
     self.assertIn("EVENTS.resumeBlocked.NO_ENTRY", supported)   # Traverse RES without a set speed in the ECM
     self.assertIn("EVENTS.steerRetryHold.PERMANENT", supported)  # GM EPS retry hold, one title line on the C4
     self.assertIn("EVENTS.steerSensorsWaiting.PERMANENT", supported)  # Traverse EBCM sensors not verified yet

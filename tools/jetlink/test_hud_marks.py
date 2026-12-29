@@ -42,6 +42,8 @@ def test_only_somebody_who_looks_has_it_done(monkeypatch, tmp_path):
   assert hud_marks.wanted(True, 3, True) and hud_marks.wanted(True, 5, True)
   assert not hud_marks.wanted(True, 4, True) and not hud_marks.wanted(False, 3, True) and not hud_marks.wanted(False, 5, True)
   assert not hud_marks.wanted(True, 3, False)                         # no panel there
+  assert hud_marks.wanted(True, 1, False, 4) and not hud_marks.wanted(False, 3, True, 4)   # changing lanes by itself needs it
+  assert not hud_marks.wanted(True, 1, False, 2)
   stamp.touch()
   assert hud_marks.wanted(True, 4, True) and hud_marks.wanted(True, 1, False) and not hud_marks.wanted(False, 4, True)
   os.utime(stamp, (time.time() - 10,) * 2)

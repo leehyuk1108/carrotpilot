@@ -16,6 +16,7 @@ ALONG = np.arange(-10., 101., 5.)     # where the middle of the lane is told, me
 FIT = np.arange(0., 81., 4.)
 HOLD = .8                             # s something must look otherwise before it is shown so
 TWIN = .3                             # and one yellow line two, or two one: that is known from some looks by then
+SEEN = 1.                             # s after it was last looked at a line still counts as seen
 KEEP = 6., 80.                        # s and m a line stays without a sign of it: for as long as the car stands
 PITCH = .9                            # from one bar of a crosswalk to the next
 APART = 8.                            # two crosswalks closer than this are one, placed anew: from further away it was placed worse
@@ -57,6 +58,7 @@ class Line:
     self.look, self.other, self.since, self.alpha = look, None, 0., 0.
     self.met = 0., 0.                             # when there was last a sign of it, and m since
     self.known = False                            # what it looks like was seen in the picture
+    self.seen = -1e9                              # when that was, last
     self.twin, self.pairs = 0., 0                 # what speaks for two yellow ones side by side (-1 to 4), and from how many looks
     self.tried, self.rolled = 0, 0.               # how often it was looked at for that, and m driven since that told something
     self.odd = False                              # at the last of them it was otherwise than it is told
@@ -484,12 +486,12 @@ class Tidy:
   @staticmethod
   def renewed(line, instead):
     out = Line(line.look)
-    out.met, out.known, out.alpha = line.met, line.known, instead.alpha if instead is not None else line.alpha
+    out.met, out.known, out.seen, out.alpha = line.met, line.known, line.seen, instead.alpha if instead is not None else line.alpha
     out.twin, out.pairs, out.tried, out.rolled = line.twin, line.pairs, line.tried, line.rolled
     return out
 
   def road_lines(self, marks, x, probs, lines, edges, stds, road, now, moved):
-    seen = {}
+    seen, sure = {}, set()
     self.goes_over(road, marks)
     for (side, n), (_, yellow, share, on) in road.shown.items():
       if on > .45:
@@ -500,6 +502,8 @@ class Tidy:
         look = marks.lane(line)
         if look:
           seen[n - 1] = look
+          if marks.sure(line, look[0]):
+            sure.add(n - 1)
         else:
           seen.setdefault(n - 1, None)
     first, last = (1 - road.index, 1 + road.count - road.index) if road.count else (0, 1)
@@ -575,6 +579,8 @@ class Tidy:
         line = self.lines[k] = Line(look)
       if line is None:                            # neither the picture nor the model knows of one there
         continue
+      if seen.get(k) and (k in sure or seen[k][0] in ('solid', 'doubleSolid') or seen[k][1] != 'white'):
+        line.seen = now
       if seen.get(k) and not line.known:
         line.known = True
         if look[1] == seen[k][1]:                 # nothing was known of it until now
@@ -753,7 +759,8 @@ class Tidy:
       line.alpha = min(line.alpha + up, 1.) if k in self.want else line.alpha - down
       if line.alpha <= 0 and k not in self.want:
         del self.lines[k]
-    lines = [dict(place=k, style=v.look[0], color=v.look[1], alpha=round(max(v.alpha, 0.) * self.on, 3), edge=v.look[2], **v.told())
+    lines = [dict(place=k, style=v.look[0], color=v.look[1], alpha=round(max(v.alpha, 0.) * self.on, 3), edge=v.look[2],
+                  seen=0 <= now - v.seen < SEEN, **v.told())
              for k, v in sorted(self.lines.items())]
     marked, free = [], []
     for r in [*self.rows, *self.arrows]:

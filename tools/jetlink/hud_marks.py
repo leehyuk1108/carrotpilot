@@ -1,6 +1,6 @@
 """What is painted on the road and stands on it, found on the Jetson in the road camera's recording (selfdrive/carrot/road_marks), and
 who else is on it (hud_cars.py): for the cluster's drawn road here, and for the web page's on the comma, which gets it back
-(cluster_link). Drawing only.
+(cluster_link). Drawing, and what AutoTurnControl 4 asks of it (selfdrive/carrot/road_view.py).
 
 A program of its own, so that neither the panel nor the driving model has to wait for it: cluster_link.receive runs it as long as
 the comma asks for it. The recording comes as for the AR view (hud_road), what the car does out of the snapshots.
@@ -46,10 +46,13 @@ def told(run, after=0.):
   return at, data[HEADER.size:]
 
 
-def wanted(onroad, mode, panel):
-  """On the comma: whether there is somebody to see it, on the panel or in the web page."""
+def wanted(onroad, mode, panel, atc=0):
+  """On the comma: whether there is somebody to see it, on the panel or in the web page, or the car changes lanes by itself on the
+  motorway (AutoTurnControl 4): it asks where it is on the road and who is beside it (selfdrive/carrot/road_view.py)."""
   if not onroad:
     return False
+  if atc == 4:
+    return True
   try:
     return panel and mode in (3, 5) or 0 <= time.time() - LOOKED_AT.stat().st_mtime < 3
   except OSError:

@@ -178,6 +178,7 @@ class SelfdriveD:
     self.rk = Ratekeeper(100, print_delay_threshold=None)
 
     self.atc_type_last = ""
+    self.auto_lane_change_last = "none"
     self.always_lateral_on: bool | None = None  # last carState Always Lateral seen (None: none yet this run)
     self.stop_depart = StopDepartNotice()
     self.low_speed_lane = LowSpeedLaneAlert()
@@ -462,8 +463,11 @@ class SelfdriveD:
     # turned back for the change side's blind-spot signal (LaneChangeBsmAbort; the model flag names that side for 3 s
     # unless a new lane change or turn starts) replaces it for that side; a fast car the other way wins.
     fast_car = fast_car_side(CS, self.fast_car_warn_kph)
+    posts = self.sm['modelV2'].meta.autoLaneChangePosts
     for name in blind_spot_alerts(self.sm['modelV2'].meta.laneChangeBsmAbort, fast_car[0] if fast_car else None):
-      self.events.add(getattr(EventName, name))
+      self.events.add(EventName.autoLaneChangePosts if name == "laneChangeBsmAbort" and posts else getattr(EventName, name))
+    if posts and str(self.sm['modelV2'].meta.laneChangeBsmAbort) == "none":
+      self.events.add(EventName.autoLaneChangePostsAhead)   # the change goes on
 
     # Below the minimum steering speed openpilot does not steer: hands off the wheel and drifting over a lane line, warn
     # (user request 2026-12-16; low_speed_lane_alert.py). Alert only.
@@ -500,7 +504,14 @@ class SelfdriveD:
           cloudlog.event("brakeNoResponse", brake=brake, aEgo=float(CS.aEgo), vEgo=float(CS.vEgo), error=True)
 
     # Handle lane change
-    if self.sm['modelV2'].meta.laneChangeState == LaneChangeState.preLaneChange:
+    auto_lane_change = str(self.sm['modelV2'].meta.autoLaneChange)
+    if auto_lane_change not in ("none", self.auto_lane_change_last):
+      self.events.add(EventName.audioLaneChange)
+    self.auto_lane_change_last = auto_lane_change
+    if auto_lane_change != "none":
+      # AutoTurnControl 4 has asked for this one: not the driver who has to steer into it
+      self.events.add(EventName.autoLaneChangeWaiting if self.sm['modelV2'].meta.autoLaneChangeWaits else EventName.autoLaneChange)
+    elif self.sm['modelV2'].meta.laneChangeState == LaneChangeState.preLaneChange:
       direction = self.sm['modelV2'].meta.laneChangeDirection
       if (CS.leftBlindspot and direction == LaneChangeDirection.left) or \
          (CS.rightBlindspot and direction == LaneChangeDirection.right):

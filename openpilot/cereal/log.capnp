@@ -190,6 +190,10 @@ struct OnroadEvent @0xc4fa6047f024e718 {
     compileNowRestarting @151;  # carrot: after compile now the driving model is back but its history is still filling (InternalModelSwitching), silent
     sleepWarning @152;  # commaai fa789752b sleepWarning (@106 there): eyes closed 10 s with the head still, engaged or not
     brakeNoResponse @153;  # carrot: the friction brake was asked for and the car does not slow down (selfdrived brake_response_alert, Traverse), critical with sound
+    autoLaneChange @154;  # carrot: AutoTurnControl 4 signals and is about to change lanes for the route (modelV2.meta.autoLaneChange)
+    autoLaneChangePosts @156;  # carrot: ... turned its change back, as posts stand in the way (meta.autoLaneChangePosts)
+    autoLaneChangePostsAhead @157;  # carrot: ... and cannot turn its change back from posts in the way (meta.autoLaneChangePosts): critical with sound
+    autoLaneChangeWaiting @155;  # carrot: ... and waits, as somebody is beside or behind on that side (meta.autoLaneChangeWaits)
   }
 }
 
@@ -1145,6 +1149,9 @@ struct ModelDataV2 {
     navInputCommand @33 :UInt8; # Valhalla command used with a fresh map for this prediction, zero if inactive
     navInputDistance @34 :Float32; # remaining meters for navInputCommand
     laneChangeBsmAbort @29 :LaneChangeDirection;  # carrot: the side desire_helper turned a lane change back from for its blind-spot signal (LaneChangeBsmAbort), for 3 s or until a new lane change or turn; none otherwise
+    autoLaneChange @35 :LaneChangeDirection;  # carrot: the side AutoTurnControl 4 signals for and is about to change to; none once it does
+    autoLaneChangePosts @37 :Bool;  # carrot: posts stand in the way of AutoTurnControl 4's change: laneChangeBsmAbort was for them; without one it goes on, and the driver has to steer
+    autoLaneChangeWaits @36 :Bool;  # carrot: ... it waits for a car on that side (blind-spot signal, radar or the look through the window)
 
     deprecated :group {
       brakeDisengageProb @2 :Float32;

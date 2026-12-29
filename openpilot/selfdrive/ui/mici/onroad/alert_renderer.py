@@ -224,6 +224,14 @@ class AlertRenderer(Widget):
     alert, _ = self._pending_presentation
     return alert or self._prev_alert, alert is None
 
+  def _auto_side(self) -> IconSide:
+    try:
+      side = str(ui_state.sm['modelV2'].meta.autoLaneChange)
+    except (KeyError, AttributeError):
+      side = 'none'
+    # (fading out, the message is over)
+    return IconSide.left if side == 'left' else IconSide.right if side == 'right' else self._last_icon_side or IconSide.right
+
   def _icon_helper(self, alert: Alert) -> AlertLayout:
     icon_side = None
     txt_icon = None
@@ -245,6 +253,15 @@ class AlertRenderer(Widget):
       icon_margin_x = 2
       icon_margin_y = 5
 
+    elif event_name in ('autoLaneChange', 'autoLaneChangeWaiting'):   # no lever: the side is in the message
+      icon_side = self._auto_side()
+      waits = event_name == 'autoLaneChangeWaiting'
+      if icon_side == IconSide.left:
+        txt_icon = self._txt_blind_spot_left if waits else self._txt_turn_signal_left
+      else:
+        txt_icon = self._txt_blind_spot_right if waits else self._txt_turn_signal_right
+      icon_margin_x, icon_margin_y = (8, 0) if waits else (2, 5)
+
     elif event_name == 'laneChange':
       CS = ui_state.sm['carState']
       if CS.leftBlinker:
@@ -257,11 +274,11 @@ class AlertRenderer(Widget):
       icon_margin_x = 2
       icon_margin_y = 5
 
-    elif event_name in ('laneChangeBlocked', 'laneChangeFastCar', 'laneChangeBsmAbort'):
+    elif event_name in ('laneChangeBlocked', 'laneChangeFastCar', 'laneChangeBsmAbort', 'autoLaneChangePosts'):
       CS = ui_state.sm['carState']
       # the turn-back points at the side it turned back from, whatever the lamps show now
       abort_side = 'none'
-      if event_name == 'laneChangeBsmAbort':
+      if event_name in ('laneChangeBsmAbort', 'autoLaneChangePosts'):
         try:
           abort_side = str(ui_state.sm['modelV2'].meta.laneChangeBsmAbort)
         except (KeyError, AttributeError):
@@ -378,7 +395,8 @@ class AlertRenderer(Widget):
       bg_height = small_alert_height
     elif event_name == 'clampSteerActive':
       bg_height = small_alert_height
-    elif event_name in ('laneChangeBlocked', 'laneChangeFastCar', 'laneChangeBsmAbort'):
+    elif event_name in ('laneChangeBlocked', 'laneChangeFastCar', 'laneChangeBsmAbort', 'autoLaneChange', 'autoLaneChangeWaiting',
+                        'autoLaneChangePosts'):
       bg_height = medium_alert_height
     else:
       bg_height = int(self._rect.height)

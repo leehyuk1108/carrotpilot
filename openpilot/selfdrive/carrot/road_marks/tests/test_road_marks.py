@@ -673,6 +673,9 @@ class Straight:
   def lane(self, line):
     return line
 
+  def sure(self, line, style):
+    return True
+
   def go(self, seconds, probs, looks, moved=0., edge=9., doubt=2.):
     told = None
     self.lines = looks
@@ -685,14 +688,27 @@ class Straight:
     return told
 
 
+def drawn(told):
+  """what is drawn of the lines, seen a moment ago or not"""
+  return [{k: v for k, v in line.items() if k != 'seen'} for line in told['lines']]
+
+
 LOOKS = [('solid', 'yellow'), ('dashed', 'white'), ('dashed', 'white'), ('solid', 'white')]
 
 
 def test_standing_all_lines_stay_as_they_were_seen(core):
   road = Straight()
-  before = road.go(4., [.9] * 4, LOOKS)['lines']
-  assert [(line['place'], line['style'], line['color']) for line in before] == [(k - 1, *look) for k, look in enumerate(LOOKS)]
-  assert road.go(20., [0.] * 4, [None] * 4)['lines'] == before
+  before = road.go(4., [.9] * 4, LOOKS)
+  assert [(line['place'], line['style'], line['color'], line['seen']) for line in before['lines']] == [(k - 1, *look, True) for k, look in enumerate(LOOKS)]
+  after = road.go(20., [0.] * 4, [None] * 4)
+  assert drawn(after) == drawn(before) and not any(line['seen'] for line in after['lines'])
+
+
+def test_dashes_nobody_is_sure_of_are_drawn_all_the_same(core):
+  road, doubtful = Straight(), Straight()
+  doubtful.sure = lambda line, style: style == 'solid'
+  told, other = road.go(4., [.9] * 4, LOOKS), doubtful.go(4., [.9] * 4, LOOKS)
+  assert drawn(told) == drawn(other) and [line['seen'] for line in other['lines']] == [True, False, False, True]
 
 
 def test_standing_an_edge_that_was_seen_is_not_guessed_anew(core):
@@ -813,8 +829,8 @@ def test_outer_lines_go_once_nobody_has_seen_them_for_a_while(core):
 
 def test_standing_a_line_keeps_its_colour_when_only_that_is_no_longer_seen(core):
   road = Straight()
-  before = road.go(4., [.9] * 4, LOOKS)['lines']
-  assert road.go(10., [.9] * 4, [None] * 4)['lines'] == before
+  before = road.go(4., [.9] * 4, LOOKS)
+  assert drawn(road.go(10., [.9] * 4, [None] * 4)) == drawn(before)
 
 
 def test_a_crosswalk_that_is_still_seen_stays_however_long_the_lines_are_gone(core):

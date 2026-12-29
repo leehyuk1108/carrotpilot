@@ -1,0 +1,321 @@
+"""AutoTurnControl 4: which way to change lanes next on a motorway, so that the car leaves it at the exit or fork of the route, goes on
+where a lane leaves the route, and merges out of an entrance lane. One lane at a time; DesireHelper signals, looks and drives
+(desire_lib/highway_lane.py), and asks for the next one here after that.
+
+Only where the navigation says the car is on a motorway, an urban expressway or a road for motor vehicles only (carrotMan.
+currentHighwayMonoTime: Naver isExpressway, TMAP road category 0/1). The flag drops out for up to 0.8 s at a time: HOLD_S.
+
+What it goes by, the first that applies:
+- the colored band on the road that leads to the route's exit or fork (pink, green): the navigation says its color, the Jetson sees which
+  lane it is painted in.
+- Naver's lane guidance (from about 1 km before the point): which lanes go on along the route. With the car's lane known, the number of
+  changes is, too. Pockets are lanes that open only before the point: up to them the car waits in the lane beside.
+- the exit or fork itself (xTurnInfo 3 / 4): to the right up to the outermost lane, and into a lane that opens there only POCKET_M before
+  it, so that the car does not leave at an earlier exit. To the left only from a lane known to be the third or farther: the first one
+  may be for buses.
+- merging: shortly after an entrance or junction with a slow ramp, in the outermost lane, once the solid line on its left has become a dashed one.
+
+Distances, from this car's motorway drives of 2026-12-16 (91 minutes; the driver went over 607 m before an exit at 58 km/h and 1049 m at
+107 km/h): START_S of driving before it, that is the speed in km/h times ten metres, more when several lanes have to be crossed. The
+other modes begin 160-350 m before it, 6-12 s at that speed.
+"""
+from dataclasses import dataclass
+
+from openpilot.common.swaglog import cloudlog
+from openpilot.selfdrive.carrot.lane_index import COLOR_SHIFT, POCKET_LEFT, POCKET_RIGHT, POCKET_SHIFT, PROVIDER_NAVER
+from openpilot.selfdrive.carrot.road_view import NO_LANE_M
+
+HOLD_S = 3.            # the motorway flag may be gone for that long
+START_S = 36.
+CHANGE_S = 12.         # one change: 2 s of signal, about 5 s across, and some waiting for a gap
+END_S = 5.             # nearer than that a change is not over before the point: better past the exit than across its nose
+START_MIN_KPH = 40.
+POCKET_M = 500.
+SEEN_S = .5            # a lane count for that long the same
+SOLID_S = 2.
+DASHED_S = 1.
+GAP_S = .6             # a line may be not known for that long
+MERGE_M = 1000.        # after the entrance or junction
+MERGE_KPH = 40., 80.   # not slower than that; and so slow the car came round the ramp
+RAMP_M = 300.          # that was within so many metres of it
+LANE_M = 400.          # a dashed line to the right for so long: a lane of the road after all, not one for an exit
+GUIDE_S = .5           # a band in that lane for that long
+GUIDE_GAP_S = 3.       # and out of sight for that long: worn, or cars on it
+KEEP_M = 500.          # so far the car's lane is still the one last known, and the changes since
+JOIN_M = 1000.         # after an entrance or junction the lanes of another road join: which one ours becomes only a count tells
+EDGE_S = .5
+LEFT, STAY, RIGHT = -1, 0, 1
+FORKS = {3: LEFT, 4: RIGHT}
+MANEUVERS = 1, 2, 3, 4
+COLORS = {1: 'pink', 2: 'green'}   # Naver's bits, TMAP's numbers: those the Jetson tells for certain
+TYPES = {LEFT: 'highway left', RIGHT: 'highway right', STAY: 'none'}
+
+
+@dataclass(frozen=True)
+class Goable:
+  """Naver's lane guidance: lanes at the point from the left, pockets on either side of those that are there now, and which lead on."""
+  count: int
+  left: int
+  right: int
+  lanes: tuple
+  distance: float
+
+
+def goable(navi) -> Goable | None:
+  """None: no such guidance, or every lane leads on."""
+  lane = navi.current if navi is not None else None
+  if lane is None or lane.provider != PROVIDER_NAVER or not lane.visible or lane.distance_m < 0 or \
+      len(lane.turn_info) != lane.count or len(lane.etc_info) != lane.count:
+    return None
+  lanes = tuple(i for i, info in enumerate(lane.turn_info, 1) if info >> 8 & 0xff)
+  if not lanes or len(lanes) == lane.count:
+    return None
+  pockets = [info >> POCKET_SHIFT & 7 for info in lane.etc_info]
+  left = next((i for i, p in enumerate(pockets) if p != POCKET_LEFT), lane.count)
+  right = next((i for i, p in enumerate(reversed(pockets[left:])) if p != POCKET_RIGHT), lane.count - left)
+  return Goable(lane.count, left, right, lanes, float(lane.distance_m))
+
+
+def lane_at_point(go: Goable, index: int, count: int) -> int:
+  """The number at the point of the lane that is index from the left now (count lanes now, 0: not known), 0: cannot be told."""
+  through = go.count - go.left - go.right
+  if not index or count > go.count or 0 < count < through:   # (fewer than go on there: others join before it, on either side)
+    return 0
+  if not go.left or count == go.count:
+    return index if index <= go.count else 0
+  return go.left + index if count == through else 0
+
+
+def lanes_to_go(go: Goable, lane: int) -> int:
+  """Lanes to the right (> 0) or left (< 0) up to the nearest one that leads on."""
+  return min((n - lane for n in go.lanes), key=lambda n: (abs(n), -n))
+
+
+def route_color(navi) -> tuple[str, float]:
+  """The color of the band that leads along the route ('' none, or not told) and the metres to its point."""
+  lane = navi.current if navi is not None else None
+  if lane is None or not lane.visible or lane.distance_m < 0:
+    return '', 0.
+  if lane.provider != PROVIDER_NAVER:
+    return COLORS.get(lane.guide_color, ''), float(lane.distance_m)
+  go = goable(navi)
+  if go is None:
+    return '', 0.
+  ours = others = 0
+  for i, info in enumerate(lane.etc_info, 1):
+    if i in go.lanes:
+      ours |= info >> COLOR_SHIFT
+    else:
+      others |= info >> COLOR_SHIFT
+  colors = [name for bit, name in COLORS.items() if ours & ~others & bit]
+  return (colors[0] if len(colors) == 1 else ''), go.distance
+
+
+class _Since:
+  """For how long something has been so."""
+  def __init__(self):
+    self.value, self.at = None, 0.
+
+  def __call__(self, value, now):
+    if value != self.value:
+      self.value, self.at = value, now
+    return now - self.at
+
+
+class _Line(_Since):
+  """One of our lane's two lines, and for how long it has been so. Short gaps are left out."""
+  def __init__(self):
+    super().__init__()
+    self.known = -1e9
+
+  def __call__(self, code, now):
+    if code != -1:
+      self.known = now
+    elif self.value is not None and now - self.known < GAP_S:
+      code = self.value
+    return code, super().__call__(code, now)
+
+
+class _Guide(_Since):
+  """Lanes to the right of ours (0: ours) to the band of the route's color, None: not seen."""
+  def __init__(self):
+    super().__init__()
+    self.known = -1e9
+
+  def __call__(self, color, view, now):
+    lanes = [lane for name, lane in view.guides if name == color] if color and view is not None else []
+    if not color:
+      self.value = None
+      return None
+    if lanes:
+      self.known = now
+      return self.value if super().__call__(min(lanes, key=abs), now) >= GUIDE_S else None
+    if now - self.known > GUIDE_GAP_S:
+      self.value = None
+    return self.value if self.value is not None and self.known - self.at >= GUIDE_S else None
+
+
+class _Number:
+  """The car's lane from the left where the Jetson does not tell it for a while: the last one known and the changes since. The car's own
+  camera takes the solid line beside an exit lane for the left edge of the road, so it is asked only where nothing else is known, and not
+  believed that this is the first lane where there was a dashed line on the left."""
+  def __init__(self):
+    self.value, self.driven, self.second = 0, 0., False
+
+  def forget(self):
+    self.value, self.second = 0, False
+
+  def __call__(self, index, estimate, moved, dashed_left):
+    self.driven += moved
+    if self.driven > KEEP_M:
+      self.value = 0
+    self.second |= dashed_left
+    if index or estimate and self.value in (0, estimate) and not (estimate == 1 and self.second):
+      self.value, self.driven = index or estimate, 0.
+    return self.value
+
+  def changed(self, side, over):
+    """A lane change has ended, over the line or not"""
+    self.value, self.second = max(self.value + side, 0) if self.value and over else 0, side == RIGHT and over
+
+
+class HighwayAtc:
+  def __init__(self):
+    self.now, self.until = None, -1.
+    self.reset()
+
+  def reset(self):
+    self.side, self.why = STAY, ''
+    self.since_join = 0.           # m since the car came onto the motorway or passed a junction
+    self.ramp, self.merged, self.slow = False, False, False
+    self.outer = False             # to the right there was no lane any more
+    self.dashed_right = 0.         # m since it has had a dashed line
+    self.pocket = False            # from there the car went into one that opened
+    self.last_turn = self.last_go = None
+    self.changing = STAY
+    self.over = False              # it is over the line
+    self.lane, self.lines, self.guide, self.number, self.edge = _Since(), (_Line(), _Line()), _Guide(), _Number(), _Since()
+
+  def _passed(self, info, distance, v_ego):
+    """A fork or turn of the route lies behind us now."""
+    last, self.last_turn = self.last_turn, (info, distance) if info in MANEUVERS and distance > 0 else None
+    return last is not None and last[1] < max(60., 3. * v_ego) and (self.last_turn is None or info != last[0] or distance > last[1] + 100.)
+
+  def _parted(self, go, v_ego):
+    """So does a point where only some of the lanes led on: not every exit has a turn_info. Signs before one and the same exit do not count."""
+    last, self.last_go = self.last_go, go
+    return last is not None and last.distance < max(60., 3. * v_ego) and (go is None or go.distance > last.distance + 100.) and \
+      (go is None or (go.count, go.lanes) != (last.count, last.lanes))
+
+  def update(self, now, v_ego, highway, turn_info, turn_distance, navi, estimate_left, view, lines, changing, edge=None):
+    """20 Hz. turn_info: xTurnInfo; navi: the lane guidance (lane_index.NaviLaneState); estimate_left: laneEstimate's lane from the
+    left; view: road_view.RoadView or None; lines: its lines (left, right): 1 solid, 0 dashed, -1 not known; changing: the side a
+    lane change goes to now, twice that once it is over the line; edge: m to the right edge of the road, None: not known. The side to
+    change to next: LEFT, STAY, RIGHT."""
+    step = min(max(now - self.now, 0.), .5) if self.now is not None else 0.
+    self.now = now
+    if highway:
+      if now >= self.until:
+        self.reset()
+      self.until = now + HOLD_S
+    elif now >= self.until:
+      self.reset()
+      return self._say(STAY, '')
+    self.since_join += v_ego * step
+    go = goable(navi)
+    if self._passed(turn_info, turn_distance, v_ego) | self._parted(go, v_ego):
+      self.since_join, self.ramp, self.merged, self.slow, self.outer, self.pocket = 0., False, False, False, False, False
+      self.number.forget()
+    if self.since_join < RAMP_M and v_ego < MERGE_KPH[1] / 3.6:
+      self.slow = True
+
+    index, count = (view.index, view.count) if view is not None else (0, 0)
+    if self.lane((index, count), now) < SEEN_S:
+      index = count = 0
+    (left, left_s), (right, right_s) = (line(code, now) for line, code in zip(self.lines, lines, strict=True))
+    self.dashed_right = self.dashed_right + v_ego * step if right == 0 else 0.
+    self._lines_seen(left, left_s, right, right_s, index, count)
+    narrow = self.edge(edge is not None and edge < NO_LANE_M, now) >= EDGE_S and self.edge.value
+    self.outer |= narrow
+    changing, over = (changing > 0) - (changing < 0), abs(changing) > 1
+    if changing != self.changing:   # it begins, or is over: which lane that was is told by the one the car left
+      if changing == LEFT:
+        self.outer, self.pocket, self.merged = False, False, True
+      elif changing == RIGHT:
+        self.pocket = self.outer
+      if self.changing:
+        self.number.changed(self.changing, self.over)
+      self.changing, self.guide = changing, _Guide()
+    self.over = over
+    here = self.number(0 if changing else index, estimate_left if not changing and self.since_join > JOIN_M else 0, v_ego * step,
+                       left == 0 and left_s >= DASHED_S and not changing)
+
+    color, to_go = route_color(navi)
+    band = self.guide(color if not changing else '', view, now)
+    if band is not None and to_go > 0:
+      if not band:
+        return self._say(STAY, f'on the {color} line')
+      if to_go >= END_S * max(v_ego, START_MIN_KPH / 3.6):
+        return self._say(RIGHT if band > 0 else LEFT, f'the {color} line, {band:+d}')
+    free = not narrow and (right == 0 and right_s >= DASHED_S or view is not None and view.opens[1])
+    return self._say(*(self._route(v_ego, turn_info, turn_distance, go, here, index, count, free) or
+                       self._merge(v_ego, turn_info, turn_distance, left, left_s, right, index, count) or (STAY, '')))
+
+  def _lines_seen(self, left, left_s, right, right_s, index, count):
+    if left == 1 and left_s >= SOLID_S:
+      self.ramp = True
+    if index and index == count or right == 1 and right_s >= SOLID_S:
+      self.outer = True
+    elif self.dashed_right > LANE_M:
+      self.outer = self.pocket = False
+
+  def _route(self, v_ego, info, distance, go, here, index, count, free):
+    """(side, why), or None: nothing of the route asks for a lane now. free: there is a lane to the right after all, or one opens"""
+    v = max(v_ego, START_MIN_KPH / 3.6)
+    side = FORKS.get(info, STAY)
+    if go is not None and go.distance > 0:
+      lane = lane_at_point(go, here, count)
+      if lane and not index and self.outer and not free and lane < go.count - go.right:
+        lane = 0                                    # the outermost lane cannot be that one
+      if lane:
+        need = lanes_to_go(go, lane)
+      elif 1 not in go.lanes and go.count in go.lanes:
+        need = STAY if self.pocket else RIGHT       # the outermost lane is right in any case. (To the left it may be one for buses)
+      elif 1 not in go.lanes and go.count - go.right in go.lanes and go.distance > POCKET_M:
+        need = STAY if self.outer else RIGHT        # the last one before the pockets, while there are none yet
+      else:
+        return STAY, 'lane not known'
+      if not need:
+        return STAY, 'lane leads on'
+      if not self._in_time(go.distance, v, abs(need)):
+        return STAY, ''
+      if need > 0 and self.outer and (go.distance > POCKET_M or not free):
+        return STAY, 'waits for the pocket' if go.right else 'outermost lane'
+      return (RIGHT if need > 0 else LEFT), f'lanes {go.lanes} of {go.count} in {go.distance:.0f} m, {need:+d}'
+    if side and distance > 0 and self._in_time(distance, v, 1):
+      if side == RIGHT and not self.pocket and (not self.outer or distance <= POCKET_M):
+        return RIGHT, f'exit right in {distance:.0f} m'
+      if side == LEFT and index > 2:
+        return LEFT, f'fork left in {distance:.0f} m, lane {index}'
+      return STAY, 'outermost lane'
+    return None
+
+  @staticmethod
+  def _in_time(distance, v, lanes):
+    return END_S * v <= distance <= max(START_S, CHANGE_S * (lanes + 1)) * v
+
+  def _merge(self, v_ego, info, distance, left, left_s, right, index, count):
+    """Out of the lane that came from an entrance: it ends soon, or is the one for the next exit."""
+    if self.merged or not (self.ramp and self.slow) or self.since_join > MERGE_M or v_ego < MERGE_KPH[0] / 3.6:
+      return None
+    if left != 0 or left_s < DASHED_S or not (index == count if index else right == 1) or index == 1:
+      return None
+    if FORKS.get(info) == RIGHT and 0 < distance < START_S * v_ego + POCKET_M:
+      return None
+    return LEFT, f'merges {self.since_join:.0f} m after the junction'
+
+  def _say(self, side, why):
+    if side != self.side:
+      cloudlog.info(f"atc_highway: {TYPES[self.side]} -> {TYPES[side]} ({why})")
+    self.side, self.why = side, why
+    return side
