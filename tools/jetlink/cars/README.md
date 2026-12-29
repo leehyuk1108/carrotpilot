@@ -29,13 +29,15 @@ exceeds:
 | NX, with this (the worse of two runs) | 29.6 | 32.7 | 34.9 | 36.8 | 42.4 | 48.9 |
 | as a Nano, without | 31.1 | 33.2 | 34.8 | 37.9 | 42.8 | 44.7 |
 | as a Nano, with it | 31.5 | 33.3 | 35.0 | 38.6 | 42.6 | 49.0 |
+| as a Nano, with it and all of its start, 2026-12-29 | 31.5 | 33.9 | 35.8 | 38.6 | 43.4 | 48.4 |
 
-More than 50 ms there and back costs the driving model a picture. In the first two seconds, while the programs start, it took 41.6 ms at most on
-the Jetson.
+More than 50 ms there and back costs the driving model a picture. As it was first, the start of the programs cost it up to 49 ms on the Jetson.
+Since 2026-12-29 a program beside ours has it load only while the driving model rests (`hold_back`), and the memory keeps its clock
+(`jetlink-gpu.conf`). The last row is that: 460 pictures, none left out. With ours started anew six times in 780 pictures it was 35.3 at most.
 
 A look takes 11 ms on the NX and 13 ms as a Nano, up to 17 while the cluster draws. The driving model must not find us at work: it had 45 ms at
-worst then. So a look begins when it has just finished a picture (`Rest`), which shows in how often that thread of `jetlink-server` has been
-woken up. As a Nano some 17 ms are left until the next picture, too little for a whole look, so the network is cut into two halves of 6 to 9 ms
+worst then. So a look begins when it has just finished a picture (`Rest`), which shows in how long that thread of `jetlink-server` has
+worked. As a Nano some 17 ms are left until the next picture, too little for a whole look, so the network is cut into two halves of 6 to 9 ms
 that look after two pictures in a row. Of 324 halves none reached into the driving model's time. When it was done with a picture too late for
 a half before the next one, the half waits for that one; if it always takes so long (from some 37 ms), there is no better time, and they
 overlap. It needs 400 MB. Not tried: a real Orin Nano.

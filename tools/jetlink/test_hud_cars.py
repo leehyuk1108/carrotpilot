@@ -1,5 +1,8 @@
+import math
+import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import time
 from types import SimpleNamespace
@@ -221,10 +224,11 @@ def test_the_jetson_gets_the_network_with_its_licence():
 
 
 class Jetson:
-  """/proc and the time of a Jetson. The driving model gets a picture every 50 ms, in some 25 parts, and is done with it `busy` later."""
+  """/proc and the time of a Jetson. The driving model gets a picture every 50 ms, in some 25 parts, and is done with it `busy` later. To take
+  one in is .9 ms of work, however many parts it has, and to tell what it is .18 ms."""
   def __init__(self, proc, monkeypatch):
-    self.proc, self.now, self.pid, self.told = proc, 1000., None, {}
-    self.busy, self.twice, self.runs, self.parts = .027, True, True, lambda n, at: min(25, 1 + at // .00004)
+    self.proc, self.now, self.pid, self.told, self.counted = proc, 1000., None, {}, (0, 0)
+    self.busy, self.twice, self.runs, self.parts, self.ends = .027, True, True, lambda n, at: min(25, 1 + at // .00004), lambda n: 1
     monkeypatch.setattr(H, 'time', SimpleNamespace(monotonic=lambda: self.now, sleep=self.sleep))
     for pid, line in (('88', b'/bin/bash\0-c\0jetlink-server --usb'), ('99', b''), ('101', b'/usr/bin/python3\0x')):
       (proc / pid).mkdir(parents=True)
@@ -245,17 +249,23 @@ class Jetson:
       self.pid = None
 
   def woken(self):
-    """how often so far: the first thread never, the one that serves the driving model, and one that tells of the temperature"""
+    """(ns of work, how often) so far: the first thread never, the one that serves the driving model, and one that tells of the temperature"""
     rounds, at = divmod(self.now - 1000., .05)
     busy = self.busy(rounds) if callable(self.busy) else self.busy
-    served = rounds * (27 if self.twice else 26) + self.parts(rounds, at) + (at >= busy) + (self.twice and at >= busy + .0017)
-    return {self.pid: 5, '7': 900 + int(served) * self.runs, '8': 70 + int((self.now - 1000. + .004) / .09)}
+    done, again = at >= busy, self.twice and at >= busy + .0017
+    parts, all_ = self.parts(rounds, at), self.parts(rounds, .049)
+    times = sum(int(self.parts(n, .049) + self.ends(n)) for n in range(self.counted[0], int(rounds))) + self.counted[1]
+    self.counted = int(rounds), times
+    work = rounds * (1.08e6 if self.twice else 1.02e6) + .9e6 * parts / all_ + .12e6 * done + .06e6 * again
+    warm = int((self.now - 1000. + .004) / .09)
+    times += int(rounds * self.twice + parts + done * self.ends(rounds) + again)
+    return {self.pid: (10 ** 6, 5), '7': (10 ** 9 + int(work) * self.runs, 900 + times * self.runs), '8': (10 ** 7 + 50000 * warm, 70 + warm)}
 
   def sleep(self, seconds):
     self.now += max(seconds, 0) + 2e-5
     for thread, count in (self.woken() if self.pid else {}).items():
       if self.told.get(thread) != count:
-        (self.proc / self.pid / 'task' / thread / 'schedstat').write_text(f'123456 789 {count}\n')
+        (self.proc / self.pid / 'task' / thread / 'schedstat').write_text(f'{count[0]} 789 {count[1]}\n')
         self.told[thread] = count
 
   def look(self, rest, takes=.007):
@@ -296,6 +306,162 @@ def test_a_picture_that_comes_in_pieces_is_not_taken_for_one_it_is_done_with(jet
   rest = H.Rest(jetson.proc)
   looks = [jetson.look(rest) for _ in range(300)]
   assert all(.001 < after < .0045 for _, after in looks) and max(waited for waited, _ in looks[1:]) < .056
+
+
+def test_a_picture_and_its_end_are_told_apart_by_the_work_not_by_how_often_it_is_woken_up(jetson):
+  """As a Jetson has it now and then: a picture that comes in with a single wake-up, and four for its end."""
+  jetson.parts, jetson.ends = lambda n, at: (1 if n % 5 == 0 else min(25, 1 + at // .00004)), lambda n: 4 if n % 4 == 0 else 1
+  jetson.start()
+  rest = H.Rest(jetson.proc)
+  assert all(.001 < after < .0045 for _, after in [jetson.look(rest) for _ in range(400)])
+
+
+def test_a_driving_model_that_has_just_begun_is_known_from_its_first_picture_on(jetson):
+  jetson.parts, jetson.runs = lambda n, at: 1, False
+  jetson.start()
+  for n in range(40):
+    rest, jetson.runs = H.Rest(jetson.proc), False
+    for _ in range(3):
+      rest.wait()
+      jetson.sleep(.03)
+    begins = 1000. + .05 * math.ceil((jetson.now - 1000.) / .05)
+    work, times = jetson.woken()['7']
+    woken = Jetson.woken
+    jetson.woken = lambda work=work, times=times, begins=begins: {**woken(jetson), '7': (  # noqa: B023
+      work + 9 * 10 ** 5 * (jetson.now >= begins) + 108 * 10 ** 4 * max(0, int((jetson.now - begins) / .05)),
+      times + (jetson.now >= begins) + 3 * max(0, int((jetson.now - begins) / .05)))}
+    jetson.sleep(begins - jetson.now + .001 + .0006 * n)
+    asked = jetson.now
+    rest.wait()
+    assert rest.thread is not None and jetson.now - asked > .02     # and it does not look amid that one
+    del jetson.woken
+
+
+class Held:
+  """Who is held back, in a Jetson's time. At `opens` s it says that it opens the GPU, and at `ends` s that it is done."""
+  def __init__(self, jetson, ends, opens=math.inf):
+    self.jetson, self.ends, self.opens, self.told, self.asked, self.answered = jetson, ends, opens, [], False, None
+
+  def go(self, on):
+    if not self.told or self.told[-1][1] != on:
+      self.told.append((self.jetson.now - 1000., on))
+
+  def heard(self, seconds):
+    end = self.jetson.now + seconds
+    while True:
+      if self.jetson.now - 1000. >= self.opens and not self.asked:
+        self.asked = True
+        return b'o'
+      if self.jetson.now - 1000. >= self.ends:
+        assert self.opens == math.inf or self.answered is not None   # else it would wait for ever
+        return b''
+      if self.jetson.now >= end:
+        return None
+      self.jetson.sleep(.001)
+
+  def answer(self):
+    self.answered = self.jetson.now - 1000.
+
+  def worked(self):
+    """what it has worked while it could, in s, had it never waited"""
+    ends = [at for at, _ in self.told[1:]] + [self.jetson.now - 1000.]
+    return sum(end - at for (at, on), end in zip(self.told, ends, strict=True) if on)
+
+
+@pytest.mark.parametrize('busy, late', [(.027, 0), (.031, 0), (.031, .003), (.036, 0)])
+def test_who_has_to_load_goes_on_only_while_the_driving_model_rests(jetson, busy, late):
+  jetson.busy, jetson.parts = busy, lambda n, at: min(25, 1 + (at - late * (n % 3 == 0)) // .00004) * (at >= late * (n % 3 == 0))
+  jetson.start()
+  held = Held(jetson, 10.)
+  H.Rest(jetson.proc).pace(held)
+  runs = [(a, b) for (a, go), (b, _) in zip(held.told, held.told[1:], strict=False) if go]
+  assert len(runs) > 150 and not held.told[0][1]                     # it is stopped as soon as a driving model is known to be at work
+  assert all(a % .05 > busy + .001 and a // .05 == b // .05 for a, b in runs)
+  assert .06 < sum(b - a for a, b in runs) / 10 < 1 - busy / .05
+
+
+@pytest.mark.parametrize('work', [.0122, .0135, .015])
+def test_the_gpu_is_opened_so_that_its_work_comes_as_the_driving_model_is_done(jetson, work):
+  """As measured: the GPU is at work for it from that much of its own work on, for 13 ms at most."""
+  jetson.busy = .031
+  jetson.start()
+  for n in range(40):
+    held = Held(jetson, jetson.now - 1000. + 1., jetson.now - 1000. + .2 + .0013 * n)
+    H.Rest(jetson.proc).pace(held)
+    left = work
+    for (at, on), (end, _) in zip(held.told, held.told[1:], strict=False):
+      if on and end > held.answered:
+        at = max(at, held.answered)
+        if end - at > left:
+          break
+        left -= end - at
+    begins = at + left
+    assert begins % .05 > jetson.busy - .003 and begins % .05 + .013 < .0525 and begins - held.answered < .12
+
+
+def test_who_has_to_load_is_not_held_up_without_a_driving_model_and_at_once_with_a_new_one(jetson):
+  jetson.runs = False
+  jetson.start()
+  for n in range(30):
+    now = jetson.now - 1000.
+    rest, held = H.Rest(jetson.proc), Held(jetson, now + .5, now + .0117 * n)
+    rest.pace(held)
+    assert [on for _, on in held.told] == [True] and held.answered - held.opens < H.Rest.COUNTED + .002
+  jetson.now, rest, held = 1020., H.Rest(jetson.proc), Held(jetson, 21.)
+  rest.pace(held)
+  begins = 1021.5                                                    # it begins, and takes in one picture after the other
+  work, times = jetson.woken()['7']
+  woken = jetson.woken
+
+  def since():
+    return max(0, int((jetson.now - begins) / .05 + 1))
+  jetson.woken = lambda: {**woken(), '7': (work + since() * 10 ** 6, times + since())}
+  held = Held(jetson, 22.)
+  rest.pace(held)
+  assert [on for _, on in held.told[:2]] == [True, False] and 0 < held.told[1][0] - 21.5 < H.Rest.LOOKS + .002
+
+
+HELD = '''
+import os, sys, time
+sys.path[:0] = [{here!r}]
+import hud_cars as H
+def pace(self, held):
+  assert held.heard(10) == b'o'
+  held.answer()
+  time.sleep(.2)
+  held.go(False)
+  time.sleep(.4)
+  held.go(True)
+  held.heard(10)
+H.Rest.pace, fork = pace, os.fork
+os.fork = lambda: (pid := fork()) and (print(pid, flush=True) or pid)
+opens, over = H.hold_back()
+opens()
+begun = last = time.monotonic()
+longest = 0.
+while time.monotonic() < begun + 1:
+  now = time.monotonic()
+  longest, last = max(longest, now - last), now
+if len(sys.argv) > 1:
+  os.kill(os.getpid(), 9)
+over()
+try:
+  os.waitpid(-1, os.WNOHANG)
+except ChildProcessError:
+  print(longest, flush=True)
+'''
+
+
+def test_it_is_really_stopped_and_goes_on_and_nobody_is_left(tmp_path):
+  (tmp_path / 'held.py').write_text(HELD.format(here=str(H.HERE)))
+  answer = subprocess.run([sys.executable, '-B', str(tmp_path / 'held.py')], capture_output=True, text=True, timeout=20)
+  assert answer.returncode == 0 and .35 < float(answer.stdout.split()[1]) < .9, answer
+  answer = subprocess.run([sys.executable, '-B', str(tmp_path / 'held.py'), 'killed'], capture_output=True, text=True, timeout=20)
+  assert answer.returncode == -9                                     # its output is closed: the one beside it has ended too
+  with pytest.raises(ProcessLookupError):
+    for _ in range(100):
+      os.kill(int(answer.stdout), 0)
+      time.sleep(.02)
 
 
 def test_it_keeps_to_a_driving_model_that_takes_longer_now_and_then(jetson):
@@ -357,7 +523,9 @@ def test_a_half_that_would_reach_into_the_next_picture_waits_for_that_ones_end(j
   assert max(ends[1:]) < .05
   jetson.busy = .043                                                 # and always: to wait would be of no use
   looks = [jetson.look(rest, .009) for _ in range(1000)][1:]
-  assert max(waited for waited, _ in looks) < .056 and all(.001 < after < .0045 for _, after in looks)  # nor is a picture's end taken for it
+  waited = sorted(waited for waited, _ in looks)
+  assert waited[-10] < .056 and waited[-1] < .106                    # but every few seconds, to see one come in again
+  assert all(.001 < after < .0045 for _, after in looks)             # nor is a picture's end taken for it
   jetson.busy = .031                                                 # and no more
   for _ in range(20):
     jetson.look(rest, .009)
@@ -370,7 +538,7 @@ def test_a_driving_model_that_stops_amid_a_picture_holds_nobody_up_for_long(jets
   jetson.look(rest)
   counts = jetson.woken()
   jetson.sleep(.1)
-  jetson.woken = lambda: {thread: count + 60 for thread, count in counts.items()}
+  jetson.woken = lambda: {thread: (work + 10 ** 7, count + 60) for thread, (work, count) in counts.items()}
   assert H.Rest.LONGEST - .001 < jetson.look(rest)[0] < H.Rest.LONGEST + .002
   assert all(jetson.look(rest)[0] < .001 for _ in range(5))
 
@@ -446,6 +614,8 @@ import ctypes
 class cudaMemcpyKind: cudaMemcpyHostToDevice, cudaMemcpyDeviceToHost = 1, 2
 kept = []
 def cudaMalloc(size): kept.append(ctypes.create_string_buffer(size)); return 0, ctypes.addressof(kept[-1])
+def cudaGetDeviceCount(): return 0, 1
+def cudaSetDevice(device): return 0,
 def cudaStreamCreate(): return 0, 1
 def cudaStreamSynchronize(stream): return 0,
 def cudaMemcpyAsync(to, source, size, kind, stream): ctypes.memmove(int(to), int(source), size); return 0,
@@ -471,7 +641,7 @@ def test_the_program_itself_looks_and_what_tensorrt_says_is_no_box(kept, tmp_pat
   python.write_text(WRAPPER.format(python=sys.executable, run=str(tmp_path), here=str(H.HERE)))
   python.chmod(0o755)
   eye, answers, number, end = H.Eye(str(python)), [], 0, time.monotonic() + 20
-  eye.look(picture(0))
+  eye.begin()                                                        # before there is a picture
   first = eye.process
   while time.monotonic() < end and len(answers) < 12 and eye.process is first:
     number += 1

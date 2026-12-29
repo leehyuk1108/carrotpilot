@@ -8,6 +8,9 @@ import math
 import mmap
 import os
 from pathlib import Path
+import select
+import signal
+import socket
 import struct
 import subprocess
 import sys
@@ -121,17 +124,20 @@ class Eye:
                                     stdout=subprocess.PIPE, pass_fds=(self.file.fileno(),))
     os.set_blocking(self.process.stdout.fileno(), False)
 
-  def look(self, picture):
-    """picture: the newest one. It is looked at if it is time and the last one is done."""
-    now = time.monotonic()
+  def begin(self):
+    """Has it run, unless it does or has just failed. The sooner, the better: it is best ready before the driving model has begun."""
     self.ending = [process for process in self.ending if process.poll() is None]
-    if self.process is None:
-      if now < self.retry or self.ending:
-        return
+    if self.process is None and time.monotonic() >= self.retry and not self.ending:
       try:
         self._start()
       except (OSError, ValueError, MemoryError) as exc:
         self._failed(exc)
+
+  def look(self, picture):
+    """picture: the newest one. It is looked at if it is time and the last one is done."""
+    now = time.monotonic()
+    if self.process is None:
+      self.begin()
       return
     if not self.ready or self.asked is not None or self.frame is not None and 0 <= picture.frame_id - self.frame < APART:
       return
@@ -222,15 +228,25 @@ def network(trt, log):
 
 
 class Rest:
-  """Tells when the driving model is done with a picture. It needs the GPU for half of every 50 ms, and would have to wait there if somebody
-  else was at work. How often the thread of its program that serves it has been woken up (/proc) shows how far it is: some 25 times within
-  1 ms as a picture comes in, once or twice as the GPU is done with it, and not at all in between. To read that costs the GPU nothing."""
+  """Tells when the driving model is done with a picture. It needs the GPU for two thirds of every 50 ms on an Orin Nano, and would have to
+  wait there if somebody else was at work. The thread of its program that serves it shows how far it is, by how long it has worked so far
+  (/proc): it copies a picture that comes in, for .7 ms or more, says what the GPU has made of it, for .4 ms at most, and sleeps in between.
+  How often it is woken up for that tells less: up to 24 times, but now and then only once for the one and four times for the other. To read
+  that costs the GPU nothing."""
   SERVER = 'jetlink-server'
-  MANY = 4         # times in one go: a picture comes in
-  ONE_GO = .0012   # s without another time: that was all
+  COPY, MANY = .5e-3, 8    # s it works, or times it is woken up, in one go: a picture comes in
+  ONE_GO = .0012   # s without anything new: that was all for now
+  PAUSE = .004     # s: what comes sooner belongs to the same
   LEAST_WORK = .008  # s from a picture until it can be done with it
-  EVERY, NEAR = .05, .008  # s from one picture to the next, and how unevenly it is done with them
+  EVERY, UNEVEN = .05, .005  # s from one picture to the next, and how much sooner one may come
+  AHEAD = .008     # s before the next picture that somebody who has to load is stopped: what he has begun on the GPU goes on, a half too
+  LOOKS = .02      # s from one look for a driving model to the next meanwhile
+  OPENS, SOON = .01, .013  # s of its own work, or of time, that who opens the GPU has before that is at work for him, for 9 to 13 ms at a
+                   # stretch: it was so after 12 to 15, or 16 to 21
+  EARLY = .003     # s before the driving model is done that he goes on then
   HALF = .0105     # s that a half takes at most, and until it is seen that it can begin
+  HELD_UP = .0015  # s that we may see it later than that
+  KNOWN = 5.       # s that it is known from a picture when the next ones come
   LONGEST = .1     # s until we look all the same: a driving model that is at work is done in less
   COUNTED = .12    # s in which a thread must have been woken up
   LEAST = 6        # times: a driving model is at work, and this one serves it
@@ -239,8 +255,13 @@ class Rest:
   def __init__(self, proc='/proc'):
     self.proc, self.server, self.before, self.retry = Path(proc), None, {}, 0.
     self.thread, self.counted = None, -math.inf  # who serves a driving model, and when that was looked up
-    self.last = self.came = -math.inf  # when it was last done with a picture, and when one last came in
-    self.slow = False  # whether it was done with that one too late for a half before the next one
+    self.came = self.ended = -math.inf  # when a picture last came in, and when it was done with one
+    self.slow = False  # whether it was done with one too late for a half before the next one
+
+  @staticmethod
+  def _told(line):
+    worked, _waited, times = line.split()[:3]
+    return int(worked) * 1e-9, int(times)
 
   def _find(self):
     for path in self.proc.iterdir():
@@ -253,13 +274,13 @@ class Rest:
     return None
 
   def _woken(self):
-    """{thread: how often it has been woken up so far}"""
+    """{thread: (how many s it has worked, how often it has been woken up) so far}"""
     for _ in range(2):
       counts = {}
       try:
         for path in self.server.iterdir() if self.server is not None else ():
           try:
-            counts[path] = int((path / 'schedstat').read_text().split()[2])
+            counts[path] = self._told((path / 'schedstat').read_bytes())
           except (OSError, ValueError, IndexError):  # this thread has just ended
             pass
       except OSError:  # all of it has
@@ -276,50 +297,142 @@ class Rest:
         pass
     return {}
 
-  def wait(self):
-    """returns as soon as the driving model is done with a picture, and at once if none is at work"""
-    if time.monotonic() - self.counted > self.COUNTED:
+  def _know(self):
+    """finds out whether a driving model is at work, and which thread serves it"""
+    if self.thread is None or time.monotonic() - self.counted > self.COUNTED:  # one that has just begun must not meet our other half too
       before, self.before = self.before, self._woken()
       if self.before and not before.keys() & self.before.keys():  # its program has just been started, or we have
         time.sleep(self.COUNTED)
         before, self.before = self.before, self._woken()
       self.counted = time.monotonic()
-      often = {path: count - before[path] for path, count in self.before.items() if path in before}
-      busiest = max(often, key=often.get, default=None)
-      self.thread = busiest if busiest and often[busiest] >= self.LEAST else None
+      since = {path: (worked - before[path][0], times - before[path][1]) for path, (worked, times) in self.before.items() if path in before}
+      busiest = max(since, key=since.get, default=None)
+      self.thread = busiest if busiest and (since[busiest][0] >= self.COPY or since[busiest][1] >= self.LEAST) else None
+
+  def wait(self):
+    """returns as soon as the driving model is done with a picture, and at once if none is at work"""
+    self._know()
     if self.thread is not None:
       try:
         self._done(self.thread)
       except (OSError, ValueError, IndexError):  # it has ended meanwhile
         self.thread = None
 
+  def pace(self, held):
+    """has `held` (Held) go on only while the driving model rests, until it says that it is done"""
+    word = held.heard(0)
+    while word != b'':
+      self._know()
+      if self.thread is None:
+        held.go(True)
+        if word:
+          held.answer()
+        word = held.heard(self.LOOKS)
+        continue
+      if word:  # it is about to open the GPU: it goes on until just before that is at work for it, and then as the driving model is done
+        held.go(True)
+        end, before = time.monotonic() + self.SOON, held.worked()
+        held.answer()
+        while time.monotonic() < end and held.worked() - before < self.OPENS:
+          time.sleep(.0005)
+      held.go(False)
+      try:
+        self._done(self.thread)
+        if word:
+          time.sleep(max(0, self.ended + self.EVERY - self.EARLY - time.monotonic()))
+        held.go(True)
+        self._comes(self.thread)
+      except (OSError, ValueError, IndexError):  # the driving model's program has ended meanwhile
+        self.thread = None
+      word = held.heard(0)
+
+  def _comes(self, thread):
+    """returns when the next picture comes in, or is about to"""
+    worked, now = self._told((thread / 'schedstat').read_bytes())[0], time.monotonic()
+    due = now + self.EVERY - (now - self.came) % self.EVERY - self.AHEAD if now - self.came < self.KNOWN else now
+    while time.monotonic() < due and self._told((thread / 'schedstat').read_bytes())[0] - worked < self.COPY / 2:
+      time.sleep(.0005)
+
   def _done(self, thread):
     with open(thread / 'schedstat', 'rb', buffering=0) as file:
-      last, end = int(os.pread(file.fileno(), 64, 0).split()[2]), time.monotonic() + self.LONGEST
-      woken, since, came = 0, 0., None  # came: when a picture has while we wait
-      late = False
+      def read():
+        return self._told(os.pread(file.fileno(), 64, 0))
+      last, end = read(), time.monotonic() + self.LONGEST
+      if not time.monotonic() - self.came < self.KNOWN:
+        end += self.EVERY  # one has to come in first
+      since, latest, start, new, late = 0., -math.inf, last, False, None  # start: what it had done before this go; late: the go that ended too late
       while (now := time.monotonic()) < end:
-        count = int(os.pread(file.fileno(), 64, 0).split()[2])
-        if count != last:
-          since = since if woken else now
-          woken, latest, last = woken + count - last, now, count
-        elif woken and now - latest > self.ONE_GO:
-          if woken >= self.MANY:
-            came = self.came = latest
-          elif since - came > self.LEAST_WORK if came is not None else self._due(since):
-            self.last, was = since, self.slow
-            if since - self.came < 1:  # else it is as it was: a slow one's pictures come in while we are at work
-              self.slow = (since - self.came) % self.EVERY > self.EVERY - self.HALF - was * .004
-            if was or late or not self.slow:  # one that always takes so long leaves no better time
+        told = read()
+        if told != last:
+          if now - latest > self.PAUSE:
+            since, start = now, last
+          latest, last, new = now, told, True
+        elif new and now - latest > self.ONE_GO:
+          new = False
+          if told[0] - start[0] >= self.COPY or told[1] - start[1] >= self.MANY:
+            self.came = since
+          elif since != late and self._due(since):
+            self.ended = since
+            was, self.slow = self.slow, (since - self.came) % self.EVERY > self.EVERY - self.HALF - self.slow * .004
+            # one that always takes so long leaves no better time
+            if (was or late is not None or not self.slow) and now - latest < self.ONE_GO + self.HELD_UP:
               return
-            late, came, end = True, now, now + self.LONGEST  # the next picture would find us at work
-          woken = 0  # or the first part of a picture, whose others are late
+            late, end = since, now + self.LONGEST  # the next picture would find us at work
         time.sleep(.0005)
 
   def _due(self, at):
-    """whether it should be done with one about then, by when it was with one of the last. The next picture comes in soon after a slow one."""
-    off = abs((at - self.last + self.EVERY / 2) % self.EVERY - self.EVERY / 2)
-    return at - self.last < 1 and off < self.NEAR - self.slow * .004
+    """whether it can be done with a picture then: not when one comes in, some of which may be late, nor as long as none is known"""
+    return at - self.came < self.KNOWN and self.LEAST_WORK < (at - self.came) % self.EVERY < self.EVERY - self.UNEVEN
+
+
+class Held:
+  """The one that hold_back() holds back, for the program beside it."""
+  def __init__(self, process, line):
+    self.process, self.line = process, line
+
+  def go(self, on):
+    os.kill(self.process, signal.SIGCONT if on else signal.SIGSTOP)
+
+  def heard(self, seconds):
+    """b'o': it is about to open the GPU and waits for answer(). b'': it is done, or has ended. None: nothing in that time"""
+    return self.line.recv(1) if select.select([self.line], [], [], seconds)[0] else None
+
+  def answer(self):
+    self.line.send(b'g')
+
+  def worked(self):
+    return Rest._told(Path(f'/proc/{self.process}/schedstat').read_bytes())[0]
+
+
+def hold_back():
+  """Lets this program go on only while the driving model rests, until one calls the second of what this returns. The first is to be called
+  right before it opens the GPU. That, to load the network and to look for the first time took up to 16 ms from the picture the driving model
+  was at, in pieces that nothing in here can hold up: a program beside this one stops it (SIGSTOP) and has it go on. That one ends with it."""
+  (ours, theirs), held = socket.socketpair(), os.getpid()
+  if (beside := os.fork()):
+    theirs.close()
+
+    def opens():
+      try:
+        ours.send(b'o')
+        ours.recv(1)
+      except OSError:  # nobody holds us back any more
+        pass
+
+    def over():
+      ours.close()
+      os.waitpid(beside, 0)
+    return opens, over
+  try:
+    ours.close()
+    Rest().pace(Held(held, theirs))
+  except Exception as exc:
+    print(f'Cars: {exc!r}', file=sys.stderr, flush=True)
+  finally:
+    try:
+      os.kill(held, signal.SIGCONT)
+    finally:
+      os._exit(0)
 
 
 def serve(memory, out):
@@ -330,6 +443,7 @@ def serve(memory, out):
     leave('a driving model is being built')
   if (have := free()) < RUNS:
     leave(f'{have} MB are not enough')
+  opens, over = hold_back()
 
   def watch():
     """whether the driving models need the memory, and whether there is still somebody to tell"""
@@ -350,6 +464,9 @@ def serve(memory, out):
       raise RuntimeError(f'CUDA {answer[0]}')
     return answer[1] if len(answer) > 1 else None
 
+  good(cuda.cudaGetDeviceCount())  # the driver itself, for which the GPU does nothing
+  opens()
+  good(cuda.cudaSetDevice(0))
   log = trt.Logger(trt.Logger.ERROR)
   halves = network(trt, log)
   contexts, stream = [half.create_execution_context() for half in halves], good(cuda.cudaStreamCreate())
@@ -365,12 +482,10 @@ def serve(memory, out):
       context.set_tensor_address(name, int(there[name]))
   shared = np.frombuffer(mmap.mmap(memory, SIZE, prot=mmap.PROT_READ), np.uint8).reshape(3, HIGH, WIDE)
 
-  rest = Rest()
-
-  def look():
+  def look(wait):
     host['yuv'][0] = shared
     for context in contexts:  # one half fits into what the driving model leaves free of 50 ms on an Orin Nano too
-      rest.wait()
+      wait()
       if context is contexts[0]:
         good(cuda.cudaMemcpyAsync(there['yuv'], host['yuv'].ctypes.data, host['yuv'].nbytes, cuda.cudaMemcpyKind.cudaMemcpyHostToDevice, stream))
       if not context.execute_async_v3(int(stream)):
@@ -379,11 +494,13 @@ def serve(memory, out):
     good(cuda.cudaMemcpyAsync(host['found'].ctypes.data, there['found'], host['found'].nbytes, cuda.cudaMemcpyKind.cudaMemcpyDeviceToHost, stream))
     good(cuda.cudaStreamSynchronize(stream))
     return boxes(host['found'][0])
-  look()  # the first one takes longer
+  look(lambda: None)  # the first one takes longer
+  over()
+  rest = Rest()
   out.write(COUNT.pack(READY))
   out.flush()
   while sys.stdin.buffer.read(len(LOOK)):
-    told = look()
+    told = look(rest.wait)
     out.write(COUNT.pack(len(told)) + told.tobytes())
     out.flush()
 

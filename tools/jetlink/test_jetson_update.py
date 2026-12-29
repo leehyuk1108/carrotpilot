@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tarfile
 import types
@@ -781,12 +782,27 @@ def test_units_fit_the_wiring_tool(monkeypatch):
   server = files[update.SYSTEMD + link_mode.SERVER]
   command = link_mode.exec_start([server, files[update.SYSTEMD + 'jetlink-server.service.d/gpu.conf']])
   assert command.split()[0] == link_mode.BINARY and '--usb' in command
+  assert 'emc3d_ratio' not in command
   final = link_mode.exec_start([server, files[link_mode.SERVER_DROP.as_posix()]])
   assert final == command + ' $HL_LISTEN'
   role = link_mode.exec_start([files[update.SYSTEMD + link_mode.ROLE], files[update.SYSTEMD + 'hl-usbc-role.service.d/acc.conf'],
                                files[link_mode.ROLE_DROP.as_posix()]])
   assert role.endswith(' role /usr/bin/python3 -IB /opt/hl-cluster/tools/jetlink/jetson_v3/acc_role.py')
   assert 'After=local-fs.target nvpmodel.service hl-usbc-role.service' in server
+
+
+def test_the_memory_keeps_its_clock_with_the_gpu_and_nothing_is_missed_where_there_is_none(tmp_path):
+  steps = [line for line in release.base_files()[update.SYSTEMD + 'jetlink-server.service.d/gpu.conf'][1].decode().splitlines()
+           if line.startswith('ExecStartPre=')]
+  assert len(steps) == 2 and '/dev/nvgpu/igpu0/ctrl' in steps[0] and steps[1].startswith("ExecStartPre=-/bin/sh -c '")  # its driver comes first
+  command = steps[1].removeprefix("ExecStartPre=-/bin/sh -c '").removesuffix("'").replace('$$', '$')
+  assert '/sys/devices/platform/*/*.gpu/emc3d_ratio' in command
+  command = command.replace('/sys/', f'{tmp_path}/')
+  assert subprocess.run(['/bin/sh', '-c', command]).returncode == 0 and not list(tmp_path.iterdir())
+  ratio = tmp_path / 'devices/platform/bus@0/17000000.gpu/emc3d_ratio'
+  ratio.parent.mkdir(parents=True)
+  ratio.write_text('500\n')
+  assert subprocess.run(['/bin/sh', '-c', command]).returncode == 0 and ratio.read_text() == '600\n'
 
 
 def test_display_only_changes_matter_to_a_jetson_with_the_display():

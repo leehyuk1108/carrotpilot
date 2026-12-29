@@ -315,19 +315,21 @@ class Finder:
 
 def serve(run):
   """The program: ends with the one that has started it."""
-  import hud
   import hud_cars
+  os.nice(5)
+  eye = hud_cars.Eye()
+  eye.begin()
+  import hud
   import hud_protocol
   import hud_road
   import hud_sides
   from openpilot.cereal import log
   from openpilot.selfdrive.carrot.road_marks.marks import library
-  os.nice(5)
   hud_protocol.HUD_PACKET = run / 'snapshot'
   finder, sm, pictures = Finder(library()), hud.RemoteSubMaster(SERVICES), deque(maxlen=8)
   reader = hud_road.RoadReader(run / 'marks-ready', ADDRESS, plain=True)
   reader.show = pictures.append
-  temporary, said, eye, sides = run / 'marks.tmp', None, hud_cars.Eye(), hud_sides.Sides(run)
+  temporary, said, sides = run / 'marks.tmp', None, hud_sides.Sides(run)
 
   def say(exc):
     nonlocal said
