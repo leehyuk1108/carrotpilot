@@ -329,7 +329,7 @@ class LaunchTimer:
     self.phase = OFF
     self._both = self._start = self._prev = self._eased = self._pressed = None
     self._off = self._fresh = False
-    self._stood = -1e9              # by a clock that may have changed
+    self._stood = self._doubt = -1e9   # by a clock that may have changed
     self._pulls.clear()
     self._recent.clear()
 

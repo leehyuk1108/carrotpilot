@@ -753,6 +753,16 @@ def test_a_speed_that_jumped_and_stays_is_no_best():
   assert show.anim.timer.passed and bests.get("CAR", "60-100 km/h") is None
 
 
+def test_a_jump_before_the_clock_went_back_is_forgotten():
+  timer = SP.LaunchTimer()
+  for i, kph in enumerate((50, 50, 150, 50)):
+    timer.update(HudLaunchInput(100.0 + i / 20, kph / 3.6, False, False, False, 0.0), "D", i / 20)
+  for i in range(200):
+    t = i / 20
+    timer.update(HudLaunchInput(t, rolling(3.0, 1.0, 50 / 3.6)(t), False, t > 1.0, False, 0.9 if t > 1.0 else 0.0), "D", 1.0 + t)
+  assert [result.sure for result in timer.results()] == [True, True]
+
+
 def test_what_is_told_stays_when_a_later_reading_jumps():
   bests = SP.Bests()
   show = Show(bests)
