@@ -203,9 +203,9 @@ def test_the_marks_of_the_road_are_counted_from_the_next_lane():
 def test_the_paint_goes_with_the_road():
   road = Road.__new__(Road)
   road.paint = np.exp(-(AT - 1.) ** 2 / .02)
-  road.tint, road.known = np.zeros(len(AT)), np.ones(len(AT))
+  road.tint, road.known, road.band = np.zeros(len(AT)), np.ones(len(AT)), road.paint.copy()
   road.move(.8)
-  assert AT[np.argmax(road.paint)] == pytest.approx(1.8, abs=.06)
+  assert AT[np.argmax(road.paint)] == AT[np.argmax(road.band)] == pytest.approx(1.8, abs=.06)
 
 
 def bent(signal, radius, speed):
@@ -258,3 +258,17 @@ def test_beyond_a_crossing_the_next_lanes_are_seen_anew():
   assert not told[11.8] and len(forgot) == 1 and 11.9 < forgot[0] < 12.3
   assert all(told[t] == {0: ('dashed', 'white'), 1: ('solid', 'yellow')} for t in (13., 14., 14.8))
   assert told[16.] == {-1: ('solid', 'yellow'), 0: ('dashed', 'white'), 1: ('solid', 'yellow')}
+
+
+@pytest.mark.parametrize('signal, still', [(0, False), (1, True)])
+def test_when_nobody_says_that_we_go_over_the_model_is_soon_believed_again(signal, still):
+  """the lanes were taken to be elsewhere, a third of one aside: by that alone we may be going over"""
+  drive, far = Drive(1), np.full(33, 40.)
+  lines = [np.full(33, (1.5 - k) * WIDTH) for k in range(4)]
+  for n in range(29):
+    drive.stand(n * STEP - 100.)
+    drive.time = n * STEP
+    if n == 24:
+      drive.tidy.middle, drive.signal = drive.tidy.middle - .36 * WIDTH, signal
+    drive.tidy.follow(drive, X, lines, [.1, .9, .9, .1], [far, -far], [2., 2.], SPEED * STEP)
+  assert (abs(drive.tidy.at(0.)[0]) > .2 * WIDTH) == still    # .8 s later

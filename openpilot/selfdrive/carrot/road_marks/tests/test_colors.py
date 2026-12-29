@@ -123,6 +123,15 @@ def test_the_colored_bands_and_the_lanes_they_are_in(core):  # noqa: F811
 
 
 @pytest.mark.parametrize('lean', [0., -.06], ids=['along', 'away'])
+def test_a_band_is_no_line_of_a_lane(core, lean):  # noqa: F811
+  """as bright as it is: the lanes would be placed by it"""
+  finder = hud_marks.Finder(core)
+  drive(Road(bands=((-LANE, (130, 120, 108)),), lean=lean), finder, 60)
+  at = [y for y, *_ in finder.marks.road.found]
+  assert any(abs(y + LANE / 2) < .25 for y in at) and not any(abs(y + LANE) < .7 for y in at), at
+
+
+@pytest.mark.parametrize('lean', [0., -.06], ids=['along', 'away'])
 def test_the_bands_in_the_shade_of_houses(core, lean):  # noqa: F811
   last = look(core, bands=((0., GREEN), (-LANE, PINK)) if not lean else ((-LANE, PINK),), shade=True, lean=lean)[-1]
   assert {(g['color'], g['lane']) for g in last['guides'] if g['alpha'] > .5} == ({('pink', 1)} if lean else {('green', 0), ('pink', 1)})

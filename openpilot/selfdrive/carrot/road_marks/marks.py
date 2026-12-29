@@ -238,7 +238,7 @@ class RoadMarks:
     moved = min(abs(way), 10.)
     going = self.tidy.going(self, road.AHEAD)
     self.road.see(picture, uv_offset, self.stride, self.uv_stride, self.view, self.limits, x, lines, probs, edges, stds, self.light, usual[0], own,
-                  standing, moved, turn, going)
+                  standing, moved, turn, going, self.colors.bands)
     for line, here, prob in zip(self.lines, self.road.here, probs, strict=True) if self.road.found else ():
       for d, _, yellow in self.road.found:            # beside a pale curb the comb sees the color better
         if yellow and prob > .4 and line.tint > (.08 if self.gone - self.lamps > LAMPS_END[0] else .36) and abs(d - here) < .3:

@@ -6,10 +6,15 @@ import math
 
 import numpy as np
 
+from openpilot.selfdrive.carrot.road_marks.colors import MIDST
+
 REACH, STEP = 19., .1
 AT = np.arange(-REACH, REACH + .01, STEP).astype(np.float32)       # metres to the left of the way
 AHEAD = 1 / np.linspace(1 / 11, 1 / 62, 46)      # m, where the picture is combed
 YELLOW = .14
+# a colored band that leads to an exit is as bright as a line, but none: m to either side of its middle, up to where ahead that goes with it, how
+# fast it is known and forgotten again, and how sure it has to be
+BAND, WITH, KNOWN = .45, 30., (.5, .07, .4)
 floats = np.ctypeslib.ndpointer(np.float32, flags='C')
 
 
@@ -25,7 +30,7 @@ class Road:
     self.reset()
 
   def reset(self):
-    self.paint, self.tint, self.known, self.before = np.zeros(len(AT)), np.zeros(len(AT)), np.zeros(len(AT)), None
+    self.paint, self.tint, self.known, self.band, self.before = *(np.zeros(len(AT)) for _ in range(4)), None
     self.here = None                              # where the model's four lines are beside the car, once it was sure of one
     self.outer, self.shown, self.votes = [], {}, (np.zeros(8), np.zeros(8))      # lines beyond the model's; lanes to the left and to the right of ours
     self.count = self.index = 0
@@ -34,9 +39,10 @@ class Road:
     self.beside = [False, False]                  # whether the line to the left of us, and that to the right, was yellow
     self.least = np.zeros((2, 8))                 # for how many metres so many lanes at least were seen on that side, the last one's end was not
 
-  def see(self, picture, uv_offset, stride, uv_stride, view, limits, x, lines, probs, edges, stds, light, gray, own_lines, posts, way, turn, going=None):
+  def see(self, picture, uv_offset, stride, uv_stride, view, limits, x, lines, probs, edges, stds, light, gray, own_lines, posts, way, turn, going=None,
+          bands=()):
     """view: 3 x 4, from the road (x ahead, y left, z up) to pixels; way, turn: metres driven and radians turned since the last look; going: while
-    it may be changing lanes, m to the left that the road went beside the car since then, and its way at AHEAD from there (y left)"""
+    it may be changing lanes, m to the left that the road went beside the car since then, and its way at AHEAD from there (y left); bands: Colors.bands"""
     # the way: the shape of the lines the model is sure of
     w = np.array(probs) ** 2
     if w.max() < .15 and going is None:
@@ -66,11 +72,16 @@ class Road:
     self.tint += f * (out[:, 2] / np.maximum(out[:, 1], 1) - self.tint)
     self.known += f * (1 - self.known)
     self.shape, self.ahead, self.here, self.light = shape, ahead, here, light
+    there = np.zeros(len(AT), bool)
+    for y, lean in bands:
+      a, b = sorted((y - float(np.interp(MIDST, ahead, shape)), y + lean * (WITH - MIDST) - float(np.interp(WITH, ahead, shape))))
+      there |= (AT > a - BAND) & (AT < b + BAND)
+    self.band += np.where(there, KNOWN[0] * (1 - self.band), -KNOWN[1] * self.band)
     self.count_lanes(x, probs, [float(np.interp(12., x, e) - np.interp(12., ahead, shape)) for e in edges], stds, own_lines, posts, light, way, turn)
     self.show(probs, way)
 
   def move(self, by):
-    self.paint, self.tint, self.known = (np.interp(AT - by, AT, v) for v in (self.paint, self.tint, self.known))
+    self.paint, self.tint, self.known, self.band = (np.interp(AT - by, AT, v) for v in (self.paint, self.tint, self.known, self.band))
 
   def changed(self, n):
     """the car is n lanes further to the left: the same road, another place in it"""
@@ -127,7 +138,7 @@ class Road:
     out = []
     for i in np.flatnonzero((p[2:-2] >= p[1:-3]) & (p[2:-2] > p[3:-1])) + 2:
       ground = float(around[i])
-      if p[i] > .055 and p[i] > 1.7 * ground + .02 and p[max(i - 4, 0):i + 5].max() == p[i] and self.known[i] > .5:
+      if p[i] > .055 and p[i] > 1.7 * ground + .02 and p[max(i - 4, 0):i + 5].max() == p[i] and self.known[i] > .5 and self.band[i] < KNOWN[2]:
         out.append((float(AT[i]), float(p[i]), bool(tint[i] > (YELLOW + min(self.pale, 0.) if self.day else .33) * p[i])))
         self.hues.append((float(AT[i]), float(tint[i] / p[i]) - min(self.pale, 0.)))
     return out

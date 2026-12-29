@@ -29,6 +29,8 @@ OVER = .25, 1.5                       # lanes from the middle of ours, and s aft
 LEAN = .2, .35, 1.7
 # only the signal, for now or for long: lanes aside, m/s to the side and how sure the model is of the lines; and lanes from there to where we have them
 QUIET = .12, .15, .5, .3
+OTHER = 1.2, .5                       # s for which the model is sure of other lanes than ours, until it is believed: when somebody says that we
+#                                       go over, and when nobody does
 DIM = 2.5, 5.                         # m a second: while we change lanes the model is not sure for some seconds, however fast we go; no longer than that many
 OPENS = .8                            # of its width a lane has to have where the line beside it begins, and .3 where that ends
 BEHIND = -12.                         # m: what begins or ends there is no longer to be seen
@@ -38,7 +40,10 @@ PLAIN = 1.25                          # they stand out so much more that way tha
 ASIDE = -4., 50.                      # m ahead, where a line that goes over to another place is not followed
 # m from a line of the model's there is no paint at all; and up to so much farther out there is: how much, and how sure the model is at most
 PAINTED = .5, 2., .12, .95
-PAINT = .3, .1                        # lanes: a painted line that is nearer to one of ours is that one; and how much paint there has to be
+CURB = .4, .4, 1.4                    # but no line beyond the edge of the road: so much farther, and so much for each m it is unsure; from there on it is
+# lanes: a painted line that is nearer to one of ours is that one; how much paint there has to be; and for each lane beyond ours that much tells nothing,
+# since not all of them are as wide
+PAINT = .3, .1, .12
 
 
 def number(*name):
@@ -126,10 +131,11 @@ class Tidy:
     self.off = 0.                                 # m from the left line to the lanes the other way: more, where there is hatched ground between
     self.want, self.span, self.stand, self.first, self.last, self.more = set(), (0, 1), [], 0, 1, 0
     self.over, self.other, self.when = 0., 0., None      # s: we may still be changing lanes; the model has had the lanes elsewhere for so long then
-    self.still = self.quiet = False               # nobody but the signal says that we go there; and we do not
+    self.still = self.quiet = self.said = False               # nobody but the signal says that we go there; and we do not
     self.unseen = self.since = 0.                 # s for which nothing told of the lines, and since the look before this one
     self.driven = 0.                              # m between the last two looks
     self.bare = [0., 0.]                          # m for which there is no paint where the model has our lines, but some farther out
+    self.rims = [math.inf, math.inf]              # m to the left and to the right, beside the car: farther out there is no line of this road
     self.gone = 0.                                # how far to the left the middle was beside the car at the last look
     self.way, self.crossed = 0, False             # and to which side we go, once it is known: 1 left, -1 right; and whether we went over the line
 
@@ -167,7 +173,7 @@ class Tidy:
       self.over = OVER[1] if changes or marks.signal or abs(y) > OVER[0] * self.width else max(self.over - step, 0.)
       self.way = changes if changes else marks.signal if lean * marks.signal < -.004 else 0
     self.crossed = self.crossed and self.over > 0
-    self.still = not changes
+    self.still, self.said = not changes, bool(changes or marks.signal)
     return step
 
   @staticmethod
@@ -194,10 +200,13 @@ class Tidy:
     """what is painted on the road says best where the lanes are: m that they are farther to the left, or None"""
     y, (left, right) = self.at(0.)[0], self.leaves()
     found = [f for f in found if not (left and f[0] - y > .3 * self.width or right and f[0] - y < -.3 * self.width)]
-    off = [((d - y - .5 * self.width + self.width * PAINT[0]) % self.width - self.width * PAINT[0], v) for d, v, _ in found if v]
-    off = [(by, v) for by, v in off if abs(by) < PAINT[0] * self.width]
-    much = sum(v for _, v in off)
-    return sum(by * v for by, v in off) / much if much > PAINT[1] else None
+    off = [((d - y - .5 * self.width + self.width * PAINT[0]) % self.width - self.width * PAINT[0], v, abs(d - y) / self.width - .5) for d, v, _ in found if v]
+    off = [(math.copysign(max(abs(by) - PAINT[2] * self.width * max(round(far), 0), 0.), by), v, round(far) < 1) for by, v, far in off
+           if abs(by) < PAINT[0] * self.width]
+    if sum(v for _, v, _ in off) <= PAINT[1]:
+      return None
+    told = [(by, v) for by, v, near in off if near or by]      # one far off that may well be in its place does not say that all are
+    return sum(by * v for by, v in told) / max(sum(v for _, v in told), PAINT[1])
 
   def shift(self, n):
     """into another lane: the road stays where it is, only counted from there"""
@@ -293,7 +302,8 @@ class Tidy:
       by = float(np.interp(8., ALONG, off))
       far, sure = abs(by) / self.width, min(max((max(p1, p2) - .2) / .4, 0.), 1.)
       self.other = self.other + step if far > .2 and sure > .7 else 0.
-      share = .35 * sure * (1. if self.other > 1.2 else 0. if paint is not None else min(max(1.5 - 4 * far, 0.), 1.)) * (.25 if by * self.way > 0 else 1.)
+      trust = 1. if self.other > OTHER[not self.said] else 0. if paint is not None else min(max(1.5 - 4 * far, 0.), 1.)
+      share = .35 * sure * trust * (.25 if by * self.way > 0 else 1.)
       self.middle = self.middle + share * (by + .2 * (off - by))
       a, b = np.searchsorted(ALONG, (0., 10.))      # it bends as the model has it, and which way it runs beside us is known better from what it did
       bent = self.middle[a] + new - new[a] + (ALONG - ALONG[a]) * ((self.middle[b] - self.middle[a]) - (new[b] - new[a])) / (ALONG[b] - ALONG[a])
@@ -314,7 +324,7 @@ class Tidy:
     found = [(d, v) for d, v, _ in found if v is not None]
     for n, side in ((1, 1), (2, -1)):
       by, line = [(d - here[n]) * side for d, _ in found], self.lines.get(n - 1)
-      near = min((k for k, (_, v) in zip(by, found, strict=True) if none < k < most and v >= least), default=0.)
+      near = min((k for k, (_, v) in zip(by, found, strict=True) if none < k < most and v >= least and side * here[n] + k < self.rims[n - 1]), default=0.)
       if near and probs[n] < sure and min(map(abs, by)) > none and not (line and line.look and line.look[0] == 'dashed'):
         self.bare[n - 1] = min(self.bare[n - 1] + self.driven, 20.)
         if self.bare[n - 1] > 10.:
@@ -356,6 +366,7 @@ class Tidy:
     """the road itself, first; how many lanes to the left the car is now of where it was"""
     self.carry(marks)
     self.driven, lost = moved, self.lost
+    self.rims = [abs(float(np.interp(0., x, e))) + CURB[0] + CURB[1] * float(s) if s < CURB[2] else math.inf for e, s in zip(edges, stds, strict=True)]
     n = self.measure(x, lines, probs, moved, self.changing(marks), marks.road.found, self.most(marks), getattr(marks, 'speed', 99.))
     if self.middle is None or n is None:
       return 0

@@ -895,6 +895,15 @@ def test_a_line_is_where_it_is_painted(core, style, paint, right):
   assert -told['center'][9] - told['laneWidth'] / 2 == pytest.approx(right, abs=.25)
 
 
+@pytest.mark.parametrize('edge, doubt, right', [(2.4, .3, -1.7), (2.4, 2., -2.8), (6., .3, -2.8)])
+def test_the_curb_is_no_line(core, edge, doubt, right):
+  """White as it is, it is beyond the edge of the road, where that is known"""
+  road = Straight()
+  road.road.found = [(1.7, .3, False), (-3.1, .25, True)]
+  told = road.go(12., [.1, .8, .8, 0.], [None, ('dashed', 'white'), ('solid', 'white'), None], moved=2., edge=edge, doubt=doubt)
+  assert -told['center'][9] - told['laneWidth'] / 2 == pytest.approx(right, abs=.25)
+
+
 @pytest.mark.parametrize('edge, style', [(2.6, 'solid'), (6., 'dashed')])
 def test_nobody_goes_over_a_line_beside_the_curb(core, edge, style):
   """Also when it is not known how many lanes there are: the pieces of a worn line look like dashes."""
