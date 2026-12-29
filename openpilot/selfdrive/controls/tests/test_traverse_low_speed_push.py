@@ -75,6 +75,12 @@ def pair(**settings):
   return Rig(True, **settings), Rig(False, **settings)
 
 
+@pytest.fixture
+def push_alone(monkeypatch):
+  """Without the torque gathered for a wheel that stays short, which has its own tests at the end."""
+  monkeypatch.setattr(lt, "LOW_SPEED_HOLD_MAX", 0.0)
+
+
 def held(*a, n=60, **k):
   """The command after n updates of the same frame: with the push and without it."""
   out = []
@@ -161,7 +167,7 @@ def test_a_wheel_standing_short_of_the_target_gets_the_torque_left_over(side, v_
 
 @pytest.mark.parametrize("side", [1, -1])
 @pytest.mark.parametrize("v_kph, target, wheel", [(11, 45, 32), (12.5, 47, 30), (14, 50, 37), (15, 55, 40)])
-def test_a_wheel_standing_short_in_a_gentle_turn(side, v_kph, target, wheel):
+def test_a_wheel_standing_short_in_a_gentle_turn(side, v_kph, target, wheel, push_alone):
   """364, 2026-12-28: 40-55 deg asked, the wheel standing 13-17 short at 1.7 Nm, +0.04-0.08 of it from the push. Now enough
   more to turn it (it takes ~2 Nm there) and not yet all of the command."""
   on, off = held(v_kph, side * target, side * wheel, n=100)
@@ -275,7 +281,7 @@ def test_never_the_other_way(v_kph, target, wheel, stock):
 
 @pytest.mark.parametrize("side", [1, -1])
 @pytest.mark.parametrize("rate, share", [(5, 1.0), (10, 1.0), (25, 0.5), (39, 1 / 30), (40, 0.0)])
-def test_less_against_a_wheel_turning_back(side, rate, share):
+def test_less_against_a_wheel_turning_back(side, rate, share, push_alone):
   """Also of what is left under the limit: at 15 km/h with 150 asked the push takes the whole command up to it."""
   full, part = (held(15, side * 150, side * 100, side * -r, n=100) for r in (0.0, rate))
   assert side * full[0] == pytest.approx(1.0)
@@ -361,7 +367,7 @@ def test_the_damping_of_a_wheel_flying_back_stays(target, already, side):
   assert on.last == pytest.approx(min(off.last, 0.138), abs=1e-6)
 
 
-def test_the_request_before_steering_was_off_is_forgotten():
+def test_the_request_before_steering_was_off_is_forgotten(push_alone):
   """150 deg asked, steering off, 100 asked: no falling request, so the wheel standing at 50 is pushed at once."""
   on, off = pair()
   for r in (on, off):
@@ -452,7 +458,7 @@ def test_the_torque_taken_off_comes_back_at_once_and_starts_from_nothing_after_t
   assert less(182) == pytest.approx(step, rel=1e-3)
 
 
-def test_in_over_time_out_at_once_and_from_nothing_after_the_driver():
+def test_in_over_time_out_at_once_and_from_nothing_after_the_driver(push_alone):
   on, off = pair()
   step = lt.LOW_SPEED_PUSH_IN * 0.01
 
@@ -515,7 +521,7 @@ def test_a_livelier_wheel_does_not_cycle(v_kph, target, damping, delay):
 
 
 @pytest.mark.parametrize("v_kph, target", [(12, 120), (15, 177), (14, -90)])
-def test_out_of_the_turn_no_further_past_the_request_than_before(v_kph, target):
+def test_out_of_the_turn_no_further_past_the_request_than_before(v_kph, target, push_alone):
   """It gets further into the turn, yet lags the falling request by less."""
   past = [max(0.0, *(th - asked)[400:]) for th, asked, _ in (loop(push, v_kph, target, out=4.0) for push in (True, False))]
   assert past[0] < past[1]
@@ -577,7 +583,7 @@ def test_a_swinging_request_does_not_swing_the_wheel_further(v_kph, light, perio
 @pytest.mark.parametrize("v_kph", [11, 13, 15])
 @pytest.mark.parametrize("peak", [45, 65, -65, 90])
 @pytest.mark.parametrize("rise, hold, most", [(1.5, 0.0, 3.0), (3.0, 0.0, 5.0), (3.0, 0.2, 3.0)])   # the second: a known limit
-def test_a_sharp_turn_goes_little_further_past_the_request(v_kph, peak, rise, hold, most, monkeypatch):
+def test_a_sharp_turn_goes_little_further_past_the_request(v_kph, peak, rise, hold, most, push_alone, monkeypatch):
   """In over `rise` s and out at 100 deg/s at once (review, 2026-12-30: 15.7 -> 22.4 deg past at 13 km/h with all of the
   request's rise counted), against the push without the rise and with its first thresholds."""
   def past():
@@ -588,3 +594,125 @@ def test_a_sharp_turn_goes_little_further_past_the_request(v_kph, peak, rise, ho
   monkeypatch.setattr(lt, "LOW_SPEED_PUSH_CLIMB_MAX", 0.0)
   monkeypatch.setattr(lt, "LOW_SPEED_PUSH_SETPOINT_BP", [1.0, 2.0])
   assert now < past() + most
+
+
+# the torque gathered for a wheel that stays short of the target (2026-12-30)
+@pytest.mark.parametrize("s", [1, -1])
+@pytest.mark.parametrize("setpoint, measurement, target, wheel, rate, wheel_deg, expect", [
+  (5.0, 4.0, 5.0, 4.0, 0.0, 0, 0.3), (5.0, 4.25, 5.0, 4.25, 0.0, 0, 0.3),        # 15% short and more: all of the rate
+  (5.0, 4.5, 5.0, 4.5, 0.0, 0, 0.15), (5.0, 4.75, 5.0, 4.75, 0.0, 0, 0.0),       # 10%, 5%: what there is stays
+  (5.0, 4.0, 5.0, 4.0, 0.0, 25, 0.3), (5.0, 4.0, 5.0, 4.0, 0.0, 37.5, 0.15), (5.0, 4.0, 5.0, 4.0, 0.0, 50, 0.0),   # turning well
+  (5.0, 4.0, 5.0, 4.0, 0.0, -10, 0.3), (5.0, 4.0, 5.0, 4.0, 0.0, -25, 0.15), (5.0, 4.0, 5.0, 4.0, 0.0, -40, 0.0),  # turning back
+  (5.0, 4.0, 5.0, 4.0, 3.0, 0, 0.3), (5.0, 4.0, 4.97, 4.0, -0.1, 0, 0.3),        # rising, all but steady
+  (5.0, 4.0, 4.9, 4.0, -0.2, 0, -6.0),                                          # falling
+  (5.0, 4.5, 5.0, 5.0, 0.0, 30, -6.0), (5.0, 5.0, 5.0, 5.0, 0.0, 0, -6.0), (5.0, 6.0, 5.0, 6.0, 0.0, 0, -6.0),     # there, soon or already
+  (5.0, 4.0, 0.0, 4.0, 0.0, 0, -6.0), (0.0, 1.0, 0.0, 1.0, 0.0, 0, -6.0),
+  (5.0, 4.0, 5.0, math.nan, 0.0, 0, -6.0), (5.0, 4.0, 5.0, 4.0, 0.0, math.nan, -6.0),
+])
+def test_how_fast_the_torque_gathers(s, setpoint, measurement, target, wheel, rate, wheel_deg, expect):
+  got = lt.low_speed_hold_step(s * setpoint, s * measurement, s * target, s * wheel, s * rate, wheel_deg)
+  assert got == pytest.approx(expect, abs=1e-9)
+
+
+def gathered(side=1, wheel=54, target=60, v_kph=13, n=100):
+  """A controller that has gathered some for a wheel standing 10% short."""
+  rig = Rig()
+  for _ in range(n):
+    rig(v_kph, side * target, side * wheel)
+  return rig
+
+
+@pytest.mark.parametrize("side", [1, -1])
+def test_it_gathers_while_the_wheel_stays_short_and_stays_once_it_is_there(side):
+  rig = gathered(side)
+  some = side * rig.lc.low_speed_hold
+  assert some == pytest.approx(0.15, rel=0.05)      # 1 s at half the rate
+  for _ in range(100):
+    rig(13, side * 60, side * 58)                   # 3% short: neither more nor less
+  assert side * rig.lc.low_speed_hold == pytest.approx(some)
+  for _ in range(400):
+    rig(13, side * 60, side * 54)
+  assert side * rig.lc.low_speed_hold == pytest.approx(lt.LOW_SPEED_HOLD_MAX)
+  assert rig.lc.pid.i == gathered(side, n=1).lc.pid.i
+
+
+@pytest.mark.parametrize("side", [1, -1])
+@pytest.mark.parametrize("v_kph, target, wheel, rate, pressed, frames", [
+  (13, 60, 61, 0, False, 8),                        # past the target
+  (13, 60, 54, 40, False, 8),                       # there within 0.35 s
+  (13, 60, 54, 0, True, 1),                         # the driver
+  (13, -60, 54, 0, False, 1),                       # a request for the other side
+  (13, 25, 20, 0, False, 1), (17.3, 60, 54, 0, False, 1), (30, 60, 54, 0, False, 1),   # nearly straight, faster
+  (13, 60, 54, math.nan, False, 8),
+])
+def test_it_is_let_go(side, v_kph, target, wheel, rate, pressed, frames):
+  rig = gathered(side, n=300)
+  assert side * rig.lc.low_speed_hold > 0.35
+  for _ in range(frames):
+    rig(v_kph, side * target, side * wheel, side * rate, pressed)
+  assert side * rig.lc.low_speed_hold <= 0.0 if target < 0 else rig.lc.low_speed_hold == 0.0
+
+
+@pytest.mark.parametrize("side", [1, -1])
+def test_it_is_let_go_for_a_falling_request(side):
+  rig = gathered(side, n=300)
+  for k in range(20):
+    rig(13, side * (60 - 0.3 * k), side * 50)       # 30 deg/s
+  assert rig.lc.low_speed_hold == 0.0
+
+
+def test_it_starts_from_nothing_after_steering_was_off():
+  rig = gathered(n=300)
+  rig(13, 60, 54, active=False)
+  assert rig.lc.low_speed_hold == 0.0
+  rig(13, 60, 54)
+  assert 0.0 <= rig.lc.low_speed_hold < 0.004
+
+
+def test_it_goes_with_the_speed_and_not_at_once():
+  rig, last = gathered(n=300), None
+  for k in range(100):
+    rig(15 + 0.025 * k, 60, 54)                     # to 17.5 km/h in 1 s
+    if last is not None:
+      assert last - rig.lc.low_speed_hold < 0.01
+    last = rig.lc.low_speed_hold
+  assert last == 0.0
+
+
+@pytest.mark.parametrize("side", [1, -1])
+def test_never_more_than_the_full_command(side):
+  rig = Rig()
+  for _ in range(300):
+    out = rig(13, side * 150, side * 70)
+  assert side * out == pytest.approx(1.0) and side * rig.lc.low_speed_hold >= 0.0
+  assert side * (out - rig.lc.low_speed_hold) <= 1.0 + 1e-9
+
+
+@pytest.mark.parametrize("v_kph", [11, 13, 15.5])
+@pytest.mark.parametrize("target", [40, -50, 70, 90])
+@pytest.mark.parametrize("light", [1.0, 0.6])
+def test_a_heavy_wheel_ends_up_at_the_request(v_kph, target, light):
+  """8 deg short on average without it (2026-12-30), and it stands still there: friction and damping cut to 60% too."""
+  th = heavy_loop(True, v_kph, lambda t: target * min(t / 1.5, 1.0), light=light)[0] * math.copysign(1, target)
+  assert abs(target) - np.mean(th[600:]) < 0.06 * abs(target) + 0.5
+  assert th.max() < 1.03 * abs(target)
+  assert np.ptp(th[600:]) < 0.5
+
+
+@pytest.mark.parametrize("plant", [loop, heavy_loop])
+@pytest.mark.parametrize("v_kph, target", [(11, 60), (12, 120), (14, -90), (15, 45)])
+def test_the_wheel_is_hardly_later_out_of_the_turn(plant, v_kph, target):
+  """A wheel that is at the request when that falls at 100 deg/s passes it by more degrees than one that was 10-15 short
+  (nothing can turn it round at once: 20-28 deg at the least). What counts: half way out at nearly the same time, and
+  hardly further to the other side (the first wheel is too light at small angles and swings there anyway: 24 -> 28 deg)."""
+  half, other = [], []
+  for push in (True, False):
+    if plant is loop:
+      th = loop(push, v_kph, target, out=4.0)[0]
+    else:
+      th = heavy_loop(push, v_kph, lambda t: target * max(0.0, min(t / 1.5, 1.0, 1.0 - (t - 4.0) * 100 / abs(target))), 7.0)[0]
+      th = th * math.copysign(1, target)
+    half.append(np.argmax(th[400:] < abs(target) / 2) / 100)
+    other.append(-min(0.0, th[400:].min()))
+  assert half[0] < half[1] + 0.12
+  assert other[0] < other[1] + (5.0 if plant is loop else 2.0)
