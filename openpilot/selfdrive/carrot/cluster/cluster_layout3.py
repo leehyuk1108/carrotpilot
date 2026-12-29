@@ -221,6 +221,21 @@ ALERT_PAD_L, ALERT_GAP, ALERT_PAD_R = 22.0, 18.0, 32.0
 ALERT_MIN_W = 360.0
 ALERT_MAX_TEXT_W = 760.0
 ALERT_LINE_W, ALERT_LINE_W_CRITICAL = 2.5, 3.0
+# That banner is mode 4's. Over a drawn road (modes 3 and 5) the alert stands without a box under our car, in the arrival card's
+# place, so that it hides nothing of the road ahead (user, 2026-12-29); in R, where the distance behind us is there, over the car.
+ALERT_LOW_CY, ALERT_LOW_NAV_CY, ALERT_LOW_ALONE_DY = 424.0, 411.0, 15.0   # the title, panel px: the car is higher while navigating
+ALERT_REVERSE_CY = 120.0
+ALERT_LOW_SIZE, ALERT_LOW_SIZE_CRITICAL, ALERT_LOW_DETAIL_SIZE = 36.0, 42.0, 24.0
+ALERT_LOW_DETAIL_GAP = 17.0                                             # from the title's lower edge to the detail's middle
+ALERT_LOW_ICON, ALERT_LOW_ICON_GAP = 0.94, 14.0                         # its diameter, of the title's size
+ALERT_LOW_DETAIL: Color = (255, 255, 255, 184)
+ALERT_LOW_INK: Color = (8, 10, 16, 255)
+# what is under it, without an edge, for it to be read on the road's lines: (how far beyond the text, how high, its colors)
+ALERT_SHADE = 150.0, 84.0, ((0.0, (*BG[:3], 247)), (0.6, (*BG[:3], 224)), (1.0, (*BG[:3], 0)))
+ALERT_SHADE_CRITICAL = 340.0, 136.0, ((0.0, (40, 8, 13, 242)), (0.32, (50, 10, 15, 218)), (0.55, (66, 12, 18, 138)), (0.78, (84, 15, 21, 46)),
+                                      (1.0, (96, 16, 23, 0)))
+ALERT_SHADE_WINDOW = 120.0       # as far beyond the text at most beside a window camera's picture, which it would tint
+ALERT_TONES: tuple[Color, ...] = ((64, 200, 224, 255), (255, 178, 46, 255), (255, 82, 82, 255))   # by the alert's status
 AA_PX = 1.0                # a soft edge: alpha ramps over this many pixels across it
 SOFT_SEGMENTS = 12         # per quarter circle
 
@@ -600,13 +615,18 @@ def lanes_place(count: int) -> tuple[float, float, float]:
   return DESIGN_W * 0.5 - pitch * (count - 1) * 0.5, pitch, min(LANES_SIZE, pitch * 0.95)
 
 
-def alert_top(width: float, nav: float, has_next: bool, beside: float = 0.0) -> float:
+def alert_top(width: float, nav: float, has_next: bool) -> float:
   """Reserve the lamp row for wide banners throughout their 10 px entrance, including between flashes. nav: how much of the
-  turn pill shows, beside: of the turn that stands bare, with the row of lanes in the middle."""
+  turn pill shows."""
   top = ALERT_Y + alert_nav_shift(has_next) * smoothstep(nav)
   if width * 0.5 + 12.0 > ARROW_DX - ARROW_W * 0.5:
     top = max(top, CONTENT_Y + ARROW_CY + ARROW_H * 0.5 + 18.0)
-  return top + max(0.0, LANES_BOTTOM + 18.0 - top) * smoothstep(beside)
+  return top
+
+
+def alert_low_cy(nav: float, alone: bool) -> float:
+  """The middle of the title under our car; lower without a detail under it."""
+  return ALERT_LOW_CY + (ALERT_LOW_NAV_CY - ALERT_LOW_CY) * smoothstep(nav) + (ALERT_LOW_ALONE_DY if alone else 0.0)
 
 
 def arrow_shape(side: str, turn_width: float = 0.0, beside: float = 0.0) -> tuple[list[tuple[float, float]], tuple[float, float, float, float]]:

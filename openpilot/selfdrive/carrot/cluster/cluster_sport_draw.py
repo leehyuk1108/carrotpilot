@@ -175,12 +175,12 @@ class SportDrawMixin:
     self._sp_engine_light(view, a)
     metric = bool(getattr(self, "is_metric", True))
     scene = self._l2_view
-    alert, alert_h = scene.alert, 0.0
+    alert, alert_h, low = scene.alert, 0.0, self._l3_alert_low()
     if alert is not None:
       title, detail = self._cluster_alert_text(alert)
       alert_h = L3.ALERT_H[(int(getattr(alert, "size", 1) or 1) >= 2, bool(title and detail))]
-    pill, has_next, beside = self._l3_turn_room(layout)
-    cy, k = SP.speed_place(pill, has_next, scene.alert_opacity if alert is not None else 0.0, alert_h, beside)
+    pill, has_next, _beside = self._l3_turn_room(layout)
+    cy, k = SP.speed_place(pill, has_next, scene.alert_opacity if alert is not None and not low else 0.0, alert_h)
     white, muted = L3.with_alpha(L3.WHITE, a), L3.with_alpha(L3.TEXT_MUTED, a)
     speed = L3.speed_text(state, metric)
     side = SP.SPEED_CX + SP.SIDE_GAP + 0.5 * self._sp_figures(speed, SP.SPEED_CX, cy, SP.SPEED_SIZE * k, white, "speed", "center",
@@ -190,7 +190,7 @@ class SportDrawMixin:
     if view.phase == SP.READY:
       hint = SP.hint_place(cy, k)
       if hint is not None:
-        self._l3_text(SP.HINT, SP.SPEED_CX, hint, SP.HINT_SIZE, L3.with_alpha((255, 255, 255, 225), a), "regular")
+        self._l3_text(SP.HINT, SP.SPEED_CX, hint, SP.HINT_SIZE, L3.with_alpha((255, 255, 255, 225), a * (1.0 - low)), "regular")
     else:
       self._sp_gear(view, side, cy + SP.GEAR_DY * k, a)
     self._sp_g_meter(view, a, white, muted)

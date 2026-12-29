@@ -315,30 +315,31 @@ class Layout3DrawMixin:
     self._l3_steps(shared, state, view)
 
   def _l3_alert(self, state: ClusterUiState, view: L3.Layout3View) -> None:
-    """The alert banner over the far road, centred on the panel; under the turn while navigating."""
+    """The alert: without a box under our car, or as mode 4's banner over the far road, centred on the panel, under the turn
+    while navigating."""
     scene = self._l2_view
     alert, a = scene.alert, scene.alert_opacity
     if alert is None or a <= 0.0:
       return
+    if not getattr(self, "ar_mode", False):
+      reverse = self.__dict__.get("_rv_view")
+      up = 1.0 - reverse.driving if reverse is not None and reverse.progress > 0.0 else 0.0
+      for share, cy in ((1.0 - up, None), (up, L3.ALERT_REVERSE_CY)):
+        if share > 0.0:
+          self._l3_alert_bare(alert, cy, view.nav, a * share)
+      return
     pal = L2.layout2_palette(True)
-    title, detail = self._cluster_alert_text(alert)
-    if not title and detail:
-      title, detail = detail, ""
     status = int(getattr(alert, "status", 0) or 0)
     tone = pal.red if status >= 2 else (pal.warn if status == 1 else pal.accent)
     big = int(getattr(alert, "size", 1) or 1) >= 2
-    title_size = L3.ALERT_TITLE_SIZE_BIG if big else L3.ALERT_TITLE_SIZE
-    while title_size > L3.ALERT_TITLE_MIN and self._l3_measure(title, title_size, "semibold")[0] > L3.ALERT_MAX_TEXT_W:
-      title_size -= 1.0
-    title = self._l3_fit(title, title_size, "semibold", L3.ALERT_MAX_TEXT_W)
-    detail = self._l3_fit(detail, L3.ALERT_DETAIL_SIZE, "regular", L3.ALERT_MAX_TEXT_W) if detail else ""
+    title, title_size, detail = self._l3_alert_lines(alert, L3.ALERT_TITLE_SIZE_BIG if big else L3.ALERT_TITLE_SIZE, L3.ALERT_DETAIL_SIZE)
     text_w = max(self._l3_measure(title, title_size, "semibold")[0],
                  self._l3_measure(detail, L3.ALERT_DETAIL_SIZE, "regular")[0])
     icon = L3.ALERT_ICON_BIG if big else L3.ALERT_ICON
     w = max(L3.ALERT_MIN_W, L3.ALERT_PAD_L + icon + L3.ALERT_GAP + text_w + L3.ALERT_PAD_R)
     h = L3.ALERT_H[(big, bool(detail))]
     x0 = L3.DESIGN_W * 0.5 - w * 0.5
-    y0 = L3.alert_top(w, *self._l3_turn_room(view)) - 10.0 * (1.0 - a)
+    y0 = L3.alert_top(w, *self._l3_turn_room(view)[:2]) - 10.0 * (1.0 - a)
     y0 -= (y0 - L3.ALERT_AR_Y) * self._ar_amount() * (1.0 - view.nav)   # off the car ahead in the camera's picture
     if status >= 2:
       self._l2_ellipse_gradient(L3.DESIGN_W * 0.5, y0 + h * 0.5, w * 0.62, h * 1.1, L3.with_alpha(tone, 0.28 * a),
@@ -356,6 +357,44 @@ class Layout3DrawMixin:
                     anchor="left")
     else:
       self._l3_text(title, tx, cy, title_size, L3.with_alpha(pal.fg, a), "semibold", anchor="left")
+
+  def _l3_alert_lines(self, alert, title_size: float, detail_size: float) -> tuple[str, float, str]:
+    """(title, its size, detail), made to fit"""
+    title, detail = self._cluster_alert_text(alert)
+    if not title and detail:
+      title, detail = detail, ""
+    while title_size > L3.ALERT_TITLE_MIN and self._l3_measure(title, title_size, "semibold")[0] > L3.ALERT_MAX_TEXT_W:
+      title_size -= 1.0
+    return (self._l3_fit(title, title_size, "semibold", L3.ALERT_MAX_TEXT_W), title_size,
+            self._l3_fit(detail, detail_size, "regular", L3.ALERT_MAX_TEXT_W) if detail else "")
+
+  def _l3_alert_bare(self, alert, cy: float | None, nav: float, a: float) -> None:
+    """cy: the title's middle, None: under our car"""
+    status = min(2, max(0, int(getattr(alert, "status", 0) or 0)))
+    critical, tone, cx = status >= 2, L3.ALERT_TONES[status], L3.DESIGN_W * 0.5
+    title, size, detail = self._l3_alert_lines(alert, L3.ALERT_LOW_SIZE_CRITICAL if critical else L3.ALERT_LOW_SIZE, L3.ALERT_LOW_DETAIL_SIZE)
+    cy = (L3.alert_low_cy(nav, not detail) if cy is None else cy) + 10.0 * (1.0 - a)
+    icon = size * L3.ALERT_LOW_ICON
+    left = icon + L3.ALERT_LOW_ICON_GAP
+    width = left + self._l3_measure(title, size, "semibold")[0]
+    detail_w = self._l3_measure(detail, L3.ALERT_LOW_DETAIL_SIZE, "regular")[0] if detail else 0.0
+    under = cy + size * 0.5 + L3.ALERT_LOW_DETAIL_GAP
+    middle, wide = (cy + under) * 0.5 + 8.0 if detail else cy, max(width, detail_w) * 0.5
+    beyond, high, shade = L3.ALERT_SHADE_CRITICAL if critical else L3.ALERT_SHADE
+    window = max(self._window_there("left"), self._window_there("right"))
+    beyond += (min(beyond, L3.ALERT_SHADE_WINDOW) - beyond) * window
+    self._l3_radial(cx, middle, wide + beyond, high, shade, 0.0, 360.0, a)
+    x = cx - width * 0.5
+    self._l3_soft_circle(x + icon * 0.5, cy, icon * 0.5, L3.with_alpha(tone, a))
+    self._l3_text("!" if status else "i", x + icon * 0.5, cy, icon * 0.65, L3.with_alpha(L3.ALERT_LOW_INK, a), "bold")
+    self._l3_text(title, x + left, cy, size, L3.with_alpha(L3.WHITE, a), "semibold", anchor="left")
+    if detail:
+      self._l3_text(detail, cx, under, L3.ALERT_LOW_DETAIL_SIZE, L3.with_alpha(L3.ALERT_LOW_DETAIL, a), "regular")
+
+  def _l3_alert_low(self) -> float:
+    """How much of an alert without a box there is, which the arrival card gives way to."""
+    scene = self._l2_view
+    return scene.alert_opacity if scene.alert is not None and not getattr(self, "ar_mode", False) else 0.0
 
   def _l3_fit(self, text: str, size: float, weight: str, max_width: float) -> str:
     """text, cut with … to fit max_width."""
@@ -667,8 +706,8 @@ class Layout3DrawMixin:
 
   def _l3_route(self, state: ClusterUiState, view: L3.Layout3View) -> None:
     """The arrival card at the bottom centre while navigating: "도착 5:47 (30분) | 19.9 km" over the route's traffic
-    bar, fading with view.nav."""
-    guidance, a = view.guidance, view.nav
+    bar, fading with view.nav; an alert takes its place."""
+    guidance, a = view.guidance, view.nav * (1.0 - self._l3_alert_low())
     if guidance is None or a <= 0.0:
       return
     x0, y0, w, h = L3.ROUTE_CX - L3.ROUTE_W * 0.5, _oy(L3.ROUTE_Y), L3.ROUTE_W, L3.ROUTE_H
@@ -740,10 +779,10 @@ class Layout3DrawMixin:
 
   def _l3_shift(self, state: ClusterUiState, view: L3.Layout3View) -> None:
     """The shift light at the top centre (lower while navigating), over the curtain: lit blocks in their
-    colour, the dark ones as faint slots (L3.shift_colors), fading out after the rpm drops. An alert banner takes its
-    place: the light fades as the banner fades in."""
+    colour, the dark ones as faint slots (L3.shift_colors), fading out after the rpm drops. Mode 4's alert banner takes
+    its place: the light fades as the banner fades in."""
     scene = self._l2_view
-    alpha = view.shift_alpha * (1.0 - (scene.alert_opacity if scene.alert is not None else 0.0))
+    alpha = view.shift_alpha * (1.0 - (scene.alert_opacity if scene.alert is not None and getattr(self, "ar_mode", False) else 0.0))
     if view.shift <= 0 or alpha <= 0.0:
       return
     blocks = L3.shift_blocks(L3.shift_cy(*self._l3_turn_room(view)))

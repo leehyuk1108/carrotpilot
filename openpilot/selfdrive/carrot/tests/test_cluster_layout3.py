@@ -554,12 +554,13 @@ def test_soft_shape_contours_lie_evenly_apart_and_run_clockwise():
 
 @pytest.mark.skipif(os.environ.get("CLUSTER_RENDER_TESTS") != "1", reason="needs a GL window; set CLUSTER_RENDER_TESTS=1")
 def test_layout3_alert_banner_is_large_and_soft_edged(renderer_class):
-  """The user found layout 2's banner small and its outline jagged on the panel (2026-12-12)."""
+  """The user found layout 2's banner small and its outline jagged on the panel (2026-12-12). It is mode 4's."""
   import io
   from PIL import Image
   state = base_state(alert=ClusterAlert("핸들을 잡아 주세요", "운전자 주시가 필요합니다", size=1, status=1))
   renderer = renderer_class()
   renderer.set_display_layout(3)
+  renderer.set_ar_mode(True)
   clock = [0.0]
   renderer._l2_now = lambda: clock[0]
   try:
@@ -801,52 +802,55 @@ def test_layout3_draws_the_shift_light_from_the_engine_rpm(renderer_class):
 
 
 @pytest.mark.skipif(os.environ.get("CLUSTER_RENDER_TESTS") != "1", reason="needs a GL window; set CLUSTER_RENDER_TESTS=1")
-def test_layout3_alert_keeps_its_gap_under_the_lanes_and_hides_the_shift_light(renderer_class):
-  """Measured on the frame, a clear gap stays between the row of lanes and the banner. The shift light, which shares that spot, hides while a
-  banner shows (stacked on it, it read as part of the banner: user, 2026-12-12)."""
+def test_an_alert_over_a_drawn_road_stands_under_our_car_without_a_box(renderer_class):
+  """In the arrival card's place, with nothing of the road ahead, the lanes and the shift light hidden (user, 2026-12-29); in R
+  over the car, for the distance behind it is down there."""
   import io
+  import numpy as np
   from PIL import Image
   guide = HudRouteGuidance(130, 2, "국제대로", 38900, 2820, "navdy", turn_type=13)
-  alert = ClusterAlert("핸들을 잡아 주세요", "운전자 주시가 필요합니다", size=1, status=1)
   renderer = renderer_class()
   renderer.set_display_layout(3)
   clock = [0.0]
   renderer._l2_now = lambda: clock[0]
 
-  def frame(rpm, with_alert=True):
-    image = None
-    for _ in range(25):
+  def frame(status=None, guidance=guide, detail="운전자 주시가 필요합니다", frames=25, **changes):
+    alert = None if status is None else ClusterAlert("핸들을 잡아 주세요", detail, size=1, status=status)
+    for _ in range(frames):
       clock[0] += 0.05
-      state = base_state(route_guidance=guide, alert=alert if with_alert else None,
-                         vehicle_info=HudVehicleInfo(engine_rpm=rpm))
-      image = Image.open(io.BytesIO(renderer.render_to_png_bytes(state))).convert("RGB")
-    return image
+      state = base_state(route_guidance=guidance, alert=alert, vehicle_info=HudVehicleInfo(engine_rpm=5200.0), **changes)
+      png = renderer.render_to_png_bytes(state)
+    return np.asarray(Image.open(io.BytesIO(png)).convert("RGB")).astype(int)
 
-  def gap_above_banner(image, upper_bottom):
-    """Rows of plain background between upper_bottom (panel y) and the banner's outline, down the panel's centre."""
-    x = int(L3.DESIGN_W * 0.5 + 120)
-    bg = L3.BG[:3]
-    y = int(upper_bottom) + 2
-    while y < 300 and sum(abs(a - b) for a, b in zip(image.getpixel((x, y)), bg, strict=True)) < 120:
-      y += 1
-    return y - upper_bottom
+  def rows(image, test, x0=700, x1=1220):
+    return np.flatnonzero(test(image[:, x0:x1]).any(axis=1))
 
-  def lit(image):
-    blocks = L3.shift_blocks(L3.shift_cy(0.0, False, 1.0))
-    return [any(sum(abs(a - b) for a, b in zip(image.getpixel((int(x + w * 0.5), int(y + h * 0.5 + L3.CONTENT_Y))),
-                                               colour[:3], strict=True)) < 40 for colour in (L3.SHIFT_ORANGE, L3.SHIFT_RED))
-            for x, y, w, h in blocks]
+  def white(pixels):
+    return pixels.min(axis=-1) > 225
 
   try:
     renderer.open(hidden=True)
-    assert gap_above_banner(frame(700.0), L3.LANES_BOTTOM) >= 8.0
-    assert all(lit(frame(5200.0, with_alert=False))), "the light shows under the lanes without a banner"
-    with_banner = frame(5200.0)
-    assert not any(lit(with_banner)), "hidden while the banner shows"
-    assert gap_above_banner(with_banner, L3.LANES_BOTTOM) >= 8.0, "the banner stays in its place"
+    plain, shown, bare = frame(), frame(0), frame(0, guidance=None)
+    alone, critical, reverse = frame(0, detail=""), frame(2), frame(2, guidance=None, gear_text="R")
     assert renderer._ambient_step_errors_logged == set()
   finally:
     renderer.close()
+  assert np.abs(shown - plain)[:345].max() <= 2, "the road, the lanes, our car and the shift light stay as they are"
+  green = (plain[395:465, 760:1160, 1] > 180) & (plain[395:465, 760:1160, 0] < 90)
+  assert green.sum() + white(plain[395:465, 760:1160]).sum() > 100, "the arrival"
+  bar = int(L3.TRAFFIC_Y + L3.TRAFFIC_H * 0.5 + L3.CONTENT_Y)
+  assert np.abs(shown[bar, 765:800] - L3.BG[:3]).max() < 12, "no card and no bar while the alert is there"
+  title = L3.alert_low_cy(1.0, False)
+  words = rows(shown[380:], white) + 380
+  assert title - 22 < words.min() < title - 8 and words.max() < L3.PANEL_H - 8
+  assert (rows(bare[380:], white) + 380).min() > words.min() + 8, "lower while our car is"
+  middle = rows(alone[380:], white) + 380
+  assert (middle.min() + middle.max()) * 0.5 == pytest.approx(L3.alert_low_cy(1.0, True), abs=5.0)
+  red = critical[int(title), 700:1220]
+  assert ((red[:, 0] > 220) & (red[:, 1] < 110)).sum() > 10 and critical[460, 560, 0] > shown[460, 560, 0] + 10, "red around it"
+  top = rows(reverse[:330], white, 830, 1100)
+  assert top.min() > 80 and np.abs(top - L3.ALERT_REVERSE_CY).min() < 10
+  assert not white(reverse[400:, 700:1220]).any()
 
 
 @pytest.mark.skipif(os.environ.get("CLUSTER_RENDER_TESTS") != "1", reason="needs a GL window; set CLUSTER_RENDER_TESTS=1")
@@ -1384,7 +1388,6 @@ def test_a_bare_turn_leaves_room_for_the_lanes_the_lamps_and_the_music():
     top, k = L3.music_place(beside)
     assert top + L3.MUSIC_H * k < L3.PANEL_H - 10.0
   assert L3.music_place()[0] == L3.CONTENT_Y + L3.COVER_Y and L3.music_place(1.0)[0] > L3.TURN_BOTTOM
-  assert L3.alert_top(L3.ALERT_MIN_W, 0.0, False, 1.0) - 10.0 > L3.LANES_BOTTOM
 
 
 @pytest.mark.skipif(os.environ.get("CLUSTER_RENDER_TESTS") != "1", reason="needs a GL window; set CLUSTER_RENDER_TESTS=1")
