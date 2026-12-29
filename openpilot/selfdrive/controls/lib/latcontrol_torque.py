@@ -200,9 +200,10 @@ TURN_EXIT_EASE_FREE = 0.1          # s and back
 #   25%, at 0.6 of the full command per second;
 #   judged 0.35 s on where that leaves less (the wheel gaining on the request, the request falling), and less of it for a
 #   wheel turning back: none from 40 deg/s
-#   far past the target it takes off the torque that holds the wheel in the turn, for more than ~35 deg of wheel (all of it
-#   at ~70): none up to 20% past, all of it from 40%, at 2.0 per second, down to zero, never the other way; judged against the request 0.35 s on, so that the wheel starts
-#   back in time on the way out. From 5% on, a request falling a little made the torque drop and come back (0.36 to 0.92)
+#   far past the target it takes off the torque that holds the wheel in the turn, for more than ~35 deg of wheel (all of
+#   it at ~70): none up to 20% past, all of it from 40%, at 2.0 per second, down to zero, never the other way; judged
+#   against the request 0.35 s on, so that the wheel starts back in time on the way out. From 5% on, a request falling a
+#   little made the torque drop and come back (0.36 to 0.92)
 # Both are gone at once and stay out of the PID, so the integrator never has any of it. Without the look ahead a wheel let
 # go at the end of a turn got pushed back in, and one with half the fitted damping cycled at 11-14 km/h.
 # Closed loop on the Mac (this controller with the car's settings, the GM torque limits and a wheel model fitted to the
@@ -212,16 +213,18 @@ TURN_EXIT_EASE_FREE = 0.1          # s and back
 # wobble. The logged 15 km/h turn reached 157 deg instead of 124; on the way out it went 21 deg past the request, having got
 # further in (stock 18; 24 without the second). From 18 km/h the torque is at the EPS's 3 Nm in most of those frames
 # already.
-# On the road (2026-12-27 to 29, 23 hands-off turns at 10-15.8 km/h): +0.23 Nm on average for a wheel more than 15% short of
-# over 70 deg, +0.07 Nm at 40-70 deg, where it nearly stood 17 deg short with 1.25 Nm left. So (2026-12-30) all of the push
-# from 42 deg of wheel instead of 70, and a wheel is no longer taken to catch up with a request that rises as fast: up to 15
-# deg/s of a rise that lasts (0.7 s average) do not count as gained. With all of the rise a wheel already turning fast got
-# pushed on and went up to 11 deg further past a request that turned round at its peak; with a shorter average the wheel
-# swung more than a request swinging once a second. Closed loop with a wheel model fitted again to 767 hands-off stretches of
-# 1.5 s (more friction at small angles than the one above, which turned 11-15 deg too far there) and the requests of 54
-# logged turns: where the request changes slowly at 38-75 deg 9.8 -> 8.5 deg short and more than 25% short 18% of the time
-# instead of 32%, no turn more than 2 deg further past it. With the logged wheel angles it gives 2.34 instead of 2.12 Nm to a
-# wheel nearly standing short of 40-70 deg (it takes ~2 to turn on). This change is not confirmed on the road.
+# On the road (2026-12-27 to 29, 23 hands-off turns at 10-15.8 km/h): +0.23 Nm on average for a wheel more than 15%
+# short of over 70 deg, +0.07 Nm at 40-70 deg, where it nearly stood 17 deg short with 1.25 Nm left. So (2026-12-30) all
+# of the push from 42 deg of wheel instead of 70, and a wheel is no longer taken to catch up with a request that rises
+# as fast: up to 15 deg/s of a rise that lasts (0.7 s average) do not count as gained. With all of the rise a wheel
+# already turning fast got pushed on and went up to 11 deg further past a request that turned round at its peak; with a
+# shorter average the wheel swung more than a request swinging once a second. Closed loop with a wheel model fitted
+# again to 767 hands-off stretches of 1.5 s (more friction at small angles than the one above, which turned 11-15 deg
+# too far there) and the requests of 54 logged turns: where the request changes slowly at 38-75 deg 9.8 -> 8.5 deg short
+# and more than 25% short 18% of the time instead of 32%, no turn more than 2 deg further past it. Known limit: a
+# request that rises slowly (12-25 deg/s) and falls at 100 deg/s from its very peak is passed by up to 4 deg more (16 on
+# average, +1), gone with 0.2 s at the peak. With the logged wheel angles it gives 2.34 instead of 2.12 Nm to a wheel
+# nearly standing short of 40-70 deg (it takes ~2 to turn on). This change is not confirmed on the road.
 NNFF_LOW_SPEED_PUSH_CARS = ("CHEVROLET_TRAVERSE",)
 LOW_SPEED_PUSH_BP = [4.4, 4.8]                # m/s; some time for the GM command before the integrator works again (5)
 LOW_SPEED_PUSH_SETPOINT_BP = [0.9, 1.2]       # m/s^2 of the further of the two, the low-speed factor in

@@ -576,13 +576,15 @@ def test_a_swinging_request_does_not_swing_the_wheel_further(v_kph, light, perio
 
 @pytest.mark.parametrize("v_kph", [11, 13, 15])
 @pytest.mark.parametrize("peak", [45, 65, -65, 90])
-def test_a_sharp_turn_goes_little_further_past_the_request(v_kph, peak, monkeypatch):
-  """In over 1.5 s and out at 100 deg/s at once (review, 2026-12-30: 15.7 -> 22.4 deg past at 13 km/h with all of the
+@pytest.mark.parametrize("rise, hold, most", [(1.5, 0.0, 3.0), (3.0, 0.0, 5.0), (3.0, 0.2, 3.0)])   # the second: a known limit
+def test_a_sharp_turn_goes_little_further_past_the_request(v_kph, peak, rise, hold, most, monkeypatch):
+  """In over `rise` s and out at 100 deg/s at once (review, 2026-12-30: 15.7 -> 22.4 deg past at 13 km/h with all of the
   request's rise counted), against the push without the rise and with its first thresholds."""
   def past():
-    th, asked, _ = heavy_loop(True, v_kph, lambda t: peak * max(0.0, min(t / 1.5, 1.0 - (t - 1.5) * 100 / abs(peak))), seconds=4.0)
-    return ((th - asked) * math.copysign(1, peak))[150:].max()
+    th, asked, _ = heavy_loop(True, v_kph, lambda t: peak * max(0.0, min(t / rise, 1.0, 1.0 - (t - rise - hold) * 100 / abs(peak))),
+                              seconds=rise + 2.5)
+    return ((th - asked) * math.copysign(1, peak))[int(rise * 100):].max()
   now = past()
   monkeypatch.setattr(lt, "LOW_SPEED_PUSH_CLIMB_MAX", 0.0)
   monkeypatch.setattr(lt, "LOW_SPEED_PUSH_SETPOINT_BP", [1.0, 2.0])
-  assert now < past() + 3.0
+  assert now < past() + most
