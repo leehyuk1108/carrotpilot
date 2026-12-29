@@ -434,13 +434,19 @@ FIRST_CY, FIRST_SIZE = MID_CY + 58.0, 26.0
 WAITING: Color = (255, 255, 255, 120)
 REACHED: Color = L3.SIGNAL_GREEN         # the time from the moment the last goal is passed
 
-# the light: dark under the first rpm, met in the middle and red at the second. The driving layout's shift light starts
-# at 4000 (L3.SHIFT_RPMS); floored, the Traverse was told to leave 1st at 6085 rpm and peaked at 6560.
-REV_RPMS, REV_RPMS_DIESEL = (2500.0, L3.SHIFT_RPMS[-1]), (1900.0, L3.SHIFT_RPMS_DIESEL[-1])
-REV_FADE_RPM = 120.0
-REV_FOLLOW_S, REV_FADE_S = 0.08, 0.13
-REV_RED, REV_RED_W = 0.80, 0.07          # turns red here on its way in
-REV_BLINK_S, REV_BLINK_LOW = 0.12, 0.38
+# The whole panel is the engine's tachometer: a needle as slanted as the figures runs over it from the left, lights up
+# what it has passed, and the red zone waits at the right from the start (user). The zone starts where the driving
+# layout's shift light ends (L3.SHIFT_RPMS); floored, the Traverse was told to leave 1st at 6085 rpm and peaked at 6560.
+REV_LIMIT, REV_LIMIT_DIESEL = L3.SHIFT_RPMS[-1], L3.SHIFT_RPMS_DIESEL[-1]
+TACH_X, TACH_W = -40.0, 1960.0           # 0 rpm and how far the scale runs, on the figures' middle line
+TACH_ZONE = 0.80                         # the share of it under the red zone
+TACH_FOLLOW_S, TACH_TRAIL_S = 0.05, 0.20 # the needle, and the light that falls behind it after a change up
+# the needle's and the light's colour, by the share of the way to the red zone
+TACH_TONES = ((0.80, (255, 255, 255)), (0.90, (255, 132, 72)), (0.97, (255, 44, 34)))
+TACH_FILLS = ((0.78, (178, 194, 226)), (0.90, (236, 72, 48)), (0.97, (240, 26, 24)))
+# In the red zone the panel flashes: three times a second at most, more is a risk to photosensitive eyes.
+REV_BLINK_S, REV_BLINK_LOW = 0.17, 0.38
+FLASH_IN_S, FLASH_OUT_S = 0.012, 0.045
 READY_PULSE_S = 1.85
 # "shift now": at the light's end, or once the transmission itself was told to go up and the engine is within this of it
 SHIFT_SOON_RPM = 1000.0
@@ -470,10 +476,12 @@ class SportView:
   gear_in: float = 1.0
   next_gear: str = ""
   shift: float = 0.0               # how much of next_gear shows
-  rev: float = 0.0                 # how far the light has run in
-  rev_alpha: float = 0.0
-  rev_full: bool = False
-  pulse: float = 1.0               # of the blinking light
+  tach: float | None = None        # where the needle stands, 0 to 1 of the scale; None on a car without an engine
+  tach_trail: float = 0.0          # the light that still falls behind it
+  limit: float = REV_LIMIT         # rpm at the red zone
+  rev_full: bool = False           # in the red zone
+  pulse: float = 1.0               # of what blinks there
+  flash: float = 0.0               # of the panel
   ready: float = 0.0               # the light at both ends that waits with the driver
   burst: float = 1.0               # 0 to 1 of a change up
 
@@ -503,18 +511,18 @@ def speed_place(nav: float, has_next: bool, alert: float, alert_h: float) -> tup
 
 
 def hint_place(speed_cy: float, scale: float) -> float | None:
-  """Under the speed; nowhere when that is on the light."""
+  """Under the speed; nowhere when that is on the panel's edge."""
   cy = max(HINT_CY, speed_cy + SPEED_SIZE * CAP * scale * 0.5 + HINT_GAP)
   return cy if cy <= HINT_LAST else None
 
 
-def next_gear(gear: int, told: int, rpm: float | None, since_change: float, limits: tuple[float, float]) -> int:
+def next_gear(gear: int, told: int, rpm: float | None, since_change: float, limit: float) -> int:
   """The gear to change up to now, or 0."""
   if not gear or rpm is None or since_change <= SHIFT_SETTLE_S:
     return 0
   if told > gear:       # it may skip one
-    return told if rpm > limits[1] - SHIFT_SOON_RPM else 0
-  return gear + 1 if rpm >= limits[1] and gear < TOP_GEAR else 0
+    return told if rpm > limit - SHIFT_SOON_RPM else 0
+  return gear + 1 if rpm >= limit and gear < TOP_GEAR else 0
 
 
 class GMeter:
@@ -552,6 +560,18 @@ class GMeter:
     return tuple((x, y, (now - t) / G_TRAIL_S) for t, x, y in self._trail)
 
 
+def tach_tone(stops, tach: float) -> tuple[int, int, int]:
+  """The colour of the needle (TACH_TONES) or its light (TACH_FILLS) this far along the scale."""
+  at = tach / TACH_ZONE
+  (from_at, tone), *rest = stops
+  for to_at, to in rest:
+    if at <= to_at:
+      share = max(0.0, (at - from_at) / (to_at - from_at))
+      return tuple(round(p + (q - p) * share) for p, q in zip(tone, to, strict=True))
+    from_at, tone = to_at, to
+  return tone
+
+
 class SportAnimator:
   def __init__(self) -> None:
     self.timer = LaunchTimer()
@@ -563,9 +583,9 @@ class SportAnimator:
     self._running = False
     self._run_peak = self._peak = 0.0     # the highest g since the start now followed, and of the run shown
     self._rpm: float | None = None        # None on a car that never told it
-    self._rev_alpha = self._shift = 0.0
+    self._trail = self._flash = self._shift = 0.0
     self._full_since: float | None = None
-    self._limits = REV_RPMS
+    self._limit = REV_LIMIT
     self._gear, self._next = 0, 0
     self._changed = self._up = -1e9       # when the gear last changed, and to a higher one
 
@@ -613,15 +633,17 @@ class SportAnimator:
     info = state.vehicle_info
     rpm = getattr(info, "engine_rpm", None)
     if self._rpm is not None or rpm is not None:   # none any more: the engine stands (auto stop)
-      self._rpm = rpm if self._rpm is None else RV.follow(self._rpm, rpm or 0.0, dt, REV_FOLLOW_S, 5.0)
-    self._limits = limits = REV_RPMS_DIESEL if getattr(info, "diesel", False) else REV_RPMS
+      self._rpm = rpm if self._rpm is None else RV.follow(self._rpm, rpm or 0.0, dt, TACH_FOLLOW_S, 5.0)
+    self._limit = limit = REV_LIMIT_DIESEL if getattr(info, "diesel", False) else REV_LIMIT
     at = self._rpm or 0.0
-    self._rev_alpha = RV.follow(self._rev_alpha, 1.0 if at > limits[0] - REV_FADE_RPM else 0.0, dt, REV_FADE_S, 0.01)
-    if at < limits[1] - (L3.SHIFT_HYSTERESIS_RPM if self._full_since is not None else 0.0):
+    self._trail = max(at, RV.follow(self._trail, at, dt, TACH_TRAIL_S, 20.0))
+    if at < limit - (L3.SHIFT_HYSTERESIS_RPM if self._full_since is not None else 0.0):
       self._full_since = None
     elif self._full_since is None:
       self._full_since = now
-    wanted = next_gear(self._gear, told, self._rpm, now - self._changed, limits)
+    lit = self._full_since is not None and int((now - self._full_since) / REV_BLINK_S) % 2 == 0
+    self._flash = RV.follow(self._flash, 1.0 if lit else 0.0, dt, FLASH_IN_S if lit else FLASH_OUT_S, 0.02)
+    wanted = next_gear(self._gear, told, self._rpm, now - self._changed, limit)
     if wanted:
       self._next = wanted
     self._shift = RV.follow(self._shift, 1.0 if wanted else 0.0, dt, SHIFT_FADE_S, 0.02)
@@ -646,7 +668,7 @@ class SportAnimator:
       first.append(f"0{ARROW}{goals.first_text}  {seconds_text(record.first_s)}")
     if phase == DONE and record.off_s > OFF_SHOWN_S:
       first.append(f"±{math.ceil(record.off_s * 10.0 - 1e-6) / 10.0:.1f}{UNSURE}")   # never less than it may be
-    lo, hi = self._limits
+    scale = TACH_ZONE / self._limit
     full = self._full_since is not None
     lever = L2.gear_letter(state.gear_text)
     return SportView(
@@ -656,7 +678,7 @@ class SportAnimator:
       f"{PEAK}{self._peak:.2f}" if self._peak > 0.05 else "",
       lever if lever.isascii() and lever.isalpha() else "D", str(self._gear) if self._gear else "",
       min(1.0, (now - self._changed) / GEAR_IN_S), str(self._next) if self._next else "", self._shift,
-      1.0 if full else max(0.0, min(1.0, ((self._rpm or 0.0) - lo) / (hi - lo))), self._rev_alpha, full,
-      1.0 if not full or int((now - self._full_since) / REV_BLINK_S) % 2 == 0 else REV_BLINK_LOW,
+      None if self._rpm is None else min(1.0, self._rpm * scale), min(1.0, self._trail * scale), self._limit, full,
+      1.0 if not full or int((now - self._full_since) / REV_BLINK_S) % 2 == 0 else REV_BLINK_LOW, self._flash,
       0.675 + 0.325 * math.sin(now / READY_PULSE_S * 2.0 * math.pi) if phase == READY else 0.0,
       min(1.0, (now - self._up) / BURST_S))

@@ -1,6 +1,6 @@
 """Raylib drawing for the sport screen (cluster_sport.py), mixed into ClusterUiRenderer next to layout 3.
 
-The lights and the g meter's plate are small textures made once and tinted: as gradients of triangles they took most of a
+The needle, the lights and the g meter's plate are small textures made once and tinted: as gradients of triangles they took most of a
 frame's time on a Jetson's budget. They and the two faces are loaded with the driving layout (_sp_warm), so the first
 press of the pedal waits for nothing."""
 from __future__ import annotations
@@ -11,13 +11,11 @@ from pathlib import Path
 import pyray as rl
 
 try:
-  import cluster_layout2 as L2
   import cluster_layout3 as L3
   import cluster_sport as SP
   from cluster_layout2_draw import _upload_atlas, release_cluster_glyphs
   from cluster_models import ClusterUiState
 except ModuleNotFoundError:
-  from openpilot.selfdrive.carrot.cluster import cluster_layout2 as L2
   from openpilot.selfdrive.carrot.cluster import cluster_layout3 as L3
   from openpilot.selfdrive.carrot.cluster import cluster_sport as SP
   from openpilot.selfdrive.carrot.cluster.cluster_layout2_draw import _upload_atlas, release_cluster_glyphs
@@ -37,18 +35,21 @@ SPEED_TRACK, TRACK = -0.045, -0.03
 
 COOL = (196, 212, 255)               # the light's own tint around its white
 PLATE = (58, 72, 98)
-LIGHT_H = 104.0                      # the light's reach at size 1
-CORE_H = 5.5
-TIP = (0.0, 1.0 / 16.0, 0.12, 0.2, 1.0 / 3.0)   # behind its head, in shares of its length: it thins out over the first third
+ZONE, FLASH = (150, 8, 14), (222, 16, 20)
+START, END = -80.0, L3.DESIGN_W + 80.0           # past both edges, slanted as it is
+TACH_LIGHT = (0.0, 60.0, 130.0, 220.0, 340.0, 500.0, 720.0, 1050.0, 1500.0)   # behind the needle
+MARK_H, NEEDLE_ROWS = 22.0, 24
+NEEDLE = ((0.0, 1.0), (3.6, 1.0), (4.6, 0.40), (10.0, 0.23), (20.0, 0.10), (34.0, 0.03), (56.0, 0.0))   # out from its middle
+NEEDLE_CLEAR, NEEDLE_LOW = 46.0, 0.24
 
 
-def _light_pixels():
-  """The light over the panel's edge, top to bottom: bright on it, and a long faint reach."""
+def _needle_pixels():
+  """Across the needle: its core, and the glow at both sides (NEEDLE)."""
   import numpy as np
-  h = np.linspace(LIGHT_H, 0.0, 128)
-  alpha = 0.62 * np.exp(-h / 17.0) * np.clip((LIGHT_H - h) / 30.0, 0.0, 1.0) + 0.15 * (1.0 - h / LIGHT_H) ** 2
-  pixels = np.full((128, 4, 4), 255, np.uint8)
-  pixels[:, :, 3] = np.round(alpha * 255.0)[:, None]
+  half = NEEDLE[-1][0]
+  out = np.abs((np.arange(256) + 0.5) / 256.0 * 2.0 - 1.0) * half
+  pixels = np.full((4, 256, 4), 255, np.uint8)
+  pixels[:, :, 3] = np.round(np.interp(out, *zip(*NEEDLE, strict=True)) * 255.0)
   return pixels
 
 
@@ -95,8 +96,30 @@ def _rgba(color, alpha: float) -> tuple[int, int, int, int]:
   return (*color[:3], round(255 * max(0.0, min(1.0, alpha))))
 
 
-def _light_red(at: float) -> float:
-  return max(0.0, min(1.0, (at - SP.REV_RED) / SP.REV_RED_W))
+def _lean(y: float) -> float:
+  return (SP.MID_CY - y) * SLANT
+
+
+def _between(places, at: float):
+  for (x0, color, alpha0), (x1, _color, alpha1) in zip(places, places[1:], strict=False):
+    if x0 <= at <= x1:
+      return at, color, alpha0 + (alpha1 - alpha0) * (at - x0) / max(1e-6, x1 - x0)
+  return places[-1]
+
+
+def _aside(x: float, layout) -> float:
+  """What is left of the tachometer's colours here, under the glow of a car beside ours."""
+  edge, inner = L3.BSD_W * 0.6, L3.BSD_W * 1.5
+  left, right = (max(0.0, min(1.0, (inner - out) / (inner - edge))) for out in (x, L3.DESIGN_W - x))
+  return 1.0 - 0.92 * max(left * layout.bsd_left, right * layout.bsd_right)
+
+
+def _clear(x: float, y: float, figures) -> float:
+  """How much of the needle shows at a point: little behind the figures' places (left, top, right, bottom)."""
+  out = min((math.hypot(max(left - x, 0.0, x - right), max(top - y, 0.0, y - bottom)) for left, top, right, bottom in figures),
+            default=NEEDLE_CLEAR)
+  share = min(1.0, out / NEEDLE_CLEAR)
+  return NEEDLE_LOW + (1.0 - NEEDLE_LOW) * share * share * (3.0 - 2.0 * share)
 
 
 class SportDrawMixin:
@@ -119,7 +142,7 @@ class SportDrawMixin:
         kit["borrowed"].add(name)
       advances = {ch: self._measure_text_with_font(font, ch, 1000.0, 0.0)[0] * EM_TO_RAYLIB / 1000.0 for ch in characters}
       kit["faces"][name] = (font, advances)
-    for name, pixels in (("light", _light_pixels()), ("glow", _glow_pixels()), ("plate", _plate_pixels())):
+    for name, pixels in (("needle", _needle_pixels()), ("glow", _glow_pixels()), ("plate", _plate_pixels())):
       texture = kit["textures"][name] = _upload_atlas(pixels)
       rl.set_texture_filter(texture, rl.TextureFilter.TEXTURE_FILTER_BILINEAR)
       rl.set_texture_wrap(texture, rl.TextureWrap.TEXTURE_WRAP_CLAMP)
@@ -168,21 +191,36 @@ class SportDrawMixin:
 
   # --- the screen ----------------------------------------------------------------------------------------------------
   def _draw_sport(self, state: ClusterUiState, view: SP.SportView, layout: L3.Layout3View) -> None:
-    self._l3_bsd(state, layout)
     a = view.alpha
     if a <= 0.0:
+      self._l3_bsd(state, layout)
       return
-    self._sp_engine_light(view, a)
     metric = bool(getattr(self, "is_metric", True))
     scene = self._l2_view
     alert, alert_h, low = scene.alert, 0.0, self._l3_alert_low()
     if alert is not None:
       title, detail = self._cluster_alert_text(alert)
       alert_h = L3.ALERT_H[(int(getattr(alert, "size", 1) or 1) >= 2, bool(title and detail))]
-    pill, has_next, _beside = self._l3_turn_room(layout)
+    pill, has_next, bare = self._l3_turn_room(layout)
     cy, k = SP.speed_place(pill, has_next, scene.alert_opacity if alert is not None and not low else 0.0, alert_h)
     white, muted = L3.with_alpha(L3.WHITE, a), L3.with_alpha(L3.TEXT_MUTED, a)
     speed = L3.speed_text(state, metric)
+    wide = 0.5 * self._sp_figures(speed, SP.SPEED_CX, cy, SP.SPEED_SIZE * k, (0, 0, 0, 0), "speed", "center", SPEED_TRACK,
+                                  len(speed) > 2)
+    if view.tach is None:
+      self._sp_no_tach(view, a)
+    else:
+      tall = SP.SPEED_SIZE * k * SP.CAP * 0.5
+      self._sp_tach(view, a, layout, (
+        (SP.SPEED_CX - wide, cy - tall, SP.SPEED_CX + wide, cy + tall),
+        (SP.SPEED_CX + wide, cy + SP.UNIT_DY * k - 14.0, SP.SPEED_CX + wide + 80.0, cy + SP.UNIT_DY * k + 14.0),
+        (SP.SPEED_CX + wide, cy + SP.GEAR_DY * k - 24.0, SP.SPEED_CX + wide + (200.0 if view.shift > 0.0 else 105.0),
+         cy + SP.GEAR_DY * k + 24.0),
+        (SP.G_CX - SP.G_R, SP.MID_CY - SP.G_R, SP.G_X + 190.0, SP.MID_CY + SP.G_R),
+        (SP.TIME_RIGHT - 230.0, SP.GOAL_CY - 12.0, SP.TIME_RIGHT, SP.TIME_CY + 36.0),
+        (SP.TIME_RIGHT - 80.0, L3.CLOCK_CY - 14.0, SP.TIME_RIGHT, L3.CLOCK_CY + 14.0),
+        *([(SP.SPEED_CX - 100.0, 0.0, SP.SPEED_CX + 110.0, 104.0)] if pill or bare else [])))
+    self._l3_bsd(state, layout)
     side = SP.SPEED_CX + SP.SIDE_GAP + 0.5 * self._sp_figures(speed, SP.SPEED_CX, cy, SP.SPEED_SIZE * k, white, "speed", "center",
                                                               SPEED_TRACK, len(speed) > 2)
     self._l3_text("km/h" if metric else "mph", side + SP.UNIT_DX, cy + SP.UNIT_DY * k, SP.UNIT_SIZE, muted, "regular",
@@ -210,7 +248,7 @@ class SportDrawMixin:
     come = 1.0 - (1.0 - view.gear_in) ** 3
     x += self._sp_figures(view.gear, x, cy + 12.0 * (1.0 - come), SP.GEAR_SIZE, L3.with_alpha(L3.WHITE, a * come)) + 20.0
     if view.shift > 0.0 and view.next_gear:
-      red = L3.with_alpha(L3.SHIFT_RED, a * view.shift * (1.0 if view.pulse >= 1.0 else 0.5))
+      red = L3.with_alpha(L3.SHIFT_RED if view.tach is None else L3.WHITE, a * view.shift * (1.0 if view.pulse >= 1.0 else 0.5))
       back, tip, w = x - 3.0, x + 8.0, 4.0
       self._l2_strip([(back - w, cy - 12.0), (tip - w, cy), (back - w, cy + 12.0)],
                      [(back + w * 0.6, cy - 12.0), (tip + w * 0.6, cy), (back + w * 0.6, cy + 12.0)], [red] * 3, [red] * 3)
@@ -239,36 +277,72 @@ class SportDrawMixin:
     self._l3_text("G", SP.G_X + w + 10.0, SP.G_UNIT_CY, SP.G_UNIT_SIZE, muted, "regular", anchor="left")
     self._l3_text(view.g_peak, SP.G_X, SP.G_PEAK_CY, SP.G_PEAK_SIZE, muted, "regular", anchor="left")
 
-  # --- the engine's light --------------------------------------------------------------------------------------------
-  def _sp_engine_light(self, view: SP.SportView, a: float) -> None:
-    """Along the bottom edge: run in from both ends as far as the engine's speed, higher and brighter with it, red near
-    the end and blinking red all along at it. A change up sends a light outwards; waiting, both ends glow."""
+  # --- the engine ----------------------------------------------------------------------------------------------------
+  def _sp_tach(self, view: SP.SportView, a: float, layout: L3.Layout3View, figures) -> None:
+    """The panel as a tachometer (SP.TACH_X): the red zone, the light the needle has run over, the marks of each 1000 rpm
+    and the needle, which goes behind the figures (their places). In the zone the panel flashes. All of it makes room
+    for a warning from the side, and nothing flashes while one says not to change lanes."""
+    x, zone = (SP.TACH_X + SP.TACH_W * at for at in (view.tach, SP.TACH_ZONE))
+    near = view.tach / SP.TACH_ZONE
+    fill, hot = SP.tach_tone(SP.TACH_FILLS, view.tach), max(0.0, min(1.0, (near - 0.80) / 0.185))
+    def band(places):
+      """Places (x, colour, alpha), thinner on a side where a car is."""
+      edge, inner = L3.BSD_W * 0.6, L3.BSD_W * 1.5
+      cuts = [(lo, hi) for on, lo, hi in ((layout.bsd_left, edge, inner), (layout.bsd_right, L3.DESIGN_W - inner, L3.DESIGN_W - edge))
+              if on > 0.0]
+      places = sorted((*places, *(_between(places, at) for cut in cuts for at in cut if places[0][0] < at < places[-1][0])))
+      self._sp_slant([(at, _rgba(color, a * alpha * _aside(at, layout))) for at, color, alpha in places])
+
+    band([(zone, ZONE, 0.34), (END, ZONE, 0.44 + 0.12 * hot)])
+    self._sp_slant([(zone - 1.0, _rgba(L3.SHIFT_RED, 0.62 * a)), (zone + 1.5, _rgba(L3.SHIFT_RED, 0.62 * a))])
+    band([(x - back, fill, 0.05 + 0.05 * hot + (0.23 + 0.27 * hot) * math.exp(-back / 520.0))
+          for back in (x - START, *(b for b in reversed(TACH_LIGHT) if x - b > START))])
+    fallen = SP.TACH_X + SP.TACH_W * view.tach_trail
+    if fallen > x + 2.0:
+      tone = SP.tach_tone(SP.TACH_FILLS, view.tach_trail)
+      self._sp_slant([(x, _rgba(tone, 0.34 * a)), (fallen, _rgba(tone, 0.0))])
+    if view.flash > 0.0 and not layout.collision:
+      band([(START, FLASH, view.flash), (END, FLASH, view.flash)])
+    step = SP.TACH_W * SP.TACH_ZONE * 1000.0 / view.limit
+    for k in range(1, math.ceil(SP.TACH_W / step)):
+      mark = SP.TACH_X + k * step
+      tone = _rgba(L3.WHITE, a * (0.24 + 0.60 * max(0.0, min(1.0, (x - mark) / 24.0))))
+      for top, bottom in ((0.0, MARK_H), (L3.PANEL_H - MARK_H, L3.PANEL_H)):
+        self._sp_slant([(mark - 1.5, tone), (mark + 1.5, tone)], top, bottom)
+    tone = _mix(SP.tach_tone(SP.TACH_TONES, view.tach), L3.WHITE, 1.0 if view.rev_full else 0.0)
+    rows = [L3.PANEL_H * i / NEEDLE_ROWS for i in range(NEEDLE_ROWS + 1)]
+    seen = [(y, _clear(x + _lean(y), y, figures)) for y in rows]
+    seen = [row for i, row in enumerate(seen) if i in (0, NEEDLE_ROWS) or not seen[i - 1][1] == row[1] == seen[i + 1][1]]
+    self._sp_needle(x, NEEDLE[-1][0], [(y, _rgba(tone, a * share)) for y, share in seen])
+    if view.ready > 0.0:   # it breathes while it waits with the driver
+      self._sp_needle(x, NEEDLE[-1][0] * 2.2, [(y, _rgba(COOL, a * share * 0.55 * view.ready)) for y, share in seen])
+
+  def _sp_needle(self, x: float, half: float, rows) -> None:
+    """The needle's picture between rows (height, colour), as slanted as the figures."""
+    rl.rl_check_render_batch_limit(4 * len(rows))
+    rl.rl_set_texture(self._sp_warm()["textures"]["needle"].id)
+    rl.rl_begin(rl.RL_QUADS)
+    rl.rl_normal3f(0.0, 0.0, 1.0)
+    for upper, lower in zip(rows, rows[1:], strict=False):
+      for (y, color), side, u in ((upper, -half, 0.0), (lower, -half, 0.0), (lower, half, 1.0), (upper, half, 1.0)):
+        rl.rl_color4ub(*color)
+        rl.rl_tex_coord2f(u, 0.5)
+        rl.rl_vertex2f(x + _lean(y) + side, y)
+    rl.rl_end()
+    rl.rl_set_texture(0)
+
+  def _sp_slant(self, places, top: float = 0.0, bottom: float = L3.PANEL_H) -> None:
+    """A band as slanted as the figures, between two heights: places (x on their middle line, colour) along it."""
+    up, down = _lean(top), _lean(bottom)
+    colors = [color for _x, color in places]
+    self._l2_strip([(x + down, bottom) for x, _color in places], [(x + up, top) for x, _color in places], colors, colors)
+
+  def _sp_no_tach(self, view: SP.SportView, a: float) -> None:
+    """A car that tells no engine speed: waiting, both ends of the bottom edge glow; a change up sends a light outwards."""
     mid, bottom = L3.DESIGN_W * 0.5, L3.PANEL_H
     if view.ready > 0.0:
       for x in (0.0, L3.DESIGN_W):
         self._sp_glow(x, bottom, 300.0, 70.0, COOL, 0.34 * a * view.ready)
-    at, up = view.rev, a * view.rev_alpha * view.pulse
-    if at > 0.01 and up > 0.02:
-      full = view.rev_full
-      h = LIGHT_H * (0.62 + 0.75 * at + (0.35 if full else 0.0))
-      bright = up * min(1.0, 0.7 + 0.45 * at)
-      places = sorted({0.0, at, *(p for p in (SP.REV_RED, SP.REV_RED + SP.REV_RED_W) if p < at),
-                       *(() if full else (at * (1.0 - back) for back in TIP))})
-      light, core = [], []
-      for p in places:
-        tone = L3.SHIFT_RED if full else _mix(L3.WHITE, L3.SHIFT_RED, _light_red(p))
-        back = 1.0 if full else (at - p) / at
-        light.append((p, _rgba(tone if full else _mix(COOL, tone, 0.4), bright * min(1.0, back * 3.0) ** 1.2)))
-        core.append((p, _rgba(tone, up * min(1.0, back * 16.0))))
-      for side in (-1.0, 1.0):
-        self._sp_band("light", [(mid + side * mid * (1.0 - p), c) for p, c in light], bottom - h, bottom)
-        self._l2_strip([(mid + side * mid * (1.0 - p), bottom) for p, _c in core],
-                       [(mid + side * mid * (1.0 - p), bottom - CORE_H) for p, _c in core],
-                       [c for _p, c in core], [c for _p, c in core])
-        if not full:
-          x, tone = mid + side * mid * (1.0 - at), _mix(L3.WHITE, L3.SHIFT_RED, _light_red(at))
-          self._sp_glow(x + side * 46.0, bottom, 120.0, 30.0, _mix(tone, COOL, 0.45 * (1.0 - _light_red(at))), 0.42 * up)
-          self._sp_glow(x + side * 24.0, bottom - 2.0, 48.0, 9.0, tone, 0.95 * up)
     if view.burst < 1.0:
       left = (1.0 - view.burst) ** 1.5 * a
       out = mid * (1.0 - (1.0 - view.burst) ** 2.2)
@@ -278,19 +352,3 @@ class SportDrawMixin:
         xs = [mid + side * x for x in (max(0.0, out - 260.0), out, out + 60.0)]
         colors = [_rgba(L3.WHITE, 0.0), _rgba(L3.WHITE, left), _rgba(L3.WHITE, 0.0)]
         self._l2_strip([(x, bottom) for x in xs], [(x, bottom - 6.0) for x in xs], colors, colors)
-
-  def _sp_band(self, name: str, places, top: float, bottom: float) -> None:
-    """A texture's column drawn along places (x, colour), blending from one colour to the next."""
-    texture = self._sp_warm()["textures"][name]
-    rl.rl_check_render_batch_limit(4 * len(places))
-    rl.rl_set_texture(texture.id)
-    rl.rl_begin(rl.RL_QUADS)
-    rl.rl_normal3f(0.0, 0.0, 1.0)
-    for one, two in zip(places, places[1:], strict=False):
-      left, right = sorted((one, two))
-      for (x, color), y, v in ((left, top, 0.0), (left, bottom, 1.0), (right, bottom, 1.0), (right, top, 0.0)):
-        rl.rl_color4ub(*color)
-        rl.rl_tex_coord2f(0.5, v)
-        rl.rl_vertex2f(x, y)
-    rl.rl_end()
-    rl.rl_set_texture(0)

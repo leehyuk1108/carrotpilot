@@ -703,27 +703,59 @@ def test_the_g_meter_ignores_a_gap_and_another_clock():
   assert meter.at == (0.0, 0.0)
 
 
-def test_the_light_runs_in_with_the_engine_and_blinks_red_at_its_end():
+def test_the_needle_goes_with_the_engine_and_the_panel_flashes_in_the_red_zone():
+  show = Show()
+  view = show.to(1.0, brake=True, rpm=700.0)
+  view = show.to(2.0, gas=0.6, brake=True, rpm=2150.0)
+  assert view.tach == pytest.approx(SP.TACH_ZONE * 2150.0 / 5500.0) and view.flash == 0.0, "it shows from idle on"
+  view = show.to(3.0, speed=steady(4.0, 2.0), gas=1.0, rpm=4000.0)
+  assert view.tach == pytest.approx(SP.TACH_ZONE * 4000.0 / 5500.0) and not view.rev_full and view.flash == 0.0
+  seen = []
+  for i in range(60):
+    view = show.to(3.0 + (i + 1) / 30, speed=steady(4.0, 2.0), gas=1.0, rpm=5600.0)
+    seen.append((view.pulse, view.flash > 0.5))
+  assert view.rev_full and SP.TACH_ZONE < view.tach < 1.0 and {pulse for pulse, _lit in seen} == {1.0, SP.REV_BLINK_LOW}
+  flashes = sum(lit and not was for (_p, was), (_q, lit) in zip(seen, seen[1:], strict=False))
+  assert 5 <= flashes <= 6, "it blinks, three times a second at most"
+  assert show.to(5.1, speed=steady(4.0, 2.0), gas=1.0, rpm=5400.0).rev_full, "it does not flicker about its end"
+  view = show.to(5.6, speed=steady(4.0, 2.0), gas=1.0, rpm=5200.0)
+  assert not view.rev_full and view.pulse == 1.0 and view.flash == 0.0
+  assert show.to(5.7, speed=steady(4.0, 2.0), gas=1.0, rpm=9000.0).tach <= 1.0
+
+
+def test_light_falls_behind_the_needle_after_a_change_up():
   show = Show()
   show.to(1.0, brake=True, rpm=700.0)
-  assert show.to(2.0, gas=0.6, brake=True, rpm=2150.0).rev_alpha == 0.0, "dark under 2500, also held against the brake"
-  view = show.to(3.0, speed=steady(4.0, 2.0), gas=1.0, rpm=4000.0)
-  assert view.rev == pytest.approx(0.5, abs=0.01) and view.rev_alpha == 1.0 and not view.rev_full
-  pulses = set()
-  for i in range(15):
-    view = show.to(3.0 + (i + 1) / 30, speed=steady(4.0, 2.0), gas=1.0, rpm=5600.0)
-    pulses.add(view.pulse)
-  assert view.rev_full and view.rev == 1.0 and pulses == {1.0, SP.REV_BLINK_LOW}
-  assert show.to(4.0, speed=steady(4.0, 2.0), gas=1.0, rpm=5400.0).rev_full, "it does not flicker about its end"
-  view = show.to(4.5, speed=steady(4.0, 2.0), gas=1.0, rpm=5200.0)
-  assert not view.rev_full and view.pulse == 1.0
-  view = show.to(5.5, speed=steady(4.0, 2.0), gas=1.0, vehicle_info=HudVehicleInfo())
-  assert view.rev_alpha == 0.0, "the engine stands"
+  view = show.to(3.0, speed=steady(4.0, 1.0), gas=1.0, rpm=5400.0)
+  assert view.tach_trail == pytest.approx(view.tach), "none on its way up"
+  view = show.to(3.15, speed=steady(4.0, 1.0), gas=1.0, rpm=3800.0, gears=(2, 2))
+  assert view.tach < view.tach_trail < SP.TACH_ZONE
+  view = show.to(5.0, speed=steady(4.0, 1.0), gas=1.0, rpm=3800.0, gears=(2, 2))
+  assert view.tach_trail == pytest.approx(view.tach)
+
+
+def test_a_diesel_has_its_own_red_zone_and_a_car_without_an_engine_none():
+  show = Show()
+  show.to(1.0, brake=True, vehicle_info=HudVehicleInfo(engine_rpm=800.0, diesel=True))
+  view = show.to(3.0, speed=steady(4.0, 1.0), gas=1.0, vehicle_info=HudVehicleInfo(engine_rpm=4200.0, diesel=True))
+  assert view.limit == SP.REV_LIMIT_DIESEL and view.rev_full and view.tach == pytest.approx(SP.TACH_ZONE)
+  show = Show()
+  show.to(1.0, brake=True, vehicle_info=HudVehicleInfo())
+  view = show.to(3.0, speed=steady(4.0, 1.0), gas=1.0, vehicle_info=HudVehicleInfo())
+  assert view.phase == SP.RUN and view.tach is None and view.flash == 0.0
+
+
+def test_the_needle_turns_red_on_its_way_to_the_zone():
+  for stops in (SP.TACH_TONES, SP.TACH_FILLS):
+    assert SP.tach_tone(stops, 0.0) == stops[0][1] and SP.tach_tone(stops, SP.TACH_ZONE) == stops[-1][1]
+    assert SP.tach_tone(stops, 1.0) == stops[-1][1]
+    warm = [r - b for r, _g, b in (SP.tach_tone(stops, SP.TACH_ZONE * n / 100.0) for n in range(101))]
+    assert warm == sorted(warm), "it never cools down on the way"
 
 
 def test_when_to_change_up():
   go = SP.SHIFT_SETTLE_S + 0.1
-  petrol, diesel = SP.REV_RPMS, SP.REV_RPMS_DIESEL
+  petrol, diesel = SP.REV_LIMIT, SP.REV_LIMIT_DIESEL
   assert SP.next_gear(1, 1, 5400.0, go, petrol) == 0 and SP.next_gear(1, 1, 5500.0, go, petrol) == 2
   assert SP.next_gear(2, 4, 4600.0, go, petrol) == 4, "the transmission is on its way, over 3rd"
   assert SP.next_gear(2, 3, 3000.0, go, petrol) == 0, "an everyday change says nothing"
