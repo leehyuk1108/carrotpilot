@@ -670,6 +670,25 @@ def test_a_network_that_is_refused_at_the_request_ends_it(world, monkeypatch):
   assert job.updates is None and not world.nvidia and len(links) <= 5 and now[0] < 60
 
 
+@pytest.mark.parametrize('between', ['mobile', 'none'])
+def test_a_network_that_comes_and_goes_does_not_start_it_again_and_again(world, monkeypatch, between):
+  now, started = [0.], []
+
+  def slowly(source, store, capsule, paced):
+    started.append(now[0])
+    while not source.halt:
+      now[0] += .5
+      disk.time.sleep(.001)
+    raise disk.Paused('halt')
+  monkeypatch.setattr(firmware, 'fetch', slowly)
+  job = world.job(link=lambda: between if started and now[0] - started[-1] > 4 and len(looks) % 2 == 0 else 'wifi', clock=lambda: now[0],
+                  sleep=lambda s: now.__setitem__(0, now[0] + s))
+  looks, real = [], job.connection
+  monkeypatch.setattr(job, 'connection', lambda: looks.append(1) or real())
+  job.firmware()
+  assert job.updates is None and len(started) == 1 and now[0] < disk.FIRMWARE_LIMIT
+
+
 def test_every_request_of_a_download_asks_for_itself(monkeypatch):
   """Also the one after a redirect, which only the opener sees. A wait of the job for the car says nothing about it."""
   from openpilot.selfdrive.modeld.jetlink import orin_download

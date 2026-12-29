@@ -957,34 +957,29 @@ class Job:
   def bring(self, capsule):
     """Whether it is here now. Ends for good at the time limit, on a network that was not agreed to, and at the second failure. Only a car
     that leaves P is waited for, outside of the limit."""
-    failures, future = 0, None
+    failures, future, link = 0, None, None
 
     def paced(blocks):
       for block in blocks:
         self.done = min(self.done + len(block), self.total)
         yield block
 
-    def usable():
-      link = self.connection()  # None: the car left P meanwhile
-      return link is not None and link != 'none' and link not in self.refused
-
     def going():
-      nonlocal looked
+      nonlocal looked, link
       self.publish()
       if self.stopping or self.car() or self.clock() > self.limit:
         return False
-      if self.clock() - looked < LINK_LOOK:
-        return True
-      looked = self.clock()
-      return usable()
-    while failures < 2:
+      if self.clock() - looked >= LINK_LOOK:
+        link, looked = self.connection(), self.clock()
+      return link is not None and link not in barred
+    barred = ('none', *self.refused)
+    while failures < 2 and link not in barred:  # Also when it has changed back since: the file would start again from its first byte.
       self.limit += self.gate()
       if self.clock() > self.limit or future and not wait([future], timeout=15).done:  # It still writes to the same file.
         return False
-      if not usable():
-        if self.car():
-          continue
-        return False
+      link = self.connection()
+      if link is None or link in barred:  # None: the car left P meanwhile
+        continue
       before, looked, source = self.done, self.clock(), self.source.apart()
       source.admit = self.admit
       future = firmware.fetch_apart(source, self.source.store, capsule, paced, going)

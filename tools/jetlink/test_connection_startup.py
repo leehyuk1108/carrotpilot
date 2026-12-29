@@ -149,7 +149,8 @@ def run_daemon(tmp_path, monkeypatch):
   client = NS(last_state=None, spec=NS(warped_shape=(1,), packed_nelem=1),
               infer=lambda *a, **kw: step('warmup'), close=close)
   monkeypatch.setattr(daemon, 'setup_gadget', lambda *a, **kw: step('setup'))
-  monkeypatch.setattr(daemon, 'CarrotTransport', lambda *a, **kw: NS(bound_udc='controller', close=Mock(), used=current.get('used', False), heard=current.get('heard', False)))
+  monkeypatch.setattr(daemon, 'CarrotTransport', lambda *a, **kw: NS(bound_udc='controller', close=Mock(), used=current.get('used', False),
+                      heard=current.get('heard', False)))
   monkeypatch.setattr(daemon, 'JetlinkClient', lambda *a, **kw: client)
   monkeypatch.setattr(daemon, 'greet', lambda *a, **kw: step('hello') or peer)
   monkeypatch.setattr(daemon, 'wait_for_boot_update', lambda *a, **kw: step('gate'))
@@ -202,7 +203,8 @@ def test_the_failed_attempt_itself_takes_the_comma_off_the_bus(run_daemon, tmp_p
   assert [r.get('unanswered') for r in run_daemon([{'at': 0., **failure}, {'at': 121., **failure}]) if r['state'] == 'retrying'] == ['silent']
 
 
-@pytest.mark.parametrize('error', [LinkError('server selected invalid protocol value 9'), LinkError('hello response is not an object'), OSError('USB failure')])
+@pytest.mark.parametrize('error', [LinkError('server selected invalid protocol value 9'), LinkError('hello response is not an object'),
+                                   OSError('USB failure')])
 def test_a_wrong_answer_is_not_called_silence(run_daemon, tmp_path, error):
   (tmp_path / 'udc/controller/state').write_text('configured\n')
   reports = run_daemon([{'at': 0.}, {'at': 1., 'stage': 'hello', 'error': LinkTimeout('HELLO timeout')},
