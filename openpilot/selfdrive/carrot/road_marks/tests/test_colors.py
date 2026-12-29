@@ -12,8 +12,9 @@ SIZE = min(FOCAL)
 
 class Road(roads.Road):
   """Two lanes with a white line on either side of ours, as `right` and `left` say, bands of color along x, and posts"""
-  def __init__(self, right='dashed', left='solid', bands=(), posts=(), concrete=False):
+  def __init__(self, right='dashed', left='solid', bands=(), posts=(), concrete=False, shade=False, lean=0., red=None):
     super().__init__(SIZE, crosswalk=900., arrow=900.)
+    self.shade, self.lean, self.red = shade, lean, red
     self.lines, self.bands, self.posts, self.concrete = ((LANE / 2, left), (-LANE / 2, right), (-1.5 * LANE, 'solid')), bands, posts, concrete
 
   def picture(self, frame, t, way):
@@ -23,9 +24,12 @@ class Road(roads.Road):
     ground = 120. if self.concrete else 85.
     color = np.stack([ground + 4 * np.sin(x * 9.1) * np.sin(y * 7.3), np.full(len(x), 127.), np.full(len(x), 128.)], 1)
     white = (175, 128, 128) if self.concrete else WHITE
+    if self.red:                                                        # paved so from there to there across
+      color[(y > self.red[0]) & (y < self.red[1])] = (72, 121, 143)
     for off, tone in self.bands:
-      color[np.abs(y - off) < .28] = tone
-      color[(np.abs(y - off) < .28) & (x % 12 < 1.)] = white            # the arrow heads in it
+      band = np.abs(y - off - self.lean * (self.x - 17.)) < .28
+      color[band] = tone
+      color[band & (x % 12 < 1.)] = white                               # the arrow heads in it
     dashed = x % 8 < 3
     for at, kind in self.lines:
       if kind in ('dashedSolid', 'solidDashed'):                        # from left to right
@@ -36,6 +40,9 @@ class Road(roads.Road):
         color[(np.abs(y - at) < .075) & ~dashed & (x % 8 < 7)] = BLACK
       else:
         color[(np.abs(y - at) < .075) & ((kind == 'solid') | dashed)] = white
+    if self.shade:                                                      # half as bright, and lit by the blue sky alone
+      light = (color[:, 0] - 16) * .55
+      color = np.stack([light + 16, *((color[:, n] - 128) * .55 + tint * (light + 7) + 128 for n, tint in ((1, .19), (2, -.19)))], 1)
     full[self.at] = color
     full = full.reshape(height, width, 3)
     for px, py in sorted(self.posts, reverse=True):
@@ -115,8 +122,21 @@ def test_the_colored_bands_and_the_lanes_they_are_in(core):  # noqa: F811
   assert (style(last, 1), last['leftPosts'], last['rightPosts']) == ('dashed', False, False)
 
 
-def test_no_band_where_there_is_none(core):  # noqa: F811
-  assert not any(answer['guides'] or answer['leftPosts'] or answer['rightPosts'] for answer in look(core))
+@pytest.mark.parametrize('lean', [0., -.06], ids=['along', 'away'])
+def test_the_bands_in_the_shade_of_houses(core, lean):  # noqa: F811
+  last = look(core, bands=((0., GREEN), (-LANE, PINK)) if not lean else ((-LANE, PINK),), shade=True, lean=lean)[-1]
+  assert {(g['color'], g['lane']) for g in last['guides'] if g['alpha'] > .5} == ({('pink', 1)} if lean else {('green', 0), ('pink', 1)})
+
+
+@pytest.mark.parametrize('shade', [False, True], ids=['sun', 'shade'])
+def test_no_band_where_there_is_none(core, shade):  # noqa: F811
+  assert not any(answer['guides'] or answer['leftPosts'] or answer['rightPosts'] for answer in look(core, shade=shade))
+
+
+@pytest.mark.parametrize('shade', [False, True], ids=['sun', 'shade'])
+@pytest.mark.parametrize('red', [(-1.5 * LANE, 1.5 * LANE), (-1.4 * LANE, -.6 * LANE)], ids=['all', 'next'])
+def test_red_ground_is_no_band(core, red, shade):  # noqa: F811
+  assert not any(answer['guides'] for answer in look(core, red=red, shade=shade))
 
 
 def test_a_row_of_posts_is_seen_before_each_of_them(core):  # noqa: F811
