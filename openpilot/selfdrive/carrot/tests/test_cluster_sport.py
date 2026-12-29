@@ -661,6 +661,32 @@ def test_slowing_down_under_the_lower_speed_begins_it_again():
   assert [(p.low_text, took) for p, took in car.timer.passed.items()] == [("80", pytest.approx(40 / 3.6 / 2.0, abs=0.01))]
 
 
+@pytest.mark.parametrize("hz", (5.0, 20.0, 100.0))
+@pytest.mark.parametrize("start, key", ((58.0, "60"), (78.0, "80"), (59.3, "60")))
+def test_a_speed_passed_while_the_press_is_made_sure_of_counts(hz, start, key):
+  """Found in review: from just under 60 it had gone past it before the run began, and nothing was timed."""
+  pull = rolling(3.0, 5.0, start / 3.6)
+  for blind in (False, True):
+    timer, n = SP.LaunchTimer(), 0
+    while timer.phase != SP.DONE and n < 30 * hz:
+      n += 1
+      t = n / hz
+      gas = t > 5.0 and pull(t) < 125 / 3.6
+      v = min(pull(t), 125 / 3.6)
+      timer.update(HudLaunchInput(t, v, False, gas or blind, False, None if blind else 0.9 if gas else 0.0), "D", t)
+    want = [took for p, took in timer.passed.items() if p.low_text == key]
+    if start != 59.3 or not blind:   # that is within how well the moment of the press is known
+      assert want == [pytest.approx(40 / 3.6 / 3.0, abs=0.02)], (blind, timer.passed)
+
+
+def test_rolling_past_the_upper_speed_with_the_foot_off_is_no_time():
+  """Found in review: the press said 50 to 98 and 60 to 100 was a new best."""
+  car = Drive(100.0).to(2.0, speed=50 / 3.6)
+  car.to(2.0 + 48 / 3.6 / 3.0, speed=rolling(3.0, 2.0, 50 / 3.6), gas=0.9)
+  car.to(car.t + 1.5, speed=lambda t: min(102 / 3.6, 98 / 3.6 + 2.0 * (t - 2.0 - 48 / 3.6 / 3.0)))
+  assert car.timer.phase == SP.DONE and car.timer.to_mps == pytest.approx(98 / 3.6, abs=0.1) and not car.timer.passed
+
+
 # --- the best times ------------------------------------------------------------------------------------------------------------
 def run_to_100(show, pull, at=0.0, car="CAR"):
   """A start held against the brake, floored `at` + 2 s, until it is over 100."""
@@ -694,6 +720,64 @@ def test_a_run_is_held_against_the_best_before_it(tmp_path):
   assert [p.name for p in path.parent.iterdir()] == ["bests.json"]
   waiting, view = run_to_100(Show(kept), 4.0)
   assert waiting.best == f"최고 {best:.2f}", "also after the ignition was off"
+
+
+def test_one_reading_that_jumps_is_no_time():
+  """Found in review: 102 km/h once at 75 made 60 to 100 a new best of 1.54 s."""
+  bests = SP.Bests()
+  show, pull = Show(bests), rolling(10 / 3.6, 3.0, 50 / 3.6)
+  show.to(3.0, speed=50 / 3.6, gas=0.15)
+  view = show.to(7.9, speed=lambda t: 102 / 3.6 if 5.5 <= t < 5.55 else pull(t), gas=1.0)
+  assert not view.reached and bests.get("CAR", "60-100 km/h") is None
+  view = show.to(8.3, speed=pull, gas=1.0)
+  assert view.goal == "60 → 100" and float(view.time) == pytest.approx(4.0, abs=0.02), "the real one after it counts"
+  show = Show(bests)
+  show.to(1.0, brake=True)
+  show.to(2.0, gas=0.6, brake=True)
+  view = show.to(6.0, speed=lambda t: 104 / 3.6 if 4.0 <= t < 4.05 else steady(4.0, 2.0)(t), gas=1.0)
+  assert view.phase == SP.RUN and bests.get("CAR", "0-100 km/h") is None
+
+
+def test_a_wheel_of_each_axle_spinning_makes_no_time():
+  """Found in review: 107.5 and 92.5 across counted as 100 km/h."""
+  def speed(*kph):
+    return SP.ground_speed(tuple(v / 3.6 for v in kph), 99.0) * 3.6
+  assert speed(107.5, 92.5, 92.5, 107.5) < 96.0 and speed(40, 20, 40, 20) < 24.0
+  assert speed(13.6, 17.3, 11.6, 15.6) == pytest.approx(13.6), "a turn is the slower axle's as ever"
+  assert speed(44.8, 36.3, 25.1, 25.5) == pytest.approx(25.3)
+
+
+def test_another_car_begins_anew():
+  """Found in review: what one began was the other's best, and one that was not known had a new best that was not kept."""
+  bests = SP.Bests()
+  for before, after in (("A", "B"), ("", "B")):
+    show = Show(bests)
+    show.car = before
+    show.to(3.0, speed=50 / 3.6, gas=0.15)
+    show.to(6.0, speed=rolling(3.0, 3.0, 50 / 3.6), gas=1.0)
+    show.car = after
+    view = show.to(9.0, speed=rolling(3.0, 3.0, 50 / 3.6), gas=1.0)
+    assert view.best == "" and show.anim.timer.phase == SP.OFF and bests.get("B", "60-100 km/h") is None
+
+
+def test_the_same_span_again_in_one_run_is_held_against_the_first():
+  bests = SP.Bests()
+  show = Show(bests)
+  show.to(3.0, speed=50 / 3.6, gas=0.15)
+  show.to(8.0, speed=rolling(3.0, 3.0, 50 / 3.6), gas=1.0)
+  show.to(13.0, speed=lambda t: 104 / 3.6 - 3.0 * (t - 8.0), gas=1.0)
+  view = show.to(20.0, speed=lambda t: 50 / 3.6 + 2.4 * (t - 13.0), gas=1.0)
+  assert show.anim.timer.run == 1 and view.goal == "60 → 100" and float(view.time) == pytest.approx(4.63, abs=0.02)
+  assert view.best.startswith("최고 3.70  +0.9") and not view.best_new and bests.get("CAR", "60-100 km/h") == 3.7
+
+
+def test_the_best_is_kept_as_it_is_shown():
+  """Found in review: 3.9996 was kept as 4.000, and the slower 3.9998 beat it."""
+  bests = SP.Bests()
+  bests.offer("CAR", "60-100 km/h", 3.9996)
+  assert bests.get("CAR", "60-100 km/h") == 3.99
+  bests.offer("CAR", "60-100 km/h", 3.9998)
+  assert bests.get("CAR", "60-100 km/h") == 3.99 and SP.seconds_text(3.99) == "3.99"
 
 
 def test_the_best_between_two_speeds():
@@ -774,6 +858,15 @@ def test_it_takes_two_readings_in_a_row(readings, lit):
       anim._wheels(HudLaunchInput(i * 0.05, 5.0, False, True, False, 1.0, spin_mps=spin), i * 0.05 + k * 0.025, 0.025)
       seen = max(seen, anim._spin)
   assert (seen > 0.3) is lit
+
+
+def test_the_brake_ends_the_blinking():
+  anim, seen = SP.SportAnimator(), []
+  for i in range(60):
+    brake = i >= 20
+    anim._wheels(HudLaunchInput(i * 0.05, 5.0, False, not brake, brake, 0.0, spin_mps=5.0), i * 0.05, 0.05)
+    seen.append(anim._spin)
+  assert max(seen[:20]) > 0.9 and max(seen[26:]) == 0.0
 
 
 def test_no_lamp_while_braking_or_off_the_accelerator():
@@ -1085,12 +1178,13 @@ def test_the_sport_screen_draws_over_the_layout_and_reverse_over_it(renderer_cla
     step(name, fn)
   monkeypatch.setattr(renderer, "_draw_ambient_step", spy, raising=False)
 
-  def frames(n, speed=0.0, gas=0.0, brake=True, gear="D", **changes):
-    for _ in range(n):
+  def frames(n, speed=0.0, gas=0.0, brake=True, gear="D", to=None, **changes):
+    for i in range(n):
       clock[0] += 0.05
       drawn.clear()
-      state = base_state(speed_kph=speed * 3.6, gear_text=gear, vehicle_info=HudVehicleInfo(engine_rpm=2000.0), **changes)
-      renderer.render_to_png_bytes(replace(state, launch=HudLaunchInput(clock[0], speed, speed == 0.0, gas > 0.0, brake, gas)))
+      v = speed if to is None else speed + (to - speed) * (i + 1) / n
+      state = base_state(speed_kph=v * 3.6, gear_text=gear, vehicle_info=HudVehicleInfo(engine_rpm=2000.0), **changes)
+      renderer.render_to_png_bytes(replace(state, launch=HudLaunchInput(clock[0], v, v == 0.0, gas > 0.0, brake, gas, spin_mps=5.0 * (0 < v < 9))))
     return list(drawn)
 
   try:
@@ -1105,8 +1199,8 @@ def test_the_sport_screen_draws_over_the_layout_and_reverse_over_it(renderer_cla
     assert "l3.sport" in names and "l3.scene" not in names, "it takes the driving layout's place"
     assert names[-1] == "l3.alert", "the alert banner stays on top"
     assert "l3.turn" in names and "l3.route" not in names, "the turn stays, the arrival does not"
-    frames(30, speed=30.0, gas=1.0, brake=False)
-    assert renderer._sp_view.phase == SP.DONE
+    frames(60, to=30.0, gas=1.0, brake=False)
+    assert renderer._sp_view.phase == SP.DONE and renderer._sp_anim._spin_at > 0.0
     assert {key: entry[1].texture.id for key, entry in renderer._l3_fonts.items()} == fonts, "no font loaded or rebuilt for it"
     assert set(renderer.__dict__.get("_l3_icons", ())) == pictures and renderer._sp_kit is kit, "nor a picture"
     names = frames(20, gear="R")

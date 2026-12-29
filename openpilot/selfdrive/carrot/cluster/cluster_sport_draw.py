@@ -31,6 +31,7 @@ FACES = {
   "lever": ("Inter-Medium.ttf", "ABCDEFGHIJKLMNOPQRSTUVWXYZ", 200),
 }
 ASCENT, EM_TO_RAYLIB = 0.96875, 0.96875 + 0.2412   # Inter's; raylib sizes a font so ascent + descent fill it
+SPIN_ICON = "car_rear_and_tire_marks.png"        # SF Symbol car.rear.and.tire.marks (tools/crop_sf_symbol.py)
 SLANT, WIDEN = 0.20, 1.08
 SPEED_TRACK, TRACK = -0.045, -0.03
 
@@ -149,6 +150,7 @@ class SportDrawMixin:
       texture = kit["textures"][name] = _upload_atlas(pixels)
       rl.set_texture_filter(texture, rl.TextureFilter.TEXTURE_FILTER_BILINEAR)
       rl.set_texture_wrap(texture, rl.TextureWrap.TEXTURE_WRAP_CLAMP)
+    self._l3_icon_texture(SPIN_ICON)
     return kit
 
   def _sp_close(self) -> None:
@@ -253,7 +255,7 @@ class SportDrawMixin:
 
   def _sp_spin(self, view: SP.SportView, cx: float, cy: float, a: float) -> None:
     """The lamp of a car whose wheels spin, an SF Symbol as the pedals' and the pump's are."""
-    icon = self._l3_icon_texture("car_rear_and_tire_marks.png") if view.spin > 0.0 else None
+    icon = self._l3_icon_texture(SPIN_ICON) if view.spin > 0.0 else None
     if icon is None:
       return
     h, w = SP.SPIN_SIZE, SP.SPIN_SIZE * icon.width / icon.height
