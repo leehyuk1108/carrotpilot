@@ -396,7 +396,7 @@ def limits(last, torque, hand=0.0):
   lo = max(last - down, -up) if last > 0 else last - up
   hi = last + up if last > 0 else min(last + down, up)
   most, least = (max(0.0, min(300.0, 300 + 4 * (65 + s * 100 * hand))) for s in (1, -1))
-  return int(np.clip(int(round(torque * 300)), max(lo, -least), min(hi, most)))
+  return int(np.clip(np.clip(int(round(torque * 300)), -least, most), lo, hi))   # the driver first, then the steps
 
 
 def test_no_speed_is_no_trouble():
@@ -646,6 +646,8 @@ def test_nothing_is_kept_for_when_the_driver_lets_go(side, first):
 @pytest.mark.parametrize("v_kph, target", [(11, 45), (13, 60), (15, -90)])
 @pytest.mark.parametrize("hand", [0.4, 0.5, 0.65, 0.98])
 def test_the_wheel_does_not_jump_when_the_driver_lets_go(v_kph, target, hand, monkeypatch):
+  """The driver holds it from the way in on. Taking it once it stands closer to the request they turn it back further, and it comes
+  back faster (up to 33 deg/s at 0.98 Nm, not past the request) with nothing gathered any more."""
   side = math.copysign(1, target)
   def fastest():
     th = side * heavy_loop(True, v_kph, lambda t: target * min(t / 1.5, 1.0), 5.0,

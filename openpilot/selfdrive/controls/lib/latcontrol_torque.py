@@ -235,8 +235,8 @@ TURN_EXIT_EASE_FREE = 0.1          # s and back
 # meanwhile came at once when the driver let go (review; hands off the sensor shows 0.1 to 0.25 Nm that way while the
 # wheel stands). Same closed loop: 8.5 -> 6.1 deg short where the request changes slowly, 12.3 -> 10.8 at 40-70 deg and
 # 24.9 -> 23.6 at 70-150 deg asked, no more past it (4.4 and 6.1), a steady request of 35-90 deg missed by 5.2 instead
-# of 9.5 on average (252 cases: three wheel models, friction, damping and dead time varied; no new swinging, 2 deg more
-# in two that swung by 8-13 before). A wheel at the request when that suddenly falls passes it by more degrees than one
+# of 9.5 on average (252 cases: three wheel models, friction, damping and dead time varied; no new swinging, a little
+# more in three that swung before). A wheel at the request when that suddenly falls passes it by more degrees than one
 # that was short of it (100 deg/s at once from the peak: 6 more on average, 11 at most); it is half way out 0.05 s later
 # at most after standing there, ~0.1 s from the peak. Not confirmed on the road either.
 NNFF_LOW_SPEED_PUSH_CARS = ("CHEVROLET_TRAVERSE",)
