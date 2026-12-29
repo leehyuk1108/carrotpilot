@@ -16,6 +16,7 @@ from openpilot.selfdrive.carrot.road_marks.calm import beside
 # length, width, height; how much the size of one differs from it (as a part of it)
 SIZES = {'car': (4.6, 2., 1.6, .07), 'truck': (7., 2.35, 2.9, .16), 'moto': (2., .85, 1.7, .10), 'ped': (.5, .65, 1.75, .10)}
 KINDS = tuple(SIZES)
+BUS = 11.5, 2.5, 3.2, .1      # a truck or one of these: from the side it matters
 VEHICLES = 'car', 'truck'
 NOD = .003           # rad that the camera may look higher or lower than it is told
 LOW = .002           # rad by which boxes end lower than who is in them
@@ -26,6 +27,10 @@ TOLD = 95.           # m: whoever is farther off is followed, but too little is 
 OTHERS = 3.          # m/s by which the others may drive faster or slower than we do, for a start
 NEW, OLD = .45, .25  # how sure the network must be of one that is new, or was there before
 TELLS, PERSON = 2, 3  # looks in which one was found before it is told; a person: the network takes posts for some at times
+CAR = 130.           # and how badly a vehicle: real ones up to 90, our own hood and what it mirrors 340 to 420
+LOWER = .18          # rad below the horizon where a vehicle may begin at most: its roof is about as high as the camera (.12). Our hood: .24
+SUDDEN = 22.         # m: whoever is there all at once, nearer than that, was not seen to come: a wall of glass, the mouth of a tunnel
+SUDDEN_LOOKS = {'truck': 10, 'car': 3}
 POST = 42.           # how badly one may fit who is as tall as a person: real ones 3 to 35, bollards and the ends of guard rails 47 to 135
 GONE = .7            # s not found until it is forgotten
 APART = .25          # of the distance, within that two boxes in one direction may be the same one
@@ -191,6 +196,7 @@ class One:
     self.kind, self.box, self.beside = 'car', None, 0.
     self.crosses = False      # our way
     self.sure = 0.       # how sure it was when he was told
+    self.first = 0.      # how far off he was when he was found
     self.x, self.off = 0., None      # how far off, and how far to the left of our way
     self.there = .5      # how likely it is that somebody there faces us, whoever he is
     self.toward, self.moved = .5, False      # how likely it is, as he stands, that he faces us; whether he was seen to drive
@@ -281,8 +287,10 @@ class Cars:
     self._move(t, speed, turn)
     self.all = [one for one in self.all if t - one.seen < (GONE if one.hits >= TELLS else .3)]
     found = [one for one in found if one[1] >= OLD and one[0] in SIZES and one[4] - one[2] > 3 and one[5] - one[3] > 3]
+    horizon = float(camera.see(np.array([1e4, 0., 0.]))[1])
+    found = [one for one in found if one[0] not in VEHICLES or one[3] < horizon + LOWER * camera.focal]
     looks = self._places(found, camera, way, hill) if found else []
-    real = [i for i, look in enumerate(looks) if 'ped' not in look or look['ped'][2] < POST]
+    real = [i for i, look in enumerate(looks) if (look['ped'][2] < POST if 'ped' in look else min(place[2] for place in look.values()) < CAR)]
     found, looks = [found[i] for i in real], [looks[i] for i in real]
     pairs = []
     for i, look in enumerate(looks):
@@ -341,7 +349,8 @@ class Cars:
       faces, likely = one.faces([self._sight(guess.vx, guess.vy)[0] for guess in one.guesses])
       if x < 60:
         self._remember(one, t, y - _beside(way, x), faces, ahead, left)
-      if one.hits < (PERSON if one.kind == 'ped' else TELLS) or not (one.told or one.kind == 'ped' or likely > SURE or one.hits > 6):
+      least = PERSON if one.kind == 'ped' else SUDDEN_LOOKS.get(one.kind, TELLS) if one.first < SUDDEN else TELLS
+      if one.hits < least or not (one.told or one.kind == 'ped' or likely > SURE or one.hits > 6):
         continue                                  # which way he drives is not clear yet
       if -2. < x < TOLD and abs(y) < ASIDE and sure < .4:
         if faces == one.told or not one.told or likely > (min(STAYS, max(SURE, one.sure)) if one.moved else SURE):
@@ -374,6 +383,7 @@ class Cars:
       with_us, to_us = max(.8 * speed, 7.), -max(.8 * speed, 9.)
       one = One(self.count, t, [guess(1, .7 * (1 - toward), with_us, OTHERS), guess(0, .3, 0., 1.5), guess(-1, .7 * toward, to_us, OTHERS)])
       one.toward = one.there = toward
+    one.first = x
     self.all.append(one)
     return one
 
@@ -433,6 +443,8 @@ class Cars:
         rows.append((i, name, (length, width, height), spread, headings[i]))
         if kind != 'ped':
           rows.append((i, name, (width, length, height), spread, headings[i]))  # across the road
+        if name == kind == 'truck':
+          rows.append((i, name, (BUS[1], BUS[0], BUS[2]), BUS[3], headings[i]))
     index = np.array([row[0] for row in rows])
     x, y, cost, sure = fit(camera, boxes[index], [row[2] for row in rows], np.array([row[3] for row in rows]), np.array([row[4] for row in rows]),
                            hidden(boxes)[index], down[index])
@@ -441,7 +453,24 @@ class Cars:
       worse = 6. if size[1] > size[0] else 0.  # most drive along the road
       if name not in out[i] or cost[k] + worse < out[i][name][2]:
         out[i][name] = float(x[k]), float(y[k]), float(cost[k]) + worse, float(sure[k]), worse > 0
+    self._behind(boxes, out)
     return out
+
+  @staticmethod
+  def _behind(boxes, out):
+    """who is seen over another one stands beyond him: a bus is longer than we take it for, and seems to be nearer when its foot is hidden"""
+    if len(out) < 2:
+      return
+    left, top, right, bottom = boxes.T
+    whole = [min(look.values(), key=lambda place: place[2]) for look in out]
+    for i in np.argsort(-bottom):
+      wide = np.minimum(right[i], right) - np.maximum(left[i], left)
+      before = (bottom > bottom[i] + 2) & (top < bottom[i] - 2) & (wide > .35 * np.minimum(right - left, right[i] - left[i]))
+      least = max((whole[j][0] + 5.5 for j in np.flatnonzero(before) if j != i and whole[j][0] < 40), default=0.)
+      for name, (x, y, cost, sure, side) in out[i].items():
+        if 0. < x < least:
+          out[i][name] = least, y * least / max(x, 1.), cost, max(sure, .3), side
+      whole[i] = min(out[i].values(), key=lambda place: place[2])
 
   def _learn(self, one, t, x, y, sure):
     dt = t - one.t

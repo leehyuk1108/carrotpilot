@@ -1328,11 +1328,79 @@ def test_who_stands_faces_as_the_jetson_sees_him_also_where_the_radar_knows_him(
   def words(at):
     said = base(at)
     return said | {"others": [one | dict(faces=faces) for one in said["others"]]}
-  drive.run(2.4, marks=words, liveTracks=lambda t: NS(), state=lambda t: dict(radar_points=(
+  drive.run(3.2, marks=words, liveTracks=lambda t: NS(), state=lambda t: dict(radar_points=(      # his looks alone turn him round after 2 s
     RadarPoint("T7", 40.0 + (his - own) * (t - begin), -3.4, "liveTracks", relative_speed_mps=his - own),)))
   car, = (car for car in drive.scene.cars if car.alpha > 0.9)
   assert car.ahead == pytest.approx(ahead, abs=0.05)
 
+
+def yellow(place, **changes):
+  return lambda at: message(lines=[dict(place=place, style="solid", color="yellow", edge=False, alpha=1.0, seen=True)], **changes)
+
+
+@pytest.mark.parametrize("y, ahead", [(-3.4, -1.0), (3.4, 1.0)])
+def test_who_stands_on_the_other_side_of_the_center_line_looks_the_other_way(y, ahead):
+  """When the Jetson is not sure which way he looks, and says now this and now that: he does not turn round and round."""
+  drive, base = Drive(speed=5.0), looks((1, "car", 45.0, y, 0.0), speed=5.0)
+  words = yellow(0)
+
+  def told(at):
+    said = base(at)
+    return words(at) | {k: said[k] for k in ("othersEof",)} | {"others": [one | dict(faces=1 if int(at * 1.25) % 2 else -1) for one in said["others"]]}
+  drive.run(1.0, marks=words)
+  heads = []
+  for _ in range(50):
+    drive.run(0.1, marks=told)
+    heads += [car.ahead for car in drive.scene.cars if car.alpha > 0.5]
+  assert len(heads) > 30 and np.allclose(heads, ahead, atol=0.1)
+
+
+@pytest.mark.parametrize("sure, others, cars", [(0.98, (), 1), (0.6, (), 0), (0.6, ((1, "car", 30.0, 0.0, 10.0),), 1)])
+def test_a_lead_that_the_model_guesses_is_nobody_unless_the_jetson_sees_him(sure, others, cars):
+  drive = Drive()
+  said = dict(detected_vehicles=(replace(LEAD, label="M1", source="modelV2.leadsV3", probability=sure),))
+  drive.run(1.0, marks=looks(*others))
+  assert len(shown(drive.run(3.0, marks=looks(*others), state=said))) == cars
+
+
+def test_one_who_stops_before_us_stays_while_only_the_radar_tells_of_him():
+  """what stands is told by the radar of any post as well: but he was somebody. After a while he is no better than those"""
+  drive = Drive(speed=0.0)
+  drive.run(1.0)
+  def point(speed):
+    return dict(liveTracks=lambda t: NS(), state=dict(radar_points=(RadarPoint("T7", 8.0, 0.0, "liveTracks", relative_speed_mps=speed),)))
+  assert len(shown(drive.run(2.0, marks=looks((1, "car", 9.0, 0.0, 0.0), speed=0.0), **point(0.0)))) == 1
+  out = drive.run(4.5, **point(0.0))
+  assert all(sum(car[2] > 0.9 for car in frame[2]) == 1 for frame in out)
+  assert not shown(drive.run(5.0, **point(0.0)))
+
+
+@pytest.mark.parametrize("y", [1.5, -1.5])
+def test_who_is_beside_us_is_not_in_our_car(y):
+  """Where nothing is known of lanes nobody else puts him into his"""
+  drive, bare = Drive(), dict(modelV2=lambda t: model(probs=(0.0, 0.0, 0.0, 0.0), stds=(2.0, 2.0)))
+  drive.run(1.0, **bare)
+  say = looks((1, "car", 9.0, y, 7.6))
+  drive.run(4.0, marks=lambda at: say(at) | dict(lines=[], center=[], laneCount=0, laneIndex=0), **bare)
+  car, = (car for car in drive.scene.cars if car.alpha > 0.5)
+  assert -4.0 < car.x < 3.0 and abs(car.y) > 2.0 and car.y * y > 0
+  ahead = Drive()
+  out = ahead.run(3.0, liveTracks=lambda t: NS(), state=dict(radar_points=(RadarPoint("T7", 3.0, 0.4, "liveTracks", relative_speed_mps=0.0),)))
+  assert abs(shown(out)[0][1]) < 0.7                                   # one right before us stays there
+
+
+def test_a_parked_car_that_the_radar_knows_does_not_stand_across_the_road():
+  """obliquely beside the way he fills as wide a box as one that crosses: faces 0"""
+  drive, base = Drive(speed=3.0), looks((1, "car", 26.0, 2.6, 0.0), speed=3.0)
+  begin = drive.now
+
+  def words(at):
+    said = base(at)
+    return said | {"others": [one | dict(faces=0) for one in said["others"]]}
+  drive.run(4.0, marks=words, liveTracks=lambda t: NS(), state=lambda t: dict(radar_points=(
+    RadarPoint("T7", 25.0 - 3.0 * (t - begin), 2.6, "liveTracks", relative_speed_mps=-3.0),)))
+  car, = (car for car in drive.scene.cars if car.alpha > 0.9)
+  assert abs(car.ahead) > 0.9
 
 def crossing(speed, slant=90.0, x=20.0, y=-6.0):
   """Our car stands, and another one crosses our way at so many degrees, only the Jetson sees him. speed: his, of the seconds. -> how he is

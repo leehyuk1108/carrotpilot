@@ -50,7 +50,7 @@ def test_a_car_is_where_it_is(size, x, y):
     pytest.skip('not in the picture')
   for n in range(12):
     said = look(cars, cam, n, box(cam, x + 2. * n * STEP, y, (4.6, 1.9, 1.55)))
-    assert bool(said) == (n >= 1)                          # one look may be wrong
+    assert bool(said) == (n >= (1 if x > C.SUDDEN else C.SUDDEN_LOOKS['car'] - 1))      # one look may be wrong, and near us more of them
   one, = said
   assert one['kind'] == 'car' and one['x'] == pytest.approx(x + 22 * STEP, rel=.08) and one['y'] == pytest.approx(-y, abs=.35)
   assert one['speed'] == pytest.approx(17., abs=1.5) and abs(one['across']) < 1.
@@ -107,14 +107,14 @@ def test_who_is_lost_for_a_moment_is_the_same_and_who_is_gone_is_not():
   first = [look(cars, cam, n, one) for n in range(5)][-1][0]['id']
   assert look(cars, cam, 5) == [] and look(cars, cam, 6, one)[0]['id'] == first
   assert all(look(cars, cam, n) == [] for n in range(7, 14)) and cars.all == []
-  assert look(cars, cam, 14, one) == [] and look(cars, cam, 15, one)[0]['id'] != first
+  assert all(look(cars, cam, n, one) == [] for n in (14, 15)) and look(cars, cam, 16, one)[0]['id'] != first
 
 
 def test_what_the_network_is_not_sure_of_begins_nothing():
   cars, cam = C.Cars(), camera()
-  assert all(look(cars, cam, n, box(cam, 20., 0., (4.6, 1.9, 1.55), sure=.4)) == [] for n in range(6))
-  look(cars, cam, 6, box(cam, 20., 0., (4.6, 1.9, 1.55)))
-  assert look(cars, cam, 7, box(cam, 20., 0., (4.6, 1.9, 1.55), sure=.3))      # but goes on with one
+  assert all(look(cars, cam, n, box(cam, 30., 0., (4.6, 1.9, 1.55), sure=.4)) == [] for n in range(6))
+  look(cars, cam, 6, box(cam, 30., 0., (4.6, 1.9, 1.55)))
+  assert look(cars, cam, 7, box(cam, 30., 0., (4.6, 1.9, 1.55), sure=.3))      # but goes on with one
 
 
 def test_a_time_that_goes_back_begins_anew():
@@ -248,3 +248,32 @@ def test_who_waits_on_our_side_of_the_border_goes_our_way():
     said = cars.see(100 + n * STEP, others + he, cam, 10., 0., None, edge)
   one, = said
   assert one['y'] == pytest.approx(-3.1, abs=.5) and one['faces'] == 1
+
+
+@pytest.mark.parametrize('place', [(57., 584., 1250., 754.), (157., 591., 1341., 755.), (25., 589., 1104., 756.)], ids=str)
+@pytest.mark.parametrize('nod', [0., .0365, .07])
+def test_our_own_hood_is_no_car(place, nod):
+  """with the sky in it the network takes it for one at times (as it did on Dec 29)"""
+  cars, cam = C.Cars(), camera(nod=nod)
+  lower = float(cam.see(np.array([1e4, 0., 0.]))[1]) - 304.      # the camera looks higher or lower than it did there
+  hood = 'car', .5, *(min(v + lower * (k % 2), C4[1]) for k, v in enumerate(place))
+  assert all(look(cars, cam, n, hood, speed=0.) == [] for n in range(20))
+
+
+def test_a_lorry_that_is_there_all_at_once_is_looked_at_for_longer():
+  """a wall of glass beside us, the mouth of a tunnel. One that we have seen to come is told all the time"""
+  cars, cam, size = C.Cars(), camera(), (9., 2.4, 3.2)
+  at = [bool(look(cars, cam, n, box(cam, 14., 3.4, size, kind='truck'), speed=0.)) for n in range(14)]
+  assert at.index(True) == C.SUDDEN_LOOKS['truck'] - 1 and all(at[at.index(True):])
+  cars = C.Cars()
+  at = [bool(look(cars, cam, n, box(cam, 40. - 15. * n * STEP, 3.4, size, kind='truck'))) for n in range(13)]
+  assert all(at[2:])
+
+
+@pytest.mark.parametrize('bus', [(655., 231., 1067., 348.), (606., 232., 1003., 349.), (523., 236., 942., 368.), (469., 236., 891., 360.)], ids=str)
+def test_a_bus_that_is_seen_over_the_car_ahead_is_beyond_him(bus):
+  """as one crossed there on Dec 29, 30 m ahead: its wheels are hidden, and it is longer than a lorry"""
+  found = [('car', .86, 572., 304., 866., 511.), ('truck', .88, *bus)]
+  ahead, other = C.Cars()._places(found, camera(nod=.0365), None, None)
+  assert ahead['car'][0] == pytest.approx(7.3, abs=.6)
+  assert other['truck'][0] == pytest.approx(32., abs=4.) and all(place[0] > ahead['car'][0] + 4.6 for place in other.values())
