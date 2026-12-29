@@ -9,17 +9,17 @@ bright and in which colours it is drawn. Places are modelV2's, metres ahead of t
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 
 import numpy as np
 
 try:
   import cluster_layout2 as L2
-  from cluster_ffsd_camera import Pose
+  from cluster_ffsd_camera import Pose, mix
 except ModuleNotFoundError:
   from openpilot.selfdrive.carrot.cluster import cluster_layout2 as L2
-  from openpilot.selfdrive.carrot.cluster.cluster_ffsd_camera import Pose
+  from openpilot.selfdrive.carrot.cluster.cluster_ffsd_camera import Pose, mix
 
 CENTER_X, HORIZON_Y = 960.0, 112.0
 EYE_M = 7.0                    # the eye over the road
@@ -220,6 +220,32 @@ def pitch_for(bumper: float, horizon: float) -> float:
   return min(LEVEL_PITCH, TILT + math.atan((bumper - horizon) / SIGHT_FOCAL - math.tan(TILT)))
 
 
+def stand(pose: Pose, bumper: float) -> tuple[tuple[float, float, float], ...]:
+  """Where a camera stands, ahead, right and up, which way it looks, which way is up and which right on its picture; and the row of its middle."""
+  pitch, yaw = pose.pitch, pose.yaw
+  off = lens(pitch) if pose.off is None else pose.off
+  away = SIGHT_FOCAL / BUMPER_SCALE * math.exp(pose.ln) / math.cos(off)
+  tilt, flat = pitch - off, away * math.cos(pitch)
+  ct, st, cy, sy = math.cos(tilt), math.sin(tilt), math.cos(yaw), math.sin(yaw)
+  return ((REAR_M - flat * cy, -flat * sy, away * math.sin(pitch)), (cy * ct, sy * ct, -st), (cy * st, sy * st, ct), (-sy, cy, 0.0),
+          bumper - SIGHT_FOCAL * math.tan(off))
+
+
+def spare(pose: Pose, bumper: float, corners: np.ndarray, top: float, side: float) -> float:
+  """How many pixels there are left around these places (n x 3) up to that row at the top and so far from the sides of the field."""
+  eye, axis, rise, across, row = stand(pose, bumper)
+  seen = (corners - eye) @ np.array((axis, across, rise)).T
+  k = SIGHT_FOCAL / np.maximum(seen[:, 0], 1.0)
+  x, y = CENTER_X + k * seen[:, 1], row - k * seen[:, 2]
+  return float(min(x.min() - LEFT - side, RIGHT - side - x.max(), y.min() - top))
+
+
+def upright(pose: Pose, over: Pose, t: float) -> Pose:
+  """From a pose to one that has an off of its own."""
+  off = lens(pose.pitch)
+  return replace(mix(pose, over, t), off=off + ((over.off or 0.0) - off) * t)
+
+
 class Sight(Eye):
   """The road from a pose. From behind the camera's axis always points as far down, whatever it looks at; the further down that is
   the more it turns to it. That is our rear bumper, which is always on the same row, bumper."""
@@ -228,15 +254,8 @@ class Sight(Eye):
   focal, side = SIGHT_FOCAL, SIGHT_SIDE_FADE
 
   def __init__(self, pose: Pose, bumper: float) -> None:
-    pitch, yaw = pose.pitch, pose.yaw
-    off = lens(pitch)
-    away = self.focal / BUMPER_SCALE * math.exp(pose.ln) / math.cos(off)
-    tilt, flat = pitch - off, away * math.cos(pitch)
-    ct, st, cy, sy = math.cos(tilt), math.sin(tilt), math.cos(yaw), math.sin(yaw)
-    # ahead, right, up
-    self.eye = (REAR_M - flat * cy, -flat * sy, away * math.sin(pitch))
-    self.axis, self.rise, self.across = (cy * ct, sy * ct, -st), (cy * st, sy * st, ct), (-sy, cy, 0.0)
-    self.row, self.bumper = bumper - self.focal * math.tan(off), bumper
+    self.eye, self.axis, self.rise, self.across, self.row = stand(pose, bumper)
+    self.bumper = bumper
     ex, ey, ez = self.eye
     self.start = -(self.axis[0] * ex + self.axis[1] * ey + self.axis[2] * ez)
     self.soft = 0.8 / (self.focal * ez)

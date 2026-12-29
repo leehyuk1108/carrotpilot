@@ -57,6 +57,12 @@ TURN_RATE = 5.0
 HEADING_MPS = (2.0, 6.0)
 PED_MPS = 0.4
 WALK_MAX_MPS = 3.5
+# who is to be seen whole (Before): nearer than that; and who comes over is so far beside our way, comes this fast to it and will be in it so soon
+WHOLE_M = 35.0
+COMES_FROM_M, COMES_OFF_M, COMES_MPS, COMES_IN_S = -1.0, (1.2, 4.2), 0.4, 2.0
+COMES_TAU_S, COMES_S, COMES_HOLD_S = 0.25, 0.3, 3.0
+SIDE_MAX_MPS, ACROSS_MPS = 6.0, 2.5             # as fast as that to the side he goes across
+TURN_OFF_M = 40.0              # in a narrower turn than that it is we who move across the others' ways
 SEEN_HOLD_S, SEEN_BETTER_S = 0.7, 0.5         # what the Jetson sees comes 6 times a second, and is not asked where a sensor has spoken in this time
 SEEN_FAR, SEEN_ASIDE_M = 0.3, 1.3           # its distances are off by a tenth, seldom by more; its directions are good
 SEEN_BEHIND = 0.7, 1.9       # a "car" in the direction of a motorcycle, within m to either side of it and so much farther off at most: a part of it
@@ -845,3 +851,34 @@ def ahead_of_us(cars: list[Seen], ground: Ground) -> Seen | None:
        abs(car.y - float(ground.route.beside(car.x))) < 1.4:
       best = car
   return best
+
+
+class Before:
+  """Who is to be seen whole: the one that we drive behind, and who comes over into our way from the next lane."""
+
+  def __init__(self) -> None:
+    self.known: dict[int, list[float]] = {}      # by uid: how far to the right of our way, how fast to there, since when he comes, and until
+                                                 # when he is one
+
+  def update(self, cars: list[Seen], ground: Ground, t: float, dt: float, speed: float = 0.0, turn: float = 0.0) -> list[Seen]:
+    """speed, turn: ours, m/s and radians a second"""
+    known, self.known = self.known, {}
+    if abs(turn) * TURN_OFF_M > max(2.0, abs(speed)):
+      return []
+    lead, out = ahead_of_us(cars, ground), []
+    for car in cars:
+      if car.ahead < 0.7 or car.kinds[0][0] == "ped" or not COMES_FROM_M < car.x < WHOLE_M:       # nor who crosses our way
+        continue
+      off = car.y - float(ground.route.beside(car.x))
+      one = known.get(car.uid, [off, 0.0, math.inf, -math.inf])
+      if dt > 0.0:
+        one[1] += (max(-SIDE_MAX_MPS, min(SIDE_MAX_MPS, (off - one[0]) / dt)) - one[1]) * (1.0 - math.exp(-dt / COMES_TAU_S))
+      one[0], far, nearer = off, abs(off), -math.copysign(one[1], one[1] * off)
+      comes = nearer > COMES_MPS and COMES_OFF_M[0] < far < COMES_OFF_M[1] and far - nearer * COMES_IN_S < COMES_OFF_M[0]
+      one[2] = min(one[2], t) if comes else math.inf
+      if t - one[2] >= COMES_S:
+        one[3] = t + COMES_HOLD_S
+      self.known[car.uid] = one
+      if car.alpha > 0.3 and abs(one[1]) < ACROSS_MPS and (car is lead or t < one[3]):
+        out.append(car)
+    return out

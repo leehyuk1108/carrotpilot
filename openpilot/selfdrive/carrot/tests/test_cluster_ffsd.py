@@ -464,18 +464,17 @@ def test_beside_the_middle_field_it_is_layout_3(screen, changes):  # noqa: F811
 
 
 @RENDER
-def test_reversing_and_the_sport_screen_are_layout_3s(screen):  # noqa: F811
-  """Both take the driving layout's place, road and all."""
+def test_the_sport_screen_is_layout_3s(screen):  # noqa: F811
+  """It takes the driving layout's place, road and all."""
   def launch(now):
     state = crossing(now, gear_text="D", speed_kph=0.0, display_speed_kph=0.0, vehicle_info=HudVehicleInfo(engine_rpm=2000.0))
     return replace(state, launch=HudLaunchInput(now, 0.0, True, True, True, 0.6))
-  for scene in (lambda now: crossing(now, gear_text="R", speed_kph=0.0, display_speed_kph=0.0), launch):
-    pictures = []
-    for ffsd in (False, True):
-      renderer, draw = screen()
-      renderer.set_ffsd_mode(ffsd)
-      pictures.append(draw(scene, 60))
-    assert np.array_equal(*pictures)
+  pictures = []
+  for ffsd in (False, True):
+    renderer, draw = screen()
+    renderer.set_ffsd_mode(ffsd)
+    pictures.append(draw(launch, 60))
+  assert np.array_equal(*pictures)
 
 
 @RENDER
@@ -506,8 +505,9 @@ def test_from_one_mode_to_another_while_the_panel_runs(screen):  # noqa: F811
 
 @RENDER
 def test_the_light_stays_as_it_is_from_one_mode_to_another(screen):  # noqa: F811
-  """While we stand the camera goes on seeing green, and the navigation told of a red one after that: it is red whatever the road is."""
-  for order in ((3, 5, 3), (5, 3, 5), (5, 4, 3)):
+  """While we stand the camera goes on seeing green, and the navigation told of a red one after that: it is still red when layout 3's road
+  comes back. The other modes have no light on their road."""
+  for order in ((3, 5, 3), (3, 4, 3)):
     renderer, draw = screen()
     shown, light = [], renderer._road_light
     renderer._road_light = lambda *a, light=light, shown=shown: shown.append(next(one for one in a if isinstance(one, M.SignalView))) or light(*a)
@@ -522,6 +522,7 @@ def test_the_light_stays_as_it_is_from_one_mode_to_another(screen):  # noqa: F81
       renderer.set_ffsd_mode(mode == 5)
       if mode != 4:
         draw(crossing_red, 30 if k == 0 else 10)                          # 1.5 s, 0.5 s
+      if mode == 3:
         assert shown[-1].lamps == (1.0, 0.0, 0.0) and shown[-1].seconds in (13, 14, 15), (order, k)
 
 

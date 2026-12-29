@@ -253,6 +253,40 @@ def test_a_light_that_the_navigation_tells_of_is_as_old_as_by_the_commas_clock(m
   assert live._navigation_signal(live.sm['carrotMan'], live.sm['carrotNavi'], True, snapshot[0][0]) is None
 
 
+@pytest.mark.parametrize('ahead', [0., 10., -10., 3500., -3500.])
+def test_the_light_of_the_phone_is_shown_at_the_jetson_as_at_the_comma(monkeypatch, ahead):
+  """The comma sends what the phone said as it is (jetson_v3/cluster_link.phone_light), with the time by its own clock."""
+  from openpilot.cereal import log
+  from tools.jetlink import hud  # noqa: TID251 - top-level JetLink tools
+  monkeypatch.syspath_prepend(str(hud.ROOT / 'openpilot/selfdrive/carrot/cluster'))
+  from cluster_live import OpenpilotLiveSource
+  names, snapshot, now = ['carrotMan', 'longitudinalPlan'], [None], [0.]
+
+  def comma(sent, way, light):
+    says = {'carrotMan': {'externalNavigationSource': 'navdy', 'externalNavigationActive': True}, 'longitudinalPlan': {}}
+    snapshot[0] = sent + ahead + way, {
+      'sent': sent, 'valid': dict.fromkeys(names, True), 'alive': dict.fromkeys(names, True), 'received': dict.fromkeys(names, sent - .01),
+      'mono': dict.fromkeys(names, round((sent - .02) * 1e9)),
+      'params': {'TrafficLight': base64.b64encode(json.dumps(light).encode()).decode()} if light else {},
+      'events': {k: base64.b64encode(log.Event.new_message(logMonoTime=round((sent - .02) * 1e9), **{k: v}).to_bytes()).decode() for k, v in says.items()}}
+    now[0] = snapshot[0][0] + .01
+    live.sm.update()
+    return live._navigation_signal(live.sm['carrotMan'], None, False, now[0])
+  monkeypatch.setattr(hud, 'read_snapshot', lambda: snapshot[0])
+  monkeypatch.setattr(hud, 'clock', p.Clock())
+  monkeypatch.setattr(hud.time, 'monotonic', lambda: now[0] or 5000. + ahead)
+  live = object.__new__(OpenpilotLiveSource)
+  live.sm, live.params_memory, live._nav_signal, live._next_signal_read = hud.RemoteSubMaster(names), hud.DisplayParams('/dev/shm/params'), None, 0.
+  live.params_memory.next_read = live._next_signal_read = -1e9
+  for k, way in enumerate((.03, .005, .08, .01, .04)):
+    signal = comma(5000. + k * .2, way, {'source': 'navdy', 'lamp': 'left', 'remain': 20, 'distance': 40, 'ts': 5000.})
+  assert signal.lamp == 'left' and signal.remaining(now[0]) == 20 and signal.said_at == 5000.
+  assert comma(5001.5, .01, {'source': 'navdy', 'lamp': 'left', 'remain': 20, 'distance': 40, 'ts': 5000.}).remaining(now[0]) == 19
+  assert comma(5001.8, .01, None) is None                                   # it is gone at the comma
+  assert comma(5002., .01, {'source': 'navdy', 'lamp': 'red', 'remain': 9, 'ts': 5002.}).lamp == 'red'
+  assert comma(5005., .01, {'source': 'navdy', 'lamp': 'red', 'remain': 9, 'ts': 5002.}) is None       # nobody has told of it for 3 s
+
+
 @pytest.mark.parametrize('ahead', [0., .4, -.4, 40., -40., 9000., -9000.])
 def test_what_the_navigation_tells_lasts_as_long_as_at_the_comma(monkeypatch, ahead):
   """A comma that has started again while the Jetson went on: its clock is far behind. The next turn is shown all the same, and goes

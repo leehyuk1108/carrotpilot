@@ -1,5 +1,6 @@
 """Where the FFSD cluster's camera stands (ClusterHudDisplayMode 5): behind our car on the way, over it at a stop, further away
-the faster we drive and the wider the road is. Plain calculation: no raylib, nothing of the panel.
+the faster we drive and the wider the road is, back a little for a car that comes before us, and right above our car in R. Plain
+calculation: no raylib, nothing of the panel.
 
 The web's FFSD mode follows the same rules with the same numbers (web/src/features/drive/contents/traverse_live/ffsd_camera.js),
 but that the camera looks at our rear bumper instead of a little ahead of us at speed: under it are the lanes and the arrival.
@@ -7,7 +8,7 @@ but that the camera looks at our rear bumper instead of a little ahead of us at 
 from __future__ import annotations
 
 import math
-from dataclasses import astuple, dataclass, replace
+from dataclasses import dataclass, replace
 
 STOP_KPH, STOP_AFTER_S = 1.0, 1.5
 GO_KPH, GO_AFTER_S, GO_AT_ONCE_KPH = 3.0, 0.4, 8.0
@@ -35,6 +36,15 @@ BEND_MPS = 2.24, 4.47                            # slower than the first it keep
 BEND_STILL_MPS, BEND_STILL_S = 0.3, 0.8          # we stand: straight again
 BEND_S = 0.7
 
+BACK_WITHIN_S, FORTH_WITHIN_S = 1.3, 1.5          # to right above our car when it goes into R, and out of it
+# for a car that is new before us, or comes over from the next lane, and is not seen whole: this much further away, and at a stop as much
+# less from above, at most. It goes there once and stays: nobody wants a camera that never rests.
+ROOM_LN, ROOM_PITCH = 0.35, math.radians(15.0)
+ROOM_AFTER_S, ROOM_WITHIN_S = 0.35, 1.8           # he is not seen whole for this long; then it is there in so long
+ROOM_MORE, ROOM_SPARE = 0.04, 0.10                # of all that: so much too little is let go, and so much is added to what he needs
+ROOM_LESS, ROOM_STAY_S, ROOM_HOME_S = 0.25, 5.0, 3.0      # back only for so much, that has been too much for so long, and slowly
+ROOM_STEPS = 6
+
 
 @dataclass(frozen=True, slots=True)
 class Pose:
@@ -43,10 +53,12 @@ class Pose:
   ln: float
   pitch: float            # radians, as yaw
   yaw: float
+  off: float | None = None      # how far below the middle of its lens our bumper is; None: as cluster_road.lens says
 
 
 def mix(a: Pose, b: Pose, t: float) -> Pose:
-  return Pose(*(p + (q - p) * t for p, q in zip(astuple(a), astuple(b), strict=True)))
+  """Neither with an off of its own."""
+  return Pose(a.ln + (b.ln - a.ln) * t, a.pitch + (b.pitch - a.pitch) * t, a.yaw + (b.yaw - a.yaw) * t)
 
 
 def between(table, x: float) -> float:
@@ -105,6 +117,24 @@ class BendTurn:
     return self.value
 
 
+class Room:
+  """How much of ROOM_LN and ROOM_PITCH there is, 0..1."""
+
+  def __init__(self) -> None:
+    self.at, self.rate = Spring(), SETTLED / ROOM_WITHIN_S
+    self.to = self.short = self.idle = 0.0
+
+  def step(self, want: float, dt: float, moves: bool = False) -> None:
+    """want: what they need; moves: the camera is just setting out anyway, and takes this along."""
+    self.short = self.short + dt if want > self.to + ROOM_MORE else 0.0
+    self.idle = self.idle + dt if want < self.to - ROOM_LESS or want <= 0.0 < self.to else 0.0
+    if moves or self.short >= ROOM_AFTER_S or self.idle >= ROOM_STAY_S:
+      to = min(1.0, want + ROOM_SPARE) if want > 0.0 else 0.0
+      self.rate = SETTLED / (ROOM_WITHIN_S if to > self.to or moves else ROOM_HOME_S)
+      self.to, self.short, self.idle = to, 0.0, 0.0
+    self.at.to(self.to, self.rate, dt)
+
+
 class AutoView:
   """stopped: seen from above. Call update once a frame, then pose."""
 
@@ -124,10 +154,14 @@ class AutoView:
     self.slow: list[float] | None = None      # ln, ln of the width alone, pitch, yaw
     self.further: float | None = None
     self.bend = BendTurn()
+    self.room = Room()
+    self.back: Spring | None = None           # how far it is to right above our car
 
-  def update(self, now: float, kph: float | None, width_m: float | None = None, bend: float = 0.0, see_ln: float = -math.inf, turn: float = 0.0) -> None:
+  def update(self, now: float, kph: float | None, width_m: float | None = None, bend: float = 0.0, see_ln: float = -math.inf, turn: float = 0.0,
+             back: bool = False, room=None) -> None:
     """kph: None while the car does not tell it; width_m: of our side of the road or of all that is known, None: not known;
-    bend: -1 the road or we go left .. 1 right; see_ln: Pose.ln from above that a junction ahead asks for; turn: bend_turn."""
+    bend: -1 the road or we go left .. 1 right; see_ln: Pose.ln from above that a junction ahead asks for; turn: bend_turn;
+    back: the car is in R; room(): how much of the Room those need who come before us, asked when all else is known."""
     dt = 0.0 if self.last is None else now - self.last
     self.last = now
     if not 0.0 <= dt <= RESET_S:                # it was not on the screen: afresh
@@ -137,6 +171,7 @@ class AutoView:
     if kph is not None and math.isfinite(kph):
       self.kph, self.heard = abs(kph), now
     known = self.kph if now - self.heard <= SPEED_STALE_S else None
+    stopped = self.stopped
     if known is not None:
       self._choose(known, dt)
     self._widen(width_m, dt)
@@ -151,6 +186,11 @@ class AutoView:
     if known is not None:
       self.bend.step(turn if math.isfinite(turn) else 0.0, known / 3.6, dt)
     self.top.to(1.0 if self.stopped else 0.0, self.rate, dt)
+    if self.back is None:
+      self.back, self.backing = Spring(float(back)), back
+    self.room.step(room() if room is not None and not back else 0.0, dt, stopped is not None and self.stopped != stopped or back != self.backing)
+    self.backing = back
+    self.back.to(float(back), SETTLED / (BACK_WITHIN_S if back else FORTH_WITHIN_S), dt)
 
   @property
   def wide(self) -> float:
@@ -193,8 +233,25 @@ class AutoView:
     if abs(width_m - self.width) <= WIDTH_SAME_M or self.new_for >= WIDTH_AFTER_S:
       self.width = width_m
 
-  def pose(self, base: Pose, over: Pose, pitches: tuple[float, float] = (0.0, math.radians(89.0))) -> Pose:
-    """base: the design's view from behind; over: the one from above; pitches: from behind no less and no more."""
+  def pose(self, base: Pose, over: Pose, pitches: tuple[float, float] = (0.0, math.radians(89.0)), room: float | None = None) -> Pose:
+    """base: the design's view from behind; over: the one from above; pitches: from behind no less and no more. room: what it will be with
+    this much of the Room, there where it is going to; None: as it is now."""
     ln, wide, pitch, yaw = self.slow if self.slow is not None else self._aims(55.0, 0.0)
     drive = Pose(base.ln + ln, max(pitches[0], min(pitches[1], base.pitch + pitch)), base.yaw + yaw + self.bend.value)
-    return mix(drive, replace(over, ln=over.ln + wide + (self.further or 0.0)), max(0.0, min(1.0, self.top.value)))
+    top = self.top.value if room is None else float(bool(self.stopped))
+    room = max(0.0, min(1.0, self.room.at.value)) if room is None else room
+    drive = replace(drive, ln=drive.ln + ROOM_LN * room)
+    return mix(drive, replace(over, ln=over.ln + wide + (self.further or 0.0) + ROOM_LN * room, pitch=over.pitch - ROOM_PITCH * room), max(0.0, min(1.0, top)))
+
+
+def least(fits) -> float:
+  """The least of the Room, 0..1, with which fits(room) >= 0; all of it, when that is not enough."""
+  if fits(0.0) >= 0.0:
+    return 0.0
+  if fits(1.0) < 0.0:
+    return 1.0
+  lo, hi = 0.0, 1.0
+  for _ in range(ROOM_STEPS):
+    mid = (lo + hi) * 0.5
+    lo, hi = (lo, mid) if fits(mid) >= 0.0 else (mid, hi)
+  return hi

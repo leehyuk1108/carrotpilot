@@ -205,7 +205,7 @@ class RoadDrawMixin:
     return held.update(L3.way_kind(state), self._l2_now())
 
   def _road_signal_rule(self) -> SignalRule:
-    """Who told of the light last: the same for this road and the FFSD cluster's, so that a red one stays red from one to the other."""
+    """Who told of the light last. It goes on when the road begins anew, so that a red one stays red."""
     rule = self.__dict__.get("_road_signal_held")
     if rule is None:
       rule = self.__dict__["_road_signal_held"] = SignalRule()

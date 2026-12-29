@@ -104,6 +104,7 @@ class Vehicle(hud.SnapshotBuilder):
     self.connected = False
     self.map = None
     self.car = None, ''
+    self.memory = None
 
   def junctions(self, wanted):
     """What the road map has ahead, for the road marks alone: the panel must not wait for it, nor fail with it."""
@@ -133,6 +134,18 @@ class Vehicle(hud.SnapshotBuilder):
     """What a GM's front camera says is ahead: see FrontCamera"""
     try:
       return front_camera.read() if onroad and self.connected and self.brand() == 'gm' else None
+    except Exception:  # the panel goes on without it, as with the map
+      return None
+
+  def phone_light(self, onroad):
+    """The traffic light that the phone tells of, as it is in the comma's shared memory: cluster_live reads the same there"""
+    try:
+      if self.memory is None:
+        from openpilot.common.params import Params
+        self.memory = Params('/dev/shm/params')
+      raw = self.memory.get('TrafficLight') if onroad and self.connected else None
+      raw = raw.encode() if isinstance(raw, str) else raw
+      return raw if raw and len(raw) <= 1024 else None
     except Exception:  # the panel goes on without it, as with the map
       return None
 
@@ -174,6 +187,10 @@ class Vehicle(hud.SnapshotBuilder):
     onroad = self.params.get_bool('IsOnroad')
     preview = self.screens.read_preview(self.params, onroad=onroad)
     record['params']['ClusterScreenPreview'] = base64.b64encode(str(preview).encode()).decode()
+    if light := self.phone_light(onroad):
+      record['params']['TrafficLight'] = base64.b64encode(light).decode()
+    else:
+      record['params'].pop('TrafficLight', None)     # they are the same params from one time to the next
     link = jetlinkd()
     marks = hud_marks.wanted(onroad, self.params.get_int('ClusterHudDisplayMode'), self.connected,
                              self.params.get_int('AutoTurnControl'))

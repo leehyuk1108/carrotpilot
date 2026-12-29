@@ -13,6 +13,11 @@ except ModuleNotFoundError:
   from openpilot.selfdrive.carrot.cluster.cluster_models import ClusterUiState
 
 
+def half_degrees(deg: float) -> float:
+  """What the sensor trembles is no new picture."""
+  return round(2.0 * deg) * 0.5
+
+
 class ReverseDrawMixin:
   def _draw_reverse(self, state: ClusterUiState, view: RV.ReverseView, layout: L3.Layout3View) -> None:
     self._l3_speed(state, layout)
@@ -22,18 +27,47 @@ class ReverseDrawMixin:
     car = RV.top_car(state)
     self._l3_radial(RV.CAR_CX, RV.GROUND_CY, RV.GROUND_RX, RV.GROUND_RY, RV.GROUND_STOPS, 0.0, 360.0, a, 56)
     if view.steer_deg is not None:
-      for strip in RV.guide_strips(round(2.0 * view.steer_deg) * 0.5, car, a):
+      for strip in RV.guide_strips(half_degrees(view.steer_deg), car, a):
         self._l2_strip(*strip)
-      self._rv_wheel(view.steer_deg, a)
-    for x, start, on in ((-RV.SIDE_X, 90.0, layout.bsd_left), (RV.SIDE_X, -90.0, layout.bsd_right)):
-      if on > 0.0:   # the half circle away from the car
-        self._l3_radial(RV.CAR_CX + x, RV.SIDE_CY, RV.SIDE_RX, RV.SIDE_RY, RV.SIDE_STOPS, start, start + 180.0, a * on, 24)
+    self._rv_sides(layout, a)
     self._rv_car(car, a)
     if view.rear is not None:
-      self._rv_sensors(view, a * view.rear_alpha)
+      for strip in RV.sensor_strips(view.zones, a * view.rear_alpha):
+        self._l2_strip(*strip)
+    self._rv_words(state, view)
+
+  def _rv_words(self, state: ClusterUiState, view: RV.ReverseView, x: float = 0.0, y: float = 0.0) -> None:
+    """What stands around the car; the steering wheel so far to the right of its place, the gear and the warnings so far below theirs."""
+    a = view.alpha
+    if view.rear is not None:
+      self._rv_distance(view.rear, a * view.rear_alpha)
+    if view.steer_deg is not None:
+      self._rv_moved(x, 0.0, lambda: self._rv_wheel(view.steer_deg, a))
+    self._rv_moved(0.0, y, lambda: self._rv_left(state, a))
+
+  def _rv_left(self, state: ClusterUiState, a: float) -> None:
     self._rv_gear(RV.gear_slot(state), a)
     for i, text in enumerate(RV.warnings(state)):
       self._rv_warning(text, RV.WARN_CY + i * RV.WARN_STEP, a)
+
+  def _rv_moved(self, x: float, y: float, draw) -> None:
+    """Draws it this much to the right and down; _l3_marquee, which cuts its text off itself, has to know of it."""
+    if x == 0.0 == y:
+      draw()
+      return
+    self.__dict__["_l3_moved"] = x, y
+    rl.rl_push_matrix()
+    rl.rl_translatef(x, y, 0.0)
+    try:
+      draw()
+    finally:
+      rl.rl_pop_matrix()
+      self.__dict__["_l3_moved"] = 0.0, 0.0
+
+  def _rv_sides(self, layout: L3.Layout3View, a: float) -> None:
+    for x, start, on in ((-RV.SIDE_X, 90.0, layout.bsd_left), (RV.SIDE_X, -90.0, layout.bsd_right)):
+      if on > 0.0:   # the half circle away from the car
+        self._l3_radial(RV.CAR_CX + x, RV.SIDE_CY, RV.SIDE_RX, RV.SIDE_RY, RV.SIDE_STOPS, start, start + 180.0, a * on, 24)
 
   def _rv_picture(self, name: str):
     """A picture drawn at half its size or less: with mipmaps, so its fine lines do not sparkle."""
@@ -56,13 +90,11 @@ class ReverseDrawMixin:
                         rl.Rectangle(RV.CAR_CX - w * 0.5, RV.CAR_TOP, w, RV.CAR_LEN), rl.Vector2(0.0, 0.0), 0.0,
                         rl.Color(*L3.with_alpha(RV.CAR_TINT, a)))
 
-  def _rv_sensors(self, view: RV.ReverseView, a: float) -> None:
-    for strip in RV.sensor_strips(view.zones, a):
-      self._l2_strip(*strip)
-    text = RV.distance_text(view.rear, bool(getattr(self, "is_metric", True)))
+  def _rv_distance(self, rear, a: float) -> None:
+    text = RV.distance_text(rear, bool(getattr(self, "is_metric", True)))
     if text is None:
       return
-    color = L3.with_alpha(RV.distance_color(view.rear), a)
+    color = L3.with_alpha(RV.distance_color(rear), a)
     value_w = self._l3_measure(text[0], RV.VALUE_SIZE, "semibold_num", -0.02)[0]
     unit_w = self._l3_measure(text[1], RV.UNIT_SIZE, "medium")[0]
     x = RV.CAR_CX - (value_w + RV.UNIT_GAP + unit_w) * 0.5

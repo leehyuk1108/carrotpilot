@@ -17,14 +17,12 @@ import numpy as np
 try:
   import cluster_layout2 as L2
   import cluster_roadmarks as M
-  from cluster_ffsd_camera import Spring
   from cluster_ffsd_world import AHEAD_S, KEEP_S, ModelTold, Motion, settle
   from cluster_lanes import LaneLight
   from cluster_road import clip, steady
 except ModuleNotFoundError:
   from openpilot.selfdrive.carrot.cluster import cluster_layout2 as L2
   from openpilot.selfdrive.carrot.cluster import cluster_roadmarks as M
-  from openpilot.selfdrive.carrot.cluster.cluster_ffsd_camera import Spring
   from openpilot.selfdrive.carrot.cluster.cluster_ffsd_world import AHEAD_S, KEEP_S, ModelTold, Motion, settle
   from openpilot.selfdrive.carrot.cluster.cluster_lanes import LaneLight
   from openpilot.selfdrive.carrot.cluster.cluster_road import clip, steady
@@ -559,15 +557,13 @@ class Changing:
 
 # --- all of it, frame by frame ---------------------------------------------------------------------------------------
 class Ground:
-  def __init__(self, rule: M.SignalRule | None = None) -> None:
+  def __init__(self) -> None:
     self.uid = 0
-    self.rule = rule or M.SignalRule()       # of the traffic light: it goes on when all else begins anew
     self._forget()
 
   def _forget(self) -> None:
     self.lane = 0, 0                         # which one ours is, 1 the leftmost, and how many there are; 0: not known
     self.lit = LaneLight()
-    self.signal = Light(self.rule)
     self.route = Route()
     self.message: M.RoadMarksInput | None = None
     self.heard: M.RoadMarksInput | None = None
@@ -1286,26 +1282,6 @@ class Ground:
           ahead.append(x)
     return min(ahead, default=None)
 
-  def stop_line(self) -> tuple[float, float] | None:
-    """(x, y) of the nearest stop line across our way."""
-    best, paint = None, self.paint
-    for i, kind in enumerate(paint.kinds):
-      if kind != "stopLine" or paint.told[i] <= 0.0:
-        continue
-      p = self.now.seen(paint.rings[i] + paint.off[i])
-      x = float(p[:, 0].mean())
-      middle = float(self.route.beside(max(BUMPER_M, x)))
-      if M.SIGNAL_PASSED_M - 1.0 < x < M.SIGNAL_FAR_M and p[:, 1].min() < middle + 0.8 and p[:, 1].max() > middle - 0.8 and (best is None or x < best[0]):
-        best = x, min(max(middle, float(p[:, 1].min())), float(p[:, 1].max()))
-    return best
-
-  def light(self, state, now: float, dt: float) -> M.SignalView | None:
-    """The traffic light, with a message or without: the planner and the navigation tell of it."""
-    navigation, metres = M.navigation_light(state, now)
-    way = state.model_path
-    return self.signal.update(now, dt, self.motion.speed, M.plan_light(state), navigation, self.stop_line(), way[-1].forward_m + M.BUMPER_M if way else None,
-                              metres, self.route.beside)
-
 
 @dataclass(slots=True)
 class Sample:
@@ -1326,53 +1302,6 @@ class Sample:
     """The places off to the right of these, ... x 2, and how much is seen of them: inside a bend that is tighter there is nothing."""
     k = clip((1.0 - self.bend * off - 0.05) / 0.25, 0.0, 1.0)
     return self.p + self.n * off[..., None], k * k * (3.0 - 2.0 * k) * self.clear
-
-
-class Light(M.Signal):
-  """Where the traffic light stands, without a jerk: what stands on the road comes nearer as we drive, and one word of where it is
-  goes over to the next."""
-
-  def __init__(self, rule: M.SignalRule | None = None) -> None:
-    super().__init__(rule)
-    self.ahead: Glide | None = None
-    self.aside = Spring()
-
-  def update(self, now: float, dt: float, speed: float, plan, navigation, line, stop, told_m, side) -> M.SignalView | None:
-    lamp = self.rule.lamp(plan[0], plan[1], navigation, now, plan[2])
-    if lamp is None or lamp != self.passed:
-      self.passed = None
-    place = line[0] if line else stop if plan[0] == 1 and stop is not None else told_m
-    way = speed * dt
-    if self.alpha <= 0.0 or self.ahead is None:
-      self.ahead, self.fixed = Glide(M.SIGNAL_M if place is None else place), line is not None
-    elif lamp is not None and (line is not None or not self.fixed):
-      if place is None:
-        place = M.SIGNAL_M
-        way = 0.0
-      self.fixed = line is not None
-      self.ahead.to(place, 2.5, dt, -way)
-    elif self.fixed:
-      self.ahead.to(self.ahead.told - way, 2.5, dt, -way)
-    else:
-      self.ahead.to(self.ahead.told, 2.5, dt)
-    self.forward = self.ahead.value
-    if self.fixed and self.forward < M.SIGNAL_PASSED_M and lamp is not None:
-      self.passed = lamp
-    if self.passed is not None:
-      lamp = None
-    self.alpha = L2.approach(self.alpha, 0.0 if lamp is None else 1.0, dt, FADE_S)
-    if lamp is not None:
-      for i in range(3):
-        self.lamps[i] = L2.approach(self.lamps[i], float(i == lamp), dt, FADE_S)
-    if self.alpha <= 0.0:
-      self.lamps, self.fixed, self.ahead = [0.0, 0.0, 0.0], False, None
-      return None
-    at = _within(self.forward, M.SIGNAL_NEAR_M, M.SIGNAL_FAR_M, 6.0)
-    want = line[1] if line else float(side(at))
-    if self.alpha < 0.1:
-      self.aside = Spring(want)
-    self.lateral = self.aside.to(want, 3.0, dt)
-    return M.SignalView(at, self.lateral, self.alpha, (self.lamps[0], self.lamps[1], self.lamps[2]), self.rule.seconds(lamp, navigation))
 
 
 # --- small things ----------------------------------------------------------------------------------------------------

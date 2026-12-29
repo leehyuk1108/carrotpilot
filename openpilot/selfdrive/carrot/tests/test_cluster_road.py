@@ -13,7 +13,6 @@ import pytest
 CARROT_DIR = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(CARROT_DIR / "cluster"), str(CARROT_DIR / "cluster/tests"), str(Path(__file__).resolve().parent)]
 
-import cluster_ffsd_scene as SC
 import cluster_layout3 as L3
 import cluster_road as R
 import cluster_roadmarks as M
@@ -823,7 +822,7 @@ def test_an_older_green_is_not_believed_after_a_red():
 
 # --- who told of it last ----------------------------------------------------------------------------------------------
 class Comma:
-  """What the panel reads of a light, message by message, each with the time that the comma made it, and both roads that show it.
+  """What the panel reads of a light, message by message, each with the time that the comma made it, and the road that shows it.
   ahead: this computer's clock less the comma's, on a Jetson."""
 
   def __init__(self, source="network", ahead=None):
@@ -835,7 +834,7 @@ class Comma:
       sm.generations, sm.ahead = {}, ahead
     self.live._nav_signal, self.live._nav_signal_source, self.live._next_signal_read, self.live.params_memory = None, "", 0.0, {}
     self.live.road_marks_mode = True
-    self.navi_live, self.roads = None, (M.RoadMarksView(), SC.Scene())
+    self.navi_live, self.road = None, M.RoadMarksView()
 
   def say(self, name, data, t):
     """t: by this computer's clock"""
@@ -858,17 +857,16 @@ class Comma:
       self.live.params_memory["TrafficLight"] = json.dumps(record)
 
   def see(self, now, dt=0.05):
-    """What both roads show then: (the lamp, the seconds left) or None"""
+    """What the road shows then: (the lamp, the seconds left) or None"""
     source = "navdy" if self.source == "navdy" else "network"
     self.live.sm["carrotMan"] = SimpleNamespace(externalNavigationSource=source, externalNavigationActive=True)
     self.live.sm.recv_time["carrotMan"], self.live.sm.alive["carrotMan"] = now, True
     navi = self.live.sm.get("carrotNavi")
     signal = self.live._navigation_signal(self.live.sm["carrotMan"], navi, navi is not None, now)
     state = self.live._with_road_marks(replace(road(), nav_signal=signal, navi_live=self.navi_live))
-    self.roads[0].update(state, now)
-    self.roads[1].update(state, now)
-    lights = self.roads[0].light(state, state.model_path, now, dt), self.roads[1].light
-    return [light and (("red", None, "green")[light.lamps.index(max(light.lamps))], light.seconds) for light in lights]
+    self.road.update(state, now)
+    light = self.road.light(state, state.model_path, now, dt)
+    return light and (("red", None, "green")[light.lamps.index(max(light.lamps))], light.seconds)
 
   def go(self, start, end, plan=None):
     """Frames, 20 a second, and before each of them a plan, if there is one."""
@@ -893,7 +891,7 @@ def test_who_told_of_it_last_does_not_depend_on_when_it_is_drawn(ahead, seen_bef
     comma.see(now + 0.5)
   comma.tell(now + 0.53, "red", 15, 50)                                   # and then the navigation tells of a red one, before the next frame
   comma.see(now + 0.55)
-  assert comma.go(now + 0.55, now + 1.2, (2, 2)) == [("red", 15)] * 2
+  assert comma.go(now + 0.55, now + 1.2, (2, 2)) == ("red", 15)
 
 
 @BOTH
@@ -903,9 +901,9 @@ def test_a_plan_that_is_drawn_again_does_not_tell_of_a_red_one_again(ahead):
   comma.plan(now, 1, 1)
   comma.go(now, now + 0.25)
   comma.tell(now + 0.25, "green", 15, 50)
-  assert comma.go(now + 0.25, now + 0.45)[0][0] == "red"                  # as long as the plan stops for it
+  assert comma.go(now + 0.25, now + 0.45)[0] == "red"                  # as long as the plan stops for it
   comma.live.sm.alive["longitudinalPlan"] = False
-  assert comma.go(now + 0.45, now + 1.2) == [("green", 15)] * 2
+  assert comma.go(now + 0.45, now + 1.2) == ("green", 15)
 
 
 @pytest.mark.parametrize("source", ["network", "navdy", "legacy"])
@@ -917,10 +915,10 @@ def test_the_colour_and_the_distance_are_those_of_one_light(source):
     comma.tell(now + 1.0, lamp, 16, metres)
     return comma.go(now + 1.0, now + 1.8, plan)
   for others in (None, 50, 400):
-    assert shown((2, 2), 400, others) == [("green", 0)] * 2               # so far away it is not the light before us, whatever else is told
-    assert shown((2, 2), 50, others) == [("red", 16)] * 2
-    assert shown((1, 1), 150, others) == [("red", 16)] * 2 and shown((1, 1), 151, others) == [("red", 0)] * 2
-    assert shown((2, 0), 400, others, "green") == [None] * 2 and shown((2, 0), 50, others, "green") == [("green", 16)] * 2
+    assert shown((2, 2), 400, others) == ("green", 0)               # so far away it is not the light before us, whatever else is told
+    assert shown((2, 2), 50, others) == ("red", 16)
+    assert shown((1, 1), 150, others) == ("red", 16) and shown((1, 1), 151, others) == ("red", 0)
+    assert shown((2, 0), 400, others, "green") is None and shown((2, 0), 50, others, "green") == ("green", 16)
 
 
 def test_one_far_away_does_not_make_the_next_one_old():
@@ -931,13 +929,13 @@ def test_one_far_away_does_not_make_the_next_one_old():
     comma.tell(now + 1.0, "red", 15, 155)
     comma.go(now + 0.5, now + 3.0, green)
     comma.tell(now + 3.0, "red", 15, 135)
-    assert comma.go(now + 3.0, now + 3.4, green) == [("red", 15)] * 2
-    assert comma.go(now + 3.4, now + 3.95, green) == [("red", 15)] * 2
+    assert comma.go(now + 3.0, now + 3.4, green) == ("red", 15)
+    assert comma.go(now + 3.4, now + 3.95, green) == ("red", 15)
     comma.tell(now + 3.95, "red", 14, 125)
-    assert comma.go(now + 3.95, now + 4.75, green) == [("red", 14)] * 2
+    assert comma.go(now + 3.95, now + 4.75, green) == ("red", 14)
     # told again within the same second it does not start to count anew
     comma.tell(now + 4.75, "red", 14, 117)
-    assert comma.go(now + 4.75, now + 5.2, green) == [("red", 13)] * 2
+    assert comma.go(now + 4.75, now + 5.2, green) == ("red", 13)
 
 
 def test_seconds_that_do_not_go_by_do_not_begin_anew():
@@ -948,7 +946,7 @@ def test_seconds_that_do_not_go_by_do_not_begin_anew():
     for k in range(4):                                                     # the car comes nearer, but it always says 15
       comma.tell(now + 0.5 + k * 0.85, "red", 15, 145 - 10 * k)
       for j in range(17):
-        left.append(comma.go(now + 0.5 + k * 0.85 + j * 0.05, now + 0.55 + k * 0.85 + j * 0.05, green)[0][1])
+        left.append(comma.go(now + 0.5 + k * 0.85 + j * 0.05, now + 0.55 + k * 0.85 + j * 0.05, green)[1])
     left = left[left.index(15):]                                           # (it is read ten times a second)
     assert left == sorted(left, reverse=True) and left[-1] == 12
 
@@ -961,7 +959,7 @@ def test_what_the_comma_says_again_is_no_newer():
     comma.go(now + 0.5, now + 1.0, (1, 1))
     comma.go(now + 1.0, now + 1.2, (2, 2))
     comma.tell(now + 0.5, "red", 15, 50, sent=now + 1.2)
-    assert comma.go(now + 1.2, now + 2.0, (2, 2)) == [("green", 0)] * 2
+    assert comma.go(now + 1.2, now + 2.0, (2, 2)) == ("green", 0)
 
 
 @BOTH
@@ -970,8 +968,8 @@ def test_a_colour_without_its_seconds_is_one_too(ahead):
   comma.go(now, now + 1.0, (2, 2))
   for k in range(6):                                                      # for as long as it is told, not only for the first word's 2.5 s
     comma.tell(now + 1.0 + k, "red", 0, 50)
-    assert comma.go(now + 1.0 + k, now + 2.0 + k, (2, 2)) == [("red", 0)] * 2
-  assert comma.go(now + 7.0, now + 9.0, (2, 2)) == [("green", 0)] * 2
+    assert comma.go(now + 1.0 + k, now + 2.0 + k, (2, 2)) == ("red", 0)
+  assert comma.go(now + 7.0, now + 9.0, (2, 2)) == ("green", 0)
 
 
 # --- which lane ------------------------------------------------------------------------------------------------------

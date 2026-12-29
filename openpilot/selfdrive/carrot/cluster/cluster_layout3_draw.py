@@ -236,6 +236,10 @@ class Layout3DrawMixin:
     """Whether another road than layout 2's is drawn (cluster_ffsd_draw), which then needs not be worked out."""
     return False
 
+  def _ffsd_light_above(self) -> float:
+    """How much of a traffic light hangs at the top centre there."""
+    return 0.0
+
   def _draw_layout3(self, state: ClusterUiState) -> None:
     anim = self.__dict__.get("_l3_anim")
     if anim is None:
@@ -245,7 +249,7 @@ class Layout3DrawMixin:
     reverse = self.__dict__.get("_rv_anim")
     if reverse is None:
       reverse = self.__dict__["_rv_anim"] = RV.ReverseAnimator()
-    self._rv_view = reverse.update(state, now)
+    self._rv_view = reverse.update(state, now, RV.MOVE_S if self._ffsd_drives(now) else RV.REVERSE_S)
     sport = self.__dict__.get("_sp_anim")
     if sport is None:
       sport = self.__dict__["_sp_anim"] = SP.SportAnimator(SP.Bests(SP.bests_path()))
@@ -291,6 +295,9 @@ class Layout3DrawMixin:
     for name, key in (("reverse", "_rv_view"), ("sport", "_sp_view")):   # reversing goes first
       screen = self.__dict__.get(key)
       if screen is not None and screen.progress > 0.0:
+        if name == "reverse" and self._ffsd_drives(self._l2_now()):
+          self._ffsd_reverse_steps(state, view, screen)
+          return
         self._l3_screen_steps(state, view, name, screen)
         return
     self._l3_steps(L3_STEPS, state, view)
@@ -807,7 +814,8 @@ class Layout3DrawMixin:
     alpha = view.shift_alpha * (1.0 - (scene.alert_opacity if scene.alert is not None and getattr(self, "ar_mode", False) else 0.0))
     if view.shift <= 0 or alpha <= 0.0:
       return
-    blocks = L3.shift_blocks(L3.shift_cy(*self._l3_turn_room(view)))
+    turn, tab, beside = self._l3_turn_room(view)
+    blocks = L3.shift_blocks(L3.shift_cy(turn, tab, max(beside, self._ffsd_light_above())))
     for color, (x, y, w, h) in zip(L3.shift_colors(view.shift, view.t), blocks, strict=True):
       self._l2_rounded(x, _oy(y), w, h, L3.SHIFT_R, fill=L3.with_alpha(color or L3.SHIFT_SLOT, alpha))
 
@@ -834,40 +842,48 @@ class Layout3DrawMixin:
 
   def _l3_nav_signal(self, state: ClusterUiState, view: L3.Layout3View) -> None:
     """Timed navigation signal. Recheck the deadline on draw, even if the last input frame is reused."""
+    if self._ffsd_drives(view.t):
+      self._ffsd_nav_light(state, view)
+      return
     signal = state.nav_signal
     if signal is None:
       return
     seconds = signal.remaining(view.t)
-    slot = L3.SIGNAL_SLOT.get(signal.lamp)
-    if not seconds or slot is None:
+    if not seconds or signal.lamp not in L3.SIGNAL_SLOT:
       return
+    self._l3_signal_pill(signal.lamp, seconds, L3.SIGNAL_X, _oy(L3.SIGNAL_CY) - L3.TARGET_SIGNAL_UP * L3.smoothstep(view.target_progress) *
+                         (1.0 - self._window_there("left")))
 
-    x, h = L3.SIGNAL_X, L3.SIGNAL_H
-    cy = _oy(L3.SIGNAL_CY) - L3.TARGET_SIGNAL_UP * L3.smoothstep(view.target_progress) * (1.0 - self._window_there("left"))
-    self._l2_pill(x, cy - h * 0.5, L3.SIGNAL_W, h, fill=L3.CARD_FILL, line=L3.CARD_LINE, line_width=1.5)
-    color = L3.SIGNAL_RED if slot == 0 else L3.SIGNAL_GREEN
+  def _l3_signal_pill(self, lamp: str, seconds: int | None, x: float, cy: float, a: float = 1.0) -> None:
+    """x: its left; seconds: None, when nobody knows them: it is only as long as its lamps then."""
+    slot, h = L3.SIGNAL_SLOT[lamp], L3.SIGNAL_H
+    self._l2_pill(x, cy - h * 0.5, L3.SIGNAL_W if seconds is not None else L3.SIGNAL_LAMPS_W, h, fill=L3.with_alpha(L3.CARD_FILL, a),
+                  line=L3.with_alpha(L3.CARD_LINE, a), line_width=1.5)
+    color = L3.with_alpha(L3.SIGNAL_RED if slot == 0 else L3.SIGNAL_GREEN, a)
     for i in range(3):
       cx = x + h * 0.5 + i * L3.SIGNAL_STEP
       if i != slot:
-        rl.draw_circle_v(rl.Vector2(cx, cy), L3.SIGNAL_R, rl.Color(*L3.SIGNAL_UNLIT))
+        rl.draw_circle_v(rl.Vector2(cx, cy), L3.SIGNAL_R, rl.Color(*L3.with_alpha(L3.SIGNAL_UNLIT, a)))
         continue
       self._l2_ellipse_gradient(cx, cy, 32.0, 32.0, L3.with_alpha(color, 0.55), L3.with_alpha(color, 0.0), 24)
       if slot == 1:
         # The turn pictograms have asymmetric bounds inside their 100 px view box.
-        offset = 5.0 if signal.lamp == "left" else -5.0 if signal.lamp == "right" else 2.0
-        self._l2_turn_arrow(signal.lamp, cx + offset, cy - 1.5, 0.43, color)
+        offset = 5.0 if lamp == "left" else -5.0 if lamp == "right" else 2.0
+        self._l2_turn_arrow(lamp, cx + offset, cy - 1.5, 0.43, color)
       else:
         rl.draw_circle_v(rl.Vector2(cx, cy), L3.SIGNAL_R, rl.Color(*color))
 
-    self._l2_rect(x + 158.0, cy - 16.0, 1.5, 32.0, L3.STATUS_DIVIDER)
+    if seconds is None:
+      return
+    self._l2_rect(x + 158.0, cy - 16.0, 1.5, 32.0, L3.with_alpha(L3.STATUS_DIVIDER, a))
     # Keep the timer centred as a group. Reserve space for a third digit without resizing the housing.
     value = str(seconds)
     size = 39.0 if seconds < 100 else 30.0
     width = self._l3_measure(value, size, "semibold_num")[0]
     tx = x + 198.0 - (width + 14.0) * 0.5
     baseline = cy + size * 0.35
-    self._l3_text_baseline(value, tx, baseline, size, L3.WHITE, "semibold_num")
-    self._l3_text_baseline("s", tx + width + 3.0, baseline, 21.0, L3.TEXT_MUTED, "medium")
+    self._l3_text_baseline(value, tx, baseline, size, L3.with_alpha(L3.WHITE, a), "semibold_num")
+    self._l3_text_baseline("s", tx + width + 3.0, baseline, 21.0, L3.with_alpha(L3.TEXT_MUTED, a), "medium")
 
   def _l3_speed(self, state: ClusterUiState, view: L3.Layout3View) -> None:
     self._l3_speed_at(state, view, L3.LEFT_CX, _oy(L3.SPEED_CY), 156.0, 1.0)
@@ -899,12 +915,15 @@ class Layout3DrawMixin:
                   "medium", anchor="left")
 
   def _l3_left(self, state: ClusterUiState, view: L3.Layout3View) -> None:
+    self._l3_speed(state, view)
+    self._l3_cruise(state, view)
+
+  def _l3_cruise(self, state: ClusterUiState, view: L3.Layout3View) -> None:
+    """All that is around the speed."""
     metric = bool(getattr(self, "is_metric", True))
     speed = L3.display_speed(state, metric)
     sign = L3.safety_sign(state, metric)
     over = L3.overspeed(state, metric)
-    self._l3_speed(state, view)
-
     on = L3.cruise_on(state)
     cruise = L3.to_display(state.cruise_kph, metric)
     self._l3_text(str(cruise) if cruise is not None else "--", L3.LEFT_CX, _oy(L3.CRUISE_CY), 52.0,
@@ -1248,22 +1267,23 @@ class Layout3DrawMixin:
       self._l3_text(text, x, cy, size, color, weight, anchor="center" if align == "center" else "left")
       return
     sx, sy = self._l3_scale
+    mx, my = self.__dict__.get("_l3_moved", (0.0, 0.0))
     line_h, fade = size * 1.3, box_w * 0.07             # the design's 7% fade at both ends of a scrolling line
     if fade_color is None:
       ends = [fade * i / L3.MARQUEE_FADES for i in range(L3.MARQUEE_FADES + 1)]
-      cuts = [round((left + d) * sx) for d in (*ends, *(box_w - d for d in reversed(ends)))]
+      cuts = [round((left + mx + d) * sx) for d in (*ends, *(box_w - d for d in reversed(ends)))]
       for i, (x0, x1) in enumerate(zip(cuts, cuts[1:], strict=False)):
         if x1 <= x0:
           continue
         strong = min(1.0, (min(i, len(cuts) - 2 - i) + 0.5) / L3.MARQUEE_FADES)
-        rl.begin_scissor_mode(x0, int(round((cy - line_h * 0.5) * sy)), x1 - x0, int(round(line_h * sy)))
+        rl.begin_scissor_mode(x0, int(round((cy + my - line_h * 0.5) * sy)), x1 - x0, int(round(line_h * sy)))
         try:
           for start in (left + offset, left + offset + width + L3.MARQUEE_GAP):
             self._l3_text(text, start, cy, size, L3.with_alpha(color, strong), weight, anchor="left")
         finally:
           rl.end_scissor_mode()
       return
-    rl.begin_scissor_mode(int(round(left * sx)), int(round((cy - line_h * 0.5) * sy)),
+    rl.begin_scissor_mode(int(round((left + mx) * sx)), int(round((cy + my - line_h * 0.5) * sy)),
                           int(round(box_w * sx)), int(round(line_h * sy)))
     try:
       self._l3_text(text, left + offset, cy, size, color, weight, anchor="left")

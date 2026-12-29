@@ -14,14 +14,14 @@ import numpy as np
 try:
   import cluster_road as R
   from cluster_ffsd_camera import Spring
-  from cluster_ffsd_cars import Seen, Traffic, ahead_of_us
+  from cluster_ffsd_cars import Before, Seen, Traffic, ahead_of_us
   from cluster_ffsd_road import BUMPER_M, OPEN_SOFT_M, Glide, Ground, Route
   from cluster_ffsd_world import Motion, told_of
   from cluster_roadmarks import STRANDS, courses, joined, with_corners
 except ModuleNotFoundError:
   from openpilot.selfdrive.carrot.cluster import cluster_road as R
   from openpilot.selfdrive.carrot.cluster.cluster_ffsd_camera import Spring
-  from openpilot.selfdrive.carrot.cluster.cluster_ffsd_cars import Seen, Traffic, ahead_of_us
+  from openpilot.selfdrive.carrot.cluster.cluster_ffsd_cars import Before, Seen, Traffic, ahead_of_us
   from openpilot.selfdrive.carrot.cluster.cluster_ffsd_road import BUMPER_M, OPEN_SOFT_M, Glide, Ground, Route
   from openpilot.selfdrive.carrot.cluster.cluster_ffsd_world import Motion, told_of
   from openpilot.selfdrive.carrot.cluster.cluster_roadmarks import STRANDS, courses, joined, with_corners
@@ -47,10 +47,10 @@ SWAY_S, SWAY_MAX, SWAY_RATE = 0.07, math.radians(3.0), 3.0         # the camera 
 class Scene:
   """Everything on the road at the moment that is shown."""
 
-  def __init__(self, rule=None) -> None:
-    """rule: of the traffic light (cluster_roadmarks.SignalRule), from another road that was drawn till now"""
-    self.motion, self.ground, self.traffic = Motion(), Ground(rule), Traffic()
+  def __init__(self) -> None:
+    self.motion, self.ground, self.traffic = Motion(), Ground(), Traffic()
     self.cars: list[Seen] = []
+    self.comers, self.before = Before(), []        # and who of them is to be seen whole
     self.end: Glide | None = None
     self.led = -1, 0.0                   # by whom, and where he was
     self.way = 0.0                       # how much of our way is seen
@@ -62,9 +62,9 @@ class Scene:
     self.dt = dt = self.motion.step(now, told)
     self.ground.update(state, self.motion, told, dt, now)
     self.cars = self.traffic.update(state, told, self.motion, self.ground, dt)
+    self.before = self.comers.update(self.cars, self.ground, self.motion.t, dt, self.motion.speed, self.motion.turn)
     self._route_end(dt)
     self.sway.to(max(-SWAY_MAX, min(SWAY_MAX, self.motion.turn * SWAY_S)), SWAY_RATE, dt)
-    self.light = self.ground.light(state, now, dt)
 
   def _route_end(self, dt: float) -> None:
     """How far from our bumper the way that we are going to drive is drawn: as far as the model knows it, or to the car ahead."""

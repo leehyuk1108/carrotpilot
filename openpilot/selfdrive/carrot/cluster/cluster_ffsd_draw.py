@@ -6,6 +6,7 @@ A mixin of the renderer beside cluster_road_draw, which draws the road for eithe
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 
 import numpy as np
 import pyray as rl
@@ -15,18 +16,24 @@ try:
   import cluster_layout2 as L2
   import cluster_layout3 as L3
   import cluster_ffsd_scene as SC
+  import cluster_reverse as RV
   import cluster_road as R
-  from cluster_ffsd_camera import AutoView, Pose, bend_turn, mix
+  from cluster_ffsd_camera import AutoView, Pose, bend_turn, least, mix
   from cluster_ffsd_road import BUMPER_M
+  from cluster_ffsd_signal import CY as LIGHT_CY, NavLight
+  from cluster_reverse_draw import half_degrees
   from cluster_road_draw import CLAY_LENGTH_M, ClayModels, draw_deep, upload
 except ModuleNotFoundError:
   from openpilot.selfdrive.carrot.cluster import cluster_ffsd_ego as EGO
   from openpilot.selfdrive.carrot.cluster import cluster_layout2 as L2
   from openpilot.selfdrive.carrot.cluster import cluster_layout3 as L3
   from openpilot.selfdrive.carrot.cluster import cluster_ffsd_scene as SC
+  from openpilot.selfdrive.carrot.cluster import cluster_reverse as RV
   from openpilot.selfdrive.carrot.cluster import cluster_road as R
-  from openpilot.selfdrive.carrot.cluster.cluster_ffsd_camera import AutoView, Pose, bend_turn, mix
+  from openpilot.selfdrive.carrot.cluster.cluster_ffsd_camera import AutoView, Pose, bend_turn, least, mix
   from openpilot.selfdrive.carrot.cluster.cluster_ffsd_road import BUMPER_M
+  from openpilot.selfdrive.carrot.cluster.cluster_ffsd_signal import CY as LIGHT_CY, NavLight
+  from openpilot.selfdrive.carrot.cluster.cluster_reverse_draw import half_degrees
   from openpilot.selfdrive.carrot.cluster.cluster_road_draw import CLAY_LENGTH_M, ClayModels, draw_deep, upload
 
 # where our rear bumper and the horizon are on the panel: without navigation, and with its arrows of the lanes at the top and its
@@ -36,7 +43,14 @@ HORIZON_UP, HORIZON_DOWN = (16.0, 2.0), 14.0       # what the speed makes of tha
 # at a stop: from high up, some 18 m of the road ahead of our car on the panel
 OVER = Pose(0.14, math.radians(50.0), 0.0)
 OVER_NAV = Pose(0.22, math.radians(47.0), 0.0)
-TURN_DARK_Y = 98.0, 138.0      # _ffsd_behind_turn
+# in R: from right above our car, as big as on the other modes' screen for it (cluster_reverse)
+TOP = Pose(0.36, math.radians(101.0), 0.0, math.radians(15.0))
+TOP_LINES = 0.42               # what is left of the road's lines there
+TOP_GLOW_RX = 330.0            # the light on the ground must not reach the field's sides
+SENSOR_UP_M = 0.55             # the sensors are in the bumper
+FIELD_SIDE_X = R.LEFT - 4.0, R.RIGHT + 4.0       # what is beside the field goes out alone there
+TURN_DARK_Y, LANES_DARK_Y = (98.0, 138.0), (58.0, 86.0)      # _ffsd_behind_turn: the road, and then what stands on it
+WHOLE_TOP_Y, WHOLE_TOP_LANES_Y, WHOLE_SIDE = 12.0, 88.0, 32.0  # a car that is to be seen whole is below that, and so far from the field's sides
 FIELD_EDGE = 4.0               # what the soft edges of lines need beside the field
 FIELD_FADE = 56.0              # over so many pixels at its sides everything on the road goes over into the dark beside it
 CROSS_M, CROSS_Y = 60.0, (70.0, 128.0)       # the middle of a junction that is nearer than that is no higher on the panel then, if that will do
@@ -60,6 +74,23 @@ def field_sides() -> list[tuple]:
 
 
 FIELD_SIDES = field_sides()
+
+
+def body(car: SC.Seen, look: R.Look) -> tuple[float, float, float, float]:
+  """His scale, half his width, his length and his height as he is drawn."""
+  kind = max(car.kinds, key=lambda item: item[1])[0]
+  scale = KIND_SCALE.get(kind, look.car_scale)
+  width, height = L2.KIND_SIZE_M.get(kind, L2.KIND_SIZE_M["car"])
+  return scale, width * 0.5 * scale, CLAY_LENGTH_M[kind] * scale, height * scale
+
+
+def corners(car: SC.Seen, look: R.Look) -> np.ndarray:
+  """The eight of the box around him, ahead, right and up."""
+  _scale, half, length, height = body(car, look)
+  way = -1.0 if car.ahead < 0.0 else 1.0               # he is put by his end that is nearer to us
+  along, across = np.array((car.ahead, car.right)) * way * length, np.array((-car.right, car.ahead)) * half
+  ground = [(car.x + t * along[0] + s * across[0], car.y + t * along[1] + s * across[1]) for t in (0.0, 1.0) for s in (-1.0, 1.0)]
+  return np.array([(*place, up) for up in (0.0, height) for place in ground])
 
 
 def road_width(ground) -> float | None:
@@ -239,8 +270,8 @@ class FfsdDrawMixin:
   def set_ffsd_mode(self, on: bool) -> None:
     if on != self.ffsd_mode:
       self.ffsd_mode = on
-      # either road begins anew, and is tried even if the other one could not be drawn; what is known of the light (_road_signal_rule) stays
-      for name in ("_ffsd_view", "_ffsd_held", "_road_marks", "_road_last", "_road_path_end", "_road_off_until"):
+      # either road begins anew, and is tried even if the other one could not be drawn
+      for name in ("_ffsd_view", "_ffsd_held", "_ffsd_light", "_road_marks", "_road_last", "_road_path_end", "_road_off_until"):
         self.__dict__.pop(name, None)
 
   def _ffsd_drives(self, now: float) -> bool:
@@ -262,7 +293,7 @@ class FfsdDrawMixin:
   def _ffsd_now(self) -> SC.Scene:
     scene = self.__dict__.get("_ffsd_held")
     if scene is None:
-      scene = self.__dict__["_ffsd_held"] = SC.Scene(self._road_signal_rule())
+      scene = self.__dict__["_ffsd_held"] = SC.Scene()
     return scene
 
   def _ffsd_eye(self, state, view: L3.Layout3View, scene: SC.Scene) -> R.Sight:
@@ -276,11 +307,56 @@ class FfsdDrawMixin:
     see = R.to_see(over, bumper, cross, CROSS_Y[0] + (CROSS_Y[1] - CROSS_Y[0]) * nav) - over.ln if cross is not None and cross < CROSS_M else -math.inf
     route = ground.route
     turn = bend_turn(route.at, route.length if route.known(scene.motion.t) else 0.0, abs(scene.motion.speed), ground.changes)
-    camera.update(self._l2_now(), state.speed_kph if state.speed_known else None, road_width(ground), road_bend(state, ground), see, turn)
     horizon, up = (v[0] + (v[1] - v[0]) * nav for v in (HORIZON_Y, HORIZON_UP))
-    pitch, least, most = (R.pitch_for(bumper, y) for y in (horizon, horizon + HORIZON_DOWN, horizon - up))
-    pose = camera.pose(Pose(0.0, pitch, 0.0), over, (least, most))
-    return R.Sight(Pose(pose.ln, pose.pitch, pose.yaw + scene.sway.value), bumper)
+    pitch, *pitches = (R.pitch_for(bumper, y) for y in (horizon, horizon + HORIZON_DOWN, horizon - up))
+    base = Pose(0.0, pitch, 0.0)
+
+    def room() -> float:
+      """How much further away the camera has to be for all of those to be seen who come before us."""
+      whole = [corners(car, R.FFSD) for car in scene.before]
+      if not whole:
+        return 0.0
+      places, row = np.concatenate(whole), self.__dict__.get("_l3_lane_row")
+      top = WHOLE_TOP_LANES_Y if row is not None and row.alpha > 0.0 or self._ffsd_light_above() > 0.0 else WHOLE_TOP_Y
+      return least(lambda much: R.spare(camera.pose(base, over, pitches, much), bumper, places, top, WHOLE_SIDE))
+    reverse = self.__dict__.get("_rv_view")
+    camera.update(self._l2_now(), state.speed_kph if state.speed_known else None, road_width(ground), road_bend(state, ground), see, turn,
+                  reverse is not None and reverse.shown, room)
+    pose = camera.pose(base, over, pitches)
+    pose, up = Pose(pose.ln, pose.pitch, pose.yaw + scene.sway.value), self._ffsd_up()
+    if up <= 0.0:
+      return R.Sight(pose, bumper)
+    return R.Sight(R.upright(pose, TOP, up), bumper + (RV.BUMPER_Y - bumper) * up)
+
+  def _ffsd_up(self) -> float:
+    """How far the camera is to right above our car, 0..1."""
+    camera = self.__dict__.get("_ffsd_view")
+    up = max(0.0, min(1.0, camera.back.value)) if camera is not None and camera.back is not None else 0.0
+    return up if up > 1e-3 else 0.0
+
+  def _ffsd_reverse_steps(self, state, view: L3.Layout3View, screen: RV.ReverseView) -> None:
+    """In R the road stays and is seen from above; what is beside it goes out and gives its place to what reversing needs."""
+    left, right = RV.MOVE_Y * (1.0 - screen.driving), RV.MOVE_X * (1.0 - screen.driving)
+    self._ar_leave(screen.driving)
+    a, before = screen.driving, view
+    view = replace(view, nav=view.nav * a, sign_alpha=view.sign_alpha * a, shift_alpha=view.shift_alpha * a)
+    self._l3_steps(("bsd", "scene"), state, view)
+    if screen.driving > 0.0:
+      self._rv_moved(0.0, left, lambda: self._l3_steps(("cruise", "pedals", "wheel"), state, view))
+      self._rv_moved(right, 0.0, lambda: self._l3_steps(("music",), state, before))         # (as large as with the turn over it)
+    dark = L3.with_alpha(L3.BG, 1.0 - screen.driving)
+    self._l2_rect(0.0, 0.0, FIELD_SIDE_X[0], L3.PANEL_H, dark)
+    self._l2_rect(FIELD_SIDE_X[1], 0.0, L3.DESIGN_W - FIELD_SIDE_X[1], L3.PANEL_H, dark)
+    self._l3_speed(state, view)
+    self._l3_steps(("window", "sign", "clock"), state, view)
+    self._rv_moved(right, 0.0, lambda: self._l3_steps(("turn",), state, view))
+    self._l3_steps(("route", "curtain", "small_speed"), state, view)
+    above = screen.shown or screen.progress > RV.DRIVING_OUT                # our car is where they are
+    self._l3_steps(("lanes",), state, replace(view, guidance=None) if above else view)
+    self._l3_steps(("shift",), state, view)
+    if screen.alpha > 0.0:
+      self._draw_ambient_step("l3.reverse", lambda: self._rv_words(state, screen, RV.MOVE_X * (1.0 - screen.alpha), RV.MOVE_Y * (1.0 - screen.alpha)))
+    self._l3_steps(("arrows", "nav_signal", "alert"), state, view)
 
   def _ffsd_road(self, state, eye: R.Sight, scene: SC.Scene) -> None:
     """The whole drawn road, in panel coordinates."""
@@ -296,22 +372,56 @@ class FfsdDrawMixin:
     painted = SC.marks(scene, eye)
     if painted is not None:
       canvas.grid(*painted[:2])
-    way = SC.route(scene, eye, self._l2_view.path_opacity, self._road_way_paint(state))
+    up = self._ffsd_up()
+    way = SC.route(scene, eye, self._l2_view.path_opacity * (1.0 - up), self._road_way_paint(state))
     if way is not None:
       canvas.strips(*way)
       if painted is not None and painted[2].any():          # a little of the paint under it is seen through it
         canvas.grid(painted[0][painted[2]], painted[1][painted[2]] * (1.0, 1.0, 1.0, R.MARK_UNDER))
+    if up > 0.0:
+      self._ffsd_under(canvas, eye, up, state)
+    self._ffsd_behind_turn(canvas, eye, TURN_DARK_Y)
     self._ffsd_things(canvas, eye, state, scene)
-    self._ffsd_behind_turn(canvas, eye)
+    self._ffsd_behind_turn(canvas, eye, LANES_DARK_Y)
 
-  def _ffsd_behind_turn(self, canvas, eye: R.Sight) -> None:
-    """At a stop, seen from above, the road would run on behind the turn and the row of lanes: it goes over into the dark below them."""
+  def _ffsd_nav_light(self, state, view: L3.Layout3View) -> None:
+    light = self.__dict__.setdefault("_ffsd_light", NavLight())
+    row, reverse = self.__dict__.get("_l3_lane_row"), self.__dict__.get("_rv_view")
+    light.update(state.nav_signal, view.t, row is not None and row.alpha > 0.0, reverse is not None and (reverse.shown or reverse.progress > RV.DRIVING_OUT))
+    if light.alpha > 0.0:
+      wide = L3.SIGNAL_W if light.seconds is not None else L3.SIGNAL_LAMPS_W
+      self._l3_signal_pill(light.lamp, light.seconds, light.x - wide * 0.5, LIGHT_CY, L3.smoothstep(light.alpha))
+
+  def _ffsd_light_above(self) -> float:
+    light = self.__dict__.get("_ffsd_light")
+    return light.over_road if light is not None else 0.0
+
+  def _ffsd_under(self, canvas, eye: R.Sight, up: float, state) -> None:
+    """In R: the lines step back, and where our rear will go lies on the road."""
+    rows, cols = np.meshgrid((0.0, R.PANEL_H), (eye.left - FIELD_EDGE, eye.right + FIELD_EDGE), indexing="ij")
+    canvas.grid(np.stack([cols, rows], axis=-1), R.rgba(L3.BG[:3], np.full((2, 2), up * (1.0 - TOP_LINES))))
+    canvas.glow(RV.CAR_CX, RV.GROUND_CY, TOP_GLOW_RX, RV.GROUND_RY, RV.GROUND_STOPS, up)
+    steer = self._rv_view.steer_deg
+    if steer is not None:
+      self._ffsd_strips(canvas, eye, RV.guide_strips(half_degrees(steer), RV.top_car(state), up), 0.0)
+
+  @staticmethod
+  def _ffsd_strips(canvas, eye: R.Sight, strips, height: float) -> None:
+    """What the screen of the other modes has around the car from above, there where it is on the road."""
+    points = np.array([(a, b) for a, b, _one, _other in strips], float).transpose(0, 2, 1, 3)
+    colors = np.array([(one, other) for _a, _b, one, other in strips], float).transpose(0, 2, 1, 3)
+    ahead, right = RV.on_road(points, R.EGO_LENGTH_M)
+    canvas.grid(eye.project(R.REAR_M + ahead, right, height), colors)
+
+  def _ffsd_behind_turn(self, canvas, eye: R.Sight, rows: tuple[float, float]) -> None:
+    """At a stop, seen from above, the road would run on behind the row of lanes: it goes over into the dark below them, and who stands on
+    it right there."""
     view = self.__dict__.get("_road_l3_view")
     far = float(eye.project(R.FAR_M, 0.0)[1])
     a = L3.smoothstep(view.nav) * (1.0 - float(R.smooth(far, 50.0, 90.0))) if view is not None and view.guidance is not None else 0.0
     if a > 0.0:
-      y = np.linspace(*TURN_DARK_Y, 6)
-      dark = a * (1.0 - R.smooth(y, *TURN_DARK_Y))
+      y = np.linspace(*rows, 6)
+      dark = a * (1.0 - R.smooth(y, *rows))
       points = np.stack(np.meshgrid([eye.left - FIELD_EDGE, eye.right + FIELD_EDGE], np.concatenate([[0.0], y])), axis=-1)
       canvas.grid(points, R.rgba(L3.BG[:3], np.repeat(np.concatenate([[a], dark])[:, None], 2, axis=1)))
       canvas.draw()
@@ -325,9 +435,7 @@ class FfsdDrawMixin:
     for car, near in zip(scene.cars, nears, strict=True):
       if car.alpha * near <= 0.004:
         continue
-      kind = max(car.kinds, key=lambda item: item[1])[0]
-      scale = KIND_SCALE.get(kind, look.car_scale)
-      half, length = L2.KIND_SIZE_M.get(kind, L2.KIND_SIZE_M["car"])[0] * 0.5 * scale, CLAY_LENGTH_M[kind] * scale
+      _scale, half, length, _height = body(car, look)
       way = -1.0 if car.ahead < 0.0 else 1.0               # he is put by his end that is nearer to us
       middle = (car.x + car.ahead * way * length * 0.5, car.y + car.right * way * length * 0.5, car.right, car.ahead, half, length * 0.5)
       shadows.append((*middle, car.alpha * near))
@@ -343,9 +451,6 @@ class FfsdDrawMixin:
     if trails is not None:
       canvas.grid(*trails)
     things.append((R.REAR_M, "ego", None))
-    light = scene.light
-    if light is not None:
-      things.append((light.forward, "light", light))
     posts = ground.posts
     if posts is not None and ground.amount > 0.0:
       place, alpha = R.post_order(eye, ground)
@@ -371,13 +476,15 @@ class FfsdDrawMixin:
     for _x, name, thing in sorted(things, key=lambda item: -item[0]):
       if name == "car":
         self._ffsd_other(clay, eye, *thing)
-      elif name == "light":
-        self._road_light(canvas, eye, thing, self._l2_view)
       elif name == "posts":
         canvas.grid(*thing)
         canvas.draw()
       else:
         self._ffsd_ego(eye, state, clay, scene)
+    reverse, up = self.__dict__.get("_rv_view"), self._ffsd_up()
+    if up > 0.0 and reverse is not None and reverse.rear is not None:
+      self._ffsd_strips(canvas, eye, RV.sensor_strips(reverse.zones, up * reverse.rear_alpha), SENSOR_UP_M)
+      canvas.draw()
     for side in FIELD_SIDES:
       rl.draw_rectangle_gradient_h(*side)
 

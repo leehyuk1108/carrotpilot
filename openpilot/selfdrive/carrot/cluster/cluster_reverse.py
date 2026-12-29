@@ -18,6 +18,8 @@ import math
 from dataclasses import dataclass
 from functools import lru_cache
 
+import numpy as np
+
 try:
   import cluster_layout2 as L2
   import cluster_layout3 as L3
@@ -47,6 +49,8 @@ CAR = TopCar("ego_top_car.png", 4.70, 0.92, 2.75, 1.05, 15.0)
 
 REVERSE_AFTER_S = 0.25      # in R this long: from P to D the lever only passes through it
 REVERSE_S = 0.4
+MOVE_S = 1.1                # the same where the road stays (display mode 5): its camera goes up over the car meanwhile
+MOVE_X, MOVE_Y = 44.0, 26.0 # what is beside the road goes out to the right, or down, by so much, and what takes its place comes in from there
 DRIVING_OUT, REVERSE_IN = 0.55, 0.35   # of it: the driving layout is out by the first, this screen comes in from the second
 # the car, front up (px)
 CAR_CX, CAR_TOP, CAR_LEN = L3.DESIGN_W * 0.5, 16.0, 256.0
@@ -116,6 +120,7 @@ class ReverseView:
   rear_alpha: float = 0.0
   zones: tuple[float, ...] = ()          # left to right: how far out the line is, 0..1 (reach)
   steer_deg: float | None = None
+  shown: bool = False                    # whether it is on its way to this screen, or there
 
   @property
   def driving(self) -> float:
@@ -136,7 +141,7 @@ class ReverseAnimator:
     self._zones = CLEAR
     self._steer: float | None = None
 
-  def update(self, state: ClusterUiState, now: float) -> ReverseView:
+  def update(self, state: ClusterUiState, now: float, seconds: float = REVERSE_S) -> ReverseView:
     dt = 0.0 if self._last is None else min(L3.MAX_DT_S, max(0.0, now - self._last))
     self._last = now
     if not reversing(state):
@@ -145,7 +150,7 @@ class ReverseAnimator:
       self._r_since = now
     shown = self._r_since is not None and now - self._r_since >= REVERSE_AFTER_S
     step = min(dt, now - self._r_since - REVERSE_AFTER_S) if shown else dt   # the wait is not part of the change
-    self._progress = L2.approach(self._progress, 1.0 if shown else 0.0, step, REVERSE_S)
+    self._progress = L2.approach(self._progress, 1.0 if shown else 0.0, step, seconds)
     if state.rear_park is not None:
       self._rear = state.rear_park
     self._rear_alpha = L2.approach(self._rear_alpha, 1.0 if state.rear_park is not None else 0.0, dt, LINE_FADE_S)
@@ -159,7 +164,7 @@ class ReverseAnimator:
     else:
       angle = max(-STEER_MAX_DEG, min(STEER_MAX_DEG, float(angle)))
       self._steer = angle if self._steer is None else follow(self._steer, angle, dt, STEER_FOLLOW_S, 0.2)
-    return ReverseView(self._progress, self._rear, self._rear_alpha, self._zones, self._steer)
+    return ReverseView(self._progress, self._rear, self._rear_alpha, self._zones, self._steer, shown)
 
 
 def reversing(state: ClusterUiState) -> bool:
@@ -337,6 +342,13 @@ def guide_strips(steer_deg: float, car: TopCar, alpha: float) -> list[Strip]:
   fill, colors = ([L3.with_alpha(GUIDE_COLOR, share * f) for f in fades] for share in (GUIDE_FILL_ALPHA, GUIDE_ALPHA))
   return [(left, right, fill, fill), *(strip for line in (left, right)
                                        for strip in stroke(line, normals(line), colors, soft_edges(GUIDE_W)))]
+
+
+def on_road(px, car_length_m: float) -> tuple[np.ndarray, np.ndarray]:
+  """How far ahead of the car's rear end, and to its right, places on this screen (... x 2 px) are, for a car that long."""
+  px = np.asarray(px, float)
+  metre = car_length_m / CAR_LEN
+  return (BUMPER_Y - px[..., 1]) * metre, (px[..., 0] - CAR_CX) * metre
 
 
 def steering_text(steer_deg: float) -> tuple[str, str]:

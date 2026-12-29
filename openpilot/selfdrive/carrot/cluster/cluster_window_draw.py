@@ -242,7 +242,8 @@ class WindowDrawMixin:
     shown = self.__dict__.get("_window_shown")
     if shown is None or shown.frame is None or shown.view.shown <= 0.0 or not side == shown.view.side == shown.frame.side:
       return 0.0
-    return float(L3.smoothstep(shown.view.shown))
+    reverse = self.__dict__.get("_rv_view")      # the road may stay in R, but no window over it
+    return float(L3.smoothstep(shown.view.shown)) * (reverse.driving if reverse is not None else 1.0)
 
   def _l3_small_speed(self, state, view) -> None:
     """The speed, or the auto hold's lamp for its 0, above the left window that hides them (user, 2026-12-29)"""
@@ -252,7 +253,7 @@ class WindowDrawMixin:
     metric = bool(getattr(self, "is_metric", True))
     text, x = L3.speed_text(state, metric), L3.LEFT_CX
     signal = state.nav_signal
-    if signal is not None and signal.lamp in L3.SIGNAL_SLOT and signal.remaining(view.t):
+    if signal is not None and signal.lamp in L3.SIGNAL_SLOT and signal.remaining(view.t) and not self._ffsd_drives(view.t):      # it hangs there
       wide = SPEED_SIZE * L3.HOLD_H * L3.HOLD_ASPECT if view.hold is not None else self._l3_measure(text, SPEED_SIZE, "regular", -0.04)[0]
       x = L3.SIGNAL_X + L3.SIGNAL_W + SPEED_GAP + wide * 0.5
     self._l3_speed_at(state, view, x, SPEED_CY, SPEED_SIZE, alpha)

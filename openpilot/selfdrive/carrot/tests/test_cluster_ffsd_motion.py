@@ -82,7 +82,7 @@ class Drive:
       for surface in surfaces:
         if surface is not None:
           assert np.isfinite(surface[0]).all() and np.isfinite(surface[1]).all()
-      out.append((self.scene.motion.speed, self.scene.motion.pose, [(car.x, car.y, car.alpha) for car in self.scene.cars], self.scene.light))
+      out.append((self.scene.motion.speed, self.scene.motion.pose, [(car.x, car.y, car.alpha) for car in self.scene.cars]))
     return out
 
 
@@ -663,13 +663,28 @@ def test_nothing_grows_with_messages_that_change_all_the_time():
 
 
 # --- the traffic light -----------------------------------------------------------------------------------------------
+class Lamp:
+  """The light of layout 3's road, frame by frame, while we stand."""
+  def __init__(self):
+    self.view, self.now = M.RoadMarksView(), 100.0
+
+  def run(self, seconds, state=None):
+    out = []
+    for _ in range(round(seconds * 20)):
+      self.now += 0.05
+      shown = road(speed_kph=0.0, **((state(self.now) if callable(state) else state) or {}))
+      self.view.update(shown, self.now)
+      out.append(self.view.light(shown, shown.model_path, self.now, 0.05))
+    return out
+
+
 def lamps(drive, seconds, plan, signal=None):
   out = drive.run(seconds, state=lambda t: dict(road_signal=plan, nav_signal=signal(t) if callable(signal) else signal))
-  return [frame[3] and tuple(round(v) for v in frame[3].lamps) for frame in out]
+  return [light and tuple(round(v) for v in light.lamps) for light in out]
 
 
 def test_no_green_light_that_nobody_saw():
-  drive = Drive(speed=0.0)
+  drive = Lamp()
   lamps(drive, 1.0, (2, 0))
   red = HudTrafficSignal("red", 60, drive.now)                        # the navigation says red once and then nothing; the plan is to drive on
   assert not any(seen and seen[2] for seen in lamps(drive, 6.0, (2, 0), red))
@@ -684,20 +699,20 @@ def test_no_green_light_when_a_red_one_was_seen_later():
   def told(lamp, seconds, at):
     return lambda t: HudTrafficSignal(lamp, seconds, at)
   # the plan means to drive on, and the navigation says anew that it is red
-  drive = Drive(speed=0.0)
+  drive = Lamp()
   assert lamps(drive, 1.0, (1, 1))[-1] == (1, 0, 0)
   start = drive.now
   assert not any(seen and seen[2] for seen in lamps(drive, 3.0, (2, 0), lambda t: HudTrafficSignal("red", 9 - int(t - start), start + int(t - start) + 0.02)))
   # an older green one is not believed again when the plan is lost
-  drive = Drive(speed=0.0)
+  drive = Lamp()
   drive.run(0.2)
   green = told("green", 20, drive.now)
   drive.run(0.1, state=dict(road_signal=(1, 1)))
   assert lamps(drive, 0.8, (1, 1), green)[-1] == (1, 0, 0)
   out = drive.run(1.4, state=lambda t: dict(road_signal=(-1, 0), nav_signal=green(t)))
-  assert not any(frame[3] and (round(frame[3].lamps[2]) or frame[3].seconds) for frame in out)
+  assert not any(light and (round(light.lamps[2]) or light.seconds) for light in out)
   out = drive.run(0.8, state=dict(road_signal=(-1, 0), nav_signal=HudTrafficSignal("green", 18, drive.now)))      # and a newer one is
-  assert out[-1][3].lamps == (0.0, 0.0, 1.0) and out[-1][3].seconds in (17, 18)
+  assert out[-1].lamps == (0.0, 0.0, 1.0) and out[-1].seconds in (17, 18)
 
 
 # --- the panel's state -----------------------------------------------------------------------------------------------
@@ -1071,7 +1086,7 @@ def test_without_the_marks_nothing_of_a_junction_stays():
   for speed in (0.0, 3.0):
     drive, plain = Drive(speed=speed), Drive(speed=speed)
     drive.run(1.5, **junction)
-    assert drive.scene.ground.stop_line() is not None and drive.scene.ground.end_now()[1] == 1.0 and drive.scene.ground.roads
+    assert drive.scene.ground.end_now()[1] == 1.0 and drive.scene.ground.roads
     plain.run(1.5)
     amounts = []
     for _ in range(12):
@@ -1083,7 +1098,7 @@ def test_without_the_marks_nothing_of_a_junction_stays():
     plain.run(4.2)
     ground = drive.scene.ground
     assert ground.amount == 0.0 and ground.known == 1.0
-    assert not any(gap[2] for gap in ground.open_now()) and ground.end_now() is None and ground.stop_line() is None
+    assert not any(gap[2] for gap in ground.open_now()) and ground.end_now() is None
     assert not any(b - a > 0.01 for right in (0, 1) for a, b, _opened, _soft in ground.mouths_now(right))
     assert [way_seen(drive.scene, x) for x in (35.0, 45.0, 55.0)] == pytest.approx([way_seen(plain.scene, x) for x in (35.0, 45.0, 55.0)], abs=0.02)
 

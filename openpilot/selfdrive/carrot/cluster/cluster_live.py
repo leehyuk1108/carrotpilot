@@ -106,8 +106,8 @@ def _network_signal(navi: Any, ahead: float = 0.0) -> HudTrafficSignal | None:
     return None
 
 
-def _shared_signal(params: Any, phone: bool) -> HudTrafficSignal | None:
-    """Bluetooth uses the Navdy transport name even when no Navdy is attached. Legacy network has no source."""
+def _shared_signal(params: Any, phone: bool, ahead: float = 0.0) -> HudTrafficSignal | None:
+    """Bluetooth uses the Navdy transport name even when no Navdy is attached. Legacy network has no source. ahead: _ahead_of_comma"""
     try:
         raw = params.get("TrafficLight")
         if not raw or len(raw) > 1024:
@@ -117,7 +117,7 @@ def _shared_signal(params: Any, phone: bool) -> HudTrafficSignal | None:
             return None
         lamp, seconds, ts = data.get("lamp"), data.get("remain"), data.get("ts")
         if lamp in SIGNAL_LAMPS and type(seconds) is int and 1 <= seconds <= 999 and type(ts) in (int, float) and math.isfinite(ts):
-            return HudTrafficSignal(lamp, seconds, ts, _signal_distance(data.get("distance")), ts)
+            return HudTrafficSignal(lamp, seconds, ts + ahead, _signal_distance(data.get("distance")), ts)
     except Exception:  # An unavailable Params key or malformed record must not interrupt the live HUD.
         pass
     return None
@@ -809,7 +809,7 @@ class OpenpilotLiveSource:
                 signal = _network_signal(navi, self._ahead_of_comma())
             else:
                 params = getattr(self, "params_memory", None)
-                signal = _shared_signal(params, phone) if params is not None else None
+                signal = _shared_signal(params, phone, self._ahead_of_comma()) if params is not None else None
             if signal and not signal.fresh(now):
                 signal = None
             prev = self._nav_signal

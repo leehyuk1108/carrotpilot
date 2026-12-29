@@ -944,10 +944,39 @@ def test_the_comma_says_who_is_there(monkeypatch, tmp_path, record, errand, driv
     link.LINK.write_text(record)
   vehicle = SimpleNamespace(params=SimpleNamespace(get_bool=lambda key: False, get_int=lambda key: 0), snapshot='s', offroad=dict, connected=False,
                             junctions=lambda wanted: None, gm_camera=lambda onroad: None, window_view=lambda onroad: False,
-                            screens=SimpleNamespace(read_preview=lambda params, onroad: 0, read_door=lambda: False))
+                            phone_light=lambda onroad: None, screens=SimpleNamespace(read_preview=lambda params, onroad: 0, read_door=lambda: False))
   data = {'params': {}}
   link.Vehicle.extend(vehicle, data)
   assert data['errand'] is errand and data['driver'] is driver and data['door'] is False
+
+
+def test_the_light_that_the_phone_tells_of_comes_along_and_goes_again(monkeypatch, tmp_path):
+  import base64
+  from types import SimpleNamespace
+  monkeypatch.setattr(link, 'LINK', tmp_path / 'link')
+  said = {}
+  vehicle = SimpleNamespace(params=SimpleNamespace(get_bool=lambda key: key == 'IsOnroad', get_int=lambda key: 0), snapshot='s', offroad=dict, connected=True,
+                            junctions=lambda wanted: None, gm_camera=lambda onroad: None, window_view=lambda onroad: False, memory=said,
+                            screens=SimpleNamespace(read_preview=lambda params, onroad: 0, read_door=lambda: False))
+  vehicle.phone_light = lambda onroad: link.Vehicle.phone_light(vehicle, onroad)
+  data = {'params': {'ClusterHud': 'MQ=='}}                                 # the same ones for a second: hud_protocol.SnapshotBuilder.packet
+  for raw in ('{"source":"navdy","lamp":"red","remain":12,"ts":99.7}', b'{"lamp":"green"}'):
+    said['TrafficLight'] = raw
+    link.Vehicle.extend(vehicle, data)
+    assert base64.b64decode(data['params']['TrafficLight']) == (raw if isinstance(raw, bytes) else raw.encode())
+  for raw in (None, b'', b'x' * 1025, 7):
+    said['TrafficLight'] = b'{}'
+    link.Vehicle.extend(vehicle, data)
+    assert 'TrafficLight' in data['params']
+    said['TrafficLight'] = raw
+    link.Vehicle.extend(vehicle, data)
+    assert 'TrafficLight' not in data['params'] and data['params']['ClusterHud'] == 'MQ=='
+  said['TrafficLight'] = b'{}'
+  assert link.Vehicle.phone_light(vehicle, True) == b'{}' and link.Vehicle.phone_light(vehicle, False) is None      # parked
+  vehicle.connected = False                                                 # nobody looks at the panel
+  assert link.Vehicle.phone_light(vehicle, True) is None
+  vehicle.connected, vehicle.memory = True, SimpleNamespace(get=lambda key: 1 / 0)
+  assert link.Vehicle.phone_light(vehicle, True) is None
 
 
 def test_without_its_map_the_comma_tells_all_else(monkeypatch):
