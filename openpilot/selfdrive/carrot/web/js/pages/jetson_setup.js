@@ -79,7 +79,9 @@ function jetsonDiskBoard(entry) {
       : text("board_ready", "The boot firmware (QSPI) of the last Jetson is {version}, which is fine", words);
   }
   if (last.state === "updating") return text("board_updating", "The boot firmware (QSPI) of the last Jetson is {version}. Its update to {target} was not finished. Put the SSD back in and leave the power on", words);
-  const reason = text(`board_error_${String(last.reason).replaceAll("-", "_")}`, "", words) || last.reason;
+  // It gives up after three times, whatever the reason: the firmware itself, or a system on the SSD that does not start with the new one.
+  const back = last.reason === "gave-up" && (report.earlier || []).some((item) => item.state === "ready" && item.board === last.board && Number(item.try) > 0);
+  const reason = text(`board_error_${back ? "went_back" : String(last.reason).replaceAll("-", "_")}`, "", words) || last.reason;
   if (last.firmware === "0.0.0") return reason;
   return `${text("board_low", "The boot firmware (QSPI) of the last Jetson is {version}, too old for this SSD", words)}. ${reason}`;
 }

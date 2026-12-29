@@ -136,6 +136,10 @@ test("what the last Jetson said about its boot firmware is on the card of its SS
       assert.ok(shown.includes("35.3.1") && !shown.includes("{") && shown.endsWith(words[`jetson_board_error_${reason.replaceAll("-", "_")}`].replace("{board}", "3767-0005")), shown);
     }
     assert.equal(board(last("refused", "0.0.0", { reason: "version-unknown" })), words.jetson_board_error_version_unknown);
+    // Three updates that worked, and each time the board went back
+    const back = (item) => board({ ...last("refused", "35.5.0", { reason: "gave-up" }), earlier: [{ state: "ready", firmware: "36.4.3", board: "3767-0005", try: "3", ...item }, step("35.5.0", "36.4.3")] });
+    assert.ok(back({}).endsWith(words.jetson_board_error_went_back));
+    for (const other of [{ try: "0" }, { board: "3767-0000" }, { state: "updating", target: "36.4.3" }]) assert.ok(back(other).endsWith(words.jetson_board_error_gave_up));
     for (const text of [words.jetson_board_none, words.jetson_board_never, raised]) assert.match(text, /QSPI/);
   }
 });

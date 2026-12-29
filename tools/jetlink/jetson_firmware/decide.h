@@ -11,7 +11,9 @@ static const char *const REASONS[] = {"", "version-unknown", "version-other", "b
 #define TRIES 3
 
 // Kept on the board, for each file on its own: a board that falls back to its other half must not start again at zero.
-typedef struct { u8 disk[8]; u32 count[CAPSULES]; } tries_t;
+// Stays on the board. Of a fixed size, so that an SSD with more update files one day can still read what this one has left.
+typedef struct { u8 disk[8]; u32 count[8]; } tries_t;
+_Static_assert(CAPSULES <= 8 && sizeof(tries_t) == 40, "the stored form");
 typedef struct {
   u32 version, lowest, last_version, last_status;  // Version 0: not known
   char board[10];  // "3767-0005", or empty

@@ -119,6 +119,14 @@ void digest(const u8 *data, u64 size, u64 step, u8 *out) {
   return ctypes.CDLL(str(library))
 
 
+def test_a_ready_board_tells_whether_this_ssd_has_updated_it(rules):
+  """The web settings must not call the update of another board of the same kind that of this one."""
+  for tried, same_disk, expected in (((1, 1), 1, '1'), ((0, 2), 1, '2'), ((3, 0), 1, '0'), ((1, 1), 0, '0')):
+    status = ctypes.create_string_buffer(firmware.BLOCK)
+    rules.judge(build.number('36.4.3'), 0, NANO.encode(), *tried, same_disk, 0, status)
+    assert firmware.parse(status.raw)['state'] == 'ready' and firmware.parse(status.raw)['try'] == expected
+
+
 NANO, SUPER, NX, NANO_4GB = '699-13767-0005-300 K.2', '699-13767-0005-301 A.1', '699-13767-0000-300 K.2', '699-13767-0004-300 K.2'
 
 
