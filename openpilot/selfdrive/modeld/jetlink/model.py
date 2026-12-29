@@ -499,7 +499,7 @@ class JoiningModel:
     self._set_warp_aside(False)
     self.warp_kept = None
     if refused:
-      raise refused[0]
+      raise refused.pop()  # and not held by the list too: with gc off, its traceback would keep these images for good
     return images
 
   def _joined(self):

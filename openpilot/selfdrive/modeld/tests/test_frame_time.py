@@ -1,5 +1,7 @@
 """What was made faster in a camera frame's way through modeld must come to the same numbers as before (docs/jetlink_40ms_20261229.md)."""
+import gc
 from types import SimpleNamespace as NS
+import weakref
 
 import numpy as np
 import pytest
@@ -116,7 +118,7 @@ def test_messages_hold_the_same_numbers():
     position = np.stack([sent.modelV2.position.x, sent.modelV2.position.y, sent.modelV2.position.z], axis=1)
     fit = np.polynomial.polynomial.polyfit(ModelConstants.T_IDXS, position, deg=ModelConstants.POLY_PATH_DEGREE)
     path = summary.drivingModelData.path
-    np.testing.assert_allclose(np.stack([path.xCoefficients, path.yCoefficients, path.zCoefficients], axis=1), fit, rtol=1e-6, atol=1e-9)
+    np.testing.assert_array_equal(np.float32([path.xCoefficients, path.yCoefficients, path.zCoefficients]).T, np.float32(fit))
 
 
 def test_warp_inputs_are_worked_out_once_for_a_pair_of_buffers(monkeypatch):
@@ -282,8 +284,20 @@ def test_inputs_that_are_refused_say_nothing_against_the_warp(refused):
   inputs = {'desire_pulse': np.zeros(8), 'traffic_convention': 1, 'action_t': 2}
   if refused:
     del inputs['action_t']
-    with pytest.raises(KeyError):
-      joining._images({}, {}, inputs)
+    images = []
+
+    def warp(bufs, transforms, meanwhile):
+      meanwhile()
+      images.append(weakref.ref(array := np.zeros(8)))
+      return array
+    joining.warp = warp
+    gc.disable()  # as modeld runs
+    try:
+      with pytest.raises(KeyError):
+        joining._images({}, {}, inputs)
+      assert images[0]() is None
+    finally:
+      gc.enable()
   else:
     assert joining._images({}, {}, inputs) == 'images' and (joining.views['action_t'] == 2).all()
   assert joining.warp is warp and joining.warp_kept is None and aside == [False]  # it has worked: the next start may have it

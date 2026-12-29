@@ -847,7 +847,7 @@ def test_the_jetson_is_put_in_its_fastest_mode(tmp_path, modes, now, limit, keep
   timeout.chmod(0o755)
   for place in ('/etc/', '/var/', '/sys/', '/usr/sbin/'):
     command = command.replace(place, f'{tmp_path}{place}')
-  env = {'PATH': f'{tmp_path}/usr/sbin:/usr/bin:/bin'}
+  env = {'PATH': f'{tmp_path}/usr/sbin:/usr/bin:/bin', 'mode': '1', 'id': '1'}  # nothing of these is meant for it
   assert subprocess.run(['/bin/sh', '-c', command], env=env, input=b'YES\n').returncode == 0
   called = tmp_path / 'asked'
   assert (called.read_text() if called.exists() else None) == (asked and asked + '\n')  # and no restart is agreed to
