@@ -194,11 +194,11 @@ TURN_EXIT_EASE_FREE = 0.1          # s and back
 # (5.0 and 3.5 there) that it gives nearly the same torque for both (1.01 and 0.97): P is ~0.06 with the wheel a third
 # short, the stock error blend only starts at 1 m/s^2 of desired lateral accel (barely reached that slowly) and the
 # integrator is frozen below 5 m/s. So the wheel stays where it is, short of the target or past it.
-# There the command gets what the error's own NN response has beyond the stock one, for more than ~35 deg of wheel (all of
-# it at ~70), all of it below 15.8 km/h, none from 17.3 (the integrator works again from 18), never against the driver:
+# There the command gets what the error's own NN response has beyond the stock one, for more than ~28 deg of wheel (all of
+# it at ~42), all of it below 15.8 km/h, none from 17.3 (the integrator works again from 18), never against the driver:
 #   short of the target it adds torque: none up to 5% short, all of it from 25%, at 0.6 of the full command per second;
-#   judged 0.35 s on where that leaves less (the wheel on its way there, the request falling), and less of it for a wheel
-#   turning back: none from 40 deg/s
+#   judged 0.35 s on where that leaves less (the wheel gaining on the request, the request falling), and less of it for a
+#   wheel turning back: none from 40 deg/s
 #   far past the target it takes off the torque that holds the wheel in the turn: none up to 20% past, all of it from 40%,
 #   at 2.0 per second, down to zero, never the other way; judged against the request 0.35 s on, so that the wheel starts
 #   back in time on the way out. From 5% on, a request falling a little made the torque drop and come back (0.36 to 0.92)
@@ -210,13 +210,23 @@ TURN_EXIT_EASE_FREE = 0.1          # s and back
 # of 50-180 deg at 11-17 km/h, with as many take-and-let-go's (3, as on the road but not in the same turns) and the same
 # wobble. The logged 15 km/h turn reached 157 deg instead of 124; on the way out it went 21 deg past the request, having got
 # further in (stock 18; 24 without the second). From 18 km/h the torque is at the EPS's 3 Nm in most of those frames
-# already. Not confirmed on the road.
+# already.
+# On the road (2026-12-27 to 29, 23 hands-off turns at 10-15.8 km/h): +0.23 Nm on average for a wheel more than 15% short of
+# over 70 deg, +0.07 Nm at 40-70 deg, where it nearly stood 17 deg short with 1.25 Nm left. So (2026-12-29) from 28 instead
+# of 35 deg of wheel, all of it at 42 instead of 70, and a wheel is no longer taken to catch up with a request that rises as
+# fast: only what it does beyond the request's rise counts, that averaged over 0.7 s (0.4 s and less followed a request
+# swinging once a second with more swing of the wheel than before). Closed loop with a wheel model fitted again to 767
+# hands-off 1.5 s stretches of both (more friction at small angles than the one above, which turned 11-15 deg too far there)
+# and the requests of 54 logged turns: 13.0 -> 11.8 deg short at 40-70 deg asked, 47 -> 43 above, 4.4 and 4.9 past (4.3 and
+# 4.7 before); of slowly changing ones at 38-75 deg the wheel was more than 25% short 13% of the time instead of 32%. This
+# change is not confirmed on the road.
 NNFF_LOW_SPEED_PUSH_CARS = ("CHEVROLET_TRAVERSE",)
 LOW_SPEED_PUSH_BP = [4.4, 4.8]                # m/s; some time for the GM command before the integrator works again (5)
-LOW_SPEED_PUSH_SETPOINT_BP = [1.0, 2.0]       # m/s^2 of the further of the two, the low-speed factor in
+LOW_SPEED_PUSH_SETPOINT_BP = [0.8, 1.2]       # m/s^2 of the further of the two, the low-speed factor in
 LOW_SPEED_PUSH_SHORT_BP = [0.05, 0.25]        # share of it that the other is short of it
 LOW_SPEED_EASE_PAST_BP = [0.2, 0.4]           # share of the wheel that it is past the target
 LOW_SPEED_PUSH_LEAD = 0.35                    # s: how far ahead the wheel and the request are taken
+LOW_SPEED_PUSH_CLIMB_TAU = 0.7                # s: a request that keeps rising, not one that swings
 LOW_SPEED_PUSH_BACK_BP = [10., 40.]           # deg/s of a wheel turning away from the target
 LOW_SPEED_PUSH_IN = 0.6                       # of the full command per second, torque added
 LOW_SPEED_EASE_IN = 2.0                       # the same, torque taken off
@@ -232,15 +242,18 @@ def low_speed_push(v_ego: float, setpoint: float, measurement: float, short_bp: 
                np.interp(short, short_bp or LOW_SPEED_PUSH_SHORT_BP, [0.0, 1.0]))
 
 
-def low_speed_ahead(setpoint: float, measurement: float, setpoint_rate: float, measurement_rate: float) -> tuple[float, float]:
+def low_speed_ahead(setpoint: float, measurement: float, setpoint_rate: float, measurement_rate: float,
+                    lasting_rate: float = 0.0) -> tuple[float, float]:
   """(target, wheel) for a wheel short of the target, both LOW_SPEED_PUSH_LEAD on, but only where that leaves less to
   push for: the wheel on its way to the target (one coming back counts where it is now) and the request falling (a rising
-  one as it is)."""
-  if not (math.isfinite(setpoint_rate) and math.isfinite(measurement_rate)):
+  one as it is). The wheel gains only what it does beyond a request that keeps rising: `lasting_rate`, the slower average
+  of the request's rate, and no more than its rate now."""
+  if not (math.isfinite(setpoint_rate) and math.isfinite(measurement_rate) and math.isfinite(lasting_rate)):
     return setpoint, math.nan   # no push
   s = sign(setpoint)
   target = s * max(0.0, abs(setpoint) + min(0.0, s * setpoint_rate * LOW_SPEED_PUSH_LEAD))
-  wheel = measurement + s * max(0.0, s * measurement_rate * LOW_SPEED_PUSH_LEAD)
+  climb = max(0.0, min(s * setpoint_rate, s * lasting_rate))
+  wheel = measurement + s * max(0.0, (s * measurement_rate - climb) * LOW_SPEED_PUSH_LEAD)
   return target, wheel
 
 
@@ -453,6 +466,7 @@ class LatControlTorque(LatControl):
     self.low_speed_push = 0.0   # the part of the command it adds (left positive)
     self.desired_curvature_prev = None
     self.desired_curvature_rate = 0.0
+    self.desired_curvature_climb = 0.0   # the same over LOW_SPEED_PUSH_CLIMB_TAU
     # TurnExitDamp: wheel-rate damping out of slow turns (see TURN_EXIT_DAMP_RATE), its own 1 s fade; GM cars only
     self.turn_exit_car = CP.brand in TURN_EXIT_DAMP_BRANDS
     self.turn_exit_on = False
@@ -698,6 +712,7 @@ class LatControlTorque(LatControl):
       self.low_speed_push = 0.0
       self.desired_curvature_prev = None
       self.desired_curvature_rate = 0.0
+      self.desired_curvature_climb = 0.0
       self.reset_turn_exit_ease()
     else:
       push_error, push_fade, easing = 0.0, 1.0, False
@@ -729,6 +744,7 @@ class LatControlTorque(LatControl):
           self.desired_curvature_rate += (rate - self.desired_curvature_rate) * DT_CTRL / (DESIRED_ACCEL_RATE_TAU + DT_CTRL)
         else:
           self.desired_curvature_rate = 0.0
+        self.desired_curvature_climb += (self.desired_curvature_rate - self.desired_curvature_climb) * DT_CTRL / (LOW_SPEED_PUSH_CLIMB_TAU + DT_CTRL)
         self.desired_curvature_prev = desired_curvature
       # how fast the request moves (TraverseLowSpeedSmooth's gate); kept on every car, read only by the switch
       if self.desired_accel_prev is not None and math.isfinite(desired_lateral_accel) and math.isfinite(self.desired_accel_prev):
@@ -821,7 +837,7 @@ class LatControlTorque(LatControl):
           per_curvature = CS.vEgo ** 2 + low_speed_factor   # how the setpoint and the measurement are made above
           wheel_rate = -VM.calc_curvature(math.radians(CS.steeringRateDeg), CS.vEgo, 0.0) * per_curvature
           rates = (self.desired_curvature_rate * per_curvature, wheel_rate)
-          target, wheel = low_speed_ahead(setpoint, measurement, *rates)
+          target, wheel = low_speed_ahead(setpoint, measurement, *rates, self.desired_curvature_climb * per_curvature)
           share, toward = low_speed_push(CS.vEgo, target, wheel), sign(setpoint)
           if share > 0.0:   # less against a wheel on its way back (the rate is left positive, the setpoint right)
             push_fade = float(np.interp(toward * CS.steeringRateDeg, LOW_SPEED_PUSH_BACK_BP, [1.0, 0.0]))

@@ -91,7 +91,7 @@ def held(*a, n=60, **k):
   (15, 5.0, 4.25, 0.5),                            # 15% short: halfway
   (15, 5.0, 4.75, 0.0), (15, 5.0, 5.0, 0.0),       # 5% short, there
   (15, 5.0, 6.0, 0.0), (15, -5.0, -9.0, 0.0),      # past the target
-  (15, 1.5, 0.0, 0.5), (15, 1.0, 0.0, 0.0), (15, 0.0, 0.5, 0.0),   # gentle requests
+  (15, 1.2, 0.0, 1.0), (15, 1.0, 0.0, 0.5), (15, 0.8, 0.0, 0.0), (15, 0.0, 0.5, 0.0),   # gentle requests
   (15.8, 5.0, 0.0, 1.0), (16.56, 5.0, 0.0, 0.5), (17.3, 5.0, 0.0, 0.0), (80, 5.0, 0.0, 0.0),
   (15, math.nan, 1.0, 0.0), (15, 5.0, math.nan, 0.0), (15, math.inf, 1.0, 0.0),
 ])
@@ -114,6 +114,21 @@ def test_the_look_ahead_only_ever_leaves_less(s, setpoint, measurement, target_r
 
 
 @pytest.mark.parametrize("s", [1, -1])
+@pytest.mark.parametrize("target_rate, wheel_rate, lasting, wheel", [
+  (2.0, 2.0, 2.0, 3.0),       # as fast as the request keeps rising: no nearer
+  (2.0, 1.0, 2.0, 3.0),       # slower: where it is, never further back
+  (2.0, 3.0, 2.0, 3.35),      # faster: what it gains
+  (2.0, 2.0, 0.5, 3.525),     # the request has only just started rising
+  (0.5, 2.0, 2.0, 3.525),     # or stops
+  (0.0, 2.0, 2.0, 3.7), (-1.0, 2.0, 2.0, 3.7), (2.0, 2.0, -1.0, 3.7), (2.0, 2.0, 0.0, 3.7),   # the wheel's own way
+  (2.0, -2.0, 2.0, 3.0),      # one turning back
+])
+def test_a_wheel_gains_only_on_what_the_request_does_not(s, target_rate, wheel_rate, lasting, wheel):
+  got = lt.low_speed_ahead(s * 5.0, s * 3.0, s * target_rate, s * wheel_rate, s * lasting)
+  assert got == pytest.approx((s * min(5.0, 5.0 + target_rate * 0.35), s * wheel))
+
+
+@pytest.mark.parametrize("s", [1, -1])
 @pytest.mark.parametrize("setpoint, measurement, target_rate, wheel_rate, expect", [
   (3.0, 5.0, 0.0, 0.0, (3.0, 5.0)),
   (3.0, 5.0, 0.0, -2.0, (3.0, 4.3)),      # on its way back: where it will be
@@ -131,6 +146,7 @@ def test_the_look_ahead_past_the_target(s, setpoint, measurement, target_rate, w
 @pytest.mark.parametrize("rates", [(math.nan, 0.0), (0.0, math.nan), (math.inf, 0.0), (0.0, -math.inf)])
 def test_nothing_without_the_rates(rates):
   assert lt.low_speed_push(4.0, *lt.low_speed_ahead(5.0, 1.0, *rates)) == 0.0
+  assert lt.low_speed_push(4.0, *lt.low_speed_ahead(5.0, 1.0, 0.0, 0.0, max(rates, key=lambda x: not math.isfinite(x)))) == 0.0
   assert lt.low_speed_push(4.0, *reversed(lt.low_speed_past(1.0, 5.0, *rates))) == 0.0
 
 
@@ -140,6 +156,37 @@ def test_a_wheel_standing_short_of_the_target_gets_the_torque_left_over(side, v_
   on, off = held(v_kph, side * target, side * wheel, n=100)
   assert side * off < 0.97          # what stood still on the road
   assert side * on > 0.99           # all of it now
+
+
+@pytest.mark.parametrize("side", [1, -1])
+@pytest.mark.parametrize("v_kph, target, wheel", [(11, 45, 32), (12.5, 47, 30), (14, 50, 37), (15, 55, 40)])
+def test_a_wheel_standing_short_in_a_gentle_turn(side, v_kph, target, wheel):
+  """364, 2026-12-28: 40-55 deg asked, the wheel standing 13-17 short at 1.7 Nm, +0.04-0.08 of it from the push. Now enough
+  more to turn it (it takes ~2 Nm there) and not yet all of the command."""
+  on, off = held(v_kph, side * target, side * wheel, n=100)
+  assert side * (on - off) * 2.957 > 0.4
+  assert side * on < 1.0
+
+
+@pytest.mark.parametrize("side", [1, -1])
+def test_a_request_rising_with_the_wheel_is_not_caught_up_with(side):
+  """The wheel follows 15 deg behind at 20 deg/s, the request rising as fast: pushed like a standing one. With the request
+  steady it will be there: less."""
+  def more(rise):
+    on, off = pair()
+    for k in range(-150, 1):   # ends at 60 asked, 45 there
+      a, b = (r(13, side * (60 + rise * k / 100), side * (45 + 20 * k / 100), side * 20) for r in (on, off))
+    return side * (a - b)
+  assert more(20) > more(0) + 0.05
+
+
+def test_the_rise_before_steering_was_off_is_forgotten():
+  rig = Rig()
+  for k in range(100):
+    rig(13, 30 + 0.3 * k, 20)
+  assert abs(rig.lc.desired_curvature_climb) > 0.0
+  rig(13, 60, 20, active=False)
+  assert rig.lc.desired_curvature_climb == 0.0
 
 
 @pytest.mark.parametrize("side", [1, -1])
@@ -466,3 +513,46 @@ def test_no_letting_go_and_taking_hold_for_a_swinging_request(v_kph, target):
   (th, asked, on), (th0, _, off) = (loop(push, v_kph, target, seconds=9.0, swing=12.0) for push in (True, False))
   assert on[300:].min() > min(off[300:].min(), 0.55) - 0.03
   assert np.abs(th - asked)[300:].mean() < np.abs(th0 - asked)[300:].mean() + 0.2
+
+
+def heavy_loop(push, v_kph, request, seconds=8.0, light=1.0):
+  """Closed loop on the wheel fitted again (2026-12-29) to 767 hands-off stretches of 1.5 s from 312-32a and 35e-36b:
+  0.63 Nm of friction near the centre, a spring steep at first, 0.06 s of its own lag. `light` scales friction and damping."""
+  rig = Rig(push)
+  A0, A1, T, G, F0, F1, TF, B0, B1, TAU = 0.722, 0.366, 18.32, 0.542, 0.164, 0.471, 138.3, 0.007, 0.004, 0.06
+  v, th, w, lag, last, hist, limited, out = v_kph / 3.6, 0.0, 0.0, 0.0, 0, [0.0] * 2, False, []
+  for k in range(int(seconds * 100)):
+    asked = request(k / 100)
+    torque = rig(v_kph, asked, th, w, limited=limited)
+    if k % 3 == 0:
+      last = limits(last, torque)
+    limited = abs(torque - last / 300) > 1e-2
+    hist.append(last / 300)
+    lag += (1 - math.exp(-0.01 / 0.03)) * (2.957 * hist.pop(0) - lag)
+    near = math.exp(-abs(th) / TF)
+    left = lag - (A0 + A1 * (v / 5) ** 2) * math.tanh(th / T) - G * th / 100
+    speed = math.copysign(max(abs(left) - light * (F0 + F1 * near), 0.0) / (light * (B0 + B1 * near)), left)
+    w += (1 - math.exp(-0.01 / TAU)) * (speed - w)
+    th += 0.01 * w
+    out.append((th, asked, last / 300))
+  return np.array(out).T
+
+
+@pytest.mark.parametrize("v_kph, target", [(11, 45), (13, -50), (15, 60)])
+def test_a_heavy_wheel_gets_closer_in_a_gentle_turn(v_kph, target):
+  """Without going past the request or moving once it is there."""
+  on, off = (heavy_loop(push, v_kph, lambda t: target * min(t / 1.5, 1.0))[0] * math.copysign(1, target) for push in (True, False))
+  assert abs(target) - np.mean(on[500:]) < abs(target) - np.mean(off[500:]) - 1.5
+  assert on.max() < abs(target)
+  assert np.ptp(on[500:]) < 0.5
+
+
+@pytest.mark.parametrize("v_kph", [11, 15])
+@pytest.mark.parametrize("light", [1.0, 0.5])
+@pytest.mark.parametrize("period, swing", [(0.7, 4), (1.0, 8), (2.0, 8)])
+def test_a_swinging_request_does_not_swing_the_wheel_further(v_kph, light, period, swing):
+  def request(t):
+    return 45 * min(t / 1.5, 1.0) + swing * float(np.interp(t, [2, 2.5], [0, 1])) * math.sin(2 * math.pi * t / period)
+  (th, asked, _), (th0, _, _) = (heavy_loop(push, v_kph, request, light=light) for push in (True, False))
+  assert np.ptp(th[400:]) < max(1.1 * 2 * swing, 1.1 * np.ptp(th0[400:]))
+  assert np.abs(th - asked)[400:].mean() < np.abs(th0 - asked)[400:].mean() + 0.2
