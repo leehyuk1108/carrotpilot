@@ -109,6 +109,8 @@ def _diagnostics(now, saved, link, model):
   result = {'label': 'jetSON' if slept else host_label(saved.get('peer'), saved.get('transport', 'usb')), 'state': link.get('state', 'disconnected'),
             'severity': 'unknown', 'reason': '', 'addresses': [], 'temp_c': None,
             'active': bool(model.get('active')), 'fresh': False}
+  if _unanswered(link) and result['label'] in ('jetSON', 'Jetlink'):  # Nothing is known yet about a host that never answered.
+    result['unanswered'] = _unanswered(link)
   if link.get('state') == 'updating' and result['label'] == 'jetSON':
     text, style = update_badge(link.get('host_update') or {})
     result.update(severity='error' if style == 'error' else 'warning', reason=text, fresh=True, active=False)
@@ -174,7 +176,7 @@ def web_status():
   return {
     'badge': status[0] if status else '', 'style': status[1] if status else 'unknown',
     'detail': _detail(status, link, model, health), 'state': link.get('state', 'disconnected'),
-    'fresh': bool(link), 'health': health, 'active': bool(model.get('active')),
+    'fresh': bool(link), 'unanswered': _unanswered(link), 'health': health, 'active': bool(model.get('active')),
     'model': model.get('model') or link.get('model') or '',
     'sha256': model.get('sha256') or link.get('sha256') or '',
     'transport': link.get('transport', ''), 'device': peer.get('device', ''),
@@ -191,6 +193,11 @@ def _update(value):
   fraction = value.get('fraction')
   return {'state': value.get('state') if isinstance(value.get('state'), str) else None,
           'fraction': fraction if isinstance(fraction, (int, float)) and 0 <= fraction <= 1 else None}
+
+
+def _unanswered(link):
+  """off: the cable has power, but no system on the other side uses it. silent: it does, and nothing answers. Else None."""
+  return link['unanswered'] if link.get('unanswered') in ('off', 'silent') else None
 
 
 def _stage(link):

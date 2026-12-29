@@ -95,6 +95,8 @@ function describeJetson(value, picked = "") {
     return { ...view, state: text("asleep"), detail: text("asleep_detail"), amount: "", apply: text("wake"), wake: true };
   }
   if (!asleep && (!link.fresh || !["loading", "ready"].includes(link.state))) {
+    const why = link.fresh && ["off", "silent"].includes(link.unanswered) ? link.unanswered : "";
+    if (why) return { ...view, state: text(`lost_${why}`), tone: "error", detail: text(`lost_${why}_detail`), amount: "" };
     if (link.fresh && link.state === "connecting") return { ...view, state: text("connecting"), tone: "running" };
     return { ...view, state: text("lost"), tone: "error", detail: text("lost_detail"), amount: (link.fresh && link.detail) || "" };
   }

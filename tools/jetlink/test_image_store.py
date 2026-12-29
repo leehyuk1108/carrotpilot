@@ -13,7 +13,7 @@ import weakref
 import pytest
 
 from tools.jetlink import image_download, image_store, jetson_disk as disk  # noqa: TID251 - top-level JetLink tools
-from tools.jetlink.test_jetson_disk import Image  # noqa: TID251
+from tools.jetlink.test_jetson_disk import Image, no_firmware_files  # noqa: F401, TID251
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -172,7 +172,8 @@ def test_stop_keeps_what_is_here_and_delete_does_not(image, store):
     world.download.run()
   store.tidy()
   assert calls and image_store.report(image.release, store) == {
-    'state': 'none', 'version': '1.0-test', 'done': store.used(), 'total': None, 'stored': sum(p['packed_size'] for p in image.manifest['pieces'][:2])}
+    'state': 'none', 'version': '1.0-test', 'done': store.used(), 'total': None, 'stored': sum(p['packed_size'] for p in image.manifest['pieces'][:2]),
+    'firmware': 0}
   (store.folder / 'something-else').write_text('not ours')
   store.delete()
   assert [p.name for p in store.folder.iterdir()] == ['something-else'] and store.size(image.release) == 0

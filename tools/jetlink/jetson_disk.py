@@ -30,7 +30,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if __package__ in (None, ''):  # sudo removes PYTHONPATH.
   sys.path[:0] = [str(ROOT / 'pydeps'), str(ROOT)]
 
-from tools.jetlink import comma_job, disk_layout as layout, image_store, job_log  # noqa: TID251 - top-level JetLink tools
+from tools.jetlink import comma_job, disk_layout as layout, image_store, jetson_firmware as firmware, job_log  # noqa: TID251 - top-level JetLink tools
 
 RELEASE = Path(__file__).with_name('jetson_image.json')
 FILES = 'https://github.com/leehyuk1108/carrotpilot/releases/download/jetson-image-{version}/'  # Public: every comma can make a disk.
@@ -49,6 +49,7 @@ WINDOW = 3  # Pieces in flight. Each needs its compressed and its raw size in me
 MEMORY = 400 << 20  # The job itself used 210 MB with the heaviest pieces. Without enough the kernel would end it, with the SSD erased.
 ERASED_KEPT = 4  # Registrations of erased disks
 OFFLINE_LIMIT = 20 * 60
+FIRMWARE_LIMIT = 10 * 60  # For the boot firmware files, without the waits for the car
 PAUSE_LIMIT = 60 * 60
 AWAY_LIMIT = 15  # Out of P
 LEFT_P_LIMIT = AWAY_LIMIT + 5  # The manager waits that long before it says parked again.
@@ -338,8 +339,11 @@ class Source:
     self.admit()
 
   def blocks(self, name, limit):
+    return self.stream(FILES.format(version=self.release['version']) + name, limit)
+
+  def stream(self, url, limit):
     self.allowed()
-    with self.opener(FILES.format(version=self.release['version']) + name) as response:
+    with self.opener(url) as response:
       size = 0
       while True:
         if self.halt:
@@ -548,6 +552,7 @@ class Job:
     self.begun = lambda: None
     self.story, self.trouble = story or job_log.Silent(), None
     self.stage, self.done, self.total, self.reason = 'check', 0, 0, None
+    self.updates = None  # The boot firmware files for the SSD, all of them or none
     self.rate, self.samples = None, []
     self.stopping = False
     self.last_publish = -1e9
@@ -888,6 +893,65 @@ class Job:
     self.manifest = self.patiently(self.source.manifest, self.source.lacks)
     if self.device.size < smallest_disk(self.manifest):
       raise DiskError('small')
+    self.firmware()
+
+  def firmware(self):
+    """The files that let the SSD raise the boot firmware of an old Jetson. Most Jetsons do without, so nothing here ends the job
+    or waits for a network: what cannot be had now is left out, and the page says so at the end."""
+    store, capsules = self.source.store, firmware.capsules()
+    if store is None:
+      return
+    missing = [capsule for capsule in capsules if not self.steady(lambda capsule=capsule: store.right(capsule))]
+    if missing:
+      self.begin('firmware', sum(capsule['download'] for capsule in missing))
+      with contextlib.suppress(OSError):
+        if not store.folder.is_dir():  # The owner did not ask for the image ahead of time.
+          store.folder.mkdir(mode=0o755, parents=True)
+          owner = store.folder.parent.stat()
+          os.chown(store.folder, owner.st_uid, owner.st_gid)
+      with ThreadPoolExecutor(1) as pool:
+        try:
+          left = FIRMWARE_LIMIT
+          for capsule in missing:
+            left = self.bring(pool, capsule, left)
+            if left <= 0:
+              break
+        finally:
+          self.source.halt = True  # The pool waits for the thread.
+      self.source.halt = False
+    if all(store.has(capsule) for capsule in capsules):
+      self.updates = [store.path(capsule) for capsule in capsules]
+    self.story.add('firmware', here=self.updates is not None)
+
+  def bring(self, pool, capsule, left):
+    """Returns the seconds that are left, 0 when it is not to be had."""
+    def paced(blocks):
+      for block in blocks:
+        self.done = min(self.done + len(block), self.total)
+        yield block
+    for _ in range(2):  # The first file has 115 MB.
+      self.gate()
+      if self.connection() in ('none', None, *self.refused):
+        return 0
+      self.source.halt, started, before = False, self.clock(), self.done
+      future, waited, ended = pool.submit(firmware.fetch, self.source, self.source.store, capsule, paced), 0, False
+      while not ended:
+        ended, value = self.fetched(future)
+        if not ended:
+          waited += self.gate()  # Ends the download when the car leaves P.
+          self.publish()
+          if self.clock() - started - waited > left:
+            self.source.halt = True
+      left -= self.clock() - started - waited
+      if not isinstance(value, Exception):
+        return left
+      self.done = before
+      if not isinstance(value, Paused):
+        self.failed(value)
+      if left <= 0:
+        return 0
+      self.sleep(2)
+    return 0
 
   def patiently(self, download, online=lambda: True):
     """Before anything is erased. A server that does not answer at all ends the job soon. What arrives during a wait is
@@ -1126,6 +1190,7 @@ def finish(job, path, state):
   try:
     with mounted(device, path, growing['start'] * layout.SECTOR, manifest['root_size'], job.steady, job.still) as root:
       personalize(root, manifest, guids, name, private, comma, receipt['comma'], job.gate)
+    add_firmware(job)
     device.flush()
     job.gate()
     job.begin('finish')
@@ -1136,6 +1201,22 @@ def finish(job, path, state):
       abandon(state, name)
     raise
   return name
+
+
+def add_firmware(job):
+  """Before the partition table is there. Without the files, or with an image that is built in another way, the SSD stays as it was."""
+  if job.updates is None:
+    return
+  original, number = job.steady(lambda: firmware.launcher(job.device, job.manifest)), os.urandom(8)  # Once: the next step writes over it.
+  if original is None:
+    job.updates = None
+  else:
+    try:
+      job.steady(lambda: firmware.install(job.device, job.manifest, original, job.updates, number))
+    except ValueError as error:  # A file on the comma went bad since it was checked. Nothing was put in front of the boot program.
+      job.updates = None
+      job.story.add('retry', detail=job_log.short(error))
+  job.story.add('firmware', here=job.updates is not None)
 
 
 def abandon(state, name, owner=as_comma):
@@ -1211,9 +1292,12 @@ def look(sys_root=SYS):
       device = Device('/dev/' + disk['name'], writable=False)
       try:
         head = device.read(0, layout.HEAD)
+        found = contents(head, release)
+        table = layout.parse(head) if found['jetson'] else None
+        found['firmware'] = firmware.report(device, table['partitions']) if table and table['sector'] == layout.SECTOR else None
       finally:
         device.close()
-      entry.update(contents=contents(head, release), token=fingerprint(disk, head), busy=busy(disk['name'], sys_root=sys_root))
+      entry.update(contents=found, token=fingerprint(disk, head), busy=busy(disk['name'], sys_root=sys_root))
     except (DiskError, ValueError) as error:
       entry.update(error=str(error))
     found.append(entry)
@@ -1237,7 +1321,7 @@ def status():
   release = load_release()
   return {'job': job, 'active': active, 'disks': [] if active else look(), 'car_off': car_off(), 'parked': car_parked(), 'network': network(),
           'image': release and {'version': release['version'], 'download': release.get('download'), 'smallest': release.get('smallest'),
-                                'stored': image_store.Store().complete(release)}}
+                                'stored': image_store.Store().complete(release), 'firmware': firmware.wanting(image_store.Store())}}
 
 
 def choose(name, token, sys_root=SYS):
@@ -1370,7 +1454,9 @@ def execute(name, token, data, in_p_at=None, version=None):
       device.close()
       detach(disk)
       image_store.Store().cancel()  # A download that still runs has no use any more.
-      job.publish('done', force=True, paired=paired)
+      job.publish('done', force=True, paired=paired, firmware=job.updates is not None)
+      if not image_store.Store().complete(release):  # Nobody asked for files that stay on the comma.
+        firmware.drop(image_store.Store())
       log.add('done')
     except Cancelled:
       if device.written:  # Perhaps in the middle of the erasing

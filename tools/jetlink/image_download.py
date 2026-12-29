@@ -7,7 +7,7 @@ import subprocess
 import time
 
 from openpilot.common.swaglog import cloudlog
-from tools.jetlink import image_store, jetson_disk as disk  # noqa: TID251 - top-level JetLink tools
+from tools.jetlink import image_store, jetson_disk as disk, jetson_firmware as firmware  # noqa: TID251 - top-level JetLink tools
 
 SPARE = 3 << 30  # Leave this much free. The deleter of the drive logs makes room long before that,
 SPARE_PERCENT = 8  # but there may be none left to delete, and below 7 % openpilot does not engage.
@@ -126,7 +126,8 @@ class Download:
     self.publish(force=True)
     manifest = self.patiently(self.manifest)
     pieces = list({piece['packed_sha256']: piece for piece in manifest['pieces']}.values())
-    self.store.tidy(pieces)
+    self.store.tidy([*pieces, *firmware.capsules()])
+    self.firmware()
     self.total = sum(piece['packed_size'] for piece in pieces)
     while True:
       missing = [piece for piece in pieces if not self.store.has(piece)]
@@ -138,10 +139,30 @@ class Download:
       # Only now is it complete: what an earlier start left is read back as well.
       damaged = [piece for piece in pieces if self.quiet() and not self.store.right(piece, self.pace_reading)]
       if not damaged:
+        self.firmware()
         return self.store.finish(self.release)
       for piece in damaged:  # One failed read is no reason, and an SSD job that started meanwhile may count on this file.
         if self.quiet() and not self.store.right(piece, self.pace_reading):
           self.store.drop(piece)
+
+  def firmware(self):
+    """For Jetsons with an old boot firmware. The image is of use without these files, so it does not wait for them: the SSD job
+    asks for them once more."""
+    def paced(blocks):
+      for block in blocks:
+        self.pace(len(block))
+        self.publish()
+        yield block
+    for capsule in firmware.capsules():
+      for _ in range(2):
+        if self.quiet() and self.store.has(capsule) and self.store.right(capsule, self.pace_reading) or self.full(capsule['size']):
+          break
+        try:
+          firmware.fetch(self.source, self.store, capsule, paced)
+          break
+        except disk.NETWORK_ERRORS:
+          self.wait('offline' if self.link() == 'none' else 'server', 5)
+    self.reason = None
 
   def quiet(self):
     """Not while the SSD is being written. That job reads the same files."""

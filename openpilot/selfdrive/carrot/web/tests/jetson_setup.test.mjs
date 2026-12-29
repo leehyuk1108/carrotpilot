@@ -68,7 +68,7 @@ test("every code the comma can report has words in every language", () => {
     const words = strings(language);
     for (const code of disks) assert.ok(words[`jetson_disk_error_${code}`], `${language} disk ${code}`);
     for (const code of updates) assert.ok(words[`jetson_update_error_${code}`], `${language} update ${code}`);
-    for (const stage of ["check", "resume", "write", "verify", "setup", "finish"]) assert.ok(words[`jetson_disk_stage_${stage}`]);
+    for (const stage of ["check", "firmware", "resume", "write", "verify", "setup", "finish"]) assert.ok(words[`jetson_disk_stage_${stage}`]);
     for (const reason of ["car", "programs", "offline", "mobile", "metered", "server"]) assert.ok(words[`jetson_disk_wait_${reason}`]);
     for (const reason of ["offline", "server", "space", "disk"]) assert.ok(words[`jetson_image_wait_${reason}`]);
     for (const code of ["image", "running", "unexpected"]) assert.ok(words[`jetson_image_error_${code}`]);
@@ -105,6 +105,28 @@ test("an SSD that was not finished says so and is not called empty", () => {
     assert.equal(holds({ unfinished: true, resumes: false }), words.jetson_disk_holds_unfinished_old);
     assert.equal(new Set([holds({}), holds({ unfinished: true, resumes: true }), holds({ unfinished: true })]).size, 3);
     assert.ok(words.jetson_disk_error_cut);
+  }
+});
+
+test("what the last Jetson said about its boot firmware is on the card of its SSD", () => {
+  for (const language of ["ko", "en", "zh"]) {
+    const { context, words } = page({ replies: [idle], language });
+    const board = (firmware, jetson = true) => context.jetsonDiskBoard({ ...disk, contents: { ...disk.contents, jetson, ...(firmware === undefined ? {} : { firmware }) } });
+    const last = (state, version, rest) => ({ last: { state, reason: "", firmware: version, board: "3767-0005", target: "", ...rest }, earlier: [] });
+    assert.equal(board(undefined), "");                       // A comma with an older version
+    assert.equal(board(null, false), "");
+    assert.equal(board(null), words.jetson_board_none);
+    assert.equal(board({ last: null, earlier: [] }), words.jetson_board_never);
+    assert.match(board(last("ready", "36.4.3")), /36\.4\.3/);
+    const raised = board({ ...last("ready", "36.4.3"), earlier: [{ state: "updating", firmware: "35.5.0" }, { state: "updating", firmware: "35.3.1" }] });
+    assert.match(raised, /35\.3\.1.*36\.4\.3/);
+    assert.match(board(last("updating", "35.3.1", { target: "35.5.0" })), /35\.3\.1.*35\.5\.0/);
+    for (const reason of ["version-other", "board-other", "not-allowed", "gave-up", "file", "disk", "setting", "board-unknown"]) {
+      const shown = board(last("refused", "35.3.1", { reason }));
+      assert.ok(shown.includes("35.3.1") && !shown.includes("{") && shown.endsWith(words[`jetson_board_error_${reason.replaceAll("-", "_")}`].replace("{board}", "3767-0005")), shown);
+    }
+    assert.equal(board(last("refused", "0.0.0", { reason: "version-unknown" })), words.jetson_board_error_version_unknown);
+    for (const text of [words.jetson_board_none, words.jetson_board_never, raised]) assert.match(text, /QSPI/);
   }
 });
 

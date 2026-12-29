@@ -226,7 +226,8 @@ def test_the_image_is_downloaded_ahead_without_a_root_tool(paths):
     async def state():
       return (await (await client.get(url)).json())['image']['state']
     release = json.loads(setup.RELEASE.read_text())
-    assert value['image'] == {'state': 'none', 'version': release['version'], 'done': 0, 'total': release['download'], 'stored': 0}
+    firmware = sum(capsule['download'] for capsule in json.loads((setup.RELEASE.parent / 'jetson_firmware.json').read_text())['capsules'])
+    assert value['image'] == {'state': 'none', 'version': release['version'], 'done': 0, 'total': release['download'], 'stored': 0, 'firmware': firmware}
     this = {'version': release['version']}
     assert await act('image-get', mobile=True, **this) == (400, None)
     for other in ({}, {'version': 'older'}):                                     # the popup was about another version

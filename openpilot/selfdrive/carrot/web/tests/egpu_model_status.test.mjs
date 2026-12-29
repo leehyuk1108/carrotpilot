@@ -76,6 +76,22 @@ for (const language of ["ko", "en"]) {
   });
 }
 
+for (const language of ["ko", "en"]) {
+  test(`a Jetson that did not start and one that does not answer are told apart (${language})`, (t) => {
+    const strings = speak(t, language);
+    const host = { label: "Jetlink", severity: "error", reason: "HELLO timeout" };
+    for (const why of ["off", "silent"]) {
+      const view = describeHost({ ...host, unanswered: why });
+      assert.deepEqual([view.state, view.detail, view.tone], [strings[`egpu_model_host_${why}`], strings[`egpu_model_host_${why}_detail`], "error"]);
+      assert.match(view.detail, /QSPI/);
+      assert.equal(view.amount, "HELLO timeout");
+      assert.equal(describeHost({ ...host, severity: "unknown", unanswered: why }).tone, "error");
+    }
+    for (const why of [undefined, null, "", "other"]) assert.equal(describeHost({ ...host, unanswered: why }).state, strings.egpu_model_host_error);
+    assert.equal(describeHost({ ...host, reason: "[adb-handoff:lock_busy] x", unanswered: "off" }).state, strings.egpu_model_host_usb_error);
+  });
+}
+
 test("failures say what to do, without worker stages or exceptions", (t) => {
   const strings = speak(t, "en");
   let view = describeEgpu({ available: true, state: "waiting_for_network", error_code: "dns", detail: "Temporary failure in name resolution" });

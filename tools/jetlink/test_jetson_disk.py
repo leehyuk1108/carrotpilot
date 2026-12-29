@@ -205,6 +205,12 @@ class Image:
     return [b''.join(data[o:o + n] for o, n in row['extents']) for row in self.manifest['pieces']]
 
 
+@pytest.fixture(autouse=True)
+def no_firmware_files(monkeypatch):
+  """test_jetson_firmware.py is about those."""
+  monkeypatch.setattr(disk.firmware, 'capsules', lambda: [])
+
+
 @pytest.fixture
 def image(tmp_path):
   return Image(tmp_path)

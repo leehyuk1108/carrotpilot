@@ -184,6 +184,52 @@ def test_daemon_retries_and_usb_detach_do_not_renew_initial_deadline(run_daemon)
   assert [r['error'] for r in reports if r['state'] == 'retrying'] == ['HELLO timeout']
 
 
+@pytest.mark.parametrize('controller,expected', [('configured\n', 'silent'), ('not attached\n', 'off'), ('powered\n', 'off'),
+                                                 ('default\n', 'off'), (None, None)])
+def test_a_cable_with_power_and_no_answer_is_told_apart(run_daemon, tmp_path, controller, expected):
+  """A Jetson that did not start and one whose program does not answer look the same otherwise."""
+  if controller:
+    (tmp_path / 'udc/controller/state').write_text(controller)
+  failure = {'stage': 'hello', 'error': LinkTimeout('HELLO timeout')}
+  reports = run_daemon([{'at': 0., **failure}, {'at': 121., **failure}, {'at': 122., 'stage': 'prepare', 'error': LinkError('later')}])
+  assert [(r['state'], r.get('unanswered')) for r in reports if r.get('error')] == [('connecting', None), ('retrying', expected), ('retrying', None)]
+
+
+def test_a_jetson_that_answered_before_is_not_called_unstarted(run_daemon, tmp_path):
+  (tmp_path / 'udc/controller/state').write_text('not attached\n')
+  failure = {'stage': 'hello', 'error': LinkTimeout('HELLO timeout')}
+  # It may just start again, and so may the next one on the cable. Later it is told.
+  reports = run_daemon([{'at': 0.}, {'at': 200., **failure}, {'at': 319., **failure}, {'at': 321., **failure},
+                        {'at': 322., 'attached': False}, {'at': 400., **failure}, {'at': 521., **failure}])
+  assert [r.get('unanswered') for r in reports if r['state'] == 'retrying'] == [None, None, 'off', None, 'off']
+
+
+def test_the_comma_as_host_has_no_controller_to_ask(run_daemon, tmp_path, monkeypatch):
+  (tmp_path / 'udc/controller/state').write_text('not attached\n')
+  monkeypatch.setattr(daemon, 'TRANSPORT_MODE', 'host')
+  assert daemon.unanswered('controller', -1000.) == {}
+
+
+@pytest.mark.parametrize('state', ['retrying', 'connecting'])
+@pytest.mark.parametrize('value,expected', [('off', 'off'), ('silent', 'silent'), ('other', None), (['off'], None), (None, None)])
+def test_the_web_settings_get_the_reason(reports, state, value, expected):
+  reports(state, error='HELLO timeout')
+  before = status.badge()
+  for peer, shown in (({'carrot_host': 'jetson'}, expected), (None, expected), ({'carrot_host': 'mac'}, None)):
+    link = json.loads(status.LINK_STATUS.read_text())
+    status.LINK_STATUS.write_text(json.dumps({**link, 'peer': peer, 'unanswered': value}))
+    web = status.web_status()
+    assert web['unanswered'] == expected and web['health'].get('unanswered') == shown
+    if peer == {'carrot_host': 'jetson'}:
+      assert status.badge() == before                                                  # Nothing longer on the driving screen
+
+
+def test_the_reason_goes_when_the_report_is_old(reports):
+  reports('retrying', error='HELLO timeout', updated=10.)
+  status.LINK_STATUS.write_text(json.dumps({**json.loads(status.LINK_STATUS.read_text()), 'unanswered': 'off'}))
+  assert status.web_status()['unanswered'] is None
+
+
 @pytest.mark.parametrize('stage', ['setup', 'gate', 'prepare', 'warmup', 'serve'])
 def test_daemon_only_grants_grace_during_hello(run_daemon, stage):
   reports = run_daemon([{'at': 0., 'stage': stage, 'error': TimeoutError(f'{stage} failed')}])

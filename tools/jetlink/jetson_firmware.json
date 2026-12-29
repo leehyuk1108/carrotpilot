@@ -1,0 +1,27 @@
+{
+  "format": 1,
+  "board": "3767-0005",
+  "oldest": "35.3.0",
+  "newest": "35.6.2",
+  "enough": "36.0.0",
+  "capsules": [
+    {
+      "file": "FW355.CAP",
+      "version": "35.5.0",
+      "size": 39916427,
+      "sha256": "ba21384c9e6440c93c9121d9d949cb3e443005045fa27fbfa57e53de5633480b",
+      "package": "https://repo.download.nvidia.com/jetson/t234/pool/main/n/nvidia-l4t-bootloader/nvidia-l4t-bootloader_35.5.0-20240613202628_arm64.deb",
+      "member": "opt/ota_package/t23x/TEGRA_BL_3767.Cap",
+      "download": 115081216
+    },
+    {
+      "file": "FW3643.CAP",
+      "version": "36.4.3",
+      "size": 11193906,
+      "sha256": "a7e76bc39adb05233e278054fdcc16e683803c128b6b71c1763e8dc6cfdfa72e",
+      "package": "https://repo.download.nvidia.com/jetson/t234/pool/main/n/nvidia-l4t-jetson-orin-nano-qspi-updater/nvidia-l4t-jetson-orin-nano-qspi-updater_36.4.3-20250107174145_arm64.deb",
+      "member": "opt/ota_package/t23x/jetson-orin-nano-devkit.Cap",
+      "download": 9236498
+    }
+  ]
+}

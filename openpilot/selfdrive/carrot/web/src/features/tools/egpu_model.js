@@ -99,6 +99,10 @@ const FALLBACK_STRINGS = {
   host_ok: "Connected",
   host_warning: "High temperature",
   host_error: "Host error / connection lost",
+  host_off: "Jetson has not started",
+  host_off_detail: "The cable has power, but the Jetson did not start. Its boot firmware (QSPI) may be missing or too old, or it cannot read the SSD. If the SSD is new in this Jetson, it may be updating that firmware: leave the power on and wait about 15 minutes. If that does not help, plug the SSD into the comma and open Make a Jetson SSD to see what the Jetson left on it.",
+  host_silent: "Jetson does not answer",
+  host_silent_detail: "The USB connection is there, but nothing answers. The Jetson may have stopped while starting, also because of an old boot firmware (QSPI). If the SSD is new in this Jetson, it may be updating that firmware: leave the power on and wait about 15 minutes. If that does not help, turn the Jetson off and on, or plug the SSD into the comma and open Make a Jetson SSD.",
   host_unknown: "Waiting for current host health",
   host_ip: "Host IP",
   host_no_ip: "Unavailable",
@@ -171,12 +175,13 @@ function modelNote(row, before = false) {
 function describeHost(host) {
   const severity = ["ok", "warning", "error", "unknown"].includes(host.severity) ? host.severity : "unknown";
   const blocked = String(host.reason || "").includes("[adb-handoff:");
+  const why = ["off", "silent"].includes(host.unanswered) ? host.unanswered : "";
   const temperature = Number.isFinite(host.temp_c) ? `${host.temp_c.toFixed(1)} °C` : "";
-  const state = blocked ? t("host_usb_error") : severity === "ok" && host.active ? t("active") : t(`host_${severity}`);
-  const reason = hostReason(host.reason) || "";
+  const state = blocked ? t("host_usb_error") : why ? t(`host_${why}`) : severity === "ok" && host.active ? t("active") : t(`host_${severity}`);
+  const reason = why && !blocked ? t(`host_${why}_detail`) : hostReason(host.reason) || "";
   return {
     name: (host.fresh === true && typeof host.model === "string" && host.model.trim()) || t("checking"),
-    tone: severity === "error" ? "error" : "", state: [state, temperature].filter(Boolean).join(" · "), detail: reason,
+    tone: severity === "error" || why ? "error" : "", state: [state, temperature].filter(Boolean).join(" · "), detail: reason,
     amount: [reason && reason !== host.reason ? host.reason : "", host.addresses?.length ? `${t("host_ip")} ${host.addresses.join(", ")}` : ""].filter(Boolean).join(" · "),
   };
 }

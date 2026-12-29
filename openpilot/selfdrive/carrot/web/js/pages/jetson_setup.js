@@ -55,6 +55,25 @@ function jetsonDiskHolds(entry) {
   return jetsonSetupText("disk_holds", "{count} partitions on it: {names}", { count: found.partitions.length, names });
 }
 
+/* What the last Jetson with this SSD said about its boot firmware (tools/jetlink/jetson_firmware.py). "" for an SSD that has no such report. */
+function jetsonDiskBoard(entry) {
+  const text = jetsonSetupText;
+  const report = entry.contents?.firmware;
+  if (!report) return entry.contents?.jetson && report === null ? text("board_none", "This SSD cannot check or update the boot firmware (QSPI) of a Jetson. If a new Orin Nano does not start from it, make the SSD again") : "";
+  const { last } = report;
+  if (!last) return text("board_never", "No Jetson has started from this SSD yet. If one was turned on with it, its boot firmware (QSPI) is missing or it cannot read the SSD");
+  const words = { version: last.firmware, target: last.target, board: last.board };
+  if (last.state === "ready") {
+    const before = (report.earlier || []).filter((item) => item.state === "updating").at(-1)?.firmware;
+    return before ? text("board_updated", "This SSD updated the boot firmware (QSPI) of the last Jetson from {before} to {version}", { ...words, before })
+      : text("board_ready", "The boot firmware (QSPI) of the last Jetson is {version}, which is fine", words);
+  }
+  if (last.state === "updating") return text("board_updating", "The boot firmware (QSPI) of the last Jetson is {version}. Its update to {target} was not finished. Put the SSD back in and leave the power on", words);
+  const reason = text(`board_error_${String(last.reason).replaceAll("-", "_")}`, "", words) || last.reason;
+  if (last.firmware === "0.0.0") return reason;
+  return `${text("board_low", "The boot firmware (QSPI) of the last Jetson is {version}, too old for this SSD", words)}. ${reason}`;
+}
+
 /* What the SSD job did until its error, one line per step: [seconds, words, kind]. The kernel's own words stay as they are. */
 function jetsonLogRows(log) {
   const text = jetsonSetupText;
@@ -70,6 +89,7 @@ function jetsonLogRows(log) {
     go: (entry) => text("log_go", "Goes on after {time}", { time: spent(entry.waited) }),
     retry: (entry) => text("log_retry", "Download failed, trying again: {detail}", { detail: entry.detail }),
     erased: () => text("log_erased", "Erased the SSD"),
+    firmware: (entry) => entry.here ? text("log_firmware_here", "Has the Jetson boot firmware files") : text("log_firmware_missing", "Goes on without the Jetson boot firmware files"),
     kernel: (entry) => entry.text,
     less: () => text("log_less", "The same happens too often. From here on there is only a line a minute"),
     error: (entry) => [`${text("log_error", "Error")}: ${entry.code}`, entry.detail,  // What to do about it is above the log.
@@ -294,6 +314,8 @@ function renderJetsonDiskPanel(panel) {
     const steps = jetsonSetupElement("ol", "jetson-setup__steps");
     for (const key of ["disk_next_unplug", "disk_next_insert", "disk_next_power", "disk_next_connect"]) steps.append(jetsonSetupElement("li", "", text(key)));
     nodes.push(steps);
+    if (value.disk.firmware === true) nodes.push(jetsonSetupElement("p", "", text("board_help", "A new Orin Nano can have an old boot firmware (QSPI). The SSD then updates it by itself. The Jetson restarts a few times, which can take 15 minutes. Do not turn it off meanwhile.")));
+    if (value.disk.firmware === false) nodes.push(jetsonSetupElement("p", "", text("board_missing", "The boot firmware (QSPI) files could not be downloaded, so this SSD cannot update an old Jetson. A Jetson that worked before does not need them.")));
   } else if (view.kind !== "idle") {
     nodes.push(jetsonSetupElement("strong", view.kind === "error" ? "jetson-setup__title jetson-setup__title--error" : "jetson-setup__title", view.title));
     // Perhaps another SSD is plugged in now. Whether one continues is only known from the SSD itself: its card below says it.
@@ -314,6 +336,8 @@ function renderJetsonDiskPanel(panel) {
     const obstacle = jetsonDiskObstacle(entry, look);
     const card = jetsonSetupElement("div", "jetson-setup__disk");
     card.append(jetsonSetupElement("strong", "", `${jetsonDiskName(entry)} · ${jetsonSetupBytes(entry.size)}`), jetsonSetupElement("p", "", jetsonDiskHolds(entry)));
+    const board = jetsonDiskBoard(entry);
+    if (board) card.append(jetsonSetupElement("p", "", board));
     if (Number(entry.speed) > 0 && Number(entry.speed) < 5000) card.append(jetsonSetupElement("p", "", text("disk_slow", "Connected at USB 2 speed. It works, but takes much longer.")));
     if (obstacle) card.append(jetsonSetupElement("p", "jetson-setup__title--error", text(`disk_error_${obstacle.replaceAll("-", "_")}`)));
     const button = jetsonSetupButton(text("disk_make", "Make a Jetson SSD"), () => startJetsonDisk(entry), "btn btn--filled");
@@ -485,7 +509,7 @@ async function getJetsonImage() {
   const text = jetsonSetupText;
   const { version } = jetsonSetup.value.image;  // The one that the popup tells the size of
   const view = jetsonImageView(jetsonSetup.value, null);
-  const lines = [text("image_confirm", "Downloads about {size}. It goes on while you drive, and continues after the comma was off.", { size: jetsonSetupBytes(view.total - view.done) }),
+  const lines = [text("image_confirm", "Downloads about {size}. It goes on while you drive, and continues after the comma was off.", { size: jetsonSetupBytes(view.total - view.done + (Number(jetsonSetup.value.image.firmware) || 0)) }),
     text("image_confirm_mobile", "Without Wi-Fi it uses LTE or a phone hotspot, and up to that much data."),
     text("image_confirm_space", "When the comma runs out of space, its oldest drive recordings are deleted first.")];
   if (!await appConfirm(lines.join("\n\n"), { title: text("image_title", "Download the Jetson SSD files"), confirmLabel: text("update_get", "Get") })) return false;
@@ -511,7 +535,8 @@ async function startJetsonDisk(entry) {
   const image = jetsonSetup.value?.image;
   const stored = Boolean(look.image.stored);
   const left = look.image.download - Math.min(Number(image?.done) || 0, look.image.download);
-  if (look.image.download && !stored) lines.push(text("disk_confirm_download", "Downloads about {size}.", { size: jetsonSetupBytes(left) }));
+  const firmware = stored && look.network !== "wifi" ? 0 : Number(look.image.firmware) || 0;  // Only over Wi-Fi when nothing else is needed
+  if (look.image.download && (!stored || firmware)) lines.push(text("disk_confirm_download", "Downloads about {size}.", { size: jetsonSetupBytes((stored ? 0 : left) + firmware) }));
   const metered = look.network === "metered" && !stored;
   const mobile = look.network === "mobile" && !stored;
   if (mobile) lines.push(text("disk_confirm_mobile", "The comma is on LTE. This uses up that much LTE or phone hotspot data and can take over an hour."));

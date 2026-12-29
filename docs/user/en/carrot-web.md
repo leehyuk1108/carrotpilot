@@ -510,7 +510,7 @@ It is always listed, also when no Jetson was ever connected. When it cannot be u
 2. Unplug what is on the comma's USB port and plug in the USB enclosure with the SSD. Its name and size show up after a moment.
 3. Press **Make a Jetson SSD**, check the name of the SSD, then press **Erase and make**. **Everything on the SSD is erased and cannot be recovered.**
 4. The comma downloads and writes, reads everything back, and pairs the disk with itself. You can close the page.
-5. When it is done, put the SSD into the Jetson with its power off, turn the Jetson on and connect it to the comma by USB. No registration is needed. The first start grows the system to the whole SSD.
+5. When it is done, put the SSD into the Jetson with its power off, turn the Jetson on and connect it to the comma by USB. No registration is needed. The first start grows the system to the whole SSD. **The first start of a new Orin Nano can take 15 minutes: do not turn it off meanwhile** (see "A new Orin Nano" below).
 
 **Download the files ahead**: press **Download now** in the same place, even without an SSD. It goes on while you drive, and continues after the comma was off or the Internet was gone. When all of it is here, web settings says "The files are here. Plug in the SSD". Making the SSD then needs no Internet. When a comma update brings a new version of the files, the download stops and says so: press the button again.
 
@@ -518,6 +518,15 @@ It is always listed, also when no Jetson was ever connected. When it cannot be u
 - While driving it is limited to 2 MB per second, so that other connections are not held up. It runs with the lowest priority, and a failure does not affect driving.
 - The files take about 3.7 GB on the comma. When space runs short, the oldest drive recordings are deleted first, and if that is not enough the download waits. Once the SSD is made you can remove them with **Delete the files**. **Stop** keeps what is here, so that you can continue later.
 - With the files downloaded ahead, making the SSD should take about 5 minutes over USB 3 and a little over 10 minutes over USB 2. This is calculated and has not been measured with a real SSD.
+
+**A new Orin Nano** (from 2026-12-29): a Jetson has a boot firmware (QSPI) of its own, apart from the SSD. An Orin Nano that was in stock for long has an old one (35.x), which does not start the SSD. An SSD that is made now checks this firmware first when the Jetson starts, and updates an old one by itself with the official files of NVIDIA.
+
+- With firmware 36.x or later nothing is changed and the Jetson starts at once, also one that you used before.
+- An update goes through two versions (35.5.0, 36.4.3) with a few restarts. It can take 15 minutes, and the comma shows a connection error meanwhile. Do not turn the Jetson off.
+- Only firmware 35.3.0 to 35.6.2 of the Orin Nano 8GB developer kit (module 3767-0005) is updated. Other modules (such as Orin NX), other versions and boards without any firmware have to be flashed from a PC. Do not rely on this for a module on a board that is not from NVIDIA.
+- Plug the SSD into the comma again to see on its card which firmware the last Jetson has, whether it was updated, and if not, why. "No Jetson has started from this SSD yet" means that the firmware is missing or that the Jetson cannot read the SSD.
+- The files are downloaded from NVIDIA while the SSD is made, about 124 MB. Without them the SSD is finished all the same, and the page says that they are missing. An SSD that was made before does not have them: make it again for a new Orin Nano.
+- Updating the firmware of a real board has not been tried yet, only that of a virtual Jetson.
 
 Good to know when making the SSD:
 
@@ -535,7 +544,7 @@ Good to know when making the SSD:
 - The files come from a public GitHub release. Any comma with Internet access can make an SSD, without registering anywhere.
 - An SSD that already holds a Jetson system can be used as it is. Whatever image it was made from, it is erased and installed again.
 - A finished SSD belongs to the comma that made it. To use it with another comma, make it again there.
-- The Jetson board's own firmware (QSPI) is not changed. It has to be from JetPack 6 (L4T 36). An old developer kit may need NVIDIA's one-time update first.
+- Making the SSD does not touch the firmware (QSPI) of the Jetson board. If that has to be updated, the Jetson does it by itself when it starts from the SSD (see "A new Orin Nano" above).
 - If the SSD keeps appearing and disappearing, the comma's USB port may not supply enough power. Try a powered hub or an enclosure with its own power.
 
 ### Try AGNOS 20.8 on a C3

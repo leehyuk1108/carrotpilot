@@ -13,10 +13,12 @@ import re
 import time
 import uuid
 
+from tools.jetlink import jetson_firmware as firmware  # noqa: TID251 - top-level JetLink tools
+
 FOLDER = Path('/data/media/0/hl-jetson-image')
 STATUS = Path('/dev/shm/hl-jetson-image.json')
 REQUEST, COMPLETE, MANIFEST = 'request.json', 'complete.json', 'manifest.json'
-PIECE = re.compile(r'[0-9a-f]{64}\.zst')
+PIECE = re.compile(r'[0-9a-f]{64}\.(zst|cap)')  # .cap: the boot firmware files (jetson_firmware.py), which are no part of the image
 # The download and the SSD job can want the same piece at the same time, so each has its own name for unfinished files.
 DOWNLOAD, SSD = '.part', '.disk.part'
 UNFINISHED = {DOWNLOAD: re.compile(r'[0-9a-f]{64}\.part|manifest\.json\.part|(request|complete)\.json\.\d+\.tmp'),
@@ -50,7 +52,7 @@ class Store:
   # -- What is here
 
   def path(self, piece):
-    return self.folder / f'{piece["packed_sha256"]}.zst'
+    return self.folder / f'{piece["packed_sha256"]}.{piece.get("suffix", "zst")}'
 
   def has(self, piece):
     known = self.known.get(piece['packed_sha256'])
@@ -219,10 +221,13 @@ def report(release, store=None, status=None, now=None):
   if release is None:
     return None
   store, now = store or Store(), time.monotonic() if now is None else now
+  more = firmware.wanting(store)  # Not in "total": the image is complete without them
   if store.complete(release):
-    return {'state': 'done', 'version': release['version'], 'done': store.size(release), 'total': release.get('download'), 'stored': store.used()}
+    return {'state': 'done', 'version': release['version'], 'done': store.size(release), 'total': release.get('download'), 'stored': store.used(),
+            'firmware': more}
   if not store.wanted(release):
-    return {'state': 'none', 'version': release['version'], 'done': store.size(release), 'total': release.get('download'), 'stored': store.used()}
+    return {'state': 'none', 'version': release['version'], 'done': store.size(release), 'total': release.get('download'), 'stored': store.used(),
+            'firmware': more}
   live = read_json(status or STATUS)
   if live and 0 <= now - live.get('updated', -1e9) < STALE and live.get('request') == store.request().get('id'):  # Not of one that was deleted
     return {key: live.get(key) for key in ('state', 'version', 'done', 'total', 'rate', 'reason')}

@@ -86,6 +86,14 @@ test("heat, faults, updates and a lost link are not mixed up", () => {
   const lost = show({}, { fresh: false, state: "disconnected" });
   assert.deepEqual([lost.state, lost.tone], ["연결 안 됨", "error"]);
   assert.match(lost.detail, /내장 모델/);
+  for (const state of ["retrying", "connecting"]) {
+    const off = show({}, { state, unanswered: "off", detail: "HELLO timeout" });
+    assert.deepEqual([off.state, off.tone, off.amount], ["젯슨이 부팅되지 않음", "error", ""]);
+    assert.match(off.detail, /QSPI.*젯슨 SSD 만들기/);
+    assert.equal(show({}, { state, unanswered: "silent" }).state, "젯슨이 응답하지 않음");
+  }
+  assert.equal(show({}, { state: "retrying", fresh: false, unanswered: "off" }).state, "연결 안 됨");
+  assert.deepEqual(show({ active: "a" }, { unanswered: null }), show({ active: "a" }, {}));
   // An older Jetson keeps the model it has.
   const old = show({ compatible: false }, { model: "Cinque v2" });
   assert.equal(old.name, "Cinque v2");

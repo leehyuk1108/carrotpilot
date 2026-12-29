@@ -140,6 +140,19 @@ def host_attached():
   return attached
 
 
+def unanswered(udc, since):
+  """Why nobody answers although the cable has power, for the web settings.
+  The controller is only "configured" while something on the other side uses the USB of the comma. A Jetson whose boot firmware is
+  missing, or does not start the SSD, mostly does not. One that is just starting is given time."""
+  if TRANSPORT_MODE in ('host', 'ios', 'android') or not udc or time.monotonic() - since < CONNECTION_GRACE:
+    return {}
+  try:
+    state = (Path('/sys/class/udc') / udc / 'state').read_text().strip()
+  except OSError:
+    return {}
+  return {'unanswered': 'silent' if state == 'configured' else 'off'}
+
+
 def _role_attached():
   if TRANSPORT_MODE == 'auto':
     try:
@@ -485,12 +498,13 @@ def main():
   cleanup_error = None
   stuck, retry_at = None, 0.  # the cable to close again, when that is all that did not clean up
   usb_probes = 0
-  usb_mode = None
+  usb_mode = udc = None
   tcp_seen = False
   mobile_unavailable = False
   initial_connect_started = None
   runtime_handoff_started = None
   ready_once = False
+  quiet_since = None  # Since when a host on the cable could have answered and did not. Not the same as the grace above: this one starts again.
   if TRANSPORT_MODE == 'auto':
     NAP = Nap(state=lambda: STATE, attached=_role_attached).start()
   try:
@@ -514,7 +528,7 @@ def main():
           cleanup_error, stuck = close_cable(cable, owner)
           retry_at = time.monotonic() + CLEANUP_RETRY
           owner = cable = None
-        peer = None
+        peer = quiet_since = None
         SESSION_MODE = TRANSPORT_MODE
         usb_probes, usb_mode, tcp_seen = 0, None, False
         mobile_unavailable = False
@@ -548,6 +562,8 @@ def main():
       # Retries and USB re-enumeration must not renew the initial grace period.
       if initial_connect_started is None:
         initial_connect_started = time.monotonic()
+      if quiet_since is None:
+        quiet_since = time.monotonic()
       try:
         publish('connecting', peer=peer, protocol=protocol.version)
         gc.collect()
@@ -609,7 +625,7 @@ def main():
                 message = ('NCM selected; waiting for the App to redial, without USB probing' if tcp_seen else
                            arbitration.fallback_diagnostic if usb_probes >= limit else arbitration.diagnostic)
               hint = {'preparation': {'stage': 'transport-selection', 'message': message}} if arbitration else {}
-              publish('connecting', peer=None, protocol=protocol.version, **hint)
+              publish('connecting', peer=None, protocol=protocol.version, **hint, **({} if tcp_seen else unanswered(udc, quiet_since)))
           else:
             raise LinkError('Cable disconnected before a transport was selected')
         wire_protocol = protocol
@@ -724,7 +740,7 @@ def main():
                   preparation={'stage': 'waiting-host', 'message': str(exc)[:300]})
         else:
           log.exception('Jetlink connection failed')
-          publish('retrying', peer=peer, error=str(exc)[:300])
+          publish('retrying', peer=peer, error=str(exc)[:300], **(unanswered(udc, quiet_since) if handshaking else {}))
       finally:
         ACTIVE_UDC = ACTIVE_HOST = None
         if client is not None and client.last_state is not None and 'carrot_hud_connected' in client.last_state:
@@ -750,7 +766,8 @@ def main():
           cleanup_error = cleanup_error or error
           retry_at = time.monotonic() + CLEANUP_RETRY
           cable = owner = None
-        peer = None
+        if peer is not None:
+          peer = quiet_since = None
         SESSION_MODE = TRANSPORT_MODE
       time.sleep(2)
   finally:
