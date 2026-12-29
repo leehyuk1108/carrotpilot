@@ -149,7 +149,7 @@ def run_daemon(tmp_path, monkeypatch):
   client = NS(last_state=None, spec=NS(warped_shape=(1,), packed_nelem=1),
               infer=lambda *a, **kw: step('warmup'), close=close)
   monkeypatch.setattr(daemon, 'setup_gadget', lambda *a, **kw: step('setup'))
-  monkeypatch.setattr(daemon, 'CarrotTransport', lambda *a, **kw: NS(bound_udc='controller', close=Mock()))
+  monkeypatch.setattr(daemon, 'CarrotTransport', lambda *a, **kw: NS(bound_udc='controller', close=Mock(), used=current.get('used', False)))
   monkeypatch.setattr(daemon, 'JetlinkClient', lambda *a, **kw: client)
   monkeypatch.setattr(daemon, 'greet', lambda *a, **kw: step('hello') or peer)
   monkeypatch.setattr(daemon, 'wait_for_boot_update', lambda *a, **kw: step('gate'))
@@ -193,6 +193,21 @@ def test_a_cable_with_power_and_no_answer_is_told_apart(run_daemon, tmp_path, co
   failure = {'stage': 'hello', 'error': LinkTimeout('HELLO timeout')}
   reports = run_daemon([{'at': 0., **failure}, {'at': 121., **failure}, {'at': 122., 'stage': 'prepare', 'error': LinkError('later')}])
   assert [(r['state'], r.get('unanswered')) for r in reports if r.get('error')] == [('connecting', None), ('retrying', expected), ('retrying', None)]
+
+
+def test_the_failed_attempt_itself_takes_the_comma_off_the_bus(run_daemon, tmp_path):
+  """The write that nobody read was ended that way, so the state of now says nothing about the other side."""
+  (tmp_path / 'udc/controller/state').write_text('not attached\n')
+  failure = {'stage': 'hello', 'error': LinkError('gadget write had no reader for 3.000s'), 'used': True}
+  assert [r.get('unanswered') for r in run_daemon([{'at': 0., **failure}, {'at': 121., **failure}]) if r['state'] == 'retrying'] == ['silent']
+
+
+@pytest.mark.parametrize('error', [LinkError('server selected invalid protocol value 9'), LinkError('hello response is not an object'), OSError('USB failure')])
+def test_a_wrong_answer_is_not_called_silence(run_daemon, tmp_path, error):
+  (tmp_path / 'udc/controller/state').write_text('configured\n')
+  reports = run_daemon([{'at': 0.}, {'at': 1., 'stage': 'hello', 'error': LinkTimeout('HELLO timeout')},
+                        {'at': 300., 'stage': 'hello', 'error': error, 'used': True}])
+  assert [r.get('unanswered') for r in reports if r['state'] == 'retrying'] == [None, None]
 
 
 def test_a_jetson_that_answered_before_is_not_called_unstarted(run_daemon, tmp_path):

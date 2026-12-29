@@ -19,6 +19,8 @@ static const guid_t RESOURCES = {0xb122a263, 0x3661, 0x4f68, {0x99, 0x29, 0x78, 
 static const guid_t NVIDIA = {0x781e084c, 0xa330, 0x417c, {0xb6, 0x78, 0x38, 0xe6, 0x96, 0x38, 0x0c, 0xb9}};
 static const guid_t NVIDIA_FIRMWARE = {0xbf0d4599, 0x20d4, 0x414e, {0xb2, 0xc5, 0x35, 0x95, 0xb1, 0xcd, 0xa4, 0x02}};
 static const guid_t NVIDIA_MODULE = {0x3f465b0c, 0x05c4, 0x418b, {0xa2, 0x51, 0xc7, 0x55, 0xb0, 0xbc, 0x6f, 0xd7}};
+static const guid_t NVIDIA_CARRIER = {0x69947f28, 0x0dd1, 0x4635, {0xbb, 0xe9, 0x04, 0xb1, 0xe5, 0x34, 0x76, 0x9c}};
+static const guid_t BOOT_PARTITION = {0xc12a7328, 0xf81f, 0x11d2, {0xba, 0x4b, 0x00, 0xa0, 0xc9, 0x3e, 0xc9, 0x3b}};
 static const guid_t OURS = {0xdf67a43f, 0x8b04, 0x47a8, {0xb8, 0x9a, 0x2d, 0x15, 0x4c, 0xb8, 0x8d, 0x6c}};
 
 #define STORED 7u  // Non-volatile, boot and runtime access
@@ -30,6 +32,7 @@ static const u16 STATUS_FILE[] = u"\\EFI\\HL\\STATUS.TXT";
 static const u16 DISK_FILE[] = u"\\EFI\\HL\\DISK.ID";
 static const u16 UPDATE_FOLDER[] = u"\\EFI\\UpdateCapsule";
 static const u16 UPDATE_FILE[] = u"\\EFI\\UpdateCapsule\\HLPILOT.CAP";
+static const u16 UPDATE_NAME[] = u"HLPILOT.CAP";
 // What both files accept, whatever the revision of the module. Linux writes its own value here at every start.
 static const char BOARD_VALUE[] = "3767-000-0005--1--jetson-orin-nano-devkit-";
 
@@ -78,23 +81,19 @@ static status_t get(const u16 *name, const guid_t *vendor, void *value, u64 size
   return FAILED(status) ? status : found == size ? OK : ABORTED;
 }
 
-// Read back, because everything after it counts on the value.
+// Read back, because everything after it counts on the value. A variable that somebody else made in another way is left alone.
 static int set(const u16 *name, const guid_t *vendor, const void *value, u64 size) {
   u8 now[64];
   u32 attributes = 0;
   u64 found = sizeof(now);
   status_t status = rt->get(name, vendor, &attributes, &found, now);
   if (status == OK && attributes == STORED && found == size && same(now, value, size)) return 1;
-  if ((status == OK && attributes != STORED) || status == TOO_SMALL) rt->set(name, vendor, 0, 0, 0);
+  if (status == NOT_FOUND ? 0 : (FAILED(status) && status != TOO_SMALL) || attributes != STORED) return 0;
   if (FAILED(rt->set(name, vendor, STORED, size, value))) return 0;
   return get(name, vendor, now, size) == OK && same(now, value, size);
 }
 
-static void unset(const u16 *name, const guid_t *vendor) {
-  u8 now[64];
-  u64 size = sizeof(now);
-  if (rt->get(name, vendor, 0, &size, now) != NOT_FOUND) rt->set(name, vendor, 0, 0, 0);
-}
+static void unset(const u16 *name, const guid_t *vendor) { rt->set(name, vendor, 0, 0, 0); }
 
 // ---- Files
 
@@ -108,6 +107,14 @@ static file_t *root_of(handle_t device) {
 static file_t *open(file_t *root, const u16 *name, u64 mode, u64 attributes) {
   file_t *file;
   return root && !FAILED(root->open(root, &file, name, mode, attributes)) ? file : 0;
+}
+
+// Whether nothing is there now.
+static int gone(file_t *root, const u16 *name) {
+  file_t *file;
+  status_t status = root->open(root, &file, name, MODE_READ | MODE_WRITE, 0);
+  if (!FAILED(status)) return file->remove(file) == OK;
+  return status == NOT_FOUND;
 }
 
 static int read(file_t *file, void *data, u64 size) {
@@ -183,35 +190,46 @@ static file_t *source(handle_t device, const u16 *name, file_t **volume) {
   return file;
 }
 
-// Everything in this folder is handed to the UEFI, so nothing else may be in it.
-static int empty_folder(file_t *root) {
+static int same_name(const u16 *a, const u16 *b) {
+  for (; *a && *a == *b; a++) b++;
+  return *a == *b;
+}
+
+// Everything in this folder is handed to the UEFI. Whether only our file is there, of this size, or nothing at all with size 0.
+static int only(file_t *root, u64 expected) {
   static u64 buffer[128];
-  file_t *folder = open(root, UPDATE_FOLDER, MODE_READ | MODE_WRITE, 0);
-  if (!folder) return 1;
-  int clean = 1;
+  file_t *folder;
+  status_t status = root->open(root, &folder, UPDATE_FOLDER, MODE_READ, 0);
+  if (FAILED(status)) return status == NOT_FOUND && !expected;
+  int found = 0, good = 0;
   for (u32 round = 0; round < 64; round++) {
     file_info_t *info = (file_info_t *)buffer;
     u64 size = sizeof(buffer);
-    if (FAILED(folder->read(folder, &size, buffer))) { clean = 0; break; }
-    if (!size) break;
-    if (info->attribute & ATTRIBUTE_DIRECTORY) continue;
-    file_t *file = open(folder, info->name, MODE_READ | MODE_WRITE, 0);
-    if (!file || file->remove(file) != OK) clean = 0;
-    folder->seek(folder, 0);  // Its place in the list may have moved.
+    if (FAILED(folder->read(folder, &size, buffer))) break;
+    if (!size) { good = found == !!expected; break; }  // The end of the list was seen.
+    if (info->attribute & ATTRIBUTE_DIRECTORY) {
+      if (same_name(info->name, u".") || same_name(info->name, u"..")) continue;
+      break;
+    }
+    if (!expected || found++ || !same_name(info->name, UPDATE_NAME) || info->file_size != expected ||
+        !(info->attribute & (ATTRIBUTE_ARCHIVE | ATTRIBUTE_SYSTEM))) break;  // The UEFI takes no others.
   }
   folder->close(folder);
-  return clean;
+  return good;
 }
 
 // ---- What this board is
 
+static char board_value[128];  // What is stored for the UEFI now
+static u64 board_size;         // 0: nothing
+
 static void look(facts_t *facts, file_t *root) {
   file_t *file = open(root, DISK_FILE, MODE_READ, 0);
-  if (file) {
-    if (!read(file, facts->disk, 8)) memset(facts->disk, 0, 8);
-    file->close(file);
-  }
-  if (get(u"HlFirmwareTries", &OURS, &facts->tries, sizeof(facts->tries)) != OK) memset(&facts->tries, 0, sizeof(facts->tries));
+  if (!file || !read(file, facts->disk, 8)) facts->trouble = WHY_FILE;
+  if (file) file->close(file);
+  status_t status = get(u"HlFirmwareTries", &OURS, &facts->tries, sizeof(facts->tries));
+  if (status == NOT_FOUND) memset(&facts->tries, 0, sizeof(facts->tries));
+  else if (status != OK) facts->trouble = WHY_SETTING;
   for (u64 i = 0; i < sys->config_count; i++) {
     if (!same(&sys->config[i].guid, &RESOURCES, 16)) continue;
     const resources_t *table = sys->config[i].table;
@@ -223,11 +241,19 @@ static void look(facts_t *facts, file_t *root) {
       break;
     }
   }
-  // A short name of the module comes first, then the whole number as it is printed on it.
-  const char *module;
-  if (FAILED(boot->locate(&NVIDIA_MODULE, 0, (void **)&module)) || !module) return;
-  for (u32 at = 0; at <= 16; at++)
-    if (same(module + at, "699-", 4) && board_name(module + at, facts->board)) return;
+  // A short name of 13 characters comes first, then the whole number as it is printed on the module: TEGRA_EEPROM_BOARD_INFO, the same
+  // from r35.3.1 to r35.6.2.
+  const char *part;
+  char carrier[10];
+  if (!FAILED(boot->locate(&NVIDIA_MODULE, 0, (void **)&part)) && part) board_name(part + 14, facts->board);
+  // Most boards do not say what the module sits on. One that names another carrier than NVIDIA's needs its maker's firmware.
+  if (!FAILED(boot->locate(&NVIDIA_CARRIER, 0, (void **)&part)) && part && !(board_name(part + 14, carrier) && same(carrier, "3768-", 5)))
+    facts->trouble = WHY_CARRIER;
+  board_size = sizeof(board_value);
+  status = rt->get(u"TegraPlatformCompatSpec", &NVIDIA, 0, &board_size, board_value);
+  if (status != OK) board_size = 0;
+  if (status == TOO_SMALL || (status == OK && !kit_name(board_value, board_size))) facts->trouble = WHY_CARRIER;
+  else if (status != OK && status != NOT_FOUND) facts->trouble = WHY_SETTING;
 }
 
 static void write_status(file_t *root, const facts_t *facts, const plan_t *plan) {
@@ -248,82 +274,118 @@ static void write_status(file_t *root, const facts_t *facts, const plan_t *plan)
 
 // ---- The update
 
-static void forget_request(file_t *root) {
-  u64 wishes;
-  if (get(u"OsIndications", &GLOBAL, &wishes, 8) == OK && wishes & CAPSULE_ON_DISK) {
-    wishes &= ~CAPSULE_ON_DISK;
-    rt->set(u"OsIndications", &GLOBAL, STORED, 8, &wishes);
-  }
-  file_t *file = open(root, UPDATE_FILE, MODE_READ | MODE_WRITE, 0);
-  if (file) file->remove(file);
+// The UEFI does not go back to the disk that it started from (CoDClearCapsuleOnDiskFlag deletes BootNext before it looks for one), but
+// takes the first boot partition of its boot order, and deletes the files of the folder there. So there may be no other one.
+static int alone(handle_t device) {
+  handle_t *handles;
+  u64 count;
+  int mine = 0, others = 0;
+  if (FAILED(boot->handles(0, 0, 0, &count, &handles))) return 0;
+  for (u64 i = 0; i < count; i++) boot->connect(handles[i], 0, 0, 1);  // Every disk, as the UEFI does for its boot menu
+  boot->release(handles);
+  if (FAILED(boot->handles(2, &BOOT_PARTITION, 0, &count, &handles))) return 0;
+  for (u64 i = 0; i < count; i++) handles[i] == device ? mine++ : others++;
+  boot->release(handles);
+  return mine && !others;
 }
 
-// Returns why it could not. Nothing is asked of the firmware before the copy was read back and is right.
-static u32 prepare(handle_t device, file_t *root, const facts_t *facts, const capsule_t *capsule) {
-  u8 *buffer;
-  file_t *volume = 0, *from, *to;
-  tries_t tries = {{0}, capsule->version, tried(facts, capsule->version) + 1};
-  u16 current;
-  u64 wishes = 0;
-  if (FAILED(boot->allocate(4, CHUNK, (void **)&buffer))) return WHY_DISK;
-  from = source(device, capsule->file, &volume);
-  if (!right(from, capsule, buffer, 0)) return WHY_FILE;
-  if (!empty_folder(root)) return WHY_DISK;
-  to = open(root, UPDATE_FOLDER, MODE_READ | MODE_WRITE | MODE_CREATE, ATTRIBUTE_DIRECTORY);
-  if (!to) return WHY_DISK;
+// All that comes later is known to be there before the first thing is changed: with half of it the board would end between two versions.
+static int complete(handle_t device, file_t *root, u32 first, u8 *buffer) {
+  file_t *file = open(root, LAUNCHER, MODE_READ, 0), *volume;
+  int good = file && read(file, buffer, 64) && buffer[0] == 'M' && buffer[1] == 'Z';
+  if (file) file->close(file);
+  for (u32 i = first; i < CAPSULES && good; i++) {
+    file = source(device, capsules[i].file, &volume);
+    good = right(file, &capsules[i], buffer, 0);
+    if (file) file->close(file), volume->close(volume);
+  }
+  return good;
+}
+
+static int copy(handle_t device, file_t *root, const capsule_t *capsule, u8 *buffer) {
+  file_t *volume, *from, *to = open(root, UPDATE_FOLDER, MODE_READ | MODE_WRITE | MODE_CREATE, ATTRIBUTE_DIRECTORY);
+  if (!to) return 0;
   to->close(to);
-  to = open(root, UPDATE_FILE, MODE_READ | MODE_WRITE | MODE_CREATE, 0);
-  if (!to) return WHY_DISK;
-  int good = right(from, capsule, buffer, to);
-  good = !FAILED(to->flush(to)) && good;
-  good = !FAILED(to->close(to)) && good;
-  from->close(from);
-  volume->close(volume);
+  if (!(from = source(device, capsule->file, &volume))) return 0;
+  to = open(root, UPDATE_FILE, MODE_READ | MODE_WRITE | MODE_CREATE, ATTRIBUTE_ARCHIVE);
+  int good = to && right(from, capsule, buffer, to);
+  if (to) {
+    good = !FAILED(to->flush(to)) && good;
+    good = !FAILED(to->close(to)) && good;
+  }
+  from->close(from), volume->close(volume);
   to = good ? open(root, UPDATE_FILE, MODE_READ, 0) : 0;
   good = right(to, capsule, buffer, 0);
   if (to) to->close(to);
-  boot->release(buffer);
-  if (!good) return WHY_DISK;
+  return good && only(root, capsule->size);
+}
+
+// Returns why it could not, with everything as it was. The request itself comes last, after the copy was read back and is right.
+static u32 prepare(handle_t device, file_t *root, const facts_t *facts, u32 capsule) {
+  u8 *buffer;
+  u64 wishes = 0, supported = 0;
+  tries_t tries = {{0}, {0}};
+  status_t status = get(u"OsIndications", &GLOBAL, &wishes, 8);
+  if (status == NOT_FOUND) wishes = 0;
+  else if (status != OK) return WHY_SETTING;
+  if (wishes & CAPSULE_ON_DISK) return WHY_BUSY;  // The UEFI would have done it before it came here. Not our request.
+  // A UEFI without support would start again and again for a request that it never takes back.
+  if (get(u"OsIndicationsSupported", &GLOBAL, &supported, 8) != OK || !(supported & CAPSULE_ON_DISK)) return WHY_LOWEST;
+  if (!alone(device)) return WHY_DISKS;
+  if (!only(root, 0)) return WHY_BUSY;
+  if (FAILED(boot->allocate(4, CHUNK, (void **)&buffer))) return WHY_DISK;
+  // Counted before the long work: the UEFI ends a program that takes more than five minutes, and that has to end some day, too.
   for (u32 i = 0; i < 8; i++) tries.disk[i] = facts->disk[i];
-  if (!set(u"HlFirmwareTries", &OURS, &tries, sizeof(tries)) ||
-      !set(u"TegraPlatformCompatSpec", &NVIDIA, BOARD_VALUE, sizeof(BOARD_VALUE))) return WHY_SETTING;
-  // The UEFI looks for the file on the first disk of its boot order, and there may be an SD card in front of this one.
-  if (get(u"BootCurrent", &GLOBAL, &current, 2) == OK && !set(u"BootNext", &GLOBAL, &current, 2)) return WHY_SETTING;
-  if (get(u"OsIndications", &GLOBAL, &wishes, 8) != OK) wishes = 0;
-  wishes |= CAPSULE_ON_DISK;
-  return set(u"OsIndications", &GLOBAL, &wishes, 8) ? WHY_NONE : WHY_SETTING;
+  for (u32 i = 0; i < CAPSULES; i++) tries.count[i] = tried(facts, i) + (i == capsule);
+  u32 why = WHY_NONE;
+  if (!set(u"HlFirmwareTries", &OURS, &tries, sizeof(tries))) why = WHY_SETTING;
+  else if (!complete(device, root, capsule, buffer)) why = WHY_FILE;
+  else if (!copy(device, root, &capsules[capsule], buffer)) why = WHY_DISK;
+  else if (!set(u"TegraPlatformCompatSpec", &NVIDIA, BOARD_VALUE, sizeof(BOARD_VALUE))) why = WHY_SETTING;
+  else {
+    u64 more = wishes | CAPSULE_ON_DISK;
+    if (!set(u"OsIndications", &GLOBAL, &more, 8)) why = WHY_SETTING, rt->set(u"OsIndications", &GLOBAL, STORED, 8, &wishes);
+  }
+  boot->release(buffer);
+  if (!why) return WHY_NONE;
+  gone(root, UPDATE_FILE);
+  // As it was, also when nothing was there
+  if (why == WHY_SETTING) rt->set(u"TegraPlatformCompatSpec", &NVIDIA, board_size ? STORED : 0, board_size, board_size ? board_value : 0);
+  u32 before = 0;  // It was not tried. The reason that is shown stays the true one.
+  tries.count[capsule]--;
+  for (u32 i = 0; i < CAPSULES; i++) before += tries.count[i];
+  if (before) set(u"HlFirmwareTries", &OURS, &tries, sizeof(tries));
+  else unset(u"HlFirmwareTries", &OURS);
+  return why;
 }
 
 static void check(handle_t device, file_t *root) {
   static facts_t facts;
   look(&facts, root);
   plan_t plan = decide(&facts);
+  if (plan.state == STATE_READY) unset(u"HlFirmwareTries", &OURS);
+  // A copy that no UEFI took. Whoever asks for another update one day must not get this one with it.
+  if (!gone(root, UPDATE_FILE) && plan.state == STATE_UPDATE) plan = refuse(WHY_DISK);
+  write_status(root, &facts, &plan);  // Before an update: a reset in the middle leaves a trace.
   if (plan.state == STATE_UPDATE) {
-    const capsule_t *capsule = &capsules[plan.capsule];
-    write_status(root, &facts, &plan);  // First: a reset in the middle leaves a trace.
     say("\nHL Pilot: the boot firmware of this Jetson is "), say_version(facts.version), say(", too old for this SSD.\n");
-    say("Updating to "), say_version(capsule->version), say(". It takes up to 15 minutes and restarts by itself.\n");
+    say("Updating to "), say_version(capsules[plan.capsule].version), say(". It takes up to 15 minutes and restarts by itself.\n");
     say("DO NOT TURN OFF THE POWER.\n");
-    u32 why = prepare(device, root, &facts, capsule);
+    u32 why = prepare(device, root, &facts, plan.capsule);
     if (!why) {
       boot->stall(3000000);
-      rt->reset(1, OK, 0, 0);  // Warm, as NVIDIA's installer does
+      rt->reset(1, OK, 0, 0);  // Warm, as NVIDIA's installer does. It does not come back.
       why = WHY_SETTING;
     }
-    unset(u"BootNext", &GLOBAL);
     plan = refuse(why);
+    write_status(root, &facts, &plan);
   }
-  if (plan.state == STATE_READY) unset(u"HlFirmwareTries", &OURS);
   if (plan.state == STATE_REFUSED && facts.version && facts.version < ENOUGH) {
-    forget_request(root);
     say("\nHL Pilot: the boot firmware of this Jetson is "), say_version(facts.version), say(", too old for this SSD.\n");
     say("It was not updated: "), say(REASONS[plan.why]), say(".\n");
     say("Plug the SSD into the comma and open the web settings to see why.\n");
-    write_status(root, &facts, &plan);
     boot->stall(10000000);
-    return;
   }
-  write_status(root, &facts, &plan);
 }
 
 // ---- NVIDIA's boot program

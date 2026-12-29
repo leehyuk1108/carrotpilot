@@ -55,6 +55,16 @@ function jetsonDiskHolds(entry) {
   return jetsonSetupText("disk_holds", "{count} partitions on it: {names}", { count: found.partitions.length, names });
 }
 
+/* Where the updates began that led to the version of now. An SSD can have been in other Jetsons, and an update can have failed. */
+function jetsonBoardBefore(last, earlier) {
+  let version = last.firmware;
+  for (const item of earlier) {
+    if (item.state !== "updating" || item.board !== last.board || (item.target !== version && item.firmware !== version)) break;
+    if (item.target === version) version = item.firmware;  // Otherwise the same step was tried more than once.
+  }
+  return version === last.firmware ? "" : version;
+}
+
 /* What the last Jetson with this SSD said about its boot firmware (tools/jetlink/jetson_firmware.py). "" for an SSD that has no such report. */
 function jetsonDiskBoard(entry) {
   const text = jetsonSetupText;
@@ -64,7 +74,7 @@ function jetsonDiskBoard(entry) {
   if (!last) return text("board_never", "No Jetson has started from this SSD yet. If one was turned on with it, its boot firmware (QSPI) is missing or it cannot read the SSD");
   const words = { version: last.firmware, target: last.target, board: last.board };
   if (last.state === "ready") {
-    const before = (report.earlier || []).filter((item) => item.state === "updating").at(-1)?.firmware;
+    const before = jetsonBoardBefore(last, report.earlier || []);
     return before ? text("board_updated", "This SSD updated the boot firmware (QSPI) of the last Jetson from {before} to {version}", { ...words, before })
       : text("board_ready", "The boot firmware (QSPI) of the last Jetson is {version}, which is fine", words);
   }

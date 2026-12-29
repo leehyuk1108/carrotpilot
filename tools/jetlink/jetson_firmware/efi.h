@@ -37,6 +37,8 @@ typedef struct { u64 size, file_size, physical_size; u8 times[48]; u64 attribute
 #define MODE_WRITE 2ull
 #define MODE_CREATE 0x8000000000000000ull
 #define ATTRIBUTE_DIRECTORY 0x10ull
+#define ATTRIBUTE_SYSTEM 4ull
+#define ATTRIBUTE_ARCHIVE 0x20ull
 
 typedef struct {
   u32 revision;

@@ -45,11 +45,13 @@ MARKER_AT, MARKER = 512 * 1024, b'HL-JETSON-DISK\n'
 PIECE_MAX = 64 << 20
 MANIFEST_MAX = 32 << 20
 PAGE = 4096
+BLOCK = 1 << 18  # Of a download
 WINDOW = 3  # Pieces in flight. Each needs its compressed and its raw size in memory.
 MEMORY = 400 << 20  # The job itself used 210 MB with the heaviest pieces. Without enough the kernel would end it, with the SSD erased.
 ERASED_KEPT = 4  # Registrations of erased disks
 OFFLINE_LIMIT = 20 * 60
 FIRMWARE_LIMIT = 10 * 60  # For the boot firmware files, without the waits for the car
+LINK_LOOK = 5  # Seconds between two looks at the network while they come
 PAUSE_LIMIT = 60 * 60
 AWAY_LIMIT = 15  # Out of P
 LEFT_P_LIMIT = AWAY_LIMIT + 5  # The manager waits that long before it says parked again.
@@ -258,6 +260,12 @@ class Device:
     self.same(0, head)
     self.same(self.tail_offset(), bytes(self.size - self.tail_offset()))
 
+  def place(self, offset, data):
+    """Written and read back, also more than one transfer holds."""
+    self.write(offset, data)
+    if self.digest([(offset, len(data))]) != hashlib.sha256(data).hexdigest():
+      raise DiskError('unreliable', f'at {offset}')
+
   def same(self, offset, data):
     if self.read(offset, len(data)) != data:
       raise DiskError('unreliable', f'at {offset}')
@@ -346,15 +354,28 @@ class Source:
     with self.opener(url) as response:
       size = 0
       while True:
-        if self.halt:
-          raise Paused('Paused')
-        block = response.read(1 << 18)
+        block = self.block(response)
         if not block:
           return
         size += len(block)
         if size > limit:
           raise ValueError('Oversized reply')
         yield block
+
+  def block(self, response):
+    """Up to 256 KB. From a slow server it is what came in a second: nothing that ends the download may wait for the rest."""
+    read, parts, size, started = getattr(response, 'read1', response.read), [], 0, time.monotonic()
+    while size < BLOCK and time.monotonic() - started < 1:
+      if self.halt:
+        raise Paused('Paused')
+      part = read(BLOCK - size)
+      if not part:
+        break
+      parts.append(part)
+      size += len(part)
+    if self.halt:
+      raise Paused('Paused')
+    return b''.join(parts)
 
   def get(self, name, limit):
     return b''.join(self.blocks(name, limit))
@@ -552,7 +573,7 @@ class Job:
     self.begun = lambda: None
     self.story, self.trouble = story or job_log.Silent(), None
     self.stage, self.done, self.total, self.reason = 'check', 0, 0, None
-    self.updates = None  # The boot firmware files for the SSD, all of them or none
+    self.updates = None  # The boot firmware files for the SSD and the program that uses them, or None without one of them
     self.rate, self.samples = None, []
     self.stopping = False
     self.last_publish = -1e9
@@ -898,10 +919,10 @@ class Job:
   def firmware(self):
     """The files that let the SSD raise the boot firmware of an old Jetson. Most Jetsons do without, so nothing here ends the job
     or waits for a network: what cannot be had now is left out, and the page says so at the end."""
-    store, capsules = self.source.store, firmware.capsules()
+    store, capsules, front = self.source.store, firmware.capsules(), firmware.program()
     if store is None:
       return
-    missing = [capsule for capsule in capsules if not self.steady(lambda capsule=capsule: store.right(capsule))]
+    missing = [capsule for capsule in capsules if not self.steady(lambda capsule=capsule: store.right(capsule))] if front else []
     if missing:
       self.begin('firmware', sum(capsule['download'] for capsule in missing))
       with contextlib.suppress(OSError):
@@ -913,15 +934,24 @@ class Job:
         try:
           left = FIRMWARE_LIMIT
           for capsule in missing:
+            if self.crowded(store, sum(row['size'] for row in missing if not store.has(row))):
+              break
             left = self.bring(pool, capsule, left)
             if left <= 0:
               break
         finally:
           self.source.halt = True  # The pool waits for the thread.
       self.source.halt = False
-    if all(store.has(capsule) for capsule in capsules):
-      self.updates = [store.path(capsule) for capsule in capsules]
+    if front and all(store.has(capsule) for capsule in capsules):
+      self.updates = [store.path(capsule) for capsule in capsules], front
     self.story.add('firmware', here=self.updates is not None)
+
+  @staticmethod
+  def crowded(store, size):
+    try:
+      return store.full(size)
+    except OSError:
+      return True
 
   def bring(self, pool, capsule, left):
     """Returns the seconds that are left, 0 when it is not to be had."""
@@ -929,28 +959,35 @@ class Job:
       for block in blocks:
         self.done = min(self.done + len(block), self.total)
         yield block
-    for _ in range(2):  # The first file has 115 MB.
+    failures = 0
+    while left > 0 and failures < 2:  # The first file has 115 MB. A car that leaves P is not a failure of the server.
       self.gate()
-      if self.connection() in ('none', None, *self.refused):
+      link = self.connection()
+      if link is None and self.car():
+        continue
+      if link in ('none', None, *self.refused):
         return 0
       self.source.halt, started, before = False, self.clock(), self.done
-      future, waited, ended = pool.submit(firmware.fetch, self.source, self.source.store, capsule, paced), 0, False
+      future, waited, ended, looked = pool.submit(firmware.fetch, self.source, self.source.store, capsule, paced), 0, False, started
       while not ended:
         ended, value = self.fetched(future)
         if not ended:
           waited += self.gate()  # Ends the download when the car leaves P.
           self.publish()
-          if self.clock() - started - waited > left:
+          if self.clock() - looked >= LINK_LOOK:  # The comma may have gone from Wi-Fi to LTE in the middle of the file.
+            link, looked = self.connection(), self.clock()
+          if link in self.refused or self.clock() - started - waited > left:
             self.source.halt = True
       left -= self.clock() - started - waited
       if not isinstance(value, Exception):
         return left
       self.done = before
       if not isinstance(value, Paused):
+        failures += 1
         self.failed(value)
-      if left <= 0:
-        return 0
-      self.sleep(2)
+      if failures < 2 and left > 0:
+        self.sleep(2)
+        left -= 2
     return 0
 
   def patiently(self, download, online=lambda: True):
@@ -1207,15 +1244,21 @@ def add_firmware(job):
   """Before the partition table is there. Without the files, or with an image that is built in another way, the SSD stays as it was."""
   if job.updates is None:
     return
-  original, number = job.steady(lambda: firmware.launcher(job.device, job.manifest)), os.urandom(8)  # Once: the next step writes over it.
-  if original is None:
-    job.updates = None
-  else:
+  paths, front = job.updates
+  job.updates = None
+  original = job.steady(lambda: firmware.launcher(job.device, job.manifest))  # Once: the last step writes over it.
+  if original is not None:
+    boot, spare = (offset for offset, _ in firmware.places(job.manifest))
     try:
-      job.steady(lambda: firmware.install(job.device, job.manifest, original, job.updates, number))
-    except ValueError as error:  # A file on the comma went bad since it was checked. Nothing was put in front of the boot program.
-      job.updates = None
+      start = firmware.boot_volume(job.manifest, original, front, os.urandom(8))
+      job.steady(lambda: job.device.place(spare, firmware.spare_volume(job.manifest, paths)))
+    except ValueError as error:  # A file on the comma went bad since it was checked. The boot partition is still the one of the image.
       job.story.add('retry', detail=job_log.short(error))
+    else:
+      # The program last: it must never be there without the files. From here on nothing is left out any more, because half of a boot
+      # partition starts nothing. It is in the memory already, and what goes wrong now is the SSD.
+      job.steady(lambda: job.device.place(boot, start))
+      job.updates = paths, front
   job.story.add('firmware', here=job.updates is not None)
 
 
@@ -1292,12 +1335,12 @@ def look(sys_root=SYS):
       device = Device('/dev/' + disk['name'], writable=False)
       try:
         head = device.read(0, layout.HEAD)
-        found = contents(head, release)
-        table = layout.parse(head) if found['jetson'] else None
-        found['firmware'] = firmware.report(device, table['partitions']) if table and table['sector'] == layout.SECTOR else None
+        holds = contents(head, release)
+        table = layout.parse(head) if holds['jetson'] else None
+        holds['firmware'] = firmware.report(device, table['partitions']) if table and table['sector'] == layout.SECTOR else None
       finally:
         device.close()
-      entry.update(contents=found, token=fingerprint(disk, head), busy=busy(disk['name'], sys_root=sys_root))
+      entry.update(contents=holds, token=fingerprint(disk, head), busy=busy(disk['name'], sys_root=sys_root))
     except (DiskError, ValueError) as error:
       entry.update(error=str(error))
     found.append(entry)

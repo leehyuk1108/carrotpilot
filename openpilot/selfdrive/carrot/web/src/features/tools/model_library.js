@@ -16,6 +16,11 @@ function t(key, values = {}) {
   return text.replace(/\{(\w+)\}/g, (_match, name) => values[name] ?? "");
 }
 
+/* Whether the eGPU has the card. One that was only here before leaves it to a host that gives no answer: nothing else would say why. */
+export function ownEgpu(status) {
+  return status?.egpu_connected === true || (status?.available === true && !status?.jetlink?.unanswered);
+}
+
 /* What is attached. `shown`: has a tab. `live`: worth opening by itself. `driving`: its model drives now. */
 export function externalModels(status) {
   const host = status?.jetlink || null;
@@ -30,7 +35,7 @@ export function externalModels(status) {
     name: t("tab_jetson"),
   };
   const phone = linked && !isJetson;
-  const own = status?.egpu_connected === true || status?.available === true;
+  const own = ownEgpu(status);
   const egpu = {
     shown: status?.egpu_connected === true || (!jetson.shown && (own || phone)),
     live: status?.egpu_connected === true || (phone && live),

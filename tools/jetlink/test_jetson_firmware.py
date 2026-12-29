@@ -1,5 +1,6 @@
 """An SSD that raises the boot firmware of an old Jetson. The program on the Jetson itself runs in virtual machines: jetson_firmware/vm/run.py."""
 import ctypes
+import gc
 import hashlib
 import importlib.util
 import io
@@ -13,6 +14,7 @@ import shutil
 import struct
 import subprocess
 import tarfile
+import tracemalloc
 import types
 
 import pytest
@@ -94,13 +96,15 @@ def rules(tmp_path_factory):
   (folder / 'rules.c').write_text('''
 #include "decide.h"
 #pragma GCC diagnostic ignored "-Wunused-function"
-unsigned judge(u32 version, u32 lowest, const char *part, u32 target, u32 count, int same_disk, char *status) {
-  facts_t facts = {version, lowest, 0x230500, 3, "", {{1, 2, 3, 4, 5, 6, 7, 8}, target, count}, {1, 2, 3, 4, 5, 6, 7, same_disk ? 8 : 9}};
+unsigned judge(u32 version, u32 lowest, const char *part, u32 first, u32 second, int same_disk, u32 trouble, char *status) {
+  facts_t facts = {version, lowest, 0x230500, 3, "", trouble, {{1, 2, 3, 4, 5, 6, 7, 8}, {first, second}},
+                   {1, 2, 3, 4, 5, 6, 7, same_disk ? 8 : 9}};
   if (part) board_name(part, facts.board);
   plan_t plan = decide(&facts);
   describe(status, &facts, &plan);
   return plan.state | plan.why << 8 | plan.capsule << 16;
 }
+int kit(const char *value, u64 size) { return kit_name(value, size); }
 void digest(const u8 *data, u64 size, u64 step, u8 *out) {
   sha_t sha;
   sha_begin(&sha);
@@ -117,10 +121,9 @@ void digest(const u8 *data, u64 size, u64 step, u8 *out) {
 NANO, SUPER, NX, NANO_4GB = '699-13767-0005-300 K.2', '699-13767-0005-301 A.1', '699-13767-0000-300 K.2', '699-13767-0004-300 K.2'
 
 
-def judge(rules, version, part=NANO, lowest='0.0.0', target='0.0.0', count=0, same_disk=True):
+def judge(rules, version, part=NANO, lowest='0.0.0', tried=(0, 0), same_disk=True, trouble=0):
   status = ctypes.create_string_buffer(firmware.BLOCK)
-  packed = [build.number(value) for value in (version, lowest, target)]
-  value = rules.judge(packed[0], packed[1], part and part.encode(), packed[2], count, int(same_disk), status)
+  value = rules.judge(build.number(version), build.number(lowest), part and part.encode(), *tried, int(same_disk), trouble, status)
   report = firmware.parse(status.raw)
   assert report['firmware'] == version and report['last'] == '35.5.0:3' and report['program'] == build.source()
   assert status.raw.endswith(b'\n') and status.raw.isascii()
@@ -143,15 +146,35 @@ def test_only_the_module_that_both_files_are_for(rules):
   for part in (NX, NANO_4GB, '699-13767-0003-300', '699-13701-0005-500', '699-13767-0005'[:13] + '1' + '-300'):
     assert judge(rules, '35.3.1', part) == ('refused', 'board-other'), part
     assert judge(rules, '36.4.3', part) == ('ready', None)
-  for part in (None, '', '900-13767-0005-300', '699-1376x-0005-300', '699'):
+  for part in (None, '', '900-13767-0005-300', '699-1376x-0005-300', '699', ' 699-13767-0005-300', '699013767-0005-300', '699-13767/0005-300',
+               '699-13767-00055300', '3767-0005-300', 'x' * 14):
     assert judge(rules, '35.5.0', part) == ('refused', 'board-unknown'), part
 
 
 def test_it_does_not_try_forever(rules):
   for count, expected in ((0, 'updating'), (2, 'updating'), (3, 'refused'), (9, 'refused')):
-    assert judge(rules, '35.3.1', target='35.5.0', count=count)[0] == expected
-  assert judge(rules, '35.5.0', target='35.5.0', count=3) == ('updating', '36.4.3')     # The next one has its own three
-  assert judge(rules, '35.3.1', target='35.5.0', count=3, same_disk=False)[0] == 'updating'   # and so has an SSD that was made again.
+    assert judge(rules, '35.3.1', tried=(count, 0))[0] == expected and judge(rules, '35.5.0', tried=(0, count))[0] == expected
+  assert judge(rules, '35.5.0', tried=(3, 0)) == ('updating', '36.4.3')                 # The next one has its own three
+  assert judge(rules, '35.3.1', tried=(3, 1)) == ('refused', 'gave-up')                 # that do not give the first one new ones,
+  assert judge(rules, '35.3.1', tried=(3, 3), same_disk=False)[0] == 'updating'         # but an SSD that was made again does.
+
+
+def test_trouble_only_matters_to_a_board_that_would_be_updated(rules):
+  reasons = re.search(r'enum \{ (WHY_NONE.*?) \}', (firmware.PROGRAM.parent / 'decide.h').read_text())[1].split(', ')
+  for name, word in (('WHY_CARRIER', 'carrier-other'), ('WHY_FILE', 'file'), ('WHY_SETTING', 'setting')):
+    trouble = reasons.index(name)
+    assert judge(rules, '35.3.1', trouble=trouble) == judge(rules, '35.5.0', trouble=trouble) == ('refused', word)
+    assert judge(rules, '36.4.3', trouble=trouble) == ('ready', None)
+    assert judge(rules, '35.3.1', NX, trouble=trouble) == ('refused', 'board-other')
+
+
+@pytest.mark.parametrize('value,expected', [
+  ('3767-300-0005-E.1-1-1-jetson-orin-nano-devkit-', True), ('3767-000-0005--1--jetson-orin-nano-devkit-', True),
+  ('3767-300-0005-E.1-1-1-jetson-orin-nano-devkit-super-', True), ('3767-300-0005-E.1-1-1-jetson-orin-nano-devkit', True),
+  ('3767-300-0005-E.1-1-1-jetson-orin-nano-devkit\0', True), ('3767-300-0005-E.1-1-1-jetson-orin-nano-devkitx-', False),
+  ('3767-300-0005-E.1-1-1-boson-orin-nano-', False), ('3767-300-0005-E.1-1-1-my-orin-nano-devkit-', False), ('jetson', False), ('', False)])
+def test_another_makers_board_is_known_by_its_name(rules, value, expected):
+  assert bool(rules.kit(value.encode(), ctypes.c_uint64(len(value)))) is expected
 
 
 def test_a_board_that_refuses_the_file_is_not_asked(rules):
@@ -170,7 +193,7 @@ def test_sha256(rules):
 def test_the_page_has_words_for_every_reason():
   source = (firmware.PROGRAM.parent / 'decide.h').read_text()
   reasons = set(re.findall(r'"([a-z-]+)"', re.search(r'REASONS\[\] = \{(.*?)\};', source, re.S)[1]))
-  assert len(reasons) == 9
+  assert len(reasons) == 12
   for language in ('ko', 'en', 'zh'):
     page = (Path(__file__).parents[2] / f'openpilot/selfdrive/carrot/web/js/translations/{language}.js').read_text()
     assert not [reason for reason in reasons if f' jetson_board_error_{reason.replace("-", "_")}: ' not in page], language
@@ -222,7 +245,7 @@ def test_a_partition_can_be_read_back():
   if check:
     path = Path(os.environ.get('TMPDIR', '/tmp')) / f'hl-volume-{os.getpid()}.img'
     try:
-      path.write_bytes(built)
+      path.write_bytes(built + bytes(SMALL - len(built)))
       assert subprocess.run([check, '-n', str(path)], capture_output=True).returncode == 0
     finally:
       path.unlink(missing_ok=True)
@@ -232,6 +255,12 @@ def test_a_partition_can_be_read_back():
 def test_what_does_not_fit_is_not_made(content):
   with pytest.raises(ValueError):
     firmware.volume(content, SMALL, 1)
+
+
+def test_only_the_used_part_is_made():
+  """The whole of a partition would be 64 MB of the comma's memory, twice."""
+  built = firmware.volume({'A/B.BIN': bytes(3 * MIB)}, 64 * MIB, 1)
+  assert len(built) < 5 * MIB and len(built) % 4096 == 0
 
 
 def test_garbage_is_no_partition():
@@ -284,8 +313,8 @@ def test_the_program_goes_in_front_of_the_one_of_the_image(ssd, files, tmp_path)
   assert original == LAUNCHER
   outside = [(0, PLACES[2]['start'] * 512), ((PLACES[3]['end'] + 1) * 512, ssd.size - (PLACES[3]['end'] + 1) * 512)]
   before = ssd.digest(outside)
-  for _ in range(2):                                                                   # Again after the car left P in the middle
-    firmware.install(ssd, MANIFEST, original, stored(files, tmp_path / 'store'), b'12345678')
+  ssd.place(PLACES[3]['start'] * 512, firmware.spare_volume(MANIFEST, stored(files, tmp_path / 'store')))
+  ssd.place(PLACES[2]['start'] * 512, firmware.boot_volume(MANIFEST, original, firmware.program(), b'12345678'))
   boot, spare = content(ssd, 10), content(ssd, 13)
   assert boot.file(firmware.BOOT) == firmware.PROGRAM.read_bytes() and boot.file(firmware.LAUNCHER) == LAUNCHER
   assert boot.file(firmware.DISK) == b'12345678' and boot.file(firmware.STATUS) == b' ' * 4096
@@ -296,7 +325,7 @@ def test_the_program_goes_in_front_of_the_one_of_the_image(ssd, files, tmp_path)
 
 def test_the_names_are_those_that_the_program_opens():
   program, rules = ((firmware.PROGRAM.parent / name).read_text() for name in ('hlboot.c', 'decide.h'))
-  opened = {name.replace('\\\\', '/').strip('/') for name in re.findall(r'static const u16 \w+\[\] = u"(.*?)";', program)}
+  opened = {name.replace('\\\\', '/').strip('/') for name in re.findall(r'static const u16 \w+\[\] = u"(\\\\.*?)";', program)}
   assert opened == {firmware.LAUNCHER, firmware.STATUS, firmware.DISK, 'EFI/UpdateCapsule', 'EFI/UpdateCapsule/HLPILOT.CAP'}
   assert f'#define STATUS_BLOCK {firmware.BLOCK}\n' in rules and f'#define HISTORY {firmware.HISTORY}\n' in program
   assert all(f'u"\\\\HL\\\\{row["file"]}"' in build.header(CONFIG) for row in CONFIG['capsules'])
@@ -313,13 +342,28 @@ def test_an_image_that_is_built_in_another_way_stays_as_it_is(ssd, change):
   assert firmware.launcher(ssd, manifest) is None
 
 
-def test_a_file_that_went_bad_changes_nothing_in_front_of_the_boot_program(ssd, files, tmp_path):
-  paths, before = stored(files, tmp_path / 'store'), ssd.read(PLACES[2]['start'] * 512, SMALL)
-  for damage in (lambda path: path.write_bytes(bytes(files.rows[1]['size'])), lambda path: path.write_bytes(b'short')):
+def test_a_file_that_went_bad_is_found(files, tmp_path):
+  paths = stored(files, tmp_path / 'store')
+  for damage in (lambda path: path.write_bytes(bytes(files.rows[1]['size'])), lambda path: path.write_bytes(b'short'), Path.unlink):
     damage(paths[1])
-    with pytest.raises(ValueError):
-      firmware.install(ssd, MANIFEST, LAUNCHER, paths, b'12345678')
-    assert ssd.read(PLACES[2]['start'] * 512, SMALL) == before
+    with pytest.raises(ValueError, match='update file'):
+      firmware.spare_volume(MANIFEST, paths)
+
+
+def test_a_program_that_is_not_whole_is_not_used(tmp_path, monkeypatch):
+  assert firmware.program() == firmware.PROGRAM.read_bytes()
+  path = tmp_path / 'hlboot.efi'
+  monkeypatch.setattr(firmware, 'PROGRAM', path)
+  assert firmware.program() is None
+  for data in (b'', b'MZ', bytes(5000), LAUNCHER, LAUNCHER + bytes(2 << 20)):
+    path.write_bytes(data)
+    assert firmware.program() is None
+
+
+def test_an_ssd_does_not_have_to_keep_what_is_written(ssd, monkeypatch):
+  monkeypatch.setattr(ssd, 'digest', lambda extents: 'other')
+  with pytest.raises(disk.DiskError, match='unreliable'):
+    ssd.place(0, bytes(4096))
 
 
 def report_of(ssd, *blocks):
@@ -354,6 +398,7 @@ class World(Image):
     self.nvidia, self.files_of_nvidia, self.down = [], files, []
     super().__init__(tmp_path)
     self.source.store = image_store.Store(tmp_path / 'data' / 'store', image_store.SSD)
+    self.source.store.full = lambda size: False                                          # not the disk of this computer
     (tmp_path / 'data').mkdir()
 
   def open(self, url):
@@ -382,7 +427,8 @@ def test_the_job_gets_the_files_before_it_erases_anything(world, files):
   before = world.path.read_bytes()
   job.prepare()
   assert world.path.read_bytes() == before and not job.device.written
-  assert [path.read_bytes() for path in job.updates] == files.data and len(world.nvidia) == 2
+  assert [path.read_bytes() for path in job.updates[0]] == files.data and len(world.nvidia) == 2
+  assert job.updates[1] == firmware.PROGRAM.read_bytes()
   assert any(entry['stage'] == 'firmware' and entry['total'] == 200000 for entry in job.log)
   assert all(entry['done'] <= entry['total'] for entry in job.log if entry['stage'] == 'firmware')
   job.write()
@@ -427,7 +473,7 @@ def test_a_damaged_copy_is_downloaded_again(world, files):
   stored(files, world.source.store.folder)[0].write_bytes(bytes(files.rows[0]['size']))
   job = world.job()
   job.prepare()
-  assert [path.read_bytes() for path in job.updates] == files.data and world.nvidia == [files.rows[0]['package']]
+  assert [path.read_bytes() for path in job.updates[0]] == files.data and world.nvidia == [files.rows[0]['package']]
 
 
 def test_a_full_comma_makes_the_ssd_without_them(world, monkeypatch):
@@ -478,9 +524,152 @@ def test_driving_off_and_stopping_during_the_download(world, monkeypatch):
     job.firmware()
 
 
+def test_leaving_p_twice_is_no_reason_to_leave_them_out(world, monkeypatch):
+  parked, seen, real = [True], [], firmware.fetch
+
+  def leaves(source, store, capsule, paced):
+    if len(seen) < 4:
+      seen.append(1)
+      parked[0] = False
+      while not source.halt:
+        pass
+      raise disk.Paused('halt')
+    real(source, store, capsule, paced)
+  monkeypatch.setattr(firmware, 'fetch', leaves)
+  now = [0.]
+  job = world.job(safe=lambda: parked[0], clock=lambda: now[0], sleep=lambda s: (now.__setitem__(0, now[0] + s), parked.__setitem__(0, True)))
+  job.firmware()
+  assert job.updates and len(seen) == 4
+
+
+def test_a_car_that_leaves_while_the_network_is_looked_at(world):
+  parked, looks = [True], []
+
+  def link():
+    looks.append(1)
+    if len(looks) == 1:
+      parked[0] = False
+      disk.time.sleep(.7)
+    return 'wifi'
+  job = world.job(link=link, safe=lambda: parked[0], sleep=lambda s: parked.__setitem__(0, True))
+  job.firmware()
+  assert job.updates and len(looks) >= 3
+
+
+@pytest.mark.parametrize('link', ['mobile', 'metered'])
+def test_another_network_in_the_middle_of_a_file_ends_it(world, monkeypatch, link):
+  """What was asked for over Wi-Fi may not go on over LTE."""
+  now, links = [0.], ['wifi']
+
+  def slowly(source, store, capsule, paced):
+    links[0] = link
+    while not source.halt:
+      now[0] += .1
+      disk.time.sleep(.001)
+    raise disk.Paused('halt')
+  monkeypatch.setattr(firmware, 'fetch', slowly)
+  job = world.job(link=lambda: links[0], clock=lambda: now[0])
+  job.firmware()
+  assert job.updates is None and now[0] < disk.FIRMWARE_LIMIT and job.source.halt is False and not world.nvidia
+
+
+def test_a_slow_answer_does_not_hold_up_a_stop(monkeypatch):
+  """One kilobyte every half second: a whole block would take two minutes."""
+  now, taken = [0.], []
+
+  def read1(size):
+    taken.append(size)
+    now[0] += .5
+    return bytes(1024)
+  source = disk.Source({'version': '1'}, lambda url: disk.contextlib.nullcontext(types.SimpleNamespace(read1=read1, read=lambda n: pytest.fail('waits'))))
+  monkeypatch.setattr(disk, 'time', types.SimpleNamespace(monotonic=lambda: now[0]))
+  blocks = source.stream('https://x', 1 << 30)
+  assert len(next(blocks)) == 2048 and len(next(blocks)) == 2048
+  source.halt = True
+  with pytest.raises(disk.Paused):
+    next(blocks)
+  assert len(taken) == 4
+
+
+def test_a_program_that_is_missing_leaves_them_out_before_anything_is_erased(world, tmp_path, monkeypatch):
+  monkeypatch.setattr(firmware, 'PROGRAM', tmp_path / 'gone')
+  job = world.job()
+  job.prepare()
+  assert job.updates is None and not world.nvidia
+
+
+def test_too_little_room_leaves_them_out(world):
+  asked = []
+  world.source.store.full = lambda size: asked.append(size) or True
+  job = world.job()
+  job.firmware()
+  assert job.updates is None and not world.nvidia and asked == [160001]
+
+
+def test_the_partitions_do_not_stay_in_memory(ssd, files, tmp_path, monkeypatch):
+  """The driving programs come back when the car leaves P, and need it."""
+  job = disk.Job(INFO, ssd, types.SimpleNamespace(store=None, release={'version': '1'}), MANIFEST, safe=lambda: True, sleep=lambda s: None)
+  big = bytes(20 * MIB)
+  monkeypatch.setattr(firmware, 'spare_volume', lambda manifest, paths: firmware.volume({'A.BIN': big}, SMALL, 1))
+  used, place = [], ssd.place
+
+  def left(offset, data):
+    if len(used) < 3:
+      used.append(tracemalloc.get_traced_memory()[0])
+      raise disk.Left
+    place(offset, data)
+  monkeypatch.setattr(ssd, 'place', left)
+  job.updates = stored(files, tmp_path / 'store'), firmware.program()
+  gc.disable()
+  tracemalloc.start()
+  try:
+    disk.add_firmware(job)
+    after = tracemalloc.get_traced_memory()[0]
+  finally:
+    tracemalloc.stop()
+    gc.enable()
+  assert job.updates and 20 * MIB < min(used) and max(used) < 30 * MIB and after < 3 * MIB
+
+
+def test_the_boot_partition_is_whole_whatever_happens_to_the_files(ssd, files, tmp_path, monkeypatch):
+  """Half of it was written when the car left P. The files that are gone by then may not decide what becomes of the rest."""
+  job = disk.Job(INFO, ssd, types.SimpleNamespace(store=None, release={'version': '1'}), MANIFEST, safe=lambda: True, sleep=lambda s: None)
+  paths = stored(files, tmp_path / 'store')
+  job.updates = paths, firmware.program()
+  left, write = [], ssd.write
+
+  def once_away(offset, data):
+    if offset == PLACES[2]['start'] * 512 and not left:
+      left.append(1)
+      write(offset, data[:MIB])
+      for path in paths:
+        path.unlink()
+      raise disk.Left
+    write(offset, data)
+  monkeypatch.setattr(ssd, 'write', once_away)
+  disk.add_firmware(job)
+  assert left and job.updates
+  boot, spare = content(ssd, 10), content(ssd, 13)
+  assert boot.file(firmware.LAUNCHER) == LAUNCHER and boot.file(firmware.BOOT) == firmware.program()
+  assert [spare.file('HL/' + row['file']) for row in files.rows] == files.data
+
+
+def test_an_ssd_that_fails_at_the_boot_partition_ends_the_job(ssd, files, tmp_path, monkeypatch):
+  job = disk.Job(INFO, ssd, types.SimpleNamespace(store=None, release={'version': '1'}), MANIFEST, safe=lambda: True, sleep=lambda s: None)
+  job.updates, place = (stored(files, tmp_path / 'store'), firmware.program()), ssd.place
+
+  def fails(offset, data):
+    if offset == PLACES[2]['start'] * 512:
+      raise disk.DiskError('unreliable')
+    place(offset, data)
+  monkeypatch.setattr(ssd, 'place', fails)
+  with pytest.raises(disk.DiskError, match='unreliable'):
+    disk.add_firmware(job)
+
+
 def test_the_last_step_adds_them_and_the_table_comes_after(ssd, files, tmp_path, monkeypatch):
   job = disk.Job(INFO, ssd, types.SimpleNamespace(store=None, release={'version': '1'}), MANIFEST, safe=lambda: True, sleep=lambda s: None)
-  job.updates = stored(files, tmp_path / 'store')
+  job.updates = stored(files, tmp_path / 'store'), firmware.program()
   left, write = [3], ssd.write
 
   def once_away(offset, data):                                                         # The car leaves P in the middle of the last write.
@@ -491,7 +680,7 @@ def test_the_last_step_adds_them_and_the_table_comes_after(ssd, files, tmp_path,
     write(offset, data)
   monkeypatch.setattr(ssd, 'write', once_away)
   disk.add_firmware(job)
-  assert job.updates and left[0] == -1
+  assert job.updates and left[0] == 0
   assert content(ssd, 10).file(firmware.LAUNCHER) == LAUNCHER and content(ssd, 10).file(firmware.BOOT) == firmware.PROGRAM.read_bytes()
   numbers = content(ssd, 10).file(firmware.DISK)
   ssd.write(PLACES[2]['start'] * 512, firmware.volume({firmware.BOOT: LAUNCHER}, SMALL, 1))
@@ -505,10 +694,10 @@ def test_the_ssd_is_finished_without_them_too(ssd, files, tmp_path, trouble):
   before = ssd.read(PLACES[2]['start'] * 512, SMALL)
   job = disk.Job(INFO, ssd, types.SimpleNamespace(store=None, release={'version': '1'}), MANIFEST, safe=lambda: True, sleep=lambda s: None)
   if trouble != 'none':
-    job.updates = stored(files, tmp_path / 'store')
+    job.updates = stored(files, tmp_path / 'store'), firmware.program()
   if trouble == 'file':
-    job.updates[0].unlink()
-    job.updates[0].write_bytes(b'?')
+    job.updates[0][0].unlink()
+    job.updates[0][0].write_bytes(b'?')
   if trouble == 'image':
     job.manifest = {**MANIFEST, 'partitions': PLACES[:3]}
   disk.add_firmware(job)
@@ -567,9 +756,46 @@ def test_the_image_is_complete_without_them(world, store):
   world.down = [OSError('gone')] * 50
   store.ask(world.release)
   download(world, store).run()
-  assert store.complete(world.release) and not store.wanted() and len(world.nvidia) == 8
+  assert store.complete(world.release) and not store.wanted() and len(world.nvidia) == 4
   report = image_store.report(world.release, store)
   assert report['state'] == 'done' and report['firmware'] == 200000
+
+
+def test_the_image_gets_the_last_room(world, store, files):
+  """Without these files the image would have been complete long ago."""
+  store.ask(world.release)
+  value = download(world, store)
+  room = sum(piece['packed_size'] for piece in world.manifest['pieces']) + 80000          # Enough for the smaller one of them
+  used = lambda: sum(path.stat().st_size for path in store.folder.iterdir() if path.suffix in ('.zst', '.cap'))  # noqa: E731
+  value.space = lambda path: types.SimpleNamespace(free=image_store.SPARE + room - used(), total=1 << 34)
+  value.run()
+  assert store.complete(world.release) and [store.has(row) for row in files.rows] == [False, True]
+
+
+def test_who_asked_for_the_image_alone_gets_them_over_wifi_only(world, store, files):
+  store.ask(world.release)
+  request = store.request()
+  assert request.pop('firmware') is True
+  image_store.write_json(store.folder / image_store.REQUEST, request)                    # As an older version wrote it
+  value = download(world, store)
+  value.link = lambda: 'mobile'
+  value.run()
+  assert store.complete(world.release) and not world.nvidia
+  image_store.write_json(store.folder / image_store.REQUEST, request)
+  download(world, store).run()
+  assert len(world.nvidia) == 2 and all(store.has(row) for row in files.rows)
+
+
+def test_a_slow_server_does_not_hold_up_a_complete_image(world, store, monkeypatch):
+  store.ask(world.release)
+  value = download(world, store)
+
+  def slowly(source, kept, capsule, paced):
+    for _ in paced(itertools.repeat(b'x')):
+      value.sleep(1)
+  monkeypatch.setattr(firmware, 'fetch', slowly)
+  value.run()
+  assert store.complete(world.release) and image_download.FIRMWARE_LIMIT <= value.clock() < image_download.FIRMWARE_LIMIT + 60
 
 
 def test_an_older_file_goes_and_these_stay(world, store, files):

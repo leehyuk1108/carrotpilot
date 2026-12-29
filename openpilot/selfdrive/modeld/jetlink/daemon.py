@@ -27,7 +27,7 @@ from openpilot.selfdrive.modeld.jetlink.inputs import finite
 from openpilot.selfdrive.modeld.jetlink.nap import Nap, come_back
 from openpilot.selfdrive.modeld.jetlink.selection import ModelChanged, check_loaded
 from openpilot.selfdrive.modeld.jetlink.startup import (CAPABILITY as BOOT_UPDATE_CAPABILITY, CONNECTION_GRACE,
-                                                       RuntimeHandoff, initial_connection_wait, wait_for_boot_update)
+                                                       RuntimeHandoff, initial_connection_wait, no_answer, wait_for_boot_update)
 from openpilot.common import jetson_models
 from openpilot.selfdrive.modeld.jetlink.orin import OrinClient as JetlinkClient, cached, needs_switch, prepare_orin, start_over, usb_hello, wait_for_choice
 from jetlink.transport.base import LinkError, LinkTimeout
@@ -140,12 +140,15 @@ def host_attached():
   return attached
 
 
-def unanswered(udc, since):
+def unanswered(udc, since, used=False):
   """Why nobody answers although the cable has power, for the web settings.
   The controller is only "configured" while something on the other side uses the USB of the comma. A Jetson whose boot firmware is
-  missing, or does not start the SSD, mostly does not. One that is just starting is given time."""
+  missing, or does not start the SSD, mostly does not. One that is just starting is given time.
+  "used": it was configured during this attempt. A failed one takes the comma off the bus itself, so the state says nothing then."""
   if TRANSPORT_MODE in ('host', 'ios', 'android') or not udc or time.monotonic() - since < CONNECTION_GRACE:
     return {}
+  if used:
+    return {'unanswered': 'silent'}
   try:
     state = (Path('/sys/class/udc') / udc / 'state').read_text().strip()
   except OSError:
@@ -221,6 +224,11 @@ class CarrotTransport(FfsTransport):
     if TRANSPORT_MODE in ('usb', 'auto'):
       obj = usb_hello(self.protocol_version, msg_type, obj)
     super().send_json(msg_type, seq, obj, flags)
+
+  @property
+  def used(self):
+    """Whether the other side has set up this USB device since it was connected."""
+    return self._had_host
 
   def _configured(self):
     deadline = getattr(self, '_probe_deadline', None)
@@ -740,7 +748,9 @@ def main():
                   preparation={'stage': 'waiting-host', 'message': str(exc)[:300]})
         else:
           log.exception('Jetlink connection failed')
-          publish('retrying', peer=peer, error=str(exc)[:300], **(unanswered(udc, quiet_since) if handshaking else {}))
+          # Not for a phone on the network of the cable, and not for a wrong answer.
+          silent = handshaking and transport is not None and transport is owner and no_answer(exc)
+          publish('retrying', peer=peer, error=str(exc)[:300], **(unanswered(udc, quiet_since, transport.used) if silent else {}))
       finally:
         ACTIVE_UDC = ACTIVE_HOST = None
         if client is not None and client.last_state is not None and 'carrot_hud_connected' in client.last_state:

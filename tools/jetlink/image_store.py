@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import time
 import uuid
 
@@ -24,6 +25,8 @@ DOWNLOAD, SSD = '.part', '.disk.part'
 UNFINISHED = {DOWNLOAD: re.compile(r'[0-9a-f]{64}\.part|manifest\.json\.part|(request|complete)\.json\.\d+\.tmp'),
               SSD: re.compile(r'[0-9a-f]{64}\.disk\.part')}
 STALE = 45  # Longer than one connection attempt
+SPARE = 3 << 30  # Leave this much free. The deleter of the drive logs makes room long before that,
+SPARE_PERCENT = 8  # but there may be none left to delete, and below 7 % openpilot does not engage.
 
 
 def write_json(path, value):
@@ -124,6 +127,11 @@ class Store:
 
   # -- Filling it
 
+  def full(self, size, space=shutil.disk_usage):
+    """Whether this much more would leave too little for everything else on the comma."""
+    space = space(self.folder)
+    return space.free - size < max(SPARE, space.total * SPARE_PERCENT // 100)
+
   def save_manifest(self, data):
     temporary = self.folder / f'{MANIFEST}.part'
     self._write(temporary, [data])
@@ -197,7 +205,8 @@ class Store:
 
   def ask(self, release):
     self.folder.mkdir(mode=0o755, parents=True, exist_ok=True)
-    write_json(self.folder / REQUEST, {'format': 1, 'id': uuid.uuid4().hex, 'version': release['version'], 'manifest': release['manifest']})
+    write_json(self.folder / REQUEST, {'format': 1, 'id': uuid.uuid4().hex, 'version': release['version'], 'manifest': release['manifest'],
+                                      'firmware': True})  # The page has named the size of those files as well.
 
   def cancel(self):
     with contextlib.suppress(FileNotFoundError):

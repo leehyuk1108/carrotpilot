@@ -13,15 +13,19 @@ class RuntimeHandoff(ConnectionError):
   """The boot gate deliberately handed its transport to the selected runtime."""
 
 
-def initial_connection_wait(error, *, elapsed, ready_once, preparing):
-  # Only an unanswered first handshake is ordinary startup. Engine/model
-  # errors, unsafe cleanup and failures after a working session remain errors.
+def no_answer(error):
+  """Nobody said anything, in contrast to a wrong answer."""
   from jetlink.transport.base import LinkError, LinkTimeout
   no_reader = (isinstance(error, LinkError)
                and str(error).startswith(('gadget write had no reader for ',
                                           'gadget write had no reader before deadline;')))
-  return (not ready_once and not preparing and 0 <= elapsed < CONNECTION_GRACE
-          and (isinstance(error, (TimeoutError, LinkTimeout)) or no_reader))
+  return isinstance(error, (TimeoutError, LinkTimeout)) or no_reader
+
+
+def initial_connection_wait(error, *, elapsed, ready_once, preparing):
+  # Only an unanswered first handshake is ordinary startup. Engine/model
+  # errors, unsafe cleanup and failures after a working session remain errors.
+  return not ready_once and not preparing and 0 <= elapsed < CONNECTION_GRACE and no_answer(error)
 
 
 def wait_for_boot_update(client, peer, wifi, connected, publish, sleep=time.sleep):

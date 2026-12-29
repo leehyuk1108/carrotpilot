@@ -4,16 +4,18 @@
 #include "capsules.h"
 
 enum { STATE_READY, STATE_UPDATE, STATE_REFUSED };
-enum { WHY_NONE, WHY_VERSION, WHY_RANGE, WHY_BOARD, WHY_OTHER, WHY_LOWEST, WHY_TRIES, WHY_FILE, WHY_DISK, WHY_SETTING };
+enum { WHY_NONE, WHY_VERSION, WHY_RANGE, WHY_BOARD, WHY_OTHER, WHY_LOWEST, WHY_TRIES, WHY_FILE, WHY_DISK, WHY_SETTING, WHY_CARRIER, WHY_DISKS, WHY_BUSY };
 static const char *const STATES[] = {"ready", "updating", "refused"};
 static const char *const REASONS[] = {"", "version-unknown", "version-other", "board-unknown", "board-other", "not-allowed", "gave-up",
-                                      "file", "disk", "setting"};
+                                      "file", "disk", "setting", "carrier-other", "other-disk", "other-update"};
 #define TRIES 3
 
-typedef struct { u8 disk[8]; u32 target, count; } tries_t;
+// Kept on the board, for each file on its own: a board that falls back to its other half must not start again at zero.
+typedef struct { u8 disk[8]; u32 count[CAPSULES]; } tries_t;
 typedef struct {
   u32 version, lowest, last_version, last_status;  // Version 0: not known
   char board[10];  // "3767-0005", or empty
+  u32 trouble;     // Why no update can be asked for although the board is right, or 0
   tries_t tries;
   u8 disk[8];
 } facts_t;
@@ -26,9 +28,7 @@ static int same(const void *a, const void *b, u64 size) {
   return 1;
 }
 
-static u32 tried(const facts_t *facts, u32 target) {
-  return same(facts->tries.disk, facts->disk, 8) && facts->tries.target == target ? facts->tries.count : 0;
-}
+static u32 tried(const facts_t *facts, u32 capsule) { return same(facts->tries.disk, facts->disk, 8) ? facts->tries.count[capsule] : 0; }
 
 static plan_t refuse(u32 why) { return (plan_t){STATE_REFUSED, why, 0}; }
 
@@ -39,10 +39,11 @@ static plan_t decide(const facts_t *facts) {
   if (facts->version < OLDEST || facts->version > NEWEST) return refuse(WHY_RANGE);
   if (!facts->board[0]) return refuse(WHY_BOARD);
   if (!same(facts->board, BOARD, sizeof(BOARD))) return refuse(WHY_OTHER);
+  if (facts->trouble) return refuse(facts->trouble);
   u32 capsule = 0;
   while (capsule < CAPSULES - 1 && facts->version >= capsules[capsule].version) capsule++;
   if (capsules[capsule].version < facts->lowest) return refuse(WHY_LOWEST);
-  if (tried(facts, capsules[capsule].version) >= TRIES) return refuse(WHY_TRIES);
+  if (tried(facts, capsule) >= TRIES) return refuse(WHY_TRIES);
   return (plan_t){STATE_UPDATE, WHY_NONE, capsule};
 }
 
@@ -50,12 +51,22 @@ static plan_t decide(const facts_t *facts) {
 static int board_name(const char *part, char out[10]) {
   static const u8 digits[] = {5, 6, 7, 8, 10, 11, 12, 13};
   out[0] = 0;
-  if (!same(part, "699", 3)) return 0;
+  if (!same(part, "699-", 4) || part[9] != '-' || (part[14] != '-' && part[14] != ' ' && part[14])) return 0;
   for (u32 i = 0; i < 8; i++)
     if (part[digits[i]] < '0' || part[digits[i]] > '9') return 0;
   for (u32 i = 0; i < 4; i++) out[i] = part[5 + i], out[5 + i] = part[10 + i];
   out[4] = '-', out[9] = 0;
   return 1;
+}
+
+// Whether NVIDIA's own name of the board, which its Linux stores for the UEFI, is that of the developer kit, of any revision. Another
+// maker's Linux stores the name of that maker's board.
+static int kit_name(const char *value, u64 size) {
+  static const char kit[] = "-jetson-orin-nano-devkit";
+  const u64 length = sizeof(kit) - 1;
+  for (u64 at = 0; at + length <= size; at++)
+    if (same(value + at, kit, length)) return at + length == size || value[at + length] == '-' || !value[at + length];
+  return 0;
 }
 
 // ---- Text
@@ -91,7 +102,7 @@ static void describe(char block[STATUS_BLOCK], const facts_t *facts, const plan_
   add(&text, "\ntarget=");
   if (plan->state == STATE_UPDATE) {
     add_version(&text, capsules[plan->capsule].version);
-    add(&text, "\ntry="), add_number(&text, tried(facts, capsules[plan->capsule].version) + 1);
+    add(&text, "\ntry="), add_number(&text, tried(facts, plan->capsule) + 1);
   }
   add(&text, "\nlast="), add_version(&text, facts->last_version), add(&text, ":"), add_number(&text, facts->last_status);
   add(&text, "\nend\n");

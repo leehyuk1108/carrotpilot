@@ -8,6 +8,7 @@ import contextlib
 import hashlib
 import json
 from pathlib import Path
+import re
 import struct
 import tarfile
 
@@ -17,9 +18,11 @@ SPARE = 'esp_alt'  # The partition for the update files. No program and no firmw
 BOOT, LAUNCHER = 'EFI/BOOT/BOOTAA64.EFI', 'EFI/HL/LAUNCHER.EFI'
 STATUS, DISK = 'EFI/HL/STATUS.TXT', 'EFI/HL/DISK.ID'
 BLOCK, HISTORY = 512, 8  # The same as in decide.h and hlboot.c
+SOURCE = re.compile(rb'program=[0-9a-f]{12}\n')  # In the program, see build.py
 SECTOR = 512
 PAGE = 4096
 LAUNCHER_MAX = 4 << 20
+PROGRAM_MAX = 1 << 20
 UNPACKED_MAX = 1 << 30
 PACKAGE_MAX = 300 << 20
 
@@ -154,8 +157,56 @@ class Volume:
     return data[:size]
 
 
+def _room(level, extra=0):
+  """Sectors, folders included."""
+  return -(-max(1, len(level) + extra) * 32 // SECTOR) + sum(
+    _room(content, 2) if isinstance(content, dict) else -(-(content[1] if isinstance(content, tuple) else len(content)) // SECTOR)
+    for content in level.values())
+
+
+def _entry(name, attribute, first, length):
+  stem, _, suffix = name.partition('.')
+  if name not in ('.', '..') and (len(stem) > 8 or len(suffix) > 3 or name != name.upper()):
+    raise ValueError('Not a short name')
+  short = f'{name:11}' if name in ('.', '..') else f'{stem:8}{suffix:3}'
+  date = (2026 - 1980) << 9 | 1 << 5 | 1
+  return struct.pack('<11sBBBHHHHHHHI', short.encode(), attribute, 0, 0, 0, date, date, first >> 16, 0, date, first & 0xffff, length)
+
+
+def _add(table, length):
+  """The first cluster of a new run."""
+  first, count = len(table), -(-length // SECTOR)
+  table.extend(range(first + 1, first + count))
+  table.append(0x0fffffff)
+  return first
+
+
+def _write(image, table, data, level, parent=None):
+  """A folder with all that is in it. "data" is where cluster 2 is. Not inside of volume(): a function that calls itself there would keep
+  the image in the memory of the comma until somebody looks for such things."""
+  first = _add(table, max(1, len(level) + (0 if parent is None else 2)) * 32)
+  rows = [] if parent is None else [_entry('.', 0x10, first, 0), _entry('..', 0x10, parent, 0)]
+  for name, content in level.items():
+    if isinstance(content, dict):
+      rows.append(_entry(name, 0x10, _write(image, table, data, content, 0 if parent is None else first), 0))
+      continue
+    fill, length = content if isinstance(content, tuple) else (None, len(content))
+    start = _add(table, length) if length else 0
+    offset = data + (start - 2) * SECTOR if length else 0
+    with memoryview(image)[offset:offset + length] as view:
+      if fill is None:
+        view[:] = content
+      else:
+        fill(view)
+    rows.append(_entry(name, 0x20, start, length))
+  at, packed = data + (first - 2) * SECTOR, b''.join(rows)
+  image[at:at + len(packed)] = packed
+  return first
+
+
 def volume(files, size, serial):
-  """A whole partition with these files: {path: (bytes, or a function that fills a memoryview, and the size)}."""
+  """A partition of this size with these files: {path: bytes, or (a function that fills a memoryview, its size)}.
+  Only its first part comes back. Behind that nothing is in use, whatever is there."""
   sectors, reserved, fats = size // SECTOR, 32, 2
   fat = 1
   while (sectors - reserved - fats * fat + 2) * 4 > fat * SECTOR:
@@ -163,17 +214,6 @@ def volume(files, size, serial):
   data, clusters = reserved + fats * fat, sectors - reserved - fats * fat
   if clusters < 65525:
     raise ValueError('Too small for FAT32')
-  image, table = bytearray(size), [0x0ffffff8, 0x0fffffff]
-
-  def add(length):
-    """The first cluster of a new run."""
-    first, count = len(table), -(-length // SECTOR)
-    if first + count > clusters + 2:
-      raise ValueError('No room')
-    table.extend(range(first + 1, first + count))
-    table.append(0x0fffffff)
-    return first, (data + first - 2) * SECTOR
-
   tree = {}
   for path, content in files.items():
     *folders, name = path.split('/')
@@ -181,36 +221,11 @@ def volume(files, size, serial):
     for folder in folders:
       level = level.setdefault(folder, {})
     level[name] = content
-
-  def entry(name, attribute, first, length):
-    stem, _, suffix = name.partition('.')
-    if name not in ('.', '..') and (len(stem) > 8 or len(suffix) > 3 or name != name.upper()):
-      raise ValueError('Not a short name')
-    short = f'{name:11}' if name in ('.', '..') else f'{stem:8}{suffix:3}'
-    date = (2026 - 1980) << 9 | 1 << 5 | 1
-    return struct.pack('<11sBBBHHHHHHHI', short.encode(), attribute, 0, 0, 0, date, date, first >> 16, 0, date, first & 0xffff, length)
-
-  def write(level, parent):
-    count = len(level) + (0 if parent is None else 2)
-    first, at = add(max(1, count) * 32)
-    rows = [] if parent is None else [entry('.', 0x10, first, 0), entry('..', 0x10, parent, 0)]
-    for name, content in level.items():
-      if isinstance(content, dict):
-        rows.append(entry(name, 0x10, write(content, 0 if parent is None else first), 0))
-        continue
-      fill, length = content if isinstance(content, tuple) else (None, len(content))
-      start, offset = add(length) if length else (0, 0)
-      with memoryview(image)[offset:offset + length] as view:
-        if fill is None:
-          view[:] = content
-        else:
-          fill(view)
-      rows.append(entry(name, 0x20, start, length))
-    packed = b''.join(rows)
-    image[at:at + len(packed)] = packed
-    return first
-
-  root = write(tree, None)
+  used = _room(tree)
+  if used > clusters:
+    raise ValueError('No room')
+  image, table = bytearray(-(-(data + used) * SECTOR // PAGE) * PAGE), [0x0ffffff8, 0x0fffffff]
+  root = _write(image, table, data * SECTOR, tree)
   head = bytearray(SECTOR)
   head[:11] = b'\xeb\x58\x90HLPILOT '
   struct.pack_into('<HBHBHHBHHHII', head, 11, SECTOR, 1, reserved, fats, 0, 0, 0xf8, 0, 32, 64, 0, sectors)
@@ -257,6 +272,15 @@ def arm_program(data):
   return data[at:at + 6] == b'PE\0\0\x64\xaa'
 
 
+def program():
+  """The one in front of NVIDIA's boot program, or None when this comma does not have it whole."""
+  with contextlib.suppress(OSError):
+    data = PROGRAM.read_bytes()
+    if len(data) <= PROGRAM_MAX and arm_program(data) and SOURCE.search(data):
+      return data
+  return None
+
+
 def places(manifest):
   """(offset, size) of the boot partition and of the one for the update files, or None when the image has no such places."""
   found = partition(manifest['partitions'], number=manifest.get('esp')), partition(manifest['partitions'], name=SPARE)
@@ -280,31 +304,26 @@ def launcher(device, manifest):
 def filler(path, capsule):
   """Straight from the file into the partition: 40 MB in between would be too much."""
   def fill(view):
-    with open(path, 'rb') as stream:
-      if stream.readinto(view) != len(view) or hashlib.sha256(view).hexdigest() != capsule['sha256']:
-        raise ValueError('Damaged update file')
+    try:
+      with open(path, 'rb') as stream:
+        good = stream.readinto(view) == len(view) and hashlib.sha256(view).hexdigest() == capsule['sha256']
+    except OSError as error:
+      raise ValueError(f'Unreadable update file: {error}') from None
+    if not good:
+      raise ValueError('Damaged update file')
   return fill
 
 
-def spare_volume(paths, size, serial=0):
-  return volume({'HL/' + capsule['file']: (filler(path, capsule), capsule['size']) for capsule, path in zip(capsules(), paths, strict=True)}, size, serial)
+def spare_volume(manifest, paths):
+  """Of the partition for the update files. ValueError: one of them is damaged or gone."""
+  return volume({'HL/' + capsule['file']: (filler(path, capsule), capsule['size']) for capsule, path in zip(capsules(), paths, strict=True)},
+                places(manifest)[1][1], 0)
 
 
-def boot_volume(original, disk_id, size):
-  return volume({BOOT: PROGRAM.read_bytes(), LAUNCHER: original, STATUS: b' ' * (BLOCK * HISTORY), DISK: disk_id}, size,
+def boot_volume(manifest, original, front, disk_id):
+  """Of the boot partition, with "front" from program() before the "original" from launcher()."""
+  return volume({BOOT: front, LAUNCHER: original, STATUS: b' ' * (BLOCK * HISTORY), DISK: disk_id}, places(manifest)[0][1],
                 int.from_bytes(disk_id[:4], 'little'))
-
-
-def install(device, manifest, original, paths, disk_id):
-  """In front of the boot program of the image. "original" comes from launcher(), and this can be done again from its start.
-  ValueError: one of the files on the comma is damaged, and the SSD starts as it would without all this."""
-  boot, spare = places(manifest)
-  # The program last: it must never be there without the files. Each of the two has 64 MB, so one after the other.
-  for (offset, size), make in ((spare, lambda size: spare_volume(paths, size)), (boot, lambda size: boot_volume(original, disk_id, size))):
-    image = make(size)
-    device.write(offset, image)
-    if device.digest([(offset, size)]) != hashlib.sha256(image).hexdigest():
-      raise OSError('The SSD does not keep what was written')
 
 
 # ---- What the Jetson left on the SSD

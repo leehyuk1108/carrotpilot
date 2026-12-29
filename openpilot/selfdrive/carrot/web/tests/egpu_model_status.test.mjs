@@ -76,7 +76,7 @@ for (const language of ["ko", "en"]) {
   });
 }
 
-for (const language of ["ko", "en"]) {
+for (const language of ["ko", "en", "zh"]) {
   test(`a Jetson that did not start and one that does not answer are told apart (${language})`, (t) => {
     const strings = speak(t, language);
     const host = { label: "Jetlink", severity: "error", reason: "HELLO timeout" };
@@ -87,8 +87,9 @@ for (const language of ["ko", "en"]) {
       assert.equal(view.amount, "HELLO timeout");
       assert.equal(describeHost({ ...host, severity: "unknown", unanswered: why }).tone, "error");
     }
-    for (const why of [undefined, null, "", "other"]) assert.equal(describeHost({ ...host, unanswered: why }).state, strings.egpu_model_host_error);
-    assert.equal(describeHost({ ...host, reason: "[adb-handoff:lock_busy] x", unanswered: "off" }).state, strings.egpu_model_host_usb_error);
+    const word = (key) => strings[key] || translations("en")[key];
+    for (const why of [undefined, null, "", "other"]) assert.equal(describeHost({ ...host, unanswered: why }).state, word("egpu_model_host_error"));
+    assert.equal(describeHost({ ...host, reason: "[adb-handoff:lock_busy] x", unanswered: "off" }).state, word("egpu_model_host_usb_error"));
   });
 }
 
@@ -206,4 +207,28 @@ test("a phone brings its own model: nothing to choose, and old values disappear"
   assert.equal(el("egpuModelName").textContent, "Checking model");
   assert.doesNotMatch(el("egpuModelState").textContent + el("egpuModelAmount").textContent, /192\.168|64\.5/);
   assert.equal(el("egpuModelCard").dataset.state, "error");
+});
+
+test("a host that gives no answer has the card, also on a comma that had an eGPU once", async (t) => {
+  const strings = speak(t, "en");
+  const el = page(t);
+  const saved = globalThis.getJson;
+  t.after(() => { globalThis.getJson = saved; });
+  const jetlink = { label: "Jetlink", severity: "error", state: "connecting", reason: "", unanswered: "silent" };
+  const compiled = { available: true, state: "compiled", library };
+  for (const available of [false, true]) {
+    CarrotEgpuModel.render({ ...compiled, available, jetlink });
+    assert.equal(el("egpuModelState").textContent, strings.egpu_model_host_silent);
+    assert.equal(el("egpuModelChange").hidden, true);
+  }
+  // One that is plugged in now keeps it, and so does the one from before when nothing is wrong.
+  CarrotEgpuModel.render({ ...compiled, egpu_connected: true, jetlink });
+  assert.notEqual(el("egpuModelState").textContent, strings.egpu_model_host_silent);
+  CarrotEgpuModel.render({ ...compiled, jetlink: { ...jetlink, unanswered: null } });
+  assert.notEqual(el("egpuModelState").textContent, strings.egpu_model_host_silent);
+  // Without news nobody can say that it still does not answer.
+  CarrotEgpuModel.render({ available: false, jetlink });
+  globalThis.getJson = async () => { throw new Error("offline"); };
+  await CarrotEgpuModel.refresh();
+  assert.equal(el("egpuModelState").textContent, strings.egpu_model_host_unknown);
 });

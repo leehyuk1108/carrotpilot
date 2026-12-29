@@ -4,8 +4,9 @@
 #include "../efi.h"
 #include "decide.h"
 
-typedef struct { u32 version, lowest, flags; char part[32]; } scene_t;
-enum { NO_TABLE = 1, NO_MODULE = 2, FAILS = 4, POWER_CUT = 8, SUPER = 16, NO_BOARD_VALUE = 32, LEFTOVER = 64, REAL = 128 };
+typedef struct { u32 version, lowest, flags; char part[32], carrier[32]; } scene_t;
+enum { NO_TABLE = 1, NO_MODULE = 2, FAILS = 4, POWER_CUT = 8, SUPER = 16, NO_BOARD_VALUE = 32, LEFTOVER = 64, FALLS_BACK = 128,
+       UNSUPPORTED = 256, OTHER_BOARD = 512, OTHER_TRIES = 1024 };
 static const guid_t LOADED = {0x5b1b31a1, 0x9562, 0x11d2, {0x8e, 0x3f, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b}};
 static const guid_t DEVICE_PATH = {0x09576e91, 0x6d3f, 0x11d2, {0x8e, 0x39, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b}};
 static const guid_t FILE_SYSTEM = {0x964e5b22, 0x6459, 0x11d2, {0x8e, 0x39, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b}};
@@ -14,6 +15,9 @@ static const guid_t RESOURCES = {0xb122a263, 0x3661, 0x4f68, {0x99, 0x29, 0x78, 
 static const guid_t NVIDIA = {0x781e084c, 0xa330, 0x417c, {0xb6, 0x78, 0x38, 0xe6, 0x96, 0x38, 0x0c, 0xb9}};
 static const guid_t NVIDIA_FIRMWARE = {0xbf0d4599, 0x20d4, 0x414e, {0xb2, 0xc5, 0x35, 0x95, 0xb1, 0xcd, 0xa4, 0x02}};
 static const guid_t NVIDIA_MODULE = {0x3f465b0c, 0x05c4, 0x418b, {0xa2, 0x51, 0xc7, 0x55, 0xb0, 0xbc, 0x6f, 0xd7}};
+static const guid_t NVIDIA_CARRIER = {0x69947f28, 0x0dd1, 0x4635, {0xbb, 0xe9, 0x04, 0xb1, 0xe5, 0x34, 0x76, 0x9c}};
+static const guid_t BOOT_PARTITION = {0xc12a7328, 0xf81f, 0x11d2, {0xba, 0x4b, 0x00, 0xa0, 0xc9, 0x3e, 0xc9, 0x3b}};
+static const guid_t OURS = {0xdf67a43f, 0x8b04, 0x47a8, {0xb8, 0x9a, 0x2d, 0x15, 0x4c, 0xb8, 0x8d, 0x6c}};
 static const guid_t FAKE = {0x1f0c2b5e, 0x77aa, 0x4d3c, {0x90, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77}};
 static system_t *sys;
 static boot_t *boot;
@@ -50,12 +54,25 @@ static void say_version(const char *words, u32 value) {
 
 static status_t get(const u16 *name, const guid_t *vendor, void *value, u64 size) { return rt->get(name, vendor, 0, &size, value); }
 
+static status_t (*real_get)(const u16 *, const guid_t *, u32 *, u64 *, void *);
+
+static int is(const u16 *a, const u16 *b) {
+  for (; *a && *a == *b; a++) b++;
+  return *a == *b;
+}
+
+// The UEFI of a Jetson knows this wish (PcdCapsuleOnDiskSupport in Jetson.dsc.inc), and that of the virtual machine does not.
+static status_t get_supported(const u16 *name, const guid_t *vendor, u32 *attributes, u64 *size, void *value) {
+  status_t status = real_get(name, vendor, attributes, size, value);
+  if (status == OK && is(name, u"OsIndicationsSupported")) *(u64 *)value |= 4;
+  return status;
+}
+
 static void reset(u32 type, status_t status, u64 size, void *data) {
-  u16 next = 0xffff, current = 0xfffe;
   u64 wishes = 0;
   rt->reset = real_reset;
-  get(u"BootNext", &GLOBAL, &next, 2), get(u"BootCurrent", &GLOBAL, &current, 2), get(u"OsIndications", &GLOBAL, &wishes, 8);
-  say_number("FAKE reset type=", type), say_number(" same-disk=", next == current), say_number(" wishes=", (u32)wishes), say("\n");
+  get(u"OsIndications", &GLOBAL, &wishes, 8);
+  say_number("FAKE reset type=", type), say_number(" wishes=", (u32)wishes), say("\n");
   rt->set(u"FakeWishes", &FAKE, 7, 8, &wishes);  // The UEFI of the virtual machine clears the real one at its start.
   real_reset(type, status, size, data);
 }
@@ -83,6 +100,17 @@ static file_t *root_of(handle_t device) {
   volume_t *volume;
   file_t *root;
   return FAILED(boot->protocol(device, &FILE_SYSTEM, (void **)&volume)) || FAILED(volume->open(volume, &root)) ? 0 : root;
+}
+
+// GetEfiSysPartitionFromActiveBootOption: the first boot partition in the boot order. BootNext is deleted before it looks, so it does not
+// matter what this board was started from. The virtual machine has the disks in the order of their handles.
+static file_t *first_boot_partition(handle_t own) {
+  handle_t *handles;
+  u64 count;
+  if (FAILED(boot->handles(2, &BOOT_PARTITION, 0, &count, &handles))) return 0;
+  for (u64 i = 0; i < count; i++)
+    if (handles[i] != own) return root_of(handles[i]);
+  return 0;
 }
 
 // As in CapsuleOnDisk of edk2: every file of the folder into memory, deleted, and only then written.
@@ -118,6 +146,7 @@ static void update(file_t *root, u32 *version, u32 *last, const scene_t *scene) 
     else if (which && *version < capsules[which - 1].version) say("FAKE refused: too old for this file\n"), last[1] = 3;
     else if (scene->flags & FAILS) say("FAKE write fails\n");
     else if (scene->flags & POWER_CUT && !cut) cut = 1, rt->set(u"FakeCut", &FAKE, 7, 4, &cut), say("FAKE power cut\n"), last[0] = last[1] = 0;
+    else if (scene->flags & FALLS_BACK && which) *version = scene->version, say("FAKE starts from its other half\n");
     else *version = capsules[which].version, last[1] = 0, say_version("FAKE written ", *version);
     round++;
   }
@@ -135,7 +164,7 @@ static u32 length_of(const devpath_t *node) { return node->length[0] | node->len
 
 status_t efi_main(handle_t self, system_t *system) {
   static struct { u32 count, limit; u64 version; resource_t entry[2]; } table;
-  static char module[59];
+  static char module[59];  // BoardId[13 + 1], ProductId[30 + 1], SerialNumber[15]: NVIDIABoardConfiguration.h
   static const u16 PROGRAM[] = u"\\EFI\\BOOT\\BOOTAA64.EFI";
   static const u16 OPTIONS[] = u"options-of-the-boot-order";
   sys = system, boot = system->boot, rt = system->runtime, real_reset = rt->reset;
@@ -162,8 +191,12 @@ status_t efi_main(handle_t self, system_t *system) {
     if (handles[i] != own->device && (root = root_of(handles[i])) && !FAILED(root->open(root, &file, PROGRAM, MODE_READ, 0))) ssd = handles[i];
   if (!ssd) { say("FAKE no SSD\n"); real_reset(2, OK, 0, 0); }
   get(u"FakeWishes", &FAKE, &wishes, 8);
-  if (wishes & 4) update(root, &version, last, &scene);
-  if (starts > 12) { say("FAKE too many starts\n"); real_reset(2, OK, 0, 0); }
+  if (wishes & 4) {
+    file_t *first = first_boot_partition(own->device);
+    if (!first) { say("FAKE no boot partition\n"); real_reset(2, OK, 0, 0); }
+    update(first, &version, last, &scene);
+  }
+  if (starts > 16) { say("FAKE too many starts\n"); real_reset(2, OK, 0, 0); }
   if (scene.flags & LEFTOVER && starts == 1) {
     file_t *old;
     u64 few = 5;
@@ -172,8 +205,17 @@ status_t efi_main(handle_t self, system_t *system) {
     old->write(old, &few, "older"), old->close(old);
   }
 
+  if (scene.flags & OTHER_TRIES && starts == 1) {  // Of an SSD that this board had before
+    tries_t tries = {{9, 9, 9, 9, 9, 9, 9, 9}, {3, 3}};
+    rt->set(u"HlFirmwareTries", &OURS, 7, sizeof(tries), &tries);
+  }
+  if (!(scene.flags & UNSUPPORTED)) real_get = rt->get, rt->get = get_supported;
+
   static const char super[] = "3767-300-0005-E.1-1-1-jetson-orin-nano-devkit-super-";
-  if (scene.flags & SUPER) rt->set(u"TegraPlatformCompatSpec", &NVIDIA, 7, sizeof(super), super);
+  static const char other[] = "3767-300-0005-E.1-1-1-another-makers-board-";
+  if (starts > 1) {}  // It stays as the program left it.
+  else if (scene.flags & OTHER_BOARD) rt->set(u"TegraPlatformCompatSpec", &NVIDIA, 7, sizeof(other), other);
+  else if (scene.flags & SUPER) rt->set(u"TegraPlatformCompatSpec", &NVIDIA, 7, sizeof(super), super);
   else if (!(scene.flags & NO_BOARD_VALUE)) rt->set(u"TegraPlatformCompatSpec", &NVIDIA, 7, sizeof(super) - 6, "3767-300-0005-E.1-1-1-jetson-orin-nano-devkit-");
   if (!(scene.flags & NO_TABLE)) {
     table.count = table.limit = 2, table.version = 1;
@@ -182,11 +224,17 @@ status_t efi_main(handle_t self, system_t *system) {
     ((status_t(*)(const guid_t *, void *))boot->install_table)(&RESOURCES, &table);
   }
   if (!(scene.flags & NO_MODULE)) {
-    // BoardId[13 + 1], ProductId[30 + 1], SerialNumber[15]: NVIDIABoardConfiguration.h
-    memcpy(module, scene.part + 4, 13);
+    memcpy(module, scene.part + 5, 13);
     memcpy(module + 14, scene.part, 30);
     handle_t handle = 0;
     ((status_t(*)(handle_t *, const guid_t *, u32, void *))boot->install[0])(&handle, &NVIDIA_MODULE, 0, module);
+  }
+  if (scene.carrier[0]) {
+    static char carrier[59];
+    memcpy(carrier, scene.carrier + 5, 13);
+    memcpy(carrier + 14, scene.carrier, 30);
+    handle_t handle = 0;
+    ((status_t(*)(handle_t *, const guid_t *, u32, void *))boot->install[0])(&handle, &NVIDIA_CARRIER, 0, carrier);
   }
   rt->reset = reset;
 

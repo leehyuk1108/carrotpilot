@@ -1,6 +1,6 @@
 "use strict";
 import { modelText } from "./internal_model.js";
-import { externalModels, renderModelTabs } from "./model_library.js";
+import { externalModels, ownEgpu, renderModelTabs } from "./model_library.js";
 
 // Tools card: the driving model of an eGPU, or of a phone or a Mac on the comma's USB port.
 // Server: /api/egpu/model (features/egpu_model.py). A Jetson has its own card (js/pages/jetson.js).
@@ -255,7 +255,7 @@ function renderCard(status) {
   const card = document.getElementById("egpuModelCard");
   if (!card || !externalModels(status).egpu.shown) return;
   const library = status.library;
-  const own = status.available === true || status.egpu_connected === true;
+  const own = ownEgpu(status);
   if (!libraryRow(library, picked) || picked === library.selected) picked = "";
   const view = own ? describeEgpu(status, picked) : describeHost(status.jetlink);
   card.dataset.state = view.tone || "compiled";
@@ -306,7 +306,7 @@ async function refresh() {
   } catch (_error) {
     // Keep the cards, but no temperature or address that may be old by now.
     if (lastStatus) render({ ...lastStatus, jetlink: lastStatus.jetlink && {
-      ...lastStatus.jetlink, severity: "unknown", addresses: [], temp_c: null, reason: "", fresh: false,
+      ...lastStatus.jetlink, severity: "unknown", addresses: [], temp_c: null, reason: "", fresh: false, unanswered: null,
     } });
   } finally {
     window.clearTimeout(pollTimer);

@@ -12,6 +12,7 @@ import sys
 import threading
 import time
 import types
+import uuid
 import weakref
 
 import pytest
@@ -208,7 +209,7 @@ class Image:
 @pytest.fixture(autouse=True)
 def no_firmware_files(monkeypatch):
   """test_jetson_firmware.py is about those."""
-  monkeypatch.setattr(disk.firmware, 'capsules', lambda: [])
+  monkeypatch.setattr(disk.firmware, 'capsules', list)
 
 
 @pytest.fixture
@@ -958,6 +959,25 @@ def test_the_long_check_does_not_run_on_beside_the_driving_programs(tmp_path):
       return disk.looked_at([sys.executable, '-c', script], still)
     return disk.looked_at([sys.executable, '-c', script], job.still)
   assert job.steady(check) == 0 and len(calls) == 2 and time.monotonic() - started < 20
+
+
+def test_the_page_gets_every_disk_with_what_it_holds(monkeypatch, tmp_path, image):
+  """The real look(), with files in the place of the disks."""
+  job = image.job()
+  job.write()
+  job.device.write_tables(*layout.build(image.manifest['partitions'], job.device.size, str(uuid.uuid4()),
+                                        {row['number']: str(uuid.uuid4()) for row in image.manifest['partitions']}))
+  job.device.close()
+  (tmp_path / 'empty').write_bytes(bytes(16 << 20))
+  paths, real = {'/dev/sda': tmp_path / 'empty', '/dev/sdb': image.path}, disk.Device
+  monkeypatch.setattr(disk, 'disks', lambda sys_root: [{**INFO, 'name': name, 'speed': '5000', 'read_only': False} for name in ('sda', 'sdb')])
+  monkeypatch.setattr(disk, 'Device', lambda path, writable: real(paths[path], writable=writable))
+  monkeypatch.setattr(disk, 'busy', lambda name, sys_root: False)
+  monkeypatch.setattr(disk, 'load_release', lambda: image.release)
+  empty, jetson = disk.look()
+  assert (empty['name'], jetson['name']) == ('sda', 'sdb') and 'error' not in empty and 'error' not in jetson
+  assert empty['contents']['jetson'] is False and empty['contents']['firmware'] is None and empty['token']
+  assert jetson['contents']['jetson'] is True and jetson['contents']['firmware'] is None and jetson['contents']['partitions']
 
 
 @pytest.fixture

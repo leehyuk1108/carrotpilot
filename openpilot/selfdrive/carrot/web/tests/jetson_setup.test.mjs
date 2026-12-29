@@ -118,10 +118,19 @@ test("what the last Jetson said about its boot firmware is on the card of its SS
     assert.equal(board(null), words.jetson_board_none);
     assert.equal(board({ last: null, earlier: [] }), words.jetson_board_never);
     assert.match(board(last("ready", "36.4.3")), /36\.4\.3/);
-    const raised = board({ ...last("ready", "36.4.3"), earlier: [{ state: "updating", firmware: "35.5.0" }, { state: "updating", firmware: "35.3.1" }] });
+    const step = (firmware, target, rest) => ({ state: "updating", board: "3767-0005", firmware, target, ...rest });
+    const after = (...earlier) => board({ ...last("ready", "36.4.3"), earlier });
+    const raised = after(step("35.5.0", "36.4.3"), step("35.3.1", "35.5.0"), step("35.3.1", "35.5.0"));
     assert.match(raised, /35\.3\.1.*36\.4\.3/);
+    assert.match(after(step("35.5.0", "36.4.3"), { state: "refused", firmware: "35.1.0", board: "3767-0005" }, step("35.3.1", "35.5.0")), /35\.5\.0.*36\.4\.3/);
+    // The updates of another board, and one that never came to its end
+    const plain = board(last("ready", "36.4.3"));
+    for (const earlier of [[step("35.5.0", "36.4.3", { board: "3767-0000" })], [{ state: "refused", reason: "gave-up", firmware: "35.5.0", board: "3767-0005" }, step("35.5.0", "36.4.3")]]) {
+      assert.equal(after(...earlier), plain);
+    }
+    assert.equal(board({ ...last("ready", "36.5.0"), earlier: [step("35.5.0", "36.4.3")] }), board(last("ready", "36.5.0")));
     assert.match(board(last("updating", "35.3.1", { target: "35.5.0" })), /35\.3\.1.*35\.5\.0/);
-    for (const reason of ["version-other", "board-other", "not-allowed", "gave-up", "file", "disk", "setting", "board-unknown"]) {
+    for (const reason of ["version-other", "board-other", "not-allowed", "gave-up", "file", "disk", "setting", "board-unknown", "carrier-other", "other-disk", "other-update"]) {
       const shown = board(last("refused", "35.3.1", { reason }));
       assert.ok(shown.includes("35.3.1") && !shown.includes("{") && shown.endsWith(words[`jetson_board_error_${reason.replaceAll("-", "_")}`].replace("{board}", "3767-0005")), shown);
     }

@@ -9,8 +9,7 @@ import time
 from openpilot.common.swaglog import cloudlog
 from tools.jetlink import image_store, jetson_disk as disk, jetson_firmware as firmware  # noqa: TID251 - top-level JetLink tools
 
-SPARE = 3 << 30  # Leave this much free. The deleter of the drive logs makes room long before that,
-SPARE_PERCENT = 8  # but there may be none left to delete, and below 7 % openpilot does not engage.
+FIRMWARE_LIMIT = 20 * 60  # For the boot firmware files, which the image does not wait for any longer
 DRIVING_RATE = 2e6  # Bytes per second. LTE rarely gets there, and nothing else has to wait for a fast hotspot.
 
 
@@ -61,8 +60,7 @@ class Download:
       raise Stopped
 
   def full(self, size):
-    space = self.space(self.store.folder)
-    return space.free - size < max(SPARE, space.total * SPARE_PERCENT // 100)
+    return self.store.full(size, self.space)
 
   def pace(self, size):
     """After every block. In a drive the next one waits if this one came faster than the limit."""
@@ -127,7 +125,6 @@ class Download:
     manifest = self.patiently(self.manifest)
     pieces = list({piece['packed_sha256']: piece for piece in manifest['pieces']}.values())
     self.store.tidy([*pieces, *firmware.capsules()])
-    self.firmware()
     self.total = sum(piece['packed_size'] for piece in pieces)
     while True:
       missing = [piece for piece in pieces if not self.store.has(piece)]
@@ -146,16 +143,26 @@ class Download:
           self.store.drop(piece)
 
   def firmware(self):
-    """For Jetsons with an old boot firmware. The image is of use without these files, so it does not wait for them: the SSD job
-    asks for them once more."""
+    """For Jetsons with an old boot firmware. After the image, which is of use without these files and may need the room: the SSD job asks
+    for them once more. Who asked before there were any has only agreed to the size of the image, so then they come over Wi-Fi."""
+    ends, agreed = self.clock() + FIRMWARE_LIMIT, self.request.get('firmware') is True
+
+    def allowed():
+      return self.clock() < ends and (agreed or self.link() == 'wifi')
+
     def paced(blocks):
+      looked = self.clock()
       for block in blocks:
         self.pace(len(block))
         self.publish()
+        if self.clock() - looked >= 5:
+          looked = self.clock()
+          if not allowed():
+            raise TimeoutError
         yield block
     for capsule in firmware.capsules():
       for _ in range(2):
-        if self.quiet() and self.store.has(capsule) and self.store.right(capsule, self.pace_reading) or self.full(capsule['size']):
+        if self.quiet() and self.store.has(capsule) and self.store.right(capsule, self.pace_reading) or self.full(capsule['size']) or not allowed():
           break
         try:
           firmware.fetch(self.source, self.store, capsule, paced)
