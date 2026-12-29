@@ -35,7 +35,9 @@ SPEED_TRACK, TRACK = -0.045, -0.03
 
 COOL = (196, 212, 255)               # the light's own tint around its white
 PLATE = (58, 72, 98)
-ZONE, FLASH = (150, 8, 14), (222, 16, 20)
+ZONE, FLASH = (150, 8, 14), (236, 22, 24)
+FLASH_GLOW = ((620.0, 0.0), (300.0, 0.10), (110.0, 0.32), (0.0, 0.62))   # before the zone: how far from it, how much
+FLASH_REACHED = 0.35                             # under the time in green
 START, END = -80.0, L3.DESIGN_W + 80.0           # past both edges, slanted as it is
 TACH_LIGHT = (0.0, 60.0, 130.0, 220.0, 340.0, 500.0, 720.0, 1050.0, 1500.0)   # behind the needle
 MARK_H, NEEDLE_ROWS = 22.0, 24
@@ -280,7 +282,7 @@ class SportDrawMixin:
   # --- the engine ----------------------------------------------------------------------------------------------------
   def _sp_tach(self, view: SP.SportView, a: float, layout: L3.Layout3View, figures) -> None:
     """The panel as a tachometer (SP.TACH_X): the red zone, the light the needle has run over, the marks of each 1000 rpm
-    and the needle, which goes behind the figures (their places). In the zone the panel flashes. All of it makes room
+    and the needle, which goes behind the figures (their places). In the zone that flashes. All of it makes room
     for a warning from the side, and nothing flashes while one says not to change lanes."""
     x, zone = (SP.TACH_X + SP.TACH_W * at for at in (view.tach, SP.TACH_ZONE))
     near = view.tach / SP.TACH_ZONE
@@ -302,7 +304,9 @@ class SportDrawMixin:
       tone = SP.tach_tone(SP.TACH_FILLS, view.tach_trail)
       self._sp_slant([(x, _rgba(tone, 0.34 * a)), (fallen, _rgba(tone, 0.0))])
     if view.flash > 0.0 and not layout.collision:
-      band([(START, FLASH, view.flash), (END, FLASH, view.flash)])
+      lit = view.flash * (FLASH_REACHED if view.reached else 1.0)
+      band([(zone, FLASH, 0.95 * lit), (END, FLASH, 0.95 * lit)])
+      band([(zone - out, FLASH, share * lit) for out, share in FLASH_GLOW])
     step = SP.TACH_W * SP.TACH_ZONE * 1000.0 / view.limit
     for k in range(1, math.ceil(SP.TACH_W / step)):
       mark = SP.TACH_X + k * step

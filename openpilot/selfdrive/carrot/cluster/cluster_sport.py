@@ -444,9 +444,10 @@ TACH_FOLLOW_S, TACH_TRAIL_S = 0.05, 0.20 # the needle, and the light that falls 
 # the needle's and the light's colour, by the share of the way to the red zone
 TACH_TONES = ((0.80, (255, 255, 255)), (0.90, (255, 132, 72)), (0.97, (255, 44, 34)))
 TACH_FILLS = ((0.78, (178, 194, 226)), (0.90, (236, 72, 48)), (0.97, (240, 26, 24)))
-# In the red zone the panel flashes: three times a second at most, more is a risk to photosensitive eyes.
+# With the needle in it the red zone flashes, not the whole panel, which glared (user): three times a second at most, more
+# is a risk to photosensitive eyes.
 REV_BLINK_S, REV_BLINK_LOW = 0.17, 0.38
-FLASH_IN_S, FLASH_OUT_S = 0.012, 0.045
+FLASH_IN_S, FLASH_OUT_S = 0.03, 0.06
 READY_PULSE_S = 1.85
 # "shift now": at the light's end, or once the transmission itself was told to go up and the engine is within this of it
 SHIFT_SOON_RPM = 1000.0
@@ -481,7 +482,7 @@ class SportView:
   limit: float = REV_LIMIT         # rpm at the red zone
   rev_full: bool = False           # in the red zone
   pulse: float = 1.0               # of what blinks there
-  flash: float = 0.0               # of the panel
+  flash: float = 0.0               # of the red zone
   ready: float = 0.0               # the light at both ends that waits with the driver
   burst: float = 1.0               # 0 to 1 of a change up
 

@@ -703,7 +703,7 @@ def test_the_g_meter_ignores_a_gap_and_another_clock():
   assert meter.at == (0.0, 0.0)
 
 
-def test_the_needle_goes_with_the_engine_and_the_panel_flashes_in_the_red_zone():
+def test_the_needle_goes_with_the_engine_and_the_red_zone_flashes_with_it_inside():
   show = Show()
   view = show.to(1.0, brake=True, rpm=700.0)
   view = show.to(2.0, gas=0.6, brake=True, rpm=2150.0)
@@ -874,6 +874,40 @@ def test_the_sport_screen_draws_over_the_layout_and_reverse_over_it(renderer_cla
   finally:
     renderer.close()
   assert not {"_sp_anim", "_sp_kit", "_l3_warm"} & set(renderer.__dict__), "opened again it loads them ahead again"
+
+
+@RENDER
+def test_only_the_red_zone_flashes_and_not_over_a_warning(renderer_class):  # noqa: F811
+  """The whole panel in bright red glared (user, 2026-12-30)."""
+  renderer = renderer_class()
+  renderer.set_display_layout(3)
+  clock = [0.0]
+  renderer._l2_now = lambda: clock[0]
+
+  def brightest(n, rpm=5800.0, **changes):
+    """The most red seen in n frames, left of the speed and between the time and the panel's edge."""
+    most = [0, 0]
+    for _ in range(n):
+      clock[0] += 1.0 / 30.0
+      speed = max(0.0, clock[0] - 1.0) * 4.0
+      state = base_state(speed_kph=speed * 3.6, gear_text="D", vehicle_info=HudVehicleInfo(engine_rpm=rpm), **changes)
+      reading = HudLaunchInput(clock[0], speed, speed == 0.0, clock[0] > 0.5, clock[0] < 1.0, 1.0 if clock[0] > 0.5 else 0.0)
+      raw, width, height = renderer.render_to_rgba_bytes(replace(state, launch=reading))[:3]
+      for i, (x, y) in enumerate(((620, 400), (1860, 400))):
+        most[i] = max(most[i], raw[(y * height // 480 * width + x * width // 1920) * 4])
+    return most
+
+  try:
+    renderer.open(hidden=True)
+    brightest(60, rpm=3000.0)
+    assert max(brightest(6, rpm=3000.0)) < 110, "nothing is bright on the way there"
+    middle, zone = brightest(24)
+    assert zone > 200 and middle < 110
+    brightest(15, right_blindspot=True)
+    assert brightest(12, right_blindspot=True)[1] < 180, "the blind-spot light keeps its colour"
+    assert renderer._ambient_step_errors_logged == set()
+  finally:
+    renderer.close()
 
 
 def test_the_two_screens_change_the_same_way():
