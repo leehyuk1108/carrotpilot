@@ -223,6 +223,15 @@ def test_after_a_wrong_answer_it_takes_two_minutes_again(run_daemon, tmp_path, e
   assert [r.get('unanswered') for r in reports if r['state'] == 'retrying'] == ['silent', None, None, None, 'silent']
 
 
+def test_a_part_of_an_answer_in_the_first_two_minutes_counts_too(run_daemon, tmp_path):
+  (tmp_path / 'udc/controller/state').write_text('configured\n')
+  quiet = {'stage': 'hello', 'error': LinkTimeout('HELLO timeout'), 'used': True}
+  reports = run_daemon([{'at': 0., **quiet}, {'at': 116., 'stage': 'hello', 'error': LinkTimeout('only 9 of 40 bytes'), 'used': True, 'heard': True},
+                        {'at': 121., **quiet}, {'at': 240., **quiet}, {'at': 242., **quiet}])
+  assert [(r['state'], r.get('unanswered')) for r in reports if r.get('error')] == [
+    ('connecting', None), ('connecting', None), ('retrying', None), ('retrying', None), ('retrying', 'silent')]
+
+
 def test_a_transport_tells_whether_anything_arrived():
   transport = daemon.CarrotTransport.__new__(daemon.CarrotTransport)
   for value, heard in (({}, False), ({'prepare': 0., 'read_wait': 0., 'handoff': 0.}, False), ({'prepare': 0., 'read_wait': .2, 'handoff': 0.}, True)):

@@ -55,16 +55,6 @@ function jetsonDiskHolds(entry) {
   return jetsonSetupText("disk_holds", "{count} partitions on it: {names}", { count: found.partitions.length, names });
 }
 
-/* Where the updates began that led to the version of now. An SSD can have been in other Jetsons, and an update can have failed. */
-function jetsonBoardBefore(last, earlier) {
-  let version = last.firmware;
-  for (const item of earlier) {
-    if (item.state !== "updating" || item.board !== last.board || (item.target !== version && item.firmware !== version)) break;
-    if (item.target === version) version = item.firmware;  // Otherwise the same step was tried more than once.
-  }
-  return version === last.firmware ? "" : version;
-}
-
 /* What the last Jetson with this SSD said about its boot firmware (tools/jetlink/jetson_firmware.py). "" for an SSD that has no such report. */
 function jetsonDiskBoard(entry) {
   const text = jetsonSetupText;
@@ -74,8 +64,9 @@ function jetsonDiskBoard(entry) {
   if (!last) return text("board_never", "No Jetson has started from this SSD yet. If one was turned on with it, its boot firmware (QSPI) is missing or it cannot read the SSD");
   const words = { version: last.firmware, target: last.target, board: last.board };
   if (last.state === "ready") {
-    const before = Number(last.try) > 0 ? jetsonBoardBefore(last, report.earlier || []) : "";  // 0: not this board, but one of its kind
-    return before ? text("board_updated", "This SSD updated the boot firmware (QSPI) of the last Jetson from {before} to {version}", { ...words, before })
+    // "try" is of this very board: 0 when it had that version already. The version before could be that of another board of its kind.
+    const updated = Number(last.try) > 0 && (report.earlier || []).some((item) => item.state === "updating" && item.board === last.board && item.target === last.firmware);
+    return updated ? text("board_updated", "This SSD updated the boot firmware (QSPI) of the last Jetson to {version}", words)
       : text("board_ready", "The boot firmware (QSPI) of the last Jetson is {version}, which is fine", words);
   }
   if (last.state === "updating") return text("board_updating", "The boot firmware (QSPI) of the last Jetson is {version}. Its update to {target} was not finished. Put the SSD back in and leave the power on", words);
@@ -207,7 +198,7 @@ function jetsonImageView(value, failure) {
   const done = Math.min(Number(image.done) || 0, total);
   const percent = total ? Math.floor(100 * done / total) : 0;
   const stored = Number(image.stored) || 0;  // Also what an older version left
-  if (image.state === "done") return { kind: "done", title: text("image_done", "The files are here. Plug in the SSD"), done, stored };
+  if (image.state === "done") return { kind: "done", title: text("image_done", "The files are here. Plug in the SSD"), done, stored, getting: image.getting === true };
   if (image.state === "none") return { kind: failure ? "error" : "none", title: failure ? jetsonSetupReason("image", failure)
     : stored && !done ? text("image_new", "There is a new version of the Jetson SSD files") : "", done, total, stored };
   if (image.state === "error") return { kind: "error", title: jetsonSetupReason("image", { code: image.reason }), done, total, wanted: true };
@@ -285,7 +276,9 @@ function renderJetsonImage(view, made = false) {
       jetsonSetupElement("p", "", text("image_keep", "It goes on while you drive, and after the comma was off.")), button(text("disk_stop", "Stop"), stopJetsonImage));
   } else if (view.kind === "done") {
     box.append(jetsonSetupElement("p", "", made ? text("image_kept_help", "Another SSD can be made from them. Otherwise you can delete them.")
-      : text("image_done_help", "Making the SSD needs no more download.")), remove());
+      : text("image_done_help", "Making the SSD needs no more download.")));
+    if (view.getting) box.append(jetsonSetupElement("p", "", text("image_firmware", "The boot firmware files for a new Orin Nano are still on their way.")), button(text("disk_stop", "Stop"), stopJetsonImage));
+    box.append(remove());
   } else {
     box.append(jetsonSetupElement("p", "", text("image_help", "Download the files ({size}) now, also while driving, and the SSD takes only minutes later.", { size: jetsonSetupBytes(view.total) })));
     if (!view.wanted) box.append(button(view.done ? text("image_continue", "Continue the download") : text("image_get", "Download now"), getJetsonImage, "btn btn--filled"));

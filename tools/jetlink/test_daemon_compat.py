@@ -133,7 +133,7 @@ def test_daemon_wires_mode_protocol_and_separate_ios_owner(tmp_path, monkeypatch
     calls.append('owner.close')
     if scenario == 'cable-owner-unsafe':
       raise daemon.UnsafeCleanupError('controller remains bound')
-  owner = SimpleNamespace(close=close_owner, bound_udc='controller', _configured=lambda: True)
+  owner = SimpleNamespace(close=close_owner, bound_udc='controller', _configured=lambda: True, used=False, heard=False)
   monkeypatch.setattr(daemon, 'CLEANUP_RETRY', 0., raising=False)
   if scenario in ('usb-success', 'usb-fail', 'usb-v2', 'usb-exhausted', 'usb-pinned', 'usb-unsafe', 'usb-late', 'switch', 'switch-silent', 'switch-replug',
                   'usb-cable-late'):

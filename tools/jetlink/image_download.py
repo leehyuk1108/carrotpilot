@@ -123,7 +123,6 @@ class Download:
     return disk.check_manifest(data, self.release)
 
   def run(self):
-    again = self.store.complete(self.release)  # An earlier start had only the boot firmware files left.
     self.publish(force=True)
     manifest = self.patiently(self.manifest)
     pieces = list({piece['packed_sha256']: piece for piece in manifest['pieces']}.values())
@@ -141,20 +140,22 @@ class Download:
       if not damaged:
         self.store.seal(self.release)
         with contextlib.suppress(OSError):
-          self.firmware(again)
-        return self.store.finish(self.release)
+          self.firmware()
+        self.check()  # The request may be a new one by now.
+        return self.store.cancel()
       for piece in damaged:  # One failed read is no reason, and an SSD job that started meanwhile may count on this file.
         if self.quiet() and not self.store.right(piece, self.pace_reading):
           self.store.drop(piece)
 
-  def firmware(self, again=False):
+  def firmware(self):
     """For Jetsons with an old boot firmware. The image is complete without these files, and the SSD job asks for them once more, so nothing
-    here is waited for."""
+    here is waited for. Over LTE there is one try, with as much data as the page has named. Everything else needs Wi-Fi."""
     missing = [capsule for capsule in firmware.capsules() if not (self.store.has(capsule) and self.store.right(capsule, self.pace_reading))]
-    named = self.request.get('firmware')
-    # Else the owner knows nothing of so much data: it is more than the page has named, or an earlier start may have used that up already.
-    agreed = not again and type(named) is int and sum(capsule['download'] for capsule in missing) <= named
-    ends = self.clock() + FIRMWARE_LIMIT
+    if not missing:
+      return
+    named, ends = self.request.get('firmware'), self.clock() + FIRMWARE_LIMIT
+    if agreed := type(named) is int and sum(capsule['download'] for capsule in missing) <= named:
+      self.request = self.store.spend(self.request)
 
     def allowed():
       return self.link() in (('wifi', 'metered', 'mobile') if agreed else ('wifi',))
@@ -183,7 +184,7 @@ class Download:
         if attempt:
           self.wait('server', 5)
           self.reason = None
-        if self.busy() or self.clock() > ends or self.full(capsule['size']) or not allowed():
+        if self.busy() or self.full(capsule['size']) or not allowed() or self.clock() > ends:
           return
         source, looked = self.source.apart(), self.clock()
         source.admit = admit
@@ -195,6 +196,7 @@ class Download:
           raise error
         if error is None:
           break
+        agreed = False
       else:
         return
 

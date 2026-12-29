@@ -477,6 +477,84 @@ def test_a_package_that_nvidia_changed_is_not_used(world, files):
   assert world.content() == world.raw
 
 
+@pytest.mark.parametrize('data', ['wifi', 'mobile'])
+def test_a_package_with_more_in_front_costs_no_more(world, files, data):
+  url, row = files.rows[0]['package'], files.rows[0]
+  files.packages[url] = package([('./first', random.Random(5).randbytes(3 * MIB)), (row['member'], files.data[0])])
+  read, real = [], world.open
+
+  def counted(url):
+    @disk.contextlib.contextmanager
+    def response():
+      with real(url) as inner:
+        yield types.SimpleNamespace(read=lambda n: read.append(inner.read(n)) or read[-1])
+    return response()
+  world.source.opener = counted
+  world.job(link=lambda: 'mobile' if data == 'mobile' else 'wifi', data=data).firmware()
+  assert not here(world) and len(world.nvidia) == (1 if data == 'mobile' else 2)
+  assert sum(map(len, read)) <= len(world.nvidia) * (row['download'] + 2 * firmware.SLACK) < len(files.packages[url])
+
+
+@pytest.mark.parametrize('link', ['mobile', 'metered'])
+def test_what_was_agreed_to_over_lte_comes_once(world, link):
+  world.down = [OSError('gone')]
+  job = world.job(link=lambda: link, data='mobile')
+  job.firmware()
+  assert job.updates is None and len(world.nvidia) == 1
+  job = world.job(link=lambda: link, data='mobile')
+  job.firmware()
+  assert job.updates and len(world.nvidia) == 3
+
+
+def test_a_damaged_copy_was_not_in_the_size_that_the_page_named(world, files):
+  world.source.store.folder.mkdir()
+  stored(files, world.source.store.folder)[0].write_bytes(bytes(files.rows[0]['size']))
+  job = world.job(link=lambda: 'mobile', data='mobile')
+  job.firmware()
+  assert job.updates is None and not world.nvidia
+
+
+def test_a_file_that_was_finished_while_the_car_was_away_is_used(world, monkeypatch):
+  """It had been downloaded, and only the disk was slow."""
+  parked, let_go, real = [True], threading.Event(), firmware.fetch
+
+  def slow_disk(source, store, capsule, paced):
+    if not parked[0] or let_go.is_set():
+      return real(source, store, capsule, paced)
+    real(source, store, capsule, paced)
+    parked[0] = False
+    let_go.wait(20)
+
+  def sleep(seconds):
+    let_go.set()
+    parked[0] = True
+  monkeypatch.setattr(firmware, 'fetch', slow_disk)
+  job = world.job(safe=lambda: parked[0], sleep=sleep)
+  job.firmware()
+  assert job.updates and len(world.nvidia) == 2
+
+
+@pytest.mark.parametrize('why', ['car', 'late'])
+def test_nothing_is_asked_for_after_a_look_at_the_network_that_took_long(world, why):
+  now, parked, asked = [0.], [True], []
+
+  def link():
+    if not asked:
+      asked.append(1)
+      if why == 'car':
+        parked[0] = False
+      else:
+        now[0] += disk.FIRMWARE_LIMIT + 5
+    return 'wifi'
+
+  def sleep(seconds):
+    assert not world.nvidia
+    parked[0] = True
+  job = world.job(link=link, safe=lambda: parked[0], clock=lambda: now[0], sleep=sleep)
+  job.firmware()
+  assert (job.updates is None and not world.nvidia) if why == 'late' else (job.updates and len(world.nvidia) == 2)
+
+
 def test_a_damaged_copy_is_downloaded_again(world, files):
   world.source.store.folder.mkdir()
   stored(files, world.source.store.folder)[0].write_bytes(bytes(files.rows[0]['size']))
@@ -598,6 +676,30 @@ def test_a_slow_answer_does_not_hold_up_a_stop(monkeypatch):
   with pytest.raises(disk.Paused):
     next(blocks)
   assert len(taken) == 4
+
+
+def test_a_slow_answer_does_not_hold_up_a_stop_of_the_image_either(monkeypatch):
+  now, taken = [0.], []
+
+  def read1(size):
+    taken.append(size)
+    now[0] += .5
+    return bytes(1024)
+  source = disk.Source({'version': '1'}, lambda url: disk.contextlib.nullcontext(types.SimpleNamespace(read1=read1, read=lambda n: pytest.fail('waits'))))
+  monkeypatch.setattr(disk, 'time', types.SimpleNamespace(monotonic=lambda: now[0]))
+  blocks = source.blocks('manifest.json', 1 << 30)
+  next(blocks)
+  source.halt = True
+  with pytest.raises(disk.Paused):
+    next(blocks)
+  assert len(taken) == 2
+
+
+def test_a_stop_during_the_look_at_the_network_ends_the_request():
+  source = disk.Source({'version': '1'}, lambda url: pytest.fail('asks'))
+  source.admit = lambda: setattr(source, 'halt', True)
+  with pytest.raises(disk.Paused):
+    list(source.stream('https://x', 10))
 
 
 def test_a_server_that_sends_single_bytes_costs_no_memory():
@@ -1012,6 +1114,44 @@ def test_who_heard_of_it_gets_them_over_lte_too(world, store, files):
   value.link = lambda: 'mobile'
   value.run()
   assert store.complete(world.release) and all(store.has(row) for row in files.rows)
+
+
+def test_lte_is_only_used_once(world, store, files):
+  """The first try broke off. What is still needed comes over Wi-Fi, now or at a later start."""
+  world.down = [OSError('gone')]
+  store.ask(world.release, NAMED)
+  value, wished = download(world, store), []
+  value.link = lambda: 'mobile'
+  real = world.source.opener
+  world.source.opener = lambda url: ('nvidia' in url and wished.append(store.request()['firmware'])) or real(url)
+  value.run()
+  assert store.complete(world.release) and len(world.nvidia) == 1 and wished == [0]      # Written down before the first byte
+  assert not any(store.has(row) for row in files.rows)
+
+
+def test_a_wish_that_is_made_meanwhile_stays(world, store, monkeypatch):
+  store.ask(world.release, NAMED)
+  value = download(world, store)
+
+  def again(*args):
+    store.delete()
+    store.ask(world.release, NAMED)
+    future = firmware.Future()
+    future.set_result(None)
+    return future
+  monkeypatch.setattr(firmware, 'fetch_apart', again)
+  with pytest.raises(image_download.Stopped):
+    value.run()
+  assert store.wanted(world.release) and not store.complete(world.release) and store.request()['firmware'] == NAMED
+
+
+def test_the_page_knows_that_they_are_on_their_way(world, store, monkeypatch):
+  store.ask(world.release, NAMED)
+  value, seen, real = download(world, store), [], firmware.fetch_apart
+  monkeypatch.setattr(firmware, 'fetch_apart', lambda *args: seen.append(image_store.report(world.release, store)) or real(*args))
+  value.run()
+  assert [(report['state'], report['getting']) for report in seen] == [('done', True)] * 2
+  assert image_store.report(world.release, store)['getting'] is False
 
 
 def test_a_slow_server_does_not_hold_up_a_complete_image(world, store, monkeypatch):

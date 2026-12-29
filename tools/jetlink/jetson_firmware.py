@@ -24,7 +24,7 @@ PAGE = 4096
 LAUNCHER_MAX = 4 << 20
 PROGRAM_MAX = 1 << 20
 UNPACKED_MAX = 1 << 30
-PACKAGE_MAX = 300 << 20
+SLACK = 1 << 18  # One block more than was needed when the size was measured
 
 
 def capsules(path=CONFIG):
@@ -88,7 +88,8 @@ def unpack(blocks, capsule):
 
 
 def fetch(source, store, capsule, paced=lambda blocks: blocks):
-  store.save(capsule, unpack(paced(source.stream(capsule['package'], PACKAGE_MAX)), capsule))
+  """Of a package that has changed, no more is read than of the right one: that is what the owner was told."""
+  store.save(capsule, unpack(paced(source.stream(capsule['package'], capsule['download'] + SLACK)), capsule))
 
 
 def fetch_apart(source, store, capsule, paced, going):

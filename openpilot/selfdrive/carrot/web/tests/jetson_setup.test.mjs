@@ -121,12 +121,12 @@ test("what the last Jetson said about its boot firmware is on the card of its SS
     const step = (firmware, target, rest) => ({ state: "updating", board: "3767-0005", firmware, target, ...rest });
     const after = (...earlier) => board({ ...last("ready", "36.4.3", { try: "1" }), earlier });
     const raised = after(step("35.5.0", "36.4.3"), step("35.3.1", "35.5.0"), step("35.3.1", "35.5.0"));
-    assert.match(raised, /35\.3\.1.*36\.4\.3/);
-    assert.match(after(step("35.5.0", "36.4.3"), { state: "refused", firmware: "35.1.0", board: "3767-0005" }, step("35.3.1", "35.5.0")), /35\.5\.0.*36\.4\.3/);
+    assert.equal(raised, words.jetson_board_updated.replace("{version}", "36.4.3"));  // Not from which one: that step may be of another board.
+    assert.equal(after({ state: "ready", firmware: "36.4.3", board: "3767-0005", try: "1" }, step("35.5.0", "36.4.3")), raised);
     // The updates of another board, and one that never came to its end
     const plain = board(last("ready", "36.4.3"));
     assert.equal(board({ ...last("ready", "36.4.3", { try: "0" }), earlier: [step("35.5.0", "36.4.3")] }), plain);  // This one had it from the start.
-    for (const earlier of [[step("35.5.0", "36.4.3", { board: "3767-0000" })], [{ state: "refused", reason: "gave-up", firmware: "35.5.0", board: "3767-0005" }, step("35.5.0", "36.4.3")]]) {
+    for (const earlier of [[step("35.5.0", "36.4.3", { board: "3767-0000" })], [step("35.3.1", "35.5.0")], []]) {
       assert.equal(after(...earlier), plain);
     }
     assert.equal(board({ ...last("ready", "36.5.0", { try: "1" }), earlier: [step("35.5.0", "36.4.3")] }), board(last("ready", "36.5.0")));
@@ -395,6 +395,26 @@ test("a finished download asks for the SSD, once, and then needs no network", as
   assert.deepEqual(log.posts, [{ action: "disk-start", confirmed: true, disk: "sdg", token: "a".repeat(32), version: image.version }]);
   await element("jetsonDiskPanel").all().find((item) => item.textContent === "받은 파일 지우기 (3.7 GB)").onclick();
   assert.equal(log.posts.at(-1).action, "image-delete");
+});
+
+test("what is still on its way for a new board can be stopped, and holds up nothing", async () => {
+  const done = { state: "done", version: "1", done: 3.7e9, total: 3.7e9, stored: 3.7e9, firmware: 1.2e8, getting: true };
+  const { context, element, log, settle } = page({ replies: [{ ...idle, image: done, look: { ...look, image: { ...image, stored: true } } }] });
+  await settle();
+  context.toggleJetsonDisk();
+  await settle();
+  const button = (words) => element("jetsonDiskPanel").all().find((item) => item.onclick && item.textContent === words);
+  assert.ok(element("jetsonDiskPanel").words().includes(strings("ko").jetson_image_firmware));
+  assert.ok(button("젯슨 SSD로 만들기") && button("받은 파일 지우기 (3.7 GB)"));
+  await button("멈추기").onclick();
+  assert.equal(log.posts.at(-1).action, "image-stop");
+  for (const getting of [false, undefined, 1]) {
+    const other = page({ replies: [{ ...idle, image: { ...done, getting }, look }] });
+    await other.settle();
+    other.context.toggleJetsonDisk();
+    await other.settle();
+    assert.ok(!other.element("jetsonDiskPanel").words().includes(strings("ko").jetson_image_firmware));
+  }
 });
 
 test("the files can still be stopped and deleted after an SSD job ended", async () => {

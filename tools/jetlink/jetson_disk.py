@@ -342,27 +342,16 @@ class Source:
 
   def allowed(self):
     """Right before every request. GitHub answers with the address of another server, so each file takes two of them."""
+    if not self.halt:
+      self.admit()  # That may take a while.
     if self.halt:
       raise Paused('Paused')
-    self.admit()
 
   def blocks(self, name, limit):
-    self.allowed()
-    with self.opener(FILES.format(version=self.release['version']) + name) as response:
-      size = 0
-      while True:
-        if self.halt:
-          raise Paused('Paused')
-        block = response.read(1 << 18)
-        if not block:
-          return
-        size += len(block)
-        if size > limit:
-          raise ValueError('Oversized reply')
-        yield block
+    return self.stream(FILES.format(version=self.release['version']) + name, limit)
 
   def stream(self, url, limit):
-    """Of another server, for files that the job does without rather than wait: a slow one gives a smaller block every second."""
+    """Blocks of up to 256 KB. A slow server gives a smaller one every second: nothing that ends the download may wait for the rest."""
     self.allowed()
     with self.opener(url) as response:
       size, read = 0, getattr(response, 'read1', response.read)
@@ -939,9 +928,11 @@ class Job:
           store.folder.mkdir(mode=0o755, parents=True)
           owner = store.folder.parent.stat()
           os.chown(store.folder, owner.st_uid, owner.st_gid)
-      self.limit = self.clock() + FIRMWARE_LIMIT
+      self.limit, barred = self.clock() + FIRMWARE_LIMIT, {'none', *self.refused}
+      if any(store.path(capsule).exists() for capsule in missing):  # A damaged copy. The page took it for a good one when it named the size.
+        barred.update(('metered', 'mobile'))
       for capsule in missing:
-        if self.crowded(store, sum(row['size'] for row in missing if not store.has(row))) or not self.bring(capsule):
+        if self.crowded(store, sum(row['size'] for row in missing if not store.has(row))) or not self.bring(capsule, barred):
           break
     if front and all(store.has(capsule) for capsule in capsules):
       self.updates = [store.path(capsule) for capsule in capsules], front
@@ -954,10 +945,15 @@ class Job:
     except OSError:
       return True
 
-  def bring(self, capsule):
-    """Whether it is here now. Ends for good at the time limit, on a network that was not agreed to, and at the second failure. Only a car
-    that leaves P is waited for, outside of the limit."""
-    failures, future, link = 0, None, None
+  def bring(self, capsule, barred):
+    """Whether it is here now. Ends for good at the time limit, on a network that is barred, and at the second failure. Only a car that
+    leaves P is waited for, outside of the limit."""
+    failures, patience, before = 0, 15, self.done
+    source = future = link = None
+
+    def admit():
+      if (now := self.link()) in barred:
+        raise Paused(now)
 
     def paced(blocks):
       for block in blocks:
@@ -972,26 +968,29 @@ class Job:
       if self.clock() - looked >= LINK_LOOK:
         link, looked = self.connection(), self.clock()
       return link is not None and link not in barred
-    barred = ('none', *self.refused)
-    while failures < 2 and link not in barred:  # Also when it has changed back since: the file would start again from its first byte.
+    while failures < 2 and link not in barred and self.clock() <= self.limit:
       self.limit += self.gate()
-      if self.clock() > self.limit or future and not wait([future], timeout=15).done:  # It still writes to the same file.
-        return False
-      link = self.connection()
-      if link is None or link in barred:  # None: the car left P meanwhile
-        continue
-      before, looked, source = self.done, self.clock(), self.source.apart()
-      source.admit = self.admit
-      future = firmware.fetch_apart(source, self.source.store, capsule, paced, going)
-      error = future.exception() if future.done() else None
-      if future.done() and error is None:
-        self.failed(None)
-        return True
-      self.done = before
-      if not source.halt:
-        failures += 1
-        self.failed(error)
-        self.sleep(2)
+      if future and not wait([future], timeout=1).done:  # It was told to end, but is still in a read. It writes to the same file.
+        patience -= 1
+        if not patience:
+          break
+      elif future:
+        error, future = future.exception(), None
+        if error is None:
+          self.failed(None)
+          return True
+        self.done = before
+        barred.update(('metered', 'mobile'))  # Who agreed to these megabytes did not agree to them twice.
+        if not source.halt:
+          failures += 1
+          self.failed(error)
+          self.sleep(2)
+      else:
+        link = self.connection()  # None: the car left P meanwhile
+        if link is not None and link not in barred and not self.car() and self.clock() <= self.limit:
+          before, looked, source = self.done, self.clock(), self.source.apart()
+          source.admit = admit
+          future = firmware.fetch_apart(source, self.source.store, capsule, paced, going)
     return False
 
   def patiently(self, download, online=lambda: True):

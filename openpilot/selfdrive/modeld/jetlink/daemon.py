@@ -746,6 +746,9 @@ def main():
           publish('retrying', peer=None, error=str(exc)[:300])
       except Exception as exc:
         started = initial_connect_started if runtime_handoff_started is None else runtime_handoff_started
+        greeted = handshaking and transport is not None and transport is owner
+        if greeted and transport.heard:
+          quiet_since = None  # Something runs there, even when it is not what was expected.
         if initial_connection_wait(exc, elapsed=time.monotonic() - started,
                                    ready_once=ready_once, preparing=not handshaking):
           log.info('Waiting for initial Jetlink handshake: %s', exc)
@@ -754,9 +757,6 @@ def main():
         else:
           log.exception('Jetlink connection failed')
           # Not for a phone on the network of the cable, and not for a wrong answer.
-          greeted = handshaking and transport is not None and transport is owner
-          if greeted and transport.heard:
-            quiet_since = None  # Something runs there, even when it is not what was expected.
           silent = greeted and quiet_since is not None and no_answer(exc)
           publish('retrying', peer=peer, error=str(exc)[:300], **(unanswered(udc, quiet_since, transport.used) if silent else {}))
       finally:

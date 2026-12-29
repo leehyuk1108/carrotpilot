@@ -300,8 +300,21 @@ def test_another_yes_during_a_download_is_kept(image, store, same):
 def test_a_finished_download_leaves_the_request_for_another_version(image, store):
   new = {**image.release, 'version': '1.1-test', 'manifest': 'e' * 64}
   store.ask(new)
-  store.finish(image.release)
+  store.seal(image.release)
   assert store.wanted(new)
+
+
+def test_a_file_is_only_called_here_when_its_name_is_on_the_disk(image, store, monkeypatch):
+  """Otherwise "complete" can outlive a power cut that some of the pieces do not."""
+  order = []
+  real, settle = image_store.Path.replace, image_store.settle
+  monkeypatch.setattr(image_store.Path, 'replace', lambda path, to: order.append(image_store.Path(to).name) or real(path, to))
+  monkeypatch.setattr(image_store, 'settle', lambda folder: order.append('settled') or settle(folder))
+  store.ask(image.release)
+  World(image, store).download.run()
+  names = [name for name in order if name != 'settled']
+  assert names[0] == image_store.REQUEST and names[-1] == image_store.COMPLETE and len(names) > 4
+  assert order == [entry for name in names for entry in (name, 'settled')]
 
 
 # ---- Making the SSD from it

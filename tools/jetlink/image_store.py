@@ -29,6 +29,16 @@ SPARE = 3 << 30  # Leave this much free. The deleter of the drive logs makes roo
 SPARE_PERCENT = 8  # but there may be none left to delete, and below 7 % openpilot does not engage.
 
 
+def settle(folder):
+  """Without this a file may be there under its old name, or not at all, when the power goes right after it was renamed."""
+  with contextlib.suppress(OSError):
+    number = os.open(folder, os.O_RDONLY)
+    try:
+      os.fsync(number)
+    finally:
+      os.close(number)
+
+
 def write_json(path, value):
   temporary = path.with_name(f'{path.name}.{os.getpid()}.tmp')
   with temporary.open('w') as stream:
@@ -36,6 +46,7 @@ def write_json(path, value):
     stream.flush()
     os.fsync(stream.fileno())
   temporary.replace(path)
+  settle(path.parent)
 
 
 def read_json(path):
@@ -136,6 +147,7 @@ class Store:
     temporary = self.folder / f'{MANIFEST}.part'
     self._write(temporary, [data])
     temporary.replace(self.folder / MANIFEST)
+    settle(self.folder)
 
   def save(self, piece, blocks):
     """Straight to the file: a piece can have 32 MB, and this runs beside the driving models."""
@@ -152,6 +164,7 @@ class Store:
       if size != piece['packed_size'] or digest.hexdigest() != piece['packed_sha256']:
         raise ValueError('Damaged piece')
       temporary.replace(self.path(piece))
+      settle(self.folder)
       self.known[piece['packed_sha256']] = True
     except BaseException:  # Also when the manager ends this in the middle: after "Delete" nothing may stay behind.
       with contextlib.suppress(OSError):
@@ -217,10 +230,12 @@ class Store:
     """Everything of the image is here and right. An SSD can be made from it now, also while this goes on with other files."""
     write_json(self.folder / COMPLETE, {'version': release['version'], 'manifest': release['manifest']})
 
-  def finish(self, release):
-    self.seal(release)
-    if self.wanted(release):
-      self.cancel()
+  def spend(self, request):
+    """The one try over LTE for the boot firmware files begins. Whatever happens to it, they only come over Wi-Fi from then on."""
+    spent = {**request, 'firmware': 0}
+    if self.request() == request:
+      write_json(self.folder / REQUEST, spent)
+    return spent
 
   def delete(self):
     self.cancel()
@@ -238,7 +253,7 @@ def report(release, store=None, status=None, now=None):
   more = firmware.wanting(store)  # Not in "total": the image is complete without them
   if store.complete(release):
     return {'state': 'done', 'version': release['version'], 'done': store.size(release), 'total': release.get('download'), 'stored': store.used(),
-            'firmware': more}
+            'firmware': more, 'getting': more > 0 and store.wanted(release)}
   if not store.wanted(release):
     return {'state': 'none', 'version': release['version'], 'done': store.size(release), 'total': release.get('download'), 'stored': store.used(),
             'firmware': more}
