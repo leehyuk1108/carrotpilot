@@ -791,11 +791,17 @@ def test_units_fit_the_wiring_tool(monkeypatch):
   assert 'After=local-fs.target nvpmodel.service hl-usbc-role.service' in server
 
 
+def before_the_server():
+  """Its shell commands, as systemd gives them to the shell."""
+  unit = release.base_files()[update.SYSTEMD + 'jetlink-server.service.d/gpu.conf'][1].decode().replace('\\\n', '')
+  steps = [line for line in unit.splitlines() if line.startswith('ExecStartPre=')]
+  assert len(steps) == 3 and '/dev/nvgpu/igpu0/ctrl' in steps[0]  # its driver comes first
+  assert all(step.startswith("ExecStartPre=-/bin/sh -c '") for step in steps[1:])  # and it starts whatever comes of the others
+  return [step.removeprefix("ExecStartPre=-/bin/sh -c '").removesuffix("'").replace('$$', '$').replace('%%', '%') for step in steps[1:]]
+
+
 def test_the_memory_keeps_its_clock_with_the_gpu_and_nothing_is_missed_where_there_is_none(tmp_path):
-  steps = [line for line in release.base_files()[update.SYSTEMD + 'jetlink-server.service.d/gpu.conf'][1].decode().splitlines()
-           if line.startswith('ExecStartPre=')]
-  assert len(steps) == 2 and '/dev/nvgpu/igpu0/ctrl' in steps[0] and steps[1].startswith("ExecStartPre=-/bin/sh -c '")  # its driver comes first
-  command = steps[1].removeprefix("ExecStartPre=-/bin/sh -c '").removesuffix("'").replace('$$', '$')
+  _, command = before_the_server()
   assert '/sys/devices/platform/*/*.gpu/emc3d_ratio' in command
   command = command.replace('/sys/', f'{tmp_path}/')
   assert subprocess.run(['/bin/sh', '-c', command]).returncode == 0 and not list(tmp_path.iterdir())
@@ -803,6 +809,46 @@ def test_the_memory_keeps_its_clock_with_the_gpu_and_nothing_is_missed_where_the
   ratio.parent.mkdir(parents=True)
   ratio.write_text('500\n')
   assert subprocess.run(['/bin/sh', '-c', command]).returncode == 0 and ratio.read_text() == '600\n'
+
+
+NANO_SUPER = ((0, '15W'), (1, '25W'), (2, 'MAXN_SUPER'), (3, '7W'))
+
+
+@pytest.mark.parametrize('modes,now,limit,keep,asked', [
+  (NANO_SUPER, '0001', 918000000, False, '-m 2'),  # as an Orin Nano Super comes
+  (NANO_SUPER, '0002', 1020000000, False, None),   # every start after that
+  (NANO_SUPER, '0002', 918000000, False, '-m 2'),  # the mode is right, and something else has lowered the clock
+  (NANO_SUPER, None, 918000000, False, '-m 2'),    # not a word on which it is
+  (NANO_SUPER, '0001', 918000000, True, None),     # its owner wants it so
+  (((0, 'MAXN'), (1, '10W'), (2, '15W')), '0002', 612000000, False, '-m 0'),   # an Orin NX before "Super"
+  (((0, 'MAXN_SUPER'), (1, '10W'), (4, '40W')), '0004', 1020000000, False, '-m 0'),
+  (((0, '15W'), (1, '7W')), '0001', 612000000, False, None),  # an Orin Nano before "Super" has no such mode
+])
+def test_the_jetson_is_put_in_its_fastest_mode(tmp_path, modes, now, limit, keep, asked):
+  command, _ = before_the_server()
+  for name in ('etc/jetlink', 'var/lib/nvpmodel', 'sys/class/devfreq/17000000.gpu', 'usr/sbin'):
+    (tmp_path / name).mkdir(parents=True)
+  (tmp_path / 'etc/nvpmodel.conf').write_text('# < POWER_MODEL ID=9 NAME=MAXN >\n< PARAM TYPE=FILE NAME=CPU_ONLINE >\n' + ''.join(
+    f'< POWER_MODEL ID={number} NAME={name} >\nCPU_ONLINE CORE_0 1\n' for number, name in modes) + '< PM_CONFIG DEFAULT=1 >\n')
+  if now is not None:
+    (tmp_path / 'var/lib/nvpmodel/status').write_text(f'pmode:{now}\n')
+  if keep:
+    (tmp_path / 'etc/jetlink/keep-power-mode').touch()
+  gpu = tmp_path / 'sys/class/devfreq/17000000.gpu'
+  (gpu / 'available_frequencies').write_text('306000000 612000000 918000000 1020000000\n')
+  (gpu / 'max_freq').write_text(f'{limit}\n')
+  tool = tmp_path / 'usr/sbin/nvpmodel'
+  tool.write_text(f'#!/bin/sh\necho "$@" >> {tmp_path}/asked\nread answer && echo "$answer" >> {tmp_path}/asked\nexit 0\n')
+  timeout = tmp_path / 'usr/sbin/timeout'  # a Mac has none
+  timeout.write_text('#!/bin/sh\nshift\nexec "$@"\n')
+  tool.chmod(0o755)
+  timeout.chmod(0o755)
+  for place in ('/etc/', '/var/', '/sys/', '/usr/sbin/'):
+    command = command.replace(place, f'{tmp_path}{place}')
+  env = {'PATH': f'{tmp_path}/usr/sbin:/usr/bin:/bin'}
+  assert subprocess.run(['/bin/sh', '-c', command], env=env, input=b'YES\n').returncode == 0
+  called = tmp_path / 'asked'
+  assert (called.read_text() if called.exists() else None) == (asked and asked + '\n')  # and no restart is agreed to
 
 
 def test_display_only_changes_matter_to_a_jetson_with_the_display():
