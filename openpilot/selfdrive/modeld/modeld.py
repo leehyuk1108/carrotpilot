@@ -703,6 +703,7 @@ def main(demo=False):
 
   DH = DesireHelper()
   DH.pass_nudge = PassNudge.for_car(CP, sm, params)
+  DH.right_ahead.sensors = CP.enableBsm and not CP.radarUnavailable
 
   frame = 0
   custom_lat_delay = 0.0
@@ -928,6 +929,7 @@ def main(demo=False):
       DH.update(car_state, modelv2_send.modelV2, sm['carControl'].latActive, lane_change_prob,
                 sm['carrotMan'], sm['radarState'], stock_sample_fresh=stock_sample_fresh,
                 carrot_fresh=sm.seen['carrotMan'] and time.monotonic() - sm.recv_time['carrotMan'] < .5,
+                radar_fresh=sm.valid['radarState'] and sm.alive['radarState'] and time.monotonic() - sm.recv_time['radarState'] < .35,
                 road_view=road_view(sm['roadMarks'] if sm.seen['roadMarks'] else None, meta_main.timestamp_eof))
       if DH.bsm_aborted:
         # the model's next run must not see the lane-change pulse, or it keeps changing lanes (the desire is a pulse)

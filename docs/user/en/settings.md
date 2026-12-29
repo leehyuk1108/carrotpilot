@@ -341,7 +341,7 @@ Volkswagen's separate `SET` button sets current speed and `RES` restores the pre
 With `NavigationSetSpeed` enabled, `WIP-FR` SET engagement uses the greater of current speed and a valid navigation road limit plus 10 km/h (plus 5 for a 30 km/h limit); see [navigation-based initial set speed](buttons-presets.md#button-modes). The toggle defaults off and updates within about 0.1 seconds for the next SET engagement. Missing/stale navigation, stock ACC, and buttons while already engaged retain their existing behavior.
 
 <a id="vehicle-steering"></a>
-### Steering, Lane Change & Auto Turn, Advanced Steering Tuning — 61 settings (including 6 ONNX details)
+### Steering, Lane Change & Auto Turn, Advanced Steering Tuning — 63 settings (including 6 ONNX details)
 
 | Page | Section | Parameters | Purpose |
 |---|---|---|---|
@@ -351,7 +351,7 @@ With `NavigationSetSpeed` enabled, `WIP-FR` SET engagement uses the greater of c
 |  | Centering | `PathOffset`, `CameraYawTrimDeg`, `ClampEnable`, `ClampMinDistLane`, `ClampMinDistEdge`, `ClampSteerGain`, `ClampSteerAlert` | Path position, camera yaw trim, and the lane-line and road-edge minimum-distance clamp (lane mode and laneless) |
 |  | Lane Mode | `UseLaneLineSpeed`, `UseLaneLineCurveSpeed`, `AdjustLaneOffset` | Speeds from which lane lines are followed, and the lane offset |
 | Lane Change & Auto Turn | [Lane Change](lane-change.md) | `LaneChangeNeedTorque`, `LaneChangeDelay`, `LaneChangeMinSpeed`, `LaneLineCheck`, `LaneChangeBsd`, `LaneChangeBsmAbort`, `LaneChangeFastCarWarn`, `TraversePassNudge`, `BlinkerLatchedTurn`, `LaneChangeLeverWait` | Lane-change entry, Traverse semi-automatic overtaking and return with OBD connected on navigation-confirmed motorways, urban expressways and motor vehicle-only roads, and fast-car-behind warnings |
-|  | Auto Turn (ATC) | `AutoTurnControl`, `AutoTurnControlSpeedTurn`, `AutoTurnControlTurnEnd`, `AutoTurnMapChange`, `UseHiPass` | What automatic turns follow, their speed and timing. `AutoTurnControl` 4: [motorway lane changes](lane-change.md), needs a Jetson. `UseHiPass`: no ATC slowing for toll gates (`AutoTurnMapChange` is currently unused) |
+|  | Auto Turn (ATC) | `AutoTurnControl`, `AutoTurnControlSpeedTurn`, `AutoTurnControlTurnEnd`, `AutoTurnMapChange`, `UseHiPass`, `AutoTurnControlRightLaneChange` | What automatic turns follow, their speed and timing. `AutoTurnControl` 4: [motorway lane changes](lane-change.md), needs a Jetson. `UseHiPass`: no ATC slowing for toll gates. `AutoTurnControlRightLaneChange`: how far ahead of a right turn or fork to [change lanes](lane-change.md) (GM with an OBD dongle) (`AutoTurnMapChange` is currently unused) |
 | Advanced Steering Tuning | Torque Coefficients | `NNFF`, `ChevroletSteerFF`, `LateralTorqueCustom`, `LateralTorqueAccelFactor`, `LateralTorqueFriction`, `LateralTorqueKpV`, `LateralTorqueKiV`, `LateralTorqueKf`, `LateralTorqueKd` | NNFF (neural-network feedforward for torque steering), the Chevrolet feedforward and custom torque-control gains |
 |  | Steering Limits | `CustomSteerMax`, `CustomSteerDeltaUp`, `CustomSteerDeltaDown`, `CustomSteerDeltaUpLC`, `CustomSteerDeltaDownLC` | Maximum torque and torque-rate limits |
 |  | Steering Planner (LatMPC) | `LatMpcPathCost`, `LatMpcMotionCost`, `LatMpcAccelCost`, `LatMpcJerkCost`, `LatMpcSteeringRateCost`, `LatMpcInputOffset` | Weights of the MPC that plans the steering path |

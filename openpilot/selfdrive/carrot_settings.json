@@ -376,7 +376,8 @@
                 "AutoTurnControlSpeedTurn",
                 "AutoTurnControlTurnEnd",
                 "AutoTurnMapChange",
-                "UseHiPass"
+                "UseHiPass",
+                "AutoTurnControlRightLaneChange"
               ]
             }
           ]
@@ -3601,6 +3602,88 @@
       "default": 0,
       "unit": 1,
       "control": "toggle"
+    },
+    {
+      "group": "조향일반",
+      "name": "AutoTurnControlRightLaneChange",
+      "title": "ATC: 우회전·오른쪽 분기 전 미리 차선변경 거리(0m)",
+      "descr": "내비가 안내하는 우회전이나 오른쪽 갈림길보다 이 거리만큼 앞에서부터, 한 차로씩 스스로 오른쪽으로 옮깁니다. 0이면 쓰지 않습니다.\nATC 모드 1·2에서만 동작합니다. 고속도로·도시고속도로·자동차전용도로에서는 설정한 거리, 그 밖의 도로에서는 최대 500m입니다.\n오른쪽 깜빡이를 2초 먼저 켜고 옮기며, 옆에 차가 있으면 기다립니다. 점선으로 확인된 선만 넘고, 30km/h 아래에서는 옮기지 않습니다. 옮기기 전에는 왼쪽으로 핸들을 밀거나 왼쪽 깜빡이를 켜면 그만두고, 옮기는 중에는 핸들을 왼쪽으로 밀어야 멈춥니다.\nOBD 동글과 '차로 변경 중 깜빡이 유지'가 켜져 있어야 하고, 사각지대 센서와 앞 레이더가 있는 GM 차에서만 됩니다. 트래버스가 아니면 선을 볼 젯슨도 필요합니다.\n핸들을 밀지 않아도 시작하니 손을 핸들에 두고 주변을 직접 확인하세요. 버스전용차로는 가려내지 못합니다.",
+      "egroup": "LATSET",
+      "etitle": "ATC: Lane change ahead of a right turn or fork (0 m)",
+      "edescr": "Moves to the right by itself, one lane at a time, from this far before a right turn or a fork to the right in the navigation guidance. 0 = off.\nOnly in ATC modes 1 and 2. On motorways, urban expressways and roads for motor vehicles the distance is as set, on any other road at most 500 m.\nIt signals for 2 s first and waits while a car is beside you. It crosses only a line known to be dashed and does not move over below 30 km/h. Before it moves over, steering left or signalling left ends it; once it is moving over, only steering left does.\nNeeds an OBD dongle with 'Keep the turn signal on during lane changes' on, and a GM with blind-spot sensors and a front radar. Any car but the Traverse also needs a Jetson to see the lines.\nIt starts without a push on the wheel, so keep your hands on it and look for yourself. It cannot tell a bus lane.",
+      "cgroup": "转向设置",
+      "ctitle": "ATC: 右转或右侧岔路前提前变道距离(0m)",
+      "cdescr": "在导航提示的右转或右侧岔路之前，从此距离开始逐条自动向右变道。0 表示不使用。\n仅在 ATC 模式 1、2 下工作。高速公路、城市快速路和汽车专用路按设定距离，其他道路最多 500 米。\n先打 2 秒右转向灯再变道，旁边有车时等待。只跨越确认为虚线的车道线，低于 30km/h 不变道。变道前向左推方向盘或打左转向灯即取消；变道途中须向左推方向盘才会停止。\n需要 OBD 适配器并开启“变道期间保持转向灯”，且仅限带盲区传感器和前雷达的 GM 车型。Traverse 以外的车型还需要 Jetson 来识别车道线。\n不推方向盘也会开始，请手扶方向盘并自行确认周围。无法识别公交专用道。",
+      "hidden_brands": [
+        "body",
+        "chrysler",
+        "ford",
+        "honda",
+        "hyundai",
+        "mazda",
+        "nissan",
+        "psa",
+        "rivian",
+        "subaru",
+        "tesla",
+        "toyota",
+        "volkswagen"
+      ],
+      "min": 0,
+      "max": 2000,
+      "default": 0,
+      "off_value": 0,
+      "unit": 50,
+      "risk": "high",
+      "inactive_when": [
+        {
+          "when": {
+            "any": [
+              {
+                "param": "AutoTurnControl",
+                "eq": 0
+              },
+              {
+                "param": "AutoTurnControl",
+                "eq": 3
+              },
+              {
+                "param": "AutoTurnControl",
+                "eq": 4
+              }
+            ]
+          },
+          "ko": "ATC(AutoTurnControl)가 1이나 2일 때만 쓰입니다.",
+          "en": "Used only with ATC (AutoTurnControl) 1 or 2.",
+          "zh": "仅在 ATC（AutoTurnControl）为 1 或 2 时使用。"
+        },
+        {
+          "when": {
+            "param": "LaneChangeNeedTorque",
+            "ne": 0
+          },
+          "ko": "차선변경 조향토크 사용(LaneChangeNeedTorque)이 0일 때만 쓰입니다.",
+          "en": "Used only with LaneChangeNeedTorque 0.",
+          "zh": "仅在 LaneChangeNeedTorque 为 0 时使用。"
+        },
+        {
+          "when": {
+            "any": [
+              {
+                "param": "ObdControl",
+                "eq": 0
+              },
+              {
+                "param": "ObdTurnSignalHold",
+                "eq": 0
+              }
+            ]
+          },
+          "ko": "깜빡이를 켤 수 없습니다. OBD 제어(ObdControl)와 차로 변경 중 깜빡이 유지(ObdTurnSignalHold)를 켜야 합니다.",
+          "en": "The turn signal cannot be lit: turn on OBD control (ObdControl) and ObdTurnSignalHold.",
+          "zh": "无法点亮转向灯：请开启 OBD 控制（ObdControl）和 ObdTurnSignalHold。"
+        }
+      ]
     },
     {
       "group": "버튼설정",

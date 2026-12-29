@@ -133,6 +133,18 @@ It starts without a push on the wheel. Steering the other way or signalling to t
 - The look through the windows has a car right beside in 62% of the moments only, and BSM can be late for a fast one. Always look for yourself.
 - It does not choose a lane at toll gates.
 
+### `AutoTurnControlRightLaneChange` — lane change ahead of a right turn or fork
+
+Brought in from ajouatom `carrot-wip` on 2026-12-30. Off (`0`) by default, and **not yet checked on the road.** 0-2000 m in steps of 50 m. With `AutoTurnControl` 1 or 2 the car moves to the right by itself, one lane at a time, from this far before a right turn or a fork to the right in the navigation guidance. The distance is as set where the navigation says the road is a motorway, an urban expressway or a road for motor vehicles, and at most 500 m on any other road.
+
+- The order and the ways to call it off are those of `AutoTurnControl` 4 above: 2 s of the right turn signal, one lane over, and again if there is another lane. It waits while a car is there (BSM, radar, the Jetson's look through the window). Before it moves over, steering the other way or signalling left calls it off until that point is passed or the guidance has been gone for 5 s. **Once it is moving over, only steering left stops it**; the left signal then only keeps it from going on to a further lane. After a turn-back by `LaneChangeBsmAbort` it may signal for 2 s and move over once more when the car beside is gone.
+- When the guidance goes away or changes, or the setting is switched off (within 0.5 s), it starts no lane change, even with the signal already on.
+- It signals only after all of these held for 1 s: the model sees a lane to the right (2.5-5 m wide) and both its lines, the road does not end there, the line on the right is dashed, no car within 5 m ahead in that lane (now or 3 s on), 30 km/h or more, and more than 5 s to the point.
+- For the line it goes by the Jetson first and, where that has seen none or there is no Jetson, by the Traverse's own camera. Other GMs do not tell what their lines are, so they need a Jetson.
+- It needs a connected OBD dongle with the turn-signal hold (`ObdTurnSignalHold`), `LaneChangeNeedTorque` `0`, and a GM with blind-spot sensors and a front radar. Without any one of these it does nothing. On Hyundai, Kia and other brands there is no way to light the turn signal, so the setting is not shown. carrot-wip lights it through an adapter (USB2CAN and others); here the OBD dongle does.
+- From 160-350 m before the point the ordinary ATC lane change is waiting too. It rests while this one moves over, and waits again as before afterwards.
+- **It cannot tell a bus lane, an outer lane full of parked cars, or a lane that must turn.** In town keep the distance short and look for yourself.
+
 ### `TraversePassNudge` — Semi-automatic overtaking
 
 Find this under **Driving → Lane Change & Auto Turn → Lane Change**. It defaults to off. Switching it off disables automatic signalling and confirmation for these proposals. Ordinary lane-change settings stay unchanged.
