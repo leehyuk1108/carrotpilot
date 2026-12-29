@@ -8,6 +8,7 @@ from dataclasses import dataclass
 import os
 from pathlib import Path
 import queue
+import select
 import shutil
 import subprocess
 import threading
@@ -178,6 +179,79 @@ NativePacketCallback = ctypes.CFUNCTYPE(
     ctypes.c_int,
     ctypes.c_void_p,
 )
+
+
+H264_START_CODES = (b"\x00\x00\x00\x01", b"\x00\x00\x01")
+H264_SPS_START = b"\x00\x00\x00\x01\x67"
+F_SETPIPE_SZ = 1031              # Linux; fcntl has the name from Python 3.10 on, and only there
+ENCODER_PIPE_BYTES = 1 << 20     # what a user may ask for
+FFMPEG_WRITE_BYTES = 32768       # at most at a time, of a frame that is longer
+FFMPEG_NEXT_WRITE_S = 0.02       # the rest of it follows at once
+
+
+def _h264_frames(data: bytes) -> list[bytes]:
+    """What was read at once, cut before each frame that brings its own parameter sets, as every one of ffmpeg's does here."""
+    cuts, at = [0], data.find(H264_SPS_START, 1)
+    while at > 0:
+        cuts.append(at)
+        at = data.find(H264_SPS_START, at + 1)
+    return [data[start:end] for start, end in zip(cuts, [*cuts[1:], len(data)], strict=True)]
+
+
+def _read_h264_frames(fd: int, size: int) -> list[bytes]:
+    """The frames that ffmpeg has written, each whole; [b""] at its end. Read between two of its writes, the first 32 KB of
+    a frame went to the panel alone, and the rest as if it were another (one in a hundred, 2026-12-29)."""
+    frames = _h264_frames(os.read(fd, size))
+    while frames[-1] and len(frames[-1]) % FFMPEG_WRITE_BYTES == 0 and select.select([fd], [], [], FFMPEG_NEXT_WRITE_S)[0]:
+        more = os.read(fd, size)
+        if not more:
+            break
+        frames[-1:] = _h264_frames(frames[-1] + more)
+    return frames
+
+
+class SendBeat:
+    """How long after its beat, the even one that main.py starts the frames by, a frame goes to the panel.
+
+    Drawing and encoding take 28 to 50 ms on a Jetson that also runs the driving model, for each frame another time. The
+    panel shows 30 a second: with every fourth more than 40 ms after the one before, and the next right behind it, it
+    showed one twice and left the next out (2026-12-29). So each waits until it is as late as the slowest of the last ones."""
+
+    SPARE_S = 0.002
+    MOST_S = 0.066       # a stall longer than this is seen anyway, and must not hold up those after it
+    EASE = 0.002         # s a second that it gets shorter by again
+    BEHIND = 15          # frames in a row
+
+    def __init__(self) -> None:
+        self._beats: deque[float | None] = deque(maxlen=64)      # of the frames that the encoder has
+        self._behind = 0
+        self._restart()
+
+    def _restart(self) -> None:
+        self.hold_s = 0.0
+        self._last: float | None = None
+
+    def submitted(self, beat: float | None) -> None:
+        self._beats.append(beat)
+
+    def encoded(self) -> float | None:
+        """The beat of the frame that has come out. ffmpeg swallows the first one that it is given, to see what it is:
+        when more than the next one is always waiting here, the beats are of the frames before, and one is left out."""
+        self._behind = self._behind + 1 if len(self._beats) > 1 else 0
+        if self._behind >= self.BEHIND:
+            self._beats.popleft()
+            self._behind = 0
+            self._restart()
+        return self._beats.popleft() if self._beats else None
+
+    def due(self, beat: float, ready: float) -> float:
+        """When the frame of that beat, which is ready now, is to be sent."""
+        since = 0.0 if self._last is None else max(0.0, beat - self._last)
+        self._last = beat
+        if not 0.0 <= ready - beat < 1.0:
+            return ready
+        self.hold_s = min(self.MOST_S, max(self.hold_s - self.EASE * since, ready - beat + self.SPARE_S))
+        return max(ready, beat + self.hold_s)
 
 
 def _h264_start_code_len(data: bytes, index: int) -> int:
@@ -835,6 +909,8 @@ class H264UsbPipeline:
         self._debug_max_packet_bytes = 0
         self._debug_max_chunk_bytes = 0
         self._sent_at: float | None = None
+        self._next_beat: float | None = None
+        self._send_beat = SendBeat()
         self._longest_gap_s = 0.0
         self._debug_dropped_access_units = 0
         self._debug_dropped_chunks = 0
@@ -1021,6 +1097,10 @@ class H264UsbPipeline:
         layout = self.ffmpeg_nv12_render_layout()
         return self._ffmpeg_nv12_probe(self.encoder_width, self.encoder_height, layout[0], layout[5])
 
+    def set_frame_beat(self, beat: float) -> None:
+        """When the frame that is submitted next should have started (time.perf_counter())."""
+        self._next_beat = beat
+
     def submit_rgba(self, rgba: Any, width: int, height: int) -> None:
         self.check_error()
         input_size = (int(width), int(height))
@@ -1050,6 +1130,8 @@ class H264UsbPipeline:
             raise RuntimeError("H264 USB pipeline is not started")
 
         profile_stage = time.perf_counter()
+        self._send_beat.submitted(self._next_beat)
+        self._next_beat = None
         try:
             self._write_all(proc.stdin.fileno(), data, byte_count)
         except BrokenPipeError as exc:
@@ -2226,22 +2308,26 @@ class H264UsbPipeline:
         try:
             fd = proc.stdout.fileno()
             chunk_size = max(1, self.chunk_size)
+            read_size = max(chunk_size, self._widen_pipe(fd))
             while True:
-                chunk = os.read(fd, chunk_size)
-                if not chunk:
+                frames = _read_h264_frames(fd, read_size)
+                if not frames[0]:
                     return
                 self._debug_stdout_reads += 1
                 read_index = self._debug_stdout_reads
-                self._debug_stdout_bytes += len(chunk)
-                self._debug_max_packet_bytes = max(self._debug_max_packet_bytes, len(chunk))
-                self._debug_log_stdout_read(read_index, self.backend_name, chunk)
-                chunks = self._packetize_h264_for_usb(chunk, chunk_size)
-                self._debug_log_packetize(self.backend_name, read_index, chunk, chunks, chunk_size)
-                self._write_dump(chunk)
-                self._record_h264_unit(self.backend_name, chunk, chunks)
-                for packet_chunk in chunks:
-                    self._send_h264_chunk(packet_chunk, chunk_size, source=self.backend_name)
-                self.usb_display.h264_frame_sent()
+                self._debug_stdout_bytes += sum(map(len, frames))
+                for chunk in frames:
+                    self._debug_max_packet_bytes = max(self._debug_max_packet_bytes, len(chunk))
+                    self._debug_log_stdout_read(read_index, self.backend_name, chunk)
+                    chunks = self._packetize_h264_for_usb(chunk, chunk_size)
+                    self._debug_log_packetize(self.backend_name, read_index, chunk, chunks, chunk_size)
+                    self._write_dump(chunk)
+                    self._record_h264_unit(self.backend_name, chunk, chunks)
+                    if chunk.startswith(H264_START_CODES):
+                        self._wait_for_beat()
+                    for packet_chunk in chunks:
+                        self._send_h264_chunk(packet_chunk, chunk_size, source=self.backend_name)
+                    self.usb_display.h264_frame_sent()
         except BaseException as exc:
             with self._condition:
                 if not self._closing:
@@ -2252,6 +2338,25 @@ class H264UsbPipeline:
                         flush=True,
                     )
                 self._condition.notify_all()
+
+    @staticmethod
+    def _widen_pipe(fd: int) -> int:
+        """Room for a whole frame: with the usual 64 KB a larger one was read, and sent to the panel, in two parts."""
+        try:
+            import fcntl
+            return fcntl.fcntl(fd, F_SETPIPE_SZ, ENCODER_PIPE_BYTES)
+        except (ImportError, OSError):       # not on this system
+            return 0
+
+    def _wait_for_beat(self) -> None:
+        beat = self._send_beat.encoded()
+        if beat is None:
+            return
+        now = time.perf_counter()
+        wait = self._send_beat.due(beat, now) - now
+        if wait > 0.0 and not self._closing:
+            time.sleep(wait)
+            self._add_sample("usb_h264.wait_for_beat", now)
 
     def _send_queued_packets(self) -> None:
         packet_queue = self._packet_queue

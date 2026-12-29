@@ -1474,6 +1474,13 @@ def run_demo(
             if stop_requested:
                 break
             frame_start_time = time.perf_counter()
+            # What moves is drawn for the beat, not for when this frame came to it, and goes to the panel by it (SendBeat).
+            frame_beat = frame_start_time
+            if frame_deadline is not None and 0.0 <= frame_start_time - frame_deadline <= frame_interval:
+                frame_beat = frame_deadline
+            renderer.frame_time = time.monotonic() - (time.perf_counter() - frame_beat)
+            if h264_pipeline is not None:
+                h264_pipeline.set_frame_beat(frame_beat)
             renderer.clear_profile_samples()
             if usb_display is not None and usb_pipeline is None:
                 usb_display.clear_profile_samples()

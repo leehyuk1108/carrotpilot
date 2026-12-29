@@ -180,6 +180,8 @@ CAR_BODY = _unit_shape([(0.03, 0.11), *_cubic((0.03, 0.11), (-0.01, 0.30), (0.01
 CAR_ROOF = _unit_shape(_unit_roof(0.11, 0.55, 0.17, 0.20, 0.22, 0.03, 0.0))
 CAR_GLASS = _unit_shape(_unit_roof(0.19, 0.58, 0.23, 0.24, 0.28, 0.10, 0.08))
 
+FRAME_TIME_MOST_S = 0.25       # an older one is of a frame long gone: nobody draws by a beat now
+
 
 class Layout2DrawMixin:
   display_layout = 1
@@ -374,7 +376,9 @@ class Layout2DrawMixin:
     return self.width * k / L2_DESIGN_WIDTH, self.height * k / L2_DESIGN_HEIGHT
 
   def _l2_now(self) -> float:
-    return time.monotonic()
+    """The moment that is drawn: main.py's even beat, so that what moves goes as far from each frame to the next."""
+    now, beat = time.monotonic(), self.__dict__.get("frame_time")
+    return beat if beat is not None and 0.0 <= now - beat < FRAME_TIME_MOST_S else now
 
   def _draw_layout2(self, state: ClusterUiState) -> None:
     smoother = self.__dict__.get("_l2_smoother")
