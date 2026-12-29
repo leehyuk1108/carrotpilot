@@ -194,13 +194,14 @@ TURN_EXIT_EASE_FREE = 0.1          # s and back
 # (5.0 and 3.5 there) that it gives nearly the same torque for both (1.01 and 0.97): P is ~0.06 with the wheel a third
 # short, the stock error blend only starts at 1 m/s^2 of desired lateral accel (barely reached that slowly) and the
 # integrator is frozen below 5 m/s. So the wheel stays where it is, short of the target or past it.
-# There the command gets what the error's own NN response has beyond the stock one, for more than ~28 deg of wheel (all of
-# it at ~42), all of it below 15.8 km/h, none from 17.3 (the integrator works again from 18), never against the driver:
-#   short of the target it adds torque: none up to 5% short, all of it from 25%, at 0.6 of the full command per second;
+# There the command gets what the error's own NN response has beyond the stock one, all of it below 15.8 km/h, none from
+# 17.3 (the integrator works again from 18), never against the driver:
+#   short of a target of more than ~30 deg of wheel (all of it at ~42) it adds torque: none up to 5% short, all of it from
+#   25%, at 0.6 of the full command per second;
 #   judged 0.35 s on where that leaves less (the wheel gaining on the request, the request falling), and less of it for a
 #   wheel turning back: none from 40 deg/s
-#   far past the target it takes off the torque that holds the wheel in the turn: none up to 20% past, all of it from 40%,
-#   at 2.0 per second, down to zero, never the other way; judged against the request 0.35 s on, so that the wheel starts
+#   far past the target it takes off the torque that holds the wheel in the turn, for more than ~35 deg of wheel (all of it
+#   at ~70): none up to 20% past, all of it from 40%, at 2.0 per second, down to zero, never the other way; judged against the request 0.35 s on, so that the wheel starts
 #   back in time on the way out. From 5% on, a request falling a little made the torque drop and come back (0.36 to 0.92)
 # Both are gone at once and stay out of the PID, so the integrator never has any of it. Without the look ahead a wheel let
 # go at the end of a turn got pushed back in, and one with half the fitted damping cycled at 11-14 km/h.
@@ -212,33 +213,37 @@ TURN_EXIT_EASE_FREE = 0.1          # s and back
 # further in (stock 18; 24 without the second). From 18 km/h the torque is at the EPS's 3 Nm in most of those frames
 # already.
 # On the road (2026-12-27 to 29, 23 hands-off turns at 10-15.8 km/h): +0.23 Nm on average for a wheel more than 15% short of
-# over 70 deg, +0.07 Nm at 40-70 deg, where it nearly stood 17 deg short with 1.25 Nm left. So (2026-12-29) from 28 instead
-# of 35 deg of wheel, all of it at 42 instead of 70, and a wheel is no longer taken to catch up with a request that rises as
-# fast: only what it does beyond the request's rise counts, that averaged over 0.7 s (0.4 s and less followed a request
-# swinging once a second with more swing of the wheel than before). Closed loop with a wheel model fitted again to 767
-# hands-off 1.5 s stretches of both (more friction at small angles than the one above, which turned 11-15 deg too far there)
-# and the requests of 54 logged turns: 13.0 -> 11.8 deg short at 40-70 deg asked, 47 -> 43 above, 4.4 and 4.9 past (4.3 and
-# 4.7 before); of slowly changing ones at 38-75 deg the wheel was more than 25% short 13% of the time instead of 32%. This
-# change is not confirmed on the road.
+# over 70 deg, +0.07 Nm at 40-70 deg, where it nearly stood 17 deg short with 1.25 Nm left. So (2026-12-30) all of the push
+# from 42 deg of wheel instead of 70, and a wheel is no longer taken to catch up with a request that rises as fast: up to 15
+# deg/s of a rise that lasts (0.7 s average) do not count as gained. With all of the rise a wheel already turning fast got
+# pushed on and went up to 11 deg further past a request that turned round at its peak; with a shorter average the wheel
+# swung more than a request swinging once a second. Closed loop with a wheel model fitted again to 767 hands-off stretches of
+# 1.5 s (more friction at small angles than the one above, which turned 11-15 deg too far there) and the requests of 54
+# logged turns: where the request changes slowly at 38-75 deg 9.8 -> 8.5 deg short and more than 25% short 18% of the time
+# instead of 32%, no turn more than 2 deg further past it. With the logged wheel angles it gives 2.34 instead of 2.12 Nm to a
+# wheel nearly standing short of 40-70 deg (it takes ~2 to turn on). This change is not confirmed on the road.
 NNFF_LOW_SPEED_PUSH_CARS = ("CHEVROLET_TRAVERSE",)
 LOW_SPEED_PUSH_BP = [4.4, 4.8]                # m/s; some time for the GM command before the integrator works again (5)
-LOW_SPEED_PUSH_SETPOINT_BP = [0.8, 1.2]       # m/s^2 of the further of the two, the low-speed factor in
+LOW_SPEED_PUSH_SETPOINT_BP = [0.9, 1.2]       # m/s^2 of the further of the two, the low-speed factor in
 LOW_SPEED_PUSH_SHORT_BP = [0.05, 0.25]        # share of it that the other is short of it
+LOW_SPEED_EASE_WHEEL_BP = [1.0, 2.0]          # m/s^2 of a wheel past the target, as above (~35 to ~70 deg)
 LOW_SPEED_EASE_PAST_BP = [0.2, 0.4]           # share of the wheel that it is past the target
 LOW_SPEED_PUSH_LEAD = 0.35                    # s: how far ahead the wheel and the request are taken
 LOW_SPEED_PUSH_CLIMB_TAU = 0.7                # s: a request that keeps rising, not one that swings
+LOW_SPEED_PUSH_CLIMB_MAX = 0.45               # m/s^2 per s of it at most (~15 deg/s): for a wheel that hardly turns
 LOW_SPEED_PUSH_BACK_BP = [10., 40.]           # deg/s of a wheel turning away from the target
 LOW_SPEED_PUSH_IN = 0.6                       # of the full command per second, torque added
 LOW_SPEED_EASE_IN = 2.0                       # the same, torque taken off
 
 
-def low_speed_push(v_ego: float, setpoint: float, measurement: float, short_bp: list[float] | None = None) -> float:
+def low_speed_push(v_ego: float, setpoint: float, measurement: float, short_bp: list[float] | None = None,
+                   setpoint_bp: list[float] | None = None) -> float:
   """How much of the error's own NN response to use for a wheel short of the target in a slow turn (0 to 1); with the two
   the other way round, how much for a wheel past it."""
   if not (math.isfinite(setpoint) and math.isfinite(measurement)) or setpoint == 0.0:
     return 0.0
   short = 1.0 - measurement / setpoint   # below 0 past the target
-  return float(np.interp(v_ego, LOW_SPEED_PUSH_BP, [1.0, 0.0]) * np.interp(abs(setpoint), LOW_SPEED_PUSH_SETPOINT_BP, [0.0, 1.0]) *
+  return float(np.interp(v_ego, LOW_SPEED_PUSH_BP, [1.0, 0.0]) * np.interp(abs(setpoint), setpoint_bp or LOW_SPEED_PUSH_SETPOINT_BP, [0.0, 1.0]) *
                np.interp(short, short_bp or LOW_SPEED_PUSH_SHORT_BP, [0.0, 1.0]))
 
 
@@ -247,12 +252,12 @@ def low_speed_ahead(setpoint: float, measurement: float, setpoint_rate: float, m
   """(target, wheel) for a wheel short of the target, both LOW_SPEED_PUSH_LEAD on, but only where that leaves less to
   push for: the wheel on its way to the target (one coming back counts where it is now) and the request falling (a rising
   one as it is). The wheel gains only what it does beyond a request that keeps rising: `lasting_rate`, the slower average
-  of the request's rate, and no more than its rate now."""
+  of the request's rate, no more than its rate now and LOW_SPEED_PUSH_CLIMB_MAX."""
   if not (math.isfinite(setpoint_rate) and math.isfinite(measurement_rate) and math.isfinite(lasting_rate)):
     return setpoint, math.nan   # no push
   s = sign(setpoint)
   target = s * max(0.0, abs(setpoint) + min(0.0, s * setpoint_rate * LOW_SPEED_PUSH_LEAD))
-  climb = max(0.0, min(s * setpoint_rate, s * lasting_rate))
+  climb = max(0.0, min(s * setpoint_rate, s * lasting_rate, LOW_SPEED_PUSH_CLIMB_MAX))
   wheel = measurement + s * max(0.0, (s * measurement_rate - climb) * LOW_SPEED_PUSH_LEAD)
   return target, wheel
 
@@ -843,7 +848,7 @@ class LatControlTorque(LatControl):
             push_fade = float(np.interp(toward * CS.steeringRateDeg, LOW_SPEED_PUSH_BACK_BP, [1.0, 0.0]))
           else:
             target, wheel = low_speed_past(setpoint, measurement, *rates)
-            share, toward, easing = low_speed_push(CS.vEgo, wheel, target, LOW_SPEED_EASE_PAST_BP), -sign(measurement), True
+            share, toward, easing = low_speed_push(CS.vEgo, wheel, target, LOW_SPEED_EASE_PAST_BP, LOW_SPEED_EASE_WHEEL_BP), -sign(measurement), True
           if share > 0.0:
             torque_from_error = self.torque_from_nn([CS.vEgo, target - wheel, lateral_jerk_setpoint - lateral_jerk_measurement, 0.0])
             # what the error's response has toward the target beyond the stock one

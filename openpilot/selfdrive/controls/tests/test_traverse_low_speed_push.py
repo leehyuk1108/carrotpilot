@@ -91,7 +91,7 @@ def held(*a, n=60, **k):
   (15, 5.0, 4.25, 0.5),                            # 15% short: halfway
   (15, 5.0, 4.75, 0.0), (15, 5.0, 5.0, 0.0),       # 5% short, there
   (15, 5.0, 6.0, 0.0), (15, -5.0, -9.0, 0.0),      # past the target
-  (15, 1.2, 0.0, 1.0), (15, 1.0, 0.0, 0.5), (15, 0.8, 0.0, 0.0), (15, 0.0, 0.5, 0.0),   # gentle requests
+  (15, 1.2, 0.0, 1.0), (15, 1.05, 0.0, 0.5), (15, 0.9, 0.0, 0.0), (15, 0.0, 0.5, 0.0),   # gentle requests
   (15.8, 5.0, 0.0, 1.0), (16.56, 5.0, 0.0, 0.5), (17.3, 5.0, 0.0, 0.0), (80, 5.0, 0.0, 0.0),
   (15, math.nan, 1.0, 0.0), (15, 5.0, math.nan, 0.0), (15, math.inf, 1.0, 0.0),
 ])
@@ -115,13 +115,14 @@ def test_the_look_ahead_only_ever_leaves_less(s, setpoint, measurement, target_r
 
 @pytest.mark.parametrize("s", [1, -1])
 @pytest.mark.parametrize("target_rate, wheel_rate, lasting, wheel", [
-  (2.0, 2.0, 2.0, 3.0),       # as fast as the request keeps rising: no nearer
-  (2.0, 1.0, 2.0, 3.0),       # slower: where it is, never further back
-  (2.0, 3.0, 2.0, 3.35),      # faster: what it gains
-  (2.0, 2.0, 0.5, 3.525),     # the request has only just started rising
-  (0.5, 2.0, 2.0, 3.525),     # or stops
-  (0.0, 2.0, 2.0, 3.7), (-1.0, 2.0, 2.0, 3.7), (2.0, 2.0, -1.0, 3.7), (2.0, 2.0, 0.0, 3.7),   # the wheel's own way
-  (2.0, -2.0, 2.0, 3.0),      # one turning back
+  (0.4, 0.4, 0.4, 3.0),       # as fast as the request keeps rising: no nearer
+  (0.4, 0.2, 0.4, 3.0),       # slower: where it is, never further back
+  (0.4, 1.4, 0.4, 3.35),      # faster: what it gains
+  (0.4, 1.0, 0.2, 3.28),      # the request has only just started rising
+  (0.2, 1.0, 0.4, 3.28),      # or stops
+  (2.0, 2.45, 2.0, 3.7),      # a fast one: 0.45 of it at most, the wheel turns already
+  (0.0, 2.0, 0.4, 3.7), (-1.0, 2.0, 0.4, 3.7), (0.4, 2.0, -1.0, 3.7), (0.4, 2.0, 0.0, 3.7),   # the wheel's own way
+  (0.4, -2.0, 0.4, 3.0),      # one turning back
 ])
 def test_a_wheel_gains_only_on_what_the_request_does_not(s, target_rate, wheel_rate, lasting, wheel):
   got = lt.low_speed_ahead(s * 5.0, s * 3.0, s * target_rate, s * wheel_rate, s * lasting)
@@ -170,14 +171,14 @@ def test_a_wheel_standing_short_in_a_gentle_turn(side, v_kph, target, wheel):
 
 @pytest.mark.parametrize("side", [1, -1])
 def test_a_request_rising_with_the_wheel_is_not_caught_up_with(side):
-  """The wheel follows 15 deg behind at 20 deg/s, the request rising as fast: pushed like a standing one. With the request
-  steady it will be there: less."""
+  """The wheel follows 15 deg behind at 12 deg/s, the request rising as fast: pushed like a standing one. With the request
+  steady it will be nearer: less."""
   def more(rise):
     on, off = pair()
     for k in range(-150, 1):   # ends at 60 asked, 45 there
-      a, b = (r(13, side * (60 + rise * k / 100), side * (45 + 20 * k / 100), side * 20) for r in (on, off))
+      a, b = (r(13, side * (60 + rise * k / 100), side * (45 + 12 * k / 100), side * 12) for r in (on, off))
     return side * (a - b)
-  assert more(20) > more(0) + 0.05
+  assert more(12) > more(0) + 0.03
 
 
 def test_the_rise_before_steering_was_off_is_forgotten():
@@ -239,7 +240,7 @@ def test_only_ever_toward_the_target_and_nothing_in_the_integrator():
   (15, 100, 150, -160, False),                       # past it and there within 0.35 s
   (15, 150, 100, 140, False),                        # short of it, the same
   (15, 150, 100, -40, False), (14.72, 79.63, 66.21, -85, False),   # short, but turning back (316, the hands just off)
-  (15, 25, 5, 0, False), (15, 5, 25, 0, False),      # gentle requests, nearly straight
+  (15, 25, 5, 0, False), (15, 5, 25, 0, False), (10.03, 25, 10, 0, False),   # gentle requests, nearly straight
   (17.3, 177, 100, 0, False), (17.3, 100, 177, 0, False), (35, 100, 40, 0, False), (60, 30, 5, 0, False),   # faster
   (15, 177, 100, 0, True), (15, 100, 177, 0, True),  # the driver steers
   (15, 150, 100, math.nan, False), (15, 100, 150, math.nan, False),
@@ -328,6 +329,21 @@ def test_the_damping_counts_for_not_the_other_way(side):
       r.held = side * r.last
   assert off.held > 0.02
   assert -1e-6 <= on.held < 0.5 * off.held
+
+
+@pytest.mark.parametrize("wheel, target, expect", [
+  (1.0, 0.0, 0.0), (1.2, 0.0, 0.2), (1.5, 0.0, 0.5), (2.0, 0.0, 1.0),   # more wheel than the push asks for (0.9 to 1.2)
+  (-1.2, 0.0, 0.2), (3.0, 2.4, 0.0), (3.0, 2.1, 0.5), (3.0, 1.8, 1.0),   # 20, 30 and 40% past
+])
+def test_the_share_taken_off_past_the_target(wheel, target, expect):
+  assert lt.low_speed_push(4.0, wheel, target, lt.LOW_SPEED_EASE_PAST_BP, lt.LOW_SPEED_EASE_WHEEL_BP) == pytest.approx(expect, abs=1e-9)
+
+
+def test_the_controller_asks_for_the_two_with_their_own_thresholds(monkeypatch):
+  calls, push = [], lt.low_speed_push
+  monkeypatch.setattr(lt, "low_speed_push", lambda *a: calls.append(a[3:]) or push(*a))
+  Rig(True)(13, 20, 45)
+  assert calls[-2:] == [(), (lt.LOW_SPEED_EASE_PAST_BP, lt.LOW_SPEED_EASE_WHEEL_BP)]
 
 
 @pytest.mark.parametrize("side", [1, -1])
@@ -556,3 +572,17 @@ def test_a_swinging_request_does_not_swing_the_wheel_further(v_kph, light, perio
   (th, asked, _), (th0, _, _) = (heavy_loop(push, v_kph, request, light=light) for push in (True, False))
   assert np.ptp(th[400:]) < max(1.1 * 2 * swing, 1.1 * np.ptp(th0[400:]))
   assert np.abs(th - asked)[400:].mean() < np.abs(th0 - asked)[400:].mean() + 0.2
+
+
+@pytest.mark.parametrize("v_kph", [11, 13, 15])
+@pytest.mark.parametrize("peak", [45, 65, -65, 90])
+def test_a_sharp_turn_goes_little_further_past_the_request(v_kph, peak, monkeypatch):
+  """In over 1.5 s and out at 100 deg/s at once (review, 2026-12-30: 15.7 -> 22.4 deg past at 13 km/h with all of the
+  request's rise counted), against the push without the rise and with its first thresholds."""
+  def past():
+    th, asked, _ = heavy_loop(True, v_kph, lambda t: peak * max(0.0, min(t / 1.5, 1.0 - (t - 1.5) * 100 / abs(peak))), seconds=4.0)
+    return ((th - asked) * math.copysign(1, peak))[150:].max()
+  now = past()
+  monkeypatch.setattr(lt, "LOW_SPEED_PUSH_CLIMB_MAX", 0.0)
+  monkeypatch.setattr(lt, "LOW_SPEED_PUSH_SETPOINT_BP", [1.0, 2.0])
+  assert now < past() + 3.0
