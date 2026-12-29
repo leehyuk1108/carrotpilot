@@ -522,6 +522,17 @@ def test_who_rides_a_motorcycle_is_no_person_beside_it():
   assert all(sorted(round(car.y / 3.2) for car in cars) == [0, 1] for cars in out[40:])
 
 
+def test_a_car_that_only_the_jetson_knew_goes_when_it_is_seen_as_a_part_of_a_motorcycle():
+  """Another one farther on, whom the radar measures, stays."""
+  drive = Drive()
+  drive.run(1.0)
+  told_by(drive, 1.5, seen=((1, "car", 36.0, -1.2, 10.0),))
+  bike, before = (9, 24.0, -0.8, 10.0, "moto"), ("T6", 42.0, -1.5, 10.0)
+  out = told_by(drive, 5.0, [("T5", 24.0, -0.8, 10.0), before], [bike], ((1, "car", 34.0, -1.2, 10.0), (2, "car", 43.0, -1.5, 10.0)))
+  assert all(len(cars) == 2 for cars in out[50:])
+  assert sorted(round(car.x - CARS.BUMPER_M) for car in out[-1]) == [pytest.approx(24, abs=1), pytest.approx(42, abs=1)]
+
+
 def test_who_turns_out_to_be_one_does_not_leap():
   drive = Drive()
   drive.run(1.0)

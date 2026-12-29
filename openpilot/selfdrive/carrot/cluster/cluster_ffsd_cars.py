@@ -396,8 +396,10 @@ class Traffic:
           pairs.append((aside + far - 0.5 * he - 0.5 * better, i, track, better))
     pairs.sort(key=lambda pair: pair[:2])
     done, taken, known = set(), set(), []
+    bikes = [track for track in self.tracks if track.kind == "moto"]
+    parts = {i for i, one in enumerate(marks.others) if FAMILY[one.kind] == "vehicle" and any(self._part_of(one, track, pose, t) for track in bikes)}
     for _far, i, track, better in pairs:
-      if i in done or track.uid in taken:
+      if i in done or track.uid in taken or i in parts and not better and FAMILY[track.kind] == "vehicle":      # nobody else knows of such a car
         continue
       done.add(i)
       taken.add(track.uid)
@@ -407,8 +409,7 @@ class Traffic:
     for i, one in enumerate(marks.others):
       twice = any(FAMILY[he.kind] == FAMILY[one.kind] and abs(he.y - one.y) < SEEN_TWICE[0] and abs(math.log(he.x / one.x)) < SEEN_TWICE[1] + 1.0 / one.x
                   for he in known)
-      twice = twice or FAMILY[one.kind] == "vehicle" and any(self._part_of(one, track, pose, t) for track in self.tracks if track.kind == "moto")
-      if i not in done and not twice and one.x < FAR_M + 5.0 and abs(one.y) < CAMERA_SIDE_M:
+      if i not in done and i not in parts and not twice and one.x < FAR_M + 5.0 and abs(one.y) < CAMERA_SIDE_M:
         self._sees(self._new(self._seen_as(one, t), pose), one, pose, t, False)
 
   def _part_of(self, one, track: Track, pose, t: float) -> bool:
