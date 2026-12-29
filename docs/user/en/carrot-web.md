@@ -527,7 +527,7 @@ It is always listed, also when no Jetson was ever connected. When it cannot be u
 - Only firmware 35.3.0 to 35.6.2 of the Orin Nano 8GB developer kit (module 3767-0005) is updated. Other modules (such as Orin NX), other versions and boards without any firmware have to be flashed from a PC. A carrier board that is not from NVIDIA is only left out when it can be recognized, so its firmware may be updated by mistake. Flash such a board to 36.x as its maker describes before you put in a new SSD.
 - Plug the SSD into the comma again to see on its card which firmware the last Jetson has, whether this SSD updated that board, and if not, why. "This SSD has no record of a Jetson that started from it" means that the firmware is probably missing or that the Jetson cannot read the SSD.
 - The files come from NVIDIA with **Download now** or while the SSD is made, about 124 MB. With **Download now** they come after the image, so that an SSD can be made even when they are late or do not come. **Stop** is shown meanwhile. Ahead of time they only come over Wi-Fi. With LTE alone they are left out, so make the SSD for a new Orin Nano on Wi-Fi. When space runs short on the comma, they are the first to go. Without them the SSD is finished all the same, and the page says that they are missing. An SSD that was made before does not have them: make it again for a new Orin Nano.
-- Updating the firmware of a real board has not been tried yet, only that of a virtual Jetson.
+- A real Jetson (Orin NX) with firmware 36.x started as before, with nothing changed. Updating the firmware has only been tried with a virtual Jetson, not with a real board yet.
 
 Good to know when making the SSD:
 
