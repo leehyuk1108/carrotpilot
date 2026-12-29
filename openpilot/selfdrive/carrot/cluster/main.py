@@ -1065,9 +1065,9 @@ def run_demo(
         # mandatory sync transaction immediately after USB initialization.
         usb_display.set_orientation(active_orientation)
         usb_display.set_profile_enabled(profile_render)
-        # The comma's own encoder is left as it was: it has frames that need the one before, and sends 10 a second.
-        if (usb_codec == "h264" and usb_h264_backend == "ffmpeg" and usb_h264_gop == 1 and not usb_h264_wait_ack
-                and usb_display.tells_what_waits):
+        # On the Jetson. The comma shares its USB with more than the panel, and sends 10 a second.
+        if (not TICI and usb_codec == "h264" and usb_h264_backend == "ffmpeg" and usb_h264_gop == 1 and not usb_h264_wait_ack
+                and usb_display_fps > 0 and usb_display.tells_what_waits):
             panel_clock = PanelClock(resolved_h264_encoder_fps(target_fps, usb_h264_fps))
             usb_display.display_fps = PanelClock.SETTING_FPS
         if not getattr(usb_display, "open_after_renderer", False):
@@ -1419,6 +1419,8 @@ def run_demo(
             )
             profile_stage = time.perf_counter()
             h264_pipeline.start()
+            if panel_clock is not None:     # One that was still set up may have been told something else for JPEG since.
+                usb_display.set_display_fps(PanelClock.SETTING_FPS, force=True)
             profile.add_elapsed("usb_h264.start", profile_stage)
             profile.add_samples(usb_display.profile_samples())
             usb_display.clear_profile_samples()

@@ -199,6 +199,11 @@ def _h264_frames(data: bytes) -> list[bytes]:
     return [data[start:end] for start, end in zip(cuts, [*cuts[1:], len(data)], strict=True)]
 
 
+def _h264_frame_is_whole(data: bytes) -> bool:
+    """Not one of the parts of a frame whose rest did not follow in time (_read_h264_frames)."""
+    return data.startswith(H264_SPS_START) and len(data) % FFMPEG_WRITE_BYTES != 0
+
+
 def _read_h264_frames(fd: int, size: int) -> list[bytes]:
     """The frames that ffmpeg has written, each whole; [b""] at its end. Read between two of its writes, the first 32 KB of
     a frame went to the panel alone, and the rest as if it were another (one in a hundred, 2026-12-29)."""
@@ -261,8 +266,9 @@ class PanelClock:
     Told to show 30 a second it takes one every 33.42 ms by a timer of its own. Its glass is refreshed every 17.17 ms, as
     it seems: told to show 60 or 100, it takes 58.25 a second. So 1.6 times a second a frame was there for one refresh
     instead of two, however even they came. And 30.00 a second were sent: one more waited every 11 s, which is 1.7 s late
-    after ten minutes (measured 2026-12-30). Told to show 60 it takes one with each refresh. So each frame is sent once for every refresh that it is to be seen in, and the next one is
-    started so much later or earlier that the panel always has the same few left."""
+    after ten minutes (measured 2026-12-30). Told to show 60 it takes one with each refresh. So each frame is sent once
+    for every refresh that it is to be seen in, and the next one is started so much later or earlier that the panel
+    always has the same few left."""
 
     SETTING_FPS = 60     # what the panel is told: from there on it takes one with every refresh, 58.25 a second
     SPARE = 1.5          # that wait besides the frame just sent: it may come 25 ms late
@@ -271,10 +277,12 @@ class PanelClock:
     DRIFT, MOST_DRIFT = 0.00005, (-0.03, 0.25)       # the same that stays, a frame
 
     def __init__(self, fps: float) -> None:
-        self.copies = max(1, math.ceil(self.SETTING_FPS / max(1.0, fps) - 0.1))      # not faster than was asked for
-        self.waiting = self._wanted = self.copies + self.SPARE
+        self.copies = max(1, math.ceil(self.SETTING_FPS / max(1.0, fps) - 0.1))      # not faster than asked for; 55 and more are 58
+        self.waiting = self._wanted = self.copies + self.SPARE       # on average
+        self._now_waiting: int | None = None
         self._drift = 0.03
-        self.interval_s = self._interval(0.0)
+        self.interval_s = self._took_s = self._interval(0.0)
+        self._at: float | None = None
 
     def _interval(self, pull: float) -> float:
         return self.copies / self.SETTING_FPS * (1.0 + self._drift + pull)
@@ -283,19 +291,26 @@ class PanelClock:
     def refresh_hz(self) -> float:
         return self.copies / self._interval(0.0)
 
-    def answered(self, waiting: int | None) -> int:
-        """How many waited, the last copy of a frame included, when that had come to the panel. Says how many more copies
-        of the next frame, which has just been sent once, are to go: one less while far too many wait, after it hung."""
-        more = self.copies - 1
-        if waiting is None:
-            return more
-        if waiting > self._wanted + self.copies:
-            waiting, more = self._wanted + self.copies, max(0, more - 1)
-        self.waiting += (waiting - self.waiting) / self.SMOOTH
+    def answered(self, answer: int | None, at: float) -> int:
+        """The answer to the last copy of the frame before, None if there was none: how many waited then, 0 after 255.
+        Says how many more copies of the next one, of which the first went at that time, are to go: none while far too
+        many wait, after it hung."""
+        if self._at is not None:
+            self._took_s += (min(at - self._at, 2.0 * self.interval_s) - self._took_s) / self.SMOOTH
+        self._at = at
+        if answer is None:      # nothing new is known: the one before must not count again
+            self.interval_s = self._interval(0.0)
+            return self.copies - 1
+        if self._now_waiting is None:
+            self._now_waiting = answer
+        self._now_waiting = max(0, self._now_waiting + (answer - self._now_waiting + 128) % 256 - 128)
+        far_too_many = self._now_waiting > self._wanted + self.copies
+        self.waiting += (min(self._now_waiting, self._wanted + self.copies) - self.waiting) / self.SMOOTH
         over = self.waiting - self._wanted
-        self._drift = min(self.MOST_DRIFT[1], max(self.MOST_DRIFT[0], self._drift + self.DRIFT * over))
+        if self._took_s < 1.02 * self.interval_s:       # else they come late: that says nothing of the panel
+            self._drift = min(self.MOST_DRIFT[1], max(self.MOST_DRIFT[0], self._drift + self.DRIFT * over))
         self.interval_s = self._interval(min(self.MOST_PULL, max(-self.MOST_PULL, self.PULL * over)))
-        return more
+        return 0 if far_too_many else self.copies - 1
 
 
 def _h264_start_code_len(data: bytes, index: int) -> int:
@@ -2371,7 +2386,7 @@ class H264UsbPipeline:
                     self._record_h264_unit(self.backend_name, chunk, chunks)
                     if chunk.startswith(H264_START_CODES):
                         self._wait_for_beat()
-                    self._send_frame(chunks, chunk_size)
+                    self._send_frame(chunks, chunk_size, _h264_frame_is_whole(chunk))
                     self.usb_display.h264_frame_sent()
         except BaseException as exc:
             with self._condition:
@@ -2384,15 +2399,16 @@ class H264UsbPipeline:
                     )
                 self._condition.notify_all()
 
-    def _send_frame(self, chunks: list[bytes], chunk_size: int) -> None:
-        self._send_chunks(chunks, chunk_size)
-        if self.panel_clock is not None:     # What is read before a write are the answers to the frame before.
-            for _ in range(self.panel_clock.answered(self.usb_display.h264_waiting)):
-                self._send_chunks(chunks, chunk_size)
-
-    def _send_chunks(self, chunks: list[bytes], chunk_size: int) -> None:
-        for packet_chunk in chunks:
+    def _send_frame(self, chunks: list[bytes], chunk_size: int, whole: bool) -> None:
+        """whole: it can be shown by itself, and so more than once."""
+        copies, clock = 0, self.panel_clock if whole else None
+        for index, packet_chunk in enumerate(chunks):
             self._send_h264_chunk(packet_chunk, chunk_size, source=self.backend_name)
+            if clock is not None and index == 0:        # before that write the answers to the frame before were read
+                copies = clock.answered(self.usb_display.take_h264_waiting(), time.perf_counter())
+        for _ in range(copies):
+            for packet_chunk in chunks:
+                self._send_h264_chunk(packet_chunk, chunk_size, source=self.backend_name)
 
     @staticmethod
     def _widen_pipe(fd: int) -> int:
