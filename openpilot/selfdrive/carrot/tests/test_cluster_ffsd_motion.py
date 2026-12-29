@@ -451,6 +451,91 @@ def test_one_car_that_two_sensors_begin_apart_is_one_car():
   assert drive.scene.cars[0].kinds == (("truck", 1.0),)
 
 
+def told_by(drive, seconds, radar=(), camera=(), seen=(), speed=10.0):
+  """Whom the sensors tell of: radar (label, x, y, his speed), camera (id, x, y, his speed, kind), seen as in looks(). -> who is drawn, picture by picture"""
+  out, begin, words = [], drive.now, looks(*seen, speed=speed) if seen else None
+  for i in range(round(seconds * 20)):
+    drive.now += 0.05
+    gone = drive.now - begin
+    drive.send("carState", NS(vEgo=speed, aEgo=0.0, gearShifter="drive"))
+    drive.send("liveTracks", NS())
+    if words is not None and i % 3 == 0:
+      drive.marks = M.read_message(words(drive.now) | {"timestampEof": round((drive.now - 0.1) * 1e9)}, drive.now, 0.1, drive.now)
+    points = tuple(RadarPoint(label, x + (v - speed) * gone, y, "liveTracks", relative_speed_mps=v - speed) for label, x, y, v in radar)
+    frames = tuple((0x461 + k, drive.now - 0.02, CameraObject(n, x + (v - speed) * gone, y, 1.8, kind)) for k, (n, x, y, v, kind) in enumerate(camera))
+    told = drive.reader.read(drive.data.get, lambda name: drive.stamps.get(name, 0), drive.now, frames)
+    drive.scene.update(replace(BLANK, ffsd=told, road_marks=drive.marks, radar_points=points), drive.now)
+    out.append([car for car in drive.scene.cars if car.alpha > 0.05])
+  return out
+
+
+@pytest.mark.parametrize("radar, camera, seen, speed, kind", [
+  (("T5", 31.0, 8.2, 10.0), (9, 38.0, 10.0, 10.0, "moto"), (), 10.0, "moto"),
+  (("T5", 32.0, -2.4, 9.0), (9, 43.0, -3.2, 9.0, "truck"), (), 10.0, "truck"),
+  (("T5", 42.0, -6.1, 8.0), (9, 34.0, -5.0, 8.0, "car"), ((1, "car", 42.0, -6.1, 8.0),), 10.0, "car"),
+  (("T5", 48.0, 0.0, 10.0), (9, 49.0, 0.1, 10.0, "car"), ((1, "car", 34.5, 0.0, 10.0),), 10.0, "car"),
+])
+def test_one_whom_two_sensors_know_at_two_places_is_one(radar, camera, seen, speed, kind):
+  """The radar measures how far he is, a camera guesses it. Drives of a Traverse: each of these was drawn twice, a motorcycle also as a car."""
+  drive = Drive(speed=speed)
+  drive.run(1.0)
+  out = told_by(drive, 6.0, [radar], [camera], seen, speed)
+  assert all(len(cars) == 1 for cars in out[40:])                    # and it does not become two again
+  car = out[-1][0]
+  assert max(car.kinds, key=lambda k: k[1])[0] == kind
+  assert car.x == pytest.approx(radar[1] + (radar[3] - speed) * 6.0 + CARS.BUMPER_M, abs=1.0)
+
+
+def test_a_new_name_of_the_cameras_is_no_second_person():
+  """It loses who walks there and finds him anew a little farther on, while the radar still tells of him under his old one."""
+  drive = Drive(speed=2.0)
+  drive.run(1.0)
+  told_by(drive, 2.0, [("T5", 24.0, 1.8, 1.0)], [(9, 24.0, 1.8, 1.0, "ped")], speed=2.0)
+  out = told_by(drive, 4.0, [("T5", 22.0, 1.8, 1.0)], [(10, 19.0, 1.7, 1.0, "ped")], speed=2.0)
+  assert all(len(cars) == 1 for cars in out[40:])
+
+
+@pytest.mark.parametrize("radar, camera, seen, speed", [
+  ((("T5", 40.0, 0.0, 10.0), ("T6", 47.5, 0.0, 10.0)), ((9, 40.5, 0.0, 10.0, "car"),), (), 10.0),                  # the lead and who drives before him
+  ((), ((9, 14.0, -1.6, 0.0, "ped"), (10, 14.5, -2.2, 0.0, "ped")), (), 0.0),                                      # two who walk together
+  ((), (), ((1, "car", 24.0, 6.4, 0.0), (2, "car", 29.0, 6.4, 0.0)), 0.0),                                         # two that are parked
+  ((), ((9, 39.0, 7.6, 0.0, "ped"),), ((1, "car", 43.0, 8.4, 0.0),), 0.0),                                         # a person before a car
+  ((), ((9, 24.0, 7.0, 0.0, "moto"), (10, 24.0, 6.6, 0.0, "ped")), (), 0.0),                                       # and beside his motorcycle
+  ((("T5", 34.0, -8.9, 0.5), ("T6", 34.0, -7.2, 0.5)), ((9, 34.0, -8.9, 0.5, "car"), (10, 34.0, -6.8, 0.5, "car")), (), 5.0),
+])
+def test_two_that_one_sensor_tells_of_at_once_stay_two(radar, camera, seen, speed):
+  drive = Drive(speed=speed)
+  drive.run(1.0)
+  out = told_by(drive, 5.0, radar, camera, seen, speed)
+  assert all(len(cars) == 2 for cars in out[40:])
+
+
+def test_who_rides_a_motorcycle_is_no_person_beside_it():
+  """The stock camera tells of both, the Jetson of the rider or of a part of it as of a car; a car farther aside is one."""
+  drive = Drive()
+  drive.run(1.0)
+  out = told_by(drive, 4.0, [], [(9, 20.0, -0.8, 11.0, "moto"), (10, 19.0, -0.6, 11.0, "ped")], ((1, "ped", 18.0, -0.7, 11.0),))
+  assert all(len(cars) == 1 for cars in out[40:]) and max(out[-1][0].kinds, key=lambda k: k[1])[0] == "moto"
+  drive = Drive()
+  drive.run(1.0)
+  out = told_by(drive, 4.0, [("T5", 21.0, -0.8, 10.0)], [(9, 21.0, -0.8, 10.0, "moto")], ((1, "car", 33.0, -1.2, 10.0), (2, "car", 33.0, 3.2, 10.0)))
+  assert all(sorted(round(car.y / 3.2) for car in cars) == [0, 1] for cars in out[40:])
+
+
+def test_who_turns_out_to_be_one_does_not_leap():
+  drive = Drive()
+  drive.run(1.0)
+  told_by(drive, 2.0, [], [(9, 38.0, -4.0, 10.0, "car")])
+  out = told_by(drive, 3.0, [("T5", 31.0, -3.3, 10.0)], [(9, 38.0, -4.0, 10.0, "car")])
+  last = {}
+  for cars in out:
+    now = {car.uid: car for car in cars}
+    for uid in now.keys() & last.keys():
+      assert abs(now[uid].x - last[uid].x) < 1.5 and abs(now[uid].alpha - last[uid].alpha) < 0.25
+    last = now
+  assert len(last) == 1
+
+
 def test_a_car_that_the_camera_loses_stays_while_the_radar_tells_of_him():
   """Also when he is seen for less long than a car needs that only the radar has ever told of."""
   drive, alphas = Drive(), []
