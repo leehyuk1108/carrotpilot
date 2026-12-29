@@ -576,13 +576,13 @@ class Show:
     self.anim, self.now, self.view, self.car = SP.SportAnimator(bests), 10.0, None, "CAR"
 
   def to(self, end, speed=0.0, gas=0.0, brake=False, metric=True, lateral=0.0, gears=(1, 1), rpm=3500.0, engaged=False,
-         spin=0.0, **changes):
+         spin=0.0, sure=True, **changes):
     while self.now + 1 / 30 <= 10.0 + end + 1e-9:
       self.now += 1 / 30
       t = math.floor((self.now - 10.0) * 20.0 + 1e-6) / 20.0
       v, b = speed(t) if callable(speed) else speed, brake(t) if callable(brake) else brake
       state = base_state(**{"gear_text": "D", "vehicle_info": HudVehicleInfo(engine_rpm=rpm), **changes})
-      reading = HudLaunchInput(t, v, v == 0.0, gas > 0.03, b, gas, lateral, *gears, engaged, spin_mps=spin, car=self.car)
+      reading = HudLaunchInput(t, v, v == 0.0, gas > 0.03, b, gas, lateral, *gears, engaged, spin_mps=spin, car=self.car, speed_sure=sure)
       self.view = self.anim.update(replace(state, launch=reading), self.now, metric)
     return self.view
 
@@ -722,20 +722,43 @@ def test_a_run_is_held_against_the_best_before_it(tmp_path):
   assert waiting.best == f"최고 {best:.2f}", "also after the ignition was off"
 
 
-def test_one_reading_that_jumps_is_no_time():
-  """Found in review: 102 km/h once at 75 made 60 to 100 a new best of 1.54 s."""
-  bests = SP.Bests()
-  show, pull = Show(bests), rolling(10 / 3.6, 3.0, 50 / 3.6)
+@pytest.mark.parametrize("wrong, at", (((102,), 5.5), ((99, 100), 5.5), ((99, 100, 101, 102), 5.5), ((30,), 5.5), ((250,) * 6, 5.5),
+                                       ((84,), 7.8), ((84, 84), 7.9), ((30,), 7.95), ((250,) * 3, 7.8)))
+def test_readings_that_jump_make_no_time_and_take_none(wrong, at):
+  """Found in review: 102 km/h once at 75, or 99 and then 100, made 60 to 100 a new best of 1.5 s; and 84 once just before
+  100 took the real time away."""
+  bests, pull = SP.Bests(), rolling(10 / 3.6, 3.0, 50 / 3.6)
+  def speed(t):
+    i = math.floor((t - at) * 20.0 + 0.5)
+    return wrong[i] / 3.6 if 0 <= i < len(wrong) else pull(t)
+  show = Show(bests)
   show.to(3.0, speed=50 / 3.6, gas=0.15)
-  view = show.to(7.9, speed=lambda t: 102 / 3.6 if 5.5 <= t < 5.55 else pull(t), gas=1.0)
-  assert not view.reached and bests.get("CAR", "60-100 km/h") is None
-  view = show.to(8.3, speed=pull, gas=1.0)
-  assert view.goal == "60 → 100" and float(view.time) == pytest.approx(4.0, abs=0.02), "the real one after it counts"
+  if at < 7.0:
+    assert not show.to(7.8, speed=speed, gas=1.0).reached
+  view = show.to(8.6, speed=speed, gas=1.0)
+  assert view.goal == "60 → 100" and float(view.time) == pytest.approx(4.0, abs=0.02), "the real one"
+  assert bests.get("CAR", "60-100 km/h") is None and view.best == "", "but no best: one cannot be sure"
   show = Show(bests)
   show.to(1.0, brake=True)
   show.to(2.0, gas=0.6, brake=True)
-  view = show.to(6.0, speed=lambda t: 104 / 3.6 if 4.0 <= t < 4.05 else steady(4.0, 2.0)(t), gas=1.0)
+  view = show.to(6.0, speed=lambda t: 104 / 3.6 if 4.0 <= t < 4.1 else steady(4.0, 2.0)(t), gas=1.0)
   assert view.phase == SP.RUN and bests.get("CAR", "0-100 km/h") is None
+
+
+def test_a_speed_that_jumped_and_stays_is_no_best():
+  bests, show = SP.Bests(), None
+  show = Show(bests)
+  show.to(3.0, speed=50 / 3.6, gas=0.15)
+  show.to(9.0, speed=lambda t: rolling(3.0, 3.0, (50 if t < 5.0 else 78) / 3.6)(t), gas=1.0)
+  assert show.anim.timer.passed and bests.get("CAR", "60-100 km/h") is None
+
+
+def test_what_is_told_stays_when_a_later_reading_jumps():
+  bests = SP.Bests()
+  show = Show(bests)
+  run = run_to_100(show, 4.0)[1]
+  view = show.to(12.0, speed=lambda t: 200 / 3.6 if 10.0 <= t < 10.1 else 28.0, gas=0.2)
+  assert (view.time, view.best) == (run.time, "신기록") and bests.get("CAR", "0-100 km/h") == float(run.time)
 
 
 def test_a_wheel_of_each_axle_spinning_makes_no_time():
@@ -743,6 +766,16 @@ def test_a_wheel_of_each_axle_spinning_makes_no_time():
   def speed(*kph):
     return SP.ground_speed(tuple(v / 3.6 for v in kph), 99.0) * 3.6
   assert speed(107.5, 92.5, 92.5, 107.5) < 96.0 and speed(40, 20, 40, 20) < 24.0
+  for wheels, sure in (((108.5, 93.5, 93.5, 108.5), False), ((93.5, 98.5, 98.5, 93.5), False), ((40, 20, 40, 20), False), ((13.6, 17.3, 11.6, 15.6), True),
+                       ((44.8, 36.3, 25.1, 25.5), True), ((29.8, 4.9, 5.4, 5.1), True), ((0, 0, 0, 0), True)):
+    assert SP.launch_input(car_state(tuple(v / 3.6 for v in wheels)), 7.0, GM).speed_sure is sure, wheels
+  bests = SP.Bests()
+  show = Show(bests)
+  show.to(3.0, speed=50 / 3.6, gas=0.15)
+  show.to(5.0, speed=rolling(3.0, 3.0, 50 / 3.6), gas=1.0)
+  show.to(5.2, speed=rolling(3.0, 3.0, 50 / 3.6), gas=1.0, sure=False)
+  view = show.to(8.0, speed=rolling(3.0, 3.0, 50 / 3.6), gas=1.0)
+  assert view.goal == "60 → 100" and view.best == "" and bests.get("CAR", "60-100 km/h") is None
   assert speed(13.6, 17.3, 11.6, 15.6) == pytest.approx(13.6), "a turn is the slower axle's as ever"
   assert speed(44.8, 36.3, 25.1, 25.5) == pytest.approx(25.3)
 
@@ -758,17 +791,24 @@ def test_another_car_begins_anew():
     show.car = after
     view = show.to(9.0, speed=rolling(3.0, 3.0, 50 / 3.6), gas=1.0)
     assert view.best == "" and show.anim.timer.phase == SP.OFF and bests.get("B", "60-100 km/h") is None
+  timer, at = SP.LaunchTimer(), HudLaunchInput(1.0, 20.0, False, False, False, 0.0)
+  timer.update(at, "D", 1.0)
+  timer.phase, timer._until = SP.DONE, 30.0
+  timer.update(replace(at, car="B"), "D", 1.01)
+  assert timer.phase == SP.OFF, "also told with the same reading"
 
 
-def test_the_same_span_again_in_one_run_is_held_against_the_first():
-  bests = SP.Bests()
-  show = Show(bests)
-  show.to(3.0, speed=50 / 3.6, gas=0.15)
-  show.to(8.0, speed=rolling(3.0, 3.0, 50 / 3.6), gas=1.0)
-  show.to(13.0, speed=lambda t: 104 / 3.6 - 3.0 * (t - 8.0), gas=1.0)
-  view = show.to(20.0, speed=lambda t: 50 / 3.6 + 2.4 * (t - 13.0), gas=1.0)
-  assert show.anim.timer.run == 1 and view.goal == "60 → 100" and float(view.time) == pytest.approx(4.63, abs=0.02)
-  assert view.best.startswith("최고 3.70  +0.9") and not view.best_new and bests.get("CAR", "60-100 km/h") == 3.7
+def test_a_span_is_timed_once_in_a_run():
+  """Found in review: slowing down with the foot on it and passing it again, slower or in the same time, was a new best again."""
+  for pull, end in ((2.4, 20.0), (3.0, 18.0)):
+    bests = SP.Bests()
+    show = Show(bests)
+    show.to(3.0, speed=50 / 3.6, gas=0.15)
+    first = show.to(8.0, speed=rolling(3.0, 3.0, 50 / 3.6), gas=1.0)
+    show.to(13.0, speed=lambda t: 104 / 3.6 - 3.0 * (t - 8.0), gas=1.0)
+    view = show.to(end, speed=lambda t, a=pull: 50 / 3.6 + a * (t - 13.0), gas=1.0)
+    assert show.anim.timer.run == 1 and (view.goal, view.time, view.best) == (first.goal, first.time, "신기록")
+    assert bests.get("CAR", "60-100 km/h") == 3.7
 
 
 def test_the_best_is_kept_as_it_is_shown():

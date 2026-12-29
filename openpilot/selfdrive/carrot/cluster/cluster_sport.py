@@ -120,14 +120,24 @@ SPIN_ON, SPIN_OFF = 1.2, 0.6
 TURN_MPS = 1.8            # with both wheels of a side ahead it may be a turn, which made 1.4 at most
 
 
+def _ahead(wheels: tuple[float, float, float, float]) -> tuple[float, float]:
+  """How far a front and a rear wheel run ahead of the other one on their side and of the second slowest."""
+  second = sorted(wheels)[1]
+  fl, fr, rl, rr = wheels
+  return max(min(fl - rl, fl - second), min(fr - rr, fr - second)), max(min(rl - fl, rl - second), min(rr - fr, rr - second))
+
+
 def wheel_spin(wheels: tuple[float, float, float, float]) -> float:
   """How far (m/s) a wheel (fl, fr, rl, rr) runs ahead of the ones that roll, whichever it is. In a turn the outer two are
   ahead together, so it is held against the other one on its side; and against the second slowest, as one that a brake
   slows says nothing of the rest. With all four spinning there is nothing to tell it by."""
-  second = sorted(wheels)[1]
-  fl, fr, rl, rr = wheels
-  alone = max(min(wheel - other, wheel - second) for wheel, other in ((fl, rl), (fr, rr), (rl, fl), (rr, fr)))
-  return max(0.0, alone, max(wheels) - second - TURN_MPS)
+  return max(0.0, *_ahead(wheels), max(wheels) - sorted(wheels)[1] - TURN_MPS)
+
+
+def speed_sure(wheels: tuple[float, float, float, float]) -> bool:
+  """Whether an axle rolls, which then tells the speed: not with a wheel of each spinning."""
+  axle = min(wheels[0] + wheels[1], wheels[2] + wheels[3]) * 0.5
+  return axle - sum(sorted(wheels)[:2]) * 0.5 <= INNER_MPS and min(_ahead(wheels)) < SPIN_ON
 
 
 def lateral_g(pose, speed: float) -> float | None:
@@ -161,7 +171,7 @@ def launch_input(car_state, t_s: float, car: HudLaunchCar, pose=None, op_engaged
     gas_on = bool(car_state.gasPressed)
     return HudLaunchInput(t_s, max(0.0, speed), bool(car_state.standstill), gas_on, brake_down(car_state, car),
                           gas_fraction(car_state.gas, gas_on, car), lateral_g(pose, speed), *gear_of(car_state, car),
-                          op_engaged, max(0.0, cluster), spin, car.model)
+                          op_engaged, max(0.0, cluster), spin, car.model, speed_sure(wheels))
   except (AttributeError, TypeError, ValueError):
     return None
 
@@ -178,7 +188,9 @@ HARD_GAS = 0.5
 # PULL_MAX is no car: as card starts, a car on the move reads 0 km/h once and its speed the next moment. From a stop the
 # wheels' own first reading may be PULL_STEP.
 PULL_S, PULL_MPS2, PULL_MAX, PULL_STEP = 0.5, 3.0, 12.0, 1.0
-JUMP_MPS = 0.6            # between two readings, over what PULL_MAX gives: more is one that jumped (a cluster steps by 1 km/h)
+# A reading further than this from the last good one, over what PULL_MAX gives, jumped: a cluster steps by 1 km/h, and 4 of
+# 2.7 million in the three cars' logs did, three of them by 25 km/h and more. It is left out, and the run makes no best.
+JUMP_MPS = 0.6
 HARD_WITHIN_S = 3.0
 ROLL_S, ROLL_MPS = 1.0, 3.0 * KPH   # the car may creep this much between the brake and the accelerator
 LIFT_S = 0.7              # off the accelerator this long ends a run
@@ -284,10 +296,13 @@ class LaunchTimer:
     self._off = False                     # the foot is off it, or nearly
     self._fresh = False                   # and was since the last such press, or since the data came
     self._pulls: deque[tuple[float, float, float]] = deque()    # the speeds over the last PULL_S, and the cluster's
-    self._recent: deque[HudLaunchInput] = deque()               # the readings since before a press now being made sure of
+    self._recent: deque[HudLaunchInput] = deque()   # the good readings since before a press now being made sure of
+    self._from: HudLaunchInput | None = None        # the last good one before this one, which is good too; else None
+    self._doubt = -1e9                    # when a reading last was not to be trusted
+    self._began = 0.0                     # when the run shown began, also after its end
 
-  def _begin(self) -> None:
-    self.phase, self.run = RUN, self.run + 1
+  def _begin(self, moment: float) -> None:
+    self.phase, self.run, self._began = RUN, self.run + 1, moment
     self.passing, self.passed = {}, {}
 
   def results(self) -> list[Result]:
@@ -299,7 +314,7 @@ class LaunchTimer:
       times = [("0", goals.first_text, goals.first, self.record.first_s), ("0", goals.final_text, goals.final, self.record.final_s)]
     else:
       times = [(p.low_text, p.high_text, p.high - p.low, took) for p, took in self.passed.items()]
-    known = self.from_mps is not None or self.record.off_s <= OFF_SHOWN_S
+    known = (self.from_mps is not None or self.record.off_s <= OFF_SHOWN_S) and self._doubt < self._began
     return [Result(low, high, f"{low}-{high} {goals.unit}", took, known and took * PULL_MAX >= gain)
             for low, high, gain, took in times if took is not None]
 
@@ -331,13 +346,16 @@ class LaunchTimer:
       self._clear()
       return
     prev = self._prev
+    if prev is not None and reading is not None and reading.car != prev.car:
+      self._clear()                 # what one car began is not another's
+      prev = None
     if reading is None or (prev is not None and reading.t_s == prev.t_s):
       if now - self._seen > STALE_S:
         self._clear()
     else:
       self._seen = now
-      if prev is not None and (not 0.0 < reading.t_s - prev.t_s <= STALE_S or reading.car != prev.car):
-        self._clear()               # a gap, another clock or another car: nothing across it can be timed
+      if prev is not None and not 0.0 < reading.t_s - prev.t_s <= STALE_S:
+        self._clear()               # a gap, or another clock: nothing across it can be timed
         prev = None
       if reading.standing:
         self._stood = reading.t_s
@@ -363,9 +381,14 @@ class LaunchTimer:
 
     if not self._recent:
       self._recent.append(prev)
-    self._recent.append(at)
-    while at.t_s - self._recent[1].t_s > PULL_S + ROLL_HOLD_S + STALE_S:
-      self._recent.popleft()
+    good = self._recent[-1]
+    self._from = None if self._jumped(good, at) else good
+    if self._from is not None:
+      self._recent.append(at)
+      while len(self._recent) > 2 and at.t_s - self._recent[1].t_s > PULL_S + ROLL_HOLD_S + STALE_S:
+        self._recent.popleft()
+    if self._from is None or not at.speed_sure:
+      self._doubt = at.t_s
     pressed = self._press(prev, at, gear, moment)
     if self.phase == RUN and self.from_mps is not None:
       self._roll(prev, at, moment, now)
@@ -375,7 +398,7 @@ class LaunchTimer:
       if not at.gas_on and self._lifted is None:
         self._lifted = since
       if self._lifted is not None and (until if at.gas_on else at.t_s) - self._lifted > LIFT_S + 1e-6:
-        self.record = self._measure(prev, at, self.record)   # it may still have rolled past a goal
+        self.record = self._measure(at, self.record)   # it may still have rolled past a goal
         self._end(at, now)
       elif at.gas_on:
         self._lifted = None
@@ -388,10 +411,10 @@ class LaunchTimer:
       self._lifted = None
       run = Record(off_s=at.t_s - moment)
       if self.phase == READY:
-        self._begin()
+        self._begin(moment)
     elif self._start is None:
       if pressed is not None:
-        self._begin()
+        self._begin(pressed.t_s)
         self.record, self._eased = Record(off_s=pressed.off_s), None
         self._start, self.from_mps = pressed.t_s, pressed.mps
         self._start_here = now - (at.t_s - self._start)
@@ -406,7 +429,7 @@ class LaunchTimer:
       return
     else:
       run = self.record if self.phase == RUN else self._hidden
-    run = self._measure(prev, at, run)
+    run = self._measure(at, run)
     ran = at.t_s - self._start
     if self.phase != RUN:
       if not go or ran > HARD_WITHIN_S:   # an everyday start
@@ -415,7 +438,7 @@ class LaunchTimer:
       self._hidden = run
       if not self._hard(at):
         return
-      self._begin()
+      self._begin(self._start)
       self.from_mps = None
     self.record = run
     if run.final_s is not None or at.brake_on or ran > MAX_RUN_S or (ran > NO_MOVE_S and at.speed_mps < 1.0 * KPH):
@@ -459,7 +482,8 @@ class LaunchTimer:
     away = self._eased is not None and (at.t_s if self._off else moment) - self._eased[0] > LIFT_S + 1e-6
     if not self._off and not away:
       self._eased = None
-    self._pass(prev, at)
+    if self._from is not None:
+      self._pass(self._from, at)
     if at.brake_on or at.t_s - self._start > MAX_RUN_S or away:
       ended, self.to_mps = self._eased or (at.t_s, shown_mps(at))
       self.phase, self._until, self.stopped_s = DONE, now + RESULT_S, ended - self._start
@@ -467,17 +491,17 @@ class LaunchTimer:
 
   @staticmethod
   def _jumped(prev: HudLaunchInput, at: HudLaunchInput) -> bool:
-    return abs(shown_mps(at) - shown_mps(prev)) > JUMP_MPS + PULL_MAX * (at.t_s - prev.t_s)
+    was, now = shown_mps(prev), shown_mps(at)
+    return abs(now - was) > (PULL_STEP if min(was, now) < PULL_STEP else JUMP_MPS) + PULL_MAX * (at.t_s - prev.t_s)
 
   def _pass(self, prev: HudLaunchInput, at: HudLaunchInput) -> None:
-    """The speeds of the passes it came up to between two readings, with the foot still down."""
-    if self._jumped(prev, at):      # it says nothing, neither on its way there nor back
-      return
+    """The speeds of the passes it came up to between two readings, with the foot still down; each once in a run."""
     until = math.inf if self._eased is None else self._eased[0] - self._start
     for each in self._goals.passes:
+      if each in self.passed:
+        continue
       high, low = (self._crossed(prev, at, goal) for goal in (each.high, each.low))
       if high is not None and high <= until and each in self.passing:
-        self.passed.pop(each, None)
         self.passed[each] = high - self.passing[each]
       if not each.low <= shown_mps(at) < each.high:
         self.passing.pop(each, None)
@@ -497,16 +521,18 @@ class LaunchTimer:
     took = at.t_s - line[0][0]
     return took >= PULL_S - 1e-6 and PULL_MPS2 <= (at.speed_mps - line[0][1]) / took
 
-  def _measure(self, prev: HudLaunchInput, at: HudLaunchInput, run: Record) -> Record:
+  def _measure(self, at: HudLaunchInput, run: Record) -> Record:
     """The run after the next reading: when it passed a goal on the way to it."""
-    goals = self._goals
-    return replace(run, first_s=self._crossed(prev, at, goals.first) if run.first_s is None else run.first_s,
-                   final_s=self._crossed(prev, at, goals.final) if run.final_s is None else run.final_s)
+    goals, was = self._goals, self._from
+    if was is None:
+      return run
+    return replace(run, first_s=self._crossed(was, at, goals.first) if run.first_s is None else run.first_s,
+                   final_s=self._crossed(was, at, goals.final) if run.final_s is None else run.final_s)
 
   def _crossed(self, prev: HudLaunchInput, at: HudLaunchInput, goal: float) -> float | None:
-    """How long after the start it came up to a speed, if it did between these two readings and neither of them jumped."""
+    """How long after the start it came up to a speed, if it did between these two readings."""
     was, now = shown_mps(prev), shown_mps(at)
-    if not was < goal <= now or self._jumped(prev, at):
+    if not was < goal <= now:
       return None
     return prev.t_s + (at.t_s - prev.t_s) * (goal - was) / (now - was) - self._start
 
@@ -762,7 +788,7 @@ class SportAnimator:
     self.meter = GMeter()
     self._bests, self._car = bests or Bests(), ""
     self._run = 0
-    self._was: dict[str, tuple[float, float | None]] = {}   # of the run shown: each result, and the best before it
+    self._was: dict[str, tuple[Result, float | None]] = {}   # of the run shown: each as it came, and the best before it
     self._spins, self._spin_t, self._spin_until, self._spin_at, self._spin = 0, -1e9, -1e9, -1e9, 0.0
     self._last: float | None = None
     self._progress = 0.0
@@ -806,15 +832,17 @@ class SportAnimator:
     if timer.run != self._run:
       self._run, self._was = timer.run, {}
     for result in timer.results():
-      if self._was.get(result.key, (None,))[0] == result.seconds:
+      if result.key in self._was:
         continue
-      self._was[result.key] = result.seconds, self._bests.get(self._car, result.key)
+      self._was[result.key] = result, self._bests.get(self._car, result.key)
       if result.sure:
         self._bests.offer(self._car, result.key, result.seconds)
 
-  def _best(self, result: Result) -> tuple[str, bool, bool]:
+  def _best(self, key: str) -> tuple[str, bool, bool]:
     """SportView's best, best_new and best_last."""
-    before = self._was.get(result.key, (0.0, None))[1]
+    if key not in self._was:
+      return "", False, False
+    result, before = self._was[key]
     if not self._car or (before is None and not result.sure):
       return "", False, False
     if before is None:
@@ -918,7 +946,7 @@ class SportAnimator:
       first.append(f"±{math.ceil(record.off_s * 10.0 - 1e-6) / 10.0:.1f}{UNSURE}")   # never less than it may be
     best, best_new, best_last = "", False, False
     if done is not None:
-      best, best_new, best_last = self._best(done)
+      best, best_new, best_last = self._best(done.key)
     elif timer.from_mps is None and phase in (READY, RUN):   # what there is to beat
       mark = self._bests.get(self._car, f"0-{goals.final_text} {goals.unit}")
       best = "" if mark is None else BEST + seconds_text(mark)

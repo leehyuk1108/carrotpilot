@@ -489,6 +489,7 @@ class HudLaunchInput:
     cluster_mps: float | None = None   # as the car's cluster reads, what the times go by; None: speed_mps
     spin_mps: float = 0.0    # how far a wheel runs ahead of the others, more than a turn makes it (cluster_sport.wheel_spin)
     car: str = ""            # carParams.carFingerprint: its best times are its own
+    speed_sure: bool = True  # not while so many wheels spin that the speed is a guess: then no time is a best one
 
 
 @dataclass(frozen=True, slots=True)
