@@ -772,6 +772,22 @@ def test_it_never_flashes_more_than_three_times_a_second(swing):
   assert sum(a < b for a, b in zip(blinks, blinks[1:], strict=False)) <= 15, "nor does the gear to change up to, in 5 s"
 
 
+def test_a_clock_that_goes_back_leaves_nothing_lit():
+  """Found in review: the light stayed on until the clock had caught up, and a press on the move was a start."""
+  show = Show()
+  show.to(1.0, brake=True, rpm=700.0)
+  assert show.to(2.1, speed=steady(4.0, 1.0), gas=1.0, rpm=5800.0).rev_full
+  anim, state = show.anim, base_state(gear_text="D", vehicle_info=HudVehicleInfo(engine_rpm=2000.0))
+  for i in range(30):
+    view = anim.update(replace(state, launch=HudLaunchInput(2.2 + i / 20, 8.0, False, True, False, 1.0)), 1.0 + i / 30)
+  assert not view.rev_full and view.flash == 0.0 and view.pulse == 1.0
+  timer = SP.LaunchTimer()
+  timer.update(HudLaunchInput(100.0, 0.0, True, False, True, 0.0), "D", 100.0)
+  for i in range(10):
+    timer.update(HudLaunchInput(i / 20, 20.0, False, i > 4, False, 0.9 if i > 4 else 0.0), "D", 100.05 + i / 20)
+  assert timer.phase == SP.RUN and timer.from_mps == pytest.approx(20.0)
+
+
 def test_light_falls_behind_the_needle_after_a_change_up():
   show = Show()
   show.to(1.0, brake=True, rpm=700.0)
@@ -930,8 +946,9 @@ def test_only_the_red_zone_flashes_and_not_over_a_warning(renderer_class):  # no
   """The whole panel in bright red glared (user, 2026-12-30)."""
   renderer = renderer_class()
   renderer.set_display_layout(3)
-  clock = [0.0]
+  clock, drawn, tach = [0.0], [], renderer._sp_tach
   renderer._l2_now = lambda: clock[0]
+  renderer._sp_tach = lambda view, *rest: (drawn.append(view.flash), tach(view, *rest))
 
   def brightest(n, rpm=5800.0, **changes):
     """The most red seen in n frames, left of the speed and between the time and the panel's edge."""
@@ -954,6 +971,15 @@ def test_only_the_red_zone_flashes_and_not_over_a_warning(renderer_class):  # no
     assert zone > 200 and middle < 110
     brightest(15, right_blindspot=True)
     assert brightest(12, right_blindspot=True)[1] < 180, "the blind-spot light keeps its colour"
+    on, was = [], 0.0
+    brightest(20)
+    for i in range(60):            # a warning of two frames, now and then: found in review, it cut a flash in two
+      drawn.clear()
+      brightest(1, **({"right_blindspot": True, "right_signal": True} if i % 9 in (3, 4) else {}))
+      if drawn[-1] > 0.3 and was <= 0.3:
+        on.append(i)
+      was = drawn[-1]
+    assert len(on) >= 3 and all(b - a > 30 for a, b in zip(on, on[3:], strict=False)), on
     assert renderer._ambient_step_errors_logged == set()
   finally:
     renderer.close()

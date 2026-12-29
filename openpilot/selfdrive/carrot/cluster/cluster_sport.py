@@ -240,6 +240,7 @@ class LaunchTimer:
     self.phase = OFF
     self._both = self._start = self._prev = self._eased = self._pressed = None
     self._off = self._fresh = False
+    self._stood = -1e9              # by a clock that may have changed
     self._pulls.clear()
 
   @property
@@ -488,6 +489,7 @@ class SportView:
   rev_full: bool = False           # in the red zone
   pulse: float = 1.0               # of what blinks there
   flash: float = 0.0               # of the red zone
+  flash_n: int = 0                 # which one it is
   ready: float = 0.0               # the light at both ends that waits with the driver
   burst: float = 1.0               # 0 to 1 of a change up
 
@@ -590,7 +592,7 @@ class SportAnimator:
     self._run_peak = self._peak = 0.0     # the highest g since the start now followed, and of the run shown
     self._rpm: float | None = None        # None on a car that never told it
     self._trail = self._flash = self._shift = 0.0
-    self._lit, self._pulse = False, 1.0
+    self._lit, self._pulse, self._flash_n = False, 1.0, 0
     self._full = False                    # in the red zone
     self._flash_at = -1e9                 # when the last flash began
     self._limit = REV_LIMIT
@@ -646,7 +648,10 @@ class SportAnimator:
     at = self._rpm or 0.0
     self._trail = max(at, RV.follow(self._trail, at, dt, TACH_TRAIL_S, 20.0))
     self._full = at >= limit - (L3.SHIFT_HYSTERESIS_RPM if self._full else 0.0)
+    if now < self._flash_at:        # this screen's clock went back
+      self._flash_at = -1e9
     if self._full and now - self._flash_at >= 2.0 * REV_BLINK_S:
+      self._flash_n += 1
       self._flash_at = now          # and it goes to its end, however often the engine leaves the zone and comes back
     since = now - self._flash_at
     self._lit, self._pulse = since < REV_BLINK_S, REV_BLINK_LOW if REV_BLINK_S <= since < 2.0 * REV_BLINK_S else 1.0
@@ -686,6 +691,6 @@ class SportAnimator:
       lever if lever.isascii() and lever.isalpha() else "D", str(self._gear) if self._gear else "",
       min(1.0, (now - self._changed) / GEAR_IN_S), str(self._next) if self._next else "", self._shift,
       None if self._rpm is None else min(1.0, self._rpm * scale), min(1.0, self._trail * scale), self._limit, self._full,
-      self._pulse, self._flash,
+      self._pulse, self._flash, self._flash_n,
       0.675 + 0.325 * math.sin(now / READY_PULSE_S * 2.0 * math.pi) if phase == READY else 0.0,
       min(1.0, (now - self._up) / BURST_S))

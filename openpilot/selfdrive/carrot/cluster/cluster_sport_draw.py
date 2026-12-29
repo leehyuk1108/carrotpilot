@@ -199,6 +199,8 @@ class SportDrawMixin:
       self._l3_bsd(state, layout)
       return
     if layout.collision:           # nothing else blinks while the side says not to change lanes
+      self.__dict__["_sp_hushed"] = view.flash_n
+    if self.__dict__.get("_sp_hushed") == view.flash_n:   # nor does the flash it cut short come back after it
       view = replace(view, flash=0.0, pulse=1.0)
     metric = bool(getattr(self, "is_metric", True))
     scene = self._l2_view
