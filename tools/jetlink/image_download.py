@@ -149,19 +149,12 @@ class Download:
 
   def firmware(self):
     """For Jetsons with an old boot firmware. The image is complete without these files, and the SSD job asks for them once more, so nothing
-    here is waited for. Over LTE there is one try, with as much data as the page has named. Everything else needs Wi-Fi."""
+    here is waited for. Only over Wi-Fi: most Jetsons do without, and nobody has to keep count of what LTE was agreed to."""
     missing = [capsule for capsule in firmware.capsules() if not (self.store.has(capsule) and self.store.right(capsule, self.pace_reading))]
-    if not missing:
-      return
-    named, ends = self.request.get('firmware'), self.clock() + FIRMWARE_LIMIT
-    if agreed := type(named) is int and sum(capsule['download'] for capsule in missing) <= named:
-      self.request = self.store.spend(self.request)
-
-    def allowed():
-      return self.link() in (('wifi', 'metered', 'mobile') if agreed else ('wifi',))
+    ends = self.clock() + FIRMWARE_LIMIT
 
     def admit():
-      if not allowed():
+      if self.link() != 'wifi':
         raise disk.Paused('Network')
 
     def paced(blocks):
@@ -178,13 +171,13 @@ class Download:
       if self.clock() - looked < disk.LINK_LOOK:
         return True
       looked = self.clock()
-      return allowed()
+      return self.link() == 'wifi'
     for capsule in missing:
       for attempt in range(2):
         if attempt:
           self.wait('server', 5)
           self.reason = None
-        if self.busy() or self.full(capsule['size']) or not allowed() or self.clock() > ends:
+        if self.busy() or self.full(capsule['size']) or self.link() != 'wifi' or self.clock() > ends:
           return
         source, looked = self.source.apart(), self.clock()
         source.admit = admit
@@ -196,7 +189,6 @@ class Download:
           raise error
         if error is None:
           break
-        agreed = False
       else:
         return
 

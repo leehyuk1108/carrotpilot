@@ -1693,6 +1693,7 @@ window.CarrotTranslations.register("ko", {
     jetson_image_keep: "주행 중에도 받고, 콤마가 꺼졌다 켜져도 이어서 받아요.",
     jetson_image_confirm: "약 {size}를 받아요. 주행 중에도 받고, 콤마가 꺼졌다 켜져도 이어서 받아요.",
     jetson_image_confirm_mobile: "와이파이가 없으면 LTE나 휴대폰 핫스팟으로 받아서 데이터를 그만큼 쓸 수 있어요.",
+    jetson_image_confirm_firmware: "새로 산 오린 나노용 펌웨어 파일({size})은 와이파이일 때만 받아요.",
     jetson_image_confirm_space: "콤마에 공간이 모자라면 오래된 주행 녹화부터 지워져요.",
     jetson_image_new: "젯슨 SSD 파일이 새 버전으로 바뀌었어요",
     jetson_image_done: "파일을 다 받았어요. SSD를 꽂아 주세요",

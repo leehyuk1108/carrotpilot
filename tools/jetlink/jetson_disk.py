@@ -356,11 +356,11 @@ class Source:
     with self.opener(url) as response:
       size, read = 0, getattr(response, 'read1', response.read)
       while True:
-        block, part, started = bytearray(), True, time.monotonic()
-        while part and len(block) < BLOCK and not (block and time.monotonic() - started >= 1):
+        block, part, started, room = bytearray(), True, time.monotonic(), min(BLOCK, limit + 1 - size)
+        while part and len(block) < room and not (block and time.monotonic() - started >= 1):
           if self.halt:
             raise Paused('Paused')
-          part = read(BLOCK - len(block))
+          part = read(room - len(block))
           block += part
         if self.halt:
           raise Paused('Paused')
@@ -929,7 +929,7 @@ class Job:
           owner = store.folder.parent.stat()
           os.chown(store.folder, owner.st_uid, owner.st_gid)
       self.limit, barred = self.clock() + FIRMWARE_LIMIT, {'none', *self.refused}
-      if any(store.path(capsule).exists() for capsule in missing):  # A damaged copy. The page took it for a good one when it named the size.
+      if any(os.path.exists(store.path(capsule)) for capsule in missing):  # A damaged copy. The page took it for a good one when it named the size.
         barred.update(('metered', 'mobile'))
       for capsule in missing:
         if self.crowded(store, sum(row['size'] for row in missing if not store.has(row))) or not self.bring(capsule, barred):

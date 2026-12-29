@@ -139,6 +139,10 @@ test("what the last Jetson said about its boot firmware is on the card of its SS
     // Three updates that worked, and each time the board went back
     const back = (item) => board({ ...last("refused", "35.5.0", { reason: "gave-up" }), earlier: [{ state: "ready", firmware: "36.4.3", board: "3767-0005", try: "3", ...item }, step("35.5.0", "36.4.3")] });
     assert.ok(back({}).endsWith(words.jetson_board_error_went_back));
+    const step36 = step("35.5.0", "36.4.3");
+    const ready = { state: "ready", firmware: "36.4.3", board: "3767-0005", try: "1" };
+    // Another board of the same kind was updated by this SSD, and this one never was
+    assert.ok(board({ ...last("refused", "35.5.0", { reason: "gave-up" }), earlier: [step36, step36, step36, ready] }).endsWith(words.jetson_board_error_gave_up));
     for (const other of [{ try: "0" }, { board: "3767-0000" }, { state: "updating", target: "36.4.3" }]) assert.ok(back(other).endsWith(words.jetson_board_error_gave_up));
     for (const text of [words.jetson_board_none, words.jetson_board_never, raised]) assert.match(text, /QSPI/);
   }
@@ -370,8 +374,8 @@ test("the files can be downloaded ahead, after one popup that names LTE and the 
   assert.match(element("jetsonDiskPanel").words(), /3\.7 GB/);
   await button("파일 미리 받기").onclick();
   await settle();
-  assert.match(log.confirms[0][0], /3\.8 GB[^]*주행 중에도[^]*핫스팟으로[^]*오래된 주행 녹화부터/);
-  assert.deepEqual(log.posts, [{ action: "image-get", confirmed: true, version: "1", firmware: 1.2e8 }]);  // What the popup has named
+  assert.match(log.confirms[0][0], /3\.7 GB[^]*주행 중에도[^]*핫스팟으로[^]*120 MB[^]*와이파이일 때만[^]*오래된 주행 녹화부터/);
+  assert.deepEqual(log.posts, [{ action: "image-get", confirmed: true, version: "1" }]);
   assert.match(element("jetsonDiskSub").textContent, /파일을 미리 받는 중 · 40%/);
   assert.match(element("jetsonDiskPanel").words(), /1\.5 GB \/ 3\.7 GB · 1 MB\/s · 약 46분 남음/);
   assert.equal(log.timers.at(-1)[1], 2000);

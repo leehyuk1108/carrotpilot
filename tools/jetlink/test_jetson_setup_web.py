@@ -232,10 +232,7 @@ def test_the_image_is_downloaded_ahead_without_a_root_tool(paths):
     assert await act('image-get', mobile=True, **this) == (400, None)
     for other in ({}, {'version': 'older'}):                                     # the popup was about another version
       assert await act('image-get', **other) == (409, 'version') and not folder.exists()
-    for named, kept in ((firmware, firmware), ('all', 0), (True, 0), (-1, 0), (1 << 40, 0), (None, 0)):
-      assert await act('image-get', **this, **({} if named is None else {'firmware': named})) == (200, None)     # None: a page from before
-      assert json.loads((folder / 'request.json').read_text())['firmware'] == kept and type(kept) is int
-    assert (folder / 'request.json').is_file() and await state() == 'running'
+    assert await act('image-get', **this) == (200, None) and (folder / 'request.json').is_file() and await state() == 'running'
     (folder / ('a' * 64 + '.zst')).write_bytes(b'12345')
     assert await act('image-stop') == (200, None) and await state() == 'none' and (folder / ('a' * 64 + '.zst')).exists()
     (paths / 'disk.json').write_text(json.dumps({'state': 'running', 'updated': time.monotonic()}))

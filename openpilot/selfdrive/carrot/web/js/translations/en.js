@@ -1695,6 +1695,7 @@ window.CarrotTranslations.register("en", {
     jetson_image_keep: "It goes on while you drive, and after the comma was off.",
     jetson_image_confirm: "Downloads about {size}. It goes on while you drive, and continues after the comma was off.",
     jetson_image_confirm_mobile: "Without Wi-Fi it uses LTE or a phone hotspot, and up to that much data.",
+    jetson_image_confirm_firmware: "The boot firmware files for a new Orin Nano ({size}) only come over Wi-Fi.",
     jetson_image_confirm_space: "When the comma runs out of space, its oldest drive recordings are deleted first.",
     jetson_image_new: "There is a new version of the Jetson SSD files",
     jetson_image_done: "The files are here. Plug in the SSD",

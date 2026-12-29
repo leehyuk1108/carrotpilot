@@ -71,7 +71,9 @@ function jetsonDiskBoard(entry) {
   }
   if (last.state === "updating") return text("board_updating", "The boot firmware (QSPI) of the last Jetson is {version}. Its update to {target} was not finished. Put the SSD back in and leave the power on", words);
   // It gives up after three times, whatever the reason: the firmware itself, or a system on the SSD that does not start with the new one.
-  const back = last.reason === "gave-up" && (report.earlier || []).some((item) => item.state === "ready" && item.board === last.board && Number(item.try) > 0);
+  // Then the start right before was with the new one. Further back it could be that of another board of its kind.
+  const [before] = report.earlier || [];
+  const back = last.reason === "gave-up" && before?.state === "ready" && before.board === last.board && Number(before.try) > 0;
   const reason = text(`board_error_${back ? "went_back" : String(last.reason).replaceAll("-", "_")}`, "", words) || last.reason;
   if (last.firmware === "0.0.0") return reason;
   return `${text("board_low", "The boot firmware (QSPI) of the last Jetson is {version}, too old for this SSD", words)}. ${reason}`;
@@ -515,11 +517,12 @@ async function getJetsonImage() {
   const { version } = jetsonSetup.value.image;  // The one that the popup tells the size of
   const firmware = Number(jetsonSetup.value.image.firmware) || 0;
   const view = jetsonImageView(jetsonSetup.value, null);
-  const lines = [text("image_confirm", "Downloads about {size}. It goes on while you drive, and continues after the comma was off.", { size: jetsonSetupBytes(view.total - view.done + firmware) }),
+  const lines = [text("image_confirm", "Downloads about {size}. It goes on while you drive, and continues after the comma was off.", { size: jetsonSetupBytes(view.total - view.done) }),
     text("image_confirm_mobile", "Without Wi-Fi it uses LTE or a phone hotspot, and up to that much data."),
     text("image_confirm_space", "When the comma runs out of space, its oldest drive recordings are deleted first.")];
+  if (firmware) lines.splice(2, 0, text("image_confirm_firmware", "The boot firmware files for a new Orin Nano ({size}) only come over Wi-Fi.", { size: jetsonSetupBytes(firmware) }));
   if (!await appConfirm(lines.join("\n\n"), { title: text("image_title", "Download the Jetson SSD files"), confirmLabel: text("update_get", "Get") })) return false;
-  return jetsonSetupAction("image-get", { version, firmware });
+  return jetsonSetupAction("image-get", { version });
 }
 
 function stopJetsonImage() {

@@ -487,12 +487,14 @@ def test_a_package_with_more_in_front_costs_no_more(world, files, data):
     @disk.contextlib.contextmanager
     def response():
       with real(url) as inner:
-        yield types.SimpleNamespace(read=lambda n: read.append(inner.read(n)) or read[-1])
+        data = b''.join(iter(lambda: inner.read(MIB), b''))
+        stream = io.BytesIO(data)
+        yield types.SimpleNamespace(read=lambda n: read.append(stream.read(n)) or read[-1])
     return response()
   world.source.opener = counted
   world.job(link=lambda: 'mobile' if data == 'mobile' else 'wifi', data=data).firmware()
   assert not here(world) and len(world.nvidia) == (1 if data == 'mobile' else 2)
-  assert sum(map(len, read)) <= len(world.nvidia) * (row['download'] + 2 * firmware.SLACK) < len(files.packages[url])
+  assert sum(map(len, read)) <= len(world.nvidia) * (row['download'] + firmware.SLACK + 1) < len(files.packages[url])
 
 
 @pytest.mark.parametrize('link', ['mobile', 'metered'])
@@ -510,6 +512,24 @@ def test_a_damaged_copy_was_not_in_the_size_that_the_page_named(world, files):
   world.source.store.folder.mkdir()
   stored(files, world.source.store.folder)[0].write_bytes(bytes(files.rows[0]['size']))
   job = world.job(link=lambda: 'mobile', data='mobile')
+  job.firmware()
+  assert job.updates is None and not world.nvidia
+
+
+def test_files_that_cannot_be_looked_at_do_not_end_the_job(world, files, monkeypatch):
+  stored_here, real, stat = world.source.store.folder, Path.open, Path.stat
+  stored_here.mkdir()
+  stored(files, stored_here)
+
+  def broken(function):
+    def call(path, *args, **kw):
+      if path.suffix == '.cap':
+        raise OSError(5, 'Input/output error')
+      return function(path, *args, **kw)
+    return call
+  monkeypatch.setattr(Path, 'open', broken(real))
+  monkeypatch.setattr(Path, 'stat', broken(stat))
+  job = world.job(link=lambda: 'none')
   job.firmware()
   assert job.updates is None and not world.nvidia
 
@@ -962,9 +982,6 @@ def test_finish_puts_them_in_before_the_table(prepared, monkeypatch):  # noqa: F
 
 # ---- Ahead of time
 
-NAMED = 200000  # What the page says about the two files of these tests
-
-
 def download(world, store, **kw):
   now = [0.]
   log = []
@@ -981,7 +998,7 @@ def store(tmp_path):
 
 
 def test_the_download_ahead_of_time_brings_them_too(world, store, files):
-  store.ask(world.release, NAMED)
+  store.ask(world.release)
   assert image_store.report(world.release, store, now=0)['state'] == 'running'
   download(world, store).run()
   assert store.complete(world.release) and all(store.has(row) for row in files.rows) and len(world.nvidia) == 2
@@ -1002,7 +1019,7 @@ def test_the_download_ahead_of_time_brings_them_too(world, store, files):
 def test_the_image_is_complete_without_them(world, store):
   """Whoever has downloaded 3.7 GB must not do that again because of these."""
   world.down = [OSError('gone')] * 50
-  store.ask(world.release, NAMED)
+  store.ask(world.release)
   download(world, store).run()
   assert store.complete(world.release) and not store.wanted() and len(world.nvidia) == 2   # Twice the first one, and then no other
   report = image_store.report(world.release, store)
@@ -1011,7 +1028,7 @@ def test_the_image_is_complete_without_them(world, store):
 
 def test_the_image_gets_the_last_room(world, store, files):
   """Without these files the image would have been complete long ago. An earlier version downloaded them first."""
-  store.ask(world.release, NAMED)
+  store.ask(world.release)
   value = download(world, store)
   for row, data in zip(files.rows, files.data, strict=True):
     store.path(row).write_bytes(data)
@@ -1036,10 +1053,9 @@ def test_a_list_that_is_here_needs_no_room(world, store):
 
 @pytest.mark.parametrize('link,comes', [('mobile', False), ('wifi', True)])
 def test_a_power_cut_during_them_leaves_a_complete_image(world, store, files, monkeypatch, link, comes):
-  """An SSD can be made without a network from then on, and the same megabytes do not come over LTE at every start."""
-  store.ask(world.release, NAMED)
+  """An SSD can be made without a network from then on. What began over Wi-Fi does not go on over LTE."""
+  store.ask(world.release)
   value = download(world, store)
-  value.link = lambda: 'mobile'
   with monkeypatch.context() as patch, pytest.raises(KeyboardInterrupt):
     def cut(*args):
       raise KeyboardInterrupt
@@ -1054,7 +1070,7 @@ def test_a_power_cut_during_them_leaves_a_complete_image(world, store, files, mo
 
 def test_an_ssd_that_is_made_meanwhile_finds_a_complete_image(world, store):
   """That job reads the files for half an hour, and nothing may wait for the end of it to call the image complete."""
-  store.ask(world.release, NAMED)
+  store.ask(world.release)
   value, seen = download(world, store), []
   value.busy = lambda: store.complete(world.release) and not seen.append(1)
   value.run()
@@ -1062,7 +1078,7 @@ def test_an_ssd_that_is_made_meanwhile_finds_a_complete_image(world, store):
 
 
 def test_a_folder_that_cannot_be_measured_leaves_the_image_complete(world, store):
-  store.ask(world.release, NAMED)
+  store.ask(world.release)
   value = download(world, store)
   real = value.space
 
@@ -1093,60 +1109,24 @@ def test_going_to_lte_in_the_middle_ends_them(world, store):
   assert store.complete(world.release) and links and not list(store.folder.glob('*.cap'))
 
 
-@pytest.mark.parametrize('named', [None, True, 0, NAMED - 1, 'all'])
-def test_who_did_not_hear_of_so_much_data_gets_them_over_wifi_only(world, store, files, named):
-  """An older version wrote nothing or "true". A page that is still open may have named less."""
-  store.ask(world.release)
-  request = {**store.request(), 'firmware': named}
-  image_store.write_json(store.folder / image_store.REQUEST, request)
-  value = download(world, store)
-  value.link = lambda: 'mobile'
-  value.run()
-  assert store.complete(world.release) and not world.nvidia
-  image_store.write_json(store.folder / image_store.REQUEST, request)
-  download(world, store).run()
-  assert len(world.nvidia) == 2 and all(store.has(row) for row in files.rows)
-
-
-def test_who_heard_of_it_gets_them_over_lte_too(world, store, files):
-  store.ask(world.release, NAMED)
-  value = download(world, store)
-  value.link = lambda: 'mobile'
-  value.run()
-  assert store.complete(world.release) and all(store.has(row) for row in files.rows)
-
-
-def test_lte_is_only_used_once(world, store, files):
-  """The first try broke off. What is still needed comes over Wi-Fi, now or at a later start."""
-  world.down = [OSError('gone')]
-  store.ask(world.release, NAMED)
-  value, wished = download(world, store), []
-  value.link = lambda: 'mobile'
-  real = world.source.opener
-  world.source.opener = lambda url: ('nvidia' in url and wished.append(store.request()['firmware'])) or real(url)
-  value.run()
-  assert store.complete(world.release) and len(world.nvidia) == 1 and wished == [0]      # Written down before the first byte
-  assert not any(store.has(row) for row in files.rows)
-
-
 def test_a_wish_that_is_made_meanwhile_stays(world, store, monkeypatch):
-  store.ask(world.release, NAMED)
+  store.ask(world.release)
   value = download(world, store)
 
   def again(*args):
     store.delete()
-    store.ask(world.release, NAMED)
+    store.ask(world.release)
     future = firmware.Future()
     future.set_result(None)
     return future
   monkeypatch.setattr(firmware, 'fetch_apart', again)
   with pytest.raises(image_download.Stopped):
     value.run()
-  assert store.wanted(world.release) and not store.complete(world.release) and store.request()['firmware'] == NAMED
+  assert store.wanted(world.release) and not store.complete(world.release)
 
 
 def test_the_page_knows_that_they_are_on_their_way(world, store, monkeypatch):
-  store.ask(world.release, NAMED)
+  store.ask(world.release)
   value, seen, real = download(world, store), [], firmware.fetch_apart
   monkeypatch.setattr(firmware, 'fetch_apart', lambda *args: seen.append(image_store.report(world.release, store)) or real(*args))
   value.run()
@@ -1154,8 +1134,21 @@ def test_the_page_knows_that_they_are_on_their_way(world, store, monkeypatch):
   assert image_store.report(world.release, store)['getting'] is False
 
 
+@pytest.mark.parametrize('link', ['mobile', 'metered', 'none'])
+def test_ahead_of_time_they_only_come_over_wifi(world, store, files, link):
+  """The yes was for the image, and an SSD can be made without them."""
+  store.ask(world.release)
+  value = download(world, store)
+  value.link = lambda: link
+  value.run()
+  assert store.complete(world.release) and not store.wanted() and not world.nvidia
+  store.ask(world.release)
+  download(world, store).run()
+  assert len(world.nvidia) == 2 and all(store.has(row) for row in files.rows)
+
+
 def test_a_slow_server_does_not_hold_up_a_complete_image(world, store, monkeypatch):
-  store.ask(world.release, NAMED)
+  store.ask(world.release)
   value = download(world, store)
 
   def slowly(source, kept, capsule, paced):
@@ -1170,7 +1163,7 @@ def test_a_slow_server_does_not_hold_up_a_complete_image(world, store, monkeypat
 
 
 def test_a_read_that_never_ends_does_not_hold_up_a_complete_image(world, store, monkeypatch):
-  store.ask(world.release, NAMED)
+  store.ask(world.release)
   value, let_go, real, fetch = download(world, store), threading.Event(), world.open, firmware.fetch_apart
 
   def slower(source, kept, capsule, paced, going):
@@ -1188,7 +1181,7 @@ def test_a_read_that_never_ends_does_not_hold_up_a_complete_image(world, store, 
 
 
 def test_no_more_after_the_owner_said_stop(world, store, monkeypatch):
-  store.ask(world.release, NAMED)
+  store.ask(world.release)
   value = download(world, store)
 
   def stops(source, kept, capsule, paced):

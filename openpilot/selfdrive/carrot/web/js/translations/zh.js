@@ -1630,6 +1630,7 @@ window.CarrotTranslations.register("zh", {
     jetson_image_keep: "行驶中也会下载，comma 关机再开机后会继续。",
     jetson_image_confirm: "约下载 {size}。行驶中也会下载，comma 关机再开机后会继续。",
     jetson_image_confirm_mobile: "没有 Wi-Fi 时会使用 LTE 或手机热点，可能消耗相应的流量。",
+    jetson_image_confirm_firmware: "新 Orin Nano 用的固件文件（{size}）只在 Wi-Fi 下下载。",
     jetson_image_confirm_space: "comma 空间不足时，会先删除最早的行车录像。",
     jetson_image_new: "Jetson SSD 文件有新版本",
     jetson_image_done: "文件已下载完成，请插入 SSD",
