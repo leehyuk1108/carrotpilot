@@ -192,11 +192,11 @@ TURN_NEXT_ICON, TURN_NEXT_LABEL_SIZE, TURN_NEXT_SIZE, TURN_NEXT_UNIT_SIZE = 26.0
 TURN_NEXT_CY, TURN_NEXT_GAP = 149.0, 12.0
 TURN_BOTTOM = 202.0
 TURN_STATUS = 0.58           # the row's strength over it, but for a low tank's color
-# While the right window's picture or the sport screen's time is in that column: left of the longest status row, over that picture,
-# without the turn after it
-ASIDE_X, ASIDE_RIGHT = 1196.0, 1390.0
-ASIDE_CY, ASIDE_ROAD_CY = 32.0, 75.0
-ASIDE_ICON, ASIDE_VALUE_SIZE, ASIDE_UNIT_SIZE, ASIDE_ROAD_SIZE = 62.0, 50.0, 23.0, 25.0
+# It stays there over the right window camera's picture, on a shade that lets it be read. The sport screen has its time there: that turn
+# stands at the top centre, over the speed (user, 2026-12-29), as wide as it is.
+TURN_SHADE_RX, TURN_SHADE_RY = 290.0, 92.0
+TURN_SHADE = ((0.0, (*BG[:3], 214)), (0.55, (*BG[:3], 176)), (1.0, (*BG[:3], 0)))
+TURN_TOP_DY, TURN_TOP_ROAD_W, TURN_TOP_NEXT_GAP = -98.0, 400.0, 28.0
 
 # The lanes at the next lane guidance point, in the middle over the road's far end between the turn arrows: the arrows painted on
 # each, those to be in white on a box of their color (panel px)
@@ -322,6 +322,7 @@ HOLD_PARK_RED: Color = SHIFT_RED         # the parking-brake lamp's red
 MAX_DT_S = 0.25          # use elapsed frame time, bounded across a stall
 SIGNAL_HOLD_S = 0.7      # bridges the gaps of a flashing turn-signal input
 MARQUEE_GAP = 64.0
+MARQUEE_FADES = 5         # steps its ends fade in over a picture
 MARQUEE_SPEED = 56.0     # px/s
 MARQUEE_MIN_S = 6.5
 MARQUEE_HOLD = 0.14      # fraction of the loop the text rests at its start
@@ -593,7 +594,7 @@ def shift_light(rpm: float | None, t: float) -> tuple[Color | None, ...]:
 # spacing unless the animated pill needs more room.
 ARROW_GREEN: Color = (48, 209, 88, 255)     # #30D158
 ARROW_DX = 270.0
-ARROW_DX_TURN = 190.0                       # between the row of lanes and a turn at ASIDE_X
+ARROW_DX_TURN = 190.0                       # beside the row of lanes
 ARROW_CY = TBT_Y + TBT_H * 0.5
 ARROW_GAP = 34.0
 ARROW_W, ARROW_H = 56.0, 48.0

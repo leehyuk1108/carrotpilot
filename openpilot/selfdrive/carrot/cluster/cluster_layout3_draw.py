@@ -491,22 +491,43 @@ class Layout3DrawMixin:
     return view.nav, L2.next_turn(view.guidance) is not None, 0.0
 
   def _l3_turn_bare(self, view: L3.Layout3View) -> None:
-    """The coming turn without a card, over the map or the music; left of the status row while something else is there."""
-    aside = self._l3_turn_away()
-    road, label = L2.turn_road_and_label(view.guidance)
+    """The coming turn without a card, in its column over the map, the music or the right window; on the sport screen at the top centre."""
+    top, guidance = self._l3_turn_on_top(), view.guidance
+    road, label = L2.turn_road_and_label(guidance)
     road = road or label
     scroll = self.__dict__.get("_l3_road_scroll")
     if scroll is None or scroll[0] != road:
       scroll = self.__dict__["_l3_road_scroll"] = (road, view.t)
-    if aside < 1.0:
-      self._l3_turn_column(view.guidance, road, view.t - scroll[1], view.nav * (1.0 - aside))
-    if aside > 0.0:
-      self._l3_turn_aside(view.guidance, road, view.t - scroll[1], view.nav * aside)
+    t, a = view.t - scroll[1], view.nav * (1.0 - top)
+    if a > 0.0:
+      shade = a * self._window_there("right")
+      if shade > 0.0:
+        self._l3_radial((L3.TURN_X + L3.TURN_RIGHT) * 0.5, (L3.TURN_CY + L3.TURN_ROAD_CY) * 0.5, L3.TURN_SHADE_RX, L3.TURN_SHADE_RY, L3.TURN_SHADE,
+                        0.0, 360.0, shade)
+      after = L2.next_turn(guidance)
+      room = L3.TURN_RIGHT - L3.TURN_TEXT_X - self._l3_turn_far_w(guidance) - L3.TURN_NEXT_GAP
+      named = after is not None and self._l3_next_turn_w(after) <= room
+      if after is not None and not named and self._l3_next_turn_w(after, False) > room:
+        after = None
+      next_x = L3.TURN_RIGHT - self._l3_next_turn_w(after, named) if after is not None else 0.0
+      self._l3_turn_lines(guidance, road, t, a, L3.TURN_X, 0.0, L3.TURN_RIGHT - L3.TURN_TEXT_X - 2.0, after, next_x, named,
+                          None if shade > 0.0 else L3.BG)
+    before = self.__dict__.pop("_l3_turn_top_w", None)
+    if top > 0.0:
+      after, far = L2.next_turn(guidance), self._l3_turn_far_w(guidance)
+      line = far + (L3.TURN_TOP_NEXT_GAP + self._l3_next_turn_w(after) if after is not None else 0.0)
+      wide = L3.TURN_TEXT_X - L3.TURN_X + max(line, 2.0 + min(L3.TURN_TOP_ROAD_W, self._l3_measure(road, L3.TURN_ROAD_SIZE, "medium")[0]))
+      if before is not None:
+        wide += (before[0] - wide) * math.exp(-max(0.0, view.t - before[1]) * 3.0 / L3.TBT_RESIZE_S)
+      self.__dict__["_l3_turn_top_w"], self.__dict__["_l3_turn_width"] = (wide, view.t), (wide * top, view.t)      # the lamps beside it
+      x = L3.DESIGN_W * 0.5 - wide * 0.5
+      next_x = x + L3.TURN_TEXT_X - L3.TURN_X + far + L3.TURN_TOP_NEXT_GAP
+      self._l3_turn_lines(guidance, road, t, view.nav * top, x, L3.TURN_TOP_DY, L3.TURN_TOP_ROAD_W, after, next_x, True)
 
-  def _l3_turn_away(self) -> float:
-    """How much of a bare turn is not in its column but left of the status row."""
+  def _l3_turn_on_top(self) -> float:
+    """How much of a bare turn is not in its column but at the top centre."""
     sport = self.__dict__.get("_sp_view")
-    return max(self._window_there("right"), 1.0 - sport.driving if sport is not None and sport.progress > 0.0 else 0.0)
+    return 1.0 - sport.driving if sport is not None and sport.progress > 0.0 else 0.0
 
   def _l3_turn_far(self, guidance, x: float, cy: float, size: float, unit_size: float, a: float) -> float:
     """The distance to the turn; where it ends."""
@@ -514,24 +535,21 @@ class Layout3DrawMixin:
     x += self._l3_text(value, x, cy, size, L3.with_alpha(L3.WHITE, a), "semibold", anchor="left", spacing_em=-0.01) + 4.0
     return x + self._l3_text(unit, x, cy + size * 0.17, unit_size, L3.with_alpha(L3.TEXT_MUTED, a), "regular", anchor="left")
 
-  def _l3_turn_column(self, guidance, road: str, t: float, a: float) -> None:
-    self._l2_turn_icon(guidance, L3.TURN_X + L3.TURN_ICON * 0.5, L3.TURN_ICON_CY, L3.TURN_ICON, L2.layout2_palette(True), alpha=a)
-    end = self._l3_turn_far(guidance, L3.TURN_TEXT_X, L3.TURN_CY, L3.TURN_VALUE_SIZE, L3.TURN_UNIT_SIZE, a)
-    after = L2.next_turn(guidance)
-    if after is not None:
-      room = L3.TURN_RIGHT - end - L3.TURN_NEXT_GAP
-      named = self._l3_next_turn_w(after) <= room
-      if named or self._l3_next_turn_w(after, False) <= room:
-        self._l3_next_turn(after, L3.TURN_RIGHT - self._l3_next_turn_w(after, named), L3.TURN_NEXT_CY, a, named)
-    self._l3_marquee(road, L3.TURN_TEXT_X + 2.0, L3.TURN_ROAD_CY, L3.TURN_ROAD_SIZE, L3.with_alpha(L3.TURN_ROAD, a), "medium", t,
-                     box_w=L3.TURN_RIGHT - L3.TURN_TEXT_X - 2.0, align="left")
+  def _l3_turn_far_w(self, guidance) -> float:
+    value, unit = L2.format_turn_distance(guidance.turn_distance_m, self.is_metric)
+    return self._l3_measure(value, L3.TURN_VALUE_SIZE, "semibold", -0.01)[0] + 4.0 + self._l3_measure(unit, L3.TURN_UNIT_SIZE, "regular")[0]
 
-  def _l3_turn_aside(self, guidance, road: str, t: float, a: float) -> None:
-    self._l2_turn_icon(guidance, L3.ASIDE_X + L3.ASIDE_ICON * 0.5, L3.ASIDE_CY, L3.ASIDE_ICON, L2.layout2_palette(True), alpha=a)
-    self._l3_turn_far(guidance, L3.ASIDE_X + L3.ASIDE_ICON + 14.0, L3.ASIDE_CY, L3.ASIDE_VALUE_SIZE, L3.ASIDE_UNIT_SIZE, a)
-    x = L3.ASIDE_X + 4.0
-    self._l3_marquee(road, x, L3.ASIDE_ROAD_CY, L3.ASIDE_ROAD_SIZE, L3.with_alpha(L3.TURN_ROAD, a), "medium", t,
-                     box_w=L3.ASIDE_RIGHT - x, align="left")
+  def _l3_turn_lines(self, guidance, road: str, t: float, a: float, x: float, dy: float, road_w: float, after, next_x: float, named: bool,
+                     bg: L3.Color | None = L3.BG) -> None:
+    """The icon, the distance and the turn after it (at next_x), under those the road; x: its left, dy: from the column's height,
+    bg: None over a picture."""
+    self._l2_turn_icon(guidance, x + L3.TURN_ICON * 0.5, L3.TURN_ICON_CY + dy, L3.TURN_ICON, L2.layout2_palette(True), alpha=a)
+    x += L3.TURN_TEXT_X - L3.TURN_X
+    self._l3_turn_far(guidance, x, L3.TURN_CY + dy, L3.TURN_VALUE_SIZE, L3.TURN_UNIT_SIZE, a)
+    if after is not None:
+      self._l3_next_turn(after, next_x, L3.TURN_NEXT_CY + dy, a, named)
+    self._l3_marquee(road, x + 2.0, L3.TURN_ROAD_CY + dy, L3.TURN_ROAD_SIZE, L3.with_alpha(L3.TURN_ROAD, a), "medium", t, box_w=road_w, fade_color=bg,
+                     align="left")
 
   def _l3_lanes(self, state: ClusterUiState, view: L3.Layout3View) -> None:
     """The arrows on the lanes at the navigation's next lane guidance point, in the middle over the drawn road's far end: those
@@ -1100,7 +1118,7 @@ class Layout3DrawMixin:
     cy = _oy(L3.CLOCK_CY)
     x = L3.CLOCK_RIGHT
     reverse = self.__dict__.get("_rv_view")
-    under = self._l3_turn_room(view)[2] * (1.0 - self._l3_turn_away()) * (reverse.driving if reverse is not None and reverse.progress > 0.0 else 1.0)
+    under = self._l3_turn_room(view)[2] * (1.0 - self._l3_turn_on_top()) * (reverse.driving if reverse is not None and reverse.progress > 0.0 else 1.0)
     a = 1.0 - (1.0 - L3.TURN_STATUS) * under
     white = L3.with_alpha(L3.WHITE, a)
     x -= self._l3_status_text(L3.clock_text(self._l3_epoch()), x, cy, white)
@@ -1220,7 +1238,7 @@ class Layout3DrawMixin:
   def _l3_marquee(self, text: str, x: float, cy: float, size: float, color, weight: str, t: float, *,
                   box_w: float = L3.MUSIC_W, fade_color=L3.BG, align: str = "center") -> None:
     """A line in a box box_w wide, centred on x (align "center") or starting at x ("left"); wider than the box it
-    scrolls (L3.marquee), clipped to the box with fade_color fading its ends."""
+    scrolls (L3.marquee), clipped to the box with fade_color fading its ends; None: over a picture, where only the text may fade."""
     if not text:
       return
     width, _ = self._l3_measure(text, size, weight)
@@ -1230,14 +1248,26 @@ class Layout3DrawMixin:
       self._l3_text(text, x, cy, size, color, weight, anchor="center" if align == "center" else "left")
       return
     sx, sy = self._l3_scale
-    line_h = size * 1.3
+    line_h, fade = size * 1.3, box_w * 0.07             # the design's 7% fade at both ends of a scrolling line
+    if fade_color is None:
+      ends = [fade * i / L3.MARQUEE_FADES for i in range(L3.MARQUEE_FADES + 1)]
+      cuts = [round((left + d) * sx) for d in (*ends, *(box_w - d for d in reversed(ends)))]
+      for i, (x0, x1) in enumerate(zip(cuts, cuts[1:], strict=False)):
+        if x1 <= x0:
+          continue
+        strong = min(1.0, (min(i, len(cuts) - 2 - i) + 0.5) / L3.MARQUEE_FADES)
+        rl.begin_scissor_mode(x0, int(round((cy - line_h * 0.5) * sy)), x1 - x0, int(round(line_h * sy)))
+        try:
+          for start in (left + offset, left + offset + width + L3.MARQUEE_GAP):
+            self._l3_text(text, start, cy, size, L3.with_alpha(color, strong), weight, anchor="left")
+        finally:
+          rl.end_scissor_mode()
+      return
     rl.begin_scissor_mode(int(round(left * sx)), int(round((cy - line_h * 0.5) * sy)),
                           int(round(box_w * sx)), int(round(line_h * sy)))
     try:
       self._l3_text(text, left + offset, cy, size, color, weight, anchor="left")
       self._l3_text(text, left + offset + width + L3.MARQUEE_GAP, cy, size, color, weight, anchor="left")
-      # the design's 7% fade at both ends of a scrolling line
-      fade = box_w * 0.07
       bg = fade_color
       self._l3_linear(left, cy - line_h * 0.5, fade, line_h, ((0.0, bg), (1.0, L3.with_alpha(bg, 0.0))), True)
       self._l3_linear(left + box_w - fade, cy - line_h * 0.5, fade, line_h,

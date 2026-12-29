@@ -1378,7 +1378,7 @@ def test_the_driving_layout_is_drawn_once_under_a_settled_welcome(monkeypatch):
 
 def test_a_bare_turn_leaves_room_for_the_lanes_the_lamps_and_the_music():
   lamp = L3.arrow_cx("right", 0.0, 1.0)
-  assert lamp + L3.ARROW_W * 0.5 < L3.ASIDE_X and L3.arrow_cy(1.0) + L3.CONTENT_Y == L3.LANES_CY and L3.arrow_cy() == L3.ARROW_CY
+  assert L3.arrow_cy(1.0) + L3.CONTENT_Y == L3.LANES_CY and L3.arrow_cy() == L3.ARROW_CY
   for count in range(1, 15):
     x0, pitch, size = L3.lanes_place(count)
     last = x0 + pitch * (count - 1)
@@ -1461,3 +1461,70 @@ def test_layout3_draws_the_lanes_to_be_in_and_our_way_driven_by_hand(renderer_cl
   assert (lanes[top].min(axis=-1) > 200).sum() > 60 and bare[top].max() < 60
   way = bare[230:290, 950:970].reshape(-1, 3)
   assert way.min() > 120 and np.ptp(way, axis=1).max() < 40, "white while the driver drives"
+
+
+@pytest.mark.skipif(os.environ.get("CLUSTER_RENDER_TESTS") != "1", reason="needs a GL window; set CLUSTER_RENDER_TESTS=1")
+def test_the_turn_stays_over_the_right_window_and_is_at_the_top_centre_of_the_sport_screen(renderer_class):
+  """(user, 2026-12-29)"""
+  import io
+  import numpy as np
+  from PIL import Image
+  from types import SimpleNamespace
+  import cluster_window as W
+  import cluster_window_draw as D
+  from cluster_models import HudLaunchInput
+  size = (1344, 760)
+  corners = W.DEFAULT_AREA[size]["right"]
+  crop = W.crop(corners, size)
+  w, h = crop[2:]
+  bright = SimpleNamespace(side="right", corners=corners, crop=crop, whole=size, light=200.0, size=(w, h), strides=(w, w // 2, w // 2),
+                           planes=tuple(memoryview(bytes([v]) * n) for v, n in ((200, w * h), (128, w * h // 4), (128, w * h // 4))), taken=0.0)
+  window = SimpleNamespace(view=W.WindowView(side="right"), picture=D.WindowPicture(), frame=bright, update=lambda *_: None, close=lambda: None)
+  guide = HudRouteGuidance(420, 1, "국제대로", 19921, 1777, "navdy", turn_type=12, next_turn_type=13, next_gap_m=150)
+  renderer = renderer_class()
+  renderer.set_display_layout(3)
+  clock = [10.0]
+  renderer._l2_now = lambda: clock[0]
+
+  def frame(guidance, frames=30, shown=None, gas=None, speed=0.0, **changes):
+    renderer.__dict__["_window_shown"] = window
+    window.view.shown = shown or 0.0
+    window.picture.prepare(bright)
+    for _ in range(frames):
+      clock[0] += 0.05
+      state = base_state(route_guidance=guidance, cruise_display_state="off", lfa_active=False, onroad=True, gear_text="D", **changes)
+      if gas is not None:
+        state = replace(state, launch=HudLaunchInput(clock[0], speed, speed == 0.0, gas > 0.0, gas <= 0.0, gas))
+      png = renderer.render_to_png_bytes(state)
+    return np.asarray(Image.open(io.BytesIO(png)).convert("RGB")).astype(int)
+
+  def white(image, x0, y0, x1, y1):
+    return np.argwhere(image[int(y0):int(y1), int(x0):int(x1)].min(axis=2) > 235)[:, ::-1] + (int(x0), int(y0))
+
+  column = (L3.TURN_X, L3.TURN_CY - 26, L3.TURN_RIGHT, L3.TURN_CY + 26)
+  try:
+    renderer.open(hidden=True)
+    alone, over, plain = frame(guide), frame(guide, shown=1.0), frame(None, shown=1.0)
+    frame(guide, 30, gas=0.0)
+    frame(guide, 4, gas=90.0)
+    for speed in range(1, 20):
+      sport = frame(guide, 2, gas=90.0, speed=float(speed))
+    lamps = max((frame(guide, 1, gas=90.0, speed=20.0, left_signal=True, right_signal=True) for _ in range(20)), key=lambda i: (i[..., 1] - i[..., 0]).clip(0).sum())
+    assert renderer._ambient_step_errors_logged == set()
+  finally:
+    renderer.__dict__.pop("_window_shown", None)
+    window.picture.close()
+    renderer.close()
+  at, there = white(alone, *column), white(over, *column)
+  assert len(at) > 400 and len(there) > 0.9 * len(at) and np.abs(there.mean(axis=0) - at.mean(axis=0)).max() < 6.0, "where it was"
+  under = (slice(int(L3.TURN_ROAD_CY) + 18, int(L3.TURN_ROAD_CY) + 24), slice(1600, 1700))
+  assert over[under].mean() < 0.6 * plain[under].mean(), "a shade under it"
+  low = (slice(int(L3.TURN_ROAD_CY) + 90, 440), slice(1300, 1850))
+  assert np.abs(over[low] - plain[low]).max() <= 2, "and the rest of the picture as it is"
+  assert not len(white(over, 1180, 0, 1400, 88)), "nothing left of the status row"
+  top = white(sport, 700, 14, 1220, 72)
+  assert len(top) > 400 and abs((top[:, 0].min() + top[:, 0].max()) * 0.5 - L3.DESIGN_W * 0.5) < 14.0, "in the middle"
+  assert not len(white(sport, 700, 104, 1220, 140)), "clear of the speed"
+  assert not len(white(sport, 1180, 0, 1400, 88)) and sport[40:72, 1700:1840].min(axis=2).max() > 235, "the status row in full light"
+  green = np.argwhere((lamps[20:80, 500:1420, 1] > 180) & (lamps[20:80, 500:1420, 0] < 90))[:, 1] + 500
+  assert len(green) > 400 and green[green < 960].max() < top[:, 0].min() - 10 and green[green > 960].min() > top[:, 0].max() + 10, "the lamps beside it"
