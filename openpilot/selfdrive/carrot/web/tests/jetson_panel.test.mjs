@@ -63,6 +63,9 @@ test("the card says in one line what the Jetson does", () => {
   assert.deepEqual([loading.name, loading.state, loading.tone, loading.cancel], ["Springbok", "내려받는 중 42%", "running", "바꾸기 취소"]);
   assert.equal(el("jetsonModelProgressBar").style.width, "42%");
   assert.deepEqual([show({ pending: "b" }).state, el("jetsonModelProgress").hidden], ["정차하면 준비", true]);
+  // One that it has does not wait for park, only for the end of an engagement.
+  assert.deepEqual([show({ pending: "b", cached: ["a", "b"] }).state, card().cancel], ["인게이지가 풀리면 전환", "바꾸기 취소"]);
+  assert.match(card().detail, /주행 중에도/);
 
   const failed = show({ failed: "b", failure: "build" });
   assert.deepEqual([failed.state, failed.tone, failed.apply, failed.cancel], ["준비 실패", "error", "다시 시도", "실패 기록 지우기"]);
@@ -134,6 +137,18 @@ test("a pick stays through polls, asks once, and is sent with the token", async 
   await el("btnJetsonModelCancel").onclick();
   assert.equal(card().cancel, "");
   assert.deepEqual(sent, ["b", null].map((sha) => ({ url: "/api/remote_support", csrf: "test", confirmed: true, action: "jetson-model", sha })));
+});
+
+test("the question says when it switches", async () => {
+  const { context } = panel();
+  const asked = [];
+  context.appConfirm = async (words) => { asked.push(words); return false; };
+  for (const cached of [["a"], ["a", "b"]]) {
+    context.updateJetsonPanel(answer({ cached }));
+    await context.submitJetsonChoice("b");
+  }
+  assert.ok(asked[0].includes(strings.jetson_model_confirm_when) && !asked[0].includes(strings.jetson_model_confirm_when_here));
+  assert.ok(asked[1].includes(strings.jetson_model_confirm_when_here) && asked[1].includes(strings.jetson_model_confirm_cached));
 });
 
 test("a model whose engine disappears behind the dialog is not sent", async () => {

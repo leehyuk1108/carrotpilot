@@ -127,7 +127,9 @@ function describeJetson(value, picked = "") {
   } else if (s.pending && asleep) {
     Object.assign(view, { state: text(waking ? "waking" : "asleep"), tone: waking ? "running" : "", detail: text("asleep_work"), cancel: text("cancel") });
   } else if (s.pending) {
-    Object.assign(view, { state: text("queued"), detail: text("queued_detail"), cancel: text("cancel") });
+    // One that is on the Jetson already does not wait for park.
+    const how = (s.cached || []).includes(s.pending) ? "queued_here" : "queued";
+    Object.assign(view, { state: text(how), detail: text(`${how}_detail`), cancel: text("cancel") });
   } else if (!s.approved && !s.ready) {
     const resident = jetsonName(s, s.loaded);
     Object.assign(view, { name: text("none"), state: text("connected"), detail: resident ? text("choose_loaded", { name: resident }) : text("choose") });
@@ -430,9 +432,10 @@ async function submitJetsonChoice(sha) {
   const s = jetsonPanelState.selection;
   const row = s.models.find((m) => m.sha === sha);
   if (sha !== null && !row) return;
+  const here = (s.cached || []).includes(sha);
   const message = sha === null ? jetsonModelText(s.failed ? "forget_confirm" : "cancel_confirm")
-    : [jetsonModelText("confirm", { name: row.name }), jetsonModelText(jetsonPanelState.nap?.asleep ? "asleep_work" : "confirm_when"),
-      jetsonModelText((s.cached || []).includes(sha) ? "confirm_cached" : "confirm_download", { size: (row.size / 1e6).toFixed(0) })].join("\n\n");
+    : [jetsonModelText("confirm", { name: row.name }), jetsonModelText(jetsonPanelState.nap?.asleep ? "asleep_work" : here ? "confirm_when_here" : "confirm_when"),
+      jetsonModelText(here ? "confirm_cached" : "confirm_download", { size: (row.size / 1e6).toFixed(0) })].join("\n\n");
   jetsonChoiceBusy = true;
   renderJetsonModel();
   try {

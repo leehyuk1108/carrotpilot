@@ -1041,6 +1041,8 @@ def test_the_load_waits_for_the_block_to_be_confirmed_after_the_request(monkeypa
   sw, params, _, LiveSwitch = requested_switch(monkeypatch)
   t = sw.requested_at_ns
   later = t + int(0.3e9)
+  acknowledged = sw.acknowledged
+  sw.acknowledged = lambda *a: (setattr(sw, "idle_at", None), acknowledged(*a))[1]   # each of these on its own
   assert sw.acknowledged(SM(fake_sm(t - 10)), False) == "wait"                       # messages from before the request
   assert sw.acknowledged(SM(fake_sm(later, event=False)), False) == "wait"           # selfdrived has not raised it yet
   assert sw.acknowledged(SM(fake_sm(later, enabled=True)), False) == "wait"          # state still engaged
@@ -1084,6 +1086,98 @@ def test_no_live_switch_while_an_external_model_drives_and_jetlink_is_held_meanw
   sw.request()
   sw.hold_jetlink(joining)
   assert joining.join_allowed is False
+
+
+class FakeJetson:
+  """The Jetlink wrapper while another model is chosen for the Jetson"""
+  def __init__(self):
+    self.request, self.left, self.join_allowed, self.in_park = "a", 0, True, False
+  def chosen(self):
+    return self.request
+  def leave(self):
+    self.left += 1
+
+
+def test_the_jetsons_model_changes_behind_the_same_block(monkeypatch):
+  records, params = [], FakeSwitchParams(InternalModelLiveSwitch=False)   # that setting is for the internal model
+  LiveSwitch = live_switch_class(lambda *a, **k: (FakeState("x"), None), lambda m, b: None, records, monkeypatch)
+  sw, jetson = LiveSwitch(params, None, im.request_token()), FakeJetson()
+  assert not sw.wanted_on_jetson(20, True, jetson) and not sw.wanted_on_jetson(21, False, jetson)
+  assert not sw.wanted_on_jetson(20, False, FakeState("internal model alone"))
+  assert sw.wanted_on_jetson(20, False, jetson)
+  sw.request()
+  later = sw.requested_at_ns + int(0.3e9)
+  for early in (fake_sm(later, event=False), fake_sm(later, lat=True), fake_sm(later, enabled=True), fake_sm(later, valid=False)):
+    assert sw.acknowledged(SM(early), False) == "wait" and not jetson.left
+  assert sw.acknowledged(SM(fake_sm(later)), False) == "go"
+  sw.leave_jetson(96)
+  assert jetson.left == 1 and params.values["InternalModelSwitching"] is True
+  for _ in range(96 + LiveSwitch.EXTRA_STEPS):
+    assert params.values["InternalModelSwitching"] is True
+    sw.hold_jetlink(jetson)
+    assert jetson.join_allowed is False                 # not before the internal model may drive
+    sw.produced(True, True)
+  assert params.values["InternalModelSwitching"] is False and sw.phase == LiveSwitch.IDLE and sw.jetson is None
+
+
+def test_in_park_the_jetsons_model_changes_at_once_and_a_drive_waits_for_a_history(monkeypatch):
+  records, params = [], FakeSwitchParams()
+  LiveSwitch = live_switch_class(lambda *a, **k: (FakeState("x"), None), lambda m, b: None, records, monkeypatch)
+  sw, jetson = LiveSwitch(params, None, im.request_token()), FakeJetson()
+  leave = jetson.leave
+  jetson.leave = lambda: (records.append(params.values["InternalModelSwitching"]), leave())
+  for drives_off in (False, True):
+    jetson.in_park, jetson.join_allowed = True, True
+    assert sw.wanted_on_jetson(20, False, jetson)
+    sw.leave_jetson(96)
+    assert records.pop() is True and sw.phase == LiveSwitch.WARMING   # refused before the model goes
+    sw.hold_jetlink(jetson)
+    assert jetson.join_allowed is True
+    jetson.in_park = not drives_off
+    sw.hold_jetlink(jetson)
+    assert jetson.join_allowed is not drives_off
+    for _ in range(10):
+      sw.produced(True, True)
+    for _ in range(96 + LiveSwitch.EXTRA_STEPS - 10 if drives_off else LiveSwitch.JETSON_STEPS):
+      assert params.values["InternalModelSwitching"] is True
+      sw.produced(drives_off, True)
+    assert params.values["InternalModelSwitching"] is False and sw.phase == LiveSwitch.IDLE
+
+
+def test_cameras_that_always_see_a_newer_state_than_the_control_that_answers_it(monkeypatch):
+  """Codex 2026-12-31: with the state 4 ms and the control 9 ms before every picture nothing was ever confirmed."""
+  sw, params, _, LiveSwitch = requested_switch(monkeypatch)
+  sw.requested_at_ns -= int(1e9)
+  t = sw.requested_at_ns
+  at = lambda ms, **k: SM(fake_sm(0, events_ns=t + int(.1e9), state_ns=t + int((ms - 4) * 1e6), control_ns=t + int((ms - 9) * 1e6), **k))
+  assert sw.acknowledged(at(900), False) == "wait"
+  assert sw.acknowledged(at(950, lat=True), False) == "wait" and sw.acknowledged(at(950, enabled=True), False) == "wait"
+  assert sw.acknowledged(at(950), False) == "go"
+  sw.withdraw()
+  sw.request()
+  assert sw.idle_at is None                             # another request, another confirmation
+
+
+@pytest.mark.parametrize("now", ["b", None])
+def test_another_choice_for_the_jetson_or_none_withdraws_the_request(monkeypatch, now):
+  records, params = [], FakeSwitchParams()
+  LiveSwitch = live_switch_class(lambda *a, **k: (FakeState("x"), None), lambda m, b: None, records, monkeypatch)
+  compile_ok(RDF)
+  sw, jetson = LiveSwitch(params, None, im.request_token()), FakeJetson()
+  assert sw.wanted_on_jetson(20, False, jetson)
+  sw.request()
+  confirmed = SM(fake_sm(sw.requested_at_ns + int(0.3e9)))
+  assert sw.acknowledged(confirmed, True) == "engaged"
+  jetson.request = now
+  assert sw.acknowledged(confirmed, False) == "changed"
+  sw.withdraw()
+  assert params.values["InternalModelSwitching"] is False and not jetson.left and sw.jetson is None
+  assert sw.wanted_on_jetson(40, False, jetson) is (now is not None)
+  im.write_request(RDF, now=9)
+  sw.jetson = None
+  assert sw.wanted(40, False, *CAM)                     # and the internal model changes as before
+  sw.request()
+  assert sw.acknowledged(SM(fake_sm(sw.requested_at_ns + int(0.3e9))), False) == "go"
 
 
 def test_an_unconfirmed_or_interrupted_request_is_withdrawn_and_retried(monkeypatch):

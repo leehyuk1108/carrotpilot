@@ -243,9 +243,12 @@ class JoiningModel:
     self.orin_stopped = False
     self.rolling = False  # the first join, the car moves already and openpilot does not drive
     # An external model has driven since this process started: a link that comes and goes does not switch a moving car's
-    # model again. A modeld that had to start anew has nothing to go back to and may join once more, on the same terms.
+    # model again. A modeld that had to start anew has nothing to go back to and may join once more, on the same terms, and
+    # so may another model that the driver has chosen.
     self.joined = False
     self.beside = False  # it runs beside the internal model until it may take over
+    self.changing = False  # the driver chose another model that the Jetson can load now
+    self.in_park = False  # the gear is in P now, so nobody engages with the next frame
     self.warm = 0  # frames until its history is filled, without a gap
     self.waiting = None  # the frame its reply is due for, and whether that one counts
     self.sm = None
@@ -281,17 +284,11 @@ class JoiningModel:
       self.ready = link.get('state') == 'ready'
       self.orin_v3 = (getattr(self.client, 'orin_v3', False) is True or
                       jetson_models.compatible(link.get('peer'), link.get('transport')))
-      if self.orin_v3 and link.get('switch_pending') is True and jetson_models.parked():
-        self.ready = False
-        if self.client is not None and self._stopped(sm):
-          with suppress(OSError):
-            self.client.close()
-          self.client = None
-          self.beside = False
-          if self.active:
-            self._reset_small()
-          self.active = False
-          self.small_runs = 0
+      self.changing = self.orin_v3 and link.get('switch_pending') is True
+      if self.changing:
+        self.ready = False  # modeld.LiveSwitch sees to it that nobody engages, and calls leave()
+      elif self.ready and self.joined and self.client is None and link.get('sha256') not in (None, self.spec.sha256):
+        self.joined = False  # chosen while the internal model drove
       record = {'active': self.active, 'warming': self.beside, 'ready': self.ready, 'model': model_name(self.spec), 'sha256': self.spec.sha256,
                 'nav_model': 'nav_map' in self.spec.input_shapes, 'nav_uses_passed': self.noo is not None,
                 'error': self.error, 'updated': now, **self.nav_input_status}
@@ -306,6 +303,7 @@ class JoiningModel:
         cloudlog.warning('Jetlink status unavailable; retaining inference and in-memory fault state')
       self.next_status = now + 1
     self.orin_stopped = self.orin_v3 and self._stopped(sm)
+    self.in_park = self.orin_stopped and str(sm['carState'].gearShifter) == 'park'
     self.rolling = (self.orin_v3 and not self.orin_stopped and not self.joined and
                     fresh_vehicle(now, valid, sm.recv_time) and disengaged(messages))
     if self.orin_v3:
@@ -328,6 +326,29 @@ class JoiningModel:
     self.forget = self.desire_clearable
     self.wait = self.spec.frame_skip if self.forget and 'desire_pulse' in self.spec.input_shapes else 0
     return self.forget
+
+  def chosen(self):
+    """The request for another model that the Jetson can load now, while its present one drives. Or None."""
+    if not (self.changing and self.active):
+      return None
+    request = jetson_models.selection()[1]
+    return request['id'] if request is not None and jetson_models.at_hand(request['sha']) else None
+
+  def leave(self):
+    """The internal model drives until the Jetson has the model that was chosen, which then joins like the first one. Its history
+    begins here: nothing may drive the car by it before that is full."""
+    from openpilot.common.swaglog import cloudlog
+    cloudlog.warning('Jetlink left for the model that was chosen: the internal model drives')
+    with suppress(OSError):
+      self.client.close()
+    if self.parallax is not None:
+      self.parallax.reset()
+    if self.active:
+      self._reset_small()
+    self.client = None
+    self.beside = self.active = self.joined = self.ready = False
+    self.small_runs = 0
+    self.next_status = 0
 
   def _reset_small(self):
     if hasattr(self.small, 'reset'):
@@ -381,7 +402,7 @@ class JoiningModel:
             with suppress(OSError):
               self.client.close()
             self.client = None
-            raise ValueError('Orin V3 requires a disengaged vehicle, and a stopped one after its first join')
+            raise ValueError('Orin V3 requires a disengaged vehicle, and a stopped one unless it is the first join or a chosen model')
           self.beside = getattr(self.client, 'orin_v3', False) is True
           self.warm = WARM_FRAMES
           self.waiting = None
@@ -565,7 +586,7 @@ class JoiningModel:
       self.views['prev_feat'][:] = 0
 
   def _run_beside(self, bufs, transforms, inputs, prepare_only):
-    """Fill the external model's history while the internal model still drives the outputs. A standing car needs none.
+    """Fill the external model's history while the internal model still drives the outputs. A car in park needs none.
 
     A reply is collected with the next frame, which waits up to COLLECT_TIME for it: nobody is engaged, and with the
     internal model's 30 ms it still ends in time. One that is not whole by then costs the external model that frame, and with
@@ -592,7 +613,7 @@ class JoiningModel:
           self.client.submit(images, self.packed, self.frame, self.reset, source_sof=self.source_sof,
                              within=max(started + SEND_TIME - time.monotonic(), MIN_SEND_TIME))
           self.waiting = (self.frame, True)
-          switch = (self.warm <= 0 or self.orin_stopped) and not prepare_only
+          switch = (self.warm <= 0 or self.in_park) and not prepare_only
       except Exception as exc:
         error = exc
     result = self._run_small(bufs, transforms, inputs, prepare_only)

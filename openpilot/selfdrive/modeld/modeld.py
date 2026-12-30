@@ -350,13 +350,18 @@ class LiveSwitch:
   Only while the internal model alone produces the outputs (no eGPU model, no Jetlink client), and Jetlink may not join
   from the request until the end, so the outputs counted are the new model's. A selection changed while waiting for the
   confirmation withdraws the request. Every flag write is a blocking put, so a late clear never lands after a newer
-  set."""
+  set.
+  The Jetson's model changes on the same terms when the driver chose another one (jetson: the Jetlink wrapper while that
+  goes on). There is nothing to load here then: the present one is let go of, and the internal model fills its history
+  before anything may control the car. The chosen one joins after that. In park nothing can engage, so nothing has to be
+  confirmed there and the chosen one joins as soon as it is ready; the block is for a car that is shifted into D then."""
   CHECK_FRAMES = 20  # once a second
   ACK_TIMEOUT_S = 3.0
   CONTROLSD_REREAD_S = 0.2  # controlsd reads the flag every frame (100 Hz)
   MAX_AGE_S = 0.3  # selfdriveState and carControl (100 Hz) used as the confirmation must be this fresh
   EVENTS_MAX_AGE_S = 1.5  # onroadEvents is published on change and once a second
   EXTRA_STEPS = 20  # one more second of outputs on top of the history
+  JETSON_STEPS = 40  # outputs of the Jetson's model after it joined in park, with an empty history (jetlink WARM_FRAMES)
   RETRY_AFTER_TIMEOUT_S = 10.0  # an unconfirmed block is not requested again right away (it keeps AlwaysLateral off)
   IDLE, REQUESTED, WARMING = "idle", "requested", "warming"
   BLOCK_EVENT = log.OnroadEvent.EventName.internalModelSwitching
@@ -368,8 +373,10 @@ class LiveSwitch:
     self.phase = self.IDLE
     self.requested_at_ns = 0
     self.pending_token = token
-    self.steps = self.steps_needed = 0
+    self.steps = self.steps_needed = self.jetson_steps = 0
     self.retry_at_ns = 0
+    self.idle_at = None  # REQUESTED: the first selfdriveState that shows nothing engaged while it refuses to
+    self.jetson = None
     if history_steps and params.get_bool("InternalModelSwitching"):
       # Set at this start: modeld stopped during a switch (the flag is cleared at ignition on and on and offroad, so
       # a normal start never sees it). The block stays until the model loaded now has a full history of its own.
@@ -396,14 +403,32 @@ class LiveSwitch:
     self.pending_token = token
     return True
 
+  def wanted_on_jetson(self, frame: int, engaged: bool, model) -> bool:
+    """IDLE: the Jetson's model drives, nothing is engaged, and the driver chose another one."""
+    if (self.phase != self.IDLE or frame % self.CHECK_FRAMES or engaged or time.monotonic_ns() < self.retry_at_ns or
+        not hasattr(model, 'chosen')):
+      return False
+    token = model.chosen()
+    if token is None:
+      return False
+    self.pending_token, self.jetson = token, model
+    return True
+
+  def leave_jetson(self, history_steps: int) -> None:
+    """In park, or REQUESTED and confirmed: from the next output on the internal model drives."""
+    if self.phase != self.REQUESTED:
+      self._block(True)
+    self.jetson.leave()
+    self.phase, self.steps, self.jetson_steps, self.steps_needed = self.WARMING, 0, 0, history_steps + self.EXTRA_STEPS
+
   def request(self) -> None:
     self._block(True)
-    self.phase, self.requested_at_ns = self.REQUESTED, time.monotonic_ns()
+    self.phase, self.requested_at_ns, self.idle_at = self.REQUESTED, time.monotonic_ns(), None
 
   def withdraw(self, timed_out: bool = False) -> None:
     """The selection stays pending: it is requested again once nothing is engaged (after a pause if unconfirmed)."""
     self._block(False)
-    self.phase = self.IDLE
+    self.phase, self.jetson = self.IDLE, None
     if timed_out:
       self.retry_at_ns = time.monotonic_ns() + int(self.RETRY_AFTER_TIMEOUT_S * 1e9)
 
@@ -414,13 +439,17 @@ class LiveSwitch:
     Confirmed: onroadEvents carries the block event and was published after the request; a selfdriveState published
     after that shows nothing engaged; a carControl published after that state, and after controlsd re-read the flag,
     shows no lateral or longitudinal control; the state and control messages are valid and fresh. From that state on
-    selfdrived refuses to engage and controlsd keeps AlwaysLateral off."""
+    selfdrived refuses to engage and controlsd keeps AlwaysLateral off. It is remembered: the cameras may always see a
+    newer state than the control that answers it."""
     now = time.monotonic_ns()
     if engaged:
       return "engaged"
-    if not self.params.get_bool("InternalModelLiveSwitch"):
+    if self.jetson is not None:
+      if self.jetson.chosen() != self.pending_token:
+        return "changed"  # also when its Jetson is gone
+    elif not self.params.get_bool("InternalModelLiveSwitch"):
       return "off"  # nothing loaded yet: the selection waits for the next start, as with the setting off
-    if internal_model.request_token() != self.pending_token:
+    elif internal_model.request_token() != self.pending_token:
       return "changed"  # its readiness was checked for the earlier selection
     if now - self.requested_at_ns > self.ACK_TIMEOUT_S * 1e9:
       return "timeout"
@@ -428,8 +457,10 @@ class LiveSwitch:
     fresh = (all(sm.valid[s] and sm.alive[s] and now - sm.logMonoTime[s] <= self.MAX_AGE_S * 1e9 for s in ('selfdriveState', 'carControl'))
              and now - events_at <= self.EVENTS_MAX_AGE_S * 1e9)
     blocked = events_at > self.requested_at_ns and any(e.name == self.BLOCK_EVENT for e in sm['onroadEvents'])
-    idle_state = state_at > max(events_at, self.requested_at_ns) and not (sm['selfdriveState'].enabled or sm['selfdriveState'].active)
-    idle_control = (control_at > max(state_at, self.requested_at_ns + self.CONTROLSD_REREAD_S * 1e9) and
+    idle_state = not (sm['selfdriveState'].enabled or sm['selfdriveState'].active)
+    if self.idle_at is None and fresh and blocked and idle_state and state_at > events_at:
+      self.idle_at = state_at
+    idle_control = (self.idle_at is not None and control_at > max(self.idle_at, self.requested_at_ns + self.CONTROLSD_REREAD_S * 1e9) and
                     not (sm['carControl'].latActive or sm['carControl'].longActive or sm['carControl'].enabled))
     return "go" if fresh and blocked and idle_state and idle_control else "wait"
 
@@ -489,13 +520,17 @@ class LiveSwitch:
       return
     if output and internal_produced:
       self.steps += 1
-    if self.steps >= self.steps_needed:
+    elif output and self.jetson is not None:
+      self.jetson_steps += 1
+    if self.steps >= self.steps_needed or self.jetson_steps >= self.JETSON_STEPS:
       self._block(False)
-      self.phase = self.IDLE
+      self.phase, self.jetson = self.IDLE, None
 
   def hold_jetlink(self, model) -> None:
-    """While switching, Jetlink may not join: the outputs counted must be the new internal model's."""
-    if self.phase != self.IDLE and hasattr(model, 'join_allowed'):
+    """While switching, Jetlink may not join: the outputs counted must be the new internal model's. In park the model that
+    was chosen for the Jetson may."""
+    if self.phase != self.IDLE and hasattr(model, 'join_allowed') and not (self.jetson is not None and self.phase == self.WARMING and
+                                                                           model.in_park):
       model.join_allowed = False
 
 
@@ -772,11 +807,18 @@ def main(demo=False):
                     not getattr(model, 'active', False) and getattr(model, 'client', None) is None))
     if small_model is not None and live_switch.wanted(frame, engaged, vipc_client_main.width, vipc_client_main.height, internal_only):
       live_switch.request()
+    elif small_model is not None and live_switch.wanted_on_jetson(frame, engaged, model):
+      if model.in_park:
+        live_switch.leave_jetson(small_model.history_steps)
+      else:
+        live_switch.request()
     elif live_switch.phase == LiveSwitch.REQUESTED:
       ack = live_switch.acknowledged(sm, engaged)
       if ack in ("engaged", "changed", "off", "timeout"):
         cloudlog.warning("internal model live switch withdrawn: %s", ack)
         live_switch.withdraw(timed_out=ack == "timeout")
+      elif ack == "go" and live_switch.jetson is not None:
+        live_switch.leave_jetson(small_model.history_steps)  # and this frame is the first of its history
       elif ack == "go":
         live_bufs = {'img': buf_main, 'big_img': buf_extra if buf_extra is not None else buf_main}
         switched = live_switch.switch(model, small_model, vipc_client_main.width, vipc_client_main.height,

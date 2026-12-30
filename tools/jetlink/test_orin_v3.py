@@ -26,7 +26,7 @@ from jetlink.transport.base import LinkError, Message, StreamTransport
 
 NAV = list(contracts.NAV_SPECS.values())
 PEER = {'protocol': 3, 'backend': 'trt', 'device': 'NVIDIA Orin', 'ssikssik_n16': 1, 'loaded': None}
-manager_allows_setup = choices.parked
+manager_allows_setup, manager_compiles = choices.parked, choices.compiling
 
 
 @pytest.fixture(autouse=True)
@@ -40,6 +40,7 @@ def isolated(tmp_path, monkeypatch):
   monkeypatch.setattr(orin_download, 'CACHE', tmp_path / 'cache')
   monkeypatch.setattr(orin_download, 'mirror_url', lambda: None)
   monkeypatch.setattr(choices, 'parked', lambda: True)
+  monkeypatch.setattr(choices, 'compiling', lambda: False)
   monkeypatch.setattr(orin_download, '_open', lambda *_: pytest.fail('unexpected network access'))
 
 
@@ -210,6 +211,7 @@ def test_manager_must_confirm_park_or_off_with_fresh_status(tmp_path, monkeypatc
                            ({'started': False, 'ignition': False, 'parked': False}, True)]:
     path.write_text(json.dumps({**state, **change}))
     assert manager_allows_setup() is expected
+    assert manager_compiles() is ('t' in change or 'compile_now' in change)  # also when nobody says
 
 
 @pytest.mark.parametrize('spec', NAV + [contracts.DEFAULT_SPEC])
@@ -353,6 +355,7 @@ def test_failed_switch_retains_approved_and_offers_retry(fault):
 def test_moving_only_uses_already_approved_loaded_model(monkeypatch):
   choices.schedule(NAV[0].sha256)
   prepare(Jetson(NAV[0]))
+  choices.set_held([])
   choices.schedule(NAV[1].sha256)
   monkeypatch.setattr(choices, 'parked', lambda: False)
   assert not orin.needs_switch()
@@ -362,6 +365,97 @@ def test_moving_only_uses_already_approved_loaded_model(monkeypatch):
   assert not server.requests
   prepare(server, {**PEER, 'loaded': NAV[0].sha256})
   assert len(server.requests) == 1 and choices.selection()[1]['sha'] == NAV[1].sha256
+
+
+def driving_with(monkeypatch, *held):
+  """The first model drives, another one is chosen away from P. held: what the Jetson only has to load."""
+  choices.schedule(NAV[0].sha256)
+  prepare(Jetson(NAV[0]))
+  choices.set_held([spec.sha256 for spec in held])
+  choices.schedule(NAV[1].sha256)
+  monkeypatch.setattr(choices, 'parked', lambda: False)
+
+
+def test_a_drive_changes_to_a_model_that_the_jetson_has(monkeypatch):
+  driving_with(monkeypatch, NAV[0], NAV[1])
+  assert orin.needs_switch()
+  peer = {**PEER, 'loaded': NAV[0].sha256, 'cached_models': [NAV[0].sha256, NAV[1].sha256]}
+  assert orin.wait_for_choice(NS(state=lambda: pytest.fail('waited')), peer, lambda: True, lambda *a: pytest.fail('waited')) is peer
+  server = Jetson(NAV[1])
+  prepare(server, peer)
+  assert len(server.requests) == 1 and choices.read('approved')['sha'] == NAV[1].sha256 and not orin.needs_switch()
+
+
+def test_a_drive_goes_back_to_the_approved_model_when_the_chosen_one_fails(monkeypatch):
+  driving_with(monkeypatch, NAV[0], NAV[1])
+  with pytest.raises((LinkError, ValueError)):
+    prepare(Jetson(NAV[1], fault='nan'))
+  approved, pending, failure = choices.selection()
+  assert approved['sha'] == NAV[0].sha256 and pending is None and failure['sha'] == NAV[1].sha256
+  peer = {**PEER, 'loaded': NAV[1].sha256, 'cached_models': [NAV[0].sha256, NAV[1].sha256]}
+  assert orin.wait_for_choice(None, peer, lambda: True, lambda *a: pytest.fail('waited')) is peer
+  server = Jetson(NAV[0])
+  prepare(server, peer)  # only loaded, so it does not wait for park
+  assert len(server.requests) == 1
+
+
+@pytest.mark.parametrize('stage', ['parse', 'patch', 'build', 'compile'])
+def test_nothing_is_built_in_a_drive(monkeypatch, stage):
+  """The Jetson finds out only now that its engine is of no use."""
+  driving_with(monkeypatch, NAV[0], NAV[1])
+  server = Jetson(NAV[1])
+  ensure = orin.OrinClient.ensure_engine
+
+  def build(self, *args, progress=None, **kwargs):
+    progress('load', 0., '')
+    progress(stage, 0., '')
+    self.t.recv(timeout=.1)
+    return ensure(self, *args, progress=progress, **kwargs)
+  monkeypatch.setattr(orin.OrinClient, 'ensure_engine', build)
+  with pytest.raises(mac.PreparationDeferred, match='park'):
+    prepare(server)
+  assert choices.read('approved')['sha'] == NAV[0].sha256 and choices.selection()[1]['sha'] == NAV[1].sha256  # and it is built in park
+
+
+def test_nothing_changes_in_a_drive_while_the_comma_compiles(monkeypatch):
+  driving_with(monkeypatch, NAV[0], NAV[1])
+  monkeypatch.setattr(choices, 'compiling', lambda: True)
+  assert not orin.needs_switch() and not choices.approve(choices.read('requested'), 'x', [NAV[1].sha256])
+  server = Jetson(NAV[0])
+  prepare(server, {**PEER, 'loaded': NAV[0].sha256})  # the approved one goes on
+  assert choices.read('approved')['sha'] == NAV[0].sha256
+
+
+def test_a_drive_takes_the_model_that_is_loaded_already_though_nobody_lists_it(monkeypatch):
+  driving_with(monkeypatch)
+  prepare(Jetson(NAV[1]), {**PEER, 'loaded': NAV[1].sha256, 'cached_models': []})
+  assert choices.read('approved')['sha'] == NAV[1].sha256
+
+
+def test_a_drive_notes_that_the_jetson_could_not_load_it(monkeypatch):
+  """Its server says so twice: as a step, and with the reason."""
+  driving_with(monkeypatch, NAV[0], NAV[1])
+
+  def fail(self, *args, progress=None, **kwargs):
+    progress('load', 0., '')
+    progress('failed', 1., 'CUDA out of memory')
+    self._should_stop()
+    raise LinkError('CUDA out of memory')
+  monkeypatch.setattr(orin.OrinClient, 'ensure_engine', fail)
+  with pytest.raises(LinkError):
+    prepare(Jetson(NAV[1]))
+  approved, pending, failure = choices.selection()
+  assert approved['sha'] == NAV[0].sha256 and pending is None and (failure['sha'], failure['stage']) == (NAV[1].sha256, 'load')
+
+
+def test_nothing_is_downloaded_or_sent_in_a_drive_for_an_engine_that_is_gone(monkeypatch):
+  driving_with(monkeypatch, NAV[0], NAV[1])
+  monkeypatch.setattr(orin_download, 'model_file', lambda *a, **k: pytest.fail('downloaded'))
+  server = Jetson(NAV[1], missing=True)
+  orin.builder.done = choices.selection()[1]['id']
+  with pytest.raises(mac.PreparationDeferred, match='cache missing'):
+    prepare(server)
+  assert not server.chunks and not choices.read('failed') and orin.builder.done is None
 
 
 @pytest.mark.parametrize('why', ['cable', 'park', 'replaced', 'cancelled'])
@@ -600,7 +694,8 @@ def test_daemon_to_modeld_over_local_socket(tmp_path, monkeypatch, fault):
         resets = []
         small = NS(run=lambda *a: {'fallback': True}, reset=lambda: resets.append(True))
         joining = model.JoiningModel(small, 1928, 1208)
-        joining.small_runs, joining.ready, joining.join_allowed, joining.orin_stopped = 3, True, True, True
+        joining.small_runs, joining.ready, joining.join_allowed, joining.in_park = 3, True, True, True
+        joining.orin_stopped = True
         joining.connection = NS(future=NS(done=lambda: True, result=lambda: local))
         joining.warp = lambda *a: np.zeros(spec.warped_shape, np.uint8)
         joining.warp.timings = (0., 0., 0.)
@@ -791,17 +886,18 @@ def test_live_switch_only_when_parked_and_disengaged(monkeypatch, tmp_path):
   class State(dict):
     pass
 
-  sm = State(carState=NS(standstill=True, vEgo=0., steeringPressed=False),
+  sm = State(carState=NS(standstill=True, vEgo=0., steeringPressed=False, gearShifter='park'),
              selfdriveState=NS(enabled=True, active=True), carControl=NS(enabled=False, latActive=False, longActive=False))
   sm.valid = sm.alive = dict.fromkeys(sm, True)
   sm.recv_time = dict.fromkeys(sm, time.monotonic())
   j.next_status = 0
   j.update(sm, None)
-  assert j.active and not calls
+  assert j.active and not calls and not j.in_park  # modeld.LiveSwitch does not ask while openpilot is engaged
   sm['selfdriveState'].enabled = sm['selfdriveState'].active = False
-  j.beside = True
   j.next_status = 0
   j.update(sm, None)
+  assert j.in_park and j.active and not j.ready and not calls and j.chosen() == choices.read('requested')['id']
+  j.leave()
   assert calls == ['close', 'reset'] and not j.active and j.small_runs == 0
   assert not j.ready and j.client is None and not j.beside
 
@@ -818,7 +914,7 @@ def moving_join(monkeypatch, tmp_path, *, v_ego=8., enabled=False):
   calls = []
   output = np.ones(link.SPEC.output_nelem, np.float32)
   client = NS(orin_v3=True, spec=link.SPEC, timings=(0, 0, 0), close=lambda: calls.append('close'))
-  client.submit = lambda images, packed, frame, reset, source_sof, within: (
+  client.submit = lambda images, packed, frame, reset, source_sof, within=None: (
     calls.append(('submit', frame, reset)), setattr(client, 'within', within))
   client.ready = lambda wait=0.: not client.late
   client.late, client.deadline = False, float('inf')
@@ -836,7 +932,7 @@ def moving_join(monkeypatch, tmp_path, *, v_ego=8., enabled=False):
   class State(dict):
     pass
 
-  sm = State(carState=NS(standstill=v_ego == 0, vEgo=v_ego, steeringPressed=False),
+  sm = State(carState=NS(standstill=v_ego == 0, vEgo=v_ego, steeringPressed=False, gearShifter='drive' if v_ego else 'park'),
              selfdriveState=NS(enabled=enabled, active=enabled),
              carControl=NS(enabled=enabled, latActive=enabled, longActive=enabled))
   sm.valid = sm.alive = dict.fromkeys(sm, True)
@@ -1163,14 +1259,98 @@ def test_only_the_first_join_may_happen_while_moving(monkeypatch, tmp_path):
   for _ in range(5):
     assert frame() == 'local'
   assert calls == ['small'] * 5
-  sm['carState'].standstill, sm['carState'].vEgo = True, 0.
+  sm['carState'].standstill, sm['carState'].vEgo, sm['carState'].gearShifter = True, 0., 'park'
   assert frame() == 'external' and calls[-3:] == [('submit', 1, True), 'small', ('result', 1)]
 
 
-def test_standing_car_joins_at_once_as_before(monkeypatch, tmp_path):
+def chosen_in_a_drive(monkeypatch, tmp_path, v_ego=8.):
+  """An external model drives, and the driver has chosen another one that the Jetson has, away from park."""
+  j, sm, frame, calls = moving_join(monkeypatch, tmp_path, v_ego=v_ego)
+  sm['carState'].gearShifter = 'drive'
+  monkeypatch.setattr(choices, 'parked', lambda: False)
+  for _ in range(model.WARM_FRAMES + 2):
+    frame()
+  assert j.active and frame() == 'external' and calls[-1][0] == 'infer'
+  link = {'transport': 'usb', 'peer': PEER, 'state': 'ready', 'switch_pending': True}
+  monkeypatch.setattr(model, 'state', lambda: link)
+  choices.schedule(NAV[1].sha256)
+  choices.set_held([NAV[1].sha256])
+  assert frame() == 'external' and j.active  # nothing changes before modeld has seen to it that nobody engages
+  calls.clear()
+  return j, sm, frame, calls, link
+
+
+@pytest.mark.parametrize('v_ego', [8., 0.])
+def test_the_chosen_model_joins_a_car_away_from_park_with_a_full_history(monkeypatch, tmp_path, v_ego):
+  j, sm, frame, calls, link = chosen_in_a_drive(monkeypatch, tmp_path, v_ego)
+  assert j.chosen() == choices.read('requested')['id']
+  j.leave()
+  assert calls == ['close', 'reset'] and j.client is None and not j.active and j.chosen() is None
+  for _ in range(5):
+    assert frame() == 'local'  # not back to the one that was just left
+  link.update(state='loading')
+  del link['switch_pending']
+  assert frame() == 'local'
+  assert j.output_valid and not (tmp_path / 'fault').exists()  # nothing went wrong
+  link['state'] = 'ready'
+  outputs = [frame() for _ in range(model.WARM_FRAMES + 3)]
+  assert outputs[:model.WARM_FRAMES] == ['local'] * model.WARM_FRAMES and outputs[-1] == 'external' and j.active
+
+
+def test_nothing_is_chosen_any_more_once_it_is_taken_back(monkeypatch, tmp_path):
+  j, sm, frame, calls, link = chosen_in_a_drive(monkeypatch, tmp_path)
+  first = j.chosen()
+  choices.schedule(NAV[2].sha256)
+  assert j.chosen() is None  # that one is not on the Jetson
+  choices.schedule(NAV[1].sha256)
+  assert j.chosen() not in (None, first)
+  choices.schedule(None)
+  assert j.chosen() is None and frame() == 'external'
+
+
+def test_a_parked_car_changes_without_a_wait(monkeypatch, tmp_path):
+  j, sm, frame, calls, link = chosen_in_a_drive(monkeypatch, tmp_path, 0.)
+  assert not j.in_park
+  sm['carState'].gearShifter = 'park'
+  assert frame() == 'external' and j.in_park and j.chosen()
+  j.leave()
+  link.update(state='ready', switch_pending=False)
+  assert [frame() for _ in range(4)] == ['local'] * 3 + ['external']
+
+
+def test_the_present_model_chosen_again_stays(monkeypatch):
+  driving_with(monkeypatch, NAV[0], NAV[1])
+  choices.schedule(NAV[0].sha256)
+  assert not orin.needs_switch(NAV[0].sha256) and choices.selection()[1] is None
+  approved = choices.read('approved')
+  assert approved['id'] == choices.read('requested')['id'] and approved['contract']
+  prepare(Jetson(NAV[0]), {**PEER, 'loaded': NAV[0].sha256})  # and is still the approved one with the next connection
+  choices.schedule(NAV[1].sha256)
+  assert orin.needs_switch(NAV[0].sha256)
+
+
+def test_the_chosen_model_joins_a_moving_car_also_after_the_link_was_lost(monkeypatch, tmp_path):
+  j, sm, frame, calls, link = chosen_in_a_drive(monkeypatch, tmp_path)
+  j.client.infer = lambda *a, **k: (_ for _ in ()).throw(TimeoutError())
+  assert frame() == 'local' and not j.output_valid and j.joined and j.client is None
+  j.fault_until = j.next_join = 0.
+  link.update(switch_pending=False, sha256=j.spec.sha256)
+  assert frame() == 'local' and not j.rolling  # the same one waits for a stop, as before
+  link.update(sha256=NAV[1].sha256)
+  assert frame() == 'local' and j.rolling
+
+
+def test_a_parked_car_joins_at_once_as_before(monkeypatch, tmp_path):
   j, sm, frame, calls = moving_join(monkeypatch, tmp_path, v_ego=0.)
   assert frame() == 'external' and calls == [('submit', 1, True), 'small', ('result', 1)] and j.active
   assert frame() == 'external' and calls[-1] == ('infer', 2, False)
+
+
+def test_a_car_that_stands_in_drive_fills_the_history_first(monkeypatch, tmp_path):
+  """Codex 2026-12-31: its first output drove, and with the next frame somebody could engage."""
+  j, sm, frame, calls = moving_join(monkeypatch, tmp_path, v_ego=0.)
+  sm['carState'].gearShifter = 'drive'
+  assert [frame() for _ in range(model.WARM_FRAMES)] == ['local'] * model.WARM_FRAMES and frame() == 'external'
 
 
 @pytest.mark.parametrize('name, field', [('selfdriveState', 'enabled'), ('carControl', 'latActive')])
