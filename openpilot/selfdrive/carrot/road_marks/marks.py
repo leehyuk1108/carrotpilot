@@ -10,6 +10,7 @@ from pathlib import Path
 import numpy as np
 
 from openpilot.selfdrive.carrot.road_marks import calm, colors, dashes, posts, road, tidy
+from openpilot.selfdrive.carrot.road_marks.beside import TINGED
 from openpilot.selfdrive.carrot.road_marks.shapes import CELL as FINE, COLS, ROWS, Finder
 
 CELL, X0, X1, SIDE = .1, 7., 43., 10.
@@ -55,6 +56,7 @@ class Thing:
     self.color, self.trust, self.hits, self.miss, self.shape = color, trust, 1, 0, shape
 
 
+UNSEEN = 40.                          # m without a look at it, until nobody is told any more what kind of line it is
 HOLD = .8                             # s a lane line must look otherwise before it is shown so
 LAMPS_END = 110., .10                 # m after the last lamps: until then daylight from the end of a tunnel mixes with theirs; or so much bluer than grey
 RIM = 1., .7                          # m from the edge of the road, and how unsure that may be: nobody paints a blue line there
@@ -72,6 +74,7 @@ class LaneLine:
     self.stood = -1e3                             # on which side and how far off that is; how far the car had come then
     self.shown, self.other, self.since = {}, {}, {}
     self.toward = None                            # which way the car went when paint was last seen here
+    self.near = 0.                                # how far it had come when there was enough of the road to be seen there
     self.dashes = dashes.Dashes()
 
   def forget(self):
@@ -322,6 +325,7 @@ class RoadMarks:
         continue
       if line.toward is not None and abs(self.pose[2] - line.toward) > TURNED:
         line.forget()                             # that one was on the road we have left
+      line.near = self.gone
       line.age += 1
       f = max(.06, 1 / line.age)
       full = float(on[near_].mean())
@@ -923,6 +927,10 @@ class RoadMarks:
     elif solid and line.double > (.6 if was == 'solid' else .4 if was in PAIRS else .5):
       style = 'solidDashed' if line.sides[1] < .7 < line.sides[0] else 'dashedSolid' if line.sides[0] < .7 < line.sides[1] else 'doubleSolid'
     return line.hold('style', style, now), color
+
+  def doubted(self, line):
+    """it is not as white as it is told, or that was long ago"""
+    return line.color.max() > TINGED or abs(self.gone - line.near) > UNSEEN
 
   def sure(self, line, style):
     """whether it is what it looks like. In the dark pieces of a solid line show between snow and slush, and streaks side by side"""

@@ -503,6 +503,9 @@ class Tidy:
         if new.a < min(new.b, 2):                 # the line that was the last one goes on beside the lane that has begun, another one is in its place
           k = (1 - new.a, 2 + new.a)[n]
           marks.lines[k].color *= .2
+          marks.lines[k].shown.pop('color', None)
+          if new.a == 0:
+            road.sides.tint[n] = None
           road.forget(k)
 
   def exchange(self, n, was, new):
@@ -587,13 +590,14 @@ class Tidy:
       for k in [k for k in seen if (k - out) * sign > 0]:
         del seen[k]
     self.first, self.last = first, last
+    beside = [goes is not None and min(goes.a, goes.b) == 0 for goes in self.goes]
     ends = [self.of([(12., np.interp(12., x, e))])[0, 1] for e in edges]
     want = {}
     for k in range(first, last + 1):
       line = self.lines.get(k)
       style, color = seen.get(k) or (line.look[:2] if line is not None and line.known else ('dashed' if first < k < last else 'solid', 'white'))
-      # lanes in one direction have white lines between them. But our own one is seen best, and nobody is to be told to go over a yellow one
-      if k in counted and first < k < last and color == 'yellow' and k not in (0, 1):
+      # lanes in one direction have white lines between them. Our own one is seen best, though, unless a lane begins or ends beside it
+      if k in counted and first < k < last and color == 'yellow' and (k not in (0, 1) or road.sides.pale(k) or beside[k]):
         color = 'white'
       ends_here = k in counted and k in (first, last)
       if style == 'dashed' and (ends_here or color == 'yellow'):
@@ -642,6 +646,8 @@ class Tidy:
           line.look, line.other = look, None
       if k in counted or k in seen or k in hatched:
         line.hold(look, now)
+      if k in (0, 1) and line.look[1] == 'white' and marks.doubted(marks.lines[1 + k]):
+        line.seen = -1e9                          # nobody is to be told to go over that one
       line.met = (now, 0.) if sign else (line.met[0], line.met[1] + moved)
       if self.stays(line, now):
         self.want.add(k)

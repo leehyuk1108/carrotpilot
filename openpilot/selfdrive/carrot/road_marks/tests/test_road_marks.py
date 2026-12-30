@@ -170,6 +170,27 @@ def test_nobody_is_told_to_go_over_a_broken_yellow_line(core):
     assert line['color'] == 'yellow' and 'dashed' not in line['style'] and answer['laneIndex'] in (0, 1), way
 
 
+@pytest.mark.parametrize('why', ['yellow', 'blue', 'not seen'])
+def test_a_line_that_is_no_longer_as_it_is_told_is_not_told_to_be_seen(core, why):
+  """It is shown as before until the other look has been there for a while, but nobody goes over it meanwhile."""
+  road, finder = Road(min(FOCAL), crosswalk=900., arrow=900.), hud_marks.Finder(core)
+
+  def right(answer):
+    return next(line for line in answer['lines'] if line['place'] == 1)
+  last = right(drive(road, finder)[-1][1])
+  assert last['seen'] and (last['style'], last['color']) == ('dashed', 'white')
+  marks = finder.marks
+  if why == 'not seen':
+    marks.lines[2].near -= 41.
+  else:
+    marks.lines[2].color[:] = (.4, 0.) if why == 'yellow' else (0., .4)
+  tidy = marks.tidy
+  tidy.road_lines(marks, np.arange(33.) * 3, [.9] * 4, [np.full(33, (1.5 - n) * LANE) for n in range(4)], [np.full(33, 8.), np.full(33, -6.)],
+                  [.3, .3], marks.road, marks.time, 1.)
+  now = right(tidy.tell(marks))
+  assert not now['seen'] and (now['style'], now['color']) == ('dashed', 'white')
+
+
 @pytest.mark.parametrize('pale', [(150, 127, 128), (150, 114, 134)])      # as it often is: some of the line's color is on it
 def test_a_line_beside_a_pale_gutter_is_no_double_line(core, pale):
   road = Road(min(FOCAL), gutter=True)
@@ -698,6 +719,9 @@ class Straight:
 
   def sure(self, line, style):
     return True
+
+  def doubted(self, line):
+    return False
 
   def go(self, seconds, probs, looks, moved=0., edge=9., doubt=2.):
     told = None

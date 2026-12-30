@@ -15,7 +15,8 @@ def streak(d, kind, hue=0.):
   return s
 
 
-LINES = {'dashed': ('dashed', 0.), 'yellow dashes': ('dashed', -.085), 'solid': ('solid', 0.), 'yellow': ('solid', -.2), 'blue': ('solid', .12), 'unlit': ('solid', None)}
+LINES = {'dashed': ('dashed', 0.), 'yellow dashes': ('dashed', -.085), 'solid': ('solid', 0.), 'yellow': ('solid', -.2), 'blue': ('solid', .12),
+         'unlit': ('solid', None)}
 
 
 def look(sides, left, right, edges=None, posts=(), drive=(), ours=OURS, looks=12, way=3.):
@@ -143,6 +144,19 @@ def test_nobody_is_sure_of_lanes_beyond_a_yellow_line():
   assert sides.told == [0, 0] and sides.sure == [True, True]
 
 
+@pytest.mark.parametrize('much', [.35, .49, .9])
+def test_it_need_not_be_very_yellow_nor_be_seen_in_the_map(much):
+  sides = look(Sides(), ['dashed', 'dashed', 'solid'], ['solid'])
+  assert sides.told == [2, 0] and sides.sure == [True, True]
+  look(sides, [None], ['solid'], edges=[8.4, 2.], ours=[(9., much, 0.), (9., 0., 0.)], looks=1)
+  assert sides.sure == [False, True]
+
+
+def test_a_white_line_in_the_low_sun_is_white_from_afar():
+  assert look(Sides(), ['dashed', 'yellow'], ['solid']).pale(0) and not look(Sides(), ['yellow'], ['solid']).pale(0)
+  assert not look(Sides(), ['yellow dashes', 'dashed', 'solid'], ['solid']).pale(0) and not Sides().pale(0)
+
+
 def test_the_edge_alone_counts_nothing_and_does_not_keep_it_alive():
   sides = look(Sides(), ['yellow'], ['dashed', 'solid'])
   assert sides.told == [0, 1]
@@ -163,6 +177,8 @@ def test_what_is_seen_on_one_side_does_not_keep_the_other_one_alive():
 def test_no_lane_is_counted_beyond_posts_however_well_it_is_seen():
   posts = [(x, 1.8) for x in (6., 10., 14.)]
   sides = look(Sides(), ['solid', 'dashed', 'solid'], ['solid'], posts=posts, looks=40)
+  assert sides.told == [0, 0]
+  sides = look(Sides(), ['solid'], ['dashed', 'dashed', 'solid'], posts=[(x, -d) for x, d in posts], looks=40)
   assert sides.told == [0, 0]
 
 

@@ -243,7 +243,7 @@ def test_the_lanes_are_counted_anew_beside_the_place_where_one_begins(side, n, w
   assert (road.count, road.index) == was
   road.sides.scores[side][n] = -1.
   road.sides.passed(side, n)
-  assert (road.count, road.index) == now
+  assert road.sides.told == [now[1] - 1, now[0] - now[1]] and road.count == 0      # nobody is sure of it before it is seen
 
 
 def test_behind_a_crossing_all_that_is_beside_our_lane_is_seen_anew():
@@ -292,7 +292,7 @@ def test_where_none_began_none_is_told_again_soon(why):
   """The wide ground along a tunnel's wall looks like it, over and over."""
   tidy, road = Tidy(), Road(None)
   road.sides.told, road.sides.sure, road.sides.scores[0] = [1, 0], [True, True], np.zeros(6)
-  marks = SimpleNamespace(lines=[SimpleNamespace(color=np.ones(3)) for _ in range(4)])
+  marks = SimpleNamespace(lines=[SimpleNamespace(color=np.ones(3), shown={}) for _ in range(4)])
 
   def begins(x, moved=0., a=1):
     tidy.margins[0].steps = [Step(a, a + 1, x, x + 20., 30.)]

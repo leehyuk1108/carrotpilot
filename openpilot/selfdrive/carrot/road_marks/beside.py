@@ -51,7 +51,9 @@ WITH, AGAINST, TOLD, LASTS = .25, .8, 4., 60.      # how much one of them tells 
 OWN = np.log([[.1, .85, .05], [.08, .87, .05], [.9, .09, .01], [.05, .25, .7], [.2, .75, .05]])      # our own line by its color: yellow, white, blue
 SEEN = 3                              # looks at it
 BLIND = 90.                           # m without a look at it until nothing is known of it any more
-POSTS = 12.                           # so unlikely is a lane beyond them
+POSTS = 100.                          # so unlikely is a lane beyond them
+TINGED = .3                           # our own line may well be yellow or blue: from that on nobody is told to go over it
+PALER = -.045                         # U less V: with the low sun a white line is yellow close by, but not from afar
 DOUBT = 1.5                           # how much may speak against a lane that is seen to begin or to end
 CLEARLY = 2.                          # how much likelier a line is of that kind than any other
 
@@ -194,6 +196,7 @@ class Sides:
     self.fence = [TOP, TOP]                       # which line has posts beside it, on each side
     self.cover = np.full(2 * (TOP + 1), .5)       # how much of each line is painted
     self.still = [0., 0.]                         # m since there was any line to see on that side
+    self.tint = [None, None]                      # of our own lines, from afar
 
   def of(self, side, what=None):
     """the lines on that side, ours first"""
@@ -207,7 +210,7 @@ class Sides:
     lines, last, cover = np.zeros_like(self.lines), np.zeros_like(self.last), np.full(len(k), .5)
     lines[there], last[there], cover[there] = self.lines[k[there]], self.last[k[there]], self.cover[k[there]]
     self.cover = cover
-    self.lines, self.last, self.edge, self.scores, self.fence = lines, last, [None, None], [None, None], [TOP, TOP]
+    self.lines, self.last, self.edge, self.scores, self.fence, self.tint = lines, last, [None, None], [None, None], [TOP, TOP], [None, None]
     self.told = [None if v is None or not 0 <= v + by < TOP else v + by for v, by in zip(self.told, (-n, n), strict=True)]
     self.sure = [sure and v is not None for sure, v in zip(self.sure, self.told, strict=True)]
 
@@ -226,6 +229,10 @@ class Sides:
       self.sure[side] &= n == was
       self.told[side] = n
       self.of(side)[min(n, was):] *= .2
+
+  def pale(self, side):
+    """our own line there is white from afar"""
+    return self.tint[side] is not None and self.tint[side] > PALER
 
   def goes(self, way):
     """so many m farther, whether there is anything to see or not"""
@@ -260,7 +267,9 @@ class Sides:
     for (side, _), chain in zip(SIDES, chains, strict=True):
       if blind[side]:
         continue
-      self.still[side] = 0.
+      self.still[side], own = 0., chain[0][1]
+      if own and own.hue is not None:
+        self.tint[side] = own.hue if self.tint[side] is None else self.tint[side] + .25 * (own.hue - self.tint[side])
       like = np.array([alike(streak) for _, streak in chain])
       self.of(side)[:] += weight * np.maximum(like - like.max(1, keepdims=True), UNLIKE)
       for n, (_, streak) in enumerate(chain):
@@ -283,6 +292,8 @@ class Sides:
     for (side, sign), chain in zip(SIDES, chains, strict=True):
       if not blind[side]:
         self.count(side, chain, wide, [sign * d for along, d in posts if 4 < along < 35], ours[side])
+      if ours[side][1] > TINGED and self.told[side]:      # beyond a yellow one are mostly those who come towards us
+        self.sure[side] = False
 
   def count(self, side, chain, wide, fenced, ours):
     lines = self.of(side).copy()
@@ -313,8 +324,6 @@ class Sides:
     elif best != was and score[best] - score[was] > OTHER:
       self.told[side] = best
     self.sure[side] = self.told[side] == best and more > (SURE if not self.sure[side] else OTHER)
-    if close > SEEN and yellow > .5 and self.told[side]:      # beyond a yellow one are mostly those who come towards us
-      self.sure[side] = False
 
   def line(self, place):
     """what the line is, as far as that is clear. place: 0 and 1 are ours, less is farther to the left"""
