@@ -161,6 +161,15 @@ def test_a_line_that_turns_yellow_or_blue_from_afar_is_doubted_at_once():
     assert sides.doubtful(0, 0.) == (tint < 0)      # beyond the line of a bus lane they still go our way
 
 
+def test_a_streak_of_which_the_picture_shows_no_color_is_no_white_one():
+  """Somebody drives in front of us and hides it."""
+  sides = look(Sides(), ['yellow dashes', 'dashed', 'solid'], ['solid'])
+  assert Streak(1.6, .6, .4, .5, 0.).color is None
+  for _ in range(20):
+    sides.add(3., LANE, [[(1.6, Streak(1.6, .6, .4, .5, 0.))] + [(LANE * (k + .5), None) for k in range(1, TOP + 1)]] * 2, [(9., .5)] * 2, [], OURS, [])
+  assert sides.tinged(0) and not sides.pale(0)
+
+
 def test_nobody_goes_by_the_number_beyond_the_next_line_when_that_is_yellow():
   sides = look(Sides(), ['dashed', 'yellow dashes', 'solid'], ['solid'], looks=20)
   assert sides.told == [2, 0] and sides.doubtful(0, 0.) and not sides.tinged(0)

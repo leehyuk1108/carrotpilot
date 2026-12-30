@@ -943,7 +943,8 @@ class RoadMarks:
   def counted(self):
     """whether the number of lanes is good enough to go by, not only to be drawn"""
     sides = self.road.sides
-    return not sides.dim and not any(sides.told[n] and (self.lines[1 + n].blank or n in self.tidy.gilt) or sides.doubtful(n, self.lines[1 + n].color[0]) for n in (0, 1))
+    return not sides.dim and not any(sides.told[n] and (line.blank or n in self.tidy.gilt) or sides.doubtful(n, line.color[0])
+                                     for n, line in enumerate(self.lines[1:3]))
 
   def sure(self, line, style):
     """whether it is what it looks like. In the dark pieces of a solid line show between snow and slush, and streaks side by side"""

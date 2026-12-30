@@ -55,6 +55,7 @@ POSTS = 100.                          # so unlikely is a lane beyond them
 TINGED = .3                           # our own line may well be yellow or blue: from that on nobody is told to go over it
 PALER = -.045                         # U less V: with the low sun a white line is yellow close by, but not from afar
 DOUBT = 1.5                           # how much may speak against a lane that is seen to begin or to end
+HEARD = 20.                           # m behind one that the paint spoke against, until that has been looked at again
 CLEARLY = 2.                          # how much likelier a line is of that kind than any other
 
 
@@ -62,7 +63,7 @@ class Streak:
   __slots__ = ('d', 'paint', 'over', 'cover', 'lean', 'hue', 'bright', 'two')
 
   def __init__(self, d, paint, over, cover, lean):
-    self.d, self.paint, self.over, self.cover, self.lean, self.hue, self.bright, self.two = d, paint, over, cover, lean, 0., 0., None
+    self.d, self.paint, self.over, self.cover, self.lean, self.hue, self.bright, self.two = d, paint, over, cover, lean, None, 0., None
 
   @property
   def color(self):                                # None: the light does not tell it
@@ -198,6 +199,7 @@ class Sides:
     self.still = [0., 0.]                         # m since there was any line to see on that side
     self.tint = np.full(2 * (TOP + 1), np.nan)    # U less V of each line, from afar
     self.dim = False                              # the model does not see our own lines
+    self.asks = [0., 0.]                          # m until it is clear whether a lane has begun or ended there
 
   def of(self, side, what=None):
     """the lines on that side, ours first"""
@@ -227,11 +229,13 @@ class Sides:
   def passed(self, side, n):
     """a lane has begun or ended beside us: there are n now, unless what is beside us now is another matter"""
     was, scores = self.told[side], self.scores[side]
-    self.sure[side] &= n == was
     if was is not None and scores is not None and n < TOP and scores[n] - scores[was] > -DOUBT:
+      self.sure[side] &= n == was
       self.told[side] = n
       self.of(side)[min(n, was):] *= .2
       self.of(side, self.tint)[min(n, was):] = np.nan
+    elif n != was:
+      self.asks[side] = HEARD
 
   def pale(self, side):
     """our own line there is white from afar"""
@@ -245,6 +249,7 @@ class Sides:
     """so many m farther, whether there is anything to see or not"""
     for side in (0, 1):
       self.still[side] += way
+      self.asks[side] = max(self.asks[side] - way, 0.)
       if self.still[side] > BLIND:
         self.of(side)[:], self.of(side, self.last)[:], self.of(side, self.cover)[:], self.of(side, self.tint)[:] = 0., 0., .5, np.nan
         self.told[side], self.sure[side], self.edge[side], self.scores[side], self.fence[side], self.still[side] = None, False, None, None, TOP, 0.
@@ -307,7 +312,7 @@ class Sides:
     """whether nobody is to go by the number there. Beyond a yellow line are mostly those who come towards us, and nobody drives through posts.
     yellow: how yellow our line is from close by"""
     n = self.told[side] or 0
-    return bool(n and (yellow > TINGED or (self.of(side, self.tint)[:n] < PALER).any() or n > self.fence[side]))
+    return bool(self.asks[side] or n and (yellow > TINGED or (self.of(side, self.tint)[:n] < PALER).any() or n > self.fence[side]))
 
   def count(self, side, chain, wide, ours):
     lines = self.of(side).copy()

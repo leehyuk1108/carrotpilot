@@ -240,7 +240,10 @@ def test_the_lanes_are_counted_anew_beside_the_place_where_one_begins(side, n, w
   assert (road.count, road.index) == was
   road.sides.scores[side][n] = -5.                # all the paint speaks against it
   road.sides.passed(side, n)
-  assert road.sides.told == [was[1] - 1, was[0] - was[1]] and road.count == 0
+  assert (road.count, road.index) == was and road.sides.doubtful(side, 0.)     # but nobody is to go by that
+  for doubtful in (True, True, False):            # until the paint there has been looked at again
+    road.sides.goes(8.)
+    assert road.sides.doubtful(side, 0.) == doubtful
   road.sides.scores[side][n] = -1.
   road.sides.passed(side, n)
   assert road.sides.told == [now[1] - 1, now[0] - now[1]] and road.count == 0      # nobody is sure of it before it is seen
