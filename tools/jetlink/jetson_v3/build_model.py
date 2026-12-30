@@ -323,7 +323,7 @@ def finish(sha):
   """Into the server's cache, the description last: without it the server does not take a plan for an engine."""
   built, model = None if active() else engine(WORK), WORK / 'models' / (sha + '.onnx')
   if built is None:
-    raise Failed('build', ' / '.join(line[-120:] for line in log().splitlines() if 'ERROR' in line)[-300:])
+    raise Failed('memory' if re.search('out.of.memory', log(), re.IGNORECASE) else 'build', ' / '.join(line[-120:] for line in log().splitlines() if 'ERROR' in line)[-300:])
   if (WORK / 'models' / COPY).is_file():
     # The server and the comma go by the checksum and the size of the original. What goes in and comes out is the same.
     about = json.loads(built[1].read_text())

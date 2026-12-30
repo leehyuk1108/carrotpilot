@@ -296,6 +296,10 @@ class Builder:
     except Failed as error:
       if error.stage == 'later':
         self.later[self.job[0]] = self.clock() + 60
+      elif error.stage == 'memory' and self.renewing():
+        # N16 on 2026-12-30: short of 65 MB beside the other programs, and 49 minutes later it went through
+        with contextlib.suppress(Stopped):
+          self.again('memory', error, 60, self.failed)
       else:
         self.failed(error.stage, error)
     except (OSError, RuntimeError) as error:  # The download

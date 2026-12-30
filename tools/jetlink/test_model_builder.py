@@ -575,12 +575,24 @@ def test_an_engine_that_cannot_be_renewed_is_left_alone(car, how):
   assert choices.selection() == (None, None, None) and car.remote.calls.count('renew') <= 1
 
 
+def test_an_engine_that_ran_out_of_memory_is_tried_three_times(car):
+  car.remote.fail = {'renew': 'memory'}
+  choices.set_renewal(C, '')
+  before = car.now
+  for tries in (1, 2):
+    car.builder.step()
+    assert car.remote.calls.count('renew') == tries and choices.renewals() == {C: ''}
+  assert car.now - before >= 180
+  car.builder.step()
+  assert choices.renewals() == {C: 'failed'} and choices.jobs() == [] and not car.builder.tries
+
+
 # ---- The program on the Jetson, for real except for its server and systemd
 
 BINARY = """#!/bin/sh
 sleep .2; echo "I main: parse 100.0%"; echo "I main: build 50.00%"
 while [ -e {root}/hold ]; do sleep .05; done
-[ -e {root}/broken ] && echo "ERROR out of memory" && exit 1
+[ -e {root}/broken ] && echo "ERROR $(cat {root}/broken)" && exit 1
 name=$(basename "$2" | cut -c1-16).trt10.3.0.Orin-sm87
 mkdir -p "$6/engines"; echo plan > "$6/engines/$name.plan"; cp "$2" {root}/built
 echo '{{"onnx": "other", "spec": {{"sha256": "other", "nbytes": 1, "frame_skip": 4}}}}' > "$6/engines/$name.json"; echo more >> "$6/engines/timing.trt10.cache"
@@ -793,13 +805,14 @@ def test_the_build_ends_with_the_connection(jetson):
   assert not list(jetson.cache.rglob('*.json')) and link.call('here', jetson.sha)['here']
 
 
-def test_a_failed_build_says_why(jetson):
-  (jetson.root / 'broken').touch()
+@pytest.mark.parametrize('why,stage', [('out of memory', 'memory'), ('CUDA_ERROR_OUT_OF_MEMORY', 'memory'), ('unknown layer', 'build')])
+def test_a_failed_build_says_why(jetson, why, stage):
+  (jetson.root / 'broken').write_text(why)
   link = jetson.connect()
   link.call('receive', jetson.sha, len(jetson.data), data=[jetson.data])
-  with pytest.raises(subject.Failed, match='out of memory') as error:
+  with pytest.raises(subject.Failed, match=why) as error:
     link.call('build', jetson.sha)
-  assert error.value.stage == 'build'
+  assert error.value.stage == stage
 
 
 def test_it_reports_once_a_second(jetson):
