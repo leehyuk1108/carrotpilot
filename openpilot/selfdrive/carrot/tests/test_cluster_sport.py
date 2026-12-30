@@ -247,6 +247,27 @@ def test_letting_the_brake_go_without_the_depth_starts_on_time(hz):
   assert timer.record.final_s == pytest.approx(99.5 / 3.6 / 4.0 + 0.5 / hz, abs=0.02)
 
 
+@pytest.mark.parametrize("hz", (5, 20, 100))
+def test_one_deep_reading_does_not_arm_it(hz):
+  """Found in review: at 5 Hz one of 97% and one without the depth did, and a run began with 20%."""
+  timer = SP.LaunchTimer()
+  for i in range(4 * hz):
+    t, n = i / hz, i - hz
+    gas = 0.0 if n < 0 else 0.97 if n == 0 else None if n <= max(1, 0.4 * hz) else 0.2
+    timer.update(HudLaunchInput(t, max(0.0, t - 1.5), t <= 1.5, n >= 0, t < 1.5, gas), "D", t)
+    assert timer.phase == SP.OFF, t
+
+
+def test_a_press_is_not_made_sure_of_over_seconds_without_the_depth():
+  """Found in review: 58 km/h was where it began, and 60 to 100 was not timed."""
+  timer = SP.LaunchTimer()
+  for i in range(200):
+    t = i / 20
+    gas = 0.0 if t < 1.0 else 0.97 if t < 1.05 or t >= 3.0 else None
+    timer.update(HudLaunchInput(t, 58 / 3.6 + 3.0 * max(0.0, t - 1.0), False, t >= 1.0, False, gas), "D", t)
+  assert timer.from_mps * 3.6 == pytest.approx(58 + 2.0 * 3.0 * 3.6, abs=0.6)
+
+
 @pytest.mark.parametrize("percent", range(40, 91, 5))
 def test_exactly_the_setting_is_not_past_it(percent):
   """Found in review: carState's Float32 made 40% 0.400000006."""

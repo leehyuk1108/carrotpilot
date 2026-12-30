@@ -303,6 +303,8 @@ class LaunchTimer:
                                     # a time, and what is known of its foot stays as it was until it says so again
     self._both: float | None = None
     self._deep = False              # that began with the accelerator on the floor
+    self._held = -1e9               # when the two were last known to be down
+    self._told = -1e9               # when the depth was last known
     self._ready = -1e9
     self._start: float | None = None      # of a run, shown or not yet
     self._start_here = 0.0                # the same moment on this screen's clock
@@ -408,9 +410,14 @@ class LaunchTimer:
       self._deep = at.gas > self._hard_gas or (self._deep and at.gas >= self._hard_gas - ARMED_LESS - 2e-4)
     self._deep = self._deep and both
     both = both and (self._deep or (at.gas is None and not self._tells))
+    known = at.gas is not None or not self._tells
     if both and self._both is None:
       self._both = since
-    if self._both is not None and (at.t_s if both else until) - self._both >= READY_HOLD_S:
+    if both and known:
+      self._held = at.t_s
+    if known:
+      self._told = at.t_s
+    if self._both is not None and min(at.t_s if both else until, self._held + EDGE_S) - self._both >= READY_HOLD_S:
       self.phase, self._start, self._ready = READY, None, at.t_s
       self.from_mps = self._eased = None
     if not both:
@@ -490,6 +497,8 @@ class LaunchTimer:
     elif at.gas is not None:
       hard, self._off = at.gas > self._hard_gas, at.gas < ROLL_EASE_GAS
     elif self._tells:
+      if at.t_s - self._told > STALE_S:
+        self._pressed = None
       return None
     else:
       pull, less = self._pull(at), min(1.0, ROLL_PULL_MPS / max(at.speed_mps, 0.1))
