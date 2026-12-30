@@ -1,6 +1,18 @@
 """Optional Hyundai CAN-FD observations, with explicit length and freshness."""
 
 import math
+from typing import NamedTuple
+
+
+# Shared input contract for the existing optional EV4 stop handoff in stopping.py.
+EV4_STOP_MAX_AGE_NS = 60_000_000
+
+
+class Ev4StopMotion(NamedTuple):
+  wheel_stamp: int
+  reversing: bool
+  stationary: bool
+  forward: bool = False
 
 
 def fresh_values(parser, name, address, size, now, max_age_ns=150_000_000):

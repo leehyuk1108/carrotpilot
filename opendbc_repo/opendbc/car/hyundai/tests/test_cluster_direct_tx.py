@@ -30,10 +30,37 @@ def configuration(monkeypatch):
   for module in (interface, hyundaicanfd, carstate, interfaces_module):
     monkeypatch.setattr(module, "Params", Params)
 
-  def make(candidate):
+  def make(candidate, ecan=None):
+    if ecan is not None:
+      fingerprint[0] = ecan
+      values["FingerPrints"] = repr(fingerprint)
     return interface.CarInterface.get_params(candidate, fingerprint, [], False, False, False)
 
   return values, make
+
+
+@pytest.mark.parametrize("mode", [-1, 0, 1, 2, 3, 4])
+def test_reverse_view_safety_flag_is_independent(configuration, mode):
+  values, make = configuration
+  values.update(HyundaiCameraSCC=2, CanfdHDA2=1, HyundaiCanfdClusterDirectTx=True)
+  baseline = make(CAR.KIA_K8_HEV_PE, {0x45: 24, 0x400: 8})
+  values["CanfdReverseBvmSide"] = mode
+  cp = make(CAR.KIA_K8_HEV_PE)
+  extra = HyundaiSafetyFlags.CANFD_REVERSE_BVM if mode in (1, 2, 3) else 0
+  assert cp.safetyConfigs[-1].safetyParam == baseline.safetyConfigs[-1].safetyParam | extra
+  assert cp.flags == baseline.flags
+
+
+@pytest.mark.parametrize("candidate,ecan", [
+  (CAR.KIA_K8_HEV_PE, {0x45: 24}), (CAR.KIA_K8_HEV_PE, {0x45: 24, 0x400: 32}),
+  (CAR.KIA_K8_HEV_PE, {0x45: 8, 0x400: 8}), (CAR.KIA_K8_HEV_PE, {0x40: 32, 0x45: 24, 0x400: 8}),
+  (CAR.KIA_EV6, {0x45: 24, 0x400: 8}), (CAR.HYUNDAI_SONATA, {0x45: 24, 0x400: 8}),
+])
+def test_reverse_view_ignores_other_protocols_and_excluded_cars(configuration, candidate, ecan):
+  values, make = configuration
+  values.update(HyundaiCameraSCC=2, CanfdReverseBvmSide=3)
+  cp = make(candidate, ecan)
+  assert not cp.safetyConfigs[-1].safetyParam & HyundaiSafetyFlags.CANFD_REVERSE_BVM
 
 
 @pytest.mark.parametrize("candidate", [c for c in CANFD_CAR if c in interfaces_module.get_torque_params()])

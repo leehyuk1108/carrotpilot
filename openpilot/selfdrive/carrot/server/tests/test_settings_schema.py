@@ -40,6 +40,17 @@ def params(settings):
   return settings["params"]
 
 
+def test_reverse_side_view_in_canfd_cluster_menu(settings):
+  key = "CanfdReverseBvmSide"
+  _, by_name, _ = group_index(settings)
+  categories = build_menu_categories(settings, by_name)
+  assert [s["id"] for cat in categories for group in cat["groups"] for s in group["sections"]
+          if key in s["items"]] == ["VEH_CANFD"]
+  item = by_name[key]
+  assert (item["default"], item["min"], item["max"], item["control"]) == (0, 0, 3, "segmented")
+  assert item["options"]["ko"] == ["끔", "왼쪽", "오른쪽", "조향각 연동"]
+
+
 def test_the_catalogue_is_readable_and_populated(params):
   assert len(params) > 100
   assert all(isinstance(p.get("name"), str) and p["name"] for p in params)

@@ -9,7 +9,7 @@ from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.hyundai import hyundaicanfd, hyundaican
 from opendbc.car.hyundai.carstate import CarState
 from opendbc.car.hyundai.stopping import CanfdStopping
-from opendbc.car.hyundai.reverse_bvm import ReverseBvm
+from opendbc.car.hyundai.reverse_bvm import ReverseBvm, supports_reverse_bvm
 from opendbc.car.drive_profiles import is_hyundai_canfd_enhanced
 from opendbc.car.hyundai.steering_handover import SteeringHandover
 from opendbc.car.carlog import carlog
@@ -212,7 +212,9 @@ class CarController(CarControllerBase):
     self.display_lead_lateral = hyundaicanfd.DisplayLeadLateralFilter()
     self.canfd_stopping = (CanfdStopping()
                            if CP.flags & HyundaiFlags.CANFD and CP.openpilotLongitudinalControl else None)
-    self.reverse_bvm = ReverseBvm(self.CAN.ECAN) if is_hyundai_canfd_enhanced(CP) and not CP.passive else None
+    bvm_enabled = (supports_reverse_bvm(CP) and not CP.passive and
+                   any(cfg.safetyParam & HyundaiSafetyFlags.CANFD_REVERSE_BVM for cfg in CP.safetyConfigs))
+    self.reverse_bvm = ReverseBvm(self.CAN.ECAN) if bvm_enabled else None
     self.apply_torque_last = 0
     self.car_fingerprint = CP.carFingerprint
     pedal_interceptor_params = get_pedal_interceptor_params(CP)

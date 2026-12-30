@@ -5,6 +5,8 @@ Use a new opt-in key so a retired lab setting cannot activate the display.
 import math
 
 from opendbc.car import CanData, DT_CTRL, structs
+from opendbc.car.drive_profiles import EXCLUDED_FINGERPRINTS
+from opendbc.car.hyundai.values import HyundaiExtFlags, HyundaiFlags
 
 SVM_STATUS = 0x400
 IDLE = bytes(8)
@@ -17,6 +19,17 @@ STEERING_MODE = 3
 FIRST_VIEW_DEG = 12.0
 SWITCH_VIEW_DEG = 18.0
 STEERING_CONFIRM_NS = 150_000_000
+
+
+def supports_reverse_bvm(cp) -> bool:
+  # Use the DBC flags directly. This display has no dependency on a radar or drive profile.
+  return (cp.brand == "hyundai" and cp.carFingerprint not in EXCLUDED_FINGERPRINTS
+          and bool(cp.flags & HyundaiFlags.CANFD) and bool(cp.extFlags & HyundaiExtFlags.CANFD_GEARS_69))
+
+
+def compatible(bus: int, messages: dict[int, int]) -> bool:
+  # Panda independently confirms R on the same E-CAN gear layout.
+  return bus % 4 == 0 and messages.get(0x45) == 24 and messages.get(SVM_STATUS) == 8
 
 
 class ReverseBvm:

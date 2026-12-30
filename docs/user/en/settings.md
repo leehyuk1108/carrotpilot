@@ -660,7 +660,7 @@ These settings describe the car, harness, and device hardware configuration. Do 
 | Driver Monitor | Driver Monitor | `DriverMonitoringEnabled`, `DriverMonitoringMode`, `GmClusterTakeSteering`, `SimulationIgnorePhoneDM` | Monitoring criteria, the GM cluster steering alert, and ignoring phone-only detection (test). `DriverMonitoringEnabled` shows up in search only |
 | Hyundai·Kia | Car Type & Wiring | `HyundaiCameraSCC`, `CanfdHDA2`, `IsLdwsCar`, `NaviLimitDisplay` | SCC connection, HDA2 cars, LDWS-only cars, and the green cluster AUTO display |
 |  | Steering Wheel | `MaxAngleFrames`, `HapticFeedbackWhenSpeedCamera` | The wait before briefly dropping a held large steering angle to avoid an EPS fault, and speed-event haptics (currently never sent) |
-|  | Cluster (CAN-FD) | `HDPuse`, `HyundaiCanfdClusterDirectTx`, `CanfdDebug`, `CcncClusterDisplay`, `CcncTrafficBackground` | HDP, cluster direct send, CAN FD diagnostics, and the CCNC cluster's stock-style display and traffic-light background |
+|  | Cluster (CAN-FD) | `HDPuse`, `HyundaiCanfdClusterDirectTx`, `CanfdReverseBvmSide`, `CanfdDebug`, `CcncClusterDisplay`, `CcncTrafficBackground` | HDP, cluster direct send, reverse side view, CAN FD diagnostics, and the CCNC cluster's stock-style display and traffic-light background |
 
 > [!CAUTION]
 > Incorrect `HyundaiCameraSCC`, `CanfdHDA2`, `EnableRadarTracks`, or `SpeedFromPCM` values can change vehicle identification, SCC, radar, or longitudinal behavior. Confirm the vehicle, model year, HDA generation, harness location, and whether stock ACC is retained.
@@ -678,6 +678,11 @@ Regardless of gear or speed, including at standstill, three distinct physical CA
 See [Radar tracks and corner radar](radar.md) before changing radar modes.
 
 **Cluster CAN Direct Send** (`HyundaiCanfdClusterDirectTx`) compares the original direct-send method on Hyundai/Kia/Genesis CAN-FD CameraSCC vehicles with intermittent cluster warnings. It defaults to OFF for every vehicle; enable it manually on an affected vehicle. Reboot the device after changing it. Updated Panda firmware supporting this setting is required. Resolution of vehicle warnings has not been validated.
+
+- **Cluster side view in reverse** (`CanfdReverseBvmSide`) requires a compatible factory Blind-Spot View Monitor on a Hyundai, Kia or Genesis CAN-FD vehicle. Reboot the comma while parked after first enabling.
+  - 0 is off (default), 1 selects the left camera and 2 selects the right camera. Requests stop outside R.
+  - In mode 3, turn the wheel at least 12° for 0.15 s to select a side. Centering the wheel keeps that view. Turn at least 18° the other way for 0.15 s to switch.
+  - Factory views take priority. Missing camera or gear signals prevent requests.
 
 With `HyundaiCameraSCC=0` and no camera-SCC configuration already applied to the vehicle, receiving `SCC_CONTROL` (CAN-FD) or `SCC12` (classic CAN) on the camera bus during the current onroad session adds **Enable CameraSCC** to the CAN error alert. This is bus2, or the corresponding camera bus with multiple Pandas. The hint uses reception history and does not establish the cause of every CAN error. It never changes the setting automatically; existing disengagement and engagement blocking remain active. Select the mode appropriate for the vehicle and wiring while stopped, then verify it in the next onroad session.
 

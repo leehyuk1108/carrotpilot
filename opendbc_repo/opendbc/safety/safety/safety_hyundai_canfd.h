@@ -2,6 +2,7 @@
 
 #include "safety_declarations.h"
 #include "safety_hyundai_common.h"
+#include "hyundai_reverse_bvm.h"
 
 const TorqueSteeringLimits HYUNDAI_CANFD_STEERING_LIMITS = {
   .max_steer = 512, //270,
@@ -426,7 +427,7 @@ typedef struct {
   uint32_t push_us;
   uint32_t stock_us;
 } HyundaiSpasPiggyback;
-static CanMsg hyundai_kick_tx_list[128];
+static CanMsg hyundai_optional_tx_list[128];
 static HyundaiSpasPiggyback hyundai_spas_pb[2];  // 0x165, 0x16A
 #define HYUNDAI_SPAS_PB_STOCK_US 100000U  // stock stream counts as present this long after its last frame
 #define HYUNDAI_SPAS_PB_HOLD_US 50000U    // a held frame older than this is dropped, not sent
@@ -621,6 +622,10 @@ static void hyundai_canfd_rx_hook(const CANPacket_t *to_push) {
   int bus = GET_BUS(to_push);
   int addr = GET_ADDR(to_push);
 
+  if (hyundai_bvm.enabled && (bus == 0) && ((addr == 0x45) || (addr == 0x400))) {
+    hyundai_bvm_rx(to_push, microsecond_timer_get());
+  }
+
   int pt_bus = hyundai_canfd_hda2 ? 1 : 0;
   const int scc_bus = hyundai_camera_scc ? 2 : pt_bus;
 
@@ -724,6 +729,10 @@ static bool hyundai_canfd_tx_hook(const CANPacket_t *to_send_const) {
   bool tx = true;
   int addr = GET_ADDR(to_send);
   bool violation = false;
+
+  if ((addr == 0x400) && !hyundai_bvm_tx(to_send, microsecond_timer_get())) {
+    return false;
+  }
 
   // Retired host SPAS/parked-stalk output has no TX admission.
   if (addr == 0x3C1) { return false; }
@@ -848,6 +857,11 @@ static bool hyundai_canfd_tx_hook(const CANPacket_t *to_send_const) {
   // must not enter a FIFO and be emitted later through stock forwarding.
   const bool accepted = tx && !relay_malfunction &&
                         tx_msg_safety_check(to_send, current_safety_config.tx_msgs, current_safety_config.tx_msgs_len);
+  if (accepted && (addr == 0x400)) {
+    hyundai_bvm.pending = false;
+    hyundai_bvm.sent = true;
+    hyundai_bvm.sent_us = microsecond_timer_get();
+  }
   if (accepted && hyundai_canfd_buffered_fwd) {
     CanfdBufferedFwd* bfwd = canfd_bfwd_find(addr, GET_BUS(to_send));
     if (bfwd != NULL) {
@@ -1036,6 +1050,7 @@ static safety_config hyundai_canfd_init(uint16_t param) {
   }
 
   hyundai_common_init(param);
+  hyundai_bvm = (HyundaiReverseBvm){.enabled = GET_FLAG(param, HYUNDAI_PARAM_CANFD_REVERSE_BVM)};
   // Bit4096 is retired and stays reserved: old/mixed configs cannot enable Kick.
   hyundai_canfd_kick = GET_FLAG(param, HYUNDAI_PARAM_CANFD_BLINKER_KICK) && hyundai_camera_scc && !GET_FLAG(param, 4096);
 
@@ -1131,17 +1146,23 @@ static safety_config hyundai_canfd_init(uint16_t param) {
     }
   }
 
-  // Kick: APRK on ECAN0/ACAN1 and SPAS on ECAN0.
-  if (hyundai_canfd_kick && (ret.tx_msgs_len + 4 <= 128)) {
+  // Independent opt-ins. No changes to the base TX list.
+  int extra = (hyundai_canfd_kick ? 4 : 0) + (hyundai_bvm.enabled ? 1 : 0);
+  if ((extra > 0) && (ret.tx_msgs_len + extra <= 128)) {
     int count = ret.tx_msgs_len;
     for (int i = 0; i < count; i++) {
-      hyundai_kick_tx_list[i] = ret.tx_msgs[i];
+      hyundai_optional_tx_list[i] = ret.tx_msgs[i];
     }
-    hyundai_kick_tx_list[count++] = (CanMsg){0x7B1, 0, 8};
-    hyundai_kick_tx_list[count++] = (CanMsg){0x7B1, 1, 8};
-    hyundai_kick_tx_list[count++] = (CanMsg){0x165, 0, 24};
-    hyundai_kick_tx_list[count++] = (CanMsg){0x16A, 0, 32};
-    ret.tx_msgs = hyundai_kick_tx_list;
+    if (hyundai_canfd_kick) {
+      hyundai_optional_tx_list[count++] = (CanMsg){0x7B1, 0, 8};
+      hyundai_optional_tx_list[count++] = (CanMsg){0x7B1, 1, 8};
+      hyundai_optional_tx_list[count++] = (CanMsg){0x165, 0, 24};
+      hyundai_optional_tx_list[count++] = (CanMsg){0x16A, 0, 32};
+    }
+    if (hyundai_bvm.enabled) {
+      hyundai_optional_tx_list[count++] = (CanMsg){0x400, 0, 8};
+    }
+    ret.tx_msgs = hyundai_optional_tx_list;
     ret.tx_msgs_len = count;
   }
   return ret;

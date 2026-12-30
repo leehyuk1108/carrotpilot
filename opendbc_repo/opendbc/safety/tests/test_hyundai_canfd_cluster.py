@@ -42,6 +42,8 @@ def native(tmp_path_factory):
 def load_native(output):
   lib = ctypes.CDLL(str(output))
   lib.alt2_test_init.argtypes = [ctypes.c_int]
+  lib.cluster_test_receive.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.POINTER(ctypes.c_uint8), ctypes.c_uint32]
+  lib.cluster_test_receive.restype = None
   lib.cluster_test_packet.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.POINTER(ctypes.c_uint8),
                                     ctypes.c_uint32, ctypes.c_bool, ctypes.c_bool, ctypes.c_bool]
   lib.cluster_test_packet.restype = ctypes.c_int
@@ -65,6 +67,75 @@ class Hooks:
 
   def rx(self, address, data, now=2000, **kwargs):
     return self.packet(address, data, now, **kwargs)
+
+  def receive(self, address, data, now, bus=0):
+    self.lib.cluster_test_receive(address, bus, len(data), (ctypes.c_uint8 * len(data)).from_buffer_copy(data), now)
+
+
+BVM_FLAG = 1024
+BVM_LEFT = bytes.fromhex("0000000003000000")
+BVM_RIGHT = bytes.fromhex("0000000006000000")
+
+
+def reverse_window(h, gear=7, idle=bytes(8), bus=0, t=0):
+  for i in range(21):
+    now = t + 10000 * i
+    h.receive(0x45, bytes(5) + bytes([gear << 4]) + bytes(18), now, bus)
+    if i in (0, 20):
+      h.receive(0x400, idle, now, bus)
+
+
+@pytest.mark.parametrize("param", [158, 34974])
+def test_bvm_needs_own_opt_in_and_one_idle_per_view(native, param):
+  h = Hooks(native, param)
+  reverse_window(h)
+  assert h.tx(0x400, BVM_LEFT, 201000) == 0
+  h = Hooks(native, param | BVM_FLAG)
+  reverse_window(h)
+  assert h.tx(0x400, BVM_LEFT, 201000) == 1
+  assert h.tx(0x400, BVM_RIGHT, 202000) == 0
+  reverse_window(h, t=400000)
+  assert h.tx(0x400, BVM_RIGHT, 601000) == 1
+  assert h.rx(0x400, BVM_RIGHT, 602000, bus=0) == Hooks(native, param).rx(0x400, BVM_RIGHT, 602000, bus=0)
+
+
+@pytest.mark.parametrize("gear", [0, 4, 5, 6])
+def test_bvm_never_outside_reverse(native, gear):
+  h = Hooks(native, 34974 | BVM_FLAG)
+  reverse_window(h, gear=gear)
+  assert not h.tx(0x400, BVM_LEFT, 201000)
+  reverse_window(h, t=400000)
+  h.receive(0x45, bytes(5) + bytes([gear << 4]) + bytes(18), 601000)
+  assert not h.tx(0x400, BVM_RIGHT, 602000)
+
+
+@pytest.mark.parametrize("invalid", ["stale", "wrong_bus", "bad_gear", "active_view", "malformed", "extended", "relay", "restart"])
+def test_bvm_cancels_invalid_windows(native, invalid):
+  h = Hooks(native, 34974 | BVM_FLAG)
+  reverse_window(h, bus=int(invalid == "wrong_bus"))
+  if invalid == "active_view":
+    h.receive(0x400, BVM_LEFT, 201000)
+  if invalid == "malformed":
+    h.receive(0x400, bytes(16), 201000)
+  if invalid == "bad_gear":
+    h.receive(0x45, bytes(8), 201000)
+  if invalid == "restart":
+    h = Hooks(native, 34974 | BVM_FLAG)
+  assert not h.tx(0x400, BVM_RIGHT, 260000 if invalid == "stale" else 202000,
+                  extended=invalid == "extended", relay=invalid == "relay")
+
+
+def test_bvm_restricts_every_payload_bit_and_bus(native):
+  h = Hooks(native, 34974 | BVM_FLAG)
+  reverse_window(h)
+  for bit in range(64):
+    data = bytearray(BVM_LEFT)
+    data[bit // 8] ^= 1 << (bit % 8)
+    assert not h.tx(0x400, data, 201000)
+  for bus in (1, 2):
+    assert not h.tx(0x400, BVM_RIGHT, 202000, bus=bus)
+  assert not h.tx(0x400, BVM_RIGHT + bytes(4), 202000)
+  assert h.tx(0x400, BVM_RIGHT, 203000) == 1
 
 
 @pytest.fixture
