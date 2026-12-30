@@ -130,7 +130,27 @@ def test_a_foot_that_wavers_on_the_floor_keeps_it_armed(hz):
   car = Drive(hz).to(1.0, brake=True).to(1.6, gas=0.97, brake=True).to(6.0, gas=waver, brake=True)
   assert car.phases == [SP.OFF, SP.READY]
   assert car.to(8.0, speed=steady(4.0, 6.0), gas=0.89).phases == [SP.OFF, SP.READY, SP.RUN]
+  assert Drive(hz).armed().to(6.0, gas=0.7, brake=True).timer.phase == SP.READY
   assert Drive(hz).armed().to(4.0, gas=0.3, brake=True).timer.phase == SP.OFF, "a light foot does not"
+
+
+@pytest.mark.parametrize("hz", (5, 20, 100))
+@pytest.mark.parametrize("told", (False, True))
+def test_a_car_that_tells_its_pedal_late_is_not_one_that_never_does(hz, told):
+  """Found in review: an Avante's pedal is down a moment before it says how far, and then 80% was enough to arm it."""
+  timer = SP.LaunchTimer()
+  for i in range(8 * hz):
+    t = i / hz
+    if told and t < 0.5:
+      timer.update(HudLaunchInput(t, 0.0, True, True, False, 0.2, car="AVANTE"), "D", t)
+      continue
+    unsaid = 1.0 <= t < 1.0 + (1.0 if told else 1.0 / hz)   # one reading, or a second once it has told
+    timer.update(HudLaunchInput(t, 0.0, True, t >= 1.0, True, None if unsaid else 0.8 if t >= 1.0 else 0.0, car="AVANTE"), "D", t)
+    assert timer.phase == SP.OFF, t
+  timer.update(HudLaunchInput(8.0, 0.0, True, False, True, 0.0, car="COROLLA"), "D", 8.0)
+  for i in range(1, hz):
+    timer.update(HudLaunchInput(8.0 + i / hz, 0.0, True, True, True, None, car="COROLLA"), "D", 8.0 + i / hz)
+  assert timer.phase == SP.READY, "another car, which never tells"
 
 
 @pytest.mark.parametrize("hz", (5, 20, 100))

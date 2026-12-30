@@ -282,7 +282,10 @@ class LaunchTimer:
     self._prev: HudLaunchInput | None = None
     self._seen = -1e9               # when a new reading last came, on this screen's clock
     self._stood = -1e9
+    self._car = ""
+    self._tells = False             # this car has said how far its pedal is down
     self._both: float | None = None
+    self._deep = False              # that began with the accelerator on the floor
     self._ready = -1e9
     self._start: float | None = None      # of a run, shown or not yet
     self._start_here = 0.0                # the same moment on this screen's clock
@@ -333,7 +336,7 @@ class LaunchTimer:
   def _clear(self) -> None:
     self.phase = OFF
     self._both = self._start = self._prev = self._eased = self._pressed = None
-    self._off = self._fresh = False
+    self._off = self._fresh = self._deep = False
     self._stood = self._doubt = -1e9   # by a clock that may have changed
     self._pulls.clear()
     self._recent.clear()
@@ -347,6 +350,11 @@ class LaunchTimer:
     if goals is not self._goals:    # the units were changed: what was timed is not to these goals
       self._goals = goals
       self._clear()
+    if reading is not None:         # an Avante's pedal is down a moment before it says how far: that is not a car that never does
+      self._tells = bool(reading.gas) or (self._tells and reading.car == self._car)
+      self._car = reading.car
+      if reading.gas is None and self._tells:
+        reading = replace(reading, gas=0.0)
     if gear in ("P", "R", "N") or (reading is not None and reading.engaged):
       self._clear()
       return
@@ -375,8 +383,9 @@ class LaunchTimer:
   def _step(self, prev: HudLaunchInput, at: HudLaunchInput, gear: str, now: float) -> None:
     moment = (prev.t_s + at.t_s) * 0.5          # of a pedal that changed between the two
     since, until = max(moment, at.t_s - EDGE_S), min(moment, prev.t_s + EDGE_S)   # for how long it was held
-    deep = HARD_GAS if self._both is None and self.phase != READY else ARMED_GAS
-    both = at.gas_on and at.brake_on and at.standing and gear == "D" and (at.gas is None or at.gas > deep)
+    both = at.gas_on and at.brake_on and at.standing and gear == "D"
+    self._deep = both and at.gas is not None and (at.gas > HARD_GAS or (self._deep and at.gas >= ARMED_GAS))
+    both = both and (at.gas is None or self._deep)
     if both and self._both is None:
       self._both = since
     if self._both is not None and (at.t_s if both else until) - self._both >= READY_HOLD_S:
