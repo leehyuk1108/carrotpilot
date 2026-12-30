@@ -186,7 +186,7 @@ def test_a_line_that_is_no_longer_as_it_is_told_is_not_told_to_be_seen(core, why
   elif why == 'another line':                     # a lane has begun beside us
     marks.lines[2].blank = 2
   elif why == 'blue from afar':
-    marks.road.sides.of(1)[0] = -9., -9., -9., 0., -9.
+    marks.road.sides.tint[7] = .08
   else:
     marks.lines[2].color[:] = (.4, 0.) if why == 'yellow' else (0., .4)
   tidy = marks.tidy
@@ -210,6 +210,8 @@ def test_nobody_goes_by_the_number_of_lanes_beside_a_line_that_may_be_yellow(cor
   assert marks.message()['laneCount'] == 0
   marks.tidy.gilt = {0}                           # on that side there are none
   assert marks.message()['laneCount'] == sides.told[1] + 1
+  sides.dim = True                                # the model does not see our lines
+  assert marks.message()['laneCount'] == 0
 
 
 def test_a_line_whose_paint_is_gone_is_soon_no_longer_told(core):

@@ -196,7 +196,8 @@ class Sides:
     self.fence = [TOP, TOP]                       # which line has posts beside it, on each side
     self.cover = np.full(2 * (TOP + 1), .5)       # how much of each line is painted
     self.still = [0., 0.]                         # m since there was any line to see on that side
-    self.tint = [None, None]                      # of our own lines, from afar
+    self.tint = np.full(2 * (TOP + 1), np.nan)    # U less V of each line, from afar
+    self.dim = False                              # the model does not see our own lines
 
   def of(self, side, what=None):
     """the lines on that side, ours first"""
@@ -207,10 +208,10 @@ class Sides:
     """we are n lanes further to the left"""
     k = np.arange(len(self.lines)) - n
     there = (k >= 0) & (k < len(k))
-    lines, last, cover = np.zeros_like(self.lines), np.zeros_like(self.last), np.full(len(k), .5)
-    lines[there], last[there], cover[there] = self.lines[k[there]], self.last[k[there]], self.cover[k[there]]
-    self.cover = cover
-    self.lines, self.last, self.edge, self.scores, self.fence, self.tint = lines, last, [None, None], [None, None], [TOP, TOP], [None, None]
+    lines, last, cover, tint = np.zeros_like(self.lines), np.zeros_like(self.last), np.full(len(k), .5), np.full(len(k), np.nan)
+    lines[there], last[there], cover[there], tint[there] = self.lines[k[there]], self.last[k[there]], self.cover[k[there]], self.tint[k[there]]
+    self.cover, self.tint = cover, tint
+    self.lines, self.last, self.edge, self.scores, self.fence = lines, last, [None, None], [None, None], [TOP, TOP]
     self.told = [None if v is None or not 0 <= v + by < TOP else v + by for v, by in zip(self.told, (-n, n), strict=True)]
     self.sure = [sure and v is not None for sure, v in zip(self.sure, self.told, strict=True)]
 
@@ -220,33 +221,39 @@ class Sides:
     self.lines *= AGAIN
     self.last *= STILL
     self.lines[TOP:TOP + 2] = .5 * ours
+    self.tint[:TOP] = self.tint[TOP + 2:] = np.nan
     self.told, self.sure, self.edge, self.scores, self.fence = [None, None], [False, False], [None, None], [None, None], [TOP, TOP]
 
   def passed(self, side, n):
     """a lane has begun or ended beside us: there are n now, unless what is beside us now is another matter"""
     was, scores = self.told[side], self.scores[side]
+    self.sure[side] &= n == was
     if was is not None and scores is not None and n < TOP and scores[n] - scores[was] > -DOUBT:
-      self.sure[side] &= n == was
       self.told[side] = n
       self.of(side)[min(n, was):] *= .2
+      self.of(side, self.tint)[min(n, was):] = np.nan
 
   def pale(self, side):
     """our own line there is white from afar"""
-    return self.tint[side] is not None and self.tint[side] > PALER
+    return bool(self.tint[TOP + side] > PALER)
+
+  def tinged(self, side):
+    """our own line there is yellow or blue from afar. That is told at once, line() waits until it is certain"""
+    return bool(abs(self.tint[TOP + side]) > -PALER)
 
   def goes(self, way):
     """so many m farther, whether there is anything to see or not"""
     for side in (0, 1):
       self.still[side] += way
       if self.still[side] > BLIND:
-        self.of(side)[:], self.of(side, self.last)[:], self.of(side, self.cover)[:] = 0., 0., .5
+        self.of(side)[:], self.of(side, self.last)[:], self.of(side, self.cover)[:], self.of(side, self.tint)[:] = 0., 0., .5, np.nan
         self.told[side], self.sure[side], self.edge[side], self.scores[side], self.fence[side], self.still[side] = None, False, None, None, TOP, 0.
 
   def look(self, marks, x, lines, probs, edges, stds):
     """marks: what has the picture, the map and the way"""
     tidy = marks.tidy
-    way = min(abs(tidy.driven), 10.)
-    if way < .3 or tidy.lost or max(probs[1:3]) < .3:
+    way, self.dim = min(abs(tidy.driven), 10.), bool(tidy.lost or max(probs[1:3]) < .3)
+    if way < .3 or self.dim:
       return
     paint, seen = (v.reshape(PLACES[0].shape) for v in np.moveaxis(tidy.ground(marks, PLACES[0][:, :1], PLACES[1]), -1, 0)[[0, 3]])
     found = streaks(paint, seen > .5)
@@ -267,9 +274,10 @@ class Sides:
     for (side, _), chain in zip(SIDES, chains, strict=True):
       if blind[side]:
         continue
-      self.still[side], own = 0., chain[0][1]
-      if own and own.hue is not None:
-        self.tint[side] = own.hue if self.tint[side] is None else self.tint[side] + .25 * (own.hue - self.tint[side])
+      self.still[side], tint = 0., self.of(side, self.tint)
+      for n, (_, streak) in enumerate(chain):
+        if streak and streak.kind and streak.hue is not None:
+          tint[n] = streak.hue if np.isnan(tint[n]) else tint[n] + .25 * (streak.hue - tint[n])
       like = np.array([alike(streak) for _, streak in chain])
       self.of(side)[:] += weight * np.maximum(like - like.max(1, keepdims=True), UNLIKE)
       for n, (_, streak) in enumerate(chain):
@@ -298,8 +306,8 @@ class Sides:
   def doubtful(self, side, yellow):
     """whether nobody is to go by the number there. Beyond a yellow line are mostly those who come towards us, and nobody drives through posts.
     yellow: how yellow our line is from close by"""
-    look = self.line(side)
-    return bool(self.told[side]) and (yellow > TINGED or look is not None and look[1] == 'yellow' or self.told[side] > self.fence[side])
+    n = self.told[side] or 0
+    return bool(n and (yellow > TINGED or (self.of(side, self.tint)[:n] < PALER).any() or n > self.fence[side]))
 
   def count(self, side, chain, wide, ours):
     lines = self.of(side).copy()

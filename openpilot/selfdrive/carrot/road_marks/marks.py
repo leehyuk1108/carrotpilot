@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 
 from openpilot.selfdrive.carrot.road_marks import calm, colors, dashes, posts, road, tidy
-from openpilot.selfdrive.carrot.road_marks.beside import TINGED
+from openpilot.selfdrive.carrot.road_marks.beside import LOOKS, TINGED
 from openpilot.selfdrive.carrot.road_marks.shapes import CELL as FINE, COLS, ROWS, Finder
 
 CELL, X0, X1, SIDE = .1, 7., 43., 10.
@@ -329,8 +329,10 @@ class RoadMarks:
       line.age += 1
       f = max(.06, 1 / line.age)
       full = float(on[near_].mean())
-      if full > .1 or line.dashes.sure(self.gone):
+      if full > .1:
         line.near = self.gone
+      elif line.dashes.sure(self.gone):           # too faint for that, but a stroke now and then at even steps
+        line.near = max(line.near, line.dashes.looks[-1])
       line.full = full if line.full is None else line.full + f * (full - line.full)
       line.waits += 1
     self.lines = found
@@ -935,13 +937,13 @@ class RoadMarks:
 
   def doubted(self, k):
     """whether our own line (0: the left one) may be another one than the white one that it is told to be"""
-    line, far = self.lines[1 + k], self.road.sides.line(k)
-    return bool(line.blank or line.color.max() > TINGED or abs(self.gone - line.near) > UNSEEN or far and far[1] != 'white')
+    line, sides = self.lines[1 + k], self.road.sides
+    return bool(line.blank or line.color.max() > TINGED or abs(self.gone - line.near) > UNSEEN or sides.tinged(k) or (sides.line(k) or LOOKS[0])[1] != 'white')
 
   def counted(self):
     """whether the number of lanes is good enough to go by, not only to be drawn"""
     sides = self.road.sides
-    return not any(sides.told[n] and (self.lines[1 + n].blank or n in self.tidy.gilt) or sides.doubtful(n, self.lines[1 + n].color[0]) for n in (0, 1))
+    return not sides.dim and not any(sides.told[n] and (self.lines[1 + n].blank or n in self.tidy.gilt) or sides.doubtful(n, self.lines[1 + n].color[0]) for n in (0, 1))
 
   def sure(self, line, style):
     """whether it is what it looks like. In the dark pieces of a solid line show between snow and slush, and streaks side by side"""

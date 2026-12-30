@@ -151,6 +151,24 @@ def test_it_need_not_be_very_yellow_nor_be_seen_in_the_map(much):
   assert not sides.doubtful(0, 0.) and sides.doubtful(0, much) and not sides.doubtful(1, much)     # there is no lane beyond the right one
 
 
+def test_a_line_that_turns_yellow_or_blue_from_afar_is_doubted_at_once():
+  """The count still takes it for a white one: between lanes they are."""
+  for lines, tint in ((['yellow dashes', 'dashed', 'solid'], -.085), (['blue', 'dashed', 'solid'], .12)):
+    sides = look(Sides(), ['dashed', 'dashed', 'solid'], ['solid'])
+    assert not sides.tinged(0) and not sides.doubtful(0, 0.)
+    look(sides, lines, ['solid'], looks=4)
+    assert sides.told == [2, 0] and sides.tinged(0) and not sides.tinged(1)
+    assert sides.doubtful(0, 0.) == (tint < 0)      # beyond the line of a bus lane they still go our way
+
+
+def test_nobody_goes_by_the_number_beyond_the_next_line_when_that_is_yellow():
+  sides = look(Sides(), ['dashed', 'yellow dashes', 'solid'], ['solid'], looks=20)
+  assert sides.told == [2, 0] and sides.doubtful(0, 0.) and not sides.tinged(0)
+  sides.changed(-1)                               # we go over to the right: they are all one lane farther
+  assert sides.told[0] == 3 and sides.doubtful(0, 0.)
+  assert not look(Sides(), ['dashed', 'yellow'], ['solid']).doubtful(0, 0.)      # the last one may be yellow
+
+
 def test_a_white_line_in_the_low_sun_is_white_from_afar():
   assert look(Sides(), ['dashed', 'yellow'], ['solid']).pale(0) and not look(Sides(), ['yellow'], ['solid']).pale(0)
   assert not look(Sides(), ['yellow dashes', 'dashed', 'solid'], ['solid']).pale(0) and not Sides().pale(0)

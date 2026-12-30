@@ -498,6 +498,8 @@ class Tidy:
       if new is not was:
         self.exchange(n, was, new)
       self.goes[n] = new
+      if new and known is None and new.middle < 0 and new.a < min(new.b, 2):      # our own line may be another one there already
+        marks.lines[(1 - new.a, 2 + new.a)[n]].blank = 2
       if new and known is not None and new.middle < 0 and not new.passed:
         new.passed = True
         road.sides.passed(n, new.b)
@@ -506,7 +508,7 @@ class Tidy:
           marks.lines[k].blank = 2
           marks.lines[k].shown.pop('color', None)
           if new.a == 0:
-            road.sides.tint[n] = None
+            road.sides.of(n, road.sides.tint)[0] = np.nan
           road.forget(k)
 
   def exchange(self, n, was, new):
