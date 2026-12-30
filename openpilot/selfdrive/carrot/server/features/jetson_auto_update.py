@@ -11,7 +11,7 @@ import json
 import os
 import time
 
-from openpilot.common import jetson_nap
+from openpilot.common import jetson_nap, restart_record
 from openpilot.common.repo_update import RepoBusyError, repo_lock
 
 from openpilot.selfdrive.carrot.server.config import CARROT_STATE_DIR
@@ -19,7 +19,8 @@ from .jetson_setup import AUTO_KEY, LOCK_KEY, HelperError, commit, helper, job, 
 
 PATH = os.path.join(CARROT_STATE_DIR, 'jetson_auto_update.json')
 CHECK, WATCH = 5., 1.  # s between two steps, and between two looks at the car: P, D and P again is a new stop
-# s that the car stands before anything begins. SILENT: in P, with a Jetson that did not answer while the ignition was off.
+# s that the car stands before anything begins. SILENT: in P, with a Jetson that did not answer while the ignition was off, or a
+# comma that goes off with it and never sees that time.
 SETTLED, SILENT = {'off': 30., 'parked': 600.}, 60.
 TRIES, KEEP = 3, 10  # installations for each version, over all restarts, and the versions that this is known for
 AGAIN = 900.  # s after one that failed. The Jetson takes up to 6 minutes to be back on its old programs.
@@ -42,6 +43,24 @@ def running_version():
   return value.decode() if isinstance(value, bytes) else value
 
 
+def power_was_cut():
+  """Whether the comma lost its power last time, as every time in a car where it has power from the ignition alone."""
+  from openpilot.common.params import Params
+  try:
+    last = Params().get('LastRestart')
+    # Nobody said why it went off, but the power chip was asked, and it did more than start again.
+    return last['cause'] == 'power_loss' or last['cause'] == 'unexpected' and "'warm'" not in last['powerOn']
+  except Exception:
+    return False
+
+
+def this_boot():
+  try:
+    return restart_record.boot_id()
+  except OSError:
+    return None
+
+
 def load(path=PATH):
   try:
     with open(path, encoding='utf-8') as file:
@@ -56,10 +75,12 @@ class AutoUpdate:
   more to do for the version."""
 
   def __init__(self, lock, path=PATH, clock=time.monotonic, car=car, commit=commit, running=running_version, paired=paired, job=job, helper=helper,
-               rouse=jetson_nap.rouse, repo=repo_lock):
-    self.lock, self.path, self.clock, self.repo = lock, path, clock, repo
+               rouse=jetson_nap.rouse, repo=repo_lock, cut=power_was_cut, boot=this_boot):
+    self.lock, self.path, self.clock, self.repo, self.cut = lock, path, clock, repo, cut
     self.car, self.commit, self.running, self.paired, self.job, self.helper, self.rouse = car, commit, running, paired, job, helper, rouse
     self.state = load(path)
+    if self.state.get('boot') != (started := boot()):  # Another stop, whatever the car did when the comma went off.
+      self.state.update(boot=started, at=None, looks=0, mute=0)
     self.place, self.since, self.ours = None, clock(), False
     self.look = self.rest = 0.  # look: when the next one is due. rest: after a failure, wherever the car is.
 
@@ -97,11 +118,11 @@ class AutoUpdate:
     if self.running() != head:
       return 'restart'
     silent = self.state.get('silent')
-    if silent and self.place != 'parked':
+    if silent and self.place != 'parked' or self.place is None and self.cut():
       return 'park'
     if self.looks() >= LOOKS:
       return None
-    return 'soon' if silent or self.place == 'off' else 'stop'
+    return 'soon' if silent or self.place == 'parked' and self.cut() or self.place == 'off' else 'stop'
 
   def settled(self):
     now, place, at = self.clock(), self.car(), self.state.get('at')
@@ -113,7 +134,8 @@ class AutoUpdate:
         self.save(**value)
       else:
         self.state.update(value)
-    return place is not None and now - self.since >= (SILENT if place == 'parked' and self.state.get('silent') else SETTLED[place])
+    waited = now - self.since
+    return place is not None and (waited >= SETTLED[place] or place == 'parked' and waited >= SILENT and bool(self.state.get('silent') or self.cut()))
 
   def failed(self, code, begun=False):
     """begun: the installation, which was counted then. A comma that goes off in the middle never gets here."""
@@ -151,7 +173,7 @@ class AutoUpdate:
       return
     if self.state.get('commit') != head:
       tries = dict(list(self.state.get('tries', {}).items())[-KEEP:])  # One that failed here before may come back.
-      self.state = {'at': self.state.get('at')}
+      self.state = {name: self.state.get(name) for name in ('at', 'boot')}
       self.save(commit=head, tries=tries, looks=0, mute=0)
       self.look = self.rest = 0.
     if settled and self.looks() < LOOKS and self.clock() >= max(self.look, self.rest):

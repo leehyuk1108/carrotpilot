@@ -23,13 +23,13 @@ class World:
     self.path = str(tmp_path / 'state' / 'auto.json')
     self.now, self.place, self.head, self.manager, self.paired = 1000., None, NEW, NEW, True
     self.needed, self.blockers, self.refuse, self.start_refuse, self.job, self.disk = True, [], None, None, None, None
-    self.calls, self.woken, self.busy, self.during = [], 0, False, None
+    self.calls, self.woken, self.busy, self.during, self.cut, self.started = [], 0, False, None, False, 'one'
     self.boot()
 
   def boot(self):
     self.auto = auto.AutoUpdate(asyncio.Lock(), self.path, lambda: self.now, lambda: self.place, lambda: self.head, lambda: self.manager,
                                 lambda: self.paired, lambda tool: self.job if tool == 'update' else self.disk,
-                                self.helper, self.rouse, self.repo)
+                                self.helper, self.rouse, self.repo, lambda: self.cut, lambda: self.started)
 
   def rouse(self):
     self.woken += 1
@@ -95,7 +95,8 @@ def test_it_is_installed_once_when_the_car_is_off_and_never_while_driving(world)
   assert world.calls == ['check', 'auto']  # It runs.
   world.end()
   world.run(5000)
-  assert world.calls == ['check', 'auto', 'check'] and world.auto.state == {'commit': NEW, 'tries': {}, 'result': 'current', 'looks': 0, 'mute': 0, 'at': 'off'}
+  assert world.calls == ['check', 'auto', 'check']
+  assert world.auto.state == {'commit': NEW, 'tries': {}, 'result': 'current', 'looks': 0, 'mute': 0, 'at': 'off', 'boot': 'one'}
   assert world.auto.plan() is None
   world.boot()
   world.run(5000)
@@ -149,10 +150,53 @@ def test_the_others_are_not_updated_during_a_short_stop_in_p(world):
   assert world.calls == ['check', 'auto']
 
 
-def test_a_car_whose_comma_goes_off_with_the_ignition_gets_it_in_a_long_stop(world):
+def test_a_car_whose_comma_goes_off_with_the_ignition_gets_it_in_p_too(world):
+  world.place = 'parked'
+  world.run(300)  # The comma has just restarted with the new version, and nothing is known yet.
+  assert world.calls == [] and world.auto.plan() == 'stop'
+  world.boot()
+  world.cut, world.place = True, None
+  world.run(100)
+  assert world.calls == [] and world.auto.plan() == 'park'
+  world.place = 'parked'
+  world.run(55)
+  assert world.calls == [] and world.auto.plan() == 'soon'
+  world.run(20)
+  assert world.calls == ['check', 'auto']
+
+
+def test_the_looks_begin_anew_with_the_next_start_of_the_comma(world):
+  """Codex review 2026-12-30: no answer for a long time in P, the power goes, and the car stands in P again right after the start."""
+  world.place, world.refuse = 'parked', 'connection'
+  world.run(1500)
+  assert world.calls == ['check'] * auto.LOOKS and world.auto.plan() is None
+  world.boot()
+  assert world.auto.plan() is None, "only the server has restarted"
+  world.started, world.cut, world.refuse = 'two', True, None
+  world.boot()
+  world.run(75)
+  assert world.calls[auto.LOOKS:] == ['check', 'auto']
+  world.end('car')
+  world.run(10)
+  world.boot()
+  assert world.auto.state['looks'] == 1
+
+
+def test_an_unknown_car_gets_it_in_a_long_stop(world):
   world.place = 'parked'
   world.run(620)
   assert world.calls == ['check', 'auto']
+
+
+@pytest.mark.parametrize('record, cut', [({'cause': 'power_loss'}, True), ({'cause': 'unexpected', 'powerOn': 'CBL (external power supply)'}, True),
+                                         ({'cause': 'unexpected', 'powerOn': "PON1 (secondary PMIC) and 'warm' boot"}, False),
+                                         ({'cause': 'unexpected'}, False), ({'cause': 'reboot', 'powerOn': 'CBL'}, False),
+                                         ({'cause': 'low_voltage'}, False), ({'cause': 'offroad_timeout'}, False), ({}, False), (None, False)])
+def test_how_the_comma_went_off_tells_whether_it_keeps_its_power(monkeypatch, record, cut):
+  params = types.ModuleType('openpilot.common.params')
+  params.Params = lambda: types.SimpleNamespace(get={'LastRestart': record}.get)
+  monkeypatch.setitem(sys.modules, 'openpilot.common.params', params)
+  assert auto.power_was_cut() is cut
 
 
 def test_a_driver_who_leaves_costs_no_try(world):
