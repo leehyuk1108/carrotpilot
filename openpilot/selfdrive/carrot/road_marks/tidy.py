@@ -131,6 +131,7 @@ class Tidy:
     self.facing = 0.                              # how sure there is a lane the other way
     self.edges = Edge(), Edge()                   # left, right
     self.margins, self.goes = (Margin(1), Margin(-1)), [None, None]      # and where a lane begins or ends there: a Step
+    self.gilt = set()                             # the sides where a line between two of our lanes looks yellow
     self.none = [(0, 0, 0.)] * 2                  # from how many lanes to how many it was none, and how far that still holds
     self.off = 0.                                 # m from the left line to the lanes the other way: more, where there is hatched ground between
     self.want, self.span, self.stand, self.first, self.last, self.more = set(), (0, 1), [], 0, 1, 0
@@ -502,7 +503,7 @@ class Tidy:
         road.sides.passed(n, new.b)
         if new.a < min(new.b, 2):                 # the line that was the last one goes on beside the lane that has begun, another one is in its place
           k = (1 - new.a, 2 + new.a)[n]
-          marks.lines[k].color *= .2
+          marks.lines[k].blank = 2
           marks.lines[k].shown.pop('color', None)
           if new.a == 0:
             road.sides.tint[n] = None
@@ -592,13 +593,15 @@ class Tidy:
     self.first, self.last = first, last
     beside = [goes is not None and min(goes.a, goes.b) == 0 for goes in self.goes]
     ends = [self.of([(12., np.interp(12., x, e))])[0, 1] for e in edges]
-    want = {}
+    want, self.gilt = {}, set()
     for k in range(first, last + 1):
       line = self.lines.get(k)
       style, color = seen.get(k) or (line.look[:2] if line is not None and line.known else ('dashed' if first < k < last else 'solid', 'white'))
       # lanes in one direction have white lines between them. Our own one is seen best, though, unless a lane begins or ends beside it
       if k in counted and first < k < last and color == 'yellow' and (k not in (0, 1) or road.sides.pale(k) or beside[k]):
         color = 'white'
+        if k not in (0, 1):                       # it is drawn, but that they are ours beyond it is not certain
+          self.gilt.add(int(k > 0))
       ends_here = k in counted and k in (first, last)
       if style == 'dashed' and (ends_here or color == 'yellow'):
         style = 'solid'
@@ -646,7 +649,7 @@ class Tidy:
           line.look, line.other = look, None
       if k in counted or k in seen or k in hatched:
         line.hold(look, now)
-      if k in (0, 1) and line.look[1] == 'white' and marks.doubted(marks.lines[1 + k]):
+      if k in (0, 1) and line.look[1] == 'white' and marks.doubted(k):
         line.seen = -1e9                          # nobody is to be told to go over that one
       line.met = (now, 0.) if sign else (line.met[0], line.met[1] + moved)
       if self.stays(line, now):

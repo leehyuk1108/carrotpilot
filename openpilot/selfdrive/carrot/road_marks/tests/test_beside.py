@@ -139,7 +139,7 @@ def test_nobody_is_sure_of_lanes_beyond_a_yellow_line():
   """It is broken where one may overtake, and those who come towards us have two lanes there."""
   yellow = [(9., .9, 0.), (9., 0., 0.)]
   sides = look(Sides(), ['yellow dashes', 'dashed', 'solid'], ['solid'], ours=yellow, looks=30)
-  assert not (sides.told[0] and sides.sure[0]) and sides.sure[1]
+  assert sides.told[0] and sides.doubtful(0, .9) and not sides.doubtful(1, 0.)
   sides = look(Sides(), ['yellow'], ['solid'], ours=yellow)
   assert sides.told == [0, 0] and sides.sure == [True, True]
 
@@ -148,8 +148,7 @@ def test_nobody_is_sure_of_lanes_beyond_a_yellow_line():
 def test_it_need_not_be_very_yellow_nor_be_seen_in_the_map(much):
   sides = look(Sides(), ['dashed', 'dashed', 'solid'], ['solid'])
   assert sides.told == [2, 0] and sides.sure == [True, True]
-  look(sides, [None], ['solid'], edges=[8.4, 2.], ours=[(9., much, 0.), (9., 0., 0.)], looks=1)
-  assert sides.sure == [False, True]
+  assert not sides.doubtful(0, 0.) and sides.doubtful(0, much) and not sides.doubtful(1, much)     # there is no lane beyond the right one
 
 
 def test_a_white_line_in_the_low_sun_is_white_from_afar():
@@ -180,6 +179,13 @@ def test_no_lane_is_counted_beyond_posts_however_well_it_is_seen():
   assert sides.told == [0, 0]
   sides = look(Sides(), ['solid'], ['dashed', 'dashed', 'solid'], posts=[(x, -d) for x, d in posts], looks=40)
   assert sides.told == [0, 0]
+
+
+def test_posts_are_seen_where_no_line_is():
+  sides = look(Sides(), ['dashed', 'dashed', 'solid'], ['solid'])
+  assert sides.told == [2, 0] and not sides.doubtful(0, 0.)
+  look(sides, [None], ['solid'], posts=[(x, 1.8) for x in (6., 10., 14.)], looks=1)
+  assert sides.doubtful(0, 0.) and not sides.doubtful(1, 0.)
 
 
 def test_after_a_step_it_is_not_sure_until_it_is_seen():

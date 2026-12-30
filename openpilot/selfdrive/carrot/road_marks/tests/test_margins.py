@@ -292,7 +292,7 @@ def test_where_none_began_none_is_told_again_soon(why):
   """The wide ground along a tunnel's wall looks like it, over and over."""
   tidy, road = Tidy(), Road(None)
   road.sides.told, road.sides.sure, road.sides.scores[0] = [1, 0], [True, True], np.zeros(6)
-  marks = SimpleNamespace(lines=[SimpleNamespace(color=np.ones(3), shown={}) for _ in range(4)])
+  marks = SimpleNamespace(lines=[SimpleNamespace(color=np.ones(3), shown={}, blank=0) for _ in range(4)])
 
   def begins(x, moved=0., a=1):
     tidy.margins[0].steps = [Step(a, a + 1, x, x + 20., 30.)]

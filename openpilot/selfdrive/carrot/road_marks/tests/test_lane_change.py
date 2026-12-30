@@ -39,7 +39,7 @@ class Drive:
   def sure(self, line, style):
     return True
 
-  def doubted(self, line):
+  def doubted(self, k):
     return False
 
   def side(self, t):

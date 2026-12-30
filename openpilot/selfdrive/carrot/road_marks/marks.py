@@ -74,7 +74,8 @@ class LaneLine:
     self.stood = -1e3                             # on which side and how far off that is; how far the car had come then
     self.shown, self.other, self.since = {}, {}, {}
     self.toward = None                            # which way the car went when paint was last seen here
-    self.near = 0.                                # how far it had come when there was enough of the road to be seen there
+    self.near = 0.                                # how far it had come when there was paint, last
+    self.blank = 2                                # so many looks at its color are missing until that is told
     self.dashes = dashes.Dashes()
 
   def forget(self):
@@ -82,7 +83,7 @@ class LaneLine:
     self.dashes.forget()
     self.full, self.age, self.color, self.double, self.sides, self.close, self.tint = None, 0, np.zeros(2), 0., np.ones(2), 0, 0.
     self.shown, self.other, self.since = {}, {}, {}
-    self.black, self.mate, self.met, self.stood = 0., 0., None, -1e3
+    self.black, self.mate, self.met, self.stood, self.blank = 0., 0., None, -1e3, 2
     self.toward = None
 
   def hold(self, what, value, now):
@@ -325,10 +326,11 @@ class RoadMarks:
         continue
       if line.toward is not None and abs(self.pose[2] - line.toward) > TURNED:
         line.forget()                             # that one was on the road we have left
-      line.near = self.gone
       line.age += 1
       f = max(.06, 1 / line.age)
       full = float(on[near_].mean())
+      if full > .1 or line.dashes.sure(self.gone):
+        line.near = self.gone
       line.full = full if line.full is None else line.full + f * (full - line.full)
       line.waits += 1
     self.lines = found
@@ -457,10 +459,12 @@ class RoadMarks:
     if day and (tint > .24 or top > .45 and tint < .08):
       f = max(f, .6 * new)
     line.tint += f * (tint - line.tint)
+    f = max(f, .5 * line.blank)                   # all of the first look, half of the second one
     line.color[1] += f * ((day and tint < -.3 and own < -.3) - line.color[1])
     if not (day and tint < .1 and own > .05):     # a faded yellow one beside a pale curb: it tells nothing
       was = line.color[0] > .5
       line.color[0] += f * ((tint > .19 if day else line.tint > .42) - line.color[0])
+      line.blank = max(line.blank - 1, 0)
       if day and line.close > 5 and was != (line.color[0] > .5):
         line.double, line.sides = float(two), np.ones(2)      # it is another line: what the one before it was like tells nothing of it
 
@@ -763,7 +767,8 @@ class RoadMarks:
     """the drawing as plain values, as of the last move()"""
     told = self.calm(dict(self.tidy.tell(self)), self, tidy.ALONG)
     guides, (left, right) = self.colors.tell(self.time or 0., told['laneWidth'])
-    return dict(told, laneCount=self.road.count, laneIndex=self.road.index, speed=self.speed * self.scale, yawRate=self.turn,
+    count, index = (self.road.count, self.road.index) if len(self.lines) == 4 and self.counted() else (0, 0)
+    return dict(told, laneCount=count, laneIndex=index, speed=self.speed * self.scale, yawRate=self.turn,
                 guides=guides, leftPosts=left, rightPosts=right)
 
   def twins(self, picture, uv_offset):
@@ -928,9 +933,15 @@ class RoadMarks:
       style = 'solidDashed' if line.sides[1] < .7 < line.sides[0] else 'dashedSolid' if line.sides[0] < .7 < line.sides[1] else 'doubleSolid'
     return line.hold('style', style, now), color
 
-  def doubted(self, line):
-    """it is not as white as it is told, or that was long ago"""
-    return line.color.max() > TINGED or abs(self.gone - line.near) > UNSEEN
+  def doubted(self, k):
+    """whether our own line (0: the left one) may be another one than the white one that it is told to be"""
+    line, far = self.lines[1 + k], self.road.sides.line(k)
+    return bool(line.blank or line.color.max() > TINGED or abs(self.gone - line.near) > UNSEEN or far and far[1] != 'white')
+
+  def counted(self):
+    """whether the number of lanes is good enough to go by, not only to be drawn"""
+    sides = self.road.sides
+    return not any(sides.told[n] and (self.lines[1 + n].blank or n in self.tidy.gilt) or sides.doubtful(n, self.lines[1 + n].color[0]) for n in (0, 1))
 
   def sure(self, line, style):
     """whether it is what it looks like. In the dark pieces of a solid line show between snow and slush, and streaks side by side"""

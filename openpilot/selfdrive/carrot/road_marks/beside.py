@@ -290,12 +290,18 @@ class Sides:
           self.of(side, self.last)[:] -= AGAINST / (1 + np.exp(over + 1))
     self.last = np.maximum(self.last, -8.)
     for (side, sign), chain in zip(SIDES, chains, strict=True):
+      fenced = [sign * d for along, d in posts if 4 < along < 35]
+      self.fence[side] = next((n for n, (d, _) in enumerate(chain[:TOP]) if sum(abs(v - d) < .8 for v in fenced) >= 2), TOP)
       if not blind[side]:
-        self.count(side, chain, wide, [sign * d for along, d in posts if 4 < along < 35], ours[side])
-      if ours[side][1] > TINGED and self.told[side]:      # beyond a yellow one are mostly those who come towards us
-        self.sure[side] = False
+        self.count(side, chain, wide, ours[side])
 
-  def count(self, side, chain, wide, fenced, ours):
+  def doubtful(self, side, yellow):
+    """whether nobody is to go by the number there. Beyond a yellow line are mostly those who come towards us, and nobody drives through posts.
+    yellow: how yellow our line is from close by"""
+    look = self.line(side)
+    return bool(self.told[side]) and (yellow > TINGED or look is not None and look[1] == 'yellow' or self.told[side] > self.fence[side])
+
+  def count(self, side, chain, wide, ours):
     lines = self.of(side).copy()
     close, yellow, blue = ours
     if close > SEEN:
@@ -314,8 +320,7 @@ class Sides:
         at = min(max(edge - (low + min(high, 1.)) / 2, chain[n - 1][0] + NEXT[0] * wide), chain[n - 1][0] + NEXT[1] * wide)
       score[n] = within[:n].sum() + total(lines[n] + PRIOR[side][1] + verge(edge - at, unsure, side) + beyond[n + 1:].sum(0)) - every[n]
     score += np.maximum(self.of(side, self.last)[:TOP], -TOLD)
-    self.fence[side] = behind = next((n for n, (d, _) in enumerate(chain[:TOP]) if sum(abs(v - d) < .8 for v in fenced) >= 2), TOP)
-    score[behind + 1:] -= POSTS                   # nobody drives through posts
+    score[self.fence[side] + 1:] -= POSTS
     self.scores[side] = score - score.max()
     best, was = int(score.argmax()), self.told[side]
     more = float(score[best] - np.delete(score, best).max())
