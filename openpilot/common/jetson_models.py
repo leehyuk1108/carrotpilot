@@ -113,11 +113,16 @@ def _queue_lock():
 
 
 def schedule(sha):
+  """The model that is in use takes back what was chosen instead of it: nothing has to change then."""
   if sha is not None and not (isinstance(sha, str) and sha in MODELS):
     raise ValueError('Unknown Jetson model')
+  link = jetlink_status._snapshot()[2]
   with _queue_lock():
+    approved = read('approved')
     if sha is None:
       (ROOT / 'requested').unlink(missing_ok=True)
+    elif approved and approved['sha'] == sha and link.get('state') == 'ready' and link.get('sha256') == sha:
+      save('requested', {'id': approved['id'], 'sha': sha})
     else:
       save('requested', {'id': secrets.token_hex(16), 'sha': sha})
 

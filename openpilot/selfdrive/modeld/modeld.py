@@ -352,16 +352,14 @@ class LiveSwitch:
   confirmation withdraws the request. Every flag write is a blocking put, so a late clear never lands after a newer
   set.
   The Jetson's model changes on the same terms when the driver chose another one (jetson: the Jetlink wrapper while that
-  goes on). There is nothing to load here then: the present one is let go of, and the internal model fills its history
-  before anything may control the car. The chosen one joins after that. In park nothing can engage, so nothing has to be
-  confirmed there and the chosen one joins as soon as it is ready; the block is for a car that is shifted into D then."""
+  goes on). There is nothing to load here then: the present one is let go of, and nothing may control the car until the
+  internal model has filled its history, or the chosen one has joined, which it only does with a whole one."""
   CHECK_FRAMES = 20  # once a second
   ACK_TIMEOUT_S = 3.0
   CONTROLSD_REREAD_S = 0.2  # controlsd reads the flag every frame (100 Hz)
   MAX_AGE_S = 0.3  # selfdriveState and carControl (100 Hz) used as the confirmation must be this fresh
   EVENTS_MAX_AGE_S = 1.5  # onroadEvents is published on change and once a second
   EXTRA_STEPS = 20  # one more second of outputs on top of the history
-  JETSON_STEPS = 40  # outputs of the Jetson's model after it joined in park, with an empty history (jetlink WARM_FRAMES)
   RETRY_AFTER_TIMEOUT_S = 10.0  # an unconfirmed block is not requested again right away (it keeps AlwaysLateral off)
   IDLE, REQUESTED, WARMING = "idle", "requested", "warming"
   BLOCK_EVENT = log.OnroadEvent.EventName.internalModelSwitching
@@ -373,7 +371,7 @@ class LiveSwitch:
     self.phase = self.IDLE
     self.requested_at_ns = 0
     self.pending_token = token
-    self.steps = self.steps_needed = self.jetson_steps = 0
+    self.steps = self.steps_needed = 0
     self.retry_at_ns = 0
     self.idle_at = None  # REQUESTED: the first selfdriveState that shows nothing engaged while it refuses to
     self.jetson = None
@@ -415,11 +413,9 @@ class LiveSwitch:
     return True
 
   def leave_jetson(self, history_steps: int) -> None:
-    """In park, or REQUESTED and confirmed: from the next output on the internal model drives."""
-    if self.phase != self.REQUESTED:
-      self._block(True)
+    """REQUESTED and confirmed: from the next output on the internal model drives."""
     self.jetson.leave()
-    self.phase, self.steps, self.jetson_steps, self.steps_needed = self.WARMING, 0, 0, history_steps + self.EXTRA_STEPS
+    self.phase, self.steps, self.steps_needed = self.WARMING, 0, history_steps + self.EXTRA_STEPS
 
   def request(self) -> None:
     self._block(True)
@@ -520,17 +516,14 @@ class LiveSwitch:
       return
     if output and internal_produced:
       self.steps += 1
-    elif output and self.jetson is not None:
-      self.jetson_steps += 1
-    if self.steps >= self.steps_needed or self.jetson_steps >= self.JETSON_STEPS:
+    chosen_drives = output and not internal_produced and self.jetson is not None
+    if self.steps >= self.steps_needed or chosen_drives:
       self._block(False)
       self.phase, self.jetson = self.IDLE, None
 
   def hold_jetlink(self, model) -> None:
-    """While switching, Jetlink may not join: the outputs counted must be the new internal model's. In park the model that
-    was chosen for the Jetson may."""
-    if self.phase != self.IDLE and hasattr(model, 'join_allowed') and not (self.jetson is not None and self.phase == self.WARMING and
-                                                                           model.in_park):
+    """While the internal model changes, Jetlink may not join: the outputs counted must be the new one's."""
+    if self.phase != self.IDLE and self.jetson is None and hasattr(model, 'join_allowed'):
       model.join_allowed = False
 
 
@@ -808,10 +801,7 @@ def main(demo=False):
     if small_model is not None and live_switch.wanted(frame, engaged, vipc_client_main.width, vipc_client_main.height, internal_only):
       live_switch.request()
     elif small_model is not None and live_switch.wanted_on_jetson(frame, engaged, model):
-      if model.in_park:
-        live_switch.leave_jetson(small_model.history_steps)
-      else:
-        live_switch.request()
+      live_switch.request()
     elif live_switch.phase == LiveSwitch.REQUESTED:
       ack = live_switch.acknowledged(sm, engaged)
       if ack in ("engaged", "changed", "off", "timeout"):

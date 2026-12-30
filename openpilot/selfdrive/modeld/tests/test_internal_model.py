@@ -1091,7 +1091,7 @@ def test_no_live_switch_while_an_external_model_drives_and_jetlink_is_held_meanw
 class FakeJetson:
   """The Jetlink wrapper while another model is chosen for the Jetson"""
   def __init__(self):
-    self.request, self.left, self.join_allowed, self.in_park = "a", 0, True, False
+    self.request, self.left, self.join_allowed = "a", 0, True
   def chosen(self):
     return self.request
   def leave(self):
@@ -1115,33 +1115,36 @@ def test_the_jetsons_model_changes_behind_the_same_block(monkeypatch):
   for _ in range(96 + LiveSwitch.EXTRA_STEPS):
     assert params.values["InternalModelSwitching"] is True
     sw.hold_jetlink(jetson)
-    assert jetson.join_allowed is False                 # not before the internal model may drive
+    assert jetson.join_allowed is True                  # the chosen one, which fills its own history first
     sw.produced(True, True)
   assert params.values["InternalModelSwitching"] is False and sw.phase == LiveSwitch.IDLE and sw.jetson is None
 
 
-def test_in_park_the_jetsons_model_changes_at_once_and_a_drive_waits_for_a_history(monkeypatch):
-  records, params = [], FakeSwitchParams()
-  LiveSwitch = live_switch_class(lambda *a, **k: (FakeState("x"), None), lambda m, b: None, records, monkeypatch)
-  sw, jetson = LiveSwitch(params, None, im.request_token()), FakeJetson()
-  leave = jetson.leave
-  jetson.leave = lambda: (records.append(params.values["InternalModelSwitching"]), leave())
-  for drives_off in (False, True):
-    jetson.in_park, jetson.join_allowed = True, True
+def test_the_block_ends_with_the_first_output_of_the_chosen_model(monkeypatch):
+  """And nothing of one switch counts for the next (Codex 2026-12-31)."""
+  sw, params, _, LiveSwitch = requested_switch(monkeypatch)
+  sw.withdraw()
+  jetson = FakeJetson()
+  for warmed in (0, 30, 30):
     assert sw.wanted_on_jetson(20, False, jetson)
+    sw.request()
     sw.leave_jetson(96)
-    assert records.pop() is True and sw.phase == LiveSwitch.WARMING   # refused before the model goes
-    sw.hold_jetlink(jetson)
-    assert jetson.join_allowed is True
-    jetson.in_park = not drives_off
-    sw.hold_jetlink(jetson)
-    assert jetson.join_allowed is not drives_off
-    for _ in range(10):
+    for _ in range(warmed):
       sw.produced(True, True)
-    for _ in range(96 + LiveSwitch.EXTRA_STEPS - 10 if drives_off else LiveSwitch.JETSON_STEPS):
-      assert params.values["InternalModelSwitching"] is True
-      sw.produced(drives_off, True)
-    assert params.values["InternalModelSwitching"] is False and sw.phase == LiveSwitch.IDLE
+    sw.produced(False, False)                           # a frame without an output
+    assert params.values["InternalModelSwitching"] is True and sw.phase == LiveSwitch.WARMING
+    if warmed:
+      sw.produced(False, True)
+    else:
+      for _ in range(96 + LiveSwitch.EXTRA_STEPS):
+        assert params.values["InternalModelSwitching"] is True
+        sw.produced(True, True)
+    assert params.values["InternalModelSwitching"] is False and sw.phase == LiveSwitch.IDLE and sw.jetson is None
+  sw._block(True)
+  sw.phase, sw.steps, sw.steps_needed = LiveSwitch.WARMING, 0, 116   # now the internal model changes
+  sw.produced(False, True)
+  sw.hold_jetlink(jetson)
+  assert params.values["InternalModelSwitching"] is True and sw.steps == 0 and jetson.join_allowed is False
 
 
 def test_cameras_that_always_see_a_newer_state_than_the_control_that_answers_it(monkeypatch):

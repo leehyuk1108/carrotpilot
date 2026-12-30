@@ -248,7 +248,6 @@ class JoiningModel:
     self.joined = False
     self.beside = False  # it runs beside the internal model until it may take over
     self.changing = False  # the driver chose another model that the Jetson can load now
-    self.in_park = False  # the gear is in P now, so nobody engages with the next frame
     self.warm = 0  # frames until its history is filled, without a gap
     self.waiting = None  # the frame its reply is due for, and whether that one counts
     self.sm = None
@@ -303,7 +302,6 @@ class JoiningModel:
         cloudlog.warning('Jetlink status unavailable; retaining inference and in-memory fault state')
       self.next_status = now + 1
     self.orin_stopped = self.orin_v3 and self._stopped(sm)
-    self.in_park = self.orin_stopped and str(sm['carState'].gearShifter) == 'park'
     self.rolling = (self.orin_v3 and not self.orin_stopped and not self.joined and
                     fresh_vehicle(now, valid, sm.recv_time) and disengaged(messages))
     if self.orin_v3:
@@ -586,7 +584,8 @@ class JoiningModel:
       self.views['prev_feat'][:] = 0
 
   def _run_beside(self, bufs, transforms, inputs, prepare_only):
-    """Fill the external model's history while the internal model still drives the outputs. A car in park needs none.
+    """Fill the external model's history while the internal model still drives the outputs. In park as well: a car is
+    shifted into D and engaged within that time.
 
     A reply is collected with the next frame, which waits up to COLLECT_TIME for it: nobody is engaged, and with the
     internal model's 30 ms it still ends in time. One that is not whole by then costs the external model that frame, and with
@@ -613,7 +612,7 @@ class JoiningModel:
           self.client.submit(images, self.packed, self.frame, self.reset, source_sof=self.source_sof,
                              within=max(started + SEND_TIME - time.monotonic(), MIN_SEND_TIME))
           self.waiting = (self.frame, True)
-          switch = (self.warm <= 0 or self.in_park) and not prepare_only
+          switch = self.warm <= 0 and not prepare_only
       except Exception as exc:
         error = exc
     result = self._run_small(bufs, transforms, inputs, prepare_only)

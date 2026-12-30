@@ -694,8 +694,8 @@ def test_daemon_to_modeld_over_local_socket(tmp_path, monkeypatch, fault):
         resets = []
         small = NS(run=lambda *a: {'fallback': True}, reset=lambda: resets.append(True))
         joining = model.JoiningModel(small, 1928, 1208)
-        joining.small_runs, joining.ready, joining.join_allowed, joining.in_park = 3, True, True, True
-        joining.orin_stopped = True
+        joining.small_runs, joining.ready, joining.join_allowed, joining.orin_stopped = 3, True, True, True
+        monkeypatch.setattr(model, 'WARM_FRAMES', 0)
         joining.connection = NS(future=NS(done=lambda: True, result=lambda: local))
         joining.warp = lambda *a: np.zeros(spec.warped_shape, np.uint8)
         joining.warp.timings = (0., 0., 0.)
@@ -886,17 +886,17 @@ def test_live_switch_only_when_parked_and_disengaged(monkeypatch, tmp_path):
   class State(dict):
     pass
 
-  sm = State(carState=NS(standstill=True, vEgo=0., steeringPressed=False, gearShifter='park'),
+  sm = State(carState=NS(standstill=True, vEgo=0., steeringPressed=False),
              selfdriveState=NS(enabled=True, active=True), carControl=NS(enabled=False, latActive=False, longActive=False))
   sm.valid = sm.alive = dict.fromkeys(sm, True)
   sm.recv_time = dict.fromkeys(sm, time.monotonic())
   j.next_status = 0
   j.update(sm, None)
-  assert j.active and not calls and not j.in_park  # modeld.LiveSwitch does not ask while openpilot is engaged
+  assert j.active and not calls  # modeld.LiveSwitch does not ask while openpilot is engaged
   sm['selfdriveState'].enabled = sm['selfdriveState'].active = False
   j.next_status = 0
   j.update(sm, None)
-  assert j.in_park and j.active and not j.ready and not calls and j.chosen() == choices.read('requested')['id']
+  assert j.active and not j.ready and not calls and j.chosen() == choices.read('requested')['id']
   j.leave()
   assert calls == ['close', 'reset'] and not j.active and j.small_runs == 0
   assert not j.ready and j.client is None and not j.beside
@@ -932,7 +932,7 @@ def moving_join(monkeypatch, tmp_path, *, v_ego=8., enabled=False):
   class State(dict):
     pass
 
-  sm = State(carState=NS(standstill=v_ego == 0, vEgo=v_ego, steeringPressed=False, gearShifter='drive' if v_ego else 'park'),
+  sm = State(carState=NS(standstill=v_ego == 0, vEgo=v_ego, steeringPressed=False),
              selfdriveState=NS(enabled=enabled, active=enabled),
              carControl=NS(enabled=enabled, latActive=enabled, longActive=enabled))
   sm.valid = sm.alive = dict.fromkeys(sm, True)
@@ -1259,14 +1259,13 @@ def test_only_the_first_join_may_happen_while_moving(monkeypatch, tmp_path):
   for _ in range(5):
     assert frame() == 'local'
   assert calls == ['small'] * 5
-  sm['carState'].standstill, sm['carState'].vEgo, sm['carState'].gearShifter = True, 0., 'park'
-  assert frame() == 'external' and calls[-3:] == [('submit', 1, True), 'small', ('result', 1)]
+  sm['carState'].standstill, sm['carState'].vEgo = True, 0.
+  assert [frame() for _ in range(model.WARM_FRAMES)] == ['local'] * model.WARM_FRAMES and frame() == 'external'
 
 
 def chosen_in_a_drive(monkeypatch, tmp_path, v_ego=8.):
   """An external model drives, and the driver has chosen another one that the Jetson has, away from park."""
   j, sm, frame, calls = moving_join(monkeypatch, tmp_path, v_ego=v_ego)
-  sm['carState'].gearShifter = 'drive'
   monkeypatch.setattr(choices, 'parked', lambda: False)
   for _ in range(model.WARM_FRAMES + 2):
     frame()
@@ -1308,25 +1307,19 @@ def test_nothing_is_chosen_any_more_once_it_is_taken_back(monkeypatch, tmp_path)
   assert j.chosen() is None and frame() == 'external'
 
 
-def test_a_parked_car_changes_without_a_wait(monkeypatch, tmp_path):
-  j, sm, frame, calls, link = chosen_in_a_drive(monkeypatch, tmp_path, 0.)
-  assert not j.in_park
-  sm['carState'].gearShifter = 'park'
-  assert frame() == 'external' and j.in_park and j.chosen()
-  j.leave()
-  link.update(state='ready', switch_pending=False)
-  assert [frame() for _ in range(4)] == ['local'] * 3 + ['external']
-
-
-def test_the_present_model_chosen_again_stays(monkeypatch):
-  driving_with(monkeypatch, NAV[0], NAV[1])
+def test_the_model_in_use_takes_back_what_was_chosen_instead(monkeypatch, tmp_path):
+  """Codex 2026-12-31: the word of the daemon is up to a second old, and it must not write to the disk between two frames."""
+  j, sm, frame, calls, link = chosen_in_a_drive(monkeypatch, tmp_path)
+  choices.save('approved', {'id': 'a' * 32, 'sha': NAV[0].sha256, 'contract': 'contract'})
+  assert j.chosen() and orin.needs_switch()
+  link['sha256'] = NAV[0].sha256
+  monkeypatch.setattr(choices.jetlink_status, '_snapshot', lambda: (0., link, link, {}))
   choices.schedule(NAV[0].sha256)
-  assert not orin.needs_switch(NAV[0].sha256) and choices.selection()[1] is None
-  approved = choices.read('approved')
-  assert approved['id'] == choices.read('requested')['id'] and approved['contract']
-  prepare(Jetson(NAV[0]), {**PEER, 'loaded': NAV[0].sha256})  # and is still the approved one with the next connection
-  choices.schedule(NAV[1].sha256)
-  assert orin.needs_switch(NAV[0].sha256)
+  assert choices.selection() == (choices.read('approved'), None, None) and choices.read('approved')['contract'] == 'contract'
+  assert j.changing and j.chosen() is None and not orin.needs_switch() and frame() == 'external'
+  link['state'] = 'loading'  # it does not run: this is another try
+  choices.schedule(NAV[0].sha256)
+  assert choices.selection()[1]['sha'] == NAV[0].sha256
 
 
 def test_the_chosen_model_joins_a_moving_car_also_after_the_link_was_lost(monkeypatch, tmp_path):
@@ -1340,22 +1333,17 @@ def test_the_chosen_model_joins_a_moving_car_also_after_the_link_was_lost(monkey
   assert frame() == 'local' and j.rolling
 
 
-def test_a_parked_car_joins_at_once_as_before(monkeypatch, tmp_path):
+def test_a_standing_car_fills_the_history_first(monkeypatch, tmp_path):
+  """Codex 2026-12-31: its first output drove, and with the next frame somebody could engage. In park only a little later."""
   j, sm, frame, calls = moving_join(monkeypatch, tmp_path, v_ego=0.)
-  assert frame() == 'external' and calls == [('submit', 1, True), 'small', ('result', 1)] and j.active
-  assert frame() == 'external' and calls[-1] == ('infer', 2, False)
-
-
-def test_a_car_that_stands_in_drive_fills_the_history_first(monkeypatch, tmp_path):
-  """Codex 2026-12-31: its first output drove, and with the next frame somebody could engage."""
-  j, sm, frame, calls = moving_join(monkeypatch, tmp_path, v_ego=0.)
-  sm['carState'].gearShifter = 'drive'
-  assert [frame() for _ in range(model.WARM_FRAMES)] == ['local'] * model.WARM_FRAMES and frame() == 'external'
+  assert [frame() for _ in range(model.WARM_FRAMES)] == ['local'] * model.WARM_FRAMES and frame() == 'external' and j.active
+  assert frame() == 'external' and calls[-1] == ('infer', model.WARM_FRAMES + 2, False)
 
 
 @pytest.mark.parametrize('name, field', [('selfdriveState', 'enabled'), ('carControl', 'latActive')])
 def test_engaging_a_standing_car_during_the_frame_that_switches(monkeypatch, tmp_path, name, field):
   """Codex 2026-12-26: only a moving car asked again."""
+  monkeypatch.setattr(model, 'WARM_FRAMES', 0)
   j, sm, frame, calls = moving_join(monkeypatch, tmp_path, v_ego=0.)
   sm.newest[name] = NS(**{**vars(sm[name]), field: True})
   assert frame() == 'local' and not j.active and not j.joined
@@ -1366,6 +1354,7 @@ def test_engaging_a_standing_car_during_the_frame_that_switches(monkeypatch, tmp
 @pytest.mark.parametrize('broken', ['no reply', 'parse'])
 def test_first_failure_of_a_standing_car_is_no_fault(monkeypatch, tmp_path, broken):
   """Codex 2026-12-26: the internal model's outputs were invalid for 5 s, though nothing had used the other one."""
+  monkeypatch.setattr(model, 'WARM_FRAMES', 0)
   j, sm, frame, calls = moving_join(monkeypatch, tmp_path, v_ego=0.)
 
   def fails(*a, **k):

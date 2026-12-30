@@ -341,7 +341,7 @@ def _serve_local(listener, client, peer, publisher, phase, wifi=None):
     if time.monotonic() - last_status >= 1:
       # No modeld socket is serving frames here. A live client first
       # returns to the internal model in park and closes its socket.
-      if orin_v3 and needs_switch(spec.sha256):
+      if orin_v3 and needs_switch():
         raise PreparationDeferred('Preparing the requested Jetson model')
       update_affinity()
       publish('ready', spec=spec, peer=peer, telemetry=sensors.fill(client.last_state), telemetry_updated=telemetry_updated)
@@ -378,7 +378,7 @@ def _serve_local(listener, client, peer, publisher, phase, wifi=None):
             if publisher is not None:
               params.put_bool_nonblocking('ClusterHudConnected', bool((client.last_state or {}).get('carrot_hud_connected')))
             publish('ready', spec=spec, peer=peer, timings=list(client.last_timings),
-                    switch_pending=orin_v3 and needs_switch(spec.sha256),
+                    switch_pending=orin_v3 and needs_switch(),
                     telemetry=sensors.fill(client.last_state), telemetry_updated=telemetry_updated,
                     navigation_tail=getattr(publisher, 'tail_stats', {}))
             last_status = time.monotonic()

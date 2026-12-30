@@ -165,11 +165,8 @@ class Builder:
 builder = Builder()
 
 
-def needs_switch(loaded=None):
-  """loaded: the approved model, which serves the comma now. It has been chosen again instead of another one: nothing has to change."""
-  approved, request, _ = choices.selection()
-  if request and approved and request['sha'] == approved['sha'] == loaded and choices.approve(request, approved.get('contract'), [loaded]):
-    return False
+def needs_switch():
+  request = choices.selection()[1]
   return request is not None and choices.at_hand(request['sha']) and not builder.has(request)
 
 
