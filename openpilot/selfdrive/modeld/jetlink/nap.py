@@ -133,6 +133,8 @@ class Nap:
       self.why = str(answer.get('why') or 'error')
       if self.why == 'needed':
         self.why = None
+      elif self.why == 'started' and now - self.idle_since <= NOT_READY:
+        self.busy = True  # A comma that turned itself off now would leave it awake for good.
     cloudlog.event('jetson nap', answer=answer)
 
   def settled(self):

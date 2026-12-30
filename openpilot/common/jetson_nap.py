@@ -17,6 +17,7 @@ ERRAND = Path('/dev/shm/hl-jetson-errand')  # The same for an update, or a look 
 DOOR = Path('/dev/shm/params/d/OffroadDoorOpen')  # navdy_bridge
 LOCK = Path('/data/wayon_cloud/door_lock_status.json')  # wayon_impactd
 LOCKED, UNLOCKED, ASKED, WORK, DONE = 60., 120., 180., 3600., 30.
+GLANCE, RISE = 4., 25.  # s that a restart of the comma waits for a Jetson that may sleep, and for one that does
 CALLED = 60.  # s for the work that was asked for to begin
 UPDATE = 7200.  # s after which an update hangs for sure. One that begins with the setting on is ended after an hour (jetson_release.LIMIT).
 CAR_STALE = 5.  # s without the manager's word on the ignition before the car no longer counts as off
@@ -27,15 +28,6 @@ def wake(errand=False):
   try:
     (ERRAND if errand else WAKE).touch()
   except OSError:
-    pass
-
-
-def before_restart():
-  """A Jetson that slept while the comma restarted did not come back to it in the night of 2026-12-30: first wake it."""
-  try:
-    if napping():
-      rouse()
-  except Exception:  # Nothing here may keep the comma from restarting.
     pass
 
 
@@ -186,3 +178,23 @@ class Policy:
       self.task = now + DONE
     self.busy, self.driver = minutes > 0 and (self.working or now < self.task), now < self.until
     return minutes <= 0 or self.busy or now < max(self.until, self.unsure)
+
+
+class BeforeRestart:
+  """A Jetson that slept while the comma restarted did not come back to it in the night of 2026-12-30: first wake it. The manager asks
+  in every loop whether to wait, and goes on with its work meanwhile. Not a moment with the ignition on: somebody is about to drive."""
+  def __init__(self, clock=time.monotonic):
+    self.clock, self.began = clock, None
+
+  def waits(self, off):
+    try:
+      if not off or setting() <= 0:
+        return False
+      if self.began is None:
+        self.began = self.clock()
+        wake(errand=True)
+      link, waited = jetlink_status._snapshot()[2], self.clock() - self.began
+      sleeps = link.get('nap') != 'failed' and (link.get('preparation') or {}).get('stage') in ('nap', 'wake')
+      return waited < (RISE if sleeps else GLANCE)  # The nap shows only when the comma has left the USB, seconds after the last word on it.
+    except Exception:  # Nothing here may keep the comma from restarting.
+      return False

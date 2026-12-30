@@ -261,6 +261,7 @@ def manager_thread(update_status: UpdateStatus) -> None:
   parked_prev = False
   compile_now = CompileNow()
   compile_now_prev = False
+  before_restart = jetson_nap.BeforeRestart()
 
   write_onroad_params(False, params)
   ensure_running(managed_processes.values(), False, params=params, CP=sm['carParams'], not_run=ignore)
@@ -355,14 +356,14 @@ def manager_thread(update_status: UpdateStatus) -> None:
     shutdown = False
     for param in ("DoUninstall", "DoShutdown", "DoReboot"):
       if params.get_bool(param):
+        if param == "DoReboot" and not shutdown and before_restart.waits(ignition_heard(sm) and not ignition and not started):
+          continue
         shutdown = True
         params.put("LastManagerExitReason", f"{param} {datetime.datetime.now()}")
         restart_record.note_exit(param, car_voltage(sm))
         cloudlog.warning(f"Shutting down manager - {param} set")
 
     if shutdown:
-      if params.get_bool("DoReboot"):
-        jetson_nap.before_restart()
       break
 
     automatic_reason = try_automatic_shutdown(sm, params, HARDWARE.shutdown, notify=notify_automatic_shutdown,

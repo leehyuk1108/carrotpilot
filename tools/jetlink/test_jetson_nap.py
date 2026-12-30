@@ -564,20 +564,60 @@ def test_nobody_waits_for_a_jetson_that_does_not_sleep(monkeypatch, stages, take
   assert now[0] == pytest.approx(takes, abs=.21)
 
 
-@pytest.mark.parametrize('stage, called', [('nap', 1), ('wake', 0), (None, 0)])
-def test_the_comma_wakes_it_before_it_restarts(monkeypatch, stage, called):
-  calls = []
-  monkeypatch.setattr(jetson_nap.jetlink_status, '_snapshot', lambda: (None, None, {'preparation': {'stage': stage}}))
-  monkeypatch.setattr(jetson_nap, 'rouse', lambda: calls.append(1))
-  jetson_nap.before_restart()
-  assert len(calls) == called
+@pytest.fixture
+def restart(monkeypatch, tmp_path):
+  world = NS(now=100., link={'preparation': {'stage': 'nap'}}, minutes=5, mark=tmp_path / 'errand')
+  monkeypatch.setattr(jetson_nap, 'ERRAND', world.mark)
+  monkeypatch.setattr(jetson_nap, 'setting', lambda: world.minutes)
+  monkeypatch.setattr(jetson_nap.jetlink_status, '_snapshot', lambda: (None, None, world.link))
+  before = jetson_nap.BeforeRestart(lambda: world.now)
+
+  def waits(off=True, seconds=1.):
+    result = before.waits(off)
+    world.now += seconds
+    return result
+  world.waits = waits
+  return world
 
 
-def test_nothing_about_the_jetson_keeps_the_comma_from_restarting(monkeypatch):
-  def broken(*args):
-    raise RuntimeError
-  monkeypatch.setattr(jetson_nap, 'napping', broken)
-  jetson_nap.before_restart()
+def test_the_comma_wakes_it_before_it_restarts(restart):
+  assert restart.waits(seconds=5) and restart.mark.exists()
+  restart.link = {'preparation': {'stage': 'wake'}}
+  assert restart.waits()
+  restart.link = {'state': 'ready'}
+  assert not restart.waits()
+
+
+def test_one_that_falls_asleep_at_that_moment_is_waited_for(restart):
+  restart.link = {'state': 'ready'}
+  assert restart.waits(seconds=2)
+  restart.link = {'preparation': {'stage': 'nap'}}
+  assert restart.waits(seconds=5) and restart.waits()
+
+
+def test_the_restart_waits_only_for_so_long(restart):
+  assert [restart.waits() for _ in range(30)] == [True] * 25 + [False] * 5
+
+
+def test_one_that_did_not_wake_before_is_not_waited_for(restart):
+  restart.link = {'nap': 'failed', 'preparation': {'stage': 'wake'}}
+  assert [restart.waits() for _ in range(6)] == [True] * 4 + [False] * 2
+
+
+def test_with_the_ignition_on_the_comma_restarts_at_once(restart):
+  """Codex review 2026-12-30: whoever turns it on meanwhile must not lose the comma 25 s later."""
+  assert not restart.waits(off=False) and not restart.mark.exists()
+  assert restart.waits() and not restart.waits(off=False)
+
+
+def test_without_the_sleep_the_comma_restarts_at_once(restart):
+  restart.minutes = 0
+  assert not restart.waits() and not restart.mark.exists()
+
+
+def test_nothing_about_the_jetson_keeps_the_comma_from_restarting(restart):
+  restart.link = None
+  assert not restart.waits()
 
 
 def test_a_press_leaves_its_mark(tmp_path, monkeypatch):
@@ -642,6 +682,21 @@ def test_a_refusal_is_shown_and_asked_again_later(napper):
   assert not napper.step(2) and napper.nap.why == 'login'
   assert not napper.step(31) and napper.nap.why == 'error'
   assert napper.step(31) and napper.nap.why is None
+
+
+def test_a_jetson_that_has_just_started_keeps_the_comma_on_until_it_sleeps(napper):
+  """Without the comma nothing would let it sleep. The comma's own shutdown waits for 'busy' (automatic_shutdown.jetson_working)."""
+  napper.answers = [{'ok': False, 'why': 'started'}, {'ok': False, 'why': 'started'}, {'ok': True}]
+  assert not napper.step() and napper.nap.busy and napper.nap.why == 'started'
+  assert not napper.step(31) and napper.nap.busy
+  assert napper.step(31) and not napper.nap.busy
+
+
+def test_it_does_not_keep_the_comma_on_for_ever(napper):
+  napper.answers = [{'ok': False, 'why': 'started'}] * 30
+  for _ in range(25):
+    napper.step(31)
+  assert not napper.nap.busy
 
 
 @pytest.mark.parametrize('why', ['platform', 'firmware'])
