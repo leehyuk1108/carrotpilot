@@ -353,10 +353,11 @@ def manager_thread(update_status: UpdateStatus) -> None:
       pass
 
     # Exit main loop when uninstall/shutdown/reboot is needed
-    shutdown = False
+    shutdown = restart_waits = False
     for param in ("DoUninstall", "DoShutdown", "DoReboot"):
       if params.get_bool(param):
         if param == "DoReboot" and not shutdown and before_restart.waits(ignition_heard(sm) and not ignition and not started):
+          restart_waits = True
           continue
         shutdown = True
         params.put("LastManagerExitReason", f"{param} {datetime.datetime.now()}")
@@ -365,6 +366,8 @@ def manager_thread(update_status: UpdateStatus) -> None:
 
     if shutdown:
       break
+    if restart_waits:
+      continue  # The device must not turn itself off now: main() would restart it all the same.
 
     automatic_reason = try_automatic_shutdown(sm, params, HARDWARE.shutdown, notify=notify_automatic_shutdown,
                                               note=lambda reason: restart_record.note_exit(f"AutomaticShutdown {reason}", car_voltage(sm)))

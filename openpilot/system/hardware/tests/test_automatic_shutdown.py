@@ -227,8 +227,6 @@ def test_actual_manager_loop_uses_cancellable_auto_path(mode):
     values["DoShutdown"] = True
   if mode in ("manual_reboot", "reboot_waits_for_jetson"):
     values["DoReboot"] = True
-  if mode == "reboot_waits_for_jetson":
-    del values[REQUEST_KEY]
   waits = Mock(side_effect=lambda off: mode == "reboot_waits_for_jetson" and polls.count(1000) < 2)
   params = NS(get=lambda k: values.get(k), get_bool=lambda k: bool(values.get(k, False)),
               get_float=lambda k: {LOW_VOLTAGE_KEY: 11.5}[k],
@@ -282,6 +280,7 @@ def test_actual_manager_loop_uses_cancellable_auto_path(mode):
     waits.assert_called_once_with(False)  # The ignition is on.
   elif mode == "reboot_waits_for_jetson":
     assert polls == [1000, 1000] and globals_["ensure_running"].call_count == 3, "the manager goes on with its work meanwhile"
+    shutdown.assert_not_called()  # Though a poweroff was asked for as well.
     assert waits.call_args_list == [((True,),)] * 2 and noted == [("DoReboot", 11400, False)]
   else:
     globals_["notify_automatic_shutdown"].assert_not_called()

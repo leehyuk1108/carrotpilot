@@ -184,7 +184,7 @@ class BeforeRestart:
   """A Jetson that slept while the comma restarted did not come back to it in the night of 2026-12-30: first wake it. The manager asks
   in every loop whether to wait, and goes on with its work meanwhile. Not a moment with the ignition on: somebody is about to drive."""
   def __init__(self, clock=time.monotonic):
-    self.clock, self.began = clock, None
+    self.clock, self.began, self.sleeps = clock, None, False
 
   def waits(self, off):
     try:
@@ -194,7 +194,8 @@ class BeforeRestart:
         self.began = self.clock()
         wake(errand=True)
       link, waited = jetlink_status._snapshot()[2], self.clock() - self.began
-      sleeps = link.get('nap') != 'failed' and (link.get('preparation') or {}).get('stage') in ('nap', 'wake')
-      return waited < (RISE if sleeps else GLANCE)  # The nap shows only when the comma has left the USB, seconds after the last word on it.
+      if link:  # Nothing is heard while the USB is set up again.
+        self.sleeps = link.get('nap') != 'failed' and (link.get('preparation') or {}).get('stage') in ('nap', 'wake')
+      return waited < (RISE if self.sleeps else GLANCE)  # The nap shows only when the comma has left the USB, seconds after the last word on it.
     except Exception:  # Nothing here may keep the comma from restarting.
       return False

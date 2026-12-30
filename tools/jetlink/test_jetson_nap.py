@@ -595,6 +595,15 @@ def test_one_that_falls_asleep_at_that_moment_is_waited_for(restart):
   assert restart.waits(seconds=5) and restart.waits()
 
 
+def test_silence_while_the_usb_is_set_up_does_not_end_the_wait(restart):
+  """Codex review 2026-12-30."""
+  assert restart.waits(seconds=5)
+  restart.link = {}
+  assert restart.waits(seconds=5) and restart.waits()
+  restart.link = {'state': 'ready'}
+  assert not restart.waits()
+
+
 def test_the_restart_waits_only_for_so_long(restart):
   assert [restart.waits() for _ in range(30)] == [True] * 25 + [False] * 5
 
@@ -616,7 +625,7 @@ def test_without_the_sleep_the_comma_restarts_at_once(restart):
 
 
 def test_nothing_about_the_jetson_keeps_the_comma_from_restarting(restart):
-  restart.link = None
+  restart.link = 'broken'
   assert not restart.waits()
 
 
