@@ -121,9 +121,10 @@ static void gm_spoof_send_after_stock(const GmStockSyncedSpoof *spoof, int addr,
 static struct {
   bool armed;
   bool active;
-  bool idle_seen;
   bool low_speed;
   bool cruise_active;
+  bool commanded;  // openpilot is sending this hold's brake (gm_hold_command)
+  uint32_t commanded_us;
   uint8_t pedal;
   uint8_t seen;
   uint32_t ts[4];
@@ -195,12 +196,7 @@ static void gm_hold_rx(const CANPacket_t *msg) {
     gm_hold.seen |= (uint8_t)(1U << input);
     gm_hold.ts[input] = microsecond_timer_get();
   }
-  // A cruise button allows controls at once, but openpilot does not engage from a hold: the panda takes them back after
-  // 3 s (main.c). Only controls that openpilot uses end the hold, or its brake was refused from then on and the car
-  // rolled (0000036e, 2026-12-30). A hold starts disengaged: until openpilot has said so, its last word is from before.
-  gm_hold.idle_seen = gm_hold.idle_seen || !heartbeat_engaged;
-  const bool engaged = controls_allowed && heartbeat_engaged && (!gm_hold.active || gm_hold.idle_seen);
-  if (!gm_hold_inputs_fresh() || safety_rx_checks_invalid || engaged || gas_pressed || regen_braking ||
+  if (!gm_hold_inputs_fresh() || safety_rx_checks_invalid || controls_allowed || gas_pressed || regen_braking ||
       gm_hold.cruise_active || !gm_hold.low_speed || (gm_hold.active && vehicle_moving)) {
     gm_hold_reset();
   } else {
@@ -213,11 +209,31 @@ static void gm_hold_rx(const CANPacket_t *msg) {
     }
     if (!gm_hold.active && gm_hold.armed && brake_pressed && !vehicle_moving) {
       gm_hold.active = true;
-      gm_hold.idle_seen = !heartbeat_engaged;
     }
     // Python cancels on a light tap. Safety retains only stationary permission:
     // independently timed pedal/switch CAN frames must not interrupt an existing hold.
   }
+}
+
+// A cruise button allows controls at once and ends the hold above, but openpilot does not engage while it holds: the
+// panda takes the controls back after 3 s (main.c). It refused openpilot's hold brake from then on, and the car rolled
+// (0000036e, 2026-12-30). So a hold that openpilot is commanding also lasts, whatever the controls do, until its first
+// friction brake frame that asks for anything else, 0.5 s without one, or anything but the controls ends a hold.
+static bool gm_hold_standing(void) {
+  return gm_hold_inputs_fresh() && !safety_rx_checks_invalid && !gas_pressed && !regen_braking &&
+         !gm_hold.cruise_active && gm_hold.low_speed && !vehicle_moving;
+}
+
+static void gm_hold_check_command(void) {
+  gm_hold.commanded = gm_hold.commanded && gm_hold_standing() &&
+                      (get_ts_elapsed(microsecond_timer_get(), gm_hold.commanded_us) <= 500000U);
+}
+
+static void gm_hold_command(bool hold_frame) {
+  const bool strong_brake = brake_pressed && (gm_hold.pedal >= 80U);
+  gm_hold_check_command();
+  gm_hold.commanded = hold_frame && gm_hold_standing() && (gm_hold.commanded || gm_hold.active || strong_brake);
+  gm_hold.commanded_us = microsecond_timer_get();
 }
 
 static void gm_rx_hook(const CANPacket_t *to_push) {
@@ -232,7 +248,9 @@ static void gm_rx_hook(const CANPacket_t *to_push) {
     gm_ascm_int_pscm_expire();
   }
 
-
+  if (gm_manual_hold) {
+    gm_hold_check_command();  // before this frame makes an expired input fresh
+  }
 
   if (GET_BUS(to_push) == 0U) {
     int addr = GET_ADDR(to_push);
@@ -354,6 +372,7 @@ static void gm_rx_hook(const CANPacket_t *to_push) {
     generic_rx_checks(stock_ecu_detected);
     if (gm_manual_hold) {
       gm_hold_rx(to_push);
+      gm_hold_check_command();
     }
   }
 }
@@ -380,10 +399,15 @@ static bool gm_tx_hook(const CANPacket_t *to_send) {
     if (gm_manual_hold && !gm_hold_inputs_fresh()) {
       gm_hold_reset();
     }
+    const bool hold_mode = (GET_BYTE(to_send, 0) >> 4) == 0xAU;
+    if (gm_manual_hold && (GET_BUS(to_send) == 2U) && (GET_LEN(to_send) == 5U)) {
+      gm_hold_command(hold_mode && (brake == 400));  // manual_auto_hold.HOLD_BRAKE
+    }
     // Only driver-armed stationary friction hold, never acceleration or ACC permission.
-    const bool manual_hold = gm_manual_hold && gm_hold.active && gm_hold_inputs_fresh() && !safety_rx_checks_invalid &&
-                             !controls_allowed && !vehicle_moving && !gas_pressed && !regen_braking && !gm_hold.cruise_active &&
-                             (brake > 0) && (brake <= 400) && ((GET_BYTE(to_send, 0) >> 4) == 0xAU);
+    const bool manual_hold = gm_manual_hold && (gm_hold.active || gm_hold.commanded) && gm_hold_inputs_fresh() &&
+                             !safety_rx_checks_invalid && !controls_allowed && !vehicle_moving && !gas_pressed &&
+                             !regen_braking && !gm_hold.cruise_active &&
+                             (brake > 0) && (brake <= 400) && hold_mode;
     if (!manual_hold && longitudinal_brake_checks(brake, *gm_long_limits)) {
       tx = false;
     }
@@ -688,9 +712,10 @@ static safety_config gm_init(uint16_t param) {
   gm_hold_reset();
   gm_pedal_seen = false;
   gm_pedal_rx_us = 0U;
-  gm_hold.idle_seen = false;
   gm_hold.low_speed = false;
   gm_hold.cruise_active = false;
+  gm_hold.commanded = false;
+  gm_hold.commanded_us = 0U;
   gm_hold.pedal = 0U;
   gm_hold.seen = 0U;
   for (int i = 0; i < 4; i++) {
