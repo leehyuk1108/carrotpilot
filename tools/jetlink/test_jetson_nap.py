@@ -564,6 +564,22 @@ def test_nobody_waits_for_a_jetson_that_does_not_sleep(monkeypatch, stages, take
   assert now[0] == pytest.approx(takes, abs=.21)
 
 
+@pytest.mark.parametrize('stage, called', [('nap', 1), ('wake', 0), (None, 0)])
+def test_the_comma_wakes_it_before_it_restarts(monkeypatch, stage, called):
+  calls = []
+  monkeypatch.setattr(jetson_nap.jetlink_status, '_snapshot', lambda: (None, None, {'preparation': {'stage': stage}}))
+  monkeypatch.setattr(jetson_nap, 'rouse', lambda: calls.append(1))
+  jetson_nap.before_restart()
+  assert len(calls) == called
+
+
+def test_nothing_about_the_jetson_keeps_the_comma_from_restarting(monkeypatch):
+  def broken(*args):
+    raise RuntimeError
+  monkeypatch.setattr(jetson_nap, 'napping', broken)
+  jetson_nap.before_restart()
+
+
 def test_a_press_leaves_its_mark(tmp_path, monkeypatch):
   monkeypatch.setattr(jetson_nap, 'WAKE', tmp_path / 'driver')
   monkeypatch.setattr(jetson_nap, 'ERRAND', tmp_path / 'errand')
@@ -1350,6 +1366,7 @@ def jetson(tmp_path, monkeypatch):
   read = module.read
   monkeypatch.setattr(module, 'read', lambda path: 's2idle [deep]' if str(path) == '/sys/power/mem_sleep' else read(path))
   monkeypatch.setattr(module, 'users', lambda *paths: set())
+  monkeypatch.setattr(module, 'FRESH', 0)
 
   def sleep(seconds):
     world.now += seconds
@@ -1394,6 +1411,16 @@ def test_yes(jetson, capsys):
   assert jetson.module.ask('program') == {} and json.loads(capsys.readouterr().out) == {'ok': True, 'last': {'sleeps': 2}}
   assert ('systemctl', 'stop', 'hl-nap.service') in jetson.ran and jetson.module.notes() == {}  # The next nap writes its own, if it begins.
   assert jetson.ran[-1][0] == 'systemd-run' and jetson.ran[-1][-4:] == ('/usr/bin/python3', '-IBc', 'program', 'sleep')
+
+
+def test_a_jetson_that_has_just_started_stays_awake(jetson, monkeypatch):
+  """An update restarted it, and the errand was over about a minute later (2026-12-30, it did not wake again)."""
+  monkeypatch.setattr(jetson.module, 'FRESH', 300)
+  jetson.now = 299.
+  with pytest.raises(jetson.module.Refused, match='started'):
+    jetson.module.ask('program')
+  jetson.now = 300.
+  assert jetson.module.ask('program') == {} and jetson.ran[-1][0] == 'systemd-run'
 
 
 @pytest.mark.parametrize('word', [None, '', 'no\n'])

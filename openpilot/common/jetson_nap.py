@@ -30,6 +30,15 @@ def wake(errand=False):
     pass
 
 
+def before_restart():
+  """A Jetson that slept while the comma restarted did not come back to it in the night of 2026-12-30: first wake it."""
+  try:
+    if napping():
+      rouse()
+  except Exception:  # Nothing here may keep the comma from restarting.
+    pass
+
+
 def napping(link=None):
   link = jetlink_status._snapshot()[2] if link is None else link
   return (link.get('preparation') or {}).get('stage') == 'nap'

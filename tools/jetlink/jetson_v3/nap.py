@@ -32,6 +32,7 @@ STATE = Path('/sys/power/state')
 COMMA, PANEL = ('1209', '0001'), '1cbe'
 FIRMWARE = (36, 4, 3)  # Older ones fall asleep again 6 s after waking.
 WORD, LEAVE, IDLE = 10, 20, 20  # s for the comma's last word, for it to go off the bus, and for the USB to become idle
+FRESH = 300  # s after its start. On 2026-12-30 one that slept about a minute after an update had restarted it did not wake again.
 ALARM, LOOK, SOON = 1800, 10, 5  # s: in case the comma's signal did not wake it, look for the comma every half hour
 BACK = 40  # s for the comma to show up after something else than the alarm woke this Jetson
 TRIES, PAUSE, REST = 3, 20, 600  # After three failures it tries again every ten minutes.
@@ -126,6 +127,8 @@ def busy():
   """Why it must stay awake, or None."""
   if updating():
     return 'update'
+  if time.monotonic() < FRESH:
+    return 'started'
   if run('systemctl', 'is-active', '--quiet', 'hl-model-build.service').returncode == 0:
     return 'model'
   if run('ss', '-Htn', 'state', 'established', '( sport = :22 )').stdout.strip() or strangers():

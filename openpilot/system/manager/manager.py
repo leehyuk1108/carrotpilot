@@ -16,7 +16,7 @@ from openpilot.common.basedir import BASEDIR
 from openpilot.common.params import Params, ParamKeyFlag
 from openpilot.common.stopping_params import get_stopping_speed
 from openpilot.common.repo_update import release_boot_lock
-from openpilot.common import restart_record
+from openpilot.common import jetson_nap, restart_record
 from openpilot.common.text_window import TextWindow
 from openpilot.system.hardware import AGNOS, HARDWARE
 from openpilot.system.hardware.automatic_shutdown import message_is_fresh, try_automatic_shutdown
@@ -361,6 +361,8 @@ def manager_thread(update_status: UpdateStatus) -> None:
         cloudlog.warning(f"Shutting down manager - {param} set")
 
     if shutdown:
+      if params.get_bool("DoReboot"):
+        jetson_nap.before_restart()
       break
 
     automatic_reason = try_automatic_shutdown(sm, params, HARDWARE.shutdown, notify=notify_automatic_shutdown,
