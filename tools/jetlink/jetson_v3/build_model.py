@@ -293,13 +293,13 @@ def start(sha, comma, sure=False):
   for timing in (CACHE / 'engines').glob('timing*.cache'):
     shutil.copy(timing, WORK / 'engines')
   subprocess.run(['systemctl', 'reset-failed', UNIT], capture_output=True, timeout=30)
-  comma.now()
   # The model has just come over, so files fill 3 to 5 GB of what counts as available, and the driver of the GPU is refused memory
   # instead of getting it from there: "NvMapMemAllocInternalTagged ... error 12" on L4T 36.4.7. A build failed of that on 2026-12-31.
   # One with full caches was refused 5 times, and none after this.
   os.sync()
   with contextlib.suppress(OSError):
     DROP.write_text('1')
+  comma.now()  # That may have taken a while: the car may drive now.
   properties = {'Nice': 19, 'IOSchedulingClass': 'idle', 'OOMScoreAdjust': 1000, 'LimitCORE': 1, 'RuntimeMaxSec': LONGEST,
                 'StandardOutput': f'truncate:{WORK}/log', 'StandardError': f'append:{WORK}/log'}
   subprocess.run(['systemd-run', '--quiet', '--unit', UNIT, *(f'--property={k}={v}' for k, v in properties.items()),
