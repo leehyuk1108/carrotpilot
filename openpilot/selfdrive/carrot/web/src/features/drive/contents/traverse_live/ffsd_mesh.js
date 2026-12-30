@@ -1,8 +1,8 @@
-// Vehicles as meshes for FFSD mode's 3D road: reads assets/pretty/*_mesh.bin (tools/gen_clay_mesh.py, tools/gen_ego_traverse.py, tools/gen_ego_bolt.py).
+// Vehicles as meshes for FFSD mode's 3D road: reads assets/pretty/*_mesh.bin (tools/gen_clay_mesh.py, tools/gen_ego_traverse.py, tools/gen_ego_bolt.py, tools/gen_ego_elantra.py).
 // 'HLM1', uint32 header length, JSON header, data; x ahead, y left, z up in steps of `unit`, from the middle of the car on the road.
 
 const ROLL_MOST = 0.42, QUICK_MPS = [2.5, 8];      // rad a picture: with more the spokes would seem to turn back
-export const LAMPS = Object.freeze({ left: 1, right: 2, brake: 3, head: 4, tail: 5, reverse: 6 });
+export const LAMPS = Object.freeze({ left: 1, right: 2, brake: 3, head: 4, tail: 5, reverse: 6, turnLeft: 7, turnRight: 8 });
 
 /** Several parts as one: { position (Int16 x 4), normal (Int8 x 4) | null, light, shine (Uint8), paint (Uint8 x 4: colour, gloss),
  * uv (Uint16 x 2, from the picture's upper left corner) | null, lamp (Uint8: LAMPS), index }. */

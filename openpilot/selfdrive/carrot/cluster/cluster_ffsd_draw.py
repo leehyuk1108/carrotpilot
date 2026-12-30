@@ -60,7 +60,7 @@ BEND_AT_M, BEND_FULL_M = 30.0, 5.0     # as far to the side as this there: all o
 KIND_SCALE = {"moto": 1.15, "ped": 1.25}       # as big as they are they would hardly be seen; cars are as our own is
 SHADE_TURN = math.radians(1.5)         # our car is lit anew when it is seen from this much elsewhere (without its pictures)
 LAMP_OVER_M = 0.003                    # a lamp's light lies just over the lamp
-TAIL_LEVEL = {"traverse": 0.55, "bolt": 0.9}       # the tail lamps of the light they brake with; a Bolt has them apart
+TAIL_LEVEL = {"traverse": 0.55, "bolt": 0.9, "elantra": 0.5}       # the tail lamps of the light they brake with; a Bolt and an Elantra have them apart
 # the lamps in front for what the car reports (_l2_exterior_lamps): the running lights, the low beam and the high beam
 FRONT_LIGHT = (0.0, 0.0, 0.0), (0.9, 0.0, 0.0), (1.0, 1.0, 0.0), (1.0, 1.0, 1.0)
 

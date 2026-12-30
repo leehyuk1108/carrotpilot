@@ -773,6 +773,7 @@ class Layout2View:
   travel_m: float = 0.0
   turn_progress: float | None = None
   ego_lamps: tuple[float, float, float] = (0.0, 0.0, 0.0)  # left, high stop, right: 0 off .. 1 brake-lit
+  ego_turns: tuple[float, float] = (0.0, 0.0)  # left, right: its turn signals alone, for a car that has them apart
 
 
 def lane_keys(lanes) -> dict[str, tuple[tuple[ModelPathPoint, ...], str]]:
@@ -838,6 +839,7 @@ class Layout2Smoother:
     self.turn_start_m = 0.0
     self.turn_progress = 0.0
     self.ego_lamps = [0.0, 0.0, 0.0]
+    self.ego_turns = [0.0, 0.0]
     self.flasher = TurnFlasher()
     self.zone_forward: list[float | None] = [None, None]  # the blind-spot stand-in's place, left and right
     self.zone_key = ["", ""]                               # its key: a new one for every car the zone reports
@@ -892,9 +894,10 @@ class Layout2Smoother:
     signals = turn_signals(state)
     flash = self.flasher.update(state, self.now)
     side = [1.0 if (lit if signal else brake) else 0.0 for signal, lit in zip(signals, flash, strict=True)]
-    targets = (side[0], 1.0 if brake else 0.0, side[1])
-    for i, target in enumerate(targets):
-      self.ego_lamps[i] = target if snap else approach(self.ego_lamps[i], target, dt, EGO_LAMP_FADE_S)
+    turns = [1.0 if signal and lit else 0.0 for signal, lit in zip(signals, flash, strict=True)]
+    for levels, targets in ((self.ego_lamps, (side[0], 1.0 if brake else 0.0, side[1])), (self.ego_turns, turns)):
+      for i, target in enumerate(targets):
+        levels[i] = target if snap else approach(levels[i], target, dt, EGO_LAMP_FADE_S)
 
   def _next_lane_lateral(self, sign: float, lane_width_m: float) -> float:
     """The next lane's centre on one side (-1 left, +1 right) by us, from the lane lines when they are seen."""
@@ -1180,7 +1183,7 @@ class Layout2Smoother:
       alert_opacity=self.alert.opacity if self.alert is not None else 0.0,
       travel_m=self.travel_m,
       turn_progress=self.turn_progress if self.turn_key is not None else None,
-      ego_lamps=(self.ego_lamps[0], self.ego_lamps[1], self.ego_lamps[2]),
+      ego_lamps=(self.ego_lamps[0], self.ego_lamps[1], self.ego_lamps[2]), ego_turns=(self.ego_turns[0], self.ego_turns[1]),
     )
 
 

@@ -5,18 +5,20 @@ import { EGO_DEPTH, EGO_SCALE, FRONT_M, Z_NEAR, project, signalSides, spriteRect
 export function egoModel(name) {
   if (name === 'CHEVROLET_TRAVERSE') return 'traverse';
   if (name === 'CHEVROLET_BOLT' || String(name).startsWith('CHEVROLET_BOLT_')) return 'bolt';
+  if (name === 'HYUNDAI_ELANTRA') return 'elantra';      // the AD of 2015 to 2019. Only HLV mode has a model of it: elsewhere it is drawn as any other car
   return 'generic';
 }
 
 export function egoState(st, t) {
   const cs = st.cs, model = st.egoModel;
   if (!model) return null;
-  if (model === 'generic') {      // any other car, where card knows its lamps (carState.exteriorLamps: an Elantra AD)
-    if (cs.lamps == null || cs.canReady === false || t - st.rx.raw >= 1.5) return null;
-    return { model, brake: !!(cs.brakeLamp ?? cs.brake), lamps: cs.lamps, reverse: cs.gear === 'R', hazard: !!cs.hz, left: !!cs.lb, right: !!cs.rb };
-  }
-  if (t - st.rx.raw >= 1.5 || cs.canReady === false) {
+  const silent = t - st.rx.raw >= 1.5 || cs.canReady === false;
+  if (model === 'generic' && (silent || cs.lamps == null)) return null;      // any other car, where card does not know its lamps (carState.exteriorLamps)
+  if (silent) {
     return { model, brake: false, lamps: 0, reverse: false, hazard: false, left: false, right: false };
+  }
+  if (model === 'generic' || model === 'elantra') {
+    return { model, brake: !!(cs.brakeLamp ?? cs.brake), lamps: cs.lamps ?? 0, reverse: cs.gear === 'R', hazard: !!cs.hz, left: !!cs.lb, right: !!cs.rb };
   }
   // Only the supported vehicles use this BCM frame. Ignore echoed frames and expire a lost 1 Hz signal.
   const packet = st.frame(0, 0x140, t, 3);
@@ -27,11 +29,15 @@ export function egoState(st, t) {
     reverse: cs.gear === 'R', hazard: !!(bcm?.[2] & 0x80) || !!cs.hz, left: !!cs.lb, right: !!cs.rb };
 }
 
-/** tailLevel: how bright the tail lamps are, else as on these pictures. */
+/** tailLevel: how bright the tail lamps are (HLV mode's models), else as on these pictures. */
 export function lampLevels(state, signals, tailLevel) {
   const [left, right] = signalSides(state);
   const brake = Number(state.brake), bolt = state.model === 'bolt';
   const tail = state.lamps > 0 ? tailLevel ?? (bolt ? 0.72 : 0.38) : 0;
+  // An Elantra's turn signals are amber and lamps of their own, and it goes on braking beside them. Where it has no model it is any other car.
+  if (state.model === 'elantra' && tailLevel) {
+    return { left: brake, right: brake, stop: brake, tail, reverse: Number(!!state.reverse), turnLeft: left ? signals?.left?.lit ?? 0 : 0, turnRight: right ? signals?.right?.lit ?? 0 : 0 };
+  }
   // The rear red turn signal takes over only its own side, never the high stop lamp.
   const side = (on, light) => Math.max(bolt ? 0 : tail, on ? (light?.lit ?? 0) : brake);
   return { left: side(left, signals?.left), right: side(right, signals?.right), stop: brake,

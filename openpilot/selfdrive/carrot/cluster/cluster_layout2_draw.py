@@ -634,6 +634,9 @@ class Layout2DrawMixin:
     if getattr(state, "ego_model", None) == "bolt":
       # The hatch strips are running lights only. Stop/turn share the two lower red lamps.
       return left, stop, right, ((tail_level or 0.72) if tail else 0.0), float(state.gear_text == "R")
+    if getattr(state, "ego_model", None) == "elantra" and tail_level:
+      # HLV mode's model (without it, it is any other car): it turns with amber lamps of their own and brakes beside them.
+      return stop, stop, stop, tail, float(state.gear_text == "R"), *getattr(view, "ego_turns", (0.0, 0.0))
     return max(tail, left), stop, max(tail, right)
 
   def _l2_ego_beams(self, lamps: int, view=None) -> None:

@@ -15,6 +15,8 @@ def test_all_bolts_use_the_same_ego(name):
   assert ego_model("CHEVROLET_" + name) == "bolt"
   assert ego_model("CHEVROLET_TRAVERSE") == "traverse"
   assert ego_model("CHEVROLET_VOLT") == ego_model("") == "generic"
+  assert ego_model("HYUNDAI_ELANTRA") == "elantra"      # and neither the one after it nor the i30, which look different
+  assert ego_model("HYUNDAI_ELANTRA_2021") == ego_model("HYUNDAI_ELANTRA_GT_I30") == ego_model("HYUNDAI_ELANTRA_HEV_2021") == "generic"
 
 
 def test_bolt_lamps_follow_the_bcm_not_the_pedal():

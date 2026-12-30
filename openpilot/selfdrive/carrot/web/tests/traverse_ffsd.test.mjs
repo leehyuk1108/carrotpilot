@@ -146,7 +146,7 @@ test("the headlamps light the road as in pretty mode, the high beam further; the
   assert.ok(beamLight(2, 8, 1.8) > 0.15); assert.equal(beamLight(2, 30, 3), 0); assert.ok(beamLight(3, 30, 3) > 0);
   assert.deepEqual(FRONT_LIGHT[0], [0, 0, 0]); assert.equal(FRONT_LIGHT.length, 4);
   for (let i = 1; i < 4; i++) assert.ok(FRONT_LIGHT[i].reduce((a, b) => a + b) > FRONT_LIGHT[i - 1].reduce((a, b) => a + b));
-  for (const model of ["traverse", "bolt"]) {
+  for (const model of ["traverse", "bolt", "elantra"]) {
     const state = { model, lamps: 1, brake: false }, tail = lampLevels(state, null, TAIL_LEVEL[model]);
     assert.ok(tail.tail > lampLevels(state).tail && tail.tail < 1); assert.equal(lampLevels({ ...state, brake: true }, null, TAIL_LEVEL[model]).left, 1);
   }

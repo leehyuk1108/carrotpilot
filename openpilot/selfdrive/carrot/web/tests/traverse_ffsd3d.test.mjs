@@ -379,7 +379,7 @@ test("the road and the cars go only where the words are: what is under them and 
 });
 test("the vehicles' files: our Traverse and our Bolt with their lamps, four kinds of clay ones, all inside their size", () => {
   const open = (name) => { const b = readFileSync(new URL(`../assets/pretty/${name}_mesh.bin`, import.meta.url)); return readMesh(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength)); };
-  for (const [name, own] of [["ego_traverse", true], ["ego_bolt", true], ["clay_car"], ["clay_truck"], ["clay_moto"], ["clay_ped"]]) {
+  for (const [name, own] of [["ego_traverse", true], ["ego_bolt", true], ["ego_elantra", true], ["clay_car"], ["clay_truck"], ["clay_moto"], ["clay_ped"]]) {
     const m = open(name), half = [m.length / 2, m.width / 2 * 1.35, m.height];
     assert.equal(!!m.skin, !!own); assert.equal(!!m.over, !!own, "only ours has lamps that light up");
     for (const part of [m.body, m.over]) {
@@ -394,7 +394,7 @@ test("the vehicles' files: our Traverse and our Bolt with their lamps, four kind
     }
   }
   assert.equal(open("clay_car").wheels.length, 0);
-  for (const [name, more] of [["ego_traverse", []], ["ego_bolt", [LAMPS.tail, LAMPS.reverse]]]) {
+  for (const [name, more] of [["ego_traverse", []], ["ego_bolt", [LAMPS.tail, LAMPS.reverse]], ["ego_elantra", [LAMPS.tail, LAMPS.reverse, LAMPS.turnLeft, LAMPS.turnRight]]]) {
     const ego = open(name);
     assert.ok(ego.lamps.left[1] > 0.4 && ego.lamps.right[1] < -0.4 && ego.lamps.left[0] < -1.8 && ego.lamps.brake[2] > 1, "left is left, at the back");
     assert.ok([LAMPS.left, LAMPS.right, LAMPS.brake, LAMPS.head, ...more].every((lamp) => ego.over.lamp.includes(lamp)) && ego.body.lamp.every((lamp) => !lamp));
@@ -408,7 +408,7 @@ test("the vehicles' files: our Traverse and our Bolt with their lamps, four kind
   assert.throws(() => readMesh(new ArrayBuffer(16)), /not a vehicle mesh/);
 });
 test("every face of our car is seen from outside, its right wheels too: the 3D road draws no others", () => {
-  for (const name of ["ego_traverse", "ego_bolt"]) {
+  for (const name of ["ego_traverse", "ego_bolt", "ego_elantra"]) {
     const b = readFileSync(new URL(`../assets/pretty/${name}_mesh.bin`, import.meta.url)), m = readMesh(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
     for (const part of [m.body, ...m.wheels]) {
       const at = (i) => [0, 1, 2].map((k) => part.position[i * 4 + k]), sides = { left: [0, 0], right: [0, 0] };

@@ -18,7 +18,7 @@ import { PATH_ENDS_M, mouth, pathStop, softly } from './pretty_sides.js';
 
 export const BEHIND_M = -46;                                // how far behind us the road is drawn
 const HATCH_SOFT_M = 0.05;       // the ends of the bars of hatched ground
-const OWN = ['traverse', 'bolt'];      // our cars that have a model
+const OWN = ['traverse', 'bolt', 'elantra'];      // our cars that have a model
 const KINDS = ['car', 'truck', 'moto', 'ped'], CHEVRON_MPS = 3.2, POST_MAX = 80;
 const EDGE_IN_M = 0, EDGE_OUT_M = EDGE_WIDE_M, { dash: DASH, width: WIDTH, kerb: KERB, path: PATH_HALF_M, least: LEAST } = FFSD_SHAPE.dark;
 const SMEAR_MOST_M = 0.8, KERB_SMEAR_MOST_M = 1.2, BEND_SMEAR_MOST_M = 0.06, SMEAR_LEAST = 0.45, MANY = 40;       // how far a line is drawn out sideways (one that runs aside keeps its colour), and what is left of it then at least; corners of an outline that is painted as it is
@@ -232,11 +232,11 @@ varying vec2 vUv_; varying float vLamp;
 void main() { vUv_ = uv; vLamp = lamp; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
 `;
 const LIT = `
-uniform sampler2D uGlow; uniform vec4 uLamps; uniform vec2 uMore;        // uMore: running and reversing lights that are apart
+uniform sampler2D uGlow; uniform vec4 uLamps; uniform vec4 uMore;        // uMore: running and reversing lights and turn signals (left, right) that are apart
 uniform vec3 uFront;      // of the headlamps: the running lights, the low beam and the high beam; their glow is no colour but has one of them in each
 varying vec2 vUv_; varying float vLamp;
 void main() {
-  float on = vLamp < 1.5 ? uLamps.x : vLamp < 2.5 ? uLamps.y : vLamp < 3.5 ? uLamps.z : vLamp < 4.5 ? uLamps.w : vLamp < 5.5 ? uMore.x : uMore.y;
+  float on = vLamp < 1.5 ? uLamps.x : vLamp < 2.5 ? uLamps.y : vLamp < 3.5 ? uLamps.z : vLamp < 4.5 ? uLamps.w : vLamp < 5.5 ? uMore.x : vLamp < 6.5 ? uMore.y : vLamp < 7.5 ? uMore.z : uMore.w;
   vec3 c = texture2D(uGlow, vUv_).rgb, f = c * uFront;
   gl_FragColor = vec4(on * (vLamp > 3.5 && vLamp < 4.5 ? min(vec3(1.0), f.r * vec3(1.0, 1.0, 0.98) + f.g * vec3(1.0, 0.97, 0.90) + f.b * vec3(0.93, 0.97, 1.0)) : c), 1.0);
 }`;
@@ -455,7 +455,7 @@ export class Road3d {
       hide() { body.visible = first.visible = false; } };
   }
   own(state) { return OWN.includes(state?.model) ? this.want(`ego_${state.model}`) : null; }
-  /** Our own car: a Traverse or a Bolt as it is, any other one in white clay with two lamps. */
+  /** Our own car: a Traverse, a Bolt or an Elantra as it is, any other one in white clay with two lamps. */
   drawEgo(view, pal, state, sight) {
     const own = this.own(state), mesh = own || this.want('clay_car'), forward = M.REAR_M;
     const size = own ? CAR_SCALE : EGO_LENGTH_M * 0.94 / (mesh?.length || 4.1);
@@ -476,7 +476,7 @@ export class Road3d {
       E.eye.value.set((sight.eye[2] - middle) / size, -sight.eye[0] / size, sight.eye[1] / size);
       E.lamps.value.set(l.left, l.right, l.stop, state.lamps > 0 ? 1 : 0); E.front.value.set(...FRONT_LIGHT[Math.max(0, Math.min(3, Math.floor(state.lamps) || 0))]);
       if (own.skin) { E.picture.value = own.skin; E.light.value = own.glow; }
-      if (own.over) { E.lit.geometry = own.over; E.lit.matrixWorld.copy(body.matrixWorld); E.more.value.set(l.tail, l.reverse || 0); }
+      if (own.over) { E.lit.geometry = own.over; E.lit.matrixWorld.copy(body.matrixWorld); E.more.value.set(l.tail, l.reverse || 0, l.turnLeft || 0, l.turnRight || 0); }
       if (own.wheels.length) this.roll(E, own, body.matrixWorld, (view.speed || 0) * (state.reverse ? -1 : 1), view.now);
     } else set4(E.tone, pal.ego, 0);
     if (own) return;
@@ -499,7 +499,7 @@ export class Road3d {
     }
   }
   egoSlot() {
-    const solid = { depthTest: true, depthWrite: true, side: THREE.FrontSide }, added = { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor }, one = { value: 1 }, slot = { tone: { value: new THREE.Vector4() }, unit: { value: 1 }, eye: { value: new THREE.Vector3() }, lamps: { value: new THREE.Vector4() }, gain: { value: 1 }, picture: { value: null }, light: { value: null }, front: { value: new THREE.Vector3() }, more: { value: new THREE.Vector2() }, still: { value: new THREE.Vector4(0, 1, 0, 0) }, quick: { value: new THREE.Vector4(0, 1, 0, 0) } };
+    const solid = { depthTest: true, depthWrite: true, side: THREE.FrontSide }, added = { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor }, one = { value: 1 }, slot = { tone: { value: new THREE.Vector4() }, unit: { value: 1 }, eye: { value: new THREE.Vector3() }, lamps: { value: new THREE.Vector4() }, gain: { value: 1 }, picture: { value: null }, light: { value: null }, front: { value: new THREE.Vector3() }, more: { value: new THREE.Vector4() }, still: { value: new THREE.Vector4(0, 1, 0, 0) }, quick: { value: new THREE.Vector4(0, 1, 0, 0) } };
     slot.clay = new THREE.Mesh(undefined, this.material(CLAY_VERTEX, CLAY, [], solid, { uTone: slot.tone, uOpacity: one }));
     slot.full = new THREE.Mesh(undefined, this.material(EGO_VERTEX, EGO, [], solid, { uUnit: slot.unit, uEye: slot.eye, uLamps: slot.lamps, uGain: slot.gain }));
     slot.skin = new THREE.Mesh(undefined, this.material(SKIN_VERTEX, SKIN, [], solid, { uUnit: slot.unit, uEye: slot.eye, uGain: slot.gain, uSkin: slot.picture, uQuick: slot.still }));

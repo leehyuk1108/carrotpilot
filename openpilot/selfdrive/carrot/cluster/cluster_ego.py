@@ -10,6 +10,8 @@ def ego_model(fingerprint: str) -> str:
   # Bolt EV and EUV deliberately share this sprite, including non-ACC and pedal variants.
   if fingerprint.startswith("CHEVROLET_BOLT_") or fingerprint == "CHEVROLET_BOLT":
     return "bolt"
+  if fingerprint == "HYUNDAI_ELANTRA":      # the AD of 2015 to 2019. Only HLV mode has a model of it: elsewhere it is drawn as any other car
+    return "elantra"
   return "generic"
 
 

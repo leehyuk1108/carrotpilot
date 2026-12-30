@@ -1276,6 +1276,21 @@ def test_the_ego_turn_signal_flashes_its_red_lamp_whatever_the_brake_does():
   assert {lamps[0] for lamps in hazard} == {0.0, 1.0}
 
 
+def test_an_elantras_turn_signals_are_apart_where_it_has_a_model():
+  import cluster_layout2_draw as D
+  smoother = L2.Layout2Smoother()
+  for i in range(3):
+    view = smoother.update(base_state(brake_lights=True, hazard_lights=False, left_signal=True, right_signal=False), 100.0 + i * 0.05)
+  assert view.ego_turns == (1.0, 0.0) and view.ego_lamps == (1.0, 1.0, 1.0)
+  hud = types.SimpleNamespace(_l2_exterior_lamps=lambda state: state.exterior_lamps)
+  levels = lambda model, view, level=None, gear="D": D.Layout2DrawMixin._l2_ego_lamp_levels(     # noqa: E731
+    hud, types.SimpleNamespace(exterior_lamps=1, ego_model=model, gear_text=gear), view, *([level] if level else []))
+  dark = L2.Layout2View(ego_lamps=(0.0, 1.0, 1.0))                                  # between two flashes
+  assert levels("elantra", dark, 0.5) == (1.0, 1.0, 1.0, 0.5, 0.0, 0.0, 0.0)
+  assert levels("elantra", view, 0.5, "R") == (1.0, 1.0, 1.0, 0.5, 1.0, 1.0, 0.0)
+  assert levels("elantra", dark) == levels("generic", dark), "in the other layouts it is any other car"
+
+
 def test_the_ego_lamp_levels_add_the_tail_lamps_and_headlamps_light_the_road_at_night():
   import cluster_layout2_draw as D
   view = L2.Layout2View(ego_lamps=(1.0, 0.0, 0.0))

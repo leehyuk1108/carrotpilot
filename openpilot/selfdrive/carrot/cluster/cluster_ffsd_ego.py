@@ -17,10 +17,11 @@ from pathlib import Path
 import numpy as np
 
 PRETTY = Path(__file__).resolve().parents[1] / "web" / "assets" / "pretty"
-MESHES = {name: PRETTY / f"ego_{name}_mesh.bin" for name in ("traverse", "bolt")}       # by cluster_ego.ego_model()
-# which of the lamps' levels a part has (cluster_layout2_draw._l2_ego_lamp_levels; a Bolt has its running and reversing lights apart)
-SIDES = {"left": 0, "brake": 1, "right": 2, "tail": 3, "reverse": 4}
-HEAD = 5                                              # and the headlamps, which only a model with pictures has apart
+MESHES = {name: PRETTY / f"ego_{name}_mesh.bin" for name in ("traverse", "bolt", "elantra")}       # by cluster_ego.ego_model()
+# which of the lamps' levels a part has (cluster_layout2_draw._l2_ego_lamp_levels; a Bolt has its running and reversing lights apart,
+# an Elantra its turn signals too: they are amber, and it goes on braking beside them)
+SIDES = {"left": 0, "brake": 1, "right": 2, "tail": 3, "reverse": 4, "turnLeft": 5, "turnRight": 6}
+HEAD = 7                                              # and the headlamps, which only a model with pictures has apart
 NIGHT = 0.86                                          # the skin is as bright as by day
 SUN = np.array([-0.24, 0.90, -0.36], np.float32)      # where the light comes from: above, behind us and a little to the left
 SUN /= np.linalg.norm(SUN)

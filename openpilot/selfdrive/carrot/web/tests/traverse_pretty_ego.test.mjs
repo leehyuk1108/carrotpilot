@@ -20,6 +20,8 @@ test("EV, EUV and pedal configurations share one car, Volt and unknown cars keep
   }
   assert.equal(egoModel("CHEVROLET_TRAVERSE"), "traverse");
   assert.equal(egoModel("CHEVROLET_VOLT"), "generic");
+  assert.equal(egoModel("HYUNDAI_ELANTRA"), "elantra");
+  for (const name of ["HYUNDAI_ELANTRA_2021", "HYUNDAI_ELANTRA_GT_I30"]) assert.equal(egoModel(name), "generic", "they look different");
   assert.equal(egoModel(undefined), "generic");
   assert.equal(egoState(new LiveState(), 10), null);
 });
@@ -73,14 +75,29 @@ test("an Elantra's lamps and lines come from what card reads of them", () => {
   st.onCarState(car, 10);
   assert.deepEqual(laneTypes(st, 10), [0, 1, 2, 0]);
   const state = egoState(st, 10);
-  assert.deepEqual([state.model, state.lamps, state.brake, state.hazard], ["generic", 2, true, false]);
-  assert.deepEqual(lampLevels(state), { left: 1, right: 1, stop: 1, tail: 0.38, reverse: 0 });
+  assert.deepEqual([state.model, state.lamps, state.brake, state.hazard], ["elantra", 2, true, false]);
+  assert.deepEqual(lampLevels(state), { left: 1, right: 1, stop: 1, tail: 0.38, reverse: 0 }, "where it has no model of its own it is any other car");
   for (const [lamps, level] of [[{}, 0], [{ parkingLights: true }, 1], [{ parkingLights: true, lowBeam: true, highBeam: true }, 3]]) {
     st.onCarState({ canValid: true, brakeLightsValid: true, exteriorLamps: { valid: true, ...lamps } }, 11);
     assert.deepEqual([egoState(st, 11).lamps, egoState(st, 11).brake], [level, false]);
   }
-  assert.equal(egoState(st, 13), null, "nothing is known of it when the car falls silent");
+  const dark = { model: "elantra", brake: false, lamps: 0, reverse: false, hazard: false, left: false, right: false };
+  assert.deepEqual(egoState(st, 13), dark, "it stays the car that it is when it falls silent, without its lamps");
   st.onCarState({ canValid: true, exteriorLamps: { valid: false } }, 14);
-  assert.equal(egoState(st, 14), null, "nor of a car whose lamps card does not know");
+  assert.deepEqual(egoState(st, 14), dark, "and while card does not know its lamps");
+  st.egoModel = "generic";
+  assert.equal(egoState(st, 14), null, "nothing is known of any other car then");
+  st.onCarState({ canValid: true, exteriorLamps: { valid: true, lowBeam: true } }, 15);
+  assert.deepEqual([egoState(st, 15).model, egoState(st, 15).lamps, egoState(st, 17)], ["generic", 2, null]);
   assert.equal(st.cs.slm, null);
+});
+
+test("an Elantra turns with amber lamps of their own and goes on braking beside them", () => {
+  const st = new LiveState();
+  st.egoModel = "elantra";
+  st.onCarState({ canValid: true, brakeLightsValid: true, brakeLights: true, leftBlinker: true, gearShifter: "reverse", exteriorLamps: { valid: true, parkingLights: true } }, 10);
+  const state = egoState(st, 10), signals = { left: { lit: 0.8 }, right: { lit: 0 } };
+  assert.deepEqual(lampLevels(state, signals, 0.8), { left: 1, right: 1, stop: 1, tail: 0.8, reverse: 1, turnLeft: 0.8, turnRight: 0 });
+  assert.deepEqual(lampLevels({ ...state, brake: false, lamps: 0, hazard: true, reverse: false }, { left: { lit: 1 }, right: { lit: 1 } }, 0.8),
+    { left: 0, right: 0, stop: 0, tail: 0, reverse: 0, turnLeft: 1, turnRight: 1 });
 });

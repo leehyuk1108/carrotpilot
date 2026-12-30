@@ -13,7 +13,8 @@ PATHS = ['LICENSE', 'opendbc_repo/LICENSE', 'openpilot/__init__.py', 'openpilot/
          'openpilot/selfdrive/car/vehicle_care.py',
          'openpilot/selfdrive/carrot/cluster', 'openpilot/selfdrive/carrot/road_marks',
          # our car in ClusterHudDisplayMode 5, whichever it is: a mesh and its two pictures
-         *(f'openpilot/selfdrive/carrot/web/assets/pretty/ego_{car}_{part}' for car in ('traverse', 'bolt') for part in ('mesh.bin', 'skin.jpg', 'glow.png')),
+         *(f'openpilot/selfdrive/carrot/web/assets/pretty/ego_{car}_{part}'
+           for car in ('traverse', 'bolt', 'elantra') for part in ('mesh.bin', 'skin.jpg', 'glow.png')),
          'openpilot/selfdrive/navdy', 'openpilot/selfdrive/carrot/carrot_navi.py',
          'openpilot/selfdrive/carrot/carrot_navi_cereal.py', 'openpilot/selfdrive/carrot/deceleration_source.py',
          'openpilot/selfdrive/carrot/deceleration_display.py', 'openpilot/selfdrive/carrot/carrot_man_input.py',

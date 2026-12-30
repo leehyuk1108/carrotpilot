@@ -293,7 +293,8 @@ def test_the_width_is_the_messages_or_the_models():
 
 
 # each car's length, its width with the mirrors, its height with the aerial (m) and the lamps that light up
-CARS = {"traverse": (5.23, 2.25, 1.85, {0, 1, 2, EGO.HEAD}), "bolt": (4.31, 2.0, 1.66, {0, 1, 2, 3, 4, EGO.HEAD})}
+CARS = {"traverse": (5.23, 2.25, 1.85, {0, 1, 2, EGO.HEAD}), "bolt": (4.31, 2.0, 1.66, {0, 1, 2, 3, 4, EGO.HEAD}),
+        "elantra": (4.57, 2.05, 1.46, {0, 1, 2, 3, 4, 5, 6, EGO.HEAD})}
 
 
 @pytest.mark.parametrize("name", CARS)
@@ -305,7 +306,10 @@ def test_our_car_file_is_read_and_lit(name):
   assert model.parts[0].lamp is None and {part.lamp for part in model.parts[1:]} - {None} == lamps
   assert model.skin.name == f"ego_{name}_skin.jpg"
   for part in model.parts:                        # left is left, and all but the headlamps are at its back
-    if part.lamp is not None:
+    if part.lamp in (5, 6):                       # but amber turn signals: at both ends, and on the mirror
+      side, ahead = part.points[np.unique(part.faces)][:, [0, 2]].T
+      assert np.all(side < -0.4 if part.lamp == 5 else side > 0.4) and ahead.min() < -1.8 and ahead.max() > 1.8 and np.any(np.abs(ahead) < 1.0)
+    elif part.lamp is not None:
       middle = part.points[np.unique(part.faces)].mean(axis=0)
       assert (middle[2] > 1.5) == (part.lamp == EGO.HEAD) and {0: middle[0] < -0.4, 2: middle[0] > 0.4}.get(part.lamp, abs(middle[0]) < 0.15)
   assert (model.skin is None) == (model.glow is None) == (model.parts[0].places is None)
@@ -588,7 +592,7 @@ def test_the_ground_is_as_dark_as_beside_the_road_and_the_lamps_shine_only_when_
 
 
 @RENDER
-@pytest.mark.parametrize("car", ["traverse", "bolt"])
+@pytest.mark.parametrize("car", ["traverse", "bolt", "elantra"])
 def test_our_lamps_light_up_as_they_are_and_nothing_glows_around_them(car, screen):  # noqa: F811
   renderer, draw = screen()
   renderer.set_ffsd_mode(True)
@@ -597,8 +601,9 @@ def test_our_lamps_light_up_as_they_are_and_nothing_glows_around_them(car, scree
                                          brake_lights=brake), 20)[:, near].astype(int)
   dark, tail, stop = shown(0, False), shown(1, False), shown(1, True)
   red = lambda picture: np.argwhere((picture[..., 0] - dark[..., 0]) > 60)     # noqa: E731
+  redness = lambda picture: np.clip(picture[..., 0] - picture[..., 1:].max(axis=-1), 0, None).sum()     # noqa: E731
   driving, braking = red(tail), red(stop)
-  assert len(driving) > 60 and len(braking) > len(driving) and stop[..., 0].sum() > tail[..., 0].sum() + 2000
+  assert len(driving) > 60 and len(braking) > len(driving) and redness(stop) > redness(tail) + 2000
   eye = renderer._ffsd_eye(road(speed_kph=50.0), renderer._road_l3_view, renderer._ffsd_now())
   under = slice(int(eye.bumper) + 12, None)       # the road behind it stays as it is
   assert np.abs(stop[under] - dark[under]).max() <= 2
@@ -658,6 +663,29 @@ def test_a_bolt_is_a_bolt_with_its_own_lamps(screen):  # noqa: F811
   assert renderer._ffsd_car is held and len(tail) > 20 and len(stop) > 10
   low = stop[stop[:, 0] > tail[:, 0].max()]       # it brakes with the lamps below those it drives with, and the one above its window
   assert len(low) > 6 and np.ptp(low[:, 1]) > 80 and (stop[:, 0] < tail[:, 0].min()).any()
+
+
+@RENDER
+def test_an_elantra_turns_in_amber_and_goes_on_braking(screen):  # noqa: F811
+  renderer, draw = screen()
+  renderer.set_ffsd_mode(True)
+  still = {"speed_kph": 50.0, "model_path": (), "ego_model": "elantra", "exterior_lamps": 1}
+
+  def lit(**lamps):
+    """How much amber and red there is at its left and right lamps while its turn signal is on. The eye moves with the signal: not at the same place."""
+    draw(road(**still, **lamps), 20)
+    near = max((draw(road(**still, **lamps), 1)[250:, 820:1100].astype(int) for _ in range(20)), key=lambda picture: int(picture[..., 1].sum()))
+    r, g, b = near[..., 0], near[..., 1], near[..., 2]
+    amber, red = (r > 220) & (g > 120) & (g - b > 60), (r > 220) & (g < 160) & (g - b < 60) & (r - g > 90)
+    return [int(on[:, side].sum()) for on in (amber, red) for side in (slice(0, 120), slice(160, None))]
+  driving, braking = lit(brake_lights=False), lit(brake_lights=True)
+  left = lit(brake_lights=True, left_signal=True, right_signal=False)
+  right = lit(brake_lights=True, left_signal=False, right_signal=True)
+  both = lit(brake_lights=True, hazard_lights=True)
+  assert driving[:2] == braking[:2] == [0, 0] and min(braking[2:]) > 20
+  assert left[0] > 10 and left[1] == 0 and right[1] > 10 and right[0] == 0 and min(both[:2]) > 10
+  for lamps in (left, right, both):
+    assert min(lamps[2:]) > 0.75 * min(braking[2:])
 
 
 @RENDER
