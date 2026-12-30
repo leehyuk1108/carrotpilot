@@ -200,13 +200,22 @@ def has_gm_gap_menu(CP) -> bool:
   return getattr(CP, "brand", "") == "gm" and not (int(getattr(CP, "flags", 0)) & GMFlags.NO_CAMERA.value)
 
 
-# A gas tap (set speed +10, or cruise on) is a short press of its own: at least 0.1 s long, after at least 0.3 s with the
-# foot off. A foot resting on the press threshold, or a pedal sensor that jumps, makes presses of 0.02-0.1 s with gaps
-# just as short: each counted as a tap and the set speed ran 70 -> 150 in 0.53 s (Bolt without ACC, rlog
-# 0000001a--096289e150--43) and 30 -> 100 -> 150 (Bolt EUV, rlog 00000116--9366dae51b--9). Neither limit alone stops the
-# second one.
-GAS_TAP_MIN_FRAMES = 10  # 0.1 s
-GAS_TAP_MIN_REST_FRAMES = 30  # 0.3 s
+# A gas tap (set speed +10, or cruise on) is a push of its own, shorter than 0.4 s. A foot resting on the press threshold, or a
+# pedal sensor that jumps, makes presses of 0.02-0.1 s with gaps just as short: each counted as a tap and the set speed ran
+# 70 -> 150 in 0.53 s (Bolt without ACC, rlog 0000001a--096289e150--43) and 30 -> 100 -> 150 (Bolt EUV, rlog
+# 00000116--9366dae51b--9). Where only the press is known, a tap is 0.1 s long after 0.3 s with the foot off.
+# Real taps can be shorter: on the Traverse 0.04-0.29 s, down to 0.13 s after the one before, and those limits let 5 of 13 through
+# (rlogs 00000368 and 00000369, 2026-12-28/29). Where the way of the pedal is known (gas_pedal_sample) that tells them apart: a tap
+# comes from the rest position and goes well past the threshold, a resting foot stays around it.
+GAS_TAP_LONG_FRAMES, GAS_TAP_LONG_REST_FRAMES = 10, 30
+GAS_TAP_MIN_FRAMES, GAS_TAP_MIN_REST_FRAMES = 3, 10  # with a known way
+# Depths, from -1 with the foot off to 0 at the threshold. Resting feet: -0.5 to 0.3, taps: from -1 to 0.4-3.6. The second sample
+# from the end counts, not the outermost: one alone (they come every 0.02 s) may be a jump of the sensor. -inf is one for certain,
+# as on the Bolt EUV above, and then there was no tap. Nor when three samples are lower than the rest position: a pedal let go
+# springs back that far for two at most, and that faulty one stayed there.
+GAS_TAP_OFF_DEPTH, GAS_TAP_DEPTH = -0.6, 0.3
+GAS_REST_DEPTH_MIN = -1.65
+GAS_REST_SAMPLES = 25  # the last 0.5 s with the foot off
 
 
 class VCruiseCarrot:
@@ -216,8 +225,14 @@ class VCruiseCarrot:
   _always_lateral_drive: bool | None = None
   _always_lateral_saved = False  # the saved AlwaysLateral, read with the other settings
   _drive_id = 0  # deviceState.startedMonoTime of the drive card is in; 0 until known and while offroad
-  _gas_rest_frames = GAS_TAP_MIN_REST_FRAMES  # frames the foot was off before the current press
-  _gas_bounce = False  # the press _gas_tok reports was too short, or too soon after the last one, to be a tap
+  gas_pedal_sample: tuple[int, float] | None = None  # set by card each frame, for cars whose pedal is measured: (time, depth)
+  _gas_rest_frames = GAS_TAP_LONG_REST_FRAMES  # frames the foot was off before the current press
+  _gas_rest_depths: tuple[float, ...] = ()  # the last samples of them
+  _gas_press_depths: tuple[float, ...] = ()  # the two deepest samples of the current press, the deepest last
+  _gas_sample_time: int | None = None  # of the sample that was looked at last
+  _gas_press_engaged = False  # the current press began while engaged
+  _gas_flicker = False  # the last press began before the foot was really off
+  _gas_bounce = False  # the press _gas_tok reports was no push of its own, so no tap
   _had_drive = False  # card has been in a drive (a later drive id is one card was not restarted for)
   # card was started within a drive another card had already reached its loop in (card.py: CarParams was already
   # there); _restart_off: the first drive it learns is that drive, so it cannot know what a long cancel set before
@@ -1403,11 +1418,34 @@ class VCruiseCarrot:
 
     return self._auto_speed_up(v_cruise_kph)
 
+  def _is_gas_tap(self, pressed, depth):
+    """The press that ends now, pressed frames long and at this depth, was a tap. Remembers whether it was a flicker for the next one."""
+    rest = self._gas_rest_frames
+    long_rest = rest >= GAS_TAP_LONG_REST_FRAMES
+    if self.gas_pedal_sample is None:
+      return long_rest and pressed >= GAS_TAP_LONG_FRAMES
+    low = sorted(self._gas_rest_depths)[:3]
+    foot_off = rest >= GAS_TAP_MIN_REST_FRAMES and len(low) > 1 and low[1] <= GAS_TAP_OFF_DEPTH
+    flicker, self._gas_flicker = self._gas_flicker, not foot_off
+    if not foot_off or flicker and not long_rest or -math.inf in (low[0], *depth) or low[-1] < GAS_REST_DEPTH_MIN:
+      return False
+    return pressed >= GAS_TAP_MIN_FRAMES and len(self._gas_press_depths) == 2 and self._gas_press_depths[0] >= GAS_TAP_DEPTH
+
+  def _new_gas_depth(self):
+    """The depth in a tuple, or an empty one while the last sample is still the newest."""
+    if self.gas_pedal_sample is None or self.gas_pedal_sample[0] == self._gas_sample_time:
+      return ()
+    self._gas_sample_time, depth = self.gas_pedal_sample
+    return (depth,)
+
   def _prepare_brake_gas(self, CS, CC):
+    depth = self._new_gas_depth()
     if CS.gasPressed:
       gas_pressed_start = self._gas_pressed_count <= 0
       if gas_pressed_start:
         self._gas_rest_frames = -self._gas_pressed_count  # 0: the foot was on the pedal from the first frame
+        self._gas_press_depths, self._gas_press_engaged = (), CC.enabled
+      self._gas_press_depths = tuple(sorted(self._gas_press_depths + depth)[-2:])
       cancel_soft_hold = gas_pressed_start and self._soft_hold_active > 0 and self._cruise_cancel_state
       self._paddle_decel_active = False
       self._paddle_resume_kph = 0
@@ -1426,8 +1464,13 @@ class VCruiseCarrot:
         self._cruise_control(-1, 0, "Cruise off (gas pressed)")
     else:
       self._gas_tok = True if 0 < self._gas_pressed_count < self._gas_tok_timer and not self.speedcam_gas_tok_consumed else False
-      self._gas_bounce = self._gas_tok and (self._gas_pressed_count < GAS_TAP_MIN_FRAMES or
-                                            self._gas_rest_frames < GAS_TAP_MIN_REST_FRAMES)
+      if self._gas_pressed_count > 0:
+        # A press from before engaging asked for no speed.
+        self._gas_bounce = (not self._is_gas_tap(self._gas_pressed_count, depth) or CC.enabled and not self._gas_press_engaged) and self._gas_tok
+        self._gas_rest_depths = ()
+      else:
+        self._gas_bounce = False
+      self._gas_rest_depths = (self._gas_rest_depths + depth)[-GAS_REST_SAMPLES:]
       self._gas_pressed_count = min(-1, self._gas_pressed_count - 1)
       if self._gas_pressed_count < -1:
         self._gas_pressed_count_last = 0

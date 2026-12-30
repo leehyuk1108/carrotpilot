@@ -6,7 +6,8 @@ import re
 import pytest
 
 from openpilot.cereal import car
-from openpilot.selfdrive.car.cruise import GAS_TAP_MIN_FRAMES, GAS_TAP_MIN_REST_FRAMES, GM_GAP_MENU_FRAMES, ButtonType, VCruiseCarrot, \
+from openpilot.selfdrive.car.cruise import GAS_TAP_LONG_FRAMES, GAS_TAP_LONG_REST_FRAMES, GAS_TAP_MIN_FRAMES, GAS_TAP_MIN_REST_FRAMES, \
+  GM_GAP_MENU_FRAMES, ButtonType, VCruiseCarrot, \
   has_gm_gap_menu, is_hold_interlock_active
 from openpilot.selfdrive.carrot.cruise_gap import cruise_gap_levels
 from openpilot.selfdrive.carrot.bluetooth.model import BLUETOOTH_CANCEL
@@ -711,7 +712,7 @@ def test_engaged_gas_tap_changes_speed_without_automatic_activation(auto_cruise,
     assert helper._activate_cruise == 0
 
 
-@pytest.mark.parametrize('pressed_frames', [0, 1, 9, 10, 20, 39, 40, 41, 100])
+@pytest.mark.parametrize('pressed_frames', [0, 1, 2, 3, 4, 9, 10, 20, 39, 40, 41, 100])
 def test_engaged_gas_tap_duration_boundaries(pressed_frames):
   helper, CS, CC = make_pedal_speed_helper(0, 50, True)
   CS.gasPressed, CS.gas = True, 0.1
@@ -720,18 +721,21 @@ def test_engaged_gas_tap_duration_boundaries(pressed_frames):
     assert helper._update_cruise_state(CS, CC, 80) == 80
   CS.gasPressed, CS.gas = False, 0
   helper._prepare_brake_gas(CS, CC)
-  is_tap = GAS_TAP_MIN_FRAMES <= pressed_frames < helper._gas_tok_timer
+  is_tap = GAS_TAP_LONG_FRAMES <= pressed_frames < helper._gas_tok_timer
   assert (helper._gas_tok and not helper._gas_bounce) == is_tap
   assert helper._update_cruise_state(CS, CC, 80) == (90 if is_tap else 80)
   assert helper._activate_cruise == 0
 
 
 def play_gas(helper, CS, CC, runs, set_speed):
-  """Runs of (gasPressed, frames) through the pedal and cruise-state steps of each frame: every set speed they gave."""
+  """Runs of (gasPressed, frames, depth or nothing) through the pedal and cruise-state steps of each frame: every set speed they gave."""
   speeds = [set_speed]
-  for pressed, frames in runs:
+  for pressed, frames, *depth in runs:
     CS.gasPressed, CS.gas = pressed, 0.1 if pressed else 0
-    for _ in range(frames):
+    for frame in range(frames):
+      # The pedal sends every 0.02 s, and gasPressed changes only with what it sends
+      helper.test_samples = getattr(helper, 'test_samples', 0) + (frame % 2 == 0)
+      helper.gas_pedal_sample = (helper.test_samples, depth[0]) if depth else None
       helper._prepare_brake_gas(CS, CC)
       set_speed = helper._update_cruise_state(CS, CC, set_speed)
       if set_speed != speeds[-1]:
@@ -739,26 +743,164 @@ def play_gas(helper, CS, CC, runs, set_speed):
   return speeds
 
 
-# gasPressed runs (frames of 10 ms) of two drives whose set speed ran up by itself, both while engaged
-RESTING_FOOT = [(True, 89), (False, 10), (True, 6), (False, 8), (True, 3), (False, 1), (True, 11), (False, 2), (True, 4),
-                (False, 2), (True, 4), (False, 4), (True, 4), (False, 2), (True, 4), (False, 2), (True, 2), (False, 94),
-                (True, 148)]  # Bolt without ACC, rlog 0000001a--096289e150--43, 28.0-32.0 s: 70 -> 150
-JUMPING_PEDAL = [(False, 23), (True, 4), (False, 35), (True, 2), (False, 2), (True, 6), (False, 2), (True, 2), (False, 2),
-                 (True, 2), (False, 4), (True, 4), (False, 2), (True, 4), (False, 2), (True, 2), (False, 3),
-                 (True, 59)]  # Bolt EUV with a faulty pedal, rlog 00000116--9366dae51b--9, 25.4-27.0 s
+JUMP = -math.inf  # the depth of a sample where no pedal can be
 
 
-@pytest.mark.parametrize('runs', [RESTING_FOOT, JUMPING_PEDAL])
+def on_off(*runs):
+  """(frames, depth) of a press and of the gap after it, in turns"""
+  return [(index % 2 == 0, *run) for index, run in enumerate(runs)]
+
+
+# gasPressed runs (frames of 10 ms, and the deepest or the highest place of the pedal) of drives whose set speed ran up by itself,
+# all while engaged
+RESTING_FOOT = on_off((89, 1.5), (10, .2), (6, .3), (8, .2), (3, .3), (1, .2), (11, .3), (2, .2), (4, .3), (2, .2), (4, .3), (4, .2),
+                      (4, .3), (2, .2), (4, .3), (2, .2), (2, .3), (94, -.2),
+                      (148, 1.3))  # Bolt without ACC, rlog 0000001a--096289e150--43, 28.0-32.0 s: 70 -> 150
+JUMPING_PEDAL = on_off((100, 2.), (150, JUMP), (4, .4), (35, JUMP), (2, .5), (2, -1.7), (6, .6), (2, .1), (2, .5), (2, .1), (2, .4), (4, JUMP),
+                       (4, 1.2), (2, -.8),
+                       (4, 1.5), (2, -.6), (2, 1.6), (3, -.4), (210, 3.3), (2, -.4), (8, 2.7), (2, -.4), (11, 2.3), (2, -1.1), (10, 1.5),
+                       (6, -1.), (5, 1.2), (2, -.9), (4, 1.6), (12, -1.2), (12, 1.4), (2, -.9), (2, 1.3), (4, -1.), (13, 1.4),
+                       (2, -1.1), (59, 1.))  # Bolt EUV with a faulty pedal, rlog 00000116--9366dae51b--9, 25.6-33.2 s
+TRAVERSE_FOOT = on_off((1492, 4.), (41, -.5), (2, .2), (5, -.1), (2, .2), (12, -.1), (2, .2), (2, 0.), (2, .1), (2, 0.), (2, .2), (2, 0.),
+                       (2, .1), (8, 0.), (3, 0.), (8, 0.), (4, .2), (6, -.1), (2, 0.), (2, 0.), (6, .1), (4, 0.), (4, .3), (6, 0.), (7, .3),
+                       (2, 0.), (12, .3), (2, 0.), (2, .1), (4, 0.), (29, .2), (4, 0.),
+                       (54, .3))  # Traverse, rlog 00000364--1e1c7b8f12--20, 23.0-26.5 s: 50 -> 150
+TRAVERSE_LIFTING = on_off((60, .6), (30, -.5), (3, 0.), (12, -.1), (2, .2), (4, -.1), (2, .1), (18, -.1), (2, .1), (3, -.2), (2, .1),
+                          (18, -.2), (2, .1), (6, -.1), (3, .2), (4, -.1), (6, .1), (2, -.1), (2, .1), (12, -.1), (2, .2), (7, -.1), (2, .1),
+                          (282, -.9), (453, 1.2))  # Traverse, rlog 00000364--1e1c7b8f12--71, 15.4-24.9 s: 38 -> 150
+
+
+@pytest.mark.parametrize('runs', [RESTING_FOOT, JUMPING_PEDAL, TRAVERSE_FOOT, TRAVERSE_LIFTING])
 def test_a_flickering_gas_press_is_no_tap(runs):
   helper, CS, CC = make_pedal_speed_helper(0, 9, True)
-  assert play_gas(helper, CS, CC, runs, 70) == [70]
+  assert play_gas(helper, CS, CC, [(False, 200, -1.), *runs], 70) == [70]
   # and the driver's own taps right after it still count
-  assert play_gas(helper, CS, CC, [(False, 60), (True, 20), (False, 35), (True, 20), (False, 5)], 70) == [70, 80, 90]
+  assert play_gas(helper, CS, CC, [(False, 60, -1.), *on_off((20, 2.), (15, -1.), (5, 1.), (5, -1.))], 70) == [70, 80, 90]
+
+
+@pytest.mark.parametrize('runs', [RESTING_FOOT, JUMPING_PEDAL, TRAVERSE_FOOT, TRAVERSE_LIFTING])
+def test_a_flicker_is_no_tap_either_where_the_pedal_is_not_measured(runs):
+  helper, CS, CC = make_pedal_speed_helper(0, 9, True)
+  assert play_gas(helper, CS, CC, [(False, 200), *(run[:2] for run in runs)], 70) == [70]
+
+
+# The driver's own taps while engaged, with the limits of 2026-12-27 (0.1 s after 0.3 s) 5 of 13 counted
+DRIVER_TAPS = {
+  '00000368--fa3bf22fb3--7 26.6': (3, on_off((6, 3.5), (13, -1.), (4, 2.1), (210, -1.1), (12, 3.1), (38, -1.1))),
+  '00000368--fa3bf22fb3--8 34.3': (3, on_off((7, 3.6), (571, -1.1), (4, 1.5), (131, -1.1), (29, 3.7), (38, -1.1))),
+  '00000369--b06a4fae62--5 43.0': (3, on_off((12, 3.5), (19, -1.1), (8, 1.6), (82, -1.1), (12, 2.6), (38, -1.1))),
+  '00000369--b06a4fae62--7 43.6': (4, on_off((4, .8), (51, -1.1), (7, 1.4), (305, -1.1), (8, 1.3), (156, -1.2), (16, 3.3), (37, -1.1))),
+}
+
+
+@pytest.mark.parametrize('taps,runs', DRIVER_TAPS.values(), ids=DRIVER_TAPS)
+def test_every_tap_of_the_driver_counts_at_once(taps, runs):
+  helper, CS, CC = make_pedal_speed_helper(0, 50, True)
+  speed = 50
+  play_gas(helper, CS, CC, [(False, 60, -1.)], speed)
+  for run in runs:
+    if run[0]:
+      assert play_gas(helper, CS, CC, [run], speed) == [speed]
+    else:  # in the first frame with the foot off
+      assert play_gas(helper, CS, CC, [(False, 1, run[2])], speed) == [speed, speed + 10]
+      speed += 10
+      assert play_gas(helper, CS, CC, [(False, run[1] - 1, run[2])], speed) == [speed]
+  assert speed == 50 + 10 * taps
+
+
+@pytest.mark.parametrize('rest,low,frames,peak,tap', [
+  (10, -1., 4, .3, True), (9, -1., 4, 2., False), (10, -1., 2, 2., False), (10, -1., 4, .2, False), (100, -1., 10, .2, False), (100, -1., 10, .3, True),
+  (10, -.5, 20, 2., False), (100, -.5, 20, 2., False), (100, -.6, 20, 2., True),
+  (10, -1.6, 4, 2., True), (25, -2.1, 8, 1.5, False), (100, JUMP, 20, 2., False), (100, -1., 39, .5, True), (100, -1., 40, 2., False)])
+def test_what_makes_a_tap(rest, low, frames, peak, tap):
+  helper, CS, CC = make_pedal_speed_helper(0, 50, True)
+  assert play_gas(helper, CS, CC, [(False, 60, -1.), *on_off((100, 3.), (rest, low), (frames, peak), (3, -1.))], 80) == [80, 90][:1 + tap]
+
+
+@pytest.mark.parametrize('frames,rest,times', [(4, 13, 4), (9, 100, 2), (20, 29, 3)])
+def test_where_the_pedal_is_not_measured_only_a_long_push_after_a_long_rest_is_a_tap(frames, rest, times):
+  """Codex review 2026-12-30: 0.04 s on and 0.13 s off, four times, looks the same from a finger-quick foot and from a flicker."""
+  helper, CS, CC = make_pedal_speed_helper(0, 50, True)
+  assert play_gas(helper, CS, CC, [(True, 50), *[(False, rest), (True, frames)] * times, (False, 5)], 80) == [80]
+
+
+def test_a_foot_on_the_threshold_is_no_tap_however_slowly_it_moves():
+  """Codex review 2026-12-30: raw 479 for 0.3 s and 481 for 0.1 s, again and again, on the Traverse."""
+  helper, CS, CC = make_pedal_speed_helper(0, 50, True)
+  assert play_gas(helper, CS, CC, [(False, 100, -1.), (True, 50, .5), *[(False, 30, -.02), (True, 10, .02)] * 4, (False, 5, -.02)], 70) == [70]
+
+
+def test_a_pedal_that_springs_back_below_its_rest_makes_a_tap():
+  """Raw 369 for 0.03 s and then 465 again, on a healthy Bolt (rlog 000000c4--91c93d2903--8, 41.7 s)."""
+  helper, CS, CC = make_pedal_speed_helper(0, 50, True)
+  taps = [(True, 6, 2.), (False, 4, -2.4), (False, 8, -1.1)] * 3
+  assert play_gas(helper, CS, CC, [(False, 60, -1.), *taps], 70) == [70, 80, 90, 100]
+
+
+def test_a_foot_that_comes_to_rest_on_the_threshold_is_no_tap():
+  """Codex review 2026-12-30: raw 425 for 0.6 s, 479 for 0.3 s, 481 for 0.1 s and 479 again, on the Traverse."""
+  helper, CS, CC = make_pedal_speed_helper(0, 50, True)
+  assert play_gas(helper, CS, CC, [(False, 60, -1.), (False, 30, -.02), (True, 10, .02), (False, 50, -.02)], 70) == [70]
+
+
+def test_a_sensor_that_jumps_makes_no_taps():
+  """Codex review 2026-12-30: raw 282 for 0.3 s and 481 or 600 for 0.1 s, four times. No pedal comes down to 282."""
+  for peak in (.02, 2.):
+    helper, CS, CC = make_pedal_speed_helper(0, 50, True)
+    assert play_gas(helper, CS, CC, [(False, 60, -1.), *[(False, 30, JUMP), (True, 10, peak)] * 4, (False, 5, JUMP)], 70) == [70]
+
+
+def test_a_sensor_that_jumps_while_the_pedal_is_pressed_makes_no_tap():
+  """Codex review 2026-12-30: raw 600 for 0.1 s, 282 once, and 600 for another 0.5 s."""
+  helper, CS, CC = make_pedal_speed_helper(0, 50, True)
+  assert play_gas(helper, CS, CC, [(False, 60, -1.), (True, 10, 2.), (False, 2, JUMP), (True, 50, 2.), (False, 50, -1.)], 70) == [70]
+
+
+@pytest.mark.parametrize('lost', [1, 2, 3, 9, 20])
+def test_one_sample_alone_is_no_tap(lost):
+  """Codex review 2026-12-30: one jump of the sensor, and no frame after it for a moment."""
+  helper, CS, CC = make_pedal_speed_helper(0, 50, True)
+  play_gas(helper, CS, CC, [(False, 100, -1.)], 70)
+  CS.gasPressed, helper.gas_pedal_sample = True, (10 ** 6, .4)
+  for _ in range(1 + lost):
+    helper._prepare_brake_gas(CS, CC)
+  assert play_gas(helper, CS, CC, [(False, 100, -1.)], 70) == [70]
+
+
+def test_one_sample_from_the_rest_position_does_not_make_it_a_push():
+  """Codex review 2026-12-30: raw 425 once, 479 for 0.12 s, 500 once and 481 for 0.03 s, over and over."""
+  helper, CS, CC = make_pedal_speed_helper(0, 50, True)
+  runs = [(False, 2, -1.), (False, 12, -.02), (True, 2, .36), (True, 4, .02)] * 5
+  assert play_gas(helper, CS, CC, [(False, 100, -1.), (True, 50, 1.), *runs, (False, 5, -.02)], 70) == [70]
+
+
+@pytest.mark.parametrize('measured', [True, False])
+def test_a_push_from_before_engaging_does_not_raise_the_speed(measured):
+  helper, CS, CC = make_pedal_speed_helper(0, 50, False)
+  def run(pressed, frames, depth):
+    return (pressed, frames, depth) if measured else (pressed, frames)
+  play_gas(helper, CS, CC, [run(False, 100, -1.), run(True, 12, 2.)], 70)
+  CC.enabled = helper.enabled_last = True
+  assert play_gas(helper, CS, CC, [run(False, 40, -1.)], 70) == [70]
+  assert play_gas(helper, CS, CC, [run(True, 12, 2.), run(False, 5, -1.)], 70) == [70, 80]
+
+
+def test_only_the_last_moment_with_the_foot_off_is_looked_at():
+  """One jump of the sensor long before, or a foot that rested there until a second ago."""
+  helper, CS, CC = make_pedal_speed_helper(0, 50, True)
+  for before in (JUMP, -.1):
+    assert play_gas(helper, CS, CC, [(False, 100, before), (False, 50, -1.), (True, 5, 2.), (False, 2, -1.)], 80) == [80, 90], before
+
+
+def test_after_a_flicker_a_tap_needs_a_longer_rest():
+  for rest, expected in ((29, [80]), (30, [80, 90])):
+    helper, CS, CC = make_pedal_speed_helper(0, 50, True)
+    assert play_gas(helper, CS, CC, [(False, 60, -1.), *on_off((50, 2.), (4, -1.), (4, 2.), (rest, -1.), (5, 2.), (3, -1.))], 80) == expected
 
 
 @pytest.mark.parametrize('rest,expected', [(1, [80]), (29, [80]), (30, [80, 90]), (100, [80, 90])])
 def test_a_tap_needs_the_foot_off_first(rest, expected):
-  assert GAS_TAP_MIN_REST_FRAMES == 30
+  assert (GAS_TAP_MIN_REST_FRAMES, GAS_TAP_LONG_FRAMES, GAS_TAP_LONG_REST_FRAMES) == (10, 10, 30)
   helper, CS, CC = make_pedal_speed_helper(0, 50, True)
   assert play_gas(helper, CS, CC, [(True, 100), (False, rest), (True, 20), (False, 5)], 80) == expected
 

@@ -59,6 +59,7 @@ PEDAL_SENSOR_LEN = 6  # GAS_SENSOR: a shorter frame has no STATE (it would read 
 # The driver's foot: the panda's raw track average (bytes 0-1 + bytes 2-3) / 2 above this. 35 over the quietest resting
 # maximum (445) and below every press's average when the ECM first saw it (525+). safety_gm.h GM_SDGM_PEDAL_GAS_THRESHOLD.
 GAS_PRESSED_THRESHOLD = 480
+REST_AVERAGE = 425  # the same average with the foot off
 REST_ALPHA = 1. / 16  # carstate's resting-D filter, per 100 Hz frame, only while the foot is off
 TAP_START_COUNTS = 50  # D counts above rest where the ECM's AcceleratorPedal2 is about to leave 0
 TAP_COUNTS_PER_STEP = 6.5  # D counts per AcceleratorPedal2 step (1.608 mV per count, ~0.15 step per count)

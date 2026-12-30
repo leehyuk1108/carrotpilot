@@ -1,3 +1,4 @@
+import math
 import copy
 from opendbc.can import CANDefine, CANParser
 from openpilot.cereal import car
@@ -12,6 +13,7 @@ from opendbc.car.gm.cluster_speed import gm_bolt_cluster_ratio, gm_bolt_cluster_
   MALIBU_CLUSTER_RATIO
 from opendbc.car.gm.values import BOLT_CLUSTER_CAR, MALIBU_CLUSTER_CAR
 from opendbc.car.gm.traverse_pedal import GAS_PRESSED_THRESHOLD as TRAVERSE_PEDAL_GAS_THRESHOLD, PEDAL_SENSOR_LEN, \
+  REST_AVERAGE as TRAVERSE_PEDAL_REST_AVERAGE, \
   REST_ALPHA as TRAVERSE_PEDAL_REST_ALPHA
 from opendbc.car.gm.manual_auto_hold import ManualAutoHold, manual_hold_supported
 from opendbc.car.gm.lateral_sensors import EBCM_VEHICLE_DYNAMIC_ADDR, LateralSensorsWatch
@@ -55,6 +57,10 @@ BOLT_ACC_PEDAL_PANDA_GAS_THRESHOLD = 595  # safety_gm.h, Bolt ACC with pedal in 
 # 566-570 flipped it 22 times in a minute and took the set speed 70 -> 150 in 0.53 s, while the panda saw one press
 # (rlog 0000001a--096289e150--43, 2026-12-27; rest 467-484 with AcceleratorPedal2 0, 3 or more from raw 530 up).
 BOLT_ACC_PEDAL_GAS_RELEASE_MARGIN = 35
+BOLT_PEDAL_REST_AVERAGE = 475
+# Let go, a pedal springs back below its rest for one sample: down to 369 on Bolts (106 below) and 415 on the Traverse (10 below), in
+# the logs up to 2026-12-30. The faulty one of rlog 00000116--9366dae51b--9 read 281-355, 120-194 below it.
+PEDAL_SPRING_BACK = 110
 # Malibu ASCM harness without 0xBE: the pedal position in 0xF1 (raw) from which openpilot also counts the brake as
 # pressed. The brake switch in 0xC9 came a median 0.1 s (up to 1.5 s) after the pedal reached 8, and the ECM faulted
 # its cruise (AcceleratorPedal2 CruiseState 3, "cruise fault") 0.87 s into a light press (9-11) that kept the switch
@@ -62,6 +68,12 @@ BOLT_ACC_PEDAL_GAS_RELEASE_MARGIN = 35
 # logged segments the pedal rests at 0 with the switch off, and 8 or more without the switch came only while a foot
 # pressed or left the pedal (140 runs replayed through this check, 121 then reaching the switch).
 ASCM_INT_BRAKE_PEDAL_POSITION = 8
+
+
+def pedal_depth(raw, threshold, rest):
+  """How far the pedal is down: -1 with the foot off, 0 at the press threshold. For the gas taps in cruise.py. -inf where no pedal
+  can be: the sensor jumped."""
+  return (raw - threshold) / (threshold - rest) if raw >= rest - PEDAL_SPRING_BACK else -math.inf
 
 
 def interceptor_raw_average(gas, gas2):
@@ -103,6 +115,7 @@ class CarState(CarStateBase):
     self.is_bolt_pedal = self.is_bolt_acc_pedal or \
       (CP.carFingerprint == CAR.CHEVROLET_BOLT_CC and CP.enableGasInterceptorDEPRECATED)
     self.bolt_gas_pressed = False
+    self.gas_pedal_sample = None  # (when it came, pedal_depth), for the cars with a pedal whose rest is known. Read by card
     self.cc_only = is_cc_only(CP)
     self.stock_fcw_alert = 0
     self.is_metric = False
@@ -325,12 +338,15 @@ class CarState(CarStateBase):
                 pt_cp.vl["AcceleratorPedal2"]["AcceleratorPedal2"] > 0)
         self.bolt_gas_pressed = raw > threshold or hold
         ret.gasPressed = self.bolt_gas_pressed
+        self.gas_pedal_sample = pt_cp.ts_nanos["GAS_SENSOR"]["INTERCEPTOR_GAS"], pedal_depth(raw, threshold, BOLT_PEDAL_REST_AVERAGE)
       elif self.CP.carFingerprint == CAR.CHEVROLET_TRAVERSE:
         # The Traverse with a pedal (traverse_pedal.py): the panda's own decision on the same frame (its Traverse
         # threshold, the re-tuned pedal resting at a track average of ~425), so the host and the panda never disagree
         # about the driver's foot.
         raw = interceptor_raw_average(pt_cp.vl["GAS_SENSOR"]["INTERCEPTOR_GAS"], pt_cp.vl["GAS_SENSOR"]["INTERCEPTOR_GAS2"])
         ret.gasPressed = raw > TRAVERSE_PEDAL_GAS_THRESHOLD
+        self.gas_pedal_sample = (pt_cp.ts_nanos["GAS_SENSOR"]["INTERCEPTOR_GAS"],
+                                 pedal_depth(raw, TRAVERSE_PEDAL_GAS_THRESHOLD, TRAVERSE_PEDAL_REST_AVERAGE))
         # The tap and manual hold read the pedal only from a full frame reporting no fault; the controller judges its age
         # at command time (traverse_pedal.pedal_healthy; Codex review 2026-12-13 R1, R2)
         frame = pt_cp.dat.get(0x201)

@@ -65,7 +65,7 @@ def test_car_params_change_only_with_the_pedal_on_openpilot_long(runtime, alpha,
 # --- CarState
 
 
-def traverse_gas_pressed(runtime, raw1, raw2):
+def traverse_gas_pressed(runtime, raw1, raw2, states=None):
   cp = traverse_cp(runtime)
   ci = runtime.interface.CarInterface.__new__(runtime.interface.CarInterface)
   ci.CS = runtime.state.CarState(cp)
@@ -79,6 +79,8 @@ def traverse_gas_pressed(runtime, raw1, raw2):
     frame = packer.make_can_msg("GAS_SENSOR", 0, {"INTERCEPTOR_GAS": raw1 * scale1 + offset1,
                                                   "INTERCEPTOR_GAS2": raw2 * scale2 + offset2})
     ret = ci.update([(1_000_000_000 + tick * 10_000_000, [frame])])
+  if states is not None:
+    states.append(ci.CS)
   return bool(ret.gasPressed)
 
 
@@ -89,6 +91,13 @@ def test_gas_pressed_is_the_pandas_decision(runtime, raw1, raw2):
   at most 445 measured) is no press, and host and panda see the same edges."""
   assert GAS_PRESSED_THRESHOLD == 480
   assert traverse_gas_pressed(runtime, raw1, raw2) == ((raw1 + raw2) // 2 > GAS_PRESSED_THRESHOLD)
+
+
+@pytest.mark.parametrize("raw1,raw2,depth", [(283, 566, -56 / 55), (480, 480, 0), (535, 535, 1)])
+def test_the_depth_of_the_pedal_for_the_gas_taps(runtime, raw1, raw2, depth):
+  states = []
+  traverse_gas_pressed(runtime, raw1, raw2, states)
+  assert states[0].gas_pedal_sample == (1_040_000_000, pytest.approx(depth))  # when the last of its frames came
 
 
 

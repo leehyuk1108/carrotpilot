@@ -540,7 +540,7 @@ def test_gas_pressed_matches_the_panda_raw_average(runtime, raw1, raw2, car):
   assert gas_pressed_for(runtime, raw1, raw2, car) == ((raw1 + raw2) // 2 > 550)
 
 
-def gas_pressed_series(runtime, samples, disengage_on_gas=False, car=BOLT):
+def gas_pressed_series(runtime, samples, disengage_on_gas=False, car=BOLT, depths=None):
   """gasPressed from one CarState fed one (raw track average, ECM AcceleratorPedal2) per 10 ms frame, track1 = track2 =
   raw unless raw is a pair (track1, track2). DisengageOnAccelerator off (carrot's default) sets DISABLE_DISENGAGE_ON_GAS, as card.py does."""
   from opendbc.safety import ALTERNATIVE_EXPERIENCE
@@ -559,6 +559,8 @@ def gas_pressed_series(runtime, samples, disengage_on_gas=False, car=BOLT):
     frames.append(packer.make_can_msg("GAS_SENSOR", 0, {"INTERCEPTOR_GAS": raw1 * 0.125677 - 75.909,
                                                          "INTERCEPTOR_GAS2": raw2 * 0.251976 - 76.601}))
     pressed.append(bool(ci.update([(1_000_000_000 + tick * 10_000_000, frames)]).gasPressed))
+    if depths is not None:
+      depths.append(ci.CS.gas_pedal_sample)
   return pressed
 
 
@@ -596,6 +598,13 @@ def test_a_resting_foot_is_one_press_on_the_bolt_without_acc(runtime):
   samples = [((d, e), ecm) for d, e, ecm in RESTING_FOOT]
   pressed = gas_pressed_series(runtime, [(475, 0), *samples, (515, 2), (475, 0)], car=CAR.CHEVROLET_BOLT_CC)
   assert pressed == [False] + [True] * len(RESTING_FOOT) + [False, False]
+
+
+@pytest.mark.parametrize('car', PEDAL_BOLTS)
+def test_the_depth_of_the_pedal_for_the_gas_taps(runtime, car):
+  depths = []
+  gas_pressed_series(runtime, [(475, 0), (475, 0), (550, 8), (625, 30), (520, 5), (369, 0), (355, 0)], car=car, depths=depths)
+  assert [depth for _, depth in depths[1:]] == [*map(pytest.approx, (-1, 0, 1, -.4, -181 / 75)), float('-inf')]  # at rest, at the panda's threshold, as far again past it
 
 
 @pytest.mark.parametrize('car', PEDAL_BOLTS)

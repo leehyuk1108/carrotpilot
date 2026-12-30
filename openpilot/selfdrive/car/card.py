@@ -452,6 +452,8 @@ class Car:
     #self.v_cruise_helper.update_v_cruise(CS, self.sm['carControl'].enabled, self.is_metric)
     # A gas tap spent on a camera skip must not also raise the set speed by +10.
     self.v_cruise_helper.speedcam_gas_tok_consumed = getattr(self.CI.CS, "speedcam_gas_tok_consumed", False)
+    # How far the pedal is down (GM with a pedal), to tell a tap from a foot that rests on it.
+    self.v_cruise_helper.gas_pedal_sample = getattr(self.CI.CS, "gas_pedal_sample", None)
     # Newest wheel-button frame time, for brands that report it (GM); None leaves the held-button age unchecked.
     self.v_cruise_helper.button_frame_ts = getattr(self.CI.CS, "cruise_button_ts", None)
     resume_allowed = getattr(self.CI.CS, 'resume_allowed', None)
