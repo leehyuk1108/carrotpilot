@@ -148,13 +148,13 @@ class Download:
           self.store.drop(piece)
 
   def firmware(self):
-    """For Jetsons with an old boot firmware. The image is complete without these files, and the SSD job asks for them once more, so nothing
-    here is waited for. Only over Wi-Fi: most Jetsons do without, and nobody has to keep count of what LTE was agreed to."""
+    """For Jetsons with an old boot firmware, over the same networks as the image. That is complete without these files, and the SSD job asks
+    for them once more, so they are not waited for long."""
     missing = [capsule for capsule in firmware.capsules() if not (self.store.has(capsule) and self.store.right(capsule, self.pace_reading))]
     ends = self.clock() + FIRMWARE_LIMIT
 
     def admit():
-      if self.link() != 'wifi':
+      if self.link() == 'none':
         raise disk.Paused('Network')
 
     def paced(blocks):
@@ -163,23 +163,20 @@ class Download:
         yield block
 
     def going():
-      nonlocal looked
       self.check()
       self.publish()
-      if self.busy() or self.clock() > ends:
-        return False
-      if self.clock() - looked < disk.LINK_LOOK:
-        return True
-      looked = self.clock()
-      return self.link() == 'wifi'
+      return not (self.busy() or self.clock() > ends)
     for capsule in missing:
-      for attempt in range(2):
-        if attempt:
-          self.wait('server', 5)
-          self.reason = None
-        if self.busy() or self.full(capsule['size']) or self.link() != 'wifi' or self.clock() > ends:
+      failures, until = 0, self.clock() + disk.FIRMWARE_OFFLINE
+      while True:
+        if self.busy() or self.full(capsule['size']) or failures > 1 or self.clock() > min(ends, until):
           return
-        source, looked = self.source.apart(), self.clock()
+        if self.link() == 'none':
+          self.wait('offline', 5)
+          self.reason = None
+          continue
+        self.check()  # That look can take a while.
+        source = self.source.apart()
         source.admit = admit
         future = firmware.fetch_apart(source, self.store, capsule, paced, going)
         if not future.done():
@@ -189,8 +186,11 @@ class Download:
           raise error
         if error is None:
           break
-      else:
-        return
+        failures += 1
+        if failures < 2:
+          self.wait('server', 5)
+          self.reason = None
+        until = self.clock() + disk.FIRMWARE_OFFLINE
 
   def quiet(self):
     """Not while the SSD is being written. That job reads the same files."""

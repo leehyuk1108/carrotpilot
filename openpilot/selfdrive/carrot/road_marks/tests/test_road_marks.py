@@ -19,12 +19,20 @@ sys.path[:0] = [str(ROOT / part) for part in ('tools/jetlink', 'openpilot/selfdr
 import hud_marks  # noqa: E402
 from cluster_ar import FOCAL, Picture  # noqa: E402
 from openpilot.selfdrive.carrot.road_marks import marks  # noqa: E402
+from openpilot.selfdrive.carrot.road_marks.beside import Sides  # noqa: E402
 from openpilot.selfdrive.carrot.road_marks.pace import Pace  # noqa: E402
 
 HERE = Path(marks.__file__).parent
 PREBUILT = HERE / 'road_marks_aarch64.so'
 ANGLES, HEIGHT, LANE, SPEED = (0., .067, .01), 1.27, 3.4, 9.
 WHITE, YELLOW = (190, 128, 128), (150, 88, 146)
+
+
+def alone():
+  """a road of one lane"""
+  sides = Sides()
+  sides.told, sides.sure = [0, 0], [True, True]
+  return sides
 
 
 @pytest.fixture(scope='session')
@@ -57,6 +65,8 @@ class Road:
     self.size, self.crosswalk, self.arrow, self.gutter, self.hatched, self.pocket = size, crosswalk, arrow, gutter, hatched, pocket
     self.yellow, self.double = YELLOW, .15      # the two lines of the double one: so far from its middle
     self.beyond, self.pale = (1e9, 0.), (150, 127, 128)      # from there on they are so far from it; and the color of the gutter
+    self.bare = 1e9                             # from there on there is no line to our right
+    self.overtake = False                       # one broken yellow line, and two lanes beyond it for those who come towards us
     width, height = size
     self.view = np.array([[FOCAL[size], 0, width / 2], [0, FOCAL[size], height / 2], [0, 0, 1.]]) @ get_view_frame_from_road_frame(*ANGLES, HEIGHT)
     v, u = np.mgrid[0:height, 0:width]
@@ -78,6 +88,9 @@ class Road:
       paint(np.abs(y - LANE / 2) < .075, YELLOW)
       paint((y > LANE / 2 + .22) & (y < LANE / 2 + .45), self.pale)
       paint(y > LANE / 2 + .45, (60, 128, 128))
+    elif self.overtake:
+      paint((np.abs(y - LANE / 2) < .075) & (x % 8 < 3), YELLOW)
+      paint((np.abs(y - 1.5 * LANE) < .075) & (x % 8 < 3) | (np.abs(y - 2.5 * LANE) < .075), WHITE)
     else:
       last = LANE / 2
       if self.pocket:                                      # a lane begins to the left of us
@@ -89,7 +102,7 @@ class Road:
         paint((x > a) & (x < b) & (y > last + .3) & (y < last + 2.4) & ((x + y - last) % 2.5 < .4), YELLOW)
       paint(np.abs(np.abs(y - last) - np.where(x < self.beyond[0], self.double, self.beyond[1])) < .075, self.yellow)
     for line, solid in ((-LANE / 2, False), (-1.5 * LANE, True)):
-      paint((np.abs(y - line) < .075) & (solid | (x % 8 < 3)), WHITE)
+      paint((np.abs(y - line) < .075) & (solid | (x % 8 < 3)) & (x < self.bare), WHITE)
     inside = (y < LANE / 2 - .4) & (y > -1.5 * LANE + .3)
     paint((np.abs(x - self.crosswalk) < 2) & (((y + 20) % .9) < .45) & inside, WHITE)
     paint((np.abs(x - self.crosswalk + 4.5) < .2) & inside, WHITE)
@@ -146,6 +159,79 @@ def drive(road, finder, frames=130, edge=None):
 def driven(request, core):
   road = Road(request.param)
   return road, drive(road, hud_marks.Finder(core))
+
+
+def test_nobody_is_told_to_go_over_a_broken_yellow_line(core):
+  """Beyond it are two lanes, as well to be seen as ours: they are for those who come towards us."""
+  road = Road(min(FOCAL))
+  road.overtake = True
+  said = drive(road, hud_marks.Finder(core), edge=2.1 * LANE)
+  for way, answer in said[len(said) // 3:]:
+    line, = (line for line in answer['lines'] if line['place'] == 0)
+    assert line['color'] == 'yellow' and 'dashed' not in line['style'] and answer['laneIndex'] in (0, 1), way
+
+
+@pytest.mark.parametrize('why', ['yellow', 'blue', 'blue from afar', 'yellow on the map', 'yellow on the map just now', 'not seen',
+                                 'color not seen', 'another line'])
+def test_a_line_that_is_no_longer_as_it_is_told_is_not_told_to_be_seen(core, why):
+  """It is shown as before until the other look has been there for a while, but nobody goes over it meanwhile."""
+  road, finder = Road(min(FOCAL), crosswalk=900., arrow=900.), hud_marks.Finder(core)
+
+  def right(answer):
+    return next(line for line in answer['lines'] if line['place'] == 1)
+  last = right(drive(road, finder)[-1][1])
+  assert last['seen'] and (last['style'], last['color']) == ('dashed', 'white')
+  marks = finder.marks
+  if why == 'not seen':
+    marks.lines[2].near -= 41.
+  elif why == 'color not seen':                   # somebody hides it, or lamps light it
+    marks.lines[2].read -= 41.
+  elif why == 'yellow on the map':                # that is there also when the model is not sure of the line
+    marks.road.found = [(float(marks.road.here[2]) + .1, .5, True)]
+  elif why == 'yellow on the map just now':       # the map is begun anew, and nobody has looked at the color since
+    marks.lines[2].gilt = marks.gone
+  elif why == 'another line':                     # a lane has begun beside us
+    marks.lines[2].blank = 2
+  elif why == 'blue from afar':
+    marks.road.sides.tint[7] = .08
+  else:
+    marks.lines[2].color[:] = (.4, 0.) if why == 'yellow' else (0., .4)
+  tidy = marks.tidy
+  tidy.road_lines(marks, np.arange(33.) * 3, [.9] * 4, [np.full(33, (1.5 - n) * LANE) for n in range(4)], [np.full(33, 8.), np.full(33, -6.)],
+                  [.3, .3], marks.road, marks.time, 1.)
+  now = right(tidy.tell(marks))
+  assert not now['seen'] and (now['style'], now['color']) == ('dashed', 'white')
+
+
+def test_nobody_goes_by_the_number_of_lanes_beside_a_line_that_may_be_yellow(core):
+  finder = hud_marks.Finder(core)
+  told = drive(Road(min(FOCAL), crosswalk=900., arrow=900.), finder)[-1][1]
+  marks = finder.marks
+  sides, line = marks.road.sides, marks.lines[2]
+  assert told['laneCount'] == marks.message()['laneCount'] == sides.told[1] + 1 > 1
+  line.color[0] = .31                             # while it stands, too
+  assert marks.message()['laneCount'] == marks.message()['laneIndex'] == 0
+  line.color[0], line.blank = 0., 1
+  assert marks.message()['laneCount'] == 0
+  line.blank, marks.tidy.gilt = 0, {1}            # the next one looks yellow
+  assert marks.message()['laneCount'] == 0
+  marks.tidy.gilt = {0}                           # on that side there are none
+  assert marks.message()['laneCount'] == sides.told[1] + 1
+  found, marks.road.found = marks.road.found, [(float(marks.road.here[2]), .5, True)]
+  assert marks.message()['laneCount'] == 0
+  marks.road.found = found
+  sides.dim = True                                # the model does not see our lines
+  assert marks.message()['laneCount'] == 0
+
+
+def test_a_line_whose_paint_is_gone_is_soon_no_longer_told(core):
+  """The road is seen as well as before, but there is nothing on it."""
+  road = Road(min(FOCAL), crosswalk=900., arrow=900.)
+  road.bare = 60.
+  said = drive(road, hud_marks.Finder(core), frames=260)
+  right = [(way, next((line for line in answer['lines'] if line['place'] == 1), None)) for way, answer in said]
+  assert all(line['seen'] and line['style'] == 'dashed' for way, line in right if 30 < way < 45)
+  assert not any(line and line['seen'] and line['style'] == 'dashed' for way, line in right if way > 60 + 45)
 
 
 @pytest.mark.parametrize('pale', [(150, 127, 128), (150, 114, 134)])      # as it often is: some of the line's color is on it
@@ -225,7 +311,7 @@ def test_a_road_that_no_line_was_sure_of_yet_can_be_forgotten(core):
   road = hud_marks.Finder(core).marks.road
   road.beyond()
   road.forget(1)
-  assert road.count == 0 and not road.shown
+  assert road.count == 0 and road.sides.told == [None, None]
 
 
 def test_while_we_stand_a_line_remains_what_it_was(core):
@@ -265,7 +351,8 @@ def test_what_is_painted_is_found_in_its_place(driven):
 
 def test_a_lane_that_begins_beside_hatched_ground(core):
   hatched, pocket = (34., 64.), (66., 84.)
-  said = drive(Road(min(FOCAL), crosswalk=900., arrow=900., hatched=hatched, pocket=pocket), hud_marks.Finder(core), 200)
+  finder = hud_marks.Finder(core)
+  said = drive(Road(min(FOCAL), crosswalk=900., arrow=900., hatched=hatched, pocket=pocket), finder, 200)
   ground, bends = [], []
   for way, answer in said:
     ground += [np.array(mark['xy']).reshape(-1, 2) + (way, 0) for mark in answer['marks'] if mark['kind'] == 'hatch' and mark['alpha'] > .9]
@@ -279,7 +366,7 @@ def test_a_lane_that_begins_beside_hatched_ground(core):
   assert np.median(bends[:, 0] + (bends[:, 2] + bends[:, 3]) / 2) == pytest.approx(np.mean(pocket), abs=5)
   assert np.median(bends[:, 4]) == pytest.approx(LANE, abs=.3) and np.median(bends[:, 5]) == pytest.approx(0, abs=.1)
   way, last = said[-1]
-  assert (last['laneIndex'], last['laneCount']) == (2, 3)
+  assert finder.marks.road.sides.told == [1, 1]
   lines = {line['place']: line for line in last['lines'] if line['alpha'] > .5}
   assert (lines[0]['style'], lines[0]['color']) == ('dashed', 'white') and lines[-1]['color'] == 'yellow'
 
@@ -341,9 +428,9 @@ def test_a_line_stays_for_a_moment_without_a_sign_of_it(moved):
   from openpilot.selfdrive.carrot.road_marks.tidy import ALONG, KEEP, Tidy
   tidy, x = Tidy(), np.linspace(0, 100, 33)
   lines = [np.full(33, v) for v in (5.1, 1.7, -1.7, -5.1)]
-  road = SimpleNamespace(shown={}, count=0, index=0, found=())
+  road = SimpleNamespace(sides=Sides(), count=0, index=0, found=())
   this = SimpleNamespace(lines=[None] * 4, lane=lambda line: None, pose=np.zeros(3), road=road, time=0., plan=None, signal=0,
-                         ahead=lambda p: np.asarray(p, float),
+                         ahead=lambda p: np.asarray(p, float), doubted=lambda k: False,
                          posts=SimpleNamespace(posts=[]))
   shown = []
   for n in range(400):
@@ -665,7 +752,7 @@ class Straight:
   def __init__(self):
     from openpilot.selfdrive.carrot.road_marks.tidy import Tidy
     self.tidy, self.x, self.time, self.pose, self.light, self.things = Tidy(), np.linspace(0, 100, 33), 0., np.zeros(3), 100., []
-    self.road, self.posts, self.plan, self.signal = SimpleNamespace(shown={}, count=0, index=0, found=()), SimpleNamespace(posts=[]), None, 0
+    self.road, self.posts, self.plan, self.signal = SimpleNamespace(sides=Sides(), count=0, index=0, found=()), SimpleNamespace(posts=[]), None, 0
 
   def ahead(self, p):
     return np.asarray(p, float) - self.pose[:2]
@@ -675,6 +762,9 @@ class Straight:
 
   def sure(self, line, style):
     return True
+
+  def doubted(self, k):
+    return False
 
   def go(self, seconds, probs, looks, moved=0., edge=9., doubt=2.):
     told = None
@@ -713,7 +803,7 @@ def test_dashes_nobody_is_sure_of_are_drawn_all_the_same(core):
 
 def test_standing_an_edge_that_was_seen_is_not_guessed_anew(core):
   road = Straight()
-  road.road = SimpleNamespace(shown={}, count=1, index=1, found=())
+  road.road = SimpleNamespace(sides=alone(), count=1, index=1, found=())
   before = road.go(6., [.9] * 4, LOOKS, edge=3.8, doubt=.3)
   after = road.go(20., [.9] * 4, LOOKS, edge=3.8, doubt=2.)
   assert before['leftEdge'][4] == pytest.approx(3.8, abs=.1) == pytest.approx(after['leftEdge'][4], abs=.1)
@@ -775,19 +865,6 @@ def test_a_slanted_crosswalk_that_is_not_seen_while_the_car_stands_stays(core, b
   assert road.tidy.rows == [row] and not row.lost
 
 
-def test_the_number_of_lanes_is_forgotten_without_one_side(core):
-  from openpilot.selfdrive.carrot.road_marks.road import Road as Lanes
-  lanes, x = Lanes(core), np.linspace(0, 100, 33)
-  lanes.here, lanes.ahead, lanes.shape, lanes.white, lanes.light = [5.1, 1.7, -1.7, -5.1], x, np.zeros(33), True, 90.
-  own = [(.9, False, True)] * 4
-  for probs, seconds in (([.1, .95, .95, .1], 5), ([.1, .95, 0., .1], 15)):
-    counts = []
-    for _ in range(seconds * 2):
-      lanes.count_lanes(x, probs, [2.4, -2.4], [.3 if probs[2] else 2.] * 2, own, [], 100., 5., 0.)
-      counts.append(lanes.count)
-    assert (counts[-1] == 1) == bool(probs[2]) and (probs[2] or counts[5] == 1)
-
-
 def test_an_arrow_and_a_crosswalk_have_different_names(core):
   from openpilot.selfdrive.carrot.road_marks.tidy import Row, Tidy
   tidy = Tidy()
@@ -804,8 +881,8 @@ def test_a_crosswalk_does_not_go_with_the_lines(row):
   """Nobody sees a line any more where the crosswalk begins."""
   from openpilot.selfdrive.carrot.road_marks.tidy import Row, Tidy
   tidy, x = Tidy(), np.linspace(0, 100, 33)
-  this = SimpleNamespace(lines=[None] * 4, lane=lambda line: None, pose=np.zeros(3), road=SimpleNamespace(shown={}, count=0, index=0, found=()), time=0.,
-                         ahead=lambda p: np.asarray(p, float), posts=SimpleNamespace(posts=[]), plan=None, signal=0)
+  this = SimpleNamespace(lines=[None] * 4, lane=lambda line: None, pose=np.zeros(3), road=SimpleNamespace(sides=Sides(), count=0, index=0, found=()), time=0.,
+                         ahead=lambda p: np.asarray(p, float), posts=SimpleNamespace(posts=[]), plan=None, signal=0, doubted=lambda k: False)
   for n in range(300):
     this.time = n * .1
     lines, edges = ([np.full(33, v) for v in side] for side in ((5.1, 1.7, -1.7, -5.1), (9., -9.)))
@@ -846,7 +923,7 @@ def test_a_crosswalk_that_is_still_seen_stays_however_long_the_lines_are_gone(co
 
 def test_an_edge_that_was_measured_a_little_is_not_guessed_anew(core):
   road = Straight()
-  road.road = SimpleNamespace(shown={}, count=1, index=1, found=())
+  road.road = SimpleNamespace(sides=alone(), count=1, index=1, found=())
   before = road.go(1., [.9] * 4, LOOKS, edge=3.8, doubt=.7)
   after = road.go(20., [.9] * 4, LOOKS, edge=3.8, doubt=2.)
   assert before['leftEdge'][4] == pytest.approx(3.8, abs=.1) and after['leftEdge'][4] == pytest.approx(3.8, abs=.2)      # not 2.15

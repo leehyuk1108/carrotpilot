@@ -197,10 +197,14 @@ class ModelState:
     """How many 20 Hz runs the recurrent history takes to fill after a reset."""
     return int(self.input_shapes['state_feat_q'][0] if self.state_model else self.input_shapes['features_buffer'][1] * self.frame_skip)
 
+  @property
+  def desire_history(self) -> str:
+    return 'state_desire_q' if self.state_model else 'desire_q'
+
   def clear_desire_history(self) -> bool:
-    """Zero the desire pulses the model still sees (desire_q holds the last 5 s of them), so its next run plans as if
-    no lane change had been asked for: LaneChangeBsmAbort. False for a model that keeps that history inside its graph."""
-    q = None if self.state_model else self.input_queues.get('desire_q')
+    """Zero the desire pulses the model still sees (the last 5 to 7 s of them), so its next run plans as if no lane change
+    had been asked for: LaneChangeBsmAbort. A state model hands its own back with every run; between two runs they are here."""
+    q = self.input_queues.get(self.desire_history)
     if q is None:
       return False
     q._buffer().copyin(memoryview(bytearray(q.numel() * q.dtype.itemsize)))
@@ -281,19 +285,22 @@ class ModelState:
     return outputs_dict
 
 
-def desire_history_clearable(model, internal_selected, usbgpu_model_loaded: bool) -> bool:
-  """Whether LaneChangeBsmAbort may turn a lane change back now: the outputs come from the stock comma-GPU model, whose
-  desire history modeld can clear (ModelState.clear_desire_history). Clearing it makes the stock model plan back to the
-  lane the car centre is in (open-loop replay of Traverse lane changes, 2026-12-14); not for a Jetson (Jetlink active)
-  or eGPU model, a model keeping that history in its graph, or a user-selected internal model, none of them checked."""
-  if usbgpu_model_loaded or internal_selected is not None or getattr(model, 'active', False):
+def desire_history_clearable(model, usbgpu_model_loaded: bool) -> bool:
+  """Whether LaneChangeBsmAbort may turn a lane change back now: the desire history of the model that drives can be cleared.
+  From the next run on the model then plans what it would have planned without the lane change, back to the lane the car
+  centre is in: to the last bit in open-loop replays of 5 Traverse lane changes with the stock model and the 6 others for the
+  comma's GPU, and of 2 of them with Springbok (2026-12-30). A Jetson's engine has to be built for it, and says whether it
+  is (jetlink/orin.can_forget). Not for an eGPU model: nobody has checked one."""
+  if usbgpu_model_loaded:
     return False
+  if getattr(model, 'active', False):  # the Jetson drives
+    return getattr(model, 'desire_clearable', False) is True
   target = getattr(model, 'small', model)
-  return isinstance(target, ModelState) and not target.state_model and 'desire_q' in target.input_queues
+  return isinstance(target, ModelState) and target.desire_history in target.input_queues
 
 
 def clear_model_desire_history(model) -> bool:
-  target = getattr(model, 'small', model)
+  target = model if getattr(model, 'active', False) else getattr(model, 'small', model)
   return bool(getattr(target, 'clear_desire_history', lambda: False)())
 
 
@@ -931,7 +938,7 @@ def main(demo=False):
       lane_change_prob = l_lane_change_prob + r_lane_change_prob
       car_state = sm['carState']
       stock_sample_fresh = sm.valid['carState'] and sm.alive['carState'] and stock_lane_sample_fresh(car_state)
-      DH.bsm_abort_supported = desire_history_clearable(model, internal_selected, usbgpu_model_loaded)
+      DH.model_drives(getattr(model, 'active', False) is True, desire_history_clearable(model, usbgpu_model_loaded))
       if DH.pass_nudge is not None:
         DH.pass_nudge.model_valid = model_output_valid and not vipc_dropped_frames
       DH.update(car_state, modelv2_send.modelV2, sm['carControl'].latActive, lane_change_prob,

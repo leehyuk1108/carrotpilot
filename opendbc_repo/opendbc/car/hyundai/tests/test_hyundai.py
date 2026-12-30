@@ -41,6 +41,9 @@ NO_DATES_PLATFORMS = {
 }
 
 CANFD_EXPECTED_ECUS = {Ecu.fwdCamera, Ecu.fwdRadar}
+# These CAN-FD platforms have no firmware catalog. Check the exact set so a missing entry
+# for a previously fingerprinted platform cannot silently drop out of the tests.
+CANFD_WITHOUT_FW = {CAR.GENESIS_GV70_EV_1ST_GEN, CAR.HYUNDAI_STARIA_EV, CAR.KIA_EV4, CAR.KIA_K5_DL3_24, CAR.KIA_K8_HEV_PE}
 
 
 class TestHyundaiFingerprint:
@@ -84,7 +87,8 @@ class TestHyundaiFingerprint:
 
   def test_canfd_ecu_whitelist(self):
     # Asserts only expected Ecus can exist in database for CAN-FD cars
-    for car_model in CANFD_CAR:
+    assert CANFD_CAR - FW_VERSIONS.keys() == CANFD_WITHOUT_FW
+    for car_model in CANFD_CAR - CANFD_WITHOUT_FW:
       ecus = {fw[0] for fw in FW_VERSIONS[car_model].keys()}
       ecus_not_in_whitelist = ecus - CANFD_EXPECTED_ECUS
       ecu_strings = ", ".join([f"Ecu.{ecu}" for ecu in ecus_not_in_whitelist])
@@ -225,7 +229,7 @@ class TestHyundaiFingerprint:
       CAR.GENESIS_G70,            # shared platform code, part number, and date
       CAR.GENESIS_G70_2020,
     }
-    excluded_platforms |= CANFD_CAR - EV_CAR - CANFD_FUZZY_WHITELIST  # shared platform codes
+    excluded_platforms |= CANFD_CAR - CANFD_WITHOUT_FW - EV_CAR - CANFD_FUZZY_WHITELIST  # shared platform codes
     excluded_platforms |= NO_DATES_PLATFORMS  # date codes are required to match
 
     platforms_with_shared_codes = set()

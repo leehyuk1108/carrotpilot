@@ -23,7 +23,8 @@ from openpilot.selfdrive.controls.lib.desire_lib.web_lane import WebLaneRequest
 # re-lighting the lamp of the change that just crossed, not a request for the next one.
 STALK_QUEUE_GUARD_S = 0.3
 # LaneChangeBsmAbort (see _bsm_abort). The model plans back to the lane the car centre is in once its desire history is
-# cleared (modeld clears it on bsm_aborted): an open-loop replay of the stock model on Traverse lane changes, 2026-12-14.
+# cleared (modeld clears it on bsm_aborted): open-loop replays of Traverse lane changes, 2026-12-14 with the stock model and
+# 2026-12-30 with every other one for the comma's GPU and with Springbok (modeld.desire_history_clearable).
 # It turns a change back only this early: the model's line crossing misses some crossings (4 of 24 comma changes on the
 # 2026-10~12 Traverse logs; the change-side line probability drops to ~0.1 during a change), and changes started from the
 # lane centre crossed 2.06-4.16 s after the start (28 changes). Camera time (modelV2.timestampEof), so a dropped frame
@@ -124,6 +125,7 @@ class DesireHelper:
     self.laneChangeBsmAbort = False
 
     # LaneChangeBsmAbort
+    self.external_model = False
     self.bsm_abort_supported = False  # set by modeld each frame: the model now driving has a desire history it can clear
     self.bsm_abort_enabled = False    # decided when this laneChangeStarting began (setting, model, start position)
     self.bsm_abort_armed = False      # the change side's signal was off at the start, or seen off since
@@ -531,6 +533,15 @@ class DesireHelper:
             self._change_line_distance(modeldata, left) is not None and
             BSM_ABORT_START_LINE_PROB <= modeldata.laneLineProbs[1 if left else 2] <= 1.)
 
+  def model_drives(self, external: bool, forgets: bool) -> None:
+    """From modeld with each frame, before update(): whether the Jetson's model drives, and whether the one that drives can forget a
+    lane change. When the link to the Jetson fails in the middle of one, the internal model starts from nothing and is asked for the
+    change anew: a signal that came on before that counts only after it has gone off."""
+    if external != self.external_model:
+      self.bsm_abort_armed = False
+      self.bsm_abort_on_frames = 0
+    self.external_model, self.bsm_abort_supported = external, forgets
+
   def _bsm_abort_start(self, carstate, modeldata) -> None:
     """The first laneChangeStarting frame: whether this change may be turned back, and whether the change side's signal
     was off as it started (a signal already on means the driver pushed the change on against it)."""
@@ -660,7 +671,7 @@ class DesireHelper:
   def _posts_abort(self, modeldata, since_crossing: float) -> bool:
     """AutoTurnControl 4's own change, and posts come up on its line or behind it (the Jetson sees them from some 30 m on, a row of them
     along the line from 60 m, so not all of them before the start): back to the lane, as _bsm_abort does and no later than that. Where
-    it cannot (a model on the Jetson keeps its history there) the driver is told to take the wheel: posts_ahead."""
+    it cannot (an engine on the Jetson that does not forget the change) the driver is told to take the wheel: posts_ahead."""
     if not self.highway_change:
       return False
     left = self.lane_change_direction == LaneChangeDirection.left

@@ -174,6 +174,7 @@ def fault_active():
 
 
 class Client:
+  can_forget = False  # orin.can_forget
   split_map = False
   map = None  # that jetlinkd has, as in `packed`
 
@@ -199,6 +200,7 @@ class Client:
     self.deadline = 0.
     self.reader = PacketReader(REPLY.size + self.spec.output_nbytes)
     self.split_map = hello.get('bytes_map') is True and self.orin_v3 and has_map(self.spec)
+    self.can_forget = hello.get('can_forget') is True and self.orin_v3
 
   def infer(self, image, packed, frame, reset=False, source_sof=0):
     self.submit(image, packed, frame, reset, source_sof)

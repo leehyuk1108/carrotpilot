@@ -323,7 +323,7 @@ def test_no_network_ends_with_a_reason_and_keeps_the_progress(image):
   job = image.job(clock=lambda: now[0], sleep=sleep)
   with pytest.raises(disk.DiskError, match='download'):
     job.write()
-  assert now[0] > disk.OFFLINE_LIMIT and job.resumable()
+  assert now[0] > disk.OFFLINE_LIMIT == 20 * 60 and job.resumable()
 
 
 def test_nothing_is_erased_when_the_first_piece_never_comes(image):

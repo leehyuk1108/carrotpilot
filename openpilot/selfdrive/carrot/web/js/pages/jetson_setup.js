@@ -524,7 +524,7 @@ async function getJetsonImage() {
   const lines = [text("image_confirm", "Downloads about {size}. It goes on while you drive, and continues after the comma was off.", { size: jetsonSetupBytes(view.total - view.done) }),
     text("image_confirm_mobile", "Without Wi-Fi it uses LTE or a phone hotspot, and up to that much data."),
     text("image_confirm_space", "When the comma runs out of space, its oldest drive recordings are deleted first.")];
-  if (firmware) lines.splice(2, 0, text("image_confirm_firmware", "The boot firmware files for a new Orin Nano ({size}) only come over Wi-Fi.", { size: jetsonSetupBytes(firmware) }));
+  if (firmware) lines.splice(2, 0, text("image_confirm_firmware", "The boot firmware files for a new Orin Nano ({size}) come after that.", { size: jetsonSetupBytes(firmware) }));
   if (!await appConfirm(lines.join("\n\n"), { title: text("image_title", "Download the Jetson SSD files"), confirmLabel: text("update_get", "Get") })) return false;
   return jetsonSetupAction("image-get", { version });
 }
@@ -548,17 +548,20 @@ async function startJetsonDisk(entry) {
   const image = jetsonSetup.value?.image;
   const stored = Boolean(look.image.stored);
   const left = look.image.download - Math.min(Number(image?.done) || 0, look.image.download);
-  const firmware = stored && look.network !== "wifi" ? 0 : Number(look.image.firmware) || 0;  // Only over Wi-Fi when nothing else is needed
-  if (look.image.download && (!stored || firmware)) lines.push(text("disk_confirm_download", "Downloads about {size}.", { size: jetsonSetupBytes((stored ? 0 : left) + firmware) }));
-  const metered = look.network === "metered" && !stored;
-  const mobile = look.network === "mobile" && !stored;
-  if (mobile) lines.push(text("disk_confirm_mobile", "The comma is on LTE. This uses up that much LTE or phone hotspot data and can take over an hour."));
-  if (metered) lines.push(text("disk_confirm_metered", "This Wi-Fi is marked as metered, such as a phone hotspot. It may use up mobile data."));
+  const firmware = Number(look.image.firmware) || 0;
+  const needed = Boolean(look.image.download && (!stored || firmware));
+  if (needed) lines.push(text("disk_confirm_download", "Downloads about {size}.", { size: jetsonSetupBytes((stored ? 0 : left) + firmware) }));
+  const metered = look.network === "metered";
+  const mobile = look.network === "mobile";
+  if (mobile && needed) lines.push(stored ? text("disk_confirm_mobile_firmware", "The comma is on LTE. This uses up that much LTE or phone hotspot data.")
+    : text("disk_confirm_mobile", "The comma is on LTE. This uses up that much LTE or phone hotspot data and can take over an hour."));
+  if (metered && needed) lines.push(text("disk_confirm_metered", "This Wi-Fi is marked as metered, such as a phone hotspot. It may use up mobile data."));
   const inP = !look.car_off;
   if (inP) lines.push(text("disk_confirm_in_p", "Until it is done, the driving models, cameras, recording, external cluster and phone navigation are off and openpilot cannot engage. Shifting out of P stops it and starts them again."));
   if (!await appConfirm(lines.join("\n\n"), { title: text("disk_title", "Make a Jetson SSD"), confirmLabel: text("disk_erase", "Erase and make") })) return false;
   return jetsonSetupAction("disk-start", { disk: entry.name, token: entry.token, version: look.image.version,
-    ...(metered ? { metered: true } : {}), ...(mobile ? { mobile: true } : {}), ...(inP ? { in_p: true } : {}) });
+    // This is the yes to the image, 3.7 GB. The firmware files need none: with the image here, nothing else may come over LTE.
+    ...(metered && !stored ? { metered: true } : {}), ...(mobile && !stored ? { mobile: true } : {}), ...(inP ? { in_p: true } : {}) });
 }
 
 async function stopJetsonDisk() {

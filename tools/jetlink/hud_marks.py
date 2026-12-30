@@ -159,7 +159,7 @@ class Finder:
     if self.standing:
       self.pace.stand()
     if now - self.tracked > FRESH:
-      self.others = []
+      self.others = self.marks.traffic = []
     if sm.updated['cameraOdometry'] and sm.valid['cameraOdometry'] and sm.alive['cameraOdometry']:
       o = sm['cameraOdometry']
       if len(o.trans) == 3 and len(o.rot) == 3 and abs(o.trans[0]) < 100 and abs(o.rot[2]) < 5:  # neither is NaN
@@ -175,8 +175,8 @@ class Finder:
     if sm.updated['liveTracks'] and sm.valid['liveTracks'] and sm.alive['liveTracks']:
       self.tracked = now
       speed = self.way[-1][1] if self.way else self.marks.speed
-      self.others = [(p.dRel + 1.52, p.yRel) for p in sm['liveTracks'].points
-                     if abs(p.vRel + speed) > 2.5 and -5 < p.dRel < 45 and abs(p.yRel) < FAR]
+      drive = [(p.dRel + 1.52, p.yRel, p.vRel + speed) for p in sm['liveTracks'].points if abs(p.vRel + speed) > 2.5 and abs(p.yRel) < FAR]
+      self.others, self.marks.traffic = [p[:2] for p in drive if -3.48 < p[0] < 46.52], drive
     if sm.updated['modelV2'] and sm.valid['modelV2'] and sm.alive['modelV2']:
       m = sm['modelV2']
       lines = [*m.laneLines, *m.roadEdges]

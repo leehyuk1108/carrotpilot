@@ -1,4 +1,5 @@
 """Hatched ground, and lanes that begin or end at the side: the road is painted here, so it is known what has to be found."""
+import copy
 import math
 from types import SimpleNamespace
 
@@ -6,6 +7,7 @@ import numpy as np
 import pytest
 
 from openpilot.selfdrive.carrot.road_marks import margins
+from openpilot.selfdrive.carrot.road_marks.beside import Streak, TOP
 from openpilot.selfdrive.carrot.road_marks.edges import Edge
 from openpilot.selfdrive.carrot.road_marks.margins import Margin, PLACES, Step
 from openpilot.selfdrive.carrot.road_marks.road import AT as road_at, Road
@@ -236,10 +238,22 @@ def test_the_kerb_is_beyond_the_line_wherever_that_goes():
 @pytest.mark.parametrize('side, n, was, now', [(0, 1, (2, 1), (3, 2)), (1, 2, (2, 1), (3, 1)), (0, 0, (3, 2), (2, 1)), (1, 0, (3, 2), (2, 2))])
 def test_the_lanes_are_counted_anew_beside_the_place_where_one_begins(side, n, was, now):
   road = Road(None)
-  road.count, road.index = was
-  road.votes[side][was[1] - 1 if side == 0 else was[0] - was[1]] = 60.
-  road.passed(side, n)
-  assert (road.count, road.index) == now and road.votes[side].argmax() == n
+  road.sides.told, road.sides.sure, road.sides.scores[side] = [was[1] - 1, was[0] - was[1]], [True, True], np.zeros(6)
+  assert (road.count, road.index) == was
+  road.sides.scores[side][n] = -5.                # all the paint speaks against it
+  road.sides.passed(side, n)
+  assert (road.count, road.index) == was and road.sides.doubtful(side, 0.)     # but nobody is to go by that
+  sides = copy.deepcopy(road.sides)
+  for _ in range(5):                              # until there was enough paint to see again, however far that is
+    sides.goes(8.)
+  assert sides.doubtful(side, 0.) and sides.told[side] is not None
+  chain = [(1.6, Streak(1.6, .6, .4, .95, 0.))] + [(1.6 + 3.2 * k, None) for k in range(1, TOP + 1)]
+  for doubtful in [True] * 6 + [False]:
+    sides.add(6., 3.2, [chain, chain], [(2., .5)] * 2, [], [(9., 0., 0.)] * 2, [])
+    assert (sides.asks[side] > 0) == doubtful
+  road.sides.scores[side][n] = -1.
+  road.sides.passed(side, n)
+  assert road.sides.told == [now[1] - 1, now[0] - now[1]] and road.count == 0      # nobody is sure of it before it is seen
 
 
 def test_behind_a_crossing_all_that_is_beside_our_lane_is_seen_anew():
@@ -281,3 +295,34 @@ def test_it_is_quick_enough():
     margin.look(lambda x, y: side(x + way, y, x), LANE, 0, 0.)
     spent.append(time.perf_counter() - begin)
   assert min(spent) < .08 and math.isfinite(margins.AT.sum())
+
+
+@pytest.mark.parametrize('why', ['nothing there', 'posts'])
+def test_where_none_began_none_is_told_again_soon(why):
+  """The wide ground along a tunnel's wall looks like it, over and over."""
+  tidy, road = Tidy(), Road(None)
+  road.sides.told, road.sides.sure, road.sides.scores[0] = [1, 0], [True, True], np.zeros(6)
+  marks = SimpleNamespace(lines=[SimpleNamespace(color=np.ones(3), shown={}, blank=0) for _ in range(4)])
+
+  def begins(x, moved=0., a=1):
+    tidy.margins[0].steps = [Step(a, a + 1, x, x + 20., 30.)]
+    tidy.margins[0].steps[0].sure = True
+    tidy.goes_over(road, marks, moved)
+    return tidy.goes[0]
+  step = begins(10.)
+  assert step
+  if why == 'posts':
+    road.sides.fence[0] = 1                       # they come and go
+    assert not begins(5.)
+    road.sides.fence[0] = 9
+  else:
+    road.sides.scores[0][2] = -5.                 # all the paint speaks against it
+    step.x0, step.x1 = -15., 5.
+    tidy.goes_over(road, marks, 25.)
+    assert tidy.goes[0] is step and step.passed
+    tidy.goes_over(road, marks, 0.)
+    assert not tidy.goes[0]
+  assert not begins(12., 60.) and not begins(12., 60.)
+  assert begins(12., 200.)                        # much farther on it may well be one
+  road.sides.told[0] = 0
+  assert begins(12., 0., 0).b == 1                # and another one at any time

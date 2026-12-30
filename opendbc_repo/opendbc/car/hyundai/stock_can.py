@@ -3,9 +3,6 @@ from struct import pack, unpack
 
 from opendbc.can.parser import CANParser, MessageState
 from opendbc.car import structs
-from opendbc.car.hyundai.stock_display import StockDisplay
-from opendbc.car.hyundai.values import CAR
-
 
 _ICON_FIELDS = (
   ("FF_DETECT", "FF_DISTANCE", "FF_LATERAL"),
@@ -44,7 +41,7 @@ def _sample(ts, address, data, values):
     return (int.from_bytes(data, "little") >> shift) & mask
 
   row = {"receivedMonoTime": ts, "address": address}
-  if address in (0x4B9, 0x4C1):
+  if address == 0x4B9:
     header = field("BYTE_1", 0, 255) | (field("BYTE_2", 8, 255) << 8) | (field("BYTE_3", 16, 255) << 16)
     path, offset = (header >> 13) & 63, header & 8191
     row.update(routeState=header >> 22, roadForm=field("SEGMENT_FOW", 32, 15), laneCountRaw=field("SEGMENT_LANE_COUNT", 36, 15))
@@ -79,72 +76,26 @@ class StockCan:
 
   def __init__(self, pt: CANParser, cam: CANParser, alt: CANParser):
     body = pt if pt.bus == (cam.bus // 4) * 4 else alt
-    self.display: StockDisplay | None = None
     self.latest = {}
     self.samples = []
     self.lane_counter = None
     self.lane_stamp = 0
     self.fallback = {}
     self.messages = {}
-    self._sources = {}
     for address in _BODY:
       parser = cam if address in (0x161, 0x162) else body
       msg = parser.dbc.addr_to_msg.get(address)
       if msg is not None:
         self.messages[address] = msg
-        self._sources[address] = parser.frame_observers
-    self._observers = pt.frame_observers
-    self._rejections = pt.frame_rejections
-    self.enabled = False
-
-  def configure(self, enabled: bool, surround: bool):
-    """Detach optional consumers when off. Never change the parser's required IDs."""
-    if self.enabled != enabled:
-      if enabled:
-        for address, observers in self._sources.items():
-          observers[address] = self._observe_body
-        for address in _NAV:
-          self._observers[address] = self._observe_nav
-      else:
-        for address, observers in self._sources.items():
-          observers.pop(address, None)
-        for address in _NAV:
-          self._observers.pop(address, None)
-        self.latest.clear()
-        self.samples.clear()
-        self.fallback.clear()
-        self.lane_counter, self.lane_stamp = None, 0
-      self.enabled = enabled
-    self.set_display_enabled(enabled and surround)
-
-  def set_display_enabled(self, enabled: bool):
-    # Alternate SEGMENT is private to the display and never a required CAN message.
-    if enabled and self.display is None:
-      self.display = StockDisplay()
-      self._observers[0x4C1] = self._observe_nav
-      # The shared ATC receiver already registers the alternate segment.
-      # Its strict length checks may discard a frame before observation.
-      for address in (*_NAV, 0x4C1):
-        self._rejections[address] = self.display.invalidate
-    elif not enabled and self.display is not None:
-      for address in (*_NAV, 0x4C1):
-        self._rejections.pop(address, None)
-      self._observers.pop(0x4C1, None)
-      self.display = None
+        parser.frame_observers[address] = self._observe_body
+    for address in _NAV:
+      pt.frame_observers[address] = self._observe_nav
 
   def _observe_nav(self, now, ts, address, data, values):
-    if len(self.samples) >= _MAX_SAMPLES or not (ts > 0 and 0 <= now - ts <= 500_000_000):
-      if self.display is not None:
-        self.display.invalidate()
-      return
-    sample = _sample(ts, address, data, values)
-    if self.display is not None and address != 0x4BE:
-      if len(data) != 8 or (address == 0x4B9 and sample is None and data != b"\xff" * 8):
-        self.display.invalidate()
-      elif sample is not None:
-        self.display.observe(sample, data)
-    if sample is not None and address != 0x4C1:
-      self.samples.append(sample)
+    if len(self.samples) < _MAX_SAMPLES and ts > 0 and 0 <= now - ts <= 500_000_000:
+      sample = _sample(ts, address, data, values)
+      if sample is not None:
+        self.samples.append(sample)
 
   def _observe_body(self, now, ts, address, data, values):
     msg = self.messages[address]
@@ -245,8 +196,3 @@ class StockCan:
           setattr(g, side + "ShapeValid", True)
           setattr(g, side + "HeadingRad", heading)
           setattr(g, side + "CurvatureInvM", curve)
-
-
-# Register only vehicles verified with this message format and bus layout.
-# Other display protocols may provide a different receiver in this table.
-DISPLAY_RECEIVERS = {CAR.KIA_K8_HEV_PE: StockCan}

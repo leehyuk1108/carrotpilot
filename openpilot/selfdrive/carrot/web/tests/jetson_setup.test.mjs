@@ -236,6 +236,31 @@ test("LTE and a car in P are allowed after one popup that says what they cost", 
   assert.deepEqual(both, { mobile: true, in_p: true });
 });
 
+test("with the image already here the firmware files still come over LTE or a hotspot, and the popup says so", async () => {
+  const start = async (network, firmware) => {
+    const here = { ...image, stored: true, firmware };
+    const shown = page({ replies: [idle, { ...idle, look: { ...look, network, image: here } }] });
+    await shown.settle();
+    shown.context.toggleJetsonDisk();
+    await shown.settle();
+    await shown.element("jetsonDiskPanel").all().find((item) => item.textContent === "젯슨 SSD로 만들기").onclick();
+    const { action, confirmed, disk: name, token, version, ...agreed } = shown.log.posts[0];
+    return [shown.log.confirms[0][0], agreed];
+  };
+  const [lte, mobile] = await start("mobile", 124317714);
+  assert.match(lte, /약 124 MB를 내려받아요[^]*LTE나 휴대폰 핫스팟 데이터를 그만큼 써요/);
+  assert.doesNotMatch(lte, /한 시간/);
+  assert.deepEqual(mobile, {});  // no yes to the image
+  const [hotspot, metered] = await start("metered", 124317714);
+  assert.match(hotspot, /약 124 MB를 내려받아요[^]*핫스팟/);
+  assert.deepEqual(metered, {});
+  for (const network of ["mobile", "metered", "none"]) {
+    const [plain, nothing] = await start(network, 0);
+    assert.doesNotMatch(plain, /내려받아요|LTE|핫스팟/);
+    assert.deepEqual(nothing, {});
+  }
+});
+
 test("a job in P asks to stay in P", async () => {
   const job = { state: "running", stage: "write", done: 1, total: 2, disk: { model: "SSD 980", size: 1e12 } };
   for (const in_p of [true, false]) {
@@ -374,7 +399,7 @@ test("the files can be downloaded ahead, after one popup that names LTE and the 
   assert.match(element("jetsonDiskPanel").words(), /3\.7 GB/);
   await button("파일 미리 받기").onclick();
   await settle();
-  assert.match(log.confirms[0][0], /3\.7 GB[^]*주행 중에도[^]*핫스팟으로[^]*120 MB[^]*와이파이일 때만[^]*오래된 주행 녹화부터/);
+  assert.match(log.confirms[0][0], /3\.7 GB[^]*주행 중에도[^]*핫스팟으로[^]*120 MB[^]*이어서 받아요[^]*오래된 주행 녹화부터/);
   assert.deepEqual(log.posts, [{ action: "image-get", confirmed: true, version: "1" }]);
   assert.match(element("jetsonDiskSub").textContent, /파일을 미리 받는 중 · 40%/);
   assert.match(element("jetsonDiskPanel").words(), /1\.5 GB \/ 3\.7 GB · 1 MB\/s · 약 46분 남음/);
