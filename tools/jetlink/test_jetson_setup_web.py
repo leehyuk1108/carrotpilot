@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import importlib
 import json
 from pathlib import Path
@@ -124,6 +125,56 @@ def test_a_second_operation_waits_its_turn_but_a_stop_always_passes(paths):
   serve(scenario, runner)
 
 
+def test_an_ssd_and_an_update_exclude_each_other(monkeypatch, paths):
+  calls, jobs = [], {}
+  monkeypatch.setattr(setup, 'job', lambda tool: jobs.get(tool))
+  monkeypatch.setattr(setup.jetson_nap, 'rouse', lambda: None)
+
+  async def runner(tool, action, body=None):
+    calls.append((tool, action))
+    return {'ok': True}
+
+  async def scenario(client, headers, value):
+    disk = {'action': 'disk-start', 'confirmed': True, 'disk': 'sdg', 'token': 'a' * 32, 'version': '1'}
+    update = {'action': 'update-start', 'confirmed': True}
+    for running, body, code in (('update', disk, 'updating'), ('disk', update, 'running')):
+      jobs.clear()
+      jobs[running] = {'state': 'running'}
+      answer = await client.post('/api/jetson/setup', json=body, headers=headers)
+      assert answer.status == 409 and (await answer.json())['code'] == code and calls == []
+    jobs['disk'] = {'state': 'done'}
+    assert (await client.post('/api/jetson/setup', json=update, headers=headers)).status == 200 and calls == [('update', 'start')]
+  serve(scenario, runner)
+
+
+def test_an_update_waits_while_git_changes_the_checkout(monkeypatch, paths):
+  held, calls = [], []
+
+  @contextlib.contextmanager
+  def lock():
+    if held:
+      raise setup.RepoBusyError('git')
+    held.append(1)
+    yield
+    held.clear()
+  monkeypatch.setattr(setup, 'repo_lock', lock)
+  monkeypatch.setattr(setup.jetson_nap, 'rouse', lambda: None)
+
+  async def runner(tool, action, body=None):
+    calls.append((action, bool(held)))
+    return {'ok': True}
+
+  async def scenario(client, headers, value):
+    def ask(name):
+      return client.post('/api/jetson/setup', json={'action': name, 'confirmed': True}, headers=headers)
+    assert (await ask('update-start')).status == 200 and calls == [('start', True)]
+    held.append(1)
+    answer = await ask('update-start')
+    assert answer.status == 409 and (await answer.json())['code'] == 'git' and len(calls) == 1
+    assert (await ask('update-check')).status == 200  # A look only
+  serve(scenario, runner)
+
+
 def test_the_files_are_not_deleted_under_a_job_that_is_just_starting(paths):
   gate, folder = asyncio.Event(), paths / 'image'
   folder.mkdir()
@@ -150,7 +201,7 @@ def test_the_files_are_not_deleted_under_a_job_that_is_just_starting(paths):
 
 def test_a_job_whose_process_is_gone_is_not_shown_as_running(paths):
   path = setup.STATUS['disk']
-  value = {'state': 'running', 'stage': 'write', 'pid': 41, 'updated': time.monotonic() - 60}
+  value = {'state': 'running', 'stage': 'write', 'pid': 41, 'updated': time.monotonic() - 100}
   path.write_text(json.dumps(value))
   assert setup.job('disk', paths)['state'] == 'error' and setup.job('disk', paths)['code'] == 'stopped'
   (paths / '41').mkdir()

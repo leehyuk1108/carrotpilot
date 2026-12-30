@@ -147,6 +147,7 @@
   <link rel="stylesheet" href="/css/generated/settings.css" />
   <link rel="stylesheet" href="/css/pages/remote_support.css" />
   <link rel="stylesheet" href="/css/pages/jetson_setup.css" />
+  <link rel="stylesheet" href="/css/pages/update_history.css" />
   <link rel="stylesheet" href="/css/pages/pedal_calibration.css" />
   <link rel="stylesheet" href="/css/generated/tools.css" />
   <link rel="stylesheet" href="/css/pages/drive.css" />
@@ -431,6 +432,13 @@
               <span id="btnGitPullAction" class="tools-row__pill">Get</span>
             </button>
             <div id="gitPullNotes" class="git-pull-notes" hidden aria-live="polite"></div>
+            <button id="updateHistoryRow" class="btn tools-row update-history__row" type="button" aria-expanded="false" aria-controls="updateHistoryPanel" hidden>
+              <span class="tools-row__main">
+                <span id="updateHistoryLabel" class="tools-row__label">Update history</span>
+                <small id="updateHistorySub" class="tools-row__sub"></small>
+              </span>
+            </button>
+            <div id="updateHistoryPanel" class="update-history" hidden></div>
             <button id="btnGitSync" class="btn tools-row" type="button">git sync</button>
             <button id="btnGitLog" class="btn tools-row" type="button">git log</button>
             <button id="btnGitBranch" class="btn tools-row" type="button"><span id="btnGitBranchLabel">change branch</span><span id="toolsBranchValue" class="tools-row__value"></span></button>
@@ -460,6 +468,13 @@
               </span>
               <span id="jetsonUpdateAction" class="tools-row__pill" hidden></span>
             </button>
+            <button id="jetsonHistoryRow" class="btn tools-row update-history__row" type="button" aria-expanded="false" aria-controls="jetsonHistoryPanel" hidden>
+              <span class="tools-row__main">
+                <span id="jetsonHistoryLabel" class="tools-row__label">Update history</span>
+                <small id="jetsonHistorySub" class="tools-row__sub"></small>
+              </span>
+            </button>
+            <div id="jetsonHistoryPanel" class="update-history" hidden></div>
             <button id="btnJetsonLink" class="btn tools-row jetson-setup__row" type="button" aria-expanded="false" aria-controls="jetsonLinkPanel" hidden>
               <span class="tools-row__main">
                 <span id="jetsonLinkLabel" class="tools-row__label">Jetson connection</span>
@@ -1291,6 +1306,7 @@
   <script src="/js/pages/remote_mode.js"></script>
   <script src="/js/pages/wayon_key.js"></script>
   <script src="/js/pages/jetson.js"></script>
+  <script src="/js/pages/update_history.js"></script>
   <script src="/js/pages/jetson_setup.js"></script>
   <script src="/js/pages/pedal.js"></script>
   <script src="/js/pages/c3_agnos.js"></script>

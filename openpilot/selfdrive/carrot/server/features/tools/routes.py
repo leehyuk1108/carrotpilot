@@ -4,6 +4,7 @@ import uuid
 
 from aiohttp import web
 
+from ...services import update_history
 from ...services.auto_update import shown_auto_update_state
 from ...services.git_status import get_git_status
 from ...services.device_info import get_tools_device_info
@@ -105,6 +106,12 @@ async def api_tools_git_status(request: web.Request) -> web.Response:
   return web.json_response({"ok": True, **status, "auto_update": shown_auto_update_state()})
 
 
+async def api_tools_update_history(_request: web.Request) -> web.Response:
+  """When this comma was updated, and what each update brought."""
+  updates = await asyncio.to_thread(update_history.comma_updates)
+  return web.json_response({"ok": True, "updates": await update_history.describe(updates)})
+
+
 async def api_tools_device_info(_request: web.Request) -> web.Response:
   """Read the local, non-setting support metadata used by Tools > Info."""
   return web.json_response({"ok": True, "info": await asyncio.to_thread(get_tools_device_info)})
@@ -119,4 +126,5 @@ def register(app: web.Application) -> None:
   app.router.add_delete("/api/tools/jobs", api_tools_jobs_clear)
   app.router.add_post("/api/tools/jobs/notice", api_tools_jobs_notice)
   app.router.add_get("/api/tools/git_status", api_tools_git_status)
+  app.router.add_get("/api/tools/update_history", api_tools_update_history)
   app.router.add_get("/api/tools/device_info", api_tools_device_info)

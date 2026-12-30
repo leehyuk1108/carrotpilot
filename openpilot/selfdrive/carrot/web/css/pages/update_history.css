@@ -1,0 +1,15 @@
+/* Tools › Update and Jetson: the history of updates (js/pages/update_history.js). The row and its panel look like those of css/pages/jetson_setup.css. */
+#pageTools .tools-list > .update-history__row.btn { padding-top: 14px; padding-bottom: 14px; }
+#pageTools .tools-list > .update-history__row.btn[hidden], #pageTools .update-history[hidden] { display: none !important; }
+#pageTools .tools-list > .update-history__row.btn[aria-expanded="true"]::after { transform: rotate(135deg); }
+#pageTools .update-history { display: grid; padding: 0 18px 10px; color: var(--tl-ink2); font-size: 14px; line-height: 1.5; letter-spacing: -0.01em; }
+#pageTools .update-history p { margin: 0; }
+#pageTools .update-history__item { min-width: 0; padding: 10px 0; }
+#pageTools .update-history__item + .update-history__item { border-top: 1px solid var(--tl-line); }
+#pageTools .update-history__head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 12px; min-height: 28px; cursor: pointer; list-style: none; }
+#pageTools .update-history__head::-webkit-details-marker { display: none; }
+#pageTools .update-history__head strong { color: var(--tl-ink); font-size: 14px; font-weight: 650; font-variant-numeric: tabular-nums; }
+#pageTools .update-history__version { color: var(--tl-ink3); font-size: 12px; font-variant-numeric: tabular-nums; }
+#pageTools .update-history__notes { margin: 4px 0 0; padding-left: 18px; overflow-wrap: anywhere; }
+#pageTools .update-history__notes li + li { margin-top: 4px; }
+#pageTools .update-history .update-history__rest { margin-top: 6px; color: var(--tl-ink3); font-size: 13px; overflow-wrap: anywhere; }

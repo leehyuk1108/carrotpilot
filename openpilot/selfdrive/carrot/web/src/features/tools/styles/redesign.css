@@ -966,7 +966,7 @@
   overflow-wrap: anywhere;
 }
 
-#pageTools .tools-list > .git-pull-notes + .tools-row.btn {
+#pageTools .tools-list > :is(.git-pull-notes, .update-history) + .tools-row.btn {
   background-image: linear-gradient(var(--tl-line), var(--tl-line));
   background-position: 18px 0;
   background-size: calc(100% - 36px) 1px;

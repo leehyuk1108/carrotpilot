@@ -27,23 +27,40 @@ HOLD = Path('/dev/shm/hl-jetson-v3-install.json')
 PARKED = Path('/dev/shm/carrot_parked.json')
 
 
-def offroad():
+def car():
+  """What the manager wrote a moment ago (openpilot/system/manager/parked.py), and nothing while the car may be driving. One look for
+  one question: from P to D between two of them, each would be right about another moment."""
   try:
     data = management.read_json(PARKED)
-    return (isinstance(data, dict) and data['allowed'] is True and data['started'] is False
-            and data['ignition'] is False and 0 <= time.monotonic() - data['t'] < 2)
+    return data if isinstance(data, dict) and data['allowed'] is True and 0 <= time.monotonic() - data['t'] < 2 else {}
   except (OSError, KeyError, TypeError, ValueError):
-    return False
+    return {}
+
+
+def ignition_off(data):
+  return data.get('started') is False and data.get('ignition') is False
+
+
+def offroad():
+  return ignition_off(car())
 
 
 def stopped():
   """Ignition off, or held in P and disengaged: a Jetson on ACC power is reachable only with the ignition on."""
-  try:
-    data = management.read_json(PARKED)
-    return offroad() or (isinstance(data, dict) and data['allowed'] is True and data['parked'] is True
-                         and 0 <= time.monotonic() - data['t'] < 2)
-  except (OSError, KeyError, TypeError, ValueError):
-    return False
+  data = car()
+  return ignition_off(data) or data.get('parked') is True
+
+
+def standing(by=None):
+  """The same for work that nobody asked for: 'off', 'parked' or None. Without an answer from a panda the ignition reads as off, which
+  is right for a comma on a desk with its owner in front of it, and not enough here. by: on the clock of time.monotonic(), and only
+  the stop that had begun by then counts. Who drove off and stopped again meanwhile is about to leave, or gets a wait of its own."""
+  data = car()
+  if by is not None and not (isinstance(data.get('since'), (int, float)) and data['since'] <= by):
+    return None
+  if ignition_off(data):
+    return 'off' if data.get('ignition_heard') is True else None
+  return 'parked' if data.get('parked') is True else None
 
 
 def installing():

@@ -53,7 +53,7 @@ def test_manager_monitor_retries_when_messaging_is_not_built_yet(monkeypatch):
   assert ready
 
 
-@pytest.mark.parametrize("phase", ["building", "restarting", "busy", "ready"])
+@pytest.mark.parametrize("phase", ["building", "restarting", "busy", "jetson", "ready"])
 def test_update_waits_for_manager_and_checkout_lock(monkeypatch, phase):
   from openpilot.common.repo_update import RepoBusyError
   readiness = iter([False] if phase == "building" else [True, False] if phase == "restarting" else [True] * 5)
@@ -81,6 +81,8 @@ def test_update_waits_for_manager_and_checkout_lock(monkeypatch, phase):
 
   monkeypatch.setattr(auto_update, "get_git_status", status)
   monkeypatch.setattr(auto_update, "repo_lock", lock)
+  # It began while git was asked about the new version.
+  monkeypatch.setattr(auto_update, "_jetson_update_running", lambda: phase == "jetson" and "status" in calls)
   monkeypatch.setattr(auto_update, "prepare_repo", prepare)
   monkeypatch.setattr(auto_update, "prepare_git_pull", lambda repo: (0, "verified", "new"))
   monkeypatch.setattr(auto_update, "_git", git)
@@ -463,3 +465,13 @@ def test_git_status_route_uses_the_shown_state():
   # The route module needs the native Params, so read its source.
   source = (Path(auto_update.__file__).parents[1] / "features/tools/routes.py").read_text(encoding="utf-8")
   assert '"auto_update": shown_auto_update_state()' in source
+
+
+@pytest.mark.parametrize("busy", [False, True])
+def test_a_pull_by_hand_waits_for_the_jetson(monkeypatch, busy):
+  from openpilot.common.repo_update import RepoBusyError
+  monkeypatch.setattr(auto_update, "repo_lock", nullcontext)
+  monkeypatch.setattr(auto_update, "_jetson_update_running", lambda: busy)
+  with pytest.raises(RepoBusyError) if busy else nullcontext():
+    with auto_update.checkout_lock():
+      assert not busy

@@ -602,6 +602,7 @@ function formatToolsMetaAgo(value) {
 }
 
 function syncToolsUpdateAgo() {
+  globalThis.setUpdateHistoryTime?.("comma", parseToolsMetaTimestamp(toolsMetaLastValues?.GitPullTime) / 1000);
   const ago = formatToolsMetaAgo(toolsMetaLastValues?.GitPullTime);
   const agoText = ago ? `${getUIText("update_ago_label", "Updated")} ${ago}` : "";
   const sub = document.getElementById("btnGitPullSub");

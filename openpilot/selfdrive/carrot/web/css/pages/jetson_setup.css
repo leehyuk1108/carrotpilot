@@ -5,7 +5,7 @@
 #pageTools #jetsonUpdateAction { margin-left: 12px; }
 #pageTools :is(#jetsonSetup, #pedalSetup, #c3Agnos) .tools-list > .jetson-setup__row.btn[aria-expanded="true"]::after { transform: rotate(135deg); }
 /* A line above every row but the first one that shows, also after an opened panel. */
-#pageTools #jetsonSetup .tools-list > #btnJetsonUpdate[hidden] + .jetson-setup__row.btn { background-image: none; }
+#pageTools #jetsonSetup .tools-list > #btnJetsonUpdate[hidden] ~ #btnJetsonLink { background-image: none; }
 #pageTools #jetsonSetup .tools-list > :is(#btnJetsonUpdate, #btnJetsonLink):not([hidden]) ~ #btnJetsonDisk {
   background: linear-gradient(var(--tl-line), var(--tl-line)) 18px 0 / calc(100% - 36px) 1px no-repeat;
 }

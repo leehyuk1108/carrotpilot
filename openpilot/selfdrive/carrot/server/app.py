@@ -31,6 +31,7 @@ from .services import server_version
 from .services import road_map
 from .services.settings import get_settings_cached
 from .services.static_assets import create_static_cache_middleware, start_precompress
+from .features import jetson_auto_update
 from .features.tuning_advice import tuning_advice_loop
 
 VISION_DIAG_UPLOAD_MAX_BYTES = 16 * 1024 * 1024
@@ -131,6 +132,7 @@ async def on_startup(app: web.Application) -> None:
   app["settings_warm_task"] = asyncio.create_task(_warm_settings_cache())
   app["precompress_task"] = start_precompress(str(WEB_DIR))
   app["tuning_advice_task"] = asyncio.create_task(tuning_advice_loop(app))
+  app["jetson_auto_update_task"] = jetson_auto_update.start(app)
   road_map.start()
 
 
@@ -169,6 +171,16 @@ async def on_cleanup(app: web.Application) -> None:
     tuning_advice_job.stop()
   except Exception:
     pass
+
+  jetson_auto_update_task = app.get("jetson_auto_update_task")
+  if jetson_auto_update_task:
+    jetson_auto_update_task.cancel()
+    try:
+      await jetson_auto_update_task
+    except asyncio.CancelledError:
+      pass
+    except Exception:
+      pass
 
   malloc_trim_task = app.get("malloc_trim_task")
   if malloc_trim_task:

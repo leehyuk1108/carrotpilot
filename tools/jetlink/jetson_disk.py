@@ -444,13 +444,9 @@ def leaving(params=Path('/data/params/d')):
   """The comma is about to restart or turn off. The manager still says "parked" meanwhile, and does not wait for this service:
   the job would erase the SSD and end there. An automatic update that found no job a moment ago has asked by the time it lets go
   of the lock, and one that looks later finds this one."""
-  from openpilot.system.hardware.automatic_shutdown import restart_lock
+  from openpilot.system.hardware.automatic_shutdown import restart_asked, restart_lock
   with restart_lock(params):
-    for name in ('DoReboot', 'DoShutdown', 'DoUninstall'):
-      with contextlib.suppress(OSError):
-        if (params / name).read_bytes() == b'1':
-          return True
-  return False
+    return restart_asked(params)
 
 
 def why(params=Path('/data/params/d')):

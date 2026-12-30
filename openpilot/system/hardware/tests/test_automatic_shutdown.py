@@ -9,6 +9,7 @@ import pytest
 
 from openpilot.cereal import log
 from openpilot.common.logging_extra import SwagLogger
+from openpilot.system.hardware import automatic_shutdown
 from openpilot.system.hardware.automatic_shutdown import (LOW_VOLTAGE_KEY, LOW_VOLTAGE_MAX_MV, LOW_VOLTAGE_MIN_MV, LOW_VOLTAGE_MV, REQUEST_KEY,
                                                            automatic_shutdown_reason, jetson_busy, jetson_disk_running, jetson_working, low_voltage_mv,
                                                            try_automatic_shutdown)
@@ -358,6 +359,24 @@ def test_a_jetson_that_woke_for_an_errand_is_put_to_sleep_first(tmp_path, monkey
     assert automatic_shutdown_reason(request("offroad_timeout"), Messages(), 100.) == (None if busy else "offroad_timeout")
 
 
+def test_only_a_live_update_of_the_jetson_counts(tmp_path):
+  status, proc = tmp_path / "update.json", tmp_path / "proc"
+  (proc / "41").mkdir(parents=True)
+  status.write_text(json.dumps({"state": "running", "pid": 41, "updated": 900.}))
+  for command, expected in ((b"python3\0-B\0/data/openpilot/tools/jetlink/jetson_release.py\0run\0", True),
+                            (b"python3\0/data/openpilot/tools/jetlink/jetson_release.py\0status\0", False),
+                            (b"python3\0/data/openpilot/tools/jetlink/jetson_disk.py\0run\0", False)):
+    (proc / "41/cmdline").write_bytes(command)
+    assert automatic_shutdown.jetson_update_running(status, proc, lambda: 1000.) is expected
+
+
+@pytest.mark.parametrize("job", ["jetson_disk_running", "jetson_update_running", "jetson_working", "agnos_trial_running"])
+def test_the_offroad_timer_waits_for_every_job(monkeypatch, job):
+  for name in ("jetson_disk_running", "jetson_update_running", "jetson_working", "agnos_trial_running"):
+    monkeypatch.setattr(automatic_shutdown, name, lambda name=name: name == job)
+  assert automatic_shutdown.jetson_busy()
+
+
 def test_only_a_live_ssd_job_counts(tmp_path):
   status, proc, now = tmp_path / "disk.json", tmp_path / "proc", [1000.]
 
@@ -373,9 +392,9 @@ def test_only_a_live_ssd_job_counts(tmp_path):
                                ("running", 42, False), ("running", 43, False), ("running", None, False), ("running", "41", False)):
     status.write_text(json.dumps({"state": state, "pid": pid, "updated": 900.}))
     assert running() is expected
-  # The starter wrote this and is gone. The service has not written yet, and gets 20 s for it.
+  # The starter wrote this and is gone. The service has not written yet, and gets 90 s for it.
   status.write_text(json.dumps({"state": "running", "pid": 42, "updated": 1000.}))
-  for at, expected in ((1000., True), (1019.9, True), (1020., False), (999., False)):
+  for at, expected in ((1000., True), (1089.9, True), (1090., False), (999., False)):
     now[0] = at
     assert running() is expected
   now[0] = 1100.

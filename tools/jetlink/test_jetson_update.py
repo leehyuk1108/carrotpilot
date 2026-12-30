@@ -1,4 +1,5 @@
 """The Jetson updater on a folder that stands for its disk. systemd itself is tested on a started image separately."""
+import contextlib
 import hashlib
 import io
 import json
@@ -981,16 +982,78 @@ def test_the_updates_own_lock_says_whether_it_runs(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize('sleep', [0, 10])
-def test_an_update_that_hangs_is_ended(monkeypatch, tmp_path, sleep):
+@pytest.mark.parametrize('by', [None, 1234.5])
+def test_an_update_that_hangs_is_ended(monkeypatch, tmp_path, sleep, by):
   """It would keep a Jetson awake that sleeps otherwise."""
   from openpilot.common import jetson_nap
   monkeypatch.setattr(jetson_nap, 'setting', lambda: sleep)
   started = []
   monkeypatch.setattr(release, 'STATUS', tmp_path / 'status')
   monkeypatch.setattr(release, 'running', lambda: False)
-  monkeypatch.setattr(release, 'refusal', lambda: None)
-  monkeypatch.setattr(release.comma_job, 'start', lambda unit, *command, properties=(): started.append((unit, command[-1], *properties)))
-  assert release.start() == {'started': True} and started == [('hl-jetson-update', 'run', *(['RuntimeMaxSec=3600'] if sleep else []))]
+  monkeypatch.setattr(release, 'refusal', lambda asked: None if asked == by else 'car')
+  monkeypatch.setattr(release.comma_job, 'start', lambda unit, *command, properties=(): started.append((unit, *command[3:], *properties)))
+  assert release.start(by) == {'started': True}
+  assert started == [('hl-jetson-update', 'run', *(['1234.5'] if by else []), *(['RuntimeMaxSec=3600'] if sleep else []))]
+
+
+def test_an_update_does_not_begin_as_the_comma_restarts(monkeypatch, tmp_path):
+  from openpilot.system.hardware import automatic_shutdown
+  asked = [True]
+  held = []
+
+  @contextlib.contextmanager
+  def lock():
+    held.append(True)
+    yield
+    held.pop()
+  monkeypatch.setattr(automatic_shutdown, 'restart_lock', lock)
+  monkeypatch.setattr(automatic_shutdown, 'restart_asked', lambda: bool(held) and asked[0])
+  monkeypatch.setattr(release, 'running', lambda: False)
+  monkeypatch.setattr(release, 'refusal', lambda by: None)
+  monkeypatch.setattr(release, 'report', lambda value: held or pytest.fail('not under the lock'))
+  monkeypatch.setattr(release.comma_job, 'start', lambda *command, **kw: None)
+  with pytest.raises(release.UpdateError, match='leaving'):
+    release.start(1.)
+  asked[0] = False
+  assert release.start(1.) == {'started': True}
+
+
+@pytest.mark.parametrize('by, car, expected', [
+  (None, {'ignition_heard': False}, None), (100., {'ignition_heard': False}, 'car'),  # No panda answers: the ignition reads as off.
+  (100., {}, None), (100., {'ignition': True, 'started': True, 'parked': True}, None),
+  (100., {'since': 100.1}, 'car'), (100., {'ignition': True, 'started': True, 'parked': True, 'since': 101.}, 'car'), (None, {'since': 101.}, None),
+  (100., {'since': None}, 'car'), (100., {'allowed': False}, 'car')])
+def test_an_update_that_nobody_asked_for_belongs_to_one_stop(monkeypatch, by, car, expected):
+  """Codex reviews 2026-12-30: D for some seconds and P again, while systemd starts the service or the bundle is sent. The same question
+  is asked at the start and right before the Jetson changes anything, always with the moment that the waiting was over."""
+  from tools.jetlink import v3_usb  # noqa: TID251
+  now = v3_usb.time.monotonic()
+  value = {'allowed': True, 'started': False, 'ignition': False, 'ignition_heard': True, 'parked': False, 't': now, 'since': 50., **car}
+  monkeypatch.setattr(v3_usb.management, 'read_json', lambda path: value)
+  monkeypatch.setattr(release, 'preparing', lambda: False)
+  assert release.refusal(by) == expected
+  asked = []
+  monkeypatch.setattr(release, 'LOCK', Path('/dev/null'))
+  monkeypatch.setattr(release, 'report', lambda value: None)
+  monkeypatch.setattr(release, 'SEEN', Path('/nonexistent/seen'))
+  monkeypatch.setattr(release, 'check', lambda: None)
+  monkeypatch.setattr(release, 'upgrade', lambda publish, refusal: asked.append(refusal()) or {})
+  monkeypatch.setattr(release.sys, 'argv', ['jetson_release.py', 'run', *([str(by)] if by else [])])
+  monkeypatch.setattr(release.os, 'geteuid', lambda: 0)
+  release.main()
+  assert asked == [expected]
+
+
+@pytest.mark.parametrize('text, code', [('{"by": 1234.5}', None), ('{}', 'unexpected'), ('', 'unexpected'), ('{"by": null}', 'unexpected')])
+def test_the_moment_comes_from_the_server(monkeypatch, capsys, text, code):
+  started = []
+  monkeypatch.setattr(release, 'start', lambda by: started.append(by) or {'started': True})
+  monkeypatch.setattr(release.sys, 'argv', ['jetson_release.py', 'auto'])
+  monkeypatch.setattr(release.sys, 'stdin', io.StringIO(text))
+  monkeypatch.setattr(release.os, 'geteuid', lambda: 0)
+  with contextlib.suppress(SystemExit):
+    release.main()
+  assert json.loads(capsys.readouterr().out).get('code') == code and started == ([] if code else [1234.5])
 
 
 def test_a_start_that_never_becomes_ready_goes_back(jetson, monkeypatch, tmp_path):
@@ -1019,8 +1082,8 @@ def test_a_lost_login_is_an_error_and_the_jetson_returns(jetson, monkeypatch, tm
 
 
 @pytest.mark.parametrize('answers,asked', [
-  (['car'], ['status']), ([None, 'car'], ['status', 'stage', 'discard']), ([None, 'preparing'], ['status', 'stage', 'discard']),
-  ([None, None, 'car'], ['status', 'stage', 'apply', 'discard'])])
+  (['car'], []), ([None, 'car'], ['status']), ([None, None, 'car'], ['status', 'stage', 'discard']),
+  ([None, None, 'preparing'], ['status', 'stage', 'discard']), ([None, None, None, 'car'], ['status', 'stage', 'apply', 'discard'])])
 def test_not_while_driving_or_preparing_a_model(jetson, monkeypatch, tmp_path, answers, asked):
   """Sending takes a while. Whoever drives off meanwhile keeps the programs that run."""
   before, remote, reason = jetson.tree(), Remote(jetson), answers[-1]
@@ -1130,3 +1193,59 @@ def test_login_tries_every_disk(tmp_path, monkeypatch):
 
 def test_types():
   assert isinstance(release.describe, types.FunctionType)
+
+
+# ---- When it was updated
+
+COMMAND = ['ssh', '-o', 'UserKnownHostsFile=/data/hl-jetson/v3/disk-0123abcd/known_hosts', 'x']
+
+
+@pytest.fixture
+def written(monkeypatch, tmp_path):
+  monkeypatch.setattr(release, 'HISTORY', tmp_path / 'history.json')
+  monkeypatch.setattr(release.time, 'time', lambda: 1798000000.5)
+  return release.history
+
+
+def test_a_confirmed_update_is_written_down_with_the_version_before(monkeypatch, tmp_path, written, jetson):
+  remote = Remote(jetson)
+  before = update.status(jetson.files)['commit']
+  result, _ = upgrade(jetson, remote, monkeypatch, tmp_path)
+  assert written() == [{'time': 1798000000, 'board': None, 'from': before, 'to': result['commit']}]
+  assert release.board(COMMAND) == 'disk-0123abcd' and release.board(None) is None
+
+
+def test_the_history_stays_short_and_survives_damage(written):
+  for n in range(release.KEEP + 5):
+    release.remember('nx', None, str(n), n)
+  assert len(written()) == release.KEEP and written()[-1] == {'time': release.KEEP + 4, 'board': 'nx', 'from': None, 'to': str(release.KEEP + 4)}
+  release.HISTORY.write_text('{"a"')
+  assert written() == []
+  release.HISTORY.write_text('[1, {"to": "x"}]')
+  assert written() == [{'to': 'x'}]
+
+
+@pytest.mark.parametrize('answer, found', [(b'1797999000\n1798000010\n', 1797999000), (b'', None), (b'1797999000\n1700000000\n', None),
+                                           (b'1798000500\n1798000010\n', None)])
+def test_an_update_that_nobody_wrote_down_is_asked_for_once(monkeypatch, written, answer, found):
+  asked = []
+  monkeypatch.setattr(release.subprocess, 'run', lambda command, **kw: asked.append(command) or subprocess.CompletedProcess(command, 0, answer, b''))
+  with contextlib.suppress(ValueError):
+    release.catch_up(COMMAND, {'commit': 'b' * 12})
+  assert written() == ([{'time': found, 'board': 'disk-0123abcd', 'from': None, 'to': 'b' * 12}] if found else [])
+  release.catch_up(COMMAND, {'commit': None})
+  release.catch_up(COMMAND, {'commit': 'd' * 12, 'blockers': ['unconfirmed']})  # It may still go back.
+  if found:
+    release.catch_up(COMMAND, {'commit': 'b' * 12})
+  assert len(asked) == 1 and 'state.json' in asked[0][-1]
+
+
+def test_the_look_works_without_the_history(monkeypatch, tmp_path, written):
+  monkeypatch.setattr(release, 'SEEN', tmp_path / 'seen.json')
+  monkeypatch.setattr(release, 'connect', lambda state: ('192.168.60.2', COMMAND))
+  monkeypatch.setattr(release, 'ask', lambda command, action: {'commit': 'b' * 12, 'components': {}})
+  monkeypatch.setattr(release, 'wanted', lambda: {'base': '1', 'cluster': '2', 'server': '3'})
+  monkeypatch.setattr(release, 'git', lambda *args: b'c' * 40)
+  monkeypatch.setattr(release, 'catch_up', lambda *args: int('x'))
+  monkeypatch.setattr(v3_usb, 'display_on_jetson', lambda: False)
+  assert release.check()['board'] == 'disk-0123abcd' and release.read(release.SEEN)['needed'] is True

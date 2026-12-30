@@ -6,6 +6,7 @@ the owner's request. The disk image is built with the same bundle, so both ways 
 import argparse
 import contextlib
 import fcntl
+import functools
 import hashlib
 import io
 import json
@@ -48,6 +49,8 @@ STATUS = Path('/dev/shm/hl-jetson-update.json')
 SEEN = Path('/dev/shm/hl-jetson-seen.json')
 MODEL = Path('/dev/shm/carrot-jetlink.json')
 CACHE = STATE / 'cache'
+HISTORY = STATE / 'update-history.json'  # For the page: every update that a Jetson confirmed, the newest last
+KEEP = 30
 LOCK = Path('/run/hl-jetson-update.lock')
 UNIT = 'hl-jetson-update'
 LIMIT = 3600  # s. It takes minutes. One that hangs would keep a Jetson awake that sleeps otherwise (common/jetson_nap.py).
@@ -243,6 +246,39 @@ def answer(result):
   return json.loads(result.stdout)
 
 
+# ---- What was updated when
+
+def board(command):
+  """The name that this comma gave the Jetson behind a login: the folder with its keys (v3_usb.directory)."""
+  found = [part.split('=', 1)[1] for part in command or () if part.startswith('UserKnownHostsFile=')]
+  return Path(found[0]).parent.name if found else None
+
+
+def history(path=None):
+  value = read(HISTORY if path is None else path)
+  return [row for row in value if isinstance(row, dict)] if isinstance(value, list) else []
+
+
+def remember(name, before, commit, moment):
+  save(HISTORY, [*history(), {'time': int(moment), 'board': name, 'from': before, 'to': commit}][-KEEP:])
+
+
+def catch_up(command, jetson):
+  """An update from before this was written down, or one from another comma. The Jetson has the time of it in its own files."""
+  if 'unconfirmed' in (jetson.get('blockers') or ()):
+    return  # It may still go back to the version before.
+  name, commit = board(command), jetson.get('commit')
+  last = next((row for row in reversed(history()) if row.get('board') == name), None)
+  if not commit or last and last['to'] == commit:
+    return
+  line = f'sudo -n stat -c %Y {update.STATE} && date +%s'
+  result = subprocess.run([*command[:1], '-n', *command[1:], line], capture_output=True, timeout=20)
+  then, now = map(int, result.stdout.split())
+  # A Jetson has no clock of its own: until it was on the internet its time means nothing.
+  if abs(now - time.time()) < 3600 and then <= now and (not last or then > last['time']):  # noqa: TID251 - a date for the owner
+    remember(name, last and last['to'], commit, then)
+
+
 def connect(state=STATE):
   from tools.jetlink import v3_usb  # noqa: TID251
   for link in v3_usb.net.links(True):
@@ -258,7 +294,9 @@ def check(state=STATE):
   from tools.jetlink import v3_usb  # noqa: TID251
   _, command = connect(state)
   jetson = ask(command, 'status')
-  result = {'jetson': jetson, 'time': time.monotonic(), 'for': git(ROOT, 'rev-parse', 'HEAD').decode().strip(),
+  with contextlib.suppress(OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):  # The page works without it.
+    catch_up(command, jetson)
+  result = {'jetson': jetson, 'board': board(command), 'time': time.monotonic(), 'for': git(ROOT, 'rev-parse', 'HEAD').decode().strip(),
             **compare(jetson, wanted(), v3_usb.display_on_jetson())}
   save(SEEN, result)
   return result
@@ -315,14 +353,17 @@ def preparing(path=MODEL):
     return False
 
 
-def refusal():
-  """Why not now, or None."""
+def refusal(by=None):
+  """Why not now, or None. by: nobody asked for it, so the car has to say itself that it stands, without a break since then
+  (openpilot/selfdrive/carrot/server/features/jetson_auto_update.py did the waiting)."""
   from tools.jetlink import v3_usb  # noqa: TID251
-  return 'car' if not v3_usb.stopped() else 'preparing' if preparing() else None
+  return 'car' if not (v3_usb.stopped() if by is None else v3_usb.standing(by)) else 'preparing' if preparing() else None
 
 
 def upgrade(state=STATE, publish=lambda **_: None, clock=time.monotonic, sleep=time.sleep, connect=connect, refusal=refusal):
   """Send, apply, and log in again. Without that second login the Jetson goes back by itself."""
+  if reason := refusal():  # systemd may take a while too.
+    raise UpdateError(reason)
   publish(stage='connect')
   _, command = connect(state)
   jetson = ask(command, 'status')
@@ -367,6 +408,8 @@ def upgrade(state=STATE, publish=lambda **_: None, clock=time.monotonic, sleep=t
       if found['waiting'] != ['reboot']:
         publish(stage='confirm')
       if found['confirmed'] is True:
+        with contextlib.suppress(OSError, ValueError):
+          remember(board(command), jetson['commit'], release['commit'], time.time())  # noqa: TID251 - a date for the owner
         return {'commit': release['commit'], 'restarted': applied['restarted']}
     except (UpdateError, OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
       found = error
@@ -407,19 +450,23 @@ def report(value):
   save(STATUS, {**value, 'pid': os.getpid(), 'updated': time.monotonic()})
 
 
-def start():
+def start(by=None):
   if running():
     raise UpdateError('running')
-  if reason := refusal():
+  if reason := refusal(by):
     raise UpdateError(reason)
   from openpilot.common import jetson_nap
-  report({'state': 'running', 'stage': 'connect'})
-  comma_job.start(UNIT, sys.executable, '-B', str(Path(__file__).resolve()), 'run',
+  from openpilot.system.hardware.automatic_shutdown import restart_asked, restart_lock
+  with restart_lock():  # What restarts the comma by itself looks for this report with the same lock.
+    if restart_asked():
+      raise UpdateError('leaving')
+    report({'state': 'running', 'stage': 'connect'})
+  comma_job.start(UNIT, sys.executable, '-B', str(Path(__file__).resolve()), 'run', *([str(by)] if by is not None else []),
                   properties=(f'RuntimeMaxSec={LIMIT}',) if jetson_nap.setting() > 0 else ())
   return {'started': True}
 
 
-def execute():
+def execute(by=None):
   """The transient service itself."""
   progress = {'state': 'running'}
 
@@ -430,7 +477,7 @@ def execute():
   with LOCK.open('a') as lock:
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     try:
-      result = upgrade(publish=publish)
+      result = upgrade(publish=publish, refusal=functools.partial(refusal, by))
       publish(state='done', **result)
       SEEN.unlink(missing_ok=True)
       check()
@@ -444,7 +491,7 @@ def execute():
 
 def main():
   parser = argparse.ArgumentParser(description=__doc__)
-  parser.add_argument('action', choices=('status', 'check', 'start', 'run', 'bundle'))
+  parser.add_argument('action', choices=('status', 'check', 'start', 'auto', 'run', 'bundle'))
   parser.add_argument('args', nargs='*')
   args = parser.parse_args()
   if args.action == 'bundle':  # For the image builder: bundle OUTPUT SERVER_ARCHIVE
@@ -455,15 +502,15 @@ def main():
   if os.geteuid() != 0:
     parser.error('Run as root')
   if args.action == 'run':
-    execute()
+    execute(*map(float, args.args))
     return
   try:
-    result = {'status': status, 'check': recheck, 'start': start}[args.action]()
+    result = {'status': status, 'check': recheck, 'start': start, 'auto': lambda: start(float(json.load(sys.stdin)['by']))}[args.action]()
     print(json.dumps({'ok': True, **result}))
   except UpdateError as error:
     print(json.dumps({'ok': False, 'code': error.code, 'error': str(error)}))
     raise SystemExit(1) from None
-  except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+  except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError) as error:
     code = 'connection' if isinstance(error, ConnectionError) else 'unexpected'
     print(json.dumps({'ok': False, 'code': code, 'error': f'{type(error).__name__}: {error}'[-300:]}))
     raise SystemExit(1) from None

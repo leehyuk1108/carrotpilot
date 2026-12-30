@@ -38,7 +38,8 @@ def read_custom_meta_value(name: str) -> Optional[str]:
     return None
 
   try:
-    value = read_git_state().get("git_pull_time")
+    from .update_history import last_comma_update  # It needs git_status, which needs this file.
+    value = last_comma_update() or read_git_state().get("git_pull_time")
     if value is None:
       return None
     return str(value).strip()

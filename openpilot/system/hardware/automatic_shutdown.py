@@ -14,23 +14,32 @@ MAX_SAMPLE_AGE_S = 1.5
 LOW_VOLTAGE_KEY = "LowVoltageShutdown"   # volts, set in the web settings
 LOW_VOLTAGE_MV = 11000                   # its default
 LOW_VOLTAGE_MIN_MV, LOW_VOLTAGE_MAX_MV = 10500, 12500
-JETSON_DISK_START_S = 20
+JETSON_JOB_START_S = 90  # systemd may take 80 s to start it (tools/jetlink/comma_job.start)
 JETSON_LINK_FRESH_S = 120  # as in tools/jetlink/jetson_release.preparing
+
+
+def _job_running(program, status, proc, clock):
+  try:
+    value = json.loads(status.read_text())
+    if value["state"] not in ("running", "paused") or type(value["pid"]) is not int:
+      return False
+    if 0 <= clock() - value["updated"] < JETSON_JOB_START_S:
+      return True
+    return program + b"\0run\0" in (proc / str(value["pid"]) / "cmdline").read_bytes()
+  except (OSError, ValueError, KeyError, TypeError):
+    return False
 
 
 def jetson_disk_running(status=Path("/dev/shm/hl-jetson-disk.json"), proc=Path("/proc"), clock=time.monotonic):
   """tools/jetlink/jetson_disk.py is making a Jetson SSD on the USB port. Powering off or restarting by itself then leaves an
   SSD that starts nothing. The process is checked too: a report that a killed job left behind keeps nothing awake. Only a new
   report counts without one: its writer has just started the service, which is about to take over."""
-  try:
-    value = json.loads(status.read_text())
-    if value["state"] not in ("running", "paused") or type(value["pid"]) is not int:
-      return False
-    if 0 <= clock() - value["updated"] < JETSON_DISK_START_S:
-      return True
-    return b"jetson_disk.py\0run\0" in (proc / str(value["pid"]) / "cmdline").read_bytes()
-  except (OSError, ValueError, KeyError, TypeError):
-    return False
+  return _job_running(b"jetson_disk.py", status, proc, clock)
+
+
+def jetson_update_running(status=Path("/dev/shm/hl-jetson-update.json"), proc=Path("/proc"), clock=time.monotonic):
+  """tools/jetlink/jetson_release.py is replacing the programs on the Jetson. Without the comma it goes back to the old ones."""
+  return _job_running(b"jetson_release.py", status, proc, clock)
 
 
 def jetson_working(status=Path("/dev/shm/carrot-jetlink.json"), clock=time.monotonic):
@@ -55,7 +64,7 @@ def agnos_trial_running(lock=Path("/data/hlpilot/agnos20-c3.lock"), proc=Path("/
 
 def jetson_busy():
   """What the offroad timer waits for."""
-  return jetson_disk_running() or jetson_working() or agnos_trial_running()
+  return jetson_disk_running() or jetson_update_running() or jetson_working() or agnos_trial_running()
 
 
 @contextlib.contextmanager
@@ -73,6 +82,15 @@ def restart_lock(folder=Path("/data/params/d")):
     yield
   finally:
     os.close(fd)
+
+
+def restart_asked(folder=Path("/data/params/d")):
+  """The comma is about to restart or turn off, and waits for nobody. Asked with the restart_lock held."""
+  for name in ("DoReboot", "DoShutdown", "DoUninstall"):
+    with contextlib.suppress(OSError):
+      if (folder / name).read_bytes() == b"1":
+        return True
+  return False
 
 
 def low_voltage_mv(params):

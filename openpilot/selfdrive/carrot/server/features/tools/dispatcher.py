@@ -27,11 +27,11 @@ from openpilot.common.async_process import prepare_repo, run_locked_thread
 from openpilot.common import restart_record
 from openpilot.common.reboot import spawn_reboot
 from openpilot.common.rebuild_request import request_full_rebuild
-from openpilot.common.repo_update import RepoBusyError, child_lock_kwargs, repo_lock
+from openpilot.common.repo_update import RepoBusyError, child_lock_kwargs
 from openpilot.system.hardware import HARDWARE
 
 from ...config import PARAMS_BACKUP_PATH
-from ...services.auto_update import clear_recovered_git_ref_error
+from ...services.auto_update import checkout_lock, clear_recovered_git_ref_error
 from ...services.git_config import prepare_git_pull, repair_git_config
 from ...services.git_state import did_git_pull_update, write_git_pull_time
 from ...services.git_status import clear_git_status_cache
@@ -275,7 +275,7 @@ async def run_tool_job(job: Dict[str, Any]) -> None:
   if not _needs_repo_lock(normalize_action(job.get("action")), job.get("payload") or {}):
     return await _run_tool_job(job)
   try:
-    with repo_lock():
+    with checkout_lock():
       await prepare_repo("/data/openpilot")
       return await _run_tool_job(job)
   except (RepoBusyError, OSError, RuntimeError) as exc:
@@ -884,7 +884,7 @@ async def dispatch_sync(request: web.Request, body: Dict[str, Any]) -> web.Respo
   if not _needs_repo_lock(normalize_action(body.get("action")), body):
     return await _dispatch_sync(request, body)
   try:
-    with repo_lock():
+    with checkout_lock():
       await prepare_repo("/data/openpilot")
       return await _dispatch_sync(request, body)
   except (RepoBusyError, OSError, RuntimeError) as exc:

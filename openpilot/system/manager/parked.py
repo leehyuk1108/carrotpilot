@@ -71,6 +71,7 @@ def egpu_in_use(params) -> bool:
 
 _allowed = False        # the manager's own latest decision (offroad_or_parked runs inside the manager)
 _drive: float | None = None   # when the ignition last came on: one drive, for jobs that wait for the next one
+_stop: tuple[str, float] | None = None  # the car is off or parked, and since when
 _compile_now_drive: float | None = None  # the drive in which compile now last stopped COMPILE_NOW_STOPS
 
 
@@ -177,6 +178,17 @@ def track_drive(started: bool, ignition: bool, now: float) -> float | None:
   return _drive
 
 
+def track_stop(off: bool, parked: bool, now: float) -> float | None:
+  """Manager: since when the car is off, or parked with the ignition on, without a break. P, D and P again is another stop."""
+  global _stop
+  place = "parked" if parked else "off" if off else None
+  if place is None:
+    _stop = None
+  elif _stop is None or _stop[0] != place:
+    _stop = place, now
+  return _stop[1] if _stop else None
+
+
 def restart_spawns() -> bool:
   """process_config spawn for COMPILE_NOW_STOPS: once compile now stopped them in this drive they start again during
   the drive, and forking the manager mid-drive can hang it in the kernel (the spawn=True note in process.py)."""
@@ -231,6 +243,7 @@ def publish(started: bool, ignition: bool, parked: bool, known: bool = True, pat
   on = bool(started or ignition)
   _allowed = bool(known and (parked or not on))
   data = {"t": now, "started": bool(started), "ignition": bool(ignition), "ignition_heard": bool(heard), "parked": bool(parked), "allowed": _allowed,
+          "since": track_stop(known and not on, parked, now),
           "after_compile_now": restart_spawns(),
           "drive": drive, "compile_now": bool(compile_now and parked), "job": (job or COMPILE) if compile_now and parked else None,
           "room": bool(room and compile_now and parked)}

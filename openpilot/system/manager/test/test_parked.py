@@ -89,6 +89,17 @@ def test_a_stall_in_the_manager_loop_starts_the_hold_over():
   assert out
 
 
+def test_the_state_file_says_since_when_the_car_stands(tmp_path):
+  """Off, and parked with the ignition on, are two stops, and so is P after D."""
+  path, seen = str(tmp_path / "parked.json"), []
+  for now, (started, ignition, held, known) in enumerate([
+      (False, False, False, False), (False, False, False, True), (False, False, False, True), (True, True, False, True), (True, True, True, True),
+      (True, True, True, True), (True, True, False, True), (True, True, True, True), (False, False, False, True), (False, True, False, True)]):
+    publish(started, ignition, held, known=known, path=path, now=float(now))
+    seen.append(read_state(path, now=float(now))["since"])
+  assert seen == [None, 1., 1., None, 4., 4., None, 7., 8., None]
+
+
 def test_the_manager_decision_and_its_state_file(tmp_path):
   path = str(tmp_path / "parked.json")
   # the car off: jobs run

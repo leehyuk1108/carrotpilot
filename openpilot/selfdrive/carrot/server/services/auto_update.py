@@ -5,6 +5,7 @@ import os
 import re
 import subprocess
 import time
+from contextlib import contextmanager
 
 from openpilot.common.async_process import prepare_repo, run_locked_thread, run_process
 from openpilot.common.repo_update import RepoBusyError, repo_lock
@@ -132,10 +133,25 @@ class AutoRebootCondition:
 
 
 def _jetson_disk_running() -> bool:
-  """A Jetson SSD being made waits for nobody: the reboot comes after it. The same for AGNOS on a C3."""
+  """A Jetson SSD being made waits for nobody: the reboot comes after it. The same for AGNOS on a C3 and an update of the Jetson."""
   from openpilot.system.hardware.automatic_shutdown import agnos_trial_running, jetson_disk_running
 
-  return jetson_disk_running() or agnos_trial_running()
+  return jetson_disk_running() or agnos_trial_running() or _jetson_update_running()
+
+
+def _jetson_update_running() -> bool:
+  from openpilot.system.hardware.automatic_shutdown import jetson_update_running
+
+  return jetson_update_running()
+
+
+@contextmanager
+def checkout_lock():
+  """For what changes the checkout: the Jetson gets its programs from there, and its update may have begun by itself."""
+  with repo_lock():
+    if _jetson_update_running():
+      raise RepoBusyError("The Jetson is being updated from these files; retry when it finishes.")
+    yield
 
 
 def _request_reboot() -> None:
@@ -256,7 +272,7 @@ async def _attempt_update(monitor) -> tuple[bool, bool, str]:
   if not behind or time.monotonic() - _last_pull_at < _pull_cooldown(target_head):
     return False, False, ""
   try:
-    with repo_lock():
+    with checkout_lock():
       if not monitor.ready():
         return False, False, ""
       await prepare_repo(REPO_DIR)

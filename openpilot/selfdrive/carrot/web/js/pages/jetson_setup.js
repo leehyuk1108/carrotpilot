@@ -229,7 +229,10 @@ function jetsonUpdateView(value, acting, failure) {
     const code = String(seen.blockers[0]).replaceAll("-", "_");
     return { kind: "blocked", title: text("update_title", "Jetson update"), sub: text(`update_blocked_${code}`, text("update_error_blocked", "This Jetson cannot be updated here")), button: text("update_check", "Check") };
   }
-  if (seen.needed) return { kind: "needed", title: text("update_available", "A new version for the Jetson"), sub: board, button: text("update_get", "Get") };
+  if (seen.needed) {
+    const auto = value.auto ? text(`update_auto_${value.auto}`) : "";  // The comma installs it by itself (server/features/jetson_auto_update.py).
+    return { kind: "needed", title: text("update_available", "A new version for the Jetson"), sub: [auto, board].filter(Boolean).join(" · "), button: text("update_get", "Get") };
+  }
   return { kind: "current", title: text("update_title", "Jetson update"), sub: [text("update_current", "Up to date"), board].filter(Boolean).join(" · "), button: text("update_check", "Check") };
 }
 
@@ -375,6 +378,7 @@ function renderJetsonSetup() {
   pill.textContent = row.button || "";
   pill.hidden = !row.button;
   update.dataset.state = row.kind;
+  globalThis.setUpdateHistoryTime?.("jetson", update.hidden ? null : value.last);
 
   const disk = jetsonDiskView(value, look, failure.disk);
   document.getElementById("jetsonDiskLabel").textContent = text("disk_title", "Make a Jetson SSD");

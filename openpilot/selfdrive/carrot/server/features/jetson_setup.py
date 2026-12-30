@@ -10,8 +10,11 @@ import time
 from aiohttp import web
 
 from openpilot.common import jetson_nap
+from openpilot.common.repo_update import RepoBusyError, repo_lock
+from openpilot.system.hardware.automatic_shutdown import JETSON_JOB_START_S
 from tools.jetlink import image_store, job_log  # noqa: TID251 - top-level JetLink tools
 
+from openpilot.selfdrive.carrot.server.services import update_history
 from .remote_support import ROOT, STATE_KEY, response, validate_request
 
 TOOLS = {'disk': ROOT / 'tools/jetlink/jetson_disk.py', 'update': ROOT / 'tools/jetlink/jetson_release.py'}
@@ -25,6 +28,7 @@ RELEASE = ROOT / 'tools/jetlink/jetson_image.json'
 FRESH = 600
 LAST_DAYS = 7
 LOCK_KEY = 'hl_jetson_setup_lock'
+AUTO_KEY = 'hl_jetson_auto_update'  # jetson_auto_update.py
 
 
 class HelperError(Exception):
@@ -84,7 +88,7 @@ def job(tool, proc=Path('/proc')):
   if value and value.get('state') in ('running', 'paused'):
     pid = value.get('pid')
     # The first report comes from the starter. The service replaces it as soon as it runs.
-    if pid and not (proc / str(pid)).exists() and time.monotonic() - value.get('updated', 0) > 20:
+    if pid and not (proc / str(pid)).exists() and time.monotonic() - value.get('updated', 0) > JETSON_JOB_START_S:
       return {**value, 'state': 'error', 'code': 'stopped'}
   return value
 
@@ -124,7 +128,12 @@ def seen():
   age = time.monotonic() - value.get('time', 0)
   jetson = value['jetson']
   return {'needed': value.get('needed') is True, 'blockers': jetson.get('blockers', []), 'model': jetson.get('model'), 'commit': jetson.get('commit'),
-          'image': jetson.get('image'), 'fresh': 0 <= age < FRESH and value.get('for') == commit()}
+          'image': jetson.get('image'), 'board': value.get('board'), 'fresh': 0 <= age < FRESH and value.get('for') == commit()}
+
+
+def updates():
+  """Those of the Jetson that was seen last."""
+  return update_history.jetson_updates((read(SEEN) or {}).get('board'))
 
 
 async def get_status(request):
@@ -132,7 +141,8 @@ async def get_status(request):
   state = request.app[STATE_KEY]
   disk = job('disk')
   value = {'ok': True, 'csrf': state.jetson_csrf if tailnet else state.csrf, 'disk': disk, 'update': job('update'), 'paired': paired(), 'seen': seen(),
-           'asleep': jetson_nap.napping(),
+           'asleep': jetson_nap.napping(), 'last': next((row['time'] for row in updates()), None),
+           'auto': auto.plan() if (auto := request.app.get(AUTO_KEY)) else None,
            'image': await asyncio.to_thread(image_store.report, read(RELEASE))}
   if request.query.get('look') == '1' and not (disk and disk.get('state') in ('running', 'paused')):
     try:
@@ -150,6 +160,12 @@ async def get_log(request):
   value = job('disk') or {}
   log = await asyncio.to_thread(job_log.read, STATE, value.get('log')) if value.get('state') == 'error' else None
   return response({'ok': True, 'log': log})
+
+
+async def get_history(request):
+  """When the Jetson was updated, and what that brought."""
+  validate_request(request, jetson=True)
+  return response({'ok': True, 'updates': await update_history.describe(updates(), update_history.JETSON_PATHS)})
 
 
 async def action(request):
@@ -176,7 +192,13 @@ async def action(request):
     if tool == 'update' and body.pop('auto', None) is not True:  # auto: the page looks by itself, which keeps no Jetson awake.
       await asyncio.to_thread(jetson_nap.rouse)
     async with request.app[LOCK_KEY]:  # Deleting too: an SSD job that is just starting counts on the files.
-      return response(await (asyncio.to_thread(image, name) if tool == 'image' else helper(tool, name, body)))
+      if name == 'start' and (job('update' if tool == 'disk' else 'disk') or {}).get('state') in ('running', 'paused'):
+        raise HelperError('updating' if tool == 'disk' else 'running', 'Another Jetson operation is in progress.')  # It may have begun by itself.
+      # The programs for the Jetson come from this checkout, and git may be at work there.
+      with repo_lock() if (tool, name) == ('update', 'start') else contextlib.nullcontext():
+        return response(await (asyncio.to_thread(image, name) if tool == 'image' else helper(tool, name, body)))
+  except RepoBusyError as error:
+    return response({'ok': False, 'code': 'git', 'error': str(error)}, 409)
   except HelperError as error:
     return response({'ok': False, 'code': error.code, 'error': str(error)[:300]}, 409)
   except Exception as error:
@@ -187,4 +209,5 @@ def register(app):
   app[LOCK_KEY] = asyncio.Lock()
   app.router.add_get('/api/jetson/setup', get_status)
   app.router.add_get('/api/jetson/setup/log', get_log)
+  app.router.add_get('/api/jetson/setup/history', get_history)
   app.router.add_post('/api/jetson/setup', action)
