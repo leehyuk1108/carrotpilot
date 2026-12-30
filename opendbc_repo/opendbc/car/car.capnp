@@ -465,6 +465,86 @@ struct CarState {
   vehicleNaviExitPoints @150 :List(VehicleNaviExitPoint); # raw stock-navi exit stubs (branch points) and exit tapers ahead
   vehicleNaviTurnSource @151 :UInt8; # 0 unavailable/older producer, 1 explicit TBT, 2 ADASIS receiver (including inactive)
 
+  # Optional, read-only observations. Missing or expired data has no presence/timestamp.
+  stockHudLanes @152 :StockHudLanes;
+  stockDisplayIcons @153 :List(StockDisplayIcon);
+  stockDisplayIconMonoTime @154 :UInt64;
+  stockDisplayIconAgeMs @155 :UInt16;
+  stockLaneGeometry @156 :StockLaneGeometry;
+  rearLamps @157 :RearLamps;
+  stockAmbientLevel @158 :UInt16;
+  stockAmbientDark @159 :Bool;
+  stockNaviSamples @160 :List(StockNaviSample); # new samples this cycle, never a maneuver request
+
+  struct StockHudLanes {
+    receivedMonoTime @0 :UInt64;
+    leftCode @1 :UInt8; # OEM 0x161 display state, not a lane paint classification
+    rightCode @2 :UInt8;
+    leftPositionRaw @3 :UInt8;
+    rightPositionRaw @4 :UInt8;
+    curvatureCode @5 :UInt8;
+    curvatureDirection @6 :Bool;
+  }
+
+  struct StockNaviSample {
+    receivedMonoTime @0 :UInt64;
+    address @1 :UInt16; # source CAN ID
+    pathIndex @2 :UInt8;
+    offsetM @3 :UInt16; # at receipt, not projected from odometry
+    routeState @4 :UInt8; # 0x4B9
+    roadForm @5 :UInt8; # 0x4B9 / 0x4BF, raw FOW
+    laneCountRaw @6 :UInt8;
+    branchType @7 :UInt8; # 0x4BF, not a confirmed navigation instruction
+    turnAngleDeg @8 :Float32;
+    subPathFlags @9 :UInt8;
+    roadAttr @10 :UInt8;
+    spanM @11 :UInt16; # 0x4BA path 8 / 0x4DC path 9
+    signedRadiusM @12 :Float32;
+    profileType @13 :UInt8;
+    profileValue @14 :UInt32; # 0x4BE
+    speedBump @15 :Bool; # raw warning, may belong to a different road
+  }
+
+  struct RearLamps {
+    available @0 :Bool;
+    leftTurn @1 :Bool;
+    rightTurn @2 :Bool;
+    brake @3 :Bool;
+  }
+
+  struct StockDisplayIcon @0xa138f27131867c06 {
+    zone @0 :UInt8; # 0 front, 1 alternate front, 2 left front, 3 right front, 4 left rear, 5 right rear
+    code @1 :UInt8; # stock icon code, including colour
+    forwardDm @2 :UInt16; # longitudinal magnitude in decimetres; zone supplies the direction
+    lateralDm @3 :UInt16;
+    kind @4 :Kind;
+    enum Kind @0x917223a0f866de13 {
+      unknown @0;
+      car @1;
+      truck @2;
+      person @3;
+      bicycle @4;
+      motorcycle @5;
+      cone @6;
+    }
+  }
+
+  struct StockLaneGeometry {
+    receivedMonoTime @0 :UInt64; # exact CAN observation in boot nanoseconds, zero if missing or stale
+    leftValid @1 :Bool;
+    rightValid @2 :Bool;
+    leftPositionM @3 :Float32; # near-car lateral boundary, metres from vehicle centre, positive right
+    rightPositionM @4 :Float32;
+    leftQuality @5 :UInt8; # original OEM quality code; use the per-side validity flag for positions
+    rightQuality @6 :UInt8;
+    leftHeadingRad @7 :Float32; # near-car lane heading dy/dx in radians, positive right
+    rightHeadingRad @8 :Float32;
+    leftCurvatureInvM @9 :Float32; # near-car lane curvature d2y/dx2 in 1/m, positive right
+    rightCurvatureInvM @10 :Float32;
+    leftShapeValid @11 :Bool; # heading and curvature are populated from validated, unsaturated signals
+    rightShapeValid @12 :Bool;
+  }
+
   struct VehicleNaviExitPoint {
     source @0 :UInt8; # 1 stub (0x09A/0x4B5 branch point), 2 taper (0x094 ptype 16 lane zone start)
     side @1 :UInt8; # stubs: 0 unknown, 1 left, 2 right; tapers: 0
