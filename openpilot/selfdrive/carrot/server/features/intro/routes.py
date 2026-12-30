@@ -6,7 +6,7 @@
   POST /api/intro/apply_preset   apply one driving-control preset in one shot
   POST /api/intro/reset          clear the flag (debug / "show intro again")
   GET  /api/intro/hardware       C4 or C3, and whether a TURZX outside monitor is on the USB bus
-  POST /api/intro/apply_cluster  turn the outside monitor on as the custom cluster (hardware.py)
+  POST /api/intro/apply_cluster  turn the outside monitor on as the HLV cluster (hardware.py)
 
 Everything else the intro needs already exists:
   GET  /api/cars                 features/cars.py
@@ -176,7 +176,7 @@ async def api_hardware(_request: web.Request) -> web.Response:
 
 
 async def api_apply_cluster(_request: web.Request) -> web.Response:
-  """The outside monitor as the custom cluster: ClusterHud 1, display mode 3, automatic brightness, 20 FPS.
+  """The outside monitor as the HLV cluster: ClusterHud 1, display mode 5, automatic brightness, 20 FPS.
   The HUD process rereads these within a second, so nothing restarts."""
   if not HAS_PARAMS:
     return web.json_response({"ok": False, "error": "Params not available"}, status=500)

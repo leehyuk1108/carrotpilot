@@ -177,7 +177,7 @@ LIVE_SERVICES_BASE = (
     "carrotNavi",
     "wideRoadCameraState",
     "peripheralState",   # the panda's input voltage: the car battery offroad (cluster_screens welcome)
-    "roadMarks",         # what is painted on the road (cluster_roadmarks, ClusterHudDisplayMode 3)
+    "roadMarks",         # what is painted on the road (cluster_roadmarks, ClusterHudDisplayMode 5)
 )
 LIVE_CAN_SERVICES = ("can", "sendcan")
 NAVI_TRAFFIC_LIGHT_HOLD_SECONDS = 10.0
@@ -472,7 +472,7 @@ class OpenpilotLiveSource:
                 self._ar_service("cameraOdometry"), self._ar_service("longitudinalPlan"), speed)
         return replace(state, ar=held) if held is not None else state
 
-    road_marks_mode = False   # ClusterHudDisplayMode 3 and 5, set by main
+    road_marks_mode = False   # ClusterHudDisplayMode 5, set by main
 
     def _with_road_marks(self, state: ClusterUiState) -> ClusterUiState:
         """What is painted on the road, and what the planner sees of a traffic light."""
@@ -508,7 +508,7 @@ class OpenpilotLiveSource:
             held = self.__dict__["_road_marks_held"] = (stamp, message)
         return held[1]
 
-    ffsd_mode = False         # ClusterHudDisplayMode 5, set by main
+    ffsd_mode = False         # ClusterHudDisplayMode 5 and 4, set by main
 
     def _with_ffsd(self, state: ClusterUiState) -> ClusterUiState:
         """What moves on the road, each with the time that it is about by the comma's clock (generations on a Jetson)."""

@@ -1,6 +1,6 @@
 """ClusterHudDisplayMode (same name and range as huni6 cluster_egpu): which external HUD layout to show. 0 off,
-1 the current layout (default), 2 the speed / road scene / guidance layout, 3 the custom cluster, which 4 (over the camera's
-picture) and 5 (with a road whose view moves) are too; 6 draws layout 1 until it exists."""
+1 the current layout (default), 2 the speed / road scene / guidance layout, 5 the HLV cluster, which 4 (over the camera's
+picture) is too, and 3 since the custom cluster became one with it; 6 draws layout 1 until it exists."""
 import importlib
 import json
 import sys
@@ -40,7 +40,7 @@ class FakeParams:
 
 
 @pytest.mark.parametrize("value, mode", [
-  (0, 0), (1, 1), (2, 2), (6, 6), ("3", 3), (b"4", 4), (" 5 ", 5),
+  (0, 0), (1, 1), (2, 2), (6, 6), (3, 5), ("3", 5), (b"4", 4), (" 5 ", 5),
   (7, 1), (-1, 1), (None, 1), ("x", 1), (True, 1), (2.0, 2),
 ])
 def test_display_mode_is_0_to_6_and_defaults_to_the_current_layout(value, mode):

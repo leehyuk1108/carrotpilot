@@ -8633,18 +8633,21 @@
       "group": "외부 HUD",
       "name": "ClusterHudDisplayMode",
       "title": "외부 HUD 표시 모드(1)",
-      "descr": "외부 HUD(9.2인치)에 띄울 화면 레이아웃을 고릅니다.\n0: 끄기(시동이 꺼졌을 때처럼 화면을 끔)\n1: 지금 레이아웃\n2: 속도·도로 장면·내비 데이터(또는 차량 상태) 3단 화면\n3: 커스텀 클러스터(속도·설정 속도·종류별 안전 표지판·시계·음악, 인게이지 초록 빛·사각지대 주황 빛·깜빡이 흰 빛)\n4: 커스텀 클러스터 + AR(3에서 가운데 도로 그림 대신 콤마 전방 카메라 영상을 화면 전체에 깔고, 그 위에 차선·주행 경로·앞차 거리·사각지대·추돌 경고를 그림. 경로 안내 중에는 오른쪽에 주변 도로와 갈 길을 보여 주는 작은 지도. 화면 출력 기기가 젯슨일 때만. 콤마 출력이면 3과 같음)\n5: HLV 클러스터(3과 같은 배치에 가운데만 3D 도로. 시점이 스스로 움직여, 달리면 뒤에서, 멈추면 위에서 보고, 속도와 도로 폭에 따라 확대·축소. 화면 출력 기기가 젯슨이면 경로 안내 중 오른쪽에 4와 같은 작은 지도)\n6: 새 레이아웃 자리(지금은 1과 같음)\n바꾸면 실행 중인 HUD에 바로 적용됩니다.",
+      "descr": "외부 HUD(9.2인치)에 띄울 화면 레이아웃을 고릅니다.\n0: 끄기(시동이 꺼졌을 때처럼 화면을 끔)\n1: 지금 레이아웃\n2: 속도·도로 장면·내비 데이터(또는 차량 상태) 3단 화면\n4: HLV + AR(5에서 가운데 도로 그림 대신 콤마 전방 카메라 영상을 화면 전체에 깔고, 그 위에 차선·주행 경로·앞차 거리·사각지대·추돌 경고를 그림. 경로 안내 중에는 오른쪽에 주변 도로와 갈 길을 보여 주는 작은 지도. 화면 출력 기기가 젯슨일 때만. 콤마 출력이면 5와 같음)\n5: HLV 클러스터(속도·설정 속도·종류별 안전 표지판·시계·음악, 사각지대 주황 빛·깜빡이 흰 빛, 가운데는 3D 도로. 시점이 스스로 움직여, 달리면 뒤에서, 멈추면 위에서 보고, 속도와 도로 폭에 따라 확대·축소. 횡단보도·정지선 같은 노면 표시와 경로 안내 중 오른쪽 작은 지도는 화면 출력 기기가 젯슨일 때만)\n3번이던 커스텀 클러스터는 5번으로 합쳤습니다.\n6: 새 레이아웃 자리(지금은 1과 같음)\n바꾸면 실행 중인 HUD에 바로 적용됩니다.",
       "egroup": "CLUSTER HUD",
       "etitle": "External HUD Display Mode(1)",
-      "edescr": "Chooses the screen layout of the external HUD (9.2 inch).\n0: Off (the screen stays dark, as with the ignition off)\n1: Current layout\n2: Speed, road scene and navigation data (or car status) in three columns\n3: Custom cluster (speed, set speed, safety signs by kind, clock and music, with a green engaged glow, an orange blind-spot glow and a white turn-signal glow)\n4: Custom cluster + AR (as 3, with the comma's road camera across the whole screen instead of the drawn road, and the lane lines, planned path, distance to the car ahead, blind spots and collision warnings drawn on it, and a small map of the roads around and the route on the right while navigation is guiding; only with the Jetson as the display host, on the comma it is the same as 3)\n5: HLV cluster (the layout of 3 with a 3D road in the middle, whose view moves by itself: from behind while driving, from above when stopped, closer or further away with the speed and the width of the road; with the Jetson as the display host, the small map of 4 on the right while a route is being guided)\n6: Slot for a new layout (same as 1 for now)\nApplies right away while the HUD is running.",
+      "edescr": "Chooses the screen layout of the external HUD (9.2 inch).\n0: Off (the screen stays dark, as with the ignition off)\n1: Current layout\n2: Speed, road scene and navigation data (or car status) in three columns\n4: HLV + AR (as 5, with the comma's road camera across the whole screen instead of the drawn road, and the lane lines, planned path, distance to the car ahead, blind spots and collision warnings drawn on it, and a small map of the roads around and the route on the right while navigation is guiding; only with the Jetson as the display host, on the comma it is the same as 5)\n5: HLV cluster (speed, set speed, safety signs by kind, clock and music, with an orange blind-spot glow and a white turn-signal glow, and a 3D road in the middle, whose view moves by itself: from behind while driving, from above when stopped, closer or further away with the speed and the width of the road; what is painted on the road, such as crosswalks and stop lines, and the small map on the right while a route is being guided only with the Jetson as the display host)\nThe custom cluster, which was 3, is now part of 5.\n6: Slot for a new layout (same as 1 for now)\nApplies right away while the HUD is running.",
       "cgroup": "外部 HUD",
       "ctitle": "外部 HUD 显示模式(1)",
-      "cdescr": "选择外部 HUD(9.2 英寸)显示的画面布局。\n0: 关闭(像熄火时一样关闭屏幕)\n1: 当前布局\n2: 车速·道路场景·导航数据(或车辆状态)三栏画面\n3: 自定义仪表(车速·设定车速·分类安全标志·时钟·音乐,接管时底部绿光、盲区橙光、转向灯白光)\n4: 自定义仪表 + AR(与 3 相同,但用 comma 前方摄像头画面铺满屏幕代替中间的道路图,并在画面上绘制车道线·行驶路径·前车距离·盲区·碰撞警告,路线引导中右侧显示周边道路与路线的小地图。仅在屏幕输出设备为 Jetson 时可用,由 comma 输出时与 3 相同)\n5: HLV 仪表(布局与 3 相同,仅中间为 3D 道路。视角自动变化: 行驶时从后方看,停车时从上方看,并随车速和道路宽度放大或缩小。屏幕输出设备为 Jetson 时,路线引导中右侧显示与 4 相同的小地图)\n6: 新布局预留(目前与 1 相同)\n运行中的 HUD 会立即生效。",
+      "cdescr": "选择外部 HUD(9.2 英寸)显示的画面布局。\n0: 关闭(像熄火时一样关闭屏幕)\n1: 当前布局\n2: 车速·道路场景·导航数据(或车辆状态)三栏画面\n4: HLV + AR(与 5 相同,但用 comma 前方摄像头画面铺满屏幕代替中间的道路图,并在画面上绘制车道线·行驶路径·前车距离·盲区·碰撞警告,路线引导中右侧显示周边道路与路线的小地图。仅在屏幕输出设备为 Jetson 时可用,由 comma 输出时与 5 相同)\n5: HLV 仪表(车速·设定车速·分类安全标志·时钟·音乐,盲区橙光、转向灯白光,中间为 3D 道路。视角自动变化: 行驶时从后方看,停车时从上方看,并随车速和道路宽度放大或缩小。人行横道·停止线等路面标记以及路线引导中右侧的小地图仅在屏幕输出设备为 Jetson 时显示)\n原来的 3 自定义仪表已并入 5。\n6: 新布局预留(目前与 1 相同)\n运行中的 HUD 会立即生效。",
       "min": 0,
       "max": 6,
       "default": 1,
       "unit": 1,
       "control": "select",
+      "option_same_as": {
+        "3": 5
+      },
       "option_inactive_when": {
         "4": [
           {
@@ -8663,8 +8666,8 @@
           "끄기",
           "지금 레이아웃",
           "속도·도로·내비 3단",
-          "커스텀 클러스터",
-          "커스텀 클러스터 + AR",
+          "HLV 클러스터",
+          "HLV + AR",
           "HLV 클러스터",
           "새 레이아웃 6"
         ],
@@ -8672,8 +8675,8 @@
           "Off",
           "Current layout",
           "Speed, road, navigation",
-          "Custom cluster",
-          "Custom cluster + AR",
+          "HLV cluster",
+          "HLV + AR",
           "HLV cluster",
           "New layout 6"
         ],
@@ -8681,8 +8684,8 @@
           "关闭",
           "当前布局",
           "车速·道路·导航",
-          "自定义仪表",
-          "自定义仪表 + AR",
+          "HLV 仪表",
+          "HLV + AR",
           "HLV 仪表",
           "新布局 6"
         ]
@@ -8741,9 +8744,9 @@
               5
             ]
           },
-          "ko": "표시 모드(ClusterHudDisplayMode)가 커스텀 클러스터, 커스텀 클러스터 + AR, HLV 클러스터일 때만 나옵니다.",
-          "en": "Shown only in the custom cluster, custom cluster + AR and HLV cluster display modes (ClusterHudDisplayMode).",
-          "zh": "仅在自定义仪表、自定义仪表 + AR 和 HLV 仪表显示模式(ClusterHudDisplayMode)下显示。"
+          "ko": "표시 모드(ClusterHudDisplayMode)가 HLV 클러스터나 HLV + AR일 때만 나옵니다.",
+          "en": "Shown only in the HLV cluster and HLV + AR display modes (ClusterHudDisplayMode).",
+          "zh": "仅在 HLV 仪表和 HLV + AR 显示模式(ClusterHudDisplayMode)下显示。"
         }
       ]
     },
@@ -8751,13 +8754,13 @@
       "group": "외부 HUD",
       "name": "ClusterScreenPreview",
       "title": "외부 HUD 새 화면 미리보기(0)",
-      "descr": "표시 모드 3(커스텀 클러스터)의 새 화면 세 가지를 시험으로 바로 띄웁니다. 평소에는 저절로 뜹니다: 시동이 꺼진 채 문이 열리면 환영 화면(45초), 시동을 끄면 주행 요약(60초, 300 m 넘게 달렸을 때), 주행 중 P에 3초 넘게 두면 주차 화면.\n0: 끄기\n1: 환영(바깥 기온·연료·주행 가능 거리·배터리·엔진 오일)\n2: 주행 요약(달린 거리·쓴 연료·연비·급제동·급커브)\n3: 주차(노래·앨범 그림, 주차한 시간·공회전으로 쓴 연료)\n시동이 꺼져 있어도 외장 HUD를 켜서 보여 주고, 켠 지 10분이 지나면 시동이 꺼진 동안은 다시 꺼집니다. 주행 중에는 P일 때만 보이고 D·R에서는 운전 화면을 가리지 않습니다. 기기를 다시 켜면 0으로 돌아갑니다.",
+      "descr": "HLV 클러스터와 HLV + AR(표시 모드 5·4)의 새 화면 세 가지를 시험으로 바로 띄웁니다. 평소에는 저절로 뜹니다: 시동이 꺼진 채 문이 열리면 환영 화면(45초), 시동을 끄면 주행 요약(60초, 300 m 넘게 달렸을 때), 주행 중 P에 3초 넘게 두면 주차 화면.\n0: 끄기\n1: 환영(바깥 기온·연료·주행 가능 거리·배터리·엔진 오일)\n2: 주행 요약(달린 거리·쓴 연료·연비·급제동·급커브)\n3: 주차(노래·앨범 그림, 주차한 시간·공회전으로 쓴 연료)\n시동이 꺼져 있어도 외장 HUD를 켜서 보여 주고, 켠 지 10분이 지나면 시동이 꺼진 동안은 다시 꺼집니다. 주행 중에는 P일 때만 보이고 D·R에서는 운전 화면을 가리지 않습니다. 기기를 다시 켜면 0으로 돌아갑니다.",
       "egroup": "CLUSTER HUD",
       "etitle": "External HUD New Screen Preview(0)",
-      "edescr": "Shows one of display mode 3's (custom cluster) three new screens right away, to try it. Normally they come up on their own: the welcome when a door opens with the ignition off (45 s), the drive summary when the ignition goes off (60 s, after more than 300 m), and the park screen when the car sits in P for over 3 s while on.\n0: Off\n1: Welcome (outside temperature, fuel, range, battery, engine oil)\n2: Drive summary (distance, fuel used, economy, harsh braking and cornering)\n3: Park (the song and its album art, time in P, fuel burned idling)\nIt lights the external HUD even with the ignition off, for 10 minutes after it is turned on. While the car is on it shows only in P and never covers the driving screen in D or R. Resets to 0 when the device restarts.",
+      "edescr": "Shows one of the three new screens of the HLV cluster and HLV + AR (display modes 5 and 4) right away, to try it. Normally they come up on their own: the welcome when a door opens with the ignition off (45 s), the drive summary when the ignition goes off (60 s, after more than 300 m), and the park screen when the car sits in P for over 3 s while on.\n0: Off\n1: Welcome (outside temperature, fuel, range, battery, engine oil)\n2: Drive summary (distance, fuel used, economy, harsh braking and cornering)\n3: Park (the song and its album art, time in P, fuel burned idling)\nIt lights the external HUD even with the ignition off, for 10 minutes after it is turned on. While the car is on it shows only in P and never covers the driving screen in D or R. Resets to 0 when the device restarts.",
       "cgroup": "外部 HUD",
       "ctitle": "外部 HUD 新画面预览(0)",
-      "cdescr": "立即显示显示模式 3(自定义仪表)的三种新画面之一,用于试看。平时会自动出现:熄火状态下开门时显示欢迎画面(45 秒),熄火时显示行程总结(60 秒,行驶超过 300 m 时),行驶中挂 P 挡超过 3 秒显示停车画面。\n0: 关闭\n1: 欢迎(车外温度·燃油·续航·电池·机油)\n2: 行程总结(行驶距离·油耗·燃油经济性·急刹车·急转弯)\n3: 停车(歌曲·专辑封面、停车时间·怠速油耗)\n熄火时也会点亮外部 HUD,开启 10 分钟后在熄火期间会再次关闭。行驶中仅在 P 挡显示,D·R 挡时不会遮挡驾驶画面。设备重启后恢复为 0。",
+      "cdescr": "立即显示HLV 仪表和 HLV + AR(显示模式 5·4)的三种新画面之一,用于试看。平时会自动出现:熄火状态下开门时显示欢迎画面(45 秒),熄火时显示行程总结(60 秒,行驶超过 300 m 时),行驶中挂 P 挡超过 3 秒显示停车画面。\n0: 关闭\n1: 欢迎(车外温度·燃油·续航·电池·机油)\n2: 行程总结(行驶距离·油耗·燃油经济性·急刹车·急转弯)\n3: 停车(歌曲·专辑封面、停车时间·怠速油耗)\n熄火时也会点亮外部 HUD,开启 10 分钟后在熄火期间会再次关闭。行驶中仅在 P 挡显示,D·R 挡时不会遮挡驾驶画面。设备重启后恢复为 0。",
       "min": 0,
       "max": 3,
       "default": 0,

@@ -1,4 +1,4 @@
-"""ClusterHudDisplayMode 5, the FFSD cluster: layout 3 with a road in its middle that a camera sees which moves by itself."""
+"""ClusterHudDisplayMode 5, the HLV cluster: layout 3 with a road in its middle that a camera sees which moves by itself."""
 import math
 import sys
 from dataclasses import replace
@@ -17,9 +17,8 @@ import cluster_ffsd_ego as EGO
 import cluster_ffsd_scene as SC
 import cluster_layout3 as L3
 import cluster_road as R
-import cluster_roadmarks as M
 from cluster_ffsd_cars import Seen
-from cluster_models import HudLaunchInput, HudRouteGuidance, HudTrafficSignal, HudVehicleInfo, PhoneMediaInfo
+from cluster_models import HudRouteGuidance
 from test_cluster_layout3 import renderer_class  # noqa: F401  (the fixture)
 from test_cluster_road import CROSS, RENDER, ROAD, box, crossing, mark, middle, road, screen, straight, told  # noqa: F401
 
@@ -396,13 +395,6 @@ def test_a_picture_that_cannot_be_loaded_leaves_none_behind(monkeypatch):
   assert held == []
 
 
-def test_mode_3_keeps_its_own_look():
-  assert R.PANEL.look is R.CUSTOM is not R.Sight.look
-  look = R.CUSTOM
-  assert (look.line_m, look.dash_line_m, look.dash_m, look.dash_period_m, look.path_half_m) == (0.11, 0.11, 3.0, 8.0, 0.86)
-  assert look.paint is R.PAINT and look.thin == 1.0 and look.aside is None is look.band_px
-
-
 def test_lines_are_as_wide_to_our_car_as_on_an_fsd_screen():
   look, wide = R.FFSD, 2.0 * R.EGO_SCALE
   assert look.line_m / wide == pytest.approx(0.06, abs=0.006) and look.dash_line_m / wide == pytest.approx(0.10, abs=0.006)
@@ -446,131 +438,62 @@ def test_lines_get_dark_far_ahead_and_far_beside():
   assert R.aside(eye, np.array([0.0, -9.0, 13.5, 18.0, -30.0])).tolist() == pytest.approx([1.0, 1.0, 0.75, 0.5, 0.5])
 
 
-def test_the_roads_end_is_a_thin_line_with_little_beside_it():
-  eye = R.Sight(BASE, F.BUMPER_Y[0])
-  middle = R.Middle(np.array([[float(x), 0.0] for x in range(-10, 101, 5)]))
-  (points, band), (_line, paint) = R.kerbs(eye, middle, eye.grid[None], np.full((1, R.ROWS), 4.0), np.array([1.0]), np.ones((1, R.ROWS)))
-  before = R.kerbs(R.PANEL, middle, R.GRID[None], np.full((1, R.ROWS), 4.0), np.array([1.0]), np.ones((1, R.ROWS)))[0][1]
-  assert band[..., 3].max() <= 0.41 * before[..., 3].max() and max(R.FFSD.band_across) <= 0.9
-  assert 100.0 < paint[..., 3].max() and np.all(paint[..., :3] < 80.0)
-  far = eye.grid > 60.0
-  assert band[0][far][..., 3].max() < 0.2 * band[..., 3].max()                  # the band is gone before the line
-
-
 # --- drawn -----------------------------------------------------------------------------------------------------------
 NAV = HudRouteGuidance(130, 2, "국제대로", 38900, 2820, "navdy", turn_type=13)
-SONG = PhoneMediaInfo(title="아주 길어서 흘러가는 노래 제목 하나", artist="가수", is_playing=False, position_ms=61000, duration_ms=213000,
-                      received_at_ms=1)
-SIDES = slice(0, int(R.SIGHT_LEFT - F.FIELD_EDGE)), slice(int(R.SIGHT_RIGHT + F.FIELD_EDGE), 1920)
-
-
-@RENDER
-@pytest.mark.parametrize("changes", [
-  dict(speed_kph=50.0, display_speed_kph=50.0), dict(speed_kph=0.0, display_speed_kph=0.0), dict(speed_kph=100.0, display_speed_kph=100.0, route_guidance=NAV),
-  dict(speed_kph=0.0, display_speed_kph=0.0, route_guidance=NAV, phone_media=SONG),
-  dict(speed_kph=30.0, phone_media=SONG, left_blindspot=True, left_signal=True),
-  dict(speed_kph=30.0, safety_sign_type=1, safety_sign_distance_m=300, safety_sign_limit_kph=50)], ids=["drive", "stop", "nav", "all", "bsm", "sign"])
-def test_beside_the_middle_field_it_is_layout_3(screen, changes):  # noqa: F811
-  pictures = []
-  for ffsd in (False, True):
-    renderer, draw = screen()
-    renderer.set_ffsd_mode(ffsd)
-    pictures.append(draw(lambda now: crossing(now, **changes), 60))
-  for field in SIDES:
-    assert np.array_equal(pictures[0][:, field], pictures[1][:, field])
-  assert np.abs(pictures[0] - pictures[1])[:, 700:1220].max() > 100                      # and in it another picture
-
-
-@RENDER
-def test_the_sport_screen_is_layout_3s(screen):  # noqa: F811
-  """It takes the driving layout's place, road and all."""
-  def launch(now):
-    state = crossing(now, gear_text="D", speed_kph=0.0, display_speed_kph=0.0, vehicle_info=HudVehicleInfo(engine_rpm=2000.0))
-    return replace(state, launch=HudLaunchInput(now, 0.0, True, True, True, 1.0))
-  pictures = []
-  for ffsd in (False, True):
-    renderer, draw = screen()
-    renderer.set_ffsd_mode(ffsd)
-    pictures.append(draw(launch, 60))
-  assert np.array_equal(*pictures)
 
 
 @RENDER
 def test_from_one_mode_to_another_while_the_panel_runs(screen):  # noqa: F811
-  """Each of them draws its own road at once, and in the end the same as one that was there from the beginning."""
-  modes = {3: (3, False, False), 5: (3, False, True), 2: (2, False, False), 4: (3, True, False)}
+  """Each of them draws its road at once, and in the end the same as one that was there from the beginning."""
+  modes = {5: (3, False), 2: (2, False), 4: (3, True)}
   def change(renderer, mode):
-    layout, camera, ffsd = modes[mode]                                                    # in the order that main has
+    layout, camera = modes[mode]                                                          # in the order that main has
     if layout != renderer.display_layout:
       renderer.set_display_layout(layout)
     if camera != renderer.ar_mode:
       renderer.set_ar_mode(camera)
-    renderer.set_ffsd_mode(ffsd)
   own = {}
-  for mode in (3, 5):
+  for mode in modes:
     renderer, draw = screen()
     change(renderer, mode)
-    own[mode] = draw(crossing, 80)
-  for order in ((5, 3, 5, 3), (3, 5, 3, 5), (5, 4, 3, 2, 5, 3)):
+    own[mode, 80] = draw(crossing, 80)
+    own[mode, 160] = draw(crossing, 80)
+  assert np.abs(own[4, 80] - own[5, 80]).max() <= 2 < np.abs(own[2, 80] - own[5, 80]).max()                # without a picture of the camera it is that road
+  for order in ((5, 4), (4, 5), (2, 5, 2, 4), (4, 2, 5)):
     renderer, draw = screen()
-    for mode in order:
+    for before, mode in zip((None, *order), order, strict=False):
       change(renderer, mode)
       draw(crossing, 2)                                                                   # draw says when a road could not be drawn
       got = draw(crossing, 78)
-      if mode in own:
-        assert np.abs(got - own[mode]).max() <= 2, (order, mode)
+      frames = 160 if {before, mode} == {4, 5} else 80                                     # those two go on with the same road
+      assert np.abs(got - own[mode, frames]).max() <= 2, (order, mode)
 
 
 @RENDER
-def test_the_light_stays_as_it_is_from_one_mode_to_another(screen):  # noqa: F811
-  """While we stand the camera goes on seeing green, and the navigation told of a red one after that: it is still red when layout 3's road
-  comes back. The other modes have no light on their road."""
-  for order in ((3, 5, 3), (3, 4, 3)):
-    renderer, draw = screen()
-    shown, light = [], renderer._road_light
-    renderer._road_light = lambda *a, light=light, shown=shown: shown.append(next(one for one in a if isinstance(one, M.SignalView))) or light(*a)
-    start = [None]
-    def crossing_red(now, start=start):
-      start[0] = start[0] or now
-      told_at = start[0] + 0.9
-      red = HudTrafficSignal("red", 15, told_at + int(now - told_at)) if now >= told_at else None
-      return road(speed_kph=0.0, road_signal=(2, 2), nav_signal=red and replace(red, seconds=15 - int(now - told_at)))
-    for k, mode in enumerate(order):
-      renderer.set_ar_mode(mode == 4)
-      renderer.set_ffsd_mode(mode == 5)
-      if mode != 4:
-        draw(crossing_red, 30 if k == 0 else 10)                          # 1.5 s, 0.5 s
-      if mode == 3:
-        assert shown[-1].lamps == (1.0, 0.0, 0.0) and shown[-1].seconds in (13, 14, 15), (order, k)
-
-
-@RENDER
-def test_a_road_that_failed_in_one_mode_is_tried_at_once_in_the_other(screen, capsys):  # noqa: F811
+def test_a_road_that_cannot_be_drawn_is_layout_2s_until_another_mode_is_chosen(screen, capsys):  # noqa: F811
   renderer, draw = screen()
-  renderer.set_ffsd_mode(True)
   draw(crossing, 3)
   renderer._ffsd_things = lambda *_a: 1 / 0
   with pytest.raises(AssertionError):
-    draw(crossing)
-  assert "Custom cluster road failed" in capsys.readouterr().out
-  renderer.set_ffsd_mode(False)
+    draw(crossing)                                            # the panel goes on, with the road off for a while
+  assert renderer._ambient_step_errors_logged == set() and "_road_off_until" in vars(renderer)
+  assert "HLV cluster road failed" in capsys.readouterr().out
+  del renderer._ffsd_things
+  renderer.set_display_layout(2)
+  renderer.set_display_layout(3)
   draw(crossing, 3)
 
 
 @RENDER
 def test_a_stop_and_an_arrow_under_our_car(screen):  # noqa: F811
-  """From above with our car on it an arrow of our lane goes before we drive over it; layout 3 keeps it."""
+  """From above with our car on it an arrow of our lane goes before we drive over it."""
   def arrow(now):
     eof = math.floor(now * 10.0) / 10.0
     return road(speed_kph=0.0, road_marks=told(eof, marks=[mark(1, "arrow", box(2.5, 7.0, -0.3, 0.3)), mark(2, "arrow", box(2.5, 7.0, 3.2, 3.8))],
                                                lines=ROAD), cruise_display_state="engaged", model_path=())
-  left = {}
-  for ffsd in (False, True):
-    renderer, draw = screen()
-    renderer.set_ffsd_mode(ffsd)
-    draw(arrow, 60)
-    left[ffsd] = renderer._ffsd_held.ground.paint.left.tolist() if ffsd else renderer._road_marks.paint.shown.tolist()
-  assert left[False] == pytest.approx([1.0, 1.0]) and left[True] == pytest.approx([0.0, 1.0])
+  renderer, draw = screen()
+  draw(arrow, 60)
+  assert renderer._ffsd_held.ground.paint.left.tolist() == pytest.approx([0.0, 1.0])
 
 
 @RENDER
@@ -580,7 +503,6 @@ def test_the_ground_is_as_dark_as_beside_the_road_and_the_lamps_shine_only_when_
   pictures = {}
   for lamps in (0, 2, 3):
     renderer, draw = screen()
-    renderer.set_ffsd_mode(True)
     renderer._l2_exterior_lamps = lambda state, lamps=lamps: lamps
     pictures[lamps] = draw(road(**bare), 30)
   eye = renderer._ffsd_eye(road(**bare), renderer._road_l3_view, renderer._ffsd_now())
@@ -595,7 +517,6 @@ def test_the_ground_is_as_dark_as_beside_the_road_and_the_lamps_shine_only_when_
 @pytest.mark.parametrize("car", ["traverse", "bolt", "elantra"])
 def test_our_lamps_light_up_as_they_are_and_nothing_glows_around_them(car, screen):  # noqa: F811
   renderer, draw = screen()
-  renderer.set_ffsd_mode(True)
   near = slice(700, 1220)                         # further to the side there are the next lanes' dashes, which go by
   shown = lambda lamps, brake: draw(road(speed_kph=50.0, model_path=(), ego_model=car, exterior_lamps=lamps,  # noqa: E731
                                          brake_lights=brake), 20)[:, near].astype(int)
@@ -626,7 +547,6 @@ def test_the_glow_of_the_headlamps_tells_the_running_lights_from_the_beams():
 @RENDER
 def test_our_white_car_is_white_without_blotches(screen):  # noqa: F811
   renderer, draw = screen()
-  renderer.set_ffsd_mode(True)
   got = draw(road(speed_kph=50.0, model_path=(), ego_model="traverse"), 30)
   eye = renderer._ffsd_eye(road(speed_kph=50.0), renderer._road_l3_view, renderer._ffsd_now())
   left, right, top, bottom = (int(v) for v in car_box(eye))
@@ -638,12 +558,10 @@ def test_our_white_car_is_white_without_blotches(screen):  # noqa: F811
 @RENDER
 def test_another_car_and_a_missing_file_are_clay(screen, monkeypatch, capsys):  # noqa: F811
   renderer, draw = screen()
-  renderer.set_ffsd_mode(True)
   clay = draw(lambda now: crossing(now, ego_model="another"), 20)
   assert vars(renderer)["_ffsd_car"] is None and not capsys.readouterr().out.count("unavailable")
   monkeypatch.setitem(EGO.MESHES, "traverse", Path("/nowhere/at/all.bin"))
   renderer, draw = screen()
-  renderer.set_ffsd_mode(True)
   got = draw(lambda now: crossing(now, ego_model="traverse"), 20)
   assert np.abs(got - clay).max() <= 1 and capsys.readouterr().out.count("our car's model is unavailable") == 1
 
@@ -651,7 +569,6 @@ def test_another_car_and_a_missing_file_are_clay(screen, monkeypatch, capsys):  
 @RENDER
 def test_a_bolt_is_a_bolt_with_its_own_lamps(screen):  # noqa: F811
   renderer, draw = screen()
-  renderer.set_ffsd_mode(True)
   still = dict(speed_kph=50.0, model_path=())
   traverse = draw(road(**still, ego_model="traverse"), 20)
   first = renderer._ffsd_car
@@ -668,7 +585,6 @@ def test_a_bolt_is_a_bolt_with_its_own_lamps(screen):  # noqa: F811
 @RENDER
 def test_an_elantra_turns_in_amber_and_goes_on_braking(screen):  # noqa: F811
   renderer, draw = screen()
-  renderer.set_ffsd_mode(True)
   still = {"speed_kph": 50.0, "model_path": (), "ego_model": "elantra", "exterior_lamps": 1}
 
   def lit(**lamps):
@@ -691,7 +607,6 @@ def test_an_elantra_turns_in_amber_and_goes_on_braking(screen):  # noqa: F811
 @RENDER
 def test_without_a_jetson_it_is_the_models_road(screen):  # noqa: F811
   renderer, draw = screen()
-  renderer.set_ffsd_mode(True)
   got = draw(road(speed_kph=50.0, cruise_display_state="engaged"), 30)
   eye = renderer._ffsd_eye(road(speed_kph=50.0), renderer._road_l3_view, renderer._ffsd_now())
   px, py = eye.project(6.0, -1.75)
@@ -704,7 +619,6 @@ def test_a_junction_before_us_is_seen_whole(screen):  # noqa: F811
     eof = math.floor(now * 10.0) / 10.0
     return road(speed_kph=0.0, road_marks=told(eof, center=middle(), lines=ROAD, **more))
   renderer, draw = screen()
-  renderer.set_ffsd_mode(True)
   draw(stop, 80)
   near = renderer._ffsd_eye(stop(0.0), renderer._road_l3_view, renderer._ffsd_now())
   draw(lambda now: stop(now, **CROSS), 200)
@@ -717,7 +631,6 @@ def test_a_junction_before_us_is_seen_whole(screen):  # noqa: F811
 def test_nothing_on_the_road_is_cut_off_at_the_sides_of_the_field(screen):  # noqa: F811
   """Cars that are half beside it, on both sides of us."""
   renderer, draw = screen()
-  renderer.set_ffsd_mode(True)
   state = road(speed_kph=54.0, display_speed_kph=54.0, route_guidance=NAV)
   draw(lambda now: replace(state), 30)
   cars = [Seen(i, 0.0, y, 0.0, 1.0, (("car", 1.0),), 1.0, 0.0, False, 0.0) for i, y in enumerate((7.4, -7.4))]

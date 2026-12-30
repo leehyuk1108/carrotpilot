@@ -2205,8 +2205,9 @@ function getSettingOptionValues(name, config) {
     return getSoundLanguageSettingOptions().map((option) => String(option.code || "").trim()).filter(Boolean);
   }
   if (!config || !Number.isInteger(config.min) || !Number.isInteger(config.max)) return [];
+  const same = findSettingItemByName(name)?.item?.option_same_as || {};   // a choice that became another one is not listed
   const out = [];
-  for (let value = config.min; value <= config.max; value += 1) out.push(value);
+  for (let value = config.min; value <= config.max; value += 1) if (!(value in same)) out.push(value);
   return out;
 }
 
@@ -4220,7 +4221,8 @@ async function renderItems(group, options = {}) {
     }
 
     async function promptSettingChoice() {
-      const current = String(val.dataset.rawValue ?? p.default);
+      const saved = String(val.dataset.rawValue ?? p.default);
+      const current = String(p.option_same_as?.[saved] ?? saved);
       const choices = getSettingOptionValues(name, controlConfig).map((optionValue) => {
         const optionText = String(optionValue);
         const isCurrent = optionText === current;

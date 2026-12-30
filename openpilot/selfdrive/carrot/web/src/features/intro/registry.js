@@ -48,7 +48,7 @@ globalThis.CarrotIntro = (() => {
     long: null,    // 롱컨 켜기 true/false, null = 안 고름 (현대가 아닌 차)
     laneChange: null, // LaneChangeNeedTorque 0 | 1 | -1, null = 안 고름
     settingsMode: null, // 설정 화면 "beginner" | "expert", null = 안 고름(기본 초보자 그대로)
-    monitor: null, // 외장 모니터를 커스텀 클러스터로 켤까 true/false, null = 안 고름·못 찾음
+    monitor: null, // 외장 모니터를 HLV 클러스터로 켤까 true/false, null = 안 고름·못 찾음
     navi: null,    // "bt" = 내비 입력을 블루투스로, null = 그대로
     naviWritten: false,     // 연결 확인 장이 내비 입력을 이미 블루투스로 바꿨나 (미리보기는 안 바꾼다)
     naviSourceBefore: null, // 바꾸기 전 내비 입력 — "지금은 안 할게요"로 돌아서면 되돌린다

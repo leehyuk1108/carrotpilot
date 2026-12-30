@@ -1,4 +1,4 @@
-"""Raylib drawing for HUD layout 3 (ClusterHudDisplayMode 3), mixed into ClusterUiRenderer next to layout 2.
+"""Raylib drawing for HUD layout 3 (ClusterHudDisplayMode 5 and 4), mixed into ClusterUiRenderer next to layout 2.
 
 What to show and where lives in cluster_layout3.py; this file turns it into raylib calls. Gradients are quads with
 per-vertex colours on a grid of the design's gradient stops, emitted through layout 2's culling-safe triangles.
@@ -236,6 +236,10 @@ class Layout3DrawMixin:
     """Whether another road than layout 2's is drawn (cluster_ffsd_draw), which then needs not be worked out."""
     return False
 
+  def _ffsd_lights(self, now: float) -> bool:
+    """Whether a traffic light hangs over that road."""
+    return False
+
   def _ffsd_light_above(self) -> float:
     """How much of a traffic light hangs at the top centre there."""
     return 0.0
@@ -259,8 +263,8 @@ class Layout3DrawMixin:
     smoother = self.__dict__.get("_l2_smoother")
     if smoother is None:
       smoother = self.__dict__["_l2_smoother"] = L2.Layout2Smoother()
-    # layout 2's road, which mode 4 and a road that failed fall back to, has no color of its own for a way driven by hand
-    own_road = not getattr(self, "ar_mode", False) and now >= self.__dict__.get("_road_off_until", -math.inf)
+    # layout 2's road, which a road that failed falls back to, has no color of its own for a way driven by hand
+    own_road = now >= self.__dict__.get("_road_off_until", -math.inf)
     self._l2_view = smoother.update(state, now, not self._ffsd_drives(now), own_road and L3.way_by_hand(state))
     rl.clear_background(rl.Color(*L3.BG))
     k = float(getattr(self, "_render_scale", 1.0) or 1.0)   # supersampled frames: the target is k times the panel
@@ -454,8 +458,7 @@ class Layout3DrawMixin:
   def _l3_scene(self, state: ClusterUiState, view: L3.Layout3View) -> None:
     """Keep the road and all vehicles fixed while navigation cards fade in and out."""
     camera = self._ar_amount()
-    own_road = not getattr(self, "ar_mode", False) and camera <= 0.0       # mode 4 keeps layout 2's under the camera's picture
-    if camera < 1.0 and not (own_road and self._road_scene_safe(state, view)):
+    if camera < 1.0 and not self._road_scene_safe(state, view):
       self._l3_drawn_scene(state)
     if camera > 0.0:
       self._ar_scene(state, view, camera)
@@ -843,7 +846,7 @@ class Layout3DrawMixin:
 
   def _l3_nav_signal(self, state: ClusterUiState, view: L3.Layout3View) -> None:
     """Timed navigation signal. Recheck the deadline on draw, even if the last input frame is reused."""
-    if self._ffsd_drives(view.t):
+    if self._ffsd_lights(view.t):
       self._ffsd_nav_light(state, view)
       return
     signal = state.nav_signal

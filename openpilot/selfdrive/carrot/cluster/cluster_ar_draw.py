@@ -1,4 +1,4 @@
-"""ClusterHudDisplayMode 4: the custom cluster (layout 3) over the comma's camera picture, with cluster_ar's road drawn in it.
+"""ClusterHudDisplayMode 4, HLV + AR: the HLV cluster (layout 3) over the comma's camera picture, with cluster_ar's road drawn in it.
 
 A mixin of the renderer beside cluster_layout3_draw. The picture and all that is drawn on the road take the place of
 layout 3's scene, its side lights for the blind spots and its lane-change curtain; the rest stays as it is there.
@@ -216,7 +216,7 @@ class Canvas:
 
   def glow(self, cx: float, cy: float, rx: float, ry: float, stops, alpha: float = 1.0, a0: float = 0.0, a1: float = 360.0,
            segments: int = 40) -> None:
-    """_l3_radial of the custom cluster."""
+    """_l3_radial."""
     fracs = tuple(sorted({0.0, 1.0, *(f for f, _ in stops)}))
     points, ring = ellipse(fracs, a0, a1, segments)
     paint = np.array([L3.with_alpha(L3.stop_color(stops, f), alpha) for f in fracs], float)
@@ -752,7 +752,7 @@ class ArDrawMixin:
   def _ar_begin(self, state) -> None:
     ar = self.__dict__.get("_ar")
     if ar is None:
-      if AR.open_video is None or not (self.ar_mode or self.ffsd_mode):
+      if AR.open_video is None or not self.ffsd_mode:
         return
       ar = self.__dict__["_ar"] = ArView()
     ar.update(state, self._l2_now(), self.ar_mode, self.ffsd_mode)
@@ -823,7 +823,7 @@ class ArDrawMixin:
           turn_arrows(canvas, lens, road, ar.turn[0], "right" in icon, now * 0.83 % 1.0, near * view.nav * (1.0 - crash))
     canvas.at(amount)
     canvas.add(shade(L3.BG))
-    if (lost := 1.0 - ar.on_road) > 0.0:   # no road to show a car beside us on: the lights of the custom cluster do
+    if (lost := 1.0 - ar.on_road) > 0.0:   # no road to show a car beside us on: the lights at the sides do
       canvas.draw()
       self._l3_bsd(state, replace(view, bsd_left=view.bsd_left * lost * amount, bsd_right=view.bsd_right * lost * amount))
     self._ar_map()
@@ -839,7 +839,7 @@ class ArDrawMixin:
     return float(smoothstep(ar.map_shown)) * ar.over if ar is not None and ar.car.place is not None else 0.0
 
   def _ar_glow(self, *glow) -> bool:
-    """Draws an _l3_radial while the camera's picture or mode 5's road is there, which leaves no time to do it a triangle at a time."""
+    """Draws an _l3_radial while the camera's picture or the drawn road is there, which leaves no time to do it a triangle at a time."""
     canvas = self.__dict__["_ar"].canvas if self._ar_amount() > 0.0 else self.__dict__.get("_road_canvas") if self.ffsd_mode else None
     if canvas is None:
       return False

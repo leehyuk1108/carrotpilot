@@ -585,7 +585,10 @@ def test_external_hud_brightness_and_orientation_use_catalog_controls(settings, 
   assert '{"ClusterHudDisplayMode", {PERSISTENT, INT, "1"}}' in params_keys
   display_mode = by_name["ClusterHudDisplayMode"]
   assert (display_mode["min"], display_mode["max"], display_mode["default"], display_mode["control"]) == (0, 6, 1, "select")
-  assert [display_mode["options"][lang][5] for lang in ("ko", "en", "zh")] == ["HLV 클러스터", "HLV cluster", "HLV 仪表"]
+  for lang, hlv in (("ko", "HLV 클러스터"), ("en", "HLV cluster"), ("zh", "HLV 仪表")):
+    names = display_mode["options"][lang]
+    assert len(names) == 7 and names[3] == names[5] == hlv and names[4] == "HLV + AR"
+  assert display_mode["option_same_as"] == {"3": 5}           # the custom cluster became the HLV cluster (user, 2026-12-30)
   preview = by_name["ClusterScreenPreview"]
   assert (preview["min"], preview["max"], preview["default"], preview["control"]) == (0, 3, 0, "select")
   assert preview["options"]["ko"] == ["끄기", "환영", "주행 요약", "주차"]

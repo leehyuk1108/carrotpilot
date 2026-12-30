@@ -5,7 +5,7 @@
                   opens the device, so a running HUD (cluster_autorun.py) is not disturbed.
 
 The monitor set the guide writes lives here, the one place that knows it (owner request 2026-12-21:
-custom cluster, automatic brightness, 20 frames a second).
+custom cluster, which became the HLV cluster 2026-12-30, automatic brightness, 20 frames a second).
 """
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ TURZX_PRODUCTS = {
 
 CLUSTER_MONITOR_VALUES: Dict[str, int] = {
   "ClusterHud": 1,              # TURZX 9.2
-  "ClusterHudDisplayMode": 3,   # custom cluster
+  "ClusterHudDisplayMode": 5,   # HLV cluster
   "ClusterHudBrightness": 0,    # automatic, from the road camera
   "ClusterHudFps": 20,
 }

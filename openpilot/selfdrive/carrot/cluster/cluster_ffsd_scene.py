@@ -12,6 +12,7 @@ import math
 import numpy as np
 
 try:
+  import cluster_layout2 as L2
   import cluster_road as R
   from cluster_ffsd_camera import Spring
   from cluster_ffsd_cars import Before, Seen, Traffic, ahead_of_us
@@ -19,6 +20,7 @@ try:
   from cluster_ffsd_world import Motion, told_of
   from cluster_roadmarks import STRANDS, courses, joined, with_corners
 except ModuleNotFoundError:
+  from openpilot.selfdrive.carrot.cluster import cluster_layout2 as L2
   from openpilot.selfdrive.carrot.cluster import cluster_road as R
   from openpilot.selfdrive.carrot.cluster.cluster_ffsd_camera import Spring
   from openpilot.selfdrive.carrot.cluster.cluster_ffsd_cars import Before, Seen, Traffic, ahead_of_us
@@ -70,7 +72,7 @@ class Scene:
     """How far from our bumper the way that we are going to drive is drawn: as far as the model knows it, or to the car ahead."""
     route = self.ground.route
     known = route.known(self.motion.t)
-    self.way = R.L2.approach(0.0 if dt <= 0.0 else self.way, float(known), dt, R.L2.GLOW_FADE_S)
+    self.way = L2.approach(0.0 if dt <= 0.0 else self.way, float(known), dt, L2.GLOW_FADE_S)
     if route.told is not None and not known and self.way <= 0.0:
       route = self.ground.route = Route()
     if route.told is None:

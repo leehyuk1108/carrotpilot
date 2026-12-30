@@ -3,8 +3,8 @@
 /* 기본 설정 — 외장 모니터 (2026-12-21 사용자 요청)
  *
  * 콤마 USB 에 TURZX 9.2 모니터가 꽂혀 있는지 서버가 sysfs USB id 로 본다(features/intro/hardware.py,
- * 장치를 열지 않으므로 돌고 있는 HUD 를 건드리지 않는다). 있으면 커스텀 클러스터로 켜기를 권한다:
- *   ClusterHud 1, ClusterHudDisplayMode 3(커스텀 클러스터), ClusterHudBrightness 0(자동), ClusterHudFps 20.
+ * 장치를 열지 않으므로 돌고 있는 HUD 를 건드리지 않는다). 있으면 HLV 클러스터로 켜기를 권한다:
+ *   ClusterHud 1, ClusterHudDisplayMode 5(HLV 클러스터), ClusterHudBrightness 0(자동), ClusterHudFps 20.
  * 값은 서버에만 있고(hardware.py CLUSTER_MONITOR_VALUES), 마무리 단계가 /api/intro/apply_cluster 로 한 번에 쓴다.
  *
  * 못 찾으면 다시 찾기와 넘어가기만 둔다 — 없는 모니터를 켜 둘 이유가 없고, 나중에 달면 설정에서 켠다.

@@ -1,4 +1,4 @@
-"""First-run guide: the outside-monitor check reads USB ids from sysfs, and the monitor set is the custom cluster
+"""First-run guide: the outside-monitor check reads USB ids from sysfs, and the monitor set is the HLV cluster
 with automatic brightness at 20 FPS (owner request 2026-12-21)."""
 import asyncio
 import importlib
@@ -79,7 +79,7 @@ def test_device_kind(mods):
 
 def test_the_monitor_set_is_the_custom_cluster_auto_brightness_20_fps(mods):
   assert mods.hardware.CLUSTER_MONITOR_VALUES == {
-    "ClusterHud": 1, "ClusterHudDisplayMode": 3, "ClusterHudBrightness": 0, "ClusterHudFps": 20,
+    "ClusterHud": 1, "ClusterHudDisplayMode": 5, "ClusterHudBrightness": 0, "ClusterHudFps": 20,
   }
   # The values stay inside the settings catalog, so the settings screen shows them as they are.
   catalog = json.loads((Path(__file__).resolve().parents[3] / "carrot_settings.json").read_text())

@@ -256,7 +256,7 @@ def test_a_long_answer_is_taken_whole():
     link.send_frame(jetson(b'4' + link.SIZE.pack(50) + b'half'), b'x')
 
 
-@pytest.mark.parametrize('mode, roads', [(3, False), (4, True), (5, True)])
+@pytest.mark.parametrize('mode, roads', [(2, False), (3, True), (4, True), (5, True)])
 def test_the_pictures_are_sent_and_what_comes_back_is_published(monkeypatch, mode, roads):
   said, on, published = [], iter([True] * 3 + [False] * 2), []
   answers = iter([b'2', b'4' + message(), b'5'])

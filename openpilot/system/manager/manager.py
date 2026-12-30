@@ -120,6 +120,11 @@ def manager_init() -> UpdateStatus:
     clear_old_gm_steer_delta(params)
   except Exception:
     pass
+  try:
+    from openpilot.system.manager.cluster_display_mode import join_custom_cluster
+    join_custom_cluster(params)
+  except Exception:
+    cloudlog.exception("cluster display mode")
 
   # Create folders needed for msgq
   try:

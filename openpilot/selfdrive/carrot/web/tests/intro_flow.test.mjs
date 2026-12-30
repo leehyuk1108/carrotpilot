@@ -219,7 +219,7 @@ test("finishing writes the basic setup answers, and nothing for a step that was 
     [["setSettingsMode", "beginner"], ["complete", "restored_file"], ["finish"]]);
 });
 
-test("finishing turns the outside monitor on as the custom cluster and moves navigation to Bluetooth", async () => {
+test("finishing turns the outside monitor on as the HLV cluster and moves navigation to Bluetooth", async () => {
   assert.deepEqual(await outroCalls({ maker: "Chevrolet", monitor: true }),
     [["applyCluster"], ["complete", "user_finished"], ["finish"]]);
   // "Don't use it" (false) and "not found" (null) both leave the monitor settings alone.
@@ -328,7 +328,7 @@ async function renderMonitor(hardware) {
   return { ctx, host, options, picks };
 }
 
-test("a TURZX 9.2 on the comma is offered as the custom cluster, and the answer is kept", async () => {
+test("a TURZX 9.2 on the comma is offered as the HLV cluster, and the answer is kept", async () => {
   const found = await renderMonitor({ device: "c4", monitor: { found: true, model: "TURZX 9.2", supported: true } });
   assert.match(found.host.innerHTML, /TURZX 9\.2/);
   assert.equal(found.options.length, 2);

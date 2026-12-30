@@ -11,7 +11,7 @@
  *   POST /api/intro/complete        features/intro/routes.py   (완료 기록)
  *   POST /api/intro/tour_seen       features/intro/routes.py   (업데이트 안내를 닫음 — 미리보기여도 쓴다)
  *   GET  /api/intro/hardware        features/intro/hardware.py (C4/C3, 외장 모니터 찾기 — 읽기만)
- *   POST /api/intro/apply_cluster   features/intro/hardware.py (외장 모니터를 커스텀 클러스터로)
+ *   POST /api/intro/apply_cluster   features/intro/hardware.py (외장 모니터를 HLV 클러스터로)
  *   GET  /api/bluetooth             features/bluetooth.py      (폰 짝짓기·내비 연결 상태 — 읽기만)
  *   POST /api/bluetooth/{op}        features/bluetooth.py      (radio·visible·answer·cancel — 블루투스 따라 하기)
  *   GET  /api/params_bulk           features/params.py         (내비 입력의 원래 값)
@@ -94,7 +94,7 @@ globalThis.CarrotIntroApi = (() => {
     return j;
   }
 
-  /* 외장 모니터 — ClusterHud 1, 표시 모드 3(커스텀 클러스터), 밝기 자동, 20 FPS. 값은 서버(hardware.py)에만 둔다. */
+  /* 외장 모니터 — ClusterHud 1, 표시 모드 5(HLV 클러스터), 밝기 자동, 20 FPS. 값은 서버(hardware.py)에만 둔다. */
   const applyCluster = () => isPreview()
     ? previewResult("apply_cluster")
     : postJson("/api/intro/apply_cluster", {});

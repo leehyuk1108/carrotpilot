@@ -1352,6 +1352,8 @@ class ClusterUiRenderer(WindowDrawMixin, ScreensDrawMixin, ReverseDrawMixin, Spo
         self._invalidate_trip_report_cache()
 
     def set_display_layout(self, display_layout: int) -> None:
+        if display_layout != self.display_layout:
+            self._ffsd_anew()
         self.display_layout = display_layout
 
     def _layout2_active(self) -> bool:
@@ -3132,8 +3134,8 @@ class ClusterUiRenderer(WindowDrawMixin, ScreensDrawMixin, ReverseDrawMixin, Spo
     def _get_supersample_target(self, factor: int):
         width, height = self.width * factor, self.height * factor
         current = getattr(self, "_supersample_target", None)
-        # only mode 5's road users are drawn with a depth buffer
-        make = rl.load_render_texture if self.ffsd_mode and self.display_layout == CLUSTER_DISPLAY_MODE_LAYOUT3 else load_color_render_texture
+        # only the HLV cluster's road users are drawn with a depth buffer
+        make = rl.load_render_texture if self.ffsd_mode else load_color_render_texture
         kept = self.__dict__.get("_supersample_made")
         if current is not None and (current.texture.width, current.texture.height) == (width, height) and kept in (None, make):
             return current

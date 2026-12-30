@@ -1,5 +1,5 @@
-"""ClusterHudDisplayMode 5, the HLV cluster: the custom cluster (layout 3) as it is, but for the drawn road in its middle, which
-is seen by a camera that stands where it is best by itself (cluster_ffsd_camera.py).
+"""ClusterHudDisplayMode 5, the HLV cluster: layout 3 with a road in its middle that is seen by a camera which stands where it is
+best by itself (cluster_ffsd_camera.py). It is also what mode 4 (HLV + AR) shows while there is no picture, and in R.
 
 A mixin of the renderer beside cluster_road_draw, which draws the road for either; our car is a model here (cluster_ffsd_ego.py).
 """
@@ -19,6 +19,7 @@ try:
   import cluster_ffsd_scene as SC
   import cluster_reverse as RV
   import cluster_road as R
+  from cluster_config import CLUSTER_DISPLAY_MODE_LAYOUT3
   from cluster_ffsd_camera import AutoView, Pose, bend_turn, least, mix
   from cluster_ffsd_road import BUMPER_M
   from cluster_ffsd_signal import CY as LIGHT_CY, NavLight
@@ -32,6 +33,7 @@ except ModuleNotFoundError:
   from openpilot.selfdrive.carrot.cluster import cluster_ffsd_scene as SC
   from openpilot.selfdrive.carrot.cluster import cluster_reverse as RV
   from openpilot.selfdrive.carrot.cluster import cluster_road as R
+  from openpilot.selfdrive.carrot.cluster.cluster_config import CLUSTER_DISPLAY_MODE_LAYOUT3
   from openpilot.selfdrive.carrot.cluster.cluster_ffsd_camera import AutoView, Pose, bend_turn, least, mix
   from openpilot.selfdrive.carrot.cluster.cluster_ffsd_road import BUMPER_M
   from openpilot.selfdrive.carrot.cluster.cluster_ffsd_signal import CY as LIGHT_CY, NavLight
@@ -264,23 +266,30 @@ class PaintedEgo:
 
 
 class FfsdDrawMixin:
-  ffsd_mode = False      # ClusterHudDisplayMode 5; display_layout is then layout 3
+  display_layout = 0
 
   @property
   def ffsd_possible(self) -> bool:
-    """In that mode, on the display host"""
-    return self.ffsd_mode and AR.open_video is not None
+    """In mode 5, on the display host"""
+    return self.ffsd_mode and not self.ar_mode and AR.open_video is not None
 
-  def set_ffsd_mode(self, on: bool) -> None:
-    if on != self.ffsd_mode:
-      self.ffsd_mode = on
-      # either road begins anew, and is tried even if the other one could not be drawn
-      for name in ("_ffsd_view", "_ffsd_held", "_ffsd_light", "_road_marks", "_road_last", "_road_path_end", "_road_off_until"):
-        self.__dict__.pop(name, None)
+  @property
+  def ffsd_mode(self) -> bool:
+    """Layout 3 has this road: ClusterHudDisplayMode 5, and 4 under its picture."""
+    return self.display_layout == CLUSTER_DISPLAY_MODE_LAYOUT3
+
+  def _ffsd_anew(self) -> None:
+    """The road begins anew, and is tried even if it could not be drawn before."""
+    for name in ("_ffsd_view", "_ffsd_held", "_ffsd_light", "_road_off_until"):
+      self.__dict__.pop(name, None)
 
   def _ffsd_drives(self, now: float) -> bool:
     """Whether the road is drawn here, and not layout 2's because something is wrong with this one."""
     return self.ffsd_mode and now >= self.__dict__.get("_road_off_until", -math.inf)
+
+  def _ffsd_lights(self, now: float) -> bool:
+    """Whether the navigation's traffic light hangs over that road: mode 4 has its turn there."""
+    return self._ffsd_drives(now) and not self.ar_mode
 
   def _ffsd_scene(self, state, view: L3.Layout3View) -> None:
     """The road, and nothing of it beside the middle field: a car next to ours is as wide as the fade at the field's sides."""
@@ -341,6 +350,7 @@ class FfsdDrawMixin:
   def _ffsd_reverse_steps(self, state, view: L3.Layout3View, screen: RV.ReverseView) -> None:
     """Into R the same camera rises over our car. The road goes out meanwhile, as what is beside it, and gives its place to what reversing needs."""
     left, right = RV.MOVE_Y * (1.0 - screen.driving), RV.MOVE_X * (1.0 - screen.driving)
+    aside = 0.0 if self.ar_mode else right                                 # mode 4 has the turn at the top centre
     self._ar_leave(screen.driving)
     a, before = screen.driving, view
     view = replace(view, nav=view.nav * a, sign_alpha=view.sign_alpha * a, shift_alpha=view.shift_alpha * a)
@@ -353,7 +363,7 @@ class FfsdDrawMixin:
     self._l2_rect(FIELD_SIDE_X[1], 0.0, L3.DESIGN_W - FIELD_SIDE_X[1], L3.PANEL_H, dark)
     self._l3_speed(state, view)
     self._l3_steps(("window", "sign", "clock"), state, view)
-    self._rv_moved(right, 0.0, lambda: self._l3_steps(("turn",), state, view))
+    self._rv_moved(aside, 0.0, lambda: self._l3_steps(("turn",), state, view))
     self._l3_steps(("route", "curtain", "small_speed"), state, view)
     above = screen.shown or screen.progress > RV.DRIVING_OUT                # our car is where they are
     self._l3_steps(("lanes",), state, replace(view, guidance=None) if above else view)
@@ -403,7 +413,7 @@ class FfsdDrawMixin:
 
   def _ffsd_light_above(self) -> float:
     light = self.__dict__.get("_ffsd_light")
-    return light.over_road if light is not None else 0.0
+    return light.over_road if light is not None and not self.ar_mode else 0.0
 
   def _ffsd_under(self, canvas, eye: R.Sight, up: float, seen: float, state) -> None:
     """Into R: so much of the ground is still seen, and where our rear will go lies on it."""

@@ -263,7 +263,7 @@ class WindowDrawMixin:
     metric = bool(getattr(self, "is_metric", True))
     text, x = L3.speed_text(state, metric), L3.LEFT_CX
     signal = state.nav_signal
-    if signal is not None and signal.lamp in L3.SIGNAL_SLOT and signal.remaining(view.t) and not self._ffsd_drives(view.t):      # it hangs there
+    if signal is not None and signal.lamp in L3.SIGNAL_SLOT and signal.remaining(view.t) and not self._ffsd_lights(view.t):      # it hangs there
       wide = SPEED_SIZE * L3.HOLD_H * L3.HOLD_ASPECT if view.hold is not None else self._l3_measure(text, SPEED_SIZE, "regular", -0.04)[0]
       x = L3.SIGNAL_X + L3.SIGNAL_W + SPEED_GAP + wide * 0.5
     self._l3_speed_at(state, view, x, SPEED_CY, SPEED_SIZE, alpha)

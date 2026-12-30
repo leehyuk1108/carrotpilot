@@ -1615,8 +1615,7 @@ def test_a_car_changing_lanes_turns_toward_where_it_goes():
 
 
 @pytest.mark.skipif(os.environ.get("CLUSTER_RENDER_TESTS") != "1", reason="needs a GL window; set CLUSTER_RENDER_TESTS=1")
-@pytest.mark.parametrize("layout", [2, 3])
-def test_turned_and_oncoming_cars_draw_and_leave_the_ego_drawn(renderer_class, layout):
+def test_turned_and_oncoming_cars_draw_and_leave_the_ego_drawn(renderer_class):
   """Real raylib frames: a bend with a car ahead (turned with it), one changing lanes and an oncoming car and truck
   (fronts): no section fails, and the ego is still drawn under them (2026-12-15: a draw-loop variable once took the
   ego's lamp levels and its picture went missing whenever a car showed)."""
@@ -1629,7 +1628,7 @@ def test_turned_and_oncoming_cars_draw_and_leave_the_ego_drawn(renderer_class, l
   state = base_state(speed_kph=70.0, cruise_display_state="engaged", cruise_kph=90, lfa_active=True, lanes=bend,
                      camera_objects=objs, radar_points=(), detected_vehicles=())
   renderer = renderer_class()
-  renderer.set_display_layout(layout)
+  renderer.set_display_layout(2)
   clock = iter(range(10_000))
   renderer._l2_now = lambda: float(next(clock)) * 0.05
   try:

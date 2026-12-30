@@ -377,7 +377,6 @@ def test_every_display_mode_shows_it_and_the_speed_it_hides(mode, screen, swappe
   renderer = CR.ClusterUiRenderer(1920, 480, theme_mode="dark")
   renderer.set_display_layout(3 if mode in (4, 5) else mode)
   renderer.set_ar_mode(mode == 4)
-  renderer.set_ffsd_mode(mode == 5)
   renderer.screen_mode, renderer.panel_layout = screen, swapped
   renderer.open(hidden=True)
   monkeypatch.setattr(W, "open_video", lambda: None)

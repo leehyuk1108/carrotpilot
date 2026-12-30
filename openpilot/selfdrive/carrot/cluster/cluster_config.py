@@ -88,15 +88,16 @@ CLUSTER_SCREEN_MODE_NAVI = 6
 CLUSTER_SCREEN_MODE_PARAM = "ClusterHudScreenMode"
 # ClusterHudDisplayMode (same name and range as huni6 cluster_egpu): which external HUD layout to show. 0 off (the
 # panel stays dark, as with ignition off), 1 the current layout (default), 2 the 9.2-inch speed / road scene /
-# navigation-or-vehicle card layout (cluster_layout2.py), 3 the "custom cluster v13.2" speed / speed camera / clock /
-# music layout (cluster_layout3.py), 4 the same with the comma's camera for the road scene (cluster_ar_draw.py; only a
-# Jetson shows the camera, so with the panel on the comma it is 3), 5 the "HLV cluster", layout 3 with a road in its
-# middle that a moving camera sees (cluster_ffsd_draw.py); 6 is kept for a later layout and shows layout 1 until it exists.
+# navigation-or-vehicle card layout (cluster_layout2.py), 5 the "HLV cluster": speed / speed camera / clock / music
+# (cluster_layout3.py) around a road that a moving camera sees (cluster_ffsd_draw.py), 4 "HLV + AR", the same with the comma's
+# camera for the road scene (cluster_ar_draw.py; only a Jetson shows the camera, so with the panel on the comma it is 5).
+# 3 was the custom cluster, layout 3 with a road of its own, until 2026-12-30: who still has it set gets 5.
+# 6 is kept for a later layout and shows layout 1 until it exists.
 CLUSTER_DISPLAY_MODE_PARAM = "ClusterHudDisplayMode"
 CLUSTER_DISPLAY_MODE_OFF = 0
 CLUSTER_DISPLAY_MODE_CURRENT = 1
 CLUSTER_DISPLAY_MODE_LAYOUT2 = 2
-CLUSTER_DISPLAY_MODE_LAYOUT3 = 3
+CLUSTER_DISPLAY_MODE_LAYOUT3 = 3        # as a layout; as a mode it is CLUSTER_DISPLAY_MODE_FFSD
 CLUSTER_DISPLAY_MODE_AR = 4
 CLUSTER_DISPLAY_MODE_FFSD = 5
 CLUSTER_DISPLAY_MODE_MAX = 6
@@ -372,7 +373,8 @@ def cluster_wide_camera_zoom_factor(speed_kph: float) -> float:
 
 
 def normalize_cluster_display_mode(value: object) -> int:
-    """ClusterHudDisplayMode as an int 0-6; anything else (missing, unreadable, out of range) is the default, 1."""
+    """ClusterHudDisplayMode as an int 0-6, 5 for the custom cluster that 3 was; anything else (missing, unreadable, out of
+    range) is the default, 1."""
     if isinstance(value, bytes):
         value = value.decode("utf-8", "ignore")
     if isinstance(value, bool):
@@ -381,6 +383,8 @@ def normalize_cluster_display_mode(value: object) -> int:
         mode = int(value.strip()) if isinstance(value, str) else int(value)
     except (TypeError, ValueError):
         return CLUSTER_DISPLAY_MODE_DEFAULT
+    if mode == CLUSTER_DISPLAY_MODE_LAYOUT3:
+        return CLUSTER_DISPLAY_MODE_FFSD
     if CLUSTER_DISPLAY_MODE_OFF <= mode <= CLUSTER_DISPLAY_MODE_MAX:
         return mode
     return CLUSTER_DISPLAY_MODE_DEFAULT

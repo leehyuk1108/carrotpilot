@@ -166,12 +166,26 @@ test("a choice that only the Jetson can show is there but cannot be pressed on t
     const { context, nodes, dialog, mode } = navdyChoiceRenderer("en", "3", "ClusterHudDisplayMode", { ClusterHudOutput: host });
     const completion = context.promptSettingChoice();
     const buttons = nodes.appDialogChoices.children;
-    assert.deepEqual(buttons.map((button) => button.disabled), [0, 1, 2, 3, 4, 5, 6].map((value) => disabled && value === 4));
-    assert.equal(buttons[4].textContent, mode.options.en[4] + (disabled ? " (Jetson output only)" : ""));
-    assert.equal(buttons[5].textContent, "HLV cluster");
+    const listed = [0, 1, 2, 4, 5, 6];                       // 3 (the custom cluster) became 5
+    assert.deepEqual(buttons.map((button) => button.disabled), listed.map((value) => disabled && value === 4));
+    assert.equal(buttons[3].textContent, mode.options.en[4] + (disabled ? " (Jetson output only)" : ""));
+    assert.equal(buttons[4].textContent, "HLV cluster");
     await dialog.cancelAppDialog();
     await completion;
   }
+});
+
+test("a stored custom cluster (3) is shown as the HLV cluster it became, and is not in the list", async () => {
+  const { context, nodes, committed, mode } = navdyChoiceRenderer("ko", "3", "ClusterHudDisplayMode", { ClusterHudOutput: 0 });
+  assert.deepEqual({ ...mode.option_same_as }, { 3: 5 });
+  const completion = context.promptSettingChoice();
+  const buttons = nodes.appDialogChoices.children;
+  assert.equal(buttons.length, 6);
+  assert.equal(buttons.filter((button) => button.textContent === "HLV 클러스터").length, 1);
+  assert.match(nodes.appDialogBody.html, /HLV 클러스터/);
+  buttons[4].listeners.click();
+  await completion;
+  assert.deepEqual(committed.map(Number), [5]);
 });
 
 test("a reviewed setting can explicitly choose its presentation", () => {

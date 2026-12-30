@@ -1,4 +1,4 @@
-"""HUD layout 3 (ClusterHudDisplayMode 3): the "1920x462 Openpilot Custom Cluster v13.2" design, pure logic.
+"""HUD layout 3 (ClusterHudDisplayMode 5 and 4): the "1920x462 Openpilot Custom Cluster v13.2" design, pure logic.
 
 Left: the speed, the set speed, a 0-200 speed bar (set-speed headroom, set-speed marker, speed-camera notch) and four
 follow-distance pills. Next to it, while a safety sign is ahead, that sign drawn for its kind (as the Navdy HUD did):

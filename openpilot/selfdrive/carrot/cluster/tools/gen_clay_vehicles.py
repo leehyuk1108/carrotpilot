@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Road users as matt clay models for the custom cluster's road (cluster_road_draw.py), ClusterHudDisplayMode 3.
+"""Road users as matt clay models for the HLV cluster's road (cluster_road_draw.py), ClusterHudDisplayMode 5.
 
 The same models as layout 2's sprites (vehicle_sheet_model.py), here at their full length and as triangles: that road is
 seen in true perspective from high behind the car, where a car's whole length shows. A vertex holds its place and one

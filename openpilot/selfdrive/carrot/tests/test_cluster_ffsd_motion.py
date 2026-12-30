@@ -20,7 +20,7 @@ import cluster_ffsd_world as W
 import cluster_layout2 as L2
 import cluster_road as R
 import cluster_roadmarks as M
-from cluster_models import CameraObject, DetectedVehicle, HudTrafficSignal, ModelPathPoint, RadarPoint
+from cluster_models import CameraObject, DetectedVehicle, ModelPathPoint, RadarPoint
 from test_cluster_road import WIDTH, box, mark, message, pocket, road, steady_pocket
 from test_cluster_road import line as said_line
 
@@ -660,59 +660,6 @@ def test_nothing_grows_with_messages_that_change_all_the_time():
                   len(motion.speeds.told), len(motion.turns.told), max(len(line.styles) + len(line.colors) for line in ground.lines)))
   assert all(max(later) <= 1.2 * max(first) for first, later in zip(zip(*sizes[:4], strict=True), zip(*sizes[4:], strict=True), strict=True)), sizes
   assert sizes[-1][6] <= 7 and sizes[-1][3] < 60
-
-
-# --- the traffic light -----------------------------------------------------------------------------------------------
-class Lamp:
-  """The light of layout 3's road, frame by frame, while we stand."""
-  def __init__(self):
-    self.view, self.now = M.RoadMarksView(), 100.0
-
-  def run(self, seconds, state=None):
-    out = []
-    for _ in range(round(seconds * 20)):
-      self.now += 0.05
-      shown = road(speed_kph=0.0, **((state(self.now) if callable(state) else state) or {}))
-      self.view.update(shown, self.now)
-      out.append(self.view.light(shown, shown.model_path, self.now, 0.05))
-    return out
-
-
-def lamps(drive, seconds, plan, signal=None):
-  out = drive.run(seconds, state=lambda t: dict(road_signal=plan, nav_signal=signal(t) if callable(signal) else signal))
-  return [light and tuple(round(v) for v in light.lamps) for light in out]
-
-
-def test_no_green_light_that_nobody_saw():
-  drive = Lamp()
-  lamps(drive, 1.0, (2, 0))
-  red = HudTrafficSignal("red", 60, drive.now)                        # the navigation says red once and then nothing; the plan is to drive on
-  assert not any(seen and seen[2] for seen in lamps(drive, 6.0, (2, 0), red))
-  assert lamps(drive, 1.0, (1, 1))[-1] == (1, 0, 0)
-  assert not any(seen and seen[2] for seen in lamps(drive, 0.5, (-1, 0)))            # the plan is no longer one to go by
-  assert not any(seen and seen[2] for seen in lamps(drive, 3.0, (2, 0)))
-  assert lamps(drive, 1.0, (1, 1))[-1] == (1, 0, 0)
-  assert lamps(drive, 0.8, (2, 0))[-1] == (0, 0, 1)                   # right after red it is green
-
-
-def test_no_green_light_when_a_red_one_was_seen_later():
-  def told(lamp, seconds, at):
-    return lambda t: HudTrafficSignal(lamp, seconds, at)
-  # the plan means to drive on, and the navigation says anew that it is red
-  drive = Lamp()
-  assert lamps(drive, 1.0, (1, 1))[-1] == (1, 0, 0)
-  start = drive.now
-  assert not any(seen and seen[2] for seen in lamps(drive, 3.0, (2, 0), lambda t: HudTrafficSignal("red", 9 - int(t - start), start + int(t - start) + 0.02)))
-  # an older green one is not believed again when the plan is lost
-  drive = Lamp()
-  drive.run(0.2)
-  green = told("green", 20, drive.now)
-  drive.run(0.1, state=dict(road_signal=(1, 1)))
-  assert lamps(drive, 0.8, (1, 1), green)[-1] == (1, 0, 0)
-  out = drive.run(1.4, state=lambda t: dict(road_signal=(-1, 0), nav_signal=green(t)))
-  assert not any(light and (round(light.lamps[2]) or light.seconds) for light in out)
-  out = drive.run(0.8, state=dict(road_signal=(-1, 0), nav_signal=HudTrafficSignal("green", 18, drive.now)))      # and a newer one is
-  assert out[-1].lamps == (0.0, 0.0, 1.0) and out[-1].seconds in (17, 18)
 
 
 # --- the panel's state -----------------------------------------------------------------------------------------------
@@ -1574,8 +1521,7 @@ def test_one_whom_the_jetson_tells_badly_does_not_stop_the_others(bad):
   assert len(shown(drive.run(3.0, marks=words))) == 1 and sound(drive.scene)
 
 
-def test_the_custom_cluster_shows_whom_the_jetson_sees_and_nobody_twice(monkeypatch):
-  """ClusterHudDisplayMode 3"""
+def test_layout_2_shows_whom_the_jetson_sees_and_nobody_twice(monkeypatch):
   monkeypatch.setattr(L2, "time", NS(monotonic=lambda: 50.0))
   say = message() | {"timestampEof": round(49.9e9), "othersEof": round(49.8e9), "others": [
     dict(id=1, kind="car", x=33.0, y=0.1, speed=10.0, across=0.0), dict(id=2, kind="truck", x=30.0, y=3.5, speed=10.0, across=0.0),
@@ -1590,7 +1536,7 @@ def test_the_custom_cluster_shows_whom_the_jetson_sees_and_nobody_twice(monkeypa
 
 
 @pytest.mark.parametrize("speed, faces, oncoming", [(0.0, -1, True), (0.4, -1, True), (0.0, 1, False), (0.0, 0, False), (8.0, -1, False), (-8.0, 1, True)])
-def test_the_custom_cluster_shows_who_stands_as_the_jetson_sees_him_also_with_a_radar_point(monkeypatch, speed, faces, oncoming):
+def test_layout_2_shows_who_stands_as_the_jetson_sees_him_also_with_a_radar_point(monkeypatch, speed, faces, oncoming):
   """How fast a sensor says that he goes tells which way he faces; where that is nothing, the Jetson does."""
   clock, view = NS(now=50.0), L2.Layout2Smoother()
   monkeypatch.setattr(L2, "time", NS(monotonic=lambda: clock.now))
@@ -1865,8 +1811,7 @@ def test_who_is_beside_us_and_another_ahead_of_him_are_two():
   assert len([car for car in drive.scene.cars if car.alpha > 0.5]) == 1
 
 
-def test_the_custom_cluster_shows_who_is_beside_us(monkeypatch):
-  """ClusterHudDisplayMode 3"""
+def test_layout_2_shows_who_is_beside_us(monkeypatch):
   monkeypatch.setattr(L2, "time", NS(monotonic=lambda: 50.0))
   say = message() | {"timestampEof": round(49.9e9), "besideEof": round(49.8e9), "leftBeside": False, "rightBeside": True}
   state = replace(BLANK, speed_kph=60.0, lane_width_m=3.4, detected_vehicles=(), radar_points=(), road_marks=M.read_message(say, 50.0, 0.1, 50.0))

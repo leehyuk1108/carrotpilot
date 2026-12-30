@@ -1,4 +1,4 @@
-"""ClusterHudDisplayMode 4: the custom cluster over the comma's camera picture, on a Jetson only."""
+"""ClusterHudDisplayMode 4: the HLV cluster over the comma's camera picture, on a Jetson only."""
 import itertools
 import math
 import os
@@ -289,19 +289,21 @@ def test_messages_that_say_nothing_usable():
 
 
 # --- the mode ----------------------------------------------------------------------------------------------------------------
-def test_mode_4_is_the_custom_cluster_with_the_camera_asked_for(monkeypatch):
+def test_mode_4_is_the_hlv_cluster_with_the_camera_asked_for(monkeypatch):
   from cluster_config import cluster_display_layout
-  assert cluster_display_layout(4) == cluster_display_layout(3) == 3
+  assert cluster_display_layout(4) == cluster_display_layout(5) == cluster_display_layout(3) == 3
   pytest.importorskip("pyray")
   import main
   reader = main.ClusterDisplayLayoutParamReader()
-  for mode, wanted in (("4", (3, True)), ("3", (3, False)), ("1", (1, False)), ("0", (0, False))):
-    monkeypatch.setenv("CLUSTER_DISPLAY_MODE", mode)
-    assert (reader.read(), reader.ar) == wanted
+  for host in (False, True):
+    monkeypatch.setattr(AR, "open_video", object() if host else None)             # with the panel on the comma it is the HLV cluster itself
+    for mode, wanted in (("4", (3, host)), ("5", (3, False)), ("3", (3, False)), ("1", (1, False)), ("0", (0, False))):
+      monkeypatch.setenv("CLUSTER_DISPLAY_MODE", mode)
+      assert (reader.read(), reader.ar) == wanted
 
 
 def test_only_a_jetson_has_the_pictures():
-  """cluster_host puts the reader in; the panel on the comma has none and draws the mode as 3."""
+  """cluster_host puts the reader in; the panel on the comma has none and draws the mode as 5."""
   assert AR.open_video is None
   root = CARROT_DIR.parents[2]
   assert "cluster_ar.open_video = " in (root / "tools/jetlink/jetson_v3/cluster_host.py").read_text()
@@ -399,7 +401,12 @@ class Video:
 
 @pytest.fixture
 def screen(renderer_class, monkeypatch):  # noqa: F811
-  made, videos = [], []
+  made, videos, maps = [], [], []
+
+  def opened(video):
+    """maps: those without pictures, for the map alone, which the drawn road has beside it."""
+    (videos if video.pictures else maps).append(video)
+    return video
 
   def make(video=True, timed=False):
     """timed: a frame takes 0.05 s for the pictures too, and not only as long as it takes here. Without, all of them are well."""
@@ -408,11 +415,11 @@ def screen(renderer_class, monkeypatch):  # noqa: F811
     if timed:
       import cluster_ar_draw as D
       monkeypatch.setattr(D, "time", SimpleNamespace(monotonic=now))
-    monkeypatch.setattr(AR, "open_video", (lambda pictures: videos.append(Video(now, pictures)) or videos[-1]) if video else None)
+    monkeypatch.setattr(AR, "open_video", (lambda pictures: opened(Video(now, pictures))) if video else None)
     renderer = renderer_class(1920, 480)
     renderer.set_display_layout(3)
     renderer._l2_now, renderer._l3_epoch = lambda: clock[0], lambda: 1766685600.0
-    renderer._road_scene_safe = lambda *_: False      # with the camera's picture off, the road that this mode keeps (not mode 3's own)
+    renderer._road_scene_safe = lambda *_: False      # with the camera's picture off, layout 2's road
     renderer.open(hidden=True)
     made.append(renderer)
 
@@ -427,13 +434,14 @@ def screen(renderer_class, monkeypatch):  # noqa: F811
       return picture
     draw.clock = clock
     return renderer, draw, videos
+  make.maps = maps
   yield make
   for renderer in made:
     renderer.close()
 
 
 @RENDER
-def test_without_a_picture_the_mode_is_the_custom_cluster_with_the_drawn_road(screen):
+def test_without_a_picture_the_mode_is_the_hlv_cluster_with_the_drawn_road(screen):
   state = base_state(speed_kph=50.0, right_blindspot=True)
   renderer, draw, _ = screen(video=False)
   plain = draw(state, 30)
@@ -1109,11 +1117,11 @@ def test_the_ffsd_cluster_has_the_map_at_its_right_and_all_else_as_it_was(screen
   state = base_state(speed_kph=0.0, route_guidance=GUIDING, ffsd=Told(car=(0.0, 0.0, 0.0), turn=(0.0, 0.0)),
                      phone_media=PhoneMediaInfo(title="Song", artist="Singer", is_playing=True))
   renderer, draw, videos = screen()
-  renderer.set_ffsd_mode(True)
   alone = draw(state, 60)
-  assert [video.pictures for video in videos] == [False] and renderer._ar_map_amount() == 0.0
-  put_map(videos[0].map)
-  videos[0].shift = time.monotonic() - 100.0
+  around, = screen.maps
+  assert not videos and renderer._ar_map_amount() == 0.0
+  put_map(around.map)
+  around.shift = time.monotonic() - 100.0
   withit = draw(state, 30)
   assert renderer._ar_map_amount() == 1.0
   change = np.abs(withit - alone).max(axis=2)
@@ -1122,9 +1130,9 @@ def test_the_ffsd_cluster_has_the_map_at_its_right_and_all_else_as_it_was(screen
   blue = withit[330, 1640:1660].astype(int)
   assert blue.max() > 150
   assert (change[:78] <= 2).all()                  # the row over it
-  renderer.set_ffsd_mode(False)
+  renderer.set_display_layout(2)
   draw(state, 30)
-  assert videos[0].closed and renderer._ar_map_amount() == 0.0
+  assert around.closed and renderer._ar_map_amount() == 0.0
 
 
 # --- the car on the map ----------------------------------------------------------------------------------------------------------

@@ -1,7 +1,7 @@
 # The cars around, found in the road camera's picture
 
 `hud_cars.py` looks for cars, trucks, motorcycles, bicycles and people in every third picture of the road camera, and
-`openpilot/selfdrive/carrot/road_marks/cars.py` says where on the road they are. The HLV and custom clusters (`ClusterHudDisplayMode` 5 and 3)
+`openpilot/selfdrive/carrot/road_marks/cars.py` says where on the road they are. The HLV cluster (`ClusterHudDisplayMode` 5)
 and the web page's HLV and pretty modes draw those that the car's own sensors do not tell of. It is for display only.
 
 ## The network

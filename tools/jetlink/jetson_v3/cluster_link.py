@@ -493,7 +493,7 @@ def session(command, params):
       driver = publish_marks(answer[1:])
       shown = looks or state == b'3'
       mode = params.get_int('ClusterHudDisplayMode') if shown else 0
-      road.want(looks or shown and mode == 4, shown and mode in (4, 5))
+      road.want(looks or shown and mode == 4, shown and mode in (3, 4, 5))         # 3 is 5 (cluster_config)
       road.pump(proc)
       inside.want(looks and driver or getattr(answer, 'window', False))
       taken = inside.send(proc, road.way)

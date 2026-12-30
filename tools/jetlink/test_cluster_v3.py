@@ -156,7 +156,7 @@ def test_the_car_data_need_no_thread(monkeypatch, tmp_path, capsys, video):
 
 def test_the_road_is_sent_as_long_as_the_jetson_asks_for_it(monkeypatch):
   from types import SimpleNamespace
-  said, answers, on, mode = [], iter([b'2', b'2', b'3', b'3', b'2', b'3', b'3']), iter([True] * 6 + [False] * 2), iter([4, 4, 4, 3])
+  said, answers, on, mode = [], iter([b'2', b'2', b'3', b'3', b'2', b'3', b'3']), iter([True] * 6 + [False] * 2), iter([4, 4, 4, 2])
   proc = SimpleNamespace(terminate=lambda: None, wait=lambda timeout: None, stdin='pipe')
   params = SimpleNamespace(get_int=lambda key: next(mode) if key == 'ClusterHudDisplayMode' else 0, get_bool=lambda key: False, put_bool=lambda *a: None)
   monkeypatch.setattr(link.subprocess, 'Popen', lambda *a, **k: proc)
@@ -220,7 +220,8 @@ def test_the_map_goes_on_while_the_pictures_come_and_go_and_they_while_it_does(m
 
 
 @pytest.mark.parametrize('answer, mode, asked', [
-  (b'2', 5, []), (b'3', 5, [(False, True)]), (b'4\0\0\0\0', 5, [(True, True)]), (b'3', 4, [(True, True)]), (b'3', 3, []), (b'4\0\0\0\0', 3, [(True, False)])])
+  (b'2', 5, []), (b'3', 5, [(False, True)]), (b'4\0\0\0\0', 5, [(True, True)]), (b'3', 4, [(True, True)]), (b'3', 2, []), (b'4\0\0\0\0', 2, [(True, False)]),
+  (b'3', 3, [(False, True)]), (b'4\0\0\0\0', 3, [(True, True)])])                    # 3 is shown as 5
 def test_what_is_sent_goes_by_what_the_panel_shows(monkeypatch, answer, mode, asked):
   from types import SimpleNamespace
   said, on = [], iter([True] * 3 + [False] * 2)

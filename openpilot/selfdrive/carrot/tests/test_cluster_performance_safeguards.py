@@ -1653,7 +1653,7 @@ def test_the_display_host_does_not_wait_for_its_gpu_on_the_drawn_road(monkeypatc
       renderer = object.__new__(cluster_renderer.ClusterUiRenderer)
       renderer._late_nv12_readback, renderer._late_nv12_readback_disabled = None, False
       renderer.set_ar_mode(mode == 4)
-      renderer.set_ffsd_mode(mode == 5)
+      renderer.display_layout = 3 if mode in (4, 5) else mode
       assert renderer.late_nv12_readback_available() is (host and late), (host, mode)
       assert renderer.takes_late_frames_early is (host and early), (host, mode)
 

@@ -227,10 +227,8 @@ def gear(letter, **changes):
 @RENDER
 def test_into_r_and_back_in_one_move(screen):  # noqa: F811
   renderer, draw = screen()
-  renderer.set_ffsd_mode(True)
   stayed = draw(gear("D"), 200)
   renderer, draw = screen()
-  renderer.set_ffsd_mode(True)
   before = drive = draw(gear("D"), 80)
   for letter in ("R", "D"):
     changes, backs = [], []
@@ -251,7 +249,6 @@ def test_into_r_and_back_in_one_move(screen):  # noqa: F811
 @RENDER
 def test_in_r_our_car_is_where_layout_3_has_it(screen):  # noqa: F811
   renderer, draw = screen()
-  renderer.set_ffsd_mode(True)
   eyes, look = [], renderer._ffsd_eye
   renderer._ffsd_eye = lambda *a: eyes.append(look(*a)) or eyes[-1]
   draw(gear("R"), 80)
@@ -266,7 +263,6 @@ def test_in_r_there_is_nothing_of_the_road_and_who_is_on_it(screen):  # noqa: F8
   pictures = {}
   for name, state in {"bare": lambda now: road(**still), "full": lambda now: crossing(now, camera_objects=cars, **still)}.items():
     renderer, draw = screen()
-    renderer.set_ffsd_mode(True)
     before = draw(lambda now, state=state: replace(state(now), gear_text="D"), 240)
     pictures[name] = before, draw(state, 80)
     if name == "full":
@@ -288,7 +284,6 @@ def test_the_light_hangs_over_the_road_and_leaves_the_speed_alone(screen):  # no
   pictures = []
   for state in (crossing, red()):
     renderer, draw = screen()
-    renderer.set_ffsd_mode(True)
     pictures.append(draw(lambda now, state=state: state(now, **slow), 60))
   bare, lit = pictures
   assert np.array_equal(bare[:, SPEED], lit[:, SPEED])
@@ -302,7 +297,6 @@ def test_what_the_driving_model_takes_for_a_light_is_not_shown(screen):  # noqa:
   pictures = []
   for told in ((0, 0), (1, 1), (2, 2)):
     renderer, draw = screen()
-    renderer.set_ffsd_mode(True)
     pictures.append(draw(lambda now, told=told: replace(crossing(now), road_signal=told), 40))
   assert np.array_equal(pictures[0], pictures[1]) and np.array_equal(pictures[0], pictures[2])
 
@@ -310,13 +304,11 @@ def test_what_the_driving_model_takes_for_a_light_is_not_shown(screen):  # noqa:
 @RENDER
 def test_no_light_in_r_and_beside_the_lanes_before_a_junction(screen):  # noqa: F811
   renderer, draw = screen()
-  renderer.set_ffsd_mode(True)
   draw(lambda now: red()(now, gear_text="R", speed_kph=0.0, display_speed_kph=0.0), 60)
   assert renderer._ffsd_light.alpha == 0.0
   lanes = N.NaviLanes((N.Lane(1), N.Lane(1), N.Lane(4, 4, True)))
   turn = HudRouteGuidance(130, 2, "국제대로", 38900, 2820, "navdy", turn_type=13)
   renderer, draw = screen()
-  renderer.set_ffsd_mode(True)
   draw(lambda now: red()(now, route_guidance=turn, navi_lanes=lanes), 60)
   assert renderer._ffsd_light.alpha == 1.0 and renderer._ffsd_light.x == pytest.approx(S.ASIDE_X, abs=1.0)
 
@@ -327,7 +319,6 @@ def test_the_camera_steps_back_for_a_car_that_would_be_cut_off(screen):  # noqa:
     return crossing(now, speed_kph=0.0, display_speed_kph=0.0,
                     detected_vehicles=(DetectedVehicle("L1", 20.0, 0.0, "radarState", relative_speed_mps=0.0),))
   renderer, draw = screen()
-  renderer.set_ffsd_mode(True)
   draw(lead, 100)
   scene, room = renderer._ffsd_held, renderer._ffsd_view.room
   assert [car.x for car in scene.before] == pytest.approx([20.0], abs=3.0) and 0.1 < room.to < 1.0 and room.at.value == pytest.approx(room.to, abs=0.03)
