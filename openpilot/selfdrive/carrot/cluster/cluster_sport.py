@@ -186,6 +186,7 @@ READY_KEEP_S = 1.5        # and the screen waits this long for a foot that let g
 # to 1.00, and the deepest of the others 0.69. An Avante's everyday driving goes deeper: past 0.5 18 times in 35 minutes and
 # to 0.84, floored 0.99 once. The room under 0.97 is for a car whose floor reads a little less.
 HARD_GAS = 0.9
+ARMED_GAS = 0.7           # and with the brake on it stays armed down to here, as a foot on the floor may waver
 # Where the car does not say how far the pedal is down, how hard it pulls away does: over PULL_S the full-throttle start
 # did 6.7 m/s2, of the 84 everyday ones on record (Traverse, Malibu, Bolt) one 3.8 and the others 2.7 at most. Had those
 # cars and the Avante not told their pedal, 3.0 would have brought the screen up 14 times and 9 of them without a floored
@@ -193,6 +194,7 @@ HARD_GAS = 0.9
 # as card starts, a car on the move reads 0 km/h once and its speed the next moment. From a stop the wheels' own first
 # reading may be PULL_STEP.
 PULL_S, PULL_MPS2, PULL_MAX, PULL_STEP = 0.5, 4.0, 12.0, 1.0
+PULL_EASE_MPS2 = 1.5      # under this the foot is off it again: a change up pulls less than PULL_MPS2, with the foot down
 # A reading further than this from the last good one, over what PULL_MAX gives, jumped: a cluster steps by 1 km/h, and 4 of
 # 2.7 million in the three cars' logs did, three of them by 25 km/h and more. It is left out, and the run makes no best.
 JUMP_MPS = 0.6
@@ -373,7 +375,8 @@ class LaunchTimer:
   def _step(self, prev: HudLaunchInput, at: HudLaunchInput, gear: str, now: float) -> None:
     moment = (prev.t_s + at.t_s) * 0.5          # of a pedal that changed between the two
     since, until = max(moment, at.t_s - EDGE_S), min(moment, prev.t_s + EDGE_S)   # for how long it was held
-    both = at.gas_on and at.brake_on and at.standing and gear == "D" and (at.gas is None or at.gas > HARD_GAS)
+    deep = HARD_GAS if self._both is None and self.phase != READY else ARMED_GAS
+    both = at.gas_on and at.brake_on and at.standing and gear == "D" and (at.gas is None or at.gas > deep)
     if both and self._both is None:
       self._both = since
     if self._both is not None and (at.t_s if both else until) - self._both >= READY_HOLD_S:
@@ -456,8 +459,8 @@ class LaunchTimer:
     elif at.gas is not None:
       hard, self._off = at.gas > HARD_GAS, at.gas < ROLL_EASE_GAS
     else:
-      pull, enough = self._pull(at), PULL_MPS2 * min(1.0, ROLL_PULL_MPS / max(at.speed_mps, 0.1))
-      hard, self._off = pull is not None and pull >= enough, pull is not None and pull < enough * 0.5
+      pull, less = self._pull(at), min(1.0, ROLL_PULL_MPS / max(at.speed_mps, 0.1))
+      hard, self._off = pull is not None and pull >= PULL_MPS2 * less, pull is not None and pull < PULL_EASE_MPS2 * less
       if hard:                      # it began somewhere in these PULL_S
         press = Press(self._pulls[0][0], self._pulls[0][2], PULL_S * 0.5, at.t_s)
     self._fresh = self._fresh or self._off

@@ -482,7 +482,7 @@ def test_the_sport_screen_is_layout_3s(screen):  # noqa: F811
   """It takes the driving layout's place, road and all."""
   def launch(now):
     state = crossing(now, gear_text="D", speed_kph=0.0, display_speed_kph=0.0, vehicle_info=HudVehicleInfo(engine_rpm=2000.0))
-    return replace(state, launch=HudLaunchInput(now, 0.0, True, True, True, 0.6))
+    return replace(state, launch=HudLaunchInput(now, 0.0, True, True, True, 1.0))
   pictures = []
   for ffsd in (False, True):
     renderer, draw = screen()

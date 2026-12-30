@@ -123,6 +123,29 @@ def test_only_a_floored_accelerator_brings_it_up(gas, comes):
   assert (SP.READY in Drive().to(1.0, brake=True).to(2.0, gas=gas, brake=True).phases) == comes
 
 
+@pytest.mark.parametrize("hz", (5.0, 20.0, 100.0))
+def test_a_foot_that_wavers_on_the_floor_keeps_it_armed(hz):
+  """Found in review: between 89 and 91% it was no longer armed after 1.5 s, and letting the brake go at 89% started nothing."""
+  waver = lambda t: 0.89 if round(t * hz) % 2 else 0.91  # noqa: E731
+  car = Drive(hz).to(1.0, brake=True).to(1.6, gas=0.97, brake=True).to(6.0, gas=waver, brake=True)
+  assert car.phases == [SP.OFF, SP.READY]
+  assert car.to(8.0, speed=steady(4.0, 6.0), gas=0.89).phases == [SP.OFF, SP.READY, SP.RUN]
+  assert Drive(hz).armed().to(4.0, gas=0.3, brake=True).timer.phase == SP.OFF, "a light foot does not"
+
+
+@pytest.mark.parametrize("hz", (5, 20, 100))
+def test_a_change_up_is_one_run_without_knowing_the_pedal(hz):
+  """Found in review: the pull fell to 1.7 m/s^2 for a second with the foot down, and one press made two runs."""
+  timer, phases = SP.LaunchTimer(), [SP.OFF]
+  for i in range(int(5.5 * hz)):
+    t = i / hz
+    v = 4.0 + 4.5 * min(1.0, max(0.0, t - 1.0)) + 1.7 * min(1.7, max(0.0, t - 2.0)) + 4.5 * max(0.0, t - 3.7)
+    timer.update(HudLaunchInput(t, v, False, t >= 1.0, False, None), "D", t)
+    if timer.phase != phases[-1]:
+      phases.append(timer.phase)
+  assert phases == [SP.OFF, SP.RUN]
+
+
 def test_both_pedals_arm_it_where_the_car_does_not_say_how_far():
   timer = SP.LaunchTimer()
   for i in range(40):
