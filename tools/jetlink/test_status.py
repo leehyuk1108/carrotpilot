@@ -118,3 +118,12 @@ def test_v3_server_temperature_is_host_health(tmp_path, monkeypatch, temperature
   assert status.badge() == ('jetSON DATA?', 'loading')
   status.LINK_STATUS.write_text(json.dumps({**link, 'peer': {'carrot_host': 'jetson', 'protocol': 2}}))
   assert status.badge() == ('jetSON DATA?', 'loading')
+
+
+def test_a_status_written_while_it_is_read_is_not_from_the_future(tmp_path, monkeypatch):
+  """Codex 2026-12-31: a model was then taken for one that is not in use, and loaded anew."""
+  clock = iter([10., 10.001, 10.002])
+  monkeypatch.setattr(status.time, 'monotonic', lambda: next(clock))
+  monkeypatch.setattr(status, '_read', lambda path: {'state': 'ready', 'updated': status.time.monotonic()})
+  now, saved, link, model = status._snapshot()
+  assert link == saved and link['state'] == 'ready' and model and now == 10.002

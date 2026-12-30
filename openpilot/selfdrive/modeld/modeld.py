@@ -352,14 +352,16 @@ class LiveSwitch:
   confirmation withdraws the request. Every flag write is a blocking put, so a late clear never lands after a newer
   set.
   The Jetson's model changes on the same terms when the driver chose another one (jetson: the Jetlink wrapper while that
-  goes on). There is nothing to load here then: the present one is let go of, and nothing may control the car until the
-  internal model has filled its history, or the chosen one has joined, which it only does with a whole one."""
+  goes on). There is nothing to load here then: the present one is let go of, and nothing may control the car for as many
+  outputs as the internal model needs for its history. The chosen one may join meanwhile, and drives for two seconds
+  before the block ends: by then nothing is left of what the internal one said with half a history."""
   CHECK_FRAMES = 20  # once a second
   ACK_TIMEOUT_S = 3.0
   CONTROLSD_REREAD_S = 0.2  # controlsd reads the flag every frame (100 Hz)
   MAX_AGE_S = 0.3  # selfdriveState and carControl (100 Hz) used as the confirmation must be this fresh
   EVENTS_MAX_AGE_S = 1.5  # onroadEvents is published on change and once a second
   EXTRA_STEPS = 20  # one more second of outputs on top of the history
+  JOINED_STEPS = 40  # outputs of the Jetson's model behind the block
   RETRY_AFTER_TIMEOUT_S = 10.0  # an unconfirmed block is not requested again right away (it keeps AlwaysLateral off)
   IDLE, REQUESTED, WARMING = "idle", "requested", "warming"
   BLOCK_EVENT = log.OnroadEvent.EventName.internalModelSwitching
@@ -375,6 +377,7 @@ class LiveSwitch:
     self.retry_at_ns = 0
     self.idle_at = None  # REQUESTED: the first selfdriveState that shows nothing engaged while it refuses to
     self.jetson = None
+    self.jetson_drove = False  # WARMING: the last output was the Jetson's
     if history_steps and params.get_bool("InternalModelSwitching"):
       # Set at this start: modeld stopped during a switch (the flag is cleared at ignition on and on and offroad, so
       # a normal start never sees it). The block stays until the model loaded now has a full history of its own.
@@ -415,7 +418,7 @@ class LiveSwitch:
   def leave_jetson(self, history_steps: int) -> None:
     """REQUESTED and confirmed: from the next output on the internal model drives."""
     self.jetson.leave()
-    self.phase, self.steps, self.steps_needed = self.WARMING, 0, history_steps + self.EXTRA_STEPS
+    self.phase, self.steps, self.steps_needed, self.jetson_drove = self.WARMING, 0, history_steps + self.EXTRA_STEPS, False
 
   def request(self) -> None:
     self._block(True)
@@ -514,10 +517,12 @@ class LiveSwitch:
     history is full."""
     if self.phase != self.WARMING:
       return
-    if output and internal_produced:
+    if output and self.jetson is not None and internal_produced == self.jetson_drove:
+      self.jetson_drove = not internal_produced
+      self.steps = min(self.steps, self.steps_needed - self.JOINED_STEPS) if self.jetson_drove else 0  # lost: it begins again
+    if output and (internal_produced or self.jetson is not None):
       self.steps += 1
-    chosen_drives = output and not internal_produced and self.jetson is not None
-    if self.steps >= self.steps_needed or chosen_drives:
+    if self.steps >= self.steps_needed:
       self._block(False)
       self.phase, self.jetson = self.IDLE, None
 

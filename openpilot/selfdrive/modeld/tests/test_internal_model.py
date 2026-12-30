@@ -1120,26 +1120,25 @@ def test_the_jetsons_model_changes_behind_the_same_block(monkeypatch):
   assert params.values["InternalModelSwitching"] is False and sw.phase == LiveSwitch.IDLE and sw.jetson is None
 
 
-def test_the_block_ends_with_the_first_output_of_the_chosen_model(monkeypatch):
+def test_how_long_the_block_lasts_when_the_chosen_model_joins(monkeypatch):
   """And nothing of one switch counts for the next (Codex 2026-12-31)."""
   sw, params, _, LiveSwitch = requested_switch(monkeypatch)
   sw.withdraw()
-  jetson = FakeJetson()
-  for warmed in (0, 30, 30):
+  jetson, whole, joined = FakeJetson(), 96 + LiveSwitch.EXTRA_STEPS, LiveSwitch.JOINED_STEPS
+  # outputs of the internal model, of the chosen one, and so on (it was lost), and how many of the last ones it takes
+  for turns, last in (((), whole), ((30,), whole - 30), ((whole - 10,), joined), ((30, 20), whole), ((whole - 10, joined - 1), whole),
+                      ((30, 20, 50), whole - 50)):
     assert sw.wanted_on_jetson(20, False, jetson)
     sw.request()
     sw.leave_jetson(96)
-    for _ in range(warmed):
-      sw.produced(True, True)
-    sw.produced(False, False)                           # a frame without an output
-    assert params.values["InternalModelSwitching"] is True and sw.phase == LiveSwitch.WARMING
-    if warmed:
-      sw.produced(False, True)
-    else:
-      for _ in range(96 + LiveSwitch.EXTRA_STEPS):
-        assert params.values["InternalModelSwitching"] is True
-        sw.produced(True, True)
-    assert params.values["InternalModelSwitching"] is False and sw.phase == LiveSwitch.IDLE and sw.jetson is None
+    internal = True
+    for count in (*turns, last):
+      for _ in range(count):
+        assert params.values["InternalModelSwitching"] is True and sw.phase == LiveSwitch.WARMING
+        sw.produced(not internal, False)                # a frame without an output
+        sw.produced(internal, True)
+      internal = not internal
+    assert params.values["InternalModelSwitching"] is False and sw.phase == LiveSwitch.IDLE and sw.jetson is None, turns
   sw._block(True)
   sw.phase, sw.steps, sw.steps_needed = LiveSwitch.WARMING, 0, 116   # now the internal model changes
   sw.produced(False, True)
