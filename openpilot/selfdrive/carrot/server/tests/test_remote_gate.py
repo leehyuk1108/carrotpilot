@@ -286,6 +286,62 @@ def test_login_lockout(tmp_path, monkeypatch):
   run(body())
 
 
+@pytest.mark.parametrize("remote", [False, True])  # changed at home, or from another signed-in device
+def test_a_new_password_opens_the_device_that_was_locked_out(tmp_path, monkeypatch, remote):
+  async def go():
+    async with server(tmp_path, monkeypatch, remote=True) as (c, store, params):
+      cookie, _ = await session_cookie(c)
+      for _ in range(5):
+        assert (await login(c, "wrong pass", ip="7.7.7.7")).status == 401
+      locked = await login(c, ip="7.7.7.7")
+      assert (locked.status, (await locked.json())["error"]) == (429, "locked"), "even the right one"
+      body = json.dumps({"password": "a new password"})
+      if remote:
+        r = await c.post("/api/remote_access/password", data=body, headers=rh({"Origin": ORIGIN, "Content-Type": "application/json"}, cookie=cookie))
+        assert r.status == 200
+      else:
+        monkeypatch.setattr(remote_gate, "is_remote", lambda request: request.path == "/remote/api/login")
+        r = await c.post("/api/remote_access/password", data=body, headers=lh({"Content-Type": "application/json"}))
+        assert r.status == 200, await r.text()
+      assert (await login(c, "a new password", ip="7.7.7.7")).status == 200
+      assert (await login(c, PASSWORD, ip="7.7.7.7")).status == 401, "the old one is gone"
+  run(go())
+
+
+def test_a_try_against_the_old_password_does_not_count_for_the_new_one(tmp_path, monkeypatch):
+  async def go():
+    async with server(tmp_path, monkeypatch, remote=True) as (c, store, params):
+      check = store.check_password
+
+      def slow(record, password):  # The owner changes it while this one is being compared.
+        store.set_password("a new password")
+        c.app[remote_gate.LIMITER_KEY].forget()
+        return check(record, password)
+      monkeypatch.setattr(store, "check_password", slow)
+      r = await login(c, "wrong pass", ip="7.7.7.7")
+      assert (r.status, (await r.json())["error"]) == (409, "auth_changed")
+      assert not c.app[remote_gate.LIMITER_KEY]._client_fails
+      monkeypatch.setattr(store, "check_password", check)
+      for _ in range(5):
+        assert (await login(c, "wrong pass", ip="7.7.7.7")).status == 401
+      c.app[remote_gate.LIMITER_KEY]._client_locked_until["7.7.7.7"] = remote_gate.time.monotonic() + .2
+      r = await login(c, "a new password", ip="7.7.7.7")
+      assert (r.status, (await r.json())["retry_after"]) == (429, 1), "never 0: the page would say 60"
+  run(go())
+
+
+def test_a_password_that_was_not_taken_keeps_the_lock(tmp_path, monkeypatch):
+  async def go():
+    async with server(tmp_path, monkeypatch, remote=True) as (c, store, params):
+      cookie, _ = await session_cookie(c)
+      for _ in range(5):
+        await login(c, "wrong pass", ip="7.7.7.7")
+      r = await c.post("/api/remote_access/password", data=json.dumps({"password": "short"}),
+                       headers=rh({"Origin": ORIGIN, "Content-Type": "application/json"}, cookie=cookie))
+      assert r.status == 400 and (await login(c, ip="7.7.7.7")).status == 429
+  run(go())
+
+
 def test_a_session_may_use_everything_but_the_live_views(tmp_path, monkeypatch):
   async def body():
     async with server(tmp_path, monkeypatch, remote=True) as (c, _, _):

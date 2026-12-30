@@ -133,7 +133,7 @@ With **Settings → Device → Remote access** on, this device's Carrot Web open
 
 1. Open Carrot Web on the same network as the device (Wi-Fi or Tailscale) and set a remote password (8+ characters) under **Settings → Device → Remote access**. The first password and turning it on need the same network. Changing the password ends every remote login.
 2. Press **Turn on remote access**. The first time, the device gets its own address from the registration server and downloads the connector (cloudflared, about 38 MB); on LTE alone this is slow, so turn it on over Wi-Fi.
-3. Open the address shown; it asks for the remote password. Five wrong tries lock that client out for 5 minutes. Turning remote access off, changing the password or "Log out all remote sessions" closes every remote page, and turning it on again needs a fresh login.
+3. Open the address shown; it asks for the remote password. Five wrong tries lock that client out for 5 minutes, also with the right password. A new password ends that lock at once (since 2026-12-30). Turning remote access off, changing the password or "Log out all remote sessions" closes every remote page, and turning it on again needs a fresh login.
 
 After the remote login the page can do what Carrot Web on the device's own network does (from 2026-12-26). Only the drive tab's drive vision, 3D view, pretty mode and HLV mode are not shown remotely. Drive replay in the logs tab works.
 

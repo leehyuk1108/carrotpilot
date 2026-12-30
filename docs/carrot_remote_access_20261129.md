@@ -44,7 +44,7 @@ no device, no real tunnel yet. Off by default on every device.
   extensions (no `.html`, no source maps, no listings). Assets are cached for a year only when the `v` query equals
   the file's real fingerprint.
 - Login: scrypt, one hash at a time with at most 8 waiting, 4 KiB body, exact Origin, 5 failures per client lock
-  5 minutes, 20 overall lock 10 minutes. Cookie `__Host-carrot_remote` (Secure, HttpOnly, SameSite=Strict, Path=/,
+  5 minutes, 20 overall lock 10 minutes. A new password ends every lock (2026-12-30). Cookie `__Host-carrot_remote` (Secure, HttpOnly, SameSite=Strict, Path=/,
   no Domain), 30 days, stored hashed with the auth generation they were issued under. Changing the password, "log
   out all" and turning remote off bump the generation, so sessions end for good (an old sessions file put back, or a
   login whose password check started before, gets nothing; a login reads generation and password together under the

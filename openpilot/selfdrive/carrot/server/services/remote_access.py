@@ -309,3 +309,10 @@ class LoginLimiter:
 
   def success(self, client: str) -> None:
     self._client_fails.pop(client, None)
+
+  def forget(self) -> None:
+    """The password is a new one: what was tried against the old one says nothing about it, and a device that was locked out
+    over the old one would be refused with the right one. Only the owner can change it."""
+    self._client_fails.clear()
+    self._client_locked_until.clear()
+    self._global_fails, self._global_locked_until = [], 0.0

@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import json
+import math
 import time
 
 from aiohttp import web
@@ -283,10 +284,13 @@ display:grid;gap:12px}
 h1{font-size:1.2rem;margin:0}p{margin:0;color:var(--muted);font-size:.9rem}
 input{font:inherit;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:transparent;color:inherit}
 button{font:inherit;padding:10px;border:0;border-radius:10px;background:var(--accent);color:#fff;font-weight:600}
+label{display:flex;gap:8px;align-items:center;color:var(--muted);font-size:.9rem}label input{width:18px;height:18px;margin:0}
 #msg{min-height:1.2em;color:#d23c2c;font-size:.9rem}
 </style></head><body>
 <form id="f"><h1>웹설정 원격 접속</h1><p>기기에서 정한 원격 비밀번호를 넣으세요.</p>
-<input id="pw" type="password" autocomplete="current-password" required minlength="8" maxlength="128" autofocus>
+<input id="pw" type="password" autocomplete="current-password" required minlength="8" maxlength="128"
+autocapitalize="off" autocorrect="off" spellcheck="false" autofocus>
+<label><input id="show" type="checkbox"> 비밀번호 보기</label>
 <button type="submit">로그인</button><div id="msg" role="status"></div></form>
 <script>
 document.getElementById('f').addEventListener('submit', async (e) => {
@@ -298,13 +302,18 @@ document.getElementById('f').addEventListener('submit', async (e) => {
       headers: {'Content-Type': 'application/json'}, body: JSON.stringify({password: document.getElementById('pw').value})});
     const d = await r.json().catch(() => ({}));
     if (r.ok) { location.replace('/'); return; }
-    const why = {401: '비밀번호가 맞지 않습니다.', 403: '이 주소에서는 로그인할 수 없습니다. 주소창의 주소를 확인하세요.',
+    const why = {401: '비밀번호가 맞지 않습니다. 브라우저가 저장해 둔 예전 비밀번호일 수 있으니, 지우고 직접 넣어 보세요.',
+      403: '이 주소에서는 로그인할 수 없습니다. 주소창의 주소를 확인하세요.',
       409: '그사이 원격 접속 설정이 바뀌었습니다. 다시 로그인하세요.', 413: '요청이 너무 크거나 늦게 도착했습니다. 다시 시도하세요.',
       404: '원격 접속이 꺼져 있습니다.'};
-    if (r.status === 429) msg.textContent = '잠시 뒤에 다시 하세요. (' + Math.ceil(d.retry_after || 60) + '초)';
+    if (d.error === 'locked') msg.textContent = '여러 번 틀려서 잠겼습니다. 맞는 비밀번호도 ' + Math.ceil(d.retry_after || 60) +
+      '초 뒤에 받습니다. 비밀번호를 새로 바꾸면 바로 풀립니다.';
+    else if (r.status === 429) msg.textContent = '잠시 뒤에 다시 하세요. (' + Math.ceil(d.retry_after || 60) + '초)';
     else msg.textContent = (why[r.status] || '로그인하지 못했습니다.') + ' [' + r.status + (d.error ? ' ' + d.error : '') + ']';
+    if (r.status === 401) document.getElementById('pw').select();
   } catch (_) { msg.textContent = '기기에 연결하지 못했습니다.'; }
 });
+document.getElementById('show').addEventListener('change', (e) => { document.getElementById('pw').type = e.target.checked ? 'text' : 'password'; });
 </script></body></html>"""
 
 
@@ -350,7 +359,7 @@ async def handle_login(request: web.Request) -> web.Response:
     return _login_result(client, 403, "bad_origin")
   wait = limiter.retry_after(client)
   if wait > 0:
-    return _login_result(client, 429, "locked", retry_after=round(wait))
+    return _login_result(client, 429, "locked", retry_after=math.ceil(wait))
   raw = await _read_limited(request, LOGIN_MAX_BODY)
   if raw is None:
     return _login_result(client, 413, "too_large")
@@ -370,7 +379,7 @@ async def handle_login(request: web.Request) -> web.Response:
     async with rt["login_slot"]:
       wait = limiter.retry_after(client)
       if wait > 0:
-        return _login_result(client, 429, "locked", retry_after=round(wait))
+        return _login_result(client, 429, "locked", retry_after=math.ceil(wait))
       # Generation and password from one consistent read; the session is issued only if that generation is still
       # current, so a password change that lands during the check leaves this login without a session.
       generation, record = await asyncio.to_thread(store.password_snapshot)
@@ -380,6 +389,8 @@ async def handle_login(request: web.Request) -> web.Response:
   finally:
     rt["login_waiters"] -= 1
   if not ok:
+    if store.auth_generation() != generation:  # Compared with a password that has been changed meanwhile.
+      return _login_result(client, 409, "auth_changed")
     limiter.failure(client)
     return _login_result(client, 401, "wrong_password")
   limiter.success(client)
@@ -460,6 +471,7 @@ async def api_remote_password(request: web.Request) -> web.Response:
     await asyncio.to_thread(store.set_password, password)
   except ValueError as exc:
     return _deny(400, str(exc))
+  request.app[LIMITER_KEY].forget()
   return web.json_response({"ok": True, **_status(request)})
 
 
