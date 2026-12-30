@@ -54,8 +54,9 @@ BLIND = 90.                           # m without a look at it until nothing is 
 POSTS = 100.                          # so unlikely is a lane beyond them
 TINGED = .3                           # our own line may well be yellow or blue: from that on nobody is told to go over it
 PALER = -.045                         # U less V: with the low sun a white line is yellow close by, but not from afar
+TINTED = -.075, .06                   # and beyond that it is yellow, or blue: of white ones 1 in 100 looks so, of yellow ones 3 in 4 or more
 DOUBT = 1.5                           # how much may speak against a lane that is seen to begin or to end
-HEARD = 20.                           # m behind one that the paint spoke against, until that has been looked at again
+HEARD = 20.                           # m of paint to see behind one that it spoke against, until that is settled
 CLEARLY = 2.                          # how much likelier a line is of that kind than any other
 
 
@@ -225,6 +226,7 @@ class Sides:
     self.lines[TOP:TOP + 2] = .5 * ours
     self.tint[:TOP] = self.tint[TOP + 2:] = np.nan
     self.told, self.sure, self.edge, self.scores, self.fence = [None, None], [False, False], [None, None], [None, None], [TOP, TOP]
+    self.asks = [0., 0.]
 
   def passed(self, side, n):
     """a lane has begun or ended beside us: there are n now, unless what is beside us now is another matter"""
@@ -243,13 +245,12 @@ class Sides:
 
   def tinged(self, side):
     """our own line there is yellow or blue from afar. That is told at once, line() waits until it is certain"""
-    return bool(abs(self.tint[TOP + side]) > -PALER)
+    return bool(self.tint[TOP + side] < TINTED[0] or self.tint[TOP + side] > TINTED[1])
 
   def goes(self, way):
     """so many m farther, whether there is anything to see or not"""
     for side in (0, 1):
       self.still[side] += way
-      self.asks[side] = max(self.asks[side] - way, 0.)
       if self.still[side] > BLIND:
         self.of(side)[:], self.of(side, self.last)[:], self.of(side, self.cover)[:], self.of(side, self.tint)[:] = 0., 0., .5, np.nan
         self.told[side], self.sure[side], self.edge[side], self.scores[side], self.fence[side], self.still[side] = None, False, None, None, TOP, 0.
@@ -282,7 +283,8 @@ class Sides:
       self.still[side], tint = 0., self.of(side, self.tint)
       for n, (_, streak) in enumerate(chain):
         if streak and streak.kind and streak.hue is not None:
-          tint[n] = streak.hue if np.isnan(tint[n]) else tint[n] + .25 * (streak.hue - tint[n])
+          fast = .25 if TINTED[0] < streak.hue < TINTED[1] else .6      # that it is another one is to be known soon
+          tint[n] = streak.hue if np.isnan(tint[n]) else tint[n] + fast * (streak.hue - tint[n])
       like = np.array([alike(streak) for _, streak in chain])
       self.of(side)[:] += weight * np.maximum(like - like.max(1, keepdims=True), UNLIKE)
       for n, (_, streak) in enumerate(chain):
@@ -306,13 +308,14 @@ class Sides:
       fenced = [sign * d for along, d in posts if 4 < along < 35]
       self.fence[side] = next((n for n, (d, _) in enumerate(chain[:TOP]) if sum(abs(v - d) < .8 for v in fenced) >= 2), TOP)
       if not blind[side]:
+        self.asks[side] = max(self.asks[side] - way, 0.)
         self.count(side, chain, wide, ours[side])
 
   def doubtful(self, side, yellow):
     """whether nobody is to go by the number there. Beyond a yellow line are mostly those who come towards us, and nobody drives through posts.
     yellow: how yellow our line is from close by"""
     n = self.told[side] or 0
-    return bool(self.asks[side] or n and (yellow > TINGED or (self.of(side, self.tint)[:n] < PALER).any() or n > self.fence[side]))
+    return bool(self.asks[side] or n and (yellow > TINGED or (self.of(side, self.tint)[:n] < TINTED[0]).any() or n > self.fence[side]))
 
   def count(self, side, chain, wide, ours):
     lines = self.of(side).copy()

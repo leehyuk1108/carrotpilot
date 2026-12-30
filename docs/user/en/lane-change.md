@@ -119,6 +119,8 @@ It starts without a push on the wheel. Steering the other way or signalling to t
 
 - A car beside: the car's BSM, the radar or the look through the windows (Jetson); one is enough. "차선변경 대기중입니다 / 측면에 차량이 사라지면 차선변경합니다" (waiting for the car beside to go) is shown, the signal stays on, and it goes 2 s after the last sign of it.
 - The line is not dashed, or the Jetson has not seen it. **The car's own camera is not asked.** Of a double line that is dashed on one side and solid on the other, the one on our side counts. The driver's lever and the Carrot Web button still go by the car's camera (`LaneLineCheck`).
+- The line may be a yellow or blue one, or it was not seen for more than 40 m: worn, or hidden by the car in front (since 2026-12-30).
+- The number of lanes is not certain, so that the number of the car's lane is not known, and the side to go to depends on it. With a guide line in sight, or for an exit from the rightmost lane, it goes without that number.
 - Posts (delineators) on that line or in that lane: seen from about 30 m, a row of orange ones along the line from up to 60 m by day.
 
 **Posts that come up during the change**

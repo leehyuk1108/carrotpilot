@@ -1,4 +1,5 @@
 """Hatched ground, and lanes that begin or end at the side: the road is painted here, so it is known what has to be found."""
+import copy
 import math
 from types import SimpleNamespace
 
@@ -6,6 +7,7 @@ import numpy as np
 import pytest
 
 from openpilot.selfdrive.carrot.road_marks import margins
+from openpilot.selfdrive.carrot.road_marks.beside import Streak, TOP
 from openpilot.selfdrive.carrot.road_marks.edges import Edge
 from openpilot.selfdrive.carrot.road_marks.margins import Margin, PLACES, Step
 from openpilot.selfdrive.carrot.road_marks.road import AT as road_at, Road
@@ -241,9 +243,14 @@ def test_the_lanes_are_counted_anew_beside_the_place_where_one_begins(side, n, w
   road.sides.scores[side][n] = -5.                # all the paint speaks against it
   road.sides.passed(side, n)
   assert (road.count, road.index) == was and road.sides.doubtful(side, 0.)     # but nobody is to go by that
-  for doubtful in (True, True, False):            # until the paint there has been looked at again
-    road.sides.goes(8.)
-    assert road.sides.doubtful(side, 0.) == doubtful
+  sides = copy.deepcopy(road.sides)
+  for _ in range(5):                              # until there was enough paint to see again, however far that is
+    sides.goes(8.)
+  assert sides.doubtful(side, 0.) and sides.told[side] is not None
+  chain = [(1.6, Streak(1.6, .6, .4, .95, 0.))] + [(1.6 + 3.2 * k, None) for k in range(1, TOP + 1)]
+  for doubtful in (True, True, True, False):
+    sides.add(6., 3.2, [chain, chain], [(2., .5)] * 2, [], [(9., 0., 0.)] * 2, [])
+    assert (sides.asks[side] > 0) == doubtful
   road.sides.scores[side][n] = -1.
   road.sides.passed(side, n)
   assert road.sides.told == [now[1] - 1, now[0] - now[1]] and road.count == 0      # nobody is sure of it before it is seen
