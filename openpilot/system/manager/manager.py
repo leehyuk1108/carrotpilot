@@ -23,7 +23,7 @@ from openpilot.system.hardware.automatic_shutdown import message_is_fresh, try_a
 from openpilot.system.loggerd.boot_cleanup import clear_recording_locks
 from openpilot.system.wayon_shutdown_notice import notify_automatic_shutdown
 from openpilot.system.manager.camera_config import configure_wide_camera
-from openpilot.selfdrive.monitoring.config import configure_monitoring
+from openpilot.selfdrive.monitoring.config import configure_dongle_monitoring_session, configure_monitoring
 from openpilot.system.manager.helpers import unblock_stdout, write_onroad_params, save_bootlog
 from openpilot.system.manager.process import ensure_running, finish_stops, start_forkserver, wait_forkserver
 from openpilot.system.manager.process_config import managed_processes, rc2_drive, controls_engaged
@@ -151,6 +151,7 @@ def manager_init() -> UpdateStatus:
     dongle_id = reg_res
   else:
     raise Exception(f"Registration failed for device {serial}")
+  configure_dongle_monitoring_session(params)
   os.environ['DONGLE_ID'] = dongle_id  # Needed for swaglog
   os.environ['GIT_ORIGIN'] = build_metadata.openpilot.git_normalized_origin # Needed for swaglog
   os.environ['GIT_BRANCH'] = build_metadata.channel # Needed for swaglog
@@ -221,6 +222,7 @@ def clear_ignition_on_params(params: Params) -> None:
   # it first so an old-session write cannot land after the ignition reset.
   managed_processes["dmonitoringd"].stop(block=True)
   params.clear_all(ParamKeyFlag.CLEAR_ON_IGNITION_ON)
+  configure_dongle_monitoring_session(params)
 
 
 def car_voltage(sm) -> tuple[int, float] | None:
