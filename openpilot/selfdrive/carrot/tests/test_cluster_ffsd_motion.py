@@ -1123,11 +1123,11 @@ def test_our_way_goes_when_the_model_does_not_tell_it_any_more():
 def test_both_sides_of_the_field_go_over_into_the_dark():
   xs = sorted((x, w, one.a, other.a) for x, _y, w, _h, one, other in F.FIELD_SIDES)
   left, right = [v for v in xs if v[0] < R.CENTER_X], [v for v in xs if v[0] > R.CENTER_X]
-  assert left[0][0] == R.LEFT - F.FIELD_EDGE and right[-1][0] + right[-1][1] == R.RIGHT + F.FIELD_EDGE
+  assert left[0][0] == R.SIGHT_LEFT - F.FIELD_EDGE and right[-1][0] + right[-1][1] == R.SIGHT_RIGHT + F.FIELD_EDGE
   for side in (left, right):
     assert all(a[0] + a[1] == b[0] and a[3] == b[2] for a, b in zip(side, side[1:], strict=False))        # no gap and no step
   assert left[0][2] == right[-1][3] == 255 and left[-1][3] == right[0][2] == 0
-  assert 40 <= left[-1][0] + left[-1][1] - R.LEFT <= 60
+  assert left[-1][0] + left[-1][1] - R.SIGHT_LEFT == F.FIELD_FADE >= 150
 
 
 def changing(to, told="model", back=False, seconds=4.0, speed=15.0, cars=None, **says):

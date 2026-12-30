@@ -119,6 +119,20 @@ def test_it_turns_a_little_to_where_we_go():
   assert view.pose(BASE, F.OVER, (0.5, 0.6)).pitch == pytest.approx(max(0.5, min(0.6, BASE.pitch)), abs=0.06)
 
 
+def test_a_turn_signal_that_flashes_does_not_rock_it():
+  yaws = {}
+  for told in ("on", "flashes"):
+    view, yaws[told] = C.AutoView(), []
+    for k in range(400):
+      view.update(100.0 + k * 0.05, 50.0, bend=-0.2, signal=int(told == "on" or k * 0.05 % 0.8 < 0.4))
+      yaws[told].append(view.pose(BASE, F.OVER).yaw)
+  assert yaws["on"] == yaws["flashes"] and np.diff(yaws["on"]).min() >= 0.0 and yaws["on"][-1] > math.radians(0.9 * C.YAW_DEG)
+  for k in range(400, 800):                                            # off: back to where our way goes, and there it stays
+    view.update(100.0 + k * 0.05, 50.0, bend=-0.2)
+    yaws["on"].append(view.pose(BASE, F.OVER).yaw)
+  assert yaws["on"][-1] == pytest.approx(math.radians(-0.2 * C.YAW_DEG), abs=2e-3)
+
+
 def arc(radius):
   """A way that bends to the right with that radius, to the left with a negative one."""
   return lambda s: (radius * math.sin(s / radius), radius * (1.0 - math.cos(s / radius)))
@@ -443,7 +457,7 @@ def test_the_roads_end_is_a_thin_line_with_little_beside_it():
 NAV = HudRouteGuidance(130, 2, "국제대로", 38900, 2820, "navdy", turn_type=13)
 SONG = PhoneMediaInfo(title="아주 길어서 흘러가는 노래 제목 하나", artist="가수", is_playing=False, position_ms=61000, duration_ms=213000,
                       received_at_ms=1)
-SIDES = slice(0, int(R.LEFT - F.FIELD_EDGE)), slice(int(R.RIGHT + F.FIELD_EDGE), 1920)
+SIDES = slice(0, int(R.SIGHT_LEFT - F.FIELD_EDGE)), slice(int(R.SIGHT_RIGHT + F.FIELD_EDGE), 1920)
 
 
 @RENDER
@@ -578,7 +592,9 @@ def test_the_ground_is_as_dark_as_beside_the_road_and_the_lamps_shine_only_when_
 def test_our_lamps_light_up_as_they_are_and_nothing_glows_around_them(car, screen):  # noqa: F811
   renderer, draw = screen()
   renderer.set_ffsd_mode(True)
-  shown = lambda lamps, brake: draw(road(speed_kph=50.0, model_path=(), ego_model=car, exterior_lamps=lamps, brake_lights=brake), 20).astype(int)     # noqa: E731
+  near = slice(700, 1220)                         # further to the side there are the next lanes' dashes, which go by
+  shown = lambda lamps, brake: draw(road(speed_kph=50.0, model_path=(), ego_model=car, exterior_lamps=lamps,  # noqa: E731
+                                         brake_lights=brake), 20)[:, near].astype(int)
   dark, tail, stop = shown(0, False), shown(1, False), shown(1, True)
   red = lambda picture: np.argwhere((picture[..., 0] - dark[..., 0]) > 60)     # noqa: E731
   driving, braking = red(tail), red(stop)
@@ -676,9 +692,10 @@ def test_nothing_on_the_road_is_cut_off_at_the_sides_of_the_field(screen):  # no
   renderer.set_ffsd_mode(True)
   state = road(speed_kph=54.0, display_speed_kph=54.0, route_guidance=NAV)
   draw(lambda now: replace(state), 30)
-  cars = [Seen(i, 0.0, y, 0.0, 1.0, (("car", 1.0),), 1.0, 0.0, False, 0.0) for i, y in enumerate((5.6, -5.6))]
+  cars = [Seen(i, 0.0, y, 0.0, 1.0, (("car", 1.0),), 1.0, 0.0, False, 0.0) for i, y in enumerate((7.4, -7.4))]
   renderer._ffsd_held.traffic.update = lambda *_words: cars
   picture = draw(lambda now: replace(state), 2)
   bright = np.abs(picture[90:400] - np.array(L3.BG[:3])).max(axis=(0, 2))
-  for edge, inwards in ((int(R.LEFT), 1), (int(R.RIGHT) - 1, -1)):
-    assert bright[edge] <= 2 and bright[edge + 8 * inwards] <= 20 and bright[edge + 70 * inwards] > 100
+  for edge, inwards in ((int(R.SIGHT_LEFT), 1), (int(R.SIGHT_RIGHT) - 1, -1)):
+    assert bright[edge] <= 2 and bright[edge + 20 * inwards] <= 20 and bright[edge + 150 * inwards:edge + 220 * inwards:inwards].max() > 100
+    assert R.SIGHT_LEFT > L3.LEFT_X + L3.LEFT_W + 10.0 and R.SIGHT_RIGHT < L3.TURN_X - 10.0        # and it leaves alone what is beside it

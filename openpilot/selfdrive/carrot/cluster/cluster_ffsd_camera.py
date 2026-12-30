@@ -27,6 +27,7 @@ WIDTH_ZOOM = ((3.5, 0.90), (7.0, 0.95), (10.5, 1.0), (14.0, 1.07), (17.5, 1.14))
 ZOOM_MIN, ZOOM_MAX = 0.8, 1.27        # our car is no less than 90 px wide
 SPEED_PITCH_DEG = ((30.0, 3.0), (55.0, 0.0), (110.0, -4.0))
 YAW_DEG = 4.0                       # to where the road or the turn signal goes; our rear bumper stays where it is
+SIGNAL_HOLD_S = 1.2                 # a turn signal still counts for this long: some cars tell of each flash of it
 # into a bend that we drive it turns further, and so stands on the outside of it: as Reality View does
 BEND_LOOK_S, BEND_LOOK_M = 1.6, (6.0, 14.0)      # along our way, so far ahead
 BEND_GAIN, BEND_FREE_DEG, BEND_MOST_DEG = 1.7, 4.0, 40.0
@@ -152,16 +153,18 @@ class AutoView:
     self.width, self.new_width, self.new_for = ROAD_WIDTH_M, None, 0.0
     self.wide_known = False
     self.slow: list[float] | None = None      # ln, ln of the width alone, pitch, yaw
+    self.signal, self.signal_at = 0, -math.inf
     self.further: float | None = None
     self.bend = BendTurn()
     self.room = Room()
     self.back: Spring | None = None           # how far it is to right above our car
 
   def update(self, now: float, kph: float | None, width_m: float | None = None, bend: float = 0.0, see_ln: float = -math.inf, turn: float = 0.0,
-             back: bool = False, room=None) -> None:
+             back: bool = False, room=None, signal: int = 0) -> None:
     """kph: None while the car does not tell it; width_m: of our side of the road or of all that is known, None: not known;
-    bend: -1 the road or we go left .. 1 right; see_ln: Pose.ln from above that a junction ahead asks for; turn: bend_turn;
-    back: the car is in R; room(): how much of the Room those need who come before us, asked when all else is known."""
+    bend: -1 our way goes left .. 1 right; signal: -1 or 1, the turn signal, which comes before that; see_ln: Pose.ln from above that a
+    junction ahead asks for; turn: bend_turn; back: the car is in R; room(): how much of the Room those need who come before us, asked when
+    all else is known."""
     dt = 0.0 if self.last is None else now - self.last
     self.last = now
     if not 0.0 <= dt <= RESET_S:                # it was not on the screen: afresh
@@ -175,8 +178,12 @@ class AutoView:
     if known is not None:
       self._choose(known, dt)
     self._widen(width_m, dt)
+    if signal:
+      self.signal, self.signal_at = signal, now
+    elif now - self.signal_at > SIGNAL_HOLD_S:
+      self.signal = 0
     if known is not None:
-      to = self._aims(known, bend)
+      to = self._aims(known, self.signal or bend)
       if self.slow is None:
         self.slow = to
       k = 1.0 - math.exp(-dt / SLOW_S)

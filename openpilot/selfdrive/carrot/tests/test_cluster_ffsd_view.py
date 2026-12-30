@@ -19,12 +19,12 @@ import cluster_lanes as N
 import cluster_layout3 as L3
 import cluster_reverse as RV
 import cluster_road as R
-from cluster_models import DetectedVehicle, HudRouteGuidance, HudTrafficSignal
+from cluster_models import CameraObject, DetectedVehicle, HudRouteGuidance, HudTrafficSignal
 from test_cluster_layout3 import renderer_class  # noqa: F401  (the fixture)
-from test_cluster_road import RENDER, crossing, screen  # noqa: F401
+from test_cluster_road import RENDER, crossing, road, screen  # noqa: F401
 
-FIELD = slice(round(R.LEFT) + 2, round(R.RIGHT) - 2)
-SPEED = slice(0, round(R.LEFT) - 60)                       # what is to the left of the road
+FIELD = slice(round(R.SIGHT_LEFT) + 2, round(R.SIGHT_RIGHT) - 2)
+SPEED = slice(0, round(R.SIGHT_LEFT) - 60)                       # what is to the left of the road
 
 
 # --- the light, when and where ---------------------------------------------------------------------------------------
@@ -91,7 +91,7 @@ def test_beside_the_lanes_it_covers_nothing():
   half = L3.SIGNAL_W * 0.5
   assert S.ASIDE_X - half > S.CENTER_X + L3.ARROW_DX_TURN + 28.0            # the turn signal's arrow there
   assert S.ASIDE_X + half < L3.TURN_X - 10.0 and S.BOTTOM < 90.0      # the turn, and what is below: the window on that side
-  assert S.CENTER_X - half > R.LEFT + 200.0                                # the speed and its badges are to the left of the road
+  assert S.CENTER_X - half > R.SIGHT_LEFT + 200.0                                # the speed and its badges are to the left of the road
 
 
 # --- the room for who comes before us --------------------------------------------------------------------------------
@@ -257,6 +257,24 @@ def test_in_r_our_car_is_where_layout_3_has_it(screen):  # noqa: F811
   draw(gear("R"), 80)
   x, y = eyes[-1].project(np.array([R.REAR_M, R.REAR_M + R.EGO_LENGTH_M]), np.zeros(2)).T
   assert x == pytest.approx([RV.CAR_CX] * 2, abs=1.0) and y[0] == pytest.approx(RV.BUMPER_Y, abs=2.0) and 180.0 < y[0] - y[1] < 260.0
+
+
+@RENDER
+def test_in_r_there_is_nothing_of_the_road_and_who_is_on_it(screen):  # noqa: F811
+  cars = tuple(CameraObject(i, x, y, 1.9, "car") for i, (x, y) in enumerate(((5.0, 0.0), (6.0, -3.4), (3.0, 3.4))))
+  still = {"gear_text": "R", "speed_kph": 0.0, "display_speed_kph": 0.0}
+  pictures = {}
+  for name, state in {"bare": lambda now: road(**still), "full": lambda now: crossing(now, camera_objects=cars, **still)}.items():
+    renderer, draw = screen()
+    renderer.set_ffsd_mode(True)
+    before = draw(lambda now, state=state: replace(state(now), gear_text="D"), 240)
+    pictures[name] = before, draw(state, 80)
+    if name == "full":
+      assert len(renderer._ffsd_held.cars) == len(cars)
+      again = draw(lambda now, state=state: replace(state(now), gear_text="D"), 240)
+  assert np.abs(pictures["full"][0] - pictures["bare"][0])[:, FIELD].mean() > 1.0
+  assert np.array_equal(pictures["full"][1][:, FIELD], pictures["bare"][1][:, FIELD])
+  assert np.abs(again - pictures["full"][0])[:, FIELD].mean() < 0.3
 
 
 def red(seconds=30, lamp="red"):

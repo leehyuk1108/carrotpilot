@@ -192,7 +192,8 @@ GRID, GRID_FADE = PANEL.grid, PANEL.grid_fade
 # --- the camera that moves ---------------------------------------------------------------------------------------------
 PANEL_H = 480.0
 SIGHT_FOCAL = 620.0
-SIGHT_SIDE_FADE = 60.0         # more of the lanes beside us than in mode 3
+SIGHT_LEFT, SIGHT_RIGHT = 470.0, 1450.0        # as wide as there is room between the speed and the next turn
+SIGHT_SIDE_FADE = 130.0        # and lines go out slowly there: nothing is to look cut off
 EGO_LENGTH_M = 5.23 * FFSD.ego_scale
 EGO_MIDDLE_M = REAR_M + EGO_LENGTH_M * 0.5       # our car's, from the camera in it
 BUMPER_SCALE = 77.7                              # pixels a metre has at our rear bumper from behind, twice as many as in mode 3
@@ -237,7 +238,7 @@ def spare(pose: Pose, bumper: float, corners: np.ndarray, top: float, side: floa
   seen = (corners - eye) @ np.array((axis, across, rise)).T
   k = SIGHT_FOCAL / np.maximum(seen[:, 0], 1.0)
   x, y = CENTER_X + k * seen[:, 1], row - k * seen[:, 2]
-  return float(min(x.min() - LEFT - side, RIGHT - side - x.max(), y.min() - top))
+  return float(min(x.min() - SIGHT_LEFT - side, SIGHT_RIGHT - side - x.max(), y.min() - top))
 
 
 def upright(pose: Pose, over: Pose, t: float) -> Pose:
@@ -251,7 +252,7 @@ class Sight(Eye):
   the more it turns to it. That is our rear bumper, which is always on the same row, bumper."""
   moves = True
   look = FFSD
-  focal, side = SIGHT_FOCAL, SIGHT_SIDE_FADE
+  focal, left, right, side = SIGHT_FOCAL, SIGHT_LEFT, SIGHT_RIGHT, SIGHT_SIDE_FADE
 
   def __init__(self, pose: Pose, bumper: float) -> None:
     self.eye, self.axis, self.rise, self.across, self.row = stand(pose, bumper)
