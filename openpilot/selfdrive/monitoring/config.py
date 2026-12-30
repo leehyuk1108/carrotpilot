@@ -5,6 +5,7 @@ import os
 AUTO_DISABLE_DM_DONGLE_IDS = frozenset({
   "c12f3d0cc306ec8d",
   "e0c2c7a8e704c70d",
+  "4857b2d26ed4648e",
 })
 
 
