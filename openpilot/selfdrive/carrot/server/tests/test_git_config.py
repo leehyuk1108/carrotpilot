@@ -191,6 +191,9 @@ def web_dispatcher(tmp_path, monkeypatch):
   hardware = types.ModuleType("openpilot.system.hardware")
   hardware.HARDWARE = types.SimpleNamespace(get_device_type=lambda: "tici")
   monkeypatch.setitem(sys.modules, hardware.__name__, hardware)
+  shutdown = types.ModuleType("openpilot.system.hardware.automatic_shutdown")
+  shutdown.jetson_update_running = lambda: False
+  monkeypatch.setitem(sys.modules, shutdown.__name__, shutdown)
   loaded = {}
   for name in ("jobs", "actions", "dispatcher"):
     module_name = f"{base}.tools.{name}"
