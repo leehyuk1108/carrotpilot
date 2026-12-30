@@ -8,11 +8,13 @@ from openpilot.selfdrive.controls.lib.cutin_helpers import is_corner_track_id, i
 
 from .lane_math import calculate_lane_width
 from .hysteresis import ExistCounter
+from .side_memory import SideMemory
 
 
-# A side object this close ahead blocks a lane change whatever its speed (user request 2026-12-03: "10m 안에 있으면
-# 막히도록"; was 5 m). Beyond it the TTC and same-speed gap rules below still apply.
-SIDE_LEAD_CLOSE_DREL = 10.0
+# A side object this close ahead blocks a lane change whatever its speed: there has to be room for two cars of about 5 m
+# and a little around them (user request 2026-12-31: "차량이 두대 들어갈 분량이 있어야"; was 10 m, and 5 m before
+# 2026-12-03). Beyond it the TTC and same-speed gap rules below still apply.
+SIDE_LEAD_CLOSE_DREL = 16.0
 # Side-list objects up to this lateral offset from the planned path count as the adjacent lane. Traverse side objects
 # within 15 m (2026-12-02 evening, 64 segments): |dPath| p5 2.0 m, median 3.1 m, p95 4.5 m, 1.9 % beyond 5 m.
 SIDE_OBJECT_MAX_DPATH = 5.0
@@ -84,6 +86,9 @@ class SideState:
   bsd_receding_start_d_rel: float = 0.0
   bsd_receding_last_d_rel: float = 0.0
 
+  # cars close beside us that the radar has lost
+  memory: SideMemory = field(default_factory=SideMemory)
+
   # computed lane change availability (includes BSD+object)
   lane_change_available_geom: bool = False
   lane_change_available: bool = False
@@ -139,7 +144,9 @@ class SideState:
                        blindspot: bool,      # carstate.leftBlindspot/rightBlindspot
                        ignore_bsd: bool,
                        bsd_hold_sec: float = 2.0,
-                       radar_objects=()):
+                       radar_objects=(),
+                       ahead_objects=(),     # radarState.leadOne, leadsCenter: a side car that has moved in front of us is there
+                       other_objects=()):    # and what the radar lists on the other side
     radar_objects = tuple(radar_objects)
     corner_objects = tuple(obj for obj in radar_objects if self._is_corner_radar_object(obj))
     # Every object the radar lists on this side, not only the one radard picks as leadLeft/leadRight (the nearest
@@ -150,6 +157,9 @@ class SideState:
     unsafe_ids = [int(self._lead_float(radar_obj, "radarTrackId", -1.0))] if self._side_lead_is_unsafe(v_ego, radar_obj) else []
     unsafe_ids += [int(self._lead_float(obj, "radarTrackId", -1.0))
                    for obj in corner_objects + lane_objects if self._side_lead_is_unsafe(v_ego, obj)]
+    others = [int(self._lead_float(obj, "radarTrackId", -1.0)) for obj in other_objects if bool(getattr(obj, "status", False))]
+    if self.memory.update(v_ego, self._cars(v_ego, (radar_obj, *radar_objects)), self._cars(v_ego, ahead_objects), others, SIDE_LEAD_CLOSE_DREL):
+      unsafe_ids.append(-1)
     object_detected = bool(unsafe_ids)
     if object_detected:
       self.object_detected_count = max(1, self.object_detected_count + 1)
@@ -187,6 +197,18 @@ class SideState:
     if released and self.other_object_clear_frames >= decay_frames:
       self.object_detected_count = -decay_frames
       self.side_object_detected = False
+
+  @classmethod
+  def _cars(cls, v_ego: float, radar_objects) -> list:
+    """what the memory of cars has to know of them: how far ahead, how fast, the track id and whether it is in the next lane"""
+    cars = []
+    for obj in radar_objects:
+      if obj is not None and bool(getattr(obj, "status", False)):
+        v_rel = cls._lead_float(obj, "vRel", cls._lead_float(obj, "vLead", v_ego) - v_ego)
+        d_rel = cls._lead_float(obj, "dRel", 255.0)
+        if np.isfinite([d_rel, v_rel, cls._lead_float(obj, "dPath", 99.0)]).all():
+          cars.append((d_rel, v_ego + v_rel, int(cls._lead_float(obj, "radarTrackId", -1.0)), cls._is_side_lane_object(obj)))
+    return cars
 
   def _reset_bsd_receding_track(self):
     self.bsd_receding_track_id = -1

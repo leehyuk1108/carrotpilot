@@ -168,11 +168,11 @@ Find this under **Driving → Lane Change & Auto Turn → Lane Change**. It defa
 
 Cars the front radar sees in the next lane also block a lane change toward them. Every radar object on that side counts (1.8–5 m sideways from the planned path), not only the nearest one. The change does not start toward a side with:
 
-- a car within 10 m ahead, whatever its speed;
+- a car within 16 m ahead, whatever its speed: there is no room for two cars (about 5 m each, and a little around them) between it and yours (since 2026-12-31; 10 m before);
 - a car you are closing on fast: a gap under the minimum gap (below) 1.5 s from now, or, while it is near (within the larger of speed × 1.2 s and the minimum gap + 6 m), reached within 2–3.5 s (depending on speed);
 - a car at about your speed with a gap under the minimum gap of 6–12 m (speed × 0.3 s, at least 6 m and at most 12 m).
 
-The block releases about 0.25 s after the car leaves these limits. The front radar starts about 4 m ahead of the front bumper, so right beside and behind you only the vehicle BSM (`LaneChangeBsd` above) applies. This is the same rule that turns the Navdy lane-change icon orange (from 30 km/h). `LaneChangeBsd` does not change it. With `LaneChangeNeedTorque` at 1 or more, steering torque toward that side still starts the change regardless of this radar block, as before.
+The block releases about 0.25 s after the car leaves these limits. The front radar loses a car in the next lane once it is 4–8 m ahead, and the vehicle BSM sees it only when it has fallen farther back. So when the radar loses a car that was within 16 m, the car is taken to go on at its speed and keeps blocking until its rear bumper is 8 m behind your front bumper (10 s at most). Each of several cars is remembered on its own. When a car is seen in your lane or one lane farther away for more than 0.25 s, no later than 0.5 s after it was lost, its block ends. What has never moved, such as posts and parked cars, is not remembered. Farther back only the vehicle BSM (`LaneChangeBsd` above) applies. This is the same rule that turns the Navdy lane-change icon orange (from 30 km/h). `LaneChangeBsd` does not change it. With `LaneChangeNeedTorque` at 1 or more, steering torque toward that side still starts the change regardless of this radar block, as before.
 
 ### `LaneChangeFastCarWarn` — fast car behind: warning sensitivity
 

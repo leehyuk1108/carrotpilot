@@ -430,10 +430,13 @@ class DesireHelper:
 
     # obstacles
     v_ego = carstate.vEgo
+    ahead = (radarState.leadOne, *radarState.leadsCenter)
     self.left.update_obstacles(v_ego, radarState.leadLeft, carstate.leftBlindspot, ignore_bsd,
-                               bsd_hold_sec=2.0, radar_objects=radarState.leadsLeft)
+                               bsd_hold_sec=2.0, radar_objects=radarState.leadsLeft, ahead_objects=ahead,
+                               other_objects=radarState.leadsRight)
     self.right.update_obstacles(v_ego, radarState.leadRight, carstate.rightBlindspot, ignore_bsd,
-                                bsd_hold_sec=2.0, radar_objects=radarState.leadsRight)
+                                bsd_hold_sec=2.0, radar_objects=radarState.leadsRight, ahead_objects=ahead,
+                                other_objects=radarState.leadsLeft)
 
     # compute available (include BSD+object)
     if stock_codes is not None:

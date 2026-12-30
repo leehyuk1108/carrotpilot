@@ -25,7 +25,8 @@ def scenario(monkeypatch):
   )
   model = NS(laneLines=[None] * 4, laneLineProbs=[0.9] * 4, roadEdges=[None] * 2)
   nav = NS(atcType="", carrotCmdIndex=0, carrotCmd="", carrotArg="")
-  radar = NS(leadLeft=NS(status=False), leadRight=NS(status=False), leadsLeft=[], leadsRight=[])
+  radar = NS(leadLeft=NS(status=False), leadRight=NS(status=False), leadsLeft=[], leadsRight=[], leadsCenter=[],
+             leadOne=NS(status=False))
   geometry = NS(available=True)
 
   def update_geometry(side, *_args, **_kwargs):
