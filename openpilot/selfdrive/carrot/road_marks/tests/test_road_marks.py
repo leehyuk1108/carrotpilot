@@ -19,12 +19,20 @@ sys.path[:0] = [str(ROOT / part) for part in ('tools/jetlink', 'openpilot/selfdr
 import hud_marks  # noqa: E402
 from cluster_ar import FOCAL, Picture  # noqa: E402
 from openpilot.selfdrive.carrot.road_marks import marks  # noqa: E402
+from openpilot.selfdrive.carrot.road_marks.beside import Sides  # noqa: E402
 from openpilot.selfdrive.carrot.road_marks.pace import Pace  # noqa: E402
 
 HERE = Path(marks.__file__).parent
 PREBUILT = HERE / 'road_marks_aarch64.so'
 ANGLES, HEIGHT, LANE, SPEED = (0., .067, .01), 1.27, 3.4, 9.
 WHITE, YELLOW = (190, 128, 128), (150, 88, 146)
+
+
+def alone():
+  """a road of one lane"""
+  sides = Sides()
+  sides.told, sides.sure = [0, 0], [True, True]
+  return sides
 
 
 @pytest.fixture(scope='session')
@@ -225,7 +233,7 @@ def test_a_road_that_no_line_was_sure_of_yet_can_be_forgotten(core):
   road = hud_marks.Finder(core).marks.road
   road.beyond()
   road.forget(1)
-  assert road.count == 0 and not road.shown
+  assert road.count == 0 and road.sides.told == [None, None]
 
 
 def test_while_we_stand_a_line_remains_what_it_was(core):
@@ -265,7 +273,8 @@ def test_what_is_painted_is_found_in_its_place(driven):
 
 def test_a_lane_that_begins_beside_hatched_ground(core):
   hatched, pocket = (34., 64.), (66., 84.)
-  said = drive(Road(min(FOCAL), crosswalk=900., arrow=900., hatched=hatched, pocket=pocket), hud_marks.Finder(core), 200)
+  finder = hud_marks.Finder(core)
+  said = drive(Road(min(FOCAL), crosswalk=900., arrow=900., hatched=hatched, pocket=pocket), finder, 200)
   ground, bends = [], []
   for way, answer in said:
     ground += [np.array(mark['xy']).reshape(-1, 2) + (way, 0) for mark in answer['marks'] if mark['kind'] == 'hatch' and mark['alpha'] > .9]
@@ -279,7 +288,7 @@ def test_a_lane_that_begins_beside_hatched_ground(core):
   assert np.median(bends[:, 0] + (bends[:, 2] + bends[:, 3]) / 2) == pytest.approx(np.mean(pocket), abs=5)
   assert np.median(bends[:, 4]) == pytest.approx(LANE, abs=.3) and np.median(bends[:, 5]) == pytest.approx(0, abs=.1)
   way, last = said[-1]
-  assert (last['laneIndex'], last['laneCount']) == (2, 3)
+  assert finder.marks.road.sides.told == [1, 1]
   lines = {line['place']: line for line in last['lines'] if line['alpha'] > .5}
   assert (lines[0]['style'], lines[0]['color']) == ('dashed', 'white') and lines[-1]['color'] == 'yellow'
 
@@ -341,7 +350,7 @@ def test_a_line_stays_for_a_moment_without_a_sign_of_it(moved):
   from openpilot.selfdrive.carrot.road_marks.tidy import ALONG, KEEP, Tidy
   tidy, x = Tidy(), np.linspace(0, 100, 33)
   lines = [np.full(33, v) for v in (5.1, 1.7, -1.7, -5.1)]
-  road = SimpleNamespace(shown={}, count=0, index=0, found=())
+  road = SimpleNamespace(sides=Sides(), count=0, index=0, found=())
   this = SimpleNamespace(lines=[None] * 4, lane=lambda line: None, pose=np.zeros(3), road=road, time=0., plan=None, signal=0,
                          ahead=lambda p: np.asarray(p, float),
                          posts=SimpleNamespace(posts=[]))
@@ -665,7 +674,7 @@ class Straight:
   def __init__(self):
     from openpilot.selfdrive.carrot.road_marks.tidy import Tidy
     self.tidy, self.x, self.time, self.pose, self.light, self.things = Tidy(), np.linspace(0, 100, 33), 0., np.zeros(3), 100., []
-    self.road, self.posts, self.plan, self.signal = SimpleNamespace(shown={}, count=0, index=0, found=()), SimpleNamespace(posts=[]), None, 0
+    self.road, self.posts, self.plan, self.signal = SimpleNamespace(sides=Sides(), count=0, index=0, found=()), SimpleNamespace(posts=[]), None, 0
 
   def ahead(self, p):
     return np.asarray(p, float) - self.pose[:2]
@@ -713,7 +722,7 @@ def test_dashes_nobody_is_sure_of_are_drawn_all_the_same(core):
 
 def test_standing_an_edge_that_was_seen_is_not_guessed_anew(core):
   road = Straight()
-  road.road = SimpleNamespace(shown={}, count=1, index=1, found=())
+  road.road = SimpleNamespace(sides=alone(), count=1, index=1, found=())
   before = road.go(6., [.9] * 4, LOOKS, edge=3.8, doubt=.3)
   after = road.go(20., [.9] * 4, LOOKS, edge=3.8, doubt=2.)
   assert before['leftEdge'][4] == pytest.approx(3.8, abs=.1) == pytest.approx(after['leftEdge'][4], abs=.1)
@@ -775,19 +784,6 @@ def test_a_slanted_crosswalk_that_is_not_seen_while_the_car_stands_stays(core, b
   assert road.tidy.rows == [row] and not row.lost
 
 
-def test_the_number_of_lanes_is_forgotten_without_one_side(core):
-  from openpilot.selfdrive.carrot.road_marks.road import Road as Lanes
-  lanes, x = Lanes(core), np.linspace(0, 100, 33)
-  lanes.here, lanes.ahead, lanes.shape, lanes.white, lanes.light = [5.1, 1.7, -1.7, -5.1], x, np.zeros(33), True, 90.
-  own = [(.9, False, True)] * 4
-  for probs, seconds in (([.1, .95, .95, .1], 5), ([.1, .95, 0., .1], 15)):
-    counts = []
-    for _ in range(seconds * 2):
-      lanes.count_lanes(x, probs, [2.4, -2.4], [.3 if probs[2] else 2.] * 2, own, [], 100., 5., 0.)
-      counts.append(lanes.count)
-    assert (counts[-1] == 1) == bool(probs[2]) and (probs[2] or counts[5] == 1)
-
-
 def test_an_arrow_and_a_crosswalk_have_different_names(core):
   from openpilot.selfdrive.carrot.road_marks.tidy import Row, Tidy
   tidy = Tidy()
@@ -804,7 +800,7 @@ def test_a_crosswalk_does_not_go_with_the_lines(row):
   """Nobody sees a line any more where the crosswalk begins."""
   from openpilot.selfdrive.carrot.road_marks.tidy import Row, Tidy
   tidy, x = Tidy(), np.linspace(0, 100, 33)
-  this = SimpleNamespace(lines=[None] * 4, lane=lambda line: None, pose=np.zeros(3), road=SimpleNamespace(shown={}, count=0, index=0, found=()), time=0.,
+  this = SimpleNamespace(lines=[None] * 4, lane=lambda line: None, pose=np.zeros(3), road=SimpleNamespace(sides=Sides(), count=0, index=0, found=()), time=0.,
                          ahead=lambda p: np.asarray(p, float), posts=SimpleNamespace(posts=[]), plan=None, signal=0)
   for n in range(300):
     this.time = n * .1
@@ -846,7 +842,7 @@ def test_a_crosswalk_that_is_still_seen_stays_however_long_the_lines_are_gone(co
 
 def test_an_edge_that_was_measured_a_little_is_not_guessed_anew(core):
   road = Straight()
-  road.road = SimpleNamespace(shown={}, count=1, index=1, found=())
+  road.road = SimpleNamespace(sides=alone(), count=1, index=1, found=())
   before = road.go(1., [.9] * 4, LOOKS, edge=3.8, doubt=.7)
   after = road.go(20., [.9] * 4, LOOKS, edge=3.8, doubt=2.)
   assert before['leftEdge'][4] == pytest.approx(3.8, abs=.1) and after['leftEdge'][4] == pytest.approx(3.8, abs=.2)      # not 2.15

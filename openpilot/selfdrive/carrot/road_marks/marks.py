@@ -104,7 +104,8 @@ class RoadMarks:
     self.time, self.speed, self.turn = None, 0., 0.
     self.changes = 0                              # to which side the model says that we change lanes: 1 left, -1 right
     self.plan, self.signal = None, 0             # since when and where the model is going to go, in the world; what the driver signals: 1 left, -1 right
-    self.scale, self.way, self.looked, self.gone = .95, 0., 0., 0.
+    self.traffic = []                             # x, y (left positive) and m/s along the road of others who drive
+    self.scale, self.way, self.gone = .95, 0., 0.
     self.gray = [np.array([-.03, -.015])] * 12      # what color the road had lately
     self.turned = 0                                 # which of the yellow lines was looked at last
     self.pale = 0.                                  # and white paint, against the road: below 0 where the sky alone lights it
@@ -209,8 +210,8 @@ class RoadMarks:
     at = picture.ctypes.data
     self.lib.rm_see(self.core, at, at + uv_offset, self.pose.astype(np.float32), side, cars, len(cars), usual, now)
     self.light, self.usual = float(now[0]), usual
-    way, turn = self.way, self.pose[2] - self.looked           # back, when it is less than nothing
-    self.looked = self.pose[2]
+    self.shot = picture, uv_offset, cars
+    way = self.way                                # back, when it is less than nothing
     if .5 < way < 6 and now[4] > 250 and self.light > 30:      # the picture's metre is not quite that of the wheels: the camera's height is a guess
       self.scale = min(max(self.scale + .03 * float(np.clip(now[3] / now[4] / way, -.2, .2)), .88), 1.03)
     self.way = 0.
@@ -233,12 +234,11 @@ class RoadMarks:
     self.lanes(x, lines, probs, picture, uv_offset)
     self.posts.see(picture, uv_offset, self.stride, self.uv_stride, self, x, lines, probs, edges, stds, cars)
     self.colors.see(self, picture, uv_offset, x, lines, probs, cars)
-    own = [(line.full, line.close > 3 and line.color[0] > .5, line.close < 4 or line.tint > .08) for line in self.lines]
-    standing = [tuple(self.ahead(b.p)) for b in self.posts.posts if b.alpha > 0]
     moved = min(abs(way), 10.)
     going = self.tidy.going(self, road.AHEAD)
-    self.road.see(picture, uv_offset, self.stride, self.uv_stride, self.view, self.limits, x, lines, probs, edges, stds, self.light, usual[0], own,
-                  standing, moved, turn, going, self.colors.bands)
+    self.road.sides.goes(moved)
+    self.road.see(picture, uv_offset, self.stride, self.uv_stride, self.view, self.limits, x, lines, probs, self.light, usual[0], going,
+                  self.colors.bands)
     for line, here, prob in zip(self.lines, self.road.here, probs, strict=True) if self.road.found else ():
       for d, _, yellow in self.road.found:            # beside a pale curb the comb sees the color better
         if yellow and prob > .4 and line.tint > (.08 if self.gone - self.lamps > LAMPS_END[0] else .36) and abs(d - here) < .3:
@@ -259,6 +259,24 @@ class RoadMarks:
       self.stop_lines(x, lines, probs)
     self.tidy.look(self)
     return True
+
+  def spots(self, p):
+    """where in the picture places on the road are, and whether they are to be seen there"""
+    x, y = p[..., 0], p[..., 1]
+    u, v, w = (self.view[i, 0] * x + self.view[i, 1] * y + self.view[i, 3] for i in range(3))
+    ok, w = w > .5, np.maximum(w, .5)
+    u, v = u / w, v / w
+    ok &= (u > 2) & (u < self.limits[0] - 3) & (v > 2) & (v < self.limits[1] - 1)
+    for ahead, aside in self.shot[2]:             # there is a car in front of it
+      if ahead > 1:
+        ok &= (x < ahead - 1.2) | (np.abs(y - aside * x / ahead) > 1.4 * x / ahead)
+    return np.where(ok, u, 2.).astype(int), np.where(ok, v, 2.).astype(int), ok
+
+  def colors_at(self, u, v):
+    """brightness, U and V"""
+    picture, uv_offset, _ = self.shot
+    at = uv_offset + v // 2 * self.uv_stride + u // 2 * 2
+    return tuple(picture[k].astype(float) for k in (v * self.stride + u, at, at + 1))
 
   def read(self, p):
     p = np.ascontiguousarray(p.reshape(-1, 2), np.float32)

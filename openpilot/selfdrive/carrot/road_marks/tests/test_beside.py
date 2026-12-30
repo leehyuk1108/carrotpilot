@@ -1,0 +1,134 @@
+"""How many lanes there are beside ours, by what is painted there, by the edge of the road, by posts and by those who drive there."""
+import numpy as np
+import pytest
+
+from openpilot.selfdrive.carrot.road_marks.beside import OUT, PLACES, SIDES, TOP, Sides, Streak, outwards, streaks
+
+LANE = 3.2
+OURS = [(9., 0., 0.)] * 2
+
+
+def streak(d, kind, hue=0.):
+  """as such a line looks when it is fresh"""
+  s = Streak(d, .6, .4 if kind != 'none' else 0., .95 if kind == 'solid' else .5, 0.)
+  s.hue, s.bright = hue, 1.6
+  return s
+
+
+LINES = {'dashed': ('dashed', 0.), 'solid': ('solid', 0.), 'yellow': ('solid', -.2), 'blue': ('solid', .12), 'unlit': ('solid', None)}
+
+
+def look(sides, left, right, edges=None, posts=(), drive=(), ours=OURS, looks=12, way=3.):
+  """left, right: the lines from our own one outwards"""
+  chains = []
+  for (_, sign), lines in zip(SIDES, (left, right), strict=True):
+    at = [LANE * (k + .5) for k in range(TOP + 1)]
+    chains.append([(d, streak(sign * d, *LINES[lines[k]]) if k < len(lines) and lines[k] else None) for k, d in enumerate(at)])
+  edges = edges or [LANE * (len(lines) - .5) + .4 for lines in (left, right)]
+  for _ in range(looks):
+    sides.add(way, LANE, chains, [(e, .5) for e in edges], list(posts), ours, list(drive))
+  return sides
+
+
+@pytest.mark.parametrize('left', range(4))
+@pytest.mark.parametrize('right', range(4))
+def test_the_lanes_are_counted_up_to_the_solid_line(left, right):
+  sides = look(Sides(), ['dashed'] * left + ['yellow'], ['dashed'] * right + ['solid'])
+  assert sides.told == [left, right] and sides.sure == [True, True]
+  assert [sides.line(-k) for k in range(left + 1)] == [('dashed', 'white')] * left + [('solid', 'yellow')]
+
+
+def test_the_lanes_beyond_a_yellow_line_are_not_ours():
+  assert look(Sides(), ['dashed', 'yellow', 'dashed', 'dashed'], ['solid'], edges=(11., 2.)).told[0] == 1
+
+
+def test_a_faded_yellow_line_is_the_last_one_when_others_come_towards_us_there():
+  """it looks white in the low sun, and beyond it are the dashes of those who come"""
+  lines, alone = ['dashed', 'solid', 'dashed'], ['solid']
+  coming, going = [(20., 1.9 * LANE, -14.)], [(20., 1.9 * LANE, 14.)]
+  assert look(Sides(), lines, alone, edges=(9., 2.), drive=coming, looks=20).told[0] == 1
+  assert look(Sides(), lines, alone, edges=(9., 2.), drive=going, looks=20).told[0] >= 2
+
+
+def test_one_who_stands_beside_the_road_tells_nothing_by_standing_there():
+  """a car that comes towards us on the right is on a way of its own"""
+  assert look(Sides(), ['yellow'], ['solid'], drive=[(20., -1.5 * LANE, -10.)], looks=20).told == [0, 0]
+
+
+def test_our_own_yellow_line_is_the_last_one():
+  """its color is known from close by, though this look did not see it"""
+  lines = ['solid', 'dashed']
+  assert look(Sides(), lines, ['solid'], edges=(5.5, 2.), ours=[(9., .9, 0.), (9., 0., 0.)]).told[0] == 0
+
+
+def test_beside_a_blue_line_there_is_another_lane():
+  sides = look(Sides(), ['dashed', 'blue', None], ['solid'], edges=(7.6, 2.), looks=20)
+  assert sides.told[0] == 2 and sides.line(-1) == ('solid', 'blue')
+
+
+def test_nobody_drives_through_posts():
+  posts = [(x, LANE * .5 + .2) for x in (6., 10., 14.)]
+  sides = look(Sides(), ['solid', 'solid'], ['solid'], edges=(3.6, 2.), posts=posts)
+  assert sides.told[0] == 0 and sides.fence == [0, TOP]
+
+
+def test_by_the_width_alone_no_lanes_are_counted():
+  sides = look(Sides(), [], [], edges=(1.9, 5.1), ours=[(0., 0., 0.)] * 2)
+  assert sides.told == [None, None] and sides.line(0) is None
+
+
+def test_what_the_light_does_not_tell_is_left_open():
+  """white lines under yellow lamps: neither yellow nor white"""
+  sides = look(Sides(), ['dashed', 'unlit'], ['unlit'])
+  assert sides.told == [1, 0] and sides.lines[:, 2].max() < 9.
+
+
+@pytest.mark.parametrize('n', [1, -1])
+def test_a_change_of_lanes_takes_all_of_it_along(n):
+  sides = look(Sides(), ['dashed', 'yellow'], ['dashed', 'solid'])
+  sides.changed(n)
+  assert sides.told == [1 - n, 1 + n] and sides.line(-1 + n) == ('solid', 'yellow') and sides.line(2 + n) == ('solid', 'white')
+  sides.changed(n)
+  assert sides.told[0 if n > 0 else 1] is None     # there was no lane
+
+
+def test_behind_a_crossing_it_is_counted_anew():
+  sides = look(Sides(), ['dashed', 'yellow'], ['dashed', 'solid'])
+  sides.beyond()
+  assert sides.told == [None, None]
+  assert look(sides, ['yellow'], ['dashed', 'dashed', 'solid'], looks=8).told == [0, 2]
+
+
+def test_a_lane_that_begins_is_there_soon():
+  sides = look(Sides(), ['yellow'], ['solid'], looks=40)
+  assert sides.told == [0, 0]
+  assert look(sides, ['dashed', 'yellow'], ['dashed', 'solid'], looks=9).told == [1, 1]     # 27 m
+
+
+def test_streaks_are_found_where_they_are_even_when_they_lead_away():
+  x, y = PLACES
+  paint = np.zeros(x.shape)
+  for d, lean, dashed in ((1.6, 0., False), (-1.6, 0., True), (-4.9, -.03, False)):
+    paint += np.exp(-((y - d - lean * (x - 7)) / .08) ** 2) * (((x % 16) < 6) if dashed else 1.)
+  found = streaks(paint, np.ones(x.shape, bool))
+  assert sorted(s.d for s in found if s.paint > .3) == pytest.approx([-4.9, -1.6, 1.6], abs=.11)
+  assert min(found, key=lambda s: abs(s.d - 1.6)).cover > .95 and min(found, key=lambda s: abs(s.d + 1.6)).cover < .7
+  assert abs(min(found, key=lambda s: abs(s.d + 4.9)).lean + .03) < .011
+  chain = outwards(found, 1, 1.6, LANE)
+  assert [d for d, s in chain[:2] if s] == pytest.approx([1.6, 4.9], abs=.11) and len(chain) == TOP + 1 and len(OUT) == paint.shape[1]
+
+
+def test_a_map_without_paint_has_no_streaks():
+  assert streaks(np.zeros(PLACES[0].shape), np.zeros(PLACES[0].shape, bool)) == []
+
+
+def test_where_there_is_nothing_to_see_for_long_nothing_is_known():
+  """snow, or a yard: automatic lane changes go by the number of the lane"""
+  sides = look(Sides(), ['dashed', 'yellow'], ['solid'])
+  for _ in range(10):
+    sides.goes(8.)
+  assert sides.told == [1, 0] and all(sides.sure)
+  look(sides, ['dashed', 'yellow'], ['solid'], looks=1)
+  for _ in range(12):
+    sides.goes(8.)
+  assert sides.told == [None, None] and not any(sides.sure)

@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from openpilot.selfdrive.carrot.road_marks.beside import SOLID, TOP, YELLOW_ONE, Sides
 from openpilot.selfdrive.carrot.road_marks.road import AT, Road
 from openpilot.selfdrive.carrot.road_marks.tidy import ALONG, Tidy
 
@@ -21,7 +22,7 @@ class Drive:
     self.tidy, self.to, self.told, self.back, self.paint, self.seconds = Tidy(), to, told, back, paint, seconds
     self.time, self.pose, self.speed, self.signal, self.changes, self.plan = 0., np.zeros(3), speed, 0, 0, None
     self.lines, self.posts = [('solid', 'white')] * 4, SimpleNamespace(posts=[])
-    self.road = SimpleNamespace(shown={}, count=0, index=0, found=[], changed=lambda n: None)
+    self.road = SimpleNamespace(sides=Sides(), count=0, index=0, found=[], changed=lambda n: None)
 
   def ahead(self, p):
     c, s = np.cos(self.pose[2]), np.sin(self.pose[2])
@@ -100,7 +101,7 @@ def test_a_change_that_is_given_up_counts_nothing(to, told):
 @pytest.mark.parametrize('to', [1, -1])
 def test_a_change_that_is_given_up_counts_nothing_at_any_speed(to, told, speed):
   drive = Drive(to, told, back=True, speed=speed, step=.5, tells=5)
-  drive.road.count, drive.road.index = 3, 2
+  drive.road.sides.told = [1, 1]
   said = drive.go()
   assert not said[:, 2].any() and abs(said[-1, 0]) < .15
 
@@ -140,7 +141,8 @@ def test_the_road_is_there_all_the_while_when_the_model_sees_no_lines(speed, to)
 def test_the_lines_and_the_lane_that_we_are_in_change_at_the_same_time(to):
   drive = Drive(to)
   road = Road.__new__(Road)
-  road.votes, road.least, road.shown, road.found, road.count, road.index = np.zeros((2, 6)), np.zeros((2, 6)), {}, [], 3, 2
+  road.sides, road.found = Sides(), []
+  road.sides.told, road.sides.sure = [1, 1], [True, True]
   drive.road, tell = road, drive.tidy.tell
 
   def told(marks):
@@ -192,10 +194,12 @@ def test_a_turn_is_no_change_of_lanes():
 
 def test_the_marks_of_the_road_are_counted_from_the_next_lane():
   road = Road.__new__(Road)
-  road.votes, road.least, road.count, road.index = np.zeros((2, 6)), np.zeros((2, 6)), 3, 2
-  road.votes[0, 1], road.votes[1, 2] = 1., 1.
+  road.sides = sides = Sides()
+  sides.told, sides.sure = [1, 1], [True, True]
+  sides.lines[TOP - 1, YELLOW_ONE] = sides.lines[TOP + 2, SOLID] = 5.
+  assert (road.count, road.index) == (3, 2) and (sides.line(-1), sides.line(2)) == (('solid', 'yellow'), ('solid', 'white'))
   road.changed(1)                                 # to the left: one less there, one more to the right
-  assert road.votes[0].tolist() == [1, 0, 0, 0, 0, 0] and road.votes[1].tolist() == [0, 0, 0, 1, 0, 0] and (road.count, road.index) == (3, 1)
+  assert (road.count, road.index) == (3, 1) and (sides.line(0), sides.line(3)) == (('solid', 'yellow'), ('solid', 'white'))
   road.changed(1)                                 # there was no lane: it is not known then
   assert (road.count, road.index) == (0, 0)
 
@@ -249,7 +253,8 @@ def test_beyond_a_crossing_the_next_lanes_are_seen_anew():
   for n in range(110):
     drive.stand(n * STEP - 100.)
     drive.time = t = n * STEP
-    drive.road.shown = {(0, 2): (0., 1., 1., 1.)} if t < 6 else {}
+    drive.road.sides.told = [2, 0] if t < 6 else [None, None]
+    drive.road.sides.lines[TOP - 2, YELLOW_ONE] = 5. * (t < 6)
     drive.lines = [None if 12 < t < 15 else ('dashed', 'white') if t < 12 else ('solid', 'yellow'), ('dashed', 'white'), ('solid', 'yellow'), None]
     probs = [.6, .9, .9, .1] if t < 6 else [.05] * 4 if t < 12 else [.1 if t < 15 else .6, .9, .9, .1]
     drive.tidy.follow(drive, X, lines, probs, [far, -far], [2., 2.], 10. * STEP)
