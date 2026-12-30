@@ -166,6 +166,32 @@ def test_a_change_up_is_one_run_without_knowing_the_pedal(hz):
   assert phases == [SP.OFF, SP.RUN]
 
 
+def test_how_far_down_is_a_setting():
+  """Asked for by the user (2026-12-30)."""
+  assert [SP.gas_percent(v) for v in (b"50", 90, 40, 5, 100, None, 0, b"0", "x")] == [50, 90, 40, 40, 90, 90, 90, 90, 90]
+  for percent in (40, 50, 70, 90):
+    for gas in (0.3, 0.45, 0.55, 0.75, 0.97):
+      comes = gas > percent / 100
+      for car, to in ((Drive(), lambda c, g: c.to(5.0, speed=20.0, gas=0.1).to(8.0, speed=rolling(3.0, 5.0, 20.0), gas=g)),
+                      (Drive(), lambda c, g: c.to(1.0, brake=True).to(1.3).to(4.0, speed=steady(3.0, 1.5), gas=g)),
+                      (Drive(), lambda c, g: c.to(1.0, brake=True).to(2.0, gas=g, brake=True))):
+        car.timer.need(percent)
+        assert (to(car, gas).phases != [SP.OFF]) == comes, (percent, gas)
+
+
+@pytest.mark.parametrize("percent, pull", ((90, 4.0), (70, 3.5), (50, 3.0), (40, 2.75)))
+def test_the_setting_counts_without_knowing_the_pedal_too(percent, pull):
+  for rolls in (False, True):
+    for off, comes in ((-0.2, False), (0.2, True)):
+      timer = SP.LaunchTimer()
+      timer.need(percent)
+      for i in range(100):
+        t = i / 20
+        v = 5.0 * rolls + (pull + off) * min(1.2, max(0.0, t - 2.0))
+        timer.update(HudLaunchInput(t, v, v == 0.0, t >= 2.0, False, None), "D", t)
+      assert (timer.run > 0) == comes, (rolls, off)
+
+
 def test_both_pedals_arm_it_where_the_car_does_not_say_how_far():
   timer = SP.LaunchTimer()
   for i in range(40):

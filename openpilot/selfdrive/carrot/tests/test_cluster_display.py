@@ -23,7 +23,8 @@ from cluster_display import (
   speed_unit,
 )
 from cluster_renderer import ClusterUiRenderer
-from main import ClusterClockVisibilityParamReader, ClusterDisplayPreferencesParamReader, ClusterVehicleSlotsParamReader
+from main import (ClusterClockVisibilityParamReader, ClusterDisplayPreferencesParamReader, ClusterSportGasParamReader,
+                  ClusterVehicleSlotsParamReader)
 
 
 @pytest.mark.parametrize(
@@ -125,6 +126,21 @@ def test_vehicle_slots_read_all_four_params_and_fall_back_to_auto():
   assert reader.read() == (3, 10, 0, 0)
   reader._params = None
   assert reader.read() == (0, 0, 0, 0), "no Params (PC/Mac): all Auto"
+
+
+def test_sport_gas_param_reader_defaults_to_a_floored_pedal():
+  reader = object.__new__(ClusterSportGasParamReader)
+  for value, percent in ((b"50", 50), (60, 60), (None, 90), (b"", 90), (b"0", 90), (200, 90), (10, 40)):
+    reader._params = SimpleNamespace(get=lambda key, value=value: value if key == "ClusterHudSportGas" else pytest.fail(key))
+    assert reader.read() == percent, value
+  reader._params = SimpleNamespace(get=lambda key: 1 / 0)
+  assert reader.read() == 90, "a comma without it"
+  reader._params = None
+  assert reader.read() == 90
+  renderer = object.__new__(ClusterUiRenderer)
+  assert renderer.sport_gas == 90
+  renderer.set_sport_gas(55)
+  assert renderer.sport_gas == 55
 
 def test_trip_report_draws_english_imperial_labels(monkeypatch):
   renderer = object.__new__(ClusterUiRenderer)

@@ -128,6 +128,11 @@ def _clear(x: float, y: float, figures) -> float:
 
 class SportDrawMixin:
   # --- faces and pictures --------------------------------------------------------------------------------------------
+  sport_gas = SP.GAS_PERCENT
+
+  def set_sport_gas(self, percent: int) -> None:
+    self.sport_gas = SP.gas_percent(percent)
+
   def _sp_warm(self) -> dict:
     """Everything this screen needs beyond the driving layout's, loaded once."""
     kit = self.__dict__.get("_sp_kit")

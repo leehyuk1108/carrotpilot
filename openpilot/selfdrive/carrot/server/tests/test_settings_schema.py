@@ -567,6 +567,7 @@ def test_external_hud_brightness_and_orientation_use_catalog_controls(settings, 
     "ClusterHudPanelLayout",
     "ClusterHudCameraViewMode",
     "ClusterHudBlinkerWindow",
+    "ClusterHudSportGas",
     "ShowCameraWithCluster",
   ]
   performance = next(group for group in hud["groups"] if group["id"] == "HUD_PERF")
@@ -592,6 +593,10 @@ def test_external_hud_brightness_and_orientation_use_catalog_controls(settings, 
   window = by_name["ClusterHudBlinkerWindow"]                  # on at first, in every display mode, for a Jetson alone (user, 2026-12-29)
   assert (window["default"], window["control"]) == (1, "toggle") and '{"ClusterHudBlinkerWindow", {PERSISTENT, BOOL, "1"}}' in params_keys
   assert [one["when"] for one in window["inactive_when"]] == [{"param": "ClusterHudOutput", "ne": 1}] and "젯슨 전용" in window["title"]
+  sport = by_name["ClusterHudSportGas"]                       # cluster_sport.gas_percent; floored at first (user, 2026-12-30)
+  assert (sport["min"], sport["max"], sport["default"], sport["unit"]) == (40, 90, 90, 5)
+  assert '{"ClusterHudSportGas", {PERSISTENT, INT, "90"}}' in params_keys
+  assert [one["when"] for one in sport["inactive_when"]] == [{"param": "ClusterHudDisplayMode", "not_in": [3, 4, 5]}]
 
 
 

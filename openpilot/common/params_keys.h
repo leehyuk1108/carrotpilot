@@ -223,6 +223,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"ClusterHudDisplayMode", {PERSISTENT, INT, "1"}},
     {"ClusterScreenPreview", {CLEAR_ON_MANAGER_START, INT, "0"}},
     {"ClusterHudBlinkerWindow", {PERSISTENT, BOOL, "1"}},  // the front window on the turn signal's side, from the driver camera
+    {"ClusterHudSportGas", {PERSISTENT, INT, "90"}},       // how far down the accelerator brings the sport screen up, %
     {"ClusterHudWindowArea", {PERSISTENT, STRING}},        // where those windows are in its picture: cluster/cluster_window.py
     {"ClusterHudVehicleSlot1", {PERSISTENT, INT, "0"}},
     {"ClusterHudVehicleSlot2", {PERSISTENT, INT, "0"}},

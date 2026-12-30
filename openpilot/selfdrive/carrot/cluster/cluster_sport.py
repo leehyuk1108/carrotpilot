@@ -1,6 +1,7 @@
 """HUD layout 3's sport screen: a full-throttle start and its times, pure logic (no raylib).
 
-It comes up for a floored accelerator only (user, 2026-12-30: with half of the pedal it came too often).
+It comes up for a floored accelerator only (user, 2026-12-30: with half of the pedal it came too often), or one as far down as
+ClusterHudSportGas says.
 
 Standing in D, both pedals down arm it: the screen comes up and waits, and the moment the brake is let go the clock
 runs. Flooring the accelerator from a standstill without the brake brings it up as well, timed from that press. Either
@@ -71,6 +72,15 @@ PEDAL_SPAN_GM = (4.0, 230.0)
 
 def hyundai_canfd(car: HudLaunchCar) -> bool:
   return car.brand == "hyundai" and bool(car.flags & HYUNDAI_CANFD)
+
+
+def gas_percent(value) -> int:
+  """GAS_PARAM as it is used. A comma that does not have it yet says nothing or 0."""
+  try:
+    percent = int(value)
+  except (TypeError, ValueError):
+    return GAS_PERCENT
+  return max(GAS_PERCENT_MIN, min(GAS_PERCENT, percent)) if percent > 0 else GAS_PERCENT
 
 
 def gas_fraction(gas: float | None, pressed: bool, car: HudLaunchCar) -> float | None:
@@ -186,7 +196,11 @@ READY_KEEP_S = 1.5        # and the screen waits this long for a foot that let g
 # to 1.00, and the deepest of the others 0.69. An Avante's everyday driving goes deeper: past 0.5 18 times in 35 minutes and
 # to 0.84, floored 0.99 once. The room under 0.97 is for a car whose floor reads a little less.
 HARD_GAS = 0.9
-ARMED_GAS = 0.7           # and with the brake on it stays armed down to here, as a foot on the floor may waver
+ARMED_LESS = 0.2          # and with the brake on it stays armed this much under it, as a foot on the floor may waver
+# How far down it has to be is a setting (user, 2026-12-30), in percent. Over 90 a floored pedal might not get there; under
+# 40 everyday driving does, and it has to stay clear of ROLL_EASE_GAS.
+GAS_PARAM = "ClusterHudSportGas"
+GAS_PERCENT, GAS_PERCENT_MIN = 90, 40
 # Where the car does not say how far the pedal is down, how hard it pulls away does: over PULL_S the full-throttle start
 # did 6.7 m/s2, of the 84 everyday ones on record (Traverse, Malibu, Bolt) one 3.8 and the others 2.7 at most. Had those
 # cars and the Avante not told their pedal, 3.0 would have brought the screen up 14 times and 9 of them without a floored
@@ -194,6 +208,7 @@ ARMED_GAS = 0.7           # and with the brake on it stays armed down to here, a
 # as card starts, a car on the move reads 0 km/h once and its speed the next moment. From a stop the wheels' own first
 # reading may be PULL_STEP.
 PULL_S, PULL_MPS2, PULL_MAX, PULL_STEP = 0.5, 4.0, 12.0, 1.0
+PULL_PER_GAS = 2.5        # so much less of it for a pedal set lower: 4 at 90 %, 3 at 50 %
 PULL_EASE_MPS2 = 1.5      # under this the foot is off it again: a change up pulls less than PULL_MPS2, with the foot down
 # A reading further than this from the last good one, over what PULL_MAX gives, jumped: a cluster steps by 1 km/h, and 4 of
 # 2.7 million in the three cars' logs did, three of them by 25 km/h and more. It is left out, and the run makes no best.
@@ -282,6 +297,7 @@ class LaunchTimer:
     self._prev: HudLaunchInput | None = None
     self._seen = -1e9               # when a new reading last came, on this screen's clock
     self._stood = -1e9
+    self._hard_gas, self._hard_pull = HARD_GAS, PULL_MPS2
     self._car = ""
     self._tells = False             # this car has said how far its pedal is down
     self._both: float | None = None
@@ -332,6 +348,11 @@ class LaunchTimer:
     if self._eased is not None and self._start is not None:
       return self._eased[0] - self._start
     return max(0.0, now - self._start_here)
+
+  def need(self, percent: int) -> None:
+    """How far down the accelerator has to be to bring it up, and what stands for that where the car does not say."""
+    self._hard_gas = percent / 100.0
+    self._hard_pull = PULL_MPS2 - (HARD_GAS - self._hard_gas) * PULL_PER_GAS
 
   def _clear(self) -> None:
     self.phase = OFF
@@ -384,7 +405,7 @@ class LaunchTimer:
     moment = (prev.t_s + at.t_s) * 0.5          # of a pedal that changed between the two
     since, until = max(moment, at.t_s - EDGE_S), min(moment, prev.t_s + EDGE_S)   # for how long it was held
     both = at.gas_on and at.brake_on and at.standing and gear == "D"
-    self._deep = both and at.gas is not None and (at.gas > HARD_GAS or (self._deep and at.gas >= ARMED_GAS))
+    self._deep = both and at.gas is not None and (at.gas > self._hard_gas or (self._deep and at.gas >= self._hard_gas - ARMED_LESS - 1e-6))
     both = both and (at.gas is None or self._deep)
     if both and self._both is None:
       self._both = since
@@ -466,10 +487,10 @@ class LaunchTimer:
       hard, self._off = False, not at.gas_on or (at.gas is not None and at.gas < ROLL_EASE_GAS)
       self._pulls.clear()
     elif at.gas is not None:
-      hard, self._off = at.gas > HARD_GAS, at.gas < ROLL_EASE_GAS
+      hard, self._off = at.gas > self._hard_gas, at.gas < ROLL_EASE_GAS
     else:
       pull, less = self._pull(at), min(1.0, ROLL_PULL_MPS / max(at.speed_mps, 0.1))
-      hard, self._off = pull is not None and pull >= PULL_MPS2 * less, pull is not None and pull < PULL_EASE_MPS2 * less
+      hard, self._off = pull is not None and pull >= self._hard_pull * less, pull is not None and pull < PULL_EASE_MPS2 * less
       if hard:                      # it began somewhere in these PULL_S
         press = Press(self._pulls[0][0], self._pulls[0][2], PULL_S * 0.5, at.t_s)
     self._fresh = self._fresh or self._off
@@ -525,7 +546,7 @@ class LaunchTimer:
 
   def _hard(self, at: HudLaunchInput) -> bool:
     if at.gas is not None:
-      return at.gas > HARD_GAS
+      return at.gas > self._hard_gas
     line = self._speeds
     if line and at.speed_mps - line[-1][1] > PULL_STEP + PULL_MAX * (at.t_s - line[-1][0]):
       self._start = None
@@ -534,7 +555,7 @@ class LaunchTimer:
     while at.t_s - line[0][0] > PULL_S and at.t_s - line[1][0] >= PULL_S:
       line.popleft()
     took = at.t_s - line[0][0]
-    return took >= PULL_S - 1e-6 and PULL_MPS2 <= (at.speed_mps - line[0][1]) / took
+    return took >= PULL_S - 1e-6 and self._hard_pull <= (at.speed_mps - line[0][1]) / took
 
   def _measure(self, at: HudLaunchInput, run: Record) -> Record:
     """The run after the next reading: when it passed a goal on the way to it."""

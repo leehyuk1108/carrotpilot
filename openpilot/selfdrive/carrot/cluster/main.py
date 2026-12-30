@@ -95,6 +95,7 @@ from cluster_route_replay import (
     adjacent_route_log_path,
 )
 from cluster_simulator import ClusterSimulator, RandomInputSource
+from cluster_sport import GAS_PARAM, gas_percent
 from cluster_system_monitor import ClusterProcessCoreUsageSampler, NetworkAddressProvider
 from cluster_usb_display import TuringUsbDisplay, find_supported_usb_product, product_id_for_hud_mode, _set_cluster_hud_connected
 from cluster_usb_pipeline import AsyncJpegUsbPipeline
@@ -656,6 +657,28 @@ class ClusterVehicleSlotsParamReader:
         return tuple(slots)
 
 
+class ClusterSportGasParamReader:
+    """ClusterHudSportGas: how far down the accelerator brings the sport screen up, in percent."""
+
+    def __init__(self) -> None:
+        self._params = None
+        try:
+            from openpilot.common.params import Params
+
+            self._params = Params()
+        except Exception:
+            pass
+
+    def read(self) -> int:
+        value = None
+        if self._params is not None:
+            try:
+                value = self._params.get(GAS_PARAM)
+            except Exception:
+                value = None
+        return gas_percent(value)
+
+
 class ClusterHudOutputGateParamReader:
     def __init__(self) -> None:
         self._params = None
@@ -1202,6 +1225,9 @@ def run_demo(
     vehicle_slots_param_reader = ClusterVehicleSlotsParamReader()
     renderer.set_vehicle_slots(vehicle_slots_param_reader.read())
     print(f"ClusterHudVehicleSlot1..4 initial: {renderer.vehicle_slots}", flush=True)
+    sport_gas_param_reader = ClusterSportGasParamReader()
+    renderer.set_sport_gas(sport_gas_param_reader.read())
+    print(f"{GAS_PARAM} initial: {renderer.sport_gas}", flush=True)
     print(f"ShowDateTime external HUD clock: {'on' if active_clock_visible else 'off'}", flush=True)
     print(f"{CLUSTER_SCREEN_MODE_PARAM} initial: {active_screen_mode}", flush=True)
     print(f"{CLUSTER_CAMERA_VIEW_MODE_PARAM} initial: {active_camera_view_mode}", flush=True)
@@ -1612,6 +1638,10 @@ def run_demo(
                 if next_vehicle_slots != renderer.vehicle_slots:
                     print(f"ClusterHudVehicleSlot1..4 updated: {renderer.vehicle_slots} -> {next_vehicle_slots}", flush=True)
                     renderer.set_vehicle_slots(next_vehicle_slots)
+                next_sport_gas = sport_gas_param_reader.read()
+                if next_sport_gas != renderer.sport_gas:
+                    print(f"{GAS_PARAM} updated: {renderer.sport_gas} -> {next_sport_gas}", flush=True)
+                    renderer.set_sport_gas(next_sport_gas)
                 next_display_layout_param_read = now + DISPLAY_LAYOUT_PARAM_POLL_SECONDS
             if now >= next_camera_view_param_read:
                 if camera_view_param_reader is not None:
