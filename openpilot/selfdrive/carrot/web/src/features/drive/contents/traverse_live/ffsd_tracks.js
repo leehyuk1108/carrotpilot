@@ -3,7 +3,6 @@
 // neither tells of is where the Jetson sees him in the road camera's picture (roadMarks.others): in a car without these sensors that is
 // everybody but the one we follow. Between what they say a track goes on at its own speed; what is drawn glides to it.
 import { SCENE_FAR_M, Z_NEAR, approach, objectKind, smooth } from './pretty_model.js';
-import { WINDOW_COVER } from './bsm_cars.js';
 import { cameraObject, radarObject } from './state.js';
 import { Follow, settle } from './ffsd_clock.js';
 
@@ -287,7 +286,7 @@ export class Tracks {
   /** A car the blind spot radar meant, now that the front sensors have it: it goes on from where it was drawn. */
   adopt(k, clock, t, beside, lines, [x, y]) {
     for (const [key, b] of this.beside) {
-      if (b.show < 0.2 || b.taken || k.kind === 'ped' || Math.abs(b.y - y) > 2 || Math.abs(b.x - x) > 11 || (b.window && x > WINDOW_COVER)) continue;
+      if (b.show < 0.2 || b.taken || k.kind === 'ped' || Math.abs(b.y - y) > 2 || Math.abs(b.x - x) > 11) continue;
       const dx = b.x - x, dy = b.y - y;
       k.left[0] = dx * clock.cos + dy * clock.sin; k.left[1] = -dx * clock.sin + dy * clock.cos;
       k.show = b.show; k.glow = b.glow; b.taken = true; this.names.set(key, k.key); if (this.names.size > 40) this.names.delete(this.names.keys().next().value);
@@ -304,7 +303,7 @@ export class Tracks {
       let o = this.beside.get(b.key);
       if (!o) { o = { x: b.forward, speed: 0, show: 0, glow: 0, follow: new Follow(b.forward), last: b.forward, taken: false, side: b.side, over: new Follow(0) }; this.beside.set(b.key, o); }
       if (dt > 0) o.speed += ((b.forward - o.last) / dt - o.speed) * Math.min(1, dt / 0.3);
-      o.last = b.forward; o.x = o.follow.to(b.forward, 3, dt, 12); o.lamp = b.lamp !== false; o.window = !!b.window;   // (seen through our window)
+      o.last = b.forward; o.x = o.follow.to(b.forward, 3, dt, 12);
     }
     for (const [key, o] of this.beside) {
       const side = o.side ? 1 : -1, x = o.x, w = lines?.width || 3.4;
@@ -312,8 +311,7 @@ export class Tracks {
       o.road = lines; o.lanes = lines?.lanes;
       o.y = side * Math.max(CLEAR_M, side * ((lines ? lines.at(lines.lat, Math.max(-20, x + 2)) + side * w / lines.at(lines.cos, Math.max(-20, x + 2)) : side * w) + o.over.to(0, 3, dt)));
       if (o.taken) { this.beside.delete(key); continue; }
-      if (!heard.has(key)) o.window = false;
-      o.show = approach(o.show, heard.has(key) ? 1 : 0, dt, FADE_S); o.glow = approach(o.glow, heard.has(key) && o.lamp ? 1 : 0, dt, 0.25);
+      o.show = approach(o.show, heard.has(key) ? 1 : 0, dt, FADE_S); o.glow = approach(o.glow, heard.has(key) ? 1 : 0, dt, 0.25);
       if (o.show <= 0 && !heard.has(key)) { this.beside.delete(key); continue; }
       out.push({ key, lateral: o.y, forward: x, depth: Z_NEAR + x, lead: false, oncoming: false, glow: o.glow, opacity: o.show * o.show * (3 - 2 * o.show), heading: lines ? Math.atan(lines.slopeAt(Math.max(-20, x + 2))) : 0, kind: 'car', speed: clock.v, rush: 0, radar: false });
     }

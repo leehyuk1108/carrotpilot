@@ -354,10 +354,10 @@ struct RoadMarks @0xcb9fd56c7057593a {
   roadEnd @20 :Float32;              # so far ahead the road ends at the far kerb of the one it meets, 0: it goes on
   others @21 :List(Other);           # who else is on the road, as a small network has found them in one picture (tools/jetlink/hud_cars.py).
   othersEof @22 :UInt64;             # The same ones come again until it has looked at the next one. When that one was taken, 0: it does not look
-  besideEof @23 :UInt64;             # who drives in the lane right beside us, seen through the windows in the driver camera's picture
-  leftBeside @24 :Bool;              # (tools/jetlink/hud_sides.py): when that one was taken, 0: it is not known
+  besideEof @23 :UInt64;             # these four: only in recordings of 2026-12-28 to 30, when the Jetson looked through the windows for cars
+  leftBeside @24 :Bool;              # beside us (docs/window_cars_20261228.md: why they went). Nobody writes or reads them now
   rightBeside @25 :Bool;
-  driverCamera @26 :Bool;            # the Jetson takes the driver camera's pictures (cluster_link.py sends them only then)
+  driverCamera @26 :Bool;
   guides @27 :List(Guide);           # the colored bands along the middle of a lane that lead to an exit or fork
   leftPosts @28 :Bool;               # orange posts stand along our lane's left line farther ahead (up to 60 m), before each one of them
   rightPosts @29 :Bool;              # can be told (posts); by day

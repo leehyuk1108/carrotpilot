@@ -131,8 +131,6 @@ CAMERA_MATCH_LATERAL_M = 1.8
 CAMERA_ONLY_SPEED_MPS = 10.0   # the camera gives no speed: moving with traffic (oncoming: toward us), as in the web
 SEEN_ROUND_S = 0.5            # it has to say for so long that he goes the other way
 SEEN_STILL_MPS = 4.0          # what the Jetson says of the speed of one that stands still is seldom more
-BESIDE_COVER_FORWARD_M = 6.0  # who is seen through our windows is right beside us: one farther ahead is another
-BESIDE_MAX_S = 0.7
 SEEN_MAX_S, SEEN_BUMPER_M = 0.5, 1.52          # the Jetson says how far ahead of the camera somebody is, the radar how far ahead of the bumper
 KIND_HOLD_S = 0.6              # a drawn object changes kind only once the camera keeps the new class this long
 # A front-radar track the camera does not confirm is drawn only once it has been tracked this long without a break.
@@ -520,11 +518,6 @@ def _seen_candidates(state: ClusterUiState, known: list[CarCandidate], ego_mps: 
   return out
 
 
-def beside_us(state: ClusterUiState) -> tuple[bool, bool]:
-  """Whether somebody drives in the lane right beside us, left and right: seen through our windows by the driver camera (tools/jetlink/hud_sides.py)"""
-  marks = getattr(state, "road_marks", None)
-  return marks.beside if marks is not None and 0.0 <= time.monotonic() - marks.beside_at < BESIDE_MAX_S else (False, False)
-
 
 def scene_cars(state: ClusterUiState) -> list[SceneCar]:
   """One frame on its own (no smoothing): moving tracks and the lead, far to near. Stationary returns left out."""
@@ -579,7 +572,6 @@ BSM_BESIDE_TAU_S = 1.2
 BSM_COVER_FORWARD_M = 12.0  # a tracked car in that lane nearer than this is the zone's car: no stand-in
 BSM_TAKEOVER_FORWARD_M = 9.0  # a zone car and a tracked car this far apart are the same car
 BSM_TAKEOVER_LATERAL_M = 2.2
-UNSEEN_VIS = 0.2             # a tracked car that is drawn no stronger than this has not been seen on the panel yet
 BSM_LANE_M = 3.5            # the next lane's centre when no lane line is seen
 ACCEL_TAU_S = 0.2
 ALERT_FADE_IN_S = 0.18
@@ -911,28 +903,8 @@ class Layout2Smoother:
       return line.lateral[i] + sign * width * 0.5
     return sign * width
 
-  def _is_him(self, c: CarCandidate, stand: SmoothCar | None) -> bool:
-    """Whether this one is whom a stand-in stands for. Is it drawn already? What the radar says stands still hides nobody whom we see through our
-    windows, nor does one that it has only begun to tell of, unless that is where the stand-in is: there it goes on as this one, at once
-    (_update_cars, whose rules for that these are), as if it had not been told of before."""
-    key = self.alias.get(c.key, c.key)
-    known = self.cars.get(key)
-    if c.lead:
-      return True
-    if not c.seen and abs(c.speed_mps) < (MOVING_HIDE_MPS if known is not None and known.moving else MOVING_SHOW_MPS):
-      return False
-    if (stand is not None and known is not stand and KIND_FAMILY.get(stand.kind) == KIND_FAMILY.get(c.kind) and not stand.lead
-        and abs(stand.forward - c.forward_m) < BSM_TAKEOVER_FORWARD_M and abs(stand.lateral - c.lateral_m) < BSM_TAKEOVER_LATERAL_M
-        and (known is None or known.vis <= UNSEEN_VIS)):
-      if known is not None:
-        del self.cars[key]
-        self.alias = {a: b for a, b in self.alias.items() if b != key}
-      return True
-    return c.confirmed or known is not None and known.confirmed
-
   def _bsm_candidates(self, state: ClusterUiState, candidates: list[CarCandidate], dt: float) -> list[CarCandidate]:
-    """A stand-in car for each lit blind-spot zone, and for who is seen beside us through our windows (beside_us), that no
-    tracked car covers. It starts where a tracked car on that
+    """A stand-in car for each lit blind-spot zone that no tracked car covers. It starts where a tracked car on that
     side was last (we are passing it), else at BSM_BACK_M when it comes up from behind, else beside us; it moves at
     the zone's closing speed. When a tracked car takes the place (it overtook us) or the zone goes dark, the stand-in
     stops: the smoother coasts it on and a tracked car near it takes it over (BSM_TAKEOVER_*)."""
@@ -942,13 +914,10 @@ class Layout2Smoother:
               float(getattr(state, "left_blindspot_kph", 0.0) or 0.0)),
              (state.right_blindspot, getattr(state, "right_blindspot_state", "none"),
               float(getattr(state, "right_blindspot_kph", 0.0) or 0.0)))
-    window = beside_us(state)
-    for index, (lamp, zone_state, kph) in enumerate(zones):
-      sign, lit = -1.0 if index == 0 else 1.0, lamp or window[index]
-      cover = BESIDE_COVER_FORWARD_M if window[index] else BSM_COVER_FORWARD_M
-      stand = self.cars.get(self.zone_key[index]) if self.zone_forward[index] is not None else None
-      if not lit or any(not c.zone and c.kind != "ped" and 1.6 < sign * c.lateral_m < 6.0 and -8.0 < c.forward_m < cover
-                        and (not window[index] or self._is_him(c, stand)) for c in candidates):
+    for index, (lit, zone_state, kph) in enumerate(zones):
+      sign = -1.0 if index == 0 else 1.0
+      if not lit or any(not c.zone and c.kind != "ped" and 1.6 < sign * c.lateral_m < 6.0 and -8.0 < c.forward_m < BSM_COVER_FORWARD_M
+                        for c in candidates):
         self.zone_forward[index] = None
         continue
       lateral = self._next_lane_lateral(sign, float(state.lane_width_m or 0.0))
@@ -958,7 +927,7 @@ class Layout2Smoother:
         self.zone_count += 1
         self.zone_key[index] = f"z{'LR'[index]}{self.zone_count}"
         passing = [car.forward for car in self.cars.values()
-                   if 1.6 < sign * car.lateral < 6.0 and -8.0 < car.forward < cover and not car.lead]
+                   if 1.6 < sign * car.lateral < 6.0 and -8.0 < car.forward < BSM_COVER_FORWARD_M and not car.lead]
         if passing:
           forward = min(passing, key=abs)
         elif zone_state == "approaching":
@@ -977,7 +946,7 @@ class Layout2Smoother:
       self.zone_forward[index] = forward
       # shown whatever our speed (a car beside us at a light too): never slower than a moving car
       ground = max(MOVING_SHOW_MPS * 1.5, ego_mps + speed)
-      out.append(CarCandidate(self.zone_key[index], forward, lateral, ground, blindspot=bool(lamp), zone=True))
+      out.append(CarCandidate(self.zone_key[index], forward, lateral, ground, blindspot=True, zone=True))
     return out
 
   def _update_turn(self, guidance, dt: float, snap: bool) -> None:

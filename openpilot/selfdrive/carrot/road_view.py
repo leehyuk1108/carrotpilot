@@ -1,5 +1,5 @@
 """What AutoTurnControl 4 needs of the Jetson's roadMarks (tools/jetlink/hud_marks.py): the car's lane, what its two lines are, a lane that
-opens beside it, posts on the way there, and who drives right beside us (the driver camera's look through the windows, hud_sides.py).
+opens beside it, and posts on the way there.
 
 Its lane changes go by these lines alone (the owner's choice, 2026-12-29): the car's own camera calls many dashed ones solid, and has no
 word for a line that is dashed on one side and solid on the other. So without a Jetson, with one that is late, or over a line it has not
@@ -24,7 +24,6 @@ class RoadView:
   lines: tuple = (UNKNOWN, UNKNOWN)   # as they are from our side: dashed, or solid (also: yellow, blue) and not to be crossed
   opens: tuple = (False, False)  # a lane begins there, a few metres ahead
   posts: tuple = (False, False)  # delineators or bollards stand on that line or in the lane behind it, or a row of them begins there farther on
-  beside: tuple | None = None    # somebody drives right beside us (left, right). None: not known
   guides: tuple = ()             # the colored bands in the lanes beside us and in ours: (color, lanes to the right of ours)
 
 
@@ -70,10 +69,8 @@ def road_view(marks, now_ns) -> RoadView | None:
         continue
       opens[side] = 0. < line.begin < AHEAD_M
       lines[side] = UNKNOWN if opens[side] else _line(line, side)
-    fresh = marks.besideEof and abs(now_ns - marks.besideEof) < FRESH_NS
     sure = 0 < marks.laneIndex <= marks.laneCount
     return RoadView(marks.laneIndex if sure else 0, marks.laneCount if sure else 0, tuple(lines), tuple(opens), _posts(marks),
-                    (bool(marks.leftBeside), bool(marks.rightBeside)) if fresh else None,
                     tuple((str(g.color), g.lane) for g in marks.guides if g.alpha >= .5))
   except (AttributeError, TypeError, ValueError):
     return None

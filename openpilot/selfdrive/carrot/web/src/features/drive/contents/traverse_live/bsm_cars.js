@@ -29,7 +29,6 @@ const X_FRONT = 2.0;           // the estimated car's rear, at most here: it the
 const X_BESIDE = -4.0;         // nothing known: spans -4.0..+0.8 m, beside us (our rear bumper is at -3.6 m)
 const X_BACK = -50.0;
 const HANDOFF_GAP = 9.0;       // a drawn car less than this ahead of the estimate is the same car
-export const WINDOW_COVER = 6.0;   // who is seen through our windows is right beside us: a drawn car farther ahead is another
 const MEMORY_S = 8.0;          // a car seen falling back in that lane this recently is the one that lit the zone
 const PASSED_V = -8.0;         // m/s; faster than this backwards: not a car we pass (a stopped car, a sign)
 const LANE_HALF_WIDTH = 1.8;
@@ -76,33 +75,26 @@ export class BsmCars {
 
   /**
    * t: seconds; frame: the latest 0x142 bytes (or null when stale); laneY: [left, right] lane centres;
-   * objs: the cars this view draws (tracker output: x, y, alpha, h); windows: [left, right], somebody is seen there through our
-   * windows (state.js seenBeside), which counts as a lamp that knows no speed. Returns the estimated cars to draw.
+   * objs: the cars this view draws (tracker output: x, y, alpha, h). Returns the estimated cars to draw.
    */
-  update(t, frame, laneY, objs, windows = null) {
+  update(t, frame, laneY, objs) {
     const dt = this.t === null ? 0.1 : clamp(t - this.t, 0, 0.5); this.t = t;
     const out = [];
     for (const side of [0, 1]) {
       const y = laneY?.[side] ?? (side === 0 ? DEFAULT_LANE_Y : -DEFAULT_LANE_Y);
-      let r = bsmReading(frame, side);
-      const lamp = r.kind !== 'off';
-      const seen = !!windows?.[side];
-      if (seen && (r.kind === 'off' || r.kind === 'gone')) r = { kind: 'beside', kph: null };
+      const r = bsmReading(frame, side);
       const near = nearestInLane(objs, y);
       if (near && near.v < -0.3 && near.v > PASSED_V && near.x < 15) this.mem[side] = { t, x: near.x, v: near.v };
-      const past = this.mem[side], mem = seen && past && past.x + past.v * (t - past.t) > WINDOW_COVER ? null : past;
       let g = this.g[side];
       if (r.kind === 'off' || r.kind === 'gone') {
         if (g) g.ended = true;
       } else if (!g || g.ended) {
-        g = this.g[side] = this.start(t, r, mem);
+        g = this.g[side] = this.start(t, r, this.mem[side]);
       } else if (r.kind === 'speed' && r.kph > 0 && t - g.kphT >= NEXT_CAR_S && t - g.born >= NEXT_CAR_S && g.x >= X_FRONT - 1) {
         g.ended = true; g.side = side; this.leaving.push(g);   // the one up front fades; the next one starts behind
         g = this.g[side] = this.start(t, r, null);
       }
       if (!g) continue;
-      if (!g.ended) g.lamp = lamp;
-      g.window = seen && !g.ended;
       if (!g.ended && r.kind === 'speed') {
         const v = r.kph / 3.6;
         g.v = g.fresh ? v : g.v + (v - g.v) * Math.min(1, dt / 0.3);
@@ -113,9 +105,8 @@ export class BsmCars {
         g.v -= g.v * Math.min(1, dt / 0.5); g.x += (X_BESIDE - g.x) * Math.min(1, dt / SETTLE_TAU_S);
       }
       g.x = clamp(g.x + g.v * dt, X_BACK, X_FRONT);
-      if (seen && !(near && near.x < WINDOW_COVER)) g.passed = false;   // that was another one
       let hide = g.ended || g.passed || g.x <= X_BACK;
-      if (!g.ended && near && near.x < (seen ? Math.min(g.x + HANDOFF_GAP, WINDOW_COVER) : g.x + HANDOFF_GAP)) {
+      if (!g.ended && near && near.x < g.x + HANDOFF_GAP) {
         hide = true;
         if (near.v > 0.3) g.passed = true;                     // it went ahead: the front sensors have it now
         else { g.x = Math.min(near.x, X_FRONT); if (near.v < -0.3) g.v = near.v; }
@@ -134,7 +125,7 @@ export class BsmCars {
   draw(g, side, t) {
     if (g.alpha <= 0) return [];
     const a = g.alpha;
-    return [{ key: `bsm${side}-${g.uid}`, uid: 1000 + g.uid, side, x: g.x, y: g.y, alpha: a * a * (3 - 2 * a), lamp: g.lamp !== false, window: !!g.window,
+    return [{ key: `bsm${side}-${g.uid}`, uid: 1000 + g.uid, side, x: g.x, y: g.y, alpha: a * a * (3 - 2 * a),
       kph: !g.ended && t - g.kphT <= SPEED_FRESH_S ? g.kph : null }];
   }
 

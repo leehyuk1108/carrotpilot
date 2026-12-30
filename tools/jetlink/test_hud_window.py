@@ -19,6 +19,7 @@ import hud_navi
 import hud_protocol
 import hud_road
 import hud_window as H
+from openpilot import cereal
 from openpilot.cereal import log
 
 SIZE = (1344, 760)
@@ -83,6 +84,56 @@ def test_the_receiver_hands_them_to_the_panel_as_long_as_it_shows_the_window(rec
     (receiver.folder / name).touch()
   said, handed = receiver.run((b'early', link.DRIVER), (ASKS, 0), (b'one', link.DRIVER), (b'road', link.ROAD), (NOT_ANY_MORE, 0), (b'late', link.DRIVER))
   assert said == b'622' and handed == ['open', b'one', 'close']
+
+
+def test_the_driver_cameras_pictures_go_after_all_else_with_a_number_of_their_own(monkeypatch):
+  def one(age):
+    event = log.Event.new_message()
+    event.init(H.STREAM).idx.timestampEof = time.monotonic_ns() - int(age * 1e9)
+    return event.to_bytes()
+  now, sent = one(.05), []
+  waiting = [one(2.), now]
+  camera, sock = link.DriverCamera(), SimpleNamespace(receive=lambda non_blocking: waiting.pop(0) if waiting else None)
+  camera.send(None, 0.)                                       # nobody has asked
+  asked = []
+  messaging = SimpleNamespace(sub_sock=lambda name, conflate, timeout: asked.append(name) or sock)
+  monkeypatch.setitem(sys.modules, 'openpilot.cereal.messaging', messaging)
+  monkeypatch.setattr(cereal, 'messaging', messaging, raising=False)
+  camera.want(True)
+  camera.want(True)
+  assert asked == [H.STREAM]
+  monkeypatch.setattr(link, 'put_messages', lambda pipe, kind, messages, patience: sent.append((kind, list(messages), patience)))
+  camera.send(SimpleNamespace(stdin=None), 0.)
+  assert sent == [(link.DRIVER, [(now, camera.epoch, 1)], .1)]
+  waiting.append(one(.05))
+  camera.send(SimpleNamespace(stdin=None), .15)               # the car's data have trouble enough
+  assert len(sent) == 1 and not waiting
+  camera.want(False)
+  assert camera.sock is None
+
+
+def test_a_link_that_takes_nothing_for_a_while_is_not_ended_by_them(monkeypatch):
+  """what has begun has to be finished, and the session ends when it cannot be: so nothing begins that the pipe does not take at once"""
+  monkeypatch.setattr(link.hud_navi, 'CHUNK', 8192)                           # a Mac's pipe takes 16 KB at once, the comma's 64
+  out, into = os.pipe()
+  if sys.platform == 'darwin':                                                # and tells only its reader what is in it
+    ioctl = link.fcntl.ioctl
+    monkeypatch.setattr(link.fcntl, 'ioctl', lambda pipe, *what: ioctl(out, *what))
+  with open(out, 'rb', buffering=0) as end, open(into, 'wb', buffering=0) as pipe:
+    pictures = [(bytes(65536), 1, n) for n in range(1, 4)]
+    began = time.monotonic()
+    link.put_messages(pipe, link.DRIVER, pictures, .1)                        # nobody reads: one fragment, and no error
+    for kind in (link.MEDIA, link.ROAD):                                      # nor with what comes after them
+      link.put_messages(pipe, kind, pictures, .1)
+    assert time.monotonic() - began < .5
+    header = link.SIZE.unpack(end.read(link.SIZE.size))[0]
+    size = header & ~link.DRIVER
+    assert header & link.DRIVER and len(end.read(size)) == size
+    os.set_blocking(end.fileno(), False)
+    assert end.read(1) is None
+    link.put(pipe, b'the car', .1)                                            # and what follows is whole
+    link.put_messages(pipe, link.DRIVER, pictures, .02)
+    assert end.read(1 << 17) == b'the car'
 
 
 @pytest.mark.parametrize('missing', ['active', 'connected', 'window'])

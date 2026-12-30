@@ -163,12 +163,11 @@ class TestRightLaneAhead:
     self.road = RoadView(lines=(-1, 0))
     assert self.until(LCS.laneChangeStarting, stock=None) is not None
 
-  @pytest.mark.parametrize("by", ["bsm", "radar", "window", "front"])
+  @pytest.mark.parametrize("by", ["bsm", "radar", "front"])
   def test_waits_for_a_car_there(self, by):
     def there(yes):
       self.helper.right.bsd_detected_now = yes and by == "bsm"
       self.helper.right.side_object_detected = yes and by == "radar"
-      self.road = RoadView(lines=(0, 0), beside=(False, yes and by == "window"))
       self.radar = radar(lead(3.)) if yes and by == "front" else radar()
     self.ask()
     self.run(1.3)

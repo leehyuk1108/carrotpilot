@@ -119,12 +119,11 @@ class TestDesireHelperHighway:
 
   # --- somebody is there ---
 
-  @pytest.mark.parametrize("by", ["bsm", "radar", "window"])
+  @pytest.mark.parametrize("by", ["bsm", "radar"])
   def test_waits_for_a_car_on_that_side(self, by):
     def there(yes):
       self.helper.right.bsd_detected_now = yes and by == "bsm"
       self.helper.right.side_object_detected = yes and by == "radar"
-      self.road = RoadView(lines=(0, 0), beside=(False, yes and by == "window"))
     self.ask("right")
     there(True)
     states = self.run(15)
@@ -138,12 +137,11 @@ class TestDesireHelperHighway:
     self.ask("right")
     states = []
     for i in range(200):
-      self.road = RoadView(lines=(0, 0), beside=(False, i % 30 == 0))   # one look in 1.5 s
+      self.helper.right.bsd_detected_now = i % 30 == 0   # one look in 1.5 s
       states.append(self.update())
     assert LCS.laneChangeStarting not in states
 
   def test_a_car_on_the_other_side_does_not_matter(self):
-    self.road = RoadView(lines=(0, 0), beside=(True, False))
     self.helper.left.bsd_detected_now = True
     self.ask("right")
     assert self.until(LCS.laneChangeStarting) is not None
@@ -151,7 +149,7 @@ class TestDesireHelperHighway:
   def test_a_car_that_comes_while_the_lamp_flashes(self):
     self.ask("right")
     self.run(1.5)
-    self.road = RoadView(lines=(0, 0), beside=(False, True))
+    self.helper.right.bsd_detected_now = True
     assert LCS.laneChangeStarting not in self.run(3)
     assert self.helper.auto_change_waits
 

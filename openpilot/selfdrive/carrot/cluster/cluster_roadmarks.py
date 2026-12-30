@@ -150,10 +150,6 @@ class RoadMarksInput:
   others: tuple[Other, ...] = ()        # who else is on the road, as the Jetson has seen them in the road camera's picture
   others_t: float = 0.0                 # when: by the comma's clock, and by this computer's; 0: it does not look
   others_at: float = 0.0
-  beside: tuple[bool, bool] = (False, False)       # whether somebody drives in the lane right beside us, left and right, seen through
-  #                                                  the windows in the driver camera's picture
-  beside_t: float = 0.0                 # when, as others_t and others_at
-  beside_at: float = 0.0
 
 
 def _get(obj, name: str):
@@ -353,17 +349,12 @@ def read_message(data, received: float, lag_s: float | None = None, at: float | 
     others = tuple(_others(_added(data, "others", ())))
   else:
     others_t = 0.0
-  beside_t = int(_added(data, "besideEof", 0)) * 1e-9
-  if beside_t and abs(eof - beside_t) <= PICTURE_MAX_S:
-    beside = bool(_get(data, "leftBeside")), bool(_get(data, "rightBeside"))
-  else:
-    beside, beside_t = (False, False), 0.0
   taken = made - (0.1 if lag_s is None else lag_s)     # the road's picture, by this computer's clock
   return RoadMarksInput(int(_get(data, "timestampEof")) * 1e-9, taken, received, speed, yaw_rate, tuple(marks), lines,
                         width, center, kerbs, _spans(_added(data, "open", ())), count, index, tuple(_posts(_added(data, "posts", ()))),
                         tuple(_sides(_added(data, "sides", ()))), (_spans(_added(data, "leftOpen", ())), _spans(_added(data, "rightOpen", ()))),
                         end if end != 0.0 and abs(end) < 300.0 else None, others, others_t,
-                        taken - (eof - others_t) if others_t else 0.0, beside, beside_t, taken - (eof - beside_t) if beside_t else 0.0)
+                        taken - (eof - others_t) if others_t else 0.0)
 
 
 # --- the car's way ---------------------------------------------------------------------------------------------------

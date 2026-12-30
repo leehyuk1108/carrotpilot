@@ -290,11 +290,8 @@ class DesireHelper:
     """AutoTurnControl 4: the lane change the route asks for, once its lamp is answered to the FSM like a web button's.
     ahead: it is AutoTurnControlRightLaneChange that asks, see _want_right_ahead."""
     lane = self.highway_lane
-    window = view.beside if view is not None and view.beside is not None else (False, False)
-    if ahead is not None:
-      window = window[0], window[1] or not ahead[1]
-    lane.look(*(seen or bool(side.bsd_detected_now) or bool(side.side_object_detected)
-                for seen, side in zip(window, (self.left, self.right), strict=True)))
+    left, right = (bool(side.bsd_detected_now) or bool(side.side_object_detected) for side in (self.left, self.right))
+    lane.look(left, right or ahead is not None and not ahead[1])
     asker = lane.side if lane.active else wanted
     line_ok = opens = False
     if asker != BLINKER_NONE:
