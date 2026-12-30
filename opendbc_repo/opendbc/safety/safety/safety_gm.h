@@ -121,6 +121,7 @@ static void gm_spoof_send_after_stock(const GmStockSyncedSpoof *spoof, int addr,
 static struct {
   bool armed;
   bool active;
+  bool idle_seen;
   bool low_speed;
   bool cruise_active;
   uint8_t pedal;
@@ -194,7 +195,12 @@ static void gm_hold_rx(const CANPacket_t *msg) {
     gm_hold.seen |= (uint8_t)(1U << input);
     gm_hold.ts[input] = microsecond_timer_get();
   }
-  if (!gm_hold_inputs_fresh() || safety_rx_checks_invalid || controls_allowed || gas_pressed || regen_braking ||
+  // A cruise button allows controls at once, but openpilot does not engage from a hold: the panda takes them back after
+  // 3 s (main.c). Only controls that openpilot uses end the hold, or its brake was refused from then on and the car
+  // rolled (0000036e, 2026-12-30). A hold starts disengaged: until openpilot has said so, its last word is from before.
+  gm_hold.idle_seen = gm_hold.idle_seen || !heartbeat_engaged;
+  const bool engaged = controls_allowed && heartbeat_engaged && (!gm_hold.active || gm_hold.idle_seen);
+  if (!gm_hold_inputs_fresh() || safety_rx_checks_invalid || engaged || gas_pressed || regen_braking ||
       gm_hold.cruise_active || !gm_hold.low_speed || (gm_hold.active && vehicle_moving)) {
     gm_hold_reset();
   } else {
@@ -207,6 +213,7 @@ static void gm_hold_rx(const CANPacket_t *msg) {
     }
     if (!gm_hold.active && gm_hold.armed && brake_pressed && !vehicle_moving) {
       gm_hold.active = true;
+      gm_hold.idle_seen = !heartbeat_engaged;
     }
     // Python cancels on a light tap. Safety retains only stationary permission:
     // independently timed pedal/switch CAN frames must not interrupt an existing hold.
@@ -681,6 +688,7 @@ static safety_config gm_init(uint16_t param) {
   gm_hold_reset();
   gm_pedal_seen = false;
   gm_pedal_rx_us = 0U;
+  gm_hold.idle_seen = false;
   gm_hold.low_speed = false;
   gm_hold.cruise_active = false;
   gm_hold.pedal = 0U;

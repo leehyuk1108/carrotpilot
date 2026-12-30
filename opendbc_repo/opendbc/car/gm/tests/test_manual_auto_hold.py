@@ -210,7 +210,18 @@ HOLD_FLAGS = int(GMSafetyFlags.HW_CAM | GMSafetyFlags.HW_CAM_LONG | GMSafetyFlag
 def safety(native):
   assert native.set_safety_hooks(structs.CarParams.SafetyModel.gm, HOLD_FLAGS) == 0
   native.init_tests()
+  heartbeat(native, False)
   return native
+
+
+def heartbeat(lib, engaged):
+  """What openpilot last told the panda about itself (panda main_comms.h)."""
+  ctypes.c_bool.in_dll(lib, "heartbeat_engaged").value = engaged
+
+
+def press(lib, button):
+  for value in (1, button, 1):
+    assert rx(lib, 0x1E1, bytes([0, 0, 0, 0, 0, value << 4, 0]))
 
 
 def rx(lib, addr, data):
@@ -273,6 +284,90 @@ def test_native_motion_gas_cruise_clears(safety, change):
   inputs(safety)
   inputs(safety, pedal=0, pressed=False, **change)
   assert not tx_brake(safety)
+  inputs(safety, pedal=0, pressed=False)
+  assert not tx_brake(safety)
+
+
+@pytest.mark.parametrize("button", [2, 3])  # resume, set
+@pytest.mark.parametrize("foot", [False, True])
+def test_native_button_that_does_not_engage_keeps_hold(safety, button, foot):
+  # 0000036e (2026-12-30): resume during the hold. openpilot refused to engage, the panda allowed controls, took them
+  # back 3 s later (main.c) and from then on refused the hold's brake: the car rolled until the driver braked.
+  inputs(safety)
+  if not foot:
+    inputs(safety, pedal=0, pressed=False)
+  press(safety, button)
+  assert safety.get_controls_allowed()
+  inputs(safety, pedal=80 * foot, pressed=foot)
+  assert tx_brake(safety)
+  inputs(safety, pedal=0, pressed=False)
+  inputs(safety, pedal=0, pressed=False)
+  safety.set_controls_allowed(False)
+  inputs(safety, pedal=0, pressed=False)
+  assert tx_brake(safety)
+  assert not tx_brake(safety, 401)
+
+
+@pytest.mark.parametrize("change", [dict(speed=11), dict(speed=174), dict(gas=1), dict(cruise=1)])
+def test_native_hold_still_ends_while_a_button_is_pending(safety, change):
+  inputs(safety)
+  inputs(safety, pedal=0, pressed=False)
+  press(safety, 2)
+  inputs(safety, pedal=0, pressed=False, **change)
+  safety.set_controls_allowed(False)
+  inputs(safety, pedal=0, pressed=False)
+  assert not tx_brake(safety)
+
+
+def test_native_engaging_ends_hold(safety):
+  inputs(safety)
+  inputs(safety, pedal=0, pressed=False)
+  press(safety, 2)
+  inputs(safety, pedal=0, pressed=False)
+  heartbeat(safety, True)
+  inputs(safety, pedal=0, pressed=False)
+  safety.set_controls_allowed(False)
+  heartbeat(safety, False)
+  inputs(safety, pedal=0, pressed=False)
+  assert not tx_brake(safety)
+
+
+def test_native_button_right_after_disengaging_keeps_hold(safety):
+  heartbeat(safety, True)  # sent before openpilot disengaged; the next one is not here yet
+  inputs(safety)
+  inputs(safety, pedal=0, pressed=False)
+  press(safety, 2)
+  inputs(safety, pedal=0, pressed=False)
+  heartbeat(safety, False)
+  inputs(safety, pedal=0, pressed=False)
+  safety.set_controls_allowed(False)
+  inputs(safety, pedal=0, pressed=False)
+  assert tx_brake(safety)
+  # From here on the word is new: engaging ends the hold.
+  press(safety, 2)
+  heartbeat(safety, True)
+  inputs(safety, pedal=0, pressed=False)
+  safety.set_controls_allowed(False)
+  inputs(safety, pedal=0, pressed=False)
+  assert not tx_brake(safety)
+
+
+def test_native_engaging_right_after_hold_starts_ends_it(safety):
+  inputs(safety, pedal=40)
+  press(safety, 3)
+  inputs(safety, order=(3,))  # the hold starts with this frame
+  heartbeat(safety, True)
+  inputs(safety, pedal=0, pressed=False)
+  safety.set_controls_allowed(False)
+  inputs(safety, pedal=0, pressed=False)
+  assert not tx_brake(safety)
+
+
+def test_native_no_hold_from_a_button_alone(safety):
+  inputs(safety, pedal=0, pressed=False)
+  press(safety, 2)
+  inputs(safety, pedal=0, pressed=False)
+  safety.set_controls_allowed(False)
   inputs(safety, pedal=0, pressed=False)
   assert not tx_brake(safety)
 
