@@ -197,6 +197,8 @@ READY_KEEP_S = 1.5        # and the screen waits this long for a foot that let g
 # to 0.84, floored 0.99 once. The room under 0.97 is for a car whose floor reads a little less.
 HARD_GAS = 0.9
 ARMED_LESS = 0.2          # and with the brake on it stays armed this much under it, as a foot on the floor may waver
+# An Avante's pedal is down for up to 0.17 s at a time without its saying how far.
+SAID_S = 0.25
 # How far down it has to be is a setting (user, 2026-12-30), in percent. Over 90 a floored pedal might not get there; under
 # 40 everyday driving does, and it has to stay clear of ROLL_EASE_GAS.
 GAS_PARAM = "ClusterHudSportGas"
@@ -297,9 +299,10 @@ class LaunchTimer:
     self._prev: HudLaunchInput | None = None
     self._seen = -1e9               # when a new reading last came, on this screen's clock
     self._stood = -1e9
-    self._hard_gas, self._hard_pull = HARD_GAS, PULL_MPS2
+    self.need(GAS_PERCENT)
     self._car = ""
     self._tells = False             # this car has said how far its pedal is down
+    self._said = -1e9, 0.0          # and when it last did
     self._both: float | None = None
     self._deep = False              # that began with the accelerator on the floor
     self._ready = -1e9
@@ -351,8 +354,8 @@ class LaunchTimer:
 
   def need(self, percent: int) -> None:
     """How far down the accelerator has to be to bring it up, and what stands for that where the car does not say."""
-    self._hard_gas = percent / 100.0
-    self._hard_pull = PULL_MPS2 - (HARD_GAS - self._hard_gas) * PULL_PER_GAS
+    self._hard_gas = percent / 100.0 + 1e-4    # carState's 40 % is a Float32's 0.400000006
+    self._hard_pull = PULL_MPS2 - (HARD_GAS - percent / 100.0) * PULL_PER_GAS
 
   def _clear(self) -> None:
     self.phase = OFF
@@ -371,11 +374,13 @@ class LaunchTimer:
     if goals is not self._goals:    # the units were changed: what was timed is not to these goals
       self._goals = goals
       self._clear()
-    if reading is not None:         # an Avante's pedal is down a moment before it says how far: that is not a car that never does
+    if reading is not None:
       self._tells = bool(reading.gas) or (self._tells and reading.car == self._car)
       self._car = reading.car
-      if reading.gas is None and self._tells:
-        reading = replace(reading, gas=0.0)
+      if reading.gas is not None:
+        self._said = reading.t_s, reading.gas
+      elif self._tells:             # not a car that never does: it is as far down as it was
+        reading = replace(reading, gas=self._said[1] if 0.0 <= reading.t_s - self._said[0] <= SAID_S else 0.0)
     if gear in ("P", "R", "N") or (reading is not None and reading.engaged):
       self._clear()
       return
@@ -405,7 +410,7 @@ class LaunchTimer:
     moment = (prev.t_s + at.t_s) * 0.5          # of a pedal that changed between the two
     since, until = max(moment, at.t_s - EDGE_S), min(moment, prev.t_s + EDGE_S)   # for how long it was held
     both = at.gas_on and at.brake_on and at.standing and gear == "D"
-    self._deep = both and at.gas is not None and (at.gas > self._hard_gas or (self._deep and at.gas >= self._hard_gas - ARMED_LESS - 1e-6))
+    self._deep = both and at.gas is not None and (at.gas > self._hard_gas or (self._deep and at.gas >= self._hard_gas - ARMED_LESS - 2e-4))
     both = both and (at.gas is None or self._deep)
     if both and self._both is None:
       self._both = since

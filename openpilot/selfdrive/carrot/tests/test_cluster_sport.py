@@ -1,6 +1,7 @@
 """HUD layout 3's sport screen: both pedals at a standstill arm it, letting the brake go runs the clock to 100 km/h."""
 import math
 import os
+import struct
 import sys
 import time
 from dataclasses import replace
@@ -164,6 +165,34 @@ def test_a_change_up_is_one_run_without_knowing_the_pedal(hz):
     if timer.phase != phases[-1]:
       phases.append(timer.phase)
   assert phases == [SP.OFF, SP.RUN]
+
+
+@pytest.mark.parametrize("hz", (5, 20, 100))
+def test_a_reading_without_the_depth_is_no_foot_off_the_pedal(hz):
+  """Found in review: held down past openpilot's end it was a new press, and between the two pedals it was no longer armed."""
+  for lost in (2, 3):
+    timer = SP.LaunchTimer()
+    for i in range(5 * hz):
+      t, n = i / hz, i - 2 * hz
+      gas = 0.0 if t < 1.0 else None if n == lost else 0.97
+      timer.update(HudLaunchInput(t, 20.0, False, t >= 1.0, False, gas, engaged=t < 2.0), "D", t)
+      assert timer.phase == SP.OFF, t
+  timer = SP.LaunchTimer()
+  for i in range(6 * hz):
+    t, n = i / hz, i - 2 * hz
+    gas = 0.0 if t < 1.0 else 0.97 if n < 0 else None if n == 0 else 0.89
+    timer.update(HudLaunchInput(t, 0.0, True, t >= 1.0, True, gas), "D", t)
+  assert timer.phase == SP.READY
+
+
+@pytest.mark.parametrize("percent", range(40, 91, 5))
+def test_exactly_the_setting_is_not_past_it(percent):
+  """Found in review: carState's Float32 made 40% 0.400000006."""
+  gas = struct.unpack("f", struct.pack("f", percent / 100))[0]
+  for value, comes in ((gas, False), (gas + 0.004, True)):
+    car = Drive()
+    car.timer.need(percent)
+    assert (car.to(5.0, speed=20.0, gas=0.1).to(8.0, speed=20.0, gas=value).phases != [SP.OFF]) == comes, value
 
 
 def test_how_far_down_is_a_setting():
