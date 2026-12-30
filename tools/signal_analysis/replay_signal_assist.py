@@ -126,7 +126,8 @@ def run(root, out, reference, cadence, latency):
       if isinstance(sd.personality, str):
         sd.personality = {'aggressive': 0, 'standard': 1, 'relaxed': 2, 'moreRelaxed': 3}[sd.personality]
       sm = dict(carState=cs, selfdriveState=sd, radarState=radar,
-                modelV2=NS(position=NS(x=m['x'], y=m['y']), velocity=NS(x=m['v']), leadsV3=nested(m['leadsV3'])))
+                modelV2=NS(position=NS(x=m['x'], y=m['y']), velocity=NS(x=m['v']), leadsV3=nested(m['leadsV3']),
+                           action=NS(desiredAcceleration=0.0)))  # not in the data: the limit of a stop's braking is by its place alone
       idx = bisect.bisect_right(times, t - latency) - 1
       obs = None if idx < 0 else {**observations[idx], 'session': segment + ':' + cadence}
       valid = bool(mv and 0 <= t - r['model_t'] < .25 and cs.canValid

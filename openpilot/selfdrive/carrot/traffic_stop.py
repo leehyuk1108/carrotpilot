@@ -93,63 +93,74 @@ class TrafficStopModelLeadMatcher:
     return MODEL_LEAD_STOP_OFFSET_M if self._confirmed else 0.0
 
 
+def model_stop_rest(model, v_ego: float) -> float:
+  """m that the model still rolls on after its path, which ends 10 s ahead, before it stands.
+
+  A stop further away than 10 s ends in the path at a speed, and the car stopped at that end, short of the place meant. The model
+  slows down with v ~ distance^0.6: that gives its end speed within 0.1 of the present one in 2,700 frames of the stops of
+  2026-12-29 and 30, at 4-70 km/h. Coming up to a red at 16 km/h (0000036f 20:31:23) the ends were 13-16 m behind a standing car,
+  with the rest 8-11 m, which is where the model then ended. Fast, that place still moves by far more than the rest."""
+  end, speed = float(model.position.x[31]), float(model.velocity.x[31])
+  if not (np.isfinite(end) and np.isfinite(speed)) or end <= 0.0 or v_ego < 0.5:
+    return 0.0
+  left = float(np.clip(speed / v_ego, 0.0, 0.5)) ** (1.0 / 0.6)  # of the way to where the model stands
+  return min(end * left / (1.0 - left), float(np.interp(v_ego * 3.6, [25.0, 40.0], [5.0, 0.0])))
+
+
 class StandingLeadStop:
-  """Make a signal stop behind the car standing just past its stop point (user request 2026-12-25).
+  """Where the car stands that a signal stop comes up behind (user request 2026-12-25, user report 2026-12-30).
 
   A red without a lead makes the stop point the model's end. A car seen standing there afterwards counted only within 2 m of
-  that point, but the model ends 3-6 m behind a standing car, measured with its own lead: 0000034e 14:23:52, at the red the
+  that point, but the model ends 3-9 m behind a standing car, measured with its own lead: 0000034e 14:23:52, at the red the
   lead was lost at 50 m and came back at 46 m, the end stayed 7-9 m short of it, and as the plan brakes harder than the model
-  expects it fell further back: the car stopped 14.1 m behind (12.0 m on 2026-12-24 01:31).
+  expects it fell further back: the car stopped 14.1 m behind (12.0 m on 2026-12-24 01:31). Cars more than 9 m past the end
+  were left out here at first, and the ends that moved about could only bring the stop nearer: 15.4, 14.2 and 12.6 m behind
+  again on 2026-12-30.
 
-  The signal stop stays as it is, with its own stop point. Only the obstacle the plan stops behind is moved up to where that
-  car stood, never nearer than it was, so nothing changes hands when the lead is lost, drives off or comes back. That place is
-  taken once for each stop, while still driving up to it, and is a place on the road: it only comes nearer, also when the car
-  there creeps on (Codex review AC1), another one is seen (AC2, AD2, AE2) or a nearer one comes and goes (AD1). The car still
-  aims well short of the model's end (AC4, AD3, AE3), which can come nearer on the way: without this rule it stops a car's
-  distance (StopDistanceCarrot) before it. A stop almost made or braked hard is left alone (AE1). A car further
-  past the end may stand beyond the stop line or the crossing. The model must see it and the plan follow it (radarState),
-  the same one all the time."""
+  The signal stop stays as it is, with its own stop point. This only says where that car stands, and SignalStopLine makes the
+  stop without keeping room for a car that may stand short of it. Nothing changes hands when the lead is
+  lost, drives off or comes back: its place is taken once for each stop, while still driving up to it, and is a place on the
+  road: it only comes nearer, also when the car there creeps on (Codex review AC1), another one is seen (AC2, AD2, AE2) or a
+  nearer one comes and goes (AD1). One that passes by, or was seen for a moment only, does not bring it nearer than the model's
+  own stop: the plan brakes for it as long as it is there, and it leaves no wall behind. A stop almost made or braked hard is left
+  alone (AE1). The model must see the car and the plan follow it (radarState), the same one all the time."""
   PROBABILITY_MIN = 0.9
   SPEED_MAX = 1.0  # m/s
-  MAX_GAP = 9.0  # m from the model's end to the lead, both from the camera
   DISTANCE_MAX = 50.0  # m, further away the model's end still moves by more than the gap, and the plan eases the stop in
   CONFIRM_FRAMES = 5
   CONFIRM_SPEED_MIN = 5.0  # m/s, slower the stop has too little road left to be moved (AE1)
   CONFIRM_DECEL_MAX = 2.0  # m/s^2, a stop that already has to brake harder is left alone
   CONFIRM_STEP_MAX = 2.0  # m a standing car may be off the place it was seen at a frame before, else it is another one (AE2)
-  SPEED_MIN = 3.0  # m/s, slower the stop is as good as made, and moving it would let the brake go
-  # m, how far before the model's end the car aims to stop at the latest: the plan runs 0.6-0.9 m past its aim, and the end can come
-  # nearer on the way (AE3). Below 3 m/s it says little: in seven stops of the user's it ended 0-0.7 m from where the car stopped
-  # by itself, with the lead 4.5 m or 14 m further on (2026-12-25), so it draws the aim nearer as the car slows
-  END_MARGIN = 2.5
   END_LAG = 0.4  # s the filtered end is behind (update_stop_dist: median of 3, mean of 15, at 20 Hz)
-  FIRM_DECEL = 1.0  # m/s^2, the plan brakes later than a stop that needs more than this, and ends further on than aimed
-  FIRM_MARGIN = 2.0  # m more before the model's end for each m/s^2 above that
+  END_MARGIN = 2.0  # m before the model's end, up to which a car that does not stand there can bring the place nearer
 
   def __init__(self):
     self._count = 0
+    self._nearer = 0  # frames in a row with the same standing car nearer than the place
+    self._nearer_at = np.inf  # m to that car in the last frame
     self._track = None
     self._last = 0.0  # m to the car in the last frame
     self._ends = deque(maxlen=3)  # m to the model's end in the last frames: one alone can be 3-10 m off
     self._seen = np.inf  # m to the nearest place the car was seen at while it is being confirmed
-    self._place = None  # m to the obstacle for the plan, as radarState has it; None: no car confirmed in this stop, 0: passed
+    self._place = None  # m to the car, as radarState has it; None: no car confirmed in this stop, 0: passed
 
-  def update(self, stopping: bool, red: bool, v_ego: float, model, radar_state, end: float, follow_distance: float,
-             stop_distance: float, dt: float) -> None:
-    """Once per frame. stopping: a signal stop is under way. end: m to the model's end, filtered.
-    follow_distance: m the plan keeps to a standing car at this speed, stop_distance: the same once stopped."""
-    self._ends.append(float(model.position.x[31]))
+  def update(self, stopping: bool, red: bool, v_ego: float, model, radar_state, end: float, dt: float) -> None:
+    """Once per frame. stopping: a signal stop is under way. end: m to the model's end, filtered."""
+    last_end = float(model.position.x[31])
+    if np.isfinite(last_end):
+      self._ends.append(last_end)
+    last_end = float(np.median(self._ends)) - v_ego * dt if self._ends else 0.0
     self._seen -= v_ego * dt
     self._last -= v_ego * dt
+    self._nearer_at -= v_ego * dt
     if not stopping:
-      self._place = None
+      self._place, self._nearer = None, 0
     elif self._place is not None:
       self._place -= v_ego * dt
     # The filtered end is behind, and the last frames' one alone can be off: the nearer of the two (AD3)
-    end = min(end - v_ego * self.END_LAG, float(np.median(self._ends)) - v_ego * dt)
-    decel = v_ego ** 2 / (2.0 * max(end, 0.1))  # m/s^2 to stop there
+    end = min(end - v_ego * self.END_LAG, last_end) if np.isfinite(end) else last_end
     lead = radar_state.leadOne
-    easy = v_ego >= self.CONFIRM_SPEED_MIN and decel <= self.CONFIRM_DECEL_MAX
+    easy = v_ego >= self.CONFIRM_SPEED_MIN and v_ego ** 2 <= 2.0 * self.CONFIRM_DECEL_MAX * max(end, 0.1)
     ready = stopping and red and lead.status and easy and self._standing_at_stop(model, lead)
     track = (lead.radar, lead.radarTrackId) if ready else None  # a lead only the camera sees has no number
     if track is None or track != self._track or abs(lead.dRel - self._last) > self.CONFIRM_STEP_MAX:
@@ -161,34 +172,28 @@ class StandingLeadStop:
       if self._place is None and self._count >= self.CONFIRM_FRAMES:
         self._place = self._seen
     if self._place is not None:
-      # Any car the plan sees nearer than that place moves it there for good, standing or not and at any speed (AD1)
-      firm = self.FIRM_MARGIN * max(0.0, decel - self.FIRM_DECEL) if v_ego >= self.SPEED_MIN else 0.0
-      nearest = min((float(one.dRel) for one in (lead, radar_state.leadTwo) if one.status), default=np.inf)
-      self._place = max(0.0, min(self._place, nearest, end - self.END_MARGIN - firm + stop_distance))
-      if v_ego < self.SPEED_MIN:  # nearly there: the car may glide up to that place, but not let the brake go or speed up for it
-        self._place = min(self._place, follow_distance)
+      # Any car the plan sees nearer than that place moves it there for good, at any speed of ours (AD1), if it stands there
+      cars = [(float(one.dRel), abs(one.vLead) <= self.SPEED_MAX) for one in (lead, radar_state.leadTwo) if one.status and np.isfinite(one.dRel)]
+      standing = min((place for place, stands in cars if stands), default=np.inf)
+      if standing >= self._place or abs(standing - self._nearer_at) > self.CONFIRM_STEP_MAX:
+        self._nearer = 0
+      self._nearer_at = standing
+      self._nearer += standing < self._place
+      nearest = max(min((place for place, _ in cars), default=np.inf), end - self.END_MARGIN)
+      self._place = max(0.0, min(self._place, nearest, standing if self._nearer >= self.CONFIRM_FRAMES else np.inf))
 
   @property
-  def confirmed(self) -> bool:
-    """A car was seen standing there in this stop."""
-    return self._place is not None
-
-  def stop_distance(self, stop_distance: float, configured_adjust: float, model_lead_offset: float) -> float:
-    """m to the stop point for the plan, which adds its own adjustment to it."""
-    if not self._place:
-      return stop_distance
-    # The plan picks that adjustment by its own speed, which may be on the other side of a standstill: the larger of the two
-    adjust = max(get_traffic_stop_distance_adjust(configured_adjust, v_ego, model_lead_offset) for v_ego in (0.0, 1.0))
-    return max(stop_distance, self._place - adjust)
+  def place(self) -> float | None:
+    """m to the car seen standing there in this stop, None: none was."""
+    return self._place
 
   def _standing_at_stop(self, model, radar_lead) -> bool:
     if len(model.leadsV3) == 0 or len(model.leadsV3[0].x) == 0 or len(model.leadsV3[0].v) == 0:
       return False
     lead = model.leadsV3[0]
-    stop_x = model.position.x[31]
     return bool(lead.prob >= self.PROBABILITY_MIN and abs(lead.v[0]) <= self.SPEED_MAX and
-                abs(radar_lead.vLead) <= self.SPEED_MAX and max(lead.x[0], radar_lead.dRel) <= self.DISTANCE_MAX and
-                0.0 <= lead.x[0] - stop_x <= self.MAX_GAP and radar_lead.dRel + RADAR_TO_CAMERA - stop_x <= self.MAX_GAP)
+                abs(radar_lead.vLead) <= self.SPEED_MAX and radar_lead.dRel <= self.DISTANCE_MAX and
+                model.position.x[31] <= lead.x[0] <= self.DISTANCE_MAX)
 
 
 class SignalStopLine:
@@ -204,7 +209,14 @@ class SignalStopLine:
   all the way once it stays; one that moves away counts once it stays.
 
   Once a car was seen that may stand short of that place, the rest of this stop is made as before: the distance that the plan
-  keeps is room for a car that is lost again. In four of those six stops, the ones looked at, none was seen."""
+  keeps is room for a car that is lost again. In four of those six stops, the ones looked at, none was seen. With a car of which
+  is known where it stands (StandingLeadStop) no such room is needed: the stop is a little past the model's end, and never nearer
+  to that car than StopDistanceCarrot.
+
+  The plan also braked harder than the model all the way, by 25-60 %: it keeps a time gap to the stop point as to a car, so it
+  slows down early and creeps the last metres. The slower car made the model end nearer, and that the plan slow down again. In the
+  ten stops of 2026-12-29 and 30 the car stood 2-9 m short of where the model had wanted to stop, up to 11 m before the stop line.
+  BRAKE is the hardest braking that a stop needs, and that of the model's own path within 0.2 m/s^2: the plan gets it as a limit."""
   MARGIN = 1.5  # m before the end at least: the plan may run past its aim by 0.6 m, and the end may still come nearer
   KEEP = 3.0  # s that a car is kept in mind without a red, or that it was seen before one
   ENDS_KEEP = 1.0  # s that a light may be misread in the middle of a stop. After more the next red is another one
@@ -222,14 +234,26 @@ class SignalStopLine:
   FARTHER_SPEED_MIN = 5.0  # m/s, slower the end only says where this braking ends
   SPEED_MIN = 3.0  # m/s, slower a firm stop is as good as made, and that margin goes until CREEP
   CREEP = 1.0  # m/s, slower the car is not told to let the brake go for a place farther on
+  CAR_NEAR, CAR_FAR = 10.0, 14.0  # m from the model's end to a standing car: up to the first the model stops behind that car. From the
+  # second on that car may stand beyond a stop line
+  CAR_CLOSER = 2.0  # m past the end behind such a car. The lines in the pictures of those stops were 2-4 m past it
+  BRAKE = 1.15  # times an even braking to the place: a little more at first, less at the end
+  BRAKE_LAG = 0.2  # s until the car brakes as told
+  BRAKE_LEAST = 0.4  # m/s^2 that are always allowed
+  BRAKE_MODEL = 0.2  # m/s^2 less than the model asks for at most: it stops at its end, which is nearer than the place behind a car
+  BRAKE_MOST = 3.0  # m/s^2: a stop that needs more has no limit
 
   def __init__(self):
-    self._ends = deque(maxlen=7)  # m to where the model's end was in the last frames
+    self._ends = deque(maxlen=7)  # m to where the model would have stopped in the last frames: its end and the rest
+    self._rests = deque(maxlen=7)  # m of that beyond the end
     self._red_ends = deque(maxlen=31)  # the same, of this red only: up to 15 can be wrong, as with a light taken for green
     self._line = None  # m to the obstacle for a stop at the end; None: no signal stop
     self._far = np.inf  # m that it can be ahead at most: where the end was most of the time, and it does not move away at will
     self._slowed = False  # this stop has begun faster than SPEED_MIN
+    self._slow_limit = np.inf  # m to an obstacle that lets the brake go, for a car that has slowed below CREEP
     self._car = False  # a car was seen on the way to this red
+    self._end = 0.0  # m to the model's end, the nearer of what the last frames say
+    self._back = 0.0  # m that the car stops after it (before it: negative) without a car there
     self._aim = self._comfortable = 0.0  # m to an obstacle for a stop at the end as it is now, and to one that DECEL stops for
     self._since_stop = self._since_red = self._since_car = np.inf  # s
 
@@ -240,16 +264,20 @@ class SignalStopLine:
     self._since_stop = 0.0 if stopping else self._since_stop + dt
     self._since_red = 0.0 if stopping or red else self._since_red + dt
     last_end = float(model.position.x[31])
-    self._ends.append(last_end)
     if self._since_stop > self.ENDS_KEEP:
       self._red_ends.clear()
-    if stopping and red:
-      self._red_ends.append(last_end)
+    if np.isfinite(last_end):
+      self._rests.append(model_stop_rest(model, v_ego))
+      self._ends.append(last_end + self._rests[-1])
+      if stopping and red:
+        self._red_ends.append(self._ends[-1])
     for ends in (self._ends, self._red_ends):
       for i in range(len(ends)):
         ends[i] -= v_ego * dt
     # The filtered end is behind, and the last frames' one alone can be off: the nearer of the two
-    near = min(end - v_ego * self.END_LAG, float(np.median(self._ends)))
+    near = float(np.median(self._ends)) if self._ends else 0.0
+    if self._rests and np.isfinite(end):
+      near = min(end + float(np.median(self._rests)) - v_ego * self.END_LAG, near)
     stays, mostly = near, np.inf
     if len(self._red_ends) >= self.ENDS_NEAR:
       most = float(np.median(self._red_ends))
@@ -264,34 +292,56 @@ class SignalStopLine:
     if gas or self._since_red > self.KEEP:
       self._car = False
     if not stopping:
-      self._line, self._far, self._slowed = None, np.inf, False
+      self._line, self._far, self._slowed, self._slow_limit = None, np.inf, False, np.inf
       return
     self._car |= self._since_car <= self.KEEP
+    self._end = min(near, stays)
+    self._back = min(float(configured_adjust), -self.MARGIN)
 
     def aim(end: float) -> float:
       ease = np.interp(end, [0.0, self.EASE_DISTANCE], [1.0, np.interp(v_ego * 3.6, [0.0, 100.0], [1.0, self.EASE_RATIO])])
       firm = max(0.0, v_ego ** 2 / (2.0 * max(end, 0.1)) - self.FIRM_DECEL) * np.interp(v_ego, [self.CREEP, self.SPEED_MIN], [0.0, 1.0])
-      return end * ease + min(float(configured_adjust), -self.MARGIN) - self.FIRM_MARGIN * firm + stop_distance
+      return end * ease + self._back - self.FIRM_MARGIN * firm + stop_distance
 
     self._comfortable = v_ego ** 2 / (2.0 * self.DECEL) + stop_distance
     self._aim = max(aim(min(near, stays)), min(self._comfortable, aim(stays)))
     farther = ((self.FARTHER_RATE if v_ego >= self.FARTHER_SPEED_MIN else 0.0) - v_ego) * dt
     self._far = min(aim(mostly) if mostly < np.inf else np.inf, self._far + farther)
     self._slowed |= v_ego >= self.SPEED_MIN
-    if self._slowed and v_ego < self.CREEP:
-      self._far = min(self._far, follow_distance)
-    self._line = max(0.0, min(self._aim, self._far))
+    self._slow_limit = follow_distance if self._slowed and v_ego < self.CREEP else np.inf
+    self._far = min(self._far, self._slow_limit)
+    self._line = min(self._aim, self._far)
 
-  def stop_distance(self, stop_distance: float, configured_adjust: float, model_lead_offset: float) -> float:
-    """m to the stop point for the plan, which adds its own adjustment to it."""
+  def _obstacle(self, car: float | None) -> float:
+    """m to the obstacle for the plan. car: m to one that is known to stand there, None: none is."""
+    if car is None:
+      return max(0.0, self._line)
+    closer = np.interp(car + RADAR_TO_CAMERA - self._end, [self.CAR_NEAR, self.CAR_FAR], [self.CAR_CLOSER - self._back, 0.0])
+    return max(0.0, min(self._line + float(closer), self._slow_limit, car))
+
+  def stop_distance(self, stop_distance: float, configured_adjust: float, model_lead_offset: float, car: float | None = None) -> float:
+    """m to the stop point for the plan, which adds its own adjustment to it. car: m to one that is known to stand there."""
     if self._line is None:
       return stop_distance
     # The plan picks that adjustment by its own speed, which may be on the other side of a standstill: the larger of the two
     adjust = max(get_traffic_stop_distance_adjust(configured_adjust, v_ego, model_lead_offset) for v_ego in (0.0, 1.0))
-    if not self._car:
-      return self._line - adjust
+    if car is not None or not self._car:
+      return self._obstacle(car) - adjust
     # As before. The car may be faster here than it would have been, and has no reason to brake hard for a car that is not in sight
     return max(0.0, min(self._aim, max(stop_distance + adjust, self._comfortable))) - adjust
+
+  def accel_min(self, v_ego: float, stop_distance: float, model_accel: float, leads, car: float | None = None) -> float | None:
+    """m/s^2: the hardest braking that this stop needs, None: no limit. stop_distance: m that the plan keeps to an obstacle once
+    stopped, model_accel: what the model asks for, leads: those that the plan follows. The stop must be made before each of them."""
+    if self._line is None or (self._car and car is None):
+      return None
+    place = self._obstacle(car) - stop_distance
+    if any(lead.status and not lead.dRel - stop_distance >= place for lead in leads):
+      return None
+    place -= v_ego * self.BRAKE_LAG
+    if not place > 0.0 or v_ego ** 2 > 2.0 * self.BRAKE_MOST * place or not np.isfinite(model_accel):
+      return None
+    return min(-self.BRAKE_LEAST, -self.BRAKE * v_ego ** 2 / (2.0 * place), float(model_accel) + self.BRAKE_MODEL)
 
   def _cars(self, model, radar_state) -> list[tuple[float, float]]:
     """m to it from the front bumper and m/s."""
