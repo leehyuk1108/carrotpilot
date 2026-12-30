@@ -74,7 +74,7 @@ def main():
   for channel in writer.events:
     writer.publish(channel)
 
-  def emit(path, mac, decoder, tokens, now):
+  def emit(path, mac, decoder, tokens, now, input_time=None):
     nonlocal last_event
     device = settings['devices'][mac]
     testing = learning.get('address') == mac
@@ -89,7 +89,8 @@ def main():
         if token not in decoder.repeated:
           writer.attention(mac, action, now)
         if action != 'none':
-          writer.send(mac, action, now, hold=f'{path}:{token}' if token in held else None, repeat=token in decoder.repeated)
+          created = input_time if input_time is not None and action in ('blinkerLeft', 'blinkerRight') else now
+          writer.send(mac, action, created, hold=f'{path}:{token}' if token in held else None, repeat=token in decoder.repeated)
           last_fire[mac, token] = now
           emitted, reason = True, 'sent'
       last_event = {'id': uuid.uuid4().hex, 'time': now, 'address': mac, 'button': token,
@@ -158,7 +159,7 @@ def main():
           if not 0 <= now - stamp < 0.4:
             decoder.feed(0, 3, 0, now)
             continue
-          emit(path, mac, decoder, decoder.feed(kind, code, value, stamp), now)
+          emit(path, mac, decoder, decoder.feed(kind, code, value, stamp), now, input_time=stamp)
         emit(path, mac, decoder, decoder.flush(now), now)
       now = time.monotonic()
       writer.prune({mac for _, mac, _ in opened.values()

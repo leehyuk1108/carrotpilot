@@ -6,7 +6,7 @@ from opendbc.car.hyundai.scalar import clip_float
 from opendbc.car import CanBusBase, DT_CTRL
 from opendbc.car.carlog import carlog
 from opendbc.car.crc import CRC16_XMODEM
-from opendbc.car.hyundai.values import CAR, HyundaiFlags, HyundaiExtFlags
+from opendbc.car.hyundai.values import CAR, DASHED_LANE_CARS, SMOOTH_LEAD_STOP_CAR, HyundaiFlags, HyundaiExtFlags
 from opendbc.car.hyundai.stopping import MOVING_SPEED, STOP_LOWER_BAND
 from opendbc.car.hyundai.stop_object import apply_signal_stop_object
 from openpilot.common.params import Params
@@ -49,10 +49,19 @@ def apply_canfd_stopping(values, CS, controller, accel, previous_value, jerk_u, 
   blocked = (not finite or not CS.out.canValid or brake_blocked or CS.out.gasPressed
              or str(CS.out.gearShifter) != "drive" or longitudinal_interlock_active(CS))
   previous_phase = controller.phase
+  smooth_lead_stop = False
+  if CS.CP.carFingerprint in SMOOTH_LEAD_STOP_CAR and not soft_hold:
+    cp_params = getattr(CS, "control_params", None) or getattr(CS, "op_params", None)
+    if cp_params is not None:
+      try:
+        smooth_lead_stop = bool(cp_params.get_bool("SmoothLeadStop"))
+      except Exception:
+        smooth_lead_stop = False
   command = controller.update(
     active=values["ACCMode"] == 1 and not blocked, requested=bool(values["StopReq"]), speed=speed,
     held=CS.canfdSccHoldActive, accel=accel, previous_value=previous_value,
     jerk_u=max(0.0, min(jerk_u, 5.0)), jerk_l=max(1.0, min(jerk_l, 5.0)),
+    smooth_lead_stop=smooth_lead_stop,
   )
   if blocked or values["ACCMode"] != 1:
     values.update(StopReq=0, aReqRaw=0.0, aReqValue=0.0, AccelLimitBandLower=0.0)

@@ -19,6 +19,8 @@ from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import (J_EG
                                                                                      StockLeadSpacing)
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import T_IDXS as T_IDXS_MPC
 from openpilot.selfdrive.controls.lib.drive_helpers import CONTROL_N, get_accel_from_plan, is_volkswagen_meb
+from opendbc.car.drive_profiles import is_hyundai_canfd_enhanced, drive_profile_for_cp
+from openpilot.selfdrive.controls.lib.stop_go_assist import DEPART_ACCEL, departure_go, soft_stop, stop_guard
 from openpilot.selfdrive.controls.lib.cutin_predecel import (
   apply_cutin_predecel_accel_limit,
   get_cutin_predecel_accel_limit,
@@ -158,6 +160,12 @@ class LongitudinalPlanner:
     self.lead2_predecel_cap = PredecelCap(dt)
     self.lead2_predecel_supported = lead2_predecel_supported(CP)
     self.lead2_predecel_enabled = False
+    # 현대·기아·제네시스 CAN-FD 전용 격리 프로필 (GM·EV6·엘란트라 AD는 항상 False/_DISABLED)
+    self.hkg_enhanced = is_hyundai_canfd_enhanced(CP)
+    self.hkg_profile = drive_profile_for_cp(CP)
+    self.since_standstill = 0.0
+    self._hkg_stop_go_mode = 0
+    self._hkg_param_count = 0
     self.autospeed_enabled = False
     self.autospeed = Autospeed(self.dt)
     self.lead2_predecel_previous = None
@@ -552,6 +560,9 @@ class LongitudinalPlanner:
       self.apply_e2e_handover_stop(sm, carrot)
     self.apply_lead_model_stop(sm, carrot, reset_state, force_slow_decel)
     self.apply_lead_stop_early(sm, carrot, reset_state)
+    if self.hkg_enhanced:
+      self.apply_hkg_stop_go_assist(sm, carrot, reset_state, accel_limits_turns[1], v_cruise, force_slow_decel)
+      self.apply_hkg_closing_merge_coast(sm, carrot, a_target_prev, reset_state)
     if self.bolt_camera_long:
       if self.bolt_low_speed_brake_count % 20 == 0:
         self.bolt_low_speed_brake = read_low_speed_brake_mode(self.params)
@@ -778,6 +789,63 @@ class LongitudinalPlanner:
       self.a_desired = min(self.a_desired, accel)
       self.coasting_target = 0.0
       self.coasting.reset()
+
+  def apply_hkg_stop_go_assist(self, sm, carrot, reset_state, accel_max, v_cruise, force_slow_decel=False):
+    """현대·기아·제네시스 CAN-FD 전용 정차·출발 보정 (StopGoLongAssist, 기본 OFF)."""
+    if not self.hkg_enhanced:
+      return
+    if self._hkg_param_count % 20 == 0:
+      try:
+        self._hkg_stop_go_mode = self.params.get_int("StopGoLongAssist")
+      except Exception:
+        self._hkg_stop_go_mode = 0
+    self._hkg_param_count += 1
+    cs = sm['carState']
+    self.since_standstill = 0.0 if cs.standstill else self.since_standstill + self.dt
+    mode = self._hkg_stop_go_mode
+    if (mode <= 0 or reset_state or self.mpc.mode != 'acc' or cs.gasPressed or cs.brakePressed
+        or carrot.soft_hold_active or carrot.lane_change_active):
+      return
+    lead = sm['radarState'].leadOne
+    allow_relax = not force_slow_decel and self.mpc.source == 'lead0' and not sm['radarState'].leadTwo.status
+    a_target = self.output_a_target
+    if mode >= 1:
+      a_target = stop_guard(a_target, cs.vEgo, lead, carrot.stop_distance)
+    if mode >= 3 and allow_relax:
+      a_target = soft_stop(a_target, cs.vEgo, lead)
+    if (mode >= 2 and allow_relax and v_cruise > cs.vEgo and accel_max > 0
+        and carrot.xState.name not in ('e2eStop', 'e2eStopped') and getattr(carrot, 'trafficState', None) is not None
+        and carrot.trafficState.name != 'red'
+        and departure_go(cs.vEgo, lead, self.since_standstill, self.lead_track_frames[0] >= 3)):
+      self.output_should_stop = False
+      a_target = max(a_target, min(DEPART_ACCEL, accel_max, (v_cruise - cs.vEgo) / self.dt))
+    if a_target != self.output_a_target:
+      v_next = max(0., cs.vEgo + a_target * self.dt)
+      if a_target < self.output_a_target:
+        self.output_v_target_now = min(self.output_v_target_now, v_next)
+        self.a_desired = min(self.a_desired, a_target)
+      else:
+        self.output_v_target_now = max(self.output_v_target_now, v_next)
+        self.a_desired = max(self.a_desired, a_target)
+      self.output_a_target = a_target
+
+  def apply_hkg_closing_merge_coast(self, sm, carrot, previous_a_target, reset_state):
+    """현대·기아·제네시스 CAN-FD 전용 합류부 근접 가속 완화 (GM·EV6·엘란트라 AD 제외)."""
+    if not (self.hkg_enhanced and self.hkg_profile.closing_merge_coast and self.CP.openpilotLongitudinalControl):
+      return
+    cs = sm['carState']
+    radar_state = sm['radarState']
+    if (self.mpc.mode == 'acc' and getattr(radar_state, 'closingMerge', False)
+        and not reset_state and sm['carControl'].longActive
+        and not cs.gasPressed and not cs.brakePressed and not cs.leftBlinker and not cs.rightBlinker
+        and not carrot.lane_change_active and sm.all_checks(['radarState', 'carState', 'carControl'])):
+      ceiling = max(-0.25, previous_a_target - 0.75 * self.dt)
+      if self.output_a_target > ceiling:
+        self.output_a_target = ceiling
+        self.a_desired = min(self.a_desired, ceiling)
+        self.output_v_target_now = min(self.output_v_target_now, max(0.0, cs.vEgo + ceiling * self.dt))
+        self.output_j_target_now = min(self.output_j_target_now, (ceiling - previous_a_target) / self.dt)
+        self.coasting_target = 0.0
 
   def apply_parallax(self, sm, reset_state, now=None, camera_now=None):
     """The lower of the final target and what Parallax asks for, and a stop when either wants one (parallax.py). As apply_lead_stop_early,

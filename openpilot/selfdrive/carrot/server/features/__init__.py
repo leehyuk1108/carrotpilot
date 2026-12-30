@@ -14,6 +14,7 @@ from . import (
   lowcan,
   navigation,
   obd_devices,
+  obd_diag,
   obd_high_beam,
   obd_reverse_lamp,
   obd_turn_buttons,
@@ -61,6 +62,7 @@ def register_all(app: web.Application) -> None:
   settings.register(app)
   params.register(app)
   obd_devices.register(app)
+  obd_diag.register(app)
   lowcan.register(app)
   phone_doors.register(app)
   obd_high_beam.register(app)

@@ -9,6 +9,8 @@ from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.hyundai import hyundaicanfd, hyundaican
 from opendbc.car.hyundai.carstate import CarState
 from opendbc.car.hyundai.stopping import CanfdStopping
+from opendbc.car.hyundai.reverse_bvm import ReverseBvm
+from opendbc.car.drive_profiles import is_hyundai_canfd_enhanced
 from opendbc.car.hyundai.steering_handover import SteeringHandover
 from opendbc.car.carlog import carlog
 from opendbc.car.hyundai.hyundaicanfd import CanBus
@@ -210,6 +212,7 @@ class CarController(CarControllerBase):
     self.display_lead_lateral = hyundaicanfd.DisplayLeadLateralFilter()
     self.canfd_stopping = (CanfdStopping()
                            if CP.flags & HyundaiFlags.CANFD and CP.openpilotLongitudinalControl else None)
+    self.reverse_bvm = ReverseBvm(self.CAN.ECAN) if is_hyundai_canfd_enhanced(CP) and not CP.passive else None
     self.apply_torque_last = 0
     self.car_fingerprint = CP.carFingerprint
     pedal_interceptor_params = get_pedal_interceptor_params(CP)
@@ -405,6 +408,10 @@ class CarController(CarControllerBase):
       self.camera_scc_params = params.get_int("HyundaiCameraSCC")
       self.enable_corner_radar = params.get_int("EnableCornerRadar")
       self.paddle_mode = params.get_int("PaddleMode")
+      if self.canfd_stopping is not None and is_hyundai_canfd_enhanced(self.CP):
+        self.canfd_stopping.final_taper = params.get_bool("SmoothFinalStop")
+      if self.reverse_bvm is not None:
+        self.reverse_bvm.configure(getattr(CS, "cp", None), params.get_int("CanfdReverseBvmSide"))
     self.runtime_timing.mark('hyundai_params')
 
     actuators = CC.actuators
@@ -671,6 +678,11 @@ class CarController(CarControllerBase):
         ))
         if not camera_scc:
           can_sends.extend(hyundaicanfd.create_lfa_icon_non_camera_scc(self.packer, CS, self.CAN, CC))
+
+      if self.reverse_bvm is not None and self.reverse_bvm.side:
+        view = self.reverse_bvm.request(CS.out, now_nanos)
+        if view is not None:
+          can_sends.append(view)
 
       # blinkers
       if hda2 and self.CP.flags & HyundaiFlags.ENABLE_BLINKERS:
