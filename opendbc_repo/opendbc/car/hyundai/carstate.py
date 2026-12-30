@@ -328,6 +328,7 @@ class CarState(CarStateBase):
 
     self.cruise_buttons: deque = deque([Buttons.NONE] * PREV_BUTTON_SAMPLES, maxlen=PREV_BUTTON_SAMPLES)
     self.main_buttons: deque = deque([Buttons.NONE] * PREV_BUTTON_SAMPLES, maxlen=PREV_BUTTON_SAMPLES)
+    self.gv80_radar = None
 
     self.gear_msg_canfd = "GEAR" if CP.extFlags & HyundaiExtFlags.CANFD_GEARS_69 else \
                           "ACCELERATOR" if CP.flags & HyundaiFlags.EV else \
@@ -3706,6 +3707,10 @@ class CarState(CarStateBase):
       if right_block:
         ret.rightBlindspot = True
 
+    if self.gv80_radar is not None and Bus.radar in can_parsers:
+      now_radar = max(can_parsers[Bus.radar]._last_update_nanos, cp._last_update_nanos)
+      self.gv80_radar.update(can_parsers[Bus.radar], ret, now_radar)
+
     if self.hda_info_4a3 is not None:
       speedLimit = self.hda_info_4a3["SPEED_LIMIT"]
       if not self.is_metric:
@@ -3875,6 +3880,8 @@ class CarState(CarStateBase):
       if CP.carFingerprint == CAR.GENESIS_GV80_PE:
         msgs.append((LEGACY_NAVI_RAMP_4DC_MSG, math.nan))
         alt_msgs.append((CANFD_NAVI_STATUS_MSG, math.nan))
+    if CP.carFingerprint == CAR.GENESIS_GV80:
+      msgs += [("SPAS2", math.nan)]
     msgs.append((LEGACY_NAVI_PROFILE_4B8_MSG, math.nan))
     if not (CP.flags & HyundaiFlags.CANFD_ALT_BUTTONS):
       # TODO: this can be removed once we add dynamic support to vl_all
@@ -3890,6 +3897,8 @@ class CarState(CarStateBase):
     # Validate route, turn and liveness frame sizes before they enter vl_all,
     # including malformed frames followed by a valid frame in the same batch.
     nav_addresses = (0x09A, 0x099, 0x363, 0x364) if ev4_navi or wrapped_navi else (0x4BF, 0x4B9, 0x4B4, 0x4A3)
+    if CP.carFingerprint == CAR.GENESIS_GV80 and not (ev4_navi or wrapped_navi):
+      nav_addresses += (0x4B5,)
     if CP.carFingerprint == CAR.GENESIS_GV80_PE:
       nav_addresses += (0x4DC,)
     for address in nav_addresses:
@@ -3904,6 +3913,16 @@ class CarState(CarStateBase):
       Bus.cam: CANParser(DBC[CP.carFingerprint][Bus.pt], [], CAN.CAM),
       Bus.alt: CANParser(DBC[CP.carFingerprint][Bus.pt], alt_msgs, CAN.ACAN),
     }
+    if self is not None:
+      self.gv80_radar = None
+    if (self is not None and CP.carFingerprint == CAR.GENESIS_GV80 and
+        CP.extFlags & HyundaiExtFlags.CORNER_RADAR_OBJECTS_241 and self.op_params.get_int("EnableCornerRadar") in (1, 2)):
+      from opendbc.car.hyundai.gv80_radar import Gv80CornerRadar
+      from opendbc.car.hyundai.radar_interface import get_corner_object_241_can_parser
+      radar = get_corner_object_241_can_parser(CP, True)
+      if radar is not None:
+        parsers[Bus.radar] = radar
+        self.gv80_radar = Gv80CornerRadar()
     if not (ev4_navi or wrapped_navi):
       navi_parser = CANParser(CANFD_NAVI_TBT_DBC, [(CANFD_NAVI_TBT_MSG, math.nan)], CAN.ECAN)
       parsers[Bus.navi] = navi_parser

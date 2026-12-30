@@ -1,11 +1,11 @@
 from opendbc.car import Bus, get_safety_config, structs
 from opendbc.car.hyundai.hyundaicanfd import CanBus
-from opendbc.car.hyundai.values import HyundaiFlags, CAR, DBC, CANFD_RADAR_SCC_CAR, \
+from opendbc.car.hyundai.values import HyundaiFlags, CAR, DBC, CANFD_RADAR_SCC_CAR, CANFD_1CF_BUTTONS_CAR, \
                                                    CANFD_UNSUPPORTED_LONGITUDINAL_CAR, \
                                                    UNSUPPORTED_LONGITUDINAL_CAR, HyundaiSafetyFlags, HyundaiExtFlags, \
                                                    CANFD_HYBRID_STATUS_ADDR, CANFD_HYBRID_STATUS_DLC, \
                                                    EV_MODE_STATUS_ADDR, EV_MODE_STATUS_DLC, bosch_mrrevo14f_bus
-from opendbc.car.hyundai.radar_interface import RADAR_START_ADDR
+from opendbc.car.hyundai.radar_interface import CORNER_OBJECT_241_ADDRS, RADAR_START_ADDR
 from opendbc.car.interfaces import CarInterfaceBase
 from opendbc.car.disable_ecu import disable_ecu
 from opendbc.car.hyundai.carcontroller import CarController
@@ -63,6 +63,8 @@ class CarInterface(CarInterfaceBase):
       ret.alphaLongitudinalAvailable = True #candidate not in (CANFD_UNSUPPORTED_LONGITUDINAL_CAR | CANFD_RADAR_SCC_CAR)
       ret.enableBsm = any(fingerprint[bus].get(addr) == size
                           for bus in (CAN.ECAN, CAN.CAM) for addr, size in ((0x1BA, 24), (0x1E5, 16)))
+      if any(fingerprint[bus].get(0x1BA) == 24 for bus in (CAN.ECAN, CAN.CAM)):
+        ret.extFlags |= HyundaiExtFlags.CANFD_REAR_BSM.value
 
       if 0x105 in fingerprint[CAN.ECAN]:
         ret.flags |= HyundaiFlags.HYBRID.value
@@ -90,9 +92,13 @@ class CarInterface(CarInterfaceBase):
       if all(fingerprint[CAN.ACAN].get(addr) == 32 for addr in range(0x235, 0x249)):
         ret.extFlags |= HyundaiExtFlags.CORNER_RADAR_OBJECTS_235.value
         print("##### Corner radar objects 0x235 group detected")
-      if all(fingerprint[CAN.ACAN].get(addr) == 32 for addr in range(0x180, 0x185)):
+      # GV80 camera traffic matches these IDs and lengths even without a complete 24-byte radar group.
+      if candidate != CAR.GENESIS_GV80 and all(fingerprint[CAN.ACAN].get(addr) == 32 for addr in range(0x180, 0x185)):
         ret.extFlags |= HyundaiExtFlags.CORNER_RADAR_OBJECTS_180.value
         print("##### Corner radar objects 0x180 group detected")
+      if candidate == CAR.GENESIS_GV80 and all(fingerprint[CAN.ACAN].get(addr) == 24 for addr in CORNER_OBJECT_241_ADDRS):
+        ret.extFlags |= HyundaiExtFlags.CORNER_RADAR_OBJECTS_241.value
+        print("##### Corner radar objects 0x241 group detected")
       # The 0x430/0x440 layout is not validated as object data. Keep these
       # frames available in raw logs for offline analysis, but do not advertise
       # them as live corner-radar tracks.
@@ -115,13 +121,13 @@ class CarInterface(CarInterfaceBase):
             print("$$$CANFD ALT_STEERING2")
 
         ## carrot: canival 4th, no 0x1cf
-        if 0x1cf not in fingerprint[CAN.ECAN]: # 0x1cf(463): CRUISE_BUTTONS
+        if 0x1cf not in fingerprint[CAN.ECAN] and candidate not in CANFD_1CF_BUTTONS_CAR: # 0x1cf(463): CRUISE_BUTTONS
           ret.flags |= HyundaiFlags.CANFD_ALT_BUTTONS.value
           print("$$$CANFD ALT_BUTTONS")
       else:
         # non-HDA2
         print("$$$CANFD non HDA2")
-        if 0x1cf not in fingerprint[CAN.ECAN]:
+        if 0x1cf not in fingerprint[CAN.ECAN] and candidate not in CANFD_1CF_BUTTONS_CAR:
           ret.flags |= HyundaiFlags.CANFD_ALT_BUTTONS.value
           print("$$$CANFD ALT_BUTTONS")
         #if not ret.flags & HyundaiFlags.RADAR_SCC:
@@ -216,6 +222,8 @@ class CarInterface(CarInterfaceBase):
 
     if ret.flags & HyundaiFlags.ALT_LIMITS:
       ret.safetyConfigs[-1].safetyParam |= HyundaiSafetyFlags.ALT_LIMITS.value
+    if not ret.flags & HyundaiFlags.CANFD and ret.flags & HyundaiFlags.ALT_LIMITS_2:
+      ret.safetyConfigs[-1].safetyParam |= HyundaiSafetyFlags.ALT_LIMITS_2.value
 
     # Common longitudinal control setup
 

@@ -198,6 +198,26 @@ def obd_control(started: bool, params: Params, CP: car.CarParams) -> bool:
                          params.get_int("ObdLampTest") > 0 or signal_check() is not None)   # (the settings page's test)
   return wanted or any(os.path.isfile(p) for p in (LIT_PATH, TURN_PATH, SHOW_PATH))
 
+def hkg_obdd(started: bool, params: Params, CP: car.CarParams) -> bool:
+  # 현대·기아·제네시스 전용 BLE ELM327 센서 수집/진단 데몬 (GM 차량에서는 절대 실행되지 않음)
+  from opendbc.car.drive_profiles import is_hyundai_brand_isolated
+  if not started or not is_hyundai_brand_isolated(CP):
+    return False
+  try:
+    return params.get_bool("ObdBleDongle")
+  except Exception:
+    return False
+
+def ccnc_lane_marking(started: bool, params: Params, CP: car.CarParams) -> bool:
+  # 현대·기아 CAN-FD HDA1 CCNC 차선 점선·노란선 카메라 ROI 데몬 (GM·EV6·엘란트라 AD 자동 제외)
+  from opendbc.car.drive_profiles import is_hyundai_canfd_enhanced
+  if not started or not is_hyundai_canfd_enhanced(CP):
+    return False
+  try:
+    return params.get_int("CcncLaneTypeDetection") > 0
+  except Exception:
+    return False
+
 def b1_alerts(started: bool, params: Params, CP: car.CarParams) -> bool:
   # The Carrot-B1 board, only on the GM car this comma is paired for. Onroad: seat vibration and cluster turn arrows.
   # Always: vehicle commands from the phone app and the car state it shows (b1_remote). Until carParams
@@ -398,6 +418,8 @@ procs = [
   PythonProcess("carrot_server", "openpilot.selfdrive.carrot.carrot_server", always_run, enabled=not CARROT_WEB_EXTERNAL),
   PythonProcess("carrot_bluetooth", "openpilot.selfdrive.carrot.bluetooth.daemon", always_run, enabled=TICI, restart_if_crash=True),
   PythonProcess("obd_control", "openpilot.selfdrive.carrot.obd_control", obd_control, enabled=TICI, restart_if_crash=True, spawn=True),
+  PythonProcess("hkg_obdd", "openpilot.selfdrive.carrot.hkg_obd.obdd", hkg_obdd, enabled=TICI, restart_if_crash=True, spawn=True),
+  PythonProcess("ccnc_lane_marking", "openpilot.selfdrive.carrot.lane_type.marking_daemon", ccnc_lane_marking, enabled=TICI, restart_if_crash=True, spawn=True),
   PythonProcess("b1_alerts", "openpilot.selfdrive.carrot.b1_alerts", b1_alerts, enabled=TICI, restart_if_crash=True),
   PythonProcess("phone_doors", "openpilot.selfdrive.carrot.phone_doors.monitor", phone_doors, enabled=TICI, restart_if_crash=True),
   PythonProcess("cweb_push", "openpilot.selfdrive.carrot.cweb_push", always_run, enabled=not PC),

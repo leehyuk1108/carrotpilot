@@ -1,11 +1,12 @@
 import re
 from dataclasses import dataclass, field
 from enum import Enum, IntFlag
+from types import SimpleNamespace
 
 from opendbc.car import Bus, CarSpecs, DbcDict, PlatformConfig, Platforms, uds, AngleSteeringLimits
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.structs import CarParams
-from opendbc.car.docs_definitions import CarFootnote, CarHarness, CarDocs, CarParts, Column
+from opendbc.car.docs_definitions import CarFootnote, CarHarness, CarDocs, CarParts, Column, SupportType
 from opendbc.car.fw_query_definitions import FwQueryConfig, Request, p16
 from opendbc.car.hyundai.pedal_interceptor import RAY_PEDAL_INTERCEPTOR_PARAMS
 from opendbc.car.pedal_interceptor import PedalInterceptorParams
@@ -16,6 +17,8 @@ Ecu = CarParams.Ecu
 class CarControllerParams:
   ACCEL_MIN = -4.0 # m/s
   ACCEL_MAX = 2.5 # m/s
+  CLASSIC_ACCEL_MIN = -4.0
+  CLASSIC_ACCEL_MAX = 2.5
   ANGLE_LIMITS: AngleSteeringLimits = AngleSteeringLimits(
     # LKAS angle command is unlimited, but LFA is limited to 176.7 deg (but does not fault if requesting above)
     175, # deg
@@ -72,6 +75,21 @@ class CarControllerParams:
     # Default for most HKG
     else:
       self.STEER_MAX = 409
+
+    self.apply_classic_limits(CP.flags)
+
+  def apply_classic_limits(self, flags):
+    # Keep CustomSteer and lane-change settings within classic Panda safety bounds (512/10/10; ALT_LIMITS_2 170/2/3).
+    if flags & HyundaiFlags.CANFD:
+      return
+    if flags & HyundaiFlags.ALT_LIMITS_2:
+      self.STEER_MAX = min(self.STEER_MAX, 170)
+      self.STEER_DELTA_UP = min(self.STEER_DELTA_UP, 2)
+      self.STEER_DELTA_DOWN = min(self.STEER_DELTA_DOWN, 3)
+    else:
+      self.STEER_MAX = min(self.STEER_MAX, 512)
+      self.STEER_DELTA_UP = min(self.STEER_DELTA_UP, 10)
+      self.STEER_DELTA_DOWN = min(self.STEER_DELTA_DOWN, 10)
 
 
 class HyundaiSafetyFlags(IntFlag):
@@ -169,6 +187,12 @@ class HyundaiExtFlags(IntFlag):
   BOSCH_RADAR_BUS1 = 2 ** 18  # Observed receive src=1; otherwise use LKAS camera CAN (src=2)
   CANFD_INDICATOR_HOLD = 2 ** 19  # Observed camera ADRV_0x1EA/DLC32 for an external indicator hold
   CANFD_ALT_BLINKER_STALKS = 2 ** 20  # ECAN 0x417/DLC8 lever, selected instead of 0x3C1/DLC8
+  CORNER_RADAR_OBJECTS_241 = 2 ** 21  # GV80 ACAN, two banks of 15 DLC24 objects
+  CANFD_REAR_BSM = 2 ** 25  # BLINDSPOTS_REAR_CORNERS on ECAN or CAM
+
+# The same bits as plain ints, for checks that run every 10 ms frame.
+HYUNDAI_FLAG_BITS = SimpleNamespace(**{name: flag.value for name, flag in HyundaiFlags.__members__.items()})
+HYUNDAI_EXT_FLAG_BITS = SimpleNamespace(**{name: flag.value for name, flag in HyundaiExtFlags.__members__.items()})
 
 class Footnote(Enum):
   CANFD = CarFootnote(
@@ -530,6 +554,11 @@ class CAR(Platforms):
     # mass: https://carprices.ae/brands/kia/2023/k8/1.6-turbo-hybrid, steerRatio: guesstimate from K5 platform
     CarSpecs(mass=1630, wheelbase=2.895, steerRatio=13.27)
   )
+  # Manual selection only. Do not inherit firmware matches from the original K8.
+  KIA_K8_HEV_PE = KIA_K8_HEV_1ST_GEN.override(car_docs=[
+    HyundaiCarDocs("Kia K8 Hybrid PE (with HDA II) 2026", "Highway Driving Assist II", car_parts=CarParts.common([CarHarness.hyundai_q]),
+                   support_type=SupportType.COMMUNITY, support_link="#community"),
+  ])
   KIA_NIRO_EV = HyundaiPlatformConfig(
     [
       HyundaiCarDocs("Kia Niro EV 2019", "All", video="https://www.youtube.com/watch?v=lT7zcG6ZpGo", car_parts=CarParts.common([CarHarness.hyundai_h])),
@@ -1056,6 +1085,13 @@ CAN_GEARS = {
 CANFD_CAR = CAR.with_flags(HyundaiFlags.CANFD)
 CANFD_RADAR_SCC_CAR = CAR.with_flags(HyundaiFlags.RADAR_SCC)  # TODO: merge with UNSUPPORTED_LONGITUDINAL_CAR
 
+# These CCNC clusters already use the dashed lane codes without the test switch.
+DASHED_LANE_CARS = (CAR.HYUNDAI_IONIQ_5_PE, CAR.HYUNDAI_AZERA_7TH_GEN, CAR.KIA_EV4)
+# Steering-wheel buttons are on 0x1CF; a missing 0x1CF at boot is a fault, not the ALT_BUTTONS variant
+CANFD_1CF_BUTTONS_CAR = {CAR.HYUNDAI_IONIQ_5_PE}
+# SmoothLeadStop: confirmed stationary radar lead -> planned stop at the target gap
+SMOOTH_LEAD_STOP_CAR = {CAR.KIA_K8_HEV_1ST_GEN, CAR.KIA_K8_HEV_PE, CAR.KIA_EV4, CAR.GENESIS_GV80}
+
 CANFD_HYBRID_STATUS_ADDR = 0xFA
 CANFD_HYBRID_STATUS_DLC = 32
 
@@ -1118,6 +1154,13 @@ def is_ray_pedal_control(CP) -> bool:
   return (CP.brand == "hyundai" and CP.openpilotLongitudinalControl
           and getattr(CP, "carFingerprint", "") == CAR.KIA_RAY_EV
           and get_pedal_interceptor_params(CP) is not None)
+
+
+def is_hda1_ccnc(CP) -> bool:
+  # HDA1 CCNC: CAN-FD camera SCC without the CANFD_HDA2 flag.
+  flags = int(CP.flags)
+  return (CP.brand == "hyundai" and bool(flags & HyundaiFlags.CANFD) and bool(flags & HyundaiFlags.CAMERA_SCC)
+          and not flags & HyundaiFlags.CANFD_HDA2)
 
 
 if __name__ == "__main__":
