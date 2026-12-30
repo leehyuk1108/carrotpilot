@@ -253,7 +253,7 @@ class Layout3DrawMixin:
     sport = self.__dict__.get("_sp_anim")
     if sport is None:
       sport = self.__dict__["_sp_anim"] = SP.SportAnimator(SP.Bests(SP.bests_path()))
-    sport.timer.need(self.sport_gas)
+    sport.timer.need(getattr(self, "sport_gas", SP.GAS_PERCENT))
     self._sp_view = sport.update(state, now, bool(getattr(self, "is_metric", True)))
     # layout 2's smoother fades the alert banner in and out; layout 3 shows the same banner
     smoother = self.__dict__.get("_l2_smoother")
