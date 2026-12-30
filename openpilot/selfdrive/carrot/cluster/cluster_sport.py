@@ -1,5 +1,7 @@
 """HUD layout 3's sport screen: a full-throttle start and its times, pure logic (no raylib).
 
+It comes up for a floored accelerator only (user, 2026-12-30: with half of the pedal it came too often).
+
 Standing in D, both pedals down arm it: the screen comes up and waits, and the moment the brake is let go the clock
 runs. Flooring the accelerator from a standstill without the brake brings it up as well, timed from that press. Either
 way the start is the same moment: the accelerator is down and the brake is not. The clock stops at 100 km/h and keeps
@@ -180,14 +182,17 @@ def launch_input(car_state, t_s: float, car: HudLaunchCar, pose=None, op_engaged
 OFF, READY, RUN, DONE, STOPPED = "off", "ready", "run", "done", "stopped"
 READY_HOLD_S = 0.28       # both pedals about 0.3 s: a foot going from one to the other may touch both
 READY_KEEP_S = 1.5        # and the screen waits this long for a foot that let go
-# Of the 90 times the Traverse pulled away in its logs since it has a comma pedal, half took 0.14 of it or less and the
-# hardest everyday one 0.40. The full-throttle one passed 0.5 1.3 s after its first touch.
-HARD_GAS = 0.5
+# The accelerator on the floor. In 510 minutes of the Traverse's, the Bolts' and the Malibu's logs a floored one read 0.97
+# to 1.00, and the deepest of the others 0.69. An Avante's everyday driving goes deeper: past 0.5 18 times in 35 minutes and
+# to 0.84, floored 0.99 once. The room under 0.97 is for a car whose floor reads a little less.
+HARD_GAS = 0.9
 # Where the car does not say how far the pedal is down, how hard it pulls away does: over PULL_S the full-throttle start
-# did 6.7 m/s2, of the 84 everyday ones on record (Traverse, Malibu, Bolt) one 3.8 and the others 2.7 at most. More than
-# PULL_MAX is no car: as card starts, a car on the move reads 0 km/h once and its speed the next moment. From a stop the
-# wheels' own first reading may be PULL_STEP.
-PULL_S, PULL_MPS2, PULL_MAX, PULL_STEP = 0.5, 3.0, 12.0, 1.0
+# did 6.7 m/s2, of the 84 everyday ones on record (Traverse, Malibu, Bolt) one 3.8 and the others 2.7 at most. Had those
+# cars and the Avante not told their pedal, 3.0 would have brought the screen up 14 times and 9 of them without a floored
+# one, 4.0 7 times and 2. A slow car may not get there: it still has the two pedals together. More than PULL_MAX is no car:
+# as card starts, a car on the move reads 0 km/h once and its speed the next moment. From a stop the wheels' own first
+# reading may be PULL_STEP.
+PULL_S, PULL_MPS2, PULL_MAX, PULL_STEP = 0.5, 4.0, 12.0, 1.0
 # A reading further than this from the last good one, over what PULL_MAX gives, jumped: a cluster steps by 1 km/h, and 4 of
 # 2.7 million in the three cars' logs did, three of them by 25 km/h and more. It is left out, and the run makes no best.
 JUMP_MPS = 0.6
@@ -200,10 +205,8 @@ RESULT_S = 30.0           # a run that ended stays up this long, whatever came o
 STALE_S = 0.6             # without the car's data
 EDGE_S = 0.1              # how long a pedal was held counts at most this much of the gap it changed in
 OFF_SHOWN_S = 0.06        # a start less certain than this is shown with the result
-# On the move it is HARD_GAS as well: in 167 minutes of the Traverse's logs the foot went past it 7 times, and 0.48 was the
-# most of the others; no other press of the Bolts (63 minutes, one past it) and the Malibu (85, none) passed 0.44. It has to
-# stay there ROLL_HOLD_S, so that no single reading brings the screen up, and the foot is off it again under ROLL_EASE_GAS:
-# a driver who has passed goes on with some of the pedal down.
+# On the move it has to stay there ROLL_HOLD_S, so that no single reading brings the screen up, and the foot is off it again
+# under ROLL_EASE_GAS: a driver who has passed goes on with some of the pedal down.
 ROLL_HOLD_S = 0.1
 ROLL_EASE_GAS = 0.3
 # Where the car does not say how far the pedal is down: PULL_MPS2 up to this speed and less over it, as the same power
@@ -370,7 +373,7 @@ class LaunchTimer:
   def _step(self, prev: HudLaunchInput, at: HudLaunchInput, gear: str, now: float) -> None:
     moment = (prev.t_s + at.t_s) * 0.5          # of a pedal that changed between the two
     since, until = max(moment, at.t_s - EDGE_S), min(moment, prev.t_s + EDGE_S)   # for how long it was held
-    both = at.gas_on and at.brake_on and at.standing and gear == "D"
+    both = at.gas_on and at.brake_on and at.standing and gear == "D" and (at.gas is None or at.gas > HARD_GAS)
     if both and self._both is None:
       self._both = since
     if self._both is not None and (at.t_s if both else until) - self._both >= READY_HOLD_S:
