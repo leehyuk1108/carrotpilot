@@ -127,6 +127,18 @@ def next_frame_due(previous_due: float | None, frame_start: float, now: float, f
     return now if now - due > frame_interval else due
 
 
+def hand_over_late_frame(renderer, pipeline, byte_count: int, wait_s: float | None = None) -> bool:
+    """Gives the encoder the newest frame that the GPU has done. In mode 5 it may be one of its own time or an earlier
+    one, and goes to the panel by the beat that it was drawn for; in mode 4 it is always the one before, and goes by this one's."""
+    frame = renderer.late_nv12_frame(byte_count, wait_s)
+    if frame is None:
+        return False
+    if renderer.takes_late_frames_early:
+        pipeline.set_frame_beat(renderer.late_nv12_beat)
+    pipeline.submit_nv12(frame, pipeline.encoder_width, pipeline.encoder_height)
+    return True
+
+
 def runtime_profile_requested() -> bool:
     try:
         return PROFILE_FLAG_PATH.exists()
@@ -1481,7 +1493,6 @@ def run_demo(
                 )
         if gc_freeze_init:
             previous_gc_thresholds = freeze_gc_after_init(profile)
-        late_beat: float | None = None      # of the drawn frame that the GPU has not given back yet
         while True:
             if stop_requested:
                 break
@@ -1492,6 +1503,7 @@ def run_demo(
             if frame_deadline is not None and 0.0 <= frame_start_time - frame_deadline <= frame_interval:
                 frame_beat = frame_deadline
             renderer.frame_time = time.monotonic() - (time.perf_counter() - frame_beat)
+            renderer.frame_beat = frame_beat
             if h264_pipeline is not None:
                 h264_pipeline.set_frame_beat(frame_beat)
             renderer.clear_profile_samples()
@@ -2235,18 +2247,9 @@ def run_demo(
                                 and renderer.late_nv12_readback_available()
                             ):
                                 try:
-                                    late_frame = renderer.late_nv12_frame(render_bytes)
-                                    if late_frame is not None:
-                                        profile_stage = time.perf_counter()
-                                        if late_beat is not None:
-                                            h264_pipeline.set_frame_beat(late_beat)
-                                        h264_pipeline.submit_nv12(
-                                            late_frame,
-                                            h264_pipeline.encoder_width,
-                                            h264_pipeline.encoder_height,
-                                        )
+                                    profile_stage = time.perf_counter()
+                                    if hand_over_late_frame(renderer, h264_pipeline, render_bytes):
                                         profile.add_elapsed("main.usb_h264.submit_nv12", profile_stage)
-                                    late_beat = None
                                     if renderer.late_nv12_can_enqueue():
                                         profile_stage = time.perf_counter()
                                         with renderer.render_to_nv12_buffer(
@@ -2263,11 +2266,11 @@ def run_demo(
                                         ):
                                             pass
                                         profile.add_elapsed("main.usb.render_nv12_total", profile_stage)
-                                        if renderer.takes_late_frames_early:
-                                            take_late_early, late_beat = True, frame_beat
+                                        take_late_early = renderer.takes_late_frames_early
                                     native_frame_handled = True
                                 except DirectNv12ReadbackError as exc:
                                     renderer.disable_late_nv12_readback()
+                                    h264_pipeline.set_frame_beat(frame_beat)      # the frame before may have gone out by it
                                     print(f"H264 late readback unavailable; waiting for every frame: {exc}", flush=True)
 
                             if not native_frame_handled:
@@ -2354,11 +2357,7 @@ def run_demo(
                 remaining = frame_deadline - now
                 if take_late_early and remaining > LATE_COPY_S:
                     try:
-                        late_frame = renderer.late_nv12_frame(render_bytes, remaining - LATE_COPY_S)
-                        if late_frame is not None:
-                            h264_pipeline.set_frame_beat(late_beat)
-                            h264_pipeline.submit_nv12(late_frame, h264_pipeline.encoder_width, h264_pipeline.encoder_height)
-                            late_beat = None
+                        hand_over_late_frame(renderer, h264_pipeline, render_bytes, remaining - LATE_COPY_S)
                     except DirectNv12ReadbackError as exc:
                         renderer.disable_late_nv12_readback()
                         print(f"H264 late readback unavailable; waiting for every frame: {exc}", flush=True)

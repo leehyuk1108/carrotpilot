@@ -1239,6 +1239,7 @@ class ClusterUiRenderer(WindowDrawMixin, ScreensDrawMixin, ReverseDrawMixin, Spo
         self._direct_nv12_readback_disabled = False
         self._late_nv12_readback: LateReadback | None = None
         self._late_nv12_readback_disabled = False
+        self.frame_beat: float | None = None      # set by main.py: by which the frame goes to the panel, in time.perf_counter()
         self._nv12_dmabuf_pool = None
         self._nv12_dmabuf_pool_checked = False
         self._nv12_dmabuf_pool_disabled = False
@@ -1508,6 +1509,11 @@ class ClusterUiRenderer(WindowDrawMixin, ScreensDrawMixin, ReverseDrawMixin, Spo
         frame = self._late_nv12_readback.take(byte_count, wait_s)
         self._profile_add("render_to_nv12.readback_late", profile_stage)
         return frame
+
+    @property
+    def late_nv12_beat(self) -> float | None:
+        """What frame_beat was when the frame that late_nv12_frame gave last was drawn"""
+        return self._late_nv12_readback.beat
 
     def late_nv12_can_enqueue(self) -> bool:
         return self._late_nv12_readback.async_can_enqueue()
@@ -2885,6 +2891,7 @@ class ClusterUiRenderer(WindowDrawMixin, ScreensDrawMixin, ReverseDrawMixin, Spo
                     full_target.texture.width,
                     full_target.texture.height,
                     drawing_began,
+                    self.frame_beat,
                 )
                 self._profile_add("render_to_nv12.readback_late_enqueue", profile_stage)
                 yield enqueued

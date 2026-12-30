@@ -38,6 +38,7 @@ class _PboSlot:
   fence: int | None = None
   byte_count: int = 0
   submitted_s: float = 0.0
+  beat: float | None = None      # LateReadback: the one that it was drawn for
 
 
 class GlesDirectReadback:
@@ -361,13 +362,15 @@ class LateReadback(GlesDirectReadback):
     if not self.async_supported:
       raise DirectNv12ReadbackError("GLES has no asynchronous readback")
     self._frame = bytearray()
+    self.beat: float | None = None      # of the frame that take() gave last
     self._missed = 0
 
-  def enqueue_drawn(self, framebuffer: int, width: int, height: int, began: float) -> bool:
+  def enqueue_drawn(self, framebuffer: int, width: int, height: int, began: float, beat: float | None = None) -> bool:
     """began: when its drawing did, by time.monotonic()."""
     enqueued = self.enqueue_rgba(framebuffer, width, height)
     if enqueued:
-      self._pbo_slots[self._pbo_pending[-1]].submitted_s = began
+      slot = self._pbo_slots[self._pbo_pending[-1]]
+      slot.submitted_s, slot.beat = began, beat
     return enqueued
 
   def _there(self, slot: _PboSlot, seconds: float) -> bool:
@@ -399,7 +402,7 @@ class LateReadback(GlesDirectReadback):
       self.copy_ready(ctypes.addressof(ctypes.c_char.from_buffer(self._frame)), byte_count)
       if time.monotonic() - began > self.STALE_S:
         continue
-      self._missed = 0
+      self._missed, self.beat = 0, slot.beat
       return self._frame
     if wait_s is not None:
       return None

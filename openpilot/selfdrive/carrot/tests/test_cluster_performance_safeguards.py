@@ -1588,6 +1588,60 @@ def test_a_frame_is_asked_for_in_its_own_time_and_again_when_the_next_one_begins
     assert bytes(readback.take(16)) == letter * 16
 
 
+def test_each_frame_goes_by_the_beat_that_it_was_drawn_for(late):
+  """(Codex, 2026-12-30) One beat for all that were still on the GPU gave two frames the same one when it had been held up"""
+  hand_over = importlib.import_module("main").hand_over_late_frame
+  readback, _, now = late
+  sent = []
+
+  class Pipeline:
+    encoder_width, encoder_height, beat = 2, 2, None
+
+    def set_frame_beat(self, beat):
+      self.beat = beat
+
+    def submit_nv12(self, frame, _width, _height):
+      sent.append((bytes(frame[:1]), self.beat))
+      self.beat = None
+  pipeline = Pipeline()
+
+  class Renderer:
+    takes_late_frames_early = True
+    late_nv12_beat = property(lambda _: readback.beat)
+
+    def late_nv12_frame(self, byte_count, wait_s=None):
+      return readback.take(byte_count, wait_s)
+  renderer = Renderer()
+
+  def frame(letter, beat, *done):
+    """One turn of main's loop. done: which frames the GPU finishes in what is left of its time"""
+    now[0] += .034
+    pipeline.set_frame_beat(beat)
+    hand_over(renderer, pipeline, 16)
+    readback._gles.shown = letter * 16
+    assert readback.enqueue_drawn(23, 2, 2, now[0], beat)
+    readback._gles.done.update(done)
+    if renderer.takes_late_frames_early:
+      hand_over(renderer, pipeline, 16, .004)
+  frame(b"a", 0)                                         # the GPU is held up
+  frame(b"b", 34, 1)
+  frame(b"c", 68, 2, 3)
+  assert sent == [(b"a", 0), (b"c", 68)]                 # b is older than what is there
+  sent.clear()
+  frame(b"d", 102)
+  readback._gles.done.add(4)
+  frame(b"e", 136, 5)
+  assert sent == [(b"d", 102), (b"e", 136)]              # two in one turn, each by its own
+  sent.clear()
+  renderer.takes_late_frames_early = False               # mode 4: always one later
+  frame(b"f", 170, 6)
+  frame(b"g", 204, 7)
+  assert sent == [(b"f", 204)]
+  renderer.takes_late_frames_early = True                # and into mode 5, whose first one comes in its own time
+  frame(b"h", 238, 8)
+  assert sent == [(b"f", 204), (b"g", 204), (b"h", 238)]
+
+
 def test_the_display_host_does_not_wait_for_its_gpu_on_the_drawn_road(monkeypatch):
   """(2026-12-30) With the window beside it a frame took 38 ms of its 34 there whenever the driving model held the GPU up."""
   import cluster_ar
