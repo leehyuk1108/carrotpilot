@@ -39,6 +39,9 @@ class Drive:
   def sure(self, line, style):
     return True
 
+  def turning(self, k):
+    return False
+
   def doubted(self, k):
     return False
 

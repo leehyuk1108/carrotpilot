@@ -57,17 +57,25 @@ class Thing:
 
 
 UNSEEN = 40.                          # m without a look at it, until nobody is told any more what kind of line it is
-HOLD = .8                             # s a lane line must look otherwise before it is shown so
+HOLD, WHITE = .8, .3                  # s a lane line must look otherwise before it is shown so, and a yellow one when it is white for certain
+ANOTHER = 3.                          # s after that it is another line, a lane begins beside us: what it looks like is shown soon, too
 LAMPS_END = 110., .10                 # m after the last lamps: until then daylight from the end of a tunnel mixes with theirs; or so much bluer than grey
 RIM = 1., .7                          # m from the edge of the road, and how unsure that may be: nobody paints a blue line there
 TURNED = .7                           # rad: lines seen before belong to another road
 PAIRS = 'doubleSolid', 'solidDashed', 'dashedSolid'
 PITCH = np.arange(.8, 1.41, .02)      # m from one bar of a crosswalk to the next
+GILT = (22., .37), (28., .47)         # so bright is the road in the dark, and so yellow a line there that is neither white nor yellow: more so below lamps
+SPREAD = .06, 1.                      # how unsure that is, of itself and by the grain
+GRAIN, ONCE, WHOLE = 1.5, 2., 2.5     # it has to be so much brighter than the road; what one look may say of it at most, and what all of them do
+LINE = 10                             # steps of 2 cm: no lane line looks wider from close by, real ones mostly 4 to 8
+FADED = .03, .05                      # yellower than the road, and than grey: white paint is hardly ever both, worn yellow paint is
+REDDEN = 2.5                          # what lacks blue is so yellow at most: the lamps of a car are red, and what is red lacks little of it
 
 
 class LaneLine:
   def __init__(self, y):
     self.y, self.full, self.age, self.on = y, None, 0, None
+    self.latest = None                            # how much of it was there at the last look
     self.color, self.double, self.sides, self.close, self.tint, self.waits = np.zeros(2), 0., np.ones(2), 0, 0., 0
     self.where = 0.                               # how far the car had come when it was last looked at closely
     self.black, self.mate, self.met = 0., 0., None          # along(): white and black dashes in turn; how sure a broken line beside it is, and
@@ -77,6 +85,7 @@ class LaneLine:
     self.near = 0.                                # how far it had come when there was paint, last
     self.read = 0.                                # and when its color was told
     self.gilt = -1.                               # and when it was yellow or blue on the map or from afar
+    self.turned = -1e3                            # when it was yellow and then white
     self.blank = 2                                # so many looks at its color are missing until that is told
     self.dashes = dashes.Dashes()
 
@@ -84,6 +93,10 @@ class LaneLine:
   def unread(self):
     """whether its color is to be seen anew before anybody may go by it"""
     return bool(self.blank or self.read <= self.gilt)
+
+  def turning(self, now):
+    """whether a yellow line has become a white one just now"""
+    return now - self.turned < ANOTHER
 
   def forget(self):
     """what it looked like"""
@@ -93,15 +106,18 @@ class LaneLine:
     self.black, self.mate, self.met, self.stood, self.blank = 0., 0., None, -1e3, 2
     self.toward = None
 
-  def hold(self, what, value, now):
+  def hold(self, what, value, now, wait=HOLD):
     """what is shown: another value only once it has been told for a while"""
     old = self.shown.get(what)
     if old is None or value == old:
       self.shown[what], self.other[what] = value, None
     elif self.other.get(what) != value:
       self.other[what], self.since[what] = value, now
-    elif now - self.since[what] > HOLD:
+    elif now - self.since[what] > wait:
       self.shown[what], self.other[what] = value, None
+      if value == 'white':                        # what it was like before tells nothing of this one
+        self.turned, self.full, self.age = now, self.latest, min(self.age, 4)
+        self.shown.pop('style', None)
     return self.shown[what]
 
 
@@ -250,10 +266,10 @@ class RoadMarks:
     self.road.sides.goes(abs(way))
     self.road.see(picture, uv_offset, self.stride, self.uv_stride, self.view, self.limits, x, lines, probs, self.light, usual[0], going,
                   self.colors.bands)
-    for line, here, prob in zip(self.lines, self.road.here, probs, strict=True) if self.road.found else ():
-      for d, _, yellow in self.road.found:            # beside a pale curb the comb sees the color better
-        if yellow and prob > .4 and line.tint > (.08 if self.gone - self.lamps > LAMPS_END[0] else .36) and abs(d - here) < .3:
-          line.color[0] += .3 * (1 - line.color[0])
+    for line, here, prob in zip(self.lines, self.road.here, probs, strict=True) if self.road.found and self.day else ():
+      for d, _, yellow in self.road.found:            # beside a pale curb the comb sees the color better, but not in the dark
+        if yellow and prob > .4 and line.tint > .08 and abs(d - here) < .3:
+          line.color[0] += .3 * min(moved / 2., 1.) * (1 - line.color[0])      # not again and again while we stand
     for n in (0, 3) if self.day else ():              # and the lines of the next lanes are too far to the side for more than a few looks from close by
       near = [hue for d, hue in self.road.hues if abs(d - self.road.here[n]) < .45]
       if near and probs[n] > .4 and not .1 < near[0] < .2:
@@ -338,7 +354,7 @@ class RoadMarks:
         line.forget()                             # that one was on the road we have left
       line.age += 1
       f = max(.06, 1 / line.age)
-      full = float(on[near_].mean())
+      full = line.latest = float(on[near_].mean())
       if full > .1:
         line.near = self.gone
       elif line.dashes.sure(self.gone):           # too faint for that, but a stroke now and then at even steps
@@ -440,15 +456,20 @@ class RoadMarks:
       on = [np.mean([whole[q, base[q] + a:base[q] + b].mean() > .4 * top for q in range(len(whole))]) for a, b in stripes[::-1]]
       line.sides += f * (np.array(on) - line.sides)
 
-    def seen(columns):                # how yellow and how bright, in every row
+    def seen(columns):                # how yellow, how bright and how little blue, in every row
       at = np.clip(np.asarray(columns)[None] + shift[:, None] - 12, 0, n - 1)
       us, vs = np.take_along_axis(u[rows], at, 1), np.take_along_axis(v[rows], at, 1)
       at_color = uv_offset + vs // 2 * self.uv_stride + us // 2 * 2
-      return np.median(picture[at_color + 1].astype(np.float32) - picture[at_color], 1), np.median(np.take_along_axis(raw[rows], at, 1), 1)
+      blue = picture[at_color].astype(np.float32)
+      return np.median(picture[at_color + 1] - blue, 1), np.median(np.take_along_axis(raw[rows], at, 1), 1), 128 - np.median(blue, 1)
+
+    def beside(a, b):
+      return *seen(range(a, b)), *seen([a - 6, a - 5, a - 4, b + 3, b + 4, b + 5])
 
     def tinted(a, b):                 # against the ground beside it: concrete, lamps and evening light color all of the road
-      (hue, light), (ground, dark) = seen(range(a, b)), seen([a - 6, a - 5, a - 4, b + 3, b + 4, b + 5])
-      return float(np.median((hue - ground) / (np.maximum(light - dark, 0) + 8)))
+      hue, light, pale, ground, dark, under = beside(a, b)
+      told, blue = (float(np.median((v - w) / (np.maximum(light - dark, 0) + 8))) for v, w in ((hue, ground), (pale, under)))
+      return min(told, REDDEN * max(blue, 0.))
     best = max(edge, key=lambda e: mean[e[0]:e[1]].sum())
     sure = f if two or line.close < 6 else f / 2     # one of the two can be hidden: posts stand on it, cars, worn paint
     if two:
@@ -456,26 +477,38 @@ class RoadMarks:
       if max(each) > .2 and min(each) < min(.27, .5 * max(each)):     # a yellow line and the pale gutter beside it, no double line
         two, best = False, stripes[each.index(max(each))]
     line.double += sure * (two - line.double)
-    hue, light = seen(range(*best))
+    hue, light, _ = seen(range(*best))
     own, tint = float(np.median(hue / (np.maximum(light, 0) + 8))) - float(self.usual[1] - self.usual[0]), tinted(*best)
     day = self.day                    # a wet road and lamps color white paint too
     if day and top > .3 and tint < .1 and line in self.lines[1:3]:
       self.pale += .1 * (max(tint, -.25) - self.pale)
+    faded = tint > FADED[0] and own > FADED[1]
     tint -= min(self.pale, 0.) if day and tint > self.pale else 0.
     if day and self.lit:                          # it may be lamps, as in the mouth of a tunnel: until that is known a color tells nothing
       return
     if tint < -.2 and any(abs(line.y - rim) < RIM[0] for rim in self.rims):
       return                                      # snow that lies along the curb, in the shade
     # paint that stands out and is as grey as the road, or is yellow for certain: the line that was here has ended, a lane may begin beside us.
-    # In the shade or worn it tells less
-    if day and (tint > .24 or top > .45 and tint < .08):
-      f = max(f, .6 * new)
-    line.tint += f * (tint - line.tint)
+    # In the shade or worn it tells less, and what is wider may be the bars of a crosswalk or snow
+    grey = top > .45 and tint < .08
+    bold = grey and best[1] - best[0] <= LINE and not faded
+    if day and (tint > .24 or grey):
+      f = max(f, (.75 if bold else .6) * new)
+    line.tint = tint if bold else line.tint + f * (tint - line.tint)      # the comb goes by it, and is not to call this line yellow again
     f = max(f, .5 * line.blank)                   # all of the first look, half of the second one
     line.color[1] += f * ((day and tint < -.3 and own < -.3) - line.color[1])
-    if not (day and tint < .1 and own > .05):     # a faded yellow one beside a pale curb: it tells nothing
+    if not (day and tint < .1 and own > .05 and not bold):      # a faded yellow one, or one beside a pale curb: it tells nothing
       was = line.color[0] > .5
-      line.color[0] += f * ((tint > .19 if day else line.tint > .42) - line.color[0])
+      if day:
+        line.color[0] += f * ((tint > .19) - line.color[0])
+      else:
+        hue, light, pale, ground, dark, under = (float(np.sort(v)[len(v) // 5:len(v) - len(v) // 5].mean()) for v in beside(*best))
+        told, bright = colors.gilded(hue, light, ground, dark)
+        told = min(told, REDDEN * max(colors.gilded(pale, light, under, dark)[0], 0.))
+        if bright < GRAIN:                        # no color is to be told of that
+          return
+        told = min(max(.25 * (told / bright - np.interp(self.light, *zip(*GILT, strict=True))) / (SPREAD[0] ** 2 + (SPREAD[1] / bright) ** 2), -ONCE), ONCE)
+        line.color[0] = min(max((.5 if line.blank > 1 else line.color[0]) + min(1., .1 + 3 * new) * told / (2 * WHOLE), 0.), 1.)
       line.blank, line.read = max(line.blank - 1, 0), self.gone
       if day and line.close > 5 and was != (line.color[0] > .5):
         line.double, line.sides = float(two), np.ones(2)      # it is another line: what the one before it was like tells nothing of it
@@ -931,19 +964,25 @@ class RoadMarks:
     """what kind of line it is, and its color"""
     if line.on is None or line.full is None or line.age < 4 or line.full < .10 and not line.dashes.sure(self.gone):
       return None
-    was, now = line.shown.get('style'), self.time or 0.
+    now = self.time or 0.
+    color = line.shown.get('color', 'white')
+    color = line.hold('color', COLORS[1 + int(line.color.argmax())] if line.color.max() > (.45 if color == 'white' else .3) else 'white', now,
+                      HOLD if line.color.max() > .15 else WHITE)
+    was = line.shown.get('style')
     solid = line.full > (.7 if was is None else .78 if was == 'dashed' else .62)      # dashes smear into .6 and more at speed
     solid |= line.double > .7 and line.close > 2 and line.sides.max() > .7     # from afar the two of a double line hide each other
     if line.black > (.3 if was == 'dashed' else .6):
       solid = False
-    color = line.shown.get('color', 'white')
-    color = line.hold('color', COLORS[1 + int(line.color.argmax())] if line.color.max() > (.45 if color == 'white' else .3) else 'white', now)
     style = 'solid' if solid else 'dashed'
     if color == 'white' and line.mate > (1. if was in PAIRS else 2.4):
       style = 'dashedSolid' if line.met[0] > 0 else 'solidDashed'
     elif solid and line.double > (.6 if was == 'solid' else .4 if was in PAIRS else .5):
       style = 'solidDashed' if line.sides[1] < .7 < line.sides[0] else 'dashedSolid' if line.sides[0] < .7 < line.sides[1] else 'doubleSolid'
-    return line.hold('style', style, now), color
+    return line.hold('style', style, now, WHITE if line.turning(now) else HOLD), color
+
+  def turning(self, k):
+    """whether our own line (0: the left one) has just turned from a yellow one into a white one"""
+    return self.lines[1 + k].turning(self.time or 0.)
 
   def doubted(self, k):
     """whether our own line (0: the left one) may be another one than the white one that it is told to be"""

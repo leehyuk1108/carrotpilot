@@ -19,15 +19,15 @@ LINES = {'dashed': ('dashed', 0.), 'yellow dashes': ('dashed', -.085), 'solid': 
          'unlit': ('solid', None)}
 
 
-def look(sides, left, right, edges=None, posts=(), drive=(), ours=OURS, looks=12, way=3.):
-  """left, right: the lines from our own one outwards"""
+def look(sides, left, right, edges=None, posts=(), drive=(), ours=OURS, looks=12, way=3., light=99.):
+  """left, right: the lines from our own one outwards. light: of the road; it is 10 to 20 at night"""
   chains = []
   for (_, sign), lines in zip(SIDES, (left, right), strict=True):
     at = [LANE * (k + .5) for k in range(TOP + 1)]
     chains.append([(d, streak(sign * d, *LINES[lines[k]]) if k < len(lines) and lines[k] else None) for k, d in enumerate(at)])
   edges = edges or [LANE * (len(lines) - .5) + .4 for lines in (left, right)]
   for _ in range(looks):
-    sides.add(way, LANE, chains, [(e, .5) for e in edges], list(posts), ours, list(drive))
+    sides.add(way, LANE, chains, [(e, .5) for e in edges], list(posts), ours, list(drive), light)
   return sides
 
 
@@ -37,6 +37,26 @@ def test_the_lanes_are_counted_up_to_the_solid_line(left, right):
   sides = look(Sides(), ['dashed'] * left + ['yellow'], ['dashed'] * right + ['solid'])
   assert sides.told == [left, right] and sides.sure == [True, True]
   assert [sides.line(-k) for k in range(left + 1)] == [('dashed', 'white')] * left + [('solid', 'yellow')]
+
+
+@pytest.mark.parametrize('left', range(3))
+@pytest.mark.parametrize('right', range(3))
+def test_the_lanes_are_counted_at_night_as_well(left, right):
+  assert look(Sides(), ['dashed'] * left + ['yellow'], ['dashed'] * right + ['solid'], light=12.).told == [left, right]
+
+
+def test_a_line_that_is_not_seen_at_night_may_be_there():
+  """by day there would be something to see of the last line, at night the edge of the road tells more"""
+  day, night = (look(Sides(), ['yellow'], ['solid', None], edges=(2., 1.5 * LANE), light=light) for light in (99., 12.))
+  assert night.told == [0, 1] and night.scores[1][0] < day.scores[1][0] - 1
+
+
+def test_at_night_a_streak_ahead_is_found_where_nothing_is_to_be_seen_close_by():
+  paint = np.zeros(PLACES[0].shape)
+  paint[(np.abs(PLACES[1] - 4.8) < .08) & (PLACES[0] > 11)] = .3
+  paint[(np.abs(PLACES[1] + 1.6) < .08)] = .3
+  day, night = ({round(s.d, 1): s.paint for s in streaks(paint, np.ones(paint.shape, bool), dark) if s.kind} for dark in (False, True))
+  assert set(night) == {-1.6, 4.8} and night[4.8] > 2 * day[4.8] and night[-1.6] == day[-1.6]
 
 
 def test_the_lanes_beyond_a_yellow_line_are_not_ours():
@@ -159,6 +179,19 @@ def test_a_line_that_turns_yellow_or_blue_from_afar_is_doubted_at_once():
     look(sides, lines, ['solid'], looks=4)
     assert sides.told == [2, 0] and sides.tinged(0) and not sides.tinged(1)
     assert sides.doubtful(0, 0.) == (tint < 0)      # beyond the line of a bus lane they still go our way
+
+
+@pytest.mark.parametrize('dusk', [True, False])
+def test_a_yellow_line_of_the_dark_is_forgotten_in_a_bright_tunnel(dusk):
+  """There no color is told. What was told by day is kept."""
+  sides, chain = Sides(), lambda hue: [(1.6, streak(1.6, 'dashed', hue))] + [(LANE * (k + .5), None) for k in range(1, TOP + 1)]
+  add = lambda hue, light: sides.add(3., LANE, [chain(hue)] * 2, [(9., .5)] * 2, [], OURS, [], light)
+  for _ in range(5):
+    add(-.4, 15. if dusk else 60.)
+  assert sides.tinged(0) and sides.tinged(1)
+  for _ in range(15):
+    add(None, 40.)
+  assert sides.tinged(0) != dusk and sides.tinged(1) != dusk
 
 
 def test_one_look_at_a_yellow_line_is_enough_to_doubt_and_the_low_sun_is_not():

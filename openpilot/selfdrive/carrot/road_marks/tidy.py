@@ -94,9 +94,9 @@ class Line:
       out['bends'] = [round(float(v), 2) for v in (*self.bends[:2], -self.bends[2], -self.bends[3])]
     return out
 
-  def hold(self, look, now):
-    if look == self.look:
-      self.other = None
+  def hold(self, look, now, known=False):
+    if look == self.look or known:                # known: that it is another line now has been told long enough
+      self.look, self.other = look, None
     elif look != self.other:
       # one color, now with one stripe and now with two: the color has been told all that time
       if self.other is None or look[1] == self.look[1] or look[1] != self.other[1]:
@@ -650,7 +650,7 @@ class Tidy:
         if look[1] == seen[k][1]:                 # nothing was known of it until now
           line.look, line.other = look, None
       if k in counted or k in seen or k in hatched:
-        line.hold(look, now)
+        line.hold(look, now, k in (0, 1) and marks.turning(k))
       if k in (0, 1) and line.look[1] == 'white' and marks.doubted(k):
         line.seen = -1e9                          # nobody is to be told to go over that one
       line.met = (now, 0.) if sign else (line.met[0], line.met[1] + moved)

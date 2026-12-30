@@ -29,7 +29,16 @@ BESIDE = 7, 8                      # steps of ACROSS from a place in a band: the
 TINT, EDGE = .05, .055             # of a band; more than white paint would have there
 EVEN, MOST = .085, .27             # paint has the same color all along and is pale. What shines on the road is neither
 LIT = 1.15                         # and headlights make paint brighter than the road, not what shines on it
+LENT = .75                         # of what the light colors the road, so much it colors white paint
 TRACE, SOME, LITTLE = .08, .3, .1  # a green band in the red of a car's lamps: much less red than white paint would be in SOME of its length
+
+
+def gilded(hue, light, ground, dark):
+  """how much more yellow than white paint would be in the light that is there, and how much brighter than the road: the one by the other tells yellow
+  paint from white. hue, ground: V less U of the paint and of the road beside it; light, dark: how bright they are. A bluish road does not make white
+  paint yellow"""
+  bright, ground = light - dark, np.maximum(ground, 0)
+  return hue - ground - LENT * ground * bright / np.maximum(dark + 8, 4), bright
 
 
 def pieces(on):

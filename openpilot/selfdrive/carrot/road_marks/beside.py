@@ -8,6 +8,8 @@ import math
 
 import numpy as np
 
+from openpilot.selfdrive.carrot.road_marks.colors import gilded
+
 STEP, WIDE = .5, .1                   # m, along and across
 BACK, FRONT, BLOCK = -12., 26., 4     # so far along; so many rows of the map are taken together
 REACH = 19.                           # m to either side
@@ -58,6 +60,21 @@ TINTED = -.075, .06                   # and beyond that it is yellow, or blue: o
 DOUBT = 1.5                           # how much may speak against a lane that is seen to begin or to end
 HEARD = 40.                           # m of paint to see behind one that it spoke against, until that is settled
 CLEARLY = 2.                          # how much likelier a line is of that kind than any other
+# In the dark, that is, from where the road is only so bright on, and altogether below that
+DARK = 28., 22.
+LEFT = 20.                            # m: what a color told in the dark counts for less and less where it is bright, but no daylight to tell one by
+# How each kind of line looks there: our own, the next one, and those beyond. Counted at 178 places of a drive at night (2026-12-30), and a third by day, as
+# at dusk and on snow more is to be seen
+KIND_DARK = np.log([[[.037, .054, .133, .721, .016, .039], [.021, .106, .112, .038, .196, .528], [.028, .097, .236, .075, .303, .261],
+                     [.1, .25, .35, .05, .2, .05], [.8, .13, .05, .007, .01, .003]],
+                    [[.256, .072, .295, .355, .008, .015], [.322, .247, .154, .045, .116, .116], [.272, .182, .249, .045, .151, .099],
+                     [.295, .217, .285, .05, .115, .037], [.915, .058, .019, .003, .004, .001]],
+                    [[.502, .096, .11, .265, .01, .017], [.548, .142, .087, .017, .1, .106], [.558, .091, .114, .026, .122, .089],
+                     [.523, .166, .181, .031, .076, .024], [.929, .046, .018, .002, .004, .001]]])
+HUE_DARK = np.log([[.026, .047, .924, .004], [.094, .045, .856, .005], [.73, .107, .159, .004], [.026, .056, .512, .405], [.119, .082, .789, .01]])
+UNSEEN, RIM = .5, 1.5                 # in the dark: how much it counts that no line is seen there, and the edge of the road
+LIGHTS = 10.                          # m ahead: from there on the headlights show what is beside the next lane, too, and behind that it is gone again
+GILT, BRIGHT = (.18, -.5, .05), 1.5   # white paint by gilded(), and how that goes with U less V by day; so much brighter is what has a color
 
 
 class Streak:
@@ -83,7 +100,7 @@ class Streak:
     return self.paint * min(max((max(self.bright, 1.35 if self.color in (0, 1, 3) else 0.) - .95) / .35, .15), 1.2)
 
 
-def streaks(paint, seen):
+def streaks(paint, seen, dark=False):
   """what goes along the road: paint, seen: of ROWS and OUT"""
   shape = len(AT), BLOCK, len(OUT)
   seen = seen.reshape(shape).mean(1) > .5
@@ -92,6 +109,11 @@ def streaks(paint, seen):
   there, ink = np.take(seen, CELLS), np.take(np.minimum(p / FULL, 1.).astype(np.float32), CELLS)
   n = np.count_nonzero(there, 1)
   mean = np.where(n > .5 * len(AT), ink.sum(1) / np.maximum(n, 1), 0.) - .3 * np.abs(LEANS)[:, None]
+  ahead = None
+  if dark:
+    n = np.count_nonzero(there[:, LIT], 1)
+    far = np.where(n > .5 * len(LIT), ink[:, LIT].sum(1) / np.maximum(n, 1), 0.) - .3 * np.abs(LEANS)[:, None]
+    ahead, mean = far > mean, np.maximum(mean, far)
   best, top = mean.argmax(0), mean.max(0)
   out, whose = [], [None] * len(OUT)               # the streak that each place across is beside
   tops, aside = top.tolist(), OUT.tolist()
@@ -103,7 +125,8 @@ def streaks(paint, seen):
       if near.two is None and abs(aside[i] - near.d) > PAIR and tops[i] > .5 * near.paint and tops[i] >= max(tops[max(i - 2, 0):i + 3]):
         near.two = aside[i]
       continue
-    v, ok = p.ravel()[CELLS[best[i], :, i]], there[best[i], :, i]
+    k = LIT if dark and ahead[best[i], i] else slice(None)
+    v, ok = p.ravel()[CELLS[best[i], k, i]], there[best[i], k, i]
     around = sorted(tops[max(i - 12, 0):i + 13])
     new = Streak(aside[i], tops[i], tops[i] - around[len(around) // 2], float((v > .08)[ok].mean()), float(LEANS[best[i]]))
     out.append(new)
@@ -117,9 +140,10 @@ SPAN = math.ceil(APART / WIDE) - 1
 CELLS = np.clip(np.arange(len(OUT)) + np.round(LEANS[:, None] * (AT - MIDST) / WIDE).astype(int)[..., None], 0, len(OUT) - 1)
 CELLS += np.arange(len(AT))[:, None] * len(OUT)      # by lean, along and across: which cell of the map
 AHEAD = np.flatnonzero((ROWS > SIGHT[0]) & (ROWS < SIGHT[1]))
+LIT = np.flatnonzero(AT > LIGHTS)
 
 
-def paints(found, paint, spots, picture, day=True):
+def paints(found, paint, spots, picture, day=True, dark=False):
   """how yellow or blue each streak is, and how much brighter than the road beside it. spots(x, d): places in the picture and whether they are to be seen;
   picture(u, v): brightness, U, V; day: neither the dark nor lamps color white paint"""
   if not found:
@@ -136,12 +160,20 @@ def paints(found, paint, spots, picture, day=True):
   u, v, ok = spots(np.broadcast_to(x, places.shape), OUT[places])
   y, cb, cr = picture(u, v)
   y = np.maximum(y - 16., 0.) + 8
+  dark = dark and not day
+  if dark:                                        # against white paint in that light
+    hue, road = (cr - cb)[0], (cr - cb)[1:].mean(0)
+    gilt, more = gilded(hue, y[0] - 8, road, y[1:].mean(0) - 8)
   cb, cr = (cb - 128.) / y, (cr - 128.) / y
   weight = weight * ok.all(0)
   n = weight.sum(1)
   for s, w, k, *q in zip(found, weight, n, *(np.moveaxis(z[0] - z[1:].mean(0), 0, 0) for z in (cb, cr)), y[0] / y[1:].mean(0), strict=True):
     if k > .25:
       s.hue, s.bright = float((w * (q[0] - q[1])).sum() / k) if day else None, float((w * q[2]).sum() / k)
+  for s, w, a, b in zip(found, weight, gilt, more, strict=True) if dark else ():
+    a, b, k = float((w * a).sum()), float((w * b).sum()), float(w.sum())
+    if k > .25 and b > BRIGHT * k:
+      s.hue = min(GILT[1] * (a / b - GILT[0]), GILT[2])
 
 
 def outwards(found, side, own, wide, model=None):
@@ -178,12 +210,14 @@ def total(a):
   return (most + np.log(np.exp(a - most).sum(-1, keepdims=True)))[..., 0]
 
 
-def alike(streak):
-  """log of how likely each kind of line looks like that"""
+def alike(streak, place=0, dark=0.):
+  """log of how likely each kind of line looks like that. place: 0 is our own, 1 the next one; dark: 0 by day to 1"""
   kind = streak.kind if streak else 0
+  looks = (1 - dark) * KIND[:, kind] + dark * KIND_DARK[min(place, 2), :, kind]
   if not kind or not streak.bright or streak.color is None:
-    return KIND[:, kind]
-  return KIND[:, kind] + HUE[:, streak.color] * (FAINTLY if kind == 1 and streak.color != 3 else 1.)
+    return looks
+  hue = (1 - dark) * HUE[:, streak.color] + dark * HUE_DARK[:, streak.color]
+  return looks + hue * (FAINTLY if kind == 1 and streak.color != 3 else 1.)
 
 
 class Sides:
@@ -199,6 +233,8 @@ class Sides:
     self.cover = np.full(2 * (TOP + 1), .5)       # how much of each line is painted
     self.still = [0., 0.]                         # m since there was any line to see on that side
     self.tint = np.full(2 * (TOP + 1), np.nan)    # U less V of each line, from afar
+    self.dusk = False                             # that was told in the dark
+    self.rim = 1.                                 # how much the edge of the road counts
     self.dim = False                              # the model does not see our own lines
     self.asks = [0., 0.]                          # m until it is clear whether a lane has begun or ended there
 
@@ -262,21 +298,24 @@ class Sides:
     if way < .3 or self.dim:
       return
     paint, seen = (v.reshape(PLACES[0].shape) for v in np.moveaxis(tidy.ground(marks, PLACES[0][:, :1], PLACES[1]), -1, 0)[[0, 3]])
-    found = streaks(paint, seen > .5)
-    paints(found, paint, lambda along, aside: marks.spots(tidy.to(along, aside)), marks.colors_at, marks.day and not marks.lit)
+    dark = marks.light < DARK[0]
+    found = streaks(paint, seen > .5, dark)
+    paints(found, paint, lambda along, aside: marks.spots(tidy.to(along, aside)), marks.colors_at, marks.day and not marks.lit, dark)
     here = [float(np.interp(8., *tidy.of(np.stack([x, y], 1)).T)) for y in (*lines, *edges)]
     chains = [outwards(found, side, tidy.width / 2, tidy.width, sign * here[3 * side] if probs[3 * side] > .5 else None) for side, sign in SIDES]
     posts = [tidy.of([marks.ahead(b.p)])[0] for b in marks.posts.posts if b.alpha > 0]
     ours = [(line.close, line.color[0], line.color[1]) for line in marks.lines[1:3]]
     drive = [(*map(float, tidy.of([v[:2]])[0]), float(v[2])) for v in marks.traffic]
-    self.add(way, tidy.width, chains, [(sign * here[4 + side], stds[side]) for side, sign in SIDES], [(float(p[0]), float(p[1])) for p in posts], ours, drive)
+    self.add(way, tidy.width, chains, [(sign * here[4 + side], stds[side]) for side, sign in SIDES], [(float(p[0]), float(p[1])) for p in posts], ours, drive,
+             marks.light)
 
-  def add(self, way, wide, chains, edges, posts, ours, drive):
+  def add(self, way, wide, chains, edges, posts, ours, drive, light=99.):
     """what one look tells. chains: outwards() of each side; edges: m to that of the road, and how unsure that is; posts: along, to the left;
-    ours: how much is known of the color of our two lines, and how yellow and how blue they are; drive: others, along, to the left, and how fast"""
+    ours: how much is known of the color of our two lines, and how yellow and how blue they are; drive: others, along, to the left, and how fast;
+    light: how bright the road is"""
     self.lines *= math.exp(-way / FADE)
     blind = [not any(streak and streak.kind for _, streak in chain) for chain in chains]      # not even our own line: snow, or somebody is in the way
-    weight, ease = min(way, 6.) / WEIGHT, 1 - math.exp(-way / EASE)
+    weight, ease, dark = min(way, 6.) / WEIGHT, 1 - math.exp(-way / EASE), min(max((DARK[0] - light) / (DARK[0] - DARK[1]), 0.), 1.)
     for (side, _), chain in zip(SIDES, chains, strict=True):
       if blind[side]:
         continue
@@ -285,8 +324,13 @@ class Sides:
         if streak and streak.kind and streak.hue is not None:
           fast = .25 if TINTED[0] < streak.hue < TINTED[1] else .6      # that it is another one is to be known soon
           tint[n] = streak.hue if np.isnan(tint[n]) else tint[n] + fast * (streak.hue - tint[n])
-      like = np.array([alike(streak) for _, streak in chain])
-      self.of(side)[:] += weight * np.maximum(like - like.max(1, keepdims=True), UNLIKE)
+          self.dusk = dark > 0
+        elif streak and streak.kind and self.dusk and not dark:
+          tint[n] *= math.exp(-way / LEFT)
+      like = np.array([alike(streak, n, dark) for n, (_, streak) in enumerate(chain)])
+      like = np.maximum(like - like.max(1, keepdims=True), UNLIKE)
+      like[[n > 0 and not (streak and streak.kind) for n, (_, streak) in enumerate(chain)]] *= 1 + dark * (UNSEEN - 1)
+      self.of(side)[:] += weight * like
       for n, (_, streak) in enumerate(chain):
         if streak and streak.kind > 1:
           self.of(side, self.cover)[n] += .15 * (streak.cover - self.of(side, self.cover)[n])
@@ -304,6 +348,7 @@ class Sides:
         elif side == 0:                           # he comes towards us: it is on this side of him
           self.of(side, self.last)[:] -= AGAINST / (1 + np.exp(over + 1))
     self.last = np.maximum(self.last, -8.)
+    self.rim = 1 + dark * (RIM - 1)
     for (side, sign), chain in zip(SIDES, chains, strict=True):
       fenced = [sign * d for along, d in posts if 4 < along < 35]
       self.fence[side] = next((n for n, (d, _) in enumerate(chain[:TOP]) if sum(abs(v - d) < .8 for v in fenced) >= 2), TOP)
@@ -334,7 +379,7 @@ class Sides:
       if n and chain[n][1] is None:               # it is somewhere beside the edge
         low, high, _ = VERGE[side]
         at = min(max(edge - (low + min(high, 1.)) / 2, chain[n - 1][0] + NEXT[0] * wide), chain[n - 1][0] + NEXT[1] * wide)
-      score[n] = within[:n].sum() + total(lines[n] + PRIOR[side][1] + verge(edge - at, unsure, side) + beyond[n + 1:].sum(0)) - every[n]
+      score[n] = within[:n].sum() + total(lines[n] + PRIOR[side][1] + self.rim * verge(edge - at, unsure, side) + beyond[n + 1:].sum(0)) - every[n]
     score += np.maximum(self.of(side, self.last)[:TOP], -TOLD)
     score[self.fence[side] + 1:] -= POSTS
     self.scores[side] = score - score.max()
