@@ -369,7 +369,8 @@ def _serve_local(listener, client, peer, publisher, phase, wifi=None):
             raise ModelChanged('Jetlink model contract changed before local inference')
           requested = True
         bytes_map, road_map = orin_v3 and has_map(spec), None
-        send(connection, json.dumps({'spec': spec.to_dict(), 'peer': peer, 'orin_v3': orin_v3, 'bytes_map': bytes_map}).encode())
+        send(connection, json.dumps({'spec': spec.to_dict(), 'peer': peer, 'orin_v3': orin_v3, 'bytes_map': bytes_map,
+                                     'can_forget': orin_v3 and getattr(client, 'can_forget', False) is True}).encode())
         while host_attached():
           loop_started, cpu_started = time.monotonic(), time.thread_time()
           if time.monotonic() - last_status >= 1:

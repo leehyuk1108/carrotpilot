@@ -1,4 +1,5 @@
 """Negotiated ssikssik V3 over USB. Keep WIP-FR's full modeld IPC and legacy USB client."""
+import contextlib
 import json
 import logging
 import math
@@ -195,6 +196,33 @@ def wait_for_choice(client, peer, connected, progress):
   raise PreparationDeferred('Jetson disconnected')
 
 
+def can_forget(client, images, packed):
+  """Whether the loaded engine forgets a lane change when the first desire says so (tools/jetlink/jetson_v3/build_model.py). Neither
+  its server nor its file is asked, only the engine: afterwards it has to answer as if there never was one. packed: zeros."""
+  left, forget = packed.copy(), packed.copy()
+  left[3], forget[0] = 1, 1  # The desires come first.
+
+  def answer(*frames):
+    for number, values in enumerate(frames):
+      output = client.infer(images, values, number, reset=number == 0)
+    return np.array(output)
+  never = answer(packed, packed, packed)
+  asked, told = (float(np.abs(answer(packed, left, then) - never).max()) for then in (packed, forget))
+  log.info('Jetson engine: a lane change leaves %.3f, one that it was told to forget %.3f', asked, told)
+  return told * 100 < asked
+
+
+def note_forgetting(sha, can):
+  """An engine that cannot is built anew once (builder.py)."""
+  before = choices.renewals().get(sha)
+  if not can:
+    choices.set_held([sha], more=True)  # Its server may have built it only now.
+  if can or before is None:
+    choices.set_renewal(sha, None if can else '')
+  elif before == 'built':
+    choices.set_renewal(sha, 'failed')
+
+
 def prepare_orin(client, peer, connected, progress):
   """Only a parked request may replace the last successfully warmed choice."""
   approved, request, _ = choices.selection()
@@ -284,6 +312,8 @@ def prepare_orin(client, peer, connected, progress):
       check()
       report('warmup', frame / 10)
       client.infer(images, packed, frame, reset=True)
+    check()
+    client.can_forget = can_forget(client, images, packed)
     state = client.state()
     if not isinstance(state, dict) or state.get('loaded') != sha:
       raise ValueError('Jetson did not confirm the warmed model')
@@ -291,6 +321,8 @@ def prepare_orin(client, peer, connected, progress):
     check()
     if new and not choices.approve(request, fingerprint):
       raise PreparationDeferred('Jetson request or park state changed')
+    with contextlib.suppress(OSError):  # A full disk is no reason to stay without the Jetson.
+      note_forgetting(sha, client.can_forget)
   except PreparationDeferred:
     raise
   except Exception:

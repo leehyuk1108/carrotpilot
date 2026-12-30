@@ -1,9 +1,12 @@
 """Models that are made ready before the Jetson changes to them. No network, USB, Jetson or live settings."""
 import errno
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
+import select
+import signal
 import subprocess
 import sys
 import threading
@@ -43,6 +46,14 @@ class Remote:
       said({'stage': 'build', 'fraction': .5})
       check()
       self.engines.add(sha)
+    elif action == 'renew':
+      said({'stage': 'build', 'fraction': .5})
+      check()
+      if sign() != b'r':
+        raise subject.Failed('later')
+      said({'stage': 'restart', 'fraction': None})
+      self.car.connected = False
+      check()
     return {'here': sha == self.here}
 
 
@@ -51,7 +62,9 @@ def car(tmp_path, monkeypatch):
   """A parked comma with a Jetson. Time passes only while something waits."""
   car = NS(connected=True, parked=True, driving=False, network='wifi', now=1000., said=[], downloads=[], error=None, link={},
            on_report=lambda: None)
-  for name in ('ROOT', 'FILES', 'MIRROR', 'WORK'):
+  car.wanted = True
+  monkeypatch.setattr(choices, 'forgetting_wanted', lambda: car.wanted)
+  for name in ('ROOT', 'FILES', 'MIRROR', 'WORK', 'RENEW'):
     monkeypatch.setattr(choices, name, tmp_path / name.lower())
   monkeypatch.setattr(choices, 'connected', lambda: car.connected)
   monkeypatch.setattr(choices, 'parked', lambda: car.parked)
@@ -516,6 +529,52 @@ def test_only_a_fresh_report_counts(car):
     assert choices.work() == {} and choices.web_status()['work'] is None
 
 
+# ---- Engines from before they could forget a lane change
+
+def test_an_old_engine_is_built_anew_without_a_download(car, monkeypatch):
+  """And the restart of the server, which ends the call, is not repeated if it did not help."""
+  off = [False]
+  monkeypatch.setattr(choices, 'ignition_off', lambda: off[0])
+  choices.set_renewal(C, '')
+  assert choices.jobs() == [(C, None)] and choices.builder_wanted()
+  car.parked = False
+  assert not choices.builder_wanted()
+  car.parked = True
+  car.builder.step()  # The driver is still there: it is built, and waits.
+  assert car.remote.calls == ['renew'] and choices.renewals() == {C: ''} and car.builder.later == {C: car.now + 60}
+  car.now += 61
+  off[0] = True
+  car.builder.step()
+  assert car.remote.calls == ['renew'] * 2 and choices.renewals() == {C: 'built'} and not car.downloads and choices.ahead() == {}
+  assert car.said == ['check', 'parse', 'build', 'check', 'parse', 'build', 'load']
+  car.connected = True
+  assert choices.jobs() == [] and not choices.builder_wanted()
+
+
+def test_only_for_those_who_want_it_and_after_everything_else(car):
+  choices.set_renewal(C, '')
+  car.wanted = False
+  assert choices.jobs() == []
+  car.wanted = True
+  choices.set_ahead(B)
+  choices.schedule(A)
+  assert [sha for sha, _ in choices.jobs()] == [A, B, C]
+  choices.set_held([A, B])
+  assert choices.jobs() == []  # The Jetson no longer has it.
+  choices.set_renewal(A, 'failed')
+  assert choices.jobs() == [] and choices.renewals() == {C: '', A: 'failed'}
+
+
+@pytest.mark.parametrize('how', ['renew', 'login'])
+def test_an_engine_that_cannot_be_renewed_is_left_alone(car, how):
+  car.remote.fail = {how: 'build'}
+  choices.set_renewal(C, '')
+  for _ in range(4):
+    car.builder.step()
+  assert choices.renewals() == {C: 'failed'} and choices.ahead() == {} and choices.jobs() == []
+  assert choices.selection() == (None, None, None) and car.remote.calls.count('renew') <= 1
+
+
 # ---- The program on the Jetson, for real except for its server and systemd
 
 BINARY = """#!/bin/sh
@@ -523,7 +582,8 @@ sleep .2; echo "I main: parse 100.0%"; echo "I main: build 50.00%"
 while [ -e {root}/hold ]; do sleep .05; done
 [ -e {root}/broken ] && echo "ERROR out of memory" && exit 1
 name=$(basename "$2" | cut -c1-16).trt10.3.0.Orin-sm87
-mkdir -p "$6/engines"; echo plan > "$6/engines/$name.plan"; echo '{{}}' > "$6/engines/$name.json"; echo more >> "$6/engines/timing.trt10.cache"
+mkdir -p "$6/engines"; echo plan > "$6/engines/$name.plan"; cp "$2" {root}/built
+echo '{{"onnx": "other", "spec": {{"sha256": "other", "nbytes": 1, "frame_skip": 4}}}}' > "$6/engines/$name.json"; echo more >> "$6/engines/timing.trt10.cache"
 """
 SYSTEMCTL = """#!/bin/sh
 case "$1" in
@@ -547,7 +607,7 @@ def jetson(tmp_path, monkeypatch):
   (root / 'meminfo').write_text('MemTotal: 7600000 kB\nMemAvailable: 6000000 kB\n')
   (root / 'data/jetlink/engines/timing.trt10.cache').write_text('old\n')
   for name, text in {'sudo': '#!/bin/sh\nshift\nexec "$@"\n', 'systemctl': SYSTEMCTL, 'systemd-run': RUN, 'server': BINARY}.items():
-    (tools / name).write_text(text.replace('{root}', str(root)).replace('{{}}', '{}'))
+    (tools / name).write_text(text.replace('{root}', str(root)).replace('{{', '{').replace('}}', '}'))
     (tools / name).chmod(0o755)
   text = subject.PROGRAM.read_text()
   for old, new in {'/mnt/data/jetlink': f'{root}/data/jetlink', '/opt/jetlink/current/bin/jetlink-server': f'{tools}/server',
@@ -577,6 +637,132 @@ def test_a_model_is_built_beside_the_server(jetson):
   assert (jetson.cache / 'engines/timing.trt10.cache').read_text() == 'old\nmore\n'
   assert (jetson.cache / f'models/{jetson.sha[:16]}.onnx').read_bytes() == jetson.data and not jetson.work.exists()
   assert '--property=LimitCORE=1' in jetson.did() and '--property=OOMScoreAdjust=1000' in jetson.did() and 'restart' not in jetson.did()
+
+
+def program():
+  spec = importlib.util.spec_from_file_location('build_model', subject.PROGRAM)
+  module = importlib.util.module_from_spec(spec)
+  spec.loader.exec_module(module)
+  return module
+
+
+def small_model(keeps, kind=1):
+  """The part of a driving model that takes the desires, as an ONNX file. keeps: whether the model has their history or the server."""
+  bm = program()
+  f, node, tensor = bm.field, bm.node, bm.tensor
+
+  def value(name, shape):
+    return f(1, name) + f(2, f(1, f(1, kind) + f(2, b''.join(f(1, f(1, size)) for size in shape))))
+  if keeps:
+    nodes = [node('Reshape', ['desire', 'row'], 'now'), node('Slice', ['state_desire_q', 'one', 'end', 'zero'], 'before'),
+             node('Identity', ['before'], 'kept'), node('Identity', ['now'], 'latest')]
+    takes, gives = {'desire': [8], 'state_desire_q': [6, 1, 8]}, {'kept': [5, 1, 8], 'latest': [1, 1, 8]}
+  else:
+    nodes, takes, gives = [node('Identity', ['desire_pulse'], 'outputs')], {'desire_pulse': [1, 5, 8]}, {'outputs': [1, 5, 8]}
+  numbers = [tensor('row', [3], [1, 1, 8], 7), tensor('zero', [1], [0], 7), tensor('one', [1], [1], 7), tensor('end', [1], [6], 7)]
+  graph = b''.join((*nodes, f(2, 'small'), *numbers, *(f(11, value(*at)) for at in takes.items()), *(f(12, value(*at)) for at in gives.items())))
+  return f(1, 9) + f(7, graph) + f(8, f(1, '') + f(2, 20))
+
+
+@pytest.mark.parametrize('kind, number', [(1, 'float32'), (10, 'float16')])
+@pytest.mark.parametrize('keeps', [True, False])
+def test_the_copy_forgets_what_came_before(tmp_path, keeps, kind, number):
+  np, runtime = pytest.importorskip('numpy'), pytest.importorskip('onnxruntime')
+  (tmp_path / 'model').write_bytes(small_model(keeps, kind))
+  program().forgetful(tmp_path / 'model', tmp_path / 'copy')
+  first, copy = (runtime.InferenceSession((tmp_path / name).read_bytes(), providers=['CPUExecutionProvider']) for name in ('model', 'copy'))
+  assert [(i.name, i.shape, i.type) for i in first.get_inputs()] == [(i.name, i.shape, i.type) for i in copy.get_inputs()]
+  rng = np.random.default_rng(1)
+  for told in [None, 0, 2, 4]:  # how many steps ago
+    history = (rng.random((6 if keeps else 5, 8)) < .4).astype(number)
+    history[:, 0] = 0
+    now = np.eye(8, dtype=number)[3]
+    if keeps:
+      now[0], wanted = told == 0, history * (told != 0)
+      values, expected = ({'desire': now, 'state_desire_q': h[:, None]} for h in (history, wanted))
+      expected['desire'] = np.eye(8, dtype=number)[3]
+      if told:
+        continue  # This model is told in the frame itself.
+    else:
+      wanted = history.copy()
+      if told is not None:
+        wanted[:5 - told], history[4 - told, 0] = 0, 1
+      values, expected = {'desire_pulse': history[None]}, {'desire_pulse': wanted[None]}
+    for a, b in zip(copy.run(None, values), first.run(None, expected), strict=True):
+      assert np.array_equal(a, b)
+
+
+def test_the_server_knows_the_copy_as_the_original(jetson):
+  data = small_model(True)
+  sha = hashlib.sha256(data).hexdigest()
+  link = jetson.connect()
+  link.call('receive', sha, len(data), data=[data])
+  link.call('build', sha)
+  name = sha[:16] + '.trt10.3.0.Orin-sm87'
+  assert (jetson.root / 'built').read_bytes() not in (data, b'')
+  assert json.loads((jetson.cache / 'engines' / (name + '.json')).read_text()) == {
+    'onnx': sha[:16] + '.onnx', 'forgets': 1, 'spec': {'sha256': sha, 'nbytes': len(data), 'frame_skip': 4}}
+  assert (jetson.cache / 'engines' / (name + '.plan')).is_file() and (jetson.cache / f'models/{sha[:16]}.onnx').read_bytes() == data
+  assert not jetson.work.exists() and 'restart' not in jetson.did()
+
+
+@pytest.mark.parametrize('engine', ['old', 'new', 'unlike all others', 'without its model'])
+def test_the_engine_of_a_model_that_is_there_is_built_anew(jetson, engine):
+  data = jetson.data if engine == 'unlike all others' else small_model(False)
+  sha = hashlib.sha256(data).hexdigest()
+  name = sha[:16] + '.trt10.3.0.Orin-sm87'
+  if engine != 'without its model':
+    (jetson.cache / f'models/{sha[:16]}.onnx').write_bytes(data)
+  (jetson.cache / f'engines/{name}.plan').write_text('there')
+  about = jetson.cache / f'engines/{name}.json'
+  about.write_text(json.dumps({'forgets': 1} if engine == 'new' else {}))
+  link, said = jetson.connect(), []
+  if engine in ('unlike all others', 'without its model'):
+    with pytest.raises(subject.Failed) as error:
+      link.call('renew', sha, sign=lambda: b'r')
+    assert error.value.stage == ('build' if engine == 'unlike all others' else 'upload')
+    assert about.read_text() == '{}' and 'server build' not in jetson.did() and 'restart' not in jetson.did()
+    return
+  with pytest.raises(subject.Failed) as error:
+    link.call('renew', sha)
+  assert error.value.stage == 'later' and 'restart' not in jetson.did() and json.loads(about.read_text())['forgets'] == 1
+  link.call('renew', sha, said=said.append, sign=lambda: b'r')
+  assert said == [{'stage': 'restart', 'fraction': None}] and jetson.did().split()[-1] == 'restart'
+  assert jetson.did().count('server build') == (engine == 'old')  # not a second time
+  assert (jetson.cache / f'engines/{name}.plan').read_text() == ('plan\n' if engine == 'old' else 'there')
+  assert (jetson.cache / f'models/{sha[:16]}.onnx').read_bytes() == data and not list(jetson.work.iterdir())
+
+
+def test_the_server_starts_anew_though_the_comma_hangs_up(jetson):
+  data = small_model(False)
+  sha = hashlib.sha256(data).hexdigest()
+  for name, what in ((f'models/{sha[:16]}.onnx', data), (f'engines/{sha[:16]}.trt10.3.0.Orin-sm87.plan', b'new'),
+                     (f'engines/{sha[:16]}.trt10.3.0.Orin-sm87.json', b'{"forgets": 1}')):
+    (jetson.cache / name).write_bytes(what)
+  process = subprocess.Popen([sys.executable, '-c', subject.PROGRAM.read_text(), 'renew', sha], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             env={**os.environ, 'PATH': f'{jetson.root.parent}/bin:{os.environ["PATH"]}'})
+  while not select.select([process.stdout], [], [], .1)[0]:
+    process.stdin.write(b'r')
+    process.stdin.flush()
+  assert json.loads(process.stdout.readline())['stage'] == 'restart'
+  process.send_signal(signal.SIGHUP)
+  process.stdin.close()
+  process.stdout.close()
+  process.wait(20)
+  assert jetson.did().split()[-1] == 'restart'
+
+
+def test_the_latest_engine_counts(tmp_path):
+  """That of an earlier TensorRT may still be there."""
+  (tmp_path / 'engines').mkdir()
+  assert program().engine(tmp_path) is None
+  for at, version in ((2, '10.3.0'), (3, '10.4.0'), (1, '10.2.0'), (4, '10.5.0')):
+    note = tmp_path / f'engines/{A[:16]}.trt{version}.Orin-sm87.json'
+    note.write_text('{}')
+    os.utime(note, (at, at))
+    if at < 4:  # The plan of the last one is not there yet.
+      note.with_suffix('.plan').touch()
+  assert [path.name for path in program().engine(tmp_path, A)] == [f'{A[:16]}.trt10.4.0.Orin-sm87.{end}' for end in ('plan', 'json')]
 
 
 def test_a_damaged_upload_is_not_used(jetson):
@@ -656,14 +842,15 @@ def test_the_server_stays_when_nobody_waits(jetson):
   with pytest.raises(subject.Failed) as error:
     link.call('build', jetson.sha)
   assert error.value.stage == 'later' and 'restart' not in jetson.did() and link.call('here', jetson.sha)['here']
+  assert [path.name for path in (jetson.work / 'models').iterdir()] == [jetson.sha + '.onnx']  # And no copy is written every minute.
 
 
 def test_the_reason_of_a_refused_upload_arrives(jetson):
   """The Jetson answers and leaves while the file is still being sent."""
   size = 300 << 20
   text = subject.PROGRAM.read_text()
-  assert text.count('3 * size + (2 << 30)') == 1
-  subject.PROGRAM.write_text(text.replace('3 * size + (2 << 30)', '1 << 60'))
+  assert text.count('4 * size + (2 << 30)') == 1
+  subject.PROGRAM.write_text(text.replace('4 * size + (2 << 30)', '1 << 60'))
   with pytest.raises(subject.Failed) as error:
     jetson.connect().call('receive', jetson.sha, size, data=(bytes(1 << 20) for _ in range(size >> 20)))
   assert error.value.stage == 'disk'

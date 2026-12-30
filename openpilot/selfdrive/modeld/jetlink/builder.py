@@ -4,6 +4,7 @@ that drives. Changing to one that is ready takes seconds.
 The manager runs this for as long as there is something to do (jetson_models.builder_wanted). The driver's choice comes first, then
 the models that were asked for ahead of time. jetlinkd changes to the choice once the Jetson has it (orin.needs_switch). A Jetson
 that this comma cannot log in to builds the choice the old way, inside of its model server (stage "server").
+Last come the engines that the Jetson has, but that cannot forget a lane change (jetson_models.renewals).
 """
 import contextlib
 import json
@@ -210,10 +211,26 @@ class Builder:
     # When its memory is short the model server has to start anew.
     jetson.call('build', sha, said=lambda value: self.say(value['stage'], value['fraction']), timeout=1500, sign=self.sign)
 
+  def renewing(self):
+    return self.job[1] is None and self.job[0] in choices.held()
+
+  def renew(self):
+    """The Jetson still has the model file, and nobody pays for downloading it again if not."""
+    sha = self.job[0]
+
+    def said(value):
+      if value['stage'] == 'restart':
+        choices.set_renewal(sha, 'built')  # jetlinkd looks whether it can forget now.
+      self.say('load' if value['stage'] == 'restart' else value['stage'], value['fraction'])
+    self.say('parse')
+    self.jetson(self.check_near).call('renew', sha, said=said, timeout=1500, sign=self.sign)
+
   def make(self):
     sha = self.job[0]
     row = choices.MODELS[sha]
     self.say('check')
+    if self.renewing():
+      return self.renew()
     path = self.download(row)
     if not self.near():
       return
@@ -227,7 +244,9 @@ class Builder:
   def failed(self, stage, error):
     sha, request = self.job
     cloudlog.warning('Jetson model %s: %s', sha[:16], error)
-    if request is None:
+    if self.renewing():
+      choices.set_renewal(sha, 'failed')
+    elif request is None:
       choices.set_ahead(sha, stage)
     elif choices.read('requested') == request:
       choices.save('failed', {**request, 'stage': stage})
@@ -273,7 +292,7 @@ class Builder:
       pass
     except NoLogin as error:
       with contextlib.suppress(Stopped):
-        self.again('login', error, 5, self.leave)
+        self.again('login', error, 5, self.failed if self.renewing() else self.leave)
     except Failed as error:
       if error.stage == 'later':
         self.later[self.job[0]] = self.clock() + 60

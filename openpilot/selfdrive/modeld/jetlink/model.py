@@ -235,6 +235,8 @@ class JoiningModel:
     self.views = {name: a.reshape(shape) for (name, shape), a in zip(
       SPEC.packed_shapes.items(), np.split(self.packed, np.cumsum(SPEC.packed_sizes[:-1])), strict=True)}
     self.prev_desire = np.zeros(8, np.float32)
+    self.forget = False  # with the next frame, what the external model was asked for until now
+    self.wait = 0  # frames until it may be asked for something again
     self.frame = 0
     self.join_allowed = False
     self.orin_v3 = False
@@ -315,6 +317,18 @@ class JoiningModel:
     return (self.join_allowed and sm['carState'].standstill and abs(sm['carState'].vEgo) < .01
             and disengaged(sm))
 
+  @property
+  def desire_clearable(self):
+    """modeld.desire_history_clearable, for the external model while it drives"""
+    return self.active and getattr(self.client, 'can_forget', False) is True
+
+  def clear_desire_history(self):
+    """Its next frame says so. Should that one fail, the internal model takes over, which was never asked. Where the server keeps the
+    history, it makes one step of so many frames, and a step that says forget cannot ask for anything."""
+    self.forget = self.desire_clearable
+    self.wait = self.spec.frame_skip if self.forget and 'desire_pulse' in self.spec.input_shapes else 0
+    return self.forget
+
   def _reset_small(self):
     if hasattr(self.small, 'reset'):
       self.small.reset()
@@ -378,6 +392,7 @@ class JoiningModel:
           self.views = {name: a.reshape(shape) for (name, shape), a in zip(
             self.spec.packed_shapes.items(), np.split(self.packed, np.cumsum(self.spec.packed_sizes[:-1])), strict=True)}
           self.prev_desire[:] = 0
+          self.forget, self.wait = False, 0
           self.reset = True
       except Exception as exc:
         self.connection = None
@@ -487,7 +502,8 @@ class JoiningModel:
 
     def fill():
       try:
-        fill_inputs(self.views, inputs, self.prev_desire)
+        fill_inputs(self.views, inputs, self.prev_desire, self.forget, self.wait > 0)
+        self.forget, self.wait = False, max(0, self.wait - 1)
       except Exception as exc:  # says nothing about the warp
         refused.append(exc)
     try:

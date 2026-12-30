@@ -26,6 +26,7 @@ from openpilot.common import jetlink_status
 ROOT = Path('/data/models/hl-jetlink-v3')
 FILES = Path('/data/media/0/models/hl-jetlink-v3')  # what was downloaded
 WORK = Path('/dev/shm/hl-jetson-models.json')  # what the builder does now (modeld/jetlink/builder.py)
+RENEW = Path('/dev/shm/hl-jetson-renew.json')
 MIRROR = Path('/data/hl-jetson/v3/mirror')
 MODELS = {m['sha']: m for m in json.loads(Path(__file__).with_suffix('.json').read_text())}
 
@@ -165,23 +166,54 @@ def set_held(shas, more=False):
       save('held', {'shas': after})
 
 
+def renewals():
+  """Engines on the Jetson that cannot forget a lane change, because they are from before 2026-12-30 or its server built them itself:
+  {sha: what came of building it anew, '' before that}. jetlinkd finds out with each one that it loads, so nothing keeps this for longer
+  than the comma runs."""
+  return {sha: str(stage) for sha, stage in _json(RENEW).items() if sha in MODELS}
+
+
+def set_renewal(sha, stage):
+  """stage: None takes it off the list."""
+  with _queue_lock():
+    rows = renewals()
+    if rows.get(sha) != stage:
+      rows.pop(sha, None)
+      temporary = RENEW.with_suffix('.tmp')
+      temporary.write_text(json.dumps({**rows, **({} if stage is None else {sha: stage})}))
+      temporary.replace(RENEW)
+
+
+def forgetting_wanted():
+  """Whether the driver has turned on what turns a lane change back: LaneChangeBsmAbort, or AutoTurnControl 4 before posts."""
+  from openpilot.common.params import Params, UnknownKeyName
+  try:
+    params = Params()
+    return params.get_bool('LaneChangeBsmAbort') or params.get_int('AutoTurnControl') == 4
+  except UnknownKeyName:  # until the comma has restarted after an update
+    return False
+
+
 def jobs():
-  """(model, request) of everything that the Jetson lacks: the driver's choice first, then the list, whose request is None."""
+  """(model, request) of everything that the Jetson lacks: the driver's choice first, then the list, whose request is None. And then
+  the engines that it has, but from before."""
   there, request = held(), selection()[1]
   rows = [(request['sha'], request)] if request else []
   rows += [(sha, None) for sha, stage in ahead().items() if not stage and not (request and request['sha'] == sha)]
-  return [row for row in rows if row[0] not in there]
+  rows = [row for row in rows if row[0] not in there]
+  old = [(sha, None) for sha, stage in renewals().items() if not stage and sha in there]
+  return rows + old if old and forgetting_wanted() else rows
 
 
 def next_job(later=()):
   """The first one with something to do now: to download it, or in park to build it. Only a connected Jetson can say that it
   lacks the choice, so nothing is downloaded for it before that. later: those of the list that others go before."""
-  online = connected()
+  online, there = connected(), held()
   near = online and parked()
   for sha, request in jobs():
     if request is None and sha in later:
       continue
-    if near if (FILES / (sha + '.onnx')).is_file() else (online or request is None):
+    if near if sha in there or (FILES / (sha + '.onnx')).is_file() else (online or request is None):
       return sha, request
   return None, None
 

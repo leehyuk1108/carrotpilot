@@ -25,10 +25,15 @@ def accepted(name, value):
   return single
 
 
-def fill_inputs(views, inputs, prev_desire):
+def fill_inputs(views, inputs, prev_desire, forget=False, wait=False):
+  """forget: what was asked for until now. Only for an engine that can (orin.can_forget), to which the first desire says it.
+  wait: what is asked for from now on is said with the first frame without this, if it still is."""
   desire = inputs['desire_pulse'].copy()
   desire[0] = 0
+  if wait:
+    desire = np.minimum(desire, prev_desire)
   views['desire'][:] = np.where(desire - prev_desire > .99, desire, 0)
+  views['desire'][0] = forget
   prev_desire[:] = desire
   for name in ('traffic_convention', 'action_t'):
     views[name][:] = inputs[name]

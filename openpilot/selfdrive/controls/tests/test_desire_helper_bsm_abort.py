@@ -33,7 +33,7 @@ class TestBsmAbort:
     self.h.laneChangeBsd = 0
     self.h.laneLineCheck = 0
     self.h.laneChangeBsmAbort = True
-    self.h.bsm_abort_supported = True   # modeld: the stock model drives
+    self.h.bsm_abort_supported = True   # modeld: the model that drives can forget a lane change
     for side in (self.h.left, self.h.right):
       side.lane_available = True
       side.edge_available = False
@@ -390,6 +390,32 @@ class TestBsmAbort:
     self.bsm("left", True)
     states = [self.update() for _ in range(CONFIRM)]
     assert states[-1] == LCS.off and self.h.bsm_aborted
+
+  def test_the_link_to_the_jetson_fails_on_the_way_to_turning_back(self):
+    self.h.model_drives(True, True)
+    self.start()
+    self.bsm("left", True)
+    for _ in range(CONFIRM - 1):
+      self.h.model_drives(True, True)
+      assert self.update() == LCS.laneChangeStarting and not self.h.bsm_aborted
+    for _ in range(CONFIRM + 2):
+      self.h.model_drives(False, True)
+      assert self.update() == LCS.laneChangeStarting and not self.h.bsm_aborted
+    for on in (False, True):
+      self.bsm("left", on)
+      self.h.model_drives(False, True)
+      state = self.update()
+    for _ in range(CONFIRM - 1):
+      state = self.update()
+    assert state == LCS.off and self.h.bsm_aborted
+
+  def test_a_change_that_starts_after_the_link_failed_is_turned_back(self):
+    self.h.model_drives(True, True)
+    self.update(blinker=None)
+    self.h.model_drives(False, True)
+    self.start()
+    self.bsm("left", True)
+    assert [self.update() for _ in range(CONFIRM)][-1] == LCS.off and self.h.bsm_aborted
 
   def test_invalid_can_neither_confirms_nor_rearms(self):
     self.start()

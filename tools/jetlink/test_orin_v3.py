@@ -35,6 +35,7 @@ def isolated(tmp_path, monkeypatch):
   monkeypatch.setattr(choices, 'MIRROR', tmp_path / 'mirror')
   monkeypatch.setattr(choices, 'FILES', tmp_path / 'cache')
   monkeypatch.setattr(choices, 'WORK', tmp_path / 'work.json')
+  monkeypatch.setattr(choices, 'RENEW', tmp_path / 'renew.json')
   monkeypatch.setattr(orin.builder, 'has', lambda *_: False)  # What the server prepares itself. test_model_builder.py has the rest.
   monkeypatch.setattr(orin_download, 'CACHE', tmp_path / 'cache')
   monkeypatch.setattr(orin_download, 'mirror_url', lambda: None)
@@ -218,7 +219,7 @@ def test_select_verify_warm_and_parse(spec):
   client = prepare(server)
   approved, pending, failure = choices.selection()
   assert approved['sha'] == spec.sha256 and not pending and not failure
-  assert len(server.frames) == 10
+  assert len(server.frames) == 10 + 9  # and whether it can forget a lane change
   output = client.infer(bytes(spec.warped_nbytes), bytes(spec.packed_nbytes), 77)
   assert contracts.parse_outputs(Parser(), spec, output)['plan'].shape == (1, 33, 15)
   assert map_client._supports(NS(spec=spec, active=True, views={
@@ -637,6 +638,47 @@ def test_daemon_to_modeld_over_local_socket(tmp_path, monkeypatch, fault):
         task.result(timeout=2)
 
 
+class Engine(Jetson):
+  """One whose answers show a lane change for as long as it remembers one. kind: how it takes the first desire."""
+  kind = 'new'
+
+  def send(self, kind, seq, parts, timeout=None):
+    if kind == P.Msg.INFER_REQ:
+      request = b''.join(parts)
+      flags, = struct.unpack_from('<I', request, 4)
+      desire = np.frombuffer(request, np.float32, 8, 8 + self.spec.warped_nbytes)
+      if flags & P.Flag.RESET_QUEUES or desire[0] and self.kind in ('new', 'nearly'):
+        self.asked = .02 if desire[0] and self.kind == 'nearly' else 0.
+      if desire[3] and self.kind != 'deaf':
+        self.asked = 1.
+      self.output = np.full(self.spec.output_nelem, .5 + self.asked, np.float32)
+    super().send(kind, seq, parts, timeout)
+
+
+@pytest.mark.parametrize('spec', NAV[:1] + [contracts.DEFAULT_SPEC], ids=['navigation', 'other'])
+@pytest.mark.parametrize('kind', ['new', 'old', 'nearly', 'deaf'])
+def test_only_an_engine_that_forgets_a_lane_change_is_asked_to(monkeypatch, spec, kind):
+  if spec.sha256 not in choices.MODELS:
+    monkeypatch.setitem(choices.MODELS, spec.sha256, {'sha': spec.sha256, 'name': 'other', 'size': spec.nbytes, 'nav': False})
+  choices.schedule(spec.sha256)
+  server = Engine(spec)
+  server.kind = kind
+  assert prepare(server).can_forget is (kind == 'new')
+  assert choices.renewals() == ({} if kind == 'new' else {spec.sha256: ''})
+  said = [np.frombuffer(frame, np.float32, 8, 8 + spec.warped_nbytes) for frame in server.frames]
+  assert sum(desire[0] for desire in said) == 1 and sum(desire[3] for desire in said) == 2
+
+
+def test_an_engine_is_built_anew_once_as_long_as_the_comma_runs():
+  sha = NAV[0].sha256
+  for found, before, after in ((False, None, ''), (False, '', ''), (False, 'built', 'failed'), (False, 'failed', 'failed'),
+                               (True, 'failed', None), (True, 'built', None), (True, None, None)):
+    choices.set_renewal(sha, before)
+    choices.set_held([])
+    orin.note_forgetting(sha, found)
+    assert choices.renewals().get(sha) == after and choices.held() == ([] if found else [sha])  # The server may have built it just now.
+
+
 @pytest.fixture
 def local_link(monkeypatch):
   """jetlinkd as it serves modeld, with a Jetson that keeps what it gets."""
@@ -659,10 +701,18 @@ def local_link(monkeypatch):
     listener.listen(1)
     task = pool.submit(daemon._serve_local, listener, client, PEER, None, NS(sent=lambda _: None))
     try:
-      yield NS(link=link, server=server, spec=spec, connect=lambda: link.Client(root + '/modeld', timeout=2))
+      yield NS(link=link, server=server, spec=spec, orin=client, connect=lambda: link.Client(root + '/modeld', timeout=2))
     finally:
       stop.set()
     task.result(timeout=2)
+
+
+def test_modeld_hears_whether_the_engine_can_forget(local_link):
+  for can in (False, True):
+    local_link.orin.can_forget = can
+    client = local_link.connect()
+    assert client.can_forget is can
+    client.close()
 
 
 @pytest.mark.parametrize('split', [True, False])
@@ -818,6 +868,50 @@ def test_first_join_of_a_moving_car_fills_its_history_before_it_drives(monkeypat
   assert calls[-4:] == [('result', last - 1), ('submit', last, False), 'small', ('result', last)] and 'close' not in calls
   sm['selfdriveState'].enabled = sm['carControl'].latActive = True
   assert frame() == 'external' and calls[-1] == ('infer', last + 1, False)  # once joined it stays
+
+
+def test_the_model_forgets_a_lane_change_with_the_next_frame(monkeypatch, tmp_path):
+  j, sm, frame, calls = moving_join(monkeypatch, tmp_path)
+  desires = []
+
+  class Warp:
+    timings = (0., 0., 0.)
+
+    def __call__(self, bufs, transforms, fill):
+      fill()
+      desires.append(j.views['desire'].tolist())
+  j.warp = Warp()
+  for _ in range(model.WARM_FRAMES):
+    frame()
+    assert not j.desire_clearable and not j.clear_desire_history()  # The internal one drives.
+  assert frame() == 'external' and not j.desire_clearable and not j.clear_desire_history()  # an engine that cannot
+  j.client.can_forget = True
+  inputs = next(cell.cell_contents for cell in frame.__closure__ if isinstance(cell.cell_contents, dict) and 'desire_pulse' in cell.cell_contents)
+  inputs['desire_pulse'][3] = 1
+  frame()
+  frame()
+  assert j.desire_clearable and j.clear_desire_history()
+  inputs['desire_pulse'][3] = 0
+  frame()
+  frame()
+  left, forget, nothing = [0., 0., 0., 1., 0., 0., 0., 0.], [1.] + [0.] * 7, [0.] * 8
+  assert desires[-4:] == [left, nothing, forget, nothing] and not any(map(any, desires[:-4]))
+  # Another one is asked for at once. A server that keeps the history would drop it with the step that says forget.
+  for keeps, waits in ((True, 4), (False, 0)):
+    j.spec = replace(j.spec, input_shapes={'desire_pulse': (1, 33, 8)} if keeps else {'state_desire_q': (132, 1, 8)})
+    inputs['desire_pulse'][:] = 0
+    frame()
+    assert j.clear_desire_history()
+    inputs['desire_pulse'][4] = 1
+    for _ in range(7):
+      frame()
+    right = [[0.] * 4 + [1.] + [0.] * 3 if i == waits else nothing for i in range(7)]
+    right[0] = [1.] + right[0][1:]
+    assert desires[-7:] == right
+  # The link fails in the very frame that says it: the internal model takes over, and it was never asked.
+  assert j.clear_desire_history()
+  j.client.infer = lambda *a, **kw: 1 / 0
+  assert frame() == 'local' and calls[-2:] == ['reset', 'small'] and not j.active and not j.clear_desire_history()
 
 
 @pytest.mark.parametrize('name, field', [
