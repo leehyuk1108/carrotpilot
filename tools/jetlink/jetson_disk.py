@@ -50,8 +50,9 @@ WINDOW = 3  # Pieces in flight. Each needs its compressed and its raw size in me
 MEMORY = 400 << 20  # The job itself used 210 MB with the heaviest pieces. Without enough the kernel would end it, with the SSD erased.
 ERASED_KEPT = 4  # Registrations of erased disks
 OFFLINE_LIMIT = 20 * 60
-FIRMWARE_LIMIT = 10 * 60  # For the boot firmware files, without the waits for the car
-LINK_LOOK = 5  # Seconds between two looks at the network while they come
+FIRMWARE_LIMIT = 20 * 60  # For the boot firmware files, without the waits for the car
+FIRMWARE_OFFLINE = 30  # They are waited for so long while there is no network at all
+FIRMWARE_STARTS = 5  # Every start of a file reads it from its beginning, also one after the car was away
 PAUSE_LIMIT = 60 * 60
 AWAY_LIMIT = 15  # Out of P
 LEFT_P_LIMIT = AWAY_LIMIT + 5  # The manager waits that long before it says parked again.
@@ -330,14 +331,6 @@ class Paused(OSError):
 
 class Left(Exception):
   """The disk may not be used any more, in the middle of a piece. The piece is done again from its start later."""
-
-
-def gone(path):
-  try:
-    path.stat()
-  except OSError as error:
-    return isinstance(error, FileNotFoundError)  # Else nobody knows.
-  return False
 
 
 class Source:
@@ -919,8 +912,8 @@ class Job:
     self.firmware()
 
   def firmware(self):
-    """The files that let the SSD raise the boot firmware of an old Jetson. Most Jetsons do without, so nothing here ends the job
-    or waits for a network: what cannot be had now is left out, and the page says so at the end."""
+    """The files that let the SSD raise the boot firmware of an old Jetson, over whatever network there is: LTE and a phone hotspot will do.
+    Most Jetsons do without, so nothing here ends the job: what cannot be had now is left out, and the page says so at the end."""
     store, capsules, front = self.source.store, firmware.capsules(), firmware.program()
     if store is None:
       return
@@ -932,11 +925,9 @@ class Job:
           store.folder.mkdir(mode=0o755, parents=True)
           owner = store.folder.parent.stat()
           os.chown(store.folder, owner.st_uid, owner.st_gid)
-      self.limit, barred = self.clock() + FIRMWARE_LIMIT, {'none', *self.refused}
-      if not all(gone(store.path(capsule)) for capsule in missing):  # A damaged copy. The page took it for a good one when it named the size.
-        barred.update(('metered', 'mobile'))
+      self.limit = self.clock() + FIRMWARE_LIMIT
       for capsule in missing:
-        if self.crowded(store, sum(row['size'] for row in missing if not store.has(row))) or not self.bring(capsule, barred):
+        if self.crowded(store, sum(row['size'] for row in missing if not store.has(row))) or not self.bring(capsule):
           break
     if front and all(store.has(capsule) for capsule in capsules):
       self.updates = [store.path(capsule) for capsule in capsules], front
@@ -949,15 +940,15 @@ class Job:
     except OSError:
       return True
 
-  def bring(self, capsule, barred):
-    """Whether it is here now. Ends for good at the time limit, on a network that is barred, and at the second failure. Only a car that
-    leaves P is waited for, outside of the limit."""
-    failures, patience, before = 0, 15, self.done
-    source = future = link = None
+  def bring(self, capsule):
+    """Whether it is here now. Ends for good at the time limit, at the second failure, and when there is no network for a while. A car that
+    leaves P is waited for, outside of the limits."""
+    failures, starts, patience, before, until = 0, 0, 15, self.done, self.clock() + FIRMWARE_OFFLINE
+    source = future = None
 
     def admit():
-      if (now := self.link()) in barred:
-        raise Paused(now)
+      if self.link() == 'none':
+        raise Paused('none')
 
     def paced(blocks):
       for block in blocks:
@@ -965,15 +956,11 @@ class Job:
         yield block
 
     def going():
-      nonlocal looked, link
       self.publish()
-      if self.stopping or self.car() or self.clock() > self.limit:
-        return False
-      if self.clock() - looked >= LINK_LOOK:
-        link, looked = self.connection(), self.clock()
-      return link is not None and link not in barred
-    while failures < 2 and link not in barred and self.clock() <= self.limit:
-      self.limit += self.gate()
+      return not (self.stopping or self.car() or self.clock() > self.limit)
+    while failures < 2 and self.clock() <= self.limit:
+      waited = self.gate()
+      self.limit, until = self.limit + waited, until + waited
       if future and not wait([future], timeout=1).done:  # It was told to end, but is still in a read. It writes to the same file.
         patience -= 1
         if not patience:
@@ -984,15 +971,21 @@ class Job:
           self.failed(None)
           return True
         self.done = before
-        barred.update(('metered', 'mobile'))  # Who agreed to these megabytes did not agree to them twice.
         if not source.halt:
           failures += 1
           self.failed(error)
           self.sleep(2)
+        until = self.clock() + FIRMWARE_OFFLINE
+      elif starts == FIRMWARE_STARTS:
+        break
       else:
         link = self.connection()  # None: the car left P meanwhile
-        if link is not None and link not in barred and not self.car() and self.clock() <= self.limit:
-          before, looked, source = self.done, self.clock(), self.source.apart()
+        if link == 'none':  # The comma may be on its way from one network to another.
+          if self.clock() > until:
+            break
+          self.sleep(2)
+        elif link is not None and not self.stopping and not self.car() and self.clock() <= self.limit:
+          before, source, starts = self.done, self.source.apart(), starts + 1
           source.admit = admit
           future = firmware.fetch_apart(source, self.source.store, capsule, paced, going)
     return False

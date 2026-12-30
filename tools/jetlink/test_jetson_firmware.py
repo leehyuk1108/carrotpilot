@@ -448,11 +448,35 @@ def test_the_job_gets_the_files_before_it_erases_anything(world, files):
   assert again.updates and len(world.nvidia) == 2                                       # They were here already.
 
 
-@pytest.mark.parametrize('link,data', [('none', 'wifi'), ('mobile', 'wifi'), ('metered', 'wifi'), ('mobile', 'metered')])
-def test_without_a_network_that_was_agreed_to_the_ssd_is_made_without_them(world, link, data):
+@pytest.mark.parametrize('link,data', [('mobile', 'wifi'), ('metered', 'wifi'), ('mobile', 'metered'), ('mobile', 'mobile')])
+def test_they_come_over_every_network(world, files, link, data):
+  """With the image already here nothing else is needed, and the comma in a car has nothing but LTE or a phone."""
   job = world.job(link=lambda: link, data=data, sleep=lambda s: pytest.fail('waits'))
   job.firmware()
-  assert job.updates is None and not world.nvidia and not here(world)
+  assert [path.read_bytes() for path in job.updates[0]] == files.data and len(world.nvidia) == 2
+
+
+def test_without_any_network_the_ssd_is_soon_made_without_them(world):
+  now = [0.]
+  job = world.job(link=lambda: 'none', clock=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + s))
+  job.firmware()
+  assert job.updates is None and not world.nvidia and not here(world) and disk.FIRMWARE_OFFLINE < now[0] < disk.FIRMWARE_OFFLINE + 5
+
+
+def test_from_one_network_to_another_they_still_come(world, monkeypatch):
+  """Wi-Fi ends in the middle of a file, and LTE takes some seconds."""
+  now, lost, real = [0.], [], world.open
+
+  def opened(url):
+    if 'nvidia' in url and not lost:
+      lost.append(now[0])
+      raise OSError('reset')
+    return real(url)
+  world.source.opener = opened
+  job = world.job(link=lambda: 'wifi' if not lost else 'none' if now[0] < lost[0] + 20 else 'mobile', clock=lambda: now[0],
+                  sleep=lambda s: now.__setitem__(0, now[0] + s))
+  job.firmware()
+  assert job.updates and len(world.nvidia) == 2 and 20 <= now[0] < 30
 
 
 def test_a_server_that_fails_does_not_stop_the_job(world):
@@ -493,32 +517,60 @@ def test_a_package_with_more_in_front_costs_no_more(world, files, data):
     return response()
   world.source.opener = counted
   world.job(link=lambda: 'mobile' if data == 'mobile' else 'wifi', data=data).firmware()
-  assert not here(world) and len(world.nvidia) == (1 if data == 'mobile' else 2)
+  assert not here(world) and len(world.nvidia) == 2
   assert sum(map(len, read)) <= len(world.nvidia) * (row['download'] + firmware.SLACK + 1) < len(files.packages[url])
 
 
-@pytest.mark.parametrize('link', ['mobile', 'metered'])
-def test_what_was_agreed_to_over_lte_comes_once(world, link):
-  world.down = [OSError('gone')]
-  job = world.job(link=lambda: link, data='mobile')
+def test_a_car_that_leaves_again_and_again_does_not_cost_the_same_file_forever(world, monkeypatch):
+  parked, started = [True], []
+
+  def slowly(source, store, capsule, paced):
+    started.append(1)
+    parked[0] = False
+    while not source.halt:
+      disk.time.sleep(.001)
+    raise disk.Paused('halt')
+  monkeypatch.setattr(firmware, 'fetch', slowly)
+  job = world.job(safe=lambda: parked[0], sleep=lambda s: parked.__setitem__(0, True))
   job.firmware()
-  assert job.updates is None and len(world.nvidia) == 1
+  assert job.updates is None and len(started) == disk.FIRMWARE_STARTS
+
+
+def test_a_stop_during_a_look_at_the_network_asks_for_nothing_more(world):
+  job = world.job()
+  job.link = lambda: setattr(job, 'stopping', True) or 'mobile'
+  with pytest.raises(disk.Cancelled):
+    job.firmware()
+  assert not world.nvidia
+
+
+def test_a_stop_ahead_of_time_during_a_look_at_the_network_does_so_too(world, store):
+  store.ask(world.release)
+  value = download(world, store)
+  value.link = lambda: (store.complete(world.release) and store.cancel()) or 'mobile'
+  with disk.contextlib.suppress(image_download.Stopped):
+    value.run()
+  assert store.complete(world.release) and not world.nvidia
+
+
+@pytest.mark.parametrize('link', ['mobile', 'metered'])
+def test_over_lte_too_a_file_that_failed_is_asked_for_once_more(world, link):
+  world.down = [OSError('gone')]
   job = world.job(link=lambda: link, data='mobile')
   job.firmware()
   assert job.updates and len(world.nvidia) == 3
 
 
-def test_a_damaged_copy_was_not_in_the_size_that_the_page_named(world, files):
+def test_a_damaged_copy_is_replaced_over_lte_too(world, files):
   world.source.store.folder.mkdir()
   stored(files, world.source.store.folder)[0].write_bytes(bytes(files.rows[0]['size']))
-  job = world.job(link=lambda: 'mobile', data='mobile')
+  job = world.job(link=lambda: 'mobile')
   job.firmware()
-  assert job.updates is None and not world.nvidia
+  assert [path.read_bytes() for path in job.updates[0]] == files.data and world.nvidia == [files.rows[0]['package']]
 
 
 @pytest.mark.parametrize('link', ['none', 'metered', 'mobile'])
 def test_files_that_cannot_be_looked_at_do_not_end_the_job(world, files, monkeypatch, link):
-  """The page took them for good ones and named no size, so they do not come over LTE either."""
   folder = world.source.store.folder
   folder.mkdir()
   stored(files, folder)
@@ -531,9 +583,10 @@ def test_files_that_cannot_be_looked_at_do_not_end_the_job(world, files, monkeyp
     return call
   monkeypatch.setattr(Path, 'open', broken(Path.open))
   monkeypatch.setattr(os, 'stat', broken(os.stat))
-  job = world.job(link=lambda: link, data='mobile')
+  now = [0.]
+  job = world.job(link=lambda: link, clock=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + s))
   job.firmware()
-  assert job.updates is None and not world.nvidia
+  assert len(world.nvidia) == (0 if link == 'none' else 2) and now[0] < 60                # good ones in their place, where there is a network
 
 
 def test_a_file_that_was_finished_while_the_car_was_away_is_used(world, monkeypatch):
@@ -592,7 +645,7 @@ def test_a_full_comma_makes_the_ssd_without_them(world, monkeypatch):
   assert job.updates is None
 
 
-def test_a_slow_server_costs_ten_minutes_at_most(world, files, monkeypatch):
+def test_a_slow_server_costs_twenty_minutes_at_most(world, files, monkeypatch):
   now = [0.]
 
   def slowly(source, store, capsule, paced):
@@ -663,23 +716,6 @@ def test_a_car_that_leaves_while_the_network_is_looked_at(world):
   job = world.job(link=link, safe=lambda: parked[0], sleep=lambda s: parked.__setitem__(0, True))
   job.firmware()
   assert job.updates and len(looks) >= 3
-
-
-@pytest.mark.parametrize('link', ['mobile', 'metered'])
-def test_another_network_in_the_middle_of_a_file_ends_it(world, monkeypatch, link):
-  """What was asked for over Wi-Fi may not go on over LTE."""
-  now, links = [0.], ['wifi']
-
-  def slowly(source, store, capsule, paced):
-    links[0] = link
-    while not source.halt:
-      now[0] += .1
-      disk.time.sleep(.001)
-    raise disk.Paused('halt')
-  monkeypatch.setattr(firmware, 'fetch', slowly)
-  job = world.job(link=lambda: links[0], clock=lambda: now[0])
-  job.firmware()
-  assert job.updates is None and now[0] < disk.FIRMWARE_LIMIT and job.source.halt is False and not world.nvidia
 
 
 def test_a_slow_answer_does_not_hold_up_a_stop(monkeypatch):
@@ -789,36 +825,17 @@ def test_a_car_that_leaves_ends_the_reading_at_once(world):
   assert 5 < len(after) < 60
 
 
-def test_a_network_that_is_refused_at_the_request_ends_it(world, monkeypatch):
+def test_a_network_that_is_gone_at_the_request_ends_it(world, monkeypatch):
   """Right after the look at it. The same file again and again would never end."""
   now, links = [0.], []
 
   def link():
-    links.append('wifi' if len(links) % 2 == 0 else 'mobile')
+    links.append('wifi' if len(links) % 2 == 0 else 'none')
     return links[-1]
   job = world.job(link=link, clock=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + s))
   monkeypatch.setattr(job, 'connection', job.link)
   job.firmware()
-  assert job.updates is None and not world.nvidia and len(links) <= 5 and now[0] < 60
-
-
-@pytest.mark.parametrize('between', ['mobile', 'none'])
-def test_a_network_that_comes_and_goes_does_not_start_it_again_and_again(world, monkeypatch, between):
-  now, started = [0.], []
-
-  def slowly(source, store, capsule, paced):
-    started.append(now[0])
-    while not source.halt:
-      now[0] += .5
-      disk.time.sleep(.001)
-    raise disk.Paused('halt')
-  monkeypatch.setattr(firmware, 'fetch', slowly)
-  job = world.job(link=lambda: between if started and now[0] - started[-1] > 4 and len(looks) % 2 == 0 else 'wifi', clock=lambda: now[0],
-                  sleep=lambda s: now.__setitem__(0, now[0] + s))
-  looks, real = [], job.connection
-  monkeypatch.setattr(job, 'connection', lambda: looks.append(1) or real())
-  job.firmware()
-  assert job.updates is None and len(started) == 1 and now[0] < disk.FIRMWARE_LIMIT
+  assert job.updates is None and not world.nvidia and len(links) <= 6 and now[0] < 60
 
 
 def test_every_request_of_a_download_asks_for_itself(monkeypatch):
@@ -1053,9 +1070,9 @@ def test_a_list_that_is_here_needs_no_room(world, store):
   assert store.complete(world.release) and not store.wanted()
 
 
-@pytest.mark.parametrize('link,comes', [('mobile', False), ('wifi', True)])
-def test_a_power_cut_during_them_leaves_a_complete_image(world, store, files, monkeypatch, link, comes):
-  """An SSD can be made without a network from then on. What began over Wi-Fi does not go on over LTE."""
+@pytest.mark.parametrize('link', ['mobile', 'wifi'])
+def test_a_power_cut_during_them_leaves_a_complete_image(world, store, files, monkeypatch, link):
+  """An SSD can be made without a network from then on."""
   store.ask(world.release)
   value = download(world, store)
   with monkeypatch.context() as patch, pytest.raises(KeyboardInterrupt):
@@ -1067,7 +1084,7 @@ def test_a_power_cut_during_them_leaves_a_complete_image(world, store, files, mo
   value = download(world, store)
   value.link = lambda: link
   value.run()
-  assert store.complete(world.release) and not store.wanted() and [store.has(row) for row in files.rows] == [comes] * 2 and bool(world.nvidia) is comes
+  assert store.complete(world.release) and not store.wanted() and [store.has(row) for row in files.rows] == [True] * 2 and world.nvidia
 
 
 def test_an_ssd_that_is_made_meanwhile_finds_a_complete_image(world, store):
@@ -1093,22 +1110,19 @@ def test_a_folder_that_cannot_be_measured_leaves_the_image_complete(world, store
   assert store.complete(world.release) and not store.wanted() and not world.nvidia
 
 
-def test_going_to_lte_in_the_middle_ends_them(world, store):
-  """With a yes to the image alone. The first file has 115 MB."""
+def test_going_to_lte_in_the_middle_does_not_end_them(world, store, files):
   store.ask(world.release)
-  value = download(world, store)
-  links = []
+  value, lost, real = download(world, store), [], world.open
 
-  def read1(size):
-    links[:] = ['mobile']
-    value.sleep(1)
-    disk.time.sleep(.01)
-    return b'x' * 10
-  real = world.open
-  world.source.opener = lambda url: disk.contextlib.nullcontext(types.SimpleNamespace(read1=read1, read=None)) if 'nvidia' in url else real(url)
-  value.link = lambda: links[0] if links else 'wifi'
+  def opened(url):
+    if 'nvidia' in url and not lost:
+      lost.append(value.clock())
+      raise OSError('reset')
+    return real(url)
+  world.source.opener = opened
+  value.link = lambda: 'wifi' if not lost else 'none' if value.clock() < lost[0] + 20 else 'mobile'
   value.run()
-  assert store.complete(world.release) and links and not list(store.folder.glob('*.cap'))
+  assert store.complete(world.release) and not store.wanted() and all(store.has(row) for row in files.rows)
 
 
 def test_a_wish_that_is_made_meanwhile_stays(world, store, monkeypatch):
@@ -1137,15 +1151,15 @@ def test_the_page_knows_that_they_are_on_their_way(world, store, monkeypatch):
 
 
 @pytest.mark.parametrize('link', ['mobile', 'metered', 'none'])
-def test_ahead_of_time_they_only_come_over_wifi(world, store, files, link):
-  """The yes was for the image, and an SSD can be made without them."""
+def test_ahead_of_time_they_come_over_every_network(world, store, files, link):
   store.ask(world.release)
   value = download(world, store)
-  value.link = lambda: link
+  value.link = lambda: 'none' if link == 'none' and store.complete(world.release) else link if link != 'none' else 'wifi'
   value.run()
-  assert store.complete(world.release) and not store.wanted() and not world.nvidia
-  store.ask(world.release)
-  download(world, store).run()
+  assert store.complete(world.release) and not store.wanted() and [store.has(row) for row in files.rows] == [link != 'none'] * 2
+  if link == 'none':                                                                     # The image does not wait for them. The next wish brings them.
+    store.ask(world.release)
+    download(world, store).run()
   assert len(world.nvidia) == 2 and all(store.has(row) for row in files.rows)
 
 
