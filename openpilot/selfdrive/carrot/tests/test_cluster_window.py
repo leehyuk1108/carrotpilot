@@ -268,6 +268,40 @@ def test_the_lamp_says_which_window(monkeypatch):
     assert side(9.0, lane_change="left", **what) == (None, True)
 
 
+def test_the_shader_is_made_before_the_first_signal(monkeypatch):
+  """(2026-12-30) It held a frame up for 30 ms when the first window was to come in"""
+  pytest.importorskip("pyray")
+  import cluster_window_draw as D
+  made = []
+  video = SimpleNamespace(failed=False, latest=lambda: None, look=lambda *_: None, close=lambda: None)
+  monkeypatch.setattr(W, "open_video", lambda: video)
+  shown = object.__new__(D.Shown)
+  shown.params = SimpleNamespace(get_bool=lambda _: True, get=lambda _: None)
+  shown.on, shown.area, shown.read, shown.view, shown.picture = False, None, -1e9, W.WindowView(), D.WindowPicture()
+  shown.video = shown.frame = None
+  shown.retry = shown.broken = 0.0
+  shown.lamp, shown.against = (None, -1e9), None
+
+  def make():
+    made.append(1)
+    if len(made) == 1:
+      raise RuntimeError("no shader")
+    shown.picture.shader = "shader"
+  shown.picture._make_shader = make
+  state = SimpleNamespace(onroad=False, hazard_lights=False, left_signal=False, right_signal=False, gear_text="D", rear_park=None, lane_change=None,
+                          lane_change_phase="idle")
+  shown.update(state, 0.0)
+  assert not made
+  state.onroad = True
+  shown.update(state, 0.1)
+  assert made == [1] and shown.video is video            # it is no reason not to have the picture
+  shown.video = None
+  shown.update(state, 0.2)
+  shown.video = None
+  shown.update(state, 0.3)
+  assert made == [1, 1]
+
+
 # --- on the graphics card ----------------------------------------------------------------------------------------------------
 @pytest.mark.skipif(not os.environ.get("CLUSTER_RENDER_TESTS"), reason="needs a graphics card")
 @pytest.mark.parametrize("side", W.SIDES)

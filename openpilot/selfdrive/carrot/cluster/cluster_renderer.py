@@ -1487,8 +1487,9 @@ class ClusterUiRenderer(WindowDrawMixin, ScreensDrawMixin, ReverseDrawMixin, Spo
         return copied
 
     def late_nv12_readback_available(self) -> bool:
-        """Only over the camera's picture, on the display host."""
-        if not self.ar_possible or self._late_nv12_readback_disabled:
+        """Over the camera's picture and on the drawn road, on the display host: they fill a frame's time, and its GPU also
+        runs the driving model."""
+        if not (self.ar_possible or self.takes_late_frames_early) or self._late_nv12_readback_disabled:
             return False
         if self._late_nv12_readback is None:
             try:
@@ -1497,9 +1498,14 @@ class ClusterUiRenderer(WindowDrawMixin, ScreensDrawMixin, ReverseDrawMixin, Spo
                 self._late_nv12_readback_disabled = True
         return self._late_nv12_readback is not None
 
-    def late_nv12_frame(self, byte_count: int) -> bytearray | None:
+    @property
+    def takes_late_frames_early(self) -> bool:
+        """On the drawn road a frame is asked for in what is left of its own time already: it is not shown later than before."""
+        return self.ffsd_possible
+
+    def late_nv12_frame(self, byte_count: int, wait_s: float | None = None) -> bytearray | None:
         profile_stage = self._profile_start()
-        frame = self._late_nv12_readback.take(byte_count)
+        frame = self._late_nv12_readback.take(byte_count, wait_s)
         self._profile_add("render_to_nv12.readback_late", profile_stage)
         return frame
 

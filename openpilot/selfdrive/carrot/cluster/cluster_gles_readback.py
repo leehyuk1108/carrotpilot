@@ -376,14 +376,17 @@ class LateReadback(GlesDirectReadback):
       raise DirectNv12ReadbackError(f"GLES NV12 fence wait failed with GL error 0x{int(self._gles.glGetError()):04x}")
     return result in (GL_ALREADY_SIGNALED, GL_CONDITION_SATISFIED)
 
-  def take(self, byte_count: int) -> bytearray | None:
-    """The newest frame that is there. It stays as it is until the next call."""
+  def take(self, byte_count: int, wait_s: float | None = None) -> bytearray | None:
+    """The newest frame that is there. It stays as it is until the next call.
+    wait_s: ask before the next frame begins, for so long. Not to have it by then is no miss: it is asked for again."""
+    if not self._pbo_pending:
+      return None
     while self._pbo_pending:
       slot = self._pbo_slots[self._pbo_pending[0]]
       if slot.byte_count != byte_count or time.monotonic() - slot.submitted_s > self.STALE_S:
         self._forget_oldest()
         continue
-      if not self._there(slot, self.WAIT_S):
+      if not self._there(slot, self.WAIT_S if wait_s is None else wait_s):
         break
       if time.monotonic() - slot.submitted_s > self.STALE_S:   # it has waited
         continue
@@ -398,6 +401,8 @@ class LateReadback(GlesDirectReadback):
         continue
       self._missed = 0
       return self._frame
+    if wait_s is not None:
+      return None
     self._missed += 1
     if self._missed > self.MISSES:
       raise DirectNv12ReadbackError("no frame has come back from the GPU")

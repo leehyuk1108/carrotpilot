@@ -83,6 +83,11 @@ class WindowPicture(CameraPicture):
   def _make_shader(self) -> None:
     super()._make_shader(FRAGMENT, ("texture1", "texture2", "span", "lens", "turn", "lean", "card", "grain", "fill", "edge"))
 
+  def warm(self) -> None:
+    """Making the shader takes 30 ms on a Jetson: not when the first picture is to be shown"""
+    if self.shader is None:
+      self._make_shader()
+
   def show(self, picture, place, alpha: float) -> None:
     """picture: the one last prepared, tools/jetlink/hud_window.py's Window"""
     x, y, width, height = place
@@ -155,6 +160,11 @@ class Shown:
       except OSError as exc:
         self.retry = clock + RETRY_S
         print(f"No window picture: {exc!r}", flush=True)
+      else:
+        try:
+          self.picture.warm()
+        except Exception as exc:      # tried again with the first picture
+          print(f"No window shader yet: {exc!r}", flush=True)
     side, ends = self._side(state, clock) if wanted else (None, True)
     frame = self.video.latest() if self.video is not None else None
     leaves = self.view.leaves(side)          # what is there now is drawn until it is gone, the other side's asked for meanwhile

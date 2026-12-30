@@ -12,6 +12,7 @@ import numpy as np
 import pyray as rl
 
 try:
+  import cluster_ar as AR
   import cluster_ffsd_ego as EGO
   import cluster_layout2 as L2
   import cluster_layout3 as L3
@@ -24,6 +25,7 @@ try:
   from cluster_reverse_draw import half_degrees
   from cluster_road_draw import CLAY_LENGTH_M, ClayModels, draw_deep, upload
 except ModuleNotFoundError:
+  from openpilot.selfdrive.carrot.cluster import cluster_ar as AR
   from openpilot.selfdrive.carrot.cluster import cluster_ffsd_ego as EGO
   from openpilot.selfdrive.carrot.cluster import cluster_layout2 as L2
   from openpilot.selfdrive.carrot.cluster import cluster_layout3 as L3
@@ -263,6 +265,11 @@ class PaintedEgo:
 
 class FfsdDrawMixin:
   ffsd_mode = False      # ClusterHudDisplayMode 5; display_layout is then layout 3
+
+  @property
+  def ffsd_possible(self) -> bool:
+    """In that mode, on the display host"""
+    return self.ffsd_mode and AR.open_video is not None
 
   def set_ffsd_mode(self, on: bool) -> None:
     if on != self.ffsd_mode:

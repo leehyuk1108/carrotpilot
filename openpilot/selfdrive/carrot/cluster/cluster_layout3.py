@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 try:
@@ -250,8 +251,9 @@ def alert_nav_shift(has_next: bool) -> float:
   return TBT_Y + TBT_H + (NEXT_TAB_H if has_next else 0.0) + CONTENT_Y + 10.0 - ALERT_Y
 
 
+@lru_cache(maxsize=256)      # most of them stay where they are from frame to frame
 def rounded_rect_contour(x: float, y: float, w: float, h: float, r: float, offset: float = 0.0,
-                         segments: int = SOFT_SEGMENTS) -> list[tuple[float, float]]:
+                         segments: int = SOFT_SEGMENTS) -> tuple[tuple[float, float], ...]:
   """Points around a rounded rectangle, clockwise on screen from its left side, pushed out by offset (negative: in).
   The corner arcs keep their centres, so contours at different offsets lie evenly apart and match point for point."""
   r = max(0.0, min(r, w * 0.5, h * 0.5))
@@ -262,7 +264,7 @@ def rounded_rect_contour(x: float, y: float, w: float, h: float, r: float, offse
     for i in range(segments + 1):
       angle = math.radians(start + 90.0 * i / segments)
       out.append((cx + rr * math.cos(angle), cy + rr * math.sin(angle)))
-  return out
+  return tuple(out)
 
 
 def circle_contour(cx: float, cy: float, r: float, segments: int = 4 * SOFT_SEGMENTS) -> list[tuple[float, float]]:

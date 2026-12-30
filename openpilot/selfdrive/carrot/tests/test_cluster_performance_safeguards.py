@@ -1575,6 +1575,35 @@ def test_a_gpu_that_gives_nothing_back_is_said_and_not_waited_for_for_ever(late)
       readback.take(16)
 
 
+def test_a_frame_is_asked_for_in_its_own_time_and_again_when_the_next_one_begins(late):
+  readback, draw, _ = late
+  for _ in range(2 * readback.MISSES):                   # what came early is not missed later
+    draw(b"a")
+    assert bytes(readback.take(16, .004)) == b"a" * 16
+    assert readback.take(16) is None
+  for letter in (b"b", b"c") * readback.MISSES:          # nor is one that needs longer than what is left
+    draw(letter, done=False)
+    assert readback.take(16, .004) is None and readback._gles.waits[-1] == 4000000
+    readback._gles.done.add(readback._gles.fences)
+    assert bytes(readback.take(16)) == letter * 16
+
+
+def test_the_display_host_does_not_wait_for_its_gpu_on_the_drawn_road(monkeypatch):
+  """(2026-12-30) With the window beside it a frame took 38 ms of its 34 there whenever the driving model held the GPU up."""
+  import cluster_ar
+  import cluster_renderer
+  monkeypatch.setattr(cluster_renderer, "LateReadback", lambda: "late")
+  for host in (False, True):
+    monkeypatch.setattr(cluster_ar, "open_video", object() if host else None)
+    for mode, late, early in ((1, False, False), (4, True, False), (5, True, True)):
+      renderer = object.__new__(cluster_renderer.ClusterUiRenderer)
+      renderer._late_nv12_readback, renderer._late_nv12_readback_disabled = None, False
+      renderer.set_ar_mode(mode == 4)
+      renderer.set_ffsd_mode(mode == 5)
+      assert renderer.late_nv12_readback_available() is (host and late), (host, mode)
+      assert renderer.takes_late_frames_early is (host and early), (host, mode)
+
+
 def test_runtime_profile_flag(monkeypatch, tmp_path):
   cluster_main = importlib.import_module("main")
   monkeypatch.setattr(cluster_main, "PROFILE_FLAG_PATH", tmp_path / "cluster_profile")

@@ -113,6 +113,7 @@ THEME_PARAM_POLL_SECONDS = 1.0
 DISPLAY_PREF_PARAM_POLL_SECONDS = 1.0
 CLOCK_VISIBILITY_PARAM_POLL_SECONDS = 1.0
 FPS_PARAM_POLL_SECONDS = 1.0
+LATE_COPY_S = 0.003      # to fetch a frame from the GPU and to give it to the encoder
 PROFILE_FLAG_PATH = Path("/dev/shm/cluster_profile")
 PROFILE_FLAG_POLL_SECONDS = 2.0
 
@@ -1480,10 +1481,12 @@ def run_demo(
                 )
         if gc_freeze_init:
             previous_gc_thresholds = freeze_gc_after_init(profile)
+        late_beat: float | None = None      # of the drawn frame that the GPU has not given back yet
         while True:
             if stop_requested:
                 break
             frame_start_time = time.perf_counter()
+            take_late_early = False
             # What moves is drawn for the beat, not for when this frame came to it, and goes to the panel by it (SendBeat).
             frame_beat = frame_start_time
             if frame_deadline is not None and 0.0 <= frame_start_time - frame_deadline <= frame_interval:
@@ -2235,12 +2238,15 @@ def run_demo(
                                     late_frame = renderer.late_nv12_frame(render_bytes)
                                     if late_frame is not None:
                                         profile_stage = time.perf_counter()
+                                        if late_beat is not None:
+                                            h264_pipeline.set_frame_beat(late_beat)
                                         h264_pipeline.submit_nv12(
                                             late_frame,
                                             h264_pipeline.encoder_width,
                                             h264_pipeline.encoder_height,
                                         )
                                         profile.add_elapsed("main.usb_h264.submit_nv12", profile_stage)
+                                    late_beat = None
                                     if renderer.late_nv12_can_enqueue():
                                         profile_stage = time.perf_counter()
                                         with renderer.render_to_nv12_buffer(
@@ -2257,6 +2263,8 @@ def run_demo(
                                         ):
                                             pass
                                         profile.add_elapsed("main.usb.render_nv12_total", profile_stage)
+                                        if renderer.takes_late_frames_early:
+                                            take_late_early, late_beat = True, frame_beat
                                     native_frame_handled = True
                                 except DirectNv12ReadbackError as exc:
                                     renderer.disable_late_nv12_readback()
@@ -2344,6 +2352,17 @@ def run_demo(
                 now = time.perf_counter()
                 frame_deadline = next_frame_due(frame_deadline, frame_start_time, now, frame_interval)
                 remaining = frame_deadline - now
+                if take_late_early and remaining > LATE_COPY_S:
+                    try:
+                        late_frame = renderer.late_nv12_frame(render_bytes, remaining - LATE_COPY_S)
+                        if late_frame is not None:
+                            h264_pipeline.set_frame_beat(late_beat)
+                            h264_pipeline.submit_nv12(late_frame, h264_pipeline.encoder_width, h264_pipeline.encoder_height)
+                            late_beat = None
+                    except DirectNv12ReadbackError as exc:
+                        renderer.disable_late_nv12_readback()
+                        print(f"H264 late readback unavailable; waiting for every frame: {exc}", flush=True)
+                    remaining = frame_deadline - time.perf_counter()
                 if remaining > 0.0:
                     profile_stage = time.perf_counter()
                     time.sleep(remaining)
