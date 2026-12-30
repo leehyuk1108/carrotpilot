@@ -218,6 +218,35 @@ def test_a_press_that_says_its_depth_late_is_timed_from_its_first_touch(hz):
   assert timer.record.final_s == pytest.approx(0.2 + 99.5 / 3.6 / 4.0, abs=0.04) and [one.sure for one in timer.results()] == [True, True]
 
 
+def test_the_rest_of_a_reading_without_the_depth_counts():
+  """Found in review: left out as a whole, the brake just under 100 made a best, and so did wheels that spun."""
+  def drive(hz=20, **last):
+    timer = SP.LaunchTimer()
+    for i in range(int(9.2 * hz)):
+      t = i / hz
+      v = 4.0 * max(0.0, t - 2.0)
+      at = HudLaunchInput(t, v, v == 0.0, t >= 1.0, t < 2.0, 1.0 if t >= 1.0 else 0.0)
+      if 99.0 / 3.6 < v < 99.5 / 3.6:
+        at = replace(at, gas=None, **last)
+      timer.update(at, "D", t)
+    return timer
+  assert [one.sure for one in drive().results()] == [True, True]
+  braked = drive(brake_on=True)
+  assert braked.phase == SP.DONE and braked.record.final_s is None
+  assert not any(one.sure for one in drive(speed_sure=False).results())
+
+
+@pytest.mark.parametrize("hz", (20, 100))
+def test_letting_the_brake_go_without_the_depth_starts_on_time(hz):
+  timer = SP.LaunchTimer()
+  for i in range(10 * hz):
+    t = i / hz
+    gas = 0.0 if t < 1.0 else None if 2.0 <= t < 2.1 else 0.97
+    timer.update(HudLaunchInput(t, 4.0 * max(0.0, t - 2.0), t <= 2.0, t >= 1.0, t < 2.0, gas), "D", t)
+  assert [one.sure for one in timer.results()] == [True, True]
+  assert timer.record.final_s == pytest.approx(99.5 / 3.6 / 4.0 + 0.5 / hz, abs=0.02)
+
+
 @pytest.mark.parametrize("percent", range(40, 91, 5))
 def test_exactly_the_setting_is_not_past_it(percent):
   """Found in review: carState's Float32 made 40% 0.400000006."""
