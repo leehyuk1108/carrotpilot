@@ -308,6 +308,22 @@ def test_a_new_password_opens_the_device_that_was_locked_out(tmp_path, monkeypat
   run(go())
 
 
+@pytest.mark.parametrize("saved, tried", [("a new password", " a new password "), ("a new password\n", "a new password"),
+                                          (" a new password", " a new password")])
+def test_a_space_that_was_copied_along_does_not_matter(tmp_path, saved, tried):
+  store = RemoteStore(str(tmp_path / "remote"))
+  store.set_password(saved)
+  assert store.verify_password(tried) and not store.verify_password("anew password")
+  with pytest.raises(ValueError):
+    store.set_password("short      ")
+
+
+def test_one_saved_with_a_space_before_still_works(tmp_path, monkeypatch):
+  store = RemoteStore(str(tmp_path / "remote"))
+  store.set_password(type("Kept", (str,), {"strip": lambda self: self})("a new password "))
+  assert store.verify_password("a new password ") and not store.verify_password("a new password")
+
+
 def test_a_try_against_the_old_password_does_not_count_for_the_new_one(tmp_path, monkeypatch):
   async def go():
     async with server(tmp_path, monkeypatch, remote=True) as (c, store, params):

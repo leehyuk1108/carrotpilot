@@ -293,16 +293,22 @@ autocapitalize="off" autocorrect="off" spellcheck="false" autofocus>
 <label><input id="show" type="checkbox"> 비밀번호 보기</label>
 <button type="submit">로그인</button><div id="msg" role="status"></div></form>
 <script>
+const pw = document.getElementById('pw');
+let own = '';  // What somebody typed since the last try. A new password would be added to anything else in the field, behind the dots.
+pw.addEventListener('input', (e) => { if (e.inputType) own = pw.value; });  // A browser that fills it in names no inputType.
+pw.addEventListener('click', () => { if (!pw.readOnly && pw.value !== own) pw.value = own = ''; });
 document.getElementById('f').addEventListener('submit', async (e) => {
   e.preventDefault();
-  const msg = document.getElementById('msg');
-  msg.textContent = '';
+  if (pw.readOnly) return;
+  const msg = document.getElementById('msg'), sent = pw.value;
+  msg.textContent = own = '';
+  pw.readOnly = true;
   try {
     const r = await fetch('/remote/api/login', {method: 'POST', credentials: 'same-origin',
-      headers: {'Content-Type': 'application/json'}, body: JSON.stringify({password: document.getElementById('pw').value})});
+      headers: {'Content-Type': 'application/json'}, body: JSON.stringify({password: sent})});
     const d = await r.json().catch(() => ({}));
     if (r.ok) { location.replace('/'); return; }
-    const why = {401: '비밀번호가 맞지 않습니다. 브라우저가 저장해 둔 예전 비밀번호일 수 있으니, 지우고 직접 넣어 보세요.',
+    const why = {401: '비밀번호가 맞지 않습니다. 방금 ' + [...sent].length + '자를 받았습니다. 칸을 비웠으니 처음부터 다시 넣으세요.',
       403: '이 주소에서는 로그인할 수 없습니다. 주소창의 주소를 확인하세요.',
       409: '그사이 원격 접속 설정이 바뀌었습니다. 다시 로그인하세요.', 413: '요청이 너무 크거나 늦게 도착했습니다. 다시 시도하세요.',
       404: '원격 접속이 꺼져 있습니다.'};
@@ -310,10 +316,11 @@ document.getElementById('f').addEventListener('submit', async (e) => {
       '초 뒤에 받습니다. 비밀번호를 새로 바꾸면 바로 풀립니다.';
     else if (r.status === 429) msg.textContent = '잠시 뒤에 다시 하세요. (' + Math.ceil(d.retry_after || 60) + '초)';
     else msg.textContent = (why[r.status] || '로그인하지 못했습니다.') + ' [' + r.status + (d.error ? ' ' + d.error : '') + ']';
-    if (r.status === 401) document.getElementById('pw').select();
-  } catch (_) { msg.textContent = '기기에 연결하지 못했습니다.'; }
+    if (r.status === 401 || d.error === 'locked') pw.value = '';
+    pw.focus(); pw.select();
+  } catch (_) { msg.textContent = '기기에 연결하지 못했습니다.'; pw.select(); } finally { pw.readOnly = false; }
 });
-document.getElementById('show').addEventListener('change', (e) => { document.getElementById('pw').type = e.target.checked ? 'text' : 'password'; });
+document.getElementById('show').addEventListener('change', (e) => { pw.type = e.target.checked ? 'text' : 'password'; });
 </script></body></html>"""
 
 

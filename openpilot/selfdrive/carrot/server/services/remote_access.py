@@ -107,6 +107,7 @@ class RemoteStore:
     return isinstance(rec, dict) and bool(rec.get("hash"))
 
   def set_password(self, password: str) -> None:
+    password = password.strip() if isinstance(password, str) else password  # A copied one may bring a space along.
     if not isinstance(password, str) or not (PASSWORD_MIN_LEN <= len(password) <= PASSWORD_MAX_LEN):
       raise ValueError(f"password must be {PASSWORD_MIN_LEN}-{PASSWORD_MAX_LEN} characters")
     salt = secrets.token_bytes(16)
@@ -138,11 +139,11 @@ class RemoteStore:
     try:
       salt = bytes.fromhex(rec["salt"])
       expected = bytes.fromhex(rec["hash"])
-      digest = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=int(rec["n"]), r=int(rec["r"]),
-                              p=int(rec["p"]), dklen=len(expected), maxmem=64 * 1024 * 1024)
+      return any(hmac.compare_digest(hashlib.scrypt(text.encode("utf-8"), salt=salt, n=int(rec["n"]), r=int(rec["r"]), p=int(rec["p"]),
+                                                    dklen=len(expected), maxmem=64 * 1024 * 1024), expected)
+                 for text in dict.fromkeys((password, password.strip())))
     except (KeyError, ValueError, TypeError):
       return False
-    return hmac.compare_digest(digest, expected)
 
   # ----- sessions -----
   # Every password change, "log out all" and turning remote off bumps the auth generation. Sessions are stored
