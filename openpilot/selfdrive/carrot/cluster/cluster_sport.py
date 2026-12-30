@@ -379,11 +379,14 @@ class LaunchTimer:
       self._car = reading.car
       if reading.gas is not None:
         self._said = reading.t_s, reading.gas
-      elif self._tells:             # not a car that never does: it is as far down as it was
-        reading = replace(reading, gas=self._said[1] if 0.0 <= reading.t_s - self._said[0] <= SAID_S else 0.0)
     if gear in ("P", "R", "N") or (reading is not None and reading.engaged):
       self._clear()
       return
+    if reading is not None and reading.gas is None and self._tells:   # not a car that never does
+      if self._said[1] < ROLL_EASE_GAS and 0.0 <= reading.t_s - self._said[0] <= SAID_S:
+        reading = replace(reading, gas=self._said[1])   # a press begins so, and its moment counts
+      else:
+        reading = None              # nothing is known of the foot: the next one that says
     prev = self._prev
     if prev is not None and reading is not None and reading.car != prev.car:
       self._clear()                 # what one car began is not another's

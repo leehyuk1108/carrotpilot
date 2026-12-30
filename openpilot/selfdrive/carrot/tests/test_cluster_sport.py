@@ -185,6 +185,39 @@ def test_a_reading_without_the_depth_is_no_foot_off_the_pedal(hz):
   assert timer.phase == SP.READY
 
 
+@pytest.mark.parametrize("hz", (5, 20, 100))
+def test_a_reading_without_the_depth_says_nothing_of_the_foot(hz):
+  """Found in review: as the first one after a gap it was a foot off the pedal, and after a single deep one the pedal held down."""
+  timer = SP.LaunchTimer()
+  for i in range(6 * hz):
+    t = i / hz
+    if 2.0 <= t < 2.8:
+      timer.update(None, "D", t)
+      continue
+    gas = 0.0 if t < 1.0 else None if t < 2.8 + 1.5 / hz and t >= 2.8 else 0.97
+    timer.update(HudLaunchInput(t, 20.0, False, t >= 1.0, False, gas, engaged=t < 2.0), "D", t)
+    assert timer.phase == SP.OFF, t
+  timer = SP.LaunchTimer()
+  for i in range(4 * hz):
+    t, n = i / hz, i - 2 * hz
+    gas = 0.1 if n < 0 else 0.97 if n == 0 else None if n <= max(2, 0.15 * hz) else 0.2
+    timer.update(HudLaunchInput(t, 20.0, False, True, False, gas), "D", t)
+    assert timer.phase == SP.OFF, t
+
+
+@pytest.mark.parametrize("hz", (20, 100))
+def test_a_press_that_says_its_depth_late_is_timed_from_its_first_touch(hz):
+  """As an Avante's does; without it no time of such a car would be sure enough for a best."""
+  timer = SP.LaunchTimer()
+  for i in range(12 * hz):
+    t = i / hz
+    gas = 0.2 if t < 0.5 else 0.0 if t < 2.0 else None if t < 2.1 else 1.0
+    timer.update(HudLaunchInput(t, 4.0 * max(0.0, t - 2.2), t <= 2.2, t < 0.5 or t >= 2.0, 0.5 <= t < 1.5, gas), "D", t)
+    if timer.phase == SP.DONE:
+      break
+  assert timer.record.final_s == pytest.approx(0.2 + 99.5 / 3.6 / 4.0, abs=0.04) and [one.sure for one in timer.results()] == [True, True]
+
+
 @pytest.mark.parametrize("percent", range(40, 91, 5))
 def test_exactly_the_setting_is_not_past_it(percent):
   """Found in review: carState's Float32 made 40% 0.400000006."""
