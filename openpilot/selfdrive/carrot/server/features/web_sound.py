@@ -77,7 +77,7 @@ def _is_tizi() -> bool:
 
 
 async def _send_sound_states(ws: web.WebSocketResponse) -> None:
-  sm = messaging.SubMaster(["selfdriveState", "carrotMan", "carState"])
+  sm = messaging.SubMaster(["selfdriveState", "carState"])
   params = Params()
   cruise_main_toggle = CruiseMainOpenpilotToggle(ButtonType.mainCruise)
   last_signature = None
@@ -87,7 +87,6 @@ async def _send_sound_states(ws: web.WebSocketResponse) -> None:
   volume = 1.0
   engage_volume = 1.0
   sound_directory = "sounds_eng"
-  emitted_countdown = 100
   tizi = _is_tizi()
 
   while not ws.closed:
@@ -107,15 +106,6 @@ async def _send_sound_states(ws: web.WebSocketResponse) -> None:
       else:
         alert = _enum_raw(AudibleAlert.none)
 
-    countdown = 100
-    if _message_valid(sm, "carrotMan"):
-      try:
-        countdown = int(sm["carrotMan"].leftSec)
-      except (TypeError, ValueError):
-        countdown = 100
-    if last_signature is None or sm.updated["selfdriveState"] or sm.updated["carrotMan"]:
-      emitted_countdown = countdown
-
     button_events = sm["carState"].buttonEvents if _message_valid(sm, "carState") else ()
     if cruise_main_toggle.update(button_events, enabled, now=now):
       prompt_sequence += 1
@@ -127,14 +117,13 @@ async def _send_sound_states(ws: web.WebSocketResponse) -> None:
       sound_directory = _sound_directory(params)
       next_param_read = now + 1.0
 
-    signature = (alert, emitted_countdown, prompt_sequence, volume, engage_volume, sound_directory, tizi)
+    signature = (alert, prompt_sequence, volume, engage_volume, sound_directory, tizi)
     if signature != last_signature:
       sequence += 1
       await ws.send_json({
         "type": "soundState",
         "sequence": sequence,
         "alert": alert,
-        "countdown": emitted_countdown,
         "promptSequence": prompt_sequence,
         "volume": volume,
         "engageVolume": engage_volume,

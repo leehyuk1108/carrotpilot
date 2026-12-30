@@ -180,7 +180,6 @@ class Soundd:
   def __init__(self):
     self.params = Params()
     self.soundVolumeAdjust = 1.0
-    self.carrot_count_down = 0
 
     self.lang = read_sound_language_setting(self.params)
     self.next_language_check_time = 0.0
@@ -307,27 +306,12 @@ class Soundd:
       # The same WAV may now belong to a different event; do not retain DM gain.
       self.current_alert_type = alert_type
 
-  def update_carrot_alert(self, sm, new_alert):
-    if new_alert == AudibleAlert.none:
-      count_down = sm['carrotMan'].leftSec
-      if self.carrot_count_down != count_down:
-        self.carrot_count_down = count_down
-        if count_down == 0:
-          new_alert = AudibleAlert.longDisengaged
-        elif 0 < count_down <= 10:
-          new_alert = getattr(AudibleAlert, f'audio{count_down}')
-        elif count_down == 11:
-          new_alert = AudibleAlert.promptDistracted
-
-    return new_alert
-
   def get_audible_alert(self, sm):
     if sm.updated['userBookmark']:
       self.bookmark_saved = True
-    if sm.updated['selfdriveState'] or sm.updated['carrotMan']:
+    if sm.updated['selfdriveState']:
       new_alert = sm['selfdriveState'].alertSound.raw
       alert_type = sm['selfdriveState'].alertType if new_alert != AudibleAlert.none else ""
-      new_alert = self.update_carrot_alert(sm, new_alert)
       self.update_alert(new_alert, alert_type)
     elif check_selfdrive_timeout_alert(sm):
       self.update_alert(AudibleAlert.warningImmediate)
@@ -359,7 +343,7 @@ class Soundd:
     # sounddevice must be imported after forking processes
     import sounddevice as sd
 
-    sm = messaging.SubMaster(['selfdriveState', 'soundPressure', 'carrotMan', 'carState', 'userBookmark'])
+    sm = messaging.SubMaster(['selfdriveState', 'soundPressure', 'carState', 'userBookmark'])
     cruise_main_toggle = CruiseMainOpenpilotToggle(ButtonType.mainCruise)
 
     with self.get_stream(sd) as stream:

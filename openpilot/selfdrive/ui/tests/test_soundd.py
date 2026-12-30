@@ -82,7 +82,7 @@ class TestSoundd:
   def test_another_bookmark_sounds_again_while_the_notice_of_the_last_shows(self, shown):
     soundd = Soundd.__new__(Soundd)
     soundd.current_alert, soundd.current_alert_type = AudibleAlert.none, ""
-    soundd.current_sound_frame, soundd.current_volume, soundd.carrot_count_down = 0, .2, 0
+    soundd.current_sound_frame, soundd.current_volume = 0, .2
     soundd.loaded_sounds = {AudibleAlert.prompt: np.ones(4, dtype=np.float32)}
     sm = _SoundSubMaster(0, selfdrive_updated=True)
     sm['selfdriveState'].alertSound.raw, sm['selfdriveState'].alertType = AudibleAlert.prompt, shown
@@ -103,7 +103,7 @@ class TestSoundd:
   def test_each_bookmark_sounds_once(self, steps, warning):
     soundd = Soundd.__new__(Soundd)
     soundd.current_alert, soundd.current_alert_type, soundd.bookmark_saved = AudibleAlert.none, "", False
-    soundd.current_sound_frame, soundd.current_volume, soundd.carrot_count_down = 0, .2, 0
+    soundd.current_sound_frame, soundd.current_volume = 0, .2
     soundd.loaded_sounds = {AudibleAlert.prompt: np.ones(4, dtype=np.float32), warning: np.ones(4, dtype=np.float32)}
     sm = _SoundSubMaster(0, selfdrive_updated=True)
     alerts = {"": (AudibleAlert.none, ""), "w": (warning, "radarStationaryLead/warning"), "b": (AudibleAlert.prompt, "userBookmark/permanent")}
@@ -119,7 +119,7 @@ class TestSoundd:
   def test_another_bookmark_is_not_taken_for_the_one_that_still_sounds(self):
     soundd = Soundd.__new__(Soundd)
     soundd.current_alert, soundd.current_alert_type, soundd.bookmark_saved = AudibleAlert.none, "", False
-    soundd.current_sound_frame, soundd.current_volume, soundd.carrot_count_down, soundd.selfdrive_timeout_alert = 0, 1., 0, False
+    soundd.current_sound_frame, soundd.current_volume, soundd.selfdrive_timeout_alert = 0, 1., False
     soundd.loaded_sounds = {AudibleAlert.prompt: np.arange(1, 9, dtype=np.float32)}
     sm = _SoundSubMaster(0, selfdrive_updated=True)
     sm['selfdriveState'].alertSound.raw, sm['selfdriveState'].alertType = AudibleAlert.prompt, "userBookmark/permanent"
@@ -133,50 +133,29 @@ class TestSoundd:
       heard += soundd.get_sound_data(4).tolist()
     assert heard == [1, 2, 3, 4, 5, 6, 7, 8, 1, 2, 3, 4, 5, 6, 7, 8, 0, 0, 0, 0]
 
-  def test_reused_wav_and_navigation_do_not_inherit_dm_gain(self):
+  def test_a_reused_wav_does_not_inherit_dm_gain(self):
     soundd = Soundd.__new__(Soundd)
     soundd.current_alert = AudibleAlert.none
     soundd.current_alert_type = ''
     soundd.current_sound_frame = 0
     soundd.loaded_sounds = {AudibleAlert.promptDistracted: np.ones(4, dtype=np.float32)}
     soundd.current_volume = 0.1
-    soundd.carrot_count_down = 100
     soundd.update_alert(AudibleAlert.promptDistracted, 'driverDistracted2/permanent')
     soundd.update_alert(AudibleAlert.none)
     # Still finish the existing sound using its original DM floor.
     np.testing.assert_allclose(soundd.get_sound_data(4), .7)
-    sm = _SoundSubMaster(11)
-    sm['selfdriveState'].alertType = 'driverDistracted2/permanent'
+    sm = _SoundSubMaster(100, selfdrive_updated=True)
+    sm['selfdriveState'].alertSound.raw, sm['selfdriveState'].alertType = AudibleAlert.promptDistracted, 'laneChange/warning'
     soundd.get_audible_alert(sm)
-    assert soundd.current_alert_type == ''
+    assert soundd.current_alert_type == 'laneChange/warning'
     np.testing.assert_allclose(soundd.get_sound_data(4), .1)
 
-  def test_countdown_reacts_to_carrot_man_update_without_selfdrive_update(self):
+  def test_nothing_counts_down_to_a_turn_or_a_camera(self):
     soundd = Soundd.__new__(Soundd)
-    soundd.carrot_count_down = 100
-    soundd.current_alert = AudibleAlert.none
-    soundd.current_sound_frame = 0
-    soundd.loaded_sounds = {AudibleAlert.audio10: [0] * 10}
-
-    soundd.get_audible_alert(_SoundSubMaster(10))
-
-    assert soundd.carrot_count_down == 10
-    assert soundd.current_alert == AudibleAlert.audio10
-
-  def test_countdown_reset_allows_same_number_for_next_camera(self):
-    soundd = Soundd.__new__(Soundd)
-    soundd.carrot_count_down = 5
-    soundd.current_alert = AudibleAlert.audio5
-    soundd.current_sound_frame = 10
-    soundd.loaded_sounds = {AudibleAlert.audio5: [0] * 10}
-
-    soundd.get_audible_alert(_SoundSubMaster(100))
-    assert soundd.carrot_count_down == 100
-    assert soundd.current_alert == AudibleAlert.none
-
-    soundd.get_audible_alert(_SoundSubMaster(5))
-    assert soundd.carrot_count_down == 5
-    assert soundd.current_alert == AudibleAlert.audio5
+    soundd.current_alert, soundd.current_alert_type, soundd.current_sound_frame, soundd.selfdrive_timeout_alert = AudibleAlert.none, '', 0, False
+    for seconds in (100, 11, *range(10, -1, -1), 100):
+      soundd.get_audible_alert(_SoundSubMaster(seconds, selfdrive_updated=True))
+      assert soundd.current_alert == AudibleAlert.none
 
   def test_missing_sound_asset_falls_back_to_english_prompt(self, tmp_path):
     sound_dir = tmp_path / "sounds"

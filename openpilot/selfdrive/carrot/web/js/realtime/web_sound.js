@@ -56,7 +56,6 @@
   let pending = null;
   let playRequest = 0;
   let lastAlert = null;
-  let lastCountdown = null;
   let volume = 1;
   let engageVolume = 1;
   let tizi = false;
@@ -294,13 +293,6 @@
     return entries;
   }
 
-  function countdownAlert(countdown) {
-    if (countdown === 0) return 11;
-    if (countdown === 11) return 8;
-    if (countdown >= 1 && countdown <= 10) return 23 + countdown;
-    return 0;
-  }
-
   function handleSoundState(state) {
     if (!enabled || state?.type !== "soundState") return;
     volume = Number.isFinite(Number(state.volume)) ? Number(state.volume) : 1;
@@ -313,7 +305,6 @@
     const directoryChanged = previousSoundDirectory !== activeSoundDirectory;
 
     const alert = Number(state.alert) || 0;
-    const countdown = Number.isFinite(Number(state.countdown)) ? Number(state.countdown) : 100;
     const alertChanged = alert !== lastAlert;
     if (alertChanged) {
       if (alert > 0) {
@@ -326,12 +317,6 @@
       lastAlert = alert;
     }
 
-    if (alert === 0 && countdown !== lastCountdown) {
-      const derivedAlert = countdownAlert(countdown);
-      const initialZero = lastCountdown == null && countdown === 0;
-      if (derivedAlert > 0 && !initialZero) void playAlert(derivedAlert, { oneShot: true });
-      lastCountdown = countdown;
-    }
     if (directoryChanged && context?.state === "running") {
       void preloadSounds();
       if (!alertChanged && current?.alert > 0) {
@@ -361,7 +346,6 @@
     clearReconnect();
     if (!enabled || socket || !location.host) return;
     lastAlert = null;
-    lastCountdown = null;
     const ws = new WebSocket(socketUrl());
     socket = ws;
     ws.onmessage = (event) => {
@@ -385,7 +369,6 @@
       try { ws.close(); } catch (_) {}
     }
     lastAlert = null;
-    lastCountdown = null;
   }
 
   async function setEnabled(value, fromGesture = false) {
@@ -513,13 +496,6 @@
       });
     }
     return { alert: value, file: SOUND_MAP[value].file, soundDirectory: soundDirectory() };
-  }
-
-  async function testCountdown(countdown = 5) {
-    const value = Number(countdown);
-    const alert = countdownAlert(value);
-    if (!alert) throw new Error(`Unsupported countdown: ${countdown}`);
-    return testAlert(alert);
   }
 
   function status() {
@@ -660,7 +636,6 @@
       return status();
     },
     test: testAlert,
-    testCountdown,
     preview: (alert) => playAlert(alert, { oneShot: true, preview: true }),
   });
 })();

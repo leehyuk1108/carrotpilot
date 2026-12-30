@@ -934,7 +934,7 @@ OBD 포트에 꽂은 블루투스 OBD 동글(iCarPro 같은 ELM327)로 차의 �
 | 화면 | 세부 구역 | 파라미터 | 용도 |
 |---|---|---|---|
 | 소리·알림 | 언어·음량 | `SoundLanguageSetting`, `SoundVolumeAdjust`, `SoundVolumeAdjustEngage` | 안내음 언어, 일반·인게이지 볼륨 |
-|  | 알림 | `StopDepartAlert`, `AutoNaviCountDownMode`, `FcwWarningTest` | 정차 중 앞차 출발·초록불 알림, 회전·카메라 남은 초 카운트다운 소리와 트래버스 FCW 경고 시험 |
+|  | 알림 | `StopDepartAlert`, `AutoNaviCountDownMode`, `FcwWarningTest` | 정차 중 앞차 출발·초록불 알림, 회전·카메라 남은 초 표시(소리 없음)와 트래버스 FCW 경고 시험 |
 | 전원·녹화·하드웨어 | 전원·네트워크 | `MaxTimeOffroadMin`, `LowVoltageShutdown`, `JetsonSleep`, `HotspotOnBoot` | 시동 OFF 후 자동 전원 종료 시간, 저전압 종료 전압, 젯슨 절전과 부팅 핫스팟(`HotspotOnBoot`은 지금 쓰이지 않음) |
 |  | 녹화·카메라 영상 | `RecordRoadCam`, `BookmarkUpload`, `CarrotVisionEnabled` | 도로 카메라 저장, 북마크 로그 보내기, 웹설정 도로 영상 |
 |  | 주행 모델·소프트웨어 | `InternalModelLiveSwitch`, `SoftwareMenu` | 컴파일된 주행 모델을 재시동 없이 디스인게이지 상태에서 바로 바꾸기(시험), 웹설정의 소프트웨어 메뉴와 업데이트 프로그램 켜기(기본 켜짐) |

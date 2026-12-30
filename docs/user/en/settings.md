@@ -1026,7 +1026,7 @@ The 15 system settings cover sound and alerts, power, recording, the driving mod
 | Page | Section | Parameters | Purpose |
 |---|---|---|---|
 | Sound & Alerts | Language & Volume | `SoundLanguageSetting`, `SoundVolumeAdjust`, `SoundVolumeAdjustEngage` | Prompt language, and general and engaged volume |
-|  | Alerts | `StopDepartAlert`, `AutoNaviCountDownMode`, `FcwWarningTest` | Lead-departed and green-light alerts while stopped, the spoken seconds countdown to turns and cameras, and the Traverse FCW warning test |
+|  | Alerts | `StopDepartAlert`, `AutoNaviCountDownMode`, `FcwWarningTest` | Lead-departed and green-light alerts while stopped, the seconds left to turns and cameras (shown, without a sound), and the Traverse FCW warning test |
 | Power, Recording & Hardware | Power & Network | `MaxTimeOffroadMin`, `LowVoltageShutdown`, `JetsonSleep`, `HotspotOnBoot` | Delayed shutdown, the low-voltage shutdown voltage, Jetson sleep, and the boot hotspot (`HotspotOnBoot` is currently unused) |
 |  | Recording & Camera View | `RecordRoadCam`, `BookmarkUpload`, `CarrotVisionEnabled` | Road-camera storage, sending bookmark logs, and Carrot Web road video |
 |  | Driving Model & Software | `InternalModelLiveSwitch`, `SoftwareMenu` | Switch to a compiled driving model while disengaged, without restarting (test). Shows the software menu in Carrot Web and runs the updater behind it and behind the comma screen's update button while the car is off (on by default). From 2026-12-24 the updater checks or downloads only when you press, once per press. Off hides the menu and the comma screen's button does nothing; `Get update` and automatic updates under Tools keep working |
