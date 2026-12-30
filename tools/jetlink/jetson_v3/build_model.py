@@ -34,6 +34,7 @@ WORK = CACHE.with_name('jetlink-build')
 RESTARTED = Path('/run/hl-model-build.restarted')
 COPY = 'forgetful.onnx'  # what the engine is built from
 MEMORY = 4200  # MB
+DROP = Path('/proc/sys/vm/drop_caches')
 LONGEST = 1200  # s
 SILENT = 5  # s without a sign from the comma, which gives one every second. sshd notices a pulled cable only after a minute.
 PROGRESS = re.compile(r'main: (patch|parse|build|load) +([0-9.]+)%')
@@ -293,6 +294,12 @@ def start(sha, comma, sure=False):
     shutil.copy(timing, WORK / 'engines')
   subprocess.run(['systemctl', 'reset-failed', UNIT], capture_output=True, timeout=30)
   comma.now()
+  # The model has just come over, so files fill 3 to 5 GB of what counts as available, and the driver of the GPU is refused memory
+  # instead of getting it from there: "NvMapMemAllocInternalTagged ... error 12" on L4T 36.4.7. A build failed of that on 2026-12-31.
+  # One with full caches was refused 5 times, and none after this.
+  os.sync()
+  with contextlib.suppress(OSError):
+    DROP.write_text('1')
   properties = {'Nice': 19, 'IOSchedulingClass': 'idle', 'OOMScoreAdjust': 1000, 'LimitCORE': 1, 'RuntimeMaxSec': LONGEST,
                 'StandardOutput': f'truncate:{WORK}/log', 'StandardError': f'append:{WORK}/log'}
   subprocess.run(['systemd-run', '--quiet', '--unit', UNIT, *(f'--property={k}={v}' for k, v in properties.items()),

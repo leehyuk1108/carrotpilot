@@ -606,6 +606,7 @@ esac
 """
 RUN = """#!/bin/sh
 echo "$*" >> {root}/did
+[ "$(cat {root}/drop)" = 1 ] && echo dropped >> {root}/did
 while :; do case "$1" in --quiet|--property=*) shift;; --unit) shift 2;; *) break;; esac; done
 "$@" > {root}/data/jetlink-build/log 2>&1 & echo $! > {root}/pid
 """
@@ -623,7 +624,7 @@ def jetson(tmp_path, monkeypatch):
     (tools / name).chmod(0o755)
   text = subject.PROGRAM.read_text()
   for old, new in {'/mnt/data/jetlink': f'{root}/data/jetlink', '/opt/jetlink/current/bin/jetlink-server': f'{tools}/server',
-                   '/proc/meminfo': f'{root}/meminfo', '/run/hl-model-build': f'{root}/hl-model-build', 'comma.listen(10)': 'comma.listen(.1)'}.items():
+                   '/proc/sys/vm/drop_caches': f'{root}/drop', '/proc/meminfo': f'{root}/meminfo', '/run/hl-model-build': f'{root}/hl-model-build', 'comma.listen(10)': 'comma.listen(.1)'}.items():
     assert old in text
     text = text.replace(old, new)
   program = tmp_path / 'build_model.py'
@@ -635,6 +636,13 @@ def jetson(tmp_path, monkeypatch):
   return NS(root=root, data=data, sha=hashlib.sha256(data).hexdigest(), cache=root / 'data/jetlink', work=root / 'data/jetlink-build',
             did=lambda: (root / 'did').read_text() if (root / 'did').exists() else '',
             connect=lambda check=lambda: None: subject.Jetson(check, lambda state: (None, command)))
+
+
+def test_files_give_their_memory_back_before_a_build(jetson):
+  remote = jetson.connect()
+  remote.call('receive', jetson.sha, len(jetson.data), data=[jetson.data])
+  remote.call('build', jetson.sha, said=lambda value: None)
+  assert jetson.did().count('dropped') == 1
 
 
 def test_a_model_is_built_beside_the_server(jetson):
