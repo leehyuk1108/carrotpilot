@@ -2269,8 +2269,9 @@ def run_demo(
                                         take_late_early = renderer.takes_late_frames_early
                                     native_frame_handled = True
                                 except DirectNv12ReadbackError as exc:
+                                    if renderer.takes_late_frames_early:
+                                        h264_pipeline.set_frame_beat(frame_beat)      # handing over the frame before took it away
                                     renderer.disable_late_nv12_readback()
-                                    h264_pipeline.set_frame_beat(frame_beat)      # the frame before may have gone out by it
                                     print(f"H264 late readback unavailable; waiting for every frame: {exc}", flush=True)
 
                             if not native_frame_handled:

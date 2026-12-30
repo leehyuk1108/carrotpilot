@@ -1639,7 +1639,7 @@ def test_each_frame_goes_by_the_beat_that_it_was_drawn_for(late):
   assert sent == [(b"f", 204)]
   renderer.takes_late_frames_early = True                # and into mode 5, whose first one comes in its own time
   frame(b"h", 238, 8)
-  assert sent == [(b"f", 204), (b"g", 204), (b"h", 238)]
+  assert sent == [(b"f", 204), (b"g", 204), (b"h", 238)]      # once: mode 4's go one beat later than they were drawn for
 
 
 def test_the_display_host_does_not_wait_for_its_gpu_on_the_drawn_road(monkeypatch):
