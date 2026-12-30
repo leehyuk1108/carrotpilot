@@ -5,7 +5,6 @@ import functools
 import gc
 import os
 from dataclasses import replace
-import signal
 import sys
 import threading
 import time
@@ -95,6 +94,7 @@ from cluster_route_replay import (
     adjacent_route_log_path,
 )
 from cluster_simulator import ClusterSimulator, RandomInputSource
+from cluster_stop import StopSignals, darken
 from cluster_system_monitor import ClusterProcessCoreUsageSampler, NetworkAddressProvider
 from cluster_usb_display import TuringUsbDisplay, find_supported_usb_product, product_id_for_hud_mode, _set_cluster_hud_connected
 from cluster_usb_pipeline import AsyncJpegUsbPipeline
@@ -1002,19 +1002,8 @@ def run_demo(
     gc_hook = GcProfileHook(profile) if profile_render else None
     if gc_hook is not None:
         gc.callbacks.append(gc_hook)
-    stop_requested = False
-    previous_sigterm_handler = None
-    signal_installed = False
-
-    def request_stop(signum: int, _frame: object) -> None:
-        nonlocal stop_requested
-        stop_requested = True
-        print(f"Received signal {signum}; shutting down cluster HUD", flush=True)
-
-    if threading.current_thread() is threading.main_thread():
-        previous_sigterm_handler = signal.getsignal(signal.SIGTERM)
-        signal.signal(signal.SIGTERM, request_stop)
-        signal_installed = True
+    stop_signals = StopSignals()
+    stop_signals.install()
 
     usb_display: TuringUsbDisplay | None = None
     usb_pipeline: AsyncJpegUsbPipeline | None = None
@@ -1481,7 +1470,7 @@ def run_demo(
         if gc_freeze_init:
             previous_gc_thresholds = freeze_gc_after_init(profile)
         while True:
-            if stop_requested:
+            if stop_signals.requested:
                 break
             frame_start_time = time.perf_counter()
             # What moves is drawn for the beat, not for when this frame came to it, and goes to the panel by it (SendBeat).
@@ -2392,9 +2381,9 @@ def run_demo(
             restore_gc_after_run(previous_gc_thresholds)
             if usb_display is not None:
                 _set_cluster_hud_connected(False)
+                darken(usb_display)
             scheduler.update(False, force=True, child_pid=h264_pipeline.encoder_pid if h264_pipeline is not None else None)
-            if signal_installed:
-                signal.signal(signal.SIGTERM, previous_sigterm_handler)
+            stop_signals.restore()
             if gc_hook is not None:
                 try:
                     gc.callbacks.remove(gc_hook)
@@ -2426,6 +2415,7 @@ def run_demo(
             finally:
                 if usb_display is not None:
                     usb_display.close()
+                stop_signals.finish()
 
 
 def parse_args() -> argparse.Namespace:
