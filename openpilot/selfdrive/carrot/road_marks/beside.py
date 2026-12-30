@@ -56,7 +56,7 @@ TINGED = .3                           # our own line may well be yellow or blue:
 PALER = -.045                         # U less V: with the low sun a white line is yellow close by, but not from afar
 TINTED = -.075, .06                   # and beyond that it is yellow, or blue: of white ones 1 in 100 looks so, of yellow ones 3 in 4 or more
 DOUBT = 1.5                           # how much may speak against a lane that is seen to begin or to end
-HEARD = 20.                           # m of paint to see behind one that it spoke against, until that is settled
+HEARD = 40.                           # m of paint to see behind one that it spoke against, until that is settled
 CLEARLY = 2.                          # how much likelier a line is of that kind than any other
 
 

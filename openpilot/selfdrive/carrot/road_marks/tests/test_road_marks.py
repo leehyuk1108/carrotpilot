@@ -171,7 +171,8 @@ def test_nobody_is_told_to_go_over_a_broken_yellow_line(core):
     assert line['color'] == 'yellow' and 'dashed' not in line['style'] and answer['laneIndex'] in (0, 1), way
 
 
-@pytest.mark.parametrize('why', ['yellow', 'blue', 'blue from afar', 'yellow on the map', 'not seen', 'color not seen', 'another line'])
+@pytest.mark.parametrize('why', ['yellow', 'blue', 'blue from afar', 'yellow on the map', 'yellow on the map just now', 'not seen',
+                                 'color not seen', 'another line'])
 def test_a_line_that_is_no_longer_as_it_is_told_is_not_told_to_be_seen(core, why):
   """It is shown as before until the other look has been there for a while, but nobody goes over it meanwhile."""
   road, finder = Road(min(FOCAL), crosswalk=900., arrow=900.), hud_marks.Finder(core)
@@ -187,6 +188,8 @@ def test_a_line_that_is_no_longer_as_it_is_told_is_not_told_to_be_seen(core, why
     marks.lines[2].read -= 41.
   elif why == 'yellow on the map':                # that is there also when the model is not sure of the line
     marks.road.found = [(float(marks.road.here[2]) + .1, .5, True)]
+  elif why == 'yellow on the map just now':       # the map is begun anew, and nobody has looked at the color since
+    marks.lines[2].gilt = marks.gone
   elif why == 'another line':                     # a lane has begun beside us
     marks.lines[2].blank = 2
   elif why == 'blue from afar':

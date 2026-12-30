@@ -76,8 +76,14 @@ class LaneLine:
     self.toward = None                            # which way the car went when paint was last seen here
     self.near = 0.                                # how far it had come when there was paint, last
     self.read = 0.                                # and when its color was told
+    self.gilt = -1.                               # and when it was yellow or blue on the map or from afar
     self.blank = 2                                # so many looks at its color are missing until that is told
     self.dashes = dashes.Dashes()
+
+  @property
+  def unread(self):
+    """whether its color is to be seen anew before anybody may go by it"""
+    return bool(self.blank or self.read <= self.gilt)
 
   def forget(self):
     """what it looked like"""
@@ -255,6 +261,9 @@ class RoadMarks:
         line.color[0] += .25 * ((near[0] > .2) - line.color[0])
         if near[0] > .3 and line.color[0] > .5:
           line.shown['color'], line.other['color'] = 'yellow', None
+    for k in (0, 1):
+      if self.golden(k) or self.road.sides.tinged(k):
+        self.lines[1 + k].gilt = self.gone
     slow = self.speed < 24                          # nobody paints crosswalks and stop lines where it goes faster
     if slow:
       self.parts(x, lines, probs, edges)
@@ -939,7 +948,7 @@ class RoadMarks:
   def doubted(self, k):
     """whether our own line (0: the left one) may be another one than the white one that it is told to be"""
     line, sides = self.lines[1 + k], self.road.sides
-    return bool(line.blank or line.color.max() > TINGED or abs(self.gone - min(line.near, line.read)) > UNSEEN or self.golden(k) or sides.tinged(k) or
+    return bool(line.unread or line.color.max() > TINGED or abs(self.gone - min(line.near, line.read)) > UNSEEN or self.golden(k) or sides.tinged(k) or
                 (sides.line(k) or LOOKS[0])[1] != 'white')
 
   def golden(self, k):
@@ -949,7 +958,7 @@ class RoadMarks:
   def counted(self):
     """whether the number of lanes is good enough to go by, not only to be drawn"""
     sides = self.road.sides
-    return not sides.dim and not any(sides.told[n] and (line.blank or n in self.tidy.gilt or self.golden(n)) or sides.doubtful(n, line.color[0])
+    return not sides.dim and not any(sides.told[n] and (line.unread or n in self.tidy.gilt or self.golden(n)) or sides.doubtful(n, line.color[0])
                                      for n, line in enumerate(self.lines[1:3]))
 
   def sure(self, line, style):

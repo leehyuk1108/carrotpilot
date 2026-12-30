@@ -248,7 +248,7 @@ def test_the_lanes_are_counted_anew_beside_the_place_where_one_begins(side, n, w
     sides.goes(8.)
   assert sides.doubtful(side, 0.) and sides.told[side] is not None
   chain = [(1.6, Streak(1.6, .6, .4, .95, 0.))] + [(1.6 + 3.2 * k, None) for k in range(1, TOP + 1)]
-  for doubtful in (True, True, True, False):
+  for doubtful in [True] * 6 + [False]:
     sides.add(6., 3.2, [chain, chain], [(2., .5)] * 2, [], [(9., 0., 0.)] * 2, [])
     assert (sides.asks[side] > 0) == doubtful
   road.sides.scores[side][n] = -1.
