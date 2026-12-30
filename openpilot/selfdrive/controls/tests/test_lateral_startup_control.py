@@ -72,7 +72,7 @@ def control_fixture():
               get_bool=lambda k: bool(settings.get(k, False)))
   control = NS(CP=cp, CI=ci, sm=sm, params=params, VM=VehicleModel(cp), LaC=LatControlTorque(cp, ci),
                LoC=NS(reset=lambda: None, update=lambda *args, **kwargs: (0.0, 0.0, 0.0), long_control_state='off'),
-               lead_entry_accel=lambda *args: None, upstream_long=False,
+               lead_entry_accel=lambda *args: None, upstream_long=False, straight_stop=None,
                carrot_controls=NS(lat_suspend_control=lambda cs, active: active), is_vw_meb=False, calibrated_pose=None,
                desired_curvature=0.0, lateral_startup=LateralStartupGate(), lateral_started=False,
                steer_limited_by_safety=False, eps_fault_hold=NS(update=lambda fault: fault))   # hyundai: no GM hold
@@ -84,6 +84,26 @@ def control_fixture():
   control.gm_curve_hold, control.gm_curve_hold_enabled = GmCurveHold(), True   # GmCurveHold default, as Controls.__init__
   sm.logMonoTime = dict.fromkeys(sm, 0)
   return control, lambda: ns['state_control'](control)
+
+
+@pytest.mark.parametrize('scenario', ['straight', 'left', 'right', 'lane_change', 'clamp', 'invalid', 'inactive'])
+def test_straight_stop_only_reaches_uncontested_laneless_target(scenario):
+  control, step = control_fixture()
+  control.lateral_startup.ready = True
+  cs = control.sm['carState']
+  cs.vEgo = 0.0 if scenario == 'inactive' else 1.5
+  cs.leftBlinker = scenario == 'left'
+  cs.rightBlinker = scenario == 'right'
+  if scenario == 'lane_change':
+    control.sm['modelV2'].meta.desire = 'laneChangeRight'
+  if scenario == 'clamp':
+    control.clamp_steer.update = lambda *args, **kwargs: 0.001
+  control.sm.valid['modelV2'] = scenario != 'invalid'
+  calls = []
+  control.straight_stop = NS(update=lambda sm, stamp, target: calls.append('update') or target,
+                             reset=lambda: calls.append('reset'))
+  step()
+  assert calls == (['update'] if scenario == 'straight' else ['reset'])
 
 
 def test_full_control_loop_consumes_live_dynamics_without_replacing_controller():

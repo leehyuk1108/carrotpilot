@@ -25,6 +25,7 @@ from openpilot.selfdrive.controls.lib.drive_helpers import clip_curvature, get_l
                                                        lateral_accel_limit, lateral_jerk_limit, MAX_LATERAL_ACCEL_NO_ROLL, \
                                                        MAX_LATERAL_JERK, laneless_curvature_smooth_tau
 from openpilot.selfdrive.controls.lib.min_distance_clamp import ClampSettings, ClampSteerCorrector, read_clamp_settings
+from openpilot.selfdrive.controls.lib.straight_stop import StraightStopDamping
 from openpilot.selfdrive.controls.lib.gm_curve_hold import CameraCurve, GmCurveHold, camera_curve, model_lane_prob
 from openpilot.selfdrive.car.stock_lane_markings import lane_boottime_ns
 from openpilot.selfdrive.controls.lib.latcontrol import LatControl, MIN_LATERAL_CONTROL_SPEED
@@ -113,6 +114,8 @@ class Controls:
 
     self.LoC = LongControl(self.CP)
     self.upstream_long = uses_upstream_long(self.CP)
+    angle_control = self.CP.steerControlType == car.CarParams.SteerControlType.angle
+    self.straight_stop = StraightStopDamping() if self.upstream_long and angle_control else None
     self.lead_entry = LeadEntryPreview(controller=True) if preview_vehicle(self.CP) else None
     self.lat_err_frames = 0
     self.VM = VehicleModel(self.CP)
@@ -331,6 +334,12 @@ class Controls:
       clamp_kappa = self.clamp_steer.update(model_v2, CS.vEgo, clamp_lane_changing, self.clamp_settings, usable=model_ok)
       self.clamp_steer_ran = True
       target_curvature = model_v2.action.desiredCurvature + clamp_kappa
+      if self.straight_stop is not None:
+        if (model_ok and not clamp_lane_changing and not clamp_kappa and not self.clamp_steer.demand
+            and not CC.leftBlinker and not CC.rightBlinker):
+          target_curvature = self.straight_stop.update(self.sm, lane_boottime_ns(), target_curvature)
+        else:
+          self.straight_stop.reset()
       laneless_tau = laneless_curvature_smooth_tau(CS.vEgo, target_curvature, self.desired_curvature) if self.upstream_long else 0.1
       new_desired_curvature = smooth_value(target_curvature, self.desired_curvature, laneless_tau)
       # a drop of the filtered request in the middle of a curve may not go below what the car's camera still sees
@@ -343,6 +352,8 @@ class Controls:
                                                         CS.vEgo, cam, model_lane_prob(model_v2),
                                                         self.sm.logMonoTime['carState'] * 1e-9, enabled=hold_on)
     if not self.clamp_steer_ran:
+      if self.straight_stop is not None:
+        self.straight_stop.reset()
       # not steering laneless: no correction, but the lane change hold-off and the alert's end keep their history
       self.clamp_steer.update(model_v2, CS.vEgo, clamp_lane_changing, self.clamp_settings, usable=False)
       self.gm_curve_hold.reset()
