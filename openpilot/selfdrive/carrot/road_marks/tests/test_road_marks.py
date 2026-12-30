@@ -65,6 +65,7 @@ class Road:
     self.size, self.crosswalk, self.arrow, self.gutter, self.hatched, self.pocket = size, crosswalk, arrow, gutter, hatched, pocket
     self.yellow, self.double = YELLOW, .15      # the two lines of the double one: so far from its middle
     self.beyond, self.pale = (1e9, 0.), (150, 127, 128)      # from there on they are so far from it; and the color of the gutter
+    self.overtake = False                       # one broken yellow line, and two lanes beyond it for those who come towards us
     width, height = size
     self.view = np.array([[FOCAL[size], 0, width / 2], [0, FOCAL[size], height / 2], [0, 0, 1.]]) @ get_view_frame_from_road_frame(*ANGLES, HEIGHT)
     v, u = np.mgrid[0:height, 0:width]
@@ -86,6 +87,9 @@ class Road:
       paint(np.abs(y - LANE / 2) < .075, YELLOW)
       paint((y > LANE / 2 + .22) & (y < LANE / 2 + .45), self.pale)
       paint(y > LANE / 2 + .45, (60, 128, 128))
+    elif self.overtake:
+      paint((np.abs(y - LANE / 2) < .075) & (x % 8 < 3), YELLOW)
+      paint((np.abs(y - 1.5 * LANE) < .075) & (x % 8 < 3) | (np.abs(y - 2.5 * LANE) < .075), WHITE)
     else:
       last = LANE / 2
       if self.pocket:                                      # a lane begins to the left of us
@@ -154,6 +158,16 @@ def drive(road, finder, frames=130, edge=None):
 def driven(request, core):
   road = Road(request.param)
   return road, drive(road, hud_marks.Finder(core))
+
+
+def test_nobody_is_told_to_go_over_a_broken_yellow_line(core):
+  """Beyond it are two lanes, as well to be seen as ours: they are for those who come towards us."""
+  road = Road(min(FOCAL))
+  road.overtake = True
+  said = drive(road, hud_marks.Finder(core), edge=2.1 * LANE)
+  for way, answer in said[len(said) // 3:]:
+    line, = (line for line in answer['lines'] if line['place'] == 0)
+    assert line['color'] == 'yellow' and 'dashed' not in line['style'] and answer['laneIndex'] in (0, 1), way
 
 
 @pytest.mark.parametrize('pale', [(150, 127, 128), (150, 114, 134)])      # as it often is: some of the line's color is on it

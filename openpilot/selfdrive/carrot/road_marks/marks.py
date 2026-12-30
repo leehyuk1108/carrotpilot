@@ -236,7 +236,7 @@ class RoadMarks:
     self.colors.see(self, picture, uv_offset, x, lines, probs, cars)
     moved = min(abs(way), 10.)
     going = self.tidy.going(self, road.AHEAD)
-    self.road.sides.goes(moved)
+    self.road.sides.goes(abs(way))
     self.road.see(picture, uv_offset, self.stride, self.uv_stride, self.view, self.limits, x, lines, probs, self.light, usual[0], going,
                   self.colors.bands)
     for line, here, prob in zip(self.lines, self.road.here, probs, strict=True) if self.road.found else ():

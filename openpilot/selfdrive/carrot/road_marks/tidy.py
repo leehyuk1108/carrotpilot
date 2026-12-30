@@ -473,7 +473,8 @@ class Tidy:
 
   def ground(self, marks, x, d):
     """what is painted that far along our way and to the left of it: how much, how yellow and how blue that is, and whether it was seen"""
-    return marks.read(marks.world(*np.moveaxis(self.to(x, d), -1, 0))).reshape(*x.shape, 4)
+    p = self.to(x, d)
+    return marks.read(marks.world(*np.moveaxis(p, -1, 0))).reshape(*p.shape[:-1], 4)
 
   def side(self, place):
     return (.5 - place) * self.width
@@ -591,7 +592,8 @@ class Tidy:
     for k in range(first, last + 1):
       line = self.lines.get(k)
       style, color = seen.get(k) or (line.look[:2] if line is not None and line.known else ('dashed' if first < k < last else 'solid', 'white'))
-      if k in counted and first < k < last and color == 'yellow':      # lanes in one direction have white lines between them
+      # lanes in one direction have white lines between them. But our own one is seen best, and nobody is to be told to go over a yellow one
+      if k in counted and first < k < last and color == 'yellow' and k not in (0, 1):
         color = 'white'
       ends_here = k in counted and k in (first, last)
       if style == 'dashed' and (ends_here or color == 'yellow'):

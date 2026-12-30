@@ -15,7 +15,7 @@ def streak(d, kind, hue=0.):
   return s
 
 
-LINES = {'dashed': ('dashed', 0.), 'solid': ('solid', 0.), 'yellow': ('solid', -.2), 'blue': ('solid', .12), 'unlit': ('solid', None)}
+LINES = {'dashed': ('dashed', 0.), 'yellow dashes': ('dashed', -.085), 'solid': ('solid', 0.), 'yellow': ('solid', -.2), 'blue': ('solid', .12), 'unlit': ('solid', None)}
 
 
 def look(sides, left, right, edges=None, posts=(), drive=(), ours=OURS, looks=12, way=3.):
@@ -132,3 +132,45 @@ def test_where_there_is_nothing_to_see_for_long_nothing_is_known():
   for _ in range(12):
     sides.goes(8.)
   assert sides.told == [None, None] and not any(sides.sure)
+
+
+def test_nobody_is_sure_of_lanes_beyond_a_yellow_line():
+  """It is broken where one may overtake, and those who come towards us have two lanes there."""
+  yellow = [(9., .9, 0.), (9., 0., 0.)]
+  sides = look(Sides(), ['yellow dashes', 'dashed', 'solid'], ['solid'], ours=yellow, looks=30)
+  assert not (sides.told[0] and sides.sure[0]) and sides.sure[1]
+  sides = look(Sides(), ['yellow'], ['solid'], ours=yellow)
+  assert sides.told == [0, 0] and sides.sure == [True, True]
+
+
+def test_the_edge_alone_counts_nothing_and_does_not_keep_it_alive():
+  sides = look(Sides(), ['yellow'], ['dashed', 'solid'])
+  assert sides.told == [0, 1]
+  for n in range(34):                             # the model still has a line, but there is no paint to be seen
+    sides.goes(3.)
+    look(sides, [None], [None], edges=[2., 2.], looks=1)
+    assert sides.told == ([0, 1] if n < 30 else [None, None])
+
+
+def test_what_is_seen_on_one_side_does_not_keep_the_other_one_alive():
+  sides = look(Sides(), ['dashed', 'yellow'], ['dashed', 'solid'])
+  for _ in range(31):
+    sides.goes(3.)
+    look(sides, [None], ['dashed', 'solid'], looks=1)
+  assert sides.told == [None, 1] and sides.sure == [False, True] and not sides.of(0).any()
+
+
+def test_no_lane_is_counted_beyond_posts_however_well_it_is_seen():
+  posts = [(x, 1.8) for x in (6., 10., 14.)]
+  sides = look(Sides(), ['solid', 'dashed', 'solid'], ['solid'], posts=posts, looks=40)
+  assert sides.told == [0, 0]
+
+
+def test_after_a_step_it_is_not_sure_until_it_is_seen():
+  sides = look(Sides(), ['dashed', 'yellow'], ['solid'])
+  assert sides.sure == [True, True]
+  sides.scores[0] = np.array([-1.4, 0., -3., -9., -9., -9.])
+  sides.passed(0, 1)
+  assert sides.sure == [True, True]               # that is what it was
+  sides.passed(0, 0)
+  assert sides.told == [0, 0] and sides.sure == [False, True]

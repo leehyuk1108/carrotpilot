@@ -51,6 +51,7 @@ WITH, AGAINST, TOLD, LASTS = .25, .8, 4., 60.      # how much one of them tells 
 OWN = np.log([[.1, .85, .05], [.08, .87, .05], [.9, .09, .01], [.05, .25, .7], [.2, .75, .05]])      # our own line by its color: yellow, white, blue
 SEEN = 3                              # looks at it
 BLIND = 90.                           # m without a look at it until nothing is known of it any more
+POSTS = 12.                           # so unlikely is a lane beyond them
 DOUBT = 1.5                           # how much may speak against a lane that is seen to begin or to end
 CLEARLY = 2.                          # how much likelier a line is of that kind than any other
 
@@ -192,7 +193,7 @@ class Sides:
     self.told, self.sure, self.edge, self.scores = [None, None], [False, False], [None, None], [None, None]
     self.fence = [TOP, TOP]                       # which line has posts beside it, on each side
     self.cover = np.full(2 * (TOP + 1), .5)       # how much of each line is painted
-    self.still = 0.
+    self.still = [0., 0.]                         # m since there was any line to see on that side
 
   def of(self, side, what=None):
     """the lines on that side, ours first"""
@@ -222,14 +223,17 @@ class Sides:
     """a lane has begun or ended beside us: there are n now, unless what is beside us now is another matter"""
     was, scores = self.told[side], self.scores[side]
     if was is not None and scores is not None and n < TOP and scores[n] - scores[was] > -DOUBT:
+      self.sure[side] &= n == was
       self.told[side] = n
       self.of(side)[min(n, was):] *= .2
 
   def goes(self, way):
     """so many m farther, whether there is anything to see or not"""
-    self.still += way
-    if self.still > BLIND:
-      self.reset()
+    for side in (0, 1):
+      self.still[side] += way
+      if self.still[side] > BLIND:
+        self.of(side)[:], self.of(side, self.last)[:], self.of(side, self.cover)[:] = 0., 0., .5
+        self.told[side], self.sure[side], self.edge[side], self.scores[side], self.fence[side], self.still[side] = None, False, None, None, TOP, 0.
 
   def look(self, marks, x, lines, probs, edges, stds):
     """marks: what has the picture, the map and the way"""
@@ -237,7 +241,7 @@ class Sides:
     way = min(abs(tidy.driven), 10.)
     if way < .3 or tidy.lost or max(probs[1:3]) < .3:
       return
-    paint, seen = (v.reshape(PLACES[0].shape) for v in np.moveaxis(tidy.ground(marks, *PLACES), -1, 0)[[0, 3]])
+    paint, seen = (v.reshape(PLACES[0].shape) for v in np.moveaxis(tidy.ground(marks, PLACES[0][:, :1], PLACES[1]), -1, 0)[[0, 3]])
     found = streaks(paint, seen > .5)
     paints(found, paint, lambda along, aside: marks.spots(tidy.to(along, aside)), marks.colors_at, marks.day and not marks.lit)
     here = [float(np.interp(8., *tidy.of(np.stack([x, y], 1)).T)) for y in (*lines, *edges)]
@@ -250,10 +254,13 @@ class Sides:
   def add(self, way, wide, chains, edges, posts, ours, drive):
     """what one look tells. chains: outwards() of each side; edges: m to that of the road, and how unsure that is; posts: along, to the left;
     ours: how much is known of the color of our two lines, and how yellow and how blue they are; drive: others, along, to the left, and how fast"""
-    self.still = 0.
     self.lines *= math.exp(-way / FADE)
+    blind = [not any(streak and streak.kind for _, streak in chain) for chain in chains]      # not even our own line: snow, or somebody is in the way
     weight, ease = min(way, 6.) / WEIGHT, 1 - math.exp(-way / EASE)
     for (side, _), chain in zip(SIDES, chains, strict=True):
+      if blind[side]:
+        continue
+      self.still[side] = 0.
       like = np.array([alike(streak) for _, streak in chain])
       self.of(side)[:] += weight * np.maximum(like - like.max(1, keepdims=True), UNLIKE)
       for n, (_, streak) in enumerate(chain):
@@ -274,7 +281,8 @@ class Sides:
           self.of(side, self.last)[:] -= AGAINST / (1 + np.exp(over + 1))
     self.last = np.maximum(self.last, -8.)
     for (side, sign), chain in zip(SIDES, chains, strict=True):
-      self.count(side, chain, wide, [sign * d for along, d in posts if 4 < along < 35], ours[side])
+      if not blind[side]:
+        self.count(side, chain, wide, [sign * d for along, d in posts if 4 < along < 35], ours[side])
 
   def count(self, side, chain, wide, fenced, ours):
     lines = self.of(side).copy()
@@ -296,7 +304,7 @@ class Sides:
       score[n] = within[:n].sum() + total(lines[n] + PRIOR[side][1] + verge(edge - at, unsure, side) + beyond[n + 1:].sum(0)) - every[n]
     score += np.maximum(self.of(side, self.last)[:TOP], -TOLD)
     self.fence[side] = behind = next((n for n, (d, _) in enumerate(chain[:TOP]) if sum(abs(v - d) < .8 for v in fenced) >= 2), TOP)
-    score[behind + 1:] -= 4.                      # nobody drives through posts
+    score[behind + 1:] -= POSTS                   # nobody drives through posts
     self.scores[side] = score - score.max()
     best, was = int(score.argmax()), self.told[side]
     more = float(score[best] - np.delete(score, best).max())
@@ -305,6 +313,8 @@ class Sides:
     elif best != was and score[best] - score[was] > OTHER:
       self.told[side] = best
     self.sure[side] = self.told[side] == best and more > (SURE if not self.sure[side] else OTHER)
+    if close > SEEN and yellow > .5 and self.told[side]:      # beyond a yellow one are mostly those who come towards us
+      self.sure[side] = False
 
   def line(self, place):
     """what the line is, as far as that is clear. place: 0 and 1 are ours, less is farther to the left"""
