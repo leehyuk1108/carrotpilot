@@ -180,11 +180,11 @@ def main():
         stopping_radar_state = lost_lead_hold.update(
           stopping_radar_state,
           allowed=(
-            sm['controlsState'].longControlState != car.CarControl.Actuators.LongControlState.off
-            and not sm['selfdriveState'].experimentalMode
+            not sm['selfdriveState'].experimentalMode
             and getattr(carrot, 'mode', 'acc') == 'acc'
             and not sm['carState'].gasPressed
           ),
+          engaged=sm['controlsState'].longControlState != car.CarControl.Actuators.LongControlState.off,
           valid=all(sm.valid[s] and sm.alive[s] for s in ('radarState', 'carState')),
           v_ego=sm['carState'].vEgo,
           model_lead=(sm['modelV2'].leadsV3[0] if sm.valid['modelV2'] and sm.alive['modelV2'] and len(sm['modelV2'].leadsV3) else None),

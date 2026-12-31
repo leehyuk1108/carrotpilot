@@ -253,8 +253,10 @@ class AlertRenderer(Widget):
       icon_margin_x = 2
       icon_margin_y = 5
 
-    elif event_name in ('autoLaneChange', 'autoLaneChangeWaiting'):   # no lever: the side is in the message
+    elif event_name in ('autoLaneChange', 'autoLaneChangeWaiting', 'modelLaneChange'):   # no lever: the side is in the message
       icon_side = self._auto_side()
+      if event_name == 'modelLaneChange':   # its field may be over before the message is
+        icon_side = IconSide.left if alert.text2.startswith("왼쪽") else IconSide.right
       waits = event_name == 'autoLaneChangeWaiting'
       if icon_side == IconSide.left:
         txt_icon = self._txt_blind_spot_left if waits else self._txt_turn_signal_left
@@ -396,7 +398,7 @@ class AlertRenderer(Widget):
     elif event_name == 'clampSteerActive':
       bg_height = small_alert_height
     elif event_name in ('laneChangeBlocked', 'laneChangeFastCar', 'laneChangeBsmAbort', 'autoLaneChange', 'autoLaneChangeWaiting',
-                        'autoLaneChangePosts'):
+                        'autoLaneChangePosts', 'modelLaneChange'):
       bg_height = medium_alert_height
     else:
       bg_height = int(self._rect.height)

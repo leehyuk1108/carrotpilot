@@ -10,19 +10,20 @@ import sys
 import threading
 import time
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from unittest.mock import Mock  # noqa: TID251 -- mocks only; tests use pytest
 
 import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 from openpilot.common.constants import CV
-from openpilot.selfdrive.carrot.atc_highway import TYPES as HIGHWAY_TYPES, HighwayAtc
+from openpilot.selfdrive.carrot.atc_highway import HighwayAtc
 from openpilot.selfdrive.carrot.carrot_navi_control import parse_carrot_navi_control
 from openpilot.selfdrive.carrot.pass_conditions import ROAD_MAX_NS
 from openpilot.selfdrive.carrot.gps_sources import GPSSources
 from openpilot.selfdrive.carrot.deceleration_source import deceleration_candidates, e2e_speed_camera_cap
 from openpilot.selfdrive.carrot.lane_index import LaneIndexEstimator, fill_lane_estimate
+from openpilot.selfdrive.car.stock_lane_markings import stock_lane_codes, stock_lane_sample_fresh
 from openpilot.selfdrive.carrot.road_view import road_edges, road_view
 from openpilot.selfdrive.navigation.provenance import RoutePublication
 from openpilot.selfdrive.navdy.navigation import FeedbackTracker, NavigationReader
@@ -70,7 +71,8 @@ def services(tmp_path):
            "GPSSources": GPSSources, "RoutePublication": RoutePublication,
            "parse_carrot_navi_control": parse_carrot_navi_control, "ROAD_MAX_NS": ROAD_MAX_NS,
            "LaneIndexEstimator": LaneIndexEstimator, "fill_lane_estimate": fill_lane_estimate,
-           "HighwayAtc": HighwayAtc, "HIGHWAY_TYPES": HIGHWAY_TYPES, "road_view": road_view, "road_edges": road_edges,
+           "HighwayAtc": HighwayAtc,
+           "stock_lane_codes": stock_lane_codes, "stock_lane_sample_fresh": stock_lane_sample_fresh, "road_view": road_view, "road_edges": road_edges,
            "deceleration_candidates": deceleration_candidates, "e2e_speed_camera_cap": e2e_speed_camera_cap, "os": os,
            "read_navigation_pair": lambda params: (params.get_int("CarrotNaviSource"),
                                                    params.get_int("NavdyConnectionMode"))}
@@ -338,3 +340,24 @@ def test_carrot_serv_reads_its_input_and_mode_together_from_the_files():
   init = source[source.index("class CarrotServ"):source.index("self.navdy_navigation = NavigationReader()")]
   assert "read_navigation_pair(self.params)" in init
   assert 'get_int("CarrotNaviSource")' not in init and 'get_int("NavdyConnectionMode")' not in init
+
+
+def test_naver_bearing_right_is_an_exit_for_the_motorway(services, monkeypatch):
+  """TMAP code 18 has no xTurnInfo. On 2026-12-31 20:05 it was the exit of the route."""
+  service, asked, now = services[0](), [], [100.]
+  monkeypatch.setattr(time, "monotonic", lambda: now[0])
+  service.highway_atc = SimpleNamespace(update=lambda *args: asked.append(args[3:5]), type="highway right any line", reset=lambda: None)
+  model = SimpleNamespace(meta=SimpleNamespace(laneChangeState="off", laneChangeDirection="none"), timestampEof=1)
+  sm = type("SM", (), {"seen": {"roadMarks": False, "carControl": False}, "__getitem__": lambda self, name: model})()
+  car = SimpleNamespace(canValid=False)
+  service.xTurnInfo, service.xDistToTurn, service.nTBTTurnType, service.nTBTDist = -1, -400, 18, 900
+  assert service._highway_atc_type(sm, car, 20.) == "highway right any line"
+  now[0] += .5
+  service._highway_atc_type(sm, car, 20.)
+  service.nTBTDist = 880
+  service._highway_atc_type(sm, car, 20.)
+  service.nTBTTurnType = 11
+  service._highway_atc_type(sm, car, 20.)
+  service.xTurnInfo, service.xDistToTurn, service.nTBTTurnType = 3, 700, 18
+  service._highway_atc_type(sm, car, 20.)
+  assert asked == [(4, 900.), (4, 890.), (4, 880.), (-1, -400), (3, 700)]

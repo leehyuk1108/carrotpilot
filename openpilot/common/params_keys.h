@@ -216,6 +216,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"ClusterHudVehicleBrightnessScale", {PERSISTENT, INT, "100"}},
     {"ClusterHudAutoBrightnessMin", {PERSISTENT, INT, "1"}},
     {"ClusterHudAutoBrightnessMax", {PERSISTENT, INT, "100"}},
+    {"ClusterHudBrightnessScale", {PERSISTENT, INT, "100"}},
     {"ClusterHudOrientation", {PERSISTENT, INT, "0"}},
     {"ClusterHudMirror", {PERSISTENT, INT, "0"}},
     {"ClusterHudEncoder", {PERSISTENT, INT, "0"}},
@@ -478,6 +479,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"MaxTimeOffroadMin", {PERSISTENT, INT, "60"}},
     {"LowVoltageShutdown", {PERSISTENT, FLOAT, "11.0"}},
     {"JetsonSleep", {PERSISTENT, INT, "0"}},  // 분, 0 = 안 재움 (common/jetson_nap.py)
+    {"JetsonFan", {PERSISTENT, INT, "100"}},  // %, 100 = 젯슨 기본 (modeld/jetlink/fan.py)
     {"TeslaWakeOnCAN", {PERSISTENT, BOOL, "1"}},
 
     {"DisableDM", {PERSISTENT, INT, "0"}},  // retired; read only for one-time streaming migration

@@ -117,6 +117,61 @@ class TestDesireHelperHighway:
     assert set(self.run(5)[20:]) == {LCS.off}
     assert self.helper.blinker_hold_direction == LCD.none and self.helper.auto_change == LCD.none
 
+  # --- within 1 km of the exit or fork a white solid line is no obstacle ---
+
+  @pytest.mark.parametrize("side", ["left", "right"])
+  def test_over_a_solid_line_near_the_exit(self, side):
+    i = 0 if side == "left" else 1
+    self.road = RoadView(lines=(1, -1))
+    self.ask(side)
+    assert LCS.laneChangeStarting not in self.run(6)                      # farther than that: as ever
+    self.ask(f"{side} any line")
+    assert self.until(LCS.laneChangeStarting) is not None
+    assert self.helper.lane_change_direction == (LCD.left, LCD.right)[i]
+
+  @pytest.mark.parametrize("road, edges", [
+    (RoadView(lines=(0, 1), colored=(False, True)), (None, None)),                # yellow or blue
+    (RoadView(lines=(0, 1)), (9., 4.)),                                           # no room
+    (RoadView(lines=(0, 1), posts=(False, True)), (None, None)),
+    (None, (None, None)),
+  ])
+  def test_what_still_stops_it_near_the_exit(self, road, edges):
+    self.road = road
+    self.ask("right any line")
+    assert LCS.laneChangeStarting not in self.run(8, edges=edges)
+
+  @pytest.mark.parametrize("line, double, colored, goes", [
+    (1, True, False, True), (-1, False, False, True), (0, False, False, True), (1, False, False, False), (1, True, True, False),
+  ])
+  def test_merging_goes_over_a_double_line_but_not_over_a_single_solid_one(self, line, double, colored, goes):
+    self.road = RoadView(lines=(line, 1), double=(double, False), colored=(colored, False))
+    self.ask("left merging")
+    assert (self.until(LCS.laneChangeStarting) is not None) == goes
+
+  @pytest.mark.parametrize("then", [RoadView(lines=(1, 1)), RoadView(lines=(-1, 1), opens=(True, False))])   # the second begins ahead
+  def test_merging_stops_with_the_first_look_that_shows_a_single_solid_line(self, then):
+    self.road = RoadView(lines=(1, 1), double=(True, False))
+    self.ask("left merging")
+    assert LCS.laneChangeStarting not in self.run(1.5)
+    self.road = then
+    assert LCS.laneChangeStarting not in self.run(6)
+
+  def test_a_car_beside_us_still_stops_it_near_the_exit(self):
+    self.road = RoadView(lines=(0, 1))
+    self.helper.right.bsd_detected_now = True
+    self.ask("right any line")
+    assert LCS.laneChangeStarting not in self.run(8)
+
+  def test_the_solid_line_counts_again_once_the_route_is_silent(self):
+    self.road = RoadView(lines=(0, 1))
+    self.ask("right any line")
+    self.run(1)
+    self.fresh = False
+    assert LCS.laneChangeStarting not in self.run(6)
+    self.fresh = True
+    self.ask("right")
+    assert LCS.laneChangeStarting not in self.run(6)
+
   # --- somebody is there ---
 
   @pytest.mark.parametrize("by", ["bsm", "radar"])
@@ -367,3 +422,34 @@ def test_two_changes_with_the_real_lamp_control(tmp_path):
     assert 1.75 < d.log[end][3] < 2.4            # it goes off just past the line, as after the lever (LaneChangeHold)
   assert d.rig.sent.count(TURN_ON["right"]) >= 2 and TURN_ON["left"] not in d.rig.sent
   assert not d.rig.turn_held and d.log[-1][2] is None
+
+
+@pytest.mark.parametrize("own", ["left", "right"])
+@pytest.mark.parametrize("asked", ["left", "right"])
+def test_the_lamp_of_the_models_own_move_holds_no_change_up(tmp_path, own, asked):
+  """The real lamp control flashes for a move the model makes by itself (ModelLaneMove): the same change as without it."""
+  def drive(folder, side):
+    folder.mkdir()
+    d = Motorway(folder)
+    d.md.meta.modelLaneChange = side
+    d.run(2)
+    assert d.rig.ctl.turn_side == (side if side != "none" else None) and d.log[-1][2] is None
+    d.ask(asked)
+    asked_at = d.t
+    assert d.until(LCS.laneChangeStarting) is not None
+    assert d.log[-1][2] == asked        # asked for by now: that side flashes, answered
+    return d.t - asked_at
+
+  assert drive(tmp_path / "own", own) == pytest.approx(drive(tmp_path / "none", "none"), abs=1.0)
+
+
+@pytest.mark.parametrize("own", ["left", "right"])
+@pytest.mark.parametrize("asked", ["left", "right"])
+def test_nor_the_button_on_the_web_page(tmp_path, own, asked):
+  d = Motorway(tmp_path)
+  d.helper.web_lane.status = lambda now: read_turn_status(now, d.rig.ctl.status_path)
+  d.md.meta.modelLaneChange = own
+  d.run(2)
+  d.update(web="laneLeft" if asked == "left" else "laneRight")
+  assert d.until(LCS.preLaneChange, limit_s=1.0) is not None     # taken: the dongle's answer for that side is in
+  assert d.helper.web_lane.confirmed and d.log[-1][2] == asked

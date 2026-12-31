@@ -433,6 +433,49 @@ def test_a_page_that_says_what_it_has_got_is_sent_no_more_than_gets_there():
   assert max(asyncio.run(run(True))) < 1.2 and page.squeezed > 5
 
 
+def test_a_page_over_remote_access_has_its_own_queue_and_is_always_sent_the_big_ones_small():
+  class Page(_WS):
+    squeezed = 0
+    async def send_bytes(self, data, compress=None):
+      self.squeezed += compress == 15
+      await super().send_bytes(data)
+
+  async def run(remote, says):
+    hub, page = VizHub(_Messaging(lambda name: bytes(3000 if name == 'modelV2' else 300), []), log), Page()
+    await hub.register(page, 'viz', 15, remote)
+    assert bool(hub.outboxes) == remote
+    for _ in range(12):                                      # it gets there at once: nothing is slow
+      await asyncio.sleep(.03)
+      if says:
+        hub.heard(page, f'got {len(page.sent)}')
+    hub.unregister(page)
+    await asyncio.wait_for(hub.task, 1.0)
+    assert not set(_names(page)) & viz_can.OPT_IN_SERVICES
+    return page.squeezed, _names(page).count('modelV2')
+  for says in (True, False):
+    squeezed, models = asyncio.run(run(True, says))
+    assert squeezed == models >= 3
+  assert asyncio.run(run(False, False))[0] == 0
+
+
+def test_a_page_over_remote_access_is_sent_no_more_than_there_is_room_for_before_its_first_word():
+  """Its first word takes a round trip: what goes out until then would come there one old picture after the other."""
+  async def run(remote):
+    hub, page = VizHub(_Messaging(lambda name: bytes(8800 if name == 'modelV2' else 500), []), log), _WS()
+    await hub.register(page, 'viz+navi', 0, remote)
+    await asyncio.sleep(1.2)
+    before = sum(map(len, page.sent))
+    hub.heard(page, f'got {len(page.sent)}')
+    await asyncio.sleep(.1)
+    after = sum(map(len, page.sent))
+    hub.unregister(page)
+    await asyncio.wait_for(hub.task, 1.0)
+    return before, after
+  before, after = asyncio.run(run(True))
+  assert 8800 < before <= viz_can.ROOM_FIRST < after
+  assert asyncio.run(run(False))[0] > 2 * viz_can.ROOM_FIRST         # an older page at home, which says nothing: as before
+
+
 def test_nothing_else_from_a_page_counts():
   hub, page = VizHub(_Messaging(lambda name: None, []), log), _WS()
 

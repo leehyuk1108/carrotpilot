@@ -31,7 +31,7 @@ from openpilot.selfdrive.controls.lib.desire_lib.constants import (
   BLINKER_NONE, BLINKER_LEFT, BLINKER_RIGHT,
   DESIRES, TURN_DESIRES
 )
-from openpilot.selfdrive.controls.lib.desire_lib.highway_lane import SIDES as HIGHWAY_SIDES, HighwayLane
+from openpilot.selfdrive.controls.lib.desire_lib.highway_lane import ANY_LINE as HIGHWAY_ANY_LINE, MERGING as HIGHWAY_MERGING, SIDES as HIGHWAY_SIDES, HighwayLane
 from openpilot.selfdrive.controls.lib.desire_lib.side_state import SideState
 from openpilot.selfdrive.controls.lib.desire_lib.maneuver_classifier import classify_maneuver_type
 from openpilot.selfdrive.controls.lib.desire_lib.lever import (
@@ -231,6 +231,8 @@ class DesireHelper:
     self.bsm_abort_blocks = {BLINKER_LEFT: None, BLINKER_RIGHT: None}
 
     self.highway_line_ok = False      # the line on the side of the route's request may be crossed now
+    self.highway_merging = False           # to the left, over a double line or one that is not known
+    self.highway_any_line = BLINKER_NONE   # the side where any white line may be, seen well or not: within 1 km of the exit or fork
     self.posts_at = {BLINKER_LEFT: -1e9, BLINKER_RIGHT: -1e9}   # frame posts were last seen in the way there (AutoTurnControl 4)
     self.posts_frames = 0
     self.abort_from_centre = False    # the change began far enough from its line to be turned back in time
@@ -511,7 +513,14 @@ class DesireHelper:
     edge = road_edges(carstate)[0 if side == BLINKER_LEFT else 1]
     if edge is not None and edge < NO_LANE_M:
       return 1
-    return view.lines[0 if side == BLINKER_LEFT else 1] if view is not None else -1
+    if view is None:
+      return -1
+    i = 0 if side == BLINKER_LEFT else 1
+    if not view.colored[i] and (side == self.highway_any_line or
+                                side == BLINKER_LEFT and self.highway_merging and not view.opens[i] and
+                                (view.lines[i] != 1 or view.double[i])):
+      return 0
+    return view.lines[i]
 
   def _ahead_line(self, view, carstate, stock_sample_fresh):
     """0 (dashed) when AutoTurnControlRightLaneChange may cross the line on the right: as the Jetson sees it, and where that sees none by
@@ -1504,6 +1513,14 @@ class DesireHelper:
   # ─────────────────────────────────────────────
   # main update
   # ─────────────────────────────────────────────
+  def nobody_asks(self, atc_type: str) -> bool:
+    """No lane change and no turn is asked for, waits, goes on or was just turned back (ModelLaneMove)"""
+    none = LaneChangeDirection.none
+    return self.lane_change_state == LaneChangeState.off and self.turn_direction == TurnDirection.none and \
+      self.desire == log.Desire.none and none == self.blinker_hold_direction == self.auto_change == self.bsm_abort_alert and \
+      self.auto_turn_signal == none and self._overtake_state == "idle" and self._return_state == "idle" and \
+      self._atc_side(atc_type) == BLINKER_NONE
+
   def update(self, carstate, modeldata, lateral_active, lane_change_prob, carrotMan, radarState, *, stock_sample_fresh=False,
              carrot_fresh=False, radar_fresh=False, road_view=None, long_active=True):
     """carrot_fresh: carrotMan is alive (a route request must not outlive it); radar_fresh: so is radarState;
@@ -1526,6 +1543,8 @@ class DesireHelper:
     overtake_completed = False
 
     # per-side compute (좌/우 모두)
+    self.highway_any_line = HIGHWAY_ANY_LINE.get(carrotMan.atcType, BLINKER_NONE) if carrot_fresh else BLINKER_NONE
+    self.highway_merging = carrot_fresh and carrotMan.atcType == HIGHWAY_MERGING
     stock_codes = stock_lane_codes(carstate) if self.laneLineCheck >= 1 else None
     if stock_codes is not None and (not stock_sample_fresh or not carstate.canValid or getattr(carstate, "canTimeout", False)):
       stock_codes = UNKNOWN_LANES

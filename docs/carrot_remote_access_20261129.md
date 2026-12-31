@@ -52,10 +52,16 @@ no device, no real tunnel yet. Off by default on every device.
   a second, including files aiohttp sends after the handler returned (their prepare() is watched). Login bodies are
   read whole however they are split.
 - With a session (owner's choice, 2026-12-26; before that a list of allowed routes, refused settings and trimmed
-  answers): the page does what the local page does. Only `REMOTE_BLOCKED` is refused: the drive tab's live views, that is
-  Carrot Vision (`POST /stream`, `/ws/camera/*`; WebRTC media does not pass the tunnel), the 3D view and the pretty mode
-  (`/ws/viz`, `/ws/viz_can`) and the raw streams that only these read (`/ws/raw/*`, `/ws/raw_multiplex`). A new route is
-  therefore open remotely unless it is added there.
+  answers): the page does what the local page does. Only `REMOTE_BLOCKED` is refused: Carrot Vision (`POST /stream`,
+  `/ws/camera/*`; WebRTC media does not pass the tunnel) and the raw streams (`/ws/raw/*`, `/ws/raw_multiplex`,
+  `/ws/viz_can`). A new route is therefore open remotely unless it is added there.
+- The 3D view, the pretty mode and HLV mode are open since 2026-12-31 (owner's choice). They read `/ws/viz` alone. A remote
+  page has a queue of its own there also without `?navi=1`, so a slow one never holds up the phone app, and it gets the big
+  messages compressed all the time, since they go over the comma's LTE. A recorded Traverse minute
+  played through the real gate and page took about 80 KB/s (300 MB an hour); over a 28 and a 15 KB/s link no more than
+  11 KB waited. No more is on its way than there is room for, also before the page's first word. The page does not open
+  the navigation map's stream: there is one, and it would be taken from the screen in the car. A page that cannot connect tries again at 2, 4, 8
+  and then every 15 s, and does not turn to the raw streams.
 - Every device is a subdomain of one site, so a SameSite=Strict cookie also goes along with requests from another device's
   page. All requests but GET/HEAD and all WebSockets therefore need the exact Origin, and a GET whose `Sec-Fetch-Site` is
   same-site or cross-site is refused unless it is a navigation.

@@ -1,7 +1,7 @@
 // Traverse Live connection, ported from the phone app (~/Documents/traverse-viz-app/web/src/net.js, 2026-11-05).
 // In the carrot web the page is served by the comma itself, so the socket goes to the same origin:
 //   /ws/viz                      services at the app's cadence + CAN batches ("vizCan") on one socket (default)
-//   /ws/raw_multiplex + /ws/viz_can   older comma builds without /ws/viz
+//   /ws/raw_multiplex + /ws/viz_can   older comma builds without /ws/viz (not over remote access, which has /ws/viz alone)
 // Payloads are decoded with the carrot web's own raw capnp decoder (globalThis.CarrotRawCapnp).
 export const RAW_SERVICES = ['carState', 'selfdriveState', 'carControl', 'modelV2', 'radarState', 'carrotMan'];
 // Asked for only by views that draw the route (options.navi, the pretty mode): carrotNavi carries the whole route
@@ -51,12 +51,12 @@ export class TraverseLiveLink {
     this.h = handlers; this.base = options.base || sameOriginSocketBase(); this.sockets = []; this.running = false;
     this.stat = { viz: 'idle' }; this.bytes = 0; this.legacy = false;
     this.decoder = options.decoder || (() => globalThis.CarrotRawCapnp);
-    this.navi = !!options.navi;
+    this.navi = !!options.navi; this.remote = !!options.remote; this.wait = 1000;
     this.WebSocketCtor = options.WebSocket || globalThis.WebSocket;
     this.timers = new Set();
   }
   start() {
-    this.stop(); this.running = true; this.legacy = false; this.stat = { viz: 'idle' }; this.open('viz');
+    this.stop(); this.running = true; this.legacy = false; this.wait = 1000; this.stat = { viz: 'idle' }; this.open('viz');
   }
   stop() {
     this.running = false;
@@ -100,10 +100,12 @@ export class TraverseLiveLink {
       this.stat[kind] = 'closed'; this.h.status?.(this.stat);
       this.sockets = this.sockets.filter((s) => s !== ws);
       if (!this.running) return;
-      if (kind === 'viz' && !opened && !this.legacy) {        // endpoint missing on this comma build
+      if (kind === 'viz' && !opened && !this.legacy && !this.remote) {        // endpoint missing on this comma build
         this.legacy = true; delete this.stat.viz; this.open('raw'); this.open('can'); return;
       }
-      const timer = setTimeout(() => { this.timers.delete(timer); this.open(kind); }, 1000);
+      // over the tunnel every try costs, and where the login has ended none will do
+      this.wait = this.remote && !opened ? Math.min(this.wait * 2, 15000) : 1000;
+      const timer = setTimeout(() => { this.timers.delete(timer); this.open(kind); }, this.wait);
       this.timers.add(timer);
     };
     ws.onerror = () => { try { ws.close(); } catch (_) { /* ignore */ } };

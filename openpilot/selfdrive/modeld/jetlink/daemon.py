@@ -24,6 +24,7 @@ from openpilot.selfdrive.modeld.jetlink.mobile import initialize_management, act
 from openpilot.selfdrive.modeld.jetlink.contracts import model_name
 from openpilot.selfdrive.modeld.jetlink.host import HostLink, host_link
 from openpilot.selfdrive.modeld.jetlink.inputs import finite
+from openpilot.selfdrive.modeld.jetlink.fan import Fan
 from openpilot.selfdrive.modeld.jetlink.nap import Nap, come_back
 from openpilot.selfdrive.modeld.jetlink.selection import ModelChanged, check_loaded
 from openpilot.selfdrive.modeld.jetlink.startup import (CAPABILITY as BOOT_UPDATE_CAPABILITY, CONNECTION_GRACE,
@@ -536,6 +537,9 @@ def main():
   quiet_since = None  # Since when a host on the cable could have answered and did not. Not the same as the grace above: this one starts again.
   if TRANSPORT_MODE == 'auto':
     NAP = Nap(state=lambda: STATE, attached=_role_attached).start()
+    Fan(state=lambda: STATE, attached=_role_attached, asleep=lambda: NAP.asleep).start()
+  elif TRANSPORT_MODE == 'host':
+    Fan(state=lambda: STATE, attached=lambda: host_link.find() is not None).start()
   try:
     while True:
       update_affinity()

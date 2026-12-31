@@ -65,6 +65,7 @@ AlertLevel = log.DriverMonitoringState.AlertLevel
 MonitoringPolicy = log.DriverMonitoringState.MonitoringPolicy
 
 IGNORED_SAFETY_MODES = (SafetyModel.silent, SafetyModel.noOutput)
+MODEL_LANE_CHANGE_ALERT_S = 4.0   # "about to": the lamp may flash for longer
 
 
 class SelfdriveD:
@@ -184,6 +185,7 @@ class SelfdriveD:
     self.atc_turn_start = 0
     self.atc_turn_direction = log.LaneChangeDirection.none
     self.auto_lane_change_last = "none"
+    self.model_lane_change = ("none", 0.0)   # modelV2.meta.modelLaneChange, and since when
     self.always_lateral_on: bool | None = None  # last carState Always Lateral seen (None: none yet this run)
     self.stop_depart = StopDepartNotice()
     self.low_speed_lane = LowSpeedLaneAlert()
@@ -513,6 +515,11 @@ class SelfdriveD:
           cloudlog.event("brakeNoResponse", brake=brake, aEgo=float(CS.aEgo), vEgo=float(CS.vEgo), error=True)
 
     # Handle lane change
+    own = str(self.sm['modelV2'].meta.modelLaneChange) if self.sm.alive['modelV2'] else "none"   # the model goes over on its own
+    if own != self.model_lane_change[0]:
+      self.model_lane_change = (own, time.monotonic())
+    if own != "none" and time.monotonic() - self.model_lane_change[1] < MODEL_LANE_CHANGE_ALERT_S:
+      self.events.add(EventName.modelLaneChange)
     auto_lane_change = str(self.sm['modelV2'].meta.autoLaneChange)
     if auto_lane_change not in ("none", self.auto_lane_change_last):
       self.events.add(EventName.audioLaneChange)

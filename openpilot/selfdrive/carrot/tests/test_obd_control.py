@@ -4,6 +4,7 @@ import signal
 import socket
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
@@ -682,6 +683,207 @@ def test_hold_rule_follows_the_lane_change_and_the_lever():
   assert h.update(model("none", hold="right"), car()) == "right"     # lever-requested change waiting / queued
   assert h.update(model("laneChangeLeft", hold="right"), car()) == "right"
   assert h.update(None, car()) is None and h.update(model("laneChangeLeft"), None) is None   # stale input
+
+
+def own_move(side, **kw):
+  m = model(**kw)
+  m.meta.modelLaneChange = side
+  return m
+
+
+def test_hold_rule_lights_the_side_the_model_goes_over_to_on_its_own():
+  h = oc.LaneChangeHold()
+  assert h.update(own_move("left"), car()) == "left" and h.update(own_move("right"), car()) == "right"
+  assert h.update(own_move("none"), car()) is None
+  assert h.update(own_move("left"), car(left=True)) is None and h.waiting == "left"   # the lever's own flashes, then ours
+  assert h.update(own_move("left"), car(right=True)) is None and h.waiting is None
+  assert h.update(own_move("left"), car(hazard=True)) is None
+  assert h.update(own_move("left"), car(lamps=False)) is None
+  assert h.update(own_move("left", hold="right"), car()) == "right"           # what was asked for goes first
+  assert h.update(own_move("left", desire="laneChangeRight"), car()) == "right"
+
+
+def test_the_models_own_move_goes_before_the_rest_of_a_change_that_is_over():
+  h, t = oc.LaneChangeHold(), 10.0
+  for y in (1.7, 1.4, 1.1):
+    t += 0.05
+    assert h.update(model("laneChangeLeft", lines=(y, 3.5 - y)), car(), t) == "left"
+  still = model(lines=(1.0, 2.5))
+  assert h.update(still, car(), t + 0.05) == "left" and h.drift is not None and not h.own   # the car still goes over
+  still.meta.modelLaneChange = "right"
+  assert h.update(still, car(), t + 0.10) == "right" and h.own
+  still.meta.modelLaneChange = "none"
+  assert h.update(still, car(), t + 0.15) is None                                          # and the old one is forgotten
+
+
+def test_the_status_says_whose_lamp_it_is_until_it_is_out(tmp_path):
+  from openpilot.selfdrive.controls.lib.desire_lib.web_lane import read_turn_status
+  r = turn_rig(tmp_path)
+
+  def seen():
+    raw = json.loads(Path(r.ctl.status_path).read_text())
+    return raw["turn"], raw["turn_own"], read_turn_status(raw["mono"], r.ctl.status_path)["turn"]
+  run_for(r, 1.0, own_move("none"), car())
+  assert seen() == (None, False, None)
+  run_for(r, 1.0, own_move("left"), car())
+  assert seen() == ("left", True, None)              # nobody has to wait for it
+  run_for(r, 0.1, own_move("none", hold="left"), car())
+  assert seen() == ("left", False, "left")           # somebody asked for that side by now
+  let_go(r)
+  assert seen() == (None, False, None)
+  run_for(r, 0.3, own_move("left"), car())
+  r.step(0.05, own_move("none", hold="right"), car())
+  while r.ctl.turn_side == "left":                   # its last flash lasts out its time
+    assert seen() == ("left", True, None)
+    r.step(0.05, own_move("none", hold="right"), car())
+  assert seen() == ("right", False, "right")
+
+
+@pytest.mark.parametrize("answer", ["refused", "none"])
+def test_a_side_that_would_not_go_off_is_not_shown_as_the_one_asked_for_since(tmp_path, answer):
+  r = turn_rig(tmp_path)
+  r.step(1.0)
+  run_for(r, 0.15, own_move("left"), car())
+  assert r.ctl.flash_lit and r.ctl.turn_side == "left"
+  r.answers[oc.turn_frame(0)] = answer
+  n = len(r.sent)
+  while oc.TURN_ON["right"] not in r.sent and len(r.sent) - n < oc.TURN_END_FORCE_TRIES:
+    r.step(0.05, own_move("left", hold="right"), car())
+    raw = json.loads(Path(r.ctl.status_path).read_text())
+    assert not raw["flash"] and raw["turn_ack"] is None, raw
+
+
+@pytest.mark.parametrize("asked", ["left", "right", "hazard"])
+def test_a_given_up_move_of_the_model_does_not_keep_what_is_asked_for_dark(tmp_path, asked):
+  """No frame in between with nothing to flash: the move goes on while the button or ATC comes."""
+  r = turn_rig(tmp_path, params=dict(ObdTurnButtons=True))
+  r.step(1.0)
+  run_for(r, 0.1, own_move("left"), car())
+  r.answers[oc.turn_frame(0)] = "refused"
+  for _ in range(100):
+    r.step(0.05, own_move("left"), car())
+    if r.ctl.turn_gave_up and not r.turn_held:
+      break
+  r.answers.clear()
+  n = len(r.sent)
+  run_for(r, 1.0, own_move("left"), car())
+  assert ae(r, n) == [] and r.ctl.turn_gave_up      # the move itself stays dark until it is over
+  if asked == "hazard":
+    r.params.v["ObdHazardLamp"] = True
+  run_for(r, 1.0, own_move("left", **({} if asked == "hazard" else {"hold": asked})), car())
+  assert r.ctl.turn_side == asked and r.ctl.turn_ack_side == asked and not r.ctl.turn_gave_up
+  r.params.v["ObdHazardLamp"] = False                # over: the move that gave up is still the same one
+  run_for(r, 1.0, own_move("left"), car())
+  n = len(r.sent)
+  run_for(r, 2.0, own_move("left"), car())
+  assert ae(r, n) == [] and r.ctl.turn_side is None
+  run_for(r, 0.1, own_move("none"), car())
+  run_for(r, 0.5, own_move("left"), car())           # the next one flashes
+  assert r.ctl.turn_side == r.ctl.turn_ack_side == "left"
+
+
+@pytest.mark.parametrize("asked", ["left", "right", "hazard"])
+@pytest.mark.parametrize("night", [False, True])
+@pytest.mark.parametrize("comes", ["at once", "while the hand-back is still owed", "during the move"])
+def test_a_request_that_gave_up_is_over_when_only_the_models_move_is_left(tmp_path, asked, night, comes):
+  """The web hazards go off and the model moves over in the same step; the next request comes before that move ends."""
+  r = turn_rig(tmp_path, params=dict(ObdTurnButtons=True, ObdHazardLamp=True, ObdNightMode=night))
+  for _ in range(100):
+    r.step(0.05, own_move("none"), car())
+    if r.ctl.turn_side == "hazard" and r.ctl.flash_lit:
+      break
+  r.params.v["ObdHazardLamp"] = False
+  off = oc.turn_frame((oc.NIGHT_BITS & ~oc.SIDE_BITS["left"]) if night else 0)
+  r.answers[off] = "refused"
+  if comes == "while the hand-back is still owed":
+    r.answers[oc.END_CONTROL] = "refused"
+  n = len(r.sent)
+  for _ in range(100):
+    r.step(0.05, own_move("left"), car())
+    if oc.END_CONTROL in r.sent[n:]:
+      break
+  assert not r.ctl.gave_up_own and r.ctl.turn_held == (comes == "while the hand-back is still owed")
+  if comes == "during the move":
+    r.answers.clear()
+    run_for(r, 1.0, own_move("left"), car())
+    assert r.ctl.turn_side == r.ctl.turn_ack_side == "left" and not r.ctl.turn_gave_up    # nobody's request: not the one that failed
+  if asked == "hazard":
+    r.params.v["ObdHazardLamp"] = True
+  n = len(r.sent)
+  if r.ctl.turn_held and comes != "during the move":
+    run_for(r, 0.2, own_move("left", **({} if asked == "hazard" else {"hold": asked})), car())
+    assert ae(r, n) == [] and r.ctl.turn_side is None   # nothing lights before it is handed back
+  r.answers.clear()
+  run_for(r, 3.0, own_move("left", **({} if asked == "hazard" else {"hold": asked})), car())
+  assert r.ctl.turn_side == r.ctl.turn_ack_side == asked
+
+
+def test_a_request_that_gave_up_stays_dark_while_it_lasts(tmp_path):
+  r = turn_rig(tmp_path)
+  r.step(1.0)
+  run_for(r, 0.1, own_move("left", hold="right"), car())
+  r.answers[oc.turn_frame(0)] = "refused"
+  for _ in range(100):
+    r.step(0.05, own_move("left", hold="right"), car())
+    if r.ctl.turn_gave_up:
+      break
+  r.answers.clear()
+  n = len(r.sent)
+  run_for(r, 2.0, own_move("left", hold="right"), car())
+  assert ae(r, n) == [] and r.ctl.turn_gave_up
+
+
+@pytest.mark.parametrize("then", ["none", "right"])
+def test_a_side_nobody_wants_any_more_is_not_told_on_over_a_lost_link(tmp_path, then):
+  """The cluster, the seat and the reverse hazards go by it; the dongle's status goes on being written every second."""
+  r = turn_rig(tmp_path)
+
+  def seen():
+    raw = json.loads(Path(r.ctl.status_path).read_text())
+    return raw["turn"], raw["flash"], raw["turn_own"], raw["connected"], raw["turn_held"]
+  r.step(1.0)
+  run_for(r, 0.15, own_move("left"), car())
+  assert seen() == ("left", True, True, True, True)
+  r.raise_always.add(oc.turn_frame(0))
+  r.fail_connect.add("*")
+  while r.ctl.link is not None:
+    r.step(0.05, own_move("left"), car())
+  run_for(r, 0.5, own_move("left"), car())
+  assert seen()[0] == "left" and not seen()[3]        # it still goes over: the flash comes back with the link
+  md = own_move("none") if then == "none" else own_move("none", hold="right")
+  run_for(r, 3.0, md, car())
+  assert seen() == (None, False, False, False, True)   # what may still be lit is handed back once the link is there
+  run_for(r, 1.0, own_move("left"), car())
+  assert seen() == (None, False, False, False, True) and r.ctl.turn_ack_side is None      # another move: not lit yet
+  run_for(r, 0.1, own_move("none"), car())
+  r.raise_always.clear()
+  r.fail_connect.clear()
+  run_for(r, 5.0, own_move("none"), car())
+  assert seen() == (None, False, False, True, False)
+
+
+def test_the_hazards_from_the_web_are_never_the_models(tmp_path):
+  r = turn_rig(tmp_path, params=dict(ObdTurnButtons=True))
+  r.step(1.0)
+  run_for(r, 0.5, own_move("left"), car())
+  r.params.v["ObdHazardLamp"] = True
+  run_for(r, 1.0, own_move("left"), car())
+  raw = json.loads(Path(r.ctl.status_path).read_text())
+  assert (raw["turn"], raw["turn_own"]) == ("hazard", False)
+
+
+def test_the_models_own_lane_change_flashes_from_the_first_frame_and_gives_the_lamps_back(tmp_path):
+  r = turn_rig(tmp_path)
+  run_for(r, 1.0, own_move("none"), car())
+  assert r.ctl.turn_side is None
+  run_for(r, 0.1, own_move("left"), car())
+  assert r.ctl.turn_side == "left"
+  run_for(r, 3.0, own_move("left"), car())
+  assert r.ctl.turn_side == "left"
+  let_go(r)
+  off = turn_rig(tmp_path / "off", params=dict(ObdTurnSignalHold=False))
+  run_for(off, 1.0, own_move("left"), car())
+  assert off.ctl.turn_side is None
 
 
 def test_hold_rule_lets_go_once_the_car_is_in_the_new_lane():

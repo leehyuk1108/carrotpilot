@@ -537,6 +537,8 @@ def test_external_hud_brightness_and_orientation_use_catalog_controls(settings, 
   assert (brightness["min"], brightness["max"], brightness["default"]) == (0, 100, 0)
   assert (brightness["auto_value"], brightness["unit"], brightness["display_unit"]) == (0, 5, "percent")
   assert "live_update" not in brightness
+  scale = by_name["ClusterHudCameraBrightnessScale"]
+  assert (scale["min"], scale["max"], scale["default"], scale["unit"], scale["display_unit"]) == (10, 200, 100, 1, "percent")
 
   orientation = by_name["ClusterHudOrientation"]
   assert (orientation["min"], orientation["max"], orientation["default"]) == (0, 3, 0)
@@ -615,6 +617,7 @@ def test_external_hud_brightness_and_orientation_use_catalog_controls(settings, 
     assert f'{{"{name}", {{PERSISTENT, INT, "{default}"}}}}' in params_keys
     if item is not source:
       assert item["display_unit"] == "percent"
+  assert '{"ClusterHudBrightnessScale", {PERSISTENT, INT, "100"}}' in params_keys
   assert '{"ClusterHudOrientation", {PERSISTENT, INT, "0"}}' in params_keys
   assert '{"ClusterHudPanelLayout", {PERSISTENT, INT, "0"}}' in params_keys
   assert '{"ClusterHudDisplayMode", {PERSISTENT, INT, "1"}}' in params_keys
@@ -772,6 +775,15 @@ def test_the_jetson_sleeps_only_when_it_is_told_to(params):
   item = next(p for p in params if p["name"] == "JetsonSleep")
   assert (item["min"], item["max"], item["default"], item["off_value"], item["display_unit"]) == (0, 120, 0, 0, "timeMin")
   assert '{"JetsonSleep", {PERSISTENT, INT, "0"}}' in PARAMS_KEYS_PATH.read_text(encoding="utf-8")
+
+
+def test_the_jetson_s_fan_matches_the_code_that_uses_it(params):
+  item = next(p for p in params if p["name"] == "JetsonFan")
+  assert (item["min"], item["max"], item["default"], item["unit"], item["display_unit"]) == (30, 300, 100, 10, "percent")
+  root = PARAMS_KEYS_PATH.parents[2]
+  assert '{"JetsonFan", {PERSISTENT, INT, "100"}}' in PARAMS_KEYS_PATH.read_text(encoding="utf-8")
+  assert "'JetsonFan', 100, 30, 300" in (root / "openpilot/selfdrive/modeld/jetlink/fan.py").read_text(encoding="utf-8")
+  assert "LOW, HIGH = 30, 300 " in (root / "tools/jetlink/jetson_v3/fan.py").read_text(encoding="utf-8")
 
 
 def test_control_overrides_land_on_parameters_that_need_them(params):

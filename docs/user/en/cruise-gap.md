@@ -292,6 +292,15 @@ Lowering it delays stop recognition and may release stop state sooner on departu
 
 **The Traverse keeps the brake when the car right ahead drops out of the radar for a moment (user request 2026-12-26).** Standing, or slower than 7 km/h, a car within 9 m that disappeared from the radar counted as a clear road, and the car wanted to start (2026-12-26 18:55, in a queue on a curve). Now it counts as still there until the camera has seen the road clear for 0.5 s or has seen the car leave, for 5 s at most. What the comma's screen and alerts show of the car ahead is unchanged. Not checked on the road.
 
+**The Traverse does not start by itself when the radar loses a standing car ahead (user request 2026-12-31).** Behind a motorcycle at a red light the radar lost it, 5 m ahead, after 1.5 s. The camera still saw it, but 8-9 m ahead, so the car thought there was room and let go of the brake (2026-12-31 13:36). Now, as long as the camera does not see the vehicle ahead move, the last distance that the radar measured counts and the car stays. It ends like this:
+
+- **The vehicle ahead leaves:** once the camera has seen it move for 0.5 s. When it only moves up a little and stops again, the remembered place moves on by as much.
+- **It is gone:** once the camera has seen an empty road for 0.5 s. When the camera is not sure, after 5 s at most.
+- **You press the gas:** at once.
+- **You brake and engage again:** it is remembered unless the car has moved more than 2 m meanwhile.
+
+When the camera sees a car more than 5 m further away than the radar did, it is taken for another car, as before. Checked by recomputing recent drives, not on the road yet.
+
 **GM engine cars let go of the brake first and accelerate once the car ahead really leaves (user request 2026-12-25, faster since 26 December).** A start used to release the brake and accelerate at the same time, so in a jam every small move of the car ahead meant accelerating and stopping again. On 25 December it was made to wait until the car rolled, and then started far too long after the car ahead had gone. A start now goes like this:
 
 - Only the brake is released first. The Traverse's wheels turn about 1 s later, and it reaches 2.7 km/h at 3 s and 5.2 km/h at 8 s on its own (2026-12-25 log).

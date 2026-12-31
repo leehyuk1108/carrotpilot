@@ -9,7 +9,7 @@ import pytest
 CLUSTER = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(CLUSTER))
 import cluster_renderer as renderer_module
-from cluster_config import cluster_theme_brightness_percent
+from cluster_config import cluster_theme_brightness_percent, normalize_cluster_brightness_scale
 from cluster_live import OpenpilotLiveSource, standby_state
 from cluster_models import PhoneMediaInfo
 from cluster_renderer import ClusterUiRenderer
@@ -93,6 +93,24 @@ def test_ambient_section_failure_does_not_skip_subsequent_sections(monkeypatch):
     renderer._draw_ambient_step('bsm_edges', lambda: events.append('bsm_edges'))
     assert events == ['ambient section failed: phone_media', 'bsm_edges']
     renderer.close()
+
+
+@pytest.mark.parametrize('scale', range(10, 301, 10))
+def test_the_automatic_brightness_is_scaled(scale):
+    resolve, make = _brightness_functions()
+    for exposure in (.5, 1.5, 3., 12., 30., 50.):
+        camera = make()
+        automatic, now = _run(resolve, camera, 0, _camera(exposure), 'dark', 0., 10.)
+        shown = resolve(0, _camera(exposure), auto_enabled=True, theme_mode='dark', camera=camera, now=now, scale=scale)
+        assert 1 <= shown <= 100 and abs(shown - min(100, max(1, automatic * scale / 100))) <= .5
+        assert scale != 100 or shown == automatic
+        assert resolve(30, _camera(exposure), auto_enabled=True, camera=camera, now=now, scale=scale) == 30
+    assert resolve(0, None, auto_enabled=True, theme_mode='dark', scale=scale) == scale // 5
+
+
+@pytest.mark.parametrize('stored, scale', [(100, 100), (0, 100), (-5, 100), (5, 10), (150, 150), (999, 300), (None, 100), ('70', 70), ('x', 100)])
+def test_the_scale_that_is_set(stored, scale):
+        assert normalize_cluster_brightness_scale(stored) == scale
 
 
 def _brightness_functions():

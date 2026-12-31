@@ -69,3 +69,15 @@ def test_the_guide_colors():
   guide = lambda color, lane, alpha=1.: SimpleNamespace(color=color, lane=lane, alpha=alpha)
   assert road_view(marks(), NOW).guides == ()
   assert road_view(marks(guides=[guide('green', 0), guide('pink', 1), guide('pink', -1, .2)]), NOW).guides == (('green', 0), ('pink', 1))
+
+
+def test_a_double_line_and_a_colored_one():
+  look = lambda *lines: (lambda view: (view.double, view.colored))(road_view(marks(*lines), NOW))
+  assert look(line(0, 'solid'), line(1)) == ((False, False), (False, False))
+  for double in ('doubleSolid', 'solidDashed', 'dashedSolid'):
+    assert look(line(0, double), line(1, double)) == ((True, True), (False, False))
+    assert look(line(0, double, 'yellow'), line(1, double, 'blue')) == ((False, False), (True, True))
+  assert look(line(0, 'dashed', 'yellow'), line(1, 'solid', 'blue')) == ((False, False), (True, True))
+  assert look(line(0, 'doubleSolid', seen=False), line(1, 'doubleSolid', alpha=.1)) == ((False, False), (False, False))
+  assert look(line(1, 'doubleSolid', begin=25.)) == ((False, False), (False, False))   # a line that only begins ahead
+  assert look(line(1, 'solid', 'yellow', begin=25.)) == ((False, False), (False, True))

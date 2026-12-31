@@ -1901,7 +1901,7 @@ window.CarrotTranslations.register("zh", {
     traverse_ffsd_arrive: "目的地",
     traverse_ffsd_straight: "直行",
     traverse_ffsd_auto_view: "自动视角",
-    remote_access_drive_views: "远程访问时无法查看行车视觉、3D 视图、精致模式和 HLV 模式。请在与 comma 相同的 Wi-Fi 或 Tailscale 下打开。",
+    remote_access_no_vision: "远程访问时无法查看摄像头视频（行车视觉）。请在与 comma 相同的 Wi-Fi 或 Tailscale 下打开。",
     start_vision_hint: "点击中间按钮开始。",
     waiting_road_stream: "等待摄像头",
     waiting_server: "等待连接",

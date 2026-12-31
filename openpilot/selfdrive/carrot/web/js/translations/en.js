@@ -1966,7 +1966,7 @@ window.CarrotTranslations.register("en", {
     traverse_ffsd_arrive: "Destination",
     traverse_ffsd_straight: "Straight on",
     traverse_ffsd_auto_view: "Auto view",
-    remote_access_drive_views: "Drive vision, the 3D view, pretty mode and HLV mode are not shown over remote access. Open this page on the comma's own Wi-Fi or over Tailscale.",
+    remote_access_no_vision: "Drive vision, the camera video, is not shown over remote access. Open this page on the comma's own Wi-Fi or over Tailscale for it.",
     start_vision_hint: "Tap the center button to start.",
     waiting_road_stream: "Waiting for camera",
     waiting_server: "Waiting to connect",

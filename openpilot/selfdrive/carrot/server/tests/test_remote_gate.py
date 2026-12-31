@@ -11,7 +11,7 @@ from aiohttp.test_utils import TestClient, TestServer
 from yarl import URL
 
 from openpilot.selfdrive.carrot.server import remote_gate
-from openpilot.selfdrive.carrot.server.features import static
+from openpilot.selfdrive.carrot.server.features import static, viz_can
 from openpilot.selfdrive.carrot.server.services.remote_access import SESSION_COOKIE, LoginLimiter, RemoteStore
 
 DONGLE = "3e07889d79b48064"
@@ -135,8 +135,7 @@ def build_app(tmp_path, store):
   app.router.add_get("/ws/raw/{service}", ws_handler)
   app.router.add_get("/ws/camera/{camera}", ws_handler)
   app.router.add_get("/ws/raw_multiplex", ws_handler)
-  app.router.add_get("/ws/viz", ws_handler)
-  app.router.add_get("/ws/viz_can", ws_handler)
+  viz_can.register(app)
   app.router.add_post("/stream", ok)
   remote_gate.register(app, store=store, limiter=LoginLimiter())
   app.router.add_static("/", str(static_dir), show_index=True)
@@ -358,7 +357,7 @@ def test_a_password_that_was_not_taken_keeps_the_lock(tmp_path, monkeypatch):
   run(go())
 
 
-def test_a_session_may_use_everything_but_the_live_views(tmp_path, monkeypatch):
+def test_a_session_may_use_everything_but_the_cameras(tmp_path, monkeypatch):
   async def body():
     async with server(tmp_path, monkeypatch, remote=True) as (c, _, _):
       token, _ = await session_cookie(c)
@@ -385,12 +384,57 @@ def test_a_session_may_use_everything_but_the_live_views(tmp_path, monkeypatch):
   run(body())
 
 
-def test_the_live_views_stay_closed(tmp_path, monkeypatch):
+def test_the_drawn_views_are_open_to_a_session_alone(tmp_path, monkeypatch):
+  class Silent:                                              # the car is off
+    @staticmethod
+    def sub_sock(_name, conflate=False):
+      return None
+
+    @staticmethod
+    def drain_sock_raw(_sock):
+      return []
+
+  monkeypatch.setattr(viz_can.VizHub, "_read", staticmethod(lambda *_: None))
+  monkeypatch.setattr(viz_can.VizHub, "_log_module", lambda self: None)
+
+  async def body():
+    for remote in (True, False):
+      async with server(tmp_path, monkeypatch, remote=remote) as (c, store, app):
+        hub = app["viz_hub"] = viz_can.VizHub(Silent, object())
+        token = (await session_cookie(c))[0] if remote else None
+        for path in ("/ws/viz", "/ws/viz?navi=1"):
+          ws = await c.ws_connect(path, headers=rh({"Origin": ORIGIN}, cookie=token), compress=15)
+          hello = await ws.receive_json()
+          own = remote or "navi" in path
+          assert hello["stream"] == "viz" and hello["got"] is own
+          await asyncio.sleep(0.05)
+          assert len(hub.clients) == 1 and len(hub.outboxes) == own, "over the tunnel nobody waits for it, and it has to say what it got"
+          assert [box.slow == float("inf") for box in hub.outboxes.values()] == [remote] * own
+          if remote and "navi" in path:
+            store.set_enabled(False)                         # turned off while somebody looks: it ends
+            assert (await asyncio.wait_for(ws.receive(), 2)).type in (WSMsgType.CLOSED, WSMsgType.CLOSE, WSMsgType.CLOSING, WSMsgType.ERROR)
+            await asyncio.sleep(0.05)
+          await ws.close()
+          await asyncio.sleep(0.05)
+          assert not hub.clients and not hub.outboxes
+        if remote:
+          store.set_enabled(True)
+          token, _ = await session_cookie(c)
+          for headers, status in ((rh({"Origin": "https://evil.example.com"}, cookie=token), 403), (rh(cookie=token), 403),
+                                  (rh({"Origin": ORIGIN}), 401), (rh({"Origin": ORIGIN}, cookie="x" * 43), 401)):
+            with pytest.raises(WSServerHandshakeError) as refused:
+              await c.ws_connect("/ws/viz?navi=1", headers=headers)
+            assert refused.value.status == status
+          assert not hub.clients
+  run(body())
+
+
+def test_the_cameras_and_the_raw_streams_stay_closed(tmp_path, monkeypatch):
   async def body():
     async with server(tmp_path, monkeypatch, remote=True) as (c, _, _):
       token, _ = await session_cookie(c)
       hdr = rh({"Origin": ORIGIN}, cookie=token)
-      for path in ("/ws/raw/carState", "/ws/raw_multiplex", "/ws/camera/driver", "/ws/camera/road", "/ws/viz", "/ws/viz_can"):
+      for path in ("/ws/raw/carState", "/ws/raw_multiplex", "/ws/camera/driver", "/ws/camera/road", "/ws/viz_can"):
         with pytest.raises(WSServerHandshakeError) as refused:
           await c.ws_connect(path, headers=hdr)
         assert refused.value.status == 403, path

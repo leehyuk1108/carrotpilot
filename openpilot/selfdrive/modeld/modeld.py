@@ -28,6 +28,7 @@ from openpilot.selfdrive.car.stock_lane_markings import stock_lane_sample_fresh
 from openpilot.selfdrive.carrot.road_view import road_view
 from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper
 from openpilot.selfdrive.modeld.device_status import DeviceStatus
+from openpilot.selfdrive.controls.lib.desire_lib.model_lane_move import ModelLaneMove
 from openpilot.selfdrive.controls.lib.desire_lib.pass_nudge import PassNudge
 from openpilot.selfdrive.controls.lib.drive_helpers import get_accel_from_plan, smooth_value, get_curvature_from_plan
 from openpilot.selfdrive.controls.lib.longcontrol_bolt_acc_pedal import bolt_acc_pedal_long_actuator_delay
@@ -707,7 +708,7 @@ def main(demo=False):
   # messaging
   pm = PubMaster(["modelV2", "drivingModelData", "cameraOdometry"])
   sm = SubMaster(["deviceState", "carState", "roadCameraState", "liveCalibration", "driverMonitoringState", "carControl", "selfdriveState", "liveDelay", "carrotMan", "radarState",
-                  "onroadEvents", "roadMarks"])
+                  "onroadEvents", "roadMarks", "controlsState"])
 
   publish_state = PublishState()
   from openpilot.selfdrive.navigation.map_client import MapInput
@@ -747,6 +748,7 @@ def main(demo=False):
   DH = DesireHelper(has_rear_bsm=has_hyundai_auto_overtake_support(CP))
   DH.boundary_indicator_supported = (CP.brand == 'hyundai' and not CP.passive)
   DH.pass_nudge = PassNudge.for_car(CP, sm, params)
+  lane_move = ModelLaneMove()
   DH.right_ahead.sensors = CP.enableBsm and not CP.radarUnavailable
 
   frame = 0
@@ -1015,6 +1017,13 @@ def main(demo=False):
       modelv2_send.modelV2.meta.leverTurn = DH.lever_turn
       modelv2_send.modelV2.meta.laneChangeBsmAbort = DH.bsm_abort_alert
       modelv2_send.modelV2.meta.autoLaneChange = DH.auto_change
+      # The model may go over to the next lane on its own: the lamp and a message (ModelLaneMove). Only from fresh messages.
+      steers = model_output_valid and all(sm.valid[s] and sm.alive[s] for s in ('carState', 'carControl')) and \
+        sm['carControl'].latActive and not (sm.alive['controlsState'] and sm['controlsState'].activeLaneLine)   # the lines steer
+      route = sm['carrotMan'] if sm.seen['carrotMan'] and sm.valid['carrotMan'] and time.monotonic() - sm.recv_time['carrotMan'] < .5 else None
+      modelv2_send.modelV2.meta.modelLaneChange = lane_move.update(
+        modelv2_send.modelV2, car_state, steers, DH.nobody_asks('none' if route is None else route.atcType),
+        0 if route is None else route.xTurnInfo, 0. if route is None else route.xDistToTurn) or 'none'
       modelv2_send.modelV2.meta.autoLaneChangeWaits = DH.auto_change_waits
       modelv2_send.modelV2.meta.autoLaneChangePosts = DH.posts_ahead or DH.bsm_abort_posts and DH.bsm_abort_alert != log.LaneChangeDirection.none
       DH.update_external_indicators(

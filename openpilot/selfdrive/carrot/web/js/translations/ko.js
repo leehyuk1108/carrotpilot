@@ -1964,7 +1964,7 @@ window.CarrotTranslations.register("ko", {
     traverse_ffsd_arrive: "목적지",
     traverse_ffsd_straight: "직진",
     traverse_ffsd_auto_view: "자동 시점",
-    remote_access_drive_views: "원격 접속에서는 주행 비전·3D 뷰·이쁘니 모드·HLV 모드를 볼 수 없어요. 콤마와 같은 와이파이나 테일스케일로 열면 볼 수 있어요.",
+    remote_access_no_vision: "카메라 영상(주행 비전)은 원격 접속에서 볼 수 없어요. 콤마와 같은 와이파이나 테일스케일로 열면 볼 수 있어요.",
     start_vision_hint: "가운데 버튼을 눌러 시작하세요.",
     waiting_road_stream: "카메라 대기 중",
     waiting_server: "연결 대기 중",

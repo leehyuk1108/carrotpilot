@@ -40,7 +40,7 @@ def callback_args(soft_time=100, metric=True):
     deviceState=SimpleNamespace(memoryUsagePercent=93, cpuTempC=[76], gpuTempC=[72], memoryTempC=65,
                                freeSpacePercent=12, cpuUsagePercent=[22, 45]),
     carControl=SimpleNamespace(actuators=SimpleNamespace(accel=-2., torque=.25)),
-    modelV2=SimpleNamespace(frameDropPerc=12.3, velocity=SimpleNamespace(x=[10.]), meta=SimpleNamespace(autoLaneChange="left")),
+    modelV2=SimpleNamespace(frameDropPerc=12.3, velocity=SimpleNamespace(x=[10.]), meta=SimpleNamespace(autoLaneChange="left", modelLaneChange="left")),
     audioFeedback=SimpleNamespace(blockNum=1),
     managerState=SimpleNamespace(processes=[SimpleNamespace(name="testd", running=False, shouldBeRunning=True)]),
     alertDebug=SimpleNamespace(alertText1="Active maneuver", alertText2="Keep clear"),
@@ -65,6 +65,7 @@ def load_events(device="mici"):
     "get_short_branch": lambda: "test", "Params": lambda: {"NNFFModelName": "TEST CAR"},
     "CV": SimpleNamespace(MS_TO_KPH=3.6, MS_TO_MPH=2.236936, KPH_TO_MS=1 / 3.6), "alert_presentation": presentation,
     "signaled_fast_car": signaled_fast_car,
+    "JETSON_DISK": "jetson disk", "read_parked_state": lambda: None, "stopped_for": lambda state: None,
     "log": SimpleNamespace(LiveCalibrationData=SimpleNamespace(Status=SimpleNamespace(recalibrating=1))),
   }
   for name, members in {
@@ -224,7 +225,7 @@ class TestAlertPresentation(unittest.TestCase):
     self.assertEqual(presentation.get_override("driverDistracted2", "permanent")["titleFontPx"], 60)
 
   def test_asset_counts_and_unsupported_entries_are_not_events(self):
-    self.assertEqual(len(presentation.load_overrides()), 116)
+    self.assertEqual(len(presentation.load_overrides()), 117)
     supported = supported_configs(self.module)
     self.assertIn("EVENTS.autoLaneChangeWaiting.WARNING", supported)  # AutoTurnControl 4: two long lines, smaller
     self.assertIn("EVENTS.resumeBlocked.NO_ENTRY", supported)   # Traverse RES without a set speed in the ECM

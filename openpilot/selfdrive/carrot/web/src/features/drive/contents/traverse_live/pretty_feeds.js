@@ -65,8 +65,9 @@ export function createMusicFeed(target, { pollMs = MUSIC_POLL_MS } = {}) {
 }
 
 /** The navigation map as a drawable source: the Carrot Navi pane's own video when it is already playing (two viewers
- * would take the single stream from each other), otherwise our own stream into a hidden video. */
-export function createMapFeed(target, { host, gateMs = 3000 } = {}) {
+ * would take the single stream from each other), otherwise our own stream into a hidden video. Over remote access only
+ * the former: the stream would be taken from the screen in the car, and goes over the comma's LTE. */
+export function createMapFeed(target, { host, gateMs = 3000, remote = false } = {}) {
   const doc = target.document;
   let running = false, gateTimer = 0, own = null, ownVideo = null, generation = 0;
   const progress = new WeakMap();   // video -> [currentTime, when it last moved]
@@ -120,7 +121,7 @@ export function createMapFeed(target, { host, gateMs = 3000 } = {}) {
     if (!running) return;
     const mine = generation;
     let allowed = false;
-    if (!paneVideo()) {
+    if (!remote && !paneVideo()) {
       try {
         const r = await target.fetch('/api/carrot_navi/status', { cache: 'no-store' });
         allowed = r.ok && (await r.json())?.streamAllowed === true;

@@ -14,6 +14,7 @@ test("every web sound maps to the complete Wayon asset set", () => {
     assert.ok(Object.hasOwn(manifest.mapping, spec.file), spec.file);
   }
   assert.equal(manifest.mapping[context.soundMap[22].file], "warning_immediate.wav");
+  assert.equal(context.soundMap[14].once, true);   // its message can stay for seconds (modelLaneChange), the sound comes once
   assert.equal(manifest.mapping["engage_tizi.wav"], "engage_tizi.wav");
   assert.equal(manifest.mapping["disengage_tizi.wav"], "disengage_tizi.wav");
 });

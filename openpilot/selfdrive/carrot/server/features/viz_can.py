@@ -29,7 +29,8 @@ the newest of each service: however slow it is, the phone does not wait for it. 
 The kernel alone holds up to 4 MB for a slow connection, half a minute of all this, and what is in there goes out in order: the page fell
 behind more and more (measured on the comma: 6 s after 23 s at 100 KB/s, 13 s at 60). So the page says how many messages it has got
 ("got 123"), and only so much is on its way to it as gets there without waiting; what is newest goes next. For one that has to wait the
-big messages are compressed: half as much to send, for 2 % of one core, and only then.
+big messages are compressed: half as much to send, for 2 % of one core, and only then. A page opened through remote access has such a queue
+too, with or without ?navi=1, and gets them compressed all the time: what it is sent goes over the comma's own LTE.
 Everything runs only while a client is connected. Read-only: never publishes cereal messages and never sends CAN.
 """
 from __future__ import annotations
@@ -289,7 +290,7 @@ def _without_way(payload: bytes, log: Any) -> tuple[Any, bytes] | None:
 class _Outbox:
   """What waits for one web client. Its connection may be slow: then it gets the newest of each service, and nobody else waits for it."""
 
-  def __init__(self, ws: Any, failed: Any, squeeze: int = 0, log: Any = None) -> None:
+  def __init__(self, ws: Any, failed: Any, squeeze: int = 0, log: Any = None, sparing: bool = False) -> None:
     self.log, self.way = log, None                                # the route it has
     self.ws, self.failed, self.squeeze = ws, failed, squeeze      # squeeze: as deflate's window was agreed upon, 0: it cannot
     self.waiting: dict[str, tuple[bytes, float]] = {}      # and since when
@@ -297,7 +298,8 @@ class _Outbox:
     # what is on its way: how manieth it is, when it was sent and its size. told: the page says what it has got (an older one does not)
     self.told, self.count, self.sent, self.away = False, 0, deque(), 0
     self.room, self.fastest, self.less = float(ROOM_FIRST), float('inf'), 0
-    self.slow = -SLOW_S
+    # sparing: compressed however fast it is, and never more on its way than there is room for, also before the page's first word
+    self.sparing, self.slow = sparing, float('inf') if sparing else -SLOW_S
     self.free = asyncio.Event()
     self.task = asyncio.create_task(self._run())
 
@@ -314,7 +316,7 @@ class _Outbox:
         if away > self.room * .5:                            # as much as that is of use
           self.room = min(self.room + ROOM_STEP, ROOM_MOST)
       elif number > self.less:                               # once for all that is on its way now
-        self.room, self.less, self.slow = max(self.room * .6, ROOM_LEAST), self.count, now
+        self.room, self.less, self.slow = max(self.room * .6, ROOM_LEAST), self.count, max(self.slow, now)
     self.free.set()
 
   def put(self, name: str, data: bytes) -> None:
@@ -339,7 +341,7 @@ class _Outbox:
         await self.ready.wait()
         while self.waiting:
           name = next(iter(self.waiting))
-          while self.told and self.away and self.away + len(self._lean(name, self.waiting[name][0])[0]) > self.room:
+          while (self.told or self.sparing) and self.away and self.away + len(self._lean(name, self.waiting[name][0])[0]) > self.room:
             self.free.clear()
             await asyncio.wait_for(self.free.wait(), SILENT_S)
           data, since = self.waiting.pop(name)
@@ -376,7 +378,7 @@ class VizHub:
   def __init__(self, messaging: Any = None, log_module: Any = None) -> None:
     # ws -> 'viz' (services + CAN) | 'viz+navi' (also OPT_IN_SERVICES) | 'can' (CAN batch only)
     self.clients: dict[Any, str] = {}
-    self.outboxes: dict[Any, _Outbox] = {}           # of the 'viz+navi' ones
+    self.outboxes: dict[Any, _Outbox] = {}           # of the 'viz+navi' ones and those that come through remote access
     self.task: asyncio.Task | None = None
     self._messaging, self._log = messaging, log_module
 
@@ -389,11 +391,11 @@ class VizHub:
         return None
     return self._log
 
-  async def register(self, ws: Any, kind: str, squeeze: int = 0) -> None:
+  async def register(self, ws: Any, kind: str, squeeze: int = 0, remote: bool = False) -> None:
     self.unregister(ws)
     self.clients[ws] = kind
-    if kind == 'viz+navi':
-      self.outboxes[ws] = _Outbox(ws, self.unregister, squeeze, self._log_module())
+    if kind == 'viz+navi' or remote:
+      self.outboxes[ws] = _Outbox(ws, self.unregister, squeeze, self._log_module(), remote)
     if self.task is None or self.task.done():
       self.task = asyncio.create_task(self._loop())
 
@@ -509,12 +511,17 @@ def _on_demand(ws: Any) -> int:
   return window
 
 
+def _is_remote(request: web.Request) -> bool:
+  return bool(request.get('carrot_remote'))          # remote_gate.py says so of every request that came through the tunnel
+
+
 async def _serve(request: web.Request, kind: str, hello: dict) -> web.WebSocketResponse:
   hub: VizHub = request.app['viz_hub']
-  ws = web.WebSocketResponse(heartbeat=20, compress=kind == 'viz+navi')
+  remote = _is_remote(request)
+  ws = web.WebSocketResponse(heartbeat=20, compress=kind == 'viz+navi' or remote)
   await ws.prepare(request)
   await ws.send_str(json.dumps(hello))
-  await hub.register(ws, kind, _on_demand(ws))
+  await hub.register(ws, kind, _on_demand(ws), remote)
   try:
     async for msg in ws:
       if msg.type in (WSMsgType.CLOSE, WSMsgType.CLOSING, WSMsgType.ERROR):
@@ -529,8 +536,8 @@ async def _serve(request: web.Request, kind: str, hello: dict) -> web.WebSocketR
 async def ws_viz(request: web.Request) -> web.WebSocketResponse:
   navi = request.query.get('navi') == '1'
   services = {k: v for k, v in SERVICE_INTERVALS.items() if navi or k not in OPT_IN_SERVICES}
-  return await _serve(request, 'viz+navi' if navi else 'viz', {'type': 'hello', 'stream': 'viz', 'version': 1, 'services': services, 'got': navi,
-                                                              'can': CAN_NAME, 'canVersion': VERSION,
+  return await _serve(request, 'viz+navi' if navi else 'viz', {'type': 'hello', 'stream': 'viz', 'version': 1, 'services': services,
+                                                              'got': navi or _is_remote(request), 'can': CAN_NAME, 'canVersion': VERSION,
                                                               'canIntervalMs': int(INTERVAL_S * 1000)})
 
 

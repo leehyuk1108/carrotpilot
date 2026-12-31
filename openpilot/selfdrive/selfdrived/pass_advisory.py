@@ -11,6 +11,7 @@ NOTICE_S = 2.0
 FOLLOW_S = 4.0
 RETURN_WAIT_S = 6.0
 COOLDOWN_S = 60.0
+TBT_BEAR_RIGHT, NAV_EXIT_RIGHT = 18, 23
 CHECKS = {"left": log.OnroadEvent.EventName.overtakeLeftCheck, "right": log.OnroadEvent.EventName.overtakeReturnCheck}
 CHECK_TYPES = ("overtakeLeftCheck/warning", "overtakeReturnCheck/warning")
 SOURCES = ("carControl", "radarState", "longitudinalPlan",
@@ -49,6 +50,11 @@ def _eligible(state, cs, now, *, pending_right=False):
     return False
   if 0 < nav.xDistToTurn <= 1000 or 0 < nav.xSpdDist <= 1000 or 0 < nav.sdiDist <= 1000:
     return False
+  # An exit to the right that Naver tells without an xTurnInfo, and a lane change the route asks for just now
+  meta, sign = sm["modelV2"].meta, nav.laneEstimate.navi
+  if nav.atcType.startswith("highway") or nav.nTBTTurnType == TBT_BEAR_RIGHT and (
+      sign.visible and 0 < sign.distanceM <= 1000 or meta.navInputCommand == NAV_EXIT_RIGHT and 0 < meta.navInputDistance <= 1000):
+    return False
   pick = deceleration_pick(cs, state, cc, plan, nav)
   return pick is None or (pick.state.phase == "complete" and pick.target_kph >= cs.vCruise)
 
@@ -85,7 +91,11 @@ def _side_objection(sm, cs, left):
 def _slower_lead(sm, cs):
   plan = sm["longitudinalPlan"]
   lead = sm["radarState"].leadOne
-  if (plan.longitudinalPlanSource == "lead0" and plan.hasLead and lead.status and lead.radar and
+  # Behind a steady lead the plan is by turns the lead's and the set speed's. That it is the lead that holds us, our speed tells then: with it
+  # and no longer rising, well below a target nothing else has lowered (_eligible).
+  held = plan.longitudinalPlanSource == "lead0" or \
+    plan.longitudinalPlanSource == "cruise" and lead.vLead - cs.vEgo < 1 and cs.aEgo < .4
+  if (held and plan.hasLead and lead.status and lead.radar and
       lead.radarTrackId >= 0 and 1.1 * cs.vEgo < lead.dRel < 3.5 * cs.vEgo and
       0 < lead.vLead * 3.6 <= _target(sm, cs) - 10 and abs(lead.vLead - cs.vEgo) < 2 and
       cs.vEgo * 3.6 <= _target(sm, cs) - 8 and not _side_objection(sm, cs, True)):
@@ -123,6 +133,7 @@ class PassAdvisory:
     current = state.AM.current_alert
     busy = current is not EmptyAlert and current.alert_type not in CHECK_TYPES
     busy = busy or state.events.contains(ET.WARNING) or cs.leftBlindspot or cs.rightBlindspot
+    busy = busy or log.OnroadEvent.EventName.modelLaneChange in state.events.names   # it would hide the check from this tick on
     self.notice = None
     side = self.update(state, cs, now, obscured=busy)
     if side is not None and ET.WARNING in state.state_machine.current_alert_types:

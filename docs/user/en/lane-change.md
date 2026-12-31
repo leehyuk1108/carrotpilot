@@ -112,15 +112,16 @@ It starts without a push on the wheel. Steering the other way or signalling to t
 
 **When, and to which side**
 
-- Before an exit or fork it starts at the speed in km/h times 10 m (1 km at 100 km/h), earlier when several lanes have to be crossed, and never within the last 5 s. This follows what the driver did in the motorway log of 2026-12-16 (91 min: 607 m at 58 km/h, 1049 m at 107 km/h), which is a small sample.
+- It starts 1 km before an exit or fork, earlier at speed (the speed in km/h times 10 m) and by 12 s for each further lane that has to be crossed, and never within the last 5 s. On the evening of 2026-12-31 it had started 751 m before a real exit, waited for a car beside, and was too late for the second lane.
 - The Jetson sees the colored guide lines on the road (pink, green). When the band of the color Naver Map gives for the route is in the car's lane, it stays there; when it is in a lane beside, it goes there. At night too, but where amber lamps color the whole road, in the glow of the car ahead or on a wet road no color can be told, and it counts as not there.
 - Without one it goes by Naver's recommended lanes and the number of the car's lane as the Jetson counts it. A pocket lane that opens before the exit is entered only within 500 m of it.
-- Merging: within 1 km after a ramp, in the outermost lane, once the solid line on its left has become dashed, it changes to the left.
+- Merging: within 2.5 km after a ramp, in the outermost lane, once the solid line on its left has become dashed, it changes to the left. Over a white double line (solid and dashed) it goes at once when the radar has more than 9 m of road on the left, after less than that on the ramp, and stops asking as soon as that line is a single solid one. Where the Jetson does not see the line on the left, a dashed one seen by the car's own camera counts (since 2026-12-31).
+- **Within 1 km of the exit or fork it does not matter how the line looks** (since 2026-12-31): a white solid one, or one the Jetson does not see in the dark. But a lane has to be there for more than 1 s: by the Jetson's lane count or, with the lanes not counted, because the car's own camera sees that line dashed or the line on the right is a white double one. A single solid line with the lanes not counted may be the edge of the road, so it stays. Once known to be in the outermost lane it believes this only within 500 m. With lane guidance alone and no exit or fork told by the navigation, only dashed lines are crossed.
 
 **When it does not**
 
 - A car beside: the car's BSM or the radar; one is enough. "차선변경 대기중입니다 / 측면에 차량이 사라지면 차선변경합니다" (waiting for the car beside to go) is shown, the signal stays on, and it goes 2 s after the last sign of it.
-- The line is not dashed, or the Jetson has not seen it. **The car's own camera is not asked.** Of a double line that is dashed on one side and solid on the other, the one on our side counts. The driver's lever and the Carrot Web button still go by the car's camera (`LaneLineCheck`).
+- The line is not dashed, or the Jetson has not seen it (except within that 1 km and for merging). Otherwise **the car's own camera is not asked.** Of a double line that is dashed on one side and solid on the other, the one on our side counts. The driver's lever and the Carrot Web button still go by the car's camera (`LaneLineCheck`).
 - The line may be a yellow or blue one, or it was not seen for more than 40 m: worn, or hidden by the car in front (since 2026-12-30).
 - The number of lanes is not certain, so that the number of the car's lane is not known, and the side to go to depends on it. With a guide line in sight, or for an exit from the rightmost lane, it goes without that number.
 - Posts (delineators) on that line or in that lane: seen from about 30 m, a row of orange ones along the line from up to 60 m by day.
@@ -136,6 +137,25 @@ It starts without a push on the wheel. Steering the other way or signalling to t
 - By day there is no such check: when the Jetson takes a solid line for a dashed one, nothing else holds the car back. At night, in rain or snow, against the sun and on worn paint it can miss lines, posts and bands.
 - BSM can be late for a fast car. A car without BSM waits only for what its radar tells of. If that looks ahead only, the car changes lanes without knowing of anybody right beside or behind it. Always look for yourself. (The Jetson's look for cars through the windows in the driver camera's picture was removed on 2026-12-30: in real drives it was on for an eighth of the time the car's BSM was, and at night the camera shows next to nothing of what is outside.)
 - It does not choose a lane at toll gates.
+
+### When the model moves over on its own (no setting)
+
+Added 2026-12-31. The driving model sometimes goes over to the next lane with no lever and no request, for example into a left-turn pocket while driving with NoO. **"모델이 곧 차선을 변경합니다"** ("the model is about to change lanes") then shows for up to 4 seconds with one sound, and a GM car with an OBD dongle and the turn-signal hold (`ObdTurnSignalHold`) flashes that side from the same moment. It only tells: steering is not changed.
+
+**When**: all of this for 0.25 seconds.
+
+- The model's path 3 seconds ahead (15-50 m) has left its place in the lane by more than **0.8 m**, if the route's next turn is within 300 m and to the same side. Otherwise by more than **1.2 m**. It also has to get closer to the line it goes over by at least half of that: where only the other line runs off, nothing is announced.
+- The path runs along the road. More than 8 degrees off the lane line counts as a turn and is not announced.
+- There is room for a lane (2.2 m) between the line on that side and the road edge.
+- openpilot steers, at 15 km/h or more, with no turn signal, hazards, lane change or turn asked for, and no hand on the wheel in the last 2 seconds. Not while openpilot follows the lane lines instead of the model's path (`UseLaneLineSpeed`).
+
+**When it ends**: once the path has stayed in the lane for 1 second (3 seconds at least, 8 at most). When the model's path turns to the other side for 0.3 seconds, and at once with the lever, a push against it, or when openpilot stops steering. After the full 8 seconds that side is announced again only once the path has come back into the lane.
+
+- Other warnings, such as too little steering torque or a braking fault, show before it.
+- The lamp of such a move holds no other lane change up: a press on the settings web page or an `AutoTurnControl` request takes over with its own side.
+- It does not look for a car beside you. It is no lane-change request but a notice of what the model is already doing, so it cannot hold it back either. Watching the surroundings is up to the driver.
+- Hyundai, Kia and other cars only get the message. They read a lamp that is lit for them as the lever, which could start a lane change, so it is not lit there.
+- Checked: 167 minutes of Traverse drives replayed (openpilot steered for 42 of them), and it came on twice. Going into a left-turn pocket it came on about 3 seconds before the wheels reached the line; ahead of a right turn the driver took over 0.8 seconds later. **Not yet checked on the road.**
 
 ### `AutoTurnControlRightLaneChange` — lane change ahead of a right turn or fork
 
@@ -157,7 +177,7 @@ Find this under **Driving → Lane Change & Auto Turn → Lane Change**. It defa
 - The selected navigation source must report the current road type. A Bluetooth phone needs a compatible app version. Naver qualifies only segments it flags as expressways at the current position. Missing data or an observation at least 2.5 seconds old blocks a proposal. Losing the road classification or OBD connection while waiting cancels the proposal.
 
 - Requires a Traverse with comma four and a driving model that can turn a lane change back (see `LaneChangeBsmAbort` above). `ObdControl`, `ObdTurnSignalHold` and `LaneChangeBsmAbort` must be on and `LaneChangeBsd` must be `1`. The toggle leaves those settings unchanged.
-- Enabling the setting takes effect at the next proposal. When following a slower lead, the system may propose passing on the left. After passing, it may propose returning to the right. When conditions permit, an alert and chime accompany the automatic turn signal.
+- Enabling the setting takes effect at the next proposal. When following a slower lead, the system may propose passing on the left. After passing, it may propose returning to the right. A slower lead is one at least 10 km/h below the lower of your set speed and the posted limit (90 or less where the limit is 100). The proposal comes after 4 seconds of following it. When conditions permit, an alert and chime accompany the automatic turn signal.
 - Check behind you and in your blind spot. After the signal is acknowledged and within 2 seconds of the alert, **nudge the wheel that way and release it, or move the stalk that way**. The system rechecks the lane and surrounding traffic. A new stalk signal must persist after control of the lights returns to the vehicle. Confirm the return separately.
 - `LaneChangeNeedTorque` at `0` allows either input, `1` requires a nudge and `-1` disables this type of change. Confirmation before the configured lane-change delay has elapsed cancels the proposal.
 - The proposal expires after 2 seconds without confirmation. Switching off while waiting, an opposite signal, hazards, a blind-spot warning or lost communication cancels the proposal. The toggle cannot stop a change already in progress.

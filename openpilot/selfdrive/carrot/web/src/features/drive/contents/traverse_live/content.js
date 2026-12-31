@@ -254,7 +254,6 @@ export function createTraverseLiveContent(options = {}) {
   let view = null;
   let startToken = 0;
   let mountedHost = null;
-  const blocked = Boolean(target.__CARROT_BOOTSTRAP__?.remoteAccess);   // js/pages/remote_mode.js
 
   function render() {
     title.textContent = uiText(target, "traverse_live_title", "3D View");
@@ -265,11 +264,8 @@ export function createTraverseLiveContent(options = {}) {
         ? uiText(target, "traverse_live_loading", "Loading…")
         : `▶ ${uiText(target, ...label)}`;
       startButtons[i].disabled = loading;
-      startButtons[i].hidden = blocked;
     });
-    message.textContent = blocked
-      ? uiText(target, "remote_access_drive_views", "Not shown over remote access. Open this page on the comma's own network.")
-      : error;
+    message.textContent = error;
     closeButton.textContent = uiText(target, "traverse_live_close", "Close");
     panel.hidden = Boolean(view);
     actions.hidden = !view;
@@ -280,7 +276,7 @@ export function createTraverseLiveContent(options = {}) {
   async function start(nextMode = mode) {
     nextMode = normalizeMode(nextMode);
     if (view && nextMode !== mode) stop();
-    if (blocked || view || loading) return false;
+    if (view || loading) return false;
     mode = nextMode;
     const token = ++startToken;
     loading = true;

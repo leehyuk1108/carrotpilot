@@ -65,13 +65,13 @@ export const PRETTY_CSS = `
 const TEXT = {
   ko: { connecting: '연결 중…', receiving: '수신 중', open: '연결됨 · 시동을 켜면 표시', idleTitle: '콤마에 연결됨',
     idleBody: '시동을 켜면 주행 화면이 나옵니다', waitTitle: '주행 데이터를 기다리는 중', waitBody: '연결이 느리면 늦게 나올 수 있습니다', theme: '밝게·어둡게 바꾸기', failTitle: '주행 데이터에 연결하지 못했습니다',
-    failBody: '원격 접속에서는 볼 수 없습니다. 콤마와 같은 망(핫스팟·와이파이)에서 열어 주세요.' },
+    failBody: '인터넷 연결을 확인해 주세요. 원격 접속이면 새로고침해서 다시 로그인해 보세요.' },
   en: { connecting: 'Connecting…', receiving: 'Receiving', open: 'Connected · shows when the car is on', idleTitle: 'Connected to the comma',
     idleBody: 'The drive view appears when the car is on', waitTitle: 'Waiting for the drive data', waitBody: 'It may come late over a slow connection', theme: 'Switch light / dark', failTitle: 'Cannot reach the drive data',
-    failBody: 'Not available over remote access. Open it on the same network as the comma (hotspot or Wi-Fi).' },
+    failBody: 'Check the internet connection. Over remote access, reload the page and log in again.' },
   zh: { connecting: '正在连接…', receiving: '接收中', open: '已连接 · 车辆启动后显示', idleTitle: '已连接 comma',
     idleBody: '车辆启动后显示行驶画面', waitTitle: '正在等待行驶数据', waitBody: '连接较慢时可能会延迟', theme: '切换明暗', failTitle: '无法连接行驶数据',
-    failBody: '远程访问时不可用。请在与 comma 相同的网络（热点或 Wi-Fi）中打开。' },
+    failBody: '请检查网络连接。远程访问时，请刷新页面并重新登录。' },
 };
 const CAR_ON_S = 4;              // the last word of the car or of the model counts so long for what is said while nothing comes
 const viewText = (doc) => TEXT[String(doc.documentElement?.lang || 'ko').toLowerCase().split(/[-_]/)[0]] || TEXT.en;
@@ -1946,7 +1946,7 @@ export function createPrettyView(options = {}) {
     } catch (_) { /* keep the last slots */ }
     if (slotsOn && mine === slotGeneration) slotTimer = target.setTimeout(pollSlots, 5000);   // one loop per start
   }
-  const mapFeed = options.mapFeed || createMapFeed(target, { host: view });
+  const mapFeed = options.mapFeed || createMapFeed(target, { host: view, remote: !!target.__CARROT_BOOTSTRAP__?.remoteAccess });
   const renderer = new design.Renderer(canvas, { insetTopRight: options.insetTopRight });
   const motion = design.motion?.() || null, own = design.open?.({ target, view, renderer, motion, options }) || null;       // motion: what moves the road and the cars in place of the smoother and the paint
   let theme = (() => { try { return storage(target)?.getItem(design.themeKey) || 'auto'; } catch (_) { return 'auto'; } })();
@@ -1982,7 +1982,7 @@ export function createPrettyView(options = {}) {
     },
     can(frames, t) { st.onCanFrames(frames, t); },
     status() { renderStatus(); },
-  }, { base: options.socketBase, decoder: options.decoder, navi: true });
+  }, { base: options.socketBase, decoder: options.decoder, navi: true, remote: target.__CARROT_BOOTSTRAP__?.remoteAccess });
 
   if (options.sprites) renderer.sprites = options.sprites;
   else loadPrettyAssets(target, options.assetsBase).then((sprites) => { renderer.sprites = sprites; renderer.p.measures.clear(); })
@@ -2017,7 +2017,7 @@ export function createPrettyView(options = {}) {
     const live = t - st.rx.model < 1.5, open = link.isOpen();
     conn.textContent = `${live ? T.receiving : (open ? T.open : T.connecting)}${running ? `  ·  ${fps.toFixed(0)} fps${perf.text}` : ''}`;
     conn.className = live ? 'ctp-conn is-live' : (open ? 'ctp-conn is-idle' : 'ctp-conn');
-    // never connected after a few seconds: most often remote access, which does not carry /ws/viz
+    // never connected after a few seconds
     const failed = running && !open && !everOpen && performance.now() - startedAt > 5000;
     // the car is on as long as its speed comes: then what is missing is only late. A short gap says nothing at all
     const on = open && t - st.rx.raw < CAR_ON_S, gap = open && t - st.rx.model < CAR_ON_S;

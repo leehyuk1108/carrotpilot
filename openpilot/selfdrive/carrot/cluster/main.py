@@ -19,6 +19,7 @@ from cluster_config import (
     CLUSTER_BRIGHTNESS_SOURCE_PARAM,
     CLUSTER_CAMERA_BRIGHTNESS_SCALE_PARAM,
     CLUSTER_VEHICLE_BRIGHTNESS_SCALE_PARAM,
+    CLUSTER_BRIGHTNESS_SCALE_PARAM,
     CLUSTER_CAMERA_VIEW_MODE_PARAM,
     CLUSTER_CAMERA_VIEW_MODE_ROAD_CAMERA,
     CLUSTER_DISPLAY_MODE_LAYOUT3,
@@ -50,6 +51,7 @@ from cluster_config import (
     DESIGN_HEIGHT,
     DESIGN_WIDTH,
     normalize_cluster_brightness_percent,
+    normalize_cluster_brightness_scale,
     cluster_theme_brightness_percent,
     kst_clock_text_12h,
     cluster_camera_view_is_road_camera,
@@ -435,6 +437,14 @@ class ClusterHudBrightnessParamReader:
         self.vehicle_scale = self._value(CLUSTER_VEHICLE_BRIGHTNESS_SCALE_PARAM, 10, 200, 100)
         self.upper = self._value(CLUSTER_AUTO_BRIGHTNESS_MAX_PARAM, 1, 100, 100)
         self.lower = min(self.upper, self._value(CLUSTER_AUTO_BRIGHTNESS_MIN_PARAM, 1, 100, 1))
+
+    def scale(self) -> int:
+        if self._params is None:
+            return 100
+        try:
+            return normalize_cluster_brightness_scale(self._params.get_int(CLUSTER_BRIGHTNESS_SCALE_PARAM))
+        except Exception:
+            return 100
 
 
 class ClusterHudOrientationParamReader:
@@ -827,6 +837,7 @@ def resolved_usb_brightness(
     camera: CameraBrightness | None = None,
     reader: "ClusterHudBrightnessParamReader | None" = None,
     now: float | None = None,
+    scale: int = 100,
 ) -> int:
     """Keep the wide camera warm for instant fallback. Manual values bypass all automatic adjustments."""
     camera_brightness = None
@@ -839,8 +850,11 @@ def resolved_usb_brightness(
     setting = int(setting)
     if setting > 0:
         return min(100, setting)
-    if reader is None or not auto_enabled:
+    if not auto_enabled:
         return camera_brightness if camera_brightness is not None else cluster_theme_brightness_percent(theme_mode)
+    if reader is None:
+        automatic = camera_brightness if camera_brightness is not None else cluster_theme_brightness_percent(theme_mode)
+        return min(100, max(1, (automatic * scale + 50) // 100))
 
     if now is None:
         now = time.monotonic()
@@ -1107,6 +1121,7 @@ def run_demo(
     active_hud_mirror_mode = hud_mirror_param_reader.read()
 
     usb_brightness_auto_enabled = usb_brightness_param_reader is not None
+    active_brightness_scale = usb_brightness_param_reader.scale() if usb_brightness_param_reader is not None else 100
     theme_override = normalize_cluster_theme_mode(theme_mode) if theme_mode is not None else None
     theme_param_reader = ClusterThemeParamReader() if theme_override is None else None
     active_theme_mode = theme_override or (theme_param_reader.read() if theme_param_reader is not None else "auto")
@@ -1116,6 +1131,7 @@ def run_demo(
         auto_enabled=usb_brightness_auto_enabled,
         theme_mode=active_theme_mode,
         reader=usb_brightness_param_reader,
+        scale=active_brightness_scale,
     )
     # Woken with the ignition off for a layout 3 screen: the panel starts dark and fades in (PanelFade).
     panel_wake = hud_mode_watch is not None and ClusterHudOutputGateParamReader().wakes_for_screen()
@@ -2089,6 +2105,7 @@ def run_demo(
             brightness_now = time.perf_counter()
             if usb_display is not None and brightness_now >= next_brightness_param_read:
                 if usb_brightness_param_reader is not None:
+                    active_brightness_scale = usb_brightness_param_reader.scale()
                     next_brightness_setting = usb_brightness_param_reader.read()
                     if next_brightness_setting != active_brightness_setting:
                         active_brightness_setting = next_brightness_setting
@@ -2105,6 +2122,7 @@ def run_demo(
                     theme_mode=renderer.theme_mode,
                     camera=usb_camera_brightness,
                     reader=usb_brightness_param_reader,
+                    scale=active_brightness_scale,
                 )
                 lit = panel_lit(
                     renderer.cluster_screen if renderer.display_layout == CLUSTER_DISPLAY_MODE_LAYOUT3 else None,
