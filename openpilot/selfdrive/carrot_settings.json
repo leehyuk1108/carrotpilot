@@ -942,6 +942,7 @@
                 "ClusterHud",
                 "ClusterHudOutput",
                 "ClusterHudBrightness",
+                "ClusterHudBrightnessScale",
                 "ClusterHudOrientation",
                 "ClusterHudMirror",
                 "ClusterHudTheme"
@@ -8427,6 +8428,23 @@
       "unit": 5,
       "display_unit": "percent",
       "auto_value": 0
+    },
+    {
+      "group": "외부 HUD",
+      "name": "ClusterHudBrightnessScale",
+      "title": "외부 HUD 자동 밝기 배율(100%)",
+      "descr": "9.2인치 외부 HUD(TURZX)의 자동 밝기를 더 밝게 하거나 더 어둡게 합니다. 외부 HUD 밝기가 0(자동)일 때 정해진 밝기에 이 값을 곱합니다. 100이면 지금 그대로, 50이면 절반, 150이면 1.5배입니다. 예를 들어 해 진 뒤 자동 밝기가 8%일 때 50이면 4%, 150이면 12%입니다. 곱한 밝기는 1~100% 안에서만 움직이므로, 자동 밝기가 이미 100%인 맑은 낮에는 100보다 올려도 더 밝아지지 않습니다. 외부 HUD 밝기를 1~100으로 정해 두면 이 값은 쓰지 않습니다. 바꾸면 실행 중인 HUD에 1~2초 안에 적용됩니다.",
+      "egroup": "CLUSTER HUD",
+      "etitle": "External HUD Auto Brightness Scale(100%)",
+      "edescr": "Makes the automatic brightness of the 9.2-inch external HUD (TURZX) brighter or darker. While External HUD Brightness is 0 (automatic), the brightness it picks is multiplied by this value. 100 leaves it as it is, 50 halves it, 150 makes it one and a half times as bright. For example, where the automatic brightness is 8% after sunset, 50 gives 4% and 150 gives 12%. The result stays within 1-100%, so in full daylight, where it is 100% already, a value over 100 makes no difference. Not used while External HUD Brightness is set to 1-100. Changes apply to a running HUD within a second or two.",
+      "cgroup": "外部 HUD",
+      "ctitle": "外部 HUD 自动亮度倍率(100%)",
+      "cdescr": "调整 9.2 英寸外部 HUD(TURZX)自动亮度的明暗。外部 HUD 亮度为 0(自动)时，将自动得出的亮度乘以此值。100 保持不变，50 为一半，150 为 1.5 倍。例如日落后自动亮度为 8% 时，50 为 4%，150 为 12%。结果限制在 1~100% 内，因此晴天自动亮度已是 100% 时，设为 100 以上也不会更亮。外部 HUD 亮度设为 1~100 时不使用此值。修改后 1~2 秒内应用于运行中的 HUD。",
+      "min": 10,
+      "max": 300,
+      "default": 100,
+      "unit": 10,
+      "display_unit": "percent"
     },
     {
       "group": "외부 HUD",

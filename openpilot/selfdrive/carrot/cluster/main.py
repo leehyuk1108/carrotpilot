@@ -14,6 +14,7 @@ from pathlib import Path
 import cluster_ar
 from cluster_config import (
     CLUSTER_BRIGHTNESS_PARAM,
+    CLUSTER_BRIGHTNESS_SCALE_PARAM,
     CLUSTER_CAMERA_VIEW_MODE_PARAM,
     CLUSTER_CAMERA_VIEW_MODE_ROAD_CAMERA,
     CLUSTER_DISPLAY_MODE_LAYOUT3,
@@ -45,6 +46,7 @@ from cluster_config import (
     DESIGN_HEIGHT,
     DESIGN_WIDTH,
     normalize_cluster_brightness_percent,
+    normalize_cluster_brightness_scale,
     cluster_theme_brightness_percent,
     kst_clock_text_12h,
     cluster_camera_view_is_road_camera,
@@ -406,6 +408,12 @@ class ClusterHudBrightnessParamReader:
             return normalize_cluster_brightness_percent(self._params.get_int(CLUSTER_BRIGHTNESS_PARAM))
         except Exception:
             return 0
+
+    def scale(self) -> int:
+        try:
+            return normalize_cluster_brightness_scale(self._params.get_int(CLUSTER_BRIGHTNESS_SCALE_PARAM))
+        except Exception:
+            return 100
 
 
 class ClusterHudOrientationParamReader:
@@ -797,10 +805,12 @@ def resolved_usb_brightness(
     theme_mode: str = "auto",
     camera: CameraBrightness | None = None,
     now: float | None = None,
+    scale: int = 100,
 ) -> int:
     """The TURZX brightness: ClusterHudBrightness (or --usb-brightness) 1-100 as set in Carrot Web; 0 is automatic,
     from the wide road camera like the Navdy ambient light (`camera`, fed every call so it is ready when 0 is picked),
-    and from the theme (dark 20%, light 60%, with ClusterHudTheme's KST schedule) while the camera has no value."""
+    and from the theme (dark 20%, light 60%, with ClusterHudTheme's KST schedule) while the camera has no value.
+    `scale` (ClusterHudBrightnessScale) is the % of the automatic brightness that is shown, within 1-100 %."""
     camera_brightness = None
     if camera is not None:
         read = getattr(live_source, "wide_camera_exposure", None)
@@ -809,9 +819,8 @@ def resolved_usb_brightness(
     setting = int(setting)
     if setting > 0:
         return min(100, setting)
-    if camera_brightness is not None:
-        return camera_brightness
-    return cluster_theme_brightness_percent(theme_mode)
+    automatic = camera_brightness if camera_brightness is not None else cluster_theme_brightness_percent(theme_mode)
+    return min(100, max(1, (automatic * scale + 50) // 100))
 
 
 def build_rgba_color_test_pattern(width: int, height: int) -> bytearray:
@@ -1062,6 +1071,7 @@ def run_demo(
     active_hud_mirror_mode = hud_mirror_param_reader.read()
 
     usb_brightness_auto_enabled = usb_brightness_param_reader is not None
+    active_brightness_scale = usb_brightness_param_reader.scale() if usb_brightness_param_reader is not None else 100
     theme_override = normalize_cluster_theme_mode(theme_mode) if theme_mode is not None else None
     theme_param_reader = ClusterThemeParamReader() if theme_override is None else None
     active_theme_mode = theme_override or (theme_param_reader.read() if theme_param_reader is not None else "auto")
@@ -1070,6 +1080,7 @@ def run_demo(
         None,
         auto_enabled=usb_brightness_auto_enabled,
         theme_mode=active_theme_mode,
+        scale=active_brightness_scale,
     )
     # Woken with the ignition off for a layout 3 screen: the panel starts dark and fades in (PanelFade).
     panel_wake = hud_mode_watch is not None and ClusterHudOutputGateParamReader().wakes_for_screen()
@@ -2043,6 +2054,7 @@ def run_demo(
             brightness_now = time.perf_counter()
             if usb_display is not None and brightness_now >= next_brightness_param_read:
                 if usb_brightness_param_reader is not None:
+                    active_brightness_scale = usb_brightness_param_reader.scale()
                     next_brightness_setting = usb_brightness_param_reader.read()
                     if next_brightness_setting != active_brightness_setting:
                         active_brightness_setting = next_brightness_setting
@@ -2058,6 +2070,7 @@ def run_demo(
                     auto_enabled=usb_brightness_auto_enabled,
                     theme_mode=renderer.theme_mode,
                     camera=usb_camera_brightness,
+                    scale=active_brightness_scale,
                 )
                 lit = panel_lit(
                     renderer.cluster_screen if renderer.display_layout == CLUSTER_DISPLAY_MODE_LAYOUT3 else None,
@@ -2075,7 +2088,7 @@ def run_demo(
                     and panel_fade.settled
                 ):
                     exposure = usb_camera_brightness.exposure()
-                    print(f"TURZX auto brightness {next_usb_brightness}% (camera exposure {exposure}%)", flush=True)
+                    print(f"TURZX auto brightness {next_usb_brightness}% (camera exposure {exposure}%, scale {active_brightness_scale}%)", flush=True)
                 next_orientation = usb_orientation_param_reader.read()
                 if next_orientation in (0, 2) and next_orientation != active_orientation:
                     if h264_pipeline is not None and hud_mode_watch is not None:

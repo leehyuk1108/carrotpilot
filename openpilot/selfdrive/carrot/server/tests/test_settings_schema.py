@@ -526,6 +526,8 @@ def test_external_hud_brightness_and_orientation_use_catalog_controls(settings, 
   assert (brightness["min"], brightness["max"], brightness["default"]) == (0, 100, 0)
   assert (brightness["auto_value"], brightness["unit"], brightness["display_unit"]) == (0, 5, "percent")
   assert "live_update" not in brightness
+  scale = by_name["ClusterHudBrightnessScale"]
+  assert (scale["min"], scale["max"], scale["default"], scale["unit"], scale["display_unit"]) == (10, 300, 100, 10, "percent")
 
   orientation = by_name["ClusterHudOrientation"]
   assert (orientation["min"], orientation["max"], orientation["default"]) == (0, 3, 0)
@@ -554,10 +556,11 @@ def test_external_hud_brightness_and_orientation_use_catalog_controls(settings, 
   hud = next(group for group in external["groups"] if group["id"] == "DISP_HUD")
   basic = next(group for group in hud["groups"] if group["id"] == "HUD_BASIC")
   screen = next(group for group in hud["groups"] if group["id"] == "HUD_SCREEN")
-  assert basic["params"][:4] == [
+  assert basic["params"][:5] == [
     "ClusterHud",
     "ClusterHudOutput",
     "ClusterHudBrightness",
+    "ClusterHudBrightnessScale",
     "ClusterHudOrientation",
   ]
   assert screen["params"] == [
@@ -580,6 +583,7 @@ def test_external_hud_brightness_and_orientation_use_catalog_controls(settings, 
 
   params_keys = PARAMS_KEYS_PATH.read_text(encoding="utf-8")
   assert '{"ClusterHudBrightness", {PERSISTENT, INT, "0"}}' in params_keys
+  assert '{"ClusterHudBrightnessScale", {PERSISTENT, INT, "100"}}' in params_keys
   assert '{"ClusterHudOrientation", {PERSISTENT, INT, "0"}}' in params_keys
   assert '{"ClusterHudPanelLayout", {PERSISTENT, INT, "0"}}' in params_keys
   assert '{"ClusterHudDisplayMode", {PERSISTENT, INT, "1"}}' in params_keys

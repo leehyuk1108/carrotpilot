@@ -57,6 +57,7 @@ CLUSTER_ENCODER_SOFTWARE = 3
 CLUSTER_HUD_PARAM = "ClusterHud"
 CLUSTER_HUD_DEBUG_PARAM = "ClusterHudDebug"
 CLUSTER_BRIGHTNESS_PARAM = "ClusterHudBrightness"
+CLUSTER_BRIGHTNESS_SCALE_PARAM = "ClusterHudBrightnessScale"  # % of the automatic brightness
 CLUSTER_ORIENTATION_PARAM = "ClusterHudOrientation"
 CLUSTER_ENCODER_PARAM = "ClusterHudEncoder"
 CLUSTER_HUD_MIRROR_PARAM = "ClusterHudMirror"
@@ -443,6 +444,15 @@ def normalize_cluster_brightness_percent(value: object) -> int:
     except (TypeError, ValueError):
         return 0
     return min(100, max(0, brightness))
+
+
+def normalize_cluster_brightness_scale(value: object) -> int:
+    """100 for what is not set: a comma from before the setting sends its Jetson none."""
+    try:
+        scale = int(value)
+    except (TypeError, ValueError):
+        return 100
+    return min(300, max(10, scale)) if scale > 0 else 100
 
 
 def normalize_cluster_screen_mode(value: object) -> int:
