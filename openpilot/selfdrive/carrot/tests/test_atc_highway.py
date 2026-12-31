@@ -2,11 +2,11 @@ from dataclasses import replace
 
 import pytest
 
-from openpilot.selfdrive.carrot.atc_highway import (LEFT, RIGHT, STAY, TYPES, Goable, HighwayAtc, goable, lane_at_point, lanes_to_go,
+from openpilot.selfdrive.carrot.atc_highway import (ANY_LINE, LEFT, RIGHT, STAY, TYPES, Goable, HighwayAtc, goable, lane_at_point, lanes_to_go,
                                                     route_color)
 from openpilot.selfdrive.carrot.lane_index import COLOR_SHIFT, POCKET_LEFT, POCKET_RIGHT, POCKET_SHIFT, NaviLane, NaviLaneState
 from openpilot.selfdrive.carrot.road_view import RoadView
-from openpilot.selfdrive.controls.lib.desire_lib.highway_lane import SIDES
+from openpilot.selfdrive.controls.lib.desire_lib.highway_lane import ANY_LINE as SAME_SIDES, SIDES
 
 DT = .05
 UNKNOWN, DASHED, SOLID = -1, 0, 1
@@ -49,7 +49,8 @@ class Drive:
 
 
 def test_the_words_mean_the_same_to_both():
-  assert {TYPES[LEFT], TYPES[RIGHT]} == set(SIDES) and TYPES[STAY] not in SIDES
+  assert {TYPES[LEFT], TYPES[RIGHT], *ANY_LINE.values()} == set(SIDES) and TYPES[STAY] not in SIDES
+  assert {name: SIDES[name] for name in ANY_LINE.values()} == SAME_SIDES and SAME_SIDES[ANY_LINE[LEFT]] == SIDES[TYPES[LEFT]]
 
 
 def test_goable():
@@ -343,3 +344,96 @@ def test_a_change_that_was_called_off_leaves_the_lane_not_known():
   d.estimate = 0
   d.go()
   assert d.atc.number.value == 0
+
+
+def test_any_line_only_within_a_kilometre_of_the_exit():
+  d = Drive(120.)
+  d.info, d.ahead, d.view = 4, 1500., RoadView(1, 3, behind=(False, True))
+  seen = []
+  while d.ahead > 200.:
+    seen.append((d.go(20.), d.ahead, d.atc.any_line))
+  asked = [(ahead, any_line) for side, ahead, any_line in seen if side == RIGHT]
+  assert asked and any(any_line for _, any_line in asked)
+  assert all(any_line == (ahead <= 1000.) for ahead, any_line in asked if not 950. < ahead <= 1000.)
+  assert not any(any_line for side, _, any_line in seen if side == STAY)
+
+
+def test_any_line_ends_with_the_request():
+  d = Drive()
+  d.info, d.ahead, d.view = 4, 900., RoadView(1, 3, behind=(False, True))
+  assert d.go(60.) == RIGHT and d.atc.any_line
+  d.info, d.ahead = -1, 0.
+  assert d.go() == STAY and not d.atc.any_line
+  d.info, d.ahead = 4, 900.
+  d.go()
+  d.highway = False
+  assert d.go(400.) == STAY and not d.atc.any_line
+
+
+def test_a_merge_still_waits_for_the_dashed_line():
+  d = entrance()
+  d.lines = (SOLID, SOLID)
+  assert d.go(100.) == STAY and not d.atc.any_line
+  d.lines = (DASHED, SOLID)
+  assert d.go(100.) == LEFT and not d.atc.any_line
+  d.info, d.ahead = 3, 700.
+  assert d.go(20.) == LEFT and d.atc.near and not d.atc.any_line
+
+
+def test_the_outermost_lane_unless_a_lane_is_behind_the_solid_line():
+  for behind in (False, True):
+    d = Drive()
+    d.info, d.ahead, d.lines = 4, 900., (DASHED, SOLID)
+    d.view = RoadView(lines=(DASHED, SOLID), behind=(False, behind))
+    assert d.go(100.) == (RIGHT if behind else STAY)
+
+
+@pytest.mark.parametrize("info, ahead, near", [(4, 1300., False), (4, 900., True), (-1, 0., False), (6, 850., False), (0, 700., False)])
+def test_lane_guidance_before_the_exit_is_not_the_exit(info, ahead, near):
+  d = Drive()
+  d.v = 0.                                      # it stands there: the distances stay
+  navi = guidance(4, (4,), 800.)
+  for _ in range(100):
+    side = d.atc.update(d.now, 120. / 3.6, True, info, ahead, navi, 0, RoadView(3, 4, (DASHED, SOLID), behind=(True, True)), (DASHED, SOLID), 0)
+    d.now += DT
+  assert d.atc.any_line == (near and side == RIGHT) and (not near or side == RIGHT)
+
+
+def test_farther_out_a_lane_behind_the_solid_line_changes_nothing():
+  def drive(behind):
+    d = Drive(120.)
+    d.info, d.ahead, d.lines = 4, 1900., (DASHED, SOLID)
+    d.view = RoadView(lines=(DASHED, SOLID), behind=(False, behind))
+    return [(d.go(20.), d.atc.outer, d.atc.pocket) for _ in range(44)]
+  assert drive(False) == drive(True)
+
+
+def test_near_the_exit_the_lane_behind_the_solid_line_is_found_after_all():
+  d = Drive()
+  d.info, d.ahead, d.lines = 4, 1500., (DASHED, SOLID)
+  d.view = RoadView(lines=(DASHED, SOLID), behind=(False, True))
+  assert d.at(1050.) == STAY and d.atc.outer
+  assert d.at(850.) == RIGHT and d.atc.any_line
+  d.edge = 3.                                   # no room beside us
+  assert d.go(100.) == STAY
+
+
+def test_a_double_line_beside_the_outermost_lane_is_believed_only_where_the_exit_lane_may_begin():
+  d = Drive()
+  d.info, d.ahead, d.lines, d.view = 4, 980., (DASHED, SOLID), RoadView(3, 3, (DASHED, SOLID), behind=(True, False))
+  assert d.at(900.) == STAY
+  d.view = RoadView(lines=(DASHED, SOLID), behind=(False, True))   # its number is lost
+  assert {d.at(m) for m in range(880, 510, -20)} == {STAY} and not d.atc.any_line
+  assert d.at(400.) == RIGHT and d.atc.any_line
+
+
+def test_a_double_line_seen_for_a_moment_does_not_count():
+  d = Drive()
+  d.info, d.ahead, d.lines, d.view = 4, 480., (DASHED, SOLID), RoadView(lines=(DASHED, SOLID))
+  for _ in range(6):
+    d.view = replace(d.view, behind=(False, True))
+    d.go(20.)                                                      # .7 s
+    assert not d.atc.any_line
+    d.view = replace(d.view, behind=(False, False))
+    d.go(20.)
+    assert not d.atc.any_line

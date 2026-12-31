@@ -6,8 +6,8 @@ in carrot/atc_highway.py). Each goes through the phases of a Carrot web button p
   one is over, so the car never goes over the next line sooner than that.
 - while somebody is beside or behind us on that side the lamp stays on and the change waits (meta.autoLaneChangeWaits): the car's
   blind-spot signal or a radar object. Each counts for CLEAR_S after it was last there.
-- then the lane-change logic starts it, over a line that the Jetson sees dashed on our side (carrot/road_view.py; the car's own camera is
-  not asked) and with no posts in the way. Posts that come up before the car is over the line turn it back. From there it is a change like any other: the lamp goes off as after a lever press (obd_control.LaneChangeHold).
+- then the lane-change logic starts it, over a line that the Jetson sees dashed on our side, or within 1 km of the exit or fork over any
+  white one with a lane behind it (carrot/road_view.py; the car's own camera is not asked) and with no posts in the way. Posts that come up before the car is over the line turn it back. From there it is a change like any other: the lamp goes off as after a lever press (obd_control.LaneChangeHold).
 
 Steering against it, or the lever to the other side, ends it, and nothing that way starts again until the route has not asked for that
 side for AGAIN_S.
@@ -18,7 +18,8 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.selfdrive.controls.lib.desire_lib.constants import BLINKER_LEFT, BLINKER_NONE, BLINKER_RIGHT
 from openpilot.selfdrive.controls.lib.desire_lib.web_lane import WebLaneRequest, read_turn_status
 
-SIDES = {'highway left': BLINKER_LEFT, 'highway right': BLINKER_RIGHT}
+ANY_LINE = {'highway left any line': BLINKER_LEFT, 'highway right any line': BLINKER_RIGHT}   # within 1 km of the exit or fork
+SIDES = {'highway left': BLINKER_LEFT, 'highway right': BLINKER_RIGHT, **ANY_LINE}
 SIGNAL_S = 2.0
 CLEAR_S = 2.0       # as SideState holds the blind-spot signal
 ASKS_S = 0.5        # the route may stop asking for that long

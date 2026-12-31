@@ -12,7 +12,7 @@ from openpilot.selfdrive.controls.lib.desire_lib.constants import (
   BLINKER_NONE, BLINKER_LEFT, BLINKER_RIGHT,
   DESIRES, TURN_DESIRES
 )
-from openpilot.selfdrive.controls.lib.desire_lib.highway_lane import SIDES as HIGHWAY_SIDES, HighwayLane
+from openpilot.selfdrive.controls.lib.desire_lib.highway_lane import ANY_LINE as HIGHWAY_ANY_LINE, SIDES as HIGHWAY_SIDES, HighwayLane
 from openpilot.selfdrive.controls.lib.desire_lib.side_state import SideState
 from openpilot.selfdrive.controls.lib.desire_lib.maneuver_classifier import classify_maneuver_type
 from openpilot.selfdrive.controls.lib.desire_lib.lever import LEVER_REQUEST_WAIT_S, LaneCrossing, LeverForcedTurn, LeverRequestWait, lever_maneuver
@@ -143,6 +143,7 @@ class DesireHelper:
     self.bsm_abort_blocks = {BLINKER_LEFT: None, BLINKER_RIGHT: None}
 
     self.highway_line_ok = False      # the line on the side of the route's request may be crossed now
+    self.highway_any_line = BLINKER_NONE   # the side where a white solid line may be, too: within 1 km of the exit or fork
     self.posts_at = {BLINKER_LEFT: -1e9, BLINKER_RIGHT: -1e9}   # frame posts were last seen in the way there (AutoTurnControl 4)
     self.posts_frames = 0
     self.abort_from_centre = False    # the change began far enough from its line to be turned back in time
@@ -264,7 +265,10 @@ class DesireHelper:
     edge = road_edges(carstate)[0 if side == BLINKER_LEFT else 1]
     if edge is not None and edge < NO_LANE_M:
       return 1
-    return view.lines[0 if side == BLINKER_LEFT else 1] if view is not None else -1
+    if view is None:
+      return -1
+    i = 0 if side == BLINKER_LEFT else 1
+    return 0 if view.lines[i] == 1 and view.behind[i] and side == self.highway_any_line else view.lines[i]
 
   def _ahead_line(self, view, carstate, stock_sample_fresh):
     """0 (dashed) when AutoTurnControlRightLaneChange may cross the line on the right: as the Jetson sees it, and where that sees none by
@@ -703,6 +707,7 @@ class DesireHelper:
     self.bsm_aborted = False
 
     # per-side compute (좌/우 모두)
+    self.highway_any_line = HIGHWAY_ANY_LINE.get(carrotMan.atcType, BLINKER_NONE) if carrot_fresh else BLINKER_NONE
     stock_codes = stock_lane_codes(carstate) if self.laneLineCheck >= 1 else None
     if stock_codes is not None and (not stock_sample_fresh or not carstate.canValid or getattr(carstate, "canTimeout", False)):
       stock_codes = UNKNOWN_LANES

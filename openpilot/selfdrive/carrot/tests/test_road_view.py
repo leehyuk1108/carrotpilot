@@ -69,3 +69,19 @@ def test_the_guide_colors():
   guide = lambda color, lane, alpha=1.: SimpleNamespace(color=color, lane=lane, alpha=alpha)
   assert road_view(marks(), NOW).guides == ()
   assert road_view(marks(guides=[guide('green', 0), guide('pink', 1), guide('pink', -1, .2)]), NOW).guides == (('green', 0), ('pink', 1))
+
+
+def test_a_lane_behind_the_line():
+  behind = lambda *lines, **kw: road_view(marks(*lines, **kw), NOW).behind
+  assert behind(line(0, 'solid'), line(1, 'solid')) == (False, False)                          # the shoulder, for all we know
+  assert behind(line(0, 'solid'), line(1, 'solid'), index=2, count=3) == (True, True)
+  assert behind(line(0, 'solid'), line(1, 'solid'), index=1, count=3) == (False, True)
+  assert behind(line(0, 'solid'), line(1, 'solid'), index=3, count=3) == (True, False)
+  for double in ('doubleSolid', 'solidDashed', 'dashedSolid'):
+    assert behind(line(0, double), line(1, double)) == (False, True)                           # a yellow one at night, on the left
+    assert behind(line(0, double), line(1, double), index=3, count=3) == (True, False)         # the count says: the edge of the road
+    assert behind(line(0, double), line(1, double), index=1, count=3) == (False, True)
+  for color in ('yellow', 'blue'):
+    assert behind(line(0, 'solid', color), line(1, 'doubleSolid', color), index=2, count=3) == (False, False)
+  assert behind(line(0, 'solid', seen=False), line(1, 'solid', alpha=.1), index=2, count=3) == (False, False)
+  assert behind(line(1, 'solid', begin=25.), index=2, count=3) == (False, False)               # a line that only begins ahead

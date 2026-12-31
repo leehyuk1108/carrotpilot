@@ -26,7 +26,7 @@ from openpilot.selfdrive.carrot.carrot_navi_control import CarrotNaviControl, pa
 from openpilot.selfdrive.carrot.deceleration_source import deceleration_candidates, e2e_speed_camera_cap
 from openpilot.selfdrive.navdy.navigation import NavigationReader
 from openpilot.selfdrive.navdy.policy import read_navigation_pair
-from openpilot.selfdrive.carrot.atc_highway import TYPES as HIGHWAY_TYPES, HighwayAtc
+from openpilot.selfdrive.carrot.atc_highway import ANY_LINE as HIGHWAY_ANY_LINE, TYPES as HIGHWAY_TYPES, HighwayAtc
 from openpilot.selfdrive.carrot.lane_index import LaneIndexEstimator, fill_lane_estimate
 from openpilot.selfdrive.carrot.road_view import road_edges, road_view
 from openpilot.selfdrive.navigation.provenance import RoutePublication
@@ -1659,7 +1659,7 @@ class CarrotServ:
         self.lane_estimate.lane_from_left if self.lane_estimate and self.lane_estimate.left_source == 'camera' else 0,
         view, view.lines if view is not None else (-1, -1), changing,
         road_edges(CS)[1])
-      return HIGHWAY_TYPES[side]
+      return (HIGHWAY_ANY_LINE if self.highway_atc.any_line else HIGHWAY_TYPES)[side]
     except Exception:
       if not self.highway_atc_failed:
         self.highway_atc_failed = True
