@@ -27,7 +27,14 @@ if [ -z "${AGNOS_VERSION:-}" ]; then
         export AGNOS_VERSION="19.8-carrot-bt1"
       fi
       ;;
-    tizi|c3x|mici|c4) export AGNOS_VERSION="20.8-carrot-bt1" ;;
+    tizi|c3x) export AGNOS_VERSION="20.8-carrot-bt1" ;;
+    mici|c4)
+      if [ "$(< /VERSION)" = "20.8" ] && [ -f /lib/systemd/system/carrot-bluetooth-radio.service ]; then
+        export AGNOS_VERSION="20.8"
+      else
+        export AGNOS_VERSION="20.8-carrot-bt1"
+      fi
+      ;;
     *)
       if [ -f /AGNOS ]; then
         # Older updaters may otherwise default to the C4 manifest.

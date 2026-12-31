@@ -376,6 +376,7 @@ function agnos_init {
 
   # Check if AGNOS update is required
   if [ "$c3_trial" = "0" ] && [ "$(< /VERSION)" != "$AGNOS_VERSION" ]; then
+    sudo mkdir -p /data/agnos-update-cache && sudo chown -R comma:comma /data/agnos-update-cache 2>/dev/null || true
     # Not fatal here: a verified slot can still be activated without the UI, whose log names a missing package.
     ensure_agnos_update_dependencies || true
     AGNOS_PY="$DIR/openpilot/system/hardware/tici/agnos.py"
