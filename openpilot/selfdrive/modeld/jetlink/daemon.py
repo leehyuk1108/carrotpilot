@@ -307,17 +307,26 @@ class Sensors:
 
 
 def serve_local(listener, client, peer, wifi=None):
+  from openpilot.common.params import Params
+  from openpilot.selfdrive.carrot.obd_control import is_gm
   publisher = Publisher(navi=bool(peer.get(NAVI_CAPABILITY))) if peer.get(HUD_CAPABILITY) else None
   phase = PhasePublisher()
+  blinker = None
   try:
-    _serve_local(listener, client, peer, publisher, phase, wifi)
+    car_name = Params().get('CarName') or ''
+    if not is_gm(car_name):
+      from tools.jetlink.blink_protocol import Sender as BlinkerSender  # noqa: TID251
+      blinker = BlinkerSender(client, peer)
+    _serve_local(listener, client, peer, publisher, phase, wifi, blinker if blinker is not None and blinker.enabled else None)
   finally:
+    if blinker is not None:
+      blinker.close()
     phase.close()
     if publisher is not None:
       publisher.close()
 
 
-def _serve_local(listener, client, peer, publisher, phase, wifi=None):
+def _serve_local(listener, client, peer, publisher, phase, wifi=None, blinker=None):
   from openpilot.common.params import Params
   from openpilot.common.runtime_diagnostics import RuntimeDiagnostics
   from openpilot.common.swaglog import cloudlog
@@ -351,15 +360,17 @@ def _serve_local(listener, client, peer, publisher, phase, wifi=None):
     except TimeoutError:
       if wifi is not None:
         wifi.send(client)
+      if blinker is not None:
+        blinker.send(client)
       publish_hud(client, publisher)
-      if time.monotonic() - last_ping > 2:
+      if time.monotonic() - last_ping > (.2 if blinker is not None else 2):
         client.last_state = client.state()
         check_loaded(client, client.last_state)
         telemetry_updated = time.monotonic()
         last_ping = time.monotonic()
       continue
     with connection:
-      connection.settimeout(.5)
+      connection.settimeout(.1 if blinker is not None else .5)
       reader = PacketReader(REQUEST.size + spec.warped_nbytes + spec.packed_nbytes)
       try:
         if not requested:
@@ -388,6 +399,8 @@ def _serve_local(listener, client, peer, publisher, phase, wifi=None):
           except TimeoutError:
             if wifi is not None:
               wifi.send(client)
+            if blinker is not None:
+              blinker.send(client)
             publish_hud(client, publisher)
             client.last_state = client.state()
             check_loaded(client, client.last_state)
@@ -412,7 +425,7 @@ def _serve_local(listener, client, peer, publisher, phase, wifi=None):
             raise ValueError('invalid local model context')
           started = time.monotonic()
           client.want_hidden = bool(flags & WANT_HIDDEN)
-          when = {'reset': bool(flags & RESET), 'want_state': frame % 20 == 0}
+          when = {'reset': bool(flags & RESET), 'want_state': blinker is not None or frame % 20 == 0}
           if split:
             seq = client.infer_begin_map(images, packed[:SCALARS], packed[SCALARS:], road_map, frame, **when)
           else:
@@ -448,6 +461,8 @@ def _serve_local(listener, client, peer, publisher, phase, wifi=None):
           tail_done = time.monotonic()
           if wifi is not None:
             wifi.send(client)
+          if blinker is not None:
+            blinker.send(client)
           finished = time.monotonic()
           # Record in rlog as well as stderr. Receive time includes normal idle
           # waiting; the reply tail may delay admission of the NEXT request.

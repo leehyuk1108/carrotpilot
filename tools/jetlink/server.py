@@ -21,6 +21,7 @@ from hud_navi import PUMP_CAPABILITY
 from host_reader import ReadAheadTransport
 from host_health import health_worker
 from wifi_protocol import CAPABILITY as WIFI_CAPABILITY, MESSAGE as WIFI_MESSAGE, receive as receive_wifi
+from blink_protocol import Host as BlinkerHost, CAPABILITY as BLINKER_CAPABILITY, BEGIN as BLINKER_BEGIN, ACK as BLINKER_ACK, DATA as BLINKER_DATA
 from jetlink import protocol as P
 from jetlink.server.session import Session
 from jetlink.server import main as server
@@ -41,6 +42,7 @@ class DisplayTelemetry:
   def __init__(self, original):
     self.original = original
     self.health = health_worker() if Path('/etc/nv_tegra_release').is_file() else None
+    self.blinker = None
 
   def read(self):
     connected = False
@@ -50,7 +52,8 @@ class DisplayTelemetry:
     except (OSError, ValueError, KeyError, TypeError):
       pass
     return {**self.original.read(), 'carrot_hud_connected': connected,
-            **({'carrot_health': self.health.read()} if self.health else {})}
+            **({'carrot_health': self.health.read()} if self.health else {}),
+            **({'carrot_blinker': self.blinker.telemetry()} if self.blinker is not None and self.blinker.worker is not None else {})}
 
 
 class CarrotSession(Session):
@@ -72,6 +75,8 @@ class CarrotSession(Session):
       self.t = ReadAheadTransport(self.t)
     self.telemetry = DisplayTelemetry(self.telemetry)
     self.navi = HostForwarder() if sys.platform == 'linux' else None
+    self.blinker = BlinkerHost()
+    self.telemetry.blinker = self.blinker
 
   def _send_json(self, msg_type, seq, obj, flags=0):
     if msg_type == P.Msg.ENGINE_RESP and obj.get('state') == 'failed' and self.telemetry.health is not None:
@@ -82,6 +87,8 @@ class CarrotSession(Session):
       obj = {**obj, HUD_CAPABILITY: sys.platform == 'linux', NAVI_CAPABILITY: sys.platform == 'linux',
              PUMP_CAPABILITY: sys.platform == 'linux', WIFI_CAPABILITY: host == 'jetson', 'carrot_host': host}
       if host == 'jetson':
+        if self.blinker.supported():
+          obj[BLINKER_CAPABILITY] = True
         obj['carrot_source_commit'] = (ROOT / 'SOURCE_COMMIT').read_text().strip()
         obj['carrot_boot_update_installed'] = Path('/opt/carrot-jetlink/boot-update-required').is_file()
         if N16_OVERLAY is not None:
@@ -89,6 +96,22 @@ class CarrotSession(Session):
     return super()._send_json(msg_type, seq, obj, flags)
 
   def handle(self, msg):
+    if msg.msg_type in (BLINKER_BEGIN, BLINKER_DATA):
+      if msg.seq <= self.last_seq:
+        return
+      self.last_seq = msg.seq
+      blinker = getattr(self, 'blinker', None)
+      if msg.msg_type == BLINKER_BEGIN:
+        result = {'ok': False, 'reason': 'invalid'}
+        try:
+          if blinker is not None and len(msg.payload) < 64 and json.loads(bytes(msg.payload)) == {'version': 2}:
+            result = blinker.begin()
+        except (UnicodeDecodeError, ValueError):
+          pass
+        self._send_json(BLINKER_ACK, msg.seq, result)
+      elif blinker is not None:
+        blinker.send(msg.payload)
+      return
     if msg.msg_type == WIFI_MESSAGE:
       if msg.seq > self.last_seq:
         self.last_seq = msg.seq
@@ -117,6 +140,8 @@ class CarrotSession(Session):
       pass  # An unavailable display does not stop inference.
 
   def close(self):
+    if getattr(self, 'blinker', None) is not None:
+      self.blinker.close()
     if self.navi is not None:
       self.navi.close()
     if isinstance(self.t, ReadAheadTransport):
@@ -127,6 +152,8 @@ class CarrotSession(Session):
 if __name__ == '__main__':
   N16_OVERLAY = verify_runtime(ROOT)
   if Path('/etc/nv_tegra_release').is_file():
+    from blink_driver import prepare_optional
+    prepare_optional()
     health_worker()
   server.Session = CarrotSession
   server.EngineHost = CachedN16Host

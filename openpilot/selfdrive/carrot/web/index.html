@@ -153,6 +153,7 @@
   <link rel="stylesheet" href="/css/pages/drive.css" />
   <link rel="stylesheet" href="/css/pages/carrot_navi.css" />
   <link rel="stylesheet" href="/css/components/mini_hud.css" />
+  <link rel="stylesheet" href="/css/pages/obd_diag.css" />
   <link rel="stylesheet" href="/css/responsive.css" />
   <link rel="stylesheet" href="/css/generated/intro.css" />
   <link rel="stylesheet" href="/css/vendor/plyr.css?v=3.7.8" />
@@ -525,6 +526,7 @@
             <button id="btnToolsWebSettings" class="btn" type="button"><span id="toolsWebSettingsLabel" class="tools-tile__name">Web Settings</span><small id="toolsWebSettingsSub" class="tools-tile__sub"></small></button>
             <button id="btnDeviceInfo" class="btn" type="button"><span id="toolsDeviceInfoLabel" class="tools-tile__name">Info</span><small id="toolsDeviceInfoSub" class="tools-tile__sub"></small></button>
             <button id="btnToolsBluetooth" class="btn" type="button" aria-haspopup="dialog"><span id="toolsBluetoothLabel" class="tools-tile__name">Bluetooth</span><small id="toolsBluetoothSub" class="tools-tile__sub"></small></button>
+            <button id="btnToolsObdDiag" class="btn" type="button" aria-haspopup="dialog"><span id="toolsObdDiagLabel" class="tools-tile__name">OBD 진단기 (현기)</span><small id="toolsObdDiagSub" class="tools-tile__sub"></small></button>
             <a id="toolsNavigation" class="btn" href="/navigation"><span id="toolsNavigationLabel" class="tools-tile__name">Nav Map / 내비 지도</span><small id="toolsNavigationSub" class="tools-tile__sub"></small></a>
             <button id="btnToolsTheme" class="btn" type="button" aria-haspopup="dialog"><span id="toolsThemeLabel" class="tools-tile__name">Theme</span><small id="toolsThemeSub" class="tools-tile__sub"></small></button>
           </div>
@@ -1342,6 +1344,7 @@
   <script src="/js/realtime/drive_content_intro.js"></script>
   <script src="/js/realtime/home_drive.js"></script>
   <script src="/js/pages/obd_lamps.js"></script>
+  <script src="/js/pages/obd_diag.js"></script>
   <script src="/js/pages/drive_remote.js"></script>
   <!-- 인트로 무대. 최초 1회만 쓰이며, 서버가 shouldShow 로 판단한다. -->
   <div class="intro" id="introDeck" hidden></div>

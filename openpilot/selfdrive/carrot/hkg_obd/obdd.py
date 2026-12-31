@@ -306,13 +306,17 @@ def fill(o, snap):
 
 
 def main():
-  from openpilot.cereal import car, messaging
+  from openpilot.cereal import car, log, messaging
   from openpilot.common.params import Params
   from openpilot.selfdrive.carrot.hkg_obd.elm327 import BleLink
 
-  params, pm, sm = Params(), messaging.PubMaster(['obdData']), messaging.SubMaster(['carState'])
+  params, sm = Params(), messaging.SubMaster(['carState'])
+  has_obd_schema = 'obdData' in log.Event.schema.fields
+  pm = messaging.PubMaster(['obdData']) if has_obd_schema else None
 
   def send(snap):
+    if pm is None:
+      return
     msg = messaging.new_message('obdData')
     fill(msg.obdData, snap)
     pm.send('obdData', msg)

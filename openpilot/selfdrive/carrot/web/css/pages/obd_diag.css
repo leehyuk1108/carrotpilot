@@ -1,0 +1,81 @@
+.carrot-obd-dialog {
+  --sheet-width: 760px;
+  font-variant-numeric: tabular-nums;
+}
+.carrot-obd-dialog h2 { flex: 1; }
+.carrot-obd-dialog h3 { margin: 20px 0 8px; font-size: 15px; }
+.carrot-obd-dialog .obd-row, .carrot-obd-dialog .obd-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.carrot-obd-dialog .obd-tabs { margin: 20px 0 12px; }
+.carrot-obd-dialog .btn {
+  min-height: 36px;
+  padding: 7px 14px;
+  font-size: 14px;
+  font-weight: 650;
+  border: 0;
+  border-radius: 999px;
+  background: var(--c-fill);
+  color: var(--md-on-surface);
+  box-shadow: none;
+}
+.carrot-obd-dialog .obd-tab {
+  background: var(--md-surface-cont);
+  box-shadow: inset 0 0 0 1px var(--c-line);
+}
+.carrot-obd-dialog .btn:active { background: var(--c-fill-press); }
+.carrot-obd-dialog .obd-tab[aria-selected="true"], .carrot-obd-dialog [data-obd=body] > .btn:not(.obd-danger) {
+  background: var(--md-on-surface);
+  color: var(--md-surface-cont);
+}
+.carrot-obd-dialog .obd-status, .carrot-obd-dialog .obd-note {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--md-on-surface-var);
+  margin: 8px 0;
+}
+.carrot-obd-dialog .obd-error, .carrot-obd-dialog .obd-danger { color: var(--md-danger); }
+.carrot-obd-dialog .obd-danger { background: var(--md-danger-cont); }
+.carrot-obd-dialog :is(.obd-error, .obd-status):empty { display: none; }
+.carrot-obd-dialog :is(.obd-table, .obd-ecu, .obd-cells) {
+  overflow: hidden;
+  border-radius: var(--c-radius-card);
+  background: var(--md-surface-cont);
+  box-shadow: var(--c-card-shadow);
+}
+.carrot-obd-dialog .obd-table { width: 100%; border-spacing: 0; font-size: 14px; }
+.carrot-obd-dialog .obd-table td { padding: 11px 12px; vertical-align: top; overflow-wrap: anywhere; }
+.carrot-obd-dialog .obd-table tr + tr td { border-top: 1px solid var(--c-line); }
+.carrot-obd-dialog .obd-table td:first-child { color: var(--md-on-surface-var); }
+.carrot-obd-dialog .obd-table td:last-child { text-align: right; font-weight: 600; }
+.carrot-obd-dialog .obd-hex { font-family: ui-monospace, monospace; font-size: 12px; word-break: break-all; }
+.carrot-obd-dialog .obd-changed { background: var(--md-warning-cont); color: var(--md-on-warning-cont); }
+.carrot-obd-dialog .obd-cells {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(44px, 1fr));
+  padding: 10px;
+  gap: 4px;
+  font-size: 11px;
+  font-family: ui-monospace, monospace;
+}
+.carrot-obd-dialog .obd-cells div {
+  padding: 6px 2px;
+  text-align: center;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--cell-color, var(--md-on-surface)) var(--cell-intensity, 6%), transparent);
+}
+.carrot-obd-dialog .obd-ecu { margin: 10px 0; padding: 12px 16px; font-size: 14px; }
+.carrot-obd-dialog .obd-ecu .obd-table { box-shadow: none; border-radius: 0; }
+.carrot-obd-dialog .obd-ecu .obd-row { margin-bottom: 8px; }
+.carrot-obd-dialog select { max-width: 100%; padding: 10px; background: var(--c-fill); color: inherit; border: 0; border-radius: 12px; font: inherit; }
+.carrot-obd-dialog input { accent-color: var(--md-on-surface); }
+.carrot-obd-dialog button:disabled { opacity: .45; }
+.carrot-obd-dialog .obd-det-ok { --cell-color: var(--md-success); color: var(--md-success); }
+.carrot-obd-dialog .obd-det-mid { --cell-color: var(--md-warning); color: var(--md-warning); }
+.carrot-obd-dialog .obd-det-bad { --cell-color: var(--md-danger); color: var(--md-danger); font-weight: 700; }
+.carrot-obd-dialog .obd-det-grid div { --cell-intensity: 14%; display: flex; flex-direction: column; gap: 1px; }
+.carrot-obd-dialog .obd-det-grid small { font-size: 10px; color: var(--md-on-surface-var); }
+.carrot-obd-dialog .obd-det-grid b { font-size: 12px; }

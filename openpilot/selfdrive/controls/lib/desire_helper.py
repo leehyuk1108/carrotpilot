@@ -160,13 +160,6 @@ class DesireHelper:
     self.lane_change_available_right = False
     self.lane_change_obstacle_left = False
     self.lane_change_obstacle_right = False
-    # 현대·기아·제네시스 전용 격리 설정 (기본값 OFF, GM 무영향)
-    self.autoBlinkerControl = 0
-    self.autoOvertakeEnabled = False
-    self.atcPreLaneChange = False
-    self.preferSecondLane = False
-    self.tunnelLaneChangeHold = False
-    self.roundaboutLaneChangeHold = False
 
   # ─────────────────────────────────────────────
   # params/model
@@ -182,15 +175,6 @@ class DesireHelper:
       self.laneChangeLeverWait = self.params.get_bool("LaneChangeLeverWait")
       self.laneChangeBsmAbort = self.params.get_bool("LaneChangeBsmAbort")
       self.right_ahead.limit = distance_setting(self.params)
-      try:
-        self.autoBlinkerControl = self.params.get_int("AutoBlinkerControl")
-        self.autoOvertakeEnabled = self.params.get_bool("AutoOvertakeEnabled")
-        self.atcPreLaneChange = self.params.get_bool("AtcPreLaneChange")
-        self.preferSecondLane = self.params.get_bool("PreferSecondLane")
-        self.tunnelLaneChangeHold = self.params.get_bool("TunnelLaneChangeHold")
-        self.roundaboutLaneChangeHold = self.params.get_bool("RoundaboutLaneChangeHold")
-      except Exception:
-        pass
       self.params_read = True
     elif self.right_ahead.limit and self.frame % 10 == 0:
       self.right_ahead.limit = distance_setting(self.params)   # switched off, it starts nothing more

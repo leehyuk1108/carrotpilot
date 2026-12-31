@@ -48,6 +48,7 @@ from openpilot.selfdrive.locationd.helpers import PoseCalibrator, Pose
 
 from openpilot.selfdrive.carrot.carrot_controls import CarrotControls
 from openpilot.selfdrive.carrot.carrot_man_input import get_carrot_man
+from openpilot.selfdrive.carrot.bluetooth.physical import HoldReader
 from openpilot.selfdrive.carrot.lead_entry import CRAWL_LIMIT, LeadEntryPreview, fresh as entry_fresh, preview_vehicle
 from openpilot.selfdrive.monitoring.dm_alerts import driver_monitoring_hud_alert
 from openpilot.selfdrive.selfdrived.vehicle_faults import inhibit_faulted_controls
@@ -117,6 +118,7 @@ class Controls:
     angle_control = self.CP.steerControlType == car.CarParams.SteerControlType.angle
     self.straight_stop = StraightStopDamping() if self.upstream_long and angle_control else None
     self.lead_entry = LeadEntryPreview(controller=True) if preview_vehicle(self.CP) else None
+    self.physical_blinker_hold = HoldReader(self.CP, self.params)
     self.lat_err_frames = 0
     self.VM = VehicleModel(self.CP)
     self.LaC: LatControl
@@ -617,6 +619,7 @@ class Controls:
 
     hudControl.rightLaneVisible = True
     hudControl.leftLaneVisible = True
+    hudControl.physicalBlinkerHold = self.physical_blinker_hold.read(CS.canValid)
     if self.sm.valid['driverAssistance']:
       hudControl.leftLaneDepart = self.sm['driverAssistance'].leftLaneDeparture
       hudControl.rightLaneDepart = self.sm['driverAssistance'].rightLaneDeparture

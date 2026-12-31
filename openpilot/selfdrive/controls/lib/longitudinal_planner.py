@@ -20,6 +20,8 @@ from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import (J_EG
 from openpilot.selfdrive.controls.lib.longitudinal_mpc_lib.long_mpc import T_IDXS as T_IDXS_MPC
 from openpilot.selfdrive.controls.lib.drive_helpers import CONTROL_N, get_accel_from_plan, is_volkswagen_meb
 from opendbc.car.drive_profiles import is_hyundai_canfd_enhanced, drive_profile_for_cp
+from opendbc.car.hyundai.values import SMOOTH_LEAD_STOP_CAR
+from openpilot.selfdrive.controls.lib.longitudinal_stop_profile import stopped_lead_profile
 from openpilot.selfdrive.controls.lib.stop_go_assist import DEPART_ACCEL, departure_go, soft_stop, stop_guard
 from openpilot.selfdrive.controls.lib.cutin_predecel import (
   apply_cutin_predecel_accel_limit,
@@ -165,6 +167,7 @@ class LongitudinalPlanner:
     self.hkg_profile = drive_profile_for_cp(CP)
     self.since_standstill = 0.0
     self._hkg_stop_go_mode = 0
+    self._hkg_smooth_lead_stop = False
     self._hkg_param_count = 0
     self.autospeed_enabled = False
     self.autospeed = Autospeed(self.dt)
@@ -561,6 +564,7 @@ class LongitudinalPlanner:
     self.apply_lead_model_stop(sm, carrot, reset_state, force_slow_decel)
     self.apply_lead_stop_early(sm, carrot, reset_state)
     if self.hkg_enhanced:
+      self.apply_hkg_smooth_lead_stop(sm, carrot, reset_state, force_slow_decel, cutin_predecel_limit, action_t)
       self.apply_hkg_stop_go_assist(sm, carrot, reset_state, accel_limits_turns[1], v_cruise, force_slow_decel)
       self.apply_hkg_closing_merge_coast(sm, carrot, a_target_prev, reset_state)
     if self.bolt_camera_long:
@@ -790,6 +794,43 @@ class LongitudinalPlanner:
       self.coasting_target = 0.0
       self.coasting.reset()
 
+  def apply_hkg_smooth_lead_stop(self, sm, carrot, reset_state, force_slow_decel, cutin_predecel_limit, action_t):
+    """현대·기아·제네시스(GV80·K8 HEV 등) 정지 레이더 앞차 앞 부드러운 계획 정차 (SmoothLeadStop, 기본 OFF)."""
+    if (not self.hkg_enhanced or not self._hkg_smooth_lead_stop
+        or getattr(self.CP, "carFingerprint", "") not in SMOOTH_LEAD_STOP_CAR
+        or not self.CP.openpilotLongitudinalControl or self.mpc.mode != "acc"
+        or self.mpc.source != "lead0" or self.mpc.solution_status != 0
+        or reset_state or force_slow_decel or self.fcw or cutin_predecel_limit is not None
+        or carrot.lane_change_active or carrot.prepare_control_active
+        or (carrot.start_decision and carrot.start_decision.hold)
+        or not sm.all_checks(["carState", "carControl", "radarState"])):
+      return
+    cs = sm["carState"]
+    orientation = sm["carControl"].orientationNED
+    lead_one = sm["radarState"].leadOne
+    lead_two = sm["radarState"].leadTwo
+    if (lead_one.status and lead_one.radar and lead_one.radarTrackId >= 0
+        and len(self.lead_track_frames) > 0 and self.lead_track_frames[0] >= 10
+        and abs(lead_one.vLead) <= 0.25 and abs(lead_one.aLeadK) <= 0.3
+        and abs(lead_one.vRel + cs.vEgo) <= 0.3
+        and (not lead_two.status or lead_two.radarTrackId == lead_one.radarTrackId
+             or lead_two.dRel > lead_one.dRel + 2.0)
+        and len(orientation) == 3 and abs(orientation[1]) <= 0.025
+        and cs.gearShifter == "drive" and not cs.standstill and not cs.brakePressed and not cs.gasPressed
+        and self.output_a_target >= -2.0 and carrot.stop_distance >= 3.2):
+      distance = lead_one.dRel - carrot.stop_distance - 0.35
+      profile = stopped_lead_profile(cs.vEgo, cs.aEgo, distance, action_t)
+      if profile is not None:
+        _, accel, jerk, duration = profile
+        relief = 0.25 if self.output_a_target >= -1.0 else 0.0
+        if accel <= self.output_a_target + relief and (not self.output_should_stop or duration <= action_t + 1.0):
+          self.output_a_target = accel
+          self.output_j_target_now = jerk
+          self.output_v_target_now = min(self.output_v_target_now, max(0.0, cs.vEgo + accel * self.dt))
+          self.a_desired = min(self.a_desired, accel)
+          self.coasting_target = 0.0
+          self.coasting.reset()
+
   def apply_hkg_stop_go_assist(self, sm, carrot, reset_state, accel_max, v_cruise, force_slow_decel=False):
     """현대·기아·제네시스 CAN-FD 전용 정차·출발 보정 (StopGoLongAssist, 기본 OFF)."""
     if not self.hkg_enhanced:
@@ -797,8 +838,10 @@ class LongitudinalPlanner:
     if self._hkg_param_count % 20 == 0:
       try:
         self._hkg_stop_go_mode = self.params.get_int("StopGoLongAssist")
+        self._hkg_smooth_lead_stop = self.params.get_bool("SmoothLeadStop")
       except Exception:
         self._hkg_stop_go_mode = 0
+        self._hkg_smooth_lead_stop = False
     self._hkg_param_count += 1
     cs = sm['carState']
     self.since_standstill = 0.0 if cs.standstill else self.since_standstill + self.dt

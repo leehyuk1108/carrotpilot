@@ -7,14 +7,37 @@ from urllib.parse import urlsplit
 from aiohttp import web
 
 from openpilot.selfdrive.carrot.bluetooth.bluez import Bluez
+from openpilot.selfdrive.carrot.bluetooth.b1_monitor import ENROLLMENT, SETUP, Monitor, compatible
 from openpilot.selfdrive.carrot.phone_doors import settings as phone_doors
 from openpilot.selfdrive.carrot.bluetooth.model import CONFIG_PATH, RUNTIME, ACTIONS, DEFAULT_MAPPING, address, atomic_json, config, read_json, validate_config
 
 NAVDY_STATUS = Path('/dev/shm/navdy-status.json')
 NAVDY_STATUS_FRESH_S = 15   # the bridge rewrites it at least every second while it runs
+OBD_PARAM = 'ObdBleAddress'
 
 CLIENT = web.AppKey('bluetooth', Bluez)
 LOCK = web.AppKey('bluetooth_lock', asyncio.Lock)
+B1 = web.AppKey('b1_monitor', Monitor)
+
+
+def obd_dongle():
+  try:
+    from openpilot.common.params import Params
+    value = Params().get(OBD_PARAM)
+  except Exception:
+    return None
+  return value.decode() if isinstance(value, bytes) else (value or None)
+
+
+def is_gm_vehicle() -> bool:
+  try:
+    from openpilot.common.params import Params
+    from openpilot.selfdrive.carrot.obd_control import is_gm
+    raw = Params().get('CarName')
+    model = raw.decode() if isinstance(raw, bytes) else (raw or '')
+    return is_gm(model)
+  except Exception:
+    return False
 
 
 async def radio_enabled():
@@ -96,7 +119,11 @@ def navdy():
 
 async def status(request):
   result = {'runtime': runtime(), 'config': config(), 'actions': ACTIONS, 'defaults': DEFAULT_MAPPING,
-            'radioEnabled': await radio_enabled(), 'navdy': navdy()}
+            'radioEnabled': await radio_enabled(), 'navdy': navdy(),
+            'obd': {'address': obd_dongle()},
+            'b1': {'address': read_json(ENROLLMENT, {}).get('address'),
+                   'state': request.app[B1].state if B1 in request.app else 'missing',
+                   'firmware': request.app[B1].firmware_state if B1 in request.app else None}}
   try:
     result.update(await request.app[CLIENT].snapshot())
     result['available'] = True
@@ -123,6 +150,29 @@ async def mutate(request):
       guard(request, stationary=not winds_down(operation, body))
       if operation == 'scan':
         await client.scan()
+      elif operation == 'obd-select':
+        mac = address(body.get('address'))
+        if not any(device['address'] == mac for device in (await client.snapshot())['devices']):
+          raise ValueError('먼저 블루투스 장치를 검색해 주세요')
+        from openpilot.common.params import Params
+        Params().put(OBD_PARAM, mac)
+      elif operation == 'obd-forget':
+        from openpilot.common.params import Params
+        Params().remove(OBD_PARAM)
+      elif operation == 'b1-register':
+        if is_gm_vehicle():
+          raise ValueError('GM 차량은 설정 › 외부 연결 기기의 B1 보드 등록을 사용하세요')
+        mac = address(body.get('address'))
+        devices = (await client.snapshot())['devices']
+        if not any(device['address'] == mac and compatible(device) for device in devices):
+          raise ValueError('먼저 S3/B1 방향지시등 장치를 검색해 주세요')
+        ENROLLMENT.unlink(missing_ok=True)
+        atomic_json(SETUP, {'selected': mac})
+        if B1 in request.app:
+          request.app[B1].next_discovery = 0.
+      elif operation == 'b1-forget':
+        atomic_json(SETUP, {'disabled': True})
+        ENROLLMENT.unlink(missing_ok=True)
       elif operation == 'pair':
         await client.start_pair(address(body.get('address')))
       elif operation == 'cancel':
@@ -141,6 +191,9 @@ async def mutate(request):
         if operation == 'forget':
           if phone_doors.registered() == mac:   # an unpaired phone must not open the car again after pairing anew
             phone_doors.forget()
+          if obd_dongle() == mac:
+            from openpilot.common.params import Params
+            Params().remove(OBD_PARAM)
           settings = config()
           settings['devices'].pop(mac, None)
           atomic_json(CONFIG_PATH, settings)
@@ -202,8 +255,29 @@ async def mutate(request):
 def register(app):
   app[CLIENT] = Bluez()
   app[LOCK] = asyncio.Lock()
+  app[B1] = Monitor()
   app.router.add_get('/api/bluetooth', status)
   app.router.add_post('/api/bluetooth/{operation}', mutate)
+
+  async def hkg_b1_guard():
+    while True:
+      if not is_gm_vehicle():
+        await app[B1].run()
+      await asyncio.sleep(5.0)
+
+  async def monitor_context(app):
+    from tools.carrot_b1.auto_update import run as auto_update  # noqa: TID251
+    tasks = [asyncio.create_task(hkg_b1_guard())]
+    if not is_gm_vehicle():
+      tasks.append(asyncio.create_task(auto_update(app[B1])))
+    try:
+      yield
+    finally:
+      for task in tasks:
+        task.cancel()
+      await asyncio.gather(*tasks, return_exceptions=True)
+
+  app.cleanup_ctx.append(monitor_context)
 
   async def cleanup(app):
     await app[CLIENT].close()
