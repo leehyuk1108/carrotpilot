@@ -845,6 +845,8 @@ class ObdControl:
     self.turn_release_fails = 0
     self.turn_gave_up = False   # the BCM kept refusing releases in this hold: no more lighting until it ends
     self.gave_up_own = False    # ... in a move the model made on its own: with those lamps back, a request may light again
+    self.own_dark = None        # ... and the side of that move, which stays dark until it is over, whatever lights in between
+    self.wanted = None          # the side that is to flash now, link or not
     self.owed_next = 0   # which owed dongle to try next (they take turns while one cannot be reached)
     self.hold = LaneChangeHold()
     self.armed = None        # the side a lane change will flash as soon as the driver's lever, on for it now, goes off
@@ -1194,6 +1196,10 @@ class ObdControl:
         turn_on = hold_on or night_on or bool(test_on) or beam_on or self.rev_on or self.hb_on or self.revb_on or \
           self.hz_on or self.tb_on or self.load_on or self.check is not None
     side = self.hold.update(md, cs, t) if hold_on else self.hold.reset()
+    if md is not None and self.own_dark != str(getattr(md.meta, "modelLaneChange", "none")):
+      self.own_dark = None
+    if self.hold.own and self.own_dark:
+      side = self.hold.waiting = None
     self._arm(t, cs, side)
     # the web hazard button flashes all four, over a lane-change hold; the driver's lever or the car's hazards (or a
     # stale lamp frame) give the lamps back to the BCM
@@ -1235,6 +1241,7 @@ class ObdControl:
       self.own_side = side
     elif side == self.own_side or self.turn_side != self.own_side:   # asked for by now, or let go
       self.own_side = None
+    self.wanted = side
     night = night_on and self._night_ok(cs)
     test = test_on if test_on and self._test_ok(cs) else 0
     driver = driver_signal(cs)
@@ -1605,10 +1612,12 @@ class ObdControl:
       if t >= self.turn_next:
         self._turn_end(t, full=driver or self.full_owed, force=self.show_owed and not self._body_waits())
       return
-    if side is None and self.hold.side is None and self.md_fresh and not driver:
-      self.turn_gave_up = False   # the change itself is over, not just a lever, hazard or stale moment
-    if self.gave_up_own and side is not None and side != self.own_side and not self.turn_session:
-      self.turn_gave_up = self.gave_up_own = False
+    if self.hold.side is None and self.md_fresh and not driver and not self.own_dark and \
+        (side is None or (side != "hazard" and self.hold.own and not self.turn_session)):
+      self.turn_gave_up = False   # the change itself is over, not just a lever, hazard or stale moment (what the model
+                                  # does on its own right after it is no part of it)
+    if self.gave_up_own and side is not None and not self.turn_session:
+      self.turn_gave_up = self.gave_up_own = False   # asked for: the move that gave up is own_dark
     if self.turn_gave_up:
       side, night, test, hb = None, False, 0, False   # the BCM kept refusing to let a lamp go: nothing lit until this
                                                       # change is over
@@ -1699,6 +1708,8 @@ class ObdControl:
       if self.turn_release_fails >= TURN_END_FORCE_TRIES:
         self.turn_gave_up = True   # stuck lit: stop flashing for this hold and end device control
         self.gave_up_own = self.flash_for is not None and self.flash_for[1]
+        if self.gave_up_own:
+          self.own_dark = self.flash_for[0]
         if side is None:
           self.night_gave_up = self.night_gave_up or night   # (the flash end carries no test bit: nothing to blame)
         self._turn_end(t, force=True)
@@ -2313,14 +2324,17 @@ class ObdControl:
 
   def _publish(self):
     connected = self.link is not None and self.link.connected()
+    # The link is lost and nobody wants that side any more: its hand-back is still owed (turn_held), but no arrow in the
+    # cluster, no seat and no reverse hazards go by it.
+    turn = self.turn_side if connected or self.wanted == self.turn_side else None
     status = {"stopped": self.stopping, "state": self.state, "lit": self.lit, "connected": connected, "error": self.error,
               "dongle": self.link.address if self.link is not None else self.saved_addr,
               "pass_ready": self._pass_ready(connected),
-              "turn": self.turn_side, "night": self.turn_night,
-              "turn_own": self.turn_side is not None and self.turn_side == self.own_side,
+              "turn": turn, "night": self.turn_night,
+              "turn_own": turn is not None and turn == self.own_side,
               "test": self.turn_test, "turn_lit": self.turn_lit,
-              "turn_ack": self.turn_ack_side if self.turn_ack_side == self.turn_side else None,
-              "turn_ack_mono": self.turn_ack_mono if self.turn_ack_side == self.turn_side else 0.0,
+              "turn_ack": self.turn_ack_side if self.turn_ack_side == turn else None,
+              "turn_ack_mono": self.turn_ack_mono if self.turn_ack_side == turn else 0.0,
               "turn_held": self.turn_held, "test_gave_up": self.test_gave_up, "night_gave_up": self.night_gave_up,
               "beam": bool(self.beam_left or self.beam_lit), "show": self.show_active, "reverse": self.rev_lit,
               "high_beam": bool(self.turn_hb and self.turn_lit and self.hb_lit), "reverse_blink": self._rev_blinking()}
@@ -2330,7 +2344,7 @@ class ObdControl:
       status["take"] = connected and (self.turn_ready or self.turn_held) and not self.turn_gave_up and self._may_light()
     # (an OFF that failed leaves the other side lit: never shown as this one)
     lit = self.flash_lit and (self.flash_for is None or self.flash_for[0] == self.turn_side) if self.flash_edge is None else self.flash_edge
-    status["flash"] = bool(self.turn_side and lit)
+    status["flash"] = bool(turn and lit)
     # Told ahead of the first flash only when nothing but its time is left to wait for (the marker is on disk).
     if self.turn_side and self.beat is not None and connected and \
         (not self.beat_new or self.turn_ready or self.turn_held and not self.turn_session):

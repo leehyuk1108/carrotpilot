@@ -772,6 +772,81 @@ def test_a_given_up_move_of_the_model_does_not_keep_what_is_asked_for_dark(tmp_p
     r.params.v["ObdHazardLamp"] = True
   run_for(r, 1.0, own_move("left", **({} if asked == "hazard" else {"hold": asked})), car())
   assert r.ctl.turn_side == asked and r.ctl.turn_ack_side == asked and not r.ctl.turn_gave_up
+  r.params.v["ObdHazardLamp"] = False                # over: the move that gave up is still the same one
+  run_for(r, 1.0, own_move("left"), car())
+  n = len(r.sent)
+  run_for(r, 2.0, own_move("left"), car())
+  assert ae(r, n) == [] and r.ctl.turn_side is None
+  run_for(r, 0.1, own_move("none"), car())
+  run_for(r, 0.5, own_move("left"), car())           # the next one flashes
+  assert r.ctl.turn_side == r.ctl.turn_ack_side == "left"
+
+
+@pytest.mark.parametrize("asked", ["left", "right", "hazard"])
+@pytest.mark.parametrize("night", [False, True])
+def test_a_request_that_gave_up_is_over_when_only_the_models_move_is_left(tmp_path, asked, night):
+  """The web hazards go off and the model moves over in the same step; the next request comes before that move ends."""
+  r = turn_rig(tmp_path, params=dict(ObdTurnButtons=True, ObdHazardLamp=True, ObdNightMode=night))
+  for _ in range(100):
+    r.step(0.05, own_move("none"), car())
+    if r.ctl.turn_side == "hazard" and r.ctl.flash_lit:
+      break
+  r.params.v["ObdHazardLamp"] = False
+  off = oc.turn_frame((oc.NIGHT_BITS & ~oc.SIDE_BITS["left"]) if night else 0)
+  r.answers[off] = "refused"
+  for _ in range(100):
+    r.step(0.05, own_move("left"), car())
+    if r.ctl.turn_gave_up:
+      break
+  assert r.ctl.turn_gave_up and not r.ctl.gave_up_own
+  r.answers.clear()
+  run_for(r, 1.0, own_move("left"), car())
+  assert r.ctl.turn_side == r.ctl.turn_ack_side == "left" and not r.ctl.turn_gave_up      # nobody's request: not the one that failed
+  if asked == "hazard":
+    r.params.v["ObdHazardLamp"] = True
+  run_for(r, 1.5, own_move("left", **({} if asked == "hazard" else {"hold": asked})), car())
+  assert r.ctl.turn_side == r.ctl.turn_ack_side == asked
+
+
+def test_a_request_that_gave_up_stays_dark_while_it_lasts(tmp_path):
+  r = turn_rig(tmp_path)
+  r.step(1.0)
+  run_for(r, 0.1, own_move("left", hold="right"), car())
+  r.answers[oc.turn_frame(0)] = "refused"
+  for _ in range(100):
+    r.step(0.05, own_move("left", hold="right"), car())
+    if r.ctl.turn_gave_up:
+      break
+  r.answers.clear()
+  n = len(r.sent)
+  run_for(r, 2.0, own_move("left", hold="right"), car())
+  assert ae(r, n) == [] and r.ctl.turn_gave_up
+
+
+@pytest.mark.parametrize("then", ["none", "right"])
+def test_a_side_nobody_wants_any_more_is_not_told_on_over_a_lost_link(tmp_path, then):
+  """The cluster, the seat and the reverse hazards go by it; the dongle's status goes on being written every second."""
+  r = turn_rig(tmp_path)
+
+  def seen():
+    raw = json.loads(Path(r.ctl.status_path).read_text())
+    return raw["turn"], raw["flash"], raw["turn_own"], raw["connected"], raw["turn_held"]
+  r.step(1.0)
+  run_for(r, 0.15, own_move("left"), car())
+  assert seen() == ("left", True, True, True, True)
+  r.raise_always.add(oc.turn_frame(0))
+  r.fail_connect.add("*")
+  while r.ctl.link is not None:
+    r.step(0.05, own_move("left"), car())
+  run_for(r, 0.5, own_move("left"), car())
+  assert seen()[0] == "left" and not seen()[3]        # it still goes over: the flash comes back with the link
+  md = own_move("none") if then == "none" else own_move("none", hold="right")
+  run_for(r, 3.0, md, car())
+  assert seen() == (None, False, False, False, True)   # what may still be lit is handed back once the link is there
+  r.raise_always.clear()
+  r.fail_connect.clear()
+  run_for(r, 5.0, own_move("none"), car())
+  assert seen() == (None, False, False, True, False)
 
 
 def test_the_hazards_from_the_web_are_never_the_models(tmp_path):

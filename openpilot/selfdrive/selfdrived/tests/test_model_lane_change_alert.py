@@ -65,14 +65,15 @@ def test_it_comes_with_its_sound_under_every_warning_and_with_always_lateral_alo
   from openpilot.selfdrive.selfdrived.events import ET, AudibleAlert, Events
   args = [None, None, {'modelV2': NS(meta=NS(modelLaneChange='left'))}, True, 0, None]
 
-  def shown(*names, types=(ET.PERMANENT, ET.WARNING)):
+  def shown(*names, types=(ET.PERMANENT, ET.WARNING), since=0):
     am, sounds = AlertManager(), []
     for frame in range(60):
       events = Events()
       if frame >= 20:
         events.add(EventName.modelLaneChange)
       for name in names:
-        events.add(name)
+        if frame >= since:
+          events.add(name)
       am.add_many(frame, events.create_alerts(list(types), args))
       am.process_alerts(frame, set())
       sounds.append((am.current_alert.alert_type, am.current_alert.audible_alert))
@@ -81,3 +82,8 @@ def test_it_comes_with_its_sound_under_every_warning_and_with_always_lateral_alo
   assert alone[19][0] == '' and set(alone[20:]) == {('modelLaneChange/permanent', AudibleAlert.laneChange)}   # from its first frame
   for name in (EventName.steerSaturated, EventName.brakeNoResponse, EventName.fcw, EventName.radarCutin):
     assert not any('modelLaneChange' in kind for kind, _ in shown(name))
+  # a foot on the gas or a hand on the wheel only says so to the state machine: it shows nothing, and hides nothing
+  overriding = (ET.PERMANENT, ET.WARNING, ET.OVERRIDE_LONGITUDINAL, ET.OVERRIDE_LATERAL)
+  for name in (EventName.gasPressedOverride, EventName.steerOverride):
+    for since in (0, 20, 35):
+      assert all('modelLaneChange' in kind for kind, _ in shown(name, types=overriding, since=since)[20:]), (name, since)
