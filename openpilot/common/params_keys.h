@@ -473,6 +473,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"MaxTimeOffroadMin", {PERSISTENT, INT, "60"}},
     {"LowVoltageShutdown", {PERSISTENT, FLOAT, "11.0"}},
     {"JetsonSleep", {PERSISTENT, INT, "0"}},  // 분, 0 = 안 재움 (common/jetson_nap.py)
+    {"JetsonFan", {PERSISTENT, INT, "100"}},  // %, 100 = 젯슨 기본 (modeld/jetlink/fan.py)
     {"TeslaWakeOnCAN", {PERSISTENT, BOOL, "1"}},
 
     {"DisableDM", {PERSISTENT, INT, "0"}},  // retired; read only for one-time streaming migration

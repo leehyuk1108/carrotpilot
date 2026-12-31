@@ -739,6 +739,15 @@ def test_the_jetson_sleeps_only_when_it_is_told_to(params):
   assert '{"JetsonSleep", {PERSISTENT, INT, "0"}}' in PARAMS_KEYS_PATH.read_text(encoding="utf-8")
 
 
+def test_the_jetson_s_fan_matches_the_code_that_uses_it(params):
+  item = next(p for p in params if p["name"] == "JetsonFan")
+  assert (item["min"], item["max"], item["default"], item["unit"], item["display_unit"]) == (30, 300, 100, 10, "percent")
+  root = PARAMS_KEYS_PATH.parents[2]
+  assert '{"JetsonFan", {PERSISTENT, INT, "100"}}' in PARAMS_KEYS_PATH.read_text(encoding="utf-8")
+  assert "'JetsonFan', 100, 30, 300" in (root / "openpilot/selfdrive/modeld/jetlink/fan.py").read_text(encoding="utf-8")
+  assert "LOW, HIGH = 30, 300 " in (root / "tools/jetlink/jetson_v3/fan.py").read_text(encoding="utf-8")
+
+
 def test_control_overrides_land_on_parameters_that_need_them(params):
   by_name = {p["name"]: p for p in params}
   # Range inference would make these sliders, which is why they are pinned.

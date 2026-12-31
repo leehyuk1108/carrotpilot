@@ -1100,6 +1100,7 @@
                 "MaxTimeOffroadMin",
                 "LowVoltageShutdown",
                 "JetsonSleep",
+                "JetsonFan",
                 "HotspotOnBoot"
               ]
             },
@@ -4541,6 +4542,23 @@
       "start_value": 10,
       "unit": 5,
       "display_unit": "timeMin"
+    },
+    {
+      "group": "시작",
+      "name": "JetsonFan",
+      "title": "젯슨 팬 배율(100%)",
+      "descr": "젯슨 팬을 덜 돌게 하거나 더 돌게 합니다. 100%가 젯슨 기본입니다. 50%면 같은 온도에서 절반으로 돌아 조용하지만 젯슨이 더 뜨거워집니다. 200%면 두 배로 돌아 더 시원하지만 시끄럽습니다. 팬이 낼 수 있는 최고 속도보다 빨라지지는 않습니다.\n낮은 배율에서도 팬이 고르게 도는 가장 느린 속도(최고 속도의 10%) 아래로는 내려가지 않습니다. 젯슨 평균 온도가 75도를 넘으면 점점 빨라져 85도부터는 기본 속도로 돕니다. 바꾸면 몇 초 안에 적용되고, 주행 중에도 바꿀 수 있습니다. 젯슨이 자고 있으면 깨어난 뒤에 적용됩니다.\nUSB로 페어링된 V3 젯슨에서만 동작합니다.",
+      "egroup": "START",
+      "etitle": "Jetson fan speed(100%)",
+      "edescr": "Makes the Jetson's fan run slower or faster. 100% is the Jetson's own speed. At 50% it turns half as fast at the same temperature: quieter, but the Jetson gets hotter. At 200% it turns twice as fast: cooler, but louder. It never gets faster than the fan can turn.\nIt does not go below 10% of its top speed, the slowest at which it turns evenly. Below 100% it still speeds up above 75 °C and is back at the Jetson's own speed from 85 °C on. A change applies within seconds, while driving too. A sleeping Jetson takes it when it wakes up.\nWorks only with a V3 Jetson paired over USB.",
+      "cgroup": "启动设置",
+      "ctitle": "Jetson 风扇倍率(100%)",
+      "cdescr": "让 Jetson 风扇转得更慢或更快。100% 为 Jetson 默认速度。50% 时在相同温度下转速减半，更安静但 Jetson 更热；200% 时转速加倍，更凉但更吵。不会超过风扇的最高转速。\n即使倍率很低，也不会低于最高转速的 10%（能平稳转动的最低转速）。Jetson 超过 75 度后仍会逐渐加快，85 度起恢复默认速度。修改后几秒内生效，行驶中也可以修改。Jetson 休眠时，唤醒后生效。\n仅适用于通过 USB 配对的 V3 Jetson。",
+      "min": 30,
+      "max": 300,
+      "default": 100,
+      "unit": 10,
+      "display_unit": "percent"
     },
     {
       "group": "시작",
