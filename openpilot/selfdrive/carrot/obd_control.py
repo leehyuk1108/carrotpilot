@@ -633,11 +633,12 @@ class LaneChangeHold:
     self.drift = None     # the change is over, the car still goes over: when it ended, the line's distance then
     self.back = None      # ... and since when the car has been going back
     self.waiting = None   # the side to take over the moment the driver's lever, on for it now, goes off
+    self.own = False      # the side is the model's own move, asked for by nobody
     return None
 
   def update(self, md, cs, t=None):
     """`t`: the caller's clock (s). Without it a change never holds on past its end."""
-    self.waiting = None
+    self.waiting, self.own = None, False
     if md is None or cs is None:
       return None
     requested = str(md.meta.laneChangeBlinkerHold)
@@ -645,9 +646,11 @@ class LaneChangeHold:
     if self.drift is not None and requested in ("left", "right") and requested != change:
       self.reset()   # the next change goes the other way
     side = requested if requested in ("left", "right") else change
-    if side is None:   # the driving model moves over on its own (desire_lib/model_lane_move.py)
-      own = str(getattr(md.meta, "modelLaneChange", "none"))
-      side = own if own in ("left", "right") else None
+    # The driving model moves over on its own (desire_lib/model_lane_move.py). What was asked for goes first, but not a change that is over.
+    own = str(getattr(md.meta, "modelLaneChange", "none"))
+    if own in ("left", "right") and (side is None or (self.drift is not None and requested not in ("left", "right") and own != side)):
+      self.reset()
+      side, self.own = own, True
     if driver_signal(cs):
       self.waiting = side if side is not None and side == lever_side(cs) else None
       return None   # the BCM is flashing lamps for the driver (or the lamp frame is stale): leave them to it
@@ -753,6 +756,7 @@ class ObdControl:
     self.hold_on = self.night_on = False
     self.turn_session = False  # this process started the hold the turn marker is for, and it has not ended
     self.turn_side = None      # side being flashed now
+    self.own_side = None       # ... for the model's own move: no request, and none has to wait for it (web_lane.read_turn_status)
     self.turn_ack_side = None  # side whose last turn-on frame the BCM answered positively (the web lane-change button
     self.turn_ack_mono = 0.0   # waits for one sent after its press: status turn_ack / turn_ack_mono)
     self.turn_night = False    # night mode lighting now
@@ -1195,7 +1199,7 @@ class ObdControl:
     # A matching *positive* turn-on reply is required. flash_lit alone also
     # covers commands whose outcome was unknown and still require a release.
     proposal = int(getattr(md.meta, "passSignalStartMonoTime", 0)) if md is not None else 0
-    token = proposal if side and not hazard else 0
+    token = proposal if side and not hazard and not self.hold.own else 0
     if token:
       # A delayed or mixed-version proposal must not turn into an ordinary
       # lever hold. Recheck opt-in in this process before the first blink.
@@ -1225,6 +1229,10 @@ class ObdControl:
     if hazard:
       side = "hazard"
     side = self._check_side(t, side, cs)
+    if side is not None and self.hold.own:
+      self.own_side = side
+    elif side == self.own_side or self.turn_side != self.own_side:   # asked for by now, or let go
+      self.own_side = None
     night = night_on and self._night_ok(cs)
     test = test_on if test_on and self._test_ok(cs) else 0
     driver = driver_signal(cs)
@@ -2304,6 +2312,7 @@ class ObdControl:
               "dongle": self.link.address if self.link is not None else self.saved_addr,
               "pass_ready": self._pass_ready(connected),
               "turn": self.turn_side, "night": self.turn_night,
+              "turn_own": self.turn_side is not None and self.turn_side == self.own_side,
               "test": self.turn_test, "turn_lit": self.turn_lit,
               "turn_ack": self.turn_ack_side if self.turn_ack_side == self.turn_side else None,
               "turn_ack_mono": self.turn_ack_mono if self.turn_ack_side == self.turn_side else 0.0,

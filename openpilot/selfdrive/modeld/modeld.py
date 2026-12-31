@@ -1006,9 +1006,12 @@ def main(demo=False):
       modelv2_send.modelV2.meta.leverTurn = DH.lever_turn
       modelv2_send.modelV2.meta.laneChangeBsmAbort = DH.bsm_abort_alert
       modelv2_send.modelV2.meta.autoLaneChange = DH.auto_change
-      route = sm['carrotMan'] if sm.seen['carrotMan'] and time.monotonic() - sm.recv_time['carrotMan'] < .5 else None
+      # The model may go over to the next lane on its own: the lamp and a message (ModelLaneMove). Only from fresh messages.
+      steers = model_output_valid and all(sm.valid[s] and sm.alive[s] for s in ('carState', 'carControl')) and \
+        sm['carControl'].latActive and not DH.by_lane_lines(v_ego)
+      route = sm['carrotMan'] if sm.valid['carrotMan'] and sm.alive['carrotMan'] else None
       modelv2_send.modelV2.meta.modelLaneChange = lane_move.update(
-        modelv2_send.modelV2, car_state, sm['carControl'].latActive and model_output_valid, DH.nobody_asks,
+        modelv2_send.modelV2, car_state, steers, DH.nobody_asks('none' if route is None else route.atcType),
         0 if route is None else route.xTurnInfo, 0. if route is None else route.xDistToTurn) or 'none'
       modelv2_send.modelV2.meta.autoLaneChangeWaits = DH.auto_change_waits
       modelv2_send.modelV2.meta.autoLaneChangePosts = DH.posts_ahead or DH.bsm_abort_posts and DH.bsm_abort_alert != log.LaneChangeDirection.none

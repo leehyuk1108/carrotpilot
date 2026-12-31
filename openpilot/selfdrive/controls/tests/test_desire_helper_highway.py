@@ -367,3 +367,34 @@ def test_two_changes_with_the_real_lamp_control(tmp_path):
     assert 1.75 < d.log[end][3] < 2.4            # it goes off just past the line, as after the lever (LaneChangeHold)
   assert d.rig.sent.count(TURN_ON["right"]) >= 2 and TURN_ON["left"] not in d.rig.sent
   assert not d.rig.turn_held and d.log[-1][2] is None
+
+
+@pytest.mark.parametrize("own", ["left", "right"])
+@pytest.mark.parametrize("asked", ["left", "right"])
+def test_the_lamp_of_the_models_own_move_holds_no_change_up(tmp_path, own, asked):
+  """The real lamp control flashes for a move the model makes by itself (ModelLaneMove): the same change as without it."""
+  def drive(folder, side):
+    folder.mkdir()
+    d = Motorway(folder)
+    d.md.meta.modelLaneChange = side
+    d.run(2)
+    assert d.rig.ctl.turn_side == (side if side != "none" else None) and d.log[-1][2] is None
+    d.ask(asked)
+    asked_at = d.t
+    assert d.until(LCS.laneChangeStarting) is not None
+    assert d.log[-1][2] == asked        # asked for by now: that side flashes, answered
+    return d.t - asked_at
+
+  assert drive(tmp_path / "own", own) == pytest.approx(drive(tmp_path / "none", "none"), abs=1.0)
+
+
+@pytest.mark.parametrize("own", ["left", "right"])
+@pytest.mark.parametrize("asked", ["left", "right"])
+def test_nor_the_button_on_the_web_page(tmp_path, own, asked):
+  d = Motorway(tmp_path)
+  d.helper.web_lane.status = lambda now: read_turn_status(now, d.rig.ctl.status_path)
+  d.md.meta.modelLaneChange = own
+  d.run(2)
+  d.update(web="laneLeft" if asked == "left" else "laneRight")
+  assert d.until(LCS.preLaneChange, limit_s=1.0) is not None     # taken: the dongle's answer for that side is in
+  assert d.helper.web_lane.confirmed and d.log[-1][2] == asked

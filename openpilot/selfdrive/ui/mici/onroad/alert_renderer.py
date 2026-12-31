@@ -224,9 +224,9 @@ class AlertRenderer(Widget):
     alert, _ = self._pending_presentation
     return alert or self._prev_alert, alert is None
 
-  def _auto_side(self, field='autoLaneChange') -> IconSide:
+  def _auto_side(self) -> IconSide:
     try:
-      side = str(getattr(ui_state.sm['modelV2'].meta, field))
+      side = str(ui_state.sm['modelV2'].meta.autoLaneChange)
     except (KeyError, AttributeError):
       side = 'none'
     # (fading out, the message is over)
@@ -254,7 +254,9 @@ class AlertRenderer(Widget):
       icon_margin_y = 5
 
     elif event_name in ('autoLaneChange', 'autoLaneChangeWaiting', 'modelLaneChange'):   # no lever: the side is in the message
-      icon_side = self._auto_side('modelLaneChange' if event_name == 'modelLaneChange' else 'autoLaneChange')
+      icon_side = self._auto_side()
+      if event_name == 'modelLaneChange':   # its field may be over before the message is
+        icon_side = IconSide.left if alert.text2.startswith("왼쪽") else IconSide.right
       waits = event_name == 'autoLaneChangeWaiting'
       if icon_side == IconSide.left:
         txt_icon = self._txt_blind_spot_left if waits else self._txt_turn_signal_left

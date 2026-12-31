@@ -4,6 +4,7 @@ import signal
 import socket
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
@@ -700,6 +701,42 @@ def test_hold_rule_lights_the_side_the_model_goes_over_to_on_its_own():
   assert h.update(own_move("left"), car(lamps=False)) is None
   assert h.update(own_move("left", hold="right"), car()) == "right"           # what was asked for goes first
   assert h.update(own_move("left", desire="laneChangeRight"), car()) == "right"
+
+
+def test_the_models_own_move_goes_before_the_rest_of_a_change_that_is_over():
+  h, t = oc.LaneChangeHold(), 10.0
+  for y in (1.7, 1.4, 1.1):
+    t += 0.05
+    assert h.update(model("laneChangeLeft", lines=(y, 3.5 - y)), car(), t) == "left"
+  still = model(lines=(1.0, 2.5))
+  assert h.update(still, car(), t + 0.05) == "left" and h.drift is not None and not h.own   # the car still goes over
+  still.meta.modelLaneChange = "right"
+  assert h.update(still, car(), t + 0.10) == "right" and h.own
+  still.meta.modelLaneChange = "none"
+  assert h.update(still, car(), t + 0.15) is None                                          # and the old one is forgotten
+
+
+def test_the_status_says_whose_lamp_it_is_until_it_is_out(tmp_path):
+  from openpilot.selfdrive.controls.lib.desire_lib.web_lane import read_turn_status
+  r = turn_rig(tmp_path)
+
+  def seen():
+    raw = json.loads(Path(r.ctl.status_path).read_text())
+    return raw["turn"], raw["turn_own"], read_turn_status(raw["mono"], r.ctl.status_path)["turn"]
+  run_for(r, 1.0, own_move("none"), car())
+  assert seen() == (None, False, None)
+  run_for(r, 1.0, own_move("left"), car())
+  assert seen() == ("left", True, None)              # nobody has to wait for it
+  run_for(r, 0.1, own_move("none", hold="left"), car())
+  assert seen() == ("left", False, "left")           # somebody asked for that side by now
+  let_go(r)
+  assert seen() == (None, False, None)
+  run_for(r, 0.3, own_move("left"), car())
+  r.step(0.05, own_move("none", hold="right"), car())
+  while r.ctl.turn_side == "left":                   # its last flash lasts out its time
+    assert seen() == ("left", True, None)
+    r.step(0.05, own_move("none", hold="right"), car())
+  assert seen() == ("right", False, "right")
 
 
 def test_the_models_own_lane_change_flashes_from_the_first_frame_and_gives_the_lamps_back(tmp_path):

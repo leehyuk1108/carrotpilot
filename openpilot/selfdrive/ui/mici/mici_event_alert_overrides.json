@@ -432,9 +432,9 @@
       "titleFontPx": 56,
       "subtitleFontPx": 36
     },
-    "EVENTS.modelLaneChange.WARNING": {
+    "EVENTS.modelLaneChange.PERMANENT": {
       "eventName": "modelLaneChange",
-      "eventType": "WARNING",
+      "eventType": "PERMANENT",
       "source": "EVENTS",
       "titleFontPx": 42,
       "subtitleFontPx": 34

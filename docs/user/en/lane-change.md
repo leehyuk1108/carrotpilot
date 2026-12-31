@@ -141,15 +141,17 @@ It starts without a push on the wheel. Steering the other way or signalling to t
 
 Added 2026-12-31. The driving model sometimes goes over to the next lane with no lever and no request, for example into a left-turn pocket while driving with NoO. **"모델이 곧 차선을 변경합니다"** ("the model is about to change lanes") then shows for up to 4 seconds with one sound, and a GM car with an OBD dongle and the turn-signal hold (`ObdTurnSignalHold`) flashes that side from the same moment. It only tells: steering is not changed.
 
-**When**: all of this for 0.3 seconds.
+**When**: all of this for 0.25 seconds.
 
-- The model's path 3 seconds ahead (15-50 m) has left its place in the lane by more than **0.8 m**, if the route's next turn is within 300 m and to the same side. Otherwise by more than **1.2 m**.
+- The model's path 3 seconds ahead (15-50 m) has left its place in the lane by more than **0.8 m**, if the route's next turn is within 300 m and to the same side. Otherwise by more than **1.2 m**. It also has to get closer to the line it goes over by at least half of that: where only the other line runs off, nothing is announced.
 - The path runs along the road. More than 8 degrees off the lane line counts as a turn and is not announced.
 - There is room for a lane (2.2 m) between the line on that side and the road edge.
-- openpilot steers, at 15 km/h or more, with no turn signal, hazards, lane change or turn asked for, and no hand on the wheel in the last 2 seconds.
+- openpilot steers, at 15 km/h or more, with no turn signal, hazards, lane change or turn asked for, and no hand on the wheel in the last 2 seconds. Not while the lane lines steer (`UseLaneLineSpeed`).
 
-**When it ends**: once the path has stayed in the lane for 1 second (3 seconds at least, 8 at most). At once with the lever, a push against it, or when openpilot stops steering.
+**When it ends**: once the path has stayed in the lane for 1 second (3 seconds at least, 8 at most). When the model's path turns to the other side for 0.3 seconds, and at once with the lever, a push against it, or when openpilot stops steering. After the full 8 seconds that side is announced again only once the path has come back into the lane.
 
+- Other warnings, such as too little steering torque or a braking fault, show before it.
+- The lamp of such a move holds no other lane change up: a press on the settings web page or an `AutoTurnControl` request takes over with its own side.
 - It does not look for a car beside you. It is no lane-change request but a notice of what the model is already doing, so it cannot hold it back either. Watching the surroundings is up to the driver.
 - Hyundai, Kia and other cars only get the message. They read a lamp that is lit for them as the lever, which could start a lane change, so it is not lit there.
 - Checked: 167 minutes of Traverse drives replayed (openpilot steered for 42 of them), and it came on twice. Going into a left-turn pocket it came on about 3 seconds before the wheels reached the line; ahead of a right turn the driver took over 0.8 seconds later. **Not yet checked on the road.**

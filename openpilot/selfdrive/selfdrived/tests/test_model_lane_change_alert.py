@@ -1,4 +1,4 @@
-"""modelV2.meta.modelLaneChange in selfdrived: one sound, and the message for the first seconds of each move."""
+"""modelV2.meta.modelLaneChange in selfdrived: the message, with its sound, for the first seconds of each move."""
 import ast
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -23,10 +23,12 @@ def rig():
   names = [ast.unparse(s).split(' = ')[0] for s in body]
   part = body[names.index('own'):names.index('auto_lane_change')]
   clock, events = Clock(), []
-  me = NS(model_lane_change=('none', 0.0), events=NS(add=events.append), sm={})
+  me = NS(model_lane_change=('none', 0.0), events=NS(add=events.append), sm=type('SM', (dict,), {})())
+  me.sm.alive = {'modelV2': True}
   run = compile(ast.fix_missing_locations(ast.Module(body=part, type_ignores=[])), str(SOURCE), 'exec')
 
-  def step(side, dt=0.01):
+  def step(side, dt=0.01, alive=True):
+    me.sm.alive['modelV2'] = alive
     clock.now += dt
     events.clear()
     me.sm['modelV2'] = NS(meta=NS(modelLaneChange=side))
@@ -35,19 +37,47 @@ def rig():
   return step, limit
 
 
-def test_one_sound_and_the_message_until_its_time_is_up():
+def test_the_message_until_its_time_is_up():
   step, limit = rig()
   assert step('none') == []
-  assert step('left') == [EventName.audioLaneChange, EventName.modelLaneChange]
-  assert step('left') == [EventName.modelLaneChange]
+  assert step('left') == step('left') == [EventName.modelLaneChange]
   assert step('left', limit - 0.1) == [EventName.modelLaneChange]
   assert step('left', 0.2) == []        # the lamp goes on
   assert step('none') == []
-  assert step('right') == [EventName.audioLaneChange, EventName.modelLaneChange]
+  assert step('right') == [EventName.modelLaneChange]
 
 
 def test_the_other_side_is_a_new_move():
   step, limit = rig()
   step('left')
   assert step('left', limit + 1.0) == []
-  assert step('right') == [EventName.audioLaneChange, EventName.modelLaneChange]
+  assert step('right') == [EventName.modelLaneChange]
+
+
+def test_the_last_message_of_a_model_that_is_gone_does_not_stay():
+  step, _ = rig()
+  step('left')
+  assert step('left', alive=False) == []
+
+
+def test_it_comes_with_its_sound_under_every_warning_and_with_always_lateral_alone():
+  from openpilot.selfdrive.selfdrived.alertmanager import AlertManager
+  from openpilot.selfdrive.selfdrived.events import ET, AudibleAlert, Events
+  args = [None, None, {'modelV2': NS(meta=NS(modelLaneChange='left'))}, True, 0, None]
+
+  def shown(*names, types=(ET.PERMANENT, ET.WARNING)):
+    am, sounds = AlertManager(), []
+    for frame in range(60):
+      events = Events()
+      if frame >= 20:
+        events.add(EventName.modelLaneChange)
+      for name in names:
+        events.add(name)
+      am.add_many(frame, events.create_alerts(list(types), args))
+      am.process_alerts(frame, set())
+      sounds.append((am.current_alert.alert_type, am.current_alert.audible_alert))
+    return sounds
+  alone = shown(types=(ET.PERMANENT,))
+  assert alone[19][0] == '' and set(alone[20:]) == {('modelLaneChange/permanent', AudibleAlert.laneChange)}   # from its first frame
+  for name in (EventName.steerSaturated, EventName.brakeNoResponse, EventName.fcw):
+    assert not any('modelLaneChange' in kind for kind, _ in shown(name))

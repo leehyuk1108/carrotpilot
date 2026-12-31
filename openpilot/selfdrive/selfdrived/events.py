@@ -377,7 +377,7 @@ def model_lane_change_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.S
     "모델이 곧 차선을 변경합니다",
     f"{side} 차로로 옮겨요",
     AlertStatus.normal, AlertSize.mid,
-    Priority.LOW, VisualAlert.none, AudibleAlert.none, .2)   # its sound: audioLaneChange, once
+    Priority.LOWER, VisualAlert.none, AudibleAlert.laneChange, .2)   # under every warning (steerSaturated is LOW); it sounds once (soundd)
 
 
 def below_steer_speed_alert(CP: car.CarParams, CS: car.CarState, sm: messaging.SubMaster, metric: bool, soft_disable_time: int, personality) -> Alert:
@@ -931,7 +931,7 @@ EVENTS: dict[int, dict[str, Alert | AlertCallbackType]] = {
   },
   # The driving model goes over to the next lane on its own (desire_lib/model_lane_move.py): the lamp flashes from the same moment on.
   EventName.modelLaneChange: {
-    ET.WARNING: model_lane_change_alert,
+    ET.PERMANENT: model_lane_change_alert,   # with Always Lateral too
   },
   EventName.autoLaneChangeWaiting: {
     ET.WARNING: Alert(

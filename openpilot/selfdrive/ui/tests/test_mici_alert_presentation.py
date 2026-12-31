@@ -170,20 +170,20 @@ class TestMiciAlertLayout(unittest.TestCase):
     m = load_events()
     events = m.Events()
     events.add(m.EventName.modelLaneChange)
-    alert, = events.create_alerts([m.ET.WARNING], callback_args())
+    alert, = events.create_alerts([m.ET.PERMANENT], callback_args())
     self.assertEqual((alert.alert_text_1, alert.alert_text_2), ("모델이 곧 차선을 변경합니다", "왼쪽 차로로 옮겨요"))
     for width in (476, 536):
-      with self.subTest(width=width):
-        renderer, ns = load_layout()
-        renderer._rect = Rect(536 - width, 0, width, 240)
-        renderer._alert_y_filter.x = 0.
-        ui_alert = ns['Alert'](alert.alert_text_1, alert.alert_text_2, alert.alert_size,
-                               alert.alert_status, alert.visual_alert, alert.alert_type)
-        layout = renderer._icon_helper(ui_alert)
-        renderer._draw_text(ui_alert, layout)
-        self.assertIsNotNone(layout.icon)
-        self.assertEqual(renderer._alert_text1_label._cached_wrapped_lines, ["모델이 곧 차선을", "변경합니다"])
-        self.assertEqual(renderer._alert_text2_label._cached_wrapped_lines, ["왼쪽 차로로 옮겨요"])
+      for text, side in (("왼쪽 차로로 옮겨요", "left"), ("오른쪽 차로로 옮겨요", "right")):
+        with self.subTest(width=width, side=side):
+          renderer, ns = load_layout()
+          renderer._rect = Rect(536 - width, 0, width, 240)
+          renderer._alert_y_filter.x = 0.
+          ui_alert = ns['Alert'](alert.alert_text_1, text, alert.alert_size, alert.alert_status, alert.visual_alert, alert.alert_type)
+          layout = renderer._icon_helper(ui_alert)
+          renderer._draw_text(ui_alert, layout)
+          self.assertEqual(layout.icon.side, side)   # the arrow is on the side of the message
+          self.assertEqual(renderer._alert_text1_label._cached_wrapped_lines, ["모델이 곧 차선을", "변경합니다"])
+          self.assertEqual(renderer._alert_text2_label._cached_wrapped_lines, [text])
 
   def check_short_notice_layout(self, alert, title_text, subtitle_text, title_size):
     for width in (476, 536):

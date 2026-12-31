@@ -65,6 +65,7 @@ def load_events(device="mici"):
     "get_short_branch": lambda: "test", "Params": lambda: {"NNFFModelName": "TEST CAR"},
     "CV": SimpleNamespace(MS_TO_KPH=3.6, MS_TO_MPH=2.236936, KPH_TO_MS=1 / 3.6), "alert_presentation": presentation,
     "signaled_fast_car": signaled_fast_car,
+    "JETSON_DISK": "jetson disk", "read_parked_state": lambda: None, "stopped_for": lambda state: None,
     "log": SimpleNamespace(LiveCalibrationData=SimpleNamespace(Status=SimpleNamespace(recalibrating=1))),
   }
   for name, members in {

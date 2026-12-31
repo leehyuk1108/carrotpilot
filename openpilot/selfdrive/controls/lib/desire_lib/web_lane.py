@@ -34,7 +34,8 @@ _NAMES = {BLINKER_LEFT: "left", BLINKER_RIGHT: "right"}
 
 
 def read_turn_status(now, path=OBD_STATUS):
-  """obd_control's fresh status (else None: missing, unreadable or stale). Its "connected" and "error" are the caller's."""
+  """obd_control's fresh status (else None: missing, unreadable or stale). Its "connected" and "error" are the caller's.
+  The lamp of a move that the model makes on its own ("turn_own") is nobody's request: here it counts as off."""
   try:
     with open(path, encoding="utf-8") as f:
       s = json.loads(f.read(4096))
@@ -45,6 +46,8 @@ def read_turn_status(now, path=OBD_STATUS):
   mono = s.get("mono")
   if type(mono) not in (int, float) or not math.isfinite(mono) or not 0.0 <= now - mono <= OBD_STATUS_MAX_AGE_S:
     return None
+  if s.get("turn_own") is True:
+    s["turn"] = s["turn_ack"] = None
   return s
 
 

@@ -133,6 +133,16 @@ class TestSoundd:
       heard += soundd.get_sound_data(4).tolist()
     assert heard == [1, 2, 3, 4, 5, 6, 7, 8, 1, 2, 3, 4, 5, 6, 7, 8, 0, 0, 0, 0]
 
+  def test_a_lane_change_sounds_once_however_long_its_message_shows(self):
+    soundd = Soundd.__new__(Soundd)
+    soundd.current_alert, soundd.current_alert_type, soundd.current_sound_frame, soundd.current_volume = AudibleAlert.none, "", 0, 1.
+    soundd.loaded_sounds = {AudibleAlert.laneChange: np.arange(1, 5, dtype=np.float32)}
+    heard = []
+    for alert in [AudibleAlert.laneChange] * 5 + [AudibleAlert.none] + [AudibleAlert.laneChange] * 3:
+      soundd.update_alert(alert, "modelLaneChange/permanent")
+      heard += soundd.get_sound_data(2).tolist()
+    assert heard == [1, 2, 3, 4] + [0] * 8 + [1, 2, 3, 4, 0, 0]
+
   def test_a_reused_wav_does_not_inherit_dm_gain(self):
     soundd = Soundd.__new__(Soundd)
     soundd.current_alert = AudibleAlert.none

@@ -509,11 +509,9 @@ class SelfdriveD:
           cloudlog.event("brakeNoResponse", brake=brake, aEgo=float(CS.aEgo), vEgo=float(CS.vEgo), error=True)
 
     # Handle lane change
-    own = str(self.sm['modelV2'].meta.modelLaneChange)   # the model goes over on its own
+    own = str(self.sm['modelV2'].meta.modelLaneChange) if self.sm.alive['modelV2'] else "none"   # the model goes over on its own
     if own != self.model_lane_change[0]:
       self.model_lane_change = (own, time.monotonic())
-      if own != "none":
-        self.events.add(EventName.audioLaneChange)
     if own != "none" and time.monotonic() - self.model_lane_change[1] < MODEL_LANE_CHANGE_ALERT_S:
       self.events.add(EventName.modelLaneChange)
     auto_lane_change = str(self.sm['modelV2'].meta.autoLaneChange)
