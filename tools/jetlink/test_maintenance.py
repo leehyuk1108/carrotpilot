@@ -43,7 +43,7 @@ def packaging(tmp_path, monkeypatch):
   return source, built
 
 
-@pytest.mark.parametrize('branch', ['WIP-FR', 'cluster_jetson'])
+@pytest.mark.parametrize('branch', ['WIP-FR', 'WIP-FD', 'cluster_jetson'])
 def test_sync_packages_only_reviewed_branches(tmp_path, packaging, branch):
   source, built = packaging
   source['branch'] = branch

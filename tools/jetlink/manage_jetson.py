@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[2]
 STATE = Path('/data/hl-jetson')
 N16_SELECTION = Path('/data/models/carrot-jetlink-n16.json')
 ALIAS = 'hl-paired-jetson'
-DEPLOYMENT_BRANCHES = frozenset({'cluster_jetson', 'WIP-FR'})
+DEPLOYMENT_BRANCHES = frozenset({'cluster_jetson', 'WIP-FR', 'WIP-FD'})
 TERMINAL = {'succeeded', 'failed', 'rolled-back', 'needs-attention', 'interrupted', 'cancelled'}
 
 
