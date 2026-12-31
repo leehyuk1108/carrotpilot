@@ -48,6 +48,20 @@ def parked():
               and (state.get('parked') is True or (state.get('started') is False and state.get('ignition') is False)))
 
 
+def compiling():
+  """The manager has stopped the models to compile one, or does not say."""
+  from openpilot.system.manager.parked import read_state, WEB_STALE_S
+  state = read_state(max_age=WEB_STALE_S)
+  return state is None or bool(state.get('compile_now'))
+
+
+def at_hand(sha, there=None):
+  """May the Jetson change to this model now: in park, or also in a drive to one that it only has to load. The internal model drives
+  meanwhile, and modeld lets go of the present one only once openpilot can no longer engage (modeld.LiveSwitch). there: what the Jetson
+  is known to have, held() if nobody else knows."""
+  return parked() or (sha in (held() if there is None else there) and not compiling())
+
+
 def ignition_off():
   """True with the ignition off, None if the manager does not know or does not say, or no panda says so now."""
   from openpilot.system.manager.parked import read_state, WEB_STALE_S
@@ -99,19 +113,24 @@ def _queue_lock():
 
 
 def schedule(sha):
+  """The model that is in use takes back what was chosen instead of it: nothing has to change then."""
   if sha is not None and not (isinstance(sha, str) and sha in MODELS):
     raise ValueError('Unknown Jetson model')
+  link = jetlink_status._snapshot()[2]
   with _queue_lock():
+    approved = read('approved')
     if sha is None:
       (ROOT / 'requested').unlink(missing_ok=True)
+    elif approved and approved['sha'] == sha and link.get('state') == 'ready' and link.get('sha256') == sha:
+      save('requested', {'id': approved['id'], 'sha': sha})
     else:
       save('requested', {'id': secrets.token_hex(16), 'sha': sha})
 
 
-def approve(request, fingerprint):
+def approve(request, fingerprint, there=None):
   # A cancellation or a newer choice wins even at the end of warm-up.
   with _queue_lock():
-    if request != read('requested') or not parked():
+    if request != read('requested') or not at_hand(request['sha'], there):
       return False
     save('approved', {**request, 'contract': fingerprint})
     return True

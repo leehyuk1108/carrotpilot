@@ -9,10 +9,10 @@ def line(place, style='dashed', color='white', begin=0., seen=True, alpha=1.):
   return SimpleNamespace(place=place, style=style, color=color, begin=begin, end=80., seen=seen, alpha=alpha)
 
 
-def marks(*lines, index=0, count=0, beside=(False, False), at=NOW, beside_at=NOW, posts=(), center=(0., 0., 80., 0.), far=(False, False),
+def marks(*lines, index=0, count=0, at=NOW, posts=(), center=(0., 0., 80., 0.), far=(False, False),
           guides=()):
   return SimpleNamespace(timestampEof=at, lines=list(lines), posts=list(posts), center=list(center), laneWidth=3.4, laneIndex=index, laneCount=count,
-                         leftBeside=beside[0], rightBeside=beside[1], besideEof=beside_at, leftPosts=far[0], rightPosts=far[1], guides=list(guides))
+                         leftPosts=far[0], rightPosts=far[1], guides=list(guides))
 
 
 def test_only_a_fresh_picture():
@@ -24,7 +24,7 @@ def test_only_a_fresh_picture():
 
 
 def test_the_lane():
-  assert road_view(marks(index=2, count=3), NOW) == RoadView(2, 3, beside=(False, False))
+  assert road_view(marks(index=2, count=3), NOW) == RoadView(2, 3)
   assert road_view(marks(index=0, count=3), NOW).count == 0        # not sure
   assert road_view(marks(index=4, count=3), NOW).index == 0
 
@@ -63,12 +63,6 @@ def test_posts_in_the_way():
   assert posts(20., 1.7, far=(True, False)) == (True, True)
   assert posts(30., 6.7, center=(0., 0., 30., 5.)) == (False, True)               # the road bends to the right
   assert posts(30., 1.7, center=(0., 0., 30., 5.)) == (True, False)
-
-
-def test_who_is_beside_us():
-  assert road_view(marks(beside=(True, False)), NOW).beside == (True, False)
-  assert road_view(marks(beside=(True, False), beside_at=0), NOW).beside is None
-  assert road_view(marks(beside=(True, False), beside_at=NOW - 2_000_000_000), NOW).beside is None
 
 
 def test_the_guide_colors():

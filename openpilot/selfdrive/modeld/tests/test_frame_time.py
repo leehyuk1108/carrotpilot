@@ -281,6 +281,7 @@ def test_inputs_that_are_refused_say_nothing_against_the_warp(refused):
   joining.warp = warp = lambda bufs, transforms, meanwhile: meanwhile() or 'images'
   joining.warp_kept, aside = 'key', []
   joining._set_warp_aside = aside.append
+  joining.forget, joining.wait = False, 0
   inputs = {'desire_pulse': np.zeros(8), 'traffic_convention': 1, 'action_t': 2}
   if refused:
     del inputs['action_t']

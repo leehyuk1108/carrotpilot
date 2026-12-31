@@ -1763,106 +1763,23 @@ def test_a_line_told_badly_does_not_stop_the_road(bad):
   assert sound(drive.scene) and [line.course is None for line in drive.scene.ground.lines if line.place in (0, 1)][:2] == [True, True]
 
 
-# --- who is right beside us, seen through our windows ----------------------------------------------------------------
-def through_the_window(left=False, right=False):
-  return lambda at: message() | {"besideEof": round((at - 0.2) * 1e9), "leftBeside": left, "rightBeside": right}
-
-
-def test_who_is_seen_through_our_window_drives_beside_us_without_the_lamps_glow():
+# --- whom only the blind spot's lamp tells of ------------------------------------------------------------------------
+def test_the_lamp_and_a_car_that_the_radar_has_in_that_lane_are_one():
   drive = Drive(speed=15.0)
-  drive.run(1.0)
-  drive.run(2.0, marks=through_the_window(left=True))
-  car, = (car for car in drive.scene.cars if car.alpha > 0.9)
-  assert -5.0 < car.x < -1.0 and car.y == pytest.approx(-3.4, abs=0.5) and car.glow == 0.0
-  drive.run(1.0, marks=through_the_window(left=True), state=dict(left_blindspot=True, left_blindspot_state="beside"))
-  again, = (car for car in drive.scene.cars if car.alpha > 0.9)
-  assert again.uid == car.uid and again.glow > 0.9                     # the lamp tells of the same one
-  assert not shown(drive.run(2.0, marks=through_the_window()))
-  assert not shown(drive.run(2.0, marks=lambda at: through_the_window(right=True)(at) | {"besideEof": round((at - 1.5) * 1e9)}))       # long ago
-  late = {"timestampEof": round(49.5e9), "besideEof": round(49.1e9), "leftBeside": False, "rightBeside": True}
-  assert M.read_message(message() | late, 50.0, 0.5, 50.0).beside_at == pytest.approx(49.1)      # by when he was seen, not by the road's picture
-
-
-def test_a_car_that_a_sensor_knows_is_not_drawn_again_for_our_window():
-  drive = Drive(speed=15.0)
-  drive.run(3.0, liveTracks=lambda t: NS(), marks=through_the_window(right=True),
-            state=dict(radar_points=(RadarPoint("T7", 3.0, 3.4, "liveTracks", relative_speed_mps=0.0),)))
+  drive.run(3.0, liveTracks=lambda t: NS(), state=dict(radar_points=(RadarPoint("T7", 10.0, 3.4, "liveTracks", relative_speed_mps=0.0),),
+                                                       right_blindspot=True, right_blindspot_state="beside"))
   assert len([car for car in drive.scene.cars if car.alpha > 0.5]) == 1
 
 
-def test_who_is_beside_us_and_another_ahead_of_him_are_two():
-  """the lamp does not tell where he is, our window does"""
-  drive, ahead = Drive(speed=15.0), dict(radar_points=(RadarPoint("T7", 10.0, 3.4, "liveTracks", relative_speed_mps=0.0),))
-  drive.run(3.0, liveTracks=lambda t: NS(), marks=through_the_window(right=True), state=ahead)
-  cars = sorted(car.x for car in drive.scene.cars if car.alpha > 0.5)
-  assert len(cars) == 2 and cars[0] < -1.0 and cars[1] > 6.0
-  for forward in (6.5, 8.0, 10.0):                                                # he comes later: neither takes the other's place
-    drive = Drive(speed=15.0)
-    drive.run(2.0, marks=through_the_window(right=True))
-    behind, = (car.uid for car in drive.scene.cars if car.alpha > 0.9)
-    state = dict(radar_points=(RadarPoint("T7", forward, 3.4, "liveTracks", relative_speed_mps=0.0),))
-    drive.run(1.5, liveTracks=lambda t: NS(), marks=through_the_window(right=True), state=state)
-    for _ in range(20):
-      drive.run(0.05, liveTracks=lambda t: NS(), marks=through_the_window(right=True), state=state)
-      seen = {car.uid: car.x for car in drive.scene.cars if car.alpha > 0.9}
-      assert len(seen) == 2 and seen[behind] < -1.0, (forward, seen)
+def test_a_jetson_of_before_that_still_tells_whom_it_sees_through_our_windows_draws_nobody(monkeypatch):
+  told = {"besideEof": round(49.8e9), "leftBeside": True, "rightBeside": True}
   drive = Drive(speed=15.0)
-  drive.run(3.0, liveTracks=lambda t: NS(), state=ahead | dict(right_blindspot=True, right_blindspot_state="beside"))
-  assert len([car for car in drive.scene.cars if car.alpha > 0.5]) == 1
-
-
-def test_layout_2_shows_who_is_beside_us(monkeypatch):
+  drive.run(2.0, marks=lambda at: message() | told | {"besideEof": round((at - 0.2) * 1e9)})
+  assert not [car for car in drive.scene.cars if car.alpha > 0.0]
   monkeypatch.setattr(L2, "time", NS(monotonic=lambda: 50.0))
-  say = message() | {"timestampEof": round(49.9e9), "besideEof": round(49.8e9), "leftBeside": False, "rightBeside": True}
-  state = replace(BLANK, speed_kph=60.0, lane_width_m=3.4, detected_vehicles=(), radar_points=(), road_marks=M.read_message(say, 50.0, 0.1, 50.0))
+  marks = M.read_message(message() | told | {"timestampEof": round(49.9e9)}, 50.0, 0.1, 50.0)
+  state = replace(BLANK, speed_kph=60.0, lane_width_m=3.4, detected_vehicles=(), radar_points=(), road_marks=marks)
   smoother = L2.Layout2Smoother()
   for i in range(20):
     view = smoother.update(state, 100.0 + i * 0.05)
-  car, = view.cars
-  assert car.lateral_m > 2.0 and abs(car.forward_m - L2.BSM_BESIDE_M) < 1.0 and not car.blindspot
-  for forward, many in ((10.0, 2), (3.0, 1)):                                      # another ahead of him, and himself
-    near, both = replace(state, radar_points=(RadarPoint("T7", forward, 3.4, "liveTracks", relative_speed_mps=0.0),)), L2.Layout2Smoother()
-    for i in range(20):
-      view = both.update(near, 100.0 + i * 0.05)
-    assert len(view.cars) == many, view.cars
-  for forward in (6.5, 8.0, 10.0):                                                # he comes later: neither takes the other's place
-    near, both = replace(state, radar_points=(RadarPoint("T7", forward, 3.4, "liveTracks", relative_speed_mps=0.0),)), L2.Layout2Smoother()
-    for i in range(120):
-      view = both.update(state if i < 30 else near, 100.0 + i / 30)
-      if i > 30 + 30 * (L2.RADAR_HOLD_S + L2.CAR_FADE_IN_S) + 1:
-        assert sorted(round(car.opacity, 1) for car in view.cars) == [1.0, 1.0], (forward, i, view.cars)
-  stands = replace(state, radar_points=(RadarPoint("T7", 3.0, 3.4, "liveTracks", relative_speed_mps=-60.0 / 3.6),))      # a post: it is not
-  both = L2.Layout2Smoother()                                                      # drawn, and hides nobody (Codex, 2026-12-28)
-  for i in range(30):
-    view = both.update(stands, 100.0 + i * 0.05)
-  assert len(view.cars) == 1 and abs(view.cars[0].forward_m - L2.BSM_BESIDE_M) < 1.0
-  for lamp in (False, True):                                                       # with the lamp as well, and what was a post drives off with us
-    both = L2.Layout2Smoother()
-    for i in range(90):
-      point = RadarPoint("T7", 1.0, 3.4, "liveTracks", relative_speed_mps=(-60.0 if i < 40 else 0.0) / 3.6)
-      view = both.update(replace(state, radar_points=(point,), right_blindspot=lamp, right_blindspot_state="beside" if lamp else "none"), 100.0 + i / 30)
-      seen = [car for car in view.cars if car.opacity > 0.1]
-      assert len(seen) == 1 if i > 10 else len(seen) < 2, (lamp, i, view.cars)
-  first = L2.Layout2Smoother()                                                     # the radar has only begun to tell of him: he does not go meanwhile
-  for i in range(90):
-    new = RadarPoint("T8", 1.0, 3.4, "liveTracks", relative_speed_mps=0.0)
-    view = first.update(replace(state, radar_points=(new,) if i > 30 else ()), 100.0 + i / 30)
-    assert i < 20 or [car.opacity for car in view.cars if car.opacity > 0.1] == [1.0], (i, view.cars)
-  # and nobody comes and goes again and again, wherever the radar has him and however late a picture is
-  for lateral, forward, rate in ((5.5, 3.0, 30.0), (5.7, 3.0, 30.0), (5.7, 1.0, 8.0), (3.4, 4.0, 8.0), (4.4, -2.0, 30.0)):
-    wide, shown, keys, at = L2.Layout2Smoother(), [], set(), 100.0
-    for i in range(round(12 * rate)):
-      point = RadarPoint("T9", forward, lateral, "liveTracks", relative_speed_mps=0.0)
-      at += 1.0 / rate + (0.12 if i % 7 == 0 else 0.0)
-      view = wide.update(replace(state, radar_points=(point,) if i > rate else ()), at)
-      shown.append(sum(car.opacity for car in view.cars))
-      keys |= {car.key for car in view.cars}
-    assert len(keys) <= 2 and len(wide.alias) <= 1 and len(wide.cars) == 1, (lateral, forward, rate, keys, wide.alias)
-    assert min(shown[round(1.2 * rate):]) > 0.5 and max(shown) < 1.7, (lateral, forward, rate, min(shown[round(1.2 * rate):]), max(shown))
-  assert not M.read_message(say | {"besideEof": round(49.0e9)}, 50.0, 0.1, 50.0).beside[1]
-  old = replace(state, road_marks=M.read_message(say | {"timestampEof": round(49.5e9), "besideEof": round(49.1e9)}, 50.0, 0.5, 50.0))
-  assert old.road_marks.beside[1] and L2.beside_us(old) == (False, False)          # 0.9 s ago, though the road's picture is newer
-  before = {key: value for key, value in say.items() if not key.endswith(("Beside", "besideEof"))}
-  assert M.read_message(before, 50.0, 0.1, 50.0).beside == (False, False)          # a recording of before
-  monkeypatch.setattr(L2, "time", NS(monotonic=lambda: 51.0))
-  assert L2.beside_us(state) == (False, False)
+  assert not view.cars

@@ -3,10 +3,12 @@ the dark, and where there is little left of the paint."""
 import numpy as np
 import pytest
 
+from openpilot.selfdrive.carrot.road_marks import colors
 from openpilot.selfdrive.carrot.road_marks.tests import test_road_marks as roads
-from openpilot.selfdrive.carrot.road_marks.tests.test_road_marks import FOCAL, LANE, WHITE, core, drive, hud_marks  # noqa: F401
+from openpilot.selfdrive.carrot.road_marks.tests.test_road_marks import FOCAL, LANE, WHITE, YELLOW, core, drive, hud_marks  # noqa: F401
 
 GREEN, PINK, ORANGE, BLACK = (85, 128, 116), (100, 124, 140), (90, 110, 170), (45, 128, 128)
+REDDENED = (215, 124, 235)            # white paint in the light of a brake lamp
 SIZE = min(FOCAL)
 
 
@@ -39,7 +41,7 @@ class Road(roads.Road):
         color[(np.abs(y - at) < .075) & dashed] = white
         color[(np.abs(y - at) < .075) & ~dashed & (x % 8 < 7)] = BLACK
       else:
-        color[(np.abs(y - at) < .075) & ((kind == 'solid') | dashed)] = white
+        color[(np.abs(y - at) < .075) & ((kind != 'dashed') | dashed)] = {'yellow': YELLOW, 'reddened': REDDENED}.get(kind, white)
     if self.shade:                                                      # half as bright, and lit by the blue sky alone
       light = (color[:, 0] - 16) * .55
       color = np.stack([light + 16, *((color[:, n] - 128) * .55 + tint * (light + 7) + 128 for n, tint in ((1, .19), (2, -.19)))], 1)
@@ -169,6 +171,66 @@ def test_what_shines_on_a_wet_road_is_no_band(core):  # noqa: F811
 
 def test_no_color_is_told_under_lamps_of_one_color(core):  # noqa: F811
   assert not any(answer['guides'] for answer in look(core, bands=((0., PINK),), dark=True, lamps=(-.18, .14)))
+
+
+@pytest.mark.parametrize('lamps', [(0., 0.), (-.06, .02), (-.09, 0.)], ids=['white', 'warm', 'yellow'])
+def test_a_yellow_line_is_yellow_and_a_white_one_white_in_the_dark(core, lamps):  # noqa: F811
+  answers = look(core, left='yellow', dark=True, lamps=lamps)
+  told = [{line['place']: line['color'] for line in answer['lines'] if line['alpha'] > .5} for answer in answers]
+  assert told[-1][0] == 'yellow' and told[-1][1] == 'white'
+  assert all(said.get(1, 'white') == 'white' and said.get(2, 'white') == 'white' for said in told)
+
+
+@pytest.mark.parametrize('dark', [False, True], ids=['day', 'dark'])
+def test_white_paint_that_a_brake_lamp_shines_on_is_not_yellow(core, dark):  # noqa: F811
+  for answer in look(core, left='reddened', dark=dark):
+    assert not any(line['color'] == 'yellow' for line in answer['lines'])
+
+
+class Opening(Road):
+  """from `at` m on there is another lane beside ours: the yellow line on the right goes on as white dashes. `sun`: it is low, and what it shines on
+  there is yellowish, paint and road alike"""
+  def __init__(self, at, sun):
+    super().__init__(right='yellow', left='dashed')
+    self.opens, self.sun = at, sun
+
+  def picture(self, frame, t, way):
+    self.lines = (LANE / 2, 'dashed'), (-LANE / 2, 'yellow')
+    before = super().picture(frame, t, way)
+    self.lines = (LANE / 2, 'dashed'), (-LANE / 2, 'dashed'), (-1.5 * LANE, 'solid')
+    after = super().picture(frame, t, way)
+    width, height = self.size
+    ahead, aside = np.zeros(width * height), np.full(width * height, 99.)
+    ahead[self.at], aside[self.at] = self.x + way, self.y
+    there = ahead > self.opens
+    planes = [np.where(there, after.planes[0], before.planes[0])]
+    small, near = (v.reshape(height, width)[::2, ::2].ravel() for v in (there, there & (np.abs(aside + LANE / 2) < .6)))
+    for a, b, more in zip(after.planes[1:], before.planes[1:], (-12, 12), strict=True):
+      planes.append(np.where(small, a + near * self.sun * more, b).clip(0, 255).astype(np.uint8))
+    return roads.Picture(frame, t, self.size, tuple(np.ascontiguousarray(p) for p in planes), (width, width // 2, width // 2))
+
+
+@pytest.mark.parametrize('sun', [False, True], ids=['high', 'low'])
+def test_a_yellow_line_that_goes_on_as_white_dashes_is_white_soon(core, sun):  # noqa: F811
+  said = drive(Opening(30., sun), hud_marks.Finder(core), 130)
+  told = [(way, next((line['color'] for line in answer['lines'] if line['place'] == 1 and line['alpha'] > .5), None)) for way, answer in said]
+  assert {color for way, color in told if 15 < way < 22} == {'yellow'}
+  assert {color for way, color in told if way > 42} == {'white'}
+
+
+@pytest.mark.parametrize('ground', [0., 6., 14.])
+def test_the_light_does_not_gild_white_paint(ground):
+  """hue is V less U: lamps color white paint as they color the road, the more the brighter it is"""
+  def told(yellow, light=60., dark=17.):
+    much, bright = colors.gilded(ground * (light + 8) / (dark + 8) * .85 + yellow * light, light, ground, dark)
+    return much / bright
+  assert told(0.) < .2 < .45 < told(.35)
+
+
+def test_a_bluish_road_does_not_make_grey_paint_yellow():
+  """The light of the paint and that of the road need not be the same. No road was as blue as that in 3260 looks at night (2026-12-30)."""
+  much, bright = colors.gilded(0., 44., -6., 15.)
+  assert much / bright < .1
 
 
 def test_dashes_in_the_dark(core):  # noqa: F811

@@ -152,7 +152,7 @@ class Builder:
       self.done = request['id']
       return False
     now, work = time.monotonic(), choices.work()
-    if request['id'] != self.request or now - self.asked > 5:  # Only asked while parked
+    if request['id'] != self.request or now - self.asked > 5:  # Only asked while parked, or for one that the Jetson has
       self.request, self.since = request['id'], now
     self.asked = now
     if work.get('request') == request['id']:
@@ -167,7 +167,7 @@ builder = Builder()
 
 def needs_switch():
   request = choices.selection()[1]
-  return request is not None and choices.parked() and not builder.has(request)
+  return request is not None and choices.at_hand(request['sha']) and not builder.has(request)
 
 
 def cached(peer):
@@ -175,17 +175,23 @@ def cached(peer):
   return held if isinstance(held, list) else []
 
 
+def on_jetson(peer):
+  """Engines that it only has to load. The builder may have added one since it said so."""
+  return [peer.get('loaded'), *cached(peer), *choices.held()]
+
+
 def wait_for_choice(client, peer, connected, progress):
   # Keep the USB session alive while waiting for a first choice, a retry,
-  # or a parked window. Never request an unrelated fallback engine.
+  # or a parked window: only an engine that the Jetson has is loaded in a
+  # drive. Never request an unrelated fallback engine.
   while connected():
     approved, pending, _ = choices.selection()
-    known = [peer['loaded'], *cached(peer)]
-    if pending and choices.parked() and builder.has(pending, known):
+    known, parked = on_jetson(peer), choices.parked()
+    if pending and (builder.has(pending, known) if parked else not choices.at_hand(pending['sha'], known)):
       pending = None
     target = pending or approved
-    left = downloads.wait(target['id'], time.monotonic()) if target and target['sha'] not in known else 0.
-    if (approved and approved['sha'] == peer['loaded']) or ((pending or approved) and choices.parked() and not left):
+    left = downloads.wait(target['id'], time.monotonic()) if target and target['sha'] not in (peer['loaded'], *cached(peer)) else 0.
+    if (approved and approved['sha'] == peer['loaded']) or (target and choices.at_hand(target['sha'], known) and not left):
       return peer
     progress('waiting', None, f'Download failed, trying again in {math.ceil(left / 60)} min' if left else
              'Waiting for a Jetson model selection or park')
@@ -224,9 +230,10 @@ def note_forgetting(sha, can):
 
 
 def prepare_orin(client, peer, connected, progress):
-  """Only a parked request may replace the last successfully warmed choice."""
+  """Only a parked request, or one for an engine that the Jetson has, may replace the last successfully warmed choice."""
   approved, request, _ = choices.selection()
-  new = request is not None and choices.parked() and not builder.has(request, [peer.get('loaded'), *cached(peer)])
+  known = on_jetson(peer)
+  new = request is not None and choices.at_hand(request['sha'], known) and not builder.has(request, known)
   target = request if new else approved
   if not target:
     raise PreparationDeferred('Select a V3 Jetson model in web settings while parked')
@@ -240,7 +247,8 @@ def prepare_orin(client, peer, connected, progress):
   def check():
     if not connected():
       raise PreparationDeferred('Jetson disconnected')
-    if setup and not choices.parked():
+    if setup and not (choices.at_hand(sha, known) if stage in ('load', 'warmup') else choices.parked()):
+      # In a drive it is only loaded. The Jetson may find out now that it has to build it after all.
       raise PreparationDeferred('Waiting for park or ignition off')
     if new and choices.read('requested') != request:
       raise PreparationDeferred('Jetson request changed')
@@ -250,6 +258,8 @@ def prepare_orin(client, peer, connected, progress):
 
   def report(phase, fraction=None, message=''):
     nonlocal stage, last_update, last_fraction
+    if phase == 'failed':
+      return  # The server says why with its next message, and what it was at is what failed.
     stage = phase if phase in ('mirror', 'download', 'verify', 'upload', 'patch', 'parse', 'build', 'load', 'warmup') else 'build'
     if not isinstance(fraction, (float, int)) or not math.isfinite(fraction) or not 0 <= fraction <= 1:
       fraction = None
@@ -271,7 +281,8 @@ def prepare_orin(client, peer, connected, progress):
     try:
       spec = client.ensure_engine(sha, row['size'], **args)
     except EngineMissing:
-      if not setup:
+      if not setup or not choices.parked():
+        builder.done = None
         raise PreparationDeferred('Jetson cache missing, park before installation') from None
       if client._engine_state.get('sha256') not in (None, sha):
         raise LinkError('Jetson requested a different model') from None
@@ -319,7 +330,7 @@ def prepare_orin(client, peer, connected, progress):
       raise ValueError('Jetson did not confirm the warmed model')
     check_loaded(client, state)
     check()
-    if new and not choices.approve(request, fingerprint):
+    if new and not choices.approve(request, fingerprint, known):
       raise PreparationDeferred('Jetson request or park state changed')
     with contextlib.suppress(OSError):  # A full disk is no reason to stay without the Jetson.
       note_forgetting(sha, client.can_forget)

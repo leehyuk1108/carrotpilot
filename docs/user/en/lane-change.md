@@ -119,7 +119,7 @@ It starts without a push on the wheel. Steering the other way or signalling to t
 
 **When it does not**
 
-- A car beside: the car's BSM, the radar or the look through the windows (Jetson); one is enough. "차선변경 대기중입니다 / 측면에 차량이 사라지면 차선변경합니다" (waiting for the car beside to go) is shown, the signal stays on, and it goes 2 s after the last sign of it.
+- A car beside: the car's BSM or the radar; one is enough. "차선변경 대기중입니다 / 측면에 차량이 사라지면 차선변경합니다" (waiting for the car beside to go) is shown, the signal stays on, and it goes 2 s after the last sign of it.
 - The line is not dashed, or the Jetson has not seen it. **The car's own camera is not asked.** Of a double line that is dashed on one side and solid on the other, the one on our side counts. The driver's lever and the Carrot Web button still go by the car's camera (`LaneLineCheck`).
 - The line may be a yellow or blue one, or it was not seen for more than 40 m: worn, or hidden by the car in front (since 2026-12-30).
 - The number of lanes is not certain, so that the number of the car's lane is not known, and the side to go to depends on it. With a guide line in sight, or for an exit from the rightmost lane, it goes without that number.
@@ -134,14 +134,14 @@ It starts without a push on the wheel. Steering the other way or signalling to t
 
 - In the dark a line counts as dashed only once its strokes have been seen several times to come at even steps. On a dry road that is most of the time. Under snow, or in rain with lamps shining on the road, it often is not, and then the car stays in its lane.
 - By day there is no such check: when the Jetson takes a solid line for a dashed one, nothing else holds the car back. At night, in rain or snow, against the sun and on worn paint it can miss lines, posts and bands.
-- The look through the windows has a car right beside in 62% of the moments only, and BSM can be late for a fast one. Always look for yourself.
+- BSM can be late for a fast car. A car without BSM waits only for what its radar tells of. If that looks ahead only, the car changes lanes without knowing of anybody right beside or behind it. Always look for yourself. (The Jetson's look for cars through the windows in the driver camera's picture was removed on 2026-12-30: in real drives it was on for an eighth of the time the car's BSM was, and at night the camera shows next to nothing of what is outside.)
 - It does not choose a lane at toll gates.
 
 ### `AutoTurnControlRightLaneChange` — lane change ahead of a right turn or fork
 
 Brought in from ajouatom `carrot-wip` on 2026-12-30. Off (`0`) by default, and **not yet checked on the road.** 0-2000 m in steps of 50 m. With `AutoTurnControl` 1 or 2 the car moves to the right by itself, one lane at a time, from this far before a right turn or a fork to the right in the navigation guidance. The distance is as set where the navigation says the road is a motorway, an urban expressway or a road for motor vehicles, and at most 500 m on any other road.
 
-- The order and the ways to call it off are those of `AutoTurnControl` 4 above: 2 s of the right turn signal, one lane over, and again if there is another lane. It waits while a car is there (BSM, radar, the Jetson's look through the window). Before it moves over, steering the other way or signalling left calls it off until that point is passed or the guidance has been gone for 5 s. **Once it is moving over, only steering left stops it**; the left signal then only keeps it from going on to a further lane. After a turn-back by `LaneChangeBsmAbort` it may signal for 2 s and move over once more when the car beside is gone.
+- The order and the ways to call it off are those of `AutoTurnControl` 4 above: 2 s of the right turn signal, one lane over, and again if there is another lane. It waits while a car is there (BSM, radar). Before it moves over, steering the other way or signalling left calls it off until that point is passed or the guidance has been gone for 5 s. **Once it is moving over, only steering left stops it**; the left signal then only keeps it from going on to a further lane. After a turn-back by `LaneChangeBsmAbort` it may signal for 2 s and move over once more when the car beside is gone.
 - When the guidance goes away or changes, or the setting is switched off (within 0.5 s), it starts no lane change, even with the signal already on.
 - It signals only after all of these held for 1 s: the model sees a lane to the right (2.5-5 m wide) and both its lines, the road does not end there, the line on the right is dashed, no car within 5 m ahead in that lane (now or 3 s on), 30 km/h or more, and more than 5 s to the point.
 - For the line it goes by the Jetson first and, where that has seen none or there is no Jetson, by the Traverse's own camera. Other GMs do not tell what their lines are, so they need a Jetson.
@@ -168,11 +168,11 @@ Find this under **Driving → Lane Change & Auto Turn → Lane Change**. It defa
 
 Cars the front radar sees in the next lane also block a lane change toward them. Every radar object on that side counts (1.8–5 m sideways from the planned path), not only the nearest one. The change does not start toward a side with:
 
-- a car within 10 m ahead, whatever its speed;
+- a car within 16 m ahead, whatever its speed: there is no room for two cars (about 5 m each, and a little around them) between it and yours (since 2026-12-31; 10 m before);
 - a car you are closing on fast: a gap under the minimum gap (below) 1.5 s from now, or, while it is near (within the larger of speed × 1.2 s and the minimum gap + 6 m), reached within 2–3.5 s (depending on speed);
 - a car at about your speed with a gap under the minimum gap of 6–12 m (speed × 0.3 s, at least 6 m and at most 12 m).
 
-The block releases about 0.25 s after the car leaves these limits. The front radar starts about 4 m ahead of the front bumper, so right beside and behind you only the vehicle BSM (`LaneChangeBsd` above) applies. This is the same rule that turns the Navdy lane-change icon orange (from 30 km/h). `LaneChangeBsd` does not change it. With `LaneChangeNeedTorque` at 1 or more, steering torque toward that side still starts the change regardless of this radar block, as before.
+The block releases about 0.25 s after the car leaves these limits. The front radar loses a car in the next lane once it is 4–8 m ahead, and the vehicle BSM sees it only when it has fallen farther back. So when the radar loses a car that was within 16 m, the car is taken to go on at its speed and keeps blocking until its rear bumper is 8 m behind your front bumper (10 s at most). Each of several cars is remembered on its own. When a car is seen in your lane or one lane farther away for more than 0.25 s, no later than 0.5 s after it was lost, its block ends. What has never moved, such as posts and parked cars, is not remembered. Farther back only the vehicle BSM (`LaneChangeBsd` above) applies. This is the same rule that turns the Navdy lane-change icon orange (from 30 km/h). `LaneChangeBsd` does not change it. With `LaneChangeNeedTorque` at 1 or more, steering torque toward that side still starts the change regardless of this radar block, as before.
 
 ### `LaneChangeFastCarWarn` — fast car behind: warning sensitivity
 

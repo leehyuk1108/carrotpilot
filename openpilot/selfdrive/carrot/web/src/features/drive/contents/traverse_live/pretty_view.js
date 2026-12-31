@@ -1,7 +1,7 @@
 // Pretty mode (이쁘니 모드): the external HUD's layout 2 (speed, road scene with the Navdy cars, navigation or trip
 // card) drawn with Canvas 2D by the viewing device, from the same /ws/viz stream as the 3D view. The comma only streams
 // data; nothing is rendered there. Drawing follows cluster_layout2_draw.py; geometry and text live in pretty_model.js.
-import { LiveState, NAVI_FRESH_S, RADAR_STALE_S, STALE_S, detections, laneTypes, seenBeside } from './state.js';
+import { LiveState, NAVI_FRESH_S, RADAR_STALE_S, STALE_S, detections, laneTypes } from './state.js';
 import { LaneFilter } from './lanes.js';
 import { LaneKeeper } from './pretty_change.js';
 import { BSM_ADDR, BSM_BUS, BsmCars, sideLaneY, withHistory } from './bsm_cars.js';
@@ -189,13 +189,13 @@ export function prettyInput(st, t, types, nowMs = Date.now(), leadMemo = {}, bsm
       const drawn = dets.filter((o) => o.x > 0 && o.x < 90 && Math.abs(o.lateral) < 9 && o.type !== 4);
       const lines = md ? [0, 1, 2, 3].map((i) => ({ pts: modelLine(md.ll[i]).map(([f, l]) => [f, -l]), prob: md.lp[i] ?? 0 })) : [];
       const est = bsmMemo.cars.update(t, st.frame(BSM_BUS, BSM_ADDR, t, 0.5), [sideLaneY(lines, 0), sideLaneY(lines, 1)],
-        withHistory(bsmMemo.hist, t, drawn), seenBeside(st, t));
+        withHistory(bsmMemo.hist, t, drawn));
       input.bsmCars = [];
       for (const g of est) {
         if (g.alpha < 0.3) continue;   // fading: the smoother fades it out
-        input.bsmCars.push({ key: g.key, side: g.side, kph: g.kph, forward: g.x, lateral: -g.y, lamp: g.lamp, window: g.window });
+        input.bsmCars.push({ key: g.key, side: g.side, kph: g.kph, forward: g.x, lateral: -g.y });
         if (g.x > -8) {
-          input.cars.push({ key: g.key, forward: g.x, lateral: -g.y, speed: Math.max(10, v + (g.kph ?? 0) / 3.6), blindspot: g.lamp,
+          input.cars.push({ key: g.key, forward: g.x, lateral: -g.y, speed: Math.max(10, v + (g.kph ?? 0) / 3.6), blindspot: true,
             kind: 'car' });
         }
       }

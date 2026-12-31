@@ -320,20 +320,20 @@ test("the model's lanes may turn off as sharply as they like: every line has an 
   assert.ok(frames > 60 && most > 8 && most < 100, `${frames} frames, ${most} dashes`);
 });
 
-test("who is seen through our window stands beside us without the red of the blind spot lamp", () => {
-  const run = (lamp) => { let last; drive(3, { bsm: { cars: new BsmCars(), hist: new Map() }, told: (t) => ({ besideEof: (50 + t - 0.1) * 1e9, leftBeside: true, rightBeside: false }),
-    also: (st, now) => { if (lamp) st.onCanFrames([{ bus: 0, addr: 0x142, age: 0, d: new Uint8Array([0x40, 0, 0, 0, 0x80, 0, 0, 0]) }], now); }, each: (view) => { last = view.cars.filter((c) => c.opacity > 0.9); } }); return last; };
-  const [seen, ...more] = run(false), [lit] = run(true);
-  assert.ok(seen && !more.length && seen.lateral < -2.5 && seen.forward < 0, JSON.stringify(seen)); assert.equal(seen.glow, 0);
-  assert.ok(lit?.glow > 0.9, "the lamp's is red");
+test("whom the blind spot lamp tells of stands beside us in its red, and what a Jetson of before saw through our windows is nobody", () => {
+  const run = (lamp) => { let last; drive(3, { bsm: { cars: new BsmCars(), hist: new Map() }, told: (t) => ({ besideEof: (50 + t - 0.1) * 1e9, leftBeside: true, rightBeside: true }),
+    also: (st, now) => { if (lamp) st.onCanFrames([{ bus: 0, addr: 0x142, age: 0, d: new Uint8Array([0x40, 0, 0, 0, 0x80, 0, 0, 0]) }], now); }, each: (view) => { last = view.cars.filter((c) => c.opacity > 0.1); } }); return last; };
+  const [lit, ...more] = run(true);
+  assert.ok(lit && !more.length && lit.lateral < -2.5 && lit.forward < 0 && lit.glow > 0.9, JSON.stringify(lit));
+  assert.deepEqual(run(false), []);
 });
 
-test("a car farther ahead does not take the place of who is seen through our window, as it does of whom only the lamp tells", () => {
-  for (const [window, forward, taken] of [[true, 6.5, false], [true, 4, true], [false, 6.5, true]]) {
-    const tracks = new Tracks(), lines = { width: 3.4, lanes: 0, lat: 0, cos: 1, at: (value) => value, slopeAt: () => 0 }, one = [{ key: "b", side: 1, forward: -4, lamp: !window, window }];
+test("a car that the front sensors get takes the place of the one the lamp told of, unless it is far ahead of him", () => {
+  for (const [forward, taken] of [[6.5, true], [8, false]]) {
+    const tracks = new Tracks(), lines = { width: 3.4, lanes: 0, lat: 0, cos: 1, at: (value) => value, slopeAt: () => 0 }, one = [{ key: "b", side: 1, forward: -4 }];
     for (let i = 0; i < 60; i++) tracks.behind(one, { v: 15 }, i / 60, i ? 1 / 60 : 0, lines);
     tracks.adopt({ key: "k", kind: "car", left: [0, 0] }, { cos: 1, sin: 0 }, 1, one, lines, [forward, 3.4]);
-    assert.equal(tracks.beside.get("b").taken, taken, `${window} ${forward}`);
+    assert.equal(tracks.beside.get("b").taken, taken, `${forward}`);
   }
 });
 

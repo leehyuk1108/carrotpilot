@@ -306,11 +306,8 @@ class DesireHelper:
     """AutoTurnControl 4: the lane change the route asks for, once its lamp is answered to the FSM like a web button's.
     ahead: it is AutoTurnControlRightLaneChange that asks, see _want_right_ahead."""
     lane = self.highway_lane
-    window = view.beside if view is not None and view.beside is not None else (False, False)
-    if ahead is not None:
-      window = window[0], window[1] or not ahead[1]
-    lane.look(*(seen or bool(side.bsd_detected_now) or bool(side.side_object_detected)
-                for seen, side in zip(window, (self.left, self.right), strict=True)))
+    left, right = (bool(side.bsd_detected_now) or bool(side.side_object_detected) for side in (self.left, self.right))
+    lane.look(left, right or ahead is not None and not ahead[1])
     asker = lane.side if lane.active else wanted
     line_ok = opens = False
     if asker != BLINKER_NONE:
@@ -449,10 +446,13 @@ class DesireHelper:
 
     # obstacles
     v_ego = carstate.vEgo
+    ahead = (radarState.leadOne, *radarState.leadsCenter)
     self.left.update_obstacles(v_ego, radarState.leadLeft, carstate.leftBlindspot, ignore_bsd,
-                               bsd_hold_sec=2.0, radar_objects=radarState.leadsLeft)
+                               bsd_hold_sec=2.0, radar_objects=radarState.leadsLeft, ahead_objects=ahead,
+                               other_objects=radarState.leadsRight)
     self.right.update_obstacles(v_ego, radarState.leadRight, carstate.rightBlindspot, ignore_bsd,
-                                bsd_hold_sec=2.0, radar_objects=radarState.leadsRight)
+                                bsd_hold_sec=2.0, radar_objects=radarState.leadsRight, ahead_objects=ahead,
+                                other_objects=radarState.leadsLeft)
 
     # compute available (include BSD+object)
     if stock_codes is not None:

@@ -16,17 +16,18 @@ from openpilot.selfdrive.carrot.traffic_stop import get_traffic_stop_distance_ad
 
 
 def run_update(*, confidence=0., mode="acc", reset=False, enabled=True, second_distance=100., stop_x=1000., lane_change=None, selected_status=True,
-               lead_tau=None, jerk_factor=1., comfort_brake=2.5, t_follow=1.45):
+               lead_tau=None, jerk_factor=1., comfort_brake=2.5, t_follow=1.45, accel_min=None, a_ego=0., lead_distance=25.,
+               lead_speed=14., max_a=1.5, v_cruise=20., before=None):
   path = Path(__file__).resolve().parents[2] / "controls/lib/longitudinal_mpc_lib/long_mpc.py"
   tree = ast.parse(path.read_text(encoding="utf-8"))
   mpc = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "LongitudinalMpc")
   methods = [node for node in mpc.body if isinstance(node, ast.FunctionDef)
-             and node.name in ("update", "update_predicted_danger_margin", "process_lead", "extrapolate_lead", "set_weights")]
+             and node.name in ("update", "update_predicted_danger_margin", "process_lead", "extrapolate_lead", "set_weights", "limit_signal_stop")]
   helpers = [node for node in tree.body if isinstance(node, ast.FunctionDef)
              and node.name in ("get_stopped_equivalence_factor", "get_safe_obstacle_distance", "desired_follow_distance", "get_a_change_cost")]
   times = np.array([10.*(i/12)**2 for i in range(13)])
   namespace = {"np": np, "log": NS(LongitudinalPersonality=NS(standard=1)),
-                   "COMFORT_BRAKE": 2.5, "STOP_DISTANCE": 6., "ACCEL_MIN": -3.5, "N": 12,
+                   "COMFORT_BRAKE": 2.5, "STOP_DISTANCE": 6., "ACCEL_MIN": -3.5, "N": 12, "SIGNAL_STOP_RELEASE_JERK": 1.5, "SIGNAL_STOP_LEAD_MARGIN": .5,
                    "T_IDXS": times, "T_DIFFS": np.diff(times, prepend=0.),
                    "FCW_IDXS": times<5., "PRED_DANGER_IDXS": (times>.2)&(times<3.),
                    "SOURCES": ["lead0", "lead1", "cruise", "e2e"], "LEAD_DANGER_FACTOR": .8,
@@ -45,17 +46,18 @@ def run_update(*, confidence=0., mode="acc", reset=False, enabled=True, second_d
   jerk_cost = next(node for node in tree.body if isinstance(node, ast.Assign)
                    and any(isinstance(target, ast.Name) and target.id == 'J_EGO_COST' for target in node.targets))
   exec(compile(ast.Module(body=[jerk_cost]+helpers+methods, type_ignores=[]), str(path), "exec"), namespace)
-  lead = NS(status=selected_status, radar=True, radarTrackId=50, dRel=25., vRel=-1., vLead=14.,
+  lead = NS(status=selected_status, radar=True, radarTrackId=50, dRel=lead_distance, vRel=-1., vLead=lead_speed,
             aLeadK=-.5 if lead_tau is None else -2., aLeadTau=1.5 if lead_tau is None else lead_tau,
             modelProb=.99, cutOutTime=1., cutOutConfidence=confidence)
   second = NS(**(vars(lead) | {"dRel": second_distance, "radarTrackId": 51, "cutOutConfidence": 0.}))
-  carrot = NS(comfort_brake=comfort_brake, stop_distance=6., v_cruise=20., stop_dist=stop_x, mode=mode, myDrivingMode=3,
-              trafficStopDistanceAdjust=0., trafficStopModelLeadOffset=0., leadAccelResponse=0,
+  carrot = NS(comfort_brake=comfort_brake, stop_distance=6., v_cruise=v_cruise, stop_dist=stop_x, mode=mode, myDrivingMode=3,
+              trafficStopDistanceAdjust=0., trafficStopModelLeadOffset=0., leadAccelResponse=0, signal_stop_accel_min=accel_min,
               get_T_FOLLOW=lambda *a, **kw:t_follow, jerk_factor=jerk_factor)
   if lane_change is not None:
     carrot.lane_change_gap = lane_change
     carrot.dynamicTFollowLC = .9
-  self = NS(dt=.05, j_ego_cost=namespace['J_EGO_COST'], lead_response_state=LeadAccelResponseState(), x0=np.array([0., 15., 0.]), source="lead0", mode=mode, max_a=1.5, cruise_min_a=-1.2,
+  self = NS(dt=.05, j_ego_cost=namespace['J_EGO_COST'], lead_response_state=LeadAccelResponseState(), x0=np.array([0., 15., a_ego]), source="lead0",
+            mode=mode, max_a=max_a, signal_stop_brake=before, a_solution=np.full(13, a_ego), cruise_min_a=-1.2,
             lead_gap_states=(LeadGapState(), LeadGapState()), lead_gap_margins=np.zeros((13,2)),
             lead_comfort_states=(LeadComfortState(), LeadComfortState()),
             params=np.zeros((13,8)), prev_a=np.zeros(13), yref=np.zeros((13,6)),
@@ -66,6 +68,7 @@ def run_update(*, confidence=0., mode="acc", reset=False, enabled=True, second_d
     return np.column_stack([distance + speed * times, np.full(13, speed)]), speed
   self.process_lead = process_lead
   self.weight_calls = []
+  self.limit_signal_stop = lambda *args:namespace['limit_signal_stop'](self, *args)
   self.set_cost_weights = lambda *args:self.weight_calls.append(args)
   self.set_weights = lambda *args, **kwargs:namespace['set_weights'](self, *args, **kwargs)
   if lead_tau is not None:
@@ -73,7 +76,7 @@ def run_update(*, confidence=0., mode="acc", reset=False, enabled=True, second_d
     self.process_lead = lambda lead:namespace['process_lead'](self, lead)
   self.update_predicted_danger_margin=lambda *a:namespace["update_predicted_danger_margin"](self,*a)
   arrays=[np.zeros(13) for _ in range(4)]
-  namespace["update"](self, carrot, reset, NS(leadOne=lead, leadTwo=second), 20., *arrays, cutout_relief_enabled=enabled)
+  namespace["update"](self, carrot, reset, NS(leadOne=lead, leadTwo=second), v_cruise, *arrays, cutout_relief_enabled=enabled)
   return self, times
 
 
@@ -168,3 +171,37 @@ def test_lead_mode_keeps_only_the_lead_obstacles():
   np.testing.assert_array_equal(lead.yref[:,1:4], np.zeros((13, 3)))
   assert lead.weight_calls == acc.weight_calls
   assert lead.predicted_danger_margin == acc.predicted_danger_margin
+
+
+FAR = {"stop_x": 60., "lead_distance": 200., "second_distance": 200.}
+
+
+def test_a_signal_stop_limits_the_braking_to_what_it_needs():
+  """traffic_stop.py, SignalStopLine.accel_min: for the whole horizon, and from the present braking to that at the release jerk."""
+  baseline, times = run_update(**FAR)
+  assert baseline.source == 'e2e' and np.all(baseline.params[:,0] == -3.5) and baseline.signal_stop_brake is None
+  for a_ego, now in ((0., -.8), (-.8, -.8), (-2., -1.925)):
+    limited, _ = run_update(**FAR, accel_min=-.8, a_ego=a_ego)
+    assert limited.signal_stop_brake == pytest.approx(now)
+    np.testing.assert_allclose(limited.params[:,0], np.minimum(-.8, now + 1.5 * np.maximum(times - .5, 0.)))
+    np.testing.assert_array_equal(limited.params[:,1:], baseline.params[:,1:])
+  assert run_update(**FAR, accel_min=-.8, a_ego=-2., before=-1.2)[0].signal_stop_brake == pytest.approx(-1.125)  # the next frame
+  assert run_update(**FAR, accel_min=-2.5, a_ego=-1., before=-1.)[0].signal_stop_brake == -2.5  # harder at once
+  assert np.all(run_update(**FAR, accel_min=-4.8)[0].params[:,0] == -3.5)
+
+
+@pytest.mark.parametrize("kwargs", (
+  {"stop_x": 80.},  # a slower lead
+  FAR | {"lead_distance": 65.6, "lead_speed": 0.}, FAR | {"lead_distance": 66., "lead_speed": 0.},  # one that stands there
+  FAR | {"second_distance": 5.}, FAR | {"reset": True}, FAR | {"v_cruise": 14.9}, FAR | {"v_cruise": float("nan")},
+  FAR | {"max_a": -.65}))  # the braking for a car that may cut in
+def test_anything_else_to_brake_for_has_no_such_limit(kwargs):
+  baseline, _ = run_update(**kwargs)
+  limited, _ = run_update(**kwargs, accel_min=-.4, before=-1.)
+  np.testing.assert_array_equal(limited.params, baseline.params)
+  assert limited.signal_stop_brake is None
+
+
+def test_a_car_standing_beyond_the_signal_stop_leaves_the_limit():
+  limited, _ = run_update(**FAR | {"lead_distance": 66.2, "lead_speed": 0.}, accel_min=-.8)  # the obstacle for the stop is 65.6 m ahead
+  assert limited.params[0,2] == pytest.approx(65.6, abs=.05) and limited.signal_stop_brake == -.8

@@ -5,7 +5,7 @@ in carrot/atc_highway.py). Each goes through the phases of a Carrot web button p
 - "changing lanes" is announced (meta.autoLaneChange) while the lamp has flashed SIGNAL_S. The next change signals again as soon as this
   one is over, so the car never goes over the next line sooner than that.
 - while somebody is beside or behind us on that side the lamp stays on and the change waits (meta.autoLaneChangeWaits): the car's
-  blind-spot signal, a radar object, or the driver camera's look through that window. Each counts for CLEAR_S after it was last there.
+  blind-spot signal or a radar object. Each counts for CLEAR_S after it was last there.
 - then the lane-change logic starts it, over a line that the Jetson sees dashed on our side (carrot/road_view.py; the car's own camera is
   not asked) and with no posts in the way. Posts that come up before the car is over the line turn it back. From there it is a change like any other: the lamp goes off as after a lever press (obd_control.LaneChangeHold).
 
@@ -20,7 +20,7 @@ from openpilot.selfdrive.controls.lib.desire_lib.web_lane import WebLaneRequest,
 
 SIDES = {'highway left': BLINKER_LEFT, 'highway right': BLINKER_RIGHT}
 SIGNAL_S = 2.0
-CLEAR_S = 2.0       # as SideState holds the blind-spot signal; the look through the window misses a car that is there for moments
+CLEAR_S = 2.0       # as SideState holds the blind-spot signal
 ASKS_S = 0.5        # the route may stop asking for that long
 LINE_S = 1.5        # and the line may be unclear
 RETRY_S = 5.0       # after the lamp could not be lit

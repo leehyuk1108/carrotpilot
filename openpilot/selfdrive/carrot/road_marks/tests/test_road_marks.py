@@ -89,7 +89,7 @@ class Road:
       paint((y > LANE / 2 + .22) & (y < LANE / 2 + .45), self.pale)
       paint(y > LANE / 2 + .45, (60, 128, 128))
     elif self.overtake:
-      paint((np.abs(y - LANE / 2) < .075) & (x % 8 < 3), YELLOW)
+      paint((np.abs(y - LANE / 2) < .075) & (x % 8 < 3), self.yellow)
       paint((np.abs(y - 1.5 * LANE) < .075) & (x % 8 < 3) | (np.abs(y - 2.5 * LANE) < .075), WHITE)
     else:
       last = LANE / 2
@@ -161,14 +161,17 @@ def driven(request, core):
   return road, drive(road, hud_marks.Finder(core))
 
 
-def test_nobody_is_told_to_go_over_a_broken_yellow_line(core):
+@pytest.mark.parametrize('yellow', [YELLOW, (195, 124, 139)], ids=['fresh', 'worn'])
+def test_nobody_is_told_to_go_over_a_broken_yellow_line(core, yellow):
   """Beyond it are two lanes, as well to be seen as ours: they are for those who come towards us."""
   road = Road(min(FOCAL))
-  road.overtake = True
+  road.overtake, road.yellow = True, yellow
   said = drive(road, hud_marks.Finder(core), edge=2.1 * LANE)
   for way, answer in said[len(said) // 3:]:
     line, = (line for line in answer['lines'] if line['place'] == 0)
-    assert line['color'] == 'yellow' and 'dashed' not in line['style'] and answer['laneIndex'] in (0, 1), way
+    if yellow == YELLOW:
+      assert line['color'] == 'yellow' and 'dashed' not in line['style'] and answer['laneIndex'] in (0, 1), way
+    assert not line['seen'] or line['color'] == 'yellow', way           # such paint may be anything: then nobody goes by it
 
 
 @pytest.mark.parametrize('why', ['yellow', 'blue', 'blue from afar', 'yellow on the map', 'yellow on the map just now', 'not seen',
@@ -430,7 +433,7 @@ def test_a_line_stays_for_a_moment_without_a_sign_of_it(moved):
   lines = [np.full(33, v) for v in (5.1, 1.7, -1.7, -5.1)]
   road = SimpleNamespace(sides=Sides(), count=0, index=0, found=())
   this = SimpleNamespace(lines=[None] * 4, lane=lambda line: None, pose=np.zeros(3), road=road, time=0., plan=None, signal=0,
-                         ahead=lambda p: np.asarray(p, float), doubted=lambda k: False,
+                         ahead=lambda p: np.asarray(p, float), doubted=lambda k: False, turning=lambda k: False,
                          posts=SimpleNamespace(posts=[]))
   shown = []
   for n in range(400):
@@ -763,6 +766,9 @@ class Straight:
   def sure(self, line, style):
     return True
 
+  def turning(self, k):
+    return False
+
   def doubted(self, k):
     return False
 
@@ -882,7 +888,8 @@ def test_a_crosswalk_does_not_go_with_the_lines(row):
   from openpilot.selfdrive.carrot.road_marks.tidy import Row, Tidy
   tidy, x = Tidy(), np.linspace(0, 100, 33)
   this = SimpleNamespace(lines=[None] * 4, lane=lambda line: None, pose=np.zeros(3), road=SimpleNamespace(sides=Sides(), count=0, index=0, found=()), time=0.,
-                         ahead=lambda p: np.asarray(p, float), posts=SimpleNamespace(posts=[]), plan=None, signal=0, doubted=lambda k: False)
+                         ahead=lambda p: np.asarray(p, float), posts=SimpleNamespace(posts=[]), plan=None, signal=0,
+                          doubted=lambda k: False, turning=lambda k: False)
   for n in range(300):
     this.time = n * .1
     lines, edges = ([np.full(33, v) for v in side] for side in ((5.1, 1.7, -1.7, -5.1), (9., -9.)))

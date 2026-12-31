@@ -97,9 +97,9 @@ def diagnostics():
 
 
 def _snapshot():
-  now = time.monotonic()
-  saved = _read(LINK_STATUS)
-  return now, saved, _fresh_value(saved, now), _fresh_value(_read(MODEL_STATUS), now)
+  saved, model = _read(LINK_STATUS), _read(MODEL_STATUS)
+  now = time.monotonic()  # After them: what is written in between is not from the future.
+  return now, saved, _fresh_value(saved, now), _fresh_value(model, now)
 
 
 def _diagnostics(now, saved, link, model):

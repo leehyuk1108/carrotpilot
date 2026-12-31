@@ -55,6 +55,8 @@ LEAD_DANGER_FACTOR = 0.8 # 0.75
 MOVING_LEAD_DANGER_MAX = 0.9
 LIMIT_COST = 1e6
 ACADOS_SOLVER_TYPE = 'SQP_RTI'
+SIGNAL_STOP_RELEASE_JERK = 1.5  # m/s^3, at which the braking for a signal stop goes back to what the stop needs
+SIGNAL_STOP_LEAD_MARGIN = 0.5  # m that every lead must be beyond the signal stop for that, at each time of the plan
 
 
 # Fewer timestamps don't hurt performance and lead to
@@ -342,6 +344,7 @@ class LongitudinalMpc:
     self.lead_response_state = LeadAccelResponseState()
     self.lead_gap_states = (LeadGapState(), LeadGapState())
     self.lead_comfort_states = (LeadComfortState(), LeadComfortState())
+    self.signal_stop_brake = None  # m/s^2, the braking allowed now for a signal stop on its way to signal_stop_accel_min; None: no limit
     self.lead_gap_margins = np.zeros((N+1, 2))
     self.solve_time = 0.0
     self.time_qp_solution = 0.0
@@ -455,6 +458,18 @@ class LongitudinalMpc:
     self.cruise_min_a = min_a
     self.max_a = max_a
 
+  def limit_signal_stop(self, accel_min, a_ego, x_obstacles, alone):
+    """A signal stop is made without more braking than it needs (traffic_stop.py, SignalStopLine.accel_min). Only while nothing else
+    asks for any: a lead that the plan would stop behind at any time of it keeps all of its braking (Codex review 2026-12-30)."""
+    if accel_min is None or not alone or np.any(x_obstacles[:,:2].min(axis=1) < x_obstacles[:,2:].min(axis=1) + SIGNAL_STOP_LEAD_MARGIN):
+      self.signal_stop_brake = None
+      return
+    accel_min = max(accel_min, ACCEL_MIN)
+    near = T_IDXS <= 0.5  # s, what the plan sends to the car is in there
+    now = min(a_ego, float(np.min(self.a_solution[near]))) if self.signal_stop_brake is None else self.signal_stop_brake
+    self.signal_stop_brake = min(accel_min, now + SIGNAL_STOP_RELEASE_JERK * self.dt)
+    self.params[:,0] = np.clip(self.signal_stop_brake + SIGNAL_STOP_RELEASE_JERK * np.maximum(T_IDXS - 0.5, 0.0), ACCEL_MIN, accel_min)
+
   def update(self, carrot, reset_state, radarstate, v_cruise, x, v, a, j,
              personality=log.LongitudinalPersonality.standard,
              prev_accel_constraint=True,
@@ -498,6 +513,8 @@ class LongitudinalMpc:
     # negative accel constraint causes problems because negative speed is not allowed
     self.params[:,1] = max(0.0, self.max_a if not reset_state else a_ego)
 
+    if mode != 'acc':
+      self.signal_stop_brake = None
     # Update in ACC mode or ACC/e2e blend
     if mode == 'acc':
       #self.params[:,5] = LEAD_DANGER_FACTOR
@@ -539,6 +556,8 @@ class LongitudinalMpc:
         self.params[:,0] = - carrot.autoNaviSpeedDecelRate
       #elif self.source in ['cruise', 'e2e']:
       #  self.params[:,0] = - COMFORT_BRAKE
+      self.limit_signal_stop(getattr(carrot, 'signal_stop_accel_min', None), a_ego, x_obstacles,
+                             not reset_state and v_cruise >= v_ego and self.max_a >= 0.0)  # nothing else wants to go slower
 
       # These are not used in ACC mode
       x[:], v[:], a[:], j[:] = 0.0, 0.0, 0.0, 0.0

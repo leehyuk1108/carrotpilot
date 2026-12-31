@@ -206,6 +206,7 @@ class CarrotPlanner:
     self._gas_waits_for_release = False
     self._standing_lead_stop = StandingLeadStop() if CP is not None and standing_lead_stop_supported(CP) else None
     self._signal_stop_line = SignalStopLine() if CP is not None and standing_lead_stop_supported(CP) else None
+    self.signal_stop_accel_min = None  # m/s^2, the hardest braking that the signal stop under way needs, for the MPC
     self.trafficStopModelLeadOffset = 0.0
     self.last_event_time = 0.0
 
@@ -376,6 +377,11 @@ class CarrotPlanner:
                   model_x < np.interp(v[0] * 3.6, [60, 80], [120.0, 150]) and
                   ((model_v < 3.0) or (model_v < v[0] * 0.7)) and
                   abs(y[-1]) < 5.0)
+      if abs(y[-1]) >= 5.0 and self.xState in (XState.e2eStop, XState.e2eStopped):
+        # In a turn lane the path to the red bends away with its last metres (user report 2026-12-30: at 4-8 km/h, and the car drove
+        # on at the red twice). That says nothing against a stop under way that ends standing. Nor does a path that creeps round the
+        # corner while the car almost stands: the same is a stop below 1 km/h
+        stopSign = model_x < d_rel - 3.0 and (model_v < 1.0 or (v_ego < 2.0 and model_x < 20.0 and model_v < 10.0))
       # 정상 주행 중 감속하는 경우(카메라 감속 등)에는 오감지가 많음.
       # 회생 감속으로 v_cruise가 0인 경우에는 신호를 감지하도록 함.
       if v_cruise != 0 and (self.xState == XState.e2eCruise and a_ego < -1.0):
@@ -709,12 +715,10 @@ class CarrotPlanner:
       red=self.trafficState == TrafficState.red or self.xState in (XState.e2eStop, XState.e2eStopped, XState.e2eStopPrepare),
       v_ego=v_ego, stop_distance=stop_model_x_raw * np.interp(stop_model_x_raw, [0, 50], [1.0, np.interp(v_ego_kph, [0, 100], [1.0, 0.7])]))
 
-    # GM engine cars: a signal stop is made at the model's stop point, or behind a car standing just past it (traffic_stop.py)
+    # GM engine cars: a signal stop is made at the model's stop point, a little further on behind a car known to stand there (traffic_stop.py)
     if self._standing_lead_stop is not None:
       signal_stop = self.xState in (XState.e2eStop, XState.e2eStopped)
-      follow_distance = v_ego ** 2 / (2.0 * self.comfort_brake) + self.t_follow_last * v_ego + self.stop_distance
-      self._standing_lead_stop.update(signal_stop, self.trafficState == TrafficState.red, v_ego, model, radarstate, stop_model_x_raw,
-                                      follow_distance, self.stop_distance, DT_MDL)
+      self._standing_lead_stop.update(signal_stop, self.trafficState == TrafficState.red, v_ego, model, radarstate, stop_model_x_raw, DT_MDL)
 
     if signal_hold or start_hold:
       # Keep the stop even if a lead appears/moves. Radar obstacles remain in MPC.
@@ -870,10 +874,13 @@ class CarrotPlanner:
                                     stop_model_x_raw, self.trafficStopDistanceAdjust,
                                     v_ego ** 2 / (2.0 * self.comfort_brake) + self.t_follow_last * v_ego + self.stop_distance,
                                     self.stop_distance, DT_MDL)
-    if self._standing_lead_stop is not None and stopping_active and stop_model_x < 1000.0 and self.user_stop_distance < 0 and \
+    self.signal_stop_accel_min = None
+    if self._signal_stop_line is not None and stopping_active and stop_model_x < 1000.0 and self.user_stop_distance < 0 and \
        not (signal_hold or start_hold):
-      rule = self._standing_lead_stop if self._standing_lead_stop.confirmed or self._signal_stop_line is None else self._signal_stop_line
-      stop_dist = rule.stop_distance(stop_dist, self.trafficStopDistanceAdjust, self.trafficStopModelLeadOffset)
+      standing = self._standing_lead_stop.place
+      stop_dist = self._signal_stop_line.stop_distance(stop_dist, self.trafficStopDistanceAdjust, self.trafficStopModelLeadOffset, standing)
+      self.signal_stop_accel_min = self._signal_stop_line.accel_min(v_ego, self.stop_distance, model.action.desiredAcceleration,
+                                                                    (radarstate.leadOne, radarstate.leadTwo), standing)
 
     if stopping_active and stop_dist < 300.0:
       stop_dist_soft = max(stop_dist - 1.0, 0.0)
