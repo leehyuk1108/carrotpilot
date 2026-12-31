@@ -4,7 +4,7 @@ import pytest
 
 from openpilot.selfdrive.carrot.atc_highway import (ANY_LINE, LEFT, MERGING, RIGHT, STAY, TYPES, Goable, HighwayAtc, goable, lane_at_point, lanes_to_go,
                                                     route_color)
-from openpilot.selfdrive.carrot.lane_index import COLOR_SHIFT, POCKET_LEFT, POCKET_RIGHT, POCKET_SHIFT, NaviLane, NaviLaneState
+from openpilot.selfdrive.carrot.lane_index import BUS_ONLY, COLOR_SHIFT, POCKET_LEFT, POCKET_RIGHT, POCKET_SHIFT, NaviLane, NaviLaneState
 from openpilot.selfdrive.carrot.road_view import RoadView
 from openpilot.selfdrive.controls.lib.desire_lib.highway_lane import ANY_LINE as SAME_SIDES, SIDES
 
@@ -12,25 +12,28 @@ DT = .05
 UNKNOWN, DASHED, SOLID = -1, 0, 1
 
 
-def guidance(count, lanes, distance, left=0, right=0):
+def guidance(count, lanes, distance, left=0, right=0, bus=(), ways=1, other=1, colors=None):
+  """ways: the arrows on the lanes that lead on, other: on the rest"""
   pockets = [POCKET_LEFT] * left + [0] * (count - left - right) + [POCKET_RIGHT] * right
   return NaviLaneState(NaviLane(count, distance, None, -1, -1, True, False, tuple(range(count)),
-                                tuple((1 << 8 if i in lanes else 0) | 1 for i in range(1, count + 1)),
-                                tuple(p << POCKET_SHIFT for p in pockets), 'naver'))
+                                tuple(ways << 8 | ways if i in lanes else other for i in range(1, count + 1)),
+                                tuple(p << POCKET_SHIFT | (BUS_ONLY if i in bus else 0) | (colors[i - 1] << COLOR_SHIFT if colors else 0)
+                                      for i, p in enumerate(pockets, 1)), 'naver'))
 
 
 class Drive:
   """A car on a motorway: `go` drives on, towards a point `ahead` metres away"""
   def __init__(self, v_kph=100., highway=True):
     self.atc, self.now, self.v, self.highway = HighwayAtc(), 100., v_kph / 3.6, highway
-    self.info, self.ahead = -1, 0.
+    self.info, self.ahead, self.behind = -1, 0., 0.     # behind: how far behind the lane guidance's point it is
     self.lanes, self.view, self.estimate, self.lines, self.changing = None, None, 0, (DASHED, DASHED), 0
     self.edge, self.stock, self.left_edge, self.steering = None, None, None, True
 
   def go(self, metres=30.):
     side, end = STAY, metres
     while end > 0:
-      navi = guidance(distance=max(self.ahead, 0.), **self.lanes) if self.lanes and self.ahead <= 1000. else None
+      sign = self.ahead - self.behind
+      navi = guidance(distance=max(sign, 0.), **self.lanes) if self.lanes and sign <= 1000. else None
       side = self.atc.update(self.now, self.v, self.highway, self.info, self.ahead, navi, self.estimate, self.view, self.lines, self.changing,
                              self.edge, self.stock, self.left_edge, self.steering)
       self.now, self.ahead, end = self.now + DT, self.ahead - self.v * DT, end - self.v * DT
@@ -781,3 +784,91 @@ def test_one_far_echo_on_the_left_does_not_hide_the_first_lane():
   d.left_edge, d.estimate = 3.5, 1
   d.go(80.)
   assert d.atc.number.value == 1
+
+
+# 2026-12-31 from 21:02 on, six times in one drive: the driver went into the first lane, one for buses until 21:00, and at the next sign
+# the car wanted out of it.
+BUS = dict(count=6, lanes=(2, 3, 4), right=2, bus=(1,))
+
+
+def in_the_first(lanes, **more):
+  d = Drive()
+  d.ahead, d.lanes, d.view, d.lines, d.stock = 1200., lanes, RoadView(1, lanes['count'] - lanes.get('right', 0)), (SOLID, DASHED), (SOLID, DASHED)
+  for name, value in more.items():
+    setattr(d, name, value)
+  return d
+
+
+@pytest.mark.parametrize("lanes", [BUS, dict(count=4, lanes=(2, 3), right=1, bus=(1,)), dict(count=5, lanes=(2, 3), right=2, bus=(1,)),
+                                   dict(count=4, lanes=(3, 4), bus=(1, 2)), dict(count=4, lanes=(1, 2, 3), right=1, bus=(1,))])
+def test_a_lane_for_buses_is_not_left(lanes):
+  d = in_the_first(lanes)
+  assert {d.go() for _ in range(35)} == {STAY}
+  d = in_the_first(lanes, view=RoadView(), estimate=1)            # by the car's own camera alone
+  d.atc.since_join = 5000.
+  assert {d.go() for _ in range(35)} == {STAY}
+
+
+@pytest.mark.parametrize("lanes", [BUS, dict(count=5, lanes=(2, 3), right=2, bus=(1,)), dict(count=4, lanes=(2, 3, 4), bus=(1,))])
+def test_nor_where_the_lane_is_not_known(lanes):
+  d = in_the_first(lanes, view=RoadView(), stock=None, lines=(UNKNOWN, UNKNOWN))
+  assert {d.go() for _ in range(35)} == {STAY}
+
+
+def test_any_other_first_lane_is():
+  d = in_the_first({**BUS, 'bus': ()})
+  assert d.at(900.) == RIGHT
+
+
+@pytest.mark.parametrize("lanes", [dict(count=5, lanes=(4, 5), bus=(1,)), dict(count=5, lanes=(5,), right=1, bus=(1,)),
+                                   dict(count=4, lanes=(3, 4), bus=(1,)),                  # the second one does not lead on either
+                                   dict(count=4, lanes=(2, 3, 4), bus=(1,), ways=2)])      # a fork: the first lane goes another way
+def test_a_lane_for_buses_is_left_for_an_exit_or_fork(lanes):
+  d = in_the_first(lanes)
+  assert d.at(900.) == RIGHT
+
+
+@pytest.mark.parametrize("behind, side", [(0., RIGHT), (400., RIGHT), (900., STAY)])
+def test_and_for_an_exit_right_behind_the_sign(behind, side):
+  d = in_the_first(BUS, info=4, behind=behind, ahead=1200. + behind)
+  assert d.at(850. + behind) == side
+
+
+def test_the_exit_itself_is_reason_enough():
+  d = in_the_first(BUS, info=4)
+  d.lanes = None
+  assert d.at(900.) == RIGHT
+
+
+@pytest.mark.parametrize("index", (2, 3, 4))
+@pytest.mark.parametrize("lanes", [BUS, dict(count=6, lanes=(1, 2, 3, 4), right=2, bus=(1,)), dict(count=6, lanes=(1,), right=2, bus=(1,)),
+                                   dict(count=6, lanes=(1, 2), right=2, bus=(1,))])
+def test_it_never_goes_into_one(lanes, index):
+  d = in_the_first(lanes, view=RoadView(index, 4), lines=(DASHED, DASHED), stock=(DASHED, DASHED))
+  while d.ahead > 50.:
+    if d.go() == LEFT:
+      assert d.view.index > 2
+      d.view = RoadView(d.view.index - 1, 4)
+
+
+@pytest.mark.parametrize("lanes, info, side", [
+  (dict(count=4, lanes=(2, 3, 4), bus=(1,), colors=(0, 1, 1, 0)), -1, STAY),            # all of them go the same way
+  (dict(count=4, lanes=(2, 3, 4), bus=(1,), colors=(0, 1, 1, 0)), 4, RIGHT),            # the exit is just there
+  (dict(count=4, lanes=(2, 3, 4), bus=(1,), colors=(0, 1, 1, 0), ways=2), -1, RIGHT),   # a fork
+  (dict(count=4, lanes=(3, 4), bus=(1,), colors=(0, 0, 1, 1)), -1, RIGHT)])
+@pytest.mark.parametrize("counted", (True, False))
+def test_a_band_beside_a_lane_for_buses(lanes, info, side, counted):
+  band = next(i for i, color in enumerate(lanes['colors']) if color)
+  d = in_the_first(lanes, info=info, view=RoadView(1, 4, guides=(('pink', band),)) if counted else RoadView(guides=(('pink', band),)))
+  assert d.at(850.) == side
+
+
+@pytest.mark.parametrize("lanes, view, side", [
+  (dict(count=2, lanes=(1, 2), bus=(1,)), RoadView(2, 2), STAY), (dict(count=2, lanes=(1, 2), bus=(1,)), RoadView(), STAY),
+  (dict(count=2, lanes=(1,), bus=(1,)), RoadView(), STAY), (dict(count=2, lanes=(1, 2)), RoadView(), LEFT),
+  (dict(count=4, lanes=(1, 2, 3, 4), bus=(1,)), RoadView(), LEFT), (dict(count=4, lanes=(1, 2, 3, 4), bus=(1,)), RoadView(5, 5), LEFT)])
+def test_no_merging_into_a_lane_for_buses(lanes, view, side):
+  d = entrance()
+  d.lanes, d.ahead, d.view = lanes, 900., view
+  d.lines = DASHED, SOLID
+  assert d.go(40.) == side and (side == LEFT or not d.atc.merging)

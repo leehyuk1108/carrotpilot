@@ -1024,8 +1024,8 @@ class DesireHelper:
               if web_driving and not (asked.ready and (self.highway_line_ok if asked is self.highway_lane else
                                                        self._web_line_ok(carstate, stock_sample_fresh, blinker_state))):
                 start_gate = False   # never over a line not known to be dashed, never without its lamp seen answered
-              if web_driving and self.right_ahead_asked and route != blinker_state:
-                start_gate = False   # the route has just stopped asking for it
+              if web_driving and asked is self.highway_lane and route != blinker_state:
+                start_gate = False   # the route has just stopped asking for it (the lane there is one for buses, say)
               if start_gate and not lever_undecided:
                 if nudge:
                   # No torque override of a solid marking, radar obstacle or BSD.

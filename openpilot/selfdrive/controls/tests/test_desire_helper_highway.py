@@ -117,6 +117,29 @@ class TestDesireHelperHighway:
     assert set(self.run(5)[20:]) == {LCS.off}
     assert self.helper.blinker_hold_direction == LCD.none and self.helper.auto_change == LCD.none
 
+  @pytest.mark.parametrize("side", ["left", "right"])
+  def test_does_not_start_once_the_route_has_stopped_asking(self, side):
+    """Found in review: the request lives on for half a second, and the two seconds of the lamp might be over in it."""
+    for flashed in range(28, 48):
+      self.setup_method()
+      self.run(1)
+      self.ask(side)
+      states = [self.update() for _ in range(flashed)]
+      if LCS.laneChangeStarting in states:
+        break
+      self.ask("")
+      assert LCS.laneChangeStarting not in self.run(3), flashed
+    assert flashed * DT_MDL >= SIGNAL_S                                     # tried up to the very frame it would start in
+
+  def test_a_route_that_is_silent_for_a_moment_only_holds_it_up(self):
+    self.run(1)
+    self.ask("left")
+    self.run(1.9)
+    self.ask("")
+    assert LCS.laneChangeStarting not in self.run(.4)
+    self.ask("left")
+    assert self.until(LCS.laneChangeStarting, limit_s=.6) is not None
+
   # --- within 1 km of the exit or fork a white solid line is no obstacle ---
 
   @pytest.mark.parametrize("side", ["left", "right"])

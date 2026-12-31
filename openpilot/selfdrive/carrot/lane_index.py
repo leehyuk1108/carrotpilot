@@ -42,6 +42,7 @@ EDGE_LANE_LIMITS_M = (4.0, 7.5, 10.5)
 NAVI_NEAR_M = 300
 NAVI_MIN_M = 100           # closer, the turn pockets open and the car may be in one: not combined
 PROVIDER_NAVER = 'naver'
+BUS_ONLY = 2               # Naver etcInfo, of the lane type bits: a lane for buses, whatever the time
 POCKET_SHIFT = 12          # Naver etcInfo: lane type bits | pocket << 12 (0 none, 1 left, 2 right, ...)
 POCKET_LEFT, POCKET_RIGHT = 1, 2
 COLOR_SHIFT = 16           # ... | bits of the colored guide line along that lane << 16 (1 pink, 2 green, 4 yellow green, 8 yellow, 16 blue, 32 hipass)
