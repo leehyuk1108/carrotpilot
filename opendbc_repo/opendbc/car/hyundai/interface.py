@@ -1,5 +1,6 @@
 from opendbc.car import Bus, get_safety_config, structs
 from opendbc.car.hyundai.hyundaicanfd import CanBus
+from opendbc.car.hyundai import reverse_bvm
 from opendbc.car.hyundai.values import HyundaiFlags, CAR, DBC, CANFD_RADAR_SCC_CAR, CANFD_1CF_BUTTONS_CAR, \
                                                    CANFD_UNSUPPORTED_LONGITUDINAL_CAR, \
                                                    UNSUPPORTED_LONGITUDINAL_CAR, HyundaiSafetyFlags, HyundaiExtFlags, \
@@ -154,6 +155,9 @@ class CarInterface(CarInterfaceBase):
       if CAN.ECAN >= 4:
         cfgs.insert(0, get_safety_config(structs.CarParams.SafetyModel.noOutput))
       ret.safetyConfigs = cfgs
+      if (not docs and reverse_bvm.supports_reverse_bvm(ret) and reverse_bvm.compatible(CAN.ECAN, fingerprint[CAN.ECAN])
+          and params.get_int("CanfdReverseBvmSide") in (1, 2, 3)):
+        ret.safetyConfigs[-1].safetyParam |= HyundaiSafetyFlags.CANFD_REVERSE_BVM.value
       from opendbc.car.hyundai.spas import kick_compatible
       from opendbc.car.hyundai.stalks import stalk_address, ALT_STALK
       # Select by the observed protocol and harness, never the model name.

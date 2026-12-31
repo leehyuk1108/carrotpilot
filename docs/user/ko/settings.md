@@ -573,7 +573,7 @@ GM 차량의 `CustomSteerMax`는 300을 넘겨도 300으로 제한됩니다. 트
 | 운전자 모니터링 | 운전자 모니터링 | `DriverMonitoringEnabled`, `DriverMonitoringMode`, `GmClusterTakeSteering`, `SimulationIgnorePhoneDM` | 운전자 모니터링 기준, GM 계기판 핸들 경고와 휴대폰 단독 판정 제외(시험). `DriverMonitoringEnabled`는 검색으로만 보임 |
 | 현대·기아 | 차종·배선 | `HyundaiCameraSCC`, `CanfdHDA2`, `IsLdwsCar`, `NaviLimitDisplay` | SCC 연결 방식, HDA2 차량, LDWS 차량, 계기판 AUTO 녹색 표시 |
 |  | 핸들 | `MaxAngleFrames`, `HapticFeedbackWhenSpeedCamera` | 큰 조향각 유지 때 조향 오류 방지 시간과 카메라 구간 햅틱(지금은 실제로 나가지 않음) |
-|  | 계기판 (CAN-FD) | `HDPuse`, `HyundaiCanfdClusterDirectTx`, `CanfdDebug`, `CcncClusterDisplay`, `CcncTrafficBackground` | HDP 기능, 계기판 직접 송신, CAN FD 디버그, CCNC 계기판 순정형 표시와 신호등 배경 |
+|  | 계기판 (CAN-FD) | `HDPuse`, `HyundaiCanfdClusterDirectTx`, `CanfdReverseBvmSide`, `CanfdDebug`, `CcncClusterDisplay`, `CcncTrafficBackground` | HDP 기능, 계기판 직접 송신, 후진 사이드뷰, CAN FD 디버그, CCNC 계기판 순정형 표시와 신호등 배경 |
 
 > [!CAUTION]
 > `HyundaiCameraSCC`, `CanfdHDA2`, `EnableRadarTracks`, `SpeedFromPCM`은 잘못 설정하면 차량 인식, SCC, 레이더와 가감속 동작이 달라질 수 있습니다. 차종, 연식, HDA 구성, 하네스 연결 위치와 순정 ACC 사용 여부를 확인한 뒤 변경하세요.
@@ -584,6 +584,10 @@ GM 차량의 `CustomSteerMax`는 300을 넘겨도 300으로 제한됩니다. 트
 - `NaviLimitDisplay`: 순정 내비 제한속도와 설정속도가 같으면 계기판의 AUTO와 숫자를, 카메라 감속 중에는 AUTO만 녹색으로 표시합니다. 순정 AUTO 표시가 있는 일반 CAN 카메라 SCC 롱컨(km/h) 차량 전용이며 다음 시동부터 적용됩니다.
 - `CcncClusterDisplay`, `CcncTrafficBackground`: 지원 차량의 CCNC 계기판에 차선·조향 상태·앞차 간격·경고를 순정 방식으로 표시하고, 신호등에 따라 배경색을 바꿉니다(빨간불은 감지 중, 초록불은 전환 후 2초). 표시 항목은 차종에 따라 다릅니다.
 - **계기판 CAN 직접 송신** (`HyundaiCanfdClusterDirectTx`): 현대·기아·제네시스 CAN-FD CameraSCC 차량에서 간헐적인 계기판 경고가 발생할 때 기존 직접 송신 방식과 비교하는 설정입니다. 모든 차량에서 기본 꺼짐이며 증상 차량에서 직접 켭니다. 변경 후 기기를 재부팅해야 적용됩니다. 이 설정을 지원하는 Panda 펌웨어가 필요하며, 경고 원인 해결이 검증된 것은 아닙니다.
+- **후진 시 계기판 사이드뷰** (`CanfdReverseBvmSide`) 순정 후측방 모니터와 호환되는 현대·기아·제네시스 CAN-FD 차량에서 사용합니다. 처음 켤 때는 주차 후 콤마를 재부팅하세요.
+  - 0은 끔(기본), 1은 왼쪽 고정, 2는 오른쪽 고정입니다. R을 빼면 요청이 멈춥니다.
+  - 3은 핸들을 12° 이상 돌려 0.15초 유지하면 그쪽을 보여 줍니다. 핸들을 중앙에 놓아도 화면이 유지됩니다. 반대쪽으로 18° 이상 돌려 0.15초 유지하면 바뀝니다.
+  - 순정 화면이 우선입니다. 카메라와 기어 신호를 확인할 수 없으면 화면을 요청하지 않습니다.
 - `EnableRadarTracks`: `-2`는 비전 전용 시험, `-1`은 비전 매칭 없이 SCC를 항상 사용, `0`도 SCC를 항상 사용, `1`은 SCC 없이 프런트 레이더-비전 매칭, `2`는 프런트 레이더와 저속 SCC-비전 매칭, `3`은 프런트 레이더-비전 매칭 실패 시 SCC 강제 사용입니다. 매칭 모드는 실패 시 확률 `0.40` 이상인 중앙 비전을 사용하고, `-1`·`0`·`3`은 SCC가 없을 때만 비전으로 전환합니다. 모든 SCC 매칭은 횡좌표를 사용하지 않습니다. SCC 전용 `-1`·`0`의 비전 폴백에는 별도 dPath 제한이 없습니다. 레거시 Mando 레이더의 32·64슬롯 차이는 자동 처리합니다. 새 정지 전방 리드는 비전 또는 동일 물체의 코너 검출로 확인해야 하며, 전방 레이더의 연속 관측만으로 승인하지 않습니다. 비전의 위치·속도와 일치하는 이동 레이더가 별도로 확인되면, 그 비전을 다른 정지 반사체의 승인·유지 근거로 사용하지 않습니다. 코너 근거도 선택한 정지 객체와 실제로 일치해야 인정합니다. 동일 객체의 코너 확인이 없는 미확정 프런트는 비전 근거가 허용된 짧은 공백을 넘겨 끊기면 객체와 확인 시간을 함께 초기화하고 다시 확인합니다. 이미 선택한 이동 프런트는 같은 실측 객체의 연속성이 유지되면 제한된 비전 거리 불확실도 안에서 L1을 유지하며, 고정 8m 차이만으로 버리지 않습니다. 더 가까운 새 매칭은 즉시 선택할 수 있고, 공백이나 물리적 급변이 생기면 이 유지 허용치를 초기화합니다. 먼 정지차는 실측 프런트의 연속 이력과 반복된 비전 위치 일치가 있을 때 완만한 곡선에서도 확인할 수 있습니다. 같은 코너의 연속된 위치·속도 근거를 함께 판단하고, 확인된 정지 프런트는 거리·시간 상한 안에서 비전 거리 흔들림을 견딥니다. 제어 거리·속도는 레이더 값을 사용합니다.
 
 `RadarTrackFlip`은 `0: 정상`(기본값), `1: 좌우 반전`입니다. 전방 레이더 트랙의 좌우 위치·횡속도를 함께 반전하여 선행차 선택과 표시에 적용하며 SCC·코너·비전은 그대로 유지합니다. 차종별 자동 반전은 없고, 실제 좌우 불일치가 확인된 차량에서만 사용합니다. 변경 후 재시동 또는 재부팅하면 다음 OnRoad 시작부터 적용됩니다. [레이더 좌우 반전](radar.md#radar-track-flip)을 참고하세요.

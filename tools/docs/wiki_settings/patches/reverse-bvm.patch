@@ -1,0 +1,66 @@
+--- a/KO-후진-시-계기판-사이드뷰.md
++++ b/KO-후진-시-계기판-사이드뷰.md
+@@ -30,3 +30,18 @@
+ <!-- CARROT:MANUAL:BEGIN CanfdReverseBvmSide -->
+-<!-- CARROT:REVIEW reviewed-for="" -->
++<!-- CARROT:REVIEW reviewed-for="0d08e9d5841121ea362dac8d4e07953cfd3e9b583bb5d97c96a52f63a4f24c81" reviewed-at="2026-12-30T13:38:53Z" -->
++<!-- CARROT:SECTION:BEGIN BEHAVIOR -->
++### 동작
++
++R을 넣었을 때 왼쪽 또는 오른쪽 카메라 한쪽을 계기판에 띄웁니다. 끄면 화면을 요청하지 않습니다. 조향각 연동은 12° 이상 돌리면 처음 화면을 선택하고, 반대쪽으로 18° 이상 돌리면 바꿉니다. 두 경우 모두 0.15초 동안 유지해야 하며 중앙에서는 보던 화면을 유지합니다.
++<!-- CARROT:SECTION:END BEHAVIOR -->
++<!-- CARROT:SECTION:BEGIN USAGE -->
++### 사용
++
++차를 주차한 뒤 설정하고, 처음 켰을 때는 콤마를 재부팅합니다. 순정 후측방 모니터와 호환되는 현대·기아·제네시스 CAN-FD 차량에서 사용합니다.
++<!-- CARROT:SECTION:END USAGE -->
++<!-- CARROT:SECTION:BEGIN REFERENCE -->
++### 참고
++
++순정 화면이 우선입니다. 후진에서 벗어나거나 카메라 또는 기어 신호가 끊기면 요청을 멈춥니다.
++<!-- CARROT:SECTION:END REFERENCE -->
+ <!-- CARROT:MANUAL:END CanfdReverseBvmSide -->
+--- a/EN-Cluster-side-view-in-reverse.md
++++ b/EN-Cluster-side-view-in-reverse.md
+@@ -30,3 +30,18 @@
+ <!-- CARROT:MANUAL:BEGIN CanfdReverseBvmSide -->
+-<!-- CARROT:REVIEW reviewed-for="" -->
++<!-- CARROT:REVIEW reviewed-for="0d08e9d5841121ea362dac8d4e07953cfd3e9b583bb5d97c96a52f63a4f24c81" reviewed-at="2026-12-30T13:38:53Z" -->
++<!-- CARROT:SECTION:BEGIN BEHAVIOR -->
++### Behavior
++
++In reverse, select one mirror camera for the cluster or turn requests off. Follow steering picks the first view at 12° and switches at 18° in the opposite direction. Both require a 0.15 s hold. Centering the wheel keeps the last view.
++<!-- CARROT:SECTION:END BEHAVIOR -->
++<!-- CARROT:SECTION:BEGIN USAGE -->
++### Usage
++
++Set this while parked and reboot the comma after first enabling. Requires a compatible factory Blind-Spot View Monitor on a Hyundai, Kia or Genesis CAN-FD vehicle.
++<!-- CARROT:SECTION:END USAGE -->
++<!-- CARROT:SECTION:BEGIN REFERENCE -->
++### Reference
++
++The factory view takes priority. Requests stop outside reverse or if the camera or gear signal drops.
++<!-- CARROT:SECTION:END REFERENCE -->
+ <!-- CARROT:MANUAL:END CanfdReverseBvmSide -->
+--- a/ZH-倒车时仪表侧视画面.md
++++ b/ZH-倒车时仪表侧视画面.md
+@@ -30,3 +30,18 @@
+ <!-- CARROT:MANUAL:BEGIN CanfdReverseBvmSide -->
+-<!-- CARROT:REVIEW reviewed-for="" -->
++<!-- CARROT:REVIEW reviewed-for="0d08e9d5841121ea362dac8d4e07953cfd3e9b583bb5d97c96a52f63a4f24c81" reviewed-at="2026-12-30T13:38:53Z" -->
++<!-- CARROT:SECTION:BEGIN BEHAVIOR -->
++### 行为
++
++倒车时可选择一侧摄像头画面，也可关闭请求。转角联动时，方向盘转到 12° 选择第一侧，反向转到 18° 切换。均需保持 0.15 秒，回正后保持当前画面。
++<!-- CARROT:SECTION:END BEHAVIOR -->
++<!-- CARROT:SECTION:BEGIN USAGE -->
++### 使用
++
++停车后设置，首次启用时重启 comma。仅适用于兼容原厂盲区影像的现代、起亚和捷尼赛思 CAN-FD 车辆。
++<!-- CARROT:SECTION:END USAGE -->
++<!-- CARROT:SECTION:BEGIN REFERENCE -->
++### 参考
++
++原厂画面优先。退出倒挡或摄像头、挡位信号中断时停止请求。
++<!-- CARROT:SECTION:END REFERENCE -->
+ <!-- CARROT:MANUAL:END CanfdReverseBvmSide -->

@@ -782,6 +782,7 @@
               "params": [
                 "HDPuse",
                 "HyundaiCanfdClusterDirectTx",
+                "CanfdReverseBvmSide",
                 "CanfdDebug",
                 "CcncClusterDisplay",
                 "CcncTrafficBackground"
@@ -10892,13 +10893,13 @@
       "group": "시작",
       "name": "CanfdReverseBvmSide",
       "title": "후진 시 계기판 사이드뷰",
-      "descr": "후진(R)할 때 계기판에 띄울 사이드미러 카메라를 선택함. R에서 빼면 표시 요청을 멈춤.\n0: 끔 (기본)\n1: 왼쪽 고정\n2: 오른쪽 고정\n3: 핸들을 돌린 쪽을 표시함. 처음에는 12° 이상, 반대쪽으로 바꿀 때는 18° 이상을 0.15초 유지해야 함. 중앙에서는 보던 화면을 유지함.\n순정 사각지대 카메라(BVM)가 있는 일부 현대·기아·제네시스 CAN-FD 차량용. 순정 화면이 우선함.",
+      "descr": "후진할 때 계기판에 한쪽 사이드미러 카메라를 띄웁니다. 끔이 기본입니다. 왼쪽이나 오른쪽을 고르면 그쪽만 보입니다.\n조향각 연동은 핸들을 12° 이상 돌리면 첫 화면이 뜹니다. 중앙으로 돌려도 유지되고, 반대쪽으로 18° 이상 돌리면 바뀝니다. 두 경우 모두 0.15초 이상 유지해야 합니다.\n순정 카메라 화면이 우선이며 R을 빼면 요청을 멈춥니다. 순정 후측방 모니터가 있고 신호가 맞는 차량만 지원합니다. 처음 켤 때는 정차 후 콤마를 재부팅하세요.",
       "egroup": "START",
       "etitle": "Cluster side view in reverse",
-      "edescr": "Choose a side camera for the cluster in reverse (R). Requests stop when you leave R.\n0: Off (default)\n1: Left only\n2: Right only\n3: Follow the steering wheel. Hold at least 12° for the first view or 18° in the opposite direction to switch, each for 0.15 s. Centering the wheel keeps the last view.\nRequires a supported Hyundai, Kia or Genesis CAN-FD vehicle with a factory Blind-Spot View Monitor (BVM). An active factory view takes priority.",
+      "edescr": "Show one mirror camera in reverse. Off is the default. Left and Right show only that side.\nFollow steering selects the first view at 12° and keeps it through center. Turn 18° the other way to switch. Hold each angle for at least 0.15 s.\nThe factory view takes priority. Requests stop outside R. Requires a compatible factory Blind-Spot View Monitor. Reboot the comma while parked after first enabling.",
       "cgroup": "启动设置",
       "ctitle": "倒车时仪表侧视画面",
-      "cdescr": "选择挂入倒挡（R）时仪表显示的侧视画面。退出倒挡后停止请求。\n0: 关闭（默认）\n1: 固定左侧\n2: 固定右侧\n3: 跟随方向盘。首次转动至少 12°，切换时向反方向转动至少 18°，均需保持 0.15 秒。回正时保留当前画面。\n仅适用于配备原厂盲区影像（BVM）的部分现代、起亚和捷尼赛思 CAN-FD 车型。优先保留已开启的原厂画面。",
+      "cdescr": "倒车时显示一侧后视镜摄像头画面。默认关闭。可固定显示左侧或右侧。\n转角联动时，方向盘转到 12° 显示第一侧，回正后保持。反向转到 18° 切换。均需保持至少 0.15 秒。\n原厂画面优先，退出倒挡后停止请求。仅支持信号匹配且配备原厂盲区影像的车辆。首次启用后请停车重启 comma。",
       "min": 0,
       "max": 3,
       "default": 0,
@@ -10923,7 +10924,17 @@
           "右侧",
           "转角联动"
         ]
-      }
+      },
+      "inactive_when": [
+        {
+          "when": {
+            "ref": "not_hyundai"
+          },
+          "ko": "현대·기아·제네시스 CAN-FD 지원 차량에서만 사용합니다.",
+          "en": "For compatible Hyundai, Kia and Genesis CAN-FD vehicles.",
+          "zh": "仅适用于支持此功能的现代、起亚和捷尼赛思 CAN-FD 车辆。"
+        }
+      ]
     },
     {
       "group": "개발자 설정",

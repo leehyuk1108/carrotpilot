@@ -1,6 +1,12 @@
 // Reuse the production-hook harness, with format and relay fault injection.
 #include "hyundai_canfd_alt_buttons.c"
 
+EXPORT void cluster_test_receive(int address, int bus, int length, const uint8_t *data, uint32_t now) {
+  timer.CNT = now;
+  CANPacket_t pkt = packet(address, bus, length, data);
+  (void)safety_rx_hook(&pkt);
+}
+
 EXPORT int cluster_test_packet(int address, int bus, int length, uint8_t *data, uint32_t now,
                                bool tx, bool extended, bool relay_fault) {
   timer.CNT = now;

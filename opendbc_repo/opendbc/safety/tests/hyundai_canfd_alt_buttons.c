@@ -7,6 +7,17 @@ bool safety_tx_buffered_for_fwd = false;
 #include "faults.h"
 #include "safety.h"
 
+// The GM hook links these driver functions. Hyundai never calls them in this host-only harness.
+void can_set_checksum(CANPacket_t *pkt) {
+  (void)pkt;
+}
+
+void can_send(CANPacket_t *pkt, uint8_t bus, bool skip_tx_hook) {
+  (void)pkt;
+  (void)bus;
+  (void)skip_tx_hook;
+}
+
 #ifdef _WIN32
 #define EXPORT __declspec(dllexport)
 #else
