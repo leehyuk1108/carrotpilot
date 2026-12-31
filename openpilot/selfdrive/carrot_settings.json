@@ -10874,11 +10874,11 @@
       "title": "vNAVI 순정 내비 커브 감속 (OSM 분리)",
       "etitle": "vNAVI Stock Curve Speed Control (OSM Isolated)",
       "ctitle": "vNAVI 原车导航弯道减速（与 OSM 分离）",
-      "descr": "순정 내비가 CAN으로 보내는 전방 곡률(0x094/0x4BA/0x4B7/0x098/0x4B0)로 커브 감속을 수행하며 OSM 지도 커브 감속과 겹치지 않게 분리합니다.\n사용 안 함: 기존 OSM·비전 커브 감속을 그대로 씁니다.\nvNAVI 우선(겹침 방지): vNAVI 커브가 잡히는 구간에서는 OSM 커브 감속을 자동 차단해 이중 감속을 막고, vNAVI 곡률이 없는 도로에서만 OSM을 씁니다.\nvNAVI 단독(OSM 끔): OSM 경로 커브 감속을 완전히 끄고 vNAVI 커브와 비전 커브만 사용합니다.",
-      "edescr": "Uses stock navigation CAN curvature for curve speed control without overlapping OSM curve deceleration.\nOff: keeps stock OSM/vision behavior.\nvNAVI Priority: suppresses OSM curve decel whenever vNAVI curve is active.\nvNAVI Only: disables OSM route curve decel completely.",
-      "cdescr": "使用原车导航 CAN 曲率进行弯道减速，并与 OSM 弯道减速隔离不重叠。\n关闭：保持原有 OSM/视觉弯道减速。\nvNAVI 优先：vNAVI 弯道生效时自动屏蔽 OSM 弯道减速。\n仅 vNAVI：完全关闭 OSM 路径弯道减速。",
+      "descr": "현대·기아·제네시스 순정 내비가 CAN으로 보내는 전방 곡률(0x094/0x4BA/0x4B7/0x098/0x4B0/0x4DC)로 커브 감속을 수행합니다.\n0 사용 안 함: 기존 OSM·비전 커브 감속만 씁니다.\n1 vNAVI 우선(겹침 방지): vNAVI 커브가 잡히는 구간에서는 OSM 커브 감속을 자동 차단해 이중 감속을 막고, vNAVI 곡률이 없는 일반 도로에서만 OSM을 씁니다.\n2 vNAVI 단독(OSM 끔): OSM 경로 커브 감속을 완전히 끄고 vNAVI 커브와 비전 커브만 씁니다.\n3 vNAVI + OSM 동시 사용(실험): 실험 기능입니다. 같은 커브에서도 vNAVI와 OSM을 동시에 켜 두고 매 순간 둘 중 더 낮은 목표 속도로 감속합니다(화면 배지는 vNAVI 연보라색·OSM 주황색으로 구분되며, 거리차로 인한 2단 감속이나 OSM 오인 감속이 생길 수 있습니다).",
+      "edescr": "Uses Hyundai/Kia/Genesis stock navigation CAN curvature for curve speed control.\n0 Off: keeps stock OSM/vision behavior.\n1 vNAVI Priority: suppresses OSM curve decel whenever vNAVI curve is active.\n2 vNAVI Only: disables OSM route curve decel completely.\n3 vNAVI + OSM Simultaneous (experimental): runs both simultaneously and follows whichever target speed is lower (may cause two-step braking or OSM false slowdowns).",
+      "cdescr": "使用现代/起亚/捷尼赛思原车导航 CAN 曲率进行弯道减速。\n0 关闭：保持原有 OSM/视觉弯道减速。\n1 vNAVI 优先：vNAVI 弯道生效时自动屏蔽 OSM 弯道减速。\n2 仅 vNAVI：完全关闭 OSM 路径弯道减速。\n3 vNAVI + OSM 同时使用（实验）：实验功能，同时启用两者并取较低目标速度（可能出现两段减速或 OSM 误减速）。",
       "min": 0,
-      "max": 2,
+      "max": 3,
       "default": 0,
       "unit": 1,
       "control": "select",
@@ -10886,17 +10886,20 @@
         "ko": [
           "사용 안 함 (OSM 유지)",
           "vNAVI 우선 (OSM 겹침 방지)",
-          "vNAVI 단독 (OSM 커브 끔)"
+          "vNAVI 단독 (OSM 커브 끔)",
+          "vNAVI + OSM 동시 사용 (실험)"
         ],
         "en": [
           "Off (Keep OSM)",
           "vNAVI Priority (No OSM Overlap)",
-          "vNAVI Only (Disable OSM Curve)"
+          "vNAVI Only (Disable OSM Curve)",
+          "vNAVI + OSM Simultaneous (experimental)"
         ],
         "zh": [
           "关闭（保持 OSM）",
           "vNAVI 优先（防 OSM 重叠）",
-          "仅 vNAVI（关闭 OSM 弯道）"
+          "仅 vNAVI（关闭 OSM 弯道）",
+          "vNAVI + OSM 同时使用（实验）"
         ]
       },
       "inactive_when": [

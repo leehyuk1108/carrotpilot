@@ -355,7 +355,7 @@ class CarrotServ:
     self.is_metric = self.params.get_bool("IsMetric")
     self.autoRoadSpeedLimitOffset = self.params.get_int("AutoRoadSpeedLimitOffset")
     try:
-      self.vNaviCurveControl = min(2, max(0, int(self.params.get_int("VNaviCurveControl"))))
+      self.vNaviCurveControl = min(3, max(0, int(self.params.get_int("VNaviCurveControl"))))
       self.vNaviCurveMppControl = bool(self.params.get_bool("VNaviCurveMppControl"))
       self.vNaviRampCurveControl = bool(self.params.get_bool("VNaviRampCurveControl"))
       raw_vn_factor = int(self.params.get_int("VNaviCurveSpeedFactor"))
@@ -643,7 +643,7 @@ class CarrotServ:
     return road_allowed and (route_active or route_state in (0, 1) or handed_off_ramp) and reference_speed > 0.0 and abs(curvature) >= 1e-7
 
   def _vehicle_navi_curve_enabled(self, CS):
-    if self.vNaviCurveControl <= 0 or self.external_navigation_active or not self._vehicle_navi_curve_available(CS):
+    if self.vNaviCurveControl <= 0 or not self._vehicle_navi_curve_available(CS):
       return False
     is_ramp = bool(getattr(CS, "vehicleNaviCurveIsRamp", False))
     if is_ramp and not self.vNaviRampCurveControl:
@@ -2280,12 +2280,12 @@ class CarrotServ:
     # applied after the others (_apply_turn_cap), so it is not in speed_n_sources.
     turn_desire_speed = self._turn_desire_speed(sm)
 
-    # vNAVI 순정 내비 커브 감속 & 분기 보조 (OSM 커브 감속과 절대 겹치지 않도록 분리 중재)
+    # vNAVI 순정 내비 커브 감속 & 분기 보조 (모드 1·2: OSM 분리, 모드 3: 실험적 동시 사용)
     vnavi_curve_speed = self._vehicle_navi_curve_speed(CS) if CS is not None else 250.0
     vnavi_junction_speed = self._vehicle_navi_junction_speed(CS) if CS is not None else 250.0
     vnavi_curve_active = vnavi_curve_speed < 250.0
     if vnavi_curve_active:
-      speed_n_sources.append((vnavi_curve_speed, "hda"))
+      speed_n_sources.append((vnavi_curve_speed, "hda_curve"))
       if self.active_carrot == 0:
         self.active_carrot = 6
     if vnavi_junction_speed < 250.0:
@@ -2294,6 +2294,7 @@ class CarrotServ:
         self.active_carrot = 6
     # VNaviCurveControl == 1: vNAVI 커브가 활성일 때 OSM(route) 커브 감속 제외 (이중 감속·충돌 방지)
     # VNaviCurveControl == 2: vNAVI 커브 단독 모드 (OSM 커브 항상 제외)
+    # VNaviCurveControl == 3: vNAVI + OSM 동시 사용 (실험) — 둘 다 켜고 매 순간 더 낮은 속도를 따름
     osm_curve_suppressed = (self.vNaviCurveControl == 2) or (self.vNaviCurveControl == 1 and vnavi_curve_active)
 
     # Navdy route preview (TMAP / Naver, 400 m ahead): a curve speed by the same physics as vturn, computed in
@@ -2339,7 +2340,11 @@ class CarrotServ:
     display_targets['vturn'] = max(vturn_target, self.autoCurveSpeedLowerLimit) if vturn_target > 0 else 0.0
     if turn_desire_speed < 250:
       display_targets['turn'] = turn_desire_speed
-    display_targets['route'] = max(route_target * self.mapTurnSpeedFactor, self.autoCurveSpeedLowerLimit) if route_target > 0 else 0.0
+    if vnavi_curve_active and CS is not None:
+      display_targets['hda_curve'] = max(float(self.autoCurveSpeedLowerLimit),
+                                         float(getattr(CS, "vehicleNaviCurveSpeed", 0.0)) * self.vNaviCurveSpeedFactor)
+    display_targets['route'] = (0.0 if osm_curve_suppressed else
+                                max(route_target * self.mapTurnSpeedFactor, self.autoCurveSpeedLowerLimit) if route_target > 0 else 0.0)
     if preview_route_active and route_preview_target > 0:
       display_targets['route'] = max(route_preview_target, self.autoCurveSpeedLowerLimit)
     display_distances = {'atc': self.xDistToTurn, 'atc2': self.xDistToTurnNext,
@@ -2349,6 +2354,8 @@ class CarrotServ:
       display_distances['section'] = section_distance
     if CS is not None:
       display_distances.update(hda=CS.speedLimitDistance, hda_bump=CS.speedBumpDistance)
+      if vnavi_curve_active:
+        display_distances['hda_curve'] = float(getattr(CS, "vehicleNaviCurveDistance", -1.0))
     # Only while E2E drives (the badge shows the camera it slows for); ACC's badge and Navdy stay as they were
     # (Codex review 2026-12-21).
     hidden_camera_shown = hidden_camera and self._e2e_long(sm)
